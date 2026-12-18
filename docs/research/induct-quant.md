@@ -1,0 +1,1978 @@
+# Quantifiers and sets, #440
+
+## Checkpoint 70, committed interval pilot
+
+[BodyRecordingFrame](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingFrame.lean)
+parameterizes the observation and call conditions. The descent through
+tuples, ranges and receivers uses the states of successful checker calls.
+A failed attempt contributes no writes. Each value suffix starts after
+the intrinsic body and includes its type stamp and expected call.
+`ordinaryFrame` observes the ordinary type at the body's recording unit.
+Its caller still supplies the proof for calls treated as a whole.
+
+`SignatureSupport` covers impl type arguments and method signatures.
+`RegisteredBodySupport` inspects formula entries in the callable table.
+An omitted method can have formula return syntax without registering
+its body. The pilot uses local expression occurrences and does not
+require whole-file support or a lexical restoration premise.
+
+[BodyQuantWant](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+instantiates the traversal with `wantFrame`. A complete literal check
+can use the existing table equality proof. At a value suffix,
+`writesHere` uses the actual recording bit, unit, mode, owner and span.
+Only a matching write needs `NoDestination`. The proof handles the
+ordinary insertion and the first instance insertion separately.
+
+For a literal membership guard and a direct return, `guardChildren`
+discharges the `ProbeChildren` case of `ValueInputs.remaining` at
+statement depth. `framedGuardReady` obtains the parent and both operand
+lookups without assuming final absence or either operand translation.
+`GuardSite` still requires source separation and the prefix and suffix
+intervals outside this action at the instance key and ordinary fallback.
+The general schedule, including declarations, owner resolution, other
+jobs and model lowering, remains open. This pilot does not discharge
+`PendingWrite` for deeper checks or the other child and domain inputs
+of `soundOfChildren`.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+derive the child obligations for a receiver returned as Nat and exclude
+overlapping source spans. In ordinary, instance and synthetic modes,
+the checker records the Int receiver's Nat destination at a distinct
+span, including inside a tuple. Reusing the probe span makes the
+destination visible there. The type lookup uses the same tuple descent.
+A separate control distinguishes an omitted method signature from its
+unsupported body. The audits cover 383 local and four integration results.
+
+## Checkpoint 69, direct callable visits
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+uses `BodyHistory.ordinaryFold` and `scheduledVisitTables` to prove
+`directVisitTables`. For direct visits satisfying `LiteralJob`, both
+coercion tables at the start of the first drain equal those at the end
+of declarations. This includes missing signatures.
+
+The [lookup control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+composes that result with the early drain for any instance key and
+span. It stops at the input to model lowering and puts no condition
+on the late queue. The audits cover 365 local and four integration
+results. Declarations, lowering, named owner resolution and visits
+outside `LiteralJob` remain open.
+
+## Checkpoint 68, pending queues around model lowering
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+uses the checker’s drain induction to compose supported `LiteralJob`
+visits, including jobs enqueued during the drain. `earlyQueueTables`
+stops before model lowering. `lateQueueTables` starts with the output
+of lowering and includes the final effects restoration.
+
+The [queue controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+exclude `NeedsChildren` at statement depth for a literal tree plain
+after lowering, and preserve a lookup introduced by lowering even if
+the same lookup was absent before it. The audits cover 363 local and
+four integration results. Direct visits, declarations, model lowering
+and unsupported jobs need their own proofs.
+
+## Checkpoint 67, coercion tables across scheduled jobs
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+proves `scheduledVisitTables` from the actual position in the history.
+A missing signature ends dispatch before owner resolution. Otherwise
+`LiteralJob` supplies the owner law and the supported body syntax
+for the dispatched block. Together these cover the visit from its
+input to its output.
+
+The [skipped method control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+needs no owner lookup premise despite the named owner in the header.
+The audits cover 358 local and four integration results. The passes
+between visits still need separate treatment.
+
+## Checkpoint 66, coercion tables before scope entry
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+proves `visitStartTables` from the job key, owner resolution and
+parameter installation. The `OwnerTables` obligation is specific to
+ordinary methods whose named owner is resolved in the local unit.
+No claim about alias or constant caches is needed for a free function
+or for an instance job, which carries its owner.
+
+The [entry controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+check free function entry and carry a lookup across a complete literal
+instance action, including its substitution. Named owners and writes
+elsewhere in the schedule remain open. The audits cover 355 local and
+four integration results.
+
+## Checkpoint 65, committed visit outputs
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+proves `literalVisitTables` for the checked ordinary or instance job
+at a schedule position. Both tables are preserved from block entry
+through scope exit and restoration of the caller. `literalEntryTables`
+uses selection and declaration correspondence to identify the
+committed visit of a requested predicate or action.
+
+The [entry controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+carry a missing destination through an action with a fixed-width
+membership guard and an ordinary fallback through a predicate. The
+equalities begin after owner resolution and end at that visit's output.
+Initial absence and the effects of later visits are still explicit.
+The audits cover 352 local and four integration results.
+
+## Checkpoint 64, refutable literal guards
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+uses the checked scrutinee, pattern and coverage query from a
+`require let` head. Boolean and integer patterns leave the state
+unchanged. [BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)
+exports `checkedProbeTables` for the fixed-width literal case.
+
+The [guard controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+compose a Boolean membership test with an integer pattern against
+a fixed-width scrutinee. At width eight the unsigned pattern 255
+succeeds without a coercion and 256 fails. Constructor patterns
+remain outside this proof. The audits cover 348 local and four
+integration results.
+
+## Checkpoint 63, action bindings and draws
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+extends `LiteralStep` to unannotated literal bindings and single-name
+`one_of` draws over literal trees. The binding proof follows the
+negative action probe and the pattern writes. The draw proof
+uses `BodyStmt.choiceRun` on the actual head, including the checked
+set argument and the element binding.
+
+The [shadowing control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+binds an integer and draws a Boolean at the same name. The binding
+changes while the instance destination and ordinary fallback both
+survive. Annotations remain outside this proof. The audits cover
+346 local and four integration results.
+
+## Checkpoint 62, literal and receiver action returns
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+proves `literalActionTables` through the return. Literal trees and
+literal membership have a state-preserving negative action probe.
+For a `self` return, the receiver type at the end of the checked
+prefix must equal the expected state type.
+
+The [receiver control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+runs one membership guard with two returns of the same integer
+receiver. Returning it as an integer preserves absence. Returning
+it as a natural records a destination. The audits cover 345 local
+and four integration results.
+
+## Checkpoint 61, action guard prefixes
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+splits an action suffix at the input to its return. `literalActionPrefix`
+preserves both coercion tables across the actual loop of `require`
+checks on literal trees and literal membership. It keeps the run of
+the remaining step at that same state, with no restriction on the return.
+
+The [repeated guard control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+checks the lookup after both occurrences. The return itself can still
+write a coercion. The audits cover 343 local and four integration results.
+
+## Checkpoint 60, unannotated value suffixes
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+proves `literalSuffixTables` by induction over the successful
+`BodyStmt.Suffixes` run. Each unannotated let checks a literal tree or
+literal membership and pushes the actual pattern writes. The tail
+can use either form too. Both coercion tables retain their initial
+contents through the entire suffix.
+
+The [lookup control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+uses the value loop with a binding and a fixed-width membership
+return. An absent lookup stays absent at any queried span. Initial
+absence, other statements and checks after the suffix remain open.
+The audits cover 341 local results and four integration results.
+
+## Checkpoint 59, separate membership child premises
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+now checks `NeedsChildren` independently for the probe and domain.
+For range membership this also applies to the lower and upper
+endpoints separately. At statement depth the scan and actual visits
+supply each plain literal translation. The upper endpoint uses the
+recording flag after the lower check. Deeper membership visits and
+nonliteral or coerced operands retain their premises.
+
+The [mixed range control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+leaves just the upper translation open given a plain probe and lower
+endpoint. The two-tree control now uses the parent case directly.
+The audits cover 338 local results and four integration results.
+Absence of recorded coercions before and after these intervals
+remains explicit.
+
+## Checkpoint 58, plain probes
+
+[BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)
+proves `ProbeOrder.literalArgument` for a plain literal tree on
+the left. Each order supplies the actual checker prefix and suffix
+around the operand, including when the domain runs first. On the
+literal-set branch, a plain tree under the integer expectation cannot
+have intrinsic bit-vector type. This recovers the actual call to
+`expectedV`. An explicitly suffixed probe remains outside this proof.
+
+The [two-tree guard](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+requires no operand translations or write survival hypotheses. The
+audits cover 336 local results and four integration results. Applying
+the probe proof in the general parent case remains separate.
+
+## Checkpoint 57, literal membership domains
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+applies `NeedsChildren` to the domain in the membership induction.
+At statement depth an ordinary value scan now uses the protected
+domain trace directly. When a bit-set scan visits only elements,
+[BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)
+uses `LiteralTree.bitInputs` at the list budget. A nested membership,
+a nonliteral domain or a recorded coercion still requires child inputs.
+
+The [set guard proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+supplies only the probe translation at the layout and allowance of
+the actual visit. The audits cover 334 local results and four
+integration results. The probe itself still needs a translation
+when it is not a direct fixed-width argument.
+
+## Checkpoint 56, value scans of nested literals
+
+[BodyQuantEntries](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantEntries.lean)
+proves `LiteralTree.ready` for a value scan using the checker run,
+layout, recording flag and protected writes. This also applies to
+a child without a statement path of its own. Boolean and integer
+leaves use the actual recorded layout. Sets and maps use the same
+trace proofs as the collection parent and each nested argument.
+
+The [membership control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+derives a plain literal domain's element layout and both translations
+in every probe order. The audits cover 332 local results and four
+integration results. The next step is to use the result directly
+in the membership induction, including when the scanner visits
+only elements of a fixed-width set.
+
+## Checkpoint 55, membership in the parent induction
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+uses `probeChildrenAtVisit` in `ValueInputs.cases`. At statement depth
+the parent supplies the domain and probe recordings. For nonliteral
+bit sets the same domain history also supplies element recordings,
+including reuse of a pivot. For deeper membership expressions
+`PendingWrite` retains those premises in
+[BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean).
+
+The [literal range guard](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+uses only a reached visit, statement depth, the scan, and plain
+lookups. The audits cover 328 local results and four integration
+results. The general membership case still needs child translations
+and absence of an outer coercion.
+
+## Checkpoint 54, operand and endpoint recordings
+
+[BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)
+now derives `ProbeOrder.writes` from the protected membership check.
+The intrinsic probe slot survives the optional integer expectation,
+including the path that skips it. Context-driven checks keep the
+actual state after `needsContext`. In the domain-first order the
+probe runs after the domain, while occurrence separation still
+uses source order.
+
+For ranges, `RangeVisit.endpoints` preserves descendants of both
+endpoints. The [range guard](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+recovers both writes and rules out the fixed-width shortcut without
+assuming either recording. The audits cover 326 local results and
+four integration results. `ProbeChildren` still requests the writes
+until the parent induction supplies them.
+
+## Checkpoint 53, membership in predicates and guards
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+carries a protected descendant through the actual statement prefix
+and suffix for both predicates and actions. This covers Boolean
+guards and predicate tails after bindings. `membershipInsideAtVisit`
+uses that fact at either statement depth. The set proof now also
+works for empty sets.
+
+The [guard control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+uses the intrinsic probe write followed by the literal set check
+to derive survival at the probe's own post-state. The audits cover
+322 local results and four integration results. Deriving the operand
+writes for every `ProbeOrder` remains separate.
+
+## Checkpoint 52, literal membership and coercion tables
+
+[BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)
+proves `membershipTables` for a literal-tree domain and a literal-tree
+or fixed-width probe. `ProbeOrder.tables` follows both context-driven
+orders. On the integer-set path, a fixed-width probe uses the
+intrinsic visit from [BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean).
+When the checker also calls `expectedV`, those two actual calls
+recover the full probe check.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+prove an ordinary fallback survives a fixed-width probe and exercise
+all three orders with prior ordinary and instance entries. The audits
+cover 320 local results and four integration results. The equality
+covers the membership check itself. It does not establish absence
+before the visit or protection from later writes in other checks.
+
+## Checkpoint 51, nested coercion tables
+
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+proves `LiteralTree.tables` by induction on arbitrarily nested sets
+and maps with Boolean or integer leaves. The two map operands use
+their actual target types and successive states. The set proof uses
+the pivot search and loop from checkpoint 50. No initial absence is
+required. `LiteralTree.wantAtRec` consequently preserves the lookup
+at any unit and span, including an ordinary fallback on an instance
+miss. A pre-existing coercion can still be visible after the check.
+
+The [duplicate-key control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+checks the second update against the translated prefix, verifies it
+takes the guarded branch, and translates the map of integer sets.
+A separate run with prior destinations checks instance precedence,
+fallback and absence. The audits cover 316 local results and four
+integration results. Coercion reads before and after the tree still
+need to be connected to the committed caller.
+
+## Checkpoint 50, nested set pivot selection
+
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+now houses `LiteralTree` and `pivotInBounds` alongside the checker
+loops. `LiteralTree.probe` and `LiteralTree.pivotState` show that
+looking for a pivot preserves the entire input state. The set loop
+uses the chosen index and a preservation proof for each element.
+This covers the preliminary check, its reuse and fresh checks.
+
+The [pivot control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+checks the second index after nested empty braces and an exhausted
+search. The singleton-map comment now identifies its direct update.
+The audits cover 314 local results and four integration results.
+Preservation for recursive map and set visits is the next step.
+
+## Checkpoint 49, literal trees in the parent induction
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+uses `collectionOfScan` in both literal branches of
+`ValueInputs.cases`. A reached plain literal tree at statement
+depth now uses only the value scan. `NeedsChildren` retains the
+indexed obligations for deeper visits and expressions outside
+the plain tree, including children with recorded coercions.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+characterize the exact residual condition for an integer singleton
+and show that a receiver still requires the child proof at any
+depth. The audits cover 310 local results and four integration
+results. Earlier and later coercion reads, nonliteral operands,
+and writes at deeper positions outside these trees remain open.
+
+## Checkpoint 48, recursive literal inputs
+
+[BodyQuantEntries](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantEntries.lean)
+proves `LiteralTree.input` by induction over sets and maps with
+integer or Boolean leaves. Each child inherits `WritesInside` at its
+actual checker interval, including a reused pivot. A guarded update
+extends the translation environment and preserves the scanner caller.
+The operand check and scan supply the two recursion budgets.
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+derives `Ready` for the whole collection at either statement depth.
+The [map of integer sets](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+needs the reached visit, depth, scan and absence of coercions, with
+no operand survival or child translation premise. The audits cover
+307 local results and four integration results. `ValueInputs` still
+needs to select this case in the parent induction.
+
+## Checkpoint 47, nested recordings through set elements
+
+[BodyQuantEntries](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantEntries.lean)
+lifts an `InsideValue` for a descendant of a set element. The
+certificate starts and ends at the preliminary check for a reused
+pivot, or at the fresh iteration for any other element. Its cost
+excludes writes from other indices and the outer set wrapper.
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+commits that recording at a nonempty statement set.
+
+The [map-in-set proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+extracts the checker call and surviving type write for an arbitrary
+key in a map at any set index. The audits cover 302 local results
+and four integration results. Nested literal translations still
+need the committed recordings threaded to their child inputs.
+
+## Checkpoint 46, nested recordings through map entries
+
+[BodyQuantEntries](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantEntries.lean)
+lifts a shared `InsideValue` from either operand of a map entry.
+Its endpoints must be the actual input and output of that operand.
+The occurrence cost now follows the selected descendant through
+the operand, leaving the other operand and both lists disjoint.
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+commits that descendant at a statement map.
+
+The [set-in-map proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+recovers the surviving write of any indexed set element in the
+value of any map entry, including a reused pivot. The audits cover
+299 local results and four integration results. A set surrounding
+a deeper write still needs the corresponding lifting rule.
+
+## Checkpoint 45, nested map translations
+
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+derives `ChildValue` for a map from the same indexed operand facts.
+`MapChildren` and `EntryInput` carry the scanner context separately.
+The translated prefix, key and choice of direct or guarded value
+always use the actual translation context. The original caller
+supplies the scan and recording reads through both levels.
+
+The [nested map proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+covers a Boolean map used as a map entry, including both guarded
+updates, without a child translation premise. The audits cover 296
+local results and four integration results.
+
+Open obligations include `BodyStmt.TypeWrite.Survives` for nested
+and endpoint writes, earlier and later `wantAtRec` reads, skipped
+`bvAt` prefixes in `ChainInputs` and `DifferenceInputs`, and
+`ChildValue` for other computed or coerced operands. `OperandValue`,
+`EndpointInput`, listed `TypedInputs`, `DomainIH`, binder frames
+and `PickInputs` remain explicit. The final assembly still requires
+`BodyLayout.Remaining`, `ExpressionInputs`, `BodyStmt.LetLookups`,
+`BodyStmt.RhsChildren`, `BindingInputs` and `ActionInputs`.
+
+## Checkpoint 44, nested set translations
+
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+derives `ChildValue` for a set operand from its checked trace,
+surviving type, coercion read and element obligations. The scan
+uses the original caller. Translation uses the current environment
+including any entry temporary. For nonempty bit-vector sets,
+`ChildValue.ofReady` recovers the list at the argument allowance.
+
+The [Boolean set entry](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+exercises both actual key branches without an element translation
+or element survival premise. The audits cover 294 local results
+and four integration results. Nested collection writes, coercion
+reads outside the visit and general computed children remain open.
+
+## Checkpoint 43, coercion tables across literal checks
+
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+proves `mapNoDestination` and `setNoDestination` for arbitrary
+children. The outer checks add no coercion after the body. In a
+scalar literal collection, `atomicMapTables` and `atomicSetTables`
+also cover the entire body, including pivot selection and reuse.
+Both the ordinary and instance tables equal their input tables.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+preserve absence for an expected map and preserve a prior ordinary
+destination when an instance lookup misses. The audits cover 290
+local results and four integration results. Actual absence before
+entry, protection after the visit, and computed child effects still
+need proofs. Type-slot survival by itself does not provide these.
+
+## Checkpoint 42, specialize set children
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+uses `setChildrenAtVisit` in the parent induction. It extracts the
+checker run from the literal operand, carries the selected write
+through the set and its caller, and supplies the recording at
+`elementPost`. Only nested sets still need an element recording
+premise on this path. Membership probes have a separate path.
+
+The [statement-set proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+derives readiness of plain Boolean and integer elements from the
+parent visit and scan, with no survival or translation premise. It
+still uses absence of recorded coercions. The audits cover 283 local
+results and four integration results.
+
+## Checkpoint 41, set elements in checker order
+
+[BodyQuantEntries](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantEntries.lean)
+uses the index in the occurrence walk to isolate an element from
+every other position. `elementSnapshot` protects a reused pivot from
+its preliminary check through the entire loop. For a fresh element
+it accounts for any different pivot, the exact prefix and the
+suffix. `setElementInside` carries the write through the outer set.
+
+After merging whole-bodies through `f7fce1bb`, both sets and maps
+use the shared `BodyLayout.InsideValue` and `MatchSlot.wrapInner`.
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+exclude two identical elements sharing one occurrence and extract
+the same post-state for an indexed check and its recording. The
+audits cover 281 local results and four integration results.
+Committed set writes still need to reach `SetChildren`.
+
+## Checkpoint 40, inferred map entries
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+lifts the child recording through a matching guard or the first
+unannotated predicate let. A guard uses the refutable pattern check
+and missing-case computation. A predicate let uses `letPatternAt`.
+Both paths preserve the operand through later statements and the
+committed caller. `entryWritesAtVisit` also covers the returned map.
+The `MapChildren` recording condition is now just `PendingWrite`
+at the parent depth.
+
+The [inferred-map proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+extracts the actual checks and surviving writes for any pair at
+either statement depth. The audits cover 273 local results and four
+integration results. Nested maps, set elements and endpoint writes
+remain open, along with absence of coercions and recursive child
+translations.
+
+## Checkpoint 39, specialize returned map children
+
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+makes the recording premise in `ArgumentInput` conditional. Both
+value branches keep the context selected by the translated prefix
+and key. In [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean),
+`mapChildrenAtVisit` supplies both operand writes from the committed
+return. A shallow map cannot satisfy a Boolean expectation. Inferred
+and nested maps still require their recording history.
+
+The [returned-map proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+derives readiness for all plain scalar entries from the parent visit,
+scan and absence of coercions. It takes no survival or recursive
+translation premise. The audits cover 271 local results and four
+integration results. Earlier and later coercion reads and general
+child translations remain open.
+
+## Checkpoint 38, committed writes for returned maps
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+lifts both operand snapshots through the return and the committed
+action. `returnedEntryWrite` uses the actual map prefix and suffix,
+with the key post-state as the value input. For a literal map the
+negative action probe leaves the state unchanged.
+
+The [last-entry proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+recovers both checker states from the returned map, with no survival
+or translation hypothesis. The audits cover 269 local results and
+four integration results. The next step is to specialize the child
+obligations at those visits. Nested maps and set pivots still need
+their enclosing recording history.
+
+## Checkpoint 37, inner map recordings
+
+[BodyQuantEntries](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantEntries.lean)
+splits the occurrence walk at an indexed literal map entry.
+`entryRoom` isolates either operand from the other, both surrounding
+lists and the outer map. `mapEntrySnapshot` follows the same
+`pairLoop` prefix as the translation proof. It protects the key
+through the value check, then either write through the remaining
+pairs and the map's own type and coercion checks.
+
+The [shared-span control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+rules out charging one occurrence for a key and value that reuse a
+span, even for equal integers. The audits cover 267 local results
+and four integration results. The snapshot is local to the entire
+map check. Its transport to the committed visit and final lookup
+in `ArgumentInput` remains open.
+
+## Checkpoint 36, committed action writes
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+now derives the write at an ordinary action return and a Boolean
+guard, both at the root and after a statement prefix. The proof
+follows the selected committed entry. It protects the actual write
+through the suffix, scope exit and subsequent visits. For returns,
+the action probe must produce `none` and the value check starts in
+the probe's post-state.
+
+`PendingWrite` now covers only visits below `checkDepth-2`.
+The [return proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+takes no write hypothesis and the depth control keeps the next
+nested level open. The audits cover 262 local results and four
+integration results.
+
+The nested and endpoint `BodyStmt.TypeWrite.Survives` obligations
+remain, as do the prior and later coercion reads, `ChildValue`
+for recursive arguments, `OperandValue`, `EndpointInput`,
+`TypedInputs`, `DomainIH`, binder frames and `PickInputs`.
+The shared statement, checker judgments, selection and fuel limits
+are unchanged by these quantifier proofs.
+
+## Checkpoint 35, child translations for literal collections
+
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+derives the argument translation in `MapChildren` and `SetChildren`.
+`LiteralOperand.argument` uses the scan at the indexed allowance.
+Boolean and integer leaves with no recorded coercion take no
+recursive hypothesis. Direct bit-vector literals still bypass the
+value visit. A nonempty fixed-width set takes the list translation
+one step below the argument, while empty braces use the value.
+
+`elementPost` selects the preliminary write for a reused pivot and
+the current write for a fresh element. `EntryInput` keeps the scan
+in the parent context and uses the environment selected by the
+actual translated prefix and key for the value. The [checks](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+derive all Boolean set children and both atomic entry branches
+and distinguish the fixed-width override from the ordinary path.
+The audits cover 261 local results and four integration results.
+
+`ArgumentInput` still needs `BodyStmt.TypeWrite.Survives` for
+unsuffixed literals outside the direct bit-vector branch. It asks
+for `ChildValue` at the paid visit for other syntax and for leaves
+with a recorded coercion. The example with the immediate post-state
+does not cover preservation through later checker writes.
+
+## Checkpoint 34, coercion recording through checked visits
+
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+proves `destinationTables` from the actual intrinsic and expected
+checks. Under `NoDestination` neither check changes the ordinary
+or instance coercion table after the body returns. This includes
+a nonnegative literal meeting Nat. `atomicTables` covers the entire
+Boolean or integer visit, including the body. `pairTables` extends
+that result to any map prefix of such keys and values.
+
+The [map proof and checks](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+derive absence at the post-state of a context-free literal map
+from absence before the map. They distinguish literal narrowing
+from a computed Int meeting Nat and preserve an earlier ordinary
+coercion even after an instance type write. The audits cover
+255 local results and four integration results.
+
+Absence before a visit and preservation through the rest of the
+checker run remain separate. `wantAtRec` at the final state still
+requires both reads. The type slot alone cannot justify it.
+
+## Checkpoint 33, collection type writes at statement positions
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+derives `BodyStmt.TypeWrite.Survives` from selection and the committed
+expression slot at predicate tails, initial unannotated value lets and
+matching guards. The proof bounds checker depth by induction on
+`VisitPath`. A flattened left prefix can retain its parent's depth
+only at a skipped visit. The true visit index excludes that case.
+
+`ValueInputs.remaining` now asks for the outer type write for set and
+map literals and comprehensions only under `PendingWrite`, at deeper
+positions or at an action guard or return with an expected type.
+The [layout check](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+uses the recorded type at a matching guard with no survival hypothesis.
+The control keeps the obligation for a nested child and an action
+return. The audits cover 250 local results and four integration results.
+The inner operand writes, coercion reads and child translations are
+separate obligations.
+
+## Checkpoint 32, flattened subtraction
+
+[BodyQuantArithmetic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantArithmetic.lean)
+reconstructs `DifferenceRun` from `typedChainAt`. The first pair uses
+`pairAt` and each subsequent sibling uses `pairRhsAt` with the actual
+accumulator. An integer result propagates back through the chain.
+The first pair's expressions run six checker steps below the bound,
+later right operands five. The scanner follows the original syntax,
+giving each left value two fewer units and each right value three fewer.
+
+The [three-term proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+uses the writes at the leaves and the width and coercion reads at
+the skipped prefix. For `9 - 5 - 3`, five scan units fail at `5`,
+six cover the visit and eight at `trBound` produce `1`. The audits
+cover 247 local results and four integration results.
+
+`DifferenceInputs` still requires `BodyStmt.TypeWrite.Survives`
+at the checked writes, absent coercions at the subtraction spans,
+absent widths at skipped prefixes and `OperandValue` for non-plain
+leaves. The broader `TypedInputs` and `DomainIH` obligations remain
+for other computed endpoints, listed types and value domains.
+
+## Checkpoint 31, checked subtraction operands
+
+[BodyQuantArithmetic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantArithmetic.lean)
+recovers the pair six checker steps below an integer subtraction
+endpoint when the left operand is not itself a subtraction.
+An integer result of `binaryValuesAt` forces an integer scalar on
+the left. The pair check gives the same scalar on the right.
+The proof uses survival at those two writes to rule out fixed
+widths. The larger value budget stays with the left operand even
+when the right runs first. The parent coercion read and translations
+of non-plain children at their own visits remain explicit.
+
+The [right-first proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+checks the product before the literal in `4 - (5 * 6)`. It needs
+neither a product width premise nor a child term. The set difference
+control checks without an integer expectation and fails at the
+whole expression when used as a bound. A left-nested difference
+uses `typedChainAt` and still needs a separate argument.
+The audits cover 245 local results and four integration results.
+
+## Checkpoint 30, integer subtraction
+
+[BodyQuantArithmetic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantArithmetic.lean)
+uses the width probe on both operands. In the ordinary case, after
+any parent coercion, the left value gets two fewer units and the right
+value gets three fewer. Both are one level deeper. A translated
+integer on the left rules out set difference. The endpoint rule
+requires no parent coercion, no operand widths and the value
+translations of non-plain children at those exact visits. Plain
+literals supply their own values.
+
+The [product difference](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+needs no child translation premise. For `(4 * 5) - 6` the scan needs six
+units and `trBound` needs eight. For `4 - (5 * 6)` they need seven and
+nine. Each shorter scan stops at the first factor. Giving the right
+literal a fixed width in an altered recording forces the left product
+through an expected type and costs one extra unit. The audits cover
+243 local results and four integration results.
+
+## Checkpoint 29, flattened arithmetic bounds
+
+[BodyQuantArithmetic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantArithmetic.lean)
+follows `ArithSpine` by induction. The checker visits the first leaf
+and the successive right operands at one depth. The scanner
+visits the original syntax. Each branch consumes one scan level and
+three fuel units before its operands. The proof carries recording
+mode through each actual check and requires survival at those writes.
+At a skipped prefix it requires the absence of a width and a coercion.
+Translations of non-plain leaves remain explicit at their own visits.
+
+The [three-term proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+needs survival at the three leaves alone. For `4 + 5 + 6` the
+checker records the leaves and final result and skips `4 + 5`.
+A control inserts a width at the skipped span. The scan still
+succeeds, but translation fails. Inserting a coercion there instead
+makes the scan run out of fuel at the first leaf. The controls alter
+a recorded state solely to test the proof premises. The audits cover
+239 local results and four integration results.
+
+## Checkpoint 28, the two operand orders
+
+[BodyQuantArithmetic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantArithmetic.lean)
+recovers the pair checked by a non-flattened arithmetic endpoint.
+`PairPosition` fixes the operand's starting state and expected type.
+The second check uses the first one's post-state, in either order.
+Survival of each actual type write rules out a fixed width. A plain
+literal then translates directly. Another operand still requires
+its value translation at the visit derived from the scan. A chain
+of the same operator on the left is outside the pair rule.
+
+The [right-first proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+uses a literal plus a product. The left write is needed only after
+the checked product. Both the product and sum translate without
+a child term premise. The controls put the product on either side.
+Six units fail at the first factor. Seven cover the value scan and
+nine cover `trBound`. The audits cover 237 local results and four
+integration results.
+
+## Checkpoint 27, arithmetic operand visits
+
+[BodyQuantArithmetic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantArithmetic.lean)
+derives both operand visits from the scan of an addition, multiplication,
+division or remainder. After any parent coercion, each operand gets the
+same allowance minus three at one smaller scan depth. The saved unit,
+owner and annotation context stay in scope. A successful fixed-width
+literal site can bypass a value visit, so both ordinary width reads
+are explicit. Two plain literal operands now discharge the endpoint
+without an extra fuel premise.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+derive a range with a literal lower bound and a sum as the upper bound.
+Three units fail at the first ordinary operand. Making only the first
+literal fixed-width moves the failure to the second. Two fixed-width
+literals fit at three units without a recursive value visit. Ordinary
+literals need four units, or five with a parent coercion. The audits
+cover 234 local results and four integration results.
+
+## Checkpoint 26, computed endpoint children
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+recovers the exact integer check for a computed bound. Only a bare
+integer payload can result from folding. For other shapes the scanned
+expression is the one the checker ran. The child still supplies its
+value translation at the checked layout, in the saved scope and at
+the scanner's expression allowance. The parent proves the layout is
+integer and pays the extra unit for `trAt` using the positive visit
+budget.
+
+The [sum example](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+derives that child for two plain operands at eight units of domain
+fuel. With five units at `trBound` the sum fails. Six produce the
+integer seven for `3 + 4`, with exclusion still pending. The audits
+cover 232 local results and four integration results.
+
+## Checkpoint 25, the first endpoint write
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+uses `BodyLayout.endpointSource` to recover the integer check behind a
+saved bound. Recording stays on through both instance queues. The
+original expression and the stored payload share a span even if the
+checker folded an exclusive literal. When the type write at that span
+survives, the checked integer layout excludes a fixed-width read.
+A literal then needs only the separate no-coercion read. Survival is
+required for the selected writer alone. Computed endpoints still need
+their child translations.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+use one write for both sides of a range. An exclusive `6` followed
+by an inclusive `5` in another unit keeps the first span and owner.
+A coercion at the later site has no effect. A coercion at the first
+site blocks the plain translation. The minimum signed 64-bit integer
+retains the exclusive flag and gives an empty range without underflow.
+The audits cover 230 local results and four integration results.
+
+## Checkpoint 24, plain integer range endpoints
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+proves the integer child translation for an unsuffixed literal and
+its direct negation. Both need a single value visit. The read uses
+the saved unit and owner at the outer span. A coercion, a fixed-width
+layout or another expression still requires the translation for that
+specific visit. Frame and recording obligations remain explicit.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+derive the nested map example from plain endpoint records alone.
+A fixed width on the inner numeral leaves direct negation unchanged.
+Moving it to the outer span or recording a coercion there excludes
+the literal rule. Two units fail at `trBound`, while three translate
+the negative integer. The audits cover 226 local results and four
+integration results.
+
+## Checkpoint 23, typed set and map domains
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+proves `scannedTypeDomain` by induction on the domain allowance.
+Each set or map spends two units before its children. For a map the
+scanner visits the key and value domains once each. The translator
+uses that same value scan twice, first in the outer environment and
+then under the generated key set. The two child translations have
+separate obligations in exactly those environments.
+
+[BodyQuantSets](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantSets.lean)
+retains the element type in both branches of the powerset translation.
+The [regression](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+derives a Bool-keyed map of sets of integers from a successful domain
+scan and its four endpoint translations. This leaves the terms for
+listed products, variants, options and nominal types open. The local
+audit covers 223 results, with four more in the integration audit.
+
+## Checkpoint 22, nested range visits
+
+[BodyQuantLookup](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLookup.lean)
+uses the shared [domain size calculation](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyDomainSize.lean)
+to handle ranges inside collections, products and variants.
+A successful count implies that every listed endpoint has a record.
+`Sizing.accounts` then supplies the visit at each listed fuel value.
+`EndpointVisit` now takes the expression budget directly, so the
+same key can appear with different allowances.
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+passes the count and these visits to the remaining typed domain
+translation obligations. For a direct range, the two integer
+translations are still explicit children. This step proves no
+general theorem that finite types translate from a count alone.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+reuse a range both directly and inside a set in a tuple and a map.
+The two occurrences receive three and one units. Removing one unit
+exhausts the second occurrence, even when an earlier factor is empty.
+The audits cover 219 local results and four integration results.
+
+## Checkpoint 21, typed range endpoints
+
+[BodyQuantLookup](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLookup.lean)
+retains the successful `sizeOfDomain` run at each typed binder.
+`BinderScan.rangeVisits` uses that run to recover both recorded
+expressions with their own unit, owner and saved type scope. The
+binder index and two dispatches determine the allowance at `typeDom`.
+Both endpoints then use that allowance minus four. Each successful
+visit proves that at least one unit remains.
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+uses these visits in the ordinary, named map and recursive sum paths.
+For a range, `TypedInputs` now asks for the two integer translations
+under the actual bound records. `scannedRange` derives the set term
+from those children. Translation clears locals and the receiver.
+Only the upper flag affects the resulting bounds.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+use a range in second position. Seven units exhaust fuel at the
+lower site. Eight reach the upper site and distinguish a missing
+record from an owner-specific conflict. Translation at the resulting
+five units decrements the exclusive upper bound once. The local
+audit covers 217 results.
+
+## Checkpoint 20, checked draw operands
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+recovers `DrawCheck` from the enclosing expression check. The operands
+are positional and checked at depth four less than the call. The
+second operand finishes before the enclosing call records its type.
+`DrawCheck.layouts` strips the outer set at one extra layout step so
+the element retains the full layout allowance under an annotation.
+
+An `any` map draw skips scanning the call. `DrawCheck.domainLayout`
+uses the two scanned set arguments to derive the map layout, subject
+to survival of their respective records. `AnyInputs` now passes the
+actual operand checks and layouts to the translation obligations.
+The post-frame, record survival, child terms and pick reads remain
+open.
+
+For `one_of`, [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+applies the same operand proof with the checked annotation and
+element layout. The statement binding proof and its audit moved out
+of the whole-model imports. The local audit covers 213 results and
+four checks remain in the integration audit.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+distinguish the two writes from the enclosing call, accept a matching
+map annotation and reject swapped key and value types. A named
+argument passes the syntactic draw test and fails the checker.
+
+## Checkpoint 19, shared choice dispatch
+
+[BodyQuantLookup](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLookup.lean)
+uses the shared `choiceRun` equation for arm fuel and indexed binder
+visits. `choiceInputsRun` gives the input at its own index. The
+ordinary branch uses `choiceOrdinary` to recover the singleton domain.
+The map branch and `one_of` use one proof of the closed-pick allowance.
+An `any` binder first pays one unit from its indexed budget.
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+proves `choiceDispatch` in both directions. The shared `ChoiceMap`
+judgment and the translator's `mapsBinder` agree on the two operands.
+This replaces the lane's copy of the scanner's map recognizer.
+Positional arguments are a separate checker obligation.
+
+The [control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+swaps a two-key map draw and an ordinary binder. Twelve units cover
+the draw in first position. In second position it needs thirteen.
+The local axiom audit covers 209 results.
+
+## Checkpoint 18, recording at literal operands
+
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+packages the actual checker call, recording mode, layout and indexed
+scan in `LiteralOperand`. A map key starts after the checked prefix.
+Its value starts after that key. For sets, `ElementCheck.operand`
+keeps the original pivot search and check when the loop reuses
+a result. A fresh element uses the state after the loop prefix.
+
+[BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)
+derives recording at the right operand for each membership order.
+This supplies the same element proof when a fixed-width set skips
+the outer value translation.
+
+For a recursive operand, `LiteralOperand.value` recovers the value
+scan at one less fuel. Only an unsuffixed integer or its negation
+can take the scanner's immediate bit-vector branch. In that case
+the write must survive to rule out a conflicting lookup. This
+remains a conditional law. Recording alone cannot ensure it.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+distinguish the pivot's post-state from the state after the earlier
+empty element, then check the next write. They also check the
+separate writes of a second map key and value. The local axiom audit
+covers 208 results.
+
+## Checkpoint 17, element and pair layouts
+
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+proves that joining siblings preserves layout at the same fuel, even
+when the checker widens nested `Nat` leaves. `ElementCheck.layout`
+uses the recorded pivot or a fresh check with its actual expectation.
+It covers a supplied expectation and the first element fixing the
+type when no pivot was found. Both set translation paths now pass
+the element's layout to the recursive obligation.
+
+For a map, `mapResultLayout` connects the loop's final expectations
+to the result type. `pairLayouts` follows the actual suffix from an
+indexed pair. Together they provide the key and value layouts to
+`MapChildren`, including when only one side widened.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+check key-only and value-only widening, unchanged and widened sets,
+and a set of tuples. They check both the inferred type and translated
+layout. The local audit covers 205 results. These layout equalities
+do not establish survival of the children's type records.
+
+## Checkpoint 16, map entry contexts
+
+At `12ead1e7` the value child had to translate in both the caller's
+environment and the environment extended with the entry variable.
+Only one of those contexts occurs at a given pair. For a local control,
+put an integer receiver at `c.temp "entry"` and read it as the first
+value. The direct translation succeeds. The other context replaces
+that receiver with a pair. This tests the local premise independently
+of the receiver separation available at a whole-body entry.
+
+[BodyQuantValues](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantValues.lean)
+recovers the private branch test as the Boolean witness in
+`entryChoice`. Lean checks the defining equation of `trEntries`
+by reduction for every suffix. `entryStep` proves that the selected
+update gives the same accumulator before every suffix.
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+uses that accumulator after the exact same prefix as the checker.
+The value child receives only the selected context and the actual
+translated key. Direct fixed-width keys and values need no recursive
+child translation.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+include `firstEntryReceiver`, which proves the first value translates
+and the old extra obligation fails. The executable checks distinguish
+a visibly fresh second key from a duplicate with the overlapping slot,
+then translate both with a separate receiver. This establishes which
+context translates each value. Runtime rejection of a duplicate is a
+separate property. The local axiom audit covers 201 results.
+
+## Checkpoint 15, mixed set membership
+
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+uses `setElementTerms` for a standalone literal and for a set visited
+directly at a fixed-width element type. A recursive child now receives
+the exact prefix, actual element check or prechecked result, suffix,
+and indexed type scan. A directly encoded positive or negative integer
+needs no child proof at a fixed width.
+
+In [BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean),
+`ProbeOrder.right` retains the set's input state and expectation for
+each order. `checkedBitChildren` inverts that check down to the
+`sameTypeAt` loop. A nonempty set at operand fuel `k` visits element
+`i` at `k-2-i`. Empty sets still take the ordinary expected-type path.
+
+The [fuel controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+start with a prechecked signed byte. At the second position, an
+unsuffixed negative integer needs six units for the complete probe.
+A suffixed byte needs seven. Both scanner and translator reject one
+less in each case. The local audit covers 199 results. The five
+integration checks and the general body induction remain open.
+
+## Checkpoint 14, membership layouts
+
+[BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)
+indexes `ProbeOrder` by both results, their post-states and the source
+element type. Each constructor retains the exact operand checks and
+their order. The literal-set branch uses the inner write before
+`expectedV`. A fixed-width literal probe can skip that expectation.
+
+* `ProbeOrder.domain` and `ProbeOrder.probe` transport recording through
+  the context test, the first operand and the literal width check.
+  The final reads still require `TypeWrite.Survives` for those writes.
+* `ProbeOrder.layouts` derives the common element layout from the
+  right-hand scan and its surviving type. The parent no longer chooses
+  that layout. `bitSetLayout` also covers the direct literal path.
+* `ProbeOrder.bits` proves that the recorded width belongs to the
+  left operand. The right layout is a set. The recursive premises
+  now receive both checked layouts at the selected width.
+
+The [six controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+exercise each order at an ordinary and a fixed-width type. They check
+the dispatch predicates, both recorded types and Boolean translation.
+The local audit covers 196 results. The remaining premises include
+write survival, the nonliteral child translations and shared induction
+inputs. The five integration checks still need the whole-model imports.
+
+## Checkpoint 13, range and key probes
+
+[BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)
+now derives the range dispatch. `rangeVisit` excludes both the literal
+set and contextual orders. It recovers the range check, the two
+consecutive endpoint checks three depth levels below it and the integer
+probe starting after the range write. `RangeVisit.noBits` uses
+`TypeWrite.agreement` for that write and the final probe write. The
+range has type `Set<Int>` and the effective probe layout is integer,
+including after coercion. Both surviving writes and the three smaller
+translations are still obligations.
+
+[BodyQuantCalls](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCalls.lean)
+derives the receiver layout from its scan and surviving type write.
+`probeLayout` gives the checked key's layout when `probeTy` widens
+`Nat` or a set of `Nat`. In both membership and `contains_key`,
+`probeArgument` pays for a directly encoded fixed-width integer or
+its negation without a recursive value visit. Other keys use the
+positional check after the receiver and the resulting key layout.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+check both range bounds conventions, all four operand writes and
+rejection of an independently valid fixed-width probe. They also check
+zero and one unit of fuel for positive and negative literals, then
+check and translate both membership and map lookup at signed width
+eight. The local audit covers 191 results. The five integration checks
+and the general `checkedSound` application remain separate.
+
+## Checkpoint 12, collection calls
+
+[BodyQuantMethods](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantMethods.lean)
+recovers the method and path resolutions from a successful scan. The
+receiver and both `maps` domains pay for two wrappers. The scanner
+permits a declared `contains` or `contains_key` when it reaches that
+invocation. A builtin requires `contains_key`, a map, exactly one key
+and no inherited declaration. `maps` requires an unresolved path and
+two arguments.
+
+[BodyQuantCalls](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCalls.lean)
+combines those observations with the reached expression check.
+
+* `scannedContains` uses the receiver check with no expected type.
+  Given the survival of that write, the recorded type equals the
+  checked receiver type. A builtin therefore supplies the key type,
+  the Boolean return and a positional key check at `probeTy`, starting
+  at the receiver's actual post-state. Only `len` can take the range
+  shortcut. A declared call still needs the handler read and inlining
+  result for the recorded declaration and the actual receiver term.
+* `scannedMaps` recovers the two positional set checks, the intermediate
+  checker state and the element layouts from the checked result.
+  Both domain terms use the same caller context and allowance.
+* [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+  applies both rules to the plain `ValueInputs.cases` branches. The
+  local children, surviving writes, changed expectations and other
+  families remain premises of `soundOfChildren`.
+
+The [dispatch controls](../../formal/Pipeline/scripts/WholeBodyQuantMethodsTest.lean)
+distinguish the name, callee and expression spans. They cover arity,
+receiver and probe fuel, both map domains and the invocation route.
+The gate checks the [local results](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+and [five integration results](../../formal/Pipeline/scripts/WholeBodyQuantSoundTest.lean)
+separately. The conservative `domainInconclusive` proof moved unchanged
+to `BodyQuantSound`, so the binder induction no longer imports the
+whole joint trace. `scopeBinders` uses the shared checker scope lemma.
+
+Direct `lane_lean.py` checks passed the local modules, 186 local axiom
+reports, the prior scanner and tuple controls, 12 dispatch controls and
+five checker examples. The worktree lacks `JointTrace.olean` for
+`BodyQuantSound`. Its five integration reports remain for the full build.
+
+## Checkpoint 11, quantified expression cases
+
+The shared expression induction reaches a positive checker depth and
+positive fuel. The quantifier and projection rules require one more
+level of each. The four parent proofs now derive both facts before
+asking for the domain and body children.
+
+* `scannedBoolean` takes its final block charge from `booleanScan`,
+  including when the binder list is empty. `scannedSet` uses the
+  nonempty binder list and the projection allowance from `setScan`.
+* `scannedChoose` and `scannedSum` start with arbitrary binder lists.
+  `namedRoom` rules out a visit without a paid block. `namedScan`
+  recovers the single binder, its source name, spans and domain.
+  The child proof only applies at those indices.
+* `ValueInputs.cases` now handles all four plain `quant` constructors
+  and `setOf`. The checked runs still determine the block expectation,
+  the final prefix, the filter order and the recursive sum scope. The
+  application of the shared expression induction requires the local
+  body and binder obligations, including the pattern and type histories.
+
+The scanner controls exercise the final block with zero and two binders
+for both Boolean quantifiers. They also reject empty set comprehensions
+and a single unit of fuel for either named quantifier.
+
+For `mapOf`, `scannedMapProjection` uses the scanner's choice of key.
+A single name needs the matching binder. A tuple needs the ordered
+key check and one further level of checker depth for the binder run.
+`mapRoom` gets positive fuel from the value scan or the tuple union.
+The tuple children retain the actual prefix restriction. The controls
+exercise both shapes, a singleton tuple, swapped components and a
+one-unit budget for each shape.
+
+The last combined check through `lane_lean.py` passed 184 axiom reports,
+73 scanner controls, three set-inference checks and both tuple-map
+regressions. Its supporting sources predate the latest guard changes.
+With the raised size limit, `Tr.Expr` and `BodyQuantLookup` also built
+directly. The remaining import graph needs verification on a full cache.
+
+## Checkpoint 10, membership and expression composition
+
+[BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)
+combines the probe order and the scanner's operand visits.
+`scannedMembership` derives the two dispatch charges and a positive
+operand budget. `probeBits_eq` proves that testing both recorded layouts
+selects the same branch as the translator's first available bit width.
+
+* A range supplies separate scans for the lower and upper endpoints.
+  Checkpoint 13 derives ordinary dispatch from the two surviving writes.
+* With a fixed bit width, a nonempty set is translated directly from
+  indexed elements. `bitSetTerm` recovers positive element fuel and
+  supplies unsuffixed integers and their negations. `literalChildren`
+  removes the right operand premise entirely for a literal set of such
+  integers. Empty sets still go through ordinary expected translation.
+* Other membership checks use a common element layout and the actual
+  scan of the set. The checker may have evaluated either side first.
+
+[BodyQuantSound](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantSound.lean)
+now derives `BodySound.Expressions` from `ExpressionInputs`.
+`ValueInputs.cases` discharges plain set literals, map literals and
+membership inside `BodyExpr.Cases.remaining` using the reached parent,
+lookup and scan facts and the child premises. Changed expectations,
+the other pending expressions, observation laws and action probes remain
+inputs. The selected result is conditional on these and the remaining
+statement and layout premises.
+
+The focused combined check through `lane_lean.py` passed 181 axiom
+reports, 56 scanner controls, the three set-inference checks and the
+two tuple-map regressions. It used all 12 quantifier modules and the
+audit script with cached checker and scanner dependencies. The hosted
+build checks full imports.
+
+## Checkpoint 9, set and map literals
+
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+connects the checker loops to the literal proofs. Both parents start
+from `ExprReached`, a plain expectation, the surviving type write and a
+successful scan at the same occurrence.
+
+* `scannedSetLiteral` uses the recorded layout to distinguish an empty
+  set from an empty map. An unsupported empty type goes to the
+  scanner's `emptyLiteralType` limit. For nonempty sets, `elementVisit`
+  identifies the actual checker call. With no expected element type,
+  `sameTypeAt` can check a later element first and reuse it by index.
+  `ElementCheck.reused` retains that call and the unchanged state at the
+  skipped iteration. `fresh` retains the call with the expectation after
+  the preceding elements.
+* `scannedMapLiteral` uses `pairVisit` to split the checker at the
+  source index. The key runs after the exact preceding pairs. The
+  value runs in the key's output state. Translation can require the
+  value either in the caller or under the generated entry binding.
+* `setVisits` and `mapVisits` recover the list terminator charge and
+  the allowance at each index. Repeated entries receive distinct
+  allowances even when both spans and expressions agree.
+
+The remaining child proofs must provide the terms at the final element,
+key and value layouts, including sibling coercions and the guarded map
+value. These parents do not assume a translation of the whole literal.
+
+The focused combined check through `lane_lean.py` passed 173 axiom
+reports, 48 scanner controls and both tuple-map regressions. A separate
+focused checker test verified that empty braces alone need context,
+the search chooses the first typed element after them and all three
+elements check as Boolean sets. The combined check used the cached
+checker and scanner with the current quantifier sources. Hosted CI
+checks the full imports.
+
+## Checkpoint 8, selected action composition
+
+[BodyQuantSound](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantSound.lean)
+connects the quantifier-side action results to `BodyLayout.families`.
+`soundOfChildren` proves `Sound (checkedBodies BodyLayout.Source)`
+conditionally. It takes the selected input and the state layout from
+the shared proof. The frozen statements and scanner are unchanged.
+
+* `actionChildren` derives the statement family's `PendingChildren`.
+  `any` gets the actual binder and body visits. `random` gets the two
+  checked operands and its receiver separation from the statement path.
+  The other syntax goes to the remaining tail cases.
+* `AnyPrefix.scanContext` proves that ordinary binder writes and map
+  picks preserve the scanner's caller. `armReturn` handles the extra
+  checker level on a non-block branch. The arm premise now supplies
+  `ChainChildren` for a conditional and `LeafChildren` otherwise.
+  Each arm still gets its own prefix and the run to the same exit.
+* `bindingChildren` derives `ActionLetChildren`. The ordinary
+  `one_of` child supplies a set. The maps case uses the scanned key
+  and value operands and the indexed picks. The proof recovers the
+  checker owner from the frame after checking the argument.
+
+The remaining premises include computed endpoints, expression cases,
+let lookups, right-hand sides, action calls and other tails, and the
+local domain, pick and block children. This result alone does not yet
+reproduce the three admitted models.
+
+The focused combined check through `lane_lean.py` passed 164 axiom
+reports, 34 scanner controls and both tuple-map regressions. It included
+all 11 quantifier modules, the selection and layout declarations used by
+the proof and the statement-family composition through `57fff076`.
+The underlying checker and scanner cache predates the latest merged
+changes. Hosted CI checks the full module imports.
+
+## Checkpoint 7, action scans and map picks
+
+[BodyQuantLookup](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLookup.lean)
+recovers the costs of `any` at arbitrary fuel. With `k` units the scan
+requires at least the binder count plus two. After a prefix of length
+`i`, the singleton domain gets `k-1-i`. A map draw gets `k-2-i`.
+Every arm or the step block gets `k-2` minus the binder count. Even
+when there are no arms, the last call to `trAny` must fit.
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+proves `scannedAny` at `BodyStmt.TailChildren`. It takes the checker
+entry, continuation and scope exit from the reached action. The
+checker prefix length selects the binder's scan by index. The two
+dispatch tests agree. An ordinary binder uses the scanner's caller
+context and translates in the updated scope. For a map draw the name
+write follows the checked domain and pattern recording. The proof
+constructs the suffix frame after the actual picks.
+
+`scannedDraw` uses the same pick argument for the map branch of
+`one_of`. At a draw with fuel `n+1`, the key and value sets get `n`.
+For `j` concrete keys the scan gives `j < n` and, when nonempty, checks
+the value set at `n-j`. [ClosedPicks](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantActions.lean)
+now requests each translation at exactly `n-1-i` after the first
+`i` temporary writes. It no longer requires all environments preserving
+the live variables. `PickInputs` still requires agreement of the
+source enumeration with successful target enumeration, freshness,
+and a child proof at each actual prefix. A symbolic draw never
+requests a concrete count or a repeated read.
+
+The scanner controls in [WholeBodyQuantTest](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+cover empty arms, one literal arm, a Boolean binder, repeated arms,
+and a map domain with duplicate or distinct Boolean keys. With the
+same value set the last two thresholds are 11 and 12 respectively.
+
+The combined-source check through `lane_lean.py` passed 159 axiom
+reports, 34 scanner controls and both tuple-map regressions. This uses
+the current quantifier modules and cached checker and statement support
+from before the changes through `fed6a707`. The hosted fragment build
+at checkpoint 6 exposed a name collision with `Records.Frame` outside
+that combined source. The parent now names `BodyStmt.Frame` and
+`BodyStmt.TupleLet.Input` explicitly.
+
+## Checkpoint 6, action children
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+proves `scannedRandom` at the statement family's `LeafChildren` interface.
+For a random step with fuel `k + 1`, the domain value and the value block
+both get `k`. The domain child receives the actual `exprAt` returning a
+set. From its post-frame and the checked name write the proof builds
+the frame for the block and preserves receiver separation. The value
+block is checked against the state type.
+
+For `any` arms, list membership and a successful branch check used to
+suffice to request a child. In a focused checker experiment, two visits
+to the same Boolean literal starting in unit 0 both finished in unit 0.
+Checking that literal independently in unit 1 succeeded too. The old
+child hypothesis could request this unrelated check.
+
+[BodyQuant](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuant.lean)
+now records the earlier arms and their checker run in `ArmPrefix`.
+`anyArms`, `anyBinders` and `anyStep` give the child that prefix, its own
+check and the remaining run to the parent's final state before scope
+exit. The `repeatedArm` regression proves both existence and uniqueness
+of the second pre-state for two equal arms, ruling out the unit change.
+
+The random child translations and domain post-frame remain inputs.
+The next action obligations include recovering the `any` binder and arm
+allowances from the scan and instantiating map draws at each pick.
+
+The focused combined-source check through `lane_lean.py` verified
+152 axiom reports, 22 scanner controls and both tuple-map regressions.
+The quantifier sources match this checkpoint. As at checkpoint 5, the
+checker and statement dependencies predate the merged endpoint changes
+through `880db371`. Full dependency verification remains with hosted CI.
+
+## Checkpoint 5, choice and sum parents
+
+[BodyQuantLookup](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLookup.lean)
+recovers the single simple name required by `choose` and `sum`.
+At parent fuel `k + 2`, `namedScan` gives the domain loop `k + 2`
+and its operand and the block scan `k`. The translator uses `k + 1`
+for `trBlockAt`. The extra unit pays for the result type check.
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+derives `BodyExpr.Ready` for each uncoerced parent. Both proofs follow
+the checked name write and construct a frame at the target chosen by
+`quantVar`. For `scannedChoose` the result layout comes from the
+only binder and the predicate is checked against Bool.
+
+The sum checker accepts sets and sequences. For an expression domain
+the checker uses no expected type. Given survival of that expression's
+type slot, `TypeWrite.agreement` recovers the exact type. A sequence
+would contradict `sumNotSequence`. The remaining run checks as a set
+binder with the same starting state, returned types and final state.
+A type domain uses the same checker call in either mode.
+
+`scannedSum` recovers the numeric result and both body frames. Only
+the recursive body has the accumulator. The second domain visit keeps
+the original variable environment and uses the recursive function
+environment. `SumInputs` retains both block translations and the second
+domain hypothesis. The caller must still supply freshness of the
+accumulator, the domain post-frame, pattern history and recursive
+child proofs. Neither visit supplies the other one's fuel.
+
+[WholeBodyQuantTest](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+checks the five-to-six fuel boundary for a negated choice predicate
+and three-to-four for a sum with an integer literal. Empty, tuple and
+multiple binders fail the scan. Holding the name and domain visitor
+fixed, a recorded set reaches the body and a recorded sequence fails
+specifically with `sequenceSum`.
+
+The combined-source check through `lane_lean.py` passed all 149
+axiom reports, 22 scanner controls and both tuple-map regressions.
+It used the ten current quantifier modules and `Tr.Expr`. The checker
+cache and the support sources for `CheckerIndexVisits`, `BodyStmtOrdered`
+and `BodyStmtCommitted` predate the bound changes through `212b8192`.
+The hosted build must still check that dependency graph.
+
+## Checkpoint 4, comprehension parents
+
+[BodyQuantLookup](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLookup.lean)
+proves that a successful non-sequence domain loop reaches the end.
+`setScan` excludes the zero-binder case and recovers both the projection
+and optional filter. `mapShape` reduces every scanned map comprehension
+to one matching name or a tuple that passed `keyMatches`.
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+combines these scans with the reached checks. Each parent below yields
+`BodyExpr.Ready` for an occurrence with no outer coercion. The table
+uses the parent fuel `n` and binder count `m`.
+
+| Parent | Checked child and allowance |
+| --- | --- |
+| `scannedSet` | Both filter and projection receive `n - 1 - m` at the same final union prefix. The value check starts after the filter. |
+| `scannedMapName` | The domain expression receives `n - 2` and the expected set type when one is supplied. The value receives `n - 1` after the checked name write. |
+| `scannedTupleMap` | The key receives `n - 1 - m` at the final union prefix. The value receives `n - 2 - m` after the completed `KeyPrefix` in the second scope. |
+
+`reachedLayout` derives the parent's `tyAt` read from the surviving
+post-check type slot. Compatibility suffices for the layout.
+`tupleRead` uses the recording flag preserved by the binder pass and
+the absence of a key expectation to recover the exact tuple type.
+
+`visitScope` follows the expression path to the enclosing statement.
+At a graph root, it recovers the state entry from the committed history.
+The statement moves preserve the active declaration and the empty list
+of recursive functions. The same path supplies receiver separation,
+tuple targets and spare let and pattern slots. The Boolean parent
+uses these facts too.
+
+The parent rules still require the surviving expression slots, pattern
+history, domain post-frames, recursive children and outer probe hypotheses.
+The tuple rule also needs lexical restoration and freshness of `mapKey`.
+These are local composition results. The enclosing induction must still
+connect them to selection, handle coercions and reproduce the whole-model
+regressions.
+
+The `experimental-whole-batch` audit includes thirteen scanner controls.
+At six units two Boolean binders permit a constant projection. Adding
+a negated filter needs seven. A single Boolean name needs four units
+for a map and five for a set. At nine units the two-field key fits but
+the doubly negated value needs ten. Three invalid shapes exercise a
+mismatched name, an extra binder and an empty tuple.
+
+The combined-source check through `lane_lean.py` ran these controls,
+both tuple-map regressions and 145 axiom reports. It used this checkpoint's
+ten family modules and `Tr.Expr` with checker dependencies cached at
+`d649aac1`, before `26740da7` added bound retention. The hosted build
+still needs to verify the full module graph.
+
+## Checkpoint 3, binder induction and pattern lookup
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+proves `scannedBoolean` for both `all` and `exists`. The inputs include
+a reached expression, its successful value scan and the child hypotheses
+below. The result is `BodyExpr.Ready` at the parent. For each suffix,
+`LocalBinders` fixes the checker prefix and `QuantPrefix` fixes the
+translation from the caller, including its actual environment and lets.
+The body receives the checked Boolean block at that final prefix.
+
+[BodyQuantLookup](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLookup.lean)
+recovers the scan at the prefix length, so two equal binders at different
+indices do not share an allowance. At scan fuel `n + 2`, the binder and
+its pattern receive `n + 1`, the domain receives `n`. A typed domain
+needs at least two units there. This pays for `boolDomain` directly.
+An expression domain uses the actual `exprAt` run returning a set.
+The scan inversion excludes sequence mode, which can finish early.
+
+`patternLookup` follows the recorded write through `PatternTrail`.
+An ordinary write replaces the entry, while an instance write keeps
+the first entry. Either way, a disagreement leaves a conflict in the
+corresponding table. The successful pattern site check rules it out.
+`patternRestored` checks that writing Int, Bool and Int at a specialized
+site still leaves a conflict.
+
+`binderWrite` recovers the name or tuple transition. For a tuple the
+checker binds the slot twice, once before entering `letPatternAt` and
+again inside it. `tupleBinding` uses the statement family's ordered
+projection proof and removes the older alias without changing any
+lookup. `tupleAliasShadow` checks a component named `Some` followed
+by one named `(tuple)`. The latter wins over the alias.
+
+`scannedAnyOrdinary` uses the singleton scan for an ordinary action
+binder. `scannedUnionChildren` builds `UnionChildren` from the indexed
+union scan. Both use `BinderScan.separated`, which permits a change of
+environment preserving live variables before the pattern write.
+
+The focused combined-source run through `lane_lean.py` verified the
+tuple-map controls and 133 axiom reports in
+[WholeBodyQuantTest](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean).
+It included the ten family sources, `Tr.Expr` and the updated
+`CheckerIndexVisits` from `16fc746d`. Cached `BodySites` and `BodyLimits`
+still had private `explainLayout` and `scanRoot` respectively. The full
+module build remains a hosted check.
+
+### Tuple-map value scope
+
+At `1308417a`, the value child ranged over every matching frame with
+source-name separation. Two such frames could never follow the actual
+key projections. One added `K` to the constant stack. The other placed
+an integer receiver in the temporary for the next wildcard let.
+
+[BodyQuantKeys](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantKeys.lean)
+now starts `KeyPrefix` in the caller's deeper scope with the key alias.
+Each field advances the index, consumes the next name and extends the
+target environment with the type at that index. `KeyValue` requires
+the completed prefix with the layout list obtained from the checked
+tuple. `KeyPrefix.consts` preserves the constant stack. `KeyPrefix.spare`
+preserves the caller's available let and pattern slots.
+
+`tupleValueContexts` proves that both fabricated contexts meet the old
+hypotheses, that neither has the required prefix, and that the actual
+two-field context does. The audit also runs `trAt` on both versions
+of each example. The real context translates `K` and the block returning
+`self` after a Boolean wildcard let. The fabricated contexts produce
+the constant cycle and block type errors respectively.
+
+### Remaining premises
+
+* The enclosing induction must supply the local scan from selection,
+  the domain post-frame and the recursive expression, non-Boolean
+  type-domain and block hypotheses. A tuple also needs the slot invariant
+  and a fresh binder temporary in the actual target context.
+* `PatternHistory` needs the trail from the recorded occurrence to the
+  final state and absence of a specialized pattern entry for an ordinary
+  read. A successful site check alone cannot choose the right table.
+* Map draws still need the pick induction. A union probe still needs its
+  own budget and preservation proof. The cache, range and other expression
+  observations below remain open. This checkpoint does not derive
+  `checkedSound` or the three whole-model regressions.
+
+## Structural proofs from checkpoint 2
+
+The conditional lemmas below cover the composition of checked children.
+They do not establish `checkedSound`. The parent induction must still
+supply the child calls, observations and budgets at the selected visit.
+The checkpoint 1 example script at `ef2c36da` has been retired. Its
+[case inventory](#enumeration-from-the-checker) is preserved below.
+Removing the examples discharges no obligation.
+
+| Cases | Where the proof proceeds | What remains to instantiate it |
+| --- | --- | --- |
+| Boolean quantifiers and binder lists | [BodyQuantBinders](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantBinders.lean) uses `LocalBinders.enter`, `walkBinders` and `boolean`. The initial frame comes from the reached expression. Each step changes the bound environment before resuming. | `scannedBoolean` discharges `BinderChildren` under the history, child and slot premises above. |
+| `any`, `random`, `one_of` and map draws | [BodyQuantActions](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantActions.lean) carries the reached continuation through `anyStep`, `random` and `oneOf`. `picks` follows all indexed choices before folding the updates. | The map branch of `AnyChildren`, the annotation and element layout in `ActionLetChildren.draw`, and the value block after the random draw need their child proofs. `ClosedPicks` needs the initial count to fit, fresh slots and a value-set proof at **each** remaining budget. |
+| Set comprehensions | [BodyQuantSets](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantSets.lean) extracts the optional filter and projection from the scoped check. `setComprehension` uses the checked element layout and follows the pattern lets twice. `unionBinders` handles all nonempty binder lists. | The final occurrence needs a coherent `tyAt` read and `Projection` at the updated frame. `scannedUnionChildren` needs the domain hypotheses and the outer probe budget and preservation at each nonfinal binder. |
+| Map comprehensions | `checkedMapName` follows the expected key and value types through the single-name scope, including the checked key write. [BodyQuantKeys](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantKeys.lean) follows the second scope for a tuple **key**. `tupleNames` derives the name order from `keyMatches`. `tupleMapRun` recovers both scopes, and `keyArity` counts the checked tuple components so the second scope writes every name. `tupleMap` combines the first union with `keyBody`, which installs the key alias and projects the fields in order. | For a single name, supply the domain, observation and child in the reached frame. For a tuple, transport the key recording to `checkTy`, prove freshness and lexical restoration after the first scope, and supply the domain, key and value children. The names in the second scope do not use a tuple **pattern**. |
+| Literals, `maps` and range values | [BodyQuantValues](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantValues.lean) indexes each element or entry by position, including repeated keys. `interval` uses expression descent. | `Elements` and `Entries` require sibling joins and narrowed children. `mapsScan` proves the intrinsic has no recorded declaration. The effective literal layout and coercion records must survive later checks. |
+| Membership and methods | [BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean) distinguishes the literal probe, left-driven inference and right-driven probe. `membership` selects a bit-vector, ordinary set or direct range. `declaredContains` dispatches before `containsKey`. | Supply `ProbeTerms` from those child runs and coherent width records. `containsScan` supplies the resolution branch. The receiver type write and actual declaration invocation remain obligations. |
+| Range domains, `choose` and `sum` | `recordedBound` and `rangeDomain` compose both stored endpoints. `choose` and `sum` compose the single-name children. | The bound owner, adjustment, range equality and substituted cache laws below stay open. `SumBody` needs the recursive visit in the extended function environment as well as the ordinary visit. |
+
+For `any`, `LocalBinders` tracks the checker prefix and `AnyPrefix`
+tracks the corresponding translator steps from the reached caller.
+Both the next domain and the final body require both witnesses.
+Ordinary steps use the actual `bindPat` result and ordered pattern lets.
+`separatedNameBinding` preserves receiver separation for a name.
+`tupleBinding` preserves it for ordered tuple writes. Map steps
+reuse the caller environment for symbolic keys and fold the indexed
+pick writes for closed keys before binding the map.
+
+[BodyQuantQuote](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantQuote.lean)
+proves `closedCount` by induction on the literal type and component lists.
+The final fold in `picks` reuses the initial enumeration length after all
+pick variables have been introduced. The scanner must still account for
+the initial count. The joint visit rule for repeated reads is unchanged.
+
+Since #500, a map literal can emit a runtime duplicate-key test. The
+value child in `Entries` now follows the selected branch at the
+actual prefix, as described in checkpoint 16. The suffix resumes
+in the original scope. Success of translation says nothing about whether evaluation
+later rejects a duplicate key.
+
+The gate recipe `experimental-whole-batch` builds each module and runs
+[WholeBodyQuantTest](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean).
+At `321e757f`, hosted `lean-full` run `50084521089` verified all 86
+checkpoint 2 reports, including both receiver regressions. The audit
+rejects dependencies outside the three standard axioms.
+At `df838cfb`, hosted `experimental-fragment` run `50062778882` built all
+eight family modules and verified 82 reports, including `anyShadowsInt`.
+That run then failed in the separate Plant fixture. The compatibility
+fix from `8074b681` aligns its match temporary and the mutation control
+with the translator. No model-specific result is used in the induction.
+
+## Tuple maps after checkpoint 2
+
+`checkedTupleMap` uses the two scopes from one reached checker run.
+The first goes through `unionBinders` with the tuple as its projection.
+The second starts after leaving the first. Its value child sees the
+key alias and all the field writes. Neither scope rechecks the key.
+
+With `n` units after map dispatch and `m` binders, the key receives
+`n - m` and the value receives `n - m - 1`. The last union binder
+projects directly. The field writes use an extra dispatch at the empty
+suffix. `tupleBudget` recovers both allowances from the value scan.
+`tupleValueBoundary` checks that with two fields and three units the
+empty suffix exhausts the value allowance and the scan refuses it.
+
+## Nonfinal set binders after checkpoint 2
+
+`outerBinder` in [BodyQuantSets](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantSets.lean)
+takes the actual domain and pattern results. It consumes the induction
+hypothesis at one suffix. Typed binders and symbolic fallback use the
+caller environment. Successful enumeration of an expression domain adds
+`mapDomain` before the binder write and the ordered pattern lets.
+
+The induction in `unionBinders` pairs each singleton checker run with
+the actual translator writes in `UnionPrefix`. A nonfinal step needs
+the budget for its probe before advancing. The suffix after the last
+binder asks for the filter and value at the same allowance, without
+another call to `trUnion`. `twoBinderProjection` checks both writes
+and the final allowance. The scan excludes a comprehension with no
+binders under `emptySetOf`.
+
+`unionBase` also covers the last binder, which skips the outer probe.
+`unionPreserves` needs freshness only when the temporary is installed.
+`unionNameBinding` moves the frame there before applying the checked
+write. `unionSlots` distinguishes the expression, typed and final cases
+and verifies that a source-name write leaves the temporary intact.
+
+`outerProbe` proves that quotation cannot introduce a fuel failure.
+For a closed expression domain, `closedDomain` and `closedBudget`
+give the exact cost of the separate `tyDom` visit. Bool and atom types
+cost one. Each enclosing set adds two, including when the powerset is
+symbolic. `nestedProbeBudget` checks the cutoff at four and five units.
+The parent must derive the numeric bound from the scan, show that the
+typed probe has enough fuel, and provide the selected suffix frame.
+`outerRetryBoundary` tests exhaustion and ordinary refusal with the
+same probe at zero and one. `outerBoolName` applies the composition
+lemma at a typed Boolean binder using just the ordinary name write.
+
+## Accepted request for outer set binders
+
+The shared change in `51a77fe9` adds `Mode.union` and checks the outer
+enumeration separately. Its graph controls cover both sides of the
+boundary, the second outer binder, tuple keys and unaffected dispatches.
+The counterexample below describes the pre-change scan.
+
+At `0c62d74a` (whole-bodies `d4d62457`), a nonfinal expression binder in
+a set comprehension can exhaust the type enumeration inside `trUnion`.
+The scan pays for the domain expression but misses this second computation.
+The case uses ordinary names, distinct spans and no constructors.
+
+### Counterexample
+
+Bind `xs = {{{true}}}` in `State::next`, spend 989 guards, then bind
+`out = {true for i in xs, j in xs}` and return `self`. The first binder's
+type is `Set (Set Bool)`. The [checker](../../formal/Surface/Surface/Check/Expr.lean#L927)
+checks both domains, recording the element type of each. The
+[domain scan](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyDomains.lean#L169)
+visits each local path at its own allowance. Both succeed.
+
+The following trace is by reduction of the definitions. The graph check
+has not run. The local guard denied the slot file before Lean started.
+
+| Guards | Fuel before final let | `tr` | `trUnion` | Outer `tyDom` | Current scan | Translation |
+| ---: | ---: | ---: | ---: | ---: | --- | --- |
+| 988 | 10 | 7 | 6 | 5 | success | success |
+| 989 | 9 | 6 | 5 | 4 | success | `exhausted` |
+
+* [Step translation](../../formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L309)
+  starts at 1000. The first ordinary action let spends two units on the
+  suffix. Each guard spends one. At 989 guards the final let runs
+  `trBlockA 9 → trLet 8 → trLetValue 7 → tr 6 → trUnion 5`.
+* The [set comprehension scan](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLimits.lean#L476)
+  gives the two local reads 3 and 2 units respectively. Each needs two
+  for `tr` and `trPath`. The projection gets `trAt 3`. The statement
+  suffix still has 7 units. All three value visits and the tail fit.
+* [`closedValues`](../../formal/Pipeline/Pipeline/Surface/Tr/Cx.lean#L257)
+  returns true through both set layers. For the outer expression binder,
+  [`trUnion`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L1008)
+  tries to enumerate the type before guarding each instance by domain
+  membership. The chain is `tyDom 4 (Set (Set Bool)) → typeDom 3 (Set Bool)
+  → tyDom 2 (Set Bool) → typeDom 1 Bool → tyDom 0 Bool`.
+  [`tryTranslation`](../../formal/Pipeline/Pipeline/Surface/Tr/Cx.lean#L272)
+  propagates exhaustion. Only an ordinary refusal can select the symbolic
+  union. With 988 guards the same chain reaches `tyDom 1 Bool`.
+
+This fixture uses the existing [graph and guard helpers](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L33)
+in `WholeBodyLimitsTest`. Run the two cases with `checkNextFuel` in
+`experimental-whole-batch`. With the proposed scan the 989-guard case
+should report `BodyFuel` at the first binder. On the current scan the
+expected failure is a missing fuel site paired with translation exhaustion.
+
+```lean
+private def outerSets (count : Nat) : Graph :=
+  let yes := Expr.mk (.bool true) ⟨530,534⟩
+  let a := Expr.mk (.set [yes]) ⟨529,535⟩
+  let b := Expr.mk (.set [a]) ⟨528,536⟩
+  let xs := Expr.mk (.set [b]) ⟨527,537⟩
+  let put := Stmt.let_ (.mk (.path (path "xs" 510)) ⟨510,512⟩) none xs ⟨506,538⟩
+  let first := Binder.mk (.mk (.path (path "i" 17030)) ⟨17030,17031⟩)
+    (.in_ (ref "xs" 17035)) ⟨17030,17037⟩
+  let last := Binder.mk (.mk (.path (path "j" 17040)) ⟨17040,17041⟩)
+    (.in_ (ref "xs" 17045)) ⟨17040,17047⟩
+  let value := Expr.mk (.bool true) ⟨17021,17025⟩
+  let comp := Expr.mk (.setOf value [first,last] none) ⟨17020,17048⟩
+  let save := Stmt.let_ (.mk (.path (path "out" 17008)) ⟨17008,17011⟩)
+    none comp ⟨17004,17049⟩
+  let stmts := put :: guardStmts count ++ [save]
+  graph (ty "Int" 45) (some (.mk (.int 1) ⟨114,115⟩))
+    (nextBody := some (.mk stmts (.mk .selfValue ⟨17120,17124⟩) ⟨500,17126⟩))
+
+#eval show IO Unit from do
+  for count in [988,989] do
+    let site := if count == 989 then some (⟨17030,17037⟩ : Span) else none
+    checkNextFuel s!"outer sets after {count} guards" (outerSets count) site fun st =>
+      st.patTy.get? (0,17030,17031) == some (.set (.set .bool)) &&
+      st.patTy.get? (0,17040,17041) == some (.set (.set .bool))
+```
+
+### Proposed change and impact
+
+Charge the [outer enumeration](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L1034)
+only where the scanner follows `trUnion`, including tuple-keyed `mapOf`.
+For a nonfinal `in_` binder with `closedValues t = true`, let `n` be
+the allowance at that binder before dispatch. Check `n - 1` for
+[`tyDom`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L745).
+The closed types end at Bool or atoms and need one unit there, plus two
+per enclosing set through [`typeDom`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L824).
+Report the existing `BodyFuel` at the binder if that allowance falls short.
+
+The last binder only builds a comprehension. Boolean quantifiers and
+`any` also use the shared domain scanner but do not run this enumeration.
+Keep those budgets unchanged. No change to the translator, selection,
+checker, judgments or conservative joint visit rule is needed.
+
+## Resolved request for empty any dispatch
+
+The shared change in `6568cd91` charges the final dispatch for empty arms
+and adds the two graph controls. The following report describes the
+earlier scan.
+
+At `2e7661e1` (whole-bodies `43fd9ebc`), an empty `any` can pass the
+action scan with one unit left. Translation needs two. This blocks the
+`any` case of [`BodyStmt.LeafChildren`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtAction.lean#L71)
+without involving a pattern, constructor, cache or lookup.
+
+### Counterexample
+
+Take `e = Expr.mk (.any [] (.arms [])) sp`. The
+[step checker](../../formal/Surface/Surface/Check/Expr.lean#L2984) enters
+scope, checks the empty binder list and visits zero arms. The graph
+judgment includes this case even though `any` is rejected as a value.
+
+* [`walk`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLimits.lean#L511)
+  checks that the action fuel is positive, then calls `action` with zero.
+  In the [`any` branch](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLimits.lean#L364)
+  both loops are empty. Natural subtraction gives `left = 0`, and no
+  child checks that allowance. Thus `Scanned 1000 c 1 (.action e)` holds
+  for every scanner context `c`.
+* [`StepTerms`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtAction.lean#L39)
+  now requires `∃ a, trAny 0 Φ Γ cx F alg out [] (.arms []) = .ok a`.
+  [`trA 1`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L1349)
+  makes exactly that call. [`noAnyFuel`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuant.lean#L73)
+  gives `fuelErr` before arm dispatch. At two units, [`anyEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuant.lean#L59)
+  instead gives `.ok (alg.any [])`.
+
+The following fixture uses the [`WholeBodyLimits` graph helper](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L33)
+and distinct expression spans. It places the boundary in `State::next`
+of `demo` with the production budget.
+
+```lean
+private def emptyAny (count : Nat) : Graph :=
+  let guards := (List.range count).map fun i =>
+    let n := 600 + 16*i
+    Stmt.require (.mk (.bool true) ⟨n+8,n+12⟩) ⟨n,n+13⟩
+  let tail := Expr.mk (.any [] (.arms [])) ⟨17120,17124⟩
+  graph (ty "Int" 45) (some (.mk (.int 1) ⟨114,115⟩))
+    (nextBody := some (.mk guards tail ⟨500,17126⟩))
+```
+
+[`stepIn`](../../formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L309)
+starts `trBlockA` at 1000. Each guard spends one on the suffix.
+With 998 guards the last guard enters `trAt 2` and checks `true` at
+one unit. The empty statement suffix enters `trBlockA 2`, hence
+`trA 1`. This also satisfies the existing strict bound `998 < 999`.
+The table follows by reduction of the fuel rules. The graph fixture
+has not been executed.
+
+| Guards | Action fuel | Current scan | Translation | Requested scan |
+| ---: | ---: | --- | --- | --- |
+| 997 | 2 | success | empty choice | success |
+| 998 | 1 | success | `exhausted` | `BodyFuel` at ⟨17120,17124⟩ |
+
+### Proposed change and impact
+
+In `BodyLimits.action`, after scanning the binders, check
+`budget c e.sp (n - bs.length) "any"` for `.arms []`. This is the
+allowance for the final `trAny` call. Checking `left` there would reject
+the 997-guard control because it already subtracts that last unit.
+Keep the existing scans for nonempty arms and blocks so they retain
+their child diagnostics.
+
+Use the existing `BodyFuel` tag. No change to selection, `Reached`,
+the checker, the translator or the joint visit rules is needed. The
+reviewed fix should check both fixtures through `Check.checkModel` with
+recording, `roots`, `scan` and `stepActOf` in `experimental-whole-batch`.
+This would let the induction justify the positive allowance required by
+the empty-arm base case instead of assuming it at a reached action.
+
+## Checkpoint 1
+
+[BodyQuant](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuant.lean)
+works inside the [F0019 checked-body proof](whole-bodies.md). The
+`experimental-whole-batch` recipe in `formal/Pipeline` builds the completed
+proofs. [WholeBodyQuantTest](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+audits their dependencies against `propext`, `Classical.choice` and `Quot.sound`.
+At `ef2c36da` the unfinished examples were isolated outside the gate.
+The starting points are successful runs of the checker and
+`BodyLimits.roots st = .ok rs`. Selection supplies occurrence and declaration
+uniqueness. It does not identify the observations made by an arbitrary
+intermediate checker state.
+
+## Enumeration from the checker
+
+The 37 distinct outer alternatives of
+[exprBodyAt](../../formal/Surface/Surface/Check/Expr.lean#L776) include
+`set`, `map`, `setOf`, `mapOf`, `range`, `quant`, `any` and `random`.
+Membership, method calls and choices also enter through `binary`, `method`,
+`call` and the action statement checker. The relevant nested
+[constructors](../../formal/Surface/Surface/Syntax.lean#L38) are
+`Quant.{all,exists_,choose,sum}`, `Binder.mk`,
+`Domain.{in_,type}`, `AnyBody.{arms,block}`, `BinaryOp.in_`,
+`TypeExprKind.range` and `Stmt.let_`. There is no separate `contains`
+or `one_of` constructor.
+
+The last column records the open branches in the checkpoint 1 examples.
+The rows separate the recursive helpers from their callers.
+
+| Checker entry | Cases and obligations | Open at checkpoint 1 |
+| --- | --- | ---: |
+| [bindersAt](../../formal/Surface/Surface/Check/Expr.lean#L2374), Boolean quantification | Empty list passes the block through. For `in_` and `type`, recover the pattern type, extend the quantifier scope and instantiate the suffix at the new environment. | 2 |
+| [stepAt](../../formal/Surface/Surface/Check/Expr.lean#L2984), `any` | Empty binders lead to a block or ordered arms, including zero arms. Cons splits expression domains into ordinary draws and `maps` draws. Type binders use finite domains. | 3 |
+| [setOf](../../formal/Surface/Surface/Check/Expr.lean#L927), `trUnion` | Zero binders give `EmptySetOf`. Split each domain constructor at the last binder. There the optional Boolean filter and value share scope. Earlier binders use closed expansion, guarded expansion or symbolic union. | 4 |
+| [set and map literals](../../formal/Surface/Surface/Check/Expr.lean#L893) | Empty braces admit set and map layouts, subject to `EmptyLiteralType`. Empty pairs require a map. Nonempty sets infer a common element. Maps join keys and values independently in entry order. | 4 |
+| [callExprAt](../../formal/Surface/Surface/Check/Expr.lean#L1468), `maps` | Two positional sets produce a set of maps. Check intrinsic dispatch before using the result as a domain. | 1 |
+| [exprBodyAt](../../formal/Surface/Surface/Check/Expr.lean#L989), `quant` | `all` and `exists_` check a Boolean block. `choose` returns the binder type. `sum` returns Nat on Nat and Int on Int or an interval. The last two require one name (`QuantifierBinder`). A checked sequence sum hits `SequenceSum`. Set sums have closed and symbolic paths. | 4 |
+| `setOf` wrapper | Recover the checked set layout and any conversion at the expression span. | 1 |
+| [mapOfAt](../../formal/Surface/Surface/Check/Expr.lean#L2489) | One matching name uses `domainWantAt`. An ordered tuple of at least two matching names checks the key and value in separate scopes. A failed `keyMatches` gives the `MapKey` condition. | 2 |
+| [binaryAt](../../formal/Surface/Surface/Check/Expr.lean#L1748), `in_` | Literal set with a fixed-width or Int probe, left-driven inference, right-driven direct range, right-driven ordinary set. Keep Nat probe erasure separate from the domain type. | 4 |
+| [methodExprAt](../../formal/Surface/Surface/Check/Expr.lean#L1566) | `contains` needs a declared or pure method or the checker rejects it. Only `contains_key` has the intrinsic map rule. Preserve declaration precedence in both cases. | 2 |
+| [range value](../../formal/Surface/Surface/Check/Expr.lean#L978) and [range type](../../formal/Surface/Surface/Check/Expr.lean#L355) | Value endpoints share the same Int budget. Type endpoints use the stored unit and effective upper adjustment. The lower adjustment must be false. | 2 |
+| [random](../../formal/Surface/Surface/Check/Expr.lean#L2979) | Draw from a set, check the value block at the state type, then resume the continuation. | 1 |
+| [stepStmtAt](../../formal/Surface/Surface/Check/Expr.lean#L2869), `one_of` | One positional set and one name. Split ordinary draws from `one_of(maps(d,r))`. Check `ChoiceName`, `AnnotationScope` and `NatChoice` before resuming the suffix. | 2 |
+| **Total** | **15 local examples** | **32** |
+
+The checker rejects `any`, `random` and `one_of` in value position and
+rejects `all` and `exists_` as steps. The shared binder loop accepts a
+single name or a tuple, records the pattern and forbids a later expression
+domain from reading an earlier tuple part. Only the sequence
+comprehension and sum paths pass the sequence flag. Sequence construction belongs to the
+[sequence rule](whole-body-rules.md#expression-rules).
+
+## Structural results
+
+`bindersRun` equates the generalized loop at empty accumulators with
+`Check.bindersAt`. `bindersCons` recovers the intermediate checker state,
+types and tuple parts. `bindersInduction` uses both domain constructors
+and keeps checker depth fixed. `scopeBinders` exposes the state entering
+the continuation and the scope restoration. `booleanRun`, `armsRun` and
+`anyBlockRun` identify the corresponding scoped checks.
+
+`anyArms` uses the actual branch checks in order. Its child hypothesis
+works for any action algebra, including the predicate interpretation.
+`quantNil`, `anyBlock`, `anyEmpty`, `boolDomain`, `emptySetElements` and
+`emptyMapEntries` cover the translation bases. `noUnion` gives the
+translator equation on zero binders. `rangeValue` composes two already
+translated endpoints when the outer site has no conversion. The checked
+occurrence still needs its own conversion proof.
+
+## Budgets and open laws
+
+For an allowance of `n+1` at the named
+[translator](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L1054),
+the following are the child arguments. Each child must pass its own
+positive-fuel check. Sibling budgets are independent.
+
+| Parent | Child allowance |
+| --- | --- |
+| `trQuant` or ordinary `trAny`, cons | `n` for the domain, pattern and suffix. A value domain enters `tr` one step below `binderDom`. A type domain enters `typeDom` there. |
+| `trQuant` or `trAny`, nil | `n` for `trBlockAt`, `trBlockA` or every `trA` arm. An empty arm list needs no child. |
+| `trUnion` | `n` for the domain, binding and inner union or final filter and value. An enumeration probe can fall back to the symbolic union. |
+| [`trAt`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L480) on a set of bitvectors | A nonempty literal enters `trListAt` at `n`. Element `i` (zero-based) gets `n-1-i` and the empty suffix needs `n > items.length`. An empty literal enters `tr` at `n` to recover its type. |
+| `tr` on an uncoerced range, choice or sum | `n` for both endpoint checks, or for the domain and body independently. A type range descends through `typeDom`, `tyDom`, `trBound`, then `trAt` with the stored unit and recording owner, locals and receiver cleared. |
+| `trOneOfMaps` | `n` for keys, values and the first `trPicks`. With `j` closed keys, the final empty pick needs `n > j`. For positive `j` the tightest value-set check receives `n-j`. The continuation retains the enclosing caller's allowance. |
+
+[JointTrace](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/JointTrace.lean)
+at `040c2a70` uses `Visits.noUnsafe` and `TraceCovered.confirmed`.
+`domainInconclusive` rules out a successful visit at a queued domain,
+including at zero fuel. A retry, repeated value read or shared bound
+cannot supply a single-visit certificate. Inconclusive is not a body limit.
+The source proof still has to account for each applicable route, including
+`BodyFuel`, `UnenumerableType`, `ProductSize` and `OpenEnumeration`.
+
+The [cache comparison](whole-cache-coherence.md) merged at `60ab6b09`
+checks selected semantic indexes against fresh resolution. The following
+applications to intermediate checker states and translations stay open
+pending review.
+
+* Effective expression, coercion and resolution observations
+  survive subsequent writes with independent ordinary and instance fallback.
+  Absent intrinsic writes must stay absent. Conflicts use `SiteConflict`.
+* A stored constant bound has the resolved declaration owner, including
+  imported aliases. Range type equality preserves both effective endpoints
+  and the exclusive adjustment.
+* Alias and constant cache hits under substitution agree with fresh
+  resolution in declaration scope, independently of caller bindings.
+  This includes binder types and choice annotations.
+* Closed values and cardinalities agree with the applicable enumeration
+  strategy, including symbolic fallback and fresh environments.
+
+## Round 9 reachability
+
+[BodyReached](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyReached.lean)
+provides the frozen source judgment. `selectedTrace` applies
+`checkedReached` to the successful recording check. For a requested
+signature, it obtains a dispatch position and extracts the first committed
+visit of that key from the same history. The two positions can differ.
+It exposes the item, unit, signature, committed entry and bracketed
+`BlockTrace`. The proof uses [BodyDispatch](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyDispatch.lean)
+to derive `RootLookup` from selection and `Tables`.
+The [checker lemmas](checker-lemmas.md) supply callable coverage and
+declaration preservation for the selected run.
+
+At the [statement boundary](induct-stmt.md#deriving-statement-visits)
+the local cases consume `ValueReached` or `ActionReached` and the shared
+frame, scope and continuation. They use the following projections.
+
+* `Operand` distinguishes predicate tails, value lets, guards, matching
+  guards, ordinary step lets, choice domains and action value tails.
+  It keeps the annotation and negative action probe where applicable.
+  The [statement index](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyCases.lean) already excludes the outer block wrapper.
+  The allowance for a direct expression in a guard is two below the
+  block allowance. An ordinary action let passes through `trLet` and
+  `trLetValue`, spending three before the unannotated expression.
+* `guardOperand` recovers the expression check and the checked suffix
+  at its post-state. `anyVisit` derives scope entry, the binder run,
+  the block or arm checks and scope exit from a reached action tail.
+  Both use `StmtReached.plain` under selection. The guard case also
+  uses the head effect to carry `structLets = false` into the suffix.
+  `choiceSuffix` applies `Move.choice` and `actionSuffix` under the
+  post-frame and live-variable preservation required for the draw.
+* `LocalValue` keeps the raw and effective values, recording boundary,
+  expectation and layout of the same operand. `LocalBlock` relates a
+  checked child block to its consumer. `LocalBinders` retains the
+  prefix run, type and tuple history, scope and remaining allowance.
+  Its `bound` environment starts at the outer scope. Each suffix uses
+  the updated environment after the binder and its ordered pattern lets.
+  `extendBinder` proves that applying these writes on both sides preserves
+  extension. `LocalBinders.frame` transports the updated scope to the
+  suffix. The range-type case starts in a reached `any` binder.
+
+`anyShadowsInt` checks the ordinary `bindPat` rule when a Boolean `any`
+binder shadows an integer local. The new target reads as Bool. Requiring
+the suffix to extend the original integer binding gives a contradiction.
+At `1a8965c2`, `AnyChildren` also admitted an unrelated context where
+`x` denoted the integer receiver in `any x: Bool { self }`.
+`anyRejectsCapture` shows that the write destroys the receiver frame
+and that this context cannot enter the new path. `anyReachesShadow`
+constructs the path and post-frame for a distinct receiver, checking
+that the local reads as Bool and the receiver still reads as Int.
+
+With ICR #7 at `471ff780`, [bindersAt](../../formal/Surface/Surface/Check/Expr.lean#L2426)
+writes the tuple slot before `letPatternAt`. On the translator side,
+[bindPat](../../formal/Pipeline/Pipeline/Surface/Tr/Pattern.lean#L268)
+uses `matchBinding` with the binder temporary. Its ordered writes treat
+a path as a source name even when it spells a constructor. The
+[pattern scan](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyDomains.lean#L40)
+reserves constructor lookup for tests and reports `StructPattern` for
+a named struct binding. `tupleBinding` relates the initial slot and
+the ordered projections to the suffix frame.
+The tuple map key case uses two scopes of names and bypasses this step.
+
+The regression theorems `noMissingSelf`, `noBoolBlockAtInt`,
+`noBoolResultAtInt` and `noBoolActionAtInt` exclude a missing receiver,
+a Boolean block with an integer expectation or layout, and a Boolean
+action with an integer return handler. The last one uses the statement
+family's `noBoolToIntReturn` directly.
+
+The checkpoint 1 examples stopped at direct statement operands and binder
+subproblems. The mutual induction still needs descent into nested uses,
+scope and fuel transport, general continuations, lookup agreement and
+the named limit split. Reproducing the three admitted models through
+`checkedSound` remains open.

@@ -1,0 +1,325 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyProbeInputs
+import Pipeline.Surface.Tr.Whole.Records.BodyTypedChain
+import Pipeline.Surface.Tr.Whole.Records.BodyMemberSlots
+import Pipeline.Surface.Tr.Whole.Records.BodySingleSlots
+
+/-! F0019, #440. Reduce missing-record paths through checked operands
+and conditional branches, including match scrutinees. Keep the remaining
+path to the original error. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
+open _root_.Surface
+open _root_.Surface.Check (St)
+open BodyHistory
+open BodyLimits (ScanCx Problem)
+
+namespace Operand
+variable {b a z : St} {l r e : Expr} {sp : Span} {d : Nat} {c : ScanCx}
+
+theorem recordedPair {v w left right}
+    (reg : Region c b z e false) (pair : Pair l r e)
+    (first : (Check.exprAt d l left).run b = .ok (v,a))
+    (last : (Check.exprAt d r right).run a = .ok (w,z))
+    (good : Index.Good (Index.extent b) left)
+    (dest : Index.Good (Index.extent a) right) :
+    ValueRecording c l ∧ ValueRecording c r := by
+  obtain ⟨one,two⟩ := reg.split pair (interval first good) (interval last dest)
+  exact ⟨one.checked first good,two.checked last dest⟩
+
+theorem rangePair {closed} (ok : ValueRecording c (.mk (.range l r closed) sp)) :
+    ValueRecording c l ∧ ValueRecording c r := by
+  obtain ⟨_,_,_,_,_,body,_,reg⟩ := Region.body ok
+  rw [Check.exprBodyAt.eq_def] at body
+  simp only [_root_.Surface.Expr.k] at body
+  obtain ⟨_,_,first,rest⟩ := bindRun body
+  obtain ⟨_,_,last,done⟩ := bindRun rest
+  cases done
+  exact recordedPair reg .range first last (Index.Good.some (Index.Nominal.scalar (by trivial)))
+    (Index.Good.some (Index.Nominal.scalar (by trivial)))
+
+theorem indexPair (ok : ValueRecording c (.mk (.index l r) sp)) :
+    ValueRecording c l ∧ ValueRecording c r := by
+  obtain ⟨d,_,_,_,_,body,_,reg⟩ := Region.body ok
+  obtain ⟨base,a,k,_,first,domain,last⟩ := BodyExpr.indexRun body
+  apply recordedPair reg .index first last Index.Good.none
+  have key : Index.Good (Index.extent a) base.ty :=
+    ((Index.step d).exprAt _ _ Index.Good.none (Index.Extent.refl _) reg.valid first).2.2
+  apply Index.Good.some
+  generalize eq : base.ty = t at key domain
+  cases domain with
+  | seq => exact Index.Nominal.scalar (by trivial)
+  | map => exact (Index.Good.mapTy key).1
+
+end Operand
+
+namespace ValueRecording
+variable {g : Graph} {m : String} {c : ScanCx} {e : Expr} {i n j : Nat}
+  {leaf : Child} {p : Problem}
+
+/-- The next recursive case must have a smaller scanner depth. In
+particular the expected-type edge alone would not justify recursion. -/
+inductive Paired : ExprKind → Prop where
+  | logic (op : BodyExpr.Logical o) : Paired (.binary o l r)
+  | direct (ordinary : Operand.Direct o l) : Paired (.binary o l r)
+  | chain (kind : Operand.Chain.Typed o) : Paired (.binary o l r)
+  | arithmetic (kind : BodyExpr.Arithmetic o) (same : BodyExpr.sameLeft o l = true) :
+      Paired (.binary o l r)
+  | index : Paired (.index l r)
+  | range : Paired (.range l r closed)
+
+theorem Paired.binary {op l r} (other : op ≠ .in_) : Paired (.binary op l r) := by
+  have arith : ∀ o, BodyExpr.Arithmetic o → Paired (.binary o l r) := by
+    intro o kind
+    by_cases same : BodyExpr.sameLeft o l = true
+    · exact .arithmetic kind same
+    · cases kind <;> exact .direct (Bool.eq_false_iff.mpr same)
+  cases op with
+  | in_ => contradiction
+  | implies | and | or => exact .logic (by simp [BodyExpr.Logical])
+  | add | mul | div | rem => exact arith _ (by constructor)
+  | sub | union | intersect | concat => exact .chain (by constructor)
+  | eq | ne | lt | le | gt | ge | xor | shl | shr => exact .direct trivial
+
+theorem paired {kind sp} (ok : ValueRecording c (.mk kind sp)) (form : Paired kind)
+    (path : ChildPath i (.job c n (.value (.mk kind sp))) j leaf)
+    (gap : Frontier p j leaf) :
+    ∃ k f y, k < i ∧ ValueRecording c y ∧ ChildPath k (.job c f (.value y)) j leaf := by
+  cases form with
+  | logic logic => exact ok.logical logic path gap
+  | arithmetic kind same => exact ok.arithmetic kind same path gap
+  | chain kind => exact Operand.Chain.throughChain kind ok path gap
+  | direct ordinary =>
+    obtain ⟨left,right⟩ := ok.binary ordinary
+    obtain ⟨k,rfl,steps⟩ := Operand.binaryStep ordinary.other path gap
+    rcases steps with ⟨_,tail⟩ | ⟨_,tail⟩
+    · exact ⟨k,_,_,Nat.lt_succ_self _,left,tail⟩
+    · exact ⟨k,_,_,Nat.lt_succ_self _,right,tail⟩
+  | index | range =>
+    obtain ⟨left,right⟩ := (by first | exact Operand.indexPair ok | exact Operand.rangePair ok :
+      ValueRecording c _ ∧ ValueRecording c _)
+    obtain ⟨k,rfl,steps⟩ := Operand.twoStep (by constructor) ⟨_,_,rfl⟩ path gap
+    rcases steps with ⟨_,tail⟩ | ⟨_,tail⟩
+    · exact ⟨k,_,_,Nat.lt_succ_self _,left,tail⟩
+    · exact ⟨k,_,_,Nat.lt_succ_self _,right,tail⟩
+
+theorem lookup {kind sp} (ok : ValueRecording c (.mk kind sp))
+    (hc : Check.checkModel g m true = .ok c.st)
+    (gap : Frontier p i (.job c n (.value (.mk kind sp))))
+    (bad : Child.run i (.job c n (.value (.mk kind sp))) = .error p) :
+    (∃ path args fields base, kind = .struct path args fields base) ∨ CompoundForm kind := by
+  have stuck := gap
+  cases gap with
+  | path form missing loc why => exact False.elim (form.remaining ok hc bad missing why)
+  | compound form => exact .inr form
+  | record => exact .inl ⟨_,_,_,_,rfl⟩
+  | emptyType => exact False.elim (ok.checkedValue.noLiteral stuck)
+  | nonValue form => exact False.elim (ok.checkedValue.isValue form)
+  | missing _ _ why => cases why <;> exact False.elim (ok.scrutinee.2 stuck)
+
+/-- Action predicates use actionCallAt for the first argument. -/
+inductive Named : ExprKind → Prop where
+  | ordinary {p : _root_.Surface.Path} (enabled : Check.pathText p ≠ "enabled")
+      (steps : Check.pathText p ≠ "steps_to") : Named (.call (.mk (.path p) sp) args)
+  | specialized {p : _root_.Surface.Path} : Named (.call (.mk (.genericPath p ts (some mem)) sp) args)
+
+theorem Named.children {kind sp k child} (named : Named kind)
+    (ok : ValueRecording c (.mk kind sp))
+    (edge : ChildEdge i (.job c n (.value (.mk kind sp))) k child) :
+    ∃ p args, i = k+1 ∧ Requirements.NamedChild c p args child ∧
+      ∀ {name x}, Arg.mk name x ∈ args → ValueRecording c x := by
+  cases named with
+  | ordinary enabled steps =>
+    obtain ⟨lt,need⟩ := Arguments.edgeOf enabled steps edge
+    exact ⟨_,_,lt,need,fun hit => Arguments.namedArgument ok enabled steps hit⟩
+  | specialized =>
+    obtain ⟨lt,need⟩ := Specialized.edgeOf ok edge
+    exact ⟨_,_,lt,need,fun hit => Specialized.argument ok hit⟩
+
+theorem namedOrPredicate {f args s} (ok : ValueRecording c (.mk (.call f args) s))
+    (plain : ¬ ActionPredicate.Form (.call f args)) : Named (.call f args) := by
+  obtain ⟨d,_,_,_,_,body,_,_⟩ := Operand.Region.body ok
+  rw [Check.exprBodyAt.eq_def] at body
+  dsimp only [Expr.k] at body
+  cases d with
+  | zero => rw [Check.callExprAt] at body; contradiction
+  | succ d =>
+    rw [Check.callExprAt.eq_def] at body
+    dsimp only at body
+    split at body
+    · rename_i eq
+      cases f
+      cases eq
+      exact .specialized
+    split at body
+    · rename_i eq
+      cases f
+      cases eq
+      exact .ordinary (fun h => plain (.predicate (.inl h))) (fun h => plain (.predicate (.inr h)))
+    contradiction
+
+/-- Keep the actual unresolved suffix, including the child's exact
+context. The local case has no unresolved path, collection or match.
+The depth bound permits restarting descent at a checked callee. -/
+inductive Remaining (c : ScanCx) (cap j : Nat) (leaf : Child) : Prop where
+  | lookup {kind sp n} (ok : ValueRecording c (.mk kind sp))
+      (same : leaf = .job c n (.value (.mk kind sp)))
+      (notLength : ¬ MethodVisit.Length kind)
+      (notPredicate : ¬ ActionPredicate.Form kind)
+      (form : (∃ path args fields base, kind = .struct path args fields base) ∨ CompoundForm kind) :
+      Remaining c cap j leaf
+  | probe {e k n} (lt : k < cap) (origin : ActionPredicate.Origin c e)
+      (run : ActionPredicate.Probe c e) (miss : BodyLimits.Failure.boundKey c e = none)
+      (path : ChildPath k (.job c n (.value e)) j leaf) : Remaining c cap j leaf
+  | callee {a : ScanCx} {n mode block k} (lt : k < cap)
+      (target : Requirements.CallTarget c.st (.job a n (.block mode block)))
+      (path : ChildPath k (.job a n (.block mode block)) j leaf) : Remaining c cap j leaf
+  | child {i : Nat} {kind sp n} (le : i ≤ cap) (ok : ValueRecording c (.mk kind sp))
+      (different : ∀ x xs, kind ≠ .match_ x xs) (other : ¬ ValueOperands.Form kind)
+      (notMember : ∀ l r, kind ≠ .binary .in_ l r)
+      (notLiteral : ∀ a : CollectionLiteral, kind ≠ a.kind)
+      (notConditional : ¬ Conditions.Form kind)
+      (notField : ∀ x f, kind ≠ .field x f)
+      (notMethod : ∀ x f args, kind ≠ .method x f args)
+      (notCall : ∀ f args, kind ≠ .call f args)
+      (edge : ChildEdge i (.job c n (.value (.mk kind sp))) k child)
+      (path : ChildPath k child j leaf) : Remaining c cap j leaf
+
+theorem memberChild {cap : Nat} {x y sp k child} (ok : ValueRecording c (.mk (.binary .in_ x y) sp))
+    (edge : ChildEdge i (.job c n (.value (.mk (.binary .in_ x y) sp))) k child)
+    (path : ChildPath k child j leaf) (gap : Frontier p j leaf)
+    (ih : ∀ {f e}, k < i → ValueRecording c e →
+      ChildPath k (.job c f (.value e)) j leaf → Remaining c cap j leaf) : Remaining c cap j leaf := by
+  obtain ⟨rfl,step⟩ := MemberVisit.edgeOf edge
+  obtain ⟨lhs,rhs⟩ := ok.membership
+  have source := MemberVisit.source (x := x) rhs
+  clear edge
+  generalize MemberVisit.right c x y = plan at step source
+  have next : ∀ {e f}, ValueRecording c e → ChildPath k (.expected c f e) j leaf →
+      Remaining c cap j leaf := by
+    intro e f hit tail
+    obtain ⟨_,rest⟩ := Operand.expected tail gap
+    exact ih (Nat.lt_succ_self _) hit rest
+  cases step with
+  | left => exact next lhs path
+  | lower => cases source with | range hit => exact next (Operand.rangePair hit).1 path
+  | upper => cases source with | range hit => exact next (Operand.rangePair hit).2 path
+  | @operand flag _ =>
+    cases source with
+    | operand hit =>
+      cases flag
+      · exact ih (Nat.lt_succ_self _) hit path
+      · exact next hit path
+  | entry row =>
+    cases source with
+    | literal hit =>
+      obtain ⟨_,_,item,rest⟩ := CollectionLiteral.itemRecording hit row path gap
+      exact ih (Nat.lt_succ_self _) item rest
+
+theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok c.st)
+    (path : ChildPath i (.job c n (.value e)) j leaf)
+    (gap : Frontier p j leaf) (bad : leaf.run j = .error p) :
+    Remaining c i j leaf := by
+  suffices ∀ cap, i ≤ cap → Remaining c cap j leaf from this i (Nat.le_refl _)
+  intro cap le
+  induction i using Nat.strongRecOn generalizing n e with
+  | ind i ih =>
+    have next : ∀ {k f y}, k < i → ValueRecording c y →
+        ChildPath k (.job c f (.value y)) j leaf → Remaining c cap j leaf :=
+      fun lt hit tail => ih _ lt hit tail (Nat.le_trans (Nat.le_of_lt lt) le)
+    obtain ⟨kind,sp⟩ := e
+    by_cases pair : Paired kind
+    · obtain ⟨_,_,_,lt,child,rest⟩ := ok.paired pair path gap
+      exact next lt child rest
+    by_cases conditional : Conditions.Form kind
+    · obtain ⟨_,lt,hit⟩ := Conditions.reduce conditional ok path gap
+      cases hit with
+      | value child tail => exact next lt child tail
+      | block body tail =>
+        obtain ⟨_,_,_,less,hit,rest⟩ := body.descend tail gap
+        exact next (Nat.lt_trans less lt) hit rest
+    by_cases length : MethodVisit.Length kind
+    · cases length with
+      | range len =>
+        obtain ⟨lo,hi⟩ := Operand.rangePair (MethodVisit.receiver ok)
+        obtain ⟨_,_,lt,tail⟩ := MethodVisit.lengthPath len path gap
+        exact tail.elim (next lt lo) (next lt hi)
+    by_cases predicate : ActionPredicate.Form kind
+    · obtain ⟨_,_,_,lt,step⟩ := ActionPredicate.reduce predicate ok path gap
+      rcases step with ⟨origin,run,tail⟩ | ⟨hit,tail⟩
+      · obtain ⟨_,_,_,rfl,rfl,edge,rest⟩ := run.dispatch tail gap
+        have smaller := Nat.lt_of_succ_lt lt
+        have below := Nat.lt_of_lt_of_le smaller le
+        rcases run.follow edge rest gap with ⟨miss,more⟩ | ⟨_,_,val,more⟩ | ⟨_,_,_,target,more⟩
+        · exact .probe below origin run miss more
+        · exact next smaller val more
+        exact .callee below target more
+      exact next lt hit tail
+    cases path with
+    | here => exact .lookup ok rfl length predicate (ok.lookup hc gap bad)
+    | down edge rest =>
+      by_cases branch : ∃ x xs, kind = .match_ x xs
+      · obtain ⟨x,xs,rfl⟩ := branch
+        obtain ⟨depth,child⟩ := MatchSlot.source (act := false) edge
+        cases depth
+        rcases child with ⟨_,rfl⟩ | ⟨_,_,_,_,hit,rfl⟩
+        · exact next (Nat.lt_succ_self _) ok.scrutinee.1 rest
+        obtain ⟨_,tail⟩ := Operand.expected rest gap
+        exact next (Nat.lt_succ_self _) (ValueArms.recorded ok hit) tail
+      by_cases form : ValueOperands.Form kind
+      · cases form with
+        | digits =>
+          obtain ⟨_,h⟩ := Operand.edgeOf .digits edge
+          cases h
+        | index => exact False.elim (pair .index)
+        | range => exact False.elim (pair .range)
+        | binary other => exact False.elim (pair (.binary other))
+        | projection | unary =>
+          obtain ⟨_,_,lt,hit,tail⟩ :=
+            Operand.Single.step (by constructor) ok (.down edge rest) gap
+          exact next lt hit tail
+      by_cases member : ∃ l r, kind = .binary .in_ l r
+      · obtain ⟨l,r,rfl⟩ := member
+        exact memberChild ok edge rest gap next
+      by_cases literal : ∃ a : CollectionLiteral, kind = a.kind
+      · obtain ⟨rfl,_,rfl,entry⟩ := CollectionLiteral.fromEdge literal edge
+        obtain ⟨_,_,item,tail⟩ := CollectionLiteral.itemRecording ok entry rest gap
+        exact next (Nat.lt_succ_self _) item tail
+      by_cases field : ∃ x f, kind = .field x f
+      · obtain ⟨x,f,rfl⟩ := field
+        obtain ⟨rfl,step⟩ := FieldVisit.edgeOf edge
+        have receiver := FieldVisit.receiver ok
+        cases step with
+        | direct =>
+          obtain ⟨_,tail⟩ := Operand.expected rest gap
+          exact next (Nat.lt_succ_self _) receiver tail
+        | receiver => exact next (Nat.lt_succ_self _) receiver rest
+        | body _ target => exact .callee (Nat.lt_of_succ_le le) target rest
+      by_cases method : ∃ x f args, kind = .method x f args
+      · obtain ⟨x,f,args,rfl⟩ := method
+        obtain ⟨rfl,need⟩ := MethodVisit.edgeOf edge
+        cases Requirements.methodChildren need with
+        | receiver => exact next (Nat.lt_succ_self _) (MethodVisit.receiver ok) rest
+        | lower range len | upper range len =>
+          cases x
+          cases range
+          exact False.elim (length (.range len))
+        | actual hit =>
+          obtain ⟨_,_,_,arg,tail⟩ := hit.value rest gap
+          exact next (Nat.lt_succ_self _) (Arguments.methodArgument ok arg) tail
+        | body _ target => exact .callee (Nat.lt_of_succ_le le) target rest
+      by_cases call : ∃ f args, kind = .call f args
+      · obtain ⟨_,_,rfl⟩ := call
+        obtain ⟨_,_,rfl,step,recorded⟩ := (namedOrPredicate ok predicate).children ok edge
+        cases step with
+        | actual hit =>
+          obtain ⟨_,_,_,arg,tail⟩ := hit.value rest gap
+          exact next (Nat.lt_succ_self _) (recorded arg) tail
+        | value arg => exact next (Nat.lt_succ_self _) (recorded arg) rest
+        | body _ target => exact .callee (Nat.lt_of_succ_le le) target rest
+      exact .child le ok (fun x xs eq => branch ⟨x,xs,eq⟩) form
+        (fun l r eq => member ⟨l,r,eq⟩) (fun a eq => literal ⟨a,eq⟩) conditional
+        (fun x f eq => field ⟨x,f,eq⟩) (fun x f args eq => method ⟨x,f,args,eq⟩)
+        (fun f args eq => call ⟨f,args,eq⟩) edge rest
+
+end ValueRecording
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

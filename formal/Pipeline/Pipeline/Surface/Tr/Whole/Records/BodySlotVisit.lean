@@ -19,7 +19,7 @@ private theorem localInput (h : Rest r s) (j : Job) :
   cases j
   · exact h.atUnit _
   · exact h.restore (by
-      simp [Mode.ofState,Job.localState,home,h.within,h.instance_,h.synthetic,quiet]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+      simp [Mode.ofState,Job.localState,home,h.within,h.instance_,h.synthetic,quiet]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (.plain rfl)
 
 private theorem localOutput (h : Rest r v.before) (run : Completed v) :
     ∃ z, v.job.definition.run (v.job.localState v.before) = .ok ((),z) ∧
@@ -34,7 +34,7 @@ private theorem localOutput (h : Rest r v.before) (run : Completed v) :
     intro out keep
     exact keep.restore (by
       change { Mode.ofState z with cur := b.cur } = _
-      rw [keep.mode,h.cur]; rfl) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+      rw [keep.mode,h.cur]; rfl) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (.plain rfl)
   | instanceOf mb =>
     obtain ⟨z,eq,rfl⟩ := Pass.inUnitEffect (i := mb.unit)
       (f := Check.withSubst mb.subst (Check.defineMono mb)) (s := b) (t := t) (a := ()) run
@@ -46,28 +46,30 @@ private theorem localOutput (h : Rest r v.before) (run : Completed v) :
     intro out keep
     exact keep.restore (by
       change { Mode.ofState y with cur := b.cur } = _
-      rw [keep.mode,h.cur]; rfl) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+      rw [keep.mode,h.cur]; rfl) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (.plain rfl)
 
-private theorem marked {b o key} (h : State (quiet r (home j)) s) :
+private theorem marked {b o key} (outside : Outside r.reserved (localMode j key))
+    (h : State (quiet r (home j)) s) :
     State ⟨r,localMode j key⟩ {j.mark key s with selfTy? := o,body := b} := by
   cases j
   · exact h.restore (by
-      simp [Mode.ofState,Job.mark,localMode,h.cur,h.instance_,quiet,home]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+      simp [Mode.ofState,Job.mark,localMode,h.cur,h.instance_,quiet,home]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl outside
   · exact h.restore (by
-      simp [Mode.ofState,Job.mark,localMode,h.cur,quiet,home]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+      simp [Mode.ofState,Job.mark,localMode,h.cur,quiet,home]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl outside
 
 
 private theorem unmark {key} (h : State ⟨out,localMode j key⟩ s)
     (clear : j.clear.run s = .ok ((),t)) : State (quiet out (home j)) t := by
   cases j <;> cases clear
   · exact h.restore (by simp [Mode.ofState,h.cur,h.instance_,localMode,home])
-      rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (.plain rfl)
   · exact h.restore (by simp [Mode.ofState,h.cur])
-      rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (.plain rfl)
 
 /-- The body is the only phase allowed to switch the protected type.
 An owner lookup can instantiate generic declarations before scope entry. -/
 theorem transfer (h : Rest r v.before) (run : Completed v)
+    (allowed : ∀ q, blockAt v = some q → Outside r.reserved (localMode v.job q.key))
     (skip : blockAt v = none → r = out ∧ fact)
     (body : ∀ q, blockAt v = some q → State ⟨r,localMode v.job q.key⟩ q.start →
       ∀ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) →
@@ -114,22 +116,29 @@ theorem transfer (h : Rest r v.before) (run : Completed v)
     obtain ⟨⟨_,d⟩,done,reset⟩ := bindResult nested
     cases reset
     have actual := Pass.uncatch done (fun _ => ⟨_,rfl⟩)
-    obtain ⟨kept,extra⟩ := body q hit (marked before) d actual
+    obtain ⟨kept,extra⟩ := body q hit (marked (allowed q hit) before) d actual
     refine ⟨outside _ (unmark (key := q.key) ?_ clear),extra⟩
-    exact kept.restore kept.mode rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    exact kept.restore kept.mode rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl kept.outside
 
 
-theorem preserve {a : Target} (addr : Tracks a st r) (row : Line st v)
-    (free : a.charge v.job = 0) (run : Completed v)
-    (h : Rest r v.before) : Rest r v.after := by
-  refine (transfer (out := r) (fact := True) h run (fun _ => ⟨rfl,trivial⟩) ?_).1
+theorem preserveWhen (run : Completed v) (h : Rest r v.before)
+    (allowed : ∀ q, blockAt v = some q → Outside r.reserved (localMode v.job q.key))
+    (away : ∀ q, blockAt v = some q →
+      Good (⟨r,localMode v.job q.key⟩ : Focus) q.item.body) : Rest r v.after := by
+  refine (transfer (out := r) (fact := True) h run allowed (fun _ => ⟨rfl,trivial⟩) ?_).1
   intro q hit before z done
-  have good := addr.later row hit free
+  have good := away q hit
   have clean : Safe ⟨r,localMode v.job q.key⟩ (checkBlock q.sig q.item) := by
     unfold checkBlock
     split
     · exact Safe.stepBlock _ _ good
     · exact seq (Safe.fnBlock _ _ good) (fun _ _ => ret trivial)
   exact ⟨(clean before done).1,trivial⟩
+
+theorem preserve {a : Target} (addr : Tracks a st r) (row : Line st v)
+    (free : a.charge v.job = 0) (run : Completed v)
+    (h : Rest r v.before) : Rest r v.after :=
+  preserveWhen run h (fun _ _ => by rw [addr.unreserved]; exact .free)
+    (fun _ hit => addr.later row hit free)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots

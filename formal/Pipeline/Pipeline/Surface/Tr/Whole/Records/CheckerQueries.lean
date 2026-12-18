@@ -20,7 +20,7 @@ theorem Safe.noteRes a b : Safe (Check.noteRes a b) := by
   simp only [Check.noteRes,StateT.run_bind,StateT.run_get,pure_bind] at run
   repeat' first | split at run | solve | cases run
     <;> exact ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,
-      .same rfl rfl,id,(fun _ => .same rfl rfl rfl rfl rfl rfl rfl),.same rfl rfl,frame⟩
+      .same rfl rfl,id,(fun _ => .same rfl rfl rfl rfl rfl rfl rfl),.same rfl rfl,frame,rfl⟩
 
 theorem Safe.notePat a b : Safe (Check.notePat a b) := by
   unfold Check.notePat

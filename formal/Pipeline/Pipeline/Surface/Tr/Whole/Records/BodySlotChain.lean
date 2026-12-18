@@ -72,7 +72,7 @@ theorem chainQueue {n} (run : (queue n).run s = .ok (xs,t)) : Chain s t xs := by
   intro b prev mb ms z _ pre _
   refine pre.append (.next ?_ (.stop (.refl _)))
   intro r h
-  exact h.restore h.mode rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  exact h.restore h.mode rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl h.outside
 
 theorem sequence (p : Phases w) : Chain p.declared st w.visits := by
   have model : Link p.defined p.lowered := fun r h => (Safe.model (quiet r) h p.model).1
@@ -81,11 +81,47 @@ theorem sequence (p : Phases w) : Chain p.declared st w.visits := by
     rw [p.finished] at eq
     apply (show ∀ a : St, a = {p.drained with effects := st.effects} → Link p.drained a from ?_) st eq
     rintro a rfl r h
-    exact h.restore h.mode rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    exact h.restore h.mode rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl h.outside
   rw [p.visits]
   exact ((chainDirect p.calls).append (chainQueue p.first)).append
     (.prepend model (by simpa using (chainQueue p.second).append (.stop last)))
 
+/-- Reserve a whole resolution owner. Its type address is inactive in
+every visit, so the unit and span are immaterial. -/
+def reserve (key : String) : Address := ⟨0,some key,⟨0,0⟩,none,some key⟩
+
+theorem Chain.vacant {key : String} (h : Chain s t xs)
+    (jobs : ∀ v ∈ xs, Completed v ∧ ∀ q, blockAt v = some q →
+      (localMode v.job q.key).owner ≠ some key)
+    (input : Rest (reserve key) s) : Rest (reserve key) t := by
+  induction h with
+  | stop link => exact link _ input
+  | @next b c v vs link _ ih =>
+    obtain ⟨run,away⟩ := jobs _ (.head _)
+    apply ih (fun x i => jobs x (.tail _ i))
+    apply preserveWhen run (link _ input)
+    · intro q hit name eq
+      cases Option.some.inj eq
+      exact away q hit
+    · intro q hit
+      exact .inl fun live => False.elim (away q hit live.2)
+
+/-- No specialized resolution can mask an ordinary write, even when
+the name and the enclosing expression use different spans. -/
+theorem ordinaryVacant (p : Phases w) (inj : BodyLimits.SpanInjective st) (uniq : Pass.Unique st)
+    (mem : v ∈ w.visits) (hit : blockAt v = some q)
+    (plain : (localMode v.job q.key).owner = none) :
+    ∀ site, st.monoRes.get? (q.key,site) = none := by
+  let a := reserve q.key
+  have source : Rest a w.source := by
+    apply startAt (k := quiet a) w.input rfl
+    · rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
+      exact inj
+    · intro bad; contradiction
+  have first := ((Safe.declarations (quiet a)) source p.setup).1
+  have post := (sequence p).vacant (key := q.key)
+    (fun j other => ⟨w.completed j other,fun _ body => ordinaryExcludes p uniq mem hit plain other body⟩) first
+  exact post.vacant _ rfl
 
 variable {a : Target} {r : Address}
 

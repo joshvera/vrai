@@ -188,14 +188,45 @@ private theorem lookupTargets {b : Bool} :
   intro _
   exact Targets.branch (Targets.branch Targets.stopped Targets.pure) Targets.pure
 
+private theorem lookupSource {b : Bool} {child : Child} {r : Option Check.Res} :
+    ¬ (lookup (source c) s b).needs child ∧
+    ((lookup (source c) s b).yields r → resolved c s = r) := by
+  unfold lookup resolve
+  simp only [source,Bind.bind,next,Pure.pure,done,fault]
+  split <;> simp
+  cases b <;> split <;> simp [eq_comm]
+
+/-- A field has no explicit arguments. Only an invocation of its
+recorded derived function can leave the receiver's context. -/
+inductive FieldChild (c : ScanCx) (x : Expr) (f : Ident) : Child → Prop where
+  | direct : FieldChild c x f (.expected c fuel x)
+  | receiver : FieldChild c x f (.job c fuel (.value x))
+  | body {a : ScanCx} (read : resolved c f.span = some (.fn a.key))
+      (target : CallTarget c.st (.job a fuel (.block mode block))) :
+      FieldChild c x f (.job a fuel (.block mode block))
+
+theorem fieldChildren : Routes (FieldChild c x f) (field (source c) n x f) := by
+  intro child need
+  unfold field at need
+  rcases need with bad | ⟨r,hit,more⟩
+  · exact False.elim ((lookupSource (r := none)).1 bad)
+  have same := (lookupSource (child := child)).2 hit
+  dsimp only at more
+  split at more
+  · rcases more with rfl | ⟨_,_,inv⟩
+    · exact .receiver
+    cases invokeChildren inv with
+    | receiver hit => cases hit; exact .receiver
+    | argument hit | retry hit => contradiction
+    | body owner target => exact .body (by rw [owner]; exact same) target
+  cases more
+  exact .direct
+
 private theorem fieldTargets : Targets c (field (source c) n x f) := by
-  unfold field
-  apply Targets.bind lookupTargets
-  intro _
-  split
-  · refine Targets.bind (Targets.ask ?_) (fun _ => invokeTargets)
-    trivial
-  exact Targets.ask trivial
+  intro child need
+  cases fieldChildren need with
+  | direct | receiver => trivial
+  | body _ target => exact target
 
 private theorem namedTargets : Targets c (named (source c) n s x args p) := by
   unfold named
@@ -220,33 +251,213 @@ private theorem callTargets : Targets c (call (source c) n s x args) := by
   case h_3 => exact Targets.stopped
   all_goals exact Targets.bind Targets.pure (fun _ => namedTargets)
 
-private theorem receiverTargets {b : Bool} {r : Option Check.Res} :
-    Targets c (receiver (source c) n x f args b r) := by
+/-- Ordinary calls check the parameter destination. Intrinsics and
+recursive retries can ask for the actual at its recorded expectation. -/
+inductive Actual (c : ScanCx) (args : List Arg) : Child → Prop where
+  | expected {x : Expr} (hit : Arg.mk name x ∈ args) : Actual c args (.expected c fuel x)
+  | argument {x : Expr} (hit : Arg.mk name x ∈ args) : Actual c args (.argument c fuel ty x)
+
+inductive NamedChild (c : ScanCx) (p : _root_.Surface.Path) (args : List Arg) : Child → Prop where
+  | actual (hit : Actual c args child) : NamedChild c p args child
+  | value {x : Expr} (hit : Arg.mk name x ∈ args) : NamedChild c p args (.job c fuel (.value x))
+  | body {a : ScanCx} (read : resolved c p.span = some (.fn a.key))
+      (target : CallTarget c.st (.job a fuel (.block mode block))) :
+      NamedChild c p args (.job a fuel (.block mode block))
+
+private theorem payloadChildren {fs : List Check.Field} :
+    Routes (NamedChild c p args) (do
+      for (.mk _ a,f) in args.zip fs do (source c).ask (.argument c (n-2) f.ty a) rfl) := by
+  refine Routes.bind ?_ (fun _ => Routes.pure)
+  apply Routes.loop
+  rintro ⟨⟨_,_⟩,_⟩ hit _
+  exact Routes.bind (Routes.ask (.actual (.argument (List.of_mem_zip hit).1))) (fun _ => Routes.pure)
+
+private theorem namedChildren
+    (safe : resolutionClash c p.span = false →
+      (Check.pathText p ≠ "enabled" ∧ Check.pathText p ≠ "steps_to") ∨
+      (∃ key, resolved c p.span = some (.fn key)) ∨
+      (∃ t i, resolved c p.span = some (.ctor t i))) :
+    Routes (NamedChild c p args) (named (source c) n s x args p) := by
+  intro child need
+  unfold named at need
+  rcases need with bad | ⟨r,hit,more⟩
+  · exact False.elim ((lookupSource (r := none)).1 bad)
+  have read := (lookupSource (child := child)).2 hit
+  dsimp only at more
+  split at more
+  · cases invokeChildren more with
+    | receiver hit => contradiction
+    | retry hit => exact .actual (.expected hit)
+    | argument hit => exact .actual (.argument hit)
+    | body owner target => exact .body (by rw [owner]; exact read) target
+  · split at more
+    · exact payloadChildren more
+    contradiction
+  have clean : resolutionClash c p.span = false := by
+    apply Bool.eq_false_iff.mpr
+    intro clash
+    unfold lookup resolve at hit
+    simp only [clash,↓reduceIte,source,Bind.bind,next,Pure.pure,done,fault] at hit
+    simp at hit
+  rename_i notFn notCtor
+  rcases safe clean with ⟨enabled,steps⟩ | ⟨_,fn⟩ | ⟨_,_,ctor⟩
+  case inr.inl => exact False.elim (notFn _ (read.symm.trans fn))
+  case inr.inr => exact False.elim (notCtor _ _ (read.symm.trans ctor))
+  split at more <;> try contradiction
+  · cases more
+    exact .actual (.expected List.mem_cons_self)
+  · rcases more with rfl | ⟨_,_,rfl⟩
+    · exact .value List.mem_cons_self
+    · exact .value (List.mem_cons_of_mem _ List.mem_cons_self)
+
+theorem callChildren {sp} (enabled : Check.pathText p ≠ "enabled")
+    (steps : Check.pathText p ≠ "steps_to") :
+    Routes (NamedChild c p args) (call (source c) n s (.mk (.path p) sp) args) := by
+  intro child need
+  unfold call at need
+  dsimp only [_root_.Surface.Expr.k] at need
+  rcases need with bad | ⟨_,same,need⟩
+  · contradiction
+  cases same
+  exact namedChildren (fun _ => .inl ⟨enabled,steps⟩) need
+
+theorem genericChildren {sp ts mem}
+    (safe : resolutionClash c p.span = false →
+      (∃ key, resolved c p.span = some (.fn key)) ∨
+      (∃ t i, resolved c p.span = some (.ctor t i))) :
+    Routes (NamedChild c p args) (call (source c) n s (.mk (.genericPath p ts (some mem)) sp) args) := by
+  intro child need
+  unfold call at need
+  dsimp only [_root_.Surface.Expr.k] at need
+  rcases need with bad | ⟨_,same,need⟩
+  · contradiction
+  cases same
+  exact namedChildren (fun clean => .inr (safe clean)) need
+
+/-- Range length asks for the two endpoints instead of the receiver.
+For other methods the receiver and all actuals remain in the caller. -/
+inductive MethodChild (c : ScanCx) (x : Expr) (f : Ident) (args : List Arg) : Child → Prop where
+  | lower (range : x.k = .range lo hi closed) (len : f.text = "len") :
+      MethodChild c x f args (.expected c fuel lo)
+  | upper (range : x.k = .range lo hi closed) (len : f.text = "len") :
+      MethodChild c x f args (.expected c fuel hi)
+  | receiver : MethodChild c x f args (.job c fuel (.value x))
+  | actual (hit : Actual c args child) : MethodChild c x f args child
+  | body {a : ScanCx} (read : resolved c f.span = some (.fn a.key))
+      (target : CallTarget c.st (.job a fuel (.block mode block))) :
+      MethodChild c x f args (.job a fuel (.block mode block))
+
+private theorem receiverChildren {b : Bool} {r : Option Check.Res}
+    (read : resolved c f.span = r) :
+    Routes (MethodChild c x f args) (receiver (source c) n x f args b r) := by
   unfold receiver
-  refine Targets.bind (Targets.ask ?_) ?_
-  · trivial
+  refine Routes.bind (Routes.ask .receiver) ?_
   intro _
   split
-  · exact invokeTargets
-  apply Targets.branch
-  case' no => exact Targets.stopped
-  apply Targets.bind
-  case right => exact fun _ => Targets.pure
-  apply Targets.loop
-  rintro ⟨_,_⟩ _
-  refine Targets.bind (Targets.ask ?_) (fun _ => Targets.pure)
-  trivial
+  · intro child need
+    cases invokeChildren need with
+    | receiver hit => cases hit; exact .receiver
+    | retry hit => exact .actual (.expected hit)
+    | argument hit => exact .actual (.argument hit)
+    | body owner target => exact .body (by rw [owner]; exact read) target
+  refine Routes.branch ?_ Routes.stopped
+  refine Routes.bind ?_ (fun _ => Routes.pure)
+  apply Routes.loop
+  rintro ⟨_,_⟩ hit _
+  exact Routes.bind (Routes.ask (.actual (.expected hit))) (fun _ => Routes.pure)
+
+theorem methodChildren : Routes (MethodChild c x f args) (method (source c) n s x f args) := by
+  intro child need
+  unfold method at need
+  rcases need with bad | ⟨r,hit,more⟩
+  · exact False.elim ((lookupSource (r := none)).1 bad)
+  have read := (lookupSource (child := child)).2 hit
+  dsimp only at more
+  split at more
+  case' h_1 =>
+    rename_i lo hi closed range
+    split at more
+    · rename_i len
+      have name := eq_of_beq len
+      rcases more with rfl | ⟨_,_,rfl | ⟨_,_,bad⟩⟩
+      · exact .lower range name
+      · exact .upper range name
+      · contradiction
+  all_goals exact receiverChildren read more
+
+private theorem implicitLookup {b : Bool} (implicit : b = true) :
+    (∀ pos, ¬ (lookup (source c) s b).issue pos .missingRecord) ∧
+    (∀ r, (lookup (source c) s b).yields r → r = none) := by
+  subst b
+  unfold lookup resolve
+  simp only [source,Bind.bind,next,Pure.pure,done,fault]
+  split <;> simp
+  cases resolved c s <;> simp
+
+theorem enabled {sp id} (name : Check.pathText p = "enabled") :
+    let op := call (source c) n s (.mk (.path p) sp) [.mk id x]
+    (∀ pos, ¬ op.issue pos .missingRecord) ∧
+    (∀ child, op.needs child → child = .job c (n-1) (.action x)) := by
+  dsimp only [call,Expr.k,named]
+  have known := implicitLookup (c := c) (s := p.span) (b := inherited c
+    (.mk (.call (.mk (.path p) sp) [.mk id x]) s)) (by simp [inherited,Expr.k,name])
+  constructor
+  · rintro pos (bad | ⟨_,rfl,bad | ⟨r,hit,bad⟩⟩)
+    · contradiction
+    · exact known.1 _ bad
+    cases known.2 r hit
+    simp [name,source,require] at bad
+  rintro child (bad | ⟨_,rfl,bad | ⟨r,hit,need⟩⟩)
+  · contradiction
+  · exact False.elim ((lookupSource (r := none)).1 bad)
+  cases known.2 r hit
+  simpa [name,source,require] using need
+
+theorem stepsTo {sp id y other} (name : Check.pathText p = "steps_to") :
+    let op := call (source c) n s (.mk (.path p) sp) [.mk id x,.mk other y]
+    (∀ pos, ¬ op.issue pos .missingRecord) ∧
+    (∀ child, op.needs child → child = .job c n (.action x) ∨ child = .job c (n-1) (.value y)) := by
+  dsimp only [call,Expr.k,named]
+  have known := implicitLookup (c := c) (s := p.span) (b := inherited c
+    (.mk (.call (.mk (.path p) sp) [.mk id x,.mk other y]) s)) (by simp [inherited,Expr.k,name])
+  constructor
+  · rintro pos (bad | ⟨_,rfl,bad | ⟨r,hit,bad⟩⟩)
+    · contradiction
+    · exact known.1 _ bad
+    cases known.2 r hit
+    simp [name,source,require,Bind.bind,next] at bad
+  rintro child (bad | ⟨_,rfl,bad | ⟨r,hit,need⟩⟩)
+  · contradiction
+  · exact False.elim ((lookupSource (r := none)).1 bad)
+  cases known.2 r hit
+  simpa [name,source,require,Bind.bind,next] using need
+
+theorem rangeLength {lo hi closed} (len : f.text = "len")
+    (range : x.k = .range lo hi closed) :
+    (∀ pos, ¬ (method (source c) n s x f args).issue pos .missingRecord) ∧
+    (∀ child, (method (source c) n s x f args).needs child →
+      child = .expected c (n-1) lo ∨ child = .expected c (n-1) hi) := by
+  unfold method
+  simp only [range,len,beq_self_eq_true,↓reduceIte]
+  constructor
+  · rintro pos (bad | ⟨_,_,bad⟩)
+    · unfold lookup resolve at bad
+      simp only [source,Bind.bind,next,Pure.pure,done,fault] at bad
+      repeat' first | contradiction | simp at bad | split at bad
+    simp [source,Bind.bind,next,Pure.pure,done,require] at bad
+  rintro child (bad | ⟨_,_,hit⟩)
+  · exact False.elim ((lookupSource (r := none)).1 bad)
+  rcases hit with same | ⟨_,_,same | ⟨_,_,bad⟩⟩
+  · exact .inl same
+  · exact .inr same
+  · contradiction
 
 private theorem methodTargets : Targets c (method (source c) n s x f args) := by
-  unfold method
-  apply Targets.bind lookupTargets
-  intro _
-  split
-  case' h_1 =>
-    apply Targets.branch
-    · refine Targets.bind (Targets.ask ?_) (fun _ => Targets.bind (Targets.ask ?_)
-        (fun _ => Targets.pure)) <;> trivial
-  all_goals exact receiverTargets
+  intro child need
+  cases methodChildren need with
+  | lower | upper | receiver => trivial
+  | actual hit => cases hit <;> trivial
+  | body _ target => exact target
 
 theorem callsTargets {k : ExprKind} : Targets c (calls (source c) n s k) := by
   cases k <;> first | exact Targets.pure | exact fieldTargets | exact callTargets | exact methodTargets

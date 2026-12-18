@@ -96,8 +96,7 @@ private theorem beginMatch
   | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
   | succ n =>
     obtain ⟨node,arms,clear⟩ := separate (k := save (focus mode x.sp) u) rfl (fun m => costRoot m x) room
-    exact ⟨⟨atExpression h ⟨rfl,rfl⟩ rfl rfl node
-      (fun r => (BodyExpr.expectedResult r).1) first,d,none,b,sv,active,first⟩,arms,clear⟩
+    exact ⟨Slots.snapshot h active node first,arms,clear⟩
 
 theorem actionSnapshot
     (h : State (focus mode x.sp) b) (active : b.record = true)
@@ -141,10 +140,10 @@ theorem insideValue (first : (Check.exprAt d x none).run b = .ok (sv,u)) :
 
 theorem read {c : BodyLimits.ScanCx}
     (first : (Check.exprAt d x none).run b = .ok (sv,u))
-    (keep : u.record = true ∧ BodyStmt.TypeWrite.Survives c.toCx u x.sp) :
+    (keep : Saved c u x.sp) :
     BodyLimits.typed c x.sp = some sv.ty := by
-  have active := (((Pass.step d).exprAt _ _).run (b := true) first).record.symm.trans keep.1
-  obtain ⟨_,hit,_,same⟩ := BodyStmt.TypeWrite.agreement first active keep.2
+  have active := (((Pass.step d).exprAt _ _).run (b := true) first).record.symm.trans keep.active
+  obtain ⟨_,hit,_,same⟩ := BodyStmt.TypeWrite.agreement first active keep.stable
   rw [same rfl] at hit
   exact hit
 

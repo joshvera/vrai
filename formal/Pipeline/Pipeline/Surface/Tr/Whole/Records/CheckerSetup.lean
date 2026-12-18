@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyConstantRows
 import Pipeline.Surface.Tr.Whole.Records.CheckerDeclare
 
 /-! Turn source headers into an account of the actual ordinary visits.
@@ -83,6 +84,15 @@ theorem account (b : Book s js) (jobs : Direct s t xs js) (d : Unique t)
         rw [hk,hf,hu,ha]
         exact entry.2.2 a sig
 
+/-- Constant installation is the one setup transition that may change
+the constant table. The other environment components are unchanged. -/
+theorem installConstants (h : (Check.declareConsts false).run s = .ok ((),t)) :
+    Effect false s t ∧ Ledger s t ∧ (Located s → Located t) ∧
+      t.opaqueTys = s.opaqueTys ∧ Tables s t := by
+  rw [(BodyLayout.ConstantRows.install h).1]
+  exact ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,
+    .same rfl rfl,id,rfl,.same rfl rfl rfl rfl rfl rfl rfl⟩
+
 /-- Before declareTypes finishes, header resolution can still change.
 Start the ordinary book only once the type names are available. -/
 theorem setupWithLedger (ok : declarations.run s = .ok ([],t)) :
@@ -90,21 +100,24 @@ theorem setupWithLedger (ok : declarations.run s = .ok ([],t)) :
     (Located s → Located t) ∧ (Account s [] → Unique t → Book t (slots t (List.range t.units.size))) := by
   unfold declarations at ok
   obtain ⟨_,a,types,h⟩ := bindRun ok
-  obtain ⟨_,b,consts,h⟩ := bindRun h
+  obtain ⟨⟨⟩,b,consts,h⟩ := bindRun h
   obtain ⟨_,c,givens,h⟩ := bindRun h
   obtain ⟨_,d,defs,h⟩ := bindRun h
   obtain ⟨⟨⟩,e,calls,h⟩ := bindRun h
   obtain ⟨_,f,derived,h⟩ := bindRun h
   obtain ⟨_,g,specs,finish⟩ := bindRun h
   have init := Safe.declareTypes _ (.refl _) types
-  have pre := ((init.trans ((Safe.declareConsts _).progress consts)).trans
-    (Safe.checkGivens.progress givens)).trans (Safe.defineTypes _ (.refl _) defs)
+  obtain ⟨install,log,located,clear,_⟩ := installConstants consts
+  have definitions := (Safe.checkGivens.progress givens).trans (Safe.defineTypes _ (.refl _) defs)
+  have pre := (init.toEffect.trans install).trans definitions.toEffect
   have post : Progress true e t :=
     (((Safe.declareDerived.progress derived).trans (Safe.declareSpecs.progress specs)).trans
       (Safe.defineConsts.progress finish))
   have middle := (declare calls).after post
-  refine ⟨pre.ledger.trans middle.ledger,Eq.trans middle.trail.env.input pre.input,middle.flags.trans pre.flags,
-    middle.clear.trans pre.clear,middle.located ∘ pre.located,?_⟩
+  refine ⟨init.ledger.trans (log.trans (definitions.ledger.trans middle.ledger)),
+    Eq.trans middle.trail.env.input pre.input,middle.flags.trans pre.flags,
+    middle.clear.trans (definitions.clear.trans (clear.trans init.clear)),
+    middle.located ∘ definitions.located ∘ located ∘ init.located,?_⟩
   intro empty unique
   rw [middle.trail.env.units,middle.trail.env.slotsEq]
   have h := Book.start (empty.grow (pre.growth (middle.trail.unique unique).order))

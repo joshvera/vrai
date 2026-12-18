@@ -1,6 +1,7 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
-import Pipeline.Surface.Tr.Whole.Records.BodyPathWrite
+import Pipeline.Surface.Tr.Whole.Records.BodyConstantRows
+import Pipeline.Surface.Tr.Whole.Records.BodyValueDescent
 import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
 
 /-! F0019, #440. Check the first failure in a selected root before
@@ -631,6 +632,24 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
   let path : _root_.Surface.Path := ⟨[⟨"K",2,3⟩],⟨2,3⟩⟩
   let start := emptyContext.st
   let x := Expr.mk (.int 7) ⟨40,41⟩
+  -- Force the declaration schedule to follow a forward dependency.
+  let dep := Item.const ⟨⟨"N",0,1⟩,natName,some (.mk (.path path) ⟨2,3⟩),⟨0,4⟩⟩
+  let k : Ident := ⟨"K",10,11⟩
+  let source := fun value => Item.const ⟨k,natName,value,⟨9,43⟩⟩
+  let declared := fun value entries =>
+    let unit : Check.SrcUnit := { (default : Check.SrcUnit) with file := ⟨[dep,source value]⟩ }
+    (Check.declareConsts false).run {start with units := #[unit], model := { start.model with entries }}
+  for fromModel in [false,true] do
+    let .ok (_,checked) := declared (if fromModel then none else some x)
+        (if fromModel then [.const k x ⟨50,60⟩] else [])
+      | throw <| IO.userError "forward constant reference did not check"
+    let some row := checked.consts.get? "K"
+      | throw <| IO.userError "referenced constant is missing"
+    unless row.fromModel == fromModel && row.value.isSome &&
+        ((checked.consts.get? "N").bind (·.value)).isSome do
+      throw <| IO.userError "constant schedule lost a value or its owner"
+  let .error _ := declared none []
+    | throw <| IO.userError "constant without a value passed declaration checking"
   let item := { (default : Check.ConstDef) with value := some x, valueUnit := 1 }
   let st := { start with
     units := #[default,default]
@@ -654,6 +673,18 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
       instanceResult.monoRes.get? ("g",0,2,3) == some (.local_ "K") &&
       instanceResult.resAt.get? (0,2,3) == none do
     throw <| IO.userError "path resolution used the wrong name, span or recording owner"
+  -- Repeat the ordinary name span in a generic and a synthetic owner.
+  -- Changing only the lookup key must switch which table supplies the name.
+  for generated in [false,true] do
+    let sibling := if generated then "helper" else "G<Int>::read"
+    let other := { global with within := some sibling, inMono := !generated, synthetic := generated }
+    let .ok (_,both) := (Check.noteRes path.span (.fn sibling)).run other
+      | throw <| IO.userError "sibling resolution did not check"
+    let cx := { emptyContext with st := both, key := "read" }
+    unless both.monoRes.get? ("read",0,2,3) == none &&
+        BodyLimits.resolved cx path.span == some (.const "K") &&
+        BodyLimits.resolved {cx with key := sibling} path.span == some (.fn sibling) do
+      throw <| IO.userError s!"same-span write by {sibling} crossed callable keys"
   -- The ordinary table keeps the last write, the instance table the first.
   -- Returning to the initial value must leave the conflict visible in both.
   for mono in [false,true] do
@@ -1191,6 +1222,648 @@ theorem laterSeed {xs : List Arm} {b z u : Check.St} {order : List Nat}
     throw <| IO.userError "action arms overwrote the scrutinee or lost the last branch"
   IO.println "Checked value match arm visits with a later inference seed and an expected type"
 
+/- The second arm both supplies the inferred type and binds a local.
+Its two operand resolutions must survive the later empty-set check. -/
+#eval show IO Unit from do
+  let path := fun name off =>
+    _root_.Surface.Path.mk [⟨name,off,off+1⟩] ⟨off,off+1⟩
+  let read := fun name off => Expr.mk (.path (path name off)) ⟨off,off+1⟩
+  let .ok (_,start) := (Check.bind "b" .bool).run emptyContext.st
+    | throw <| IO.userError "failed to bind the match scrutinee"
+  let first := Arm.mk (.mk (.bool false) ⟨10,15⟩) (.mk (.set []) ⟨19,21⟩) ⟨10,21⟩
+  let both := Expr.mk (.binary .and (read "a" 29) (read "b" 34)) ⟨29,35⟩
+  let seed := Arm.mk (.mk (.path (path "a" 23)) ⟨23,24⟩)
+    (.mk (.set [both]) ⟨28,36⟩) ⟨23,36⟩
+  let root := Expr.mk (.match_ (read "b" 6) [first,seed]) ⟨0,38⟩
+  let .ok (some 1,_) := ((List.range 2).findM?
+      (ValueArms.infer (ValueArms.plain [first,seed]))).run start
+    | throw <| IO.userError "expected the binding arm to supply the set type"
+  for want in [none,some (Check.Ty.set .bool)] do
+    let .ok (v,st) := (Check.exprAt 64 root want).run start
+      | throw <| IO.userError "match with inferred arm binding did not check"
+    let .ok (none,_) := (Check.lookup "a").run st
+      | throw <| IO.userError "pattern binding leaked out of the arm"
+    let cx := { emptyContext with st }
+    unless v.ty == .set .bool && BodyLimits.typed cx.toCx both.sp == some .bool do
+      throw <| IO.userError "match lost the inferred result or its descendant type"
+    let .ok () := visit 48 cx 96 (.value root)
+      | throw <| IO.userError "scanner rejected the checked match"
+    for off in [6,29,34] do
+      let broken := { cx with st := { st with resAt := st.resAt.erase (0,off,off+1) } }
+      let .error ⟨.missingRecord,0,_,pos,_⟩ := visit 48 broken 96 (.value root)
+        | throw <| IO.userError "scanner missed a deleted match resolution"
+      unless pos == Span.mk off (off+1) do
+        throw <| IO.userError "match resolution failure at the wrong span"
+    let broken := { cx with st := { st with tyAt := st.tyAt.erase (0,19,21) } }
+    let .error ⟨.missingRecord,0,_,⟨19,21⟩,_⟩ := visit 48 broken 96 (.value root)
+      | throw <| IO.userError "scanner missed the deleted first arm type"
+  IO.println "Checked scoped match recordings through sibling inference and coverage"
+
+#eval show IO Unit from do
+  let .ok (_,start) := (Check.bind "x" .bool).run emptyContext.st
+    | throw <| IO.userError "failed to bind the middle operand"
+  let x := Expr.mk (.path ⟨[⟨"x",8,9⟩],⟨8,9⟩⟩) ⟨8,9⟩
+  for op in [BinaryOp.and, .or, .implies] do
+    let lhs := Expr.mk (.binary op (.mk (.bool true) ⟨0,4⟩) x) ⟨0,9⟩
+    let root := Expr.mk (.binary op lhs (.mk (.bool false) ⟨13,18⟩)) ⟨0,18⟩
+    let .ok (_,st) := (Check.exprAt 40 root none).run start
+      | throw <| IO.userError "logical chain did not check"
+    let cx := { emptyContext with st }
+    let middle := if op == .implies then some Check.Ty.bool else none
+    unless BodyLimits.typed cx.toCx lhs.sp == middle &&
+        BodyLimits.typed cx.toCx root.sp == some .bool &&
+        BodyLimits.typed cx.toCx x.sp == some .bool &&
+        st.resAt.get? (0,8,9) == some (.local_ "x") do
+      throw <| IO.userError "logical chain did not retain the checked operands"
+    let .ok () := visit 24 cx 32 (.value root)
+      | throw <| IO.userError "scanner required a skipped intermediate recording"
+  IO.println "Checked flattened logical chains and the ordinary implication visit"
+
+#eval show IO Unit from do
+  let .ok (_,start) := (Check.bind "i" .int).run emptyContext.st
+    | throw <| IO.userError "failed to bind the sequence index"
+  let endpoint := fun off val =>
+    let seq := Expr.mk (.seq [.mk (.int val) ⟨off+1,off+2⟩]) ⟨off,off+3⟩
+    let pos := Span.mk (off+4) (off+5)
+    let idx := Expr.mk (.path ⟨[⟨"i",off+4,off+5⟩],pos⟩) pos
+    Expr.mk (.index seq idx) ⟨off,off+6⟩
+  let lo := endpoint 0 7
+  let hi := endpoint 9 8
+  let root := Expr.mk (.range lo hi true) ⟨0,15⟩
+  let .ok (_,st) := (Check.exprAt 48 root none).run start
+    | throw <| IO.userError "range with two sequence lookups did not check"
+  let cx := { emptyContext with st }
+  unless BodyLimits.typed cx.toCx lo.sp == some .int &&
+      BodyLimits.typed cx.toCx hi.sp == some .int &&
+      st.resAt.get? (0,4,5) == some (.local_ "i") &&
+      st.resAt.get? (0,13,14) == some (.local_ "i") do
+    throw <| IO.userError "lost a range endpoint or index recording"
+  let .ok () := visit 24 cx 32 (.value root)
+    | throw <| IO.userError "scanner rejected the recorded range"
+  for key in [(0,4,5),(0,13,14)] do
+    let broken := { cx with st := { st with resAt := st.resAt.erase key } }
+    let .error ⟨.missingRecord,0,_,sp,_⟩ := visit 24 broken 32 (.value root)
+      | throw <| IO.userError "erased index resolution was not required"
+    unless (sp.lo,sp.hi) == key.2 do
+      throw <| IO.userError "missing index reported at the wrong occurrence"
+  IO.println "Checked both index paths beneath range endpoints"
+
+#eval show IO Unit from do
+  let .ok (_,start) := (Check.bind "b" (.bv false 8)).run emptyContext.st
+    | throw <| IO.userError "failed to bind the bitvector"
+  let lhs := Expr.mk (.path ⟨[⟨"b",0,1⟩],⟨0,1⟩⟩) ⟨0,1⟩
+  let rhs := Expr.mk (.set [.mk (.int 3) ⟨6,7⟩]) ⟨5,8⟩
+  let test := Expr.mk (.binary .in_ lhs rhs) ⟨0,8⟩
+  let .ok (_,st) := (Check.exprAt 32 test none).run start
+    | throw <| IO.userError "bitvector membership did not check"
+  let .error _ := (Check.exprAt 30 lhs (some .int)).run start
+    | throw <| IO.userError "test requires an incompatible expected Int"
+  let .ok (_,inner) := (Check.exprInnerAt 29 lhs (some .int)).run start
+    | throw <| IO.userError "membership left operand failed its intrinsic visit"
+  let cx := { emptyContext with st }
+  unless BodyLimits.typed cx.toCx lhs.sp == some (.bv false 8) &&
+      inner.tyAt.get? (0,0,1) == some (.bv false 8) &&
+      st.resAt.get? (0,0,1) == some (.local_ "b") do
+    throw <| IO.userError "membership lost its intrinsic operand recording"
+  let .ok () := visit 24 cx 32 (.value test)
+    | throw <| IO.userError "scanner rejected the intrinsic operand"
+  let .ok (_,plain) := (Check.bind "b" .int).run emptyContext.st
+    | throw <| IO.userError "failed to bind the integer"
+  let .ok (_,post) := (Check.exprAt 32 test none).run plain
+    | throw <| IO.userError "ordinary integer membership did not check"
+  let .ok (_,checked) := (Check.exprAt 30 lhs (some .int)).run plain
+    | throw <| IO.userError "ordinary integer operand failed its expected-type check"
+  unless post.tyAt.get? (0,0,1) == some .int && checked.tyAt.get? (0,0,1) == some .int do
+    throw <| IO.userError "lost integer operand recording"
+  let .ok () := visit 24 { emptyContext with st := post } 32 (.value test)
+    | throw <| IO.userError "scanner rejected ordinary integer membership"
+  IO.println "Checked intrinsic bitvector recording under an Int probe"
+
+#eval show IO Unit from do
+  let name := fun text off =>
+    let pos := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨text,off,off+1⟩],pos⟩) pos
+  let x := name "x" 0
+  let y := name "y" 5
+  let check := fun (t u : Check.Ty) (op : BinaryOp) l want => do
+    let .ok (_,a) := (Check.bind "x" t).run emptyContext.st
+      | throw <| IO.userError "failed to bind x"
+    let .ok (_,start) := (Check.bind "y" u).run a
+      | throw <| IO.userError "failed to bind y"
+    let root := Expr.mk (.binary op l y) ⟨0,6⟩
+    let .ok (_,st) := (Check.exprAt 48 root want).run start
+      | throw <| IO.userError "binary operands did not check"
+    let cx := { emptyContext with st }
+    unless BodyLimits.typed cx.toCx l.sp == some t && BodyLimits.typed cx.toCx y.sp == some u &&
+        st.resAt.get? (0,5,6) == some (.local_ "y") do
+      throw <| IO.userError "lost an operand type or the right resolution"
+    let .ok () := visit 24 cx 32 (.value root)
+      | throw <| IO.userError "binary operand scan failed"
+    let broken := { cx with st := { st with resAt := st.resAt.erase (0,5,6) } }
+    let .error ⟨.missingRecord,0,_,⟨5,6⟩,_⟩ := visit 24 broken 32 (.value root)
+      | throw <| IO.userError "scanner lost the missing right operand"
+    return (start,st)
+  let (start,st) ← check (.option .int) (.option .nat) .eq x none
+  let .ok (v,replay) := (Check.exprAt 44 y (some (.option .int))).run start
+    | throw <| IO.userError "expected-type replay did not check"
+  unless st.wantAt.get? (0,5,6) == none && v.ty == .option .int &&
+      replay.wantAt.get? (0,5,6) == some (.option .int) do
+    throw <| IO.userError "pairRhs must retain the intrinsic Option Nat without replaying expectedV"
+  let _ ← check (.bv false 8) (.bv false 8) .eq (.mk (.int 0) ⟨0,1⟩) none
+  let _ ← check (.seq .bool) (.seq .bool) .eq (.mk (.seq []) ⟨0,2⟩) none
+  let _ ← check (.set .bool) (.set .bool) .union (.mk (.set []) ⟨0,2⟩) (some (.set .bool))
+  IO.println "Checked intrinsic RHS, right-first inference and expected collection operands"
+
+#eval show IO Unit from do
+  let name := fun text off =>
+    let pos := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨text,off,off+1⟩],pos⟩) pos
+  let x := name "x" 0
+  let y := name "y" 4
+  let z := name "z" 8
+  let check := fun (t : Check.Ty) (op : BinaryOp) want => do
+    let .ok (_,a) := (Check.bind "x" t).run emptyContext.st
+      | throw <| IO.userError "failed to bind x"
+    let .ok (_,b) := (Check.bind "y" t).run a
+      | throw <| IO.userError "failed to bind y"
+    let .ok (_,start) := (Check.bind "z" t).run b
+      | throw <| IO.userError "failed to bind z"
+    let left := Expr.mk (.binary op x y) ⟨0,5⟩
+    let root := Expr.mk (.binary op left z) ⟨0,9⟩
+    let .ok (_,st) := (Check.exprAt 48 root want).run start
+      | throw <| IO.userError "typed chain did not check"
+    let cx := { emptyContext with st }
+    unless BodyLimits.typed cx.toCx left.sp == none do
+      throw <| IO.userError "the chain no longer skips the prefix recording"
+    let .ok () := visit 24 cx 32 (.value root)
+      | throw <| IO.userError "typed chain scan failed"
+    for off in [4,8] do
+      let span := Span.mk off (off+1)
+      unless BodyLimits.typed cx.toCx span == some t do
+        throw <| IO.userError "lost a typed chain operand"
+      let broken := { cx with st := { st with resAt := st.resAt.erase (0,off,off+1) } }
+      let .error ⟨.missingRecord,0,_,site,_⟩ := visit 24 broken 32 (.value root)
+        | throw <| IO.userError "scanner missed a deleted chain resolution"
+      unless site == span do
+        throw <| IO.userError "scanner reported the wrong chain operand"
+  check .int .sub none
+  for op in [BinaryOp.add,.mul,.div,.rem] do
+    check .int op none
+    check (.bv false 8) op none
+  for (op,t) in [(.union,Check.Ty.set .bool),(.intersect,.set .bool),(.concat,.seq .bool)] do
+    check t op none
+    check t op (some t)
+  IO.println "Checked flattened typed and arithmetic chains and missing operand resolutions"
+
+#eval show IO Unit from do
+  let name := fun text off =>
+    let pos := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨text,off,off+1⟩],pos⟩) pos
+  let x := name "x" 0
+  let check := fun (t u : Check.Ty) (r : Expr) (sites : List Nat) => do
+    let .ok (_,a) := (Check.bind "x" t).run emptyContext.st
+      | throw <| IO.userError "failed to bind the membership element"
+    let .ok (_,start) := (Check.bind "y" u).run a
+      | throw <| IO.userError "failed to bind the domain input"
+    let root := Expr.mk (.binary .in_ x r) ⟨0,r.sp.hi⟩
+    let .ok (_,st) := (Check.exprAt 48 root none).run start
+      | throw <| IO.userError "membership operands did not check"
+    let cx := { emptyContext with st }
+    unless BodyLimits.typed cx.toCx x.sp == some t &&
+        BodyLimits.typed cx.toCx r.sp == some (.set t) do
+      throw <| IO.userError "membership lost its element or domain type"
+    let .ok () := visit 24 cx 32 (.value root)
+      | throw <| IO.userError "scanner rejected recorded membership"
+    for off in 0 :: sites do
+      let broken := { cx with st := { st with resAt := st.resAt.erase (0,off,off+1) } }
+      let .error ⟨.missingRecord,0,_,pos,_⟩ := visit 24 broken 32 (.value root)
+        | throw <| IO.userError "scanner missed a deleted membership resolution"
+      unless pos == Span.mk off (off+1) do
+        throw <| IO.userError "wrong missing membership site"
+  check .int (.set .int) (name "y" 5) [5]
+  check .int .int (.mk (.set []) ⟨5,7⟩) []
+  check .int .int (.mk (.range (name "y" 5) (name "y" 8) true) ⟨5,9⟩) [5,8]
+  check (.bv false 8) (.bv false 8) (.mk (.set [name "y" 6, name "y" 9]) ⟨5,11⟩) [6,9]
+  IO.println "Checked membership through context, domain, range and bitvector set visits"
+
+#eval show IO Unit from do
+  let x := Expr.mk (.path ⟨[⟨"x",1,2⟩],⟨1,2⟩⟩) ⟨1,2⟩
+  let check := fun (t : Check.Ty) (kind : ExprKind) => do
+    let .ok (_,start) := (Check.bind "x" t).run emptyContext.st
+      | throw <| IO.userError "failed to bind the operand"
+    let root := Expr.mk kind ⟨0,4⟩
+    let .ok (_,st) := (Check.exprAt 48 root none).run start
+      | throw <| IO.userError "projection or unary operand did not check"
+    let cx := { emptyContext with st }
+    let .ok () := visit 24 cx 32 (.value root)
+      | throw <| IO.userError "scanner rejected the recorded operand"
+    let broken := { cx with st := { st with resAt := st.resAt.erase (0,1,2) } }
+    let .error ⟨.missingRecord,0,_,⟨1,2⟩,_⟩ := visit 24 broken 32 (.value root)
+      | throw <| IO.userError "scanner missed the operand resolution"
+  check (.tuple [.int,.bool]) (.component x 0 ⟨3,4⟩)
+  check .int (.unary .neg x)
+  check .bool (.unary .not x)
+  let arg := Expr.mk (.int 128) ⟨1,4⟩
+  let root := Expr.mk (.unary .neg arg) ⟨0,4⟩
+  let .ok (_,st) := (Check.exprAt 48 root (some (.bv true 8))).run emptyContext.st
+    | throw <| IO.userError "the signed minimum did not check"
+  let cx := { emptyContext with st }
+  unless BodyLimits.typed cx.toCx arg.sp == none do
+    throw <| IO.userError "the signed minimum no longer skips the positive operand"
+  let .ok () := visit 24 cx 32 (.value root)
+    | throw <| IO.userError "scanner demanded the skipped positive operand"
+  IO.println "Checked projection and unary visits including the signed minimum"
+
+#eval show IO Unit from do
+  let name := fun text off =>
+    let pos := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨text,off,off+1⟩],pos⟩) pos
+  let .ok (_,start) := (Check.bind "x" .bool).run emptyContext.st
+    | throw <| IO.userError "failed to bind the collection element"
+  let check := fun (kind : ExprKind) (want : Option Check.Ty) (ty : Check.Ty)
+      (sites : List Nat) => do
+    let root := Expr.mk kind ⟨0,19⟩
+    let .ok (v,st) := (Check.exprAt 64 root want).run start
+      | throw <| IO.userError "collection elements did not check"
+    unless v.ty == ty do throw <| IO.userError "unexpected inferred collection type"
+    let cx := { emptyContext with st }
+    let .ok () := visit 32 cx 64 (.value root)
+      | throw <| IO.userError "scanner rejected recorded collection elements"
+    for off in sites do
+      let broken := { cx with st := { st with resAt := st.resAt.erase (0,off,off+1) } }
+      let .error ⟨.missingRecord,0,_,pos,_⟩ := visit 32 broken 64 (.value root)
+        | throw <| IO.userError "scanner missed a deleted collection resolution"
+      unless pos == Span.mk off (off+1) do
+        throw <| IO.userError "scanner lost the collection element's source span"
+    return cx
+  let empty := Expr.mk (.set []) ⟨1,3⟩
+  let .error _ := (Check.exprAt 64 empty none).run start
+    | throw <| IO.userError "the first element must need context"
+  let items := [empty,Expr.mk (.set [name "x" 6]) ⟨5,8⟩,Expr.mk (.set [name "x" 12]) ⟨11,14⟩]
+  for (kind,ty) in [(ExprKind.seq items,Check.Ty.seq (.set .bool)),(.set items,.set (.set .bool))] do
+    for want in [none,some ty] do
+      let cx ← check kind want ty [6,12]
+      unless BodyLimits.typed cx.toCx empty.sp == some (.set .bool) do
+        throw <| IO.userError "the empty first element lost its inferred type"
+      let broken := { cx with st := { cx.st with tyAt := cx.st.tyAt.erase (0,1,3) } }
+      let .error ⟨.missingRecord,0,_,⟨1,3⟩,_⟩ :=
+          visit 32 broken 64 (.value (.mk kind ⟨0,19⟩))
+        | throw <| IO.userError "scanner missed the deleted contextual type"
+  let x := name "x"
+  let pairs := [(x 1,x 5),(x 10,x 15)]
+  for (kind,ty) in [(ExprKind.map pairs,Check.Ty.map .bool .bool),
+      (.tuple [x 1,x 5,x 10,x 15],.tuple [.bool,.bool,.bool,.bool])] do
+    for want in [none,some ty] do
+      let _ ← check kind want ty [1,5,10,15]
+  IO.println "Checked reordered set and sequence inference, tuple slots and both map columns"
+
+#eval show IO Unit from do
+  let x := fun off =>
+    let pos := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨"x",off,off+1⟩],pos⟩) pos
+  let .ok (_,start) := (Check.bind "x" .bool).run emptyContext.st
+    | throw <| IO.userError "failed to bind conditional input"
+  let first := Expr.mk (.set []) ⟨3,5⟩
+  let .error _ := (Check.exprAt 64 first none).run start
+    | throw <| IO.userError "the first branch must need context"
+  let last := Expr.mk (.set [x 23]) ⟨22,25⟩
+  let finalElse := Expr.mk (.block (.mk [] last ⟨20,27⟩)) ⟨19,28⟩
+  let ty := Check.Ty.set .bool
+  for seedThen in [true,false] do
+    let yes := Expr.mk (.set (if seedThen then [x 13] else [])) ⟨12,15⟩
+    let nested := Expr.mk (.if_ (x 9) (.mk [] yes ⟨11,16⟩) (some finalElse)) ⟨8,28⟩
+    let root := Expr.mk (.if_ (x 1) (.mk [] first ⟨2,6⟩) (some nested)) ⟨0,28⟩
+    for want in [none,some ty] do
+      let .ok (v,st) := (Check.exprAt 64 root want).run start
+        | throw <| IO.userError "conditional branches did not check"
+      let cx := { emptyContext with st }
+      unless v.ty == ty && BodyLimits.typed cx.toCx nested.sp == some ty &&
+          BodyLimits.typed cx.toCx finalElse.sp == none &&
+          BodyLimits.typed cx.toCx last.sp == some ty do
+        throw <| IO.userError "expected a typed nested if and a peeled final block"
+      let .ok () := visit 48 cx 96 (.value root)
+        | throw <| IO.userError "scanner rejected a recorded conditional"
+      for off in (if seedThen then [1,9,13,23] else [1,9,23]) do
+        let broken := { cx with st := { st with resAt := st.resAt.erase (0,off,off+1) } }
+        let .error ⟨.missingRecord,0,_,pos,_⟩ := visit 48 broken 96 (.value root)
+          | throw <| IO.userError "scanner missed a deleted conditional resolution"
+        unless pos == Span.mk off (off+1) do
+          throw <| IO.userError "conditional resolution failure at the wrong span"
+      for e in (if seedThen then [first] else [first,yes]) do
+        let broken := { cx with st := { st with tyAt := st.tyAt.erase (0,e.sp.lo,e.sp.hi) } }
+        let .error ⟨.missingRecord,0,_,pos,_⟩ := visit 48 broken 96 (.value root)
+          | throw <| IO.userError "scanner missed a deleted branch type"
+        unless pos == e.sp do throw <| IO.userError "branch type failure at the wrong span"
+  IO.println "Checked conditional inference from a later branch and a peeled final block"
+
+/- A nested block shadows the input after reading it on the RHS. The
+last two reads are below the block tail, beyond both bindings. -/
+#eval show IO Unit from do
+  let path := fun name off =>
+    _root_.Surface.Path.mk [⟨name,off,off+1⟩] ⟨off,off+1⟩
+  let read := fun name off => Expr.mk (.path (path name off)) ⟨off,off+1⟩
+  let bind := fun name off => Pattern.mk (.path (path name off)) ⟨off,off+1⟩
+  let .ok (_,start) := (Check.bind "x" .bool).run emptyContext.st
+    | throw <| IO.userError "failed to bind nested block input"
+  let boolTy := TypeExpr.mk (.path ⟨[⟨"Bool",9,13⟩],⟨9,13⟩⟩ []) ⟨9,13⟩
+  let outer := Stmt.let_ (bind "y" 6) (some boolTy) (read "x" 16) ⟨2,18⟩
+  let pair := Expr.mk (.tuple [read "y" 34,read "x" 37]) ⟨33,39⟩
+  let pat := Pattern.mk (.tuple [bind "x" 25,bind "z" 28]) ⟨24,30⟩
+  let inner := Stmt.let_ pat none pair ⟨20,40⟩
+  let tail := Expr.mk (.binary .and (read "x" 41) (read "z" 46)) ⟨41,47⟩
+  let body := Expr.mk (.block (.mk [inner] tail ⟨19,49⟩)) ⟨19,49⟩
+  let root := Expr.mk (.block (.mk [outer] body ⟨0,51⟩)) ⟨0,51⟩
+  for want in [none,some Check.Ty.bool] do
+    let .ok (v,st) := (Check.exprAt 64 root want).run start
+      | throw <| IO.userError "nested value block failed to check"
+    let cx := { emptyContext with st }
+    unless v.ty == .bool do throw <| IO.userError "nested block returned the wrong type"
+    for name in ["y","z"] do
+      let .ok (none,_) := (Check.lookup name).run st
+        | throw <| IO.userError "nested block leaked a binding"
+    let .ok () := visit 48 cx 96 (.value root)
+      | throw <| IO.userError "scanner rejected recorded let inputs or block tail"
+    for off in [16,34,37,41,46] do
+      let broken := { cx with st := { st with resAt := st.resAt.erase (0,off,off+1) } }
+      let .error ⟨.missingRecord,0,_,pos,_⟩ := visit 48 broken 96 (.value root)
+        | throw <| IO.userError "scanner missed a deleted nested resolution"
+      unless pos == Span.mk off (off+1) do
+        throw <| IO.userError "nested resolution failure at the wrong span"
+    let broken := { cx with st := { st with tyAt := st.tyAt.erase (0,33,39) } }
+    let .error ⟨.missingRecord,0,_,⟨33,39⟩,_⟩ := visit 48 broken 96 (.value root)
+      | throw <| IO.userError "tuple unpacking missed the deleted input type"
+  IO.println "Checked nested block inputs, tuple unpacking and tail reads across shadowing"
+
+-- Check the field or method access itself. A scanner sentinel in the derived body
+-- distinguishes arrival at the callee from a failure at its receiver.
+#eval show IO Unit from do
+  let input := Expr.mk (.path ⟨[⟨"r",0,1⟩],⟨0,1⟩⟩) ⟨0,1⟩
+  let key := "R::extra"
+  let bad := Expr.mk (.try_ (.mk (.bool true) ⟨50,54⟩)) ⟨50,55⟩
+  let fn : FnItem := ⟨false,.fn,⟨"extra",26,31⟩,some ⟨.move,32,36⟩,[],
+    .mk (.path ⟨[⟨"Bool",40,44⟩],⟨40,44⟩⟩ []) ⟨40,44⟩,
+    .mk [] bad ⟨48,56⟩,⟨23,56⟩,[]⟩
+  let start := emptyContext.st
+  let st := { start with
+    types := #[⟨"R",.struct [⟨"flag",.bool⟩]⟩]
+    derived := [(0,"extra",key,.bool)]
+    fnDefs := start.fnDefs.insert key (fn,0)
+    callables := start.callables.insert key (.fn [.def_ 0] .bool) }
+  let .ok (_,bound) := (Check.bind "r" (.def_ 0)).run st
+    | throw <| IO.userError "failed to bind the field receiver"
+  for (name,method) in [("flag",false),("extra",false),("extra",true)] do
+    let ident := Ident.mk name ⟨2,2+name.length⟩
+    let access := if method then ExprKind.method input ident [] else ExprKind.field input ident
+    let root := Expr.mk access ⟨0,2+name.length+(if method then 2 else 0)⟩
+    let .ok (v,recorded) := (Check.exprAt 40 root none).run bound
+      | throw <| IO.userError s!"failed to check access {name}"
+    unless v.ty == .bool do throw <| IO.userError "unexpected access type"
+    for stack in [[],["caller",key]] do
+      let cx := { emptyContext with st := recorded, key := "caller", stack }
+      let erased := {cx with st := {recorded with resAt := recorded.resAt.erase (0,0,1)}}
+      let .error ⟨.missingRecord,0,"caller",⟨0,1⟩,_⟩ := visit 32 erased 64 (.value root)
+        | throw <| IO.userError s!"missed receiver deletion for {name}"
+      if name == "flag" then
+        let .ok () := visit 32 cx 64 (.value root)
+          | throw <| IO.userError "direct field failed after receiver check"
+      else
+        let .error ⟨.limit .resultTry,0,"R::extra",⟨50,55⟩,_⟩ := visit 32 cx 64 (.value root)
+          | throw <| IO.userError "derived access failed to enter its body"
+  IO.println "Checked direct and derived field receiver recordings through recursive dispatch"
+
+#eval show IO Unit from do
+  let .ok (_,a) := (Check.bind "i" .int).run emptyContext.st
+    | throw <| IO.userError "failed to bind range endpoint"
+  let .ok (_,b) := (Check.bind "s" (.seq .int)).run a
+    | throw <| IO.userError "failed to bind method receiver"
+  let read := fun name off =>
+    let sp := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨name,off,off+1⟩],sp⟩) sp
+  let check := fun root ty offsets => do
+    let .ok (v,st) := (Check.exprAt 48 root none).run b
+      | throw <| IO.userError "method expression did not check"
+    unless v.ty == ty do throw <| IO.userError "wrong method result type"
+    let cx := { emptyContext with st, key := "caller" }
+    let .ok () := visit 32 cx 64 (.value root)
+      | throw <| IO.userError "recorded method expression failed"
+    for off in (offsets : List Nat) do
+      let broken := { cx with st := { st with resAt := st.resAt.erase (0,off,off+1) } }
+      let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 broken 64 (.value root)
+        | throw <| IO.userError s!"method skipped deleted read at {off}"
+      unless sp == Span.mk off (off+1) do throw <| IO.userError "method blamed the wrong read"
+  check (.mk (.method (read "s" 0) ⟨"push",2,6⟩ [.mk none (read "i" 7)]) ⟨0,9⟩) (.seq .int) [0,7]
+  for closed in [false,true] do
+    let range := Expr.mk (.range (read "i" 1) (read "i" 5) closed) ⟨1,6⟩
+    check (.mk (.method range ⟨"len",8,11⟩ []) ⟨0,13⟩) .int [1,5]
+  IO.println "Checked method receiver, push argument and both range length endpoints"
+
+#eval show IO Unit from do
+  let key := "R::pick"
+  let ty := fun name off =>
+    let sp := Span.mk off (off+name.length)
+    TypeExpr.mk (.path ⟨[⟨name,sp⟩],sp⟩ []) sp
+  let fn : FnItem := ⟨false,.fn,⟨"pick",30,34⟩,some ⟨.move,35,39⟩,
+    [.mk ⟨"n",41,42⟩ (ty "Int" 44) ⟨41,47⟩,.mk ⟨"b",49,50⟩ (ty "Bool" 52) ⟨49,56⟩],
+    ty "Bool" 61,.mk [] (.mk (.bool true) ⟨68,72⟩) ⟨66,74⟩,⟨27,74⟩,[]⟩
+  let start := emptyContext.st
+  let st := { start with
+    types := #[⟨"R",.struct [⟨"flag",.bool⟩]⟩]
+    fnDefs := start.fnDefs.insert key (fn,0)
+    callables := start.callables.insert key (.fn [.def_ 0,.int,.bool] .bool) }
+  let .ok (_,b) := (do
+    Check.bind "r" (.def_ 0)
+    Check.bind "n" .int
+    Check.bind "b" .bool).run st
+    | throw <| IO.userError "failed to bind method inputs"
+  let read := fun name off =>
+    let sp := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨name,sp⟩],sp⟩) sp
+  let args := [Arg.mk none (read "n" 7),.mk none (read "b" 10)]
+  let root := Expr.mk (.method (read "r" 0) ⟨"pick",2,6⟩ args) ⟨0,12⟩
+  let .ok (_,recorded) := (Check.exprAt 48 root none).run b
+    | throw <| IO.userError "method with two actuals did not check"
+  unless recorded.resAt.get? (0,2,6) == some (.fn key) do
+    throw <| IO.userError "method key missing after argument visits"
+  for stack in [[],["caller",key]] do
+    let cx := { emptyContext with st := recorded, key := "caller", stack }
+    let .ok () := visit 32 cx 64 (.value root)
+      | throw <| IO.userError "recorded method argument scan failed"
+    for off in [7,10] do
+      let st := { recorded with resAt := recorded.resAt.erase (0,off,off+1) }
+      let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 { cx with st } 64 (.value root)
+        | throw <| IO.userError "method argument scan missed a deleted caller resolution"
+      unless sp == Span.mk off (off+1) do throw <| IO.userError "wrong method argument blamed"
+  IO.println "Checked both method arguments through ordinary dispatch and recursive retry"
+
+#eval show IO Unit from do
+  let ty := fun name off =>
+    let sp := Span.mk off (off+name.length)
+    TypeExpr.mk (.path ⟨[⟨name,sp⟩],sp⟩ []) sp
+  let fn : FnItem := ⟨false,.fn,⟨"pick",30,34⟩,none,
+    [.mk ⟨"n",41,42⟩ (ty "Int" 44) ⟨41,47⟩,.mk ⟨"b",49,50⟩ (ty "Bool" 52) ⟨49,56⟩],
+    ty "Bool" 61,.mk [] (.mk (.bool true) ⟨68,72⟩) ⟨66,74⟩,⟨27,74⟩,[]⟩
+  let start := emptyContext.st
+  let st := { start with
+    types := #[⟨"G<Int>",.struct []⟩]
+    typeUnits := #[0]
+    genericStructs := .ofList [("G",(⟨⟨"G",80,81⟩,[⟨"T",82,83⟩],[],[],⟨80,85⟩⟩,0))]
+    monoTypes := [(("G",[.int]),.def_ 0)]
+    fnDefs := .ofList [("pick",(fn,0)),("G<Int>::pick",(fn,0))]
+    callables := .ofList [("pick",.fn [.int,.bool] .bool),("G<Int>::pick",.fn [.int,.bool] .bool)] }
+  let .ok (_,b) := (do
+    Check.bind "s" (.set .int)
+    Check.bind "n" .int
+    Check.bind "b" .bool).run st
+    | throw <| IO.userError "failed to bind named call inputs"
+  let read := fun name off =>
+    let sp := Span.mk off (off+name.length)
+    Expr.mk (.path ⟨[⟨name,sp⟩],sp⟩) sp
+  let args := [Arg.mk none (read "n" 15),.mk none (read "b" 18)]
+  let specialized := Expr.mk (.genericPath ⟨[⟨"G",0,1⟩],⟨0,1⟩⟩ [ty "Int" 4]
+    (some ⟨"pick",10,14⟩)) ⟨0,14⟩
+  for (key,callee,hi) in [("pick",read "pick" 0,4),("G<Int>::pick",specialized,1)] do
+    let root := Expr.mk (.call callee args) ⟨0,20⟩
+    let .ok (_,recorded) := (Check.exprAt 48 root none).run b
+      | throw <| IO.userError "named call with two actuals did not check"
+    unless recorded.resAt.get? (0,0,hi) == some (.fn key) do
+      throw <| IO.userError "named call key missing after argument visits"
+    for stack in [[],["caller",key]] do
+      let cx := { emptyContext with st := recorded, key := "caller", stack }
+      let .ok () := visit 32 cx 64 (.value root)
+        | throw <| IO.userError "recorded named call argument scan failed"
+      for off in [15,18] do
+        let st := { recorded with resAt := recorded.resAt.erase (0,off,off+1) }
+        let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 { cx with st } 64 (.value root)
+          | throw <| IO.userError "named call argument scan missed a deleted caller resolution"
+        unless sp == Span.mk off (off+1) do throw <| IO.userError "wrong named call argument blamed"
+  for (name,inputs) in [("Some", [("n",7)]), ("maps", [("s",7),("s",10)])] do
+    let root := Expr.mk (.call (read name 0) (inputs.map fun (x,i) => .mk none (read x i))) ⟨0,12⟩
+    let .ok (_,st) := (Check.exprAt 48 root none).run b
+      | throw <| IO.userError s!"{name} failed to check"
+    let cx := { emptyContext with st, key := "caller" }
+    let .ok () := visit 32 cx 64 (.value root)
+      | throw <| IO.userError s!"{name} scan failed"
+    for (_,off) in inputs do
+      let broken := { st with resAt := st.resAt.erase (0,off,off+1) }
+      let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 { cx with st := broken } 64 (.value root)
+        | throw <| IO.userError s!"{name} missed a deleted argument resolution"
+      unless sp == Span.mk off (off+1) do throw <| IO.userError s!"wrong {name} argument blamed"
+  IO.println "Checked named call arguments through dispatch, retry, Some and maps"
+
+#eval show IO Unit from do
+  let path := fun name off =>
+    let span := Span.mk off (off+name.length)
+    _root_.Surface.Path.mk [⟨name,span⟩] span
+  let t := TypeExpr.mk (.path (path "Int" 11) []) ⟨11,14⟩
+  for name in ["enabled","steps_to"] do
+    let p := path name 0
+    let callee := Expr.mk (.genericPath p [t] (some ⟨"Box",17,20⟩)) ⟨0,20⟩
+    let x := Expr.mk (.path (path "x" 21)) ⟨21,22⟩
+    let root := Expr.mk (.call callee [.mk none x]) ⟨0,23⟩
+    let st := { emptyContext.st with
+      types := #[⟨name ++ "<Int>",.variant [⟨"Box",[⟨"value",.int⟩]⟩]⟩]
+      typeUnits := #[0]
+      genericTypes := .ofList [(name,(⟨⟨name,p.span⟩,[⟨"T",30,31⟩],.variant [],p.span⟩,0))]
+      monoTypes := [((name,[.int]),.def_ 0)] }
+    let .ok (_,b) := (Check.bind "x" .int).run st
+      | throw <| IO.userError "could not bind specialized call input"
+    let .ok (_,recorded) := (Check.exprAt 48 root none).run b
+      | throw <| IO.userError s!"{name} constructor did not check"
+    unless recorded.resAt.get? (0,0,p.span.hi) == some (.ctor (.def_ 0) 0) do
+      throw <| IO.userError s!"{name} lost the specialized constructor"
+    let cx := { emptyContext with st := recorded, key := "caller" }
+    let .ok () := visit 32 cx 64 (.value root)
+      | throw <| IO.userError s!"{name} took the action predicate path"
+    let broken := { recorded with resAt := recorded.resAt.erase (0,21,22) }
+    let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 { cx with st := broken } 64 (.value root)
+      | throw <| IO.userError s!"{name} skipped the constructor input"
+    unless sp == x.sp do throw <| IO.userError "wrong specialized argument blamed"
+  IO.println "Checked specialized constructor arguments under action predicate names"
+
+#eval show IO Unit from do
+  let boolTy := fun i => TypeExpr.mk (.path ⟨[⟨"Bool",i,i+4⟩],⟨i,i+4⟩⟩ []) ⟨i,i+4⟩
+  let fn : FnItem := ⟨false,.action,⟨"go",32,34⟩,none,
+    [.mk ⟨"x",35,36⟩ (boolTy 38) ⟨35,42⟩],
+    boolTy 55,.mk [] (.mk (.bool true) ⟨62,66⟩) ⟨61,67⟩,⟨25,67⟩,[]⟩
+  let start := emptyContext.st
+  let st := { start with
+    fnDefs := start.fnDefs.insert "go" (fn,0)
+    callables := start.callables.insert "go" (.action [.bool] .bool) }
+  let .ok (_,b) := (do
+    Check.bind "x" .bool
+    Check.bind "y" .bool).run st
+    | throw <| IO.userError "could not bind action predicate inputs"
+  let read := fun name off =>
+    let sp := Span.mk off (off+name.length)
+    Expr.mk (.path ⟨[⟨name,sp⟩],sp⟩) sp
+  let act := Expr.mk (.call (read "go" 9) [.mk none (read "x" 12)]) ⟨9,14⟩
+  for name in ["enabled","steps_to"] do
+    let two := name == "steps_to"
+    let args := [Arg.mk none act] ++ if two then [.mk none (read "y" 16)] else []
+    let root := Expr.mk (.call (read name 0) args) ⟨0,18⟩
+    let .ok (_,recorded) := (Check.exprAt 48 root none).run b
+      | throw <| IO.userError s!"{name} failed to check"
+    unless recorded.resAt.get? (0,9,11) == some (.fn "go") && !recorded.tyAt.contains (0,9,14) do
+      throw <| IO.userError s!"{name} did not probe go as an action"
+    let cx := { emptyContext with st := recorded, key := "caller" }
+    let .ok () := visit 32 cx 64 (.value root)
+      | throw <| IO.userError s!"{name} failed to scan"
+    for off in (if two then [12,16] else [12]) do
+      let broken := { recorded with resAt := recorded.resAt.erase (0,off,off+1) }
+      let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 { cx with st := broken } 64 (.value root)
+        | throw <| IO.userError s!"{name} missed deleted resolution at {off}"
+      unless sp == Span.mk off (off+1) do throw <| IO.userError s!"{name} blamed the wrong child"
+  IO.println "Checked enabled and steps_to probes, action inputs and target recordings"
+
+#eval show IO Unit from do
+  let boolTy := fun i => TypeExpr.mk (.path ⟨[⟨"Bool",i,i+4⟩],⟨i,i+4⟩⟩ []) ⟨i,i+4⟩
+  let fn : FnItem := ⟨false,.action,⟨"go",32,34⟩,none,
+    [.mk ⟨"x",41,42⟩ (boolTy 44) ⟨41,48⟩],
+    boolTy 55,.mk [] (.mk (.bool true) ⟨62,66⟩) ⟨61,67⟩,⟨25,67⟩,[]⟩
+  let start := emptyContext.st
+  let read := fun name off =>
+    let sp := Span.mk off (off+name.length)
+    Expr.mk (.path ⟨[⟨name,sp⟩],sp⟩) sp
+  let t := TypeExpr.mk (.path ⟨[⟨"Int",13,16⟩],⟨13,16⟩⟩ []) ⟨13,16⟩
+  let callee := Expr.mk (.genericPath ⟨[⟨"G",9,10⟩],⟨9,10⟩⟩ [t]
+    (some ⟨"go",19,21⟩)) ⟨9,21⟩
+  let arg := Arg.mk none (read "x" 22)
+  let key := "G<Int>::go"
+  for method in [false,true] do
+    let action := if method then { fn with selfParam := some ⟨.move,35,39⟩ } else fn
+    let params : List Check.Ty := if method then [.def_ 0,.bool] else [.bool]
+    let st := { start with
+      types := #[⟨"G<Int>",.struct [⟨"flag",.bool⟩]⟩]
+      typeUnits := #[0]
+      genericStructs := .ofList [("G",(⟨⟨"G",80,81⟩,[⟨"T",82,83⟩],[],[],⟨80,85⟩⟩,0))]
+      monoTypes := [(("G",[.int]),.def_ 0)]
+      fnDefs := start.fnDefs.insert key (action,0)
+      callables := start.callables.insert key (.action params .bool) }
+    let .ok (_,b) := (do
+      Check.bind "r" (.def_ 0)
+      Check.bind "x" .bool
+      Check.bind "y" .bool).run st
+      | throw <| IO.userError "failed to bind generic action inputs"
+    let kind := if method then ExprKind.method (read "r" 9) ⟨"go",19,21⟩ [arg]
+      else ExprKind.call callee [arg]
+    let act := Expr.mk kind ⟨9,24⟩
+    let site := if method then (0,19,21) else (0,9,10)
+    let args := [Arg.mk none act,.mk none (read "y" 26)]
+    let root := Expr.mk (.call (read "steps_to" 0) args) ⟨0,28⟩
+    let .ok (_,recorded) := (Check.exprAt 48 root none).run b
+      | throw <| IO.userError s!"steps_to failed to check (method={method})"
+    unless recorded.resAt.get? site == some (.fn key) do
+      throw <| IO.userError s!"wrong action key (method={method})"
+    let cx := { emptyContext with st := recorded, key := "caller" }
+    let .ok () := visit 32 cx 64 (.value root)
+      | throw <| IO.userError s!"steps_to failed to scan (method={method})"
+    for off in (if method then [9,22,26] else [22,26]) do
+      let broken := { recorded with resAt := recorded.resAt.erase (0,off,off+1) }
+      let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 { cx with st := broken } 64 (.value root)
+        | throw <| IO.userError s!"missed erased resolution at {off} (method={method})"
+      unless sp == Span.mk off (off+1) do throw <| IO.userError s!"wrong child for offset {off}"
+  IO.println "Checked specialized action inputs and method receiver through steps_to"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -1206,6 +1879,7 @@ end Bindings
     ``PickLimit.rejects, ``picksFailure, ``lastPick,
     ``bindingKnown, ``stepKnown, ``suffixKnown, ``RootAt.checkedSuffix, ``RootAt.knownLet,
     ``letSlot, ``RootAt.typedOrProbe, ``predicateRhs, ``ProbeAt.signature, ``ProbeAt.gap,
+    ``BodyHistory.Slots.visitKeys, ``BodyHistory.Slots.sameVisit, ``BodyHistory.Slots.ordinaryExcludes,
     ``BodyHistory.Slots.ordinaryRoot, ``BodyHistory.Slots.fromOrdinarySlot,
     ``RecordedSuffix.recordedGuard, ``RecordedSuffix.typedOrProbe, ``RecordedSuffix.guardRead,
     ``RootAt.recordedSuffix, ``Requirements.StatementPlan.localGap, ``recordedCall,
@@ -1227,11 +1901,73 @@ end Bindings
     ``BodyHistory.Pass.ResFrame.specialized, ``BodyHistory.Pass.ResFrame.note,
     ``BodyHistory.Pass.ResFrame.Wrote.later, ``BodyHistory.callableInterval,
     ``MatchSlot.actionAfter, ``MatchSlot.valueAfter, ``expressionInterval,
+    ``ConstantRows.install, ``ConstantRows.declared, ``ConstantRows.checked, ``ConstantRows.value,
+    ``BodyHistory.Pass.installConstants,
+    ``BodyHistory.Slots.Outside.plain, ``BodyHistory.Slots.Vacant.same,
+    ``BodyHistory.Slots.Vacant.note, ``BodyHistory.Slots.preserveWhen,
+    ``BodyHistory.Slots.Chain.vacant, ``BodyHistory.Slots.ordinaryVacant,
     ``PathVisit.resOwner, ``PathVisit.inDecl, ``PathVisit.constOwner,
     ``PathVisit.innerOwner, ``PathVisit.expectedOwner, ``PathVisit.returns,
     ``PathVisit.afterConst, ``PathVisit.Form.committed, ``PathVisit.selected,
     ``PathVisit.Form.noClash,
+    ``NonValue.bodyImpossible, ``ValueRun.full, ``ValueRun.body, ``ValueRun.finish,
+    ``PathVisit.Form.innerWrites,
     ``PathVisit.plainWrites, ``PathVisit.genericWrites, ``PathVisit.Form.writes,
+    ``Operand.interval, ``Operand.Pair.chain, ``Operand.Pair.left, ``Operand.Pair.right,
+    ``Operand.wrap, ``Operand.Region.body, ``Operand.Region.split, ``Operand.Region.checked,
+    ``Operand.clear, ``Operand.edgeOf, ``Operand.twoStep, ``Operand.expected, ``Operand.binaryStep, ``Operand.intervalSpine,
+    ``Operand.logicalVisits, ``Operand.arithmeticVisits, ``Operand.throughSpine,
+    ``ValueRecording.logical, ``ValueRecording.arithmetic, ``ValueRecording.Paired.binary,
+    ``Operand.Region.reverse, ``Operand.Region.afterContext, ``Operand.Region.before,
+    ``Operand.Region.rightFirst, ``Operand.Region.sibling, ``Operand.Region.pair,
+    ``Operand.Region.kept, ``Operand.Region.defaultPair, ``Operand.Region.direct,
+    ``Operand.Chain.descend, ``Operand.Chain.throughChain,
+    ``Operand.Direct.other, ``ValueRecording.binary,
+    ``Operand.recordedPair, ``Operand.rangePair, ``Operand.indexPair,
+    ``ValueRecording.membership, ``MemberVisit.source, ``MemberVisit.edgeOf, ``ValueRecording.memberChild,
+    ``Operand.Single.region, ``Operand.Single.visit, ``Operand.Single.form, ``Operand.Single.step,
+    ``Operand.focusItem, ``Operand.Order.progress, ``Operand.Order.indices, ``Operand.Order.safe,
+    ``Operand.Order.select, ``Operand.Elements.walks, ``Operand.Elements.child, ``Operand.Elements.recorded,
+    ``Operand.Same.recorded, ``Operand.setItem, ``Operand.seqItem, ``Operand.tupleItem, ``Operand.mapItem,
+    ``CollectionLiteral.itemRecording, ``CollectionLiteral.fromEdge,
+    ``Conditions.checked, ``Conditions.closeSafe, ``Conditions.closePass, ``Conditions.loopVisits,
+    ``Conditions.schedule, ``Conditions.countCost, ``Conditions.countPositive,
+    ``Conditions.countRoom, ``Conditions.Chain.cost, ``Conditions.Visits.progress,
+    ``Conditions.Visits.indices, ``Conditions.Visits.safe, ``Conditions.Visits.select,
+    ``Conditions.Scheduled.select, ``Conditions.Region.value, ``Conditions.Chain.covered,
+    ``Conditions.covered, ``Conditions.block, ``Conditions.Covered.follow, ``Conditions.reduce,
+    ``Conditions.valueSequence, ``Conditions.BlockRecording.children,
+    ``Conditions.LetRecording.noIssue, ``Conditions.LetRecording.follow,
+    ``Conditions.BlockRecording.descend,
+    ``Requirements.Routes.pure, ``Requirements.Routes.bind, ``Requirements.Routes.loop,
+    ``Requirements.Routes.ask, ``Requirements.Routes.check, ``Requirements.Routes.pay,
+    ``Requirements.Routes.fault, ``Requirements.Routes.stopped, ``Requirements.Routes.branch,
+    ``Requirements.invokeChildren, ``Requirements.fieldChildren,
+    ``FieldVisit.check, ``FieldVisit.receiver, ``FieldVisit.edgeOf,
+    ``Requirements.methodChildren, ``Requirements.rangeLength, ``Requirements.Actual.value,
+    ``MethodVisit.check, ``MethodVisit.receiver, ``MethodVisit.edgeOf, ``MethodVisit.lengthPath,
+    ``Arguments.order, ``Arguments.Frame.refl, ``Arguments.Frame.trans, ``Arguments.frame,
+    ``Arguments.Covers.before, ``Arguments.Covers.read, ``Arguments.Covers.after,
+    ``Arguments.Covers.checked, ``Arguments.Covers.failure, ``Arguments.Covers.selfCall,
+    ``Arguments.Covers.viaSelf, ``Arguments.Covers.single, ``Arguments.Covers.stopped,
+    ``Arguments.Covers.positions, ``Arguments.Covers.branch, ``Arguments.method,
+    ``Arguments.walks, ``Arguments.recorded, ``Arguments.methodArgument,
+    ``Arguments.Covers.pair, ``Arguments.named, ``Requirements.callChildren,
+    ``Arguments.namedArgument, ``Arguments.edgeOf,
+    ``Arguments.generic, ``Requirements.genericChildren, ``Specialized.writes,
+    ``Specialized.committed, ``Specialized.argument, ``Specialized.edgeOf,
+    ``ValueRecording.Named.children,
+    ``Arguments.positional, ``Arguments.region, ``Requirements.enabled,
+    ``Requirements.stepsTo, ``ActionPredicate.enabled, ``ActionPredicate.steps,
+    ``ActionPredicate.first, ``ActionPredicate.both, ``ActionPredicate.reduce,
+    ``ActionPredicate.Probe.dispatch, ``ValueRecording.namedOrPredicate,
+    ``MethodVisit.receiverOfRun, ``Arguments.fromMethod,
+    ``ActionPredicate.direct, ``ActionPredicate.specialized, ``ActionPredicate.method,
+    ``ActionPredicate.Probe.inputs, ``ActionPredicate.Probe.follow,
+    ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
+    ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
+    ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,
+    ``Operand.Region.intrinsic, ``Operand.probe, ``ValueRecording.literalMember,
     ``PathVisit.Form.recorded, ``PathVisit.Form.remaining,
     ``MatchSlot.costOf, ``MatchSlot.separate, ``MatchSlot.wrapInner,
     ``InsideValue.here, ``InsideValue.scrutinee, ``InsideValue.actionScrutinee,
@@ -1239,6 +1975,8 @@ end Bindings
     ``ValueRecording.checkedValue, ``ValueRecording.scrutinee, ``ValueRecording.arm,
     ``ValueRecording.localGap, ``ValueRecording.progress, ``nestedLiteral,
     ``ValueArms.Schedule.valid, ``ValueArms.Schedule.seeded, ``ValueArms.checked,
+    ``ValueArms.ordered, ``ValueArms.Schedule.keeps, ``ValueArms.Steps.progress,
+    ``ValueArms.Steps.safe, ``ValueArms.Steps.select, ``ValueArms.separate, ``ValueArms.recorded,
     ``ValueArms.scrutineeGap, ``ValueArms.selected, ``laterSeed,
     ``ActionArms.checked, ``ActionArms.scrutineeGap, ``ActionArms.selected,
     ``PatternReplay.alternatives, ``MatchGap.checked, ``laterConstructor,
@@ -1304,6 +2042,8 @@ end Bindings
     ``Requirements.inputRun, ``GuardRest.follow, ``OpenVisit.missingRecord, ``nestedCallLimit,
     ``initialGuardTry, ``predicateLetTry, ``nextMapPick,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
+  unless names.eraseDups.length == names.length do
+    throwError "duplicate theorem in body visit axiom audit"
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
