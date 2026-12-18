@@ -1684,6 +1684,84 @@ theorem PairStep.tree {q : BodyLimits.ScanCx} {l r parent}
   · exact lhs check ok region inner ty seen
   · exact rhs check ok region inner ty seen
 
+theorem PairInput.scalarOperand {q : BodyLimits.ScanCx} {l r parent i t}
+    (operand : PairInput q d b parent w v z l r i x y) (ty : scalar y.ty = some t) :
+    ScalarOperand q x t := by
+  obtain ⟨_,_,_,_,check,good,reg⟩ := operand
+  exact ⟨_,_,_,_,_,check,good,reg,ty⟩
+
+/-- The scalar operators share a checked pair and two expected-type
+visits. Comparisons return Bool, so recover the common operand layout
+from a recorded operand instead of assuming the result layout. -/
+theorem ComponentReplay.scalar {q : BodyLimits.ScanCx} {op cmp l r} (kind : ScalarOp op cmp) :
+    PairStep q Φ Γ l r (.mk (.binary op l r) s) := by
+  intro d b w v z τ j n mark depth run _ reg pairs layout scan child
+  obtain ⟨i,raw,a,levels,trace⟩ := traceExpr run
+  have body := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    cases j with
+    | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
+    | succ j =>
+      obtain ⟨i,t,rfl,out,checked⟩ := scalarRun kind body
+      have dispatch : UsesPair op l w := .inl (.inl ⟨_,kind⟩)
+      obtain ⟨_,_,mid,pair,post⟩ := dispatch.body body
+      obtain ⟨lv,rv,runs,lt,rt⟩ := checked.atExit (pairOrder pair)
+      have result : BinaryResult d b w v z l r i mid (.mk (.binary op l r) s) :=
+        .checked levels dispatch trace pair post
+      obtain ⟨one,two⟩ := runs.inputs result ((reg.body trace).beforeBinary post)
+      have rawLayout := trace.intrinsicLayout.trans layout
+      have shape : if cmp then τ = .bool else (∃ sign width, τ = .bv sign width) ∧ raw.ty = t := by
+        cases cmp with
+        | true =>
+          change raw.ty = .bool at out
+          rw [out] at rawLayout
+          exact (Option.some.inj (show some Ty.bool = some τ from rawLayout)).symm
+        | false =>
+          change Check.isBv t = true ∧ raw.ty = t at out
+          rw [out.2] at rawLayout
+          obtain ⟨sign,width,ty⟩ : ∃ sign width, t = .bv sign width := by
+            have bits := out.1
+            cases t <;> first | contradiction | exact ⟨_,_,rfl⟩
+          exact And.intro (bitsLayout rawLayout ty) out.2
+      have noMeet : NoMeetLayout τ := by
+        cases cmp with
+        | true => change τ = .bool at shape; rw [shape]; exact .boolean
+        | false =>
+          simp only [Bool.false_eq_true,↓reduceIte] at shape
+          obtain ⟨⟨_,_,rfl⟩,_⟩ := shape
+          exact .bits
+      have plain : q.wantAtRec q.unit s = none := pairs.plain noMeet
+        (reg.resultLayout run layout) (BodyLimits.Failure.valueSite scan).1
+      obtain ⟨k,cost,ls,rs⟩ := ConstantNumber.scan (.inr (.inl ⟨_,kind⟩)) scan
+      simp [BodyLimits.Failure.charge,plain] at cost
+      subst n
+      obtain ⟨σ,lay⟩ := (two.scalarOperand rt).layout (BodyStmt.expectedSite rs)
+      have rl := ((one.scalarOperand lt).number lay).2
+      have rr := ((two.scalarOperand rt).number lay).2
+      obtain ⟨lp,rp⟩ := pairs.split .binary
+      obtain ⟨_,lhs⟩ := one.expected (mark := mark) child lp ((scalarLayout lt _).trans lay) ls
+      obtain ⟨_,rhs⟩ := two.expected (mark := mark) child rp ((scalarLayout rt _).trans lay) rs
+      let cx := {q.toCx with met := mark, tempDepth := depth, locals := [], self := none}
+      cases cmp with
+      | false =>
+        simp only [Bool.false_eq_true,↓reduceIte] at shape
+        obtain ⟨⟨_,_,rfl⟩,eq⟩ := shape
+        rw [eq] at rawLayout
+        cases Option.some.inj (lay.symm.trans rawLayout)
+        exact bitwiseAt (c := cx) kind plain rl lhs rhs
+      | true =>
+        change τ = .bool at shape
+        subst τ
+        apply readyOfValue (by simp [_root_.Surface.Expr.k])
+        refine NumericComparison.term (cx := cx) (.inl kind) plain ⟨_,lt⟩ lay rl rr
+          (comparisonWidth q l r) ?_ rhs
+        have flag : comparisonExpected op (BodyLayout.ValueOperands.bits q l r) = true := by
+          cases kind <;> rfl
+        rw [flag]
+        exact ⟨_,lhs⟩
+
 /-- Both endpoints have an integer hint. The parent conversion may
 consume one step, so replay at the budget left by the scanner before
 lifting each endpoint to the actual translation fuel. -/
@@ -3291,6 +3369,7 @@ theorem Smaller.pair {l r}
 inductive OrderedForm : SExpr → Prop where
   | range {l r closed s} : OrderedForm (.mk (.range l r closed) s)
   | index {l r s} : OrderedForm (.mk (.index l r) s)
+  | scalar {l r s op cmp} (kind : ScalarOp op cmp) : OrderedForm (.mk (.binary op l r) s)
 
 /-- Only the checked value cases left by dispatch need a step proof.
 Recursion for the step is available at strictly smaller budgets. -/
@@ -3349,6 +3428,7 @@ theorem replay {g model} {h : History g model st} {phase : Phases h}
       · cases pair with
         | range => exact Smaller.pair ih site input seen ComponentReplay.range
         | index => exact Smaller.pair ih site input seen ComponentReplay.index
+        | scalar kind => exact Smaller.pair ih site input seen (ComponentReplay.scalar kind)
       exact work site input seen ih tree child alias pair
     | @destination q key item value fuel j mark t Γ τ visit route state owner found assigned cached layout scan =>
       obtain ⟨region,pairs,source,record⟩ := recording (τ := τ) visit selected assigned caller

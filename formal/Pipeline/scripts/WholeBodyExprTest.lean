@@ -1272,6 +1272,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``BinaryResult.interval,
     ``PairRuns.inputs,
     ``PairInput.expected,
+    ``PairInput.scalarOperand,
+    ``ComponentReplay.scalar,
     ``ConstantPath.replay,
     ``BodyUse.constantTerm,
     ``BodyUse.constantRead,

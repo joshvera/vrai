@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 464
+# F0019 expression induction, #440 checkpoint 465
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 465, Replay scalar pairs through the assignment induction
+
+`ComponentReplay.scalar` sends both operands of `lt`, `gt`, `ge`,
+`xor`, `shl` and `shr` to the bounded continuation. Comparisons
+recover the operand layout from the right recording, and the bitwise
+operators equate it to the result layout. `Remaining` excludes these
+six operators regardless of the syntax of their operands. Equality
+and `le` still allow other domains. The gate checks 1,420 reports.
+12 obligations remain, including `constReplay`.
 
 ### Checkpoint 464, Retain both operand visits before the pair join
 
