@@ -83,9 +83,10 @@ private theorem inactive (s : St) : ∃ k, State k s ∧ ¬ k.live := by
         · exact Nat.le_trans (ih h) (Nat.le_add_left _ _)
     intro h
     exact Nat.not_succ_le_self _ (bound units h)
-  let a : Address := ⟨u,some "",⟨0,0⟩,s.monoTy.get? ("",u,0,0)⟩
+  let a : Address := ⟨u,some "",⟨0,0⟩,s.monoTy.get? ("",u,0,0),none⟩
   let k : Focus := ⟨a,Mode.ofState s⟩
-  refine ⟨k,⟨tables (fun _ live => by cases live.2) _,rfl,rfl,?_⟩,
+  refine ⟨k,⟨tables (fun _ live => by cases live.2) _,rfl,⟨rfl,?_⟩,Outside.free,
+    fun _ eq => by cases eq⟩,
     fun live => fresh (List.mem_cons.mpr (.inl live.1.symm))⟩
   apply Bool.eq_false_iff.mpr
   intro hit
