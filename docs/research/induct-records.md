@@ -2345,6 +2345,10 @@ ModelCheck combines registration effects with resolution preservation. Its bind 
 
 The history loop traverses the checker's range of argument indices in order. Each iteration obtains support from the argument list and uses temporalHistory for the expression and its validator. The two-argument control models the since operator and checks the final resolution slot.
 
+## Checkpoint 188
+
+The fallback call branch takes its formula body and unit directly from the qualified lookup. It uses the smaller temporal proof for a temporal target and the completed fairness proof for a fairness target. The control specializes to zero arguments without assuming a particular registration or body.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

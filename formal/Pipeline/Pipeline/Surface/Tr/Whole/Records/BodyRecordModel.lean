@@ -585,4 +585,39 @@ theorem temporalHistoryArgs {n} {args : List Arg} (ih : TemporalStep u sp n)
   intro _
   exact modelPure _
 
+/-- The fallback of operator dispatch looks up the qualified name again.
+Its registered kind determines which checker runs in the declared unit. -/
+theorem temporalRegistered {n} (ih : TemporalStep u sp n)
+    (p : Path) (args : List Arg) (ty d around changes pos msg) :
+    ModelCheck u sp j (do
+      match (← get).callables.get? (← Check.qualify p) with
+      | some (.formula item false unit) =>
+        if args.isEmpty then
+          Check.inUnit unit (Check.temporalAt n (Check.blockTail item.body) ty (d+1) around changes)
+        else Check.err pos msg
+      | some (.formula item true unit) =>
+        if args.isEmpty then
+          Check.inUnit unit (Check.fairAt n (Check.blockTail item.body) ty (d+1))
+        else Check.err pos msg
+      | _ => Check.err pos msg) := by
+  constructor
+  · have recs := formulaEffects n
+    checker_effect
+  intro s result t run nd h
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+  obtain ⟨_,_,read,rest⟩ := bindRun run
+  cases qualifyRead read
+  split at rest
+  · rename_i f unit found
+    split at rest
+    · exact h.formula (check := fun e => Check.temporalAt n e ty (d+1) around changes) found rest
+        (fun _ good _ body eq => ih good body (eq.symm ▸ nd))
+    contradiction
+  · rename_i f unit found
+    split at rest
+    · exact h.formula (check := fun e => Check.fairAt n e ty (d+1)) found rest
+        (fun _ good _ body eq start => (modelFair good body (eq.symm ▸ nd) start).2)
+    contradiction
+  contradiction
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

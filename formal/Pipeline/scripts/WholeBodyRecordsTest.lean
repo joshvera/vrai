@@ -1330,6 +1330,19 @@ example {u j sp n ty d} {a b : _root_.Surface.Arg} {s t : Check.St}
     (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none :=
   ((temporalHistoryArgs ih src ty d none).preserve run nd h).initial.protectedSite
 
+-- Either registered kind can be reached by an empty argument list.
+example {u j sp n p ty d around changes pos msg result} {s t : Check.St}
+    (ih : TemporalStep u sp n) (h : ModelInputs u sp s j)
+    (run : (do
+      match (← get).callables.get? (← Check.qualify p) with
+      | some (.formula item false unit) =>
+        Check.inUnit unit (Check.temporalAt n (Check.blockTail item.body) ty (d+1) around changes)
+      | some (.formula item true unit) =>
+        Check.inUnit unit (Check.fairAt n (Check.blockTail item.body) ty (d+1))
+      | _ => Check.err pos msg : Check.M Check.T).run s = .ok (result,t))
+    (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none :=
+  ((temporalRegistered (j := j) ih p [] ty d around changes pos msg).preserve run nd h).initial.protectedSite
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3114,6 +3127,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``temporalInduction,
     ``ModelCheck.bind, ``temporalArgument, ``temporalHistory, ``temporalBranch,
     ``temporalHistoryArgs,
+    ``temporalRegistered,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
