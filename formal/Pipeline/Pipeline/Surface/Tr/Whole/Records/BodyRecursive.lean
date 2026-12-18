@@ -32,7 +32,7 @@ inductive ChildFault : Nat → Child → Cx → Span → BodyLimits.Tag → Prop
   | depth : ChildFault 0 (.job c n j) c (jobSpan j) .bodyFuel
   | block : ChildFault (d+1) (.job c 0 (.block step (.mk xs e s))) c s .bodyFuel
   | action : ChildFault (d+1) (.job c 0 (.action e)) c e.sp .bodyFuel
-  | choice (why : ChoiceFault c n e s t) : ChildFault (d+1) (.job c (n+1) (.action e)) c s t
+  | control (why : ControlFault c n e s t) : ChildFault (d+1) (.job c (n+1) (.action e)) c s t
   | dispatch {c : ScanCx} (why : DispatchIssue c n e s t) :
       ChildFault (d+1) (.job c (n+1) (.action e)) c s t
   | value {c : ScanCx} (why : ValueLimit c n e t) : ChildFault (d+1) (.job c n (.value e)) c e.sp t
@@ -126,7 +126,7 @@ theorem ChildFault.rejects (why : ChildFault d child a s tag) : child.run d ≠ 
   | action =>
     simp only [Child.run] at ok
     exact nomatch (ok.symm.trans BodyLimits.Failure.actionZero.choose_spec)
-  | choice why => exact why.rejects ok
+  | control why => exact why.rejects ok
   | dispatch why => exact why.rejects ok
   | value why => exact why.rejects ok
   | conversion nested raw read why =>
@@ -240,7 +240,7 @@ private theorem nextDepth {st rs} (hc : Check.checkModel g m true = .ok st)
           obtain ⟨_,edge,fail⟩ := more.child form
           exact .up (.call edge) (go _ edge.state fail)
         rcases controlFailure plain call bad with ⟨_,_,loc,eq,why⟩ | ⟨_,edge,fail⟩ | more
-        · exact localFault loc eq (.choice why)
+        · exact localFault loc eq (.control why)
         · have control := ChildEdge.control (d := d) edge
           exact .up control (go _ control.state fail)
         exact .inr ⟨_,_,.here,.action more,bad⟩
