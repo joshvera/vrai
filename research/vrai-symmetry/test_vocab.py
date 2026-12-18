@@ -22,7 +22,7 @@ class ContractTests(unittest.TestCase):
             self.assertNotEqual(digest(binary), digest(OUT / "clean"))
             reports = []
             for suffix in ("", "-replay"):
-                folder = OUT / (name + suffix)
+                folder = OUT / (name + "-93" + suffix)
                 folder.mkdir()
                 data = drive(DRIVER, binary, fixture, panel, "93", folder)
                 save(folder / "evidence.json", data)
