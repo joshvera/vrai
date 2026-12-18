@@ -1,5 +1,29 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 139, preserve predicate destinations across the committed call
+
+[predicateBlock](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingPredicate.lean)
+matches the committed prefix and the actual Boolean tail against the
+completed block. It recovers the exit, the occurrence charge and the
+protected recording for any operand inside that tail.
+[predicateMemberPlain](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+uses the reached visit, with no schedule or registry arguments.
+The guard and predicate proofs share the active and inactive lookups,
+including the generated ordinary fallback. The control queries the
+membership node itself, where source separation alone cannot apply.
+
+The focused runs verified 624 quantifier axiom reports, 53 output
+checks, five integration reports and both method controls. Fuzz run
+50252563208 at `02c569fd` found no unknown disagreement across the
+400 main and 400 binder programs.
+
+The next step is consuming the operand equalities in the probe order
+and proving predicate readiness. Nested tests and nonliteral operands,
+`ValueInputsAt.inner`, nested `TypeWrite.Survives`, `NeedsChildren`,
+`DomainIH`, picks, frame preservation, general child translations and
+`checkedSound` remain open. The stronger standalone interval lemmas
+still take registry facts.
+
 ## Checkpoint 138, share the committed scope boundaries
 
 The checker entry and `ExitAt` pin both ends of the body to one

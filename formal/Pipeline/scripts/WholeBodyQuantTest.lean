@@ -1441,6 +1441,18 @@ theorem predicateProbeBudget {st b mid out : Check.St} {c : Cx} {rs : BodyLimits
     (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos)) : 2 < n :=
   membershipRoom (predicateMembershipScan here rfl lhs rhs)
 
+/-- Query the membership node itself. Even the charged expected
+call must leave both possible destinations empty. -/
+theorem predicateProbePlain {st b mid out : Check.St} {c : Cx} {rs : BodyLimits.RequestRoots st}
+    {n : Nat} {τ : Ty} {Φ : FnTyEnv} {Γ : TyEnv} {raw v : Check.V}
+    {l : SExpr} {xs : List SExpr} {sp setPos : Span}
+    (here : BodyExpr.ExprReached rs (checkDepth-3) b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)
+      (some .bool) raw mid v out n Φ Γ c τ)
+    (lhs : LiteralTree (fun _ => True) l)
+    (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos)) : c.wantAtRec c.unit sp = none := by
+  obtain ⟨_,_,_,run⟩ := here.continuation
+  exact predicateMemberPlain (d := checkDepth-5) here rfl lhs rhs (.here run)
+
 /-- The predicate let may change the lexical environment and coerce
 its RHS. Its committed check preserves the selected tail operand. -/
 theorem predicateAfterLet {a b z u : Check.St} {mode : Mode} {n : Nat}
@@ -3731,6 +3743,8 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.Walks.inDeclaration, ``generatedDeclaration,
     ``guardLocalAfter, ``guardLocal, ``BodyHistory.RecordingFrame.atBlockOf, ``BodyHistory.RecordingFrame.Rules.fallback,
     ``BodyHistory.RecordingFrame.activeOfState, ``BodyHistory.RecordingFrame.actionPrefix,
+    ``BodyHistory.RecordingFrame.actionBoundary, ``BodyHistory.RecordingFrame.predicateBlock,
+    ``predicateDestination, ``predicateMemberPlain, ``predicateProbePlain,
     ``BodyHistory.RecordingFrame.predicatePrefix, ``predicateAfterLet,
     ``BodyHistory.RecordingFrame.loopStates, ``BodyHistory.RecordingFrame.Rules.chargedLoop,
     ``BodyHistory.RecordingFrame.activeOfSaved, ``BodyHistory.RecordingFrame.actionStates,

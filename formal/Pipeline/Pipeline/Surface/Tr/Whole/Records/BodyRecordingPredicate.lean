@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingIntrinsic
-import Pipeline.Surface.Tr.Whole.Records.BodyTailSlot
+import Pipeline.Surface.Tr.Whole.Records.BodyNestedValue
 
 /-! F0019, #440. A predicate tail follows the committed value bindings.
 The charged occurrence can be the tail itself or one of its operands. -/
@@ -42,5 +42,42 @@ theorem predicatePrefix (ok : Passive policy) (values : ValueRules policy k.key)
     obtain ⟨last,on,available,interval⟩ := ih later mid
     have checked := calls.binding ok (d := checkDepth-1) (by decide) stmt good
     exact ⟨last,on.trans flag,available,((checked head (activeOfState initial)).2).seq interval⟩
+
+variable {q : Block} {pos : Span} {out u : St} {e : SExpr} {v : V}
+
+private theorem predicateEnd {d : Nat} {a : St} {value : Option V}
+    (prev : BodyLayout.TailSlot.Prefix d false b entry ss)
+    (run : (Check.exprAt d tail (some .bool)).run b = .ok (v,out))
+    (trace : BodyStmt.Suffixes d .bool tail a false value entry ss) : a = out := by
+  induction prev with
+  | here =>
+    cases trace with
+    | value last => rw [run] at last; cases last; rfl
+  | next head _ ih =>
+    cases trace with
+    | cons hit _ more => rw [head] at hit; cases hit; exact ih more
+
+/-- The prefix, tail and scope exit belong to the same committed call.
+The charge can come from any protected operand inside the tail. -/
+theorem predicateBlock (plain : q.start.structLets = false)
+    (action : q.sig.action = false) (result : q.sig.result = .bool)
+    (body : q.item.body = .mk ss tail pos)
+    (enter : Check.enter.run q.start = .ok ((),entry))
+    (prev : BodyLayout.TailSlot.Prefix (checkDepth-1) false b entry ss)
+    (run : (Check.exprAt (checkDepth-1) tail (some .bool)).run b = .ok (v,out))
+    (child : BodyLayout.InsideValue b out tail e u) :
+    ExitAt q out ∧ Slots.Cost e.sp (Slots.bodySites q.item) 1 ∧ Slots.Local q e u := by
+  have ordinary := Slots.ordinaryRoot (.inr result)
+  constructor
+  · intro t call
+    obtain ⟨a,_,trace,left⟩ := Slots.ordinarySuffixRun plain ordinary body enter call
+    rw [action,result] at trace
+    rw [← predicateEnd prev run trace]
+    exact left
+  have inside := child.returned (.value run)
+  refine Slots.fromOrdinarySuffix plain ordinary body enter inside.costSuffix ?_
+  intro mode k h on room a value trace
+  rw [action,result] at trace
+  exact prev.keep inside h on room trace
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.RecordingFrame

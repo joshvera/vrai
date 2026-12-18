@@ -52,12 +52,12 @@ def ExitAt (q : Block) (z : St) : Prop :=
   ∀ {t}, (checkBlock q.sig q.item).run q.start = .ok ((),t) →
     Check.leave.run z = .ok ((),t)
 
-private theorem afterSteps {xs : List SStmt} {tail : SExpr} {pos : Span}
+theorem actionBoundary {xs : List SStmt} {tail : SExpr} {pos : Span}
     (action : q.sig.action = true) (body : q.item.body = .mk xs tail pos)
     (enter : Check.enter.run q.start = .ok ((),b))
-    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result xs tail).run b = .ok ((),z))
-    (run : (checkBlock q.sig q.item).run q.start = .ok ((),t)) :
-    Check.leave.run z = .ok ((),t) := by
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result xs tail).run b = .ok ((),z)) :
+    ExitAt q z := by
+  intro t run
   simp only [checkBlock,action,↓reduceIte,body] at run
   rw [Check.stepBlock,show checkDepth = (checkDepth-1)+1 from rfl,BodyStmt.stepBlockRun] at run
   obtain ⟨_,_,entered,steps,left⟩ := scopeRun run
@@ -160,7 +160,7 @@ theorem Rules.action {rs : BodyLimits.RequestRoots st} {site pos : Span}
     (((⟨r,localMode v.job q.key⟩ : Focus).live → Active ⟨r,localMode v.job q.key⟩ z) →
       CommittedInterval policy z st) :=
   rules.loop p selected mem hit cost addr owner indexed enter
-    (fun run => afterSteps action body enter loop run)
+    (actionBoundary action body enter loop)
 
 private theorem activeOfTables (a : Slots.Tables k t) (mode : Mode.ofState t = k.mode) :
     Active k t := by
@@ -271,7 +271,7 @@ theorem actionStates {rs : BodyLimits.RequestRoots st} {pos : Span} {i : Nat}
     Slots.State focus b ∧ b.record = true ∧ Slots.Room e.sp (Slots.bodySites q.item) 1 ∧
       Active focus z :=
   loopStates p selected atPos hit cost localRun enter
-    (fun run => afterSteps action body enter loop run)
+    (actionBoundary action body enter loop)
 
 /-- For the one charged occurrence we have a stronger, local type
 proof. Use it only on that visit to recover the sources and mode for
@@ -324,7 +324,7 @@ theorem Rules.charged {rs : BodyLimits.RequestRoots st} {pos : Span} {i : Nat}
     (loop : (BodyStmt.steps (checkDepth-1) q.sig.result xs tail).run b = .ok ((),z)) :
     CommittedInterval policy w.source b ∧ CommittedInterval policy z st :=
   rules.chargedLoop p selected atPos hit cost localRun owner indexed enter
-    (fun run => afterSteps action body enter loop run)
+    (actionBoundary action body enter loop)
 
 /-- A generated action can share a span with an ordinary observation.
 Its fallback uses the ordinary registry inputs, with separation charged
@@ -361,7 +361,7 @@ theorem Rules.fallback {site pos : Span} {xs : List SStmt} {tail : SExpr}
     openVisit rules.passive owner (w.completed v mem) before hit
   have exit := (rules.blocks (q := q) (j := v.job) start (bodies v mem q hit) call).1
   obtain ⟨after,last⟩ := resume exit
-  have left := afterSteps action body enter loop call
+  have left := actionBoundary action body enter loop call
   cases left
   exact ⟨.seq pre (.seq first (Walks.enter rules.passive enter start).2),
     .seq (rules.passive.change
