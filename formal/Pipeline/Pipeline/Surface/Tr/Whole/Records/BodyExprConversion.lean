@@ -3954,11 +3954,34 @@ theorem checkedBlockExit {blk t}
     cases ret
     split <;> exact exit check
 
+/-- The element is checked after all binders and the optional filter.
+The full element check consumes any matching set or sequence hint. -/
+theorem collectExit (seq : Bool) {bs g t}
+    (run : (Check.exprBodyAt (d+1)
+      (.mk (BodyLayout.BinderVisit.collect seq x bs g) s) (some t)).run b = .ok (v,z)) :
+    Check.needsCoerce v.ty t = false := by
+  cases seq <;> rw [Check.exprBodyAt.eq_def] at run <;>
+    dsimp only [BodyLayout.BinderVisit.collect,_root_.Surface.Expr.k,Bool.false_eq_true,↓reduceIte] at run
+  all_goals
+    obtain ⟨_,_,_,body,_⟩ := BodyHistory.scopeRun run
+    obtain ⟨_,_,_,rest⟩ := BodyHistory.bindRun body
+    cases g <;> dsimp only at rest
+    case' some => obtain ⟨_,_,_,rest⟩ := BodyHistory.bindRun rest
+  all_goals
+    obtain ⟨_,_,item,ret⟩ := BodyHistory.bindRun rest
+    cases ret
+    cases t <;> try rfl
+    have plain := checkedExit item
+    rw [Check.needsCoerce.eq_def]
+    split
+    · rfl
+    · exact plain
+
 /-- Remaining syntax in a hint-dependent right operand that still needs a
 conversion after its intrinsic check. -/
 def PendingSibling : _root_.Surface.ExprKind → Prop
   | .int .. | .floatLit .. | .unary .. | .binary ..
-  | .setOf .. | .seqOf .. | .mapOf .. | .struct .. | .call ..
+  | .mapOf .. | .struct .. | .call ..
   | .if_ .. | .match_ .. | .guardedMatch .. => True
   | _ => False
 
@@ -3969,13 +3992,6 @@ theorem pendingSibling {t}
     (contextual : ¬ IgnoresHint x)
     (notPath : ∀ p pos, x ≠ .mk (.path p) pos) : PendingSibling x.k := by
   have other := siblingCollection inner ok need
-  obtain ⟨kind,s⟩ := x
-  cases kind <;> first
-    | exact True.intro
-    | exact False.elim (contextual True.intro)
-    | exact False.elim (other True.intro)
-    | exact False.elim (notPath _ _ rfl)
-    | skip
   cases d with
   | zero => rw [Check.exprInnerAt] at inner; contradiction
   | succ d =>
@@ -3983,8 +3999,18 @@ theorem pendingSibling {t}
     cases d with
     | zero => rw [Check.exprBodyAt] at body; contradiction
     | succ d =>
-      rw [Check.exprBodyAt.eq_def] at body
-      exact Bool.noConfusion (need.symm.trans (checkedBlockExit body))
+      obtain ⟨kind,s⟩ := x
+      cases kind <;> first
+        | exact True.intro
+        | exact False.elim (contextual True.intro)
+        | exact False.elim (other True.intro)
+        | exact False.elim (notPath _ _ rfl)
+        | refine False.elim (Bool.noConfusion (show true = false from need.symm.trans ?_))
+      case setOf => exact collectExit false body
+      case seqOf => exact collectExit true body
+      case block =>
+        rw [Check.exprBodyAt.eq_def] at body
+        exact checkedBlockExit body
 
 /-- A left-first comparison records the intrinsic right type. Read it
 at the actual exit of pairRhsAt and recover the common layout from

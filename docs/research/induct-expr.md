@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 486
+# F0019 expression induction, #440 checkpoint 487
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 487, Set and sequence comprehension projections
+
+`collectExit` follows the binders and optional filter to the full element
+check for both comprehension kinds. For a matching container hint, the
+element leaves no conversion. For other hints the container conversion
+test is false. `pendingSibling` removes both forms. The expression gate
+checks 1,447 reports. Twelve obligations remain.
 
 ### Checkpoint 486, Block tails and remaining comparison operands
 

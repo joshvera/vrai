@@ -1300,6 +1300,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantPath.checkedItems,
     ``ConstantPath.checkedBlockExit,
     ``ConstantPath.pendingSibling,
+    ``ConstantPath.collectExit,
     ``ConstantPath.replay,
     ``BodyUse.constantTerm,
     ``BodyUse.constantRead,
