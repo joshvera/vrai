@@ -2867,6 +2867,12 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.specificSurvives, ``BodyStmt.Guard.Observed.repeatedShort,
   ``BodyStmt.MatchRhs.replayBinding,
   ``BodyStmt.Guard.Observed.positional, ``BodyStmt.Guard.Observed.named, ``BodyStmt.Guard.Observed.structureFields, ``BodyStmt.Guard.Observed.tuple, ``BodyStmt.Guard.Observed.alternative,
+  ``BodyStmt.Guard.Observed.writtenRole,
+  ``BodyStmt.Guard.Observed.resolvedScope,
+  ``BodyStmt.Guard.Observed.positionalVisit,
+  ``BodyStmt.Guard.Observed.Children.lookups,
+  ``BodyStmt.Guard.Observed.positionalOfIntervals,
+  ``BodyStmt.Guard.Observed.tupleLookups,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

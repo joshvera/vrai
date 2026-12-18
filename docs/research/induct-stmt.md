@@ -757,6 +757,14 @@ alternative replay descend at the same one-step fuel cost. The control
 erases one child at a time while retaining the parent role, and checks
 the rejected span in both recording modes.
 
+`positionalVisit` identifies the state after the field checks and
+before the parent's write. `writtenRole` uses that state and the
+two intervals to recover the original index. `positionalOfIntervals`
+requires agreement on the fields at this index and recursive cases at
+the actual child prefixes. `Children.lookups` supplies the successful
+checks and replay to those cases. `tupleLookups` uses the same argument
+without a constructor lookup.
+
 The positional and named field proofs keep the actual checker runs
 and their successive role observations. The lexical `FieldWrites`
 derivation uses the final role table at both ends, so its end state
