@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingIf
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSetup
 
 /-! F0019, #440. Join the expression and formula traversals to the
@@ -241,5 +242,92 @@ theorem mapOperands {pairs pos w}
     intro _; exact Walks.pure _
   intro _
   repeat' first | exact Walks.pure _ | exact Walks.failure _ | split
+
+/-- Without a hint, the checker probes for a context-free element,
+checks it early and reuses the result at its original index. The
+subsequent loop may use a different expected type at each visit. -/
+theorem sameTypeOperands {items w}
+    (ih : Below pol k.key n) (values : ValueRules pol k.key) (src : Good k items) :
+    Walks pol k (Check.sameTypeAt n items w) := by
+  cases n with
+  | zero => rw [Check.sameTypeAt.eq_def]; exact Walks.failure _
+  | succ n =>
+    apply Walks.fromEmpty
+    intro start
+    have probe : ∀ e, Lexical.Keeps (RecordingFrame.Prefix pol k start) (Check.needsContext e) :=
+      fun _ => Walks.extend Walks.needsContext
+    have item : ∀ (i : Nat) t, Lexical.Keeps (RecordingFrame.Prefix pol k start)
+        (Check.exprAt n items[i]! t) :=
+      fun _ _ => (ih.expression values k.mode n (by omega) _ _ (Good.bang src Good.hole)).extend
+    rw [Check.sameTypeAt.eq_def]
+    dsimp only
+    recording_pattern
+
+theorem setOperands {items pos w}
+    (ih : Below pol k.key n) (values : ValueRules pol k.key)
+    (src : Good k (_root_.Surface.Expr.mk (.set items) pos)) :
+    Walks pol k (Check.exprBodyAt (n+1) (.mk (.set items) pos) w) := by
+  rw [Check.exprBodyAt.eq_def]
+  dsimp only [_root_.Surface.Expr.k]
+  split
+  · split <;> first | exact Walks.pure _ | exact Walks.failure _
+  · apply Walks.bind (sameTypeOperands (k := k) ih values src.ofExpr.takeExprKind_set)
+    rintro ⟨_,_⟩; exact Walks.pure _
+
+theorem sequenceOperands {items pos w}
+    (ih : Below pol k.key n) (values : ValueRules pol k.key)
+    (src : Good k (_root_.Surface.Expr.mk (.seq items) pos)) :
+    Walks pol k (Check.exprBodyAt (n+1) (.mk (.seq items) pos) w) := by
+  rw [Check.exprBodyAt.eq_def]
+  dsimp only [_root_.Surface.Expr.k]
+  split
+  · split <;> first | exact Walks.pure _ | exact Walks.failure _
+  · apply Walks.bind (sameTypeOperands (k := k) ih values src.ofExpr.takeExprKind_seq)
+    rintro ⟨_,_⟩; exact Walks.pure _
+
+/-- Qualified constructors can check a type alias in another unit.
+The enclosing path or call pays for both lookup steps. -/
+theorem Below.constructorAt (ih : Below pol k.key n) (ok : Passive pol)
+    (values : ValueRules pol k.key) (d : Nat) (le : d ≤ n) (p w) :
+    Walks pol k (Check.resolveCtorAt d p w) := by
+  cases d with
+  | zero => rw [Check.resolveCtorAt.eq_def]; exact Walks.failure _
+  | succ d =>
+    apply Walks.resolveCtorAt
+    intro key name
+    cases d with
+    | zero => rw [Check.typeNamedAt.eq_def]; exact Walks.failure _
+    | succ i =>
+      exact typeNamed ok fun u => ih.type ok values i (by omega) (quiet k.key u).mode
+
+/-- Only the constant and constructor paths can run type checks.
+Local and atom hits record resolution in the original mode. -/
+theorem pathReference {p pos w}
+    (ih : Below pol k.key n) (ok : Passive pol) (values : ValueRules pol k.key) :
+    Walks pol k (Check.exprBodyAt (n+1) (.mk (.path p) pos) w) := by
+  rw [Check.exprBodyAt.eq_def]
+  dsimp only [_root_.Surface.Expr.k]
+  cases n with
+  | zero => rw [Check.pathExprAt.eq_def]; exact Walks.failure _
+  | succ n =>
+    apply Walks.fromEmpty
+    intro start
+    have note : ∀ span res, Lexical.Keeps (RecordingFrame.Prefix pol k start)
+        (Check.noteRes span res) := fun _ _ => (nameRecord ok _ _).extend
+    have ctor : ∀ path t, Lexical.Keeps (RecordingFrame.Prefix pol k start)
+        (Check.resolveCtorAt n path t) :=
+      fun _ _ => (Below.constructorAt (k := k) ih ok values n (by omega) _ _).extend
+    have constant : ∀ key sp, Lexical.Keeps (RecordingFrame.Prefix pol k start)
+        (Check.constTyAt n key sp) := by
+      intro key sp
+      apply Walks.extend
+      cases n with
+      | zero => rw [Check.constTyAt.eq_def]; exact Walks.failure _
+      | succ i =>
+        exact constType ok fun u => ih.type ok values i (by omega) (quiet k.key u).mode
+    rw [Check.pathExprAt.eq_def]
+    dsimp only
+    unfold Check.scopedPath Check.usedCtor Check.lookup
+    recording_pattern
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.Ordinary

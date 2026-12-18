@@ -395,6 +395,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Ordinary.fieldReference, ``Ordinary.componentReference, ``Ordinary.indexReference,
     ``Ordinary.unaryOperand, ``Ordinary.rangeOperands,
     ``Ordinary.tupleOperands, ``Ordinary.mapOperands,
+    ``Ordinary.sameTypeOperands, ``Ordinary.setOperands, ``Ordinary.sequenceOperands,
+    ``Ordinary.Below.constructorAt, ``Ordinary.pathReference,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
