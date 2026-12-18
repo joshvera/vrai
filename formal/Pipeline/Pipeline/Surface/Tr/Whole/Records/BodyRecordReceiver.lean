@@ -276,6 +276,19 @@ inductive DirectReceiver (b : St) (c : Cx) : SExpr → Prop where
   | path {p : _root_.Surface.Path} {s : Span} (seen : LocalPath b p) (plain : c.wantAtRec c.unit s = none) :
       DirectReceiver b c (.mk (.path p) s)
 
+/-- A local or self operand is identified by the checker scope.
+A destination at this address does not change the binding. -/
+inductive DirectOperand (b : St) : SExpr → Prop where
+  | self {s : Span} : DirectOperand b (.mk .selfValue s)
+  | path {p : _root_.Surface.Path} {s : Span} (seen : LocalPath b p) :
+      DirectOperand b (.mk (.path p) s)
+
+theorem DirectOperand.receiver (direct : DirectOperand b e)
+    (free : c.wantAtRec c.unit e.sp = none) : DirectReceiver b c e := by
+  cases direct with
+  | self => exact .self free
+  | path seen => exact .path seen free
+
 theorem DerivedSite.receiver {k j id : Nat} {key : String} {σ : Ty}
     (site : DerivedSite c d b e f raw mid j k id key σ)
     (selected : BodyLimits.roots st = .ok rs)
@@ -345,24 +358,8 @@ theorem DerivedSite.dispatch {k j id : Nat} {key : String} {σ : Ty}
 receiver. Inlining uses the very term returned by the receiver run. -/
 structure PendingCall (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (b : St) (k : Nat)
     (e : SExpr) (key : String) (σ τ : Ty) : Prop where
-  receiver : ¬ DirectReceiver b c e → ∃ base, tr k Φ Γ c e = .ok ⟨σ,base⟩
+  receiver : ¬ DirectOperand b e → ∃ base, tr k Φ Γ c e = .ok ⟨σ,base⟩
   invoke : ∀ base : Tm Φ Γ σ, tr k Φ Γ c e = .ok ⟨σ,base⟩ →
     ∃ a, inlineFn k Φ Γ c key (some ⟨σ,base⟩) (some e) [] = .ok ⟨τ,a⟩
-
-theorem DerivedSite.finish {k j id : Nat} {key : String} {σ : Ty}
-    (site : DerivedSite c d b e f raw mid j k id key σ)
-    (selected : BodyLimits.roots st = .ok rs)
-    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
-    (pending : ∀ {ps}, c.st.callables.get? key = some (.fn ps raw.ty) →
-      PendingCall Φ Γ c b k e key σ τ) :
-    DerivedCall Φ Γ c k id e f key σ τ := by
-  obtain ⟨method,ps,sig⟩ := site.dispatch selected here
-  have rest := pending sig
-  have recv : ∃ base, tr k Φ Γ c e = .ok ⟨σ,base⟩ := by
-    by_cases direct : DirectReceiver b c e
-    · exact site.receiver selected here direct
-    exact rest.receiver direct
-  obtain ⟨base,term⟩ := recv
-  exact ⟨method,base,term,rest.invoke base term⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

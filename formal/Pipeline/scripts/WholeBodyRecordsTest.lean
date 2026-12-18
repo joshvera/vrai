@@ -2248,6 +2248,23 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
   obtain ⟨method,ps,sig⟩ := site.dispatch roots here
   exact ⟨key,ps,site.resolved,method,sig⟩
 
+-- No receiver translation is supplied for a direct getter call.
+-- Inlining is indexed by the surviving signature and exact term.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x f s w raw mid result after fuel Γ c τ depth k id key σ}
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (site : DerivedSite c d b x f raw mid depth k id key σ)
+    (direct : DirectOperand b x)
+    (invoke : ∀ {ps}, c.st.callables.get? key = some (.fn ps raw.ty) →
+      ∀ a : Tm Φ Γ σ, tr k Φ Γ c x = .ok ⟨σ,a⟩ →
+        ∃ z, inlineFn k Φ Γ c key (some ⟨σ,a⟩) (some x) [] = .ok ⟨τ,z⟩) :
+    DerivedCall Φ Γ c k id x f key σ τ := by
+  refine site.finish roots here ?_
+  intro _ ps sig
+  exact ⟨fun absent => (absent direct).elim,invoke sig⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4118,6 +4135,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``scannedDerived,
     ``bodyInterval, ``scannedLocal, ``DerivedSite.receiver, ``DerivedSite.finish,
     ``DerivedSite.dispatch,
+    ``DirectOperand.receiver, ``DerivedSite.receiverPlain,
     ``Visit.following, ``Visit.pathRead,
     ``Visit.finalPathWrite, ``scannedGeneric,
     ``Visit.writtenAt, ``Visit.namedRead,

@@ -2816,6 +2816,14 @@ only the non-direct receiver and inlining of its actual term.
 The control ties the translated key and retained result to the
 same resolved name.
 
+## Checkpoint 260
+
+The derived receiver ends before the field-name write. Its own
+post-state supplies the protected value slot, so the ordinary
+frame argument rules out a conversion there too. Stored and
+derived projections now exclude the same scope-bound operands.
+For a direct getter receiver only inlining remains.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

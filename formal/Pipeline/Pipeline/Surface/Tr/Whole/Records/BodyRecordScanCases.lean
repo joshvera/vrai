@@ -147,6 +147,47 @@ theorem Visit.conversionPair {t dst}
     (read : c.checkTy e.sp = .ok t) : ConversionPair t dst := by
   exact here.slotPair selected kind (ValueSlot.here here.effective) here.site hit read
 
+private theorem nominalReceiver {x : SExpr} {f v id u k}
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (run : (Check.exprAt d x none).run b = .ok (v,u))
+    (scan : Scanned depth (scanCx c) k (.value x))
+    (read : c.checkTy x.sp = .ok (.def_ id)) : c.wantAtRec c.unit x.sp = none := by
+  cases hit : c.wantAtRec c.unit x.sp with
+  | none => rfl
+  | some dst =>
+    obtain ⟨a,same,job,_⟩ := contextOf (scanCx c)
+    have site := scannedValueSite same ((job _ _ _).mpr scan)
+    have pair := here.slotPair selected trivial (ValueSlot.here run).field site hit read
+    exact (nominalSource pair.source).elim
+
+/-- The getter writes its resolution after the receiver returns.
+Use the receiver's own post-state for the protected child slot. -/
+theorem DerivedSite.receiverPlain {f k j id key σ}
+    (site : DerivedSite c d b e f raw mid j k id key σ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ) :
+    c.wantAtRec c.unit e.sp = none := by
+  obtain ⟨_,_,_,_,run,_⟩ := site.checked
+  exact nominalReceiver here selected run site.scan.1 site.base
+
+theorem DerivedSite.finish {f} {k j id : Nat} {key : String} {σ : Ty}
+    (site : DerivedSite c d b e f raw mid j k id key σ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (pending : c.wantAtRec c.unit e.sp = none → ∀ {ps}, c.st.callables.get? key = some (.fn ps raw.ty) →
+      PendingCall Φ Γ c b k e key σ τ) :
+    DerivedCall Φ Γ c k id e f key σ τ := by
+  obtain ⟨method,ps,sig⟩ := site.dispatch selected here
+  have free := site.receiverPlain selected here
+  have rest := pending free sig
+  have recv : ∃ base, tr k Φ Γ c e = .ok ⟨σ,base⟩ := by
+    by_cases direct : DirectOperand b e
+    · exact site.receiver selected here (direct.receiver free)
+    exact rest.receiver direct
+  obtain ⟨base,term⟩ := recv
+  exact ⟨method,base,term,rest.invoke base term⟩
+
 /-- Nominal receivers cannot carry a second conversion under the
 parent's marker. The field edge supplies the recorded slot. -/
 theorem Visit.receiverPlain {x : SExpr} {f v id σ k}
@@ -154,14 +195,7 @@ theorem Visit.receiverPlain {x : SExpr} {f v id σ k}
     (selected : BodyLimits.roots st = .ok rs)
     (base : ProjectionBase c d b x v mid depth k σ) (ty : v.ty = .def_ id) :
     c.wantAtRec c.unit x.sp = none := by
-  cases hit : c.wantAtRec c.unit x.sp with
-  | none => rfl
-  | some dst =>
-    obtain ⟨a,same,job,_⟩ := contextOf (scanCx c)
-    have site := scannedValueSite same ((job _ _ _).mpr base.scan)
-    have read : c.checkTy x.sp = .ok (.def_ id) := by rw [Cx.checkTy,base.read,ty]; rfl
-    have pair := here.slotPair selected trivial (ValueSlot.here base.run).field site hit read
-    exact (nominalSource pair.source).elim
+  exact nominalReceiver here selected base.run base.scan (by rw [Cx.checkTy,base.read,ty]; rfl)
 
 /-- The checker obtains self from the receiver slot, independent
 of the conversion marker at the enclosing projection. -/
@@ -457,13 +491,6 @@ theorem Visit.tupleSelf {x j pos v σ k cs}
   right
   simp [Option.isSome_iff_ne_none,plain]
 
-/-- A local or self operand is identified by the checker scope.
-A destination at this address does not change the binding. -/
-inductive DirectOperand (b : St) : SExpr → Prop where
-  | self {s : Span} : DirectOperand b (.mk .selfValue s)
-  | path {p : _root_.Surface.Path} {s : Span} (seen : LocalPath b p) :
-      DirectOperand b (.mk (.path p) s)
-
 theorem Visit.directTuple {x j pos v σ k cs}
     (here : Visit rs (d+1) b (.mk (.component x j pos) s) w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs)
@@ -595,7 +622,7 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
     Visit rs (d+1) b (.mk (.field e field) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.field e field) s)) → c.wantAtRec c.unit s = none →
     1 < n → DerivedSite c d b e field r m (depth-1) (n-1) id key σ →
-    c.st.callables.get? key = some (.fn ps r.ty) →
+    c.wantAtRec c.unit e.sp = none → c.st.callables.get? key = some (.fn ps r.ty) →
     SmallerValues rs Φ Γ c d → PendingCall Φ Γ c b (n-1) e key σ τ
   arms : ∀ {Γ c d b e xs s w r m v z f τ depth n},
     Visit rs (d+1) b (.mk (.match_ e xs) s) w r m v z f Γ c τ → n ≤ f →
@@ -633,10 +660,7 @@ theorem ScanCases.field {x f dst} (laws : ScanCases rs Φ)
   intro v σ id base ty
   have free := here.receiverPlain selected base ty
   by_cases direct : DirectOperand b x
-  · apply (here.directBase (Φ := Φ) selected base ?_).2
-    cases direct with
-    | self => exact .self free
-    | path seen => exact .path seen free
+  · exact (here.directBase (Φ := Φ) selected base (direct.receiver free)).2
   exact (base.ready (fun t => by rw [ty]; intro h; contradiction)
     (laws.receiver here fits scan hit direct base ty free go)).2
 
@@ -692,7 +716,8 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
     · intro run
       refine scannedDerived selected visit test plain run ?_
       intro id key σ enough site
-      exact site.finish selected visit fun sig => laws.derived visit room test plain enough site sig go
+      exact site.finish selected visit fun free _ sig =>
+        laws.derived visit room test plain enough site free sig go
     intro _ i r m v τ eq sub child
     exact go (by omega) sub (by omega) child
   case component =>
