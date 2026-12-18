@@ -58,15 +58,58 @@ theorem InferenceOrder.perm (h : InferenceOrder xs want u b order) :
 
 open BodyHistory.Index (extent Extent)
 
-private theorem probeAdvance {indices : List Nat} {picked : Option Nat}
-    (valid : BodyHistory.Index.State (extent u) u)
-    (run : (indices.findM? (candidate xs)).run u = .ok (picked,b)) :
-    extent u ≤ extent b ∧ BodyHistory.Index.State (extent b) b ∧ b.cur = u.cur := by
+private theorem ctorQuery {p : _root_.Surface.Path} {flag}
+    (run : (Check.usedCtorPath p).run b = .ok (flag,u)) : u = b := by
+  unfold Check.usedCtorPath at run
+  split at run
+  · unfold Check.usedCtor Check.lookup at run
+    simp only [StateT.run_bind,StateT.run_get,pure_bind] at run
+    cases run; rfl
+  · cases run; rfl
+
+private theorem contextQuery {flag} (run : (Check.needsContextAt d e).run b = .ok (flag,u)) :
+    u = b := by
+  induction d generalizing e b flag u with
+  | zero => rw [Check.needsContextAt.eq_def] at run; contradiction
+  | succ d ih =>
+    have all : ∀ {es : List SExpr} {b u : St} {flag},
+        (es.allM (Check.needsContextAt d)).run b = .ok (flag,u) → u = b := by
+      intro es
+      induction es with
+      | nil => intro b u flag h; cases h; rfl
+      | cons e es later =>
+        intro b u flag h
+        rw [List.allM_cons] at h
+        obtain ⟨yes,m,test,rest⟩ := bindRun h
+        have eq := ih test
+        subst m
+        cases yes
+        · cases rest; rfl
+        exact later rest
+    rw [Check.needsContextAt.eq_def] at run
+    dsimp only at run
+    repeat' first
+      | exact ih run
+      | exact all run
+      | exact ctorQuery run
+      | solve | cases run; rfl
+      | split at run
+    · obtain ⟨_,_,test,done⟩ := bindRun run
+      cases done
+      exact ctorQuery test
+    · obtain ⟨_,_,left,rest⟩ := bindRun run
+      obtain ⟨_,_,right,done⟩ := bindRun rest
+      cases done
+      exact (ih right).trans (ih left)
+
+/-- Choosing an inference seed reads the current scope and constructor
+registry. Every successful probe leaves the entire state unchanged. -/
+theorem InferenceOrder.state (h : InferenceOrder xs want u b order) : b = u := by
+  rcases h with ⟨_,eq,_⟩ | ⟨_,picked,run,_⟩
+  · exact eq
+  generalize List.range xs.length = indices at run
   induction indices generalizing u with
-  | nil =>
-    rw [List.findM?] at run
-    cases run
-    exact ⟨Extent.refl _,valid,rfl⟩
+  | nil => rw [List.findM?] at run; cases run; rfl
   | cons i rest ih =>
     rw [List.findM?] at run
     obtain ⟨yes,m,probe,later⟩ := bindRun run
@@ -75,21 +118,17 @@ private theorem probeAdvance {indices : List Nat} {picked : Option Nat}
     obtain ⟨p,body,sp⟩ := arm
     obtain ⟨flag,_,checked,done⟩ := bindRun probe
     cases done
-    obtain ⟨growth,state,_⟩ :=
-      (BodyHistory.Index.Safe.needsContext body) (Extent.refl _) valid checked
-    have unit := ((BodyHistory.Pass.Safe.needsContext body).progress (b := true) checked).cur
+    have same := contextQuery checked
+    subst m
     cases flag
-    · cases later
-      exact ⟨growth,state,unit⟩
-    obtain ⟨le,ok,same⟩ := ih state later
-    exact ⟨Extent.trans growth le,ok,same.trans unit⟩
+    · cases later; rfl
+    exact ih later
 
 theorem InferenceOrder.bounds (h : InferenceOrder xs want u b order)
     (valid : BodyHistory.Index.State (extent u) u) :
     extent u ≤ extent b ∧ BodyHistory.Index.State (extent b) b ∧ b.cur = u.cur := by
-  rcases h with ⟨_,rfl,_⟩ | ⟨_,_,run,_⟩
-  · exact ⟨Extent.refl _,valid,rfl⟩
-  exact probeAdvance valid run
+  rw [h.state]
+  exact ⟨Extent.refl _,valid,rfl⟩
 
 private def loopValues (d : Nat) (xs : Arms) (s : Span) (t : CTy)
     (want seed : Option CTy) (order : List Nat) (seen : ArmRows) : M V := do

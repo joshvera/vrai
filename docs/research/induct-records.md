@@ -272,7 +272,9 @@ follow the checker's sibling join through nested products and the
 outer expected-value conversion. `BeforeRow` records every scoped
 check before a source index in inference order. It fixes both the
 state and the expected type at the next arm, even when identical
-expressions occur at different indices.
+expressions occur at different indices. `InferenceOrder.state`
+proves that probing for the first independent arm leaves the
+scrutinee’s checker state unchanged.
 
 [Ordered translation](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordOrdered.lean)
 follows the queue from the original arms. Each expansion spends a
@@ -326,7 +328,7 @@ under the resulting bindings. The other open checkpoint 2 cases
 remain.
 
 `experimental-whole-batch` includes sixteen records modules and
-checks the axiom reports for 102 public results.
+checks the axiom reports for 103 public results.
 
 ## Enumeration from the checker
 
