@@ -65,7 +65,16 @@ theorem storedBindingOperand (c : Cx) (b : Check.St) (s p q r t : Span) (f g : I
     (first : c.resAtRec c.unit f.span = none) (second : c.resAtRec c.unit g.span = none) :
     BindingOperand c b (.mk (.field
       (.mk (.block (.mk [] (.mk (.field (.mk .selfValue s) f) p) q)) r) g) t) :=
-  .stored (.block rfl (.stored (.direct .self) first)) second
+  .stored (fun _ _ => .block rfl (.stored (fun _ _ => .direct .self) first)) second
+
+-- No binding hypothesis on x, including when x is a call.
+open Surface Pipeline.Surface.Tr in
+theorem pairBindingOperand (c : Cx) (b : Check.St) (x : SExpr) (s : Span) (f : Ident)
+    (stored : c.resAtRec c.unit f.span = none) (layout : storedTypes c x = .ok [.int,.bool]) :
+    BindingOperand c b (.mk (.field x f) s) := by
+  apply BindingOperand.stored _ stored
+  intro σ single
+  simp [layout] at single
 
 -- A singleton can retain a narrower binding. Both projections of
 -- the pair create terms at their selected types.
@@ -669,6 +678,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``widenedGetterFields,
     ``BindingOperand.fromExpected,
     ``storedBindingOperand,
+    ``pairBindingOperand,
     ``BindingOperand.precise,
     ``nestedBindingOperand,
     ``BodyUse.getterBinding,

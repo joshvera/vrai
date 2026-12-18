@@ -495,6 +495,12 @@ theorem ReplayOperand.componentProjection {g model idx pos}
       Except.bind,Pure.pure,Except.pure,mapped,ok,proj]
     split <;> rfl
 
+/-- The stored-field branch reads the record layout in declaration
+order before selecting a projection. -/
+def storedTypes (c : Cx) (x : SExpr) : E (List Ty) := do
+  let fs ← c.structFields (← c.checkTy x.sp)
+  fs.mapM (c.lay ·.ty)
+
 /-- Recover the checked base and the exact projection performed by
 translation. The same evidence serves forward replay and inversion
 of a successful translation, including a singleton record. -/
@@ -512,7 +518,7 @@ theorem Enclosed.storedReplay {g model w}
       v.ty = .def_ owner ∧ BodyHistory.Pass.During z st ∧
       n - charge c s = m+2 ∧ Scanned (j-1) c m (.value x) ∧
       Front.lay c.st Front.layDepth v.ty = some (Front.tupTy ts) ∧
-      ts[idx]? = some σ ∧ Front.lay c.st Front.layDepth y.ty = some σ ∧
+      storedTypes c x = .ok ts ∧ ts[idx]? = some σ ∧ Front.lay c.st Front.layDepth y.ty = some σ ∧
       ∀ (Φ : FnTyEnv) (mark : Option (Nat × Nat × Nat)) (l : Nat),
         (c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi)) →
         let cx := {c with met := mark}
@@ -550,7 +556,9 @@ theorem Enclosed.storedReplay {g model w}
       obtain ⟨ts,σ,idx,rfl,mapped,index,item,field⟩ := storedLayout visible decl lay hit
       rw [← result] at field
       refine ⟨d,v,z,owner,k',ts,idx,σ,edge,child,ty,tail,cost,seen,by rw [ty]; exact lay,
-        item,by rw [hint.result trace]; exact field,?_⟩
+        ?_,item,by rw [hint.result trace]; exact field,?_⟩
+      · simp only [storedTypes,Cx.checkTy,read,Cx.structFields,decl,Bind.bind,Except.bind,
+          Pure.pure,Except.pure,mapped]
       intro Φ m l skip
       let cx := {c with met := m}
       have check : cx.checkTy x.sp = .ok (.def_ owner) := by
@@ -585,7 +593,7 @@ theorem ReplayOperand.storedProjection {g model}
   apply readyOfValue (by simp [_root_.Surface.Expr.k])
   apply atSite.replayValue hint checked selected frame run layout scan room
   intro m fuel enough skip
-  obtain ⟨_,_,_,_,_,ts,idx,_,edge,child,_,tail,cost,seen,lay,item,field,project⟩ :=
+  obtain ⟨_,_,_,_,_,ts,idx,_,edge,child,_,tail,cost,seen,lay,_,item,field,project⟩ :=
     atSite.storedReplay hint stored checked selected frame facts run later scan
   obtain ⟨l,rfl⟩ : ∃ l, fuel = l+2 := ⟨fuel-2,by omega⟩
   obtain ⟨term,ok⟩ := (ih (mark := m) (k := l) .free edge child tail lay seen (by omega)).2

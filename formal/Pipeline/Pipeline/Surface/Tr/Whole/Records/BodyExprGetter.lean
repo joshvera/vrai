@@ -493,14 +493,15 @@ theorem GetterInline.bindingType.field {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty}
         rw [Tm.field] at run
         exact ih run (fun _ => rfl)
 
-/-- Empty blocks retain their tail term. A lexical path must be
-checked at the innermost entry, after all enclosing scope pushes. -/
+/-- Empty blocks and singleton projections can retain a variable.
+Larger stored projections need no hypothesis about the base term. -/
 inductive BindingOperand (c : Cx) : St → SExpr → Prop where
   | direct {b : St} {x : SExpr} (read : BodyRecords.DirectOperand b x) : BindingOperand c b x
   | block {b u : St} {x : SExpr} {p s : Span} (enter : Check.enter.run b = .ok ((),u))
       (tail : BindingOperand c u x) : BindingOperand c b (.mk (.block (.mk [] x p)) s)
   | stored {b : St} {x : SExpr} {f : Ident} {s : Span}
-      (base : BindingOperand c b x) (absent : c.resAtRec c.unit f.span = none) :
+      (base : ∀ σ, storedTypes c x = .ok [σ] → BindingOperand c b x)
+      (absent : c.resAtRec c.unit f.span = none) :
       BindingOperand c b (.mk (.field x f) s)
 
 /-- These receivers never take a literal shortcut in trAt. Success
@@ -566,7 +567,7 @@ theorem BindingOperand.precise {g model j} {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty}
       exact GetterInline.bindingType.localPath plain found translated
   | @stored b x f s base absent ih =>
     have plain := edge.nominalPlain checked selected frame run ty scan
-    obtain ⟨_,_,_,_,m,ts,idx,_,next,child,owner,post,cost,seen,_,_,_,project⟩ :=
+    obtain ⟨_,_,_,_,m,ts,idx,_,next,child,owner,post,cost,seen,_,types,_,_,project⟩ :=
       edge.storedReplay .free absent checked selected frame facts run later scan
     change c.wantAtRec c.unit s = none at plain
     simp only [BodyLimits.Failure.charge,plain,Option.isSome_none,Bool.false_eq_true,
@@ -579,8 +580,9 @@ theorem BindingOperand.precise {g model j} {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty}
       rw [ok] at translated
       change Tm.field ts idx term = _ at translated
       apply GetterInline.bindingType.field translated
-      intro _
-      exact ih frame facts next child owner post seen (base.fromExpected ok)
+      intro one
+      rw [one] at types
+      exact ih ρ types frame facts next child owner post seen ((base ρ types).fromExpected ok)
   | @block b u x p s enter _ ih =>
     have plain := edge.nominalPlain checked selected frame run ty scan
     obtain ⟨h,r,m,rfl,trace⟩ := traceExpr run
