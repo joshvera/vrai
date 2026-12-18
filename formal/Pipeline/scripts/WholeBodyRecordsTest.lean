@@ -1951,6 +1951,14 @@ example : ¬ CoveredWant (some .int) (some .bool) false := by
   have bad := pair.compatible
   contradiction
 
+-- An ordinary type read excludes a destination from another table.
+example {c : Cx} {s : Span} {src dst}
+    (valid : ConversionSources c.st) (site : BodyLimits.site c s = .ok ())
+    (read : c.checkTy s = .ok src) (hit : c.wantAtRec c.unit s = some dst)
+    (ordinary : c.st.monoTy.get? (c.key,c.unit,s.lo,s.hi) = none) :
+    Check.compatible src dst = true :=
+  ((valid.pairOrCrossed site read hit).resolve_right fun cross => cross.1 ordinary).compatible
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3778,6 +3786,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.structPlain, ``Visit.scannedStruct,
     ``Visit.convertible, ``Visit.conversionRead,
     ``ConversionPair.source, ``ConversionPair.compatible, ``ConversionPair.narrow,
+    ``ConversionSources.pairOrCrossed,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

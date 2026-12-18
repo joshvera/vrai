@@ -54,6 +54,50 @@ theorem nominalSource {id} : ¬ ConversionSource (.def_ id) := by
   rw [Check.needsCoerce.eq_def] at bad
   split at bad <;> first | contradiction | (cases dst <;> contradiction)
 
+/-- The effective read either takes a clean pair from a single
+table or combines a keyed type with an ordinary destination. -/
+theorem ConversionSources.pairOrCrossed {dst} (valid : ConversionSources c.st)
+    (site : BodyLimits.site c sp = .ok ()) (read : c.checkTy sp = .ok t)
+    (hit : c.wantAtRec c.unit sp = some dst) :
+    ConversionPair t dst ∨
+      (c.st.monoTy.get? (c.key,c.unit,sp.lo,sp.hi) ≠ none ∧
+       c.st.monoWant.get? (c.key,c.unit,sp.lo,sp.hi) = none ∧
+       c.st.tyAt.get? (c.unit,sp.lo,sp.hi) ≠ none ∧
+       c.st.wantAt.get? (c.unit,sp.lo,sp.hi) ≠ none) := by
+  let k := (c.unit,sp.lo,sp.hi)
+  cases key : c.st.monoWant.get? (c.key,c.unit,sp.lo,sp.hi) with
+  | some w =>
+    obtain ⟨src,typed,allow⟩ := valid.2 (c.key,c.unit,sp.lo,sp.hi)
+      (by rw [key]; simp)
+    obtain ⟨_,eq,pair⟩ := allow (BodyExpr.siteNoClash site)
+    simp only [Cx.checkTy,Cx.tyAtRec,typed,Option.orElse,pure,Except.pure] at read
+    simp only [Cx.wantAtRec,eq,Option.orElse] at hit
+    cases hit
+    cases read
+    exact .inl pair
+  | none =>
+    have ordinary : c.st.wantAt.get? k = some dst := by
+      rw [Cx.wantAtRec,key] at hit
+      exact hit
+    have present : c.st.wantAt.get? k ≠ none := by rw [ordinary]; simp
+    obtain ⟨src,typed,allow⟩ := valid.1 _ present
+    by_cases miss : c.st.monoTy.get? (c.key,c.unit,sp.lo,sp.hi) = none
+    · have clean : c.st.typeClash.contains (.expression,none,k) = false := by
+        apply Bool.eq_false_iff.mpr
+        intro clash
+        apply BodyLayout.SiteLimit.rejects (.conflict .expression (.inl rfl) ?_) site
+        simp only [BodyLayout.TypeConflict,Std.HashMap.contains_eq_isSome_getElem?,
+          ← Std.HashMap.get?_eq_getElem?,miss,Option.isSome_none,Bool.false_eq_true,↓reduceIte]
+        exact clash
+      obtain ⟨_,eq,pair⟩ := allow clean
+      rw [ordinary] at eq
+      cases eq
+      dsimp only [k] at typed
+      simp only [Cx.checkTy,Cx.tyAtRec,miss,Option.orElse,typed,pure,Except.pure] at read
+      cases read
+      exact .inl pair
+    exact .inr ⟨miss,rfl,by rw [typed]; simp,present⟩
+
 /-- If an ineligible type has an effective conversion, it must read
 the type from the instance and the conversion from the ordinary table. -/
 theorem ConversionSources.crossed (valid : ConversionSources c.st)
@@ -63,34 +107,8 @@ theorem ConversionSources.crossed (valid : ConversionSources c.st)
     c.st.monoWant.get? (c.key,c.unit,sp.lo,sp.hi) = none ∧
     c.st.tyAt.get? (c.unit,sp.lo,sp.hi) ≠ none ∧
     c.st.wantAt.get? (c.unit,sp.lo,sp.hi) ≠ none := by
-  let k := (c.unit,sp.lo,sp.hi)
-  have empty : c.st.monoWant.get? (c.key,k) = none := by
-    apply Classical.byContradiction
-    intro present
-    obtain ⟨src,typed,allow⟩ := valid.2 _ present
-    obtain ⟨_,_,srcOK⟩ := allow (BodyExpr.siteNoClash site)
-    dsimp only [k] at typed
-    simp only [Cx.checkTy,Cx.tyAtRec,typed,Option.orElse,pure,Except.pure] at read
-    cases read
-    exact no srcOK.source
-  have ordinary : c.st.wantAt.get? k ≠ none := by
-    rw [Cx.wantAtRec,empty] at hit
-    exact hit
-  obtain ⟨src,typed,allow⟩ := valid.1 _ ordinary
-  refine ⟨?_,empty,by rw [typed]; simp,ordinary⟩
-  intro miss
-  have clean : c.st.typeClash.contains (.expression,none,k) = false := by
-    apply Bool.eq_false_iff.mpr
-    intro clash
-    apply BodyLayout.SiteLimit.rejects (.conflict .expression (.inl rfl) ?_) site
-    simp only [BodyLayout.TypeConflict,Std.HashMap.contains_eq_isSome_getElem?,
-      ← Std.HashMap.get?_eq_getElem?,miss,Option.isSome_none,Bool.false_eq_true,↓reduceIte]
-    exact clash
-  obtain ⟨_,_,srcOK⟩ := allow clean
-  dsimp only [k] at typed
-  simp only [Cx.checkTy,Cx.tyAtRec,miss,Option.orElse,typed,pure,Except.pure] at read
-  cases read
-  exact no srcOK.source
+  obtain ⟨dst,want⟩ := Option.ne_none_iff_exists'.mp hit
+  exact (valid.pairOrCrossed site read want).resolve_left fun pair => no pair.source
 
 theorem Visit.nominalOverlap {st : St} {rs : BodyLimits.RequestRoots st}
     {d e w raw mid result n Γ τ id}

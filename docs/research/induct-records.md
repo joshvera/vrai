@@ -2583,6 +2583,15 @@ write to identify the old source, and proves that the earlier
 destination must have been Nat. The control rejects a mismatched
 Bool destination even when the source is an eligible integer.
 
+## Checkpoint 233
+
+`ConversionSources.pairOrCrossed` classifies effective translator
+reads at a clean site. A mismatched pair requires a specialized
+type, a missing specialized destination and both ordinary hits.
+The earlier source-only exclusion now follows from this result.
+A control checks that even in a specialized context the ordinary
+type alone suffices when the specialized type is absent.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
