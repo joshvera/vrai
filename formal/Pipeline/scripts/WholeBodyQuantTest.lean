@@ -9,6 +9,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyQuantMethods
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantCalls
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantCases
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingFrame
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantWant
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -965,6 +966,42 @@ theorem ordinaryTupleLookup {b z : Check.St} {d u : Nat} {sp outer inner : Span}
     obtain ⟨_,lo,hi⟩ := (Prod.mk.inj eq).imp_right Prod.mk.inj
     exact ne (congr (congrArg Span.mk lo) hi)
   exact ordinaryFrame (walk run) (by intros; contradiction)
+
+section GuardFrame
+open BodyHistory.RecordingFrame
+private def guardNeedle : SExpr := .mk (.int 3) ⟨2,3⟩
+private def guardItems : List SExpr := [.mk (.int 3) ⟨8,9⟩]
+private def guardSet : SExpr := .mk (.set guardItems) ⟨7,10⟩
+private def guardTest : SStmt := .require (.mk (.binary .in_ guardNeedle guardSet) ⟨2,10⟩) ⟨0,11⟩
+
+/-- Neither operand of this guard needs a translation hypothesis.
+The Int receiver can meet Nat after the guard, with either lookup mode. -/
+theorem narrowingGuardChildren {b z mid : Check.St} {c : Cx} {j n : Nat}
+    {Φ : FnTyEnv} {Γ : TyEnv} (fresh : b.wantAt = ∅ ∧ b.monoWant = ∅)
+    (run : (BodyStmt.steps (checkDepth-1) .nat [guardTest] (.mk .selfValue ⟨12,16⟩)).run b =
+      .ok ((),z)) :
+    ProbeChildren (checkDepth-6) j n Φ Γ {c with st := z} b mid guardNeedle guardSet
+      (PendingWrite (checkDepth-2)) (NeedsChildren {c with st := z} (checkDepth-2)) := by
+  have outside {s} (apart : Apart s (.mk .selfValue ⟨12,16⟩)) :
+      GuardSite {c with st := z} b z (.mk .selfValue ⟨12,16⟩) s :=
+    ⟨apart,b,fresh.1,fresh.2,fun _ _ => ⟨.empty,.empty⟩⟩
+  refine guardChildren (d := checkDepth-6) (xs := guardItems) (setPos := ⟨7,10⟩)
+    (sp := ⟨2,10⟩) (pos := ⟨0,11⟩) (ret := .nat) ?_ ?_ (.receiver (pos := ⟨12,16⟩)) run ?_
+  · exact .atom .integer (outside ⟨0,[],[BodyHistory.Slots.pin ⟨12,16⟩],rfl,by decide⟩)
+  · refine .set (outside ⟨0,[],[BodyHistory.Slots.pin ⟨12,16⟩],rfl,by decide⟩) ?_
+    intro x mem
+    cases List.mem_singleton.mp mem
+    exact .atom .integer (outside ⟨0,[],[BodyHistory.Slots.pin ⟨12,16⟩],rfl,by decide⟩)
+  · unfold PendingWrite; decide
+
+/-- The source premise really fails for a return reusing the probe. -/
+theorem overlappingGuardRejected {p : Span} : ¬ Apart p (.mk .selfValue p) := by
+  intro apart
+  have h : BodyHistory.Slots.Good (localFocus p) (_root_.Surface.Expr.mk .selfValue p) :=
+    .inr fun _ => apart
+  exact BodyHistory.Slots.Good.span h (by intro eq; cases eq) ⟨rfl,rfl⟩ rfl
+
+end GuardFrame
 
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
@@ -1966,6 +2003,34 @@ guarded branch. The duplicate must take it. -/
   IO.println "Verified nested literal coercion tables"
 
 #eval show IO Unit from do
+  let base := { ctx.st with
+    units := #[default], record := true, cur := 0
+    body := {ctx := .fn, hasSelf := true, selfTy := .int} }
+  let here := guardNeedle.sp
+  let there : Span := ⟨12,16⟩
+  let read := fun (st : Check.St) => ({ctx with st} : Cx).wantAtRec 0
+  for (mono,synthetic) in [(false,false),(true,false),(false,true)] do
+    let b := {base with inMono := mono, synthetic, within := some ctx.key}
+    let step := fun (ret : Check.Ty) (tail : SExpr) =>
+      IO.ofExcept (((BodyStmt.steps (checkDepth-1) ret [guardTest] tail).run b).mapError (·.msg))
+    let (_,different) ← step .nat (.mk .selfValue there)
+    let (_,same) ← step .nat (.mk .selfValue here)
+    let (_,nested) ← step (.tuple [.nat]) (.mk (.tuple [.mk .selfValue there]) ⟨11,17⟩)
+    let target := fun (s : Check.St) (sp : Span) =>
+      (s.wantAt.get? (0,sp.lo,sp.hi),s.monoWant.get? (ctx.key,0,sp.lo,sp.hi))
+    let written : Option Check.Ty × Option Check.Ty :=
+      if mono || synthetic then (none,some .nat) else (some .nat,none)
+    unless target different there == written && target nested there == written &&
+        read different here == none && read nested here == none &&
+        read different guardSet.sp == none && read different ⟨8,9⟩ == none &&
+        read different ⟨2,10⟩ == none && target same here == written && read same here == some .nat do
+      throw (IO.userError "the guard must see exactly a same-address narrowing")
+    let other := ({ctx with st := same, key := "other"} : Cx).wantAtRec 0 here
+    unless other == (if mono || synthetic then none else some .nat) do
+      throw (IO.userError "only an ordinary destination may cross instance keys")
+  IO.println "Verified pointwise guard destination frame"
+
+#eval show IO Unit from do
   let b := { ctx.st with
     units := #[default], record := true, cur := 0
     body := {ctx := .fn, hasSelf := true, selfTy := .int} }
@@ -2444,6 +2509,8 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``expectedWant, ``wantFrame, ``directWant, ``guardInterval, ``guardPlain,
+    ``guardChildren, ``framedGuardReady, ``narrowingGuardChildren, ``overlappingGuardRejected,
     ``BodyHistory.RecordingFrame.registeredBodies,
     ``BodyHistory.RecordingFrame.frame,
     ``BodyHistory.RecordingFrame.Keeps.bind,
