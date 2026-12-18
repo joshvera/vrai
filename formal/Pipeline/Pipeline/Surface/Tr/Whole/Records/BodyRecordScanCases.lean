@@ -812,6 +812,59 @@ theorem ValueChain.keep {caller : Cx} {mark xs cs env tail k} {role : String}
   | start => rfl
   | next _ _ ih => rw [TyEnv.extend,ite_eq_right (free "m" (by simp)),ih]
 
+private theorem Visit.rowFrame {caller : Cx} {mark xs v u pat body a m hint}
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ caller τ)
+    (context : c = {caller with met := mark})
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (row : BodyExpr.RowAt d xs v.ty raw.ty u w pat body a m hint) :
+    BodyStmt.Frame a Γ c := by
+  obtain ⟨_,_,_,q,_,_,pre,_,enter⟩ := row.start
+  obtain ⟨lex,unit,owner,record,_⟩ := pre.restore
+  obtain ⟨same,home,key,on,_⟩ := BodyExpr.exprPreserves expr
+  subst c
+  have atQ : BodyStmt.Frame q Γ caller := by
+    refine ⟨unit.trans (home.trans here.frame.unit),owner.trans (key.trans here.frame.owner),
+      here.frame.active,record.trans (on.trans here.frame.recording),?_,?_⟩
+    · rw [lex,same]; exact here.frame.scope.receiver
+    · rw [lex,same]; exact here.frame.scope.visible
+  cases enter
+  exact ⟨atQ.unit,atQ.owner,atQ.active,atQ.recording,⟨atQ.scope.receiver,atQ.scope.visible⟩⟩
+
+/-- Both directions of the body scope refer to the same selected row.
+The payload slot and the field lets are installed in translation order. -/
+theorem ValueChain.payloadFrame {caller : Cx} {mark xs v u cs pts env ctor p rest binds body ts}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ caller τ)
+    (context : c = {caller with met := mark}) (fits : n+2 ≤ fuel)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (table : c.ctorInfo v.ty = .ok cs) (flat : flatNames c v.ty xs = true)
+    (path : ValueChain c n xs Γ (cs.zip pts) env ((ctor,p)::rest))
+    (hit : ctorArm ctor.1 (ctor.2.map c.patternField) n xs = .ok (binds,body))
+    (fields : ctor.2.mapM (c.lay ·.ty) = .ok ts) (slot : p = Front.payloadTy ts) :
+    let x := if binds.isEmpty then generated "ignore" else generated "p"
+    let pair := fieldLets (Φ := Φ) c ts x binds
+    ∃ pat a m hint, BodyExpr.RowAt d xs v.ty raw.ty u w pat body a m hint ∧
+      BodyStmt.Ready pair.1 (env.extend x p) ∧
+      BodyStmt.Frame m (BodyStmt.letEnv pair.1 (env.extend x p)) pair.2 ∧
+      ReflectsLocals m pair.2 ∧ pair.2.st = st := by
+  obtain ⟨pat,pos,a,m,hint,last,_,_,row,writes,out,back⟩ :=
+    path.payloadRow selected here context fits expr table flat hit
+  have frame := here.rowFrame context expr row
+  have sep : BodyStmt.Separate c := by rw [context]; exact here.path.flatSpace.1
+  have state : c.st = st := by rw [context]; exact here.finalState
+  let role := if binds.isEmpty then "ignore" else "p"
+  have kind : role = "ignore" ∨ role = "p" := by unfold role; split <;> simp
+  have keep := path.keep here.path context kind p
+  have read : env.extend (generated role) p (generated role) = some (Front.tupTy ts) := by
+    cases ts <;> simp [TyEnv.extend,slot,Front.payloadTy,Front.tupTy]
+  obtain ⟨ready,installed,same⟩ :=
+    writes.install (Φ := Φ) fields (frame.preserve keep) sep read
+  have name : (if binds.isEmpty then generated "ignore" else generated "p") = generated role := by
+    unfold role; split <;> rfl
+  dsimp only
+  rw [name]
+  exact ⟨pat,a,m,hint,row,ready,out.frame installed,back,same.trans state⟩
+
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where

@@ -3046,6 +3046,13 @@ control reads the body under the context produced by one field let.
 spread. Only sum suffixes extend the environment before a payload.
 The control takes a second constructor and checks both payload roles.
 
+## Checkpoint 298
+
+`ValueChain.payloadFrame` carries the caller through the scrutinee
+and the inference prefix, installs the field lets via `FieldWrites.install`
+and exports to the same checker state that reflects local absence.
+The control probes fields in reverse declaration order.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

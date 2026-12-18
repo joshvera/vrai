@@ -2773,6 +2773,28 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
   exact ⟨skipped.keep (mark := c.met) source rfl (.inr rfl) ty,
     skipped.keep (mark := c.met) source rfl (.inl rfl) ty⟩
 
+-- A named pattern can visit the second field first.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e xs s w raw mid result after fuel Γ τ k v u cs pts env ctor p rest body ts}
+    {c : Cx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (fits : k+2 ≤ fuel)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (table : c.ctorInfo v.ty = .ok cs) (flat : flatNames c v.ty xs = true)
+    (path : ValueChain c k xs Γ (cs.zip pts) env ((ctor,p)::rest))
+    (hit : ctorArm ctor.1 (ctor.2.map c.patternField) k xs = .ok ([(1,"y"),(0,"x")],body))
+    (fields : ctor.2.mapM (c.lay ·.ty) = .ok ts) (slot : p = Front.payloadTy ts) :
+    let pair := fieldLets (Φ := Φ) c ts (generated "p") [(1,"y"),(0,"x")]
+    ∃ m hint y z, (Check.exprAt d body hint).run m = .ok (y,z) ∧
+      BodyStmt.Frame m (BodyStmt.letEnv pair.1 (env.extend (generated "p") p)) pair.2 ∧
+      ReflectsLocals m pair.2 := by
+  obtain ⟨_,_,m,hint,row,_,frame,back,_⟩ := path.payloadFrame (Φ := Φ)
+    (mark := c.met) selected here rfl fits expr table flat hit fields slot
+  obtain ⟨y,z,run,_⟩ := row.body
+  exact ⟨m,hint,y,z,run,frame,back⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4435,6 +4457,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ScanCases.matchTerm,
     ``ValueChain.payloadRow,
     ``ValueChain.keep,
+    ``ValueChain.payloadFrame,
     ``ScanCases.translate, ``ScanCases.atValue, ``ScanCases.atMatch,
     ``fieldRun, ``fieldValue, ``scannedField,
     ``fieldResolution,
