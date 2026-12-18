@@ -63,6 +63,33 @@ compiled-module reader, kernel and base checker. It verifies compiled declaratio
 It does not certify compiler provenance, establish that a Lean statement describes
 the deployed program or replace the model and observation checks above.
 
+### Experimental statement audit for #440
+
+The [audit](../formal/Pipeline/Pipeline/StatementAudit.lean) checks the type of
+`BodyLayout.selectedCases`. For the checked request and its two action
+signatures, the theorem gives either a layout and successful scan or the
+scanner's exact failure with a `BodyLayout.Named` source witness.
+`checkedSound` and `checkedComplete` remain pending. The record-frame
+corollaries stay internal.
+
+Review the [policy](../formal/Pipeline/Pipeline/TrustedStatement.lean) and
+[owner inventory](../research/statement-audit/README.md) independently of
+the proof. The five entry points are `Surface.Check.checkModel`,
+`BodyLimits.roots`, `Tr.stateOf`, `BodyLimits.scan` and `BodyLayout.Named`.
+Each project dependency must be reachable from these definitions and
+come from a listed module. The audit rejects unused owners. Only `Init`
+and `Std` use module prefixes. It follows types, definition bodies
+(including opaque definitions), constructors and recursor rules. It
+skips theorem proofs. SpecFreeze separately pins terms and replays proofs.
+
+In `formal/Pipeline`, `just experimental-statement-audit` fails if the
+public theorem is absent or violates this policy. The fragment and full
+Lean gates apply the same strict check. `just experimental-statement-controls`
+withholds every owner separately and checks that the two policies remain
+isolated. The translation and safety policy keeps its own entry points.
+For example, it allows `Pipeline.Safe` and rejects the comparison helper
+`Pipeline.Exact` from the same module.
+
 ## 2. Sunday's demonstration includes a client failure
 
 **Decided (Josh, 2026-12-12)**
