@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 129
+# F0019 expression induction, #440 checkpoint 130
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 130, specialized method signatures
+
+`Ordinary.monoHeader` checks parameters and return type and registers
+only a function or an action. Even a return with formula syntax gives
+no new executable formula body at this step. `stampMethods` enters the
+impl declaration with its substitution and self type, checks each
+method and appends its pending job. The later body check remains a
+separate visit. Both proofs use signature support alone.
+
+The merge of whole-bodies `014925b7` also makes the expression proofs
+select the type role where the checker induction now covers both
+type and resolution sites. There are 22 open obligations.
 
 ### Checkpoint 129, callable paths in model settings
 

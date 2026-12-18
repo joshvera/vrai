@@ -380,6 +380,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Ordinary.behaviorStep, ``Ordinary.modelValues,
     ``Ordinary.stateless, ``Ordinary.behaviorActions,
     ``Ordinary.nameRecord, ``Ordinary.modelCallable,
+    ``Ordinary.monoHeader, ``Ordinary.stampMethods,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

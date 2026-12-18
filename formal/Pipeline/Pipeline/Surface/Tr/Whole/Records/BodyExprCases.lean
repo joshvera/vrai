@@ -3482,6 +3482,69 @@ theorem modelValues {resolver : SExpr → M (List Check.Contract)}
 end
 
 section
+variable {pol : Policy} {k : Focus} {n : Nat}
+
+/-- The checker registers a specialized function or action, even when
+its return type has formula syntax. Only the signature is checked here. -/
+theorem monoHeader {f : FnItem} {key owner} (ok : Passive pol)
+    (params : Good k f.params) (ret : Good k f.ret)
+    (ty : ∀ t, Good k t → Walks pol k (Check.tyAt n t)) :
+    Walks pol k (Check.declareMonoAt (n+1) key owner f) := by
+  rw [Check.declareMonoAt.eq_def]
+  dsimp only
+  split
+  all_goals
+    apply Walks.bind
+    · apply Walks.loop
+      rintro ⟨_,t,_⟩ mem _
+      apply Walks.bind (ty t (params _ mem))
+      intro _; exact Walks.pure _
+    intro ps
+    apply Walks.bind (ty _ ret)
+    intro result
+    apply Walks.read
+    intro _ _
+    apply Walks.edit ok
+    · exact fun _ => ⟨rfl,rfl,rfl⟩
+    intro s h
+    have known : Good (quiet k.key) s.callables := by
+      intro name value hit
+      cases value with
+      | formula => exact h.sources.calls _ _ _ _ hit
+      | _ => trivial
+    have hs := h.sources
+    refine ⟨⟨hs.names,hs.consts,hs.structs,hs.types,hs.impls,hs.builtin,hs.model,hs.specs,
+      registeredBodies (Good.insert known ?_),hs.files,hs.used⟩,h.mode⟩
+    cases f.kind <;> trivial
+
+/-- The stamp queues the generated body for a later checker visit. -/
+theorem stampMethods {imp : ImplItem} {owner sub} (ok : Passive pol)
+    (src : RecordingFrame.SignatureSupport (k.home j) imp)
+    (ty : ∀ t, Good (k.home j) t → Walks pol (k.home j) (Check.tyAt n t)) :
+    Walks pol k (Check.stampImplAt (n+2) j imp owner sub) := by
+  rw [Check.stampImplAt.eq_def]
+  apply Walks.bind (printType _)
+  intro _
+  apply Walks.inDeclaration ok
+  apply Walks.withSelfTy ok
+  apply Walks.bind
+  · apply Walks.loop
+    intro f mem _
+    apply Walks.read
+    intro _ _
+    split
+    · intro s x t run; contradiction
+    obtain ⟨params,ret⟩ := src.2 f mem
+    apply Walks.bind (monoHeader ok params ret ty)
+    intro _
+    apply Walks.bind
+    · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+        (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+    intro _; exact Walks.pure _
+  intro _; exact Walks.pure _
+end
+
+section
 variable {pol : Policy} {k : Focus}
 
 /-- Resolution updates can affect the ordinary or specialized name
