@@ -348,4 +348,81 @@ theorem descend {rs} (ok : ValueRecording c e) (hc : Check.checkModel g m true =
 
 end ValueRecording
 
+variable {g : Graph} {m : String} {st : Check.St} {w : History g m st}
+  {rs : BodyLimits.RequestRoots st} {c : ScanCx}
+  {i j n : Nat} {child leaf : Child} {err : Problem} {sp pos : Span}
+
+/-- A missing recording cannot stop at the destination wrappers.
+The scanner uses the assignment unit and retains the caller's key. -/
+theorem PathVisit.Edge.ordinaryChild {idx q job}
+    (edge : PathVisit.Edge c n sp pos child)
+    (selected : BodyLimits.roots st = .ok rs) (caller : At w idx q)
+    (atJob : w.visits[idx]? = some job) (plain : (Slots.localMode job.job q.key).owner = none)
+    (state : c.st = st) (key : c.key = q.key)
+    (path : ChildPath i child j leaf) (gap : Frontier err j leaf) :
+    ∃ a : ScanCx, ∃ fuel x, a.st = st ∧ a.key = q.key ∧ ValueRecording a x ∧
+      ChildPath i (.job a fuel (.value x)) j leaf := by
+  cases edge with
+  | @constant k row x ty _ found assigned _ =>
+    obtain ⟨phase⟩ := phases w
+    rw [state] at found
+    obtain ⟨v⟩ := ConstantRows.committed phase found assigned
+    cases path with
+    | here => cases gap
+    | down edge path =>
+      cases edge
+      obtain ⟨_,tail⟩ := Operand.expected path gap
+      exact ⟨home c k row,_,x,state,key,
+        v.ordinaryRecording (c := home c k row) selected assigned caller atJob plain state key rfl,tail⟩
+
+namespace ValueRecording
+
+/-- The first unresolved lookup, callee or bound after following all
+constant definitions. A lookup can now be in a different unit. -/
+inductive AfterConstants (st : Check.St) (owner : String) (cap j : Nat) (leaf : Child) : Prop where
+  | lookup {a : ScanCx} {kind sp n} (state : a.st = st) (key : a.key = owner)
+      (ok : ValueRecording a (.mk kind sp)) (same : leaf = .job a n (.value (.mk kind sp)))
+      (notLength : ¬ MethodVisit.Length kind) (notPredicate : ¬ ActionPredicate.Form kind)
+      (form : CompoundForm kind) : AfterConstants st owner cap j leaf
+  | callee {a : ScanCx} {n mode block k} (lt : k < cap)
+      (target : Requirements.CallTarget st (.job a n (.block mode block)))
+      (path : ChildPath k (.job a n (.block mode block)) j leaf) : AfterConstants st owner cap j leaf
+  | bound {a : ScanCx} {k code u e adj fuel} (lt : k < cap) (state : a.st = st) (key : a.key = owner)
+      (stored : st.boundExprs.get? code = some (e,u,adj))
+      (path : ChildPath k (.job (endpoint a code u) fuel (.value e)) j leaf) :
+      AfterConstants st owner cap j leaf
+
+/-- Follow arbitrary chains of constant reads, including forward
+references. Each path edge spends one unit of scanner depth before
+the argument and expected-type wrappers, which spend none. -/
+theorem ordinaryDescent {idx q job e}
+    (hc : Check.checkModel g m true = .ok st) (selected : BodyLimits.roots st = .ok rs)
+    (caller : At w idx q) (atJob : w.visits[idx]? = some job)
+    (plain : (Slots.localMode job.job q.key).owner = none)
+    (state : c.st = st) (key : c.key = q.key)
+    (ok : ValueRecording c e) (path : ChildPath i (.job c n (.value e)) j leaf)
+    (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
+    AfterConstants st q.key i j leaf := by
+  suffices ∀ cap, i ≤ cap → AfterConstants st q.key cap j leaf from this i (Nat.le_refl _)
+  intro cap le
+  induction i using Nat.strongRecOn generalizing c n e with
+  | ind i ih =>
+    have rest : Remaining c i j leaf := by
+      subst st
+      exact ok.descend hc selected path gap bad
+    cases rest with
+    | lookup hit same len pred form => exact .lookup state key hit same len pred form
+    | callee lt target path =>
+      rw [state] at target
+      exact .callee (Nat.lt_of_lt_of_le lt le) target path
+    | bound lt stored path =>
+      rw [state] at stored
+      exact .bound (Nat.lt_of_lt_of_le lt le) state key stored path
+    | constant lt _ _ edge path =>
+      obtain ⟨_,_,_,same,owner,hit,tail⟩ :=
+        edge.ordinaryChild selected caller atJob plain state key path gap
+      exact ih _ lt same owner hit tail (Nat.le_trans (Nat.le_of_lt lt) le)
+
+end ValueRecording
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
