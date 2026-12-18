@@ -117,6 +117,15 @@ structure Saved (c : ScanCx) (u : St) (sp : Span) : Prop where
   stable : BodyStmt.TypeWrite.Survives c.toCx u sp
   noShadow : (u.inMono || u.synthetic) = false → NoOverlap c u
 
+/-- A successful action probe in this interval has the same committed
+owner and prefix as the expression recordings. -/
+def Probes (c : ScanCx) (act : Bool) (b : St) (ss : List Stmt) : Prop :=
+  act = true → ∀ {a p ann e sp rest want u call z},
+    Before (checkDepth-1) b ss a (.let_ p ann e sp :: rest) →
+    (ann.mapM (Check.tyAt (checkDepth-2))).run a = .ok (want,u) →
+    (Check.actionCallAt (checkDepth-2) e).run u = .ok (some call,z) →
+    ProbeAt c e call z
+
 /-- The committed interval covers both the statement list and the return.
 A slot protected through that interval survives every later visit. -/
 theorem RecordedSuffix.interval {g m} {c : ScanCx} {f : FnItem}
@@ -127,6 +136,7 @@ theorem RecordedSuffix.interval {g m} {c : ScanCx} {f : FnItem}
       Index.State (Index.extent b) b ∧ Index.Good (Index.extent b) r ∧ b.cur = c.unit ∧
       Pass.During z c.st ∧ BodyStmt.Guard.Registry c.st ∧
       (c.unit < c.st.units.size ∧ c.st.opaqueTys = []) ∧
+      Probes c act b ss ∧
       ∀ {x : Expr} {u : St}, Cost x.sp (suffixSites (checkDepth-1) ss tail) 1 →
         (∀ mode, let k := focus mode x.sp
           State k b → b.record = true → Room x.sp (suffixSites (checkDepth-1) ss tail) 1 →
@@ -150,7 +160,10 @@ theorem RecordedSuffix.interval {g m} {c : ScanCx} {f : FnItem}
   obtain ⟨le,entry,_⟩ := Index.Safe.enter (Index.Extent.refl _) start enter
   have loc : b.cur = c.unit := by cases enter; exact unit
   refine ⟨b,_,_,_,loop,entry,Index.Bound.more le result,loc,tables,
-    BodyStmt.Guard.registered w selected,⟨unit ▸ Pass.unitAt visit,Pass.noOpaque w⟩,?_⟩
+    BodyStmt.Guard.registered w selected,⟨unit ▸ Pass.unitAt visit,Pass.noOpaque w⟩,?_,?_⟩
+  · intro action a p ann e span rest want u call z pre read probe
+    exact ⟨g,m,w,j,q,b,a,u,want,ss,rest,tail,sp,p,ann,span,visit,key,unit,action,
+      eq,enter,pre,read,probe⟩
   intro x u budget protect
   obtain ⟨cost,localRun⟩ := fromOrdinarySuffix (u := u) (e := x) (BodyStmt.plainAt visit)
     ordinary eq enter budget protect
@@ -173,7 +186,7 @@ theorem RecordedSuffix.returned {g m} {c : ScanCx} {f : FnItem}
       (c.unit < c.st.units.size ∧ c.st.opaqueTys = []) ∧
       ∀ {x u}, TailSlot.Inside (checkDepth-1) r act a tail x u →
         Saved c u x.sp := by
-  obtain ⟨_,_,_,_,loop,entry,result,loc,tables,reg,ready,save⟩ := evidence.interval selected body
+  obtain ⟨_,_,_,_,loop,entry,result,loc,tables,reg,ready,_,save⟩ := evidence.interval selected body
   obtain ⟨a,pre,returned⟩ := TailSlot.prefixOf loop
   obtain ⟨valid,ret,home⟩ := pre.indices entry result
   refine ⟨a,_,_,_,returned,valid,ret,home.trans loc,tables,reg,ready,?_⟩

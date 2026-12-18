@@ -56,7 +56,7 @@ private theorem probeExit {d p ann s z want u} {b : St}
     cases found
     exact ⟨_,_,edge,post⟩
 
-private theorem writesDuring (ws : List BodyBindings.Write) (b : St) :
+theorem writesDuring (ws : List BodyBindings.Write) (b : St) :
     BodyHistory.Pass.During b (ws.foldl BodyBindings.push b) := by
   induction ws generalizing b with
   | nil => exact .refl _

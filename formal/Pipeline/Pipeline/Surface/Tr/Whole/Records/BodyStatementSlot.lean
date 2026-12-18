@@ -75,11 +75,25 @@ theorem Inside.keep {mode} (site : Inside d act a stmt x u)
       cases check
       exact ih prior (flag.trans active) rest more
 
+theorem probesAt {rest : List Stmt}
+    (pre : TailSlot.Prefix d true a b before)
+    (start : Before d z ss b (before ++ rest)) : Before d z ss a rest := by
+  induction pre with
+  | here => exact start
+  | next first _ ih => exact ih (.next start first)
+
+def Probed (c : ScanCx) (act : Bool) (a : St) (stmt : Stmt) : Prop :=
+  act = true → ∀ {p ann e sp want u call z}, stmt = .let_ p ann e sp →
+    (ann.mapM (Check.tyAt (checkDepth-2))).run a = .ok (want,u) →
+    (Check.actionCallAt (checkDepth-2) e).run u = .ok (some call,z) →
+    ProbeAt c e call z
+
 structure Checked (c : ScanCx) (act : Bool) (stmt : Stmt) : Prop where
   registry : BodyStmt.Guard.Registry c.st
   ready : c.unit < c.st.units.size ∧ c.st.opaqueTys = []
   head : ∃ a t, Head a t act (checkDepth-1) stmt ∧
     Index.State (Index.extent a) a ∧ a.cur = c.unit ∧ Pass.During t c.st ∧
+    Probed c act a stmt ∧
     ∀ {x u}, Inside (checkDepth-1) act a stmt x u → Saved c u x.sp
 
 end StatementSlot
@@ -89,10 +103,13 @@ theorem RecordedSuffix.statement {g m} {c : ScanCx} {f : FnItem}
     (evidence : RecordedSuffix g m c f act (before ++ stmt :: after) tail)
     (selected : roots c.st = .ok rs) (body : f.body = .mk (before ++ stmt :: after) tail sp) :
     StatementSlot.Checked c act stmt := by
-  obtain ⟨_,_,_,_,loop,entry,result,loc,tables,reg,ready,save⟩ := evidence.interval selected body
+  obtain ⟨_,_,_,_,loop,entry,result,loc,tables,reg,ready,probes,save⟩ := evidence.interval selected body
   obtain ⟨a,t,pre,head,more⟩ := StatementSlot.splitAt loop
   obtain ⟨valid,_,home⟩ := pre.indices entry result
-  refine ⟨reg,ready,a,t,head,valid,home.trans loc,(StatementSlot.during more).trans tables,?_⟩
+  refine ⟨reg,ready,a,t,head,valid,home.trans loc,(StatementSlot.during more).trans tables,?_,?_⟩
+  · intro action p ann e span want u call z shape read probe
+    subst act stmt
+    exact probes rfl (StatementSlot.probesAt pre .here) read probe
   intro x u site
   exact save (x := x) site.costSuffix fun _ h active room {_ _} trace =>
     site.keep pre h active room trace
@@ -101,7 +118,7 @@ namespace StatementSlot
 variable {c : ScanCx} {act : Bool} {s : Span} {e : Expr} {p : Pattern}
 
 theorem Checked.guard (checked : Checked c act (.require e s)) : ValueRecording c e := by
-  obtain ⟨a,t,head,valid,home,later,keep⟩ := checked.head
+  obtain ⟨a,t,head,valid,home,later,_,keep⟩ := checked.head
   cases head with
   | guard test =>
     obtain ⟨_,run⟩ := ValueRun.full test
@@ -118,7 +135,7 @@ theorem Checked.guard (checked : Checked c act (.require e s)) : ValueRecording 
       exact site.protect h active room
 
 theorem Checked.matching (checked : Checked c act (.requireLet p e s)) : ValueRecording c e := by
-  obtain ⟨a,t,head,valid,home,later,keep⟩ := checked.head
+  obtain ⟨a,t,head,valid,home,later,_,keep⟩ := checked.head
   cases head with
   | matching test pat miss =>
     obtain ⟨_,run⟩ := ValueRun.full test

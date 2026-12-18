@@ -87,11 +87,15 @@ theorem ProbeAt.resolved (checked : ProbeAt c e call z) (selected : roots c.st =
   · exact (Pass.ResFrame.specialized note active (by assumption) (within.symm.trans key)).later post
   exact (Pass.ResFrame.ordinary note active (Bool.eq_false_iff.mpr (by assumption))).later post
 
+theorem DispatchGap.impossible (gap : DispatchGap c e) (selected : roots c.st = .ok rs)
+    (plain : draw? e = none) : False := by
+  obtain ⟨_,_,_,_,_,_,checked,_,_,_,_,site,_,clear,miss⟩ := gap
+  exact miss (ProbeAt.resolved (c := c) checked selected plain site clear)
+
 theorem ProbeGap.impossible {err act stmt} (gap : ProbeGap c err act stmt)
     (selected : roots c.st = .ok rs) : False := by
   cases gap with
   | binding gap plain =>
-    obtain ⟨_,_,_,_,_,_,checked,_,_,_,_,site,_,clear,miss⟩ := gap
-    exact miss (ProbeAt.resolved (c := c) checked selected (plain rfl).1 site clear)
+    exact DispatchGap.impossible (c := c) gap selected (plain rfl).1
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
