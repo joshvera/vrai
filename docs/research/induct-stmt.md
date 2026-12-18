@@ -1243,7 +1243,7 @@ equation for the initializer in both statement modes. It derives the
 checked scrutinee type, layout and arm plan from the selected scan.
 The result read follows from slot survival and the supplied layout.
 The conversion marker, caller frame, fuel bound, recursive translations
-and declaration setup (`Model.Setup`) remain inputs to this theorem.
+and three setup intervals (`Registration.Checks`) remain inputs.
 
 `Want.activeAt` recovers the active recording state immediately after
 the annotation and action probe, before checking the initializer.
@@ -1359,8 +1359,7 @@ settings and the synthetic state for assumptions alone.
 
 `Model.lowering` follows the checks between behavior selection and
 the model suffix, including the action settings and five predicate
-lists. `Inputs.translateLet` and the gate's `matchLetReads` now take
-`Model.Setup` alone for the outer phases. The control reaches an
+lists. The control reaches an
 inline probability predicate after the setting checks, preserves a
 prior binding and rejects a one-state step constraint.
 
@@ -1370,6 +1369,15 @@ selected pattern even when they belong to the same declaration.
 including givens in importing files and inherited model settings.
 The gate moves only a range-bound pattern onto a match-let site,
 once in an alias and once in a parameter type.
+
+`Registration.schedule` cuts the committed run at all eight declaration
+passes. `Registration.Runs.tables` propagates source support through
+the header tables and transfers it across constant definition. Five
+passes preserve the full pattern table. `Inputs.translateLet` and
+`matchLetReads` still require intervals for type definitions, callable
+signatures and constant checks. The gate checks a constant match that
+binds during setup, leaving the selected site empty until init runs.
+Moving only the constant binder to the init site fails selection.
 
 `Intrinsic.walk` uses the actual expression trace to open the body
 two checker steps below the call. `Ready.stamp` and `Ready.expected`

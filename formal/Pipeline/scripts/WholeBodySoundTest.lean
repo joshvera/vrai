@@ -3534,11 +3534,14 @@ theorem matchLetReads {rs : RequestRoots st} {act d b xs tail n Γ c z u v w pat
       (.let_ pat ann (.mk (.match_ x arms) s) pos :: xs) tail n Γ c)
     (start : BeforeRhs (p := pat) act d b ann (.mk (.match_ x arms) s) w z)
     (run : (Check.exprAt d (.mk (.match_ x arms) s) w).run z = .ok (v,u))
-    (setup : Model.Setup (scanCx c))
+    (checks : Registration.Checks (scanCx c))
     (mem : _root_.Surface.Arm.mk p e loc ∈ arms) :
     slot (scanCx c) p.sp z = none ∧ slot (scanCx c) p.sp c.st = slot (scanCx c) p.sp u := by
   obtain ⟨_,pre,post⟩ := matchIntervals selected here start run
-    (Model.phaseInputsOfSetup setup) mem (fun _ => patternCost p)
+    (Model.phaseInputsOfSetup (Registration.setup (by
+      change BodyLimits.SpanInjective c.st
+      rw [here.finalState]
+      exact BodyLimits.roots_spanInjective selected) checks)) mem (fun _ => patternCost p)
   exact ⟨vacant pre,survives post⟩
 
 open BodyHistory.Slots BodyLimits.Occurrence BodyStmt.Guard.Observed in
@@ -4180,6 +4183,37 @@ open BodyHistory.Slots in
         unless collision do throw <| IO.userError "disjoint header lost its pattern budget"
       | _ => throw <| IO.userError "unexpected declaration occurrence diagnostic"
   IO.println "Checked pattern disjointness across range declarations, signatures and a match-let"
+  -- A constant RHS writes during setup. In the colliding variant
+  -- only the binder moves. The initializer still has the same spans.
+  for collision in [false,true] do
+    let i := if collision then 5347 else 6317
+    let val : SExpr := .mk (.match_ (.mk (.bool true) ⟨6310,6314⟩)
+      [.mk (bindAt "x" i) (name "x" ⟨6322,6323⟩) ⟨6317,6323⟩]) ⟨6304,6325⟩
+    let ty := TypeExpr.mk (.path ⟨[⟨"Bool",6297,6301⟩],6297,6301⟩ []) ⟨6297,6301⟩
+    let entries : List _root_.Surface.ModelEntry :=
+      [.set ⟨"init",4967,4971⟩ (name "start" ⟨4974,4979⟩) ⟨4967,4980⟩,
+       .set ⟨"next",4984,4988⟩ (name "step" ⟨4991,4995⟩) ⟨4984,4996⟩]
+    let graph : Graph := ⟨"main.spock","",["M"],[("M",none)],
+      [⟨"main.spock",none,⟨[.struct ⟨⟨"Cell",4805,4809⟩,[],[],[],⟨4798,4812⟩⟩,
+        .model ⟨⟨"M",4965,4966⟩,none,entries,⟨4959,5022⟩⟩,
+        .const ⟨⟨"K",6294,6295⟩,ty,some val,⟨6288,6326⟩⟩,.fn initial,.fn step]⟩⟩]⟩
+    let src ← IO.ofExcept ((BodyHistory.resolve graph "M").mapError fun d => d.msg)
+    let .ok ([],declared) := BodyHistory.declarations.run src
+      | throw <| IO.userError "constant match failed declaration setup"
+    unless declared.patternRoles.get? (none,0,i,i+1) == some (.bool,.binding) &&
+        (declared.patternRoles.get? (none,0,5347,5348)).isSome == collision do
+      throw <| IO.userError "constant match wrote the wrong pattern slot"
+    let st ← IO.ofExcept ((Check.checkModel graph "M" true).mapError fun d => d.msg)
+    match BodyLimits.checkSpans st with
+    | .ok () =>
+      if collision then throw <| IO.userError "constant match reused a selected pattern site"
+      let _ ← IO.ofExcept ((BodyLimits.roots st).mapError fun d => d.detail)
+      unless st.patternRoles.get? (none,0,5347,5348) == some (.bool,.binding) do
+        throw <| IO.userError "selected match did not bind after constant setup"
+    | .error (.alias 0 (.pattern,5347,5348)) =>
+      unless collision do throw <| IO.userError "disjoint constant blocked selection"
+    | _ => throw <| IO.userError "unexpected constant occurrence diagnostic"
+  IO.println "Checked declaration writes before the selected match-let and rejected a shared pattern slot"
 
 #eval show IO Unit from do
   let s : Span := ⟨2111,2115⟩
@@ -4826,6 +4860,12 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Model.phaseInputsOfSetup,
   ``BodyStmt.Guard.Observed.BodyCharge.file,
   ``BodyStmt.Guard.Observed.BodyCharge.initial,
+  ``BodyStmt.Guard.Observed.Registration.reserved,
+  ``BodyStmt.Guard.Observed.Registration.installed,
+  ``BodyStmt.Guard.Observed.Registration.schedule,
+  ``BodyStmt.Guard.Observed.Registration.sourceState,
+  ``BodyStmt.Guard.Observed.Registration.Runs.tables,
+  ``BodyStmt.Guard.Observed.Registration.setup,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
