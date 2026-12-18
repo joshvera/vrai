@@ -1461,6 +1461,57 @@ theorem layoutAtUse {u : St} {r v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {τ : T
   rw [read,here.finalState]
   exact same.trans ((here.finish.layout st Front.layDepth).symm.trans here.layout)
 
+/-- Translate a plain set domain in the scanner's caller, including
+the recursive use by sum. The checked element layout alone would
+not establish that the enclosing set fits the layout depth. Read the
+set type at the scanned expression and recover its actual layout. -/
+theorem DomainIH.literalSet {l : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {cx : Cx}
+    {xs : List SExpr} {sp : Span} {t : Check.Ty}
+    (tree : LiteralTree (fun pos => cx.wantAtRec cx.unit pos = none) (.mk (.set xs) sp))
+    (scope : BodyStmt.caller c = BodyStmt.caller cx)
+    (active : b.record = true)
+    (keep : WritesInside cx b z (.mk (.set xs) sp)) :
+    DomainIH l d n Φ Γ cx c b z (.in_ (.mk (.set xs) sp)) t := by
+  intro σ element i v _ checked kind scan
+  obtain ⟨depth,raw,mid,_,trace⟩ := BodyExpr.traceExpr checked
+  cases depth with
+  | zero => have bad := trace.body; rw [Check.exprBodyAt.eq_def] at bad; contradiction
+  | succ depth =>
+    cases l with
+    | zero => contradiction
+    | succ j =>
+      have paid := scan
+      unfold BodyLimits.Scanned at paid
+      obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite paid
+      obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (Nat.zero_lt_of_lt room))
+      obtain ⟨_,hit,_,equal⟩ := BodyStmt.TypeWrite.agreement checked active (keep (.here checked))
+      rw [equal rfl,kind] at hit
+      change cx.tyAtRec cx.unit sp = some (.set t) at hit
+      change BodyLimits.site cx sp = .ok () at site
+      obtain ⟨_,layout⟩ := BodyExpr.siteLayout site hit
+      obtain ⟨_,rfl,inner⟩ := setLayout layout
+      have state := congrArg Cx.st scope
+      change c.st = cx.st at state
+      rw [state,inner] at element
+      rw [Option.some.inj element] at layout
+      have read : c.tyAt sp = .ok (.set σ) := by
+        change (BodyStmt.caller c).tyAt sp = _
+        rw [scope]
+        apply BodyExpr.collectionRead
+        change BodyExpr.RecordedLayout cx sp (.set σ)
+        unfold BodyExpr.RecordedLayout
+        rw [hit]
+        exact layout
+      have plain : cx.wantAtRec cx.unit sp = none := by
+        cases tree with
+        | atom leaf => cases leaf
+        | set clean => exact clean
+      have result : Front.lay cx.st Front.layDepth v.ty = some (.set σ) := by rwa [kind]
+      refine (setAtTrace (Φ := Φ) (Γ := Γ) scope trace active rfl result plain read scan ?_).1
+      intro h eq _
+      subst depth
+      exact tree.setInputsIn trace scope keep
+
 /-- At every reached depth, a collection of plain literals needs
 no per-child translation or recording premise. The scan still fixes
 every translation allowance, including direct bit-vector arguments. -/

@@ -1,5 +1,21 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 176, translate a literal set in both sum environments
+
+`DomainIH.literalSet` handles a value domain checked without a
+hint. The surviving type at its scanned site supplies the layout of
+the whole set. The element layout alone would leave a depth gap.
+`LiteralTree.setInputsIn` threads the original scanner context into
+the actual target environment.
+
+`sumSetTranslations` starts with one reached set and verifies the
+ordinary translation and the second translation under the recursive
+sum function in the deeper context. The focused audit verified
+691 reports and 53 output checks. The general binder proof still
+needs the domain's protected writes and plain destination reads
+from the parent path. A changed function name after a quantifier
+prefix also requires separate scope reasoning.
+
 ## Checkpoint 175, translate plain collection trees from the expression induction
 
 `LiteralTree.collectionAtUse` consumes the actual `BodyUse` and

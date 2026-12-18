@@ -515,6 +515,27 @@ theorem expectedSetTree {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st
   LiteralTree.collectionAtUse (.set plain items) (by intro leaf; cases leaf) here
     (.expected scan (by intro literal; cases literal))
 
+/-- The two sum-domain translations share one checked set. The second
+uses the recursive function environment and the deeper temporary scope. -/
+theorem sumSetTranslations {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d j n : Nat} {xs : List SExpr} {sp : Span} {raw v : Check.V} {t : Check.Ty}
+    {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {σ τ : Ty}
+    (here : BodyExpr.BodyUse rs (d+1) b (.mk (.set xs) sp) none raw mid v z n Φ Γ c τ)
+    (kind : v.ty = .set t) (layout : Front.lay c.st Front.layDepth t = some σ)
+    (scan : BodyLimits.Scanned j c n (.value (.mk (.set xs) sp)))
+    (tree : LiteralTree (fun pos => c.wantAtRec c.unit pos = none) (.mk (.set xs) sp)) :
+    (∃ a, tr n Φ Γ c (.mk (.set xs) sp) = .ok ⟨.set σ,a⟩) ∧
+    (∃ a, tr n (Φ.extend (c.temp "sum") (.pair .int (.set σ)) .int) Γ c.deeper
+      (.mk (.set xs) sp) = .ok ⟨.set σ,a⟩) := by
+  have visit := setReached here
+  obtain ⟨_,_,_,checked⟩ := visit.continuation
+  have saved : WritesInside c b z (.mk (.set xs) sp) := fun site => setInsideAtVisit visit site
+  have both (Ω : FnTyEnv) (target : Cx) (same : BodyStmt.caller target = BodyStmt.caller c) :
+      DomainIH j (d+4) n Ω Γ c target b z (.in_ (.mk (.set xs) sp)) t :=
+    DomainIH.literalSet tree same here.recording saved
+  exact ⟨both Φ c rfl σ layout _ _ rfl checked kind scan,
+    both _ c.deeper rfl σ layout _ _ rfl checked kind scan⟩
+
 /-- At any depth a plain singleton integer set needs a recursive
 translation exactly when its child has a recorded destination. -/
 theorem singletonChildObligation {c : Cx} {outer inner : Span} {i : Int}
@@ -4078,6 +4099,7 @@ theorem tupleValueContexts :
     ``pivotInBounds, ``LiteralTree.probe, ``LiteralTree.pivotState, ``deferredPivot,
     ``collectionOfScan, ``singletonChildObligation, ``receiverChildObligation,
     ``LiteralTree.observe, ``nestedMapWrites,
+    ``LiteralTree.setInputsIn, ``DomainIH.literalSet, ``sumSetTranslations,
     ``LiteralTree.collectionAtUse, ``expectedSetTree,
     ``LiteralTree.input, ``LiteralTree.setInputs, ``LiteralTree.mapInputs, ``LiteralTree.collection, ``nestedReachedMap,
     ``setDescendantInside, ``setInsideAtVisit, ``mapInSetWrite,

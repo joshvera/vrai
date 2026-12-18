@@ -679,15 +679,24 @@ theorem LiteralTree.input {l k : Nat} {cx c : Cx} {w : Option Check.Ty} {τ : Ty
     intro raw mid visit
     exact mapTreeInputs leftIH rightIH visit scope keep
 
-/-- The same induction supplies the outer set's actual element inputs. -/
+/-- A value domain can be translated under the recursive sum
+function. Its scanner and recording owner stay at the parent. -/
+theorem LiteralTree.setInputsIn (tree : LiteralTree (fun pos => cx.wantAtRec cx.unit pos = none)
+      (.mk (.set xs) sp))
+    (visit : BodyExpr.Trace (d+2) b (.mk (.set xs) sp) w raw mid v z)
+    (scope : BodyStmt.caller c = BodyStmt.caller cx)
+    (keep : WritesInside cx b z (.mk (.set xs) sp)) :
+    SetChildren st d l n Φ Γ c b mid xs w raw True cx := by
+  cases tree with
+  | atom leaf _ => cases leaf
+  | set _ items => exact setTreeInputs (fun x mem => (items x mem).input) visit scope keep
+
 theorem LiteralTree.setInputs (tree : LiteralTree (fun pos => cx.wantAtRec cx.unit pos = none)
       (.mk (.set xs) sp))
     (visit : BodyExpr.Trace (d+2) b (.mk (.set xs) sp) w raw mid v z)
     (keep : WritesInside cx b z (.mk (.set xs) sp)) :
     SetChildren st d l n Φ Γ cx b mid xs w raw := by
-  cases tree with
-  | atom leaf _ => cases leaf
-  | set _ items => exact setTreeInputs (fun x mem => (items x mem).input) visit rfl keep
+  exact tree.setInputsIn visit rfl keep
 
 /-- Supply both actual entry branches without operand translation
 or per-entry survival hypotheses. -/
