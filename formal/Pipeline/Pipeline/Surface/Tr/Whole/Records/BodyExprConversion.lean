@@ -433,6 +433,35 @@ theorem ConstantPairs.split {q : BodyLimits.ScanCx} {l r}
   · intro y src dst cost
     exact pairs (y := y) (pair.enclose (x := y) fun n => Cost.seq growsVisit (cost n)).1
 
+open BodyLayout.Operand (Elements Order)
+
+/-- The checker prefix and suffix leave this component's slots
+alone. This includes an unwritten accumulator inside the component,
+whose vacancy matters when translation replays a flattened tree. -/
+theorem ConstantRegion.element {q : BodyLimits.ScanCx} {kind xs pre post u}
+    (reg : ConstantRegion q b z (.mk kind s) false)
+    (form : Elements kind xs) (order : xs.Perm (pre ++ x :: post))
+    (first : Order b pre a) (last : Order u post z) :
+    ConstantRegion q a u x true := by
+  refine ⟨form.child reg.slots order first last,?_⟩
+  intro y cost _ keep
+  obtain ⟨whole,proper,cut⟩ := form.isolate (s := s) (y := y) order cost
+  apply reg.vacant (y := y) whole (fun _ => proper)
+  intro m n start room
+  obtain ⟨⟨_,here⟩,away⟩ := cut n room
+  obtain ⟨left,right⟩ := away (k := focus m y.sp) rfl
+  exact last.safe right (keep (first.safe left start) here)
+
+/-- A conversion recorded inside one component is covered by the
+same assignment scan, regardless of the checker traversal order. -/
+theorem ConstantPairs.element {q : BodyLimits.ScanCx} {kind xs}
+    (pairs : ConstantPairs q (.mk kind s)) (form : Elements kind xs) (mem : x ∈ xs) :
+    ConstantPairs q x := by
+  obtain ⟨ls,rs,rfl⟩ := List.mem_iff_append.mp mem
+  intro y src dst cost
+  exact pairs (y := y) (form.isolate (s := s) (y := y)
+    (ls := ls) (rs := rs) (.refl _) cost).1
+
 theorem ConstantPairs.plain {q : BodyLimits.ScanCx}
     (pairs : ConstantPairs q x) (shape : NoMeetLayout τ)
     (layout : RecordedLayout q x.sp τ) (site : BodyLimits.site q x.sp = .ok ()) :

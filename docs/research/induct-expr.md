@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 400
+# F0019 expression induction, #440 checkpoint 401
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 401, component slots in constant assignments
+
+`ConstantRegion.element` uses the actual surrounding checks to
+preserve both a recorded slot and a skipped accumulator's vacancy.
+`ConstantPairs.element` transfers conversion evidence to the same
+component. Both use the shared collection isolation proof. The gate
+checks 1,255 expression reports with 13 obligations remaining.
 
 ### Checkpoint 400, empty tuple assignments
 

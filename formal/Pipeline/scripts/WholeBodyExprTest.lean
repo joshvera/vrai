@@ -823,6 +823,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantRegion.single,
     ``ConstantRegion.logicalScan,
     ``ConstantPairs.split,
+    ``ConstantRegion.element,
+    ``ConstantPairs.element,
     ``ConstantPairs.plain,
     ``constantNotChild,
     ``ConstantRegion.read,
