@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCoverage
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocalScan
 
 /-! F0019, #440. A direct trAt literal has no recursive value visit.
 Recover its width from the enclosing check and its magnitude from the scan. -/
@@ -129,5 +130,127 @@ theorem SlotPath.immediateLayout (slot : SlotPath rs c d a e w n)
   exact (pos.enclosed parent run).immediateLayout checked selected
     (pos.progress.cur.trans (parent.facts selected).caller)
     ((Prod.mk.inj pos.lexicalEq).2.trans parent.owner) run layout
+
+section
+open BodyLimits (Scanned AtTypeScan ScanCx)
+open BodyLayout (CollectionLiteral valueBudget)
+
+/-- Select the actual child scan at the source index. Its depth is
+the parent's remaining depth, independent of checker evaluation order. -/
+theorem collectionExpected {items : CollectionLiteral}
+    (seen : Scanned (j+1) c n (.value (.mk items.kind sp)))
+    (pos : ∀ q fuel, ∃ m, CollectionLiteral.Entry q fuel items (.expected q m e)) :
+    ∃ m, AtTypeScan j c m e := by
+  obtain ⟨q,_,job,atType,_⟩ := BodyRecords.contextOf c
+  obtain ⟨m,edge⟩ := pos q (valueBudget q n sp)
+  exact ⟨m,(atType _ _ _).mp (edge.passes ((job _ _ _).mpr seen))⟩
+
+theorem RowPosition.expected {xs kw vw i t}
+    (pos : RowPosition d b xs kw vw i a e t) (q : ScanCx) (fuel : Nat) :
+    ∃ m, CollectionLiteral.Entry q fuel (.pairs xs) (.expected q m e) := by
+  suffices ∃ k v, xs[i]? = some (k,v) ∧ (e = k ∨ e = v) by
+    obtain ⟨k,v,hit,rfl | rfl⟩ := this
+    · exact ⟨_,.key (List.mem_zipIdx_iff_getElem?.mpr hit)⟩
+    · exact ⟨_,.value (List.mem_zipIdx_iff_getElem?.mpr hit)⟩
+  induction pos with
+  | key => exact ⟨_,_,rfl,.inl rfl⟩
+  | value => exact ⟨_,_,rfl,.inr rfl⟩
+  | later _ _ _ ih => exact ih
+
+theorem ListPosition.zipped {xs i t}
+    (pos : ListPosition d xs b w i a t) : (xs[i]!,i) ∈ xs.zipIdx := by
+  have lt := List.mem_range.mp pos.index
+  apply List.mem_zipIdx_iff_getElem?.mpr
+  rw [getElem!_pos xs i lt,List.getElem?_eq_getElem lt]
+
+/-- Both the bit-vector shortcut and the ordinary set visit reach
+the element. The latter consumes one more level of scanner recursion. -/
+theorem membershipExpected {l xs p i}
+    (seen : Scanned (j+1) c n (.value (.mk (.binary .in_ l (.mk (.set (x::xs)) p)) sp)))
+    (mem : (e,i) ∈ (x::xs).zipIdx) : ∃ h m, AtTypeScan h c m e := by
+  obtain ⟨q,_,job,atType,_⟩ := BodyRecords.contextOf c
+  let rhs := Expr.mk (.set (x::xs)) p
+  let fuel := valueBudget q n sp - 1
+  have ok := (job _ _ _).mpr seen
+  by_cases bits : BodyLayout.ValueOperands.bits q l rhs = true
+  · have edge : BodyLayout.MemberVisit.Edge q fuel l (BodyLayout.MemberVisit.right q l rhs)
+        (.expected q (fuel-1-1-i) e) := by
+      simp only [BodyLayout.MemberVisit.right,bits,↓reduceIte,rhs,_root_.Surface.Expr.k]
+      exact .entry (CollectionLiteral.Entry.item (shape := .set) mem)
+    exact ⟨j,_,(atType _ _ _).mp (edge.passes ok)⟩
+  · have edge : BodyLayout.MemberVisit.Edge q fuel l (BodyLayout.MemberVisit.right q l rhs)
+        (.job q fuel (.value rhs)) := by
+      simp only [BodyLayout.MemberVisit.right,show BodyLayout.ValueOperands.bits q l rhs = false from
+        Bool.eq_false_iff.mpr bits,↓reduceIte,rhs,_root_.Surface.Expr.k,Bool.false_eq_true]
+      exact .operand
+    have setScan := (job j fuel (.value rhs)).mp (edge.passes ok)
+    cases j with
+    | zero => contradiction
+    | succ j =>
+      exact ⟨j,collectionExpected (items := .values .set (x::xs)) (sp := p) setScan
+        (fun _ _ => ⟨_,CollectionLiteral.Entry.item (shape := .set) mem⟩)⟩
+
+open BodyLayout.RecordVisit in
+/-- The actual field table may come from a struct or a variant. Only
+existence of the scanned field is needed for its literal bounds. -/
+theorem initializerExpected {p args gs base} {name : Ident}
+    (seen : Scanned (j+1) c n (.value (.mk (.struct p args gs base) sp)))
+    (mem : (name,some e) ∈ gs) : ∃ m, AtTypeScan j c m e := by
+  obtain ⟨q,_,job,atType,_⟩ := BodyRecords.contextOf c
+  have ok := (job _ _ _).mpr seen
+  cases read : BodyLimits.typed q sp with
+  | none => exact (Issue.rejects (.absent read) ok).elim
+  | some t =>
+    cases found : BodyLimits.fields q t p with
+    | error err => exact (Issue.rejects (.lookup read (lookupFailure found).2) ok).elim
+    | ok fs =>
+      cases hit : fs.find? (·.name == name.text) with
+      | none => exact (Issue.rejects (.field read found mem (.absent hit)) ok).elim
+      | some f =>
+        have req := Edge.passes (.field read found mem (.explicit hit)) ok
+        exact ⟨_,(atType _ _ _).mp (BodyRecords.destinationExpected
+          (n := valueBudget q n sp - 1) (t := f.ty) req)⟩
+
+theorem SlotPath.expected (slot : SlotPath rs c d a e w n) (trace : ScanTrace rs c) :
+    ∃ h m, AtTypeScan h c m e := by
+  obtain ⟨_,_,_,_,_,_,parent,plain,pos⟩ := slot
+  cases pos with
+  | initializer =>
+    obtain ⟨h,seen⟩ := trace.composite parent (by intro lit; cases lit)
+    exact ⟨h,initializerExpected seen (List.mem_append_right _ List.mem_cons_self)⟩
+  | spread =>
+    obtain ⟨h,seen⟩ := trace.composite parent (by intro lit; cases lit)
+    obtain ⟨q,_,job,atType,_⟩ := BodyRecords.contextOf c
+    exact ⟨h,_,(atType _ _ _).mp (BodyLayout.RecordVisit.Edge.passes .spread
+      ((job _ _ _).mpr seen))⟩
+  | fallback =>
+    obtain ⟨h,seen⟩ := trace.composite parent (by intro lit; cases lit)
+    obtain ⟨_,eq,steps⟩ := ScanTrace.valueBranches seen
+    cases eq
+    exact ⟨h,_,(steps plain).tail⟩
+  | entry pos =>
+    obtain ⟨h,seen⟩ := trace.composite parent (by intro lit; cases lit)
+    exact ⟨h,collectionExpected (items := .pairs _) seen pos.expected⟩
+  | seq pos =>
+    obtain ⟨h,seen⟩ := trace.composite parent (by intro lit; cases lit)
+    exact ⟨h,collectionExpected (items := .values .seq _) seen
+      (fun _ _ => ⟨_,CollectionLiteral.Entry.item (shape := .seq) pos.zipped⟩)⟩
+  | set pos _ =>
+    obtain ⟨h,seen⟩ := trace.composite parent (by intro lit; cases lit)
+    exact ⟨h,collectionExpected (items := .values .set _) seen
+      (fun _ _ => ⟨_,CollectionLiteral.Entry.item (shape := .set) pos.zipped⟩)⟩
+  | member _ _ pos =>
+    obtain ⟨_,seen⟩ := trace.composite parent (by intro lit; cases lit)
+    exact membershipExpected seen pos.zipped
+
+theorem SlotPath.digits (slot : SlotPath rs c d a e w n)
+    (selected : BodyLimits.roots st = .ok rs) (trace : ScanTrace rs c)
+    (run : (Check.exprAt d e w).run a = .ok (v,z))
+    (layout : Front.lay st Front.layDepth v.ty = some τ)
+    (lit : BVLiteral τ e) : FitsLiteral τ e := by
+  obtain ⟨_,_,scan⟩ := slot.expected trace
+  exact lit.scanned (slot.immediateLayout selected run layout) scan
+
+end
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
