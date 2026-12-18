@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 178
+# F0019 expression induction, #440 checkpoint 180
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,22 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 180, first conditional guard coverage
+
+`Anchored.ifGuard` connects the prefix, guard and suffix at both
+parent exits. `VisitGap.noDirect` excludes `VisitPath.ifGuard`,
+including nested guard writes when inference ran another branch
+first. The conditional branch bodies and flattened prefixes still
+need coverage for `typeHistory`. There are 19 open obligations.
+
+### Checkpoint 179, guard slot through the conditional suffix
+
+`afterGuardSlot` starts at the selected guard’s output and follows
+the shared `Conditions.loop` through both checked and reused blocks.
+The final alternative may already have supplied the seed. The shared
+`closeSafe` handles the writes to nested conditional spans.
+There are 19 open obligations.
 
 ### Checkpoint 178, conditional seed preservation
 

@@ -440,6 +440,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Anchored.seqFilter, ``Anchored.seqValue,
     ``IfChain.shared, ``IfSeed.resume, ``IfChain.resume,
     ``IfChain.away, ``IfSeed.beforeGuard,
+    ``afterGuardSlot,
+    ``Anchored.ifGuard,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
