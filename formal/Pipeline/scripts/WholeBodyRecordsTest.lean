@@ -1264,6 +1264,25 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   scannedStruct here selected plain fits scan smaller
     (here.recordInputs selected plain ty decl (.inr locals))
 
+-- The recorded payload alone selects a mixed row of shorthand and
+-- explicit fields. No constructor loop or field checks are inputs.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
+    {d depth n fuel : Nat} {raw result : Check.V} {p args s w gs i fs}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+2) b (.mk (.struct p args gs none) s)
+      w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+      (.value (.mk (.struct p args gs none) s)))
+    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
+    (hit : c.literalCtor raw.ty (c.resAtRec c.unit p.span) = some (i,fs))
+    (locals : ∀ {f : Check.Field} {x}, f ∈ fs →
+      gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs none) s) τ :=
+  scannedStruct here selected plain fits scan smaller
+    (here.payloadInputs selected plain ⟨i,fs,hit,.inr locals⟩)
+
 -- With only local overrides and a variable spread, the only
 -- recursive translation needed is the checked base after the row.
 example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -2048,6 +2067,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.updateInputs,
     ``Visit.explicitLiteral,
     ``Visit.namedPayload, ``Visit.recordInputs,
+    ``Visit.payloadInputs,
     ``DistinctPrefix.later, ``reservedNames, ``definedNames, ``ordinaryNames,
     ``updateOwner, ``updateSource, ``Visit.publications,
     ``Visit.registeredNames,

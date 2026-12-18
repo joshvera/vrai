@@ -1747,6 +1747,16 @@ For a record, an update or a named payload, `Visit.explicitLiteral`
 discharges both fallback branches with the written-field fact.
 The remaining row obligations require at least one shorthand.
 
+## Checkpoint 114
+
+A successful `literalCtor` at the recorded path rules out a struct
+row at the same raw type and identifies the exact payload used by
+the checker. `Visit.payloadInputs` uses that fact to discharge the
+two fallback branches for mixed written fields and ordinary local
+shorthands. The shared induction now handles those payloads before
+calling `ScanCases.rows`. The control uses only the final lookup and
+local shorthand evidence alongside the visit, scan and induction.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

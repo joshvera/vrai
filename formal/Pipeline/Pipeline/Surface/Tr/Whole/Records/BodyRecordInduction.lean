@@ -806,6 +806,31 @@ def DirectStruct (b : St) (c : Cx) (r : V) (gs : Entries) : Prop :=
   ∃ id name fs, r.ty = .def_ id ∧ c.st.types[id]? = some ⟨name,.struct fs⟩ ∧
     DirectRow b fs gs
 
+/-- A direct payload is selected by the recorded path and raw type.
+This also excludes the ordinary record branch without a fresh lookup. -/
+def DirectPayload (b : St) (c : Cx) (r : V) (p : _root_.Surface.Path) (gs : Entries) : Prop :=
+  ∃ i fs, c.literalCtor r.ty (c.resAtRec c.unit p.span) = some (i,fs) ∧ DirectRow b fs gs
+
+theorem Visit.payloadInputs
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none)
+    (direct : DirectPayload b c raw p gs) :
+    StructInputs d n Φ Γ c τ b p args gs base s w raw mid := by
+  obtain ⟨i,fs,hit,fields⟩ := direct
+  constructor
+  · intro a id decls m tag _ row rows finish _ _ _ _
+    obtain ⟨_,_,_,layout,_⟩ := here.structLayout selected plain (congrArg Check.V.ty tag) row rows finish
+    rw [tag] at hit
+    simp [Cx.literalCtor,Cx.ctorInfo,layout.decl] at hit
+    split at hit <;> simp at hit
+  · intro a id j u cs m _ tag _ _ _ _ _ _ _ _ lookup bad
+    rw [tag] at hit
+    change c.literalCtor (.def_ id) _ = _ at hit
+    rw [lookup] at hit
+    cases hit
+    exact (bad fields).elim
+
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where
@@ -821,7 +846,7 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
     Visit rs (d+2) b (.mk (.struct p args gs base) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s)) →
     c.wantAtRec c.unit s = none → SmallerValues rs Φ Γ c (d+1) →
-    ¬ DirectStruct b c r gs → ¬ AllExplicit gs →
+    ¬ DirectStruct b c r gs → ¬ DirectPayload b c r p gs → ¬ AllExplicit gs →
     StructInputs d n Φ Γ c τ b p args gs base s w r m
   derived : ∀ {Γ c d b e field s w r m v z f τ depth n id key σ},
     Visit rs (d+1) b (.mk (.field e field) s) w r m v z f Γ c τ → n ≤ f →
@@ -875,10 +900,13 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
       · obtain ⟨_,_,_,ty,decl,fields⟩ := direct
         exact scannedStruct visit selected plain room test go
           (visit.recordInputs selected plain ty decl fields)
+      by_cases payload : DirectPayload a c p path gs
+      · exact scannedStruct visit selected plain room test go
+          (visit.payloadInputs selected plain payload)
       by_cases written : AllExplicit gs
       · exact visit.explicitLiteral selected plain room test go written
       · exact scannedStruct visit selected plain room test go
-          (laws.rows visit room test plain go direct written)
+          (laws.rows visit room test plain go direct payload written)
   case field =>
     refine scannedField selected visit room test plain ?_ ?_
     · intro run
