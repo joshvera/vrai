@@ -2701,6 +2701,31 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
         throw <| IO.userError "repeated probe hid the original role"
   IO.println "Checked first binding and constructor observations across intervening writes and reversed probes"
 
+#eval show IO Unit from do
+  let outer : Span := ⟨2130,2141⟩
+  let path : _root_.Surface.Path := ⟨[⟨"A",⟨2130,2131⟩⟩],⟨2130,2131⟩⟩
+  let x : Ident := ⟨"x",⟨2133,2134⟩⟩
+  let y : Ident := ⟨"y",⟨2136,2137⟩⟩
+  let q := Pattern.mk (.path ⟨[x],x.span⟩) x.span
+  let r := Pattern.mk (.path ⟨[y],y.span⟩) y.span
+  let t := Check.Ty.def_ 0
+  for mono in [false,true] do
+    let start : Check.St :=
+      { units := #[default], model := default, record := true, within := some "test", inMono := mono
+        types := #[⟨"Pair",.variant [⟨"A",[⟨"x",.bool⟩,⟨"y",.int⟩]⟩,⟨"B",[]⟩]⟩] }
+    for p in [Pattern.mk (.positional path [q,r]) outer,
+        Pattern.mk (.named path [(y,none),(x,some q)] false) outer] do
+      let .ok (.ctor 0 _,z) := (Check.patternAt 9 p t none).run start
+        | throw <| IO.userError "payload pattern failed"
+      let replay := fun st => BodyLimits.replayPattern (Cx.forCall st 0 "test" "test") 9 t p
+      unless (replay z).isNone do throw <| IO.userError "intact payload did not replay"
+      for child in [x.span,y.span] do
+        let key := (if mono then some "test" else none,0,child.lo,child.hi)
+        let missing := { z with patternRoles := z.patternRoles.erase key }
+        unless replay missing == some child do
+          throw <| IO.userError "parent role concealed missing nested observation"
+  IO.println "Checked positional, explicit and shorthand children with the parent observation intact"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -2841,6 +2866,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.valueInterval, ``BodyStmt.Guard.Observed.boolInterval,
   ``BodyStmt.Guard.Observed.specificSurvives, ``BodyStmt.Guard.Observed.repeatedShort,
   ``BodyStmt.MatchRhs.replayBinding,
+  ``BodyStmt.Guard.Observed.positional, ``BodyStmt.Guard.Observed.named, ``BodyStmt.Guard.Observed.structureFields, ``BodyStmt.Guard.Observed.tuple, ``BodyStmt.Guard.Observed.alternative,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

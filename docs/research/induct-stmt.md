@@ -749,6 +749,14 @@ and the scan supplies replay for the source arm even if an earlier
 wildcard stops translation. Only the two recording intervals are
 needed to connect a short binding in that row to its guard lookup.
 
+[`Guard.Observed.Children`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleChildren.lean)
+projects replay onto the positional zip and the named sites in source
+order. The named case covers explicit and synthesized shorthand paths.
+Structs use their own fields without a constructor role. Tuple and
+alternative replay descend at the same one-step fuel cost. The control
+erases one child at a time while retaining the parent role, and checks
+the rejected span in both recording modes.
+
 The positional and named field proofs keep the actual checker runs
 and their successive role observations. The lexical `FieldWrites`
 derivation uses the final role table at both ends, so its end state
