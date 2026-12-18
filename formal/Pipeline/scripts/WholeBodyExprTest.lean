@@ -1,15 +1,240 @@
 import Lean.CoreM
+import Pipeline.Surface.Tr.Whole.Records.BodyExprAddress
+import Pipeline.Surface.Tr.Whole.Records.BodyExprEnclosed
+import Pipeline.Surface.Tr.Whole.Records.BodyExprNested
+import Pipeline.Surface.Tr.Whole.Records.BodyExprActionSlots
+import Pipeline.Surface.Tr.Whole.Records.BodyExprCases
 import Lean.Util.CollectAxioms
+import SpockIR.Eval
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
+import Pipeline.Surface.Tr.Whole.Records.BodyExprDigits
+import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
 
 /-! Keep the proved parts of the expression induction independent of
 the local, incomplete case split. -/
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
 
+-- A keyed literal may narrow at exactly the protected ordinary address.
+-- The intrinsic body returns immediately, so the interval begins at entry.
+open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+theorem keyedLiteralFrame {b z : Check.St} {i : Nat} {sp : Span} {n : Int} {v : Check.V}
+    {name : String} (owner : b.within = some name) (keyed : (b.inMono || b.synthetic) = true)
+    (run : (Check.exprAt i (.mk (.int n) sp) (some .nat)).run b = .ok (v,z)) :
+    ordinaryPair b.cur sp z = ordinaryPair b.cur sp b := by
+  obtain ⟨d,r,u,_,trace⟩ := traceExpr run
+  have body := trace.body
+  cases d with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ d =>
+    rw [Check.exprBodyAt.eq_def] at body
+    simp only [Surface.Expr.k] at body
+    cases body
+    refine Ordinary.keep (Ordinary.finish (a := ⟨b.cur,none,sp,none,none⟩) trace rfl ?_ .empty)
+    right
+    intro live
+    have bad := live.2
+    simp [BodyHistory.Slots.Mode.owner,BodyHistory.Slots.Mode.ofState,keyed,owner] at bad
+
+-- A nested operand at two different enclosing checks uses the same
+-- occurrence, even though the boundary can have an expected type.
+open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+example {st b : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {d i : Nat} {x : Expr} {p s t : Span} {w}
+    (root : Boundary rs c (d+3+3) b (.mk (.unary .not (.mk (.component x i p) s)) t) w) :
+    Enclosed rs c d b x none :=
+  (root.enclosed.unary (by intro h; contradiction)).component
+
+-- A boundary membership records the container even when the scan skips it.
+open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+example {st b : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {i n : Nat} {l lo hi : Expr} {incl : Bool} {p s : Span} {w j a t u hint}
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : ValuePath rs c (i+4) b (.mk (.binary .in_ l (.mk (.range lo hi incl) p)) s) w n)
+    (root : Boundary rs c (i+4) b (.mk (.binary .in_ l (.mk (.range lo hi incl) p)) s) w)
+    (order : MemberOrder i b l (.mk (.range lo hi incl) p) j a t u hint) :
+    c.tyAtRec c.unit p = some (.set .int) :=
+  VisitSite.rangeRead selected path order (.inl root.enclosed)
+
+-- Equality checks its right sibling through pairRhsAt. The range is
+-- one more level down and has no ValuePath of its own.
+open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+example {st start b z : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {i n : Nat} {first member l lo hi : Expr} {incl : Bool} {p s t : Span} {w}
+    {y q r : Check.V} (shape : member = .mk (.binary .in_ l (.mk (.range lo hi incl) p)) t)
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : ValuePath rs c (i+4+6) start (.mk (.binary .eq first member) s) w n)
+    (root : Boundary rs c (i+4+6) start (.mk (.binary .eq first member) s) w)
+    (plain : c.wantAtRec c.unit s = none) (order : LeftFirst start first member)
+    (lhs : (Check.exprAt (i+4) first none).run start = .ok (y,b))
+    (rhs : (Check.pairRhsAt (i+4) y member).run b = .ok ((q,r),z)) :
+    c.tyAtRec c.unit p = some (.set .int) := by
+  subst member
+  have child := VisitPath.compared path (.inl .eq) plain (.left order lhs rhs) (.sibling order lhs)
+  rw [Check.pairRhsAt.eq_def] at rhs
+  obtain ⟨_,_,inner,_⟩ := BodyHistory.bindRun rhs
+  obtain ⟨_,body⟩ := innerRun inner
+  obtain ⟨_,_,_,_,_,_,_,depth,checked⟩ := memberRun body
+  cases depth
+  exact VisitSite.rangeRead selected child checked
+    (VisitSite.sibling (.inl root.enclosed) (.inr (.inl (.inl .eq))) order lhs inner)
+
+-- The predicate has no outer statements. The tail of the nested
+-- block has a different lexical context from its statement boundary.
+open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+private theorem nestedLetRange {st b : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {i n : Nat} {Γ : TypedTLA.TyEnv} {name : Ident} {p q s t u block outer : Span}
+    {rhs l lo hi : Expr} {e : Expr}
+    (shape : e = .mk (.block (.mk [.let_ (.mk (.path ⟨[name],q⟩) p) none rhs s]
+      (.mk (.binary .in_ l (.mk (.range lo hi true) t)) u) block)) outer)
+    (selected : BodyLimits.roots st = .ok rs)
+    (predicate : BodyStmt.StmtReached rs false (i+4+4) b [] e (n+1) Γ c)
+    (plain : c.wantAtRec c.unit outer = none) :
+    c.bind name.text ≠ c ∧
+    (c.bind name.text).tyAtRec c.unit t = some (.set .int) := by
+  subst e
+  constructor
+  · intro eq
+    have impossible := congrArg (fun cx : Cx => cx.locals.length) eq
+    simp [Cx.bind,Cx.bindVar] at impossible
+  have path := VisitPath.predicate predicate
+  have root := (Boundary.predicate predicate.path).enclosed
+  obtain ⟨_,_,run⟩ := root.checked
+  rw [Check.exprAt] at run
+  obtain ⟨_,_,inner,_⟩ := BodyHistory.bindRun run
+  obtain ⟨_,body⟩ := innerRun inner
+  rw [Check.exprBodyAt.eq_def] at body
+  simp only [Expr.k] at body
+  rw [BodyStmt.blockRun] at body
+  obtain ⟨_,_,enter,loop,_⟩ := BodyHistory.scopeRun body
+  obtain ⟨_,_,values,_⟩ := BodyHistory.bindRun loop
+  obtain ⟨_,head,_⟩ := BodyStmt.valuesCons values
+  have child := VisitPath.blockChild path plain enter (.later head .tailValue)
+  have tail := root.letTail enter head
+  obtain ⟨_,_,checked⟩ := tail.checked
+  rw [Check.exprAt] at checked
+  obtain ⟨_,_,inside,_⟩ := BodyHistory.bindRun checked
+  obtain ⟨_,member⟩ := innerRun inside
+  obtain ⟨_,_,_,_,_,_,_,depth,order⟩ := memberRun member
+  cases depth
+  exact VisitSite.rangeRead selected child order (.inl tail)
+
+-- Two skipped additions, ((x + y) + z) + t. The first prefix is
+-- vacant for direct declarations (including synthetic copies) and
+-- for queued instances without an omitted formula-shaped source.
+open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+private theorem doubleAddPrefix {st b : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {d n : Nat} {x y z t : Expr} {p q s : Span} {w}
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : ValuePath rs c (d+4) b (.mk (.binary .add
+      (.mk (.binary .add (.mk (.binary .add x y) p) z) q) t) s) w n)
+    (root : Boundary rs c (d+4) b (.mk (.binary .add
+      (.mk (.binary .add (.mk (.binary .add x y) p) z) q) t) s) w)
+    (separated : b.inMono = false ∨ ¬ Registry.FormulaOverlap c.st c.key c.unit p) :
+    BodyStmt.TypeWrite.slot b c.key p = none ∧ c.tyAtRec c.unit p = none ∧
+    c.wantAtRec c.unit p = none := by
+  have vacant := VisitSite.arithmetic selected path (.inl root.enclosed) .add
+    (.left (.here rfl))
+  have absent := vacant.untyped fun queued overlap =>
+    False.elim ((separated.resolve_left (by simp [queued])) overlap)
+  exact ⟨vacant.early,absent,vacant.uncoerced absent⟩
+
+-- Entering a lazy declaration can reset the owner. Both the plain and
+-- keyed coverage facts survive the scope and the return to the caller.
+open Surface in
+private theorem declarationTrace {d u sub x w} :
+    Lexical.Keeps CoercionsTyped
+      (Check.inDeclaration u sub (Check.scope (Check.exprAt d x w))) :=
+  Coercion.Safe.inDeclaration (Coercion.Safe.scope ((Coercion.step d).exprAt x w))
+
+-- The bit-vector membership probe below cannot use the same descent.
+open Surface Pipeline.Surface.Tr.Fragment.Whole.Records in
+example {b a z : Check.St} {x : Expr} {d : Nat} {v y : Check.V}
+    (h : (Check.exprInnerAt d x (some .int)).run b = .ok (v,a))
+    (bits : Check.isBv v.ty = true) :
+    (Check.exprAt (d+1) x (some .int)).run b ≠ .ok (y,z) := by
+  intro full
+  rw [Check.exprAt,StateT.run_bind,h,BodyHistory.okBind] at full
+  have ok := (expectedResult full).1 .int rfl
+  cases eq : v.ty <;> rw [eq] at bits ok <;> contradiction
+
+-- Exercise the direct exit on the checker branch where expectedV fails.
+open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+example {st b a z : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {d n : Nat} {x r : Expr} {s : Span} {w} {v y : Check.V}
+    (selected : BodyLimits.roots st = .ok rs)
+    (parent : ValuePath rs c (d+5) b (.mk (.binary .in_ x r) s) w n)
+    (outer : Enclosed rs c (d+5) b (.mk (.binary .in_ x r) s) w)
+    (plain : c.wantAtRec c.unit s = none) (literal : Check.literalSet r = true)
+    (inner : (Check.exprInnerAt (d+1) x (some .int)).run b = .ok (v,a))
+    (bits : Check.isBv v.ty = true)
+    (rhs : (Check.exprAt (d+1) r (some (.set v.ty))).run a = .ok (y,z)) :
+    RetainedSlot c a x.sp :=
+  (InnerSite.bitProbe outer literal inner bits).retained selected
+    (.probe parent plain (.bits literal inner bits rhs)) inner
+
+-- An inferred chain has no expectedV for its sibling, even after an
+-- accumulator prefix. Recover the address at that exact post-state.
+open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+example {st start b a : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {d n i : Nat} {op : BinaryOp} {x l : Expr} {s : Span} {w} {v y : Check.V}
+    (selected : BodyLimits.roots st = .ok rs)
+    (parent : ValuePath rs c (i+5) start (.mk (.binary op l x) s) w n)
+    (outer : Enclosed rs c (i+5) start (.mk (.binary op l x) s) w)
+    (kind : TypedOp op) (plain : c.wantAtRec c.unit s = none)
+    (prev : TypedOp.Sibling op w start l x i (d+2) y b)
+    (inner : (Check.exprInnerAt (d+1) x (some (Check.siblingTy y.ty))).run b = .ok (v,a)) :
+    RetainedSlot c a x.sp :=
+  (InnerSite.typedSibling outer kind prev inner).retained selected
+    (.typedSibling parent kind plain prev) inner
+
+-- A one-field tuple can hide the direct bit-vector set layout.
+open Surface Pipeline.Surface.Tr in
+example (a : Check.Ty) (c : Cx) (s w)
+    (layout : Pipeline.Surface.Front.lay c.st 999 a = some (TypedTLA.Ty.set (.bv s w)))
+    (src : Check.Ty) : Check.needsCoerce src (.tuple [a]) ≠ true := by
+  intro need
+  refine NoMeetLayout.reject (st := c.st) (n := 1001) (τ := .set (.bv s w)) .bitSet ?_ need
+  rw [Pipeline.Surface.Front.lay,Pipeline.Surface.Front.layAll,layout,
+    Pipeline.Surface.Front.layAll]
+  rfl
+
 open Surface in
 example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     Ordinary (.mk (.quant q bs b) sp) ↔ q = .choose ∨ q = .sum := by
   cases q <;> simp [Ordinary,Expr.k]
+
+open Surface in
+example (a z : Check.St) (d : Nat) (x y : Ident) (p q : Span) (e f : Expr)
+    (info : List Check.Ty × List String)
+    (run : (Check.bindersAt d
+      [.mk (.mk (.path ⟨[x],p⟩) p) (.in_ e) p, .mk (.mk (.path ⟨[y],q⟩) q) (.in_ f) q]
+      true).run a = .ok (info,z)) :
+    ∃ k b v t h j, d = k+2 ∧ (Check.exprAt k f none).run b = .ok (v,h) ∧
+      (v.ty = .set t ∨ v.ty = .seq t) ∧ (Check.notePat q t).run h = .ok ((),j) ∧
+      (Check.bind y.text t).run j = .ok ((),z) := by
+  obtain ⟨i,_,_,_,b,rfl,_,_,_,tail⟩ := seqConsRun run
+  obtain ⟨t,h,j,w,term,record,bound,done⟩ := tail y q q (.in_ f) q rfl
+  change z = w at done
+  subst w
+  obtain ⟨k,v,rfl,checked,ty⟩ := seqValueDomainRun term
+  exact ⟨k,b,v,t,h,j,rfl,checked,ty,record,bound⟩
+
+open Surface Pipeline.Surface.Tr in
+example (c : Cx) (visit : Nat → Expr → Prop) (n : Nat) (a b : Binder) (bs : List Binder)
+    (x : Expr) (xs : List Expr) (domain : LiteralDomain c a (x::xs))
+    (steps : SeqPrefix c visit n (a::b::bs)) :
+    1 < n ∧ SeqHead c b ∧ ∀ e ∈ x::xs, visit (n-2) e := by
+  obtain ⟨elements,rest⟩ := steps.2.2 x xs domain
+  have pos : 0 < n-1 := rest.1
+  exact ⟨by omega,rest.2.1,elements⟩
+
+open Surface Pipeline.Surface.Tr in
+example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (bs : List Binder)
+    (first : SeqHead c (.mk pat (.in_ (.mk (.seq []) p)) s)) :
+    SeqPrefix c visit 1 (.mk pat (.in_ (.mk (.seq []) p)) s :: bs) := by
+  refine ⟨by decide,first,?_⟩
+  rintro x xs ⟨_,_,_,_,eq,_⟩
+  cases eq
 
 #eval show Lean.CoreM Unit from do
   let proofs := [
@@ -19,7 +244,16 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``interval, ``intervalRun, ``bodyInduction, ``checkedBool, ``checkedInt, ``selfRun,
     ``ExprReached.selfPresent, ``rootTrace, ``entryFrame, ``Frame.transport,
     ``checkedReached, ``Trace.boolLayout, ``Trace.intLayout, ``logicRun, ``notRun,
-    ``Descent.child, ``boolAt, ``logicTerm, ``Descent.logic, ``Descent.intervalTerm,
+    ``Descent.child, ``emptyBlockRun, ``Descent.emptyBlock,
+    ``ScanTrace.valueBranches, ``Descent.ifTerm, ``IfFirst.preserves, ``ScanTrace.valueBlockReads, ``contextProbe, ``valueChainRun,
+    ``blockPreserves, ``IfPrefix.preserves, ``Descent.ifGuard,
+    ``IfChain.final, ``strippedElse, ``ElsePosition.checked, ``ElsePosition.preserves,
+    ``Trace.boolVacant, ``Spine.vacant,
+    ``changedWant, ``MeetInputs.ofWrite,
+    ``NoMeetLayout.reject, ``VisitPath.unmet, ``ScanTrace.recordedConversion, ``MeetInputs.value, ``MeetInputs.ready,
+    ``toNatTerm, ``natMeetSame, ``natPartsTerm, ``natMeetTerm, ``NatStep.term, ``NameRoute.term,
+    ``annotationPreserves, ``ScanTrace.blockReads, ``DirectAnn.term,
+    ``Frame.namedLet, ``NamedLets.translate, ``Descent.namedBlock, ``boolAt, ``logicTerm, ``Descent.logic, ``Descent.intervalTerm,
     ``Descent.notTerm, ``Descent.binaryLogic, ``lexicalRead, ``intRun, ``bitRun,
     ``bitsLayout, ``negativeRun, ``negativeLayout, ``Trace.bitLayout, ``integerTerm,
     ``suffixTerm, ``bvArgument, ``Descent.negativeTerm, ``layoutMore, ``tupleRun,
@@ -28,16 +262,262 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``scalarRead, ``numericScalar, ``Descent.scalarChild, ``Descent.scalarPair,
     ``scalarBinary, ``Descent.scalarTerm, ``Trace.scalarExpected, ``arithmeticValues,
     ``arithmeticRun, ``arithmeticBinary, ``Descent.arithmeticSpine,
+    ``TypedOp.recover, ``TypedOp.values, ``TypedOp.operandLayout, ``joinedState, ``typedBinary,
+    ``Descent.typedFull, ``Descent.typedSibling, ``Descent.typedFirst, ``Descent.typedNext,
+    ``Descent.typedSpine, ``Descent.typedTerm, ``memberRun, ``Descent.memberTerm,
     ``Descent.arithmeticTerm, ``componentRun, ``indexRun, ``compatibleLayout,
     ``Trace.expectedLayout, ``projectionLayout, ``fieldAt, ``Domain.layout, ``readyOfValue,
     ``BVLiteral.argument, ``Descent.ready, ``componentValue, ``Descent.componentTerm,
     ``indexValue, ``Descent.indexTerm, ``Trace.otherSite, ``ArithSpine.otherSite,
-    ``VisitPath.skippedArithmetic, ``flatAt]
+    ``VisitPath.skippedArithmetic, ``flatAt, ``siblingLayout, ``joinLayout,
+    ``inferredLayout, ``mapRun, ``mapLayout, ``collectionRead, ``Descent.argument,
+    ``ScanTrace.budgetAt, ``Cases.budget, ``Cases.stable,
+    ``VisitPath.noOpaque, ``VisitPath.baseSpace, ``VisitPath.entrySpace, ``VisitPath.subsetSpace, ``VisitPath.matchScope, ``Frame.temporary,
+    ``Descent.entries, ``Descent.mapTerm, ``seedIndexRun, ``sameRun, ``seqRun, ``setRun,
+    ``seqLayout, ``setLayout, ``Descent.steps, ``listAtOfIndices, ``Descent.elements,
+    ``seqChecksRun, ``seqValueDomainRun,
+    ``Schedule.element, ``seqLiteralDomainRun, ``SeqPrefix.literal,
+    ``seqConsRun, ``ScanTrace.seqHeads, ``ScanTrace.firstSequence,
+    ``ScanTrace.setBinders, ``ScanTrace.keyBinders, ``ScanTrace.mapBinders,
+    ``seqBodyRun, ``closedLength, ``foldTerm, ``SeqInputs.term, ``SeqInputs.translate,
+    ``seqLeafRun, ``VisitPath.seqSpace, ``Descent.seqLeaf,
+    ``Descent.seqTerm, ``setReady, ``Descent.setTerm, ``pairOrder, ``Finish.body,
+    ``Finish.inner, ``Finish.layout, ``joinedLayout, ``equalityRun, ``Frame.selfPresent,
+    ``ExprReached.useBody, ``finishRead, ``Descent.compared, ``Descent.comparisonPair,
+    ``equalityBinary, ``Descent.equalityTerm, ``BodyUse.directRead, ``pathRun,
+    ``retainsTypeOfTables, ``RetainsType.declaration, ``RetainsType.constructors,
+    ``genericRun, ``ResolutionAt.read, ``DeclaredCtors.payload, ``nullaryAt, ``ctorTerm,
+    ``atomTerm, ``VisitPath.noModelConst, ``variantAfter, ``innerSlot, ``siteNoClash, ``TypeAt.read, ``TypeAt.layout,
+    ``savedAddress, ``SavedAddress.full, ``SavedAddress.inner,
+    ``snapshotInner, ``Nested.bitProbe, ``InnerSite.bitProbe,
+    ``InnerSite.retained,
+    ``Nested.sibling, ``InnerSite.sibling, ``Nested.typedSibling,
+    ``InnerSite.typedSibling,
+    ``InnerNested.here, ``During.rangeContainer, ``VisitPath.location,
+    ``VisitSite.exit, ``VisitSites.ofNested, ``VisitSites.history,
+    ``MemberOrder.rangeRun, ``VisitSite.rangeSlot, ``VisitSite.rangeRead,
+    ``VisitSites.ranges,
+    ``During.bitProbe, ``During.sibling, ``During.typedSibling,
+    ``VisitSite.lift, ``VisitSite.bitProbe, ``VisitSite.sibling,
+    ``VisitSite.typedSibling,
+    ``CallerBoundary.committed, ``CallerBoundary.scope, ``Enclosed.scope,
+    ``Enclosed.letTail, ``InnerSite.scope, ``VisitSite.scope,
+    ``letTailRun, ``Nested.letTail, ``nestedLetRange,
+    ``ArithPrefix.same, ``ArithPrefix.cost, ``ArithPrefix.preserve,
+    ``During.arithmetic, ``VisitPath.arithmeticParent, ``VisitSite.input,
+    ``VisitSite.arithmetic, ``VisitSites.arithmetic, ``PrefixVacancy.untyped,
+    ``flatOfWrites, ``doubleAddPrefix,
+    ``syntheticFallback,
+    ``omittedFallback,
+    ``CoercionsTyped.inner, ``CoercionsTyped.expected, ``Trace.coercions,
+    ``CoercionsTyped.absent, ``CoercionsTyped.literalProbe,
+    ``Coercion.checkedExpr, ``Coercion.checkedInner, ``Coercion.Safe.scope,
+    ``Coercion.Safe.inDeclaration, ``declarationTrace,
+    ``Coercion.step, ``Coercion.Safe.expectedV, ``Coercion.joinedPlain,
+    ``Coercion.joinedKeyed,
+    ``Coercion.start, ``Coercion.checked, ``Coercion.Safe.declarations,
+    ``Coercion.Safe.defineCallables, ``Coercion.Safe.lowerModel, ``Coercion.Safe.drainPending,
+    ``formulaWeight, ``formulaDirectApart,
+    ``directImpl, ``directSource, ``DirectSource.concrete,
+    ``queuedSource,
+    ``generatedMember, ``Registry.Origin.notDirect, ``Registry.Indexed.push,
+    ``Registry.Indexed.pop, ``Registry.stamp, ``Registry.ensure,
+    ``Registry.builtin, ``Registry.Log.drain, ``Registry.formulaOnly,
+    ``Registry.step, ``Registry.Safe.job, ``Registry.Safe.ordinary,
+    ``Registry.Safe.lowerModel, ``Registry.schedule,
+    ``Registry.Install.callables,
+    ``Registry.registered,
+    ``headerApart, ``Registry.FormulaOverlap.headers,
+    ``Registry.Formulas.write, ``Registry.Indexed.instanceWrite, ``Registry.firstDrain,
+    ``Registry.FormulaOverlap.calls, ``Registry.FormulaOverlap.beforeModel,
+    ``Registry.entryInputs, ``Registry.FormulaOverlap.inputs, ``Registry.FormulaOverlap.registries,
+    ``Registry.prefixExcludesFiles, ``Registry.prefixExcludesStart,
+    ``ArithPrefix.boolean, ``During.boolean,
+    ``VisitPath.booleanParent, ``VisitSite.boolean, ``VisitSites.boolean,
+    ``PrefixVacancy.noMeet, ``booleanOfWrites,
+    ``Registry.FormulaOverlap.signatureSupport, ``Registry.SignatureSupport.registries, ``Registry.SignatureSupport.method,
+    ``Registry.SignatureSupport.pending, ``Registry.SignatureSupport.generated, ``Registry.FormulaOverlap.registeredBodySupport,
+    ``Registry.RegisteredBodySupport.table, ``Registry.FormulaOverlap.directWritesApart, ``Registry.DirectWritesApart.body,
+    ``Registry.FormulaOverlap.absent, ``skippedWritesOfFrame, ``booleanFallbackOfFrame,
+    ``booleanFallbackOfTypeFrame,
+    ``Registry.SignatureSupport.resolved,
+    ``Registry.SignatureSupport.source, ``Registry.SignatureSupport.header, ``Registry.SignatureSupport.fnItems,
+    ``Registry.SignatureSupport.direct,
+    ``Registry.blockMode, ``Registry.DirectWritesApart.committed,
+    ``Trace.keyedOrdinary, ``Trace.ordinarySuffix,
+    ``ordinaryInner, ``ordinarySibling,
+    ``intrinsicMode,
+    ``OrdinarySite.other, ``OrdinarySite.ofBody, ``Trace.ordinaryPairEq,
+    ``Ordinary.keep, ``Ordinary.finish, ``Ordinary.direct,
+    ``keyedLiteralFrame,
+    ``Registry.visitIndex, ``Registry.blockIndex, ``Ordinary.blockInputs,
+    ``Ordinary.modelInputs, ``Ordinary.formulaTail, ``Ordinary.inUnit,
+    ``Ordinary.formula,
+    ``Ordinary.fairnessPath, ``Ordinary.temporalPath,
+    ``Ordinary.overlapSources,
+    ``Ordinary.pop, ``Ordinary.scheduled,
+    ``Ordinary.visit,
+    ``Ordinary.named, ``Ordinary.passive, ``Ordinary.shared,
+    ``Ordinary.ownerReplay,
+    ``Ordinary.specs, ``Ordinary.derived,
+    ``Ordinary.jobInterval,
+    ``Ordinary.registrationStart, ``Ordinary.setup,
+    ``Ordinary.defineTypes,
+    ``Ordinary.declaration, ``Ordinary.typeNamed, ``Ordinary.namedType,
+    ``Ordinary.definitions,
+    ``Ordinary.typeStep, ``Ordinary.typeWalk,
+    ``Ordinary.endpoint, ``Ordinary.supportedDefinitions,
+    ``Ordinary.instanceTypes, ``Ordinary.generic, ``Ordinary.genericDefinitions,
+    ``Ordinary.pairValues, ``Ordinary.definitionBodies, ``Ordinary.setupActive,
+    ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
+    ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
+    ``unaryEnd, ``committedPredicate, ``committedLet,
+    ``committedMatching, ``RootSite.boundary, ``Boundary.checked,
+    ``Boundary.committed, ``Boundary.enclosed, ``Enclosed.component,
+    ``Enclosed.field, ``Enclosed.unary, ``Enclosed.indexed,
+    ``Enclosed.indexKey, ``Enclosed.endpoint, ``Enclosed.item,
+    ``Enclosed.exit,
+    ``RootSite.covered, ``VisitPath.depth,
+    ``returnedValue, ``committedGuard, ``committedReturn, ``ActionSlot.rootGuard,
+    ``ActionSlot.rootReturn, ``ActionSlot.committed, ``ActionSlot.exit,
+    ``RootSite.suffixSlot, ``valueLetHistory, ``actionLetHistory,
+    ``SuffixSlot.predicate, ``SuffixSlot.guardLet, ``SuffixSlot.exit, ``ExitSlot.typeAt, ``TypeHistory.ofSlots,
+    ``TypeAt.exactType, ``TypeHistory.unhinted, ``TypeHistory.layouts, ``TypeHistory.bases,
+    ``FieldsBuilt.concrete, ``FieldsBuilt.specialized, ``FieldsBuilt.unique, ``FieldsBuilt.lookup, ``FieldsBuilt.reads,
+    ``bitLayoutNoNat, ``LayoutRecording.argument,
+    ``recordStartProgress, ``recordEndProgress,
+    ``Initializers.progress, ``Initializers.declaration,
+    ``Initializers.cut, ``Initializers.before, ``BodyUse.initializers,
+    ``requestedCaller, ``ArmContext.caller, ``NameVisit.caller,
+    ``VisitFacts.statement, ``VisitFacts.atStatement, ``NameVisit.progress,
+    ``GlobalCtors.later, ``GlobalCtors.entry, ``RootSite.facts, ``VisitFacts.body,
+    ``VisitPath.owner, ``VisitPath.bodyRecording,
+    ``VisitPath.innerRecording, ``VisitFacts.entry, ``VisitFacts.recording, ``VisitFacts.advance,
+    ``VisitPath.facts, ``GlobalCtors.retains, ``Descent.storedTerm,
+    ``VisitPath.checkedModel, ``ctorSource, ``CtorSource.bound, ``CtorSource.declared, ``BraceCtor.exclude,
+    ``ordinaryRun, ``spreadRun, ``recordInitializers, ``recordPreserves, ``BodyUse.spreadTerm,
+    ``ScanTrace.atTypeRoom, ``FieldValues.terms, ``RowValues.children,
+    ``ScanTrace.recordRoom, ``recordTuple, ``BodyUse.recordTerm,
+    ``fieldRun, ``storedLayout, ``parsedMagnitude, ``PathBudget.digits, ``coerceLayout,
+    ``eraseLayout, ``joinedLeftLayout, ``lessRun, ``subsetBinary, ``lessBinary,
+    ``Descent.subsetLeft, ``Descent.lessTerm, ``contextIndexRun, ``armOrder.perm, ``plainArmAt, ``guardedMatchRun, ``matchRun,
+    ``ArmSteps.rowIndices, ``sourceRows, ``sourceRows_indices, ``ArmSchedule.atIndex,
+    ``ArmPlan.translate, ``Descent.matchTerm, ``BoolArms.ordered, ``ArmWork.plan,
+    ``ArmSchedule.atArm, ``Stops.always, ``boundLets, ``QueueScan.ordered, ``narrowPattern,
+    ``fieldLayouts, ``Payloads.aligned, ``matchPayloads, ``FlatScan.chain, ``ArmScan.plan,
+    ``msProtected, ``Frame.entered, ``Frame.matchScope, ``Exports.frame, ``Alternative.root,
+    ``Prefix.restore, ``RowAt.mode, ``pickedArm, ``flatLeaf,
+    ``ArmHistory.replay, ``ArmHistory.flat, ``PatternFacts.history,
+    ``ArmHistory.prepare, ``ChainEnv.keep, ``Frame.held, ``FieldWrites.install,
+    ``ScopedDescent.matchBranches]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
         throwError "{thm} depends on {ax}"
   IO.println s!"Verified {proofs.length} expression axiom reports"
+
+namespace ReceiverFixture
+open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records
+
+private def ident (x : String) (i : Nat) : Ident := ⟨x,i,i+x.length⟩
+private def path (x : String) (i : Nat) : Path := ⟨[ident x i],(ident x i).span⟩
+private def ty (x : String) (i : Nat) := TypeExpr.mk (.path (path x i) []) (ident x i).span
+
+private def graph (pred : Expr) (extra : List Item := []) (settings : List ModelEntry := []) : Graph :=
+  let method (x : String) (i : Nat) :=
+    let p : Path := ⟨[ident "State" i,ident x (i+7)],⟨i,i+7+x.length⟩⟩
+    Expr.mk (.path p) p.span
+  let init : FnItem := ⟨false,.action,ident "init" 80,none,[],ty "State" 90,
+    .mk [] (.mk (.struct (path "State" 101) [] [(ident "x" 110,some (.mk (.int 1) ⟨115,116⟩))]
+      none) ⟨101,120⟩) ⟨99,122⟩,⟨75,122⟩,[]⟩
+  let next : FnItem := ⟨false,.action,ident "next" 185,some ⟨.move,190,194⟩,[],ty "State" 199,
+    .mk [] (.mk .selfValue ⟨210,214⟩) ⟨208,216⟩,⟨178,216⟩,[]⟩
+  let test : FnItem := ⟨false,.fn,ident "test" 350,some ⟨.move,355,359⟩,[],ty "Bool" 373,
+    .mk [] pred ⟨378,409⟩,⟨347,409⟩,[]⟩
+  let items : List Item := [
+    .struct ⟨ident "State" 33,[],[⟨ident "x" 41,ty "Int" 45,⟨41,48⟩⟩],[],⟨26,62⟩⟩,
+    .impl { ty := ident "State" 68, typeParams := [], traitPath := none, traitArgs := [],
+            tyArgs := [], span := ⟨63,410⟩, items := [init,next,test] },
+    .model ⟨ident "demo" 425,none,settings ++ [.set (ident "init" 432) (method "init" 440) ⟨432,452⟩,
+      .set (ident "next" 460) (method "next" 468) ⟨460,480⟩,
+      .set (ident "invariants" 500) (.mk (.seq [method "test" 515]) ⟨514,527⟩) ⟨500,528⟩],
+      ⟨419,530⟩⟩]
+  ⟨"nested.spock",".",["demo"],[("demo",none)],[⟨"nested.spock",some "nested",⟨items ++ extra⟩⟩]⟩
+
+-- State::test(self) { { let y = 1; y in 1..=2 } }
+#eval show IO Unit from do
+  let bind := Stmt.let_ (.mk (.path (path "y" 387)) ⟨387,388⟩) none
+    (.mk (.int 1) ⟨391,392⟩) ⟨383,393⟩
+  let bounds := Expr.mk (.range (.mk (.int 1) ⟨400,401⟩) (.mk (.int 2) ⟨404,405⟩) true) ⟨400,405⟩
+  let member := Expr.mk (.binary .in_ (.mk (.path (path "y" 395)) ⟨395,396⟩) bounds) ⟨395,405⟩
+  let nested := Expr.mk (.block (.mk [bind] member ⟨381,407⟩)) ⟨381,407⟩
+  let g := graph nested
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok rs := BodyLimits.roots st | throw <| IO.userError "nested range lost root selection"
+  let .ok () := BodyLimits.scan st | throw <| IO.userError "nested range failed the selected scan"
+  let [⟨r,_⟩] := rs.tests | throw <| IO.userError "missing receiver predicate"
+  let outer := (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn
+  let child := outer.bind "y"
+  unless outer.self.isSome && outer.locals.isEmpty && child.locals.lookup "y" == some (outer.name "y") &&
+      child.tyAtRec child.unit bounds.sp == some (.set .int) && (bvAt child bounds.sp).isNone do
+    throw <| IO.userError "nested let lost receiver context or range recording"
+  let term ← IO.ofExcept (tr 998 .empty (fun _ => none) outer nested)
+  unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e == .ok (.bool true) do
+    throw <| IO.userError "nested range membership did not evaluate to true"
+  IO.println "Checked a receiver predicate with range membership after a nested let"
+
+-- A type parameter can resolve before the reserved formula spelling.
+-- The registered watch property resolves State::test. The queued
+-- method resolves to an ordinary Int or Bool function in every case.
+private def checkQueued (seed answer : ExprKind) (expected : Check.Ty)
+    (result : Expr) (skipped : List Expr) : IO Unit := do
+  for (name,form) in [("T",none),("Temporal",some false),("Fairness",some true)] do
+    let recv := Expr.mk (.seq [.mk seed ⟨384,385⟩]) ⟨383,386⟩
+    let call := Expr.mk (.method recv (ident "total" 387) []) ⟨383,394⟩
+    let pred := Expr.mk (.binary .eq call (.mk answer ⟨398,399⟩)) ⟨383,399⟩
+    let total : FnItem := ⟨false,.fn,ident "total" 570,some ⟨.move,577,581⟩,[],ty name 586,
+      .mk [] result ⟨598,611⟩,⟨567,611⟩,[]⟩
+    let generic : ImplItem := {
+      ty := ident "Seq" 550, typeParams := [ident name 540],
+      traitPath := none, traitArgs := [], tyArgs := [ty name 554],
+      span := ⟨535,613⟩, items := [total] }
+    let ref := Expr.mk (.path (path "watch" 690)) ⟨690,695⟩
+    let body := Expr.mk (.path ⟨[ident "State" 660,ident "test" 667],⟨660,671⟩⟩) ⟨660,671⟩
+    let watch : FnItem := ⟨false,.fn,ident "watch" 630,none,[],ty "Temporal" 640,
+      .mk [] body ⟨658,673⟩,⟨626,673⟩,[]⟩
+    let g := graph pred [.impl generic,.fn watch]
+      [.set (ident "properties" 675) (.mk (.seq [ref]) ⟨689,696⟩) ⟨675,697⟩]
+    let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+    let .ok _ := BodyLimits.roots st | throw <| IO.userError "queued method lost root selection"
+    let .ok () := BodyLimits.scan st | throw <| IO.userError "queued method failed the selected scan"
+    let [key] := st.callableOrder | throw <| IO.userError "missing queued method"
+    let (direct,_) ← IO.ofExcept (Check.fnItems.run st |>.mapError (·.msg))
+    let .some (.fn _ out) := st.callables.get? key |
+      throw <| IO.userError "queued method did not resolve to an ordinary function"
+    let .some (.formula item false 0) := st.callables.get? (st.units[0]!.pre ++ "watch") |
+      throw <| IO.userError "missing registered temporal property"
+    unless item.name.text == "watch" && direct.any (fun h => h.2.2.name.text == "watch") &&
+        !(direct.any fun h => h.2.2.name.text == "total") &&
+        BodyHistory.Pass.formulaClass total == form &&
+        out == expected && st.monoTy.get? (key,0,result.sp.lo,result.sp.hi) == some expected do
+      throw <| IO.userError s!"wrong queued signature or enclosing recording for {name}"
+    for x in skipped do
+      unless BodyExpr.observations key 0 x.sp st == (none,none,none,none) do
+        throw <| IO.userError s!"queued {name} recorded a skipped prefix at {x.sp.lo}..{x.sp.hi}"
+
+#eval show IO Unit from do
+  let first := Expr.mk (.binary .add (.mk (.int 1) ⟨600,601⟩) (.mk (.int 2) ⟨604,605⟩)) ⟨600,605⟩
+  let sum := Expr.mk (.binary .add first (.mk (.int 3) ⟨608,609⟩)) ⟨600,609⟩
+  checkQueued (.int 0) (.int 6) .int sum [first]
+  IO.println "Checked skipped additions with ordinary and formula-shaped type parameters"
+  for op in [BinaryOp.and,.or] do
+    let pair := Expr.mk (.binary op (.mk (.bool true) ⟨600,601⟩) (.mk (.bool false) ⟨603,604⟩)) ⟨600,604⟩
+    let triple := Expr.mk (.binary op pair (.mk (.bool true) ⟨606,607⟩)) ⟨600,607⟩
+    let chain := Expr.mk (.binary op triple (.mk (.bool false) ⟨609,610⟩)) ⟨600,610⟩
+    checkQueued (.bool true) (.bool (op == .or)) .bool chain [pair,triple]
+  IO.println "Checked two skipped Boolean prefixes in queued methods alongside a temporal property"
+
+end ReceiverFixture
 
 namespace ScalarPairs
 open Surface Pipeline.Surface.Tr
@@ -103,6 +583,138 @@ private def checkChain (op : BinaryOp) (first : ExprKind) (operand : Check.Ty)
     checkChain op (.bitVec "16i16") (.bv true 16) (.bv .signed .w16)
   IO.println "Checked arithmetic pairs and flattened chains at the fuel boundary"
 
+/-- No binary operator can appeal to the remaining-case premise. -/
+example (c : Cx) (t : Check.Ty) (l r : Expr) (op : BinaryOp) :
+    ¬ Pending c t (.binary op l r) := by
+  simp [Pending]
+
+example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) :
+    ¬ Pending c t (.block (.mk [] e p)) := fun h => h .nil
+
+example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (x : Ident) :
+    ¬ Pending c t (.block (.mk [.let_ (.mk (.path ⟨[x],p⟩) p) none e p] e p)) :=
+  fun h => h (.cons (.direct (by intro _ _ bad; contradiction)) .nil)
+
+example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (x : Ident) (ann : TypeExpr)
+    (hit : Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits.PlainReplay c ann e .bool) :
+    ¬ Pending c t (.block (.mk [.let_ (.mk (.path ⟨[x],p⟩) p) (some ann) e p] e p)) := by
+  intro pending
+  apply pending
+  refine .cons (.direct ?_) .nil
+  intro te ty someEq replay
+  cases someEq
+  unfold Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits.PlainReplay at hit replay
+  rw [hit] at replay
+  cases replay
+  rfl
+
+example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (x : Ident) (ann : TypeExpr)
+    (hit : Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits.PlainReplay c ann e .nat)
+    (record : RecordedLayout c e.sp .int) :
+    ¬ Pending c t (.block (.mk [.let_ (.mk (.path ⟨[x],p⟩) p) (some ann) e p] e p)) :=
+  fun h => h (.cons (.destination hit rfl rfl record) .nil)
+
+example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (x : Ident) (ann : TypeExpr)
+    (hit : Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits.PlainReplay c ann e (.seq .nat))
+    (record : c.tyAtRec c.unit e.sp = some (.seq .nat)) :
+    ¬ Pending c t (.block (.mk [.let_ (.mk (.path ⟨[x],p⟩) p) (some ann) e p] e p)) := by
+  intro h
+  apply h
+  refine .cons (.destination (σ := .seq .int) hit rfl rfl ?_) .nil
+  rw [RecordedLayout,record]
+  rfl
+
+-- Different source and destination types no longer require a recorded meet.
+example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (x : Ident) (ann : TypeExpr)
+    (hit : Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits.PlainReplay c ann e (.set .nat))
+    (record : c.tyAtRec c.unit e.sp = some (.set .int)) :
+    ¬ Pending c t (.block (.mk [.let_ (.mk (.path ⟨[x],p⟩) p) (some ann) e p] e p)) := by
+  intro h
+  apply h
+  refine .cons (.destination (σ := .set .int) hit rfl rfl ?_) .nil
+  rw [RecordedLayout,record]
+  rfl
+
+-- A read at another layout cannot justify this destination.
+example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (x : Ident) (ann : TypeExpr)
+    (hit : Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits.PlainReplay c ann e .nat)
+    (record : RecordedLayout c e.sp .bool) :
+    Pending c t (.block (.mk [.let_ (.mk (.path ⟨[x],p⟩) p) (some ann) e p] e p)) := by
+  intro names
+  cases names with
+  | cons route _ =>
+    cases route with
+    | direct plain => exact Bool.noConfusion (plain _ _ rfl hit)
+    | destination replay _ layout read =>
+      have eq := Option.some.inj (Eq.trans (Eq.symm hit) replay)
+      cases eq
+      cases Option.some.inj (Eq.trans (Eq.symm record) read)
+      change some TypedTLA.Ty.int = some TypedTLA.Ty.bool at layout
+      contradiction
+
+example (c : Cx) (t : Check.Ty) (x : Expr) (filter : Option Expr) :
+    ¬ Pending c t (.setOf x [] filter) := fun pending => pending rfl
+
+example (c : Cx) (t : Check.Ty) (key x : Expr) :
+    ¬ Pending c t (.mapOf key x []) := fun pending => pending.1 rfl
+
+example (c : Cx) (t : Check.Ty) (key x : Expr) (bs : List Binder)
+    (bad : Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits.keyMatches key bs = false) :
+    ¬ Pending c t (.mapOf key x bs) := by
+  intro pending
+  exact Bool.noConfusion (bad.symm.trans pending.2)
+
+example (c : Cx) (t : Check.Ty) (x : Expr) (filter : Option Expr) :
+    ¬ Pending c t (.seqOf x [] filter) := fun pending => pending
+
+example (c : Cx) (t : Check.Ty) (x : Expr) (filter : Option Expr) (bs : List Binder)
+    (dom : Domain) (sp : Span) (ps : List Pattern) :
+    ¬ Pending c t (.seqOf x (.mk (.mk (.tuple ps) sp) dom sp :: bs) filter) := by
+  rintro ⟨_,_,_,_,_,_,_,eq,_⟩
+  cases eq
+
+example (c : Cx) (t : Check.Ty) (x : Expr) (filter : Option Expr) (bs : List Binder)
+    (dom : Domain) (path sp binder : Span) (id : Ident) (miss : c.patTyRec c.unit sp = none) :
+    ¬ Pending c t (.seqOf x (.mk (.mk (.path ⟨[id],path⟩) sp) dom binder :: bs) filter) := by
+  rintro ⟨_,_,_,_,_,_,_,eq,hit,_⟩
+  cases eq
+  rw [miss] at hit
+  contradiction
+
+example (c : Cx) (t : Check.Ty) (x : Expr) (filter : Option Expr) (bs : List Binder)
+    (dom : Domain) (path sp binder : Span) (id : Ident) (u : Check.Ty) (σ : TypedTLA.Ty)
+    (hit : c.patTyRec c.unit sp = some u) (lay : c.lay u = .ok σ) :
+    Pending c t (.seqOf x (.mk (.mk (.path ⟨[id],path⟩) sp) dom binder :: bs) filter) :=
+  ⟨id,path,sp,dom,binder,u,σ,rfl,hit,lay⟩
+
+private def checkContainers (op : BinaryOp) (empty singleton : ExprKind)
+    (ty : Check.Ty) (target : TypedTLA.Ty) : IO Unit := do
+  let left := pair op empty singleton
+  let e := Expr.mk (.binary op left (.mk empty ⟨13,15⟩)) ⟨1,15⟩
+  for want in [none, some ty] do
+    let (v,st) ← IO.ofExcept (((Check.expr e want).run start).mapError (·.msg))
+    let cx : Cx := { st, unit := 0, fn := "containers" }
+    unless v.ty == ty && (cx.tyAtRec 0 left.sp).isNone && (cx.wantAtRec 0 left.sp).isNone do
+      throw <| IO.userError s!"wrong accumulator or recorded prefix for {repr op}"
+    for span in [(1,4),(7,10),(13,15),(1,15)] do
+      unless st.tyAt.get? (0,span.1,span.2) == some ty do
+        throw <| IO.userError s!"lost {repr op} container at {repr span}"
+    let result ← IO.ofExcept (tr 16 .empty (fun _ => none) cx e)
+    unless result.ty == target do throw <| IO.userError s!"wrong layout for {repr op}"
+  let bad := pair op empty empty
+  if let .ok _ := (Check.expr bad none).run start then
+    throw <| IO.userError s!"accepted two empty operands of {repr op} without an expectation"
+
+#eval show IO Unit from do
+  let flag := Expr.mk (.bool true) ⟨8,9⟩
+  checkContainers .concat (.seq []) (.seq [flag]) (.seq .bool) (.seq .bool)
+  checkPair .sub (.int 9) (.int 1) .int .int .int
+  for op in [BinaryOp.sub, .union, .intersect] do
+    checkContainers op (.set []) (.set [flag]) (.set .bool) (.set .bool)
+    checkPair op (.int 3) (.bitVec "2u8") (.bv false 8) (.bv false 8) (.bv .unsigned .w8)
+    checkChain op (.bitVec "9u8") (.bv false 8) (.bv .unsigned .w8)
+  IO.println "Checked typed chains with inferred and expected containers and skipped bit-vector prefixes"
+
 private def checkProjection (e : Expr) (base : Span) (source result : Check.Ty)
     (target : TypedTLA.Ty) : IO Unit := do
   let (v,st) ← IO.ofExcept (((Check.expr e none).run start).mapError (·.msg))
@@ -144,6 +756,17 @@ private def checkSkipped (mono synthetic : Bool) : IO Unit := do
   let e := Expr.mk (.binary .add left (.mk (.int 2) ⟨13,14⟩)) ⟨1,14⟩
   let owner := "test"
   let initial := { start with within := some owner, inMono := mono, synthetic }
+  for op in [BinaryOp.and, .or, .implies] do
+    let prefixExpr := pair op (.bool true) (.bool false)
+    let chain := Expr.mk (.binary op prefixExpr (.mk (.bool true) ⟨13,14⟩)) ⟨1,14⟩
+    let (_,recorded) ← IO.ofExcept (((Check.expr chain none).run initial).mapError (·.msg))
+    let context : Cx := { st := recorded, unit := 0, fn := owner, key := owner }
+    let expected := if op == .implies then some Check.Ty.bool else none
+    unless context.tyAtRec 0 prefixExpr.sp == expected &&
+        (context.wantAtRec 0 prefixExpr.sp).isNone && context.tyAtRec 0 chain.sp == some .bool do
+      throw <| IO.userError s!"wrong Boolean prefix recording for {repr op}"
+    let term ← IO.ofExcept (tr 7 .empty (fun _ => none) context chain)
+    unless term.ty == .bool do throw <| IO.userError "Boolean chain lost its layout"
   let (_,st) ← IO.ofExcept (((Check.expr e none).run initial).mapError (·.msg))
   unless observations owner 0 left.sp st == (none,none,none,none) do
     throw <| IO.userError "a skipped add had a type or coercion write"
@@ -153,10 +776,1046 @@ private def checkSkipped (mono synthetic : Bool) : IO Unit := do
   let result ← IO.ofExcept (tr 7 .empty (fun _ => none) cx e)
   unless result.ty == .bv .unsigned .w8 do
     throw <| IO.userError "instance width lost across skipped add"
+  let four := Expr.mk (.binary .add e (.mk (.int 3) ⟨17,18⟩)) ⟨1,18⟩
+  let (_,finalState) ← IO.ofExcept (((Check.expr four none).run initial).mapError (·.msg))
+  for skipped in [left,e] do
+    unless observations owner 0 skipped.sp finalState == (none,none,none,none) do
+      throw <| IO.userError "a four-operand chain recorded a skipped prefix"
+  let finalCx := { cx with st := finalState }
+  unless finalCx.tyAtRec 0 four.sp == some (.bv false 8) do
+    throw <| IO.userError "four-operand add lost the enclosing width"
 
 #eval show IO Unit from do
+  checkSkipped false false
   checkSkipped true false
   checkSkipped false true
-  IO.println "Checked skipped arithmetic spans in instance and synthetic recordings"
+  IO.println "Checked arithmetic and Boolean prefixes in ordinary, instance and synthetic recordings"
+
+private def checkFuelBoundary (e : Expr) (want : Option Check.Ty) (source : Check.Ty)
+    (target : TypedTLA.Ty) (fuel : Nat) (expected : Option Bool := none) : IO Unit := do
+  let (v,st) ← IO.ofExcept (((Check.expr e want).run start).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "literal" }
+  unless v.ty == source && cx.tyAtRec 0 e.sp == some source do
+    throw <| IO.userError "wrong result or recording at the fuel boundary"
+  let term ← IO.ofExcept (tr fuel .empty (fun _ => none) cx e)
+  unless term.ty == target do throw <| IO.userError "wrong layout at the fuel boundary"
+  if let some answer := expected then
+    unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e ==
+        .ok (.bool answer) do
+      throw <| IO.userError s!"wrong result at fuel {fuel}, expected {answer}"
+  let .error msg := tr (fuel-1) .empty (fun _ => none) cx e
+    | throw <| IO.userError "translated below the expected fuel boundary"
+  unless msg == exhausted do throw <| IO.userError s!"unexpected failure below the fuel boundary {msg}"
+
+#eval show IO Unit from do
+  let yes := Block.mk [] (.mk (.bool true) ⟨9,13⟩) ⟨8,14⟩
+  let other := Expr.mk (.bool false) ⟨20,25⟩
+  let cond (flag : Bool) (tail : Option Expr) :=
+    Expr.mk (.if_ (.mk (.bool flag) ⟨3,7⟩) yes tail) ⟨1,25⟩
+  for flag in [true,false] do
+    checkFuelBoundary (cond flag (some other)) none .bool .bool 4 (some flag)
+  let .error err := (Check.expr (cond true none) none).run start
+    | throw <| IO.userError "accepted a value conditional without an else"
+  unless err.msg == "an `if` that has a value needs an `else`" do
+    throw <| IO.userError s!"wrong missing else error {err.msg}"
+  IO.println "Checked both conditional outcomes, the block fuel boundary and a missing else"
+  let wrapped := Expr.mk (.block (.mk [] other ⟨19,26⟩)) ⟨19,26⟩
+  let e := Expr.mk (.if_ (.mk (.bool false) ⟨3,8⟩) yes (some wrapped)) ⟨1,26⟩
+  checkFuelBoundary e none .bool .bool 5 (some false)
+  let (_,st) ← IO.ofExcept (((Check.expr e none).run start).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "stripped" }
+  unless cx.tyAtRec 0 other.sp == some .bool && (cx.tyAtRec 0 wrapped.sp).isNone &&
+      (cx.wantAtRec 0 wrapped.sp).isNone do
+    throw <| IO.userError "expected just the tail recording in an empty else block"
+  IO.println "Checked a stripped else block, its tail recording and the extra translator fuel"
+
+#eval show IO Unit from do
+  let yes := Block.mk [] (.mk (.seq []) ⟨10,12⟩) ⟨9,13⟩
+  let first := Expr.mk (.bool false) ⟨3,8⟩
+  let seed := Expr.mk (.seq [.mk (.int 1) ⟨30,31⟩]) ⟨29,32⟩
+  let nested := Expr.mk (.if_ (.mk (.bool true) ⟨23,27⟩) (.mk [] seed ⟨28,33⟩)
+    (some (.mk (.seq []) ⟨39,41⟩))) ⟨20,41⟩
+  for (other,fuel) in [(seed,6),(nested,9)] do
+    let e := Expr.mk (.if_ first yes (some other)) ⟨1,other.sp.hi⟩
+    checkFuelBoundary e none (.seq .int) (.seq .int) fuel
+    let (_,st) ← IO.ofExcept (((Check.expr e none).run start).mapError (·.msg))
+    let cx : Cx := { st, unit := 0, fn := "branch" }
+    unless cx.tyAtRec 0 ⟨10,12⟩ == some (.seq .int) &&
+        cx.tyAtRec 0 other.sp == some (.seq .int) do
+      throw <| IO.userError "missing inferred sequence type at a conditional branch"
+    let term ← IO.ofExcept (tr fuel .empty (fun _ => none) cx e)
+    unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e ==
+        .ok (.seq [.int 1]) do
+      throw <| IO.userError "wrong branch after checking a later sibling first"
+  IO.println "Checked conditional inference from a later block and from the final else"
+
+#eval show IO Unit from do
+  let name := Pattern.mk (.path ⟨[⟨"x",⟨8,9⟩⟩],⟨8,9⟩⟩) ⟨8,9⟩
+  let ref := Expr.mk (.path ⟨[⟨"x",⟨2,3⟩⟩],⟨2,3⟩⟩) ⟨2,3⟩
+  let two := Expr.mk (.int 2) ⟨14,15⟩
+  let one := Expr.mk (.int 1) ⟨17,18⟩
+  let literal := ExprKind.seq [two,one,.mk (.int 2) ⟨20,21⟩]
+  let closed := ExprKind.set [one,two]
+  let empty := ExprKind.range two one true
+  let untyped := Binder.mk name (.in_ (.mk (.seq []) ⟨13,22⟩)) ⟨8,22⟩
+  let .error err := (Check.expr (.mk (.seqOf ref [untyped] none) ⟨1,23⟩) none).run start
+    | throw <| IO.userError "accepted an empty sequence domain without a type"
+  unless err.msg == "an empty sequence needs a type here, such as a field's" do
+    throw <| IO.userError s!"wrong empty sequence domain error {err.msg}"
+  for (kind,fuel,values) in [(literal,6,[2,1,2]),(closed,8,[1,2]),(empty,6,[])] do
+    let binder := Binder.mk name (.in_ (.mk kind ⟨13,22⟩)) ⟨8,22⟩
+    let e := Expr.mk (.seqOf ref [binder] none) ⟨1,23⟩
+    checkFuelBoundary e none (.seq .int) (.seq .int) fuel
+    let (_,st) ← IO.ofExcept (((Check.expr e none).run start).mapError (·.msg))
+    let cx : Cx := { st, unit := 0, fn := "fold" }
+    let term ← IO.ofExcept (tr fuel .empty (fun _ => none) cx e)
+    let result := TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e
+    unless result == .ok (.seq (values.map TypedTLA.Val.int)) do
+      throw <| IO.userError s!"wrong comprehension result at fuel {fuel}, expected {values}"
+  IO.println "Checked sequence fold order, repeated elements, closed sets and empty ranges"
+
+#eval show IO Unit from do
+  let leaf (x : Expr) (f : Option Expr) := Expr.mk (.seqOf x [] f) ⟨1,16⟩
+  let one := Expr.mk (.int 1) ⟨2,3⟩
+  let cond (b : Bool) := Expr.mk (.bool b) ⟨9,14⟩
+  for include? in [none,some true,some false] do
+    let e := leaf one (include?.map cond)
+    checkFuelBoundary e none (.seq .int) (.seq .int) 4
+    let (_,st) ← IO.ofExcept (((Check.expr e none).run start).mapError (·.msg))
+    let cx : Cx := { st, unit := 0, fn := "comprehension" }
+    let term ← IO.ofExcept (tr 4 .empty (fun _ => none) cx e)
+    let result := TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e
+    let expected := if include? == some false then [] else [TypedTLA.Val.int 1]
+    unless result == .ok (.seq expected) do
+      throw <| IO.userError "wrong sequence for a binder-free comprehension"
+  let byte := Check.Ty.bv false 8
+  checkFuelBoundary (leaf one none) (some (.seq byte)) (.seq byte) (.seq (.bv .unsigned .w8)) 3
+  checkFuelBoundary (leaf one (some (cond true))) (some (.seq byte))
+    (.seq byte) (.seq (.bv .unsigned .w8)) 4
+  let bad := leaf one (some (.mk (.int 0) ⟨9,10⟩))
+  if let .ok _ := (Check.expr bad none).run start then
+    throw <| IO.userError "accepted an integer comprehension filter"
+  IO.println "Checked binder-free sequence comprehensions, filters and literal fuel"
+
+#eval show IO Unit from do
+  let inner := Expr.mk (.block (.mk [] (.mk (.bool true) ⟨3,4⟩) ⟨2,5⟩)) ⟨2,5⟩
+  let outer := Expr.mk (.block (.mk [] inner ⟨1,6⟩)) ⟨1,6⟩
+  checkFuelBoundary inner none .bool .bool 3 (some true)
+  checkFuelBoundary outer (some .bool) .bool .bool 5 (some true)
+  let empty := Expr.mk (.seq []) ⟨3,5⟩
+  let seqBlock := Expr.mk (.block (.mk [] empty ⟨2,6⟩)) ⟨2,6⟩
+  checkFuelBoundary seqBlock (some (.seq .bool)) (.seq .bool) (.seq .bool) 4
+  IO.println "Checked nested block tails and inherited expectations at the fuel boundary"
+
+#eval show IO Unit from do
+  let path (sp : Span) : Path := ⟨[⟨"x",sp⟩],sp⟩
+  let bindName (sp : Span) (e : Expr) (s : Span) :=
+    Stmt.let_ (.mk (.path (path sp)) sp) none e s
+  let ref (sp : Span) := Expr.mk (.path (path sp)) sp
+  let first := bindName ⟨5,6⟩ (.mk (.bool false) ⟨9,14⟩) ⟨1,15⟩
+  let second := bindName ⟨20,21⟩ (.mk (.unary .not (ref ⟨25,26⟩)) ⟨24,26⟩) ⟨16,27⟩
+  let e := Expr.mk (.block (.mk [first,second] (ref ⟨28,29⟩) ⟨0,30⟩)) ⟨0,30⟩
+  checkFuelBoundary e (some .bool) .bool .bool 8 (some true)
+  IO.println "Checked nested let shadowing and RHS scope at the fuel boundary"
+
+#eval show IO Unit from do
+  let path (x : String) (sp : Span) : Path := ⟨[⟨x,sp⟩],sp⟩
+  let ref (sp : Span) := Expr.mk (.path (path "x" sp)) sp
+  let named (sp : Span) (ty : String) (pos : Span) (e : Expr) (s : Span) :=
+    Stmt.let_ (.mk (.path (path "x" sp)) sp)
+      (some (.mk (.path (path ty pos) []) pos)) e s
+  let init := named ⟨15,16⟩ "Bool" ⟨18,22⟩ (.mk (.bool false) ⟨25,30⟩) ⟨11,31⟩
+  let inner := named ⟨36,37⟩ "Bool" ⟨39,43⟩ (.mk (.unary .not (ref ⟨47,48⟩)) ⟨46,48⟩) ⟨32,49⟩
+  let branch := Block.mk [init,inner] (ref ⟨50,51⟩) ⟨9,53⟩
+  let cond := Expr.mk (.if_ (.mk (.bool true) ⟨3,7⟩) branch (some (.mk (.bool false) ⟨59,64⟩))) ⟨0,64⟩
+  checkFuelBoundary cond (some .bool) .bool .bool 9 (some true)
+  IO.println "Checked an annotated shadowing then block at the conditional fuel boundary"
+  let first := named ⟨5,6⟩ "Bool" ⟨8,12⟩ (.mk (.bool false) ⟨15,20⟩) ⟨1,21⟩
+  let second := named ⟨26,27⟩ "Bool" ⟨29,33⟩ (.mk (.unary .not (ref ⟨37,38⟩)) ⟨36,38⟩) ⟨22,39⟩
+  let e := Expr.mk (.block (.mk [first,second] (ref ⟨40,41⟩) ⟨0,42⟩)) ⟨0,42⟩
+  checkFuelBoundary e (some .bool) .bool .bool 8 (some true)
+  let literal := Expr.mk (.int 2) ⟨13,14⟩
+  let block (ty : String) := Expr.mk (.block (.mk
+    [named ⟨5,6⟩ ty ⟨8,10⟩ literal ⟨1,15⟩] (ref ⟨16,17⟩) ⟨0,18⟩)) ⟨0,18⟩
+  checkFuelBoundary (block "u8") none (.bv false 8) (.bv .unsigned .w8) 5
+  if let .ok _ := (Check.expr (block "Bool") none).run start then
+    throw <| IO.userError "accepted an integer under a Bool let annotation"
+  IO.println "Checked nested annotations with shadowing and literal narrowing"
+
+#eval show IO Unit from do
+  let path (x : String) (sp : Span) : Path := ⟨[⟨x,sp⟩],sp⟩
+  let ref (x : String) (sp : Span) := Expr.mk (.path (path x sp)) sp
+  let nat := TypeExpr.mk (.path (path "Nat" ⟨21,24⟩) []) ⟨21,24⟩
+  let seq := TypeExpr.mk (.path (path "Seq" ⟨17,20⟩) [nat]) ⟨17,25⟩
+  let block (earlier : List Stmt) (ty : TypeExpr) (rhs : Expr) :=
+    let bind := Stmt.let_ (.mk (.path (path "y" ⟨14,15⟩)) ⟨14,15⟩) (some ty) rhs ⟨10,32⟩
+    Expr.mk (.block (.mk (earlier ++ [bind]) (ref "y" ⟨33,34⟩) ⟨0,35⟩)) ⟨0,35⟩
+  let lit := Expr.mk (.int 1) ⟨29,30⟩
+  checkFuelBoundary (block [] nat lit) none .nat .int 6
+  let .block yes := (block [] nat lit).k
+    | throw <| IO.userError "expected the annotated Nat block"
+  let cond := Expr.mk (.if_ (.mk (.bool true) ⟨2,6⟩) yes (some (.mk (.int 2) ⟨42,43⟩))) ⟨0,43⟩
+  checkFuelBoundary cond none .int .int 7
+  let (_,st) ← IO.ofExcept (((Check.expr cond none).run start).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "join" }
+  unless cx.tyAtRec 0 ⟨33,34⟩ == some .nat && cx.tyAtRec 0 ⟨42,43⟩ == some .int do
+    throw <| IO.userError "lost the distinct branch types at the integer join"
+  let term ← IO.ofExcept (tr 7 .empty (fun _ => none) cx cond)
+  unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e == .ok (.int 1) do
+    throw <| IO.userError "widening the result changed the selected Nat value"
+  IO.println "Checked a Nat then block joined with an Int else at the fuel boundary"
+  let otherwise (e : Expr) := Expr.mk (.if_ (.mk (.bool false) ⟨2,7⟩) yes (some e)) ⟨0,43⟩
+  let direct := otherwise (.mk (.int 2) ⟨42,43⟩)
+  let (_,st) ← IO.ofExcept (((Check.expr direct none).run start).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "direct" }
+  let term ← IO.ofExcept (tr 7 .empty (fun _ => none) cx direct)
+  unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e == .ok (.int 2) do
+    throw <| IO.userError "expected the direct else after the annotated then block"
+  if let .ok _ := (Check.expr (otherwise (ref "y" ⟨42,43⟩)) none).run start then
+    throw <| IO.userError "then-local y leaked to the direct else"
+  IO.println "Checked a direct else after leaving the then scope and rejected a leaked local"
+  checkFuelBoundary (block [] seq (.mk (.seq [lit]) ⟨28,31⟩)) none (.seq .nat) (.seq .int) 9
+  for negative in [false,true] do
+    let one := Expr.mk (.int 1) ⟨7,8⟩
+    let rhs := if negative then Expr.mk (.unary .neg one) ⟨6,8⟩ else one
+    let first := Stmt.let_ (.mk (.path (path "x" ⟨3,4⟩)) ⟨3,4⟩) none rhs ⟨1,9⟩
+    let x := ref "x" ⟨28,29⟩
+    let e := block [first] nat x
+    checkFuelBoundary e none .nat .int 9
+    let (_,st) ← IO.ofExcept (((Check.expr e none).run start).mapError (·.msg))
+    let cx : Cx := { st, unit := 0, fn := "natLet" }
+    unless cx.tyAtRec 0 x.sp == some .int && cx.wantAtRec 0 x.sp == some .nat do
+      throw <| IO.userError "missing the Int to Nat coercion on the nested let RHS"
+    let term ← IO.ofExcept (tr 9 .empty (fun _ => none) cx e)
+    let result := TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e
+    unless result == (if negative then .err else .ok (.int 1)) do
+      throw <| IO.userError "wrong Nat conversion of a bound integer"
+  IO.println "Checked scalar Nat, recorded conversions and nested Nat identity at the fuel boundary"
+
+open Pipeline.Surface.Tr.Fragment.Whole.Records in
+#eval show IO Unit from do
+  let cx : Cx := { st := start, unit := 0, fn := "natParts" }
+  let shape (t : Check.Ty) := Check.Ty.tuple [.option t,.set t,.map .int t]
+  let src := shape .int
+  let dst := shape .nat
+  let sp : Span := ⟨1,21⟩
+  let .ok () := BodyLimits.conversion cx sp 3 src dst
+    | throw <| IO.userError "conversion scan rejected a three-level Nat check"
+  let .error problem := BodyLimits.conversion cx sp 2 src dst
+    | throw <| IO.userError "conversion scan missed the innermost Nat check"
+  unless problem.kind == .limit .natDepth do
+    throw <| IO.userError "wrong limit on a short Nat conversion"
+  for (a,b,c) in [(1,2,3),(-1,2,3),(1,-2,3),(1,2,-3)] do
+    let opt := Tm.inr .bool (Tm.intLit a)
+    let set := Tm.setInsert (Tm.intLit b) (Tm.setEmpty .int)
+    let table := Tm.mapUpdate (Tm.mapEmpty .int .int) (Tm.intLit (-4)) (Tm.intLit c)
+    let input : STm .empty (fun _ => none) := ⟨_,Tm.pair opt (Tm.pair set table)⟩
+    let some _ ← IO.ofExcept (natParts cx 3 _ src dst input)
+      | throw <| IO.userError "lost the nested Nat predicates"
+    let .error msg := natParts cx 2 _ src dst input
+      | throw <| IO.userError "translated the tuple without fuel for the Nat leaves"
+    unless msg == exhausted do throw <| IO.userError msg
+    let term ← IO.ofExcept (natMeet cx src dst input)
+    let result := TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e
+    let expected := if a < 0 || b < 0 || c < 0 then TypedTLA.EvalRes.err else
+      .ok (.pair (.inr (.int a)) (.pair (.set [.int b]) (.map [(.int (-4),.int c)])))
+    unless result == expected do
+      throw <| IO.userError s!"incorrect nested Nat conversion at {a}, {b}, {c}"
+  IO.println "Checked Nat depth and negative option payloads, set elements and map values in tuples"
+
+#eval show IO Unit from do
+  let member := fun x r => Expr.mk (.binary .in_ x r) ⟨1,17⟩
+  let x := Expr.mk (.int 2) ⟨1,2⟩
+  let bytes := Expr.mk (.bitVec "2i8") ⟨1,4⟩
+  let lo := Expr.mk (.int 1) ⟨9,10⟩
+  let hi := Expr.mk (.int 2) ⟨13,14⟩
+  let set := fun xs => Expr.mk (.set xs) ⟨7,16⟩
+  -- An untyped literal set probes with Int. Only the bit-vector
+  -- element skips expectedV, and its literals translate directly.
+  checkFuelBoundary (member x (set [lo,hi])) none .bool .bool 7 (some true)
+  let neg := Expr.mk (.unary .neg lo) ⟨8,10⟩
+  checkFuelBoundary (member bytes (set [neg,hi])) none .bool .bool 6 (some true)
+  -- Empty braces need the element first. A typed set supplies the
+  -- element type in the opposite direction.
+  checkFuelBoundary (member x (set [])) none .bool .bool 4 (some false)
+  let typed := set [.mk (.bitVec "2i8") ⟨9,12⟩]
+  checkFuelBoundary (member x typed) none .bool .bool 6 (some true)
+  for incl in [false,true] do
+    let bounds := Expr.mk (.range lo hi incl) ⟨9,14⟩
+    checkFuelBoundary (member x bounds) none .bool .bool 4 (some incl)
+  if let .ok _ := (Check.expr (member (.mk (.bool true) ⟨1,5⟩) typed) none).run start then
+    throw <| IO.userError "membership accepted a Boolean element in a bit-vector set"
+  IO.println "Checked membership probes, typed sets and both range endpoints at the fuel boundary"
+
+#eval show IO Unit from do
+  let first := (Expr.mk (.bitVec "1u8") ⟨1,4⟩, Expr.mk (.bitVec "3i16") ⟨6,10⟩)
+  let k := Expr.mk (.int 4) ⟨12,13⟩
+  let v := Expr.mk (.unary .neg (.mk (.int 1) ⟨16,17⟩)) ⟨15,17⟩
+  let table := fun xs => Expr.mk (.map xs) ⟨0,18⟩
+  let source := Check.Ty.map (.bv false 8) (.bv true 16)
+  let target := TypedTLA.Ty.map (.bv .unsigned .w8) (.bv .signed .w16)
+  checkFuelBoundary (table [first,(k,v)]) none source target 4
+  checkFuelBoundary (table []) (some source) source target 2
+  let flag := Expr.mk (.bool true) ⟨12,14⟩
+  for xs in [[],[first,(flag,v)],[first,(k,.mk (.bool false) ⟨15,17⟩)]] do
+    if let .ok _ := (Check.expr (table xs) none).run start then
+      throw <| IO.userError "accepted an untyped empty map or a mismatched row"
+  IO.println "Checked typed empty maps and independent key and value expectations"
+
+-- #493. Both evaluators get the same rows. Give each occurrence its own span.
+private def mapRows {α : Type} (int : Int → Span → α) (second : Int) : List (α × α) :=
+  [(int 1 ⟨1,2⟩,int 10 ⟨6,8⟩),(int second ⟨10,11⟩,int 20 ⟨15,17⟩)]
+
+private def irMap (second : Int) : SpockIR.Expr :=
+  .mk (.map (mapRows (fun i _ => SpockIR.Expr.mk (.int i) 0) second)) 1
+
+example (c : SpockIR.Ctx) :
+    SpockIR.eval c SpockIR.maxDepth #[] (irMap 1) =
+      .error (.undefined "a map literal with a key twice") := by
+  rw [SpockIR.eval,show SpockIR.budget = (SpockIR.budget-2)+2 by decide]
+  simp only [irMap,mapRows,SpockIR.evalF,List.forIn_cons,List.forIn_nil]
+  rfl
+
+example (c : SpockIR.Ctx) :
+    SpockIR.eval c SpockIR.maxDepth #[] (irMap 2) =
+      .ok (.map [(.int 1,.int 10),(.int 2,.int 20)]) := by
+  rw [SpockIR.eval,show SpockIR.budget = (SpockIR.budget-2)+2 by decide]
+  simp only [irMap,mapRows,SpockIR.evalF,List.forIn_cons,List.forIn_nil]
+  rfl
+
+private def translatedMap (second : Int) : IO TypedTLA.EvalRes := do
+  let rows := mapRows (fun i sp => Expr.mk (.int i) sp) second
+  let e := Expr.mk (.map rows) ⟨0,18⟩
+  let (v,st) ← IO.ofExcept (((Check.expr e none).run start).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "mapLiteral" }
+  unless v.ty == .map .int .int && cx.tyAtRec 0 e.sp == some v.ty do
+    throw <| IO.userError "unexpected map result or recording"
+  let term ← IO.ofExcept (tr 5 .empty (fun _ => none) cx e)
+  unless term.ty == .map .int .int do throw <| IO.userError "wrong map layout"
+  return TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e
+
+-- The guarded translation rejects the duplicate at evaluation time.
+#eval show IO Unit from do
+  unless (← translatedMap 2) == .ok (.map [(.int 1,.int 10),(.int 2,.int 20)]) do
+    throw <| IO.userError "distinct map keys did not preserve both entries"
+  unless (← translatedMap 1) == .err do
+    throw <| IO.userError "duplicate map key unexpectedly evaluated"
+  IO.println "Checked #493 duplicate map key rejection in TypedTLA and SpockIR"
+
+#eval show IO Unit from do
+  let empty := Expr.mk (.seq []) ⟨1,3⟩
+  let nonempty := Expr.mk (.seq [.mk (.int 1) ⟨6,7⟩]) ⟨5,8⟩
+  let nested := Expr.mk (.seq [empty,nonempty]) ⟨0,9⟩
+  checkFuelBoundary nested none (.seq (.seq .int)) (.seq (.seq .int)) 8
+  checkFuelBoundary empty (some (.seq .bool)) (.seq .bool) (.seq .bool) 2
+  let braces := Expr.mk (.set []) ⟨1,3⟩
+  checkFuelBoundary braces (some (.set .int)) (.set .int) (.set .int) 2
+  checkFuelBoundary braces (some (.map .int .bool)) (.map .int .bool) (.map .int .bool) 1
+  let byte := Expr.mk (.bitVec "3u8") ⟨1,4⟩
+  let lit := Expr.mk (.int 1) ⟨6,7⟩
+  let bits := Expr.mk (.set [byte,lit]) ⟨0,8⟩
+  let target := TypedTLA.Ty.set (.bv .unsigned .w8)
+  checkFuelBoundary bits none (.set (.bv false 8)) target 4
+  let (_,st) ← IO.ofExcept (((Check.expr bits none).run start).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "bits" }
+  let _ ← IO.ofExcept (trAt 4 .empty (fun _ => none) cx target bits)
+  let .error msg := trAt 3 .empty (fun _ => none) cx target bits
+    | throw <| IO.userError "typed bit-vector set translated below its fuel boundary"
+  unless msg == exhausted do throw <| IO.userError s!"unexpected set failure {msg}"
+  let flag := Expr.mk (.bool true) ⟨6,10⟩
+  -- The checker gives an empty list the chosen sibling type. The
+  -- EmptyLiteralType scan must exclude the Boolean layout here.
+  let wrong := Expr.mk (.seq [empty,flag]) ⟨0,11⟩
+  let (_,st) ← IO.ofExcept (((Check.expr wrong none).run start).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "wrong" }
+  unless cx.tyAtRec 0 empty.sp == some .bool do
+    throw <| IO.userError "empty list did not inherit the later sibling type"
+  let .error msg := tr 8 .empty (fun _ => none) cx wrong
+    | throw <| IO.userError "translated an empty sequence as a Boolean"
+  unless msg == "translator: a sequence literal not of a sequence type" do
+    throw <| IO.userError s!"unexpected empty sequence failure {msg}"
+  for e in [empty,braces,Expr.mk (.seq [byte,flag]) ⟨0,11⟩,
+      Expr.mk (.set [byte,flag]) ⟨0,11⟩] do
+    if let .ok _ := (Check.expr e none).run start then
+      throw <| IO.userError "accepted missing context or incompatible siblings"
+  IO.println "Checked sibling inference, empty collections and fixed-width sets"
+
+-- The right path has type Option Nat and the sibling context is
+-- Option Int. Replaying expectedV here would introduce a coercion.
+private def checkOptionPair (op : BinaryOp) : IO Unit := do
+  let initial := { start with body :=
+    { ctx := .fn, scopes := [[("a",.option .int,.none),("b",.option .nat,.none)]] } }
+  let lhs := Expr.mk (.path ⟨[⟨"a",⟨1,2⟩⟩],⟨1,2⟩⟩) ⟨1,2⟩
+  let rhs := Expr.mk (.path ⟨[⟨"b",⟨6,7⟩⟩],⟨6,7⟩⟩) ⟨6,7⟩
+  let (_,single) ← IO.ofExcept (((Check.expr rhs (some (.option .int))).run initial).mapError (·.msg))
+  unless single.wantAt.get? (0,6,7) == some (.option .int) do
+    throw <| IO.userError "missing coercion on the standalone option"
+  let e := Expr.mk (.binary op lhs rhs) ⟨1,7⟩
+  let (v,st) ← IO.ofExcept (((Check.expr e none).run initial).mapError (·.msg))
+  let cx := ((Cx.forCall st 0 "options" "options").bind "a").bind "b"
+  unless v.ty == .bool && cx.tyAtRec 0 rhs.sp == some (.option .nat) &&
+      (cx.wantAtRec 0 rhs.sp).isNone do
+    throw <| IO.userError s!"unexpected sibling recording for {repr op}"
+  let layout ← IO.ofExcept (cx.lay (.option .int))
+  let env : TypedTLA.TyEnv := fun _ => none
+  let env := (env.extend (cx.name "a") layout).extend (cx.name "b") layout
+  let term ← IO.ofExcept (tr 5 .empty env cx e)
+  unless term.ty == .bool do throw <| IO.userError "option comparison lost its Boolean result"
+
+#eval show IO Unit from do
+  let byte := Check.Ty.bv false 8
+  let empty := fun sp => Expr.mk (.seq []) sp
+  let values := fun sp item => Expr.mk (.seq [.mk (.int 1) item]) sp
+  let sum := Expr.mk (.binary .add (.mk (.int 1) ⟨6,7⟩) (.mk (.int 2) ⟨10,11⟩)) ⟨6,11⟩
+  for op in [BinaryOp.eq, .ne] do
+    checkOptionPair op
+    checkPair op (.int 0) (.bitVec "1u8") byte .bool .bool
+    checkPair op (.bitVec "1u8") (.int 0) byte .bool .bool
+    -- Check the right side first without obtaining a fixed width.
+    checkFuelBoundary (.mk (.binary op (.mk (.int 0) ⟨1,2⟩) sum) ⟨1,11⟩) none .bool .bool 7
+    -- The nonempty sequence needs four units of value fuel. Only the
+    -- right side pays for trAt when neither operand is a bit vector.
+    checkFuelBoundary (.mk (.binary op (values ⟨1,4⟩ ⟨2,3⟩) (empty ⟨8,10⟩)) ⟨1,10⟩) none .bool .bool 6
+    checkFuelBoundary (.mk (.binary op (empty ⟨1,3⟩) (values ⟨7,10⟩ ⟨8,9⟩)) ⟨1,10⟩) none .bool .bool 7
+    for bad in [pair op (.bool true) (.int 1), pair op (.bitVec "1i8") (.bitVec "1u8")] do
+      if let .ok _ := (Check.expr bad none).run start then
+        throw <| IO.userError s!"accepted incompatible operands for {repr op}"
+  IO.println "Checked equality and inequality across operand orders and fuel boundaries"
+
+-- #440 round 13. A one-field State has its field's layout. The
+-- component sees the extra trAt only for the fixed-width layout.
+private def checkRecordEquality (op : BinaryOp) (field : Check.Ty)
+    (layout : TypedTLA.Ty) (fuel : Nat) : IO Unit := do
+  let initial := { start with
+    types := #[⟨"State",.struct [⟨"x",field⟩]⟩], typeUnits := #[0]
+    body := { ctx := .fn, hasSelf := true, selfTy := .def_ 0 } }
+  let xs := Expr.mk (.tuple [.mk .selfValue ⟨1,5⟩,.mk (.bool true) ⟨7,11⟩]) ⟨0,12⟩
+  let lhs := Expr.mk (.component xs 0 ⟨13,14⟩) ⟨0,14⟩
+  let rhs := Expr.mk .selfValue ⟨18,22⟩
+  let e := Expr.mk (.binary op lhs rhs) ⟨0,22⟩
+  let (v,st) ← IO.ofExcept (((Check.expr e none).run initial).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "test", self := some "s" }
+  let env : TypedTLA.TyEnv := fun x => if x == "s" then some layout else none
+  unless v.ty == .bool && cx.tyAtRec 0 lhs.sp == some (.def_ 0) &&
+      cx.tyAtRec 0 rhs.sp == some (.def_ 0) && equalityFuel cx lhs rhs fuel true == 6 do
+    throw <| IO.userError s!"wrong operand type or fuel for {repr op} on a single-field record"
+  let term ← IO.ofExcept (tr fuel .empty env cx e)
+  unless term.ty == .bool do throw <| IO.userError "wrong record comparison result"
+  let .error msg := tr (fuel-1) .empty env cx e
+    | throw <| IO.userError s!"record comparison {repr op} succeeded below its fuel boundary"
+  unless msg == exhausted do throw <| IO.userError s!"unexpected record comparison failure {msg}"
+
+#eval show IO Unit from do
+  for op in [BinaryOp.eq, .ne] do
+    checkRecordEquality op (.bv false 8) (.bv .unsigned .w8) 9
+    checkRecordEquality op .bool .bool 8
+  IO.println "Checked single-field record comparisons at the bit-vector and Boolean fuel boundaries"
+
+#eval show IO Unit from do
+  let item := Expr.mk (.int 1) ⟨1,2⟩
+  let xs := Expr.mk (.seq [item]) ⟨0,3⟩
+  checkFuelBoundary xs (some (.seq .nat)) (.seq .nat) (.seq .int) 4
+  let (_,st) ← IO.ofExcept (((Check.expr xs (some (.seq .nat))).run start).mapError (·.msg))
+  unless st.tyAt.get? (0,1,2) == some .nat do
+    throw <| IO.userError "expected the element's Int recording to narrow to Nat"
+  let initial := { start with body := { ctx := .fn, scopes := [[("m",.map .nat .nat,.none)]] } }
+  let base := Expr.mk (.path ⟨[⟨"m",⟨0,1⟩⟩],⟨0,1⟩⟩) ⟨0,1⟩
+  let key := Expr.mk (.int 1) ⟨2,3⟩
+  let e := Expr.mk (.index base key) ⟨0,4⟩
+  let (v,st) ← IO.ofExcept (((Check.expr e none).run initial).mapError (·.msg))
+  let cx := (Cx.forCall st 0 "index" "index").bind "m"
+  unless v.ty == .nat && cx.tyAtRec 0 key.sp == some .nat do
+    throw <| IO.userError "expected a Nat key and result"
+  let env : TypedTLA.TyEnv := fun _ => none
+  let term ← IO.ofExcept (tr 3 .empty (env.extend (cx.name "m") (.map .int .int)) cx e)
+  unless term.ty == .int do throw <| IO.userError "Nat map indexing lost its Int layout"
+  IO.println "Checked Nat recordings with Int layouts in sequences and map indexing"
+
+-- The resolution belongs to the inner name even when the enclosing
+-- expression is larger. Exercise both write policies on repeated visits.
+private def checkLocalPath (mono synthetic : Bool) : IO Unit := do
+  let p : Path := ⟨[⟨"f",⟨1,2⟩⟩],⟨1,2⟩⟩
+  let e := Expr.mk (.path p) ⟨0,3⟩
+  let base := { start with
+    within := some "read", inMono := mono, synthetic
+    callables := start.callables.insert "f" (.fn [] .int) }
+  let .error err := (Check.expr e none).run base
+    | throw <| IO.userError "accepted a bare function as a value"
+  unless err.msg.contains "is a function" do throw <| IO.userError err.msg
+  let initial := { base with body := { ctx := .fn, scopes := [[("f",.bool,.none)],[("f",.int,.none)]] } }
+  -- An ordinary entry can coexist with a different instance resolution.
+  let initial ← if mono || synthetic then do
+    let ordinary := { initial with inMono := false, synthetic := false }
+    let (_,prior) ← IO.ofExcept (((Check.noteRes p.span (.fn "f")).run ordinary).mapError (·.msg))
+    pure { prior with inMono := mono, synthetic }
+  else pure initial
+  let (_,once) ← IO.ofExcept (((Check.expr e none).run initial).mapError (·.msg))
+  let (v,st) ← IO.ofExcept (((Check.expr e none).run once).mapError (·.msg))
+  let cx := (Cx.forCall st 0 "read" "read").bind "f"
+  let owner := if mono || synthetic then some "read" else none
+  let other := Cx.forCall st 0 "other" "other"
+  let fallback := if mono || synthetic then Check.Res.fn "f" else .local_ "f"
+  unless other.resAtRec 0 p.span == some fallback do
+    throw <| IO.userError "instance recording changed another owner's fallback"
+  unless v.ty == .bool && cx.resAtRec 0 p.span == some (.local_ "f") &&
+      (cx.resAtRec 0 e.sp).isNone && cx.tyAtRec 0 e.sp == some .bool &&
+      !st.resClash.contains (owner,0,1,2) do
+    throw <| IO.userError "lost the inner binding or recorded a spurious conflict"
+  let env : TypedTLA.TyEnv := fun _ => none
+  let t ← IO.ofExcept (tr 2 .empty (env.extend (cx.name "f") .bool) cx e)
+  unless t.ty == .bool do throw <| IO.userError "wrong shadowing path layout"
+  let (_,prior) ← IO.ofExcept (((Check.noteRes p.span (.fn "f")).run initial).mapError (·.msg))
+  let (_,clash) ← IO.ofExcept (((Check.expr e none).run prior).mapError (·.msg))
+  let crossed := Cx.forCall clash 0 "read" "read"
+  let kept := if mono || synthetic then Check.Res.fn "f" else .local_ "f"
+  unless crossed.resAtRec 0 p.span == some kept && clash.resClash.contains (owner,0,1,2) do
+    throw <| IO.userError "conflicting write did not retain the expected resolution and flag"
+  let .error problem := Fragment.Whole.Records.BodyLimits.resolution crossed p.span
+    | throw <| IO.userError "a conflicting path passed the resolution scan"
+  unless problem.kind == .limit .siteConflict do throw <| IO.userError "wrong path refusal"
+
+private def checkNullary (initial : Check.St) (e : Expr) (want : Option Check.Ty)
+    (site : Span) (ty : Check.Ty) (index : Nat) (layout : TypedTLA.Ty) : IO Check.St := do
+  let (v,st) ← IO.ofExcept (((Check.expr e want).run initial).mapError (·.msg))
+  let cx := Cx.forCall st 0 "read" "read"
+  unless v.ty == ty && cx.resAtRec 0 site == some (.ctor ty index) do
+    throw <| IO.userError "unexpected nullary constructor type or slot"
+  let t ← IO.ofExcept (tr 2 .empty (fun _ => none) cx e)
+  unless t.ty == layout do throw <| IO.userError "wrong nullary constructor layout"
+  let .error msg := tr 1 .empty (fun _ => none) cx e
+    | throw <| IO.userError "translated a path without its extra fuel step"
+  unless msg == exhausted do throw <| IO.userError msg
+  return st
+
+#eval show IO Unit from do
+  checkLocalPath false false
+  checkLocalPath true false
+  checkLocalPath false true
+  let path (x : String) (lo : Nat) : Path := ⟨[⟨x,lo,lo+x.length⟩],lo,lo+x.length⟩
+  let ty (x : String) (lo : Nat) := TypeExpr.mk (.path (path x lo) []) ⟨lo,lo+x.length⟩
+  let item : TypeItem := ⟨⟨"Choice",0,6⟩,[⟨"T",7,8⟩],.variant [
+    ⟨⟨"Value",12,17⟩,.positional [ty "T" 18],⟨12,20⟩⟩,
+    ⟨⟨"Empty",23,28⟩,.none,⟨23,28⟩⟩],⟨0,28⟩⟩
+  let initial := { start with
+    within := some "read", inMono := true
+    genericTypes := start.genericTypes.insert "Choice" (item,0) }
+  let p := path "Choice" 30
+  let member (name : String) := Expr.mk
+    (.genericPath p [ty "Int" 39] (some ⟨name,45,50⟩)) ⟨30,50⟩
+  let st ← checkNullary initial (member "Empty") none p.span (.def_ 0) 1 (.sum .int .bool)
+  let empty := path "Empty" 54
+  let _ ← checkNullary st (.mk (.path empty) empty.span) (some (.def_ 0)) empty.span
+    (.def_ 0) 1 (.sum .int .bool)
+  let explicit : Check.St := { start with
+    types := #[⟨"ResultType",.variant [⟨"Value",[⟨"0",.int⟩]⟩,⟨"Empty",[]⟩]⟩]
+    typeUnits := #[0], names := start.names.insert "ResultType" (.def_ 0)
+    ctors := start.ctors.insert "Empty" [(0,1)] }
+  let qualified : Path := ⟨[⟨"ResultType",65,75⟩,⟨"Empty",77,82⟩],⟨65,82⟩⟩
+  for name in [empty,qualified] do
+    let _ ← checkNullary explicit (.mk (.path name) name.span) none name.span
+      (.def_ 0) 1 (.sum .int .bool)
+  IO.println "Checked global and qualified nullary paths at the second slot"
+  let opt := path "None" 60
+  let _ ← checkNullary st (.mk (.path opt) opt.span) (some (.option .int)) opt.span
+    (.option .int) 0 (.sum .bool .int)
+  let .error err := (Check.expr (member "Value") none).run initial
+    | throw <| IO.userError "accepted a constructor missing its payload"
+  unless err.msg.contains "takes fields" do throw <| IO.userError err.msg
+  let atoms := { start with
+    types := #[⟨"Color",.atoms ["red","blue"]⟩]
+    atoms := start.atoms.insert "blue" [(0,1)]
+    atomBases := [(["red","blue"],5)] }
+  let blue := path "blue" 70
+  let e := Expr.mk (.path blue) blue.span
+  let .error forbidden := (Check.expr e none).run atoms
+    | throw <| IO.userError "accepted a model atom inside a function"
+  unless forbidden.msg.contains "is an atom" do throw <| IO.userError forbidden.msg
+  let model := { atoms with body := { ctx := .const true } }
+  let (v,st) ← IO.ofExcept (((Check.expr e none).run model).mapError (·.msg))
+  let cx := Cx.forCall st 0 "read" "read"
+  unless v.ty == .def_ 0 && cx.resAtRec 0 blue.span == some (.atom 0 1) do
+    throw <| IO.userError "wrong atom owner or index"
+  let t ← IO.ofExcept (tr 2 .empty (fun _ => none) cx e)
+  unless t.ty == .atom && t.tm.e == .atomLit 6 do
+    throw <| IO.userError "lost the atom base or index"
+  IO.println "Checked lexical shadowing, resolution conflicts and nullary paths with mixed payloads"
+
+open Pipeline.Surface.Tr.Fragment.Whole.Records
+
+private def checkIntrinsic (mono synthetic : Bool) : IO Unit := do
+  let key := "intrinsic"
+  let initial := { start with within := some key, inMono := mono, synthetic }
+  let cx := fun st => Cx.forCall st 0 key key
+  let lit := Expr.mk (.int 7) ⟨1,2⟩
+  let (v,inner) ← IO.ofExcept (((Check.exprInner lit (some .nat)).run initial).mapError (·.msg))
+  let (_,final) ← IO.ofExcept (((Check.expectedV lit v (some .nat)).run inner).mapError (·.msg))
+  unless v.ty == .int && (cx inner).tyAtRec 0 lit.sp == some .int &&
+      (cx final).tyAtRec 0 lit.sp == some .nat do
+    throw <| IO.userError "expected an intrinsic Int followed by in-place Nat narrowing"
+  let sum := Expr.mk (.binary .add (.mk (.int 1) ⟨16,17⟩) (.mk (.int 2) ⟨18,19⟩)) ⟨16,19⟩
+  let (_,met) ← IO.ofExcept (((Check.expr sum (some .nat)).run final).mapError (·.msg))
+  if mono || synthetic then
+    -- Same unit and span, with an occupied ordinary fallback. Observe
+    -- all four tables since an effective read can hide a stale write.
+    let plain := { initial with inMono := false, synthetic := false }
+    let (_,prior) ← IO.ofExcept (((Check.expr sum (some .nat)).run plain).mapError (·.msg))
+    let same := Expr.mk (.int 7) sum.sp
+    let (_,narrow) ← IO.ofExcept (((Check.expr same (some .nat)).run
+      { prior with inMono := mono, synthetic }).mapError (·.msg))
+    unless observations key 0 sum.sp narrow == (some .int,some .nat,some .nat,none) do
+      throw <| IO.userError "keyed narrowing changed the ordinary type or destination"
+    let flag := Expr.mk (.bool true) sum.sp
+    let (_,seed) ← IO.ofExcept (((Check.expr flag none).run plain).mapError (·.msg))
+    let (_,coerced) ← IO.ofExcept (((Check.expr sum (some .nat)).run
+      { seed with inMono := mono, synthetic }).mapError (·.msg))
+    unless observations key 0 sum.sp coerced == (some .bool,some .int,none,some .nat) do
+      throw <| IO.userError "keyed coercion changed the ordinary Bool recording"
+  let expected : Option Check.Ty × Option Check.Ty × Option Check.Ty × Option Check.Ty :=
+    if mono || synthetic then (none,some .int,none,some .nat)
+    else (some .int,none,some .nat,none)
+  unless observations key 0 sum.sp met == expected do
+    throw <| IO.userError "the Nat coercion and its Int source must use the same recording table"
+  let flag := Expr.mk (.bool true) ⟨5,9⟩
+  let tuple := Expr.mk (.tuple [flag]) ⟨4,11⟩
+  let (_,one) ← IO.ofExcept (((Check.expr tuple none).run final).mapError (·.msg))
+  unless (cx one).tyAtRec 0 tuple.sp == some (.tuple [.bool]) do
+    throw <| IO.userError "lost the singleton tuple type at its unhinted base"
+  let byte := Expr.mk (.bitVec "1u8") flag.sp
+  let .ok () := BodyLimits.site (cx one) flag.sp
+    | throw <| IO.userError "rejected the original Bool site"
+  let clash := (Check.exprInner byte none).run one
+  if mono || synthetic then
+    let (raw,other) ← IO.ofExcept (clash.mapError (·.msg))
+    unless raw.ty == .bv false 8 && (cx other).tyAtRec 0 flag.sp == some .bool &&
+        other.monoClash.contains (key,0,flag.sp.lo,flag.sp.hi) do
+      throw <| IO.userError "a conflicting instance write must retain the original Bool"
+    let .error {kind := .limit .siteConflict, key := owner, span, ..} := BodyLimits.site (cx other) flag.sp
+      | throw <| IO.userError "the scanner accepted a stale Bool for a bit-vector operand"
+    unless owner == key && span == flag.sp do throw <| IO.userError "wrong instance conflict site"
+  else
+    let .error diag := clash | throw <| IO.userError "the checker accepted an ordinary type conflict"
+    unless diag.span == flag.sp && diag.msg.contains "different types" do
+      throw <| IO.userError diag.msg
+
+#eval show IO Unit from do
+  checkIntrinsic false false
+  checkIntrinsic true false
+  checkIntrinsic false true
+  IO.println "Checked intrinsic types, literal narrowing and same-span conflicts in all recording modes"
+
+-- A stored hit wins even if a derived key is present. A miss
+-- records that key on the field identifier alone.
+private def readX := Expr.mk (.field (.mk .selfValue ⟨1,5⟩) ⟨"x",6,7⟩) ⟨1,7⟩
+
+private def fieldStart (fs : List Check.Field) : Check.St := { start with
+  types := #[⟨"State",.struct fs⟩], typeUnits := #[0], derived := [(0,"x","getX",.int)]
+  body := { ctx := .fn, hasSelf := true, selfTy := .def_ 0 } }
+
+private def checkStored (fs : List Check.Field) (ts : List TypedTLA.Ty) : IO Unit := do
+  let (v,st) ← IO.ofExcept (((Check.expr readX none).run (fieldStart fs)).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "test", self := some "s" }
+  unless v.ty == .bool && cx.tyAtRec 0 ⟨1,5⟩ == some (.def_ 0) &&
+      (cx.resAtRec 0 ⟨6,7⟩).isNone do
+    throw <| IO.userError "stored field lost priority to a derived key"
+  let env : TypedTLA.TyEnv := fun x => if x == "s" then some (Pipeline.Surface.Front.tupTy ts) else none
+  let term ← IO.ofExcept (tr 3 .empty env cx readX)
+  unless term.ty == .bool do throw <| IO.userError "wrong layout for stored field"
+  let .error msg := tr 2 .empty env cx readX
+    | throw <| IO.userError "stored field succeeded below its fuel boundary"
+  unless msg == exhausted do throw <| IO.userError s!"unexpected field failure {msg}"
+
+#eval show IO Unit from do
+  let x : Check.Field := ⟨"x",.bool⟩
+  let y : Check.Field := ⟨"y",.int⟩
+  let z : Check.Field := ⟨"z",.bv false 8⟩
+  checkStored [x] [.bool]
+  checkStored [x,y] [.bool,.int]
+  checkStored [y,x,z] [.int,.bool,.bv .unsigned .w8]
+  checkStored [z,y,x] [.bv .unsigned .w8,.int,.bool]
+  let initial := fieldStart [y]
+  let (v,st) ← IO.ofExcept (((Check.expr readX none).run initial).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "test", self := some "s" }
+  unless v.ty == .int && cx.resAtRec 0 ⟨6,7⟩ == some (.fn "getX") &&
+      (cx.resAtRec 0 readX.sp).isNone do
+    throw <| IO.userError "missing derived resolution at the field name"
+  if let .ok _ := (Check.expr readX none).run { initial with derived := [] } then
+    throw <| IO.userError "accepted a field without a stored or derived declaration"
+  IO.println "Checked stored field priority, projection layouts, fuel and derived resolution"
+
+#eval show IO Unit from do
+  let p : Path := ⟨[⟨"Self",0,4⟩],⟨0,4⟩⟩
+  let field : Ident := ⟨"x",7,8⟩
+  let input := Expr.mk (.int 3) ⟨10,11⟩
+  for singleton in [false,true] do
+    let fs : List Check.Field := if singleton then [⟨"x",.int⟩] else []
+    let gs := if singleton then [(field,some input)] else []
+    let initial : Check.St := { start with
+      types := #[⟨"UnitOrInt",.struct fs⟩], typeUnits := #[0]
+      body := { ctx := .fn, owner := some (.def_ 0) } }
+    let e := Expr.mk (.struct p [] gs none) ⟨0,13⟩
+    let (v,st) ← IO.ofExcept (((Check.expr e none).run initial).mapError (·.msg))
+    let cx : Cx := { st, unit := 0, fn := "construct" }
+    unless v.ty == .def_ 0 && cx.tyAtRec 0 e.sp == some (.def_ 0) do
+      throw <| IO.userError "missing record owner at the literal site"
+    let fuel := if singleton then 5 else 2
+    let term ← IO.ofExcept (tr fuel .empty (fun _ => none) cx e)
+    unless term.ty == (if singleton then .int else .bool) do
+      throw <| IO.userError "unexpected record layout"
+    let .error msg := tr (fuel-1) .empty (fun _ => none) cx e
+      | throw <| IO.userError "record translated below its field fuel boundary"
+    unless msg == exhausted do throw <| IO.userError s!"unexpected record failure {msg}"
+  IO.println "Checked an empty record and a singleton record at their field fuel boundaries"
+  let fs : List Check.Field := [⟨"x",.nat⟩,⟨"y",.bool⟩]
+  let initial : Check.St := { start with
+    types := #[⟨"Record",.struct fs⟩], typeUnits := #[0]
+    body := { ctx := .fn, owner := some (.def_ 0) } }
+  let gs : List (Ident × Option Expr) :=
+    [(⟨"y",7,8⟩,some (.mk (.bool true) ⟨10,14⟩)),(⟨"x",16,17⟩,some (.mk (.int 3) ⟨19,20⟩))]
+  let literal := Expr.mk (.struct p [] gs none) ⟨0,22⟩
+  let (_,st) ← IO.ofExcept (((Check.expr literal none).run initial).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "reordered" }
+  let term ← IO.ofExcept (tr 5 .empty (fun _ => none) cx literal)
+  unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e ==
+      .ok (.pair (.int 3) (.bool true)) do
+    throw <| IO.userError "record initializer order displaced a declared field"
+  let duplicate := gs ++ [(⟨"y",22,23⟩,some (.mk (.bool false) ⟨25,30⟩))]
+  let .error diag := (Check.expr (.mk (.struct p [] duplicate none) ⟨0,32⟩) none).run initial
+    | throw <| IO.userError "accepted duplicate field initializers"
+  unless diag.msg == "field y is given twice" do throw <| IO.userError diag.msg
+  IO.println "Checked declaration order and Nat conversion for reversed record fields"
+  let (row,_) ← IO.ofExcept (((recordStart (checkDepth-4) p [] gs none literal.sp).run
+    initial).mapError (·.msg))
+  let some (decls,_) := row | throw <| IO.userError "struct entered constructor fallback"
+  unless decls.map (·.name) == ["x","y"] do
+    throw <| IO.userError "ordinary struct lost declaration order"
+  let missing := Expr.mk (.struct p [] (gs.take 1) none) literal.sp
+  let .error diag := (Check.expr missing none).run initial
+    | throw <| IO.userError "accepted an incomplete struct without a spread"
+  unless diag.msg.startsWith "Self needs field x," && diag.span == literal.sp do
+    throw <| IO.userError diag.msg
+  let ctor : Path := ⟨[⟨"Make",0,4⟩],⟨0,4⟩⟩
+  let variant : Check.St := { start with
+    types := #[⟨"Choice",.variant [⟨"Make",fs⟩]⟩], typeUnits := #[0]
+    ctors := start.ctors.insert "Make" [(0,0)] }
+  let (row,before) ← IO.ofExcept (((recordStart (checkDepth-4) ctor [] gs none literal.sp).run
+    variant).mapError (·.msg))
+  let (resolved,_) ← IO.ofExcept (((Check.resolveCtorAt (checkDepth-4) ctor none).run before).mapError (·.msg))
+  let (v,_) ← IO.ofExcept (((Check.expr (.mk (.struct ctor [] gs none) literal.sp) none).run
+    variant).mapError (·.msg))
+  unless row.isNone && resolved == some (.def_ 0,0) && v.ty == .def_ 0 do
+    throw <| IO.userError "named constructor took the ordinary field path"
+  IO.println "Checked explicit field coverage and named constructor fallback"
+  let shared := { variant with
+    types := variant.types.push ⟨"Other",.variant [⟨"Skip",[]⟩,⟨"Make",fs⟩]⟩
+    typeUnits := #[0,0], names := start.names.insert "Other" (.def_ 1)
+    ctors := start.ctors.insert "Make" [(0,0),(1,1)] }
+  let qualified : Path := ⟨[⟨"Other",0,5⟩,⟨"Make",7,11⟩],⟨0,11⟩⟩
+  let .error diag := (Check.resolveCtorAt 32 ctor none).run shared
+    | throw <| IO.userError "ambiguous constructor picked a global entry"
+  unless diag.msg == "Make is a constructor of several types" do throw <| IO.userError diag.msg
+  for (path,want) in [(ctor,some (Check.Ty.def_ 1)),(qualified,none)] do
+    let (choice,_) ← IO.ofExcept (((Check.resolveCtorAt 32 path want).run shared).mapError (·.msg))
+    unless choice == some (.def_ 1,1) do
+      throw <| IO.userError "qualified or expected constructor lost its second slot"
+  IO.println "Checked ambiguous global and indexed constructor resolution"
+  let spreadPath : Path := ⟨[⟨"Self",34,38⟩],⟨34,38⟩⟩
+  let inheritAll (e : Expr) := Expr.mk (.struct spreadPath [] [] (some e)) ⟨34,65⟩
+  let inner : Path := ⟨[⟨"Self",43,47⟩],⟨43,47⟩⟩
+  let computed := inheritAll (.mk (.struct inner []
+    [(⟨"x",50,51⟩,some (.mk (.int 3) ⟨53,54⟩)),
+     (⟨"y",56,57⟩,some (.mk (.bool true) ⟨59,63⟩))] none) ⟨43,64⟩)
+  let (_,st) ← IO.ofExcept (((Check.expr computed none).run initial).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "computed" }
+  let term ← IO.ofExcept (tr 7 .empty (fun _ => none) cx computed)
+  unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e ==
+      .ok (.pair (.int 3) (.bool true)) do
+    throw <| IO.userError "computed spread changed an inherited value"
+  let withSelf := { initial with body := { initial.body with hasSelf := true, selfTy := .def_ 0 } }
+  let variableBase := inheritAll (.mk .selfValue ⟨43,47⟩)
+  let (_,st) ← IO.ofExcept (((Check.expr variableBase none).run withSelf).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "variable", self := some "s" }
+  let env : TypedTLA.TyEnv := fun x => if x == "s" then some (.pair .int .bool) else none
+  let term ← IO.ofExcept (tr 3 .empty env cx variableBase)
+  let source := TypedTLA.Val.pair (.int 8) (.bool false)
+  let inputs := fun (x : String) => if x == "s" then some source else none
+  unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty inputs term.tm.e == .ok source do
+    throw <| IO.userError "variable spread lost an inherited value"
+  let flag := Expr.mk (.bool true) ⟨42,46⟩
+  let fields : List (Ident × Option Expr) := [(⟨"y",39,40⟩,some flag)]
+  let receiver := Expr.mk .selfValue ⟨49,53⟩
+  let update := Expr.mk (.struct spreadPath [] fields (some receiver)) ⟨34,55⟩
+  let (_,mid) ← IO.ofExcept (((recordStart (checkDepth-4) spreadPath [] fields none update.sp).run
+    withSelf).mapError (·.msg))
+  let boundary : Cx := { cx with st := mid }
+  unless boundary.tyAtRec 0 flag.sp == some .bool && (boundary.tyAtRec 0 receiver.sp).isNone do
+    throw <| IO.userError "spread started outside the initializer boundary"
+  let (_,st) ← IO.ofExcept (((Check.expr update none).run withSelf).mapError (·.msg))
+  let done := { cx with st }
+  unless done.tyAtRec 0 receiver.sp == some (.def_ 0) do
+    throw <| IO.userError "receiver check left no spread recording"
+  let mixed ← IO.ofExcept (tr 5 .empty env done update)
+  unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty inputs mixed.tm.e ==
+      .ok (.pair (.int 8) (.bool true)) do
+    throw <| IO.userError "spread displaced the explicit field"
+  IO.println "Checked inherited fields from variable and computed spreads"
+  let number := Expr.mk (.int 7) ⟨51,52⟩
+  let both := fields ++ [(⟨"x",48,49⟩,some number)]
+  let finalBase := Expr.mk .selfValue ⟨55,59⟩
+  let reordered := Expr.mk (.struct spreadPath [] both (some finalBase)) ⟨34,60⟩
+  let (some (decls,first),last) ← IO.ofExcept (((recordStart (checkDepth-4) spreadPath [] both none
+    reordered.sp).run withSelf).mapError (·.msg))
+    | throw <| IO.userError "reordered spread entered constructor fallback"
+  let before := { cx with st := first }
+  let after := { cx with st := last }
+  unless decls.map (·.name) == ["x","y"] && (before.tyAtRec 0 flag.sp).isNone &&
+      (before.tyAtRec 0 number.sp).isNone && after.tyAtRec 0 flag.sp == some .bool &&
+      (after.tyAtRec 0 number.sp).isSome && (after.tyAtRec 0 finalBase.sp).isNone do
+    throw <| IO.userError "incorrect field declaration order or initializer recordings"
+  let (_,st) ← IO.ofExcept (((Check.expr reordered none).run withSelf).mapError (·.msg))
+  let pair ← IO.ofExcept (tr 5 .empty env { cx with st } reordered)
+  unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty inputs pair.tm.e ==
+      .ok (.pair (.int 7) (.bool true)) do
+    throw <| IO.userError "a reversed initializer was lost at the spread"
+  IO.println "Checked source-order overrides before a receiver spread"
+  let outer : Path := ⟨[⟨"Self",0,4⟩],⟨0,4⟩⟩
+  let readFlag := Expr.mk (.field (.mk .selfValue ⟨10,14⟩) ⟨"y",15,16⟩) ⟨10,16⟩
+  let held := Expr.mk (.struct outer [] [(⟨"y",7,8⟩,some readFlag)] (some computed)) ⟨0,66⟩
+  let (_,st) ← IO.ofExcept (((Check.expr held none).run withSelf).mapError (·.msg))
+  let closure ← IO.ofExcept (tr 9 .empty env { cx with st } held)
+  unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty inputs closure.tm.e ==
+      .ok (.pair (.int 3) (.bool false)) do
+    throw <| IO.userError "computed spread captured the receiver in an initializer"
+  IO.println "Checked receiver lookup inside a computed spread override"
+  let nested := Expr.mk (.tuple [.mk (.int 7) ⟨43,44⟩]) ⟨42,46⟩
+  let byte := Expr.mk (.int 9) ⟨51,52⟩
+  let mixedFields : List (Ident × Option Expr) := [(⟨"y",48,49⟩,some byte)]
+  let overload := Expr.mk (.struct spreadPath []
+    ((⟨"x",39,40⟩,some nested)::mixedFields) (some finalBase)) ⟨34,60⟩
+  let declared : List Check.Field := [⟨"x",.tuple [.nat]⟩,⟨"y",.bv false 8⟩]
+  let startPair := { withSelf with types := #[⟨"Record",.struct declared⟩] }
+  let (_,st) ← IO.ofExcept (((Check.expr overload none).run startPair).mapError (·.msg))
+  let checked := { cx with st }
+  let ty := TypedTLA.Ty.pair .int (.bv .unsigned .w8)
+  let vars := fun (x : String) => if x == "s" then some ty else none
+  let bytes ← IO.ofExcept (tr 8 .empty vars checked overload)
+  let original := TypedTLA.Val.pair (.int 1) (.bv .unsigned .w8 0)
+  let src := fun (x : String) => if x == "s" then some original else none
+  unless checked.tyAtRec 0 nested.sp == some (.tuple [.nat]) &&
+      checked.tyAtRec 0 byte.sp == some (.bv false 8) &&
+      TypedTLA.evalM Pipeline.Surface.elabCfg .empty src bytes.tm.e ==
+        .ok (.pair (.int 7) (.bv .unsigned .w8 9)) do
+    throw <| IO.userError "expected a scalar Nat layout beside the byte literal"
+  IO.println "Checked singleton Nat tuple and bit-vector literal overrides"
+  let ordinary := Expr.mk (.struct spreadPath []
+    ((⟨"x",39,40⟩,some nested)::mixedFields) none) ⟨34,54⟩
+  let (_,st) ← IO.ofExcept (((Check.expr ordinary none).run startPair).mapError (·.msg))
+  let noBase : Cx := { st, unit := 0, fn := "ordinary" }
+  let bytes ← IO.ofExcept (tr 8 .empty (fun _ => none) noBase ordinary)
+  unless noBase.tyAtRec 0 nested.sp == some (.tuple [.nat]) &&
+      noBase.tyAtRec 0 byte.sp == some (.bv false 8) &&
+      TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) bytes.tm.e ==
+        .ok (.pair (.int 7) (.bv .unsigned .w8 9)) do
+    throw <| IO.userError "ordinary fields lost the nested Nat or the direct byte literal"
+  IO.println "Checked singleton Nat tuple and bit-vector literal without a spread"
+
+#eval show IO Unit from do
+  let field (x t : String) (lo : Nat) : FieldDecl :=
+    let s : Span := ⟨lo+3,lo+3+t.length⟩
+    ⟨⟨x,lo,lo+1⟩,.mk (.path ⟨[⟨t,s.lo,s.hi⟩],s⟩ []) s,⟨lo,s.hi⟩⟩
+  let first := field "y" "Bool" 0
+  let second := field "x" "Nat" 9
+  let repeated := field "y" "Int" 17
+  for build in [Check.fields,fun ds => buildFields 32 ds []] do
+    let (fs,_) ← IO.ofExcept (((build [first,second]).run start).mapError (·.msg))
+    unless fs.map (·.name) == ["y","x"] &&
+        (fs.find? (·.name == "x")).map (·.ty) == some .nat do
+      throw <| IO.userError "declaration loop lost the later field"
+    let .error diag := (build [first,second,repeated]).run start
+      | throw <| IO.userError "accepted a conflicting declaration for y"
+    unless diag.msg == "field y is declared twice" && diag.span == repeated.name.span do
+      throw <| IO.userError diag.msg
+  IO.println "Checked declaration lookup order and duplicate name rejection"
+  let payload := field "value" "T" 19
+  let box : StructItem := ⟨⟨"Box",0,3⟩,[⟨"T",4,5⟩],[first,payload],[],⟨0,26⟩⟩
+  let registry (item : StructItem) : Check.St :=
+    { start with genericStructs := .ofList [("Box",(item,0))] }
+  let specialize (t : Check.Ty) := Check.instTysAt 32 "Box" [t] box.name.span
+  let (left,one) ← IO.ofExcept (((specialize .int).run (registry box)).mapError (·.msg))
+  let (right,two) ← IO.ofExcept (((specialize .nat).run one).mapError (·.msg))
+  unless left == .def_ 0 && right == .def_ 1 do
+    throw <| IO.userError "distinct type arguments shared a specialization"
+  for (i,t) in [(0,Check.Ty.int),(1,.nat)] do
+    let some (Check.TypeDef.mk _ (.struct fields)) := two.types[i]?
+      | throw <| IO.userError "missing specialized row"
+    unless fields.map (·.name) == ["y","value"] && fields.map (·.ty) == [.bool,t] do
+      throw <| IO.userError "specialized field used the wrong substitution"
+  let bad := { box with fields := [first,payload,repeated] }
+  let .error diag := (specialize .int).run (registry bad)
+    | throw <| IO.userError "accepted a duplicate generic field"
+  unless diag.msg == "field y is declared twice" && diag.span == repeated.name.span do
+    throw <| IO.userError diag.msg
+  IO.println "Checked distinct generic field substitutions and duplicate rejection"
+  let item : StructItem := ⟨⟨"G",3,4⟩,[⟨"T",5,6⟩],[],[],⟨3,10⟩⟩
+  let owner : List Check.Field := [⟨"x",.int⟩,⟨"y",.bool⟩]
+  let initial : Check.St := { start with
+    genericStructs := .ofList [("G",(item,0))]
+    types := #[⟨"R",.struct owner⟩], typeUnits := #[0]
+    body := { ctx := .fn, owner := some (.def_ 0), hasSelf := true, selfTy := .def_ 0 } }
+  let marker (l : Nat) : Expr :=
+    let t := TypeExpr.mk (.path ⟨[⟨"Int",l+4,l+7⟩],⟨l+4,l+7⟩⟩ []) ⟨l+4,l+7⟩
+    .mk (.struct ⟨[⟨"G",l,l+1⟩],⟨l,l+1⟩⟩ [t] [] none) ⟨l,l+11⟩
+  let flag := Expr.mk (.binary .eq (marker 32) (marker 47)) ⟨32,58⟩
+  let gs : List (Ident × Option Expr) := [(⟨"y",29,30⟩,some flag)]
+  let p : Path := ⟨[⟨"Self",22,26⟩],⟨22,26⟩⟩
+  let update := Expr.mk (.struct p [] gs (some (.mk .selfValue ⟨62,66⟩))) ⟨22,68⟩
+  let (some (_,before),after) ← IO.ofExcept (((recordStart (checkDepth-4) p [] gs none update.sp).run
+    initial).mapError (·.msg))
+    | throw <| IO.userError "generic spread entered constructor fallback"
+  let (_,st) ← IO.ofExcept (((Check.expr update none).run initial).mapError (·.msg))
+  let some (Check.TypeDef.mk "R" (.struct fs)) := st.types[0]? | throw <| IO.userError "spread owner disappeared"
+  unless before.types.size == 1 && after.types.size == 2 && st.types.size == 2 &&
+      fs.map (·.name) == ["x","y"] && fs.map (·.ty) == [.int,.bool] do
+    throw <| IO.userError "initializer did not append a specialization beside the owner"
+  let cx : Cx := { st, unit := 0, fn := "generic", self := some "s" }
+  let env : TypedTLA.TyEnv := fun x => if x == "s" then some (.pair .int .bool) else none
+  let tm ← IO.ofExcept (tr 16 .empty env cx update)
+  let source := TypedTLA.Val.pair (.int 4) (.bool false)
+  let inputs := fun (x : String) => if x == "s" then some source else none
+  unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty inputs tm.tm.e == .ok (.pair (.int 4) (.bool true)) do
+    throw <| IO.userError "spread lost an inherited field across generic allocation"
+  IO.println "Checked a spread across generic allocation in an override"
+
+-- Suffix digits cannot supply a missing magnitude. The literal and
+-- unary-minus paths both parse the prefix at one unit of fuel.
+#eval show IO Unit from do
+  unless (bvLitValue .unsigned .w8 "0u8").toOption == some 0 &&
+      (bvLitValue .signed .w8 "-1_2i8").toOption == some (-12) do
+    throw <| IO.userError "unexpected signed or unsigned magnitude"
+  checkFuelBoundary (.mk (.bitVec "-1_2i8") ⟨1,7⟩) none (.bv true 8) (.bv .signed .w8) 1
+  checkFuelBoundary (.mk (.unary .neg (.mk (.bitVec "1_2i8") ⟨2,7⟩)) ⟨1,7⟩) none
+    (.bv true 8) (.bv .signed .w8) 1
+  for (raw,reason) in [("u8","the literal"),("x1u8","the literal"),
+      ("__u8","invalid digit separator in"),("-__i8","invalid digit separator in"),
+      ("1__2u8","invalid digit separator in"),("_3_i8","invalid digit separator in")] do
+    let e := Expr.mk (.bitVec raw) ⟨1,1+raw.length⟩
+    let (_,st) ← IO.ofExcept (((Check.expr e none).run start).mapError (·.msg))
+    let cx : Cx := { st, unit := 0, fn := "literal" }
+    let .error msg := tr 1 .empty (fun _ => none) cx e
+      | throw <| IO.userError s!"accepted invalid literal {raw}"
+    unless msg == s!"translator: {reason} {raw}" do
+      throw <| IO.userError s!"unexpected failure for {raw}: {msg}"
+  IO.println "Checked separated and signed magnitudes, unary minus and missing digits"
+
+-- Both sides of <= pay for trAt, including the left set under subsetS.
+private def checkLe (l r : Expr) (fuel : Nat) (expected : Bool) : IO Unit := do
+  let e := Expr.mk (.binary .le l r) ⟨l.sp.lo,r.sp.hi⟩
+  checkFuelBoundary e none .bool .bool fuel (some expected)
+
+#eval show IO Unit from do
+  let one := Expr.mk (.int 1) ⟨1,2⟩
+  let two := Expr.mk (.int 2) ⟨8,9⟩
+  checkLe one two 4 true
+  checkLe one (.mk (.bitVec "1u8") ⟨8,11⟩) 4 true
+  checkLe (.mk (.bitVec "3u8") ⟨1,4⟩) two 4 false
+  let xs := Expr.mk (.set [one]) ⟨0,3⟩
+  let ys := Expr.mk (.set [two]) ⟨7,10⟩
+  checkLe xs ys 7 false
+  checkLe (.mk (.set []) ⟨0,2⟩) ys 7 true
+  checkLe xs (.mk (.set []) ⟨7,9⟩) 7 false
+  let inner := Expr.mk (.binary .le xs ys) ⟨0,10⟩
+  checkLe (.mk (.set [inner]) ⟨0,11⟩) (.mk (.set [.mk (.bool false) ⟨16,21⟩]) ⟨15,22⟩) 13 true
+  for bad in [pair .le (.bool false) (.bool true),pair .le (.bitVec "1u8") (.bitVec "1i8")] do
+    if let .ok _ := (Check.expr bad none).run start then
+      throw <| IO.userError "accepted incompatible <= operands"
+  IO.println "Checked numeric <= and nested subsets in both operand orders at the fuel boundary"
+
+-- The empty first arm gets its element type from the later wildcard.
+-- The match must still select and report arms in source order.
+private def matchSeq (flag : Bool) (later : Expr) : Expr :=
+  .mk (.match_ (.mk (.bool flag) ⟨1,6⟩) [
+    .mk (.mk (.bool true) ⟨8,12⟩) (.mk (.seq []) ⟨16,18⟩) ⟨8,18⟩,
+    .mk (.mk .wild ⟨20,21⟩) later ⟨20,28⟩]) ⟨0,29⟩
+
+#eval show IO Unit from do
+  let values := Expr.mk (.seq [.mk (.int 7) ⟨26,27⟩]) ⟨25,28⟩
+  for flag in [true,false] do
+    let e := matchSeq flag values
+    let (v,st) ← IO.ofExcept (((Check.expr e none).run start).mapError (·.msg))
+    unless v.ty == .seq .int && st.tyAt.get? (0,16,18) == some (.seq .int) do
+      throw <| IO.userError "later arm failed to type the empty first sequence"
+    let cx : Cx := { st, unit := 0, fn := "matchSeq" }
+    let term ← IO.ofExcept (tr 8 .empty (fun _ => none) cx e)
+    unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e ==
+        .ok (.seq (if flag then [] else [.int 7])) do
+      throw <| IO.userError "match followed inference order instead of source order"
+    let .error msg := tr 7 .empty (fun _ => none) cx e
+      | throw <| IO.userError "translated both sequence arms below the fuel boundary"
+    unless msg == exhausted do throw <| IO.userError s!"unexpected match failure {msg}"
+  let seed := Expr.mk (.path ⟨[⟨"xs",⟨25,27⟩⟩],⟨25,27⟩⟩) ⟨25,27⟩
+  let initial := { start with body :=
+    { ctx := .fn, scopes := [[("xs",.seq .int,.iface "Later")]] } }
+  let (later,_) ← IO.ofExcept (((Check.expr seed none).run initial).mapError (·.msg))
+  let .iface "Later" := later.plain | throw <| IO.userError "missing interface on the seed"
+  let (v,_) ← IO.ofExcept (((Check.expr (matchSeq true seed) none).run initial).mapError (·.msg))
+  let .none := v.plain | throw <| IO.userError "match inherited the later arm's interface"
+  let early := Arm.mk (.mk .wild ⟨8,9⟩) (.mk (.bool false) ⟨13,18⟩) ⟨8,18⟩
+  let other := Arm.mk (.mk (.bool true) ⟨20,24⟩) (.mk (.bool true) ⟨28,32⟩) ⟨20,32⟩
+  let test := fun arms => Expr.mk (.match_ (.mk (.bool true) ⟨1,5⟩) arms) ⟨0,33⟩
+  checkFuelBoundary (test [early,other]) (some .bool) .bool .bool 4 (some false)
+  let name := Pattern.mk (.path ⟨[⟨"x",⟨8,9⟩⟩],⟨8,9⟩⟩) ⟨8,9⟩
+  let ref := Expr.mk (.path ⟨[⟨"x",⟨13,14⟩⟩],⟨13,14⟩⟩) ⟨13,14⟩
+  checkFuelBoundary (test [.mk name ref ⟨8,14⟩]) none .bool .bool 5 (some true)
+  let nested := Pattern.mk (.or [.mk (.bool false) ⟨15,20⟩,.mk (.bool true) ⟨21,25⟩]) ⟨14,26⟩
+  let outer := Pattern.mk (.or [.mk (.bool false) ⟨8,13⟩,nested]) ⟨7,27⟩
+  let multi := Arm.mk outer (.mk (.bool false) ⟨28,32⟩) ⟨7,32⟩
+  checkFuelBoundary (test [multi]) none .bool .bool 8 (some false)
+  let number := Arm.mk (.mk (.bool true) ⟨8,12⟩) (.mk (.int 1) ⟨16,17⟩) ⟨8,17⟩
+  let flag := Arm.mk (.mk .wild ⟨20,21⟩) (.mk (.bool true) ⟨28,32⟩) ⟨20,32⟩
+  for bad in [test [other],test [number,flag]] do
+    if let .ok _ := (Check.expr bad none).run start then
+      throw <| IO.userError "accepted nonexhaustive or incompatible match arms"
+  IO.println "Checked match inference order, source priority, coverage and wildcard fuel"
+
+-- Same spelling and body in both matches. With a Bool payload the
+-- field shadows the outer local. With a leaf::V payload the lookup
+-- tests constructor A and the body must still see the outer local.
+private def payloadBoundary (nested : Bool) (fuel : Nat) : IO Unit := do
+  let name := "leaf::A"
+  let path (x : String) (lo : Nat) : Path := ⟨[⟨x,lo,lo+x.length⟩],lo,lo+x.length⟩
+  let pat (x : String) (lo : Nat) := Pattern.mk (.path (path x lo)) (path x lo).span
+  let t := Check.Ty.option (if nested then .def_ 0 else .bool)
+  let initial := { start with
+    types := #[⟨"leaf::V",.variant [⟨"A",[]⟩,⟨"B",[]⟩]⟩]
+    ctors := start.ctors.insert name [(0,0)]
+    body := { ctx := .fn, scopes := [[("opt",t,.none),(name,.bool,.none)]] } }
+  let somePat := Pattern.mk (.positional (path "Some" 22) [pat name 27]) ⟨22,35⟩
+  let arms := [Arm.mk (pat "None" 6) (.mk (.bool false) ⟨13,18⟩) ⟨6,18⟩,
+    .mk somePat (.mk (.path (path name 39)) ⟨39,46⟩) ⟨22,46⟩,
+    .mk (.mk .wild ⟨48,49⟩) (.mk (.bool false) ⟨53,58⟩) ⟨48,58⟩]
+  let e := Expr.mk (.match_ (.mk (.path (path "opt" 1)) ⟨1,4⟩) arms) ⟨0,59⟩
+  let (v,st) ← IO.ofExcept (((Check.expr e none).run initial).mapError (·.msg))
+  let cx := ((Cx.forCall st 0 "payload" "payload").bind "opt").bind name
+  let ty ← IO.ofExcept (cx.lay t)
+  let env : TypedTLA.TyEnv := fun _ => none
+  let env := (env.extend (cx.name "opt") ty).extend (cx.name name) .bool
+  let term ← IO.ofExcept (tr fuel .empty env cx e)
+  unless v.ty == .bool && term.ty == .bool && flatNames cx t arms do
+    throw <| IO.userError "payload control did not enter flat matching"
+  let .error msg := tr (fuel-1) .empty env cx e
+    | throw <| IO.userError s!"payload translated below {fuel}"
+  unless msg == exhausted do throw <| IO.userError s!"unexpected payload refusal {msg}"
+  let inputs : List (TypedTLA.Val × Bool) := if nested then
+      [(.inr (.inl (.bool false)),true),(.inr (.inr (.bool false)),false)]
+    else [(.inr (.bool false),false),(.inr (.bool true),true)]
+  for (arg,expected) in (.inl (.bool false),false)::inputs do
+    let vals := TypedTLA.ValEnv.extend (fun _ => none) (cx.name name) (.bool true)
+    let vals := TypedTLA.ValEnv.extend vals (cx.name "opt") arg
+    unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty vals term.tm.e == .ok (.bool expected) do
+      throw <| IO.userError s!"wrong capture on {repr arg}, nested={nested}"
+
+#eval show IO Unit from do
+  payloadBoundary false 5
+  payloadBoundary true 9
+  IO.println "Checked flat shadowing and ordered retry after a successful constructor"
 
 end ScalarPairs

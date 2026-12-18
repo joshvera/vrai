@@ -1,5 +1,19 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 86, indexed pairs and expression uses
+
+With the expression rules at `74c10b29`, `PairInputs` and both arithmetic
+controls quantify the checked side of `PairPosition`. `ValueInputsAt.meet`
+passes the actual destination equality and produces `MeetInputs`.
+Conditional, match and row cases use the expression lane's rules.
+The scope extension takes inputs only for a visited `NestedScopes` path.
+
+A full trace still reaches the collection proofs. A sibling or probe
+can finish at the intrinsic stamp, without the expected-value check.
+`ValueInputsAt.inner` keeps translation explicit for pending syntax at
+those uses when there is no full trace. Both arithmetic controls and
+the integration audit pass on the merged sources.
+
 ## Checkpoints 81 to 85, expression recordings and nested scopes
 
 [Walks.inDeclaration](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingScope.lean)

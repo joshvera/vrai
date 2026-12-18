@@ -1277,18 +1277,33 @@ theorem collectionOfScan {l : Nat} {raw mid result Φ Γ τ}
 end Recording
 
 
+open BodyExpr (BodyUse IfScan IfFirst IfBranches MatchHistory MeetInputs RowWork NestedScopes)
+
 /-- At the remaining expression cases, pass the induction hypothesis on
 exactly as the shared induction supplies it. The collection cases take
 scan and lookup evidence and the smaller operand obligations. -/
-structure ValueInputs (rs : RequestRoots st) (c : Cx) : Prop extends BodyExpr.Observations rs c where
-  meet : ∀ {i b e w r u v z n Φ Γ τ},
-    ExprReached rs (i+1) b e w r u v z (n+1) Φ Γ c τ →
-    Descent rs i Φ Γ c → c.wantAtRec c.unit e.sp ≠ none → Ready (n+1) Φ Γ c e τ
+structure ValueInputsAt (rs : RequestRoots st) (c : Cx) : Prop extends BodyExpr.Observations rs c where
+  meet : ∀ {i b e w r u v z n Φ Γ τ dst},
+    BodyUse rs (i+1) b e w r u v z (n+1) Φ Γ c τ →
+    Descent rs i Φ Γ c → c.wantAtRec c.unit e.sp = some dst → MeetInputs n Φ Γ c e τ dst
+  conditional : ∀ {i b test yes other s w r u v z n Φ Γ τ walk j a hint y},
+    BodyUse rs (i+1) b (.mk (.if_ test yes (some other)) s) w r u v z (n+1) Φ Γ c τ →
+    Descent rs i Φ Γ c → c.wantAtRec c.unit s = none →
+    IfScan walk c n test yes other → i = j+1 → IfFirst j b w test yes other a hint y →
+    IfBranches n Φ Γ c τ yes other
+  branches : ∀ {i b x arms s w raw u v z n Φ Γ τ},
+    BodyUse rs (i+1) b (.mk (.match_ x arms) s) w raw u v z (n+1) Φ Γ c τ →
+    c.wantAtRec c.unit s = none → MatchHistory i n c b x arms s w raw u
   row : ∀ {i b p args gs base s w r u v z n Φ Γ τ},
-    ExprReached rs (i+1) b (.mk (.struct p args gs base) s) w r u v z (n+1) Φ Γ c τ →
+    BodyUse rs (i+1) b (.mk (.struct p args gs base) s) w r u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit s = none → ¬ Pending c r.ty (.struct p args gs base) →
-    ∃ k id name fs ts, n = k+1 ∧ τ = Front.tupTy ts ∧
-      Families.Records.Layout c s id name fs ts ∧ BodyExpr.RowChildren Φ Γ c k fs ts gs base
+    RowWork u n c s r.ty τ gs base
+  /-- A sibling or probe can end at the bare stamp. Only pending
+  syntax without a full trace needs a separate translation here. -/
+  inner : ∀ {i b e w r u v z n Φ Γ τ},
+    BodyUse rs (i+1) b e w r u v z (n+1) Φ Γ c τ →
+    Descent rs i Φ Γ c → c.wantAtRec c.unit e.sp = none → Pending c r.ty e.k →
+    ¬ BodyExpr.Trace (i+1) b e w r u v z → Ready (n+1) Φ Γ c e τ
   remaining : ∀ {i b e w r u v z n Φ Γ τ},
     ExprReached rs (i+1) b e w r u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit e.sp = none → Pending c r.ty e.k →
@@ -1340,12 +1355,19 @@ structure ValueInputs (rs : RequestRoots st) (c : Cx) : Prop extends BodyExpr.Ob
           MapsChildren st d j (n-1) Φ Γ c b u args
     | _ => Ready (n+1) Φ Γ c e τ
 
-theorem ValueInputs.cases {c : Cx} (inputs : ValueInputs rs c) : BodyExpr.Cases rs c where
+private theorem ValueInputsAt.rules {c : Cx} (inputs : ValueInputsAt rs c) :
+    BodyExpr.Rules rs c where
+  conditional := inputs.conditional
+  branches := inputs.branches
   toObservations := inputs.toObservations
   meet := inputs.meet
   row := inputs.row
   remaining := by
     intro i b e w r u v z n Φ Γ τ here go plain pending
+    by_cases trace : BodyExpr.Trace (i+1) b e w r u v z
+    case neg => exact inputs.inner here go plain pending trace
+    have here : ExprReached rs (i+1) b e w r u v z (n+1) Φ Γ c τ :=
+      ⟨trace,here.toFrame,here.selected,here.scan,here.path,here.functions,here.site,here.layout⟩
     have children := inputs.remaining here go plain pending
     split at children
     · obtain ⟨j,scan,inputs⟩ := children
@@ -1385,6 +1407,13 @@ theorem ValueInputs.cases {c : Cx} (inputs : ValueInputs rs c) : BodyExpr.Cases 
     · obtain ⟨j,scan,operands⟩ := children
       exact scannedMaps here plain scan operands
     · exact children
+
+structure ValueInputs (rs : RequestRoots st) (c : Cx) : Prop extends ValueInputsAt rs c where
+  nested : ∀ {cx}, NestedScopes rs c cx → cx ≠ c → ValueInputsAt rs cx
+
+theorem ValueInputs.cases {c : Cx} (inputs : ValueInputs rs c) : BodyExpr.Cases rs c where
+  toRules := inputs.toValueInputsAt.rules
+  nested := fun visit ne => (inputs.nested visit ne).rules
 
 open BodyStmt (StmtReached Draw Probe scanCx InlineChild Maps)
 variable {S : Ty}

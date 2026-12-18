@@ -1,4 +1,75 @@
-# F0019 expression induction, #440 checkpoint 5
+# F0019 expression induction, #440 checkpoint 119
+
+## Accepted ICR #8, recorded option conversions
+
+Whole-bodies `dd97e9c5` applies the change below. The shared scanner
+now checks every recorded destination except scalar `Nat`. Its graph
+control accepts 63 option layers and reports `.natDepth` at 64.
+The following reproducer describes the earlier scanner.
+
+At `9d8aa505` with whole-bodies `110278b4`, the `effectiveMeet`
+obligation has a counterexample. A recorded coercion can exhaust
+`natParts` even when the destination contains no `Nat`. The recorded conversion proof
+is blocked on the shared scan.
+
+### Reproducer
+
+Use the [WholeBodyLimitsTest graph helper](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
+with one `Int` field initialized to 1, the ordinary receiver action
+`State::next` and no predicates. Use the following body, where
+`Oⁿ<T>` means exactly `n` nested applications of `Option` to `T`.
+Expand the applications in the graph, without aliases.
+
+```text
+let ok = {
+    let a: Oⁿ<Nat> = None;
+    let b: Oⁿ<Int> = a;
+    true
+};
+self
+```
+
+For the two inner lets use offsets `p = 500` and `1300`. Put the binder
+at `p+4`, the successive `Option` paths at `p+8+8*i` for `0 ≤ i < n`,
+the leaf at `p+8+8*n` and the RHS at `p+700`. Use the helper's `applied`
+and `ty` constructors. The second RHS is the local read at unit 0,
+span `[2000,2001)`. The nested block spans `[490,2013)` and the
+successor ends at 2022. Place the model after the impl.
+
+A focused Lean probe through `lane_lean.py` ran the recording checker,
+selection, scanner and translator on each graph. `Check.checkModel g
+"demo" true`, `BodyLimits.roots`, `site` and `scan` all succeeded in
+each row. The selected key was `State::next`. At the read,
+`tyAtRec = some Oⁿ<Nat>` and `wantAtRec = some Oⁿ<Int>`.
+
+| Option layers | Explicit `conversion` at 64 | `tr` at 1000, `stepActOf` and `trModel` |
+| --- | --- | --- |
+| 1, 63 | success | success |
+| 64, 65 | `.limit .natDepth` at the read | `translator: out of fuel` |
+
+Translating just the same local at 999 with `met = some (0,2000,2001)`
+succeeded in all four cases. The failure occurs when the outer call
+builds the conversion. It occurs before evaluation, even for `None`.
+
+### Proposed change and impact
+
+[Check.needsCoerce](../../formal/Surface/Surface/Check/Base.lean#L612)
+accepts distinct compatible option types for coercion. On a fresh
+recorded meet, [tr](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L258)
+uses `toNat` for the scalar `.nat` destination and `natMeet` for every
+other destination. [BodyLimits.site](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean#L350)
+checks `conversion` only when `natNested w` is true. Here it is false.
+Each option consumes a level and the leaf needs one more.
+
+Please have #440 check `conversion c s 64 t w` for recorded destinations
+`w != .nat` in `site`, keeping the scalar shortcut. Keep the separate
+unrecorded `trDest` check aligned with its own `natNested` branch.
+Reuse `.natDepth` and add the 63/64 pair to the shared scan controls.
+This would classify the failing graphs before translation and supply
+the depth evidence for `natMeetTerm` in the expression proof. It
+changes which recorded conversions the scan admits. No change to
+`checkedCases`, `checkedSound`, selection or the depth constant is
+requested.
 
 ## From a successful recording to an expression
 
@@ -34,17 +105,16 @@ the committed entry, scope, expression run and result from the same graph.
 It uses the [shared derivation](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyProvenance.lean)
 and keeps the following premises visible.
 
-* Selection and scan succeed. `BodyStmt.RootLookup` links the final
-  signature to the committed declaration. `RecordingModes` requires a
-  recording, non-static start at each first dispatch. The shared
-  [BodyDispatch](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyDispatch.lean)
-  now proves `BodySound.rootLookup` from selection and the selected
-  declaration table lookups.
+* Selection and scan succeed. The shared
+  [selectedEntries](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoots.lean)
+  supplies the committed declaration. `entryFrame` uses `entryUnique`
+  to identify the committed start and `Pass.modesAt` to recover both
+  mode bits there. A later dispatch of the same key cannot supply them.
 * `Requested` fixes the root and context. `BodyStmt.StateBinding` supplies
   the target state binding when the call binds a receiver.
 * The site check and layout apply to the actual occurrence and result.
-  A negative action probe must preserve the lexical frame, owner and mode
-  bits. It may update caches.
+  `probePreserves` restores the lexical body, owner, current unit and
+  both mode bits after a negative action probe. Caches may change.
 
 `ExprReached` combines this evidence with `ValuePath` and the empty
 function environment. `ExprReached.selfPresent` and the two controls in
@@ -63,8 +133,8 @@ The statement controls exercise shadowing in both directions.
 
 `bodyInduction` recurses on the checked body depth. `Descent.child` uses
 the smaller body run and its continuation to apply the induction hypothesis.
-The structural proofs take explicit premises for scan coverage, preservation
-of the lexical frame and the applicable recording observations.
+The structural proofs take explicit premises for scan coverage and the
+applicable recording observations.
 
 * [BodyExprOperands](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprOperands.lean)
   recovers the Boolean operands in order. For flattened `and` and `or`,
@@ -75,9 +145,21 @@ of the lexical frame and the applicable recording observations.
 * The direct rules cover Boolean negation, both range endpoints, ordinary
   and narrowed integers, suffixed literals and unary minus. The special
   negative integer case needs no check of the positive magnitude.
-  `lexicalRead` covers the lexical hit and the receiver fallback.
   Static-only literals and generic paths without a member cannot succeed
   in the corresponding ordinary value checks.
+* [BodyExprDigits](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprDigits.lean)
+  proves that the scanner's `BitDigits` guard implies `bvLitValue`
+  succeeds. `parsedMagnitude` follows the optional sign, the prefix of
+  digits and underscores, the search steps of `replace` and the decimal
+  parser. The prefix must contain a digit before the suffix. The
+  result proves parsing succeeds, without asserting a range bound.
+* [BodyExprPaths](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprPaths.lean)
+  follows the successful branches of `pathExprAt`. `pathRun` recovers the
+  lexical lookup with its type and `plain` value, or the constant,
+  model atom or constructor subrun. A bare function takes the error
+  continuation. `lexicalRead` handles both a translated local and the
+  receiver fallback. `genericRun` recovers the actual instantiation,
+  member lookup, empty payload check and constructor write.
 * [BodyExprTuple](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprTuple.lean)
   recovers sequential tuple checks and their expected types. `layoutMore`
   lifts each element layout to the depth used by the recursive hypothesis.
@@ -90,6 +172,25 @@ of the lexical frame and the applicable recording observations.
   that the omitted `expectedV` step would preserve both value and state.
   `Descent.scalarPair` passes the first operand's final frame to the second
   in checker order. `Descent.scalarTerm` translates in source order.
+* For `eq`, `ne` and `le`, `pairOrder` keeps the three paths through
+  `pairAt`. If the checker starts with the right operand, it can infer
+  the left type or check an unsuffixed integer without a width and
+  then join the pair. Starting with the left operand gives the right
+  operand a sibling type. That branch calls `exprInnerAt` followed
+  by `pairCheckedV`. The option control below shows why adding an
+  `expectedV` call here would change the recording.
+* `ExprReached.useBody` enters the local induction with the original
+  `Trace`. For a left-first comparison, `Finish.sibling` ties the
+  right operand to the selected parent, the context probes and the
+  successful left check. Its result and state come from the inner
+  check. It also retains the subsequent join. `joinedLayout` uses
+  checker compatibility and sibling erasure to prove that the two
+  layouts agree. `joinedLeftLayout` also connects the joined result to
+  the left operand. It uses `eraseLayout` and `coerceLayout` even for
+  nested Nat and range types. `Descent.comparisonPair` supplies both
+  translations at that layout. `Descent.equalityTerm` proves translation to
+  Bool. Ordinary equality calls `tr` on the left and `trAt` on the
+  right. Fixed-width equality calls `trAt` on both sides.
 * [BodyExprArithmetic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprArithmetic.lean)
   separates single operations from left chains of `add`, `mul`, `div`
   and `rem`. A single operation reuses `Descent.scalarPair`. In a chain
@@ -99,35 +200,1948 @@ of the lexical frame and the applicable recording observations.
   translation, charging three fuel units per binary edge. Only checked
   operands use the smaller-depth induction hypothesis.
 * [BodyExprProjection](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprProjection.lean)
-  recovers the tuple slot, map key type or sequence offset from the
-  successful check. `projectionLayout` and `fieldAt` follow the checked
+  recovers the stored field, tuple slot, map key type or sequence offset
+  from the successful check. `fieldRun` separates a stored hit from a
+  derived lookup followed by a function write. `storedLayout` follows
+  the first hit through the declaration in order, deriving the index
+  and its translated type even for a single field.
+  `projectionLayout` and `fieldAt` follow the checked
   index through the right-nested tuple, including its singleton tail.
   `compatibleLayout` proves that compatible types have the same layout
   at every depth. `Trace.expectedLayout` applies this through coercion
   to the actual key check, which starts in the base's output state.
+* [BodyExprCollection](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprCollection.lean)
+  derives the map rows from the checker loop. Each key check starts
+  in the state left by the preceding row. The value starts in the
+  state left by its key. `siblingLayout` and `joinLayout` relate
+  the two inferred expectations to the final key and value layouts
+  at every depth. `Descent.entries` translates both cells with the
+  same row budget and passes the resulting term to the next row.
+* [BodyExprElements](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprElements.lean)
+  recovers the order of `sameTypeAt` checks for nonempty sequences
+  and sets. A supplied element type skips the probe. Otherwise
+  `seedIndexRun` proves the probe preserves state and any selected
+  index is in range. `sameRun` follows the initial check at that
+  index, then the source-order loop, including its reuse of the
+  earlier result. It also handles a probe with no match.
+  `Descent.steps` obtains a translation for each original index
+  with its own fuel. `listAtOfIndices` assembles these in source order.
 
-The ten scalar and arithmetic operators use the shared scan and frame
-obligations plus `numericRecording`. That open lookup law covers scalar operands as
-well as literals and unary minus. It requires the effective recorded type
-to preserve the scalar class, including signedness and width. Int, Nat
-and integer ranges share one layout. `siteLayout` recovers layout success
-from the scan at a recorded site. The proofs use no draft checker lemma.
-The overloaded `le` remains open because it also handles subsets.
+* [BodyExprMatch](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprMatch.lean)
+  derives the scrutinee check and `ArmSchedule` from a successful value
+  match. Without an expected type the checker may move a later arm to
+  the front. `contextIndexRun` proves this search preserves state and
+  `armOrder.perm` proves each source index occurs exactly once.
+  `ArmSteps` follows the fresh scope, pattern, body and scope exit at
+  each index. The body layout agrees with the final result even when
+  the checker joins sibling types. `sourceRows_indices` recovers source
+  order for exhaustiveness and the first arm's `plain` metadata.
 
-The local induction example has 38 named `sorry` sites, down from 39.
-`Descent.componentTerm` and `Descent.indexTerm` replace `componentLayout`
-and `indexDomain`. Both use one open law, `baseRecording`. A tuple,
-map or sequence checked without an expectation must retain its type
-in the effective table. The site check then supplies layout success.
-The projection cases use the same scan and lexical frame obligations
-as the other direct rules.
+The shared guard and pattern-guard proofs use `Cases.stable` to carry
+the checker state across a value visit. This is now a theorem derived
+from `exprPreserves`. The old stability premise remains removed.
+
+### Quantifier integration through `cbf9ed23`
+
+`BodyQuantParent.visitScope` compiles here after `08b74023`, including
+temporary slots, name bindings and match arms. The later statement
+classification at `cbf9ed23` also handles nested visits in
+`BodyQuantCases`. Two interfaces still differ at that revision.
+
+* `BodyQuantArithmetic.PairInputs` and the subtraction-chain control in
+  `WholeBodyQuantTest` need to quantify the side index of `PairPosition`
+  before the initial state.
+* `BodyQuantCases` supplies the old meet conclusion at `inputs.meet`.
+  The expression consumer takes `BodyUse`, the descent and the actual
+  destination equality and returns `MeetInputs` for that destination.
+
+### ICR 12, checked fixed-width literals
+
+Whole-bodies `dce6cb2b` checks the magnitude, sign and width during
+translation. For visited literals, `PathBudget.digits` now recovers
+`validLiteral` from either the ordinary scan or the immediate check.
+The scanner and translator share the parser for suffixed values.
+
+The new checks reopen `bitDigits` only for immediate arguments that
+bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
+and checker evidence for each slot, index, match arm, sequence result
+and literal member. Its proof still needs to connect the scanned width
+to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 119, recording through the type pass
+
+`Ordinary.pairValues` supplies the shared value rules for the ordinary
+pair. A bare intrinsic stamp preserves the coercion table and the
+protected type lookup. For expected checks the shared location rule
+excludes an ordinary write to the protected address.
+
+`Ordinary.definitionBodies` takes this through the type pass. Its
+remaining expression input is the intrinsic body at depth `d` with
+`d + 3 < checkDepth`, after opening the bound, value and stamp calls.
+`Ordinary.setupActive` obtains the initial sources from the signature
+and resolution proofs. It threads them and the interval through the
+committed registration prefix, callables, derived fields, specs and
+constant definitions. The two preliminary declaration walks, intrinsic
+body, callable registration and constant definitions remain inputs.
+There are 22 open obligations.
+
+### Checkpoint 118, generic type instances
+
+`Ordinary.instanceTypes` follows cache hits, fresh struct and variant
+instances, and generic aliases. The field loop now works at any depth.
+The same loop handles ordinary declarations and named constructor
+payloads. The instance proof uses `Walks.inDeclaration` to re-enter the
+source unit. The alias and endpoint proofs also use the shared scope
+lemmas, including `Walks.withBody` for endpoint checks.
+
+`Ordinary.generic` checks written arguments in the caller's unit.
+`Ordinary.genericDefinitions` uses the decreasing checker depth to
+connect those calls to `typeWalk`, including further instantiations
+inside the declaration. Only supported Int-hinted range expressions
+remain as recursive input for this pass. There are 22 open obligations.
+
+### Checkpoint 117, range endpoints
+
+`Ordinary.endpoint` uses the actual endpoint run recovered by
+`BodyLayout.endpointWrite`. After the value check, the checker restores
+the surrounding body and interns the bound. Both a fresh entry and
+reuse of an existing key preserve the recording pair.
+
+`Ordinary.supportedDefinitions` composes the declaration and type walks
+with this interval. The remaining inputs are value checks at Int hints
+and generic instantiations below the enclosing depth. There are 22
+open obligations.
+
+### Checkpoint 116, supported type expressions
+
+`Ordinary.typeStep` covers every constructor of `Check.tyAt`. The path
+branch threads the committed interval through `Lexical.Keeps`, so the
+checker’s shared continuations are proved once. It uses the supported
+type arguments for each nested check. The allocation for a fresh
+`Result` updates the type tables and preserves the recording pair.
+
+`Ordinary.typeWalk` inducts on checker depth across units. It discharges
+the recursive type and alias calls, leaving smaller-depth interval
+proofs for range endpoints and generic instantiation. The sketch still
+has 22 open obligations.
+
+### Checkpoint 115, named type intervals
+
+`Ordinary.declaration` switches to the declaration unit with ordinary
+recording, clears the caller context and restores it after a successful
+check. `Ordinary.typeNamed` walks the bounded alias loop. A hit reads the
+cache, and a miss either follows another bare name or checks the
+supported target in declaration scope. The stack and cache updates
+preserve the protected observations.
+
+`Ordinary.definitions` applies the walk to checkpoint 114. This leaves
+only supported type-expression checks at `checkDepth` and
+`checkDepth - 2` inside the type-definition interval. There are 22
+open obligations.
+
+### Checkpoint 114, the type-definition pass
+
+`Ordinary.defineTypes` walks the unit and item loops under the shared
+recording policy. Each struct field, named payload and positional
+payload gets type support from the file entry at its declaring unit.
+The alias branch uses a named lookup. The walk still requires the
+individual type and named lookup intervals and the active input
+invariant at the end of the declaration prefix. There are 22 open
+obligations.
+
+### Checkpoint 113, setup intervals
+
+`Ordinary.registrationStart` proves the interval through type and
+constant declarations and the givens check. `Ordinary.setup` cuts the
+actual declaration run at registration, carries the shared header
+evidence and proves the derived-field and spec intervals without
+an additional source invariant. The proofs use `Lexical.Keeps` on the
+pair of ordinary observations.
+
+The remaining setup checks are type definitions, callable declarations
+and constant definitions. Each receives its actual input and output.
+Lowering and marked blocks still need intervals. There are 22 open
+obligations.
+
+### Checkpoint 112, owner lookup across registration and visits
+
+`Ordinary.jobInterval` reduces a committed job to its marked block.
+It recovers the actual earlier receiver lookup from the two registration
+loops. A later signature hit rules out a formula-only declaration.
+The table history then reaches the direct visit at the declaring unit,
+so `ownerReplay` proves the second lookup leaves the state unchanged.
+A queued job carries its owner directly.
+
+The proof uses the existing unique-key premise for the direct lookup.
+It does not postulate a lookup or cache law. Setup, lowering and block
+intervals remain. There are 22 open obligations after ICR 12.
+
+### Checkpoint 111, derived fields and specs
+
+`Ordinary.derived` and `Ordinary.specs` prove the two corresponding
+`RecordingFrame.Rules` intervals for every passive policy. The first
+reads signatures and installs the derived fields while restoring the
+unit. The second uses the actual file entry for each new spec, so
+later lowering can still use its source at the declaring unit.
+Both preserve the full `Active` invariant and compose the committed
+intervals. There are 21 open obligations.
+
+### Checkpoint 110, replay of a named owner
+
+`Ordinary.ownerReplay` proves that a later successful lookup leaves
+its input state unchanged when an earlier lookup of the same name
+succeeded in the same unit and `Pass.Tables` relates the intervening
+states. For an alias, `Pass.aliasRun` supplies the precise cache entry
+and `Tables.cache` carries it forward. This proves state preservation
+only. The earlier lookup still has to be located in the committed
+history. There are 21 open obligations.
+
+### Checkpoint 109, named owners and shared dispatch
+
+`Ordinary.named` reduces the shared owner rule to a missing alias
+entry at the qualified key in the input state. It proves state
+equality for a nominal declaration, a cached alias and a successful
+scalar fallback. It makes no assumption about cache hits under a
+different unit or substitution.
+
+`Ordinary.passive` and `Ordinary.shared` use the shared dispatch and
+queue rules with the paired expression policy. This route needs the
+shared `Active` invariant through setup, model lowering and blocks,
+plus the owner rule above. The visit-specific proof at checkpoint
+108 can instead use the actual registry and run without requiring
+`Active` on arbitrary input states. Its key read now uses
+`Pass.keyRun`.
+
+There are 21 open obligations. Neither route yet supplies all the
+local intervals for `SkippedWrites`.
+
+### Checkpoint 108, completed jobs
+
+`Ordinary.visit` follows the successful job through unit and
+substitution changes, key resolution and callable dispatch. A missing
+signature returns with both observations intact. A signature leads to
+the real owner check and the marked block returned by `blockAt`.
+Parameter binding, restoring the checker environment and clearing the
+recording mode preserve the observations. The owner and block runs
+still need local interval proofs. There are 21 open obligations.
+
+### Checkpoint 107, ordinary observations over both drains
+
+`Ordinary.scheduled` instantiates `ordinarySchedule` with
+`Registry.Indexed`. The registry proof supplies the initial invariant
+and carries it through committed visits and model lowering.
+`Ordinary.pop` proves that removing the next job preserves both
+observations and the remaining queue's provenance.
+
+Three local interval proofs remain for this route. Declarations
+receive the registration cut. The inner model run receives the
+unit-zero settings, imports and registry after the first drain. Each
+completed job receives its actual input registry and block support.
+The schedule composes those intervals across both drains. There are
+21 open obligations.
+
+### Checkpoint 106, registration and committed blocks
+
+`Ordinary.overlapSources` applies the shared `ordinarySources` rule
+to a selected `FormulaOverlap`. The three registry facts provide the
+actual registration cut and support for every committed block in its
+installed mode. The callable table at each block start separately
+supports the bodies of registered formulas.
+
+`Ordinary.policy` now uses the shared `ordinaryPolicy`. The paired
+type and coercion proof uses `specializedStamp` and
+`specializedExpected` even when a keyed write has the same coordinates
+as the protected slot. This replaces the local expected-value proof.
+
+There are 21 open obligations. The source inputs fit the shared frame.
+`SkippedWrites` still needs preservation through the checker intervals
+from resolution to the end of the second drain.
+
+### Checkpoint 105, formula paths
+
+`Ordinary.fairnessPath` follows the successful `fairnessInAt`
+path branch through qualification and `noteRes`. The name recording
+preserves both ordinary observations. The child sees the registry
+after that recording and the unit supplied by the formula lookup.
+
+`Ordinary.temporalPath` handles a successful `temporalAt` path.
+A predicate signature returns a result without executing the function.
+A temporal or fairness registration enters the corresponding tail at
+one less fuel. Both path proofs take the recursive interval for that
+tail as an induction hypothesis. There are 21 open obligations.
+
+### Checkpoint 104, recording support during model lowering
+
+`Ordinary.modelInputs` supplies the resolved model settings, imports,
+impl signatures and executable formula support at the actual input
+to `lowerModel`. The settings and imports follow from source stability.
+The registries come from the end of the first drain, which can
+include work queued by direct checks.
+
+`Ordinary.formulaTail` uses a successful formula lookup to recover
+support for the tail in its source unit. `Ordinary.formula` gives
+that support and the actual registry to the recursive check.
+`Ordinary.inUnit` preserves the two observations through the unit
+switch and return, retaining the result state of the inner call.
+It still requires an interval for that call. There are 21 open
+obligations.
+
+### Checkpoint 103, registry inputs at committed blocks
+
+`Registry.visitIndex` recovers the registry at each visit's input.
+For a queued job the pop precedes the visit. The late drain starts
+with the registry after model lowering. `Registry.blockIndex` follows
+the actual key, owner and parameter checks to the block start.
+
+For induct-quant, `Ordinary.blockInputs` takes the three existing
+`OrdinaryFrame` premises, the ordinary address and the committed
+visit. It supplies the pilot's `RecordingFrame.SignatureSupport` for
+both generic and builtin impls and `RecordingFrame.RegisteredBodySupport`
+for the callable table at block entry. It also supplies `Good` for the
+executed body in that state's recording mode. This use of the pilot
+does not require support for every method body in the file.
+
+The remaining traversal must preserve the observation through
+declarations, the visits themselves and model lowering. No new
+assumption was added to the expression induction. There are 21 open
+obligations.
+
+### Checkpoint 102, shared recording intervals
+
+Merged the induct-quant pilot at `d01552ed`. Its generic
+`RecordingFrame.Policy`, `complete`, `Direct.keeps` and `frame`
+fit the expression proofs. The pilot's `ordinaryPolicy` requires
+distinct coordinates. An instance can use the same unit and span
+as an ordinary slot, so `Ordinary.policy` accepts either a keyed
+stamp or distinct coordinates. It observes the ordinary type and
+coercion together. A whole subcall must preserve this pair at its
+actual input state.
+
+`Ordinary.finish` consumes entry support and a committed interval
+for the intrinsic body. `Ordinary.direct` uses the shared recursion
+for receivers, tuples and ranges. The audited `keyedLiteralFrame`
+applies the policy to an Int literal checked against Nat, observing
+the very same address in the ordinary tables.
+
+The pilot still needs to cover the checker schedule from `w.source`
+through `p.drained`. The inputs to `OrdinaryFrame` are unchanged.
+There are 21 open obligations, including `flatArithmeticRecording`
+and `booleanMeet`.
+
+### Checkpoint 101, recording mode at the intrinsic stamp
+
+`intrinsicMode` proves that every successful `exprBodyAt` restores
+the caller's unit, owner, instance flag and synthetic flag. The
+lexical induction now tracks the three recording fields together.
+For an alias loop it follows the checker directly, including the
+temporary reset and restoration in `inDeclaration`. The existing
+pass effect supplies the unit. The `Keeps` predicate and the public
+lexical projections retain their previous statements.
+
+A traversal can therefore supply address support at body entry and
+transport it to the actual state used by the stamp. The body may
+still write other slots while running. There are 21 open obligations.
+
+### Checkpoint 100, intrinsic stamps and sibling joins
+
+For an inner-only check, use `ordinaryInner` with the actual body
+and inner runs. The stamp preserves the recording mode and both
+ordinary observations under the same address support used for
+`Trace.ordinarySuffix`. It never writes a destination. A change to
+the ordinary type table requires ordinary mode and an insertion at
+the checked expression's own address.
+
+`ordinarySibling` applies this to a successful `pairRhsAt`. It
+recovers the actual intrinsic run, including its depth and sibling
+expectation. The join may coerce both values but leaves the state
+unchanged by `joinedState`. This covers the suffix without requiring
+a separate `expectedV` call. For the shared traversal, the body
+interval and support at its exit still need to come from descent.
+There are 21 open obligations.
+
+### Checkpoint 99, value suffixes at the same address
+
+For the shared `RecordingFrame.Preserves.value` case, the expression
+side now supplies `Trace.ordinarySuffix` in `BodyExprCases`. Use a
+policy whose value condition requires `Good ⟨a,Mode.ofState u⟩ e` at
+the state `u` after the intrinsic body, with `a.owner = none`. The
+result covers both ordinary observations. This condition also works
+when the local span equals the protected span in keyed mode.
+
+`Trace.keyedOrdinary` proves both ordinary tables unchanged across
+the intrinsic stamp and expected check, including synthetic copies
+and in-place literal narrowing. Ordinary mode uses `Trace.otherSite`
+after excluding a hole and projecting span separation. The proof
+begins at the end of the intrinsic body. A traversal must still cover
+that body's calls and supply the actual recording mode.
+
+The controls start with an ordinary Int and Nat destination, then
+narrow a keyed literal at the same address. A second control starts
+with an ordinary Bool and records a keyed Int and Nat destination.
+Both inspect all four slots in instance and synthetic modes. There
+are 21 open obligations.
+
+### Checkpoint 98, committed block recording modes
+
+`Registry.blockMode` follows the real job key lookup and owner check
+to recover the unit at block entry. For a generated job it also
+recovers the installed instance key. `DirectWritesApart.committed`
+therefore supplies body support in the actual starting mode for
+**every** committed block at a protected ordinary address. It uses
+source disjointness for a direct job. For a queued job the owner
+prevents an ordinary write, even if the source span is identical.
+
+The support proof concerns entry to the block. A change of mode
+inside a declaration still needs support at the new unit and owner.
+The committed interval remains open, with 21 named obligations.
+
+### Checkpoint 97, direct header signatures
+
+`Registry.SignatureSupport.source` projects parameter and result
+support from the source inventory for free functions, derived
+methods and impl methods. For `header`, membership in the direct
+header list also supplies the body through `RegisteredBodySupport`.
+The omitted impl case still only gets its signature.
+
+`SignatureSupport.fnItems` uses the checker's actual header read
+and `Pass.Env`. It applies before the callable table is complete.
+`SignatureSupport.direct` recovers support on each scheduled direct
+job by transporting the declared slots to the final environment.
+Neither result assumes declaration names alone identify the body.
+
+For induct-quant, the impl predicate `Registry.Signatures` has the
+shape of `RecordingFrame.SignatureSupport` at a single impl.
+`Registry.RegisteredBodySupport.table` supplies the callable table
+input to `RecordingFrame.registeredBodies` via the registry invariant.
+The ordinary type observation is `ordinaryType s u sp`, with the
+state argument last in `RecordingFrame.ordinarySlot u sp s`.
+The per-call preservation and construction of a committed interval
+are still needed for the full schedule. There are 21 open obligations.
+
+### Checkpoint 96, resolved settings and imported givens
+
+`Registry.SignatureSupport.resolved` supplies `Good k st.model` and
+support for the `used` field of every source unit. Model resolution
+only inspects the ordered projection of model items. Projecting the
+entry file to those items preserves resolution exactly, so the
+existing inheritance proof applies. The unit links send each set of
+givens back to the importing unit, where `EntryInputs` covers the
+original use item.
+
+The shared traversal can use this projection at resolution alongside
+`SignatureSupport.registries` during instantiation. It requires no
+body support for an unlisted method. The count remains 21.
+
+### Checkpoint 95, applying the shared traversal
+
+For induct-quant, the consumer is
+[`BodyExpr.OrdinaryFrame`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprCases.lean).
+It is a proposition parameterized by the observation and final checker
+state. The generic traversal can remain independent of this file.
+The expression lane will specialize it to the following endpoints.
+
+* Use `p : BodyHistory.Phases w` for the actual committed run.
+  Set `k := Slots.quiet ⟨unit,none,sp,none,none⟩` and take the three
+  inputs from checkpoint 94.
+* Preserve `read p.drained unit sp = read w.source unit sp`.
+  `ordinaryType` reads `tyAt` and `ordinaryWant` reads `wantAt`.
+  No claim about an unrelated span or an instance table is needed.
+
+`Registry.FormulaOverlap.absent` supplies all three inputs from
+selection and the overlapping source's history. It proves initial
+absence from resolution and handles the read-only recursion check
+and final effects replacement. The type instance then discharges
+`SkippedWrites` via `skippedWritesOfFrame`. It also suffices for
+`BooleanFallback` via `booleanFallbackOfTypeFrame` using coercion
+coverage. If the coercion instance lands first, `booleanFallbackOfFrame`
+uses it directly.
+
+These implications are proved. The frame itself is still needed.
+The sketch retains both named obligations, 21 in all.
+
+### Checkpoint 94, committed interval inputs for induct-quant
+
+The expression side of the shared traversal lives in
+[BodyExprRegistry](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprRegistry.lean)
+under `BodyExpr.Registry`. Use `k : BodyHistory.Slots.Focus` at
+the ordinary address (unit, no owner, span, no expected value,
+no reserved key). For `w : BodyHistory.History g m st`, the three
+inputs to the traversal are as follows.
+
+| Input | Where to use it |
+| --- | --- |
+| `SignatureSupport k st` | Declaration files via `EntryInputs`. The `registries`, `pending` and `generated` projections supply impl signatures, pending methods and jobs from either drain. |
+| `RegisteredBodySupport k st` | A body from a listed header in its declaration unit. Use `table` with `Formulas st calls` to get `Good k calls`, including partial tables during registration. |
+| `DirectWritesApart k w` | For a committed visit, use visit membership, a successful `blockAt` and a non-generated job. The `body` projection gives block support at the home unit. |
+
+The first two inputs depend only on the final source. The third
+uses `w.visits`. For any phases of that history, the three proofs
+follow from `FormulaOverlap` with span injectivity and declaration
+uniqueness from selection. The existing `calls` and `registries`
+theorems retain their signatures. The traversal must keep keyed
+writes separate and preserve the ordinary slot across declarations,
+direct calls, the first drain, model lowering and the late drain.
+Requiring `Slots.Files` for omitted impl bodies would recreate the
+checkpoint 90 obstruction. No change to `Keeps`, `BodyExprCoercion`
+or the frozen judgments is needed. There are still 21 obligations.
+
+### Checkpoint 93, the ordinary Boolean coercion lookup
+
+`Descent.logic` uses only the final `wantAtRec` lookup for a
+skipped branch. The local `FlatBoolean` goal keeps the successful
+checker spine. It no longer asks for preservation at every operand.
+The original `Spine.vacant` result remains independently audited.
+
+`booleanOfWrites` now applies the parent result in both the cases
+theorem and the induction sketch. `PrefixVacancy.noMeet` uses the
+checker’s coercion coverage to rule out a keyed coercion. An ordinary
+coercion would need an ordinary type entry, which forces a queued
+instance and `Registry.FormulaOverlap`. Only absence of the ordinary
+`wantAt` entry in this last case remains under `booleanMeet`. This
+is weaker than requiring absence of the ordinary type itself.
+
+The queued method control checks two skipped prefixes for both
+`and` and `or` at each of `T`, `Temporal` and `Fairness` alongside the
+registered property. Both prefixes have all four slots empty in
+each check, with a keyed Bool at the enclosing expression. These
+six checks leave the general proof open. There are 21 obligations.
+
+### Checkpoint 92, finding the checked Boolean parent
+
+`VisitPath.booleanParent` follows skipped left children up to an
+actual check of the same operator with the same input and context.
+The induction also handles arithmetic. A typed prefix cannot have
+one of these operators, and an atomic operand has an actual visit.
+
+`VisitSites.boolean` applies `During.boolean` at that parent. It
+recovers the empty entry slot, final keyed vacancy and the ordinary
+fallback split, including for inner checks. Only the queued case
+with `Registry.FormulaOverlap` can still need an ordinary lookup
+argument. The count remains 21 pending the link to `booleanMeet`.
+
+### Checkpoint 91, preserving a skipped Boolean prefix
+
+`ArithPrefix` records only the same-operator left path. The new
+`ArithPrefix.boolean` uses it with the Boolean checker spine. Each
+checked operand is disjoint from the skipped span. A same-operator
+prefix cannot be an atomic operand for either `and` or `or`.
+
+`During.boolean` retains the empty active type slot through a full
+or inner parent check. It shares the final right-operand and wrapper
+proof with arithmetic. The link to an actual enclosing visit and the
+final coercion lookup remain open under `booleanMeet`. There are
+21 named obligations.
+
+### Checkpoint 90, why plain fallback remains open
+
+The remaining `flatArithmeticRecording` goal in `BodyExprCases.lean`
+is to prove that the final ordinary `tyAt` entry is absent for the
+skipped prefix of a queued method satisfying `Registry.FormulaOverlap`.
+The active instance slot is already empty. A missing keyed entry makes
+`Cx.tyAtRec` fall back to the ordinary table.
+
+**Reproducer.** The gated `ReceiverFixture` in `WholeBodyExprTest.lean`
+uses `Seq<Temporal>` with `Temporal` a type parameter. The method
+`total` returns `(1 + 2) + 3` at that parameter. Instantiation resolves
+it to an Int function. The model also selects a separate registered
+property `watch` returning `Temporal`, whose body refers to
+`State::test`. The control checks the two callable variants, selection,
+the scan, direct header membership and the prefix recordings. It also
+runs the `Fairness` and ordinary `T` parameter cases. The observed
+prefix at 600–605 has neither a type nor a coercion in either table.
+
+**Proof obstruction.** `BodySlotFrame.lean` requires `Good` for every
+method body with formula return syntax through the file and impl
+tables. At an ordinary address in the declaring unit, this requires
+the entire body to be disjoint from its own skipped span.
+`Registry.prefixExcludesFiles` derives a contradiction directly from
+the left operand of the outer addition. `Registry.prefixExcludesStart`
+therefore rules out the conclusion of `Slots.startAt` on this shape.
+The stronger starting invariant fails before the declaration pass.
+This is a limitation of that proof route. The control checks the
+recording outcome. It makes no claim about translation success.
+
+**What would close it.** A preservation lemma for ordinary addresses
+must separate the signatures read through files and impl registries
+from the bodies read through formula callables. Checkpoints 88–89
+derive both inputs. The missing proof must thread them through
+the declaration, job and model checks that preserve `Address.stored`,
+including any instantiation during those checks. Then the existing
+zero ordinary visit count and direct-body disjointness apply. Weakening
+only `startAt` cannot work because its result contains `Files`.
+No shared judgment, checker rule, selection premise or limit changed.
+
+The three-checkpoint budget ends with 21 named obligations.
+The next target is `booleanMeet`.
+
+### Checkpoint 89, separating the impl signatures
+
+`Registry.entryInputs` derives the usual file support for non-impl
+items. For an impl it derives support for the type arguments, method
+parameters and returns. These are the inputs used to instantiate the
+impl. The proof splits the single occurrence first at the containing
+item, then at the containing method, then between signature and body.
+It charges the skipped span to the body even when the return type is
+spelled `Temporal` or `Fairness`.
+
+`FormulaOverlap.registries` supplies these facts at both registry
+lookups. The body of a registered formula is covered by the preceding
+checkpoint. Combining these facts into ordinary slot preservation
+remains open. There are 21 named obligations.
+
+### Checkpoint 88, tracing a registered formula to its direct header
+
+`Registry.Formulas` records membership in the direct header list at
+the unit stored in each formula callable. The header loop now follows
+`itemsRun` and the unit in effect at insertion. The mutual induction
+checks that a new instance installs only a function or action signature,
+so it cannot introduce a formula. This covers overwrites as well as
+fresh keys.
+
+`FormulaOverlap.beforeModel` establishes the shared callable-table
+support predicate immediately before model lowering, after the first
+queue drain. `FormulaOverlap.calls` gives the same result at any indexed
+state. The lookup cannot read the omitted source method. The separate
+file and impl table predicates still ask for its body. The arithmetic
+fallback remains one of 21 open obligations.
+
+### Checkpoint 87, separating every direct header
+
+`Registry.FormulaOverlap.headers` proves that each body listed by the
+direct header pass is disjoint from the skipped span. This includes
+formula headers that have no ordinary block visit. If a second body
+consumed the span, file injectivity would put its header in the very
+impl that the checker classified for stamping. The header loop would
+then have to return both Boolean results for the same `monoImpl` call.
+
+The remaining step is to relate formula evaluation to these headers
+while preserving the plain table. The shared file support predicate
+also checks the omitted source body. Header disjointness alone does
+not establish that stronger predicate. There are 21 named obligations.
+
+### Checkpoint 86, eliminating regular queued overlaps
+
+`Registry.registered` derives the index from the empty recording
+start and the actual declaration pass. The checker’s header environment
+agrees with the final one by the subsequent declaration, ordinary and
+queue effects. `Registry.formulaOnly` therefore takes only selection
+and the overlap. It excludes the regular direct-header case.
+
+`VisitSite.arithmetic` now supplies `Registry.FormulaOverlap` to the
+skipped-write proof. Any remaining candidate is a queued source method
+with formula return syntax missing from the direct headers. Its span
+has zero ordinary body weight and is disjoint from direct block visits.
+The two-addition prefix control exercises the narrower case.
+
+The missing step for `flatArithmeticRecording` is to exclude plain
+writes from formula evaluation at that span. A check against **all**
+formula-shaped source items would include the omitted method itself.
+It must account for which formulas the checker actually registered.
+There are 21 named obligations.
+
+### Checkpoint 85, checking the two impl registries
+
+`Registry.Install.callables` follows the two file loops inside
+`declareCallables`. The built-in branch uses the successful
+`builtinHead` test to establish `monoImpl`. The generic branch uses
+the checker’s actual `monoImpl` result. Both results replay at the
+same unit using the preserved names, generic structs and source units.
+An insertion at an existing generic key retains all earlier origins.
+Checking the signatures can then enqueue methods using that index.
+
+The proof still needs the empty initial index and the environment
+agreement supplied by the surrounding declaration and body passes.
+There are 21 named obligations.
+
+### Checkpoint 84, deriving both queue logs from registration
+
+`Registry.step` proves preservation by induction on the mutual checker
+depth. Only `stampImplAt` needs the source impl classification. Both
+callers supply it from the registry. `Registry.schedule` follows
+ordinary header visits, the first drain, model lowering and the second
+drain. A job enqueued during model lowering receives the same source
+guarantee as one enqueued by an ordinary check.
+
+`Registry.formulaOnly` now needs the registry invariant only at the
+end of declarations. Deriving it there and ruling out plain writes
+by registered formulas remain open. The sketch still has 21 named
+obligations, including `flatArithmeticRecording`.
+
+### Checkpoint 83, retaining the declaring impl through method dispatch
+
+`Registry.Indexed` records which source impl supplied each pending
+method and that `monoImpl` accepts it at its declaring unit in the final
+state. Given this index and preservation by the recursive calls,
+`Registry.ensure` and `Registry.builtin` follow the actual registry
+lookups. `Registry.stamp` ties each appended job to a method of that
+impl. `Registry.Log.drain` saves the source before popping the job.
+
+`Registry.formulaOnly` rules out the regular direct header branch of
+`QueuedOverlap` **given** that log for the two drains. The remaining
+work is to derive the log from registration and the intervening checker
+runs, then exclude an ordinary write from a formula check. The latter
+needs to distinguish registered formulas from omitted impl methods
+whose return syntax looks like a formula. `flatArithmeticRecording`
+remains one of 21 named obligations.
+
+### Checkpoint 82, matching a queued method to a direct header
+
+`queuedSource` obtains an impl containing the queued method from the
+schedule. If the method is also listed directly, `directImpl` shows
+that the checker ran `monoImpl` on this very impl and returned false.
+The proof uses the header loop's actual classification and the unique
+body span to identify the source item. It needs no unique-name premise.
+`DirectSource.concrete` rules out type parameters, type arguments and
+trait arguments in that case.
+
+The regular branch of `QueuedOverlap` now carries this classification.
+The selected-model control checks that the direct headers omit all
+three methods, including a neighbour with the ordinary parameter name
+`T`. It still checks the keyed outer sum and both tables at the skipped
+prefix. Connecting the queue to the registering impl and handling
+formula lookup remain open under `flatArithmeticRecording`. There
+are 21 named obligations.
+
+### Checkpoint 81, formula return syntax in the queue
+
+The checker can queue a function whose return syntax looks like a
+formula. In a selected model, a method on `Seq<Temporal>` uses
+`Temporal` as its type parameter. The checker resolves that parameter
+to Int before checking the reserved spelling. The same holds for
+`Fairness`. Both controls check the keyed result of a three-operand
+sum and the absence of all four records at the skipped prefix.
+
+`formulaWeight` counts the queued occurrence in addition to the
+ordinary weight of the file. Span injectivity forces that weight to
+zero. `formulaDirectApart` then excludes the span from each direct
+job that actually enters a block in the unit. `QueuedOverlap` now
+carries this fact on the formula branch. The regular branch requires
+an actual direct header.
+
+This does not yet prove that the ordinary table is empty there.
+The shared slot proof treats every formula-shaped body as potentially
+available to model lowering. It requires disjointness even for an
+impl omitted from the direct headers. The remaining proof must
+distinguish the bodies actually registered as formulas. The count
+remains 21, including `flatArithmeticRecording`.
+
+### Checkpoint 80, coercion coverage from a completed model check
+
+`Coercion.checked` proves that every recorded conversion has a source
+type in the corresponding table. Resolution starts with empty tables.
+The proof follows declarations, ordinary callable checks and their
+pending instances, model lowering, the second drain and recursion
+marking. The final effects update preserves all four tables.
+
+`VisitSite.arithmetic` obtains this fact from the model check on the
+parent path and the final state of the committed visit. The four-operand
+control now concludes that the first skipped prefix has no effective
+conversion without assuming coverage. `SkippedWrites` and the sketch
+ask only for ordinary fallback absence at overlapping queued sources.
+That part of `flatArithmeticRecording` remains among 21 obligations.
+
+### Checkpoint 79, coverage through recursive checks
+
+`Coercion.step` carries `CoercionsTyped` through all 45 mutually
+recursive checker functions at every depth. An expression reaches its
+body two levels down. The separate membership probe requests Int,
+which can neither narrow a literal to Nat nor create a conversion.
+Flattened conditionals insert a joined type at each nested span.
+Both ordinary insertion and keyed insertion that retains an existing
+entry preserve the source of every conversion.
+
+The audited `declarationTrace` now derives coverage through an entire
+scoped expression without a premise about the body. The outer checker
+passes and the overlapping queued-source fallback are still needed for
+`flatArithmeticRecording`. The sketch retains 21 named obligations.
+
+### Checkpoint 78, coverage across scopes and declarations
+
+`Lexical.Keeps` generalizes the expression lane's traversal of the
+checker to a predicate on states. The lexical proof still uses the
+same observation of the caller's scope and owner. The coercion proof
+uses membership in the four recording tables. A state saved by an
+earlier read must itself carry that observation before it can be
+restored.
+
+`Coercion.checkedExpr` and `Coercion.checkedInner` pass coverage
+through the two wrappers given coverage through their checked body.
+The audited `declarationTrace` applies the former under a fresh scope
+inside `inDeclaration`. Coverage through the full recursive checker
+and the pass schedule remains open. The count stays at 21.
+
+### Checkpoint 77, coercions in expression traces
+
+`CoercionsTyped` requires a source type for each destination in the
+corresponding ordinary or owner-specific table. `Trace.coercions`
+carries that invariant from the result of `exprBodyAt` through the
+intrinsic write and `expectedV`. Even a conflicting keyed write leaves
+a type present. It need not equal the new value's intrinsic type.
+`CoercionsTyped.literalProbe` handles both exits of the separate
+literal-set membership probe, including the bit-vector exit that
+skips `expectedV`.
+
+The four-operand proof now derives coercion absence from type absence
+given this invariant. A second control checks a real Int sum meeting
+Nat in all three recording modes and verifies the source and destination
+in the same table. The sketch has 21 named obligations. In particular,
+`flatArithmeticRecording` still needs the checker-wide invariant and
+the fallback argument for overlapping queued sources.
+
+### Checkpoint 76, queued methods omitted from direct headers
+
+`omittedFallback` handles a source function whose return type is
+outside the checker's formula class and which does not occur in
+the direct headers. Its body accounts for the one allowed occurrence.
+Removing that function strictly decreases the occurrence count, so
+direct checks spend zero at the chosen span. The ordinary address
+starts empty, and the complete visit history preserves it. The proof
+uses a label outside the queue to track that address. It makes no
+assumption about the names chosen for actual instances.
+
+`QueuedOverlap` records the remaining possibilities with a witness
+from the checker history. The queued source has formula return syntax
+or also appears among the direct headers. The proof does not assume
+that the checker rules out either possibility. The four-operand
+control now covers a queued visit when neither applies.
+
+The 21 named obligations still include `flatArithmeticRecording`.
+It needs ordinary fallback exclusion in those remaining cases and
+a type for any recorded coercion.
+
+### Checkpoint 75, ordinary fallback for synthetic declarations
+
+A law copy can record under its owner even though it runs in the
+direct pass. `syntheticFallback` follows the ordinary address through
+the same history as the keyed write. The unique occurrence bounds
+other direct visits. The copy itself writes under its owner, so the
+ordinary entry remains empty. `SavedAddress` now carries that result.
+
+The audited four-operand proof `doubleAddPrefix` requires only that
+the visit is direct. This includes synthetic copies. The fallback
+part of `flatArithmeticRecording` now applies only to queued instances.
+The coercion part remains open. There are 21 named obligations.
+
+### Checkpoint 74, arithmetic prefix vacancy
+
+For a flattened chain such as `((x + y) + z) + t`, the checker visits
+the four operands and the outer addition. `VisitPath.arithmeticParent`
+traces either skipped prefix back to the enclosing visit with the same
+checker input. `ArithPrefix.preserve` uses the occurrence budget to show
+that none of the operands can fill the prefix's active type slot.
+
+`VisitSite.input` recovers the initial vacancy and occurrence budget
+from a committed lift. Without them the lift could accept any saved
+state, even one with recording disabled, contradicting commitment.
+`VisitSites.arithmetic` carries the vacancy through the enclosing run
+and later visits. This rules out an instance type in every mode and
+an ordinary type in ordinary mode.
+
+`flatArithmeticRecording` still needs ordinary fallback absence for
+keyed checks and evidence that a coercion requires a recorded type.
+The sketch retains 21 named obligations. The gate audits the two-prefix
+example from a boundary and checks both skipped spans and the enclosing
+width in ordinary, instance and synthetic runs.
+
+### Checkpoint 73, nested lexical contexts
+
+Review of checkpoints 68–72 found that the old coverage goal required
+a statement boundary with exactly the child's lexical context. That
+fails for a receiver predicate whose only expression is the block
+`{ let y = 1; y in 1..=2 }`. The outer predicate has no statements.
+The tail is reached with an extra binding for `y`.
+
+`CallerBoundary` keeps the original statement context and uses
+`BodyStmt.caller` to compare it with the child. This allows differences
+in locals and temporary depth while preserving the checker state, unit,
+owner and receiver. Both `Enclosed` and `InnerSite` use that relation.
+`Nested.letTail` follows scope entry, the actual binding and scope exit,
+using the shared `Slots.afterHead` proof for the statement.
+
+The audited `nestedLetRange` control starts from a reached predicate,
+proves that binding the name changes the context, and recovers the
+range's recorded set type under the new binding without assuming
+`VisitSites`. The concrete graph also passes selection and scanning,
+and its translated block evaluates to true. The sketch has 21 named
+holes, including general `typeHistory` coverage. Review accepted the corrected
+use of that coverage for `rangeRecording`.
+
+### Checkpoint 72, descendant writes at inner exits
+
+`VisitSite.lift` threads a descendant through either parent exit.
+The bit-vector membership probe, the right operand of a left-first
+pair and the right operand after a typed accumulator now carry that
+descendant. Their direct slot proofs specialize the same argument
+to the inner write itself. The gate puts range membership on the
+right of an equality, derives its checker order from `pairRhsAt` and
+recovers the container's final set type without assuming `VisitSites`.
+General coverage remains open. See the checkpoint 73 correction.
+
+### Checkpoint 71, range container width
+
+`VisitSites.ranges` derives `rangeRecording` from shared visit coverage.
+Checkpoint 73 corrects its scope requirement.
+The checker always runs a range container first with no hint.
+`During.rangeContainer` carries its slot past the element and through
+either exit of the membership check. `VisitSite.rangeRead` uses the
+committed address and the checker result to prove the final read is
+exactly `some (.set .int)`. Consequently `bvAt` returns `none`.
+The proof never requires a scanner visit to the container.
+
+The remaining `typeHistory` obligation has a stronger local induction
+goal. For nested value visits without a full enclosing check it must
+now lift any surviving descendant of the inner check to a committed
+boundary. Previously it needed only the exit slot for the visit itself.
+`VisitSites.history` recovers that result. This coverage still needs a
+general proof. The gate exercises the range lookup at a statement
+boundary without assuming general coverage. No shared judgment changes.
+
+### Checkpoint 70, inner writes on the right of a pair
+
+`Nested.sibling` follows the actual left-first context probes, the
+left check and the right inner write through `pairCheckedV` and
+`binaryValuesAt`. It covers comparisons, scalar operations, single
+arithmetic operations and inferred typed pairs. `Nested.typedSibling`
+also follows a right operand after an accumulator prefix. Induction
+on that prefix proves both agreement on its result and preservation
+of the still-empty right address.
+
+Together with checkpoint 69 this proves direct `RetainedSlot` for the
+inner-write cases when the enclosing expression has an `Enclosed`
+path. The gate instantiates the result at `VisitPath.typedSibling`.
+Coverage of arbitrary parents (including the intermediate prefixes
+with visit index `false`) is still needed for `typeHistory`. The count
+remains 22. The frozen statement and checker judgments are unchanged.
+
+### Checkpoint 69, direct retention after an inner write
+
+`snapshotInner` takes the state immediately after `exprInnerAt`.
+It uses the child occurrence budget to show the owner slot was empty
+before the recording step. `InnerSite.retained` then gives the direct
+`RetainedSlot` alternative of `ExitSlot` when the enclosing check
+transports this snapshot to its statement boundary. `TypeHistory.ofSlots`
+uses this alternative without requiring `expectedV`.
+
+`Nested.bitProbe` proves the transport for bit-vector membership in
+an untyped literal set. It follows the check of the set, the enclosing
+write and the parent's expected-type check. The gate applies the result
+to `VisitPath.probe` alongside the control that rules out a full check
+of the element with its Int hint. The parent must have an `Enclosed`
+path. Deriving coverage for every path remains part of `typeHistory`.
+There are still 22 open obligations.
+
+### Checkpoint 68, following the saved address
+
+`savedAddress` uses the selected declaration and its occurrence cost to
+transport the saved address through `BodyHistory.Slots.through`. On an
+ordinary write, `Slots.absent` excludes an owner entry that would take
+priority over the ordinary table. On a keyed write the saved state
+provides conflict freedom and `innerSlot` proves presence, so the read
+cannot fall back to the ordinary table. `SavedAddress.inner` returns
+`RetainedSlot` directly for a saved inner write. `SavedAddress.full`
+recovers the original committed proof given the completed check.
+
+The expression path now transports the saved state and recording flag.
+It still needs to capture the inner write and follow subsequent checks
+inside its parent. All 22 named obligations remain open.
+
+### Checkpoint 67 blocker for typeHistory
+
+**22 obligations remain open.** `Enclosed.exit` proves the final type
+slot survives for a completed child check connected to a statement
+boundary. `Boundary.committed` covers predicate tails, unannotated
+predicate lets, action guards, pattern guards and ordinary returns
+after a reached prefix. `RootSite.boundary` includes all four graph
+roots. The descent composes through field reads, tuple components and
+items, non-folded unary operations, both index operands and range
+endpoints. The gate exercises a component nested under Boolean negation.
+
+`TypeHistory.ofSlots` still needs `ExitSlot` for deeper visits without
+an `Enclosed` proof. Two pieces are missing.
+
+1. **Checks that stop at the inner write.** In the membership control
+   `2i8 in {-1, 2}`, `MemberOrder.bits` probes the element with
+   `some .int`, sees a bit vector and checks the set at that width.
+   [The gate](../../formal/Pipeline/scripts/WholeBodyExprTest.lean)
+   proves that a successful bit-vector inner check at this hint rules
+   out a successful full check at the same input, hint and depth plus
+   one. So `Enclosed.checked` cannot hold there. Similarly,
+   [pairRhsAt](../../formal/Surface/Surface/Check/Expr.lean#L2043)
+   calls `pairCheckedV` directly after the inner write. `joinedState`
+   handles that join, but the proof still needs the write to survive
+   the enclosing checks and the rest of the recording run.
+2. **Coverage of enclosing checks.** A general induction over
+   `VisitPath` still needs the child replay and disjoint sibling
+   arguments for conditionals, scoped blocks and sequences, calls,
+   record and collection entries, matches, pairs, membership and the
+   flattened operators. It must track intermediate prefixes separately
+   from actual value visits.
+
+The next proof needs the direct `RetainedSlot` alternative of `ExitSlot`.
+[Recorded.checked and Committed.typed](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySlotSave.lean)
+both require evidence of a full check ending at the saved state.
+For an inner write, use `innerSlot` and carry the saved address through
+the enclosing run and `BodyHistory.Slots.through`, including the absence
+of a shadowing owner entry for a plain write. This is a gap in the
+expression proof. The control does not refute `typeHistory` or require
+a change to the frozen judgment. Work on `rangeRecording`, `booleanMeet`,
+`flatArithmeticRecording` and `typedPrefixRecording` remains deferred.
+
+Checkpoint 66 proves how a completed child check keeps its write across
+a parent expression. `Nested.here` takes the actual post-`expectedV`
+slot. `Nested.unary`, `component` and `field` transport it through the
+parent write. `indexed`, `indexKey`, `endpoint` and `item` also account
+for the checks before and after the chosen child. In each case the
+source walk leaves no second occurrence at the same type address.
+`committedGuard` and `committedReturn` now accept the nested witness
+and carry its slot all the way to the final recording. The sketch still
+has 22 obligations, including `typeHistory` for general nested visits.
+
+Checkpoint 65 isolates nested checks in `typeHistory`.
+`RootSite.covered` classifies all four graph positions.
+`VisitPath.depth` also covers reached predicate tails, action returns,
+guards and pattern guards. It proves every remaining value visit has
+checker depth at most `checkDepth - 4`. A flattened intermediate can
+keep its parent's depth, but its visit has index `false`.
+`TypeHistory.ofSlots` now asks for retention only below that boundary.
+
+At checkpoint 65, 22 named obligations remained open in `WholeBodyExprSketch`.
+The first target was `typeHistory` for nested visits, including checks
+that end at the inner write. The related `rangeRecording` needed the
+container's final width lookup even though only the bounds are visited.
+The other recording obligations are `booleanMeet`, `flatArithmeticRecording`,
+`typedPrefixRecording`, `effectiveMeet` and `pathRecorded`.
+The declaration and dispatch cases are `ctorPayload`, `constReplay`,
+`fieldOwner`, `derivedField`, `callableIdentity`, `methodDispatch` and
+`recordFields`. Scan projection and scoped expressions account for
+`scanVisits`, `setBinder`, `mapBinder`, `sequenceBinder`, `quantifierBlock`,
+`branchJoin`, `nestedBlock` and `patternFacts`.
+
+Checkpoint 64 covers ordinary values returned by `init` and `next`.
+`returnedValue` recovers the expression check from the state left by
+a negative action probe. The probe can check a receiver. Its children
+are disjoint from the tail slot. `committedReturn` identifies the
+selected state type from the committed declaration at the entry key
+and carries the value slot through block exit and later visits.
+`ActionSlot.returned` covers a tail after a statement prefix, and
+`ActionSlot.rootReturn` covers a direct return. The open `typeHistory`
+case still includes nested expressions outside the covered suffixes.
+
+Checkpoint 63 carries the guard slot into `TypeHistory.ofSlots`.
+`ActionSlot.guard` covers a reached guard after a prefix, and
+`ActionSlot.rootGuard` covers a guard in first position using the
+graph entry. The suffix determines the actual Boolean check.
+`ActionSlot.exit` identifies the committed unit and key using the
+expression visit and transports the recorded type through `expectedV`.
+Ordinary guards are now excluded from the open retention case.
+
+Checkpoint 62 connects an ordinary `require` guard to the committed
+action visit. `committedGuard` follows the selected statement path,
+isolates the guard span from earlier and later statements, and saves
+the post-check type at that occurrence. The shared slot proof carries
+it through scope exit and subsequent visits. This covers a Boolean
+guard checked after a statement prefix without changing the shared
+statement slot judgment.
+
+Checkpoint 61 extends the slot proof to let statements after a checked
+prefix. `valueLetHistory` derives the annotation run and the value check
+from the reached suffix. For an action let outside the `one_of` draw
+case, `actionLetHistory` distinguishes a bound action from an ordinary
+value. A negative probe supplies the exact input of the value check.
+
+In both value cases, `RhsHistory` gives a statement slot and the
+intrinsic type history before `expectedV`. Both the inner check and the
+expected-value transition start from the states identified by the
+checker run. The shared statement proof applies before the pattern
+binds any names. Slot retention for nested operands remains open.
+The sketch still has 22 named obligations.
+
+Checkpoint 60 covers both direct predicate positions with
+`RootSite.suffixSlot`. The successful model check identifies the graph
+input with the statement replay input. Transporting the two committed
+entry equations keeps the entire entry state. The actual root trace
+then supplies the predicate tail or the first unannotated let RHS at
+its post-check state. Action roots remain separate.
+
+Checkpoint 59 derives the intrinsic type history from the slot retained
+after a check. `ExitSlot.typeAt` follows `expectedV` for ordinary and
+keyed writes. A separate coercion leaves the type slot unchanged. A
+nonnegative literal can replace it with `Nat` only when
+`narrowsToNat` holds for the intrinsic type. The proof recovers that
+type from `innerSlot`. A sibling going directly to `pairCheckedV` can
+use its inner slot without invoking `expectedV`.
+
+`SuffixSlot.exit` uses the shared committed expression slot at the
+post-check state and the same caller. `SuffixSlot.predicate` and
+`SuffixSlot.guardLet` recover that occurrence from a reached predicate
+tail or pattern guard, including after a statement prefix.
+`TypeHistory.ofSlots` leaves slot retention open for visits outside
+this coverage. There are 22 named obligations.
+
+Checkpoint 58 derives `VisitPath.owner` alongside the exclusion of
+model constants. The committed entry or reached statement frame
+identifies the active callable. The lexical proofs preserve that key
+through checker visits, including lets, reordered operands and match
+arms. On the translator side, bindings and temporary scopes preserve
+the caller key.
+
+`VisitPath.innerRecording` and `VisitPath.bodyRecording` supply the
+recording flag, unit and key at intrinsic type writes and terminal
+resolution writes. This removes the active-key premise from both
+`TypeAt` and `ResolutionAt`. The 22 named obligations still include
+conflict and slot stability, fresh unlisted owners and identifying the
+callee of a call.
+
+Checkpoint 57 proves the checker unit agrees with the translator
+unit at each selected visit. Direct roots use `requestedCaller` and
+the committed entry. Statement roots use their reached frame. Checker
+progress preserves the unit across prefixes, and `NameVisit.caller`
+and `ArmContext.caller` cover changes to the translator scope.
+The pattern induction now transports any property preserved by
+binding a name and entering a deeper scope. Both the temporary-name
+proof and caller identity use it.
+
+`TypeAt` and `ResolutionAt` now take unit agreement from the visit.
+There are 22 named obligations. For instance writes, linking the
+checker's active callable to the translator key was still open.
+
+Checkpoint 56 uses `VisitPath.facts` to carry the recording flags
+alongside the constructor tables. The committed entry gives the
+flags from the start of the recording pass. Checker progress carries
+them through statement prefixes, nested scopes, probes and operand
+visits, including the saved state before the first record initializer.
+`VisitPath.innerRecording` gives the flag at the intrinsic type write
+before `expectedV`, including siblings that go directly to a join.
+`VisitFacts.body` gives it at terminal path and field resolutions.
+Neither `TypeAt` nor `ResolutionAt` assumes the flag. The remaining
+22 obligations include instance identity, later conflicting writes
+and stability of fresh unlisted owner rows.
+
+Checkpoint 55 derives owner row stability for any ID in the type-name
+or constructor registry. The visit snapshot bounds each listed ID.
+The job and its suffix preserve that row in the final model, and the
+prefix to the expression preserves the same row locally. This works
+even for both owners of the ambiguous `Make` control. The checker
+still rejects the ambiguous bare name.
+
+`GlobalCtors.retains` applies this result to constructor payloads,
+record construction and stored field reads. Only unlisted owners
+need the separate row premise, for example a generic instance
+allocated during the visit. There are 22 named obligations.
+
+Checkpoint 54 derives `VisitPath.facts` in
+`BodyExprVisitTables.lean`. It follows the checker order through
+collection elements, operand spines, branch probes, match prefixes,
+record initializers and nested scopes. Both the allocation bound and
+the unchanged constructor table reach the body exit. `ctorTerm` now
+uses these facts for a global hit, and `BodyUse.recordTerm` uses them
+to exclude a constructor at an ordinary record. The two remaining
+premises no longer ask for these facts. Row stability for nominal
+types is still open, including types allocated during specialization.
+There are 22 named obligations.
+
+Checkpoint 53 proves `recordStartProgress` from the successful checker
+prefix. It relates the state at the record expression to the saved
+state before the first initializer. Generic specialization can allocate
+types on this path. The proof preserves previous rows and constructor
+lookups without requiring equality of the two type tables. For the spread base,
+`recordEndProgress` carries the same facts past the full initializer loop,
+including any shorthand fields.
+
+Checkpoint 52 carries the global constructor facts through a
+`StmtPath`. It recovers the committed occurrence using the graph's
+recording input and handles each action step or predicate binding.
+`NameVisit.progress` also covers prior named lets and the type annotation
+of the current right-hand side. The remaining work is to propagate
+these facts through the expression child visits. There are 22 named
+obligations.
+
+Checkpoint 51 derives the global constructor facts at every direct
+`RootSite`. The committed visit supplies both the allocation bound
+and an interval from the shared declaration table. Lookup, owner and
+parameter setup preserve the table. The returned action case also
+accounts for the probe before its value check. `VisitFacts.body`
+carries these facts to the end of the expression body.
+
+Statement prefixes and nested visits still need this transport.
+The result does not settle row stability for types allocated inside
+a visit. There are 22 named obligations.
+
+Checkpoint 50 shares `ctorSource` with nullary paths.
+`CtorSource.bound` gets the index from the actual resolution. A
+direct search supplies its own bound. For a global name the proof
+uses the selected model's registry, the preserved row and
+`GlobalCtor`. The latter records owner allocation at the body exit
+and persistence of the singleton entry. The constructor list read
+before the resolution write agrees with the list at exit.
+
+The new control checks an unqualified global name and a qualified
+name without an expected type. Both select slot one after a payload
+constructor and need the extra path fuel step. There are 22 named
+obligations, including the remaining `ctorPayload` table laws.
+
+Checkpoint 49 derives constructor exclusion for an ordinary struct
+row. `ctorSource` identifies either a variant search with an in-bounds
+index or a singleton entry in the global constructor table. The latter
+uses the checked model's registry from `VisitPath.checkedModel`.
+`BraceCtor` retains the checker effects from resolution through the
+field arguments and the resolution write. `BraceCtor.exclude` rules
+out both sources at a final struct declaration.
+
+`RowWork` retains declaration origin, post-body row stability and,
+for ordinary literals, preservation of the global constructor table.
+The control rejects an ambiguous bare name and checks the second
+slot of a different variant via qualification and expected type.
+There are 22 named obligations.
+
+Checkpoint 48 derives the explicit initializer translations for
+ordinary structs and spread overrides in the same induction step.
+`recordInitializers` recovers the actual loop and `RowEnd` distinguishes
+an immediate return from a base check. `Slot.initializer` retains the
+prefix and suffix of the loop. A temporary binding is available only
+for a computed base. Without a spread, `Covered` rules out every
+missing field.
+
+`RowWork` no longer asks for child translations. It retains declaration
+origin, post-body row stability and exclusion of the named constructor
+fallback for an ordinary struct row. The control evaluates a singleton
+Nat tuple beside a byte literal with and without a spread. There are
+22 named obligations, including variants and shorthand.
+
+Checkpoint 47 generalizes the prefix replay to `recordStart` for
+both ordinary literals and spreads. On a struct, it returns the
+declaration and state before the loop, finishing after the last
+initializer. On a named constructor, it stops before `resolveCtorAt`.
+The constructor case retains that lookup and the final resolution write.
+
+For an ordinary explicit struct, `ordinaryRun` recovers the checked
+children in source order and proves `Covered`. The checker accumulates
+names in reverse order. Its final missing-field check implies that the
+translator can find an explicit input for every declaration. The control
+checks reversed fields, rejection of an omitted field and the same
+fields in a named constructor. Child translation and the constructor
+case remain in `recordFields`. There are 22 named obligations.
+
+Checkpoint 46 proves `FieldsBuilt.specialized` for a successful
+`instTysAt` on a cache miss with a generic struct entry. The proof
+recovers the declaration loop under the actual substitution and the
+completed row at the reserved index. The control checks two distinct
+substitutions in the same table and rejection of a duplicate field.
+
+A cache hit still needs the origin of the earlier reservation. This
+step also leaves the link from a completed row to the final table
+open. There are 22 named obligations.
+
+Checkpoint 45 retains the owner and the actual result of `defOf` at
+the start of the initializer loop. `Initializers.progress` composes the
+checker effects in source order. `Initializers.declaration` includes
+the base check and uses `RetainsType` for the continuation after the
+record body. This derives agreement with the final row even when
+another type is allocated during the expression.
+
+The control instantiates a generic struct twice in an equality
+override, checks the table grows by one row, and evaluates the update
+with an inherited integer. The remaining spread premises are the
+origin of the declaration and stability from the body result to the
+final state. There are 22 named obligations.
+
+Checkpoint 44 derives the first matching field from declaration
+construction. `FieldsBuilt.concrete` takes a successful `Check.fields`
+run. `buildFields` also takes a depth parameter for the field loop in
+generic instantiation. At each append, the duplicate-name check
+preserves uniqueness. `FieldsBuilt.reads` derives both lookups when
+the checker and translator use the same row.
+
+The remaining premise for an explicit spread is that the final row
+comes from a successful declaration loop and that `recordStart` sees
+that same row. This does not yet establish the origin of every
+generic instance. The control checks the second lookup and rejection
+at the repeated name's span with both the ordinary checker and the
+depth-indexed loop. There are 22 named obligations.
+
+Checkpoint 43 removes the Nat recording premise from both forms of
+spread. `bitLayoutNoNat` rules out the literal shortcut whenever the
+field type mentions Nat. It follows singleton tuples through the
+layout recursion. This leaves a checked argument visit, where
+`LayoutRecording.argument` uses the inner write and the checker's
+intrinsic and expected layouts. Both translation environments read
+the same recording. `OverrideReads` now requires only agreement of the
+declaration lookups.
+
+The control combines a singleton tuple of Nat with an unsigned byte
+literal and checks the recorded types and evaluated pair. There are
+22 named obligations.
+
+Checkpoint 42 derives computed spread overrides under the `base`
+temporary. `VisitPath.baseSpace` excludes a collision with any live
+source binding. `Frame.temporary` then preserves the receiver and all
+visible locals. `VisitPath.heldField` and `NestedScopes.spread` keep
+the same initializer check and argument budget in that deeper scope.
+The bit-vector literal shortcut needs no recursive value visit.
+
+Both forms of spread now require only `OverrideReads` for explicit
+initializers. The control reads the Boolean from the receiver, where
+it is false, while the computed base supplies true. The result must
+combine the integer from the base with the receiver's false field.
+The sketch retains 22 named obligations.
+
+Checkpoint 41 recovers the explicit overrides on a variable spread.
+`recordStart` now retains both the chosen declaration and the state
+immediately before the initializer loop. `Initializers.cut` splits
+the checker sequence around the supplied expression. The earlier
+checks determine its starting state. The later checks preserve its
+frame through the end of the loop. `BodyUse.initializers` uses that
+position and the expected-type scan to obtain the argument translation
+from the induction hypothesis.
+
+The control overrides both fields in reverse declaration order and
+checks the recordings at the loop boundaries and the resulting pair.
+The 22 named obligations still include `recordFields`. For variable
+spreads this needs the declaration lookup agreement and Nat recording.
+Computed spreads need the deeper scope. Rows without a base, variants
+and shorthand still need their own checker arguments.
+
+Checkpoint 40 derives the spread base from the enclosing checker run.
+`spreadRun` follows owner resolution, rules out the constructor
+continuation and recovers the last check with the record type as its
+expectation. That check and the entire record check have the same end
+state. `recordPreserves` uses both restoration proofs to recover the
+frame at the base, including any effects of the initializers.
+
+`Slot.spread` also requires `recordStart` to reach the exact state
+at which the base check starts. Agreement at the endpoint alone
+would allow a different pre-existing recording at the base span.
+A mixed update control checks the initializer recording is present
+and the base recording still absent at the boundary.
+`BodyUse.spreadTerm` applies the smaller induction at the argument
+budget. A fully inherited record now requires no initializer evidence.
+Controls evaluate both a computed base and a receiver variable, with
+distinct values in both fields. The sketch has 22 named obligations.
+`recordFields` retains variants, shorthand, declaration coverage and
+the checks of explicit initializers.
+
+Checkpoint 39 recovers the explicit initializer checks from the scan.
+The loop visits supplied fields in source order. `ExplicitReads` keeps
+the first declaration lookup, the conversion-depth check when needed,
+the expected-type scan for each initializer and the spread visit.
+
+`FieldValues.terms` consumes these facts in declaration order. It
+derives the destination wrapper from a typed argument and, for a
+destination mentioning `Nat`, the recorded layout. `RowValues.children`
+applies this proof in both the original scope and the deeper scope for
+a computed spread. The control supplies a Boolean and a natural number
+in reverse order, checks the resulting pair, and requires the duplicate
+field diagnostic on a second initializer for the Boolean.
+
+Checkpoint 38 recovers the declaration and field budget for record
+literals from the selected scan. `ScanTrace.recordRoom` uses the actual
+field lookup. A successful constructor lookup outside `Option` requires
+a variant declaration. For a struct, `BodyUse.recordTerm` pairs the
+effective owner with the intrinsic checker write through `TypeHistory`
+and uses the visible declaration to derive the entire tuple layout.
+This works even when there is no field to project.
+
+`RowWork` now asks for child translations only when the declaration
+has fields or the expression has a spread. The empty, spread-free row
+needs none. Controls check the recorded owner and the Boolean layout
+at fuel two for an empty record, then the integer layout at fuel five
+for a singleton, with exhaustion one unit below each boundary.
+
+Checkpoint 37 handles a terminal else wrapped in a block with no
+statements and no recorded expectation at the wrapper. `strippedElse`
+identifies the only rewrite of a terminal expression. The checker
+checks just the tail, in the enclosing scope. The translator still
+spends one unit each for `trAt`, `tr` and `trBlock` before translating
+the tail. `VisitPath.ifElseTail` carries that smaller budget and the
+actual early or late checker state.
+
+The control checks that the tail alone receives a type recording,
+selects the wrapped Boolean at fuel five and checks exhaustion at
+four. The remaining parts of `branchJoin` are destructuring, flattened
+else-if rows and a recorded expectation at a stripped wrapper.
+
+Checkpoint 36 derives the translation of a direct final else.
+`IfChain.final` excludes a later row when the else is not another
+conditional. In that case `ElsePosition` recovers either the early
+check that seeded the first block or the check after leaving that
+block. Both give the joined layout and restore the enclosing lexical
+context. `Slot.fallback` then uses the same induction as a collection
+argument, including the fixed-width literal shortcut.
+
+The new control selects the direct else after an annotated then
+block, and the checker rejects a reference to the then-local from
+that else. The existing empty-sequence control exercises the early
+seed.
+
+Checkpoint 35 removes the first branch layout from `IfBranches`.
+`valueChainRun` now proves equality of the first then block's layout
+and the result layout at every layout depth. Later iterations can
+check a block or reuse a seed. Neither changes index zero or the type
+used for the sibling join. Filtering the completed array therefore
+leaves the first result at the head. Its layout survives coercion to
+the joined type and the final loop's widening of integers to `Int`.
+
+The control joins a `Nat` local from the first block with an `Int`
+literal, checks the separate recordings and the selected value at fuel
+seven, and checks exhaustion at six.
+
+Checkpoint 34 recovers the first then block's actual expectation and
+check. The checker starts searching for a sibling only if the first
+tail needs context. The first search probe sees that same tail and
+state, so a chosen block has a strictly positive index. Reusing that
+block cannot skip the first block. `IfFirst` retains the guard result
+state and the expectation supplied by the selected sibling or caller.
+
+`Descent.ifTerm` applies the named-let induction inside this block,
+including an empty statement list. `ScanTrace.valueBlockReads` supplies
+annotation replay at the block's own fuel. The new control evaluates
+a conditional with two annotated, shadowing bindings at fuel nine and
+checks exhaustion at eight.
+
+Checkpoint 33 proves the guard translation for every value conditional.
+[`valueChainRun`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprIf.lean)
+inverts the bounded loop, retaining the source order of the blocks,
+the nested spans and the final expression. `IfPrefix` recovers the
+actual state before the first guard. The checker can first check a
+block at a selected index or the final else expression, unwrapping a
+statement-free block for that probe. The context tests preserve the
+state. Checking a sibling preserves the frame and can change recordings.
+
+`Descent.ifGuard` applies the depth induction at that state and the
+Boolean argument's fuel. `BodyStmt.valueIf` assembles the result.
+The controls infer an empty sequence's type from the final else at
+fuel six and from a later then block at nine. They check both recorded
+types, the selected value and exhaustion one unit below each boundary.
+
+Checkpoint 32 removes value conditionals from `Pending`.
+`ScanTrace.valueBranches` recovers the mandatory else expression.
+For an uncoerced conditional it also recovers the two expected-type
+scans and the then-block scan one fuel level lower. There are 22
+named obligations.
+
+The controls evaluate both outcomes at fuel four, require exhaustion
+at three and reject a missing else with the checker's diagnostic.
+
+Checkpoint 31 limits the Boolean recording obligation to skipped
+`and` and `or` prefixes. `Descent.logic` now uses the dispatch test for
+a direct branch. Both operands of implication take the recursive
+hypothesis, so that operator needs no skipped-prefix premise.
+
+For a skipped prefix, `Trace.boolVacant` proves that the two recording
+wrappers preserve an absent coercion lookup after the operand body.
+The inner wrapper writes no destination. A change in the outer wrapper
+would require a coercion to `Bool`, which `changedWant` rules out with
+`needsCoerce`. `Spine.vacant` composes these facts in checker order.
+`LogicHistory` still needs absence on entry, preservation by the
+intrinsic operand bodies and persistence through subsequent writes.
+These remain in `booleanMeet`, one of 22 named obligations.
+
+The controls compare a skipped left prefix with a checked implication
+operand in ordinary, instance and synthetic recordings.
+
+Checkpoint 30 applies ICR #8 to the expression induction.
+`VisitPath.unmet` proves that the source path starts with an empty
+conversion marker and preserves it across changes of scope.
+`ScanTrace.recordedConversion` recovers the depth check from the
+actual site for every recorded destination except scalar `Nat`.
+`MeetInputs.value` uses that check for `natMeetTerm` and takes
+the scalar `toNatTerm` branch separately.
+
+`NoMeetLayout.reject` proves that `needsCoerce` cannot target a
+Boolean, bit-vector or bit-vector set layout. It follows singleton
+tuples down to their member. In particular, a genuine coercion
+write excludes the direct nonempty bit-vector set path of `trAt`.
+`MeetInputs.ready` therefore needs no separate list translation.
+
+`changedWant` follows a successful `expectedV` that changes the
+effective lookup for a fixed unit, key and span. It recovers the
+destination, compatibility and `needsCoerce` from that check, including
+the case where a specialized entry can mask an ordinary write.
+`MeetInputs.ofWrite` uses the writer's source layout to get the
+destination layout. Locating such a writer in the recording run is
+still required.
+
+The local `Rules.meet` now asks for the recorded destination layout,
+a witness that some source needed this coercion, and the recursive
+translation with the current span marked and one less fuel unit.
+Those facts remain open in `effectiveMeet`. The proof of conversion
+success is conditional on them. There are 22 named obligations.
+
+Checkpoint 29 pairs a literal domain's checker and scanner visits.
+`seqLiteralDomainRun` recovers the sequence check, its element type
+and the checker schedule. The domain supplies no expected type, so
+the checker rejects an empty literal even though the scan alone can
+stop there. The control checks that rejection alongside the successful
+empty range.
+
+`Schedule.element` recovers the checker state, expected type and layout
+at each source index. When the checker selected a later sibling as
+the seed, the proof uses its original check and skips the cached entry.
+`SeqPrefix.literal` pairs every index with a scan at the same fuel
+and retains the scan of the suffix. It requires a final sequence type
+read. Agreement with the pattern recording and child translation in
+the extended scope remain open in `sequenceBinder`.
+
+Checkpoint 28 follows the scan across consecutive nonempty literal
+sequence domains. `ScanTrace.seqHeads` reads the actual indexed loop.
+At each binder, `SeqPrefix` gives the name, pattern type, layout and
+positive budget. If the domain is a nonempty sequence literal recorded
+at a sequence type, the scan visited every element two fuel units below
+the binder budget and continued with one less unit for the next binder.
+`ScanTrace.firstSequence` retains the depth of these visits.
+
+This projection requires no assumption about the length of an
+enumerated type or set. Recovering their visits, relating the pattern
+writes to the final reads and applying the child induction in extended
+scopes remain in `sequenceBinder`. The sketch has 22 named obligations.
+
+Checkpoint 27 recovers the first sequence binder from the scan.
+`ScanTrace.firstSequence` proves that the first binder has fuel,
+binds a single name and has a recorded type with a valid layout.
+`SeqHead` uses the binder pattern's own span for this lookup.
+`seqConsRun` recovers the domain check, pattern write and local binding
+from the actual checker run. `seqChecksRun` retains the state after
+each single name so the next domain sees earlier bindings.
+`seqValueDomainRun` recovers the expression check and its set or
+sequence element type. Agreement between the pattern write and final
+read remains part of `sequenceBinder`.
+That obligation still covers the first domain, the children in the
+extended scope and subsequent visited binders. An empty enumeration
+can end the fold early, so the proof makes no claim that the scanner
+visited the entire suffix. The count remains 22 named obligations.
+
+Checkpoint 26 proves the sequence fold given the reads and child
+translations at each visited binder. [BodyExprSequence](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprSequence.lean)
+uses the same `foldTerm` for literal sequences and enumerated domains.
+The latter first enumerate in the outer environment, then read each
+element in the accumulator's scope. `closedLength` proves that quoting
+there still succeeds with the same length. This suffices for every
+index in the fold. It makes no claim about evaluation of the result.
+
+`SeqInputs.term` extends the environment with the accumulator and then
+the source binder. Its recursive premise applies only to nonempty
+inputs. `SeqInputs.translate` starts the fold with the empty sequence.
+The binder-free proof now supplies the leaf of this induction.
+`seqBodyRun` recovers the actual binder, filter and body checks in
+order for any number of binders. The sketch has 22 named obligations.
+For nonempty binder lists, `sequenceBinder` still needs to derive
+`SeqInputs` from those checks and the scan, including binder recordings,
+initial domain enumeration and child translations under extended scopes.
+
+Checkpoint 25 proves translation of sequence comprehensions with
+no binders. `seqLeafRun` recovers the checker states in order, including
+the optional Boolean filter before the projected value. `VisitPath.seqSpace`
+keeps the translator's accumulator separate from source names, tuple
+slots and the receiver. `Descent.seqLeaf` uses the resulting frame for
+both children and handles a literal checked at a bit-vector type directly.
+The scanner pays for entry, the final fold step and the expected type.
+An ordinary child needs its own translation budget as well.
+
+`ScanTrace.setBinders` excludes a set comprehension without binders.
+`ScanTrace.mapBinders` recovers the exact key check and rules out a map
+comprehension without binders, even with an empty tuple key. The sketch
+still has 22 named obligations. The three comprehension obligations now
+require nonempty binder lists, and `mapBinder` requires matching keys.
+
+Checkpoint 24 removes the source-type restriction on nested `Nat`
+destinations. For single-name lets it suffices that the replayed
+destination and effective recording have the same layout.
+`ScanTrace.blockReads` now extracts `NatStep` from the scanner's
+destination path. When there is no recorded coercion, the check applies
+to the actual recorded source type and the replayed destination.
+The context used for conversion diagnostics can differ from the
+translator's extended locals.
+
+[BodyExprNat](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprNat.lean)
+proves `natPartsTerm` by induction on the conversion depth. It uses
+the destination layout for option payloads, set elements and map
+values. For tuples, each indexed field comes from the same zipped
+pair that passed the scan. `natMeetTerm` constructs the result at the
+original layout. This proves translation success. Evaluating the
+generated guard may still reject a negative value. The sketch retains
+22 named obligations, including `nestedBlock` for the remaining layout
+agreement and destructuring cases and `effectiveMeet` for re-entry
+through a recorded coercion.
+
+Checkpoint 23 covered single-name lets whose replayed type mentions
+`Nat` when the destination and recorded right-hand side have the same
+layout and one of three cases applies. `NatStep.term` handles a recorded
+coercion, a scalar `Nat` conversion or an exact source type match.
+`toNatTerm` proves that constructing the checked conversion succeeds
+even when evaluation will reject a negative integer. `natMeetSame`
+uses the equality test at the start of `natParts` for compound types.
+
+[NameRoute](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprReach.lean)
+indexes the extra translation cost. On the destination path the same
+induction hypothesis supplies `trAt` after reserving two more units for
+`trDest` and `trAt`. The suffix still loses just one unit for the name.
+`NameRoute.term` compares the layout from the actual RHS visit with the
+destination layout through the same effective recording. It does not
+assume that source types at those two sites are identical.
+
+Checkpoint 22 extends the nested block induction to any mix of
+unannotated names and names whose replayed type does not mention
+`Nat`. [ScanTrace.blockReads](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprScan.lean)
+extracts the declaration check and the replay comparison from each
+iteration of the nested scan at its actual walk depth. This includes
+the bare `Self` rule via `BodyStmt.replayRead`. The existing `scanVisits`
+obligation still connects the selected root scan to that occurrence.
+
+`BodyStmt.rhsRun` supplies the actual checker expectation and the state
+after checking the annotation. `annotationPreserves` carries the frame
+to that state. `Finish.layout` relates the recorded layout to the result
+after coercion. `DirectAnn.term` uses the replayed type to select the
+direct translation branch of `BodyStmt.letTerm`. That branch needs no
+equality between the replayed and checker types. The selection and scanner are unchanged.
+
+Checkpoint 21 proves nested blocks with any number of unannotated
+single-name lets. `NameVisit` follows the actual binding runs. It charges
+one unit per statement and another for the right-hand side wrapper.
+`NamedLets.translate` obtains the right-hand side layout from the recorded
+type and the site check. Only after translating that expression does
+`Frame.namedLet` use `BodyStmt.Frame.afterName` to extend the environment
+for the suffix. This works with shadowing and preserves the original
+expectation for the tail.
+
+The ICR #7 merge separates pattern testing from binding. Ordered arms
+use `matchPat .testing`. A single name uses `BodyStmt.valueName` and
+destructuring uses `matchBinding`. The proof that temporary names
+remain free follows named struct fields as well as
+tuple components. The checker now sends ordinary matches through the
+guarded arm loop with every guard absent. `plainArmAt` recovers the
+original arm and shows that the coverage filter retains every row.
+`guardedMatchRun` exposes the scrutinee check in a value context. The
+selected scan rules out that expression via `Scanned.notGuarded`.
+The checker records Result continuations separately in `ResultTrace`.
+
+Checkpoint 20 narrows `nestedBlock` to blocks with a nonempty statement
+prefix. The count stays at 22 named obligations. For a block with only a
+tail, `emptyBlockRun` recovers the checker input after scope entry, the
+tail's full value under the original expectation and the state at scope
+exit. `Descent.emptyBlock` applies the induction hypothesis in that scope
+and uses `BodyStmt.valueNil` and `BodyStmt.valueBlock` to account for the
+two translation steps. The remaining case needs to translate each let and
+extend the frame for the suffix.
+
+Checkpoint 19 removes `atomLayout` from the case split, leaving 22 named
+obligations. The checker requires `ctxIsModelConst` for a bare model atom.
+[BodyExprContext](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprContext.lean)
+derives its negation from the actual parameter installation selected by
+`CommittedEntry`. This works for both graph and state recordings.
+[BodyExprVisitContext](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprVisitContext.lean)
+follows that fact through successful statement prefixes and child visits.
+A tuple, an out-of-order collection seed, a right-first comparison and a
+match arm can all change the checker state before the selected child.
+The proof uses the context of the resulting state at each edge.
+
+Checkpoint 18 discharged `operandBindings`, leaving 23 named obligations.
+The same proof removes the negative probe premise from `checkedReached`
+and the local effects premise from `PatternFacts`.
+
+* [BodyExprLexical](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprLexical.lean)
+  tracks the owner's identity and the checker body. A binding operation may
+  extend the innermost scope. Its projection after leaving that scope must
+  still agree with the caller's. Ordinary expressions preserve the entire
+  body. The proof keeps the reference state across reads and writes,
+  including writes based on an earlier snapshot.
+* [BodyExprRestores](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprRestores.lean)
+  proves this property by induction on checker depth. It handles
+  `letPatternAt` separately from `matchPatAt`. The shared `Pass.step`
+  supplies the current unit, recording flag and static mode.
+  `exprPreserves`, `innerPreserves` and `probePreserves` apply to actual
+  successful runs. `armPreserves` composes entry, pattern, body and exit.
+  These results leave cache and recording table changes unconstrained.
+
+Checkpoint 17 covered membership, the last binary operator.
+`rangeRecording` replaced the whole `membership` case.
+
+* `memberRun` recovers the four successful checker paths. A nonempty
+  set of untyped literals first probes the element with Int. A
+  bit-vector result ends the probe at `exprInnerAt` and fixes the
+  width of the literals. Otherwise the checker finishes `expectedV`.
+  A container that needs context takes its type from the element.
+  A self-typed container runs first and supplies the element type.
+* `Descent.memberTerm` uses these checks in their original order.
+  `Finish.probe` retains the inner-only check. `exprPreserves` supplies
+  the frame for the element when the checker runs the container first,
+  even if translation bypasses that container. Ordinary sets use the translated
+  value. A nonempty bit-vector set goes straight to `trListAt`.
+  `ScanTrace.budgetAt` derives the list budget from either scan path.
+* For a range, `trBinary` reads both operand spans for a bit-vector
+  width before translating the bounds directly. The checker types the
+  range as a set of integers, but the scan visits only its endpoints.
+  `RangeRecording` requires the final width lookup at that skipped
+  container to be empty. The existing `TypeHistory` applies to value
+  visits. It does not provide this lookup.
+
+Checkpoint 16 removed `RootLookup` and `RecordingModes` from
+`checkedReached`. It left lexical restoration as a single obligation
+for operands and direct collection slots.
+
+[BodyExprTyped](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprTyped.lean)
+recovers the first pair and each subsequent accumulator from the checker
+for subtraction, union, intersection and concatenation. `TypedOp.recover`
+accounts for both the ordinary binary case and the flattened chain.
+The first pair can use a supplied set or sequence expectation, infer from
+the right, or check the left first and join a sibling. `TypedOp.values`
+classifies the supported target layouts, including bit-vector subtraction,
+bitwise OR and bitwise AND. It also proves that combining the operands
+preserves the checker state. `joinedState` handles the separate sibling
+join.
+
+`Descent.typedSpine` passes the checked frame forward and the required
+layout back through the chain. Only actual operand checks can use the
+smaller-depth hypothesis. `typedBinary` pays the extra level for a
+bit-vector left operand even when only the right span has a recording.
+The four operators now use `Descent.typedTerm` and are excluded from
+`Pending`. The proof establishes translation success under the visit,
+scan and recording premises.
+
+For a joined sibling, `Descent.typedSibling` applies `innerPreserves`
+directly to the inner check. It uses `joinedState` to recover the frame
+after the join without introducing another `expectedV` step.
+
+`typedPrefixRecording` remains open. It excludes an effective coercion
+or bit-vector read at a skipped prefix. ICR #6 preserves slots after
+actual checks. A flattened prefix has no check of its own.
+
+Checkpoint 15 discharged `subsetLeft`. `Descent.subsetLeft` recovers the left operand's checker
+input in all three cases of `PairOrder`. When the right operand runs
+first, its lexical effect transports the frame. The sibling join
+preserves the left layout. `VisitPath.subset` keeps that checked visit
+and its comparison fuel under the right set's temporary. The proof
+uses `VisitPath.subsetSpace` and `Frame.temporary` to descend with
+the extended target environment.
+
+`VisitPath.noOpaque` follows each path back to a successful model check.
+The shared `BodyHistory.Pass.noOpaque` theorem then gives an empty list
+of opaque types at the final state. This supplies visibility for
+constructors, stored fields and match scrutinees. `RetainsType` asks
+only for stability of the relevant nominal row, which follows from
+`Pass.Tables.rows` once the checker interval to the final state is
+known. `RetainsType.declaration` rules out an out-of-bounds default
+for struct and variant reads. The interval itself remains open.
+
+Checkpoint 14 narrowed two obligations. `patternFacts` and `scanVisits` replace
+`patternHistory` and `scanPathBudget` respectively.
+
+* [BodyExprScope](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprScope.lean)
+  derives `VisitPath.matchScope` and `VisitPath.entrySpace` from the
+  request root, statement prefix and expression edges. The proof tracks
+  source names, the receiver and the tuple and let slots through pattern
+  writes. Match and map temporaries cannot overwrite these bindings.
+* [BodyExprReach](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprReach.lean)
+  proves `Prefix.restore` by induction on the actual checker prefix.
+  Each completed arm restores the incoming frame. `RowAt.mode` recovers
+  the static mode directly from the pattern run.
+* `pickedArm` recovers the source pattern and body together from a
+  successful `ctorArm` search. `flatLeaf` follows nested alternatives.
+  `ArmHistory.flat` recovers a checked row and proves agreement without
+  field writes for wildcards and bare constructors. The latter uses the
+  ICR#4 lookup premise to exclude a whole-value binder. Only named and
+  positional payloads need `PayloadHistory`.
+
+Checkpoint 13 proved `ScopedDescent.matchBranches` for uncoerced value
+matches. Its checker premises contain no assumption that a branch body
+translates.
+
+Checkpoint 12 supplied `Descent.matchTerm`, which translates the scrutinee
+by induction with one less unit of fuel. `TypeHistory` identifies the
+recorded type up to narrowing Int or a range to Nat. For each selected
+source arm, `ArmSchedule.atArm` now recovers the checker prefix, fresh
+scope, pattern run and checked body with its original expectation.
+`VisitPath.arm` carries the parent match, this row, the actual pattern
+context and the scanned body budget. Both matchers apply the same
+smaller-depth induction hypothesis in the resulting environment.
+Direct bit-vector literals use the existing `trAt` shortcut.
+
+* [Ordered matching](../../formal/Pipeline/Pipeline/Surface/Tr/Families/Match.lean)
+  expands alternatives in place. `ArmHistory.prepare` uses
+  `BodyStmt.Guard.checked` to build the test, its lets and the body frame
+  under the scrutinee temporary. `QueueScan.ordered` proves that a
+  wildcard or a binding can stop without the suffix. This also covers
+  Bool, for which `BoolArms.ordered` gives a specialized rule.
+* [Flat matching](../../formal/Pipeline/Pipeline/Surface/Tr/Families/Flat.lean)
+  uses the checked field type for constructor lookup, as shared by
+  ICR#4. `matchPayloads` aligns constructor and payload layouts.
+  `FieldWrites.install` constructs the projections and extends the frame.
+  `FlatScan.chain` derives coverage or propagates a completed refusal
+  through earlier successes. Only a non-fuel refusal permits ordered
+  retry after a flat attempt.
+
+`patternFacts` still needs the local pattern and body effects above,
+constructor lookup agreement and a replay of expanded alternatives
+exporting the bindings used by the shared body.
+Selected payloads need agreement of the field indices and visible names
+with the checker. `scanVisits` is discussed below. Action matches are
+outside this value rule.
+
+Checkpoint 11 replaces `lessOrSubset` with `subsetLeft`. For an
+uncoerced `<=`, `lessRun` derives Bool and classifies the checked pair.
+Given the common layout and the induction premises, `Descent.lessTerm`
+selects integer, bit-vector or subset translation. Both operands get
+a `Ready` budget of `n-3`, so `trAt` gets `n-2`.
+
+For a subset test the translator binds the right set to `subsetS`.
+`subsetBinary` proves that the generated element `subsetX` is distinct,
+checks both variable reads and constructs the quantified membership test.
+`SubsetLeft` describes translation of the left set under that binding
+at the next temporary depth. A non-set layout rules out its premise,
+so the numeric branches need no lifting.
+
+Checkpoint 10 removes the separate `bitDigits` obligation. Both the
+literal and unary-minus cases use `PathBudget.digits`. Checkpoint 14
+recovers the exact prefix test from a successful scan of the literal.
+
+The field case splits into two obligations. `fieldOwner` needs row stability
+for an unlisted owner on a hit, or agreement between the effective resolution
+and the terminal write on a miss. `derivedField`
+still needs the selected method, receiver and inline body. Given the
+recording laws, `Descent.storedTerm` derives the base translation by
+induction and projects the checked slot.
+
+Checkpoint 9 derives the tuple-base and negation results from the type
+write, a shared history law and the scan checks.
+
+### Expression proofs used by the family composition
+
+[BodyExprCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprCases.lean)
+enters `Cases.translate` with `ExprReached` and uses `BodyUse` inside
+the induction. This retains the actual sibling join on the right of a
+left-first pair. Both continuations supply `Finish.layout`, so direct
+translation only needs to split on the effective coercion lookup.
+
+The composition uses the same `TypeHistory`, scan and collection frame
+premises as the local proof. It derives the tuple and negation reads and
+calls the checked rules for all binary operators, sequences, sets, maps
+and value matches. `Cases.translate` generalizes the environment and context
+as it descends. `Cases.nested` supplies the rules only under reached pattern
+scopes, named let prefixes in standalone and then blocks, guarded map
+entries, sequence accumulators, computed spreads and the left operand of
+a subset test.
+`Rules.branches` supplies `MatchHistory`. Checkpoint 15 removes
+`Rules.subset`.
+[WholeBodyFamiliesTest](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
+excludes `eq`, `ne`, `le`, sequence, set, map and match cases from `Rules.remaining`.
+It also proves `SubsetLeft` for any non-set read and checks that a
+leading Boolean wildcard can ignore an arbitrary suffix.
+The map result concerns translation success only, as discussed under
+#493 below. Both proofs use `FieldRecording` and derive the projection.
+The composition still assumes path observations, and generic paths with
+a member remain pending there.
+
+### What remains for value paths
+
+`ResolutionAt.read` proves the effect of a terminal `noteRes` on the
+path span, which can differ from the expression span. Ordinary writes
+replace the entry. Instance and synthetic writes keep an existing
+entry, so the proof uses absence of a conflict to recover its identity.
+`VisitPath.bodyRecording` supplies the caller unit and active key.
+`pathRecorded` still requires conflict freedom for instance writes
+and agreement of the slot with the final effective read.
+`constReplay` still needs the write to survive `constTyAt`, as well
+as the value unit, bound owner and substitution-indexed cache for
+translating the constant.
+
+`VisitPath.noModelConst` rules out a direct atom resolution in a selected
+callable. The separate `atomTerm` lemma constructs a literal at its base
+plus index given an atoms declaration. A model constant can still use
+that branch. This does not resolve `constReplay`.
+
+`ctorTerm` covers ordinary and generic paths. Both pay the extra step
+for `trPath` in the local `PathBudget` premise. `variantAfter` shows the
+constructor list can be read at the actual body exit. `ctorPayload`
+still needs a stable row for unlisted owners under substitution. Checkpoint 54
+derives the global entry facts. Generic members get the bound directly from
+`findIdx?`. `RetainsType.constructors` uses the bound to exclude a
+missing constructor list. It recovers the declared variant or the
+built-in option constructors. `DeclaredCtors.payload`
+derives every payload layout and `nullaryAt` injects the selected
+Boolean placeholder even when other constructors take fields. These
+are conditional translation results. The frozen reachability judgment,
+selection and limits are unchanged by the expression proofs.
+
+### Other recording obligations
+
+[BodyExprWrites](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprWrites.lean)
+proves `innerSlot` directly from `exprInnerAt`. A successful ordinary
+recording installs the intrinsic type in `tyAt`. A keyed instance or
+synthetic recording uses `monoTy`. On a disagreement it keeps the old
+type and flags `monoClash`. The new `siteNoClash` proof excludes a
+conflict at the selected key in the final state.
+
+`VisitPath.innerRecording` supplies the caller unit and active key.
+Outside the covered statement slots, `typeHistory` must still show
+conflict freedom for keyed writes and agreement with the final effective
+lookup, including under range substitution. `ExitSlot.typeAt` accounts
+for literal narrowing between the inner write and the end of the check.
+Neither persistence nor lookup stability follows just from `innerSlot`.
+
+* `TypeHistory.layouts` derives `LayoutRecording` because narrowing
+  preserves the layout. `finishRead` also uses `siteLayout`. On a direct
+  visit, `BodyUse.directRead` and `collectionRead` recover the layout for
+  map, sequence and set translation. Indexing uses the base layout.
+* `TypeHistory.unhinted` recovers the exact type for an operand checked
+  without an expectation when narrowing is impossible. This proves
+  `BaseRecording` for tuple components. A singleton tuple has the same
+  layout as its element, but `checkTy` needs the actual field list.
+* `Descent.notTerm` uses the same argument for bit vectors. The selected
+  scanner tests the effective operand type. Exact recovery would make
+  that test true and stop the scan at `BitNot`. The proof therefore
+  eliminates bit-vector negation without assuming a Boolean operand.
+
+[ScanTrace.budgetAt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprScan.lean)
+derives `PathBudget` from scan evidence at the visited occurrences. It
+recovers the site check, positive fuel, the extra path step, bit digits,
+the bit-vector negation guard and the list terminator for tuples, maps,
+sets and sequences. For an empty sequence the checked layout must be a
+sequence. For empty braces the layout must be a set or map. The proof
+uses the same recorded type as the scanner and translator.
+
+`scanVisits` still needs the correspondence between the selected walk
+and each visit, plus agreement of the flat probes and ordered retries
+with `ArmScan` after the scrutinee. `VisitScan.expected` allows the
+fixed-width literal shortcut in `AtTypeScan`. The shortcut checks a
+site without entering the value walker, so any path that also needs
+the value must justify positive remaining fuel separately.
+
+Each `SlotPath` carries a checker prefix from the parent visit. A
+fixed-width integer or negated integer can use `BVLiteral.argument`
+without a recursive value visit. `exprPreserves` transports the lexical
+frame for the next slot in either case.
+
+### Equality fuel and #440 round 13
+
+At `5dc93b0f` the scanner used
+`Check.isBv` on the source type while `bvAt` used the translated
+layout. A single-field `State { x: u8 }` has a bit-vector layout.
+For `(self, true).0 == self` and `!=` the translator spends an extra
+unit on the left operand. With eight units at the comparison the
+tuple receives three, so the two-element tuple cannot finish.
+The old scan gave it four and accepted the expression.
+
+The expression control checks both operators with a recorded receiver.
+For a u8 field translation exhausts fuel at eight and succeeds at nine.
+For a Bool field it exhausts fuel at seven and succeeds at eight.
+
+Round 13 (`6a7c77c6`) makes the scan consult the operand layouts.
+The [graph controls](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L1439)
+place the comparison after 986 Boolean literals in a sequence bound
+by the first unannotated predicate let. For both operators the u8
+case must hit `bodyFuel` at the last tuple element. With 985 literals
+the scan and translation must succeed. An Int field also fits at
+986. Running these graph controls against the scanner at `899e6965`
+reproduced the two eight-unit failures. All six cases passed with
+the scanner at `6a7c77c6`. The general proof that the scan supplies
+the budget at every visited position remains open.
+
+### Recursive translation budgets
 
 The local induction asks for both parts of `Ready` together. A parent
-can call `tr` or use one additional unit of fuel for `trAt`. The latter
-translates a nonempty set of bit vectors from its elements. That part
-of the induction remains in `setElements`. For a fixed-width integer
-key, `BVLiteral.argument` handles the positive and negated literal forms
-without requiring a recursive value visit.
+can call `tr` or use one additional unit of fuel for `trAt`. For a
+nonempty set of bit vectors the second path calls `trListAt` directly.
+`Descent.setTerm` proves success at both list budgets using the same
+checker schedule. It needs no general fuel monotonicity assumption.
 
 [BodyExprWrites](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprWrites.lean)
 isolates the remaining `flatArithmeticRecording` argument.
@@ -136,7 +2150,8 @@ skipped subtree. `Trace.otherSite` proves that both recording wrappers
 preserve the ordinary and instance type and coercion entries at any
 different unit or span. `ArithSpine.otherSite` composes this result in
 checker order. `flatAt` then derives absence of an effective coercion
-and bit width from three facts still needed about the recording history.
+and bit width from three sufficient conditions on the history.
+Checkpoint 74 now uses a direct proof for the active slot instead.
 
 * All four entries are empty on entry to the skipped subtree.
 * Each actual operand writes at a different key and its intrinsic body
@@ -147,18 +2162,122 @@ and bit width from three facts still needed about the recording history.
 the run to its source occurrence remains open, including writes made
 while checking other declarations and instances.
 
-Other shared obligations include `scanPathBudget`, `operandFrame`,
-`booleanMeet`, `effectiveMeet`, `numericRecording`, `bitDigits`,
-`localResolution` and `bitNotRecording`. The remaining constructor cases
-name their own obligations. The selected paths still need extension through
-later suffixes, nested bodies and calls with active signatures. The example
+Other shared obligations include `scanVisits`,
+`booleanMeet`, `effectiveMeet`, `typeHistory` and `pathRecorded`.
+The remaining constructor cases name their own obligations.
+The merged visit paths include predicate tails, ordinary action returns,
+guards and pattern guards at reached statement suffixes. Nested bodies
+and calls with active signatures still need coverage. The local example
 exports no soundness theorem. The three whole models remain regression
 targets for the general proof.
 
-`experimental-whole-batch` builds `BodyExpr` and runs
+`experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 93 named results for dependencies outside `propext`,
-`Classical.choice` and `Quot.sound`. The unfinished example is excluded.
+It checks 272 named results for dependencies outside `propext`,
+`Classical.choice` and `Quot.sound`. The unfinished
+[expression sketch](../../formal/Pipeline/scripts/WholeBodyExprSketch.lean)
+is separate from the gated modules.
+[WholeBodyExprFramesTest](../../formal/Pipeline/scripts/WholeBodyExprFramesTest.lean)
+checks ten frame and context results separately. It verifies that a bare
+atom resolves in a model constant and is rejected after a let in a function
+or action. A tuple let, a match arm and
+a negative action probe exercise a Bool shadow of an outer Int. The
+outer Int must return, the inner Bool recording must survive and neither
+the second tuple name nor the internal tuple slot may escape.
+
+A nonempty literal before another binder requires at least two units
+for the binder loop. The control recovers the second recording and
+all first-domain visits. An empty literal with just one unit requires
+no suffix evidence, even with more binders in the source.
+
+The first-binder proof controls exclude a tuple pattern and a name
+with no pattern recording. A single name with a recorded type and a
+successful layout retains the domain and suffix obligations.
+A two-binder control follows the second domain through the final
+pattern write and binding, with the exact outgoing checker state.
+
+The sequence fold controls preserve the order and duplicates in
+`[2, 1, 2]`, enumerate a closed set as `[1, 2]` and produce `[]` for an
+empty inclusive range. The observed fuel boundaries are six, eight
+and six units respectively.
+
+The sequence comprehension controls evaluate a singleton with no
+filter and with a true filter, and an empty result with a false filter.
+All three need four units of fuel. With an expected `u8` element, a
+literal needs three units without a filter and four with one. Each
+control checks failure one unit below the boundary. The checker rejects
+an integer filter. Proof controls exclude empty binder lists and
+mismatched map keys from the remaining cases.
+
+The block controls check the result of one and two nested Boolean blocks
+at three and five units of fuel. An empty sequence inside a block uses
+the expected element type from the enclosing expression and succeeds at
+four units. All three controls require fuel exhaustion one unit below
+the successful budget. A fourth test shadows `x` with its own negation.
+The right-hand side must see the old value and the tail must see the
+new one. It evaluates to true at eight units and exhausts fuel at seven.
+The same test with two `Bool` annotations has the same boundary. A
+`u8` annotation narrows an integer literal and the resulting block needs
+five units. A `Bool` annotation on that integer fails in the checker.
+The proof controls exclude a replayed `Bool`, an integer-layout `Nat`
+and an exact `Seq<Nat>` binding from `Pending`. A crossed `Bool` recording
+cannot justify a `Nat` destination. A narrowed literal uses six units
+of fuel. A singleton sequence at `Seq<Nat>` and a second let that binds
+an integer variable at `Nat` each need nine. For the latter, both
+signs translate with a recorded conversion. Evaluation returns one
+for the positive input and an error for the negative input.
+
+A `Set<Int>` recording now suffices for a `Set<Nat>` destination in
+the proof control. A tuple of an option, a set and a map needs three
+levels of conversion depth. At two, the scan returns `natDepth` and
+`natParts` runs out of fuel. At three the generated tests cover all
+three payloads. Negative inputs fail separately at each position,
+and a negative integer map key is preserved.
+
+The typed-chain controls exercise inferred and expected empty operands,
+reject pairs of untyped empty operands and check skipped bit-vector
+prefixes at the translation fuel boundary. The membership controls check
+both literal probes, empty braces, a typed bit-vector set, both range
+endpoints and rejection of a mistyped element. A separate proof excludes
+all 21 binary operators from `Pending`.
+The match controls evaluate both outcomes of a Boolean match whose
+first arm is an empty sequence typed by a later wildcard. A separate
+control puts interface metadata only on the later arm and checks that
+the match keeps the first arm's metadata. The fuel boundaries are eight
+for the sequence match, four for an early wildcard, five for a bound
+name and eight for nested alternatives. Each control checks exhaustion
+one unit below the boundary. Missing coverage and incompatible bodies
+exercise checker rejection.
+
+The payload controls use the singleton spelling `leaf::A` in a
+`Some` pattern with an outer local of the same name. At Bool the
+field shadows the local. At `leaf::V = A | B` the flat probe accepts
+`None` and declines the nested constructor in `Some`. Ordered matching
+then tests `A` and the body reads the outer local. The controls evaluate
+all three inputs for each type at fuel five and nine respectively and
+require exhaustion one step below each boundary.
+
+The digit controls cover signed and separated magnitudes, unary minus
+and suffixes with no leading digit. They use checked ASTs, including
+spellings the source lexer need not produce.
+The field controls exercise single, first, middle and last slots at the
+fuel boundary. A stored Bool takes priority over a derived Int of the
+same name. Removing the slot makes the checker record the function on
+the field identifier alone. Removing both declarations fails checking.
+The intrinsic controls check Int to Nat narrowing, singleton tuple reads
+and a conflicting u8 write after Bool in ordinary, instance and synthetic
+modes. The graph controls in `WholeBodyLimitsTest` compare Boolean and
+u8 negation in a checked helper called by the initializer. Only the u8
+case should hit `BitNot` at the operator and fail translation.
+The path controls check shadowing of an outer binding and a function,
+rejection of the bare function, separate expression and path spans,
+repeat writes, conflicting writes and another owner's fallback in
+ordinary, instance and synthetic modes. They also check the model
+atom offset and reject the same atom in a function. For
+`Choice<Int>`, the generic and ordinary forms select `Empty` after
+`Value(Int)`. The script rejects a missing payload and checks the
+two-step translation boundary for both forms and for `None`.
+
 The same script runs integer comparisons and checks both operand orders
 for a u8 literal paired with an unsuffixed integer. It checks the recorded
 operand and result types, the translated type and rejection of mismatched
@@ -170,6 +2289,51 @@ at a skipped add and the u8 width of the translated chain. Projection
 controls exercise middle and final tuple slots, a sequence offset,
 a u8 map key and a set of u8 values as a map key. The checker rejects a past-the-end
 component and Boolean indices into both numeric domains.
+
+For both equality operators the controls check u8 literals on either
+side, an unsuffixed integer against an Int sum, and two sequences.
+With a singleton on the left and an empty sequence on the right,
+translation takes six units of fuel. Reversing them takes seven.
+Both fail one unit below the boundary. In the option control the
+standalone check of an `Option Nat` path against `Option Int` records
+a coercion. The same path as the right sibling retains its intrinsic
+type with no coercion write. Both comparisons translate to Bool.
+The checker rejects Bool against Int and i8 against u8.
+
+The `<=` controls check the evaluated Boolean at the fuel boundary
+and exhaustion one unit below it. Integers and mixed u8 comparisons
+in both orders use four units. Singleton sets and an empty set on
+either side use seven. A subset test inside the left set of another
+uses thirteen. The checker rejects Bool operands and mixed u8 and i8.
+
+The collection controls check exact translation fuel and one unit less.
+A sequence with a Nat expectation records a narrowed element and
+translates to a sequence of Int. A separate index control uses a
+Nat key and a Nat result with an Int layout for each.
+Other controls cover typed empty collections, independent u8 keys and i16 values,
+a nested sequence whose second element supplies the first element's type,
+and both translation paths for a set of u8 values. Missing context and
+incompatible siblings exercise checker rejection. For `[[], true]` the
+checker instead records Bool for the inner sequence. Translation fails
+at that site. The existing [limit controls](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
+exercise `EmptyLiteralType` on empty sequences and sets at Int.
+
+## Map translation and [#493](https://github.com/vrai-lang/vrai/issues/493)
+
+`Descent.entries` and `Descent.mapTerm` prove **translation success**.
+Given the checked rows, the induction and frame premises, sufficient
+fuel and the required layout and lookup facts, the translator returns
+a term of the indicated map type. These results make no claim about
+agreement with Spock on the value or evaluation errors of map literals.
+
+After #500 the value may be translated under a temporary containing
+the map prefix and key. `Frame.temporary` preserves the visible bindings
+and `VisitPath.guarded` retains the checked row and the original fuel.
+The [control](../../formal/Pipeline/scripts/WholeBodyExprTest.lean)
+checks that both TypedTLA and SpockIR reject `{1 -> 10, 1 -> 20}`
+at evaluation and return both entries when the second key is `2`.
+`DuplicateKeyFailure` remains a separate, unproved evaluation property
+for arbitrary computed keys. The translation proof does not assume it.
 
 ## Receiver lookup sweep
 
@@ -256,7 +2420,7 @@ relating the two traversals and their active signatures.
 ## Constructor enumeration
 
 Comparing [`ExprKind`](../../formal/Surface/Surface/Syntax.lean#L58)
-with the outer alternatives of [`exprBodyAt`](../../formal/Surface/Surface/Check/Expr.lean#L725)
+with the outer alternatives of [`exprBodyAt`](../../formal/Surface/Surface/Check/Expr.lean#L776)
 gives the same 37 constructors. Repeated `any` and `quant` alternatives
 count once each. The table is a source audit, not a proof.
 
@@ -266,7 +2430,8 @@ count once each. The table is a source audit, not a proof.
 | Reads and projections | `path`, `genericPath`, `selfValue`, `field`, `component`, `index` |
 | Operations and calls | `unary`, `binary`, `range`, `call`, `method` |
 | Static literals rejected in ordinary bodies | `floatLit`, `charLit`, `strLit` |
-| Rejected as values | `hole`, `guardedMatch`, `try_`, `within`, `any`, `random`, `closure`, `lambda` |
+| Excluded by the value scan | `guardedMatch` |
+| Rejected by the ordinary value checker | `hole`, `try_`, `within`, `any`, `random`, `closure`, `lambda` |
 | Products, collections and binders | `tuple`, `set`, `setOf`, `map`, `mapOf`, `seq`, `seqOf`, `quant` |
 | Record, branch and block interfaces | `struct`, `if_`, `match_`, `block` |
 

@@ -1711,6 +1711,11 @@ private def helperAtInit (name result : String) (body : Expr)
 
 #eval helperAtInit "seed" "Nat" (rangeLit 1 531)
 #eval helperAtInit "init" "Nat" (rangeLit 1 531)
+-- A checked bit-vector not is a limit at the operator, before trAt
+-- requests Bool for the operand. Boolean not uses the same call edge.
+#eval helperAtInit "seed" "Bool" (.mk (.unary .not (.mk (.bool true) ⟨532,536⟩)) ⟨531,536⟩)
+#eval helperAtInit "seed" "u8" (.mk (.unary .not (.mk (.bitVec "1u8") ⟨532,535⟩)) ⟨531,535⟩)
+  (some (.bitNot, "translator: an expression has the wrong type"))
 #eval helperAtInit "seed" "u64" (.mk (.int 9223372036854775807) ⟨531,550⟩)
 #eval helperAtInit "seed" "u64" (.mk (.int 9223372036854775808) ⟨531,550⟩)
   (some (.bitDigits, "translator: Int literal out of range: 9223372036854775808"))

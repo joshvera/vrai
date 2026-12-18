@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyExpr
+import Pipeline.Surface.Tr.Whole.Records.BodyExprCases
 
 /-! Ungated expression induction sketch for F0019, #440. Each placeholder
 names a remaining obligation. The gate checks the completed rules in
@@ -20,47 +20,53 @@ set_option maxHeartbeats 1000000 in
 example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ cx τ) :
     ∃ t, tr (k+1) Φ Γ cx e = .ok ⟨τ,t⟩ := by
   refine (bodyInduction visit.selected visit.body (fun i b x w r z => ∀ y q n f g c t,
-    ExprReached rs i b x w r z y q (n+1) f g c t →
-    Ready (n+1) f g c x t) ?_ result out k Φ Γ cx τ visit).1
+    BodyUse rs i b x w r z y q (n+1) f g c t →
+    Ready (n+1) f g c x t) ?_ result out k Φ Γ cx τ visit.useBody).1
   intro depth b kind s w r z checked spans ih value last n Φ Γ c target reached
-  have projection : PathBudget rs c ∧ (∀ x arms, kind = .guardedMatch x arms →
-      ∃ j, BodyLimits.Scanned j c (n+1) (.value (.mk kind s))) := by
-    sorry -- [scanPathBudget] recover the site, fuel and guarded-match visit from the root scan
-  obtain ⟨budget,guarded⟩ := projection
-  have stable : PathStable rs c := by
-    sorry -- [operandFrame] restore scope, owner and recording mode after a successful operand
-  have clean : LogicPlain rs c := by
-    sorry -- [booleanMeet] no effective coercion on Bool or unrecorded chain intermediates
-  have go : Descent rs depth Φ Γ c :=
-    ⟨reached.selected,reached.scan,reached.functions,budget,stable,
-      fun i le b x w v m y z n τ h => ih i le b x w v m h.body y z n Φ Γ c τ h⟩
-  by_cases direct : c.wantAtRec c.unit s = none ∧
-      Front.lay st Front.layDepth r.ty = some target
+  have scans : ∀ scope, ScanTrace rs scope := by
+    sorry -- [scanVisits] project the selected walk to each visit (including #440 round 13) and align flat probes and ordered retries
+  have budgets : ∀ scope, PathBudget rs scope := fun scope => (scans scope).budgetAt
+  have budget : PathBudget rs c := budgets c
+  have bounds : ∀ scope, DirectLiteralBounds rs scope := by
+    sorry -- [bitDigits] recover the target width and signed bounds at immediate trAt slots
+  have atScope : ∀ cx Δ, Descent rs depth Φ Δ cx := fun cx Δ =>
+    ⟨reached.selected,reached.scan,reached.functions,budgets cx,bounds cx,
+      fun i le b x w v m y z n τ h => ih i le b x w v m h.finish.body y z n Φ Δ cx τ h⟩
+  have go := atScope c Γ
+  have rawLayout := (reached.finish.layout st Front.layDepth).symm.trans reached.layout
+  have sites : ∀ scope, VisitSites rs scope := by
+    intro scope
+    apply VisitSites.ofNested
+    intro i start x hint fuel path nested outside child post slot
+    sorry -- [typeHistory] lift nested inner checks through remaining parents and flattened prefixes
+  have histories : ∀ scope, TypeHistory rs scope := fun scope =>
+    VisitSites.history (sites scope) reached.selected reached.scan
+  have history : TypeHistory rs c := histories c
+  have recording : LayoutRecording rs c := history.layouts reached.selected budget
+  have read : RecordedLayout c s target := reached.directRead recording rawLayout
+  by_cases plain : c.wantAtRec c.unit s = none
   case neg =>
-    sorry -- [effectiveMeet] effective coercion write or absence, met re-entry, conversion and NatDepth
-  obtain ⟨plain,rawLayout⟩ := direct
-  have recording : ScalarRecording rs c := by
-    sorry -- [numericRecording] effective scalar class and width survive ordinary and instance writes
+    obtain ⟨dst,want⟩ := Option.ne_none_iff_exists'.mp plain
+    have inputs : MeetInputs n Φ Γ c (.mk kind s) target dst := by
+      sorry -- [effectiveMeet] coercion write provenance, destination layout and marked re-entry
+    exact inputs.ready reached.path.unmet reached.site read want
+  have clean : FlatBoolean rs c := by
+    apply booleanOfWrites reached.selected (sites c) reached.finalState
+    intro i b op l r sp w n z path flat tree queued overlap
+    sorry -- [booleanMeet] exclude ordinary coercions at omitted formula-shaped queued methods
   have flat : FlatArithmetic rs c := by
-    intro i b op l r sp w n path kind
-    obtain ⟨_,_,_,_,tree⟩ := path.skippedArithmetic kind
-    apply flatAt tree
-    sorry -- [flatArithmeticRecording] prefix vacancy, operand body separation and later write stability
-  have bases : BaseRecording rs c := by
-    sorry -- [baseRecording] effective tuple, map or sequence type at a base checked without expectation
-  have numeric : NumericSite kind → NumericRead c s target := by
-    intro num
-    obtain ⟨t,ty⟩ := numericScalar num checked
-    obtain ⟨σ,lay,read⟩ := scalarRead recording reached.path reached.toTrace reached.finalState
-      reached.site ty
-    rw [scalarLayout ty,lay] at rawLayout
-    cases rawLayout
-    exact read
-  have digits : Digits rs c := by
-    sorry -- [bitDigits] recover checked literal bounds and suffixes, including direct index keys
+    apply flatOfWrites reached.selected (sites c)
+    intro i b op l r sp w n path kind queued overlap
+    sorry -- [flatArithmeticRecording] exclude plain writes at omitted formula-shaped queued methods
+  have flatTyped : FlatTyped rs c := by
+    sorry -- [typedPrefixRecording] no effective meet or bit-vector read at a skipped typed prefix
+  have writes : PathRecording rs c := by
+    sorry -- [pathRecorded] terminal slot and final read agree, with no instance conflict
+  have ctors : CtorRecording rs c := by
+    sorry -- [ctorPayload] preserve unlisted constructor owner rows through substitution
   by_cases setForm : ∃ es, kind = .set es
   · obtain ⟨es,rfl⟩ := setForm
-    sorry -- [setElements] sibling join, EmptyLiteralType and trAt on nonempty bit-vector sets
+    exact go.setTerm plain reached.toFrame reached.path checked rawLayout (collectionRead read)
   apply readyOfValue (e := .mk kind s) setForm
   suffices ∃ σ, Front.lay st Front.layDepth r.ty = some σ ∧
       ∃ t, tr (n+1) Φ Γ c (.mk kind s) = .ok ⟨σ,t⟩ by
@@ -73,71 +79,92 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     obtain ⟨_,ty,h⟩ := checkedBool (Φ := Φ) (Γ := Γ) (k := n) checked plain
     exact ⟨.bool,by rw [ty] <;> rfl,_,h⟩
   | int _ =>
-    exact ⟨target,rawLayout,integerTerm checked rawLayout (numeric trivial) plain (digits.valid reached.path)⟩
+    exact ⟨target,rawLayout,integerTerm checked rawLayout read plain (PathBudget.digits budget reached.path)⟩
   | bitVec _ =>
-    exact ⟨target,rawLayout,suffixTerm checked rawLayout (numeric trivial) plain (digits.valid reached.path)⟩
+    exact ⟨target,rawLayout,suffixTerm checked rawLayout read plain (PathBudget.digits budget reached.path)⟩
   | selfValue =>
     obtain ⟨x,τ,name,layout,bound⟩ :=
-      reached.selfPresent (Δ := Γ) (fun _ _ bound => bound)
+      reached.toFrame.selfPresent (Δ := Γ) checked (fun _ _ bound => bound)
     exact ⟨τ,layout,_,receiver plain name bound⟩
   | path p =>
-    cases resolution : c.resAtRec c.unit p.span with
-    | none => sorry -- [pathRecorded] reached path resolution write survives ordinary and instance fallback
-    | some res =>
-      cases res with
-      | local_ name =>
-        have binding : ∃ info, (b.body.scopes.findSome? fun sc => sc.lookup name) =
-            some (r.ty,info) := by
-          sorry -- [localResolution] effective local agrees with the checker lookup at this occurrence
-        obtain ⟨info,visible⟩ := binding
-        have enough := (budget reached.path).2.2.1 p rfl
-        cases n with
-        | zero => omega
-        | succ m => exact lexicalRead reached.toFrame plain resolution visible
-      | const key => sorry -- [constReplay] constant value unit, bound owner and substitution-indexed const cache
-      | atom => sorry -- [atomLayout] scoped model atom identity and declared layout
-      | ctor => sorry -- [ctorPayload] nullary constructor owner and substitution-indexed alias cache
-      | fn => sorry -- [bareFunction] resolution stability excludes a standalone function
-  | genericPath _ _ member =>
+    cases depth with
+    | zero =>
+      rw [Check.exprBodyAt.eq_def] at checked
+      simp only [_root_.Surface.Expr.k,Check.pathExprAt.eq_def] at checked
+      contradiction
+    | succ depth =>
+      have resolved := writes (.simple (p := p)) reached.path checked
+      have enough := (budget reached.path).2.2.1 p .simple
+      obtain ⟨m,rfl⟩ : ∃ m, n = m+1 := ⟨n-1,by omega⟩
+      cases pathRun checked with
+      | local_ single visible write =>
+        have recorded := reached.path.bodyRecording reached.selected checked
+        exact lexicalRead reached.toFrame plain (resolved.read recorded write) visible
+      | const home name declared write look =>
+        sorry -- [constReplay] constTy preserves the write, value unit, bound owner and substitution-indexed const cache
+      | atom _ _ _ _ ctx _ =>
+        rw [reached.path.noModelConst] at ctx
+        contradiction
+      | ctor pick decl empty write =>
+        exact ⟨target,rawLayout,ctorTerm reached.selected .simple budget writes ctors reached.finalState plain reached.path checked
+          (reached.finalState.symm ▸ rawLayout) decl (.inl ⟨rfl,pick⟩) empty write⟩
+  | genericPath p args member =>
     cases member with
     | none =>
       rw [Check.exprBodyAt.eq_def] at checked
       simp only [_root_.Surface.Expr.k] at checked
       obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun checked
       contradiction
-    | some _ => sorry -- [genericInstance] selected instance and specialized constructor resolution
-  | field => sorry -- [fieldOwner] stored slot or derived key agrees with the checked owner
-  | component => exact go.componentTerm bases plain reached.toFrame reached.path checked
+    | some m =>
+      obtain ⟨_,_,_,_,_,_,_,_,decl,hit,empty,write⟩ := genericRun checked
+      have bound := (List.findIdx?_eq_some_iff_findIdx_eq.mp hit).1
+      exact ⟨target,rawLayout,ctorTerm reached.selected .member budget writes ctors reached.finalState plain reached.path checked
+        (reached.finalState.symm ▸ rawLayout) decl (.inr bound) empty write⟩
+  | field x f =>
+    by_cases stored : c.resAtRec c.unit f.span = none
+    · have fields : FieldRecording rs c := by
+        sorry -- [fieldOwner] unlisted owner row or effective resolution of the derived write
+      exact go.storedTerm history fields plain stored reached.toFrame reached.path checked
+    · sorry -- [derivedField] selected derived key, receiver and inline function body
+  | component => exact go.componentTerm (history.bases reached.selected budget) plain reached.toFrame reached.path checked
   | index =>
-    exact ⟨target,rawLayout,go.indexTerm digits bases plain reached.toFrame reached.path checked rawLayout⟩
+    exact ⟨target,rawLayout,go.indexTerm recording plain reached.toFrame reached.path checked rawLayout⟩
   | unary op x =>
     cases op with
     | not =>
-      have noBits : ∀ a u, (Check.exprAt depth x none).run b = .ok (a,u) →
-          Check.isBv a.ty ≠ true := by
-        sorry -- [bitNotRecording] a bit-vector operand makes the selected scan stop at BitNot
-      obtain ⟨ty,term⟩ := go.notTerm plain reached.toFrame reached.path checked noBits
+      obtain ⟨ty,term⟩ := go.notTerm plain reached.toFrame reached.path checked history
       exact ⟨.bool,by rw [ty]; rfl,term⟩
     | neg =>
       exact ⟨target,rawLayout,go.negativeTerm plain reached.toFrame reached.path checked
-        rawLayout (numeric trivial) digits recording⟩
+        rawLayout read recording⟩
   | binary op l h =>
     cases op with
     | implies | or | and =>
-      obtain ⟨ty,term⟩ := go.binaryLogic (by simp [Logical]) clean reached.toFrame reached.path checked
+      obtain ⟨ty,term⟩ := go.binaryLogic (by simp [Logical]) clean plain reached.toFrame reached.path checked
       exact ⟨.bool,by rw [ty]; rfl,term⟩
-    | eq => sorry -- [equalPair] paired layout after range type equality under substitution
-    | ne => sorry -- [unequalPair] paired layout after range type equality under substitution
+    | eq =>
+      obtain ⟨ty,term⟩ := go.equalityTerm .eq recording plain reached.toFrame reached.path checked
+      exact ⟨.bool,by rw [ty]; rfl,term⟩
+    | ne =>
+      obtain ⟨ty,term⟩ := go.equalityTerm .ne recording plain reached.toFrame reached.path checked
+      exact ⟨.bool,by rw [ty]; rfl,term⟩
     | lt =>
       exact ⟨target,rawLayout,go.scalarTerm .lt recording plain reached.toFrame reached.path checked rawLayout⟩
-    | le => sorry -- [lessOrSubset] effective left layout selects subset or numeric comparison
+    | le =>
+      obtain ⟨ty,term⟩ := go.lessTerm recording plain reached.toFrame reached.path checked
+        (fun _ => atScope _)
+      exact ⟨.bool,by rw [ty]; rfl,term⟩
     | gt =>
       exact ⟨target,rawLayout,go.scalarTerm .gt recording plain reached.toFrame reached.path checked rawLayout⟩
     | ge =>
       exact ⟨target,rawLayout,go.scalarTerm .ge recording plain reached.toFrame reached.path checked rawLayout⟩
-    | in_ => sorry -- [membership] probe type, literal set or range bound owner
-    | union => sorry -- [unionChain] typed chain, sibling join or bitwise union
-    | intersect => sorry -- [intersectionChain] typed chain, set probe or bitwise intersection
+    | in_ =>
+      have ranges : RangeRecording rs c := VisitSites.ranges (sites c) reached.selected
+      obtain ⟨ty,term⟩ := go.memberTerm recording ranges plain reached.toFrame reached.path checked
+      exact ⟨.bool,by rw [ty]; rfl,term⟩
+    | union | intersect | sub | concat =>
+      exact ⟨target,rawLayout,go.typedTerm (by constructor) recording flatTyped plain
+        reached.toFrame reached.path checked rawLayout⟩
     | xor =>
       exact ⟨target,rawLayout,go.scalarTerm .xor recording plain reached.toFrame reached.path checked rawLayout⟩
     | shl =>
@@ -147,8 +174,6 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     | add =>
       exact ⟨target,rawLayout,go.arithmeticTerm .add recording flat plain reached.toFrame
         reached.path checked rawLayout⟩
-    | sub => sorry -- [subtractionChain] typed chain, difference or checked subtraction
-    | concat => sorry -- [concatChain] sequence sibling join through the typed chain
     | mul =>
       exact ⟨target,rawLayout,go.arithmeticTerm .mul recording flat plain reached.toFrame
         reached.path checked rawLayout⟩
@@ -169,24 +194,83 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   | tuple =>
     exact ⟨target,rawLayout,go.tupleTerm plain reached.toFrame reached.path checked rawLayout⟩
   | set es => exact False.elim (setForm ⟨es,rfl⟩)
-  | map => sorry -- [mapEntries] key and value induction
-  | seq => sorry -- [sequenceElements] sibling join and EmptyLiteralType
-  | setOf => sorry -- [setBinder] set binder induction
-  | mapOf => sorry -- [mapBinder] map binder induction
-  | seqOf => sorry -- [sequenceBinder] sequence binder induction
+  | map =>
+    have buffer : EntryDescent rs depth Φ c := ⟨reached.path.entrySpace,fun _ => atScope _⟩
+    exact ⟨target,rawLayout,go.mapTerm buffer plain reached.toFrame reached.path checked rawLayout
+      (collectionRead read)⟩
+  | seq =>
+    exact ⟨target,rawLayout,go.seqTerm plain reached.toFrame reached.path checked rawLayout
+      (collectionRead read)⟩
+  | setOf x bs filter =>
+    have nonempty : bs ≠ [] := (budget reached.path).2.2.2
+    cases bs with
+    | nil => exact False.elim (nonempty rfl)
+    | cons => sorry -- [setBinder] nonempty binder list, pattern and filtered value induction
+  | mapOf key x bs =>
+    have shape : bs ≠ [] ∧ BodyLimits.keyMatches key bs = true := (budget reached.path).2.2.2
+    cases bs with
+    | nil => exact False.elim (shape.1 rfl)
+    | cons => sorry -- [mapBinder] binder and value induction for matching keys
+  | seqOf x bs filter =>
+    cases bs with
+    | nil =>
+      exact ⟨target,rawLayout,go.seqLeaf plain reached.toFrame reached.path checked rawLayout
+        (collectionRead read) (fun _ => atScope _)⟩
+    | cons b bs =>
+      obtain ⟨a,info,h,u,y,m,enter,binders,guard,value,ty,leave⟩ := seqBodyRun checked
+      have layout := rawLayout
+      rw [ty] at layout
+      obtain ⟨σ,rfl,elem⟩ := seqLayout layout
+      have node := (budget reached.path).2.2.2
+      have room : 1 < n+1 := node.1
+      obtain ⟨walkDepth,steps⟩ := node.2.2 plain
+      obtain ⟨id,ps,p,dom,sp,recorded,t,rfl,record,lay⟩ := node.2.1
+      obtain ⟨i,ty,pre,post,bound,depth,domain,write,localRun,suffix⟩ := seqConsRun binders
+      obtain ⟨k,rfl⟩ : ∃ k, n = k+1 := ⟨n-1,by omega⟩
+      have inputs : SeqInputs Φ σ x filter (k+1) Γ c
+          (.mk (.mk (.path ⟨[id],ps⟩) p) dom sp :: bs) := by
+        sorry -- [sequenceBinder] initial domain, scoped children and reads for each visited suffix
+      exact ⟨_,rawLayout,inputs.translate plain (collectionRead read)⟩
   | quant => sorry -- [quantifierBlock] quantified block induction and bound owner identity
-  | struct => sorry -- [recordFields] row induction, including shorthand and spread
-  | if_ => sorry -- [branchJoin] branch induction and sibling join
-  | block => sorry -- [nestedBlock] scoped statement induction
-  | match_ => sorry -- [matchArms] ordered arm and pattern induction
+  | struct p args gs base =>
+    have work : (Pending c r.ty (.struct p args gs base) →
+        ∃ a, tr (n+1) Φ Γ c (.mk (.struct p args gs base) s) = .ok ⟨target,a⟩) ∧
+        (¬ Pending c r.ty (.struct p args gs base) → RowWork z n c s r.ty target gs base) := by
+      sorry -- [recordFields] variants, shorthand, declaration origin and unlisted owner rows
+    refine ⟨target,rawLayout,?_⟩
+    by_cases pending : Pending c r.ty (.struct p args gs base)
+    · exact work.1 pending
+    refine reached.recordTerm go history plain pending ?_ (work.2 pending)
+    intro _ _ j a e t k path
+    exact atScope _
+  | if_ test yes tail =>
+    obtain ⟨other,rfl,visits⟩ := (budget reached.path).2.2.2
+    obtain ⟨walk,seen⟩ := visits plain
+    obtain ⟨j,a,hint,y,depth,first,shape,last⟩ := valueChainRun checked
+    have branches : IfBranches n Φ Γ c target yes other := by
+      sorry -- [branchJoin] destructuring then block, flattened else-if or recorded meet at a stripped wrapper
+    refine ⟨target,rawLayout,go.ifTerm plain reached.toFrame reached.path depth first seen
+      (collectionRead read) ((shape _ _).trans rawLayout) last branches ?_⟩
+    intro i ss tail p m cx z e t k _ _ _ _ _
+    exact ⟨TypeHistory.layouts (histories cx) reached.selected (budgets cx),atScope cx⟩
+  | block b =>
+    obtain ⟨ss,tail,p⟩ := b
+    by_cases names : NamedLets c ss
+    · refine ⟨target,rawLayout,go.namedBlock plain reached.toFrame reached.path checked rawLayout names ?_⟩
+      intro i a cx u e t k _ _ _ _
+      exact ⟨TypeHistory.layouts (histories cx) reached.selected (budgets cx),atScope cx⟩
+    · sorry -- [nestedBlock] Nat layout agreement and destructuring pattern and tail reads
+  | match_ x arms =>
+    refine ⟨target,rawLayout,go.matchTerm history plain reached.toFrame reached.path checked read ?_⟩
+    have descend : ScopedDescent rs depth Φ Γ c := ⟨go,fun _ _ => atScope _⟩
+    apply descend.matchBranches plain reached.toFrame reached.path rawLayout
+    sorry -- [patternFacts] ICR#4 reads, alternative exports and named or positional payload writes
   | floatLit _ | charLit _ | strLit _ =>
     rw [Check.exprBodyAt.eq_def] at checked
     simp only [_root_.Surface.Expr.k,StateT.run_bind,StateT.run_get,pure_bind,
       reached.ordinary] at checked
     contradiction
-  | guardedMatch x arms =>
-    obtain ⟨_,scan⟩ := guarded x arms rfl
-    exact False.elim scan.notGuarded
+  | guardedMatch => exact False.elim (budget reached.path).2.2.2
   | hole | try_ | within | random | closure | lambda =>
     rw [Check.exprBodyAt.eq_def] at checked
     simp only [_root_.Surface.Expr.k] at checked

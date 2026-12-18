@@ -1483,7 +1483,7 @@ theorem rightFirstEndpoint {base c : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
         BodyStmt.TypeWrite.Survives (endpointCx c key u) b arg) :
     EndpointInput d n Φ Γ base c key := by
   apply w.arithmeticPair state .add (by intro h; contradiction) plain
-  intro b e want v out position run _
+  intro side b e want v out position run _
   cases position with
   | lhs order | sibling order _ => exact False.elim (productBeforeLiteral order)
   | rhs _ _ =>
@@ -1552,8 +1552,8 @@ theorem threeDifferences {base c : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
     (one : PlainEndpoint (endpointCx c key u) x)
     (two : PlainEndpoint (endpointCx c key u) y)
     (three : PlainEndpoint (endpointCx c key u) z)
-    (writes : ∀ {s e want v a}, BodyExpr.PairPosition (w.depth-6)
-      { w.before with body := Check.freshBody (.const false) } x y s e want →
+    (writes : ∀ {side s e want v a}, BodyExpr.PairPosition (w.depth-6)
+      { w.before with body := Check.freshBody (.const false) } x y side s e want →
       (Check.exprAt (w.depth-6) e want).run s = .ok (v,a) →
       BodyStmt.TypeWrite.Survives (endpointCx c key u) a e.sp)
     (last : ∀ p m q t, DifferenceRun (w.depth-5)
