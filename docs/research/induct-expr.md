@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 485
+# F0019 expression induction, #440 checkpoint 486
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 486, Block tails and remaining comparison operands
+
+`checkedBlockExit` follows all bindings to the full check of the tail.
+Returning from the scope preserves its type, including when the checker
+drops literal data. `pendingSibling` excludes blocks and the previously
+handled operands by cases on the checker syntax. The remaining forms
+are integer and float literals, unary and binary expressions, three
+comprehensions, structs, calls, conditionals and both match forms.
+The gate checks 1,446 reports. Twelve obligations remain.
 
 ### Checkpoint 485, Tuple components consume their hints
 

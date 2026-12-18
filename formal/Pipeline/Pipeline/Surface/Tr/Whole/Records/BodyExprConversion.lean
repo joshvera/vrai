@@ -3646,6 +3646,8 @@ checks still use precisely the hints chosen by the checker. -/
 def IgnoresHint (x : SExpr) : Prop :=
   match x.k with
   | .component .. | .field .. | .index .. | .method .. | .genericPath ..
+  | .bool .. | .charLit .. | .strLit .. | .bitVec .. | .hole | .selfValue
+  | .any .. | .random .. | .within .. | .try_ .. | .lambda .. | .closure ..
   | .range .. | .quant .. => True
   | _ => False
 
@@ -3657,6 +3659,7 @@ theorem ignoresHint (form : IgnoresHint x) :
     obtain ⟨kind,s⟩ := x
     cases kind <;> try exact False.elim form
     all_goals try (rw [Check.exprBodyAt.eq_def,Check.exprBodyAt.eq_def]; rfl)
+    case any bs _ => cases bs <;> rw [Check.exprBodyAt.eq_def,Check.exprBodyAt.eq_def] <;> rfl
     rename_i quant _ _
     cases quant <;> rw [Check.exprBodyAt.eq_def,Check.exprBodyAt.eq_def] <;> rfl
 
@@ -3928,6 +3931,61 @@ theorem siblingCollection {t}
     | zero => rw [Check.exprBodyAt] at body; contradiction
     | succ d => exact Bool.noConfusion (need.symm.trans (collectionExit form body ok))
 
+/-- A block with a hint finishes with a full check of its tail. The
+wrapper for a nonempty statement list drops literal data but keeps the type. -/
+theorem checkedBlockExit {blk t}
+    (run : (Check.blockAt d blk (some t)).run b = .ok (v,z)) :
+    Check.needsCoerce v.ty t = false := by
+  obtain ⟨xs,e,s⟩ := blk
+  cases d with
+  | zero => rw [Check.blockAt] at run; contradiction
+  | succ d =>
+    rw [BodyStmt.blockRun] at run
+    obtain ⟨_,_,_,body,_⟩ := BodyHistory.scopeRun run
+    obtain ⟨y,_,check,ret⟩ := BodyHistory.bindRun body
+    have exit : ∀ {a u ss}, (BodyStmt.values d (some t) ss e).run a = .ok (y,u) →
+        Check.needsCoerce y.ty t = false := by
+      intro a u ss h
+      induction ss generalizing a with
+      | nil =>
+        simp only [BodyStmt.values,List.forIn_nil,pure_bind] at h
+        exact checkedExit h
+      | cons _ _ ih => exact ih (BodyStmt.valuesCons h).choose_spec.2
+    cases ret
+    split <;> exact exit check
+
+/-- Remaining syntax in a hint-dependent right operand that still needs a
+conversion after its intrinsic check. -/
+def PendingSibling : _root_.Surface.ExprKind → Prop
+  | .int .. | .floatLit .. | .unary .. | .binary ..
+  | .setOf .. | .seqOf .. | .mapOf .. | .struct .. | .call ..
+  | .if_ .. | .match_ .. | .guardedMatch .. => True
+  | _ => False
+
+theorem pendingSibling {t}
+    (inner : (Check.exprInnerAt d x (some t)).run b = .ok (v,z))
+    (ok : Check.compatible v.ty t = true)
+    (need : Check.needsCoerce v.ty t = true)
+    (contextual : ¬ IgnoresHint x)
+    (notPath : ∀ p pos, x ≠ .mk (.path p) pos) : PendingSibling x.k := by
+  have other := siblingCollection inner ok need
+  obtain ⟨kind,s⟩ := x
+  cases kind <;> first
+    | exact True.intro
+    | exact False.elim (contextual True.intro)
+    | exact False.elim (other True.intro)
+    | exact False.elim (notPath _ _ rfl)
+    | skip
+  cases d with
+  | zero => rw [Check.exprInnerAt] at inner; contradiction
+  | succ d =>
+    obtain ⟨_,body⟩ := innerRun inner
+    cases d with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ d =>
+      rw [Check.exprBodyAt.eq_def] at body
+      exact Bool.noConfusion (need.symm.trans (checkedBlockExit body))
+
 /-- A left-first comparison records the intrinsic right type. Read it
 at the actual exit of pairRhsAt and recover the common layout from
 the expected visit, even when expectedV would change the recording. -/
@@ -3979,9 +4037,7 @@ inductive ComparisonRest (q : BodyLimits.ScanCx) (d : Nat) (b : St) (w : Option 
       (need : Check.needsCoerce rv.ty (Check.siblingTy lv.ty) = true)
       (depends : (Check.exprBodyAt (i-2) r (some (Check.siblingTy lv.ty))).run u ≠
         (Check.exprBodyAt (i-2) r none).run u)
-      (contextual : ¬ IgnoresHint r)
-      (notPath : ∀ p pos, r ≠ .mk (.path p) pos)
-      (notCollection : ¬ CollectionLiteralKind r.k)
+      (pending : PendingSibling r.k)
       (left : PairInput q d b (.mk (.binary op l r) s) w v z l r i l lv)
       (edge : PairEdge d b (.mk (.binary op l r) s) w v z l r i u r (some (Check.siblingTy lv.ty)) rv mid)
       (right : ConstantRegion q u mid r true)
@@ -4048,7 +4104,7 @@ theorem Smaller.nonScalar {domain}
               (site.childScope (mark := q.met) (depth := q.tempDepth) input edge.interval.1)
               inner need bare
           exact .inr (.sibling kind levels trace pair post other order lhs inner ok need
-            bare contextual notPath (siblingCollection inner ok need) left edge right good hit layouts)
+            bare (pendingSibling inner ok need contextual notPath) left edge right good hit layouts)
         | false =>
           obtain ⟨_,_,_,cost,_⟩ := traceExpr lhs
           have rhs := siblingExpected inner (by omega) ok need
