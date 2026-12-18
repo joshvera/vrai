@@ -969,7 +969,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {name g model}
 -- resolution occurrence belongs to the callee, leaving the payload clear.
 example {k : BodyHistory.Slots.FocusAt true} {p : _root_.Surface.Path} {n} {x : SExpr}
     (eq : k.key.span = p.span)
-    (room : k.live → BodyHistory.Slots.ByRole.Room k.key.span
+    (room : BodyHistory.Slots.FocusFor.live k → BodyHistory.Slots.ByRole.Room k.key.span
       (BodyLimits.Occurrence.visit n
         (.expr (.mk (.call (.mk (.path p) p.span) [.mk none x]) p.span))) 1 .resolution) :
     BodyHistory.Slots.Good k x :=

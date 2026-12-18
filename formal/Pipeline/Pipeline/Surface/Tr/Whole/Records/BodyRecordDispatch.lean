@@ -58,7 +58,7 @@ end ValueDispatch
 
 open ValueDispatch
 variable {st : St} {key : String} {s : Span} {d : Nat}
-  {p : _root_.Surface.Path} {ts : List TypeExpr} {mem : Ident} {args : List Arg}
+  {p : _root_.Surface.Path} {ts : List _root_.Surface.TypeExpr} {mem : Ident} {args : List _root_.Surface.Arg}
 
 set_option maxHeartbeats 500000 in
 theorem ValueDispatch.generic {w loc ps t}

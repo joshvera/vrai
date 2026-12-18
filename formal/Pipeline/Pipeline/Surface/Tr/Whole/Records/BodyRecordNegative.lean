@@ -72,14 +72,12 @@ theorem actionSaved {stmt x u}
       intro mode k h active room a v trace
       rw [act] at trace
       exact site.keep pre h active room trace)
-  have keep := committed selected visit cost localRun
+  obtain ⟨keep,empty⟩ := committedWithTables selected visit cost localRun
   have state' : sc.st = st := (congrArg Cx.st ctx).trans state
   have unit := home.trans (congrArg Cx.unit ctx).symm
   have owner := key.trans (congrArg Cx.key ctx).symm
-  refine ⟨keep.typed.active,keep.survives state' (keep.unit.trans unit).symm owner.symm,?_⟩
-  intro off p _
-  rw [← owner,state']
-  exact keep.noShadow off p
+  rw [← state'] at keep empty
+  exact Saved.ofCommitted keep empty owner unit
 
 private theorem afterPrefix {start prior ret out}
     (pre : TailSlot.Prefix d true b start prior)
@@ -141,7 +139,7 @@ private theorem ordinaryPrefix {start prior} (pre : TailSlot.Prefix d true b sta
   | here => exact off
   | next first _ ih => exact ih ((BodyStmt.headEffect first).staticOnly.trans off)
 
-theorem ordinaryInput {p : Pattern} {ann : Option TypeExpr} {sp : Span} {w u m}
+theorem ordinaryInput {p : _root_.Surface.Pattern} {ann : Option _root_.Surface.TypeExpr} {sp : Span} {w u m}
     (hc : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs)
     (path : StmtPath rs tail true (d+1) b (.let_ p ann e sp :: ss) n Γ c)
@@ -184,7 +182,7 @@ theorem ordinaryInput {p : Pattern} {ann : Option TypeExpr} {sp : Span} {w u m}
 
 /-- A failed checker probe suffices. In particular, no boundKey = none
 premise is used to obtain the receiver replay. -/
-theorem negativeInput {p : Pattern} {ann : Option TypeExpr} {sp : Span} {w u m}
+theorem negativeInput {p : _root_.Surface.Pattern} {ann : Option _root_.Surface.TypeExpr} {sp : Span} {w u m}
     (hc : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs)
     (path : StmtPath rs tail true (d+1) b (.let_ p ann e sp :: ss) n Γ c)
@@ -199,8 +197,8 @@ theorem negativeInput {p : Pattern} {ann : Option TypeExpr} {sp : Span} {w u m}
 open BodyLimits.Failure (visit CallForm inlineAction boundKey inherited)
 open BodyLimits (splitRun Scanned)
 
-variable {x : SExpr} {f : Ident} {args : List Arg} {s : Span} {key : String}
-  {fn : FnItem} {unit : Nat} {ps : List Check.Ty} {t : Check.Ty}
+variable {x : SExpr} {f : Ident} {args : List _root_.Surface.Arg} {s : Span} {key : String}
+  {fn : _root_.Surface.FnItem} {unit : Nat} {ps : List Check.Ty} {t : Check.Ty}
 
 theorem actionReceiverVisit
     (ok : visit (d+1) sc (n+1) (.action (.mk (.method x f args) s)) = .ok ())
@@ -251,7 +249,7 @@ open BodyStmt.Calls (CallSite scannedKey keyRead classify)
 
 /-- Use the original block scan to discharge the replay's conflict
 alternative, even when the action is absent from the checker probe. -/
-theorem negativeReceiverType {p : Pattern} {ann : Option TypeExpr} {sp : Span} {w u m}
+theorem negativeReceiverType {p : _root_.Surface.Pattern} {ann : Option _root_.Surface.TypeExpr} {sp : Span} {w u m}
     (hc : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs)
     (path : StmtPath rs tail true (d+1) b (.let_ p ann (.mk (.method x f args) s) sp :: ss) (n+2) Γ c)
