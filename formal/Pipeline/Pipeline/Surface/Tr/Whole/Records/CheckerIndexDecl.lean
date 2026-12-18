@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.CheckerIndexStep
+import Pipeline.Surface.Tr.Whole.Records.CheckerIndexHeaders
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Index
 open _root_.Surface
 open _root_.Surface.Check (St M)
@@ -80,8 +80,10 @@ theorem Safe.callableKey a b c : Safe k (Check.callableKey a b c) := by
   checker_index
 
 theorem Safe.declareCallables : Safe k Check.declareCallables := by
-  unfold Check.declareCallables
-  checker_index
+  intro s le valid v t run
+  cases v
+  have interval := ordinaryHeaders valid run
+  exact ⟨Extent.trans le interval.growth,interval.valid,trivial⟩
 
 theorem Safe.declareDerived : Safe k (Check.declareDerived) := by
   unfold Check.declareDerived
