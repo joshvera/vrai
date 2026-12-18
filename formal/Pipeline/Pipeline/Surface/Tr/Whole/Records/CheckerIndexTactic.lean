@@ -112,24 +112,24 @@ private def valueRule : Name → Name
   | _ => .anonymous
 
 private def stateField : Name → Name
-  | ``Check.St.types => ``State.types
-  | ``Check.St.tyAt => ``State.tyAt
-  | ``Check.St.monoTy => ``State.monoTy
-  | ``Check.St.patTy => ``State.patTy
-  | ``Check.St.monoPat => ``State.monoPat
-  | ``Check.St.names => ``State.names
-  | ``Check.St.ctors => ``State.ctors
-  | ``Check.St.atoms => ``State.atoms
-  | ``Check.St.aliasTys => ``State.aliases
-  | ``Check.St.constTys => ``State.consts
-  | ``Check.St.callables => ``State.callables
-  | ``Check.St.derived => ``State.derived
-  | ``Check.St.body => ``State.body
-  | ``Check.St.selfTy? => ``State.self
-  | ``Check.St.tySubst => ``State.subst
-  | ``Check.St.monoTypes => ``State.monoTypes
-  | ``Check.St.monoOrigin => ``State.origin
-  | ``Check.St.pending => ``State.pending
+  | ``Check.St.types => ``Indexed.types
+  | ``Check.St.tyAt => ``Indexed.tyAt
+  | ``Check.St.monoTy => ``Indexed.monoTy
+  | ``Check.St.patTy => ``Indexed.patTy
+  | ``Check.St.monoPat => ``Indexed.monoPat
+  | ``Check.St.names => ``Indexed.names
+  | ``Check.St.ctors => ``Indexed.ctors
+  | ``Check.St.atoms => ``Indexed.atoms
+  | ``Check.St.aliasTys => ``Indexed.aliases
+  | ``Check.St.constTys => ``Indexed.consts
+  | ``Check.St.callables => ``Indexed.callables
+  | ``Check.St.derived => ``Indexed.derived
+  | ``Check.St.body => ``Indexed.body
+  | ``Check.St.selfTy? => ``Indexed.self
+  | ``Check.St.tySubst => ``Indexed.subst
+  | ``Check.St.monoTypes => ``Indexed.monoTypes
+  | ``Check.St.monoOrigin => ``Indexed.origin
+  | ``Check.St.pending => ``Indexed.pending
   | _ => .anonymous
 
 private partial def less (u v : Lean.Expr) : MetaM Lean.Expr := do
@@ -241,7 +241,7 @@ private partial def proveIndex (g : MVarId) : TacticM Unit := g.withContext do
       let some d := d | continue
       if d.type.isAppOf ``State && values.isAppOf ``Check.St.boundExprs &&
           d.type.appArg! == values.appArg! then
-        return ← g.assign (← mkAppM ``State.entries #[d.toExpr])
+        return ← g.assign (← mkAppM ``Indexed.entries #[d.toExpr])
     throwError "missing sources for range table {values}"
   if t.isAppOf ``Homes then
     let rows ← project (← reduce t.appFn!.appArg!)
@@ -251,7 +251,7 @@ private partial def proveIndex (g : MVarId) : TacticM Unit := g.withContext do
       let some d := d | continue
       if d.type.isAppOf ``State && units.isAppOf ``Check.St.typeUnits &&
           d.type.appArg! == units.appArg! then
-        return ← g.assign (← mkAppM ``State.homes #[d.toExpr])
+        return ← g.assign (← mkAppM ``Indexed.homes #[d.toExpr])
     throwError "missing declaration units for {rows}"
   if t.isAppOf ``Membership.mem then return ← g.assumption
   unless t.isAppOf ``Good || t.isAppOf ``State || t.isAppOf ``Ids || t.isAppOf ``Safe do
@@ -285,7 +285,7 @@ private partial def proveIndex (g : MVarId) : TacticM Unit := g.withContext do
   let g ← if e == t.appArg! then pure g else g.change (mkApp t.appFn! e)
   if t.isAppOf ``State then
     if e.isAppOf ``Check.St.mk then
-      for m in ← g.applyConst ``State.mk do proveIndex m
+      for m in ← g.applyConst ``Indexed.mk do proveIndex m
       return
     return ← proveIndex (← g.applyConst ``sameState).head!
   if t.isAppOf ``Good || t.isAppOf ``Ids then

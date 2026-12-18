@@ -1,0 +1,95 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyBinderExclusion
+
+/-! F0019, #440. Follow the first writer of a computed endpoint into
+the ordinary expression checker. The unit, owner and substitution are
+those of the writer even for a key used by a different specialization. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
+open _root_.Surface
+open _root_.Surface.Check (St V)
+open BodyLimits (ScanCx Problem)
+open BodyHistory
+open BodyHistory.Index (extent)
+variable {c : ScanCx} {key : String} {e : Expr} {d : Nat} {b z : St} {v : V}
+
+/-- The exact expression interval. The checker has already restored
+the enclosing body when it records the payload, so keep its expression
+exit separately from the state containing the new key. -/
+structure EndpointRun (a : ScanCx) (key : String) (e : Expr)
+    (d : Nat) (b z : St) (v : V) : Prop where
+  valid : Index.State (extent b) b
+  active : b.record = true
+  input : Stable b a.st
+  flags : Pass.modeBits a.st = Pass.modeBits b
+  unit : b.cur = a.unit
+  body : b.body = Check.freshBody (.const false)
+  checked : (Check.exprAt d e (some .int)).run b = .ok (v,z)
+  fresh : z.boundExprs.get? key = none
+  owner : a.key = (if z.inMono || z.synthetic then z.within.getD "" else "")
+  context : a.source.get = some {a.st with tySubst := z.tySubst, selfTy? := z.selfTy?}
+
+theorem endpointRun {g m u adj}
+    (hc : Check.checkModel g m true = .ok c.st)
+    (hit : c.st.boundExprs.get? key = some (e,u,adj))
+    (computed : ∀ i sp, e ≠ .mk (.int i) sp) :
+    ∃ d b z v, EndpointRun (endpoint c key u) key e d b z v := by
+  obtain ⟨d,original,dec,s,v,z,post,name,out,valid,active,input,flags,_,expr,rfl,
+    unit,_,_,stored,absent,_,scope⟩ := endpointSnapshot hc hit
+  cases stored with
+  | fold => exact False.elim (computed _ _ rfl)
+  | same =>
+    let b := {s with body := Check.freshBody (.const false)}
+    have initial : Index.State (extent b) b := by
+      cases valid
+      constructor <;> first | assumption | exact Index.Good.fresh
+    refine ⟨d,b,z,v,initial,active,input,flags,unit,rfl,expr,absent,?_,?_⟩
+    all_goals simp only [endpoint,Check.St.boundOwner,Check.St.boundContext,scope,Check.St.boundInfo]
+    all_goals rfl
+
+/-- A failed endpoint visit excludes integer literals, including
+exclusive literals for which the checker stored the predecessor. -/
+theorem ChildPath.endpointRun {g m u adj i n j leaf} {err : Problem}
+    (path : ChildPath i (.job (endpoint c key u) n (.value e)) j leaf)
+    (hc : Check.checkModel g m true = .ok c.st)
+    (stored : c.st.boundExprs.get? key = some (e,u,adj))
+    (gap : Frontier err j leaf) :
+    ∃ d b z v, EndpointRun (endpoint c key u) key e d b z v :=
+  BodyLayout.endpointRun hc stored (path.nonliteral gap)
+
+namespace EndpointRun
+
+theorem indices (run : EndpointRun c key e d b z v) :
+    extent b ≤ extent z ∧ Index.State (extent z) z ∧ Index.Good (extent z) v :=
+  (Index.step d).exprAt e (some .int) (Index.Good.some (Index.Nominal.scalar True.intro))
+    (Index.Extent.refl _) run.valid run.checked
+
+theorem progress (run : EndpointRun c key e d b z v) : Pass.Progress true b z :=
+  ((Pass.step d).exprAt e (some .int)).progress run.checked
+
+/-- Even a recursive endpoint check did not start with this key. -/
+theorem absent (run : EndpointRun c key e d b z v) : b.boundExprs.get? key = none := by
+  cases before : b.boundExprs.get? key with
+  | none => rfl
+  | some => exact nomatch run.fresh.symm.trans (run.progress.bounds _ _ before).1
+
+theorem recorded (run : EndpointRun c key e d b z v) :
+    Slots.Write e z ∧ InsideValue b z e e z :=
+  ⟨⟨d,_,b,v,run.active,.inl run.checked⟩,InsideValue.here run.checked⟩
+
+theorem entryOwner (run : EndpointRun c key e d b z v) :
+    c.key = (if b.inMono || b.synthetic then b.within.getD "" else "") := by
+  have same := Prod.mk.inj (PathVisit.exprOwner run.checked)
+  rw [run.owner,same.1,same.2]
+
+theorem specialized (run : EndpointRun c key e d b z v) (named : c.key ≠ "") :
+    (b.inMono || b.synthetic) = true ∧ b.within = some c.key := by
+  have eq := run.entryOwner
+  split at eq
+  · rename_i mode
+    refine ⟨mode,?_⟩
+    cases owner : b.within with
+    | none => rw [owner] at eq; exact False.elim (named eq)
+    | some o => rw [owner] at eq; exact congrArg some eq.symm
+  · exact False.elim (named eq)
+
+end EndpointRun
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
