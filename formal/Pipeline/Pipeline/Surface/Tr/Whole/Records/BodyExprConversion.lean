@@ -616,17 +616,17 @@ theorem ConstantPairs.numericConversion {q : BodyLimits.ScanCx}
   have lay := (compatibleLayout pair.compatible).symm.trans ((scalarLayout ty _).trans layout)
   exact ⟨rfl,(Option.some.inj (show some Ty.int = some τ from lay)).symm,_,hit⟩
 
-theorem NumberReplay.sub {q key item l r}
+theorem NumberReplay.typed {q key item op l r} (kind : TypedOp op)
     (numeric : NumericChecks l) (il : NumberReplay q key item Φ Γ l)
     (ir : NumberReplay q key item Φ Γ r) :
-    NumberReplay q key item Φ Γ (.mk (.binary .sub l r) s) := by
+    NumberReplay q key item Φ Γ (.mk (.binary op l r) s) := by
   intro τ j n m mark step pairs _ scan room
   cases j with
   | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
   | succ j =>
     let home := BodyLayout.PathVisit.home q key item
-    obtain ⟨dispatch,form,left,right,read⟩ := step.typedOperands .sub numeric
-    obtain ⟨k,rfl,ls,rs⟩ := subtractionScan scan
+    obtain ⟨dispatch,form,left,right,read⟩ := step.typedOperands kind numeric
+    obtain ⟨k,rfl,ls,rs⟩ := typedScan kind scan
     obtain ⟨lp,rp⟩ := pairs.split .binary
     refine constantArithmeticValue (k := k) room
       (pairs.numericConversion (BodyLimits.Failure.valueSite scan).1 dispatch) ?_
@@ -634,7 +634,7 @@ theorem NumberReplay.sub {q key item l r}
     let cx := BodyStmt.Picks.constantCx {q.toCx with met := next} key item.valueUnit
     obtain ⟨_,rhs⟩ := right.argument (Φ := Φ) (Γ := Γ) (c := cx) (m := fuel) rs
       (fun regular seen => ir right rp regular seen le)
-    refine subtractionAt (c := cx) form left.width read (comparisonWidth home l r) ?_ rhs
+    refine typedAt (c := cx) form left.width read (comparisonWidth home l r) ?_ rhs
     cases flag : BodyLayout.ValueOperands.bits home l r with
     | false =>
       rw [flag] at ls
@@ -706,7 +706,9 @@ theorem ConstantArithmeticChain.replay {q key item} (chain : ConstantArithmeticC
       exact constantMinusSuffix rfl (reg.slots.checked run good) (pairs.source reg run) read scan room
   | binary kind _ _ left right => exact NumberReplay.binary kind left right
   | bitwise kind _ _ left right => exact NumberReplay.bitwise kind left right
-  | sub lhs _ left right => exact NumberReplay.sub lhs.checks left right
+  | sub lhs _ left right => exact NumberReplay.typed .sub lhs.checks left right
+  | mask kind lhs _ left right =>
+    exact NumberReplay.typed (by rcases kind with rfl | rfl <;> constructor) lhs.checks left right
 
 /-- Replay a comparison at the constant's own source unit.
 The right scan supplies the common layout. An integer equality

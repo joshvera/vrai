@@ -226,6 +226,8 @@ inductive ConstantArithmeticChain : SExpr → Prop where
       (right : ConstantArithmeticChain r) : ConstantArithmeticChain (.mk (.binary op l r) sp)
   | bitwise {op l r sp} (kind : ScalarOp op false) (left : ConstantArithmeticChain l)
       (right : ConstantArithmeticChain r) : ConstantArithmeticChain (.mk (.binary op l r) sp)
+  | mask {op l r sp} (kind : op = .union ∨ op = .intersect) (left : ConstantArithmeticChain l)
+      (right : ConstantArithmeticChain r) : ConstantArithmeticChain (.mk (.binary op l r) sp)
   | sub {l r sp} (left : ConstantArithmeticChain l) (right : ConstantArithmeticChain r) :
       ConstantArithmeticChain (.mk (.binary .sub l r) sp)
 
@@ -248,6 +250,7 @@ prefix. All other numeric constructors require a full check. -/
 theorem ConstantArithmeticChain.checks (chain : ConstantArithmeticChain x) : NumericChecks x := by
   induction chain with
   | sub _ _ il _ => exact il.typed .sub
+  | mask kind _ _ il _ => exact il.typed (by rcases kind with rfl | rfl <;> constructor)
   | digits lit =>
     apply numericFull (by intro op k; cases lit <;> intro h <;> contradiction)
     exact fun run => numericScalar (by cases lit <;> trivial) run
@@ -650,25 +653,27 @@ theorem NumericComparison.scan (kind : NumericComparison op)
   rw [budget] at left right
   exact ⟨k,by simp [charge,plain] at budget; omega,left,right⟩
 
-/-- Subtraction infers its left operand unless either side carries
+/-- A typed operator infers its left operand unless either side carries
 a bit-vector width. The scan still pays the outer conversion charge. -/
-theorem subtractionScan
-    (passed : visit (j+1) q n (.value (.mk (.binary .sub l r) s)) = .ok ()) :
+theorem typedScan (kind : TypedOp op)
+    (passed : visit (j+1) q n (.value (.mk (.binary op l r) s)) = .ok ()) :
     ∃ k, n = charge q s + (k+3) ∧
       (input q (bits q l r) (k+1) l).run j = .ok () ∧ expected j q (k+1) r = .ok () := by
-  obtain ⟨pos,left,right⟩ := BodyStmt.Binary.inferredScan (.inr (.inl rfl)) passed
+  have infer : BodyStmt.Binary.InferredLeft op := by
+    cases kind <;> simp [BodyStmt.Binary.InferredLeft]
+  obtain ⟨pos,left,right⟩ := BodyStmt.Binary.inferredScan infer passed
   obtain ⟨k,budget⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt pos)
   rw [budget] at left right
   exact ⟨k,by omega,left,right⟩
 
-theorem subtractionAt {fixed : Bool} {k} {u : Tm Φ Γ τ}
-    (form : TypedOp.Form .sub τ)
+theorem typedAt {fixed : Bool} {k} {u : Tm Φ Γ τ}
+    (form : TypedOp.Form op τ)
     (left : RecordedLayout c l.sp τ ∨ bvAt c l.sp = none)
     (right : RecordedLayout c r.sp τ)
     (width : fixed = (bvAt c l.sp <|> bvAt c r.sp).isSome)
     (lhs : ComparisonArgument fixed (k+1) Φ Γ c l τ)
     (rhs : trAt (k+1) Φ Γ c τ r = .ok u) :
-    ∃ a, trBinary (k+2) Φ Γ c .sub l r = .ok ⟨τ,a⟩ := by
+    ∃ a, trBinary (k+2) Φ Γ c op l r = .ok ⟨τ,a⟩ := by
   subst fixed
   have dispatch : (bvAt c l.sp <|> bvAt c r.sp) =
       (match (generalizing := false) τ with | .bv sign width => some (sign,width) | _ => none) := by
@@ -682,7 +687,7 @@ theorem subtractionAt {fixed : Bool} {k} {u : Tm Φ Γ τ}
     simp only [ComparisonArgument,Option.isSome,Bool.false_eq_true,↓reduceIte] at lhs
     obtain ⟨_,value⟩ := lhs
     rw [trBinary]
-    simp [dispatch,value,rhs,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,Pure.pure,Except.pure]
+    simp [dispatch,value,rhs,setElem,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,Pure.pure,Except.pure]
 
 theorem comparisonWidth (q : ScanCx) (l r : SExpr) :
     bits q l r = (bvAt q l.sp <|> bvAt q r.sp).isSome := by

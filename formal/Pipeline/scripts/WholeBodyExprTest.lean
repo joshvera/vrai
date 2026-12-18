@@ -36,6 +36,21 @@ theorem constantMixedArithmetic {q key item} {Φ : FnTyEnv} {Γ : TyEnv}
   apply ConstantArithmeticChain.replay
   exact .binary .add (.binary .add .suffix (.digits .pos)) (.binary .rem (.digits .pos) .suffix)
 
+-- The two typed operators each skip a left prefix. The right
+-- argument must supply the width at both outer operations.
+open Surface Pipeline.Surface.Tr TypedTLA in
+theorem constantMaskChain {q key item} {Φ : FnTyEnv} {Γ : TyEnv}
+    {a b c d e f g h i : Span} {text : String} :
+    let first := Expr.mk (.binary .intersect (.mk (.int 3) a) (.mk (.bitVec text) b)) c
+    let both := Expr.mk (.binary .intersect first (.mk (.int 2) d)) e
+    let merged := Expr.mk (.binary .union both (.mk (.int 1) f)) g
+    NumberReplay q key item Φ Γ (.mk (.binary .union merged (.mk (.int 4) h)) i) := by
+  intro first both merged
+  apply ConstantArithmeticChain.replay
+  exact .mask (.inl rfl) (.mask (.inl rfl)
+    (.mask (.inr rfl) (.mask (.inr rfl) (.digits .pos) .suffix) (.digits .pos))
+    (.digits .pos)) (.digits .pos)
+
 -- The XOR infers its left literal from the right. Both shifts then
 -- check their counts against the width of the preceding result.
 open Surface Pipeline.Surface.Tr TypedTLA in
@@ -815,7 +830,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``constantArithmeticValue,
     ``scalarConversion,
     ``ConstantPairs.numericConversion,
-    ``NumberReplay.sub,
+    ``NumberReplay.typed,
     ``bitwiseAt,
     ``NumberReplay.bitwise,
     ``NumberReplay.binary,
@@ -825,6 +840,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ScalarOperand.layout,
     ``ScalarOperand.number,
     ``ConstantArithmeticChain.checks,
+    ``constantMaskChain,
     ``constantShiftChain,
     ``constantSubtractionChain,
     ``ConstantArithmeticChain.numeric,
@@ -833,8 +849,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantRegion.beforeBinary,
     ``ConstantBoolRun.comparison,
     ``NumericComparison.scan,
-    ``subtractionScan,
-    ``subtractionAt,
+    ``typedScan,
+    ``typedAt,
     ``ConstantNumber.regularLeft,
     ``comparisonWidth,
     ``NumericComparison.term,

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 368
+# F0019 expression induction, #440 checkpoint 369
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 369, bitwise AND and OR on numeric constants
+
+`NumberReplay.typed` uses the typed operator form and the scanner's
+inferred-left budget. The numeric tree induction applies it to
+subtraction and to bitwise uses of union and intersection. The audited
+`constantMaskChain` nests two intersections inside two unions, with
+a skipped left prefix in each chain. This proves translation success
+under the existing check and scan premises. Set-valued operations
+remain outside the numeric tree induction.
+
+The expression gate verifies 1,211 axiom reports. There are still 13
+named obligations, including `constReplay` for the remaining assignments.
 
 ### Checkpoint 368, shared scalar checks for typed operators
 
