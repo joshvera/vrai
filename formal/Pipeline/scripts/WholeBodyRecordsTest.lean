@@ -1667,6 +1667,21 @@ example {depth k c fs gs base} {x : Ident} {f : Check.Field} {name τ}
   obtain ⟨value,run⟩ := parts.meet term
   exact ⟨src,value,read,run⟩
 
+-- Reduce an actual singleton row to the shared local read.
+example {Φ : TypedTLA.FnTyEnv} {Γ : TypedTLA.TyEnv} {k : Nat} {c : Cx}
+    {x : Ident} {f : Check.Field} {τ v a}
+    (name : x.text = f.name) (localVar : c.locals.lookup f.name = some v)
+    (read : shortRead Φ Γ c x f τ v = .ok ⟨τ,a⟩) :
+    trFields (k+1) Φ Γ c [f] [τ] [(x,none)] none = .ok [⟨τ,a⟩] := by
+  rw [trFields]
+  simp only [List.zip_cons_cons,List.zip_nil_left,List.zipIdx_cons,List.zipIdx_nil,
+    List.mapM_cons,List.mapM_nil,List.find?_cons,name,beq_self_eq_true,localVar]
+  change (shortRead Φ Γ c x f τ v >>= fun item => do
+    let rest ← pure []
+    pure (item :: rest)) = _
+  rw [read]
+  rfl
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3477,6 +3492,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``negativeAgreement, ``noLocalConflict, ``ValuePath.reflectsLocals,
     ``Visit.uncoveredShort,
     ``RecordScan.shortParts,
+    ``RecordScan.readVar,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

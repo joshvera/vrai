@@ -2449,6 +2449,10 @@ Visit.uncoveredShort applies noLocalConflict to every failed direct row. It retu
 
 RecordScan.shortParts reads the source type at the exact shorthand identifier. The successful comparison and destination layout yield PartsAt at depth 64. No equality between the field's span and the record's span is needed.
 
+## Checkpoint 214
+
+RecordScan.readVar translates a visible variable at the declared layout, including top-level Nat checks and nested Nat conversions. The control reduces an actual singleton trFields call to this read with the source identifier's span.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
