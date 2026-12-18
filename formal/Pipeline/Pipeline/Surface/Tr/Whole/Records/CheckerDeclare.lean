@@ -163,7 +163,7 @@ theorem declare (run : Check.declareCallables.run s = .ok ((),t)) :
           cases ok
           apply prior.trans
           refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,.same rfl rfl,?_,
-            (fun _ => .same rfl rfl rfl rfl rfl rfl rfl),.same rfl rfl,.same rfl rfl rfl⟩
+            (fun _ => .same rfl rfl rfl rfl rfl rfl rfl),.same rfl rfl,.same rfl rfl rfl,rfl⟩
           intro h
           refine ⟨h.1,?_,h.2.2⟩
           intro k imp mem
@@ -184,7 +184,7 @@ theorem declare (run : Check.declareCallables.run s = .ok ((),t)) :
             cases ok
             apply prior.trans
             refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,.same rfl rfl,?_,
-              (fun _ => .same rfl rfl rfl rfl rfl rfl rfl),.same rfl rfl,.same rfl rfl rfl⟩
+              (fun _ => .same rfl rfl rfl rfl rfl rfl rfl),.same rfl rfl,.same rfl rfl rfl,rfl⟩
             intro h
             refine ⟨?_,h.2⟩
             intro k rows hit j imp mem
