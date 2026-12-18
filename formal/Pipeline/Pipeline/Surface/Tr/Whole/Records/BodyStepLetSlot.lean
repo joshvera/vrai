@@ -72,7 +72,7 @@ theorem Checked.stepLet (checked : Checked c true (.let_ p ann e sp))
     (selected : roots c.st = .ok rs) (ready : Eligible c true p e)
     (ordinary : draw? e = none ∧ boundKey c e = none) :
     ProbedValue c e := by
-  obtain ⟨b,t,head,valid,home,later,probed,keep⟩ := checked.head
+  obtain ⟨b,t,head,actual,valid,home,later,probed,keep⟩ := checked.head
   cases head with
   | step read intro post =>
     cases intro with
@@ -90,27 +90,7 @@ theorem Checked.stepLet (checked : Checked c true (.let_ p ann e sp))
       refine ⟨_,_,_,_,_,_,probe,expr,dest,checked.registry,checked.ready,before,
         (BodyBindings.annotationPass read).cur.trans home,(writesDuring _ _).trans later,?_⟩
       intro y u site _
-      apply keep
-      refine ⟨inputCost site,?_⟩
-      intro mode n last k h active room other
-      obtain ⟨first,flag,rhs⟩ := beforeInput site read h active room
-      obtain ⟨held,snap⟩ := site.protect first flag rhs
-      cases other with
-      | step annRun next finish =>
-        rw [read] at annRun
-        cases annRun
-        cases next with
-        | action test | destruct test => rw [probe] at test; cases test
-        | choice draw one =>
-          obtain ⟨_,shape⟩ := draw
-          have none := ordinary.1
-          simp [draw?,shape,one] at none
-        | value test visit =>
-          rw [probe] at test
-          cases test
-          rw [expr] at visit
-          cases visit
-          exact ⟨finish.symm ▸ afterWrites _ held,snap⟩
+      exact keep (Inside.input site actual read (afterWrites _))
 
 /-- The cases still requiring a separate checker interval. -/
 def Remaining (c : ScanCx) (e : Expr) : Prop :=

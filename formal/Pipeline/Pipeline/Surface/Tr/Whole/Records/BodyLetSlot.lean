@@ -41,11 +41,28 @@ theorem beforeInput {s : St} {mode n} (site : InsideValue s z e y u)
   exact ⟨(optMap clear (fun x hx => (step d).tyAt x hx) h read).1,
     (BodyBindings.annotationPass read).record.trans active,rhs⟩
 
+/-- An operand may start after an annotation and finish before several
+binding writes. The actual step fixes its post-state even when a probe
+and a draw could both be described by the abstract head judgment. -/
+theorem Inside.input {depth : Nat} {act : Bool} {t : St} (site : InsideValue a z e y u)
+    (actual : (if act then Check.stepStmtAt depth (.let_ p ann e sp)
+      else BodyStmt.binding depth (.let_ p ann e sp)).run b = .ok ((),t))
+    (read : (ann.mapM (Check.tyAt d)).run b = .ok (w,a))
+    (post : ∀ {k : Focus}, State k z → State k t) :
+    Inside depth act b (.let_ p ann e sp) y u := by
+  refine ⟨inputCost site,?_⟩
+  intro mode n last k h active room other
+  rw [actual] at other
+  cases other
+  obtain ⟨prior,flag,rhs⟩ := beforeInput site read h active room
+  obtain ⟨held,snap⟩ := site.protect prior flag rhs
+  exact ⟨post held,snap⟩
+
 /-- Lift the entire RHS visit, including its nested children, through
 a value function's leading statements, pattern and remaining suffix. -/
 theorem Checked.valueLet (checked : Checked c false (.let_ p ann e sp)) :
     Conditions.LetRecording c (.let_ p ann e sp) := by
-  obtain ⟨b,t,head,valid,home,later,_,keep⟩ := checked.head
+  obtain ⟨b,t,head,actual,valid,home,later,_,keep⟩ := checked.head
   cases head with
   | value read expr pat _ _ =>
     obtain ⟨before,dest⟩ := inputStart valid read
@@ -54,17 +71,6 @@ theorem Checked.valueLet (checked : Checked c false (.let_ p ann e sp)) :
     refine .let_ (bindingKnown pat) ⟨checked.registry,checked.ready,_,_,_,_,run,before,
       dest,(BodyBindings.annotationPass read).cur.trans home,bound.during.trans later,?_⟩
     intro y u site
-    apply keep
-    refine ⟨inputCost site,?_⟩
-    intro mode n last k h active room other
-    obtain ⟨prior,flag,rhs⟩ := beforeInput site read h active room
-    obtain ⟨held,snap⟩ := site.protect prior flag rhs
-    cases other with
-    | value annRun visit pattern _ _ =>
-      rw [read] at annRun
-      cases annRun
-      rw [expr] at visit
-      cases visit
-      exact ⟨((step _).letPatternAt _ _ _ held pattern).1,snap⟩
+    exact keep (Inside.input site actual read fun held => ((step _).letPatternAt _ _ _ held pat).1)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.StatementSlot
