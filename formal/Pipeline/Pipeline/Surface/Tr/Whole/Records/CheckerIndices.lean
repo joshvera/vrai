@@ -320,9 +320,23 @@ theorem later {s t} (step : Pass.Tables s t) : VariantRows t.units s.types t.typ
   fun _ _ _ _ _ hit => step.slot hit
 end VariantRows
 
+/-- Membership suffices to exclude a missing binder slot. A later
+ordinary visit can overwrite its type, and a specialized visit may
+shadow it. Neither can turn a successful lookup into a missing one. -/
+def PatternSlots (s t : St) : Prop :=
+  (∀ p, s.patTy.get? p ≠ none → t.patTy.get? p ≠ none) ∧
+  (∀ p, s.monoPat.get? p ≠ none → t.monoPat.get? p ≠ none)
+
+theorem PatternSlots.refl (s : St) : PatternSlots s s := ⟨keepSame,keepSame⟩
+
+theorem PatternSlots.trans {s t u : St} (left : PatternSlots s t) (right : PatternSlots t u) :
+    PatternSlots s u :=
+  ⟨fun p h => right.1 p (left.1 p h),fun p h => right.2 p (left.2 p h)⟩
+
 /-- Registration may continue after the bound has been evaluated.
 The global constructor list grows independently of the callable log. -/
-def ExitTrail (s t : St) := CallTrail s t ∧ Pass.Published s.ctors t.ctors ∧ VariantRows t.units s.types t.types
+def ExitTrail (s t : St) := CallTrail s t ∧ Pass.Published s.ctors t.ctors ∧
+  VariantRows t.units s.types t.types ∧ PatternSlots s t
 
 def callHistory (s : St) := fun prior => ExitTrail prior s
 
@@ -363,8 +377,8 @@ theorem Entries.keep {s t : St} (h : Entries s)
     (flags : Pass.modeBits t = Pass.modeBits s)
     (keys : t.boundExprs = s.boundExprs) (names : t.boundNames = s.boundNames)
     (trail : TypeTrail s t) (keep : KeepsConstants s.consts t.consts) (step : CallTrail s t)
-    (published : Pass.Published s.ctors t.ctors) (rows : VariantRows t.units s.types t.types) :
-    Entries t := by
+    (published : Pass.Published s.ctors t.ctors) (rows : VariantRows t.units s.types t.types)
+    (patterns : PatternSlots s t) : Entries t := by
   intro k x hit
   rw [keys] at hit
   unfold FirstWrite
@@ -376,11 +390,11 @@ theorem Entries.keep {s t : St} (h : Entries s)
     ⟨CallTrail.trans calls.1 step source,calls.2.1.trans published,by
       have units : t.units = s.units := congrArg BodyLimits.Cache.Source.units source
       rw [units] at rows ⊢
-      exact calls.2.2.trans rows⟩
+      exact calls.2.2.1.trans rows, calls.2.2.2.trans patterns⟩
 
 theorem Entries.rows {s : St} {a : Array Check.TypeDef} (known : Entries s)
     (later : VariantRows s.units s.types a) : Entries {s with types := a} :=
-  known.keep rfl rfl rfl rfl ⟨.refl s,.refl _,.same rfl rfl rfl⟩ .refl (.same rfl rfl) .refl later
+  known.keep rfl rfl rfl rfl ⟨.refl s,.refl _,.same rfl rfl rfl⟩ .refl (.same rfl rfl) .refl later (.refl _)
 
 abbrev State (n : Extent) (s : St) := Indexed n s (Entries s)
 

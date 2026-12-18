@@ -260,6 +260,14 @@ private def preserveTypes (g : MVarId) (s z : Lean.Expr) : TacticM Unit := do
         for h in ← g.apply (← mkAppM name args) do h.refl)).isSome then return
   throwError "unclassified type agreement {g}"
 
+private def preserveSlots (slots : MVarId) (rule : Name) : TacticM Unit := do
+  for h in ← slots.applyConst rule do
+    let ok ← [``keepSame,``KeepsSlots.insert,``KeepsSlots.insertIfNew].anyM fun name =>
+      return (← observing? (do
+        let [] ← h.applyConst name | throwError "incomplete slot preservation"
+        pure ())).isSome
+    unless ok do throwError "unclassified recording table write {h}"
+
 private def preserveTrail (g : MVarId) : TacticM Unit := do
   let t ← instantiateMVars (← g.getType)
   if (← observing? g.assumption).isSome then return
@@ -267,12 +275,7 @@ private def preserveTrail (g : MVarId) : TacticM Unit := do
   preserveTypes types t.appFn!.appArg! t.appArg!
   if (← observing? names.assumption).isNone then
     for h in ← names.applyConst ``Pass.ResFrame.same do h.refl
-  for h in ← slots.applyConst ``KeepsSlots.ofTables do
-    let ok ← [``keepSame,``KeepsSlots.insert,``KeepsSlots.insertIfNew].anyM fun name =>
-      return (← observing? (do
-        let [] ← h.applyConst name | throwError "incomplete slot preservation"
-        pure ())).isSome
-    unless ok do throwError "unclassified expression type write {h}"
+  preserveSlots slots ``KeepsSlots.ofTables
 
 private def advance (g : MVarId) (t : Lean.Expr) : TacticM Unit := do
   if let some proof ← observing? (less t.appFn!.appArg! t.appArg!) then
@@ -345,6 +348,9 @@ private partial def proveIndex (g : MVarId) : TacticM Unit := g.withContext do
             if (← observing? (do
               for eq in ← h.applyConst ``CallTrail.same do eq.refl)).isNone then
               h.assumption
+            continue
+          if (← h.getType).isAppOf ``PatternSlots then
+            preserveSlots h ``And.intro
             continue
           preserveTrail h
         return

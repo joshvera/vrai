@@ -58,7 +58,7 @@ theorem EndpointRegion.localRow {id i : Nat} {rows row}
       last.types[id]? = some ⟨name,.variant rows⟩ ∧ rows[i]? = some row := by
   obtain ⟨_,_,_,_,_,_,writer,suffix⟩ := reg.exit
   have lt : id < a.types.size := Index.Good.allocated valid
-  have same := (later.trans suffix).rows id lt
+  have same := (later.trans suffix.toTables).rows id lt
   refine ⟨_,_,_,_,_,_,a.types[id].name,writer,?_,pos⟩
   rw [same]
   simp only [BodyStmt.Guard.variants,getElem!_def,Array.getElem?_eq_getElem lt] at decl
