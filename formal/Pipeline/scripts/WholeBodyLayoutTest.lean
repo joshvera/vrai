@@ -2951,6 +2951,24 @@ theorem modelGenericReference {s t : Check.St} {key p ts m sp what result e adj}
     guard (entry.start hit.absent) run).1
   exact BoundOrigin.chargedName (err := err) paid (after.payload hit.present)
 
+open _root_.Surface BodyHistory.Slots BodyLimits.Occurrence BoundOrigin.Flow.Lower in
+/-- The argument exclusion follows from the head's occurrence budget.
+No disjointness hypothesis on the generic type arguments is needed. -/
+theorem modelGenericHead {s t : Check.St} {key ts m sp what result e adj depth}
+    {p : _root_.Surface.Path} {err : BodyLimits.Problem}
+    (entry : BoundOrigin.Flow.Inputs (ordinaryName err.unit err.span) s)
+    (head : p.span = err.span)
+    (room : ByRole.Room err.span
+      (visit depth (.expr (.mk (.genericPath p ts (some m)) sp))) 1 .resolution)
+    (run : (Check.callable (.mk (.genericPath p ts (some m)) sp) what).run s = .ok (result,t))
+    (hit : BoundOrigin.Inserted key (e,err.unit,adj) s t)
+    (paid : ∀ i, ByRole.Cost err.span (visit i (.expr e)) 1 .resolution) : False := by
+  apply modelGenericReference entry _ run hit paid
+  by_cases same : s.cur = err.unit
+  · rw [same]
+    exact (Direct.arguments (err := err) (.generic rfl head) room).atKind rfl
+  exact Operand.other (x := .genericPath p ts (some m)) same
+
 open _root_.Surface in
 /-- Recover a constant assignment from a path in the receiver of a
 method. The resolution and expression can have distinct source spans. -/
@@ -3366,7 +3384,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``BoundOrigin.Flow.Lower.behavior,
     ``BoundOrigin.Flow.Lower.lowering,
     ``BoundOrigin.Flow.Lower.origin,
-    ``BoundDispatch.operand,
+    ``BoundDispatch.operand, ``BoundOrigin.Flow.Lower.Direct.arguments,
+    ``BoundOrigin.Flow.Lower.Reference.used, ``BoundOrigin.Flow.Lower.Spent.used,
+    ``BoundOrigin.Flow.Lower.charged, ``modelGenericHead,
     ``BoundOrigin.Flow.Frame.record, ``BoundOrigin.Flow.step, ``BoundOrigin.Flow.Safe.checkBlock,
     ``BoundOrigin.Flow.Inputs.expression, ``BoundOrigin.Flow.Inputs.job,
     ``BodyHistory.Pass.locatedWalk, ``NamedDispatch.HeaderName.Lookup.Separate.sourceHeader,
