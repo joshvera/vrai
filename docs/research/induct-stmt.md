@@ -1330,6 +1330,13 @@ checks all three probability operators, the selected match write,
 same-name registered formulas, invalid arguments, and bounded calls.
 `Model.temporalAt` now requires only the final declaration support.
 
+`Model.properties` follows inline properties and registered formula
+references in order. `Model.fairnessList` checks the fairness entries
+in the selected settings. Both restore the caller's temporary body.
+The control checks the order and units of an imported fairness
+property and an inline probability assertion, plus the diagnostic
+when that assertion appears inside `always`.
+
 `Intrinsic.walk` uses the actual expression trace to open the body
 two checker steps below the call. `Ready.stamp` and `Ready.expected`
 preserve source support through the final type and conversion writes.

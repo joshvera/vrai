@@ -4026,6 +4026,31 @@ open BodyHistory.Slots in
       throw <| IO.userError "named fairness did not separate formula and selected match visits"
   IO.println "Checked selected match job and unrelated named fairness binding during lowering"
 
+  let imported : _root_.Surface.FnItem := { justice with
+    body := .mk [] (.mk (.call (name "weakly_fair" ⟨4870,4881⟩)
+      [.mk none (closure 4900)]) ⟨4870,4925⟩) ⟨4869,4926⟩ }
+  let lower := fun (value : SExpr) =>
+    let entries : List _root_.Surface.ModelEntry :=
+      [.set ⟨"init",4970,4974⟩ (name "start" ⟨4977,4982⟩) ⟨4970,4983⟩,
+       .set ⟨"next",4984,4988⟩ (name "step" ⟨4991,4995⟩) ⟨4984,4996⟩,
+       .set ⟨"properties",5400,5410⟩ value ⟨5400,5450⟩]
+    let calls := (seed.callables.insert "start" (.action [] .bool)).insert "step" (.action [.bool] .bool)
+    (Check.lowerModel false).run { seed with
+      model := { seed.model with entries }
+      callables := calls.insert "condition" (.formula imported true 1) }
+  let prob := wrap "almost_surely" [.mk none eventually]
+  let .ok (info,z) := lower (.mk (.seq [ref,prob]) ⟨5413,5449⟩)
+    | throw <| IO.userError "mixed named and inline properties failed"
+  unless info.properties == ["condition","property 2"] && z.cur == seed.cur &&
+      z.patternRoles.get? (none,1,4916,4917) == some (.bool,.binding) &&
+      z.patternRoles.get? (none,0,5266,5267) == some (.bool,.binding) do
+    throw <| IO.userError "property lowering lost order, caller unit or closure writes"
+  let .error bad := lower (wrap "always" [.mk none prob])
+    | throw <| IO.userError "nested probability property accepted"
+  unless bad.msg == "a probability assertion must be the whole property" do
+    throw <| IO.userError s!"unexpected nested probability diagnostic: {bad.msg}"
+  IO.println "Checked inline and imported property visits and rejection of nested probability"
+
 #eval show IO Unit from do
   let s : Span := ⟨2111,2115⟩
   let p := Pattern.mk (.path ⟨[⟨"None",s⟩],s⟩) s
@@ -4644,6 +4669,11 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.MatchJob.cost,
   ``BodyStmt.Guard.Observed.MatchJob.charge,
   ``BodyStmt.Guard.Observed.Model.phaseInputs,
+  ``BodyStmt.Guard.Observed.Model.Walk.withBody,
+  ``BodyStmt.Guard.Observed.Model.propertyAt,
+  ``BodyStmt.Guard.Observed.Model.properties,
+  ``BodyStmt.Guard.Observed.Model.fairnessItems,
+  ``BodyStmt.Guard.Observed.Model.fairnessList,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
