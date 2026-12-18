@@ -13,12 +13,11 @@ open BodyLimits.Failure (immediate expected charge)
 variable {st b a : St} {rs : BodyLimits.RequestRoots st} {c : Cx} {i k n j : Nat}
   {s : Span} {x : SExpr} {f : Ident} {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty} {y : V}
 
-/-- A computed projection chain may alternate named and positional
-fields. The outer receiver's conversion is excluded by its nominal
-type. At interior steps keep the unconverted case explicit. -/
+/-- Named projections have nominal bases, so their checks exclude a
+conversion. A tuple can contain a convertible component. -/
 inductive ReplayOperand (b : St) (c : Cx) : SExpr → Prop where
   | direct {e} (seen : BodyRecords.DirectOperand b e) : ReplayOperand b c e
-  | stored {e} {f : Ident} {s} (base : ReplayOperand b c e) (plain : c.wantAtRec c.unit e.sp = none)
+  | stored {e} {f : Ident} {s} (base : ReplayOperand b c e)
       (absent : c.resAtRec c.unit f.span = none) : ReplayOperand b c (.mk (.field e f) s)
   | component {e idx pos s} (base : ReplayOperand b c e) (plain : c.wantAtRec c.unit e.sp = none) :
       ReplayOperand b c (.mk (.component e idx pos) s)
@@ -145,7 +144,7 @@ theorem ReplayOperand.componentReady {idx pos} (base : ReplayOperand b c x)
     exact readyOfValue (by simp [_root_.Surface.Expr.k]) (componentValue plain read mapped atIndex term)
 
 theorem ReplayOperand.storedReady (base : ReplayOperand b c x)
-    (free : c.wantAtRec c.unit x.sp = none) (stored : c.resAtRec c.unit f.span = none)
+    (stored : c.resAtRec c.unit f.span = none)
     (ih : ReceiverReplay rs b c Γ Φ x)
     (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
     (scans : ScanTrace rs c) (history : TypeHistory rs c) :
@@ -174,6 +173,7 @@ theorem ReplayOperand.storedReady (base : ReplayOperand b c x)
       have visible : c.st.opaqueTys.contains owner = false := by rw [frame.finalState,path.noOpaque]; rfl
       have edge := VisitPath.stored path plain stored
       have read := history.unhinted selected scans.budgetAt edge child (by rw [ty]; intro can; contradiction)
+      have free := path.receiverPlain selected child ty read seen
       obtain ⟨_,lay⟩ := siteLayout (scans.budgetAt edge).1 read
       rw [ty] at read lay
       obtain ⟨ts,σ,idx,rfl,mapped,index,item,field⟩ := storedLayout visible decl lay hit
@@ -197,6 +197,6 @@ theorem ReplayOperand.ready (chain : ReplayOperand b c x)
   induction chain with
   | direct leaf => exact directReady leaf selected frame scans
   | component base free ih => exact base.componentReady free ih selected frame scans history
-  | stored base free absent ih => exact base.storedReady free absent ih selected frame scans history
+  | stored base absent ih => exact base.storedReady absent ih selected frame scans history
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
