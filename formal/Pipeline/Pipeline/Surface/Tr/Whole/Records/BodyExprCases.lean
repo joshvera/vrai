@@ -3835,6 +3835,256 @@ theorem refinementStep (ok : Passive pol)
                   | (obtain ⟨_,_,_,bad⟩ := bindRun last; contradiction)
 end
 
+section
+variable {pol : Policy} {k : Focus}
+
+theorem modelExpectation (v info noSt) : Walks pol k (Check.expectSetting v info noSt) := by
+  unfold Check.expectSetting
+  apply toWalk
+  intro start
+  have qual := fun p => fromWalk (s := start) (k := k) (pol := pol) (readPath p)
+  walk_type_path
+end
+
+section
+variable {pol : Policy}
+
+/-- A committed model run preserves the recording frame provided
+the integer bounds and the three formula entry checks preserve it.
+The proof uses the checker's own setting loops and continuations. -/
+theorem modelLowering (ok : Passive pol)
+    (ranges : ∀ d, d+1 < checkDepth → ∀ u x, Good (quiet a u) x →
+      Walks pol (quiet a u) (Check.exprAt d x (some .int)))
+    (temporal : ∀ u x state, Good (quiet a u) x →
+      Walks pol (quiet a u) (Check.temporal x state 0 false none))
+    (fair : ∀ u x state, Good (quiet a u) x →
+      Walks pol (quiet a u) (Check.fair x state 0))
+    (entry : ∀ u x state, Good (quiet a u) x →
+      Walks pol (quiet a u) (Check.fairnessIn x state 0)) :
+    Walks pol (quiet a) (Check.lowerModel false) := by
+  intro s info t run live
+  unfold Check.lowerModel at run
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+  obtain ⟨result,b,settings,rest⟩ := bindRun run
+  clear run
+  obtain ⟨rfl,model⟩ := modelValues live settings
+  obtain ⟨choice,spec,after⟩ := selectSpec live rest
+  obtain ⟨⟨init,next,ret⟩,c,first,tail⟩ := behaviorStep ok model spec
+    (fun _ _ _ good => modelCallable ok good ranges) after
+  clear settings rest after
+  obtain ⟨⟨⟩,m,write,more⟩ := bindRun tail
+  clear tail
+  have edit : Carries pol (Active (quiet a)) c m := by
+    cases write
+    intro h
+    exact ⟨⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩,
+      ok.change (fun s => {s with stateTy := some ret}) (fun _ => ⟨rfl,rfl,rfl⟩) c⟩
+  refine first.trans (edit.trans ?_) live
+  refine (show Walks pol (quiet a) _ from ?_) more
+  clear more
+  -- Name the remaining continuations and prove each once, starting
+  -- with the final refinement and expectation checks.
+  extract_lets hidden inputs predicates fairness terminal checks assumptions shape log enabled actions
+  have lists : ∀ u (xs : Slots.Entries), Good (quiet a u) xs →
+      Good (quiet a u) (((xs.lookup "fairness").map Check.listOf).getD []) :=
+    fun _ _ h => Good.getD (Good.optionMap (Good.lookup h) (fun _ e => Good.listOf e)) Good.nil
+  have fairStep : ∀ i, Walks pol (quiet a) (fairness () i) := by
+    intro i
+    unfold fairness
+    extract_lets refinements
+    have finish : ∀ x, Walks pol (quiet a) (refinements x) := by
+      intro x
+      unfold refinements
+      apply Walks.bind
+      · apply Walks.loop
+        intro r _ info
+        apply Walks.bind (refinementStep ok ranges entry _ _)
+        rintro ⟨_,_⟩
+        exact Walks.pure _
+      intro _
+      split
+      · apply Walks.bind (modelExpectation _ _ _)
+        intro _
+        apply Walks.bind
+        · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+            (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+        intro _; exact Walks.pure _
+      · exact Walks.pure _
+    cases choice with
+    | some row =>
+      obtain ⟨xs,u,item⟩ := row
+      have good := (Good.unpack (spec _ rfl)).1
+      apply Walks.bind _ finish
+      apply Walks.inUnit ok
+      apply Walks.bind
+      · apply Walks.loop
+        intro e mem _
+        apply Walks.bind (Walks.withBody ok (entry u _ ret (lists u xs good _ mem)))
+        intro _; exact Walks.pure _
+      intro _; exact Walks.pure _
+    | none =>
+      apply Walks.bind
+      · apply Walks.loop
+        intro e mem _
+        apply Walks.bind (Walks.withBody ok (entry 0 _ ret (lists 0 _ model _ mem)))
+        intro _; exact Walks.pure _
+      intro _; exact finish ()
+  have properties : ∀ i, Walks pol (quiet a) (terminal () i) := by
+    intro i
+    unfold terminal
+    extract_lets props
+    have saved : ∀ x, Walks pol (quiet a) (props x) := by
+      intro x
+      unfold props
+      split
+      · rename_i v hit
+        have values := Good.listOf (Good.lookup model _ hit)
+        apply Walks.bind _ fairStep
+        apply Walks.loop
+        intro e mem info
+        apply Walks.bind
+        · apply Walks.withBody ok
+          split
+          · rename_i p path
+            intro s x t run live
+            rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+            obtain ⟨name,_,read,rest⟩ := bindRun run
+            cases qualifyState read
+            split at rest
+            · rename_i item fairness u hit
+              -- Only an installed formula exposes its body, at its own unit.
+              have tail := Good.blockTail (live.sources.calls _ _ _ _ hit)
+              obtain ⟨_,_,call,last⟩ := bindRun rest
+              cases last
+              refine Walks.inUnit ok ?_ call live
+              split
+              · exact fair u _ _ tail
+              · exact temporal u _ _ tail
+            · contradiction
+            · contradiction
+          · apply Walks.bind (temporal 0 e ret (values _ mem))
+            intro _; exact Walks.pure _
+        rintro ⟨name,f⟩
+        dsimp only
+        repeat' first | exact Walks.pure _ | (intro s x t run; contradiction) | split
+      · exact fairStep _
+    split
+    · rename_i v hit
+      dsimp only
+      split
+      · intro s x t run; contradiction
+      apply Walks.bind (modelCallable ok (Good.lookup model _ hit) ranges)
+      rintro ⟨_,_⟩
+      repeat' first | exact saved () | (intro s x t run; contradiction) | split
+    · exact saved ()
+  have pred : ∀ key n, Walks pol (quiet a) (predicates key n) := by
+    intro key n
+    unfold predicates
+    split
+    · rename_i v hit
+      have values := Good.listOf (Good.lookup model _ hit)
+      apply Walks.bind
+      · apply Walks.loop
+        intro e mem ids
+        apply Walks.bind (modelCallable ok (values _ mem) ranges)
+        rintro ⟨name,c⟩
+        repeat' first | exact Walks.pure _ | (intro s x t run; contradiction) | split
+      intro _; exact Walks.pure _
+    · exact Walks.pure _
+  have collect : ∀ i, Walks pol (quiet a) (checks () i) := by
+    intro i
+    unfold checks
+    -- Invariants, inductive predicates, constraints, step properties
+    -- and step constraints all use this same collector.
+    iterate 5
+      apply Walks.bind (pred _ _)
+      intro _
+    extract_lets deadlock symmetry
+    have flag : Walks pol (quiet a) (deadlock ()) := by
+      unfold deadlock
+      split
+      · split
+        · exact properties _
+        · intro s x t run; contradiction
+      · exact properties _
+    have atoms : Walks pol (quiet a) (symmetry ()) := by
+      unfold symmetry
+      split
+      · apply Walks.bind
+        · apply Walks.loop
+          intro e _ _
+          split
+          · apply Walks.read
+            intro _ _
+            apply Walks.bind (readPath _)
+            intro _
+            split
+            · apply Walks.bind
+              · unfold Check.defOf; apply Walks.read; intro _ _; exact Walks.pure _
+              intro _
+              split
+              · exact Walks.pure _
+              · intro s x t run; contradiction
+            · intro s x t run; contradiction
+          · intro s x t run; contradiction
+        intro _; exact flag
+      · exact flag
+    split
+    · rename_i v hit
+      apply Walks.bind (modelCallable ok (Good.lookup model _ hit) ranges)
+      rintro ⟨_,_⟩
+      repeat' first | exact atoms | (intro s x t run; contradiction) | split
+    · exact atoms
+  have assume : Walks pol (quiet a) (assumptions ()) := by
+    unfold assumptions
+    split
+    · rename_i v hit
+      apply Walks.bind _ collect
+      apply Walks.loop
+      intro e mem _
+      apply Walks.bind (modelCallable ok ((Good.listOf (Good.lookup model _ hit)) _ mem) ranges)
+      rintro ⟨_,_⟩
+      repeat' first | exact Walks.pure _ | (intro s x t run; contradiction) | split
+    · exact collect _
+  have logs : Walks pol (quiet a) (log ()) := by
+    unfold log
+    split
+    · split
+      · rename_i p path
+        apply Walks.bind (pathCallable ok path)
+        rintro ⟨_,_⟩
+        repeat' first | exact assume | (intro s x t run; contradiction) | split
+      · intro s x t run; contradiction
+    · exact assume
+  have io : ∀ xs, Walks pol (quiet a) (actions () xs) := by
+    intro xs
+    unfold actions
+    extract_lets env
+    have environment : ∀ flag, Walks pol (quiet a) (env () flag) := by
+      intro flag
+      unfold env
+      split
+      · dsimp only
+        split
+        · intro s x t run; contradiction
+        apply Walks.bind (modelActions ok _ _ _ _ _)
+        intro _
+        split
+        · intro s x t run; contradiction
+        · exact logs
+      · exact logs
+    split
+    · apply Walks.bind (modelActions ok _ _ _ _ _)
+      intro _
+      split
+      · intro s x t run; contradiction
+      · exact environment enabled
+    · exact environment inputs
+  split
+  · exact Walks.bind (modelActions ok _ _ _ _ _) io
+  · exact io hidden
+end
+
 end Ordinary
 
 /-- A frame for either observed table suffices at the omitted source.
