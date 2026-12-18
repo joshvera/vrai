@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 515
+# F0019 expression induction, #440 checkpoint 516
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,12 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 516, committed call resolution
+
+`callNameCost` pays for the callee name through the argument walk. `SomePayload.recorded` follows the constructor write through the enclosing operand and assignment interval to the selected recording, conditional on the scanner's conflict check. Deriving that check and the destination budget from the scanner remains next.
+
+Merged whole-bodies through `e1dec0942` and retained both probe names in BodyExprPairs for their existing users. The focused gates check 1,491 expression and 1,323 layout reports. Twelve named obligations remain.
 
 ### Checkpoint 515, argument slots across the constructor write
 

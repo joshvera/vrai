@@ -4953,6 +4953,55 @@ theorem SomePayload.region {p : _root_.Surface.Path} {q : BodyLimits.ScanCx}
       exact (Slots.Safe.noteRes (k := k) _ _ trivial start note).1)
   exact ⟨both.1,@both.2,note⟩
 
+/-- The resolution charge belongs to the callee span, independently
+of the argument visits or the type slot for the enclosing call. -/
+theorem callNameCost {p : _root_.Surface.Path} {sp args} (n : Nat) :
+    ByRole.Cost p.span (BodyLimits.Occurrence.visit n
+      (.expr (.mk (.call (.mk (.path p) sp) args) s))) 1 .resolution := by
+  cases n with
+  | zero => intro _ _ bad; contradiction
+  | succ n =>
+    rw [BodyLimits.Occurrence.visit]
+    dsimp only
+    refine ByRole.Cost.seq (i := 0) (j := 1) ByRole.growsAdd ?_
+    refine ByRole.Cost.seq (i := 1) (j := 0)
+      (BodyLayout.PathVisit.Form.plain.resolutionCost n) ?_
+    apply ByRole.growsList
+    rintro ⟨_,_⟩
+    exact ByRole.growsVisit
+
+/-- A callable installed while resolving the alias cannot retroactively
+replace the constructor write at this occurrence. Use the actual
+operand interval and the scanner's resolution conflict check. -/
+theorem SomePayload.recorded {g model st} {h : History g model st} {phase : Phases h}
+    {rs : BodyLimits.RequestRoots st} {i job start first initial budget q Γ k w τ}
+    {p : _root_.Surface.Path} {sp args hit exit hint j l r u mid rv}
+    (site : ValueSite st phase.declared start first initial budget q Γ c d b x w v z τ k)
+    (input : ValueInput q Γ c d b x w v z τ)
+    (selected : BodyLimits.roots st = .ok rs) (caller : At h i job) (name : start.key = job.key)
+    (edge : PairEdge d b x w v z l r j u (.mk (.call (.mk (.path p) sp) args) s) hint rv mid)
+    (inner : (Check.exprInnerAt (j-1) (.mk (.call (.mk (.path p) sp) args) s) hint).run u =
+      .ok (rv,mid))
+    (body : (Check.exprBodyAt (j-2) (.mk (.call (.mk (.path p) sp) args) s) hint).run u =
+      .ok (rv,exit))
+    (pick : (Check.resolveCtorAt (j-4) p none).run u = .ok (hit,a))
+    (payload : SomePayload p args (j-4) a hit rv exit)
+    (clean : BodyLimits.Failure.resolutionClash q p.span = false) :
+    q.resAtRec q.unit p.span = some (.ctor rv.ty 1) := by
+  obtain ⟨root,key,item,tree,fuel,visit,_,state,same,_,assigned,rfl,_,pre,post,mode,_,cost⟩ :=
+    site.interval input
+  obtain ⟨_,before,later,owner,_,lift⟩ := edge.interval
+  obtain ⟨_,_,_,_,_,_,_,_,level,_,checked,note⟩ := payload
+  rw [show j-1 = j-2+1 by omega] at inner
+  have run : BodyLayout.ValueRun (j-2) u _ _ mid := ⟨_,.inr inner⟩
+  obtain ⟨after,endMode⟩ := run.afterBody body
+  have lookup := ((Pass.step _).resolveCtorAt _ _).progress (b := true) pick
+  have child := ((Pass.step _).exprAt _ _).progress (b := true) checked
+  exact ConstantPath.recorded visit selected assigned caller state (same.trans name) rfl
+    (cost (lift callNameCost)) (((pre.trans before).trans lookup).trans child) note
+    (after.trans (later.trans post))
+    (mode.trans (owner.trans (endMode.trans (BodyLayout.PathVisit.resOwner note)))) clean
+
 /-- A Some spelling can reach an installed function or a constructor.
 Only a cold qualified alias can supply a result whose indices have
 not already been established at entry. -/
