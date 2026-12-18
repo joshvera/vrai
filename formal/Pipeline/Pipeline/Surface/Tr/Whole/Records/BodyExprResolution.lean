@@ -1076,4 +1076,96 @@ theorem IntervalGap.typedSibling (gap : IntervalGap rs (d+2) a r (some (Check.si
 
 end Typed
 
+theorem IntervalGap.boundary (gap : IntervalGap rs d b e w)
+    (selected : BodyLimits.roots st = .ok rs)
+    (checked : Check.checkModel g model true = .ok st)
+    (root : Boundary rs c d b e w) : False := by
+  obtain ⟨_,_,run,post⟩ := root.followed checked selected
+  exact gap.missing (.ofFull run post)
+
+set_option maxHeartbeats 1600000 in
+/-- Every first missing interval contradicts either the committed
+statement suffix or the continuation of an enclosing value check. -/
+theorem IntervalGap.impossible (gap : IntervalGap rs (d+2) b e w)
+    (selected : BodyLimits.roots st = .ok rs) (path : ValuePath rs c (d+2) b e w n) : False := by
+  obtain ⟨_,_,checked⟩ := path.checkedModel
+  unfold ValuePath at path
+  generalize actual : true = use at path
+  cases path with
+  | root run entry pos => exact gap.boundary selected run (pos.boundary run entry)
+  | predicate site => exact gap.boundary selected checked (Boundary.predicate site.path)
+  | guard site => exact gap.boundary selected checked (Boundary.action (.guard site.path))
+  | guardLet site => exact gap.boundary selected checked (Boundary.matching site.path)
+  | returned site ordinary miss =>
+    exact gap.boundary selected checked (Boundary.action (.returned site.path ordinary miss))
+  | seqFilter parent _ enter => exact gap.seqFilter parent enter
+  | seqValue parent _ enter guard => exact gap.seqValue parent enter guard
+  | ifGuard parent _ start check => exact gap.ifGuard parent start check
+  | ifElseTail parent _ _ first pos =>
+    exact IntervalGap.terminalElse gap parent first (by intro _ _ _ eq; cases eq) pos
+  | ifThen parent _ depth first enter pos =>
+    cases depth
+    exact gap.ifThen parent first enter pos
+  | blockChild parent _ enter pos => exact gap.blockChild parent enter pos
+  | stored parent => exact gap.field parent
+  | item parent _ pos => exact gap.item parent pos
+  | argument parent _ pos => exact gap.argument parent pos
+  | heldField parent _ pos => exact gap.argument parent pos
+  | guarded parent _ pos => exact gap.mapElement parent pos
+  | component parent => exact gap.single parent .component (by intro _ eq; cases eq)
+  | scrutinee parent => exact gap.scrutinee parent
+  | indexed parent => exact gap.indexed parent
+  | indexKey parent _ check dom => exact gap.indexKey parent check dom
+  | endpoint parent _ pos =>
+    obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+    exact gap.missing (.endpoint body post pos)
+  | negated parent => exact gap.single parent .unary (by intro _ eq; cases eq)
+  | minus parent _ _ nonliteral =>
+    apply gap.single parent .unary
+    intro i eq
+    exact nonliteral i (congrArg _root_.Surface.Expr.k (ExprKind.unary.inj eq).2)
+  | operand parent kind _ _ pos => exact gap.paired parent (.inl kind) pos
+  | compared parent kind _ _ pos => exact gap.paired parent (.inr (.inl kind)) pos
+  | subset parent _ _ pos => exact gap.paired parent (.inr (.inl (.inr rfl))) pos
+  | probe parent _ order => exact gap.probe parent order
+  | container parent _ order => exact gap.container parent order
+  | memberBound parent _ order pos => exact gap.memberBound parent order pos
+  | typedPrefix => contradiction
+  | typedLeft parent kind _ keep atomic => exact gap.typedLeft parent kind keep atomic
+  | typedRight parent kind _ keep prev => exact gap.typedRight parent kind keep prev
+  | typedOrder parent kind _ infer atomic _ pos => exact gap.typedOrder parent kind infer atomic pos
+  | typedSibling parent kind _ prev => exact gap.typedSibling parent kind prev
+  | arithLeft parent kind chain _ left =>
+    simp at actual
+    cases actual
+    exact gap.arithLeft parent kind chain left
+  | arithRight parent kind chain _ left => exact gap.arithRight parent kind chain left
+  | logicLeft parent kind _ _ left =>
+    simp at actual
+    cases actual
+    exact gap.logicLeft parent kind left
+  | logicRight parent kind _ ordinary left => exact gap.logicRight parent kind ordinary left
+  | arm parent _ first _ _ _ row => exact gap.arm parent first row
+
+theorem VisitPath.afterExit (path : ValuePath rs c (d+2) b e w n)
+    (selected : BodyLimits.roots st = .ok rs)
+    (body : (Check.exprBodyAt d e w).run b = .ok (v,z)) : Pass.During z st :=
+  (path.intervalOfGaps selected (fun visit gap => gap.impossible selected visit)).after rfl body
+
+theorem pathRecorded (selected : BodyLimits.roots st = .ok rs)
+    (state : c.st = st) (scan : ScanTrace rs c) : PathRecording rs c := by
+  intro p kind sp d b w n raw z form path body
+  apply path.resolution selected scan form body
+  rw [state]
+  exact (path.afterExit selected body).resolutions
+
+/-- Unlisted owners can be allocated during a generic path check.
+Use their actual row bound at the body exit, without requiring any
+global registration before the call. -/
+theorem ctorPayload (selected : BodyLimits.roots st = .ok rs)
+    (state : c.st = st) : CtorRecording rs c := by
+  intro p kind sp d b w n raw z cs i _ path body _ _ id _ _ bound
+  rw [state]
+  exact (path.afterExit selected body).toTables.rows id bound
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

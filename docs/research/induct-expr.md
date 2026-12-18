@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 221
+# F0019 expression induction, #440 checkpoint 222
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,21 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 222, path recording and constructor rows
+
+`IntervalGap.impossible` exhausts the visit constructors.
+`VisitPath.afterExit` places each successful expression body exit
+before the final state of the selected run. It applies to full and
+intrinsic checks and needs no scan premise.
+
+This closes two obligations. `pathRecorded` transports the actual
+resolution write using the existing `ScanTrace` for conflict
+freedom. Deriving that trace remains the separate `scanVisits`
+obligation. `ctorPayload` transports every allocated constructor
+row, including a fresh unlisted owner, from the body exit. Neither
+proof changes a judgment or the selection. There are 16 open
+obligations.
 
 ### Checkpoint 221, typed prefix resolution intervals
 
