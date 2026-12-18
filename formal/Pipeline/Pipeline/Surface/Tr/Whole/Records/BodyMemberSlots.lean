@@ -53,14 +53,14 @@ variable {c : ScanCx} {n i k : Nat} {x y : Expr} {s : Span} {child : Child}
 
 /-- Relate the scanner's optimized RHS plans back to the expression
 the checker visited, including the set node that scanning can bypass. -/
-inductive Source (c : ScanCx) : Right → Prop where
-  | range {lo hi closed pos} (ok : ValueRecording c (.mk (.range lo hi closed) pos)) :
-      Source c (.range lo hi)
-  | operand {flag e} (ok : ValueRecording c e) : Source c (.operand flag e)
-  | literal {pos head tail} (ok : ValueRecording c (.mk (.set (head :: tail)) pos)) :
-      Source c (.literal pos head tail)
+inductive Source (P : ScanCx → Expr → Prop) (c : ScanCx) : Right → Prop where
+  | range {lo hi closed pos} (ok : P c (.mk (.range lo hi closed) pos)) :
+      Source P c (.range lo hi)
+  | operand {flag e} (ok : P c e) : Source P c (.operand flag e)
+  | literal {pos head tail} (ok : P c (.mk (.set (head :: tail)) pos)) :
+      Source P c (.literal pos head tail)
 
-theorem source (ok : ValueRecording c y) : Source c (right c x y) := by
+theorem source {P : ScanCx → Expr → Prop} (ok : P c y) : Source P c (right c x y) := by
   obtain ⟨kind,pos⟩ := y
   unfold right
   simp only [_root_.Surface.Expr.k]
