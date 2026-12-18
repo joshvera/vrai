@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
 import Pipeline.Surface.Tr.Whole.Records.BodyRecords
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSupport
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSchedule
 
 /-! F0019, #440. Apply the expression and record cases at the checker
 depth of each occurrence. The remaining laws are proof obligations.
@@ -909,6 +909,12 @@ theorem direct {leaf : SExpr → Prop} (shape : Direct leaf e)
     ordinaryPair j sp z = ordinaryPair j sp b :=
   keep (shape.keeps base (fun apart => Or.symm (OrdinarySite.other apart)) source run)
 
+private theorem entriesOf {k : Focus} (sig : Registry.SignatureSupport k st) :
+    Entries k st := by
+  intro u item mem
+  have input := sig u item mem
+  cases item <;> exact input
+
 /-- Exercise the shared registration and committed-block rules at
 an omitted method's ordinary address. Selection supplies injective
 spans and declaration uniqueness for the three registry facts. -/
@@ -926,11 +932,7 @@ theorem overlapSources {g m key} {w : History g m st} (p : Phases w)
   have sig := overlap.signatureSupport (k := k) inj rfl rfl
   have bodies := overlap.registeredBodySupport (k := k) inj rfl rfl
   have apart := overlap.directWritesApart (k := k) p uniq rfl rfl
-  have entries : Entries k st := by
-    intro u item mem
-    have input := sig u item mem
-    cases item <;> exact input
-  obtain ⟨start,blocks⟩ := ordinarySources p (k := k) rfl entries bodies apart
+  obtain ⟨start,blocks⟩ := ordinarySources p (k := k) rfl (entriesOf sig) bodies apart
   refine ⟨start,?_⟩
   intro v mem q hit
   exact ⟨registeredBodies (bodies.table (Registry.blockIndex p mem hit).2.2.2),
@@ -1093,6 +1095,48 @@ theorem temporalPath {k : Focus} {p : _root_.Surface.Path} {pos : Span}
     exact formula (work := fun x => Check.fairAt i x state (depth+1))
       plain bodies idx hit next (fun known support ok => fair known support ok)
   · contradiction
+
+/-- Removing the head of the queue preserves both observations.
+The remaining entries retain their original method provenance. -/
+theorem pop {mb ms} (head : b.pending = mb :: ms) :
+    Carries (policy j sp) (Registry.Indexed st) b {b with pending := ms} := by
+  intro idx
+  refine ⟨(idx.pop head).2,.checked
+    (f := (modify fun (s : St) => {s with pending := ms} : M Unit)) (y := ()) rfl ?_⟩
+  intro x t run
+  cases run
+  rfl
+
+/-- Reduce both ordinary observations to the local runs. Registration
+supplies the setup cut, lowering starts with the first drain's registry,
+and jobs receive support at their own installed block mode. -/
+theorem scheduled {g m} {w : History g m st} (p : Phases w)
+    {k : Focus} (plain : k.key.owner = none)
+    (sig : Registry.SignatureSupport k st) (bodies : Registry.RegisteredBodySupport k st)
+    (apart : Registry.DirectWritesApart k w)
+    (setup : AtRegistration k w.source st →
+      CommittedInterval (policy k.key.unit k.key.span) w.source p.declared)
+    (model : ∀ {t}, let s := {p.defined with cur := 0}
+      Registry.Indexed st s → Good (k.home 0) s.model.entries →
+      (∀ u, Good (k.home u) s.units[u]!.used) →
+      (Check.lowerModel false).run s = .ok (p.info,t) →
+      CommittedInterval (policy k.key.unit k.key.span) s t)
+    (job : ∀ v ∈ w.visits, Completed v → Registry.Indexed st v.before →
+      (∀ q, blockAt v = some q → Good (⟨k.key,Slots.localMode v.job q.key⟩ : Focus) q.item.body) →
+      CommittedInterval (policy k.key.unit k.key.span) v.before v.after) :
+    ordinaryPair k.key.unit k.key.span p.drained =
+      ordinaryPair k.key.unit k.key.span w.source := by
+  apply keep
+  refine ordinarySchedule (p := p) (ready := Registry.Indexed st) plain
+    (entriesOf sig) bodies apart ?_ ?_
+  · intro atReg
+    refine ⟨⟨Registry.registered p,setup atReg⟩,fun _ _ _ head => pop head,?_⟩
+    intro idx
+    refine ⟨Registry.Safe.inUnit (Registry.Safe.lowerModel _) idx p.model,inUnit p.model ?_⟩
+    obtain ⟨settings,imports,_⟩ := modelInputs p sig bodies
+    exact fun run => model idx settings imports run
+  · intro v mem done support idx
+    exact ⟨Registry.Safe.job v.job idx done,job v mem done idx support⟩
 
 end Ordinary
 

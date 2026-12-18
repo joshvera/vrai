@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 106
+# F0019 expression induction, #440 checkpoint 107
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,21 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 107, ordinary observations over both drains
+
+`Ordinary.scheduled` instantiates `ordinarySchedule` with
+`Registry.Indexed`. The registry proof supplies the initial invariant
+and carries it through committed visits and model lowering.
+`Ordinary.pop` proves that removing the next job preserves both
+observations and the remaining queue's provenance.
+
+Three local interval proofs remain for this route. Declarations
+receive the registration cut. The inner model run receives the
+unit-zero settings, imports and registry after the first drain. Each
+completed job receives its actual input registry and block support.
+The schedule composes those intervals across both drains. There are
+21 open obligations.
 
 ### Checkpoint 106, registration and committed blocks
 
