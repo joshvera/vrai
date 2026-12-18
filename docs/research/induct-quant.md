@@ -1,5 +1,29 @@
 # Quantifiers and sets, #440
 
+## Parked after checkpoint 247, #538
+
+The review range for boola3 starts after `e30862917` and includes
+cp246 (`9fd716f04`) and cp247 (`affb52a04`). The focused Lean checks
+verified 228 integration axiom reports at cp247.
+
+Resume with cp248 in `BodyQuantFinite.lean`. Add a record case to
+`Listed.Quotable` carrying the final struct declaration and a
+recursive proof for each field type in declaration order. In
+`Quotable.enumeration`, use `Values.record` for the column and
+`Values.domain (.record same decl)` for the domain. In
+`Quotable.inputs`, use `nominalInputs` with the recorded declaration.
+Exercise this through `typedShadowChildren` in
+`WholeBodyQuantSoundTest.lean` with an unannotated first let over
+`Option<Set<Row>>`. The existing Boolean and optional Boolean fields
+give six rows, so expect 65 alternatives including the absent option.
+
+Open obligations include this record integration, closed quotation
+and distinctness for variant payloads and tags, and `Listed.Endpoint`
+for computed bounds. `Values.domain` still needs the corresponding
+`Values` proof for a variant. The general `soundOfChildren` proof
+still requires `BodyLayout.Remaining`, `ExpressionInputs`,
+`BodyStmt.RhsChildren`, `BindingInputs` and `ActionInputs`.
+
 ## Checkpoint 247, turn the recorded declaration into a closed domain
 
 `Listed.Values.domain` uses the same one-step dispatch for tuples,
