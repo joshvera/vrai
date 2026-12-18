@@ -3754,6 +3754,41 @@ theorem optionPathRun {p : _root_.Surface.Path} {elem t i} {a b : St}
     · exact globalRun
   · exact globalRun
 
+theorem nominalExit (id : Nat) (t : Check.Ty) : Check.needsCoerce (.def_ id) t = false := by
+  cases t <;> try rfl
+  rw [Check.needsCoerce.eq_def]
+  split <;> rfl
+
+/-- Nominal constructors do not convert. The remaining constructor
+selection can only convert to a different option type. -/
+theorem ctorTarget {p src t i}
+    (pick : (Check.resolveCtorAt d p (some t)).run b = .ok (some (src,i),a))
+    (need : Check.needsCoerce src t = true) :
+    ∃ elem, t = .option elem ∧ src ≠ .option elem := by
+  cases d with
+  | zero => rw [Check.resolveCtorAt] at pick; contradiction
+  | succ d =>
+    have option : ∃ elem, src = .option elem := by
+      have nominal : ∀ id, src ≠ .def_ id := by
+        intro id eq
+        rw [eq,nominalExit] at need
+        contradiction
+      cases BodyLayout.RecordVisit.tag pick with
+      | globalIndex => exact (nominal _ rfl).elim
+      | localIndex decl _ =>
+        cases src <;> try contradiction
+        case def_ => exact (nominal _ rfl).elim
+        case option => exact ⟨_,rfl⟩
+    have target : ∃ elem, t = .option elem := by
+      obtain ⟨elem,eq⟩ := option
+      rw [eq,Check.needsCoerce.eq_def] at need
+      cases t <;> simp [Check.narrowsToNat] at need ⊢
+    obtain ⟨elem,rfl⟩ := target
+    refine ⟨elem,rfl,?_⟩
+    intro eq
+    rw [eq,Check.needsCoerce.eq_def,beq_self_eq_true] at need
+    contradiction
+
 /-- No path both depends on a sibling hint and needs a coercion.
 The only possible contextual type is an option. Returning the hint
 needs no conversion, and every other selection replays without it. -/
@@ -3764,10 +3799,6 @@ theorem siblingPath {t : Check.Ty} {p : _root_.Surface.Path}
     (depends : (Check.exprBodyAt (d-2) (.mk (.path p) s) (some t)).run b ≠
       (Check.exprBodyAt (d-2) (.mk (.path p) s) none).run b) :
     False := by
-  have nominal : ∀ id, v.ty ≠ .def_ id := by
-    intro id eq
-    rw [eq,Check.needsCoerce.eq_def] at need
-    cases t <;> simp [Check.narrowsToNat] at need
   match d with
   | 0 | 1 => rw [show _ - 1 = 0 from rfl,Check.exprInnerAt] at inner; contradiction
   | d+2 =>
@@ -3787,33 +3818,13 @@ theorem siblingPath {t : Check.Ty} {p : _root_.Surface.Path}
       | const home name found _ _ =>
         rw [name] at found
         exact (depends (constHint home found)).elim
-      | atom _ _ _ ty _ _ => exact (nominal _ ty).elim
+      | atom _ _ _ ty _ _ => rw [ty,nominalExit] at need; contradiction
       | ctor pick _ _ _ =>
-        cases d with
-        | zero => rw [Check.resolveCtorAt] at pick; contradiction
-        | succ d =>
-          have option : ∃ elem, v.ty = .option elem := by
-            have tag := BodyLayout.RecordVisit.tag pick
-            generalize v.ty = ty at tag nominal ⊢
-            cases tag with
-            | globalIndex => exact (nominal _ rfl).elim
-            | localIndex decl _ =>
-              cases ty <;> try contradiction
-              case def_ => exact (nominal _ rfl).elim
-              case option => exact ⟨_,rfl⟩
-          have target : ∃ elem, t = .option elem := by
-            obtain ⟨elem,eq⟩ := option
-            rw [eq,Check.needsCoerce.eq_def] at need
-            cases t <;> simp [Check.narrowsToNat] at need ⊢
-          obtain ⟨elem,rfl⟩ := target
-          have other : v.ty ≠ .option elem := by
-            intro eq
-            rw [eq,Check.needsCoerce.eq_def,beq_self_eq_true] at need
-            contradiction
-          apply depends
-          change (Check.exprBodyAt (d+3) _ _).run b = (Check.exprBodyAt (d+3) _ _).run b
-          rw [Check.exprBodyAt.eq_def,Check.exprBodyAt.eq_def]
-          exact optionPathRun pick other
+        obtain ⟨_,rfl,other⟩ := ctorTarget pick need
+        apply depends
+        change (Check.exprBodyAt (d+2) _ _).run b = (Check.exprBodyAt (d+2) _ _).run b
+        rw [Check.exprBodyAt.eq_def,Check.exprBodyAt.eq_def]
+        exact optionPathRun pick other
 
 /-- A full check consumes the requested conversion. Compatible sequences
 cannot need an element conversion, even though coerceTy leaves them alone. -/
@@ -4378,10 +4389,30 @@ theorem optionStructRun {p args gs base elem}
     split at body <;> exact replayBind body cont
 
 
+theorem structExit {p args gs base t}
+    (run : (Check.exprBodyAt (d+1) (.mk (.struct p args gs base) s) (some t)).run b = .ok (v,z))
+    (depends : (Check.exprBodyAt (d+1) (.mk (.struct p args gs base) s) (some t)).run b ≠
+      (Check.exprBodyAt (d+1) (.mk (.struct p args gs base) s) none).run b) :
+    Check.needsCoerce v.ty t = false := by
+  rw [Check.exprBodyAt.eq_def] at run
+  rw [Check.exprBodyAt.eq_def,Check.exprBodyAt.eq_def] at depends
+  dsimp only [_root_.Surface.Expr.k] at run depends
+  cases d with
+  | zero => rw [Check.structExprAt] at run; contradiction
+  | succ d =>
+    cases (BodyRecords.structChecks run).1 with
+    | record => exact nominalExit _ _
+    | variant _ pick _ _ _ _ =>
+      cases need : Check.needsCoerce _ t with
+      | false => rfl
+      | true =>
+        obtain ⟨_,rfl,other⟩ := ctorTarget pick need
+        exact (depends (run.trans (optionStructRun run other).symm)).elim
+
 /-- Remaining syntax in a hint-dependent right operand that still needs a
 conversion after its intrinsic check. -/
 def PendingSibling : _root_.Surface.ExprKind → Prop
-  | .struct .. | .call .. | .if_ .. => True
+  | .call .. | .if_ .. => True
   | _ => False
 
 theorem pendingSibling {left q j k}
@@ -4409,6 +4440,7 @@ theorem pendingSibling {left q j k}
         | exact False.elim (other True.intro)
         | exact False.elim (notPath _ _ rfl)
         | refine False.elim (Bool.noConfusion (show true = false from need.symm.trans ?_))
+      case struct => exact structExit body depends
       case binary => exact binaryExit body ok depends
       case setOf => exact collectExit false body
       case seqOf => exact collectExit true body

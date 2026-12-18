@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 494
+# F0019 expression induction, #440 checkpoint 495
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 495, Struct and variant comparison siblings
+
+`structExit` uses the records construction trace. Nominal results cannot
+convert. Paths and brace constructors now share `ctorTarget`, which
+isolates the only possible converting constructor result. In that case
+`optionStructRun` contradicts dependence on the hint. Only calls and
+conditionals remain in `PendingSibling`. The gate checks 1,465 reports.
+Twelve named obligations remain, including `constReplay`.
 
 ### Checkpoint 494, Option hints on brace constructors
 
