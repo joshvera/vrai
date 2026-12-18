@@ -196,4 +196,55 @@ theorem BodyUse.markedLiteral {kind}
   · exact ⟨_,rfl⟩
   · simp only [BodyLimits.validLiteral,BodyLimits.fitsMagnitude,bvAt,read,Bool.and_eq_true,↓reduceIte] at valid
     simp [bvLitAt,checkedBvLit,valid.1,valid.2,Bind.bind,Except.bind,pure,Except.pure]
+
+private theorem boundTerm {x : Var} (bound : Γ x = some τ) :
+    ∃ a, Tm.var (Φ := Φ) (Γ := Γ) x = .ok ⟨τ,a⟩ := by
+  unfold Tm.var
+  split
+  · rename_i σ h
+    cases bound.symm.trans h
+    exact ⟨_,rfl⟩
+  · rename_i h
+    rw [bound] at h
+    contradiction
+
+/-- The conversion marker leaves the receiver environment untouched. -/
+theorem BodyUse.markedSelf
+    (here : BodyUse rs (d+1) b (.mk .selfValue s) w v z result out (n+1) Φ Γ c τ)
+    (want : c.wantAtRec c.unit s = some dst) (room : 0 < n) :
+    ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk .selfValue s) = .ok ⟨τ,a⟩ := by
+  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt room)
+  obtain ⟨x,σ,name,layout,bound⟩ :=
+    here.toFrame.selfPresent (Δ := Γ) here.finish.body (fun _ _ bound => bound)
+  rw [(here.finish.layout st Front.layDepth).symm.trans here.layout] at layout
+  cases layout
+  let marked := {c with met := some (c.unit,s.lo,s.hi)}
+  have hit : marked.wantAtRec marked.unit s = some dst := want
+  have same : (marked.met != some (marked.unit,s.lo,s.hi)) = false := by simp [marked]
+  have receiver : marked.self = some x := name
+  change ∃ a, tr (k+1) Φ Γ marked (.mk .selfValue s) = .ok ⟨_,a⟩
+  rw [tr.eq_def]
+  simp only [hit,same,Bool.false_eq_true,↓reduceIte,receiver]
+  exact boundTerm bound
+
+theorem BodyUse.markedBool {val}
+    (here : BodyUse rs (d+1) b (.mk (.bool val) s) w v z result out (n+1) Φ Γ c τ)
+    (want : c.wantAtRec c.unit s = some dst) (room : 0 < n) :
+    ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.bool val) s) = .ok ⟨τ,a⟩ := by
+  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt room)
+  have layout := (here.finish.layout st Front.layDepth).symm.trans here.layout
+  have run := here.finish.body
+  rw [Check.exprBodyAt.eq_def] at run
+  simp only [_root_.Surface.Expr.k] at run
+  change Except.ok (ε := Check.Diag) (({ ty := .bool } : V),b) = .ok (v,z) at run
+  cases run
+  have eq := Option.some.inj (show some Ty.bool = some τ from layout)
+  subst τ
+  let marked := {c with met := some (c.unit,s.lo,s.hi)}
+  have hit : marked.wantAtRec marked.unit s = some dst := want
+  have same : (marked.met != some (marked.unit,s.lo,s.hi)) = false := by simp [marked]
+  change ∃ a, tr (k+1) Φ Γ marked (.mk (.bool val) s) = .ok ⟨.bool,a⟩
+  rw [tr.eq_def]
+  simp only [hit,same,Bool.false_eq_true,↓reduceIte]
+  exact ⟨_,rfl⟩
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

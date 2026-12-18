@@ -50,7 +50,13 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       obtain ⟨j,seen,room⟩ := reached.markedScan (scans c) want
       by_cases literal : ScanLiteral kind
       · exact reached.markedLiteral budget read want room literal
-      sorry -- [effectiveMeet] marked value visits other than folded and positive integer literals
+      by_cases self : kind = .selfValue
+      · subst kind
+        exact reached.markedSelf want room
+      by_cases boolean : ∃ val, kind = .bool val
+      · obtain ⟨val,rfl⟩ := boolean
+        exact reached.markedBool want room
+      sorry -- [effectiveMeet] remaining marked visits outside integer literals, self and Booleans
     exact inputs.ready reached.path.unmet reached.site read want
   obtain ⟨clean,flat⟩ := Ordinary.flatRecordings reached.selected (sites c) reached.finalState
   have flatTyped : FlatTyped rs c := Ordinary.typedRecordings reached.selected (sites c) reached.finalState
