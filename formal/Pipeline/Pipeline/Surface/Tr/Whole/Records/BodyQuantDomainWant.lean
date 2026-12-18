@@ -244,6 +244,35 @@ theorem guardDomainPlain {raw result Φ Γ τ Δ} {tail : SExpr} {stmt : Span}
     LiteralTree (fun p => c.wantAtRec c.unit p = none) e :=
   quantifiedDomainPlain here (fun ⦃_ _⦄ => guardPlainAt here guard) path split tree
 
+/-- At an expected statement site, the reached visit determines the
+prefix and the destination address. Only the ordinary return case
+needs the probe to preserve its input. -/
+theorem statementReads {raw result Φ Γ τ}
+    (here : BodyExpr.ExprReached rs d b e w raw mid result z n Φ Γ c τ)
+    (shallow : ¬ PendingWrite (d+2)) (want : w ≠ none)
+    (quiet : BodyExpr.Ordinary e → ∀ a,
+      (Check.actionCallAt (d+2) e).run a = .ok (none,b) → b = a) :
+    DestinationReads c b z e := by
+  by_cases depth : d+2 = checkDepth-1
+  · have expected : w = some .bool := by
+      cases statementBoundary here.path shallow with
+      | predicate => rfl
+      | matching | binding => contradiction
+      | action site =>
+        cases site with
+        | guard => rfl
+        | returned path _ _ => have := statementDepth path; omega
+    subst w
+    exact fun ⦃_ _⦄ => predicatePlainAt here depth
+  have top := here.path.depth.1
+  have lower : d+2 = checkDepth-2 := by unfold PendingWrite at shallow; omega
+  rcases actionValuePath here.path lower want with
+    ⟨rfl,_,_,_,_,guard⟩ | ⟨rfl,form,a,_,path,miss⟩
+  · exact fun ⦃_ _⦄ => guardPlainAt here guard
+  have same := quiet form a miss
+  subst a
+  exact fun ⦃_ _⦄ => returnPlainAt here path form miss
+
 /-- A Boolean expression whose action form is checked by stepAt itself
 can only be a guard or predicate at statement depth. In particular a
 Boolean model state does not introduce an ordinary return here. -/
@@ -251,12 +280,6 @@ theorem nonReturnReads {raw result Φ Γ τ}
     (here : BodyExpr.ExprReached rs d b e (some .bool) raw mid result z n Φ Γ c τ)
     (shallow : ¬ PendingWrite (d+2)) (form : ¬ BodyExpr.Ordinary e) :
     DestinationReads c b z e := by
-  by_cases depth : d+2 = checkDepth-1
-  · exact fun ⦃_ _⦄ => predicatePlainAt here depth
-  have top := here.path.depth.1
-  have lower : d+2 = checkDepth-2 := by unfold PendingWrite at shallow; omega
-  rcases actionValuePath here.path lower (by simp) with ⟨_,_,_,_,_,guard⟩ | returned
-  · exact fun ⦃_ _⦄ => guardPlainAt here guard
-  exact (form returned.2.1).elim
+  exact statementReads here shallow (by simp) fun ordinary => (form ordinary).elim
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

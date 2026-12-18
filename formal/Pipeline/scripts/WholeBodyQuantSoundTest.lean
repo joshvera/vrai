@@ -265,6 +265,19 @@ private theorem booleanGuardDomain {st : St} {rs : RequestRoots st}
   apply statementLiteralDomain false here (by unfold PendingWrite; decide) enter suffix translation domain
   exact mapDomainTree _ _ _ _
 
+/-- A state-valued choice can be an ordinary action return. Recover
+its recording interval without a caller-supplied probe or prefix. -/
+private theorem choiceReturnReads {st : St} {rs : RequestRoots st}
+    {b mid z : St} {n : Nat} {c : Cx} {raw result Φ Γ τ}
+    {sp : Span} {bs : List SBinder} {body : SBlock}
+    (here : BodyExpr.ExprReached rs (checkDepth-4) b (.mk (.quant .choose bs body) sp)
+      (some rs.state) raw mid result z n Φ Γ c τ) :
+    DestinationReads c b z (.mk (.quant .choose bs body) sp) := by
+  apply statementReads here (by unfold PendingWrite; decide) (by simp)
+  intro _ a miss
+  cases miss
+  rfl
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -289,6 +302,7 @@ private theorem booleanGuardDomain {st : St} {rs : RequestRoots st}
     ``predicateLiteralDomain, ``existsMapDomain,
     ``statementDepth, ``guardWindow, ``guardPlainAt, ``quantifiedDomainPlain,
     ``guardDomainPlain, ``framedLiteralDomain, ``guardLiteralDomain, ``booleanGuardDomain,
+    ``returnOccurrence, ``returnDestinationAt, ``returnPlainAt, ``statementReads, ``choiceReturnReads,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

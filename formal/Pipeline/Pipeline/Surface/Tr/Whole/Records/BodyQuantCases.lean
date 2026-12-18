@@ -898,16 +898,16 @@ private theorem entryOccurrence {action : Bool} {g : Graph} {model : String} {r 
       exact ⟨rfl,rfl⟩
   exact ⟨i,q,visit,owner,home,body,enter,act⟩
 
-private theorem predicateStart {Γ : TyEnv} {step : Bool} {target : St}
+private theorem tailStart {Γ : TyEnv} {step : Bool} {target : St}
     (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
     (path : StmtPath rs tail step d b xs n Γ c)
-    (value : step = false) (steps : BodyLayout.TailSlot.Prefix d step target b xs) :
-    ∃ i q ss pos entry, At history i q ∧ q.sig.action = false ∧ q.sig.result = .bool ∧
+    (steps : BodyLayout.TailSlot.Prefix d step target b xs) :
+    ∃ i q ss pos entry, At history i q ∧ q.sig.action = step ∧
+      q.sig.result = (if step then rs.state else .bool) ∧
       q.item.body = .mk ss tail pos ∧ Check.enter.run q.start = .ok ((),entry) ∧
-      BodyLayout.TailSlot.Prefix (checkDepth-1) false target entry ss := by
+      BodyLayout.TailSlot.Prefix (checkDepth-1) step target entry ss := by
   induction path with
   | root entry body =>
-    cases value
     obtain ⟨i,q,visit,_,_,checked,enter,act,result⟩ := entryOccurrence history selected entry body
     exact ⟨i,q,_,_,_,visit,act,result,checked,enter,steps⟩
   | suffix _ head _ ih => exact ih (.next head steps)
@@ -920,7 +920,17 @@ theorem predicateOccurrence {Γ : TyEnv}
     ∃ i q ss pos entry, At history i q ∧ q.sig.action = false ∧ q.sig.result = .bool ∧
       q.item.body = .mk ss tail pos ∧ Check.enter.run q.start = .ok ((),entry) ∧
       BodyLayout.TailSlot.Prefix (checkDepth-1) false b entry ss :=
-  predicateStart history selected path rfl .here
+  tailStart history selected path .here
+
+/-- The return type is the selected state, even after an arbitrary
+statement prefix. This pins the expected type of the value visit. -/
+theorem returnOccurrence {Γ : TyEnv}
+    (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
+    (path : StmtPath rs tail true d b [] n Γ c) :
+    ∃ i q ss pos entry, At history i q ∧ q.sig.action = true ∧ q.sig.result = rs.state ∧
+      q.item.body = .mk ss tail pos ∧ Check.enter.run q.start = .ok ((),entry) ∧
+      BodyLayout.TailSlot.Prefix (checkDepth-1) true b entry ss :=
+  tailStart history selected path .here
 
 private theorem committedRoot {action : Bool} {g : Graph} {model : String} {r : BodyLimits.Root} {s : Span}
     (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)

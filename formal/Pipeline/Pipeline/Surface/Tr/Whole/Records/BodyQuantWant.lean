@@ -510,6 +510,81 @@ private theorem chargedDestination {entry : St}
   simp only [wantAddress,unit,read _ (.inl rfl),read _ (.inr rfl)]
   rfl
 
+private theorem beforeReturn {entry a : St} {ss xs : List SStmt}
+    (steps : BodyLayout.TailSlot.Prefix d true b a xs)
+    (prev : Before d entry ss a xs) : Before d entry ss b [] := by
+  induction steps with
+  | here => exact prev
+  | next head _ ih => exact ih (.next prev head)
+
+/-- Match the result of the step checker with the actual value run.
+A probe which changed the state requires its own interval. -/
+private theorem returnedStep {t : Check.Ty}
+    (form : BodyExpr.Ordinary tail)
+    (miss : (Check.actionCallAt d tail).run b = .ok (none,b))
+    (run : (Check.exprAt d tail (some t)).run b = .ok (v,out))
+    (step : (Check.stepAt (d+1) tail t).run b = .ok ((),z)) : z = out := by
+  rcases BodyExpr.stepValue step form with ⟨_,_,test⟩ | ⟨_,_,test,_,_,_,eq,visit⟩
+  · rw [miss] at test
+    cases test
+  rw [miss] at test
+  cases test
+  obtain ⟨_,_,_,last⟩ := visit.continuation
+  rw [← eq,run] at last
+  cases last
+  rfl
+
+/-- Charge the return's child to this block and no other visit.
+The step proof provides both the local slot and the scope exit. -/
+theorem returnDestinationAt {entry : St} {ss : List SStmt}
+    (p : Phases history) (selected : BodyLimits.roots c.st = .ok rs)
+    (atPos : history.visits[i]? = some job) (hit : blockAt job = some q)
+    (action : q.sig.action = true)
+    (body : q.item.body = .mk ss tail pos)
+    (enter : Check.enter.run q.start = .ok ((),entry))
+    (steps : BodyLayout.TailSlot.Prefix (checkDepth-1) true b entry ss)
+    (form : BodyExpr.Ordinary tail)
+    (miss : (Check.actionCallAt (checkDepth-2) tail).run b = .ok (none,b))
+    (run : (Check.exprAt (checkDepth-2) tail (some q.sig.result)).run b = .ok (v,out))
+    (child : BodyLayout.InsideValue b out tail e u)
+    (unit : b.cur = c.unit) (owner : b.within = some c.key)
+    (first : let k := Slots.focus (Slots.localMode job.job q.key) e.sp
+      Active k b → Slots.Room e.sp (BodyLimits.Occurrence.visit (checkDepth-1) (.expr tail)) 1 →
+        CommittedInterval (wantPolicy k.key) b out) :
+    c.wantAtRec c.unit e.sp = none := by
+  have prev := beforeReturn steps .here
+  obtain ⟨_,_,block,_⟩ := blockTables (history.completed job (List.mem_of_getElem? atPos)) hit action
+  rw [body,Check.stepBlock,show checkDepth = (checkDepth-1)+1 from rfl,BodyStmt.stepBlockRun] at block
+  obtain ⟨_,_,opened,loop,_⟩ := scopeRun block
+  rw [enter] at opened
+  cases opened
+  have last := prev.rest loop
+  simp only [BodyStmt.steps,List.forIn_nil,pure_bind] at last
+  have endAt := returnedStep form miss run last
+  rw [endAt] at loop last
+  have inside := child.returned (.action last)
+  obtain ⟨cost,slot⟩ := Slots.fromOrdinarySuffix (u := u) (BodyStmt.plainAt (atBlockOf atPos hit))
+    (Slots.ordinaryRoot (.inl action)) body enter inside.costSuffix (by
+      intro mode n h on room a value trace
+      rw [action] at trace
+      exact steps.keep inside h on room trace)
+  have leave : ExitAt q out := actionBoundary action body enter loop
+  obtain ⟨start,_,room,_⟩ := loopStates p selected atPos hit cost slot enter leave
+  rw [Slots.bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,blockSites] at room
+  change Slots.Room e.sp (Slots.suffixSites (checkDepth-1) ss tail) 1 at room
+  let k := Slots.focus (Slots.localMode job.job q.key) e.sp
+  have ok := wantPassive k.key
+  have values := wantValues k.key
+  obtain ⟨prior,paid,pre⟩ := actionPrefix (k := k) ok values
+    (BodyExpr.Ordinary.intrinsic ok values) prev inside.costSuffix room start
+  rw [Slots.suffixNil] at paid
+  have homeEq := unit.symm.trans (prior.cur.trans (Slots.modeUnit _ _))
+  have key := Option.some.inj (owner.symm.trans (prior.within.trans (Slots.modeKey _ _)))
+  have interval := pre.seq (first (activeOfState prior) paid)
+  unfold k Slots.focus at interval
+  rw [Slots.modeUnit] at interval
+  exact chargedDestination p selected atPos hit cost slot enter leave homeEq key interval
+
 /-- The reached predicate supplies the caller identity at its tail.
 Use the charged operand to recover that mode through all earlier lets. -/
 theorem predicateDestinationAt {entry : St} {ss : List SStmt}
@@ -906,6 +981,36 @@ theorem guardPlainAt {τ : Ty} {st mid out u : St} {rs : BodyLimits.RequestRoots
   rw [Slots.modeUnit] at interval
   exact guardDestinationAfter p here.selected atPos hit action body enter loop prev run child
     unit key interval
+
+open BodyHistory in
+/-- Apply the selected action's frame to a return whose negative
+probe is state preserving. No equality between the returned type
+and Bool is required. -/
+theorem returnPlainAt {τ : Ty} {st mid out u : St} {rs : BodyLimits.RequestRoots st}
+    {raw : V} {Δ : TyEnv}
+    (here : BodyExpr.ExprReached rs d b tail (some rs.state) raw mid v out n Φ Γ c τ)
+    (path : BodyStmt.StmtPath rs tail true (d+3) b [] (n+1) Δ c)
+    (form : BodyExpr.Ordinary tail)
+    (miss : (Check.actionCallAt (d+2) tail).run b = .ok (none,b))
+    (child : BodyLayout.InsideValue b out tail e u)
+    (keep : ∀ mode, let k := Slots.focus mode e.sp
+      Active k b → Slots.Room e.sp (BodyLimits.Occurrence.visit (checkDepth-1) (.expr tail)) 1 →
+        CommittedInterval (wantPolicy k.key) b out) :
+    c.wantAtRec c.unit e.sp = none := by
+  have state := here.finalState
+  subst st
+  obtain ⟨_,_,checked⟩ := here.path.checkedModel
+  obtain ⟨history⟩ := checkedHistory checked
+  obtain ⟨p⟩ := phases history
+  obtain ⟨_,q,_,_,_,visit,action,result,body,enter,steps⟩ :=
+    returnOccurrence history here.selected path
+  obtain ⟨_,atPos,hit⟩ := Option.bind_eq_some_iff.mp visit.position
+  obtain ⟨_,_,_,run⟩ := here.continuation
+  have depth : d+2 = checkDepth-2 := by have := statementDepth path; omega
+  rw [depth] at miss run
+  rw [← result] at run
+  exact returnDestinationAt p here.selected atPos hit action body enter steps form miss run child
+    here.unit here.owner (keep _)
 
 private theorem membershipInterval {st mid out : St} {rs : BodyLimits.RequestRoots st}
     {raw : V} {τ : Ty}

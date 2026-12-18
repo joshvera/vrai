@@ -1,5 +1,18 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 189, frame expected values at ordinary action returns
+
+`returnOccurrence` identifies the actual result type after the
+statement prefix. `returnDestinationAt` matches the final step to
+the checked value after a state-preserving probe. The protected
+descendant pays for the prefix and the same block's scope exit.
+
+`statementReads` handles an expected predicate, guard or ordinary
+return. Only the last branch asks for a state-preserving probe.
+`choiceReturnReads` supplies that proof for a state-valued choice.
+A probe that changes state still requires its own interval. The
+integration audit verified 76 reports.
+
 ## Checkpoint 188, recover the guard from the action form
 
 `actionValuePath` distinguishes a guard from a return by retaining
