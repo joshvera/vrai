@@ -1207,6 +1207,29 @@ theorem suffixTerm {raw : String}
   obtain ⟨m,ok⟩ := parsedMagnitude (c := cx) (by rw [bvAt,read]) digits
   exact ⟨_,suffixedValue plain (by rw [bvAt,read]) ok⟩
 
+/-- Preserve the checked width and signedness when translating a
+suffixed bitvector literal under its own conversion marker. -/
+theorem BodyUse.markedSuffix {raw : String} {dst : Check.Ty} {hint : Option Check.Ty}
+    (here : BodyUse rs (d+1) before (.mk (.bitVec raw) sp) hint v after result out (n+1) Φ Γ cx τ)
+    (budget : PathBudget rs cx) (read : RecordedLayout cx sp τ)
+    (want : cx.wantAtRec cx.unit sp = some dst) (room : 0 < n) :
+    ∃ t, tr n Φ Γ {cx with met := some (cx.unit,sp.lo,sp.hi)} (.mk (.bitVec raw) sp) = .ok ⟨τ,t⟩ := by
+  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt room)
+  obtain ⟨_,_,ty⟩ := bitRun here.finish.body
+  have layout := (here.finish.layout st Front.layDepth).symm.trans here.layout
+  obtain ⟨sg,width,rfl⟩ := bitsLayout layout ty
+  unfold RecordedLayout at read
+  have bits : bvAt cx sp = some (sg,width) := by rw [bvAt,read]
+  obtain ⟨i,ok⟩ := parsedMagnitude bits (PathBudget.digits budget here.path)
+  let marked := {cx with met := some (cx.unit,sp.lo,sp.hi)}
+  have hit : marked.wantAtRec marked.unit sp = some dst := want
+  have same : (marked.met != some (marked.unit,sp.lo,sp.hi)) = false := by simp [marked]
+  change bvAt marked sp = some (sg,width) at bits
+  change ∃ t, tr (k+1) Φ Γ marked (.mk (.bitVec raw) sp) = .ok ⟨.bv sg width,t⟩
+  rw [tr]
+  simp only [hit,same,Bool.false_eq_true,↓reduceIte,bits,ok]
+  exact ⟨_,rfl⟩
+
 section
 
 /-- The lookup obligation concerns the actual inner write. A later
