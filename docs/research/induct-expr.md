@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 273
+# F0019 expression induction, #440 checkpoint 274
 
 ## Accepted interface change, derived field arity
 
@@ -335,6 +335,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 274, singleton receiver unpack
+
+`GetterInline.unpackReceiver` supplies the packed variable, projects
+the singleton and binds self. The ordinary block runs at the scanned
+residual fuel. A result block has one extra step because it bypasses
+`trBlockAt`. `retryError` separates the recursive sentinel from fuel
+exhaustion for every key by length. 15 obligations remain.
 
 ### Checkpoint 273, direct receiver replay
 

@@ -219,4 +219,43 @@ theorem retryScan {j : Nat} {q : BodyLimits.ScanCx} {s : Span}
   rw [localUnit]
   exact body
 
+/-- A recursive retry unpacks just self. The ordinary block pays one
+step for trBlockAt. A result block is entered directly. -/
+def RetryBlock (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (a : Cx) (body : SBlock) (τ : Ty) : Prop :=
+  let .mk ss tail _ := body
+  ∃ b, (if Check.hasTryLet ss then trResultBlock (n+1) Φ Γ a ss tail
+        else trBlock n Φ Γ a ss tail) = .ok ⟨τ,b⟩
+
+theorem unpackReceiver {a : Cx} {arg self : Var} {body : SBlock}
+    (term : RetryBlock n Φ ((Γ.extend arg σ).extend self σ) a body τ) :
+    ∃ b, unpack (n+3) Φ (Γ.extend arg σ) a [σ] arg [(self,none)] 0 τ body = .ok b := by
+  obtain ⟨v,read⟩ := BodyStmt.Guard.variableRead (Φ := Φ) (Γ := Γ.extend arg σ)
+    (x := arg) (ξ := σ) (by simp [TyEnv.extend])
+  have inner : ∃ b, unpack (n+2) Φ ((Γ.extend arg σ).extend self σ) a [σ] arg [] 1 τ body =
+      .ok b := by
+    cases body with
+    | mk ss tail pos =>
+      obtain ⟨t,ok⟩ := term
+      rw [unpack.eq_def]
+      cases h : Check.hasTryLet ss <;>
+        simp [h] at ok <;>
+        simp [h,trBlockAt.eq_def,ok,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+  obtain ⟨b,done⟩ := inner
+  rw [unpack.eq_def]
+  simp only [Front.tupTy,read,Bind.bind,Except.bind]
+  change ∃ t, (unpack (n+2) Φ ((Γ.extend arg σ).extend self σ) a [σ] arg [] 1 τ body >>=
+    fun u => pure (Tm.letIn self v u)) = .ok t
+  rw [done]
+  exact ⟨_,rfl⟩
+
+/-- The retry sentinel is distinct from exhaustion for every source
+key, including the empty string. -/
+theorem retryError (key : String) : recErr key ≠ exhausted := by
+  intro bad
+  have len := congrArg String.length bad
+  change ("translator: " ++ key ++ " is recursive").length = 23 at len
+  rw [String.length_append,String.length_append] at len
+  change 12 + key.length + 13 = 23 at len
+  omega
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.GetterInline
