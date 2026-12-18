@@ -176,6 +176,35 @@ theorem recordLayout {id : Nat} {name : String} {fs : List Check.Field}
   simp only [clear,List.contains_nil,Bool.false_eq_true,↓reduceIte,decl] at layout
   exact layout
 
+/-- Resolve the stored or derived branch before inspecting the
+conversion. A stored field retains the exact receiver run, declaration
+and scan budget for the translator's recursive call. -/
+theorem Visit.fieldBranch (here : Visit rs (d+1) b (.mk (.field e f) s)
+    w raw mid result after fuel Γ c τ) (selected : BodyLimits.roots st = .ok rs)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.field e f) s))) :
+    DerivedRun d b e f raw mid ∨
+    ∃ v id name, ∃ fs : List Check.Field, ∃ fd k,
+      (Check.exprAt d e none).run b = .ok (v,mid) ∧ v.ty = .def_ id ∧
+      c.tyAtRec c.unit e.sp = some (.def_ id) ∧
+      c.st.types[id]? = some ⟨name,.struct fs⟩ ∧
+      fs.find? (·.name == f.text) = some fd ∧ fd.ty = raw.ty ∧
+      c.resAtRec c.unit f.span = none ∧ n - BodyLimits.Failure.charge c s = k+2 ∧
+      Scanned (depth-1) (scanCx c) k (.value e) := by
+  obtain ⟨v,u,id,name,fs,run,ty,row,stored|⟨miss,key,lookup,note⟩⟩ := fieldRun here.body
+  case inr => exact .inl ⟨_,_,_,_,_,_,run,ty,row,miss,lookup,note⟩
+  obtain ⟨fd,hit,eq,rfl⟩ := stored
+  have read := here.operandRead selected trivial run (fun slot => slot.field)
+  have base := read.trans (congrArg some ty)
+  have regular : BodyLimits.Failure.immediate c e = false := by
+    simp only [BodyLimits.Failure.immediate,BodyLimits.typed,base]
+  have decl := ((here.tables selected).rows id (Array.getElem?_eq_some_iff.mp row).1).trans row
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    have empty := (fieldResolution scan).2.2 base decl hit
+    obtain ⟨k,cost,test⟩ := fieldBudget scan empty regular
+    exact .inr ⟨v,id,name,fs,fd,k,run,ty,base,decl,hit,eq,empty,cost,test⟩
+
 /-- At a stored field, the successful scan rules out a stray resolution.
 Project the first matching declaration from the actual operand layout. -/
 theorem scannedField (selected : BodyLimits.roots st = .ok rs)
@@ -189,35 +218,29 @@ theorem scannedField (selected : BodyLimits.roots st = .ok rs)
       Scanned (depth-1) (scanCx c) (n-2) (.value e) →
       BodyExpr.Ready (n-2) Φ Γ c e σ) :
     BodyExpr.Ready n Φ Γ c (.mk (.field e f) s) τ := by
-  obtain ⟨v,u,id,name,fs,run,ty,row,stored|⟨miss,key,lookup,note⟩⟩ := fieldRun here.body
-  case inr => exact derived ⟨_,_,_,_,_,_,run,ty,row,miss,lookup,note⟩
-  obtain ⟨fd,hit,eq,rfl⟩ := stored
-  have read := here.operandRead selected trivial run (fun slot => slot.field)
-  have base := read.trans (congrArg some ty)
-  have regular : BodyLimits.Failure.immediate c e = false := by
-    simp only [BodyLimits.Failure.immediate,BodyLimits.typed,base]
-  have decl := ((here.tables selected).rows id (Array.getElem?_eq_some_iff.mp row).1).trans row
-  cases depth with
-  | zero => contradiction
-  | succ depth =>
-    have empty := (fieldResolution scan).2.2 base decl hit
-    obtain ⟨k,rfl,test⟩ := fieldValue scan plain empty regular
-    have path : ValuePath rs Γ c d b e none (fuel-2) :=
-      .field (f := f) (s := s) (w := w)
-        (by rw [Nat.sub_add_cancel (by omega : 2 ≤ fuel)]; exact here.path) plain empty
-    obtain ⟨i,p,m,σ,dep,sub⟩ := here.operand path run (by rw [Cx.checkTy,read]; rfl) test
-    have layout : Front.lay c.st Front.layDepth (.def_ id) = some σ := by
-      rw [here.finalState,← ty]; exact sub.layout
-    obtain ⟨safe,fields,tuple⟩ := recordLayout here decl layout
-    obtain ⟨j,index,item⟩ := storedIndex hit
-    obtain ⟨ts,t,rfl,mapped,slot,field⟩ := BodyExpr.projectionLayout tuple item
-    rw [eq,here.finalState,here.rawLayout] at field
-    cases field
-    obtain ⟨term,ok⟩ := (child (by omega) dep sub test).2
-    obtain ⟨_,proj⟩ := BodyExpr.fieldAt slot term
-    have checked : c.checkTy e.sp = .ok (.def_ id) := by rw [Cx.checkTy,base]; rfl
-    exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
-      ⟨_,storedField plain checked safe fields ((mappedFields fs).trans mapped) index ok proj⟩
+  rcases here.fieldBranch selected scan with call |
+    ⟨v,id,name,fs,fd,k,run,ty,base,decl,hit,eq,empty,cost,test⟩
+  · exact derived call
+  simp only [BodyLimits.Failure.charge,plain,Option.isSome_none,Bool.false_eq_true,
+    ↓reduceIte,Nat.sub_zero] at cost
+  subst n
+  have read := base.trans (congrArg some ty.symm)
+  have path : ValuePath rs Γ c d b e none (fuel-2) :=
+    .field (f := f) (s := s) (w := w)
+      (by rw [Nat.sub_add_cancel (by omega : 2 ≤ fuel)]; exact here.path) plain empty
+  obtain ⟨i,p,m,σ,dep,sub⟩ := here.operand path run (by rw [Cx.checkTy,read]; rfl) test
+  have layout : Front.lay c.st Front.layDepth (.def_ id) = some σ := by
+    rw [here.finalState,← ty]; exact sub.layout
+  obtain ⟨safe,fields,tuple⟩ := recordLayout here decl layout
+  obtain ⟨j,index,item⟩ := storedIndex hit
+  obtain ⟨ts,t,rfl,mapped,slot,field⟩ := BodyExpr.projectionLayout tuple item
+  rw [eq,here.finalState,here.rawLayout] at field
+  cases field
+  obtain ⟨term,ok⟩ := (child (by omega) dep sub test).2
+  obtain ⟨_,proj⟩ := BodyExpr.fieldAt slot term
+  have checked : c.checkTy e.sp = .ok (.def_ id) := by rw [Cx.checkTy,base]; rfl
+  exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
+    ⟨_,storedField plain checked safe fields ((mappedFields fs).trans mapped) index ok proj⟩
 
 /-- The actual receiver slot in the checked scope supplies the
 variable, even when the source receiver has no corresponding local. -/

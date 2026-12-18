@@ -2643,6 +2643,14 @@ the actual conversion charge. A destination hit costs one step
 before projection and expected-layout descent. The existing plain
 cases specialize the same argument to zero charge.
 
+## Checkpoint 240
+
+The shared `Visit.fieldBranch` separates the actual derived call
+from the stored receiver run, declaration and child scan. It
+supplies the plain projection proof and a control for the marked
+case. The latter consumes three steps before the receiver. The
+recursive translation at that smaller budget remains open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

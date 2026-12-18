@@ -2032,6 +2032,22 @@ example {c : Cx} {s : Span} {e : SExpr} {f : Ident} {d n dst}
     ∃ k, n = k+2 ∧ BodyLimits.Scanned d (BodyStmt.scanCx c) k (.value e) := by
   simpa [BodyLimits.Failure.charge,hit] using fieldBudget scan stored regular
 
+-- No regularity or resolution assumption is needed on the stored
+-- branch of a converted visit.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e field s w raw mid result after fuel Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.field e field) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (hit : c.wantAtRec c.unit s = some dst)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.field e field) s))) :
+    DerivedRun d b e field raw mid ∨
+      ∃ k, n = k+3 ∧ c.resAtRec c.unit field.span = none ∧
+        BodyLimits.Scanned (depth-1) (BodyStmt.scanCx c) k (.value e) := by
+  rcases here.fieldBranch roots scan with call |
+    ⟨_,_,_,_,_,k,_,_,_,_,_,_,empty,cost,child⟩
+  · exact .inl call
+  simp [BodyLimits.Failure.charge,hit] at cost
+  exact .inr ⟨k,by omega,empty,child⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3865,6 +3881,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValuePath.unmarked,
     ``natField, ``Visit.converted,
     ``componentBudget, ``fieldBudget,
+    ``Visit.fieldBranch,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
