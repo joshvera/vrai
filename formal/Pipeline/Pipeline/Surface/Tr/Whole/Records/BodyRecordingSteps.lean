@@ -57,4 +57,72 @@ theorem Walks.matchStepAt {subject : SExpr} {arms : List Arm}
     · intro _; exact Walks.pure _
   · intro pats; exact Walks.exhaustive _ pats _
 
+theorem Walks.expectTy (found want sp) :
+    Walks policy k (Check.expectTy found want sp) := by
+  unfold Check.expectTy
+  split
+  · exact Walks.pure _
+  · intro _ _ _ run
+    obtain ⟨_,_,_,rest⟩ := bindRun run
+    obtain ⟨_,_,_,bad⟩ := bindRun rest
+    contradiction
+
+/-- A probe can record a receiver even when it returns none. Retain
+that prefix on both paths. Only the fallback stamps the return value. -/
+theorem Walks.actionReturn {e : SExpr}
+    (ok : Passive policy)
+    (probe : Walks policy k (Check.actionCallAt d e))
+    (fallback : Walks policy k (Check.exprAt d e (some ret))) :
+    Walks policy k (do
+      if let some call ← Check.actionCallAt d e then
+        Check.expectTy call.state ret e.sp
+        Check.addStep call.key
+        return
+      let _ ← Check.exprAt d e (some ret)) := by
+  apply Walks.bind probe
+  rintro (_|call)
+  · exact fallback.bind fun _ => Walks.pure _
+  · apply Walks.bind (Walks.expectTy _ _ _)
+    intro _
+    exact (Walks.addStep ok _).bind fun _ => Walks.pure _
+
+/-- Dispatch a step using just the recursive calls at the preceding
+depth. No separate frame premise is needed for an entire action. -/
+theorem Walks.stepAt {e : SExpr} (ok : Passive policy) (src : Good k e)
+    (expr : ∀ a w, Good k a → Walks policy k (Check.exprAt d a w))
+    (domain : ∀ a, Good k a → Walks policy k (Check.valueDomainAt d a none false))
+    (binders : ∀ bs, Good k bs → Walks policy k (Check.bindersAt d bs false))
+    (value : ∀ b, Good k b → Walks policy k (Check.blockAt d b (some ret)))
+    (pat : ∀ p t, Walks policy k (Check.patternAt d p t none))
+    (probe : ∀ a, Good k a → Walks policy k (Check.actionCallAt d a))
+    (block : ∀ b, Good k b → Walks policy k (Check.stepBlockAt d b ret))
+    (branch : ∀ a, Good k a → Walks policy k (Check.stepBranchAt d a ret)) :
+    Walks policy k (Check.stepAt (d+1) e ret) := by
+  rintro s ⟨⟩ z run
+  have full := run
+  rw [Check.stepAt.eq_def] at run
+  cases e with
+  | mk kind sp =>
+    have children := src.ofMk
+    dsimp only [_root_.Surface.Expr.k] at run
+    split at run
+    · rename_i x set outcome
+      obtain ⟨a,b⟩ := children.takeExprKind_random
+      exact Walks.randomStepAt ok (domain set a) (value outcome b) full
+    · rename_i bs body
+      obtain ⟨a,b⟩ := children.takeExprKind_any
+      refine Walks.anyStepAt ok (binders bs a) ?_ full
+      cases body with
+      | arms xs => exact fun x mem => branch x (b.takeAnyBody_arms _ mem)
+      | block t => exact block t b.takeAnyBody_block
+    · contradiction
+    · contradiction
+    · exact Walks.ifStepAt children (fun a => expr a _) block branch full
+    · rename_i subject arms
+      obtain ⟨a,b⟩ := children.takeExprKind_match_
+      exact Walks.matchStepAt ok b (expr subject none a) pat branch full
+    · rename_i body
+      exact block body children.takeExprKind_block run
+    · exact Walks.actionReturn ok (probe _ src) (expr _ (some ret) src) run
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.RecordingFrame

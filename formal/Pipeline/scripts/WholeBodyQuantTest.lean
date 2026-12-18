@@ -2794,6 +2794,30 @@ guarded branch. The duplicate must take it. -/
   IO.println "Verified conditional and match action recordings"
 
 #eval show IO Unit from do
+  let base := { ctx.st with
+    units := #[default], record := true, cur := 0, within := some "caller", stepped := ∅
+    callables := ctx.st.callables.insert "go" (.action [.nat] .bool) }
+  let (_,start) ← IO.ofExcept (((Check.bind "x" .int).run base).mapError (·.msg))
+  let read : SExpr := .mk (.path ⟨[⟨"x",31,32⟩],⟨31,32⟩⟩) ⟨31,32⟩
+  let call : SExpr := .mk (.call (.mk (.path ⟨[⟨"go",1,3⟩],⟨1,3⟩⟩) ⟨1,3⟩)
+    [.mk none read]) ⟨1,33⟩
+  let table : SExpr := .mk (.map [(.mk (.int 2) ⟨2,3⟩,.mk (.bool true) ⟨8,12⟩)]) ⟨1,13⟩
+  let method : SExpr := .mk (.method table ⟨"contains_key",14,26⟩ [.mk none read]) ⟨1,33⟩
+  let run := fun e => IO.ofExcept (((Check.stepAt 32 e .bool).run start).mapError (·.msg))
+  let (_,hit) ← run call
+  unless hit.stepped.get? "caller" == some ["go"] && hit.tyAt.get? (0,1,33) == none &&
+      hit.wantAt.get? (0,31,32) == some .nat do
+    throw (IO.userError "an action call must narrow its argument without stamping the call")
+  let .ok (none,mid) := (Check.actionCallAt 31 method).run start
+    | throw (IO.userError "a builtin method should miss the action probe")
+  let (_,miss) ← run method
+  unless (mid.tyAt.get? (0,1,13)).isSome && mid.tyAt.get? (0,1,33) == none &&
+      miss.tyAt.get? (0,1,13) == mid.tyAt.get? (0,1,13) &&
+      miss.tyAt.get? (0,1,33) == some .bool && miss.stepped.get? "caller" == none do
+    throw (IO.userError "a missed probe must record the receiver before the value fallback")
+  IO.println "Verified action call and value fallback recordings"
+
+#eval show IO Unit from do
   let base := { ctx.st with units := #[default], record := true, cur := 0, patTy := ∅, resAt := ∅ }
   let (_,start) ← IO.ofExcept (((Check.bind "x" (.set .int)).run base).mapError (·.msg))
   let read := fun (name : String) (s : Span) => _root_.Surface.Expr.mk (.path ⟨[⟨name,s⟩],s⟩) s
@@ -3288,6 +3312,8 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.Walks.mapOfAt, ``mapBeforeWrite,
     ``BodyHistory.RecordingFrame.Walks.ifStepAt, ``BodyHistory.RecordingFrame.Walks.matchStepAt,
     ``BodyHistory.RecordingFrame.Walks.exhaustive, ``ifActionAtRoot,
+    ``BodyHistory.RecordingFrame.Walks.expectTy, ``BodyHistory.RecordingFrame.Walks.actionReturn,
+    ``BodyHistory.RecordingFrame.Walks.stepAt,
     ``BodyHistory.RecordingFrame.Walks.stepBlockAt, ``BodyHistory.RecordingFrame.Walks.blockAt,
     ``BodyHistory.RecordingFrame.Walks.bindName, ``BodyHistory.RecordingFrame.Walks.propagate,
     ``BodyHistory.RecordingFrame.Walks.resultStmt, ``BodyHistory.RecordingFrame.Walks.fnBlock,
