@@ -53,7 +53,7 @@ theorem bitSite (scan : BitScan q n r) : BodyLimits.site q r.sp = .ok () := by
 def BitChild (c : Cx) (Γ : TyEnv) (n d : Nat) (start : St) (r : SExpr)
     (hint : Option Check.Ty) : Prop :=
   match r.k with
-  | .set (x::xs) => ListChildren { c with met := none } Γ c.met (d-4)
+  | .set (x::xs) => ListChildren 999 { c with met := none } Γ c.met (d-4)
       start (x::xs) (BodyExpr.setWant hint) (n-1)
   | _ => EntryChild c Γ n d start r hint
 

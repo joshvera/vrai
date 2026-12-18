@@ -147,6 +147,105 @@ theorem fieldReady {k τ} (read : BodyExpr.NumericRead c e.sp τ)
   · exact setList skip read child.1
   · exact child.2 rfl rfl nonempty (fun h => skip (.inl h)) (fun h => skip (.inr h))
 
+open BodyLimits.Failure (charge)
+
+/-- A field scan descends twice before reaching the elements. A marked
+bit-vector set has two element contexts, since the expected-type path
+reads the list without applying the outer conversion. -/
+def ListWork (k d : Nat) (Γ : TyEnv) (c : Cx) (b : St) (seq : Bool) (x : SExpr)
+    (xs : List SExpr) (s : Span) (w : Option Check.Ty) (τ : Ty) : Prop :=
+  let elements := fun mark => ListChildren 998 c Γ mark (d-4) b (x::xs)
+    (if seq then BodyExpr.seqWant w else BodyExpr.setWant w) (k - charge c s - 1)
+  match c.wantAtRec c.unit s with
+  | none => elements c.met
+  | some dst =>
+    (lay c.st layDepth dst = some τ → elements (some (c.unit,s.lo,s.hi))) ∧
+    (lay c.st layDepth dst ≠ some τ →
+      ∃ a, tr k .empty Γ c (.mk (listShape seq (x::xs)) s) = .ok ⟨τ,a⟩) ∧
+    (seq = false → ∀ sign width, τ = .set (.bv sign width) → elements c.met)
+
+theorem listReady {k τ seq xs s}
+    (fresh : c.met = none) (frame : BodyExpr.Frame c.st m Γ c)
+    (run : (Check.exprAt d (.mk (listShape seq (x::xs)) s) w).run m = .ok (v,u))
+    (slot : TypeWrite.Survives c u s)
+    (seen : Scanned 999 (scanCx c) k (.value (.mk (listShape seq (x::xs)) s)))
+    (layout : lay c.st layDepth v.ty = some τ)
+    (work : ListWork k d Γ c m seq x xs s w τ) :
+    BodyExpr.Ready k .empty Γ c (.mk (listShape seq (x::xs)) s) τ := by
+  have read := rhsNumericRead run frame slot layout
+  apply fieldReady read
+  unfold ListWork at work
+  cases want : c.wantAtRec c.unit s with
+  | none =>
+    rw [want] at work
+    refine ⟨?_,?_⟩
+    · simpa only [charge,want,Option.isSome_none,Bool.false_eq_true,↓reduceIte,Nat.sub_zero]
+        using rhsList (.inl want) run frame read seen layout work
+    · intro ys pos sign width eq _ _ marked
+      have same : s = pos := congrArg Expr.sp eq
+      exact (marked (same ▸ want)).elim
+  | some dst =>
+    rw [want] at work
+    obtain ⟨main,other,expected⟩ := work
+    have cost : charge c s = 1 := by simp [charge,want]
+    constructor
+    · by_cases same : lay c.st layDepth dst = some τ
+      case neg => exact other same
+      have inner := rhsList (.inr rfl) run frame read seen layout (main same)
+      obtain ⟨src,source,_⟩ := TypeWrite.agreement run frame.recording slot
+      obtain ⟨j,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (BodyRecords.valueRoom seen).2)
+      rw [cost] at inner
+      exact rhsMeet fresh (scannedSite seen) source want same inner
+    · intro ys pos sign width eq bits _ _ _
+      cases seq with
+      | true => cases eq
+      | false =>
+        cases eq
+        obtain ⟨σ,shape,room,ts,terms⟩ := listValues run frame seen layout (expected rfl sign width bits)
+        simp only [Bool.false_eq_true,↓reduceIte] at shape
+        cases shape.symm.trans bits
+        rw [cost] at room terms
+        have extra := moreList (moreList (c := c) terms)
+        rw [show k - 1 - 1 + 1 + 1 = k by omega] at extra
+        exact ⟨ts,extra⟩
+
+/-- Only the elements remain recursive for nonempty sets and sequences.
+Other field forms need their ordinary translation. -/
+def FieldWork (k d : Nat) (Γ : TyEnv) (c : Cx) (b : St) (e : SExpr)
+    (w : Option Check.Ty) (τ : Ty) : Prop :=
+  match e.k with
+  | .set (x::xs) => ListWork k d Γ c b false x xs e.sp w τ
+  | .seq (x::xs) => ListWork k d Γ c b true x xs e.sp w τ
+  | _ => ∃ a, tr k .empty Γ c e = .ok ⟨τ,a⟩
+
+theorem fieldTerm {k τ}
+    (fresh : c.met = none) (frame : BodyExpr.Frame c.st m Γ c)
+    (run : (Check.exprAt d e w).run m = .ok (v,u))
+    (slot : TypeWrite.Survives c u e.sp)
+    (seen : Scanned 999 (scanCx c) k (.value e))
+    (layout : lay c.st layDepth v.ty = some τ)
+    (work : FieldWork k d Γ c m e w τ) :
+    BodyExpr.Ready k .empty Γ c e τ := by
+  obtain ⟨kind,s⟩ := e
+  unfold FieldWork at work
+  split at work
+  · rename_i x xs eq
+    change kind = .set (x::xs) at eq
+    subst kind
+    exact listReady (seq := false) (x := x) (xs := xs) fresh frame run slot seen layout work
+  · rename_i x xs eq
+    change kind = .seq (x::xs) at eq
+    subst kind
+    exact listReady (seq := true) (x := x) (xs := xs) fresh frame run slot seen layout work
+  · rename_i noSet _
+    apply fieldReady (rhsNumericRead run frame slot layout)
+    refine ⟨work,?_⟩
+    intro ys pos sign width eq _ ne
+    cases eq
+    cases ys with
+    | nil => contradiction
+    | cons => exact (noSet _ _ rfl).elim
+
 /-- A nonempty set literal has a set type and cannot check as the
 nominal spread base. An empty set uses ordinary translation even at
 a set-of-bits layout. A one-field record can have such a layout. -/
