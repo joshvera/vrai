@@ -11,24 +11,25 @@ open BodyLimits (ScanCx)
 open BodyLimits.Failure (CallForm)
 open ActionPredicate
 
-variable {c : ScanCx} {x : Expr} {s sp : Span} {args : List Arg} {p : _root_.Surface.Path}
+variable {cut : Check.St} {c : ScanCx} {x : Expr} {s sp : Span} {args : List Arg} {p : _root_.Surface.Path}
 
-def EndpointProbe (c : ScanCx) (x : Expr) : Prop :=
-  ∃ d b a call, (Check.actionCallAt d x).run b = .ok (some call,a) ∧ EndpointRegion c b a
+def EndpointProbe (c : ScanCx) (cut : Check.St) (x : Expr) : Prop :=
+  ∃ d b a call, (Check.actionCallAt d x).run b = .ok (some call,a) ∧ EndpointRegion c cut b a
 
-theorem EndpointValue.enabled (seen : EndpointValue c (.mk (.call (.mk (.path p) sp) args) s))
+theorem EndpointValue.enabled (seen : EndpointValue c cut (.mk (.call (.mk (.path p) sp) args) s))
     (en : Check.pathText p = "enabled") :
-    ∃ id x, args = [.mk id x] ∧ EndpointProbe c x := by
+    ∃ id x, args = [.mk id x] ∧ EndpointProbe c cut x := by
   obtain ⟨_,_,_,_,_,body,_,reg⟩ := seen.body
   obtain ⟨d,run⟩ := callBody body
   obtain ⟨_,_,_,_,rfl,probe,last⟩ := ActionPredicate.enabled en run
   obtain ⟨_,valid,_⟩ := (Index.step d).actionCallAt _ (Index.Extent.refl _) reg.valid probe
   have close := (Index.Safe.addRef _) (Index.Extent.refl _) valid last
-  exact ⟨_,_,rfl,_,_,_,_,probe,reg.before (Index.Extent.trail close.1)⟩
+  exact ⟨_,_,rfl,_,_,_,_,probe,reg.before (Index.Extent.trail close.1)
+    ((Pass.Safe.addRef _).run (b := true) last).calls⟩
 
-theorem EndpointValue.stepsTo (seen : EndpointValue c (.mk (.call (.mk (.path p) sp) args) s))
+theorem EndpointValue.stepsTo (seen : EndpointValue c cut (.mk (.call (.mk (.path p) sp) args) s))
     (st : Check.pathText p = "steps_to") :
-    ∃ id x other y, args = [.mk id x,.mk other y] ∧ EndpointProbe c x ∧ EndpointValue c y := by
+    ∃ id x other y, args = [.mk id x,.mk other y] ∧ EndpointProbe c cut x ∧ EndpointValue c cut y := by
   obtain ⟨_,_,_,_,_,body,_,reg⟩ := seen.body
   obtain ⟨d,run⟩ := callBody body
   obtain ⟨_,_,_,_,_,_,_,_,rfl,probe,target,last⟩ := steps st run
@@ -37,15 +38,17 @@ theorem EndpointValue.stepsTo (seen : EndpointValue c (.mk (.call (.mk (.path p)
   obtain ⟨more,ready,_⟩ := (Index.step d).exprAt _ _ dest (Index.Extent.refl _) valid target
   have close := (Index.Safe.addRef _) (Index.Extent.refl _) ready last
   have pre := reg.before (Index.Extent.trail close.1)
+    ((Pass.Safe.addRef _).run (b := true) last).calls
   have progress := ((Pass.step d).actionCallAt _).progress (b := true) probe
-  exact ⟨_,_,_,_,rfl,⟨_,_,_,_,probe,pre.before (Index.Extent.trail more)⟩,
+  exact ⟨_,_,_,_,rfl,⟨_,_,_,_,probe,pre.before (Index.Extent.trail more)
+    (((Pass.step d).exprAt _ _).run (b := true) target).calls⟩,
     (pre.after progress (probeOwner probe) valid).full target dest⟩
 
 set_option maxHeartbeats 3500000 in
 set_option maxRecDepth 4096 in
-theorem EndpointProbe.inputs {pos recv} (probe : EndpointProbe c x) (form : CallForm x pos recv args) :
-    (∀ {a}, recv = some a → EndpointValue c a) ∧
-    (∀ {id e}, Arg.mk id e ∈ args → EndpointValue c e) := by
+theorem EndpointProbe.inputs {pos recv} (probe : EndpointProbe c cut x) (form : CallForm x pos recv args) :
+    (∀ {a}, recv = some a → EndpointValue c cut a) ∧
+    (∀ {id e}, Arg.mk id e ∈ args → EndpointValue c cut e) := by
   obtain ⟨d,_,_,_,run,reg⟩ := probe
   obtain ⟨_,_,_,_,_,site,_⟩ := BodyStmt.Calls.probeWrite run
   cases site <;> cases form
@@ -64,6 +67,9 @@ theorem EndpointProbe.inputs {pos recv} (probe : EndpointProbe c x) (form : Call
       intro v m ok
       have _ih := Index.step d
       checker_index
+      intro a
+      have _ih := Pass.step d
+      checker_effect
   · exact ⟨fun eq => by contradiction,fun hit =>
       reg.argument (.refl _) rfl (directTrace run reg.valid) hit⟩
   obtain ⟨_,pre,keep,trace⟩ := specializedTrace run reg.valid
@@ -74,15 +80,15 @@ theorem EndpointProbe.inputs {pos recv} (probe : EndpointProbe c x) (form : Call
 /-- The action name is written after its arguments, before any target
 visit. Preserve the exact key even when its declaration was specialized
 during the probe. A conflicting resolution is diagnosed before dispatch. -/
-theorem EndpointProbe.resolved {g m} (probe : EndpointProbe c x)
+theorem EndpointProbe.resolved {g m} (probe : EndpointProbe c cut x)
     (hc : Check.checkModel g m true = .ok c.st) :
     ∃ sp recv args key ps t, ∃ a z : Check.St, BodyStmt.Calls.CallSite x sp recv args ∧
       a.callables.get? key = some (.action ps t) ∧ BodyStmt.Calls.Link a z ∧
-      Index.TypeTrail z c.st ∧ (BodyLimits.Failure.resolutionClash c sp = false →
+      Index.TypeTrail z c.st ∧ Pass.CallFrame z cut ∧ (BodyLimits.Failure.resolutionClash c sp = false →
         BodyLimits.resolved c sp = some (.fn key)) := by
   obtain ⟨d,_,_,_,run,reg⟩ := probe
   obtain ⟨sp,_,_,_,u,site,_,link,sig,note⟩ := BodyStmt.Calls.probeWrite run
-  refine ⟨_,_,_,_,_,_,_,_,site,sig,link,reg.later,?_⟩
+  refine ⟨_,_,_,_,_,_,_,_,site,sig,link,reg.later,reg.calls,?_⟩
   have effect := ((Pass.step d).actionCallAt _).progress (b := true) run
   have wrote := (Pass.Safe.noteRes _ _).progress (b := true) note
   have active := wrote.record.symm.trans (effect.record.trans reg.active)
@@ -105,21 +111,6 @@ theorem EndpointProbe.resolved {g m} (probe : EndpointProbe c x)
 open _root_.Surface.Check (St)
 open BodyLimits.Failure (resolutionClash)
 open BodyStmt.Calls (CallSite)
-
-/-- Use only the resolution and callable tables at the exit. Later
-declarations can still extend the constant and constructor tables. -/
-def EndpointCallValue (c : ScanCx) (e : Expr) : Prop :=
-  ∃ d b w z, ValueRun d b e w z ∧ b.cur = c.unit ∧ Pass.ResFrame z c.st ∧
-    Pass.CallFrame z c.st ∧ z.record = true ∧
-    ((z.inMono || z.synthetic) = true → z.within = some c.key) ∧
-    ((z.inMono || z.synthetic) = false → c.key = "")
-
-theorem EndpointRegion.callValue {d b z w} (reg : EndpointRegion c b z)
-    (run : ValueRun d b x w z) (calls : Pass.CallFrame z c.st) : EndpointCallValue c x := by
-  obtain ⟨post,mode⟩ := run.progressOwner
-  obtain ⟨key,on⟩ := Prod.mk.inj mode
-  exact ⟨_,_,_,_,run,reg.home,reg.later.resolutions,calls,post.record.trans reg.active,
-    fun h => key.trans (reg.owner (on.symm.trans h)),fun h => reg.ordinary (on.symm.trans h)⟩
 
 variable {g : Graph} {m : String} {rs : BodyLimits.RequestRoots c.st}
 
@@ -152,34 +143,37 @@ theorem predicateSignature {d b w z id rest loc}
 /-- Follow the signature and resolution of the same action through
 the target check, the predicate's own type writes and the first
 writer's suffix. The final declaration belongs to a completed job. -/
-theorem endpointAction (origin : OriginFrom (EndpointCallValue c) x)
+theorem endpointAction (origin : OriginFrom (EndpointValue c c.st) x)
     (history : History g m c.st) (selected : BodyLimits.roots c.st = .ok rs) :
     ∃ sp recv args key ps t, CallSite x sp recv args ∧
       c.st.callables.get? key = some (.action ps t) ∧
       (resolutionClash c sp = false → BodyLimits.resolved c sp = some (.fn key)) ∧
       ∃ i q, At history i q ∧ q.key = key ∧
         Declaration c.st key q.item q.start.cur ⟨ps,true,t⟩ := by
-  obtain ⟨_,_,_,_,_,pred,_,_,_,_,run,unit,res,calls,active,owner,ordinary⟩ := origin
-  obtain ⟨_,_,_,_,_,_,site,sig,read,job⟩ := predicateSignature (c := c) pred run calls history selected
-  exact ⟨_,_,_,_,_,_,site,sig,read unit res active owner ordinary,job⟩
+  obtain ⟨_,_,_,_,_,pred,_,_,_,_,run,_,reg⟩ := origin
+  obtain ⟨post,mode⟩ := run.progressOwner
+  obtain ⟨key,on⟩ := Prod.mk.inj mode
+  obtain ⟨_,_,_,_,_,_,site,sig,read,job⟩ := predicateSignature (c := c) pred run reg.calls history selected
+  exact ⟨_,_,_,_,_,_,site,sig,read reg.home reg.later.resolutions (post.record.trans reg.active)
+    (fun h => key.trans (reg.owner (on.symm.trans h))) (fun h => reg.ordinary (on.symm.trans h)),job⟩
 
 /-- A probe cannot take the scanner's missing-key value fallback.
 Its inputs stay in the endpoint and its body enters a selected action. -/
 theorem EndpointValue.predicatePath {kind i n j leaf err}
-    (seen : EndpointValue c (.mk kind s)) (calls : EndpointCallValue c (.mk kind s))
+    (seen : EndpointValue c c.st (.mk kind s))
     (hc : Check.checkModel g m true = .ok c.st) (selected : BodyLimits.roots c.st = .ok rs)
     (form : ActionPredicate.Form kind)
     (path : ChildPath i (.job c n (.value (.mk kind s))) j leaf) (gap : Frontier err j leaf) :
-    (∃ k f e, k < i ∧ EndpointValue c e ∧ ChildPath k (.job c f (.value e)) j leaf) ∨
+    (∃ k f e, k < i ∧ EndpointValue c c.st e ∧ ChildPath k (.job c f (.value e)) j leaf) ∨
       ∃ k child, k < i ∧ StatementSlot.BlockTarget c.st child ∧ ChildPath k child j leaf := by
   cases form with
   | predicate name =>
-    obtain ⟨_,_,_,lt,step⟩ := routeFrom name calls seen.enabled seen.stepsTo path gap
+    obtain ⟨_,_,_,lt,step⟩ := routeFrom name seen seen.enabled seen.stepsTo path gap
     rcases step with ⟨origin,probe,tail⟩ | ⟨hit,tail⟩
     · have ⟨_,_,_,_,run,_⟩ := probe
       obtain ⟨_,_,_,rfl,rfl,edge,rest⟩ := dispatchOf run tail gap
       have smaller := Nat.lt_of_succ_lt lt
-      rcases followInputs (P := EndpointValue c) (fun form => probe.inputs form) edge rest gap with
+      rcases followInputs (P := EndpointValue c c.st) (fun form => probe.inputs form) edge rest gap with
         ⟨miss,_⟩ | ⟨_,_,val,more⟩ | ⟨_,_,_,target,more⟩
       · obtain ⟨history⟩ := checkedHistory hc
         obtain ⟨_,_,_,_,_,_,site,sig,read,_⟩ := endpointAction origin history selected

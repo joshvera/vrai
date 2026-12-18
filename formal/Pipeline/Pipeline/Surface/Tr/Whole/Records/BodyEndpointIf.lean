@@ -12,7 +12,7 @@ open BodyLimits (ScanCx)
 open NamedDispatch (BlockInputs)
 open Conditions
 
-variable {b a z : St} {ps : List Part} {p : Part} {c : ScanCx} {x y : Expr}
+variable {cut : Check.St} {b a z : St} {ps : List Part} {p : Part} {c : ScanCx} {x y : Expr}
   {s : Span} {q : _root_.Surface.Block}
 
 theorem Conditions.Part.growth {d w v} (valid : Index.State (extent b) b)
@@ -36,22 +36,22 @@ theorem Conditions.Visits.trail (visits : Visits b ps z) (valid : Index.State (e
 
 /-- The prefix supplies the scope. The suffix keeps the selected
 part's recordings through all remaining expression and block visits. -/
-theorem EndpointRegion.part (reg : EndpointRegion c b z)
+theorem EndpointRegion.part (reg : EndpointRegion c cut b z)
     (visits : Visits b ps z) (hit : p ∈ ps) :
     match p with
-    | .expr e => EndpointValue c e
-    | .block t => BlockInputs (EndpointValue c) t := by
+    | .expr e => EndpointValue c cut e
+    | .block t => BlockInputs (EndpointValue c cut) t := by
   obtain ⟨ls,rs,rfl⟩ := List.mem_iff_append.mp hit
   obtain ⟨_,_,_,_,_,pre,run,dest,post⟩ := visits.select
   have mid := pre.indices reg.valid
   have before := reg.after pre.progress (PathVisit.inactiveOwner pre.inactive) mid
-  have inside := before.before (post.trail (Part.growth mid dest run).2)
+  have inside := before.before (post.trail (Part.growth mid dest run).2) post.progress.toEffect.calls
   cases p with
   | expr => exact inside.full run dest
   | block => exact inside.block dest run
 
-theorem EndpointValue.conditional (seen : EndpointValue c (.mk (.if_ x q (some y)) s)) :
-    Covered (EndpointValue c) (BlockInputs (EndpointValue c)) (.mk (.if_ x q (some y)) s) := by
+theorem EndpointValue.conditional (seen : EndpointValue c cut (.mk (.if_ x q (some y)) s)) :
+    Covered (EndpointValue c cut) (BlockInputs (EndpointValue c cut)) (.mk (.if_ x q (some y)) s) := by
   obtain ⟨d,_,_,_,_,body,good,reg⟩ := seen.body
   rw [Check.exprBodyAt.eq_def] at body
   simp only [Expr.k] at body
@@ -62,15 +62,18 @@ theorem EndpointValue.conditional (seen : EndpointValue c (.mk (.if_ x q (some y
     obtain ⟨_,_,_,pre,perm,visits,closing⟩ := arrange (.nil reg.valid) good run
     have frame := pre.frame
     have start := reg.after frame.progress (PathVisit.inactiveOwner fun {_} _ h => frame.safe h) pre.valid
+    have trail := closing.trail
+    obtain ⟨_,_,_,_,close⟩ := closing
+    have calls := (Conditions.closePass.run (b := true) close).calls
     apply chain.coverage
     intro part hit
-    cases part <;> exact (start.before closing.trail).part visits (perm.mem_iff.mp hit)
+    cases part <;> exact (start.before trail calls).part visits (perm.mem_iff.mp hit)
 
 theorem EndpointValue.branchPath {kind i n j leaf err}
-    (seen : EndpointValue c (.mk kind s)) (form : Conditions.Form kind)
+    (seen : EndpointValue c cut (.mk kind s)) (form : Conditions.Form kind)
     (path : ChildPath i (.job c n (.value (.mk kind s))) j leaf) (gap : Frontier err j leaf) :
-    ∃ k f y, k < i ∧ EndpointValue c y ∧ ChildPath k (.job c f (.value y)) j leaf := by
-  have hit : ∃ k, k < i ∧ Endpoint (EndpointValue c) (BlockInputs (EndpointValue c)) c j leaf k := by
+    ∃ k f y, k < i ∧ EndpointValue c cut y ∧ ChildPath k (.job c f (.value y)) j leaf := by
+  have hit : ∃ k, k < i ∧ Endpoint (EndpointValue c cut) (BlockInputs (EndpointValue c cut)) c j leaf k := by
     apply form.follow _ _ path gap
     · rintro t rfl; exact seen.block
     · rintro a t y rfl; exact seen.conditional

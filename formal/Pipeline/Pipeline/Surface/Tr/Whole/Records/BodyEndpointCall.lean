@@ -7,12 +7,12 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.EndpointValue
 open _root_.Surface
 open BodyHistory
 open BodyLimits (ScanCx)
-variable {c : ScanCx} {p : _root_.Surface.Path} {s sp : Span} {args : List Arg}
+variable {cut : Check.St} {c : ScanCx} {p : _root_.Surface.Path} {s sp : Span} {args : List Arg}
   {name : Option Ident} {e : Expr}
 
-theorem namedArgument (seen : EndpointValue c (.mk (.call (.mk (.path p) sp) args) s))
+theorem namedArgument (seen : EndpointValue c cut (.mk (.call (.mk (.path p) sp) args) s))
     (enabled : Check.pathText p ≠ "enabled") (steps : Check.pathText p ≠ "steps_to")
-    (hit : Arg.mk name e ∈ args) : EndpointValue c e := by
+    (hit : Arg.mk name e ∈ args) : EndpointValue c cut e := by
   obtain ⟨d,_,_,_,_,body,good,reg⟩ := seen.body
   rw [Check.exprBodyAt.eq_def] at body
   dsimp only [Expr.k] at body
@@ -24,8 +24,8 @@ theorem namedArgument (seen : EndpointValue c (.mk (.call (.mk (.path p) sp) arg
     exact reg.argument (.refl _) rfl trace hit
 
 theorem specializedArgument {ts mem}
-    (seen : EndpointValue c (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
-    (hit : Arg.mk name e ∈ args) : EndpointValue c e := by
+    (seen : EndpointValue c cut (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
+    (hit : Arg.mk name e ∈ args) : EndpointValue c cut e := by
   obtain ⟨d,_,_,_,_,body,_,reg⟩ := seen.body
   rw [Check.exprBodyAt.eq_def] at body
   dsimp only [Expr.k] at body
@@ -39,7 +39,7 @@ theorem specializedArgument {ts mem}
 
 variable {g : Graph} {m : String}
 
-theorem freeAt {b z} (reg : EndpointRegion c b z) (hc : Check.checkModel g m true = .ok c.st)
+theorem freeAt {b z} (reg : EndpointRegion c cut b z) (hc : Check.checkModel g m true = .ok c.st)
     (same : PathVisit.owner z = PathVisit.owner b)
     (off : (z.inMono || z.synthetic) = false) : NoOverlap c z := by
   intro pos _
@@ -48,7 +48,7 @@ theorem freeAt {b z} (reg : EndpointRegion c b z) (hc : Check.checkModel g m tru
   exact (Slots.emptyKey history pos.1 ⟨pos.2.1,pos.2.2⟩).2.owner pos
 
 theorem specializedTarget {ts mem}
-    (seen : EndpointValue c (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
+    (seen : EndpointValue c cut (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
     (hc : Check.checkModel g m true = .ok c.st)
     (clean : BodyLimits.Failure.resolutionClash c p.span = false) :
     ∃ r, BodyLimits.resolved c p.span = some r ∧ Specialized.Target r := by
@@ -61,15 +61,15 @@ theorem specializedTarget {ts mem}
 /-- A generic type named enabled or steps_to still selects the checked
 constructor or function. Only a plain predicate takes an action edge. -/
 theorem namedPath {x i n k child j leaf err}
-    (seen : EndpointValue c (.mk (.call x args) s))
+    (seen : EndpointValue c cut (.mk (.call x args) s))
     (hc : Check.checkModel g m true = .ok c.st)
     (plain : ¬ ActionPredicate.Form (.call x args))
     (edge : ChildEdge i (.job c n (.value (.mk (.call x args) s))) k child)
     (path : ChildPath k child j leaf) (gap : Frontier err j leaf) :
     i = k+1 ∧ (StatementSlot.BlockTarget c.st child ∨
-      ∃ y fuel, EndpointValue c y ∧ ChildPath k (.job c fuel (.value y)) j leaf) := by
+      ∃ y fuel, EndpointValue c cut y ∧ ChildPath k (.job c fuel (.value y)) j leaf) := by
   have route : ∃ p, i = k+1 ∧ Requirements.NamedChild c p args child ∧
-      ∀ {name y}, Arg.mk name y ∈ args → EndpointValue c y := by
+      ∀ {name y}, Arg.mk name y ∈ args → EndpointValue c cut y := by
     have form : ValueRecording.Named (.call x args) := by
       obtain ⟨_,_,_,_,run,_⟩ := seen
       exact ValueRecording.callForm run plain

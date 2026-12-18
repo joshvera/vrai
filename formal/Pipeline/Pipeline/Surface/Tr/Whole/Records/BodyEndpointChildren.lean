@@ -11,11 +11,13 @@ open BodyHistory
 open BodyHistory.Index (extent TypeTrail)
 open BodyLimits (ScanCx site typed)
 
-variable {c : ScanCx} {d : Nat} {b a z : St} {x : Expr} {w : Option Check.Ty} {v : V}
+variable {cut : Check.St} {c : ScanCx} {d : Nat} {b a z : St} {x : Expr} {w : Option Check.Ty} {v : V}
 
 /-- The entry is specific to the operand. The last interval starts
-at its exit and ends in the completed recording state. -/
-structure EndpointRegion (c : ScanCx) (b z : St) : Prop where
+at its exit and ends in the completed recording state. Signatures
+are carried to the chosen enclosing exit, which can precede the
+last declaration. Keep that exit fixed across nested children. -/
+structure EndpointRegion (c : ScanCx) (cut : Check.St) (b z : St) : Prop where
   valid : Index.State (extent b) b
   active : b.record = true
   home : b.cur = c.unit
@@ -23,10 +25,12 @@ structure EndpointRegion (c : ScanCx) (b z : St) : Prop where
   ordinary : (b.inMono || b.synthetic) = false → c.key = ""
   constants : Index.KeepsConstants b.consts c.st.consts
   later : TypeTrail z c.st
+  calls : Pass.CallFrame z cut
 
-theorem EndpointRun.region {key} (run : EndpointRun c key x d b z v) :
-    EndpointRegion c b z := by
-  refine ⟨run.valid,run.active,run.unit,?_,?_,run.constants,run.slots,run.types,run.resolutions⟩
+theorem EndpointRun.region {key} (run : EndpointRun c key x d b z v)
+    (later : Pass.CallFrame z cut) :
+    EndpointRegion c cut b z := by
+  refine ⟨run.valid,run.active,run.unit,?_,?_,run.constants,⟨run.slots,run.types,run.resolutions⟩,later⟩
   · intro on
     have same := Prod.mk.inj (PathVisit.exprOwner run.checked)
     exact same.1.symm.trans (run.owned (same.2.trans on))
@@ -36,35 +40,37 @@ theorem EndpointRun.region {key} (run : EndpointRun c key x d b z v) :
 
 namespace EndpointRegion
 
-theorem before (r : EndpointRegion c b z) (suffix : TypeTrail a z) :
-    EndpointRegion c b a := {r with later := suffix.trans r.later}
+theorem before (r : EndpointRegion c cut b z) (suffix : TypeTrail a z)
+    (calls : Pass.CallFrame a z) :
+    EndpointRegion c cut b a := {r with later := suffix.trans r.later, calls := calls.trans r.calls}
 
-theorem after (r : EndpointRegion c b z) (pre : Pass.Progress true b a)
+theorem after (r : EndpointRegion c cut b z) (pre : Pass.Progress true b a)
     (same : PathVisit.owner a = PathVisit.owner b) (valid : Index.State (extent a) a) :
-    EndpointRegion c a z := by
+    EndpointRegion c cut a z := by
   obtain ⟨owner,mode⟩ := Prod.mk.inj same
   exact ⟨valid,pre.record.trans r.active,pre.cur.trans r.home,
     fun on => owner.trans (r.owner (mode.symm.trans on)),
-    fun off => r.ordinary (mode.symm.trans off),by rw [pre.constants]; exact r.constants,r.later⟩
+    fun off => r.ordinary (mode.symm.trans off),by rw [pre.constants]; exact r.constants,r.later,r.calls⟩
 
-theorem body (r : EndpointRegion c b z) (run : ValueRun d b x w z)
-    (raw : (Check.exprBodyAt d x w).run b = .ok (v,a)) : EndpointRegion c b a :=
-  r.before (run.typeTrail raw)
+theorem body (r : EndpointRegion c cut b z) (run : ValueRun d b x w z)
+    (raw : (Check.exprBodyAt d x w).run b = .ok (v,a)) : EndpointRegion c cut b a :=
+  r.before (run.typeTrail raw) (run.afterBody raw).1.toEffect.calls
 
 /-- Isolate the intrinsic write even when the enclosing checker
 proceeds to an expected-value conversion. -/
-theorem intrinsic (r : EndpointRegion c b z) (run : ValueRun d b x w z) :
+theorem intrinsic (r : EndpointRegion c cut b z) (run : ValueRun d b x w z) :
     ∃ raw a m, (Check.exprBodyAt d x w).run b = .ok (raw,a) ∧
-      (Check.exprInnerAt (d+1) x w).run b = .ok (raw,m) ∧ EndpointRegion c b m := by
+      (Check.exprInnerAt (d+1) x w).run b = .ok (raw,m) ∧ EndpointRegion c cut b m := by
   obtain ⟨_,full | inner⟩ := run
   · rw [Check.exprAt] at full
     obtain ⟨_,_,inner,meet⟩ := bindRun full
     obtain ⟨_,body⟩ := BodyExpr.innerRun inner
-    exact ⟨_,_,_,body,inner,r.before (.expected meet)⟩
+    exact ⟨_,_,_,body,inner,r.before (.expected meet)
+      ((Pass.Safe.expectedV _ _ _).run (b := true) meet).calls⟩
   obtain ⟨_,body⟩ := BodyExpr.innerRun inner
   exact ⟨_,_,_,body,inner,r⟩
 
-theorem occupied (r : EndpointRegion c b z)
+theorem occupied (r : EndpointRegion c cut b z)
     (inner : (Check.exprInnerAt (d+1) x w).run b = .ok (v,z)) :
     Index.occupied c.st (if z.inMono || z.synthetic then some c.key else none)
       (c.unit,x.sp.lo,x.sp.hi) := by
@@ -82,7 +88,7 @@ theorem occupied (r : EndpointRegion c b z)
     rw [ite_eq_right off]
     exact hit
 
-theorem checkedValue (r : EndpointRegion c b z) (run : ValueRun d b x w z) :
+theorem checkedValue (r : EndpointRegion c cut b z) (run : ValueRun d b x w z) :
     CheckedValue c x := by
   obtain ⟨_,_,_,body,inner,atInner⟩ := r.intrinsic run
   refine ⟨⟨_,_,_,_,_,body⟩,?_⟩
@@ -95,7 +101,7 @@ theorem checkedValue (r : EndpointRegion c b z) (run : ValueRun d b x w z) :
     · exact False.elim (h slot)
     exact Option.ne_none_iff_exists'.mp h
 
-theorem agreement {g model} (r : EndpointRegion c b z) (run : ValueRun d b x w z)
+theorem agreement {g model} (r : EndpointRegion c cut b z) (run : ValueRun d b x w z)
     (hc : Check.checkModel g model true = .ok c.st) (ok : site c.toCx x.sp = .ok ())
     (raw : (Check.exprBodyAt d x w).run b = .ok (v,a)) :
     Index.Agrees v.ty (typed c.toCx x.sp) := by
@@ -118,17 +124,21 @@ end EndpointRegion
 
 /-- A recursive value visit keeps the actual expectation, which need not
 be the endpoint's outer Int expectation. -/
-def EndpointValue (c : ScanCx) (x : Expr) : Prop :=
-  ∃ d b w z, ValueRun d b x w z ∧ Index.Good (extent b) w ∧ EndpointRegion c b z
+def EndpointValue (c : ScanCx) (cut : Check.St) (x : Expr) : Prop :=
+  ∃ d b w z, ValueRun d b x w z ∧ Index.Good (extent b) w ∧ EndpointRegion c cut b z
 
-theorem EndpointRegion.full (r : EndpointRegion c b z)
+theorem EndpointRegion.full (r : EndpointRegion c cut b z)
     (run : (Check.exprAt d x w).run b = .ok (v,z))
-    (good : Index.Good (extent b) w) : EndpointValue c x := by
+    (good : Index.Good (extent b) w) : EndpointValue c cut x := by
   obtain ⟨_,visit⟩ := ValueRun.full run
   exact ⟨_,_,_,_,visit,good,r⟩
 
-theorem EndpointRun.value {key} (run : EndpointRun c key x d b z v) : EndpointValue c x :=
-  run.region.full run.checked (Index.Good.some (Index.Nominal.scalar trivial))
+theorem EndpointRun.valueThrough {key} (run : EndpointRun c key x d b z v)
+    (later : Pass.CallFrame z cut) : EndpointValue c cut x :=
+  (run.region later).full run.checked (Index.Good.some (Index.Nominal.scalar trivial))
+
+theorem EndpointRun.value {key} (run : EndpointRun c key x d b z v) : EndpointValue c z x :=
+  run.valueThrough (.same rfl rfl)
 
 /-- Successful visits preserve earlier recordings, whether they stop
 after inference or continue to the expected type. -/
@@ -145,34 +155,34 @@ variable {y : Expr} {i : Nat} {t : Option Check.Ty}
 
 /-- The first child needs the second's type trail. The second child
 needs the first's frame and owner preservation. -/
-theorem EndpointRegion.siblings (region : EndpointRegion c b z)
+theorem EndpointRegion.siblings (region : EndpointRegion c cut b z)
     (first : ValueRun d b x w a) (last : ValueRun i a y t z)
     (left : Index.Good (extent b) w) (right : Index.Good (extent a) t) :
-    EndpointValue c x ∧ EndpointValue c y := by
+    EndpointValue c cut x ∧ EndpointValue c cut y := by
   have mid := (first.growth region.valid left).2
   have rest := Index.Extent.trail (last.growth mid right).1
   obtain ⟨pre,mode⟩ := first.progressOwner
-  exact ⟨⟨_,_,_,_,first,left,region.before rest⟩,
+  exact ⟨⟨_,_,_,_,first,left,region.before rest last.progressOwner.1.toEffect.calls⟩,
     ⟨_,_,_,_,last,right,region.after pre mode mid⟩⟩
 
-theorem EndpointRegion.pair {u : V} (region : EndpointRegion c b z)
+theorem EndpointRegion.pair {u : V} (region : EndpointRegion c cut b z)
     (first : (Check.exprAt d x w).run b = .ok (v,a))
     (last : (Check.exprAt i y t).run a = .ok (u,z))
     (left : Index.Good (extent b) w) (right : Index.Good (extent a) t) :
-    EndpointValue c x ∧ EndpointValue c y := by
+    EndpointValue c cut x ∧ EndpointValue c cut y := by
   obtain ⟨_,l⟩ := ValueRun.full first
   obtain ⟨_,r⟩ := ValueRun.full last
   exact region.siblings l r left right
 
 namespace EndpointValue
 
-theorem checked (seen : EndpointValue c x) : CheckedValue c x := by
+theorem checked (seen : EndpointValue c cut x) : CheckedValue c x := by
   obtain ⟨_,_,_,_,run,_,r⟩ := seen
   exact r.checkedValue run
 
-theorem body (seen : EndpointValue c x) :
+theorem body (seen : EndpointValue c cut x) :
     ∃ i b w raw a, (Check.exprBodyAt (i+1) x w).run b = .ok (raw,a) ∧
-      Index.Good (extent b) w ∧ EndpointRegion c b a := by
+      Index.Good (extent b) w ∧ EndpointRegion c cut b a := by
   obtain ⟨_,_,_,_,run,good,r⟩ := seen
   obtain ⟨_,_,_,visit,raw,_⟩ := StatementSlot.checkedBody run
   exact ⟨_,_,_,_,_,raw,good,r.body visit raw⟩
@@ -180,27 +190,27 @@ theorem body (seen : EndpointValue c x) :
 /-- A projection or unary node uses its actual operand visit. A
 negated literal is folded by the scanner and has no such edge. -/
 theorem single {kind s i n j leaf err}
-    (seen : EndpointValue c (.mk kind s)) (form : Operand.Single kind x)
+    (seen : EndpointValue c cut (.mk kind s)) (form : Operand.Single kind x)
     (path : ChildPath i (.job c n (.value (.mk kind s))) j leaf)
     (gap : Frontier err j leaf) :
-    ∃ k fuel, k < i ∧ EndpointValue c x ∧ ChildPath k (.job c fuel (.value x)) j leaf := by
+    ∃ k fuel, k < i ∧ EndpointValue c cut x ∧ ChildPath k (.job c fuel (.value x)) j leaf := by
   obtain ⟨scan,_,_,rfl,tail⟩ := form.child path gap
   obtain ⟨_,_,_,_,_,raw,_,region⟩ := seen.body
   obtain ⟨_,run⟩ := form.visit scan raw
   exact ⟨_,_,Nat.lt_succ_self _,region.full run Index.Good.none,tail⟩
 
 /-- The key's expected type comes from the collection's checked domain. -/
-theorem indexPair {s} (seen : EndpointValue c (.mk (.index x y) s)) :
-    EndpointValue c x ∧ EndpointValue c y := by
+theorem indexPair {s} (seen : EndpointValue c cut (.mk (.index x y) s)) :
+    EndpointValue c cut x ∧ EndpointValue c cut y := by
   obtain ⟨_,_,_,_,_,body,_,region⟩ := seen.body
   obtain ⟨_,_,_,_,first,domain,last⟩ := BodyExpr.indexRun body
   exact region.pair first last Index.Good.none (Operand.indexExpected region.valid first domain)
 
-theorem indexKey {base s} (seen : EndpointValue c (.mk (.index base x) s)) :
-    EndpointValue c x := seen.indexPair.2
+theorem indexKey {base s} (seen : EndpointValue c cut (.mk (.index base x) s)) :
+    EndpointValue c cut x := seen.indexPair.2
 
-theorem rangePair {s closed} (seen : EndpointValue c (.mk (.range x y closed) s)) :
-    EndpointValue c x ∧ EndpointValue c y := by
+theorem rangePair {s closed} (seen : EndpointValue c cut (.mk (.range x y closed) s)) :
+    EndpointValue c cut x ∧ EndpointValue c cut y := by
   obtain ⟨_,_,_,_,_,body,_,region⟩ := seen.body
   rw [Check.exprBodyAt.eq_def] at body
   simp only [_root_.Surface.Expr.k] at body
@@ -210,15 +220,15 @@ theorem rangePair {s closed} (seen : EndpointValue c (.mk (.range x y closed) s)
   exact region.pair first last (Index.Good.some (Index.Nominal.scalar trivial))
     (Index.Good.some (Index.Nominal.scalar trivial))
 
-theorem paired {kind s n j leaf err} (seen : EndpointValue c (.mk kind s))
+theorem paired {kind s n j leaf err} (seen : EndpointValue c cut (.mk kind s))
     (shape : kind = .index x y ∨ ∃ closed, kind = .range x y closed)
     (path : ChildPath i (.job c n (.value (.mk kind s))) j leaf)
     (gap : Frontier err j leaf) :
-    ∃ k f child, k < i ∧ EndpointValue c child ∧ ChildPath k (.job c f (.value child)) j leaf := by
+    ∃ k f child, k < i ∧ EndpointValue c cut child ∧ ChildPath k (.job c f (.value child)) j leaf := by
   rcases shape with rfl | ⟨_,rfl⟩
   all_goals
     obtain ⟨left,right⟩ := (by first | exact seen.indexPair | exact seen.rangePair :
-      EndpointValue c x ∧ EndpointValue c y)
+      EndpointValue c cut x ∧ EndpointValue c cut y)
     obtain ⟨k,rfl,steps⟩ := Operand.twoStep (by constructor) ⟨_,_,rfl⟩ path gap
     rcases steps with ⟨_,tail⟩ | ⟨_,tail⟩
     · exact ⟨k,_,_,Nat.lt_succ_self _,left,tail⟩
