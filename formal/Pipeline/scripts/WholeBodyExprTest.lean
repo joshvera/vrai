@@ -639,6 +639,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ProjectionReplay.terminal,
     ``ElsePosition.replayHints,
     ``ElsePosition.replayElse,
+    ``ReplayOperand.conditionalProjection,
     ``ReplayOperand.ready,
     ``BodyUse.replayComputed,
     ``Enclosed.replayRead,
@@ -836,6 +837,22 @@ example (b : Check.St) (c : Cx) (p r s t : Span) :
 example (b : Check.St) (c : Cx) (p r s t : Span) :
     ReplayOperand b c (.mk (.tuple [.mk (.unary .not (.mk (.bool true) p)) r,.mk .selfValue s]) t) :=
   beforeSelf (.negated .boolean)
+
+example (b : Check.St) (c : Cx) (i : Nat) (g t p e s : Span)
+    (owner : b.body.selfTy = .def_ i) :
+    ReplayOperand b c (.mk (.if_ (.mk (.bool false) g)
+      (.mk [] (.mk .selfValue t) p) (some (.mk .selfValue e))) s) := by
+  exact .conditional (by intro _ _ _ eq; cases eq) (fun diff => (diff rfl).elim)
+    (fun hint first => first.selfHints hint owner)
+    (fun _ => .boolean) (fun _ _ => .direct .self) (fun _ _ => .direct .self)
+
+example (b : Check.St) (c : Cx) (i : Nat) (g n t p e q s : Span)
+    (owner : b.body.selfTy = .def_ i) (plain : c.wantAtRec c.unit q = none) :
+    ReplayOperand b c (.mk (.if_ (.mk (.unary .not (.mk (.bool false) g)) n)
+      (.mk [] (.mk .selfValue t) p) (some (.mk (.block (.mk [] (.mk .selfValue e) q)) q))) s) := by
+  exact .conditional (by intro _ _ _ eq; cases eq) (fun _ => plain)
+    (fun hint first => first.selfHints hint owner)
+    (fun _ => .negated .boolean) (fun _ _ => .direct .self) (fun _ _ => .direct .self)
 
 -- The active getter installs its own signature before replaying the receiver.
 private def recursiveReceiver (receiver : Expr) (fuel : Nat) : IO Unit := do

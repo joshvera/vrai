@@ -13,6 +13,14 @@ open BodyLimits.Failure (immediate expected charge)
 variable {st b a : St} {rs : BodyLimits.RequestRoots st} {c : Cx} {i k n j : Nat}
   {s : Span} {x : SExpr} {f : Ident} {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty} {y : V}
 
+/-- A conditional checks its guard against Bool and can pass the
+nominal receiver type to a sibling. Neither check admits a distinct
+source type or changes the checked value. -/
+inductive ReplayHint : Option Check.Ty → Prop where
+  | free : ReplayHint none
+  | guard : ReplayHint (some .bool)
+  | owner {id} : ReplayHint (some (.def_ id))
+
 /-- Named projections have nominal bases, so their checks exclude a
 conversion. The checker state changes on entry to an empty block,
 while the translator keeps its lexical context. -/
@@ -29,6 +37,19 @@ inductive ReplayOperand : St → Cx → SExpr → Prop where
       ReplayOperand b c (.mk (.component e idx pos) s)
   | block {b c u e p s} (enter : Check.enter.run b = .ok ((),u))
       (tail : ReplayOperand u c e) : ReplayOperand b c (.mk (.block (.mk [] e p)) s)
+  | conditional {b c test tail p other s}
+      (stop : FinalElse other)
+      (plain : ifElse other ≠ other → c.wantAtRec c.unit other.sp = none)
+      (hints : ∀ {d w u hint r}, ReplayHint w →
+        IfFirst d b w test (.mk [] tail p) other u hint r →
+        ReplayHint hint ∧ ReplayHint (some (inferred hint r)))
+      (guard : ∀ {d w a hint}, IfPrefix d b w test (.mk [] tail p) other a hint →
+        ReplayOperand a c test)
+      (branch : ∀ {d w u hint r a}, IfFirst d b w test (.mk [] tail p) other u hint r →
+        Check.enter.run u = .ok ((),a) → ReplayOperand a c tail)
+      (fallback : ∀ {d w u hint r a t v}, IfFirst d b w test (.mk [] tail p) other u hint r →
+        ElsePosition d b w (.mk [] tail p) other u hint r a t v → ReplayOperand a c (ifElse other)) :
+      ReplayOperand b c (.mk (.if_ test (.mk [] tail p) (some other)) s)
   | tuple {b c xs s}
       (children : ∀ {d u e m budget}, Element d b xs (tupleWants xs none) budget u e none m →
         ReplayOperand u c e) : ReplayOperand b c (.mk (.tuple xs) s)
@@ -160,14 +181,6 @@ theorem ReplayOperand.storedScan
     rw [empty] at hit
     cases hit; cases ret
     exact replayExpected read same child close
-
-/-- A conditional checks its guard against Bool and can pass the
-nominal receiver type to a sibling. Neither check admits a distinct
-source type or changes the checked value. -/
-inductive ReplayHint : Option Check.Ty → Prop where
-  | free : ReplayHint none
-  | guard : ReplayHint (some .bool)
-  | owner {id} : ReplayHint (some (.def_ id))
 
 theorem ReplayHint.exactType {t u : Check.Ty} (hint : ReplayHint (some t))
     (ok : Check.compatible u t = true) : u = t := by
@@ -1110,11 +1123,77 @@ theorem ElsePosition.replayElse {g model w u hint r t result test yes other v z}
     checked selected fr edge run (pos.afterCheck first stop body later run) noBits
     ((align _ _).trans layout) scan.tail room plain
 
+/-- Rebuild a conditional from the three checks at their own states.
+A marked parent can have more fuel than its scanned children. -/
+theorem ReplayOperand.conditionalProjection {g model test tail p other}
+    (stop : FinalElse other)
+    (plain : ifElse other ≠ other → c.wantAtRec c.unit other.sp = none)
+    (hints : ∀ {d w u hint r}, ReplayHint w →
+      IfFirst d b w test (.mk [] tail p) other u hint r →
+      ReplayHint hint ∧ ReplayHint (some (inferred hint r)))
+    (guard : ∀ {d w a hint}, IfPrefix d b w test (.mk [] tail p) other a hint →
+      Frame st a Γ c → VisitFacts a st c.unit → ProjectionReplay rs a c Γ Φ test)
+    (branch : ∀ {d w u hint r a}, IfFirst d b w test (.mk [] tail p) other u hint r →
+      Check.enter.run u = .ok ((),a) →
+      Frame st a Γ c → VisitFacts a st c.unit → ProjectionReplay rs a c Γ Φ tail)
+    (fallback : ∀ {d w u hint r a t v}, IfFirst d b w test (.mk [] tail p) other u hint r →
+      ElsePosition d b w (.mk [] tail p) other u hint r a t v →
+      Frame st a Γ c → VisitFacts a st c.unit → ProjectionReplay rs a c Γ Φ (ifElse other))
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (frame : Frame st b Γ c) (facts : VisitFacts b st c.unit) :
+    ProjectionReplay rs b c Γ Φ (.mk (.if_ test (.mk [] tail p) (some other)) s) := by
+  intro i y a ρ j n k mark w hint parent run later layout scan room
+  apply readyOfValue (by simp [_root_.Surface.Expr.k])
+  apply parent.replayValue hint checked selected frame run layout scan room
+  intro m fuel enough skip
+  let cx := {c with met := m}
+  have read := (parent.replayRead hint checked selected frame run (replaySite scan)).1
+  have result : cx.tyAt s = .ok ρ := by
+    apply collectionRead
+    unfold RecordedLayout
+    change cx.tyAtRec cx.unit s = some y.ty at read
+    rw [read]
+    exact layout
+  obtain ⟨d,v,z,rfl,trace⟩ := traceExpr run
+  have raw := trace.body
+  cases d with
+  | zero => rw [Check.exprBodyAt.eq_def] at raw; contradiction
+  | succ d =>
+    obtain ⟨i,u,h,r,rfl,first,align,last⟩ := valueChainRun raw
+    obtain ⟨_,_,_,pos⟩ := last stop
+    obtain ⟨typed,sibling⟩ := hints hint first
+    have post := (BodyRecords.bodyInterval trace).trans later
+    have seen := replayIfScan scan
+    have paid := seen.room
+    obtain ⟨l,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show fuel ≠ 0 by omega)
+    have fit : n - charge c s - 1 ≤ l := by omega
+    rw [hint.result trace] at layout
+    have joined := (align c.st Front.layDepth).trans layout
+    obtain ⟨cond,testOk⟩ := first.replayGuard (mark := m) parent raw post checked selected
+      frame facts seen fit (fun start => guard start)
+    obtain ⟨left,thenOk⟩ := first.replayThen (mark := m) parent raw post frame facts
+      typed joined seen fit (branch first)
+    obtain ⟨right,elseOk⟩ := pos.replayElse (mark := m) first stop parent raw post checked selected
+      frame facts typed sibling joined seen fit plain (fallback first pos)
+    rcases skip with vacant | same
+    · exact ⟨_,BodyStmt.valueIf p s (cx := cx) vacant result testOk thenOk elseOk⟩
+    have marked : (cx.met != some (cx.unit,s.lo,s.hi)) = false := by simp [cx,same]
+    change trAt l Φ Γ cx .bool test = .ok cond at testOk
+    change trBlockAt l Φ Γ cx ρ [] tail = .ok left at thenOk
+    change trAt l Φ Γ cx ρ other = .ok right at elseOk
+    change ∃ t, tr (l+1) Φ Γ cx _ = .ok ⟨_,t⟩
+    rw [tr.eq_def]
+    simp only [marked,Bool.false_eq_true,↓reduceIte,result,Bind.bind,Except.bind,testOk,thenOk,elseOk]
+    split <;> exact ⟨_,rfl⟩
+
 theorem ReplayOperand.ready {g model} (chain : ReplayOperand b c x)
     (checked : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
     (facts : VisitFacts b st c.unit) : ProjectionReplay rs b c Γ Φ x := by
   induction chain with
+  | conditional stop plain hints _ _ _ guard branch fallback =>
+    exact conditionalProjection stop plain hints guard branch fallback checked selected frame facts
   | tuple _ ih => exact tupleProjection ih checked selected frame facts
   | negated _ ih => exact notProjection (ih frame facts) checked selected frame
   | boolean => exact booleanProjection checked selected frame

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 312
+# F0019 expression induction, #440 checkpoint 313
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,21 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 313, conditional receivers in the retry induction
+
+`ReplayOperand.conditional` combines the guard, then and terminal
+else visits. The proof reads the result layout at the committed
+parent, aligns both branch layouts and applies the three induction
+hypotheses at their own checker states and fuel budgets. It covers
+marked and ordinary translation. The proof controls derive membership
+for the two recursive getter controls with nominal `self`.
+
+This covers one row, a statement-free then block and replayable
+children with unhinted, Bool or nominal checks. A stripped else
+wrapper must have no recorded destination. Other receivers and
+getter bodies remain in `derivedField`. The gate verifies 1,063
+expression axiom reports. All 14 named obligations remain.
 
 ### Checkpoint 312, terminal else replay
 
