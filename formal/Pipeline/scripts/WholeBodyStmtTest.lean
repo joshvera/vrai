@@ -269,6 +269,43 @@ example : Picks.Endpoint limitCx (keyEndpoint 9223372036854775808) false
     throw <| IO.userError "wrong sole key at the negated lower limit"
   IO.println "Checked exclusive and inclusive endpoints at 2^63 and a negated lower limit"
 
+/- The resolution belongs to the path inside the expression. Test
+ordinary and instance recordings with a nonzero atom base. -/
+#eval show IO Unit from do
+  let named := fun (name : String) (atPos : Nat) =>
+    let sp : Span := ⟨atPos,atPos+1⟩
+    Expr.mk (.path ⟨[⟨name,sp⟩],sp⟩) ⟨atPos-1,atPos+2⟩
+  let green := named "G" 11
+  let keys : SExpr := .mk (.set [green,named "R" 15,named "G" 19]) ⟨9,22⟩
+  for mono in [false,true] do
+    let st := { start with
+      body := { ctx := .const true }, inMono := mono
+      types := #[⟨"Other",.atoms ["X"]⟩,⟨"Color",.atoms ["R","G"]⟩]
+      typeUnits := #[0,0]
+      atoms := (start.atoms.insert "G" [(1,1)]).insert "R" [(1,0)] }
+    let .ok (_,recorded) := (Check.exprAt 12 keys none).run st
+      | throw <| IO.userError "checker rejected the model-constant atom set"
+    let some (.atom 1 1) := if mono then recorded.monoRes.get? ("test",0,11,12)
+                            else recorded.resAt.get? (0,11,12)
+      | throw <| IO.userError "checker did not record G at the path span"
+    let c := ctx { recorded with atomBases := [(["R","G"],7)] }
+    let .ok (.atom 1 1) := BodyLimits.observe 999 (scanCx c) [] none green
+      | throw <| IO.userError "atom observation lost its owner or index"
+    let missing := named "G" 31
+    let .error .unknown := BodyLimits.observe 999 (scanCx c) [] none missing
+      | throw <| IO.userError "scanner reused an atom resolution at an unrecorded path"
+    let .error _ := trAt 12 noFns emptyΓ c .atom missing
+      | throw <| IO.userError "translator accepted an atom without a path resolution"
+    let .ok (.closed 2) := BodyLimits.enumeration (scanCx c) keys
+      | throw <| IO.userError "scanner did not count the two distinct atoms"
+    let .ok ⟨.set .atom,dom⟩ := tr 12 noFns emptyΓ c keys
+      | throw <| IO.userError "checked atom set failed to translate"
+    let .ok [a,b] := closedElems (Φ := noFns) (Γ := emptyΓ) "maps" .atom dom.e
+      | throw <| IO.userError "translated atom keys did not close with two members"
+    unless a.e == .atomLit 7 && b.e == .atomLit 8 do
+      throw <| IO.userError "atom keys used the wrong base or index"
+  IO.println "Checked ordinary and instance atom keys with a nonzero base"
+
 /- Closed maps allocate one pick per key. A symbolic domain uses a
 single map-valued choice. All four continuations read the bound map. -/
 #eval show IO Unit from do
@@ -2159,7 +2196,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Picks.evaluated, ``Picks.intervalSize, ``Picks.observedRange, ``Picks.observedVariable,
     ``Picks.exclusive, ``Picks.rangeCount, ``Picks.literalEnd, ``Picks.observedInterval,
     ``Picks.rangeTranslation, ``Picks.observations,
-    ``Picks.literalMembers, ``Picks.literalSize, ``Picks.plainElement,
+    ``Picks.literalMembers, ``Picks.literalSize, ``Picks.atomElement, ``Picks.plainElement,
     ``Picks.scalarElements, ``Picks.observedLiteral, ``Picks.literalTranslation,
     ``Picks.observedEmpty, ``Picks.count, ``Picks.Operand.room,
     ``Calls.probeTrace, ``StmtPath.receiverFresh, ``Invoke.visits, ``Invoke.sequence, ``Invoke.inputs,

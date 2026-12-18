@@ -439,11 +439,62 @@ def Element (c : Cx) (e : SExpr) (t : Tm Φ Γ κ) : Prop :=
     (∃ a : Tm Φ Γ κ, quoteAt κ x = some a) →
     ∃ v, observe 999 (scanCx c) [] none e = .ok v ∧ scalarValue c v = some x
 
+/-- Resolution is read at the path span. The expression's span is used
+separately for the conversion and bit-vector checks. -/
+inductive AtomRead (c : Cx) : ExprKind → Nat → Nat → Prop where
+  | path {p : _root_.Surface.Path} {tid i : Nat}
+      (read : c.resAtRec c.unit p.span = some (.atom tid i)) :
+      AtomRead c (.path p) tid i
+  | member {p : _root_.Surface.Path} {ts : List TypeExpr} {m : Ident} {tid i : Nat}
+      (read : c.resAtRec c.unit p.span = some (.atom tid i)) :
+      AtomRead c (.genericPath p ts (some m)) tid i
+
+private theorem atomTerm {n tid i k s} {t : Tm Φ Γ .atom}
+    (atom : AtomRead c k tid i) (plain : c.wantAtRec c.unit s = none)
+    (term : trAt n Φ Γ c .atom (.mk k s) = .ok t) :
+    t = Tm.atomLit (c.atomBase tid + i) := by
+  cases n with
+  | zero => rw [trAt] at term; contradiction
+  | succ n =>
+    simp only [trAt] at term
+    cases n with
+    | zero => rw [tr] at term; contradiction
+    | succ n =>
+      cases atom with
+      | path read | member read =>
+        rw [tr,plain] at term
+        cases n with
+        | zero => rw [trPath] at term; contradiction
+        | succ n =>
+          rw [trPath,Cx.res,read] at term
+          exact (Except.ok.inj term).symm
+
+theorem atomElement {n tid i k s} {t : Tm Φ Γ .atom}
+    (atom : AtomRead c k tid i) (plain : c.wantAtRec c.unit s = none)
+    (slot : (typed (scanCx c) s).any Check.isBv = false)
+    (term : trAt n Φ Γ c .atom (.mk k s) = .ok t) : Element c (.mk k s) t := by
+  have eq := atomTerm atom plain term
+  subst t
+  intro x hit _
+  cases hit
+  refine ⟨.atom tid i,?_,rfl⟩
+  have raw : (scanCx c).wantAtRec (scanCx c).unit s = none := plain
+  cases atom with
+  | path read | member read =>
+    have found : BodyLimits.resolved (scanCx c) _ = some (.atom tid i) := read
+    rw [BodyLimits.observe_mk,BodyLimits.Observation.step]
+    simp only [BodyLimits.Observation.read,found,Bind.bind,Except.bind,pure,Except.pure,
+      BodyLimits.Observation.finish,raw,slot,Bool.false_eq_true,↓reduceIte]
+
 inductive PlainElement (c : Cx) : Ty → SExpr → Prop where
   | int {e : SExpr} (lit : PlainInt c e) : PlainElement c .int e
   | bool {b : Bool} {s : Span} (plain : c.wantAtRec c.unit s = none)
       (slot : (typed (scanCx c) s).any Check.isBv = false) :
       PlainElement c .bool (.mk (.bool b) s)
+  | atom {k : ExprKind} {tid i : Nat} {s : Span} (read : AtomRead c k tid i)
+      (plain : c.wantAtRec c.unit s = none)
+      (slot : (typed (scanCx c) s).any Check.isBv = false) :
+      PlainElement c .atom (.mk k s)
 
 theorem plainElement {n} {t : Tm Φ Γ κ}
     (simple : PlainElement c κ e) (term : trAt n Φ Γ c κ e = .ok t) : Element c e t := by
@@ -457,6 +508,7 @@ theorem plainElement {n} {t : Tm Φ Γ κ}
     simp only [Tm.intLit,evalM,elabCfg,IntMode.chk] at hit
     split at hit <;> cases hit
     exact ⟨.int i,endpoint i (IntMode.chk_of elabCfg.ints (inI64b_iff.mp (by assumption))),rfl⟩
+  | atom read plain slot => exact atomElement read plain slot term
   | @bool b s plain slot =>
     have raw : (scanCx c).wantAtRec (scanCx c).unit s = none := plain
     cases n with

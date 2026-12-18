@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 750 named
+The `experimental-whole-batch` recipe builds it and checks all 751 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses.
@@ -526,8 +526,12 @@ inclusive upper endpoint of 2^63 falls back.
 For a plain set literal, `Picks.literalTranslation` derives the count
 from the elements visited by `trListAt`. Each distinct target value
 has a witness in the scanner's deduplicated list. Plain Bool and Int
-literals need no expression hypothesis. The gate checks that repeated
-Bool keys produce one pick and distinct Bool keys produce two.
+literals and uncoerced atom reads need no expression hypothesis.
+`Picks.atomElement` uses the resolution at the path span and applies
+the reader's atom base to the recorded index. The gate checks ordinary
+and instance records for a model constant, including a missing path
+and a nonzero base. Repeated Bool keys produce one pick and distinct
+Bool keys produce two.
 `Picks.KeyChildren` still needs other endpoints and elements, outer
 conversions and other key expressions.
 `statementCases` composes these proofs with the inline and tail children.
