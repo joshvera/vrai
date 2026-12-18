@@ -560,4 +560,226 @@ theorem IntervalGap.memberElement {p i s q} (gap : IntervalGap rs d a xs[j]! t)
 
 end Lists
 
+section NamedBlocks
+variable {tail : SExpr} {ss : List SStmt} {cx : Cx} {k : Nat} {start : St} {p : Span}
+
+private theorem remainingValues
+    (run : (BodyStmt.values d w ss tail).run b = .ok (v,z)) : Pass.During b z := by
+  induction ss generalizing b with
+  | nil =>
+    simp only [BodyStmt.values,List.forIn_nil,pure_bind] at run
+    exact intervalOf run ((Pass.step d).exprAt _ _)
+  | cons stmt _ ih =>
+    obtain ⟨_,head,rest⟩ := BodyStmt.valuesCons run
+    refine (intervalOf head ?_).trans (ih rest)
+    have _ih := Pass.step d
+    cases stmt <;> unfold BodyStmt.binding <;> checker_effect
+
+/-- A binding's annotation has already run at the selected RHS.
+Its pattern and the entire remaining suffix still follow the read. -/
+theorem NameVisit.exitInterval (pos : NameVisit d tail w c b ss n cx a e t k)
+    (run : (BodyStmt.values d w ss tail).run b = .ok (v,z)) (post : Pass.During z st) :
+    ExitInterval st d a e t := by
+  induction pos with
+  | tailValue =>
+    simp only [BodyStmt.values,List.forIn_nil,pure_bind] at run
+    exact .ofFull run post
+  | rhs _ read =>
+    obtain ⟨_,head,rest⟩ := BodyStmt.valuesCons run
+    obtain ⟨_,_,⟨_,_,_,ann,expr,_,pat⟩⟩ := BodyStmt.rhsRun head
+    rw [read] at ann
+    cases ann
+    exact .ofFull expr ((intervalOf pat ((Pass.step d).letPatternAt _ _ _)).trans
+      ((remainingValues rest).trans post))
+  | later head _ ih =>
+    obtain ⟨_,first,rest⟩ := BodyStmt.valuesCons run
+    rw [head] at first
+    cases first
+    exact ih rest
+
+theorem NameVisit.blockInterval (pos : NameVisit d tail w c b ss n cx a e t k)
+    (enter : Check.enter.run start = .ok ((),b))
+    (run : (Check.blockAt (d+1) (.mk ss tail p) w).run start = .ok (v,z))
+    (post : Pass.During z st) : ExitInterval st d a e t := by
+  rw [BodyStmt.blockRun] at run
+  obtain ⟨_,_,entered,loop,exit⟩ := scopeRun run
+  rw [enter] at entered
+  cases entered
+  obtain ⟨_,_,values,last⟩ := bindRun loop
+  cases last
+  exact pos.exitInterval values ((intervalOf exit Pass.Safe.leave).trans post)
+
+theorem IntervalGap.blockChild (gap : IntervalGap rs d a e t)
+    (parent : ValuePath rs c (d+4) start (.mk (.block (.mk ss tail p)) sp) w (n+1))
+    (enter : Check.enter.run start = .ok ((),b))
+    (pos : NameVisit d tail w c b ss n cx a e t k) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  rw [Check.exprBodyAt.eq_def] at body
+  simp only [_root_.Surface.Expr.k] at body
+  exact gap.missing (pos.blockInterval enter body post)
+
+end NamedBlocks
+
+section Conditionals
+open BodyLayout.Conditions
+variable {other last : SExpr} {yes : _root_.Surface.Block}
+  {rows : IfRows} {sites : Array Span}
+
+private theorem closeInterval (done : Closing sites b z) : Pass.During b z := by
+  obtain ⟨_,_,_,_,run⟩ := done
+  exact intervalOf run closePass
+
+/-- Inference can have checked a later branch before the first
+guard. The first then-block itself is still pending. -/
+theorem IfPrefix.blockAfter {r}
+    (start : IfPrefix d b w e yes other a hint)
+    (guard : (Check.exprAt d e (some .bool)).run a = .ok (r,u))
+    (body : (Check.exprBodyAt (d+2) (.mk (.if_ e yes (some other)) sp) w).run b = .ok (v,z)) :
+    ∃ y m, (Check.blockAt d yes hint).run u = .ok (y,m) ∧ Pass.During m z := by
+  obtain ⟨rows,sites,last,chain,seed⟩ := start
+  obtain ⟨_,_,prior,run,empty,_⟩ := chain.resume seed body
+  unfold complete at run
+  obtain ⟨out,post,steps,finish⟩ := bindRun run
+  have after : Pass.During post z := by
+    cases prior with
+    | none =>
+      obtain ⟨_,_,alt,done⟩ := bindRun finish
+      exact (intervalOf alt ((Pass.step d).exprAt _ _)).trans (intervalOf done closePass)
+    | some =>
+      obtain ⟨_,_,skip,done⟩ := bindRun finish
+      cases skip
+      exact intervalOf done closePass
+  rw [Array.size_append,show #[(e,yes)].size = 1 from rfl,Nat.add_comm,
+    List.range_succ_eq_map,BodyLayout.Conditions.loop,List.forIn_cons] at steps
+  obtain ⟨_,_,row,rest⟩ := bindRun steps
+  obtain ⟨_,_,test,branch⟩ := bindRun row
+  have same : (#[(e,yes)] ++ rows)[0]! = (e,yes) := by simp [getElem!_def,← Array.getElem?_toList]
+  rw [same] at test
+  change (Check.exprAt d e (some .bool)).run a = _ at test
+  rw [guard] at test
+  cases test
+  rw [empty,Option.isNone_none,ite_eq_left rfl] at branch
+  obtain ⟨_,m,checked,done⟩ := bindRun branch
+  rw [same] at checked
+  refine ⟨_,m,checked,Pass.During.trans ?_ after⟩
+  have later {acc} (tail : (loop d (#[(e,yes)] ++ rows)
+      ((List.range rows.size).map Nat.succ) acc).run m = .ok (out,post)) : Pass.During m post := by
+    have _ih := Pass.step d
+    exact intervalOf tail (by unfold BodyLayout.Conditions.loop; checker_effect)
+  split at done <;> cases done <;> exact later rest
+
+theorem IntervalGap.ifGuard (gap : IntervalGap rs d a e (some .bool))
+    (parent : ValuePath rs c (d+4) b (.mk (.if_ e yes (some other)) sp) w n)
+    (start : IfPrefix d b w e yes other a hint)
+    (guard : (Check.exprAt d e (some .bool)).run a = .ok (v,u)) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  obtain ⟨_,_,block,later⟩ := start.blockAfter guard body
+  exact gap.missing (.ofFull guard ((intervalOf block ((Pass.step d).blockAt _ _)).trans
+    (later.trans post)))
+
+theorem IntervalGap.ifThen {test ss tail p start y cx k m} (gap : IntervalGap rs d a e t)
+    (parent : ValuePath rs c (d+5) start
+      (.mk (.if_ test (.mk ss tail p) (some other)) sp) w n)
+    (first : IfFirst (d+1) start w test (.mk ss tail p) other u hint y)
+    (enter : Check.enter.run u = .ok ((),b))
+    (pos : NameVisit d tail hint c b ss m cx a e t k) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  obtain ⟨_,_,_,pre,guard,_⟩ := first
+  obtain ⟨_,_,block,later⟩ := pre.blockAfter guard body
+  exact gap.missing (pos.blockInterval enter block (later.trans post))
+
+/-- A terminal else checked as the inference seed must survive the
+guard and first branch. A later else only crosses the closing checks. -/
+theorem ElsePosition.exitInterval {y result}
+    (pos : ElsePosition d b w yes other u hint y a t result)
+    (first : IfFirst d b w e yes other u hint y) (stop : FinalElse other)
+    (body : (Check.exprBodyAt (d+2) (.mk (.if_ e yes (some other)) sp) w).run b = .ok (v,z))
+    (post : Pass.During z st) : ExitInterval st d a (ifElse other) t := by
+  obtain ⟨_,_,_,start,guard,block⟩ := first
+  have input := pos.guardInput start stop
+  have finish := start.finish stop guard block body
+  cases pos with
+  | early infer seed _ =>
+    rcases input with ⟨_,run⟩ | ⟨bad,_⟩
+    · have later := closeInterval (finish.1 (by rw [infer,seed]; simp))
+      exact .ofFull run ((intervalOf guard ((Pass.step d).exprAt _ _)).trans
+        ((intervalOf block ((Pass.step d).blockAt _ _)).trans (later.trans post)))
+    · cases bad
+  | later order checked _ =>
+    rw [checked] at block
+    cases block
+    obtain ⟨_,_,run,done⟩ := finish.2 order
+    exact .ofFull run ((closeInterval done).trans post)
+
+theorem IntervalGap.terminalElse {test y result}
+    (gap : IntervalGap rs d a (ifElse other) t)
+    (parent : ValuePath rs c (d+4) b (.mk (.if_ test yes (some other)) sp) w n)
+    (first : IfFirst d b w test yes other u hint y) (stop : FinalElse other)
+    (pos : ElsePosition d b w yes other u hint y a t result) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  exact gap.missing (pos.exitInterval first stop body post)
+
+end Conditionals
+
+theorem IntervalGap.seqFilter (gap : IntervalGap rs d a e (some .bool))
+    (parent : ValuePath rs c (d+3) b (.mk (.seqOf x [] (some e)) sp) w n)
+    (enter : Check.enter.run b = .ok ((),a)) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  obtain ⟨_,_,_,_,start,guard,value,_,leave⟩ := seqLeafRun body
+  rw [enter] at start
+  cases start
+  cases guard with
+  | present hit =>
+    exact gap.missing (.ofFull hit ((intervalOf value ((Pass.step d).exprAt _ _)).trans
+      ((intervalOf leave Pass.Safe.leave).trans post)))
+
+theorem IntervalGap.seqValue {filter} (gap : IntervalGap rs d u e (seqWant w))
+    (parent : ValuePath rs c (d+3) b (.mk (.seqOf e [] filter) sp) w n)
+    (enter : Check.enter.run b = .ok ((),a)) (guard : FilterRun d a filter u) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  obtain ⟨_,_,_,_,start,actual,value,_,leave⟩ := seqLeafRun body
+  rw [enter] at start
+  cases start
+  have after := (intervalOf leave Pass.Safe.leave).trans post
+  cases guard with
+  | absent => cases actual; exact gap.missing (.ofFull value after)
+  | present run =>
+    cases actual with
+    | present hit =>
+      rw [run] at hit
+      cases hit
+      exact gap.missing (.ofFull value after)
+
+theorem RowEnd.interval {base ty} (term : RowEnd d base ty a z) : Pass.During a z := by
+  cases base with
+  | none =>
+    change a = z at term
+    cases term
+    exact .refl _
+  | some x =>
+    obtain ⟨_,run⟩ := term
+    exact intervalOf run ((Pass.step d).exprAt _ _)
+
+/-- The same interval applies to a field under a held base, a
+guarded map value and a direct argument. A struct initializer still
+has to cross the remaining fields and any spread check. -/
+theorem IntervalGap.argument {i m} (gap : IntervalGap rs d a e t)
+    (parent : ValuePath rs c i b (.mk kind sp) w (n+1))
+    (pos : Slot c sp i b kind w n d a e t m) : False := by
+  cases pos with
+  | initializer body _ term _ _ run rest =>
+    have post := (gap.parents (by omega) parent).after rfl body
+    exact gap.missing (.ofFull run (rest.progress.during.trans (term.interval.trans post)))
+  | spread body _ run =>
+    exact gap.missing (.ofFull run ((gap.parents (by omega) parent).after rfl body))
+  | fallback first last pos =>
+    obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+    have exit := pos.exitInterval first last.1 body post
+    rw [last.2] at exit
+    exact gap.missing exit
+  | entry pos => exact gap.mapElement parent pos
+  | seq pos => exact gap.seqElement parent pos
+  | set pos _ => exact gap.setElement parent pos
+  | member order _ pos => exact gap.memberElement parent order pos
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

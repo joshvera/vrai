@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 215
+# F0019 expression induction, #440 checkpoint 218
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,31 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 218, argument and sequence intervals
+
+`IntervalGap.argument` covers every `Slot` constructor. An explicit
+initializer crosses later fields and any spread check. A spread
+uses its own terminal check. For a binder-free sequence accumulator
+the filter precedes the value, and both precede scope exit.
+There are 18 open obligations.
+
+### Checkpoint 217, conditional resolution intervals
+
+`IfPrefix.blockAfter` locates the first then-block after the
+actual guard and follows the rest of the flattened chain. Both
+the guard and nested then-block visits inherit that interval.
+`ElsePosition.exitInterval` accounts for a terminal else that
+supplied the seed before the guard or ran after the block.
+There are 18 open obligations.
+
+### Checkpoint 216, nested block resolution intervals
+
+`NameVisit.exitInterval` follows the exact binding prefix to a
+right-hand side or tail. For an initializer it accounts for the
+pattern and all remaining statements. `NameVisit.blockInterval`
+also crosses the matching scope exit, so it applies to a standalone
+block and a then-block. There are 18 open obligations.
 
 ### Checkpoint 215, seeded collection resolution intervals
 
