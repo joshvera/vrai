@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 46
+# F0019 expression induction, #440 checkpoint 47
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -241,6 +241,20 @@ The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
 
+Checkpoint 47 generalizes the prefix replay to `recordStart` for
+both ordinary literals and spreads. On a struct, it returns the
+declaration and state before the loop, finishing after the last
+initializer. On a named constructor, it stops before `resolveCtorAt`.
+The constructor case retains that lookup and the final resolution write.
+
+For an ordinary explicit struct, `ordinaryRun` recovers the checked
+children in source order and proves `Covered`. The checker accumulates
+names in reverse order. Its final missing-field check implies that the
+translator can find an explicit input for every declaration. The control
+checks reversed fields, rejection of an omitted field and the same
+fields in a named constructor. Child translation and the constructor
+case remain in `recordFields`. There are 22 named obligations.
+
 Checkpoint 46 proves `FieldsBuilt.specialized` for a successful
 `instTysAt` on a cache miss with a generic struct entry. The proof
 recovers the declaration loop under the actual substitution and the
@@ -272,7 +286,7 @@ preserves uniqueness. `FieldsBuilt.reads` derives both lookups when
 the checker and translator use the same row.
 
 The remaining premise for an explicit spread is that the final row
-comes from a successful declaration loop and that `spreadStart` sees
+comes from a successful declaration loop and that `recordStart` sees
 that same row. This does not yet establish the origin of every
 generic instance. The control checks the second lookup and rejection
 at the repeated name's span with both the ordinary checker and the
@@ -305,7 +319,7 @@ combine the integer from the base with the receiver's false field.
 The sketch retains 22 named obligations.
 
 Checkpoint 41 recovers the explicit overrides on a variable spread.
-`spreadStart` now retains both the chosen declaration and the state
+`recordStart` now retains both the chosen declaration and the state
 immediately before the initializer loop. `Initializers.cut` splits
 the checker sequence around the supplied expression. The earlier
 checks determine its starting state. The later checks preserve its
@@ -327,7 +341,7 @@ expectation. That check and the entire record check have the same end
 state. `spreadPreserves` uses both restoration proofs to recover the
 frame at the base, including any effects of the initializers.
 
-`Slot.spread` also requires `spreadStart` to reach the exact state
+`Slot.spread` also requires `recordStart` to reach the exact state
 at which the base check starts. Agreement at the endpoint alone
 would allow a different pre-existing recording at the base span.
 A mixed update control checks the initializer recording is present

@@ -116,7 +116,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``bitLayoutNoNat, ``LayoutRecording.argument,
     ``Initializers.tables, ``Initializers.declaration,
     ``Initializers.cut, ``Initializers.before, ``BodyUse.overrides,
-    ``spreadRun, ``spreadPreserves, ``BodyUse.spreadTerm,
+    ``ordinaryRun, ``spreadRun, ``spreadPreserves, ``BodyUse.spreadTerm,
     ``ScanTrace.atTypeRoom, ``FieldValues.terms, ``RowValues.children,
     ``ScanTrace.recordRoom, ``recordTuple, ``BodyUse.recordTerm,
     ``fieldRun, ``storedLayout, ``parsedMagnitude, ``PathBudget.digits, ``coerceLayout,
@@ -1061,6 +1061,28 @@ private def checkStored (fs : List Check.Field) (ts : List TypedTLA.Ty) : IO Uni
     | throw <| IO.userError "accepted duplicate field initializers"
   unless diag.msg == "field y is given twice" do throw <| IO.userError diag.msg
   IO.println "Checked declaration order and Nat conversion for reversed record fields"
+  let (row,_) ← IO.ofExcept (((recordStart (checkDepth-4) p [] gs none literal.sp).run
+    initial).mapError (·.msg))
+  let some (decls,_) := row | throw <| IO.userError "struct entered constructor fallback"
+  unless decls.map (·.name) == ["x","y"] do
+    throw <| IO.userError "ordinary struct lost declaration order"
+  let missing := Expr.mk (.struct p [] (gs.take 1) none) literal.sp
+  let .error diag := (Check.expr missing none).run initial
+    | throw <| IO.userError "accepted an incomplete struct without a spread"
+  unless diag.msg.startsWith "Self needs field x," && diag.span == literal.sp do
+    throw <| IO.userError diag.msg
+  let ctor : Path := ⟨[⟨"Make",0,4⟩],⟨0,4⟩⟩
+  let variant : Check.St := { start with
+    types := #[⟨"Choice",.variant [⟨"Make",fs⟩]⟩], typeUnits := #[0]
+    ctors := start.ctors.insert "Make" [(0,0)] }
+  let (row,before) ← IO.ofExcept (((recordStart (checkDepth-4) ctor [] gs none literal.sp).run
+    variant).mapError (·.msg))
+  let (resolved,_) ← IO.ofExcept (((Check.resolveCtorAt (checkDepth-4) ctor none).run before).mapError (·.msg))
+  let (v,_) ← IO.ofExcept (((Check.expr (.mk (.struct ctor [] gs none) literal.sp) none).run
+    variant).mapError (·.msg))
+  unless row.isNone && resolved == some (.def_ 0,0) && v.ty == .def_ 0 do
+    throw <| IO.userError "named constructor took the ordinary field path"
+  IO.println "Checked explicit field coverage and named constructor fallback"
   let spreadPath : Path := ⟨[⟨"Self",34,38⟩],⟨34,38⟩⟩
   let inheritAll (e : Expr) := Expr.mk (.struct spreadPath [] [] (some e)) ⟨34,65⟩
   let inner : Path := ⟨[⟨"Self",43,47⟩],⟨43,47⟩⟩
@@ -1087,7 +1109,7 @@ private def checkStored (fs : List Check.Field) (ts : List TypedTLA.Ty) : IO Uni
   let fields : List (Ident × Option Expr) := [(⟨"y",39,40⟩,some flag)]
   let receiver := Expr.mk .selfValue ⟨49,53⟩
   let update := Expr.mk (.struct spreadPath [] fields (some receiver)) ⟨34,55⟩
-  let (_,mid) ← IO.ofExcept (((spreadStart (checkDepth-4) spreadPath [] fields none update.sp).run
+  let (_,mid) ← IO.ofExcept (((recordStart (checkDepth-4) spreadPath [] fields none update.sp).run
     withSelf).mapError (·.msg))
   let boundary : Cx := { cx with st := mid }
   unless boundary.tyAtRec 0 flag.sp == some .bool && (boundary.tyAtRec 0 receiver.sp).isNone do
@@ -1105,8 +1127,9 @@ private def checkStored (fs : List Check.Field) (ts : List TypedTLA.Ty) : IO Uni
   let both := fields ++ [(⟨"x",48,49⟩,some number)]
   let finalBase := Expr.mk .selfValue ⟨55,59⟩
   let reordered := Expr.mk (.struct spreadPath [] both (some finalBase)) ⟨34,60⟩
-  let ((decls,first),last) ← IO.ofExcept (((spreadStart (checkDepth-4) spreadPath [] both none
+  let (some (decls,first),last) ← IO.ofExcept (((recordStart (checkDepth-4) spreadPath [] both none
     reordered.sp).run withSelf).mapError (·.msg))
+    | throw <| IO.userError "reordered spread entered constructor fallback"
   let before := { cx with st := first }
   let after := { cx with st := last }
   unless decls.map (·.name) == ["x","y"] && (before.tyAtRec 0 flag.sp).isNone &&
@@ -1199,8 +1222,9 @@ private def checkStored (fs : List Check.Field) (ts : List TypedTLA.Ty) : IO Uni
   let gs : List (Ident × Option Expr) := [(⟨"y",29,30⟩,some flag)]
   let p : Path := ⟨[⟨"Self",22,26⟩],⟨22,26⟩⟩
   let update := Expr.mk (.struct p [] gs (some (.mk .selfValue ⟨62,66⟩))) ⟨22,68⟩
-  let ((_,before),after) ← IO.ofExcept (((spreadStart (checkDepth-4) p [] gs none update.sp).run
+  let (some (_,before),after) ← IO.ofExcept (((recordStart (checkDepth-4) p [] gs none update.sp).run
     initial).mapError (·.msg))
+    | throw <| IO.userError "generic spread entered constructor fallback"
   let (_,st) ← IO.ofExcept (((Check.expr update none).run initial).mapError (·.msg))
   let some (Check.TypeDef.mk "R" (.struct fs)) := st.types[0]? | throw <| IO.userError "spread owner disappeared"
   unless before.types.size == 1 && after.types.size == 2 && st.types.size == 2 &&

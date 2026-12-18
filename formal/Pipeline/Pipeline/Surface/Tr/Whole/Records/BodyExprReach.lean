@@ -76,9 +76,9 @@ theorem Initializers.before {i fs b gs z m}
 private theorem initializerLoop {i fs b gs z given out id name}
     (full : ∀ x, (x,none) ∉ gs)
     (loop : (forIn gs given (initializerStep i id name fs)).run b = .ok (out,z)) :
-    Initializers i fs b gs z := by
+    Initializers i fs b gs z ∧ out = (gs.map (·.1.text)).reverse ++ given := by
   induction gs generalizing given b with
-  | nil => rw [List.forIn_nil] at loop; cases loop; exact .nil
+  | nil => rw [List.forIn_nil] at loop; cases loop; exact ⟨.nil,rfl⟩
   | cons g gs ih =>
     obtain ⟨x,_ | e⟩ := g
     · exact False.elim (full x List.mem_cons_self)
@@ -92,15 +92,32 @@ private theorem initializerLoop {i fs b gs z given out id name}
       · contradiction
       obtain ⟨v,u,checked,ret⟩ := bindRun head
       cases ret
-      exact .cons found checked (ih (fun y mem => full y (List.mem_cons_of_mem _ mem)) tail)
+      obtain ⟨steps,seen⟩ := ih (fun y mem => full y (List.mem_cons_of_mem _ mem)) tail
+      exact ⟨.cons found checked steps,by simpa using seen⟩
     · obtain ⟨_,_,_,bad⟩ := bindRun head
       split at bad <;> contradiction
 
-/- Replay the checker up to the spread, retaining the actual state
-after generic instantiation and every preceding initializer. -/
+def Covered (fs : List Check.Field) (gs : List (Ident × Option SExpr)) : Prop :=
+  ∀ f ∈ fs, ∃ x e, gs.find? (·.1.text == f.name) = some (x,some e)
+
+private theorem covered {fs : List Check.Field} {gs : List (Ident × Option SExpr)} {out}
+    (full : ∀ x, (x,none) ∉ gs)
+    (seen : out = (gs.map (·.1.text)).reverse ++ [])
+    (all : fs.find? (!out.contains ·.name) = none) : Covered fs gs := by
+  intro f mem
+  have hit := List.find?_eq_none.mp all f mem
+  have present : f.name ∈ gs.map (·.1.text) := by simpa [seen,List.contains_iff_mem] using hit
+  obtain ⟨g,here,same⟩ := List.mem_map.mp present
+  have found : (gs.find? (·.1.text == f.name)).isSome := List.find?_isSome.mpr ⟨g,here,by simp [same]⟩
+  obtain ⟨⟨x,_ | e⟩,read⟩ := Option.isSome_iff_exists.mp found
+  · exact False.elim (full x (List.mem_of_find?_eq_some read))
+  exact ⟨x,e,read⟩
+
+/- Replay the checker through struct initializers. A constructor
+fallback stops just before resolution, even after a generic lookup. -/
 open _root_.Surface.Check in
-def spreadStart (depth : Nat) (p : Path) (targs : List TypeExpr)
-    (fields : List (Ident × Option SExpr)) (want : Option Check.Ty) (span : Span) : Check.M (List Check.Field × St) := do
+def recordStart (depth : Nat) (p : Path) (targs : List TypeExpr)
+    (fields : List (Ident × Option SExpr)) (want : Option Check.Ty) (span : Span) : Check.M (Option (List Check.Field × St)) := do
   let selfName : Option Ident := match p.segments with
     | [n] => if n.text == "Self" then some n else none
     | _ => none
@@ -138,8 +155,8 @@ def spreadStart (depth : Nat) (p : Path) (targs : List TypeExpr)
     if let .struct decls := (← defOf id).kind then
       let before ← get
       let _ ← forIn fields ([] : List String) (initializerStep depth id name decls)
-      return (decls,before)
-  err span "no spread"
+      return some (decls,before)
+  return none
 
 theorem Initializers.tables {i fs b gs z} (steps : Initializers i fs b gs z) :
     BodyHistory.Pass.Tables b z := by
@@ -148,38 +165,50 @@ theorem Initializers.tables {i fs b gs z} (steps : Initializers i fs b gs z) :
   | cons _ checked _ ih =>
     exact (((BodyHistory.Pass.step i).exprAt _ _).tables checked).trans ih
 
-private def EndsWith (gs : List (Ident × Option SExpr)) (x : Check.M V) (pre : Check.M (List Check.Field × St)) (b : St)
-    (i : Nat) (base : SExpr) (v : V) (z : St) : Prop :=
-  x.run b = .ok (v,z) → ∃ fs first a y, pre.run b = .ok ((fs,first),a) ∧
-    (∃ id, v.ty = .def_ id ∧ first.types[id]!.kind = .struct fs) ∧
-    ((∀ x, (x,none) ∉ gs) → Initializers i fs first gs a) ∧
-    (Check.exprAt i base (some v.ty)).run a = .ok (y,z)
+/-- A named constructor can also use braces. Retain its actual lookup
+so it cannot be confused with a struct initializer loop. -/
+def BraceCtor (pre : Check.M (Option (List Check.Field × St))) (b : St)
+    (i : Nat) (p : Path) (w : Option Check.Ty) (v : V) (z : St) : Prop :=
+  ∃ a u j m, pre.run b = .ok (none,a) ∧
+    (Check.resolveCtorAt i p w).run a = .ok (some (v.ty,j),u) ∧
+    (Check.noteRes p.span (.ctor v.ty j)).run m = .ok ((),z)
+
+private def RowResult (i : Nat) (p : Path) (w : Option Check.Ty) (gs : List (Ident × Option SExpr))
+    (base : Option SExpr) (pre : Check.M (Option (List Check.Field × St))) (b : St) (v : V) (z : St) : Prop :=
+  (base = none ∧ BraceCtor pre b i p w v z) ∨
+    ∃ fs first a, pre.run b = .ok (some (fs,first),a) ∧
+      (∃ id, v.ty = .def_ id ∧ first.types[id]!.kind = .struct fs) ∧
+      ((∀ x, (x,none) ∉ gs) → Initializers i fs first gs a ∧ (base = none → Covered fs gs)) ∧
+      match base with
+      | none => a = z
+      | some e => ∃ y, (Check.exprAt i e (some v.ty)).run a = .ok (y,z)
+
+private def EndsWith (gs : List (Ident × Option SExpr)) (x : Check.M V)
+    (pre : Check.M (Option (List Check.Field × St))) (b : St) (i : Nat) (p : Path) (w : Option Check.Ty)
+    (base : Option SExpr) (v : V) (z : St) : Prop :=
+  x.run b = .ok (v,z) → RowResult i p w gs base pre b v z
 
 private theorem EndsWith.definition {k : Check.TypeDef → Check.M V}
-    {h : Check.TypeDef → Check.M (List Check.Field × St)} {gs b i base v z id}
-    (next : ∀ ty, b.types[id]! = ty → EndsWith gs (k ty) (h ty) b i base v z) :
-    EndsWith gs (Check.defOf id >>= k) (Check.defOf id >>= h) b i base v z :=
+    {h : Check.TypeDef → Check.M (Option (List Check.Field × St))} {gs b i p w base v z id}
+    (next : ∀ ty, b.types[id]! = ty → EndsWith gs (k ty) (h ty) b i p w base v z) :
+    EndsWith gs (Check.defOf id >>= k) (Check.defOf id >>= h) b i p w base v z :=
   next _ rfl
 
-private theorem EndsWith.bind {α} {m : Check.M α} {k : α → Check.M V} {h : α → Check.M (List Check.Field × St)}
-    {gs b i base v z} (next : ∀ t a, EndsWith gs (k t) (h t) a i base v z) :
-    EndsWith gs (m >>= k) (m >>= h) b i base v z := by
+private theorem EndsWith.bind {α} {m : Check.M α} {k : α → Check.M V} {h : α → Check.M (Option (List Check.Field × St))}
+    {gs b i p w base v z} (next : ∀ t a, EndsWith gs (k t) (h t) a i p w base v z) :
+    EndsWith gs (m >>= k) (m >>= h) b i p w base v z := by
   intro run
   obtain ⟨t,a,head,tail⟩ := bindRun run
+  unfold RowResult BraceCtor
   rw [StateT.run_bind,head,BodyHistory.okBind]
   exact next t a tail
 
 set_option maxHeartbeats 800000 in
-/-- Struct literals check every initializer before their spread. A
-constructor with a spread fails before checking its arguments. -/
-theorem spreadRun {i p args gs base s w b v z}
-    (run : (Check.exprBodyAt (i+1) (.mk (.struct p args gs (some base)) s) w).run b = .ok (v,z)) :
-    ∃ j, i = j+1 ∧ ∃ fs first a y, (spreadStart j p args gs w s).run b = .ok ((fs,first),a) ∧
-      (∃ id, v.ty = .def_ id ∧ first.types[id]!.kind = .struct fs) ∧
-      ((∀ x, (x,none) ∉ gs) → Initializers j fs first gs a) ∧
-      (Check.exprAt j base (some v.ty)).run a = .ok (y,z) := by
+private theorem recordRun {i p args gs base s w b v z}
+    (run : (Check.exprBodyAt (i+1) (.mk (.struct p args gs base) s) w).run b = .ok (v,z)) :
+    ∃ j, i = j+1 ∧ RowResult j p w gs base (recordStart j p args gs w s) b v z := by
   rw [Check.exprBodyAt.eq_def] at run
-  change (Check.structExprAt i p args gs (some base) w s).run b = .ok (v,z) at run
+  change (Check.structExprAt i p args gs base w s).run b = .ok (v,z) at run
   cases i with
   | zero => rw [Check.structExprAt.eq_def] at run; contradiction
   | succ j =>
@@ -187,32 +216,62 @@ theorem spreadRun {i p args gs base s w b v z}
     dsimp -zeta only at run
     extract_lets expr pathExpr resolveCtor valueOf selfName given ctor named cont at run
     refine ⟨j,rfl,?_⟩
-    unfold spreadStart
+    unfold recordStart
     extract_lets preSelf stop preNamed preCont
-    have pair : ∀ arg a, EndsWith gs (named arg) (preNamed arg) a j base v z := by
+    have pair : ∀ arg a, EndsWith gs (named arg) (preNamed arg) a j p w base v z := by
       intro arg a
       unfold named preNamed
-      have impossible : ∀ st, (ctor ()).run st ≠ .ok (v,z) := by
+      have fallback : ∀ st, (ctor ()).run st = .ok (v,z) → base = none ∧ BraceCtor (pure none) st j p w v z := by
         intro st bad
         unfold ctor at bad
-        obtain ⟨_,_,_,bad⟩ := bindRun bad
-        split at bad <;> contradiction
+        obtain ⟨choice,u,resolve,rest⟩ := bindRun bad
+        split at rest
+        · rename_i vt k
+          cases base with
+          | some => contradiction
+          | none =>
+            dsimp only at rest
+            obtain ⟨_,_,_,tail⟩ := bindRun rest
+            obtain ⟨_,m,_,last⟩ := bindRun tail
+            split at last
+            · contradiction
+            obtain ⟨_,_,note,ret⟩ := bindRun last
+            cases ret
+            exact ⟨rfl,st,u,k,m,rfl,resolve,note⟩
+        · contradiction
       split
       · rename_i id name
         apply EndsWith.definition
         intro ty eq
-        cases kind : ty.kind <;> try exact fun h => False.elim (impossible _ h)
+        cases kind : ty.kind <;> try exact fun h => Or.inl (fallback _ h)
         · rename_i decls
           intro run
           obtain ⟨acc,m,loop,last⟩ := bindRun run
-          obtain ⟨y,u,term,ret⟩ := bindRun last
-          cases ret
           change (forIn gs ([] : List String) (initializerStep j id name decls)).run a = .ok (acc,m) at loop
-          refine ⟨decls,a,m,y,?_,⟨id,rfl,by rw [eq,kind]⟩,fun full => initializerLoop full loop,term⟩
-          rw [StateT.run_bind,StateT.run_get,pure_bind,StateT.run_bind]
-          rw [loop]; rfl
-      · exact fun h => False.elim (impossible _ h)
-    have both : ∀ arg a, EndsWith gs (cont arg) (preCont arg) a j base v z := by
+          have init := fun full => initializerLoop full loop
+          cases base with
+          | some e =>
+            obtain ⟨y,u,term,ret⟩ := bindRun last
+            cases ret
+            refine .inr ⟨decls,a,m,?_,⟨id,rfl,by rw [eq,kind]⟩,
+              fun full => ⟨(init full).1,by simp⟩,y,term⟩
+            rw [StateT.run_bind,StateT.run_get,pure_bind,StateT.run_bind]
+            rw [loop]; rfl
+          | none =>
+            dsimp only at last
+            split at last
+            · contradiction
+            rename_i missing
+            cases last
+            refine .inr ⟨decls,a,z,?_,⟨id,rfl,by rw [eq,kind]⟩,
+              fun full => ⟨(init full).1,fun _ => covered full (init full).2 ?_⟩,rfl⟩
+            · rw [StateT.run_bind,StateT.run_get,pure_bind,StateT.run_bind]
+              rw [loop]; rfl
+            · exact Option.eq_none_iff_forall_not_mem.mpr missing
+      · rename_i no
+        simp only [no]
+        exact fun h => Or.inl (fallback _ h)
+    have both : ∀ arg a, EndsWith gs (cont arg) (preCont arg) a j p w base v z := by
       intro arg a
       unfold cont preCont
       repeat' first
@@ -229,6 +288,34 @@ theorem spreadRun {i p args gs base s w b v z}
       cases t.body.owner with
       | none => exact EndsWith.bind both
       | some ty => cases ty <;> exact EndsWith.bind both
+
+/-- Struct literals check every initializer before their spread. A
+constructor with a spread fails before checking its arguments. -/
+theorem spreadRun {i p args gs base s w b v z}
+    (run : (Check.exprBodyAt (i+1) (.mk (.struct p args gs (some base)) s) w).run b = .ok (v,z)) :
+    ∃ j, i = j+1 ∧ ∃ fs first a y, (recordStart j p args gs w s).run b = .ok (some (fs,first),a) ∧
+      (∃ id, v.ty = .def_ id ∧ first.types[id]!.kind = .struct fs) ∧
+      ((∀ x, (x,none) ∉ gs) → Initializers j fs first gs a) ∧
+      (Check.exprAt j base (some v.ty)).run a = .ok (y,z) := by
+  obtain ⟨j,rfl,result⟩ := recordRun run
+  rcases result with ⟨bad,_⟩ | ⟨fs,first,a,start,row,steps,y,term⟩
+  · contradiction
+  exact ⟨j,rfl,fs,first,a,y,start,row,fun full => (steps full).1,term⟩
+
+theorem ordinaryRun {i p args gs s w b v z}
+    (run : (Check.exprBodyAt (i+1) (.mk (.struct p args gs none) s) w).run b = .ok (v,z))
+    (full : ∀ x, (x,none) ∉ gs) :
+    ∃ j, i = j+1 ∧ (BraceCtor (recordStart j p args gs w s) b j p w v z ∨
+      ∃ fs first, (recordStart j p args gs w s).run b = .ok (some (fs,first),z) ∧
+        (∃ id, v.ty = .def_ id ∧ first.types[id]!.kind = .struct fs) ∧
+        Initializers j fs first gs z ∧ Covered fs gs) := by
+  obtain ⟨j,rfl,result⟩ := recordRun run
+  refine ⟨j,rfl,?_⟩
+  rcases result with ⟨_,ctor⟩ | ⟨fs,first,a,start,row,steps,eq⟩
+  · exact .inl ctor
+  change a = z at eq
+  subst a
+  exact .inr ⟨fs,first,start,row,(steps full).1,(steps full).2 rfl⟩
 
 theorem spreadPreserves {i p args gs base s w b v z a y}
     (run : (Check.exprBodyAt (i+2) (.mk (.struct p args gs (some base)) s) w).run b = .ok (v,z))
@@ -248,7 +335,7 @@ inductive Slot (c : Cx) (parent : Span) :
   | overrideField {i b p args xs x e ys base w n v z fs first a y m f t u}
       (run : (Check.exprBodyAt (i+2)
         (.mk (.struct p args (xs ++ (x,some e)::ys) (some base)) parent) w).run b = .ok (v,z))
-      (start : (spreadStart i p args (xs ++ (x,some e)::ys) w parent).run b = .ok ((fs,first),a))
+      (start : (recordStart i p args (xs ++ (x,some e)::ys) w parent).run b = .ok (some (fs,first),a))
       (term : (Check.exprAt i base (some v.ty)).run a = .ok (y,z))
       (pre : Initializers i fs first xs m) (found : fs.find? (·.name == x.text) = some f)
       (checked : (Check.exprAt i e (some f.ty)).run m = .ok (t,u))
@@ -257,7 +344,7 @@ inductive Slot (c : Cx) (parent : Span) :
         i m e (some f.ty) (n-2)
   | spread {i b p args gs base w n v z a y first fs}
       (run : (Check.exprBodyAt (i+2) (.mk (.struct p args gs (some base)) parent) w).run b = .ok (v,z))
-      (start : (spreadStart i p args gs w parent).run b = .ok ((fs,first),a))
+      (start : (recordStart i p args gs w parent).run b = .ok (some (fs,first),a))
       (term : (Check.exprAt i base (some v.ty)).run a = .ok (y,z)) :
       Slot c parent (i+4) b (.struct p args gs (some base)) w n i a base (some v.ty) n
   | fallback {i b test yes other w n u hint y a t v}
