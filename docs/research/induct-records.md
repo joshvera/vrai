@@ -2325,6 +2325,10 @@ Temporal path qualification is read-only. Its successful dispatch either returns
 
 Negation and statement-free blocks preserve the inner check's model inputs for each returned tag. A within block replaces any outer bound before checking its tail, then validates the returned state formula. Its control starts with an existing bound and uses a different nested bound.
 
+## Checkpoint 183
+
+Both operands of a temporal binary expression run in order before the checker selects state, history or Boolean validation. Distinctness at the final state supplies both intermediate order checks. The implication control keeps an arbitrary pair of operands and their actual final registration table.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

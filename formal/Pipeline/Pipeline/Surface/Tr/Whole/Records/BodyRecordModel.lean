@@ -369,4 +369,46 @@ theorem temporalWithin {n ty d around changes bound stmts e bsp loc result}
   have next := ih src.ofExpr.takeExprKind_within.unwrapBlock.2 inner before h
   exact (next.step validate nd eff (stateFormula _ _ _)).1
 
+private theorem historyPredicate (k : FocusAt true) (p loc) :
+    Slots.Safe k (Check.historyPredicate p loc) := by
+  unfold Check.historyPredicate
+  generalize checkDepth = n
+  induction n generalizing p with
+  | zero => rw [Check.historyPredicateAt.eq_def]; dsimp only; checker_slots
+  | succ n ih =>
+    rw [Check.historyPredicateAt.eq_def]
+    dsimp only
+    generalize Check.historyPredicateAt n = check at ih ⊢
+    checker_slots
+
+private theorem suffixOrder (run : work.run s = .ok (x,t)) (nd : t.callableOrder.Nodup)
+    (safe : Pass.Safe work) : s.callableOrder.Nodup :=
+  (safe.run (b := true) run).order.sublist.nodup nd
+
+/-- Both operand checks precede the choice of branch-time, history or
+ordinary Boolean validation. Pass their actual states to that suffix. -/
+theorem temporalBinary {n ty d around changes op l r loc result} (ih : TemporalStep u sp n)
+    (src : Good ((ordinaryName u sp).home j) (Expr.mk (.binary op l r) loc))
+    (run : (Check.temporalAt (n+1) (.mk (.binary op l r) loc) ty d around changes).run s =
+      .ok (result,t))
+    (nd : t.callableOrder.Nodup) (h : ModelInputs u sp s j) : ModelInputs u sp t j := by
+  rw [Check.temporalAt.eq_def] at run
+  simp only [Expr.k] at run
+  split at run
+  · contradiction
+  split at run
+  · contradiction
+  obtain ⟨_,_,left,rest⟩ := bindRun run
+  obtain ⟨_,_,right,last⟩ := bindRun rest
+  obtain ⟨lhs,rhs⟩ := src.ofExpr.takeExprKind_binary
+  have before := suffixOrder last nd (by checker_effect)
+  have first := suffixOrder right before ((formulaEffects n).temporalAt _ _ _ _ _)
+  have after := ih rhs right before (ih lhs left first h)
+  refine (after.step last nd (by checker_effect) ?_).1
+  have state := stateFormula ((ordinaryName u sp).home j)
+  have past := historyPredicate ((ordinaryName u sp).home j)
+  generalize Check.stateFormula = validate at state ⊢
+  generalize Check.historyPredicate = history at past ⊢
+  checker_slots
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
