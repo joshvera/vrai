@@ -196,7 +196,7 @@ private theorem declared {f} (link : Slots.Linked f st.units)
 
 /-- Filling reserved rows can extend the type and constructor tables.
 All lookups of aliases still use the map installed by declareTypes. -/
-private theorem definitionFrame (run : Check.defineTypes.run s = .ok ((),t)) :
+theorem definitionTables (run : Check.defineTypes.run s = .ok ((),t)) :
     t.names = s.names ∧ t.genericTypes = s.genericTypes ∧ t.genericStructs = s.genericStructs := by
   let same := fun a : St => a.names = s.names ∧ a.genericTypes = s.genericTypes ∧
     a.genericStructs = s.genericStructs
@@ -213,7 +213,7 @@ private theorem definitionFrame (run : Check.defineTypes.run s = .ok ((),t)) :
   lexical_effect
 
 theorem definitionNames (run : Check.defineTypes.run s = .ok ((),t)) : t.names = s.names :=
-  (definitionFrame run).1
+  (definitionTables run).1
 
 /-- Both generic maps survive registration, ordinary checks and queue
 drains. Env carries the struct map and Tables carries the type map. -/
@@ -237,7 +237,7 @@ private theorem finalRows (p : Phases w) : Rows st st := by
     ((Pass.direct p.calls).effect.toEffect.env.trans (Pass.logs p).1.env)
   have tables := (headers.tables.trans (post.tables rfl)).trans (Pass.intervals p).total.toTables
   have supplied := Pass.Safe.checkGivens.progress (b := true) givens
-  obtain ⟨ns,ts,ss⟩ := definitionFrame defs
+  obtain ⟨ns,ts,ss⟩ := definitionTables defs
   have rows := declared link types
   unfold Rows
   rw [env.names,tables.generic,env.generic,ns,ts,ss,(supplied.names rfl).1,
