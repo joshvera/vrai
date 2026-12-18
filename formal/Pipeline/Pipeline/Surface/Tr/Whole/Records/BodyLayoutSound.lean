@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyEndpointDeclarationDispatch
+import Pipeline.Surface.Tr.Whole.Records.BodyEndpointTagSchedule
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRange
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
 

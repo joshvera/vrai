@@ -316,6 +316,33 @@ private def checkBinderNames (pathAt : String → Nat → _root_.Surface.Expr)
   let some (.ctor _ 0) := st.resAt.get? (0,240,243) | throw <| IO.userError "lost generic constructor"
   let some (.const "K") := st.resAt.get? (0,261,262) | throw <| IO.userError "lost constant initializer"
   IO.println "Checked unwritten names across all endpoint binder forms and both path forms"
+  -- Checking Full's argument allocates Tag<Bool> after locating the row in Tag<Int>.
+  let full := _root_.Surface.Expr.mk (.genericPath ⟨[⟨"Tag",400,403⟩],⟨400,403⟩⟩
+    [named "Int" 406] (some ⟨"Full",412,416⟩)) ⟨400,416⟩
+  let later := _root_.Surface.Expr.mk (.genericPath ⟨[⟨"Tag",420,423⟩],⟨420,423⟩⟩
+    [named "Bool" 426] (some ⟨"Empty",433,438⟩)) ⟨420,438⟩
+  let args := _root_.Surface.Expr.mk (.tuple [later,.mk (.int 7) ⟨441,442⟩]) ⟨419,443⟩
+  let arg := _root_.Surface.Expr.mk (.component args 1 ⟨444,445⟩) ⟨419,445⟩
+  let call := _root_.Surface.Expr.mk (.call full [.mk none arg]) ⟨400,446⟩
+  let key := "G<Int>::make"
+  let (_,out) ← IO.ofExcept (((Check.exprAt checkDepth call none).run
+    {st with inMono := true, within := some key, cur := 0}).mapError (·.msg))
+  let some (.ctor (.def_ intId) 1) := out.monoRes.get? (key,0,400,403)
+    | throw <| IO.userError "lost Full while checking its argument"
+  let some (.ctor (.def_ boolId) 0) := out.monoRes.get? (key,0,420,423)
+    | throw <| IO.userError "missing Tag<Bool> argument constructor"
+  let scope (state : Check.St) : BodyLimits.ScanCx := {BodyLimits.stateScope state 0 with key := key}
+  let some (.ctor (.def_ prior) 0) := BodyLimits.resolved (scope out) ⟨240,243⟩
+    | throw <| IO.userError "lost ordinary Empty fallback"
+  unless prior == intId && boolId != intId && out.types.size == st.types.size + 1 do
+    throw <| IO.userError "expected exactly one new variant after Full lookup"
+  let scan := BodyLimits.boundVisit (scope out) 100 call
+  let .ok () := scan | throw <| IO.userError s!"constructor argument failed: {repr scan}"
+  let bad := {out with types := out.types.modify intId fun d => {d with kind := .variant []}}
+  let stale := BodyLimits.boundVisit (scope bad) 100 call
+  let .error ⟨.missingRecord,0,"G<Int>::make",⟨400,446⟩,"constructor"⟩ := stale
+    | throw <| IO.userError s!"lost stale row diagnostic: {repr stale}"
+  IO.println "Checked inherited constructor rows through specialized argument allocation and ordinary fallback"
 
 open _root_.Surface in
 private def checkWriterNames (named : String → Nat → _root_.Surface.TypeExpr)
@@ -2815,6 +2842,12 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``EndpointRegion.specializedGapThrough, ``EndpointRegion.fieldGapThrough,
     ``EndpointRegion.methodGapThrough, ``DispatchSite.unwritten, ``DispatchSite.separated,
     ``DeclarationType.separate, ``ChildPath.declaredDispatch,
+    ``ConstructorHistory.knownTag, ``ConstructorHistory.localRow, ``ConstructorHistory.Known.keep,
+    ``ConstructorHistory.Frame.fill, ``ConstructorHistory.Safe.noteRes, ``ConstructorHistory.Safe.resolve,
+    ``ConstructorHistory.Safe.inspectRows, ``ConstructorHistory.step, ``ConstructorHistory.definitions,
+    ``ConstructorHistory.recorded, ``ConstructorHistory.Known.row, ``ConstructorHistory.resolvedRow,
+    ``ConstructorHistory.missingImpossible, ``Requirements.CallGap.missingSignature,
+    ``ChildPath.declarationBoundary,
     ``headerReplay, ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds,
     ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,

@@ -544,10 +544,17 @@ the lower endpoint reports the original inferred `Some` span.
 [ChildPath.declaredDispatch](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointDeclarationDispatch.lean)
 uses a declaration containing the stored endpoint to rule out an
 inherited function with no signature, including in nested operands.
-The remaining local case requires an ordinary call with a constructor
-index missing from its recorded type. Controls for an alias and both
-forms of variant payload inject that index at an inferred `Some` and
-check the diagnostic at the call span.
+[ConstructorHistory.resolvedRow](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointTagSchedule.lean)
+proves that the constructor index has a row for both specialized and
+ordinary lookups, including ordinary fallback. The checker can publish
+an index before filling its type, or find a local row before checking
+arguments that allocate more types. The proof follows both through
+model lowering and the two queue drains. `ChildPath.declarationBoundary`
+therefore rules out a local dispatch failure in a declaration bound.
+Controls inject a dangling index at an inferred `Some` in an alias and
+both variant payload forms. Another allocates `Tag<Bool>` while checking
+the argument to `Tag<Int>::Full`, then deletes the original row and
+checks the diagnostic at the call span.
 
 A separate control makes a sibling call share the name span of a nested
 builtin. This leaves an ordinary entry without
