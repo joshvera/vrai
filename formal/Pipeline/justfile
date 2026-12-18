@@ -369,6 +369,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked committed guard, disjoint write, same-site replay and duplicate syntax' "$log"
     grep -Fxq 'Checked ordinary and instance narrowing across units, end offsets and late visits' "$log"
     grep -Fxq 'Checked endpoint constructor replay in both pattern forms' "$log"
+    grep -Fxq 'Checked range endpoint literals across record reservation and completion' "$log"
     grep -Fxq 'Checked endpoint binder replay with used and unused locals' "$log"
     grep -Fxq 'Verified ordered constructor probes and six registry mutations' "$log"
     grep -Fxq 'Checked zero and one segment pattern bindings in guard suffixes' "$log"

@@ -2511,6 +2511,65 @@ private def checkEndpointCtor (other : String) (joined bare : Bool) : IO Unit :=
       checkEndpointCtor other joined bare
   IO.println "Checked endpoint constructor replay in both pattern forms"
 
+-- A bound can see an empty reservation while a later declaration fills it.
+private inductive LiteralCase where
+  | forward | early | supplied | empty | spread
+  deriving BEq, Repr
+
+open Pipeline.Surface.Tr in
+private def checkEndpointLiteral (test : LiteralCase) : IO Unit := do
+  let early := test == .early || test == .supplied
+  let decl := Item.struct ⟨ident "Later" 610, [],
+    if test == .empty then [] else [⟨ident "y" 620,ty "Int" 623,⟨620,626⟩⟩], [],⟨603,628⟩⟩
+  let supplied := [(ident "y" 518,some (Expr.mk (.int 1) ⟨521,522⟩))]
+  let lit := Expr.mk (.struct (path "Later" 510) [] (if test == .supplied then supplied else [])
+    (if test == .spread then some (ref "K" 520) else none)) ⟨510,524⟩
+  let pair := Expr.mk (.tuple [lit,.mk (.int 2) ⟨526,527⟩]) ⟨509,528⟩
+  let hi := Expr.mk (.component pair 1 ⟨529,530⟩) ⟨509,530⟩
+  let field := TypeExpr.mk (.range (.mk (.int 0) ⟨500,501⟩) hi true) ⟨500,530⟩
+  let k := Item.const ⟨ident "K" 650,ty "Later" 653,
+    some (.mk (.struct (path "Later" 665) [] [(ident "y" 674,some (.mk (.int 0) ⟨677,678⟩))]
+      none) ⟨665,680⟩),⟨644,681⟩⟩
+  let g := graph field (some (.mk (.int 1) ⟨115,116⟩))
+    (if test == .spread then [k] else if early then [decl] else [])
+  let g := if early then g else { g with files := g.files.map fun f =>
+    { f with ast := ⟨f.ast.items ++ [decl]⟩ } }
+  let checked := Check.checkModel g "demo" true
+  if test == .early then
+    let .error err := checked | throw <| IO.userError "completed row accepted absent y"
+    unless err.span == lit.sp && err.msg.startsWith "Later needs field y" do
+      throw <| IO.userError s!"unexpected rejection {repr err.span} {err.msg}"
+    return
+  let st ← IO.ofExcept (checked.mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError s!"literal selection failed {repr test}"
+  let (state,S) ← IO.ofExcept (stateOf st)
+  let id : Nat := if early then 0 else 1
+  let some ⟨"Later",.struct fs⟩ := (st.types[id]? : Option Check.TypeDef) | throw <| IO.userError "lost Later row"
+  let some (.action [] init) := st.callables.get? rs.initial.key | throw <| IO.userError "lost init"
+  let some (.action [next] out) := st.callables.get? rs.next.key | throw <| IO.userError "lost next"
+  let key := (Check.boundId st (hi,0,false)).key
+  let some (stored,0,false) := st.boundExprs.get? key | throw <| IO.userError "lost upper endpoint"
+  unless stored.sp == hi.sp && st.boundOwner key == "" && state == .def_ (if early then 1 else 0) &&
+      fs.map (·.name) == (if test == .empty then [] else ["y"]) &&
+      st.tyAt.get? (0,510,524) == some (.def_ id) && st.tyAt.get? (0,509,530) == some .int &&
+      st.effects.isEmpty && st.opaqueTys.isEmpty && st.wantAt.isEmpty && st.monoWant.isEmpty &&
+      rs.tests.isEmpty && rs.initial.key == "State::init" && rs.next.key == "State::next" &&
+      rs.state == state && init == state && next == state && out == state do
+    throw <| IO.userError s!"unexpected literal recording {repr test}"
+  let .ok () := scanRoot st true rs.initial | throw <| IO.userError "initializer scan failed"
+  let .ok () := scanRoot st true rs.next | throw <| IO.userError "successor scan failed"
+  if let .error e := scan st then throw <| IO.userError s!"literal scan {repr test}: {repr e}"
+  match typeOkOf st state S rs.initial.unit, trModel st with
+  | .error "translator: no value for the field y", .error "translator: no value for the field y" =>
+    unless test == .forward do throw <| IO.userError s!"lost valid field {repr test}"
+  | .ok (some _), .ok _ =>
+    if test == .forward then throw <| IO.userError "missing field discrepancy disappeared"
+  | _, _ => throw <| IO.userError s!"unexpected literal translation {repr test}"
+
+#eval show IO Unit from do
+  for test in [.forward,.early,.supplied,.empty,.spread] do checkEndpointLiteral test
+  IO.println "Checked range endpoint literals across record reservation and completion"
+
 private def forwardEndpointGraph (binder : String) (early : Bool) (unused := false) : Graph :=
   let tag := Item.type ⟨ident "Tag" 2, [], .variant [
     ⟨ident "A" 9,.none,⟨9,10⟩⟩,⟨ident "B" 13,.none,⟨13,14⟩⟩],⟨0,17⟩⟩
