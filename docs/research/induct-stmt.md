@@ -821,7 +821,11 @@ this separation with the row's actual pattern check and the arm plan.
 The constructor cases take a successful flat pick at the checked
 fields. The tuple case takes the child shapes and final misses directly.
 They recover the recording context from the checked row and use only
-the intervals outside the sibling list.
+the intervals outside the sibling list. For both constructor forms,
+`observedExports` also derives the lexical writes from the same sibling
+windows. It uses the empty scope opened by the arm check, reinstalls the
+writes there, and proves `BodyExpr.Exports` against the checked pattern
+output. This still requires agreement on the selected payload fields.
 
 `Window.push` recovers the original binding state, including the role
 write, from a singleton miss and the checked probe. `Window.fieldStep`

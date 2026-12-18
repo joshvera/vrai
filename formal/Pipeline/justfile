@@ -464,7 +464,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked flat binding and constructor rejection with distinct identifier, path and pattern spans' "$log"
     grep -Fxq 'Checked pattern occurrence budget for positional, tuple and shorthand sibling collisions' "$log"
     grep -Fxq 'Checked source-ordered payload writes across wildcards, reordering and a missing named field' "$log"
-    grep -Fxq 'Verified 377 checked body soundness axiom reports' "$log"
+    grep -Fxq 'Verified 379 checked body soundness axiom reports' "$log"
     lake env lean -j1 scripts/Whole2Test.lean | tee "$log"
     grep -Fxq 'Verified 21 batch axiom reports' "$log"
     grep -Fxq 'Checked two imported specs and mixed initializers' "$log"

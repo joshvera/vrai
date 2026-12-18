@@ -2998,6 +2998,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Window.push,
   ``BodyStmt.Guard.Observed.Window.fieldStep,
   ``BodyStmt.Guard.Observed.Window.positionalWrites, ``BodyStmt.Guard.Observed.Window.namedWrites,
+  ``BodyStmt.Guard.Observed.payloadWindows,
+  ``BodyStmt.Guard.Observed.observedExports,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

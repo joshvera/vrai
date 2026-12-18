@@ -341,4 +341,30 @@ theorem Window.namedWrites {pats depth other}
   obtain ⟨_,out,rfl⟩ := namedResults pick
   exact (namedProjection out).writes unit checks windows replayed
 
+/-- Install the checked writes at the actual arm entry. Resolution
+preserves its empty local scope and the parent changes only the role
+table after its last child. -/
+theorem observedExports {k : PatternKind} {u v : Check.St} {qs pats}
+    (run : (Check.patternAt (d+3) (.mk k sp) t none).run b = .ok (pat,z))
+    (hit : (Check.resolveCtorAt (d+2) p (some t)).run b = .ok (some (t,i),u))
+    (checks : (checkList (d+2) qs).run u = .ok (pats,v))
+    (write : z = { v with patternRoles := v.observePattern sp t (.ctor t i) })
+    (empty : Sibling.locals b = [])
+    (sites : Binders c qs) (apart : sp ∉ probes qs)
+    (active : b.record = true) (unit : b.cur = c.unit) (owner : b.within = some c.key)
+    (before : ∀ s ∈ sp :: probes qs, Interval c s (BodyEntry.recordingStart c.st) u)
+    (after : ∀ s ∈ sp :: probes qs, Interval c s z c.st)
+    (replay : read c sp = some (t,.ctor t i) → Children c (n+1) qs)
+    (install : Each (d+2) (Window c (d+2)) u qs → Children c (n+1) qs →
+      BodyExpr.FieldWrites fs binds (withRoles z u) (withRoles z v)) :
+    ∃ m, BodyExpr.FieldWrites fs binds b m ∧ BodyExpr.Exports m z := by
+  obtain ⟨start,windows⟩ := payloadWindows hit checks write sites apart active unit owner before after
+  have seen := writtenRole run write active unit owner start (after sp (.head _))
+  have blank : Sibling.locals (withRoles z u) = [] := by
+    change Sibling.locals u = []
+    unfold Sibling.locals
+    rw [(resolvedScope hit).locals]
+    exact empty
+  exact payloadExports run empty blank (install windows (replay seen)) (by rw [write]; intro; rfl)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed

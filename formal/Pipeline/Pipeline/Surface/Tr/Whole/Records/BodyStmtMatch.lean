@@ -548,15 +548,30 @@ theorem replayPositional {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel
     (before : ∀ sp ∈ pos :: probes qs,
       Guard.Observed.Interval q.toCx sp (BodyEntry.recordingStart q.toCx.st) r)
     (later : ∀ sp ∈ pos :: probes qs, Guard.Observed.Interval q.toCx sp z q.toCx.st) :
-    Guard.Lookups q.toCx (d+3) u (.mk (.positional path ps) pos) t := by
+    Guard.Lookups q.toCx (d+3) u (.mk (.positional path ps) pos) t ∧
+    ∃ m, BodyExpr.FieldWrites (Guard.Observed.selectedFields r t i) binds u m ∧
+      BodyExpr.Exports m z := by
   obtain ⟨room,replayed,valid,active,unit,owner⟩ := rowFacts selected here slot same after ok mem row
   obtain ⟨_,run⟩ := row.pattern
   subst qs
   obtain ⟨apart,distinct⟩ := List.nodup_cons.mp
     (Guard.Observed.positionalDistinct (us := (Guard.Observed.selectedFields r t i).map (·.ty)) room)
-  exact Guard.Observed.positionalBindings (n := checkDepth-2) run site replayed
-    (by rw [same]; exact clear) payload active unit owner rfl
-    (Guard.Observed.positionalPick valid distinct pick) apart before later
+  have sites := Guard.Observed.positionalPick valid distinct pick
+  have opaqueFree : q.toCx.st.opaqueTys = [] := by rw [same]; exact clear
+  refine ⟨Guard.Observed.positionalBindings (n := checkDepth-2) run site replayed
+    opaqueFree payload active unit owner rfl sites apart before later,?_⟩
+  obtain ⟨_,_,_,_,_,_,_,_,enter⟩ := row.start
+  have empty : Sibling.locals u = [] := by cases enter; rfl
+  obtain ⟨_,checks⟩ := site.checks
+  refine Guard.Observed.observedExports (n := checkDepth-2) run site.hit checks site.write
+    empty sites apart active unit owner before later ?_ ?_
+  · intro seen
+    obtain ⟨_,_,found,_,children⟩ := Guard.Observed.positional (n := checkDepth-1)
+      replayed seen opaqueFree
+    rw [payload _ _ found] at children
+    exact children
+  · intro windows children
+    exact Guard.Observed.Window.positionalWrites valid checks windows children pick
 
 theorem replayNamed {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState}
     {path : _root_.Surface.Path} {fields : Guard.Named} {rest : Bool} {pos loc : Span}
@@ -582,15 +597,30 @@ theorem replayNamed {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endS
     (before : ∀ sp ∈ pos :: probes qs,
       Guard.Observed.Interval q.toCx sp (BodyEntry.recordingStart q.toCx.st) r)
     (later : ∀ sp ∈ pos :: probes qs, Guard.Observed.Interval q.toCx sp z q.toCx.st) :
-    Guard.Lookups q.toCx (d+3) u (.mk (.named path fields rest) pos) t := by
+    Guard.Lookups q.toCx (d+3) u (.mk (.named path fields rest) pos) t ∧
+    ∃ m, BodyExpr.FieldWrites (Guard.Observed.selectedFields r t i) binds u m ∧
+      BodyExpr.Exports m z := by
   obtain ⟨room,replayed,valid,active,unit,owner⟩ := rowFacts selected here slot same after ok mem row
   obtain ⟨_,run⟩ := row.pattern
   subst qs
   obtain ⟨apart,distinct⟩ := List.nodup_cons.mp
     (Guard.Observed.namedDistinct (fs := Guard.Observed.selectedFields r t i) room)
-  exact Guard.Observed.namedBindings (n := checkDepth-2) run miss site replayed
-    (by rw [same]; exact clear) variant payload active unit owner rfl
-    (Guard.Observed.namedPick valid distinct pick) apart before later
+  have sites := Guard.Observed.namedPick valid distinct pick
+  have opaqueFree : q.toCx.st.opaqueTys = [] := by rw [same]; exact clear
+  refine ⟨Guard.Observed.namedBindings (n := checkDepth-2) run miss site replayed
+    opaqueFree variant payload active unit owner rfl sites apart before later,?_⟩
+  obtain ⟨_,_,_,_,_,_,_,_,enter⟩ := row.start
+  have empty : Sibling.locals u = [] := by cases enter; rfl
+  obtain ⟨_,checks⟩ := site.checks
+  refine Guard.Observed.observedExports (n := checkDepth-2) run site.hit checks site.write
+    empty sites apart active unit owner before later ?_ ?_
+  · intro seen
+    obtain ⟨_,_,found,_,children⟩ := Guard.Observed.named (n := checkDepth-1)
+      replayed seen opaqueFree variant
+    rw [payload _ _ found] at children
+    exact children
+  · intro windows children
+    exact Guard.Observed.Window.namedWrites valid checks windows children pick
 
 theorem replayTuple {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState}
     {ps : List _root_.Surface.Pattern} {us : List Check.Ty} {pos loc : Span} {target hint}

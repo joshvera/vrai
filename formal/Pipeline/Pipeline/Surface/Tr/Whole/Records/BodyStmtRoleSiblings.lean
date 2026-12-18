@@ -174,6 +174,25 @@ variable {u : St} {i : Nat}
 /-- Both payload orders provide the same checked list. A disjoint
 parent write closes the suffix for each binder. The same list extends
 the parent's own vacancy proof up to the write. -/
+theorem payloadWindows
+    (hit : (Check.resolveCtorAt (d+2) p (some t)).run b = .ok (some (t,i),u))
+    (checks : (checkList (d+2) qs).run u = .ok (pats,v))
+    (write : z = { v with patternRoles := v.observePattern sp t (.ctor t i) })
+    (sites : Binders c qs) (apart : sp ∉ probes qs)
+    (active : b.record = true) (unit : b.cur = c.unit) (owner : b.within = some c.key)
+    (before : ∀ s ∈ sp :: probes qs, Interval c s (BodyEntry.recordingStart c.st) u)
+    (after : ∀ s ∈ sp :: probes qs, Interval c s z c.st) :
+    Interval c sp (BodyEntry.recordingStart c.st) v ∧
+    Each (d+2) (Window c (d+2)) u qs := by
+  have lex := resolvedScope hit
+  refine ⟨.seq (before sp (.head _)) (siblings checks sites.simple apart),
+    siblingWindows checks sites.simple sites.distinct
+      (lex.record.trans active) (lex.unit.trans unit) (lex.owner.trans owner)
+      (fun s mem => before s (.tail _ mem)) ?_⟩
+  intro s mem
+  have sep : sp ≠ s := by rintro rfl; exact apart mem
+  exact throughParent write sep .empty (after s (.tail _ mem))
+
 theorem payloadChildren
     (hit : (Check.resolveCtorAt (d+2) p (some t)).run b = .ok (some (t,i),u))
     (checks : (checkList (d+2) qs).run u = .ok (pats,v))
@@ -184,14 +203,8 @@ theorem payloadChildren
     (after : ∀ s ∈ sp :: probes qs, Interval c s z c.st) :
     Interval c sp (BodyEntry.recordingStart c.st) v ∧
     Each (d+2) (ChildCase c (d+2) (n+1)) u qs := by
-  have lex := resolvedScope hit
-  refine ⟨.seq (before sp (.head _)) (siblings checks sites.simple apart),
-    bindingChildren (siblingWindows checks sites.simple sites.distinct
-      (lex.record.trans active) (lex.unit.trans unit) (lex.owner.trans owner)
-      (fun s mem => before s (.tail _ mem)) ?_) sites.miss⟩
-  intro s mem
-  have sep : sp ≠ s := by rintro rfl; exact apart mem
-  exact throughParent write sep .empty (after s (.tail _ mem))
+  obtain ⟨start,windows⟩ := payloadWindows hit checks write sites apart active unit owner before after
+  exact ⟨start,bindingChildren windows sites.miss⟩
 
 abbrev selectedFields (u : St) (t : Check.Ty) (i : Nat) :=
   ((variants u t).getD [])[i]!.fields
