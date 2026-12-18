@@ -47,37 +47,38 @@ theorem DispatchSite.unsigned (site : DispatchSite kind pos)
   obtain ⟨_,read,absent,rfl⟩ := ready.2.missingSignature hc selected
   exact ⟨atLoc,ready.1,_,read,absent⟩
 
-/-- Pin the unsigned name to its actual table. A specialized read
-requires a write in a committed body. For an ordinary read, no
-signature-free entry could survive from before model lowering. -/
+/-- A failed invocation cannot use a specialized name. The clean
+ordinary entry was absent before model lowering and present at its
+exit, even if more specializations were checked afterwards. -/
 theorem UnsignedRead.origin {hist : History g m c.st} (read : UnsignedRead c pos)
     (p : Phases hist) (selected : roots c.st = .ok rs) :
     let site := (c.unit,pos.lo,pos.hi)
     ∃ name, signature (c.st.callables.get? name) = none ∧
-      ((c.st.monoRes.get? (c.key,site) = some (.fn name) ∧
-        Pass.Uncontested c.st (some c.key) site ∧
-        ∃ v ∈ hist.visits, ∃ q, blockAt v = some q ∧ q.key = c.key ∧ Slots.ResolutionWrite v q site) ∨
-       (c.st.monoRes.get? (c.key,site) = none ∧ Pass.Uncontested c.st none site ∧
-        c.st.resAt.get? site = some (.fn name) ∧ p.defined.resAt.get? site = none ∧
-        p.lowered.resAt.get? site = some (.fn name))) := by
+      c.st.monoRes.get? (c.key,site) = none ∧ Pass.Uncontested c.st none site ∧
+      c.st.resAt.get? site = some (.fn name) ∧ p.defined.resAt.get? site = none ∧
+      p.lowered.resAt.get? site = some (.fn name) := by
   obtain ⟨clean,name,hit,missing⟩ := read
-  refine ⟨name,missing,?_⟩
   change (c.st.monoRes.get? (c.key,c.unit,pos.lo,pos.hi)).orElse _ = _ at hit
   simp only [BodyLimits.Failure.resolutionClash,Std.HashMap.contains_eq_isSome_getElem?,
     ← Std.HashMap.get?_eq_getElem?] at clean
   cases row : c.st.monoRes.get? (c.key,c.unit,pos.lo,pos.hi) with
   | some value =>
     rw [row] at hit
-    refine .inl ⟨hit,.inl ?_,Slots.resolutionOrigin p
+    obtain ⟨_,mem,q,found,eq,write⟩ := Slots.resolutionOrigin p
       (BodyLimits.roots_spanInjective selected) (Pass.unique (BodyLimits.roots_distinctDeclarations selected))
-      (Option.ne_none_iff_exists'.mpr ⟨value,row⟩)⟩
-    simpa only [row,Option.isSome_some,↓reduceIte] using clean
+      (Option.ne_none_iff_exists'.mpr ⟨value,row⟩)
+    apply False.elim
+    refine HeaderName.Lookup.specializedSignature p selected mem found write (.inl ?_) ?_ missing
+    · rw [eq]
+      simpa only [row,Option.isSome_some,↓reduceIte] using clean
+    rw [eq,row]
+    exact hit
   | none =>
     rw [row] at hit
     have free : Pass.Uncontested c.st none (c.unit,pos.lo,pos.hi) := by
       left
       simpa only [row,Option.isSome_none,Bool.false_eq_true,↓reduceIte] using clean
-    exact .inr ⟨rfl,free,hit,HeaderName.Lookup.modelWrite p selected free hit missing⟩
+    exact ⟨name,missing,row,free,hit,HeaderName.Lookup.modelWrite p selected free hit missing⟩
 
 /-- A local failure needs a slot left unwritten by the actual
 endpoint, a conflicting source of the lookup, and a missing signature.

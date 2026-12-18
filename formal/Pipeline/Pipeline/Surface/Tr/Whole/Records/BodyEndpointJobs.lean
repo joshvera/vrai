@@ -94,12 +94,10 @@ theorem schedule (p : Phases hist) :
   exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,
     rfl,.same rfl rfl,.same rfl,.same rfl rfl,.same rfl rfl rfl⟩
 
-theorem lateGetters (p : Phases hist) (selected : BodyLimits.roots st = .ok rs) :
-    SignedGetters p.lowered := by
-  obtain ⟨pre,mid,post⟩ := schedule p
+theorem gettersBetween (p : Phases hist) (selected : BodyLimits.roots st = .ok rs)
+    (before : Pass.During p.declared s) (after : Pass.During s st) : SignedGetters s := by
   have distinct := Pass.unique (BodyLimits.roots_distinctDeclarations selected)
-  have nd := post.calls.order.sublist.nodup distinct.order
-  have before := pre.trans mid
+  have nd := after.calls.order.sublist.nodup distinct.order
   have start : Pass.Getters p.declared := by
     have uniq := (Pass.direct p.calls).effect.toEffect.trail.unique ((Pass.logs p).1.unique distinct)
     apply (Pass.setupWithGetters p.setup).1 uniq
@@ -108,6 +106,60 @@ theorem lateGetters (p : Phases hist) (selected : BodyLimits.roots st = .ok rs) 
   intro o name key ty row
   obtain ⟨_,fn⟩ := before.getters.valid nd start row
   exact Signed.fn fn
+
+theorem lateGetters (p : Phases hist) (selected : BodyLimits.roots st = .ok rs) :
+    SignedGetters p.lowered := by
+  obtain ⟨pre,mid,post⟩ := schedule p
+  exact gettersBetween p selected (pre.trans mid) post
+
+open Slots in
+/-- Before the visit claiming this owner, every specialized slot
+under its key is empty. The schedule spends the key only once. -/
+theorem beforeOwner (p : Phases hist) (uniq : Pass.Unique st)
+    {v q} (mem : v ∈ hist.visits) (hit : blockAt v = some q) :
+    Slots.Vacant (some (q.key,none)) v.before := by
+  obtain ⟨front,back,eq⟩ := List.append_of_mem mem
+  have chain := sequence p
+  have keys := visitKeys p uniq
+  rw [eq] at chain
+  rw [eq,List.map_append,List.map_cons,List.nodup_append] at keys
+  have first : Rest (reserve q.key) p.declared := declarationSlots p q.key 0 ⟨0,0⟩
+  refine (chain.cut.1.vacant (key := q.key) ?_ first).vacant
+  intro j prior
+  have old : j ∈ hist.visits := eq.symm ▸ List.mem_append_left _ prior
+  refine ⟨hist.completed _ old,?_⟩
+  intro other found live
+  have same := ((lines p uniq old).block _ found).1.symm.trans
+    ((forcedKey live).trans ((lines p uniq mem).block _ hit).1)
+  exact keys.2.2 _ (List.mem_map.mpr ⟨j,prior,rfl⟩) _ (.head _) same
+
+/-- A clean specialized name belongs to the unique visit that
+populated the slot. Check its whole job, then carry its signature
+through all later visits and model lowering. -/
+theorem specializedSignature (p : Phases hist) (selected : BodyLimits.roots st = .ok rs)
+    {v q site name} (mem : v ∈ hist.visits) (hit : blockAt v = some q)
+    (write : Slots.ResolutionWrite v q site)
+    (clean : Pass.Uncontested st (some q.key) site)
+    (read : st.monoRes.get? (q.key,site) = some (.fn name)) :
+    Signed st name := by
+  have uniq := Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+  obtain ⟨before,after⟩ := (Pass.intervals p).cut v mem
+  have ok := hist.completed v mem
+  have ready := gettersBetween p selected before
+    (((Pass.Safe.job _).progress (b := true) ok).during.trans after)
+  have frame := Safe.job v.job (.start ready) ok
+  obtain ⟨_,z,run,post⟩ := callableInterval ok hit
+  obtain ⟨_,actual,created⟩ := write.created
+  cases (Prod.mk.inj (Except.ok.inj (run.symm.trans actual))).2
+  obtain ⟨free,final⟩ := after.resolutions (some q.key) site clean
+  have written : v.after.monoRes.get? (q.key,site) = some (.fn name) := by
+    obtain ⟨r,seen⟩ := Option.ne_none_iff_exists'.mp
+      (show z.monoRes.get? (q.key,site) ≠ none from created)
+    have saved := (post.resolutions (some q.key) site free).2 r seen
+    exact saved.trans ((final r saved).symm.trans read)
+  rcases frame.2.2.2 _ _ written with signed | old
+  · exact signed.later after.calls uniq.order
+  exact nomatch ((beforeOwner p uniq mem hit).owner site).symm.trans old
 
 theorem lateBodies (p : Phases hist) (selected : BodyLimits.roots st = .ok rs) :
     Frame p.lowered st := by
