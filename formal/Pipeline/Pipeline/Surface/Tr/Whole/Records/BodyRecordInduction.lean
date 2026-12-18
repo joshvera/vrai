@@ -69,6 +69,49 @@ theorem closeFirstEntry
     obtain ⟨i,r,u,v,z,eq,sub⟩ := here.firstEntry plain first.1 layout (by omega) scan
     exact smaller (by omega) sub (by omega) scan
 
+/-- Ordinary destinations only need the checker's selected declaration
+to have the requested layout. Neither the source index nor the form
+of the owner or earlier fields restricts this case. -/
+def OtherFields (d depth k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx)
+    (a m : St) (fs : List Check.Field) (gs : Entries) : Prop :=
+  ExplicitChildren d depth k c a m fs gs fun f g σ e =>
+    ¬(c.lay g.ty = .ok σ ∧
+      (immediate c e || (natNested f.ty && (c.wantAtRec c.unit e.sp).isNone)) = false) →
+      PendingField Φ Γ c depth k f g σ e
+
+theorem closeWritten
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (smaller : SmallerValues rs Φ Γ c (d+1))
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs) (finish : RowFinish d id fs gs m base mid)
+    (other : OtherFields d depth (n-2) Φ Γ c a m fs gs) :
+    FieldValues d depth (n-2) Φ Γ c a m fs gs := by
+  intro f g x e σ site layout
+  by_cases direct : c.lay g.ty = .ok σ ∧
+      (immediate c e || (natNested f.ty && (c.wantAtRec c.unit e.sp).isNone)) = false
+  case neg => exact other site layout direct
+  intro _ _
+  rw [direct.2]
+  simp only [Bool.false_eq_true,↓reduceIte]
+  intro j cost scan
+  obtain ⟨i,u,r,q,v,z,eq,sub⟩ :=
+    site.visit here plain ty start decl finish direct.1 (by omega) scan
+  exact smaller (by omega) sub (by omega) scan
+
+/-- A variable spread keeps the parent environment. A computed
+spread translates the overrides under a fresh temporary, where
+the parent induction hypothesis cannot be used directly. -/
+def IndexedRow (d depth k id : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty)
+    (a m mid : St) (fs : List Check.Field) (gs : Entries) : Option SExpr → Prop
+  | none => OtherFields d depth k Φ Γ c a m fs gs
+  | some e => ∀ {v}, (Check.exprAt d e (some (.def_ id))).run m = .ok (v,mid) →
+    BodyLimits.AtTypeScan depth (scanCx c) (k+1) e →
+    ∃ term, trAt (k+1) Φ Γ c τ e = .ok term ∧
+      ((∃ name, term.e = .var name) → OtherFields d depth k Φ Γ c a m fs gs) ∧
+      ((∀ name, term.e ≠ .var name) →
+        FieldValues d depth k Φ (Γ.extend (c.temp "base") τ) c.deeper a m fs gs)
+
 /-- Separate ordinary rows from shorthand and named payloads.
 The latter branches retain the actual constructor choice and the
 exact state after the last checker write. -/
@@ -79,7 +122,7 @@ structure StructInputs (d depth n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (�
     a.types[id]!.kind = .struct fs → RowChecks d fs a gs m → RowFinish d id fs gs m base mid →
     (gs.map (·.1.text)).Nodup → a.body = b.body → a.within = b.within →
     (AllExplicit gs →
-      RemainingRow d (depth-1) (n-2) id Φ Γ c τ b a m mid p args fs gs base) ∧
+      IndexedRow d (depth-1) (n-2) id Φ Γ c τ a m mid fs gs base) ∧
     (¬AllExplicit gs → BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ)
   variant : ∀ {a t i u cs m}, base = none → raw = {ty := t} → RowStart d p args b a →
     (Check.resolveCtorAt d p w).run a = .ok (some (t,i),u) →
@@ -105,7 +148,17 @@ theorem scannedStruct
     obtain ⟨fields,short⟩ := inputs.record rfl start decl rows finish unique start.scope.1 start.scope.2
     by_cases explicit : AllExplicit gs
     · refine scannedExplicit here selected plain scan rfl start decl rows finish explicit ?_
-      exact fun _ _ => closeFirstEntry here plain fits smaller (fields explicit)
+      intro _ _
+      have supplied := fields explicit
+      have close := closeWritten (depth := depth-1) here plain fits smaller rfl start decl finish
+      cases base with
+      | none =>
+        intro f g x e σ site layout
+        exact close supplied site layout
+      | some e =>
+        intro v check passed
+        obtain ⟨term,run,simple,computed⟩ := supplied check passed
+        exact ⟨term,run,fun isVar => close (simple isVar),computed⟩
     exact short explicit
   | variant start ctor ctors rows complete note =>
     exact inputs.variant rfl rfl start ctor ctors rows complete unique note

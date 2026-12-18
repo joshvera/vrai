@@ -1168,6 +1168,22 @@ checker interval and the recorded slot across this edge. A nested
 match after a shorthand has a visit and a surviving recording even
 with later fields and a spread. The gate audits 286 results.
 
+## Checkpoint 53
+
+`scannedStruct` uses `closeWritten` for explicit construction
+and for overrides when the spread translates to a variable. There
+is no first-field or owner-resolution premise for ordinary fields
+with matching layouts. The earlier first-entry result and its control
+remain available independently. The new control translates all
+ordinary explicit fields using only smaller visits, with no limit on
+the length or source order of the row.
+
+`OtherFields` leaves different layouts, immediate destinations and
+unrecorded nested Nat conversions to their respective rules. Computed
+spreads still require the field proof under the fresh base temporary.
+Mixed shorthand rows and named payloads remain separate obligations.
+The audit covers 287 results in 43 modules.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -759,6 +759,35 @@ example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : C
   obtain ⟨i,u,r,q,v,z,eq,sub⟩ := site.visit here plain ty start decl finish layout room scan
   exact ⟨i,u,r,q,v,z,eq,sub,sub.survives selected trivial⟩
 
+-- An arbitrary number of ordinary fields can be written in a
+-- different order from the declaration. No field translation, path
+-- resolution or equality of the prefix states is supplied.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
+    {d depth n fuel id : Nat} {raw result : Check.V} {p args s w gs}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+2) b (.mk (.struct p args gs none) s) w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+      (.value (.mk (.struct p args gs none) s)))
+    (smaller : SmallerValues rs Φ Γ c (d+1))
+    (ty : raw.ty = .def_ id) {a : Check.St} {fs}
+    (start : RowStart d p args b a) (decl : a.types[id]!.kind = .struct fs)
+    (rows : RowChecks d fs a gs mid) (full : CompleteRow fs gs)
+    (names : (fs.map (·.name)).Nodup) (flat : ∀ f ∈ fs, natNested f.ty = false)
+    (explicit : AllExplicit gs)
+    (regular : ∀ x e, (x,some e) ∈ gs → BodyLimits.Failure.immediate c e = false) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs none) s) τ := by
+  refine scannedExplicit here selected plain scan ty start decl rows (.whole full) explicit ?_
+  intro _ _ f g x e σ site layout
+  refine closeWritten here plain fits smaller ty start decl (.whole full) ?_ site layout
+  intro f g x e σ hit lay miss
+  apply False.elim
+  apply miss
+  rw [← hit.sameDeclaration names,regular _ _ (List.mem_of_find?_eq_some hit.found),
+    flat _ hit.member]
+  exact ⟨lay,rfl⟩
+
 -- A first range field of Self uses the induction at its own
 -- expectation. The value need not be a literal or a path.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -1475,6 +1504,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ExplicitSite.boolean, ``ExplicitSite.sameDeclaration, ``closeExplicit, ``BooleanFields.explicit, ``BooleanFields.children,
     ``RecordScan.explicitRow, ``scannedExplicit,
     ``Visit.firstEntry, ``closeFirstEntry,
+    ``closeWritten,
     ``scannedStruct,
     ``destinationExpected, ``DirectBits.ofImmediate, ``ExplicitSite.bits,
     ``localPathRun, ``FieldCheck.localShort, ``RowChecks.localShort,
