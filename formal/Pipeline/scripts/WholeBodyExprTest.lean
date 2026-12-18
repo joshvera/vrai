@@ -1283,6 +1283,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``siblingExpected,
     ``subsetDomain,
     ``ConstantPath.Smaller.nonScalar,
+    ``PairInput.setCompared,
+    ``PairInput.subset,
     ``ConstantPath.replay,
     ``BodyUse.constantTerm,
     ``BodyUse.constantRead,

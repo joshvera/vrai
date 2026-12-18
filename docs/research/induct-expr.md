@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 470
+# F0019 expression induction, #440 checkpoint 471
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 471, Set comparison under the right-set temporary
+
+`PairInput.setCompared` excludes the immediate bit-vector branch using
+the recorded set layout. `PairInput.subset` applies `subsetBinary` to
+both checked operands and replays the left at greater temporary depth
+under the right-set binding. The shared induction still has to provide
+that deeper child continuation. The gate checks 1,431 reports. Twelve
+obligations remain.
 
 ### Checkpoint 470, Isolate converting siblings and subset visits
 

@@ -1785,6 +1785,63 @@ theorem PairInput.equality {q : BodyLimits.ScanCx} {l r i op lv rv j mark depth}
     cases kind <;> rw [tr,noMeet,trBinary] <;>
       simp only [bits,left,rhs,Bind.bind,Except.bind,Pure.pure,Except.pure] <;> exact ⟨_,rfl⟩
 
+/-- A recorded set never uses the immediate bit-vector shortcut.
+The expected scan therefore pays for both parts of Compared. -/
+theorem PairInput.setCompared {q : BodyLimits.ScanCx} {l r parent i j k mark depth t}
+    (operand : PairInput q d b parent w v z l r i x y)
+    (child : PairChildren q Φ Γ d b parent w v z l r (k+3) depth)
+    (pairs : ConstantPairs q x) (layout : Front.lay q.st Front.layDepth y.ty = some (.set t))
+    (scan : BodyLimits.Failure.expected j q (k+1) x = .ok ()) :
+    Compared k Φ Γ {q.toCx with met := mark, tempDepth := depth, locals := [], self := none}
+      x (.set t) := by
+  obtain ⟨_,_,_,edge,run,good,reg⟩ := operand
+  have read := reg.resultLayout run layout
+  refine ⟨read,?_⟩
+  cases imm : BodyLimits.Failure.immediate q x with
+  | true => cases (immediateBits scan imm read).1
+  | false =>
+    rw [BodyLimits.Failure.expectedSucc,imm] at scan
+    exact child (j := j) (m := k) edge (by omega) run good reg pairs layout scan
+
+/-- Inclusion checks the right set in the current environment. Its
+left operand is translated with the right set bound one level up. -/
+theorem PairInput.subset {q : BodyLimits.ScanCx} {l r i lv rv j mark depth elt}
+    (one : PairInput q d b (.mk (.binary .le l r) s) w v z l r i l lv)
+    (two : PairInput q d b (.mk (.binary .le l r) s) w v z l r i r rv)
+    (same : LayoutEq lv.ty rv.ty) (joined : LayoutEq lv.ty (.set elt))
+    (read : RecordedLayout q s .bool)
+    (pairs : ConstantPairs q (.mk (.binary .le l r) s))
+    (scan : BodyLimits.Failure.visit (j+1) q n (.value (.mk (.binary .le l r) s)) = .ok ())
+    (child : PairChildren q Φ Γ d b (.mk (.binary .le l r) s) w v z l r n depth)
+    (under : ∀ t, PairChildren q Φ
+      (Γ.extend ({q.toCx with tempDepth := depth}.temp "subsetS") (.set t))
+      d b (.mk (.binary .le l r) s) w v z l r n (depth+1)) :
+    Ready n Φ Γ {q.toCx with met := mark, tempDepth := depth, locals := [], self := none}
+      (.mk (.binary .le l r) s) .bool := by
+  have plain : q.wantAtRec q.unit s = none :=
+    pairs.plain .boolean read (BodyLimits.Failure.valueSite scan).1
+  obtain ⟨k,rfl,ls,rs⟩ := NumericComparison.scan (.inr (.inr rfl)) plain scan
+  change BodyLimits.Failure.expected j q (k+1) l = .ok () at ls
+  obtain ⟨lp,rp⟩ := pairs.split .binary
+  have check := two
+  obtain ⟨_,_,_,_,right,_,rr⟩ := check
+  obtain ⟨_,hit,ok⟩ := rr.read right
+  obtain ⟨σ,lay⟩ := siteLayout (BodyStmt.expectedSite rs) hit
+  have rightLayout := (compatibleLayout ok).symm.trans lay
+  have leftLayout := (same _ _).trans rightLayout
+  obtain ⟨t,rfl,_⟩ := setLayout ((joined _ _).symm.trans leftLayout)
+  have lhs := one.setCompared (mark := mark) child lp leftLayout ls
+  have rhs := two.setCompared (mark := mark) child rp rightLayout rs
+  apply readyOfValue (by simp [_root_.Surface.Expr.k])
+  refine subsetBinary plain lhs rhs ?_
+  intro u compared
+  have rl := lhs.1
+  have ru := compared.1
+  unfold RecordedLayout at rl ru
+  rw [rl] at ru
+  cases ru
+  exact one.expected (mark := mark) (under t) lp leftLayout ls
+
 /-- The scalar operators share a checked pair and two expected-type
 visits. Comparisons return Bool, so recover the common operand layout
 from a recorded operand instead of assuming the result layout. -/
