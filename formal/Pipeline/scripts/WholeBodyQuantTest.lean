@@ -2984,6 +2984,31 @@ guarded branch. The duplicate must take it. -/
   IO.println "Verified scoped comprehension recordings"
 
 #eval show IO Unit from do
+  let base := { ctx.st with units := #[default], record := true, cur := 0, tyAt := ∅, wantAt := ∅ }
+  let name : Ident := ⟨"x",4,5⟩
+  let read := fun (s : Span) => _root_.Surface.Expr.mk (.path ⟨[⟨"x",s⟩],s⟩) s
+  let binder : SBinder := .mk (.mk (.path ⟨[name],name.span⟩) name.span)
+    (.in_ (read ⟨8,9⟩)) ⟨4,9⟩
+  let predicate := _root_.Surface.Block.mk [] (.mk (.bool true) ⟨12,16⟩) ⟨11,17⟩
+  let total := _root_.Surface.Block.mk [] (read ⟨12,13⟩) ⟨11,14⟩
+  let run := fun st q body =>
+    (Check.exprBodyAt 24 (.mk (.quant q [binder] body) ⟨0,17⟩) (some .nat)).run st
+  let (_,set) ← IO.ofExcept (((Check.bind "x" (.set .int)).run base).mapError (·.msg))
+  let (_,seq) ← IO.ofExcept (((Check.bind "x" (.seq .int)).run base).mapError (·.msg))
+  for q in [_root_.Surface.Quant.all,.exists_,.choose] do
+    let (v,last) ← IO.ofExcept ((run set q predicate).mapError (·.msg))
+    unless v.ty == (if q == .choose then .int else .bool) &&
+        last.tyAt.get? (0,12,16) == some .bool && last.tyAt.get? (0,0,17) == none &&
+        last.wantAt.get? (0,0,17) == none && !(run seq q predicate).isOk do
+      throw (IO.userError "quantified predicates must reject sequences and leave the outer stamp to exprAt")
+  let (v,last) ← IO.ofExcept ((run seq .sum total).mapError (·.msg))
+  unless v.ty == .int && last.tyAt.get? (0,8,9) == some (.seq .int) &&
+      last.tyAt.get? (0,12,13) == some .int && last.wantAt.get? (0,12,13) == none &&
+      (BodyBindings.visible last "x").map Prod.fst == some (.seq .int) do
+    throw (IO.userError "sum must read the element without narrowing it and restore the sequence")
+  IO.println "Verified quantified intrinsic recordings"
+
+#eval show IO Unit from do
   let b := { ctx.st with units := #[default], cur := 0, record := true }
   let test := fun (n : Int) => _root_.Surface.Stmt.requireLet (.mk (.int n) ⟨1,4⟩)
     (.mk (.bitVec "255u8") ⟨6,11⟩) ⟨0,12⟩
@@ -3472,7 +3497,9 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.BlockCalls.stepBranch, ``BodyHistory.RecordingFrame.formulaCalls,
     ``BodyHistory.RecordingFrame.Rules.ofExpressions,
     ``BodyHistory.RecordingFrame.intrinsicBranches, ``BodyHistory.RecordingFrame.Rules.ofIntrinsic,
-    ``fallbackFromIntrinsic,
+    ``BodyHistory.RecordingFrame.BlockCalls.ofDepth, ``BodyHistory.RecordingFrame.BlockCalls.ofBelow,
+    ``BodyHistory.RecordingFrame.Walks.quantified, ``BodyHistory.RecordingFrame.Walks.filtered,
+    ``BodyHistory.RecordingFrame.Walks.mapBody, ``fallbackFromIntrinsic,
     ``BodyHistory.RecordingFrame.ordinaryFrames, ``ordinaryFromBodies,
     ``BodyHistory.RecordingFrame.AssignmentSources.ofRegistry,
     ``BodyHistory.RecordingFrame.AssignmentSources.ofCharge,

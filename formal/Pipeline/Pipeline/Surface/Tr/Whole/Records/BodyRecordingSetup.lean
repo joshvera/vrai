@@ -122,19 +122,17 @@ theorem Walks.focusType {k : Slots.Focus} (ok : Passive policy) (n : Nat)
           | zero => rw [Check.instTysAt.eq_def]; exact Walks.failure _
           | succ j => exact BodyExpr.Ordinary.instanceTypes ok (home j (by omega))
 
-/-- All action probes in this job use the same checks as the ordinary
-block traversal. A cache miss checks the instance's fields at home,
-whereas written type arguments use the surrounding job's mode. -/
-theorem BlockCalls.ofChildren {k : Slots.Focus} (ok : Passive policy)
-    (values : ValueRules policy k.key)
-    (bound : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet k.key j) e →
-      Walks policy (quiet k.key j) (Check.exprBodyAt d e (some .int)))
-    (expr : ∀ d, d ≤ checkDepth → ∀ e w, Good k e → Walks policy k (Check.exprAt d e w))
-    (ty : ∀ d, d ≤ checkDepth → ∀ t, Good k t → Walks policy k (Check.tyAt d t)) :
-    BlockCalls policy k checkDepth := by
+/-- Probes under a nested block only need smaller calls. On a cache
+miss the instance's fields use the declaration unit, while written
+arguments use the surrounding mode. -/
+theorem BlockCalls.ofDepth {k : Slots.Focus} {n : Nat} (ok : Passive policy)
+    (home : ∀ i, i ≤ n → ∀ u t, Good (quiet k.key u) t →
+      Walks policy (quiet k.key u) (Check.tyAt i t))
+    (expr : ∀ d, d ≤ n → ∀ e w, Good k e → Walks policy k (Check.exprAt d e w))
+    (ty : ∀ d, d ≤ n → ∀ t, Good k t → Walks policy k (Check.tyAt d t)) :
+    BlockCalls policy k n := by
   refine ⟨expr,ty,?_⟩
   intro d lt e src
-  have home := Walks.declarationType ok values bound
   cases d with
   | zero => rw [Check.actionCallAt.eq_def]; exact Walks.failure _
   | succ d =>
@@ -153,6 +151,18 @@ theorem BlockCalls.ofChildren {k : Slots.Focus} (ok : Passive policy)
         | zero => rw [Check.instTysAt.eq_def]; exact Walks.failure _
         | succ d => exact BodyExpr.Ordinary.instanceTypes ok (home d (by omega))
     · exact Walks.ensureMonoAt ok (fun i _ => home i (by omega))
+
+/-- All action probes in this job use the same checks as the ordinary
+block traversal. A cache miss checks the instance's fields at home,
+whereas written type arguments use the surrounding job's mode. -/
+theorem BlockCalls.ofChildren {k : Slots.Focus} (ok : Passive policy)
+    (values : ValueRules policy k.key)
+    (bound : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet k.key j) e →
+      Walks policy (quiet k.key j) (Check.exprBodyAt d e (some .int)))
+    (expr : ∀ d, d ≤ checkDepth → ∀ e w, Good k e → Walks policy k (Check.exprAt d e w))
+    (ty : ∀ d, d ≤ checkDepth → ∀ t, Good k t → Walks policy k (Check.tyAt d t)) :
+    BlockCalls policy k checkDepth :=
+  BlockCalls.ofDepth ok (Walks.declarationType ok values bound) expr ty
 
 /-- Local annotation checks and action probes both follow from
 the job's recursive expression checks and the declaration bounds. -/

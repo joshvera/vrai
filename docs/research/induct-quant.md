@@ -1,5 +1,22 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 113, smaller calls in quantified bodies
+
+[BodyRecordingIntrinsic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingIntrinsic.lean)
+now uses the expression lane's `Below` for the current depth and
+address. `BlockCalls.ofBelow` obtains the expression, type and probe
+intervals without invoking an induction hypothesis at full depth.
+`Walks.quantified`, `Walks.filtered` and `Walks.mapBody` consume those
+calls for all four quantifiers, both filtered comprehensions and both
+map routes. The expected singleton domain can reach a type or a value
+one step below `domainWantAt`.
+
+The control checks `exprBodyAt` before the enclosing stamp. Only
+`sum` accepts the sequence. Its body reads an integer under a binder
+that shadows the sequence, and scope exit restores the sequence.
+The other three quantifiers record a Boolean predicate even when
+`choose` returns an integer. The audit covers 562 declarations.
+
 ## Checkpoint 112, the shared intrinsic induction
 
 [BodyRecordingIntrinsic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingIntrinsic.lean)
