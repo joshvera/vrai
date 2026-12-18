@@ -1643,6 +1643,19 @@ variant the successful scan excludes a path clash by the named
 the exact payload fields after the write, including generic resolution.
 The control does not assume a recorded tag or a successful translator lookup.
 
+## Checkpoint 103–104
+
+`Visit.namedOwner` uses the type saved by the checked expression to
+exclude option literals under `optionStruct`. Every other successful
+payload lookup identifies a nominal owner. The named branch of
+`scannedStruct` now supplies the owner, path read and selected fields
+to the remaining variant proof. The gate starts from an arbitrary
+constructor type and does not assume nominality. It audits 357 results.
+
+Still open for named literals are the payload layout, the induction
+on field values and the final injection. The row proof also needs the
+remaining shorthand cases, including receivers and Nat conversions.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

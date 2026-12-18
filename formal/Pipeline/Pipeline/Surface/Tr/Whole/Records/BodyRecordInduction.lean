@@ -458,6 +458,36 @@ theorem Visit.namedPayload {t i u cs}
   rw [← here.finalState] at reg
   exact BodyLayout.RecordVisit.payload (c := ⟨c,Thunk.mk fun _ => some b⟩) ctor ctors inputs.1 inputs.2 suffix reg
 
+/-- A named literal may resolve an option constructor in the checker.
+The scan rejects that spelling at the expression's recorded type. -/
+theorem Visit.namedOwner {t i fields}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs none) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs none) s)))
+    (ty : raw = {ty := t})
+    (payload : c.literalCtor t (some (.ctor t i)) = some (i,fields)) :
+    ∃ id, t = .def_ id := by
+  cases t <;> try exact ⟨_,rfl⟩
+  case option t =>
+    obtain ⟨sc,same,job,_⟩ := contextOf (scanCx c)
+    have ok := (job _ _ _).mpr scan
+    cases depth with
+    | zero => contradiction
+    | succ depth =>
+      have run : BodyLayout.ValueRun (d+2) b (.mk (.struct p args gs none) s) w after :=
+        ⟨result,.inl here.effective⟩
+      have active := ((BodyHistory.Pass.step (d+4)).exprAt _ _).progress (b := true) here.effective
+      have saved : BodyLayout.Saved sc after s := by
+        refine ⟨active.record.trans here.frame.recording,?_,?_⟩
+        · rw [same]; exact here.survives selected trivial
+        · intro off site _
+          rw [same]
+          exact here.noShadow selected trivial off site
+      have read := run.typedBody here.body (by rw [ty]) saved
+      rw [ty] at read
+      exact False.elim (BodyLayout.RecordVisit.Issue.rejects (.option read) ok)
+  all_goals simp [Cx.literalCtor,Cx.ctorInfo] at payload
+
 open BodyLayout.PathVisit (expectedOwner innerOwner resOwner) in
 /-- The scan forbids a clash at a named literal's path. Read back the
 actual tag written after its payload fields, at the path span. -/
@@ -523,11 +553,13 @@ structure StructInputs (d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty
     a.types[id]!.kind = .struct fs → RowChecks d fs a gs m → RowFinish d id fs gs m base mid →
     (gs.map (·.1.text)).Nodup → a.body = b.body → a.within = b.within →
     ¬DirectRow b fs gs → BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ
-  variant : ∀ {a t i u cs m}, base = none → raw = {ty := t} → RowStart d p args b a →
-    (Check.resolveCtorAt d p w).run a = .ok (some (t,i),u) →
-    (Check.variantCtors t).run u = .ok (cs,u) → RowChecks d (cs.getD [])[i]!.fields u gs m →
+  variant : ∀ {a id i u cs m}, base = none → raw = {ty := .def_ id} → RowStart d p args b a →
+    (Check.resolveCtorAt d p w).run a = .ok (some (.def_ id,i),u) →
+    (Check.variantCtors (.def_ id)).run u = .ok (cs,u) → RowChecks d (cs.getD [])[i]!.fields u gs m →
     CompleteRow (cs.getD [])[i]!.fields gs → (gs.map (·.1.text)).Nodup →
-    (Check.noteRes p.span (.ctor t i)).run m = .ok ((),mid) →
+    (Check.noteRes p.span (.ctor (.def_ id) i)).run m = .ok ((),mid) →
+    c.resAtRec c.unit p.span = some (.ctor (.def_ id) i) →
+    c.literalCtor (.def_ id) (c.resAtRec c.unit p.span) = some (i,(cs.getD [])[i]!.fields) →
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ
 
 theorem scannedStruct
@@ -577,7 +609,10 @@ theorem scannedStruct
       exact scannedLocalSpread here selected plain fits scan smaller rfl start decl rows
         (.update check) names locals supplied
   | variant start ctor ctors rows complete note =>
-    exact inputs.variant rfl rfl start ctor ctors rows complete unique note
+    have payload := here.namedPayload selected start ctor ctors rows note
+    obtain ⟨id,rfl⟩ := here.namedOwner selected scan rfl payload
+    obtain ⟨read,lookup⟩ := here.namedRead selected scan rfl start ctor ctors rows note
+    exact inputs.variant rfl rfl start ctor ctors rows complete unique note read lookup
 
 /-- An inferred specialization has the same origin at the end of the
 checked history. The expected type at the visit supplies the bound
@@ -633,9 +668,8 @@ theorem Visit.recordInputs {name}
     rw [decl] at same
     cases same
     exact (bad direct).elim
-  · intro a t i u cs m noBase tag start ctor ctors rows _ _ note
-    subst base
-    have lookup := here.namedPayload selected start ctor ctors rows note
+  · intro a j i u cs m _ tag _ _ _ _ _ _ _ read lookup
+    rw [read] at lookup
     rw [tag] at ty
     cases ty
     simp [Cx.literalCtor,Cx.ctorInfo,decl] at lookup

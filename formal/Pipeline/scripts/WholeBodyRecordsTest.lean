@@ -306,17 +306,20 @@ example {b m z : Check.St} {i j name unit sub d decls fs gs}
 -- of how many field expressions ran before the resolution write.
 example {st b a u m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {Γ : TypedTLA.TyEnv} {τ : TypedTLA.Ty} {raw result : Check.V}
-    {d depth n fuel id i : Nat} {p args gs s w cs}
+    {d depth n fuel i : Nat} {t p args gs s w cs}
     (here : Visit rs (d+2) b (.mk (.struct p args gs none) s) w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs)
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.struct p args gs none) s)))
-    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
-    (ctor : (Check.resolveCtorAt d p w).run a = .ok (some (.def_ id,i),u))
-    (ctors : (Check.variantCtors (.def_ id)).run u = .ok (cs,u))
+    (ty : raw = {ty := t}) (start : RowStart d p args b a)
+    (ctor : (Check.resolveCtorAt d p w).run a = .ok (some (t,i),u))
+    (ctors : (Check.variantCtors t).run u = .ok (cs,u))
     (rows : RowChecks d (cs.getD [])[i]!.fields u gs m)
-    (note : (Check.noteRes p.span (.ctor (.def_ id) i)).run m = .ok ((),mid)) :
-    c.literalCtor (.def_ id) (c.resAtRec c.unit p.span) = some (i,(cs.getD [])[i]!.fields) :=
-  (here.namedRead selected scan ty start ctor ctors rows note).2
+    (note : (Check.noteRes p.span (.ctor t i)).run m = .ok ((),mid)) :
+    ∃ id, t = .def_ id ∧
+      c.literalCtor t (c.resAtRec c.unit p.span) = some (i,(cs.getD [])[i]!.fields) := by
+  have payload := here.namedPayload selected start ctor ctors rows note
+  obtain ⟨id,rfl⟩ := here.namedOwner selected scan ty payload
+  exact ⟨id,rfl,(here.namedRead selected scan (by rw [ty]) start ctor ctors rows note).2⟩
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -1993,6 +1996,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.following, ``Visit.pathRead,
     ``Visit.finalPathWrite, ``scannedGeneric,
     ``Visit.writtenAt, ``Visit.namedRead,
+    ``Visit.namedOwner,
     ``Visit.registry, ``Visit.resolvedIndex,
     ``Visit.constantWrite, ``scannedPath,
     ``resultAt, ``ValuePath.index,
