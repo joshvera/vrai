@@ -127,7 +127,7 @@ theorem start {g m s} (src : resolve g m = .ok s)
   have link := linked units
   have entry : Good (k.home 0) f := link.entry ▸ fileOK 0 link.head
   refine ⟨⟨Good.emptyTable, Good.emptyTable, Good.emptyTable, Good.emptyTable, Good.emptyTable, Good.nil,
-    Good.resolveModel entry model, Good.emptyTable,Good.emptyTable,link.files fileOK⟩,rfl,?_⟩
+    Good.resolveModel entry model, Good.emptyTable,Good.emptyTable,link.files fileOK⟩,rfl,?_,.plain rfl,by intro key _ p; simp⟩
   change k.key.stored _
   unfold Address.stored
   rw [fresh]

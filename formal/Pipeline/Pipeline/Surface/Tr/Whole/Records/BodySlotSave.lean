@@ -13,7 +13,7 @@ variable {u : St} {i : Nat} {e : Expr} {rs : BodyLimits.RequestRoots st}
 /-- Protect only the type at this node. Read it from the selected
 post-state itself, leaving the result of literal narrowing intact. -/
 def focus (mode : Mode) (sp : Span) : Focus :=
-  ⟨⟨mode.cur,mode.owner,sp,none⟩,mode⟩
+  ⟨⟨mode.cur,mode.owner,sp,none,none⟩,mode⟩
 
 def save (k : Focus) (u : St) : Focus := k.expect (k.key.value u)
 
@@ -33,13 +33,13 @@ theorem absent (p : Phases w) (inj : BodyLimits.SpanInjective st) (uniq : Pass.U
     (ordinary : (localMode v.job q.key).owner = none) :
     st.monoTy.get? (q.key,home v.job,sp.lo,sp.hi) = none := by
   have row := lines p uniq mem
-  let addr : Address := ⟨home v.job,some q.key,sp,none⟩
+  let addr : Address := ⟨home v.job,some q.key,sp,none,none⟩
   have track : Tracks (chosen v q sp) st addr :=
     tracksChosen row hit _ (.inr rfl) (fun _ => rfl) _
   have full : addr.stored st ∧ True := by
     refine through p inj uniq mem (chosenFacts row hit cost).1 track track rfl (by simp [addr]) ?_
     intro start
-    refine transfer start (w.completed _ mem) (fun _ => ⟨rfl,trivial⟩) ?_
+    refine transfer start (w.completed _ mem) (fun _ _ => .free) (fun _ => ⟨rfl,trivial⟩) ?_
     intro b same before z run
     cases Option.some.inj (same.symm.trans hit)
     have off : Good (⟨addr,localMode v.job q.key⟩ : Focus) q.item.body :=
@@ -68,6 +68,8 @@ structure Committed (q : Block) (e : Expr) (u st : St) : Prop where
   plain : (u.inMono || u.synthetic) = false →
     st.monoTy.get? (q.key,u.cur,e.sp.lo,e.sp.hi) = none ∧
     st.tyAt.get? (u.cur,e.sp.lo,e.sp.hi) = u.tyAt.get? (u.cur,e.sp.lo,e.sp.hi)
+  noShadow : (u.inMono || u.synthetic) = false →
+    ∀ site, st.monoRes.get? (q.key,site) = none
 
 theorem committed (selected : BodyLimits.roots st = .ok rs)
     (visit : At w i q) (cost : Cost e.sp (bodySites q.item) 1) (localRun : Local q e u) :
@@ -104,7 +106,7 @@ theorem committed (selected : BodyLimits.roots st = .ok rs)
   have result : (save k u).key.stored st ∧ Recorded k e u ∧ q.start.cur = m.cur := by
     refine through p inj uniq mem one (addr none) (addr _) rfl available ?_
     intro input
-    refine transfer input (w.completed v mem) (fun bad => by rw [hit] at bad; contradiction) ?_
+    refine transfer input (w.completed v mem) (fun _ _ => .free) (fun bad => by rw [hit] at bad; contradiction) ?_
     intro b eq prior t run
     cases Option.some.inj (hit.symm.trans eq)
     obtain ⟨last,recorded⟩ := localRun m prior (congrArg Prod.fst flags) room t run
@@ -116,7 +118,7 @@ theorem committed (selected : BodyLimits.roots st = .ok rs)
     have same : Mode.ofState u = m := snap.mode
     rw [← same,Mode.owner]
     simp only [Mode.ofState,key]
-  refine ⟨unit.trans eq.symm,key,checked,?_,?_⟩
+  refine ⟨unit.trans eq.symm,key,checked,?_,?_,?_⟩
   · intro active
     have own : m.owner = some q.key := by simp [mode,active]
     have clear := snap.clear q.key own
@@ -129,5 +131,7 @@ theorem committed (selected : BodyLimits.roots st = .ok rs)
     simp only [save,focus,Focus.expect,Address.stored,Address.value,k,off] at saved
     rw [unit]
     exact ⟨by simpa [m] using miss,saved⟩
+  · intro plain
+    exact ordinaryVacant p inj uniq mem hit (show m.owner = none by simp [mode,plain])
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots

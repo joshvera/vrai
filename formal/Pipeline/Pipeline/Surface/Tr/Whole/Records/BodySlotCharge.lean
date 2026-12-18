@@ -142,6 +142,7 @@ structure Tracks (a : Target) (st : St) (r : Address) : Prop where
   span : r.span = a.span
   owner : r.owner = none ∨ r.owner = some a.key
   instanceOwner : a.queued = true → r.owner = some a.key
+  unreserved : r.reserved = none
   category : a.queued = true ↔ a.key ∈ st.callableOrder
 
 variable {r : Address}
@@ -214,8 +215,8 @@ theorem chosenFacts (row : Line st v) (hit : blockAt v = some q)
 theorem tracksChosen (row : Line st v) (hit : blockAt v = some q)
     (m : Option String) (has : m = none ∨ m = some q.key)
     (own : generated v.job = true → m = some q.key) (y : Option Check.Ty) :
-    Tracks (chosen v q sp) st ⟨home v.job,m,sp,y⟩ := by
-  refine ⟨rfl,rfl,has,own,?_⟩
+    Tracks (chosen v q sp) st ⟨home v.job,m,sp,y,none⟩ := by
+  refine ⟨rfl,rfl,has,own,rfl,?_⟩
   change generated v.job = true ↔ q.key ∈ st.callableOrder
   rw [(row.block _ hit).1,row.category]
 
