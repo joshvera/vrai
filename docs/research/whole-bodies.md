@@ -266,9 +266,21 @@ For a generic method, `Index.monoHeader` isolates the state after
 parameter and return type checks. Either can install the first bound.
 `Index.monoWriteFrame` uses the absence check in `stampImplAt` and
 the duplicate-free registration log to preserve reads from that
-state across the insertion. The indexed proof for ordinary headers
-and composition back to the exact first writer in `endpointSnapshot`
-remain open. Separate witnesses for the same key would not suffice.
+state across the insertion.
+
+For ordinary headers, `Pass.declareWalk` retains the owner's type,
+parameter and result visits and the field lookup for actions.
+`Index.ordinaryHeaders` finds the first header that introduced a bound
+and recovers the indexed state just before its signature was installed.
+Distinct declarations exclude a specialization at the same key during
+those visits. The callable reads survive the insertion and later units.
+The layout test shares a lower bound between an action parameter and
+a function result in both registration orders and checks the retained
+occurrence and signature after a second unit.
+
+The remaining step is to carry callable reads from the exact expression
+exit in `endpointSnapshot` to that pre-insertion state. Separate witnesses
+for the same key would not suffice.
 
 `Path.origin` follows the initializer result through the final rows to
 recover the range check. `Path.recorded` applies `intervalRecorded` to

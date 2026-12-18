@@ -1,5 +1,6 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
+import Pipeline.Surface.Tr.Whole.Records.CheckerIndexHeaders
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutSound
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRetention
 
@@ -231,6 +232,40 @@ open _root_.Surface in
     | throw <| IO.userError "generic registration overwrote the first signature"
   IO.println "Checked first callable bound writer across specialization reuse"
   IO.println "Checked endpoint calls through ordered header registration"
+  let named (name : String) (pos : Nat) : _root_.Surface.TypeExpr :=
+    let hi := pos + name.length
+    .mk (.path ⟨[⟨name,pos,hi⟩],⟨pos,hi⟩⟩ []) ⟨pos,hi⟩
+  let move : _root_.Surface.FnItem := ⟨false,.action,⟨"move",52,56⟩,none,
+    [.mk ⟨"n",58,59⟩ second ⟨58,70⟩],named "State" 74,
+    .mk [] (.mk (.struct ⟨[⟨"State",82,87⟩],⟨82,87⟩⟩ [] [] none) ⟨82,90⟩) ⟨80,92⟩,⟨49,92⟩,[]⟩
+  let law := {lo with name := ⟨"law",96,99⟩, ret := named "Temporal" 101}
+  for firstAction in [true,false] do
+    let pair := if firstAction then [move,row] else [row,move]
+    let main := headers ((lo :: pair ++ [law]).map _root_.Surface.Item.fn)
+    let other : Check.SrcUnit := ⟨⟨[.fn lo]⟩,"leaf.spock","leaf::",none,[]⟩
+    let src := {main with
+      units := main.units.push other
+      names := main.names.insert "State" (.def_ 0)
+      types := #[⟨"State",.struct []⟩], typeUnits := #[0]}
+    let (_,out) ← IO.ofExcept (Check.declareCallables.run src |>.mapError (·.msg))
+    let some (.action [.range fromParam "5"] (.def_ 0)) := out.callables.get? "move"
+      | throw <| IO.userError "missing action parameter bound after field lookup"
+    let some (.fn [] (.range fromResult "4")) := out.callables.get? "row"
+      | throw <| IO.userError "missing ordinary return bound"
+    let some (.mk (.call ..) sp,0,false) := out.boundExprs.get? fromResult
+      | throw <| IO.userError "missing first header occurrence"
+    unless fromParam == fromResult && sp.lo == (if firstAction then 62 else 32) &&
+        sp.hi == sp.lo + 4 && out.callableOrder.isEmpty do
+      throw <| IO.userError "ordinary headers lost first-writer order"
+    let some (.fn "lo") := out.resAt.get? (0,sp.lo,sp.lo+2)
+      | throw <| IO.userError "lost the first header's resolution"
+    let some (.fn [] .int) := out.callables.get? "lo"
+      | throw <| IO.userError "second unit displaced the first signature"
+    let some (.formula _ false 0) := out.callables.get? "law"
+      | throw <| IO.userError "formula was not registered in its own unit"
+    let some (.fn [] .int) := out.callables.get? "leaf::lo"
+      | throw <| IO.userError "missing second-unit signature"
+  IO.println "Checked shared parameter and return bounds across ordinary headers and units"
 
 /-- Neither endpoint can be missing under a variant and a map. The
 empty first row is skipped by the generated state predicate. -/
@@ -1181,6 +1216,27 @@ theorem endpointBeforeRegistration {s t : Check.St} {n key owner f bound payload
   exact ⟨a,order,by rw [← names]; exact mid.entries _ _ hit,trail,calls⟩
 
 open _root_.Surface BodyHistory BodyHistory.Pass in
+/-- Selection after both drains supplies the separation needed at the
+ordinary write. The signature may itself have checked the new bound. -/
+theorem endpointOrdinaryHeader {g m st rs s t key payload js}
+    {w : History g m st} (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (valid : Index.State (Index.extent s) s)
+    (run : Check.declareCallables.run s = .ok ((),t))
+    (fresh : s.boundExprs.get? key = none) (hit : t.boundExprs.get? key = some payload)
+    (suffix : Stage t p.declared js) :
+    ∃ a : Check.St, ∃ name row,
+      Index.FirstWrite a key payload (t.boundNames.get? key) ∧
+      a.callables.get? name = none ∧ st.callables.get? name = some row ∧
+      Index.TypeTrail a t ∧ CallFrame a st := by
+  have d := BodyLimits.roots_distinctDeclarations selected
+  have prior := suffix.trail.unique ((direct p.calls).effect.toEffect.trail.unique
+    ((logs p).1.unique (unique d)))
+  obtain ⟨a,name,row,_,_,writer,absent,sig,trail,calls⟩ :=
+    (Index.ordinaryHeaders valid run).writers prior key payload fresh hit
+  have last := headerCalls p suffix d
+  exact ⟨a,name,row,writer,absent,last.read (unique d).order sig,trail,calls.trans last⟩
+
+open _root_.Surface BodyHistory BodyHistory.Pass in
 /-- An action observed by the lower endpoint can still be dispatched
 after the upper endpoint, later headers and the two pending queues.
 Obtain the definition from the committed job, including its home unit. -/
@@ -1552,7 +1608,11 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``BodyHistory.Pass.Stage.calls, ``headerCalls, ``definitionHistory, ``intervalCalls, ``endpointActionSurvives,
     ``BodyHistory.Index.monoHeader, ``BodyHistory.Index.monoWriteFrame,
     ``BodyHistory.Index.advance_declareMonoAt, ``BodyHistory.Index.advance_stampImplAt,
-    ``endpointBeforeRegistration]
+    ``endpointBeforeRegistration, ``BodyHistory.Pass.HeaderMeta.trans, ``BodyHistory.Pass.declareWalk,
+    ``BodyHistory.Index.headerTypes, ``BodyHistory.Index.headerFresh,
+    ``BodyHistory.Index.HeaderInterval.trans, ``BodyHistory.Index.headerInterval,
+    ``BodyHistory.Index.ordinaryHeaders, ``BodyHistory.Index.Safe.declareCallables,
+    ``endpointOrdinaryHeader]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
