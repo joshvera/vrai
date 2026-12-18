@@ -780,6 +780,16 @@ uses it for a short binder at a distinct span. The shared-span control
 shows why the order matters. The child records first, so the child alone
 replays and the enclosing constructor fails at the same span.
 
+[`siblingWindows`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleSiblings.lean)
+derives the two intervals for each short path from intervals outside
+the whole list. It follows the actual child checks in order. Earlier
+probes extend the prefix and later ones precede the suffix. Only path
+spans must be distinct among these siblings. Wildcards write nothing.
+`bindingChildren` discharges the recursive cases when each such path
+misses the final constructor lookup. The control puts a binder between
+two siblings and reuses its span for two wildcards. Reusing the first
+binder's span at a different type instead fails replay.
+
 The positional and named field proofs keep the actual checker runs
 and their successive role observations. The lexical `FieldWrites`
 derivation uses the final role table at both ends, so its end state

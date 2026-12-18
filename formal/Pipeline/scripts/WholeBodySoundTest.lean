@@ -2744,6 +2744,31 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   IO.println "Checked first missing payload in source order and duplicate named fields"
   IO.println "Checked child-first recording when an enclosing constructor reuses its span"
 
+#eval show IO Unit from do
+  let first : Span := ⟨2241,2242⟩
+  let mid : Span := ⟨2245,2246⟩
+  let last : Span := ⟨2249,2250⟩
+  let binder := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
+  let group := fun (s : Span) => Pattern.mk (.tuple [
+    binder "x" first, .mk .wild mid, binder "y" s, .mk .wild mid, binder "z" last]) ⟨2240,2251⟩
+  let t := Check.Ty.tuple [.bool,.int,.int,.bool,.bool]
+  for mono in [false,true] do
+    let start : Check.St :=
+      { units := #[default], model := default, record := true, within := some "test", inMono := mono }
+    let .ok (.tuple [.bind,.wild,.bind,.wild,.bind],z) :=
+        (Check.patternAt 10 (group mid) t none).run start
+      | throw <| IO.userError "nested sibling checks failed"
+    let replay := fun st s => BodyLimits.replayPattern (Cx.forCall st 0 "test" "test") 10 t (group s)
+    unless (replay z mid).isNone do throw <| IO.userError "wildcard wrote a role"
+    let key := (if mono then some "test" else none,0,mid.lo,mid.hi)
+    unless replay { z with patternRoles := z.patternRoles.erase key } mid == some mid do
+      throw <| IO.userError "middle binding was not replayed"
+    let .ok (_,bad) := (Check.patternAt 10 (group first) t none).run start
+      | throw <| IO.userError "colliding paths failed before replay"
+    unless replay bad first == some first do
+      throw <| IO.userError "later binder replaced an earlier sibling type"
+  IO.println "Checked middle binder between sibling probes, shared wildcard spans and colliding path writes"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -2896,6 +2921,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.namedOfIntervals,
   ``BodyStmt.Guard.Observed.throughParent,
   ``BodyStmt.Guard.Observed.payloadBinding,
+  ``BodyStmt.Guard.Observed.siblings, ``BodyStmt.Guard.Observed.siblingWindows, ``BodyStmt.Guard.Observed.Window.binding, ``BodyStmt.Guard.Observed.bindingChildren,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
