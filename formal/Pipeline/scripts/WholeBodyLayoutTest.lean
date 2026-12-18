@@ -2804,11 +2804,26 @@ ordinary definition, including bounds created during owner lookup. -/
 theorem queuedMethodBound {g m st err key e adj}
     {hist : History g m st} {v : Visit} {p : Phases hist}
     (queued : v ∈ p.late) (outside : OutsideDispatch hist err)
-    (inputs : BoundOrigin.Flow.Inputs (ordinaryName err.unit err.span) v.before)
+    (model : ModelWrite p err) {rs : BodyLimits.RequestRoots st}
+    (selected : BodyLimits.roots st = .ok rs)
     (hit : BoundOrigin.Inserted key (e,err.unit,adj) v.before v.after)
     (cost : ∀ i, ByRole.Cost err.span (visit i (.expr e)) 1 .resolution) : False := by
   have mem : v ∈ hist.visits := by rw [p.visits]; exact List.mem_append_right _ queued
-  exact BoundOrigin.chargedName (err := err) cost (inputs.job mem outside hit)
+  exact BoundOrigin.chargedName (err := err) cost (BoundOrigin.Flow.visit model selected outside mem hit)
+
+open _root_.Surface BodyHistory BodyHistory.Slots BodyLimits.Occurrence in
+/-- A bound forced during registration is protected even when the
+header consults an implementation collected between signatures. -/
+theorem firstRegistrationBound {g m st s t err key e adj}
+    {hist : History g m st} {p : Phases hist} {rs : BodyLimits.RequestRoots st}
+    (model : ModelWrite p err) (selected : BodyLimits.roots st = .ok rs)
+    (outside : OutsideDispatch hist err)
+    (front : Index.beforeHeaders.run (BodyEntry.recordingStart st) = .ok ((),s))
+    (calls : Check.declareCallables.run s = .ok ((),t))
+    (hit : NamedDispatch.HeaderName.Registered s t st key (e,err.unit,adj))
+    (cost : ∀ i, ByRole.Cost err.span (visit i (.expr e)) 1 .resolution) : False :=
+  BoundOrigin.chargedName (err := err) cost
+    (BoundOrigin.Flow.registered model selected outside front calls hit)
 
 open _root_.Surface in
 /-- Recover a constant assignment from a path in the receiver of a
@@ -3204,7 +3219,10 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.HeaderName.Children.orderedGeneric, ``NamedDispatch.HeaderName.Children.orderedPath,
     ``BoundOrigin.Flow.Frame.record, ``BoundOrigin.Flow.step, ``BoundOrigin.Flow.Safe.checkBlock,
     ``BoundOrigin.Flow.Inputs.expression, ``BoundOrigin.Flow.Inputs.job,
-    ``nestedBlockBound, ``queuedMethodBound,
+    ``BodyHistory.Pass.locatedWalk, ``NamedDispatch.HeaderName.Lookup.Separate.sourceHeader,
+    ``BoundOrigin.Flow.Frame.registration, ``BoundOrigin.Flow.inputs, ``BoundOrigin.Flow.visit,
+    ``BoundOrigin.Flow.walk, ``BoundOrigin.Flow.headerStart, ``BoundOrigin.Flow.registered,
+    ``nestedBlockBound, ``queuedMethodBound, ``firstRegistrationBound,
     ``BoundOrigin.Inserted.rangeOrigin, ``BoundOrigin.RangeOrigin.endpoint,
     ``BoundOrigin.RangeOrigin.exclusion, ``BoundOrigin.chargedName,
     ``BoundOrigin.Inserted.expressionWrite, ``BoundOrigin.constantWrite,
