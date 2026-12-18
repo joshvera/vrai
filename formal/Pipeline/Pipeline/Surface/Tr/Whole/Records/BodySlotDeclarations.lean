@@ -18,12 +18,13 @@ theorem Safe.declareTypeName a b (_b : Good k b) : Safe k (Check.declareTypeName
   checker_slots
 
 section
-attribute [local instance] aliasAt exprAt settingAt
+attribute [local instance] aliasAt settingAt
 
 theorem Safe.givenType a : Safe k (Check.givenType a) := by
   unfold Check.givenType
   checker_slots
 
+attribute [local instance] Good.deferredValue in
 theorem Safe.givenConst a : Safe k (Check.givenConst a) := by
   unfold Check.givenConst
   checker_slots
@@ -59,17 +60,13 @@ theorem Safe.defineTypes : Safe (k.home 0) (Check.defineTypes) := by
   checker_slots
 
 section
-attribute [local instance] exprAt
+attribute [local instance] Good.deferredValue
 
 theorem Safe.declareConsts a : Safe (k.home 0) (Check.declareConsts a) := by
   unfold Check.declareConsts
   checker_slots
 
 end
-
-theorem Safe.defineConsts : Safe (k.home 0) (Check.defineConsts) := by
-  unfold Check.defineConsts
-  checker_slots
 
 theorem Safe.builtinHead a : Safe k (Check.builtinHead a) := by
   unfold Check.builtinHead
@@ -94,10 +91,6 @@ theorem Safe.declareCallables : Safe (k.home 0) Check.declareCallables := by
 
 theorem Safe.declareDerived : Safe (k.home 0) (Check.declareDerived) := by
   unfold Check.declareDerived
-  checker_slots
-
-theorem Safe.declarations (k : Focus) : Safe (k.home 0) BodyHistory.declarations := by
-  unfold BodyHistory.declarations
   checker_slots
 
 theorem Safe.model (k : Focus) : Safe (k.home 0) (Check.inUnit 0 (Check.lowerModel false)) := by

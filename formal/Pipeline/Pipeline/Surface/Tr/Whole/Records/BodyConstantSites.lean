@@ -13,13 +13,6 @@ open BodyHistory BodyHistory.Slots
 variable {g : Graph} {m : String} {st : St} {w : History g m st}
   {p : Phases w} {k : String} {row : Check.ConstDef} {x : Expr}
 
-theorem Visits.keep {s t : St} {ks f} (visits : Visits f s ks t)
-    {a : Focus} (safe : ∀ b key, State (a.home 0) b → Slots.Safe (a.home 0) (f b key))
-    (start : State (a.home 0) s) : State (a.home 0) t := by
-  induction visits with
-  | nil => exact start
-  | cons one _ ih => exact ih ((safe _ _ start) start one).1
-
 def reservedSlot (owner : String) (unit : Nat) (sp : Span) : Address :=
   { reserve owner with unit, span := sp }
 
@@ -42,10 +35,11 @@ theorem Visit.prefixMode (v : Visit st p.declared k row x)
     intro b key h
     unfold checkType
     checker_slots
-  refine v.prefixChecks.keep (a := a) ?_ second
-  intro b key h
-  unfold checkValue
-  checker_slots
+  refine v.prefixChecks.keepValues (a := a) ?_ second
+  intro _ _ _ _ _ _
+  exact .inr fun live => by
+    have bad : (none : Option String) = some owner := live.2
+    contradiction
 
 theorem Visit.active (v : Visit st p.declared k row x) : v.after.record = true := by
   have flags := (Pass.setupRun p.setup).2.1
@@ -113,7 +107,7 @@ theorem Visit.directLookup {rs : BodyLimits.RequestRoots st} (v : Visit st p.dec
     · rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
       exact inj
     · intro bad; contradiction
-  have ready := ((Slots.Safe.declarations (quiet a)) start p.setup).1
+  have ready := setupSlots (a := quiet a) p inj (by simp [a,quiet]) start
   have tracks : Tracks ⟨row.valueUnit,key,sp,false⟩ st a :=
     ⟨rfl,rfl,.inr rfl,fun _ => rfl,rfl,by simp [direct]⟩
   have kept := (sequence p).run tracks (fun j h => ⟨lines p uniq h,w.completed j h⟩)

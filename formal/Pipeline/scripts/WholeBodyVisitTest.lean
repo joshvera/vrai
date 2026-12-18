@@ -2281,6 +2281,7 @@ end Bindings
     ``ConstantRows.expression, ``ConstantRows.committed,
     ``ConstantRows.Visits.index, ``ConstantRows.Visit.prefixIndex,
     ``ConstantRows.Visit.indices, ``ConstantRows.Visit.later,
+    ``ConstantRows.Visits.keepValues, ``ConstantRows.setupSlots,
     ``ConstantRows.Visits.keep, ``ConstantRows.Visit.prefixMode, ``ConstantRows.Visit.active,
     ``ConstantRows.Visit.ordinary, ``ConstantRows.Visit.saved, ``ConstantRows.Visit.typed,
     ``ConstantRows.Visit.nonhole, ``ConstantRows.Visit.noDirectBody,
