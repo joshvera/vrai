@@ -396,6 +396,18 @@ private def boolWildcard : SExpr :=
   let .error msg := tr 4 .empty Γ c field | throw <| IO.userError "missing derived call charge"
   unless msg == exhausted do throw <| IO.userError msg
 
+-- Check an entire range, including the exclusive case. The upper
+-- endpoint starts in the state returned by the lower endpoint.
+example {d : Nat} {lo hi : SExpr} {s : Span} {inclusive : Bool} :
+    KeepsScope (Check.tyAt (d+1) (.mk (.range lo hi inclusive) s)) := by
+  intro a t z run
+  rw [Check.tyAt.eq_def] at run
+  obtain ⟨_,_,left,rest⟩ := BodyHistory.bindRun run
+  obtain ⟨_,_,right,last⟩ := BodyHistory.bindRun rest
+  cases last
+  exact ⟨(boundScope right).1.trans (boundScope left).1,
+    (boundScope right).2.trans (boundScope left).2⟩
+
 -- Every nonfinal element of this tuple must leave a frame for the
 -- next one. The scan supplies the budget after each earlier element.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -930,6 +942,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ScopeValue.preserves, ``closePrefix,
     ``noteScope, ``pathScope,
     ``exprMode,
+    ``boundScope,
     ``suffixInterval, ``Visit.during, ``Visit.survives,
     ``DerivedRun.committed, ``DerivedRun.read, ``DerivedRead.present,
     ``openScan, ``fieldCallScan,

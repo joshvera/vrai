@@ -1,8 +1,9 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordOwner
 import Pipeline.Surface.Tr.Whole.Records.CheckerExpr
 import Pipeline.Surface.Tr.Whole.Records.CheckerAliases
 
-/-! F0019, #440. Ordinary paths may fill the alias or constant type
-cache. On success they preserve the enclosing lexical context. -/
+/-! F0019, #440. Path checks may fill the alias, constant type or
+range bound caches. On success they preserve the enclosing lexical context. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
 open _root_.Surface
 open _root_.Surface.Check (M St)
@@ -141,5 +142,60 @@ theorem pathScope : KeepsScope (Check.pathExprAt d p w) := by
     dsimp only
     path_scope
     all_goals first | exact resolverScope | exact qualifyScope | exact lookupScope | exact usedScope
+
+private theorem endpointScope {body e} :
+    KeepsScope (Check.withBody body (Check.exprAt d e w)) := by
+  intro a v z run
+  simp only [Check.withBody,StateT.run_bind,StateT.run_get,StateT.run_modify,
+    pure_bind,StateT.run_pure] at run
+  obtain ⟨⟨_,_⟩,inside,last⟩ := bindResult run
+  cases last
+  have checked := uncatch inside (fun _ => ⟨_,rfl⟩)
+  exact ⟨rfl,congrArg BodyHistory.Slots.Mode.within (exprMode checked)⟩
+
+private theorem textScope (n : Nat) (e : SExpr) : KeepsScope (Check.boundText.text n e) := by
+  induction n, e using Check.boundText.text.induct <;>
+    first | (rw [Check.boundText.text]; path_scope; all_goals first | assumption | exact qualifyScope)
+          | (simp only [Check.boundText.text]; path_scope)
+
+private theorem boundTextScope {e dec} : KeepsScope (Check.boundText e dec) := by
+  unfold Check.boundText
+  path_scope
+  all_goals exact textScope _ _
+
+private theorem boundWriteScope {a z y : St} {k p name}
+    (hit : (liftM (Check.recordBound a p name) : M _).run a = .ok ((k,z),y)) :
+    z.body = a.body ∧ z.within = a.within := by
+  cases h : Check.recordBound a p name with
+  | error d => rw [h] at hit; contradiction
+  | ok val =>
+    obtain ⟨_,_⟩ := val
+    rw [h] at hit
+    cases hit
+    unfold Check.recordBound at h
+    dsimp only at h
+    repeat' first | cases h | split at h
+    all_goals exact ⟨rfl,rfl⟩
+
+/-- Both literal and computed endpoints restore the caller's scope.
+Recording an exclusive upper bound can still add a new table entry. -/
+theorem boundScope {e dec} : KeepsScope (Check.boundConstAt d e dec) := by
+  cases d with
+  | zero => intro a v z h; rw [Check.boundConstAt] at h; contradiction
+  | succ d =>
+    rw [Check.boundConstAt.eq_def]
+    dsimp only
+    apply KeepsScope.bind endpointScope
+    intro v
+    split <;> apply KeepsScope.bind
+    all_goals try exact scopePure
+    all_goals try exact boundTextScope
+    all_goals
+      intro name a key t ok
+      rw [StateT.run_bind,StateT.run_get,pure_bind] at ok
+      dsimp only at ok
+      obtain ⟨⟨k,z⟩,y,hit,rest⟩ := bindRun ok
+      cases rest
+      exact boundWriteScope hit
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

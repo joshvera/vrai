@@ -866,6 +866,15 @@ For expressions outside `ScopeValue`, the remaining `PendingScope`
 obligation is just equality of the two bodies. The audit covers 227
 results in 39 modules.
 
+## Checkpoint 30
+
+`boundScope` follows an arbitrary endpoint through its temporary
+constant body, expression check, display name and bound registration.
+The body is restored by `withBody` and the owner by `exprMode`.
+Both successful reuse and insertion preserve scope. The gate checks a
+full range type at either inclusivity, passing the lower endpoint's
+actual output state to the upper check. The audit covers 228 results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
