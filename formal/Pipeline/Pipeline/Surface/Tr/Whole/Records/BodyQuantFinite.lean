@@ -306,6 +306,45 @@ private theorem alignRows {α β γ δ : Type} {f : α → γ} {g : β → γ}
       rw [List.map_cons,List.map_cons,rows t (.head _) v (.head _) head,
         ih tail (fun u h w k => rows u (.tail _ h) w (.tail _ k))]
 
+theorem Literal.pair {σ : Ty} {x y : Val} (left : Literal τ x) (right : Literal σ y) :
+    Literal (.pair τ σ) (.pair x y) := by
+  intro Φ Γ
+  obtain ⟨u,lu,eu⟩ := left (Φ := Φ) (Γ := Γ)
+  obtain ⟨v,lv,ev⟩ := right (Φ := Φ) (Γ := Γ)
+  exact ⟨Tm.pair u v,by rw [quoteAt,lu,lv]; rfl,fun ρ => by rw [Tm.pair,evalM,eu,ev]⟩
+
+/-- The first field is the outer loop of the product. Empty
+columns and columns in constructor order need no special case. -/
+theorem Column.pair {σ : Ty} {us : List (Tm Φ Γ σ)} {ys : List Val}
+    (left : Column ts xs) (right : Column us ys) :
+    Column (ts.flatMap fun t => us.map (Tm.pair t))
+      (xs.flatMap fun x => ys.map (Val.pair x)) := by
+  refine ⟨?_,?_,?_⟩
+  · intro ρ
+    simp only [List.flatMap_def,List.map_flatten,List.map_map]
+    apply congrArg List.flatten
+    apply alignRows (left.run ρ)
+    intro u _ x _ hx
+    simp only [Function.comp_apply,List.map_map]
+    apply alignRows (right.run ρ)
+    intro v _ y _ hy
+    unfold evalTerm at hx hy
+    simp only [Function.comp_apply,evalTerm,Tm.pair,evalM,hx,hy]
+  · rw [List.nodup_iff_pairwise_ne,List.pairwise_flatMap]
+    constructor
+    · intro x _
+      rw [List.pairwise_map]
+      exact right.unique.imp fun ne eq => ne (Val.pair.inj eq).2
+    · apply left.unique.imp
+      intro x y ne v hv w hw eq
+      obtain ⟨_,_,rfl⟩ := List.mem_map.mp hv
+      obtain ⟨_,_,rfl⟩ := List.mem_map.mp hw
+      exact ne (Val.pair.inj eq).1
+  · intro v mem
+    obtain ⟨x,hx,h⟩ := List.mem_flatMap.mp mem
+    obtain ⟨y,hy,rfl⟩ := List.mem_map.mp h
+    exact Literal.pair (left.each x hx) (right.each y hy)
+
 /-- Both literal and symbolic powersets have the same ordered result,
 including when one branch materializes the empty set. -/
 theorem Enumerates.literalPower {dom : Tm Φ Γ (.set τ)} {terms : List (Tm Φ Γ τ)}

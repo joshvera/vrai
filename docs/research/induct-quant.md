@@ -1,5 +1,13 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 241, preserve evaluation and distinctness in product order
+
+`Listed.Column.pair` combines columns with the first field as the
+outer loop. A control uses the actual Boolean and optional Boolean
+translations, produces six distinct pairs and counts 64 subsets.
+The integration audit verified 210 reports. Connecting the product
+to the rows of `tyVals` for arbitrary tuples remains open.
+
 ## Checkpoint 240, derive closed domains with optional elements and keys
 
 `Listed.Quotable.enumeration` proves the domain and the column

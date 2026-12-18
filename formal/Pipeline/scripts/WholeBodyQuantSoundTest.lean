@@ -1376,6 +1376,27 @@ private theorem optionalKeyChildren {p : Input} {rs : RequestRoots p.st} {r : Wh
   exact typedShadowChildren (.field (.quotable (.option (.map (.option .bool) .bool))))
     selected mem lay recorded body
 
+/-- The two actual columns for Bool and Option<Bool> give six
+different pairs and therefore 64 subsets. -/
+private theorem optionalPairPower {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : TyEnv} :
+    ∃ ts us xs, tyVals 2 Φ Γ a.toCx .bool .bool = .ok ts ∧
+      tyVals 4 Φ Γ a.toCx (.option .bool) (.sum .bool .bool) = .ok us ∧
+      Listed.Enumerates (Tm.powerset (setLit _ (ts.flatMap fun t => us.map (Tm.pair t)))) xs ∧
+      xs.length = 64 := by
+  have boolean : Listed.Values 0 a Φ Γ a.toCx .bool :=
+    Listed.Domain.values Listed.Domain.bool .bool
+  have paid : Counted 0 a (BodyLayout.Sizing.ofType a 2 .tyVals .bool) 2 :=
+    ⟨rfl,by change ∀ {key fuel}, (key,fuel) ∈ ([] : List (String × Nat)) → _; simp⟩
+  obtain ⟨ts,xs,run,col,count⟩ := boolean (τ := .bool) rfl paid
+  have two : xs.length = 2 := by unfold BodyLimits.cap maxTyVals at count; omega
+  have fits : ¬ ts.length > maxTyVals := by rw [col.length,two]; decide
+  obtain ⟨pairs,len⟩ := (col.pair col.option).domain
+  refine ⟨_,_,_,run,Listed.optionTerms rfl run fits,pairs.symbolicPower,?_⟩
+  rw [Listed.powerCount pairs.ordered,len]
+  match xs with
+  | [_,_] => rfl
+  | [] | [_] | _ :: _ :: _ :: _ => simp at two
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -1448,6 +1469,7 @@ private theorem optionalKeyChildren {p : Input} {rs : RequestRoots p.st} {r : Wh
     ``Listed.optionTerms, ``emptyOptionalColumn, ``booleanOptionalColumn,
     ``Listed.optionScan, ``Listed.Values.option, ``saturatedOptionRejected, ``nestedOptionCount,
     ``Listed.Values.optionDomain, ``Listed.Quotable.enumeration, ``optionalKeyChildren,
+    ``Listed.Literal.pair, ``Listed.Column.pair, ``optionalPairPower,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do
