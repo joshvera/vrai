@@ -2862,6 +2862,43 @@ the interface used by the expression lane at `2171883b8`. The ordinary
 getter case uses this proof in `ScanCases.translate`. Conversion-marked
 getter calls and the inline body proof remain open.
 
+## Checkpoint 266
+
+The field scan now retains the recorded conversion charge through
+dispatch. `getterBudget` gives both the receiver and inline call the
+same remaining budget. The marked control exercises a positive charge
+and the nested ordinary control still spends one unit per getter.
+
+## Checkpoint 267
+
+`DerivedRun.site` recovers the method key, receiver layout and two
+scan jobs at the post-conversion budget. The ordinary field proof
+uses the same extraction as the marked control, including the exact
+resolution write following the receiver.
+
+## Checkpoint 268
+
+`DerivedSite.project` consumes one call with the caller's marker
+shared by the receiver and the inlined body. The ordinary proof
+selects the existing marker. The marked control sets it to the field
+span, so dispatch does not charge the conversion twice.
+
+## Checkpoint 269
+
+`DerivedSite.receiver` and `DerivedSite.finish` allow the caller's
+marker to vary while keeping dispatch in the original checked context.
+A marked direct operand still needs only the inline body. The shared
+`PendingCall` has the same parameters as before.
+
+## Checkpoint 270
+
+`ScanCases.translate` handles every field before the general marked
+case. A derived read uses the recovered site, callable registration,
+receiver conversion absence and direct operand proof. The remaining
+`convertedCall` obligation covers computed receivers under the field
+marker and inlining on the translated term. The control consumes the
+marked result through the enclosing conversion.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

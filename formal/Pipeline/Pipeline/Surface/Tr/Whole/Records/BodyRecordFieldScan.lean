@@ -416,6 +416,56 @@ private theorem noStoredIndex {fs : List Check.Field}
     rw [h] at absent
     contradiction
 
+/-- Dispatch and receiver layout come from the same checked field
+whether or not its result needs a conversion. -/
+theorem DerivedRun.site
+    (run : DerivedRun d b e f raw mid)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.field e f) s))) :
+    1 < n - BodyLimits.Failure.charge c s ∧
+    ∃ id key σ, DerivedSite c d b e f raw mid (depth-1)
+      (n - BodyLimits.Failure.charge c s - 1) id key σ := by
+  obtain ⟨v,u,id,name,fs,key,expr,ty,row,miss,lookup,note,hit⟩ := run.read here selected scan
+  obtain ⟨room,passed⟩ := getterBudget scan hit
+  have base := here.operandRead selected trivial expr (fun slot => slot.field)
+  have read : c.checkTy e.sp = .ok (.def_ id) := by rw [Cx.checkTy,base,ty]; rfl
+  have tables := ((BodyHistory.Pass.Safe.noteRes _ _).tables note).trans (here.tables selected)
+  have decl := (tables.rows id (Array.getElem?_eq_some_iff.mp row).1).trans row
+  obtain ⟨a,same,child,_⟩ := passed.2
+  obtain ⟨_,σ,layout⟩ := scannedSiteLayout same child read
+  exact ⟨room,id,key,σ,⟨_,_,_,_,expr,ty,row,miss,lookup,note,decl⟩,read,layout,hit,passed⟩
+
+/-- In both branches, use the same caller marker for the receiver,
+the inlined body and the surrounding field. -/
+theorem DerivedSite.project {k id key σ} {mark : Option (Nat × Nat × Nat)}
+    (site : DerivedSite c d b e f raw mid depth k id key σ)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (call : DerivedCall Φ Γ {c with met := mark} k id e f key σ τ) :
+    ∃ a, tr (k+1) Φ Γ {c with met := mark} (.mk (.field e f) s) = .ok ⟨τ,a⟩ := by
+  obtain ⟨_,_,_,fs,_,_,_,miss,_,_,decl⟩ := site.checked
+  obtain ⟨safe,fields,tuple⟩ := recordLayout here decl site.layout
+  obtain ⟨ts,rfl,mapped,_⟩ := BodyStmt.Guard.tupleLayout tuple
+  let cx := {c with met := mark}
+  change DerivedCall Φ Γ cx k id e f key _ τ at call
+  obtain ⟨method,tm,translated,y,done⟩ := call
+  have read : cx.checkTy e.sp = .ok (.def_ id) := site.base
+  change readsHandler cx (.def_ id) = .ok () at safe
+  change cx.structFields (.def_ id) = .ok fs at fields
+  have rows : fs.mapM (cx.lay ·.ty) = .ok ts := (mappedFields fs).trans mapped
+  have skip' : cx.wantAtRec cx.unit s = none ∨ cx.met = some (cx.unit,s.lo,s.hi) := skip
+  refine ⟨y,?_⟩
+  change tr (k+1) Φ Γ cx _ = _
+  rw [tr.eq_def]
+  rcases skip' with plain | marked
+  · simp only [plain,Bind.bind,Except.bind,read,safe,fields,rows,
+      noStoredIndex miss,method,translated,done]
+  have off : (cx.met != some (cx.unit,s.lo,s.hi)) = false := by rw [marked]; simp
+  simp only [off,Bool.false_eq_true,↓reduceIte,Bind.bind,Except.bind,read,safe,
+    fields,rows,noStoredIndex miss,method,translated,done]
+  split <;> rfl
+
 theorem scannedDerived
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
@@ -426,25 +476,13 @@ theorem scannedDerived
       DerivedSite c d b e f raw mid (depth-1) (n-1) id key σ →
       DerivedCall Φ Γ c (n-1) id e f key σ τ) :
     BodyExpr.Ready n Φ Γ c (.mk (.field e f) s) τ := by
-  obtain ⟨v,u,id,name,fs,key,expr,ty,row,miss,lookup,note,hit⟩ := run.read here selected scan
-  obtain ⟨room,passed⟩ := fieldCallScan scan plain hit
-  have base := here.operandRead selected trivial expr (fun slot => slot.field)
-  have read : c.checkTy e.sp = .ok (.def_ id) := by rw [Cx.checkTy,base,ty]; rfl
-  have tables := ((BodyHistory.Pass.Safe.noteRes _ _).tables note).trans (here.tables selected)
-  have decl := (tables.rows id (Array.getElem?_eq_some_iff.mp row).1).trans row
-  obtain ⟨a,same,child,_⟩ := passed.2
-  obtain ⟨_,σ,layout⟩ := scannedSiteLayout same child read
-  obtain ⟨safe,fields,tuple⟩ := recordLayout here decl layout
-  obtain ⟨ts,rfl,mapped,_⟩ := BodyStmt.Guard.tupleLayout tuple
-  obtain ⟨method,tm,translated,y,done⟩ := call (id := id) (key := key) room
-    ⟨⟨_,_,_,_,expr,ty,row,miss,lookup,note,decl⟩,read,layout,hit,passed⟩
-  refine BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction) ⟨y,?_⟩
-  cases n with
-  | zero => contradiction
-  | succ n =>
-    rw [tr,plain]
-    simp only [Nat.succ_sub_one] at translated done
-    simp only [Bind.bind,Except.bind,read,safe,fields,(mappedFields fs).trans mapped,
-      noStoredIndex miss,method,translated,done]
+  have paid := run.site here selected scan
+  simp only [BodyLimits.Failure.charge,plain,Option.isSome_none,Bool.false_eq_true,
+    ↓reduceIte,Nat.sub_zero] at paid
+  obtain ⟨room,id,key,σ,site⟩ := paid
+  apply BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
+  have projected := site.project (Φ := Φ) (mark := c.met) here (.inl plain) (call room site)
+  rw [Nat.sub_add_cancel (by omega : 1 ≤ n)] at projected
+  exact projected
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

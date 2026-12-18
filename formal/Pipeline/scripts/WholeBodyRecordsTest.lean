@@ -2261,7 +2261,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
       ∀ a : Tm Φ Γ σ, tr k Φ Γ c x = .ok ⟨σ,a⟩ →
         ∃ z, inlineFn k Φ Γ c key (some ⟨σ,a⟩) (some x) [] = .ok ⟨τ,z⟩) :
     DerivedCall Φ Γ c k id x f key σ τ := by
-  refine site.finish roots here ?_
+  refine site.finish (mark := c.met) roots here ?_
   intro _ ps sig
   exact ⟨fun absent => (absent direct).elim,invoke sig⟩
 
@@ -2272,7 +2272,7 @@ example {c : Cx} {s : Span} {e : SExpr} {f : Ident} {d n key}
     (plain : c.wantAtRec c.unit s = none)
     (hit : c.resAtRec c.unit f.span = some (.fn key)) :
     BodyLimits.Scanned d (BodyStmt.scanCx c) n (.value e) :=
-  ((fieldResolution scan).2.1 plain hit).1
+  (fieldCallScan scan plain hit).2.1
 
 -- Each function field consumes one unit even when its receiver
 -- is another getter. The innermost value retains the caller's scan.
@@ -2325,9 +2325,66 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     (site : DerivedSite c d b x f raw mid depth (n+1) id key σ)
     (go : SmallerValues rs Φ Γ c d) :
     DerivedCall Φ Γ c (n+1) id x f key σ τ := by
-  refine site.finish roots here ?_
+  refine site.finish (mark := c.met) roots here ?_
   intro free ps sig
   exact laws.pending here (by omega) scan plain (by omega) site free sig go
+
+-- A destination spends one unit before getter dispatch. Both jobs
+-- must still have room at the common remaining budget.
+example {c : Cx} {s : Span} {e : SExpr} {f : Ident} {d n key dst}
+    (scan : BodyLimits.Scanned (d+1) (BodyStmt.scanCx c) (n+2)
+      (.value (.mk (.field e f) s)))
+    (hit : c.wantAtRec c.unit s = some dst)
+    (keyed : c.resAtRec c.unit f.span = some (.fn key)) :
+    0 < n ∧ FieldCall d c n e f key := by
+  simpa [BodyLimits.Failure.charge,hit] using getterBudget scan keyed
+
+-- The marked branch recovers a checked site at the reduced budget.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b x f s w raw mid result after fuel Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1)
+      (.value (.mk (.field x f) s)))
+    (hit : c.wantAtRec c.unit s = some dst)
+    (run : DerivedRun d b x f raw mid) :
+    1 < n ∧ ∃ id key σ, DerivedSite c d b x f raw mid (depth-1) (n-1) id key σ := by
+  simpa [BodyLimits.Failure.charge,hit] using run.site here roots scan
+
+-- Mark the field span, keeping the receiver and call in that context.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x f s w raw mid result after fuel Γ c τ depth n id key σ}
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
+    (site : DerivedSite c d b x f raw mid depth n id key σ)
+    (call : DerivedCall Φ Γ {c with met := some (c.unit,s.lo,s.hi)} n id x f key σ τ) :
+    ∃ a, tr (n+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)}
+      (.mk (.field x f) s) = .ok ⟨τ,a⟩ :=
+  site.project here (.inr rfl) call
+
+-- The field conversion marker leaves a direct receiver readable.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x f s w raw mid result after fuel Γ c τ depth k id key σ}
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (site : DerivedSite c d b x f raw mid depth k id key σ)
+    (direct : DirectOperand b x) :
+    ∃ a, tr k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x = .ok ⟨σ,a⟩ :=
+  site.receiver roots here (direct.receiver (site.receiverPlain roots here))
+
+-- The getter branch produces the marked term consumed by conversion.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x f s w raw mid result after fuel Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (laws : ScanCases rs Φ)
+    (fits : n+1 ≤ fuel) (hit : c.wantAtRec c.unit s = some dst)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1) (.value (.mk (.field x f) s)))
+    (run : DerivedRun d b x f raw mid) (go : SmallerValues rs Φ Γ c d) :
+    ∃ a, trAt (n+2) Φ Γ c τ (.mk (.field x f) s) = .ok a := by
+  have inner := laws.markedGetter roots here fits scan hit go run
+  exact (here.converted (Φ := Φ) roots trivial hit inner).2
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -3985,6 +4042,9 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ScanCases.translate, ``ScanCases.atValue, ``ScanCases.atMatch,
     ``fieldRun, ``fieldValue, ``scannedField,
     ``fieldResolution,
+    ``getterBudget,
+    ``DerivedRun.site,
+    ``DerivedSite.project,
     ``ValueBranch.sourceRun, ``ValueBranch.atExpected, ``closePayloadArms, ``closeOrderedArms,
     ``booleanArms,
     ``valueRoom, ``scannedSelf,
@@ -4204,6 +4264,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``DerivedSite.operand,
     ``DerivedSite.receiverReady,
     ``ScanCases.pending,
+    ``ScanCases.markedGetter,
     ``Visit.following, ``Visit.pathRead,
     ``Visit.finalPathWrite, ``scannedGeneric,
     ``Visit.writtenAt, ``Visit.namedRead,

@@ -290,11 +290,12 @@ theorem DirectOperand.receiver (direct : DirectOperand b e)
   | path seen => exact .path seen free
 
 theorem DerivedSite.receiver {k j id : Nat} {key : String} {σ : Ty}
+    {mark : Option (Nat × Nat × Nat)}
     (site : DerivedSite c d b e f raw mid j k id key σ)
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
     (direct : DirectReceiver b c e) :
-    ∃ a, tr k Φ Γ c e = .ok ⟨σ,a⟩ := by
+    ∃ a, tr k Φ Γ {c with met := mark} e = .ok ⟨σ,a⟩ := by
   obtain ⟨v,u,_,_,run,ty,_,_,_,note,_⟩ := site.checked
   obtain ⟨i,r,m,eq,trace⟩ := BodyExpr.traceExpr run
   have rawTy : r = v := trace.resultEq.symm
@@ -312,7 +313,7 @@ theorem DerivedSite.receiver {k j id : Nat} {key : String} {σ : Ty}
       rw [base] at layout
       cases layout.symm.trans lay
       obtain ⟨_,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom site.scan.1).2)
-      exact ⟨_,BodyExpr.receiver plain read bound⟩
+      exact ⟨_,BodyExpr.receiver (cx := {c with met := mark}) plain read bound⟩
   | path seen plain =>
     have later := (bodyInterval trace).trans
       (((BodyHistory.Pass.Safe.noteRes _ _).progress (b := true) note).during.trans
@@ -321,7 +322,7 @@ theorem DerivedSite.receiver {k j id : Nat} {key : String} {σ : Ty}
     have free : k - BodyLimits.Failure.charge c pos = k := by
       simp [BodyLimits.Failure.charge,plain]
     rw [← free]
-    refine (localValue c.met here.frame seen trace.body layout later ?_ site.scan.1 (.inl plain)).1
+    refine (localValue mark here.frame seen trace.body layout later ?_ site.scan.1 (.inl plain)).1
     intro off
     obtain ⟨_,inner,meet,_⟩ := trace.continuation
     have same := (resOwner note).trans ((expectedOwner meet).trans (innerOwner trace.body inner))
