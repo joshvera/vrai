@@ -772,10 +772,12 @@ nested conversion in the fixed-width operand on each side of a literal.
 `Want.binaryWalk` dispatches all 21 binary operators.
 
 `Want.unframed` exhausts the checker syntax and uses `checkedRhsForm`
-to exclude non-values and generic paths without a member. The remaining
-interior intervals in `Want.Pending` are paths, generic members,
-struct literals, calls, methods and unguarded matches. This enumeration
-concerns only the interval before the outer stamp. Only the initializer's children are disjoint from the protected address.
+to exclude non-values and generic paths without a member. `Want.below`
+supplies the smaller checker calls to `pathReference` and `matchOperands`.
+The gate reads a converted local at the end of a match arm under both owners.
+The remaining interior intervals in `Want.Pending` are generic members,
+struct literals, calls and methods. Only the initializer's children are
+disjoint from the protected address.
 The whole-expression induction needs disjointness of the root as well.
 [`Want.origin`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtWant.lean)
 separates a later write from a destination already visible at entry and

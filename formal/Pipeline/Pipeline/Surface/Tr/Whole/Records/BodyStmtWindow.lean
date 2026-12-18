@@ -488,7 +488,16 @@ theorem binaryWalk {op l r} (rules : LocalRules k)
   | lt | gt | ge | xor | shl | shr =>
     exact (pair (.inl ⟨_,by constructor⟩)).elim
 
+/-- The checker can change mode below a path or a pattern. Use the
+completed induction only for smaller bodies, with their actual mode. -/
+theorem below (r : Address) (le : n+3 ≤ checkDepth) :
+    BodyExpr.Ordinary.Below (wantPolicy r) r n :=
+  fun mode i small => BodyExpr.Ordinary.intrinsic
+    (BodyQuant.wantPassive r) (BodyQuant.wantValues r) mode i (by omega)
+
 inductive FramedBody : SExpr → Prop where
+  | path {p sp} : FramedBody (.mk (.path p) sp)
+  | match_ {x arms sp} : FramedBody (.mk (.match_ x arms) sp)
   | binary {op l r sp} : FramedBody (.mk (.binary op l r) sp)
   | conditional {test yes other sp} : FramedBody (.mk (.if_ test yes (some other)) sp)
   | scope {e : SExpr} : ScopedBody e → FramedBody e
@@ -496,9 +505,26 @@ inductive FramedBody : SExpr → Prop where
   | collection {s : Span} (lit : BodyLayout.CollectionLiteral) : FramedBody (.mk lit.kind s)
 
 theorem FramedBody.walk (shape : FramedBody e) (rules : LocalRules k)
-    (src : Good k e.k) (le : d ≤ checkDepth) :
+    (src : Good k e.k) (depth : d+2 ≤ checkDepth) :
     Walks (wantPolicy k.key) k (Check.exprBodyAt d e w) := by
+  have le : d ≤ checkDepth := by omega
   cases shape with
+  | path =>
+    cases d with
+    | zero => rw [Check.exprBodyAt]; exact Walks.failure _
+    | succ d =>
+      exact BodyExpr.Ordinary.pathReference (below _ depth)
+        (BodyQuant.wantPassive _) (BodyQuant.wantValues _)
+  | @match_ x arms sp =>
+    cases d with
+    | zero => rw [Check.exprBodyAt]; exact Walks.failure _
+    | succ d =>
+      obtain ⟨subject,rows⟩ := Good.takeExprKind_match_ src
+      refine BodyExpr.Ordinary.matchOperands (arms := arms.map (·,none)) (below _ depth)
+        (BodyQuant.wantPassive _) (BodyQuant.wantValues _) subject ?_ (.inr ⟨arms,rfl,rfl⟩)
+      intro row mem
+      obtain ⟨arm,member,rfl⟩ := List.mem_map.mp mem
+      exact ⟨rows _ member,fun _ h => by contradiction⟩
   | binary => exact binaryWalk rules src le
   | conditional => exact conditionalWalk rules src le
   | scope h => exact h.walk rules src le

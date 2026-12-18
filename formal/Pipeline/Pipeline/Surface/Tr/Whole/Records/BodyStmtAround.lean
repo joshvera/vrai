@@ -66,7 +66,7 @@ theorem Window.intervals (ph : Phases h) (selected : BodyLimits.roots st = .ok r
   obtain ⟨done,last⟩ := Walks.leave (BodyQuant.wantPassive r) leave endScope
   refine ⟨.seq pre (.seq first before),.seq after (.seq last (post done)),?_⟩
   intro shape i v m depth bodyRun
-  have small : i ≤ checkDepth := Nat.le_trans (by omega : i ≤ checkDepth-1) (by decide)
+  have small : i+2 ≤ checkDepth := by omega
   exact (shape.walk rules src small bodyRun ready).2
 
 theorem alongPath (witness : History g model st) (selected : BodyLimits.roots st = .ok rs)
@@ -102,12 +102,10 @@ theorem alongPath (witness : History g model st) (selected : BodyLimits.roots st
 
 /-- Successful non-leaf initializers still needing an interior interval. -/
 inductive Unframed : ExprKind → Prop where
-  | path {p} : Unframed (.path p)
   | generic {p ts name} : Unframed (.genericPath p ts (some name))
   | struct {p ts fs base} : Unframed (.struct p ts fs base)
   | call {fn args} : Unframed (.call fn args)
   | method {recv name args} : Unframed (.method recv name args)
-  | match_ {subj arms} : Unframed (.match_ subj arms)
 
 theorem unframed (run : (Check.exprAt d e w).run z = .ok (x,u))
     (nonleaf : ¬ RhsLeaf e) (other : ¬ FramedBody e) : Unframed e.k := by
@@ -140,7 +138,9 @@ theorem unframed (run : (Check.exprAt d e w).run z = .ok (x,u))
   | unary | range | field | component | index =>
     exact (other (.operands (by constructor <;> trivial))).elim
   | binary => exact (other .binary).elim
-  | path | struct | call | method | match_ => constructor
+  | path => exact (other .path).elim
+  | match_ => exact (other .match_).elim
+  | struct | call | method => constructor
 
 /-- An interior outside the framed cases remains a separate expression obligation.
 The schedule and local rules are derived independently for each owner. -/

@@ -1109,6 +1109,25 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
           (cx.tyAtRec 0 nested.sp).isSome && (cx.tyAtRec 0 last.sp).isSome do
         throw <| IO.userError "flattened initializer stamped the wrong operands"
   IO.println "Checked actual operand stamps inside logical, arithmetic and typed chains"
+  let matchSite : Span := ⟨1500,1570⟩
+  let convert : Span := ⟨1534,1538⟩
+  let ref : SExpr := .mk (.path (name "inner" ⟨1542,1547⟩)) ⟨1542,1547⟩
+  let body : SExpr := .mk (.block (.mk [typed "inner" 1514 "Nat" convert] ref
+    ⟨1512,1550⟩)) ⟨1512,1550⟩
+  let expr : SExpr := .mk (.match_ (.mk (.bool true) ⟨1502,1506⟩)
+    [.mk (.mk .wild ⟨1508,1509⟩) body ⟨1508,1550⟩]) matchSite
+  let .ok () := sites expr | throw <| IO.userError "match and path sites overlap"
+  for mono in [false,true] do
+    let initial := { seed with
+      inMono := mono
+      body := { ctx := .action, hasSelf := true, selfTy := .int } }
+    let .ok (_,inside) := (Check.exprBodyAt 32 expr none).run initial
+      | throw <| IO.userError "match initializer failed to check"
+    let cx := Cx.forCall inside 0 "test" "test"
+    unless cx.wantAtRec 0 convert == some .nat && (cx.wantAtRec 0 matchSite).isNone &&
+        (cx.wantAtRec 0 ref.sp).isNone && cx.tyAtRec 0 ref.sp == some .nat do
+      throw <| IO.userError "match or path changed the nested destination"
+  IO.println "Checked match initializer and local path conversion slots"
   let pair : SExpr := .mk (.tuple [.mk (.bool true) ⟨804,808⟩,.mk (.bool false) ⟨809,814⟩]) ⟨803,815⟩
   let seq : SExpr := .mk (.seq [pair]) ⟨802,816⟩
   let idx : SExpr := .mk (.index seq (.mk (.int 0) ⟨817,818⟩)) ⟨802,819⟩
@@ -1188,6 +1207,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Want.typedWalk,
   ``BodyStmt.Want.pairedWalk, ``BodyStmt.Want.binaryWalk,
   ``BodyStmt.Want.unframed,
+  ``BodyStmt.Want.below,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
