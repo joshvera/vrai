@@ -737,29 +737,6 @@ private theorem Visit.armFacts {caller : Cx} {mark xs v u}
     (BodyExpr.exprPreserves expr).2.1.trans here.frame.unit,
     (here.path.reflectsLocals selected here.clear).restore (BodyExpr.exprPreserves expr).1⟩
 
-open BodyHistory in
-/-- Reconcile the ordered translator's actual result with the checker's
-source row, including retries that bind a later alternative. -/
-theorem QueueAt.orderedRow {caller : Cx} {mark xs k p body pos rest v u σ} {r : PRes Φ}
-    (selected : BodyLimits.roots st = .ok rs)
-    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ caller τ)
-    (context : c = {caller with met := mark}) (fits : n ≤ fuel)
-    (expr : (Check.exprAt d e none).run b = .ok (v,u))
-    (layout : Front.lay c.st Front.layDepth v.ty = some σ)
-    (path : QueueAt c.deeper v.ty (fun _ => varAt (Φ := Φ) (c.temp "ms") σ)
-      n xs (k+1) (.mk p body pos :: rest))
-    (scan : BodyLimits.pattern c false k v.ty p = .ok ())
-    (hit : matchPat .testing k c.deeper p v.ty σ (fun _ => varAt (c.temp "ms") σ) = .ok r) :
-    ∃ orig a m hint, _root_.Surface.Arm.mk orig body pos ∈ xs ∧ Route p k n orig ∧
-      BodyExpr.RowAt d xs v.ty raw.ty u w orig body a m hint ∧ ReflectsLocals m r.cx := by
-  obtain ⟨orig,mem,route⟩ := path.route (.head _) .here
-  obtain ⟨schedule,state,ty,tables,registry,_,clear,unit,room,home,before⟩ :=
-    here.armFacts selected context expr
-  obtain ⟨a,m,hint,row,indices⟩ :=
-    BodyStmt.MatchRhs.checkedRow schedule state.1 ty state.2 tables mem
-  exact ⟨orig,a,m,hint,mem,route,row,row.orderedLocals before route (by omega)
-    indices home registry unit clear (.inl rfl) layout scan hit⟩
-
 open BodyStmt.MatchRhs in
 /-- A flat branch uses the row selected by the successful constructor
 probe. The installed field names are the ones visible to its body. -/
@@ -833,6 +810,60 @@ private theorem Visit.rowFrame {caller : Cx} {mark xs v u pat body a m hint}
     · rw [lex,same]; exact here.frame.scope.visible
   cases enter
   exact ⟨atQ.unit,atQ.owner,atQ.active,atQ.recording,⟨atQ.scope.receiver,atQ.scope.visible⟩⟩
+
+open BodyStmt.MatchRhs.Sibling in
+/-- Reconcile the ordered translator's actual result with the checker's
+source row, including retries that bind a later alternative. -/
+theorem QueueAt.orderedRow {caller : Cx} {mark xs k p body pos rest v u σ} {r : PRes Φ}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ caller τ)
+    (context : c = {caller with met := mark}) (fits : n ≤ fuel)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (layout : Front.lay c.st Front.layDepth v.ty = some σ)
+    (path : QueueAt c.deeper v.ty (fun _ => varAt (Φ := Φ) (c.temp "ms") σ)
+      n xs (k+1) (.mk p body pos :: rest))
+    (scan : BodyLimits.pattern c false k v.ty p = .ok ())
+    (hit : matchPat .testing k c.deeper p v.ty σ (fun _ => varAt (c.temp "ms") σ) = .ok r) :
+    ∃ orig a m hint, _root_.Surface.Arm.mk orig body pos ∈ xs ∧ Route p k n orig ∧
+      BodyExpr.RowAt d xs v.ty raw.ty u w orig body a m hint ∧
+      BodyStmt.Frame m (BodyStmt.letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx ∧
+      ReflectsLocals m r.cx := by
+  obtain ⟨orig,mem,route⟩ := path.route (.head _) .here
+  obtain ⟨schedule,state,ty,tables,registry,_,clear,unit,room,home,before⟩ :=
+    here.armFacts selected context expr
+  obtain ⟨a,m,hint,row,indices⟩ :=
+    BodyStmt.MatchRhs.checkedRow schedule state.1 ty state.2 tables mem
+  have start := here.rowFrame context expr row
+  have scope := (here.path.matchSpace selected).scope
+  have fresh : BodyExpr.MatchScope c := by
+    rw [context]
+    exact ⟨scope.active,scope.separate,scope.spare,scope.self,scope.locals,scope.flat⟩
+  have unused : c.temp "ms" ∉ c.live := by
+    rw [context]
+    exact (here.path.matchSpace selected).unused _
+  have kept : BodyStmt.Frame a (Γ.extend (c.temp "ms") σ) c := by
+    apply start.preserve
+    intro x live
+    have ne : x ≠ c.temp "ms" := fun eq => unused (eq ▸ live)
+    simp [TyEnv.extend,ne]
+  have opened : BodyStmt.Frame a (Γ.extend (c.temp "ms") σ) c.deeper :=
+    ⟨kept.unit,kept.owner,kept.active,kept.recording,⟨kept.scope.receiver,kept.scope.visible⟩⟩
+  obtain ⟨_,_,_,_,_,_,_,_,entered⟩ := row.start
+  have empty : locals a = [] := by cases entered; rfl
+  obtain ⟨_,run⟩ := row.pattern
+  obtain ⟨j,_,_,_,origin,blank,check,look,agree⟩ := route.checked empty run (by omega)
+    indices.state indices.input start.unit indices.tables registry unit clear scan
+  obtain ⟨initial,exported⟩ := installed run origin blank empty
+    ((patternFrame check).1.trans (origin.trans (patternFrame run).1.symm)) agree
+  obtain ⟨r',matched,ok⟩ := BodyStmt.Guard.checked c j check look (c := c.deeper)
+    (v := fun _ => varAt (Φ := Φ) (c.temp "ms") σ)
+    rfl rfl layout (BodyExpr.msProtected c) BodyStmt.Guard.variableRead scan
+  rw [hit] at matched
+  cases matched
+  obtain ⟨post,_⟩ := ok.postAt (some a.body.scopes.tail)
+    (initial.frame opened) fresh.separate fresh.spare.deeper
+  exact ⟨orig,a,m,hint,mem,route,row,exported.frame post,row.orderedLocals before route (by omega)
+    indices home registry unit clear (.inl rfl) layout scan hit⟩
 
 /-- Both directions of the body scope refer to the same selected row.
 The payload slot and the field lets are installed in translation order. -/
@@ -962,7 +993,9 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
       BodyExpr.RowAt d xs v.ty raw.ty u w orig body start m hint → ArmTrace st d m body hint τ →
       BodyLimits.pattern c false k v.ty p = .ok () →
       matchPat .testing k c.deeper p v.ty σ (fun _ => varAt (c.temp "ms") σ) = .ok (r : PRes Φ) →
-      BodyStmt.Ready r.lets (Γ.extend (c.temp "ms") σ) → ReflectsLocals m r.cx →
+      BodyStmt.Ready r.lets (Γ.extend (c.temp "ms") σ) →
+      BodyStmt.Frame m (BodyStmt.letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx →
+      ReflectsLocals m r.cx →
       PendingArm Φ τ (BodyStmt.letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx k body
 
 /-- The same arm induction applies after paying for a destination.
@@ -982,10 +1015,10 @@ theorem ScanCases.matchTerm {caller : Cx} {mark fee xs} (laws : ScanCases rs Φ)
   · intro _ i r m v last τ eq sub child
     exact (go (by omega) sub (by omega) child).1
   intro v u σ expr layout a same k p body pos rest r path le single passed branch test hit ready
-  obtain ⟨orig,start,m,hint,mem,route,row,back⟩ :=
+  obtain ⟨orig,start,m,hint,mem,route,row,frame,back⟩ :=
     path.orderedRow selected here context (by omega) expr layout test hit
   exact branch.atExpected passed (ordered expr layout same path le single passed mem route row
-    (here.armTrace row) test hit ready back)
+    (here.armTrace row) test hit ready frame back)
 
 /-- Supply the receiver side of the shared call interface locally.
 Only inlining on the very term returned by tr remains external. -/

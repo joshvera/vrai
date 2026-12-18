@@ -3074,6 +3074,14 @@ and tag evidence through marked children and computed overrides. A
 control reserves the match temporary two levels down. Flat read
 preservation now delegates to `BodyExpr.ChainEnv.keep`.
 
+## Checkpoint 302
+
+`QueueAt.orderedRow` now supplies the forward frame as well as
+reverse visibility. Statement replay checks the reached leaf, then
+`Sibling.installed` transports its exports into the source arm. The
+successful test fixes the actual lets and context. The marked retry
+control now checks both scope directions at the recorded body.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
