@@ -2883,6 +2883,13 @@ shared by the receiver and the inlined body. The ordinary proof
 selects the existing marker. The marked control sets it to the field
 span, so dispatch does not charge the conversion twice.
 
+## Checkpoint 269
+
+`DerivedSite.receiver` and `DerivedSite.finish` allow the caller's
+marker to vary while keeping dispatch in the original checked context.
+A marked direct operand still needs only the inline body. The shared
+`PendingCall` has the same parameters as before.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

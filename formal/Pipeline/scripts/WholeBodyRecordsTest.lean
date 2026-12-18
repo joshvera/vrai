@@ -2261,7 +2261,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
       ∀ a : Tm Φ Γ σ, tr k Φ Γ c x = .ok ⟨σ,a⟩ →
         ∃ z, inlineFn k Φ Γ c key (some ⟨σ,a⟩) (some x) [] = .ok ⟨τ,z⟩) :
     DerivedCall Φ Γ c k id x f key σ τ := by
-  refine site.finish roots here ?_
+  refine site.finish (mark := c.met) roots here ?_
   intro _ ps sig
   exact ⟨fun absent => (absent direct).elim,invoke sig⟩
 
@@ -2325,7 +2325,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     (site : DerivedSite c d b x f raw mid depth (n+1) id key σ)
     (go : SmallerValues rs Φ Γ c d) :
     DerivedCall Φ Γ c (n+1) id x f key σ τ := by
-  refine site.finish roots here ?_
+  refine site.finish (mark := c.met) roots here ?_
   intro free ps sig
   exact laws.pending here (by omega) scan plain (by omega) site free sig go
 
@@ -2361,6 +2361,17 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     ∃ a, tr (n+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)}
       (.mk (.field x f) s) = .ok ⟨τ,a⟩ :=
   site.project here (.inr rfl) call
+
+-- The field conversion marker leaves a direct receiver readable.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x f s w raw mid result after fuel Γ c τ depth k id key σ}
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (site : DerivedSite c d b x f raw mid depth k id key σ)
+    (direct : DirectOperand b x) :
+    ∃ a, tr k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x = .ok ⟨σ,a⟩ :=
+  site.receiver roots here (direct.receiver (site.receiverPlain roots here))
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}

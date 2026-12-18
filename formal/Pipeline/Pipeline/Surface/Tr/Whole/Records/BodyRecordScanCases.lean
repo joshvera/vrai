@@ -201,18 +201,19 @@ theorem DerivedSite.receiverReady {f k j id key σ}
   exact go (by omega) sub (by omega) site.scan.1
 
 theorem DerivedSite.finish {f} {k j id : Nat} {key : String} {σ : Ty}
+    {mark : Option (Nat × Nat × Nat)}
     (site : DerivedSite c d b e f raw mid j k id key σ)
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
     (pending : c.wantAtRec c.unit e.sp = none → ∀ {ps}, c.st.callables.get? key = some (.fn ps raw.ty) →
-      PendingCall Φ Γ c b k e key σ τ) :
-    DerivedCall Φ Γ c k id e f key σ τ := by
+      PendingCall Φ Γ {c with met := mark} b k e key σ τ) :
+    DerivedCall Φ Γ {c with met := mark} k id e f key σ τ := by
   obtain ⟨method,ps,sig⟩ := site.dispatch selected here
   have free := site.receiverPlain selected here
   have rest := pending free sig
-  have recv : ∃ base, tr k Φ Γ c e = .ok ⟨σ,base⟩ := by
+  have recv : ∃ base, tr k Φ Γ {c with met := mark} e = .ok ⟨σ,base⟩ := by
     by_cases direct : DirectOperand b e
-    · exact site.receiver selected here (direct.receiver free)
+    · exact site.receiver (mark := mark) selected here (direct.receiver free)
     exact rest.receiver direct
   obtain ⟨base,term⟩ := recv
   exact ⟨method,base,term,rest.invoke base term⟩
@@ -760,7 +761,7 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
     · intro run
       refine scannedDerived selected visit test plain run ?_
       intro id key σ enough site
-      exact site.finish selected visit fun free _ sig =>
+      exact site.finish (mark := c.met) selected visit fun free _ sig =>
         laws.pending visit room test plain enough site free sig go
     intro _ i r m v τ eq sub child
     exact go (by omega) sub (by omega) child
