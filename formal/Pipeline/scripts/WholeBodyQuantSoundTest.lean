@@ -1268,6 +1268,28 @@ private theorem optionalSubsets {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
   exact ⟨ts,ys,read,hit,by rw [size,Listed.powerCount values.ordered,len,
     List.length_cons,List.length_map]⟩
 
+/-- An empty nominal type produces an empty column. Its option will
+still have the absent branch. -/
+private theorem emptyAtomColumn {a : BodyLimits.ScanCx} {c : Cx}
+    {Φ : FnTyEnv} {Γ : TyEnv} {id n : Nat} {name}
+    (same : c.st = a.st) (clear : c.st.opaqueTys = [])
+    (decl : c.st.types[id]? = some ⟨name,.atoms []⟩) :
+    tyVals (n+2) Φ Γ c (.def_ id) .atom = .ok [] := by
+  have vals : Listed.Values 0 a Φ Γ c (.def_ id) :=
+    Listed.Domain.values (Listed.Domain.atoms same clear decl) (.atoms same decl)
+  have lay : Front.lay c.st Front.layDepth (.def_ id) = some .atom := by
+    rw [show Front.layDepth = (Front.layDepth-1)+1 from rfl,Front.lay.eq_def]
+    simp [clear,decl]
+  have scan : BodyLayout.Sizing.ofType a (n+2) .tyVals (.def_ id) = BodyLayout.Sizing.count 0 := by
+    simp only [BodyLayout.Sizing.ofType,← same,decl]; rfl
+  obtain ⟨ts,xs,read,col,size⟩ := vals (n := n+2) (m := 0) lay
+    (by rw [scan]; exact ⟨rfl,by simp [BodyLayout.Sizing.count]⟩)
+  have empty : ts.length = 0 := by
+    rw [col.length]
+    unfold BodyLimits.cap at size
+    omega
+  rwa [List.length_eq_zero_iff.mp empty] at read
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -1336,6 +1358,7 @@ private theorem optionalSubsets {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
     ``scannedCollectionProduct, ``nestedVariantProjection,
     ``typedShadowChildren, ``rangeMapUnionChildren,
     ``Listed.Column.domain, ``Listed.Enumerates.column, ``Listed.Column.option, ``optionalSubsets,
+    ``Listed.Column.length, ``Listed.Values.listed, ``Listed.Domain.values, ``emptyAtomColumn,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

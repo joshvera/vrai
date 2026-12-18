@@ -131,20 +131,60 @@ inductive Direct : Check.Ty → Prop where
   | set {u} : Direct (.set u)
   | map {u v} : Direct (.map u v)
 
-theorem Domain.listed (dom : Domain d a Φ Γ c t) (direct : Direct t) :
-    ListedValues d a Φ Γ c t := by
+/-- The actual output of tyVals, before any enclosing set reorders it.
+Retain the successful scan and its cap even for an empty column. -/
+def Values (d : Nat) (a : ScanCx) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx)
+    (t : Check.Ty) : Prop :=
+  ∀ {n τ m}, Front.lay c.st Front.layDepth t = some τ →
+    Counted d a (Sizing.ofType a n .tyVals t) m →
+    ∃ ts xs, tyVals n Φ Γ c t τ = .ok ts ∧ Column ts xs ∧ cap xs.length = cap m
+
+theorem Column.length (h : Column ts xs) : ts.length = xs.length := by
+  simpa only [List.length_map] using congrArg List.length (h.run (fun _ => none))
+
+theorem Values.listed (values : Values d a Φ Γ c t) : ListedValues d a Φ Γ c t := by
+  intro n τ m lay scan
+  obtain ⟨ts,xs,run,col,count⟩ := values lay scan
+  exact ⟨ts,run,by rw [col.length,count]⟩
+
+/-- Cases where tyVals quotes the domain at the same fuel. Atom
+dispatch also reads the type declaration in both states. -/
+inductive ClosedRoute (a : ScanCx) (c : Cx) : Check.Ty → Prop where
+  | direct {u} : Direct u → ClosedRoute a c u
+  | bool : ClosedRoute a c .bool
+  | atoms {id name labels} (same : c.st = a.st)
+      (decl : c.st.types[id]? = some ⟨name,.atoms labels⟩) : ClosedRoute a c (.def_ id)
+
+theorem Domain.values (dom : Domain d a Φ Γ c t) (route : ClosedRoute a c t) :
+    Values d a Φ Γ c t := by
   intro n τ m lay scan
   cases n with
   | zero => have := scan.size; contradiction
   | succ k =>
     have dispatch : Sizing.ofType a (k+1) .typeDom t = Sizing.ofType a (k+1) .tyVals t := by
-      cases direct <;> rfl
+      cases route with
+      | direct direct => cases direct <;> rfl
+      | bool => rfl
+      | atoms same decl => simp only [Sizing.ofType,← same,decl]; rfl
     rw [← dispatch] at scan
     obtain ⟨term,xs,run,values,count⟩ := dom lay scan
-    obtain ⟨ts,read,len,_⟩ := values.closed "a binder over a type"
-    refine ⟨ts,?_,by rw [len,count]⟩
-    cases direct <;> rw [typeDom.eq_def] at run <;> rw [tyVals.eq_def] <;>
-      simp only [Bool.false_eq_true,↓reduceIte] at run <;> simp only [run] <;> exact read
+    obtain ⟨ts,read,col⟩ := values.column "a binder over a type"
+    refine ⟨ts,xs,?_,col,count⟩
+    rw [typeDom.eq_def] at run
+    rw [tyVals.eq_def]
+    cases route with
+    | direct direct => cases direct <;>
+        simp only [Bool.false_eq_true,↓reduceIte] at run <;> simp only [run] <;> exact read
+    | bool =>
+      simp only [Bool.false_eq_true,↓reduceIte] at run
+      simp only [run]; exact read
+    | atoms _ decl =>
+      simp only [decl,Bool.false_eq_true,↓reduceIte] at run
+      simp only [decl,run]; exact read
+
+theorem Domain.listed (dom : Domain d a Φ Γ c t) (direct : Direct t) :
+    ListedValues d a Φ Γ c t :=
+  Values.listed (dom.values (.direct direct))
 
 theorem Domain.bool : Domain d a Φ Γ c .bool := by
   intro n τ m lay scan

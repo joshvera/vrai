@@ -1,5 +1,13 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 237, keep the column emitted by tyVals
+
+For Boolean, atom, range, set and map types, `Listed.Domain.values`
+connects the successful scan and domain to the exact terms returned
+by `tyVals`. `Values.listed` recovers the existing size result.
+`emptyAtomColumn` checks that a zero-label declaration returns no
+terms. The integration audit verified 197 reports.
+
 ## Checkpoint 236, preserve optional values when taking subsets
 
 `Listed.Column` tracks evaluation, distinct results and quotation
