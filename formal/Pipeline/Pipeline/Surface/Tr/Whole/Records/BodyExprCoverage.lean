@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
 import Pipeline.Surface.Tr.Whole.Records.BodySingleSlots
+import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 
 /-! F0019, #440. Lift expression visits through either checker exit
 while retaining one enclosing statement for all descendants. -/
@@ -146,7 +147,7 @@ theorem Anchored.memberBound {l lo hi incl p j start t mid hint}
       (fun full {_ _} slot => During.rangeContainer full slot)
   exact container.endpoint pos
 
-/-- Sufficient evidence for a complete child check below a value
+/-- Sufficient evidence for a child check below a value
 visit. Each alternative uses the actual checker input. -/
 inductive DirectParent (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat) :
     St → SExpr → Option Check.Ty → Prop where
@@ -176,6 +177,163 @@ inductive DirectParent (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat) :
       (order : MemberOrder (d+3) b l (.mk (.range lo hi incl) p) j start t mid hint)
       (pos : (x = lo ∧ a = mid) ∨ (x = hi ∧ ∃ y, (Check.exprAt d lo (some .int)).run mid = .ok (y,a))) :
       DirectParent rs c d a x (some .int)
+  | probe {i b l r sp w n a t u hint}
+      (parent : ValuePath rs c (i+4) b (.mk (.binary .in_ l r) sp) w n)
+      (order : MemberOrder i b l r d a t u hint) :
+      DirectParent rs c d a l t
+  | container {b l r sp w n j a t u hint}
+      (parent : ValuePath rs c (d+4) b (.mk (.binary .in_ l r) sp) w n)
+      (order : MemberOrder d b l r j a t u hint) :
+      DirectParent rs c d u r hint
+
+section Membership
+open BodyHistory
+variable {l r : SExpr} {j : Nat} {t hint : Option Check.Ty}
+
+/-- The order in a value path names both inputs. Recover the exact end
+of the second operand as well, for either exit of the parent. -/
+def MemberEnd (d : Nat) (b : St) (l r : SExpr) (z : St) : Prop :=
+  ∀ {sp w v out}, (Check.exprBodyAt (d+2) (.mk (.binary .in_ l r) sp) w).run b =
+    .ok (v,out) → out = z
+
+theorem MemberOrder.stages (order : MemberOrder d b l r j a t u hint) :
+    ∃ y z, (Check.exprAt d r hint).run u = .ok (y,z) ∧
+      ((a = b ∧ MemberEnd d b l r z ∧
+        ((∃ p, (Check.exprAt j l t).run b = .ok (p,u)) ∨
+         (j = d+1 ∧ t = some .int ∧ Check.literalSet r = true ∧
+           ∃ p, (Check.exprInnerAt d l (some .int)).run b = .ok (p,u) ∧ Check.isBv p.ty = true))) ∨
+       (u = b ∧ a = z ∧ ∃ p last, (Check.exprAt j l t).run z = .ok (p,last) ∧
+         MemberEnd d b l r last)) := by
+  cases order with
+  | bits literal inner width rhs =>
+    refine ⟨_,_,rhs,.inl ⟨rfl,?_,.inr ⟨rfl,rfl,literal,_,inner,width⟩⟩⟩
+    intro sp w v out body
+    rw [Check.exprBodyAt.eq_def] at body
+    simp only [_root_.Surface.Expr.k] at body
+    rw [Check.binaryAt.eq_def] at body
+    simp only [literal,↓reduceIte,Check.probeTy,StateT.run_bind,inner,okBind,width,pure_bind,rhs] at body
+    cases body; rfl
+  | ints literal lhs rhs =>
+    refine ⟨_,_,rhs,.inl ⟨rfl,?_,.inl ⟨_,lhs⟩⟩⟩
+    rw [Check.exprAt] at lhs
+    obtain ⟨raw,_,inner,meet⟩ := bindRun lhs
+    have width : Check.isBv raw.ty = false := by
+      have compat := (expectedResult meet).1 _ rfl
+      generalize raw.ty = ty at *
+      cases ty <;> first | rfl | contradiction
+    intro sp w v out body
+    rw [Check.exprBodyAt.eq_def] at body
+    simp only [_root_.Surface.Expr.k] at body
+    rw [Check.binaryAt.eq_def] at body
+    simp only [literal,↓reduceIte,Check.probeTy,StateT.run_bind,inner,okBind,width,
+      Bool.false_eq_true,meet,pure_bind,rhs] at body
+    cases body; rfl
+  | context other ctx lhs rhs =>
+    refine ⟨_,_,rhs,.inl ⟨rfl,?_,.inl ⟨_,lhs⟩⟩⟩
+    intro sp w v out body
+    rw [Check.exprBodyAt.eq_def] at body
+    simp only [_root_.Surface.Expr.k] at body
+    rw [Check.binaryAt.eq_def] at body
+    dsimp only at body
+    rw [ite_eq_right other] at body
+    rw [StateT.run_bind,ctx,okBind] at body
+    simp only [↓reduceIte,StateT.run_bind,okBind,lhs,rhs] at body
+    cases body; rfl
+  | container other ctx rhs elem lhs =>
+    refine ⟨_,_,rhs,.inr ⟨rfl,rfl,_,_,lhs,?_⟩⟩
+    intro sp w v out body
+    rw [Check.exprBodyAt.eq_def] at body
+    simp only [_root_.Surface.Expr.k] at body
+    rw [Check.binaryAt.eq_def] at body
+    dsimp only at body
+    rw [ite_eq_right other] at body
+    rw [StateT.run_bind,ctx,okBind] at body
+    simp only [↓reduceIte,StateT.run_bind,okBind,Bool.false_eq_true,rhs,elem,lhs] at body
+    cases body; rfl
+
+open BodyHistory.Slots BodyLayout.Operand
+local notation "walk" => BodyLimits.Occurrence.visit
+
+/-- A full probe runs first for a contextual domain and last when the
+domain supplies its type. The bit-vector probe uses the inner rule. -/
+theorem During.memberProbe {y z post} (full : Bool)
+    (rhs : (Check.exprAt d r hint).run u = .ok (y,z))
+    (steps : (a = b ∧ MemberEnd d b l r z ∧
+        ∃ p, (Check.exprAt j l t).run b = .ok (p,u)) ∨
+      (u = b ∧ a = z ∧ ∃ p last, (Check.exprAt j l t).run z = .ok (p,last) ∧
+        MemberEnd d b l r last))
+    (slot : Nested j a l t x post) :
+    During b (.mk (.binary .in_ l r) sp)
+      (if full then Check.exprAt (d+4) (.mk (.binary .in_ l r) sp) w
+       else Check.exprInnerAt (d+3) (.mk (.binary .in_ l r) sp) w) x post := by
+  have pair : Pair l r (.mk (.binary .in_ l r) sp) := .binary
+  apply encloseEither full (sites := fun n => walk n (.expr l) >>= fun _ => walk n (.expr r))
+    (by rintro (_|i) s z miss <;> cases miss <;> rfl) (fun _ => pair.walks)
+    (fun n => Cost.seq (slot.cost n) growsVisit)
+  intro n m v out h active room body
+  obtain ⟨left,right⟩ := room.split (slot.cost n) growsVisit
+  have apart : ∀ {q : Focus}, q.key.span = x.sp → Good q r :=
+    fun eq => child.expr (d := n) fun _ => by rw [eq]; exact right.none growsVisit
+  rcases steps with ⟨rfl,finish,_,lhs⟩ | ⟨rfl,rfl,_,_,lhs,finish⟩
+  · rw [finish body]
+    obtain ⟨saved,snap⟩ := slot.keep h active left lhs
+    exact ⟨((Slots.step d).exprAt _ _ (apart rfl) saved rhs).1,snap⟩
+  · rw [finish body]
+    have pre := ((Slots.step d).exprAt _ _ (apart rfl) h rhs).1
+    exact slot.keep pre ((((Pass.step d).exprAt _ _).run (b := true) rhs).record.trans active) left lhs
+
+theorem Anchored.memberProbe
+    (parent : Anchored rs c (d+4) b (.mk (.binary .in_ l r) sp) w)
+    (order : MemberOrder d b l r j a t u hint) :
+    Anchored rs c j a l t := by
+  obtain ⟨_,_,rhs,steps⟩ := order.stages
+  rcases steps with ⟨rfl,finish,⟨_,lhs⟩ | ⟨rfl,rfl,literal,_,inner,bits⟩⟩ |
+    ⟨rfl,rfl,_,_,lhs,finish⟩
+  · exact (parent.descend (fun _ => ⟨_,_,lhs⟩) fun full {_ _} slot =>
+      During.memberProbe full rhs (.inl ⟨rfl,finish,_,lhs⟩) slot).anchored
+  · cases d with
+    | zero => rw [Check.exprInnerAt] at inner; contradiction
+    | succ d => exact parent.bitProbe literal inner bits
+  · exact (parent.descend (fun _ => ⟨_,_,lhs⟩) fun full {_ _} slot =>
+      During.memberProbe full rhs (.inr ⟨rfl,rfl,_,_,lhs,finish⟩) slot).anchored
+
+/-- The domain always receives a full check, even when the preceding
+probe stops at the inner write or translation selects set entries. -/
+theorem During.memberContainer {post} (full : Bool)
+    (order : MemberOrder d b l r j a t u hint)
+    (slot : Nested d u r hint x post) :
+    During b (.mk (.binary .in_ l r) sp)
+      (if full then Check.exprAt (d+4) (.mk (.binary .in_ l r) sp) w
+       else Check.exprInnerAt (d+3) (.mk (.binary .in_ l r) sp) w) x post := by
+  have pair : Pair l r (.mk (.binary .in_ l r) sp) := .binary
+  apply encloseEither full (sites := fun n => walk n (.expr l) >>= fun _ => walk n (.expr r))
+    (by rintro (_|i) s z miss <;> cases miss <;> rfl) (fun _ => pair.walks)
+    (fun n => Cost.seq growsVisit (slot.cost n))
+  intro n m v out h active room body
+  obtain ⟨left,right⟩ := room.split growsVisit (slot.cost n)
+  have apart : ∀ {q : Focus}, q.key.span = x.sp → Good q l :=
+    fun eq => child.expr (d := n) fun _ => by rw [eq]; exact left.none growsVisit
+  obtain ⟨_,_,rhs,steps⟩ := order.stages
+  rcases steps with ⟨_,finish,first⟩ | ⟨rfl,_,_,_,lhs,finish⟩
+  · rw [finish body]
+    rcases first with ⟨_,lhs⟩ | ⟨_,_,_,_,inner,_⟩
+    · have pre := ((Slots.step j).exprAt _ _ (apart rfl) h lhs).1
+      exact slot.keep pre ((((Pass.step j).exprAt _ _).run (b := true) lhs).record.trans active) right rhs
+    · have frame := intrinsicInterval inner (Index.Good.some (Index.Nominal.scalar (by trivial)))
+      exact slot.keep (frame.safe (apart rfl) h) (frame.progress.record.trans active) right rhs
+  · rw [finish body]
+    obtain ⟨saved,snap⟩ := slot.keep h active right rhs
+    exact ⟨((Slots.step j).exprAt _ _ (apart rfl) saved lhs).1,snap⟩
+
+theorem Anchored.memberContainer
+    (parent : Anchored rs c (d+4) b (.mk (.binary .in_ l r) sp) w)
+    (order : MemberOrder d b l r j a t u hint) :
+    Enclosed rs c d u r hint := by
+  obtain ⟨_,_,rhs,_⟩ := order.stages
+  exact parent.descend (fun _ => ⟨_,_,rhs⟩) fun full {_ _} slot =>
+    During.memberContainer full order slot
+
+end Membership
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
   intro edge
@@ -189,5 +347,9 @@ theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d
   | item parent pos => exact gap.missing ((gap.parents (by omega) parent).item pos).anchored
   | memberBound parent order pos =>
     exact gap.missing ((gap.parents (by omega) parent).memberBound order pos).anchored
+  | probe parent order =>
+    exact gap.missing ((gap.parents (by cases order <;> omega) parent).memberProbe order)
+  | container parent order =>
+    exact gap.missing ((gap.parents (by omega) parent).memberContainer order).anchored
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

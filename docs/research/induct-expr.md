@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 162
+# F0019 expression induction, #440 checkpoint 165
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,35 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 165, membership containers and integration
+
+`Anchored.memberContainer` derives a full check at the domain's
+actual input. It reuses the shared `Operand.intrinsicInterval` for
+a preceding bit-vector probe and preserves descendants through a
+later probe in the reverse order. `VisitGap.noDirect` now eliminates
+both `VisitPath.probe` and `VisitPath.container` from the sketch's
+remaining cases. No translation of the container is assumed. There
+are 19 open obligations.
+
+### Checkpoint 164, membership probes
+
+`Anchored.memberProbe` handles every `MemberOrder`. For full probes
+the shared `Operand.Pair.walks` separates the two occurrences. The
+container check preserves the probe's descendants when it runs last,
+and carries the initial state and recording flag when it runs first.
+The bit-vector branch instead uses `Anchored.bitProbe`. There are
+19 open obligations.
+
+### Checkpoint 163, membership checker order
+
+`MemberOrder.stages` ties the path's two inputs to the final state
+of the checker body. The bit-vector case stops at the inner probe.
+For an integer literal set with a full probe, the successful expected
+value check rules out a bit-vector type. The contextual and
+container-first cases retain opposite orders. The proof keeps the
+path's depth indices, which the shared replay result existentially
+hides. There are 19 open obligations.
 
 ### Checkpoint 162, statement initializer interiors
 
