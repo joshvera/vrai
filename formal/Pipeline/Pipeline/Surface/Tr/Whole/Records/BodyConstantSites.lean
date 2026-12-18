@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyConstantVisits
+import Pipeline.Surface.Tr.Whole.Records.BodyConstantOrigin
 import Pipeline.Surface.Tr.Whole.Records.BodyTailSlot
 
 /-! F0019, #440. The checker assigns a constant outside the caller's
@@ -73,33 +73,17 @@ theorem Visit.nonhole (v : Visit st p.declared k row x) : x.k ≠ .hole := by
   | zero => rw [Check.exprBodyAt] at run; contradiction
   | succ i => rw [Check.exprBodyAt.eq_def] at run; dsimp only at run; rw [bad] at run; contradiction
 
-/-- If an ordinary callable could consume a constant site, the file's
-single occurrence budget would leave no room for the assigned value in
-the declaration table. The argument works for any nested expression. -/
+/-- The assignment's source item spends the occurrence budget before
+any ordinary callable can charge this span. -/
 theorem Visit.noDirectBody (v : Visit st p.declared k row x)
     (inj : BodyLimits.SpanInjective st) (assigned : row.value = some x)
     {sp : Span} (cost : ∀ n, Cost sp (BodyLimits.Occurrence.visit n (.expr x)) 1) :
     weight sp (sourceFns st row.valueUnit) = 0 := by
-  apply Classical.byContradiction
-  intro spent
-  let a : Address := ⟨row.valueUnit,none,sp,none,none⟩
-  have start : Rest a w.source := by
-    apply startAt (k := quiet a) w.input rfl
-    · rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
-      exact inj
-    · intro _
-      rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
-      exact Nat.one_le_iff_ne_zero.mpr spent
-  have setup := ((Slots.Safe.declarations (quiet a)) start p.setup).1
-  have found : p.declared.consts.get? k = some row := by
-    rw [(v.suffixChecks.progress valueSafe).constants]
-    exact ((congrArg (·.get? k) (((Pass.step checkDepth).exprAt _ _).progress
-      (b := true) v.run).constants)).trans v.lookup
-  have good : Good (quiet a row.valueUnit) x := (setup.consts k row found).2 x assigned
-  obtain ⟨n,l,r,hit,equal⟩ := (good.resolve_left v.nonhole) ⟨rfl,rfl⟩
-  have used := cost (n+1) l r hit
-  change r.count (pin sp) = l.count (pin sp) at equal
-  omega
+  apply List.sum_eq_zero_iff_forall_eq_nat.mpr
+  intro n member
+  obtain ⟨f,hit,rfl⟩ := List.mem_map.mp member
+  have away := (v.sourceRoom inj assigned sp).2 (cost checkDepth) f hit
+  rw [point,ite_eq_right (fun h => h.2 away)]
 
 /-- No later direct check or queue drain spends an ordinary slot at
 this span. A generated body records under its own instance key. -/
@@ -170,15 +154,13 @@ theorem instanceLookup {rs : BodyLimits.RequestRoots st} {j q} (p : Phases w)
   rw [← modeUnit j.job q.key]
   exact live.1
 
-/-- For a value method in the same file the assignment has already
-spent the occurrence budget. A method in another file cannot write
-this unit at all. Only same-unit formula headers need separate care. -/
+/-- A value lookup under any committed caller falls back to the
+ordinary type table, including generated methods and law copies. -/
 theorem Visit.valueLookup {rs : BodyLimits.RequestRoots st} {j q}
     (v : Visit st p.declared k row x)
     (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
     {sp : Span} (cost : ∀ n, Cost sp (BodyLimits.Occurrence.visit n (.expr x)) 1)
-    (mem : j ∈ w.visits) (hit : blockAt j = some q)
-    (regular : home j.job = row.valueUnit → Slots.generated j.job = true → Pass.formulaClass q.item = none) :
+    (mem : j ∈ w.visits) (hit : blockAt j = some q) :
     st.monoTy.get? (q.key,row.valueUnit,sp.lo,sp.hi) = none := by
   have line := lines p (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem
   obtain ⟨name,eq,_⟩ := line.block _ hit
@@ -190,15 +172,23 @@ theorem Visit.valueLookup {rs : BodyLimits.RequestRoots st} {j q}
   | true =>
     apply instanceLookup p selected mem hit gen
     intro same
-    have ordinary := regular same gen
     have src := line.source
     rw [same,← eq] at src
-    have bound := point_le (sp := sp) src
-    rw [v.noDirectBody (BodyLimits.roots_spanInjective selected) assigned cost] at bound
-    apply Classical.byContradiction
-    intro bad
-    rw [point,ite_eq_left ⟨ordinary,bad⟩] at bound
-    contradiction
+    exact (v.sourceRoom (BodyLimits.roots_spanInjective selected) assigned sp).2
+      (cost checkDepth) q.item src
+
+/-- The final scanner reads the ordinary slot at the assignment unit
+for every nested expression, even inside a specialized caller. -/
+theorem Visit.finalLookup {rs : BodyLimits.RequestRoots st} {j q}
+    (v : Visit st p.declared k row x)
+    (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
+    (caller : At w j q) {c : Cx} (state : c.st = st) (owner : c.key = q.key)
+    {sp : Span} (cost : ∀ n, Cost sp (BodyLimits.Occurrence.visit n (.expr x)) 1) :
+    c.tyAtRec row.valueUnit sp = st.tyAt.get? (row.valueUnit,sp.lo,sp.hi) := by
+  obtain ⟨job,pos,hit⟩ := Option.bind_eq_some_iff.mp caller.position
+  have empty := v.valueLookup selected assigned cost (List.mem_of_getElem? pos) hit
+  rw [Cx.tyAtRec,state,owner,empty]
+  rfl
 
 open BodyLimits (ScanCx)
 
