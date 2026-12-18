@@ -485,6 +485,13 @@ pattern scope. Two controls infer the result from different arms. Both
 check that resolved calls retain their targets and that a stale entry
 at each inferred `Some` fails at its own span.
 
+[ChildPath.boundRecordNames](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointRecordNames.lean)
+follows explicit fields and the final spread through the same descent.
+A shorthand writes its own resolution between these visits. The
+projected-record control puts an inferred `Some` in the first field
+and another in the spread. It checks each stale name separately, then
+both together to verify that the first field fails before the spread.
+
 A separate control makes a sibling call share the name span of a nested
 builtin. This leaves an ordinary entry without
 a clash, and the occurrence check rejects the shared span.

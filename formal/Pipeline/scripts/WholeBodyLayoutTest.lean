@@ -205,13 +205,16 @@ private def checkNestedNames (scenario : _root_.Surface.Item → Graph)
   for i in written do
     let some (.fn "shift") := final.resAt.get? (0,i,i+5)
       | throw <| IO.userError s!"lost sibling resolution at {i}"
-  for i in vacant do
-    let site := (0,i,i+4)
-    unless (final.resAt.get? site).isNone do throw <| IO.userError s!"unexpected name at {i}"
-    let stale := {final with resAt := final.resAt.insert site (.fn "absent")}
+  let inject (st : Check.St) (i : Nat) := {st with resAt := st.resAt.insert (0,i,i+4) (.fn "absent")}
+  let expectFirst (stale : Check.St) (i : Nat) : IO Unit := do
     let .error ⟨.missingRecord,0,"",loc,"absent"⟩ := scan stale
       | throw <| IO.userError s!"missed stale endpoint name at {i}: {repr (scan stale)}"
     unless loc == (⟨i,i+4⟩ : Span) do throw <| IO.userError s!"wrong callee span at {i}"
+  for i in vacant do
+    unless (final.resAt.get? (0,i,i+4)).isNone do throw <| IO.userError s!"unexpected name at {i}"
+    expectFirst (inject final i) i
+  if let first :: _ :: _ := vacant then
+    expectFirst (vacant.foldl inject final) first
   return final
 
 open _root_.Surface in
@@ -265,6 +268,39 @@ private def checkMatchNames (pathAt : String → Nat → _root_.Surface.Expr)
   IO.println "Checked unwritten match names in scrutinees and arms across inference order"
 
 open _root_.Surface in
+private def checkRecordNames (pathAt : String → Nat → _root_.Surface.Expr)
+    (named : String → Nat → _root_.Surface.TypeExpr)
+    (scenario : _root_.Surface.Item → Graph) : IO Unit := do
+  let cell := _root_.Surface.Item.struct ⟨⟨"Cell",116,120⟩,[],
+    [⟨⟨"x",123,124⟩,named "Int" 126,⟨123,129⟩⟩,
+     ⟨⟨"y",131,132⟩,named "Int" 134,⟨131,137⟩⟩,
+     ⟨⟨"z",139,140⟩,named "Int" 142,⟨139,145⟩⟩],[],⟨112,147⟩⟩
+  let graphWithCell (decl : _root_.Surface.Item) : Graph :=
+    let graph := scenario decl
+    {graph with files := graph.files.map fun file =>
+      if file.module.isNone then {file with ast := ⟨cell :: file.ast.items⟩} else file}
+  let call (name : String) (i : Nat) : _root_.Surface.Expr :=
+    .mk (.call (pathAt name i) [.mk none (.mk (.int 2) ⟨i+7,i+8⟩)]) ⟨i,i+9⟩
+  let project (i : Nat) : _root_.Surface.Expr :=
+    let pair := _root_.Surface.Expr.mk (.tuple [call "Some" i,call "shift" (i+12)]) ⟨i-1,i+22⟩
+    .mk (.component pair 1 ⟨i+23,i+24⟩) ⟨i-1,i+24⟩
+  -- Both explicit x and the spread's z contain an inferred Some.
+  let base := _root_.Surface.Expr.mk (.struct ⟨[⟨"Cell",300,304⟩],⟨300,304⟩⟩ []
+    [(⟨"x",306,307⟩,some (call "shift" 309)),(⟨"y",320,321⟩,none),
+     (⟨"z",323,324⟩,some (project 328))] none) ⟨300,354⟩
+  let row := _root_.Surface.Expr.mk (.struct ⟨[⟨"Cell",252,256⟩],⟨252,256⟩⟩ []
+    [(⟨"x",258,259⟩,some (project 262)),(⟨"y",289,290⟩,none)] (some base)) ⟨252,356⟩
+  let bind := _root_.Surface.Stmt.let_ (.mk (.path ⟨[⟨"y",240,241⟩],⟨240,241⟩⟩) ⟨240,241⟩)
+    none (.mk (.int 2) ⟨243,244⟩) ⟨236,245⟩
+  let read := _root_.Surface.Expr.mk (.field row ⟨"z",357,358⟩) ⟨252,358⟩
+  let lo := _root_.Surface.Expr.mk (.block (.mk [bind] read ⟨235,360⟩)) ⟨235,360⟩
+  let final ← checkNestedNames graphWithCell lo [274,309,340] [262,328]
+  for i in [289,320] do
+    let some (.local_ "y") := final.resAt.get? (0,i,i+1)
+      | throw <| IO.userError s!"lost local shorthand at {i}"
+  IO.println "Checked unwritten record field and spread names across shorthand writes"
+
+open _root_.Surface in
 private def checkNamedBounds (lo : _root_.Surface.FnItem)
     (pathAt : String → Nat → _root_.Surface.Expr) (named : String → Nat → _root_.Surface.TypeExpr)
     (empty : Check.St) (scenario : _root_.Surface.Item → _root_.Surface.FnItem → Graph) :
@@ -281,6 +317,7 @@ private def checkNamedBounds (lo : _root_.Surface.FnItem)
   checkOperandNames pathAt (fun decl => scenario decl shift)
   checkBranchNames pathAt (fun decl => scenario decl shift)
   checkMatchNames pathAt (fun decl => scenario decl shift)
+  checkRecordNames pathAt named (fun decl => scenario decl shift)
   let graph := scenario declaration shift
   let final ← IO.ofExcept ((Check.checkModel graph "demo" true) |>.mapError (·.msg))
   let .ok _ := BodyLimits.roots final
@@ -2184,6 +2221,21 @@ theorem endpointRecordInputs {g m c key d b z v p ts left x mid base s f loc}
     (seen.recordInput (name := default) (.tail _ (.tail _ (.head _)))).checked,
     seen.shorthand hc (.tail _ (.head _)) clean⟩
 
+open _root_.Surface NamedDispatch in
+/-- Either input of a projected literal can leave an unwritten name.
+The shorthand between them writes only its own resolution. -/
+theorem endpointRecordVacancy {c key d b z v p ts left x mid base s f loc rs pos}
+    (run : EndpointRun c key (.mk (.field (.mk (.struct p ts
+      [(left,some x),(mid,none)] (some base)) s) f) loc) d b z v)
+    (selected : BodyLimits.roots c.st = .ok rs)
+    (site : Unwritten c x pos ∨ Unwritten c base pos) :
+    NamedDispatch.Vacant (.mk (.field (.mk (.struct p ts
+      [(left,some x),(mid,none)] (some base)) s) f) loc) pos b z := by
+  refine Unwritten.writer (Unwritten.child ?_ ChildVisit.field) run selected
+  rcases site with explicit | spread
+  · exact explicit.child (ChildVisit.recordInput (name := left) (.head _))
+  exact spread.child (ChildVisit.recordInput (name := default) (.tail _ (.tail _ (.head _))))
+
 open _root_.Surface in
 /-- The first domain and filter survive a later type domain and
 projection. Source order places the projection before the filter. -/
@@ -2426,7 +2478,7 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``EndpointValue.freeAt, ``EndpointValue.pathRead, ``EndpointValue.pathComplete,
     ``endpointReceiverConstant, ``RecordVisit.Visits.trail, ``EndpointValue.recordInput,
     ``EndpointValue.shorthand, ``EndpointValue.recordGap, ``EndpointValue.recordPath,
-    ``endpointRecordInputs, ``BinderVisit.Passage.enter, ``BinderVisit.Passage.leave,
+    ``endpointRecordInputs, ``endpointRecordVacancy, ``BinderVisit.Passage.enter, ``BinderVisit.Passage.leave,
     ``BinderVisit.Visits.trail, ``EndpointValue.binderPart, ``EndpointValue.binderPath,
     ``endpointComprehension, ``endpointSum,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
@@ -2570,6 +2622,7 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NameStep.branches, ``ChildPath.namesThrough, ``ChildPath.boundNamesThrough,
     ``NamedDispatch.ChildVisit.scrutinee, ``NamedDispatch.ChildVisit.arm, ``NamedDispatch.ChildVisit.matchPath,
     ``NameStep.matchesAt, ``ChildPath.boundMatchNames,
+    ``NameStep.records, ``ChildPath.boundRecordNames,
     ``headerReplay, ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds,
     ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,
