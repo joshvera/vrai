@@ -1337,6 +1337,44 @@ theorem laterSeed {xs : List Arm} {b z u : Check.St} {order : List Nat}
   let _ ← check (.set .bool) (.set .bool) .union (.mk (.set []) ⟨0,2⟩) (some (.set .bool))
   IO.println "Checked intrinsic RHS, right-first inference and expected collection operands"
 
+#eval show IO Unit from do
+  let name := fun text off =>
+    let pos := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨text,off,off+1⟩],pos⟩) pos
+  let x := name "x" 0
+  let y := name "y" 4
+  let z := name "z" 8
+  let check := fun (t : Check.Ty) (op : BinaryOp) want => do
+    let .ok (_,a) := (Check.bind "x" t).run emptyContext.st
+      | throw <| IO.userError "failed to bind x"
+    let .ok (_,b) := (Check.bind "y" t).run a
+      | throw <| IO.userError "failed to bind y"
+    let .ok (_,start) := (Check.bind "z" t).run b
+      | throw <| IO.userError "failed to bind z"
+    let left := Expr.mk (.binary op x y) ⟨0,5⟩
+    let root := Expr.mk (.binary op left z) ⟨0,9⟩
+    let .ok (_,st) := (Check.exprAt 48 root want).run start
+      | throw <| IO.userError "typed chain did not check"
+    let cx := { emptyContext with st }
+    unless BodyLimits.typed cx.toCx left.sp == none do
+      throw <| IO.userError "the chain no longer skips the prefix recording"
+    let .ok () := visit 24 cx 32 (.value root)
+      | throw <| IO.userError "typed chain scan failed"
+    for off in [4,8] do
+      let span := Span.mk off (off+1)
+      unless BodyLimits.typed cx.toCx span == some t do
+        throw <| IO.userError "lost a typed chain operand"
+      let broken := { cx with st := { st with resAt := st.resAt.erase (0,off,off+1) } }
+      let .error ⟨.missingRecord,0,_,site,_⟩ := visit 24 broken 32 (.value root)
+        | throw <| IO.userError "scanner missed a deleted chain resolution"
+      unless site == span do
+        throw <| IO.userError "scanner reported the wrong chain operand"
+  check .int .sub none
+  for (op,t) in [(.union,Check.Ty.set .bool),(.intersect,.set .bool),(.concat,.seq .bool)] do
+    check t op none
+    check t op (some t)
+  IO.println "Checked flattened typed chains and missing operand resolutions"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -1393,6 +1431,7 @@ end Bindings
     ``Operand.Region.reverse, ``Operand.Region.afterContext, ``Operand.Region.before,
     ``Operand.Region.rightFirst, ``Operand.Region.sibling, ``Operand.Region.pair,
     ``Operand.Region.kept, ``Operand.Region.defaultPair, ``Operand.Region.direct,
+    ``Operand.Chain.descend, ``Operand.Chain.throughChain,
     ``Operand.Direct.other, ``ValueRecording.binary,
     ``Operand.recordedPair, ``Operand.rangePair, ``Operand.indexPair,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,

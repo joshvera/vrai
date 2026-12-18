@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyBinarySlots
+import Pipeline.Surface.Tr.Whole.Records.BodyTypedChain
 import Pipeline.Surface.Tr.Whole.Records.BodyExprProjection
 
 /-! F0019, #440. Reduce missing-record paths through checked operands
@@ -57,6 +57,7 @@ particular the expected-type edge alone would not justify recursion. -/
 inductive Paired : ExprKind → Prop where
   | logic (op : BodyExpr.Logical o) : Paired (.binary o l r)
   | direct (ordinary : Operand.Direct o l) : Paired (.binary o l r)
+  | chain (kind : Operand.Chain.Typed o) : Paired (.binary o l r)
   | index : Paired (.index l r)
   | range : Paired (.range l r closed)
 
@@ -66,6 +67,7 @@ theorem paired {kind sp} (ok : ValueRecording c (.mk kind sp)) (form : Paired ki
     ∃ k f y, k < i ∧ ValueRecording c y ∧ ChildPath k (.job c f (.value y)) j leaf := by
   cases form with
   | logic logic => exact ok.logical logic path gap
+  | chain kind => exact Operand.Chain.throughChain kind ok path gap
   | direct ordinary =>
     obtain ⟨left,right⟩ := ok.binary ordinary
     obtain ⟨k,rfl,steps⟩ := Operand.binaryStep ordinary.other path gap
