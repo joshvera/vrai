@@ -529,6 +529,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ArmSchedule.selectedFlat, ``ArmSchedule.flatHistory,
     ``siblingAbsent, ``laterSibling,
     ``orderedLookup, ``RowAt.orderedLocals,
+    ``ArmSchedule.selectedOrdered,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

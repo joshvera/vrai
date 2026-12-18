@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 234
+# F0019 expression induction, #440 checkpoint 235
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,18 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 235, checked ordered heads
+
+`ArmSchedule.selectedOrdered` selects the row by source membership
+and route. It uses `Sibling.Route.checked` and `Sibling.installed`
+for the guard frame over the caller's outer scopes, and
+`RowAt.orderedLocals` for reverse visibility. Both directions use
+the same row and the same translated pattern. This avoids requiring
+the later sibling's temporary checker stack to equal the arm entry.
+
+The existing queue induction still forgets the route cost when
+expanding alternatives. There are 15 open obligations.
 
 ### Checkpoint 234, ordered pattern bindings
 

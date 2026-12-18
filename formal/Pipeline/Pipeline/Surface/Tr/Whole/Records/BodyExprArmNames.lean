@@ -266,4 +266,49 @@ theorem RowAt.orderedLocals {t} {v : Open Φ σ}
     registry unit clear layout scan matched
   exact fun name miss => (keep name miss).trans (prev name (row.absentBefore miss))
 
+open TypedTLA
+
+/-- Produce the ordered test and both scope directions at the same
+row. The first alternative exports the frame to the shared body,
+even if a later alternative supplied the translated pattern. -/
+theorem ArmSchedule.selectedOrdered {st : St} {Γ : TyEnv} {sp result t site}
+    (schedule : ArmSchedule d arms input sp b w result z)
+    (state : Index.State (Index.extent b) b) (typed : Index.Good (Index.extent b) input)
+    (dest : Index.Good (Index.extent b) w) (later : Pass.Tables z c.st)
+    (fresh : MatchScope c) (frame : Frame st b Γ c)
+    (registry : Guard.Registry c.st) (unit : c.unit < c.st.units.size) (clear : c.st.opaqueTys = [])
+    (origin : t = input ∨ (Check.narrowsToNat input .nat = true ∧ t = .nat))
+    (layout : Front.lay c.st Front.layDepth input = some σ)
+    (mem : _root_.Surface.Arm.mk pat e site ∈ arms) (route : Sibling.Route leaf k n pat)
+    (room : n ≤ d) (scan : BodyLimits.pattern c false k t leaf = .ok ()) :
+    ∃ a u hint, RowAt d arms input result.ty b w pat e a u hint ∧
+      ∃ r : PRes Φ, matchPat .testing k c.deeper leaf t σ (fun _ => varAt (c.temp "ms") σ) = .ok r ∧
+        (∃ test, r.cond (Γ.extend (c.temp "ms") σ) = .ok test) ∧
+        BodyStmt.Ready r.lets (Γ.extend (c.temp "ms") σ) ∧
+        Frame st u (BodyStmt.letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx ∧
+        (ReflectsLocals b c → ReflectsLocals u r.cx) := by
+  obtain ⟨a,u,hint,row,valid⟩ := checkedRow schedule state typed dest later mem
+  obtain ⟨_,_,_,_,_,_,pre,_,entered⟩ := row.start
+  have start := (frame.transport pre.restore).entered entered
+  have empty : locals a = [] := by cases entered; rfl
+  obtain ⟨_,run⟩ := row.pattern
+  let v : Open Φ σ := fun _ => varAt (c.temp "ms") σ
+  have seen := (narrowPattern (v := v) (c := c) (p := leaf) (n := k) origin).2.symm.trans scan
+  obtain ⟨j,s,ip,m,home,blank,check,look,agree⟩ := route.checked empty run room
+    valid.state valid.input start.unit valid.tables registry unit clear seen
+  obtain ⟨initial,exported⟩ := Sibling.installed run home blank empty
+    ((patternFrame check).1.trans (home.trans (patternFrame run).1.symm)) agree
+  obtain ⟨r,hit,ok⟩ := Guard.checked c j check look (c := c.deeper) (v := v)
+    rfl rfl layout (msProtected c) Guard.variableRead seen
+  have matched := (narrowPattern (v := v) (c := c.deeper) (p := leaf) (n := k) origin).1.trans hit
+  have read : Γ.extend (c.temp "ms") σ (c.temp "ms") = some σ := by simp [TyEnv.extend]
+  obtain ⟨post,_⟩ := ok.postAt (some a.body.scopes.tail)
+    (initial.frame (start.matchScope (σ := σ) fresh)) fresh.separate fresh.spare.deeper
+  have out := exported.frame post
+  exact ⟨a,u,hint,row,r,matched,ok.test read,ok.ready read,
+    ⟨out.scope,ok.state.trans frame.finalState,out.unit,out.owner,out.recording,
+      row.mode.trans start.ordinary⟩,
+    fun prev => row.orderedLocals prev route room valid frame.unit registry unit clear
+      origin layout scan matched⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
