@@ -135,6 +135,43 @@ theorem DirectDefinition.term (direct : DirectDefinition c e σ)
             skip.resolve_left fun h => nomatch want.symm.trans h
           simp [tr,want,marked,digits,pure,Except.pure]
 
+/-- The expected-type visit can consume the last unit of fuel on
+a fixed-width literal. Both the positive operand and signed result
+must fit, including the minimum signed value. -/
+def ImmediateDefinition (a : ScanCx) (value : SExpr) (τ : Ty) : Prop :=
+  BodyLimits.Failure.immediate a value = true ∧ BodyExpr.NumericRead a value.sp τ
+
+theorem ImmediateDefinition.term (direct : ImmediateDefinition q e σ)
+    (pass : expected depth q (n+1) e = .ok ()) :
+    ∃ a, trAt (n+1) .empty Γ c σ e = .ok a := by
+  obtain ⟨hit,numeric⟩ := direct
+  rw [BodyLimits.Failure.expectedSucc,ite_eq_left hit] at pass
+  obtain ⟨_,_,check⟩ := BodyLimits.splitRun pass
+  have valid : BodyLimits.validLiteral q e.sp e.k = true := by
+    change BodyLimits.literalCheck q e.sp e.k = .ok () at check
+    cases ok : BodyLimits.validLiteral q e.sp e.k with
+    | false => rw [BodyLimits.literalCheck,ok] at check; contradiction
+    | true => rfl
+  obtain ⟨t,read,layout⟩ := Option.bind_eq_some_iff.mp numeric
+  have bits : ∃ signed width, t = .bv signed width := by
+    unfold BodyLimits.Failure.immediate at hit
+    split at hit
+    · rename_i site _
+      exact ⟨_,_,Option.some.inj (read.symm.trans site)⟩
+    · rename_i site _
+      exact ⟨_,_,Option.some.inj (read.symm.trans site)⟩
+    · contradiction
+  obtain ⟨_,_,ty⟩ := bits
+  obtain ⟨sign,width,rfl⟩ := BodyExpr.bitsLayout layout ty
+  obtain ⟨kind,sp⟩ := e
+  have lit : BodyExpr.BVLiteral (.bv sign width) (.mk kind sp) := by
+    simp only [BodyLimits.Failure.immediate,Expr.k] at hit
+    split at hit <;> first | contradiction | exact .pos | exact .neg
+  apply lit.argument
+  unfold BodyExpr.NumericRead at numeric
+  cases lit <;> simp only [BodyLimits.validLiteral,BodyLimits.fitsMagnitude,bvAt,
+    Expr.k,numeric,Bool.and_eq_true,Bool.false_eq_true,↓reduceIte] at valid <;> exact valid
+
 /-- Only the assignment's expected-type translation recurses. Its
 ordinary recording survives under the actual caller's key. -/
 def DefinitionWork (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Nat × Nat))
@@ -146,6 +183,7 @@ def DefinitionWork (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Na
     n = k+2 → BodyLayout.ValueRecording (home q key item) value →
     expected depth (home q key item) (k+1) value = .ok () →
     let own := Picks.constantCx { c with met := mark } key item.valueUnit
+    ¬ ImmediateDefinition (home q key item) value σ →
     ¬ DirectDefinition own value σ → ∃ a, trAt (k+1) .empty Γ own σ value = .ok a
 
 theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
@@ -170,6 +208,8 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
     (c := own) here.finalState owner rfl
   refine definitionDest eq scan read layout ?_
   intro k length pass
+  by_cases bits : ImmediateDefinition (home q key item) value σ
+  · exact bits.term pass
   by_cases direct : DirectDefinition own value σ
   · exact direct.term eq read pass
   have record : BodyLayout.ValueRecording (home q key item) value := by
@@ -177,7 +217,7 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
     · rw [eq]; exact here.finalState
     · rw [eq]; exact owner
     · rfl
-  exact work same hit free found assigned slot layout length record pass direct
+  exact work same hit free found assigned slot layout length record pass bits direct
 
 end Paths
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

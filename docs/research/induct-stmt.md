@@ -1508,6 +1508,9 @@ layout. The gate reads 300 from unit one with a signed byte recorded
 at the same span in unit zero. The checked Int and Nat fixtures need
 six fuel each. A synthetic Nat conversion slot raises both minima to
 seven. The checker normally narrows a nonnegative Nat literal in place.
+`ImmediateDefinition.term` uses the assignment's expected-type visit
+for a signed or unsigned bit-vector literal at the recorded layout.
+The signed byte fixtures for 127 and −128 need five fuel each.
 
 `DefinitionWork` retains the expected-type translation of other
 definitions in the value unit on the extended stack. `MatchRhs.Inputs`
