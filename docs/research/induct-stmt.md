@@ -1337,6 +1337,12 @@ The control checks the order and units of an imported fairness
 property and an inline probability assertion, plus the diagnostic
 when that assertion appears inside `always`.
 
+`Model.findSpec` recovers support from the active specification table.
+`Model.specSettings` carries that support through successful settings
+collection. `Model.countedFairness` follows the loop used by refinements.
+The control checks two numbered fairness obligations in the spec unit
+and rejects a duplicate fairness setting.
+
 `Intrinsic.walk` uses the actual expression trace to open the body
 two checker steps below the call. `Ready.stamp` and `Ready.expected`
 preserve source support through the final type and conversion writes.

@@ -4051,6 +4051,31 @@ open BodyHistory.Slots in
     throw <| IO.userError s!"unexpected nested probability diagnostic: {bad.msg}"
   IO.println "Checked inline and imported property visits and rejection of nested probability"
 
+  let fairAt := fun (i : Nat) => _root_.Surface.Expr.mk (.call
+    (name "weakly_fair" ⟨i-13,i-2⟩) [.mk none (closure i)]) ⟨i-13,i+25⟩
+  let fairness := _root_.Surface.ModelEntry.set ⟨"fairness",5520,5528⟩
+    (.mk (.seq [fairAt 5550,fairAt 5600]) ⟨5535,5626⟩) ⟨5520,5627⟩
+  let spec : _root_.Surface.SpecItem := ⟨⟨"Top",5470,5473⟩,
+    [.set ⟨"init",5480,5484⟩ (name "start" ⟨5487,5492⟩) ⟨5480,5493⟩,
+     .set ⟨"next",5495,5499⟩ (name "step" ⟨5502,5506⟩) ⟨5495,5507⟩,fairness],⟨5465,5630⟩⟩
+  let r : _root_.Surface.Refinement := ⟨⟨[⟨"Top",5640,5643⟩],5640,5643⟩,
+    ⟨[⟨"view",5648,5652⟩],5648,5652⟩,⟨5632,5653⟩⟩
+  let calls := (seed.callables.insert "start" (.action [] .bool)).insert "step" (.action [.bool] .bool)
+  let refineAt := fun item => (Check.refinement r .bool).run { seed with
+    callables := calls.insert "view" (.fn [.bool] .bool)
+    specs := seed.specs.insert "Top" (item,1) }
+  let .ok ((props,label),high) := refineAt spec
+    | throw <| IO.userError "registered specification refinement failed"
+  unless props == [label ++ ": initial states",label ++ ": fairness 1",label ++ ": fairness 2"] &&
+      high.cur == seed.cur && high.patternRoles.size == 2 &&
+      [5566,5616].all (fun i => high.patternRoles.get? (none,1,i,i+1) == some (.bool,.binding)) do
+    throw <| IO.userError "refinement lost the fairness count, declaring unit or caller"
+  let .error diag := refineAt { spec with entries := spec.entries ++ [fairness] }
+    | throw <| IO.userError "repeated spec fairness setting accepted"
+  unless diag.msg == "fairness is set twice" do
+    throw <| IO.userError s!"unexpected duplicate spec setting diagnostic: {diag.msg}"
+  IO.println "Checked registered spec selection and counted fairness in the spec unit"
+
 #eval show IO Unit from do
   let s : Span := ⟨2111,2115⟩
   let p := Pattern.mk (.path ⟨[⟨"None",s⟩],s⟩) s
@@ -4674,6 +4699,10 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Model.properties,
   ``BodyStmt.Guard.Observed.Model.fairnessItems,
   ``BodyStmt.Guard.Observed.Model.fairnessList,
+  ``BodyStmt.Guard.Observed.Model.findSpec,
+  ``BodyStmt.Guard.Observed.Model.Walk.collect,
+  ``BodyStmt.Guard.Observed.Model.specSettings,
+  ``BodyStmt.Guard.Observed.Model.countedFairness,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
