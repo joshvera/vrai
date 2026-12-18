@@ -443,6 +443,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``afterGuardSlot,
     ``Anchored.ifGuard,
     ``IfPrefix.terminal, ``ElsePosition.guardInput,
+    ``IfSeed.laterIndex,
+    ``IfPrefix.finish,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 181
+# F0019 expression induction, #440 checkpoint 183
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,23 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 183, terminal conditional suffix
+
+`IfPrefix.finish` follows the single loop iteration through the guard
+and then-block. When the hint changed, the remaining work is exactly
+`Closing` with no nested spans. Otherwise the checker first evaluates
+the alternative under the expectation inferred from the block.
+There are 19 open obligations.
+
+### Checkpoint 182, first row and final alternative at loop entry
+
+The expression-local `IfSeed.resume` and `IfChain.resume` now retain
+an empty first then-block slot. In a single-row chain, the final
+alternative is pending exactly when the hint equals the original
+expectation. Both facts reuse `IfSeed.laterIndex`, the checker proof
+that the first block cannot win the seed search. There are 19 open
+obligations.
 
 ### Checkpoint 181, terminal alternative input
 

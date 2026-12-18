@@ -976,10 +976,13 @@ theorem IfChain.shared (chain : IfChain other rows sites last) :
   | last stop => exact .last stop
   | more _ ih => simpa using Chain.more ih
 
+/-- The first then-block remains unchecked at loop entry. With a
+single row, a changed hint means the final alternative ran early. -/
 theorem IfSeed.resume (seed : IfSeed d b w rows last a hint)
     (run : (BodyLayout.Conditions.check d rows sites (ifElse last) w).run b = .ok (v,z)) :
     ∃ first vs prior, (complete d rows sites (ifElse last) (hint,first,vs) prior).run a =
-      .ok (v,z) := by
+      .ok (v,z) ∧ (0 < rows.size → vs[0]! = none) ∧
+      (rows.size = 1 → (prior = none ↔ hint = w)) := by
   unfold BodyLayout.Conditions.check at run
   obtain ⟨_,_,head,rest⟩ := bindRun run
   change (Check.needsContext (ifTail rows[0]!.2)).run _ = _ at head
@@ -988,7 +991,7 @@ theorem IfSeed.resume (seed : IfSeed d b w rows last a hint)
     rw [probe] at head
     cases head
     rw [ite_eq_right skip] at rest
-    exact ⟨_,_,_,rest⟩
+    exact ⟨_,_,_,rest,by intro lt; simp [lt],by simp⟩
   | @search pick a hint probe infer choice start =>
     rw [probe] at head
     cases head
@@ -1000,11 +1003,15 @@ theorem IfSeed.resume (seed : IfSeed d b w rows last a hint)
     cases seek
     cases pick with
     | some i =>
-      obtain ⟨_,_,early,rfl⟩ := start
+      have later := IfSeed.laterIndex probe choice
+      obtain ⟨lt,_,early,rfl⟩ := start
       obtain ⟨_,_,seen,finish⟩ := bindRun next
       rw [early] at seen
       cases seen
-      exact ⟨_,_,_,finish⟩
+      refine ⟨_,_,_,finish,?_,by omega⟩
+      intro size
+      rw [Array.set!_eq_setIfInBounds,getElem!_pos _ _ (by simpa using size),
+        Array.getElem_setIfInBounds_ne (by simpa using size) (Nat.ne_of_gt later),Array.getElem_map]
     | none =>
       obtain ⟨flag,early,result⟩ := start
       obtain ⟨_,_,seen,finish⟩ := bindRun next
@@ -1013,19 +1020,20 @@ theorem IfSeed.resume (seed : IfSeed d b w rows last a hint)
       cases flag <;> simp only [Bool.not_true,Bool.not_false,Bool.false_eq_true,↓reduceIte] at finish
       case true =>
         obtain ⟨rfl,rfl⟩ := result
-        exact ⟨_,_,_,finish⟩
+        exact ⟨_,_,_,finish,by intro lt; simp [lt],by simp⟩
       case false =>
         obtain ⟨_,hit,rfl⟩ := result
         obtain ⟨_,_,seen,done⟩ := bindRun finish
         rw [hit] at seen
         cases seen
-        exact ⟨_,_,_,done⟩
+        exact ⟨_,_,_,done,by intro lt; simp [lt],by simp⟩
 
 theorem IfChain.resume (chain : IfChain other rows sites last)
     (seed : IfSeed d b w (#[(e,yes)] ++ rows) last a hint)
     (body : (Check.exprBodyAt (d+2) (.mk (.if_ e yes (some other)) sp) w).run b = .ok (v,z)) :
     ∃ first vs prior, (complete d (#[(e,yes)] ++ rows) sites (ifElse last)
-      (hint,first,vs) prior).run a = .ok (v,z) := by
+      (hint,first,vs) prior).run a = .ok (v,z) ∧ vs[0]! = none ∧
+      (rows.size = 0 → (prior = none ↔ hint = w)) := by
   rw [Check.exprBodyAt.eq_def] at body
   change (Check.ifExprAt (d+1) (.mk (.if_ e yes (some other)) sp) w).run b = _ at body
   obtain ⟨bs,ss,_,actual,run⟩ := checked body
@@ -1033,7 +1041,8 @@ theorem IfChain.resume (chain : IfChain other rows sites last)
   have eq : bs = #[(e,yes)] ++ rows := Array.toList_inj.mp (by simpa using branches)
   have same : ss = sites := Array.toList_inj.mp (List.cons.inj spans).2
   subst bs ss
-  exact seed.resume run
+  obtain ⟨_,_,_,rest,head,single⟩ := seed.resume run
+  exact ⟨_,_,_,rest,head (by simp; omega),fun empty => single (by simp [empty])⟩
 
 local notation "walk" => BodyLimits.Occurrence.visit
 variable {k : Focus}
@@ -1182,7 +1191,7 @@ theorem Anchored.ifGuard
     (by rintro (_|i) s out miss <;> cases miss <;> rfl) (fun _ => rfl)
     (fun n => Cost.seq (slot.cost n) (Grows.seq growsVisit growsVisit))
   intro n m y z h active room body
-  obtain ⟨_,_,_,rest⟩ := chain.resume seed body
+  obtain ⟨_,_,_,rest,_⟩ := chain.resume seed body
   obtain ⟨paid,branches⟩ := room.split (slot.cost n) (Grows.seq growsVisit growsVisit)
   obtain ⟨head,more⟩ := (branches.none (Grows.seq growsVisit growsVisit)).seq growsVisit growsVisit
   have clear {k : Focus} (same : k.key.span = f.sp) :
@@ -1210,15 +1219,10 @@ theorem IfPrefix.terminal (start : IfPrefix d b w e yes other a hint)
     subst w
     cases pick with
     | some i =>
-      unfold ifIndex at choice
-      rw [show (#[(e,yes)] ++ (#[] : IfRows)).size = 1 from rfl,
-        List.range_succ_eq_map,List.findM?] at choice
-      obtain ⟨_,_,test,rest⟩ := bindRun choice
-      obtain ⟨_,_,seen,done⟩ := bindRun test
-      rw [probe] at seen
-      cases seen
-      cases done
-      cases rest
+      have later := IfSeed.laterIndex (rows := #[(e,yes)] ++ #[]) probe choice
+      obtain ⟨lt,_⟩ := first
+      change i < 1 at lt
+      omega
     | none =>
       obtain ⟨flag,_,result⟩ := first
       cases flag with
@@ -1246,6 +1250,59 @@ theorem ElsePosition.guardInput {y t result m}
     · exact .inr ⟨rfl,same⟩
     rw [order,infer] at seed
     contradiction
+
+/-- A terminal conditional always checks its first block. The last
+alternative is skipped precisely when the seed already supplied it. -/
+private theorem terminalLoop {first vs prior m y r}
+    (run : (complete d #[(e,yes)] #[] last (hint,first,vs) prior).run b = .ok (v,z))
+    (empty : vs[0]! = none)
+    (guard : (Check.exprAt d e (some .bool)).run b = .ok (r,u))
+    (block : (Check.blockAt d yes hint).run u = .ok (y,m)) :
+    (prior ≠ none → Closing #[] m z) ∧
+    (prior = none → ∃ out s, (Check.exprAt d last (some (inferred hint y))).run m =
+      .ok (out,s) ∧ Closing #[] s z) := by
+  unfold complete at run
+  obtain ⟨acc,s,step,rest⟩ := bindRun run
+  rw [BodyLayout.Conditions.loop,show List.range #[(e,yes)].size = [0] from rfl,
+    List.forIn_cons] at step
+  obtain ⟨_,_,row,tail⟩ := bindRun step
+  obtain ⟨_,_,test,branch⟩ := bindRun row
+  change (Check.exprAt d e (some .bool)).run b = _ at test
+  rw [guard] at test
+  cases test
+  rw [empty,Option.isNone_none,ite_eq_left rfl] at branch
+  obtain ⟨_,_,checked,done⟩ := bindRun branch
+  change (Check.blockAt d yes hint).run u = _ at checked
+  rw [block] at checked
+  cases checked
+  have same : s = m ∧ acc.1 = some (inferred hint y) := by
+    cases hint <;> cases done <;> cases tail <;> exact ⟨rfl,rfl⟩
+  obtain ⟨rfl,ty⟩ := same
+  cases prior with
+  | none =>
+    obtain ⟨_,_,visit,finish⟩ := bindRun rest
+    rw [ty] at visit
+    exact ⟨fun bad => (bad rfl).elim,fun _ => ⟨_,_,visit,_,_,_,_,finish⟩⟩
+  | some =>
+    obtain ⟨_,_,skip,finish⟩ := bindRun rest
+    cases skip
+    exact ⟨fun _ => ⟨_,_,_,_,finish⟩,by intro bad; cases bad⟩
+
+theorem IfPrefix.finish {r y m}
+    (start : IfPrefix d b w e yes other a hint) (stop : FinalElse other)
+    (guard : (Check.exprAt d e (some .bool)).run a = .ok (r,u))
+    (block : (Check.blockAt d yes hint).run u = .ok (y,m))
+    (body : (Check.exprBodyAt (d+2) (.mk (.if_ e yes (some other)) sp) w).run b = .ok (v,z)) :
+    (hint ≠ w → Closing #[] m z) ∧
+    (hint = w → ∃ out s, (Check.exprAt d (ifElse other) (some (inferred hint y))).run m =
+      .ok (out,s) ∧ Closing #[] s z) := by
+  obtain ⟨_,_,_,chain,seed⟩ := start
+  obtain ⟨_,_,_,rest,empty,pending⟩ := chain.resume seed body
+  cases chain with
+  | more => exact (stop _ _ _ rfl).elim
+  | last =>
+    obtain ⟨early,late⟩ := terminalLoop (e := e) (yes := yes) rest empty guard block
+    exact ⟨fun ne => early (mt (pending rfl).mp ne),fun eq => late ((pending rfl).mpr eq)⟩
 
 end Conditionals
 
