@@ -129,7 +129,7 @@ private theorem afterWrites (ws : List BodyBindings.Write) (h : State k s) :
     State k (ws.foldl BodyBindings.push s) := by
   induction ws generalizing s with
   | nil => exact h
-  | cons _ _ ih => exact ih (h.plain rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl)
+  | cons _ _ ih => exact ih (h.plain rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl)
 
 
 /-- Split the source traversal at the selected node. The slot is absent

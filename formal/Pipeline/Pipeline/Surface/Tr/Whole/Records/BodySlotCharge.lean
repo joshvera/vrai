@@ -118,6 +118,22 @@ theorem forcedKey {j key o} (h : (localMode j key).owner = some o) : key = o := 
 theorem monoOwner {j key} (gen : generated j = true) :
     (localMode j key).owner = some key := by simp [Mode.owner,gen]
 
+/-- No committed callable can enter specialized recording under
+the key of an ordinary block, even at a different source span. -/
+theorem ordinaryExcludes {v' : Visit} {q' : Block} (p : Phases w) (uniq : Pass.Unique st)
+    (mem : v ∈ w.visits) (hit : blockAt v = some q)
+    (plain : (localMode v.job q.key).owner = none)
+    (other : v' ∈ w.visits) (body : blockAt v' = some q') :
+    (localMode v'.job q'.key).owner ≠ some q.key := by
+  intro active
+  have key := forcedKey active
+  have first := ((lines p uniq mem).block _ hit).1
+  have second := ((lines p uniq other).block _ body).1
+  have eq := sameVisit p uniq other mem (second.symm.trans (key.trans first))
+  subst v'
+  rw [key,plain] at active
+  contradiction
+
 def chosen (v : Visit) (q : Block) (sp : Span) : Target :=
   ⟨home v.job,q.key,sp,generated v.job⟩
 
@@ -126,6 +142,7 @@ structure Tracks (a : Target) (st : St) (r : Address) : Prop where
   span : r.span = a.span
   owner : r.owner = none ∨ r.owner = some a.key
   instanceOwner : a.queued = true → r.owner = some a.key
+  unreserved : r.reserved = none
   category : a.queued = true ↔ a.key ∈ st.callableOrder
 
 variable {r : Address}
@@ -198,8 +215,8 @@ theorem chosenFacts (row : Line st v) (hit : blockAt v = some q)
 theorem tracksChosen (row : Line st v) (hit : blockAt v = some q)
     (m : Option String) (has : m = none ∨ m = some q.key)
     (own : generated v.job = true → m = some q.key) (y : Option Check.Ty) :
-    Tracks (chosen v q sp) st ⟨home v.job,m,sp,y⟩ := by
-  refine ⟨rfl,rfl,has,own,?_⟩
+    Tracks (chosen v q sp) st ⟨home v.job,m,sp,y,none⟩ := by
+  refine ⟨rfl,rfl,has,own,rfl,?_⟩
   change generated v.job = true ↔ q.key ∈ st.callableOrder
   rw [(row.block _ hit).1,row.category]
 

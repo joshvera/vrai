@@ -75,6 +75,14 @@ theorem Prefix.indices (pre : Prefix d act a b ss)
 
 end TailSlot
 
+/-- Type retention is per expression. Resolution exclusion applies to
+the entire key, including name spans within that expression. -/
+structure Saved (c : ScanCx) (u : St) (sp : Span) : Prop where
+  active : u.record = true
+  stable : BodyStmt.TypeWrite.Survives c.toCx u sp
+  noShadow : (u.inMono || u.synthetic) = false →
+    ∀ site, c.st.monoRes.get? (c.key,site) = none
+
 /-- The return state and all protected children come from the same
 committed visit. A child may be the scrutinee of a match. -/
 theorem RecordedSuffix.returned {g m} {c : ScanCx} {f : FnItem}
@@ -86,7 +94,7 @@ theorem RecordedSuffix.returned {g m} {c : ScanCx} {f : FnItem}
       Pass.During z c.st ∧ BodyStmt.Guard.Registry c.st ∧
       (c.unit < c.st.units.size ∧ c.st.opaqueTys = []) ∧
       ∀ {x u}, TailSlot.Inside (checkDepth-1) r act a tail x u →
-        u.record = true ∧ BodyStmt.TypeWrite.Survives c.toCx u x.sp := by
+        Saved c u x.sp := by
   obtain ⟨w,j,q,b,_,_,_,visit,key,item,unit,action,ordinary,enter,_,_⟩ := evidence
   subst act
   have eq := (congrArg (·.body) item).trans body
@@ -100,7 +108,7 @@ theorem RecordedSuffix.returned {g m} {c : ScanCx} {f : FnItem}
   have tables : Pass.During endState c.st := by
     apply Pass.During.trans _ (finish.trans after)
     cases leave
-    exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl⟩
+    exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl⟩
   obtain ⟨a,pre,returned⟩ := TailSlot.prefixOf loop
   obtain ⟨start,result⟩ := Index.signatureAt visit
   obtain ⟨le,entry,_⟩ := Index.Safe.enter (Index.Extent.refl _) start enter
@@ -114,7 +122,9 @@ theorem RecordedSuffix.returned {g m} {c : ScanCx} {f : FnItem}
       pre.keep site h active room trace)
   have keep := committed selected visit cost localRun
   obtain ⟨depth,_,_,_,active,check⟩ := keep.typed
-  exact ⟨(((Pass.step depth).exprAt _ _).run (b := true) check).record.trans active,
-    keep.survives rfl (keep.unit.trans unit).symm key.symm⟩
+  refine ⟨(((Pass.step depth).exprAt _ _).run (b := true) check).record.trans active,
+    keep.survives rfl (keep.unit.trans unit).symm key.symm,?_⟩
+  rw [← key]
+  exact keep.noShadow
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

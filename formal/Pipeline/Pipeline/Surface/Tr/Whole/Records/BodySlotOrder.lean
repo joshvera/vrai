@@ -118,15 +118,20 @@ theorem queuedLine (p : Phases w) (hv : v ∈ p.early ++ p.late) : Line st v := 
     exact ⟨key,item,by intro eq; contradiction⟩
 
 
+private theorem directBook (p : Phases w) (uniq : Pass.Unique st) :
+    Pass.Book p.declared (Pass.slots p.declared (List.range p.declared.units.size)) := by
+  have empty : Account w.source [] := by
+    rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
+    exact Pass.emptyStart _
+  exact (Pass.setupRun p.setup).2.2.2.2 empty
+    ((Pass.direct p.calls).effect.toEffect.trail.unique ((Pass.logs p).1.unique uniq))
+
 theorem directLine (p : Phases w) (uniq : Pass.Unique st) (hv : v ∈ p.direct) : Line st v := by
   have jobs := Pass.direct p.calls
   have endLog := (Pass.logs p).1
   have after := endLog.unique uniq
   have env := jobs.effect.toEffect.env.trans endLog.env
-  have empty : Account w.source [] := by
-    rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
-    exact Pass.emptyStart _
-  have book := (Pass.setupRun p.setup).2.2.2.2 empty (jobs.effect.toEffect.trail.unique after)
+  have book := directBook p uniq
   have pos := List.mem_map_of_mem (f := Visit.job) hv
   rw [jobs.jobs] at pos
   obtain ⟨⟨u,o,i,f⟩,hj,job⟩ := List.mem_map.mp pos
@@ -152,5 +157,39 @@ theorem directLine (p : Phases w) (uniq : Pass.Unique st) (hv : v ∈ p.direct) 
 theorem lines (p : Phases w) (uniq : Pass.Unique st) (hv : v ∈ w.visits) : Line st v := by
   rw [p.visits,List.append_assoc] at hv
   exact (List.mem_append.mp hv).elim (directLine p uniq) (queuedLine p)
+
+/-- A key belongs to a single visit, including synthetic laws and both
+queue drains. This separates synthetic copies from ordinary visits. -/
+theorem visitKeys (p : Phases w) (uniq : Pass.Unique st) :
+    (w.visits.map (keyOf st)).Nodup := by
+  rw [p.visits,List.append_assoc,List.map_append,List.nodup_append]
+  have jobs := Pass.direct p.calls
+  have env := jobs.effect.toEffect.env.trans (Pass.logs p).1.env
+  have direct : p.direct.map (keyOf st) =
+      (Pass.slots p.declared (List.range p.declared.units.size)).map
+        (fun j => Pass.key p.declared j.1 j.2) := by
+    change p.direct.map (label st ∘ Visit.job) = _
+    rw [← List.map_map,jobs.jobs]
+    simp only [List.map_map,Function.comp_def,label,env.keyEq]
+  have rev : st.callableOrder.reverse.Nodup :=
+    List.pairwise_reverse.mpr (uniq.order.imp fun h => Ne.symm h)
+  refine ⟨direct.symm ▸ (directBook p uniq).distinct,(logPrefix p).nodup rev,?_⟩
+  intro a ha b hb same
+  rw [direct] at ha
+  obtain ⟨j,mem,rfl⟩ := List.mem_map.mp ha
+  have valid := env.valid.mpr ((directBook p uniq).listed j mem).1
+  apply uniq.outside valid
+  rw [env.keyEq,same,← List.mem_reverse]
+  exact (logPrefix p).subset hb
+
+theorem sameVisit {v' : Visit} (p : Phases w) (uniq : Pass.Unique st)
+    (left : v ∈ w.visits) (right : v' ∈ w.visits)
+    (eq : keyOf st v = keyOf st v') : v = v' := by
+  obtain ⟨i,hi,rfl⟩ := List.mem_iff_getElem.mp left
+  obtain ⟨j,hj,rfl⟩ := List.mem_iff_getElem.mp right
+  have hit : (w.visits.map (keyOf st))[i]'(by simpa) =
+      (w.visits.map (keyOf st))[j]'(by simpa) := by simpa using eq
+  cases (visitKeys p uniq).getElem_inj.mp hit
+  rfl
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots

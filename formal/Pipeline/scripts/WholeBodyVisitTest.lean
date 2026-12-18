@@ -1,6 +1,7 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
-import Pipeline.Surface.Tr.Whole.Records.BodyPathWrite
+import Pipeline.Surface.Tr.Whole.Records.BodyConstantRows
+import Pipeline.Surface.Tr.Whole.Records.BodyValueDescent
 import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
 
 /-! F0019, #440. Check the first failure in a selected root before
@@ -631,6 +632,24 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
   let path : _root_.Surface.Path := ⟨[⟨"K",2,3⟩],⟨2,3⟩⟩
   let start := emptyContext.st
   let x := Expr.mk (.int 7) ⟨40,41⟩
+  -- Force the declaration schedule to follow a forward dependency.
+  let dep := Item.const ⟨⟨"N",0,1⟩,natName,some (.mk (.path path) ⟨2,3⟩),⟨0,4⟩⟩
+  let k : Ident := ⟨"K",10,11⟩
+  let source := fun value => Item.const ⟨k,natName,value,⟨9,43⟩⟩
+  let declared := fun value entries =>
+    let unit : Check.SrcUnit := { (default : Check.SrcUnit) with file := ⟨[dep,source value]⟩ }
+    (Check.declareConsts false).run {start with units := #[unit], model := { start.model with entries }}
+  for fromModel in [false,true] do
+    let .ok (_,checked) := declared (if fromModel then none else some x)
+        (if fromModel then [.const k x ⟨50,60⟩] else [])
+      | throw <| IO.userError "forward constant reference did not check"
+    let some row := checked.consts.get? "K"
+      | throw <| IO.userError "referenced constant is missing"
+    unless row.fromModel == fromModel && row.value.isSome &&
+        ((checked.consts.get? "N").bind (·.value)).isSome do
+      throw <| IO.userError "constant schedule lost a value or its owner"
+  let .error _ := declared none []
+    | throw <| IO.userError "constant without a value passed declaration checking"
   let item := { (default : Check.ConstDef) with value := some x, valueUnit := 1 }
   let st := { start with
     units := #[default,default]
@@ -654,6 +673,18 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
       instanceResult.monoRes.get? ("g",0,2,3) == some (.local_ "K") &&
       instanceResult.resAt.get? (0,2,3) == none do
     throw <| IO.userError "path resolution used the wrong name, span or recording owner"
+  -- Repeat the ordinary name span in a generic and a synthetic owner.
+  -- Changing only the lookup key must switch which table supplies the name.
+  for generated in [false,true] do
+    let sibling := if generated then "helper" else "G<Int>::read"
+    let other := { global with within := some sibling, inMono := !generated, synthetic := generated }
+    let .ok (_,both) := (Check.noteRes path.span (.fn sibling)).run other
+      | throw <| IO.userError "sibling resolution did not check"
+    let cx := { emptyContext with st := both, key := "read" }
+    unless both.monoRes.get? ("read",0,2,3) == none &&
+        BodyLimits.resolved cx path.span == some (.const "K") &&
+        BodyLimits.resolved {cx with key := sibling} path.span == some (.fn sibling) do
+      throw <| IO.userError s!"same-span write by {sibling} crossed callable keys"
   -- The ordinary table keeps the last write, the instance table the first.
   -- Returning to the initial value must leave the conflict visible in both.
   for mono in [false,true] do
@@ -1191,6 +1222,55 @@ theorem laterSeed {xs : List Arm} {b z u : Check.St} {order : List Nat}
     throw <| IO.userError "action arms overwrote the scrutinee or lost the last branch"
   IO.println "Checked value match arm visits with a later inference seed and an expected type"
 
+#eval show IO Unit from do
+  let .ok (_,start) := (Check.bind "x" .bool).run emptyContext.st
+    | throw <| IO.userError "failed to bind the middle operand"
+  let x := Expr.mk (.path ⟨[⟨"x",8,9⟩],⟨8,9⟩⟩) ⟨8,9⟩
+  for op in [BinaryOp.and, .or, .implies] do
+    let lhs := Expr.mk (.binary op (.mk (.bool true) ⟨0,4⟩) x) ⟨0,9⟩
+    let root := Expr.mk (.binary op lhs (.mk (.bool false) ⟨13,18⟩)) ⟨0,18⟩
+    let .ok (_,st) := (Check.exprAt 40 root none).run start
+      | throw <| IO.userError "logical chain did not check"
+    let cx := { emptyContext with st }
+    let middle := if op == .implies then some Check.Ty.bool else none
+    unless BodyLimits.typed cx.toCx lhs.sp == middle &&
+        BodyLimits.typed cx.toCx root.sp == some .bool &&
+        BodyLimits.typed cx.toCx x.sp == some .bool &&
+        st.resAt.get? (0,8,9) == some (.local_ "x") do
+      throw <| IO.userError "logical chain did not retain the checked operands"
+    let .ok () := visit 24 cx 32 (.value root)
+      | throw <| IO.userError "scanner required a skipped intermediate recording"
+  IO.println "Checked flattened logical chains and the ordinary implication visit"
+
+#eval show IO Unit from do
+  let .ok (_,start) := (Check.bind "i" .int).run emptyContext.st
+    | throw <| IO.userError "failed to bind the sequence index"
+  let endpoint := fun off val =>
+    let seq := Expr.mk (.seq [.mk (.int val) ⟨off+1,off+2⟩]) ⟨off,off+3⟩
+    let pos := Span.mk (off+4) (off+5)
+    let idx := Expr.mk (.path ⟨[⟨"i",off+4,off+5⟩],pos⟩) pos
+    Expr.mk (.index seq idx) ⟨off,off+6⟩
+  let lo := endpoint 0 7
+  let hi := endpoint 9 8
+  let root := Expr.mk (.range lo hi true) ⟨0,15⟩
+  let .ok (_,st) := (Check.exprAt 48 root none).run start
+    | throw <| IO.userError "range with two sequence lookups did not check"
+  let cx := { emptyContext with st }
+  unless BodyLimits.typed cx.toCx lo.sp == some .int &&
+      BodyLimits.typed cx.toCx hi.sp == some .int &&
+      st.resAt.get? (0,4,5) == some (.local_ "i") &&
+      st.resAt.get? (0,13,14) == some (.local_ "i") do
+    throw <| IO.userError "lost a range endpoint or index recording"
+  let .ok () := visit 24 cx 32 (.value root)
+    | throw <| IO.userError "scanner rejected the recorded range"
+  for key in [(0,4,5),(0,13,14)] do
+    let broken := { cx with st := { st with resAt := st.resAt.erase key } }
+    let .error ⟨.missingRecord,0,_,sp,_⟩ := visit 24 broken 32 (.value root)
+      | throw <| IO.userError "erased index resolution was not required"
+    unless (sp.lo,sp.hi) == key.2 do
+      throw <| IO.userError "missing index reported at the wrong occurrence"
+  IO.println "Checked both index paths beneath range endpoints"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -1206,6 +1286,7 @@ end Bindings
     ``PickLimit.rejects, ``picksFailure, ``lastPick,
     ``bindingKnown, ``stepKnown, ``suffixKnown, ``RootAt.checkedSuffix, ``RootAt.knownLet,
     ``letSlot, ``RootAt.typedOrProbe, ``predicateRhs, ``ProbeAt.signature, ``ProbeAt.gap,
+    ``BodyHistory.Slots.visitKeys, ``BodyHistory.Slots.sameVisit, ``BodyHistory.Slots.ordinaryExcludes,
     ``BodyHistory.Slots.ordinaryRoot, ``BodyHistory.Slots.fromOrdinarySlot,
     ``RecordedSuffix.recordedGuard, ``RecordedSuffix.typedOrProbe, ``RecordedSuffix.guardRead,
     ``RootAt.recordedSuffix, ``Requirements.StatementPlan.localGap, ``recordedCall,
@@ -1227,11 +1308,22 @@ end Bindings
     ``BodyHistory.Pass.ResFrame.specialized, ``BodyHistory.Pass.ResFrame.note,
     ``BodyHistory.Pass.ResFrame.Wrote.later, ``BodyHistory.callableInterval,
     ``MatchSlot.actionAfter, ``MatchSlot.valueAfter, ``expressionInterval,
+    ``ConstantRows.install, ``ConstantRows.declared, ``ConstantRows.checked, ``ConstantRows.value,
+    ``BodyHistory.Pass.installConstants,
+    ``BodyHistory.Slots.Outside.plain, ``BodyHistory.Slots.Vacant.same,
+    ``BodyHistory.Slots.Vacant.note, ``BodyHistory.Slots.preserveWhen,
+    ``BodyHistory.Slots.Chain.vacant, ``BodyHistory.Slots.ordinaryVacant,
     ``PathVisit.resOwner, ``PathVisit.inDecl, ``PathVisit.constOwner,
     ``PathVisit.innerOwner, ``PathVisit.expectedOwner, ``PathVisit.returns,
     ``PathVisit.afterConst, ``PathVisit.Form.committed, ``PathVisit.selected,
     ``PathVisit.Form.noClash,
     ``PathVisit.plainWrites, ``PathVisit.genericWrites, ``PathVisit.Form.writes,
+    ``Operand.interval, ``Operand.Pair.chain, ``Operand.Pair.left, ``Operand.Pair.right,
+    ``Operand.wrap, ``Operand.Region.body, ``Operand.Region.split, ``Operand.Region.checked,
+    ``Operand.clear, ``Operand.edgeOf, ``Operand.twoStep, ``Operand.expected, ``Operand.binaryStep, ``Operand.intervalSpine,
+    ``Operand.throughSpine, ``ValueRecording.logical,
+    ``Operand.recordedPair, ``Operand.rangePair, ``Operand.indexPair,
+    ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``PathVisit.Form.recorded, ``PathVisit.Form.remaining,
     ``MatchSlot.costOf, ``MatchSlot.separate, ``MatchSlot.wrapInner,
     ``InsideValue.here, ``InsideValue.scrutinee, ``InsideValue.actionScrutinee,
@@ -1304,6 +1396,8 @@ end Bindings
     ``Requirements.inputRun, ``GuardRest.follow, ``OpenVisit.missingRecord, ``nestedCallLimit,
     ``initialGuardTry, ``predicateLetTry, ``nextMapPick,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
+  unless names.eraseDups.length == names.length do
+    throwError "duplicate theorem in body visit axiom audit"
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do

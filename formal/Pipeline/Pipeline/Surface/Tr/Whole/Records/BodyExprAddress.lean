@@ -34,14 +34,14 @@ theorem syntheticFallback {v : Visit} {sp : Span}
     (keyed : (localMode v.job q.key).owner = some q.key) :
     st.tyAt.get? (home v.job,sp.lo,sp.hi) = none := by
   have row := lines p uniq mem
-  let addr : Address := ⟨home v.job,none,sp,none⟩
+  let addr : Address := ⟨home v.job,none,sp,none,none⟩
   have track : Tracks (chosen v q sp) st addr :=
     tracksChosen row hit _ (.inl rfl) (by simp [direct]) _
   obtain ⟨one,spent⟩ := chosenFacts row hit cost
   have full : addr.stored st ∧ True := by
     refine through p inj uniq mem one track track rfl (fun _ => spent direct) ?_
     intro start
-    refine transfer start (w.completed _ mem) (fun _ => ⟨rfl,trivial⟩) ?_
+    refine transfer start (w.completed _ mem) (fun _ _ => .free) (fun _ => ⟨rfl,trivial⟩) ?_
     intro b same before z run
     cases Option.some.inj (same.symm.trans hit)
     have off : Good (⟨addr,localMode v.job q.key⟩ : Focus) q.item.body :=
@@ -100,9 +100,9 @@ theorem omittedFallback {f : FnItem} {unit : Nat} {sp : Span}
   have cap := sourceWeight (sp := sp) inj lt
   obtain ⟨key,free⟩ := unusedLabel st.callableOrder
   let a : Slots.Target := ⟨unit,key,sp,false⟩
-  let r : Address := ⟨unit,none,sp,none⟩
+  let r : Address := ⟨unit,none,sp,none,none⟩
   have track : Tracks a st r :=
-    ⟨rfl,rfl,.inl rfl,by simp [a],by simp [a,free]⟩
+    ⟨rfl,rfl,.inl rfl,by simp [a],rfl,by simp [a,free]⟩
   have zero : a.total w.visits = 0 := by
     rw [p.visits,List.append_assoc,Slots.Target.add,directTotal p,queueTotal p]
     simp only [a,lt,true_and,↓reduceIte,Bool.false_eq_true,Nat.add_zero]
@@ -143,6 +143,8 @@ structure SavedAddress (q : BodyHistory.Block) (e : Expr) (u st : St) : Prop whe
   plain : (u.inMono || u.synthetic) = false →
     st.monoTy.get? (q.key,u.cur,e.sp.lo,e.sp.hi) = none ∧
     st.tyAt.get? (u.cur,e.sp.lo,e.sp.hi) = u.tyAt.get? (u.cur,e.sp.lo,e.sp.hi)
+  noShadow : (u.inMono || u.synthetic) = false →
+    ∀ site, st.monoRes.get? (q.key,site) = none
 
 /-- Use the selected visit and the single source occurrence to carry the
 saved address across later visits. For plain writes, also follow the
@@ -182,7 +184,7 @@ theorem savedAddress (selected : BodyLimits.roots st = .ok rs)
   have result : (save k u).key.stored st ∧ Snapshot k u ∧ q.start.cur = m.cur := by
     refine through p inj uniq mem one (addr none) (addr _) rfl available ?_
     intro input
-    refine transfer input (w.completed v mem) (fun bad => by rw [hit] at bad; contradiction) ?_
+    refine transfer input (w.completed v mem) (fun _ _ => .free) (fun bad => by rw [hit] at bad; contradiction) ?_
     intro b eq prior t run
     cases Option.some.inj (hit.symm.trans eq)
     obtain ⟨last,recorded⟩ := localRun m prior (congrArg Prod.fst flags) room t run
@@ -197,7 +199,7 @@ theorem savedAddress (selected : BodyLimits.roots st = .ok rs)
   have gen : Slots.generated v.job = u.inMono :=
     (modeGen v.job q.key).symm.trans (congrArg Mode.instance_ snap.mode.symm)
   have homeEq : u.cur = home v.job := unit.trans (modeUnit _ _)
-  refine ⟨unit.trans eq.symm,key,on,?_,?_,?_,?_⟩
+  refine ⟨unit.trans eq.symm,key,on,?_,?_,?_,?_,?_⟩
   · intro direct active
     rw [homeEq]
     exact syntheticFallback p inj uniq mem hit cost (gen.trans direct)
@@ -225,12 +227,13 @@ theorem savedAddress (selected : BodyLimits.roots st = .ok rs)
     simp only [save,focus,Focus.expect,Address.stored,Address.value,k,off] at saved
     rw [unit]
     exact ⟨by simpa [m] using miss,saved⟩
-
+  · intro plain
+    exact ordinaryVacant p inj uniq mem hit (show m.owner = none by simp [mode,plain])
 
 theorem SavedAddress.full (h : SavedAddress q e u st)
     (run : (Check.exprAt d e hint).run b = .ok (v,u)) : Committed q e u st := by
   have active := (((Pass.step d).exprAt e hint).run (b := true) run).record.symm.trans h.active
-  exact ⟨h.unit,h.owner,⟨d,hint,b,v,active,run⟩,h.mono,h.plain⟩
+  exact ⟨h.unit,h.owner,⟨d,hint,b,v,active,run⟩,h.mono,h.plain,h.noShadow⟩
 
 /-- When the inner write is last, read it directly. In instance mode
 the recorded key must be present to prevent fallback to a plain entry. -/
@@ -282,7 +285,7 @@ theorem snapshotInner {n : Nat} {m : Mode} (h : State (focus m e.sp) b)
         pure_bind,Check.unit] at run
     | split at run
     | cases run
-  all_goals first | exact State.capture pre rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl | skip
+  all_goals first | exact State.capture pre rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl | skip
   all_goals
     have cl := fresh _ (by grind) (by assumption)
     exfalso; grind
