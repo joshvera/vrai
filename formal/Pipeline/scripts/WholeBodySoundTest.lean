@@ -4271,6 +4271,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Sites.Ready.final,
   ``BodyStmt.Guard.Observed.pathLocated,
   ``BodyStmt.Guard.Observed.backedAtRhs,
+  ``BodyStmt.Sites.distinctCharge,
+  ``BodyStmt.Guard.Observed.neighbors,
+  ``BodyStmt.Guard.Observed.aroundJobs,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

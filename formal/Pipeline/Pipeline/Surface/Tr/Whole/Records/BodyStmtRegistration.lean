@@ -138,15 +138,15 @@ theorem queuedSource (p : Phases w)
 
 /-- In both scheduling modes any other direct visit is disjoint.
 An instance visit can reuse the same syntax in its own table. -/
-theorem neighbors {i q sp}
+theorem neighbors {i q} {k : Key}
     (selected : BodyLimits.roots st = .ok rs) (p : Phases w)
     (atQ : At w i q)
-    (paid : AtLeast (resolution sp) (bodySites q.item) 1) :
+    (paid : AtLeast k (bodySites q.item) 1) :
     ∃ v, w.visits[i]? = some v ∧ blockAt v = some q ∧
       w.visits = w.visits.take i ++ v :: w.visits.drop (i+1) ∧
       ∀ u ∈ w.visits.take i ++ w.visits.drop (i+1),
         Slots.generated u.job = false → home u.job = home v.job →
-        AtMost (resolution sp) (bodySites u.job.item) 0 := by
+        AtMost k (bodySites u.job.item) 0 := by
   obtain ⟨v,pos,hit,cut,ordinary⟩ := directNeighbors selected atQ paid
   refine ⟨v,pos,hit,cut,?_⟩
   cases gen : Slots.generated v.job with

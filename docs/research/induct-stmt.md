@@ -1149,6 +1149,14 @@ the shared slot traversal for subsequent lookups. The negative control
 reproduces the write, and `excludesAliasCollision` proves that a binding
 at the watched span in the same unit violates the alias premise.
 
+`Observed.neighbors` uses the pattern key in the same visit-order
+argument used for resolutions. Each other block has a different key,
+and every other ordinary block at the selected unit has a disjoint
+pattern walk. Generated siblings can reuse syntax under their own key.
+`aroundJobs` cuts the shared recording schedule at the selected visit
+and handles queue pops and the final effects update. It still needs
+the intervals for setup, model lowering and the other jobs.
+
 `ArmCalls.around` cuts the schedule at the selected pattern. The
 scrutinee and earlier rows precede entry. The body, exit, later rows
 and exhaustiveness check follow the pattern. `ArmIntervals.ofSchedule`
