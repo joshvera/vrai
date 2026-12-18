@@ -257,12 +257,12 @@ theorem TypeScope.advance (same : TypeScope st s) (pre : Pass.Progress true s a)
 
 /-- Locate the checked child in its declaring file, retaining the
 environment facts needed to follow any further type references. -/
-theorem GenericWrite.source (hit : GenericWrite s name tys d key value)
+theorem GenericWrite.locate (hit : GenericWrite s name tys d key value)
     (p : Phases w) (same : TypeScope st s) :
     ∃ home te b z u, DeclarationType st home te ∧ b.cur = home ∧ TypeScope st b ∧
-      (Check.tyAt d te).run b = .ok (u,z) ∧ Inserted key value b z := by
+      b.consts = s.consts ∧ (Check.tyAt d te).run b = .ok (u,z) ∧ Inserted key value b z := by
   obtain ⟨home,params,te,base,b,z,u,part,start,pre,check,write⟩ := hit
-  refine ⟨home,te,b,z,u,part.source ?_ ?_,pre.cur,?_,check,write⟩
+  refine ⟨home,te,b,z,u,part.source ?_ ?_,pre.cur,?_,?_,check,write⟩
   · intro r row
     rw [← same.structs] at row
     obtain ⟨lt,mem,_⟩ := (genericRows p).2 _ _ _ row
@@ -273,6 +273,15 @@ theorem GenericWrite.source (hit : GenericWrite s name tys d key value)
     exact ⟨lt,mem⟩
   · refine TypeScope.advance ?_ pre
     cases start <;> exact ⟨same.names,same.types,same.structs⟩
+  · rw [pre.constants]
+    cases start <;> rfl
+
+theorem GenericWrite.source (hit : GenericWrite s name tys d key value)
+    (p : Phases w) (same : TypeScope st s) :
+    ∃ home te b z u, DeclarationType st home te ∧ b.cur = home ∧ TypeScope st b ∧
+      (Check.tyAt d te).run b = .ok (u,z) ∧ Inserted key value b z := by
+  obtain ⟨_,_,_,_,_,src,unit,scope,_,run,new⟩ := hit.locate p same
+  exact ⟨_,_,_,_,_,src,unit,scope,run,new⟩
 
 end BoundOrigin
 

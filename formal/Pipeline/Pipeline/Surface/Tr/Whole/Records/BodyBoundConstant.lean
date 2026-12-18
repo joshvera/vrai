@@ -101,19 +101,21 @@ theorem Inserted.constant {sp ty} (hit : Inserted key value s t)
 /-- Cut the scheduled type pass at the row that inserted this key.
 Keep the original store before the per-row unit switch as well as
 the declaration-scoped input and exit of the actual type visit. -/
-theorem constantType {a b : St} (p : Phases w)
+theorem constantTypeVisit {a b : St} (p : Phases w)
     (values : ConstantRows.Visits ConstantRows.checkValue b a.constOrder p.declared)
     (write : ConstantAt ConstantRows.checkType a b a.constOrder key value) :
     ∃ k ∈ a.constOrder, ∃ row y z ty, st.consts.get? k = some row ∧
-      DeclarationType st row.unit row.item.ty ∧ Pass.During y st ∧
+      DeclarationType st row.unit row.item.ty ∧ Pass.During y st ∧ Pass.Env y st ∧
       y.constTys.get? k = none ∧
       (Check.tyAt (checkDepth - 1) row.item.ty).run (constantStart y k row) = .ok (ty,z) ∧
       Inserted key value (constantStart y k row) z := by
   obtain ⟨ls,k,rs,y,u,order,_,run,tail,hit⟩ := write
   have after := (tail.progress ConstantRows.typeSafe).trans
     (values.progress ConstantRows.valueSafe)
-  have later := (((ConstantRows.typeSafe _ _).progress run).trans after).during.trans
-    (Pass.intervals p).total
+  have through := ((ConstantRows.typeSafe _ _).progress run).trans after
+  have later := through.during.trans (Pass.intervals p).total
+  have env := through.toEffect.env.trans
+    ((Pass.direct p.calls).effect.toEffect.env.trans (Pass.logs p).1.env)
   unfold ConstantRows.checkType at run
   obtain ⟨ty,_,unit,done⟩ := bindRun run
   cases done
@@ -123,7 +125,19 @@ theorem constantType {a b : St} (p : Phases w)
   obtain ⟨cold,row,z,found,decl,checked,stored⟩ :=
     inside.constant (d := checkDepth - 1) (k := k) (sp := (y.consts.get! k).item.name.span)
       p later.constants check
-  exact ⟨k,by simp [order],row,y,z,ty,found,decl,later,cold,checked,stored⟩
+  exact ⟨k,by simp [order],row,y,z,ty,found,decl,later,env,cold,checked,stored⟩
+
+theorem constantType {a b : St} (p : Phases w)
+    (values : ConstantRows.Visits ConstantRows.checkValue b a.constOrder p.declared)
+    (write : ConstantAt ConstantRows.checkType a b a.constOrder key value) :
+    ∃ k ∈ a.constOrder, ∃ row y z ty, st.consts.get? k = some row ∧
+      DeclarationType st row.unit row.item.ty ∧ Pass.During y st ∧
+      y.constTys.get? k = none ∧
+      (Check.tyAt (checkDepth - 1) row.item.ty).run (constantStart y k row) = .ok (ty,z) ∧
+      Inserted key value (constantStart y k row) z := by
+  obtain ⟨k,mem,row,y,z,ty,found,decl,later,_,cold,checked,stored⟩ :=
+    constantTypeVisit p values write
+  exact ⟨k,mem,row,y,z,ty,found,decl,later,cold,checked,stored⟩
 
 end BoundOrigin
 
