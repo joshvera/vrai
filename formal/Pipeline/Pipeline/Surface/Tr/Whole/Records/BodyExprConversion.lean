@@ -504,6 +504,80 @@ theorem Element.surrounding {xs ws vs m u}
       exact ⟨_ :: pre,post,rfl,by simp only [List.length_cons]; omega,
         .cons prev head before,after⟩
 
+/-- A tuple pays one list step per checked component, plus the
+terminal step. Keep the checker result type of each component
+alongside the translation rather than inferring it from the product. -/
+theorem Items.translateComponents {xs ws vs ts i}
+    (items : Items d b xs ws z vs) (enough : xs.length < n)
+    (le : i ≤ Front.layDepth) (layout : Front.layAll st i (vs.map (·.ty)) = some ts)
+    (child : ∀ {u x w k y v σ}, Element d b xs ws n u x w k →
+      (Check.exprAt d x w).run u = .ok (v,y) →
+      Front.lay st Front.layDepth v.ty = some σ →
+      ∃ t, tr k Φ Γ c x = .ok ⟨σ,t⟩) :
+    ∃ terms, trList n Φ Γ c xs = .ok terms ∧ terms.map (·.ty) = ts := by
+  induction items generalizing n i ts with
+  | nil =>
+    cases n with
+    | zero => contradiction
+    | succ =>
+      cases i with
+      | zero => contradiction
+      | succ => cases layout; exact ⟨[],by rw [trList]; rfl,rfl⟩
+  | cons run rest ih =>
+    cases n with
+    | zero => contradiction
+    | succ =>
+      cases i with
+      | zero => contradiction
+      | succ =>
+        simp only [List.map_cons] at layout
+        obtain ⟨σ,_,head,tail,rfl⟩ := layoutCons layout
+        obtain ⟨t,term⟩ := child .here run (layoutMore (Nat.le_of_succ_le le) head)
+        obtain ⟨terms,more,types⟩ := ih (Nat.lt_of_succ_lt_succ enough) (Nat.le_of_succ_le le)
+          tail (fun pos => child (.later run pos))
+        refine ⟨⟨σ,t⟩ :: terms,?_,by simp only [List.map_cons,types]⟩
+        rw [trList,term,more]
+        rfl
+
+/-- Replay a fully checked component at any inherited conversion
+marker. Its parent supplies the child's own value scan. -/
+def ComponentReplay (q : BodyLimits.ScanCx) (Φ : FnTyEnv) (Γ : TyEnv) (x : SExpr) : Prop :=
+  ∀ {d b w v z τ j n mark}, (Check.exprAt d x w).run b = .ok (v,z) →
+    Index.Good (Index.extent b) w → ConstantRegion q b z x true → ConstantPairs q x →
+    Front.lay q.st Front.layDepth v.ty = some τ →
+    BodyLimits.Failure.visit j q n (.value x) = .ok () →
+    Ready n Φ Γ {q.toCx with met := mark, locals := [], self := none} x τ
+
+open BodyLayout (CollectionLiteral valueBudget)
+
+/-- Use the same index for the scanned value and the checker interval.
+Earlier components spend list fuel and may allocate new type rows. -/
+theorem ConstantRegion.tupleList {q : BodyLimits.ScanCx} {j xs ws vs ts mark}
+    (reg : ConstantRegion q b z (.mk (.tuple xs) s) false)
+    (pairs : ConstantPairs q (.mk (.tuple xs) s))
+    (items : Items d b xs ws z vs) (hints : Index.Good (Index.extent b) ws)
+    (layout : Front.layAll q.st (Front.layDepth-1) (vs.map (·.ty)) = some ts)
+    (scan : BodyLimits.Failure.visit (j+1) q n (.value (.mk (.tuple xs) s)) = .ok ())
+    (children : ∀ e ∈ xs, ComponentReplay q Φ Γ e) :
+    ∃ terms, trList (valueBudget q n s) Φ Γ
+      {q.toCx with met := mark, locals := [], self := none} xs = .ok terms ∧
+      terms.map (·.ty) = ts := by
+  have enough : xs.length < valueBudget q n s := Nat.lt_of_not_ge fun short =>
+    (CollectionLiteral.Issue.spent (a := .values .tuple xs) short).rejects (d := j) scan
+  apply items.translateComponents enough (Nat.sub_le _ _) layout
+  intro u e w k y v σ pos run lay
+  obtain ⟨pre,post,eq,idx,first,last⟩ := pos.surrounding items reg.slots.valid hints run
+  have mem : e ∈ xs := by rw [eq]; simp
+  have row : (e,pre.length) ∈ xs.zipIdx := by
+    apply List.mk_mem_zipIdx_iff_getElem?.mpr
+    rw [eq]
+    simp
+  have seen : BodyLimits.Failure.visit j q k (.value e) = .ok () := by
+    rw [idx]
+    exact (CollectionLiteral.Entry.item (shape := .tuple) row).passes (d := j) scan
+  exact (children e mem (mark := mark) run (pos.indices reg.slots.valid hints).2
+    (reg.element .tuple (by rw [eq]) first last) (pairs.element .tuple mem) lay seen).1
+
 theorem ConstantPairs.plain {q : BodyLimits.ScanCx}
     (pairs : ConstantPairs q x) (shape : NoMeetLayout τ)
     (layout : RecordedLayout q x.sp τ) (site : BodyLimits.site q x.sp = .ok ()) :
