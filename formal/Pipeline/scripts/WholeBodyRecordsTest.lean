@@ -474,6 +474,16 @@ example {g : Graph} {model : String} {st b : Check.St} {rs : BodyLimits.RequestR
     c.deeper.locals.lookup name = none :=
   ReflectsLocals.root hc selected entry name absent
 
+-- Absence after a predicate let holds at the checked RHS of the next one.
+example {st b z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d p ann e sp ss tail n Γ c w} {name : String}
+    (selected : BodyLimits.roots st = .ok rs)
+    (site : BodyStmt.StmtReached rs false d b (.let_ p ann e sp :: ss) tail n Γ c)
+    (read : (ann.mapM (Check.tyAt d)).run b = .ok (w,z))
+    (absent : BodyBindings.visible z name = none) :
+    c.locals.lookup name = none :=
+  (predicateLocals selected site).annotation read name absent
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2203,6 +2213,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.shortWrite, ``Visit.shortLocal,
     ``nullarySlot, ``Visit.shortConstructor,
     ``Visit.rowShorts,
+    ``ReflectsLocals.annotation, ``ReflectsLocals.valueMove, ``predicateLocals,
     ``ReflectsLocals.root, ``ReflectsLocals.restore, ``ReflectsLocals.sameRead,
     ``expressionScope, ``tuplePrefixScope, ``fieldScopes, ``Construction.checkedScope, ``RowChecks.checkedLocalShort,
     ``instGenericScope, ``RowStart.scope, ``Construction.scope,

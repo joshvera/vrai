@@ -1830,6 +1830,14 @@ uses the committed parameter installation for all three request kinds.
 Only a named state argument adds a local. `sameRead` carries absence
 across the shared ordered-write result, including shadowing.
 
+## Checkpoint 122
+
+Every predicate suffix now reflects missing names. The induction
+starts at the committed entry and splits actual binding runs into
+annotation, value and pattern. The pattern case uses the successful
+`matchBinding` result and `BodyBindings.valueReads`, including internal
+tuple slots. The single-name case reads the checker write directly.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
