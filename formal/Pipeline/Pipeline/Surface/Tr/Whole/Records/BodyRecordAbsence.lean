@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBuiltin
+import Pipeline.Surface.Tr.Whole.Records.BodyExprRegistry
 import Pipeline.Surface.Tr.Whole.Records.BodyResolutionHeaders
 
 /-! F0019, #440. The direct path of an inferred option consumes a
@@ -534,5 +535,41 @@ theorem lookupAbsent {i} {c : Cx} (p : Phases w) (selected : BodyLimits.roots st
     c.resAtRec c.unit sp = none := by
   rw [Cx.resAtRec,state,key,specializedAbsent selected pos keep]
   exact afterModel p empty
+
+open BodyExpr (directSource)
+open BodyExpr.Registry (Listed registered schedule firstDrain)
+
+private theorem queuedMem (p : Phases w) (mem : v ∈ p.early ++ p.late) :
+    v ∈ w.visits := by
+  rw [p.visits,List.append_assoc]
+  exact List.mem_append_right _ mem
+
+/-- Even a queued method with a temporal return type is omitted from
+the headers used to register executable formula bodies. -/
+theorem queuedUnlisted (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ p.early ++ p.late) : ¬ Listed st (home v.job) v.job.item := by
+  have origin := (schedule p (registered p)).2 v mem
+  obtain ⟨pos,cost⟩ := tailCost v.job.item
+  have line := queuedLine p mem
+  exact fun listed => origin.notDirect
+    (directSource (BodyLimits.roots_spanInjective selected) line.unit cost listed)
+
+/-- Formula calls during model lowering may read the checked formula
+tail at its declaring unit. A queued method's name cannot occur there. -/
+theorem queuedFormulas (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ p.early ++ p.late) (hit : blockAt v = some q)
+    (cost : ByRole.Cost sp (bodySites q.item) 1 .resolution) {name b j}
+    (found : p.defined.callables.get? name = some (.formula f b j)) :
+    Good ((ordinaryName (home v.job) sp).home j) f.body := by
+  left
+  intro live
+  have same : j = home v.job := live.1
+  subst j
+  have line := queuedLine p mem
+  rw [(line.block _ hit).2.1] at cost
+  have listed := (firstDrain p (registered p)).1.2.2.2 name f b _ found
+  refine ⟨checkDepth-1,otherBody (BodyLimits.roots_spanInjective selected) line.unit line.source
+    cost ((fromFile st _).subset listed) ?_⟩
+  exact fun eq => queuedUnlisted p selected mem (eq.symm ▸ listed)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

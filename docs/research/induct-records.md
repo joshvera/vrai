@@ -2215,6 +2215,15 @@ block's specialized absence at the actual key. The control shows that
 a successful scanner resolution must then return none. Preservation
 across model lowering itself remains open.
 
+## Checkpoint 168
+
+Use induct-expr's `Registry.schedule` for both drains and
+`Registry.firstDrain` at model entry. The checked classification of
+a queued impl rules out a direct header for its method. Therefore
+each formula registration, even at the same unit as a late job,
+has a body disjoint from the queued method's resolution occurrence.
+The control projects this to the formula tail used by lowering.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

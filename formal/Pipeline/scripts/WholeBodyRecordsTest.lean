@@ -1096,6 +1096,18 @@ example {g model st} {w : History g model st} {rs : BodyLimits.RequestRoots st}
     BodyLimits.stop,Bind.bind,Except.bind,pure,Except.pure] at read
   split at read <;> split at read <;> cases read <;> rfl
 
+-- A job first queued by the model itself still cannot supply a
+-- formula tail at that method's resolution site.
+open BodyHistory BodyHistory.Slots in
+example {g model st} {w : History g model st} {rs : BodyLimits.RequestRoots st}
+    {v : BodyHistory.Visit} {q : BodyHistory.Block} {sp : Span} {name f b j}
+    (p : Phases w) (roots : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ p.late) (hit : blockAt v = some q)
+    (cost : ByRole.Cost sp (bodySites q.item) 1 .resolution)
+    (found : p.defined.callables.get? name = some (.formula f b j)) :
+    Good ((ordinaryName (home v.job) sp).home j) (Check.blockTail f.body) :=
+  Good.blockTail (queuedFormulas p roots (List.mem_append_right _ mem) hit cost found)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2860,6 +2872,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``directInitial,
     ``directExit,
     ``afterModel, ``lookupAbsent,
+    ``queuedUnlisted, ``queuedFormulas,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
