@@ -1259,6 +1259,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantPath.Smaller.single,
     ``ConstantPath.ValueSite.interval,
     ``ConstantPath.ValueSite.alias,
+    ``ConstantPath.Smaller.alias,
     ``ConstantPath.replay,
     ``BodyUse.constantTerm,
     ``BodyUse.constantRead,

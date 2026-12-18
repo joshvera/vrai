@@ -2665,24 +2665,6 @@ theorem ready {g : Graph} {model key target : String} {h : History g model st}
   obtain ⟨other⟩ := committed phase final body
   exact child other (by omega) free found body slot layout (by rw [cached other]; exact rawLayout) pass
 
-/-- The remaining assignment is reached from this use by checked
-constant reads. Each step changes to the supplying unit, pushes the
-actual key and spends fuel. Keep the original cache type at the root. -/
-inductive Route (st declared : St) (start : BodyLimits.ScanCx) (first : String)
-    (initial : Check.Ty) (budget : Nat) : BodyLimits.ScanCx → String → Check.Ty → Nat → Prop where
-  | root : Route st declared start first initial budget start first initial budget
-  | alias {q : BodyLimits.ScanCx} {key row fuel k target depth loc}
-      {s : Span} {p : _root_.Surface.Path} {raw : V} {a z : St}
-      (visit : Visit st declared key row (.mk (.path p) s))
-      (prior : Route st declared start first initial budget q key (visit.before.constTys.get! key) fuel)
-      (found : q.st.consts.get? key = some row) (assigned : row.value = some (.mk (.path p) s))
-      (trace : Trace (depth+2) (entering visit.before row) (.mk (.path p) s)
-        (some (visit.before.constTys.get! key)) raw z visit.result visit.after)
-      (write : (Check.noteRes p.span (.const target)).run (entering visit.before row) = .ok ((),a))
-      (look : (Check.constTyAt depth target loc).run a = .ok (raw.ty,z))
-      (free : (home q key row).consts.contains target = false) (less : k < fuel) :
-      Route st declared start first initial budget (home q key row) target raw.ty k
-
 /-- A successful terminal outside the literal inductions cannot
 be a scanner leaf. A constant starts with a fresh, receiverless body.
 The scanner rejects every tagged leaf at the expression site. -/
@@ -2797,6 +2779,35 @@ theorem assignmentInput {declared key item mark} {q : BodyLimits.ScanCx}
   · intro name t info bad
     contradiction
 
+mutual
+/-- The remaining assignment is reached from this use by checked
+constant reads. Each step changes to the supplying unit, pushes the
+actual key and spends fuel. Keep the original cache type at the root. -/
+inductive Route (st declared : St) (start : BodyLimits.ScanCx) (first : String)
+    (initial : Check.Ty) (budget : Nat) : BodyLimits.ScanCx → String → Check.Ty → Nat → Prop where
+  | root : Route st declared start first initial budget start first initial budget
+  | alias {q : BodyLimits.ScanCx} {key row fuel k target depth loc}
+      {s : Span} {p : _root_.Surface.Path} {raw : V} {a z : St}
+      (visit : Visit st declared key row (.mk (.path p) s))
+      (prior : Route st declared start first initial budget q key (visit.before.constTys.get! key) fuel)
+      (found : q.st.consts.get? key = some row) (assigned : row.value = some (.mk (.path p) s))
+      (trace : Trace (depth+2) (entering visit.before row) (.mk (.path p) s)
+        (some (visit.before.constTys.get! key)) raw z visit.result visit.after)
+      (write : (Check.noteRes p.span (.const target)).run (entering visit.before row) = .ok ((),a))
+      (look : (Check.constTyAt depth target loc).run a = .ok (raw.ty,z))
+      (free : (home q key row).consts.contains target = false) (less : k < fuel) :
+      Route st declared start first initial budget (home q key row) target raw.ty k
+  | nested {q Γ c b p s w v z τ n j k target depth loc raw a mid}
+      (site : ValueSite st declared start first initial budget q Γ c (depth+4) b (.mk (.path p) s) w v z τ n)
+      (input : ValueInput q Γ c (depth+4) b (.mk (.path p) s) w v z τ)
+      (seen : BodyLimits.Failure.visit j q n (.value (.mk (.path p) s)) = .ok ())
+      (trace : Trace (depth+2) b (.mk (.path p) s) w raw mid v z)
+      (write : (Check.noteRes p.span (.const target)).run b = .ok ((),a))
+      (look : (Check.constTyAt depth target loc).run a = .ok (raw.ty,mid))
+      (resolved : q.resAtRec q.unit p.span = some (.const target))
+      (free : q.consts.contains target = false) (less : k < n) :
+      Route st declared start first initial budget q target raw.ty k
+
 /-- A value job starts at the exact assigned tree left by destination
 dispatch. Keep the original route and scan when entering a child. -/
 inductive ValueSite (st declared : St) (start : BodyLimits.ScanCx) (first : String)
@@ -2828,23 +2839,25 @@ inductive ValueSite (st declared : St) (start : BodyLimits.ScanCx) (first : Stri
       ValueSite st declared start first initial budget q Γ
         {q.toCx with met := mark, tempDepth := c.tempDepth, locals := [], self := none}
         d b x none y a σ m
+end
 
 variable {declared : St} {start q : BodyLimits.ScanCx} {first : String}
   {initial : Check.Ty} {budget k : Nat}
 
 theorem ValueSite.origin
     (site : ValueSite st declared start first initial budget q Γ c d b x w v z τ k) :
-    (∃ root key item, q = home root key item) ∧ c.locals = [] := by
-  induction site with
-  | assignment => exact ⟨⟨_,_,_,rfl⟩,rfl⟩
-  | operand _ _ _ _ _ _ ih => exact ⟨ih.1,rfl⟩
+    (∃ root key item, q = home root key item) ∧ c.locals = [] ∧ c.tempDepth = q.tempDepth := by
+  induction site using ValueSite.rec (motive_1 := fun _ _ _ _ _ => True) with
+  | root | alias | nested => trivial
+  | assignment => exact ⟨⟨_,_,_,rfl⟩,rfl,rfl⟩
+  | operand _ _ _ _ _ _ ih => exact ⟨ih.1,rfl,ih.2.2⟩
 
 theorem ValueSite.context
     (site : ValueSite st declared start first initial budget q Γ c d b x w v z τ k)
     (input : ValueInput q Γ c d b x w v z τ) :
     c = {q.toCx with met := c.met, tempDepth := c.tempDepth, locals := [], self := none} := by
   have eq := input.context
-  rw [site.origin.2] at eq
+  rw [site.origin.2.1] at eq
   exact eq
 
 /-- Keep the enclosing assignment, its owner and all trailing writes
@@ -2862,7 +2875,8 @@ theorem ValueSite.interval
       (∀ {name ty}, ConstantCache.Has name ty z → ConstantCache.Has name ty visit.after) ∧
       ∀ {pos}, (∀ i, ByRole.Cost pos (BodyLimits.Occurrence.visit i (.expr x)) 1 .resolution) →
         ByRole.Cost pos (BodyLimits.Occurrence.exprSites tree) 1 .resolution := by
-  induction site with
+  induction site using ValueSite.rec (motive_1 := fun _ _ _ _ _ => True) with
+  | root | alias | nested => trivial
   | assignment visit route state same found assigned _ _ _ _ _ _ spent =>
     exact ⟨_,_,_,_,_,visit,route,state,same,found,assigned,rfl,by omega,.refl _,.refl _,
       rfl,fun hit => hit,fun paid => paid _⟩
@@ -2970,6 +2984,47 @@ theorem Smaller.single {kind}
   rw [site.context input] at scope
   exact ⟨scope.receiver,scope.visible⟩
 
+/-- The constant branch of a checked path. The source and destination
+states are those of the enclosing value job. -/
+inductive AliasRead (b : St) (w : Option Check.Ty) (v : V) (z : St) : Nat → SExpr → Prop where
+  | path {depth raw mid p s target loc a}
+      (trace : Trace (depth+2) b (.mk (.path p) s) w raw mid v z)
+      (note : (Check.noteRes p.span (.const target)).run b = .ok ((),a))
+      (lookup : (Check.constTyAt depth target loc).run a = .ok (raw.ty,mid)) :
+      AliasRead b w v z (depth+4) (.mk (.path p) s)
+
+/-- An operand can return to destination checking in a different
+unit and at a different layout from the original constant. -/
+theorem Smaller.alias {g model} {h : History g model st} {phase : Phases h} {i job}
+    (ih : Smaller st phase.declared start first initial budget Φ k)
+    (selected : BodyLimits.roots st = .ok rs) (caller : At h i job) (name : start.key = job.key)
+    (site : ValueSite st phase.declared start first initial budget q Γ c d b x w v z τ k)
+    (input : ValueInput q Γ c d b x w v z τ)
+    (seen : BodyLimits.Failure.visit j q k (.value x) = .ok ())
+    (alias : AliasRead b w v z d x) : Ready k Φ Γ c x τ := by
+  cases j with
+  | zero => rw [BodyLimits.Failure.visit] at seen; contradiction
+  | succ j =>
+    cases alias with
+    | @path depth raw mid p s target loc a trace note lookup =>
+      obtain ⟨hit,cached⟩ := site.alias input selected caller name trace note lookup seen
+      obtain ⟨root,key,item,_,_,_,_,state,owner,_,_,rfl,_⟩ := site.interval input
+      have read := input.region.resultLayout input.run input.layout
+      rw [site.context input,site.origin.2.2]
+      apply pathReady .simple trace (ConstantPairs.source input.pairs input.region input.run) read seen
+      intro m paid rawLayout next
+      apply constantAtVisit seen paid hit read
+      intro idx row value t free found assigned _ layout pass
+      have final : st.consts.get? target = some row := by rw [← state]; exact found
+      obtain ⟨other⟩ := committed phase final assigned
+      have less : m < k := by omega
+      have route := Route.nested site input seen trace note lookup hit free less
+      rw [← cached other] at route
+      have actual : Front.lay st Front.layDepth (other.before.constTys.get! target) = some τ := by
+        rw [cached other,← state]
+        exact rawLayout
+      exact ih m less (.destination other route state owner found assigned actual layout pass)
+
 /-- Only the checked value cases left by dispatch need a step proof.
 Recursion for the step is available at strictly smaller budgets. -/
 def Remaining (st declared : St) (start : BodyLimits.ScanCx) (first : String)
@@ -2979,7 +3034,8 @@ def Remaining (st declared : St) (start : BodyLimits.ScanCx) (first : String)
     ValueInput q Γ c d b x w v z τ →
     BodyLimits.Failure.visit j q k (.value x) = .ok () →
     Smaller st declared start first initial budget Φ k →
-    ¬ ConstantTree x → (¬ ∃ child, BodyLayout.Operand.Single x.k child) → Ready k Φ Γ c x τ
+    ¬ ConstantTree x → (¬ ∃ child, BodyLayout.Operand.Single x.k child) →
+    ¬ AliasRead b w v z d x → Ready k Φ Γ c x τ
 
 theorem replay {g model} {h : History g model st} {phase : Phases h}
     {start : BodyLimits.ScanCx} {first initial budget i job fuel} {result : Prop}
@@ -3020,7 +3076,9 @@ theorem replay {g model} {h : History g model st} {phase : Phases h}
             exact Smaller.single ih site input seen .unary
               (by intro i eq; cases eq; exact plain i rfl)
               (ComponentReplay.minus (x := .mk a p) plain suffix)
-      exact work site input seen ih tree child
+      by_cases alias : AliasRead b w v z d x
+      · exact Smaller.alias ih selected caller name site input seen alias
+      exact work site input seen ih tree child alias
     | @destination q key item value fuel j mark t Γ τ visit route state owner found assigned cached layout scan =>
       obtain ⟨region,pairs,source,record⟩ := recording (τ := τ) visit selected assigned caller
         state (owner.trans name) coercions

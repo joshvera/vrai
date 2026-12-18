@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 455
+# F0019 expression induction, #440 checkpoint 456
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 456, nested aliases re-enter the shared induction
+
+`Route.nested` carries the checked operand visit, path resolution,
+cache lookup and smaller fuel bound. `Smaller.alias` uses the actual
+target layout and declaration unit to request a destination from
+the same induction as the operand. This covers constant reads below
+the connected projection and unary edges. Other child edges and
+nonconstant path cases remain open under `constReplay`. The gate
+checks 1,406 reports. 12 obligations remain.
 
 ### Checkpoint 455, nested assignment lookup evidence
 
