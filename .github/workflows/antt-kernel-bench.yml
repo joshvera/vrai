@@ -43,7 +43,7 @@ jobs:
           ulimit -s unlimited
           ./target/release/antt-probe $B/src/Bench/gen.antt $C | tee -a $RUNNER_TEMP/work/results.txt
           ./target/release/antt-probe $B/src/Bench/gen.antt $C | tee -a $RUNNER_TEMP/work/results.txt
-          ! ./target/release/antt-probe $B/src/Bench/genbad.antt $C | tee -a $RUNNER_TEMP/work/results.txt
+          set -o pipefail; ! ./target/release/antt-probe $B/src/Bench/genbad.antt $C | tee -a $RUNNER_TEMP/work/results.txt
       - if: always()
         uses: actions/upload-artifact@v4
         with:

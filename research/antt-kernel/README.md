@@ -26,3 +26,24 @@ generic checker is involved.
 
 `run.sh RATTLE WORK` runs it all; `.github/workflows/antt-kernel-bench.yml` runs it on a
 GitHub-hosted runner.
+
+## Results (GitHub-hosted ubuntu-24.04 runner, 4 cores, 16 GB; run 50365373446)
+
+| rung | states | Lean `decide +kernel` | AnTT main kernel | AnTT proved kernel (empty cache) |
+|---|---:|---|---|---|
+| q1 | 25 | 0.32 s, 363 MB | 4.7 ms kernel, 0.16 s process | 0.36 s |
+| q2 | 81 | 1.11 s, 524 MB | 32 ms | 0.42 s |
+| q3 | 145 | 2.37 s, 748 MB | 48 ms | 0.42 s |
+| qBroken (refuted) | 145 | 1.47 s | 36 ms | 0.37 s |
+| q3b | 1,501 | 47.4 s, 8.65 GB | 0.69 s, 186 MB | 1.32 s |
+| q4 | 3,921 | killed at the 10 GB cap after 44.6 s | 2.92 s, 534 MB | 3.12 s, 459 MB |
+
+`ctrl` and `genbad` are refused; `gen` is accepted in 3.03 s. The translation checks 613 of 613
+declarations. Embedding probe: 52 MB binary built on stable Rust in 14 min 48 s; `gen` checked
+in-process in 4.64 s cold, 0.14 s from its cache (on trust), `genbad` refused in 4.52 s.
+Building AnTT with Cargo: 16 min, 6.3 GB peak.
+
+In the container (same commits): AnTT's main kernel checks 6,561 states in 5.9 s and 14,881 in
+16 s (1.7 GB); 68,921 and 185,369 are refused after about 395M steps when the kernel's value
+table fills (about 5.2 GB, nothing freed within one declaration). Larger models need the check
+split into per-level declarations, or symmetry.
