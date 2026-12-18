@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyEndpointTagSchedule
+import Pipeline.Surface.Tr.Whole.Records.BodyEndpointResidual
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRange
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
 
@@ -102,6 +102,17 @@ theorem requestLocalized {problem} (v : Valid frame g m p) (input : InputFor p r
   have next : p.st.callables.get? rs.next.key = some (.action [rs.state] rs.state) := by
     rw [input.next]; exact input.nextSig
   exact (requestPending v input selected bad miss).localize init next v.checked selected
+
+/-- Follow the actual first failure. A local binder lookup, an action
+choice or a missing constructor row cannot account for it. -/
+theorem requestResidual {problem} (v : Valid frame g m p) (input : InputFor p rs)
+    (selected : roots p.st = .ok rs) (bad : BodyLimits.scan p.st = .error problem)
+    (miss : problem.kind = .missingRecord) :
+    ∃ i start j leaf, VisitStart rs problem i start ∧ start.run i = .error problem ∧
+      ChildPath i start j leaf ∧ Frontier problem j leaf ∧ leaf.run j = .error problem ∧
+      Residual g m p.st i j leaf problem := by
+  obtain ⟨_,_,_,_,source,failed,path,gap,stop,whereAt⟩ := requestLocalized v input selected bad miss
+  exact ⟨_,_,_,_,source,failed,path,gap,stop,whereAt.residual v.checked selected gap stop⟩
 
 theorem result (request : Selected p rs)
     (shape : Front.lay p.st Front.layDepth rs.state = some p.S)

@@ -1473,6 +1473,20 @@ theorem choicePatternType {c : BodyLimits.ScanCx} {s pos : Span}
   exact ⟨_,_,_,_,domain,loop.read within (prior := []) (rest := [])
     (pat := pat) (dom := dom) (loc := pos) split pre domain clean⟩
 
+open _root_.Surface in
+/-- A repeated receiver supplies just its final root slot. An action
+probe can visit this map twice without a frame for its children. -/
+theorem repeatedMapLookup {g : Graph} {model : String} {c : BodyLimits.ScanCx}
+    {rs : BodyLimits.RequestRoots c.st} {key value : _root_.Surface.Expr}
+    {bs : List _root_.Surface.Binder} {s : Span} {err : BodyLimits.Problem} {n j : Nat}
+    (twice : StatementSlot.Replayed c (.mk (.mapOf key value bs) s))
+    (hc : Check.checkModel g model true = .ok c.st) (selected : BodyLimits.roots c.st = .ok rs)
+    (gap : Frontier err j (.job c n (.value (.mk (.mapOf key value bs) s))))
+    (bad : Child.run j (.job c n (.value (.mk (.mapOf key value bs) s))) = .error err) : False := by
+  obtain ⟨_,member | ⟨_,_,_,eq,_⟩⟩ := (twice.lookup hc gap bad).dispatch hc selected
+  · cases member
+  contradiction
+
 open _root_.Surface NamedDispatch in
 /-- A second binder shadows the first under a fresh function name.
 Only a constant assignment can lack a callable owner. -/
@@ -2688,7 +2702,12 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``endpointRecordInputs, ``endpointRecordVacancy, ``BinderVisit.Passage.enter, ``BinderVisit.Passage.leave,
     ``BinderVisit.Visits.trail, ``EndpointValue.binderPart, ``EndpointValue.binderPath,
     ``endpointComprehension, ``endpointSum,
-    ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
+    ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized, ``requestResidual,
+    ``NamedDispatch.BinderPath.entryOfSaved, ``NamedDispatch.BinderPath.entryOfRoot,
+    ``NamedDispatch.BinderPath.Entry.comprehensionPath, ``NamedDispatch.BinderPath.Entry.quantifierPath,
+    ``NamedDispatch.BinderPath.Entry.checkedMap, ``repeatedMapLookup,
+    ``UnsignedRead.notSeparate, ``DispatchSite.unsigned, ``Inherited.outside,
+    ``ChildPath.dispatchFailure, ``CompoundLookup.dispatch, ``RecursiveSite.residual,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
     ``PatternFields.run, ``PatternIssue.rejects, ``patternFailure, ``PatternIssue.kinds,

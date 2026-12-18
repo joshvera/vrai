@@ -556,6 +556,19 @@ both variant payload forms. Another allocates `Tag<Bool>` while checking
 the argument to `Tag<Int>::Full`, then deletes the original row and
 checks the diagnostic at the call span.
 
+[requestResidual](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutSound.lean)
+keeps the first failing request and the path to its diagnostic. The
+saved outer slot supplies the binder recording mode even for a repeated
+receiver. This excludes local binder failures in comprehensions, maps,
+quantifiers and action choices. A committed lookup would have to read
+an ordinary call or member with no executable signature. For a stored
+bound, [ChildPath.dispatchFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointResidual.lean)
+traces a dispatch in the writer's scope to a smaller path across a
+source boundary or to an inherited name. The latter requires a vacant
+slot at the writer and cannot arise in a separated declaration.
+The remaining proof must follow the changes of scope and exclude
+inherited names for the other sources.
+
 A separate control makes a sibling call share the name span of a nested
 builtin. This leaves an ordinary entry without
 a clash, and the occurrence check rejects the shared span.

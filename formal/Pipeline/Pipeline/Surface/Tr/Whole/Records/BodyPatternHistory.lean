@@ -225,15 +225,17 @@ open BinderPath (Recording)
 variable {bs : List Binder} {seq : Bool} {filter : Option Expr}
   {q : Quant} {body : _root_.Surface.Block}
 
-/-- Recover recording mode from the checked outer expression, including
-an intrinsic visit which never ran the expected-type continuation. -/
-theorem Framed.patternEntry (seen : Framed c x) :
+/-- Only the outer slot is needed to recover the binder's recording
+mode. A repeated receiver need not supply a frame for every child. -/
+def BinderPath.Entry (c : ScanCx) (x : Expr) : Prop :=
     ∃ d b v w z, (Check.exprBodyAt (d+1) x w).run b = .ok (v,z) ∧
       Index.State (Index.extent b) b ∧ Index.Good (Index.extent b) w ∧
-      Recording c b ∧ Pass.During z c.st := by
-  obtain ⟨_,_,_,_,run,valid,good,home,later,keep,_⟩ := seen.visit
-  have site := run.choose_spec.elim (fun h => InsideValue.here h) (fun h => InsideValue.intrinsic h)
-  have saved := keep site
+      Recording c b ∧ Pass.During z c.st
+
+theorem BinderPath.entryOfSaved (run : ValueRun d b x w z)
+    (valid : Index.State (Index.extent b) b) (good : Index.Good (Index.extent b) w)
+    (home : b.cur = c.unit) (later : Pass.During z c.st) (saved : Saved c z x.sp) :
+    BinderPath.Entry c x := by
   obtain ⟨pass,eq⟩ := run.progressOwner
   obtain ⟨within,flags⟩ := Prod.mk.inj eq
   obtain ⟨_,_,_,_,hit,rest⟩ := StatementSlot.checkedBody run
@@ -241,6 +243,18 @@ theorem Framed.patternEntry (seen : Framed c x) :
     (fun on => within.symm.trans (saved.stable.1 (flags.trans on)).1),
     fun off => (saved.patterns (flags.trans off)).imp within.symm.trans
       (fun h => ⟨within.symm.trans h.1,h.2⟩)⟩,rest.trans later⟩
+
+theorem Framed.patternEntry (seen : Framed c x) :
+    ∃ d b v w z, (Check.exprBodyAt (d+1) x w).run b = .ok (v,z) ∧
+      Index.State (Index.extent b) b ∧ Index.Good (Index.extent b) w ∧
+      Recording c b ∧ Pass.During z c.st := by
+  obtain ⟨_,_,_,_,run,valid,good,home,later,keep,_⟩ := seen.visit
+  have site := run.choose_spec.elim (fun h => InsideValue.here h) (fun h => InsideValue.intrinsic h)
+  exact BinderPath.entryOfSaved run valid good home later (keep site)
+
+theorem BinderPath.entryOfRoot (root : RootRecording c x) : BinderPath.Entry c x := by
+  obtain ⟨_,_,_,_,run,valid,good,home,later,saved⟩ := root.visit
+  exact entryOfSaved run valid good home later saved
 
 /-- The expression-to-binder edge spends one step entering the body,
 and another entering bindersAt. Zero depth cannot supply a path. -/
@@ -261,17 +275,23 @@ theorem BinderPath.collectionRun {start : St}
       contradiction
   | succ d => exact ⟨d,BinderPath.collection valid good enter hit⟩
 
-theorem Framed.comprehensionPath (seen : Framed c (.mk (BinderVisit.collect seq x bs filter) s)) :
+theorem BinderPath.Entry.comprehensionPath
+    (seen : BinderPath.Entry c (.mk (BinderVisit.collect seq x bs filter) s)) :
     ∃ d b z start, BinderPath.Path d seq bs b z (.mk (BinderVisit.collect seq x bs filter) s)
       start (BinderVisit.result filter x) ∧ Recording c b ∧ Pass.During z c.st := by
-  obtain ⟨d,b,_,_,_,hit,valid,good,known,later⟩ := seen.patternEntry
+  obtain ⟨d,b,_,_,_,hit,valid,good,known,later⟩ := seen
   obtain ⟨_,path⟩ := BinderPath.collectionRun valid good (b := b) rfl hit
   exact ⟨_,_,_,_,path,known,later⟩
 
-theorem Framed.quantifierPath (seen : Framed c (.mk (.quant q bs body) s)) :
+theorem Framed.comprehensionPath (seen : Framed c (.mk (BinderVisit.collect seq x bs filter) s)) :
+    ∃ d b z start, BinderPath.Path d seq bs b z (.mk (BinderVisit.collect seq x bs filter) s)
+      start (BinderVisit.result filter x) ∧ Recording c b ∧ Pass.During z c.st :=
+  BinderPath.Entry.comprehensionPath seen.patternEntry
+
+theorem BinderPath.Entry.quantifierPath (seen : BinderPath.Entry c (.mk (.quant q bs body) s)) :
     ∃ d b z start, BinderPath.Path d (BinderPath.sequence q) bs b z (.mk (.quant q bs body) s)
       start [.block body] ∧ Recording c b ∧ Pass.During z c.st := by
-  obtain ⟨d,b,_,_,_,hit,valid,_,known,later⟩ := seen.patternEntry
+  obtain ⟨d,b,_,_,_,hit,valid,_,known,later⟩ := seen
   cases d with
   | zero =>
     cases q <;> rw [Check.exprBodyAt.eq_def] at hit <;> dsimp only [Expr.k] at hit
@@ -281,5 +301,10 @@ theorem Framed.quantifierPath (seen : Framed c (.mk (.quant q bs body) s)) :
       rw [Check.bindersAt] at bad
       contradiction
   | succ d => exact ⟨_,_,_,_,BinderPath.quantified valid (b := b) rfl hit,known,later⟩
+
+theorem Framed.quantifierPath (seen : Framed c (.mk (.quant q bs body) s)) :
+    ∃ d b z start, BinderPath.Path d (BinderPath.sequence q) bs b z (.mk (.quant q bs body) s)
+      start [.block body] ∧ Recording c b ∧ Pass.During z c.st :=
+  BinderPath.Entry.quantifierPath seen.patternEntry
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.NamedDispatch
