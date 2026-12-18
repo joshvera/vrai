@@ -224,6 +224,28 @@ destination takes two steps, then the conversion and receiver one each. -/
       | _, _ => throw <| IO.userError "duplicate and distinct map keys were confused"
   IO.println "Checked guarded and direct map initializers at five fuel"
 
+#eval show IO Unit from do
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  for closed in [false,true] do
+    let e : SExpr := .mk (.range (.mk (.int 1) ⟨60,61⟩) (.mk (.int 2) ⟨64,65⟩) closed) ⟨60,65⟩
+    let .ok (_,st) := (Check.exprAt 12 e none).run start
+      | throw <| IO.userError "range failed to check"
+    let c := Cx.forCall st 0 "test" "test"
+    let a : BodyLimits.ScanCx := ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some start⟩
+    let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := BodyLimits.Failure.visit 1000 a 2 (.value e)
+      | throw <| IO.userError "range scan skipped a typed operand"
+    let .ok () := BodyLimits.Failure.visit 1000 a 3 (.value e)
+      | throw <| IO.userError "range operands were charged cumulatively"
+    let .ok ⟨.set .int,term⟩ := tr 3 .empty (fun _ => none) c e
+      | throw <| IO.userError "range failed to translate at three fuel"
+    let .ok (.set items) := TypedTLA.evalM elabCfg .empty (fun _ => none) term.e
+      | throw <| IO.userError "range failed to evaluate"
+    unless items.contains (.int 1) && items.contains (.int 2) == closed &&
+        items.length == (if closed then 2 else 1) do
+      throw <| IO.userError "translated range changed its endpoint convention"
+  IO.println "Checked inclusive and exclusive range initializers at three fuel"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -238,6 +260,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.tupleScan, ``BodyStmt.rhsTuple, ``BodyStmt.rhsRaw,
   ``BodyStmt.literalVisits, ``BodyStmt.listFrame, ``BodyStmt.listTerms, ``BodyStmt.rhsList,
   ``BodyStmt.StmtPath.entryFresh, ``BodyStmt.EntrySpace.extend, ``BodyStmt.rowTerms, ``BodyStmt.rhsMap,
+  ``BodyStmt.rhsRange,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

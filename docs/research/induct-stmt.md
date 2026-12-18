@@ -540,6 +540,10 @@ uses the key and value checks in row order at a shared index budget.
 value. The key and value translations remain children. The distinct
 and duplicate controls evaluate the translated terms. They do not
 prove the duplicate-key semantics for all maps.
+[`rhsRange`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRanges.lean)
+gives both endpoints the same translation budget and threads the
+lower bound’s checker state into the upper check. The controls evaluate
+both inclusive and exclusive endpoints.
 Other non-leaves still need their value translation. When a recorded
 target differs from the expectation and its layout disagrees, the
 translation follows by excluding that writer under

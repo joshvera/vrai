@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtMaps
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRanges
 
 /-! F0019, #440. Tuple initializers outside expression roots. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
@@ -119,7 +119,7 @@ theorem rhsTuple (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.l
       simp only [want,off,Bool.false_eq_true,↓reduceIte,translated]
       exact ⟨_,rfl⟩
 
-/-- For collection literals only child translations remain, with one expression
+/-- For collections and ranges only child translations remain, with one expression
 step removed from the budget after the optional conversion. -/
 def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
     (d : Nat) (b : St) (e : SExpr) (w : Option Check.Ty) (σ : Ty) : Prop :=
@@ -130,6 +130,7 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
   | .map xs => ∀ {κ υ}, σ = .map κ υ →
       RowChildren { c with met := mark } Γ (n-1) (d-3) b xs
         (BodyExpr.mapWants w).1 (BodyExpr.mapWants w).2 κ υ
+  | .range lo hi _ => Endpoints { c with met := mark } Γ (n-1) (d-3) b lo hi
   | _ => ∃ a, tr n .empty Γ { c with met := mark } e = .ok ⟨σ,a⟩
 
 theorem rhsRaw (space : EntrySpace c) (fresh : c.met = none)
@@ -158,6 +159,10 @@ theorem rhsRaw (space : EntrySpace c) (fresh : c.met = none)
     change k = .map xs at h
     subst k
     exact rhsMap space fresh skip run frame read seen layout work
+  · rename_i lo hi inclusive h
+    change k = .range lo hi inclusive at h
+    subst k
+    exact rhsRange fresh skip run frame seen layout work
   · exact work
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
