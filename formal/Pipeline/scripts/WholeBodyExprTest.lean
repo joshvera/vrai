@@ -1334,6 +1334,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantPath.lookupAgain,
     ``ConstantPath.qualifyAfter,
     ``ConstantPath.callAfter,
+    ``ConstantPath.someSuffix,
     ``ConstantPath.bareLookup,
     ``ConstantPath.installedCall,
     ``ConstantPath.shadowReplay,

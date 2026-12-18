@@ -4809,6 +4809,41 @@ theorem callAfter {p : _root_.Surface.Path} {sp args elem key hit}
     rw [clear found] at run
     exact run
 
+/-- Scope lookup consumes a prefix only. Even for arbitrary identifier
+texts, a path printed as Some or Option::Some cannot select None. -/
+theorem someSuffix {p : _root_.Surface.Path} {u tn last}
+    (path : Check.scopedPath.go b b.cur p.segments = (u,[tn,last]))
+    (name : Check.pathText p ∈ ["Some","Option::Some"]) : last.text ≠ "None" := by
+  have suffix (i : Nat) (xs : List Ident)
+      (ok : Check.scopedPath.go b i xs = (u,[tn,last])) :
+      last.text.toList <:+ ("::".intercalate (xs.map (·.text))).toList := by
+    induction i, xs using Check.scopedPath.go.induct b with
+    | case1 i a h tail child hit ih =>
+      rw [Check.scopedPath.go.eq_def] at ok
+      simp only [hit] at ok
+      rw [List.map_cons,List.map_cons,String.intercalate_cons_cons,String.toList_append]
+      exact (ih ok).trans (List.suffix_append _ _)
+    | case2 i a h tail miss =>
+      rw [Check.scopedPath.go.eq_def] at ok
+      simp only [miss] at ok
+      cases ok
+      rw [List.map_cons,List.map_cons,String.intercalate_cons_cons,List.map_nil,String.intercalate_singleton,
+        String.toList_append]
+      exact List.suffix_append _ _
+    | case3 i xs miss =>
+      rw [Check.scopedPath.go.eq_def] at ok
+      split at ok
+      · exact (miss _ _ _ rfl).elim
+      · cases ok; exact (miss _ _ _ rfl).elim
+  have ends : last.text.toList <:+ (Check.pathText p).toList := suffix _ _ path
+  intro wrong
+  rw [wrong] at ends
+  rcases List.mem_cons.mp name with h | h
+  · rw [h] at ends
+    exact (by decide : ¬ "None".toList <:+ "Some".toList) ends
+  · rw [List.mem_singleton.mp h] at ends
+    exact (by decide : ¬ "None".toList <:+ "Option::Some".toList) ends
+
 /-- A Some spelling can reach an installed function or a constructor.
 Only a cold qualified alias can supply a result whose indices have
 not already been established at entry. -/
