@@ -556,8 +556,8 @@ followed by that wildcard in an alternative needs six, and wrapping
 that alternative again needs seven. The scanner and translator both
 reject each fixture one unit below its minimum.
 `MatchRhs.Inputs` still requires the recursive scrutinee translation,
-the ordered pattern and scoped body results at scanned sites, and flat
-coverage or a completed refusal with a scanned ordered retry.
+the ordered pattern and scoped body results at scanned sites, and
+the selected flat bodies under their payload bindings.
 
 [`Probe.arm`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFlatProbe.lean)
 compares the scanner's first matching constructor probe to `ctorArm`.
@@ -567,6 +567,13 @@ binding choose the same first occurrence even with duplicate names.
 The gate checks positional indices, duplicate fields, nested shorthand
 constructors, wrong arity, missing fields, and a nested alternative
 that exhausts at one fuel and selects at two.
+
+[`flatChain`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFlatArms.lean)
+uses this agreement to derive coverage or an ordered retry. If a later
+constructor refuses, the earlier successful branches propagate the
+refusal without visiting any remaining constructors. The option control
+evaluates both Boolean inputs with a flat payload binding and with a
+nested literal that triggers a retry after the first constructor.
 
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays

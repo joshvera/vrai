@@ -1,6 +1,5 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtPaths
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtFlatArms
 import Pipeline.Surface.Tr.Whole.Records.BodyArmSlots
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtFlatProbe
 import Pipeline.Surface.Tr.Whole.Records.BodyLetSlot
 
 /-! F0019, #440. A match initializer checks its scrutinee before
@@ -232,26 +231,22 @@ private theorem tableAgreement (same : q.toCx = scanCx { c with met := none }) :
       cases kind <;> rfl
 
 /-- Ordered arms require only the scanned pattern and its scoped body.
-For a flat probe the remaining child work is coverage, or a completed
-refusal paired with the scanner's ordered retry. -/
-def Branches (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (τ : Ty)
-    (k : Nat) (arms : List _root_.Surface.Arm) (s : Span) {σ : Ty} (term : Tm .empty Γ σ) : Prop :=
+Flat arms require the bodies at the selected payload projections. -/
+def Branches (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : Ty)
+    (k : Nat) (arms : List _root_.Surface.Arm) (s : Span) : Prop :=
   let retry := ordered q s t (k+1) arms
   (retry.run 999 q false t = .ok () → Heads q Γ c t σ τ arms) ∧
   ∀ {cs pts}, c.ctorInfo t = .ok cs → BodyExpr.Payloads c cs pts →
     flatNames c t arms = true → BodyLimits.ctors q t ≠ [] →
     (BodyLayout.ArmPlan.flat q k arms retry (BodyLimits.ctors q t)).run 999 q false t = .ok () →
-    ∀ eq : σ = Matching.sum (cs.zip pts), Matching.Covered .empty c τ k arms Γ (cs.zip pts) ∨
-      (retry.run 999 q false t = .ok () ∧ ∃ msg, msg ≠ exhausted ∧
-        trArms (k+1) .empty Γ c t τ (generated "m") (generated "p") arms (cs.zip pts)
-          (eq ▸ term : Tm .empty Γ (Matching.sum (cs.zip pts))) = .error msg)
+    FlatBodies q Γ c τ k arms (BodyLimits.ctors q t)
 
 theorem dispatch {term : Tm .empty Γ σ}
     (same : q.toCx = scanCx { c with met := none })
     (visible : c.st.opaqueTys = [])
     (layout : lay c.st layDepth t = some σ)
     (ok : (BodyLayout.ArmPlan.plan q s false t (n+1) arms).run 999 q false t = .ok ())
-    (branches : Branches q Γ c t τ n arms s term) :
+    (branches : Branches q Γ c t σ τ n arms s) :
     BodyExpr.ArmPlan .empty Γ c t τ n arms term := by
   have table := tableAgreement (t := t) same
   unfold BodyLayout.ArmPlan.plan at ok
@@ -282,7 +277,14 @@ theorem dispatch {term : Tm .empty Γ σ}
       | cons h rest =>
         simp only [known,ct,List.isEmpty_cons,Bool.not_true,Bool.false_or,Bool.false_eq_true,
           ↓reduceIte,Nat.add_sub_cancel] at ok
-        rcases branches.2 names fields known (by simp [ct]) (by rw [ct]; exact ok) rfl with
+        rw [names] at table
+        change Guard.rows (BodyLimits.ctors q t) = cs at table
+        subst cs
+        have someCtors : BodyLimits.ctors q t ≠ [] := by simp [ct]
+        rw [← ct] at ok
+        have bodies : FlatBodies q Γ c τ n arms (BodyLimits.ctors q t) :=
+          branches.2 names fields known someCtors ok
+        rcases flatChain same known ok fields someCtors (fun _ h => h) .root bodies term with
           covered | ⟨retry,failed⟩
         · exact .flat names read align known covered
         exact .retry names read align (.inr failed) (orderedArms same retry (branches.1 retry))
@@ -301,7 +303,7 @@ def Inputs (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr)
     ∃ term, tr (n-1) .empty Γ c x = .ok ⟨σ,term⟩ ∧
       (ArmVisits c b m x s arms →
        (BodyLayout.ArmPlan.plan q x.sp false y.ty (n-1) arms).run 999 q false y.ty = .ok () →
-       Branches q Γ c y.ty τ (n-2) arms x.sp term)
+       Branches q Γ c y.ty σ τ (n-2) arms x.sp)
 
 theorem rhsMatch (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
@@ -343,7 +345,7 @@ theorem rhsMatch (fresh : c.met = none)
     obtain ⟨term,child,branches⟩ := children caller first schedule scanner pass layout
     have work := branches all plan
     rw [show n-charge c s-1 = n-charge c s-2+1 by omega] at child plan
-    have armsOk := dispatch scanner tables.visible layout plan work
+    have armsOk := dispatch (term := term) scanner tables.visible layout plan work
     rw [show n-charge c s = n-charge c s-2+2 by omega]
     exact translate (c := { c with met := mark }) skip
       (BodyExpr.collectionRead (cx := c) result) checked child armsOk

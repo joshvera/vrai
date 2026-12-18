@@ -1206,6 +1206,33 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
   let (.some (.selected,_),.ok ([(0,"x")],_)) := choose nested 2
     | throw <| IO.userError "a paid alternative did not reach the named pattern"
   IO.println "Checked flat match field order, skipped constructors, retries and exhaustion"
+  let emptyCase := _root_.Surface.Arm.mk (pat "None" ⟨1850,1854⟩)
+    (.mk (.bool false) ⟨1858,1863⟩) ⟨1850,1863⟩
+  let somePath := name "Some" ⟨1866,1870⟩
+  let bindCase := _root_.Surface.Arm.mk
+    (.mk (.positional somePath [pat "v" ⟨1871,1872⟩]) ⟨1866,1873⟩)
+    (read "v" ⟨1877,1878⟩) ⟨1866,1878⟩
+  let testCase := _root_.Surface.Arm.mk
+    (.mk (.positional somePath [.mk (.bool true) ⟨1871,1875⟩]) ⟨1866,1876⟩)
+    (.mk (.bool true) ⟨1880,1884⟩) ⟨1866,1884⟩
+  let otherwise := _root_.Surface.Arm.mk (.mk .wild ⟨1886,1887⟩)
+    (.mk (.bool false) ⟨1891,1896⟩) ⟨1886,1896⟩
+  for retry in [false,true] do
+    let rows := if retry then [emptyCase,testCase,otherwise] else [emptyCase,bindCase]
+    unless flatNames q.toCx (.option .bool) rows do
+      throw <| IO.userError "option initializer skipped the flat strategy"
+    let some (.selected,_) := BodyLayout.ArmPlan.probe q 14 rows ⟨"None",[]⟩
+      | throw <| IO.userError "first constructor failed before reaching the payload"
+    match retry, BodyLayout.ArmPlan.probe q 14 rows ⟨"Some",[⟨"0",.bool⟩]⟩ with
+    | false, some (.selected,_) | true, some (.retry,_) => pure ()
+    | _,_ => throw <| IO.userError "unexpected second constructor strategy"
+    for value in [false,true] do
+      let arg : SExpr := .mk (.bool value) ⟨1841,1846⟩
+      let opt : SExpr := .mk (.call (read "Some" ⟨1836,1840⟩) [.mk none arg]) ⟨1836,1847⟩
+      let expr : SExpr := .mk (.match_ opt rows) ⟨1830,1898⟩
+      let .ok () := sites expr | throw <| IO.userError "option match sites overlap"
+      checkTyped expr none (.bool value)
+  IO.println "Checked flat payload binding and ordered retry after a successful constructor"
   let genericDef : _root_.Surface.TypeItem :=
     ⟨⟨"Maybe",1580,1585⟩,[⟨"T",1586,1587⟩],.variant [
       ⟨⟨"Absent",1590,1596⟩,.none,⟨1590,1596⟩⟩,
@@ -1401,6 +1428,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.StmtReached.rhsIndices, ``BodyStmt.MatchRhs.visits, ``BodyStmt.MatchRhs.translate, ``BodyStmt.MatchRhs.rhsMatch,
   ``BodyStmt.MatchRhs.orderedArms, ``BodyStmt.MatchRhs.dispatch,
   ``BodyStmt.MatchRhs.Probe.pattern, ``BodyStmt.MatchRhs.Probe.arm,
+  ``BodyStmt.MatchRhs.flatChain,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
