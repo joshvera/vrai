@@ -177,8 +177,8 @@ private theorem predicateDomain {st : St} {rs : RequestRoots st}
   literalBooleanDomain true here (by intro low; unfold PendingWrite at low; omega)
     enter suffix translation domain tree
 
-/-- At action depth the Boolean hint could be a return. Recover
-both indices without assuming that the model state differs from Bool. -/
+/-- Recover both indices at action depth without assuming that the
+model state differs from Bool or first classifying the action form. -/
 private theorem actionDomainIndices {st : St} {rs : RequestRoots st}
     {b mid z : St} {n : Nat} {c : Cx} {raw result Φ Γ τ}
     {bs : List SBinder} {body : SBlock} {sp : Span}
@@ -278,6 +278,22 @@ private theorem choiceReturnReads {st : St} {rs : RequestRoots st}
   cases miss
   rfl
 
+/-- A choice in a guard uses a literal set of Booleans. There is
+no independent index, recording or destination premise. -/
+private theorem guardedChoiceDomain {st : St} {rs : RequestRoots st}
+    {b start mid z last : St} {n l k : Nat} {c : Cx} {raw result Φ Γ τ t}
+    {sp loc path name item pos : Span} {x : _root_.Surface.Ident} {body : SBlock}
+    (here : BodyExpr.ExprReached rs (checkDepth-6+2) b (.mk (.quant .choose
+      [.mk (.mk (.path ⟨[x],path⟩) name) (.in_ (.mk (.set [.mk (.bool true) item]) pos)) loc]
+      body) sp) (some .bool) raw mid result z n Φ Γ c τ)
+    (enter : Check.enter.run b = .ok ((),start)) :
+    NamedDomain l (checkDepth-6) k Φ Γ c start last x name
+      (.in_ (.mk (.set [.mk (.bool true) item]) pos)) t := by
+  apply expectedNamedDomain here (by unfold PendingWrite; decide) (by simp) enter
+  refine .set trivial ?_
+  simp only [List.mem_singleton, forall_eq]
+  exact .atom .boolean trivial
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -303,6 +319,7 @@ private theorem choiceReturnReads {st : St} {rs : RequestRoots st}
     ``statementDepth, ``guardWindow, ``guardPlainAt, ``quantifiedDomainPlain,
     ``guardDomainPlain, ``framedLiteralDomain, ``guardLiteralDomain, ``booleanGuardDomain,
     ``returnOccurrence, ``returnDestinationAt, ``returnPlainAt, ``statementReads, ``choiceReturnReads,
+    ``expectedSingleDomain, ``expectedNamedDomain, ``guardedChoiceDomain,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

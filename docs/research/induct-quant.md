@@ -1,5 +1,21 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 190, supply single-binder translations at expected sites
+
+`expectedSingleDomain` supplies `DomainIH` under an arbitrary
+function environment and a target with the same caller. The
+literal shape is enough at an expected statement site, including
+when the translator revisits a sum domain in a deeper scope.
+`expectedNamedDomain` instantiates the named choice and sum input.
+`guardedChoiceDomain` uses a singleton Boolean set.
+
+The focused checks verified 691 quantifier and 79 integration
+reports and both collection dispatch controls. Nested expressions
+and unhinted bindings still need destination proofs. Other open
+inputs include nested entry indices, pattern history, general
+child and domain translations, tuple keys, fresh temporaries and
+picks. The full `checkedSound` assembly remains conditional.
+
 ## Checkpoint 189, frame expected values at ordinary action returns
 
 `returnOccurrence` identifies the actual result type after the

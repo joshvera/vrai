@@ -307,6 +307,39 @@ theorem statementLiteralDomain (all : Bool)
   have read := nonReturnReads here shallow (by cases all <;> exact id)
   exact framedLiteralDomain all here shallow read enter suffix translation domain tree
 
+/-- The reached parent supplies the indices and the destinations at
+both uses of a sum domain. The recursive translation may extend the
+function environment and enter a deeper temporary scope. -/
+theorem expectedSingleDomain {Ψ : FnTyEnv}
+    (here : BodyExpr.ExprReached rs (d+2) b
+      (.mk (.quant q [.mk pat (.in_ (.mk (.set items) pos)) loc] body) sp)
+      w raw mid result z n Φ Γ c τ)
+    (shallow : ¬ PendingWrite (d+4)) (want : w ≠ none)
+    (enter : Check.enter.run b = .ok ((),start))
+    (domain : (checkDomain d (.in_ (.mk (.set items) pos))).run start = .ok (t,u))
+    (tree : LiteralTree (fun _ => True) (.mk (.set items) pos))
+    (scope : BodyStmt.caller target = BodyStmt.caller c) :
+    DomainIH l d k Ψ Δ c target start u (.in_ (.mk (.set items) pos)) t := by
+  have valid := (statementIndices here shallow).1
+  have read := statementReads here shallow want (by intro _ a miss; cases miss; rfl)
+  have path := BinderPath.quantified valid enter here.body
+  have plain := quantifiedDomainPlain (prior := []) (rest := []) (pat := pat) (loc := loc)
+    here read path rfl tree
+  exact singleLiteralDomain here valid enter domain plain scope
+
+/-- This discharges the named-domain input of choice and sum at
+expected statement sites, including the ordinary return branch. -/
+theorem expectedNamedDomain {x : _root_.Surface.Ident} {path name : Span} {last : St}
+    (here : BodyExpr.ExprReached rs (d+2) b
+      (.mk (.quant q [.mk (.mk (.path ⟨[x],path⟩) name) (.in_ (.mk (.set items) pos)) loc] body) sp)
+      w raw mid result z n Φ Γ c τ)
+    (shallow : ¬ PendingWrite (d+4)) (want : w ≠ none)
+    (enter : Check.enter.run b = .ok ((),start))
+    (tree : LiteralTree (fun _ => True) (.mk (.set items) pos)) :
+    NamedDomain l d k Φ Γ c start last x name (.in_ (.mk (.set items) pos)) t := by
+  intro u m domain _ _
+  exact ⟨expectedSingleDomain here shallow want enter domain tree rfl,by intro _ bad; contradiction⟩
+
 end
 
 /-- A domain in the pending queue has no single-visit certificate.
