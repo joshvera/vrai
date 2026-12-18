@@ -492,6 +492,22 @@ projected-record control puts an inferred `Some` in the first field
 and another in the spread. It checks each stale name separately, then
 both together to verify that the first field fails before the spread.
 
+[ChildPath.boundReceiverNames](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointReceiverNames.lean)
+lifts a name through field receivers, method receivers and actual
+arguments, including both endpoints visited by range length. Entering
+a getter or method body instead yields a strictly smaller path under
+that callable's own recording context. The controls check a projected
+field inside a sequence, a push followed by length, and range length.
+A stale entry in the body of `Cell::extra` is attributed to that
+declaration under both field and method syntax.
+
+`AfterReceivers` enumerates the remaining recursive expression forms
+for this lift. A plain or generic path can enter a constant initializer.
+A call can visit arguments, an action probe or a callee. Set, sequence
+and map comprehensions and quantifiers can enter binder domains,
+including a different stored range. The proof retains the exact
+remaining edge in each case.
+
 A separate control makes a sibling call share the name span of a nested
 builtin. This leaves an ordinary entry without
 a clash, and the occurrence check rejects the shared span.

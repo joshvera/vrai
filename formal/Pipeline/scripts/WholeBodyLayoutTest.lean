@@ -271,19 +271,21 @@ open _root_.Surface in
 private def checkRecordNames (pathAt : String → Nat → _root_.Surface.Expr)
     (named : String → Nat → _root_.Surface.TypeExpr)
     (scenario : _root_.Surface.Item → Graph) : IO Unit := do
-  let cell := _root_.Surface.Item.struct ⟨⟨"Cell",116,120⟩,[],
-    [⟨⟨"x",123,124⟩,named "Int" 126,⟨123,129⟩⟩,
-     ⟨⟨"y",131,132⟩,named "Int" 134,⟨131,137⟩⟩,
-     ⟨⟨"z",139,140⟩,named "Int" 142,⟨139,145⟩⟩],[],⟨112,147⟩⟩
-  let graphWithCell (decl : _root_.Surface.Item) : Graph :=
-    let graph := scenario decl
-    {graph with files := graph.files.map fun file =>
-      if file.module.isNone then {file with ast := ⟨cell :: file.ast.items⟩} else file}
   let call (name : String) (i : Nat) : _root_.Surface.Expr :=
     .mk (.call (pathAt name i) [.mk none (.mk (.int 2) ⟨i+7,i+8⟩)]) ⟨i,i+9⟩
   let project (i : Nat) : _root_.Surface.Expr :=
     let pair := _root_.Surface.Expr.mk (.tuple [call "Some" i,call "shift" (i+12)]) ⟨i-1,i+22⟩
     .mk (.component pair 1 ⟨i+23,i+24⟩) ⟨i-1,i+24⟩
+  let getter : _root_.Surface.FnItem := ⟨false,.fn,⟨"extra",148,153⟩,
+    some ⟨.move,154,158⟩,[],named "Int" 159,.mk [] (project 165) ⟨163,190⟩,⟨147,190⟩,[]⟩
+  let cell := _root_.Surface.Item.struct ⟨⟨"Cell",116,120⟩,[],
+    [⟨⟨"x",123,124⟩,named "Int" 126,⟨123,129⟩⟩,
+     ⟨⟨"y",131,132⟩,named "Int" 134,⟨131,137⟩⟩,
+     ⟨⟨"z",139,140⟩,named "Int" 142,⟨139,145⟩⟩],[getter],⟨112,191⟩⟩
+  let graphWithCell (decl : _root_.Surface.Item) : Graph :=
+    let graph := scenario decl
+    {graph with files := graph.files.map fun file =>
+      if file.module.isNone then {file with ast := ⟨cell :: file.ast.items⟩} else file}
   -- Both explicit x and the spread's z contain an inferred Some.
   let base := _root_.Surface.Expr.mk (.struct ⟨[⟨"Cell",300,304⟩],⟨300,304⟩⟩ []
     [(⟨"x",306,307⟩,some (call "shift" 309)),(⟨"y",320,321⟩,none),
@@ -299,6 +301,41 @@ private def checkRecordNames (pathAt : String → Nat → _root_.Surface.Expr)
     let some (.local_ "y") := final.resAt.get? (0,i,i+1)
       | throw <| IO.userError s!"lost local shorthand at {i}"
   IO.println "Checked unwritten record field and spread names across shorthand writes"
+
+  -- Read the spread's field as an element of the method receiver.
+  let length (recv : _root_.Surface.Expr) (i : Nat) : _root_.Surface.Expr :=
+    .mk (.method recv ⟨"len",i,i+3⟩ []) ⟨recv.sp.lo,i+5⟩
+  let nested := length (.mk (.seq [read]) ⟨251,359⟩) 360
+  let bound := _root_.Surface.Expr.mk (.block (.mk [bind] nested ⟨235,367⟩)) ⟨235,367⟩
+  let checked ← checkNestedNames graphWithCell bound [274,309,340] [262,328]
+  for site in [(0,357,358),(0,360,363)] do
+    unless (checked.resAt.get? site).isNone do
+      throw <| IO.userError "ordinary field or builtin length unexpectedly resolved to a callable"
+  -- The same child spans occur in separate graphs. Both ordinary
+  -- method dispatch and the range length shortcut must visit them.
+  let seq := _root_.Surface.Expr.mk (.seq [project 244]) ⟨242,269⟩
+  let push := _root_.Surface.Expr.mk (.method seq ⟨"push",270,274⟩
+    [.mk none (project 288)]) ⟨242,313⟩
+  let range := _root_.Surface.Expr.mk (.range (project 244) (project 288) true) ⟨242,313⟩
+  for recv in [push,range] do
+    let _ ← checkNestedNames scenario (length recv 314) [256,300] [244,288]
+  -- A malformed resolution in the body belongs to Cell::extra,
+  -- even when the same declaration was reached by field syntax.
+  for method in [false,true] do
+    let name : Ident := ⟨"extra",357,362⟩
+    let value := if method then _root_.Surface.Expr.mk (.method row name []) ⟨252,364⟩
+      else _root_.Surface.Expr.mk (.field row name) ⟨252,362⟩
+    let lo := _root_.Surface.Expr.mk (.block (.mk [bind] value ⟨235,365⟩)) ⟨235,365⟩
+    let st ← checkNestedNames graphWithCell lo [274,309,340,177] [262,328]
+    let some (.fn "Cell::extra") := st.resAt.get? (0,357,362)
+      | throw <| IO.userError "lost member resolution"
+    let some (.range key _) := st.constTys.get? "N" | throw <| IO.userError "missing member bound"
+    let some (e,0,false) := st.boundExprs.get? key | throw <| IO.userError "missing member writer"
+    let stale := {st with resAt := st.resAt.insert (0,165,169) (.fn "absent")}
+    let scan := BodyLimits.boundVisit (endpoint (BodyLimits.stateScope stale 0) key 0) 100 e
+    let .error ⟨.missingRecord,0,"Cell::extra",⟨165,169⟩,"absent"⟩ := scan
+      | throw <| IO.userError s!"member body lost its recording owner: {repr scan}"
+  IO.println "Checked endpoint names in field and method receivers, arguments and range bounds"
 
 open _root_.Surface in
 private def checkNamedBounds (lo : _root_.Surface.FnItem)
@@ -2623,6 +2660,7 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.ChildVisit.scrutinee, ``NamedDispatch.ChildVisit.arm, ``NamedDispatch.ChildVisit.matchPath,
     ``NameStep.matchesAt, ``ChildPath.boundMatchNames,
     ``NameStep.records, ``ChildPath.boundRecordNames,
+    ``NamedDispatch.fieldInput, ``receiverInput, ``ChildPath.receiverNames, ``ChildPath.boundReceiverNames,
     ``headerReplay, ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds,
     ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,
