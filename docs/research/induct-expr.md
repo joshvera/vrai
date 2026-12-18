@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 131
+# F0019 expression induction, #440 checkpoint 132
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 132, generic method registration
+
+`Ordinary.ensureMethods` follows the actual mono cache, origin,
+impl list, argument pairing and substitution checks. Only the
+matching impl reaches `stampMethods`. `registerInstance` discharges
+the recursive matcher by induction on its checker depth and applies
+the result to `ensureMono` at full depth.
+
+`modelCallable` now derives the method interval from the supported
+type traversal. Its only recursive input is range evaluation, the
+same input as for declaration types. The model suffix, block
+intervals and final connection to the expression cases remain.
+There are 22 open obligations.
 
 ### Checkpoint 131, impl type patterns
 

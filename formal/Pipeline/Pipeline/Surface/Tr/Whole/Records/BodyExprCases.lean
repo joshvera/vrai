@@ -3598,6 +3598,83 @@ theorem matchMethodType {u : Nat} {params p t sub} (ok : Passive pol)
 end
 
 section
+variable {pol : Policy} {k : Focus} {n : Nat}
+
+/-- Only a fresh origin with a matching impl can queue new bodies.
+Each matcher receives its type pattern at the impl's declaring unit. -/
+theorem ensureMethods {id} (ok : Passive pol)
+    (pat : ∀ u names p t sub, Good (k.home u) p →
+      Walks pol k (Check.matchPatAt (n+2) u names p t sub))
+    (ty : ∀ u t, Good (k.home u) t → Walks pol (k.home u) (Check.tyAt n t)) :
+    Walks pol k (Check.ensureMonoAt (n+3) id) := by
+  rw [Check.ensureMonoAt.eq_def]
+  apply Walks.read
+  intro _ _
+  split
+  · exact Walks.pure _
+  apply Walks.bind
+  · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+      (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+  intro _
+  apply Walks.read
+  intro _ _
+  split
+  case h_2 => exact Walks.pure _
+  apply Walks.read
+  intro s live
+  split
+  case h_2 => exact Walks.pure _
+  rename_i impls found
+  apply Walks.bind
+  · apply Walks.loop
+    rintro ⟨u,imp⟩ mem _
+    have src := live.sources.impls _ _ found _ mem
+    dsimp only
+    split
+    · exact Walks.pure _
+    apply Walks.bind
+    · apply Walks.loop
+      rintro ⟨p,t⟩ pos acc
+      split
+      · apply Walks.bind (pat u _ p t _ (src.1 _ (List.of_mem_zip pos).1))
+        intro _; exact Walks.pure _
+      · exact Walks.pure _
+    intro sub
+    split
+    · split
+      · exact Walks.pure _
+      apply Walks.bind (stampMethods ok src (ty u))
+      intro _; exact Walks.pure _
+    · exact Walks.pure _
+  intro _; exact Walks.pure _
+end
+
+section
+variable {pol : Policy} {k : Focus}
+
+/-- Reuse the type traversal at the declaration unit for both pattern
+matching and newly stamped method signatures. -/
+theorem registerInstance (ok : Passive pol)
+    (ty : ∀ u t, Good (k.home u) t → ∀ d, d ≤ checkDepth →
+      Walks pol (k.home u) (Check.tyAt d t)) (id : Nat) :
+    Walks pol k (Check.ensureMono id) := by
+  have matcher : ∀ d, d ≤ checkDepth → ∀ u params p t sub, Good (k.home u) p →
+      Walks pol k (Check.matchPatAt d u params p t sub) := by
+    intro d
+    induction d with
+    | zero =>
+      intro _ _ _ _ _ _ _
+      rw [Check.matchPatAt.eq_def]
+      exact Walks.failure _
+    | succ d ih =>
+      intro le u params p t sub src
+      exact matchMethodType ok src (fun t good => ty u t good d (by omega))
+        (ih (by omega) u params)
+  exact ensureMethods (n := checkDepth - 3) ok (matcher _ (by decide))
+    (fun u t good => ty u t good _ (Nat.sub_le _ _))
+end
+
+section
 variable {pol : Policy} {k : Focus}
 
 /-- Resolution updates can affect the ordinary or specialized name
@@ -3620,9 +3697,10 @@ theorem nameRecord (ok : Passive pol) (pos r) :
 It enters method registration only if instantiation returns a definition. -/
 theorem modelCallable {e : SExpr} {what : String} (ok : Passive pol) (src : Good (quiet a j) e)
     (ranges : ∀ d, d+1 < checkDepth → ∀ u x, Good (quiet a u) x →
-      Walks pol (quiet a u) (Check.exprAt d x (some .int)))
-    (mono : ∀ id, Walks pol (quiet a j) (Check.ensureMono id)) :
+      Walks pol (quiet a u) (Check.exprAt d x (some .int))) :
     Walks pol (quiet a j) (Check.callable e what) := by
+  have mono := registerInstance (k := quiet a j) ok (fun _ _ good _ le =>
+    supportedType ok ranges (fun d lt => supportedGenerics ok ranges d (Nat.le_of_lt lt)) le good)
   unfold Check.callable
   dsimp only
   split
