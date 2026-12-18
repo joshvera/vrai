@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 492
+# F0019 expression induction, #440 checkpoint 493
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 493, Typed set chains
+
+`setSpine` follows the first full check and every later accumulator
+in `TypedOp.Spine`. The set probe leaves a sibling hint unchanged, so
+the first operand starts with no coercion to that hint. `setStep`
+preserves the invariant. `binaryExit` uses the recovered spine to remove
+binary operators entirely from `PendingSibling`. Structs, calls and
+conditionals remain. The gate checks 1,460 reports. Twelve named
+obligations remain.
 
 ### Checkpoint 492, Set accumulator widening
 

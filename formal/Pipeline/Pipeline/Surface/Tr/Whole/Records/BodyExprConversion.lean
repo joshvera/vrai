@@ -4251,22 +4251,75 @@ theorem setStep {op q t y} {p : V}
       | exact ⟨⟨_,rfl⟩,plain⟩
       | exact ⟨⟨_,Check.siblingTy.eq_def _⟩,widened⟩
 
+theorem checkedSet {t}
+    (run : (Check.exprAt d x (some (.set t))).run b = .ok (v,z)) :
+    ∃ y, v.ty = .set y := by
+  obtain ⟨_,raw,_,_,trace⟩ := traceExpr run
+  have ok := trace.accepts _ rfl
+  rw [show v = Check.coerce raw (.set t) from trace.resultEq]
+  cases eq : raw.ty <;> rw [eq] at ok <;> try contradiction
+  unfold Check.coerce
+  simp only [eq,Check.coerceTy,Check.narrowsToNat,Bool.false_and,Bool.false_eq_true,↓reduceIte]
+  split
+  · exact ⟨_,eq⟩
+  · exact ⟨_,rfl⟩
+
+/-- The first pair receives the widened set hint. Each further pair
+uses the previous accumulator, even if a union changed its element type. -/
+theorem setSpine {op t} (kind : TypedOp op)
+    (spine : TypedOp.Spine op d (some (Check.siblingTy (.set t))) b x v z) :
+    (∃ y, v.ty = .set y) ∧ Check.needsCoerce v.ty (Check.siblingTy (.set t)) = false := by
+  have probe : Check.operandTy op (Check.siblingTy (.set t)) = Check.siblingTy (.set t) := by
+    cases kind <;> cases t <;> simp only [Check.siblingTy,Check.operandTy,Check.probeTy]
+  have keep : Check.isSetOrSeq (Check.siblingTy (.set t)) = true := by rw [Check.siblingTy]; rfl
+  induction spine with
+  | start _ pair combine =>
+    simp only [TypedOp.first,Option.map_some,Option.getD_some,probe,
+      keep,↓reduceIte] at pair
+    obtain ⟨_,_,left,rest⟩ := BodyHistory.bindRun pair
+    obtain ⟨_,_,_,ret⟩ := BodyHistory.bindRun rest
+    cases ret
+    have plain := checkedExit left
+    rw [Check.siblingTy] at left
+    obtain ⟨_,shape⟩ := checkedSet left
+    exact setStep kind shape plain combine
+  | extend _ pair combine ih =>
+    simp only [TypedOp.next,Option.map_some,Option.getD_some,
+      keep,↓reduceIte] at pair
+    obtain ⟨_,_,_,ret⟩ := BodyHistory.bindRun pair
+    cases ret
+    exact setStep kind ih.1.choose_spec ih.2 combine
+
+theorem binaryExit {op l r left}
+    (run : (Check.exprBodyAt (d+1) (.mk (.binary op l r) s) (some (Check.siblingTy left))).run b =
+      .ok (v,z))
+    (ok : Check.compatible v.ty (Check.siblingTy left) = true)
+    (depends : (Check.exprBodyAt (d+1) (.mk (.binary op l r) s) (some (Check.siblingTy left))).run b ≠
+      (Check.exprBodyAt (d+1) (.mk (.binary op l r) s) none).run b) :
+    Check.needsCoerce v.ty (Check.siblingTy left) = false := by
+  cases need : Check.needsCoerce v.ty (Check.siblingTy left) with
+  | false => rfl
+  | true =>
+    obtain ⟨kind,_,shape⟩ := binaryPending ok need depends
+    cases left <;> simp [Check.siblingTy] at shape
+    obtain ⟨_,_,spine⟩ := TypedOp.recover kind run
+    exact need.symm.trans (setSpine kind spine).2
+
 /-- Remaining syntax in a hint-dependent right operand that still needs a
 conversion after its intrinsic check. -/
-def PendingSibling (t : Check.Ty) : _root_.Surface.ExprKind → Prop
-  | .binary op .. => TypedOp op ∧ ∃ y, t = .set y
+def PendingSibling : _root_.Surface.ExprKind → Prop
   | .struct .. | .call .. | .if_ .. => True
   | _ => False
 
-theorem pendingSibling {t q j k}
+theorem pendingSibling {left q j k}
     (seen : BodyLimits.Failure.expected j q k x = .ok ())
-    (inner : (Check.exprInnerAt d x (some t)).run b = .ok (v,z))
-    (ok : Check.compatible v.ty t = true)
-    (need : Check.needsCoerce v.ty t = true)
-    (depends : (Check.exprBodyAt (d-1) x (some t)).run b ≠
+    (inner : (Check.exprInnerAt d x (some (Check.siblingTy left))).run b = .ok (v,z))
+    (ok : Check.compatible v.ty (Check.siblingTy left) = true)
+    (need : Check.needsCoerce v.ty (Check.siblingTy left) = true)
+    (depends : (Check.exprBodyAt (d-1) x (some (Check.siblingTy left))).run b ≠
       (Check.exprBodyAt (d-1) x none).run b)
     (contextual : ¬ (IgnoresHint x ∨ NumericForm x.k))
-    (notPath : ∀ p pos, x ≠ .mk (.path p) pos) : PendingSibling t x.k := by
+    (notPath : ∀ p pos, x ≠ .mk (.path p) pos) : PendingSibling x.k := by
   have other := siblingCollection inner ok need
   cases d with
   | zero => rw [Check.exprInnerAt] at inner; contradiction
@@ -4282,8 +4335,8 @@ theorem pendingSibling {t q j k}
         | exact False.elim (contextual (.inr True.intro))
         | exact False.elim (other True.intro)
         | exact False.elim (notPath _ _ rfl)
-        | exact binaryPending ok need depends
         | refine False.elim (Bool.noConfusion (show true = false from need.symm.trans ?_))
+      case binary => exact binaryExit body ok depends
       case setOf => exact collectExit false body
       case seqOf => exact collectExit true body
       case mapOf =>
@@ -4346,7 +4399,7 @@ inductive ComparisonRest (q : BodyLimits.ScanCx) (d : Nat) (b : St) (w : Option 
       (need : Check.needsCoerce rv.ty (Check.siblingTy lv.ty) = true)
       (depends : (Check.exprBodyAt (i-2) r (some (Check.siblingTy lv.ty))).run u ≠
         (Check.exprBodyAt (i-2) r none).run u)
-      (pending : PendingSibling (Check.siblingTy lv.ty) r.k)
+      (pending : PendingSibling r.k)
       (left : PairInput q d b (.mk (.binary op l r) s) w v z l r i l lv)
       (edge : PairEdge d b (.mk (.binary op l r) s) w v z l r i u r (some (Check.siblingTy lv.ty)) rv mid)
       (right : ConstantRegion q u mid r true)
