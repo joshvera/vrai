@@ -6,6 +6,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordGuards
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordActions
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordArmSites
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordStorage
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueArms
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOrdered
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueSites
@@ -30,6 +31,16 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordFlat
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
 
 open _root_.Surface
+
+-- A match nested in the second component spends its own scrutinee
+-- occurrence. The earlier component starts in b and finishes in z.
+example {d : Nat} {b z u : Check.St} {x a : SExpr} {xs : Arms} {s p : Span}
+    {v : Check.V} {vs : List Check.V}
+    (first : (([(a,none)] : List (SExpr × Option Check.Ty)).mapM fun t =>
+      Check.exprAt (d+3) t.1 t.2).run b = .ok (vs,z))
+    (checked : (Check.exprAt d x none).run z = .ok (v,u)) :
+    ValueSlot x u (d+6) b (.mk (.tuple [a,.mk (.match_ x xs) s]) p) none :=
+  ValueSlot.element (rest := []) (ValueSlot.here checked).scrutinee rfl first
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -540,6 +551,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``scannedValueMatch,
     ``ValuePath.scanned, ``ValuePath.matchScan,
     ``expectedValueStart,
+    ``ValueSlot.here, ``ValueSlot.scrutinee, ``ValueSlot.field, ``ValueSlot.component, ``ValueSlot.element, ``ValueSlot.firstField,
     ``ValueChain.member, ``valuePayloads, ``valueChainResult,
     ``QueueAt.budget, ``OrderedInput.ordered, ``sequentialValue, ``flatValueDispatch,
     ``probeSlots, ``payloadReady, ``actionPayload,
