@@ -144,14 +144,15 @@ theorem patternPresent (note : (Check.notePat sp t).run s = .ok ((),m))
 
 /-- Only the ordinary case needs a separate absence fact. A specialized
 write supplies its own presence, even when a later visit disagrees. -/
-theorem patternLookup (note : (Check.notePat sp t).run s = .ok ((),m))
-    (record : m.record = true) (unit : m.cur = c.unit) (owner : m.within = some c.key)
+theorem patternLookupAt (note : (Check.notePat sp t).run s = .ok ((),m))
+    (record : m.record = true) (unit : m.cur = c.unit)
+    (owner : (m.inMono || m.synthetic) = true → m.within = some c.key)
     (flow : PatternTrail m c.st)
     (ordinary : (m.inMono || m.synthetic) = false →
       c.st.monoPat.get? (c.key,c.unit,sp.lo,sp.hi) = none)
     (scan : typeSite c sp .pattern = .ok ()) :
     c.patTyRec c.unit sp = some t := by
-  have h := flow.retain (noted note record (fun _ => owner))
+  have h := flow.retain (noted note record owner)
   rw [unit] at h
   obtain ⟨v,hit,eq⟩ := h
   have specific : (if c.st.monoPat.contains (c.key,c.unit,sp.lo,sp.hi) then some c.key
@@ -172,6 +173,16 @@ theorem patternLookup (note : (Check.notePat sp t).run s = .ok ((),m))
     simp only [Cx.patTyRec,ordinary mode,Option.orElse,hit]
   · simp only [table,mode,↓reduceIte,stored] at hit
     simp only [Cx.patTyRec,hit,Option.orElse]
+
+/-- The callable case also supplies its owner in ordinary mode. -/
+theorem patternLookup (note : (Check.notePat sp t).run s = .ok ((),m))
+    (record : m.record = true) (unit : m.cur = c.unit) (owner : m.within = some c.key)
+    (flow : PatternTrail m c.st)
+    (ordinary : (m.inMono || m.synthetic) = false →
+      c.st.monoPat.get? (c.key,c.unit,sp.lo,sp.hi) = none)
+    (scan : typeSite c sp .pattern = .ok ()) :
+    c.patTyRec c.unit sp = some t :=
+  patternLookupAt note record unit (fun _ => owner) flow ordinary scan
 
 variable {a : ScanCx} {visit : ValueVisit} {bs : List Binder} {fuel : Nat}
   {mode : BodyLimits.Mode}

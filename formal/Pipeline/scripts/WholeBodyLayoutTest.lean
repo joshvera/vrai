@@ -532,6 +532,49 @@ theorem shadowedPatternType {seq : Bool} {first : _root_.Surface.Binder}
   exact (record.checked (cx := ({ c.toCx with fn := scope } : Cx).bind name)
     post owner rfl note scan).1
 
+open _root_.Surface BodyHistory NamedDispatch in
+/-- The second binder shares the caller's lookup key, even when its
+assignment lives in a different file. No callable owns the actual write. -/
+theorem assignedSecondPattern {g : Graph} {model : String} {st : Check.St}
+    {hist : History g model st} {phase : Phases hist} {key : String} {row : Check.ConstDef}
+    {rs : BodyLimits.RequestRoots st} {idx : Nat} {q : BodyHistory.Block}
+    {first : _root_.Surface.Binder} {dom value keep : _root_.Surface.Expr} {s pos : Span}
+    {pat : _root_.Surface.Pattern} {c : BodyLimits.ScanCx}
+    (visit : ConstantRows.Visit st phase.declared key row
+      (.mk (.setOf value [first,.mk pat (.in_ dom) pos] (some keep)) s))
+    (selected : BodyLimits.roots st = .ok rs)
+    (assigned : row.value = some (.mk (.setOf value [first,.mk pat (.in_ dom) pos] (some keep)) s))
+    (caller : At hist idx q) (state : c.st = st) (owner : c.key = q.key)
+    (clean : BodyLimits.typeSite (PathVisit.home c key row) pat.sp .pattern = .ok ()) :
+    ∃ d b t a m, (Check.valueDomainAt d dom none false).run b = .ok (t,a) ∧
+      (Check.notePat pat.sp t).run a = .ok ((),m) ∧ m.within = none ∧
+      (PathVisit.home c key row).patTyRec row.valueUnit pat.sp = some t := by
+  obtain ⟨_,_,_,_,_,hit,note,empty,_,read⟩ := constantCollectionRead
+    (c := PathVisit.home c key row) (seq := false) (prior := [first]) (rest := [])
+    (e := value) (filter := some keep) (pat := pat) (dom := .in_ dom) (loc := pos)
+    (bs := [first,.mk pat (.in_ dom) pos]) (s := s) visit selected assigned caller state owner rfl rfl clean
+  exact ⟨_,_,_,_,_,hit,note,empty,read⟩
+
+open _root_.Surface BodyHistory NamedDispatch in
+/-- Single-key maps bypass the general binder loop. A competing
+specialized write for their key is impossible before any scan. -/
+theorem assignedMapShadow {g : Graph} {model : String} {st : Check.St}
+    {hist : History g model st} {phase : Phases hist} {key : String} {row : Check.ConstDef}
+    {rs : BodyLimits.RequestRoots st} {idx : Nat} {q : BodyHistory.Block}
+    {p : _root_.Surface.Path} {dom : _root_.Surface.Domain} {value : _root_.Surface.Expr}
+    {s pos sp name : Span} {other : Check.Ty}
+    (visit : ConstantRows.Visit st phase.declared key row
+      (.mk (.mapOf (.mk (.path p) name) value [.mk (.mk (.path p) sp) dom pos]) s))
+    (selected : BodyLimits.roots st = .ok rs)
+    (assigned : row.value = some (.mk (.mapOf (.mk (.path p) name) value
+      [.mk (.mk (.path p) sp) dom pos]) s))
+    (caller : At hist idx q)
+    (shadow : st.monoPat.get? (q.key,row.valueUnit,sp.lo,sp.hi) = some other) : False := by
+  obtain ⟨_,mem,hit⟩ := Option.bind_eq_some_iff.mp caller.position
+  have site := PatternSite.map (key := .mk (.path p) name) (e := value) (s := s)
+    (pat := .mk (.path p) sp) (dom := dom) (loc := pos) (bs := [.mk (.mk (.path p) sp) dom pos]) (.head _)
+  exact nomatch shadow.symm.trans (visit.patternAbsent selected assigned site.cost (List.mem_of_getElem? mem) hit)
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -659,6 +702,14 @@ theorem shadowedPatternType {seq : Bool} {first : _root_.Surface.Binder}
     ``NamedDispatch.BinderPath.Recording.origin, ``NamedDispatch.BinderPath.Recording.checked,
     ``NamedDispatch.BinderPath.Loop.afterDomain, ``NamedDispatch.BinderPath.Loop.read,
     ``choicePatternType, ``shadowedPatternType,
+    ``BodyHistory.Slots.child.pattern, ``BodyHistory.Slots.Protected.pattern,
+    ``BodyHistory.Slots.ObservedWrite.pattern, ``BodyHistory.Slots.observationOrigin,
+    ``BodyHistory.Slots.observationAt, ``ConstantRows.Visit.patternAbsent,
+    ``BodyQuant.patternLookupAt, ``NamedDispatch.BinderPath.collectionRun,
+    ``NamedDispatch.PatternSite.cost, ``NamedDispatch.PatternSite.collection,
+    ``NamedDispatch.PatternSite.quantifier, ``NamedDispatch.PatternSite.map,
+    ``NamedDispatch.PatternSite.absent, ``NamedDispatch.PatternSite.read,
+    ``NamedDispatch.constantCollectionRead, ``assignedSecondPattern, ``assignedMapShadow,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
