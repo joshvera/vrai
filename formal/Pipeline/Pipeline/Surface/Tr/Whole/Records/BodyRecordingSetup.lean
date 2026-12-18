@@ -46,7 +46,7 @@ theorem Walks.declarationType (ok : Passive policy) (values : ValueRules policy 
         | zero => rw [Check.instTysAt.eq_def]; exact Walks.failure _
         | succ d => exact BodyExpr.Ordinary.instanceTypes ok (ih d (by omega) (by omega))
 
-/-- Type, constant and owner resolution now use the same bounded
+/-- Type, callable, constant and owner resolution use the same bounded
 recursion. Values are supplied only for real rows at their assignment
 units, via the source evidence of the committed definition pass. -/
 theorem Rules.ofBodies (ok : Passive policy) (values : ValueRules policy r)
@@ -54,18 +54,19 @@ theorem Rules.ofBodies (ok : Passive policy) (values : ValueRules policy r)
       Walks policy (quiet r j) (Check.exprBodyAt d e (some .int)))
     (assign : ∀ j e ty, Good (quiet r j) e →
       Walks policy (quiet r j) (Check.exprBodyAt (checkDepth-2) e (some ty)))
-    (calls : ∀ {s t}, Headers (quiet r) s → Check.declareCallables.run s = .ok ((),t) →
-      Carries policy (Active (quiet r)) s t)
     (blocks : Blocks policy r)
     (model : Walks policy (quiet r 0) (Check.lowerModel false)) :
     Rules policy r := by
   have ty := Walks.declarationType ok values bound
   refine ⟨ok,registrationPrefix (BodyExpr.Ordinary.preliminaryTypes ok)
-    (BodyExpr.Ordinary.preliminaryConsts ok) ?_,calls,BodyExpr.Ordinary.derived ok,
+    (BodyExpr.Ordinary.preliminaryConsts ok) ?_,?_,BodyExpr.Ordinary.derived ok,
     declareSpecs ok,?_,?_,blocks,Walks.inUnit ok model⟩
   · apply BodyExpr.Ordinary.definitions ok
     intro u t good n depth
     exact ty n (by rcases depth with rfl | rfl <;> omega) u t good
+  · intro s t headers run
+    exact BodyExpr.Ordinary.callableInterval ok
+      (fun j t good n le => ty n le j t good) headers run
   · intro s t sources run
     refine definedConstants ok ?_ ?_ sources run
     · intro u key sp

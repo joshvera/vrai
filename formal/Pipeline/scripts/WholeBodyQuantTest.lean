@@ -1389,7 +1389,7 @@ theorem drawWrapper {k : Focus} {x one : Ident} {path pat fn pos arg sp}
   exact wantFrame ((pre.trans (Walks.bindName (wantPassive k.key) _ _ _ write)) start).2
 
 /-- Run both observations from the same recursive goals. There is
-no separate premise for declarations, spec registration or alias misses. -/
+no separate premise for callable registration, specs or alias misses. -/
 theorem ordinaryFromBodies (st : Check.St)
     (bounds : ∀ u sp d, d+3 < checkDepth → ∀ j e,
       let k := quiet ⟨u,none,sp,none,none⟩ j
@@ -1397,9 +1397,6 @@ theorem ordinaryFromBodies (st : Check.St)
     (assign : ∀ u sp j e ty,
       let k := quiet ⟨u,none,sp,none,none⟩ j
       Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.exprBodyAt (checkDepth-2) e (some ty)))
-    (calls : ∀ u sp {s t}, let k := quiet ⟨u,none,sp,none,none⟩
-      Headers k s → Check.declareCallables.run s = .ok ((),t) →
-        Carries (BodyExpr.Ordinary.policy u sp) (Active k) s t)
     (blocks : ∀ u sp, Blocks (BodyExpr.Ordinary.policy u sp) ⟨u,none,sp,none,none⟩)
     (model : ∀ u sp, Walks (BodyExpr.Ordinary.policy u sp)
       (quiet ⟨u,none,sp,none,none⟩) (Check.lowerModel false)) :
@@ -1409,7 +1406,7 @@ theorem ordinaryFromBodies (st : Check.St)
   intro u sp
   exact Rules.ofBodies BodyExpr.Ordinary.passive
     (BodyExpr.Ordinary.pairValues (a := ⟨u,none,sp,none,none⟩) rfl)
-    (bounds u sp) (assign u sp) (calls u sp) (blocks u sp) (model u sp)
+    (bounds u sp) (assign u sp) (blocks u sp) (model u sp)
 
 /-- The constant value at the protected ordinary address itself must
 rule out the signature premise, even if its type is disjoint. -/
