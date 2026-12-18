@@ -51,6 +51,9 @@ private def sample (bs : List Binder) (nominals : List Item) (settings : List Mo
   let maps := TypeExpr.mk (.path (path "Map" 400) [ty "Bool" 404,sets]) ⟨400,420⟩
   let setsOfSets := TypeExpr.mk (.path (path "Set" 407) [sets]) ⟨407,420⟩
   let optSets := TypeExpr.mk (.path (path "Option" 400) [setsOfSets]) ⟨400,421⟩
+  let valueSets := TypeExpr.mk (.path (path "Set" 415) [ty "Bool" 419]) ⟨415,424⟩
+  let nestedMap := TypeExpr.mk (.path (path "Map" 407) [ty "Bool" 411,valueSets]) ⟨407,425⟩
+  let optMap := TypeExpr.mk (.path (path "Option" 400) [nestedMap]) ⟨400,426⟩
   let opt := TypeExpr.mk (.path (path "Option" 400) [ty "Bool" 407]) ⟨400,412⟩
   let typed (te : TypeExpr) : Binder :=
     .mk (.mk (.path (path "x" 396)) ⟨396,397⟩) (.type te) ⟨396,te.sp.hi⟩
@@ -72,6 +75,7 @@ private def sample (bs : List Binder) (nominals : List Item) (settings : List Mo
     ("typed Bool",[typed (ty "Bool" 400),binder 426],some .bool),
     ("typed map",[typed maps,binder 426],some (.map .bool (.set .bool))),
     ("optional sets of sets",[typed optSets,binder 426],some (.option (.set (.set .bool)))),
+    ("optional map of sets",[typed optMap,binder 426],some (.option (.map .bool (.set .bool)))),
     ("listed option",[typed opt,binder 426],some (.option .bool)),
     ("option pair",[typed somePair,binder 426],some (.option (.tuple [.bool,.bool]))),
     ("nested tuple",[typed tuple,binder 426],some (.tuple [.bool,.tuple [.bool,.bool]])),
@@ -141,6 +145,7 @@ private def sample (bs : List Binder) (nominals : List Item) (settings : List Mo
           | .option (.tuple [.bool,.def_ 1]) => 1 + 2 * (atoms.getD []).length
           | .option (.tuple _) => 5
           | .option (.set (.set .bool)) => 17
+          | .option (.map .bool (.set .bool)) => 26
           | .option _ => 3
           | .def_ 1 => 6
           | .def_ 2 => 7
@@ -1055,6 +1060,14 @@ private theorem listedSetMaps {Φ : FnTyEnv} {Γ : TyEnv} {x : Var} {kt vt : Ty}
   exact ⟨ts,hit,by rw [len,Listed.partialMapsCount key.ordered val.symbolicPower.ordered,
     Listed.powerCount val.ordered]⟩
 
+/-- The outer option enumerates the absent value and every
+partial map, with no remaining child translation premises. -/
+private theorem nestedBooleanMap {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : TyEnv}
+    {c : Cx} {d : Nat} : ListedValues d a Φ Γ c (.option (.map .bool (.set .bool))) := by
+  exact ListedValues.option (Listed.Domain.listed
+    (Listed.Domain.map Listed.Domain.bool (Listed.Domain.set Listed.Domain.bool)
+      (fun _ => Listed.Domain.set Listed.Domain.bool)) .map)
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -1114,6 +1127,7 @@ private theorem listedSetMaps {Φ : FnTyEnv} {Γ : TyEnv} {x : Var} {kt vt : Ty}
     ``Listed.mem_partialMaps, ``Listed.partialMapsCount, ``noMapValues, ``reversedKeys,
     ``Listed.quotePartialMap, ``repeatedSetValue,
     ``Listed.Enumerates.maps, ``listedSetMaps,
+    ``Listed.Domain.map, ``nestedBooleanMap,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

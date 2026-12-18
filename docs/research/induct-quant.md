@@ -1,5 +1,15 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 228, derive listed maps at the scanner budget
+
+The domain lemma uses the key and value scans at their exact
+remaining fuel. It reuses the value scan in the key-set scope and
+applies the capped power law to that evaluation. A selected predicate
+enumerates all 26 alternatives of an optional Boolean map to Boolean
+sets. `nestedBooleanMap` derives the corresponding listed input
+without hypotheses on the translations. The integration audit
+verified 167 reports.
+
 ## Checkpoint 227, evaluate the partial-map union
 
 The comprehension over the powerset evaluates a total-map set for

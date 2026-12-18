@@ -439,5 +439,49 @@ theorem Enumerates.maps {kt vt : Ty} {ks vs : List Val} {x : Var}
       (powersetVals ks) = _ at rows
   simp only [rows,union,eq]
 
+private theorem keyVariable (x : Var) (σ : Ty) :
+    ∃ t : Tm Φ (Γ.extend x (.set σ)) (.set σ),
+      varAt x (.set σ) = .ok t ∧ t.e = .var x := by
+  unfold varAt Tm.var
+  have get : Γ.extend x (.set σ) x = some (.set σ) := by simp [TyEnv.extend]
+  split <;> rename_i eq <;> rw [get] at eq <;> cases eq
+  simp [Bind.bind,Except.bind,STm.at,Tm.at?,Tm.cast,pure,Except.pure]
+
+/-- The first value translation determines the layout. Reuse the
+same scan for the actual value domain in the generated key scope. -/
+theorem Domain.map {u : Check.Ty} (keys : Domain d a Φ Γ c t)
+    (values : Domain d a Φ Γ c u)
+    (body : ∀ {σ}, Front.lay c.st Front.layDepth t = some σ →
+      Domain d a Φ (Γ.extend (c.temp "keys") (.set σ)) c.deeper u) :
+    Domain d a Φ Γ c (.map t u) := by
+  intro n τ m lay scan
+  obtain ⟨kt,vt,rfl,key,val⟩ := mapLayout lay
+  match n with
+  | 0 | 1 => have := scan.size; contradiction
+  | k+2 =>
+    change Counted d a ((Sizing.ofType a k .typeDom t).next fun i =>
+      (Sizing.ofType a k .typeDom u).next fun j => Sizing.count (boundedPow (j+1) i)) m at scan
+    obtain ⟨i,left,rest⟩ := scan.next
+    obtain ⟨j,right,done⟩ := rest.next
+    have size := done.size
+    change Except.ok (boundedPow (j+1) i) = _ at size
+    cases size
+    obtain ⟨dk,ks,first,ksRun,klen⟩ := keys key left
+    obtain ⟨_,_,second,_,_⟩ := values val right
+    obtain ⟨dv,vs,inner,vsRun,vlen⟩ := body key val right
+    obtain ⟨var,read,term⟩ := keyVariable (Φ := Φ) (Γ := Γ) (c.temp "keys") kt
+    have count : cap (partialMaps ks vs).length = cap (boundedPow (j+1) i) := by
+      rw [partialMapsCount ksRun.ordered vsRun.ordered]
+      apply capPower _ klen
+      unfold cap at vlen ⊢
+      omega
+    rw [typeDom.eq_def]
+    change ∃ dom xs, tyDom (k+1) Φ Γ c (.map t u) = .ok ⟨.set (.map kt vt),dom⟩ ∧
+      Enumerates dom xs ∧ cap xs.length = _
+    rw [tyDom.eq_def]
+    simp only [first,second,Bind.bind,Except.bind,setElem,STm.at,Tm.at?,↓reduceDIte,Tm.cast,
+      pure,Except.pure,read,inner]
+    exact ⟨_,_,rfl,ksRun.maps vsRun term,count⟩
+
 end Listed
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
