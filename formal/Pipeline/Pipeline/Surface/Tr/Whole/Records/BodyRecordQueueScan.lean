@@ -279,7 +279,7 @@ theorem scannedStepMatch {v : V}
 
 /-- The scrutinee induction follows the checker call before inference
 reorders any arms. The selected visit supplies the recorded type.
-Both strategies use the child's layout and translation at scan fuel.
+The child receives a checked visit and translates at the scan budget.
 The scanner and translator may have paid for a destination at a let. -/
 theorem scannedValueMatch {want : Option Check.Ty} {raw result : V} {after : St}
     (selected : BodyLimits.roots st = .ok rs)
@@ -288,12 +288,11 @@ theorem scannedValueMatch {want : Option Check.Ty} {raw result : V} {after : St}
     (scan : BodyLimits.Scanned depth (scanCx c) n (.value (.mk (.match_ e xs) s)))
     (valid : Index.State (extent b) b) (expected : Good (extent b) want)
     (post : Pass.Tables z c.st)
-    (plain : c.wantAtRec c.unit s = none) (target : c.tyAt s = .ok τ)
-    (child : n-1 < n → ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) →
-      ValuePath rs Γ c d b e none (pathFuel-1) →
+    (plain : c.wantAtRec c.unit s = none)
+    (child : n-1 < n → ∀ {i p m v u σ}, d = i+2 →
+      Visit rs i b e none p m v u (pathFuel-1) Γ c σ →
       BodyLimits.Scanned (depth-1) (scanCx c) (n-1) (.value e) →
-      ∃ σ, Front.lay c.st Front.layDepth v.ty = some σ ∧
-        ∃ x : Tm Φ Γ σ, tr (n-1) Φ Γ c e = .ok ⟨σ,x⟩)
+      ∃ x : Tm Φ Γ σ, tr (n-1) Φ Γ c e = .ok ⟨σ,x⟩)
     (payload : n-2 < n → ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) →
       ∀ {a : ScanCx}, a.toCx = scanCx c →
       ∀ {cs pts}, c.ctorInfo v.ty = .ok cs → c.payloadTys v.ty = .ok pts →
@@ -324,10 +323,12 @@ theorem scannedValueMatch {want : Option Check.Ty} {raw result : V} {after : St}
     ∃ y, tr n Φ Γ c (.mk (.match_ e xs) s) = .ok ⟨τ,y⟩ := by
   obtain ⟨j,k,rfl,rfl,test⟩ := valueMatchStart scan plain
   obtain ⟨v,u,_,_,_,_,expr,_⟩ := valueMatch here
-  have path : ValuePath rs Γ c d b e none (pathFuel-1) :=
-    .scrutinee (by rw [show pathFuel - 1 + 1 = pathFuel by omega]; exact here.path) plain
-  have read := valueScrutineeRead selected here expr
-  obtain ⟨σ,layout,x,term⟩ := child (by omega) expr path test
+  have target : c.tyAt s = .ok τ := here.target selected trivial
+  obtain ⟨read,i,p,m,σ,depth,sub⟩ := here.scrutinee selected (by omega) plain expr test
+  have layout : Front.lay c.st Front.layDepth v.ty = some σ := by
+    rw [here.finalState]
+    exact sub.layout
+  obtain ⟨x,term⟩ := child (by omega) depth sub test
   have recorded : ∀ {w y}, (Check.exprAt d e none).run b = .ok (w,y) → w.ty = v.ty := by
     intro w y other
     rw [expr] at other

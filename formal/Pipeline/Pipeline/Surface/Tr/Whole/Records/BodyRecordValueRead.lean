@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueSlot
+import Pipeline.Surface.Tr.Whole.Records.BodyExprPairs
 
 /-! F0019, #440. Follow a value path to the committed block that
 recorded its scrutinee. The actual head and suffix determine the
@@ -116,7 +117,7 @@ private theorem SuffixSlot.rhs {p : Pattern} {ann : BodyStmt.Ann}
 
 -- These are exactly the enclosing forms of a value match on ValuePath.
 -- An action may return one through a value check. None is a call probe.
-private def Enclosing : ExprKind → Prop
+def Enclosing : ExprKind → Prop
   | .match_ .. | .field .. | .component .. | .tuple .. | .struct .. => True
   | _ => False
 
@@ -264,5 +265,79 @@ theorem valueScrutineeRead {xs : Arms} {v raw result : V} {mid after : St} {τ :
   obtain ⟨_,read,_,same⟩ := BodyStmt.TypeWrite.agreement expr here.frame.recording keep
   rw [Cx.checkTy,read,same rfl]
   rfl
+
+/-- Expected-value conversion can change the type slot. Compatibility
+keeps its layout equal to the checked result at the selected node. -/
+theorem Visit.target {raw result : V} {mid after : St} {τ : Ty}
+    (here : Visit rs d b e w raw mid result after n Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k) :
+    c.tyAt e.sp = .ok τ := by
+  have keep := throughPath selected here.path kind (ValueSlot.here here.effective)
+  obtain ⟨t,read,compatible,_⟩ :=
+    BodyStmt.TypeWrite.agreement here.effective here.frame.recording keep
+  have layout : Front.lay c.st Front.layDepth t = some τ := by
+    rw [here.finalState,BodyExpr.compatibleLayout compatible,here.layout]
+  simp only [Cx.tyAt,Cx.checkTy,read,pure_bind,Cx.lay,layout]
+  rfl
+
+open BodyStmt (scanCx)
+
+private theorem sameConversion : BodyLimits.conversion (scanCx c) s n =
+    BodyLimits.conversion c s n := by
+  induction n with
+  | zero => funext t w; rw [BodyLimits.conversion,BodyLimits.conversion]; rfl
+  | succ n ih =>
+    funext t w
+    rw [BodyLimits.conversion.eq_def,BodyLimits.conversion.eq_def]
+    dsimp only
+    rw [ih]
+
+/-- Recover the layout and the checked source site with the translator's
+locals restored. Conversion limits depend only on types and the caller. -/
+theorem scannedSiteLayout {t : Check.Ty} {sc : BodyLimits.ScanCx}
+    (same : sc.toCx = scanCx c)
+    (scan : BodyLimits.Failure.visit d sc n (.value e) = .ok ())
+    (read : c.checkTy e.sp = .ok t) :
+    BodyLimits.site c e.sp = .ok () ∧ ∃ σ, Front.lay c.st Front.layDepth t = some σ := by
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    have site := (BodyLimits.Failure.valueSite scan).1
+    rw [same] at site
+    have typed : c.tyAtRec c.unit e.sp = some t := by
+      rw [Cx.checkTy] at read
+      split at read <;> cases read
+      assumption
+    have raw : (scanCx c).tyAtRec (scanCx c).unit e.sp = some t := typed
+    obtain ⟨σ,layout⟩ := BodyExpr.siteLayout site raw
+    refine ⟨?_,σ,layout⟩
+    have lay : Front.lay c.st Front.layDepth t = some σ := layout
+    simp only [BodyLimits.site,BodyLimits.typed,typed,raw,BodyLimits.layout,layout,lay,
+      Option.isNone_some,Bool.false_eq_true,↓reduceIte,sameConversion] at site ⊢
+    exact site
+
+/-- Use the same checker input, output and path when handing the
+scrutinee to the induction. The scan may have a smaller budget. -/
+theorem Visit.scrutinee {depth k : Nat} {xs : Arms} {v raw result : V}
+    {mid after : St} {τ : Ty}
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after n Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (room : 0 < n)
+    (plain : c.wantAtRec c.unit s = none)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (scan : BodyLimits.Scanned depth (scanCx c) k (.value e)) :
+    c.checkTy e.sp = .ok v.ty ∧ ∃ i p m σ, d = i+2 ∧ Visit rs i b e none p m v u (n-1) Γ c σ := by
+  have read := valueScrutineeRead selected here expr
+  have opened : ∃ sc : BodyLimits.ScanCx, sc.toCx = scanCx c ∧
+      BodyLimits.Failure.visit depth sc k (.value e) = .ok () := ⟨_,rfl,scan⟩
+  obtain ⟨sc,same,test⟩ := opened
+  obtain ⟨site,σ,layout⟩ := scannedSiteLayout same test read
+  rw [here.finalState] at layout
+  obtain ⟨i,p,m,rfl,trace⟩ := BodyExpr.traceExpr expr
+  obtain ⟨q,inside,expected,_⟩ := trace.continuation
+  refine ⟨read,i,p,m,σ,rfl,here.checked,here.clear,
+    .scrutinee (as_ := xs) (w := w) ?_ plain,here.frame,
+    here.finalState,site,trace.body,⟨q,inside,expected⟩,expr,layout⟩
+  rw [Nat.sub_add_cancel room]
+  exact here.path
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

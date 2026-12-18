@@ -557,6 +557,22 @@ wildcard control no longer supplies its scrutinee lookup. The audit
 covers 168 results in 27 modules. The enclosing target type, table
 facts, and general child translations at the smaller budget remain open.
 
+## Checkpoint 12
+
+`Visit.target` derives the target layout at any of the five enclosing
+forms from the committed type slot and compatibility with the checked
+result. The scrutinee has no expected type, so its recorded type is
+exact. `scannedSiteLayout` obtains its layout and site check from the
+scan and restores the translator's locals. `Visit.scrutinee` then
+packages its body run, recording wrappers and path in a child visit.
+
+The child of `scannedValueMatch` receives that visit at path fuel
+minus one and its scan at translation fuel minus one. It only owes
+translation at the latter budget. The gate's Boolean wildcard proof
+uses the child visit and supplies neither type lookup nor layout.
+The audit covers 171 results. General child translations and the
+index and table premises remain open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

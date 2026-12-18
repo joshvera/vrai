@@ -287,7 +287,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (here : Visit rs (d+3+1) b boolWildcard none raw mid result after n Γ c .bool)
     (valid : BodyHistory.Index.State (BodyHistory.Index.extent b) b)
     (post : BodyHistory.Pass.Tables mid c.st)
-    (plain : c.wantAtRec c.unit ⟨0,25⟩ = none) (target : c.tyAt ⟨0,25⟩ = .ok .bool)
+    (plain : c.wantAtRec c.unit ⟨0,25⟩ = none)
     (px : c.wantAtRec c.unit ⟨6,10⟩ = none)
     (py : c.wantAtRec c.unit ⟨18,23⟩ = none) :
     ∃ j m, (n = m ∨ n = m+2) ∧
@@ -303,10 +303,14 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   obtain ⟨j,m,cost,scan,_⟩ := here.path.matchScan selected plain
   refine ⟨j+1,m+2,cost,scan,?_⟩
   refine scannedValueMatch selected here (by omega) scan valid (by intro _ h; cases h)
-    post plain target ?_ ?_ ?_
-  · intro _ v u expr _ _
-    rw [typed expr]
-    exact ⟨.bool,rfl,_,BodyExpr.boolValue (k := m) true px⟩
+    post plain ?_ ?_ ?_
+  · intro _ i p z v u σ depth sub _
+    have expr := sub.effective
+    rw [← depth] at expr
+    have layout := sub.layout
+    rw [typed expr] at layout
+    cases layout
+    exact ⟨_,BodyExpr.boolValue (k := m) true px⟩
   · intro _ v u expr a same cs pts names
     rw [typed expr] at names
     contradiction
@@ -551,6 +555,8 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``scannedStepMatch,
     ``scannedValueMatch,
     ``valueScrutineeRead,
+    ``Visit.target,
+    ``scannedSiteLayout, ``Visit.scrutinee,
     ``ValuePath.scanned, ``ValuePath.matchScan,
     ``expectedValueStart,
     ``ValueSlot.here, ``ValueSlot.scrutinee, ``ValueSlot.field, ``ValueSlot.component, ``ValueSlot.element, ``ValueSlot.firstField,
