@@ -2465,6 +2465,59 @@ theorem subsetBinary {t : Ty} (plain : cx.wantAtRec cx.unit sp = none)
   simp only [no,lookup,right,left,boundAt hx,boundAt hs,Bind.bind,Except.bind,Pure.pure,Except.pure]
   exact ⟨_,rfl⟩
 
+/-- Equality infers its left type except at a fixed width. All
+ordering operators translate both operands at a known layout. -/
+def comparisonExpected (op : _root_.Surface.BinaryOp) (fixed : Bool) : Bool :=
+  match op with
+  | .eq | .ne => fixed
+  | _ => true
+
+/-- Equality alone uses an unhinted left value at integer layout.
+In particular an immediate bit-vector literal need only supply trAt. -/
+def ComparisonArgument (atType : Bool) (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv)
+    (c : Cx) (x : SExpr) (σ : Ty) : Prop :=
+  if atType then ∃ a, trAt n Φ Γ c σ x = .ok a else ∃ a, tr n Φ Γ c x = .ok ⟨σ,a⟩
+
+set_option maxHeartbeats 1200000 in
+theorem NumericComparison.term {fixed : Bool} {σ : Ty} {b : Tm Φ Γ σ}
+    (kind : NumericComparison op) (plain : cx.wantAtRec cx.unit sp = none)
+    (source : ∃ u, scalar u = some t) (layout : Front.lay st Front.layDepth t = some σ)
+    (rl : RecordedLayout cx l.sp σ) (rr : RecordedLayout cx r.sp σ)
+    (width : fixed = (bvAt cx l.sp <|> bvAt cx r.sp).isSome)
+    (lhs : ComparisonArgument (comparisonExpected op fixed) (k+1) Φ Γ cx l σ)
+    (rhs : trAt (k+1) Φ Γ cx σ r = .ok b) :
+    ∃ z, tr (k+3) Φ Γ cx (.mk (.binary op l r) sp) = .ok ⟨.bool,z⟩ := by
+  subst fixed
+  have lookup := collectionRead rl
+  unfold RecordedLayout at rl rr
+  rcases scalarShape source layout with ⟨_,rfl⟩ | ⟨s,w,rfl⟩
+  · have no : (bvAt cx l.sp <|> bvAt cx r.sp) = none := by rw [bvAt,bvAt,rl,rr]; rfl
+    rw [no] at lhs
+    rcases kind with cmp | equal | rfl
+    · have left : ∃ a, trAt (k+1) Φ Γ cx .int l = .ok a := by cases cmp <;> exact lhs
+      obtain ⟨_,left⟩ := left
+      cases cmp <;> rw [tr,plain,trBinary] <;> simp only [no,left,rhs] <;> exact ⟨_,rfl⟩
+    · have left : ∃ a, tr (k+1) Φ Γ cx l = .ok ⟨.int,a⟩ := by cases equal <;> exact lhs
+      obtain ⟨_,left⟩ := left
+      cases equal <;> rw [tr,plain,trBinary] <;>
+        simp only [no,left,rhs,Bind.bind,Except.bind,Pure.pure,Except.pure] <;> exact ⟨_,rfl⟩
+    · obtain ⟨_,left⟩ : ∃ a, trAt (k+1) Φ Γ cx .int l = .ok a := lhs
+      rw [tr,plain,trBinary]
+      simp only [no,lookup,left,rhs,Bind.bind,Except.bind,Pure.pure,Except.pure]
+      exact ⟨_,rfl⟩
+  · have bits : (bvAt cx l.sp <|> bvAt cx r.sp) = some (s,w) := by rw [bvAt,rl]; rfl
+    rw [bits] at lhs
+    have atType : comparisonExpected op (some (s,w)).isSome = true := by cases op <;> rfl
+    rw [atType] at lhs
+    obtain ⟨_,left⟩ : ∃ a, trAt (k+1) Φ Γ cx (.bv s w) l = .ok a := lhs
+    rcases kind with cmp | equal | rfl
+    · cases cmp <;> rw [tr,plain,trBinary] <;> simp only [bits,left,rhs] <;> exact ⟨_,rfl⟩
+    · cases equal <;> rw [tr,plain,trBinary] <;>
+        simp only [bits,left,rhs,Bind.bind,Except.bind,Pure.pure,Except.pure] <;> exact ⟨_,rfl⟩
+    · rw [tr,plain,trBinary]
+      simp only [bits,left,rhs]
+      exact ⟨_,rfl⟩
+
 theorem lessBinary {σ : Ty} (plain : cx.wantAtRec cx.unit sp = none)
     (shape : (∃ u, scalar t = some u) ∨ ∃ u, t = .set u)
     (layout : Front.lay st Front.layDepth t = some σ)
@@ -2472,20 +2525,10 @@ theorem lessBinary {σ : Ty} (plain : cx.wantAtRec cx.unit sp = none)
     (under : SubsetLeft k Φ Γ cx l) :
     ∃ z, tr (k+3) Φ Γ cx (.mk (.binary .le l r) sp) = .ok ⟨.bool,z⟩ := by
   rcases shape with ⟨u,h⟩ | ⟨u,rfl⟩
-  · have lookup := collectionRead lhs.1
-    obtain ⟨rl,_,a,left⟩ := lhs
-    obtain ⟨rr,_,b,right⟩ := rhs
-    unfold RecordedLayout at rl rr
+  · obtain ⟨rl,_,left⟩ := lhs
+    obtain ⟨rr,_,_,right⟩ := rhs
     rw [scalarLayout h] at layout
-    rcases scalarShape ⟨_,h⟩ layout with ⟨_,rfl⟩ | ⟨s,w,rfl⟩
-    · have no : (bvAt cx l.sp <|> bvAt cx r.sp) = none := by rw [bvAt,bvAt,rl,rr]; rfl
-      rw [tr,plain,trBinary]
-      simp only [no,lookup,left,right,Bind.bind,Except.bind,Pure.pure,Except.pure]
-      exact ⟨_,rfl⟩
-    · have bits : (bvAt cx l.sp <|> bvAt cx r.sp) = some (s,w) := by rw [bvAt,rl]; rfl
-      rw [tr,plain,trBinary]
-      simp only [bits,left,right,Bind.bind,Except.bind,Pure.pure,Except.pure]
-      exact ⟨_,rfl⟩
+    exact NumericComparison.term (.inr (.inr rfl)) plain ⟨_,h⟩ layout rl rr rfl left right
   · obtain ⟨_,rfl,_⟩ := setLayout layout
     exact subsetBinary plain lhs rhs under
 

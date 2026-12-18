@@ -344,13 +344,6 @@ theorem ConstantBoolRun.comparison
       exact ⟨rfl,read,_,⟨_,ty⟩,ConstantNumber.paired order (pairRun pair ty)
         ((reg.body trace).beforeBinary post)⟩
 
-/-- Equality infers its left type except at a fixed width. All
-ordering operators translate both operands at a known layout. -/
-def comparisonExpected (op : _root_.Surface.BinaryOp) (fixed : Bool) : Bool :=
-  match op with
-  | .eq | .ne => fixed
-  | _ => true
-
 theorem NumericComparison.scan (kind : NumericComparison op)
     (plain : q.wantAtRec q.unit s = none)
     (passed : visit (j+1) q n (.value (.mk (.binary op l r) s)) = .ok ()) :
@@ -383,5 +376,22 @@ theorem comparisonWidth {σ : Ty} (left : RecordedLayout q l.sp σ)
   unfold bits BodyLimits.typed bvAt
   simp only [List.any_cons,left,right]
   cases σ <;> rfl
+
+/-- A left value scan is possible only when neither operand supplies
+a bit-vector width. In particular the source is not an immediate
+unsuffixed bit-vector literal. -/
+theorem comparisonRegular
+    (read : RecordedLayout q l.sp τ)
+    (value : comparisonExpected op (bits q l r) = false) : immediate q l = false := by
+  have no : bits q l r = false := by cases op <;> first | exact value | contradiction
+  unfold immediate
+  split <;> try rfl
+  all_goals
+    rename_i hit _
+    change (BodyLimits.typed q l.sp >>= Front.lay q.st Front.layDepth) = some τ at read
+    simp only [bits,List.any_cons,read] at no
+    rw [hit] at read
+    obtain ⟨_,_,rfl⟩ := bitsLayout read rfl
+    contradiction
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

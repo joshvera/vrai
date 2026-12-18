@@ -686,6 +686,44 @@ theorem ConstantArithmeticChain.replay {q key item} (chain : ConstantArithmeticC
       exact constantMinusSuffix rfl (reg.slots.checked run good) (pairs.source reg run) read scan room
   | binary kind _ _ left right => exact NumberReplay.binary kind left right
 
+/-- Replay a comparison at the constant's own source unit.
+The right scan supplies the common layout. An integer equality
+uses one more unit for the left value than an expected-type edge. -/
+theorem ConstantArithmeticChain.compare {q key item op l r j mark}
+    (kind : NumericComparison op) (lhs : ConstantArithmeticChain l) (rhs : ConstantArithmeticChain r)
+    (step : ConstantBoolRun (BodyLayout.PathVisit.home q key item) (.mk (.binary op l r) s) τ)
+    (pairs : ConstantPairs (BodyLayout.PathVisit.home q key item) (.mk (.binary op l r) s))
+    (passed : BodyLimits.Failure.visit j (BodyLayout.PathVisit.home q key item) n
+      (.value (.mk (.binary op l r) s)) = .ok ()) :
+    Ready n Φ Γ (BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit)
+      (.mk (.binary op l r) s) τ := by
+  cases j with
+  | zero => rw [BodyLimits.Failure.visit] at passed; contradiction
+  | succ j =>
+    let home := BodyLayout.PathVisit.home q key item
+    let cx := BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit
+    obtain ⟨rfl,layout,t,source,one,two⟩ := step.comparison kind lhs
+    have plain := pairs.plain .boolean layout (BodyLimits.Failure.valueSite passed).1
+    obtain ⟨k,rfl,ls,rs⟩ := kind.scan plain passed
+    obtain ⟨σ,lay⟩ := two.layout (BodyStmt.expectedSite rs)
+    obtain ⟨left,rl⟩ := one.number lay
+    obtain ⟨right,rr⟩ := two.number lay
+    obtain ⟨lp,rp⟩ := pairs.split .binary
+    obtain ⟨_,rt⟩ := right.argument (Φ := Φ) (Γ := Γ) (c := cx) (m := k) rs
+      (fun regular seen => rhs.replay right rp regular seen (Nat.le_refl _))
+    apply readyOfValue (by simp [_root_.Surface.Expr.k])
+    have width := comparisonWidth rl rr
+    refine NumericComparison.term (cx := cx) kind plain source lay rl rr width ?_ rt
+    cases flag : comparisonExpected op (BodyLayout.ValueOperands.bits home l r) with
+    | false =>
+      rw [flag] at ls
+      exact (lhs.replay (mark := mark) (Φ := Φ) (Γ := Γ) left lp
+        (comparisonRegular rl flag) ls (Nat.le_refl (k+1))).1
+    | true =>
+      rw [flag] at ls
+      exact left.argument (Φ := Φ) (Γ := Γ) (c := cx) (m := k) ls
+        (fun regular seen => lhs.replay left lp regular seen (Nat.le_refl _))
+
 /-- The assignment is checked in its own declaration pass. Immediate
 literals need only the layout of that check's expected type. All other
 assignments have a smaller value visit at their own source unit. -/

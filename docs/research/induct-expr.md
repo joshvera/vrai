@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 357
+# F0019 expression induction, #440 checkpoint 358
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 358, translate numeric comparisons at the scanned fuel
+
+`ConstantArithmeticChain.compare` obtains both layouts from the
+right site and transports the arithmetic induction to each operand.
+A left value scan excludes an immediate bit-vector literal by
+`comparisonRegular`. For equality at integer layout it supplies
+the value at the full operand budget. Fixed-width comparisons
+and ordering use the two expected-type translations.
+
+`NumericComparison.term` handles all six operators. The ordinary
+numeric case of `lessBinary` now uses the same proof. The Boolean
+assignment induction still needs to include comparison leaves.
+There are 13 named obligations including `constReplay`.
 
 ### Checkpoint 357, recover comparison scans
 
