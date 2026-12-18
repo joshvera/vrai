@@ -26,7 +26,7 @@ theorem Visits.safeAt {names} {k : FocusAt names} (order : Visits b xs z) (ok : 
   induction order with
   | nil => exact id
   | short step _ ih =>
-    obtain ⟨d,_,_,run⟩ := step
+    obtain ⟨d,_,_,run⟩ := step.1
     exact fun h => ih (fun _ mem => ok _ (.tail _ mem))
       ((Slots.step d).pathExprAt _ _ (ok _ (.head _)).1 h run).1
   | value run _ _ _ ih =>

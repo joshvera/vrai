@@ -263,8 +263,10 @@ private def preserveTypes (g : MVarId) (s z : Lean.Expr) : TacticM Unit := do
 private def preserveTrail (g : MVarId) : TacticM Unit := do
   let t ← instantiateMVars (← g.getType)
   if (← observing? g.assumption).isSome then return
-  let [slots,types] ← g.applyConst ``TypeTrail.mk | throwError "expected a type trail"
+  let [slots,types,names] ← g.applyConst ``TypeTrail.mk | throwError "expected a type trail"
   preserveTypes types t.appFn!.appArg! t.appArg!
+  if (← observing? names.assumption).isNone then
+    for h in ← names.applyConst ``Pass.ResFrame.same do h.refl
   for h in ← slots.applyConst ``KeepsSlots.ofTables do
     let ok ← [``keepSame,``KeepsSlots.insert,``KeepsSlots.insertIfNew].anyM fun name =>
       return (← observing? (do
@@ -309,6 +311,12 @@ private partial def proveIndex (g : MVarId) : TacticM Unit := g.withContext do
         for h in ← g.apply rule do
           if (← h.getType).isAppOf ``Eq then
             h.refl
+            continue
+          if (← h.getType).isAppOf ``KeepsConstants then
+            if (← observing? (do
+              let [] ← h.applyConst ``KeepsConstants.refl | throwError "changed constants"
+              pure ())).isNone then
+              let [] ← h.applyConst ``KeepsConstants.insert | throwError "unclassified constant write"
             continue
           preserveTrail h
         return

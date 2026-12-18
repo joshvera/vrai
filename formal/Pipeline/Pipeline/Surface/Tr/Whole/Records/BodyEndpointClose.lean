@@ -52,11 +52,13 @@ theorem Closing.trail (finish : Closing sites b z) : TypeTrail b z := by
       all_goals first
         | exact .refl _
         | exact ⟨Index.KeepsSlots.ofTables (Index.KeepsSlots.insert _ _ _) Index.keepSame,
-            Index.PreservesTypes.plain (sp := sp) (t := ty) (.inl rfl) rfl rfl rfl rfl⟩
+            Index.PreservesTypes.plain (sp := sp) (t := ty) (.inl rfl) rfl rfl rfl rfl,
+            Pass.ResFrame.same rfl rfl rfl⟩
         | rename_i k _
           exact ⟨Index.KeepsSlots.ofTables Index.keepSame (Index.KeepsSlots.insertIfNew _ _ _),
             Index.PreservesTypes.chain (sp := sp) (site := .expression) (owner := some k)
-              (t := ty) (p := (k,s.cur,sp.lo,sp.hi)) (value := ty) rfl rfl rfl rfl⟩
+              (t := ty) (p := (k,s.cur,sp.lo,sp.hi)) (value := ty) rfl rfl rfl rfl,
+            Pass.ResFrame.same rfl rfl rfl⟩
     · cases done; exact .refl _
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.Conditions
