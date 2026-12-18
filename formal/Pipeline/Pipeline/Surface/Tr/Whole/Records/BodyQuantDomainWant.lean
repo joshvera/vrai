@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantWant
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtAround
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinderPath
 
 /-! F0019, #440. A literal domain may own the protected occurrence.
@@ -88,7 +89,7 @@ open BodyLimits.Occurrence (Node)
 open BinderVisit (inputs)
 local notation "walk" => BodyLimits.Occurrence.visit
 
-variable {prior rest bs : List SBinder} {pat : Pattern} {loc sp : Span} {seq : Bool}
+variable {prior rest bs : List SBinder} {pat : _root_.Surface.Pattern} {loc sp : Span} {seq : Bool}
   {x root : SExpr} {b mid z start a u post : St} {xs : List Node} {m : Nat}
 
 /-- Charge the selected descendant, wherever it occurs in the domain.
@@ -158,7 +159,7 @@ theorem literalBinders {p : Span → Prop}
       exact Walks.domainWantAt (dom := .type ty)
         (calls.ty d (by omega) ty away.takeBinder_mk.2.takeDomain_type)
 
-variable {q : Quant} {body : SBlock}
+variable {q : _root_.Surface.Quant} {body : SBlock}
 
 /-- The entire quantifier preserves this destination. The checker
 may still write other destinations before or after this domain. -/
@@ -222,11 +223,114 @@ theorem collectionWant {value : SExpr} {g : Option SExpr}
   · exact calls.expr _ (Nat.le_refl _) value _ (Slots.child.expr (d := j)
       (tail _ (List.mem_append_right _ List.mem_cons_self)))
 
-/-- Project a destination through the actual domain visit. This
-step is independent of the checker calls after the binder list. -/
-theorem binderDomainPlain {raw result Φ Γ τ}
+/-- A predicate can continue with a pattern and further statements
+after the observed expression. Retain the active mode at its exit so
+the same recording traversal can resume there. -/
+private def ResumingReads (c : Cx) (b z : St) (root : SExpr) : Prop :=
+  ∀ ⦃y state⦄, InsideValue b z root y state →
+    (∀ mode, let key := Slots.focus mode y.sp
+      Slots.Room y.sp (walk (checkDepth-1) (.expr root)) 1 →
+        BodyStmt.Want.Across key b z) →
+    c.wantAtRec c.unit y.sp = none
+
+open BodyHistory.Slots (Address Focus home localMode) in
+private theorem firstLetReads {raw result Φ Γ τ}
+    (here : BodyExpr.ExprReached rs d b root none raw mid result z n Φ Γ c τ)
+    (depth : d+2 = checkDepth-1) : ResumingReads c b z root := by
+  have state := here.finalState
+  subst st
+  obtain ⟨_,_,checked⟩ := here.path.checkedModel
+  obtain ⟨history⟩ := checkedHistory checked
+  obtain ⟨ph⟩ := phases history
+  obtain ⟨i,q,p,s,ss,tail,pos,visit,action,ret,body,enter,unit,key⟩ :=
+    firstLetOccurrence history here.selected here.path depth
+  obtain ⟨job,atPos,hit⟩ := Option.bind_eq_some_iff.mp visit.position
+  have mem := List.mem_of_getElem? atPos
+  have loc := ((BodyStmt.Log.visitLog (history.completed job mem)).block _ hit).1
+  obtain ⟨_,_,_,run⟩ := here.continuation
+  rw [depth] at run
+  intro y u child keep
+  have row := Slots.lines ph (Pass.unique (BodyLimits.roots_distinctDeclarations here.selected)) mem
+  have room := Slots.sourceRoom (BodyLimits.roots_spanInjective here.selected) row.unit row.source y.sp
+  rw [← (row.block _ hit).2.1] at room
+  have spent := child.cost (checkDepth-1)
+  have ann := Slots.growsOpt (sp := y.sp) (o := (none : BodyStmt.Ann))
+    (f := fun t => walk (checkDepth-1) (.ty t)) fun _ => Slots.growsVisit
+  have cost : Slots.Cost y.sp (Slots.bodySites q.item) 1 := by
+    rw [Slots.bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,Slots.blockSites]
+    change Slots.Cost y.sp (Slots.suffixSites (checkDepth-1) (.let_ p none root s :: ss) tail) 1
+    rw [Slots.suffixCons,Slots.statements]
+    exact Slots.Cost.seq (Slots.Cost.seq Slots.growsVisit (Slots.Cost.seq ann spent)) Slots.growsSuffix
+  rw [Slots.bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,Slots.blockSites] at room
+  change Slots.Room y.sp (Slots.suffixSites (checkDepth-1) (.let_ p none root s :: ss) tail) 1 at room
+  rw [Slots.suffixCons,Slots.statements] at room
+  obtain ⟨front,rest⟩ := room.split
+    (Slots.Cost.seq Slots.growsVisit (Slots.Cost.seq ann spent)) Slots.growsSuffix
+  have inner := ((front.split Slots.growsVisit (Slots.Cost.seq ann spent)).2.split ann spent).2
+  have read (owner) (which : owner = none ∨ owner = some q.key) :
+      wantSlot ⟨home job.job,owner,y.sp,none,none⟩ c.st = none := by
+    let addr : Address := ⟨home job.job,owner,y.sp,none,none⟩
+    let k : Focus := ⟨addr,localMode job.job q.key⟩
+    have ok := wantPassive addr
+    obtain ⟨start,pre,_,call,post⟩ :=
+      BodyStmt.Want.boundary (r := addr) ph here.selected mem hit cost rfl which (wantRules _)
+    obtain ⟨_,_,trace,leave⟩ := Slots.ordinarySuffixRun (BodyStmt.plainAt visit)
+      (Slots.ordinaryRoot (.inr ret)) body enter call
+    rw [action] at trace
+    have rules := BodyStmt.Want.localRules k
+    have rhs : BodyStmt.Want.Across k b z := by
+      by_cases live : k.live
+      · have eq : k = Slots.focus (localMode job.job q.key) y.sp := by
+          have same : (localMode job.job q.key).owner = owner := live.2
+          simp only [k,addr,Slots.focus,Slots.modeUnit,same]
+        rw [eq]
+        exact keep _ inner
+      exact rules.expr _ (by decide) _ _ (.inr fun on => (live on).elim) run
+    have after : ∀ {a v}, BodyStmt.Suffixes (checkDepth-1) q.sig.result tail a false v b
+        (.let_ p none root s :: ss) → BodyStmt.Want.Across k z a := by
+      intro a v steps
+      cases steps with
+      | cons _ head more =>
+        cases head with
+        | value hint expr pat _ _ =>
+          cases hint
+          rw [run] at expr
+          cases expr
+          exact (Walks.letPatternAt ok _ _ _ _ pat).trans
+            (BodyStmt.Want.remaining rules rfl more (rest.none Slots.growsSuffix))
+    obtain ⟨active,first⟩ := Walks.enter ok enter start
+    obtain ⟨last,inside⟩ := (rhs.trans (after trace)) active
+    obtain ⟨done,exit⟩ := Walks.leave ok leave last
+    rw [wantFrame (pre.seq (first.seq (inside.seq (exit.seq (post done)))))]
+    have initial := recordingStartOfStable (w := history) (resolvedInputStability history)
+    have ordinary : history.source.wantAt = ∅ := by rw [initial]; rfl
+    have keyed : history.source.monoWant = ∅ := by rw [initial]; rfl
+    cases owner <;> simp [addr,wantSlot,ordinary,keyed]
+  change (wantSlot (wantAddress c y.sp (some c.key)) c.st).orElse
+    (fun _ => wantSlot (wantAddress c y.sp none) c.st) = none
+  simp only [wantAddress,unit,loc,key,read _ (.inr rfl),read _ (.inl rfl)]
+  rfl
+
+/-- The unannotated initializer has no outer expected destination.
+All calls in the set comprehension are separated from its own span. -/
+theorem firstLetSetPlain {value : SExpr} {g : Option SExpr} {raw result Φ Γ τ}
+    (here : BodyExpr.ExprReached rs d b (.mk (.setOf value bs g) sp)
+      none raw mid result z n Φ Γ c τ)
+    (depth : d+2 = checkDepth-1) :
+    c.wantAtRec c.unit sp = none := by
+  obtain ⟨_,_,_,full⟩ := here.continuation
+  apply firstLetReads here depth (.here full)
+  intro mode key room
+  have shape : BodyStmt.Want.ScopedBody (.mk (.setOf value bs g) sp) := .setOf
+  have check := shape.walk (d := d) (w := none) (BodyStmt.Want.localRules key)
+    (Slots.children room rfl) (by omega)
+  refine check.exprAtBy ?_ full
+  intro _ _ _ _ _ _ visit inner meet _ _ pre
+  exact .seq pre (.finish visit inner meet (by intro _ _ eq; cases eq))
+
+private theorem binderDomainAcross {raw result Φ Γ τ}
     (here : BodyExpr.ExprReached rs (d+2) b root w raw mid result z n Φ Γ c τ)
-    (read : DestinationReads c b z root)
+    (read : ResumingReads c b z root)
     (path : BinderPath.Path d seq bs b mid root start xs)
     (split : bs = prior ++ .mk pat (.in_ e) loc :: rest)
     (tree : LiteralTree (fun _ => True) e)
@@ -244,8 +348,43 @@ theorem binderDomainPlain {raw result Φ Γ τ}
   refine tree.observe (d := i) (w := hint) (v := v) run ?_
   intro y state child _
   apply read (slice.inside child)
+  intro mode key room
+  exact preserve mode child room full
+
+/-- Project a destination through the actual domain visit. This
+step is independent of the checker calls after the binder list. -/
+theorem binderDomainPlain {raw result Φ Γ τ}
+    (here : BodyExpr.ExprReached rs (d+2) b root w raw mid result z n Φ Γ c τ)
+    (read : DestinationReads c b z root)
+    (path : BinderPath.Path d seq bs b mid root start xs)
+    (split : bs = prior ++ .mk pat (.in_ e) loc :: rest)
+    (tree : LiteralTree (fun _ => True) e)
+    (preserve : ∀ mode ⦃a u x post⦄, InsideValue a u e x post →
+      Slots.Room x.sp (walk (checkDepth-1) (.expr root)) 1 →
+      let key := Slots.focus mode x.sp
+      Walks (wantPolicy key.key) key (Check.exprAt (d+4) root w)) :
+    LiteralTree (fun p => c.wantAtRec c.unit p = none) e := by
+  apply binderDomainAcross here _ path split tree preserve
+  intro y u child keep
+  apply read child
   intro mode key active room
-  exact (preserve mode child room full active).2
+  exact (keep mode room active).2
+
+/-- Use the unannotated initializer's actual check and the charge
+of the literal descendant, including in a later shadowing binder. -/
+theorem firstLetDomainPlain {value : SExpr} {g : Option SExpr} {raw result Φ Γ τ}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.setOf value bs g) sp)
+      none raw mid result z n Φ Γ c τ)
+    (depth : d+4 = checkDepth-1)
+    (path : BinderPath.Path d false bs b mid (.mk (.setOf value bs g) sp)
+      start (BinderVisit.result g value))
+    (split : bs = prior ++ .mk pat (.in_ e) loc :: rest)
+    (tree : LiteralTree (fun _ => True) e) :
+    LiteralTree (fun p => c.wantAtRec c.unit p = none) e := by
+  apply binderDomainAcross here (firstLetReads here depth) path split tree
+  intro mode _ _ _ _ child
+  exact collectionWant (seq := false) (g := g) (value := value) (sp := sp) mode
+    (Nat.le_of_lt here.path.depth.1) path split tree child
 
 /-- The same child charge works at predicates and guards. The visit
 path bounds checker fuel independently of the source walk depth. -/

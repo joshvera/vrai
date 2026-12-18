@@ -1,9 +1,37 @@
 # Quantifiers and sets, #440
 
+## Review correction for checkpoints 191 through 200
+
+The old set-comprehension controls asked the checker for a Boolean
+or nominal state result. A set cannot satisfy either expectation.
+The axiom audits at those checkpoints checked dependencies only.
+
+`checkedProjectionInputs` starts with a requested predicate, its
+state binding, and a first unannotated let. `firstLetOccurrence`
+recovers the committed initializer at `checkDepth-1` with expectation
+`none`. The recording proof protects both destination lookups
+through the rest of that block. The block scan clears locals and
+the receiver, so the proof transfers the literal domain scan and
+keeps the actual scope for pattern reads and binding writes.
+
+The theorem supplies `UnionInputs` and `UnionChildren` at the
+initializer's budget. It follows the successful binder run to a
+`UnionPrefix` with no binders left. The controls start from
+`BodySound.Selected`, predicate membership, the state layout and
+the first statement's syntax. One projects `x` over a singleton
+Boolean set. The other binds `x` again at a second source location.
+
+The two executable controls in `WholeBodyQuantSoundTest` passed
+request selection, the limit scan and translation of both the
+initializer and the whole model. Both rejected the two former
+expectations and inferred a Boolean set without a hint. The
+integration audit verified 105 reports. Filter and projection
+translation in `ProjectionInputs.body` remains open.
+
 ## Checkpoint 200, supply named literal inputs throughout a set comprehension
 
 `namedProjectionInputs` supplies `UnionInputs` for all named
-literal sets at expected statement sites. It recovers the domain,
+literal sets in the first unannotated predicate let. It recovers the domain,
 pattern and probe obligations at each prefix from the reached
 expression and union scan. It still asks for mapDomain freshness
 at the root if the list can have a nonfinal step. The filter and
@@ -54,15 +82,15 @@ successful scan with count sixteen. The quantifier audit verified
 `singleProjectionInputs` recovers the selected suffix from the
 singleton binder list. The tail is empty, so `unionBase` keeps
 the incoming environment and there is no enumeration charge.
-`singleUnionChildren` passes this proof to `UnionScan.children`
-for a filtered projection over a Boolean set. The integration
-audit verified 93 reports. Nonfinal steps still need the probe
+`singleUnionChildren` now exercises that case through the selected
+predicate initializer. The original integration audit verified
+93 reports. Nonfinal steps still need the probe
 budget and preservation of live names when installing mapDomain.
 
 ## Checkpoint 194, recover both records at a union prefix
 
 `projectionBinderInputs` derives `PatternHistory` and `DomainIH`
-from a reached set projection with a statement expectation, using
+from an unhinted predicate initializer, using
 the same checker suffix and `UnionPrefix`. A tuple still requires
 target separation and a fresh binder temporary. `projectedBinder`
 checks the unfiltered case at any named Boolean-set binder, without
@@ -76,8 +104,9 @@ remaining source allowance between the other binders, the optional
 filter and the projection. It handles both sequence settings.
 `collectionDomainPlain` specializes the shared proof. A filtered
 set comprehension with a map inside a literal domain exercises
-the action-return case in `filteredDomain`. The integration audit
-verified 89 reports.
+the unannotated initializer in `filteredDomain` via
+`firstLetDomainPlain`. The original integration audit verified
+89 reports.
 
 ## Checkpoint 192, supply named literal children to the parent induction
 
