@@ -1,5 +1,19 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 161, derive collection layouts from the selected checker history
+
+Both the full visit and the sibling join now use
+`BodyExpr.typeHistory` in `layoutAtUse`. Selection and the successful
+scan supply the history. The path budget still ties the read to
+the reached occurrence. The shared expression rules still take
+`Observations`, including their existing `sites` field.
+
+The `choiceAtJoin` control takes only `ScanTrace` for the walk
+and budget. It exercises the intrinsic set-of-option layout at
+the numeric join. The focused checks verified 666 quantifier
+reports, 53 output checks, seven integration reports and both
+method controls.
+
 ## Checkpoint 160, derive projection operands in the final binder scope
 
 `UnionPrefix.caller` preserves the caller used for lookup even when

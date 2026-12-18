@@ -1572,7 +1572,8 @@ theorem optionSetJoin (s : Check.St) (sp : Span) :
   cases ty
 
 /-- At this pairing, use the scan and the choice children directly.
-The caller supplies neither the parent translation nor a full trace. -/
+Selection and the scan yield the layout without a visit-sites premise,
+a parent translation or a full checker trace. -/
 theorem choiceAtJoin {st b mid out : Check.St} {c : Cx} {rs : BodyLimits.RequestRoots st}
     {d n : Nat} {τ : Ty} {Φ : FnTyEnv} {Γ : TyEnv}
     {whole : List SBinder} {ss : List SStmt} {tail : SExpr} {bsp sp : Span}
@@ -1580,14 +1581,14 @@ theorem choiceAtJoin {st b mid out : Check.St} {c : Cx} {rs : BodyLimits.Request
       (some (.set (.option .int))) {ty := .set (.option .nat)} mid {ty := .set (.option .nat)}
       out (n+2) Φ Γ c τ)
     (plain : c.wantAtRec c.unit sp = none)
-    (obs : BodyExpr.Observations rs c)
+    (scans : BodyExpr.ScanTrace rs c)
     (children : ∀ j, BodyLimits.Scanned (j+1) c (n+2) (.value (.mk
         (.quant .choose whole (.mk ss tail bsp)) sp)) →
       ∀ x path pos dom binder, whole = [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] →
         ChooseChildren j d n Φ Γ c b mid x path pos dom binder ss tail bsp τ) :
     BodyExpr.Ready (n+2) Φ Γ c (.mk (.quant .choose whole (.mk ss tail bsp)) sp) τ := by
-  obtain ⟨j,scan⟩ := pendingScan (t := .set (.option .nat)) (by trivial) (obs.scans.visits here.path)
-  apply pendingAtUse here plain (layoutAtUse here obs.sites obs.scans.budgetAt)
+  obtain ⟨j,scan⟩ := pendingScan (t := .set (.option .nat)) (by trivial) (scans.visits here.path)
+  apply pendingAtUse here plain (layoutAtUse here scans.budgetAt)
   refine ⟨j,scan,?_⟩
   intro i k x path pos dom binder depth fuel form
   cases Nat.succ.inj depth

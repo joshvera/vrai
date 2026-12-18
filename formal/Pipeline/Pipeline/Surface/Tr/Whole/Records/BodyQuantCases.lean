@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprCoverage
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantCalls
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantParent
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantEntries
@@ -1613,9 +1614,9 @@ visit history gives that layout even when the parent uses the intrinsic
 result and there is no expected-site continuation. -/
 theorem layoutAtUse {u : St} {r v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
     (here : BodyUse rs d b e w r u v z n Φ Γ c τ)
-    (sites : BodyExpr.VisitSites rs c) (budget : BodyExpr.PathBudget rs c) :
+    (budget : BodyExpr.PathBudget rs c) :
     c.tyAt e.sp = .ok τ := by
-  have history : BodyExpr.TypeHistory rs c := sites.history here.selected here.scan
+  have history : BodyExpr.TypeHistory rs c := BodyExpr.typeHistory here.selected here.scan c
   have layout := (here.finish.layout st Front.layDepth).symm.trans here.layout
   exact BodyExpr.collectionRead (here.directRead (history.layouts here.selected budget) layout)
 
@@ -1844,10 +1845,10 @@ private theorem ValueInputsAt.rules {c : Cx} (inputs : ValueInputsAt rs c) :
       split at children
       · obtain ⟨j,scan⟩ := pendingScan pending (inputs.scans.visits use.path)
         exact widthPending use plain (widthAtUse use trace rfl).1 scan (children j scan)
-      · exact pendingAtUse use plain (layoutAtUse use inputs.sites go.budget) children
+      · exact pendingAtUse use plain (layoutAtUse use go.budget) children
     have here : ExprReached rs (i+1) b e w r u v z (n+1) Φ Γ c τ :=
       ⟨trace,use.toFrame,use.selected,use.scan,use.path,use.functions,use.site,use.layout⟩
-    exact pendingAtUse use plain (layoutAtUse use inputs.sites go.budget)
+    exact pendingAtUse use plain (layoutAtUse use go.budget)
       (inputs.remaining here go plain pending)
 
 structure ValueInputs (rs : RequestRoots st) (c : Cx) : Prop extends ValueInputsAt rs c where
