@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.CheckerTypeKeys
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtHeaders
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFields
 
@@ -70,5 +71,37 @@ theorem headerKey (s : St) (u : Nat) (x : _root_.Surface.StructItem) (f : _root_
   change s.units[u]!.pre ++ (x.name.text ++ "::" ++ f.name.text) =
     (s.units[u]!.pre ++ x.name.text) ++ "::" ++ f.name.text
   simp only [String.append_assoc]
+
+open BodyLimits.Declaration (Key)
+
+private theorem singleSource {α : Type} {xs : List α} {keys : α → List Key}
+    {a b : α} {k : Key} (unique : (xs.flatMap keys).Nodup)
+    (ma : a ∈ xs) (mb : b ∈ xs) (ha : k ∈ keys a) (hb : k ∈ keys b) :
+    a = b ∧ (keys a).Nodup := by
+  induction xs with
+  | nil => cases ma
+  | cons i xs ih =>
+    rw [List.flatMap_cons] at unique
+    obtain ⟨first,rest,apart⟩ := List.nodup_append.mp unique
+    rcases List.mem_cons.mp ma with rfl | tailA <;>
+      rcases List.mem_cons.mp mb with rfl | tailB
+    · exact ⟨rfl,first⟩
+    · exact (apart _ ha _ (List.mem_flatMap.mpr ⟨_,tailB,hb⟩) rfl).elim
+    · exact (apart _ hb _ (List.mem_flatMap.mpr ⟨_,tailA,ha⟩) rfl).elim
+    · exact ih rest tailA tailB
+
+/-- The selection key covers generic declarations too. A different
+item cannot install a concrete type under a generic struct's name. -/
+theorem soleOwner {v : Nat} {i : _root_.Surface.Item}
+    (distinct : BodyLimits.Declaration.Distinct s)
+    (lt : u ∈ List.range s.units.size) (src : _root_.Surface.Item.struct x ∈ s.units[u]!.file.items)
+    (inRange : v ∈ List.range s.units.size) (other : i ∈ s.units[v]!.file.items)
+    (hit : Key.typeName (s.units[u]!.pre ++ x.name.text) ∈ Pass.itemKeys s.units[v]!.pre i) :
+    v = u ∧ i = .struct x := by
+  have self : Key.typeName (s.units[u]!.pre ++ x.name.text) ∈
+      Pass.itemKeys s.units[u]!.pre (.struct x) := .head _
+  obtain ⟨rfl,localKeys⟩ := singleSource (Pass.ownerKeysUnique distinct) inRange lt
+    (List.mem_flatMap.mpr ⟨_,other,hit⟩) (List.mem_flatMap.mpr ⟨_,src,self⟩)
+  exact ⟨rfl,(singleSource localKeys other src hit self).1⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.GetterOwner
