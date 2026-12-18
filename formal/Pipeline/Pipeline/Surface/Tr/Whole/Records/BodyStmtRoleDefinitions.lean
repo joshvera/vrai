@@ -134,18 +134,4 @@ theorem definitions (support : Tables (site c sp) c.st) :
     intro _; exact SiteWalk.ret _
   intro _; exact SiteWalk.ret _
 
-/-- Only callable registration remains between type definitions and
-the first pass that installs derived fields. -/
-def CallChecks (c : Cx) : Prop :=
-  ∀ {sp g m} {w : History g m c.st} (ph : Phases w) (r : Runs w.source ph.declared),
-    BodyCharge c.st c.unit sp → Tables (site c sp) c.st → Ready c (modelFocus c 0) r.defined →
-      Interval c sp r.defined r.registered
-
-theorem withDefinitions (inj : BodyLimits.SpanInjective c.st) (calls : CallChecks c) :
-    PhaseInputs c := by
-  apply phases inj
-  intro sp g m w ph r charge support
-  obtain ⟨ready,steps⟩ := definitions support r.types (r.beforeTypes ph (sourceState w charge inj))
-  exact ⟨steps,calls ph r charge support ready⟩
-
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed.Registration

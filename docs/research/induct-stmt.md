@@ -1218,8 +1218,8 @@ constructor branch. It uses `checkedRow` with the schedule's own end
 state. The only declaration comparison beyond that point is the row
 for the scrutinee type. `FlatChildren` receives the body's checked
 indices without any equality of constructor tables across declarations.
-`MatchIntervals` names the remaining traversal and outside interval
-hypotheses for each source arm. The checker's two recording wrappers
+`MatchIntervals` collects the traversal and outside intervals
+for each source arm. The checker's two recording wrappers
 are covered by the committed expression trace.
 
 `Inputs.replay` applies the recursive hypotheses to the scrutinee
@@ -1242,8 +1242,8 @@ The recursive inputs and `MatchIntervals` remain hypotheses.
 equation for the initializer in both statement modes. It derives the
 checked scrutinee type, layout and arm plan from the selected scan.
 The result read follows from slot survival and the supplied layout.
-The conversion marker, caller frame, fuel bound, recursive translations
-and callable registration (`Registration.CallChecks`) remain inputs.
+The conversion marker, caller frame, fuel bound and recursive translations
+remain inputs. The selected job supplies the outer recording intervals.
 
 `Want.activeAt` recovers the active recording state immediately after
 the annotation and action probe, before checking the initializer.
@@ -1297,8 +1297,8 @@ intermediate state, then applies `BodyRecords.FormulaLog.progress`.
 `Model.fairness` follows imported paths and calls, lists, quantified
 domains and both primitives under that registry. The gate checks both
 closure writes with `changes` first, and rejects a nonempty argument
-list on a named fairness call. The remaining model settings and
-temporal formulas still need composition.
+list on a named fairness call. `Model.lowering` composes these visits
+with the other model settings and temporal formulas.
 
 `Model.registryAtModel` supplies the initial registry for the charged
 visit. An imported body has a different home. For a distinct local
@@ -1377,7 +1377,6 @@ passes preserve the full pattern table. `Runs.constantInterval` follows
 the two committed constant loops, using the declaration unit for the
 type and the assignment unit for the value. A control checks both
 units with matches in the type bound and the supplied value.
-`Inputs.translateLet` and `matchLetReads` still require the callable interval.
 The gate checks a constant match that
 binds during setup, leaving the selected site empty until init runs.
 Moving only the constant binder to the init site fails selection.
@@ -1387,6 +1386,14 @@ generic types and constant rows. Specs are still absent. The definition
 walk covers struct fields, positional and named constructor arguments,
 empty constructors and aliases. The gate observes four bound patterns
 in the definition pass and none during name reservation.
+
+`Registration.callables` uses the installed impl metadata and the
+ordinary headers returned by `fnItems`. Receiver, parameter and result
+checks may evaluate bounds. Formula registration stores the body for
+later. The control records both signature patterns and neither body
+pattern. `Registration.setup` composes the eight passes, and
+`Registration.phases` derives the outer intervals for `Inputs.translateLet`
+and the gate's `matchLetReads` from selection at the committed job.
 
 `Intrinsic.walk` uses the actual expression trace to open the body
 two checker steps below the call. `Ready.stamp` and `Ready.expected`

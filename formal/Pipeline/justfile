@@ -362,6 +362,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked pattern disjointness across range declarations, signatures and a match-let' "$log"
     grep -Fxq 'Checked declaration writes before the selected match-let and rejected a shared pattern slot' "$log"
     grep -Fxq 'Checked range pattern visits in fields, payloads and aliases during type definition' "$log"
+    grep -Fxq 'Checked callable signature range visits before body and formula bindings' "$log"
     grep -Fxq 'Checked formula binder prefixes and pattern roles in the declaring unit' "$log"
     grep -Fxq 'Checked caller and declaration pattern owners for the same range annotation' "$log"
     grep -Fxq 'Checked local trait and imported alias dispatch inside Result arguments' "$log"

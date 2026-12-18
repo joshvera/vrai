@@ -64,7 +64,7 @@ theorem Bounds.matchHead {p names t sub} (work : Bounds c sp k n)
       · exact fallback.bind fun _ => SiteWalk.ret _
     · exact fallback.bind fun _ => SiteWalk.ret _
 
-private theorem selfScope {α : Type} {f : M α} {t} (body : SiteWalk c sp k f) :
+theorem selfScope {α : Type} {f : M α} {t} (body : SiteWalk c sp k f) :
     SiteWalk c sp k (Check.withSelfTy t f) := by
   intro b x z run
   simp only [Check.withSelfTy,StateT.run_bind,StateT.run_get,StateT.run_modify,

@@ -3534,14 +3534,10 @@ theorem matchLetReads {rs : RequestRoots st} {act d b xs tail n Γ c z u v w pat
       (.let_ pat ann (.mk (.match_ x arms) s) pos :: xs) tail n Γ c)
     (start : BeforeRhs (p := pat) act d b ann (.mk (.match_ x arms) s) w z)
     (run : (Check.exprAt d (.mk (.match_ x arms) s) w).run z = .ok (v,u))
-    (checks : Registration.CallChecks (scanCx c))
     (mem : _root_.Surface.Arm.mk p e loc ∈ arms) :
     slot (scanCx c) p.sp z = none ∧ slot (scanCx c) p.sp c.st = slot (scanCx c) p.sp u := by
   obtain ⟨_,pre,post⟩ := matchIntervals selected here start run
-    (Registration.withDefinitions (by
-      change BodyLimits.SpanInjective c.st
-      rw [here.finalState]
-      exact BodyLimits.roots_spanInjective selected) checks) mem (fun _ => patternCost p)
+    (Registration.phases (scanCx c)) mem (fun _ => patternCost p)
   exact ⟨vacant pre,survives post⟩
 
 open BodyHistory.Slots BodyLimits.Occurrence BodyStmt.Guard.Observed in
@@ -4251,6 +4247,25 @@ open BodyHistory.Slots in
     unless defined.patternRoles.get? (none,0,i+13,i+14) == some (.bool,.binding) do
       throw <| IO.userError s!"missing pattern in the range at {i}"
   IO.println "Checked range pattern visits in fields, payloads and aliases during type definition"
+  let method : _root_.Surface.FnItem := ⟨false,.fn,⟨"pick",6590,6594⟩,none,
+    [.mk ⟨"p",6595,6596⟩ (rangeAt 6600) ⟨6595,6625⟩],rangeAt 6630,
+    .mk [] rhs ⟨5332,5356⟩,⟨6587,6660⟩,[]⟩
+  let callIn : Check.St :=
+    { units := #[{ (default : Check.SrcUnit) with file := ⟨[.fn method,.fn justice]⟩ }]
+      model := default, record := true }
+  let .ok ((),registered) := Check.declareCallables.run callIn
+    | throw <| IO.userError "signature range checks failed"
+  let some (.fn [.range ..] (.range ..)) := registered.callables.get? "pick"
+    | throw <| IO.userError "range parameter or result missing from signature"
+  let some (.formula _ true 0) := registered.callables.get? "condition"
+    | throw <| IO.userError "fairness formula missing from registration"
+  unless registered.patternRoles.size == 2 &&
+      registered.patternRoles.get? (none,0,6613,6614) == some (.bool,.binding) &&
+      registered.patternRoles.get? (none,0,6643,6644) == some (.bool,.binding) &&
+      (registered.patternRoles.get? (none,0,5347,5348)).isNone &&
+      (registered.patternRoles.get? (none,0,4916,4917)).isNone do
+    throw <| IO.userError "registration confused signature and body patterns"
+  IO.println "Checked callable signature range visits before body and formula bindings"
 
 #eval show IO Unit from do
   let s : Span := ⟨2111,2115⟩
@@ -4910,7 +4925,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Registration.phases,
   ``BodyStmt.Guard.Observed.Registration.Runs.beforeTypes,
   ``BodyStmt.Guard.Observed.Registration.definitions,
-  ``BodyStmt.Guard.Observed.Registration.withDefinitions,
+  ``BodyStmt.Guard.Observed.Registration.callables,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

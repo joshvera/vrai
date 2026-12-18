@@ -139,18 +139,4 @@ theorem Runs.constantInterval (ph : Phases w) (r : Runs w.source ph.declared)
   exact ((Carries.trans (typeLoop support types) (valueLoop support vals away))
     (r.ready ph (sourceState w charge inj))).2
 
-/-- Only the two header passes can still need a pattern interval. -/
-def HeaderChecks (c : Cx) : Prop :=
-  ∀ {sp g m} {w : History g m c.st} (ph : Phases w) (r : Runs w.source ph.declared),
-    BodyCharge c.st c.unit sp → Tables (site c sp) c.st →
-      Interval c sp r.supplied r.defined ∧ Interval c sp r.defined r.registered
-
-theorem phases (inj : BodyLimits.SpanInjective c.st) (headers : HeaderChecks c) :
-    PhaseInputs c := by
-  apply Model.phaseInputsOfSetup
-  apply setup inj
-  intro sp g m w ph r charge support
-  obtain ⟨types,calls⟩ := headers ph r charge support
-  exact ⟨types,calls,r.constantInterval ph charge inj support⟩
-
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed.Registration

@@ -107,21 +107,4 @@ theorem Runs.tables (ph : Phases w) (r : Runs w.source ph.declared)
   exact transfer j.toTables.change (Log.Safe.defineConsts.run r.values).tables
     ((Pass.setupRun ph.setup).2.2.2.1 located)
 
-/-- The remaining checks can visit matches in bounds and assigned
-values. They must preserve the selected site even when another slot changes. -/
-def Checks (c : Cx) : Prop :=
-  ∀ {sp g m} {w : History g m c.st} (ph : Phases w) (r : Runs w.source ph.declared),
-    BodyCharge c.st c.unit sp → Tables (site c sp) c.st →
-      Interval c sp r.supplied r.defined ∧ Interval c sp r.defined r.registered ∧
-      Interval c sp r.installed ph.declared
-
-theorem setup (inj : BodyLimits.SpanInjective c.st) (checks : Checks c) :
-    Model.Setup c := by
-  intro sp g m w ph charge
-  obtain ⟨r⟩ := schedule ph
-  have decl := r.tables ph (sourceState w charge inj)
-  obtain ⟨defs,calls,vals⟩ := checks ph r charge (finalTables ph decl)
-  exact ⟨decl,(reserved r.names r.constants r.givens).seq (defs.seq
-    (calls.seq ((installed r.fields r.specs).seq vals)))⟩
-
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed.Registration
