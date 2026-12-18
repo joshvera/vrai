@@ -125,15 +125,17 @@ theorem advance_boundConstAt {n k} (ih : Step n) a b :
   have frame : Pass.Progress true post t := by
     apply Pass.boundWrite (p := Check.boundPayload a post.cur b) (name := name) (k := key) (y := post)
     rw [write]; rfl
-  have slots : occupied t = occupied post ∧ cells t = cells post := by
+  have slots : occupied t = occupied post ∧ cells t = cells post ∧
+      resHistory t = resHistory post := by
     unfold Check.recordBound at write
     dsimp only at write
-    repeat' first | split at write | contradiction | (cases write; exact ⟨rfl,rfl⟩)
+    repeat' first | split at write | contradiction | (cases write; exact ⟨rfl,rfl,rfl⟩)
   have trail : TypeTrail post t :=
-    ⟨slots.1.symm ▸ KeepsSlots.refl post,slots.2.symm ▸ PreservesTypes.refl (cells post)⟩
+    ⟨slots.1.symm ▸ KeepsSlots.refl post,slots.2.1.symm ▸ PreservesTypes.refl (cells post),
+      frame.resolutions⟩
   have grew : extent post ≤ extent t :=
     ⟨(frame.tables rfl).size,fun _ prev => Pass.BoundFrame.trans prev frame.bounds,
-      trail.occupied,trail.types⟩
+      trail.occupied,trail.types,fun _ h => Pass.ResFrame.trans h frame.resolutions⟩
   have start := ((Pass.step (n+1)).boundConstAt a b).progress (b := true) run
   have entries : Entries t := by
     intro j payload hit
@@ -145,7 +147,7 @@ theorem advance_boundConstAt {n k} (ih : Step n) a b :
       have earlierWrite := valid.entries _ _ old
       unfold FirstWrite at earlierWrite ⊢
       rw [show BodyLimits.Cache.source t = BodyLimits.Cache.source post from frame.input,
-        frame.flags,slots.1,slots.2]
+        frame.flags,slots.1,slots.2.1,slots.2.2]
       exact earlierWrite
     | none =>
       have eq : j = key := by
@@ -157,7 +159,7 @@ theorem advance_boundConstAt {n k} (ih : Step n) a b :
       cases Option.some.inj (hit.symm.trans (firstPayload write old))
       exact .first start.input start.flags run checked old rfl write
         ((BodyLimits.recordBound_preserves write).2.2 old) (ok.withEntries trivial) ok.entries
-        trail.occupied trail.types
+        trail.occupied trail.types frame.resolutions
   have prior := newer grew valid
   refine ⟨Extent.trans le grew,?_,trivial⟩
   unfold Check.recordBound at write

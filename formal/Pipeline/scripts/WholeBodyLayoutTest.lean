@@ -828,6 +828,18 @@ theorem siblingNat {d b x w z o p} (run : ValueRun d b x w z)
   · exact same
   exact narrowed.2
 
+open BodyHistory in
+/-- A name written before the final argument is still present in the
+completed model if the final resolution is uncontested. This includes
+a missing final entry, which would contradict the original write. -/
+theorem endpointNameSurvives {c b z d x w o p r}
+    (region : EndpointRegion c b z) (run : ValueRun d b x w z)
+    (good : Index.Good (Index.extent b) w)
+    (old : Pass.resolution b o p = some r) (clean : Pass.Uncontested c.st o p) :
+    Pass.resolution c.st o p = some r := by
+  have first := Index.Extent.trail (run.growth region.valid good).1
+  exact ((first.resolutions.trans region.later.resolutions) o p clean).2 r old
+
 open _root_.Surface in
 /-- An empty sequence gets its element type from the right operand.
 Both slots survive the index check and the enclosing range bound. -/
@@ -1233,6 +1245,7 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``EndpointValue.checked, ``EndpointValue.body, ``EndpointValue.single, ``EndpointValue.indexKey,
     ``endpointProjection, ``endpointIndexKey, ``endpointBoolChild,
     ``BodyHistory.Index.Extent.trail, ``BodyHistory.Index.Extent.write,
+    ``BodyHistory.Index.Safe.noteRes, ``endpointNameSurvives,
     ``BodyHistory.Index.afterTypeWrite, ``ValueRun.growth, ``EndpointRegion.siblings,
     ``EndpointRegion.pair, ``EndpointValue.indexPair, ``EndpointValue.rangePair, ``EndpointValue.paired,
     ``Operand.Order.trail, ``EndpointRegion.element, ``EndpointRegion.inferred,

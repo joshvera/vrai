@@ -25,7 +25,7 @@ structure EndpointRegion (c : ScanCx) (b z : St) : Prop where
 
 theorem EndpointRun.region {key} (run : EndpointRun c key x d b z v) :
     EndpointRegion c b z := by
-  refine ⟨run.valid,run.active,run.unit,?_,?_,run.slots,run.types⟩
+  refine ⟨run.valid,run.active,run.unit,?_,?_,run.slots,run.types,run.resolutions⟩
   · intro on
     have same := Prod.mk.inj (PathVisit.exprOwner run.checked)
     exact same.1.symm.trans (run.owned (same.2.trans on))
