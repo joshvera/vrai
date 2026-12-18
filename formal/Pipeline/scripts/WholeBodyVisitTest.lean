@@ -289,7 +289,7 @@ theorem secondArmLimit {c : BodyLimits.ScanCx} {d : Nat} {test first : Expr}
     ChildLimit (d+3) (.job c 4 (.action (.mk (.if_ test yes
       (some (.mk (.any [] (.arms [first,.mk (.any [] (.arms [])) u])) t))) s))) c u .bodyFuel :=
   ⟨_,_,.down (.control .no) (.down (.control (.arm (.tail _ (.head _)))) .here),
-    .choice (.empty (.spent (Nat.le_refl 0)))⟩
+    .control (.empty (.spent (Nat.le_refl 0)))⟩
 
 #eval show IO Unit from do
   let test := Expr.mk (.bool true) ⟨4,8⟩
@@ -317,7 +317,7 @@ theorem wildcardBudget {c : BodyLimits.ScanCx} {d : Nat} {x : Expr} {s pos outer
     (read : c.patTyRec c.unit s = some .bool) :
     ChildLimit (d+1) (.job c 2 (.action (.mk (.any
       [.mk (.mk .wild s) (.in_ x) pos] (.arms [])) outer))) c s .bodyFuel := by
-  refine ⟨_,_,.here,.choice (.binder (i := 0) (.head _) ?_ (.pattern read rfl .spent))⟩
+  refine ⟨_,_,.here,.control (.binder (i := 0) (.head _) ?_ (.pattern read rfl .spent))⟩
   rintro ⟨_,_,shape⟩
   cases shape with
   | draw name _ => contradiction
@@ -354,7 +354,7 @@ theorem typedBudget {c : BodyLimits.ScanCx} {d : Nat} {te : TypeExpr} {pos outer
     (read : c.patTyRec c.unit drawName.sp = some (.set (.set .bool))) :
     ChildLimit (d+1) (.job c 8 (.action (.mk (.any
       [.mk drawName (.type te) pos] (.arms [])) outer))) c pos .bodyFuel :=
-  ⟨_,_,.here,.choice (.size (i := 0) (.head _) read rfl)⟩
+  ⟨_,_,.here,.control (.size (i := 0) (.head _) read rfl)⟩
 
 /-- At seven units the range dispatch succeeds but the lower endpoint
 has no remaining fuel. Its recording owner need not be the caller. -/
@@ -409,6 +409,55 @@ theorem typedEndpoint {c : BodyLimits.ScanCx} {d u : Nat} {te : TypeExpr} {pos o
     | throw <| IO.userError "a recorded but unknown upper bound should stop enumeration"
   IO.println "Checked typed choice fuel, product cutoff and endpoint ownership"
 
+/-- The second ordered arm inherits the cost of expanding the first
+alternative. No hypothesis about the first arm's result is needed. -/
+theorem orderedLimit {c : BodyLimits.ScanCx} {d : Nat} {x : Expr}
+    {s a b z w : Span} (read : BodyLimits.typed c x.sp = some .bool) :
+    ChildLimit (d+2) (.job c 6 (.action (.mk (.match_ x
+      [.mk (.mk (.or [.mk (.bool false) a,.mk .wild b]) z)
+        (.mk (.any [] (.arms [])) w) z]) s))) c w .bodyFuel := by
+  refine ⟨_,_,.down (.control (.selected (m := 1)
+    (e := .mk (.any [] (.arms [])) w) read ?_)) .here,
+    .control (.empty (.spent (Nat.le_refl 0)))⟩
+  exact .test (.arm (.test .here))
+
+#eval show IO Unit from do
+  let start := emptyContext.st
+  let src := Expr.mk .selfValue ⟨6,10⟩
+  let path := fun name i => _root_.Surface.Path.mk [⟨name,i,i+4⟩] ⟨i,i+4⟩
+  let absent := Pattern.mk (.path (path "None" 13)) ⟨13,17⟩
+  let somePat := fun q => Pattern.mk (.positional (path "Some" 24) [q]) ⟨24,34⟩
+  let nested := Pattern.mk (.path (path "None" 29)) ⟨29,33⟩
+  let wild := Pattern.mk .wild ⟨29,30⟩
+  let last := Pattern.mk .wild ⟨42,43⟩
+  let first := Expr.mk (.bool true) ⟨19,23⟩
+  let good := Expr.mk (.bool true) ⟨37,41⟩
+  let refused := Expr.mk (.guardedMatch good []) ⟨48,68⟩
+  let run := fun (ty : Option Check.Ty) n arms =>
+    let st := { start with tyAt := ty.elim start.tyAt (start.tyAt.insert (0,6,10)) }
+    visit 12 { emptyContext with st } n (.action (.mk (.match_ src arms) ⟨0,70⟩))
+  let opt := run (some (.option (.option .bool)))
+  let arms := fun first q => [Arm.mk absent first ⟨13,22⟩,
+    .mk (somePat q) good ⟨24,41⟩, .mk last refused ⟨42,68⟩]
+  let .error ⟨.limit .bodyFuel,_,_,⟨6,10⟩,_⟩ := run none 2 []
+    | throw <| IO.userError "the scrutinee runs before the type lookup"
+  let .error ⟨.missingRecord,_,_,⟨6,10⟩,_⟩ := run none 3 []
+    | throw <| IO.userError "an unrecorded scrutinee is not a named limit"
+  let .error ⟨.limit .guardedMatch,_,_,⟨48,68⟩,_⟩ := opt 4 (arms refused nested)
+    | throw <| IO.userError "the first flat action precedes a retry on Some(None)"
+  let .error ⟨.limit .bodyFuel,_,_,⟨13,17⟩,_⟩ := opt 4 (arms first nested)
+    | throw <| IO.userError "ordered matching restarts at the first pattern"
+  let .error ⟨.limit .guardedMatch,_,_,⟨48,68⟩,_⟩ := opt 20 (arms first nested)
+    | throw <| IO.userError "Some(None) must leave the wildcard reachable"
+  let .ok () := opt 20 (arms first wild)
+    | throw <| IO.userError "Some(_) covers the remaining constructor"
+  let alt := Arm.mk (.mk (.or [absent,wild]) ⟨13,30⟩) good ⟨13,41⟩
+  let .error ⟨.limit .bodyFuel,_,_,⟨13,17⟩,_⟩ := opt 3 [alt]
+    | throw <| IO.userError "a flat probe should exhaust at the first alternative"
+  let .ok () := opt 4 [alt]
+    | throw <| IO.userError "a flat probe should fit with one more unit"
+  IO.println "Checked action match scrutinee, flat prefix and ordered retry"
+
 /-- Predicate lets must record their RHS even if the scan later fails. -/
 theorem predicateRhs {g : Graph} {model : String} {st : Check.St}
     {rs : BodyLimits.RequestRoots st} {r : BodyLimits.Root} {i : Nat}
@@ -447,11 +496,13 @@ end Bindings
     ``BodyLimits.Failure.choiceRun, ``ControlChild.passes, ``EmptyChoice.rejects,
     ``BodyLimits.Failure.choiceInputsRun, ``BodyLimits.Failure.ChoiceMap.run,
     ``BodyLimits.Failure.choiceOrdinary, ``PickChild.passes, ``PickFault.rejects,
-    ``pickCases, ``inputPass, ``inputFailure, ``ChoiceFault.rejects,
+    ``pickCases, ``inputPass, ``inputFailure, ``ControlFault.rejects,
     ``BodyLimits.Failure.singletonRun, ``setRun, ``SetIssue.kinds, ``setPassed, ``setFailed,
     ``typeFailure, ``TypeConflict.excluded, ``wildcardBudget,
     ``Sizing.accounts, ``typedBudget, ``typedEndpoint,
-    ``controlFailure, ``secondArmLimit,
+    ``ArmPlan.orderedRun, ``ArmPlan.matchRun, ``ArmPlan.Issue.kinds, ``ArmPlan.Issue.rejects,
+    ``ArmPlan.Reaches.passes, ``ArmPlan.failure, ``ArmPlan.passed, ``orderedLimit,
+    ``ControlRest.missingRecord, ``controlFailure, ``secondArmLimit,
     ``GuardRest.follow, ``nestedCallLimit,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
   for name in names do
