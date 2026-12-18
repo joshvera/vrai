@@ -1524,6 +1524,42 @@ inductive Route (st declared : St) (start : BodyLimits.ScanCx) (first : String)
       (free : (home q key row).consts.contains target = false) (less : k < fuel) :
       Route st declared start first initial budget (home q key row) target raw.ty k
 
+/-- A successful terminal outside the literal inductions cannot
+be a scanner leaf. A constant starts with a fresh, receiverless body.
+The scanner rejects every tagged leaf at the expression site. -/
+theorem noLeaf {declared key item j tag} {q : BodyLimits.ScanCx}
+    (visit : Visit st declared key item x)
+    (scan : BodyLimits.Failure.visit j q n (.value x) = .ok ())
+    (nonBool : ¬ ConstantBoolChain x) (nonNumber : ¬ ConstantArithmeticChain x)
+    (leaf : BodyLimits.Failure.Leaf x.k tag) : False := by
+  cases j with
+  | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
+  | succ j =>
+    cases tag with
+    | some t =>
+      obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite scan
+      obtain ⟨_,bad⟩ := BodyLimits.Failure.leafRun (d := j) leaf site room
+      rw [scan] at bad
+      contradiction
+    | none =>
+      obtain ⟨kind,s⟩ := x
+      change BodyLimits.Failure.Leaf kind none at leaf
+      cases leaf with
+      | boolean => exact nonBool .literal
+      | integer => exact nonNumber (.digits .pos)
+      | negative => exact nonNumber (.digits .neg)
+      | receiver =>
+        obtain ⟨d,_,_,_,trace⟩ := traceExpr visit.run
+        have body := trace.body
+        cases d with
+        | zero => rw [Check.exprBodyAt] at body; contradiction
+        | succ d =>
+          rw [Check.exprBodyAt.eq_def] at body
+          dsimp only [_root_.Surface.Expr.k] at body
+          obtain ⟨_,_,read,rest⟩ := bindRun body
+          cases read
+          contradiction
+
 /-- Only terminal assignments outside the literal and operator
 inductions still need a value proof. -/
 def Remaining (st declared : St) (start : BodyLimits.ScanCx) (first : String)
@@ -1541,6 +1577,7 @@ def Remaining (st declared : St) (start : BodyLimits.ScanCx) (first : String)
     ¬ ConstantBoolChain value → ¬ ConstantArithmeticChain value →
     (∀ p s, value ≠ .mk (.path p) s) →
     (∀ p args member s, value ≠ .mk (.genericPath p args member) s) →
+    (∀ tag, ¬ BodyLimits.Failure.Leaf value.k tag) →
     ∀ k, fuel = k+2 → BodyLimits.Failure.visit j atValue k (.value value) = .ok () →
       Ready k Φ Γ (BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit) value τ
 
@@ -1569,7 +1606,8 @@ theorem replay {g model} {h : History g model st} {phase : Phases h}
     · by_cases generic : ∃ p args member s, value = .mk (.genericPath p args member) s
       case neg =>
         exact work visit route state owner found assigned cached scan saved pairs source read
-          regular nonBool nonNumber other (fun p args m s eq => generic ⟨p,args,m,s,eq⟩) k spent seen
+          regular nonBool nonNumber other (fun p args m s eq => generic ⟨p,args,m,s,eq⟩)
+          (fun _ => noLeaf visit seen nonBool nonNumber) k spent seen
       obtain ⟨p,args,member,s,rfl⟩ := generic
       obtain ⟨d,raw,z,_,trace⟩ := traceExpr visit.run
       have body := trace.body

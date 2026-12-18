@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 398
+# F0019 expression induction, #440 checkpoint 399
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,13 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 399, exclude scanner leaves from residual assignments
+
+`ConstantPath.noLeaf` uses the successful assignment check to rule
+out a receiver and the successful scan to rule out every tagged leaf.
+The literal inductions already cover the remaining leaves. The gate
+checks 1,252 expression reports. All 13 obligations remain.
 
 ### Checkpoint 398, replay specialized paths
 
