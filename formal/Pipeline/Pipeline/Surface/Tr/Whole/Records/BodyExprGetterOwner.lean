@@ -104,4 +104,154 @@ theorem soleOwner {v : Nat} {i : _root_.Surface.Item}
     (List.mem_flatMap.mpr ⟨_,other,hit⟩) (List.mem_flatMap.mpr ⟨_,src,self⟩)
   exact ⟨rfl,(singleSource localKeys other src hit self).1⟩
 
+open BodyStmt.Log (forMembers)
+
+private structure Vacant (key : String) (initial current : St) : Prop where
+  units : current.units = initial.units
+  cur : current.cur = initial.cur
+  empty : current.names.get? key = none
+
+variable {z : St} {key : String}
+
+private theorem Vacant.after {α} {p : M α} {a}
+    (before : Vacant key s t) (safe : Pass.Safe p) (run : p.run t = .ok (a,z)) :
+    Vacant key s z :=
+  ⟨(safe.tables run).units.trans before.units,
+    (safe.progress (b := true) run).cur.trans before.cur,by
+      rw [(safe.tables run).names]; exact before.empty⟩
+
+private theorem Vacant.insert {name : _root_.Surface.Ident} {kind}
+    (before : Vacant key s t) (apart : s.units[s.cur]!.pre ++ name.text ≠ key)
+    (run : (Check.declareTypeName name kind).run t = .ok ((),z)) :
+    Vacant key s z := by
+  unfold Check.declareTypeName at run
+  split at run
+  · contradiction
+  simp only [Check.q,Check.unit,StateT.run_bind,StateT.run_get,pure_bind,StateT.run_pure] at run
+  split at run
+  · contradiction
+  cases run
+  refine ⟨before.units,before.cur,?_⟩
+  rw [Std.HashMap.get?_insert,before.units,before.cur]
+  split
+  · rename_i eq; exact (apart (eq_of_beq eq)).elim
+  · exact before.empty
+
+set_option maxHeartbeats 3000000 in
+set_option maxRecDepth 4096 in
+/-- A generic struct cannot borrow a nominal row from another item.
+The type pass only updates the generic registry at its own item. -/
+theorem genericVacant {st : St}
+    (distinct : BodyLimits.Declaration.Distinct st)
+    (lt : u ∈ List.range st.units.size) (src : _root_.Surface.Item.struct x ∈ st.units[u]!.file.items)
+    (generic : x.typeParams.isEmpty = false)
+    (units : s.units = st.units) (empty : s.names.get? (st.units[u]!.pre ++ x.name.text) = none)
+    (run : Check.declareTypes.run s = .ok ((),t)) :
+    t.names.get? (st.units[u]!.pre ++ x.name.text) = none := by
+  let k := st.units[u]!.pre ++ x.name.text
+  unfold Check.declareTypes at run
+  obtain ⟨_,_,read,next⟩ := bindRun run
+  cases read
+  obtain ⟨_,a,model,next⟩ := bindRun next
+  have start : Vacant k s a := by
+    refine forMembers (P := Vacant k s) model ⟨rfl,rfl,empty⟩ ?_
+    intro e _ _ _ _ _ h step
+    dsimp only at step
+    split at step
+    · split at step
+      · contradiction
+      · cases step; exact h
+    · cases step; exact h
+  obtain ⟨_,_,read,next⟩ := bindRun next
+  cases read
+  obtain ⟨_,_,loop,last⟩ := bindRun next
+  dsimp only at last
+  split at last
+  · contradiction
+  cases last
+  suffices Vacant k s t from this.empty
+  refine forMembers (P := Vacant k s) loop start ?_
+  intro v inRange _ b _ _ prev step
+  rw [start.units,units] at inRange
+  obtain ⟨_,_,inside,done⟩ := bindRun step
+  cases done
+  obtain ⟨endState,body,rfl⟩ := Pass.inUnitEffect inside
+  obtain ⟨_,_,read,items⟩ := bindRun body
+  cases read
+  obtain ⟨_,_,loopItems,last⟩ := bindRun items
+  cases last
+  let entry := {b with cur := v}
+  suffices Vacant k entry endState from
+    ⟨this.units.trans prev.units,prev.cur,this.empty⟩
+  refine forMembers (P := Vacant k entry) loopItems ⟨rfl,rfl,prev.empty⟩ ?_
+  intro i mem _ c _ _ before one
+  have equal : entry.units = st.units := prev.units.trans units
+  change i ∈ entry.units[v]!.file.items at mem
+  rw [equal] at mem
+  have only : Key.typeName k ∈ Pass.itemKeys entry.units[entry.cur]!.pre i →
+      i = .struct x := by
+    rw [equal]
+    exact fun hit => (soleOwner distinct lt src inRange mem hit).2
+  cases i <;> dsimp only at one <;> try (cases one; exact before)
+  case struct y =>
+    split at one
+    · obtain ⟨_,_,check,tail⟩ := bindRun one
+      have after := before.after (Pass.Safe.declareGeneric _ _) check
+      cases tail; exact ⟨after.units,after.cur,after.empty⟩
+    rename_i plain
+    have apart : entry.units[entry.cur]!.pre ++ y.name.text ≠ k := by
+      intro eq
+      cases only (by simp [Pass.itemKeys,eq])
+      simp [generic] at plain
+    obtain ⟨_,_,read,tail⟩ := bindRun one
+    cases read
+    obtain ⟨_,_,push,tail⟩ := bindRun tail
+    obtain ⟨⟨⟩,_,put,last⟩ := bindRun tail
+    cases last
+    exact (before.after (Pass.Safe.pushType _) push).insert apart put
+  case type y =>
+    have apart : entry.units[entry.cur]!.pre ++ y.name.text ≠ k := by
+      intro eq
+      cases only (by simp [Pass.itemKeys,eq])
+    split at one
+    · obtain ⟨_,_,check,tail⟩ := bindRun one
+      have after := before.after (Pass.Safe.declareGeneric _ _) check
+      cases tail; exact ⟨after.units,after.cur,after.empty⟩
+    cases form : y.def_ <;> rw [form] at one <;> dsimp only at one
+    case alias =>
+      obtain ⟨_,_,read,tail⟩ := bindRun one
+      cases read
+      obtain ⟨⟨⟩,_,put,last⟩ := bindRun tail
+      cases last
+      exact before.insert apart put
+    case variant =>
+      obtain ⟨_,_,read,tail⟩ := bindRun one
+      cases read
+      obtain ⟨_,_,push,tail⟩ := bindRun tail
+      obtain ⟨⟨⟩,_,put,last⟩ := bindRun tail
+      cases last
+      exact (before.after (Pass.Safe.pushType _) push).insert apart put
+    case atoms =>
+      obtain ⟨_,_,read,tail⟩ := bindRun one
+      cases read
+      split at tail
+      · obtain ⟨⟨_,_⟩,_,given,tail⟩ := bindRun tail
+        obtain ⟨⟨⟩,_,put,last⟩ := bindRun tail
+        cases last
+        exact (before.after (Pass.Safe.givenType _) given).insert apart put
+      split at tail
+      · obtain ⟨_,_,read,tail⟩ := bindRun tail
+        cases read
+        obtain ⟨_,_,push,tail⟩ := bindRun tail
+        obtain ⟨⟨⟩,_,put,tail⟩ := bindRun tail
+        obtain ⟨_,_,atoms,last⟩ := bindRun tail
+        cases last
+        refine forMembers (P := Vacant k entry) atoms
+          ((before.after (Pass.Safe.pushType _) push).insert apart put) ?_
+        rintro ⟨_,_⟩ _ _ _ _ _ h action
+        cases action; exact ⟨h.units,h.cur,h.empty⟩
+      · obtain ⟨_,_,_,tail⟩ := bindRun tail
+        obtain ⟨_,_,_,tail⟩ := bindRun tail
+        split at tail <;> contradiction
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.GetterOwner

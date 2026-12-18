@@ -595,6 +595,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``GetterOwner.header,
     ``GetterOwner.headerKey,
     ``GetterOwner.soleOwner,
+    ``GetterOwner.genericVacant,
     ``GetterSite.declaration, ``BodyUse.getterTerm,
     ``cleanReceiverPath, ``VisitPath.receiverName,
     ``getterSelfScan, ``BodyUse.directGetter, ``BodyUse.getterArguments, ``BodyUse.markedFields,
