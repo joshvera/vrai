@@ -339,6 +339,29 @@ theorem Visit.slotDestination {dst x u i hint m y σ}
   rw [here.finalState,← BodyExpr.compatibleLayout pair.compatible,
     BodyExpr.compatibleLayout ok,layout]
 
+/-- A Boolean result fixes the recorded source even when an expectation
+was supplied. Neither a Nat rewrite nor a coercion can start there. -/
+theorem Visit.booleanSlot {x u i hint m y}
+    (here : Visit rs d b e w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
+    (slot : ValueSlot x u (d+2) b e w)
+    (run : (Check.exprAt i x hint).run m = .ok (y,u)) (record : m.record = true)
+    (boolean : y.ty = .bool) (site : BodyLimits.site c x.sp = .ok ()) :
+    c.tyAtRec c.unit x.sp = some .bool ∧ c.wantAtRec c.unit x.sp = none := by
+  obtain ⟨src,stored,ok,_⟩ := here.path.slotAgreement selected kind slot run record
+  rw [boolean,Check.compatible.eq_def] at ok
+  have eq : src = .bool := by cases src <;> first | rfl | contradiction
+  subst src
+  refine ⟨stored,?_⟩
+  cases hit : c.wantAtRec c.unit x.sp with
+  | none => rfl
+  | some dst =>
+    have read : c.checkTy x.sp = .ok .bool := by rw [Cx.checkTy,stored]; rfl
+    rcases here.slotPair selected kind slot site hit read with ⟨bad,_⟩ | ⟨need,_⟩
+    · contradiction
+    rw [Check.needsCoerce.eq_def] at need
+    cases dst <;> contradiction
+
 /-- Translation needs the destination's layout at this visit. The
 checker permits distinct source and destination types at that layout. -/
 theorem Visit.destination {dst}

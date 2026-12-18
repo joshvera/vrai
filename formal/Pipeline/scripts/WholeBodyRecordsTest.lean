@@ -3107,6 +3107,18 @@ example {st b : Check.St} {d s w τ Γ c depth n dst} {a : BodyLimits.ScanCx} {�
   rw [← state] at target
   exact checkedReceiver (n := j) checked.body target frame.scope (.inr rfl)
 
+-- Boolean scrutinees cannot inherit an ordinary conversion at their own site.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e xs s w raw mid result after fuel Γ τ v u} {c : Cx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u)) (boolean : v.ty = .bool)
+    (site : BodyLimits.site c e.sp = .ok ()) :
+    c.tyAtRec c.unit e.sp = some .bool ∧ c.wantAtRec c.unit e.sp = none :=
+  here.booleanSlot selected trivial (ValueSlot.here expr).scrutinee expr
+    here.frame.recording boolean site
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4968,6 +4980,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ConversionSources.pairOrCrossed,
     ``Visit.conversionPair, ``Visit.destination,
     ``ValuePath.slotAgreement, ``Visit.slotDestination,
+    ``Visit.booleanSlot,
     ``ValueSlot.arm,
     ``Visit.conversionParts,
     ``ValuePath.marker,

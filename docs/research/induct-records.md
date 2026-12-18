@@ -3257,6 +3257,13 @@ use the dispatcher and rule out the remaining callback by the shape
 of the receiver or the checked local binding. Nonlocal paths and
 marked Boolean literals remain open.
 
+## Checkpoint 326
+
+Visit.booleanSlot uses compatibility with the actual checked result
+to identify a Boolean source. The protected slot then excludes both
+kinds of conversion pair, including a fallback to an ordinary write.
+Its scrutinee control needs no destination or recorded-type premise.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
