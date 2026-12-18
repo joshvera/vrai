@@ -46,9 +46,14 @@ private theorem growsArgs {p : Span} {m : Nat} :
     Grows p (args.forM fun (.mk _ e) => walk m (.expr e)) :=
   growsList (by rintro ⟨_,_⟩; exact growsVisit)
 
-theorem receiver (ok : ValueRecording c (.mk (.method x f args) s)) : ValueRecording c x := by
-  obtain ⟨_,_,_,_,_,run,_,reg⟩ := Operand.Region.body ok
-  obtain ⟨_,_,_,first,later,safe⟩ := check run
+/-- The receiver is checked before the method arguments for both
+value calls and action probes. Keep it through the same suffix. -/
+theorem receiverOfRun {u : St} {full : Bool}
+    (reg : Operand.Region c b z (.mk (.method x f args) s) full)
+    (first : (Check.exprAt d x none).run b = .ok (v,u))
+    (later : Pass.During u z)
+    (safe : ∀ {k : Focus}, Good k args → State k u → State k z) :
+    ValueRecording c x := by
   refine Operand.Region.checked ?_ first Index.Good.none
   refine ⟨reg.registry,reg.ready,reg.valid,reg.home,later.trans reg.tables,?_⟩
   intro y u site _
@@ -85,6 +90,11 @@ theorem receiver (ok : ValueRecording c (.mk (.method x f args) s)) : ValueRecor
       rw [eq] at apart
       change (pin y.sp :: before).count (pin y.sp) = _ at apart
       simp at apart
+
+theorem receiver (ok : ValueRecording c (.mk (.method x f args) s)) : ValueRecording c x := by
+  obtain ⟨_,_,_,_,_,run,_,reg⟩ := Operand.Region.body ok
+  obtain ⟨_,_,_,first,later,safe⟩ := check run
+  exact receiverOfRun reg first later (fun good => safe good)
 
 theorem edgeOf {i k n child}
     (edge : ChildEdge i (.job c n (.value (.mk (.method x f args) s))) k child) :
