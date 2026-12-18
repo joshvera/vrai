@@ -602,6 +602,12 @@ checks all four Boolean pairs with `(true, ms) | (ms, true)` and a
 wildcard fallback. The two alternatives read different fields through
 one source name.
 
+[`checkedRow`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtArmRow.lean)
+carries index validity through the checker order. It selects the row
+and its table suffix together. Its input type is valid at pattern
+entry, and the expected type from an earlier seed is valid after the
+pattern. Both facts use the allocation extent at that visit.
+
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.

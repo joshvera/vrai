@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtFlatArms
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtArmRow
 import Pipeline.Surface.Tr.Whole.Records.BodyArmSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyLetSlot
 
@@ -207,6 +207,7 @@ def OrderedChildren (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : T
     ∀ {original site u z hint}, _root_.Surface.Arm.mk original e site ∈ arms →
       BodyLayout.ArmPlan.Alternative original p →
       BodyExpr.RowAt d arms t target a w original e u z hint →
+      ArmIndices c.st t u z hint →
       Replay q d u z original p t ∧
       ∀ {r : PRes .empty} {y m},
         matchPat .testing k c.deeper p t σ (fun _ => varAt (c.temp "ms") σ) = .ok r →
@@ -217,13 +218,15 @@ def OrderedChildren (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : T
 theorem orderedHeads (same : q.toCx = scanCx { c with met := none })
     (fresh : BodyExpr.MatchScope c) (after : BodyExpr.Frame c.st a Γ c)
     (schedule : BodyExpr.ArmSchedule d arms t s a w raw m)
+    (indices : RhsIndices a w) (typed : Index.Good (Index.extent a) t)
+    (later : Pass.Tables m c.st)
     (layout : lay c.st layDepth t = some σ)
     (work : OrderedChildren q Γ c t σ τ n arms d a w raw.ty) :
     Heads q Γ c t σ τ n arms := by
   intro p e k reached single scan expected
   obtain ⟨_,original,site,mem,choice⟩ := reached.source
-  obtain ⟨u,z,hint,row⟩ := schedule.atArm mem
-  obtain ⟨replay,child⟩ := work reached single scan expected mem choice row
+  obtain ⟨u,z,hint,row,valid⟩ := checkedRow schedule indices.1 typed indices.2 later mem
+  obtain ⟨replay,child⟩ := work reached single scan expected mem choice row valid
   obtain ⟨_,_,_,_,_,_,pre,_,entered⟩ := row.start
   have start := (after.transport pre.restore).entered entered
   have checked : ∃ j b pat last, BodyExpr.Preserves u b ∧
@@ -450,8 +453,12 @@ theorem rhsMatch (fresh : c.met = none) (scope : BodyExpr.MatchScope c)
     obtain ⟨term,child,work⟩ :=
       children run valid slots marked caller after first schedule scanner pass layout all plan
     rw [show n-charge c s-1 = n-charge c s-2+1 by omega] at child plan
+    obtain ⟨le,state,val⟩ :=
+      (Index.step i).exprAt _ none Index.Good.none (Index.Extent.refl _) valid.1 first
     have armsOk := dispatch (term := term) scanner tables.visible layout plan
-      ⟨fun retry => orderedHeads scanner marked after schedule layout (work.1 retry),work.2⟩
+      ⟨fun retry => orderedHeads scanner marked after schedule
+        ⟨state,Index.Bound.more le valid.2⟩ (Index.Good.val val)
+        (tables.body run body).during.toTables layout (work.1 retry),work.2⟩
     rw [show n-charge c s = n-charge c s-2+2 by omega]
     exact translate (c := { c with met := mark }) skip
       (BodyExpr.collectionRead (cx := c) result) checked child armsOk
