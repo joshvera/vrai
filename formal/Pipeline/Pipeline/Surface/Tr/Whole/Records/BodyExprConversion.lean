@@ -4653,6 +4653,38 @@ theorem bareLookup {p : _root_.Surface.Path} {i hit} {xid : Ident}
       Bool.or_true,↓reduceIte] at run
     contradiction
 
+/-- Move the entry of the operand interval past the actual constructor
+lookup. The lookup protects every expression slot, including slots that
+the operand skips, and the exit and source walk stay fixed. -/
+theorem afterLookup {q : BodyLimits.ScanCx} {p hit}
+    (reg : ConstantRegion q b z x true)
+    (pick : (Check.resolveCtorAt d p none).run b = .ok (hit,a)) :
+    ConstantRegion q a z x true := by
+  have before := ((Pass.step d).resolveCtorAt _ _).progress (b := true) pick
+  have valid := ((Index.step d).resolveCtorAt _ _ Index.Good.none
+    (Index.Extent.refl _) reg.slots.valid pick).2.1
+  refine ⟨⟨reg.slots.registry,reg.slots.ready,valid,before.cur.trans reg.slots.home,
+    reg.slots.tables,?_⟩,?_⟩
+  · intro y u site full
+    refine reg.slots.keep ⟨site.later,site.cost,?_⟩ full
+    intro mode n k start active room
+    exact site.protect (((Slots.step d).resolveCtorAt _ _ start pick).1)
+      (before.record.trans active) room
+  · intro y cost proper keep
+    apply reg.vacant (y := y) cost proper
+    intro mode n start room
+    exact keep (((Slots.step d).resolveCtorAt _ _ start pick).1) room
+
+/-- A constructor type is indexed at the lookup exit even when
+evaluating a qualified alias first records a range there. -/
+theorem lookupIndex {p ty i}
+    (valid : Index.State (Index.extent b) b)
+    (pick : (Check.resolveCtorAt d p none).run b = .ok (some (ty,i),a)) :
+    Index.Good (Index.extent a) ty := by
+  have hit := ((Index.step d).resolveCtorAt _ _ Index.Good.none
+    (Index.Extent.refl _) valid pick).2.2
+  exact Index.Good.first (Index.Good.unsome hit)
+
 /-- A Some spelling can reach an installed function or a constructor.
 Only a cold qualified alias can supply a result whose indices have
 not already been established at entry. -/
@@ -4733,9 +4765,7 @@ theorem installedCall {p : _root_.Surface.Path} {sp args elem}
         obtain ⟨_,_,_,note⟩ := bindRun rows
         obtain ⟨_,_,_,ret⟩ := bindRun note
         cases ret
-        have hit := ((Index.step d).resolveCtorAt p none Index.Good.none
-          (Index.Extent.refl _) valid bare).2.2
-        exact good (Index.Good.first (Index.Good.unsome hit))
+        exact good (lookupIndex valid bare)
     exact .inl ⟨_,qual,found,lookupChange bare changed,good,
       fun _ _ scope name => bareLookup bare scope name⟩
   | true =>

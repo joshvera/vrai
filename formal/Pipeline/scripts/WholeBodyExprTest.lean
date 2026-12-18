@@ -1329,6 +1329,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantPath.RangeAt.origin,
     ``ConstantPath.compatibleIndices,
     ``ConstantPath.newRangeAt,
+    ``ConstantPath.afterLookup,
+    ``ConstantPath.lookupIndex,
     ``ConstantPath.bareLookup,
     ``ConstantPath.installedCall,
     ``ConstantPath.shadowReplay,
