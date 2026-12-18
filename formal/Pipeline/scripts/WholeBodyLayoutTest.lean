@@ -294,7 +294,8 @@ open _root_.Surface in
       throw <| IO.userError "ordinary builtin inherited the caller's method resolution"
   IO.println "Checked unwritten method names across shared header bounds in both orders"
   let mixed := {row with params := [.mk ⟨"count",115,120⟩ (intrinsic 120) ⟨115,136⟩]}
-  let (_,out) ← IO.ofExcept (Check.declareCallables.run (headers [.fn lo,.fn mixed,.fn two])
+  let upper := {lo with name := ⟨"hi",180,182⟩}
+  let (_,out) ← IO.ofExcept (Check.declareCallables.run (headers [.fn lo,.fn mixed,.fn two,.fn upper])
     |>.mapError (·.msg))
   let some (.fn [.range arg _] (.range ret _)) := out.callables.get? "row"
     | throw <| IO.userError "missing mixed parameter and return signature"
@@ -306,6 +307,34 @@ open _root_.Surface in
       (out.resAt.get? (0,167,170)).isNone do
     throw <| IO.userError "a return call displaced a builtin or changed the shared bound"
   IO.println "Checked ordinary parameter and return resolutions under later header reuse"
+  let (_,param) ← IO.ofExcept ((Check.withSelfTy none (Check.ty (intrinsic 120))).run out
+    |>.mapError (·.msg))
+  let (_,replay) ← IO.ofExcept ((Check.withSelfTy none (Check.ty bounds)).run param
+    |>.mapError (·.msg))
+  let some (.fn "lo") := replay.resAt.get? (0,32,34)
+    | throw <| IO.userError "replaying the result lost the first ordinary name"
+  unless (replay.resAt.get? (0,127,130)).isNone && !replay.resClash.contains (none,0,32,34) do
+    throw <| IO.userError "rechecking a signature introduced a name or conflict"
+  -- A builtin does not write its method name. An inherited entry
+  -- therefore needs a source exclusion, even on a clean replay.
+  let (_,seeded) ← IO.ofExcept ((Check.noteRes ⟨127,130⟩ (.fn "lo")).run replay
+    |>.mapError (·.msg))
+  let (_,silent) ← IO.ofExcept ((Check.withSelfTy none (Check.ty (intrinsic 120))).run seeded
+    |>.mapError (·.msg))
+  let some (.fn "lo") := silent.resAt.get? (0,127,130)
+    | throw <| IO.userError "the builtin did not inherit the earlier name"
+  if silent.resClash.contains (none,0,127,130) then
+    throw <| IO.userError "the unwritten builtin name triggered a conflict"
+  let other := _root_.Surface.Expr.mk (.path ⟨[⟨"hi",32,34⟩],⟨32,34⟩⟩) ⟨32,34⟩
+  let changed : _root_.Surface.TypeExpr := .mk (.range (.mk (.call other []) ⟨32,36⟩)
+    (.mk (.int 4) ⟨39,40⟩) true) ⟨32,40⟩
+  let (_,clash) ← IO.ofExcept ((Check.withSelfTy none (Check.ty changed)).run replay
+    |>.mapError (·.msg))
+  let some (.fn "hi") := clash.resAt.get? (0,32,34)
+    | throw <| IO.userError "the conflicting replay did not reach the original call site"
+  unless clash.resClash.contains (none,0,32,34) do
+    throw <| IO.userError "a conflicting return call silently replaced the original name"
+  IO.println "Checked ordinary names and conflicting writes on repeated header checks"
 
 /-- Neither endpoint can be missing under a variant and a map. The
 empty first row is skipped by the generated state predicate. -/
@@ -1486,6 +1515,19 @@ theorem assignedRangeMembers {g m key before after pat x loc tail outer s site
   rw [show (endpoint c r row.valueUnit).key = "" from right]; split <;> rfl
 
 open _root_.Surface NamedDispatch in
+/-- After registration and a second annotation check the first
+ordinary name comes from one of the actual type visits. -/
+theorem headerReplay {s a t : Check.St} {o te ty p r}
+    (registered : Check.declareCallables.run s = .ok ((),a))
+    (distinct : BodyHistory.Pass.Unique a)
+    (again : (Check.withSelfTy o (Check.ty te)).run a = .ok (ty,t))
+    (clean : t.resClash.contains (none,p) = false)
+    (empty : s.resAt.get? p = none) (hit : t.resAt.get? p = some r) :
+    HeaderName.First s t p r :=
+  ((HeaderName.Segment.register registered distinct).trans
+    (.selfType again)).first _ _ (.inl clean) empty hit
+
+open _root_.Surface NamedDispatch in
 /-- A missing method record on a parameter or result range would
 require an ordinary entry at that exact method name. -/
 theorem headerMethodFailure {g m u o iface f key adj x method args s lo hi inc site fuel pos}
@@ -1886,7 +1928,13 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.HeaderName.Source.siblings, ``NamedDispatch.HeaderName.Source.bodies,
     ``NamedDispatch.HeaderName.Source.assignment, ``NamedDispatch.HeaderName.Source.ordinary,
     ``NamedDispatch.HeaderName.Source.read, ``NamedDispatch.HeaderName.Source.gap, ``headerMethodFailure,
-    ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds, ``NamedDispatch.ClearEndpoint.noDispatch,
+    ``NamedDispatch.HeaderName.Segment.same, ``NamedDispatch.HeaderName.Segment.trans,
+    ``NamedDispatch.HeaderName.Segment.one, ``NamedDispatch.HeaderName.Segment.selfType,
+    ``NamedDispatch.HeaderName.Segment.parameters, ``NamedDispatch.HeaderName.Segment.header,
+    ``NamedDispatch.HeaderName.Segment.walk, ``NamedDispatch.HeaderName.Segment.register,
+    ``NamedDispatch.HeaderName.Segment.origin, ``NamedDispatch.HeaderName.Source.preserve,
+    ``headerReplay, ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds,
+    ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,
     ``BodyHistory.Pass.Published.refl, ``BodyHistory.Pass.Published.trans,
     ``BodyHistory.Pass.Published.insert, ``BodyHistory.Pass.Published.singleton,

@@ -337,9 +337,12 @@ count separates it from sibling types, other callables, every body and
 constant assignments. `HeaderName.Source.read` reduces the lookup at
 any bound key to the ordinary table in the header's unit.
 `HeaderName.Source.gap` identifies the ordinary function or constructor
-entry a failure would require. The remaining step is to exclude such
-an entry across repeated checks of the owning declaration, including
-reusable type declarations.
+entry a failure would require. `HeaderName.Segment.register` follows
+receiver, parameter and result checks through ordinary registration.
+`HeaderName.Source.preserve` carries an uncontested name through later
+checks and distinguishes an inherited entry from the first type visit
+that supplied it. A builtin can silently inherit a name, so the remaining
+step is to exclude the write inside nested types and reusable declarations.
 
 `Path.origin` follows the initializer result through the final rows to
 recover the range check. `Path.recorded` applies `intervalRecorded` to
