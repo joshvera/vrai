@@ -2010,10 +2010,20 @@ theorem FoldStep.typed {p q y s}
     FoldStep a z r := fun good h =>
   ((Slots.step d).binaryValuesAt _ _ _ _ (typedNext good h pair) combine).1
 
-theorem Anchored.foldLeft
+/-- Both actual and skipped parents expose the same two source intervals.
+Keep their enclosing caller while separating source order from check order. -/
+def PairSite (rs : BodyLimits.RequestRoots st) (c : Cx) (b z : St) (l r : SExpr) : Prop :=
+  ∃ i s parent hint, CallerBoundary rs c i s parent hint ∧
+    ∀ {x : SExpr} {u : St}, (∀ n, Cost x.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1) →
+      (∀ {n m}, State (focus m x.sp) b → b.record = true →
+        Room x.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 →
+        State (save (focus m x.sp) u) z ∧ Snapshot (focus m x.sp) u) →
+      Nested i s parent hint x u
+
+theorem Anchored.children
     (parent : Anchored rs c (d+2) b (.mk (.binary op l r) sp) w)
-    (body : (Check.exprBodyAt d (.mk (.binary op l r) sp) w).run b = .ok (v,z))
-    (right : FoldStep a z r) : FoldSite rs c b a l := by
+    (body : (Check.exprBodyAt d (.mk (.binary op l r) sp) w).run b = .ok (v,z)) :
+    PairSite rs c b z l r := by
   obtain ⟨full,_,_,_,_,_,root,lift⟩ := parent
   refine ⟨_,_,_,_,root,?_⟩
   intro f post cost keep
@@ -2021,15 +2031,54 @@ theorem Anchored.foldLeft
   have form : Pair l r (.mk (.binary op l r) sp) := .binary
   apply encloseEither full (sites := fun i => walk i (.expr l) >>= fun _ => walk i (.expr r))
     (by rintro (_|i) s out miss <;> cases miss <;> rfl) (fun _ => form.walks)
-    (fun i => Cost.seq (cost i) growsVisit)
+    cost
   intro n m out s h active room other
   rw [body] at other
   cases other
+  exact keep h active room
+
+theorem FoldSite.children
+    (site : FoldSite rs c b z (.mk (.binary op l r) sp)) : PairSite rs c b z l r := by
+  obtain ⟨_,_,_,_,root,lift⟩ := site
+  refine ⟨_,_,_,_,root,?_⟩
+  intro f post cost keep
+  have form : Pair l r (.mk (.binary op l r) sp) := .binary
+  refine lift (form.enclose (x := f) cost).1 ?_
+  rintro (_|n) m h active room
+  · obtain ⟨_,_,bad,_⟩ := room; contradiction
+  rw [form.walks] at room
+  exact keep h active (room.split growsAdd (cost n)).2
+
+theorem PairSite.left
+    (site : PairSite rs c b z l r)
+    (right : FoldStep a z r) : FoldSite rs c b a l := by
+  obtain ⟨_,_,_,_,root,lift⟩ := site
+  refine ⟨_,_,_,_,root,?_⟩
+  intro f post cost keep
+  refine lift (fun i => Cost.seq (cost i) growsVisit) ?_
+  intro n m h active room
   obtain ⟨paid,away⟩ := room.split (cost n) growsVisit
   obtain ⟨saved,snap⟩ := keep h active paid
   have clear : Good (save (focus m f.sp) post) r :=
     child.expr (d := n) fun _ => away.none growsVisit
   exact ⟨right clear saved,snap⟩
+
+theorem PairSite.right (site : PairSite rs c b z l r)
+    (pre : FoldStep b a l) (flag : a.record = b.record) : FoldSite rs c a z r := by
+  obtain ⟨_,_,_,_,root,lift⟩ := site
+  refine ⟨_,_,_,_,root,?_⟩
+  intro f post cost keep
+  refine lift (fun i => Cost.seq growsVisit (cost i)) ?_
+  intro n m h active room
+  obtain ⟨away,paid⟩ := room.split growsVisit (cost n)
+  have clear : Good (focus m f.sp) l := child.expr (d := n) fun _ => away.none growsVisit
+  exact keep (pre clear h) (flag.trans active) paid
+
+theorem Anchored.foldLeft
+    (parent : Anchored rs c (d+2) b (.mk (.binary op l r) sp) w)
+    (body : (Check.exprBodyAt d (.mk (.binary op l r) sp) w).run b = .ok (v,z))
+    (right : FoldStep a z r) : FoldSite rs c b a l :=
+  (parent.children body).left right
 
 theorem Anchored.logicLeft
     (parent : Anchored rs c (d+4) b (.mk (.binary op l r) sp) w)
@@ -2046,38 +2095,11 @@ theorem Anchored.logicLeft
 
 theorem FoldSite.left
     (site : FoldSite rs c b z (.mk (.binary op l r) sp))
-    (right : FoldStep a z r) : FoldSite rs c b a l := by
-  obtain ⟨_,_,_,_,root,lift⟩ := site
-  refine ⟨_,_,_,_,root,?_⟩
-  intro f post cost keep
-  have form : Pair l r (.mk (.binary op l r) sp) := .binary
-  have both (n : Nat) : Cost f.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
-    Cost.seq (cost n) growsVisit
-  refine lift (form.enclose (x := f) both).1 ?_
-  rintro (_|n) m h active room
-  · obtain ⟨_,_,bad,_⟩ := room; contradiction
-  rw [form.walks] at room
-  obtain ⟨paid,away⟩ := (room.split growsAdd (both n)).2.split (cost n) growsVisit
-  obtain ⟨saved,snap⟩ := keep h active paid
-  have clear : Good (save (focus m f.sp) post) r :=
-    child.expr (d := n) fun _ => away.none growsVisit
-  exact ⟨right clear saved,snap⟩
+    (right : FoldStep a z r) : FoldSite rs c b a l := site.children.left right
 
 theorem FoldSite.right (site : FoldSite rs c b z (.mk (.binary op l r) sp))
-    (pre : Interval b a l) : FoldSite rs c a z r := by
-  obtain ⟨_,_,_,_,root,lift⟩ := site
-  refine ⟨_,_,_,_,root,?_⟩
-  intro f post cost keep
-  have form : Pair l r (.mk (.binary op l r) sp) := .binary
-  have both (n : Nat) : Cost f.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
-    Cost.seq growsVisit (cost n)
-  refine lift (form.enclose (x := f) both).1 ?_
-  rintro (_|n) m h active room
-  · obtain ⟨_,_,bad,_⟩ := room; contradiction
-  rw [form.walks] at room
-  obtain ⟨away,paid⟩ := (room.split growsAdd (both n)).2.split growsVisit (cost n)
-  have clear : Good (focus m f.sp) l := child.expr (d := n) fun _ => away.none growsVisit
-  exact keep (pre.safe clear h) (pre.progress.record.trans active) paid
+    (pre : Interval b a l) : FoldSite rs c a z r :=
+  site.children.right (fun good h => pre.safe good h) pre.progress.record
 
 /-- Follow an arbitrary number of skipped left nodes. Keep the actual
 prefix tree so a later right visit can recover its precise input. -/
@@ -2257,6 +2279,166 @@ theorem VisitPath.typedSite
   | extend prev pair combine =>
     exact (root.foldLeft body (FoldStep.typed pair combine)).typedPrefix prev pos
 
+theorem VisitPath.typedPair
+    (path : VisitPath rs c actual (d+5) b (.mk (.binary op l r) sp) w n)
+    (kind : TypedOp op) (parents : ∀ {e m}, ValuePath rs c (d+5) b e w m →
+      Anchored rs c (d+5) b e w) :
+    ∃ y z, TypedOp.Spine op d w b (.mk (.binary op l r) sp) y z ∧
+      PairSite rs c b z l r := by
+  cases actual with
+  | false =>
+    obtain ⟨_,_,tree,site⟩ := path.typedSite kind parents
+    exact ⟨_,_,tree,site.children⟩
+  | true =>
+    have root := parents path
+    obtain ⟨_,_,body⟩ := root.bodyRun
+    obtain ⟨_,same,tree⟩ := TypedOp.recover kind body
+    cases same
+    exact ⟨_,_,tree,root.children body⟩
+
+/-- A kept expectation checks both operands in source order. A later
+right operand starts at the unique exit of its typed prefix. -/
+theorem VisitGap.typedLeft (gap : VisitGap rs c d b l (w.map (Check.operandTy op)))
+    (parent : VisitPath rs c actual (d+5) b (.mk (.binary op l r) sp) w n)
+    (kind : TypedOp op) (keep : (w.map Check.isSetOrSeq).getD false = true)
+    (atomic : sameLeft op l ≠ true) : False := by
+  obtain ⟨_,_,tree,site⟩ := parent.typedPair kind (gap.parents (by omega))
+  cases tree with
+  | extend left => exact atomic (spineSame left)
+  | start _ pair combine =>
+    cases (TypedOp.values kind combine).1
+    rw [TypedOp.first,ite_eq_left keep] at pair
+    obtain ⟨_,_,lhs,rest⟩ := bindRun pair
+    obtain ⟨_,_,rhs,done⟩ := bindRun rest
+    cases done
+    exact gap.missing ((site.left (FoldStep.full rhs)).enclosed lhs).anchored
+
+theorem VisitGap.typedRight (gap : VisitGap rs c d a r (some (Check.operandTy op v.ty)))
+    (parent : VisitPath rs c actual (d+5) b (.mk (.binary op l r) sp) w n)
+    (kind : TypedOp op) (keep : (w.map Check.isSetOrSeq).getD false = true)
+    (prev : (sameLeft op l ≠ true ∧
+      (Check.exprAt d l (w.map (Check.operandTy op))).run b = .ok (v,a)) ∨
+      TypedOp.Spine op d w b l v a) : False := by
+  obtain ⟨_,_,tree,site⟩ := parent.typedPair kind (gap.parents (by omega))
+  cases tree with
+  | start atomic pair combine =>
+    cases (TypedOp.values kind combine).1
+    rcases prev with ⟨_,lhs⟩ | left
+    · rw [TypedOp.first,ite_eq_left keep] at pair
+      obtain ⟨_,_,first,rest⟩ := bindRun pair
+      rw [lhs] at first
+      cases first
+      obtain ⟨_,_,rhs,done⟩ := bindRun rest
+      cases done
+      have flag := (((Pass.step d).exprAt _ _).run (b := true) lhs).record
+      exact gap.missing ((site.right (FoldStep.full lhs) flag).enclosed rhs).anchored
+    · exact atomic (spineSame left)
+  | extend other pair combine =>
+    cases (TypedOp.values kind combine).1
+    rcases prev with ⟨atomic,_⟩ | left
+    · exact atomic (spineSame other)
+    obtain ⟨rfl,rfl⟩ := left.sameExit other
+    rw [TypedOp.next,ite_eq_left keep] at pair
+    obtain ⟨_,_,rhs,done⟩ := bindRun pair
+    cases done
+    have pre : FoldStep b a l := fun good h => typedChildren left good.ofExpr h
+    exact gap.missing ((site.right pre left.progress.record).enclosed rhs).anchored
+
+/-- The join following a sibling check changes the pair of values,
+but the inner check already ended at the exit state of the pair. -/
+theorem FoldSite.sibling {p q} (site : FoldSite rs c a z r)
+    (rhs : (Check.pairRhsAt (d+2) v r).run a = .ok ((p,q),z)) :
+    Anchored rs c (d+2) a r (some (Check.siblingTy v.ty)) := by
+  rw [Check.pairRhsAt.eq_def] at rhs
+  obtain ⟨_,_,inner,join⟩ := bindRun rhs
+  cases joinedState join
+  obtain ⟨_,_,_,_,root,lift⟩ := site
+  refine ⟨false,⟨_,_,inner⟩,_,_,_,_,root,?_⟩
+  intro x u slot
+  exact lift slot.cost fun h active room => slot.keep h active room inner
+
+/-- In a right-first pair the checker runs the source intervals in
+reverse. The left slot needs the incoming state after the right check. -/
+theorem PairSite.inferred {t y} (site : PairSite rs c b z l r)
+    (rhs : (Check.exprAt d r none).run b = .ok (y,a))
+    (lhs : (Check.exprAt d l t).run a = .ok (v,z)) : Enclosed rs c d a l t := by
+  suffices FoldSite rs c a z l from this.enclosed lhs
+  obtain ⟨_,_,_,_,root,lift⟩ := site
+  refine ⟨_,_,_,_,root,?_⟩
+  intro f post cost keep
+  refine lift (fun i => Cost.seq (cost i) growsVisit) ?_
+  intro n m h active room
+  obtain ⟨paid,away⟩ := room.split (cost n) growsVisit
+  have clear : Good (focus m f.sp) r := child.expr (d := n) fun _ => away.none growsVisit
+  have flag := (((Pass.step d).exprAt _ _).run (b := true) rhs).record
+  exact keep (FoldStep.full rhs clear h) (flag.trans active) paid
+
+theorem PairSite.firstRight {t y} (site : PairSite rs c b z l r)
+    (rhs : (Check.exprAt d r none).run b = .ok (y,a))
+    (lhs : (Check.exprAt d l t).run a = .ok (v,z)) : Enclosed rs c d b r none := by
+  suffices FoldSite rs c b a r from this.enclosed rhs
+  obtain ⟨_,_,_,_,root,lift⟩ := site
+  refine ⟨_,_,_,_,root,?_⟩
+  intro f post cost keep
+  refine lift (fun i => Cost.seq growsVisit (cost i)) ?_
+  intro n m h active room
+  obtain ⟨away,paid⟩ := room.split growsVisit (cost n)
+  obtain ⟨saved,snap⟩ := keep h active paid
+  have clear : Good (save (focus m f.sp) post) l :=
+    child.expr (d := n) fun _ => away.none growsVisit
+  exact ⟨FoldStep.full lhs clear saved,snap⟩
+
+theorem PairSite.ordered {p q left t} (site : PairSite rs c b z l r)
+    (pair : PairOrder d b l r p q z) (pos : PairPosition d b l r left a e t) :
+    Anchored rs c d a e t := by
+  cases pos with
+  | lhs order =>
+    obtain ⟨_,_,lhs,rhs⟩ := pair.leftRuns order
+    have step : FoldStep _ z r := fun good h => ((Slots.step d).pairRhsAt _ _ good h rhs).1
+    exact ((site.left step).enclosed lhs).anchored
+  | sibling order lhs =>
+    obtain ⟨_,_,_,rfl,_⟩ := traceExpr lhs
+    obtain ⟨_,_,first,rhs⟩ := pair.leftRuns order
+    rw [lhs] at first
+    cases first
+    have flag := (((Pass.step _).exprAt _ _).run (b := true) lhs).record
+    exact (site.right (FoldStep.full lhs) flag).sibling rhs
+  | inferred order rhs =>
+    obtain ⟨_,lhs⟩ := pair.rightRun order rhs
+    exact (site.inferred rhs lhs).anchored
+  | rhs order rhs =>
+    obtain ⟨_,lhs⟩ := pair.rightRun order rhs
+    exact (site.firstRight rhs lhs).anchored
+
+theorem VisitGap.typedOrder {left t} (gap : VisitGap rs c d a e t)
+    (parent : VisitPath rs c actual (d+6) b (.mk (.binary op l r) sp) w n)
+    (kind : TypedOp op) (infer : (w.map Check.isSetOrSeq).getD false ≠ true)
+    (atomic : sameLeft op l ≠ true) (pos : PairPosition d b l r left a e t) : False := by
+  obtain ⟨_,_,tree,site⟩ := parent.typedPair kind (gap.parents (by omega))
+  cases tree with
+  | extend left => exact atomic (spineSame left)
+  | start _ pair combine =>
+    cases (TypedOp.values kind combine).1
+    rw [TypedOp.first,ite_eq_right infer] at pair
+    exact gap.missing (site.ordered (pairOrder pair) pos)
+
+theorem VisitGap.typedSibling (gap : VisitGap rs c (d+2) a r (some (Check.siblingTy v.ty)))
+    (parent : VisitPath rs c actual (i+5) b (.mk (.binary op l r) sp) w n)
+    (kind : TypedOp op) (prev : TypedOp.Sibling op w b l r i (d+2) v a) : False := by
+  cases prev with
+  | head atomic infer order lhs =>
+    exact gap.typedOrder parent kind infer atomic (.sibling order lhs)
+  | later infer left =>
+    obtain ⟨_,_,tree,site⟩ := parent.typedPair kind (gap.parents (by omega))
+    cases tree with
+    | start atomic => exact atomic (spineSame left)
+    | extend other pair combine =>
+      cases (TypedOp.values kind combine).1
+      obtain ⟨rfl,rfl⟩ := left.sameExit other
+      rw [TypedOp.next,ite_eq_right infer] at pair
+      have pre : FoldStep b a l := fun good h => typedChildren left good.ofExpr h
+      exact gap.missing ((site.right pre left.progress.record).sibling pair)
+
 end Flattened
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
@@ -2306,5 +2488,91 @@ theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d
     exact gap.missing ((gap.parents (by omega) parent).setElement pos checked).anchored
   | memberElement parent order pos checked =>
     exact gap.missing ((gap.parents (by omega) parent).memberElement order pos checked).anchored
+
+/-- A struct argument is either an explicit initializer or the spread
+base. A held field uses the same checker input under a temporary. -/
+def StructSlot (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat)
+    (a : St) (e : SExpr) (t : Option Check.Ty) : Prop :=
+  ∃ outer sp b p args gs base w n m,
+    Anchored rs c (d+4) b (.mk (.struct p args gs base) sp) w ∧
+    Slot outer sp (d+4) b (.struct p args gs base) w n d a e t m
+
+theorem VisitGap.argument {i kind t m y z} (gap : VisitGap rs c d a e t)
+    (parent : ValuePath rs c i b (.mk kind sp) w (n+1))
+    (pos : Slot c sp i b kind w n d a e t m)
+    (checked : (Check.exprAt d e t).run a = .ok (y,z)) : StructSlot rs c d a e t := by
+  have original := pos
+  cases pos with
+  | initializer | spread =>
+    exact ⟨_,_,_,_,_,_,_,_,_,_,gap.parents (by omega) parent,original⟩
+  | fallback first last pos => exact (gap.noDirect (.fallback parent first last pos)).elim
+  | entry pos => exact (gap.noDirect (.mapElement parent pos rfl)).elim
+  | seq pos => exact (gap.noDirect (.seqElement parent pos checked)).elim
+  | set pos _ => exact (gap.noDirect (.setElement parent pos checked)).elim
+  | member order _ pos => exact (gap.noDirect (.memberElement parent order pos checked)).elim
+
+theorem Slot.structDepth {i p args gs base t m}
+    (pos : Slot c sp i b (.struct p args gs base) w n d a e t m) : i = d+4 := by
+  cases pos <;> rfl
+
+set_option maxHeartbeats 1600000 in
+/-- Exhaust the checker visits. Only the two struct positions can still
+account for a first missing boundary. -/
+theorem VisitGap.remaining (gap : VisitGap rs c (d+2) b e w)
+    (path : ValuePath rs c (d+2) b e w n) : StructSlot rs c (d+2) b e w := by
+  unfold ValuePath at path
+  generalize actual : true = use at path
+  cases path with
+  | root checked entry pos => exact (gap.missing (pos.boundary checked entry).enclosed.anchored).elim
+  | predicate site => exact (gap.missing (Boundary.predicate site.path).enclosed.anchored).elim
+  | guard site => exact (gap.missing (Boundary.action (.guard site.path)).enclosed.anchored).elim
+  | guardLet site => exact (gap.missing (Boundary.matching site.path).enclosed.anchored).elim
+  | returned site ordinary miss =>
+    exact (gap.missing (Boundary.action (.returned site.path ordinary miss)).enclosed.anchored).elim
+  | seqFilter parent _ enter => exact (gap.noDirect (.seqFilter parent enter rfl)).elim
+  | seqValue parent _ enter guard => exact (gap.noDirect (.seqValue parent enter guard rfl)).elim
+  | ifGuard parent _ start check => exact (gap.noDirect (.ifGuard parent start check)).elim
+  | ifElseTail parent _ _ first pos => exact (gap.noDirect (.ifElseTail parent first pos)).elim
+  | ifThen parent _ depth first enter pos =>
+    cases depth
+    exact (gap.noDirect (.ifThen parent first enter pos)).elim
+  | blockChild parent _ enter pos => exact (gap.noDirect (.blockChild parent enter pos)).elim
+  | stored parent => exact (gap.noDirect (.field parent)).elim
+  | item parent _ pos => exact (gap.noDirect (.item parent pos)).elim
+  | argument parent _ pos checked => exact gap.argument parent pos checked
+  | @heldField cx i _ _ _ _ _ _ _ _ _ _ _ _ parent _ pos =>
+    have depth := pos.structDepth
+    subst i
+    exact ⟨_,_,_,_,_,_,_,_,_,_,(gap.parents (by omega) parent).scope (child := cx.deeper) rfl,pos⟩
+  | guarded parent _ pos => exact (gap.noDirect (.mapElement parent pos rfl)).elim
+  | component parent => exact (gap.component parent).elim
+  | scrutinee parent => exact (gap.noDirect (.scrutinee parent)).elim
+  | indexed parent => exact (gap.noDirect (.indexed parent)).elim
+  | indexKey parent _ check dom => exact (gap.noDirect (.indexKey parent check dom)).elim
+  | endpoint parent _ pos => exact (gap.noDirect (.endpoint parent pos)).elim
+  | negated parent => exact (gap.negated parent).elim
+  | minus parent _ _ nonliteral => exact (gap.minus parent nonliteral).elim
+  | operand parent kind _ _ pos => exact (gap.noDirect (.operand parent kind pos)).elim
+  | compared parent kind _ _ pos => exact (gap.noDirect (.compared parent kind pos)).elim
+  | subset parent _ _ pos => exact (gap.noDirect (.subset parent pos)).elim
+  | probe parent _ order => exact (gap.noDirect (.probe parent order)).elim
+  | container parent _ order => exact (gap.noDirect (.container parent order)).elim
+  | memberBound parent _ order pos => exact (gap.noDirect (.memberBound parent order pos)).elim
+  | typedPrefix => contradiction
+  | typedLeft parent kind _ keep atomic => exact (gap.typedLeft parent kind keep atomic).elim
+  | typedRight parent kind _ keep prev => exact (gap.typedRight parent kind keep prev).elim
+  | typedOrder parent kind _ infer atomic _ pos => exact (gap.typedOrder parent kind infer atomic pos).elim
+  | typedSibling parent kind _ prev => exact (gap.typedSibling parent kind prev).elim
+  | arithLeft parent kind chain _ left =>
+    simp at actual
+    cases actual
+    exact (gap.arithLeft parent kind chain left).elim
+  | arithRight parent kind chain _ left => exact (gap.arithRight parent kind chain left).elim
+  | logicLeft parent kind _ _ left =>
+    simp at actual
+    cases actual
+    exact (gap.logicLeft parent kind left).elim
+  | logicRight parent kind _ ordinary left => exact (gap.logicRight parent kind ordinary left).elim
+  | arm parent _ first _ _ _ row scope => exact (gap.noDirect (.arm parent first row scope)).elim
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

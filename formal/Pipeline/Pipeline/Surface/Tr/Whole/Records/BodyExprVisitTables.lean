@@ -265,21 +265,6 @@ private theorem ArithSpine.progress {op t j e v} (tree : ArithSpine op d t j b e
   | leaf _ run _ => exact exprProgress run
   | branch _ run _ _ ih => exact ih.trans (exprProgress run)
 
-private theorem TypedOp.Spine.progress {op w e v} (tree : TypedOp.Spine op d w b e v a) :
-    Progress true b a := by
-  have _ih := step d
-  induction tree with
-  | start _ pair combine =>
-    refine Progress.trans ?_ (((step d).binaryValuesAt _ _ _ _).progress combine)
-    refine Safe.progress ?_ pair
-    unfold TypedOp.first
-    checker_effect
-  | extend _ pair combine ih =>
-    refine ih.trans (.trans ?_ (((step d).binaryValuesAt _ _ _ _).progress combine))
-    refine Safe.progress ?_ pair
-    unfold TypedOp.next
-    checker_effect
-
 private theorem Prefix.progress {arms input is w hint}
     (pre : Prefix d arms input b is w a hint) : Progress true b a := by
   induction pre with

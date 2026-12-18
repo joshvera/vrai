@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 202
+# F0019 expression induction, #440 checkpoint 206
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,50 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 206, exhaustive first-gap reduction
+
+`VisitGap.remaining` splits every `VisitPath` constructor. It eliminates
+the typed cases, including skipped parents, and all non-struct slots.
+A guarded map value reuses its row position. A held field changes the
+scope but keeps the caller and struct slot. The sketch now invokes
+this reduction before the single `typeHistory` admission.
+
+Exactly two `Slot` constructors remain in `StructSlot`.
+
+* `initializer` needs preservation past the other fields and optional
+  spread, starting at the explicit field's checker input.
+* `spread` needs the state after record preparation and the initializer
+  list, then preservation of the checked base through the parent exit.
+
+The enclosing caller and parent check are already available in both
+cases. There are 19 open obligations, including `typeHistory`.
+
+### Checkpoint 205, inferred pairs and sibling checks
+
+`PairSite.ordered` handles all four operand positions, including a
+right-first check that supplies the left hint. `FoldSite.sibling`
+uses the actual inner check and the state preserved by the join.
+`VisitGap.typedOrder` and `VisitGap.typedSibling` apply those arguments
+at the first pair and at later accumulators, including skipped parents.
+There are 19 open obligations.
+
+### Checkpoint 204, typed operands with a kept hint
+
+`VisitGap.typedLeft` and `VisitGap.typedRight` cover both parent forms.
+The right check starts after either the first left check or the full
+typed prefix. The latter has a unique value and exit by
+`TypedOp.Spine.sameExit`. The existing recording proof now lives beside
+that theorem, so both sibling and expected-type visits can reuse it.
+There are 19 open obligations.
+
+### Checkpoint 203, shared binary child intervals
+
+`VisitPath.typedPair` recovers the checker spine and the same two
+source intervals for a regular parent or a skipped accumulator.
+`PairSite` factors the left and right slot arguments used by the
+logical and arithmetic chains. It retains the original caller even
+when the immediate parent has no wrapper. There are 19 open obligations.
 
 ### Checkpoint 202, skipped typed accumulators
 
