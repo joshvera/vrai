@@ -1408,10 +1408,9 @@ theorem ordinaryFromBodies (st : Check.St)
       BodyExpr.OrdinaryFrame BodyExpr.ordinaryWant st := by
   apply ordinaryFrames
   intro u sp
-  exact Rules.ofBodies BodyExpr.Ordinary.passive
-    (BodyExpr.Ordinary.pairValues (a := ⟨u,none,sp,none,none⟩) rfl)
-    (bounds u sp) (assign u sp)
-    (Blocks.ofCalls BodyExpr.Ordinary.passive (children u sp)) (model u sp)
+  have values := BodyExpr.Ordinary.pairValues (a := ⟨u,none,sp,none,none⟩) rfl
+  exact Rules.ofBodies BodyExpr.Ordinary.passive values (bounds u sp) (assign u sp)
+    (Blocks.ofChildren BodyExpr.Ordinary.passive values (bounds u sp) (children u sp)) (model u sp)
 
 /-- The constant value at the protected ordinary address itself must
 rule out the signature premise, even if its type is disjoint. -/
@@ -2838,6 +2837,22 @@ guarded branch. The duplicate must take it. -/
   IO.println "Verified tuple binder and constructor guard recordings"
 
 #eval show IO Unit from do
+  let boolTy := _root_.Surface.TypeExpr.mk (.path ⟨[⟨"Bool",34,38⟩],⟨34,38⟩⟩ []) ⟨34,38⟩
+  let alias := _root_.Surface.TypeExpr.mk (.path ⟨[⟨"Option",27,33⟩],⟨27,33⟩⟩ [boolTy]) ⟨27,39⟩
+  let base := { ctx.st with
+    units := #[default,default], record := true, cur := 0, within := some "job", inMono := true
+    names := ctx.st.names.insert "Opt" (.alias alias 1), aliasTys := ∅
+    wantAt := ctx.st.wantAt.insert (0,1,10) .nat }
+  let path : _root_.Surface.Path := ⟨[⟨"Opt",1,4⟩,⟨"None",6,10⟩],⟨1,10⟩⟩
+  let (_,last) ← IO.ofExcept (((Check.patternAt 32 (.mk (.path path) path.span)
+    (.option .bool) none).run base).mapError (·.msg))
+  unless last.aliasTys.get? "Opt" == some (.option .bool) && last.cur == 0 &&
+      last.within == some "job" && last.inMono && last.wantAt.get? (0,1,10) == some .nat &&
+      (BodyBindings.visible last "None").isNone do
+    throw (IO.userError "the qualified guard must resolve the alias and restore the caller")
+  IO.println "Verified qualified guard alias recordings"
+
+#eval show IO Unit from do
   let base := { ctx.st with units := #[default], record := true, cur := 0, patTy := ∅, resAt := ∅ }
   let (_,start) ← IO.ofExcept (((Check.bind "x" (.set .int)).run base).mapError (·.msg))
   let read := fun (name : String) (s : Span) => _root_.Surface.Expr.mk (.path ⟨[⟨name,s⟩],s⟩) s
@@ -3330,6 +3345,9 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.Walks.query, ``BodyHistory.RecordingFrame.Walks.structFields,
     ``BodyHistory.RecordingFrame.Walks.structPattern, ``BodyHistory.RecordingFrame.Walks.letPatternAt,
     ``BodyHistory.RecordingFrame.Walks.checkedDomains,
+    ``BodyHistory.RecordingFrame.Walks.extend, ``BodyHistory.RecordingFrame.Walks.fromEmpty,
+    ``BodyHistory.RecordingFrame.Walks.resolveCtorAt, ``BodyHistory.RecordingFrame.Walks.patternAt,
+    ``BodyHistory.RecordingFrame.Walks.guardPattern, ``BodyHistory.RecordingFrame.Blocks.ofChildren,
     ``BodyHistory.RecordingFrame.Walks.quantBody, ``BodyHistory.RecordingFrame.Walks.comprehension,
     ``chooseInterval, ``filteredSetInterval,
     ``BodyHistory.RecordingFrame.Walks.mapOfAt, ``mapBeforeWrite,

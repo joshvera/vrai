@@ -13,7 +13,6 @@ job's unit, instance key and synthetic flag throughout this recursion. -/
 structure BlockCalls (policy : Policy) (k : Focus) (n : Nat) : Prop where
   expr : ∀ d, d ≤ n → ∀ e w, Good k e → Walks policy k (Check.exprAt d e w)
   ty : ∀ d, d ≤ n → ∀ a, Good k a → Walks policy k (Check.tyAt d a)
-  pat : ∀ d, d+1 < n → ∀ p t, Walks policy k (Check.patternAt d p t none)
   probe : ∀ d, d+1 < n → ∀ e, Good k e → Walks policy k (Check.actionCallAt d e)
 
 variable {policy : Policy} {r : Address} {k : Focus} {n d : Nat}
@@ -31,14 +30,15 @@ theorem BlockCalls.value (calls : BlockCalls policy k n) (ok : Passive policy) (
     exact Walks.blockAt ok src (calls.binding ok (by omega))
       (fun e => calls.expr d (by omega) e w)
 
-theorem BlockCalls.statement (calls : BlockCalls policy k n) (ok : Passive policy) (lt : d < n)
+theorem BlockCalls.statement (calls : BlockCalls policy k n) (ok : Passive policy)
+    (pat : ∀ i, i+1 < n → ∀ p t, Walks policy k (Check.patternAt i p t none)) (lt : d < n)
     (s : SStmt) (src : Good k s) : Walks policy k (Check.stepStmtAt d s) := by
   cases d with
   | zero => rw [Check.stepStmtAt.eq_def]; exact Walks.failure _
   | succ d =>
     have le : d ≤ n := by omega
     exact Walks.stepStmtAt ok src (calls.ty d le) (calls.expr d le) (calls.probe d lt)
-      (Walks.letPatternAt ok d) (calls.pat d lt)
+      (Walks.letPatternAt ok d) (pat d lt)
 
 theorem BlockCalls.domain (calls : BlockCalls policy k n) (le : d ≤ n)
     (e : SExpr) (w seq) (src : Good k e) :
@@ -78,7 +78,8 @@ private structure Actions (policy : Policy) (k : Focus) (d : Nat) (ret : Check.T
   block : ∀ b, Good k b → Walks policy k (Check.stepBlockAt d b ret)
   branch : ∀ e, Good k e → Walks policy k (Check.stepBranchAt d e ret)
 
-private theorem actions (calls : BlockCalls policy k n) (ok : Passive policy) (lt : d < n)
+private theorem actions (calls : BlockCalls policy k n) (ok : Passive policy)
+    (pat : ∀ i, i+1 < n → ∀ p t, Walks policy k (Check.patternAt i p t none)) (lt : d < n)
     (ret : Check.Ty) : Actions policy k d ret := by
   induction d with
   | zero =>
@@ -93,23 +94,25 @@ private theorem actions (calls : BlockCalls policy k n) (ok : Passive policy) (l
     · intro e src
       exact Walks.stepAt ok src (calls.expr d le)
         (fun a => calls.domain le a none false) (fun bs => calls.binders ok le bs false)
-        (fun b => calls.value ok le b (some ret)) (calls.pat d lt) (calls.probe d lt)
+        (fun b => calls.value ok le b (some ret)) (pat d lt) (calls.probe d lt)
         prev.block prev.branch
     · intro b src
-      exact Walks.stepBlockAt ok src (calls.statement ok (by omega)) prev.step
+      exact Walks.stepBlockAt ok src (calls.statement ok pat (by omega)) prev.step
     · intro e src
       exact Walks.stepBranchAt src prev.step prev.block
 
 /-- One family of child calls gives the block rule for all jobs,
 including the full-depth Result loop and nested action dispatch. -/
 theorem Blocks.ofCalls (ok : Passive policy)
+    (pat : ∀ j key i, i+1 < checkDepth → ∀ p t,
+      Walks policy ⟨r,localMode j key⟩ (Check.patternAt i p t none))
     (calls : ∀ j key, BlockCalls policy ⟨r,localMode j key⟩ checkDepth) :
     Blocks policy r := by
   apply Blocks.ofStatements ok
   · intro j key
-    exact (calls j key).statement ok (by decide)
+    exact (calls j key).statement ok (pat j key) (by decide)
   · intro j key e ret
-    exact (actions (d := checkDepth-1) (calls j key) ok (by decide) ret).step e
+    exact (actions (d := checkDepth-1) (calls j key) ok (pat j key) (by decide) ret).step e
   · intro j key d depth
     exact (calls j key).binding ok (by omega)
   · intro j key d depth

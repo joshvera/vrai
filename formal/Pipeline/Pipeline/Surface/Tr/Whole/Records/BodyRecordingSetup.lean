@@ -1,5 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCases
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingConstants
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingActions
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingGuards
 
 /-! F0019, #440. Assemble the recording rules with the expression
 lane's type traversal. The only expression calls from type declarations
@@ -45,6 +47,39 @@ theorem Walks.declarationType (ok : Passive policy) (values : ValueRules policy 
         cases d with
         | zero => rw [Check.instTysAt.eq_def]; exact Walks.failure _
         | succ d => exact BodyExpr.Ordinary.instanceTypes ok (ih d (by omega) (by omega))
+
+/-- A qualified constructor can follow an alias. Its declaration runs
+at the alias's home, so the same integer-bound proof used for type
+registration covers it even in a generated job. -/
+theorem Walks.guardPattern {k : Slots.Focus} (ok : Passive policy)
+    (values : ValueRules policy k.key)
+    (bound : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet k.key j) e →
+      Walks policy (quiet k.key j) (Check.exprBodyAt d e (some .int)))
+    (d : Nat) (le : d ≤ checkDepth) (p t names) :
+    Walks policy k (Check.patternAt d p t names) := by
+  apply Walks.patternAt ok
+  intro i lt path w
+  cases i with
+  | zero => rw [Check.resolveCtorAt.eq_def]; exact Walks.failure _
+  | succ i =>
+    apply Walks.resolveCtorAt
+    intro key name
+    cases i with
+    | zero => rw [Check.typeNamedAt.eq_def]; exact Walks.failure _
+    | succ i =>
+      exact BodyExpr.Ordinary.typeNamed ok
+        (Walks.declarationType ok values bound i (by omega))
+
+/-- The parent need only supply expressions, local types and action
+probes for the current job. Both kinds of pattern are derived. -/
+theorem Blocks.ofChildren (ok : Passive policy) (values : ValueRules policy r)
+    (bound : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet r j) e →
+      Walks policy (quiet r j) (Check.exprBodyAt d e (some .int)))
+    (calls : ∀ j key, BlockCalls policy ⟨r,Slots.localMode j key⟩ checkDepth) :
+    Blocks policy r := by
+  refine Blocks.ofCalls ok ?_ calls
+  intro j key d lt p t
+  exact Walks.guardPattern ok values bound d (by omega) p t none
 
 /-- Type, callable, constant and owner resolution use the same bounded
 recursion. Values are supplied only for real rows at their assignment
