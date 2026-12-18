@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyProbeSurvival
 import Pipeline.Surface.Tr.Whole.Records.BodyResultRecorded
 
 /-! F0019, #440. Recover the committed callable at the last edge of a
@@ -121,30 +122,36 @@ theorem Requirements.CallTarget.probe
     obtain ⟨rfl,_,_,_,item,sig,rfl⟩ := hit
     exact ⟨rfl,actionFrontier hc selected item sig rfl more⟩
 
-/-- The last edge into a block either enters a nested source block or
-identifies a checked action with a failed destructuring probe. -/
-def BlockEnd (d : Nat) (x : Child) (i : Nat) (p : Problem) : Child → Prop
+/-- The caller can change owner, but a missing record cannot end at
+the top level of the callee's checked block, in either mode. -/
+theorem Requirements.CallTarget.noFrontier
+    (hit : Requirements.CallTarget st (.job c n (.block mode b)))
+    (hc : Check.checkModel g m true = .ok st) (selected : roots st = .ok rs) :
+    ¬ Frontier p i (.job c n (.block mode b)) := by
+  intro gap
+  obtain ⟨_,_,_,_,_,_,_,probe⟩ := hit.probe hc selected gap
+  have same : c.st = st := hit.1
+  subst st
+  exact probe.impossible selected
+
+/-- A local statement failure can only occur in a nested source block. -/
+def BlockEnd (d : Nat) (x : Child) (i : Nat) : Child → Prop
   | .job a fuel (.block step body) =>
     ∃ j parent, ChildPath d x j parent ∧ ChildEdge j parent i (.job a fuel (.block step body)) ∧
-      (¬ CallParent parent ∨ (CallParent parent ∧ step = true ∧ ∃ before stmt after tail site,
-        body = .mk (before ++ stmt :: after) tail site ∧ ProbeGap a p true stmt))
+      ¬ CallParent parent
   | _ => True
 
 theorem ChildPath.blockEnd (path : ChildPath d x i y) (outside : OutsideBlock x)
     (hc : Check.checkModel g m true = .ok st) (selected : roots st = .ok rs)
-    (same : x.state = st) (more : Frontier p i y) : BlockEnd d x i p y := by
+    (same : x.state = st) (more : Frontier p i y) : BlockEnd d x i y := by
   cases more with
   | statement kind loc plan issue prior stop =>
     rcases path.last with ⟨_,rfl⟩ | ⟨j,parent,first,last⟩
     · exact False.elim outside
-    refine ⟨j,parent,first,last,?_⟩
-    by_cases call : CallParent parent
-    · right
-      refine ⟨call,?_⟩
-      have hit := last.callTarget call
-      rw [first.state,same] at hit
-      exact Requirements.CallTarget.probe hit hc selected (.statement kind loc plan issue prior stop)
-    exact .inl call
+    refine ⟨j,parent,first,last,fun call => ?_⟩
+    have hit := last.callTarget call
+    rw [first.state,same] at hit
+    exact hit.noFrontier hc selected (.statement kind loc plan issue prior stop)
   | _ => trivial
 
 open BodyLimits (Root stateScope)
@@ -174,21 +181,16 @@ theorem VisitStart.origin (start : VisitStart rs p d x) : x.state = st ∧ Outsi
   | tail => split <;> exact ⟨rfl,trivial⟩
 
 def Pending (rs : RequestRoots st) (err : Problem) : Prop :=
-  (∃ idx r before stmt after tail site, FirstRoot rs idx true r err ∧
-    r.fn.body = .mk (before ++ stmt :: after) tail site ∧
-    Cleared 1000 (rootCx st r) 1000 true before ∧
-    Stops 1000 (rootCx st r) (afterPrefix true before) true stmt err ∧
-    ProbeGap (rootCx st r) err true stmt) ∨
   ∃ depth start level leaf, VisitStart rs err depth start ∧ start.run depth = .error err ∧
     ChildPath depth start level leaf ∧ leaf.state = st ∧ Frontier err level leaf ∧
-    leaf.run level = .error err ∧ BlockEnd depth start level err leaf
+    leaf.run level = .error err ∧ BlockEnd depth start level leaf
 
 theorem VisitStart.pending (start : VisitStart rs p d x)
     (hc : Check.checkModel g m true = .ok st) (selected : roots st = .ok rs)
     (bad : x.run d = .error p) (rest : ChildRest d x p) : Pending rs p := by
   obtain ⟨i,y,path,more,stop⟩ := rest
   obtain ⟨same,outside⟩ := start.origin
-  exact .inr ⟨d,x,i,y,start,bad,path,path.state.trans same,more,stop,
+  exact ⟨d,x,i,y,start,bad,path,path.state.trans same,more,stop,
     path.blockEnd outside hc selected same more⟩
 
 theorem OpenVisit.pending (more : OpenVisit rs p)
@@ -200,9 +202,7 @@ theorem OpenVisit.pending (more : OpenVisit rs p)
     exact VisitStart.pending (.tail first body prior) hc selected bad rest
   | statement first body prior stop _ next =>
     rcases next with gap | ⟨_,_,plan,need,same,bad,rest⟩
-    · cases gap with
-      | binding gap plain unpack miss loc kind =>
-        exact .inl ⟨_,_,_,_,_,_,_,first,body,prior,stop,.binding gap plain unpack miss loc kind⟩
+    · exact (gap.impossible selected).elim
     exact VisitStart.pending (.statement first body prior stop plan need same) hc selected bad rest
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

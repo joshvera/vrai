@@ -174,18 +174,43 @@ positional constructor at the same child cannot pass the checker. -/
   let path : _root_.Surface.Path := ⟨[⟨"pair",12,16⟩],⟨12,16⟩⟩
   let rhs := Expr.mk (.call (.mk (.path path) path.span) []) ⟨12,18⟩
   let pat := Pattern.mk (.tuple [drawName,.mk .wild ⟨8,9⟩]) ⟨4,10⟩
-  for mono in [false,true] do
+  let read := Expr.mk (.path ⟨[⟨"x",27,28⟩],⟨27,28⟩⟩) ⟨27,28⟩
+  let body := Block.mk [.require (.mk (.bool true) ⟨0,4⟩) ⟨0,4⟩,
+    .let_ pat none rhs ⟨4,19⟩, .require read ⟨20,28⟩] (.mk (.bool true) ⟨29,33⟩) ⟨0,34⟩
+  let boolTy := fun i => TypeExpr.mk (.path ⟨[⟨"Bool",i,i+4⟩],⟨i,i+4⟩⟩ []) ⟨i,i+4⟩
+  let ret := TypeExpr.mk (.tuple [boolTy 48,boolTy 53]) ⟨47,58⟩
+  let value := Expr.mk (.tuple [.mk (.bool true) ⟨61,65⟩,.mk (.bool false) ⟨66,71⟩]) ⟨60,72⟩
+  let fn : FnItem := ⟨false,.action,⟨"pair",40,44⟩,none,[],ret,.mk [] value ⟨59,73⟩,⟨35,73⟩,[]⟩
+  for (mono,synthetic) in [(false,false),(true,false),(false,true)] do
     let start := { emptyContext.st with
-      within := some "run", inMono := mono
+      within := some "run", inMono := mono, synthetic
+      fnDefs := emptyContext.st.fnDefs.insert "pair" (fn,0)
       callables := emptyContext.st.callables.insert "pair" (.action [] pair) }
-    let .ok ((),st) := (Check.stepStmtAt 20 (.let_ pat none rhs ⟨0,19⟩)).run start
-      | throw <| IO.userError "tuple action failed the step checker"
-    let cx := { emptyContext.toCx with st, key := "run" }
+    let .ok ((),st) := (Check.stepBlockAt 24 body .bool).run start
+      | throw <| IO.userError "tuple action between guards failed the step checker"
+    let cx : BodyLimits.ScanCx := { emptyContext with st, key := "run" }
+    let some (.local_ "x") := BodyLimits.resolved cx ⟨27,28⟩
+      | throw <| IO.userError "later guard lost the destructured action binding"
     let none := BodyLimits.typed cx rhs.sp
       | throw <| IO.userError "positive action probe unexpectedly checked a value"
     let some "pair" := boundKey cx rhs
       | throw <| IO.userError "lost action dispatch at the path span"
-    if mono then
+    let .ok () := visit 24 cx 64 (.block true body)
+      | throw <| IO.userError "checked tuple action did not scan across the later guard"
+    let .ok ((),clash) := (Check.noteRes path.span (.fn "other")).run st
+      | throw <| IO.userError "conflicting name write failed"
+    let .error ⟨.limit .siteConflict,0,"run",⟨12,16⟩,_⟩ :=
+        visit 24 {cx with st := clash} 64 (.block true body)
+      | throw <| IO.userError "conflicting dispatch should stop at the action name"
+    let erased := if mono || synthetic then
+        {st with monoRes := st.monoRes.erase ("run",0,12,16)}
+      else {st with resAt := st.resAt.erase (0,12,16)}
+    let none := boundKey {cx.toCx with st := erased} rhs
+      | throw <| IO.userError "deleting the name kept the action dispatch"
+    let .error ⟨.limit .unclassifiedIntrinsic,0,"run",⟨12,16⟩,"pair"⟩ :=
+        visit 24 {cx with st := erased} 64 (.block true body)
+      | throw <| IO.userError "an unresolved pair call should stop before destructuring"
+    if mono || synthetic then
       let none := boundKey { cx with key := "other" } rhs
         | throw <| IO.userError "another owner inherited the specialized action"
     let pureOnly := { st with callables := st.callables.insert "pair" (.fn [] pair) }
@@ -2387,6 +2412,14 @@ end Bindings
     ``BodyLimits.Failure.Maps.run, ``BodyLimits.Failure.picksRun,
     ``PickLimit.rejects, ``picksFailure, ``lastPick,
     ``bindingKnown, ``stepKnown, ``suffixKnown, ``RootAt.checkedSuffix, ``RootAt.knownLet,
+    ``ProbeAt.later,
+    ``beforeOwner,
+    ``annotationOwner,
+    ``probeOwner,
+    ``ProbeAt.ownerAt,
+    ``ProbeAt.resolved,
+    ``ProbeGap.impossible,
+    ``Requirements.CallTarget.noFrontier,
     ``letSlot, ``RootAt.typedOrProbe, ``predicateRhs, ``ProbeAt.signature, ``ProbeAt.gap,
     ``BodyHistory.Slots.visitKeys, ``BodyHistory.Slots.sameVisit, ``BodyHistory.Slots.ordinaryExcludes,
     ``BodyHistory.Slots.ordinaryRoot, ``BodyHistory.Slots.fromOrdinarySlot,
