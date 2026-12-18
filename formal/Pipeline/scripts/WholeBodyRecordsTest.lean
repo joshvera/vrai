@@ -2062,6 +2062,16 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   here.converted roots trivial frames hit
     ((here.markedField roots scan hit child).resolve_left stored)
 
+-- Changing the parent marker cannot expose a conversion for a
+-- nominal receiver, even if the receiver is a computed value.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e f s w raw mid result after fuel Γ c τ depth k v σ id}
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (base : ProjectionBase c d b e v mid depth k σ) (ty : v.ty = .def_ id) :
+    ({c with met := some (c.unit,s.lo,s.hi)} : Cx).wantAtRec c.unit e.sp = none :=
+  here.receiverPlain roots frames base ty
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3897,6 +3907,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``componentBudget, ``fieldBudget,
     ``Visit.fieldBranch,
     ``Visit.projectStored, ``projectionBase, ``Visit.markedField,
+    ``ValuePath.slotOverlap, ``Visit.slotPair, ``Visit.receiverPlain,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

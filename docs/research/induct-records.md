@@ -2661,6 +2661,15 @@ translation at the parent marker, without a field index or a
 translation of the projection. The control reconstructs the full
 converted field from that smaller call.
 
+## Checkpoint 242
+
+The same conversion-pair proof now follows a protected child slot.
+`Visit.receiverPlain` uses the receiver's checker run and the
+field edge to exclude a nominal conversion inside a converted
+projection. It uses the enclosing visit without manufacturing a
+plain `ValuePath` for the receiver. The ordinary frame remains
+the shared prerequisite.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

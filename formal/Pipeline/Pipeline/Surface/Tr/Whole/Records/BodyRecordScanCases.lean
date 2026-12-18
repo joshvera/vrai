@@ -133,16 +133,17 @@ def StructFrames (st : St) : Prop :=
   OrdinarySlotFrame st (fun z u sp => z.tyAt.get? (u,sp.lo,sp.hi)) ∨
   OrdinarySlotFrame st (fun z u sp => z.wantAt.get? (u,sp.lo,sp.hi))
 
-/-- The effective type and destination form a checked conversion
-pair. The only possible mismatch would change both ordinary slots. -/
-theorem Visit.conversionPair {t dst}
+/-- A child recording remains tied to the same checked path even
+when the translation context is about to change its marker. -/
+theorem Visit.slotPair {t dst u} {x : SExpr}
     (here : Visit rs d b e w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
-    (frames : StructFrames st) (hit : c.wantAtRec c.unit e.sp = some dst)
-    (read : c.checkTy e.sp = .ok t) : ConversionPair t dst := by
-  apply (here.conversionSources.pairOrCrossed here.site read hit).resolve_right
+    (frames : StructFrames st) (slot : ValueSlot x u (d+2) b e w)
+    (site : BodyLimits.site c x.sp = .ok ()) (hit : c.wantAtRec c.unit x.sp = some dst)
+    (read : c.checkTy x.sp = .ok t) : ConversionPair t dst := by
+  apply (here.conversionSources.pairOrCrossed site read hit).resolve_right
   rintro ⟨specific,_,ordinary,want⟩
-  have overlap := here.typeOverlap selected kind specific ordinary
+  have overlap := here.path.slotOverlap selected kind slot specific ordinary
   rw [here.finalState] at overlap want ordinary
   obtain ⟨_,_,hc⟩ := here.checked
   obtain ⟨h⟩ := BodyHistory.checkedHistory hc
@@ -151,6 +152,31 @@ theorem Visit.conversionPair {t dst}
   rcases frames with types | destinations
   · exact typed (types ph _ _ src calls direct)
   · exact wanted (destinations ph _ _ src calls direct)
+
+/-- The effective type and destination form a checked conversion
+pair. The only possible mismatch would change both ordinary slots. -/
+theorem Visit.conversionPair {t dst}
+    (here : Visit rs d b e w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
+    (frames : StructFrames st) (hit : c.wantAtRec c.unit e.sp = some dst)
+    (read : c.checkTy e.sp = .ok t) : ConversionPair t dst := by
+  exact here.slotPair selected kind frames (ValueSlot.here here.effective) here.site hit read
+
+/-- Nominal receivers cannot carry a second conversion under the
+parent's marker. The field edge supplies the recorded slot. -/
+theorem Visit.receiverPlain {x : SExpr} {f v id σ k}
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (base : ProjectionBase c d b x v mid depth k σ) (ty : v.ty = .def_ id) :
+    c.wantAtRec c.unit x.sp = none := by
+  cases hit : c.wantAtRec c.unit x.sp with
+  | none => rfl
+  | some dst =>
+    obtain ⟨a,same,job,_⟩ := contextOf (scanCx c)
+    have site := scannedValueSite same ((job _ _ _).mpr base.scan)
+    have read : c.checkTy x.sp = .ok (.def_ id) := by rw [Cx.checkTy,base.read,ty]; rfl
+    have pair := here.slotPair selected trivial frames (ValueSlot.here base.run).field site hit read
+    exact (nominalSource pair.source).elim
 
 /-- Translation needs the destination's layout at this visit. The
 checker permits distinct source and destination types at that layout. -/

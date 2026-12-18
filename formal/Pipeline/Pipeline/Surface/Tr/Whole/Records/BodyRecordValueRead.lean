@@ -265,6 +265,16 @@ theorem Visit.noShadow {raw result : V} {mid after : St} {τ : Ty}
     ∀ site, c.st.monoRes.get? (c.key,site) = none :=
   (throughPath selected here.path kind (ValueSlot.here here.effective)).2.1 ordinary
 
+/-- Keep both lookup addresses for a child through its enclosing
+visit. This also applies when translation has marked the parent. -/
+theorem ValuePath.slotOverlap (path : ValuePath rs Γ c d b e w n)
+    (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
+    (slot : ValueSlot x u d b e w)
+    (specific : c.st.monoTy.get? (c.key,c.unit,x.sp.lo,x.sp.hi) ≠ none)
+    (ordinary : c.st.tyAt.get? (c.unit,x.sp.lo,x.sp.hi) ≠ none) :
+    BodyExpr.Registry.FormulaOverlap c.st c.key c.unit x.sp :=
+  (throughPath selected path kind slot).2.2 specific ordinary
+
 /-- A specialized type can mask an ordinary type only in the queued
 formula case. This is the overlap relevant to a conversion lookup,
 which can fall back independently of the type lookup. -/
@@ -274,7 +284,7 @@ theorem Visit.typeOverlap {raw result : V} {mid after : St} {τ : Ty}
     (specific : c.st.monoTy.get? (c.key,c.unit,e.sp.lo,e.sp.hi) ≠ none)
     (ordinary : c.st.tyAt.get? (c.unit,e.sp.lo,e.sp.hi) ≠ none) :
     BodyExpr.Registry.FormulaOverlap c.st c.key c.unit e.sp :=
-  (throughPath selected here.path kind (ValueSlot.here here.effective)).2.2 specific ordinary
+  here.path.slotOverlap selected kind (ValueSlot.here here.effective) specific ordinary
 
 /-- Expected-value conversion can change the type slot. Compatibility
 keeps its layout equal to the checked result at the selected node. -/
