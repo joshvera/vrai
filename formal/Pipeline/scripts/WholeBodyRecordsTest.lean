@@ -2763,14 +2763,15 @@ open TypedTLA in
 example {st : Check.St} {rs : BodyLimits.RequestRoots st}
     {d b e w fuel Γ k xs next rest binds body} {ctor : Families.Matching.Constructor} (p : Ty) {c : Cx} (ty : Ty)
     (source : ValuePath rs Γ c d b e w fuel)
+    (selected : BodyLimits.roots st = .ok rs)
     (pick : ctorArm ctor.1 (ctor.2.map c.patternField) k xs = .ok (binds,body)) :
     let env := Γ.extend (generated "m") (Families.Matching.sum (next::rest))
     BodyStmt.Preserves c Γ (env.extend (generated "p") ty) ∧
       BodyStmt.Preserves c Γ (env.extend (generated "ignore") ty) := by
   have skipped := ValueChain.next (ValueChain.start (Γ := Γ) (c := c) (xs := xs)
     (cs := (ctor,p)::next::rest)) pick
-  exact ⟨skipped.keep (mark := c.met) source rfl (.inr rfl) ty,
-    skipped.keep (mark := c.met) source rfl (.inl rfl) ty⟩
+  exact ⟨skipped.keep (mark := c.met) source selected rfl (.inr rfl) ty,
+    skipped.keep (mark := c.met) source selected rfl (.inl rfl) ty⟩
 
 -- A named pattern can visit the second field first.
 open TypedTLA in
@@ -2815,6 +2816,15 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     (here.payloadChildren selected rfl (by omega) flat) retry
   intro _ i a z v u σ eq sub test
   exact (go (by omega) sub (by omega) test).1
+
+-- A nested computed update can translate a match two levels down.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e w fuel Γ} {c : Cx}
+    (source : ValuePath rs Γ c d b e w fuel)
+    (selected : BodyLimits.roots st = .ok rs) :
+    c.deeper.deeper.temp "ms" ∉ c.live ∧ BodyExpr.MatchScope c.deeper.deeper := by
+  have space := source.matchSpace selected
+  exact ⟨space.unused _,space.deeper.deeper.scope⟩
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -4478,6 +4488,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ScanCases.matchTerm,
     ``ValueChain.payloadRow,
     ``ValueChain.keep,
+    ``ValuePath.matchSpace,
     ``ValueChain.payloadFrame,
     ``Visit.armTrace,
     ``Visit.payloadChildren,

@@ -3067,6 +3067,13 @@ reverse visibility directly to the pending flat branch. The marked
 scan supplies the payload budget after conversion and two dispatch
 steps. General body translation remains a premise for both strategies.
 
+## Checkpoint 301
+
+`ValuePath.matchSpace` transports the statement lane's freshness
+and tag evidence through marked children and computed overrides. A
+control reserves the match temporary two levels down. Flat read
+preservation now delegates to `BodyExpr.ChainEnv.keep`.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -784,33 +784,37 @@ theorem ValueChain.payloadRow {caller : Cx} {mark xs v u cs pts env ctor p rest 
       (by omega) table flat mem hit
   exact ⟨pat,pos,a,m,hint,last,member,pick,row,writes,out,back before⟩
 
-private theorem ValuePath.flatSpace (path : ValuePath rs Γ c d b e w fuel) :
-    BodyStmt.Separate c ∧ ∀ role ∈ ["m","ignore","p"], generated role ∉ c.live := by
+theorem ValuePath.matchSpace (path : ValuePath rs Γ c d b e w fuel)
+    (selected : BodyLimits.roots st = .ok rs) : BodyStmt.MatchSpace c := by
   induction path with
   | predicate site | returned site _ _ | rhs site _ | guard site =>
-    exact ⟨site.path.separate,site.path.matchFresh.2⟩
-  | scrutinee _ _ ih | field _ _ _ ih | markedField _ _ _ ih
-  | getter _ _ _ ih | markedGetter _ _ _ ih | computed _ _ _ _ ih
-  | component _ _ ih | markedComponent _ _ ih | firstField _ _ _ _ _ ih
-  | written _ _ _ ih | spread _ _ _ ih | element _ _ _ _ ih => exact ih
+    obtain ⟨_,_,hc⟩ := site.checked
+    obtain ⟨history⟩ := BodyHistory.checkedHistory hc
+    exact site.matchScope (by rw [site.finalState]; exact BodyStmt.MatchRhs.Tags.checked hc)
+      (site.path.matchBounds history selected).1
+  | computed _ _ _ _ ih => exact ih.deeper
+  | scrutinee _ _ ih | markedField _ _ _ ih | markedGetter _ _ _ ih
+  | markedComponent _ _ ih | element _ _ _ _ ih =>
+    exact ⟨ih.tags,ih.unit,⟨ih.scope.active,ih.scope.separate,ih.scope.spare,
+      ih.scope.self,ih.scope.locals,ih.scope.flat⟩,ih.unused⟩
+  | _ => assumption
 
 /-- Sum suffixes and the selected payload preserve all caller reads,
 even below a computed spread with its own temporary. -/
 theorem ValueChain.keep {caller : Cx} {mark xs cs env tail k} {role : String}
     (source : ValuePath rs Γ caller d b e w fuel)
+    (selected : BodyLimits.roots st = .ok rs)
     (context : c = {caller with met := mark})
     (path : ValueChain c k xs Γ cs env tail)
     (kind : role = "ignore" ∨ role = "p") (ty : Ty) :
     BodyStmt.Preserves c Γ (env.extend (generated role) ty) := by
-  intro x live
-  have free : ∀ r ∈ ["m","ignore","p"], x ≠ generated r := by
-    intro r mem eq
-    rw [context] at live
-    exact source.flatSpace.2 r mem (eq ▸ live)
-  rw [TyEnv.extend,ite_eq_right (free role (by rcases kind with rfl | rfl <;> simp))]
-  induction path with
-  | start => rfl
-  | next _ _ ih => rw [TyEnv.extend,ite_eq_right (free "m" (by simp)),ih]
+  have chain : BodyExpr.ChainEnv Γ env := by
+    induction path with
+    | start => exact .root
+    | next _ _ ih => exact .next ih
+  have scope := (source.matchSpace selected).scope
+  subst c
+  exact chain.keep (c := caller) scope role kind ty
 
 private theorem Visit.rowFrame {caller : Cx} {mark xs v u pat body a m hint}
     (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ caller τ)
@@ -850,11 +854,11 @@ theorem ValueChain.payloadFrame {caller : Cx} {mark xs v u cs pts env ctor p res
   obtain ⟨pat,pos,a,m,hint,last,_,_,row,writes,out,back⟩ :=
     path.payloadRow selected here context fits expr table flat hit
   have frame := here.rowFrame context expr row
-  have sep : BodyStmt.Separate c := by rw [context]; exact here.path.flatSpace.1
+  have sep : BodyStmt.Separate c := by rw [context]; exact (here.path.matchSpace selected).scope.separate
   have state : c.st = st := by rw [context]; exact here.finalState
   let role := if binds.isEmpty then "ignore" else "p"
   have kind : role = "ignore" ∨ role = "p" := by unfold role; split <;> simp
-  have keep := path.keep here.path context kind p
+  have keep := path.keep here.path selected context kind p
   have read : env.extend (generated role) p (generated role) = some (Front.tupTy ts) := by
     cases ts <;> simp [TyEnv.extend,slot,Front.payloadTy,Front.tupTy]
   obtain ⟨ready,installed,same⟩ :=
