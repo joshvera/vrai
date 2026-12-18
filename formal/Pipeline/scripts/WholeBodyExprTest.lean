@@ -798,6 +798,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantRegion.assignment,
     ``ConstantPath.recorded,
     ``ConstantPath.alias,
+    ``ConstantPath.recording,
     ``BodyUse.constantRecording,
     ``constantOfReady,
     ``immediateBits,

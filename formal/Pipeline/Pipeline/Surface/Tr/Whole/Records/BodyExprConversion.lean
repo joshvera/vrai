@@ -355,6 +355,49 @@ def ConstantSource (c : Cx) (sp : Span) (result : Check.Ty) : Prop :=
     ∀ dst, BodyLimits.site c sp = .ok () → c.wantAtRec c.unit sp = some dst →
       BodyRecords.ConversionPair src dst
 
+/-- A recursive alias changes the scan unit and constant stack. The
+recording depends only on the committed visit, state and caller key. -/
+theorem ConstantPath.recording {q : BodyLimits.ScanCx} {key item value}
+    {g model} {h : History g model st} {phase : Phases h} {i job}
+    (visit : BodyLayout.ConstantRows.Visit st phase.declared key item value)
+    (selected : BodyLimits.roots st = .ok rs) (assigned : item.value = some value)
+    (caller : At h i job) (state : q.st = st) (callerKey : q.key = job.key)
+    (coercions : CoercionsTyped st) :
+      ConstantRegion (BodyLayout.PathVisit.home q key item)
+        (BodyLayout.ConstantRows.entering visit.before item) visit.after value true ∧
+      ConstantPairs (BodyLayout.PathVisit.home q key item) value ∧
+      ConstantSource (BodyLayout.PathVisit.home q key item) value.sp visit.result.ty ∧
+      (Front.lay st Front.layDepth (visit.before.constTys.get! key) = some τ →
+        RecordedLayout (BodyLayout.PathVisit.home q key item) value.sp τ) := by
+  let home := BodyLayout.PathVisit.home q key item
+  obtain ⟨t,read,ok⟩ := visit.finalTyped (c := home) selected assigned caller state callerKey rfl
+  have pairs : ConstantPairs home value := by
+    intro y src dst cost site readAt want
+    have valid : BodyRecords.ConversionSources home.st := by
+      change BodyRecords.ConversionSources q.st
+      rw [state]
+      exact BodyRecords.checkedSources h
+    have source : home.toCx.checkTy y.sp = .ok src := by
+      rw [Cx.checkTy,readAt]; rfl
+    apply (valid.pairOrCrossed site source want).resolve_right
+    rintro ⟨shadow,_⟩
+    obtain ⟨job,pos,hit⟩ := Option.bind_eq_some_iff.mp caller.position
+    apply shadow
+    change q.st.monoTy.get? (q.key,item.valueUnit,y.sp.lo,y.sp.hi) = none
+    rw [state,callerKey]
+    exact visit.valueLookup selected assigned cost (List.mem_of_getElem? pos) hit
+  have typed : CoercionsTyped home.st := by
+    change CoercionsTyped q.st
+    rw [state]
+    exact coercions
+  refine ⟨ConstantRegion.assignment visit selected assigned caller state callerKey rfl typed,
+    pairs,⟨t,read,ok,fun _ site => pairs (y := value) (fun n => costRoot n value) site read⟩,?_⟩
+  intro layout
+  obtain ⟨_,_,_,_,trace⟩ := traceExpr visit.run
+  change (BodyLimits.typed home value.sp >>= Front.lay q.st Front.layDepth) = some τ
+  rw [read,state]
+  exact (compatibleLayout ok).trans (trace.expectedLayout.trans layout)
+
 /-- A constant read uses the committed assignment, even on a cache
 hit. Its recording was made in the value unit and is visible under
 this particular caller key, including for a specialized caller. -/
@@ -378,34 +421,8 @@ theorem BodyUse.constantRecording {q : BodyLimits.ScanCx} {key item value}
   obtain ⟨visit⟩ := BodyLayout.ConstantRows.committed phase found assigned
   have state := (congrArg Cx.st same).trans here.finalState
   have callerKey := (congrArg Cx.key same).trans owner
-  let home := BodyLayout.PathVisit.home q key item
-  obtain ⟨t,read,ok⟩ := visit.finalTyped (c := home) here.selected assigned caller state callerKey rfl
-  have pairs : ConstantPairs home value := by
-    intro y src dst cost site readAt want
-    have valid : BodyRecords.ConversionSources home.st := by
-      change BodyRecords.ConversionSources q.st
-      rw [state]
-      exact BodyRecords.checkedSources h
-    have source : home.toCx.checkTy y.sp = .ok src := by
-      rw [Cx.checkTy,readAt]; rfl
-    apply (valid.pairOrCrossed site source want).resolve_right
-    rintro ⟨shadow,_⟩
-    obtain ⟨job,pos,hit⟩ := Option.bind_eq_some_iff.mp caller.position
-    apply shadow
-    change q.st.monoTy.get? (q.key,item.valueUnit,y.sp.lo,y.sp.hi) = none
-    rw [state,callerKey]
-    exact visit.valueLookup here.selected assigned cost (List.mem_of_getElem? pos) hit
-  have typed : CoercionsTyped home.st := by
-    change CoercionsTyped q.st
-    rw [state]
-    exact Coercion.checked checked
-  refine ⟨_,_,h,phase,visit,ConstantRegion.assignment visit here.selected assigned caller state callerKey rfl typed,
-    pairs,⟨t,read,ok,fun _ site => pairs (y := value) (fun n => costRoot n value) site read⟩,?_⟩
-  intro layout
-  obtain ⟨_,_,_,_,trace⟩ := traceExpr visit.run
-  change (BodyLimits.typed home value.sp >>= Front.lay q.st Front.layDepth) = some τ
-  rw [read,state]
-  exact (compatibleLayout ok).trans (trace.expectedLayout.trans layout)
+  exact ⟨_,_,h,phase,visit,ConstantPath.recording visit here.selected assigned caller
+    state callerKey (Coercion.checked checked)⟩
 
 /-- A non-immediate assignment reaches the ordinary value scan.
 The destination itself may still require a nested Nat conversion.
