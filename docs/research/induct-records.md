@@ -1687,6 +1687,19 @@ control visits a match after a shorthand in a named literal and
 checks survival across the suffix and final path write. The shared
 statement judgments and checker lemmas are unchanged.
 
+## Checkpoint 108
+
+`Visit.namedReady` consumes the complete checked payload, including
+the resolution write after its last field. The shared indexed induction
+now closes ordinary values, immediate bitvectors and nested conversions
+in the caller's scope. The row proof also accepts direct local shorthands.
+
+`scannedStruct` uses this result whenever the payload declaration has
+unique field names and the supplied row is direct. The gate exercises
+arbitrary written payloads without any field translation premise. The
+remaining tasks include deriving payload field uniqueness from the
+checker history and handling the remaining shorthand branches.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

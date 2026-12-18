@@ -461,11 +461,11 @@ theorem ExplicitSite.visit {σ : Ty} {j : Nat}
 
 /-- Merge explicit destinations and local shorthands in declaration
 order. Only missing entries need an inherited projection. -/
-theorem RecordScan.checkedRow {ts : List Ty} {name : String}
+theorem RecordScan.checkedRow {ts : List Ty}
     {term : Option (Tm Φ Γ (Front.tupTy ts))}
     (scan : RecordScan depth k c fs gs base)
-    (layout : Layout c s id name fs ts) (slots : BodyStmt.Guard.Layouts c (fs.map (·.ty)) ts)
-    (scope : BodyEntry.Scope b Γ c) (start : RowStart d p args b a)
+    (mappedFields : fs.mapM (c.lay ·.ty) = .ok ts) (slots : BodyStmt.Guard.Layouts c (fs.map (·.ty)) ts)
+    (scope : BodyEntry.Scope b Γ c) (scopeEq : a.body = b.body)
     (rows : RowChecks d fs a gs m) (finish : RowFinish d id fs gs m base mid)
     (spread : term.isSome = base.isSome)
     (children : FieldValues d depth k Φ Γ c a m fs gs)
@@ -479,7 +479,7 @@ theorem RecordScan.checkedRow {ts : List Ty} {name : String}
     exact ⟨σ,by rw [Cx.lay,lay]; rfl,hit⟩
   obtain ⟨us,mapped,length,_⟩ := BodyLayout.batch
     (f := fun f : Check.Field => c.lay f.ty) (P := fun i σ => ts[i]? = some σ) types
-  rw [layout.types] at mapped
+  rw [mappedFields] at mapped
   cases mapped
   refine suppliedRow scope length.symm ?_
   intro i f σ field ty
@@ -493,7 +493,8 @@ theorem RecordScan.checkedRow {ts : List Ty} {name : String}
     rw [spread,eq]; rfl
   | some entry =>
     obtain ⟨x,_ | e⟩ := entry
-    · exact ⟨rows.checkedLocalShort start (firstDeclaration names mem) found lay (locals mem found),
+    · exact ⟨rows.localShort scopeEq (fieldScopes d gs) (firstDeclaration names mem) found lay
+        (locals mem found),
         scan.shortRoom (List.mem_of_find?_eq_some found)⟩
     obtain ⟨pre,rest,u,v,g,sc,pos,first,decl,check,last,same,child,dest⟩ :=
       scan.written (f := f) rows found
@@ -525,7 +526,7 @@ theorem RecordScan.computedUpdate {ts : List Ty} {name : String}
     ⟨layout.plain,layout.ty,layout.lay,layout.decl,layout.types⟩
   obtain ⟨bound,read⟩ := freshRead (Φ := Φ) (Γ := Γ) (τ := Front.tupTy ts) (c.temp "base")
   obtain ⟨_,written⟩ := deeper.checkedRow (term := some bound)
-    lay slots scope start rows finish rfl children names locals
+    lay.types slots scope start.scope.1 rows finish rfl children names locals
   exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
     ⟨_,Families.Records.computed layout child nonvar read written p args⟩
 

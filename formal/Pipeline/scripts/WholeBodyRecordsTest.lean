@@ -340,6 +340,28 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   cases fields
   exact finish (k := 0) .nil
 
+-- All written payloads use the smaller induction, including when
+-- their source order differs from the constructor declaration.
+example {st b a u m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty} {raw result : Check.V}
+    {d depth n fuel id i : Nat} {p args gs s w cs}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs none) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.struct p args gs none) s)))
+    (smaller : SmallerValues rs Φ Γ c (d+1))
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (ctor : (Check.resolveCtorAt d p w).run a = .ok (some (.def_ id,i),u))
+    (ctors : (Check.variantCtors (.def_ id)).run u = .ok (cs,u))
+    (rows : RowChecks d (cs.getD [])[i]!.fields u gs m)
+    (complete : CompleteRow (cs.getD [])[i]!.fields gs)
+    (note : (Check.noteRes p.span (.ctor (.def_ id) i)).run m = .ok ((),mid))
+    (names : ((cs.getD [])[i]!.fields.map (·.name)).Nodup)
+    (written : AllExplicit gs) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs none) s) τ :=
+  here.namedReady selected plain fits scan smaller ty start ctor ctors rows complete note names
+    (.inl written)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2020,6 +2042,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``PartsAt.tuple,
     ``Visit.otherFields,
     ``Visit.indexedFields,
+    ``Visit.indexedOther, ``Visit.namedReady,
     ``PartsAt.ofScan,
     ``ExplicitSite.boolean, ``ExplicitSite.sameDeclaration, ``closeExplicit, ``BooleanFields.explicit, ``BooleanFields.children,
     ``RecordScan.explicitRow, ``scannedExplicit,

@@ -128,8 +128,8 @@ theorem scannedLocalRow
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs none) s) τ := by
   obtain ⟨_,ts,rfl,layout,slots⟩ := here.structLayout selected plain ty decl rows (.whole full)
   obtain ⟨k,rfl,pass⟩ := structBudget layout scan
-  obtain ⟨_,written⟩ := pass.checkedRow (term := (none : Option (Tm Φ Γ (Front.tupTy ts))))
-    layout slots here.frame.scope start rows (.whole full) rfl
+  obtain ⟨_,written⟩ := pass.checkedRow (id := id) (term := (none : Option (Tm Φ Γ (Front.tupTy ts))))
+    layout.types slots here.frame.scope start.scope.1 rows (.whole full) rfl
     (closeWritten here plain fits smaller ty (.record start decl (.whole full)) other) names locals
   exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
     ⟨_,Families.Records.construct layout written p args⟩
@@ -159,8 +159,8 @@ theorem scannedLocalUpdate {spread : SExpr}
   cases finish with
   | update check =>
     obtain ⟨term,_,run,isVar⟩ := child check (pass.2 _ rfl)
-    obtain ⟨_,written⟩ := pass.checkedRow (term := some term)
-      layout slots here.frame.scope start rows (.update check) rfl
+    obtain ⟨_,written⟩ := pass.checkedRow (id := id) (term := some term)
+      layout.types slots here.frame.scope start.scope.1 rows (.update check) rfl
       (closeWritten here plain fits smaller ty (.record start decl (.update check)) other) names locals
     exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
       ⟨_,Families.Records.update layout run isVar written p args⟩
@@ -335,6 +335,22 @@ theorem Visit.publications
   rw [here.finalState]
   exact checkedPublications history
 
+/-- With unique field names the same smaller induction covers written
+entries for both struct and constructor rows in the caller's scope. -/
+theorem Visit.indexedOther {k : Nat}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none) (fits : k+2 ≤ fuel)
+    (smaller : SmallerValues rs Φ Γ c (d+1))
+    (ty : raw.ty = .def_ id) (route : FieldRoute d b p args gs w id base fs a m mid)
+    (names : (fs.map (·.name)).Nodup) :
+    OtherFields d depth k Φ Γ c a m fs gs := by
+  intro f g x e σ site lay
+  refine here.otherFields selected ty route names rfl ?_ site lay
+  intro f' g' x' e' σ' j hit slot cost value
+  obtain ⟨i,u,r,q,v,z,level,_,sub⟩ := hit.visit here plain ty route slot (by omega) value
+  exact smaller (by omega) sub (by omega) value
+
 /-- Once the checker and the translator agree on field declarations,
 the smaller induction supplies every written field, independent of
 the result of translating the base. -/
@@ -351,13 +367,9 @@ theorem Visit.indexedFields
   obtain ⟨_,_,eq,layout,_⟩ := here.structLayout selected plain ty decl rows finish
   obtain ⟨k,rfl,_⟩ := structBudget layout scan
   have names := (here.publications layout.decl).names
-  have ordinary : OtherFields d (depth-1) k Φ Γ c a m fs gs := by
-    intro f g x e σ site lay
-    refine here.otherFields selected ty (.record start decl finish) names rfl ?_ site lay
-    intro f' g' x' e' σ' j hit slot cost value
-    obtain ⟨i,u,r,q,v,z,level,_,sub⟩ :=
-      hit.visit here plain ty (.record start decl finish) slot (by omega) value
-    exact smaller (by omega) sub (by omega) value
+  have ordinary : OtherFields d (depth-1) k Φ Γ c a m fs gs :=
+    here.indexedOther (depth := depth-1) selected plain fits smaller ty
+      (.record start decl finish) names
   cases base with
   | none => exact @ordinary
   | some spread =>
@@ -585,6 +597,41 @@ def DirectRow (b : St) (fs : List Check.Field) (gs : Entries) : Prop :=
     ∀ {f : Check.Field} {x}, f ∈ fs →
       gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f
 
+/-- The checked payload row is consumed in declaration order. A written
+entry uses its exact position in the source list, including when a
+shorthand or another nested expression precedes it. -/
+theorem Visit.namedReady {u i cs}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs none) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs none) s)))
+    (smaller : SmallerValues rs Φ Γ c (d+1))
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (ctor : (Check.resolveCtorAt d p w).run a = .ok (some (.def_ id,i),u))
+    (ctors : (Check.variantCtors (.def_ id)).run u = .ok (cs,u))
+    (rows : RowChecks d (cs.getD [])[i]!.fields u gs m)
+    (complete : CompleteRow (cs.getD [])[i]!.fields gs)
+    (note : (Check.noteRes p.span (.ctor (.def_ id) i)).run m = .ok ((),mid))
+    (names : ((cs.getD [])[i]!.fields.map (·.name)).Nodup)
+    (direct : DirectRow b (cs.getD [])[i]!.fields gs) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs none) s) τ := by
+  obtain ⟨read,lookup⟩ := here.namedRead selected scan ty start ctor ctors rows note
+  obtain ⟨ts,fields,slots,finish⟩ := here.namedLayout (Φ := Φ) selected plain ty read lookup
+  obtain ⟨k,rfl,pass⟩ := namedBudget plain (here.readDef selected trivial ty) lookup scan
+  have route : FieldRoute d b p args gs w id none (cs.getD [])[i]!.fields u m mid :=
+    .named start ctor ctors complete note
+  have other : OtherFields d (depth-1) k Φ Γ c u m (cs.getD [])[i]!.fields gs :=
+    here.indexedOther (depth := depth-1) selected plain fits smaller ty route names
+  have children : FieldValues d (depth-1) k Φ Γ c u m (cs.getD [])[i]!.fields gs :=
+    closeWritten here plain fits smaller ty route other
+  obtain ⟨xs,written⟩ := pass.checkedRow (id := id) (term := (none : Option (Tm Φ Γ (Front.tupTy ts))))
+    fields slots here.frame.scope route.before.2.1 rows (.whole complete) rfl children names (by
+      intro f x mem found
+      rcases direct with all | locals
+      · exact (all x (List.mem_of_find?_eq_some found)).elim
+      exact locals mem found)
+  exact finish written
+
 /-- Direct rows consume smaller values. Other shorthands and named
 payloads retain the actual constructor choice and final checker state. -/
 structure StructInputs (d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty)
@@ -601,6 +648,7 @@ structure StructInputs (d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty
     (Check.noteRes p.span (.ctor (.def_ id) i)).run m = .ok ((),mid) →
     c.resAtRec c.unit p.span = some (.ctor (.def_ id) i) →
     c.literalCtor (.def_ id) (c.resAtRec c.unit p.span) = some (i,(cs.getD [])[i]!.fields) →
+    ¬ (((cs.getD [])[i]!.fields.map (·.name)).Nodup ∧ DirectRow b (cs.getD [])[i]!.fields gs) →
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ
 
 theorem scannedStruct
@@ -649,11 +697,15 @@ theorem scannedStruct
     | update check =>
       exact scannedLocalSpread here selected plain fits scan smaller rfl start decl rows
         (.update check) names locals supplied
-  | variant start ctor ctors rows complete note =>
+  | @variant a t i u cs m _ start ctor ctors rows complete note =>
     have payload := here.namedPayload selected start ctor ctors rows note
     obtain ⟨id,rfl⟩ := here.namedOwner selected scan rfl payload
+    by_cases direct : ((cs.getD [])[i]!.fields.map (·.name)).Nodup ∧
+        DirectRow b (cs.getD [])[i]!.fields gs
+    · exact here.namedReady selected plain fits scan smaller rfl start ctor ctors rows complete
+        note direct.1 direct.2
     obtain ⟨read,lookup⟩ := here.namedRead selected scan rfl start ctor ctors rows note
-    exact inputs.variant rfl rfl start ctor ctors rows complete unique note read lookup
+    exact inputs.variant rfl rfl start ctor ctors rows complete unique note read lookup direct
 
 /-- An inferred specialization has the same origin at the end of the
 checked history. The expected type at the visit supplies the bound
@@ -709,7 +761,7 @@ theorem Visit.recordInputs {name}
     rw [decl] at same
     cases same
     exact (bad direct).elim
-  · intro a j i u cs m _ tag _ _ _ _ _ _ _ read lookup
+  · intro a j i u cs m _ tag _ _ _ _ _ _ _ read lookup _
     rw [read] at lookup
     rw [tag] at ty
     cases ty
