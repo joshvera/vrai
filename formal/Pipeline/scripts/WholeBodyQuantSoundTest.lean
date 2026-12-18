@@ -1397,6 +1397,16 @@ private theorem optionalPairPower {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : T
   | [_,_] => rfl
   | [] | [_] | _ :: _ :: _ :: _ => simp at two
 
+/-- Distinct field layouts expose both association and visitation
+order. In particular the atom column changes faster than the Boolean. -/
+private theorem threeFieldOrder {Φ : FnTyEnv} {Γ : TyEnv}
+    (a b : Tm Φ Γ .bool) (i : Tm Φ Γ .int) (x y : Tm Φ Γ .atom) :
+    (product [[⟨.bool,a⟩,⟨.bool,b⟩],[⟨.int,i⟩],[⟨.atom,x⟩,⟨.atom,y⟩]]).mapM
+      (Listed.recordRow [.bool,.int,.atom] (.pair .bool (.pair .int .atom))) =
+      .ok [Tm.pair a (Tm.pair i x),Tm.pair a (Tm.pair i y),
+           Tm.pair b (Tm.pair i x),Tm.pair b (Tm.pair i y)] := by
+  exact Listed.prependRows [a,b] (Listed.prependRows [i] (Listed.singleRows [x,y]))
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -1470,6 +1480,7 @@ private theorem optionalPairPower {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : T
     ``Listed.optionScan, ``Listed.Values.option, ``saturatedOptionRejected, ``nestedOptionCount,
     ``Listed.Values.optionDomain, ``Listed.Quotable.enumeration, ``optionalKeyChildren,
     ``Listed.Literal.pair, ``Listed.Column.pair, ``optionalPairPower,
+    ``Listed.singleRows, ``Listed.prependRows, ``threeFieldOrder,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

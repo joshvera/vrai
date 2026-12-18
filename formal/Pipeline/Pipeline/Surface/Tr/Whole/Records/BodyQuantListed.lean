@@ -208,6 +208,75 @@ theorem rows (layout : cs.mapM c.lay = .ok ts)
 def recordRow (ts : List Ty) (τ : Ty) (r : List (STm Φ Γ)) : E (Tm Φ Γ τ) := do
   (← tupOf ts r).at? τ "a record's values"
 
+section
+variable {σ : Ty} {rs : List (List (STm Φ Γ))}
+
+/-- The translator packs a one-field tuple as its field, with no
+trailing unit. -/
+theorem singleRows (terms : List (Tm Φ Γ τ)) :
+    (product [terms.map fun x => (⟨τ,x⟩ : STm Φ Γ)]).mapM
+      (recordRow [τ] (Front.tupTy [τ])) = .ok terms := by
+  induction terms with
+  | nil => rfl
+  | cons x xs ih =>
+    have row : recordRow [τ] (Front.tupTy [τ]) [⟨τ,x⟩] = .ok x := by
+      simp only [recordRow,tupOf,List.map_cons,List.map_nil,↓reduceDIte,
+        pure,Except.pure,Bind.bind,Except.bind,Tm.at?]; rfl
+    change (_ :: product [xs.map fun v => (⟨τ,v⟩ : STm Φ Γ)]).mapM _ = _
+    rw [List.mapM_cons,row,ih]; rfl
+
+private theorem pairRow (x : Tm Φ Γ τ) {r : List (STm Φ Γ)} {v : Tm Φ Γ (Front.tupTy (σ::ts))}
+    (tail : recordRow (σ::ts) (Front.tupTy (σ::ts)) r = .ok v) :
+    recordRow (τ::σ::ts) (Front.tupTy (τ::σ::ts)) (⟨τ,x⟩::r) = .ok (Tm.pair x v) := by
+  unfold recordRow tupOf at tail ⊢
+  split at tail
+  · rename_i types
+    rw [dite_eq_left (show (⟨τ,x⟩ :: r).map (·.ty) = τ::σ::ts by rw [List.map_cons,types])]
+    simp only [pure,Except.pure,Bind.bind,Except.bind,Tm.at?,↓reduceDIte] at tail ⊢
+    cases tail
+    cases r with
+    | nil => contradiction
+    | cons y ys => rfl
+  · contradiction
+
+private theorem pairRows (x : Tm Φ Γ τ) {us : List (Tm Φ Γ (Front.tupTy (σ::ts)))}
+    (tail : rs.mapM (recordRow (σ::ts) (Front.tupTy (σ::ts))) = .ok us) :
+    (rs.map (⟨τ,x⟩ :: ·)).mapM (recordRow (τ::σ::ts) (Front.tupTy (τ::σ::ts))) =
+      .ok (us.map (Tm.pair x)) := by
+  induction rs generalizing us with
+  | nil => cases tail; rfl
+  | cons r rs ih =>
+    rw [List.mapM_cons] at tail
+    cases first : recordRow (σ::ts) (Front.tupTy (σ::ts)) r with
+    | error => rw [first] at tail; contradiction
+    | ok v =>
+      rw [first] at tail
+      cases rest : rs.mapM (recordRow (σ::ts) (Front.tupTy (σ::ts))) with
+      | error => rw [rest] at tail; contradiction
+      | ok vs =>
+        rw [rest] at tail
+        cases tail
+        rw [List.map_cons,List.mapM_cons,pairRow x first,ih rest]
+        rfl
+
+/-- Each first-column value visits the entire tail product in order.
+No size guard is required on that tail in isolation. -/
+theorem prependRows (terms : List (Tm Φ Γ τ)) {cols : List (List (STm Φ Γ))}
+    {us : List (Tm Φ Γ (Front.tupTy (σ::ts)))}
+    (tail : (product cols).mapM (recordRow (σ::ts) (Front.tupTy (σ::ts))) = .ok us) :
+    (product ((terms.map fun x => (⟨τ,x⟩ : STm Φ Γ)) :: cols)).mapM
+      (recordRow (τ::σ::ts) (Front.tupTy (τ::σ::ts))) =
+        .ok (terms.flatMap fun x => us.map (Tm.pair x)) := by
+  induction terms with
+  | nil => rfl
+  | cons x xs ih =>
+    change ((product cols).map (⟨τ,x⟩ :: ·) ++
+      product ((xs.map fun v => (⟨τ,v⟩ : STm Φ Γ)) :: cols)).mapM _ = _
+    rw [List.mapM_append,pairRows x tail,ih]
+    rfl
+
+end
+
 theorem records {cols : List (List (STm Φ Γ))} (cells : Cells ts cols) :
     ∃ xs, (product cols).mapM (recordRow ts (Front.tupTy ts)) = .ok xs ∧
       xs.length = (product cols).length := by

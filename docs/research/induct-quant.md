@@ -1,5 +1,13 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 242, pack product rows in the translator’s field order
+
+`Listed.singleRows` keeps the field itself. `Listed.prependRows`
+adds a field to each nonempty tail with the first column outermost,
+without asking for a size check on the tail. A three-field control
+checks the exact order and association of four terms at Boolean,
+integer and atom layouts. The integration audit verified 213 reports.
+
 ## Checkpoint 241, preserve evaluation and distinctness in product order
 
 `Listed.Column.pair` combines columns with the first field as the
