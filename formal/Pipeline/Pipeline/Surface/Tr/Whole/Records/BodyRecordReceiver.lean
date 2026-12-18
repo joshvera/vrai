@@ -250,6 +250,29 @@ theorem scannedLocal
     localValue (Φ := Φ) c.met here.frame seen here.body (by rw [here.finalState,here.rawLayout])
       (here.during selected) (here.midFree selected trivial) scan (.inl plain)
 
+/-- Read an arm-local path at its checked input, after the pattern
+scope has been installed. The suffix begins at the child expression's
+actual exit, including its expected-type check. -/
+theorem localArmValue {v : V}
+    (frame : BodyStmt.Frame b Γ c) (seen : LocalPath b p)
+    (run : (Check.exprAt d (.mk (.path p) s) w).run b = .ok (v,after))
+    (target : Front.lay c.st Front.layDepth v.ty = some τ)
+    (later : During after c.st)
+    (ordinary : (owner after).2 = false → ∀ site, c.st.monoRes.get? (c.key,site) = none)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.path p) s)))
+    (plain : c.wantAtRec c.unit s = none) :
+    ∃ term, trAt (n+1) Φ Γ c τ (.mk (.path p) s) = .ok term := by
+  obtain ⟨i,r,m,_,trace⟩ := BodyExpr.traceExpr run
+  have layout := trace.intrinsicLayout.trans target
+  have post := (bodyInterval trace).trans later
+  have free : (owner m).2 = false → ∀ site, c.st.monoRes.get? (c.key,site) = none := by
+    intro off
+    obtain ⟨_,inner,meet,_⟩ := trace.continuation
+    have same := (expectedOwner meet).trans (innerOwner trace.body inner)
+    exact ordinary ((Prod.mk.inj same).2.trans off)
+  simpa [BodyLimits.Failure.charge,plain] using
+    (localValue (Φ := Φ) c.met frame seen trace.body layout post free scan (.inl plain)).2
+
 /-- The marked projection's smaller local receiver reads the
 resolution at its own path span, before the parent's recording. -/
 theorem Visit.localBase {x v σ k mark parent}

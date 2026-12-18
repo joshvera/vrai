@@ -2873,6 +2873,23 @@ example {a : BodyLimits.ScanCx} {c : Cx} {d k : Nat} {x : Ident}
   subst i
   exact scan
 
+-- Read a pattern local at the smaller expected-type budget.
+open TypedTLA in
+example {Φ : FnTyEnv} {p : _root_.Surface.Path} {s : Span} {a : BodyLimits.ScanCx}
+    {d b Γ c w v after τ depth n}
+    (frame : BodyStmt.Frame b Γ c) (seen : LocalPath b p)
+    (run : (Check.exprAt d (.mk (.path p) s) w).run b = .ok (v,after))
+    (target : Front.lay c.st Front.layDepth v.ty = some τ)
+    (later : BodyHistory.Pass.During after c.st)
+    (free : (BodyLayout.PathVisit.owner after).2 = false →
+      ∀ site, c.st.monoRes.get? (c.key,site) = none)
+    (same : a.toCx = ValueScan.scanCx c)
+    (passed : BodyLimits.Failure.expected depth a n (.mk (.path p) s) = .ok ())
+    (plain : c.wantAtRec c.unit s = none) :
+    ArmAt Φ τ Γ c n (.mk (.path p) s) := by
+  obtain ⟨k,rfl,scan⟩ := armPathScan same passed
+  exact localArmValue frame seen run target later free scan plain
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4541,6 +4558,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ArmTrace.receiver,
     ``ArmTrace.pending,
     ``armPathScan,
+    ``localArmValue,
     ``Visit.payloadChildren,
     ``ScanCases.translate, ``ScanCases.atValue, ``ScanCases.atMatch,
     ``fieldRun, ``fieldValue, ``scannedField,

@@ -3102,6 +3102,14 @@ context from the arm's expected scan. Path resolution depends on
 the underlying context. A constant opens its own declaration source.
 The control keeps the name and expression spans distinct.
 
+## Checkpoint 306
+
+`localArmValue` derives local resolution from the pattern frame,
+the actual path check and the final table suffix. The control takes
+the scan at expected type and checks the projected budget. Supplying
+the suffix and ruling out specialization shadowing at arm exits are
+still open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
