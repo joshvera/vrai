@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 155
+# F0019 expression induction, #440 checkpoint 158
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,40 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 158, first missing value visit
+
+`VisitSites.ofGaps` inducts on the distance to the checker depth
+limit. At the first missing value visit, each strictly larger parent
+depth has a successful check and one fixed caller boundary. Statement
+roots supply those facts directly. Skipped prefixes are excluded from
+the induction hypothesis.
+
+The sketch now eliminates a single-operand parent before the
+`typeHistory` admission. The audited specializations rule out
+`component`, `negated` and `minus` with the nonliteral guard. This
+proves those transitions for both exits. The stronger intermediate
+claim for the remaining parents still needs proof. There are 19 open
+obligations.
+
+### Checkpoint 157, inner operand visits
+
+`Anchored.inner` preserves the enclosing statement when a bit-vector
+membership probe or an ordinary or typed sibling stops after recording.
+The three applications reuse the existing `During` proofs. They take
+the inner run as evidence and do not claim an expected-type check
+succeeded for the operand. There are 19 open obligations.
+
+### Checkpoint 156, single operands through either exit
+
+`BodyExprCoverage` uses the shared `Operand.Single.visit` from #440.
+A tuple projection, Boolean negation or nonliteral minus checks its
+operand in full even when the parent stops at its inner write.
+`Anchored.descend` keeps the successful run and one caller boundary
+for all descendants, then returns the existing `Enclosed` proof for
+the child. The wrapper lemma in `BodyExprNested` is now public so
+the shared operand module can be used downstream without a cycle.
+There are 19 open obligations.
 
 ### Checkpoint 155, typed prefix recording
 
