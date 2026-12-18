@@ -57,6 +57,15 @@ open Lean StatementAudit
   let publicName := ``Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.selectedCases
   unless selectedHeadline == publicName && !pending.contains publicName do
     throwError "wrong #440 public statement"
+  let expected := [`Pipeline.Surface.Tr.Fragment.Whole.Records.checkedSound,
+                   `Pipeline.Surface.Tr.Fragment.Whole.Records.checkedComplete]
+  unless pending == expected do throwError "incorrect pending #440 statements"
+  for n in expected do
+    reject n selected s!"missing theorem {n}"
+  let .error empty := checkPending env [] | throwError "accepted an empty pending list"
+  unless empty == "expected exactly checkedSound and checkedComplete pending for #440" do
+    throwError "unexpected pending-list rejection: {empty}"
+  IO.println "Checked both missing #440 statements and rejected an empty pending list"
   -- The existing policy still excludes the scanner. Conversely, the new
   -- one need not trust unrelated definitions from the witness module.
   let .error old := StatementAudit.check env publicName allowed

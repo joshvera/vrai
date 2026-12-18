@@ -62,9 +62,20 @@ def check (env : Environment) (root : Name) (allowed : Name → Name → Bool) :
     Except String Unit := do
   let _ ← signature env root allowed
 
+/-- A pending headline must remain absent until its statement review.
+Pin both names independently of the policy list so removing one cannot
+silently narrow the gate. -/
+def checkPending (env : Environment) (names : List Name) : Except String Unit := do
+  unless names == [`Pipeline.Surface.Tr.Fragment.Whole.Records.checkedSound,
+                   `Pipeline.Surface.Tr.Fragment.Whole.Records.checkedComplete] do
+    throw "expected exactly checkedSound and checkedComplete pending for #440"
+  for n in names do
+    if env.contains n then throw s!"unreviewed #440 declaration {n}"
+
 /-- Also reject a module needed by the policy roots but no longer reached
 by the public statement. Never infer permission from the candidate. -/
 def audit (env : Environment) : Except String Unit := do
+  checkPending env pending
   let allowed ← selectedPolicy env
   let owners ← signature env selectedHeadline allowed
   let unused := selectedModules.filter (fun m => !owners.contains m)

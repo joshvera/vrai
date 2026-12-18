@@ -200,6 +200,7 @@ experimental-statement-controls:
     grep -Fxq 'Checked accept_typed, safety and a proof-only helper' "$log"
     grep -Fxq 'Rejected StatementAuditFixture.alphaPremise: forbidden Pipeline.Surface.Tr.Rel from Pipeline.Surface.Tr.Alpha' "$log"
     grep -Fxq 'Checked direct, transitive, missing and non-theorem statement refusals' "$log"
+    grep -Fxq 'Checked both missing #440 statements and rejected an empty pending list' "$log"
     grep -Fxq 'Checked selectedCases isolation and rejected OpenVisit from the Named module' "$log"
     grep -Fxq 'Withheld each of 55 selectedCases modules' "$log"
     grep -Fxq 'Withheld each of 37 translation and safety modules' "$log"
