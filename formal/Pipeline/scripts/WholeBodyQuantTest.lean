@@ -21,6 +21,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordingIf
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingConstants
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingBlocks
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingStatements
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingChoices
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSetup
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
@@ -1439,6 +1440,45 @@ theorem keyedConstantPass {st s : Check.St} {g : Graph} {m key : String}
 
 end AssignmentWrites
 
+section ChoiceWrites
+open BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- The domain receives no expectation. Only the outcome receives
+the state type. The draw itself occupies the protected source span. -/
+theorem randomBeforeWrite {k : Focus} {d : Nat} {x : Ident} {set : SExpr}
+    {outcome : _root_.Surface.Block} {ret : Check.Ty} {s t : Check.St}
+    (start : Active k s)
+    (domain : Walks (wantPolicy k.key) k (Check.exprAt d set none))
+    (value : Walks (wantPolicy k.key) k (Check.blockAt (d+1) outcome (some ret)))
+    (run : (Check.stepAt (d+2) (.mk (.random x set outcome) k.key.span) ret).run s =
+      .ok ((),t)) :
+    wantSlot k.key t = wantSlot k.key s := by
+  have input := Walks.valueDomainAt (want := none) (seq := false) domain
+  exact wantFrame (Walks.randomStepAt (wantPassive k.key) input value run start).2
+
+/-- The parent span pays exactly once. Only children of the chosen
+syntax are needed, including the arms that enter step blocks directly. -/
+theorem anyArmsBeforeWrite {u n d : Nat} {sp : Span} {bs : List SBinder}
+    {arms : List SExpr} {ret : Check.Ty} {s t : Check.St}
+    (room : Room sp (BodyLimits.Occurrence.visit n (.expr (.mk (.any bs (.arms arms)) sp))) 1)
+    (start : Active (quiet ⟨u,none,sp,none,none⟩ u) s)
+    (run : (Check.stepAt (d+2) (.mk (.any bs (.arms arms)) sp) ret).run s = .ok ((),t)) :
+    let k := quiet ⟨u,none,sp,none,none⟩ u
+    (Good k bs → Walks (typePolicy u sp) k (Check.bindersAt (d+1) bs false)) →
+    (∀ e, Good k e → Walks (typePolicy u sp) k (Check.stepAt d e ret)) →
+    (∀ b, Good k b → Walks (typePolicy u sp) k (Check.stepBlockAt d b ret)) →
+    ordinarySlot u sp t = ordinarySlot u sp s := by
+  intro k binders step block
+  have src := BodyHistory.Slots.children (k := k) room rfl
+  have pair : Good k bs ∧ Good k arms := src
+  have branches : ∀ e ∈ arms, Walks (typePolicy u sp) k (Check.stepBranchAt (d+1) e ret) :=
+    fun e mem => Walks.stepBranchAt (pair.2 e mem) step block
+  have out := Walks.anyStepAt (body := .arms arms) (typePassive u sp)
+    (binders pair.1) branches run start
+  exact ordinaryFrame out.2 (fun call allowed => allowed call)
+
+end ChoiceWrites
+
 section ConditionalWrites
 open BodyHistory.RecordingFrame BodyHistory.Slots BodyLayout.Conditions
 
@@ -2595,6 +2635,34 @@ guarded branch. The duplicate must take it. -/
   IO.println "Verified action draw shadowing and coercions"
 
 #eval show IO Unit from do
+  let base := { ctx.st with units := #[default], record := true, cur := 0, patTy := ∅, resAt := ∅ }
+  let name : Ident := ⟨"x",4,5⟩
+  let (_,start) ← IO.ofExcept (((Check.bind "x" (.set .int)).run base).mapError (·.msg))
+  let read := fun (s : Span) => _root_.Surface.Expr.mk (.path ⟨[⟨"x",s⟩],s⟩) s
+  let domain := read ⟨6,7⟩
+  let arm := read ⟨9,10⟩
+  let block := _root_.Surface.Block.mk [] (read ⟨13,14⟩) ⟨12,15⟩
+  let binder : SBinder := .mk (.mk (.path ⟨[name],name.span⟩) name.span) (.in_ domain) ⟨4,7⟩
+  let site : Span := ⟨0,16⟩
+  let run := fun (kind : _root_.Surface.ExprKind) =>
+    IO.ofExcept (((Check.stepAt 24 (.mk kind site) .nat).run start).mapError (·.msg))
+  let (_,draw) ← run (.random name domain block)
+  let (_,arms) ← run (.any [binder] (.arms [arm,.mk (.block block) ⟨12,15⟩]))
+  let (_,single) ← run (.any [binder] (.block block))
+  for last in [draw,arms,single] do
+    unless last.tyAt.get? (0,6,7) == some (.set .int) &&
+        last.tyAt.get? (0,13,14) == some .int && last.wantAt.get? (0,13,14) == some .nat &&
+        last.tyAt.get? (0,0,16) == none && last.wantAt.get? (0,0,16) == none &&
+        (BodyBindings.visible last "x").map Prod.fst == some (.set .int) do
+      throw (IO.userError "the choice must narrow the bound x inside its scope and restore the outer set")
+  unless arms.wantAt.get? (0,9,10) == some .nat && single.wantAt.get? (0,9,10) == none do
+    throw (IO.userError "both any arms must retain their own coercions")
+  let (_,hit) ← run (.any [binder] (.arms [read site]))
+  unless hit.wantAt.get? (0,0,16) == some .nat do
+    throw (IO.userError "a same-span any arm must reach the protected destination")
+  IO.println "Verified any and random recording intervals"
+
+#eval show IO Unit from do
   let b := { ctx.st with units := #[default], cur := 0, record := true }
   let test := fun (n : Int) => _root_.Surface.Stmt.requireLet (.mk (.int n) ⟨1,4⟩)
     (.mk (.bitVec "255u8") ⟨6,11⟩) ⟨0,12⟩
@@ -3048,6 +3116,9 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.Walks.annotation, ``BodyHistory.RecordingFrame.Walks.binding,
     ``BodyHistory.RecordingFrame.Walks.addStep, ``BodyHistory.RecordingFrame.Walks.stepStmtAt,
     ``drawWrapper,
+    ``BodyHistory.RecordingFrame.Walks.valueDomainAt, ``BodyHistory.RecordingFrame.Walks.randomStepAt,
+    ``BodyHistory.RecordingFrame.Walks.stepBranchAt, ``BodyHistory.RecordingFrame.Walks.anyStepAt,
+    ``randomBeforeWrite, ``anyArmsBeforeWrite,
     ``BodyHistory.RecordingFrame.Walks.stepBlockAt, ``BodyHistory.RecordingFrame.Walks.blockAt,
     ``BodyHistory.RecordingFrame.Walks.bindName, ``BodyHistory.RecordingFrame.Walks.propagate,
     ``BodyHistory.RecordingFrame.Walks.resultStmt, ``BodyHistory.RecordingFrame.Walks.fnBlock,
