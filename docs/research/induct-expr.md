@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 142
+# F0019 expression induction, #440 checkpoint 143
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 143, set and sequence operands
+
+`sameTypeOperands` follows the initial search for an element that
+can be checked without context. The checker can visit that element
+early, reuse its result and change the expectation for later visits.
+`setOperands` and `sequenceOperands` use this proof for nonempty
+literals and the checker's own hint branches for empty ones.
+There are 22 open obligations.
 
 ### Checkpoint 142, tuple and map operands
 
