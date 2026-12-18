@@ -2825,6 +2825,40 @@ theorem firstRegistrationBound {g m st s t err key e adj}
   BoundOrigin.chargedName (err := err) cost
     (BoundOrigin.Flow.registered model selected outside front calls hit)
 
+open BodyHistory BodyHistory.Slots BodyLimits.Occurrence in
+/-- An earlier writer wins even if the model later requests the same key.
+A missing model signature cannot charge that earlier endpoint. -/
+theorem reusedBoundBeforeModel {g m st err key e adj}
+    {hist : History g m st} {p : Phases hist} {rs : BodyLimits.RequestRoots st}
+    (model : ModelWrite p err) (selected : BodyLimits.roots st = .ok rs)
+    (outside : OutsideDispatch hist err)
+    (earlier : p.defined.boundExprs.get? key = some (e,err.unit,adj))
+    (cost : ∀ i, ByRole.Cost err.span (visit i (.expr e)) 1 .resolution) : False := by
+  obtain ⟨_,middle,after⟩ := NamedDispatch.HeaderName.Lookup.schedule p
+  have retained := ((middle.trans after).bounds _ _ earlier).1
+  have first := BoundOrigin.Flow.inModel model selected outside
+    (BoundOrigin.stored p selected retained) (BoundOrigin.chargedName (err := err) cost)
+  cases first.absent.symm.trans earlier
+
+open _root_.Surface BodyHistory.Slots BodyLimits.Occurrence in
+/-- The generic method reference itself may occupy the protected name.
+Only its type arguments can supply a bound during instantiation. -/
+theorem modelGenericReference {s t : Check.St} {key p ts m sp what result e adj}
+    {err : BodyLimits.Problem}
+    (entry : BoundOrigin.Flow.Inputs (ordinaryName err.unit err.span) s)
+    (args : Good ((ordinaryName err.unit err.span).home s.cur) ts)
+    (run : (Check.callable (.mk (.genericPath p ts (some m)) sp) what).run s = .ok (result,t))
+    (hit : BoundOrigin.Inserted key (e,err.unit,adj) s t)
+    (paid : ∀ i, ByRole.Cost err.span (visit i (.expr e)) 1 .resolution) : False := by
+  have guard : ∀ q us j, ExprKind.genericPath p ts (some m) = .genericPath q us (some j) →
+      Good ((ordinaryName err.unit err.span).home s.cur) us := by
+    intro q us j eq
+    cases eq
+    exact args
+  have after := (BoundOrigin.Flow.Safe.callable (.mk (.genericPath p ts (some m)) sp) what
+    guard (entry.start hit.absent) run).1
+  exact BoundOrigin.chargedName (err := err) paid (after.payload hit.present)
+
 open _root_.Surface in
 /-- Recover a constant assignment from a path in the receiver of a
 method. The resolution and expression can have distinct source spans. -/
@@ -3222,6 +3256,12 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``BodyHistory.Pass.locatedWalk, ``NamedDispatch.HeaderName.Lookup.Separate.sourceHeader,
     ``BoundOrigin.Flow.Frame.registration, ``BoundOrigin.Flow.inputs, ``BoundOrigin.Flow.visit,
     ``BoundOrigin.Flow.walk, ``BoundOrigin.Flow.headerStart, ``BoundOrigin.Flow.registered,
+    ``BoundOrigin.definitionTables, ``BoundOrigin.Flow.indexedLocated,
+    ``BoundOrigin.Flow.constantStart, ``BoundOrigin.Flow.constant, ``BoundOrigin.Flow.modelStart,
+    ``BoundOrigin.Flow.definitions, ``BoundOrigin.Flow.definitionStart, ``BoundOrigin.Flow.defined,
+    ``BoundOrigin.Flow.inModel, ``BoundDispatch.lowering, ``reusedBoundBeforeModel,
+    ``BoundOrigin.Flow.Safe.liftFn, ``BoundOrigin.Flow.Safe.liftAction,
+    ``BoundOrigin.Flow.Safe.callable, ``modelGenericReference,
     ``nestedBlockBound, ``queuedMethodBound, ``firstRegistrationBound,
     ``BoundOrigin.Inserted.rangeOrigin, ``BoundOrigin.RangeOrigin.endpoint,
     ``BoundOrigin.RangeOrigin.exclusion, ``BoundOrigin.chargedName,

@@ -113,6 +113,15 @@ theorem visitScope (p : Phases hist) {v : Visit} (mem : v ∈ hist.visits) :
     exact eq.trans ((queueStructs p.first (List.forall_mem_append.mp pre).2).2 v early).symm
   exact (Pass.logs p).2.1.env.generic.trans ((queueStructs p.second late).2 v second).symm
 
+theorem indexedLocated (idx : Indexed st s) (linked : s.units = st.units) : Pass.Located s := by
+  unfold Pass.Located
+  rw [linked]
+  exact ⟨fun k xs h u i m => (idx.1 k xs h u i m).1,
+    fun u i h => (idx.2.1 u i h).1,by
+      intro mb listed
+      obtain ⟨i,⟨⟨lt,mem⟩,_⟩,item⟩ := idx.2.2.1 mb listed
+      exact ⟨lt,i,mem,item⟩⟩
+
 theorem visit {v : Visit} {key value} (model : ModelWrite p err)
     (selected : BodyLimits.roots st = .ok rs) (outside : OutsideDispatch hist err)
     (mem : v ∈ hist.visits) (hit : Inserted key value v.before v.after) :
@@ -121,12 +130,6 @@ theorem visit {v : Visit} {key value} (model : ModelWrite p err)
   have linked := (Pass.intervals p).total.units.trans ((Pass.intervals p).cut v mem).1.units.symm
   have idx := BodyExpr.Registry.visitIndex p mem
   refine (inputs model selected outside scope eq linked.symm ?_).job mem outside hit
-  unfold Pass.Located
-  rw [← linked]
-  exact ⟨fun k xs h u i m => (idx.1 k xs h u i m).1,
-    fun u i h => (idx.2.1 u i h).1,by
-      intro mb listed
-      obtain ⟨i,⟨⟨lt,mem⟩,_⟩,item⟩ := idx.2.2.1 mb listed
-      exact ⟨lt,i,mem,item⟩⟩
+  exact indexedLocated idx linked.symm
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.BoundOrigin.Flow
