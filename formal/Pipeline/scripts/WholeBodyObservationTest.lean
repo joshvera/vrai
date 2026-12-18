@@ -37,9 +37,16 @@ theorem firstArgument (p : _root_.Surface.Path) (arg : SExpr) (rest : List Arg)
   rfl
 
 theorem firstReceiver (x : SExpr) (m : Ident) (args : List Arg)
-    (err : BodyLimits.Failure) (h : observe n c locals recv x = .error err) :
-    observe (n+1) c locals recv (.mk (.method x m args) s) = .error err := by
-  rw [observe_method, h]
+    (h : observe n c locals recv x = .error .unknown) :
+    observe (n+1) c locals recv (.mk (.method x m args) s) = .error .unknown := by
+  rw [observe_method, Observation.member, h]
+  rfl
+
+theorem firstEndpoint (lo hi : SExpr) (incl : Bool) (err : BodyLimits.Failure)
+    (h : observe n c locals recv lo = .error err) :
+    observe (n+1) c locals recv (.mk (.range lo hi incl) s) = .error err := by
+  rw [observe_mk, Observation.step]
+  simp only [h]
   rfl
 
 theorem closedRange (e : SExpr) (h : observe 1000 c [] none e = .ok (.count n)) :
@@ -75,13 +82,31 @@ private def noFns : FnTyEnv := fun _ => none
       | throw <| IO.userError "range did not close"
     unless i == hi && depthTwo == n && count == n && ks.length == n do
       throw <| IO.userError s!"wrong endpoint or key count at {hi}"
+  -- No literal proof for this upper term. Keep the inclusive failure,
+  -- and refuse to assume an exclusive failure without a term shape.
+  let read := _root_.Surface.Expr.mk (.index (.mk (.seq []) ⟨61,63⟩) (endpoint 1)) ⟨61,66⟩
+  let atEnd (incl : Bool) := _root_.Surface.Expr.mk (.range (endpoint 0) read incl) ⟨59,66⟩
+  let .error .unknown := observe 5 ctx [] none (atEnd false)
+    | throw <| IO.userError "unclassified upper failure enabled fallback"
+  let .error (.failed "sequence index out of bounds") := observe 5 ctx [] none (atEnd true)
+    | throw <| IO.userError "inclusive endpoint lost its failure"
+  let top := endpoint 9223372036854775808
+  let high := _root_.Surface.Expr.mk (.block (.mk [] top ⟨60,68⟩)) ⟨60,68⟩
+  let one := _root_.Surface.Expr.mk (.range (endpoint 9223372036854775807) high false) ⟨59,69⟩
+  let .error .unknown := observe 2 ctx [] none one
+    | throw <| IO.userError "literal recovery bypassed block depth"
+  let .ok (.count 1) := observe 3 ctx [] none one
+    | throw <| IO.userError "literal recovery spent extra depth"
   IO.println "Checked contextual endpoints and one-key and ten-key ranges"
 
 #eval show Lean.CoreM Unit from do
   let names := [``checked, ``observe, ``boundValue, ``observe_zero, ``observe_succ, ``observe_mk,
     ``observe_block, ``Observation.block_nil, ``Observation.block_let, ``letBlock,
     ``observe_call, ``observe_genericCall, ``observe_method,
-    ``observe_field, ``enumeration_eq, ``intStep, ``emptyBlock, ``firstArgument, ``firstReceiver, ``closedRange]
+    ``observe_field, ``enumeration_eq, ``intStep, ``emptyBlock, ``firstArgument,
+    ``firstReceiver, ``firstEndpoint,
+    ``Observation.variableAt, ``Observation.inlined, ``Observation.head, ``Observation.upper,
+    ``Observation.member, ``closedRange]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
