@@ -126,6 +126,55 @@ def EndpointSource (st : Check.St) (k : String) (e : Expr) (u : Nat) (adjust : B
     Check.recordBound post (e,u,adjust) name = .ok (k,out) ∧
     st.boundNames.get? k = some (post.boundInfo name)
 
+private theorem scopedEndpoint {d original s v post}
+    (check : (Check.withBody (Check.freshBody (.const false))
+      (Check.exprAt d original (some .int))).run s = .ok (v,post)) :
+    ∃ z, (Check.exprAt d original (some .int)).run
+      {s with body := Check.freshBody (.const false)} = .ok (v,z) ∧
+      post = {z with body := s.body} := by
+  obtain ⟨z,expr⟩ := BodyHistory.withBodyRun check
+  have restored : post = {z with body := s.body} := by
+    unfold Check.withBody at check
+    simp only [StateT.run_bind,StateT.run_get,StateT.run_modify,pure_bind,StateT.run_pure] at check
+    obtain ⟨⟨a,b⟩,good,last⟩ := BodyHistory.bindResult check
+    change tryCatch ((Check.exprAt d original (some .int)).run
+      {s with body := Check.freshBody (.const false)}) _ = _ at good
+    rw [expr] at good
+    cases good; cases last; rfl
+  exact ⟨z,expr,restored⟩
+
+open BodyHistory in
+/-- Use the same first write for the resolution, signature and owner.
+The lookup occurs in the expression exit state, before restoration of
+the surrounding body and insertion of this endpoint. -/
+theorem endpointCallSnapshot {e u adjust key}
+    (hc : Check.checkModel g m true = .ok st) (selected : roots st = .ok rs)
+    (hit : st.boundExprs.get? key = some (e,u,adjust))
+    (computed : ∀ i sp, e ≠ .mk (.int i) sp) :
+    ∃ d, ∃ s : Check.St, ∃ v z name,
+      (Check.exprAt d e (some .int)).run {s with body := Check.freshBody (.const false)} =
+        .ok (v,z) ∧
+      z.boundExprs.get? key = none ∧ st.boundNames.get? key = some (z.boundInfo name) ∧
+      s.record = true ∧ s.cur = u ∧ Pass.ResFrame z st ∧ Pass.CallFrame z st := by
+  obtain ⟨history⟩ := checkedHistory hc
+  obtain ⟨d,original,dec,s,v,post,name,out,_,check,fresh,payload,_,scope,active,order,res,read⟩ :=
+    Pass.firstBoundCall history (BodyLimits.roots_distinctDeclarations selected) hit
+  have enabled : st.record = true := by
+    have modes := (Pass.historyModes history).1
+    rw [recordingStartOfStable (w := history) (resolvedInputStability history)] at modes
+    exact congrArg Prod.fst modes
+  obtain ⟨unit,stored⟩ := payloadOf payload
+  obtain ⟨z,expr,restored⟩ := scopedEndpoint check
+  have effect : Pass.Progress true s post :=
+    Pass.Safe.progress (fun _ _ => Pass.Safe.withBody ((Pass.step d).exprAt _ _ _ _)) check
+  have start := effect.record.symm.trans (active.trans enabled)
+  have home := effect.cur.symm.trans unit
+  cases stored with
+  | fold => exact False.elim (computed _ _ rfl)
+  | same =>
+    subst post
+    exact ⟨d,s,v,z,name,expr,fresh,scope,start,home,res,order,fun _ => @read⟩
+
 theorem endpointSnapshot {e u adjust key}
     (hc : Check.checkModel g m true = .ok st)
     (hit : st.boundExprs.get? key = some (e,u,adjust)) :
@@ -152,15 +201,7 @@ theorem endpointSnapshot {e u adjust key}
     rw [BodyHistory.recordingStartOfStable (w := history)
       (BodyHistory.resolvedInputStability history)] at modes
     exact congrArg Prod.fst modes
-  obtain ⟨z,expr⟩ := BodyHistory.withBodyRun check
-  have restored : post = {z with body := s.body} := by
-    unfold Check.withBody at check
-    simp only [StateT.run_bind,StateT.run_get,StateT.run_modify,pure_bind,StateT.run_pure] at check
-    obtain ⟨⟨a,b⟩,good,last⟩ := BodyHistory.bindResult check
-    change tryCatch ((Check.exprAt d original (some .int)).run
-      {s with body := Check.freshBody (.const false)}) _ = _ at good
-    rw [expr] at good
-    cases good; cases last; rfl
+  obtain ⟨z,expr,restored⟩ := scopedEndpoint check
   obtain ⟨unit,stored⟩ := payloadOf payload
   have effect : BodyHistory.Pass.Progress true s post :=
     BodyHistory.Pass.Safe.progress (fun _ _ =>

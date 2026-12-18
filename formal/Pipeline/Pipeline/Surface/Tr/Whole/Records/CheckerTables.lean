@@ -27,6 +27,18 @@ theorem CallFrame.same (order : t.callableOrder = s.callableOrder)
 theorem CallFrame.trans (x : CallFrame s t) (y : CallFrame t u) : CallFrame s u :=
   ⟨x.order.trans y.order,fun nd _ _ h => y.read nd (x.read (y.order.sublist.nodup nd) h)⟩
 
+/-- Every callable signature at an earlier cut has a committed body
+and a matching definition in the selected recording. -/
+theorem CallFrame.committed {rs key row a} (later : CallFrame s st) (w : History g m st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (hit : s.callables.get? key = some row) (kind : signature (some row) = some a) :
+    ∃ i q, At w i q ∧ q.key = key ∧ Declaration st key q.item q.start.cur a := by
+  have last := later.read (unique (BodyLimits.roots_distinctDeclarations selected)).order hit
+  have sig := (congrArg signature last).trans kind
+  obtain ⟨i,q,pos,rfl⟩ := callableCoverage w selected sig
+  have decl := declarationPreservation selected pos
+  exact ⟨i,q,pos,rfl,Option.some.inj (decl.callable.symm.trans sig) ▸ decl⟩
+
 theorem Effect.calls {locked} (e : Effect locked s t) : CallFrame s t :=
   ⟨e.order,fun nd => (e.growth nd).read⟩
 
@@ -53,11 +65,15 @@ theorem During.trans (a : During s t) (b : During t u) : During s u :=
 
 structure Interval (s t : St) (xs : List Visit) : Prop where
   total : During s t
+  record : t.record = s.record
+  writers : t.callableOrder.Nodup → NewBounds s t
   cut : ∀ v ∈ xs, During s v.before ∧ During v.after t
 
 theorem Interval.append (a : Interval s t xs) (b : Interval t u ys) :
     Interval s u (xs ++ ys) := by
-  refine ⟨a.total.trans b.total,?_⟩
+  refine ⟨a.total.trans b.total,b.record.trans a.record,fun nd =>
+    (a.writers (b.total.calls.order.sublist.nodup nd)).trans (b.writers nd) b.total.bounds
+      b.record b.total.calls.order b.total.resolutions (b.total.calls.read nd),?_⟩
   intro v h
   rcases List.mem_append.mp h with l | r
   · exact ⟨(a.cut v l).1,(a.cut v l).2.trans b.total⟩
@@ -67,13 +83,13 @@ private theorem queueInterval {n} (run : (queue n).run s = .ok (xs,t))
     (visits : ∀ v ∈ xs, Completed v) : Interval s t xs := by
   suffices Interval s t ([] ++ xs) from this
   refine (drain (xs := []) (P := Interval s) (Q := Completed) ?_
-    run ⟨.refl _,by simp⟩ visits).2
+    run ⟨.refl _,rfl,fun _ => .same rfl,by simp⟩ visits).2
   intro b prev mb ms z _ before job
   have pop : During b {b with pending := ms} :=
     ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl,.same rfl,.same rfl rfl,.same rfl rfl rfl⟩
   have check : Progress true {b with pending := ms} z :=
     (Safe.job (.instanceOf mb)).progress job
-  exact before.append ⟨pop.trans check.during,by
+  exact before.append ⟨pop.trans check.during,check.record,check.writers,by
     intro v h; cases List.mem_singleton.mp h; exact ⟨pop,.refl _⟩⟩
 
 theorem intervals (p : Phases w) : Interval p.declared st w.visits := by
@@ -84,7 +100,8 @@ theorem intervals (p : Phases w) : Interval p.declared st w.visits := by
   have last := queueInterval p.second late
   have jobs := direct p.calls
   have ordinary : Interval p.declared p.beforeEarly p.direct :=
-    ⟨jobs.effect.during,fun v h => ⟨(jobs.steps v h).1.during,(jobs.steps v h).2.during⟩⟩
+    ⟨jobs.effect.during,jobs.effect.record,jobs.effect.writers,
+      fun v h => ⟨(jobs.steps v h).1.during,(jobs.steps v h).2.during⟩⟩
   have middle : Progress true p.defined p.lowered :=
     (show Pass.Safe (Check.inUnit 0 (Check.lowerModel false)) by checker_effect).progress p.model
   have finish : Progress true p.drained w.final :=
@@ -92,11 +109,33 @@ theorem intervals (p : Phases w) : Interval p.declared st w.visits := by
   have out : During w.final st := by
     apply (show ∀ z : St, z = {w.final with effects := st.effects} → During w.final z from ?_) _ w.output
     rintro z rfl; exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl,.same rfl,.same rfl rfl,.same rfl rfl rfl⟩
-  have post := finish.during.trans out
-  have endPart : Interval p.defined st p.late :=
-    ⟨middle.during.trans (last.total.trans post),
-      fun v h => ⟨middle.during.trans (last.cut v h).1,(last.cut v h).2.trans post⟩⟩
+  have model : Interval p.defined p.lowered [] :=
+    ⟨middle.during,middle.record,middle.writers,by simp⟩
+  have closed : Interval p.drained st [] := by
+    refine ⟨finish.during.trans out,?_,?_,by simp⟩
+    · exact (congrArg St.record w.output).trans finish.record
+    exact Eq.mpr (congrArg (fun z : St => z.callableOrder.Nodup → NewBounds p.drained z)
+      w.output) finish.writers
+  have endPart : Interval p.defined st p.late := by
+    simpa only [List.nil_append,List.append_nil] using (model.append last).append closed
   exact (ordinary.append first).append endPart
+
+/-- A final entry must have been absent at the recording start.
+Trace it through all three job streams and the declaration pass,
+including checks made while resolving an ordinary header. -/
+theorem firstBoundCall {key payload} (w : History g m st)
+    (selected : BodyLimits.Declaration.Distinct st)
+    (hit : st.boundExprs.get? key = some payload) : BoundCall st key payload := by
+  obtain ⟨p⟩ := phases w
+  have d := unique selected
+  have declared := (direct p.calls).effect.toEffect.trail.unique ((logs p).1.unique d)
+  have setup := (setupWithGetters p.setup).2.1 declared
+  have later := intervals p
+  have all := setup.trans (later.writers d.order) later.total.bounds later.record
+    later.total.calls.order later.total.resolutions (later.total.calls.read d.order)
+  apply all _ _ _ hit
+  rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
+  simp [BodyEntry.recordingStart]
 
 /-- Getter declarations start empty. Check each install, then keep it
 through both drains, ordinary bodies and model lowering. -/

@@ -184,6 +184,26 @@ open _root_.Surface in
     | throw <| IO.userError "range resolved an undeclared header"
   unless err.span.lo == 32 && err.span.hi == 34 && err.msg == "there's no function lo" do
     throw <| IO.userError s!"expected an unresolved lower bound, got {err.msg}"
+  let again := _root_.Surface.Expr.mk (.path ⟨[⟨"lo",62,64⟩],⟨62,64⟩⟩) ⟨62,64⟩
+  let second : _root_.Surface.TypeExpr := .mk (.range (.mk (.call again []) ⟨62,66⟩)
+    (.mk (.int 5) ⟨69,70⟩) true) ⟨62,70⟩
+  let late := {last with
+    inMono := true, within := some "G<Bool>::make",
+    tySubst := [("T",.bool)], selfTy? := some .bool}
+  let (.range reused "5",final) ← IO.ofExcept ((Check.tyAt checkDepth second).run late |>.mapError (·.msg))
+    | throw <| IO.userError "specialization lost the second interval"
+  unless reused == k do throw <| IO.userError "identical calls should share the bound key"
+  let some (.fn "lo") := final.monoRes.get? ("G<Bool>::make",0,62,64)
+    | throw <| IO.userError "second endpoint did not record a specialized resolution"
+  let some (.mk (.call ..) ⟨32,36⟩,0,false) := final.boundExprs.get? reused
+    | throw <| IO.userError "later call replaced the first writer"
+  let some ⟨_,"",[],none⟩ := final.boundNames.get? reused
+    | throw <| IO.userError "later call replaced the first recording scope"
+  let some (.fn "lo") := final.resAt.get? (0,32,34)
+    | throw <| IO.userError "later call lost the first resolution"
+  let some (.fn [] .int) := final.callables.get? "lo"
+    | throw <| IO.userError "later call lost the first signature"
+  IO.println "Checked first callable bound writer across specialization reuse"
   IO.println "Checked endpoint calls through ordered header registration"
 
 /-- Neither endpoint can be missing under a variant and a map. The
@@ -1134,11 +1154,7 @@ theorem endpointActionSurvives {g m st rs s t d lo hi incl sp l h v a k ps r js}
   obtain ⟨_,_,_,_,first,_,calls,_⟩ := intervalCalls range
   cases first.symm.trans lower
   have distinct := BodyLimits.roots_distinctDeclarations selected
-  have last := (calls.trans (headerCalls p suffix distinct)).read (unique distinct).order hit
-  have sig : signature (st.callables.get? k) = some ⟨ps,true,r⟩ := by rw [last]; rfl
-  obtain ⟨i,q,pos,rfl⟩ := callableCoverage w selected sig
-  have decl := declarationPreservation selected pos
-  exact ⟨i,q,pos,rfl,Option.some.inj (decl.callable.symm.trans sig) ▸ decl⟩
+  exact (calls.trans (headerCalls p suffix distinct)).committed w selected hit rfl
 
 open _root_.Surface in
 /-- The action is a probe, while its two inputs and the later target
@@ -1437,6 +1453,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``PatternKnown.positional, ``PatternKnown.named, ``PatternKnown.struct,
     ``BodyStmt.Guard.orderedFacts, ``BodyHistory.committedPattern, ``missingGuardConstructor,
     ``expressionFrame, ``intervalPresent, ``intervalRecorded, ``definitionFrame, ``visitFrame,
+    ``BodyHistory.Pass.NewBounds.same, ``BodyHistory.Pass.NewBounds.trans,
+    ``BodyHistory.Pass.firstBoundCall, ``BodyHistory.Pass.CallFrame.committed,
+    ``endpointCallSnapshot, ``ChildPath.endpointCalls,
     ``BodyHistory.Pass.Stage.calls, ``headerCalls, ``definitionHistory, ``intervalCalls, ``endpointActionSurvives]
   for name in names do
     for ax in ← Lean.collectAxioms name do

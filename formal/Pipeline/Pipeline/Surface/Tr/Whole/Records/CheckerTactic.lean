@@ -26,7 +26,7 @@ theorem sameFields {b : Bool} {s t : St} (input : Stable s t) (cur : t.cur = s.c
   ⟨.same input cur flags (fun _ => ⟨names,generic⟩) order calls defs queue,clear,.same order queue,
     by unfold Located; rw [impls,builtin,queue,show t.units = s.units from congrArg BodyLimits.Cache.Source.units input]; exact id,
     (fun _ => .same (congrArg BodyLimits.Cache.Source.units input) names kinds globals types origin cache),
-    .same values owners,.same plain mono clash,plan,.same marks,.same rows calls,patterns⟩
+    .same values owners,.same plain mono clash,plan,.same marks,.same rows calls,patterns,fun _ => .same values⟩
 
 theorem arrayMap {b r} {α β : Type} {xs : Array α} {step : α → M β}
     (h : ∀ a, From b r (step a)) : From b r (xs.mapM step) := by
@@ -46,7 +46,7 @@ theorem beforeHeaders {s t : St} (input : Stable s t) (cur : t.cur = s.cur)
     Progress false s t :=
   ⟨.same input cur flags (by simp) order calls defs queue,clear,.same order queue,
     by unfold Located; rw [impls,builtin,queue,show t.units = s.units from congrArg BodyLimits.Cache.Source.units input]; exact id,by simp,
-    .same values owners,.same plain mono clash,plan,.same marks,.same rows calls,patterns⟩
+    .same values owners,.same plain mono clash,plan,.same marks,.same rows calls,patterns,fun _ => .same values⟩
 
 theorem arrayLoop {b r} {α β : Type} {xs : Array α} {init : β} {step : α → β → M (ForInStep β)}
     (h : ∀ a c, From b r (step a c)) : From b r (forIn xs init step) := by

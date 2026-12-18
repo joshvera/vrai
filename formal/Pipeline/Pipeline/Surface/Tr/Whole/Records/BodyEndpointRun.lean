@@ -59,6 +59,25 @@ theorem ChildPath.endpointRun {g m u adj i n j leaf} {err : Problem}
     ∃ d b z v, EndpointRun (endpoint c key u) key e d b z v :=
   BodyLayout.endpointRun hc stored (path.nonliteral gap)
 
+/-- For a failing visit, recover both callable and resolution tables
+from the first expression exit. The occurrence which triggered the
+lookup may itself be in a different specialization. -/
+theorem ChildPath.endpointCalls {g m u adj i n j leaf rs} {err : Problem}
+    (path : ChildPath i (.job (endpoint c key u) n (.value e)) j leaf)
+    (hc : Check.checkModel g m true = .ok c.st) (selected : BodyLimits.roots c.st = .ok rs)
+    (stored : c.st.boundExprs.get? key = some (e,u,adj))
+    (gap : Frontier err j leaf) :
+    ∃ d, ∃ b z : St, ∃ v, b.record = true ∧ b.cur = u ∧
+      (Check.exprAt d e (some .int)).run b = .ok (v,z) ∧
+      z.boundExprs.get? key = none ∧ Pass.ResFrame z c.st ∧ Pass.CallFrame z c.st ∧
+      (endpoint c key u).key = (if z.inMono || z.synthetic then z.within.getD "" else "") ∧
+      (endpoint c key u).source.get = some {c.st with tySubst := z.tySubst, selfTy? := z.selfTy?} := by
+  obtain ⟨d,s,v,z,_,expr,fresh,scope,active,home,res,calls⟩ :=
+    endpointCallSnapshot hc selected stored (path.nonliteral gap)
+  refine ⟨d,{s with body := Check.freshBody (.const false)},z,v,active,home,expr,fresh,res,calls,?_,?_⟩
+  all_goals simp only [endpoint,Check.St.boundOwner,Check.St.boundContext,scope,Check.St.boundInfo]
+  all_goals rfl
+
 namespace EndpointRun
 
 theorem indices (run : EndpointRun c key e d b z v) :
