@@ -718,6 +718,90 @@ theorem matchFuel (child : Jobs d) (le : n ≤ m) :
     | (apply flatFuel child; first | omega | split <;> omega; apply orderedFuel child; exact le)
     | grow_step
 
+theorem destFuel (child : Jobs d) (le : n ≤ m) :
+    Preserves (Failure.destination d q n t e) (Failure.destination d q m t e) := by
+  rw [Failure.destinationRun,Failure.destinationRun]
+  repeat' first | (apply child.expected; omega) | grow_step
+
+private theorem destEq :
+    (scanner% dest) (Failure.visit d) = Failure.destination d := rfl
+
+private theorem expectedEq :
+    (scanner% atType) (Failure.visit d) = Failure.expected d := rfl
+
+theorem pathFuel {p} (child : Jobs d) (le : n ≤ m) :
+    Preserves ((scanner% pathValue) (Failure.visit d) q n s p)
+      ((scanner% pathValue) (Failure.visit d) q m s p) := by
+  scan_delta [pathValue]
+  simp only [destEq]
+  repeat' first | (apply destFuel child; omega) | grow_step
+
+theorem recordFuel {p fs base} (child : Jobs d) (le : n ≤ m) :
+    Preserves ((scanner% record) (Failure.visit d) q n s p fs base)
+      ((scanner% record) (Failure.visit d) q m s p fs base) := by
+  scan_delta [record]
+  simp only [destEq,expectedEq]
+  repeat' first | (apply destFuel child; omega) | (apply child.expected; omega) | grow_step
+
+private theorem branch {α : Type} {p : Prop} [Decidable p] {a b x y : Except Problem α}
+    (yes : Preserves a b) (no : Preserves x y) :
+    Preserves (if p then a else x) (if p then b else y) := by
+  split <;> assumption
+
+private theorem stopped {α β : Type} {tag msg} {f : α → Except Problem β} {b} :
+    Preserves (stop c s tag msg >>= f) b := by
+  intro v h; contradiction
+
+theorem invokeFuel {key recv args} (child : Jobs d) (le : n ≤ m) :
+    Preserves ((scanner% invoke) (Failure.visit d) q n s key recv args)
+      ((scanner% invoke) (Failure.visit d) q m s key recv args) := by
+  scan_delta [invoke]
+  scan_delta [value]
+  simp only [destEq,expectedEq]
+  repeat' first
+    | with_reducible apply stopped
+    | with_reducible apply branch
+    | (apply child; omega)
+    | (apply destFuel child; omega)
+    | (apply child.expected; omega)
+    | grow_step
+
+theorem callFuel {callee args} (child : Jobs d) (le : n ≤ m) :
+    Preserves ((scanner% call) (Failure.visit d) q n e callee args)
+      ((scanner% call) (Failure.visit d) q m e callee args) := by
+  scan_delta [call]
+  scan_delta [value]
+  simp only [destEq,expectedEq]
+  repeat' first
+    | with_reducible apply stopped
+    | with_reducible apply branch
+    | (apply child; omega)
+    | (apply invokeFuel child; omega)
+    | (apply destFuel child; omega)
+    | (apply child.expected; omega)
+    | grow_step
+
+theorem picksFuel {x} (child : Jobs d) (le : n ≤ m) :
+    Preserves ((scanner% picks) (Failure.visit d) q n e x)
+      ((scanner% picks) (Failure.visit d) q m e x) := by
+  scan_delta [picks]
+  scan_delta [value]
+  simp only [expectedEq]
+  repeat' first | (apply child; omega) | (apply child.expected; omega) | grow_step
+
+theorem binaryFuel {op x} (child : Jobs d) (le : n ≤ m) :
+    Preserves ((scanner% binary) (Failure.visit d) q n op e x)
+      ((scanner% binary) (Failure.visit d) q m op e x) := by
+  scan_delta [binary]
+  scan_delta [atBitSet]
+  scan_delta [value]
+  simp only [expectedEq]
+  repeat' first
+    | with_reducible apply branch
+    | (apply child; omega)
+    | (apply child.expected; omega)
+    | grow_step
+
 end Growth
 
 end Context

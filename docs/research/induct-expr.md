@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 435
+# F0019 expression induction, #440 checkpoint 436
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 436, call and value scans with additional fuel
+
+`Growth.invokeFuel` preserves successful ordinary and recursive
+invocations under the recursive job hypothesis, including receiver
+retries, installed signatures and the return check. The path,
+record, call, pick and binary rules reuse that hypothesis for their
+respective child budgets. The gate checks 1,347 expression reports.
+The same 13 named obligations remain.
 
 ### Checkpoint 435, match scans with additional fuel
 
