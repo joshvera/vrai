@@ -5,6 +5,10 @@ instantiating types and checking closures in a fresh body. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
 open _root_.Surface
 open BodyHistory BodyHistory.Slots
+open BodyLayout.NamedDispatch.HeaderName.Lookup (Guard)
+open BodyExpr.Lexical (Keeps)
+
+variable {watch : ModelWatch}
 
 variable {k : FocusAt true} {params : List Param} {body : SExpr}
 
@@ -35,15 +39,15 @@ variable {u j : Nat} {sp : Span} {s t : St} {α : Type} {work : M α} {x : α}
 
 /-- Each recursive formula check runs at its own declaration unit,
 leaving the watched address and the registered bodies unchanged. -/
-theorem ModelInputs.switch (h : ModelInputs u sp s j) (unit : Nat) :
-    ModelInputs u sp {s with cur := unit} unit :=
+theorem ModelInputs.switch (h : ModelInputs watch u sp s j) (unit : Nat) :
+    ModelInputs watch u sp {s with cur := unit} unit :=
   ⟨h.initial.atUnit unit,⟨h.log.ledger,h.log.signatures,h.log.previous⟩,h.formulas⟩
 
-theorem ModelInputs.inUnit {unit} (h : ModelInputs u sp s j)
+theorem ModelInputs.inUnit {unit} (h : ModelInputs watch u sp s j)
     (run : (Check.inUnit unit work).run s = .ok (x,t))
     (inside : ∀ z, work.run {s with cur := unit} = .ok (x,z) →
-      z.callableOrder = t.callableOrder → ModelInputs u sp {s with cur := unit} unit → ModelInputs u sp z unit) :
-    ModelInputs u sp t j := by
+      z.callableOrder = t.callableOrder → ModelInputs watch u sp {s with cur := unit} unit → ModelInputs watch u sp z unit) :
+    ModelInputs watch u sp t j := by
   obtain ⟨z,body,rfl⟩ := Pass.inUnitEffect run
   have out := (inside z body rfl (h.switch unit)).switch j
   have cur : s.cur = j := h.initial.cur
@@ -53,13 +57,13 @@ theorem ModelInputs.inUnit {unit} (h : ModelInputs u sp s j)
 /-- Read the tail at the unit returned by this lookup, including a
 formula reached from an imported spec or another formula. -/
 theorem ModelInputs.formula {name f b unit} {check : SExpr → M α}
-    (h : ModelInputs u sp s j)
+    (h : ModelInputs watch u sp s j)
     (found : s.callables.get? name = some (.formula f b unit))
     (run : (Check.inUnit unit (check (Check.blockTail f.body))).run s = .ok (x,t))
     (recurse : ∀ e, Good ((ordinaryName u sp).home unit) e →
       ∀ z, (check e).run {s with cur := unit} = .ok (x,z) →
-      z.callableOrder = t.callableOrder → ModelInputs u sp {s with cur := unit} unit → ModelInputs u sp z unit) :
-    ModelInputs u sp t j :=
+      z.callableOrder = t.callableOrder → ModelInputs watch u sp {s with cur := unit} unit → ModelInputs watch u sp z unit) :
+    ModelInputs watch u sp t j :=
   h.inUnit run (recurse _ (Good.blockTail (h.formulas _ _ _ _ found)))
 
 private theorem qualifyRead {p : Path} {key}
@@ -71,23 +75,23 @@ private theorem qualifyRead {p : Path} {key}
     | rw [StateT.run_bind,StateT.run_get,pure_bind] at run
     | (cases run; rfl)
 
-theorem ModelInputs.note {pos r} (h : ModelInputs u sp s j)
+theorem ModelInputs.note {pos r} (h : ModelInputs watch u sp s j)
     (free : ((ordinaryName u sp).home j).named pos)
-    (run : (Check.noteRes pos r).run s = .ok ((),t)) : ModelInputs u sp t j := by
-  have safe := (Slots.Safe.noteRes _ _ free h.initial run).1
+    (run : (Check.noteRes pos r).run s = .ok ((),t)) : ModelInputs watch u sp t j := by
+  have safe := h.initial.applyStep run (Slots.Safe.noteRes _ _ free) (Guard.noteRes _ _ free)
   simp only [Check.noteRes,StateT.run_bind,StateT.run_get,pure_bind] at run
   repeat' first | split at run |
     (cases run; exact ⟨safe,⟨h.log.ledger,h.log.signatures,h.log.previous⟩,h.formulas⟩)
 
 /-- A path in a fairness expression records its own name before
 looking up the registered body. Recurse at the body's actual unit. -/
-theorem fairnessPath {n ty d p loc} (h : ModelInputs u sp s j)
+theorem fairnessPath {n ty d p loc} (h : ModelInputs watch u sp s j)
     (src : Good ((ordinaryName u sp).home j) (Expr.mk (.path p) loc))
     (run : (Check.fairnessInAt (n+1) (.mk (.path p) loc) ty d).run s = .ok ((),t))
     (ih : ∀ unit e, Good ((ordinaryName u sp).home unit) e →
       ∀ a z, (Check.fairnessInAt n e ty (d+1)).run a = .ok ((),z) →
-      z.callableOrder = t.callableOrder → ModelInputs u sp a unit → ModelInputs u sp z unit) :
-    ModelInputs u sp t j := by
+      z.callableOrder = t.callableOrder → ModelInputs watch u sp a unit → ModelInputs watch u sp z unit) :
+    ModelInputs watch u sp t j := by
   rw [Check.fairnessInAt.eq_def] at run
   dsimp only at run
   split at run
@@ -116,20 +120,20 @@ private theorem formulaEffects (n : Nat) : Pass.Formula n := by
     · intros; rw [Check.temporalAt.eq_def]; dsimp only; checker_effect
     · intros; rw [Check.fairAt.eq_def]; dsimp only; checker_effect
 
-def FairnessStep (u : Nat) (sp : Span) (n : Nat) : Prop :=
+def FairnessStep (watch : ModelWatch) (u : Nat) (sp : Span) (n : Nat) : Prop :=
   ∀ ⦃j e ty d s t⦄, Good ((ordinaryName u sp).home j) e →
     (Check.fairnessInAt n e ty d).run s = .ok ((),t) →
-    t.callableOrder.Nodup → ModelInputs u sp s j → ModelInputs u sp t j
+    t.callableOrder.Nodup → ModelInputs watch u sp s j → ModelInputs watch u sp t j
 
 private def fairnessItems (n : Nat) (items : List SExpr) (ty : Check.Ty) (d : Nat) : M PUnit :=
   forIn items PUnit.unit fun e _ => do
     Check.fairnessInAt n e ty d
     pure (.yield PUnit.unit)
 
-private theorem fairnessLoop {n ty d items} (ih : FairnessStep u sp n)
+private theorem fairnessLoop {n ty d items} (ih : FairnessStep watch u sp n)
     (src : Good ((ordinaryName u sp).home j) items)
     (run : (fairnessItems n items ty d).run s = .ok (PUnit.unit,t))
-    (nd : t.callableOrder.Nodup) (h : ModelInputs u sp s j) : ModelInputs u sp t j := by
+    (nd : t.callableOrder.Nodup) (h : ModelInputs watch u sp s j) : ModelInputs watch u sp t j := by
   unfold fairnessItems at run
   induction items generalizing s with
   | nil => rw [List.forIn_nil] at run; cases run; exact h
@@ -145,10 +149,10 @@ private theorem fairnessLoop {n ty d items} (ih : FairnessStep u sp n)
     have before := (order.run (b := true) rest).order.sublist.nodup nd
     exact next (fun x m => src x (.tail _ m)) rest (ih (src e (.head _)) check before h)
 
-theorem fairnessSequence {n ty d items loc} (ih : FairnessStep u sp n)
+theorem fairnessSequence {n ty d items loc} (ih : FairnessStep watch u sp n)
     (src : Good ((ordinaryName u sp).home j) (Expr.mk (.seq items) loc))
     (run : (Check.fairnessInAt (n+1) (.mk (.seq items) loc) ty d).run s = .ok ((),t))
-    (nd : t.callableOrder.Nodup) (h : ModelInputs u sp s j) : ModelInputs u sp t j := by
+    (nd : t.callableOrder.Nodup) (h : ModelInputs watch u sp s j) : ModelInputs watch u sp t j := by
   rw [Check.fairnessInAt.eq_def] at run
   dsimp only at run
   split at run
@@ -157,12 +161,12 @@ theorem fairnessSequence {n ty d items loc} (ih : FairnessStep u sp n)
   cases last
   exact fairnessLoop (ty := ty) (d := d) ih (Good.takeExprKind_seq src.ofExpr) loop nd h
 
-theorem fairnessQuantified {n ty d bs stmts tail bsp loc} (ih : FairnessStep u sp n)
+theorem fairnessQuantified {n ty d bs stmts tail bsp loc} (ih : FairnessStep watch u sp n)
     (src : Good ((ordinaryName u sp).home j)
       (Expr.mk (.quant .all bs (.mk stmts tail bsp)) loc))
     (run : (Check.fairnessInAt (n+1) (.mk (.quant .all bs (.mk stmts tail bsp)) loc)
       ty d).run s = .ok ((),t))
-    (nd : t.callableOrder.Nodup) (h : ModelInputs u sp s j) : ModelInputs u sp t j := by
+    (nd : t.callableOrder.Nodup) (h : ModelInputs watch u sp s j) : ModelInputs watch u sp t j := by
   rw [Check.fairnessInAt.eq_def] at run
   dsimp only at run
   split at run
@@ -177,20 +181,44 @@ theorem fairnessQuantified {n ty d bs stmts tail bsp loc} (ih : FairnessStep u s
   obtain ⟨_,a,names,body⟩ := bindRun run
   obtain ⟨args,block⟩ := Good.takeExprKind_quant src.ofExpr
   have before := (((formulaEffects n).fairnessInAt _ _ _).run (b := true) body).order.sublist.nodup nd
-  have next := h.step names before (Pass.Safe.names _ _) (Slots.Safe.names _ _ args)
-  exact ih block.unwrapBlock.2 body nd next.1
+  have next := h.step names before (Pass.Safe.names _ _) (Slots.Safe.names _ _ args) (Guard.names _ _)
+  exact ih block.unwrapBlock.2 body nd next
+
+private theorem guardAfter (run : work.run s = .ok (x,t)) (pre : Guard u sp j s)
+    (held : Keeps (Guard u sp j) work) : Guard u sp j t :=
+  held pre run
 
 private theorem finishFormula (run : work.run s = .ok (x,t)) [Support α]
-    (h : ModelInputs u sp s j) (eff : Pass.Progress true s t) (nd : t.callableOrder.Nodup)
-    (safe : Slots.Safe ((ordinaryName u sp).home j) work) : ModelInputs u sp t j :=
-  h.progress eff nd (safe h.initial run).1
+    (h : ModelInputs watch u sp s j) (eff : Pass.Progress true s t) (nd : t.callableOrder.Nodup)
+    (safe : Slots.Safe ((ordinaryName u sp).home j) work)
+    (guarded : Guard u sp j s → Guard u sp j t) : ModelInputs watch u sp t j :=
+  h.progress eff nd (by
+    cases watch
+    · exact (safe h.initial run).1
+    · exact guarded h.initial)
+
+-- The fairness argument loop and both settings loops collect syntax without writing state.
+private theorem readSettings {β : Type} {xs : List α} {init out : β}
+    {step : α → β → M (ForInStep β)}
+    (run : (forIn xs init step).run s = .ok (out,t)) (P : β → Prop) (start : P init)
+    (one : ∀ e ∈ xs, ∀ a y z, P a → (step e a).run s = .ok (y,z) →
+      z = s ∧ (match y with | .done v | .yield v => P v)) : t = s ∧ P out := by
+  induction xs generalizing init with
+  | nil => rw [List.forIn_nil] at run; cases run; exact ⟨rfl,start⟩
+  | cons e es ih =>
+    rw [List.forIn_cons] at run
+    obtain ⟨y,z,first,rest⟩ := bindRun run
+    obtain ⟨rfl,good⟩ := one e (.head _) init y z start first
+    cases y with
+    | done => cases rest; exact ⟨rfl,good⟩
+    | yield => exact ih rest good (fun x mem => one x (.tail _ mem))
 
 set_option maxHeartbeats 1500000 in
-theorem fairnessCall {n ty d p pos args loc} (ih : FairnessStep u sp n)
+theorem fairnessCall {n ty d p pos args loc} (ih : FairnessStep watch u sp n)
     (src : Good ((ordinaryName u sp).home j) (Expr.mk (.call (.mk (.path p) pos) args) loc))
     (run : (Check.fairnessInAt (n+1) (.mk (.call (.mk (.path p) pos) args) loc)
       ty d).run s = .ok ((),t))
-    (nd : t.callableOrder.Nodup) (h : ModelInputs u sp s j) : ModelInputs u sp t j := by
+    (nd : t.callableOrder.Nodup) (h : ModelInputs watch u sp s j) : ModelInputs watch u sp t j := by
   have eff : Pass.Progress true s t := ((formulaEffects (n+1)).fairnessInAt _ _ _).progress run
   rw [Check.fairnessInAt.eq_def] at run
   dsimp only at run
@@ -214,6 +242,31 @@ theorem fairnessCall {n ty d p pos args loc} (ih : FairnessStep u sp n)
     contradiction
   all_goals
     apply finishFormula run h eff nd
+    case guarded =>
+      -- The action path comes from the loop's positional argument,
+      -- not from the enclosing weakly_fair or strongly_fair name.
+      intro pre
+      obtain ⟨_,_,loop,rest⟩ := bindRun run
+      have collected := readSettings loop (Good ((ordinaryName u sp).home j))
+        ⟨Good.none,Good.none⟩ (by
+          rintro ⟨name,v⟩ mem ⟨a,b⟩ y z ⟨ha,hb⟩ one
+          have value := (inputs _ mem).takeArg_mk
+          dsimp only at one
+          repeat' first | split at one | contradiction
+          all_goals cases one
+          all_goals first | exact ⟨rfl,Good.some value,hb⟩ | exact ⟨rfl,ha,Good.some value⟩)
+      obtain ⟨rfl,ha,_⟩ := collected
+      split at rest
+      · rename_i a eq
+        rw [eq] at ha
+        have action := ha.unsome.ofExpr
+        split at rest
+        · rename_i path hit
+          rw [hit] at action
+          have free := action.takeExprKind_path
+          exact guardAfter rest pre (by guard_effect)
+        all_goals exact guardAfter rest pre (by guard_effect)
+      contradiction
     have action := @formulaAction ((ordinaryName u sp).home j)
     have view := @formulaFunction ((ordinaryName u sp).home j)
     generalize Check.liftAction = act at action ⊢
@@ -222,7 +275,7 @@ theorem fairnessCall {n ty d p pos args loc} (ih : FairnessStep u sp n)
 
 /-- Induct on the formula budget. The outer checker split eliminates every
 unsupported spelling before we need any recursive hypothesis. -/
-theorem modelFairness (u sp n) : FairnessStep u sp n := by
+theorem modelFairness (u sp n) : FairnessStep watch u sp n := by
   induction n with
   | zero =>
     intro j e ty d s t src run
@@ -254,8 +307,8 @@ smaller budget. The returned tag is forced by its successful run. -/
 theorem modelFair {n e ty d result}
     (src : Good ((ordinaryName u sp).home j) e)
     (run : (Check.fairAt n e ty d).run s = .ok (result,t))
-    (nd : t.callableOrder.Nodup) (h : ModelInputs u sp s j) :
-    result = .fair ∧ ModelInputs u sp t j := by
+    (nd : t.callableOrder.Nodup) (h : ModelInputs watch u sp s j) :
+    result = .fair ∧ ModelInputs watch u sp t j := by
   cases n with
   | zero => rw [Check.fairAt.eq_def] at run; contradiction
   | succ n =>
@@ -265,17 +318,17 @@ theorem modelFair {n e ty d result}
     cases last
     exact ⟨rfl,modelFairness u sp n src check nd h⟩
 
-def TemporalStep (u : Nat) (sp : Span) (n : Nat) : Prop :=
+def TemporalStep (watch : ModelWatch) (u : Nat) (sp : Span) (n : Nat) : Prop :=
   ∀ ⦃j e ty d around changes s result t⦄, Good ((ordinaryName u sp).home j) e →
     (Check.temporalAt n e ty d around changes).run s = .ok (result,t) →
-    t.callableOrder.Nodup → ModelInputs u sp s j → ModelInputs u sp t j
+    t.callableOrder.Nodup → ModelInputs watch u sp s j → ModelInputs watch u sp t j
 
 /-- A temporal path can name a predicate directly, a temporal formula
 or a fairness formula. Only the temporal lookup needs the induction. -/
-theorem temporalPath {n ty d around changes p loc result} (ih : TemporalStep u sp n)
+theorem temporalPath {n ty d around changes p loc result} (ih : TemporalStep watch u sp n)
     (run : (Check.temporalAt (n+1) (.mk (.path p) loc) ty d around changes).run s =
       .ok (result,t))
-    (nd : t.callableOrder.Nodup) (h : ModelInputs u sp s j) : ModelInputs u sp t j := by
+    (nd : t.callableOrder.Nodup) (h : ModelInputs watch u sp s j) : ModelInputs watch u sp t j := by
   rw [Check.temporalAt.eq_def] at run
   simp only [Expr.k] at run
   split at run
@@ -297,7 +350,7 @@ theorem temporalClosure {n ty d around changes ps body loc result}
     (src : Good ((ordinaryName u sp).home j) (Expr.mk (.closure ps body) loc))
     (run : (Check.temporalAt (n+1) (.mk (.closure ps body) loc) ty d around changes).run s =
       .ok (result,t))
-    (nd : t.callableOrder.Nodup) (h : ModelInputs u sp s j) : ModelInputs u sp t j := by
+    (nd : t.callableOrder.Nodup) (h : ModelInputs watch u sp s j) : ModelInputs watch u sp t j := by
   have eff : Pass.Progress true s t :=
     ((formulaEffects (n+1)).temporalAt _ _ _ _ _).progress run
   rw [Check.temporalAt.eq_def] at run
@@ -306,17 +359,20 @@ theorem temporalClosure {n ty d around changes ps body loc result}
   · contradiction
   obtain ⟨params,expr⟩ := src.ofExpr.takeExprKind_closure
   apply finishFormula run h eff nd
+  case guarded =>
+    intro pre
+    exact guardAfter run pre (by guard_effect)
   have read := @captures ((ordinaryName u sp).home j)
   have lift := @formulaFunction ((ordinaryName u sp).home j)
   generalize Check.captures = gather at read ⊢
   generalize Check.liftFn = fn at lift ⊢
   checker_slots
 
-theorem temporalNot {n ty d around changes e loc result} (ih : TemporalStep u sp n)
+theorem temporalNot {n ty d around changes e loc result} (ih : TemporalStep watch u sp n)
     (src : Good ((ordinaryName u sp).home j) (Expr.mk (.unary .not e) loc))
     (run : (Check.temporalAt (n+1) (.mk (.unary .not e) loc) ty d around changes).run s =
       .ok (result,t))
-    (nd : t.callableOrder.Nodup) (h : ModelInputs u sp s j) : ModelInputs u sp t j := by
+    (nd : t.callableOrder.Nodup) (h : ModelInputs watch u sp s j) : ModelInputs watch u sp t j := by
   rw [Check.temporalAt.eq_def] at run
   simp only [Expr.k] at run
   split at run
@@ -324,11 +380,11 @@ theorem temporalNot {n ty d around changes e loc result} (ih : TemporalStep u sp
   obtain ⟨_,_,inner,rest⟩ := bindRun run
   split at rest <;> cases rest <;> exact ih src.ofExpr.takeExprKind_unary inner nd h
 
-theorem temporalBlock {n ty d around changes e bsp loc result} (ih : TemporalStep u sp n)
+theorem temporalBlock {n ty d around changes e bsp loc result} (ih : TemporalStep watch u sp n)
     (src : Good ((ordinaryName u sp).home j) (Expr.mk (.block (.mk [] e bsp)) loc))
     (run : (Check.temporalAt (n+1) (.mk (.block (.mk [] e bsp)) loc) ty d around changes).run s =
       .ok (result,t))
-    (nd : t.callableOrder.Nodup) (h : ModelInputs u sp s j) : ModelInputs u sp t j := by
+    (nd : t.callableOrder.Nodup) (h : ModelInputs watch u sp s j) : ModelInputs watch u sp t j := by
   rw [Check.temporalAt.eq_def] at run
   simp only [Expr.k] at run
   split at run
@@ -348,11 +404,11 @@ private theorem stateFormula (k : FocusAt true) (p loc) :
     checker_slots
 
 theorem temporalWithin {n ty d around changes bound stmts e bsp loc result}
-    (ih : TemporalStep u sp n)
+    (ih : TemporalStep watch u sp n)
     (src : Good ((ordinaryName u sp).home j) (Expr.mk (.within bound (.mk stmts e bsp)) loc))
     (run : (Check.temporalAt (n+1) (.mk (.within bound (.mk stmts e bsp)) loc)
       ty d around changes).run s = .ok (result,t))
-    (nd : t.callableOrder.Nodup) (h : ModelInputs u sp s j) : ModelInputs u sp t j := by
+    (nd : t.callableOrder.Nodup) (h : ModelInputs watch u sp s j) : ModelInputs watch u sp t j := by
   rw [Check.temporalAt.eq_def] at run
   simp only [Expr.k] at run
   split at run
@@ -367,7 +423,7 @@ theorem temporalWithin {n ty d around changes bound stmts e bsp loc result}
   have eff := Pass.Safe.stateFormula p e.sp
   have before := (eff.run (b := true) validate).order.sublist.nodup nd
   have next := ih src.ofExpr.takeExprKind_within.unwrapBlock.2 inner before h
-  exact (next.step validate nd eff (stateFormula _ _ _)).1
+  exact next.step validate nd eff (stateFormula _ _ _) (Guard.stateFormula _ _)
 
 private theorem historyPredicate (k : FocusAt true) (p loc) :
     Slots.Safe k (Check.historyPredicate p loc) := by
@@ -387,11 +443,11 @@ private theorem suffixOrder (run : work.run s = .ok (x,t)) (nd : t.callableOrder
 
 /-- Both operand checks precede the choice of branch-time, history or
 ordinary Boolean validation. Pass their actual states to that suffix. -/
-theorem temporalBinary {n ty d around changes op l r loc result} (ih : TemporalStep u sp n)
+theorem temporalBinary {n ty d around changes op l r loc result} (ih : TemporalStep watch u sp n)
     (src : Good ((ordinaryName u sp).home j) (Expr.mk (.binary op l r) loc))
     (run : (Check.temporalAt (n+1) (.mk (.binary op l r) loc) ty d around changes).run s =
       .ok (result,t))
-    (nd : t.callableOrder.Nodup) (h : ModelInputs u sp s j) : ModelInputs u sp t j := by
+    (nd : t.callableOrder.Nodup) (h : ModelInputs watch u sp s j) : ModelInputs watch u sp t j := by
   rw [Check.temporalAt.eq_def] at run
   simp only [Expr.k] at run
   split at run
@@ -404,7 +460,7 @@ theorem temporalBinary {n ty d around changes op l r loc result} (ih : TemporalS
   have before := suffixOrder last nd (by checker_effect)
   have first := suffixOrder right before ((formulaEffects n).temporalAt _ _ _ _ _)
   have after := ih rhs right before (ih lhs left first h)
-  refine (after.step last nd (by checker_effect) ?_).1
+  refine after.step last nd (by checker_effect) ?_ (by guard_effect)
   have state := stateFormula ((ordinaryName u sp).home j)
   have past := historyPredicate ((ordinaryName u sp).home j)
   generalize Check.stateFormula = validate at state ⊢
@@ -412,12 +468,12 @@ theorem temporalBinary {n ty d around changes op l r loc result} (ih : TemporalS
   checker_slots
 
 theorem temporalQuantified {n ty d around changes qu bs stmts tail bsp loc result}
-    (ih : TemporalStep u sp n)
+    (ih : TemporalStep watch u sp n)
     (src : Good ((ordinaryName u sp).home j)
       (Expr.mk (.quant qu bs (.mk stmts tail bsp)) loc))
     (run : (Check.temporalAt (n+1) (.mk (.quant qu bs (.mk stmts tail bsp)) loc)
       ty d around changes).run s = .ok (result,t))
-    (nd : t.callableOrder.Nodup) (h : ModelInputs u sp s j) : ModelInputs u sp t j := by
+    (nd : t.callableOrder.Nodup) (h : ModelInputs watch u sp s j) : ModelInputs watch u sp t j := by
   rw [Check.temporalAt.eq_def] at run
   simp only [Expr.k] at run
   split at run
@@ -438,23 +494,23 @@ theorem temporalQuantified {n ty d around changes qu bs stmts tail bsp loc resul
   have inside := suffixOrder leave nd Pass.Safe.leave
   have bound := suffixOrder inner inside ((formulaEffects n).temporalAt _ _ _ _ _)
   have start := suffixOrder names bound (Pass.Safe.names _ _)
-  have entered := (h.step enter start Pass.Safe.enter Slots.Safe.enter).1
-  have next := (entered.step names bound (Pass.Safe.names _ _) (Slots.Safe.names _ _ args)).1
+  have entered := h.step enter start Pass.Safe.enter Slots.Safe.enter Guard.enter
+  have next := entered.step names bound (Pass.Safe.names _ _) (Slots.Safe.names _ _ args) (Guard.names _ _)
   have checked := ih block.unwrapBlock.2 inner inside next
-  exact (checked.step leave nd Pass.Safe.leave Slots.Safe.leave).1
+  exact checked.step leave nd Pass.Safe.leave Slots.Safe.leave Guard.leave
 
 /-- The temporal induction delegates path calls to a separate case.
 Their recursive checks can use the preceding budget for any expression. -/
-def TemporalCalls (u : Nat) (sp : Span) : Prop :=
-  ∀ n, TemporalStep u sp n →
+def TemporalCalls (watch : ModelWatch) (u : Nat) (sp : Span) : Prop :=
+  ∀ n, TemporalStep watch u sp n →
     ∀ ⦃j p pos args loc ty d around changes s result t⦄,
       Good ((ordinaryName u sp).home j) (Expr.mk (.call (.mk (.path p) pos) args) loc) →
       (Check.temporalAt (n+1) (.mk (.call (.mk (.path p) pos) args) loc)
         ty d around changes).run s = .ok (result,t) →
-      t.callableOrder.Nodup → ModelInputs u sp s j → ModelInputs u sp t j
+      t.callableOrder.Nodup → ModelInputs watch u sp s j → ModelInputs watch u sp t j
 
 set_option maxHeartbeats 1000000 in
-theorem temporalInduction (calls : TemporalCalls u sp) (n : Nat) : TemporalStep u sp n := by
+theorem temporalInduction (calls : TemporalCalls watch u sp) (n : Nat) : TemporalStep watch u sp n := by
   induction n with
   | zero =>
     intro j e ty d around changes s result t src run
@@ -503,60 +559,61 @@ theorem temporalInduction (calls : TemporalCalls u sp) (n : Nat) : TemporalStep 
 
 /-- Call continuations supply the registration bound needed by every
 earlier argument. Keep their effect with the watched-name proof. -/
-structure ModelCheck (u : Nat) (sp : Span) (j : Nat) (work : M α) : Prop where
+structure ModelCheck (watch : ModelWatch) (u : Nat) (sp : Span) (j : Nat) (work : M α) : Prop where
   effect : Pass.Safe work
   preserve : ∀ ⦃s x t⦄, work.run s = .ok (x,t) → t.callableOrder.Nodup →
-    ModelInputs u sp s j → ModelInputs u sp t j
+    ModelInputs watch u sp s j → ModelInputs watch u sp t j
 
-theorem ModelCheck.bind {β : Type} {k : α → M β} (a : ModelCheck u sp j work)
-    (b : ∀ x, ModelCheck u sp j (k x)) : ModelCheck u sp j (work >>= k) := by
+theorem ModelCheck.bind {β : Type} {k : α → M β} (a : ModelCheck watch u sp j work)
+    (b : ∀ x, ModelCheck watch u sp j (k x)) : ModelCheck watch u sp j (work >>= k) := by
   refine ⟨fun bit r => Pass.seq (a.effect bit r) (fun x => (b x).effect bit r),?_⟩
   intro s x t run nd h
   obtain ⟨v,_,first,rest⟩ := bindRun run
   exact (b v).preserve rest nd (a.preserve first (suffixOrder rest nd (b v).effect) h)
 
-private theorem modelPure (x : α) : ModelCheck u sp j (pure x) := by
+private theorem modelPure (x : α) : ModelCheck watch u sp j (pure x) := by
   refine ⟨fun _ _ => Pass.ret,?_⟩
   intro s x t run nd h
   cases run
   exact h
 
-private theorem modelError {diag : Check.Diag} : ModelCheck u sp j (throw diag : M α) := by
+private theorem modelError {diag : Check.Diag} : ModelCheck watch u sp j (throw diag : M α) := by
   refine ⟨fun _ _ => Pass.failure,?_⟩
   intro s x t run
   contradiction
 
 private theorem modelValidation [Support α] (eff : Pass.Safe work)
-    (safe : Slots.Safe ((ordinaryName u sp).home j) work) : ModelCheck u sp j work :=
-  ⟨eff,fun _ _ _ run nd h => (h.step run nd eff safe).1⟩
+    (safe : Slots.Safe ((ordinaryName u sp).home j) work)
+    (guarded : Keeps (Guard u sp j) work) : ModelCheck watch u sp j work :=
+  ⟨eff,fun _ _ _ run nd h => h.step run nd eff safe guarded⟩
 
-theorem temporalArgument {n e} (ih : TemporalStep u sp n)
+theorem temporalArgument {n e} (ih : TemporalStep watch u sp n)
     (src : Good ((ordinaryName u sp).home j) e) (ty d changes) :
-    ModelCheck u sp j (Check.temporalAt n e ty d true changes) :=
+    ModelCheck watch u sp j (Check.temporalAt n e ty d true changes) :=
   ⟨(formulaEffects n).temporalAt _ _ _ _ _,fun _ _ _ => ih src⟩
 
-theorem temporalHistory {n e} (ih : TemporalStep u sp n)
+theorem temporalHistory {n e} (ih : TemporalStep watch u sp n)
     (src : Good ((ordinaryName u sp).home j) e) (ty d changes) :
-    ModelCheck u sp j (do
+    ModelCheck watch u sp j (do
       Check.historyPredicate (← Check.temporalAt n e ty d true changes) e.sp) := by
   apply ModelCheck.bind (temporalArgument ih src _ _ _)
   intro p
-  exact modelValidation (Pass.Safe.historyPredicate _ _) (historyPredicate _ _ _)
+  exact modelValidation (Pass.Safe.historyPredicate _ _) (historyPredicate _ _ _) (Guard.historyPredicate _ _)
 
-theorem temporalBranch {n e} (ih : TemporalStep u sp n)
+theorem temporalBranch {n e} (ih : TemporalStep watch u sp n)
     (src : Good ((ordinaryName u sp).home j) e) (ty d changes) :
-    ModelCheck u sp j (do
+    ModelCheck watch u sp j (do
       Check.stateFormula (← Check.temporalAt n e ty d true changes) e.sp
       pure Check.T.branch) := by
   apply ModelCheck.bind (temporalArgument ih src _ _ _)
   intro p
-  apply ModelCheck.bind (modelValidation (Pass.Safe.stateFormula p e.sp) (stateFormula _ _ _))
+  apply ModelCheck.bind (modelValidation (Pass.Safe.stateFormula p e.sp) (stateFormula _ _ _) (Guard.stateFormula _ _))
   intro _
   exact modelPure _
 
 theorem ModelCheck.members {β : Type} {xs : List α} {init : β}
-    {step : α → β → M (ForInStep β)} (body : ∀ i ∈ xs, ∀ a, ModelCheck u sp j (step i a)) :
-    ModelCheck u sp j (forIn xs init step) := by
+    {step : α → β → M (ForInStep β)} (body : ∀ i ∈ xs, ∀ a, ModelCheck watch u sp j (step i a)) :
+    ModelCheck watch u sp j (forIn xs init step) := by
   induction xs generalizing init with
   | nil => rw [List.forIn_nil]; exact modelPure _
   | cons x xs ih =>
@@ -567,9 +624,9 @@ theorem ModelCheck.members {β : Type} {xs : List α} {init : β}
     · exact modelPure _
     · exact ih (fun i mem => body i (.tail _ mem))
 
-theorem temporalHistoryArgs {n} {args : List Arg} (ih : TemporalStep u sp n)
+theorem temporalHistoryArgs {n} {args : List Arg} (ih : TemporalStep watch u sp n)
     (src : Good ((ordinaryName u sp).home j) args) (ty d changes) :
-    ModelCheck u sp j (do
+    ModelCheck watch u sp j (do
       for i in List.range args.length do
         Check.historyPredicate (← Check.temporalAt n args[i]!.value ty d true changes)
           args[i]!.value.sp
@@ -587,9 +644,9 @@ theorem temporalHistoryArgs {n} {args : List Arg} (ih : TemporalStep u sp n)
 
 /-- The fallback of operator dispatch looks up the qualified name again.
 Its registered kind determines which checker runs in the declared unit. -/
-theorem temporalRegistered {n} (ih : TemporalStep u sp n)
+theorem temporalRegistered {n} (ih : TemporalStep watch u sp n)
     (p : Path) (args : List Arg) (ty d around changes pos msg) :
-    ModelCheck u sp j (do
+    ModelCheck watch u sp j (do
       match (← get).callables.get? (← Check.qualify p) with
       | some (.formula item false unit) =>
         if args.isEmpty then
@@ -620,14 +677,14 @@ theorem temporalRegistered {n} (ih : TemporalStep u sp n)
     contradiction
   contradiction
 
-private theorem modelErr {pos msg} : ModelCheck u sp j (Check.err pos msg : M α) :=
+private theorem modelErr {pos msg} : ModelCheck watch u sp j (Check.err pos msg : M α) :=
   modelError
 
 /-- The probability checker extracts exactly the unnamed argument of
 eventually. Only that expression is checked recursively, without a bound. -/
-theorem temporalProbability {n} {args : List Arg} (ih : TemporalStep u sp n)
+theorem temporalProbability {n} {args : List Arg} (ih : TemporalStep watch u sp n)
     (src : Good ((ordinaryName u sp).home j) args) (ty d pos) :
-    ModelCheck u sp j (do
+    ModelCheck watch u sp j (do
       let [.mk _ a] := args | Check.err pos "a probability property takes one `eventually(P)` argument"
       let goal ← match a.k with
         | .call (.mk (.path ep) _) eargs =>
@@ -662,36 +719,38 @@ theorem temporalProbability {n} {args : List Arg} (ih : TemporalStep u sp n)
 
 private theorem modelPositional {args : List Arg}
     (src : Good ((ordinaryName u sp).home j) args) :
-    ModelCheck u sp j (Check.positional args) := by
+    ModelCheck watch u sp j (Check.positional args) := by
   apply modelValidation (Pass.Safe.positional _)
-  unfold Check.positional
-  checker_slots
+  · unfold Check.positional
+    checker_slots
+  · guard_effect
 
-private theorem modelGet : ModelCheck u sp j get :=
+private theorem modelGet : ModelCheck watch u sp j get :=
   ⟨fun _ _ => Pass.query,by intro _ _ _ run nd h; cases run; exact h⟩
 
-private theorem modelQualify (p : Path) : ModelCheck u sp j (Check.qualify p) :=
+private theorem modelQualify (p : Path) : ModelCheck watch u sp j (Check.qualify p) :=
   ⟨Pass.Safe.qualify p,by intro _ _ _ run nd h; cases qualifyRead run; exact h⟩
 
 private theorem modelBranching (name changes pos) :
-    ModelCheck u sp j (Check.branchingOp name changes pos) := by
+    ModelCheck watch u sp j (Check.branchingOp name changes pos) := by
   apply modelValidation (Pass.Safe.branchingOp _ _ _)
-  unfold Check.branchingOp
-  checker_slots
+  · unfold Check.branchingOp
+    checker_slots
+  · guard_effect
 
 private theorem modelFairCall {e : SExpr} (src : Good ((ordinaryName u sp).home j) e)
-    (n ty d) : ModelCheck u sp j (Check.fairAt n e ty d) :=
+    (n ty d) : ModelCheck watch u sp j (Check.fairAt n e ty d) :=
   ⟨(formulaEffects n).fairAt _ _ _,fun _ _ _ run nd h => (modelFair src run nd h).2⟩
 
 private theorem modelIf {c : Prop} [Decidable c] {yes no : M α}
-    (a : ModelCheck u sp j yes) (b : ModelCheck u sp j no) :
-    ModelCheck u sp j (if c then yes else no) := by split <;> assumption
+    (a : ModelCheck watch u sp j yes) (b : ModelCheck watch u sp j no) :
+    ModelCheck watch u sp j (if c then yes else no) := by split <;> assumption
 
 set_option maxHeartbeats 2000000 in
-theorem temporalCall {n p pos args loc} (ih : TemporalStep u sp n)
+theorem temporalCall {n p pos args loc} (ih : TemporalStep watch u sp n)
     (src : Good ((ordinaryName u sp).home j)
       (Expr.mk (.call (.mk (.path p) pos) args) loc)) (ty d around changes) :
-    ModelCheck u sp j (Check.temporalAt (n+1) (.mk (.call (.mk (.path p) pos) args) loc)
+    ModelCheck watch u sp j (Check.temporalAt (n+1) (.mk (.call (.mk (.path p) pos) args) loc)
       ty d around changes) := by
   have inputs := src.ofExpr.takeExprKind_call.2
   have arg (i : Nat) := Good.argValue (Good.bang (i := i) inputs Good.hole)
@@ -739,9 +798,9 @@ theorem temporalCall {n p pos args loc} (ih : TemporalStep u sp n)
     apply ModelCheck.bind (temporalArgument ih (arg 1) ty d changes)
     intro r
     split
-    · apply ModelCheck.bind (modelValidation (Pass.Safe.stateFormula l _) (stateFormula _ _ _))
+    · apply ModelCheck.bind (modelValidation (Pass.Safe.stateFormula l _) (stateFormula _ _ _) (Guard.stateFormula _ _))
       intro _
-      apply ModelCheck.bind (modelValidation (Pass.Safe.stateFormula r _) (stateFormula _ _ _))
+      apply ModelCheck.bind (modelValidation (Pass.Safe.stateFormula r _) (stateFormula _ _ _) (Guard.stateFormula _ _))
       intro _
       exact modelPure _
     split
@@ -754,34 +813,29 @@ theorem temporalCall {n p pos args loc} (ih : TemporalStep u sp n)
 
 /-- Temporal checking preserves the watched resolution and registered
 formula support at every budget, including recursive calls across units. -/
-theorem modelTemporal (u sp n) : TemporalStep u sp n := by
+theorem modelTemporal (u sp n) : TemporalStep watch u sp n := by
   apply temporalInduction _ n
   intro m ih j p pos args loc ty d around changes s result t src run
   exact (temporalCall ih src ty d around changes).preserve run
 
-private theorem changeBody (h : ModelInputs u sp s j) (b : Check.Body) :
-    ModelInputs u sp {s with body := b} j := by
+private theorem changeBody (h : ModelInputs watch u sp s j) (b : Check.Body) :
+    ModelInputs watch u sp {s with body := b} j := by
   refine ⟨?_,⟨h.log.ledger,h.log.signatures,h.log.previous⟩,h.formulas⟩
-  apply h.initial.plain <;> rfl
+  cases watch
+  · apply State.plain (show State _ _ from h.initial) <;> rfl
+  · exact h.initial
 
 /-- The formula body is temporary. Its registrations and resolution
 table survive restoration of the surrounding checker body. -/
-theorem ModelCheck.withBody (b : Check.Body) (inner : ModelCheck u sp j work) :
-    ModelCheck u sp j (Check.withBody b work) := by
+theorem ModelCheck.withBody (b : Check.Body) (inner : ModelCheck watch u sp j work) :
+    ModelCheck watch u sp j (Check.withBody b work) := by
   refine ⟨fun bit r => Pass.Safe.withBody (inner.effect bit r),?_⟩
   intro s x t run nd h
-  obtain ⟨z,body⟩ := BodyHistory.withBodyRun run
-  unfold Check.withBody at run
-  simp only [StateT.run_bind,StateT.run_get,StateT.run_modify,pure_bind,StateT.run_pure] at run
-  obtain ⟨⟨a,y⟩,good,last⟩ := bindResult run
-  change tryCatch (work.run {s with body := b}) _ = _ at good
-  rw [body] at good
-  cases good
-  cases last
+  obtain ⟨_,body,rfl⟩ := Guard.restoreBody run
   exact changeBody (inner.preserve body nd (changeBody h b)) s.body
 
 theorem modelFairnessBody {e : SExpr} (src : Good ((ordinaryName u sp).home j) e) (ty) :
-    ModelCheck u sp j (Check.withBody (Check.freshBody .formula) (Check.fairnessIn e ty 0)) :=
+    ModelCheck watch u sp j (Check.withBody (Check.freshBody .formula) (Check.fairnessIn e ty 0)) :=
   ModelCheck.withBody _ ⟨(formulaEffects checkDepth).fairnessInAt _ _ _,
     by rintro _ ⟨⟩ _ run nd h; exact modelFairness u sp checkDepth src run nd h⟩
 
@@ -800,7 +854,7 @@ def propertyAt (e : SExpr) (ty : Check.Ty) (count : Nat) : M (String × Check.T)
       | _ => pure (s!"property {count + 1}", ← Check.temporal e ty 0 false none)
 
 theorem modelProperty {e : SExpr} (src : Good ((ordinaryName u sp).home j) e)
-    (ty) (count : Nat) : ModelCheck u sp j (propertyAt e ty count) := by
+    (ty) (count : Nat) : ModelCheck watch u sp j (propertyAt e ty count) := by
   unfold propertyAt
   apply ModelCheck.withBody
   split
@@ -831,7 +885,7 @@ private theorem fairnessItemsGood {settings : List (String × SExpr)}
 
 private theorem fairnessLoopCheck {settings : List (String × SExpr)}
     (src : Good ((ordinaryName u sp).home j) settings) (ty) :
-    ModelCheck u sp j (forIn ((settings.lookup "fairness").map Check.listOf |>.getD [])
+    ModelCheck watch u sp j (forIn ((settings.lookup "fairness").map Check.listOf |>.getD [])
       PUnit.unit fun e _ => do
         Check.withBody (Check.freshBody .formula) (Check.fairnessIn e ty 0)
         pure (.yield PUnit.unit)) := by
@@ -843,7 +897,7 @@ private theorem fairnessLoopCheck {settings : List (String × SExpr)}
 
 theorem modelFairnessList {settings : List (String × SExpr)}
     (src : Good ((ordinaryName u sp).home j) settings) (ty) :
-    ModelCheck u sp j (do
+    ModelCheck watch u sp j (do
       for e in ((settings.lookup "fairness").map Check.listOf).getD [] do
         Check.withBody (Check.freshBody .formula) (Check.fairnessIn e ty 0)) := by
   apply ModelCheck.bind (fairnessLoopCheck src ty)
@@ -852,7 +906,7 @@ theorem modelFairnessList {settings : List (String × SExpr)}
 
 theorem refinementFairnessList {settings : List (String × SExpr)}
     (src : Good ((ordinaryName u sp).home j) settings) (ty) :
-    ModelCheck u sp j (do
+    ModelCheck watch u sp j (do
       let mut n := 0
       for e in ((settings.lookup "fairness").map Check.listOf).getD [] do
         Check.withBody (Check.freshBody .formula) (Check.fairnessIn e ty 0)
@@ -880,7 +934,7 @@ def propertyLoop (v : SExpr) (ty : Check.Ty) (info : Check.ModelInfo) :=
     pure (.yield {info with properties := info.properties ++ [name]})
 
 theorem modelProperties {v : SExpr} (src : Good ((ordinaryName u sp).home j) v) (ty info) :
-    ModelCheck u sp j (propertyLoop v ty info) := by
+    ModelCheck watch u sp j (propertyLoop v ty info) := by
   unfold propertyLoop
   apply ModelCheck.members
   intro e mem acc
@@ -891,22 +945,22 @@ theorem modelProperties {v : SExpr} (src : Good ((ordinaryName u sp).home j) v) 
   split
   all_goals repeat' first | exact modelError | exact modelPure _ | apply modelIf
 
-theorem ModelCheck.inUnit {unit} (inner : ModelCheck u sp unit work) :
-    ModelCheck u sp j (Check.inUnit unit work) := by
+theorem ModelCheck.inUnit {unit} (inner : ModelCheck watch u sp unit work) :
+    ModelCheck watch u sp j (Check.inUnit unit work) := by
   refine ⟨fun bit _ => Pass.underUnit (inner.effect bit _),?_⟩
   intro s x t run nd h
   exact h.inUnit run (fun _ body eq => inner.preserve body (eq.symm ▸ nd))
 
 theorem modelSpecFairness {unit} {settings : List (String × SExpr)}
     (src : Good ((ordinaryName u sp).home unit) settings) (ty) :
-    ModelCheck u sp j (Check.inUnit unit do
+    ModelCheck watch u sp j (Check.inUnit unit do
       for e in ((settings.lookup "fairness").map Check.listOf).getD [] do
         Check.withBody (Check.freshBody .formula) (Check.fairnessIn e ty 0)) :=
   (modelFairnessList src ty).inUnit
 
 /-- Qualification reads the caller's imports. The selected spec carries
 its own unit for checking every expression taken from its entries. -/
-theorem modelFindSpec {p item unit} (h : ModelInputs u sp s j)
+theorem modelFindSpec {p item unit} (h : ModelInputs watch u sp s j)
     (run : (Check.findSpec p).run s = .ok ((item,unit),t)) :
     t = s ∧ Good ((ordinaryName u sp).home unit) item := by
   rw [Check.findSpec,StateT.run_bind,StateT.run_get,pure_bind] at run
@@ -917,22 +971,6 @@ theorem modelFindSpec {p item unit} (h : ModelInputs u sp s j)
     cases rest
     exact ⟨rfl,h.initial.specs key _ found⟩
   contradiction
-
--- Adapt induct-expr's readLoop to both setting accumulators.
-private theorem readSettings {β : Type} {xs : List α} {init out : β}
-    {step : α → β → M (ForInStep β)}
-    (run : (forIn xs init step).run s = .ok (out,t)) (P : β → Prop) (start : P init)
-    (one : ∀ e ∈ xs, ∀ a y z, P a → (step e a).run s = .ok (y,z) →
-      z = s ∧ (match y with | .done v | .yield v => P v)) : t = s ∧ P out := by
-  induction xs generalizing init with
-  | nil => rw [List.forIn_nil] at run; cases run; exact ⟨rfl,start⟩
-  | cons e es ih =>
-    rw [List.forIn_cons] at run
-    obtain ⟨y,z,first,rest⟩ := bindRun run
-    obtain ⟨rfl,good⟩ := one e (.head _) init y z start first
-    cases y with
-    | done => cases rest; exact ⟨rfl,good⟩
-    | yield => exact ih rest good (fun x mem => one x (.tail _ mem))
 
 theorem modelSpecSettings {item : SpecItem} {unit settings}
     (src : Good ((ordinaryName u sp).home unit) item)
@@ -953,8 +991,8 @@ theorem modelSpecSettings {item : SpecItem} {unit settings}
   exact ⟨rfl,Good.append good (Good.cons ⟨trivial,input⟩ Good.nil)⟩
 
 private theorem checkContinuation (run : work.run s = .ok (x,t))
-    (h : ModelInputs u sp s j) (nd : t.callableOrder.Nodup)
-    (checked : ModelCheck u sp j work) : ModelInputs u sp t j :=
+    (h : ModelInputs watch u sp s j) (nd : t.callableOrder.Nodup)
+    (checked : ModelCheck watch u sp j work) : ModelInputs watch u sp t j :=
   checked.preserve run nd h
 
 -- Updating refinement, state type or expectation metadata leaves the
@@ -969,13 +1007,14 @@ local macro "model_update" : tactic => `(tactic| (
       .same rfl rfl,.same rfl rfl rfl,rfl,.same rfl,.same rfl rfl,.same rfl rfl rfl,fun _ => .same rfl⟩
   · apply Slots.modifyState
     intro b held
-    apply held.plain <;> rfl))
+    apply held.plain <;> rfl
+  · guard_effect))
 
 /-- Both the behavior and the counted fairness loop run in the spec's unit.
 The refinement map is qualified in the caller's unit, including when
 the checker saves the refinement for translation. -/
 theorem modelRefinement (r : Refinement) (ty) :
-    ModelCheck u sp j (Check.refinement r ty) := by
+    ModelCheck watch u sp j (Check.refinement r ty) := by
   refine ⟨Pass.Safe.refinement _ _,?_⟩
   intro s x t run nd h
   unfold Check.refinement at run
@@ -985,7 +1024,7 @@ theorem modelRefinement (r : Refinement) (ty) :
   obtain ⟨rfl,values⟩ := modelSpecSettings src read
   apply checkContinuation tail h nd
   apply ModelCheck.bind (ModelCheck.inUnit (modelValidation (Pass.Safe.behavior _ _ _)
-    (modelBehavior "spec" item.name values)))
+    (modelBehavior "spec" item.name values) (Guard.behavior values _ _)))
   rintro ⟨ik,nk,high⟩
   apply ModelCheck.bind modelGet
   intro current
@@ -1016,7 +1055,7 @@ def refinementLoop (rs : List Refinement) (ty : Check.Ty) (info : Check.ModelInf
       properties := acc.properties ++ props
       stepProperties := acc.stepProperties ++ [steps] })
 
-theorem modelRefinements (rs ty info) : ModelCheck u sp j (refinementLoop rs ty info) := by
+theorem modelRefinements (rs ty info) : ModelCheck watch u sp j (refinementLoop rs ty info) := by
   unfold refinementLoop
   apply ModelCheck.members
   intro r _ acc
@@ -1025,7 +1064,7 @@ theorem modelRefinements (rs ty info) : ModelCheck u sp j (refinementLoop rs ty 
   exact modelPure _
 
 theorem modelFinish (rs ty info) (settings : List (String × SExpr)) (noSt) :
-    ModelCheck u sp j (do
+    ModelCheck watch u sp j (do
       let out ← refinementLoop rs ty info
       if let some v := settings.lookup "expect" then
         let x ← Check.expectSetting v out noSt
@@ -1034,7 +1073,7 @@ theorem modelFinish (rs ty info) (settings : List (String × SExpr)) (noSt) :
   apply ModelCheck.bind (modelRefinements rs ty info)
   intro out
   split
-  · apply ModelCheck.bind (modelValidation (Pass.Safe.expectSetting _ _ _) (modelExpectation _ _ _))
+  · apply ModelCheck.bind (modelValidation (Pass.Safe.expectSetting _ _ _) (modelExpectation _ _ _) (Guard.expectSetting _ _ _))
     intro x
     apply ModelCheck.bind
     · model_update
@@ -1067,7 +1106,7 @@ def modelSuffix (settings : Slots.Entries) (choice : SpecChoice) (rs : List Refi
 theorem modelChecks {settings : Slots.Entries} {choice : SpecChoice}
     (src : Good ((ordinaryName u sp).home j) settings)
     (selected : Good ((ordinaryName u sp).home j) choice) (rs ty noSt info) :
-    ModelCheck u sp j (modelSuffix settings choice rs ty noSt info) := by
+    ModelCheck watch u sp j (modelSuffix settings choice rs ty noSt info) := by
   unfold modelSuffix
   dsimp only
   split
@@ -1088,7 +1127,7 @@ theorem modelChecks {settings : Slots.Entries} {choice : SpecChoice}
 /-- Recover the selected spec at the continuation of lowerModel. The
 conflict checks and both spec reads leave the starting state unchanged. -/
 theorem modelSelectSpec {settings : Slots.Entries} {spec : Option Path}
-    {next : SpecChoice → M α} (h : ModelInputs u sp s j)
+    {next : SpecChoice → M α} (h : ModelInputs watch u sp s j)
     (run : (match spec with
       | some p => do
         for key in ["init", "next", "fairness"] do
@@ -1145,13 +1184,13 @@ def modelEntryLoop (resolver : SExpr → M (List Check.Contract)) (entries : Lis
 
 /-- With experimental checks disabled, the loop rejects contracts before
 the private resolver runs. All accepted settings come from the model. -/
-theorem modelEntries {resolver out} (h : ModelInputs u sp s)
+theorem modelEntries {resolver out} (h : ModelInputs watch u sp s)
     (run : (modelEntryLoop resolver s.model.entries).run s = .ok (out,t)) :
     t = s ∧ Good ((ordinaryName u sp).home 0) out.2.1 := by
   unfold modelEntryLoop at run
   refine readSettings run (fun acc => Good ((ordinaryName u sp).home 0) acc.2.1) Good.nil ?_
   intro e mem acc y z good one
-  have entry := h.initial.model.settings e mem
+  have entry := h.initial.settingsSource.settings e mem
   cases e <;> dsimp only at one
   all_goals repeat' first | split at one | contradiction
   all_goals cases one
@@ -1164,30 +1203,30 @@ theorem modelBehaviorChoice {settings : Slots.Entries} {choice : SpecChoice}
     {next : String × String × Check.Ty → M α}
     (src : Good ((ordinaryName u sp).home j) settings)
     (selected : Good ((ordinaryName u sp).home j) choice)
-    (after : ∀ x, ModelCheck u sp j (next x)) :
-    ModelCheck u sp j (match choice with
+    (after : ∀ x, ModelCheck watch u sp j (next x)) :
+    ModelCheck watch u sp j (match choice with
       | some (ss,unit,item) => Check.inUnit unit (Check.behavior ss "spec" item.name) >>= next
       | none => if noSt then Check.noStates settings rs >>= next
         else Check.behavior settings "model" name >>= next) := by
   rcases choice with _ | ⟨ss,unit,item⟩
   · apply modelIf
-    · exact ModelCheck.bind (modelValidation (Pass.Safe.noStates _ _) (modelNoStates _ _)) after
-    exact ModelCheck.bind (modelValidation (Pass.Safe.behavior _ _ _) (modelBehavior _ _ src)) after
+    · exact ModelCheck.bind (modelValidation (Pass.Safe.noStates _ _) (modelNoStates _ _) (Guard.noStates _ _)) after
+    exact ModelCheck.bind (modelValidation (Pass.Safe.behavior _ _ _) (modelBehavior _ _ src) (Guard.behavior src _ _)) after
   have values : Good ((ordinaryName u sp).home unit) ss := selected.unsome.1
   exact ModelCheck.bind (ModelCheck.inUnit (modelValidation (Pass.Safe.behavior _ _ _)
-    (modelBehavior "spec" item.name values))) after
+    (modelBehavior "spec" item.name values) (Guard.behavior values _ _))) after
 
 theorem modelStateType (ty : Check.Ty) :
-    ModelCheck u sp j (modify fun s => {s with stateTy := some ty}) := by
+    ModelCheck watch u sp j (modify fun s => {s with stateTy := some ty}) := by
   model_update
 
 private theorem checkCallable {e : SExpr} (src : Good ((ordinaryName u sp).home j) e)
-    (key) : ModelCheck u sp j (Check.callable e key) :=
-  modelValidation (Pass.Safe.callable _ _) (modelCallable _ src)
+    (key) : ModelCheck watch u sp j (Check.callable e key) :=
+  modelValidation (Pass.Safe.callable _ _) (modelCallable _ src) (Guard.callable src _)
 
 private theorem checkActions {e : SExpr} (src : Good ((ordinaryName u sp).home j) e)
-    (key init next ty) : ModelCheck u sp j (Check.actionsOf e key init next ty) :=
-  modelValidation (Pass.Safe.actionsOf _ _ _ _ _) (modelActions _ _ _ _ src)
+    (key init next ty) : ModelCheck watch u sp j (Check.actionsOf e key init next ty) :=
+  modelValidation (Pass.Safe.actionsOf _ _ _ _ _) (modelActions _ _ _ _ src) (Guard.actionsOf src _ _ _ _)
 
 /-- This single collector covers the five predicate settings, including
 the two-state checks for step properties and step constraints. -/
@@ -1208,7 +1247,7 @@ def predicateSettings (settings : Slots.Entries) (ty : Check.Ty) (key : String)
 
 theorem modelPredicates {settings : Slots.Entries}
     (src : Good ((ordinaryName u sp).home j) settings) (ty key states) :
-    ModelCheck u sp j (predicateSettings settings ty key states) := by
+    ModelCheck watch u sp j (predicateSettings settings ty key states) := by
   unfold predicateSettings
   split
   · rename_i v hit
@@ -1227,7 +1266,7 @@ set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 4096 in
 /-- Follow the same checker continuations as induct-expr's modelLowering,
 retaining the watched resolution along with the formula registration log. -/
-theorem modelLowering (u sp) : ModelCheck u sp 0 (Check.lowerModel false) := by
+theorem modelLowering (u sp) : ModelCheck watch u sp 0 (Check.lowerModel false) := by
   refine ⟨Pass.Safe.lowerModel false,?_⟩
   intro s info t run nd h
   unfold Check.lowerModel at run
@@ -1244,11 +1283,11 @@ theorem modelLowering (u sp) : ModelCheck u sp 0 (Check.lowerModel false) := by
   apply ModelCheck.bind (modelStateType ty)
   intro _
   extract_lets hidden inputs predicates fairness terminal checks assumptions shape log enabled actions
-  have properties : ∀ i, ModelCheck u sp 0 (terminal () i) := by
+  have properties : ∀ i, ModelCheck watch u sp 0 (terminal () i) := by
     intro i
     unfold terminal
     extract_lets props
-    have saved : ∀ x, ModelCheck u sp 0 (props x) := by
+    have saved : ∀ x, ModelCheck watch u sp 0 (props x) := by
       intro x
       unfold props fairness
       exact modelChecks model spec _ ty _ _
@@ -1261,20 +1300,20 @@ theorem modelLowering (u sp) : ModelCheck u sp 0 (Check.lowerModel false) := by
       rintro ⟨_,_⟩
       repeat' first | exact saved () | exact modelError | split
     exact saved ()
-  have pred : ∀ key n, ModelCheck u sp 0 (predicates key n) := by
+  have pred : ∀ key n, ModelCheck watch u sp 0 (predicates key n) := by
     intro key n
     exact modelPredicates model ty key n
-  have collect : ∀ i, ModelCheck u sp 0 (checks () i) := by
+  have collect : ∀ i, ModelCheck watch u sp 0 (checks () i) := by
     intro i
     unfold checks
     iterate 5
       apply ModelCheck.bind (pred _ _)
       intro _
     extract_lets deadlock symmetry
-    have flag : ModelCheck u sp 0 (deadlock ()) := by
+    have flag : ModelCheck watch u sp 0 (deadlock ()) := by
       unfold deadlock
       repeat' first | exact properties _ | exact modelError | split
-    have atoms : ModelCheck u sp 0 (symmetry ()) := by
+    have atoms : ModelCheck watch u sp 0 (symmetry ()) := by
       unfold symmetry
       split
       · apply ModelCheck.bind
@@ -1306,7 +1345,7 @@ theorem modelLowering (u sp) : ModelCheck u sp 0 (Check.lowerModel false) := by
       rintro ⟨_,_⟩
       repeat' first | exact atoms | exact modelError | split
     exact atoms
-  have assume : ModelCheck u sp 0 (assumptions ()) := by
+  have assume : ModelCheck watch u sp 0 (assumptions ()) := by
     unfold assumptions
     split
     · rename_i v hit
@@ -1317,7 +1356,7 @@ theorem modelLowering (u sp) : ModelCheck u sp 0 (Check.lowerModel false) := by
       rintro ⟨_,_⟩
       repeat' first | exact modelPure _ | exact modelError | split
     exact collect _
-  have logs : ModelCheck u sp 0 (log ()) := by
+  have logs : ModelCheck watch u sp 0 (log ()) := by
     unfold log
     split
     · rename_i v hit
@@ -1327,11 +1366,11 @@ theorem modelLowering (u sp) : ModelCheck u sp 0 (Check.lowerModel false) := by
         repeat' first | exact assume | exact modelError | split
       exact modelError
     exact assume
-  have io : ∀ xs, ModelCheck u sp 0 (actions () xs) := by
+  have io : ∀ xs, ModelCheck watch u sp 0 (actions () xs) := by
     intro xs
     unfold actions
     extract_lets env
-    have environment : ∀ flag, ModelCheck u sp 0 (env () flag) := by
+    have environment : ∀ flag, ModelCheck watch u sp 0 (env () flag) := by
       intro flag
       unfold env
       split
@@ -1365,10 +1404,10 @@ variable {g : Graph} {model : String} {st : St} {w : History g model st}
 /-- The late drain and final checker output supply distinctness at the
 model exit. No order or registration assumption is needed from a caller. -/
 theorem modelExit (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
-    (h : ModelInputs u sp p.defined) : State (ordinaryName u sp) p.lowered := by
+    (h : ModelInputs watch u sp p.defined j) : watch.Holds u sp j p.lowered := by
   have nd := (Pass.logs p).2.1.unique
     (Pass.unique (BodyLimits.roots_distinctDeclarations selected))
-  exact ((modelLowering u sp).inUnit.preserve p.model nd.order h).initial
+  exact ((modelLowering (watch := watch) u sp).inUnit.preserve p.model nd.order h).initial
 
 /-- After the whole recorded run, only the selected direct block's own
 preservation proof is needed. Queued visits require no ordinary proof. -/
