@@ -1,5 +1,7 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyPatternReplay
 import Lean.CoreM
 import Lean.Util.CollectAxioms
+import Pipeline.Surface.Tr.Whole.Records.BodyArmSource
 import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
 
 /-! F0019, #440. Check the first failure in a selected root before
@@ -1023,6 +1025,46 @@ theorem nestedActionGuard {g : Graph} {model : String} {x : Child}
   | nil => cases eq; cases gap
   | cons => simp at eq
 
+/-- A retry can expand the outer and inner or-pattern. Both action
+and value scans must still read the original Boolean scrutinee. -/
+theorem nestedOrRead {c : BodyLimits.ScanCx} {x y : Expr} {p : BodyLimits.Problem}
+    {n i : Nat} {s : Span} (hit : BodyLimits.typed c x.sp = some .bool) :
+    let pats := Pattern.mk (.or [
+      .mk (.or [.mk (.bool true) ⟨10,14⟩]) ⟨9,15⟩, .mk .wild ⟨17,18⟩]) ⟨9,18⟩
+    let e := Expr.mk (.match_ x [.mk pats y ⟨9,23⟩]) s
+    ¬ Frontier p i (.job c n (.action e)) ∧ ¬ Frontier p i (.job c n (.value e)) := by
+  intro pats e
+  have impossible : ¬ MatchGap c p x [.mk pats y ⟨9,23⟩] := by
+    intro gap
+    apply gap.excludes hit
+    intro q rhs z mem
+    cases List.mem_singleton.mp mem
+    apply ArmPlan.AlternativesKnown.or
+    intro a ha
+    rcases List.mem_cons.mp ha with rfl | last
+    · apply ArmPlan.AlternativesKnown.or
+      intro b hb
+      cases List.mem_singleton.mp hb
+      intro q alt
+      cases alt
+      exact PatternKnown.simple rfl
+    cases List.mem_singleton.mp last
+    intro q alt
+    cases alt
+    exact PatternKnown.simple rfl
+  exact ⟨fun bad => impossible bad.actionMatch,fun bad => impossible bad.valueMatch⟩
+
+/-- A positional alternative can bind a payload under the names
+exported by an earlier branch. Replay must preserve its writes. -/
+theorem replayPayload {d : Nat} {b z : Check.St} {t : Check.Ty} {ip}
+    (run : (Check.patternAt d
+      (.mk (.positional ⟨[⟨"Some",9,13⟩],⟨9,13⟩⟩ [drawName]) ⟨9,16⟩)
+      (.option t) (some [("x",t)])).run b = .ok (ip,z)) :
+    (Check.patternAt d
+      (.mk (.positional ⟨[⟨"Some",9,13⟩],⟨9,13⟩⟩ [drawName]) ⟨9,16⟩)
+      (.option t) none).run b = .ok (ip,z) :=
+  PatternReplay.erase run
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -1043,6 +1085,10 @@ end Bindings
     ``RootAt.recordedSuffix, ``Requirements.StatementPlan.localGap, ``recordedCall,
     ``actionFrontier, ``pureFrontier, ``helperRhs, ``inlineGuard,
     ``BodyHistory.Slots.letSnapshot, ``BodyHistory.Slots.fromResultStmt,
+    ``PatternReplay.erase, ``PatternReplay.known, ``replayPayload,
+    ``ArmPlan.Alternative.trans, ``ArmPlan.traced, ``ArmPlan.Reaches.source, ``ArmPlan.Issue.source,
+    ``ArmPlan.AlternativesKnown.or, ``Frontier.actionMatch, ``Frontier.valueMatch,
+    ``MatchGap.excludes, ``BranchChild.armSource, ``ControlChild.armSource, ``nestedOrRead,
     ``Requirements.Targets.bind, ``Requirements.Targets.loop, ``Requirements.invokeTargets,
     ``Requirements.callsTargets, ``Requirements.CallForm.targets, ``ChildEdge.callTarget,
     ``ChildPath.state, ``Requirements.StatementPlan.outside, ``ChildPath.last,

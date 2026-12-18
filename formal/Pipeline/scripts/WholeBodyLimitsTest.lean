@@ -57,6 +57,72 @@ private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item :=
       ⟨219, 330⟩⟩]
   ⟨"limits.spock", ".", ["demo"], [("demo", none)], [⟨"limits.spock", some "limits", ⟨items⟩⟩]⟩
 
+-- ICR #9. The receiver and the lexical path can name distinct atoms.
+private def keyCall : Expr := .mk (.method (ref "a" 11030) (ident "keys" 11032) []) ⟨11030,11038⟩
+
+private def shadowGraph (shadow : String) (hi : Int) (ordinary : Bool) : Graph :=
+  let decl := Item.type ⟨ident "Tag" 10, [], .atoms, ⟨5,14⟩⟩
+  let tags := ModelEntry.atoms (ident "Tag" 403) [ident "A" 410, ident "B" 413] ⟨398,416⟩
+  let ca := Item.const ⟨ident "a" 355,ty "Tag" 358,none,⟨349,362⟩⟩
+  let va := ModelEntry.const (ident "a" 425) (ref "A" 429) ⟨419,431⟩
+  let cb := Item.const ⟨ident "b" 366,ty "Tag" 369,none,⟨363,373⟩⟩
+  let vb := ModelEntry.const (ident "b" 435) (ref "B" 439) ⟨432,441⟩
+  let local_ := Stmt.let_ (.mk (.path (path shadow 510)) ⟨510,514⟩) none (ref "b" 517) ⟨506,519⟩
+  let lhs := if ordinary then ref "self" 525 else Expr.mk .selfValue ⟨525,529⟩
+  let cond := Expr.mk (.binary .eq lhs (ref "a" 533)) ⟨525,534⟩
+  let range (o : Nat) (h : Int) := Expr.mk (.range (.mk (.int 0) ⟨o,o+1⟩)
+    (.mk (.int h) ⟨o+4,o+7⟩) true) ⟨o,o+7⟩
+  let body := Expr.mk (.if_ cond (.mk [] (range 540 hi) ⟨538,548⟩)
+    (some (range 555 0))) ⟨521,563⟩
+  let fn : FnItem := ⟨false,.fn,ident "keys" 461,some ⟨.move,466,470⟩,[],
+    applied "Set" 475 (ty "Int" 479),.mk [local_] body ⟨500,565⟩,⟨458,565⟩,[]⟩
+  let impl := Item.impl { ty := ident "Tag" 450, typeParams := [], traitPath := none,
+                          traitArgs := [], tyArgs := [], span := ⟨445,568⟩, items := [fn] }
+  let vals := Expr.mk (.set [.mk (.int 1) ⟨11042,11043⟩]) ⟨11041,11044⟩
+  let maps := Expr.mk (.call (ref "maps" 11025) [.mk none keyCall,.mk none vals]) ⟨11025,11045⟩
+  let pick := Expr.mk (.call (ref "one_of" 11018) [.mk none maps]) ⟨11018,11046⟩
+  let draw := Stmt.let_ (.mk (.path (path "m" 11014)) ⟨11014,11015⟩) none pick ⟨11010,11047⟩
+  let tail := Expr.mk (.struct (path "State" 12000) []
+    [(ident "x" 12008, some (.mk (.int 1) ⟨12011,12012⟩))] none) ⟨12000,12014⟩
+  graph (ty "Int" 45) none [decl,ca,cb,impl] (initBody := some (.mk [draw] tail ⟨99,12016⟩))
+    (settings := [tags,va,vb])
+
+open Pipeline.Surface.Tr in
+private def receiverCount (shadow : String) (hi : Int) (ordinary : Bool) (expected : Nat) :
+    IO Unit := do
+  let g := shadowGraph shadow hi ordinary
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError "receiver graph failed selection"
+  let r := rs.initial
+  unless r.key == "State::init" && rs.next.key == "State::next" &&
+      rs.tests.isEmpty && st.effects.isEmpty do throw <| IO.userError "unexpected receiver roots"
+  for root in [rs.initial,rs.next] do
+    let _ ← IO.ofExcept ((entryAt st root.key).mapError (·.msg))
+  let c := Cx.forCall st r.unit r.key r.fn.name.text
+  let (_,layout) ← IO.ofExcept (stateOf st)
+  let term ← IO.ofExcept (tr 998 .empty (fun _ => none) c keyCall)
+  let keys ← IO.ofExcept (closedElems (Φ := .empty) (Γ := fun _ => none) "maps" .int term.tm.e)
+  let .ok (.closed count) := enumeration c keyCall
+    | throw <| IO.userError "observer lost the closed key range"
+  let label := s!"binder {shadow}, path {ordinary}, upper {hi}"
+  let init := stepActOf st layout (r.fn,r.unit,r.key) (fun _ => none) false
+  let result := scan st
+  unless keys.length == expected && count == expected do
+    throw <| IO.userError s!"{label}: expected {expected}, observed {count}, translated {keys.length}, scan {repr result}"
+  match expected, result, init, trModel st with
+  | 1000, .error ⟨.limit .bodyFuel,0,"State::init",⟨11030,11038⟩,_⟩,
+      .error "translator: out of fuel", .error "translator: out of fuel" => pure ()
+  | n, .ok (), .ok _, .ok _ => unless n < 998 do throw <| IO.userError s!"{label}: accepted too many keys"
+  | _, _, _, _ => throw <| IO.userError s!"{label}: inconsistent map budget, scan {repr result}"
+
+#eval show IO Unit from do
+  receiverCount "self" 999 false 1000
+  receiverCount "test" 999 false 1000
+  receiverCount "self" 45 false 46
+  receiverCount "self" 45 true 1
+  receiverCount "test" 45 true 46
+  IO.println "Checked receiver and shadowed local map key counts at 1000, 46 and 1"
+
 -- Rechecking a source occurrence is separate from duplicating its syntax.
 -- The extra expression check on st comes after the completed run.
 open Pipeline.Surface.Tr in
