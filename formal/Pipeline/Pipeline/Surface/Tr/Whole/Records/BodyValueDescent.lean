@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyProbeInputs
+import Pipeline.Surface.Tr.Whole.Records.BodyProbeResolution
 import Pipeline.Surface.Tr.Whole.Records.BodyTypedChain
 import Pipeline.Surface.Tr.Whole.Records.BodyMemberSlots
 import Pipeline.Surface.Tr.Whole.Records.BodySingleSlots
@@ -167,7 +167,7 @@ inductive Remaining (c : ScanCx) (cap j : Nat) (leaf : Child) : Prop where
       (form : (∃ path args fields base, kind = .struct path args fields base) ∨ CompoundForm kind) :
       Remaining c cap j leaf
   | probe {e k n} (lt : k < cap) (origin : ActionPredicate.Origin c e)
-      (run : ActionPredicate.Probe c e) (miss : BodyLimits.Failure.boundKey c e = none)
+      (run : ActionPredicate.Probe c e) (lost : ActionPredicate.LostSignature c e)
       (path : ChildPath k (.job c n (.value e)) j leaf) : Remaining c cap j leaf
   | callee {a : ScanCx} {n mode block k} (lt : k < cap)
       (target : Requirements.CallTarget c.st (.job a n (.block mode block)))
@@ -249,7 +249,7 @@ theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok 
         have smaller := Nat.lt_of_succ_lt lt
         have below := Nat.lt_of_lt_of_le smaller le
         rcases run.follow edge rest gap with ⟨miss,more⟩ | ⟨_,_,val,more⟩ | ⟨_,_,_,target,more⟩
-        · exact .probe below origin run miss more
+        · exact .probe below origin run (origin.missing miss) more
         · exact next smaller val more
         exact .callee below target more
       exact next lt hit tail

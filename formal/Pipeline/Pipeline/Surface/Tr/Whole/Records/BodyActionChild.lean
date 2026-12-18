@@ -6,7 +6,7 @@ The same child must succeed under every successful parent scan. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
 open _root_.Surface
 open BodyLimits (ScanCx Job Problem Result splitRun)
-open BodyLimits.Failure (visit CallForm boundKey inlineCall inlineAction actionArgs actionBody
+open BodyLimits.Failure (visit CallForm Collision boundKey inlineCall inlineAction actionArgs actionBody
   destination callScope)
 
 variable {c : ScanCx} {e : Expr} {pos : Span} {recv : Option Expr} {args : List Arg}
@@ -81,7 +81,8 @@ theorem InlineChild.passes {child : Child} (item : c.st.fnDefs.get? key = some (
   | body => exact block
 
 inductive DispatchChild (a : ScanCx) (fuel : Nat) (x : Expr) : Child → Prop where
-  | value (form : CallForm x loc self actual) (miss : boundKey a x = none) :
+  | value (form : CallForm x loc self actual)
+      (miss : boundKey a x = none ∧ ∀ s, ¬ Collision a x s) :
       DispatchChild a fuel x (.job a fuel (.value x))
   | inline (form : CallForm x loc self actual) (hit : boundKey a x = some k)
       (item : a.st.fnDefs.get? k = some (fn,home))
@@ -102,7 +103,7 @@ theorem DispatchChild.passes {child : Child} (edge : DispatchChild c n e child)
   cases edge with
   | value form miss =>
     rcases form.dispatch (d := d) (n := n) (c := c) with ⟨_,run⟩ | ⟨_,_,_,run⟩
-    · rw [run,miss] at ok
+    · rw [run,miss.1] at ok
       exact ok
     rw [run] at ok; contradiction
   | inline form hit item sig source =>

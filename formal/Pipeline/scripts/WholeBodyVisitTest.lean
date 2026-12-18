@@ -1864,6 +1864,42 @@ last two reads are below the block tail, beyond both bindings. -/
       unless sp == Span.mk off (off+1) do throw <| IO.userError s!"wrong child for offset {off}"
   IO.println "Checked specialized action inputs and method receiver through steps_to"
 
+#eval show IO Unit from do
+  let ty := TypeExpr.mk (.path ⟨[⟨"Bool",35,39⟩],⟨35,39⟩⟩ []) ⟨35,39⟩
+  let fn : FnItem := ⟨false,.action,⟨"go",30,32⟩,none,[],ty,
+    .mk [] (.mk (.bool true) ⟨42,46⟩) ⟨41,47⟩,⟨25,47⟩,[]⟩
+  let start := emptyContext.st
+  let read := fun name off =>
+    let sp := Span.mk off (off+name.length)
+    Expr.mk (.path ⟨[⟨name,sp⟩],sp⟩) sp
+  let act := Expr.mk (.call (read "go" 9) []) ⟨9,13⟩
+  for mono in [false,true] do
+    let st := { start with
+      within := some "caller", inMono := mono
+      fnDefs := start.fnDefs.insert "go" (fn,0)
+      callables := start.callables.insert "go" (.action [] .bool) }
+    let .ok (_,b) := (Check.bind "ok" .bool).run st
+      | throw <| IO.userError "could not bind steps_to target"
+    for clash in [false,true] do
+      let target := read "ok" (if clash then 9 else 15)
+      let root := Expr.mk (.call (read "steps_to" 0) [.mk none act,.mk none target]) ⟨0,18⟩
+      let .ok (_,z) := (Check.exprAt 48 root none).run b
+        | throw <| IO.userError "steps_to did not check both operands"
+      let cx := { emptyContext with st := z, key := "caller" }
+      let scan := visit 32 cx 64 (.value root)
+      if clash then
+        let .error ⟨.limit .siteConflict,0,"caller",sp,_⟩ := scan
+          | throw <| IO.userError s!"target overwrote probe without conflict (mono={mono})"
+        unless sp == Span.mk 9 11 do throw <| IO.userError "wrong action conflict site"
+      else
+        unless boundKey cx act == some "go" do throw <| IO.userError "lost action key after target"
+        let .ok () := scan | throw <| IO.userError "clean target prevented dispatch"
+        let erased := { z with callables := z.callables.erase "go" }
+        let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 { cx with st := erased } 64 (.value root)
+          | throw <| IO.userError "erased action signature still dispatched"
+        unless sp == Span.mk 9 11 do throw <| IO.userError "wrong missing signature site"
+  IO.println "Checked steps_to target collisions and erased action signatures in both resolution tables"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -1964,6 +2000,8 @@ end Bindings
     ``MethodVisit.receiverOfRun, ``Arguments.fromMethod,
     ``ActionPredicate.direct, ``ActionPredicate.specialized, ``ActionPredicate.method,
     ``ActionPredicate.Probe.inputs, ``ActionPredicate.Probe.follow,
+    ``ValueRun.afterBody, ``PathVisit.exprOwner,
+    ``ActionPredicate.Origin.written, ``ActionPredicate.Origin.missing,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,

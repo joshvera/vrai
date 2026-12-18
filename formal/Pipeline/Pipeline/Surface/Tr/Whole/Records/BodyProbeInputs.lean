@@ -170,7 +170,8 @@ variable {k n j : Nat} {leaf child : Child} {err : BodyLimits.Problem}
 scope. Its block must use the declaration selected in the final table. -/
 theorem Probe.follow (ok : Probe c x) (edge : DispatchChild c n x child)
     (rest : ChildPath k child j leaf) (gap : Frontier err j leaf) :
-    (boundKey c x = none ∧ ChildPath k (.job c n (.value x)) j leaf) ∨
+    ((boundKey c x = none ∧ ∀ s, ¬ BodyLimits.Failure.Collision c x s) ∧
+      ChildPath k (.job c n (.value x)) j leaf) ∨
     (∃ e f, ValueRecording c e ∧ ChildPath k (.job c f (.value e)) j leaf) ∨
     (∃ a f block, Requirements.CallTarget c.st (.job a f (.block true block)) ∧
       ChildPath k (.job a f (.block true block)) j leaf) := by
