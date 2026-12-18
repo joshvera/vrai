@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyFieldSlots
+import Pipeline.Surface.Tr.Whole.Records.BodyMethodSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyTypedChain
 import Pipeline.Surface.Tr.Whole.Records.BodyMemberSlots
 import Pipeline.Surface.Tr.Whole.Records.BodySingleSlots
@@ -121,17 +121,24 @@ The depth bound permits restarting descent at a checked callee. -/
 inductive Remaining (c : ScanCx) (cap j : Nat) (leaf : Child) : Prop where
   | lookup {kind sp n} (ok : ValueRecording c (.mk kind sp))
       (same : leaf = .job c n (.value (.mk kind sp)))
+      (notLength : ¬ MethodVisit.Length kind)
       (form : (∃ path args fields base, kind = .struct path args fields base) ∨ CompoundForm kind) :
       Remaining c cap j leaf
   | callee {a : ScanCx} {n mode block k} (lt : k < cap)
       (target : Requirements.CallTarget c.st (.job a n (.block mode block)))
       (path : ChildPath k (.job a n (.block mode block)) j leaf) : Remaining c cap j leaf
+  | methodArgument {x f args sp name e n k} (lt : k < cap)
+      (ok : ValueRecording c (.mk (.method x f args) sp))
+      (notLength : ¬ MethodVisit.Length (.method x f args))
+      (hit : Arg.mk name e ∈ args)
+      (path : ChildPath k (.job c n (.value e)) j leaf) : Remaining c cap j leaf
   | child {i : Nat} {kind sp n} (le : i ≤ cap) (ok : ValueRecording c (.mk kind sp))
       (different : ∀ x xs, kind ≠ .match_ x xs) (other : ¬ ValueOperands.Form kind)
       (notMember : ∀ l r, kind ≠ .binary .in_ l r)
       (notLiteral : ∀ a : CollectionLiteral, kind ≠ a.kind)
       (notConditional : ¬ Conditions.Form kind)
       (notField : ∀ x f, kind ≠ .field x f)
+      (notMethod : ∀ x f args, kind ≠ .method x f args)
       (edge : ChildEdge i (.job c n (.value (.mk kind sp))) k child)
       (path : ChildPath k child j leaf) : Remaining c cap j leaf
 
@@ -188,8 +195,14 @@ theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok 
       | block body tail =>
         obtain ⟨_,_,_,less,hit,rest⟩ := body.descend tail gap
         exact next (Nat.lt_trans less lt) hit rest
+    by_cases length : MethodVisit.Length kind
+    · cases length with
+      | range len =>
+        obtain ⟨lo,hi⟩ := Operand.rangePair (MethodVisit.receiver ok)
+        obtain ⟨_,_,lt,tail⟩ := MethodVisit.lengthPath len path gap
+        exact tail.elim (next lt lo) (next lt hi)
     cases path with
-    | here => exact .lookup ok rfl (ok.lookup hc gap bad)
+    | here => exact .lookup ok rfl length (ok.lookup hc gap bad)
     | down edge rest =>
       by_cases branch : ∃ x xs, kind = .match_ x xs
       · obtain ⟨x,xs,rfl⟩ := branch
@@ -228,9 +241,22 @@ theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok 
           exact next (Nat.lt_succ_self _) receiver tail
         | receiver => exact next (Nat.lt_succ_self _) receiver rest
         | body _ target => exact .callee (Nat.lt_of_succ_le le) target rest
+      by_cases method : ∃ x f args, kind = .method x f args
+      · obtain ⟨x,f,args,rfl⟩ := method
+        obtain ⟨rfl,need⟩ := MethodVisit.edgeOf edge
+        cases Requirements.methodChildren need with
+        | receiver => exact next (Nat.lt_succ_self _) (MethodVisit.receiver ok) rest
+        | lower range len | upper range len =>
+          cases x
+          cases range
+          exact False.elim (length (.range len))
+        | actual hit =>
+          obtain ⟨_,_,_,arg,tail⟩ := hit.value rest gap
+          exact .methodArgument (Nat.lt_of_succ_le le) ok length arg tail
+        | body _ target => exact .callee (Nat.lt_of_succ_le le) target rest
       exact .child le ok (fun x xs eq => branch ⟨x,xs,eq⟩) form
         (fun l r eq => member ⟨l,r,eq⟩) (fun a eq => literal ⟨a,eq⟩) conditional
-        (fun x f eq => field ⟨x,f,eq⟩) edge rest
+        (fun x f eq => field ⟨x,f,eq⟩) (fun x f args eq => method ⟨x,f,args,eq⟩) edge rest
 
 end ValueRecording
 
