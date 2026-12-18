@@ -654,14 +654,13 @@ theorem BodyUse.recordTerm {p args gs base}
     intro a term
     exact ⟨fun _ _ _ _ _ => rfl,fun _ _ _ _ _ => rfl⟩
 
-/-- A keyed recording falls back to the ordinary table when the
-selected key is absent. Only that direction needs a separate fact. -/
+/-- Only queued instances still need a separate fallback argument. -/
 theorem PrefixVacancy.untyped {sp : Span} (vacant : PrefixVacancy c b sp)
-    (fallback : (b.inMono || b.synthetic) = true →
+    (fallback : b.inMono = true →
       c.st.tyAt.get? (c.unit,sp.lo,sp.hi) = none) :
     c.tyAtRec c.unit sp = none := by
   rw [Cx.tyAtRec,vacant.keyed]
-  cases mode : (b.inMono || b.synthetic) with
+  cases mode : b.inMono with
   | false => exact vacant.plain mode
   | true => exact fallback mode
 
@@ -671,7 +670,7 @@ fallback in instance mode and the provenance of coercion entries. -/
 def SkippedWrites (rs : RequestRoots st) (c : Cx) : Prop :=
   ∀ {i b op l r sp w n}, VisitPath rs c false i b (.mk (.binary op l r) sp) w n →
     Arithmetic op →
-    ((b.inMono || b.synthetic) = true → c.st.tyAt.get? (c.unit,sp.lo,sp.hi) = none) ∧
+    (b.inMono = true → c.st.tyAt.get? (c.unit,sp.lo,sp.hi) = none) ∧
     (c.tyAtRec c.unit sp = none → c.wantAtRec c.unit sp = none)
 
 theorem flatOfWrites (selected : BodyLimits.roots st = .ok rs)

@@ -98,7 +98,7 @@ private theorem nestedLetRange {st b : Check.St} {rs : BodyLimits.RequestRoots s
   exact VisitSite.rangeRead selected child order (.inl tail)
 
 -- Two skipped additions, ((x + y) + z) + t. The first prefix is
--- vacant in the final ordinary lookup, with no global VisitSites premise.
+-- vacant for any direct declaration, including a synthetic law copy.
 open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
 private theorem doubleAddPrefix {st b : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {d n : Nat} {x y z t : Expr} {p q s : Span} {w}
@@ -107,11 +107,11 @@ private theorem doubleAddPrefix {st b : Check.St} {rs : BodyLimits.RequestRoots 
       (.mk (.binary .add (.mk (.binary .add x y) p) z) q) t) s) w n)
     (root : Boundary rs c (d+4) b (.mk (.binary .add
       (.mk (.binary .add (.mk (.binary .add x y) p) z) q) t) s) w)
-    (ordinary : (b.inMono || b.synthetic) = false) :
+    (direct : b.inMono = false) :
     BodyStmt.TypeWrite.slot b c.key p = none ∧ c.tyAtRec c.unit p = none := by
   have vacant := VisitSite.arithmetic selected path (.inl root.enclosed) .add
     (.left (.here rfl))
-  exact ⟨vacant.early,vacant.untyped (by simp [ordinary])⟩
+  exact ⟨vacant.early,vacant.untyped (by simp [direct])⟩
 
 -- The bit-vector membership probe below cannot use the same descent.
 open Surface Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -274,6 +274,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``During.arithmetic, ``VisitPath.arithmeticParent, ``VisitSite.input,
     ``VisitSite.arithmetic, ``VisitSites.arithmetic, ``PrefixVacancy.untyped,
     ``flatOfWrites, ``doubleAddPrefix,
+    ``syntheticFallback,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

@@ -24,10 +24,42 @@ def SavedInBlock (q : BodyHistory.Block) (e : Expr) (u : St) : Prop :=
           ∀ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) →
             State (save k u) z ∧ Snapshot k u
 
+/-- A direct declaration can use keyed recording for a synthetic law.
+Its sole source occurrence also pays for the ordinary address. The
+declaration itself runs with a different owner from that address. -/
+theorem syntheticFallback {v : Visit} {sp : Span}
+    (p : Phases w) (inj : BodyLimits.SpanInjective st) (uniq : Pass.Unique st)
+    (mem : v ∈ w.visits) (hit : blockAt v = some q) (cost : Cost sp (bodySites q.item) 1)
+    (direct : Slots.generated v.job = false)
+    (keyed : (localMode v.job q.key).owner = some q.key) :
+    st.tyAt.get? (home v.job,sp.lo,sp.hi) = none := by
+  have row := lines p uniq mem
+  let addr : Address := ⟨home v.job,none,sp,none⟩
+  have track : Tracks (chosen v q sp) st addr :=
+    tracksChosen row hit _ (.inl rfl) (by simp [direct]) _
+  obtain ⟨one,spent⟩ := chosenFacts row hit cost
+  have full : addr.stored st ∧ True := by
+    refine through p inj uniq mem one track track rfl (fun _ => spent direct) ?_
+    intro start
+    refine transfer start (w.completed _ mem) (fun _ => ⟨rfl,trivial⟩) ?_
+    intro b same before z run
+    cases Option.some.inj (same.symm.trans hit)
+    have off : Good (⟨addr,localMode v.job q.key⟩ : Focus) q.item.body :=
+      .inl fun on => False.elim (Option.some_ne_none _ (keyed.symm.trans on.2))
+    have body : Slots.Safe ⟨addr,localMode v.job q.key⟩ (checkBlock q.sig q.item) := by
+      unfold checkBlock
+      split
+      · exact Slots.Safe.stepBlock _ _ off
+      · exact seq (Slots.Safe.fnBlock _ _ off) (fun _ _ => ret trivial)
+    exact ⟨(body before run).1,trivial⟩
+  exact full.1
+
 structure SavedAddress (q : BodyHistory.Block) (e : Expr) (u st : St) : Prop where
   unit : u.cur = q.start.cur
   owner : u.within = some q.key
   active : u.record = true
+  fallback : u.inMono = false → (u.inMono || u.synthetic) = true →
+    st.tyAt.get? (u.cur,e.sp.lo,e.sp.hi) = none
   mono : (u.inMono || u.synthetic) = true →
     u.monoClash.contains (q.key,u.cur,e.sp.lo,e.sp.hi) = false ∧
     st.monoTy.get? (q.key,u.cur,e.sp.lo,e.sp.hi) =
@@ -86,7 +118,12 @@ theorem savedAddress (selected : BodyLimits.roots st = .ok rs)
     have same : Mode.ofState u = m := snap.mode
     rw [← same,Mode.owner]
     simp only [Mode.ofState,key]
-  refine ⟨unit.trans eq.symm,key,on,?_,?_⟩
+  refine ⟨unit.trans eq.symm,key,on,?_,?_,?_⟩
+  · intro direct active
+    have gen : Slots.generated v.job = false :=
+      (modeGen v.job q.key).symm.trans ((congrArg Mode.instance_ snap.mode.symm).trans direct)
+    rw [unit,show m.cur = home v.job from modeUnit _ _]
+    exact syntheticFallback p inj uniq mem hit cost gen (show m.owner = some q.key by simp [mode,active])
   · intro active
     have own : m.owner = some q.key := by simp [mode,active]
     have clear := snap.clear q.key own

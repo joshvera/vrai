@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 74
+# F0019 expression induction, #440 checkpoint 75
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,19 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 75, ordinary fallback for synthetic declarations
+
+A law copy can record under its owner even though it runs in the
+direct pass. `syntheticFallback` follows the ordinary address through
+the same history as the keyed write. The unique occurrence bounds
+other direct visits. The copy itself writes under its owner, so the
+ordinary entry remains empty. `SavedAddress` now carries that result.
+
+The audited four-operand proof `doubleAddPrefix` requires only that
+the visit is direct. This includes synthetic copies. The fallback
+part of `flatArithmeticRecording` now applies only to queued instances.
+The coercion part remains open. There are 21 named obligations.
 
 ### Checkpoint 74, arithmetic prefix vacancy
 
