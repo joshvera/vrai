@@ -1351,6 +1351,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``BodyUse.constantRead,
     ``BodyUse.bracePayload,
     ``BodyUse.braceRead,
+    ``BodyUse.braceTerm,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,

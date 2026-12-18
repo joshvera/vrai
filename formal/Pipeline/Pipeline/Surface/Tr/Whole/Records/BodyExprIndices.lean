@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprArmNames
+import Pipeline.Surface.Tr.Whole.Records.BodyExprVisitScan
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtMatch
 
 /-! F0019, #440. Allocation bounds at the checker states used by
@@ -731,6 +732,77 @@ theorem BodyUse.braceRead
   have pre := start.progress.trans ((((Pass.step d).resolveCtorAt _ _).progress ctor).trans rows.progress)
   have hit := here.nameWrite pre note (.refl _) (BodyLayout.PathVisit.resOwner note) clean
   exact ⟨by rw [Cx.checkTy,read]; rfl,hit,by rwa [hit]⟩
+
+/-- Translate the named variant once the expression descent supplies
+the explicit children and the lexical scope reflects absent locals.
+Shorthand reads, declaration order and injection all use the row
+selected by the checker, including on an inner operand. -/
+theorem BodyUse.braceTerm
+    (here : BodyUse rs (d+2) b (.mk (.struct p args gs none) sp) w raw mid result z n Φ Γ c τ)
+    (start : BodyRecords.RowStart d p args b a)
+    (ctor : (Check.resolveCtorAt d p w).run a = .ok (some (.def_ id,i),u))
+    (ctors : (Check.variantCtors (.def_ id)).run u = .ok (cs,u))
+    (rows : BodyRecords.RowChecks d (cs.getD [])[i]!.fields u gs m)
+    (note : (Check.noteRes p.span (.ctor (.def_ id) i)).run m = .ok ((),mid))
+    (complete : BodyRecords.CompleteRow (cs.getD [])[i]!.fields gs)
+    (ty : raw.ty = .def_ id) (history : TypeHistory rs c) (trace : ScanTrace rs c)
+    (plain : c.wantAtRec c.unit sp = none)
+    (free : BodyRecords.ReflectsLocals b c)
+    (children : ∀ depth k, n = k+2 → ((cs.getD [])[i]!.fields.map (·.name)).Nodup →
+      BodyRecords.RecordScan depth k c (cs.getD [])[i]!.fields gs none →
+      BodyRecords.FieldValues d depth k Φ Γ c u m (cs.getD [])[i]!.fields gs) :
+    ∃ term, tr n Φ Γ c (.mk (.struct p args gs none) sp) = .ok ⟨τ,term⟩ := by
+  obtain ⟨recorded,read,lookup⟩ := here.braceRead start ctor ctors rows note ty history trace
+  obtain ⟨depth,seen⟩ := trace.composite here.path (by intro lit; cases lit)
+  have scan := VisitScan.canonical.mpr seen
+  have normal : BodyStmt.scanCx c = BodyRecords.ValueScan.scanCx c := by
+    simp [BodyStmt.scanCx,BodyStmt.caller,BodyRecords.ValueScan.scanCx,here.path.unmet]
+  rw [normal] at scan
+  obtain ⟨k,rfl,pass⟩ := BodyRecords.namedBudget plain recorded lookup scan
+  have selected : ∃ name decl item, c.st.types[id]? = some ⟨name,.variant decl⟩ ∧
+      decl[i]? = some item ∧ item.fields = (cs.getD [])[i]!.fields := by
+    rw [read] at lookup
+    cases table : c.st.types[id]? with
+    | none => simp [Cx.literalCtor,Cx.ctorInfo,table] at lookup
+    | some defn =>
+      obtain ⟨name,kind⟩ := defn
+      cases kind <;> simp [Cx.literalCtor,Cx.ctorInfo,table,guard,pure,Except.pure] at lookup
+      rename_i decl
+      cases tag : decl[i]? with
+      | none => simp [tag] at lookup
+      | some item =>
+        refine ⟨name,decl,item,rfl,tag,?_⟩
+        simpa [List.getElem?_map,tag] using lookup
+  obtain ⟨_,decl,item,table,index,same⟩ := selected
+  obtain ⟨_,_,checked⟩ := here.path.checkedModel
+  obtain ⟨h⟩ := checkedHistory checked
+  have published := BodyRecords.checkedPublications h
+  rw [← here.finalState] at published
+  have names := published.variant table _ (List.mem_of_getElem? index)
+  have tag : (BodyStmt.Guard.rows decl)[i]? = some (item.name,item.fields) := by
+    rw [BodyStmt.Guard.rows,List.getElem?_map,index]; rfl
+  rw [same] at names tag
+  have clear : c.st.opaqueTys = [] := by rw [here.finalState,here.path.noOpaque]
+  have layout : Front.lay c.st Front.layDepth (.def_ id) = some τ := by
+    rw [here.finalState,← ty]
+    exact (here.finish.layout st Front.layDepth).symm.trans here.layout
+  have info : c.ctorInfo (.def_ id) = .ok (BodyStmt.Guard.rows decl) := by
+    rw [Cx.ctorInfo,table]; rfl
+  obtain ⟨pts,rfl,types,all⟩ := BodyRecords.flatLayouts clear info layout
+  obtain ⟨ts,fields,slot,_⟩ := all _ i (List.mk_mem_zipIdx_iff_getElem?.mpr tag)
+  have route : BodyRecords.FieldRoute d b p args gs w id none (cs.getD [])[i]!.fields u m mid :=
+    .named start ctor ctors complete note
+  obtain ⟨xs,run,ordered⟩ := here.orderedFields
+    (term := (none : Option (Tm Φ Γ (Front.tupTy ts)))) pass route rows free (.inl ⟨rfl,rfl⟩)
+      fields names rfl (children depth k rfl names pass)
+  obtain ⟨value,payload⟩ := BodyRecords.rowPayload ordered
+  obtain ⟨term,hit⟩ := BodyRecords.injectAt slot value
+  have lay : c.lay (.def_ id) = .ok (Front.sumTy pts) := by rw [Cx.lay,layout]; rfl
+  refine ⟨term,?_⟩
+  rw [tr,plain]
+  simp only [recorded,lay,table,lookup,fields,types,run,payload,hit,
+    Bind.bind,Except.bind,pure,Except.pure,Option.isSome_none,Bool.false_eq_true,↓reduceIte,
+    Tm.at?,dite_eq_left rfl,Tm.cast] <;> rfl
 
 end NamedRow
 
