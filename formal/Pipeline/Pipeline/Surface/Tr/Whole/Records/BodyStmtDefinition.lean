@@ -293,13 +293,31 @@ theorem definitionTerminal {u a z : St} {r : Check.Res} {raw}
     rw [← cur]
     exact free.atWrite write
 
+/-- The name slot determines the index. Keep the type's offset even
+when another atom declaration uses the same label. -/
+theorem definitionAtom {tid i}
+    (hit : c.resAtRec c.unit p.span = some (.atom tid i)) :
+    trPath (n+1) .empty Γ { c with met := mark } p.span s =
+      .ok ⟨.atom,Tm.atomLit (c.atomBase tid + i)⟩ := by
+  have res : ({ c with met := mark } : Cx).res p.span = .ok (.atom tid i) := by
+    change c.res p.span = _
+    rw [Cx.res,hit]; rfl
+  rw [trPath,res]
+  rfl
+
+/-- An assignment starts with empty scopes. A plain path either
+recurses to another constant or terminates at a constructor or atom. -/
+def TerminalName (c : Cx) (pos : Span) (σ : Ty) : Prop :=
+  (∀ key, c.resAtRec c.unit pos ≠ some (.const key)) ∧
+  (∀ tid i, c.resAtRec c.unit pos = some (.atom tid i) → σ = .atom)
+
 /-- The generic member carries an index witness from findIdx?. A plain
 constructor may instead use the global registry at the assignment. -/
-theorem definitionConstructor {kind : ExprKind}
+theorem definitionMember {kind : ExprKind}
     (v : Visit st phase.declared key item (.mk kind s))
     (selected : BodyLimits.roots st = .ok rs) (state : q.st = st)
     (unit : q.unit = item.valueUnit) (form : BodyExpr.PathForm p kind)
-    (tag : kind = .path p → ∃ t i, q.resAtRec q.unit p.span = some (.ctor t i))
+    (tag : kind = .path p → TerminalName q p.span σ)
     (clean : BodyLimits.Failure.resolutionClash q p.span = false)
     (layout : lay q.st layDepth v.result.ty = some σ) :
     ∃ tm, trPath (n+1) .empty Γ { q.toCx with met := mark } p.span s = .ok ⟨σ,tm⟩ := by
@@ -322,7 +340,7 @@ theorem definitionConstructor {kind : ExprKind}
       have hit := definitionTerminal v selected state unit trace note (.refl _) rfl clean
       exact constructorTerm later visible intrinsic hit decl note empty bound
     | simple =>
-      obtain ⟨t,j,recorded⟩ := tag rfl
+      obtain ⟨noConst,atom⟩ := tag rfl
       cases i with
       | zero =>
         rw [Check.exprBodyAt.eq_def] at checked
@@ -331,13 +349,17 @@ theorem definitionConstructor {kind : ExprKind}
         contradiction
       | succ i =>
         cases BodyExpr.pathRun checked with
-        | local_ _ _ note | atom _ _ _ _ _ note =>
+        | local_ _ found _ =>
+          change none = some _ at found
+          contradiction
+        | atom _ _ _ _ _ note =>
           have hit := definitionTerminal v selected state unit trace note (.refl _) rfl clean
-          exact nomatch hit.symm.trans recorded
+          obtain rfl := atom _ _ hit
+          exact ⟨_,definitionAtom (p := p) hit⟩
         | const _ _ _ note look =>
           have hit := definitionTerminal v selected state unit trace note
             (((Pass.step i).constTyAt _ _).progress (b := true) look) (constOwner look) clean
-          exact nomatch hit.symm.trans recorded
+          exact (noConst _ hit).elim
         | ctor pick decl empty note =>
           have globals := (definitionGlobals v).later (((Pass.step _).exprBodyAt _ _).tables checked)
           have bound := (BodyExpr.ctorSource pick).bound (Guard.registered h selected) decl note globals
@@ -345,11 +367,11 @@ theorem definitionConstructor {kind : ExprKind}
           exact constructorTerm later visible intrinsic hit decl note empty bound
 
 /-- At a checked member the scanner pays for the same path and any
-conversion as for a nested constant. Neither constructor form recurses. -/
+conversion as for a nested constant. Constructors and atoms terminate. -/
 def MemberDefinition (c : Cx) (e : SExpr) (σ : Ty) : Prop :=
   BodyExpr.NumericRead c e.sp σ ∧
     ∃ p, BodyExpr.PathForm p e.k ∧
-      (e.k = .path p → ∃ t i, c.resAtRec c.unit p.span = some (.ctor t i))
+      (e.k = .path p → TerminalName c p.span σ)
 
 theorem MemberDefinition.term (member : MemberDefinition c e σ)
     (v : Visit st phase.declared key item e)
@@ -389,7 +411,7 @@ theorem MemberDefinition.term (member : MemberDefinition c e σ)
     change n - BodyLimits.Failure.charge c s ≤ j at enough
     change ∃ a, tr j .empty Γ { c with met := inner } (.mk kind s) = .ok ⟨σ,a⟩
     rw [show j = j-2+1+1 by omega,unwrapped (c := c) (s := s) (mark := inner) form skip]
-    exact definitionConstructor (q := ⟨c,Thunk.mk fun _ => none⟩)
+    exact definitionMember (q := ⟨c,Thunk.mk fun _ => none⟩)
       v selected state unit form tag clean layout
 
 end
@@ -433,7 +455,7 @@ theorem ConstantLink.term (link : ConstantLink c p s σ)
   exact constantVisit hit same seen (by omega) link.source child
 
 /-- Follow each recorded constant edge at the smaller scan depth.
-Only a terminal expression outside the literal and constructor cases needs an
+Only a terminal expression outside the literal, constructor and atom cases needs an
 expected-type translation. Keep the actual assignment recording
 and visit as premises for that translation. -/
 def DefinitionWork (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Nat × Nat))

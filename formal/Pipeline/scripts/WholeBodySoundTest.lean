@@ -1982,6 +1982,35 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   let shared : Span := ⟨1850,1853⟩
   let number : SExpr := .mk (.int 300) shared
   let nameN : SExpr := .mk (.path (name "N" ⟨1861,1862⟩)) ⟨1860,1863⟩
+  -- Both owners export shared. Only the assignment's expected type
+  -- distinguishes the two indices. The second base is a synthetic offset.
+  let label : Span := ⟨1881,1887⟩
+  let atom : SExpr := .mk (.path (name "shared" label)) ⟨1880,1888⟩
+  let colors := ["shared","red"]
+  let shapes := ["square","shared"]
+  let model := { table with
+    types := #[⟨"Color",.atoms colors⟩,⟨"Shape",.atoms shapes⟩]
+    typeUnits := #[0,0], ctors := {}
+    atoms := table.atoms.insert "shared" [(0,0),(1,1)]
+    body := Check.freshBody (.const true), inMono := false, within := none
+    consts := table.consts.insert "N" ⟨default,0,some atom,0,true⟩ }
+  let .error _ := (Check.exprAt 32 atom none).run model
+    | throw <| IO.userError "ambiguous atom accepted without a type"
+  let .error _ := (Check.exprAt 32 atom (some (.def_ 1))).run
+      { model with body := Check.freshBody (.const false) }
+    | throw <| IO.userError "spec constant accepted a model atom"
+  for (id,index,base) in [(0,0,0),(1,1,0),(1,1,6)] do
+    let setup := { model with
+      atomBases := if base == 0 then [] else [(shapes,base)]
+      constTys := model.constTys.insert "N" (.def_ id) }
+    let .ok (_,assigned) := (Check.exprAt 32 atom (some (.def_ id))).run setup
+      | throw <| IO.userError "model atom assignment failed to check"
+    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+    let cx := Cx.forCall back 0 "test" "test"
+    unless cx.resAtRec 0 label == some (.atom id index) &&
+        (cx.resAtRec 0 atom.sp).isNone && cx.tyAtRec 0 atom.sp == some (.def_ id) do
+      throw <| IO.userError "atom assignment lost its owner, index or expression span"
+    checkTyped (matched nameN) none (.atom (base + index)) 7 (start := back)
   -- Both assignments are ordinary, including when the subject is specialized.
   -- Quiet is the second branch, Absent is the first in a cached instance.
   let members : List (SExpr × Nat × Nat × TypedTLA.Val) :=
@@ -5139,9 +5168,10 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.DirectDefinition.source,
   ``BodyStmt.Paths.definitionGlobals,
   ``BodyStmt.Paths.definitionTerminal,
-  ``BodyStmt.Paths.definitionConstructor,
+  ``BodyStmt.Paths.definitionMember,
   ``BodyStmt.Paths.MemberDefinition.term,
   ``BodyStmt.Paths.constructorTerm,
+  ``BodyStmt.Paths.definitionAtom,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

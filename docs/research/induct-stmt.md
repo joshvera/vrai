@@ -1536,6 +1536,16 @@ The controls clear earlier observations but retain a cached instance.
 They distinguish `Quiet` at index one from `Maybe<Int>::Absent` at
 index zero and check the seven-fuel boundary for both.
 
+A plain path also terminates when the model assignment selects an
+atom at atom layout. `definitionMember` excludes a local read using the
+assignment's empty scopes. `definitionTerminal` carries the checked
+owner and index through recording, and `definitionAtom` adds the
+owner's base. The control gives `shared` index zero in Color and one
+in Shape. Both need seven fuel. A synthetic Shape base of six gives
+atom seven. The ambiguous unhinted read and the same read in a spec
+constant both fail. This case still requires the recorded source
+layout to agree with the caller and an atom read to have atom layout.
+
 `DefinitionWork` retains the expected-type translation of other
 definitions, including paths without matching recorded layouts.
 `MatchRhs.Inputs`
