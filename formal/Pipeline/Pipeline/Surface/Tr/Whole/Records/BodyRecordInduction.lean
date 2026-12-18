@@ -326,6 +326,43 @@ theorem ExplicitSite.computedVisit {f g x spread} {σ : Ty} {j k : Nat}
   exact ⟨i,u,r,q,v,z,rfl,sub.checked,sub.clear,path,sub.baseFrame τ,sub.finalState,
     scannedValueSite same ((job _ _ _).mpr scan),sub.body,sub.recorded,sub.effective,sub.layout⟩
 
+/-- Once the checker and the translator agree on field declarations,
+the smaller induction supplies every written field, independent of
+the result of translating the base. -/
+theorem Visit.indexedFields
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s)))
+    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs) (rows : RowChecks d fs a gs m)
+    (finish : RowFinish d id fs gs m base mid) (names : (fs.map (·.name)).Nodup) :
+    IndexedRow d (depth-1) (n-2) id Φ Γ c τ a m mid fs gs base := by
+  obtain ⟨_,_,eq,layout,_⟩ := here.structLayout selected plain ty decl rows finish
+  obtain ⟨k,rfl,_⟩ := structBudget layout scan
+  have ordinary : OtherFields d (depth-1) k Φ Γ c a m fs gs := by
+    intro f g x e σ site lay
+    refine here.otherFields selected ty start decl finish names rfl ?_ site lay
+    intro f' g' x' e' σ' j hit slot cost value
+    obtain ⟨i,u,r,q,v,z,level,_,sub⟩ :=
+      hit.visit here plain ty start decl finish slot (by omega) value
+    exact smaller (by omega) sub (by omega) value
+  cases base with
+  | none => exact @ordinary
+  | some spread =>
+    intro v check _ term run
+    refine ⟨fun _ => @ordinary,?_⟩
+    intro nonvar f g x e σ site lay
+    refine here.otherFields (cx := c.deeper) selected ty start decl finish names rfl ?_ site lay
+    have held : ComputedBase Γ c d b p args gs s w spread τ fuel :=
+      .checked (.atEnd here.body ty start decl rows check) (by rw [eq]; exact layout.lay)
+        fits run nonvar
+    intro f' g' x' e' σ' j hit slot cost value
+    obtain ⟨i,u,r,q,val,z,level,sub⟩ :=
+      hit.computedVisit here plain ty start decl finish held slot (by omega) value
+    exact smaller (by omega) sub (by omega) value
+
 /-- The computed branch has the same residual destinations as an
 ordinary row. All other overrides use the smaller checked visit in
 the environment selected by the translated spread. -/

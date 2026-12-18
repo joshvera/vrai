@@ -1431,6 +1431,15 @@ base environment. The computed override control now accepts arbitrary
 written fields, including nested Nat and immediate literals, using
 the smaller induction and the actual spread check.
 
+## Checkpoint 78
+
+`Visit.indexedFields` derives `IndexedRow` for unique declarations
+from the original scan and smaller induction. A computed base gets
+its own checked path and extended frame. The mixed update control
+through `scannedStruct` now needs only declaration uniqueness and
+local shorthand evidence in addition to the shared visit, scan and
+induction inputs. It has no restriction on explicit destinations.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

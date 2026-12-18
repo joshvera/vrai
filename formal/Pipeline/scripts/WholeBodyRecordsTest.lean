@@ -1131,7 +1131,7 @@ example {b a m mid : Check.St} {d depth k id : Nat} {c : Cx}
   obtain ⟨v,t,eq,plain⟩ := bits x y (List.mem_of_find?_eq_some site.found)
   exact False.elim (pending v t eq plain (congrArg Check.Field.ty (site.sameDeclaration names)))
 
--- Interleaved local shorthands and overrides, including literals,
+-- Interleaved local shorthands and overrides, including nested Nat,
 -- need only the smaller induction, whichever base term it produces.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
@@ -1145,14 +1145,15 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
     (direct : ∀ {a id fs}, raw = {ty := .def_ id} → RowStart d p args b a →
       a.types[id]!.kind = .struct fs → (fs.map (·.name)).Nodup ∧
-        (∀ f ∈ fs, natNested f.ty = false) ∧ ∀ {f : Check.Field} {x}, f ∈ fs →
+        ∀ {f : Check.Field} {x}, f ∈ fs →
           gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some spread)) s) τ := by
   refine scannedStruct here selected plain fits scan smaller ⟨?_,?_⟩
   · intro a id fs m ty start decl rows finish _ _ _
-    obtain ⟨names,flat,locals⟩ := direct ty start decl
+    obtain ⟨names,locals⟩ := direct ty start decl
     refine ⟨?_,fun bad => False.elim (bad (.inr ⟨names,locals⟩))⟩
-    exact fun _ => here.flatRow selected (congrArg Check.V.ty ty) start decl finish names flat
+    exact fun _ => here.indexedFields selected plain fits scan smaller (congrArg Check.V.ty ty)
+      start decl rows finish names
   · intro a t i u cs m absent
     contradiction
 
@@ -1851,6 +1852,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``PartsAt.narrow, ``PartsAt.option, ``PartsAt.set, ``PartsAt.map,
     ``PartsAt.tuple,
     ``Visit.otherFields,
+    ``Visit.indexedFields,
     ``PartsAt.ofScan,
     ``ExplicitSite.boolean, ``ExplicitSite.sameDeclaration, ``closeExplicit, ``BooleanFields.explicit, ``BooleanFields.children,
     ``RecordScan.explicitRow, ``scannedExplicit,
