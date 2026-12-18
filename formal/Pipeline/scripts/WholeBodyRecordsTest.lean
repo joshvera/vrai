@@ -31,6 +31,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordNullary
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBranchScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordTupleScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocals
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordGuardLocals
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPathScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOwner
@@ -531,6 +532,21 @@ example {g : Graph} {model : String} {st b u z : Check.St} {rs : BodyLimits.Requ
     BodyStmt.Guard.Lookups (BodyStmt.scanCx c) d u p t := by
   rw [guardPrefixRead hc selected scan path expr read]
   exact (guardPrefixLookups hc selected scan path expr checked).1
+
+-- A short guard path may be a tag or an introduced name. Neither
+-- interpretation changes the lookup of an absent name in a later field.
+example {a c : Cx} {b u z : Check.St} {d n path s t pat τ Φ v}
+    {r : PRes Φ} {name : String}
+    (prior : GuardLocals b u c a)
+    (checked : (Check.patternAt (d+1) (.mk (.path path) s) t none).run u = .ok (pat,z))
+    (sites : BodyStmt.Guard.Lookups a (d+1) u (.mk (.path path) s) t)
+    (layout : Front.lay a.st Front.layDepth t = some τ)
+    (matched : matchPat .testing (n+1) a.deeper (.mk (.path path) s) t τ v = .ok r)
+    (absent : BodyBindings.visible z name = none) :
+    r.cx.locals.lookup name = c.locals.lookup name := by
+  have step := guardPathLocals (c := a.deeper) checked sites rfl rfl layout matched
+  have next : GuardLocals u z a r.cx := step
+  exact (prior.trans next name absent).2
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -2261,6 +2277,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.shortWrite, ``Visit.shortLocal,
     ``nullarySlot, ``Visit.shortConstructor,
     ``Visit.rowShorts,
+    ``GuardLocals.trans, ``guardPathLocals,
     ``guardPrefixRead, ``guardPrefixLookups,
     ``ValuePath.localConflict, ``Visit.rowObstruction,
     ``actionLetLocal,

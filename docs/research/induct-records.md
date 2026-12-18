@@ -1876,6 +1876,14 @@ caller, the ordered checker prefix and the guard scan to recover the
 constructor lookups at that type. Binding agreement still needs to
 follow the pattern itself.
 
+## Checkpoint 127
+
+The guard induction compares absence after a successful testing plan
+with the input lookup. A bare path with a failed constructor lookup
+installs the exact checker spelling. A successful nullary constructor
+uses an empty payload plan and adds no name. `GuardLocals.trans`
+composes these results without identifying two intermediate contexts.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
