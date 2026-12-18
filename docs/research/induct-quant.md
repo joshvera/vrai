@@ -1,5 +1,16 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 212, enumerate constructor suffixes at their original indices
+
+`Listed.branches` walks the constructor list in the scanner's order,
+using the field product and payload injection of each constructor.
+The index advances by one and the count by the field product.
+`variantSuffix` starts after a Boolean constructor. With index one
+and two values already counted, a nullary constructor and a pair of
+Booleans contribute five more values. This control supplies the
+scan directly and has no assumptions about translated fields.
+The integration audit verified 126 reports.
+
 ## Checkpoint 211, reuse tuple enumeration for nominal records
 
 `ListedValues.record` reads one struct declaration in the shared

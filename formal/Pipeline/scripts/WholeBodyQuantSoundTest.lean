@@ -717,6 +717,40 @@ private theorem listedRecordValues {a : BodyLimits.ScanCx} {c : Cx}
   · exact ListedValues.bool
   exact ListedValues.option ListedValues.bool
 
+/-- A preceding Boolean constructor used one tag but two values.
+The suffix starts at index one, emits a nullary alternative and four
+pairs, and takes the cumulative count from two to seven. -/
+private theorem variantSuffix {a : BodyLimits.ScanCx} {c : Cx}
+    {Φ : FnTyEnv} {Γ : TyEnv} {n : Nat} :
+    let pts : List Ty := [.bool,.bool,.pair .bool .bool]
+    ∃ per, [(([] : List Check.Ty),1),([.bool,.bool],2)].mapM
+      (Listed.branch (n+2) Φ Γ c pts (Front.sumTy pts)) = .ok per ∧
+      per.flatten.length = 5 := by
+  intro pts
+  let ks : List Check.Ctor := [⟨"Empty",[]⟩,⟨"Both",[⟨"x",.bool⟩,⟨"y",.bool⟩]⟩]
+  have slots : ∀ (i : Nat) (k : Check.Ctor), ks[i]? = some k → ∃ ts,
+      (k.fields.map (·.ty)).mapM c.lay = .ok ts ∧
+      pts[1+i]? = some (Front.payloadTy ts) := by
+    intro i k hit
+    match i with
+    | 0 => cases hit; exact ⟨[],rfl,rfl⟩
+    | 1 => cases hit; exact ⟨[.bool,.bool],rfl,rfl⟩
+    | _+2 => contradiction
+  have fields : ∀ k ∈ ks, ∀ t ∈ k.fields.map (·.ty), ListedValues 0 a Φ Γ c t := by
+    simp only [ks,List.mem_cons,List.not_mem_nil,or_false]
+    rintro _ (rfl | rfl) t mem
+    · contradiction
+    · simp at mem
+      cases mem
+      exact ListedValues.bool
+  obtain ⟨per,run,count⟩ := Listed.branches (n := n+2) (acc := 2) (m := 7)
+    slots fields ⟨rfl,by simp [ks,BodyLayout.Sizing.fold,BodyLayout.Sizing.product,
+      BodyLayout.Sizing.next,BodyLayout.Sizing.ofType,BodyLayout.Sizing.count,
+      BodyLimits.cap,maxTyVals]⟩
+  refine ⟨per,run,?_⟩
+  unfold BodyLimits.cap maxTyVals at count
+  omega
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -759,6 +793,7 @@ private theorem listedRecordValues {a : BodyLimits.ScanCx} {c : Cx}
     ``Listed.records, ``ListedValues.tuple, ``listedInputs, ``listedTupleDomain,
     ``Listed.branchValues, ``ListedValues.option, ``BooleanField.values, ``listedUnionChildren,
     ``ListedValues.record, ``listedRecordValues,
+    ``Listed.branches, ``variantSuffix,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

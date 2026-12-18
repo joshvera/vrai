@@ -360,4 +360,47 @@ theorem ListedValues.record
 
 end
 
+namespace Listed
+
+/-- A constructor suffix starts at its index in the whole sum. The scan
+accumulator tracks values, so its increment is the number of rows and
+can differ from the increment of the constructor index. -/
+theorem branches {ks : List Check.Ctor} {pts : List Ty} {start acc : Nat}
+    (layout : ∀ (i : Nat) (k : Check.Ctor), ks[i]? = some k → ∃ ts,
+      (k.fields.map (·.ty)).mapM c.lay = .ok ts ∧
+      pts[start+i]? = some (Front.payloadTy ts))
+    (each : ∀ k ∈ ks, ∀ t ∈ k.fields.map (·.ty), ListedValues d a Φ Γ c t)
+    (scan : Counted d a (Sizing.fold
+      (fun k => Sizing.product (Sizing.ofType a n .tyVals) (k.fields.map (·.ty)))
+      (fun x y => cap (x+y)) ks acc) m) :
+    ∃ per, ((ks.map fun k => k.fields.map (·.ty)).zipIdx start).mapM
+      (branch n Φ Γ c pts (Front.sumTy pts)) = .ok per ∧
+      cap (acc + per.flatten.length) = cap m := by
+  induction ks generalizing start acc with
+  | nil =>
+    have size := scan.size
+    change Except.ok acc = _ at size
+    cases size
+    exact ⟨[],rfl,rfl⟩
+  | cons k ks ih =>
+    rw [Sizing.fold] at scan
+    obtain ⟨j,first,tail⟩ := scan.next
+    obtain ⟨ts,fields,slot⟩ := layout 0 k rfl
+    obtain ⟨xs,run,len⟩ := branchValues (i := start) fields slot (each k (.head _)) first
+    have rest : ∀ (i : Nat) (q : Check.Ctor), ks[i]? = some q → ∃ ts,
+        (q.fields.map (·.ty)).mapM c.lay = .ok ts ∧
+        pts[start+1+i]? = some (Front.payloadTy ts) := by
+      intro i q hit
+      rw [show start+1+i = start+(i+1) by omega]
+      exact layout (i+1) q hit
+    obtain ⟨ys,more,count⟩ := ih rest (fun q mem => each q (.tail _ mem)) tail
+    refine ⟨xs::ys,?_,?_⟩
+    · rw [List.map_cons,List.zipIdx_cons,List.mapM_cons,run,more]
+      rfl
+    · rw [List.flatten_cons,List.length_append,len]
+      unfold cap at count ⊢
+      omega
+
+end Listed
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
