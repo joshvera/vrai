@@ -125,10 +125,12 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     · have fields : FieldRecording rs c := fieldOwner reached.selected reached.finalState (scans c)
       exact go.storedTerm history fields plain stored reached.toFrame reached.path checked
     · refine ⟨target,rawLayout,reached.getterTerm (scans c) plain stored ?_⟩
-      intro id key ps ρ j q receiver layout method signature same seen call
+      intro id key ps ρ j q receiver layout hit method signature same seen call
       refine reached.getterArguments receiver layout seen ?_
       intro unconverted
-      sorry -- [derivedField] non-direct receivers and inlining the registered getter on the translated term
+      refine reached.pendingGetter go receiver layout plain hit seen ?_
+      intro recv translated
+      sorry -- [derivedField] inline the registered getter on this translated receiver
   | component => exact go.componentTerm (history.bases reached.selected budget) plain reached.toFrame reached.path checked
   | index =>
     exact ⟨target,rawLayout,go.indexTerm recording plain reached.toFrame reached.path checked rawLayout⟩

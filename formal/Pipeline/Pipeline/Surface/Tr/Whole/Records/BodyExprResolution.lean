@@ -1108,7 +1108,7 @@ theorem IntervalGap.impossible (gap : IntervalGap rs (d+2) b e w)
     cases depth
     exact gap.ifThen parent first enter pos
   | blockChild parent _ enter pos => exact gap.blockChild parent enter pos
-  | stored parent => exact gap.field parent
+  | stored parent | getterReceiver parent => exact gap.field parent
   | item parent _ pos => exact gap.item parent pos
   | argument parent _ pos => exact gap.argument parent pos
   | heldField parent _ pos => exact gap.argument parent pos

@@ -129,6 +129,7 @@ theorem BodyUse.getterTerm {Φ : FnTyEnv} {Γ : TyEnv} {result out} {τ : Ty}
       (∃ base m, (Check.exprAt d x none).run b = .ok (base,m) ∧ base.ty = .def_ id ∧
         (Check.noteRes f.span (.fn key)).run m = .ok ((),z)) →
       Front.lay c.st Front.layDepth (.def_ id) = some ρ →
+      c.resAtRec c.unit f.span = some (.fn key) →
       c.derivedKey (.def_ id) f.text = some key →
       c.st.callables.get? key = some (.fn ps v.ty) →
       q.toCx = c → BodyLimits.Scanned j c n (.value x) →
@@ -162,7 +163,7 @@ theorem BodyUse.getterTerm {Φ : FnTyEnv} {Γ : TyEnv} {result out} {τ : Ty}
     have site := (BodyLimits.Failure.valueSite ok).1
     rw [eq] at site
     obtain ⟨ρ,layout⟩ := siteLayout site read
-    obtain ⟨recv,translated,done⟩ := invoke ⟨_,_,child,ty,note⟩ layout method sig same seen call
+    obtain ⟨recv,translated,done⟩ := invoke ⟨_,_,child,ty,note⟩ layout hit method sig same seen call
     have visible : c.st.opaqueTys.contains owner = false := by
       rw [here.finalState,path.noOpaque]; rfl
     exact BodyStmt.Fields.derivedTerm (.inl plain) read visible decl layout miss method
@@ -296,4 +297,24 @@ theorem BodyUse.getterArguments {Φ : FnTyEnv} {Γ : TyEnv} {result out j} {τ �
   obtain ⟨recv,term⟩ := value
   exact ⟨recv,term,rest.invoke recv term⟩
 
+
+/-- The records lane's pending call uses its own Visit. The expression
+induction has both full and inner checks, so use its smaller checked
+child at the same getter budget to fill the receiver side. -/
+theorem BodyUse.pendingGetter {Φ : FnTyEnv} {Γ : TyEnv} {result out j} {τ ρ : Ty}
+    (here : BodyUse rs (d+1) b (.mk (.field x f) s) w v z result out (n+1) Φ Γ c τ)
+    (go : Descent rs d Φ Γ c)
+    (base : ∃ y a, (Check.exprAt d x none).run b = .ok (y,a) ∧ y.ty = .def_ id ∧
+      (Check.noteRes f.span (.fn key)).run a = .ok ((),z))
+    (layout : Front.lay c.st Front.layDepth (.def_ id) = some ρ)
+    (plain : c.wantAtRec c.unit s = none) (hit : c.resAtRec c.unit f.span = some (.fn key))
+    (scan : BodyLimits.Scanned j c n (.value x))
+    (invoke : ∀ recv : Tm Φ Γ ρ, tr n Φ Γ c x = .ok ⟨ρ,recv⟩ →
+      ∃ t, inlineFn n Φ Γ c key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨τ,t⟩) :
+    BodyRecords.PendingCall Φ Γ c b n x key ρ τ := by
+  obtain ⟨y,a,child,ty,_⟩ := base
+  have path := VisitPath.getterReceiver here.path plain hit scan
+  rw [here.finalState] at layout
+  exact ⟨fun _ => go.child (Nat.le_refl _) path here.toFrame child
+    (fun _ _ _ _ => by rw [ty]; exact layout),invoke⟩
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

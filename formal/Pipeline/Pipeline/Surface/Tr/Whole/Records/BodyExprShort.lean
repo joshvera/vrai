@@ -15,7 +15,7 @@ open Families.Records (Entries)
 variable {st b mid z a m u v : St} {rs : BodyLimits.RequestRoots st}
   {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {τ : Ty} {w : Option Check.Ty}
   {raw result : V} {d n k depth id : Nat} {s : Span} {p : _root_.Surface.Path}
-  {args : List TypeExpr} {gs : Entries} {base : Option SExpr} {fs : List Check.Field}
+  {args : List _root_.Surface.TypeExpr} {gs : Entries} {base : Option SExpr} {fs : List Check.Field}
 
 /-- The body endpoint suffices for nested writes, independently of
 whether the enclosing visit goes on to apply expectedV. -/

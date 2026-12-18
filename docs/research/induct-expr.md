@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 250
+# F0019 expression induction, #440 checkpoint 251
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,25 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 251, computed getter receivers
+
+The records lane's `DerivedSite.receiverReady` and `ScanCases.pending`
+at `e362ada9c` supply the descent for a records visit. A local
+expression visit can also finish at the inner check. Its matching
+`VisitPath.getterReceiver` edge requires the actual field resolution,
+an unconverted parent and the receiver scan at the exact remaining
+fuel. The field anchor and resolution interval already cover the
+receiver followed by the getter's name write.
+
+`BodyUse.pendingGetter` fills the receiver side of the shared
+`BodyRecords.PendingCall` from the expression induction. Only the
+inline call on the translated term remains in `derivedField`.
+There are 15 open obligations.
+
+Rechecking the traversal also required unfolding the role-indexed
+`countAt` for zero occurrences and qualifying the source `TypeExpr`
+in the shorthand proof. The shared judgment is unchanged.
 
 ### Checkpoint 250, marked nullary constructors
 
