@@ -3414,6 +3414,14 @@ starts at replay, before the separate struct pattern limit.
 field. The nested Option control recovers both indices from replay,
 using the outer type at `Some` and the payload type at `None`.
 
+## Checkpoint 345
+
+`replayField` follows the shared `PatternFields` traversal for tuples
+and positional or named payloads. Each child spends one replay level,
+regardless of translation cost or declaration index. The control
+reaches a constructor in the second tuple slot under an arbitrary
+payload field. Struct shorthand remains covered by `replayNamed`.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

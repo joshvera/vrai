@@ -3250,6 +3250,20 @@ example {c : Cx} {k : Nat} {outer inner : Span} :
   cases hit
   exact ⟨role,replayPathRole (children p ⟨"0",t⟩ (.head _))⟩
 
+-- Follow an arbitrary payload field, then the second tuple component.
+example {c : Cx} {k i fee : Nat} {t u v : Check.Ty} {s inner loc : Span}
+    {kind items} {q : _root_.Surface.Pattern} {p : _root_.Surface.Path} {name fs}
+    (fields : BodyLayout.PatternFields c false t kind fee items)
+    (member : (_root_.Surface.Pattern.mk (.tuple [q,.mk (.path p) loc]) inner,
+      Check.Ty.tuple [u,v]) ∈ items)
+    (ok : BodyLimits.replayPattern c (k+2) t (.mk kind s) = none)
+    (hit : c.lookupCtor v p = some (i,name,fs)) :
+    BodyLimits.roleAgrees c loc v (.ctor v i) = true := by
+  have pair := replayField fields ok member
+  have child := replayField (bind := false) (p := .mk (.path p) loc) (u := v)
+    .tuple pair (.tail _ (.head _))
+  simpa only [hit] using replayPathRole child
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4876,6 +4890,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``QueueAt.leaf,
     ``replayNamed, ``replayPathRole,
     ``replayPositional,
+    ``replayField,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,
     ``ValueEntry.matchScan, ``stepMatchScan,

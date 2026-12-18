@@ -345,6 +345,44 @@ theorem replayPositional {c : Cx} {path : _root_.Surface.Path} {ps}
     exact ⟨i,name,fs,hit,agree,fun q f mem => List.findSome?_eq_none_iff.mp ok (q,f) mem⟩
   contradiction
 
+private theorem structNoPayload {c : Cx} {path : _root_.Surface.Path} {fs}
+    (row : c.structFields t = .ok fs) : BodyLimits.constructorFields c t path = none := by
+  cases t <;> simp only [Cx.structFields] at row <;> try contradiction
+  split at row <;> try contradiction
+  rename_i hit
+  simp [BodyLimits.constructorFields,Cx.lookupCtor,Cx.ctorInfo,hit,throw]
+
+/-- Use the same child list as the shared pattern scan. Replay depth
+drops once, independent of the field index and the translation cost. -/
+theorem replayField {c : Cx} {kind fee items bind u}
+    (fields : BodyLayout.PatternFields c bind t kind fee items)
+    (ok : BodyLimits.replayPattern c (k+1) t (.mk kind s) = none)
+    (member : (p,u) ∈ items) : BodyLimits.replayPattern c k u p = none := by
+  cases fields with
+  | bare => cases member
+  | tuple =>
+    rw [BodyLimits.replayPattern] at ok
+    exact List.findSome?_eq_none_iff.mp ok (p,u) member
+  | positional found =>
+    obtain ⟨i,name,fs,hit,_,children⟩ := replayPositional ok
+    simp only [BodyLimits.constructorFields,hit,Option.map_some,Option.some.injEq] at found
+    subst fs
+    rw [List.zip_map_right] at member
+    obtain ⟨⟨q,f⟩,mem,eq⟩ := List.mem_map.mp member
+    cases eq
+    exact children q f mem
+  | named found =>
+    obtain ⟨fs,source,children⟩ := replayNamed ok
+    rcases source with row | ⟨_,_,_,_,hit,_⟩
+    · rw [structNoPayload row] at found; contradiction
+    simp only [BodyLimits.constructorFields,hit,Option.map_some,Option.some.injEq] at found
+    subst fs
+    obtain ⟨⟨x,v⟩,mem,eq⟩ := List.mem_filterMap.mp member
+    obtain ⟨f,read,child⟩ := children x v mem
+    simp only [read,Option.bind_eq_bind,Option.bind] at eq
+    cases eq
+    exact child
+
 /-- Flat value probes run one unit below the retry budget. Step probes
 use the full budget. Both retain each earlier selected expression. -/
 theorem ProbeAt.planPrefix {step : Bool} {n : Nat}
