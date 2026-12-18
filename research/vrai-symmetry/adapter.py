@@ -27,6 +27,8 @@ def drive(driver: Path, binary: Path, fixture: Path, panel: str, order: str, out
           seed: int | None = None) -> Json:
     """Every accepted drive input synchronously calls the candidate before observation."""
     raw: list[Json] = []
+    requests: list[Json] = []
+    drain: list[str] = []
     lines: list[Json] = []
     arrivals: list[Json] = []
     pending: list[str] = []
@@ -50,13 +52,23 @@ def drive(driver: Path, binary: Path, fixture: Path, panel: str, order: str, out
             [binary, "--ignored", "--exact", test, "--nocapture"],
             env={**os.environ, "KEEP_FIXTURE": str(fixture), "KEEP_PANEL": panel}, **options) as engine, subprocess.Popen(
             args, **options) as oracle:
+        def observe(command: str, request: Json) -> Json:
+            send(engine.stdin, command)
+            response = next((s[5:] for s in engine.stdout if s.startswith("KEEP ")), "")
+            require(bool(response), f"missing {command} observation")
+            data = json.loads(response)
+            raw.append(data)
+            print(json.dumps([request, data]), file=log, flush=True)
+            return data
+
         try:
             for line in oracle.stdout:
                 request = json.loads(line)
                 if "drive" in request:
                     report = request["drive"]
                     break
-                i = len(lines)
+                i = len(requests)
+                requests.append(request)
                 if seed is not None and 2 <= i < 2 + len(slots):
                     (slot,) = request["args"]
                     require(slot in pending, "disabled seeded delivery")
@@ -66,12 +78,7 @@ def drive(driver: Path, binary: Path, fixture: Path, panel: str, order: str, out
                 event = {} if i == 0 else request.copy()
                 if i:
                     command = commands[i - 1]
-                    send(engine.stdin, command)
-                    response = next((s[5:] for s in engine.stdout if s.startswith("KEEP ")), "")
-                    require(bool(response), f"missing {command} observation")
-                    data = json.loads(response)
-                    raw.append(data)
-                    print(json.dumps([request, data]), file=log, flush=True)
+                    data = observe(command, request)
                     project = Projection(i, roots)
                     try:
                         if command == "begin":
@@ -107,6 +114,17 @@ def drive(driver: Path, binary: Path, fixture: Path, panel: str, order: str, out
                 send(oracle.stdin, json.dumps(event["state"]))
             else:
                 raise ValueError("missing drive verdict")
+            # A rejected observation ends the oracle prefix. Continue *only*
+            # the engine, in increasing slot order, to retain the whole barrier.
+            if report["status"] != "match":
+                require(len(raw) == report["step"], "drive step differs from raw prefix")
+                drain = [SLOTS[k] for k in sorted(SLOTS) if SLOTS[k] in pending]
+                if len(raw) < len(slots) + 2:
+                    drain.append("finish")
+                if len(raw) < len(slots) + 3:
+                    drain.append("inspect")
+                for command in drain:
+                    observe(command, {"drain": command})
             engine.stdin.close()
             tail = engine.stdout.read()
             require(engine.wait() == 0 and "test result: ok. 1 passed;" in tail,
@@ -117,4 +135,5 @@ def drive(driver: Path, binary: Path, fixture: Path, panel: str, order: str, out
                 if child.poll() is None:
                     child.kill()
     (out / "trace.jsonl").write_text("".join(json.dumps(e) + "\n" for e in lines))
-    return {"events": lines, "engine": raw, "drive": report}
+    return {"events": lines, "engine": raw, "drive": report,
+            "requests": requests, "drain": drain}

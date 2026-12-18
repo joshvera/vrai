@@ -14,7 +14,7 @@ import tempfile
 from adapter import drive
 from fixtures import FIXTURES
 from schedules import Json, require
-from verify import equal, verify
+from verify import equal, matched_answer, replay, verify
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "ci"))
@@ -58,11 +58,10 @@ def run(binary: Path, panel: str, order: str, repeat: str = "") -> Json:
     save(folder / "binding.json", binding)
     bundle = drive(DRIVER, binary, fixture, panel, order, folder)
     save(folder / "evidence.json", bundle)
-    lost = binary.name == "M2" and order == "93"
-    answer = verify(bundle, panel, order, lost, DRIVER, fixture)
+    verify(bundle, panel, DRIVER, fixture)
     save(folder / "evidence.json", bundle)
-    print(label, bundle["drive"]["status"], bundle.get("first_difference", ""), flush=True)
-    return answer
+    print(label, bundle["drive"]["status"], bundle["projected_differences"], flush=True)
+    return bundle
 
 
 def campaign(work: Path) -> None:
@@ -73,8 +72,8 @@ def campaign(work: Path) -> None:
     reports = {}
     for panel, text in FIXTURES.items():
         (OUT / f"{panel}.spock").write_text(text)
-        forward = run(clean, panel, "93")
-        reverse = run(clean, panel, "39")
+        forward = matched_answer(run(clean, panel, "93"))
+        reverse = matched_answer(run(clean, panel, "39"))
         equal(forward, reverse, "cross-order publication")
         reports[panel] = forward
     equal(len(reports), 6, "clean panel count")
@@ -91,13 +90,23 @@ def campaign(work: Path) -> None:
     def compare() -> str:
         candidate = build(work, "M2")
         require(digest(clean) != digest(candidate), "identical clean and M2 binary")
-        run(candidate, "BothBad", "93")
-        equal(run(candidate, "BothBad", "39"), reports["BothBad"], "M2 reverse control")
-        run(candidate, "BothBad", "93", "-replay")
+        rejected = run(candidate, "BothBad", "93")
+        equal(rejected["drive"]["status"], "rejected", "M2 conformance")
+        equal(rejected["drive"]["step"], 4, "M2 finish")
+        equal(rejected["hand"]["field"], "winner recheck", "M2 raw discrepancy")
+        equal(rejected["projected_differences"],
+              [f"step[4].batch.result.{field}[0].item.rep: A -> B"
+               for field in ("frontier", "witness")], "M2 differences")
+        equal(matched_answer(run(candidate, "BothBad", "39")), reports["BothBad"], "M2 reverse control")
+        parent, child = rejected["engine"][-2]["problem"]["trace"]
+        save(OUT / "M2-edge.json", replay(DRIVER, OUT / "BothBad.spock", True,
+             parent["state"], child["state"], "impossible", child["action"], child["args"]))
+        again = run(candidate, "BothBad", "93", "-replay")
+        equal(again["drive"], rejected["drive"], "M2 drive replay")
         path = OUT / "M2-BothBad-93"
         trace = (path / "trace.jsonl").read_bytes()
         equal((OUT / "M2-BothBad-93-replay/trace.jsonl").read_bytes(), trace, "independent replay")
-        return json.loads((path / "evidence.json").read_text())["first_difference"]
+        return rejected["projected_differences"][0]
 
     status, detail = trial(work, mutant, compare)
     save(OUT / "v1.json", {"clean": reports, "M2": status, "detail": detail})

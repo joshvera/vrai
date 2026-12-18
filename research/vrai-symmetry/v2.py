@@ -9,14 +9,12 @@ from pathlib import Path
 
 from adapter import drive
 from fixtures import FIXTURES, FOUR
-from four import verify_four
 from matrix import matrix
-from schedules import EXPECTED, OBLIGATIONS, PANELS, POSITIONS, SLOTS, Json, measure, require
+from schedules import EXPECTED, OBLIGATIONS, PANELS, POSITIONS, Json, measure, require
 from v1 import DRIVER, M0, OUT, digest, save
-from verify import equal, verify
+from verify import delivery_order, equal, matched_answer, verify
 
 BINARY = OUT / "clean"
-SLOT_IDS = {name: str(slot) for slot, name in SLOTS.items()}
 
 
 def exercise(panel: str, requested: str, folder: Path, seed: int | None = None) -> Json:
@@ -28,18 +26,15 @@ def exercise(panel: str, requested: str, folder: Path, seed: int | None = None) 
     save(folder / "binding.json", binding)
     data = drive(DRIVER, BINARY, fixture, panel, requested, folder, seed)
     save(folder / "evidence.json", data)
-    order = "".join(SLOT_IDS[event["args"][0]] for event in data["events"]
-                    if event.get("action") == "State::discover")
+    order = delivery_order(data)
+    binding.update(order=order, drain=data["drain"])
+    save(folder / "binding.json", binding)
+    verify(data, panel, DRIVER, fixture)
+    save(folder / "evidence.json", data)
+    answer = matched_answer(data)
     equal(sorted(order), sorted(requested), "slot inventory")
     if seed is None:
         equal(order, requested, "delivery order")
-    binding["order"] = order
-    save(folder / "binding.json", binding)
-    if panel in FOUR:
-        answer = verify_four(data, panel, order, DRIVER, fixture)
-    else:
-        answer = verify(data, panel, order, False, DRIVER, fixture)
-    save(folder / "evidence.json", data)
     counts = measure([e["state"] for e in data["events"]])
     equal(data["drive"]["steps"], len(order) + 3, "through inspect")
     require(data["drive"]["steps"] <= 32, "input cap")
