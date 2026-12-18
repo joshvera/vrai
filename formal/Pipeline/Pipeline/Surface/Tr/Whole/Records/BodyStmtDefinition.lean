@@ -724,6 +724,8 @@ inductive ProductDefinition : SExpr → Prop where
       ProductDefinition (.mk (.range lo hi closed) pos)
   | tuple {xs pos} : (∀ x ∈ xs, ProductDefinition x) →
       ProductDefinition (.mk (.tuple xs) pos)
+  | paired {op l r pos} : BodyExpr.Paired op l → ProductDefinition l → ProductDefinition r →
+      ProductDefinition (.mk (.binary op l r) pos)
   | index {x key pos} : ProductDefinition x → ProductDefinition key →
       ProductDefinition (.mk (.index x key) pos)
   | component {x j js pos} : ProductDefinition x → ProductDefinition (.mk (.component x j js) pos)
@@ -752,11 +754,38 @@ private theorem ProductDefinition.atExpected {z v w outer} (form : ProductDefini
     | @values seq x xs pos items =>
       cases seq <;> simp only [listShape,↓reduceIte,Bool.false_eq_true,BodyLimits.Failure.immediate,Expr.k] <;>
         split <;> first | rfl | (rename_i bad; exact nomatch bad)
-    | tuple | interval | map | component | index =>
+    | tuple | interval | map | component | index | paired =>
       simp only [BodyLimits.Failure.immediate,Expr.k]
       split <;> first | rfl | (rename_i bad; exact nomatch bad)
   rw [BodyLimits.Failure.expectedSucc,regular] at pass
   exact (ready pass).2
+
+/-- Dispatch reads the saved operand type even when a sibling supplied
+its width. Use that same layout for the recursive expected-type call. -/
+theorem NumericOperand.term {outer} (checked : NumericOperand q d e t)
+    (form : ProductDefinition e) (same : q.toCx = scanCx { c with met := outer })
+    (seen : expected depth q n e = .ok ())
+    (child : ∀ {b v w z k σ}, (Check.exprAt d e w).run b = .ok (v,z) → b.record = true →
+      DefinitionSites q b z e → BodyLimits.Failure.visit depth q k (.value e) = .ok () →
+      lay c.st layDepth v.ty = some σ → BodyExpr.Ready k .empty Γ c e σ) :
+    ∃ σ, lay c.st layDepth t = some σ ∧ BodyExpr.NumericRead c e.sp σ ∧
+      ∃ a, trAt n .empty Γ c σ e = .ok a := by
+  obtain ⟨b,v,w,z,run,active,sites,num⟩ := checked
+  have slot := (sites (.here run)).1
+  have site := expectedSite seen
+  rw [same] at slot site
+  obtain ⟨src,read,ok,_⟩ := TypeWrite.agreement (c := c) run active slot
+  obtain ⟨σ,layout⟩ := BodyExpr.siteLayout (c := scanCx { c with met := outer }) site read
+  change lay c.st layDepth src = some σ at layout
+  have value := (BodyExpr.compatibleLayout ok).symm.trans layout
+  refine ⟨σ,(BodyExpr.scalarLayout num _).symm.trans value,
+    Option.bind_eq_some_iff.mpr ⟨_,read,layout⟩,?_⟩
+  have room := Binary.expectedRoom seen
+  cases n with
+  | zero => contradiction
+  | succ k =>
+    exact form.atExpected run active sites same seen value
+      (fun pass => child run active sites pass value)
 
 theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
     (run : (Check.exprAt d e w).run b = .ok (v,z))
@@ -773,6 +802,40 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
   | interval lower upper =>
     exact BodyExpr.readyOfValue (by simp [Expr.k])
       (intervalValue lower upper run active sites same pass layout)
+  | @paired op l r pos kind leftForm rightForm il ir =>
+    apply BodyExpr.readyOfValue (by simp [Expr.k])
+    cases depth with
+    | zero => contradiction
+    | succ depth =>
+      have both : Binary.Both op := kind.elim (fun cmp => .inr (.inl cmp)) (fun ar => .inr (.inr ar.1))
+      obtain ⟨room,left,right⟩ := Binary.operands (i := depth) both pass
+      obtain ⟨site,_⟩ := BodyLimits.Failure.valueSite pass
+      obtain ⟨_,read,_,_,target⟩ :=
+        DefinitionSites.root (c := c) sites run active same site layout
+      obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+      have body := trace.body
+      cases i with
+      | zero => rw [Check.exprBodyAt] at body; contradiction
+      | succ i =>
+        obtain ⟨_,t,_,result,lhs,rhs⟩ := DefinitionSites.paired kind sites run body active
+        have source : ∃ u, BodyExpr.scalar u = some t := by
+          obtain ⟨_,_,_,_,_,_,_,ty⟩ := lhs
+          exact ⟨_,ty⟩
+        refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
+        intro j m enough _ skip
+        let a := { c with met := m }
+        have cost : n - BodyLimits.Failure.charge q pos - 2 ≤ j-2 := by
+          rw [same]
+          exact Nat.sub_le_sub_right enough 2
+        obtain ⟨σ,ly,rl,_,lt⟩ := lhs.term (c := a) (Γ := Γ) leftForm same left
+          (fun h recOn sub seen ty => il h recOn sub same seen ty)
+        obtain ⟨τ,ly',rr,_,rt⟩ := rhs.term (c := a) (Γ := Γ) rightForm same right
+          (fun h recOn sub seen ty => ir h recOn sub same seen ty)
+        cases Option.some.inj (ly.symm.trans ly')
+        obtain ⟨_,num⟩ := source
+        exact Binary.wrap (c := a) skip (Nat.lt_of_lt_of_le room cost)
+          (Binary.numericTerms num result ly (trace.intrinsicLayout.trans layout)
+            (.inl rl) rr (Fuel.atType cost lt) (Fuel.atType cost rt))
   | @index x key pos _ keyForm ix ik =>
     apply BodyExpr.readyOfValue (by simp [Expr.k])
     cases depth with

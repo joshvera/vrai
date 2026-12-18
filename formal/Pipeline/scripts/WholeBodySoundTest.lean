@@ -2510,6 +2510,29 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
         throw <| IO.userError "comparison operand lost its inferred unsigned byte width"
     checkTyped (matched nameN) none (.bool inferredLeft) 9 (start := back)
   IO.println "Checked both operand orders and inferred byte widths in constant comparisons"
+  -- The same right-first outer pair uses a width hint only in
+  -- the byte case. Its inner product checks the left factor first.
+  for bits in [false,true] do
+    let l : SExpr := .mk (.int 2) ⟨1880,1881⟩
+    let x : SExpr := .mk (if bits then .bitVec "3u8" else .int 3) ⟨1885,1888⟩
+    let y : SExpr := .mk (.int 4) ⟨1891,1892⟩
+    let product : SExpr := .mk (.binary .mul x y) ⟨1884,1893⟩
+    let value : SExpr := .mk (.binary .add l product) ⟨1880,1893⟩
+    let ty := if bits then Check.Ty.bv false 8 else .int
+    let setup := { table with
+      consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+      constTys := table.constTys.insert "N" ty
+      body := Check.freshBody (.const false), inMono := false, within := none }
+    let .ok (_,assigned) := (Check.exprAt 32 value (some ty)).run setup
+      | throw <| IO.userError "nested arithmetic in a constant failed to check"
+    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+    let cx := Cx.forCall back 0 "test" "test"
+    for operand in [l,x,y,product] do
+      unless cx.tyAtRec 0 operand.sp == some ty do
+        throw <| IO.userError "nested arithmetic lost the common layout"
+    let answer := if bits then TypedTLA.Val.bv .unsigned .w8 (BitVec.ofNat 8 14) else .int 14
+    checkTyped (matched nameN) none answer 12 (start := back)
+  IO.println "Checked nested constant products and sums at Int and inferred byte widths"
   let .ok (_,post) := (Check.exprAt 32 (matched keyExpr) none).run warm
     | throw <| IO.userError "constant scrutinee failed to check"
   let cx := Cx.forCall post 0 "test" "test"
@@ -5638,6 +5661,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.firstOperand,
   ``BodyStmt.checkedIndex,
   ``BodyStmt.Paths.DefinitionSites.paired,
+  ``BodyStmt.Paths.NumericOperand.term,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

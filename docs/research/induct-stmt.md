@@ -1629,6 +1629,13 @@ in source order and protects the right operand through the left
 check. The controls check both recorded widths and opposite results
 for `2 < 3u8` and `3u8 < 2`.
 
+`NumericOperand.term` uses the same layout for operator dispatch
+and recursive translation. The paired branch of `ProductDefinition`
+covers scalar comparisons, shifts, xor and single arithmetic steps.
+The match controls check `2 + (3 * 4)` and `2 + (3u8 * 4)` at twelve
+fuel. Only the latter supplies a width to the leading literal.
+Repeated left operators use a separate flattened checker schedule.
+
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `emptyReady`
 provides both value and expected-type translations at any tuple
