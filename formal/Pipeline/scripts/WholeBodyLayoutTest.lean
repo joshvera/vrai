@@ -721,6 +721,53 @@ private def checkNamedBounds (lo : _root_.Surface.FnItem)
   IO.println "Checked named endpoint arguments before callee bodies and excluded implicit results at Int"
 
 open _root_.Surface in
+private def checkRefinementWriters (scenario : List _root_.Surface.ModelEntry → Graph) : IO Unit := do
+  let leaf (x : String) (i : Nat) : _root_.Surface.Path :=
+    ⟨[⟨"leaf",i,i+4⟩,⟨x,i+6,i+6+x.length⟩],⟨i,i+6+x.length⟩⟩
+  let localAt (x : String) (i : Nat) : _root_.Surface.Path :=
+    ⟨[⟨x,i,i+x.length⟩],⟨i,i+x.length⟩⟩
+  let state (i : Nat) := _root_.Surface.TypeExpr.mk (.path (localAt "State" i) []) ⟨i,i+5⟩
+  let idMap : _root_.Surface.FnItem := ⟨false,.fn,⟨"copy",286,290⟩,none,
+    [.mk ⟨"x",291,292⟩ (state 294) ⟨291,299⟩],state 304,
+    .mk [] (.mk (.path (localAt "x" 312)) ⟨312,313⟩) ⟨310,315⟩,⟨283,315⟩,[]⟩
+  let setting (key target : String) (i j : Nat) : _root_.Surface.ModelEntry :=
+    let p := localAt target j
+    .set ⟨key,i,i+key.length⟩ (.mk (.path p) p.span) ⟨i,p.span.hi+1⟩
+  let high : _root_.Surface.SpecItem := ⟨⟨"T",321,322⟩,
+    [setting "init" "boot" 325 332,setting "next" "go" 338 345,setting "fairness" "wf" 349 360],
+    ⟨316,365⟩⟩
+  let first : _root_.Surface.Refinement := ⟨leaf "S" 90,leaf "copy" 102,⟨90,112⟩⟩
+  let last (target : String) : _root_.Surface.Refinement := ⟨leaf target 114,leaf "copy" 126,⟨114,136⟩⟩
+  let exampleGraph (rs : List _root_.Surface.Refinement) : IO Graph := do
+    let graph := scenario [.refines rs ⟨85,137⟩]
+    let [root,unit] := graph.files | throw <| IO.userError "missing refinement file"
+    let more := unit.ast.items ++ [.fn idMap,.spec high]
+    return {graph with files := [root,{unit with ast := ⟨more⟩}]}
+  for second in [false,true] do
+    let graph ← exampleGraph (if second then [first,last "T"] else [first])
+    let (_,final) ← IO.ofExcept (Check.checkModelInfo graph "demo" true false |>.mapError (·.msg))
+    let .ok _ := BodyLimits.roots final | throw <| IO.userError "refinement lost root selection"
+    unless final.refined.size == (if second then 2 else 1) &&
+        final.refined.all (fun r => r.unit == 1 && r.map == "leaf::copy" &&
+          r.init == "leaf::boot" && r.next == "leaf::go") do
+      throw <| IO.userError "refinement lost its spec unit or map"
+    if second then
+      let some (.range _ hi) := final.patTy.get? (1,244,245)
+        | throw <| IO.userError "second refinement missed the fairness binder"
+      let some (writer,1,false) := final.boundExprs.get? hi
+        | throw <| IO.userError "second refinement missed its imported bound"
+      unless writer.sp == ⟨253,259⟩ do throw <| IO.userError "wrong refinement writer"
+    else
+      unless (final.patTy.get? (1,244,245)).isNone do
+        throw <| IO.userError "first refinement visited the second spec's fairness"
+  let broken ← exampleGraph [first,last "Z"]
+  let .error err := Check.checkModel broken "demo" true
+    | throw <| IO.userError "second refinement reused the first spec"
+  unless err.span == ⟨114,121⟩ && err.msg == "there's no spec leaf::Z" do
+    throw <| IO.userError s!"failed before the second spec lookup: {err.msg}"
+  IO.println "Checked the endpoint from the second imported refinement and rejected a missing spec"
+
+open _root_.Surface in
 private def checkFairnessWriters
     (scenario : List _root_.Surface.ModelEntry → Bool → Graph) : IO Unit := do
   let wfPath := _root_.Surface.Expr.mk
@@ -1011,6 +1058,8 @@ open _root_.Surface in
     throw <| IO.userError s!"failed before entering the temporal body: {nested.msg}"
   IO.println "Checked nested temporal and fairness paths through model lowering and retained the header signature"
 
+  checkRefinementWriters fun entries =>
+    scenario "weakly_fair" "go" false (given := entries) (bounded := true) (referenced := false)
   checkFairnessWriters fun entries useSpec =>
     scenario "weakly_fair" "go" false (given := entries) (bounded := true) (referenced := useSpec)
 
@@ -3308,6 +3357,16 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``BoundOrigin.Flow.Lower.Supplied.interior, ``BoundOrigin.Flow.Lower.modelEntries,
     ``BoundOrigin.Flow.Lower.specSettings, ``BoundOrigin.Flow.Lower.findSpec,
     ``BoundOrigin.Flow.Lower.installed, ``BoundOrigin.Flow.Lower.selectSpec,
+    ``BoundOrigin.Flow.Lower.Imports.ordinary,
+    ``BoundOrigin.Flow.Lower.Imports.formulas,
+    ``BoundOrigin.Flow.Lower.Imports.refinement,
+    ``BoundOrigin.Flow.Lower.refinement,
+    ``BoundOrigin.Flow.Lower.refinements,
+    ``BoundOrigin.Flow.Lower.checks,
+    ``BoundOrigin.Flow.Lower.behavior,
+    ``BoundOrigin.Flow.Lower.lowering,
+    ``BoundOrigin.Flow.Lower.origin,
+    ``BoundDispatch.operand,
     ``BoundOrigin.Flow.Frame.record, ``BoundOrigin.Flow.step, ``BoundOrigin.Flow.Safe.checkBlock,
     ``BoundOrigin.Flow.Inputs.expression, ``BoundOrigin.Flow.Inputs.job,
     ``BodyHistory.Pass.locatedWalk, ``NamedDispatch.HeaderName.Lookup.Separate.sourceHeader,
