@@ -1,7 +1,6 @@
 Drafts for [F0028](../F0028-translation-completeness-plan.md). None filed.
 File after the design lands so the main links resolve. Each first line
-is a title. Update assignments and base on pickup. Keep the applicable
-#248 relationship once Josh decides.
+is a title. Update assignments and base on pickup.
 
 ---
 
@@ -14,7 +13,7 @@ For each graph the plain checker accepts, prove it is in scope or has a unique w
 Prove base membership and apply the theorem to both lost-update declarations. Add a fresh layout without new body proofs. Test conflicting spans under both modes, a non-Boolean predicate and a lost duplicate. An always-refusing translator and one consuming extra fuel at the boundary must both break completeness with the same valid source witness.
 
 Notes:
-Depends on #440. Closes #248 only if Josh chooses the base scope, otherwise extends it. Supersedes the per-model strategy in #406. Retain #404 and #405 as regression targets. Project 8 atom candidates. The 47 named and 6 plain inline rows are record screens only. See [F0028 step 1](https://github.com/vrai-lang/vrai/blob/main/docs/F0028-translation-completeness-plan.md#1-prove-the-base-scope).
+Part of #248. Depends on #440. Supersedes the per-model strategy in #406. Retain #404 and #405 as regression targets. Project 8 atom candidates. The 47 named and 6 plain inline rows are record screens only. See [F0028 step 1](https://github.com/vrai-lang/vrai/blob/main/docs/F0028-translation-completeness-plan.md#1-prove-the-base-scope).
 
 Owner, independent reviewer and branch unassigned. Planning base `3cfcc717`.
 
@@ -29,7 +28,7 @@ Close when the base theorem extends to the reviewed inline values and both range
 Prove that sibling bindings change the initial field and domain. Exercise both Hanoi bounds, an initialized constant through a helper and a shadowing local. Reject stale provenance, cycles and omitted reads. Recount the two constant cohorts separately.
 
 Notes:
-Depends on step 1 and #440. Extends #248 or follows its base closure. Independent of #512. Of 119 candidates, project up to 6 of 44 without assumptions. Of the remaining 75, 23 clear request shape and 19 then stop at bounds. See [F0028 step 2](https://github.com/vrai-lang/vrai/blob/main/docs/F0028-translation-completeness-plan.md#2-add-constants-and-range-bounds).
+Part of #248. Depends on step 1 and #440. Independent of #512. Of 119 candidates, project up to 6 of 44 without assumptions. Of the remaining 75, 23 clear request shape and 19 then stop at bounds. See [F0028 step 2](https://github.com/vrai-lang/vrai/blob/main/docs/F0028-translation-completeness-plan.md#2-add-constants-and-range-bounds).
 
 Owner, independent reviewer and branch unassigned. Planning base `3cfcc717`.
 
@@ -44,7 +43,7 @@ Close when the same recording yields the base result plus one aligned declaratio
 Exercise absent, empty, singleton and repeated requests. Translate true, false and faulting blocks with different sibling bindings. Reject a dropped or swapped occurrence even when the terms coincide. Pin the ordered keys and first refusals in the hosted census.
 
 Notes:
-Depends on step 2. Extends #248 or follows its base closure. Supplies the scope for step 4b of #249. Project up to 11 with constants and 1 with atoms alone, up to 26 including prior cohorts. See [F0028 step 3](https://github.com/vrai-lang/vrai/blob/main/docs/F0028-translation-completeness-plan.md#3-retain-closed-assumptions).
+Part of #248. Depends on step 2. Supplies the scope for step 4b of #249. Project up to 11 with constants and 1 with atoms alone, up to 26 including prior cohorts. See [F0028 step 3](https://github.com/vrai-lang/vrai/blob/main/docs/F0028-translation-completeness-plan.md#3-retain-closed-assumptions).
 
 Owner, independent reviewer and branch unassigned. Planning base `3cfcc717`.
 
@@ -104,7 +103,7 @@ Close when tuples, variants, nested sets, maps and comprehensions extend the sam
 Use a comprehension that shadows a constant and a nested value read by an assumption. Reject a changed capture, a missing read and a wrong atom index. Require the corresponding source evaluation cases before extending the preservation claim.
 
 Notes:
-Depends on step 3. Extends #248 or follows its base closure. Can run alongside steps 4b and 5. Project up to 42 in the same cohorts, replacing the estimate of 26. See [F0028 step 6](https://github.com/vrai-lang/vrai/blob/main/docs/F0028-translation-completeness-plan.md#6-widen-constant-values).
+Part of #248. Depends on step 3. Can run alongside steps 4b and 5. Project up to 42 in the same cohorts, replacing the estimate of 26. See [F0028 step 6](https://github.com/vrai-lang/vrai/blob/main/docs/F0028-translation-completeness-plan.md#6-widen-constant-values).
 
 Owner, independent reviewer and branch unassigned. Planning base `3cfcc717`.
 
@@ -119,7 +118,7 @@ Close when one indexed split reconstructs the input and one assembly retains the
 Permute setting groups, repeat goals, change a captured binding and swap fairness strengths. Distinguish an empty expansion from a failed clause. Exercise each auxiliary filter and a non-Boolean step predicate. Recount the union by identity once step 6 lands.
 
 Notes:
-Depends on step 3 and #440. Extends #248 or follows its base closure. View support stays with #255. The 6 temporal and 9 mixed candidates come from separate screens. A combined projection needs a recount. See [F0028 step 7](https://github.com/vrai-lang/vrai/blob/main/docs/F0028-translation-completeness-plan.md#7-compose-temporal-and-fairness-requests).
+Part of #248. Depends on step 3 and #440. View support stays with #255. The 6 temporal and 9 mixed candidates come from separate screens. A combined projection needs a recount. See [F0028 step 7](https://github.com/vrai-lang/vrai/blob/main/docs/F0028-translation-completeness-plan.md#7-compose-temporal-and-fairness-requests).
 
 Owner, independent reviewer and branch unassigned. Planning base `3cfcc717`.
 
@@ -134,6 +133,6 @@ Close when CI accounts for the historical temporal diagnostics, including unname
 Drop a repeated occurrence and require reconciliation to fail. Run the full current corpus separately from the pinned inventory before promoting a new check.
 
 Notes:
-Start with step 1. Extends #248 or tracks gaps after its base closure. Complements #175 and #176. No projected admissions. Reconcile the 41 unsupported temporal requests across 33 models in the pinned inventory. See [F0028 step 8](https://github.com/vrai-lang/vrai/blob/main/docs/F0028-translation-completeness-plan.md#8-track-remaining-gaps).
+Part of #248. Start with step 1. Complements #175 and #176. No projected admissions. Reconcile the 41 unsupported temporal requests across 33 models in the pinned inventory. See [F0028 step 8](https://github.com/vrai-lang/vrai/blob/main/docs/F0028-translation-completeness-plan.md#8-track-remaining-gaps).
 
 Owner, independent reviewer and branch unassigned. Planning base `3cfcc717`.

@@ -27,10 +27,9 @@ and assembly. Write the source observations in step 4a now. Start the
 general #249 proof after constants, bounds and assumptions, so global
 safety accounts for failure before initialization from the outset.
 
-**Open question for Josh.** Close #248 when step 1 proves the published
-base scope and track each widening separately, or keep #248 open as the
-umbrella until the agreed language and limits are covered? I recommend
-the umbrella. The base excludes every temporal and fairness request.
+**Decided by Josh on 2026-12-18.** #248 stays open as the umbrella until
+the agreed language and limits are covered. Step 1 establishes the base
+scope, which still excludes temporal and fairness requests.
 
 **Handoff condition.** At [f7fce1bb](https://github.com/vrai-lang/vrai/blob/f7fce1bb/docs/research/whole-bodies.md#statement-for-review)
 `familySound` is conditional. Require `checkedCases` (coverage or a witnessed
