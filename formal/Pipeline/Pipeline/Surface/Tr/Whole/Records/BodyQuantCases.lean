@@ -1639,6 +1639,47 @@ theorem widthAtUse {u : St} {r v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty
     cases ty : r.ty <;> rw [ty] at width <;> try contradiction
     exact BodyExpr.bitsLayout layout ty
 
+/-- An unchanged expectation rules out a coercing sibling. Only the
+Int probe can still omit the full visit, and it needs a bit-vector. -/
+private theorem unchangedReached {u : St} {r v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
+    (here : BodyUse rs d b e w r u v z n Φ Γ c τ)
+    (stable : ∀ t, w = some t → Check.needsCoerce r.ty t = false)
+    (probe : w = some .int → Check.isBv r.ty = false) :
+    ExprReached rs d b e w r u v z n Φ Γ c τ := by
+  refine ⟨?_,here.toFrame,here.selected,here.scan,here.path,here.functions,here.site,here.layout⟩
+  apply Classical.byContradiction
+  intro missing
+  cases innerCause here.finish missing with
+  | join _ need => exact Bool.false_ne_true ((stable _ rfl).symm.trans need)
+  | width bits => exact Bool.false_ne_true ((probe rfl).symm.trans bits)
+
+/-- Both component targets have already been applied by the map loop. -/
+theorem mapReached {pairs : List (SExpr × SExpr)} {sp : Span} {r u v Φ Γ τ}
+    (here : BodyUse rs (d+1) b (.mk (.map pairs) sp) w r u v z n Φ Γ c τ) :
+    ExprReached rs (d+1) b (.mk (.map pairs) sp) w r u v z n Φ Γ c τ := by
+  apply unchangedReached here (mapNoCoerce here.finish.body)
+  intro _
+  obtain ⟨_,_,_,shape,_⟩ := mapPairsRun here.finish.body
+  rw [shape]
+  rfl
+
+/-- A nonempty set fixes its element target. Empty braces adopt the
+probe's Int hint directly, so neither branch supplies a bit width. -/
+theorem setReached {xs : List SExpr} {sp : Span} {r u v Φ Γ τ}
+    (here : BodyUse rs (d+1) b (.mk (.set xs) sp) w r u v z n Φ Γ c τ) :
+    ExprReached rs (d+1) b (.mk (.set xs) sp) w r u v z n Φ Γ c τ := by
+  apply unchangedReached here (setNoCoerce here.finish.body)
+  intro hint
+  have body := here.finish.body
+  by_cases empty : xs = []
+  · rw [empty,hint,Check.exprBodyAt.eq_def] at body
+    simp only [_root_.Surface.Expr.k,List.isEmpty_nil,↓reduceIte] at body
+    cases body
+    rfl
+  obtain ⟨_,_,_,shape⟩ := nonemptySetRun empty body
+  rw [shape]
+  rfl
+
 /-- A Boolean result neither fixes a bit width nor coerces to a
 sibling type, including when an enclosing comparison checks it last. -/
 theorem noBooleanInner {w : Option Check.Ty} : ¬ InnerCause .bool w := by

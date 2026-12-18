@@ -307,6 +307,14 @@ theorem atomicReachedSet {st b mid z : Check.St} {rs : BodyLimits.RequestRoots s
   cases Nat.succ.inj eq
   exact atomicSetElements here items
 
+/-- Empty braces accept the probe hint at the checker body. The
+integer result cannot take the fixed-width shortcut. -/
+theorem emptyIntProbe (b : Check.St) (pos : Span) (d : Nat) :
+    (Check.exprBodyAt (d+1) (.mk (.set []) pos) (some .int)).run b =
+      .ok ({ ty := .int },b) ∧ Check.isBv .int = false := by
+  rw [Check.exprBodyAt.eq_def]
+  exact ⟨rfl,rfl⟩
+
 /-- Braces checked against a map type use the set syntax and preserve
 the intrinsic exit, even for nested key and value types. -/
 theorem emptyMapExit {d : Nat} {sp : Span} {before mid z : Check.St}
@@ -402,11 +410,12 @@ theorem setEntryElementWrite {st b mid z : Check.St} {rs : BodyLimits.RequestRoo
     {d n i : Nat} {pre rest : List (SExpr × SExpr)} {key x : SExpr} {xs : List SExpr}
     {sp inner : Span} {raw v : Check.V} {w : Option Check.Ty}
     {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {τ : Ty}
-    (here : BodyExpr.ExprReached rs (d+5) b
+    (here : BodyExpr.BodyUse rs (d+5) b
       (.mk (.map (pre ++ (key,.mk (.set xs) inner)::rest)) sp) w raw mid v z n Φ Γ c τ)
     (hit : xs[i]? = some x) :
     ∃ a target q post, (Check.exprAt d x target).run a = .ok (q,post) ∧
       BodyStmt.TypeWrite.Survives c post x.sp := by
+  have here := mapReached here
   obtain ⟨_,_,_,_,loop⟩ := mapPairsRun here.body
   obtain ⟨_,_,_,_,_,_,prior,left,right,last⟩ := pairVisit pre rest loop
   obtain ⟨j,r,u,same,visit⟩ := BodyExpr.traceExpr right
@@ -422,10 +431,11 @@ theorem mapInSetWrite {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
     {d n i : Nat} {pre rest : List (SExpr × SExpr)} {key value : SExpr} {xs : List SExpr}
     {sp inner : Span} {raw v : Check.V} {w : Option Check.Ty}
     {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {τ : Ty}
-    (here : BodyExpr.ExprReached rs (d+5) b (.mk (.set xs) sp) w raw mid v z n Φ Γ c τ)
+    (here : BodyExpr.BodyUse rs (d+5) b (.mk (.set xs) sp) w raw mid v z n Φ Γ c τ)
     (hit : xs[i]? = some (.mk (.map (pre ++ (key,value)::rest)) inner)) :
     ∃ a target q post, (Check.exprAt d key target).run a = .ok (q,post) ∧
       BodyStmt.TypeWrite.Survives c post key.sp := by
+  have here := setReached here
   let entry : SExpr := .mk (.map (pre ++ (key,value)::rest)) inner
   have innerWrite {a t m u} (run : (Check.exprAt (d+3) entry t).run a = .ok (m,u)) :
       ∃ s want q post, (Check.exprAt d key want).run s = .ok (q,post) ∧
@@ -4064,6 +4074,7 @@ theorem tupleValueContexts :
     ``mapEntryInside, ``mapInsideAtVisit, ``setEntryElementWrite,
     ``LiteralOperand.mapChild, ``booleanMapEntry,
     ``LiteralOperand.read, ``ChildValue.ofReady, ``LiteralOperand.setChild, ``booleanSetEntry,
+    ``mapReached, ``setReached, ``emptyIntProbe,
     ``mapNoCoerce, ``setNoCoerce, ``unchangedExit, ``emptyMapExit,
     ``mapNoDestination, ``setNoDestination, ``setTables, ``atomicMapTables, ``atomicSetTables, ``expectedMapWithoutDestination, ``setKeepsFallback,
     ``elementWriteAtVisit, ``setChildrenAtVisit, ``atomicSetElements, ``atomicReachedSet,

@@ -1,5 +1,17 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 174, recover checked set and map traces from body uses
+
+`mapReached` and `setReached` recover a full expression trace from
+the induction's `BodyUse`. The loop targets rule out a coercing sibling.
+Neither collection can produce a bit-vector under the Int probe.
+In particular, the empty braces checker adopts the Int hint. The
+scanner still rejects an empty literal with that recorded type.
+
+Both nested entry recording controls now start from `BodyUse`.
+`emptyIntProbe` checks the empty case directly. The focused audit
+verified 686 reports and 53 output checks.
+
 ## Checkpoint 173, remove the collection depth cutoff
 
 `mapInsideAtVisit` and `setInsideAtVisit` now use the committed
