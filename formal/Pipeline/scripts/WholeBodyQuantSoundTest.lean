@@ -156,6 +156,9 @@ private def sample (bs : List Binder) (nominals : List Item) (settings : List Mo
           | .option (.tuple [.bool,.def_ 1]) => 1 + 2 * (atoms.getD []).length
           | .option (.tuple _) => 5
           | .option (.set (.set .bool)) => 17
+          | .option (.map (.def_ 1) (.def_ 1)) =>
+            let n := (atoms.getD []).length
+            1 + (n+1) ^ n
           | .option (.map .bool (.set .bool)) => 26
           | .option (.range ..) => 8
           | .option _ => 3
@@ -171,8 +174,12 @@ private def sample (bs : List Binder) (nominals : List Item) (settings : List Mo
   for (label,bs,expected) in cases do check label bs expected none
   let pair := TypeExpr.mk (.tuple [ty "Bool" 408,ty "Hue" 413]) ⟨407,417⟩
   let nested := TypeExpr.mk (.path (path "Option" 400) [pair]) ⟨400,418⟩
+  let atomMap := TypeExpr.mk (.path (path "Map" 407) [ty "Hue" 411,ty "Hue" 415]) ⟨407,419⟩
+  let atomOption := TypeExpr.mk (.path (path "Option" 400) [atomMap]) ⟨400,420⟩
   for labels in [[],[ident "A" 541,ident "B" 543,ident "C" 545]] do
     check "direct atoms" [typed (ty "Hue" 400),binder 426] (some (.def_ 1)) (some labels)
+    check "optional atom map" [typed atomOption,binder 426]
+      (some (.option (.map (.def_ 1) (.def_ 1)))) (some labels)
     check "nested atoms" [typed nested,binder 426]
       (some (.option (.tuple [.bool,.def_ 1]))) (some labels)
   IO.println "Verified direct and nested atom binders with empty and populated domains"
@@ -1109,6 +1116,18 @@ private theorem nestedLiteralRange {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : 
     (Listed.Domain.range (Listed.Endpoint.literal state lo (by simp) first)
       (Listed.Endpoint.literal state hi (fun _ => rfl) last)) .range)
 
+/-- The same declaration supplies the keys and both visits to
+the value type, even when its atom list is empty. -/
+private theorem nestedAtomMap {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : TyEnv}
+    {c : Cx} {d id : Nat} {name labels}
+    (state : c.st = a.st) (clear : c.st.opaqueTys = [])
+    (decl : c.st.types[id]? = some ⟨name,.atoms labels⟩) :
+    ListedValues d a Φ Γ c (.option (.map (.def_ id) (.def_ id))) :=
+  ListedValues.option (Listed.Domain.listed
+    (Listed.Domain.map (Listed.Domain.atoms state clear decl)
+      (Listed.Domain.atoms state clear decl)
+      (fun _ => Listed.Domain.atoms (c := c.deeper) state clear decl)) .map)
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -1171,6 +1190,7 @@ private theorem nestedLiteralRange {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : 
     ``Listed.Domain.map, ``nestedBooleanMap,
     ``Listed.Integer.lit, ``Listed.intervalSize, ``Listed.Integer.range, ``Listed.Integer.exclusive, ``belowMinimum,
     ``Listed.Domain.range, ``Listed.Endpoint.literal, ``nestedLiteralRange,
+    ``Listed.Domain.atoms, ``nestedAtomMap,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

@@ -631,5 +631,40 @@ theorem Endpoint.literal {key : String} {u : Nat} {s : Span} {i : Int} {upper de
   · simp only [BodyLimits.checked,fits,Bind.bind,Except.bind] at value
     contradiction
 
+/-- Nested sets or maps may evaluate atom labels under a new
+variable. Their indices use the atom base from the final table. -/
+theorem Domain.atoms {id : Nat} {name labels}
+    (same : c.st = a.st) (clear : c.st.opaqueTys = [])
+    (decl : c.st.types[id]? = some ⟨name,.atoms labels⟩) :
+    Domain d a Φ Γ c (.def_ id) := by
+  intro n τ m lay scan
+  cases atomLayout clear decl lay
+  have size := scan.size
+  match n with
+  | 0 => contradiction
+  | 1 => simp only [Sizing.ofType] at size; contradiction
+  | k+2 =>
+    simp only [Sizing.ofType,← same,decl,Bool.false_eq_true,↓reduceIte,Sizing.count,Except.ok.injEq] at size
+    subst m
+    let base := (c.st.atomBases.lookup labels).getD 0
+    let ids := (List.range labels.length).map (base + ·)
+    have asc : ids.Pairwise (· < ·) :=
+      List.pairwise_map.mpr (List.pairwise_lt_range.imp fun lt => Nat.add_lt_add_left lt base)
+    have order := orderedAtoms asc
+    refine ⟨setLit .atom (ids.map Tm.atomLit),ids.map Val.atom,?_,⟨?_,order,?_⟩,by simp [ids]⟩
+    · rw [typeDom.eq_def]
+      simp only [decl]
+      rw [tyDom.eq_def]
+      simp only [decl,ids,List.map_map,Function.comp_def,base]
+      rfl
+    · intro ρ
+      have runs : (ids.map (Tm.atomLit (Φ := Φ) (Γ := Γ))).map (evalTerm ρ) =
+          (ids.map Val.atom).map EvalRes.ok := by
+        simp only [List.map_map]; rfl
+      rw [evalSet runs,IR.canonSet_inc order]
+    · intro v mem Φ Γ
+      obtain ⟨i,_,rfl⟩ := List.mem_map.mp mem
+      exact ⟨Tm.atomLit i,by rw [quoteAt],fun _ => rfl⟩
+
 end Listed
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

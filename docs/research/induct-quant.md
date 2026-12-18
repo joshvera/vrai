@@ -1,5 +1,13 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 231, reuse atom domains under generated key variables
+
+`Listed.Domain.atoms` lifts the declaration's label count and final
+atom base into an ordered, quotable domain. The direct and nested
+proofs share `atomLayout` and `Listed.orderedAtoms`. The selected
+optional map from Hue to Hue has two alternatives with zero labels
+and 65 with three labels. The integration audit verified 177 reports.
+
 ## Checkpoint 230, derive listed ranges from the two bound visits
 
 `Listed.Domain.range` extracts both targets with their own fuel and

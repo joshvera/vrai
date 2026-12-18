@@ -508,7 +508,7 @@ theorem nominalInputs {id : Nat} (same : c.st = base.st)
     rcases decl with ⟨_,_,hit⟩ | ⟨_,_,hit⟩ <;>
       simp only [hit,↓reduceIte,layout,Bind.bind,Except.bind,run] <;> rfl
 
-private theorem atomLayout {id : Nat} {name labels}
+theorem atomLayout {id : Nat} {name labels}
     (clear : c.st.opaqueTys = [])
     (decl : c.st.types[id]? = some ⟨name,.atoms labels⟩)
     (lay : Front.lay c.st Front.layDepth (.def_ id) = some τ) :
@@ -541,6 +541,13 @@ theorem atomInputs {id : Nat} {name labels}
 
 namespace Listed
 
+theorem orderedAtoms {xs : List Nat} (asc : xs.Pairwise (· < ·)) :
+    IR.Inc (xs.map Val.atom) := by
+  refine List.pairwise_map.mpr (asc.imp ?_)
+  intro i j lt
+  rw [Val.cmp]
+  exact Nat.compare_eq_lt.mpr lt
+
 /-- The indices in an atom domain increase even when a previous
 declaration has already consumed the first atom IDs. Canonicalizing
 each suffix of the literal set therefore preserves every index. -/
@@ -555,11 +562,7 @@ theorem closedAtoms (what : String) (offset count : Nat) :
     | nil => exact ⟨rfl,rfl⟩
     | cons x xs ih =>
       obtain ⟨run,quote⟩ := ih (List.pairwise_cons.mp asc).2
-      have ordered : IR.Inc ((x :: xs).map Val.atom) := by
-        refine List.pairwise_map.mpr (asc.imp ?_)
-        intro i j lt
-        rw [Val.cmp]
-        exact Nat.compare_eq_lt.mpr lt
+      have ordered := orderedAtoms asc
       constructor
       · rw [List.map_cons,setLit,Tm.setInsert,evalM,run]
         exact congrArg (fun vs => EvalRes.ok (.set vs)) (IR.canonSet_inc ordered)
