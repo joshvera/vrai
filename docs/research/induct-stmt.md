@@ -615,6 +615,17 @@ The two-binder override on a computed spread evaluates in ordinary
 and instance contexts. Reusing its Boolean tail span for the base
 match's integer scrutinee fails the check.
 
+For a selected predicate whose first let projects the last named
+binder of an unfiltered set comprehension, `checkedLocalProjection`
+uses `BodyQuant.checkedProjectionInputs` for the checked run and
+translated prefix. All domains here are literal set trees. The last
+source write supplies the checker type. The last translation step
+gives a local table hit even for `self`, and the scope relates it
+to the checked layout. The gate evaluates singleton and shadowing
+projections for `x`, `self` and `(tuple)` in both recording modes.
+The general projection translation still needs the resolution at
+the read site and the expected-type scan.
+
 [`rhsMatch`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtMatch.lean)
 uses the checked prefix and optional action probe to establish valid
 indices at the initializer. The scrutinee is checked without a hint,

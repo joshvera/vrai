@@ -1,6 +1,7 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtSetProjection
 import Pipeline.Surface.Tr.Whole.Records.Layout
 
 /-! F0019, #440. Exercise the existing layout family and check the
@@ -938,6 +939,28 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
       unless atName == shared do
         throw <| IO.userError "singleton conflict reported at the wrong span"
   IO.println "Checked singleton local domains before shadowing and conflicting later domain reads"
+
+#eval show IO Unit from do
+  for x in ["x","self","(tuple)"] do
+    let item := fun (k : Nat) (flag : Bool) =>
+      let pos : Span := ⟨k,k+x.length⟩
+      _root_.Surface.Binder.mk (.mk (.path ⟨[⟨x,pos⟩],pos⟩) pos)
+        (.in_ (.mk (.set [.mk (.bool flag) ⟨k+12,k+17⟩]) ⟨k+11,k+18⟩)) ⟨k,k+18⟩
+    let slot : Span := ⟨2,2+x.length⟩
+    let read : SExpr := .mk (.path ⟨[⟨x,slot⟩],slot⟩) ⟨1,10⟩
+    for mono in [false,true] do
+      let start : Check.St :=
+        { units := #[default], model := default, record := true, within := some "test", inMono := mono }
+      for shadow in [false,true] do
+        let bs := if shadow then [item 14 true,item 34 false] else [item 14 true]
+        let e : SExpr := .mk (.setOf read bs none) ⟨0,53⟩
+        checkTyped e none (.set [.bool (!shadow)]) (start := start)
+        let .ok (_,post) := (Check.exprAt 32 e none).run start
+          | throw <| IO.userError "local projection did not check"
+        let cx := Cx.forCall post 0 "test" "test"
+        unless cx.resAtRec 0 slot == some (.local_ x) && (cx.resAtRec 0 read.sp).isNone do
+          throw <| IO.userError "projection lost the binder or recorded at the outer span"
+  IO.println "Checked local singleton projections and shadowing of source and slot names"
 
 #eval show IO Unit from do
   let named := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
@@ -2611,6 +2634,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Quantified.booleanValues, ``BodyStmt.Quantified.statements,
   ``BodyStmt.Quantified.domainLog, ``BodyStmt.Quantified.localDomain,
   ``BodyStmt.Quantified.singletonChildren,
+  ``BodyStmt.Quantified.lastLocal, ``BodyStmt.Quantified.lastTranslated, ``BodyStmt.Quantified.projectionLookup, ``BodyStmt.Quantified.checkedLocalProjection,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
