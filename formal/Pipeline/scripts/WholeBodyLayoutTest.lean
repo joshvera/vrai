@@ -1202,39 +1202,59 @@ theorem endpointNestedDispatch {g m c key d b z v p ts mem a s t recv f y}
 open _root_.Surface BodyHistory BodyHistory.Index in
 /-- At registration the lookup and the callable suffix use the same
 indexed state, even if checking the result type installed the bound. -/
-theorem endpointBeforeRegistration {s t : Check.St} {n key owner f bound payload}
+theorem endpointBeforeRegistration {s t : Check.St} {n key owner f bound e u adj}
     (valid : State (extent s) s) (ty : Good (extent s) owner)
     (fresh : s.callables.get? key = none)
     (run : (Check.declareMonoAt n key owner f).run s = .ok ((),t))
-    (hit : t.boundExprs.get? bound = some payload) :
+    (hit : t.boundExprs.get? bound = some (e,u,adj)) :
     ∃ a : Check.St, t.callableOrder = key :: a.callableOrder ∧
-      FirstWrite a bound payload (t.boundNames.get? bound) ∧
-      TypeTrail a t ∧ Pass.CallFrame a t := by
+      FirstWrite a bound (e,u,adj) (t.boundNames.get? bound) ∧
+      TypeTrail a t ∧ Pass.CallFrame a t ∧
+      ∃ depth original entry v z, State (extent entry) entry ∧
+        (Check.exprAt depth original (some .int)).run
+          {entry with body := Check.freshBody (.const false)} = .ok (v,z) ∧
+        z.boundExprs.get? bound = none ∧ TypeTrail z a ∧
+        (HeaderLog a → Pass.CallFrame z t) := by
   obtain ⟨_,_,a,mid,_,order,values,names,trail,calls⟩ :=
     (Index.step n).declareMonoAt valid ty fresh run
   rw [← values] at hit
-  exact ⟨a,order,by rw [← names]; exact mid.entries _ _ hit,trail,calls⟩
+  have writer := mid.entries _ _ hit
+  obtain ⟨depth,original,_,entry,v,z,post,_,_,ok,early,slots,types,res,_,_,_,_,expr,rfl,_,_,_,_,miss,_⟩ :=
+    firstExit writer
+  exact ⟨a,order,by rw [← names]; exact writer,trail,calls,depth,original,entry,v,z,ok,expr,
+    miss,⟨slots,types,res⟩,fun log => (early.frame log).trans calls⟩
 
 open _root_.Surface BodyHistory BodyHistory.Pass in
 /-- Selection after both drains supplies the separation needed at the
 ordinary write. The signature may itself have checked the new bound. -/
-theorem endpointOrdinaryHeader {g m st rs s t key payload js}
+theorem endpointOrdinaryHeader {g m st rs s t key e u adj js}
     {w : History g m st} (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
     (valid : Index.State (Index.extent s) s)
     (run : Check.declareCallables.run s = .ok ((),t))
-    (fresh : s.boundExprs.get? key = none) (hit : t.boundExprs.get? key = some payload)
+    (fresh : s.boundExprs.get? key = none) (hit : t.boundExprs.get? key = some (e,u,adj))
     (suffix : Stage t p.declared js) :
     ∃ a : Check.St, ∃ name row,
-      Index.FirstWrite a key payload (t.boundNames.get? key) ∧
+      Index.FirstWrite a key (e,u,adj) (t.boundNames.get? key) ∧
       a.callables.get? name = none ∧ st.callables.get? name = some row ∧
-      Index.TypeTrail a t ∧ CallFrame a st := by
+      Index.TypeTrail a t ∧ CallFrame a st ∧
+      ∃ depth original entry v z, Index.State (Index.extent entry) entry ∧
+        (Check.exprAt depth original (some .int)).run
+          {entry with body := Check.freshBody (.const false)} = .ok (v,z) ∧
+        z.boundExprs.get? key = none ∧
+        Index.TypeTrail z a ∧ CallFrame z a ∧ CallFrame z st := by
   have d := BodyLimits.roots_distinctDeclarations selected
   have prior := suffix.trail.unique ((direct p.calls).effect.toEffect.trail.unique
     ((logs p).1.unique (unique d)))
-  obtain ⟨a,name,row,_,_,writer,absent,sig,trail,calls⟩ :=
-    (Index.ordinaryHeaders valid run).writers prior key payload fresh hit
+  have env := (Index.headerEnv w).earlier ((declare run).trail.env.trans
+    (suffix.trail.env.trans ((direct p.calls).effect.toEffect.env.trans (logs p).1.env)))
+  obtain ⟨a,name,row,_,_,log,writer,absent,sig,trail,calls⟩ :=
+    (Index.ordinaryHeaders env valid run).writers prior key _ fresh hit
   have last := headerCalls p suffix d
-  exact ⟨a,name,row,writer,absent,last.read (unique d).order sig,trail,calls.trans last⟩
+  obtain ⟨depth,original,_,entry,v,z,post,_,_,ok,early,slots,types,res,_,_,_,_,expr,rfl,_,_,_,_,miss,_⟩ :=
+    firstExit writer
+  have before := early.frame log
+  exact ⟨a,name,row,writer,absent,last.read (unique d).order sig,trail,calls.trans last,
+    depth,original,entry,v,z,ok,expr,miss,⟨slots,types,res⟩,before,before.trans (calls.trans last)⟩
 
 open _root_.Surface BodyHistory BodyHistory.Pass in
 /-- An action observed by the lower endpoint can still be dispatched
@@ -1303,19 +1323,18 @@ theorem endpointStepsTo {c key d b z v p a x f y loc t pos yes no blk s}
     exact ⟨(recv rfl).checked,(args (.head _)).checked,target.checked⟩
 
 open _root_.Surface in
-/-- The outer block's exit is the only callable suffix supplied.
-The guard receives both histories through the branch and scope exit. -/
+/-- The nested guard receives both histories directly from selection.
+There is no separate assumption about the outer block's callable reads. -/
 theorem endpointNestedPredicate {c key d b z v p a args pos yes no s ss blk loc g m rs i n j leaf err}
     (run : EndpointRun c key (.mk (.block (.mk ss
       (.mk (.if_ (.mk (.call (.mk (.path p) a) args) pos) yes (some no)) s) blk)) loc) d b z v)
-    (later : BodyHistory.Pass.CallFrame z c.st)
     (hc : Check.checkModel g m true = .ok c.st) (selected : BodyLimits.roots c.st = .ok rs)
     (st : Check.pathText p = "steps_to")
     (path : ChildPath i (.job c n (.value (.mk (.call (.mk (.path p) a) args) pos))) j leaf)
     (gap : Frontier err j leaf) :
     (∃ k f e, k < i ∧ EndpointValue c c.st e ∧ ChildPath k (.job c f (.value e)) j leaf) ∨
       ∃ k child, k < i ∧ StatementSlot.BlockTarget c.st child ∧ ChildPath k child j leaf := by
-  cases (run.valueThrough later).block.1.conditional with
+  cases (run.selectedValue selected).block.1.conditional with
   | last final => exact False.elim (final _ _ _ rfl)
   | more guard _ _ => exact guard.predicatePath hc selected (.predicate (.inr st)) path gap
 
@@ -1612,7 +1631,14 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``BodyHistory.Index.headerTypes, ``BodyHistory.Index.headerFresh,
     ``BodyHistory.Index.HeaderInterval.trans, ``BodyHistory.Index.headerInterval,
     ``BodyHistory.Index.ordinaryHeaders, ``BodyHistory.Index.Safe.declareCallables,
-    ``endpointOrdinaryHeader]
+    ``endpointOrdinaryHeader,
+    ``BodyHistory.Index.sameInput, ``BodyHistory.Index.HeaderEnv.later,
+    ``BodyHistory.Index.HeaderEnv.earlier, ``BodyHistory.Index.HeaderEnv.log,
+    ``BodyHistory.Index.HeaderEnv.unique, ``BodyHistory.Index.HeaderLog.earlier,
+    ``BodyHistory.Index.CallTrail.frame, ``BodyHistory.Index.CallTrail.ofFrame,
+    ``BodyHistory.Index.CallTrail.same, ``BodyHistory.Index.CallTrail.trans,
+    ``BodyHistory.Index.Safe.declarations, ``BodyHistory.Index.headerEnv,
+    ``firstExit, ``EndpointRun.selectedValue, ``EndpointValue.selectedBinderPath]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do

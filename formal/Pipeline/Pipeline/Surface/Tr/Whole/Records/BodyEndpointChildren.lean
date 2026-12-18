@@ -137,6 +137,12 @@ theorem EndpointRun.valueThrough {key} (run : EndpointRun c key x d b z v)
     (later : Pass.CallFrame z cut) : EndpointValue c cut x :=
   (run.region later).full run.checked (Index.Good.some (Index.Nominal.scalar trivial))
 
+/-- Selection discharges the registration condition for this same
+indexed expression visit, including nested children of the endpoint. -/
+theorem EndpointRun.selectedValue {key rs} (run : EndpointRun c key x d b z v)
+    (selected : BodyLimits.roots c.st = .ok rs) : EndpointValue c c.st x :=
+  run.valueThrough (run.calls selected)
+
 theorem EndpointRun.value {key} (run : EndpointRun c key x d b z v) : EndpointValue c z x :=
   run.valueThrough (.same rfl rfl)
 

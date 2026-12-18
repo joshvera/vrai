@@ -278,9 +278,18 @@ The layout test shares a lower bound between an action parameter and
 a function result in both registration orders and checks the retained
 occurrence and signature after a second unit.
 
-The remaining step is to carry callable reads from the exact expression
-exit in `endpointSnapshot` to that pre-insertion state. Separate witnesses
-for the same key would not suffice.
+`Index.WriteAt` now keeps the callable history alongside the type and
+resolution histories. `firstExit` extracts all three for the same
+expression exit, including at the cut before signature insertion.
+`Index.HeaderLog` fixes ordinary keys using the declaration environment
+from the recording's type pass. This lets the proof carry the separation
+check backwards even to visits before all type names were available.
+`endpointSnapshot` discharges it from the recorded run and root selection.
+
+`EndpointRun.selectedValue` uses that exit for nested probes without
+a separate callable preservation premise. A type domain inside a binder
+can select another first writer. `EndpointValue.selectedBinderPath`
+recovers its own scope while retaining the same final callable table.
 
 `Path.origin` follows the initializer result through the final rows to
 recover the range check. `Path.recorded` applies `intervalRecorded` to

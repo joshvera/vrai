@@ -63,4 +63,19 @@ theorem EndpointValue.binderPath {g m k j child leaf err} (seen : EndpointValue 
     obtain ⟨_,_,_,_,run⟩ := path.endpointRun hc stored gap
     exact .inr ⟨_,_,_,_,_,_,_,_,_,stored,run,path⟩
 
+/-- A nested type domain can switch to a different first writer. Its
+recording context changes, but its callable reads still reach the same
+selected table as the surrounding comprehension or quantifier. -/
+theorem EndpointValue.selectedBinderPath {g m rs k j child leaf err}
+    (seen : EndpointValue c c.st root)
+    (hc : Check.checkModel g m true = .ok c.st) (selected : BodyLimits.roots c.st = .ok rs)
+    (route : Requirements.BinderChild c root child)
+    (path : ChildPath k child j leaf) (gap : Frontier err j leaf) :
+    ∃ i, ∃ next : ScanCx, ∃ fuel e, i ≤ k ∧ next.st = c.st ∧ EndpointValue next c.st e ∧
+      ChildPath i (.job next fuel (.value e)) j leaf := by
+  rcases seen.binderPath hc route path gap with
+    ⟨i,fuel,e,le,part,tail⟩ | ⟨key,u,_,fuel,e,_,_,_,_,_,run,tail⟩
+  · exact ⟨i,c,fuel,e,le,rfl,part,tail⟩
+  exact ⟨k,endpoint c key u,fuel,e,Nat.le_refl _,rfl,run.selectedValue selected,tail⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
