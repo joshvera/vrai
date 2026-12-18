@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
-import Pipeline.Surface.Tr.Whole.Records.BodyExprCoverage
+import Pipeline.Surface.Tr.Whole.Records.BodyExprResolution
 
 /-! Ungated expression induction sketch for F0019, #440. Each placeholder
 names a remaining obligation. The gate checks the completed rules in
@@ -49,7 +49,9 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   obtain ⟨clean,flat⟩ := Ordinary.flatRecordings reached.selected (sites c) reached.finalState
   have flatTyped : FlatTyped rs c := Ordinary.typedRecordings reached.selected (sites c) reached.finalState
   have writes : PathRecording rs c := by
-    sorry -- [pathRecorded] terminal slot and final read agree, with no instance conflict
+    intro p kind sp d b w n raw z form path body
+    apply path.resolution reached.selected (scans c) form body
+    sorry -- [pathRecorded] carry the body exit resolution frame through the enclosing run to the final state
   have ctors : CtorRecording rs c := by
     sorry -- [ctorPayload] preserve unlisted constructor owner rows through substitution
   by_cases setForm : ∃ es, kind = .set es

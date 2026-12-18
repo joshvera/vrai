@@ -89,10 +89,10 @@ structure VisitGap (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat)
 
 /-- Induct towards the statement depth. The induction hypothesis
 only concerns real value checks, never a skipped prefix. -/
-theorem VisitSites.ofGaps
+theorem VisitPath.anchorOfGaps
     (other : ∀ {cx i s p t m}, ValuePath rs cx (i+2) s p t m →
-      VisitGap rs cx (i+2) s p t → False) :
-    VisitSites rs c := by
+      VisitGap rs cx (i+2) s p t → False)
+    (visit : ValuePath rs c (d+2) b e w n) : Anchored rs c (d+2) b e w := by
   have covered (k : Nat) : ∀ {cx j s p t m}, 2 ≤ j → checkDepth ≤ j+k →
       ValuePath rs cx j s p t m → Anchored rs cx j s p t := by
     induction k with
@@ -110,8 +110,14 @@ theorem VisitSites.ofGaps
       refine ⟨nested,missing,?_⟩
       intro child d start x hint fuel less visit
       exact ih (by omega) (by omega) visit
+  exact covered checkDepth (by omega) (by omega) visit
+
+theorem VisitSites.ofGaps
+    (other : ∀ {cx i s p t m}, ValuePath rs cx (i+2) s p t m →
+      VisitGap rs cx (i+2) s p t → False) :
+    VisitSites rs c := by
   intro i s p t m path
-  exact (covered checkDepth (by omega) (by omega) path).site
+  exact (path.anchorOfGaps other).site
 
 theorem VisitGap.single {kind t} (gap : VisitGap rs c d b e none)
     (parent : ValuePath rs c (d+3) b (.mk kind sp) t n)
@@ -2718,10 +2724,14 @@ theorem StructSlot.enclosed (slot : StructSlot rs c d a e w) : Enclosed rs c d a
 
 /-- The first missing visit would have to be a struct argument, but
 both an explicit initializer and a spread have enclosing boundaries. -/
-theorem visitSites (rs : BodyLimits.RequestRoots st) (c : Cx) : VisitSites rs c := by
-  apply VisitSites.ofGaps
+theorem VisitPath.anchored (path : ValuePath rs c (d+2) b e w n) :
+    Anchored rs c (d+2) b e w := by
+  apply path.anchorOfGaps
   intro cx i start x hint fuel path gap
   exact gap.missing (gap.remaining path).enclosed.anchored
+
+theorem visitSites (rs : BodyLimits.RequestRoots st) (c : Cx) : VisitSites rs c :=
+  fun path => path.anchored.site
 
 theorem typeHistory (selected : BodyLimits.roots st = .ok rs)
     (scan : BodyLimits.scan st = .ok ()) (c : Cx) : TypeHistory rs c :=
