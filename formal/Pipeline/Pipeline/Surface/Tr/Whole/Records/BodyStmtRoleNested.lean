@@ -14,7 +14,7 @@ variable {c : Cx} {sp loc : Span} {k : Focus} {d u : Nat} {x e : SExpr}
 
 def Remaining : _root_.Surface.ExprKind → Prop
   | .match_ .. | .tuple .. | .range .. | .component .. | .index .. | .unary .. | .field .. => False
-  | .map .. | .set .. | .seq .. | .binary .. | .block (.mk ..) => False
+  | .map .. | .set .. | .seq .. | .binary .. | .block .. | .if_ _ _ (some _) => False
   | _ => True
 
 def Other (c : Cx) (sp : Span) (k : Focus) (d : Nat) : Prop :=
@@ -79,6 +79,121 @@ theorem valueBlock {ss tail loc}
     intro hint
     exact (value hint).bind fun _ => letNames d p _ _
   | _ => exact atSite (Walks.failure _)
+
+open BodyLayout.Conditions (Chain Row)
+
+/-- Closing a value conditional stamps nested expression types only.
+The stamps preserve every pattern slot, even at a coincident span. -/
+theorem closeIf {sites first vs last} :
+    SiteWalk c sp k (BodyLayout.Conditions.close sites first vs last) := by
+  unfold BodyLayout.Conditions.close
+  split
+  all_goals
+    apply SiteWalk.bind
+    · apply SiteWalk.loop
+      intro _ _ _
+      dsimp only
+      split <;> exact SiteWalk.ret _
+    intro _
+    apply SiteWalk.read
+    intro _ _
+    split
+    · apply SiteWalk.bind
+      · rw [← Array.forIn_toList]
+        apply SiteWalk.loop
+        intro pos _ _
+        intro b x z run src
+        have eq : z = { b with tyAt := z.tyAt, monoTy := z.monoTy, typeClash := z.typeClash } := by
+          simp only [StateT.run_bind,StateT.run_get,pure_bind] at run
+          repeat' first | split at run | (cases run; rfl)
+        refine ⟨?_,unchanged run (by rw [eq])⟩
+        rw [eq]
+        refine ⟨⟨src.1.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,src.1.mode⟩,?_⟩
+        intro p h
+        have q := src.2 p h
+        exact ⟨q.names,q.consts,q.structs,q.types,q.impls,q.builtin,q.model,q.specs,q.calls,q.files⟩
+      · intro _; exact SiteWalk.ret _
+    · exact SiteWalk.ret _
+
+/-- One row can be checked before its test when the head needs
+context. With no usable row, the final else can supply that type. -/
+theorem conditionalSteps {rows : Array Row} {sites : Array Span} {last : SExpr}
+    (branches : ∀ r ∈ rows.toList, SiteWalk c sp k (Check.exprAt d r.1 (some .bool)) ∧
+      ∀ hint, SiteWalk c sp k (Check.blockAt d r.2 hint))
+    (final : ∀ hint, SiteWalk c sp k (Check.exprAt d last hint)) :
+    SiteWalk c sp k (BodyLayout.Conditions.check d rows sites last w) := by
+  have row (i) (mem : i ∈ List.range rows.size) :
+      SiteWalk c sp k (Check.exprAt d rows[i]!.1 (some .bool)) ∧
+      ∀ hint, SiteWalk c sp k (Check.blockAt d rows[i]!.2 hint) := by
+    rw [getElem!_pos rows i (List.mem_range.mp mem)]
+    exact branches _ (List.getElem_mem (l := rows.toList) (n := i)
+      (by simpa using List.mem_range.mp mem))
+  have finish (acc prior) : SiteWalk c sp k
+      (BodyLayout.Conditions.complete d rows sites last acc prior) := by
+    unfold BodyLayout.Conditions.complete BodyLayout.Conditions.loop
+    apply SiteWalk.bind
+    · apply SiteWalk.loop
+      intro i mem _
+      obtain ⟨test,yes⟩ := row i mem
+      apply SiteWalk.bind test
+      intro _
+      split
+      · apply SiteWalk.bind (yes _)
+        intro _
+        dsimp only
+        split <;> exact SiteWalk.ret _
+      · exact SiteWalk.ret _
+    intro _
+    cases prior with
+    | some => exact (SiteWalk.ret _).bind fun _ => closeIf
+    | none => exact (final _).bind fun _ => closeIf
+  unfold BodyLayout.Conditions.check
+  apply SiteWalk.bind (atSite Walks.needsContext)
+  intro _
+  split
+  · intro b x z run
+    obtain ⟨pick,a,lookup,step⟩ := BodyHistory.bindRun run
+    obtain ⟨rfl,index⟩ := BodyExpr.contextIndexRun
+      (fun i => BodyLayout.Conditions.tail rows[i]!.2) lookup
+    cases pick with
+    | some i =>
+      obtain ⟨_,_,early,rest⟩ := BodyHistory.bindRun step
+      exact ((row i (index i rfl)).2 none early).trans (finish _ _ rest)
+    | none =>
+      obtain ⟨probe,_,look,choose⟩ := BodyHistory.bindRun step
+      cases BodyExpr.contextProbe look
+      cases probe with
+      | false =>
+        obtain ⟨_,_,early,rest⟩ := BodyHistory.bindRun choose
+        exact (final none early).trans (finish _ _ rest)
+      | true =>
+        simp only [Bool.not_true,Bool.false_eq_true,↓reduceIte] at choose
+        exact finish _ _ choose
+  · exact finish _ _
+
+private theorem conditionalChildren {ρ} {f : FocusFor ρ} {rs ps last}
+    (chain : Chain e rs ps last) (src : Good f e) :
+    (∀ r ∈ rs, Good f r.1 ∧ Good f r.2) ∧ Good f last := by
+  induction chain with
+  | @last x _ =>
+    refine ⟨by simp,?_⟩
+    unfold BodyLayout.Conditions.finish
+    split
+    · rename_i t s eq
+      rw [← show _root_.Surface.Expr.mk x.k x.sp = x by cases x; rfl,eq] at src
+      exact src.ofMk.takeExprKind_block.unwrapBlock.2
+    · exact src
+  | more tail ih =>
+    obtain ⟨test,yes,no⟩ := src.ofMk.takeExprKind_if_
+    obtain ⟨rows,final⟩ := ih (no _ rfl)
+    exact ⟨List.forall_mem_cons.mpr ⟨⟨test,yes⟩,rows⟩,final⟩
+
+def BlockInputs (c : Cx) (sp : Span) (k : Focus) (d : Nat)
+    (child : SExpr → Option Check.Ty → Prop) (b : _root_.Surface.Block) (w : Option Check.Ty) : Prop :=
+  match b with
+  | .mk ss tail _ =>
+    (∀ p ann rhs pos, _root_.Surface.Stmt.let_ p ann rhs pos ∈ ss →
+      (∀ t, ann = some t → SiteWalk c sp k (Check.tyAt d t)) ∧ ∀ hint, child rhs hint) ∧ child tail w
 
 private theorem matchSites
     (away : Good ((site c sp).home u) (_root_.Surface.Expr.mk (.match_ x arms) loc)) :
@@ -153,10 +268,11 @@ def Branches (c : Cx) (sp : Span) (k : Focus) : Nat → SExpr → Option Check.T
     | .map pairs => ∀ pair ∈ pairs, (∀ hint, Branches c sp k d pair.1 hint) ∧
         (∀ hint, Branches c sp k d pair.2 hint)
     | .set items | .seq items => ∀ item ∈ items, ∀ hint, Branches c sp k (d-1) item hint
-    | .block (.mk ss tail _) =>
-        (∀ p ann rhs pos, _root_.Surface.Stmt.let_ p ann rhs pos ∈ ss →
-          (∀ t, ann = some t → SiteWalk c sp k (Check.tyAt (d-1) t)) ∧
-          ∀ hint, Branches c sp k (d-1) rhs hint) ∧ Branches c sp k (d-1) tail w
+    | .block b => BlockInputs c sp k (d-1) (Branches c sp k (d-1)) b w
+    | .if_ _ _ (some _) => ∀ rs ps last, Chain e rs ps last →
+        (∀ r ∈ rs, Branches c sp k (d-1) r.1 (some .bool) ∧
+          ∀ hint, BlockInputs c sp k (d-2) (Branches c sp k (d-2)) r.2 hint) ∧
+        ∀ hint, Branches c sp k (d-1) last hint
     | .binary op l r =>
       match Want.binaryOrder op l with
       | .member _ => (∀ hint, Branches c sp k (d-1) l hint) ∧
@@ -193,6 +309,20 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
           Want.ElementWalk (policy c sp) (Ready c k) (j-1) item := by
         intro hint b y z run
         exact (below (Nat.sub_le _ _) (work hint) good).walk run
+      have block {i b hint} (le : i ≤ j)
+          (work : BlockInputs c sp k (i-1) (Branches c sp k (i-1)) b hint)
+          (good : Good ((site c sp).home k.mode.cur) b) :
+          SiteWalk c sp k (Check.blockAt i b hint) := by
+        cases i with
+        | zero => rw [Check.blockAt.eq_def]; exact atSite (Walks.failure _)
+        | succ i =>
+          obtain ⟨ss,tail,pos⟩ := b
+          obtain ⟨lines,last⟩ := good.unwrapBlock
+          apply valueBlock
+          · intro p ann rhs loc mem
+            obtain ⟨types,values⟩ := work.1 p ann rhs loc mem
+            exact ⟨types,fun hint => (below (by omega) (values hint) (lines _ mem).takeStmt_let_.2).walk⟩
+          · exact (below (by omega) work.2 last).walk
       obtain ⟨kind,loc⟩ := e
       rw [Branches] at calls
       dsimp only [_root_.Surface.Expr.k] at calls
@@ -272,19 +402,23 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
           obtain ⟨i,_,rfl,_,order⟩ := BodyExpr.seqRun run
           exact Want.siblingSteps order fun item mem =>
             element (calls item mem) (away.ofExpr.takeExprKind_seq item mem)
-      case _ ss tail pos =>
+      case _ b =>
         rw [Check.exprBodyAt.eq_def]
-        dsimp only [_root_.Surface.Expr.k]
+        exact block (Nat.le_refl _) calls away.ofExpr.takeExprKind_block
+      case _ test yes other =>
+        rw [Check.exprBodyAt.eq_def]
+        change SiteWalk c sp k (Check.ifExprAt j _ _)
         cases j with
-        | zero => rw [Check.blockAt.eq_def]; exact atSite (Walks.failure _)
+        | zero => rw [Check.ifExprAt.eq_def]; exact atSite (Walks.failure _)
         | succ i =>
-          obtain ⟨lines,last⟩ := away.ofExpr.takeExprKind_block.unwrapBlock
-          apply valueBlock
-          · intro p ann rhs loc mem
-            obtain ⟨types,values⟩ := calls.1 p ann rhs loc mem
-            exact ⟨types,fun hint => (below (Nat.le_succ i) (values hint)
-              (lines _ mem).takeStmt_let_.2).walk⟩
-          · exact (below (Nat.le_succ i) calls.2 last).walk
+          intro b v z run
+          obtain ⟨rs,ps,last,chain,body⟩ := BodyLayout.Conditions.checked run
+          obtain ⟨rows,final⟩ := conditionalChildren chain away
+          obtain ⟨visits,finish⟩ := calls _ _ _ chain
+          refine conditionalSteps (fun r mem => ⟨?_,?_⟩) (fun hint => ?_) body
+          · exact (below (Nat.le_succ i) (visits r mem).1 (rows r mem).1).walk
+          · exact fun hint => block (Nat.le_succ i) ((visits r mem).2 hint) (rows r mem).2
+          · exact (below (Nat.le_succ i) (finish hint) final).walk
       case _ op l r =>
         obtain ⟨left,right⟩ := away.ofExpr.takeExprKind_binary
         split at calls
@@ -333,6 +467,18 @@ theorem Other.branches (calls : Other c sp k d) (support : Tables (site c sp) c.
       have child {item hint} (good : Good (quiet k.key u) item)
           (apart : Good ((site c sp).home u) item) : Branches c sp (quiet k.key u) j item hint :=
         ih j (by omega) (by omega) good apart
+      have block {m b hint} (small : m ≤ j) (good : Good (quiet k.key u) b)
+          (apart : Good ((site c sp).home u) b) :
+          BlockInputs c sp (quiet k.key u) (m-1) (Branches c sp (quiet k.key u) (m-1)) b hint := by
+        obtain ⟨ss,tail,pos⟩ := b
+        obtain ⟨lines,last⟩ := good.unwrapBlock
+        obtain ⟨sites,final⟩ := apart.unwrapBlock
+        refine ⟨?_,ih (m-1) (by omega) (by omega) last final⟩
+        intro p ann rhs loc mem
+        have form := (lines _ mem).takeStmt_let_
+        have place := (sites _ mem).takeStmt_let_
+        exact ⟨fun t h => bounds.type support (by omega) (by omega) (form.1 t h) (place.1 t h),
+          fun _ => ih (m-1) (by omega) (by omega) form.2 place.2⟩
       obtain ⟨kind,loc⟩ := e
       rw [Branches]
       dsimp only [_root_.Surface.Expr.k]
@@ -375,15 +521,15 @@ theorem Other.branches (calls : Other c sp k d) (support : Tables (site c sp) c.
         intro item mem hint
         exact ih (j-1) (by omega) (by omega) (src.ofExpr.takeExprKind_seq item mem)
           (away.ofExpr.takeExprKind_seq item mem)
-      case _ ss tail pos =>
-        obtain ⟨lines,last⟩ := src.ofExpr.takeExprKind_block.unwrapBlock
-        obtain ⟨sites,final⟩ := away.ofExpr.takeExprKind_block.unwrapBlock
-        refine ⟨?_,ih (j-1) (by omega) (by omega) last final⟩
-        intro p ann rhs loc mem
-        have form := (lines _ mem).takeStmt_let_
-        have place := (sites _ mem).takeStmt_let_
-        exact ⟨fun t h => bounds.type support (by omega) (by omega) (form.1 t h) (place.1 t h),
-          fun _ => ih (j-1) (by omega) (by omega) form.2 place.2⟩
+      case _ b =>
+        exact block (Nat.le_refl _) src.ofExpr.takeExprKind_block away.ofExpr.takeExprKind_block
+      case _ test yes other =>
+        intro rs ps last chain
+        obtain ⟨rows,final⟩ := conditionalChildren chain src
+        obtain ⟨sites,stop⟩ := conditionalChildren chain away
+        refine ⟨fun r mem => ⟨?_,?_⟩,fun _ => ih (j-1) (by omega) (by omega) final stop⟩
+        · exact ih (j-1) (by omega) (by omega) (rows r mem).1 (sites r mem).1
+        · exact fun _ => block (Nat.sub_le j 1) (rows r mem).2 (sites r mem).2
       case _ op l r =>
         have form := src.ofExpr.takeExprKind_binary
         have sites := away.ofExpr.takeExprKind_binary

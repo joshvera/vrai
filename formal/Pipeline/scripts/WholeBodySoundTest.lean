@@ -787,6 +787,27 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
   let .error _ := (Check.exprAt 32 (cond 500 true empty (wrap other)) none).run start
     | throw <| IO.userError "a chain of empty sets inferred a type without a seed"
   IO.println "Checked conditional inference from later blocks and the final alternative"
+  -- A shared pattern site makes the first committed visit observable.
+  let pos : Span := ⟨3610,3611⟩
+  let pat := Pattern.mk (.path ⟨[⟨"x",pos⟩],pos⟩) pos
+  let test : SExpr := .mk (.match_ (.mk (.int 1) ⟨3605,3606⟩)
+    [.mk pat (.mk (.bool true) ⟨3615,3619⟩) ⟨3610,3619⟩]) ⟨3599,3620⟩
+  let seed : SExpr := .mk (.match_ (.mk (.bool true) ⟨3646,3650⟩)
+    [.mk pat (.mk (.set [.mk (.int 1) ⟨3660,3661⟩]) ⟨3659,3662⟩) ⟨3653,3662⟩]) ⟨3640,3664⟩
+  let blank : SExpr := .mk (.set []) ⟨3623,3625⟩
+  let finish := fun x => _root_.Surface.Expr.mk (.block (.mk [] x ⟨3638,3670⟩)) ⟨3638,3670⟩
+  let mid : Span := ⟨3630,3680⟩
+  let nested : SExpr := .mk (.if_ (.mk (.bool false) ⟨3633,3638⟩)
+    (.mk [] seed ⟨3639,3665⟩) (some (.mk (.set []) ⟨3673,3675⟩))) mid
+  for (alt,stamp) in [(nested,true),(finish seed,false)] do
+    let root : SExpr := .mk (.if_ test (.mk [] blank ⟨3622,3626⟩) (some alt)) ⟨3595,3681⟩
+    for (hint,first) in [(none,Check.Ty.bool),(some (.set .int),.int)] do
+      let .ok (_,post) := (Check.exprAt 40 root hint).run start
+        | throw <| IO.userError "conditional with match seed failed to check"
+      unless post.patternRoles.get? (none,0,pos.lo,pos.hi) == some (first,.binding) &&
+          ((Cx.forCall post 0 "test" "test").tyAtRec 0 mid).isSome == stamp do
+        throw <| IO.userError "conditional changed the first pattern observation or nested stamp"
+  IO.println "Checked pattern order for early conditional seeds and direct visits"
 
 #eval show IO Unit from do
   let name := fun (text : String) (s : Span) => _root_.Surface.Path.mk [⟨text,s⟩] s
@@ -2833,15 +2854,20 @@ theorem collectionBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surfac
     rw [Alias.Branches]
     simp only [seed,_root_.Surface.Expr.k,List.mem_singleton,forall_eq,BodyExpr.armBody]
     constructor
-    · simp [key,Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive]
+    · rw [Alias.Branches]
+      intro bad; contradiction
     · intro w
       rw [Alias.Branches]
       simp only [full,_root_.Surface.Expr.k,List.mem_singleton,forall_eq]
-      simp [Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive]
+      intro hint
+      rw [Alias.Branches]
+      intro bad; contradiction
   have item (e : SExpr) (mem : e ∈ [empty,seed]) (hint) : Alias.Branches c s k 14 e hint := by
     simp only [List.mem_cons,List.not_mem_nil,or_false] at mem
     rcases mem with rfl | rfl
-    · simp [empty,Alias.Branches,_root_.Surface.Expr.k]
+    · rw [Alias.Branches]
+      intro a mem
+      contradiction
     · exact seeded hint
   have values (hint) : Alias.Branches c s k 21 row hint := by
     rw [Alias.Branches]
@@ -2851,7 +2877,10 @@ theorem collectionBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surfac
     rcases mem with rfl | rfl <;> rw [Alias.Branches] <;> exact item
   rw [Alias.Branches]
   simp only [_root_.Surface.Expr.k,List.mem_singleton,forall_eq]
-  exact ⟨by simp [key,Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive],values⟩
+  refine ⟨?_,values⟩
+  intro hint
+  rw [Alias.Branches]
+  intro bad; contradiction
 
 #eval show IO Unit from do
   -- Deliberately collide pattern spans so the first recorded type reveals
@@ -2897,6 +2926,31 @@ theorem probeBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.Pat
   all_goals simp [Intrinsic,Recursive,_root_.Surface.Expr.k]
 
 open BodyHistory.Slots BodyStmt.Guard.Observed in
+/-- The final empty else block is unwrapped. Its tail runs at test
+depth while the then tail spends one step on blockAt. -/
+theorem ifBranchRoles (c : Cx) (s : Span) (k : Focus) (test yes last : SExpr)
+    (w : Option Check.Ty)
+    (check : Alias.Branches c s k 10 test (some .bool))
+    (body : ∀ hint, Alias.Branches c s k 9 yes hint)
+    (final : ∀ hint, Alias.Branches c s k 10 last hint) :
+    let other : SExpr := .mk (.block (.mk [] last s)) s
+    Alias.Branches c s k 14 (.mk (.if_ test (.mk [] yes s) (some other)) s) w := by
+  intro other
+  rw [Alias.Branches]
+  simp only [_root_.Surface.Expr.k]
+  intro rs ps e chain
+  cases chain with
+  | last stop => exact (stop _ _ _ rfl).elim
+  | more rest =>
+    unfold other at rest
+    cases rest with
+    | last =>
+      refine ⟨?_,final⟩
+      intro r mem
+      obtain rfl := List.mem_singleton.mp mem
+      exact ⟨check,fun hint => ⟨by simp,body hint⟩⟩
+
+open BodyHistory.Slots BodyStmt.Guard.Observed in
 /-- The annotation uses its own type check. Both the initializer and
 the tail enter the same depth, but only the tail inherits the hint. -/
 theorem blockBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.Pattern)
@@ -2906,7 +2960,7 @@ theorem blockBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.Pat
     (last : Alias.Branches c s k 10 tail w) :
     Alias.Branches c s k 14 (.mk (.block (.mk [.let_ p (some ann) rhs s] tail s)) s) w := by
   rw [Alias.Branches]
-  simp only [_root_.Surface.Expr.k,List.mem_singleton,_root_.Surface.Stmt.let_.injEq]
+  simp only [_root_.Surface.Expr.k,Alias.BlockInputs,List.mem_singleton,_root_.Surface.Stmt.let_.injEq]
   refine ⟨?_,last⟩
   rintro _ _ _ _ ⟨rfl,rfl,rfl,rfl⟩
   refine ⟨?_,value⟩
@@ -3630,6 +3684,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Alias.scope,
   ``BodyStmt.Guard.Observed.Alias.valueBlock,
   ``blockBranchRoles,
+  ``BodyStmt.Guard.Observed.Alias.conditionalSteps,
+  ``BodyStmt.Guard.Observed.Alias.closeIf,
+  ``ifBranchRoles,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

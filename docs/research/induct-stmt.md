@@ -1034,6 +1034,15 @@ tail hint. The gate observes two match bindings across a tuple let and
 an annotated let, checks that the let names have no match entries and
 checks that the tuple name leaves scope.
 
+For a complete conditional, `Alias.conditionalSteps` follows the
+checker's flattened rows, including any branch checked early to infer
+a type. `BlockInputs` supplies the same let and tail checks for each
+then block as for a standalone value block. `ifBranchRoles` checks that
+an empty block around the final else costs no extra step.
+`Alias.closeIf` preserves the pattern slot through all nested type
+stamps. The gate uses a common pattern span to distinguish an early
+branch or final else from a direct visit to the first condition.
+
 For a range alias `A` with lower bound `match true { x => 0 }` and
 upper bound `1`, the checker can resolve `A::K` to no constructor and
 still record `x`. The enclosing expression span says nothing about that
