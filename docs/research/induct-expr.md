@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 336
+# F0019 expression induction, #440 checkpoint 337
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 337, constant type cache hits and misses
+
+A successful `constTyAt` leaves the returned type in the cache. A hit
+also leaves the entire checker state unchanged. Each successful type
+pass row therefore populates its key, including lazy forward references.
+`ConstantCache.agree` compares a populated assignment slot with the
+lookup result via their common final state. It still needs preservation
+from each visit to that state. Neither chronological order is required.
+All 13 named obligations remain open.
 
 ### Checkpoint 336, connect both destination routes to constReplay
 

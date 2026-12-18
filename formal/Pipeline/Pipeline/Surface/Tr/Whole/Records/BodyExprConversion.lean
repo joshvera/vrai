@@ -117,6 +117,62 @@ theorem BodyUse.conversion
   obtain ⟨_,_,_,_,saved,unit,key⟩ := here.committedAddress h
   exact saved.conversion h here.selected here.finalState unit key here.site read want
 
+namespace ConstantCache
+
+/-- The checker either returns the cached type unchanged, or commits
+the type computed in the constant's own declaration scope. -/
+theorem lookup {key t}
+    (run : (Check.constTyAt d key s).run a = .ok (t,z)) :
+    z.constTys.get? key = some t ∧
+      (∀ prior, a.constTys.get? key = some prior → t = prior ∧ z = a) := by
+  cases d with
+  | zero => rw [Check.constTyAt] at run; contradiction
+  | succ d =>
+    rw [Check.constTyAt.eq_def] at run
+    simp only [StateT.run_bind,StateT.run_get,pure_bind] at run
+    split at run
+    · rename_i raw hit
+      cases run
+      exact ⟨hit,fun _ prior => ⟨Option.some.inj (hit.symm.trans prior),rfl⟩⟩
+    rename_i miss
+    refine ⟨?_,fun prior hit => (miss prior hit).elim⟩
+    rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+    split at run
+    · obtain ⟨_,_,bad,_⟩ := bindRun run; contradiction
+    rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+    split at run
+    · rw [StateT.run_bind,StateT.run_modify,pure_bind] at run
+      obtain ⟨_,_,_,rest⟩ := bindRun run
+      cases rest
+      simp only [Std.HashMap.get?_insert,beq_self_eq_true,↓reduceIte]
+    contradiction
+
+/-- A successful row of the declaration type pass populates the
+slot even when another declaration demanded its type first. -/
+theorem populated {key}
+    (run : (BodyLayout.ConstantRows.checkType a key).run a = .ok ((),z)) :
+    ∃ t, z.constTys.get? key = some t := by
+  unfold BodyLayout.ConstantRows.checkType at run
+  obtain ⟨t,u,checked,last⟩ := bindRun run
+  cases last
+  obtain ⟨_,inside,rfl⟩ := Pass.inUnitEffect checked
+  exact ⟨t,(lookup inside).1⟩
+
+/-- Compare the two visits at a common later state. An earlier
+assignment can itself read a constant whose value is checked later. -/
+theorem agree {key t} {before : St}
+    (run : (Check.constTyAt d key s).run a = .ok (t,z))
+    (assigned : ∃ ty, before.constTys.get? key = some ty)
+    (fromValue : ∀ ty, before.constTys.get? key = some ty → st.constTys.get? key = some ty)
+    (fromUse : ∀ ty, z.constTys.get? key = some ty → st.constTys.get? key = some ty) :
+    before.constTys.get! key = t := by
+  obtain ⟨ty,hit⟩ := assigned
+  rw [Std.HashMap.get!_eq_getElem!,Std.HashMap.getElem!_eq_get!_getElem?,
+    ← Std.HashMap.get?_eq_getElem?,hit]
+  exact Option.some.inj ((fromValue ty hit).symm.trans (fromUse t (lookup run).1))
+
+end ConstantCache
+
 /-- A constant read uses the committed assignment, even on a cache
 hit. Its recording was made in the value unit and is visible under
 this particular caller key, including for a specialized caller. -/
