@@ -485,4 +485,32 @@ theorem directInitial (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
   exact resolutionPrefix p schedule hit initial fun j m =>
     directNeighbors p selected schedule hit cost j (List.mem_append_left _ m)
 
+/-- Once the selected body preserves its name slot, all remaining
+ordinary jobs and the first drain preserve it through to model entry. -/
+theorem directExit (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ p.direct) (hit : blockAt v = some q)
+    (cost : ByRole.Cost sp (bodySites q.item) 1 .resolution)
+    (keep : ∀ t, (checkBlock q.sig q.item).run q.start = .ok ((),t) →
+      State (ordinaryAt v q (home v.job) sp) q.start →
+      State (ordinaryAt v q (home v.job) sp) t) :
+    State (ordinaryName (home v.job) sp) p.defined := by
+  have full := directMem p mem
+  have initial := resolutionSetup p selected full hit cost
+  refine (resolutionDrain p.first (fun j m => w.completed j ?_) ?_).1
+  · rw [p.visits]
+    exact List.mem_append_left _ (List.mem_append_right _ m)
+  apply resolutionDirect p initial
+  obtain ⟨xs,ys,schedule⟩ := List.append_of_mem mem
+  have others := directNeighbors p selected schedule hit cost
+  rw [schedule]
+  intro j m h
+  rcases List.mem_append.mp m with left | rest
+  · exact others j (List.mem_append_left _ left) h
+  rcases List.mem_cons.mp rest with rfl | right
+  · apply resolutionVisit (w.completed _ full) h
+    intro block found
+    cases Option.some.inj (hit.symm.trans found)
+    exact keep
+  exact others j (List.mem_append_right _ right) h
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

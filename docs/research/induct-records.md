@@ -2200,6 +2200,13 @@ identity and the separate resolution occurrence for sibling bodies.
 The control observes the empty slot at the recorded start with no
 restriction on preceding visits or equality of the two spans.
 
+## Checkpoint 166
+
+Given preservation for just the recorded block, `directExit`
+discharges all the other direct visits and the first queue drain.
+The control reads the slot at model entry without a separate premise
+for any other body, including specializations of the selected source.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
