@@ -25,6 +25,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordQueueScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocalScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordTupleScan
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordInduction
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLets
@@ -381,6 +382,22 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
         subst m
         exact ⟨_,BodyExpr.boolAt (BodyExpr.boolValue (k := i) false unconverted)⟩
 
+-- For a match on a projected tuple containing another match, the
+-- induction supplies every scrutinee at its local budget. The remaining
+-- cases are shared. This control supplies no individual child translations.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
+    {d fuel : Nat} {raw result : Check.V} {w : Option Check.Ty}
+    {a x : SExpr} {inner outer : Arms} {p q r s pos : Span}
+    (selected : BodyLimits.roots st = .ok rs) (laws : ScanCases rs Φ Γ c) :
+    let pair := _root_.Surface.Expr.mk (.tuple [a,.mk (.match_ x inner) p]) q
+    let term := _root_.Surface.Expr.mk (.match_ (.mk (.component pair 1 pos) r) outer) s
+    Visit rs d b term w raw mid result after fuel Γ c τ →
+    ∃ k, (fuel = k ∨ fuel = k+2) ∧ ∃ value, trAt (k+1) Φ Γ c τ term = .ok value := by
+  intro pair term here
+  obtain ⟨_,k,cost,_,_,value⟩ := laws.atMatch selected here
+  exact ⟨k,cost,value⟩
+
 -- Even an empty arm list must pay for its scrutinee before
 -- dispatch. One unit cannot suffice for the enclosing expression.
 example (s : Span) (c : Cx) (e : SExpr) (depth : Nat)
@@ -635,6 +652,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``scannedSiteLayout, ``Visit.scrutinee,
     ``Visit.operandRead, ``Visit.operand, ``Visit.rawLayout, ``scannedComponent,
     ``scannedValueSite, ``tupleBudget, ``tuplePosition, ``scannedTuple, ``scannedBool,
+    ``ScanCases.translate, ``ScanCases.atValue, ``ScanCases.atMatch,
     ``resultAt, ``ValuePath.index,
     ``suffixTables, ``Visit.tables,
     ``ValuePath.scanned, ``ValuePath.matchScan,

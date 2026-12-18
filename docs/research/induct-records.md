@@ -637,6 +637,27 @@ on a singleton, which needs no such preservation fact. It also uses
 the Boolean leaf for the wildcard match scrutinee. The audit covers
 186 results in 30 modules.
 
+## Checkpoint 16
+
+`ScanCases.translate` applies `bodyInduction` to the selected visit.
+The motive quantifies separately over path fuel and scan fuel.
+The Boolean leaf, tuple, projection and match rules now share this
+recursion. A guarded match contradicts the successful scan. The
+ordinary match case calls the induction hypothesis on the scrutinee,
+including when another match or a projection occurs there.
+`ScanCases.atMatch` starts from the selected visit and recovers
+the budget. It produces both a value and an expected-type translation
+at their respective budgets.
+
+This is a conditional result. `ScanCases` lists the open obligations
+for recorded conversions, the other expression forms, scope
+preservation between tuple elements and translations of arm bodies.
+The latter still see the source branch, the scan at its budget, and
+the actual payload or pattern context. The new gate control uses those
+shared obligations for a match on a projected tuple containing another
+match. It supplies no separate scrutinee translations. The local audit
+covers 189 results in 31 modules.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
