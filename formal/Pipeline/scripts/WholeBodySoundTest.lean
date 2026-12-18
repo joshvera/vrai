@@ -2748,6 +2748,46 @@ theorem unaryFieldRoles (c : Cx) (s : Span) (k : Focus) (f : _root_.Surface.Iden
     exact False.elim impossible
   · simp [Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive]
 
+open BodyHistory.Slots BodyStmt.Guard.Observed in
+theorem collectionBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.Pattern)
+    (w : Option Check.Ty) :
+    let key : SExpr := .mk (.bool true) s
+    let empty : SExpr := .mk (.set []) s
+    let full : SExpr := .mk (.set [.mk (.int 0) s]) s
+    let seed : SExpr := .mk (.match_ key [.mk p full s]) s
+    let row : SExpr := .mk (.tuple [.mk (.seq [empty,seed]) s,.mk (.set [empty,seed]) s]) s
+    Alias.Branches c s k 24 (.mk (.map [(key,row)]) s) w := by
+  simp [Alias.Branches,_root_.Surface.Expr.k,BodyExpr.armBody,Intrinsic,Recursive]
+
+#eval show IO Unit from do
+  -- Deliberately collide pattern spans so the first recorded type reveals
+  -- visit order. This probes the checker before occurrence selection.
+  let b : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  let pos : Span := ⟨3330,3331⟩
+  let p := Pattern.mk (.path ⟨[⟨"x",pos⟩],pos⟩) pos
+  let flag : SExpr := .mk (.match_ (.mk (.int 0) ⟨3323,3324⟩)
+    [.mk p (.mk (.bool true) ⟨3335,3339⟩) ⟨3330,3339⟩]) ⟨3317,3340⟩
+  let empty : SExpr := .mk (.set []) ⟨3343,3345⟩
+  let first : SExpr := .mk (.if_ flag (.mk [] empty ⟨3342,3346⟩)
+    (some (.mk (.set []) ⟨3352,3354⟩))) ⟨3314,3354⟩
+  let full : SExpr := .mk (.set [.mk (.int 1) ⟨3376,3377⟩]) ⟨3375,3378⟩
+  let seed : SExpr := .mk (.match_ (.mk (.bool true) ⟨3362,3366⟩)
+    [.mk p full ⟨3369,3378⟩]) ⟨3356,3379⟩
+  let observed := fun (st : Check.St) => st.patternRoles.get? (none,0,pos.lo,pos.hi)
+  for (kind,ty) in [(ExprKind.seq [first,seed],Check.Ty.seq (.set .int)),
+      (.set [first,seed],.set (.set .int))] do
+    for (want,expected) in [(none,Check.Ty.bool),(some ty,.int)] do
+      let .ok (v,z) := (Check.exprAt 40 (.mk kind ⟨3313,3380⟩) want).run b
+        | throw <| IO.userError "collection order control failed to check"
+      unless v.ty == ty && observed z == some (expected,.binding) do
+        throw <| IO.userError "expected a later Boolean seed or a direct integer visit"
+  let .ok (_,z) := (Check.exprAt 40 (.mk (.map [(flag,seed)]) ⟨3313,3381⟩) none).run b
+    | throw <| IO.userError "map order control failed to check"
+  unless observed z == some (.int,.binding) do
+    throw <| IO.userError "map recorded its value before its key"
+  IO.println "Checked pattern recording for direct and seeded collection visits and map key order"
+
 open BodyHistory.Slots BodyLimits.Occurrence BodyStmt.Guard.Observed in
 /-- A lower-bound match at home cannot bind the watched pattern in a
 supported alias, regardless of the spans of the surrounding expressions. -/
@@ -3378,6 +3418,7 @@ private def audited : List Lean.Name := [
   ``indexedBranchRoles,
   ``BodyStmt.Guard.Observed.SiteWalk.note, ``BodyStmt.Guard.Observed.SiteWalk.unary,
   ``unaryFieldRoles,
+  ``BodyStmt.Want.mapSteps, ``BodyStmt.Want.siblingSteps, ``collectionBranchRoles,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

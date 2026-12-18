@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleArms
-import Pipeline.Surface.Tr.Whole.Records.BodyExprProjection
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtWindow
 
 /-! F0019, #440. Nested alias endpoints can themselves match on values.
 Decrease checker depth through both the arms and recursive resolver calls. -/
@@ -14,6 +14,7 @@ variable {c : Cx} {sp loc : Span} {k : Focus} {d u : Nat} {x e : SExpr}
 
 def Remaining : _root_.Surface.ExprKind → Prop
   | .match_ .. | .tuple .. | .range .. | .component .. | .index .. | .unary .. | .field .. => False
+  | .map .. | .set .. | .seq .. => False
   | _ => True
 
 def Other (c : Cx) (sp : Span) (k : Focus) (d : Nat) : Prop :=
@@ -54,6 +55,9 @@ def Branches (c : Cx) (sp : Span) (k : Focus) : Nat → SExpr → Option Check.T
     | .component base .. => Branches c sp k d base none
     | .index base key => Branches c sp k d base none ∧ ∀ t, Branches c sp k d key (some t)
     | .unary _ arg | .field arg _ => Branches c sp k d arg none
+    | .map pairs => ∀ pair ∈ pairs, (∀ hint, Branches c sp k d pair.1 hint) ∧
+        (∀ hint, Branches c sp k d pair.2 hint)
+    | .set items | .seq items => ∀ item ∈ items, ∀ hint, Branches c sp k (d-1) item hint
     | _ => Intrinsic c sp k (d+3) e w
   | _,_,_ => True
 
@@ -72,6 +76,12 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
       have child {item hint} (work : Branches c sp k j item hint)
           (good : Good ((site c sp).home k.mode.cur) item) : Intrinsic c sp k j item hint :=
         ih j (by omega) work (by omega) smaller good
+      have element {item} (work : ∀ hint, Branches c sp k (j-1) item hint)
+          (good : Good ((site c sp).home k.mode.cur) item) :
+          Want.ElementWalk (policy c sp) (Ready c k) (j-1) item := by
+        intro hint b y z run
+        exact (ih (j-1) (by omega) (work hint) (by omega)
+          (fun i lt => bounds i (by omega)) good).walk run
       obtain ⟨kind,loc⟩ := e
       rw [Branches] at calls
       dsimp only [_root_.Surface.Expr.k] at calls
@@ -121,6 +131,36 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
         cases finish with
         | stored _ _ last => subst_vars; exact receiver
         | derived _ _ write => exact receiver.trans (SiteWalk.note _ _ write)
+      case _ pairs =>
+        intro _ _ _ run
+        obtain ⟨_,_,_,rows⟩ := BodyExpr.mapRun run
+        apply Want.mapSteps rows
+        intro pair mem
+        have sites := away.ofExpr.takeExprKind_map pair mem
+        exact ⟨fun {hint _ _ _} visit => (child ((calls pair mem).1 hint) sites.1).walk visit,
+          fun {hint _ _ _} visit => (child ((calls pair mem).2 hint) sites.2).walk visit⟩
+      case _ items =>
+        intro _ _ _ run
+        cases items with
+        | nil =>
+          rw [Check.exprBodyAt.eq_def] at run
+          simp only [_root_.Surface.Expr.k,List.isEmpty_nil,↓reduceIte] at run
+          split at run <;> cases run <;> exact Carries.refl _
+        | cons =>
+          obtain ⟨i,_,rfl,_,order⟩ := BodyExpr.setRun run
+          exact Want.siblingSteps order fun item mem =>
+            element (calls item mem) (away.ofExpr.takeExprKind_set item mem)
+      case _ items =>
+        intro _ _ _ run
+        cases items with
+        | nil =>
+          rw [Check.exprBodyAt.eq_def] at run
+          simp only [_root_.Surface.Expr.k,List.isEmpty_nil,↓reduceIte] at run
+          split at run <;> cases run <;> exact Carries.refl _
+        | cons =>
+          obtain ⟨i,_,rfl,_,order⟩ := BodyExpr.seqRun run
+          exact Want.siblingSteps order fun item mem =>
+            element (calls item mem) (away.ofExpr.takeExprKind_seq item mem)
       exact calls recurs _ rfl
 
 theorem Other.branches (calls : Other c sp k d) {i} (lt : i+4 < d)
@@ -129,7 +169,7 @@ theorem Other.branches (calls : Other c sp k d) {i} (lt : i+4 < d)
   induction i using Nat.strongRecOn generalizing e w with
   | ind i ih =>
     match i with
-    | 0 | 1 | 2 => exact True.intro
+    | 0 | 1 | 2 => simp only [Branches]
     | j+3 =>
       have child {item hint} (good : Good (quiet k.key u) item)
           (apart : Good ((site c sp).home u) item) : Branches c sp (quiet k.key u) j item hint :=
@@ -163,6 +203,19 @@ theorem Other.branches (calls : Other c sp k d) {i} (lt : i+4 < d)
         exact child src.ofExpr.takeExprKind_unary away.ofExpr.takeExprKind_unary
       case _ arg field =>
         exact child src.ofExpr.takeExprKind_field.1 away.ofExpr.takeExprKind_field.1
+      case _ pairs =>
+        intro pair mem
+        have values := src.ofExpr.takeExprKind_map pair mem
+        have sites := away.ofExpr.takeExprKind_map pair mem
+        exact ⟨fun _ => child values.1 sites.1,fun _ => child values.2 sites.2⟩
+      case _ items =>
+        intro item mem hint
+        exact ih (j-1) (by omega) (by omega) (src.ofExpr.takeExprKind_set item mem)
+          (away.ofExpr.takeExprKind_set item mem)
+      case _ items =>
+        intro item mem hint
+        exact ih (j-1) (by omega) (by omega) (src.ofExpr.takeExprKind_seq item mem)
+          (away.ofExpr.takeExprKind_seq item mem)
       apply calls _ lt u _ w src away
       dsimp only [_root_.Surface.Expr.k]
       unfold Remaining

@@ -990,6 +990,16 @@ Stored fields stop there. For derived fields, `SiteWalk.note` preserves
 the pattern table through the function resolution write.
 `unaryFieldRoles` checks signed `-128i8` and a negated receiver field.
 
+`Want.siblingSteps` and `Want.mapSteps` carry both conversion and pattern
+observations through the same checker schedules. Sets and sequences
+visit a selected seed before the loop and reuse it at its index. Map
+rows visit the key before the value. `collectionBranchRoles` covers a
+map with nested sequence and set values. A checker-only control makes
+two patterns share a slot so the first type reveals the visit order.
+The later seed records Bool with no hint. A declared element type puts
+the Int pattern first, as does the map key. This collision is outside
+the selected inputs.
+
 For a range alias `A` with lower bound `match true { x => 0 }` and
 upper bound `1`, the checker can resolve `A::K` to no constructor and
 still record `x`. The enclosing expression span says nothing about that
