@@ -1134,7 +1134,7 @@ branch or final else from a direct visit to the first condition.
 For a range alias `A` with lower bound `match true { x => 0 }` and
 upper bound `1`, the checker can resolve `A::K` to no constructor and
 still record `x`. The enclosing expression span says nothing about that
-binding. `MatchSteps.calls` asks for support in the committed declaration
+binding. `MatchSteps.calls` asks for support in the final
 tables at the watched pattern span. `finalTables` transfers support from
 the end of declarations to the final state. `Log.available` tracks each
 spec in the file or in the installed table. A fresh registration preserves
@@ -1243,7 +1243,7 @@ equation for the initializer in both statement modes. It derives the
 checked scrutinee type, layout and arm plan from the selected scan.
 The result read follows from slot survival and the supplied layout.
 The conversion marker, caller frame, fuel bound, recursive translations
-and recording intervals remain inputs to this theorem.
+and `PhaseInputs` remain inputs to this theorem.
 
 `Want.activeAt` recovers the active recording state immediately after
 the annotation and action probe, before checking the initializer.
@@ -1256,8 +1256,16 @@ from the arm, including values supplied by a model or an import.
 For each charged pattern site, `MatchSteps.calls` requires support in the
 final tables and two recording intervals, one from recording start to
 match entry and one from match exit to the final state. `backedAtRhs`
-derives entry support. The scrutinee and arm walks, including annotation
-endpoints, are derived.
+derives entry support. `backedAfterRhs` recovers support at the actual
+initializer output from its retained indexes and declaration origins.
+
+`MatchCut.intervals` splits the committed block at the initializer.
+`MatchCut.along` follows the reached path back to the selected root.
+`matchIntervals` combines these results to derive `MatchSteps.calls`
+from `PhaseInputs`. For a charged pattern in a source body, those inputs
+are declaration table support and the intervals for declaration setup
+and model lowering. The gate checks that the selected arm's entry slot
+is empty and the read at initializer exit survives to the final state.
 
 `Intrinsic.walk` uses the actual expression trace to open the body
 two checker steps below the call. `Ready.stamp` and `Ready.expected`

@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleCut
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleEntry
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFlatScope
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleLookup
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleNested
@@ -1368,13 +1368,15 @@ theorem Inputs.translateLet {rs : BodyLimits.RequestRoots st} {act p ann xs tail
     (budget : n-charge c s ≤ fuel)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (output : lay st layDepth v.ty = some τ)
-    (steps : MatchSteps (scanCx c) start z arms) :
+    (outside : Guard.Observed.PhaseInputs (scanCx c)) :
     ∃ term, tr (n-charge c s) .empty Γ { c with met := mark }
       (.mk (.match_ x arms) s) = .ok ⟨τ,term⟩ := by
   obtain ⟨i,r,m,depth,trace⟩ := BodyExpr.traceExpr run
   have eq : i = d+1 := by omega
   subst i
   obtain ⟨y,a,first,schedule⟩ := BodyExpr.matchRun trace.body
+  have steps : MatchSteps (scanCx c) start z arms :=
+    ⟨fun _ _ _ mem _ cost => Guard.Observed.matchIntervals selected here beginRhs run outside mem cost⟩
   have fresh := BodyRecords.ValueScan.unmarkedStatements here.path
   obtain ⟨_,q,ρ,scanner,same,paid,checked,layout,subject,plan⟩ :=
     scannedSubject mark fresh frame seen run first (here.rhsSlots selected beginRhs run)

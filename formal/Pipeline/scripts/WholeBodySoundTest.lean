@@ -3514,6 +3514,22 @@ theorem matchAssignmentApart {rs : RequestRoots st} {act d b xs tail n Γ c endS
   exact charge.assignment ph (by rw [here.finalState]; exact BodyLimits.roots_spanInjective selected)
     found hit
 
+open BodyStmt BodyStmt.Guard.Observed in
+/-- At the boundary of a selected initializer the watched arm slot
+starts empty and its post-match read survives the entire suffix. -/
+theorem matchLetReads {rs : RequestRoots st} {act d b xs tail n Γ c z u v w pat ann pos}
+    {x e : SExpr} {arms : List _root_.Surface.Arm} {p : _root_.Surface.Pattern} {loc s : Span}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs act (if act then d+1 else d) b
+      (.let_ pat ann (.mk (.match_ x arms) s) pos :: xs) tail n Γ c)
+    (start : BeforeRhs (p := pat) act d b ann (.mk (.match_ x arms) s) w z)
+    (run : (Check.exprAt d (.mk (.match_ x arms) s) w).run z = .ok (v,u))
+    (outside : PhaseInputs (scanCx c))
+    (mem : _root_.Surface.Arm.mk p e loc ∈ arms) :
+    slot (scanCx c) p.sp z = none ∧ slot (scanCx c) p.sp c.st = slot (scanCx c) p.sp u := by
+  obtain ⟨_,pre,post⟩ := matchIntervals selected here start run outside mem (fun _ => patternCost p)
+  exact ⟨vacant pre,survives post⟩
+
 open BodyHistory.Slots BodyLimits.Occurrence BodyStmt.Guard.Observed in
 /-- A lower-bound match at home cannot bind the watched pattern in a
 supported alias, regardless of the spans of the surrounding expressions. -/
@@ -4404,6 +4420,11 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.matchLetRoom,
   ``BodyStmt.Guard.Observed.MatchCut.binding,
   ``BodyStmt.Guard.Observed.MatchCut.before,
+  ``BodyStmt.Guard.Observed.MatchCut.intervals,
+  ``BodyStmt.Guard.Observed.MatchCut.along,
+  ``BodyStmt.Guard.Observed.backedAfterRhs,
+  ``BodyStmt.Guard.Observed.matchIntervals,
+  ``matchLetReads,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
