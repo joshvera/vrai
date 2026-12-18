@@ -245,7 +245,7 @@ private theorem MemberOrder.progress {l r j t u w} (order : MemberOrder d b l r 
   | ints _ run _ | context _ _ run _ => exact ⟨.refl _,exprProgress run⟩
   | container _ _ run _ _ => exact ⟨exprProgress run,.refl _⟩
 
-private theorem Slot.progress {sp i kind w e t m} (pos : Slot c sp i b kind w n d a e t m) :
+theorem Slot.progress {sp i kind w e t m} (pos : Slot c sp i b kind w n d a e t m) :
     Progress true b a := by
   cases pos with
   | initializer _ start _ pre _ _ _ => exact (recordStartProgress start).trans pre.progress

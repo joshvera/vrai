@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 298
+# F0019 expression induction, #440 checkpoint 299
 
 ## Interface change request, unmarked nested Nat returns
 
@@ -430,6 +430,18 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 299, layout at every immediate argument slot
+
+`Slot.enclosed` follows all seven checker positions to their committed
+boundary, including a spread, a terminal else and an element selected
+after a collection seed. `SlotPath.immediateLayout` uses the existing
+slot progress and lexical preservation proofs to transport the unit
+and owner. It needs no recursive value visit at the argument.
+
+The audit covers 1,022 declarations. The scanner side of these slots
+and the literal membership case of `bitDigits` remain. There are 15
+open obligations.
 
 ### Checkpoint 298, index keys and sequence results
 
