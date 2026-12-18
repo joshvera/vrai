@@ -627,13 +627,72 @@ private theorem stmtScope {step xs e}
     cx.active = [cx.key] ∧ cx.recs = [] ∧ Separate cx ∧ TupleTargets cx ∧ BodyStmt.Spare cx :=
   ⟨(stmtCaller path).1,(stmtCaller path).2,path.separate,path.tupleTargets,path.spare⟩
 
-/-- All expression edges in VisitPath preserve the caller. At a
-graph root recover the corresponding statement entry from the
-committed history before applying the statement scope invariants. -/
+private abbrev VisitScope (c : Cx) : Prop :=
+  c.active = [c.key] ∧ c.recs = [] ∧ Separate c ∧ TupleTargets c ∧ BodyStmt.Spare c
+
+private theorem VisitScope.deeper (h : VisitScope c) : VisitScope c.deeper :=
+  ⟨h.1,h.2.1,h.2.2.1,h.2.2.2.1,h.2.2.2.2.deeper⟩
+
+private theorem VisitScope.bind (h : VisitScope c) (x : String) : VisitScope (c.bind x) :=
+  ⟨h.1,h.2.1,h.2.2.1.bind x,h.2.2.2.1.bind x,h.2.2.2.2.bind x⟩
+
+/-- Ordered match arms use testing patterns, with a different
+scrutinee from a statement guard. Check payload scopes at the actual
+recursive depth and thread the previous field's result into the next. -/
+private theorem VisitScope.pattern (Φ : FnTyEnv) (n : Nat) :
+    (∀ c p t σ v (r : PRes Φ), matchPat .testing n c p t σ v = .ok r →
+      VisitScope c → VisitScope r.cx) ∧
+    (∀ c ts v ps (a r : PRes Φ), subPats .testing n c ts v ps a = .ok r →
+      VisitScope a.cx → VisitScope r.cx) ∧
+    (∀ c x ts i fs ps σ v (r : PRes Φ), payload n c x ts i fs ps σ v = .ok r →
+      VisitScope c → VisitScope r.cx) := by
+  induction n with
+  | zero =>
+    refine ⟨?_,?_,?_⟩ <;> intros <;> rename_i run _ <;>
+      simp [matchPat,subPats,payload,fuelErr,throw] at run
+  | succ n ih =>
+    obtain ⟨test,more,variant⟩ := ih
+    refine ⟨?_,?_,?_⟩
+    · rintro c ⟨kind,pos⟩ t σ v r run h
+      cases kind <;> rw [matchPat.eq_def] at run <;>
+        simp only [Bind.bind,Except.bind,pure,Except.pure] at run
+      all_goals
+        repeat' first
+          | exact variant _ _ _ _ _ _ _ _ _ run h
+          | exact more _ _ _ _ _ _ run h
+          | solve | cases run <;> first | exact h | exact h.bind _
+          | split at run
+    · rintro c ts v (_ | ⟨⟨j,q,t⟩,rest⟩) a r run h
+      · rw [subPats.eq_def] at run; cases run; exact h
+      rw [subPats.eq_def] at run
+      simp only [Bind.bind,Except.bind] at run
+      split at run <;> try contradiction
+      rename_i u head
+      exact more _ _ _ _ _ _ run (test _ _ _ _ _ u head h)
+    · intro c x ts i fs ps σ v r run h
+      rw [payload.eq_def] at run
+      simp only [Bind.bind,Except.bind,pure,Except.pure] at run
+      split at run <;> try contradiction
+      split at run <;> try contradiction
+      rename_i u fields
+      cases run
+      apply more _ _ _ _ _ u fields
+      exact h.deeper
+
+private theorem VisitScope.flat (bs : List (Nat × String)) (h : VisitScope c) :
+    VisitScope (bs.foldl (fun next b => next.bind b.2) c) := by
+  induction bs generalizing c with
+  | nil => exact h
+  | cons b bs ih => exact ih (h.bind b.2)
+
+/-- A root starts in the corresponding committed statement scope.
+Nested edges can reserve a temporary, bind names in a block, or
+install the bindings of an ordered or flat match arm. -/
 theorem visitScope (Γ : TyEnv) {actual e w}
     (path : BodyExpr.VisitPath rs cx actual d b e w n) :
     cx.active = [cx.key] ∧ cx.recs = [] ∧ Separate cx ∧ TupleTargets cx ∧ BodyStmt.Spare cx := by
-  induction path <;> try assumption
+  change VisitScope cx
+  induction path
   case root =>
     rename_i _ _ _ r _ _ _ _ _ _ checked entry _
     obtain ⟨history⟩ := BodyHistory.checkedHistory checked
@@ -647,6 +706,26 @@ theorem visitScope (Γ : TyEnv) {actual e w}
   case returned site _ _ => exact stmtScope site.path
   case guard site => exact stmtScope site.path
   case guardLet site => exact stmtScope site.path
+  -- seqFilter, seqValue, heldField, guarded and subset reserve one
+  -- temporary, including the explicit fields of a computed base.
+  all_goals
+    first
+      | assumption
+      | solve | apply VisitScope.deeper; assumption
+      -- ifThen and blockChild follow a checked prefix of named lets.
+      | rename_i pos ih
+        have names {j tail w u ss k cx a y t l} {c : Cx}
+            (p : BodyExpr.NameVisit j tail w c u ss k cx a y t l) :
+            VisitScope c → VisitScope cx := by
+          induction p with
+          | tailValue | rhs => exact id
+          | later _ _ next => exact fun h => next (VisitScope.bind h _)
+        exact names pos ih
+      | case arm =>
+          rename_i scope _ _ _ _ ih
+          cases scope with
+          | ordered _ run => exact (VisitScope.pattern _ _).1 _ _ _ _ _ _ run ih.deeper
+          | flat => exact VisitScope.flat _ ih
 
 structure BooleanInputs (rs : BodyLimits.RequestRoots st) (l d budget : Nat)
     (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (before : St) (whole : List SBinder)
