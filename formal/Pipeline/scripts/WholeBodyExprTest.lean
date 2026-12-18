@@ -493,6 +493,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ExitInterval.endpoint,
     ``MemberOrder.intervals, ``Followed.body, ``IntervalGap.probe,
     ``IntervalGap.container, ``IntervalGap.memberBound,
+    ``Items.interval, ``Element.exitInterval, ``IntervalGap.item,
+    ``Rows.interval, ``RowPosition.exitInterval, ``IntervalGap.mapElement,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

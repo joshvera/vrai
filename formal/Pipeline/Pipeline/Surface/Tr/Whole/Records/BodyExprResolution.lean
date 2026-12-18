@@ -395,4 +395,73 @@ theorem IntervalGap.memberBound {lo hi incl p m} (gap : IntervalGap rs d m e (so
   obtain ⟨_,_,bounds,after⟩ := (order.intervals body post).2.body
   exact gap.missing (.endpoint bounds after pos)
 
+theorem Items.interval {xs ws vs} (items : Items d b xs ws z vs) : Pass.During b z := by
+  induction items with
+  | nil => exact .refl _
+  | cons run _ ih => exact (intervalOf run ((Pass.step d).exprAt _ _)).trans ih
+
+theorem Element.exitInterval {xs ws vs i m} (pos : Element d b xs ws i a e t m)
+    (items : Items d b xs ws z vs) (post : Pass.During z st) : ExitInterval st d a e t := by
+  induction pos generalizing vs with
+  | here =>
+    cases items with
+    | cons first rest => exact .ofFull first (rest.interval.trans post)
+  | later run _ ih =>
+    cases items with
+    | cons first rest =>
+      rw [run] at first
+      cases first
+      exact ih rest
+
+theorem IntervalGap.item {xs i m} (gap : IntervalGap rs d a e t)
+    (parent : ValuePath rs c (d+3) b (.mk (.tuple xs) sp) w n)
+    (pos : Element d b xs (tupleWants xs w) i a e t m) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  obtain ⟨_,items,_⟩ := tupleRun body
+  exact gap.missing (pos.exitInterval items post)
+
+section Maps
+variable {kt vt : Check.Ty} {kw vw : Option Check.Ty} {ps : List (SExpr × SExpr)}
+
+theorem Rows.interval (rows : Rows d kt vt b ps kw vw z) : Pass.During b z := by
+  induction rows with
+  | nil => exact .refl _
+  | cons key value _ _ _ ih =>
+    exact (intervalOf key ((Pass.step d).exprAt _ _)).trans
+      ((intervalOf value ((Pass.step d).exprAt _ _)).trans ih)
+
+/-- A key must survive its value check as well as subsequent rows.
+The duplicate-key guard changes only the translation context. -/
+theorem RowPosition.exitInterval (pos : RowPosition d b ps kw vw j a e t)
+    (rows : Rows d kt vt b ps kw vw z) (post : Pass.During z st) : ExitInterval st d a e t := by
+  induction pos with
+  | key =>
+    cases rows with
+    | cons first second _ _ rest =>
+      exact .ofFull first ((intervalOf second ((Pass.step d).exprAt _ _)).trans
+        (rest.interval.trans post))
+  | value key =>
+    cases rows with
+    | cons first second _ _ rest =>
+      rw [key] at first
+      cases first
+      exact .ofFull second (rest.interval.trans post)
+  | later key value _ ih =>
+    cases rows with
+    | cons first second _ _ rest =>
+      rw [key] at first
+      cases first
+      rw [value] at second
+      cases second
+      exact ih rest
+
+theorem IntervalGap.mapElement (gap : IntervalGap rs d a e t)
+    (parent : ValuePath rs c (d+3) b (.mk (.map ps) sp) w n)
+    (pos : RowPosition d b ps (mapWants w).1 (mapWants w).2 j a e t) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  obtain ⟨_,_,_,rows⟩ := mapRun body
+  exact gap.missing (pos.exitInterval rows post)
+
+end Maps
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

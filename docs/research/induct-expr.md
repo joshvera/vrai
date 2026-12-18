@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 213
+# F0019 expression induction, #440 checkpoint 214
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 214, tuple and map resolution intervals
+
+`Element.exitInterval` follows the remaining tuple elements from
+the chosen check. `RowPosition.exitInterval` also includes the
+current value when the selected expression is a map key. It works
+for a direct value and for a value under the duplicate-key guard.
+There are 18 open obligations.
 
 ### Checkpoint 213, membership resolution intervals
 
