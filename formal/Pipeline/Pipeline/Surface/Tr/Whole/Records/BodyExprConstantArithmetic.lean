@@ -645,6 +645,31 @@ theorem ConstantBoolRun.paired {p y}
     exact ⟨one.boolean lhs Index.Good.none (by rw [left lhs]; rfl),
       two.boolean rhs Index.Good.none (by rw [right rhs]; rfl)⟩
 
+/-- Equality yields Bool regardless of operand type. Use the Boolean
+checks separately for the two operands, at the recorded pair exit. -/
+theorem ConstantBoolRun.equality
+    (step : ConstantBoolRun q (.mk (.binary op l r) s) τ)
+    (kind : EqualityOp op) (left : BoolCheck l) (right : BoolCheck r) :
+    τ = .bool ∧ RecordedLayout q s .bool ∧ BooleanOperand q l ∧ BooleanOperand q r := by
+  cases step with
+  | flattened flat => rcases flat with rfl | rfl <;> cases kind
+  | actual run _ reg read =>
+    obtain ⟨i,raw,_,_,trace⟩ := traceExpr run
+    have body := trace.body
+    cases i with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ i =>
+      have eq : BodyStmt.Binary.Equality op := by cases kind <;> simp [BodyStmt.Binary.Equality]
+      obtain ⟨_,_,_,_,ty,pair⟩ := BodyStmt.Binary.equalityRun eq body
+      obtain ⟨_,hit,ok⟩ := reg.read run
+      have lay : Front.lay q.st Front.layDepth raw.ty = some τ := by
+        unfold RecordedLayout at read
+        rw [hit] at read
+        exact trace.intrinsicLayout.trans ((compatibleLayout ok).symm.trans read)
+      rw [ty] at lay
+      cases (Option.some.inj (show some Ty.bool = some τ from lay))
+      exact ⟨rfl,read,paired (pairOrder pair) (reg.body trace) left right⟩
+
 theorem ConstantBoolRun.comparison
     (step : ConstantBoolRun q (.mk (.binary op l r) s) τ)
     (kind : NumericComparison op) (numeric : ConstantArithmeticChain l) :

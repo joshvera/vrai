@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 370
+# F0019 expression induction, #440 checkpoint 371
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 371, Boolean equality visits
+
+`ConstantBoolRun.equality` recovers the result layout and both Boolean
+operands at the exit supplied by `BodyStmt.Binary.equalityRun`.
+`ConstantBoolChain.check` establishes the unhinted type separately,
+including the exclusion of bit-vector negation. The audit checks 1216
+reports. All 13 named obligations remain open.
 
 ### Checkpoint 370, Boolean operands in either checker order
 

@@ -585,6 +585,39 @@ inductive ConstantBoolChain : SExpr → Prop where
   | compare {op l r sp} (kind : NumericComparison op) (left : ConstantArithmeticChain l)
       (right : ConstantArithmeticChain r) : ConstantBoolChain (.mk (.binary op l r) sp)
 
+private theorem boolCheckOfBody
+    (ok : ∀ {d b v z}, (Check.exprBodyAt (d+1) x none).run b = .ok (v,z) → v.ty = .bool) :
+    BoolCheck x := by
+  intro d b v z run
+  obtain ⟨i,raw,_,_,trace⟩ := traceExpr run
+  have body := trace.body
+  rw [show v = raw from trace.resultEq]
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i => exact ok body
+
+/-- The first operand of a comparison has no sibling hint. For
+negation, use the child result to exclude bit-vector negation. -/
+theorem ConstantBoolChain.check (chain : ConstantBoolChain x) : BoolCheck x := by
+  induction chain with
+  | literal =>
+    apply boolCheckOfBody
+    intro _ _ _ _ body
+    rw [Check.exprBodyAt.eq_def] at body
+    simp only [_root_.Surface.Expr.k] at body
+    cases body
+    rfl
+  | invert _ ih =>
+    apply boolCheckOfBody
+    intro _ _ _ _ body
+    obtain ⟨_,_,run,bits | ⟨_,out⟩⟩ := notRun body
+    · rw [ih run] at bits
+      contradiction
+    · exact out
+  | binary logic _ _ _ _ =>
+    exact boolCheckOfBody fun body => (logicRun logic body).choose_spec.2.1
+  | compare kind _ _ => exact boolCheckOfBody fun body => (kind.body body).1
+
 theorem ConstantBoolChain.regular {q : Cx} (chain : ConstantBoolChain x) :
     BodyLimits.Failure.immediate q x = false := by
   unfold BodyLimits.Failure.immediate

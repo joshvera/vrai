@@ -808,6 +808,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantRegion.arithmeticSkip,
     ``ConstantRegion.resultLayout,
     ``ConstantRegion.boolean,
+    ``ConstantBoolRun.equality,
+    ``ConstantBoolChain.check,
     ``ConstantBoolRun.paired,
     ``booleanRhs,
     ``pairRhsScalar,
