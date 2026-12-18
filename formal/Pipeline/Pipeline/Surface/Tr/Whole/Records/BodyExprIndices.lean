@@ -71,4 +71,51 @@ theorem VisitPath.unitBound (path : ValuePath rs c (d+2) b x w n)
   rw [same]
   exact (root.indices checked selected).2
 
+variable {input target : Check.Ty} {arms : List _root_.Surface.Arm} {hint : Option Check.Ty}
+  {y : V}
+
+/-- The match supplies its outer hint only to arms. The scrutinee
+is checked without a hint and may allocate the input type itself. -/
+theorem matchIndices (valid : RhsIndices b w)
+    (child : (Check.exprAt d x none).run b = .ok (y,a)) :
+    RhsIndices a w ∧ Good (extent a) y.ty := by
+  obtain ⟨le,state,val⟩ := (Index.step d).exprAt _ _ Good.none (Extent.refl _) valid.1 child
+  exact ⟨⟨state,Bound.more le valid.2⟩,Good.val val⟩
+
+theorem inferredIndex {i : Extent} (dest : Good i w) (val : Good i y) :
+    Good i (some (inferred w y)) := by
+  cases w with
+  | some => exact dest
+  | none => exact Good.some (Good.siblingTy (Good.val val))
+
+/-- An existing row witness fixes the exact prefix. This includes a
+seed arm checked out of source order to establish the next hint. -/
+theorem Prefix.indices {pre}
+    (path : Prefix d arms input b pre w a hint) (valid : RhsIndices b w)
+    (ty : Good (extent b) input) : RhsIndices a hint ∧ Good (extent a) input := by
+  induction path with
+  | nil => exact ⟨valid,ty⟩
+  | cons enter pattern body leave _ ih =>
+    obtain ⟨l₁,s₁,_⟩ := Index.Safe.enter (Extent.refl _) valid.1 enter
+    obtain ⟨l₂,s₂,_⟩ := (Index.step d).patternAt _ _ none (Bound.more l₁ ty) Good.none
+      (Extent.refl _) s₁ pattern
+    have dest := Bound.more l₂ (Bound.more l₁ valid.2)
+    obtain ⟨l₃,s₃,val⟩ := (Index.step d).exprAt _ _ dest (Extent.refl _) s₂ body
+    obtain ⟨l₄,s₄,_⟩ := Index.Safe.leave (Extent.refl _) s₃ leave
+    exact ih ⟨s₄,Bound.more l₄ (inferredIndex (Bound.more l₃ dest) val)⟩
+      (Bound.more l₄ (Bound.more l₃ (Bound.more l₂ (Bound.more l₁ ty))))
+
+theorem RowAt.indices {pat m}
+    (row : RowAt d arms y.ty target a w pat e u m hint)
+    (valid : RhsIndices b w) (child : (Check.exprAt d x none).run b = .ok (y,a)) :
+    RhsIndices m hint := by
+  obtain ⟨first,ty⟩ := matchIndices valid child
+  obtain ⟨_,_,_,_,_,_,pre,_,enter⟩ := row.start
+  obtain ⟨before,arg⟩ := pre.indices first ty
+  obtain ⟨l₁,s₁,_⟩ := Index.Safe.enter (Extent.refl _) before.1 enter
+  obtain ⟨_,pat⟩ := row.pattern
+  obtain ⟨l₂,s₂,_⟩ := (Index.step d).patternAt _ _ none (Bound.more l₁ arg) Good.none
+    (Extent.refl _) s₁ pat
+  exact ⟨s₂,Bound.more l₂ (Bound.more l₁ before.2)⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

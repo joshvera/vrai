@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 238
+# F0019 expression induction, #440 checkpoint 239
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,17 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 239, checker indices through match prefixes
+
+`matchIndices` reads the scrutinee type from the state that checked
+it. `Prefix.indices` retains that type and the actual arm hint through
+scope entry, pattern checking, the body and scope exit. When the first
+arm supplies the hint, `inferredIndex` uses its sibling type. This
+also covers a seed arm visited out of source order. `RowAt.indices`
+then gives the selected body's entry state and hint bounds.
+
+The target is `patternFacts`. There are 15 open obligations.
 
 ### Checkpoint 238, committed checker indices
 
