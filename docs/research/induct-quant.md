@@ -1,5 +1,16 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 193, protect literal domains through filtered projections
+
+The shared `binderDomainPlain` uses the actual binder visit to
+charge each descendant to its parent. `collectionWant` splits the
+remaining source allowance between the other binders, the optional
+filter and the projection. It handles both sequence settings.
+`collectionDomainPlain` specializes the shared proof. A filtered
+set comprehension with a map inside a literal domain exercises
+the action-return case in `filteredDomain`. The integration audit
+verified 89 reports.
+
 ## Checkpoint 192, supply named literal children to the parent induction
 
 `literalBinderInputs` obtains `PatternHistory` and `DomainIH`

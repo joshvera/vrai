@@ -342,6 +342,24 @@ private theorem twoNamedChildren {st : St} {rs : RequestRoots st}
     simp only [List.mem_singleton,forall_eq]
     exact .atom .boolean trivial
 
+/-- The filter and the projection can write unrelated destinations.
+Observe even the map value inside a later set domain. -/
+private theorem filteredDomain {st : St} {rs : RequestRoots st}
+    {b start mid z : St} {n : Nat} {c : Cx} {raw result Φ Γ τ}
+    {sp loc pos inner key value : Span} {f e : SExpr}
+    {pat : _root_.Surface.Pattern} {bs prior rest : List SBinder}
+    (here : BodyExpr.ExprReached rs (checkDepth-6+2) b (.mk (.setOf e bs (some f)) sp)
+      (some rs.state) raw mid result z n Φ Γ c τ)
+    (enter : Check.enter.run b = .ok ((),start))
+    (split : bs = prior ++ .mk pat (.in_ (mapDomain pos inner key value)) loc :: rest) :
+    LiteralTree (fun p => c.wantAtRec c.unit p = none) (mapDomain pos inner key value) := by
+  have shallow : ¬ PendingWrite (checkDepth-6+4) := by unfold PendingWrite; decide
+  have idx := statementIndices here shallow
+  have path := BinderPath.collection (seq := false) (bs := bs) (g := some f) (e := e) (s := sp)
+    idx.1 idx.2 enter here.body
+  have read := statementReads here shallow (by simp) (by intro _ a miss; cases miss; rfl)
+  exact collectionDomainPlain here read path split (mapDomainTree _ _ _ _)
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -370,6 +388,7 @@ private theorem twoNamedChildren {st : St} {rs : RequestRoots st}
     ``expectedSingleDomain, ``expectedNamedDomain, ``guardedChoiceDomain,
     ``binderRecording, ``historyAtPrefix, ``listedAtPrefix,
     ``literalBinderInputs, ``namedLiteralChildren, ``twoNamedChildren,
+    ``binderDomainPlain, ``collectionWant, ``collectionDomainPlain, ``filteredDomain,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

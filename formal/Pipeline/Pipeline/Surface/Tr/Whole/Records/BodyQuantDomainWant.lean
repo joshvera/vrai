@@ -193,15 +193,47 @@ def DestinationReads (c : Cx) (b z : St) (root : SExpr) : Prop :=
         CommittedInterval (wantPolicy key.key) b z) →
     c.wantAtRec c.unit y.sp = none
 
-/-- The same child charge works at predicates and guards. The visit
-path bounds checker fuel independently of the source walk depth. -/
-theorem quantifiedDomainPlain {raw result Φ Γ τ}
-    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.quant q bs body) sp)
-      w raw mid result z n Φ Γ c τ)
-    (read : DestinationReads c b z (.mk (.quant q bs body) sp))
-    (path : BinderPath.Path d seq bs b mid (.mk (.quant q bs body) sp) start [.block body])
+/-- A selected domain can be preceded by the value in source order
+and followed by both filter and value in checker order. Discharge
+their calls independently of the protected literal's spans. -/
+theorem collectionWant {value : SExpr} {g : Option SExpr}
+    (mode : Slots.Mode) (fuel : d+4 ≤ checkDepth)
+    (path : BinderPath.Path d seq bs b mid (.mk (BinderVisit.collect seq value bs g) sp)
+      start (BinderVisit.result g value))
     (split : bs = prior ++ .mk pat (.in_ e) loc :: rest)
-    (tree : LiteralTree (fun _ => True) e) :
+    (tree : LiteralTree (fun _ => True) e)
+    (child : InsideValue a u e x post)
+    (room : Slots.Room x.sp (walk m (.expr (.mk (BinderVisit.collect seq value bs g) sp))) 1) :
+    let k := Slots.focus mode x.sp
+    Walks (wantPolicy k.key) k
+      (Check.exprAt (d+4) (.mk (BinderVisit.collect seq value bs g) sp) w) := by
+  let key := Slots.focus mode x.sp
+  have ok := wantPassive key.key
+  have values := wantValues key.key
+  have below : BodyExpr.Ordinary.Below (wantPolicy key.key) key.key (d+1) :=
+    fun j i le => BodyExpr.Ordinary.intrinsic ok values j i (by omega)
+  have calls := BlockCalls.ofBelow (k := key) below ok values
+  obtain ⟨away,others,j,tail⟩ := domainApart mode path split child room
+  refine Walks.exprAtClear values away (Walks.comprehension seq ok
+    (literalBinders calls split others tree) ?_ ?_)
+  · intro f eq
+    subst g
+    exact calls.expr _ (Nat.le_refl _) f _ (Slots.child.expr (d := j) (tail _ List.mem_cons_self))
+  · exact calls.expr _ (Nat.le_refl _) value _ (Slots.child.expr (d := j)
+      (tail _ (List.mem_append_right _ List.mem_cons_self)))
+
+/-- Project a destination through the actual domain visit. This
+step is independent of the checker calls after the binder list. -/
+theorem binderDomainPlain {raw result Φ Γ τ}
+    (here : BodyExpr.ExprReached rs (d+2) b root w raw mid result z n Φ Γ c τ)
+    (read : DestinationReads c b z root)
+    (path : BinderPath.Path d seq bs b mid root start xs)
+    (split : bs = prior ++ .mk pat (.in_ e) loc :: rest)
+    (tree : LiteralTree (fun _ => True) e)
+    (preserve : ∀ mode ⦃a u x post⦄, InsideValue a u e x post →
+      Slots.Room x.sp (walk (checkDepth-1) (.expr root)) 1 →
+      let key := Slots.focus mode x.sp
+      Walks (wantPolicy key.key) key (Check.exprAt (d+4) root w)) :
     LiteralTree (fun p => c.wantAtRec c.unit p = none) e := by
   subst bs
   obtain ⟨_,_,_,_,_,domain,part⟩ := path.atDomain
@@ -213,9 +245,21 @@ theorem quantifiedDomainPlain {raw result Φ Γ τ}
   intro y state child _
   apply read (slice.inside child)
   intro mode key active room
-  have walkHere := quantifiedWant (prior := prior) (rest := rest) (pat := pat) (loc := loc)
-    (w := w) mode (Nat.le_of_lt here.path.depth.1) path rfl tree child room
-  exact (walkHere full active).2
+  exact (preserve mode child room full active).2
+
+/-- The same child charge works at predicates and guards. The visit
+path bounds checker fuel independently of the source walk depth. -/
+theorem quantifiedDomainPlain {raw result Φ Γ τ}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.quant q bs body) sp)
+      w raw mid result z n Φ Γ c τ)
+    (read : DestinationReads c b z (.mk (.quant q bs body) sp))
+    (path : BinderPath.Path d seq bs b mid (.mk (.quant q bs body) sp) start [.block body])
+    (split : bs = prior ++ .mk pat (.in_ e) loc :: rest)
+    (tree : LiteralTree (fun _ => True) e) :
+    LiteralTree (fun p => c.wantAtRec c.unit p = none) e := by
+  apply binderDomainPlain here read path split tree
+  intro mode _ _ _ _ child
+  exact quantifiedWant mode (Nat.le_of_lt here.path.depth.1) path split tree child
 
 /-- At a predicate tail there is no initial-destination premise, even
 for a nested key or value. Take the actual domain visit and charge
@@ -281,5 +325,20 @@ theorem nonReturnReads {raw result Φ Γ τ}
     (shallow : ¬ PendingWrite (d+2)) (form : ¬ BodyExpr.Ordinary e) :
     DestinationReads c b z e := by
   exact statementReads here shallow (by simp) fun ordinary => (form ordinary).elim
+
+/-- Protect the selected domain at an arbitrary prefix, including
+under a filter. No separation within the literal is required. -/
+theorem collectionDomainPlain {value : SExpr} {g : Option SExpr} {raw result Φ Γ τ}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (BinderVisit.collect seq value bs g) sp)
+      w raw mid result z n Φ Γ c τ)
+    (read : DestinationReads c b z (.mk (BinderVisit.collect seq value bs g) sp))
+    (path : BinderPath.Path d seq bs b mid (.mk (BinderVisit.collect seq value bs g) sp)
+      start (BinderVisit.result g value))
+    (split : bs = prior ++ .mk pat (.in_ e) loc :: rest)
+    (tree : LiteralTree (fun _ => True) e) :
+    LiteralTree (fun p => c.wantAtRec c.unit p = none) e := by
+  apply binderDomainPlain here read path split tree
+  intro mode _ _ _ _ child
+  exact collectionWant mode (Nat.le_of_lt here.path.depth.1) path split tree child
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
