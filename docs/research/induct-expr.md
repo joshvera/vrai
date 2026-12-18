@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 200
+# F0019 expression induction, #440 checkpoint 201
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 201, operand gaps under skipped binary parents
+
+`VisitGap.noDirect` now excludes left and right operand gaps for
+Boolean and arithmetic chains even when the parent is skipped.
+The left leaf of a flattened arithmetic chain must belong to a
+skipped node. Each right operand uses the prefix exit and the
+recording mode of its own checker run. Typed chains remain separate.
+There are 19 open obligations.
 
 ### Checkpoint 200, checker depth at skipped visits
 
