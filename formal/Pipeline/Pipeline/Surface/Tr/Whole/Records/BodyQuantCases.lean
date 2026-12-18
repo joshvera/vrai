@@ -3,6 +3,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyQuantCalls
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantParent
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantEntries
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantProbe
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRhsSlots
 
 /-! F0019, #440. Connect quantified and collection values to the
 remaining branches of the shared reached expression induction. -/
@@ -1019,6 +1020,80 @@ theorem visitSurvives {v : Check.V}
     obtain ⟨history⟩ := BodyHistory.checkedHistory checked
     exact statementPath history selected site.path (.guard run (.here run))
 
+section PatternTables
+open BodyHistory BodyHistory.Slots BodyLayout
+open BodyLayout.PathVisit (owner inactiveOwner)
+variable {g : Graph} {model : String} {key : String}
+
+/-- A statement prefix can extend the lexical environment but returns
+to its original recording owner, including after a type annotation. -/
+private theorem statementTables {step tail xs Γ}
+    (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
+    (path : BodyStmt.StmtPath rs tail step d b xs n Γ c) :
+    b.within = some key → (b.inMono || b.synthetic) = false →
+      Vacant (some (key,none)) st := by
+  induction path with
+  | root entry _ =>
+    obtain ⟨_,q,pos,_,_,_,enter,_⟩ := BodyStmt.RhsSlots.selectedEntry history selected entry
+    cases enter
+    intro within off
+    have eq := Option.some.inj (within.symm.trans pos.owner)
+    subst key
+    exact tablesAt selected pos off
+  | @suffix d a t stmt _ _ _ _ _ _ _ _ head _ ih =>
+    have same : owner t = owner a := inactiveOwner fun {_} off h =>
+      (afterHead (act := step) (d := d) (stmt := stmt)
+        (child.stmt (d := d) fun live => (off live).elim) h head).1
+    obtain ⟨within,flags⟩ := Prod.mk.inj same
+    exact fun name plain => ih (within.symm.trans name) (flags.symm.trans plain)
+
+/-- A returned action value starts after the probe. A successful
+probe miss still restores the enclosing declaration's recording mode. -/
+private theorem boundaryTables (history : BodyHistory.History g model st)
+    (selected : BodyLimits.roots st = .ok rs) (root : BodyExpr.Boundary rs c d b e w) :
+    b.within = some key → (b.inMono || b.synthetic) = false →
+      Vacant (some (key,none)) st := by
+  cases root with
+  | predicate path | binding path | matching path => exact statementTables history selected path
+  | action action =>
+    cases action with
+    | guard path => exact statementTables history selected path
+    | returned path _ miss =>
+      obtain ⟨within,flags⟩ := Prod.mk.inj (probeOwner miss)
+      exact fun name plain =>
+        statementTables history selected path (within.symm.trans name) (flags.symm.trans plain)
+
+/-- The committed lift must actually supply the protected snapshot.
+As in VisitSite.input, a vacuous lift would also commit a snapshot
+with recording disabled. Its mode therefore agrees with the boundary. -/
+theorem nestedMode {x : SExpr}
+    (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
+    (root : BodyExpr.CallerBoundary rs c d b e w) (lift : BodyExpr.Nested d b e w x z) :
+    Mode.ofState z = Mode.ofState b := by
+  apply Classical.byContradiction
+  intro bad
+  have impossible : BodyExpr.Nested d b e w x {z with record := false} := by
+    refine ⟨lift.probe,lift.cost,?_⟩
+    intro i m _ _ start active room run
+    have snap := (lift.keep start active room run).2
+    have mode : Mode.ofState z = m := snap.1.mode
+    exact (bad (mode.trans start.mode.symm)).elim
+  obtain ⟨_,_,_,_,saved⟩ := root.committed history selected impossible
+  exact Bool.false_ne_true saved.active
+
+theorem nestedTables {x : SExpr}
+    (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
+    (root : BodyExpr.CallerBoundary rs c d b e w) (lift : BodyExpr.Nested d b e w x z)
+    (within : z.within = some key) (plain : (z.inMono || z.synthetic) = false) :
+    Vacant (some (key,none)) st := by
+  have mode := nestedMode history selected root lift
+  obtain ⟨_,_,site⟩ := root
+  exact boundaryTables history selected site
+    ((congrArg Mode.within mode).symm.trans within)
+    ((congrArg (fun m : Mode => m.instance_ || m.synthetic) mode).symm.trans plain)
+
+end PatternTables
+
 open BodyHistory.Slots in
 /-- An enclosed recording can survive both ways out of its parent
 even when expectedV changes the parent's state. The two protections
@@ -1054,11 +1129,14 @@ theorem savedInRuns {raw mid result Φ Γ τ} {x : SExpr} {post : St}
   have unit := (congrArg Mode.cur mode).trans (here.path.facts here.selected).caller
   have owner := Option.some.inj (key.symm.trans saved.owner)
   intro source
-  refine ⟨saved.active,committed.survives state unit.symm owner,?_⟩
-  intro off p _
-  change c.st.monoRes.get? (c.key,p) = none
-  rw [state,owner]
-  exact saved.noShadow off p
+  apply BodyLayout.Saved.ofCommitted (c := ⟨c,source⟩) (q := q) (x := x) _ _ owner.symm
+    (saved.unit.symm.trans unit)
+  · change Committed q x post c.st
+    rwa [state]
+  intro off
+  change Vacant (some (q.key,none)) c.st
+  rw [state]
+  exact nestedTables history here.selected root lift saved.owner off
 
 /-- If both wrappers finish at the same state, every protected
 recording lifts through either kind of enclosing visit. Recover the

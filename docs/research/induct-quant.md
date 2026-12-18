@@ -1,5 +1,18 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 187, retain pattern reservations through nested visits
+
+The shared `Saved` now includes `PatternFree`. `nestedMode` uses
+the committed lift to recover the recording mode of the enclosing
+statement. `nestedTables` follows that statement back to its actual
+selected entry, including the probe on an action return, to exclude
+specialized pattern records for an ordinary visit.
+
+`savedInRuns` feeds this guarantee into `Saved.ofCommitted`.
+`nestedProbe` now checks pattern freedom for a call inside two
+membership probes, whether or not inference succeeds. The integration
+audit verified 68 reports and both dispatch controls passed.
+
 ## Checkpoint 186, derive literal destination absence in action guards
 
 `guardWindow` retains the occurrence budget at the end of a
