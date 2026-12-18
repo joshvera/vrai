@@ -186,6 +186,69 @@ def Heads (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : Ty)
       (∃ a, r.cond (Γ.extend (c.temp "ms") σ) = .ok a) ∧
       ∃ b, Matching.Bound (fun Δ => trAt k .empty Δ r.cx τ e) r.lets (Γ.extend (c.temp "ms") σ) b
 
+/-- A direct head uses the recorded pattern check. An expanded head
+needs the same incoming scope and the exports of the original row. -/
+def Replay (q : ScanCx) (d : Nat) (u z : St) (original p : _root_.Surface.Pattern)
+    (t : Check.Ty) : Prop :=
+  (original = p → Guard.Lookups q.toCx d u p t) ∧
+  (original ≠ p → ∃ j start pat last, BodyExpr.Preserves u start ∧
+    (Check.patternAt j p t none).run start = .ok (pat,last) ∧
+    Guard.Lookups q.toCx j start p t ∧ BodyExpr.Exports last z)
+
+/-- Only a reached, scanned head requests a replay or a child term.
+The body sees the pattern's actual bindings and checker input. -/
+def OrderedChildren (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : Ty)
+    (n : Nat) (arms : List _root_.Surface.Arm) (d : Nat) (a : St)
+    (w : Option Check.Ty) (target : Check.Ty) : Prop :=
+  ∀ {p e k}, HeadAt Γ c t σ τ p e k n arms →
+    (∀ ps sp, p ≠ _root_.Surface.Pattern.mk (.or ps) sp) →
+    BodyLimits.pattern q false k t p = .ok () →
+    BodyLimits.Failure.expected 999 q k e = .ok () →
+    ∀ {original site u z hint}, _root_.Surface.Arm.mk original e site ∈ arms →
+      BodyLayout.ArmPlan.Alternative original p →
+      BodyExpr.RowAt d arms t target a w original e u z hint →
+      Replay q d u z original p t ∧
+      ∀ {r : PRes .empty} {y m},
+        matchPat .testing k c.deeper p t σ (fun _ => varAt (c.temp "ms") σ) = .ok r →
+        BodyExpr.Frame c.st z (letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx →
+        (Check.exprAt d e hint).run z = .ok (y,m) → BodyExpr.LayoutEq y.ty target →
+        ∃ b, trAt k .empty (letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx τ e = .ok b
+
+theorem orderedHeads (same : q.toCx = scanCx { c with met := none })
+    (fresh : BodyExpr.MatchScope c) (after : BodyExpr.Frame c.st a Γ c)
+    (schedule : BodyExpr.ArmSchedule d arms t s a w raw m)
+    (layout : lay c.st layDepth t = some σ)
+    (work : OrderedChildren q Γ c t σ τ n arms d a w raw.ty) :
+    Heads q Γ c t σ τ n arms := by
+  intro p e k reached single scan expected
+  obtain ⟨_,original,site,mem,choice⟩ := reached.source
+  obtain ⟨u,z,hint,row⟩ := schedule.atArm mem
+  obtain ⟨replay,child⟩ := work reached single scan expected mem choice row
+  obtain ⟨_,_,_,_,_,_,pre,_,entered⟩ := row.start
+  have start := (after.transport pre.restore).entered entered
+  have checked : ∃ j b pat last, BodyExpr.Preserves u b ∧
+      (Check.patternAt j p t none).run b = .ok (pat,last) ∧
+      Guard.Lookups q.toCx j b p t ∧ BodyExpr.Exports last z := by
+    by_cases eq : original = p
+    · subst original
+      obtain ⟨pat,run⟩ := row.pattern
+      exact ⟨d,u,pat,z,⟨rfl,rfl,rfl,rfl,rfl⟩,run,replay.1 rfl,
+        ⟨rfl,rfl,rfl,rfl,rfl,fun _ _ _ hit => ⟨_,hit⟩⟩⟩
+    exact replay.2 eq
+  obtain ⟨j,b,pat,last,preserve,test,look,exported⟩ := checked
+  let v : Open .empty σ := fun _ => varAt (c.temp "ms") σ
+  obtain ⟨r,hit,ok⟩ := Guard.checked q.toCx j test look (c := c.deeper) (v := v)
+    (by rw [same]; rfl) (by rw [same]; rfl) (by rw [same]; exact layout)
+    (BodyExpr.msProtected c) Guard.variableRead scan
+  have read : Γ.extend (c.temp "ms") σ (c.temp "ms") = some σ := by simp [TyEnv.extend]
+  obtain ⟨post,_⟩ := ok.post ((start.transport preserve).matchScope (σ := σ) fresh)
+    fresh.separate fresh.spare.deeper
+  have out := exported.frame post
+  obtain ⟨y,lastBody,run,aligned⟩ := row.body
+  refine ⟨r,hit,ok.test read,BodyExpr.boundLets (ok.ready read) (child hit ?_ run aligned)⟩
+  exact ⟨out.scope,ok.state.trans after.finalState,out.unit,out.owner,out.recording,
+    row.mode.trans start.ordinary⟩
+
 private theorem headScan {p : _root_.Surface.Pattern} {sp}
     (same : q.toCx = scanCx { c with met := none })
     (single : ∀ ps pos, p ≠ .mk (.or ps) pos)
@@ -266,10 +329,10 @@ private theorem tableAgreement (same : q.toCx = scanCx { c with met := none }) :
 
 /-- Ordered arms require only the scanned pattern and its scoped body.
 Flat arms require the bodies at the selected payload projections. -/
-def Branches (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : Ty)
-    (k : Nat) (arms : List _root_.Surface.Arm) (s : Span) : Prop :=
+def Branches (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (τ : Ty)
+    (k : Nat) (arms : List _root_.Surface.Arm) (s : Span) (onRetry : Prop) : Prop :=
   let retry := ordered q s t (k+1) arms
-  (retry.run 999 q false t = .ok () → Heads q Γ c t σ τ (k+1) arms) ∧
+  (retry.run 999 q false t = .ok () → onRetry) ∧
   ∀ {cs pts}, c.ctorInfo t = .ok cs → BodyExpr.Payloads c cs pts →
     flatNames c t arms = true → BodyLimits.ctors q t ≠ [] →
     (BodyLayout.ArmPlan.flat q k arms retry (BodyLimits.ctors q t)).run 999 q false t = .ok () →
@@ -280,7 +343,7 @@ theorem dispatch {term : Tm .empty Γ σ}
     (visible : c.st.opaqueTys = [])
     (layout : lay c.st layDepth t = some σ)
     (ok : (BodyLayout.ArmPlan.plan q s false t (n+1) arms).run 999 q false t = .ok ())
-    (branches : Branches q Γ c t σ τ n arms s) :
+    (branches : Branches q Γ c t τ n arms s (Heads q Γ c t σ τ (n+1) arms)) :
     BodyExpr.ArmPlan .empty Γ c t τ n arms term := by
   have table := tableAgreement (t := t) same
   unfold BodyLayout.ArmPlan.plan at ok
@@ -328,17 +391,21 @@ The arm translation can use both the actual schedule and the recorded
 windows in source order, even for a context-dependent first arm. -/
 def Inputs (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr)
     (arms : List _root_.Surface.Arm) (s : Span) (w : Option Check.Ty) (τ : Ty) : Prop :=
-  ∀ {q : ScanCx} {y a r m σ}, BodyExpr.MatchScope c → BodyExpr.Frame c.st b Γ c →
+  ∀ {q : ScanCx} {y a r m σ v z},
+    (Check.exprAt (d+3) (.mk (.match_ x arms) s) w).run b = .ok (v,z) →
+    RhsIndices b w → RhsSlots c b z (.mk (.match_ x arms) s) →
+    BodyExpr.MatchScope c → BodyExpr.Frame c.st b Γ c →
     BodyExpr.Frame c.st a Γ c →
     (Check.exprAt d x none).run b = .ok (y,a) →
     BodyExpr.ArmSchedule d arms y.ty s a w r m →
     q.toCx = scanCx { c with met := none } →
     visit 999 q (n-1) (.value x) = .ok () →
     lay c.st layDepth y.ty = some σ →
+    ArmVisits c b m x s arms →
+    (BodyLayout.ArmPlan.plan q x.sp false y.ty (n-1) arms).run 999 q false y.ty = .ok () →
     ∃ term, tr (n-1) .empty Γ c x = .ok ⟨σ,term⟩ ∧
-      (ArmVisits c b m x s arms →
-       (BodyLayout.ArmPlan.plan q x.sp false y.ty (n-1) arms).run 999 q false y.ty = .ok () →
-       Branches q Γ c y.ty σ τ (n-2) arms x.sp)
+      Branches q Γ c y.ty τ (n-2) arms x.sp
+        (OrderedChildren q Γ c y.ty σ τ (n-2+1) arms d a w r.ty)
 
 theorem rhsMatch (fresh : c.met = none) (scope : BodyExpr.MatchScope c)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
@@ -380,10 +447,11 @@ theorem rhsMatch (fresh : c.met = none) (scope : BodyExpr.MatchScope c)
     have marked : BodyExpr.MatchScope { c with met := mark } :=
       ⟨scope.active,scope.separate,scope.spare,scope.self,scope.locals,scope.flat⟩
     have after := caller.transport (BodyExpr.exprPreserves first)
-    obtain ⟨term,child,branches⟩ := children marked caller after first schedule scanner pass layout
-    have work := branches all plan
+    obtain ⟨term,child,work⟩ :=
+      children run valid slots marked caller after first schedule scanner pass layout all plan
     rw [show n-charge c s-1 = n-charge c s-2+1 by omega] at child plan
-    have armsOk := dispatch (term := term) scanner tables.visible layout plan work
+    have armsOk := dispatch (term := term) scanner tables.visible layout plan
+      ⟨fun retry => orderedHeads scanner marked after schedule layout (work.1 retry),work.2⟩
     rw [show n-charge c s = n-charge c s-2+2 by omega]
     exact translate (c := { c with met := mark }) skip
       (BodyExpr.collectionRead (cx := c) result) checked child armsOk

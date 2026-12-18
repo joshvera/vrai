@@ -594,6 +594,14 @@ fuel. The gate checks a wildcard followed by a negation at four fuel.
 Replacing the wildcard with a conditional test reaches the negation
 and raises the minimum to seven.
 
+`orderedHeads` selects the original checker row, restores its prefix
+and enters the arm scope. Given the pattern replay, it derives the
+condition read, sequential binding reads and the frame at the body's
+checker input. The remaining child supplies `trAt` there. The gate
+checks all four Boolean pairs with `(true, ms) | (ms, true)` and a
+wildcard fallback. The two alternatives read different fields through
+one source name.
+
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.
