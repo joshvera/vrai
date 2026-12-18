@@ -28,7 +28,7 @@ theorem predicatePlan (selected : BodyLimits.roots st = .ok rs)
          ∀ name, BodyBindings.SameRead u m c.deeper r.cx (BodyBindings.origins p) name) := by
   have start : BodyStmt.BeforeRhs (p := p) false d b ann e w z := annotation
   obtain ⟨σ,term,name,pattern⟩ := children.translate (step := false) (d := d) (j := k)
-    selected laws site start expr binding
+    selected site start expr binding
   refine ⟨σ,term,?_⟩
   by_cases simple : Simple p
   · obtain ⟨x,path,pos,eq⟩ := simple

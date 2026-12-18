@@ -176,6 +176,73 @@ theorem recordLayout {id : Nat} {name : String} {fs : List Check.Field}
   simp only [clear,List.contains_nil,Bool.false_eq_true,↓reduceIte,decl] at layout
   exact layout
 
+/-- Resolve the stored or derived branch before inspecting the
+conversion. A stored field retains the exact receiver run, declaration
+and scan budget for the translator's recursive call. -/
+theorem Visit.fieldBranch (here : Visit rs (d+1) b (.mk (.field e f) s)
+    w raw mid result after fuel Γ c τ) (selected : BodyLimits.roots st = .ok rs)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.field e f) s))) :
+    DerivedRun d b e f raw mid ∨
+    ∃ v id name, ∃ fs : List Check.Field, ∃ fd k,
+      (Check.exprAt d e none).run b = .ok (v,mid) ∧ v.ty = .def_ id ∧
+      c.tyAtRec c.unit e.sp = some (.def_ id) ∧
+      c.st.types[id]? = some ⟨name,.struct fs⟩ ∧
+      fs.find? (·.name == f.text) = some fd ∧ fd.ty = raw.ty ∧
+      c.resAtRec c.unit f.span = none ∧ n - BodyLimits.Failure.charge c s = k+2 ∧
+      Scanned (depth-1) (scanCx c) k (.value e) := by
+  obtain ⟨v,u,id,name,fs,run,ty,row,stored|⟨miss,key,lookup,note⟩⟩ := fieldRun here.body
+  case inr => exact .inl ⟨_,_,_,_,_,_,run,ty,row,miss,lookup,note⟩
+  obtain ⟨fd,hit,eq,rfl⟩ := stored
+  have read := here.operandRead selected trivial run (fun slot => slot.field)
+  have base := read.trans (congrArg some ty)
+  have regular : BodyLimits.Failure.immediate c e = false := by
+    simp only [BodyLimits.Failure.immediate,BodyLimits.typed,base]
+  have decl := ((here.tables selected).rows id (Array.getElem?_eq_some_iff.mp row).1).trans row
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    have empty := (fieldResolution scan).2.2 base decl hit
+    obtain ⟨k,cost,test⟩ := fieldBudget scan empty regular
+    exact .inr ⟨v,id,name,fs,fd,k,run,ty,base,decl,hit,eq,empty,cost,test⟩
+
+/-- The same declaration index projects a plain field and the
+recursive call that has already marked this conversion. Only the
+receiver translation observes the marker. -/
+theorem Visit.projectStored {id name} {fs : List Check.Field} {fd σ k}
+    {mark : Option (Nat × Nat × Nat)}
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (base : c.tyAtRec c.unit e.sp = some (.def_ id))
+    (decl : c.st.types[id]? = some ⟨name,.struct fs⟩)
+    (hit : fs.find? (·.name == f.text) = some fd) (eq : fd.ty = raw.ty)
+    (layout : Front.lay c.st Front.layDepth (.def_ id) = some σ)
+    (child : ∃ term, trAt (k+1) Φ Γ {c with met := mark} σ e = .ok term) :
+    ∃ a, tr (k+2) Φ Γ {c with met := mark} (.mk (.field e f) s) = .ok ⟨τ,a⟩ := by
+  obtain ⟨safe,fields,tuple⟩ := recordLayout here decl layout
+  obtain ⟨j,index,item⟩ := storedIndex hit
+  obtain ⟨ts,t,rfl,mapped,slot,field⟩ := BodyExpr.projectionLayout tuple item
+  rw [eq,here.finalState,here.rawLayout] at field
+  cases field
+  obtain ⟨term,ok⟩ := child
+  obtain ⟨a,proj⟩ := BodyExpr.fieldAt slot term
+  have checked : c.checkTy e.sp = .ok (.def_ id) := by rw [Cx.checkTy,base]; rfl
+  have rows := (mappedFields fs).trans mapped
+  refine ⟨a,?_⟩
+  rcases skip with plain | rfl
+  · exact storedField plain checked safe fields rows index ok proj
+  let cx := {c with met := some (c.unit,s.lo,s.hi)}
+  change cx.checkTy e.sp = .ok (.def_ id) at checked
+  change readsHandler cx (.def_ id) = .ok () at safe
+  change cx.structFields (.def_ id) = .ok fs at fields
+  change fs.mapM (cx.lay ·.ty) = .ok ts at rows
+  change trAt (k+1) Φ Γ cx _ e = .ok term at ok
+  change tr (k+2) Φ Γ cx _ = _
+  rw [tr.eq_def]
+  have marked : (cx.met != some (cx.unit,s.lo,s.hi)) = false := by simp [cx]
+  simp only [marked,Bool.false_eq_true,↓reduceIte,Bind.bind,Except.bind,checked,safe,
+    fields,rows,index,ok,proj]
+  split <;> rfl
+
 /-- At a stored field, the successful scan rules out a stray resolution.
 Project the first matching declaration from the actual operand layout. -/
 theorem scannedField (selected : BodyLimits.roots st = .ok rs)
@@ -189,35 +256,80 @@ theorem scannedField (selected : BodyLimits.roots st = .ok rs)
       Scanned (depth-1) (scanCx c) (n-2) (.value e) →
       BodyExpr.Ready (n-2) Φ Γ c e σ) :
     BodyExpr.Ready n Φ Γ c (.mk (.field e f) s) τ := by
-  obtain ⟨v,u,id,name,fs,run,ty,row,stored|⟨miss,key,lookup,note⟩⟩ := fieldRun here.body
-  case inr => exact derived ⟨_,_,_,_,_,_,run,ty,row,miss,lookup,note⟩
-  obtain ⟨fd,hit,eq,rfl⟩ := stored
-  have read := here.operandRead selected trivial run (fun slot => slot.field)
-  have base := read.trans (congrArg some ty)
-  have regular : BodyLimits.Failure.immediate c e = false := by
-    simp only [BodyLimits.Failure.immediate,BodyLimits.typed,base]
-  have decl := ((here.tables selected).rows id (Array.getElem?_eq_some_iff.mp row).1).trans row
-  cases depth with
-  | zero => contradiction
-  | succ depth =>
-    have empty := (fieldResolution scan).2.2 base decl hit
-    obtain ⟨k,rfl,test⟩ := fieldValue scan plain empty regular
-    have path : ValuePath rs Γ c d b e none (fuel-2) :=
-      .field (f := f) (s := s) (w := w)
-        (by rw [Nat.sub_add_cancel (by omega : 2 ≤ fuel)]; exact here.path) plain empty
-    obtain ⟨i,p,m,σ,dep,sub⟩ := here.operand path run (by rw [Cx.checkTy,read]; rfl) test
-    have layout : Front.lay c.st Front.layDepth (.def_ id) = some σ := by
-      rw [here.finalState,← ty]; exact sub.layout
-    obtain ⟨safe,fields,tuple⟩ := recordLayout here decl layout
-    obtain ⟨j,index,item⟩ := storedIndex hit
-    obtain ⟨ts,t,rfl,mapped,slot,field⟩ := BodyExpr.projectionLayout tuple item
-    rw [eq,here.finalState,here.rawLayout] at field
-    cases field
-    obtain ⟨term,ok⟩ := (child (by omega) dep sub test).2
-    obtain ⟨_,proj⟩ := BodyExpr.fieldAt slot term
-    have checked : c.checkTy e.sp = .ok (.def_ id) := by rw [Cx.checkTy,base]; rfl
-    exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
-      ⟨_,storedField plain checked safe fields ((mappedFields fs).trans mapped) index ok proj⟩
+  rcases here.fieldBranch selected scan with call |
+    ⟨v,id,name,fs,fd,k,run,ty,base,decl,hit,eq,empty,cost,test⟩
+  · exact derived call
+  simp only [BodyLimits.Failure.charge,plain,Option.isSome_none,Bool.false_eq_true,
+    ↓reduceIte,Nat.sub_zero] at cost
+  subst n
+  have read := base.trans (congrArg some ty.symm)
+  have path : ValuePath rs Γ c d b e none (fuel-2) :=
+    .field (f := f) (s := s) (w := w)
+      (by rw [Nat.sub_add_cancel (by omega : 2 ≤ fuel)]; exact here.path) plain empty
+  obtain ⟨i,p,m,σ,dep,sub⟩ := here.operand path run (by rw [Cx.checkTy,read]; rfl) test
+  have layout : Front.lay c.st Front.layDepth (.def_ id) = some σ := by
+    rw [here.finalState,← ty]; exact sub.layout
+  exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
+    (here.projectStored (mark := c.met) (.inl plain) base decl hit eq layout
+      (child (by omega) dep sub test).2)
+
+/-- A projection checks its receiver without an expected type. Keep
+the checked value and exact output state together with the receiver
+scan, including when the parent conversion has consumed a step. -/
+structure ProjectionBase (c : Cx) (d : Nat) (b : St) (e : SExpr) (v : V) (mid : St)
+    (depth k : Nat) (σ : Ty) : Prop where
+  run : (Check.exprAt d e none).run b = .ok (v,mid)
+  read : c.tyAtRec c.unit e.sp = some v.ty
+  scan : Scanned depth (scanCx c) k (.value e)
+  layout : Front.lay c.st Front.layDepth v.ty = some σ
+
+theorem projectionBase {v : V}
+    (run : (Check.exprAt d e none).run b = .ok (v,mid))
+    (read : c.tyAtRec c.unit e.sp = some v.ty)
+    (scan : Scanned depth (scanCx c) n (.value e)) :
+    ∃ σ, ProjectionBase c d b e v mid depth n σ := by
+  obtain ⟨a,same,job,_⟩ := contextOf (scanCx c)
+  obtain ⟨σ,layout⟩ := BodyExpr.siteLayout (scannedValueSite same ((job _ _ _).mpr scan)) read
+  exact ⟨σ,run,read,scan,layout⟩
+
+/-- The operand of a converted component may itself have a
+destination. Preserve the marker and its actual smaller scan. -/
+theorem Visit.markedComponent {j pos dst}
+    (here : Visit rs (d+1) b (.mk (.component e j pos) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : Scanned depth (scanCx c) (n+1) (.value (.mk (.component e j pos) s)))
+    (hit : c.wantAtRec c.unit s = some dst)
+    (child : ∀ {v σ cs}, ProjectionBase c d b e v mid (depth-1) (n-2) σ →
+      v.ty = .tuple cs → cs[j]? = some raw.ty →
+      ∃ term, trAt (n-2+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ e = .ok term) :
+    ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.component e j pos) s) =
+      .ok ⟨τ,a⟩ := by
+  obtain ⟨v,cs,k,run,ty,item,read,cost,test⟩ := here.componentBranch selected scan
+  simp [BodyLimits.Failure.charge,hit] at cost
+  subst n
+  obtain ⟨σ,base⟩ := projectionBase run read test
+  exact here.projectComponent (.inr rfl) (read.trans (congrArg some ty)) item
+    (ty ▸ base.layout) (child base ty item)
+
+/-- A converted stored field only needs the expected-layout
+translation of the smaller receiver under this exact marker. -/
+theorem Visit.markedField {dst}
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : Scanned depth (scanCx c) (n+1) (.value (.mk (.field e f) s)))
+    (hit : c.wantAtRec c.unit s = some dst)
+    (child : ∀ {v σ id}, ProjectionBase c d b e v mid (depth-1) (n-2) σ → v.ty = .def_ id →
+      ∃ term, trAt (n-2+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ e = .ok term) :
+    DerivedRun d b e f raw mid ∨
+      ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.field e f) s) = .ok ⟨τ,a⟩ := by
+  rcases here.fieldBranch selected scan with call |
+    ⟨v,id,name,fs,fd,k,run,ty,base,decl,found,eq,_,cost,test⟩
+  · exact .inl call
+  simp [BodyLimits.Failure.charge,hit] at cost
+  subst n
+  obtain ⟨σ,receiver⟩ := projectionBase run (base.trans (congrArg some ty.symm)) test
+  exact .inr (here.projectStored (.inr rfl) base decl found eq (ty ▸ receiver.layout)
+    (child receiver ty))
 
 /-- The actual receiver slot in the checked scope supplies the
 variable, even when the source receiver has no corresponding local. -/

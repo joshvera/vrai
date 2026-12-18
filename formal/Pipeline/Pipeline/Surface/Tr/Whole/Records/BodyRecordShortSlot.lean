@@ -98,15 +98,7 @@ theorem RecordScan.readVar {name : String} {v : Var}
     · rw [nat] at layout
       change Except.ok (ε := String) Ty.int = .ok τ at layout
       cases layout
-      obtain ⟨y,temp⟩ := freshRead (Φ := Φ) (Γ := Γ) (τ := .int) (c.temp "n")
-      have ok : ∃ a, toNat (c.temp "n") term = .ok a := by
-        unfold toNat
-        split
-        · split
-          · exact ⟨_,rfl⟩
-          · rw [temp]; exact ⟨_,rfl⟩
-        · rw [temp]; exact ⟨_,rfl⟩
-      obtain ⟨a,ok⟩ := ok
+      obtain ⟨a,ok⟩ := natField (c.temp "n") term
       exact ⟨a,by simp [natDest,nat,read,ok,Bind.bind,Except.bind,pure,Except.pure,Tm.at?,Tm.cast]⟩
     have no : natDest f.ty = .ok false := by
       generalize f.ty = ty at nat ⊢

@@ -53,6 +53,8 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordConversion
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordInduction
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordShortSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScanCases
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordWant
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLets
@@ -1789,6 +1791,379 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1)) :
     ∃ term, tr n Φ Γ c (.mk (.struct p args gs base) s) = .ok ⟨τ,term⟩ :=
   (here.orderedStruct (Φ := Φ) roots plain fits scan smaller).1
+
+-- A direct body using the span rules out an ordinary type beneath
+-- a keyed struct type, regardless of whether a conversion was written.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b p args gs base s w raw mid result after fuel Γ c τ}
+    (here : Visit rs d b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (specific : c.st.monoTy.get? (c.key,c.unit,s.lo,s.hi) ≠ none)
+    (direct : ¬ BodyExpr.DirectApart c.st c.unit s) :
+    c.st.tyAt.get? (c.unit,s.lo,s.hi) = none := by
+  apply Classical.byContradiction
+  exact fun ordinary => direct (here.typeOverlap roots trivial specific ordinary).apart
+
+-- A nominal type cannot support a conversion in its own table.
+-- Integer narrowing and an in-place Nat rewrite remain allowed.
+example : ¬ CoveredWant (some (.def_ 3)) (some .nat) false := by
+  intro h
+  obtain ⟨_,eq,ok⟩ := h (by decide)
+  cases eq
+  obtain ⟨_,_,pair⟩ := ok rfl
+  exact nominalSource pair.source
+example : CoveredWant (some .int) (some .nat) false :=
+  fun _ => ⟨_,rfl,fun _ => ⟨_,rfl,.inr ⟨rfl,rfl⟩⟩⟩
+example : CoveredWant (some .nat) (some .nat) false :=
+  fun _ => ⟨_,rfl,fun _ => ⟨_,rfl,.inl ⟨rfl,rfl⟩⟩⟩
+
+-- A flattened conditional cannot turn an existing ordinary
+-- conversion into a clean nominal conversion.
+example {s : Check.St} {sp : Span} {id : Nat} (h : ConversionSources s)
+    (hit : s.wantAt.get? (s.cur,sp.lo,sp.hi) ≠ none) :
+    (s.afterType .expression none sp (.def_ id)).contains
+      (.expression,none,s.cur,sp.lo,sp.hi) = true := by
+  have post := h.joinPlain (sp := sp) (t := .def_ id)
+  obtain ⟨_,read,allow⟩ := post.1 _ hit
+  dsimp only at read
+  rw [Std.HashMap.get?_insert,ite_eq_left (beq_self_eq_true _)] at read
+  cases read
+  cases clean : (s.afterType .expression none sp (.def_ id)).contains
+      (.expression,none,s.cur,sp.lo,sp.hi)
+  · obtain ⟨_,_,pair⟩ := allow clean
+    exact (nominalSource pair.source).elim
+  · rfl
+
+-- Membership can stop after the inner probe, before any expected
+-- value is checked. A successful destination write has a source.
+example {s b z : Check.St} {d x w v}
+    (h : ConversionSources s)
+    (body : (Check.exprBodyAt d x w).run b = .ok (v,s))
+    (probe : (Check.exprInnerAt (d+1) x w).run b = .ok (v,z)) :
+    BodyExpr.CoercionsTyped z := (h.inner body probe).typed
+
+-- A nominal struct at a direct expression span cannot meet any
+-- recorded destination. The checker history supplies both tables.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b p args gs base s w raw mid result after fuel Γ c τ id}
+    (here : Visit rs d b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (ty : raw.ty = .def_ id)
+    (direct : ¬ BodyExpr.DirectApart c.st c.unit s) :
+    c.wantAtRec c.unit s = none := by
+  apply Classical.byContradiction
+  exact fun hit => direct (here.nominalOverlap roots trivial here.conversionSources ty hit).apart
+
+-- The spread need not be a variable. Even a matching instance
+-- destination at this span cannot have supplied the conversion.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b p args gs base s w raw mid result after fuel Γ c τ depth n t}
+    (here : Visit rs (d+1) b (.mk (.struct p args gs (some base)) s)
+      w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+      (.value (.mk (.struct p args gs (some base)) s)))
+    (hit : c.st.monoWant.get? (c.key,c.unit,s.lo,s.hi) = some t) : False := by
+  have present : c.wantAtRec c.unit s ≠ none := by rw [Cx.wantAtRec,hit]; simp
+  exact Option.some_ne_none _ (hit.symm.trans (here.structConversion roots scan present).2.1)
+
+-- Preservation of just one ordinary observation at this visit is
+-- sufficient, even for a named payload with no spread.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b p args gs s w raw mid result after fuel Γ c τ depth n g model}
+    (here : Visit rs (d+1) b (.mk (.struct p args gs none) s)
+      w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+      (.value (.mk (.struct p args gs none) s)))
+    {h : BodyHistory.History g model st} (ph : BodyHistory.Phases h)
+    (same : ph.drained.tyAt.get? (c.unit,s.lo,s.hi) = h.source.tyAt.get? (c.unit,s.lo,s.hi) ∨
+      ph.drained.wantAt.get? (c.unit,s.lo,s.hi) = h.source.wantAt.get? (c.unit,s.lo,s.hi)) :
+    c.wantAtRec c.unit s = none := by
+  apply Classical.byContradiction
+  intro hit
+  obtain ⟨_,_,_,changed,also⟩ := here.structInterval roots scan hit ph
+  exact same.elim changed also
+
+-- The type frame alone covers clean literals and both spread paths.
+-- The conversion table need not be supplied by the caller.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b p args gs base s w raw mid result after fuel Γ c τ depth n}
+    (here : Visit rs (d+1) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (types : OrdinarySlotFrame st (fun z u sp => z.tyAt.get? (u,sp.lo,sp.hi)))
+    (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.struct p args gs base) s)))
+    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx d) :
+    ∃ term, tr n Φ Γ c (.mk (.struct p args gs base) s) = .ok ⟨τ,term⟩ :=
+  (here.scannedStruct (Φ := Φ) roots (.inl types) fits scan smaller).1
+
+-- At the induction boundary the caller supplies neither a proof
+-- of conversion absence nor translations of any field or spread.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b p args gs base s w raw mid result after fuel Γ c τ depth n}
+    (here : Visit rs (d+1) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (laws : ScanCases rs Φ)
+    (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.struct p args gs base) s))) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ :=
+  laws.translate roots here fits scan
+
+-- A nominal field cannot acquire a conversion from the ordinary
+-- table when its intrinsic type comes from the instance table.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e field s w raw mid result after fuel Γ c τ id}
+    (here : Visit rs d b (.mk (.field e field) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (ty : raw.ty = .def_ id) : c.wantAtRec c.unit s = none := by
+  apply Classical.byContradiction
+  intro hit
+  exact nominalSource (here.convertible roots trivial frames hit (here.readDef roots trivial ty))
+
+-- A component may have a conversion. Recover its actual source
+-- without assuming that its type or destination is nominal.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e i atSpan s w raw mid result after fuel Γ c τ}
+    (here : Visit rs d b (.mk (.component e i atSpan) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (hit : c.wantAtRec c.unit s ≠ none) :
+    ∃ t, c.checkTy s = .ok t ∧ ConversionSource t :=
+  here.conversionRead roots frames hit trivial
+
+-- Sequence elements cannot convert in place, even if needsCoerce
+-- recurses into their types. A range, on the other hand, can narrow.
+example : Check.needsCoerce (.seq .int) (.seq .nat) = true := by rfl
+example : ¬ ConversionPair (.seq .int) (.seq .nat) := by
+  intro pair
+  have no := pair.compatible
+  contradiction
+example {lo hi dst} (pair : ConversionPair (.range lo hi) dst) : dst = .nat :=
+  pair.narrow (w := .nat) rfl
+
+-- The source alone cannot validate a recorded destination.
+example : ¬ CoveredWant (some .int) (some .bool) false := by
+  intro h
+  obtain ⟨_,typed,allow⟩ := h (by decide)
+  cases typed
+  obtain ⟨_,eq,pair⟩ := allow rfl
+  cases eq
+  have bad := pair.compatible
+  contradiction
+
+-- An ordinary type read excludes a destination from another table.
+example {c : Cx} {s : Span} {src dst}
+    (valid : ConversionSources c.st) (site : BodyLimits.site c s = .ok ())
+    (read : c.checkTy s = .ok src) (hit : c.wantAtRec c.unit s = some dst)
+    (ordinary : c.st.monoTy.get? (c.key,c.unit,s.lo,s.hi) = none) :
+    Check.compatible src dst = true :=
+  ((valid.pairOrCrossed site read hit).resolve_right fun cross => cross.1 ordinary).compatible
+
+-- No expected type or destination layout is supplied by the
+-- caller, even for a projection used as an operand.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e field s raw mid result after fuel Γ c τ dst}
+    (here : Visit rs d b (.mk (.field e field) s) none raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (hit : c.wantAtRec c.unit s = some dst) :
+    Front.lay c.st Front.layDepth dst = some τ := by
+  obtain ⟨_,_,_,layout⟩ := here.destination roots trivial frames hit
+  exact layout
+
+-- A nested tuple conversion works at the recovered layout without
+-- supplying a second scan or an independent compatibility hypothesis.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e field s w raw mid result after fuel Γ c τ}
+    (here : Visit rs d b (.mk (.field e field) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (hit : c.wantAtRec c.unit s = some (.tuple [.option .nat,.bool])) (a : Tm Φ Γ τ) :
+    ∃ src term, c.tyAtRec c.unit s = some src ∧
+      natMeet c src (.tuple [.option .nat,.bool]) ⟨τ,a⟩ = .ok ⟨τ,term⟩ := by
+  obtain ⟨src,stored,_,_,parts⟩ := here.conversionParts roots trivial frames hit
+  obtain ⟨term,ok⟩ := parts.meet a
+  exact ⟨src,term,stored,ok⟩
+
+-- The first visit of a converted field cannot be mistaken for the
+-- recursive call that is already processing its conversion.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e field s w raw mid result after fuel Γ c τ}
+    (here : Visit rs d b (.mk (.field e field) s) w raw mid result after fuel Γ c τ) :
+    (c.met != some (c.unit,s.lo,s.hi)) = true := by
+  rw [here.path.unmarked]
+  rfl
+
+-- The scalar conversion of a field uses one translation step and
+-- recovers its integer layout from the destination.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e field s w raw mid result after fuel Γ c τ n}
+    (here : Visit rs d b (.mk (.field e field) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (hit : c.wantAtRec c.unit s = some .nat)
+    (inner : ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)}
+      (.mk (.field e field) s) = .ok ⟨τ,a⟩) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.field e field) s) τ :=
+  here.converted roots trivial frames hit inner
+
+-- The component case uses the operand scan and recovers the outer
+-- conversion and the trAt result without the generic marked callback.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e i pos s w raw mid result after fuel Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.component e i pos) s)
+      w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (laws : ScanCases rs Φ)
+    (fits : n+1 ≤ fuel) (hit : c.wantAtRec c.unit s = some dst)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1)
+      (.value (.mk (.component e i pos) s)))
+    (go : SmallerValues rs Φ Γ c d) :
+    ∃ a, trAt (n+2) Φ Γ c τ (.mk (.component e i pos) s) = .ok a := by
+  have inner := laws.component roots here fits scan hit go
+  exact (here.converted (Φ := Φ) roots trivial laws.frames hit inner).2
+
+-- A converted stored field spends three units before the receiver.
+example {c : Cx} {s : Span} {e : SExpr} {f : Ident} {d n dst}
+    (scan : BodyLimits.Scanned (d+1) (BodyStmt.scanCx c) (n+1)
+      (.value (.mk (.field e f) s)))
+    (stored : c.resAtRec c.unit f.span = none)
+    (regular : BodyLimits.Failure.immediate c e = false)
+    (hit : c.wantAtRec c.unit s = some dst) :
+    ∃ k, n = k+2 ∧ BodyLimits.Scanned d (BodyStmt.scanCx c) k (.value e) := by
+  simpa [BodyLimits.Failure.charge,hit] using fieldBudget scan stored regular
+
+-- No regularity or resolution assumption is needed on the stored
+-- branch of a converted visit.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e field s w raw mid result after fuel Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.field e field) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (hit : c.wantAtRec c.unit s = some dst)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.field e field) s))) :
+    DerivedRun d b e field raw mid ∨
+      ∃ k, n = k+3 ∧ c.resAtRec c.unit field.span = none ∧
+        BodyLimits.Scanned (depth-1) (BodyStmt.scanCx c) k (.value e) := by
+  rcases here.fieldBranch roots scan with call |
+    ⟨_,_,_,_,_,k,_,_,_,_,_,_,empty,cost,child⟩
+  · exact .inl call
+  simp [BodyLimits.Failure.charge,hit] at cost
+  exact .inr ⟨k,by omega,empty,child⟩
+
+-- A marked stored projection only requires the underlying receiver.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e f s w raw mid result after fuel Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1) (.value (.mk (.field e f) s)))
+    (hit : c.wantAtRec c.unit s = some dst) (stored : ¬ DerivedRun d b e f raw mid)
+    (child : ∀ {v σ id}, ProjectionBase c d b e v mid (depth-1) (n-2) σ → v.ty = .def_ id →
+      ∃ term, trAt (n-2+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ e = .ok term) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.field e f) s) τ :=
+  here.converted roots trivial frames hit
+    ((here.markedField roots scan hit child).resolve_left stored)
+
+-- Changing the parent marker cannot expose a conversion for a
+-- nominal receiver, even if the receiver is a computed value.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e f s w raw mid result after fuel Γ c τ depth k v σ id}
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (base : ProjectionBase c d b e v mid depth k σ) (ty : v.ty = .def_ id) :
+    ({c with met := some (c.unit,s.lo,s.hi)} : Cx).wantAtRec c.unit e.sp = none :=
+  here.receiverPlain roots frames base ty
+
+-- The declared stored self field needs no projection or receiver IH.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x f s w raw mid result after fuel Γ c τ depth n id name fs fd}
+    (here : Visit rs (d+1) b (.mk (.field (.mk .selfValue x) f) s)
+      w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+      (.value (.mk (.field (.mk .selfValue x) f) s)))
+    (hit : c.wantAtRec c.unit s = some .nat) (owner : b.body.selfTy = .def_ id)
+    (row : b.types[id]? = some ⟨name,.struct fs⟩) (stored : fs.find? (·.name == f.text) = some fd) :
+    BodyExpr.Ready n Φ Γ c (.mk (.field (.mk .selfValue x) f) s) τ :=
+  (here.convertedSelfField roots frames scan hit).resolve_left
+    fun call => call.notStoredSelf owner row stored
+
+-- The projection marker uses s, the receiver type uses x, and the
+-- variable resolution uses p.span. None must be identified.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b p x f s w raw mid result after fuel Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.field (.mk (.path p) x) f) s)
+      w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1)
+      (.value (.mk (.field (.mk (.path p) x) f) s)))
+    (hit : c.wantAtRec c.unit s = some dst) (seen : LocalPath b p)
+    (stored : ¬ DerivedRun d b (.mk (.path p) x) f raw mid) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.field (.mk (.path p) x) f) s) τ := by
+  apply here.converted roots trivial frames hit
+  refine (here.markedField (Φ := Φ) roots scan hit ?_).resolve_left stored
+  intro v σ id base ty
+  exact (here.directBase (Φ := Φ) roots base
+    (.path seen (here.receiverPlain roots frames base ty))).2
+
+-- The second component gets its actual checker type, even when
+-- translation spends one step on a recorded destination.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e pos s w raw mid result after fuel Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.component e 1 pos) s)
+      w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (hit : c.wantAtRec c.unit s = some dst)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.component e 1 pos) s))) :
+    ∃ cs k, c.tyAtRec c.unit e.sp = some (.tuple cs) ∧ cs[1]? = some raw.ty ∧
+      n = k+3 ∧ BodyLimits.Scanned (depth-1) (BodyStmt.scanCx c) k (.value e) := by
+  obtain ⟨v,cs,k,_,ty,item,read,cost,test⟩ := here.componentBranch roots scan
+  simp [BodyLimits.Failure.charge,hit] at cost
+  exact ⟨cs,k,read.trans (congrArg some ty),item,by omega,test⟩
+
+-- A tuple operand can carry its own conversion. The outer proof
+-- only needs its translation under the actual component marker.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e j pos s w raw mid result after fuel Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.component e j pos) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1) (.value (.mk (.component e j pos) s)))
+    (hit : c.wantAtRec c.unit s = some dst)
+    (child : ∀ {v σ cs}, ProjectionBase c d b e v mid (depth-1) (n-2) σ →
+      v.ty = .tuple cs → cs[j]? = some raw.ty →
+      ∃ term, trAt (n-2+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ e = .ok term) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.component e j pos) s) τ :=
+  here.converted roots trivial frames hit (here.markedComponent roots scan hit child)
+
+-- A converted projection of a local tuple needs no supplied term
+-- or path resolution when the local itself has no destination.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b p x j pos s w raw mid result after fuel Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.component (.mk (.path p) x) j pos) s)
+      w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1)
+      (.value (.mk (.component (.mk (.path p) x) j pos) s)))
+    (hit : c.wantAtRec c.unit s = some dst) (seen : LocalPath b p)
+    (plain : c.wantAtRec c.unit x = none) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.component (.mk (.path p) x) j pos) s) τ := by
+  apply here.converted roots trivial frames hit
+  refine here.markedComponent roots scan hit ?_
+  intro v σ cs base ty item
+  exact (here.directTuple (Φ := Φ) roots base (.path seen plain)).2
+
+-- A second destination at the operand uses the operand's layout,
+-- independent of the projected component's destination.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x j pos s w raw mid result after fuel Γ c τ depth k v σ dst}
+    (here : Visit rs (d+1) b (.mk (.component x j pos) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (base : ProjectionBase c d b x v mid depth k σ)
+    (hit : c.wantAtRec c.unit x.sp = some dst) (a : Tm Φ Γ σ) :
+    ∃ term, natMeet c v.ty dst ⟨σ,a⟩ = .ok ⟨σ,term⟩ :=
+  PartsAt.meet (here.tupleDestination roots frames base hit).2.2 a
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -3607,6 +3982,32 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.orderedRecord,
     ``Visit.orderedVariant,
     ``Visit.orderedStruct,
+    ``Visit.typeOverlap,
+    ``nominalSource, ``ConversionSources.crossed, ``Visit.nominalOverlap,
+    ``ConversionSources.joinPlain, ``ConversionSources.joinKeyed, ``ConversionSources.inner,
+    ``ConversionSources.typed, ``ConversionSources.expected, ``ConversionSources.trace,
+    ``ConversionSources.pattern, ``checkedSources, ``Visit.conversionSources,
+    ``Visit.scannedOwner, ``Visit.structConversion,
+    ``Visit.structInterval,
+    ``Visit.structPlain, ``Visit.scannedStruct,
+    ``Visit.convertible, ``Visit.conversionRead,
+    ``ConversionPair.source, ``ConversionPair.compatible, ``ConversionPair.narrow,
+    ``ConversionSources.pairOrCrossed,
+    ``Visit.conversionPair, ``Visit.destination,
+    ``Visit.conversionParts,
+    ``ValuePath.unmarked,
+    ``natField, ``Visit.converted,
+    ``componentBudget, ``fieldBudget,
+    ``Visit.fieldBranch,
+    ``Visit.projectStored, ``projectionBase, ``Visit.markedField,
+    ``ValuePath.slotOverlap, ``Visit.slotPair, ``Visit.receiverPlain,
+    ``ProjectionBase.selfValue, ``Visit.convertedSelfField,
+    ``Visit.localBase, ``Visit.directBase,
+    ``Visit.componentBranch,
+    ``Visit.projectComponent, ``Visit.markedComponent,
+    ``Visit.directTuple,
+    ``PartsAt.ofSite, ``Visit.tupleDestination,
+    ``ScanCases.component,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
