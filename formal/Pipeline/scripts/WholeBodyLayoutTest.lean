@@ -714,6 +714,36 @@ private def checkRegistrationSlots (ty : _root_.Surface.TypeExpr) (child sum : S
       throw <| IO.userError s!"unexpected action header recording at {repr child}"
 
 open _root_.Surface in
+private def checkConstantSlots (scenario : _root_.Surface.Item → Graph)
+    (ty : _root_.Surface.TypeExpr) (child sum : Span) (skipped : Bool) : IO Unit := do
+  let n := _root_.Surface.Item.const ⟨⟨"N",242,243⟩,ty,some (.mk (.int 7) ⟨267,268⟩),⟨236,269⟩⟩
+  let ref := _root_.Surface.Expr.mk (.path ⟨[⟨"N",292,293⟩],⟨292,293⟩⟩) ⟨292,293⟩
+  let band := _root_.Surface.TypeExpr.mk (.range ref (.mk (.int 10) ⟨296,298⟩) true) ⟨292,298⟩
+  let k := _root_.Surface.Item.const ⟨⟨"K",289,290⟩,band,some (.mk (.int 8) ⟨301,302⟩),⟨283,303⟩⟩
+  -- K forces N's type before its scheduled turn in the forward order.
+  for (first,last,x,y) in [(k,n,"K","N"),(n,k,"N","K")] do
+    let base := scenario last
+    let graph := {base with files := base.files.map fun f =>
+      if f.module.isNone then {f with ast := ⟨first :: f.ast.items⟩} else f}
+    let st ← IO.ofExcept ((Check.checkModel graph "demo" true).mapError (·.msg))
+    let (_,start) ← IO.ofExcept ((ConstantRows.headers.run
+      (BodyEntry.recordingStart st)).mapError (·.msg))
+    unless start.constOrder == [x,y] && start.constTys.isEmpty &&
+        (start.tyAt.get? (0,sum.lo,sum.hi)).isNone do
+      throw <| IO.userError s!"expected cold constant types in order {x}, {y}"
+    let (_,mid) ← IO.ofExcept ((ConstantRows.checkType start x).run start |>.mapError (·.msg))
+    let (_,done) ← IO.ofExcept ((ConstantRows.checkType mid y).run mid |>.mapError (·.msg))
+    unless mid.constTys.contains "N" && mid.constTys.contains "K" == (x == "K") &&
+        done.constTys.contains "K" && (done.tyAt.get? (0,267,268)).isNone &&
+        (st.tyAt.get? (0,267,268)).isSome do
+      throw <| IO.userError s!"unexpected lazy constant or assignment order at {x}"
+    for phase in [mid,done,st] do
+      let c := BodyLimits.stateScope phase 0
+      unless (BodyLimits.typed c sum).isSome && (BodyLimits.typed c child).isNone == skipped &&
+          (c.wantAtRec 0 child).isNone do
+        throw <| IO.userError s!"unexpected constant type recording at {repr child}"
+
+open _root_.Surface in
 private def checkDefinitionSlots (scenario : _root_.Surface.Item → Graph) : IO Unit := do
   let x := _root_.Surface.Expr.mk (.int 1) ⟨250,251⟩
   let y := _root_.Surface.Expr.mk (.int 2) ⟨254,255⟩
@@ -727,6 +757,7 @@ private def checkDefinitionSlots (scenario : _root_.Surface.Item → Graph) : IO
     let ty := _root_.Surface.TypeExpr.mk (.range sum (.mk (.int 9) ⟨263,264⟩) true) ⟨250,264⟩
     checkInstanceSlots ty child.sp sum.sp left
     checkRegistrationSlots ty child.sp sum.sp left
+    checkConstantSlots scenario ty child.sp sum.sp left
     let field : _root_.Surface.FieldDecl := ⟨⟨"x",246,247⟩,ty,⟨246,264⟩⟩
     let name : _root_.Surface.Ident := ⟨"Cell",222,226⟩
     let decl (body : _root_.Surface.TypeDef) := _root_.Surface.Item.type ⟨name,[],body,⟨217,269⟩⟩
@@ -750,6 +781,7 @@ private def checkDefinitionSlots (scenario : _root_.Surface.Item → Graph) : IO
   IO.println "Checked skipped and visited arithmetic children across four declaration forms"
   IO.println "Checked skipped prefixes in fresh and cached generic declarations"
   IO.println "Checked skipped prefixes in action parameter and result types under Self"
+  IO.println "Checked skipped prefixes in direct and lazy constant types before assignments"
 
 open _root_.Surface in
 private def checkDeclarationNames (pathAt : String → Nat → _root_.Surface.Expr)
@@ -3546,6 +3578,8 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Early.Written.parameters, ``Early.Written.header, ``Early.HeaderVisit.endpoint,
     ``Early.Written.cutRegistration, ``Early.Written.registration, ``Early.Passes.headerEnv,
     ``Early.Passes.registrationWriter, ``Early.Passes.beforeConstants,
+    ``Early.Written.constTy, ``Early.Written.checkType, ``Early.Passes.headers,
+    ``Early.Passes.constantTypeWriter, ``Early.Passes.beforeValues,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,
