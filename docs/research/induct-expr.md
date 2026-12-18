@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 318
+# F0019 expression induction, #440 checkpoint 319
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 319, binding precision through empty blocks
+
+`BindingOperand.precise` follows a direct receiver through any
+number of statement-free blocks. Each step derives absence of a
+conversion from the nominal check, subtracts the two translation
+steps and descends at the checker entry. The local resolution is
+protected through each leave and the enclosing field write.
+`BodyUse.getterBinding` applies this induction to the term supplied
+by the visit. The gate includes a two-block self control.
+
+The gate verifies 1,083 expression axiom reports. All 14 named
+obligations remain. Projections that return a variable still need
+their own binding proof.
 
 ### Checkpoint 318, direct receiver precision at the committed visit
 

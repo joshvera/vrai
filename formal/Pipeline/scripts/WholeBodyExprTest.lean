@@ -55,6 +55,11 @@ theorem unpackedGetterSelf {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {s p : Span}
     .selfValue plain
   exact GetterInline.Tail.retry (leaf.tail [(key,.int,.int)])
 
+open Surface in
+theorem nestedBindingOperand (b : Check.St) (s p q r t : Span) :
+    BindingOperand b (.mk (.block (.mk [] (.mk (.block (.mk [] (.mk .selfValue s) p)) q) r)) t) :=
+  .block rfl (.block rfl (.direct .self))
+
 -- A keyed literal may narrow at exactly the protected ordinary address.
 -- The intrinsic body returns immediately, so the interval begins at entry.
 open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -636,6 +641,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``GetterInline.bindingType.selfValue,
     ``GetterInline.bindingType.localPath,
     ``GetterInline.bindingType.mismatch,
+    ``BindingOperand.precise,
+    ``nestedBindingOperand,
     ``BodyUse.getterBinding,
     ``GetterInline.Leaf.tail,
     ``unpackedGetterSelf,
