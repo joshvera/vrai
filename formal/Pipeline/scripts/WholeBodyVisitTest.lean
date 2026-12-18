@@ -737,6 +737,9 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
       | throw <| IO.userError "constant headers failed"
     unless ready.constOrder == checked.constOrder do
       throw <| IO.userError "header resolution reordered the constant checks"
+    unless BodyLimits.Declaration.check ready &&
+        !(BodyLimits.Declaration.check {ready with constOrder := ready.constOrder ++ ["K"]}) do
+      throw <| IO.userError "declaration selection failed to distinguish a repeated K visit"
     let .ok ([],done) := Check.defineConsts.run ready
       | throw <| IO.userError "constant definitions failed"
     unless done.tyAt.get? (0,40,41) == some .nat && done.tyAt.get? (0,1,5) == some .nat &&
@@ -2290,6 +2293,8 @@ end Bindings
     ``ConstantRows.separate, ``ConstantRows.Assignment.other, ``ConstantRows.Assignment.support,
     ``ConstantRows.Visit.initial, ``ConstantRows.Visit.apart, ``ConstantRows.Visit.otherValues,
     ``ConstantRows.Visit.throughJobs, ``ConstantRows.Visit.beforeValue, ``ConstantRows.Visit.afterValue,
+    ``BodyHistory.Pass.uniqueWithConstants, ``ConstantRows.Visit.orderEq,
+    ``ConstantRows.Visit.once, ``ConstantRows.Visit.outside,
     ``ConstantRows.Visit.ordinaryStable, ``ConstantRows.Visit.survives,
     ``ConstantRows.Visit.location, ``ConstantRows.Visit.sourceRoom,
     ``ConstantRows.scheduleWithOrigins, ``ConstantRows.scheduledSources, ``ConstantRows.origin,
