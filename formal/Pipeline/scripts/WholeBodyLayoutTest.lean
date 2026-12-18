@@ -8,6 +8,36 @@ import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRetention
 translation hypothesis for literal bounds. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
 
+/-- Exercise a recursively computed bound in the generated predicate.
+No premise describes a coercion table, target term or bitvector layout. -/
+inductive SignedBound : SExpr → Prop where
+  | literal : SignedBound (.mk (.int i) sp)
+  | minus : SignedBound x → SignedBound (.mk (.unary .neg x) sp)
+
+open _root_.Surface BodyLimits.Failure in
+theorem SignedBound.term {c : BodyLimits.ScanCx} {g m cut e d n}
+    (form : SignedBound e) (hc : Check.checkModel g m true = .ok c.st)
+    (h : IntegerVisit c cut e) (ok : visit d c n (.value e) = .ok ()) :
+    IntegerTerm c n e := by
+  induction form generalizing d n with
+  | literal => exact h.literal hc ok
+  | minus _ ih =>
+    cases d with
+    | zero => contradiction
+    | succ d => exact h.minus hc ok fun _ child seen => ih child seen
+
+theorem signedResult {p : Input} {rs : BodyLimits.RequestRoots p.st}
+    (request : BodySound.Selected p rs)
+    (shape : Front.lay p.st Front.layDepth rs.state = some p.S)
+    (ends : ForEndpoints (BodyLimits.stateScope p.st rs.initial.unit) 400 rs.state
+      (fun _ e => SignedBound e)) :
+    ∃ gen, LayoutResult p gen := by
+  obtain ⟨g,m,hc⟩ := request.checked
+  apply result request shape
+  apply remainingOfComputed hc request.selected
+  intro i lo hi key e u adj d b z v path side hit _ _ checked seen
+  exact (ends path side hit seen).term hc checked seen
+
 theorem nestedRange {c : BodyLimits.ScanCx} {lo hi : String} :
     Path c 4 (.map .bool (.map .int (.option (.range lo hi)))) 1 (.range lo hi) :=
   .child (.child (.child .here rfl .value) rfl .value) rfl .option
@@ -3138,6 +3168,12 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``variant, ``FieldOf.scanned, ``Path.scanned, ``Path.structFields,
     ``Path.positive, ``Path.bound, ``Path.builds, ``Stable.state,
     ``generatedCheck, ``IntLiteral.value, ``Remaining.values, ``literals,
+    ``endpointWriter, ``EndpointRun.integerVisit, ``IntegerVisit.recorded, ``endpointInteger,
+    ``IntegerSite.noBits, ``IntegerSite.ready, ``IntegerSite.literal, ``IntegerSite.minus,
+    ``IntegerVisit.noSuffix, ``IntegerVisit.operand, ``IntegerVisit.expectedChild,
+    ``IntegerVisit.minusScan, ``IntegerTerm.value, ``IntegerSite.term,
+    ``IntegerVisit.literal, ``IntegerVisit.minus, ``remainingOfComputed,
+    ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,
     ``Path.failure, ``BoundFailure.depthPath, ``scanFailure, ``missingLower,
