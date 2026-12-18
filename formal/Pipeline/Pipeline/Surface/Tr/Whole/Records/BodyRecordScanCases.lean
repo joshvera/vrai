@@ -251,6 +251,36 @@ theorem ProjectionBase.fromPath {x v σ k mark}
   cases layout
   exact go (by omega) sub fits base.scan
 
+/-- A receiver read depends on the intrinsic layout. A surrounding
+expected check may have recorded a different compatible type. -/
+theorem checkedReceiver {σ mark}
+    (body : (Check.exprBodyAt d (.mk .selfValue s) w).run b = .ok (raw,mid))
+    (target : Front.lay c.st Front.layDepth raw.ty = some σ)
+    (scope : BodyEntry.Scope b Γ c)
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi)) :
+    BodyExpr.Ready (n+1) Φ Γ {c with met := mark} (.mk .selfValue s) σ := by
+  cases d with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ d =>
+    obtain ⟨has,ty⟩ := BodyExpr.selfRun body
+    obtain ⟨x,t,name,layout,bound⟩ := scope.receiver has
+    rw [← ty,target] at layout
+    cases layout
+    refine BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction) ⟨⟨.var x,.var bound⟩,?_⟩
+    rcases skip with plain | rfl
+    · exact BodyExpr.receiver (cx := {c with met := mark}) plain name bound
+    let cx := {c with met := some (c.unit,s.lo,s.hi)}
+    have marked : (cx.met != some (cx.unit,s.lo,s.hi)) = false := by simp [cx]
+    change cx.self = some x at name
+    change tr (n+1) Φ Γ cx _ = _
+    rw [tr]
+    simp only [marked,Bool.false_eq_true,↓reduceIte,name]
+    have value : Tm.var (Φ := Φ) (Γ := Γ) x = .ok ⟨σ,⟨.var x,.var bound⟩⟩ := by
+      unfold Tm.var
+      split <;> rename_i eq <;> rw [bound] at eq <;> cases eq
+      rfl
+    split <;> exact value
+
 /-- The checker obtains self from the receiver slot, independent
 of the conversion marker at the enclosing projection. -/
 theorem ProjectionBase.selfInner {v σ mark}
@@ -260,38 +290,16 @@ theorem ProjectionBase.selfInner {v σ mark}
     BodyExpr.Ready (n - BodyLimits.Failure.charge c s) Φ Γ {c with met := mark}
       (.mk .selfValue s) σ := by
   obtain ⟨j,r,m,_,trace⟩ := BodyExpr.traceExpr base.run
-  have checked := trace.body
-  cases j with
-  | zero => rw [Check.exprBodyAt] at checked; contradiction
-  | succ j =>
-    obtain ⟨has,ty⟩ := BodyExpr.selfRun checked
-    have result : v = r := trace.resultEq
-    obtain ⟨x,t,name,layout,bound⟩ := scope.receiver has
-    rw [← ty,← result,base.layout] at layout
-    cases layout
-    obtain ⟨a,same,ok,_⟩ := openScan base.scan
-    cases depth with
-    | zero => contradiction
-    | succ depth =>
-      have paid := (BodyLimits.Failure.valueSite ok).2
-      rw [same] at paid
-      obtain ⟨k,budget⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (Nat.sub_pos_of_lt paid))
-      change n - BodyLimits.Failure.charge c s = _ at budget
-      rw [budget]
-      refine BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction) ⟨⟨.var x,.var bound⟩,?_⟩
-      rcases skip with plain | rfl
-      · exact BodyExpr.receiver (cx := {c with met := mark}) plain name bound
-      let cx := {c with met := some (c.unit,s.lo,s.hi)}
-      have marked : (cx.met != some (cx.unit,s.lo,s.hi)) = false := by simp [cx]
-      change cx.self = some x at name
-      change tr (k+1) Φ Γ cx _ = _
-      rw [tr]
-      simp only [marked,Bool.false_eq_true,↓reduceIte,name]
-      have value : Tm.var (Φ := Φ) (Γ := Γ) x = .ok ⟨σ,⟨.var x,.var bound⟩⟩ := by
-        unfold Tm.var
-        split <;> rename_i eq <;> rw [bound] at eq <;> cases eq
-        rfl
-      split <;> exact value
+  obtain ⟨a,same,ok,_⟩ := openScan base.scan
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    have paid := (BodyLimits.Failure.valueSite ok).2
+    rw [same] at paid
+    obtain ⟨k,budget⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (Nat.sub_pos_of_lt paid))
+    change n - BodyLimits.Failure.charge c s = _ at budget
+    rw [budget]
+    exact checkedReceiver trace.body (trace.intrinsicLayout.trans base.layout) scope skip
 
 theorem ProjectionBase.selfValue {v σ mark}
     (base : ProjectionBase c d b (.mk .selfValue s) v mid depth n σ)
@@ -1136,17 +1144,8 @@ theorem ArmTrace.receiver {a : BodyLimits.ScanCx}
     split <;> first | contradiction | rfl
   obtain ⟨_,k,_,rfl,_⟩ := expectedValueStart passed regular
   obtain ⟨i,r,z,v,out,_,checked,target,_⟩ := trace
-  have body := checked.body
-  cases i with
-  | zero => rw [Check.exprBodyAt] at body; contradiction
-  | succ i =>
-    obtain ⟨has,ty⟩ := BodyExpr.selfRun body
-    obtain ⟨x,σ,name,layout,bound⟩ := frame.scope.receiver has
-    rw [state,← ty,target] at layout
-    cases layout
-    have ready : BodyExpr.Ready (k+1) Φ Γ c (.mk .selfValue s) τ :=
-      BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction) ⟨_,BodyExpr.receiver plain name bound⟩
-    exact ready.2
+  rw [← state] at target
+  exact (checkedReceiver (n := k) (mark := c.met) checked.body target frame.scope (.inl plain)).2
 
 /-- Exclude plain receivers from both branch obligations. -/
 def RemainingArm (Φ : FnTyEnv) (τ : Ty) (Γ : TyEnv) (c : Cx) (n : Nat) (body : SExpr) : Prop :=

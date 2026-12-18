@@ -3089,6 +3089,22 @@ example {a : BodyLimits.ScanCx} {c : Cx} {s : Span} {depth dst}
   simp only [BodyLimits.Failure.charge,hit,Option.isSome_some,↓reduceIte] at paid
   omega
 
+-- The scan leaves fuel for the inner receiver at its own marker.
+open TypedTLA in
+example {st b : Check.St} {d s w τ Γ c depth n dst} {a : BodyLimits.ScanCx} {Φ : FnTyEnv}
+    (trace : ArmTrace st d b (.mk .selfValue s) w τ)
+    (frame : BodyStmt.Frame b Γ c) (state : c.st = st)
+    (same : a.toCx = ValueScan.scanCx c)
+    (passed : BodyLimits.Failure.expected depth a n (.mk .selfValue s) = .ok ())
+    (hit : c.wantAtRec c.unit s = some dst) :
+    BodyExpr.Ready (n-2) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk .selfValue s) τ := by
+  obtain ⟨k,rfl,paid,_⟩ := armSelfScan same passed
+  simp [BodyLimits.Failure.charge,hit] at paid
+  obtain ⟨j,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : k ≠ 0)
+  obtain ⟨_,_,_,_,_,_,checked,target,_⟩ := trace
+  rw [← state] at target
+  exact checkedReceiver (n := j) checked.body target frame.scope (.inr rfl)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4764,6 +4780,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ArmTrace.pending,
     ``armPathScan,
     ``armSelfScan,
+    ``checkedReceiver,
     ``localArmValue,
     ``localArmReady,
     ``Visit.payloadChildren,

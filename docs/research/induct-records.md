@@ -3235,6 +3235,13 @@ arm's caller and retains the strict conversion charge. Its control
 checks that two units cannot pay for the expected wrapper, a recorded
 conversion and the receiver read together.
 
+## Checkpoint 323
+
+checkedReceiver factors the receiver lookup out of the projection and
+plain arm proofs. It takes an intrinsic checker run and the layout in
+the installed scope, so a surrounding expected check need not return
+the same type. The control uses the remaining marked scan budget.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
