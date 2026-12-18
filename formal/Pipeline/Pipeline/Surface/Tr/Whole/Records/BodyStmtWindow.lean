@@ -440,36 +440,70 @@ theorem chainWalk {op l r} (kind : BodyExpr.Logical op ∨ BodyExpr.Arithmetic o
       (fun x leaf {_ _ _ _} h => rules.expr _ (by omega) x _ (leaf.good left) h)
       (fun {_ _ _ _} h => rules.expr _ (by omega) r _ right h)
 
-private theorem typedCarries {op} (kind : BodyExpr.TypedOp op) (rules : LocalRules k)
-    (le : d ≤ checkDepth) (src : Good k e.k)
-    (tree : BodyExpr.TypedOp.Spine op d w b e v z) : Across k b z := by
+/-- The initial pair spends an extra step on inference unless the
+caller supplied a set or sequence hint. Later operands share the
+accumulator depth, even when the initial pair was inferred. -/
+def firstCost (w : Option Check.Ty) : Nat :=
+  if (w.map Check.isSetOrSeq).getD false then 2 else 3
+
+inductive TypedLeaf (op : _root_.Surface.BinaryOp) (w : Option Check.Ty) :
+    SExpr → SExpr → Nat → Prop where
+  | start {l r s x} (atomic : BodyExpr.sameLeft op l ≠ true) (side : x = l ∨ x = r) :
+      TypedLeaf op w (.mk (.binary op l r) s) x (firstCost w)
+  | left {l r s x cost} (prev : TypedLeaf op w l x cost) :
+      TypedLeaf op w (.mk (.binary op l r) s) x cost
+  | later {l r s} (more : BodyExpr.sameLeft op l = true) :
+      TypedLeaf op w (.mk (.binary op l r) s) r 2
+
+theorem TypedLeaf.good {ρ} {f : FocusFor ρ} {op x cost} (leaf : TypedLeaf op w e x cost)
+    (src : Good f e.k) : Good f x := by
+  induction leaf with
+  | start _ side =>
+    obtain ⟨a,b⟩ := src.takeExprKind_binary
+    rcases side with rfl | rfl <;> assumption
+  | left _ ih => exact ih src.takeExprKind_binary.1.ofExpr
+  | later => exact src.takeExprKind_binary.2
+
+theorem typedSteps {op} (kind : BodyExpr.TypedOp op)
+    (tree : BodyExpr.TypedOp.Spine op d w b e v z)
+    (check : ∀ x cost, TypedLeaf op w e x cost →
+      ElementWalk pol ready (d+2-cost) x ∧ InnerWalk pol ready (d+2-cost-1) x) :
+    Carries pol ready b z := by
   induction tree with
-  | start _ pair combine =>
+  | start atomic pair combine =>
     cases (BodyExpr.TypedOp.values kind combine).1
-    obtain ⟨left,right⟩ := Good.takeExprKind_binary src
+    have left := check _ _ (.start atomic (.inl rfl))
+    have right := check _ _ (.start atomic (.inr rfl))
     unfold BodyExpr.TypedOp.first at pair
+    unfold firstCost at left right
     split at pair
-    · obtain ⟨_,_,lhs,more⟩ := bindRun pair
+    · rename_i hint
+      rw [if_pos hint] at left right
+      obtain ⟨_,_,lhs,more⟩ := bindRun pair
       obtain ⟨_,_,rhs,done⟩ := bindRun more
       cases done
-      exact (rules.expr d le _ _ left lhs).trans (rules.expr d le _ _ right rhs)
-    · exact pairWalk rules le left right pair
+      exact (left.1 lhs).trans (right.1 rhs)
+    · rename_i infer
+      rw [if_neg infer] at left right
+      cases d with
+      | zero => rw [Check.pairAt] at pair; contradiction
+      | succ d => exact pairSteps pair left.1 right.1 right.2
   | extend rest pair combine ih =>
     cases (BodyExpr.TypedOp.values kind combine).1
-    obtain ⟨left,right⟩ := Good.takeExprKind_binary src
-    refine (ih left.ofExpr).trans ?_
+    refine (ih (fun x cost leaf => check x cost (.left leaf))).trans ?_
+    have right := check _ _ (.later (by cases rest <;> cases kind <;> rfl))
     unfold BodyExpr.TypedOp.next at pair
     split at pair
     · obtain ⟨_,_,rhs,done⟩ := bindRun pair
       cases done
-      exact rules.expr d le _ _ right rhs
+      exact right.1 rhs
     · cases d with
       | zero => rw [Check.pairRhsAt] at pair; contradiction
       | succ d =>
         rw [Check.pairRhsAt.eq_def] at pair
         obtain ⟨_,_,rhs,done⟩ := bindRun pair
         obtain ⟨_,rfl,_⟩ := Binary.pairCompatible done
-        exact rules.inner le right rhs
+        exact right.2 rhs
 
 theorem typedWalk {op l r} (kind : BodyExpr.TypedOp op)
     (rules : LocalRules k) (src : Good k (ExprKind.binary op l r)) (le : d ≤ checkDepth) :
@@ -479,7 +513,12 @@ theorem typedWalk {op l r} (kind : BodyExpr.TypedOp op)
   | succ d =>
     intro b value z run
     obtain ⟨i,rfl,tree⟩ := BodyExpr.TypedOp.recover kind run
-    exact typedCarries (e := .mk (.binary op l r) s) kind rules (by omega) src tree
+    apply typedSteps kind tree
+    intro x cost leaf
+    have good := leaf.good src
+    constructor
+    · exact fun {_ _ _ _} h => rules.expr _ (by omega) x _ good h
+    · exact fun {_ _ _ _} h => rules.inner (by omega) good h
 
 private theorem pairedValues {p q op l} (kind : BodyExpr.Paired op l)
     (run : (Check.binaryValuesAt d op p q s).run b = .ok (v,z)) : z = b := by

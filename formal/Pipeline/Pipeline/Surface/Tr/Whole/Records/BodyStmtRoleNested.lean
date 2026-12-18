@@ -14,8 +14,7 @@ variable {c : Cx} {sp loc : Span} {k : Focus} {d u : Nat} {x e : SExpr}
 
 def Remaining : _root_.Surface.ExprKind → Prop
   | .match_ .. | .tuple .. | .range .. | .component .. | .index .. | .unary .. | .field .. => False
-  | .map .. | .set .. | .seq .. => False
-  | .binary op .. => BodyExpr.TypedOp op
+  | .map .. | .set .. | .seq .. | .binary .. => False
   | _ => True
 
 def Other (c : Cx) (sp : Span) (k : Focus) (d : Nat) : Prop :=
@@ -105,7 +104,8 @@ def Branches (c : Cx) (sp : Span) (k : Focus) : Nat → SExpr → Option Check.T
       | .chain .. =>
           (∀ x, Want.ChainLeaf op l x → ∀ hint, Branches c sp k (d-1) x hint) ∧
           (∀ hint, Branches c sp k (d-1) r hint)
-      | .typed _ => Intrinsic c sp k (d+3) e w
+      | .typed _ => ∀ x cost, Want.TypedLeaf op w e x cost →
+          ∀ hint, Branches c sp k (d-cost) x hint
     | _ => Intrinsic c sp k (d+3) e w
   | _,_,_ => True
 
@@ -232,7 +232,18 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
           exact Want.chainSteps kind flat run
             (fun x leaf => element (calls.1 x leaf) (leaf.good left))
             (element calls.2 right)
-        exact calls recurs _ rfl
+        case _ typed _ =>
+          intro _ _ _ run
+          obtain ⟨i,rfl,tree⟩ := BodyExpr.TypedOp.recover typed run
+          apply Want.typedSteps typed tree
+          intro x cost leaf
+          have input (hint) := below (Nat.sub_le _ _) (calls x cost leaf hint) (leaf.good away.ofExpr)
+          constructor
+          · exact fun {hint _ _ _} h => (input hint).walk h
+          · generalize i+2-cost = depth at input ⊢
+            cases depth with
+            | zero => intro _ _ _ _ h; rw [Check.exprInnerAt] at h; contradiction
+            | succ n => exact fun {hint _ _ _} h => (input hint).inner h
       exact calls recurs _ rfl
 
 theorem Other.branches (calls : Other c sp k d) {i} (lt : i+4 < d)
@@ -299,7 +310,8 @@ theorem Other.branches (calls : Other c sp k d) {i} (lt : i+4 < d)
             fun _ => ih (j-3) (by omega) (by omega) form.2 sites.2⟩
         · exact ⟨fun x leaf _ => ih (j-1) (by omega) (by omega) (leaf.good form.1) (leaf.good sites.1),
             fun _ => ih (j-1) (by omega) (by omega) form.2 sites.2⟩
-        exact calls _ lt u _ w src away (by assumption)
+        · intro x cost leaf hint
+          exact ih (j-cost) (by omega) (by omega) (leaf.good src.ofExpr) (leaf.good away.ofExpr)
       apply calls _ lt u _ w src away
       dsimp only [_root_.Surface.Expr.k]
       unfold Remaining

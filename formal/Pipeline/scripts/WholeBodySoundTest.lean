@@ -561,6 +561,26 @@ in a direct signature can name a type parameter in the queued method. -/
     unless ((Cx.forCall post 0 "test" "test").tyAtRec 0 mid).isSome == (op == .implies) do
       throw <| IO.userError s!"wrong intermediate stamp for match operands in {repr op}"
   IO.println "Checked pattern visits in flattened chains and nested implication"
+  for op in [_root_.Surface.BinaryOp.sub,.union,.intersect,.concat] do
+    let ty := if op == .concat then Check.Ty.seq .int else .set .int
+    let operand := fun (i : Nat) =>
+      let pos : Span := ⟨i,i+1⟩
+      let pat := Pattern.mk (.path ⟨[⟨"x",pos⟩],pos⟩) pos
+      let value : SExpr := .mk (.int 1) ⟨i+5,i+6⟩
+      let body : SExpr := .mk (if op == .concat then .seq [value] else .set [value]) ⟨i+4,i+7⟩
+      _root_.Surface.Expr.mk (.match_ (.mk (.bool true) ⟨i-7,i-3⟩)
+        [.mk pat body ⟨i,i+7⟩]) ⟨i-13,i+8⟩
+    let l : SExpr := .mk (.binary op (operand 3500) (operand 3530)) ⟨3487,3538⟩
+    let e : SExpr := .mk (.binary op l (operand 3560)) ⟨3487,3568⟩
+    for hint in [none,some ty] do
+      let .ok (v,st) := (Check.exprAt 40 e hint).run start
+        | throw <| IO.userError s!"typed match operands failed to check {repr op}"
+      unless v.ty == ty && ((Cx.forCall st 0 "test" "test").tyAtRec 0 l.sp).isNone do
+        throw <| IO.userError "typed fold changed the type or recorded its intermediate"
+      for i in [3500,3530,3560] do
+        unless st.patternRoles.get? (none,0,i,i+1) == some (.bool,.binding) do
+          throw <| IO.userError s!"missing typed operand pattern in {repr op} at {i}"
+  IO.println "Checked pattern visits in hinted and inferred typed folds"
   IO.println "Checked logical and arithmetic chains at the nested fuel boundary"
 
 #eval show IO Unit from do
@@ -2856,6 +2876,41 @@ theorem probeBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.Pat
   all_goals simp [Intrinsic,Recursive,_root_.Surface.Expr.k]
 
 open BodyHistory.Slots BodyStmt.Guard.Observed in
+/-- Only the first pair changes depth when union has a set hint. -/
+theorem typedBranchRoles (c : Cx) (s t u : Span) (k : Focus) (p : _root_.Surface.Path)
+    (w : Option Check.Ty)
+    (pair : ∀ pos, pos = s ∨ pos = t → ∀ hint,
+      Intrinsic c s k (11-BodyStmt.Want.firstCost w) (.mk (.path p) pos) hint)
+    (last : ∀ hint, Intrinsic c s k 9 (.mk (.path p) u) hint) :
+    let x : SExpr := .mk (.path p) s
+    let y : SExpr := .mk (.path p) t
+    let z : SExpr := .mk (.path p) u
+    let l : SExpr := .mk (.binary .union x y) ⟨s.lo,t.hi⟩
+    Alias.Branches c s k 14 (.mk (.binary .union l z) ⟨s.lo,u.hi⟩) w := by
+  intro x y z l
+  rw [Alias.Branches]
+  change ∀ e cost, BodyStmt.Want.TypedLeaf .union w (.mk (.binary .union l z) ⟨s.lo,u.hi⟩) e cost →
+    ∀ hint, Alias.Branches c s k (11-cost) e hint
+  intro e cost leaf hint
+  unfold l x at leaf
+  cases leaf with
+  | start stop => exact (stop rfl).elim
+  | later => rw [Alias.Branches]; exact last hint
+  | left prior =>
+    cases prior with
+    | later bad => contradiction
+    | left prev => cases prev
+    | start _ side =>
+      rcases side with rfl | rfl
+      all_goals
+        unfold BodyStmt.Want.firstCost at pair ⊢
+        split <;> rename_i h <;> simp only [h,↓reduceIte] at pair <;> rw [Alias.Branches]
+      · exact pair s (.inl rfl) hint
+      · exact pair s (.inl rfl) hint
+      · exact pair t (.inr rfl) hint
+      · exact pair t (.inr rfl) hint
+
+open BodyHistory.Slots BodyStmt.Guard.Observed in
 /-- A path at the head of a flattened sum is visited at the same depth
 as the last literal. A single addition reaches it through pairAt. -/
 theorem chainBranchRoles (c : Cx) (s t u : Span) (k : Focus) (p : _root_.Surface.Path)
@@ -3529,6 +3584,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Want.chainSteps,
   ``BodyStmt.Want.pairedRun,
   ``chainBranchRoles,
+  ``BodyStmt.Want.TypedLeaf.good,
+  ``BodyStmt.Want.typedSteps,
+  ``typedBranchRoles,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

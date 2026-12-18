@@ -1014,8 +1014,14 @@ along a flattened left spine and the final right operand. Implication
 checks both operands directly. `chainBranchRoles` distinguishes a single
 addition from a repeated one by the head path's checker depth. The gate
 checks three match operands for each logical and arithmetic operator.
-Subtraction, union, intersection and concatenation still require the
-typed fold.
+
+`Want.typedSteps` covers subtraction, union, intersection and
+concatenation using the checked `TypedOp.Spine`. `TypedLeaf` tracks
+the extra inference step for the first pair without a collection hint.
+Later operands use the accumulator depth in either mode.
+`typedBranchRoles` checks those depths on a union with three paths.
+The gate checks all four operators with three match operands, with
+and without a hint. No binary operator remains in `Alias.Remaining`.
 
 For a range alias `A` with lower bound `match true { x => 0 }` and
 upper bound `1`, the checker can resolve `A::K` to no constructor and
