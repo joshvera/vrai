@@ -3360,14 +3360,12 @@ theorem Smaller.alias {g model} {h : History g model st} {phase : Phases h} {i j
 
 /-- Both operands return to the same fuel induction. Use their own
 checker hints, intermediate states and scanner allowances. -/
-theorem Smaller.pair {l r}
+theorem Smaller.children {l r}
     (ih : Smaller st declared start first initial budget Φ k)
     (site : ValueSite st declared start first initial budget q Γ c d b x w v z τ k)
     (input : ValueInput q Γ c d b x w v z τ)
-    (seen : BodyLimits.Failure.visit j q k (.value x) = .ok ())
-    (step : PairStep q Φ Γ l r x) : Ready k Φ Γ c x τ := by
-  rw [site.context input]
-  apply step input.run input.good input.region input.pairs input.layout seen
+    (seen : BodyLimits.Failure.visit j q k (.value x) = .ok ()) :
+    PairChildren q Φ Γ d b x w v z l r k c.tempDepth := by
   intro i a e hint y u σ depth m mark edge less run good region pairs layout passed
   refine ih m less (.value (.paired site input seen edge less)
     ⟨run,good,region,pairs,?_,rfl,layout⟩ passed)
@@ -3378,6 +3376,48 @@ theorem Smaller.pair {l r}
     exact scope.receiver
   · rw [edge.interval.1]
     exact scope.visible
+
+theorem Smaller.pair {l r}
+    (ih : Smaller st declared start first initial budget Φ k)
+    (site : ValueSite st declared start first initial budget q Γ c d b x w v z τ k)
+    (input : ValueInput q Γ c d b x w v z τ)
+    (seen : BodyLimits.Failure.visit j q k (.value x) = .ok ())
+    (step : PairStep q Φ Γ l r x) : Ready k Φ Γ c x τ := by
+  rw [site.context input]
+  exact step input.run input.good input.region input.pairs input.layout seen
+    (ih.children site input seen)
+
+/-- Equality and less-or-equal accept more than one domain. Recover
+the type returned by this particular pair check before choosing the
+replay rule. The enclosing result type alone is always Boolean. -/
+inductive ComparisonVisit (d : Nat) (b : St) (w : Option Check.Ty) (v : V) (z : St) :
+    SExpr → Check.Ty → Prop where
+  | checked {op l r s i raw a p other mid} (kind : ComparisonOp op)
+      (levels : d = i+6) (trace : Trace (i+4) b (.mk (.binary op l r) s) w raw a v z)
+      (out : raw.ty = .bool)
+      (pair : (Check.pairAt (i+1) l r).run b = .ok ((p,other),mid))
+      (post : (Check.binaryValuesAt (i+1) op p other s).run mid = .ok (raw,a)) :
+      ComparisonVisit d b w v z (.mk (.binary op l r) s) p.ty
+
+theorem comparisonVisit {op l r}
+    (kind : ComparisonOp op)
+    (run : (Check.exprAt d (.mk (.binary op l r) s) w).run b = .ok (v,z)) :
+    ∃ t, ComparisonVisit d b w v z (.mk (.binary op l r) s) t := by
+  obtain ⟨i,raw,a,levels,trace⟩ := traceExpr run
+  have body := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    have shape : raw.ty = .bool ∧ ∃ j, i = j+3 := by
+      rcases kind with equal | rfl
+      · obtain ⟨out,j,_,_,_,eq,_⟩ := equalityRun equal body
+        exact ⟨out,j,eq⟩
+      obtain ⟨out,j,_,_,_,eq,_⟩ := lessRun body
+      exact ⟨out,j,eq⟩
+    obtain ⟨out,j,rfl⟩ := shape
+    have dispatch : UsesPair op l w := .inr (.inl kind)
+    obtain ⟨_,_,_,pair,post⟩ := dispatch.body body
+    exact ⟨_,.checked kind levels trace out pair post⟩
 
 inductive OrderedForm : SExpr → Prop where
   | range {l r closed s} : OrderedForm (.mk (.range l r closed) s)

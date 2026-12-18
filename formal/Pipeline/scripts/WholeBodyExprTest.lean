@@ -1267,6 +1267,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``PairPlan.interval,
     ``PairEdge.source,
     ``PairEdge.interval,
+    ``ConstantPath.Smaller.children,
+    ``ConstantPath.comparisonVisit,
     ``ConstantPath.Smaller.pair,
     ``ConstantPath.ValueSite.fuel,
     ``BinaryResult.interval,
