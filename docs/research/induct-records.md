@@ -1891,6 +1891,14 @@ The shared `Fields` proof supplies projection indices and layouts.
 `checkList` and each target context from the matching `subPats` run.
 A tuple uses that induction directly, including nested bindings.
 
+## Checkpoint 129
+
+A successful payload plan exposes the exact subpattern result.
+`guardPayloadLocals` reuses the field induction under the generated
+temporary, then keeps its final locals through the outer wrapping.
+Positional patterns use the shared zip order and the committed
+constructor layout.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

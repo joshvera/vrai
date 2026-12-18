@@ -563,6 +563,20 @@ example {a c : Cx} {b z : Check.St} {d n ps s q sp cs t pat τ Φ v} {r : PRes �
     GuardLocals b z c r.cx :=
   guardTupleLocals child checked sites same unit layout matched
 
+-- The generated payload variable is not a new source binding, even
+-- when the payload itself is destructured by a tuple.
+example {a c : Cx} {b z : Check.St} {d n path ps s sp t pat τ Φ v} {r : PRes Φ}
+    (child : GuardLocalStep a d)
+    (checked : (Check.patternAt (d+1) (.mk (.positional path [.mk (.tuple ps) s]) sp)
+      t none).run b = .ok (pat,z))
+    (sites : BodyStmt.Guard.Lookups a (d+1) b (.mk (.positional path [.mk (.tuple ps) s]) sp) t)
+    (same : c.st = a.st) (unit : c.unit = a.unit)
+    (layout : Front.lay a.st Front.layDepth t = some τ)
+    (matched : matchPat .testing (n+1) c (.mk (.positional path [.mk (.tuple ps) s]) sp)
+      t τ v = .ok r) (absent : BodyBindings.visible z "(tuple)" = none) :
+    r.cx.locals.lookup "(tuple)" = c.locals.lookup "(tuple)" :=
+  (guardPositionalLocals child checked sites same unit layout matched "(tuple)" absent).2
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2292,6 +2306,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.shortWrite, ``Visit.shortLocal,
     ``nullarySlot, ``Visit.shortConstructor,
     ``Visit.rowShorts,
+    ``guardPayloadLocals, ``guardPositionalLocals,
     ``guardFieldLocals, ``guardTupleLocals,
     ``GuardLocals.trans, ``guardPathLocals,
     ``guardPrefixRead, ``guardPrefixLookups,

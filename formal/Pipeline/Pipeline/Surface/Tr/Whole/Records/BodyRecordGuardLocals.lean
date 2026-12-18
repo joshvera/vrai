@@ -183,4 +183,74 @@ theorem guardTupleLocals {ps cs}
     mapped,Bind.bind,Except.bind] at matched
   exact guardFieldLocals child fields checks (sites cs rfl) same unit matched
 
+private theorem GuardLocals.before (h : GuardLocals u z c next)
+    (prior : Lexical b u) : GuardLocals b z c next := by
+  intro name absent
+  obtain ⟨old,same⟩ := h name absent
+  unfold visible at old
+  rw [prior.locals] at old
+  exact ⟨old,same⟩
+
+/-- Payload tests introduce a temporary before the children and wrap
+their lets afterwards. Neither operation adds a name to locals. -/
+theorem guardPayloadLocals {ts qs fs subs pats tmp pts i}
+    (child : GuardLocalStep a d)
+    (fields : Fields a ts b qs (projected fs subs) z)
+    (checks : (checkList d qs).run b = .ok (pats,z))
+    (sites : Each d (Lookups a d) b qs)
+    (same : c.st = a.st) (unit : c.unit = a.unit)
+    (mapped : fs.mapM (a.lay ·.ty) = .ok ts)
+    (run : payload n c tmp pts i fs subs τ v = .ok r) :
+    GuardLocals b z c r.cx := by
+  cases n with
+  | zero => rw [payload] at run; contradiction
+  | succ n =>
+    rw [payload.eq_def] at run
+    simp only [sameLay same,mapped,Bind.bind,Except.bind,pure,Except.pure] at run
+    split at run
+    · contradiction
+    rename_i sub children
+    cases run
+    exact guardFieldLocals child fields checks sites same unit children
+
+theorem guardPositionalLocals {path ps}
+    (child : GuardLocalStep a d)
+    (checked : (Check.patternAt (d+1) (.mk (.positional path ps) s) t none).run b =
+      .ok (pat,z))
+    (sites : Lookups a (d+1) b (.mk (.positional path ps) s) t)
+    (same : c.st = a.st) (unit : c.unit = a.unit)
+    (layout : Front.lay a.st Front.layDepth t = some τ)
+    (matched : matchPat .testing (n+1) c (.mk (.positional path ps) s) t τ v = .ok r) :
+    GuardLocals b z c r.cx := by
+  rw [Check.patternAt.eq_def] at checked
+  obtain ⟨opt,_,resolve,rest⟩ := bindRun checked
+  obtain _ | ⟨vt,i⟩ := opt
+  · contradiction
+  dsimp only at rest
+  split at rest
+  · obtain ⟨_,_,_,bad⟩ := bindRun rest; contradiction
+  rename_i eq
+  have sameTy : vt = t := Classical.byContradiction fun diff => eq (bne_iff_ne.mpr diff)
+  subst vt
+  obtain ⟨cs,_,ctors,fields⟩ := bindRun rest
+  split at fields
+  · contradiction
+  rename_i len
+  let k := (cs.getD [])[i]!
+  have length : ps.length = k.fields.length := by
+    symm; simpa only [bne_iff_ne,Decidable.not_not] using len
+  obtain ⟨_,_,checks,last⟩ := bindRun fields
+  cases last
+  rw [Lookups] at sites
+  obtain ⟨lex,table,children⟩ := sites resolve ctors
+  obtain ⟨pts,_,ctor,_,_,mapped,items⟩ := table.2 τ layout
+  rw [positionalChecks] at checks
+  have order := ordered (BodyStmt.Guard.checked a d) checks children (zipLayouts items ps)
+  rw [← positionalOrder (fs := k.fields) length (fun j f h => by simpa using h)] at order
+  have hit := (sameCtor same unit).trans ctor
+  change ctorOf c t path = .ok (some (i,k.fields,pts)) at hit
+  rw [matchPat.eq_def] at matched
+  simp only [hit,Bind.bind,Except.bind,length,bne_self_eq_false,Bool.false_eq_true,↓reduceIte] at matched
+  exact (guardPayloadLocals child order checks children same unit mapped matched).before lex
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
