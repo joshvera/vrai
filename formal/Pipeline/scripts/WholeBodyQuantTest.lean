@@ -216,28 +216,26 @@ theorem atomicReturnedMap {st b mid z : Check.St} {rs : BodyLimits.RequestRoots 
   intro a t σ ξ r _ _ _ _ i x y pre rest h s k m val u eq _ _ _ _ _
   obtain ⟨kx,px,ky,py⟩ := items (x,y) (by simp [eq])
   constructor
-  · exact ⟨fun p => False.elim (top p),fun _ recur => False.elim (recur kx px)⟩
+  · exact ⟨fun p => False.elim p,fun _ recur => False.elim (recur kx px)⟩
   · intro acc key _ _
     unfold EntryInput
-    split <;> exact ⟨fun p => False.elim (top p),fun _ recur => False.elim (recur ky py)⟩
+    split <;> exact ⟨fun p => False.elim p,fun _ recur => False.elim (recur ky py)⟩
 
-/-- A matching guard or initial predicate let can infer its map
-type. Extract the actual entry checks and both surviving writes
-at an arbitrary position, with no expected map type. -/
+/-- An inferred map can occur at any expression depth. Extract the
+actual entry checks and both surviving writes at an arbitrary
+position without an expected map type or statement boundary. -/
 theorem inferredMapEntries {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
     {d n : Nat} {pre rest : List (SExpr × SExpr)} {x y : SExpr} {sp : Span}
     {raw v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {τ : Ty}
     (here : BodyExpr.ExprReached rs (d+1) b (.mk (.map (pre ++ (x,y)::rest)) sp)
-      none raw mid v z n Φ Γ c τ)
-    (depth : d+3 = checkDepth-2 ∨ d+3 = checkDepth-1) :
+      none raw mid v z n Φ Γ c τ) :
     ∃ h s k m t u, (pairLoop d pre (firstPair none)).run b = .ok (h,s) ∧
       (Check.exprAt d x h.1).run s = .ok (k,m) ∧
       (Check.exprAt d y h.2.1).run m = .ok (t,u) ∧
       BodyStmt.TypeWrite.Survives c m x.sp ∧ BodyStmt.TypeWrite.Survives c u y.sp := by
   obtain ⟨_,_,_,_,loop⟩ := mapPairsRun here.body
-  obtain ⟨_,_,_,_,_,_,prior,left,right,last⟩ := pairVisit pre rest loop
-  have top : ¬ PendingWrite (d+3) := by unfold PendingWrite; omega
-  exact ⟨_,_,_,_,_,_,prior,left,right,entryWritesAtVisit here top prior left right last⟩
+  obtain ⟨_,_,_,_,_,_,prior,left,right,_⟩ := pairVisit pre rest loop
+  exact ⟨_,_,_,_,_,_,prior,left,right,entryWritesAtVisit here prior left right⟩
 
 open BodyHistory.Slots in
 /-- The pivot may be checked first but cannot borrow a different
@@ -4082,7 +4080,7 @@ theorem tupleValueContexts :
     ``mapNoDestination, ``setNoDestination, ``setTables, ``atomicMapTables, ``atomicSetTables, ``expectedMapWithoutDestination, ``setKeepsFallback,
     ``setChildrenAtVisit, ``atomicStatementSet,
     ``setCons, ``pivotSafe, ``elementCost, ``elementRoom, ``elementSnapshot, ``setElementInside, ``sharedElementSpan, ``indexedSetWrite,
-    ``entryWritesAtVisit, ``inferredMapEntries,
+    ``enclosedWrite, ``entryWritesAtVisit, ``inferredMapEntries,
     ``mapChildrenAtVisit, ``atomicReturnedMap,
     ``returnedEntryWrite, ``lastReturnedEntry,
     ``entryCost, ``entryRoom, ``entrySnapshot, ``mapEntrySnapshot, ``sharedEntrySpan,

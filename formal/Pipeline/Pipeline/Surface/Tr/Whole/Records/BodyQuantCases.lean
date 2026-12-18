@@ -1158,40 +1158,86 @@ theorem mapInsideAtVisit {pairs : List (SExpr × SExpr)} {sp : Span} {post : St}
   obtain ⟨_,_,_,run⟩ := here.continuation
   exact childAtVisit here.selected here.path run shallow (fun _ => mapProbe) site
 
-/-- At a statement visit, the actual checker prefix determines
-the two operand post-states, including for inferred maps. -/
+/-- An enclosed full operand writes at its own exit, even when the
+parent stops at its intrinsic write. Only caller identity needs to
+pass from the reached parent to the start of the operand. -/
+theorem enclosedWrite {i : Nat} {p : SExpr} {a : St} {t : Option Check.Ty} {v : Check.V}
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : BodyExpr.ValuePath rs c i b p w n)
+    (site : BodyExpr.Enclosed rs c d a e t)
+    (same : a.cur = b.cur ∧ a.within = b.within)
+    (run : (Check.exprAt d e t).run a = .ok (v,z)) :
+    BodyStmt.TypeWrite.Survives c z e.sp := by
+  obtain ⟨_,_,checked⟩ := path.checkedModel
+  obtain ⟨history⟩ := BodyHistory.checkedHistory checked
+  obtain ⟨_,_,_,_,root,lift⟩ := site.lift
+  obtain ⟨state,_,q,_,saved⟩ := root.committed history selected (lift (.here run))
+  obtain ⟨_,unit,owner,_⟩ := BodyExpr.exprPreserves run
+  have key : c.key = q.key :=
+    Option.some.inj ((owner.trans (same.2.trans path.owner)).symm.trans saved.owner)
+  exact (saved.full run).survives state
+    (unit.trans (same.1.trans (path.facts selected).caller)).symm key
+
+/-- Follow the checker prefix once for both operands. Inferred types
+are threaded in key/value order, including across repeated pairs. -/
+private theorem entryPositions {s m : St} {x y : SExpr} {a h : PairHistory} {v : Check.V}
+    {pre rest : List (SExpr × SExpr)}
+    (prior : (pairLoop d pre a).run b = .ok (h,s))
+    (left : (Check.exprAt d x h.1).run s = .ok (v,m)) :
+    (s.cur = b.cur ∧ s.within = b.within) ∧
+    BodyExpr.RowPosition d b (pre ++ (x,y)::rest) a.1 a.2.1 pre.length s x h.1 ∧
+    BodyExpr.RowPosition d b (pre ++ (x,y)::rest) a.1 a.2.1 pre.length m y h.2.1 := by
+  induction pre generalizing b a with
+  | nil => cases prior; exact ⟨⟨rfl,rfl⟩,.key,.value left⟩
+  | cons pair pre ih =>
+    obtain ⟨k,r⟩ := pair
+    obtain ⟨_,_,_,_,_,_,start,key,value,tail⟩ :=
+      pairVisit (x := k) (y := r) [] pre prior
+    cases start
+    obtain ⟨⟨unit,owner⟩,lhs,rhs⟩ := ih tail
+    obtain ⟨_,ku,ko,_⟩ := BodyExpr.exprPreserves key
+    obtain ⟨_,vu,vo,_⟩ := BodyExpr.exprPreserves value
+    have next (w : Option Check.Ty) (v : Check.V) :
+        (w.orElse fun _ => some (Check.siblingTy v.ty)) = some (BodyExpr.inferred w v) := by
+      cases w <;> rfl
+    simp only [advancePair,next] at lhs rhs
+    exact ⟨⟨unit.trans (vu.trans ku),owner.trans (vo.trans ko)⟩,
+      .later key value lhs,.later key value rhs⟩
+
+/-- The reached map anchors both operand writes at every depth.
+The key check supplies the actual starting state of the value. -/
 theorem entryWritesAtVisit {s m u : St} {sp : Span} {x y : SExpr}
-    {pre rest : List (SExpr × SExpr)} {h r : PairHistory} {v t : Check.V}
+    {pre rest : List (SExpr × SExpr)} {h : PairHistory} {v t : Check.V}
     {raw mid result Φ Γ τ}
     (here : ExprReached rs (d+1) b (.mk (.map (pre ++ (x,y)::rest)) sp)
       w raw mid result z n Φ Γ c τ)
-    (shallow : ¬ PendingWrite (d+3))
     (prior : (pairLoop d pre (firstPair w)).run b = .ok (h,s))
     (left : (Check.exprAt d x h.1).run s = .ok (v,m))
-    (right : (Check.exprAt d y h.2.1).run m = .ok (t,u))
-    (later : (pairLoop d rest (advancePair h v t)).run u = .ok (r,mid)) :
+    (right : (Check.exprAt d y h.2.1).run m = .ok (t,u)) :
     BodyStmt.TypeWrite.Survives c m x.sp ∧ BodyStmt.TypeWrite.Survives c u y.sp := by
-  obtain ⟨key,value⟩ := mapWrites here.toTrace prior left right later
-  exact ⟨mapInsideAtVisit here shallow key,mapInsideAtVisit here shallow value⟩
+  obtain ⟨same,key,value⟩ := entryPositions (rest := rest) prior left
+  obtain ⟨_,unit,owner,_⟩ := BodyExpr.exprPreserves left
+  have parent := here.path.anchored
+  exact ⟨enclosedWrite here.selected here.path (parent.mapElement key) same left,
+    enclosedWrite here.selected here.path (parent.mapElement value)
+      ⟨unit.trans same.1,owner.trans same.2⟩ right⟩
 
-/-- For statement maps the committed visit determines both writes
-before the key selects the translation environment of its value.
-Only nested maps still require a child recording premise. -/
+/-- Neither the direct nor the guarded entry needs a recording
+hypothesis. Child translation still uses the actual accumulator. -/
 theorem mapChildrenAtVisit {l : Nat} {pairs : List (SExpr × SExpr)} {sp : Span}
     {raw mid result Φ Γ τ}
     (here : ExprReached rs (d+1) b (.mk (.map pairs) sp) w raw mid result z (n+1) Φ Γ c τ)
-    (children : MapChildren st d l n Φ Γ c b mid pairs w raw (PendingWrite (d+3))) :
+    (children : MapChildren st d l n Φ Γ c b mid pairs w raw False) :
     MapChildren st d l n Φ Γ c b mid pairs w raw := by
   intro a t σ ξ r kind kl vl loop i x y pre rest h s k m v u eq len prior left right last
   obtain ⟨lhs,rhs⟩ := children a t σ ξ r kind kl vl loop i x y pre rest h s k m v u
     eq len prior left right last
   subst pairs
-  have committed := fun shallow =>
-    entryWritesAtVisit here shallow prior left.checked right.checked last
+  have committed := entryWritesAtVisit here prior left.checked right.checked
   constructor
-  · exact completeArgument lhs fun p => (committed p).1
+  · exact completeArgument lhs fun _ => committed.1
   · intro acc key translated found
-    exact completeEntry (rhs acc key translated found) fun p => (committed p).2
+    exact completeEntry (rhs acc key translated found) fun _ => committed.2
 
 private theorem setProbe {a : St} {sp xs}
     (check : (Check.actionCallAt d (.mk (.set xs) sp)).run b = .ok (none,a)) :
@@ -1402,7 +1448,7 @@ theorem mapLiteralAtVisit {i j : Nat} {pairs : List (SExpr × SExpr)} {sp : Span
     (keep : PendingWrite (i+3) → BodyStmt.TypeWrite.Survives c z sp)
     (scan : Scanned (j+1) c (n+1) (.value (.mk (.map pairs) sp)))
     (items : NeedsChildren c (i+3) (.mk (.map pairs) sp) →
-      MapChildren st i j n Φ Γ c b u pairs w r (PendingWrite (i+3))) :
+      MapChildren st i j n Φ Γ c b u pairs w r False) :
     Ready (n+1) Φ Γ c (.mk (.map pairs) sp) τ := by
   apply collectionOfScan here (by intro leaf; cases leaf) scan
   intro need

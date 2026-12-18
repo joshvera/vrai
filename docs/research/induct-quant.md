@@ -1,5 +1,20 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 166, derive nested map operand writes from the committed visit
+
+The reached map anchors the actual row through
+`BodyExpr.VisitPath.anchored` and `BodyExpr.Anchored.mapElement`.
+The checker prefix fixes the occurrence, both expected types and
+the caller of each operand. `enclosedWrite` then reads the full
+operand's saved address at its own exit. The value uses the state
+after the key check, including when translation guards a duplicate.
+
+`entryWritesAtVisit` and the `inferredMapEntries` control no longer
+need a statement depth. `mapChildrenAtVisit` supplies both writes
+even for nested maps. Child translation and the parent map's own
+recording remain separate. The focused audit verified 675 reports
+and 53 output checks.
+
 ## Checkpoint 165, use the checked element layout for choice and sum
 
 `NamedDomain` requires `PatternHistory` only for type domains.
