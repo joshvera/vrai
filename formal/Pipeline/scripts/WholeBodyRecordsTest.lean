@@ -941,6 +941,36 @@ example {b a m mid : Check.St} {d depth k id : Nat} {c : Cx}
   obtain ⟨v,t,eq,plain⟩ := bits x y (List.mem_of_find?_eq_some site.found)
   exact False.elim (pending v t eq plain (congrArg Check.Field.ty (site.sameDeclaration names)))
 
+-- The same post-row checker visit works for either form of the
+-- translated base. No variable witness or field translation is an input.
+example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
+    {d depth n fuel id : Nat} {raw result : Check.V} {p args s w gs fs spread}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+2) b (.mk (.struct p args gs (some spread)) s)
+      w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+      (.value (.mk (.struct p args gs (some spread)) s)))
+    (smaller : SmallerValues rs Φ Γ c (d+1))
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs) (rows : RowChecks d fs a gs m)
+    (finish : RowFinish d id fs gs m (some spread) mid)
+    (names : (fs.map (·.name)).Nodup) (short : ∀ x e, (x,some e) ∉ gs)
+    (locals : ∀ {f : Check.Field} {x}, f ∈ fs →
+      gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f)
+    (scope : BodyEntry.Scope b (Γ.extend (c.temp "base") τ) c.deeper)
+    (child : ∀ {v}, (Check.exprAt d spread (some (.def_ id))).run m = .ok (v,mid) →
+      BodyLimits.AtTypeScan (depth-1) (BodyStmt.scanCx c) (n-2+1) spread →
+      ∃ term, trAt (n-2+1) Φ Γ c τ spread = .ok term) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some spread)) s) τ := by
+  refine scannedLocalSpread here selected plain fits scan smaller ty start decl rows finish
+    names locals scope ?_
+  intro v check passed
+  obtain ⟨term,run⟩ := child check passed
+  refine ⟨term,run,?_,?_⟩ <;> intro _ f g x e σ site <;>
+    exact False.elim (short x e (List.mem_of_find?_eq_some site.found))
+
 -- The general struct case can never send an update to a variant
 -- obligation. With an empty row only the smaller base term remains.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -1625,6 +1655,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``RecordScan.checkedRow, ``scannedLocalRow,
     ``scannedLocalUpdate,
     ``RecordScan.computedUpdate,
+    ``scannedLocalSpread,
     ``scannedStruct,
     ``destinationExpected, ``DirectBits.ofImmediate, ``ExplicitSite.bits,
     ``localPathRun, ``FieldCheck.localShort, ``RowChecks.localShort,

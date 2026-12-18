@@ -1225,6 +1225,16 @@ with plain Booleans and supplies no field translations. This row
 lemma takes the extended scope as input. The integration still
 needs to derive it from the reached path. The gate audits 291 results.
 
+## Checkpoint 58
+
+`scannedLocalSpread` now dispatches on the actual term supplied
+by `IndexedRow` for the post-row checker run and its scan. A variable
+uses the parent induction for ordinary fields. A computed base
+uses `RecordScan.computedUpdate` under the temporary. The control
+with only shorthand overrides requires neither field translations
+nor a prediction of which branch the base takes. Deriving the
+extended scope remains separate. The gate audits 292 results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

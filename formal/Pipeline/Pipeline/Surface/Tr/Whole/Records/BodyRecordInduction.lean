@@ -166,6 +166,37 @@ def IndexedRow (d depth k id : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : T
       ((∀ name, term.e ≠ .var name) →
         FieldValues d depth k Φ (Γ.extend (c.temp "base") τ) c.deeper a m fs gs)
 
+/-- Dispatch on the translation of the checked base, after the full
+row. Only the computed branch uses the extended scope. -/
+theorem scannedLocalSpread {spread : SExpr}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs (some spread)) s)
+      w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs (some spread)) s)))
+    (smaller : SmallerValues rs Φ Γ c (d+1))
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs) (rows : RowChecks d fs a gs m)
+    (finish : RowFinish d id fs gs m (some spread) mid)
+    (names : (fs.map (·.name)).Nodup)
+    (locals : ∀ {f : Check.Field} {x}, f ∈ fs →
+      gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f)
+    (scope : BodyEntry.Scope b (Γ.extend (c.temp "base") τ) c.deeper)
+    (supplied : IndexedRow d (depth-1) (n-2) id Φ Γ c τ a m mid fs gs (some spread)) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some spread)) s) τ := by
+  obtain ⟨_,ts,rfl,layout,slots⟩ := here.structLayout selected plain ty decl rows finish
+  obtain ⟨k,rfl,pass⟩ := structBudget layout scan
+  cases finish with
+  | update check =>
+    obtain ⟨term,run,simple,computed⟩ := supplied check (pass.2 _ rfl)
+    by_cases variableBase : ∃ v, term.e = .var v
+    · obtain ⟨v,eq⟩ := variableBase
+      exact scannedLocalUpdate here selected plain fits scan smaller ty start decl rows
+        (.update check) names locals (fun _ _ => ⟨term,v,run,eq⟩) (simple ⟨v,eq⟩)
+    have nonvar : ∀ v, term.e ≠ .var v := fun v eq => variableBase ⟨v,eq⟩
+    exact pass.computedUpdate layout slots scope start rows (.update check)
+      names locals run nonvar (computed nonvar)
+
 /-- Explicit rows need no name hypotheses. For construction with
 local abbreviations, distinct declarations identify the exact
 expectation used by each successful shorthand path. -/
