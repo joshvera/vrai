@@ -1594,6 +1594,41 @@ last two reads are below the block tail, beyond both bindings. -/
       | throw <| IO.userError "tuple unpacking missed the deleted input type"
   IO.println "Checked nested block inputs, tuple unpacking and tail reads across shadowing"
 
+-- Check the field access itself. A scanner sentinel in the derived body
+-- distinguishes arrival at the callee from a failure at its receiver.
+#eval show IO Unit from do
+  let input := Expr.mk (.path ⟨[⟨"r",0,1⟩],⟨0,1⟩⟩) ⟨0,1⟩
+  let key := "R::extra"
+  let bad := Expr.mk (.try_ (.mk (.bool true) ⟨50,54⟩)) ⟨50,55⟩
+  let fn : FnItem := ⟨false,.fn,⟨"extra",26,31⟩,some ⟨.move,32,36⟩,[],
+    .mk (.path ⟨[⟨"Bool",40,44⟩],⟨40,44⟩⟩ []) ⟨40,44⟩,
+    .mk [] bad ⟨48,56⟩,⟨23,56⟩,[]⟩
+  let start := emptyContext.st
+  let st := { start with
+    types := #[⟨"R",.struct [⟨"flag",.bool⟩]⟩]
+    derived := [(0,"extra",key,.bool)]
+    fnDefs := start.fnDefs.insert key (fn,0)
+    callables := start.callables.insert key (.fn [.def_ 0] .bool) }
+  let .ok (_,bound) := (Check.bind "r" (.def_ 0)).run st
+    | throw <| IO.userError "failed to bind the field receiver"
+  for name in ["flag","extra"] do
+    let root := Expr.mk (.field input ⟨name,2,2+name.length⟩) ⟨0,2+name.length⟩
+    let .ok (v,recorded) := (Check.exprAt 40 root none).run bound
+      | throw <| IO.userError s!"failed to check field {name}"
+    unless v.ty == .bool do throw <| IO.userError "unexpected field type"
+    for stack in [[],["caller",key]] do
+      let cx := { emptyContext with st := recorded, key := "caller", stack }
+      let erased := {cx with st := {recorded with resAt := recorded.resAt.erase (0,0,1)}}
+      let .error ⟨.missingRecord,0,"caller",⟨0,1⟩,_⟩ := visit 32 erased 64 (.value root)
+        | throw <| IO.userError s!"missed receiver deletion for {name}"
+      if name == "flag" then
+        let .ok () := visit 32 cx 64 (.value root)
+          | throw <| IO.userError "direct field failed after receiver check"
+      else
+        let .error ⟨.limit .resultTry,0,"R::extra",⟨50,55⟩,_⟩ := visit 32 cx 64 (.value root)
+          | throw <| IO.userError "derived field failed to enter its body"
+  IO.println "Checked direct and derived field receiver recordings through recursive dispatch"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -1669,6 +1704,11 @@ end Bindings
     ``Conditions.valueSequence, ``Conditions.BlockRecording.children,
     ``Conditions.LetRecording.noIssue, ``Conditions.LetRecording.follow,
     ``Conditions.BlockRecording.descend,
+    ``Requirements.Routes.pure, ``Requirements.Routes.bind, ``Requirements.Routes.loop,
+    ``Requirements.Routes.ask, ``Requirements.Routes.check, ``Requirements.Routes.pay,
+    ``Requirements.Routes.fault, ``Requirements.Routes.stopped, ``Requirements.Routes.branch,
+    ``Requirements.invokeChildren, ``Requirements.fieldChildren,
+    ``FieldVisit.check, ``FieldVisit.receiver, ``FieldVisit.edgeOf,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,

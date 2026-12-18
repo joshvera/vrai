@@ -181,136 +181,195 @@ def CallTarget (st : Check.St) : Child → Prop
 def Targets {α} (c : ScanCx) (req : Requirements α) :=
   ∀ ⦃child⦄, req.needs child → CallTarget c.st child
 
-namespace Targets
+/-- State which children can be requested, independently of the
+checker or scanner result. The loop rule retains source membership. -/
+def Routes {α} (allowed : Child → Prop) (req : Requirements α) :=
+  ∀ ⦃child⦄, req.needs child → allowed child
+
+namespace Routes
+variable {allowed : Child → Prop}
 variable {α β : Type} {a : Requirements α}
 
-theorem pure {x : α} : Targets c (Pure.pure x) := fun _ h => False.elim h
+theorem pure {x : α} : Routes allowed (Pure.pure x) := fun _ h => False.elim h
 
-theorem bind {f : α → Requirements β} (left : Targets c a)
-    (right : ∀ x, Targets c (f x)) : Targets c (a >>= f) := by
+theorem bind {f : α → Requirements β} (left : Routes allowed a)
+    (right : ∀ x, Routes allowed (f x)) : Routes allowed (a >>= f) := by
   rintro child (need | ⟨x,_,need⟩)
   · exact left need
   exact right x need
 
 theorem loop {xs : List α} {acc : β} {f : α → β → Requirements (ForInStep β)}
-    (each : ∀ x y, Targets c (f x y)) : Targets c (forIn xs acc f) := by
+    (each : ∀ x ∈ xs, ∀ y, Routes allowed (f x y)) : Routes allowed (forIn xs acc f) := by
   induction xs generalizing acc with
   | nil => rw [List.forIn_nil]; exact pure
   | cons x xs ih =>
     rw [List.forIn_cons]
-    apply bind (each x acc)
+    apply bind (each x List.mem_cons_self acc)
     intro step
     cases step
     · exact pure
-    exact ih
+    exact ih (fun x hit => each x (List.mem_cons_of_mem _ hit))
 
-theorem ask {x eq} (hit : CallTarget c.st x) : Targets c ((source c).ask x eq) := by
+theorem ask {x eq} (hit : allowed x) : Routes allowed ((source c).ask x eq) := by
   intro child need
   change child = x at need
   exact need.symm ▸ hit
 
-theorem check {t} : Targets c ((source c).check s t) := fun _ h => False.elim h
+theorem check {t} : Routes allowed ((source c).check s t) := fun _ h => False.elim h
 
-theorem pay {msg} : Targets c ((source c).pay s n msg) := by
+theorem pay {msg} : Routes allowed ((source c).pay s n msg) := by
   cases n <;> exact fun _ h => False.elim h
 
-theorem fault {tag} : Targets c (Requirements.fault (α := α) s tag) := fun _ h => False.elim h
+theorem fault {tag} : Routes allowed (Requirements.fault (α := α) s tag) := fun _ h => False.elim h
 
 theorem stopped {tag} {f : α → Requirements β} :
-    Targets c (Requirements.fault s tag >>= f) := by
+    Routes allowed (Requirements.fault s tag >>= f) := by
   rintro child (need | ⟨_,bad,_⟩) <;> contradiction
 
+theorem branch {p : Prop} [Decidable p] {a' : Requirements α} (yes : Routes allowed a)
+    (no : Routes allowed a') : Routes allowed (if p then a else a') := by split <;> assumption
+
+end Routes
+
+namespace Targets
+variable {α β : Type} {a : Requirements α}
+
+theorem pure {x : α} : Targets c (Pure.pure x) :=
+  Routes.pure (allowed := CallTarget c.st)
+
+theorem bind {f : α → Requirements β} (left : Targets c a)
+    (right : ∀ x, Targets c (f x)) : Targets c (a >>= f) :=
+  Routes.bind (allowed := CallTarget c.st) left right
+
+theorem loop {xs : List α} {acc : β} {f : α → β → Requirements (ForInStep β)}
+    (each : ∀ x y, Targets c (f x y)) : Targets c (forIn xs acc f) :=
+  Routes.loop (allowed := CallTarget c.st) (fun x _ => each x)
+
+theorem ask {x eq} (hit : CallTarget c.st x) : Targets c ((source c).ask x eq) :=
+  Routes.ask (allowed := CallTarget c.st) hit
+
+theorem check {t} : Targets c ((source c).check s t) :=
+  Routes.check (allowed := CallTarget c.st)
+
+theorem pay {msg} : Targets c ((source c).pay s n msg) :=
+  Routes.pay (allowed := CallTarget c.st)
+
+theorem fault {tag} : Targets c (Requirements.fault (α := α) s tag) :=
+  Routes.fault (allowed := CallTarget c.st)
+
+theorem stopped {tag} {f : α → Requirements β} :
+    Targets c (Requirements.fault s tag >>= f) :=
+  Routes.stopped (allowed := CallTarget c.st)
+
 theorem branch {p : Prop} [Decidable p] {a' : Requirements α} (yes : Targets c a)
-    (no : Targets c a') : Targets c (if p then a else a') := by split <;> assumption
+    (no : Targets c a') : Targets c (if p then a else a') :=
+  Routes.branch (allowed := CallTarget c.st) yes no
 
 end Targets
+
+/-- Only the body changes context. Even the recursive retry uses the
+original receiver and actual arguments in the caller's scope. -/
+inductive InvokeChild (c : ScanCx) (key : String) (recv : Option Expr) (args : List Arg) :
+    Child → Prop where
+  | receiver (hit : recv = some x) : InvokeChild c key recv args (.job c fuel (.value x))
+  | retry (hit : Arg.mk name x ∈ args) : InvokeChild c key recv args (.expected c fuel x)
+  | argument (hit : Arg.mk name x ∈ args) : InvokeChild c key recv args (.argument c fuel ty x)
+  | body {a : ScanCx} (owner : a.key = key)
+      (target : CallTarget c.st (.job a fuel (.block mode block))) :
+      InvokeChild c key recv args (.job a fuel (.block mode block))
 
 private theorem retryTargets
     (item : c.st.fnDefs.get? key = some (f,u))
     (sig : c.st.callables.get? key = some (if step then .action ps r else .fn ps r)) :
-    Targets c (retry (source c) n s key recv args f u step ps r stack recs) := by
+    Routes (InvokeChild c key recv args) (retry (source c) n s key recv args f u step ps r stack recs) := by
   unfold retry
   cases step
-  case true => simp only [↓reduceIte]; exact Targets.stopped
+  case true => simp only [↓reduceIte]; exact Routes.stopped
   simp only [Bool.false_eq_true,↓reduceIte] at sig ⊢
-  apply Targets.branch Targets.stopped
-  apply Targets.branch Targets.stopped
+  refine Routes.branch Routes.stopped ?_
+  refine Routes.branch Routes.stopped ?_
   split
-  case h_2 => exact Targets.fault
-  apply Targets.branch
+  case h_2 => exact Routes.fault
+  apply Routes.branch
   case' yes =>
     cases recv
     case' some =>
-      refine Targets.bind (Targets.ask ?_) (fun _ => ?_)
-      · trivial
+      refine Routes.bind (Routes.ask ?_) (fun _ => ?_)
+      · exact .receiver rfl
   all_goals
-    apply Targets.bind
-    · apply Targets.loop
-      rintro ⟨_,_⟩ _
-      refine Targets.bind (Targets.ask ?_) (fun _ => Targets.pure)
-      trivial
+    apply Routes.bind
+    · apply Routes.loop
+      rintro ⟨_,_⟩ hit _
+      refine Routes.bind (Routes.ask ?_) (fun _ => Routes.pure)
+      exact .retry hit
     intro _
     cases h : recs.lookup key with
-    | none => exact Targets.ask ⟨rfl,f,ps,r,item,sig,rfl⟩
-    | some sig => exact Targets.branch Targets.stopped Targets.pure
+    | none => exact Routes.ask (.body rfl ⟨rfl,f,ps,r,item,sig,rfl⟩)
+    | some sig => exact Routes.branch Routes.stopped Routes.pure
 
 private theorem enterTargets
     (item : c.st.fnDefs.get? key = some (f,u))
     (sig : c.st.callables.get? key = some (if step then .action ps r else .fn ps r)) :
-    Targets c (enter (source c) n s key recv args f u step ps r foreign) := by
+    Routes (InvokeChild c key recv args) (enter (source c) n s key recv args f u step ps r foreign) := by
   unfold enter
-  cases foreign <;> apply Targets.branch (retryTargets item sig)
+  cases foreign <;> apply Routes.branch (retryTargets item sig)
   all_goals
-    apply Targets.bind
-    · apply Targets.loop
-      rintro ⟨⟨⟨_,_⟩,_⟩,_⟩ _
-      refine Targets.bind (Targets.ask ?_) (fun _ => Targets.pure)
-      trivial
+    apply Routes.bind
+    · apply Routes.loop
+      rintro ⟨⟨⟨_,_⟩,_⟩,_⟩ hit _
+      refine Routes.bind (Routes.ask ?_) (fun _ => Routes.pure)
+      exact .argument (List.of_mem_zip (List.mem_of_getElem? (List.mem_zipIdx_iff_getElem?.mp hit))).1
     intro _
-    exact Targets.ask ⟨rfl,f,ps,r,item,sig,rfl⟩
+    exact Routes.ask (.body rfl ⟨rfl,f,ps,r,item,sig,rfl⟩)
 
 private theorem signatureTargets
     (item : c.st.fnDefs.get? key = some (f,u))
     (sig : c.st.callables.get? key = some (if step then .action ps r else .fn ps r)) :
-    Targets c (signature (source c) n s key recv args f u step ps r foreign) := by
+    Routes (InvokeChild c key recv args) (signature (source c) n s key recv args f u step ps r foreign) := by
   unfold signature
-  apply Targets.branch Targets.stopped
-  apply Targets.bind
-  · apply Targets.loop
-    exact fun _ _ => Targets.bind Targets.check (fun _ => Targets.pure)
+  refine Routes.branch Routes.stopped ?_
+  apply Routes.bind
+  · apply Routes.loop
+    exact fun _ _ _ => Routes.bind Routes.check (fun _ => Routes.pure)
   intro _
-  apply Targets.branch
+  apply Routes.branch
   · cases recv
     · exact enterTargets item sig
-    refine Targets.bind (Targets.ask ?_) (fun _ => enterTargets item sig)
-    trivial
+    refine Routes.bind (Routes.ask ?_) (fun _ => enterTargets item sig)
+    exact .receiver rfl
   exact enterTargets item sig
 
 private theorem checkTargets
     (item : c.st.fnDefs.get? key = some (f,u))
     (sig : c.st.callables.get? key = some (if step then .action ps r else .fn ps r)) :
-    Targets c (checkCall (source c) n s key recv args f u step ps r) := by
+    Routes (InvokeChild c key recv args) (checkCall (source c) n s key recv args f u step ps r) := by
   unfold checkCall
-  apply Targets.branch Targets.stopped
-  apply Targets.branch
-  · split <;> first | exact Targets.stopped | exact Targets.branch Targets.stopped (signatureTargets item sig)
+  refine Routes.branch Routes.stopped ?_
+  apply Routes.branch
+  · split <;> first | exact Routes.stopped | exact Routes.branch Routes.stopped (signatureTargets item sig)
   exact signatureTargets item sig
 
-theorem invokeTargets : Targets c (invoke (source c) n s key recv args) := by
+theorem invokeChildren : Routes (InvokeChild c key recv args) (invoke (source c) n s key recv args) := by
   unfold invoke
-  apply Targets.bind Targets.pay
+  refine Routes.bind Routes.pay ?_
   intro _
   split
-  case h_2 => exact Targets.fault
+  case h_2 => exact Routes.fault
   rename_i f u item
   split
-  case h_3 => exact Targets.stopped
+  case h_3 => exact Routes.stopped
   all_goals
     rename_i ps r sig
     rintro child (bad | ⟨_,rfl,need⟩)
     · contradiction
   · exact checkTargets (step := false) (n := n) (s := s) (recv := recv) (args := args) item sig need
   · exact checkTargets (step := true) (n := n) (s := s) (recv := recv) (args := args) item sig need
+
+theorem invokeTargets : Targets c (invoke (source c) n s key recv args) := by
+  intro child hit
+  cases invokeChildren hit with
+  | receiver | retry | argument => trivial
+  | body _ target => exact target
 
 end Requirements
 

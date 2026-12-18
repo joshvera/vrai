@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyArmSlots
+import Pipeline.Surface.Tr.Whole.Records.BodyFieldSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyTypedChain
 import Pipeline.Surface.Tr.Whole.Records.BodyMemberSlots
 import Pipeline.Surface.Tr.Whole.Records.BodySingleSlots
@@ -116,32 +116,37 @@ theorem lookup {kind sp} (ok : ValueRecording c (.mk kind sp))
   | missing _ _ why => cases why <;> exact False.elim (ok.scrutinee.2 stuck)
 
 /-- Keep the actual unresolved suffix, including the child's exact
-context. The local case has no unresolved path, collection or match. -/
-inductive Remaining (c : ScanCx) (j : Nat) (leaf : Child) : Prop where
+context. The local case has no unresolved path, collection or match.
+The depth bound permits restarting descent at a checked callee. -/
+inductive Remaining (c : ScanCx) (cap j : Nat) (leaf : Child) : Prop where
   | lookup {kind sp n} (ok : ValueRecording c (.mk kind sp))
       (same : leaf = .job c n (.value (.mk kind sp)))
       (form : (∃ path args fields base, kind = .struct path args fields base) ∨ CompoundForm kind) :
-      Remaining c j leaf
-  | child {i : Nat} {kind sp n} (ok : ValueRecording c (.mk kind sp))
+      Remaining c cap j leaf
+  | callee {a : ScanCx} {n mode block k} (lt : k < cap)
+      (target : Requirements.CallTarget c.st (.job a n (.block mode block)))
+      (path : ChildPath k (.job a n (.block mode block)) j leaf) : Remaining c cap j leaf
+  | child {i : Nat} {kind sp n} (le : i ≤ cap) (ok : ValueRecording c (.mk kind sp))
       (different : ∀ x xs, kind ≠ .match_ x xs) (other : ¬ ValueOperands.Form kind)
       (notMember : ∀ l r, kind ≠ .binary .in_ l r)
       (notLiteral : ∀ a : CollectionLiteral, kind ≠ a.kind)
       (notConditional : ¬ Conditions.Form kind)
+      (notField : ∀ x f, kind ≠ .field x f)
       (edge : ChildEdge i (.job c n (.value (.mk kind sp))) k child)
-      (path : ChildPath k child j leaf) : Remaining c j leaf
+      (path : ChildPath k child j leaf) : Remaining c cap j leaf
 
-theorem memberChild {x y sp k child} (ok : ValueRecording c (.mk (.binary .in_ x y) sp))
+theorem memberChild {cap : Nat} {x y sp k child} (ok : ValueRecording c (.mk (.binary .in_ x y) sp))
     (edge : ChildEdge i (.job c n (.value (.mk (.binary .in_ x y) sp))) k child)
     (path : ChildPath k child j leaf) (gap : Frontier p j leaf)
     (ih : ∀ {f e}, k < i → ValueRecording c e →
-      ChildPath k (.job c f (.value e)) j leaf → Remaining c j leaf) : Remaining c j leaf := by
+      ChildPath k (.job c f (.value e)) j leaf → Remaining c cap j leaf) : Remaining c cap j leaf := by
   obtain ⟨rfl,step⟩ := MemberVisit.edgeOf edge
   obtain ⟨lhs,rhs⟩ := ok.membership
   have source := MemberVisit.source (x := x) rhs
   clear edge
   generalize MemberVisit.right c x y = plan at step source
   have next : ∀ {e f}, ValueRecording c e → ChildPath k (.expected c f e) j leaf →
-      Remaining c j leaf := by
+      Remaining c cap j leaf := by
     intro e f hit tail
     obtain ⟨_,rest⟩ := Operand.expected tail gap
     exact ih (Nat.lt_succ_self _) hit rest
@@ -164,20 +169,25 @@ theorem memberChild {x y sp k child} (ok : ValueRecording c (.mk (.binary .in_ x
 theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok c.st)
     (path : ChildPath i (.job c n (.value e)) j leaf)
     (gap : Frontier p j leaf) (bad : leaf.run j = .error p) :
-    Remaining c j leaf := by
+    Remaining c i j leaf := by
+  suffices ∀ cap, i ≤ cap → Remaining c cap j leaf from this i (Nat.le_refl _)
+  intro cap le
   induction i using Nat.strongRecOn generalizing n e with
   | ind i ih =>
+    have next : ∀ {k f y}, k < i → ValueRecording c y →
+        ChildPath k (.job c f (.value y)) j leaf → Remaining c cap j leaf :=
+      fun lt hit tail => ih _ lt hit tail (Nat.le_trans (Nat.le_of_lt lt) le)
     obtain ⟨kind,sp⟩ := e
     by_cases pair : Paired kind
     · obtain ⟨_,_,_,lt,child,rest⟩ := ok.paired pair path gap
-      exact ih _ lt child rest
+      exact next lt child rest
     by_cases conditional : Conditions.Form kind
     · obtain ⟨_,lt,hit⟩ := Conditions.reduce conditional ok path gap
       cases hit with
-      | value child tail => exact ih _ lt child tail
+      | value child tail => exact next lt child tail
       | block body tail =>
         obtain ⟨_,_,_,less,hit,rest⟩ := body.descend tail gap
-        exact ih _ (Nat.lt_trans less lt) hit rest
+        exact next (Nat.lt_trans less lt) hit rest
     cases path with
     | here => exact .lookup ok rfl (ok.lookup hc gap bad)
     | down edge rest =>
@@ -186,9 +196,9 @@ theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok 
         obtain ⟨depth,child⟩ := MatchSlot.source (act := false) edge
         cases depth
         rcases child with ⟨_,rfl⟩ | ⟨_,_,_,_,hit,rfl⟩
-        · exact ih _ (Nat.lt_succ_self _) ok.scrutinee.1 rest
+        · exact next (Nat.lt_succ_self _) ok.scrutinee.1 rest
         obtain ⟨_,tail⟩ := Operand.expected rest gap
-        exact ih _ (Nat.lt_succ_self _) (ValueArms.recorded ok hit) tail
+        exact next (Nat.lt_succ_self _) (ValueArms.recorded ok hit) tail
       by_cases form : ValueOperands.Form kind
       · cases form with
         | digits =>
@@ -200,16 +210,27 @@ theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok 
         | projection | unary =>
           obtain ⟨_,_,lt,hit,tail⟩ :=
             Operand.Single.step (by constructor) ok (.down edge rest) gap
-          exact ih _ lt hit tail
+          exact next lt hit tail
       by_cases member : ∃ l r, kind = .binary .in_ l r
       · obtain ⟨l,r,rfl⟩ := member
-        exact memberChild ok edge rest gap fun lt hit tail => ih _ lt hit tail
+        exact memberChild ok edge rest gap next
       by_cases literal : ∃ a : CollectionLiteral, kind = a.kind
       · obtain ⟨rfl,_,rfl,entry⟩ := CollectionLiteral.fromEdge literal edge
         obtain ⟨_,_,item,tail⟩ := CollectionLiteral.itemRecording ok entry rest gap
-        exact ih _ (Nat.lt_succ_self _) item tail
-      exact .child ok (fun x xs eq => branch ⟨x,xs,eq⟩) form
-        (fun l r eq => member ⟨l,r,eq⟩) (fun a eq => literal ⟨a,eq⟩) conditional edge rest
+        exact next (Nat.lt_succ_self _) item tail
+      by_cases field : ∃ x f, kind = .field x f
+      · obtain ⟨x,f,rfl⟩ := field
+        obtain ⟨rfl,step⟩ := FieldVisit.edgeOf edge
+        have receiver := FieldVisit.receiver ok
+        cases step with
+        | direct =>
+          obtain ⟨_,tail⟩ := Operand.expected rest gap
+          exact next (Nat.lt_succ_self _) receiver tail
+        | receiver => exact next (Nat.lt_succ_self _) receiver rest
+        | body _ target => exact .callee (Nat.lt_of_succ_le le) target rest
+      exact .child le ok (fun x xs eq => branch ⟨x,xs,eq⟩) form
+        (fun l r eq => member ⟨l,r,eq⟩) (fun a eq => literal ⟨a,eq⟩) conditional
+        (fun x f eq => field ⟨x,f,eq⟩) edge rest
 
 end ValueRecording
 
