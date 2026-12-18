@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 224
+# F0019 expression induction, #440 checkpoint 225
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 225, committed shorthand writes
+
+Merged the records proofs at `41fd69ecb`. Their `Visit` requires
+a full expression check. `BodyUse.nameWrite` uses the body endpoint
+instead, so the same argument applies on a left-first inner check.
+`BodyUse.shortWrite` takes the records lane's `RowChecks`, `FieldRoute`
+and `RecordScan.shortResolution` and follows the identifier write
+through source-order siblings, a spread or constructor tag, and
+the enclosing run. There are 15 open obligations.
 
 ### Checkpoint 224, explicit struct fields
 
