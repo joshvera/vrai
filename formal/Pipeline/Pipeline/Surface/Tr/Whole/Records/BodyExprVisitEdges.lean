@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprVisitScan
 import Pipeline.Surface.Tr.Whole.Records.BodyExprReplay
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
 
 /-! F0019, #440. Recover child scans using the recorded checker input
 at each expression visit and the allowance inherited from its parent. -/
@@ -843,6 +844,75 @@ theorem ofDispatch {actual} (selected : roots st = .ok rs) (scan : BodyLimits.sc
   | arm parent plain child schedule read input row scope seen run layout visit _ =>
     exact arm selected parent plain child schedule read input row scope seen run layout visit
   | getterReceiver _ _ _ seen _ => exact .value seen
+
+open BodyHistory BodyStmt.Branches
+open _root_.Surface.Check (St V)
+set_option maxHeartbeats 1200000
+set_option maxRecDepth 4096
+
+/-- A statement path carries the action signature and the recording
+address even when its translation environment is arbitrary. -/
+theorem actionCaller {Γ ss} (path : StmtPath rs e true d b ss n Γ c) :
+    c.st = st ∧ b.cur = c.unit ∧ b.within = some c.key ∧
+    ∃ ps, st.callables.get? c.key = some (.action ps rs.state) := by
+  generalize act : true = step at path
+  induction path with
+  | root entry _ =>
+    subst step
+    obtain ⟨_,_,_,unit,owner,_,_,entered,_⟩ := entry.block
+    obtain ⟨final,u,key⟩ := requestedCaller entry.requested
+    cases entered
+    refine ⟨final,unit.trans u.symm,owner.trans (congrArg some key.symm),?_⟩
+    rw [key]
+    rcases entry.requested with ⟨_,hit,_⟩ | ⟨_,hit,_⟩ <;> exact ⟨_,hit⟩
+  | suffix _ head move ih =>
+    subst step
+    obtain ⟨final,unit,owner,hit⟩ := ih
+    have same := moveCaller move
+    have key := congrArg Cx.key same
+    have u := congrArg Cx.unit same
+    simp only [caller] at key u
+    rw [key,u]
+    exact ⟨(congrArg Cx.st same).trans final,
+      (((Pass.step _).stepStmtAt _).run (b := true) head).cur.trans unit,
+      (stepStmtOwner head).trans owner,hit⟩
+
+/-- Keep the actual prefix and the exit from this occurrence together.
+A different visit to the same callable cannot supply either endpoint. -/
+def ReturnBlock {g model} (h : History g model st) (c : Cx) (e : SExpr) (b z : St) : Prop :=
+  ∃ j q ss pos start finish, At h j q ∧ q.sig.action = true ∧
+    c.key = q.key ∧ q.start.cur = c.unit ∧ q.item.body = .mk ss e pos ∧
+    Check.enter.run q.start = .ok ((),start) ∧ Before (checkDepth-1) start ss b [] ∧
+    (checkBlock q.sig q.item).run q.start = .ok ((),finish) ∧
+    Check.leave.run z = .ok ((),finish)
+
+theorem returnBlock {Γ g model} (h : History g model st)
+    (selected : roots st = .ok rs) (path : StmtPath rs e true d b [] n Γ c) :
+    ∃ z, ReturnBlock h c e b z ∧ (Check.stepAt d e rs.state).run b = .ok ((),z) := by
+  obtain ⟨_,unit,owner,_,hit⟩ := actionCaller path
+  obtain ⟨rfl,j,q,ss,pos,start,atQ,act,body,entered,prev⟩ :=
+    path.actionOccurrence h selected rfl
+  have prefixOwner {a xs} (h : Before (checkDepth-1) start ss a xs) :
+      a.within = some q.key := by
+    induction h with
+    | here => cases entered; exact atQ.owner
+    | next _ head ih => exact (stepStmtOwner head).trans ih
+  have key := Option.some.inj (owner.symm.trans (prefixOwner prev))
+  rw [key] at hit
+  have decl := (declarationPreservation selected atQ).callable
+  rw [hit] at decl
+  have result : q.sig.result = rs.state := by rw [← Option.some.inj decl]
+  have home := (Pass.Safe.enter.run (b := true) entered).cur.symm.trans
+    (prev.progress.cur.symm.trans unit)
+  obtain ⟨finish,block,_⟩ := Log.afterBlock atQ
+  have run := block
+  rw [checkBlock,ite_eq_left act,result,body,Check.stepBlock,
+    show checkDepth = (checkDepth-1)+1 from rfl,stepBlockRun] at run
+  obtain ⟨_,z,entry,loop,leave⟩ := scopeRun run
+  rw [entered] at entry
+  cases entry
+  exact ⟨z,⟨j,q,ss,pos,start,finish,atQ,act,key,home,body,entered,prev,block,leave⟩,
+    prev.rest loop⟩
 
 end VisitScan
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
