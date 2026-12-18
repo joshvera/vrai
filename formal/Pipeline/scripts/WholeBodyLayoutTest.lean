@@ -721,6 +721,32 @@ private def checkNamedBounds (lo : _root_.Surface.FnItem)
   IO.println "Checked named endpoint arguments before callee bodies and excluded implicit results at Int"
 
 open _root_.Surface in
+private def checkFairnessWriters
+    (scenario : List _root_.Surface.ModelEntry → Bool → Graph) : IO Unit := do
+  let wfPath := _root_.Surface.Expr.mk
+    (.path ⟨[⟨"leaf",99,103⟩,⟨"wf",105,107⟩],⟨99,107⟩⟩) ⟨99,107⟩
+  let wfList := _root_.Surface.ModelEntry.set ⟨"properties",86,96⟩
+    (.mk (.seq [wfPath]) ⟨98,108⟩) ⟨86,109⟩
+  for (fromSpec,fromProperty) in [(false,false),(true,false),(false,true)] do
+    let graph := scenario (if fromProperty then [wfList] else []) fromSpec
+    let (info,final) ← IO.ofExcept (Check.checkModelInfo graph "demo" true false |>.mapError (·.msg))
+    unless info.properties == (if fromProperty then ["leaf::wf"] else []) do
+      throw <| IO.userError "model property and spec fairness settings were conflated"
+    let .ok _ := BodyLimits.roots final | throw <| IO.userError "fairness endpoint lost selection"
+    let some (.formula _ true 1) := final.callables.get? "leaf::wf"
+      | throw <| IO.userError "fairness function was not registered in the imported unit"
+    if fromSpec || fromProperty then
+      let some (.range _ hi) := final.patTy.get? (1,244,245)
+        | throw <| IO.userError "lowering skipped the imported fairness binder"
+      let some (writer,1,false) := final.boundExprs.get? hi
+        | throw <| IO.userError "fairness endpoint lost its declaring unit"
+      unless writer.sp == ⟨253,259⟩ do throw <| IO.userError "unexpected fairness endpoint writer"
+    else
+      unless (final.patTy.get? (1,244,245)).isNone && (final.boundExprs.get? "17").isNone do
+        throw <| IO.userError "unreferenced fairness body ran at declaration time"
+  IO.println "Checked the imported fairness binder writes its endpoint only when lowering visits the body"
+
+open _root_.Surface in
 #eval show IO Unit from do
   let int : _root_.Surface.TypeExpr := .mk (.path ⟨[⟨"Int",10,13⟩],⟨10,13⟩⟩ []) ⟨10,13⟩
   let lo : _root_.Surface.FnItem := ⟨false,.fn,⟨"lo",4,6⟩,none,[],int,
@@ -985,22 +1011,8 @@ open _root_.Surface in
     throw <| IO.userError s!"failed before entering the temporal body: {nested.msg}"
   IO.println "Checked nested temporal and fairness paths through model lowering and retained the header signature"
 
-  for referenced in [false,true] do
-    let graph := scenario "weakly_fair" "go" false (bounded := true) (referenced := referenced)
-    let (_,final) ← IO.ofExcept (Check.checkModelInfo graph "demo" true false |>.mapError (·.msg))
-    let .ok _ := BodyLimits.roots final | throw <| IO.userError "fairness endpoint lost selection"
-    let some (.formula _ true 1) := final.callables.get? "leaf::wf"
-      | throw <| IO.userError "fairness function was not registered in the imported unit"
-    if referenced then
-      let some (.range _ hi) := final.patTy.get? (1,244,245)
-        | throw <| IO.userError "lowering skipped the imported fairness binder"
-      let some (writer,1,false) := final.boundExprs.get? hi
-        | throw <| IO.userError "fairness endpoint lost its declaring unit"
-      unless writer.sp == ⟨253,259⟩ do throw <| IO.userError "unexpected fairness endpoint writer"
-    else
-      unless (final.patTy.get? (1,244,245)).isNone && (final.boundExprs.get? "17").isNone do
-        throw <| IO.userError "unreferenced fairness body ran at declaration time"
-  IO.println "Checked the imported fairness binder writes its endpoint only when lowering visits the body"
+  checkFairnessWriters fun entries useSpec =>
+    scenario "weakly_fair" "go" false (given := entries) (bounded := true) (referenced := useSpec)
 
   let two := _root_.Surface.Expr.mk (.int 2) ⟨43,44⟩
   let name : _root_.Surface.Ident := ⟨"K",21,22⟩
@@ -3289,6 +3301,13 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``BoundOrigin.Flow.Lower.temporalProbability, ``BoundOrigin.Flow.Lower.temporalCall,
     ``BoundOrigin.Flow.Lower.temporal, ``BoundOrigin.Flow.Lower.fairnessWriter,
     ``BoundOrigin.Flow.Lower.FormulaRun.origin,
+    ``BoundOrigin.Flow.Lower.Settings.lookup, ``BoundOrigin.Flow.Lower.Rule.callable,
+    ``BoundOrigin.Flow.Lower.Rule.behavior, ``BoundOrigin.Flow.Lower.Rule.actionsOf,
+    ``BoundOrigin.Flow.Lower.properties, ``BoundOrigin.Flow.Lower.predicates,
+    ``BoundOrigin.Flow.Lower.fairnessList, ``BoundOrigin.Flow.Lower.refinementFairness,
+    ``BoundOrigin.Flow.Lower.Supplied.interior, ``BoundOrigin.Flow.Lower.modelEntries,
+    ``BoundOrigin.Flow.Lower.specSettings, ``BoundOrigin.Flow.Lower.findSpec,
+    ``BoundOrigin.Flow.Lower.installed, ``BoundOrigin.Flow.Lower.selectSpec,
     ``BoundOrigin.Flow.Frame.record, ``BoundOrigin.Flow.step, ``BoundOrigin.Flow.Safe.checkBlock,
     ``BoundOrigin.Flow.Inputs.expression, ``BoundOrigin.Flow.Inputs.job,
     ``BodyHistory.Pass.locatedWalk, ``NamedDispatch.HeaderName.Lookup.Separate.sourceHeader,
