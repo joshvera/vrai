@@ -1,0 +1,51 @@
+name: Experimental AnTT vs Lean kernel bench
+on:
+  workflow_dispatch:
+  # Dispatch needs the file on main; until it merges, a push to this branch runs it.
+  push:
+    branches: [claude/project-thread-wrsou6]
+    paths: ['research/antt-kernel/**', '.github/workflows/antt-kernel-bench.yml']
+
+permissions:
+  contents: read
+jobs:
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      RATTLE_REV: 3237c1496bb7566637d2bacf51c67d8c984d4e56
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lean 4.37.0
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain leanprover/lean4:v4.37.0
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Fetch rattle
+        run: |
+          git init -q "$RUNNER_TEMP/rattle" && cd "$RUNNER_TEMP/rattle"
+          git remote add origin https://github.com/anthropics/rattle
+          git fetch -q --depth 1 origin "$RATTLE_REV" && git checkout -q FETCH_HEAD
+      - name: Build AnTT (Cargo only, its pinned nightly)
+        run: |
+          cd "$RUNNER_TEMP/rattle/antt"
+          /usr/bin/time -v cargo build --release -p antt -p antt-core 2> build-time.txt
+          grep -E "Elapsed|Maximum resident" build-time.txt
+      - name: Bench
+        run: research/antt-kernel/run.sh "$RUNNER_TEMP/rattle" "$RUNNER_TEMP/work"
+      - name: Embedding probe (stable Rust, links antt-elab)
+        run: |
+          cd research/antt-kernel/probe
+          sed -i "s#/tmp/ext/rattle#$RUNNER_TEMP/rattle#" Cargo.toml
+          rustup toolchain install stable --profile minimal
+          /usr/bin/time -v cargo +stable build --release 2> build-time.txt; grep -E "Elapsed|Maximum resident" build-time.txt
+          ls -la target/release/antt-probe
+          B=$RUNNER_TEMP/work/bench; C=$RUNNER_TEMP/probe-cache; mkdir -p $C
+          ulimit -s unlimited
+          ./target/release/antt-probe $B/src/Bench/gen.antt $C | tee -a $RUNNER_TEMP/work/results.txt
+          ./target/release/antt-probe $B/src/Bench/gen.antt $C | tee -a $RUNNER_TEMP/work/results.txt
+          ! ./target/release/antt-probe $B/src/Bench/genbad.antt $C | tee -a $RUNNER_TEMP/work/results.txt
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: antt-kernel-results
+          path: ${{ runner.temp }}/work/results.txt

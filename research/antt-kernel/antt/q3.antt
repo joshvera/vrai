@@ -1,0 +1,6 @@
+from ml.Base.Data use Bool, true
+from ml.Roots use PaxosFlat-q3
+from std.Path use refl, ◌≡◌
+
+t : PaxosFlat-q3 ≡ true
+t = refl

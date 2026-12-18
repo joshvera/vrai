@@ -1,0 +1,11 @@
+from ml.Base.Data use true
+from ml.Init.Prelude use List-cons-con, List-nil-con, Option-some-con
+from ml.PaxosFlat use check
+from std.Path use refl, ◌≡◌
+
+-- What a host such as spock would emit for one model: the configuration as a term, and the
+-- claim that the translated checker closes the search with the expected number of states.
+t : check (record { acc = 3; vals = 2; quorums = List-cons-con (List-cons-con 0 (List-cons-con 1 List-nil-con))
+  (List-cons-con (List-cons-con 0 (List-cons-con 2 List-nil-con)) (List-cons-con (List-cons-con 1 (List-cons-con
+  2 List-nil-con)) List-nil-con)); max_ballot = 1; guard2a = true }) 100 ≡ Option-some-con 3922
+t = refl

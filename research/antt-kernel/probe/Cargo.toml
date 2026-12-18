@@ -1,0 +1,15 @@
+[package]
+name = "antt-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+antt-elab = { path = "/tmp/ext/rattle/antt/crates/antt-elab" }
+antt-terms = { path = "/tmp/ext/rattle/antt/crates/antt-terms" }
+antt-native = { path = "/tmp/ext/rattle/antt/crates/antt-native" }
+
+[profile.release]
+overflow-checks = true
+lto = "fat"
+codegen-units = 1
