@@ -2373,6 +2373,10 @@ ModelCheck.members supplies actual membership for each iteration, so the source 
 
 The property loop carries each accumulated ModelInfo to the next check, including its property count. It uses the existing property proof under the same fresh body and follows the nested probability and past-time restrictions before appending each label. Connecting this loop to the enclosing lowerModel run remains open.
 
+## Checkpoint 195
+
+The unit transport rule combines the checker effect under the declared unit with preservation at that unit, restoring the caller's unit afterwards. Applying it to specification fairness needs only the setting's support at the declaring unit. The control checks the restored caller and watched name together.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

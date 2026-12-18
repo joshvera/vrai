@@ -884,4 +884,17 @@ theorem modelProperties {v : SExpr} (src : Good ((ordinaryName u sp).home j) v) 
   split
   all_goals repeat' first | exact modelError | exact modelPure _ | apply modelIf
 
+theorem ModelCheck.inUnit {unit} (inner : ModelCheck u sp unit work) :
+    ModelCheck u sp j (Check.inUnit unit work) := by
+  refine ⟨fun bit _ => Pass.underUnit (inner.effect bit _),?_⟩
+  intro s x t run nd h
+  exact h.inUnit run (fun _ body eq => inner.preserve body (eq.symm ▸ nd))
+
+theorem modelSpecFairness {unit} {settings : List (String × SExpr)}
+    (src : Good ((ordinaryName u sp).home unit) settings) (ty) :
+    ModelCheck u sp j (Check.inUnit unit do
+      for e in ((settings.lookup "fairness").map Check.listOf).getD [] do
+        Check.withBody (Check.freshBody .formula) (Check.fairnessIn e ty 0)) :=
+  (modelFairnessList src ty).inUnit
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

@@ -1423,6 +1423,19 @@ example {u j sp a b loc ty info out key item fair unit} {s t : Check.St}
     Good ((ordinaryName u sp).home unit) item.body :=
   ((modelProperties src ty info).preserve run nd h).formulas _ _ _ _ found
 
+-- Imported fairness settings belong to the spec, while the watched
+-- resolution belongs to the caller's checker history.
+open BodyHistory.Slots in
+example {u j unit sp ty settings} {s t : Check.St} (h : ModelInputs u sp s j)
+    (src : Good ((ordinaryName u sp).home unit) (settings : List (String × _root_.Surface.Expr)))
+    (run : (Check.inUnit unit do
+      for e in ((settings.lookup "fairness").map Check.listOf).getD [] do
+        Check.withBody (Check.freshBody .formula) (Check.fairnessIn e ty 0)).run s = .ok ((),t))
+    (nd : t.callableOrder.Nodup) :
+    t.cur = j ∧ t.resAt.get? (u,sp.lo,sp.hi) = none := by
+  have out := (modelSpecFairness (j := j) src ty).preserve run nd h
+  exact ⟨out.initial.cur,out.initial.protectedSite⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3214,6 +3227,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``modelProperty,
     ``ModelCheck.members, ``modelFairnessList, ``refinementFairnessList,
     ``modelProperties,
+    ``ModelCheck.inUnit, ``modelSpecFairness,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
