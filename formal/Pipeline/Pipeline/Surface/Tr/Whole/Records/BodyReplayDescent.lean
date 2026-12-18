@@ -39,7 +39,7 @@ inductive ValueEnd (g : Graph) (m : String) (st : Check.St) (pending : ScanCx �
 abbrev ValueFrontier (g : Graph) (m : String) (st : Check.St) (cap j : Nat) (leaf : Child) (err : Problem) :=
   ValueEnd g m st (fun a k => CallRest g m a k j leaf) cap j leaf err
 
-private theorem localIssue {kind sp}
+theorem Frontier.compoundIssue {kind sp}
     (form : CompoundForm kind) (gap : Frontier err j (.job c n (.value (.mk kind sp)))) :
     ∃ pos, Located c pos err ∧ (Requirements.forValue c n sp kind).issue pos .missingRecord := by
   cases gap with
@@ -62,7 +62,7 @@ theorem ValueRecording.afterCalls {w : History g m st} {idx q}
   cases ok.throughReturns hc selected caller state key path gap bad with
   | lookup atQ home owner hit same len pred form =>
     subst leaf
-    exact .lookup atQ home owner rfl ⟨hit.rootSlot,form,len,pred,localIssue form gap⟩
+    exact .lookup atQ home owner rfl ⟨hit.rootSlot,form,len,pred,Frontier.compoundIssue form gap⟩
   | callee lt home rest => exact .callee (Nat.lt_of_lt_of_le lt le) home rest
   | bound atQ lt home owner stored more =>
     refine .bound atQ (Nat.lt_of_lt_of_le lt le) home owner stored ?_ more
@@ -215,7 +215,7 @@ theorem StatementSlot.ProbedValue.descend {w : History g m st} {idx q}
             · exact Nat.not_lt_of_ge left.depthLE lt
             exact Nat.not_lt_of_ge right.depthLE lt
         exact .lookup caller rfl key rfl
-          ⟨root,.method,short,(by intro h; cases h),localIssue .method gap⟩
+          ⟨root,.method,short,(by intro h; cases h),Frontier.compoundIssue .method gap⟩
       | down edge rest =>
         obtain ⟨rfl,target | ⟨_,_,tail,hit | hit | hit⟩⟩ := pending.methodPath ordinary edge rest gap
         · exact target.follow hc selected le rest gap bad
@@ -226,7 +226,7 @@ theorem StatementSlot.ProbedValue.descend {w : History g m st} {idx q}
       cases path with
       | here =>
         exact .lookup caller rfl key rfl
-          ⟨root,.call,(by intro h; cases h),(by intro h; cases h),localIssue .call gap⟩
+          ⟨root,.call,(by intro h; cases h),(by intro h; cases h),Frontier.compoundIssue .call gap⟩
       | down edge rest =>
         obtain ⟨rfl,step⟩ := Specialized.edgeOf root edge
         cases step with
