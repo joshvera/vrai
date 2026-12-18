@@ -161,6 +161,37 @@ open _root_.Surface in
   IO.println "Checked nested endpoint writes and retained specialization scopes"
 
 open _root_.Surface in
+private def checkOperandNames (pathAt : String → Nat → _root_.Surface.Expr)
+    (scenario : _root_.Surface.Item → Graph) : IO Unit := do
+  for first in [true,false] do
+    let someAt := if first then 230 else 245
+    let shiftAt := if first then 245 else 230
+    let call (name : String) (i : Nat) : _root_.Surface.Expr :=
+      .mk (.call (pathAt name i) [.mk none (.mk (.int 2) ⟨i+7,i+8⟩)]) ⟨i,i+9⟩
+    let inferred := call "Some" someAt
+    let written := call "shift" shiftAt
+    let pair := _root_.Surface.Expr.mk (.tuple
+      (if first then [inferred,written] else [written,inferred])) ⟨229,255⟩
+    let lo := _root_.Surface.Expr.mk (.component pair (if first then 1 else 0) ⟨256,257⟩) ⟨229,257⟩
+    let ty := _root_.Surface.TypeExpr.mk (.range lo (.mk (.int 4) ⟨259,260⟩) true) ⟨229,260⟩
+    let graph := scenario (.const ⟨⟨"N",224,225⟩,ty,some (.mk (.int 3) ⟨263,264⟩),⟨222,265⟩⟩)
+    let final ← IO.ofExcept ((Check.checkModel graph "demo" true) |>.mapError (·.msg))
+    let .ok _ := BodyLimits.roots final | throw <| IO.userError "operand graph failed selection"
+    let some (.range key _) := final.constTys.get? "N" | throw <| IO.userError "lost range"
+    let some (bound,0,false) := final.boundExprs.get? key | throw <| IO.userError "lost projection"
+    let site := (0,someAt,someAt+4)
+    let some (.fn "shift") := final.resAt.get? (0,shiftAt,shiftAt+5)
+      | throw <| IO.userError "sibling resolution is absent"
+    unless (final.resAt.get? site).isNone do throw <| IO.userError "inferred Some wrote a name"
+    let scan (st : Check.St) := BodyLimits.boundVisit (endpoint (BodyLimits.stateScope st 0) key 0) 100 bound
+    let .ok () := scan final | throw <| IO.userError s!"projected bound failed: {repr (scan final)}"
+    let stale := {final with resAt := final.resAt.insert site (.fn "absent")}
+    let .error ⟨.missingRecord,0,"",loc,"absent"⟩ := scan stale
+      | throw <| IO.userError s!"missed inherited resolution: {repr (scan stale)}"
+    unless loc == (⟨someAt,someAt+4⟩ : Span) do throw <| IO.userError "expected Some path span"
+  IO.println "Checked inferred Some before and after a resolved sibling in a projected bound"
+
+open _root_.Surface in
 private def checkNamedBounds (lo : _root_.Surface.FnItem)
     (pathAt : String → Nat → _root_.Surface.Expr) (named : String → Nat → _root_.Surface.TypeExpr)
     (empty : Check.St) (scenario : _root_.Surface.Item → _root_.Surface.FnItem → Graph) :
@@ -174,6 +205,7 @@ private def checkNamedBounds (lo : _root_.Surface.FnItem)
     true) ⟨230,260⟩
   let declaration := _root_.Surface.Item.const ⟨⟨"N",224,225⟩,interval,
     some (.mk (.int 3) ⟨263,264⟩),⟨222,265⟩⟩
+  checkOperandNames pathAt (fun decl => scenario decl shift)
   let graph := scenario declaration shift
   let final ← IO.ofExcept ((Check.checkModel graph "demo" true) |>.mapError (·.msg))
   let .ok _ := BodyLimits.roots final
@@ -2151,6 +2183,7 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``BodyExpr.Registry.registered, ``BodyRecords.resolutionSetup, ``BodyRecords.directInitial,
     ``BodyRecords.specializedAbsent, ``BodyRecords.modelExit, ``BodyRecords.ordinaryAbsent,
     ``BodyRecords.recordedAbsent, ``NamedDispatch.Implicit.inferredAt, ``NamedDispatch.Inferred.vacant,
+    ``NamedDispatch.Vacant.arguments,
     ``NamedDispatch.Vacant.last, ``NamedDispatch.VacantSuffix.prefix, ``NamedDispatch.VacantSuffix.absent,
     ``NamedDispatch.noGap, ``NamedDispatch.returned, ``NamedDispatch.noReturn,
     ``NamedDispatch.prefixStep, ``NamedDispatch.interval, ``StatementSlot.negative,
@@ -2450,6 +2483,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``EndpointValue.callPath,
     ``ChildPath.callBound,
     ``EndpointValue.nestedCall,
+    ``EndpointRegion.nameReadThrough, ``EndpointRegion.callGapThrough,
+    ``NamedDispatch.Implicit.vacant, ``Unwritten.call, ``Unwritten.child,
+    ``Unwritten.writer, ``ChildPath.operandNames, ``ChildPath.boundOperandNames,
     ``headerReplay, ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds,
     ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,
