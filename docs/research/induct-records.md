@@ -2927,6 +2927,10 @@ and each actual statement transition.
 
 Use the statement scan throughout the records induction, including when a caller conversion has marked the translation context. Visit.saved carries the ordinary pattern table vacancy from the selected committed run into the scan. The control asks for that vacancy at a field visit under a caller marker.
 
+## Checkpoint 275
+
+A getter with a recorded destination descends with the caller's marker and two fewer units. ValuePath.marker tracks the recorded destination through further children. DerivedSite.markedReceiverReady supplies the computed receiver by induction, including a nested field in the control. ScanCases.convertedCall now asks only for inlining on the receiver term returned by tr.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

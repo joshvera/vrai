@@ -169,6 +169,7 @@ private theorem pathEnd (path : ValuePath rs Γ c d b e want n)
       | guard expr => exact ⟨_,_,expr,(suffixFinish rest).trans post⟩
   | @scrutinee _ _ i _ _ _ _ _ _ _ _ ih | @field _ _ i _ _ _ _ _ _ _ _ _ ih
   | @getter _ _ i _ _ _ _ _ _ _ _ _ _ ih
+  | @markedGetter _ _ i _ _ _ _ _ _ _ _ _ _ _ ih
   | @component _ _ i _ _ _ _ _ _ _ _ _ ih =>
     obtain ⟨_,_,body,post⟩ := ih.body
     rw [Check.exprBodyAt.eq_def] at body

@@ -396,6 +396,13 @@ theorem ValuePath.scanned (selected : BodyLimits.roots st = .ok rs)
     intro j m scan
     obtain ⟨room,call⟩ := fieldCallScan scan plain resolved
     exact ⟨m-1,by omega,call.1⟩
+  | @markedGetter _ c i b e f s w n key dst _ hit resolved ih =>
+    change LocalScan c n e
+    refine descend (cost := 2) (ih (notImmediate trivial) rfl) ?_
+    intro j m scan
+    have paid := getterBudget scan resolved
+    simp [BodyLimits.Failure.charge,hit] at paid
+    exact ⟨m-1-1,by omega,paid.2.1⟩
   | component _ plain ih =>
     exact descend (ih (notImmediate trivial) rfl) (fun scan => componentValue scan plain regular)
   | spread _ plain _ ih =>

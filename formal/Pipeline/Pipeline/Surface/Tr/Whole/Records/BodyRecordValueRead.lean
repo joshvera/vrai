@@ -227,7 +227,7 @@ private theorem throughPath (selected : BodyLimits.roots st = .ok rs)
   | rhs site annotation => exact fromSite selected site (.rhs slot annotation)
   | guard site => exact fromSite selected site (.guard slot)
   | scrutinee _ _ ih => exact ih trivial slot.scrutinee
-  | field _ _ _ ih | getter _ _ _ ih => exact ih trivial slot.field
+  | field _ _ _ ih | getter _ _ _ ih | markedGetter _ _ _ ih => exact ih trivial slot.field
   | component _ _ ih => exact ih trivial slot.component
   | spread _ _ last ih => exact ih trivial (slot.spread last)
   | written _ _ field ih | computed _ _ field _ ih => exact ih trivial (slot.written field)
@@ -368,22 +368,25 @@ theorem scannedSiteLayout {t : Check.Ty} {sc : BodyLimits.ScanCx}
 
 /-- Both a projection and a match check their operand at the original
 scope with no expected type. Retain its path budget separately. -/
-theorem Visit.operand {depth k fuel : Nat} {v raw result : V}
+theorem Visit.operand {mark : Option (Nat × Nat × Nat)} {depth k fuel : Nat} {v raw result : V}
     {mid after : St} {τ : Ty}
     (here : Visit rs (d+1) b x w raw mid result after n Γ c τ)
-    (path : ValuePath rs Γ c d b e none fuel)
+    (path : ValuePath rs Γ {c with met := mark} d b e none fuel)
     (expr : (Check.exprAt d e none).run b = .ok (v,u))
     (read : c.checkTy e.sp = .ok v.ty)
     (scan : BodyLimits.Scanned depth (scanCx c) k (.value e)) :
-    ∃ i p m σ, d = i+2 ∧ Visit rs i b e none p m v u fuel Γ c σ := by
+    ∃ i p m σ, d = i+2 ∧ Visit rs i b e none p m v u fuel Γ {c with met := mark} σ := by
   have opened : ∃ sc : BodyLimits.ScanCx, sc.toCx = scanCx c ∧
       BodyLimits.Failure.visit depth sc k (.value e) = .ok () := ⟨_,rfl,scan⟩
   obtain ⟨sc,same,test⟩ := opened
-  obtain ⟨site,σ,layout⟩ := scannedSiteLayout same test read
+  obtain ⟨site,σ,layout⟩ := scannedSiteLayout (c := {c with met := mark}) same test read
+  change Front.lay c.st Front.layDepth v.ty = some σ at layout
   rw [here.finalState] at layout
   obtain ⟨i,p,m,rfl,trace⟩ := BodyExpr.traceExpr expr
   obtain ⟨q,inside,expected,_⟩ := trace.continuation
-  exact ⟨i,p,m,σ,rfl,here.checked,here.clear,path,here.frame,
+  exact ⟨i,p,m,σ,rfl,here.checked,here.clear,path,
+    ⟨here.frame.unit,here.frame.owner,here.frame.active,here.frame.recording,
+      ⟨here.frame.scope.receiver,here.frame.scope.visible⟩⟩,
     here.finalState,site,trace.body,⟨q,inside,expected⟩,expr,layout⟩
 
 /-- Use the same checker input, output and path when handing the
@@ -397,7 +400,7 @@ theorem Visit.scrutinee {depth k : Nat} {xs : Arms} {v raw result : V}
     (scan : BodyLimits.Scanned depth (scanCx c) k (.value e)) :
     c.checkTy e.sp = .ok v.ty ∧ ∃ i p m σ, d = i+2 ∧ Visit rs i b e none p m v u (n-1) Γ c σ := by
   have read := valueScrutineeRead selected here expr
-  refine ⟨read,here.operand (.scrutinee (as_ := xs) (w := w) ?_ plain) expr read scan⟩
+  refine ⟨read,here.operand (mark := c.met) (.scrutinee (as_ := xs) (w := w) ?_ plain) expr read scan⟩
   rw [Nat.sub_add_cancel room]
   exact here.path
 

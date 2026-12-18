@@ -1979,10 +1979,10 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
 -- The first visit of a converted field cannot be mistaken for the
 -- recursive call that is already processing its conversion.
 example {st : Check.St} {rs : BodyLimits.RequestRoots st}
-    {d b e field s w raw mid result after fuel Γ c τ}
-    (here : Visit rs d b (.mk (.field e field) s) w raw mid result after fuel Γ c τ) :
+    {d b tail step ss fuel Γ c} (s : Span)
+    (path : BodyStmt.StmtPath rs tail step d b ss fuel Γ c) :
     (c.met != some (c.unit,s.lo,s.hi)) = true := by
-  rw [here.path.unmarked]
+  rw [ValueScan.unmarkedStatements path]
   rfl
 
 -- The scalar conversion of a field uses one translation step and
@@ -2381,7 +2381,8 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     (roots : BodyLimits.roots st = .ok rs) (laws : ScanCases rs Φ)
     (fits : n+1 ≤ fuel) (hit : c.wantAtRec c.unit s = some dst)
     (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1) (.value (.mk (.field x f) s)))
-    (run : DerivedRun d b x f raw mid) (go : SmallerValues rs Φ Γ c d) :
+    (run : DerivedRun d b x f raw mid)
+    (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d) :
     ∃ a, trAt (n+2) Φ Γ c τ (.mk (.field x f) s) = .ok a := by
   have inner := laws.markedGetter roots here fits scan hit go run
   exact (here.converted (Φ := Φ) roots trivial hit inner).2
@@ -2445,6 +2446,18 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {d b x f s w r m v z f
     (same : a.toCx = ValueScan.scanCx {c with met := some (c.unit,s.lo,s.hi)}) :
     BodyLayout.PatternFree a z :=
   (here.saved roots trivial same).patterns
+
+-- A nested field sees the outer getter's marker and the reduced budget.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x f g s t w raw mid result after Γ c τ depth k id key σ dst}
+    (here : Visit rs (d+1) b (.mk (.field (.mk (.field x g) t) f) s) w
+      raw mid result after (k+2) Γ c τ)
+    (hit : c.wantAtRec c.unit s = some dst)
+    (site : DerivedSite c d b (.mk (.field x g) t) f raw mid depth k id key σ)
+    (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d) :
+    ∃ a, tr k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.field x g) t) = .ok ⟨σ,a⟩ :=
+  (site.markedReceiverReady here hit (by omega) go).1
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -4280,7 +4293,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ConversionSources.pairOrCrossed,
     ``Visit.conversionPair, ``Visit.destination,
     ``Visit.conversionParts,
-    ``ValuePath.unmarked,
+    ``ValuePath.marker,
     ``ValueScan.unmarkedStatements, ``ValueScan.atStatement,
     ``Visit.saved,
     ``Enclosing.more,
@@ -4326,6 +4339,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``DirectOperand.receiver, ``DerivedSite.receiverPlain,
     ``DerivedSite.operand,
     ``DerivedSite.receiverReady,
+    ``DerivedSite.markedReceiverReady,
     ``ScanCases.pending,
     ``ScanCases.markedGetter,
     ``Visit.following, ``Visit.pathRead,
