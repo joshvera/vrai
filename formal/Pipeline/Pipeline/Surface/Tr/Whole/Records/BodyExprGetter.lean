@@ -513,6 +513,9 @@ theorem GetterInline.bindingType.conditional {Φ : FnTyEnv} {Γ : TyEnv} {ρ : T
 /-- Empty blocks and singleton projections can retain a variable.
 Larger stored projections need no hypothesis about the base term. -/
 inductive BindingOperand (c : Cx) : St → SExpr → Prop where
+  | component {b : St} {x : SExpr} {i : Nat} {pos s : Span}
+      (base : ∀ t, c.tyAtRec c.unit x.sp = some (.tuple [t]) → BindingOperand c b x) :
+      BindingOperand c b (.mk (.component x i pos) s)
   | conditional {b : St} {test other : SExpr} {yes : SBlock} {s : Span} :
       BindingOperand c b (.mk (.if_ test yes (some other)) s)
   | direct {b : St} {x : SExpr} (read : BodyRecords.DirectOperand b x) : BindingOperand c b x
@@ -534,7 +537,7 @@ theorem BindingOperand.fromExpected {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty} {recv 
     all_goals
       cases shape with
       | direct read => cases read <;> simp
-      | block | stored | conditional => simp
+      | block | stored | component | conditional => simp
   rw [eq] at ok
   cases run : tr n Φ Γ c x with
   | error => rw [run] at ok; contradiction
@@ -550,6 +553,42 @@ theorem BindingOperand.fromExpected {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty} {recv 
       rfl
     · contradiction
 
+/-- A singleton projection returns its base unchanged. If its
+component cannot be coerced, neither can the enclosing tuple. -/
+theorem singletonSource {t : Check.Ty} (safe : ¬ BodyRecords.ConversionSource t) :
+    ¬ BodyRecords.ConversionSource (.tuple [t]) := by
+  rintro (bad | ⟨dst,bad⟩)
+  · contradiction
+  rw [Check.needsCoerce.eq_def] at bad
+  split at bad
+  · contradiction
+  cases dst <;> try contradiction
+  rename_i ts _
+  cases ts with
+  | nil => contradiction
+  | cons u us =>
+    cases us with
+    | cons => contradiction
+    | nil =>
+      apply safe
+      exact .inr ⟨u,by simpa [Check.narrowsToNat,Check.needsCoerceAny] using bad⟩
+
+theorem singletonComponent {cs : List Check.Ty} {i : Nat} {t : Check.Ty} {ρ : Ty}
+    (mapped : cs.mapM c.lay = .ok [ρ]) (item : cs[i]? = some t) : cs = [t] := by
+  cases cs with
+  | nil => simp at item
+  | cons u us =>
+    rw [List.mapM_cons] at mapped
+    cases h : c.lay u <;> rw [h] at mapped <;> try contradiction
+    cases g : us.mapM c.lay <;> rw [g] at mapped <;> try contradiction
+    cases mapped
+    cases us with
+    | nil => cases i <;> simp at item; rw [item]
+    | cons v vs =>
+      rw [List.mapM_cons] at g
+      cases h' : c.lay v <;> rw [h'] at g <;> try contradiction
+      cases g' : vs.mapM c.lay <;> rw [g'] at g <;> cases g
+
 theorem BindingOperand.precise {g model j} {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty} {recv : Tm Φ Γ ρ}
     (shape : BindingOperand c b x)
     (checked : Check.checkModel g model true = .ok st)
@@ -557,15 +596,15 @@ theorem BindingOperand.precise {g model j} {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty}
     (facts : VisitFacts b st c.unit)
     (edge : Enclosed rs c d b x none)
     (run : (Check.exprAt d x none).run b = .ok (y,a))
-    (ty : y.ty = .def_ id) (later : Pass.During a st)
+    (safe : ¬ BodyRecords.ConversionSource y.ty) (later : Pass.During a st)
     (scan : BodyLimits.Scanned j c n (.value x))
     (translated : tr n Φ Γ c x = .ok ⟨ρ,recv⟩) : GetterInline.bindingType recv = ρ := by
-  induction shape generalizing d y a j n id ρ with
+  induction shape generalizing d y a j n ρ with
   | conditional =>
     exact GetterInline.bindingType.conditional
-      (edge.nominalPlain checked selected frame run ty scan) translated
+      (edge.bindingPlain checked selected frame run safe scan) translated
   | @direct b x read =>
-    have plain := edge.nominalPlain checked selected frame run ty scan
+    have plain := edge.bindingPlain checked selected frame run safe scan
     cases read with
     | self => exact GetterInline.bindingType.selfValue plain translated
     | @path p pos seen =>
@@ -588,7 +627,7 @@ theorem BindingOperand.precise {g model j} {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty}
       obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
       exact GetterInline.bindingType.localPath plain found translated
   | @stored b x f s base absent ih =>
-    have plain := edge.nominalPlain checked selected frame run ty scan
+    have plain := edge.bindingPlain checked selected frame run safe scan
     obtain ⟨_,_,_,_,m,ts,idx,_,next,child,owner,post,cost,seen,_,types,_,_,project⟩ :=
       edge.storedReplay .free absent checked selected frame facts run later scan
     change c.wantAtRec c.unit s = none at plain
@@ -604,9 +643,43 @@ theorem BindingOperand.precise {g model j} {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty}
       apply GetterInline.bindingType.field translated
       intro one
       rw [one] at types
-      exact ih ρ types frame facts next child owner post seen ((base ρ types).fromExpected ok)
+      exact ih ρ types frame facts next child (by rw [owner]; exact BodyRecords.nominalSource)
+        post seen ((base ρ types).fromExpected ok)
+  | @component b x i pos s base ih =>
+    have plain := edge.bindingPlain checked selected frame run safe scan
+    obtain ⟨h,r,m,rfl,trace⟩ := traceExpr run
+    have raw := trace.body
+    cases h with
+    | zero => rw [Check.exprBodyAt] at raw; contradiction
+    | succ h =>
+      obtain ⟨v,cs,child,ty,item⟩ := componentRun raw
+      have next := edge.component
+      obtain ⟨k,cost,seen⟩ := ReplayOperand.componentScan (fun site sg w => by
+        rw [(next.replayRead .free checked selected frame child site).1,ty]
+        simp) scan
+      have read := (next.replayRead .free checked selected frame child (replaySite seen)).1
+      rw [ty] at read
+      obtain ⟨_,lay⟩ := siteLayout (replaySite seen) read
+      obtain ⟨ts,_,_,mapped,_⟩ := projectionLayout lay item
+      change c.wantAtRec c.unit s = none at plain
+      simp only [BodyLimits.Failure.charge,plain,Option.isSome_none,Bool.false_eq_true,
+        ↓reduceIte,Nat.sub_zero] at cost
+      rw [cost,tr,plain] at translated
+      simp only [Cx.checkTy,read,Bind.bind,Except.bind,Pure.pure,Except.pure,mapped] at translated
+      cases ok : trAt (k+1) Φ Γ c (Front.tupTy ts) x with
+      | error => rw [ok] at translated; contradiction
+      | ok term =>
+        rw [ok] at translated
+        apply GetterInline.bindingType.field translated
+        intro one
+        rw [one] at mapped
+        have single := singletonComponent mapped item
+        rw [single] at read ty
+        rw [ReplayHint.free.result trace] at safe
+        exact ih r.ty read frame facts next child (ty.symm ▸ singletonSource safe)
+          ((BodyRecords.bodyInterval trace).trans later) seen ((base r.ty read).fromExpected ok)
   | @block b u x p s enter _ ih =>
-    have plain := edge.nominalPlain checked selected frame run ty scan
+    have plain := edge.bindingPlain checked selected frame run safe scan
     obtain ⟨h,r,m,rfl,trace⟩ := traceExpr run
     have raw := trace.body
     cases h with
@@ -625,9 +698,9 @@ theorem BindingOperand.precise {g model j} {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty}
       rw [cost,tr,plain] at translated
       change trBlock (k+1) Φ Γ c [] x = _ at translated
       rw [trBlock.eq_def] at translated
-      rw [ReplayHint.free.result trace] at ty
+      rw [ReplayHint.free.result trace] at safe
       exact ih (frame.entered enter) (facts.advance (Pass.Safe.enter.progress enter))
-        tail child ty post seen translated
+        tail child safe post seen translated
 
 theorem GetterInline.Tail.boolean {Φ : FnTyEnv} {ρ : Ty} {u : Bool}
     (plain : c.wantAtRec c.unit s = none) :
@@ -960,7 +1033,7 @@ theorem BodyUse.getterBinding {Φ : FnTyEnv} {Γ : TyEnv} {result out j parent}
   have post := ((Pass.Safe.noteRes _ _).progress (b := true) note).during
   have later := post.trans (here.path.afterExit here.selected here.finish.body)
   exact shape.precise checked here.selected here.toFrame (here.path.facts here.selected)
-    here.path.anchored.field child ty later scan translated
+    here.path.anchored.field child (by rw [ty]; exact BodyRecords.nominalSource) later scan translated
 
 /-- The retry reads self or a local under the extended function
 environment. Only computed receivers need another translation proof. -/

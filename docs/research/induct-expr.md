@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 324
+# F0019 expression induction, #440 checkpoint 325
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,17 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 325, getter precision through tuple components
+
+`BindingOperand.precise` now follows tuple components through the
+checked base, the scanner's expected-value visit and the translator's
+actual field projection. A singleton retains the base, so the proof
+carries conversion exclusion from the component to the whole tuple.
+Larger tuples use the projection proof directly, even for an arbitrary
+base. The gate exercises a conditional under a component and the second
+component of a pair. All 1097 expression reports pass, with 14 named
+obligations left.
 
 ### Checkpoint 324, conditional receivers below stored projections
 

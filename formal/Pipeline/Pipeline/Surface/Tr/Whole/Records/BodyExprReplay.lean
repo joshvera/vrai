@@ -444,7 +444,7 @@ theorem ReplayOperand.directProjection {g model}
     simp only [Cx.receiverFor,eq,beq_self_eq_true,↓reduceIte,self]
     exact replayBound bound
 
-private theorem replaySite (scan : Scanned j c n (.value x)) :
+theorem replaySite (scan : Scanned j c n (.value x)) :
     BodyLimits.site c x.sp = .ok () := by
   obtain ⟨d,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (BodyRecords.valueRoom scan).1)
   obtain ⟨q,eq,ok,_⟩ := BodyRecords.openScan scan
@@ -603,6 +603,19 @@ theorem ReplayOperand.storedProjection {g model}
   rw [project Φ m l skip,ok]
   exact proj
 
+theorem Enclosed.bindingPlain {g model}
+    (atSite : Enclosed rs c i b x none)
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
+    (run : (Check.exprAt i x none).run b = .ok (y,a))
+    (safe : ¬ BodyRecords.ConversionSource y.ty) (scan : Scanned j c n (.value x)) :
+    c.wantAtRec c.unit x.sp = none := by
+  cases hit : c.wantAtRec c.unit x.sp with
+  | none => rfl
+  | some dst =>
+    have pair := (atSite.replayRead .free checked selected frame run (replaySite scan)).2.1 dst hit
+    exact (safe pair.source).elim
+
 /-- Even below a converted tuple, a named field's receiver has
 a nominal type, so its own address needs no conversion step. -/
 theorem Enclosed.nominalPlain {g model id}
@@ -612,12 +625,9 @@ theorem Enclosed.nominalPlain {g model id}
     (run : (Check.exprAt i x none).run b = .ok (y,a))
     (ty : y.ty = .def_ id) (scan : Scanned j c n (.value x)) :
     c.wantAtRec c.unit x.sp = none := by
-  cases hit : c.wantAtRec c.unit x.sp with
-  | none => rfl
-  | some dst =>
-    have pair := (atSite.replayRead .free checked selected frame run (replaySite scan)).2.1 dst hit
-    rw [ty] at pair
-    exact (BodyRecords.nominalSource pair.source).elim
+  apply atSite.bindingPlain checked selected frame run _ scan
+  rw [ty]
+  exact BodyRecords.nominalSource
 
 /-- A block without statements still enters and leaves a checker
 scope. Replay its tail at that entry and transport the later writes

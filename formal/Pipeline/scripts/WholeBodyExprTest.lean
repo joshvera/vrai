@@ -84,6 +84,20 @@ theorem pairBindingOperand (c : Cx) (b : Check.St) (x : SExpr) (s : Span) (f : I
   intro σ single
   simp [layout] at single
 
+open Surface Pipeline.Surface.Tr in
+theorem tupleBindingOperand (c : Cx) (b : Check.St) (s p q r : Span) (x : SExpr) :
+    BindingOperand c b (.mk (.component
+      (.mk (.if_ x (.mk [] (.mk .selfValue s) p) (some (.mk .selfValue s))) q) 0 r) r) :=
+  .component (fun _ _ => .conditional)
+
+open Surface Pipeline.Surface.Tr in
+theorem pairComponentOperand (c : Cx) (b : Check.St) (x : SExpr) (s p : Span)
+    (read : c.tyAtRec c.unit x.sp = some (.tuple [.int,.bool])) :
+    BindingOperand c b (.mk (.component x 1 p) s) := by
+  apply BindingOperand.component
+  intro t one
+  simp [read] at one
+
 -- A singleton can retain a narrower binding. Both projections of
 -- the pair create terms at their selected types.
 open Pipeline.Surface.Tr TypedTLA in
@@ -689,6 +703,12 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``pairBindingOperand,
     ``GetterInline.bindingType.conditional,
     ``conditionalBindingOperand,
+    ``replaySite,
+    ``Enclosed.bindingPlain,
+    ``singletonComponent,
+    ``singletonSource,
+    ``tupleBindingOperand,
+    ``pairComponentOperand,
     ``BindingOperand.precise,
     ``nestedBindingOperand,
     ``BodyUse.getterBinding,
