@@ -724,6 +724,8 @@ inductive ProductDefinition : SExpr → Prop where
       ProductDefinition (.mk (.range lo hi closed) pos)
   | tuple {xs pos} : (∀ x ∈ xs, ProductDefinition x) →
       ProductDefinition (.mk (.tuple xs) pos)
+  | index {x key pos} : ProductDefinition x → ProductDefinition key →
+      ProductDefinition (.mk (.index x key) pos)
   | component {x j js pos} : ProductDefinition x → ProductDefinition (.mk (.component x j js) pos)
   | map {xs pos} : (∀ y ∈ BodyLayout.Operand.entries xs, ProductDefinition y) →
       ProductDefinition (.mk (.map xs) pos)
@@ -750,7 +752,7 @@ private theorem ProductDefinition.atExpected {z v w outer} (form : ProductDefini
     | @values seq x xs pos items =>
       cases seq <;> simp only [listShape,↓reduceIte,Bool.false_eq_true,BodyLimits.Failure.immediate,Expr.k] <;>
         split <;> first | rfl | (rename_i bad; exact nomatch bad)
-    | tuple | interval | map | component =>
+    | tuple | interval | map | component | index =>
       simp only [BodyLimits.Failure.immediate,Expr.k]
       split <;> first | rfl | (rename_i bad; exact nomatch bad)
   rw [BodyLimits.Failure.expectedSucc,regular] at pass
@@ -771,6 +773,64 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
   | interval lower upper =>
     exact BodyExpr.readyOfValue (by simp [Expr.k])
       (intervalValue lower upper run active sites same pass layout)
+  | @index x key pos _ keyForm ix ik =>
+    apply BodyExpr.readyOfValue (by simp [Expr.k])
+    cases depth with
+    | zero => contradiction
+    | succ depth =>
+      obtain ⟨site,paid⟩ := BodyLimits.Failure.valueSite pass
+      have left : BodyLimits.Failure.visit depth q (BodyLayout.valueBudget q n pos) (.value x) = .ok () :=
+        BodyLayout.ValueOperands.Edge.passes (d := depth)
+          (child := .job q (BodyLayout.valueBudget q n pos) (.value x))
+          .index (.left (atType := false)) pass
+      have right : expected depth q (BodyLayout.valueBudget q n pos) key = .ok () :=
+        BodyLayout.ValueOperands.Edge.passes (d := depth) .index (.right (atType := false)) pass
+      have baseSite : BodyLimits.site q.toCx x.sp = .ok () := by
+        cases depth with
+        | zero => contradiction
+        | succ i => exact (BodyLimits.Failure.valueSite (d := i) left).1
+      obtain ⟨_,read,_,_,target⟩ :=
+        DefinitionSites.root (c := c) sites run active same site layout
+      obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+      have body := trace.body
+      cases i with
+      | zero => rw [Check.exprBodyAt] at body; contradiction
+      | succ i =>
+        obtain ⟨base,u,k,arg,child,dom,check⟩ := BodyExpr.indexRun body
+        obtain ⟨xs,flag,ks⟩ := DefinitionSites.index sites run body child check
+        have slot := (xs (.here child)).1
+        rw [same] at slot baseSite paid
+        change BodyLimits.Failure.charge c pos < n at paid
+        let caller := { c with met := outer }
+        refine visitedValue (c := caller) (m := c.met) same pass read target ?_
+        intro j m room _ skip
+        change n - BodyLimits.Failure.charge c pos ≤ j at room
+        let a := { c with met := m }
+        have bare : ∃ r, tr (BodyLayout.valueBudget q n pos + 1) .empty Γ a
+            (.mk (.index x key) pos) = .ok ⟨σ,r⟩ := by
+          refine checkedIndex (c := caller) (mark := m) skip child dom check active slot baseSite
+            (trace.intrinsicLayout.trans layout) ?_ ?_
+          · intro ρ ly
+            exact (ix (c := a) (Γ := Γ) child active xs same left ly).1
+          · intro κ ly
+            cases h : BodyLayout.valueBudget q n pos with
+            | zero =>
+              rw [h] at right
+              obtain ⟨_,err⟩ := BodyLimits.Failure.expectedZero (d := depth) (c := q) (e := key)
+              rw [err] at right
+              contradiction
+            | succ l =>
+              rw [h] at right
+              exact keyForm.atExpected (c := a) (Γ := Γ) check (flag.trans active) ks same right ly
+                (fun seen => ik check (flag.trans active) ks same seen ly)
+        have le : BodyLayout.valueBudget q n pos + 1 ≤ j := by
+          unfold BodyLayout.valueBudget
+          rw [same]
+          change n - BodyLimits.Failure.charge c pos - 1 + 1 ≤ j
+          omega
+        obtain ⟨_,term⟩ := (BodyExpr.readyOfValue (by simp [Expr.k]) bare).2
+        exact valueFromTerm (by intro h; cases h) (by simp [Expr.k])
+          (Fuel.atType (Nat.succ_le_succ le) term)
   | @component x j js pos baseForm ih =>
     apply BodyExpr.readyOfValue (by simp [Expr.k])
     cases depth with

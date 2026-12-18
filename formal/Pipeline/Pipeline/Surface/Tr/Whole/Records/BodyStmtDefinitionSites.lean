@@ -98,6 +98,23 @@ theorem DefinitionSites.pair {z mid raw v w l r a}
     obtain ⟨whole,proper⟩ := shape.right first child
     exact sites (wrap checked body whole proper)
 
+open BodyLayout Operand in
+/-- The key is checked against the domain inferred from the base.
+Its check starts at the exact exit of the base expression. -/
+theorem DefinitionSites.index {x key v w z mid raw u base arg k}
+    (sites : DefinitionSites c b z (.mk (.index x key) s))
+    (run : (Check.exprAt (d+3) (.mk (.index x key) s) w).run b = .ok (v,z))
+    (body : (Check.exprBodyAt (d+1) (.mk (.index x key) s) w).run b = .ok (raw,mid))
+    (first : (Check.exprAt d x none).run b = .ok (base,u))
+    (last : (Check.exprAt d key (some k)).run u = .ok (arg,mid)) :
+    DefinitionSites c b u x ∧ u.record = b.record ∧ DefinitionSites c u mid key := by
+  have pre := Operand.interval first Index.Good.none
+  refine ⟨fun sub => sites (indexBase run body last sub),pre.progress.record,?_⟩
+  intro y a sub
+  have pair : Pair x key (.mk (.index x key) s) := .index
+  obtain ⟨whole,proper⟩ := pair.right pre sub
+  exact sites (wrap ⟨_,.inl run⟩ body whole proper)
+
 section
 open BodyLayout BodyLayout.Operand
 open BodyExpr (Items Element tupleWants)

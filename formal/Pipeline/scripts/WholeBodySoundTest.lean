@@ -2469,6 +2469,28 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   let .error _ := (Check.exprAt 32 (component 2) (some .int)).run table
     | throw <| IO.userError "projected past the end of the inner pair"
   IO.println "Checked both equal-layout tuple projections in a constant and rejected the missing component"
+  -- The map needs a Boolean key. The sequence needs an Int.
+  let dict : SExpr := .mk (.map [(.mk (.bool true) ⟨1881,1885⟩,.mk (.bool true) ⟨1888,1892⟩),
+    (.mk (.bool false) ⟨1903,1908⟩,once)]) ⟨1880,1917⟩
+  let series : SExpr := .mk (.seq [first,once]) ⟨1903,1917⟩
+  let flagKey : SExpr := .mk (.unary .not (.mk (.bool false) ⟨1924,1929⟩)) ⟨1923,1929⟩
+  for (base,key,ty,answer) in [(dict,flagKey,Check.Ty.map .bool .bool,true),
+      (series,deepHi,.seq .bool,false)] do
+    let value : SExpr := .mk (.index base key) ⟨1880,1932⟩
+    let setup := { table with
+      consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+      constTys := table.constTys.insert "N" .bool
+      body := Check.freshBody (.const false), inMono := false, within := none }
+    let .ok (_,assigned) := (Check.exprAt 32 value (some .bool)).run setup
+      | throw <| IO.userError "indexed constant failed to check"
+    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+    let cx := Cx.forCall back 0 "test" "test"
+    unless cx.tyAtRec 0 base.sp == some ty && cx.tyAtRec 0 once.sp == some .bool do
+      throw <| IO.userError "checking the key lost the base or its second value"
+    checkTyped (matched nameN) none (.bool answer) 13 (start := back)
+  let .error _ := (Check.exprAt 32 (.mk (.index dict deepHi) ⟨1880,1932⟩) (some .bool)).run table
+    | throw <| IO.userError "indexed a Boolean-keyed map with an Int"
+  IO.println "Checked map and sequence constant indexing and rejected an Int key for a Boolean map"
   let .ok (_,post) := (Check.exprAt 32 (matched keyExpr) none).run warm
     | throw <| IO.userError "constant scrutinee failed to check"
   let cx := Cx.forCall post 0 "test" "test"
@@ -5593,6 +5615,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.assembleRows,
   ``BodyStmt.Paths.mapReady,
   ``BodyStmt.checkedComponent,
+  ``BodyStmt.Paths.DefinitionSites.index,
+  ``BodyStmt.indexBase,
+  ``BodyStmt.checkedIndex,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

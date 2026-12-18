@@ -1614,6 +1614,13 @@ a type hint. In the nested tuple control, the pair `(127, -128)` now
 has two Int components. Projecting each at eighteen fuel returns its
 own value. The checker rejects index two.
 
+`DefinitionSites.index` preserves observations in the base across
+the key check and result write. `checkedIndex` uses the recorded
+base layout for the value visit and the corresponding domain for
+the key's expected-type visit. The controls index a Boolean map
+and a sequence with computed keys. The checker also rejects the
+sequence's Int key on the Boolean map.
+
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `emptyReady`
 provides both value and expected-type translations at any tuple

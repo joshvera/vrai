@@ -107,6 +107,55 @@ def IndexChildren (depth : Nat) (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x ke
       ∃ t, tr n .empty Γ a x = .ok ⟨σ,t⟩) ∧
     EntryChild a Γ n d u key (some k) depth
 
+/-- The checker finishes the key before it records the indexed result.
+Protect a write anywhere in the base through both operations. -/
+theorem indexBase {key mid raw u k arg y post}
+    (run : (Check.exprAt (d+3) (.mk (.index x key) s) w).run b = .ok (v,z))
+    (body : (Check.exprBodyAt (d+1) (.mk (.index x key) s) w).run b = .ok (raw,mid))
+    (check : (Check.exprAt d key (some k)).run u = .ok (arg,mid))
+    (site : InsideValue b u x y post) : InsideValue b z (.mk (.index x key) s) y post :=
+  RhsSlots.insideFirst (rest := fun n => BodyLimits.Occurrence.visit n (.expr key)) run body
+    (fun _ => by rw [BodyLimits.Occurrence.visit.eq_def]; rfl)
+    (fun _ => BodyHistory.Slots.growsVisit)
+    (((BodyHistory.Pass.step d).exprAt _ _).progress (b := true) check).during
+    (fun apart h => ((BodyHistory.Slots.step d).exprAt _ _
+      (BodyHistory.Slots.child.expr fun _ => apart) h check).1) site
+
+/-- Use the recorded base layout to choose sequence or map indexing.
+Only the key receives an expected type. -/
+theorem checkedIndex {base k arg key mid t}
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (child : (Check.exprAt d x none).run b = .ok (base,mid))
+    (dom : BodyExpr.Domain t base.ty k)
+    (check : (Check.exprAt d key (some k)).run mid = .ok (arg,z))
+    (active : b.record = true) (slot : TypeWrite.Survives c mid x.sp)
+    (site : BodyLimits.site (scanCx c) x.sp = .ok ())
+    (layout : lay c.st layDepth t = some σ)
+    (baseTerm : ∀ {ρ}, lay c.st layDepth base.ty = some ρ →
+      ∃ a, tr n .empty Γ { c with met := mark } x = .ok ⟨ρ,a⟩)
+    (keyTerm : ∀ {κ}, lay c.st layDepth arg.ty = some κ →
+      ∃ a, trAt n .empty Γ { c with met := mark } κ key = .ok a) :
+    ∃ r, tr (n+1) .empty Γ { c with met := mark } (.mk (.index x key) s) = .ok ⟨σ,r⟩ := by
+  let a := { c with met := mark }
+  obtain ⟨_,read,_,eq⟩ := TypeWrite.agreement child active slot
+  rw [eq rfl] at read
+  obtain ⟨ρ,baseLayout⟩ := BodyExpr.siteLayout (c := scanCx c) site read
+  change lay a.st layDepth base.ty = some ρ at baseLayout
+  obtain ⟨κ,keyLayout,kind⟩ := dom.layout baseLayout layout
+  obtain ⟨t,first⟩ := baseTerm baseLayout
+  obtain ⟨_,_,_,_,argTrace⟩ := BodyExpr.traceExpr check
+  obtain ⟨l,last⟩ := keyTerm (argTrace.expectedLayout.trans keyLayout)
+  change tr _ .empty Γ a x = .ok ⟨ρ,t⟩ at first
+  change trAt _ .empty Γ a κ key = .ok l at last
+  change ∃ u, tr _ .empty Γ a _ = .ok ⟨_,u⟩
+  have bypass : a.wantAtRec a.unit s = none ∨
+      ∃ dst, a.wantAtRec a.unit s = some dst ∧ (a.met != some (a.unit,s.lo,s.hi)) = false :=
+    skipMeeting skip
+  rcases bypass with plain | ⟨_,hit,off⟩
+  · exact BodyExpr.indexValue plain kind first last
+  · rw [tr,hit]
+    cases kind <;> simp [off,first,last,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+
 theorem rhsIndex {key : SExpr} (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.index x key) s) w).run b = .ok (v,z))
@@ -133,38 +182,18 @@ theorem rhsIndex {key : SExpr} (fresh : c.met = none)
   | succ i =>
     obtain ⟨base,u,k,arg,child,dom,check⟩ := BodyExpr.indexRun body
     obtain ⟨baseTerm,keyTerm⟩ := children child dom
-    have slot := slots trivial (RhsSlots.insideFirst
-      (rest := fun n => BodyLimits.Occurrence.visit n (.expr key)) run body
-      (fun _ => by rw [BodyLimits.Occurrence.visit.eq_def]; rfl)
-      (fun _ => BodyHistory.Slots.growsVisit)
-      (((BodyHistory.Pass.step i).exprAt _ _).progress (b := true) check).during
-      (fun apart h => ((BodyHistory.Slots.step i).exprAt _ _
-        (BodyHistory.Slots.child.expr fun _ => apart) h check).1) (.here child))
-    obtain ⟨_,read,_,eq⟩ := TypeWrite.agreement child frame.recording slot
-    rw [eq rfl] at read
+    have slot := slots trivial (indexBase run body check (.here child))
     have site : BodyLimits.site q.toCx x.sp = .ok () := by
       cases depth with
       | zero => contradiction
       | succ i => exact (valueSite (d := i) left).1
     rw [scanner] at site
-    obtain ⟨ρ,baseLayout⟩ := BodyExpr.siteLayout (c := scanCx { a with met := none }) site read
-    change lay a.st layDepth base.ty = some ρ at baseLayout
+    change BodyLimits.site (scanCx { c with met := none }) x.sp = .ok () at site
+    rw [← fresh] at site
     rw [← frame.finalState] at intrinsic
-    obtain ⟨κ,keyLayout,kind⟩ := dom.layout baseLayout intrinsic
-    obtain ⟨t,first⟩ := baseTerm caller scanner left baseLayout
-    obtain ⟨_,_,_,_,argTrace⟩ := BodyExpr.traceExpr check
-    obtain ⟨l,last⟩ := keyTerm (caller.transport (BodyExpr.exprPreserves child)) check scanner
-      right (argTrace.expectedLayout.trans keyLayout)
-    change tr _ .empty Γ a x = .ok ⟨ρ,t⟩ at first
-    change trAt _ .empty Γ a κ key = .ok l at last
-    change ∃ u, tr _ .empty Γ a _ = .ok ⟨_,u⟩
     rw [show n - charge c s = (n - charge c s - 1)+1 by omega]
-    have bypass : a.wantAtRec a.unit s = none ∨
-        ∃ dst, a.wantAtRec a.unit s = some dst ∧ (a.met != some (a.unit,s.lo,s.hi)) = false :=
-      skipMeeting skip
-    rcases bypass with plain | ⟨_,hit,off⟩
-    · exact BodyExpr.indexValue plain kind first last
-    · rw [tr,hit]
-      cases kind <;> simp [off,first,last,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+    exact checkedIndex skip child dom check frame.recording slot site intrinsic
+      (fun ly => baseTerm caller scanner left ly)
+      (fun ly => keyTerm (caller.transport (BodyExpr.exprPreserves child)) check scanner right ly)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
