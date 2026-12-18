@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 91
+# F0019 expression induction, #440 checkpoint 92
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,19 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 92, finding the checked Boolean parent
+
+`VisitPath.booleanParent` follows skipped left children up to an
+actual check of the same operator with the same input and context.
+The induction also handles arithmetic. A typed prefix cannot have
+one of these operators, and an atomic operand has an actual visit.
+
+`VisitSites.boolean` applies `During.boolean` at that parent. It
+recovers the empty entry slot, final keyed vacancy and the ordinary
+fallback split, including for inner checks. Only the queued case
+with `Registry.FormulaOverlap` can still need an ordinary lookup
+argument. The count remains 21 pending the link to `booleanMeet`.
 
 ### Checkpoint 91, preserving a skipped Boolean prefix
 

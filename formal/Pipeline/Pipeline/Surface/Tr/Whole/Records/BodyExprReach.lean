@@ -1309,9 +1309,42 @@ theorem flattenedLeft {actual i n op l r s a}
   rw [show ((i+4) == i) = false from beq_eq_false_iff_ne.mpr (by omega)] at p
   exact p
 
-private theorem sameArithOp {op other : BinaryOp} (kind : Arithmetic op)
+private theorem sameFlatOp {op other : BinaryOp} (kind : Arithmetic op ∨ op = .and ∨ op = .or)
     (eq : (other == op) = true) : other = op := by
-  cases kind <;> cases other <;> first | rfl | contradiction
+  rcases kind with arith | rfl | rfl
+  · cases arith <;> cases other <;> first | rfl | contradiction
+  all_goals cases other <;> first | rfl | contradiction
+
+/-- Both loops skip left branches without changing the input state.
+Follow these links up to the first actual check of the same operator. -/
+private theorem VisitPath.flatParent {actual i e}
+    (path : VisitPath rs c actual i b e w fuel) (skip : actual = false)
+    {op : BinaryOp} {target : SExpr} (kind : Arithmetic op ∨ op = .and ∨ op = .or)
+    (pos : ArithPrefix op target e) :
+    ∃ j l r sp hint n, ValuePath rs c (j+4) b (.mk (.binary op l r) sp) hint n ∧
+      ArithPrefix op target l := by
+  induction path generalizing op target <;> try contradiction
+  case typedPrefix =>
+    rename_i typed _ prev _
+    have disjoint {o} (t : TypedOp o) (flat : Arithmetic o ∨ o = .and ∨ o = .or) : False := by
+      rcases flat with a | rfl | rfl
+      · cases t <;> cases a
+      all_goals cases t
+    have same := pos.same
+    cases prev <;> simp [sameLeft,Expr.k] at same <;>
+      cases sameFlatOp kind same <;> exact (disjoint typed kind).elim
+  case arithLeft actual _ _ _ _ _ _ _ _ _ _ _ _ parent _ _ _ left ih
+     | logicLeft actual _ _ _ _ _ _ _ _ _ _ parent _ _ _ left ih =>
+    cases left with
+    | leaf => simp at skip
+    | branch =>
+      have same := pos.same
+      simp [sameLeft,Expr.k] at same
+      have eq := sameFlatOp kind same
+      subst op
+      cases actual with
+      | true => exact ⟨_,_,_,_,_,_,parent,pos⟩
+      | false => exact ih rfl kind (.left pos)
 
 /-- A skipped arithmetic prefix has the same checker input as the
 actual visit at the head of its flattened chain. -/
@@ -1319,36 +1352,18 @@ theorem VisitPath.arithmeticParent {actual i e}
     (path : VisitPath rs c actual i b e w fuel) (skip : actual = false)
     {op : BinaryOp} {target : SExpr} (kind : Arithmetic op) (pos : ArithPrefix op target e) :
     ∃ j l r sp hint n, ValuePath rs c (j+4) b (.mk (.binary op l r) sp) hint n ∧
-      ArithPrefix op target l := by
-  induction path generalizing op target <;> try contradiction
-  case typedPrefix =>
-    rename_i typed _ prev _
-    have same := pos.same
-    cases prev <;> simp [sameLeft,Expr.k] at same <;>
-      cases sameArithOp kind same <;> cases typed <;> cases kind
-  case arithLeft =>
-    rename_i actual _ _ _ _ _ _ _ _ _ _ _ _ parent _ _ _ left ih
-    cases left with
-    | leaf => simp at skip
-    | branch =>
-      have same := pos.same
-      simp [sameLeft,Expr.k] at same
-      have eq := sameArithOp kind same
-      subst op
-      cases actual with
-      | true => exact ⟨_,_,_,_,_,_,parent,pos⟩
-      | false => exact ih rfl kind (.left pos)
-  case logicLeft =>
-    rename_i left _
-    cases left
-    · simp at skip
-    · have same := pos.same
-      simp [sameLeft,Expr.k] at same
-      have eq := sameArithOp kind same
-      subst op
-      have no {o} (log : Logical o) (arith : Arithmetic o) : False := by
-        cases arith <;> simp [Logical] at log
-      exact False.elim (no (by assumption) kind)
+      ArithPrefix op target l :=
+  path.flatParent skip (.inl kind) pos
+
+/-- A skipped and/or prefix belongs to the left subtree of a checked
+parent in the same context and with the same checker input. -/
+theorem VisitPath.booleanParent {actual i e}
+    (path : VisitPath rs c actual i b e w fuel) (skip : actual = false)
+    {op : BinaryOp} {target : SExpr} (flat : op = .and ∨ op = .or)
+    (pos : ArithPrefix op target e) :
+    ∃ j l r sp hint n, ValuePath rs c (j+4) b (.mk (.binary op l r) sp) hint n ∧
+      ArithPrefix op target l :=
+  path.flatParent skip (.inr flat) pos
 
 /-- A skipped arithmetic position comes from the accumulator at
 that precise subtree, with its own checker input and output states. -/

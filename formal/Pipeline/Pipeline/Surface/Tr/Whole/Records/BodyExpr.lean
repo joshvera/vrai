@@ -655,16 +655,14 @@ structure PrefixVacancy (c : Cx) (b : St) (sp : Span) : Prop where
   plain : b.inMono = false →
     c.st.tyAt.get? (c.unit,sp.lo,sp.hi) = none
 
-theorem VisitSite.arithmetic {op l r}
+private theorem VisitSite.prefixVacancy {op l r}
     (selected : BodyLimits.roots st = .ok rs)
     (path : ValuePath rs c (d+4) b (.mk (.binary op l r) sp) w n)
     (site : VisitSite rs c (d+4) b (.mk (.binary op l r) sp) w)
-    (kind : Arithmetic op) (pos : ArithPrefix op x l) :
-    PrefixVacancy c b x.sp := by
-  have slot (full : Bool) : During b (.mk (.binary op l r) sp)
+    (slot : ∀ full : Bool, During b (.mk (.binary op l r) sp)
       (if full then Check.exprAt (d+4) (.mk (.binary op l r) sp) w
-       else Check.exprInnerAt (d+3) (.mk (.binary op l r) sp) w) x b :=
-    During.arithmetic full kind pos
+       else Check.exprInnerAt (d+3) (.mk (.binary op l r) sp) w) x b) :
+    PrefixVacancy c b x.sp := by
   have fresh := (site.input selected path (slot true)).1.stored
   obtain ⟨_,_,_,_,root,lift⟩ := site.lift slot
   obtain ⟨_,_,checked⟩ := path.checkedModel
@@ -697,6 +695,22 @@ theorem VisitSite.arithmetic {op l r}
       rw [state,← unit,(saved.plain mode).2]
       exact fresh
 
+theorem VisitSite.arithmetic {op l r}
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : ValuePath rs c (d+4) b (.mk (.binary op l r) sp) w n)
+    (site : VisitSite rs c (d+4) b (.mk (.binary op l r) sp) w)
+    (kind : Arithmetic op) (pos : ArithPrefix op x l) :
+    PrefixVacancy c b x.sp :=
+  site.prefixVacancy selected path fun full => During.arithmetic full kind pos
+
+theorem VisitSite.boolean {op l r}
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : ValuePath rs c (d+4) b (.mk (.binary op l r) sp) w n)
+    (site : VisitSite rs c (d+4) b (.mk (.binary op l r) sp) w)
+    (flat : op = .and ∨ op = .or) (pos : ArithPrefix op x l) :
+    PrefixVacancy c b x.sp :=
+  site.prefixVacancy selected path fun full => During.boolean full flat pos
+
 theorem VisitSites.arithmetic {op l r} (sites : VisitSites rs c)
     (selected : BodyLimits.roots st = .ok rs)
     (path : VisitPath rs c false d b (.mk (.binary op l r) sp) w n)
@@ -704,6 +718,14 @@ theorem VisitSites.arithmetic {op l r} (sites : VisitSites rs c)
   obtain ⟨_,_,_,_,_,_,parent,pos⟩ := path.arithmeticParent rfl kind
     (ArithPrefix.here (by cases op <;> rfl))
   exact (sites parent).arithmetic selected parent kind pos
+
+theorem VisitSites.boolean {op l r} (sites : VisitSites rs c)
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : VisitPath rs c false d b (.mk (.binary op l r) sp) w n)
+    (flat : op = .and ∨ op = .or) : PrefixVacancy c b sp := by
+  obtain ⟨_,_,_,_,_,_,parent,pos⟩ := path.booleanParent rfl flat
+    (ArithPrefix.here (by cases op <;> rfl))
+  exact (sites parent).boolean selected parent flat pos
 
 end
 
