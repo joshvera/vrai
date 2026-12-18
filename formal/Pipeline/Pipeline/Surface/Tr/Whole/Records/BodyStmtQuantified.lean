@@ -223,23 +223,60 @@ theorem directTail {target : Cx}
     simpa only [charge,plain,Option.isSome_none,Bool.false_eq_true,↓reduceIte,Nat.sub_zero]
       using term
 
+/-- Prefix bindings do not change the expected type of the tail. -/
+theorem booleanValues (run : (values d (some .bool) xs tail).run b = .ok (v,z)) :
+    lay st layDepth v.ty = some .bool := by
+  induction xs generalizing b with
+  | nil =>
+    simp only [values,List.forIn_nil,pure_bind] at run
+    obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr run
+    exact trace.boolLayout
+  | cons _ _ ih =>
+    obtain ⟨_,_,rest⟩ := valuesCons run
+    exact ih rest
+
+/-- A renamed binder scope changes lexical lookup but leaves the
+scanner in its original context through every statement. -/
+theorem statements {target : Cx}
+    (frame : BodyExpr.Frame target.st b Γ target)
+    (body : (Check.blockAt (d+1) (.mk xs tail pos) (some .bool)).run b = .ok (v,z))
+    (seen : Scanned (depth+1) c (n+1) (.block false (.mk xs tail pos)))
+    (children : ∀ {u}, Check.enter.run b = .ok ((),u) →
+      Nested.Children c d depth (some .bool) tail .bool xs u Γ target (n+1)) :
+    ∃ t, trBlock (n+1) .empty Γ target xs tail = .ok ⟨.bool,t⟩ := by
+  rw [blockRun] at body
+  obtain ⟨_,_,enter,inside,_⟩ := BodyHistory.scopeRun body
+  obtain ⟨_,_,run,_⟩ := BodyHistory.bindRun inside
+  unfold Scanned at seen
+  change BodyLimits.Failure.visit (depth+1) _ (n+1) (.block false (.mk xs tail pos)) = .ok () at seen
+  rw [BodyLayout.blockSucc] at seen
+  cases depth with
+  | zero =>
+    have bad := BodyLayout.suffixTail seen
+    rw [BodyLayout.depthZero] at bad
+    contradiction
+  | succ i =>
+    exact Nested.sequence (Branches.entered frame enter) run (booleanValues run)
+      rfl seen (children enter)
+
 /-- The Boolean body is checked after the final binder. An empty
 statement list exposes a single expression at the remaining fuel. -/
-def BlockChildren (depth j : Nat) (b : St) (caller target : Cx) (Δ : TyEnv)
+def BlockChildren (depth j d : Nat) (b : St) (caller target : Cx) (Δ : TyEnv)
     (xs : List SStmt) (tail : SExpr) : Prop :=
   match xs with
   | [] =>
     Scanned (depth-1) caller (j-2) (.value tail) →
     ¬ DirectTail b target tail →
     ∃ t, tr (j-2) .empty Δ target tail = .ok ⟨.bool,t⟩
-  | _ :: _ => ∃ t, trBlock (j-1) .empty Δ target xs tail = .ok ⟨.bool,t⟩
+  | _ :: _ => ∀ {u}, Check.enter.run b = .ok ((),u) →
+      Nested.Children caller d (depth-1) (some .bool) tail .bool xs u Δ target (j-1)
 
 theorem scopedBlock {j : Nat} {target : Cx}
     (same : (target.st,target.unit,target.key) = (c.st,c.unit,c.key))
     (frame : BodyExpr.Frame target.st b Γ target) (post : RhsSuffix target z)
     (body : (Check.blockAt (d+1) (.mk xs tail pos) (some .bool)).run b = .ok (v,z))
     (seen : Scanned depth (scanCx c) (j-1) (.block false (.mk xs tail pos)))
-    (children : BlockChildren depth j b (scanCx c) target Γ xs tail) :
+    (children : BlockChildren depth j d b (scanCx c) target Γ xs tail) :
     ∃ t, trBlockAt j .empty Γ target .bool xs tail = .ok t := by
   cases depth with
   | zero => contradiction
@@ -252,7 +289,7 @@ theorem scopedBlock {j : Nat} {target : Cx}
       exact ⟨j-2,by omega⟩
     have block : ∃ t, trBlock (k+1) .empty Γ target xs tail = .ok ⟨.bool,t⟩ := by
       cases xs with
-      | cons => exact children
+      | cons => exact statements (n := k) frame body seen children
       | nil =>
         unfold Scanned at seen
         change BodyLimits.Failure.visit (depth+1) _ (k+1)
@@ -291,7 +328,7 @@ def Inputs (depth : Nat) (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St)
     ∀ j Δ target, LocalBinders rs d start bs budget Δ c m result [] j .empty Δ target →
       QuantPrefix .empty Γ c bs budget j Δ target [] →
       Scanned depth (scanCx {c with met := none}) (j-1) (.block false block) →
-      BlockChildren depth j m (scanCx {c with met := none}) target Δ xs tail
+      BlockChildren depth j d m (scanCx {c with met := none}) target Δ xs tail
 
 theorem rhsBoolean (all : Bool) (support : Support c) (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))

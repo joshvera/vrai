@@ -886,6 +886,19 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
       let root : SExpr := .mk
         (.quant (if all then .all else .exists_) [typed] (.mk [] tail ⟨45,52⟩)) ⟨0,52⟩
       checkTyped root none (.bool flag) 6
+    let path := fun x (s : Span) => _root_.Surface.Expr.mk (.path ⟨[⟨x,s⟩],s⟩) s
+    let first : SStmt := .let_ (named "u" ⟨36,37⟩) none (path "x" ⟨40,41⟩) ⟨32,42⟩
+    let names := Pattern.mk (.tuple [named "v" ⟨48,49⟩,named "w" ⟨51,52⟩]) ⟨47,53⟩
+    let values : SExpr := .mk (.tuple [path "u" ⟨57,58⟩,path "y" ⟨60,61⟩]) ⟨56,62⟩
+    let second : SStmt := .let_ names none values ⟨43,63⟩
+    let withLets := fun last => _root_.Surface.Expr.mk
+      (.quant (if all then .all else .exists_) [tuple pair]
+        (.mk [first,second] (path last ⟨64,65⟩) ⟨31,66⟩)) ⟨0,66⟩
+    checkTyped (withLets "v") none (.bool true) 12
+    checkTyped (withLets "w") none (.bool false) 12
+    let .error _ := (Check.exprAt 32 (withLets "missing") none).run seed
+      | throw <| IO.userError "unbound quantifier tail passed after the tuple let"
+  IO.println "Checked named and tuple lets in a renamed quantifier scope at twelve fuel"
   IO.println "Checked literal Boolean quantifier tails at the scoped fuel boundary"
   IO.println "Checked Boolean type domains and tuple binder projections"
 
@@ -2519,6 +2532,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Quantified.prefixSpace, ``BodyStmt.StmtPath.tupleNamespaces,
   ``BodyStmt.Quantified.scopedBlock,
   ``BodyStmt.Quantified.beforeLeave, ``BodyStmt.Quantified.afterBinders, ``BodyStmt.Quantified.directTail,
+  ``BodyStmt.Quantified.booleanValues, ``BodyStmt.Quantified.statements,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

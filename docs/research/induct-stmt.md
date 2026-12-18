@@ -579,9 +579,15 @@ translator renames the binder scope. In both recording modes the gate
 checks that the inner path span retains the local name and rejects a
 second name at the same span with `siteConflict`.
 
-Other domain terms, nonempty statement sequences and the remaining
-tail expressions still need child translations. The one-binder set
-fixture needs eight fuel.
+`Quantified.statements` reduces a nonempty body to `Nested.Children`
+using the final binder frame and the original scanner context.
+`booleanValues` derives the result layout from the tail check. A tuple
+binder followed by a named let and a tuple let evaluates both
+projections at twelve fuel. The scanner and translator reject eleven.
+The child obligations still include the lets' reads and translations,
+their scope extensions, and the remaining domain and tail expressions.
+
+The one-binder set fixture needs eight fuel.
 The second fixture adds a binder whose domain reads the first and
 needs nine. Both reject one less in the scanner and translator.
 The checker also rejects the second binder alone and a non-Boolean
