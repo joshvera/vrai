@@ -22,8 +22,8 @@ instance : Support TypeDef := ⟨fun k t => match t with
 instance : Support TypeItem := ⟨fun k t => Good k t.def_⟩
 /-- Formula bodies are followed by the model pass for type slots.
 The name proof ends at declarations, before formula expansion. -/
-def FormulaSupport {ρ : Bool} (k : FocusAt ρ) (b : _root_.Surface.Block) : Prop :=
-  if ρ then True else Good k b
+def FormulaSupport {ρ : SlotRole} (k : FocusFor ρ) (b : _root_.Surface.Block) : Prop :=
+  if ρ = .expression then Good k b else True
 
 instance : Support FnItem := ⟨fun k f => Good k f.params ∧ Good k f.ret ∧
   (Pass.formulaClass f ≠ none → FormulaSupport k f.body)⟩
@@ -71,12 +71,12 @@ instance : Support File := ⟨fun k f => Good k f.items⟩
 instance : Support Check.SrcUnit := ⟨fun k u =>
   Good (k.home k.mode.cur) u.file ∧ Good k u.used⟩
 
-variable {ρ : Bool}
+variable {ρ : SlotRole}
 
-def Files (k : FocusAt ρ) (units : Array Check.SrcUnit) : Prop :=
+def Files (k : FocusFor ρ) (units : Array Check.SrcUnit) : Prop :=
   ∀ u : Nat, Good (k.home u) units[u]!
 
-structure Tables (k : FocusAt ρ) (s : St) : Prop where
+structure Tables (k : FocusFor ρ) (s : St) : Prop where
   names : Good k s.names
   consts : Good k s.consts
   structs : Good k s.genericStructs
@@ -100,13 +100,13 @@ namespace for its key must stay empty. Path and type spans can differ. -/
 def Outside (reserved : Reservation) (m : Mode) :=
   ∀ key, reserved.map Prod.fst = some key → m.owner ≠ some key
 
-/-- A whole-owner reservation excludes both specialized tables.
-A single name-site reservation only traces resolution writes. -/
+def Watch.empty (s : St) (key : String) : Watch → Prop
+  | .name site => s.monoRes.get? (key,site) = none
+  | .pattern site => s.monoPat.get? (key,site) = none
+
 def Vacant (reserved : Reservation) (s : St) :=
   ∀ key, reserved.map Prod.fst = some key → ∀ p,
-    (∀ site, reserved.bind Prod.snd = some site → site = p) →
-      s.monoRes.get? (key,p) = none ∧
-        (reserved.bind Prod.snd = none → s.monoPat.get? (key,p) = none)
+    (∀ site, reserved.bind Prod.snd = some site → site = p) → Watch.empty s key p
 
 variable {o : Reservation} {m : Mode} {s t : St}
 
@@ -119,19 +119,19 @@ theorem Outside.free : Outside none m := by intro key eq; contradiction
 
 theorem Vacant.owner {key} (h : Vacant (some (key,none)) s) :
     ∀ p, s.monoRes.get? (key,p) = none :=
-  fun p => (h key rfl p (by intro _ bad; contradiction)).1
+  fun p => h key rfl (.name p) (by intro _ bad; contradiction)
 
 theorem Vacant.patterns {key} (h : Vacant (some (key,none)) s) :
     ∀ p, s.monoPat.get? (key,p) = none :=
-  fun p => (h key rfl p (by intro _ bad; contradiction)).2 rfl
+  fun p => h key rfl (.pattern p) (by intro _ bad; contradiction)
 
 def reservedTables (s : St) := (s.monoRes,s.monoPat)
 
 theorem Vacant.same (h : Vacant o s) (eq : reservedTables t = reservedTables s) : Vacant o t := by
   obtain ⟨res,pat⟩ := Prod.mk.inj eq
-  unfold Vacant
-  rw [res,pat]
-  exact h
+  intro key eq p selected
+  have empty := h key eq p selected
+  cases p <;> simp only [Watch.empty,res,pat] <;> exact empty
 
 /-- A new specialized entry identifies the exact checker write.
 Ordinary recording, a missing owner and existing entries are excluded. -/
@@ -165,13 +165,13 @@ theorem Vacant.note {sp r} (h : Vacant o s) (ok : Outside o m)
     (mode : Mode.ofState s = m) (run : (Check.noteRes sp r).run s = .ok ((),t)) :
     Vacant o t := by
   intro key eq p selected
-  obtain ⟨res,pat⟩ := h key eq p selected
-  constructor
+  have empty := h key eq p selected
+  cases p
   · apply Classical.byContradiction
     intro present
-    exact ok key eq (mode ▸ (noteSite run res present).1)
+    exact ok key eq (mode ▸ (noteSite run empty present).1)
   simp only [Check.noteRes,StateT.run_bind,StateT.run_get,pure_bind] at run
-  repeat' first | split at run | solve | cases run; exact pat
+  repeat' first | split at run | solve | cases run; exact empty
 
 theorem Vacant.pattern {sp ty} (h : Vacant o s) (ok : Outside o m)
     (mode : Mode.ofState s = m) (run : (Check.notePat sp ty).run s = .ok ((),t)) :
@@ -185,23 +185,26 @@ theorem Vacant.pattern {sp ty} (h : Vacant o s) (ok : Outside o m)
     · rename_i name within
       cases run
       intro key eq p selected
-      obtain ⟨res,pat⟩ := h key eq p selected
+      have empty := h key eq p selected
+      cases p
+      · exact empty
       have diff : name ≠ key := by
         rintro rfl
         apply ok name eq
         simp [← mode, Mode.owner, Mode.ofState,active,within]
-      refine ⟨res,fun all => ?_⟩
-      simpa [Std.HashMap.getElem?_insertIfNew,diff] using pat all
+      simpa [Watch.empty,Std.HashMap.getElem?_insertIfNew,diff] using empty
     cases run; exact h
   cases run; exact h
 
-/-- A name observation is absent in the selected table. An ordinary
-assignment watches resAt, and a specialization watches only its own key. -/
-def Protected (ρ : Bool) (a : Address) (s : St) : Prop :=
-  if ρ then Pass.resolution s a.owner (a.unit,a.span.lo,a.span.hi) = none
-  else a.stored s
+/-- Expression types retain their saved values. Names and specialized
+patterns must remain absent at the protected occurrence. -/
+def Protected (ρ : SlotRole) (a : Address) (s : St) : Prop :=
+  match ρ with
+  | .expression => a.stored s
+  | .resolution => Pass.resolution s a.owner (a.unit,a.span.lo,a.span.hi) = none
+  | .pattern => ∀ key, a.owner = some key → s.monoPat.get? (key,a.unit,a.span.lo,a.span.hi) = none
 
-structure State (k : FocusAt ρ) (s : St) : Prop extends Tables k s where
+structure State (k : FocusFor ρ) (s : St) : Prop extends Tables k s where
   mode : Mode.ofState s = k.mode
   protectedSite : Protected ρ k.key s
   outside : Outside k.key.reserved k.mode
@@ -209,11 +212,11 @@ structure State (k : FocusAt ρ) (s : St) : Prop extends Tables k s where
 
 instance : Support St := ⟨State⟩
 
-variable {k : FocusAt ρ} {s t : St} {m : Mode}
+variable {k : FocusFor ρ} {s t : St} {m : Mode}
 
 theorem State.stored {k : Focus} (h : State k s) : k.key.stored s := h.protectedSite
 
-theorem Tables.change (h : Tables k s) : Tables (⟨k.key,m⟩ : FocusAt ρ) s :=
+theorem Tables.change (h : Tables k s) : Tables (⟨k.key,m⟩ : FocusFor ρ) s :=
   ⟨h.names,h.consts,h.structs,h.types,h.impls,h.builtin,h.model,h.specs,h.calls,h.files⟩
 
 theorem State.restore (h : State k s) (eq : Mode.ofState t = m) (names : t.names = s.names)
@@ -224,7 +227,7 @@ theorem State.restore (h : State k s) (eq : Mode.ofState t = m) (names : t.names
     (ordinary : t.tyAt = s.tyAt) (mono : t.monoTy = s.monoTy)
     (clash : t.monoClash = s.monoClash) (units : t.units = s.units)
     (res : reservedTables t = reservedTables s) (ordinaryRes : t.resAt = s.resAt) (allowed : Outside k.key.reserved m) :
-    State (⟨k.key,m⟩ : FocusAt ρ) t := by
+    State (⟨k.key,m⟩ : FocusFor ρ) t := by
   have ht := h.toTables.change (m := m)
   refine ⟨?_,eq,?_,allowed,h.vacant.same res⟩
   · constructor <;> first
@@ -238,8 +241,10 @@ theorem State.restore (h : State k s) (eq : Mode.ofState t = m) (names : t.names
       | rw [specs]; exact ht.specs
       | rw [calls]; exact ht.calls
       | rw [units]; exact ht.files
-  · unfold Protected Address.stored Pass.resolution
-    rw [ordinary,mono,clash,(Prod.mk.inj res).1,ordinaryRes]; exact h.protectedSite
+  · cases ρ
+    · unfold Protected Address.stored; rw [ordinary,mono,clash]; exact h.protectedSite
+    · unfold Protected Pass.resolution; rw [(Prod.mk.inj res).1,ordinaryRes]; exact h.protectedSite
+    · unfold Protected; rw [(Prod.mk.inj res).2]; exact h.protectedSite
 
 theorem State.plain (h : State k s) (names : t.names = s.names) (consts : t.consts = s.consts)
     (structs : t.genericStructs = s.genericStructs) (types : t.genericTypes = s.genericTypes)

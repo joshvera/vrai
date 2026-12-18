@@ -105,7 +105,7 @@ private theorem beforeNote {prior : List Binder} {r m : St} {t : Check.Ty}
     | type => exact .type domain
   have visits : Visits start (inputs prior ++ [.binder (.mk pat dom pat.sp)]) m :=
     (BinderVisit.binders loop.valid init).append
-      (.cons step (.skip (quiet (Pass.Safe.notePat _ _) (fun {_ _} => Safe.notePat _ _) note) .nil))
+      (.cons step (.skip (quiet (Pass.Safe.notePat _ _) (fun {_ _} => Safe.notePatOther _ _) note) .nil))
   exact ⟨visits.progress,PathVisit.inactiveOwner fun {_} off =>
     visits.safe (m := 0) (fun _ _ on => (off on).elim)⟩
 
@@ -244,10 +244,12 @@ theorem Framed.patternEntry (seen : Framed c x) :
 
 /-- The expression-to-binder edge spends one step entering the body,
 and another entering bindersAt. Zero depth cannot supply a path. -/
-theorem Framed.comprehensionPath (seen : Framed c (.mk (BinderVisit.collect seq x bs filter) s)) :
-    ∃ d b z start, BinderPath.Path d seq bs b z (.mk (BinderVisit.collect seq x bs filter) s)
-      start (BinderVisit.result filter x) ∧ Recording c b ∧ Pass.During z c.st := by
-  obtain ⟨d,b,_,_,_,hit,valid,good,known,later⟩ := seen.patternEntry
+theorem BinderPath.collectionRun {start : St}
+    (valid : Index.State (Index.extent b) b) (good : Index.Good (Index.extent b) w)
+    (enter : Check.enter.run b = .ok ((),start))
+    (hit : (Check.exprBodyAt (d+1) (.mk (BinderVisit.collect seq x bs filter) s) w).run b = .ok (v,z)) :
+    ∃ depth, BinderPath.Path depth seq bs b z (.mk (BinderVisit.collect seq x bs filter) s)
+      start (BinderVisit.result filter x) := by
   cases d with
   | zero =>
     cases seq <;> rw [Check.exprBodyAt.eq_def] at hit <;>
@@ -257,7 +259,14 @@ theorem Framed.comprehensionPath (seen : Framed c (.mk (BinderVisit.collect seq 
       obtain ⟨_,_,bad,_⟩ := bindRun inner
       rw [Check.bindersAt] at bad
       contradiction
-  | succ d => exact ⟨_,_,_,_,BinderPath.collection valid good (b := b) rfl hit,known,later⟩
+  | succ d => exact ⟨d,BinderPath.collection valid good enter hit⟩
+
+theorem Framed.comprehensionPath (seen : Framed c (.mk (BinderVisit.collect seq x bs filter) s)) :
+    ∃ d b z start, BinderPath.Path d seq bs b z (.mk (BinderVisit.collect seq x bs filter) s)
+      start (BinderVisit.result filter x) ∧ Recording c b ∧ Pass.During z c.st := by
+  obtain ⟨d,b,_,_,_,hit,valid,good,known,later⟩ := seen.patternEntry
+  obtain ⟨_,path⟩ := BinderPath.collectionRun valid good (b := b) rfl hit
+  exact ⟨_,_,_,_,path,known,later⟩
 
 theorem Framed.quantifierPath (seen : Framed c (.mk (.quant q bs body) s)) :
     ∃ d b z start, BinderPath.Path d (BinderPath.sequence q) bs b z (.mk (.quant q bs body) s)
