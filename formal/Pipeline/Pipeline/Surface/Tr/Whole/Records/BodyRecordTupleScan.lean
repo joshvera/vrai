@@ -27,11 +27,12 @@ private theorem nextFrame {e : SExpr} {v : V}
 /-- Only earlier elements have a successor whose frame depends on them.
 Keep the input and output of the actual visit, including its expectation. -/
 def PreservesTuplePrefix (rs : BodyLimits.RequestRoots st) (Γ : TyEnv) (c : Cx)
-    (d : Nat) (b : St) (xs : List SExpr) (w : Option Check.Ty) (fuel : Nat) : Prop :=
+    (d : Nat) (b : St) (xs : List SExpr) (w : Option Check.Ty) (fuel : Nat)
+    (keep : SExpr → St → St → Prop := fun _ a y => y.body = a.body ∧ y.within = a.within) : Prop :=
   ∀ {pre e t rest vs a i p m v y σ}, componentChecks xs w = pre ++ (e,t)::rest →
     rest ≠ [] → (pre.mapM fun x => Check.exprAt d x.1 x.2).run b = .ok (vs,a) →
     d = i+2 → Visit rs i a e t p m v y (fuel-(2+pre.length)) Γ c σ →
-    y.body = a.body ∧ y.within = a.within
+    keep e a y
 
 private theorem appendOne {pre : List (SExpr × Option Check.Ty)}
     {vs : List V} {e : SExpr} {t : Option Check.Ty} {v : V}

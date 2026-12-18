@@ -706,6 +706,21 @@ of conversions are explicit. The proof derives the local scan, the
 field index, the receiver binding and all child translations. The
 local audit covers 200 results in 33 modules.
 
+## Checkpoint 20
+
+`ScopeValue.preserves` follows successful receiver, Boolean, field,
+component and tuple runs, including the recording and expected-type
+writes. Both stored projection and the resolution write for a derived
+field preserve scope. This result concerns the checker state only.
+It does not discharge derived function translation.
+
+`closePrefix` removes the scope obligation for these forms from the
+shared induction. Other earlier tuple elements still require scope
+preservation from their checked visit. The gate proves translation
+for arbitrary tuples of unconverted Boolean literals at the scan
+budget without a separate scope assumption. The audit covers 202
+results in 34 modules after merging `whole-bodies` at `f7fce1bb`.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

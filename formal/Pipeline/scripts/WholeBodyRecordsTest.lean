@@ -27,6 +27,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocalScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordFieldScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBranchScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordTupleScan
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordInduction
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
@@ -353,6 +354,27 @@ private def boolWildcard : SExpr :=
     | throw <| IO.userError "expected exhaustion at the stored field base"
   let .error msg := tr 3 .empty Γ c field | throw <| IO.userError "missing projection charge"
   unless msg == exhausted do throw <| IO.userError msg
+
+-- Every nonfinal element of this tuple must leave a frame for the
+-- next one. The scan supplies the budget after each earlier element.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
+    {d n depth fuel : Nat} {raw result : Check.V} {w : Option Check.Ty}
+    {xs : List SExpr} {s : Span}
+    (here : Visit rs (d+1) b (.mk (.tuple xs) s) w raw mid result after fuel Γ c τ)
+    (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.tuple xs) s)))
+    (plain : c.wantAtRec c.unit s = none)
+    (items : ∀ e ∈ xs, ∃ x p, e = .mk (.bool x) p ∧ c.wantAtRec c.unit p = none) :
+    BodyExpr.Ready n Φ Γ c (.mk (.tuple xs) s) τ := by
+  refine scannedTuple here fits scan plain (closePrefix ?_) ?_
+  · intro pre e t rest vs a i p m v y σ pos _ _ _ _ other
+    have mem := List.mem_of_getElem? (List.mk_mem_zipIdx_iff_getElem?.mp (tuplePosition pos))
+    obtain ⟨_,_,rfl,_⟩ := items _ mem
+    exact False.elim (other .bool)
+  · intro i a e t p m v y σ k f mem _ _ _ visit test
+    obtain ⟨_,_,rfl,free⟩ := items _ mem
+    exact (scannedBool visit test free).1
 
 -- A singleton needs no frame agreement between elements. The projection
 -- uses the same tuple proof at the smaller budget, including after a let.
@@ -726,6 +748,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``booleanArms,
     ``valueRoom, ``scannedSelf,
     ``DerivedRun.notStoredSelf,
+    ``ScopeValue.preserves, ``closePrefix,
     ``resultAt, ``ValuePath.index,
     ``suffixTables, ``Visit.tables,
     ``ValuePath.scanned, ``ValuePath.matchScan,

@@ -1,0 +1,126 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordFieldScan
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordTupleScan
+
+/-! F0019, #440. Preserve the lexical scope and callable owner
+across checked tuple elements. Type recording can change the state. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
+open _root_.Surface TypedTLA
+open _root_.Surface.Check (St V)
+open BodyHistory (bindRun)
+
+variable {b m z : St} {e : SExpr} {w : Option Check.Ty} {r v : V} {d : Nat}
+
+private def Scope (b z : St) := z.body = b.body ∧ z.within = b.within
+
+private theorem Scope.trans {u : St} (first : Scope b m) (later : Scope m u) : Scope b u :=
+  ⟨later.1.trans first.1,later.2.trans first.2⟩
+
+set_option maxHeartbeats 1000000 in
+private theorem afterInner (body : (Check.exprBodyAt d e w).run b = .ok (r,m))
+    (run : (Check.exprInnerAt (d+1) e w).run b = .ok (r,z)) : Scope m z := by
+  rw [Check.exprInnerAt,StateT.run_bind,body,BodyHistory.okBind] at run
+  cases active : m.record <;> cases mono : m.inMono <;> cases syn : m.synthetic
+  all_goals
+    repeat' first
+      | simp only [StateT.run_bind,StateT.run_get,StateT.run_set,StateT.run_pure,
+          pure_bind,Check.unit,mono,syn,active,Bool.not_false,Bool.not_true,
+          Bool.true_or,Bool.false_or,Bool.true_and,Bool.false_and,Bool.false_eq_true,↓reduceIte] at run
+      | split at run
+      | cases run
+  all_goals exact ⟨rfl,rfl⟩
+
+set_option maxHeartbeats 1000000 in
+private theorem afterExpected (run : (Check.expectedV e r w).run m = .ok (v,z)) :
+    Scope m z := by
+  cases w with
+  | none => cases run; exact ⟨rfl,rfl⟩
+  | some t =>
+    have ok := (BodyExpr.expectedResult run).1 t rfl
+    simp only [Check.expectedV,ok,Bool.not_true,Bool.false_and,Bool.false_eq_true,↓reduceIte] at run
+    simp only [Check.expectTy,ok,↓reduceIte,pure_bind] at run
+    split at run <;> split at run <;> (try split at run)
+    all_goals try solve | cases run
+    all_goals
+      obtain ⟨_,_,get,final⟩ := bindRun run
+      cases get
+      clear run
+      repeat' first | cases final | split at final
+    all_goals exact ⟨rfl,rfl⟩
+
+private theorem afterNote {key : String} {s : Span}
+    (note : (Check.noteRes s (.fn key)).run m = .ok ((),z)) : Scope m z := by
+  simp only [Check.noteRes,StateT.run_bind,StateT.run_get,pure_bind] at note
+  repeat' first | cases note | split at note
+  all_goals exact ⟨rfl,rfl⟩
+
+/-- Syntax whose scope preservation follows directly from the
+record and tuple checker cases, even under expected types. -/
+inductive ScopeValue : SExpr → Prop where
+  | bool {x s} : ScopeValue (.mk (.bool x) s)
+  | self {s} : ScopeValue (.mk .selfValue s)
+  | field {e f s} : ScopeValue e → ScopeValue (.mk (.field e f) s)
+  | component {e i pos s} : ScopeValue e → ScopeValue (.mk (.component e i pos) s)
+  | tuple {xs s} : (∀ e ∈ xs, ScopeValue e) → ScopeValue (.mk (.tuple xs) s)
+
+private theorem listScope {xs ws vs} (items : BodyExpr.Items d b xs ws z vs)
+    (keep : ∀ e ∈ xs, ∀ {a t r y}, (Check.exprAt d e t).run a = .ok (r,y) → Scope a y) :
+    Scope b z := by
+  induction items with
+  | nil => exact ⟨rfl,rfl⟩
+  | cons expr _ ih =>
+    exact (keep _ (by simp) expr).trans (ih (fun _ mem => keep _ (List.mem_cons_of_mem _ mem)))
+
+private theorem scopeRun (shape : ScopeValue e)
+    (expr : (Check.exprAt d e w).run b = .ok (v,z)) : Scope b z := by
+  induction shape generalizing b d w v z
+  all_goals
+    obtain ⟨i,r,u,dep,trace⟩ := BodyExpr.traceExpr expr
+    obtain ⟨state,inner,meet,actual⟩ := trace.continuation
+    refine Scope.trans ?_ ((afterInner trace.body inner).trans (afterExpected meet))
+    have run := trace.body
+    have positive : i ≠ 0 := by
+      intro eq
+      rw [eq,Check.exprBodyAt] at run
+      contradiction
+    obtain ⟨i,rfl⟩ := Nat.exists_eq_succ_of_ne_zero positive
+  case bool => rw [Check.exprBodyAt.eq_def] at run; cases run; exact ⟨rfl,rfl⟩
+  case self =>
+    have yes := (BodyExpr.selfRun run).1
+    rw [Check.exprBodyAt.eq_def] at run
+    simp only [Expr.k,StateT.run_bind,StateT.run_get,pure_bind,yes] at run
+    cases run
+    exact ⟨rfl,rfl⟩
+  case field ih =>
+    obtain ⟨_,_,_,_,_,base,_,_,stored|derived⟩ := fieldRun run
+    · obtain ⟨_,_,_,rfl⟩ := stored
+      exact ih base
+    · obtain ⟨_,_,_,note⟩ := derived
+      exact (ih base).trans (afterNote note)
+  case component ih =>
+    obtain ⟨_,_,base,_,_⟩ := BodyExpr.componentRun run
+    exact ih base
+  case tuple ih =>
+    obtain ⟨_,items,_⟩ := BodyExpr.tupleRun run
+    exact listScope items (fun x mem => ih x mem)
+
+/-- A checked visit ending in one of these forms preserves the
+entire body and owner, including after the expected-type write. -/
+theorem ScopeValue.preserves {st : St} {rs : BodyLimits.RequestRoots st} {Γ : TyEnv}
+    {c : Cx} {τ : Ty} {fuel : Nat}
+    (shape : ScopeValue e) (here : Visit rs d b e w r m v z fuel Γ c τ) :
+    z.body = b.body ∧ z.within = b.within :=
+  scopeRun shape here.effective
+
+def PendingScope (e : SExpr) (a y : St) : Prop :=
+  ¬ScopeValue e → y.body = a.body ∧ y.within = a.within
+
+theorem closePrefix {st : St} {rs : BodyLimits.RequestRoots st} {Γ : TyEnv}
+    {c : Cx} {xs : List SExpr} {fuel : Nat}
+    (other : PreservesTuplePrefix rs Γ c d b xs w fuel PendingScope) :
+    PreservesTuplePrefix rs Γ c d b xs w fuel := by
+  intro pre e t rest vs a i p m v y σ pos next checked dep visit
+  by_cases form : ScopeValue e
+  · exact form.preserves visit
+  · exact other pos next checked dep visit form
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
