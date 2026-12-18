@@ -1259,6 +1259,16 @@ scope. Mixed rows still require the appropriate explicit children.
 Nonlocal shorthands and named variant payloads remain open. The
 existing 294-result audit includes this induction step.
 
+## Checkpoint 61
+
+`CheckedSpread` fixes the base input after the entire row,
+including possible generic instantiation. `ValueSlot.spread`
+protects a nested recording through the earlier fields and the
+remaining wrappers of the enclosing expression. The control
+places a match in the spread after a shorthand and an explicit
+override. The gate audits 295 results. The new slot still needs
+a corresponding edge in `ValuePath`.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

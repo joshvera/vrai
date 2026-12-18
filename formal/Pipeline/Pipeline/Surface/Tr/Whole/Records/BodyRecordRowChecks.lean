@@ -346,4 +346,16 @@ inductive WrittenField (d : Nat) (b : St) (p : _root_.Surface.Path) (args : List
       (finish : RowFinish d id fields gs m base mid) :
       WrittenField d b p args gs base s w u x e g
 
+/-- Unlike an explicit field, the spread starts after *all* entries.
+Keep the same declaration and checker result as the enclosing record. -/
+inductive CheckedSpread (d : Nat) (b : St) (p : _root_.Surface.Path) (args : List TypeExpr)
+    (gs : Entries) (s : Span) (w : Option Check.Ty) (m : St) (e : SExpr) (id : Nat) : Prop where
+  | atEnd {a fs raw mid v}
+      (body : (Check.exprBodyAt (d+2) (.mk (.struct p args gs (some e)) s) w).run b =
+        .ok (raw,mid))
+      (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+      (decl : a.types[id]!.kind = .struct fs) (rows : RowChecks d fs a gs m)
+      (run : (Check.exprAt d e (some (.def_ id))).run m = .ok (v,mid)) :
+      CheckedSpread d b p args gs s w m e id
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

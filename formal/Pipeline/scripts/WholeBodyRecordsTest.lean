@@ -71,6 +71,17 @@ example {d : Nat} {b z u : Check.St} {x e spread : SExpr} {xs : Arms} {s t : Spa
       [(a,none),(key,some (.mk (.match_ x xs) s)),(h,some e)] (some spread)) t) w :=
   (ValueSlot.here checked).scrutinee.written field
 
+-- A match used as the spread records its scrutinee only after
+-- the shorthand and explicit field checks have both finished.
+example {d id : Nat} {b m u : Check.St} {x e : SExpr} {xs : Arms} {s t : Span}
+    {p args w} {a key : Ident} {v : Check.V}
+    (last : CheckedSpread (d+3) b p args [(a,none),(key,some e)] t w m
+      (.mk (.match_ x xs) s) id)
+    (checked : (Check.exprAt d x none).run m = .ok (v,u)) :
+    ValueSlot x u (d+7) b (.mk (.struct p args [(a,none),(key,some e)]
+      (some (.mk (.match_ x xs) s))) t) w :=
+  (ValueSlot.here checked).scrutinee.spread last
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -1683,6 +1694,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``tupleElementRun, ``firstFieldRun,
     ``ValueSlot.here, ``ValueSlot.scrutinee, ``ValueSlot.field, ``ValueSlot.component, ``ValueSlot.element, ``ValueSlot.firstField,
     ``ValueSlot.written,
+    ``ValueSlot.spread,
     ``ValueChain.member, ``valuePayloads, ``valueChainResult,
     ``QueueAt.budget, ``OrderedInput.ordered, ``sequentialValue, ``flatValueDispatch,
     ``probeSlots, ``payloadReady, ``actionPayload,

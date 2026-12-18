@@ -390,4 +390,42 @@ theorem ValueSlot.written {p args gs base key g}
     exact ((step d).exprAt _ _ (child.expr (d := n) (fun _ =>
       (baseRoom.none spread).opt _ rfl)) after check).1
 
+/-- The enclosing wrappers follow the checked base immediately.
+Instantiation and all earlier explicit and shorthand writes must
+preserve the input slot before the spread runs. -/
+theorem ValueSlot.spread {p args gs id}
+    (slot : ValueSlot x u d z e (some (.def_ id)))
+    (last : CheckedSpread d b p args gs s w z e id) :
+    ValueSlot x u (d+4) b (.mk (.struct p args gs (some e)) s) w := by
+  obtain @⟨a,fs,raw,mid,v,body,_,start,_,rows,expr⟩ := last
+  refine enclose (d := d+2) (sites := fun n => do
+    add .resolution p.span
+    args.forM fun t => visit n (.ty t)
+    gs.forM (rowSites n)
+    visit n (.expr e)) ?_ (fun n =>
+      Cost.seq growsAdd (Cost.seq (growsList fun _ => growsVisit)
+        (Cost.seq (growsList rowGrowth) (slot.cost n)))) ?_
+  · intro n
+    rw [visit.eq_def]
+    dsimp only
+    rw [loop (g := rowSites n) (by rintro ⟨i,_|a⟩ <;> simp only [rowSites,bind_assoc])]
+    rfl
+  intro mode n result y k initial active room run
+  rw [body] at run
+  cases run
+  have types := growsList (sp := x.sp) (l := args) (f := fun t => visit n (.ty t))
+    (fun _ => growsVisit)
+  have front := growsList (sp := x.sp) (l := gs) (f := rowSites n) rowGrowth
+  have cost := Cost.seq front (slot.cost n)
+  obtain ⟨params,rest⟩ := (room.split growsAdd (Cost.seq types cost)).2.split types cost
+  obtain ⟨prior,one⟩ := rest.split front (slot.cost n)
+  have atRow : State k a := by
+    rcases start with rfl | ⟨_,_,_,_,_,_,inst⟩
+    · exact initial
+    have good : Good k args := fun t mem => child.ty (d := n) (fun _ =>
+      (params.none types).each (fun _ => growsVisit) t mem)
+    exact ((step d).instGenericAt _ _ _ good initial inst).1
+  exact slot.protect (otherFields rows (prior.none front) atRow)
+    ((start.progress.trans rows.progress).record.trans active) one expr
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
