@@ -2847,6 +2847,81 @@ theorem ValueSite.context
   rw [site.origin.2] at eq
   exact eq
 
+/-- Keep the enclosing assignment, its owner and all trailing writes
+together. A nested name pays at the name span, which may differ from
+the expression slot supplied by ValueInput. -/
+theorem ValueSite.interval
+    (site : ValueSite st declared start first initial budget q Γ c d b x w v z τ k)
+    (input : ValueInput q Γ c d b x w v z τ) :
+    ∃ root key item tree fuel, ∃ visit : Visit st declared key item tree,
+      Route st declared start first initial budget root key (visit.before.constTys.get! key) fuel ∧
+      root.st = st ∧ root.key = start.key ∧ root.st.consts.get? key = some item ∧
+      item.value = some tree ∧ q = home root key item ∧ k < fuel ∧
+      Pass.Progress true (entering visit.before item) b ∧ Pass.Progress true z visit.after ∧
+      BodyLayout.PathVisit.owner visit.after = BodyLayout.PathVisit.owner z ∧
+      (∀ {name ty}, ConstantCache.Has name ty z → ConstantCache.Has name ty visit.after) ∧
+      ∀ {pos}, (∀ i, ByRole.Cost pos (BodyLimits.Occurrence.visit i (.expr x)) 1 .resolution) →
+        ByRole.Cost pos (BodyLimits.Occurrence.exprSites tree) 1 .resolution := by
+  induction site with
+  | assignment visit route state same found assigned _ _ _ _ _ _ spent =>
+    exact ⟨_,_,_,_,_,visit,route,state,same,found,assigned,rfl,by omega,.refl _,.refl _,
+      rfl,fun hit => hit,fun paid => paid _⟩
+  | @operand q Γ c d b kind s w v z τ k j x m mark y a σ parent outer seen form ordinary less ih =>
+    obtain ⟨root,key,item,tree,fuel,visit,route,state,same,found,assigned,eq,lt,pre,post,
+      mode,cache,cost⟩ := ih outer
+    obtain ⟨i,raw,mid,levels,trace⟩ := traceExpr outer.run
+    cases Nat.add_right_cancel (show (d+1)+2 = i+2 from levels)
+    obtain ⟨_,checked⟩ := form.visit ordinary trace.body
+    rw [input.run] at checked
+    cases checked
+    have run : BodyLayout.ValueRun (d+1) b (.mk kind s) w z := ⟨_,.inl outer.run⟩
+    obtain ⟨later,owner⟩ := run.afterBody trace.body
+    refine ⟨root,key,item,tree,fuel,visit,route,state,same,found,assigned,eq,Nat.lt_trans less lt,
+      pre,later.trans post,mode.trans owner,fun hit => cache (ConstantCache.throughResult trace hit),?_⟩
+    intro pos paid
+    apply cost
+    intro n
+    cases n with
+    | zero => intro _ _ bad; contradiction
+    | succ n =>
+      cases form <;> rw [BodyLimits.Occurrence.visit] <;>
+        exact ByRole.Cost.seq (i := 0) ByRole.growsAdd (paid n)
+
+/-- A name below the assignment root still resolves in the value
+unit. Both the nested lookup and the referenced assignment deliver
+their cache entry to the end of the same declaration pass. -/
+theorem ValueSite.alias {g model} {h : History g model st} {phase : Phases h}
+    {i job raw mid target depth idx loc}
+    (site : ValueSite st phase.declared start first initial budget q Γ c d b (.mk (.path p) s) w v z τ k)
+    (input : ValueInput q Γ c d b (.mk (.path p) s) w v z τ)
+    (selected : BodyLimits.roots st = .ok rs) (caller : At h i job) (name : start.key = job.key)
+    (trace : Trace depth b (.mk (.path p) s) w raw mid v z)
+    (note : (Check.noteRes p.span (.const target)).run b = .ok ((),a))
+    (lookup : (Check.constTyAt idx target loc).run a = .ok (raw.ty,mid))
+    (scan : BodyLimits.Failure.visit (j+1) q k (.value (.mk (.path p) s)) = .ok ()) :
+    q.resAtRec q.unit p.span = some (.const target) ∧
+      ∀ {row value} (other : Visit st phase.declared target row value),
+        other.before.constTys.get! target = raw.ty := by
+  obtain ⟨root,key,item,tree,fuel,visit,_,state,same,_,assigned,rfl,_,pre,post,mode,cache,cost⟩ :=
+    site.interval input
+  constructor
+  · obtain ⟨_,_,_,full⟩ := trace.continuation
+    have run : BodyLayout.ValueRun depth b (.mk (.path p) s) w z := ⟨_,.inl full⟩
+    obtain ⟨after,endMode⟩ := run.afterBody trace.body
+    have later := ((Pass.step _).constTyAt _ _).progress (b := true) lookup
+    have wrote := (BodyLayout.PathVisit.constOwner lookup).trans (BodyLayout.PathVisit.resOwner note)
+    exact recorded visit selected assigned caller state (same.trans name) rfl
+      (cost fun n => BodyLayout.PathVisit.Form.plain.resolutionCost n)
+      pre note (later.trans (after.trans post)) (mode.trans (endMode.trans wrote))
+      (Bool.eq_false_iff.mpr fun clash =>
+        (BodyLayout.PathVisit.Issue.conflict clash).rejects .plain scan)
+  · intro row value other
+    apply ConstantCache.agree (st := phase.declared) lookup (ConstantCache.atAssignment other)
+    · exact fun _ hit => ConstantCache.afterValues other hit
+    · intro ty hit
+      exact ConstantCache.rows visit.suffixChecks ConstantCache.valueRow
+        (cache (ConstantCache.throughResult trace hit))
+
 /-- Both translations spend the same fuel. A destination can follow
 an alias in another unit or enter its checked tree. Value jobs keep
 their own environment, recording interval and layout. -/

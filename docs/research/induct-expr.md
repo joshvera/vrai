@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 454
+# F0019 expression induction, #440 checkpoint 455
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,17 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 455, nested assignment lookup evidence
+
+`ValueSite.interval` recovers the committed assignment, the strictly
+larger destination budget, and the checker interval around each covered
+operand. It carries resolution cost at the name span separately from
+the type slot. `ValueSite.alias` uses this interval to derive the selected
+constant resolution and the referenced declaration's cache type in
+either declaration order. Invoking the destination induction from such
+an operand remains part of `constReplay`. The gate checks 1,405 reports.
+12 obligations remain.
 
 ### Checkpoint 454, recursive operand visits
 
