@@ -341,8 +341,20 @@ entry a failure would require. `HeaderName.Segment.register` follows
 receiver, parameter and result checks through ordinary registration.
 `HeaderName.Source.preserve` carries an uncontested name through later
 checks and distinguishes an inherited entry from the first type visit
-that supplied it. A builtin can silently inherit a name, so the remaining
-step is to exclude the write inside nested types and reusable declarations.
+that supplied it.
+
+[`HeaderName.Nested.visit`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointNested.lean)
+recovers the checker interval for a nested argument of a tuple, builtin
+or generic application. It transports an unwritten occurrence through
+the earlier and later siblings and the final instantiation, including
+a cache hit. `Nested.letBounds` and `Nested.assignmentBounds` apply this
+to both endpoints inside callable bodies and constant assignments.
+For parameters and results, `Nested.header` identifies the enclosing
+signature. Excluding an inherited name across separate checks of that
+signature and through reusable declarations still requires tracing
+the earlier visit. The layout control makes a sibling call share the
+name span of a nested builtin. This leaves an ordinary entry without
+a clash, and the occurrence check rejects the shared span.
 
 `Path.origin` follows the initializer result through the final rows to
 recover the range check. `Path.recorded` applies `intervalRecorded` to

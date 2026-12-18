@@ -240,8 +240,9 @@ experimental-whole-batch:
     grep -Fxq 'Checked unwritten method names across shared header bounds in both orders' "$log"
     grep -Fxq 'Checked ordinary parameter and return resolutions under later header reuse' "$log"
     grep -Fxq 'Checked ordinary names and conflicting writes on repeated header checks' "$log"
+    grep -Fxq 'Checked nested header names through cold and cached type arguments and a sibling alias' "$log"
     grep -Fxq 'Checked endpoint constructor registration before and after name ambiguity' "$log"
-    grep -Fxq 'Verified 762 generated layout axiom reports' "$log"
+    grep -Fxq 'Verified 774 generated layout axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyVisitTest.lean 2>&1 | tee "$log"
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked choice name, scope and Nat refusal order' "$log"
