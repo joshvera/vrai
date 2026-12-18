@@ -1221,6 +1221,19 @@ example {u j sp n ty d bs tail bsp loc} {s t : Check.St}
     (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none :=
   (fairnessQuantified ih src run nd h).initial.protectedSite
 
+-- The changes closure may precede the unnamed action.
+open BodyHistory.Slots in
+example {u j sp n ty d pos name ps body cl action loc} {s t : Check.St}
+    (ih : FairnessStep u sp n) (h : ModelInputs u sp s j)
+    (src : Good ((ordinaryName u sp).home j)
+      (_root_.Surface.Expr.mk (.call (.mk (.path ⟨[⟨"strongly_fair",pos⟩],pos⟩) pos)
+        [.mk (some ⟨"changes",name⟩) (.mk (.closure ps body) cl), .mk none action]) loc))
+    (run : (Check.fairnessInAt (n+1) (.mk (.call (.mk (.path ⟨[⟨"strongly_fair",pos⟩],pos⟩) pos)
+        [.mk (some ⟨"changes",name⟩) (.mk (.closure ps body) cl), .mk none action]) loc)
+      ty d).run s = .ok ((),t))
+    (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none :=
+  (fairnessCall ih src run nd h).initial.protectedSite
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2995,6 +3008,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ModelInputs.note, ``fairnessPath,
     ``fairnessSequence,
     ``fairnessQuantified,
+    ``fairnessCall,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

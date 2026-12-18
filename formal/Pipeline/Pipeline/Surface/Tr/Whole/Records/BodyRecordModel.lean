@@ -180,4 +180,47 @@ theorem fairnessQuantified {n ty d bs stmts tail bsp loc} (ih : FairnessStep u s
   have next := h.step names before (Pass.Safe.names _ _) (Slots.Safe.names _ _ args)
   exact ih block.unwrapBlock.2 body nd next.1
 
+private theorem finishFormula (run : work.run s = .ok (x,t)) [Support α]
+    (h : ModelInputs u sp s j) (eff : Pass.Progress true s t) (nd : t.callableOrder.Nodup)
+    (safe : Slots.Safe ((ordinaryName u sp).home j) work) : ModelInputs u sp t j :=
+  h.progress eff nd (safe h.initial run).1
+
+set_option maxHeartbeats 1500000 in
+theorem fairnessCall {n ty d p pos args loc} (ih : FairnessStep u sp n)
+    (src : Good ((ordinaryName u sp).home j) (Expr.mk (.call (.mk (.path p) pos) args) loc))
+    (run : (Check.fairnessInAt (n+1) (.mk (.call (.mk (.path p) pos) args) loc)
+      ty d).run s = .ok ((),t))
+    (nd : t.callableOrder.Nodup) (h : ModelInputs u sp s j) : ModelInputs u sp t j := by
+  have eff : Pass.Progress true s t := ((formulaEffects (n+1)).fairnessInAt _ _ _).progress run
+  rw [Check.fairnessInAt.eq_def] at run
+  dsimp only at run
+  split at run
+  · contradiction
+  split at run <;> try contradiction
+  rename_i p' pos' args' eq
+  cases eq
+  have inputs := src.ofExpr.takeExprKind_call.2
+  split at run
+  case h_3 =>
+    rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+    obtain ⟨_,_,read,rest⟩ := bindRun run
+    cases qualifyRead read
+    split at rest
+    · rename_i f unit found
+      split at rest
+      · obtain ⟨z,body,rfl⟩ := Pass.inUnitEffect rest
+        have good := Good.blockTail (h.formulas _ _ _ _ found)
+        have out := (ih good body nd (h.switch unit)).switch j
+        rw [show s.cur = j from h.initial.cur]
+        exact out
+      contradiction
+    contradiction
+  all_goals
+    apply finishFormula run h eff nd
+    have action := @formulaAction ((ordinaryName u sp).home j)
+    have view := @formulaFunction ((ordinaryName u sp).home j)
+    generalize Check.liftAction = act at action ⊢
+    generalize Check.liftFn = fn at view ⊢
+    checker_slots
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

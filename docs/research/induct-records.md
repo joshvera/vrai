@@ -2305,6 +2305,10 @@ about the intermediate table or the scopes at the second check.
 
 The quantified fairness case follows the checker's successful binder pass and then the tail of that very block. A nonempty statement list fails before the recursive check. The order after that check bounds registration at the intermediate state. The control specializes the result to a statement-free quantified body.
 
+## Checkpoint 178
+
+Both fairness primitives preserve model inputs through the argument scan, lifted action or path, and optional changes closure. Registered calls instead follow the checker lookup at the declaring unit with the same final registration order. The control puts the named changes closure before the positional action.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
