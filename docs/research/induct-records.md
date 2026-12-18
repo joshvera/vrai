@@ -1884,6 +1884,13 @@ installs the exact checker spelling. A successful nullary constructor
 uses an empty payload plan and adds no name. `GuardLocals.trans`
 composes these results without identifying two intermediate contexts.
 
+## Checkpoint 128
+
+The shared `Fields` proof supplies projection indices and layouts.
+`guardFieldLocals` obtains each intermediate checker state from
+`checkList` and each target context from the matching `subPats` run.
+A tuple uses that induction directly, including nested bindings.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

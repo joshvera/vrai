@@ -548,6 +548,21 @@ example {a c : Cx} {b u z : Check.St} {d n path s t pat τ Φ v}
   have next : GuardLocals u z a r.cx := step
   exact (prior.trans next name absent).2
 
+-- A nested tuple and the next sibling share the checker and translator
+-- states left by the first component.
+example {a c : Cx} {b z : Check.St} {d n ps s q sp cs t pat τ Φ v} {r : PRes Φ}
+    (child : GuardLocalStep a d)
+    (checked : (Check.patternAt (d+1) (.mk (.tuple [.mk (.tuple ps) s,q]) sp)
+      (.tuple [.tuple cs,t]) none).run b = .ok (pat,z))
+    (sites : BodyStmt.Guard.Lookups a (d+1) b (.mk (.tuple [.mk (.tuple ps) s,q]) sp)
+      (.tuple [.tuple cs,t]))
+    (same : c.st = a.st) (unit : c.unit = a.unit)
+    (layout : Front.lay a.st Front.layDepth (.tuple [.tuple cs,t]) = some τ)
+    (matched : matchPat .testing (n+1) c (.mk (.tuple [.mk (.tuple ps) s,q]) sp)
+      (.tuple [.tuple cs,t]) τ v = .ok r) :
+    GuardLocals b z c r.cx :=
+  guardTupleLocals child checked sites same unit layout matched
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2277,6 +2292,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.shortWrite, ``Visit.shortLocal,
     ``nullarySlot, ``Visit.shortConstructor,
     ``Visit.rowShorts,
+    ``guardFieldLocals, ``guardTupleLocals,
     ``GuardLocals.trans, ``guardPathLocals,
     ``guardPrefixRead, ``guardPrefixLookups,
     ``ValuePath.localConflict, ``Visit.rowObstruction,

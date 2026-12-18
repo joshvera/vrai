@@ -104,4 +104,83 @@ theorem guardPathLocals {path : _root_.Surface.Path}
       exact ⟨absent,by rw [barePayload matched]⟩
     contradiction
 
+def GuardLocalStep (a : Cx) (d : Nat) : Prop :=
+  ∀ {b z p t pat}, (Check.patternAt d p t none).run b = .ok (pat,z) →
+    Lookups a d b p t → ∀ {Φ : FnTyEnv} {n : Nat} {c : Cx} {τ : Ty}
+      {v : Open Φ τ} {r : PRes Φ}, c.st = a.st → c.unit = a.unit →
+      Front.lay a.st Front.layDepth t = some τ →
+      matchPat .testing n c p t τ v = .ok r → GuardLocals b z c r.cx
+
+/-- Fields supplies the projection indices and layouts. The intermediate
+checker states come from the list run, and target contexts from subPats. -/
+theorem guardFieldLocals {ts qs rs pats} {cx : Cx} {acc : PRes Φ}
+    {input : Open Φ (Front.tupTy ts)}
+    (child : GuardLocalStep a d)
+    (fields : Fields a ts b qs rs z)
+    (checks : (checkList d qs).run b = .ok (pats,z))
+    (sites : Each d (Lookups a d) b qs)
+    (same : acc.cx.st = a.st) (unit : acc.cx.unit = a.unit)
+    (run : subPats .testing n cx ts input rs acc = .ok r) :
+    GuardLocals b z acc.cx r.cx := by
+  suffices ∀ {start stop}, (checkList d qs).run start = .ok (pats,stop) →
+      Each d (Lookups a d) start qs → GuardLocals start stop acc.cx r.cx from
+    this checks sites
+  clear checks sites
+  induction fields generalizing n acc pats with
+  | nil =>
+    intro start stop checked _
+    cases checked
+    cases n with
+    | zero => rw [subPats] at run; contradiction
+    | succ => cases run; exact fun _ miss => ⟨miss,rfl⟩
+  | @cons _ _ _ q t i σ qs rs hit layout _ _ ih =>
+    intro start stop checked look
+    unfold checkList at checked
+    rw [List.mapM_cons] at checked
+    obtain ⟨pat,m,first,rest⟩ := bindRun checked
+    obtain ⟨_,_,later,last⟩ := bindRun rest
+    cases last
+    rw [Each] at look
+    cases n with
+    | zero => rw [subPats] at run; contradiction
+    | succ n =>
+      rw [subPats.eq_def] at run
+      have get : ts.getD i .bool = σ := by simp [List.getD,hit]
+      subst σ
+      simp only [Bind.bind,Except.bind] at run
+      split at run
+      · contradiction
+      rename_i sub matched
+      have head := child first look.1 same unit layout matched
+      have caller := (BodyStmt.patternCaller Φ n).1 _ _ _ _ _ _ matched
+      have state := (congrArg Cx.st caller).trans same
+      have home := (congrArg Cx.unit caller).trans unit
+      exact head.trans (ih (acc := BodyStmt.Guard.join acc sub) state home run later (look.2 _ _ first))
+
+theorem guardTupleLocals {ps cs}
+    (child : GuardLocalStep a d)
+    (checked : (Check.patternAt (d+1) (.mk (.tuple ps) s) (.tuple cs) none).run b =
+      .ok (pat,z))
+    (sites : Lookups a (d+1) b (.mk (.tuple ps) s) (.tuple cs))
+    (same : c.st = a.st) (unit : c.unit = a.unit)
+    (layout : Front.lay a.st Front.layDepth (.tuple cs) = some τ)
+    (matched : matchPat .testing (n+1) c (.mk (.tuple ps) s) (.tuple cs) τ v = .ok r) :
+    GuardLocals b z c r.cx := by
+  rw [Check.patternAt.eq_def] at checked
+  simp only [Check.tupleTys?] at checked
+  split at checked
+  · contradiction
+  rename_i len
+  obtain ⟨subs,_,checks,last⟩ := bindRun checked
+  cases last
+  rw [Lookups] at sites
+  obtain ⟨ts,rfl,mapped,items⟩ := tupleLayout layout
+  have fields := ordered (i := 0) (BodyStmt.Guard.checked a d) (pats := subs) checks
+    (sites cs rfl) (zipLayouts items ps)
+  have eq : ps.length = cs.length := by symm; simpa only [bne_iff_ne,Decidable.not_not] using len
+  rw [matchPat.eq_def] at matched
+  simp only [sameLay same,eq,bne_self_eq_false,Bool.false_eq_true,↓reduceIte,
+    mapped,Bind.bind,Except.bind] at matched
+  exact guardFieldLocals child fields checks (sites cs rfl) same unit matched
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
