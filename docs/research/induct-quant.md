@@ -1,5 +1,39 @@
 # Quantifiers and sets, #440
 
+## Checkpoints 92 to 98, action and comprehension intervals
+
+[Blocks](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingBlocks.lean)
+and [Statements](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingStatements.lean)
+compose the statement loop with the actual tail check. The action
+probe can return no call after recording a receiver. Its interval
+precedes the ordinary binding check on that route.
+
+[Choices](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingChoices.lean)
+checks the random domain before introducing the name. Both forms of
+`any` use the [binder loop](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingDomains.lean)
+in the action scope. A pattern note can affect the clash flag without
+changing either observed expression table. The controls narrow an
+integer in two arms, read the outer set again after scope exit and
+show a conflicting write when an arm uses the protected span.
+
+[Comprehensions](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingComprehensions.lean)
+tracks the Boolean predicate of `choose`, optional filters and the
+container-specific projection hint. A singleton map passes its key
+hint to the domain. A tuple map checks the key inside the binder
+scope, exits it and installs the projections for the value. The
+[gate controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+distinguish these recordings and check that the local names disappear.
+
+`Rules.ofBodies` now derives callable registration from the type
+traversal. Four inputs remain for the ordinary frame, namely `bound`,
+`assign`, `blocks` and `model`. The block proof still needs the
+recursive expression, pattern, action-call and step intervals.
+`GuardSite.ofVisit` still requires checker rules, `InsideValue` and
+generated `FallbackInputs`. Translation still needs `ValueInputsAt.inner`,
+nested `TypeWrite.Survives`, `NeedsChildren`, `DomainIH`, pick and frame
+obligations and the final `checkedSound` composition. The focused
+audits cover 518 reports and four integration reports.
+
 ## Checkpoints 87 to 91, nested conditionals and declaration passes
 
 [BodyRecordingIf](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingIf.lean)
