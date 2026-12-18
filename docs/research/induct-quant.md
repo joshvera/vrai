@@ -1,5 +1,21 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 177, protect the selected binder occurrence
+
+The `BodyQuantBinderPath` module keeps both recording roles through
+the actual binder loop. `bindersAppend` splits the loop without
+dropping the types or the names forbidden by earlier tuple binders.
+`BinderPath.Path.atDomain` returns the checked prefix and the domain
+interval together. `Path.along` identifies that interval with the
+one already held by a binder induction. `BinderPath.namesAt` uses
+the shared `PartSlice.binder` result at those exact endpoints.
+For membership alone, #440 supplies `ChildVisit.binder`.
+
+The `secondDomain` control fixes the second occurrence of identical
+syntax by its input state. The focused integration audit verified
+17 reports. Constructing the enclosing paths and discharging the
+domain write premise remain open.
+
 ## Checkpoint 176, translate a literal set in both sum environments
 
 `DomainIH.literalSet` handles a value domain checked without a

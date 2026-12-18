@@ -1,6 +1,7 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantSound
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinderPath
 
 /-! F0019, #440. These results depend on the whole-model imports.
 Keep them in the same gate as the independent collection cases. -/
@@ -48,10 +49,24 @@ private theorem nestedProbe {st : St} {rs : RequestRoots st} {d n : Nat}
   exact ⟨_,_,_,_,run,(run.checkedValue (keep c.source)).recorded,
     fun inferred => slice.names inferred.vacant⟩
 
+open BodyLayout.NamedDispatch
+
+/-- Two syntactically identical domains. Select the second using its
+actual post-prefix state, even if checking the first changed it. -/
+private theorem secondDomain {d : Nat} {seq : Bool} {pat : _root_.Surface.Pattern}
+    {e root : SExpr} {loc : Span} {b z start a u : St} {xs acc t}
+    (path : BinderPath.Path d seq [.mk pat (.in_ e) loc,.mk pat (.in_ e) loc] b z root start xs)
+    (first : (bindersFrom d seq ([],[]) [.mk pat (.in_ e) loc]).run start = .ok (acc,a))
+    (second : (Check.valueDomainAt d e none seq).run a = .ok (t,u)) :
+    NameSlice b z root a u e :=
+  BinderPath.namesAt (path.along (pat := pat) (loc := loc) (rest := []) rfl first second)
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
     ``selectedMembership, ``selectedGuard, ``predicateBudget,
+    ``bindersAppend, ``BinderPath.Path.atDomain, ``BinderPath.Path.along,
+    ``BinderPath.namesAt, ``secondDomain,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do
