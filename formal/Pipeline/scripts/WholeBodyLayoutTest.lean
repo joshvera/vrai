@@ -2787,6 +2787,29 @@ theorem nestedAliasWriter {g m st err s key value d ty} {hist : History g m st}
   exact ⟨u,te,x,n,b,z,v,decl,path,BoundOrigin.nestedGood path (outside.declaration decl),
     depth,pre.cur,check,new,stop⟩
 
+open _root_.Surface BodyHistory.Slots BodyLimits.Occurrence in
+/-- A nested block can force another range through a let annotation.
+The stored endpoint still cannot charge an absent name in the block. -/
+theorem nestedBlockBound {s t : Check.St} {err : BodyLimits.Problem} {key adj d b sp want v e}
+    (inputs : BoundOrigin.Flow.Inputs (ordinaryName err.unit err.span) s)
+    (away : BoundOrigin.OutsideName err s.cur (.mk (.block b) sp))
+    (run : (Check.exprAt d (.mk (.block b) sp) want).run s = .ok (v,t))
+    (hit : BoundOrigin.Inserted key (e,err.unit,adj) s t)
+    (cost : ∀ i, ByRole.Cost err.span (visit i (.expr e)) 1 .resolution) : False :=
+  BoundOrigin.chargedName (err := err) cost (inputs.expression away run hit)
+
+open BodyHistory BodyHistory.Slots BodyLimits.Occurrence in
+/-- A method queued by model lowering has the same exclusion as an
+ordinary definition, including bounds created during owner lookup. -/
+theorem queuedMethodBound {g m st err key e adj}
+    {hist : History g m st} {v : Visit} {p : Phases hist}
+    (queued : v ∈ p.late) (outside : OutsideDispatch hist err)
+    (inputs : BoundOrigin.Flow.Inputs (ordinaryName err.unit err.span) v.before)
+    (hit : BoundOrigin.Inserted key (e,err.unit,adj) v.before v.after)
+    (cost : ∀ i, ByRole.Cost err.span (visit i (.expr e)) 1 .resolution) : False := by
+  have mem : v ∈ hist.visits := by rw [p.visits]; exact List.mem_append_right _ queued
+  exact BoundOrigin.chargedName (err := err) cost (inputs.job mem outside hit)
+
 open _root_.Surface in
 /-- Recover a constant assignment from a path in the receiver of a
 method. The resolution and expression can have distinct source spans. -/
@@ -3179,6 +3202,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.HeaderName.Segment.origin, ``NamedDispatch.HeaderName.Source.preserve,
     ``NamedDispatch.HeaderName.Children.Ordered.children, ``NamedDispatch.HeaderName.Children.orderedTuple,
     ``NamedDispatch.HeaderName.Children.orderedGeneric, ``NamedDispatch.HeaderName.Children.orderedPath,
+    ``BoundOrigin.Flow.Frame.record, ``BoundOrigin.Flow.step, ``BoundOrigin.Flow.Safe.checkBlock,
+    ``BoundOrigin.Flow.Inputs.expression, ``BoundOrigin.Flow.Inputs.job,
+    ``nestedBlockBound, ``queuedMethodBound,
     ``BoundOrigin.Inserted.rangeOrigin, ``BoundOrigin.RangeOrigin.endpoint,
     ``BoundOrigin.RangeOrigin.exclusion, ``BoundOrigin.chargedName,
     ``BoundOrigin.Inserted.expressionWrite, ``BoundOrigin.constantWrite,
