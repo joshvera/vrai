@@ -109,14 +109,33 @@ private theorem closedDispatch {t : Check.Ty} (closed : cx.closedValues t = true
     simp only [hit] <;> rfl
   all_goals rw [typeDom.eq_def] <;> rfl
 
-private theorem powersetDomain {t : Check.Ty} {σ : Ty} {v : Tm Φ Γ (.set σ)}
+theorem powersetDomain {t : Check.Ty} {σ : Ty} {v : Tm Φ Γ (.set σ)}
     (child : typeDom k Φ Γ cx t = .ok ⟨.set σ,v⟩) :
-    ∃ τ u, tyDom (k+1) Φ Γ cx (.set t) = .ok ⟨.set τ,u⟩ := by
+    ∃ u, tyDom (k+1) Φ Γ cx (.set t) = .ok ⟨.set (.set σ),u⟩ := by
   rw [tyDom.eq_def]
   simp only [child,Bind.bind,Except.bind,setElem,STm.at,Tm.at?,↓reduceDIte,Tm.cast,pure,Except.pure]
   split
-  · split <;> exact ⟨_,_,rfl⟩
-  · exact ⟨_,_,rfl⟩
+  · split <;> exact ⟨_,rfl⟩
+  · exact ⟨_,rfl⟩
+
+/-- A map domain uses the value type twice. Only the second
+translation sees the generated key set in the environment. -/
+theorem mapTypeDomain {t u : Check.Ty}
+    (keys : ∃ a, typeDom k Φ Γ cx t = .ok ⟨.set kt,a⟩)
+    (values : ∃ b, typeDom k Φ Γ cx u = .ok ⟨.set vt,b⟩)
+    (body : ∃ b, typeDom k Φ (Γ.extend (cx.temp "keys") (.set kt)) cx.deeper u =
+      .ok ⟨.set vt,b⟩) :
+    ∃ a, tyDom (k+1) Φ Γ cx (.map t u) = .ok ⟨.set (.map kt vt),a⟩ := by
+  obtain ⟨ks,left⟩ := keys
+  obtain ⟨vs,right⟩ := values
+  obtain ⟨bs,inner⟩ := body
+  obtain ⟨p,var⟩ := BodyStmt.Guard.variableRead (Φ := Φ)
+    (Γ := Γ.extend (cx.temp "keys") (.set kt))
+    (x := cx.temp "keys") (ξ := .set kt) (by simp [TyEnv.extend])
+  rw [tyDom.eq_def]
+  simp only [left,right,Bind.bind,Except.bind,setElem,STm.at,Tm.at?,↓reduceDIte,Tm.cast,
+    pure,Except.pure,var,inner]
+  exact ⟨_,rfl⟩
 
 private theorem powersetExhausted {t : Check.Ty}
     (child : typeDom k Φ Γ cx t = .error exhausted) :
@@ -161,7 +180,7 @@ theorem closedDomain {t : Check.Ty} (closed : cx.closedValues t = true) :
           · rw [ite_eq_left enough] at prev
             rw [ite_eq_left (show closedCost t + 2 ≤ k+2 by omega)]
             obtain ⟨σ,v,term⟩ := prev
-            exact powersetDomain ((closedDispatch closed).trans term)
+            exact ⟨_,powersetDomain ((closedDispatch closed).trans term)⟩
           · rw [ite_eq_right enough] at prev
             rw [ite_eq_right (show ¬ closedCost t + 2 ≤ k+2 by omega)]
             exact powersetExhausted ((closedDispatch closed).trans prev)

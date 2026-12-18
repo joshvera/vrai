@@ -71,6 +71,30 @@ theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
     simp only [trAt.eq_def,read] at bad
     contradiction
 
+/-- A Bool-keyed map of sets of range values needs just the range
+children in the original context and under the generated key set. -/
+theorem mapRangeSets {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : TyEnv}
+    {d n count : Nat} {pos : Span} {lo hi : String}
+    (size : BodyLimits.sizeOfDomain (domainWalk d) a pos (n+9) .typeDom
+      (.map .bool (.set (.range lo hi))) = .ok count)
+    (outer : ∀ key ∈ [lo,hi], EndpointInput d (n+5) Φ Γ a a key)
+    (inner : ∀ key ∈ [lo,hi], EndpointInput d (n+5) Φ
+      (Γ.extend (a.temp "keys") (.set .bool)) a a.deeper key) :
+    ∃ u, typeDom (n+9) Φ Γ a (.map .bool (.set (.range lo hi))) =
+      .ok ⟨.set (.map .bool (.set .int)),u⟩ := by
+  apply scannedTypeDomain size rfl rfl rfl
+  rw [TypedInputs.eq_def]
+  intro κ ν eq
+  cases eq
+  refine ⟨?_,?_,?_⟩
+  · exact True.intro
+  · intro τ eq
+    cases eq
+    exact ⟨outer lo (.head _),outer hi (.tail _ (.head _))⟩
+  · intro τ eq
+    cases eq
+    exact ⟨inner lo (.head _),inner hi (.tail _ (.head _))⟩
+
 namespace ScanExample
 
 private def x : _root_.Surface.Ident := ⟨"x",10,11⟩
@@ -931,6 +955,7 @@ theorem tupleValueContexts :
     ``tupleBinding, ``binderWrite, ``QuantPrefix.unit, ``domainValue,
     ``scannedChildren, ``scannedBoolean, ``tupleAliasShadow, ``booleanScan,
     ``PatternTrail.refl, ``patternLookup, ``domainScans, ``scanAtPrefix,
+    ``powersetDomain, ``mapTypeDomain, ``scannedTypeDomain, ``mapRangeSets,
     ``sizedVisits, ``BinderScan.sizedVisits,
     ``scannedRange, ``EndpointVisit.room, ``rangeVisits, ``BinderScan.rangeVisits,
     ``BinderScan.checked, ``patternRestored,

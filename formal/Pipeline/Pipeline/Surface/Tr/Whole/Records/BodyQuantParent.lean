@@ -270,8 +270,13 @@ def TypedInputs (l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (base c : Cx)
   match t with
   | .bool => True
   | .range lo hi => EndpointInput l n Φ Γ base c lo ∧ EndpointInput l n Φ Γ base c hi
+  | .set u => ∀ τ, σ = .set τ → TypedInputs l (n-2) Φ Γ base c u τ
+  | .map u v => ∀ κ ν, σ = .map κ ν →
+      TypedInputs l (n-2) Φ Γ base c u κ ∧ TypedInputs l (n-2) Φ Γ base c v ν ∧
+      TypedInputs l (n-2) Φ (Γ.extend (c.temp "keys") (.set κ)) base c.deeper v ν
   | _ => (∃ a : BodyLimits.ScanCx, a.toCx = base ∧ SizedVisits l n a t) →
       ∃ u, typeDom n Φ Γ c t = .ok ⟨.set σ,u⟩
+termination_by structural t
 
 /-- Domain translation is requested only for the checked operand.
 Bool is supplied directly using the two domain dispatches paid by the scan. -/
@@ -319,6 +324,50 @@ theorem scannedRange {lo hi : String}
     (recordedBound (k := k+2) hit (left e u δ hit paid))
     (recordedBound (k := k+2) found (right f v ε found visited))
 
+/-- Siblings receive the same residual allowance. A map also
+translates its value under the actual temporary for the key set. -/
+theorem scannedTypeDomain {σ : Ty} {count : Nat}
+    (size : BodyLimits.sizeOfDomain (domainWalk l) a pos n .typeDom t = .ok count)
+    (same : a.toCx = cx) (state : c.st = a.st)
+    (layout : Front.lay c.st Front.layDepth t = some σ)
+    (other : TypedInputs l n Φ Γ cx c t σ) :
+    ∃ u, typeDom n Φ Γ c t = .ok ⟨.set σ,u⟩ := by
+  induction n using Nat.strongRecOn generalizing Γ c t σ count with
+  | ind n ih =>
+    match n with
+    | 0 | 1 => contradiction
+    | k+2 =>
+      rw [TypedInputs.eq_def] at other
+      split at other
+      · change some Ty.bool = some σ at layout
+        cases layout
+        exact ⟨_,boolDomain⟩
+      · change some Ty.int = some σ at layout
+        cases layout
+        obtain ⟨low,high⟩ := rangeVisits size
+        rw [same] at low high
+        exact scannedRange (state.trans (congrArg Cx.st same)) low high other.1 other.2
+      · rename_i u
+        obtain ⟨τ,rfl,elem⟩ := setLayout layout
+        change BodyLimits.sizeOfDomain (domainWalk l) a pos (k+1) .tyDom (.set u) = .ok count at size
+        rw [BodyLimits.sizeOfDomain] at size
+        obtain ⟨_,child,_⟩ := BodyLimits.splitRun size
+        obtain ⟨_,term⟩ := ih k (by omega) child state elem (other τ rfl)
+        rw [typeDom.eq_def]
+        exact powersetDomain term
+      · rename_i u v
+        obtain ⟨κ,ν,rfl,key,val⟩ := mapLayout layout
+        change BodyLimits.sizeOfDomain (domainWalk l) a pos (k+1) .tyDom (.map u v) = .ok count at size
+        rw [BodyLimits.sizeOfDomain] at size
+        obtain ⟨_,left,tail⟩ := BodyLimits.splitRun size
+        obtain ⟨_,right,_⟩ := BodyLimits.splitRun tail
+        obtain ⟨keys,values,under⟩ := other κ ν rfl
+        rw [typeDom.eq_def]
+        exact mapTypeDomain (ih k (by omega) left state key keys)
+          (ih k (by omega) right state val values)
+          (ih k (by omega) (c := c.deeper) right state val under)
+      · exact other ⟨a,same,sizedVisits size⟩
+
 private theorem typedChild {σ : Ty} {te : _root_.Surface.TypeExpr}
     (site : BinderScan a (domainWalk l) (n+2) (.mk p (.type te) pos))
     (same : a.toCx = cx)
@@ -329,19 +378,8 @@ private theorem typedChild {σ : Ty} {te : _root_.Surface.TypeExpr}
     ∃ a, typeDom n Φ Γ c t = .ok ⟨.set σ,a⟩ := by
   unfold Cx.patTyRec at read
   rw [state,home,key] at read
-  unfold TypedInputs at other
-  split at other
-  · change some Ty.bool = some σ at layout
-    cases layout
-    have room := (site.2.2.2.2 te rfl).1
-    obtain ⟨j,rfl⟩ : ∃ j, n = j+2 := ⟨n-2,by omega⟩
-    exact ⟨_,boolDomain⟩
-  · change some Ty.int = some σ at layout
-    cases layout
-    obtain ⟨low,high⟩ := site.rangeVisits read
-    rw [same] at low high
-    exact scannedRange (state.trans (congrArg Cx.st same)) low high other.1 other.2
-  · exact other ⟨a,same,site.sizedVisits read⟩
+  obtain ⟨_,size⟩ := (site.2.2.2.2 te rfl).2 _ read
+  exact scannedTypeDomain size same state layout other
 
 /-- The scanner reads the fixed parent context. The child term must
 use the current locals. Only the three components of the pattern key

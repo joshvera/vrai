@@ -1,5 +1,23 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 23, typed set and map domains
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+proves `scannedTypeDomain` by induction on the domain allowance.
+Each set or map spends two units before its children. For a map the
+scanner visits the key and value domains once each. The translator
+uses that same value scan twice, first in the outer environment and
+then under the generated key set. The two child translations have
+separate obligations in exactly those environments.
+
+[BodyQuantSets](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantSets.lean)
+retains the element type in both branches of the powerset translation.
+The [regression](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+derives a Bool-keyed map of sets of integers from a successful domain
+scan and its four endpoint translations. This leaves the terms for
+listed products, variants, options and nominal types open. The local
+audit covers 223 results, with four more in the integration audit.
+
 ## Checkpoint 22, nested range visits
 
 [BodyQuantLookup](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLookup.lean)
