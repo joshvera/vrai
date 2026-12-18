@@ -674,6 +674,46 @@ private def checkInstanceSlots (ty : _root_.Surface.TypeExpr) (child sum : Span)
       throw <| IO.userError s!"{label} fresh substitution did not revisit the range"
 
 open _root_.Surface in
+private def checkRegistrationSlots (ty : _root_.Surface.TypeExpr) (child sum : Span)
+    (skipped : Bool) : IO Unit := do
+  let named (n : String) (i : Nat) : _root_.Surface.TypeExpr :=
+    .mk (.path ⟨[⟨n,i,i+n.length⟩],⟨i,i+n.length⟩⟩ []) ⟨i,i+n.length⟩
+  let state := _root_.Surface.Item.struct ⟨⟨"Cell",162,166⟩,[],[],[],⟨155,169⟩⟩
+  let formula : _root_.Surface.FnItem := ⟨false,.fn,⟨"fair",120,124⟩,none,[],
+    named "Fairness" 128,.mk [] (.mk (.seq []) ⟨140,142⟩) ⟨139,143⟩,⟨116,143⟩,[]⟩
+  for parameter in [true,false] do
+    let first := _root_.Surface.Param.mk ⟨"other",210,215⟩ (named "Self" 217) ⟨210,221⟩
+    let args := if parameter then [first,.mk ⟨"count",242,247⟩ ty ⟨242,264⟩] else [first]
+    let result := if parameter then named "Self" 268 else
+      _root_.Surface.TypeExpr.mk (.tuple [named "Self" 240,ty]) ⟨239,265⟩
+    let step : _root_.Surface.FnItem := ⟨false,.action,⟨"step",198,202⟩,some ⟨.move,203,207⟩,
+      args,result,.mk [] (.mk .selfValue ⟨276,280⟩) ⟨274,282⟩,⟨191,282⟩,[]⟩
+    let methods := _root_.Surface.Item.impl ⟨[],[],none,[],⟨"Cell",179,183⟩,[],[step],⟨174,284⟩⟩
+    let later := _root_.Surface.Item.fn {formula with
+      name := ⟨"later",300,305⟩,
+      ret := named "Int" 307,body := .mk [] (.mk (.int 1) ⟨313,314⟩) ⟨312,315⟩,span := ⟨296,315⟩}
+    let src : Check.St := { units := #[{ (default : Check.SrcUnit) with
+      file := ⟨[.fn formula,state,methods,later]⟩ }], model := default, record := true }
+    let (_,before) ← IO.ofExcept (BodyHistory.Index.beforeHeaders.run src |>.mapError (·.msg))
+    unless before.tyAt.isEmpty do throw <| IO.userError "expected a fresh registration slot"
+    let (_,after) ← IO.ofExcept (Check.declareCallables.run before |>.mapError (·.msg))
+    let some (.action (recv :: other :: rest) ret) := after.callables.get? "Cell::step"
+      | throw <| IO.userError "missing registered action"
+    let shape := if parameter then
+        match rest with
+        | [.range ..] => ret == recv
+        | _ => false
+      else match ret with
+        | .tuple [stateTy,.range ..] => stateTy == recv && rest.isEmpty
+        | _ => false
+    unless shape && recv == other && after.callables.contains "later" && after.callables.contains "fair" do
+      throw <| IO.userError "lost the ordered action signature or a neighbouring header"
+    let c := BodyLimits.stateScope after 0
+    unless (BodyLimits.typed c sum).isSome && (BodyLimits.typed c child).isNone == skipped &&
+        (c.wantAtRec 0 child).isNone do
+      throw <| IO.userError s!"unexpected action header recording at {repr child}"
+
+open _root_.Surface in
 private def checkDefinitionSlots (scenario : _root_.Surface.Item → Graph) : IO Unit := do
   let x := _root_.Surface.Expr.mk (.int 1) ⟨250,251⟩
   let y := _root_.Surface.Expr.mk (.int 2) ⟨254,255⟩
@@ -686,6 +726,7 @@ private def checkDefinitionSlots (scenario : _root_.Surface.Item → Graph) : IO
       (if left then .binary .add child z else .binary .add x child) ⟨250,259⟩
     let ty := _root_.Surface.TypeExpr.mk (.range sum (.mk (.int 9) ⟨263,264⟩) true) ⟨250,264⟩
     checkInstanceSlots ty child.sp sum.sp left
+    checkRegistrationSlots ty child.sp sum.sp left
     let field : _root_.Surface.FieldDecl := ⟨⟨"x",246,247⟩,ty,⟨246,264⟩⟩
     let name : _root_.Surface.Ident := ⟨"Cell",222,226⟩
     let decl (body : _root_.Surface.TypeDef) := _root_.Surface.Item.type ⟨name,[],body,⟨217,269⟩⟩
@@ -708,6 +749,7 @@ private def checkDefinitionSlots (scenario : _root_.Surface.Item → Graph) : IO
           throw <| IO.userError s!"{label} recorded the wrong child at {repr child.sp}"
   IO.println "Checked skipped and visited arithmetic children across four declaration forms"
   IO.println "Checked skipped prefixes in fresh and cached generic declarations"
+  IO.println "Checked skipped prefixes in action parameter and result types under Self"
 
 open _root_.Surface in
 private def checkDeclarationNames (pathAt : String → Nat → _root_.Surface.Expr)
@@ -3501,6 +3543,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Early.Source.more, ``Early.Written.source, ``Early.FillWriter.source,
     ``Early.Written.instanceVisit, ``Early.Environment.trans, ``Early.Located.declared,
     ``Early.Source.resolve, ``Early.FillWriter.endpoint, ``definitionEndpoint,
+    ``Early.Written.parameters, ``Early.Written.header, ``Early.HeaderVisit.endpoint,
+    ``Early.Written.cutRegistration, ``Early.Written.registration, ``Early.Passes.headerEnv,
+    ``Early.Passes.registrationWriter, ``Early.Passes.beforeConstants,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,
