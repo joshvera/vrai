@@ -51,8 +51,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       sorry -- [effectiveMeet] coercion write provenance, destination layout and marked re-entry
     exact inputs.ready reached.path.unmet reached.site read want
   obtain ⟨clean,flat⟩ := Ordinary.flatRecordings reached.selected (sites c) reached.finalState
-  have flatTyped : FlatTyped rs c := by
-    sorry -- [typedPrefixRecording] no effective meet or bit-vector read at a skipped typed prefix
+  have flatTyped : FlatTyped rs c := Ordinary.typedRecordings reached.selected (sites c) reached.finalState
   have writes : PathRecording rs c := by
     sorry -- [pathRecorded] terminal slot and final read agree, with no instance conflict
   have ctors : CtorRecording rs c := by
