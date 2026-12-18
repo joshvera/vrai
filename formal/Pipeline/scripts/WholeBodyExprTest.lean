@@ -611,6 +611,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Enclosed.scalarPlain,
     ``ReplayOperand.booleanProjection,
     ``ReplayOperand.suffixProjection,
+    ``ReplayOperand.intSource,
+    ``ReplayOperand.negSource,
     ``ReplayOperand.integerProjection,
     ``replayBlockScan,
     ``Element.retryIndex,
@@ -794,16 +796,25 @@ example (b : Check.St) (c : Cx) (r s t p : Span) :
       | here => exact .direct .self
       | later _ last => cases last
 
-example (b : Check.St) (c : Cx) (r s t : Span) :
-    ReplayOperand b c (.mk (.tuple [.mk (.int 1) r,.mk .selfValue s]) t) := by
+private theorem beforeSelf {b : Check.St} {c : Cx} {x : Expr} {s t : Span}
+    (first : ReplayOperand b c x) :
+    ReplayOperand b c (.mk (.tuple [x,.mk .selfValue s]) t) := by
   apply ReplayOperand.tuple
   intro d u e m n pos
   cases pos with
-  | here => exact .integer
+  | here => exact first
   | later _ tail =>
     cases tail with
     | here => exact .direct .self
     | later _ last => cases last
+
+example (b : Check.St) (c : Cx) (r s t : Span) :
+    ReplayOperand b c (.mk (.tuple [.mk (.int 1) r,.mk .selfValue s]) t) :=
+  beforeSelf .integer
+
+example (b : Check.St) (c : Cx) (p r s t : Span) :
+    ReplayOperand b c (.mk (.tuple [.mk (.unary .neg (.mk (.int 1) p)) r,.mk .selfValue s]) t) :=
+  beforeSelf .negative
 
 -- The active getter installs its own signature before replaying the receiver.
 private def recursiveReceiver (receiver : Expr) (fuel : Nat) : IO Unit := do
@@ -840,6 +851,10 @@ private def recursiveReceiver (receiver : Expr) (fuel : Nat) : IO Unit := do
   let ints := Expr.mk (.tuple [.mk (.int 1) ⟨383,384⟩,.mk .selfValue ⟨386,390⟩]) ⟨382,391⟩
   recursiveReceiver (.mk (.component ints 1 ⟨392,393⟩) ⟨382,393⟩) 6
   IO.println "Checked recursive receiver replay past an unsuffixed integer"
+  let neg := Expr.mk (.unary .neg (.mk (.int 1) ⟨384,385⟩)) ⟨383,385⟩
+  let signed := Expr.mk (.tuple [neg,.mk .selfValue ⟨387,391⟩]) ⟨382,392⟩
+  recursiveReceiver (.mk (.component signed 1 ⟨393,394⟩) ⟨382,394⟩) 6
+  IO.println "Checked recursive receiver replay past a negative integer"
 
 -- A type parameter can resolve before the reserved formula spelling.
 -- The registered watch property resolves State::test. The queued

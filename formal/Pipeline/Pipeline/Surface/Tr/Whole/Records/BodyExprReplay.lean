@@ -17,6 +17,7 @@ variable {st b a : St} {rs : BodyLimits.RequestRoots st} {c : Cx} {i k n j : Nat
 conversion. The checker state changes on entry to an empty block,
 while the translator keeps its lexical context. -/
 inductive ReplayOperand : St → Cx → SExpr → Prop where
+  | negative {b c value p s} : ReplayOperand b c (.mk (.unary .neg (.mk (.int value) p)) s)
   | integer {b c value s} : ReplayOperand b c (.mk (.int value) s)
   | boolean {b c val s} : ReplayOperand b c (.mk (.bool val) s)
   | suffix {b c text s} : ReplayOperand b c (.mk (.bitVec text) s)
@@ -676,26 +677,58 @@ theorem ReplayOperand.suffixProjection {g model text}
     rw [trace.resultEq] at layout
     exact readyOfValue (by simp [_root_.Surface.Expr.k]) (suffixTerm raw layout recorded plain valid)
 
-/-- Tuple elements are checked without a hint. An unsuffixed
-integer therefore keeps its Int source even with a recorded conversion. -/
-theorem ReplayOperand.integerProjection {g model value}
-    (checked : Check.checkModel g model true = .ok st)
-    (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c) :
-    ProjectionReplay rs b c Γ Φ (.mk (.int value) s) := by
-  intro i y a ρ j n k mark edge run _ layout scan room
-  apply readyOfValue (by simp [_root_.Surface.Expr.k])
-  apply edge.replayValue checked selected frame run layout scan room
-  intro m fuel enough skip
+theorem ReplayOperand.intSource {value}
+    (run : (Check.exprAt i (.mk (.int value) s) none).run b = .ok (y,a)) :
+    y.ty = .int := by
   obtain ⟨d,r,z,rfl,trace⟩ := traceExpr run
   have raw := trace.body
+  rw [trace.resultEq]
+  cases d with
+  | zero => rw [Check.exprBodyAt.eq_def] at raw; contradiction
+  | succ d =>
+    rcases intRun raw with eq | ⟨_,_,_,bad⟩
+    · exact eq
+    contradiction
+
+/-- With no expected width the negative literal checks its magnitude.
+The retry still translates the whole literal in one step. -/
+theorem ReplayOperand.negSource {value p}
+    (run : (Check.exprAt i (.mk (.unary .neg (.mk (.int value) p)) s) none).run b =
+      .ok (y,a)) : y.ty = .int := by
+  obtain ⟨d,r,z,rfl,trace⟩ := traceExpr run
+  have raw := trace.body
+  rw [trace.resultEq]
+  rw [Check.exprBodyAt.eq_def] at raw
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    simp only [_root_.Surface.Expr.k,show (UnaryOp.neg == .neg) = true from rfl,
+      Bool.true_and,↓reduceIte] at raw
+    obtain ⟨opt,u,probe,rest⟩ := BodyHistory.bindRun raw
+    cases probe
+    obtain ⟨v,t,child,finish⟩ := BodyHistory.bindRun rest
+    rw [intSource child] at finish
+    cases finish
+    rfl
+
+/-- Tuple elements are checked without a hint. An unsuffixed
+integer therefore keeps its Int source even with a recorded conversion. -/
+theorem ReplayOperand.integerProjection {g model kind}
+    (lit : Check.untypedLiteral (.mk kind s) = true)
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c) :
+    ProjectionReplay rs b c Γ Φ (.mk kind s) := by
+  intro i y a ρ j n k mark edge run _ layout scan room
+  rw [Check.untypedLiteral.eq_def] at lit
+  apply readyOfValue (by
+    split at lit <;> first | contradiction | (rename_i eq; cases eq; simp [_root_.Surface.Expr.k]))
+  apply edge.replayValue checked selected frame run layout scan room
+  intro m fuel enough skip
   have ty : y.ty = .int := by
-    rw [trace.resultEq]
-    cases d with
-    | zero => rw [Check.exprBodyAt.eq_def] at raw; contradiction
-    | succ d =>
-      rcases intRun raw with eq | ⟨_,_,_,bad⟩
-      · exact eq
-      contradiction
+    split at lit
+    · rename_i eq; cases eq; exact intSource run
+    · rename_i eq; cases eq; exact negSource run
+    · contradiction
   rw [ty] at layout
   cases layout
   obtain ⟨p,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (BodyRecords.valueRoom scan).1)
@@ -708,13 +741,19 @@ theorem ReplayOperand.integerProjection {g model value}
   let cx := {c with met := m}
   change cx.tyAtRec cx.unit s = some y.ty at read
   have ordinary : bvAt cx s = none := by rw [bvAt,read,ty]; rfl
-  rcases skip with plain | same
-  · exact ⟨_,intValue (cx := cx) value plain ordinary⟩
-  have marked : (cx.met != some (cx.unit,s.lo,s.hi)) = false := by simp [cx,same]
+  have bypass : cx.wantAtRec cx.unit s = none ∨
+      (cx.met != some (cx.unit,s.lo,s.hi)) = false := by
+    rcases skip with plain | same
+    · exact .inl plain
+    · exact .inr (by simp [cx,same])
   change ∃ t, tr (l+1) Φ Γ cx _ = .ok ⟨_,t⟩
-  rw [tr.eq_def]
-  simp only [marked,Bool.false_eq_true,↓reduceIte,ordinary]
-  split <;> exact ⟨_,rfl⟩
+  split at lit <;> try contradiction
+  all_goals
+    rename_i eq
+    cases eq
+    rw [tr.eq_def]
+    rcases bypass with off | off <;> simp only [off,Bool.false_eq_true,↓reduceIte,ordinary]
+    all_goals first | exact ⟨_,rfl⟩ | (split <;> exact ⟨_,rfl⟩)
 
 theorem ReplayOperand.ready {g model} (chain : ReplayOperand b c x)
     (checked : Check.checkModel g model true = .ok st)
@@ -723,7 +762,7 @@ theorem ReplayOperand.ready {g model} (chain : ReplayOperand b c x)
   induction chain with
   | tuple _ ih => exact tupleProjection ih checked selected frame facts
   | boolean => exact booleanProjection checked selected frame
-  | integer => exact integerProjection checked selected frame
+  | integer | negative => exact integerProjection rfl checked selected frame
   | suffix => exact suffixProjection checked selected frame
   | direct leaf => exact directProjection leaf checked selected frame facts
   | component _ ih => exact componentProjection (ih frame facts) checked selected frame
