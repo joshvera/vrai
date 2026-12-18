@@ -82,7 +82,7 @@ theorem checkedProjectionUnion
       BodyExpr.ExprReached rs (checkDepth-5+2) b
         (.mk (.setOf (.mk (.path ⟨[y],atRead⟩) value) bs none) sp)
         none raw mid v out 997 .empty Γ c τ ∧
-      BodyExpr.Ready 997 .empty Γ c
+      c.tyAt sp = .ok τ ∧ BodyExpr.Ready 997 .empty Γ c
         (.mk (.setOf (.mk (.path ⟨[y],atRead⟩) value) bs none) sp) τ := by
   obtain ⟨b,start,entry,enter,_,children,_⟩ :=
     BodyQuant.checkedProjectionInputs hc selected scanned request binding body (each.inputs c)
@@ -92,8 +92,76 @@ theorem checkedProjectionUnion
     intro p dom site mem
     obtain ⟨x,path,name,_,_,eq,_⟩ := each mem
     exact ⟨x,path,name,eq⟩
-  exact ⟨b,raw,mid,v,out,τ,entry,here,localProjectionReady (depth := 998) (budget := 995)
+  exact ⟨b,raw,mid,v,out,τ,entry,here,read,localProjectionReady (depth := 998) (budget := 995)
     (d := checkDepth-5) here read scan post enter children
     (BodyQuant.firstLetSetPlain here rfl) (projectionPlain here each) named source⟩
+
+/-- A read of the committed initializer type pins the translated
+layout to the checker run that actually supplies the suffix. -/
+theorem readyNameSuffix {x : _root_.Surface.Ident} {path pat loc : Span}
+    {ss : List SStmt} {tail e : SExpr} {v : V} {τ : Ty}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : ValueReached rs d (some .bool) b
+      (.let_ (.mk (.path ⟨[x],path⟩) pat) none e loc :: ss) tail v z (j+1) Γ c .bool)
+    (read : c.tyAt e.sp = .ok τ) (ready : BodyExpr.Ready j .empty Γ c e τ) :
+    ∃ m t, (binding d (.let_ (.mk (.path ⟨[x],path⟩) pat) none e loc)).run b = .ok ((),m) ∧
+      trLetValue (j+1) .empty Γ c none e = .ok ⟨τ,t⟩ ∧
+      ValueReached rs d (some .bool) m ss tail v z j (Γ.extend (c.name x.text) τ)
+        (c.bind x.text) .bool := by
+  obtain ⟨m,head,next⟩ := valuesCons here.run
+  obtain ⟨a,u,expr,write⟩ := unannotatedRun head
+  have start : BeforeRhs (p := .mk (.path ⟨[x],path⟩) pat) false d b none e none b := rfl
+  have slot := here.site.rhsSlot selected start expr
+  obtain ⟨t,hit,_,eq⟩ := TypeWrite.agreement expr here.site.frame.recording slot
+  rw [eq rfl] at hit
+  have layout : lay c.st layDepth a.ty = some τ := by
+    simp only [Cx.tyAt,Cx.checkTy,hit,Bind.bind,Except.bind,pure,Except.pure,Cx.lay] at read
+    split at read
+    · cases read
+      assumption
+    · contradiction
+  obtain ⟨body,unit,owner,flag,_⟩ := BodyExpr.exprPreserves expr
+  have frame := here.site.frame
+  have after : Frame u Γ c := by
+    refine ⟨unit.trans frame.unit,owner.trans frame.owner,frame.active,
+      flag.trans frame.recording,?_⟩
+    constructor
+    · rw [body]; exact frame.scope.receiver
+    · rw [body]; exact frame.scope.visible
+  have bound := after.afterName here.site.path.separate write layout
+  obtain ⟨t,term⟩ := letTerm (ann := none) (w := none) (e := e) (Φ := .empty)
+    (Γ := Γ) (k := j+1) ⟨layout,j,rfl,ready.1⟩ rfl
+  exact ⟨m,t,head,term,valueSuffix here head next
+    (.name (by intro bad; contradiction) (by intro bad; contradiction) bound.scope)
+    ⟨here.site.finalState,bound⟩ (Nat.lt_of_succ_lt_succ here.site.budget)⟩
+
+/-- Transfer the translated set to the actual named let. The union
+scope closes before the statement binds its own result, even when
+both bindings use the same spelling. -/
+theorem checkedProjectionSuffix
+    {graph : Graph} {model : String} {r : BodyLimits.Root}
+    {x : _root_.Surface.Ident} {path name loc pos : Span} {ss : List SStmt} {tail : SExpr}
+    (hc : Check.checkModel graph model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (scanned : BodyLimits.scan st = .ok ())
+    (request : BodyEntry.Requested rs false r c) (state : StateBinding rs r c Γ)
+    (body : r.fn.body = .mk (.let_ (.mk (.path ⟨[x],path⟩) name) none
+      (.mk (.setOf (.mk (.path ⟨[y],atRead⟩) value) bs none) sp) loc :: ss) tail pos)
+    (each : LiteralBinders bs) (source : some y.text ∈ bs.map projectionName) :
+    ∃ b m v z τ t, ValueReached rs (checkDepth-1) (some .bool) b
+        (.let_ (.mk (.path ⟨[x],path⟩) name) none
+          (.mk (.setOf (.mk (.path ⟨[y],atRead⟩) value) bs none) sp) loc :: ss)
+        tail v z 998 Γ c .bool ∧
+      (binding (checkDepth-1) (.let_ (.mk (.path ⟨[x],path⟩) name) none
+        (.mk (.setOf (.mk (.path ⟨[y],atRead⟩) value) bs none) sp) loc)).run b = .ok ((),m) ∧
+      trLetValue 998 .empty Γ c none
+        (.mk (.setOf (.mk (.path ⟨[y],atRead⟩) value) bs none) sp) = .ok ⟨τ,t⟩ ∧
+      ValueReached rs (checkDepth-1) (some .bool) m ss tail v z 997
+        (Γ.extend (c.name x.text) τ) (c.bind x.text) .bool := by
+  obtain ⟨_,_,_,_,_,τ,_,_,read,ready⟩ :=
+    checkedProjectionUnion hc selected scanned request state body each source
+  obtain ⟨b,v,z,here⟩ := BodySound.valueStart BodySound.recordingAtEntry hc selected scanned
+    (BodySound.selectedTables selected) request Γ state body
+  obtain ⟨m,t,head,term,rest⟩ := readyNameSuffix (j := 997) selected here read ready
+  exact ⟨b,m,v,z,τ,t,here,head,term,rest⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Quantified

@@ -663,6 +663,14 @@ The gate reads the first Boolean through two later writes, then
 changes the middle binder to shadow the first and checks that the
 result changes from true to false.
 
+`checkedProjectionSuffix` carries the named let into the predicate
+suffix. `readyNameSuffix` identifies the result layout using the
+initializer's surviving type write and advances the actual checker
+run past the let pattern. The remaining statements have 997 fuel
+and see the bound set. The gate binds the result to the projection
+variable's own name, copies that set in a second let and checks
+both successful and unsuccessful membership in both recording modes.
+
 [`rhsMatch`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtMatch.lean)
 uses the checked prefix and optional action probe to establish valid
 indices at the initializer. The scrutinee is checked without a hint,

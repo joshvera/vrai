@@ -1066,6 +1066,33 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
   IO.println "Checked a projected Boolean through two later binders and a shadowing write"
 
 #eval show IO Unit from do
+  let path := fun (x : String) (s : Span) => _root_.Surface.Path.mk [⟨x,s⟩] s
+  let pat := fun x s => Pattern.mk (.path (path x s)) s
+  let read := fun x s => _root_.Surface.Expr.mk (.path (path x s)) s
+  let dom : SExpr := .mk (.set [.mk (.int 7) ⟨21,22⟩]) ⟨20,23⟩
+  let rhs : SExpr := .mk (.setOf (read "x" ⟨11,12⟩)
+    [.mk (pat "x" ⟨15,16⟩) (.in_ dom) ⟨15,23⟩] none) ⟨10,24⟩
+  let ss : List SStmt := [.let_ (pat "x" ⟨5,6⟩) none rhs ⟨1,25⟩,
+    .let_ (pat "y" ⟨30,31⟩) none (read "x" ⟨34,35⟩) ⟨26,36⟩]
+  for mono in [false,true] do
+    let start : Check.St :=
+      { units := #[default], model := default, record := true, within := some "test", inMono := mono }
+    for hit in [true,false] do
+      let n : SExpr := .mk (.int (if hit then 7 else 8)) ⟨37,38⟩
+      let tail : SExpr := .mk (.binary .in_ n (read "y" ⟨42,43⟩)) ⟨37,43⟩
+      let .ok (_,post) := (Check.blockAt 32 (.mk ss tail ⟨0,44⟩) (some .bool)).run start
+        | throw <| IO.userError "projection let did not check through the second binding"
+      let cx := Cx.forCall post 0 "test" "test"
+      unless cx.tyAtRec 0 ⟨11,12⟩ == some .int && cx.tyAtRec 0 ⟨34,35⟩ == some (.set .int) do
+        throw <| IO.userError "the projected element and the bound set lost their distinct types"
+      let .ok term := trBlock 999 .empty (fun _ => none) cx ss tail
+        | throw <| IO.userError "projected set unavailable in the let suffix"
+      let .ok (.bool result) := TypedTLA.evalM elabCfg .empty (fun _ => none) term.tm.e
+        | throw <| IO.userError "projection suffix did not evaluate to a Boolean"
+      unless result == hit do throw <| IO.userError "membership used the wrong set after rebinding"
+  IO.println "Checked projected set lets through same-name rebinding and a second statement"
+
+#eval show IO Unit from do
   let named := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
   let read : SExpr := .mk (.path ⟨[⟨"x",46,47⟩],⟨46,47⟩⟩) ⟨46,47⟩
   let typed : SBinder := .mk (named "x" ⟨5,6⟩)
@@ -2743,6 +2770,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Quantified.projectionRoot, ``BodyStmt.Quantified.projectionAtPrefix, ``BodyStmt.Quantified.localProjectionReady, ``BodyStmt.Quantified.checkedProjectionUnion,
   ``BodyStmt.Quantified.namedLocal, ``BodyStmt.Quantified.namedTranslated, ``BodyStmt.Quantified.projectionLayout,
   ``BodyStmt.Quantified.LiteralBinders.inputs, ``BodyStmt.Quantified.projectionPlain,
+  ``BodyStmt.Quantified.readyNameSuffix, ``BodyStmt.Quantified.checkedProjectionSuffix,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
