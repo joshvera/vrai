@@ -623,8 +623,18 @@ source write supplies the checker type. The last translation step
 gives a local table hit even for `self`, and the scope relates it
 to the checked layout. The gate evaluates singleton and shadowing
 projections for `x`, `self` and `(tuple)` in both recording modes.
-The general projection translation still needs the resolution at
-the read site and the expected-type scan.
+
+`checkedProjectionRead` uses the committed entry to recover the
+projection visit, including the checker's scope exit and the rest
+of the predicate. The expected-type scan has `996 - bs.length`
+fuel. After spending one step, the value scan still covers the
+conversion charge and two steps for a local read. The resolution
+at the inner path span agrees with the final binder. With an empty
+conversion slot at the outer expression span, `projectionTerm`
+also proves the expected-type translation. Deriving that empty slot
+remains open. The projection alone succeeds at three fuel and fails
+at two. The gate also rejects a later projection recording a
+different name at the same inner span.
 
 [`rhsMatch`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtMatch.lean)
 uses the checked prefix and optional action probe to establish valid

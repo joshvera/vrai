@@ -1,7 +1,7 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtSetProjection
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtProjectionRead
 import Pipeline.Surface.Tr.Whole.Records.Layout
 
 /-! F0019, #440. Exercise the existing layout family and check the
@@ -961,6 +961,42 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
         unless cx.resAtRec 0 slot == some (.local_ x) && (cx.resAtRec 0 read.sp).isNone do
           throw <| IO.userError "projection lost the binder or recorded at the outer span"
   IO.println "Checked local singleton projections and shadowing of source and slot names"
+
+#eval show IO Unit from do
+  let slot : Span := ⟨2,3⟩
+  let make := fun (x : String) (k : Nat) =>
+    let pos : Span := ⟨k+7,k+8⟩
+    let pat := Pattern.mk (.path ⟨[⟨x,pos⟩],pos⟩) pos
+    let read := _root_.Surface.Expr.mk (.path ⟨[⟨x,slot⟩],slot⟩) ⟨k+1,k+4⟩
+    let dom : SExpr := .mk (.set [.mk (.bool true) ⟨k+11,k+15⟩]) ⟨k+10,k+16⟩
+    _root_.Surface.Expr.mk (.setOf read [.mk pat (.in_ dom) ⟨k+7,k+16⟩] none) ⟨k,k+17⟩
+  let root := make "x" 0
+  let .setOf read _ _ := root.k | throw <| IO.userError "missing projection"
+  for mono in [true,false] do
+    let start : Check.St :=
+      { units := #[default], model := default, record := true, within := some "test", inMono := mono }
+    let .ok (_,after) := (Check.exprAt 32 root none).run start
+      | throw <| IO.userError "singleton did not check"
+    let cx := Cx.forCall after 0 "test" "test"
+    let scanner := fun (c : Cx) =>
+      BodyLimits.ScanCx.mk (BodyStmt.scanCx c) (Thunk.mk fun _ => some start)
+    let visit := fun n => BodyLimits.Failure.expected 999 (scanner cx) n read
+    let translate := fun n => trAt n .empty (TypedTLA.TyEnv.extend (fun _ => none) (cx.name "x") .bool)
+      (cx.bind "x") .bool read
+    unless (visit 3).isOk && (translate 3).isOk do
+      throw <| IO.userError "local projection needs more than three fuel"
+    let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := visit 2
+      | throw <| IO.userError "projection scan missed the expected-type step"
+    let .error msg := translate 2 | throw <| IO.userError "projection translated at two fuel"
+    unless msg == exhausted do throw <| IO.userError s!"unexpected projection failure {msg}"
+    let bad : SExpr := .mk (.tuple [root,make "y" 20]) ⟨0,38⟩
+    let .ok (_,post) := (Check.exprAt 32 bad none).run start
+      | throw <| IO.userError "projection conflict did not reach the scanner"
+    let .error ⟨.limit .siteConflict,_,_,atName,_⟩ :=
+        BodyLimits.Failure.visit 1000 (scanner (Cx.forCall post 0 "test" "test")) 16 (.value bad)
+      | throw <| IO.userError "conflicting projection resolutions passed the scan"
+    unless atName == slot do throw <| IO.userError "projection conflict lost its path span"
+  IO.println "Checked local projection fuel at three and two and conflicting later reads"
 
 #eval show IO Unit from do
   let named := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
@@ -2635,6 +2671,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Quantified.domainLog, ``BodyStmt.Quantified.localDomain,
   ``BodyStmt.Quantified.singletonChildren,
   ``BodyStmt.Quantified.lastLocal, ``BodyStmt.Quantified.lastTranslated, ``BodyStmt.Quantified.projectionLookup, ``BodyStmt.Quantified.checkedLocalProjection,
+  ``BodyStmt.Quantified.projectionScan, ``BodyStmt.Quantified.projectionResolution, ``BodyStmt.Quantified.projectionVisit, ``BodyStmt.Quantified.projectionTerm, ``BodyStmt.Quantified.checkedProjectionRead,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
