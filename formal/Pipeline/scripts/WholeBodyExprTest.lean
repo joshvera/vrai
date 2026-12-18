@@ -46,6 +46,29 @@ theorem constantRangeList {q key item} {Φ : FnTyEnv} {Γ : TyEnv}
       (.number (.binary .add (.digits .pos) (.digits .pos)))
   · exact .range (.number (.digits .neg)) (.number (.digits .pos))
 
+-- The first index has a Boolean key. Its value is itself indexed
+-- with the integer hint from the sequence domain.
+open Surface Pipeline.Surface.Tr TypedTLA Pipeline.Surface.Tr.Fragment.Whole.Records in
+theorem constantNestedIndex {q key item} {Φ : FnTyEnv} {Γ : TyEnv}
+    {a b c d e f g h : Span} :
+    let values := Expr.mk (.seq [.mk (.int 7) a]) b
+    let table := Expr.mk (.map [(.mk (.bool true) c,values)]) d
+    let row := Expr.mk (.index table (.mk (.bool true) e)) f
+    ComponentReplay (BodyLayout.PathVisit.home q key item) Φ Γ
+      (.mk (.index row (.mk (.int 0) g)) h) := by
+  intro values table row
+  apply ConstantTree.replay
+  refine .index (.index (.map ?_) (.boolean .literal)) (.number (.digits .pos))
+  intro e mem
+  simp only [BodyLayout.Operand.entries,List.flatMap_cons,List.flatMap_nil,
+    List.cons_append,List.nil_append,List.mem_cons,List.not_mem_nil,or_false] at mem
+  rcases mem with rfl | rfl
+  · exact .boolean .literal
+  apply ConstantTree.seq
+  intro y member
+  obtain rfl := List.mem_singleton.mp member
+  exact .number (.digits .pos)
+
 -- A repeated key forces the second value under the guard. Replay
 -- supplies translation even though evaluating this map must fail.
 open Surface Pipeline.Surface.Tr TypedTLA Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -1040,9 +1063,12 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``constantGuardedMap,
     ``ComponentReplay.map,
     ``ComponentReplay.range,
+    ``ConstantRegion.unhinted,
+    ``ComponentReplay.index,
     ``ComponentReplay.tuple,
     ``componentDigits,
     ``constantRangeList,
+    ``constantNestedIndex,
     ``ConstantTree.replay,
     ``constantNestedTuple,
     ``ConstantPath.replay,

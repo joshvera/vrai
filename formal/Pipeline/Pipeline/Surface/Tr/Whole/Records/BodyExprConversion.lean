@@ -1517,6 +1517,67 @@ theorem ComponentReplay.range {q : BodyLimits.ScanCx} {lo hi closed}
       cases cx.wantAtRec cx.unit s <;>
         simp only [off,Bool.false_eq_true,↓reduceIte,a,b] <;> exact ⟨_,rfl⟩
 
+/-- An unhinted base retains its exact type. Projection needs the
+tuple components themselves, not just the erased product layout. -/
+theorem ConstantRegion.unhinted {q : BodyLimits.ScanCx}
+    (reg : ConstantRegion q b z x true) (run : (Check.exprAt d x none).run b = .ok (v,z)) :
+    q.tyAtRec q.unit x.sp = some v.ty := by
+  have held := reg.slots.keep (.here run) (by simp)
+  have active := (((Pass.step d).exprAt _ _).run (b := true) run).record.symm.trans held.active
+  obtain ⟨_,hit,_,same⟩ := BodyStmt.TypeWrite.agreement run active held.stable
+  rwa [same rfl] at hit
+
+/-- Indexing visits the container directly and the key at its expected
+type. Recover the domain from the container's own recorded layout. -/
+theorem ComponentReplay.index {q : BodyLimits.ScanCx} {key}
+    (lhs : ComponentReplay q Φ Γ x) (rhs : ComponentReplay q Φ Γ key) :
+    ComponentReplay q Φ Γ (.mk (.index x key) s) := by
+  intro d b w v z τ j n mark depth run _ reg pairs layout scan
+  obtain ⟨i,raw,mid,_,trace⟩ := traceExpr run
+  have body := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    cases j with
+    | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
+    | succ j =>
+      obtain ⟨base,_,_,_,left,dom,right⟩ := indexRun body
+      have hint := BodyLayout.Operand.indexExpected reg.slots.valid left dom
+      obtain ⟨lr,rr⟩ := (reg.body trace).split .index
+        (BodyLayout.Operand.interval left Index.Good.none) (BodyLayout.Operand.interval right hint)
+      obtain ⟨lp,rp⟩ := pairs.split .index
+      have ls : BodyLimits.Failure.visit j q (valueBudget q n s) (.value x) = .ok () :=
+        BodyLayout.ValueOperands.Edge.passes (d := j) (child := .job q (valueBudget q n s) (.value x))
+          .index (.left (atType := false)) scan
+      have rs : BodyLimits.Failure.expected j q (valueBudget q n s) key = .ok () :=
+        BodyLayout.ValueOperands.Edge.passes .index (.right (atType := false)) scan
+      cases j with
+      | zero => rw [BodyLimits.Failure.visit] at ls; contradiction
+      | succ j =>
+        obtain ⟨σ,lay⟩ := siteLayout (BodyLimits.Failure.valueSite ls).1 (lr.unhinted left)
+        obtain ⟨κ,keyLayout,kind⟩ := dom.layout lay (trace.intrinsicLayout.trans layout)
+        obtain ⟨_,_,_,_,arg⟩ := traceExpr right
+        apply readyOfValue (by simp [_root_.Surface.Expr.k])
+        apply ConstantSource.value (pairs.source reg run) (reg.resultLayout run layout) scan
+        intro k next enough skip
+        obtain ⟨_,baseTerm⟩ := (lhs (mark := next) (depth := depth) left Index.Good.none lr lp lay ls).1
+        obtain ⟨_,keyTerm⟩ := rhs.expected (mark := next) (depth := depth) right hint rr rp
+          (arg.expectedLayout.trans keyLayout) rs
+        let cx := {q.toCx with met := next, tempDepth := depth, locals := [], self := none}
+        have first := BodyQuant.moreValue enough baseTerm
+        have last := Fuel.atType enough keyTerm
+        change tr k Φ Γ cx x = _ at first
+        change trAt k Φ Γ cx κ key = _ at last
+        change ∃ t, tr (k+1) Φ Γ cx _ = .ok ⟨τ,t⟩
+        have bypass : cx.wantAtRec cx.unit s = none ∨
+            ∃ dst, cx.wantAtRec cx.unit s = some dst ∧ (cx.met != some (cx.unit,s.lo,s.hi)) = false :=
+          BodyStmt.skipMeeting (c := q.toCx) (s := s) (mark := next) skip
+        rcases bypass with plain | ⟨_,hit,off⟩
+        · exact indexValue plain kind first last
+        rw [tr.eq_def]
+        simp only [_root_.Surface.Expr.sp,hit]
+        cases kind <;> simp [off,first,last,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+
 /-- A conversion on the product changes the marker inherited by
 every component. Even a singleton product must use its own recorded
 source to reconstruct that conversion. -/
@@ -1885,12 +1946,14 @@ inductive ConstantTree : SExpr → Prop where
   | set {xs s} : (∀ e ∈ xs, ConstantTree e) → ConstantTree (.mk (.set xs) s)
   | range {lo hi closed s} : ConstantTree lo → ConstantTree hi →
       ConstantTree (.mk (.range lo hi closed) s)
+  | index {x key s} : ConstantTree x → ConstantTree key → ConstantTree (.mk (.index x key) s)
   | map {ps s} : (∀ e ∈ entries ps, ConstantTree e) → ConstantTree (.mk (.map ps) s)
 
 theorem ConstantTree.replay {q key item} (tree : ConstantTree x) :
     ComponentReplay (BodyLayout.PathVisit.home q key item) Φ Γ x := by
   induction tree generalizing Γ with
   | range _ _ left right => exact ComponentReplay.range left right
+  | index _ _ base key => exact ComponentReplay.index base key
   | map _ ih => exact ComponentReplay.map (fun e mem Δ => ih e mem (Γ := Δ))
   | tuple _ ih => exact ComponentReplay.tuple (fun e mem => ih e mem)
   | @seq xs _ _ ih =>
