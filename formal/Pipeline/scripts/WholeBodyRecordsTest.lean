@@ -2912,7 +2912,7 @@ example {Φ : FnTyEnv} {p : _root_.Surface.Path} {s : Span} {a : BodyLimits.Scan
   obtain ⟨k,rfl,scan⟩ := armPathScan same passed
   exact localArmValue frame seen run target later free scan plain
 
--- A marked match reads a local in its selected named payload.
+-- A marked match reads a named payload local with or without a conversion.
 open TypedTLA in
 example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     {d b e xs s w raw mid result after fuel Γ τ k v u cs pts env ctor p rest ts path pos depth}
@@ -2930,8 +2930,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     (same : sc.toCx = ValueScan.scanCx c)
     (passed : BodyLimits.Failure.expected depth sc k (.mk (.path path) pos) = .ok ())
     (seen : ∀ {pat a m hint},
-      BodyExpr.RowAt d xs v.ty raw.ty u w pat (.mk (.path path) pos) a m hint → LocalPath m path)
-    (plain : c.wantAtRec c.unit pos = none) :
+      BodyExpr.RowAt d xs v.ty raw.ty u w pat (.mk (.path path) pos) a m hint → LocalPath m path) :
     let pair := fieldLets (Φ := Φ) c ts (generated "p") [(0,"x")]
     ArmAt Φ τ (BodyStmt.letEnv pair.1 (env.extend (generated "p") p)) pair.2 k
       (.mk (.path path) pos) := by
@@ -2939,7 +2938,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     selected here context fits expr table flat hit fields slot
   refine here.closeArm selected context expr row frame rfl same passed ?_
     (by intro _ eq; cases eq) (by intro _ _ eq; cases eq)
-  exact fun skip => False.elim (skip path pos rfl (seen row) plain)
+  exact fun skip => False.elim (skip path pos rfl (seen row))
 
 -- The recorded getter scan excludes any argument after self.
 open TypedTLA in

@@ -3211,6 +3211,15 @@ must agree. The proof uses the value scan to supply PartsAt and the
 arm result layout from RowAt. The named payload control reads the
 destination at the path expression's span inside a marked match.
 
+## Checkpoint 320
+
+Visit.armLocal now handles the three possible routes at a local read.
+An absent destination uses the plain result, an already installed
+marker uses the inner result with extra fuel, and a fresh destination
+uses the recorded conversion parts. Both match strategies exclude
+local reads from OtherArm. The named payload control no longer assumes
+the absence of a conversion. Other expressions remain open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -1049,7 +1049,7 @@ theorem Visit.armLocal {xs v u pat p pos a m hint Δ cx mark} {parent : Cx} {sc 
     (frame : BodyStmt.Frame m Δ cx) (caller : BodyStmt.caller cx = BodyStmt.caller c)
     (same : sc.toCx = scanCx c)
     (passed : BodyLimits.Failure.expected depth sc n (.mk (.path p) pos) = .ok ())
-    (seen : LocalPath m p) (plain : cx.wantAtRec cx.unit pos = none) :
+    (seen : LocalPath m p) :
     ArmAt Φ τ Δ cx n (.mk (.path p) pos) := by
   obtain ⟨y,out,run,layout⟩ := row.body
   have site : sc.toCx = scanCx cx := by
@@ -1063,13 +1063,27 @@ theorem Visit.armLocal {xs v u pat p pos a m hint Δ cx mark} {parent : Cx} {sc 
   change cx.st = parent.st at state
   have key := congrArg Cx.key caller
   change cx.key = parent.key at key
-  refine localArmValue frame seen run ?_ ?_ ?_ scan plain
-  · rw [state,here.finalState]
+  have target : Front.lay cx.st Front.layDepth y.ty = some τ := by
+    rw [state,here.finalState]
     exact (layout st Front.layDepth).trans here.rawLayout
-  · rw [state]
+  have later : BodyHistory.Pass.During out cx.st := by
+    rw [state]
     exact here.armDuring selected expr row run
-  · rw [state,key]
+  have free : (out.inMono || out.synthetic) = false →
+      ∀ site, cx.st.monoRes.get? (cx.key,site) = none := by
+    rw [state,key]
     exact here.armFree selected expr row run
+  cases hit : cx.wantAtRec cx.unit pos with
+  | none => exact localArmValue frame seen run target later free scan hit
+  | some dst =>
+    have inner := (localArmReady (Φ := Φ) frame seen run target later free scan (.marked hit)).1
+    by_cases current : cx.met = some (cx.unit,pos.lo,pos.hi)
+    · rw [← current] at inner
+      exact (Enclosing.more (k := .path p) trivial inner).2
+    obtain ⟨src,stored,_,lay,parts⟩ :=
+      here.armDestination selected expr row frame caller scan hit
+    exact (BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
+      (parts.convert (s := pos) stored hit lay (by simpa using current) inner)).2
 
 /-- An unconverted receiver in an arm reads the installed frame.
 The expected scan pays for both the wrapper and receiver read. -/
@@ -1109,9 +1123,9 @@ theorem ArmTrace.pending {a : BodyLimits.ScanCx}
     exact fun _ => trace.receiver frame state passed plain
   exact other fun s eq free => self ⟨s,eq,free⟩
 
-/-- An unconverted local read is already handled at its checked row. -/
+/-- Local reads, including converted ones, are handled at their checked rows. -/
 def OtherArm (m : St) (Φ : FnTyEnv) (τ : Ty) (Γ : TyEnv) (c : Cx) (n : Nat) (body : SExpr) : Prop :=
-  (∀ p s, body = .mk (.path p) s → LocalPath m p → c.wantAtRec c.unit s ≠ none) →
+  (∀ p s, body = .mk (.path p) s → ¬ LocalPath m p) →
     RemainingArm Φ τ Γ c n body
 
 theorem Visit.closeArm {xs v u pat body a m hint Δ cx mark} {parent : Cx} {sc : BodyLimits.ScanCx}
@@ -1124,10 +1138,10 @@ theorem Visit.closeArm {xs v u pat body a m hint Δ cx mark} {parent : Cx} {sc :
     (same : sc.toCx = scanCx c)
     (passed : BodyLimits.Failure.expected depth sc n body = .ok ())
     (other : OtherArm m Φ τ Δ cx n body) : RemainingArm Φ τ Δ cx n body := by
-  by_cases localRead : ∃ p s, body = .mk (.path p) s ∧ LocalPath m p ∧ cx.wantAtRec cx.unit s = none
-  · obtain ⟨p,s,rfl,seen,plain⟩ := localRead
-    exact fun _ _ => here.armLocal selected context expr row frame caller same passed seen plain
-  exact other fun p s eq seen plain => localRead ⟨p,s,eq,seen,plain⟩
+  by_cases localRead : ∃ p s, body = .mk (.path p) s ∧ LocalPath m p
+  · obtain ⟨p,s,rfl,seen⟩ := localRead
+    exact fun _ _ => here.armLocal selected context expr row frame caller same passed seen
+  exact other fun p s eq seen => localRead ⟨p,s,eq,seen⟩
 
 /-- The remaining flat obligation is a body at the selected row, with
 the field lets already installed. -/
