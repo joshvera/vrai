@@ -1208,31 +1208,33 @@ example {b a m mid : Check.St} {d depth k id : Nat} {c : Cx}
   obtain ⟨v,t,eq,plain⟩ := bits x y (List.mem_of_find?_eq_some site.found)
   exact False.elim (pending v t eq plain (congrArg Check.Field.ty (site.sameDeclaration names)))
 
--- For a generic update, the inferred key is in the final table.
--- An explicit hit needs publication only at the actual cache read.
+-- A named generic update consumes the two recorded publication
+-- cases along with the same value induction and shorthand checks.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
-    {Γ : TypedTLA.TyEnv} {τ : TypedTLA.Ty}
-    {d fuel : Nat} {raw result : Check.V} {p args s w gs spread id name fs}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
+    {d depth n fuel : Nat} {raw result : Check.V} {p args s w gs spread}
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+2) b (.mk (.struct p args gs (some spread)) s)
       w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+      (.value (.mk (.struct p args gs (some spread)) s)))
+    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
     (named : ¬ SelfHead p)
-    (inferred : ∀ {key tys}, GenericHead b p key →
+    (inferred : ∀ {id key tys}, raw.ty = .def_ id → GenericHead b p key →
+      args.isEmpty = true → w = some (.def_ id) →
       c.st.monoOrigin.get? id = some (key,tys) → FieldOrigin c.st id)
-    (cached : ∀ {key tys m}, GenericHead b p key →
+    (cached : ∀ {id key tys m}, raw.ty = .def_ id → GenericHead b p key →
+      args.isEmpty = false →
+      (Check.instGenericAt d key args p.span).run b = .ok (.def_ id,m) →
       (args.mapM (Check.tyAt (d-1))).run b = .ok (tys,m) →
       m.monoTypes.lookup (key,tys) = some (.def_ id) → FieldOrigin m id)
-    (tag : raw.ty = .def_ id) (row : c.st.types[id]? = some ⟨name,.struct fs⟩) :
-    (fs.map (·.name)).Nodup := by
-  refine here.updateNames selected tag row ?_
-  intro reuse _
-  cases reuse with
-  | owner path _ => exact (named path).elim
-  | inferred head _ want source =>
-    obtain ⟨_,origin⟩ := here.expectedOrigin selected want source
-    exact inferred head origin
-  | cached head _ _ lower hit later =>
-    exact (cached head lower hit).later later
+    (locals : ∀ {id name fs}, raw.ty = .def_ id →
+      c.st.types[id]? = some ⟨name,.struct fs⟩ → ∀ {f : Check.Field} {x}, f ∈ fs →
+        gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some spread)) s) τ :=
+  scannedStruct here selected plain fits scan smaller
+    (here.genericUpdateInputs selected plain fits scan smaller named inferred cached locals)
 
 -- An impl can use Self for an ordinary owner. Other cache entries
 -- are immaterial when its index has an ordinary registration.
@@ -1974,6 +1976,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.ordinaryUpdateInputs,
     ``Visit.registeredNames,
     ``Visit.expectedOrigin, ``cachedGenericState,
+    ``Visit.genericUpdateInputs,
     ``mappedFields, ``recordLayout, ``RowChecks.tables, ``RowFinish.tables,
     ``Visit.readDef, ``Visit.structLayout,
     ``contextOf, ``structBudget,

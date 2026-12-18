@@ -605,6 +605,38 @@ theorem Visit.ordinaryUpdateInputs {spread : SExpr}
   | owner path _ => exact (named path).elim
   | inferred generic _ _ _ | cached generic _ _ _ _ _ => exact (ordinary _ generic).elim
 
+/-- The only publication evidence for a named generic update is
+for an inferred origin or a hit in the actual argument cache. -/
+theorem Visit.genericUpdateInputs {spread : SExpr}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs (some spread)) s)
+      w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs (some spread)) s)))
+    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
+    (named : ¬ SelfHead p)
+    (inferred : ∀ {id key tys}, raw.ty = .def_ id → GenericHead b p key →
+      args.isEmpty = true → w = some (.def_ id) →
+      c.st.monoOrigin.get? id = some (key,tys) → FieldOrigin c.st id)
+    (cached : ∀ {id key tys m}, raw.ty = .def_ id → GenericHead b p key →
+      args.isEmpty = false →
+      (Check.instGenericAt d key args p.span).run b = .ok (.def_ id,m) →
+      (args.mapM (Check.tyAt (d-1))).run b = .ok (tys,m) →
+      m.monoTypes.lookup (key,tys) = some (.def_ id) → FieldOrigin m id)
+    (locals : ∀ {id name fs}, raw.ty = .def_ id →
+      c.st.types[id]? = some ⟨name,.struct fs⟩ → ∀ {f : Check.Field} {x}, f ∈ fs →
+        gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
+    StructInputs d depth n Φ Γ c τ b p args gs (some spread) s w raw mid := by
+  refine here.updateInputs selected plain fits scan smaller ?_ locals
+  intro id tag reuse _
+  cases reuse with
+  | owner path _ => exact (named path).elim
+  | inferred head empty want source =>
+    obtain ⟨_,origin⟩ := here.expectedOrigin selected want source
+    exact inferred tag head empty want origin
+  | cached head written inst lower hit later =>
+    exact (cached tag head written inst lower hit).later later
+
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where

@@ -1559,6 +1559,14 @@ state reached by lowering the arguments. `ReusedRow.cached` now
 retains the extension from that state to the end of the check.
 Publication at the cache read therefore suffices for the final row.
 
+## Checkpoint 94
+
+`Visit.genericUpdateInputs` supplies the mixed update translation
+from the same smaller value induction and local shorthands as the
+ordinary case. Earlier publication remains open for an inferred key
+in the final table or an explicit hit at the actual lowered arguments.
+The control now concludes readiness of the complete update.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
