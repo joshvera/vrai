@@ -1550,6 +1550,14 @@ endpoint with `-(-1)` raises the minimum to ten. Keeping the upper
 endpoint at `1` and using `-(-(-1))` below raises it to twelve.
 All three cases check both inclusive and exclusive results.
 
+`DefinitionSites.tuple` aligns a component's translation position
+with its prefix and suffix in the checked item list. The prefix
+preserves recording activity, and both lists protect a descendant
+slot chosen inside the component. The mixed tuple control checks the
+nested signs between Boolean and unsigned byte siblings. It evaluates
+to `(false, 128, 7u8)` at eleven fuel. The lemma covers recording.
+General translation of the nonempty item list remains open.
+
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `definitionEmpty`
 then translates at the assigned type. The match controls need seven

@@ -2255,6 +2255,25 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
       let answer : List TypedTLA.Val := [.int (-1),.int 0] ++ (if closed then [.int 1] else [])
       checkTyped (matched nameN) none (.set answer) budget (start := back)
   IO.println "Checked range constants with a deeper lower or upper endpoint and both boundaries"
+  -- The nontrivial component is between two distinct checked siblings.
+  let last : SExpr := .mk (.bitVec "7u8") ⟨1944,1947⟩
+  let row : SExpr := .mk (.tuple [once,doubled,last]) ⟨1867,1948⟩
+  let rowTy := Check.Ty.tuple [.bool,.int,.bv false 8]
+  let setup := { table with
+    consts := table.consts.insert "N" ⟨default,0,some row,0,false⟩
+    constTys := table.constTys.insert "N" rowTy
+    body := Check.freshBody (.const false), inMono := false, within := none }
+  let .ok (_,assigned) := (Check.exprAt 32 row (some rowTy)).run setup
+    | throw <| IO.userError "mixed tuple assignment failed to check"
+  let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+  let cx := Cx.forCall back 0 "test" "test"
+  for (pos,ty) in [(flag.sp,Check.Ty.bool),(once.sp,.bool),(magnitude.sp,.int),
+      (minimum.sp,.int),(doubled.sp,.int),(last.sp,.bv false 8)] do
+    unless cx.tyAtRec 0 pos == some ty do
+      throw <| IO.userError "tuple assignment lost a sibling or nested operand type"
+  checkTyped (matched nameN) none (.pair (.bool false)
+    (.pair (.int 128) (.bv .unsigned .w8 (BitVec.ofNat 8 7)))) 11 (start := back)
+  IO.println "Checked nested constant tuple recordings across two siblings"
   let .ok (_,post) := (Check.exprAt 32 (matched keyExpr) none).run warm
     | throw <| IO.userError "constant scrutinee failed to check"
   let cx := Cx.forCall post 0 "test" "test"
@@ -5367,6 +5386,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.DefinitionSites.root,
   ``BodyStmt.Paths.DefinitionSites.pair,
   ``BodyStmt.Paths.RangeDefinition.term,
+  ``BodyStmt.Paths.DefinitionSites.tuple,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
