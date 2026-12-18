@@ -1976,6 +1976,7 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   checkTyped (matched tag) none (.inr (.bool false)) (start := table)
   for input in [withGeneric,warm] do
     checkTyped (matched member) none (.inl (.bool false)) (start := input)
+  checkTyped (matched keyExpr) none (.bool true) (start := warm)
   let .ok (_,post) := (Check.exprAt 32 (matched keyExpr) none).run warm
     | throw <| IO.userError "constant scrutinee failed to check"
   let cx := Cx.forCall post 0 "test" "test"
@@ -5010,6 +5011,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.plainTerm,
   ``BodyStmt.Paths.genericTerm,
   ``BodyStmt.MatchRhs.subjectPath,
+  ``BodyStmt.Paths.destinationMore,
+  ``BodyStmt.Paths.constantVisit,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

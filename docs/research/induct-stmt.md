@@ -1492,7 +1492,12 @@ the retained declaration, and `genericTerm` uses the instance returned
 by the checker. Neither relies on an unchanged global constructor table.
 An arm that returns its binding distinguishes `Quiet` at index one from
 `Maybe<Int>::Absent` at index zero, including on instance reuse. A
-constant on the active stack still fails inside the same match.
+constant returns true with an empty stack and fails on the active stack.
+
+`Paths.constantVisit` uses the actual scanner visit and the paid
+definition translation. `destinationMore` lifts the latter when a
+matching conversion marker leaves extra fuel. The definition translation
+itself remains a child obligation.
 
 `MatchRhs.Inputs` still needs scrutinees outside `SubjectLeaf` at selected
 lets, all scrutinees for nested field matches, the scoped body terms at

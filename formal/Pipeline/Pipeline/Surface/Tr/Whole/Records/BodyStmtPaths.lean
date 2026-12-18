@@ -173,17 +173,52 @@ def ConstantChild (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Nat
     ∃ tm, trDest n .empty Γ (Picks.constantCx { c with met := mark } key item.valueUnit)
       t σ value = .ok tm
 
-private theorem constantTerm {key}
+/-- A caller with a matching marker can spend the scanner's reserved
+conversion step on the destination. Lift only the reached trAt call. -/
+theorem destinationMore {k j : Nat} {e : SExpr} {t : Check.Ty} {tm : Tm .empty Γ σ}
+    (le : k ≤ j) (run : trDest k .empty Γ c t σ e = .ok tm) :
+    trDest j .empty Γ c t σ e = .ok tm := by
+  cases k with
+  | zero => rw [trDest] at run; contradiction
+  | succ k =>
+    cases j with
+    | zero => omega
+    | succ j =>
+      have enough := Nat.le_of_succ_le_succ le
+      rw [trDest] at run ⊢
+      by_cases hit : (c.wantAtRec c.unit e.sp).isSome
+      · simp only [hit,↓reduceIte] at run ⊢
+        exact Fuel.atType enough run
+      simp only [hit,Bool.false_eq_true,↓reduceIte] at run ⊢
+      by_cases nested : natNested t
+      · simp only [nested,↓reduceIte] at run ⊢
+        cases src : c.tyAtRec c.unit e.sp with
+        | none => rw [src] at run; contradiction
+        | some srcTy =>
+          rw [src] at run
+          cases step : trAt k .empty Γ c σ e with
+          | error => simp [step,Bind.bind,Except.bind] at run
+          | ok => simp only [step,Bind.bind,Except.bind] at run
+                  simpa only [Fuel.atType enough step,Bind.bind,Except.bind] using run
+      simp only [nested,Bool.false_eq_true,↓reduceIte] at run ⊢
+      cases dest : natDest t with
+      | error => rw [dest] at run; contradiction
+      | ok flag =>
+        rw [dest] at run
+        cases flag <;> simp only [Bind.bind,Except.bind,Bool.not_false,Bool.not_true,
+          Bool.false_eq_true,↓reduceIte] at run ⊢
+        · exact Fuel.atType enough run
+        · cases step : trAt k .empty Γ c .int e with
+          | error => rw [step] at run; contradiction
+          | ok => rw [step] at run; rw [Fuel.atType enough step]; exact run
+
+theorem constantVisit {key} {q : ScanCx} {j : Nat}
     (hit : c.resAtRec c.unit p.span = some (.const key))
-    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (.path p) s)))
+    (eq : q.toCx = scanCx c) (ok : visit (depth+1) q n (.value (.mk (.path p) s)) = .ok ())
+    (enough : n-charge c s-2 ≤ j)
     (recorded : BodyExpr.NumericRead c s σ)
     (child : ConstantChild depth c Γ mark (n-charge c s-2) p s σ) :
-    ∃ tm, trPath (n-charge c s-2+1) .empty Γ { c with met := mark } p.span s = .ok ⟨σ,tm⟩ := by
-  have scan : ∃ q : ScanCx, q.toCx = scanCx c ∧
-      visit (depth+1) q n (.value (.mk (.path p) s)) = .ok () := by
-    unfold Scanned at seen
-    exact ⟨_,rfl,seen⟩
-  obtain ⟨q,eq,ok⟩ := scan
+    ∃ tm, trPath (j+1) .empty Γ { c with met := mark } p.span s = .ok ⟨σ,tm⟩ := by
   have found : BodyLimits.resolved q p.span = some (.const key) := by rw [eq]; exact hit
   have free : q.consts.contains key = false :=
     Bool.eq_false_iff.mpr fun h => (Issue.cycle found h).rejects .plain ok
@@ -201,7 +236,8 @@ private theorem constantTerm {key}
       rw [eq] at free defn
       have budget : charge q s = charge c s := by rw [eq]; rfl
       rw [budget] at pass
-      obtain ⟨tm,dest⟩ := child eq hit free defn body slot layout pass
+      obtain ⟨tm,paid⟩ := child eq hit free defn body slot layout pass
+      have dest := destinationMore enough paid
       let a := { c with met := mark }
       have res : a.res p.span = .ok (.const key) := by
         change c.res p.span = _
@@ -271,8 +307,9 @@ theorem plain
     ∃ t, tr (n-charge c s) .empty Γ { c with met := mark } (.mk (.path p) s) = .ok ⟨σ,t⟩ := by
   obtain ⟨room,clean⟩ := scan .plain seen
   rw [show n-charge c s = n-charge c s-2+2 by omega]
+  unfold Scanned at seen
   exact plainTerm skip run frame tables clean layout fun hit =>
-    constantTerm hit seen recorded child
+    constantVisit hit rfl seen (Nat.le_refl _) recorded child
 
 end Paths
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
