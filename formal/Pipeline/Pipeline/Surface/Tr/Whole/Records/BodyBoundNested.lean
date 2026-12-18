@@ -26,18 +26,19 @@ theorem shownTypes {tys : List Check.Ty} {names}
     (run : (tys.mapM Check.showTy).run s = .ok (names,t)) : t = s :=
   BodyExpr.Lexical.listMap (fun a _ => display a) rfl run
 
-private theorem resultPreserves {l r}
-    (ok : (Check.resultTy l r).run s = .ok (ty,t)) : t.boundExprs = s.boundExprs := by
+theorem resultTables {l r}
+    (ok : (Check.resultTy l r).run s = .ok (ty,t)) :
+    t.boundExprs = s.boundExprs ∧ t.tyAt = s.tyAt := by
   unfold Check.resultTy at ok
   rw [StateT.run_bind,StateT.run_get,pure_bind] at ok
   split at ok
-  · cases ok; rfl
+  · cases ok; exact ⟨rfl,rfl⟩
   obtain ⟨_,_,left,tail⟩ := bindRun ok
   cases display _ rfl left
   obtain ⟨_,_,right,last⟩ := bindRun tail
   cases display _ rfl right
   cases last
-  rfl
+  exact ⟨rfl,rfl⟩
 
 /-- Keep the checker intervals on both sides of the child. This also
 distinguishes equal bounds in two different arguments. -/
@@ -99,7 +100,7 @@ private theorem ordered (node : Wrapper args te) (seen : Children.Ordered s t d 
   | done => exact nomatch last.absent.symm.trans last.present
   | result done =>
     have h := last.present
-    rw [resultPreserves done,last.absent] at h
+    rw [(resultTables done).1,last.absent] at h
     contradiction
   | inst done =>
     exact ⟨_,_,_,_,_,.here,Nat.le_refl _,.refl _,run,write,
@@ -133,13 +134,20 @@ private theorem viaGeneric {k} (hit : Inserted key value s t)
   | done => exact nomatch hit.absent.symm.trans hit.present
   | result done =>
     have h := hit.present
-    rw [resultPreserves done,hit.absent] at h
+    rw [(resultTables done).1,hit.absent] at h
     contradiction
   | inst done => exact .inst (Nat.lt_succ_of_le le) (.refl _) done hit
 
-private theorem barePath {p} (hit : Inserted key value s t)
-    (run : (Check.tyAt (d+1) (.mk (.path p []) loc)).run s = .ok (ty,t)) :
-    Terminal key value s t (d+1) (.mk (.path p []) loc) := by
+/-- A bare path is handled locally or delegates to one of three checker
+calls. The dispatch is shared by bound and type-slot provenance. -/
+inductive BareCall (s t : St) (d : Nat) (ty : Check.Ty) : Prop where
+  | same (eq : t = s)
+  | generic {key : String} {loc : Span} (run : (Check.instGenericAt d key [] loc).run s = .ok (ty,t))
+  | qualified {key : String} {x : Ident} (run : (Check.typeNamedAt d key x).run s = .ok (ty,t))
+  | named {x : Ident} (run : (Check.namedTypeAt d x).run s = .ok (ty,t))
+
+theorem bareCall {p} (run : (Check.tyAt (d+1) (.mk (.path p []) loc)).run s = .ok (ty,t)) :
+    BareCall s t d ty := by
   have scope : (Check.scopedPath p).run s = .ok (Check.scopedPath.go s s.cur p.segments,s) := rfl
   rw [Check.tyAt.eq_def] at run
   simp only [StateT.run_bind,scope,okBind,List.isEmpty_nil,Bool.and_true] at run
@@ -156,13 +164,13 @@ private theorem barePath {p} (hit : Inserted key value s t)
   case' pos =>
     rw [ite_eq_left localUnit,StateT.run_bind,StateT.run_get,pure_bind] at run
     cases sub : s.tySubst.lookup xs.head!.text
-    case some => rw [sub] at run; cases run; exact nomatch hit.absent.symm.trans hit.present
+    case some => rw [sub] at run; cases run; exact .same rfl
     rw [sub] at run
   case' neg => rw [ite_eq_right localUnit] at run
   all_goals
     simp only [StateT.run_bind,StateT.run_get,pure_bind] at run
     split at run
-    · exact viaGeneric hit run
+    · exact .generic run
     simp only [StateT.run_bind,StateT.run_get,pure_bind] at run
     split at run
     · simp only [↓reduceIte,StateT.run_bind] at run
@@ -171,11 +179,11 @@ private theorem barePath {p} (hit : Inserted key value s t)
         unfold Check.qualify Check.scopedPath
         lexical_effect
       cases same rfl read
-      exact viaKey hit call
+      exact .qualified call
     split at run
     · simp only [StateT.run_bind,StateT.run_get,pure_bind] at run
       split at run
-      · cases run; exact nomatch hit.absent.symm.trans hit.present
+      · cases run; exact .same rfl
       · obtain ⟨_,_,err,_⟩ := bindRun run; contradiction
     split at run
     case' h_2 =>
@@ -186,9 +194,18 @@ private theorem barePath {p} (hit : Inserted key value s t)
     all_goals
       simp only [List.length_nil,beq_self_eq_true,↓reduceIte,StateT.run_pure,pure_bind] at run
       first
-      | exact viaName hit run
-      | cases run; exact nomatch hit.absent.symm.trans hit.present
+      | exact .named run
+      | cases run; exact .same rfl
       | obtain ⟨_,_,err,_⟩ := bindResult run; contradiction
+
+private theorem barePath {p} (hit : Inserted key value s t)
+    (run : (Check.tyAt (d+1) (.mk (.path p []) loc)).run s = .ok (ty,t)) :
+    Terminal key value s t (d+1) (.mk (.path p []) loc) := by
+  cases bareCall run with
+  | same eq => subst t; exact nomatch hit.absent.symm.trans hit.present
+  | generic call => exact viaGeneric hit call
+  | qualified call => exact viaKey hit call
+  | named call => exact viaName hit call
 
 /-- Search the actual argument visits, including ordered tuple and map
 siblings. The retained depth also decreases on a switch to a declaration. -/
