@@ -1970,6 +1970,20 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
   obtain ⟨_,_,_,layout⟩ := here.destination roots trivial frames hit
   exact layout
 
+-- A nested tuple conversion works at the recovered layout without
+-- supplying a second scan or an independent compatibility hypothesis.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e field s w raw mid result after fuel Γ c τ}
+    (here : Visit rs d b (.mk (.field e field) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (hit : c.wantAtRec c.unit s = some (.tuple [.option .nat,.bool])) (a : Tm Φ Γ τ) :
+    ∃ src term, c.tyAtRec c.unit s = some src ∧
+      natMeet c src (.tuple [.option .nat,.bool]) ⟨τ,a⟩ = .ok ⟨τ,term⟩ := by
+  obtain ⟨src,stored,_,_,parts⟩ := here.conversionParts roots trivial frames hit
+  obtain ⟨term,ok⟩ := parts.meet a
+  exact ⟨src,term,stored,ok⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3799,6 +3813,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ConversionPair.source, ``ConversionPair.compatible, ``ConversionPair.narrow,
     ``ConversionSources.pairOrCrossed,
     ``Visit.conversionPair, ``Visit.destination,
+    ``Visit.conversionParts,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

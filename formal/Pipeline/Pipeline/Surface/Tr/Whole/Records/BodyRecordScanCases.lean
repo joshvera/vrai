@@ -139,6 +139,28 @@ theorem Visit.destination {dst}
   rw [here.finalState,← BodyExpr.compatibleLayout pair.compatible,
     BodyExpr.compatibleLayout ok,here.layout]
 
+/-- The site charges every recursive conversion except the scalar
+Nat case. For Nat the comparison terminates at the first step. -/
+theorem Visit.conversionParts {dst}
+    (here : Visit rs d b e w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
+    (frames : StructFrames st) (hit : c.wantAtRec c.unit e.sp = some dst) :
+    ∃ src, c.tyAtRec c.unit e.sp = some src ∧ ConversionPair src dst ∧
+      Front.lay c.st Front.layDepth dst = some τ ∧ PartsAt c 64 src dst τ := by
+  obtain ⟨src,stored,pair,layout⟩ := here.destination selected kind frames hit
+  refine ⟨src,stored,pair,layout,PartsAt.ofScan (sc := c) (s := e.sp) ?_ layout⟩
+  by_cases nat : dst = .nat
+  · subst dst
+    cases src <;> rfl
+  have site := here.site
+  unfold BodyLimits.site at site
+  obtain ⟨_,_,rest⟩ := BodyLimits.splitRun site
+  obtain ⟨_,_,rest⟩ := BodyLimits.splitRun rest
+  simp only [BodyExpr.siteNoClash here.site,Bool.false_eq_true,↓reduceIte,
+    BodyLimits.typed,stored] at rest
+  obtain ⟨_,_,last⟩ := BodyLimits.splitRun rest
+  simpa only [hit,bne_iff_ne.mpr nat,↓reduceIte] using last
+
 /-- At an enclosing visit the effective source of a recorded
 conversion is eligible, even when the lookups use different tables. -/
 theorem Visit.convertible {t}
@@ -196,7 +218,9 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
     Visit rs (d+1) b e w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value e) → c.wantAtRec c.unit e.sp ≠ none →
     (¬ ∃ p args gs base, e.k = .struct p args gs base) →
-    (Enclosing e.k → ∃ t, c.checkTy e.sp = .ok t ∧ ConversionSource t) →
+    (Enclosing e.k → ∀ {dst}, c.wantAtRec c.unit e.sp = some dst →
+      ∃ src, c.tyAtRec c.unit e.sp = some src ∧ ConversionPair src dst ∧
+        Front.lay c.st Front.layDepth dst = some τ ∧ PartsAt c 64 src dst τ) →
     SmallerValues rs Φ Γ c d → BodyExpr.Ready n Φ Γ c e τ
   other : ∀ {Γ c d b e w r m v z f τ depth n},
     Visit rs (d+1) b e w r m v z f Γ c τ → n ≤ f →
@@ -237,7 +261,8 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
     exact visit.scannedStruct selected laws.frames room test go
   by_cases plain : c.wantAtRec c.unit sp = none
   case neg =>
-    exact laws.meet visit room test plain record (visit.conversionRead selected laws.frames plain) go
+    exact laws.meet visit room test plain record
+      (fun form _ hit => visit.conversionParts selected form laws.frames hit) go
   cases kind <;> try exact laws.other visit room test plain trivial go
   case guardedMatch => exact False.elim (guard ⟨_,_,rfl⟩)
   case bool => exact scannedBool visit test plain

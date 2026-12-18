@@ -2601,6 +2601,15 @@ that the recorded destination has the layout of the checked result.
 The checker types may differ. This applies
 to projections with no expected type as well as explicit fields.
 
+## Checkpoint 235
+
+The conversion callback now receives the actual pair, the checked
+destination layout and the recursive comparison proof. The latter
+comes from the selected site for nested destinations. Scalar Nat
+ends the comparison immediately. The control runs `natMeet` on a
+projected tuple with a nested Nat destination. Translation of the
+underlying projection with the marker set is still open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
