@@ -1442,6 +1442,31 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     | throw <| IO.userError "empty field translation exceeded two steps"
   unless term.ty == Front.tupTy [] do throw <| IO.userError "empty struct lost its tuple layout"
   IO.println "Checked empty struct field-list fuel at one and two steps"
+  let .ok (_,localBox) := (Check.bind "b" (.def_ 0)).run start
+    | throw <| IO.userError "could not bind the spread source"
+  for (x,computed) in [(read "b" ⟨2220,2221⟩,false),(box,true)] do
+    let e : SExpr := .mk (.struct (name "Box" ⟨2210,2213⟩) []
+      [(⟨"n",2215,2216⟩,some (.mk (.int 42) ⟨2217,2219⟩))] (some x)) ⟨2210,2223⟩
+    let .ok (_,post) := (Check.exprAt 32 e none).run localBox
+      | throw <| IO.userError "struct spread did not check"
+    let cx := (Cx.forCall post 0 "test" "test").bind "b"
+    let .ok (.def_ 0) := cx.checkTy x.sp
+      | throw <| IO.userError "struct spread lost its recorded owner"
+    let .ok () := BodyLimits.Failure.visit 1000
+        ⟨BodyStmt.scanCx cx,Thunk.mk fun _ => some localBox⟩ 16 (.value e)
+      | throw <| IO.userError "struct spread did not scan"
+    let env : TypedTLA.TyEnv := fun _ => none
+    let .ok t := tr 16 .empty (env.extend (cx.name "b") (Front.tupTy [.int,.bool])) cx e
+      | throw <| IO.userError "struct spread failed to translate"
+    let bound := match t.tm.e with
+      | .letIn tmp .. => tmp == cx.temp "base"
+      | _ => false
+    unless bound == computed do throw <| IO.userError "spread used the wrong binding strategy"
+    let val := fun y => if y == cx.name "b" then some (TypedTLA.Val.pair (.int 0) (.bool false)) else none
+    let .ok (.pair (.int 42) (.bool flag)) := TypedTLA.evalM elabCfg .empty val t.tm.e
+      | throw <| IO.userError "spread lost the override"
+    unless flag == computed do throw <| IO.userError "spread inherited from the wrong base"
+  IO.println "Checked variable and computed struct spreads with inherited and overridden fields"
   let swap := _root_.Surface.Pattern.mk (.named ctorPath
     [(⟨"p",1803,1804⟩,none),(⟨"flag",1806,1810⟩,none)] false) ⟨1800,1811⟩
   let rows := [_root_.Surface.Arm.mk swap (read "p" ⟨1816,1817⟩) ⟨1800,1817⟩]
@@ -1684,6 +1709,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.MatchRhs.Tags.step, ``BodyStmt.MatchRhs.Tags.Safe.defineTypes,
   ``BodyStmt.MatchRhs.Tags.Safe.declareTypes, ``BodyStmt.MatchRhs.Tags.Safe.run, ``BodyStmt.MatchRhs.Tags.checked,
   ``BodyStmt.Braces.room, ``BodyStmt.Braces.shape, ``BodyStmt.Braces.writtenExplicit, ``BodyStmt.Braces.rhsStruct,
+  ``BodyStmt.Braces.update,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

@@ -733,8 +733,12 @@ Direct construction needs no child proof for an empty declaration. The gate
 checks that scanning and translation both require two steps in that case.
 For nonempty declarations, `Written` keeps the field translation and the
 complete layout list. `writtenExplicit` derives it from explicit field
-children in declaration order. General field children, spreads and variant
-injection remain open.
+children in declaration order. `Braces.update` uses the translated base to
+select a row. A variable stays in the caller environment. A computed
+base is bound once, and its row uses the extended environment. The gate
+checks the binding strategy, an override and an inherited field in both
+cases. The base translation, general field children and variant injection
+remain open.
 
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays

@@ -84,6 +84,51 @@ theorem construct
       dite_eq_left types,pure,Except.pure,Tm.at?,dite_eq_left rfl]
     rfl
 
+/-- The translated term decides whether fields read the base directly
+or through a single generated binding. Only the chosen row is required. -/
+def Spread (Γ : TyEnv) (c : Cx) (k : Nat) (fs : List Check.Field) (ts : List Ty)
+    (gs : Entries) (x : SExpr) : Prop :=
+  ∃ a, trAt (k+1) .empty Γ c (Front.tupTy ts) x = .ok a ∧
+    ((∃ v, a.e = .var v) → Written Γ c (k+1) fs ts gs (some a)) ∧
+    ((∀ v, a.e ≠ .var v) → ∀ bv, varAt (c.temp "base") (Front.tupTy ts) = .ok bv →
+      Written (Γ.extend (c.temp "base") (Front.tupTy ts)) c.deeper (k+1) fs ts gs (some bv))
+
+theorem update {x : SExpr}
+    (skip : c.wantAtRec c.unit s = none ∨ c.met = some (c.unit,s.lo,s.hi))
+    (read : c.checkTy s = .ok (.def_ id)) (layout : c.lay (.def_ id) = .ok (Front.tupTy ts))
+    (decl : c.st.types[id]? = some ⟨name,.struct fs⟩) (mapped : fs.mapM (c.lay ·.ty) = .ok ts)
+    (fields : Spread Γ c k fs ts gs x) :
+    ∃ a, tr (k+2) .empty Γ c (.mk (.struct p args gs (some x)) s) = .ok ⟨Front.tupTy ts,a⟩ := by
+  obtain ⟨a,child,direct,computed⟩ := fields
+  have bypass := skipMeeting skip
+  by_cases h : ∃ v, a.e = .var v
+  · obtain ⟨xs,run,types⟩ := direct h
+    obtain ⟨_,var⟩ := h
+    refine ⟨Tm.tup ts xs types,?_⟩
+    rw [tr]
+    rcases bypass with eq | ⟨_,eq,off⟩
+    all_goals
+      rw [eq]
+      try simp only [off,Bool.false_eq_true,↓reduceIte]
+      simp only [read,Bind.bind,Except.bind,layout,decl,mapped,child,var,run,tupOf,
+        dite_eq_left types,pure,Except.pure,Tm.at?,dite_eq_left rfl]
+      rfl
+  · obtain ⟨bv,bound⟩ := BodyRecords.freshRead (Φ := .empty) (Γ := Γ)
+      (τ := Front.tupTy ts) (c.temp "base")
+    obtain ⟨xs,run,types⟩ := computed (fun v eq => h ⟨v,eq⟩) bv bound
+    refine ⟨Tm.letIn (c.temp "base") a (Tm.tup ts xs types),?_⟩
+    rw [tr]
+    rcases bypass with eq | ⟨_,eq,off⟩
+    all_goals
+      rw [eq]
+      try simp only [off,Bool.false_eq_true,↓reduceIte]
+      simp only [read,Bind.bind,Except.bind,layout,decl,mapped,child,bound,run,tupOf,
+        dite_eq_left types,pure,Except.pure,Tm.at?,dite_eq_left rfl]
+      split
+      · rename_i v eq
+        exact (h ⟨v,eq⟩).elim
+      · rfl
+
 /-- Only the selected nominal row is requested. Variant injection and
 spread evaluation are separate from direct record construction. -/
 def Inputs (Γ : TyEnv) (c : Cx) (n : Nat) (p : _root_.Surface.Path)
@@ -94,7 +139,7 @@ def Inputs (Γ : TyEnv) (c : Cx) (n : Nat) (p : _root_.Surface.Path)
       fs.mapM (c.lay ·.ty) = .ok ts →
       match base with
       | none => fs ≠ [] → Written Γ c (k+1) fs ts gs none
-      | some x => ∃ a, tr n .empty Γ c (.mk (.struct p args gs (some x)) s) = .ok ⟨σ,a⟩) ∧
+      | some x => Spread Γ c k fs ts gs x) ∧
     (∀ {cs}, c.st.types[id]? = some ⟨name,.variant cs⟩ →
       ∃ a, tr n .empty Γ c (.mk (.struct p args gs base) s) = .ok ⟨σ,a⟩)
 
@@ -114,7 +159,9 @@ theorem rhsStruct {mark}
   rcases kind with ⟨fs,ts,decl,rfl,mapped⟩ | ⟨cs,decl⟩
   · have child := work.1 decl rfl mapped
     cases base with
-    | some => exact child
+    | some =>
+      rw [cost]
+      exact update (c := { c with met := mark }) (id := id) skip hit layout decl mapped child
     | none =>
       rw [cost]
       apply construct (c := { c with met := mark }) (id := id) skip hit layout decl mapped
