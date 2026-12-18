@@ -133,6 +133,50 @@ theorem tree {p : Span → Prop} (hc : Check.checkModel g m true = .ok c.st)
   | @map pairs pos _ _ _ keys vals =>
     exact collection (.pairs pairs) hc (fun ok => restoreMap hc keys vals ok)
 
+open BodyLayout.MemberVisit (right Right)
+
+private theorem restoreRight {p : Span → Prop} {l : SExpr} {xs : List SExpr}
+    (hc : Check.checkModel g m true = .ok c.st)
+    (shape : LiteralTree p (.mk (.set xs) sp))
+    (ok : (right (cleared c) l (.mk (.set xs) sp)).run d (cleared c) n = .ok ()) :
+    (right c l (.mk (.set xs) sp)).run d c n = .ok () := by
+  have same : right (cleared c) l (.mk (.set xs) sp) = right c l (.mk (.set xs) sp) := rfl
+  rw [same] at ok
+  simp only [right,_root_.Surface.Expr.k,_root_.Surface.Expr.sp] at ok ⊢
+  split
+  · rename_i bits
+    rw [ite_eq_left bits] at ok
+    cases xs with
+    | nil => exact (tree hc shape).expectedAt hc ok
+    | cons x xs =>
+      rw [Right.run] at ok ⊢
+      obtain ⟨_,paid,rest⟩ := BodyLimits.splitRun ok
+      obtain ⟨_,clean,rows⟩ := BodyLimits.splitRun rest
+      have paid' : BodyLimits.budget c sp n "expected type" = .ok () := paid
+      rw [paid',restoreSite hc clean]
+      cases shape with
+      | atom leaf _ => cases leaf
+      | set _ each => exact restoreSet hc (fun x mem => tree hc (each x mem)) rows
+  · rename_i ordinary
+    rw [ite_eq_right ordinary] at ok
+    exact tree hc shape _ _ ok
+
+/-- The bitvector shortcut checks the elements of a nonempty set
+directly. Empty sets and ordinary operands still use their own scans. -/
+theorem member {p : Span → Prop} {l : SExpr} {xs : List SExpr} {s : Span}
+    (hc : Check.checkModel g m true = .ok c.st)
+    (lhs : LiteralTree p l) (rhs : LiteralTree p (.mk (.set xs) sp)) :
+    Restores c (.mk (.binary .in_ l (.mk (.set xs) sp)) s) := by
+  rintro (_ | d) n ok
+  · contradiction
+  obtain ⟨clean,room⟩ := valueSite ok
+  rw [BodyLayout.MemberVisit.valueRun (s := s) clean room,BodyLayout.MemberVisit.run] at ok
+  rw [BodyLayout.MemberVisit.valueRun (s := s) (restoreSite hc clean) room,BodyLayout.MemberVisit.run]
+  obtain ⟨_,left,rest⟩ := BodyLimits.splitRun ok
+  have passed := (tree hc lhs).expectedAt hc left
+  erw [passed]
+  exact restoreRight hc rhs rest
+
 end LiteralScan
 
 open LiteralScan in
@@ -143,6 +187,7 @@ theorem LiteralTree.scan {g : Graph} {m : String} {p : Span → Prop} {c : Cx} {
   refine tree (g := g) (m := m) ?_ shape d n ?_
   · exact hc
   · exact ok
+
 open LiteralScan in
 theorem LiteralTree.expectedScan {g : Graph} {m : String} {p : Span → Prop}
     {c : Cx} {e : SExpr} {d n : Nat}
@@ -153,5 +198,31 @@ theorem LiteralTree.expectedScan {g : Graph} {m : String} {p : Span → Prop}
   · exact hc
   · exact hc
   · exact ok
+
+open LiteralScan in
+/-- Recover the value scan demanded by the membership induction from
+the guard's expected-type scan. A binary expression cannot take the
+fixed-width literal shortcut at its root. -/
+theorem membershipGuardScan {g : Graph} {m : String} {p : Span → Prop}
+    {c : Cx} {l : SExpr} {xs : List SExpr} {s sp : Span} {d n : Nat}
+    (hc : Check.checkModel g m true = .ok c.st)
+    (lhs : LiteralTree p l) (rhs : LiteralTree p (.mk (.set xs) sp))
+    (ok : AtTypeScan d (BodyStmt.scanCx c) (n+1) (.mk (.binary .in_ l (.mk (.set xs) sp)) s)) :
+    Scanned d c n (.value (.mk (.binary .in_ l (.mk (.set xs) sp)) s)) := by
+  have lower {a : ScanCx} {y : SExpr}
+      (checked : expected d a (n+1) (.mk (.binary .in_ l y) s) = .ok ()) :
+      visit d a n (.value (.mk (.binary .in_ l y) s)) = .ok () := by
+    rw [expectedSucc] at checked
+    have slow : immediate a (.mk (.binary .in_ l y) s) = false := by
+      simp only [immediate,_root_.Surface.Expr.sp,_root_.Surface.Expr.k]
+      cases BodyLimits.typed a s with
+      | none => rfl
+      | some ty => cases ty <;> rfl
+    rw [slow,ite_eq_right (by decide)] at checked
+    exact checked
+  unfold Scanned
+  refine member (g := g) (m := m) ?_ lhs rhs d n ?_
+  · exact hc
+  · exact lower ok
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

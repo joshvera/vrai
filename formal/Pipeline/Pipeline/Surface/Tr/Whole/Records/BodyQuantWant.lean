@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantCases
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantScan
 import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
 
 /-! F0019, #440. Frame a single coercion destination across committed
@@ -778,5 +779,22 @@ theorem pathGuardReady {st mid out : St} {rs : BodyLimits.RequestRoots st} {raw 
   have unit := here.unit.symm.trans (prior.cur.trans (Slots.modeUnit _ _))
   have key := Option.some.inj (here.owner.symm.trans (prior.within.trans (Slots.modeKey _ _)))
   exact scheduledGuardReadyAfter here scan p atPos hit unit key action body enter loop prev lhs rhs
+
+/-- At a reached statement the scanner ran under the cleared caller.
+Use the successful guard check there to discharge the remaining scan
+in the expression's translation context. -/
+theorem reachedGuardReady {st mid out : St} {rs : BodyLimits.RequestRoots st} {raw : V}
+    {stmt : Span} {rest : List SStmt} {Δ : TyEnv}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)
+      (some .bool) raw mid v out (n+2) Φ Γ c .bool)
+    (path : BodyStmt.StmtPath rs tail true (d+5) b
+      (.require (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) stmt :: rest) (n+3) Δ c)
+    (lhs : LiteralTree (fun _ => True) l)
+    (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos)) :
+    BodyExpr.Ready (n+2) Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) .bool := by
+  obtain ⟨_,_,checked⟩ := here.path.checkedModel
+  rw [← here.finalState] at checked
+  have guard := (path.scanned here.selected here.scan).guard
+  exact pathGuardReady here path (membershipGuardScan checked lhs rhs guard) lhs rhs
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

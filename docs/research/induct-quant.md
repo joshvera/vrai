@@ -1,5 +1,16 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 131, guard scans from reached paths
+
+[membershipGuardScan](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantScan.lean)
+uses the expected-type scan at the statement and the scanner's
+membership dispatch. The bitvector branch restores the indexed
+checks of a nonempty set without requiring a separate value visit.
+`reachedGuardReady` and the gate control `guardFromSuffix` now need
+only the reached expression and statement path and the two literal
+shapes. No separate expression scan is required. The focused audit
+covers 607 declarations.
+
 ## Checkpoint 130, literal scans under the translation bindings
 
 [LiteralTree.scan and LiteralTree.expectedScan](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantScan.lean)
