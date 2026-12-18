@@ -227,6 +227,39 @@ private def project (e : Lean.Expr) : MetaM Lean.Expr := do
       if x.isAppOf info.ctorName then return ← reduce x.getAppArgs[info.numParams+info.i]!
   return e
 
+/-- Pattern writes only affect the conflict flags. Flattened binary chains
+use the same conflict check before updating the corresponding type map. -/
+private theorem afterPattern (s z : Check.St) (site : Check.TypeSite) (owner : Option String)
+    (sp : Span) (ty : Check.Ty) (flag : z.typeClash = s.afterType site owner sp ty)
+    (ordinary : z.tyAt = s.tyAt) (mono : z.monoTy = s.monoTy) (same : z.monoClash = s.monoClash) :
+    PreservesTypes (cells s) (cells z) := .flags ordinary mono same flag
+
+private theorem afterChain (s z : Check.St) (site : Check.TypeSite) (owner : Option String)
+    (sp : Span) (ty : Check.Ty) (flag : z.typeClash = s.afterType site owner sp ty)
+    (ordinary : z.tyAt = s.tyAt)
+    (mono : z.monoTy = s.monoTy.insertIfNew (owner.getD "",s.cur,sp.lo,sp.hi) ty)
+    (same : z.monoClash = s.monoClash) : PreservesTypes (cells s) (cells z) :=
+  .chain ordinary mono same flag
+
+private theorem afterPlain (s z : Check.St) (_ : Check.TypeSite) (_ : Option String)
+    (sp : Span) (ty : Check.Ty) (flag : z.typeClash = s.afterType .expression none sp ty)
+    (ordinary : z.tyAt = s.tyAt.insert (s.cur,sp.lo,sp.hi) ty)
+    (mono : z.monoTy = s.monoTy) (same : z.monoClash = s.monoClash) :
+    PreservesTypes (cells s) (cells z) := .plain (.inl rfl) ordinary mono same flag
+
+private def preserveTypes (g : MVarId) (s z : Lean.Expr) : TacticM Unit := do
+  if (← observing? (do
+    let [] ← g.applyConst ``PreservesTypes.refl | throwError "changed slots"
+    pure ())).isSome then return
+  if (← observing? g.assumption).isSome then return
+  let flag ← project (mkApp (mkConst ``Check.St.typeClash) (← reduce z))
+  if flag.isAppOf ``Check.St.afterType then
+    let args := #[s,z] ++ flag.getAppArgs.extract 1 5
+    for name in [``afterPattern,``afterPlain,``afterChain] do
+      if (← observing? (do
+        for h in ← g.apply (← mkAppM name args) do h.refl)).isSome then return
+  throwError "unclassified type agreement {g}"
+
 private partial def proveIndex (g : MVarId) : TacticM Unit := g.withContext do
   let t := (← instantiateMVars (← g.getType)).consumeMData
   if t.isForall then return ← proveIndex (← g.intro1).2
@@ -257,6 +290,9 @@ private partial def proveIndex (g : MVarId) : TacticM Unit := g.withContext do
         for h in ← g.apply rule do
           if (← h.getType).isAppOf ``Eq then
             h.refl
+            continue
+          if (← h.getType).isAppOf ``PreservesTypes then
+            preserveTypes h d.type.appArg! t.appArg!
             continue
           let ok ← [``keepSame,``KeepsSlots.insert,``KeepsSlots.insertIfNew].anyM fun name =>
             return (← observing? (do

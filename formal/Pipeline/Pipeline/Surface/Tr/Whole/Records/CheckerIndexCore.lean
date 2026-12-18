@@ -128,10 +128,10 @@ theorem advance_boundConstAt {n k} (ih : Step n) a b :
   have grew : extent post ≤ extent t :=
     ⟨(frame.tables rfl).size,fun _ prev => Pass.BoundFrame.trans prev frame.bounds⟩
   have start := ((Pass.step (n+1)).boundConstAt a b).progress (b := true) run
-  have slots : occupied t = occupied post := by
+  have slots : occupied t = occupied post ∧ cells t = cells post := by
     unfold Check.recordBound at write
     dsimp only at write
-    repeat' first | split at write | contradiction | (cases write; rfl)
+    repeat' first | split at write | contradiction | (cases write; exact ⟨rfl,rfl⟩)
   have entries : Entries t := by
     intro j payload hit
     cases old : post.boundExprs.get? j with
@@ -142,7 +142,7 @@ theorem advance_boundConstAt {n k} (ih : Step n) a b :
       have earlierWrite := valid.entries _ _ old
       unfold FirstWrite at earlierWrite ⊢
       rw [show BodyLimits.Cache.source t = BodyLimits.Cache.source post from frame.input,
-        frame.flags,slots]
+        frame.flags,slots.1,slots.2]
       exact earlierWrite
     | none =>
       have eq : j = key := by
@@ -154,7 +154,7 @@ theorem advance_boundConstAt {n k} (ih : Step n) a b :
       cases Option.some.inj (hit.symm.trans (firstPayload write old))
       exact .first start.input start.flags run checked old rfl write
         ((BodyLimits.recordBound_preserves write).2.2 old) (ok.withEntries trivial) ok.entries
-        (slots.symm ▸ KeepsSlots.refl post)
+        (slots.1.symm ▸ KeepsSlots.refl post) (slots.2.symm ▸ PreservesTypes.refl (cells post))
   have prior := newer grew valid
   refine ⟨Extent.trans le grew,?_,trivial⟩
   unfold Check.recordBound at write
@@ -176,9 +176,28 @@ theorem advance_exprAt {n k} (_ih : Step n) a b (_b : Good k b) :
 
 theorem advance_exprInnerAt {n k} (_ih : Step n) a b (_b : Good k b) :
     Safe k (Check.exprInnerAt (n+1) a b) := by
-  rw [Check.exprInnerAt.eq_def]
-  dsimp -zeta only
-  checker_index
+  intro s small ok v z run
+  obtain ⟨m,body⟩ := BodyExpr.innerRun run
+  obtain ⟨le,valid,result⟩ := _ih.exprBodyAt a b _b small ok body
+  have agree := PreservesTypes.inner body run
+  rw [Check.exprInnerAt,StateT.run_bind,body,okBind] at run
+  cases mono : m.inMono <;> cases syn : m.synthetic
+  all_goals
+    repeat' first
+      | simp only [StateT.run_bind,StateT.run_get,StateT.run_set,StateT.run_pure,
+          pure_bind,Check.unit,mono,syn,Bool.not_false,Bool.not_true,
+          Bool.true_or,Bool.false_or,Bool.and_false,Bool.and_true,
+          Bool.false_eq_true,↓reduceIte] at run
+      | split at run
+      | contradiction
+      | cases run
+  all_goals refine ⟨le,?_,result⟩
+  all_goals try exact valid
+  all_goals change State (extent m) _
+  all_goals apply Indexed.mk
+  all_goals first
+    | have owner := valid.owned; simp only [Owned,mono,syn] at owner; exact owner
+    | checker_index
 
 theorem advance_exprBodyAt {n k} (_ih : Step n) a b (_b : Good k b) :
     Safe k (Check.exprBodyAt (n+1) a b) := by
