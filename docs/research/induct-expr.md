@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 102
+# F0019 expression induction, #440 checkpoint 103
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,26 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 103, registry inputs at committed blocks
+
+`Registry.visitIndex` recovers the registry at each visit's input.
+For a queued job the pop precedes the visit. The late drain starts
+with the registry after model lowering. `Registry.blockIndex` follows
+the actual key, owner and parameter checks to the block start.
+
+For induct-quant, `Ordinary.blockInputs` takes the three existing
+`OrdinaryFrame` premises, the ordinary address and the committed
+visit. It supplies the pilot's `RecordingFrame.SignatureSupport` for
+both generic and builtin impls and `RecordingFrame.RegisteredBodySupport`
+for the callable table at block entry. It also supplies `Good` for the
+executed body in that state's recording mode. This use of the pilot
+does not require support for every method body in the file.
+
+The remaining traversal must preserve the observation through
+declarations, the visits themselves and model lowering. No new
+assumption was added to the expression induction. There are 21 open
+obligations.
 
 ### Checkpoint 102, shared recording intervals
 

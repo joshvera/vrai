@@ -930,6 +930,23 @@ theorem direct {leaf : SExpr → Prop} (shape : Direct leaf e)
     ordinaryPair j sp z = ordinaryPair j sp b :=
   keep (shape.keeps base (fun apart => OrdinarySite.other apart) source run)
 
+/-- Supply the shared traversal at the actual start of any committed
+block. Impl entries expose signatures, and only formula registrations
+expose executable bodies. The block itself uses its installed mode. -/
+theorem blockInputs {g m} {w : History g m st} (p : Phases w)
+    {k : Focus} (plain : k.key.owner = none)
+    (sig : Registry.SignatureSupport k st) (bodies : Registry.RegisteredBodySupport k st)
+    (apart : Registry.DirectWritesApart k w)
+    {v : Visit} (mem : v ∈ w.visits) {q : BodyHistory.Block} (hit : blockAt v = some q) :
+    (∀ name xs, q.start.genericImpls.get? name = some xs →
+      ∀ j imp, (j,imp) ∈ xs → RecordingFrame.SignatureSupport (k.home j) imp) ∧
+    (∀ j imp, (j,imp) ∈ q.start.builtinImpls → RecordingFrame.SignatureSupport (k.home j) imp) ∧
+    RecordingFrame.RegisteredBodySupport k q.start ∧
+    Good (⟨k.key,Mode.ofState q.start⟩ : Focus) q.item.body := by
+  have idx := Registry.blockIndex p mem hit
+  obtain ⟨generic,builtin⟩ := sig.registries idx
+  exact ⟨generic,builtin,registeredBodies (bodies.table idx.2.2.2),apart.committed plain mem hit⟩
+
 end Ordinary
 
 /-- A frame for either observed table suffices at the omitted source.

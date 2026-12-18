@@ -800,6 +800,116 @@ theorem registered {g m} {h : History g m st} (p : Phases h) : Indexed st p.decl
   have done := (Install.callables header calls).1
   exact Safe.defineConsts (Safe.declareSpecs (Safe.declareDerived done derived) specs) finish
 
+section
+variable {g : Graph} {m : String} {w : History g m st} {xs : List Visit}
+
+/-- Retain the registry at the input to each direct header, before
+the header can itself enqueue more work. -/
+private theorem headerInputs {hs : List Header} (prior : Indexed st s)
+    (run : (headers u hs).run s = .ok (xs,t)) :
+    ∀ v ∈ xs, Indexed st v.before := by
+  unfold headers at run
+  induction hs generalizing s xs with
+  | nil => rw [List.mapM_nil] at run; cases run; simp
+  | cons h hs ih =>
+    rw [List.mapM_cons] at run
+    obtain ⟨v,b,one,rest⟩ := bindRun run
+    obtain ⟨vs,c,more,last⟩ := bindRun rest
+    cases last
+    have next := Safe.visit _ prior one
+    refine List.forall_mem_cons.mpr ⟨?_,ih next more⟩
+    unfold visit at one
+    rw [StateT.run_bind,StateT.run_get,pure_bind] at one
+    obtain ⟨⟨⟩,z,_,done⟩ := bindRun one
+    cases done
+    exact prior
+
+private theorem directInputs {us : List Nat} (prior : Indexed st s)
+    (run : (ordinary us).run s = .ok (xs,t)) :
+    ∀ v ∈ xs, Indexed st v.before := by
+  induction us generalizing s xs with
+  | nil => rw [ordinary] at run; cases run; simp
+  | cons u us ih =>
+    rw [ordinary,StateT.run_bind,Pass.localItems,okBind] at run
+    obtain ⟨vs,c,one,h⟩ := bindRun run
+    obtain ⟨more,d,rest,last⟩ := bindRun h
+    cases last
+    exact List.forall_mem_append.mpr
+      ⟨headerInputs prior one,ih (Safe.headers _ _ prior one) rest⟩
+
+private theorem queueInputs (prior : Indexed st s)
+    (run : (queue n).run s = .ok (xs,t)) (all : ∀ v ∈ xs, Completed v) :
+    ∀ v ∈ xs, Indexed st v.before := by
+  let P := fun (b : St) (prev : List Visit) => Indexed st b ∧ ∀ v ∈ prev, Indexed st v.before
+  suffices P t ([] ++ xs) from this.2
+  refine (BodyHistory.drain (P := P) (Q := Completed) ?_ run ⟨prior,by simp⟩ all).2
+  intro b prev mb ms z pop before job
+  have current := (before.1.pop pop).2
+  refine ⟨Safe.job (.instanceOf mb) current job,List.forall_mem_append.mpr ⟨before.2,?_⟩⟩
+  intro v mem
+  cases List.mem_singleton.mp mem
+  exact current
+
+/-- The two queue drains share the same pre-visit invariant. Model
+lowering may install new entries between them. -/
+theorem visitIndex (p : Phases w) {v : Visit} (mem : v ∈ w.visits) :
+    Indexed st v.before := by
+  have all := w.completed
+  rw [p.visits] at all mem
+  obtain ⟨pre,late⟩ := List.forall_mem_append.mp all
+  have start := registered p
+  rcases List.mem_append.mp mem with first | second
+  · rcases List.mem_append.mp first with direct | early
+    · exact directInputs start p.calls v direct
+    · exact queueInputs (Safe.ordinary _ start p.calls) p.first
+        (List.forall_mem_append.mp pre).2 v early
+  · have lower := Safe.inUnit (Safe.lowerModel _) (firstDrain p start).1 p.model
+    exact queueInputs lower p.second late v second
+
+private theorem blockEntry {v : Visit} {q : BodyHistory.Block} (hit : blockAt v = some q) :
+    ∃ name a z, v.job.key.run (v.job.localState v.before) = .ok (name,z) ∧
+      enter v.job name a z = .ok q := by
+  unfold blockAt at hit
+  cases key : v.job.key.run (v.job.localState v.before) with
+  | error _ => unfold lookup at hit; rw [key] at hit; contradiction
+  | ok data =>
+    obtain ⟨name,z⟩ := data
+    have read : lookup v = .ok (name,signature (z.callables.get? name),z) := by
+      unfold lookup
+      rw [key]
+      rfl
+    rw [read] at hit
+    cases found : signature (z.callables.get? name) with
+    | none => rw [found] at hit; contradiction
+    | some a =>
+      rw [found] at hit
+      refine ⟨name,a,z,rfl,?_⟩
+      change (enter v.job name a z).toOption = some q at hit
+      cases entered : enter v.job name a z <;> rw [entered] at hit <;> cases hit
+      rfl
+
+/-- The callable key, owner and parameters may inspect the registry.
+Recover the actual entries at the block after these checks. -/
+theorem blockIndex (p : Phases w) {v : Visit} (mem : v ∈ w.visits)
+    {q : BodyHistory.Block} (hit : blockAt v = some q) : Indexed st q.start := by
+  obtain ⟨_,a,_,key,entered⟩ := blockEntry hit
+  have input := visitIndex p mem
+  have here : Indexed st (v.job.localState v.before) := by cases v.job <;> exact input
+  have keySafe : Keeps (Indexed st) v.job.key := by
+    cases v.job <;> unfold Job.key <;> registry_effect
+  unfold enter at entered
+  obtain ⟨⟨o,_⟩,owner,rest⟩ := bindResult entered
+  obtain ⟨⟨_,_⟩,params,last⟩ := bindResult rest
+  cases last
+  have ownSafe : Keeps (Indexed st) v.job.owner := by
+    cases v.job <;> unfold Job.owner <;> registry_effect
+  have paramSafe : Keeps (Indexed st) (parameters v.job.item a o) := by
+    unfold parameters; registry_effect
+  have out := paramSafe (ownSafe (keySafe here key) owner) params
+  cases v.job <;> exact out
+
+end
+
 open BodyLimits.Occurrence
 
 /-- A possible ordinary fallback is confined to a queued method with
@@ -1045,38 +1155,19 @@ block as keyed even when its span matches an ordinary address. -/
 theorem blockMode {v : Visit} {q : BodyHistory.Block} (hit : blockAt v = some q) :
     q.start.cur = home v.job ∧
     (Slots.generated v.job = true → (Mode.ofState q.start).owner = some q.key) := by
-  unfold blockAt at hit
-  cases read : lookup v with
-  | error _ => rw [read] at hit; contradiction
-  | ok data =>
-    obtain ⟨name,sig,z⟩ := data
-    rw [read] at hit
-    cases sig with
-    | none => contradiction
-    | some a =>
-      change (enter v.job name a z).toOption = some q at hit
-      cases entered : enter v.job name a z with
-      | error _ => rw [entered] at hit; contradiction
-      | ok block =>
-        rw [entered] at hit
-        cases hit
-        constructor
-        · have unit := (Pass.entered entered).2.2.1
-          unfold lookup at read
-          obtain ⟨⟨_,y⟩,key,last⟩ := bindResult read
-          have keep : Pass.Effect true (v.job.localState v.before) y := by
-            refine Pass.Safe.run ?_ key
-            cases v.job <;> unfold Job.key <;> checker_effect
-          have state := (Prod.mk.inj (Prod.mk.inj (Except.ok.inj last)).2).2
-          rw [← state] at unit
-          exact unit.trans (keep.cur.trans (by cases v.job <;> rfl))
-        · unfold enter at entered
-          obtain ⟨⟨_,_⟩,_,rest⟩ := bindResult entered
-          obtain ⟨⟨_,_⟩,_,last⟩ := bindResult rest
-          cases last
-          cases v.job <;> intro gen
-          · contradiction
-          · rfl
+  obtain ⟨_,_,z,key,entered⟩ := blockEntry hit
+  constructor
+  · have keep : Pass.Effect true (v.job.localState v.before) z := by
+      refine Pass.Safe.run ?_ key
+      cases v.job <;> unfold Job.key <;> checker_effect
+    exact (Pass.entered entered).2.2.1.trans (keep.cur.trans (by cases v.job <;> rfl))
+  · unfold enter at entered
+    obtain ⟨⟨_,_⟩,_,rest⟩ := bindResult entered
+    obtain ⟨⟨_,_⟩,_,last⟩ := bindResult rest
+    cases last
+    cases v.job <;> intro gen
+    · contradiction
+    · rfl
 
 /-- Ordinary frame support for every committed body, with its actual
 recording mode. The ordinary/direct case uses source disjointness,
