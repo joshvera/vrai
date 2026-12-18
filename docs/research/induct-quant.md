@@ -1,5 +1,21 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 76, declaration loops
+
+[BodyRecordingLoop](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingLoop.lean)
+derives the spec rule from neutral state edits. It recovers the
+installed spec's support from the entry read in its own unit.
+The same loop proof handles imported givens, whose validation may
+reject an input but performs no committed write. This reduces the
+initial registration prefix to type declaration, constant declaration
+and type definition.
+
+The [control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+checks both observations of the resulting state, the protected
+destination and source support for the updated specs.
+The audits cover 437 local and four integration results.
+The other checker rules and both consumer proofs remain open.
+
 ## Checkpoint 75, shared checker rules
 
 [BodyRecordingPass](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingPass.lean)

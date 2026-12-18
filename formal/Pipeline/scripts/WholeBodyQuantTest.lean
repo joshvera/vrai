@@ -14,6 +14,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSupport
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSchedule
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingVisit
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingPass
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingLoop
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -1197,6 +1198,26 @@ theorem nestedTypeControl (s : Check.St) (sp : Span)
     simp [ordinarySlot,out,Std.HashMap.get?_eq_getElem?] at eq
 
 end PassFrame
+
+section DeclarationFrame
+open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- The spec pass may install a spec referring to an imported given.
+The lookup is unchanged for either owner and the resulting table
+has support at the unit of each declared spec. -/
+theorem givenAndSpecDestination {r : Address} {s t : Check.St}
+    (h : Active (quiet r) s)
+    (run : ((do Check.checkGivens; Check.declareSpecs) : Check.M Unit).run s = .ok ((),t)) :
+    wantSlot r t = wantSlot r s ∧ Good (quiet r) t.specs := by
+  have ok : Passive (wantPolicy r) := by
+    intro f same _ b x z done
+    cases done; exact (same b).2
+  have both : Walks (wantPolicy r) (quiet r) (do Check.checkGivens; Check.declareSpecs) :=
+    checkGivens.bind fun _ => declareSpecs ok
+  obtain ⟨kept,interval⟩ := both run h
+  exact ⟨wantFrame interval,kept.sources.specs⟩
+
+end DeclarationFrame
 
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
@@ -2724,6 +2745,11 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``BodyHistory.RecordingFrame.Walks.read, ``BodyHistory.RecordingFrame.Walks.pure,
+    ``BodyHistory.RecordingFrame.Walks.loop, ``BodyHistory.RecordingFrame.Walks.edit,
+    ``BodyHistory.RecordingFrame.declareSpecs, ``BodyHistory.RecordingFrame.Walks.arrayLoop,
+    ``BodyHistory.RecordingFrame.Walks.failure, ``BodyHistory.RecordingFrame.checkGivens,
+    ``BodyHistory.RecordingFrame.registrationPrefix, ``givenAndSpecDestination,
     ``BodyHistory.RecordingFrame.typePassive, ``BodyHistory.RecordingFrame.Rules.typeSlot,
     ``nestedTypeControl,
     ``BodyHistory.RecordingFrame.start, ``BodyHistory.RecordingFrame.selectedEntries,
