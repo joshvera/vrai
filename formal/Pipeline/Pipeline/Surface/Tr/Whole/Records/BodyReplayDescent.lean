@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyActionMatch
+import Pipeline.Surface.Tr.Whole.Records.BodyActionRandom
 import Pipeline.Surface.Tr.Whole.Records.BodyCalleeDescent
 
 /-! F0019, #440. Descend through any number of repeated expression
@@ -337,9 +337,8 @@ theorem ActionBlock.follow {w : History g m c.st} {idx q block}
         plan need rest gap bad)
     | tail => exact .inr ⟨_,_,_,Nat.lt_succ_self _,ok.returned,rest⟩
 
-/-- Only these two controls need further checker inversions. -/
+/-- Only choice binders and their bodies still need a checker inversion. -/
 inductive ActionRest : ExprKind → Prop where
-  | random : ActionRest (.random name x b)
   | choice : ActionRest (.any bs body)
 
 inductive OpenBlock (g : Graph) (m : String) (c : ScanCx) (i j : Nat) (leaf : Child) : Prop where
@@ -418,7 +417,24 @@ theorem ActionFlow.descend {w : History g m c.st} {idx q}
               obtain ⟨_,_,hit⟩ := edge.source
               exact ih _ (Nat.lt_succ_self _) (slot.arm hit).flow
                 (Nat.lt_trans (Nat.lt_succ_self _) lt) tail
-      case random => exact .inl (.control caller key slot .random lt path)
+      case random =>
+        cases path with
+        | here => cases gap with | action more => cases more
+        | down edge tail =>
+          cases edge with
+          | call dispatch =>
+            cases dispatch with
+            | value form | inline form => cases form
+          | returned plain => contradiction
+          | control child =>
+            have le := Nat.le_of_succ_le (Nat.le_of_lt lt)
+            cases child with
+            | domain =>
+              exact .inr (slot.random.1.afterCalls hc selected caller rfl key le tail gap bad)
+            | outcome =>
+              obtain ⟨_,_,_,down,hit,more⟩ := slot.random.2.descend tail gap
+              exact .inr (hit.afterCalls hc selected caller rfl key
+                (Nat.le_trans (Nat.le_of_lt down) le) more gap bad)
       case any => exact .inl (.control caller key slot .choice lt path)
       case block =>
         cases path with

@@ -1970,6 +1970,27 @@ Its two operand resolutions must survive the later empty-set check. -/
       throw <| IO.userError s!"reported a different branch for deletion at {off}"
   IO.println "Checked action chains, final block guards and nested conditional tails"
 
+#eval show IO Unit from do
+  let read := fun name off =>
+    Expr.mk (.path ⟨[⟨name,off,off+1⟩],⟨off,off+1⟩⟩) ⟨off,off+1⟩
+  let .ok (_,start) := (Check.bind "b" .bool).run emptyContext.st
+    | throw <| IO.userError "failed to bind the outer random input"
+  let domain := Expr.mk (.set [read "b" 7]) ⟨6,9⟩
+  let outcome := Block.mk [] (.mk (.binary .and (read "x" 14) (read "b" 19)) ⟨14,20⟩) ⟨12,21⟩
+  let root := Expr.mk (.random ⟨"x",2,3⟩ domain outcome) ⟨0,22⟩
+  let .ok ((),st) := (Check.stepAt 64 root .bool).run start
+    | throw <| IO.userError "random action with scoped outcome did not check"
+  let cx := { emptyContext with st }
+  let .ok () := visit 48 cx 96 (.action root)
+    | throw <| IO.userError "scanner rejected the recorded random action"
+  for off in [7,14,19] do
+    let broken := { cx with st := { st with resAt := st.resAt.erase (0,off,off+1) } }
+    let .error ⟨.missingRecord,0,_,pos,_⟩ := visit 48 broken 96 (.action root)
+      | throw <| IO.userError s!"missed a deleted random resolution at {off}"
+    unless pos == Span.mk off (off+1) do
+      throw <| IO.userError "scanner reported a different random child"
+  IO.println "Checked random domain and outcome resolutions across the draw binding"
+
 /- A nested block shadows the input after reading it on the RHS. The
 last two reads are below the block tail, beyond both bindings. -/
 #eval show IO Unit from do
@@ -3741,6 +3762,8 @@ end Bindings
     ``ActionArms.Rows.select,
     ``ActionSlot.scrutinee,
     ``ActionSlot.arm,
+    ``BinderVisit.random,
+    ``ActionSlot.random,
     ``Conditions.schedule, ``Conditions.countCost, ``Conditions.countPositive,
     ``Conditions.countRoom, ``Conditions.Chain.cost, ``Conditions.Visits.progress,
     ``Conditions.Visits.indices, ``Conditions.Visits.safe, ``Conditions.Visits.select,
