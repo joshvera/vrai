@@ -2622,7 +2622,12 @@ private def checkEndpointLiteral (test : LiteralCase) : IO Unit := do
     throw <| IO.userError s!"unexpected literal recording {repr test}"
   let .ok () := scanRoot st true rs.initial | throw <| IO.userError "initializer scan failed"
   let .ok () := scanRoot st true rs.next | throw <| IO.userError "successor scan failed"
-  if let .error e := scan st then throw <| IO.userError s!"literal scan {repr test}: {repr e}"
+  match scan st with
+  | .error ⟨.limit .literalFields,0,"",⟨510,524⟩,"y"⟩ =>
+    unless test == .forward do throw <| IO.userError s!"unexpected missing y {repr test}"
+  | .error e => throw <| IO.userError s!"literal scan {repr test}: {repr e}"
+  | .ok () =>
+    if test == .forward then throw <| IO.userError "forward literal missing y passed scanning"
   match typeOkOf st state S rs.initial.unit, trModel st with
   | .error "translator: no value for the field y", .error "translator: no value for the field y" =>
     unless test == .forward do throw <| IO.userError s!"lost valid field {repr test}"

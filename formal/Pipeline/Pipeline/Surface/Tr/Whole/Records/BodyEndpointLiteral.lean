@@ -59,20 +59,12 @@ theorem EndpointRegion.payloadField {r : Row}
       obtain ⟨_,_,_,_,_,_,_,writer,slot,atRow⟩ := reg.localRow later good decl pos
       exact writer.localConstructor selected slot atRow
 
-/-- The one record lookup for which there is no supplied field or tag
-to carry forward. Keep the exact empty row, not just its nominal ID. -/
-def EmptyForward (c : ScanCx) (s : Span) (kind : ExprKind) :=
-  ∃ p ts base id name b z, kind = .struct p ts [] base ∧ typed c s = some (.def_ id) ∧
-    EndpointRegion c c.st b z ∧ z.types[id]? = some ⟨name,.struct []⟩ ∧
-    RecordVisit.direct c (.def_ id) = none
-
 variable {p : _root_.Surface.Path} {ts : List TypeExpr} {rows : List Row} {base : Option Expr}
 
 theorem EndpointValue.literalRows
     (seen : EndpointValue c c.st (.mk (.struct p ts rows base) s))
     (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
     (ok : BodyLimits.site c s = .ok ()) (read : typed c s = some t) :
-    EmptyForward c s (.struct p ts rows base) ∨
       (∃ fs, RecordVisit.direct c t = some fs ∧ ∀ r ∈ rows, Has fs r) ∨
       (RecordVisit.direct c t = none ∧ ∀ _ : BodyLimits.Failure.resolutionClash c p.span = false,
         ∃ i fs, c.literalCtor t (resolved c p.span) = some (i,fs) ∧ ∀ r ∈ rows, Has fs r) := by
@@ -102,18 +94,12 @@ theorem EndpointValue.literalRows
         cases directHit
         cases rows with
         | cons r rest =>
-          exact .inr (.inl ⟨_,reg.suppliedField (Pass.Tables.refl _) selected slot (all r (.head _)),all⟩)
+          exact .inl ⟨_,reg.suppliedField (Pass.Tables.refl _) selected slot (all r (.head _)),all⟩
         | nil =>
-          cases h : RecordVisit.direct c (.def_ id) with
-          | some => exact .inr (.inl ⟨_,rfl,by simp⟩)
-          | none =>
-            cases fs with
-            | nil => exact .inl ⟨_,_,_,_,_,_,_,rfl,read,reg,slot,h⟩
-            | cons =>
-              obtain ⟨_,_,_,_,_,_,writer,suffix⟩ := reg.exit
-              have ordered := Pass.ownerKeysUnique (BodyLimits.roots_distinctDeclarations selected)
-              rw [RecordVisit.direct,writer.populated ordered (suffix.toTables.slot slot) rfl] at h
-              contradiction
+          obtain ⟨_,_,_,_,_,_,writer,suffix⟩ := reg.exit
+          have ordered := Pass.ownerKeysUnique (BodyLimits.roots_distinctDeclarations selected)
+          obtain ⟨gs,saved⟩ := writer.populated.record ordered (suffix.toTables.slot slot)
+          exact .inl ⟨gs,by rw [RecordVisit.direct,saved],by simp⟩
       contradiction
   have localTag := ConstructorHistory.knownTag tag
   obtain ⟨_,_,_,_,_,_,writer,suffix⟩ := reg.exit
@@ -122,9 +108,9 @@ theorem EndpointValue.literalRows
   have pub := writer.published
   rw [later.globals] at pub
   obtain ⟨k,found⟩ := ConstructorHistory.Known.row hc selected
-    (localTag.keep (fun slot => writer.populated ordered (later.slot slot) rfl) pub)
+    (localTag.keep (fun slot => writer.populated.fixed ordered (later.slot slot) rfl) pub)
   obtain ⟨variant,hit⟩ := recordedLiteral found
-  refine .inr (.inr ⟨variant,?_⟩)
+  refine .inr ⟨variant,?_⟩
   intro clean
   refine ⟨i,k.fields,by rwa [reg.nameRead run body hc clean note],?_⟩
   intro r mem
@@ -132,26 +118,24 @@ theorem EndpointValue.literalRows
   cases Option.some.inj (found.symm.trans atRow)
   exact has
 
-/-- A declaration gap cannot be a missing supplied field or a missing
-constructor. It would have to lose a whole empty struct reservation. -/
+/-- Even an empty literal retains a struct declaration or a recorded
+constructor at its observed type. Every supplied field remains present. -/
 theorem EndpointValue.recordMissing {kind}
     (seen : EndpointValue c c.st (.mk kind s))
     (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
     (ok : BodyLimits.site c s = .ok ()) (miss : DeclarationGap c s kind) :
-    EmptyForward c s kind := by
+    False := by
   cases miss with
   | lookup read issue =>
     cases issue with
     | absent empty clean lost =>
-      rcases seen.literalRows hc selected ok read with prior | ⟨_,hit,_⟩ | ⟨_,present⟩
-      · exact prior
+      rcases seen.literalRows hc selected ok read with ⟨_,hit,_⟩ | ⟨_,present⟩
       · rw [empty] at hit; contradiction
       obtain ⟨_,_,hit,_⟩ := present clean
       exact nomatch hit.symm.trans lost
   | field read found mem lost =>
     rw [fieldsRun,PathVisit.resolutionRun] at found
-    rcases seen.literalRows hc selected ok read with prior | ⟨_,hit,all⟩ | ⟨absent,present⟩
-    · exact prior
+    rcases seen.literalRows hc selected ok read with ⟨_,hit,all⟩ | ⟨absent,present⟩
     · rw [hit] at found
       cases found
       obtain ⟨_,eq⟩ := all _ mem

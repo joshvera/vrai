@@ -3150,6 +3150,14 @@ private def replayInputs (bound : Check.St) (inner : Expr) (reads : List (String
           -- Keep spans fixed and reverse the rows. The first failing
           -- field follows visitation order, even at the larger offset.
           let both := {cx with st := erase (erase z 16) 7}
+          -- Keep the recorded declaration, but drop the spread and the
+          -- final supplied input. The reversed pair still supplies a and b.
+          let partialRows := ((rows false).take 2).reverse
+          let short := Expr.mk (.struct ⟨[⟨name,0,1⟩],⟨0,1⟩⟩ [] partialRows none) ⟨0,24⟩
+          let .error ⟨.limit .literalFields,0,"caller",⟨0,24⟩,"c"⟩ := visit 32 cx 64 (.value short)
+            | throw <| IO.userError s!"expected c as the first omitted {name} field"
+          let .error ⟨.missingRecord,0,"caller",⟨7,8⟩,_⟩ := visit 32 both 64 (.value short)
+            | throw <| IO.userError s!"omission masked an earlier {name} field failure"
           let rev := Expr.mk (.struct ⟨[⟨name,0,1⟩],⟨0,1⟩⟩ [] (rows false).reverse base) ⟨0,24⟩
           for (lit,first) in [(root,7),(rev,16)] do
             let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 both 64 (.value lit)
@@ -3211,6 +3219,7 @@ private def replayInputs (bound : Check.St) (inner : Expr) (reads : List (String
             | throw <| IO.userError "literal lookup ran before the root conflict"
   IO.println "Checked repeated explicit fields and direct and computed spreads in source order"
   IO.println "Checked repeated struct and variant shorthand, constructor identity and root conflicts"
+  IO.println "Checked omitted struct and variant fields after explicit and shorthand inputs"
   IO.println "Checked mixed literal fields and final spread recordings in checker order"
   IO.println "Checked ordinary, specialized and synthetic shorthand resolution and collisions"
 
@@ -3968,7 +3977,7 @@ end Bindings
     ``PathVisit.Issue.kinds, ``PathVisit.Issue.rejects, ``PathVisit.failure, ``constantValueLimit,
     ``RecordVisit.ShortIssue.kinds, ``RecordVisit.ShortIssue.rejects, ``RecordVisit.shortFailure,
     ``RecordVisit.RowIssue.kinds, ``RecordVisit.RowIssue.rejects, ``RecordVisit.RowEdge.passes,
-    ``RecordVisit.rowFailure, ``RecordVisit.LookupIssue.rejects, ``RecordVisit.lookupFailure,
+    ``RecordVisit.rowFailure, ``RecordVisit.fieldCoverage, ``RecordVisit.LookupIssue.rejects, ``RecordVisit.lookupFailure,
     ``RecordVisit.valueRun, ``RecordVisit.Issue.kinds, ``RecordVisit.Issue.rejects,
     ``RecordVisit.Edge.state, ``RecordVisit.Edge.passes, ``RecordVisit.failure,
     ``spreadLimit,

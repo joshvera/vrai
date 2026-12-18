@@ -84,7 +84,7 @@ theorem EndpointRegion.suppliedField {id : Nat} {name fs r}
     obtain ⟨_,eq⟩ := hit
     contradiction
   | cons =>
-    rw [RecordVisit.direct,writer.populated ordered saved rfl]
+    rw [RecordVisit.direct,writer.populated.fixed ordered saved rfl]
 
 /-- Unlike global constructors, generic variants and Result have no
 registry entry. Selection protects every populated slot across both
@@ -97,7 +97,7 @@ theorem EndpointRun.localConstructor {id i : Nat} {key name rows row}
   | nil => simp at pos
   | cons =>
     have ordered := Pass.ownerKeysUnique (BodyLimits.roots_distinctDeclarations selected)
-    rw [BodyLimits.ctors,writer.populated ordered slot rfl]
+    rw [BodyLimits.ctors,writer.populated.fixed ordered slot rfl]
     exact pos
 
 /-- A nested name needs only the resolution and declaration histories

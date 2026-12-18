@@ -2909,7 +2909,7 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``BodyHistory.Pass.Published.refl, ``BodyHistory.Pass.Published.trans,
     ``BodyHistory.Pass.Published.insert, ``BodyHistory.Pass.Published.singleton,
     ``BodyHistory.Pass.Ready.single, ``BodyHistory.Pass.definitionFills,
-    ``BodyHistory.Pass.beforeDefinition, ``BodyHistory.Index.definitionIndices,
+    ``BodyHistory.Pass.declaredVariant, ``BodyHistory.Pass.beforeDefinition, ``BodyHistory.Index.definitionIndices,
     ``publishedConstructor, ``endpointEarlierConstructor]
   for name in names do
     for ax in ← Lean.collectAxioms name do

@@ -1086,6 +1086,7 @@ succeeds would reintroduce the premise we need to prove.
 | `QuantifierBinder`, `SequenceSum` | A choice or sum lacks exactly one simple name binder, or a sum ranges over a sequence. |
 | `EmptySetOf`, `EmptyLiteralType` | A set comprehension has zero binders, or an empty sequence or set literal has an incompatible checked layout as defined below. |
 | `OptionStruct` | The node is `.struct` and its recorded type is `.option _`. This includes an empty field list. Paths and calls have separate rules. |
+| `LiteralFields` | A struct or named constructor literal without a spread omits a field of the final recorded declaration. After the supplied inputs pass, report the first missing name in declaration order at the literal span. |
 | `ConstantShorthand`, `AtomShorthand`, `NestedNatShorthand` | An omitted field value resolves to a constant or model atom, or resolves to a local at a nested Nat destination. For the last case `valueOf` checks a synthesized path directly, so the field name gets resolution but no expression-type write. Exclude an independent effective type write at that site. |
 | `BitPattern`, `NestedAlternative` | Explicit bit-vector pattern or an or-pattern outside arm expansion. A constructor spelling in an ordinary binding is a local. |
 | `GuardedMatch`, `ResultTry`, `StructPattern` | Guarded value match, propagating Result let, or struct destructuring. A named variant payload still uses constructor resolution. |
@@ -1278,40 +1279,32 @@ classifies the limit and `ArmPlan.replaySource` locates the source arm.
 The checker still accepts the same graphs. Translation and the frozen
 judgments are unchanged.
 
-### Change request for missing literal fields in computed bounds
+### Literal fields in computed bounds
 
-At `abdedf62a`, the Lean graph with `State.x: 0..=(Later {}, 2).1`
-before `struct Later { y: Int }` passes recording, root selection, both
-action scans and the full scan. Both `typeOkOf` and `trModel` fail with
-`translator: no value for the field y`. The projection selects 2, but
-translation visits both tuple elements.
+`Check.declareTypes` reserves an empty struct row. While checking
+`State.x: 0..=(Later {}, 2).1` before `struct Later { y: Int }`,
+`Check.structExprAt` sees that row and accepts the empty literal.
+`Check.defineTypes` then fills the row. The projection selects 2, but
+translation visits both tuple elements. At `abdedf62a` the full scan
+passed and both `typeOkOf` and `trModel` failed with
+`translator: no value for the field y`.
 
-`Check.declareTypes` reserves an empty struct row. While checking the
-bound, `Check.structExprAt` sees that row and accepts the empty literal.
-`Check.defineTypes` then fills the row. The scanner checks each supplied
-field against the final declaration. With no supplied fields that check
-is vacuous. `trFields` visits every declared field and needs a value for
-`y`. This blocks deriving `BodyLayout.Remaining` from successful scanning.
-It is distinct from a missing recording for a supplied field.
-
-**Requested ruling.** Add a scanner limit `LiteralFields` for struct and
-named constructor literals without a spread. After the existing supplied
-field checks, find the first field in declaration order with no matching
-identifier text, counting explicit and shorthand entries alike. Report
-that field at the literal span (here `y`, unit 0, empty owner, 510..524).
-Keep existing lookup, option, budget and child diagnostics in order.
-A spread still goes through its existing check. Extend the closed inventory
-and record source witness, and derive field coverage from scan success.
-Keep the checker, translator, fuel, `Reached`, `checkedReached` and the
-headline statements unchanged.
+`LiteralFields` uses the final recorded type and, for a named payload,
+the recorded constructor owner and index. After checking supplied inputs,
+the scanner compares declaration names against explicit and shorthand
+identifier text. A spread goes through the usual base check instead.
+`RecordVisit.Issue.incomplete` requires absence of the actual base.
+`RecordVisit.fieldCoverage` proves that a successful visit without a base
+supplies every declared field. Independently, `EndpointValue.recordMissing`
+rules out a lost declaration during the scan. A struct reservation remains
+a struct even when its field list grows.
 
 [WholeBodyLimitsTest](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
-pins the discrepancy in `checkEndpointLiteral` pending review. Moving
-`Later` first makes the checker reject the omission. Supplying `y` on the
-completed row, leaving the final row empty, or spreading a complete
-constant into the forward literal each passes scanning and translation.
-On acceptance, change only the forward omission's expected scan result
-and retain its translation failure as an independent control.
+checks the forward omission at unit 0, empty owner, span 510..524 with
+detail `y`, and retains both translation failures. Moving `Later` first
+makes the checker reject the omission. Supplying `y` on the completed row,
+leaving the final row empty, or spreading a complete constant into the
+forward literal each passes scanning and translation.
 
 ### Checker write coverage
 

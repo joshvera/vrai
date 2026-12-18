@@ -19,7 +19,8 @@ the reservation while field types can allocate further rows. -/
 private theorem allocate {α : Type} [Bound α] {n : Extent} {key : String} {tys : List Check.Ty}
     {name unit initial} {f : M α} (kind : α → Check.DefKind) (ok : Good n initial)
     (args : Good n tys) (value : ∀ {m x}, Good m x → Good m (kind x))
-    (empty : Pass.Unfilled initial = true) (effects : Pass.Safe f)
+    (empty : Pass.Unfilled initial = true)
+    (same : ∀ {fs}, initial = .struct fs → ∀ x, ∃ gs, kind x = .struct gs) (effects : Pass.Safe f)
     (safe : ∀ m, n ≤ m → Safe m f) :
     Safe n (do
       let reserve : M Nat := do
@@ -58,12 +59,18 @@ private theorem allocate {α : Type} [Bound α] {n : Extent} {key : String} {tys
     (by simp only [extent,Array.size_push]; exact start) body
   have blank : Pass.Reserved z.types s.types.size name :=
     ⟨initial,(effects.tables body).slot Array.getElem?_push_size,empty⟩
+  have matchKind : PopulatedRows.Matching z.units z.types s.types.size (kind fields) := by
+    intro _ key fs hit
+    have slot := (effects.tables body).slot (id := s.types.size) Array.getElem?_push_size
+    rw [hit] at slot
+    cases slot
+    exact same rfl fields
   simp only [extent,Array.size_modify]
   refine ⟨Extent.trans lower large,?_,Bound.more large fresh⟩
   exact ⟨Good.modifyArray post.types (fun _ _ => Good.row (value payload)),post.names,post.ctors,
     post.atoms,post.aliases,post.consts,post.callables,post.derived,post.body,post.self,post.subst,
     post.monoTypes,post.origin,post.pending,post.homes.modify,
-    post.entries.rows (.fill (name := name) (fun _ => blank)),
+    post.entries.rows (.fill (name := name) (fun _ => blank) matchKind),
       post.tyAt,post.monoTy,post.patTy,post.monoPat,post.owned,post.getters⟩
 
 theorem advance_instTysAt {n k} (_ih : Step n) a b c (_b : Good k b) :
@@ -81,6 +88,7 @@ theorem advance_instTysAt {n k} (_ih : Step n) a b c (_b : Good k b) :
   intro u hu vu
   split
   · apply allocate Check.DefKind.struct (Good.makeRecords Good.nil) _ Good.makeRecords rfl
+      (fun _ _ => ⟨_,rfl⟩)
       (by have _ih := Pass.step n; checker_effect)
     all_goals checker_index
   apply read
@@ -89,6 +97,7 @@ theorem advance_instTysAt {n k} (_ih : Step n) a b c (_b : Good k b) :
   · split
     · checker_index
     · apply allocate Check.DefKind.variant (Good.makeVariants Good.nil) _ Good.makeVariants rfl
+        (by intros; contradiction)
         (by have _ih := Pass.step n; checker_effect)
       all_goals checker_index
     · checker_index

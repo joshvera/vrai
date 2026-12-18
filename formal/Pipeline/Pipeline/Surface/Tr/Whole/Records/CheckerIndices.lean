@@ -285,39 +285,63 @@ theorem GetterIndex.append {s : St} {owner name key ty ps}
 
 /-- Once a constructor or field can be read, its row is no longer a
 reservation. Empty rows can still change during declaration checking. -/
-def PopulatedRows (units : Array Check.SrcUnit) (a b : Array Check.TypeDef) : Prop :=
-  Pass.OrderedTypes units → ∀ {id : Nat} {name kind},
+structure PopulatedRows (units : Array Check.SrcUnit) (a b : Array Check.TypeDef) : Prop where
+  fixed : Pass.OrderedTypes units → ∀ {id : Nat} {name kind},
     a[id]? = some ⟨name,kind⟩ → Pass.Unfilled kind = false →
     b[id]? = some ⟨name,kind⟩
+  record : Pass.OrderedTypes units → ∀ {id : Nat} {name fs},
+    a[id]? = some ⟨name,.struct fs⟩ → ∃ gs, b[id]? = some ⟨name,.struct gs⟩
 
 namespace PopulatedRows
 variable {units : Array Check.SrcUnit} {a b c : Array Check.TypeDef}
 
-theorem refl : PopulatedRows units a a := fun _ _ _ _ hit _ => hit
+theorem refl : PopulatedRows units a a :=
+  ⟨fun _ _ _ _ hit _ => hit,fun _ _ _ _ hit => ⟨_,hit⟩⟩
 
 theorem trans (first : PopulatedRows units a b) (last : PopulatedRows units b c) :
-    PopulatedRows units a c := fun ok _ _ _ hit full => last ok (first ok hit full) full
+    PopulatedRows units a c := by
+  refine ⟨fun ok _ _ _ hit full => last.fixed ok (first.fixed ok hit full) full,?_⟩
+  intro ok i k fs hit
+  obtain ⟨_,slot⟩ := first.record ok hit
+  exact last.record ok slot
 
 theorem push {row} : PopulatedRows units a (a.push row) := by
-  intro _ i name kind hit _
-  have lt := (Array.getElem?_eq_some_iff.mp hit).choose
-  rw [Array.getElem?_push_lt lt,← Array.getElem?_eq_getElem lt]
-  exact hit
+  have old {i : Nat} {d} (hit : a[i]? = some d) : (a.push row)[i]? = some d := by
+    have lt := (Array.getElem?_eq_some_iff.mp hit).choose
+    rw [Array.getElem?_push_lt lt,← Array.getElem?_eq_getElem lt]
+    exact hit
+  exact ⟨fun _ _ _ _ hit _ => old hit,fun _ _ _ _ hit => ⟨_,old hit⟩⟩
 
-theorem fill {id name f} (blank : Pass.OrderedTypes units → Pass.Reserved a id name) :
-    PopulatedRows units a (a.modify id f) := by
-  intro ok j k kind hit full
-  have ne : id ≠ j := by
-    rintro rfl
-    obtain ⟨_,slot,empty⟩ := blank ok
-    rw [hit] at slot
-    cases slot
-    exact Bool.noConfusion (full.symm.trans empty)
-  rw [Array.getElem?_modify,ite_eq_right ne]
-  exact hit
+/-- Only a struct definition can fill an empty struct reservation. -/
+def Matching (units : Array Check.SrcUnit) (a : Array Check.TypeDef) (id : Nat)
+    (kind : Check.DefKind) : Prop :=
+  Pass.OrderedTypes units → ∀ {key fs}, a[id]? = some ⟨key,.struct fs⟩ →
+    ∃ gs, kind = .struct gs
+
+theorem fill {id name kind} (blank : Pass.OrderedTypes units → Pass.Reserved a id name)
+    (same : Matching units a id kind) :
+    PopulatedRows units a (a.modify id fun d => {d with kind := kind}) := by
+  constructor
+  · intro ok j k initial hit full
+    have ne : id ≠ j := by
+      rintro rfl
+      obtain ⟨_,slot,empty⟩ := blank ok
+      rw [hit] at slot
+      cases slot
+      exact Bool.noConfusion (full.symm.trans empty)
+    rw [Array.getElem?_modify,ite_eq_right ne]
+    exact hit
+  intro ok j k fs hit
+  rw [Array.getElem?_modify]
+  split
+  · rename_i eq
+    cases eq
+    obtain ⟨gs,rfl⟩ := same ok hit
+    exact ⟨gs,by rw [hit]; rfl⟩
+  exact ⟨fs,hit⟩
 
 theorem later {s t} (step : Pass.Tables s t) : PopulatedRows t.units s.types t.types :=
-  fun _ _ _ _ hit _ => step.slot hit
+  ⟨fun _ _ _ _ hit _ => step.slot hit,fun _ _ _ _ hit => ⟨_,step.slot hit⟩⟩
 end PopulatedRows
 
 /-- Membership suffices to exclude a missing binder slot. A later

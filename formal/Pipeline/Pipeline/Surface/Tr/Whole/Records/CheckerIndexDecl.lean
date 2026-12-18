@@ -48,9 +48,10 @@ theorem Safe.fields a : Safe k (Check.fields a) := by
 private theorem fill {s t : St} {id key kind} (ok : State (extent s) s)
     (good : Good (extent s) kind)
     (blank : Pass.OrderedTypes s.units → Pass.Reserved s.types id key)
+    (same : PopulatedRows.Matching s.units s.types id kind)
     (write : (Check.setKind id kind).run s = .ok ((),t)) :
     State (extent t) t := by
-  have keep := PopulatedRows.fill (f := fun d => {d with kind := kind}) blank
+  have keep := PopulatedRows.fill blank same
   cases write
   simp only [extent,Array.size_modify]
   checker_index
@@ -67,15 +68,19 @@ theorem definitionIndices {s t : St} (steps : Pass.Fills s t)
     constructor <;> assumption
   | fields read blank write =>
     obtain ⟨_,ok,fs⟩ := Safe.fields _ (Extent.refl _) valid read
-    exact fill ok (Good.makeRecords fs) blank write
-  | @ctors s t z id key ds x cs owner read blank write =>
+    exact fill ok (Good.makeRecords fs) blank (fun _ _ _ _ => ⟨_,rfl⟩) write
+  | @ctors s t z id key ds x cs owner read blank initial write =>
     have allocated : Good (extent s) (Check.Ty.def_ id) := by checker_index
     have safe : Safe (extent s)
         (forIn (ds.zip (List.range ds.length)) [] (Pass.extendVariant x id)) := by
       unfold Pass.extendVariant
       checker_index
     obtain ⟨_,ok,rows⟩ := safe (Extent.refl _) valid read
-    exact fill ok (Good.makeVariants rows) blank write
+    refine fill ok (Good.makeVariants rows) blank ?_ write
+    intro ordered name fs slot
+    have reserved := initial ordered
+    rw [slot] at reserved
+    cases reserved
   | @mark s t id xs run =>
     have safe : Safe (extent s) (Pass.markPlain id xs) := by
       unfold Pass.markPlain

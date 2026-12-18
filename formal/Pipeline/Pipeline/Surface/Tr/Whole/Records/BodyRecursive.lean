@@ -69,7 +69,7 @@ inductive ChildFault : Nat → Child → Cx → Span → BodyLimits.Tag → Prop
       ChildFault (d+1) (.job c n (.value (.mk (.binary .in_ x y) s))) c z t
   | path (form : PathVisit.Form k pos) (why : PathVisit.Issue c (valueBudget c n s) s pos z (.limit t)) :
       ChildFault (d+1) (.job c n (.value (.mk k s))) c z t
-  | record (why : RecordVisit.Issue c (valueBudget c n s) s path rows z (.limit t)) :
+  | record (why : RecordVisit.Issue c (valueBudget c n s) s path rows base z (.limit t)) :
       ChildFault (d+1) (.job c n (.value (.mk (.struct path args rows base) s))) c z t
   | compound {c : ScanCx} (form : CompoundForm k)
       (why : (Requirements.forValue c n s k).issue z (.limit t)) :
@@ -113,7 +113,7 @@ inductive Frontier (err : Problem) : Nat → Child → Prop where
       (loc : Located cx z err) (why : PathVisit.Issue cx (valueBudget cx fuel s) s pos z .missingRecord) :
       Frontier err (i+1) (.job cx fuel (.value (.mk k s)))
   | record {cx : ScanCx} (kind : err.kind = .missingRecord) (loc : Located cx z err)
-      (why : RecordVisit.Issue cx (valueBudget cx fuel s) s path rows z .missingRecord) :
+      (why : RecordVisit.Issue cx (valueBudget cx fuel s) s path rows base z .missingRecord) :
       Frontier err (i+1) (.job cx fuel (.value (.mk (.struct path args rows base) s)))
   | nonValue {cx : ScanCx} (form : NonValue k) (kind : err.kind = .missingRecord)
       (loc : Located cx s err) : Frontier err (i+1) (.job cx fuel (.value (.mk k s)))
