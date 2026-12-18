@@ -127,6 +127,7 @@ private def foldedKeys (label : String) (lo : Int) (hi : Expr) (incl : Bool)
   foldedKeys "MAX" (top-1001) (lit (top-1)) false (some 1000)
   foldedKeys "MAX+1" (top-1000) (lit top) false none
   foldedKeys "negated MIN" (top-1000) neg false none
+  foldedKeys "issue 524" (top-1) neg false none
   foldedKeys "empty block" (top-1000) block false none
   foldedKeys "single key" (top-1) (lit top) false none
   foldedKeys "inclusive overflow" (top-1000) (lit top) true none
@@ -159,6 +160,20 @@ private def foldedKeys (label : String) (lo : Int) (hi : Expr) (incl : Bool)
     body := .mk [] (.mk (.field (.mk .selfValue ⟨501,505⟩) (ident "x" 506)) ⟨501,507⟩) ⟨500,508⟩ }
   foldedKeys "used receiver" 0 member true none [] [read]
   IO.println "Checked folded exclusive keys, checked overflow and unused receivers"
+
+-- The magnitude is a signed Int, but the negated value is a u64.
+-- The unused binding must not turn a closed draw into fallback.
+private def unsignedNegation (n : Nat) : IO Unit := do
+  let operand := Expr.mk (.int (-9223372036854775808)) ⟨530,550⟩
+  let neg := Expr.mk (.unary .neg operand) ⟨528,551⟩
+  let bind := Stmt.let_ (.mk (.path (path "z" 516)) ⟨516,517⟩)
+    (some (ty "u64" 519)) neg ⟨512,552⟩
+  let hi := Expr.mk (.block (.mk [bind] (.mk (.int n) ⟨553,557⟩) ⟨510,558⟩)) ⟨510,558⟩
+  foldedKeys s!"negated MIN at u64, {n} keys" 0 hi false (some n)
+  IO.println s!"Checked u64 negation of MIN, map size {n}"
+
+#eval unsignedNegation 1
+#eval unsignedNegation 1000
 
 -- ICR #9. The receiver and the lexical path can name distinct atoms.
 private def keyCall : Expr := .mk (.method (ref "a" 11030) (ident "keys" 11032) []) ⟨11030,11038⟩
