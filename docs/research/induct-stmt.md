@@ -542,9 +542,15 @@ through the enclosing action and later visits. A built-in that skips
 recording reserves the resolution span in the same source body.
 Earlier guards, blocks, the receiver and arguments cannot supply that
 target in either table. The control compares a function call with
-`pool().is_empty()` in the final else of a two-guard chain. Remaining
-children cover translated conditions, nested blocks, final values,
-positive calls and the `any`, `random` and match cases.
+`pool().is_empty()` in the final else of a two-guard chain.
+
+[`Last.positive`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtPending.lean)
+follows the successful probe through the state compatibility check and
+the step dependency recorded by the checker. The scanner and translator
+select the same action. At the same source span the positive control
+checks both lookups for `take()`. Remaining children cover translated
+conditions, nested blocks, final values, action inlining and the `any`,
+`random` and match cases.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a

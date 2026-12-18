@@ -151,10 +151,9 @@ private theorem noCollision {pos recv args} (form : CallForm e pos recv args)
   · exact clear
   · rw [bad] at scan; contradiction
 
-theorem clean {recv args k} (site : Calls.CallSite e sp recv args)
-    (scan : Scanned l (scanCx c) n (.action e))
-    (found : c.resAtRec c.unit sp = some (.fn k)) :
-    Calls.Clear c sp ∧ ¬ Calls.Veto e := by
+theorem clean {recv args} (site : Calls.CallSite e sp recv args)
+    (scan : Scanned l (scanCx c) n (.action e)) :
+    Calls.Clear c sp ∧ ∀ {k}, c.resAtRec c.unit sp = some (.fn k) → ¬ Calls.Veto e := by
   have form : ∃ pos, CallForm e pos recv args := by
     cases site
     · exact ⟨_,.method⟩
@@ -170,7 +169,7 @@ theorem clean {recv args k} (site : Calls.CallSite e sp recv args)
     constructor
     · apply Bool.eq_false_iff.mpr
       exact fun bad => clear ⟨key,.inl bad⟩
-    · intro veto
+    · intro k found veto
       have hit : BodyLimits.resolved (scanCx c) sp = some (.fn k) := found
       refine clear ⟨key,.inr ⟨by rw [hit]; rfl,?_⟩⟩
       cases site <;> first | contradiction | exact veto
@@ -188,5 +187,59 @@ theorem noKey (h : ¬ ∃ sp recv args, Calls.CallSite e sp recv args) :
   cases mem
   · rfl
   · exact False.elim (h ⟨_,_,_,.generic⟩)
+
+
+theorem Last.edge {call} (last : Last rs S Γ c d z (j+1) n l b e)
+    (ordinary : BodyExpr.Ordinary e)
+    (probe : (Check.actionCallAt j e).run b = .ok (some call,u)) :
+    Check.compatible call.state rs.state = true ∧
+      (Check.addStep call.key).run u = .ok ((),z) := by
+  have run := last.run
+  rw [Check.stepAt] at run
+  unfold BodyExpr.Ordinary at ordinary
+  split at run <;> try (rename_i kind; rw [kind] at ordinary; exact False.elim ordinary)
+  obtain ⟨_,_,hit,cont⟩ := bindRun run
+  rw [probe] at hit; cases hit
+  obtain ⟨⟨⟩,_,check,rest⟩ := bindRun cont
+  unfold Check.expectTy at check
+  split at check
+  · cases check
+    obtain ⟨⟨⟩,_,edge,done⟩ := bindRun rest
+    cases done
+    exact ⟨by assumption,edge⟩
+  · obtain ⟨_,_,_,rest⟩ := bindRun check
+    obtain ⟨_,_,_,bad⟩ := bindRun rest
+    contradiction
+
+theorem Last.positive {call}
+    (selected : BodyLimits.roots st = .ok rs)
+    (last : Last rs S Γ c d z (j+1) n l b e)
+    (frame : BodyExpr.Frame st b Γ c)
+    (probe : (Check.actionCallAt j e).run b = .ok (some call,u)) :
+    Check.compatible call.state rs.state = true ∧
+    boundKey (scanCx c) e = some call.key ∧
+    c.st.callables.get? call.key = some (.action call.params call.state) ∧
+    ∃ sp recv args f home, Calls.CallSite e sp recv args ∧
+      calledAction c e = some (call.key,recv,args) ∧
+      c.st.fnDefs.get? call.key = some (f,home) := by
+  obtain ⟨sp,recv,args,_,_,site,first,rest,hit,note⟩ := Calls.probeWrite probe
+  obtain ⟨ok,edge⟩ := last.edge (by cases site <;> trivial) probe
+  have interval := last.path.interval selected
+  have right := rest.trans (.ofEffect ((Pass.Safe.addStep _).run edge))
+  have final := interval.keep first right (k := call.key) (sig := ⟨call.params,true,call.state⟩)
+    (by rw [hit]; rfl)
+  have sig : c.st.callables.get? call.key = some (.action call.params call.state) := by
+    cases h : c.st.callables.get? call.key with
+    | none => rw [h] at final; contradiction
+    | some item =>
+      rw [h] at final
+      cases item <;> cases final
+      rfl
+  have post := frame.transport (BodyExpr.probePreserves probe)
+  have write := Calls.written note post.recording post.unit (fun _ => post.owner)
+  have keep := interval.log.before ((Log.Safe.addStep _).run edge)
+  have read := keep.resolve write (clean site (last.path.scan selected)).1
+  obtain ⟨key,f,home,called,item⟩ := site.bound last.path.checked selected frame.finalState read sig
+  exact ⟨ok,by cases site <;> exact key,sig,sp,recv,args,f,home,site,called,item⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Branches

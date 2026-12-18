@@ -241,9 +241,9 @@ theorem negative (modes : BodySound.Modes) (selected : BodyLimits.roots st = .ok
     have pureCall : ∀ k, c.resAtRec c.unit sp = some (.fn k) →
         ∃ ps t, c.st.callables.get? k = some (.fn ps t) := by
       intro k found
-      obtain ⟨clear,allowed⟩ := clean site (last.path.scan selected) found
+      obtain ⟨clear,allowed⟩ := clean site (last.path.scan selected)
       by_cases skip : Calls.MaySkip j u (some rs.state) e
-      · exact (silent selected last probe expr site skip allowed found).elim
+      · exact (silent selected last probe expr site skip (allowed found) found).elim
       · exact interval.regular frame probe site expr skip clear found
     obtain ⟨key,miss⟩ := site.value last.path.checked selected frame.finalState pureCall
     exact ⟨by cases site <;> exact key,miss⟩
@@ -271,8 +271,8 @@ theorem ordinaryLeaf (modes : BodySound.Modes) (selected : BodyLimits.roots st =
   have frame := last.path.frame modes selected
   have scan := last.path.scan selected
   rcases BodyExpr.stepValue last.run ordinary with ⟨call,u,probe⟩ | ⟨u,v,probe,i,raw,mid,eq,trace⟩
-  · obtain ⟨sp,recv,args,_,_,site,_⟩ := Calls.probeWrite probe
-    obtain ⟨called,invoke⟩ := children.positive last frame probe site scan layout
+  · obtain ⟨ok,key,sig,sp,recv,args,f,home,site,called,item⟩ := last.positive selected frame probe
+    have invoke := children.invoke last frame probe site scan layout ok key sig item called
     cases site <;> simp only [LeafChildren,BodyLimits.directValue,StepTerms,CallTerms,called] <;> exact fun _ _ => invoke
   · have after := last.after ordinary probe
     have pair : Scanned (l-1) (scanCx c) (n-1) (.value e) ∧ calledAction c e = none := by

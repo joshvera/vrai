@@ -216,6 +216,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked ordered action arguments across a caller name collision' "$log"
     grep -Fxq 'Checked sibling scopes and recordings across an else-if chain' "$log"
     grep -Fxq 'Checked negative final dispatch for a function and an intrinsic method' "$log"
+    grep -Fxq 'Checked positive final dispatch at the same call span' "$log"
     grep -Fxq 'Checked scalar projections and one-key and ten-key ranges' "$log"
     grep -Fxq 'Checked scalar and nested Nat destinations' "$log"
     grep -Fxq 'Checked empty, two-key and symbolic map choices' "$log"

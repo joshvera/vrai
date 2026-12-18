@@ -1221,6 +1221,16 @@ private def rangeAnn (incl : Bool) : TypeExpr :=
         (done.monoRes.get? ("test",0,168,176)).isNone && (done.resAt.get? (0,168,176)).isNone do
       throw (IO.userError "a sibling or receiver supplied the intrinsic's dispatch")
   IO.println "Checked negative final dispatch for a function and an intrinsic method"
+  let action := probe "take" 161 []
+  let withAction := { bound with fnDefs := bound.fnDefs.insert "take" (takeFn,0)
+                                 callables := bound.callables.insert "take" (.action [] .bool) }
+  let .ok ((),called) := (Check.stepAt 28 (finalElse action) .bool).run withAction
+    | throw (IO.userError "the final action probe was rejected")
+  let some "take" := BodyLimits.Failure.boundKey (scanCx (ctx called)) action
+    | throw (IO.userError "the scanner lost the final action key")
+  let some ("take",none,[]) := calledAction (ctx called) action
+    | throw (IO.userError "the translator lost the final action key")
+  IO.println "Checked positive final dispatch at the same call span"
   let nonePath : SExpr := .mk (.path ⟨[⟨"None",⟨203,207⟩⟩],⟨203,207⟩⟩) ⟨203,207⟩
   let collection : SExpr := .mk (.seq [nonePath,probe "pick" 211 []]) ⟨202,218⟩
   let later := { act with callables := act.callables.insert "pick" (.fn [] (.option .bool)) }

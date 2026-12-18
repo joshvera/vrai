@@ -229,11 +229,15 @@ structure Leaves (rs : RequestRoots st) (S : Ty) : Prop where
     BodyExpr.Frame st u Γ c → (Check.exprAt j e (some rs.state)).run u = .ok (v,z) →
     Scanned (l-1) (scanCx c) (n-1) (.value e) →
     Front.lay st Front.layDepth v.ty = some σ → ∃ t, tr (n-1) .empty Γ c e = .ok ⟨σ,t⟩
-  positive : ∀ {Γ c d z j n l b e call u sp recv args σ},
+  invoke : ∀ {Γ c d z j n l b e call u sp recv args σ f home},
     Last rs S Γ c d z (j+1) n l b e → BodyExpr.Frame st b Γ c →
     (Check.actionCallAt j e).run b = .ok (some call,u) → Calls.CallSite e sp recv args →
     Scanned l (scanCx c) n (.action e) → Front.lay st Front.layDepth rs.state = some σ →
-    calledAction c e = some (call.key,recv,args) ∧
+    Check.compatible call.state rs.state = true →
+    boundKey (scanCx c) e = some call.key →
+    c.st.callables.get? call.key = some (.action call.params call.state) →
+    c.st.fnDefs.get? call.key = some (f,home) →
+    calledAction c e = some (call.key,recv,args) →
     InlineChild .empty Γ c (n-1) (Alg.act .empty S) call.key recv args σ
   choice : ∀ {Γ c d z j n l b e σ},
     Last rs S Γ c d z j n l b e → BodyExpr.Frame st b Γ c →
