@@ -1228,8 +1228,10 @@ translations. `MatchIntervals.row` projects the same recording
 intervals for flat and ordered arms. `replayOrderedHeads` uses the
 actual scan at each reached leaf. It gives the recursive body its
 checked indices without requiring constructor registry agreement.
-The general `rhsMatch` entry point still uses the earlier registry
-proof for callers outside the selected replay path.
+At a reached let, `rhsRaw` now uses `Inputs.translateLet` for the
+match initializer. Both conversion branches of `rhsValue` pass the
+same committed visit and fuel bound. Matches nested in struct fields
+still use the registry proof through the general `rhsMatch` entry point.
 
 For a value or action let, `Inputs.replayLet` derives the slot, depth,
 scope, checked arm visits and type row agreement. It

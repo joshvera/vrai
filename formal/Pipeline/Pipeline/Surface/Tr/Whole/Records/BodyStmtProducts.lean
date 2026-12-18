@@ -48,19 +48,29 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
   | _ => ¬ BodyLayout.NonValue e.k → (¬ ∃ p ts, e.k = .genericPath p ts none) →
       ∃ a, tr n .empty Γ { c with met := mark } e = .ok ⟨σ,a⟩
 
-theorem rhsRaw (space : EntrySpace c) (ms : MatchSpace c) (support : Quantified.Support c)
+/-- Dispatch at the reached let. A top-level match uses the selected
+job's recording intervals in both the marked and unmarked paths. -/
+theorem rhsRaw {rs : BodyLimits.RequestRoots st} {act before p ann pos rest tail fuel}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs act (if act then d+1 else d) before
+      (.let_ p ann e pos :: rest) tail fuel Γ c)
+    (start : BeforeRhs (p := p) act d before ann e w b)
+    (budget : n ≤ fuel)
+    (space : EntrySpace c) (ms : MatchSpace c) (support : Quantified.Support c)
     (fresh : c.met = none) (depth : n+5 ≤ d)
     (skip : c.wantAtRec c.unit e.sp = none ∨ mark = some (c.unit,e.sp.lo,e.sp.hi))
     (run : (Check.exprAt d e w).run b = .ok (v,z)) (frame : BodyExpr.Frame st b Γ c)
     (seen : Scanned 1000 (scanCx c) n (.value e)) (layout : lay st layDepth v.ty = some σ)
     (read : BodyExpr.NumericRead c e.sp σ)
-    (tables : RhsTables c b z) (indices : RhsIndices b w) (slots : RhsSlots c b z e)
     (sites : Braces.Sites c d b e w z)
     (published : BodyRecords.PublishedRows c.st.types)
     (marker : Braces.Unmarked c mark d b e w v z)
     (reads : Braces.RowSources c d b e w)
     (work : RhsRaw (n - charge c e.sp) Γ c mark d b e w σ) :
     ∃ t, tr (n - charge c e.sp) .empty Γ { c with met := mark } e = .ok ⟨σ,t⟩ := by
+  have tables := here.rhsTables selected start run
+  have indices := here.rhsIndices selected start
+  have slots := here.rhsSlots selected start run
   obtain ⟨k,sp⟩ := e
   unfold RhsRaw at work
   split at work
@@ -129,8 +139,9 @@ theorem rhsRaw (space : EntrySpace c) (ms : MatchSpace c) (support : Quantified.
   · rename_i x arms h
     change k = .match_ x arms at h
     subst k
-    exact MatchRhs.rhsMatch ms.tags fresh ms.scope ⟨ms.unit,by omega⟩ skip run frame tables
-      indices slots seen read work
+    obtain ⟨depth',rfl⟩ : ∃ i, d = i+3 := ⟨d-3,by omega⟩
+    exact MatchRhs.Inputs.translateLet (scanDepth := 998) (d := depth') work selected here
+      start run frame seen (by omega) skip layout
   · rename_i bs block h
     change k = .quant .all bs block at h
     subst k
