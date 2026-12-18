@@ -251,6 +251,21 @@ structure GuardSite (c : Cx) (b z : St) (tail : SExpr) (site : Span) : Prop wher
       let policy := wantPolicy (wantAddress c site owner)
       CommittedInterval policy start b ∧ CommittedInterval policy z c.st
 
+/-- The two projections use the expression lane's registry directly.
+In particular there is no additional premise for constant assignments. -/
+theorem ordinaryTypeFrame (st : St)
+    (steps : ∀ u sp, Rules (typePolicy u sp) ⟨u,none,sp,none,none⟩) :
+    BodyExpr.OrdinaryFrame BodyExpr.ordinaryType st := by
+  intro g m w p u sp k sig registered direct
+  exact (steps u sp).typeSlot p sig registered direct
+
+theorem ordinaryWantFrame (st : St)
+    (steps : ∀ u sp, let r : Address := ⟨u,none,sp,none,none⟩
+      Rules (wantPolicy r) r) :
+    BodyExpr.OrdinaryFrame BodyExpr.ordinaryWant st := by
+  intro g m w p u sp k sig registered direct
+  exact wantFrame ((steps u sp).ordinary (p := p) sig registered direct)
+
 section CommittedGuard
 open BodyHistory
 open BodyHistory.Slots (quiet home Good statements blockSites growsVisit)
@@ -263,7 +278,7 @@ variable {g : Graph} {model : String} {history : BodyHistory.History g model c.s
 The direct-job premise never tests a generated body's spans. -/
 structure FallbackInputs {st : St} (history : BodyHistory.History g model st)
     (unit : Nat) (site : Span) : Prop where
-  signatures : RecordingFrame.Entries (quiet ⟨unit,none,site,none,none⟩) st
+  signatures : BodyExpr.Registry.SignatureSupport (quiet ⟨unit,none,site,none,none⟩) st
   registered : ∀ j f, f ∈ (Pass.items st j).map (·.2.2) →
     Good (quiet ⟨unit,none,site,none,none⟩ j) f.body
   direct : ∀ a ∈ history.visits, ∀ block, blockAt a = some block → Slots.generated a.job = false →

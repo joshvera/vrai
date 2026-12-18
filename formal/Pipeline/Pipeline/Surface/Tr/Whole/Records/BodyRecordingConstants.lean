@@ -1,5 +1,4 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingScope
-import Pipeline.Surface.Tr.Whole.Records.BodyConstantOrigin
 
 /-! F0019, #440. Constant assignments are checked after the type pass.
 Use the supplying unit and the actual scheduled expression. Keeping
@@ -8,54 +7,9 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.RecordingFrame
 open _root_.Surface
 open _root_.Surface.Check (St)
 open Slots (Address Good quiet)
-open BodyLayout.ConstantRows (Visits checkType checkValue valueSafe assignmentItem)
+open BodyLayout.ConstantRows (Visits checkType checkValue valueSafe)
 
-variable {policy : Policy} {r : Address} {s t st : St} {keys : List String}
-  {g : Graph} {m : String} {w : History g m st}
-
-/-- Only the values actually found in the committed table are checked. -/
-def AssignmentSources (r : Address) (st : St) : Prop :=
-  ∀ key row x, st.consts.get? key = some row → row.value = some x →
-    Good (quiet r row.valueUnit) x
-
-/-- Signature support already carries an assignment at its supplying
-site. Project it only when the constant pass needs that expression. -/
-theorem AssignmentSources.ofRegistry (p : Phases w)
-    (sig : BodyExpr.Registry.SignatureSupport (quiet r) st) :
-    AssignmentSources r p.declared := by
-  intro key row x found assigned
-  rw [← (Pass.intervals p).total.constants] at found
-  obtain ⟨_,item,mem,src⟩ := assignmentItem p found assigned
-  exact (sig _ _ mem).assignment src
-
-open Slots (child Paid weight sourceFns functions costItem sourceWeight fileRoom weight_nil Room)
-open BodyLimits.Occurrence (itemSites)
-
-/-- If a method pays for the unique occurrence, each assignment
-has a zero budget at that span. A keyed observation is inactive in
-the ordinary assignment pass. -/
-theorem AssignmentSources.ofCharge (p : Phases w) (inj : BodyLimits.SpanInjective st)
-    (spent : r.owner = none → 1 ≤ weight r.span (sourceFns st r.unit)) :
-    AssignmentSources r p.declared := by
-  intro key row x found assigned
-  rw [← (Pass.intervals p).total.constants] at found
-  obtain ⟨lt,item,mem,src⟩ := assignmentItem p found assigned
-  apply child.expr (d := checkDepth)
-  intro live
-  have unit : row.valueUnit = r.unit := live.1
-  have full : weight r.span (sourceFns st row.valueUnit) = 1 := by
-    apply Nat.le_antisymm (sourceWeight inj lt)
-    rw [unit]
-    exact spent live.2.symm
-  have paid : Paid (quiet r row.valueUnit) (itemSites item) (weight r.span (functions item)) := by
-    refine Paid.each costItem ?_ _ mem
-    intro _
-    change Room r.span _ (weight r.span (sourceFns st row.valueUnit))
-    rw [full]
-    exact fileRoom inj lt _
-  have zero := paid live
-  rw [show functions item = [] by cases src <;> rfl,weight_nil] at zero
-  exact (src.room zero).none Slots.growsVisit
+variable {policy : Policy} {r : Address} {s t : St} {keys : List String}
 
 private theorem typePass (ok : Passive policy)
     (ty : ∀ u key sp, Walks policy (quiet r u) (Check.constTy key sp))

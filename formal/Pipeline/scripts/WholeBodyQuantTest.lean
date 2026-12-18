@@ -1162,7 +1162,7 @@ theorem ordinaryPass {st : Check.St} {g : Graph} {m : String}
     {w : BodyHistory.History g m st} (p : Phases w) (u : Nat) (sp : Span)
     (rules : Rules (typePolicy u sp) ⟨u,none,sp,none,none⟩) :
     let k := quiet ⟨u,none,sp,none,none⟩
-    RecordingFrame.Entries k st →
+    BodyExpr.Registry.SignatureSupport k st →
     (∀ j f, f ∈ (Pass.items st j).map (·.2.2) → Good (k.home j) f.body) →
     (∀ v ∈ w.visits, ∀ q, blockAt v = some q → Slots.generated v.job = false →
       home v.job = k.key.unit → Slots.Apart k.key.span (bodySites q.item)) →
@@ -3024,7 +3024,8 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.start, ``BodyHistory.RecordingFrame.selectedEntries,
     ``BodyHistory.RecordingFrame.Walks.bind, ``BodyHistory.RecordingFrame.Rules.gaps,
     ``BodyHistory.RecordingFrame.Rules.ordinary, ``BodyHistory.RecordingFrame.Rules.selected,
-    ``ordinaryPass, ``resolvedWithoutBodies,
+    ``ordinaryPass, ``resolvedWithoutBodies, ``BodyHistory.RecordingFrame.Entries.ofRegistry,
+    ``ordinaryTypeFrame, ``ordinaryWantFrame,
     ``BodyHistory.RecordingFrame.Passive.change, ``BodyHistory.RecordingFrame.Sources.same,
     ``BodyHistory.RecordingFrame.Passive.pop, ``BodyHistory.RecordingFrame.Passive.output,
     ``BodyHistory.RecordingFrame.openVisit, ``BodyHistory.RecordingFrame.visits,
