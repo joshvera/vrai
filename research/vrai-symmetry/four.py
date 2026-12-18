@@ -3,11 +3,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from schedules import PANELS, POSITIONS, Json, expected_states
+from schedules import PANELS, POSITIONS, Json
 from verify import VALID, equal, replay
 
 
-def verify_four(bundle: Json, panel: str, order: str, driver: Path, fixture: Path) -> Json:
+def verify_four_raw(bundle: Json, panel: str, order: str, driver: Path, fixture: Path) -> None:
     hand = PANELS[panel]
     roots = panel == "Roots"
     raw = bundle["engine"]
@@ -16,11 +16,6 @@ def verify_four(bundle: Json, panel: str, order: str, driver: Path, fixture: Pat
     parents = [] if roots else [[0, 0], [1, 1]]
     equal([p["state"] for p in start["parents"]], parents, "context")
     equal(start["initial"], [[VALID, p, True] for p in parents], "context checks")
-    equal(bundle["drive"]["status"], "match", "drive")
-    actual = [e["state"] for e in bundle["events"]]
-    for state in actual:
-        state["provisional"].sort(key=lambda r: tuple(r["item"]["pos"][k] for k in ("outer", "inner")))
-    equal(actual, expected_states(panel, tuple(map(int, order))), "hand observations")
     deliveries = {int(s): d for s, d in zip(order, sent, strict=True)}
     first, lowest = {}, {}
     provisional = []
@@ -35,7 +30,8 @@ def verify_four(bundle: Json, panel: str, order: str, driver: Path, fixture: Pat
         fresh = key not in first
         equal(d["checks"], [[VALID, state, truth == "+"]] if fresh else [], "provisional check")
         if fresh:
-            (row,) = d["inserted"]
+            equal(len(d["inserted"]), 1, "inserted count")
+            row = d["inserted"][0]
             equal((row["pos"], row["state"], row["id"][0]), (d["pos"], state, outer), "insert")
             first[key] = row
             if truth == "!":
@@ -81,4 +77,3 @@ def verify_four(bundle: Json, panel: str, order: str, driver: Path, fixture: Pat
         bundle["witness_replay"] = replay(driver, fixture, False,
                                           None if roots else trace[0]["state"], trace[-1]["state"],
                                           "fail", trace[-1]["action"], trace[-1]["args"])
-    return actual[-1]["observed"]

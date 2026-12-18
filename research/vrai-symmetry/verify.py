@@ -6,14 +6,21 @@ import json
 from pathlib import Path
 import subprocess
 
-from schedules import Json, PANELS, expected_states, require
+from schedules import Json, PANELS, SLOTS, expected_states, require
 
 VALID = "State::valid"
+SLOT_IDS = {name: str(slot) for slot, name in SLOTS.items()}
+
+
+class Mismatch(ValueError):
+    def __init__(self, field: str, actual: object, want: object):
+        self.field = field
+        super().__init__(f"{field}: got {actual!r}, expected {want!r}")
 
 
 def equal(actual: object, want: object, field: str) -> None:
     if actual != want:
-        raise ValueError(f"{field}: got {actual!r}, expected {want!r}")
+        raise Mismatch(field, actual, want)
 
 
 def differences(want: object, got: object, path: str) -> list[str]:
@@ -42,20 +49,23 @@ def replay(driver: Path, fixture: Path, symmetric: bool, source: list | None, ta
     return {"input": edge, **report}
 
 
-def verify(bundle: Json, panel: str, order: str, lost: bool, driver: Path, fixture: Path) -> Json:
+def verify_pair_raw(bundle: Json, panel: str, order: str, driver: Path, fixture: Path) -> None:
     raw = bundle["engine"]
-    start, first, second, finish = raw[:4]
+    start, first, second, finish, inspect = raw
     symmetric = panel in ("BothBad", "BothGood")
     equal(start["group"], [["Tag", [[1, 0]]]] if symmetric else [], "nonidentity group")
     equal(start["view"], None if symmetric else "State::key", "view")
     parents = start["parents"]
     context = [[0, 0], [1, 0] if symmetric else [2 if panel == "Seen" else 1, 1]]
     equal([p["state"] for p in parents], context, "parents")
-    require(parents[0]["id"] != parents[1]["id"], "one parent")
+    equal(parents[0]["id"] != parents[1]["id"], True, "distinct parents")
     if panel == "Seen":
         equal(parents[1]["pos"], [1, 0], "earlier KB initial position")
     equal(start["initial"], [[VALID, p, True] for p in context], "real initial checks")
 
+    snapshot = finish["barrier"]
+    equal(snapshot["parents"], parents, "prior after keep")
+    equal(inspect, snapshot, "inspection")
     hand = PANELS[panel]
     deliveries = {int(s): d for s, d in zip(order, [first, second], strict=True)}
     if symmetric:
@@ -64,7 +74,7 @@ def verify(bundle: Json, panel: str, order: str, lost: bool, driver: Path, fixtu
         ka, kb = deliveries[3]["state"], deliveries[9]["state"]
         swap = start["group"][0][1][0]
         equal([ka[0], swap[ka[1]]], kb, "whole-state permutation")
-        require(ka != kb, "trivial orbit")
+        equal(ka != kb, True, "nontrivial orbit")
         least = min(ka, kb)
         bundle["orbit"] = {"identity": [0, 1], "swap": swap, "KA": ka, "KB": kb, "least": least}
     ids: dict[int, list] = {}
@@ -85,7 +95,8 @@ def verify(bundle: Json, panel: str, order: str, lost: bool, driver: Path, fixtu
         fresh = (slot == 9 if panel == "Seen" else panel == "Separate" or d is first)
         equal(d["checks"], [[VALID, state, held]] if fresh else [], "provisional")
         if fresh:
-            (row,) = d["inserted"]
+            equal(len(d["inserted"]), 1, "inserted count")
+            row = d["inserted"][0]
             equal((row["state"], row["pos"]), (state, [p, 0]), "insertion")
             ids[slot] = row["id"]
             equal(ids[slot][0], p, "inserting worker")
@@ -100,16 +111,14 @@ def verify(bundle: Json, panel: str, order: str, lost: bool, driver: Path, fixtu
         else:
             equal(d["lowered"], [], "unexpected replacement")
     bundle["ordered_yields"] = [edges[3], edges[9]]
-    snapshot = finish["barrier"]
-    equal(snapshot["parents"], parents, "prior after keep")
     equal(finish["rechecks"], [[VALID, [2, 0], hand.columns[3][2] == "+"]]
-          if replaced and not lost else [], "winner recheck")
+          if replaced else [], "winner recheck")
     rows = snapshot["rows"]
     equal(len(rows), len(hand.frontier), "published count")
     final_failures = []
     for slot, row in zip(hand.frontier, rows, strict=True):
         ident = ids[9 if replaced else slot]
-        target = deliveries[9 if lost else slot]["state"]
+        target = deliveries[slot]["state"]
         equal(row, {"id": ident, "pos": deliveries[slot]["pos"], "state": target}, "stored row")
         if hand.columns[slot][2] == "!":
             final_failures.append([ident, VALID])
@@ -119,30 +128,102 @@ def verify(bundle: Json, panel: str, order: str, lost: bool, driver: Path, fixtu
         equal(problem, None, "unexpected problem")
     else:
         edge = deliveries[hand.witness]
-        child = deliveries[9]["state"] if lost else edge["state"]
+        child = edge["state"]
         equal(problem, {"name": VALID, "trace": [
             {"action": None, "args": [], "state": edge["parent"]},
             {"action": "State::next", "args": [], "state": child}]}, "actual problem")
         parent, step = problem["trace"]
         bundle["witness_replay"] = replay(driver, fixture, symmetric, parent["state"], step["state"],
-                                          "impossible" if lost else "fail", step["action"], step["args"])
-    expected = expected_states(panel, tuple(map(int, order)))
+                                          "fail", step["action"], step["args"])
+
+
+def delivery_order(bundle: Json, panel: str) -> str:
+    """Bind the oracle's last request to its step. Only the engine may drain."""
+    report = bundle["drive"]
+    requests = bundle["requests"]
+    pending = [SLOTS[k] for k in sorted(PANELS[panel].columns)]
+    finish = len(pending) + 2
+    last = finish + 1
+    if report["status"] == "match":
+        step = report.get("steps")
+        require(type(step) is int and step == last, "match must reach inspect")
+    else:
+        require(report["status"] in ("rejected", "unmodelled"), "missing semantic verdict")
+        step = report.get("step")
+        require(type(step) is int and 1 <= step <= last, "invalid rejection step")
+
+    require(isinstance(requests, list) and len(requests) == step + 1, "request prefix length")
+    require(requests[0] == {"init": True} and requests[0]["init"] is True and
+            requests[1] == {"action": "State::begin_level", "args": [panel]},
+            "request prefix must initialize and begin the panel")
+    delivered = []
+    for request in requests[2:finish]:
+        choices = [s for s in pending if request == {"action": "State::discover", "args": [s]}]
+        require(len(choices) == 1, "request prefix must discover a pending slot")
+        delivered.append(choices[0])
+        pending.remove(choices[0])
+    terminal = [{"action": "State::finish_level", "args": []},
+                {"action": "State::inspect", "args": []}]
+    ending = requests[finish:]
+    require(ending == terminal[:len(ending)], "request prefix ending")
+    drain = pending + ["finish", "inspect"][len(ending):]
+    require(bundle.get("drain") == drain, "expected canonical drain after last request")
+    require(len(bundle["engine"]) == last, "incomplete raw session")
+
+    # Init has no action. An unmodelled request has no projected event.
     events = bundle["events"]
+    require(len(events) == len(requests) - int(report["status"] == "unmodelled"),
+            "projected request prefix length")
+    for i, event in enumerate(events):
+        action = {k: v for k, v in event.items() if k != "state"}
+        require(action == (requests[i] if i else {}), f"event differs from request at step {i}")
+    return "".join(SLOT_IDS[slot] for slot in delivered + pending)
+
+
+def verify(bundle: Json, panel: str, driver: Path, fixture: Path) -> str:
+    """Check the complete raw session first, independently of the oracle prefix."""
+    from four import verify_four_raw
+
+    order = delivery_order(bundle, panel)
+    raw_check = verify_four_raw if len(order) == 4 else verify_pair_raw
+    try:
+        raw_check(bundle, panel, order, driver, fixture)
+    except Mismatch as mismatch:
+        bundle["hand"] = {"status": "rejected", "field": mismatch.field, "reason": str(mismatch)}
+    except (KeyError, IndexError, TypeError, ValueError) as error:
+        # Malformed raw evidence is not a hand-table discrepancy. Preserve the
+        # independently obtained oracle verdict without converting an exception.
+        bundle["hand"] = {"status": "unresolved", "error": type(error).__name__, "reason": str(error)}
+    else:
+        bundle["hand"] = {"status": "match"}
+
+    bundle["projected_differences"] = projected_differences(
+        panel, order, bundle["events"], bundle["drive"])
+    return order
+
+
+def projected_differences(panel: str, order: str, events: list[Json], report: Json) -> list[str]:
+    """Compare just the projected prefix. This makes no claim about a raw session."""
+    expected = expected_states(panel, tuple(map(int, order)))
     actual = copy.deepcopy([event["state"] for event in events])
     for state in actual:
-        state["provisional"].sort(key=lambda row: row["item"]["pos"]["outer"])
-    if lost:
-        equal(bundle["drive"]["status"], "rejected", "M2 rejection")
-        equal([json.loads(line) for line in bundle["drive"]["trace"].splitlines()], events,
-              "minimal rejected prefix")
-        equal(len(raw), 4, "stop at finish")
-        equal(actual[:-1], expected[:4], "unchanged prefix")
-        delta = differences(expected[4], actual[-1], "finish_level")
-        equal(delta, [f"finish_level.batch.result.{field}[0].item.rep: A -> B"
-                      for field in ("frontier", "witness")], "M2 differences")
-        bundle["first_difference"] = delta[0]
+        state["provisional"].sort(key=lambda row: tuple(row["item"]["pos"][k]
+                                                       for k in ("outer", "inner")))
+    if report["status"] == "match":
+        equal(len(actual), len(expected), "complete projected trace")
     else:
-        equal(bundle["drive"]["status"], "match", "drive")
-        equal(raw[4:], [snapshot], "inspection")
-        equal(actual, expected, "full observations against hand answers")
-    return actual[-1]["observed"]
+        require(report["status"] in ("rejected", "unmodelled"), "missing semantic verdict")
+        equal([json.loads(line) for line in report["trace"].splitlines()],
+              events, "oracle prefix")
+        equal(len(actual), report["step"] + int(report["status"] == "rejected"), "prefix length")
+    return [
+        diff for i, state in enumerate(actual)
+        for diff in differences(expected[i], state, f"step[{i}]")
+    ]
+
+
+def matched_answer(bundle: Json) -> Json:
+    equal(bundle["drive"]["status"], "match", "drive")
+    equal(bundle["hand"], {"status": "match"}, "raw hand table")
+    equal(bundle["projected_differences"], [], "full observations against hand answers")
+    return bundle["events"][-1]["state"]["observed"]

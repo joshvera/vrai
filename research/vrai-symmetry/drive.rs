@@ -13,15 +13,21 @@ use spock_trace::{
 struct Batch {
     panel: String,
     slots: Vec<&'static str>,
-    state: Value,
+    state: Result<Value, DriverError>,
 }
 
-fn exchange(request: Value) -> Value {
-    println!("{request}");
-    io::stdout().flush().unwrap();
+fn exchange(request: Value) -> Result<Value, DriverError> {
+    let broken = |err: io::Error| DriverError::Broken(err.to_string());
+    writeln!(io::stdout(), "{request}").map_err(broken)?;
+    io::stdout().flush().map_err(broken)?;
     let mut line = String::new();
-    io::stdin().read_line(&mut line).unwrap();
-    serde_json::from_str(&line).expect("full adapter observation")
+    io::stdin().read_line(&mut line).map_err(broken)?;
+    let reply: Value = serde_json::from_str(&line)
+        .map_err(|err| DriverError::Broken(err.to_string()))?;
+    if let Some(detail) = reply.get("unmodelled") {
+        return Err(DriverError::Unmodelled(detail.to_string()));
+    }
+    Ok(reply)
 }
 
 impl Adapter for Batch {
@@ -40,7 +46,7 @@ impl Adapter for Batch {
     }
 
     fn observe(&self) -> Result<Value, DriverError> {
-        Ok(self.state.clone())
+        self.state.clone()
     }
 }
 
@@ -76,13 +82,15 @@ fn replay(fixture: &str) {
     println!("{}", json!({"verdict": verdict, "path": path}));
 }
 
-fn main() {
+fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args().collect();
     if args[1] == "expect" {
-        return expectation(&args[2], &args[3]);
+        expectation(&args[2], &args[3]);
+        return Ok(());
     }
     if args[1] == "edge" {
-        return replay(&args[2]);
+        replay(&args[2]);
+        return Ok(());
     }
     let spec = &args[1];
     let program = spock_types::load(spec, &std::fs::read_to_string(spec).unwrap(), None).unwrap();
@@ -125,23 +133,40 @@ fn main() {
                    "unsupported":r.unsupported, "stutters":r.coverage.stutters,
                    "fields":r.coverage.observed_fields, "actions":r.taken})
         }
-        Err(f) => {
-            assert_eq!(f.failure, Failure::Conformance, "{f}");
-            assert_eq!(f.step, 4, "{f}");
-            assert_eq!(f.rejected.as_ref().unwrap().line, Some(5), "{f}");
-            let (prefix, _) = f.trace.rsplit_once('\n').unwrap();
-            let before = check_str(spec, None, prefix).unwrap();
-            assert_eq!((before.lines, before.stutters), (4, 0));
-            let again = check_str(spec, None, &f.trace).unwrap_err();
-            assert_eq!(again.line, Some(5));
-            let events = spock_types::trace(&program, "rejected.jsonl", &f.trace).unwrap();
-            let replayed = spock_engine::validate(&program, &events, &trace::Options::default());
-            assert!(matches!(replayed.outcome, trace::Outcome::Diverges { at: 4, .. }));
-            json!({"status":"rejected", "step":f.step, "message":f.message,
-                   "trace":f.trace, "replay":again.to_string()})
-        }
+        Err(f) => match &f.failure {
+            Failure::Runtime(DriverError::Unmodelled(detail)) => {
+                let reason: Value = serde_json::from_str(detail)
+                    .map_err(|err| format!("invalid rejection: {err}"))?;
+                if reason["step"] != f.step || !reason["field"].is_string()
+                    || !reason["reason"].is_string() || reason.get("raw").is_none()
+                {
+                    return Err("incomplete or misaligned rejection".into());
+                }
+                json!({"status":"unmodelled", "step":f.step, "field":reason["field"],
+                       "raw":reason["raw"], "reason":reason["reason"], "trace":f.trace})
+            }
+            Failure::Conformance => {
+                let at = f.step as usize;
+                if let Some((prefix, _)) = f.trace.rsplit_once('\n') {
+                    let before = check_str(spec, None, prefix).map_err(|err| err.to_string())?;
+                    assert_eq!(before.lines, at);
+                    assert_eq!(before.stutters, 0);
+                }
+                let Err(again) = check_str(spec, None, &f.trace) else {
+                    return Err("rejected trace passed replay".into());
+                };
+                assert_eq!(again.line, Some(f.step + 1));
+                let events = spock_types::trace(&program, "rejected.jsonl", &f.trace)
+                    .map_err(|_| "invalid rejected trace")?;
+                let replayed = spock_engine::validate(&program, &events, &trace::Options::default());
+                assert!(matches!(replayed.outcome, trace::Outcome::Diverges { at: n, .. } if n == at));
+                json!({"status":"rejected", "step":f.step, "trace":f.trace})
+            }
+            _ => return Err(f.to_string()),
+        },
     };
     println!("{}", json!({"drive":evidence}));
+    Ok(())
 }
 
 // Reproduce the entire one-worker result on the pinned reference engine.
