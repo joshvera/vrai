@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 144
+# F0019 expression induction, #440 checkpoint 145
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 145, struct and named constructor operands
+
+`structOperands` uses the checker's field loop in each branch.
+Shorthand goes directly to path lookup. Explicit fields and a
+struct update's base call the expression checker. The constructor
+branch rejects a spread and records its resolved name. There are
+22 open obligations.
 
 ### Checkpoint 144, path resolution
 

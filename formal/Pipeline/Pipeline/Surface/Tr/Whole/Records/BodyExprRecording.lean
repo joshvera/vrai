@@ -330,4 +330,114 @@ theorem pathReference {p pos w}
     unfold Check.scopedPath Check.usedCtor Check.lookup
     recording_pattern
 
+/-- Both named constructor and struct loops take shorthand through
+pathExprAt. Only explicit fields and a struct update's base go through
+exprAt. The shorthand check consumes no outer expression fuel. -/
+theorem structOperands {p ts fields base pos w}
+    (ih : Below pol k.key n) (ok : Passive pol) (values : ValueRules pol k.key)
+    (src : Good k (_root_.Surface.Expr.mk (.struct p ts fields base) pos)) :
+    Walks pol k (Check.exprBodyAt (n+1) (.mk (.struct p ts fields base) pos) w) := by
+  obtain ⟨_,types,rows,spread⟩ := src.ofExpr.takeExprKind_struct
+  rw [Check.exprBodyAt.eq_def]
+  dsimp only [_root_.Surface.Expr.k,_root_.Surface.Expr.sp]
+  cases n with
+  | zero => rw [Check.structExprAt.eq_def]; exact Walks.failure _
+  | succ d =>
+    rw [Check.structExprAt.eq_def]
+    dsimp -zeta only
+    extract_lets expr path resolve field selfName given ctor literal lookup
+    have row : ∀ x ∈ fields, ∀ ty, Walks pol k (field x.1 x.2 ty) := by
+      rintro ⟨name,value⟩ mem ty
+      cases value with
+      | some e => exact ih.expression values k.mode d (by omega) _ _ (rows _ mem).fieldRow.unsome
+      | none =>
+        have short := pathReference (k := k) (p := ⟨[name],name.span⟩) (pos := name.span)
+          (w := some ty) (n := d)
+          (fun mode i le => ih mode i (by omega)) ok values
+        rw [Check.exprBodyAt.eq_def] at short
+        dsimp only [_root_.Surface.Expr.k] at short
+        apply Walks.bind short
+        intro _
+        apply Walks.bind (Walks.expectTy _ _ _)
+        intro _; exact Walks.pure _
+    -- Constructor lookup rejects a spread before the field loop.
+    have fallback : Walks pol k (ctor ()) := by
+      unfold ctor
+      apply Walks.bind (Below.constructorAt (k := k) ih ok values d (by omega) _ _)
+      intro _
+      split
+      case h_2 => exact Walks.failure _
+      dsimp only
+      split
+      · intro _ _ _ run; contradiction
+      apply Walks.bind
+      · apply Walks.fromEmpty
+        intro start
+        recording_pattern
+      intro _
+      apply Walks.bind
+      · apply Walks.loop
+        intro x mem acc
+        split
+        · split
+          · intro _ _ _ run; contradiction
+          apply Walks.bind (row _ mem _)
+          intro _; exact Walks.pure _
+        · intro _ _ _ run; contradiction
+      intro _
+      split
+      · intro _ _ _ run; contradiction
+      apply Walks.bind (nameRecord ok _ _)
+      intro _; exact Walks.pure _
+    have resolved : ∀ x, Walks pol k (literal x) := by
+      intro x
+      unfold literal
+      split
+      case h_2 => exact fallback
+      apply Walks.bind
+      · apply Walks.fromEmpty
+        intro start
+        recording_pattern
+      intro _
+      split
+      case h_2 => exact fallback
+      apply Walks.bind
+      · apply Walks.loop
+        intro x mem acc
+        dsimp only
+        split
+        · split
+          · intro _ _ _ run; contradiction
+          apply Walks.bind (row _ mem _)
+          intro _; exact Walks.pure _
+        · unfold Check.derivedField
+          apply Walks.fromEmpty
+          intro start
+          recording_pattern
+      intro _
+      split
+      · apply Walks.bind (ih.expression values k.mode d (by omega) _ _ spread.unsome)
+        intro _; exact Walks.pure _
+      · dsimp only
+        split
+        · intro _ _ _ run; contradiction
+        · exact Walks.pure _
+    have named : ∀ x, Walks pol k (lookup x) := by
+      intro x
+      apply Walks.fromEmpty
+      intro start
+      have dst : ∀ i, Lexical.Keeps (RecordingFrame.Prefix pol k start) (literal i) :=
+        fun i => (resolved i).extend
+      have inst : ∀ key, Lexical.Keeps (RecordingFrame.Prefix pol k start)
+          (Check.instGenericAt d key ts p.span) :=
+        fun _ => (Below.genericAt (k := k) ih ok values d (by omega) _ _ _ types).extend
+      unfold lookup Check.scopedPath
+      recording_pattern
+    clear_value selfName
+    apply Walks.fromEmpty
+    intro start
+    have enter : ∀ i, Lexical.Keeps (RecordingFrame.Prefix pol k start) (lookup i) :=
+      fun i => (named i).extend
+    recording_pattern
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.Ordinary
