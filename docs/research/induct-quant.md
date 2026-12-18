@@ -1,5 +1,24 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 27, arithmetic operand visits
+
+[BodyQuantArithmetic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantArithmetic.lean)
+derives both operand visits from the scan of an addition, multiplication,
+division or remainder. After any parent coercion, each operand gets the
+same allowance minus three at one smaller scan depth. The saved unit,
+owner and annotation context stay in scope. A successful fixed-width
+literal site can bypass a value visit, so both ordinary width reads
+are explicit. Two plain literal operands now discharge the endpoint
+without an extra fuel premise.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+derive a range with a literal lower bound and a sum as the upper bound.
+Three units fail at the first ordinary operand. Making only the first
+literal fixed-width moves the failure to the second. Two fixed-width
+literals fit at three units without a recursive value visit. Ordinary
+literals need four units, or five with a parent coercion. The audits
+cover 234 local results and four integration results.
+
 ## Checkpoint 26, computed endpoint children
 
 [BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)

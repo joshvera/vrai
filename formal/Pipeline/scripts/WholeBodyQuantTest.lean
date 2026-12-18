@@ -1,6 +1,7 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantParent
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantArithmetic
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantLiterals
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantLookup
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantMethods
@@ -128,30 +129,23 @@ theorem sharedEndpointRange {a : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
   intro lit plain keep
   exact scannedRange rfl seen seen (w.input lit plain keep) (w.input lit plain keep)
 
-/-- A computed bound can use both literal translations under the
-saved owner, without assuming a translation of the sum. -/
-theorem sumEndpointInput {base c : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
-    {key : String} {x y : SExpr} {u d k : Nat} {pos : Span} {adj : Bool}
-    (w : EndpointWrite c key (.mk (.binary .add x y) pos) u adj)
-    (state : c.st = base.st)
-    (plain : (endpointCx c key u).wantAtRec u pos = none)
-    (left : PlainEndpoint (endpointCx c key u) x)
-    (right : PlainEndpoint (endpointCx c key u) y) :
-    EndpointInput d (k+8) Φ Γ base c key := by
-  apply w.computed state (by intro i sp h; cases h)
-  intro check _ σ layout
-  obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr check
-  cases Option.some.inj ((trace.intLayout (st := c.st)).symm.trans layout)
-  obtain ⟨a,lhs⟩ := left.term (Φ := Φ) (Γ := Γ) (k := k)
-  obtain ⟨b,rhs⟩ := right.term (Φ := Φ) (Γ := Γ) (k := k)
-  have no : (bvAt (endpointCx c key u) x.sp <|> bvAt (endpointCx c key u) y.sp) = none := by
-    rw [left.2.2,right.2.2]
-    rfl
-  change (endpointCx c key u).wantAtRec (endpointCx c key u).unit pos = none at plain
-  change ∃ v, tr (k+4) Φ Γ (endpointCx c key u) _ = .ok ⟨.int,v⟩
-  rw [tr,plain,trBinary]
-  simp only [no,lhs,rhs]
-  exact ⟨_,rfl⟩
+/-- A literal lower bound and the sum of two literals at the upper
+bound discharge a range of any successfully scanned size. -/
+theorem sumEndpointInput {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : TyEnv}
+    {lo hi : String} {e x y : SExpr} {u v d n count : Nat} {pos s : Span} {adj flag : Bool}
+    (size : BodyLimits.sizeOfDomain (domainWalk d) a s n .typeDom (.range lo hi) = .ok count)
+    (low : EndpointWrite a lo e v flag)
+    (literal : Check.untypedLiteral e = true)
+    (read : (endpointCx a lo v).wantAtRec v e.sp = none)
+    (keep : BodyStmt.TypeWrite.Survives (endpointCx a lo v) low.after e.sp)
+    (high : EndpointWrite a hi (.mk (.binary .add x y) pos) u adj)
+    (plain : (endpointCx a hi u).wantAtRec u pos = none)
+    (left : PlainEndpoint (endpointCx a hi u) x)
+    (right : PlainEndpoint (endpointCx a hi u) y) :
+    ∃ t, typeDom n Φ Γ a (.range lo hi) = .ok ⟨.set .int,t⟩ := by
+  obtain ⟨lower,upper⟩ := rangeVisits size
+  exact scannedRange rfl lower upper (low.input literal read keep)
+    (high.literalArithmetic rfl .add plain left right)
 
 namespace ScanExample
 
@@ -333,6 +327,23 @@ private def plainBound (c : Cx) (e : SExpr) : Bool :=
   let .ok (.int 7) := TypedTLA.evalM elabCfg .empty (fun _ => none) v.e
     | throw <| IO.userError "the sum changed before exclusion"
   IO.println "Verified computed integer endpoint fuel"
+  let walk := fun (s : Check.St) depth fuel =>
+    domainWalk depth (boundScope { ctx with st := s } j 1) fuel sum
+  let .error ⟨.limit .bodyFuel,1,"Sum",⟨91,92⟩,_⟩ := walk st 2 3
+    | throw <| IO.userError "short scan missed the first ordinary operand"
+  let .ok () := walk st 2 4 | throw <| IO.userError "four units did not cover both operands"
+  let .error ⟨.limit .bodyFuel,1,"Sum",⟨91,92⟩,_⟩ := walk st 1 4
+    | throw <| IO.userError "ordinary operand was not visited at the next depth"
+  let coerced := { st with monoWant := st.monoWant.insert ("Sum",1,91,96) .nat }
+  let .error ⟨.limit .bodyFuel,1,"Sum",⟨91,92⟩,_⟩ := walk coerced 2 4
+    | throw <| IO.userError "parent coercion did not reduce operand fuel"
+  let .ok () := walk coerced 2 5 | throw <| IO.userError "parent coercion was charged twice"
+  let bits := { st with monoTy := st.monoTy.insert ("Sum",1,91,92) (.bv false 8) }
+  let .error ⟨.limit .bodyFuel,1,"Sum",⟨95,96⟩,_⟩ := walk bits 2 3
+    | throw <| IO.userError "immediate left literal hid the short right operand"
+  let both := { bits with monoTy := bits.monoTy.insert ("Sum",1,95,96) (.bv false 8) }
+  let .ok () := walk both 1 3 | throw <| IO.userError "immediate literals required a value visit"
+  IO.println "Verified arithmetic operand visits and width shortcuts"
 
 private def sumDomain (ty : Check.Ty) : Except BodyLimits.Problem Bool :=
   let st := { ctx.st with tyAt := ctx.st.tyAt.insert (0,14,15) ty }
@@ -1092,6 +1103,7 @@ theorem tupleValueContexts :
     ``scannedChildren, ``scannedBoolean, ``tupleAliasShadow, ``booleanScan,
     ``PatternTrail.refl, ``patternLookup, ``domainScans, ``scanAtPrefix,
     ``PlainEndpoint.term, ``EndpointInput.term, ``literalRangeSets,
+    ``arithmeticVisits, ``EndpointWrite.literalArithmetic,
     ``EndpointWrite.computed, ``sumEndpointInput,
     ``endpointWrite, ``EndpointWrite.plain, ``EndpointWrite.input, ``sharedEndpointRange,
     ``powersetDomain, ``mapTypeDomain, ``scannedTypeDomain, ``mapRangeSets,
