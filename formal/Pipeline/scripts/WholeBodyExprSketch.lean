@@ -218,14 +218,10 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       exact ⟨_,rawLayout,inputs.translate plain (collectionRead read)⟩
   | quant => sorry -- [quantifierBlock] quantified block induction and bound owner identity
   | struct p args gs base =>
-    have work : (Pending c r.ty (.struct p args gs base) →
-        ∃ a, tr (n+1) Φ Γ c (.mk (.struct p args gs base) s) = .ok ⟨target,a⟩) ∧
-        (¬ Pending c r.ty (.struct p args gs base) → RowWork z n c s r.ty target gs base) := by
-      sorry -- [recordFields] variants, shorthand, declaration origin and unlisted owner rows
     refine ⟨target,rawLayout,?_⟩
     by_cases pending : Pending c r.ty (.struct p args gs base)
-    · exact work.1 pending
-    refine reached.recordTerm go history plain pending ?_ (work.2 pending)
+    · sorry -- [recordFields] variants and shorthand fields
+    refine reached.recordTerm go history plain pending ?_ reached.rowWork
     intro _ _ j a e t k path
     exact atScope _
   | if_ test yes tail =>

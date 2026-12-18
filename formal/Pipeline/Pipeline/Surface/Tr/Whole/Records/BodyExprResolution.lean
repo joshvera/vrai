@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprCases
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCoverage
 import Pipeline.Surface.Tr.Whole.Records.BodyGenericCall
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueTables
@@ -1202,5 +1203,20 @@ theorem fieldOwner (selected : BodyLimits.roots st = .ok rs)
     split
     · exact ResFrame.specialized note active (by assumption) own
     · exact ResFrame.ordinary note active (Bool.eq_false_iff.mpr (by assumption))
+
+/-- The final table supplies the declaration. The body interval
+supplies stability even for generic rows absent from the registries. -/
+theorem BodyUse.rowWork {i p args gs base s r u y Φ Γ τ}
+    (here : BodyUse rs (i+1) b (.mk (.struct p args gs base) s) w r u y z (n+1) Φ Γ c τ) :
+    RowWork u n c s r.ty τ gs base := by
+  intro k id name fs ts _ _ _ layout _
+  obtain ⟨_,_,checked⟩ := here.path.checkedModel
+  obtain ⟨h⟩ := BodyHistory.checkedHistory checked
+  have rows := BodyRecords.checkedPublications h
+  rw [← here.finalState] at rows
+  refine ⟨FieldsBuilt.published b (rows.record layout.decl),?_⟩
+  intro owner _ _ bound
+  rw [here.finalState]
+  exact (here.path.afterExit here.selected here.finish.body).toTables.rows owner bound
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
