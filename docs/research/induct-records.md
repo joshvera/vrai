@@ -2369,6 +2369,10 @@ Property checking uses the fresh formula body. A path selects the formula kind a
 
 ModelCheck.members supplies actual membership for each iteration, so the source of an expression follows from the checked setting. It covers the history argument loop and both fairness loops, including the refinement counter. The control uses a two-item fairness list in a refinement.
 
+## Checkpoint 194
+
+The property loop carries each accumulated ModelInfo to the next check, including its property count. It uses the existing property proof under the same fresh body and follows the nested probability and past-time restrictions before appending each label. Connecting this loop to the enclosing lowerModel run remains open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

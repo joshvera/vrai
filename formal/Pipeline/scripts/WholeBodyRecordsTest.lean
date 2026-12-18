@@ -1412,6 +1412,17 @@ example {u j sp ty count a b loc} {s t : Check.St} (h : ModelInputs u sp s j)
     (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none :=
   ((refinementFairnessList src ty).preserve run nd h).initial.protectedSite
 
+-- A later lookup reads the registrations after both properties.
+open BodyHistory.Slots in
+example {u j sp a b loc ty info out key item fair unit} {s t : Check.St}
+    (h : ModelInputs u sp s j)
+    (src : Good ((ordinaryName u sp).home j) (_root_.Surface.Expr.mk (.seq [a,b]) loc))
+    (run : (propertyLoop (.mk (.seq [a,b]) loc) ty info).run s = .ok (out,t))
+    (nd : t.callableOrder.Nodup)
+    (found : t.callables.get? key = some (.formula item fair unit)) :
+    Good ((ordinaryName u sp).home unit) item.body :=
+  ((modelProperties src ty info).preserve run nd h).formulas _ _ _ _ found
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3202,6 +3213,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ModelCheck.withBody, ``modelFairnessBody,
     ``modelProperty,
     ``ModelCheck.members, ``modelFairnessList, ``refinementFairnessList,
+    ``modelProperties,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

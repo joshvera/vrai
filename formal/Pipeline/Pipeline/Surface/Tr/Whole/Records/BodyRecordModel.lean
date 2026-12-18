@@ -787,9 +787,8 @@ theorem modelFairnessBody {e : SExpr} (src : Good ((ordinaryName u sp).home j) e
 
 /-- A named property must resolve to a formula. Other properties are
 checked inline using the model's current property count for the label. -/
-theorem modelProperty {e : SExpr} (src : Good ((ordinaryName u sp).home j) e)
-    (ty) (count : Nat) :
-    ModelCheck u sp j (Check.withBody (Check.freshBody .formula) do
+def propertyAt (e : SExpr) (ty : Check.Ty) (count : Nat) : M (String × Check.T) :=
+  Check.withBody (Check.freshBody .formula) do
       match e.k with
       | .path p => match (← get).callables.get? (← Check.qualify p) with
         | some (.formula item fairness unit) =>
@@ -798,7 +797,11 @@ theorem modelProperty {e : SExpr} (src : Good ((ordinaryName u sp).home j) e)
           pure (Check.pathText p, f)
         | some (.fn ..) => Check.err e.sp s!"{Check.pathText p} is a predicate; a property is a fn to `Temporal` or `Fairness`"
         | _ => Check.err e.sp s!"{Check.pathText p} isn't a function to `Temporal` or `Fairness`"
-      | _ => pure (s!"property {count + 1}", ← Check.temporal e ty 0 false none)) := by
+      | _ => pure (s!"property {count + 1}", ← Check.temporal e ty 0 false none)
+
+theorem modelProperty {e : SExpr} (src : Good ((ordinaryName u sp).home j) e)
+    (ty) (count : Nat) : ModelCheck u sp j (propertyAt e ty count) := by
+  unfold propertyAt
   apply ModelCheck.withBody
   split
   · constructor
@@ -856,5 +859,29 @@ theorem refinementFairnessList {settings : List (String × SExpr)}
     exact modelPure _
   intro _
   exact modelPure _
+
+def propertyLoop (v : SExpr) (ty : Check.Ty) (info : Check.ModelInfo) :=
+  forIn (Check.listOf v) info fun e info => do
+    let (name, formula) ← propertyAt e ty info.properties.length
+    if formula.subformulas.tail.any (fun | .prob => true | _ => false) then
+      Check.err e.sp "a probability assertion must be the whole property"
+    match formula with
+    | .branch | .always .past => pure ()
+    | _ =>
+      if formula.subformulas.any Check.T.isPast then
+        Check.err e.sp "past-time predicates need a whole property of the form always(history)"
+    pure (.yield {info with properties := info.properties ++ [name]})
+
+theorem modelProperties {v : SExpr} (src : Good ((ordinaryName u sp).home j) v) (ty info) :
+    ModelCheck u sp j (propertyLoop v ty info) := by
+  unfold propertyLoop
+  apply ModelCheck.members
+  intro e mem acc
+  apply ModelCheck.bind (modelProperty (Good.listOf src e mem) ty acc.properties.length)
+  rintro ⟨name,formula⟩
+  apply modelIf
+  · exact modelError
+  split
+  all_goals repeat' first | exact modelError | exact modelPure _ | apply modelIf
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
