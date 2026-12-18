@@ -50,17 +50,7 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
   | .map xs => ∀ {κ υ}, σ = .map κ υ →
       RowChildren 999 { c with met := mark } Γ (n-1) (d-3) b xs
         (BodyExpr.mapWants w).1 (BodyExpr.mapWants w).2 κ υ
-  | .binary op l r =>
-    if BodyExpr.Paired op l then Binary.PairChildren { c with met := mark } Γ (n-2) (d-6) b l r
-    else if BodyExpr.Logical op ∨ BodyExpr.Arithmetic op then
-      Binary.ChainChildren { c with met := mark } Γ n (d-4) b op l r e.sp σ
-    else if Binary.Equality op then
-      Binary.EqualityChildren { c with met := mark } Γ (n-2) (d-6) b l r
-    else if op = .le then
-      Binary.OrderChildren { c with met := mark } Γ (n-2) (d-6) b l r
-    else if BodyLayout.Operand.Chain.Typed op then
-      Binary.Fold.TypedChildren { c with met := mark } Γ n (d-5) op w b l r e.sp
-    else Binary.Member.Inputs { c with met := mark } Γ (n-2) (d-4) b l r
+  | .binary op l r => Binary.Inputs 999 { c with met := mark } Γ n d b op l r e.sp w σ
   | .index x key => IndexChildren 999 { c with met := mark } Γ (n-1) (d-3) b x key
   | .field x f => Fields.Inputs { c with met := mark } Γ n (d-3) b x f σ
   | .component x _ _ => EntryChild { c with met := mark } Γ (n-1) (d-3) b x none
@@ -126,21 +116,7 @@ theorem rhsRaw (tags : MatchRhs.Tags.Valid c.st) (space : EntrySpace c)
   · rename_i op l r h
     change k = .binary op l r at h
     subst k
-    split at work
-    · exact Binary.rhsPair (by assumption) fresh skip run frame seen layout work
-    · split at work
-      · exact Binary.rhsChain (by assumption) (by assumption) fresh skip run frame seen layout work
-      · split at work
-        · exact Binary.rhsEquality (by assumption) fresh skip run frame seen layout work
-        · split at work
-          · subst op
-            exact Binary.rhsOrder fresh skip run frame seen layout work
-          · split at work
-            · exact Binary.Fold.rhsTyped (by assumption) fresh skip run frame seen layout work
-            · have member : op = .in_ := Binary.Member.onlyRemaining (l := l)
-                (by assumption) (by assumption) (by assumption) (by assumption) (by assumption)
-              subst op
-              exact Binary.Member.rhsMember fresh skip run frame seen layout work
+    exact Binary.rhsBinary fresh skip run frame seen layout work
   · rename_i x key h
     change k = .index x key at h
     subst k

@@ -14,7 +14,7 @@ open BodyLayout ValueOperands MemberVisit
 open BodyQuant (ProbeRun ProbeOrder RangeVisit)
 open Front (lay layDepth)
 
-variable {st b z u start m : St} {Γ : TyEnv} {c : Cx} {q : ScanCx} {d n i : Nat}
+variable {st b z u start m : St} {Γ : TyEnv} {c : Cx} {q : ScanCx} {depth d n i : Nat}
   {v y p : V} {σ τ : Ty} {w hint : Option Check.Ty} {t : Check.Ty} {s : Span}
   {x l r lo hi : SExpr} {mark : Option (Nat × Nat × Nat)}
 
@@ -38,30 +38,30 @@ theorem domainFrame (order : ProbeOrder d b l r z p m t start hint y u)
       have eff := (BodyHistory.Pass.Safe.expectedV _ _ _).run (b := true) run
       exact mid.transport ⟨lex.1,eff.cur,lex.2,eff.record,eff.staticOnly⟩
 
-def BitScan (q : ScanCx) (n : Nat) (r : SExpr) : Prop :=
+def BitScan (depth : Nat) (q : ScanCx) (n : Nat) (r : SExpr) : Prop :=
   match r.k with
-  | .set (x::xs) => (Right.literal r.sp x xs).run 999 q n = .ok ()
-  | _ => expected 999 q n r = .ok ()
+  | .set (x::xs) => (Right.literal r.sp x xs).run depth q n = .ok ()
+  | _ => expected depth q n r = .ok ()
 
-theorem bitSite (scan : BitScan q n r) : BodyLimits.site q r.sp = .ok () := by
+theorem bitSite (scan : BitScan depth q n r) : BodyLimits.site q r.sp = .ok () := by
   unfold BitScan at scan
   split at scan
   · rw [Right.run] at scan
     exact (splitRun (splitRun scan).choose_spec.2).choose_spec.1
   · exact expectedSite scan
 
-def BitChild (c : Cx) (Γ : TyEnv) (n d : Nat) (start : St) (r : SExpr)
+def BitChild (depth : Nat) (c : Cx) (Γ : TyEnv) (n d : Nat) (start : St) (r : SExpr)
     (hint : Option Check.Ty) : Prop :=
   match r.k with
-  | .set (x::xs) => ListChildren 999 { c with met := none } Γ c.met (d-4)
+  | .set (x::xs) => ListChildren depth { c with met := none } Γ c.met (d-4)
       start (x::xs) (BodyExpr.setWant hint) (n-1)
-  | _ => EntryChild c Γ n d start r hint
+  | _ => EntryChild c Γ n d start r hint depth
 
 theorem bitTerm {sign width} (frame : BodyExpr.Frame c.st start Γ c)
     (run : (Check.exprAt d r hint).run start = .ok (y,u))
     (layout : lay c.st layDepth y.ty = some (.set (.bv sign width)))
-    (scanner : q.toCx = scanCx { c with met := none }) (scan : BitScan q n r)
-    (child : BitChild c Γ n d start r hint) :
+    (scanner : q.toCx = scanCx { c with met := none }) (scan : BitScan depth q n r)
+    (child : BitChild depth c Γ n d start r hint) :
     ∃ a, trAt n .empty Γ c (.set (.bv sign width)) r = .ok a := by
   unfold BitChild at child
   split at child
@@ -69,7 +69,7 @@ theorem bitTerm {sign width} (frame : BodyExpr.Frame c.st start Γ c)
     obtain ⟨k,pos⟩ := r
     change k = _ at shape
     subst k
-    change (Right.literal pos x xs).run 999 q n = .ok () at scan
+    change (Right.literal pos x xs).run depth q n = .ok () at scan
     rw [Right.run] at scan
     obtain ⟨_,_,done⟩ := splitRun (splitRun scan).choose_spec.2
     have room : (x::xs).length < n-1 := Nat.lt_of_not_ge fun h =>
@@ -101,15 +101,15 @@ theorem bitTerm {sign width} (frame : BodyExpr.Frame c.st start Γ c)
     · exact (no _ _ (by assumption)).elim
     · exact child frame run scanner scan layout
 
-def DomainScan (q : ScanCx) (n : Nat) (r : SExpr) (width : Option (Signedness × IntWidth)) : Prop :=
+def DomainScan (depth : Nat) (q : ScanCx) (n : Nat) (r : SExpr) (width : Option (Signedness × IntWidth)) : Prop :=
   match width with
-  | none => BodyLimits.Failure.visit 999 q n (.value r) = Except.ok ()
-  | some _ => BitScan q n r
+  | none => BodyLimits.Failure.visit depth q n (.value r) = Except.ok ()
+  | some _ => BitScan depth q n r
 
 theorem domainScan (ordinary : ∀ lo hi inc, r.k ≠ .range lo hi inc)
     (scanner : q.toCx = scanCx { c with met := none })
-    (ok : (MemberVisit.right q l r).run 999 q n = .ok ()) :
-    DomainScan q n r (bvAt c l.sp <|> bvAt c r.sp) := by
+    (ok : (MemberVisit.right q l r).run depth q n = .ok ()) :
+    DomainScan depth q n r (bvAt c l.sp <|> bvAt c r.sp) := by
   unfold MemberVisit.right at ok
   split at ok
   · exact (ordinary _ _ _ (by assumption)).elim
@@ -117,7 +117,7 @@ theorem domainScan (ordinary : ∀ lo hi inc, r.k ≠ .range lo hi inc)
   cases hit : (bvAt c l.sp <|> bvAt c r.sp) <;> rw [hit] at ok
   · exact ok
   · simp only [Option.isSome_some,↓reduceIte] at ok
-    change BitScan q n r
+    change BitScan depth q n r
     unfold BitScan
     split at ok
     · rw [show r.k = _ by assumption]
@@ -130,12 +130,15 @@ theorem domainScan (ordinary : ∀ lo hi inc, r.k ≠ .range lo hi inc)
 theorem memberLayouts {width}
     (order : ProbeOrder d b l r z p m t start hint y u)
     (record : b.record = true) (domain : TypeWrite.Survives c u r.sp)
-    (scanner : q.toCx = scanCx { c with met := none }) (scan : DomainScan q n r width) :
+    (scanner : q.toCx = scanCx { c with met := none }) (scan : DomainScan depth q n r width) :
     ∃ σ, lay c.st layDepth p.ty = some σ ∧ lay c.st layDepth y.ty = some (.set σ) := by
   have site : BodyLimits.site q r.sp = .ok () := by
     cases width with
     | some => exact bitSite (n := n) scan
-    | none => exact (valueSite (d := 998) (n := n) scan).1
+    | none =>
+      cases depth with
+      | zero => contradiction
+      | succ i => exact (valueSite (d := i) (n := n) scan).1
   rw [scanner] at site
   obtain ⟨⟨_,hit,read⟩,shape⟩ := order.domain record domain
   obtain ⟨τ,layout⟩ := BodyExpr.siteLayout (c := scanCx { c with met := none }) site hit
@@ -146,21 +149,21 @@ theorem memberLayouts {width}
 
 /-- Pin the probe input to the selected checker order. Only the literal
 case enters the inner checker directly. -/
-def ProbeChild (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (l r : SExpr) (p : V) (m : St)
+def ProbeChild (depth : Nat) (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (l r : SExpr) (p : V) (m : St)
     (t : Check.Ty) (hint : Option Check.Ty) (u : St) : Prop :=
   if Check.literalSet r then
     ∀ {q σ}, BodyExpr.Frame c.st b Γ c →
       (Check.exprInnerAt d l (some (Check.probeTy .int))).run b = .ok (p,m) →
-      ScanCx.toCx q = scanCx { c with met := none } → expected 999 q n l = .ok () →
+      ScanCx.toCx q = scanCx { c with met := none } → expected depth q n l = .ok () →
       lay c.st layDepth p.ty = some σ → ∃ x, trAt n .empty Γ c σ l = .ok x
   else if hint.isSome then
-    ∀ {a}, (Check.needsContext r).run b = .ok (true,a) → EntryChild c Γ n d a l none
-  else EntryChild c Γ n d u l (some (Check.probeTy t))
+    ∀ {a}, (Check.needsContext r).run b = .ok (true,a) → EntryChild c Γ n d a l none depth
+  else EntryChild c Γ n d u l (some (Check.probeTy t)) depth
 
 theorem probeTerm (order : ProbeOrder d b l r z p m t start hint y u)
     (frame : BodyExpr.Frame c.st b Γ c) (scanner : q.toCx = scanCx { c with met := none })
-    (left : expected 999 q n l = .ok ()) (layout : lay c.st layDepth p.ty = some σ)
-    (child : ProbeChild c Γ n d b l r p m t hint u) : ∃ x, trAt n .empty Γ c σ l = .ok x := by
+    (left : expected depth q n l = .ok ()) (layout : lay c.st layDepth p.ty = some σ)
+    (child : ProbeChild depth c Γ n d b l r p m t hint u) : ∃ x, trAt n .empty Γ c σ l = .ok x := by
   unfold ProbeChild at child
   cases order with
   | literal lit lhs _ _ =>
@@ -174,20 +177,20 @@ theorem probeTerm (order : ProbeOrder d b l r z p m t start hint y u)
     have mid := (frame.transport (afterTest test)).transport (BodyExpr.exprPreserves rhs)
     exact child mid lhs scanner left layout
 
-def DomainChildren (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (l r : SExpr) (z : St) : Prop :=
+def DomainChildren (depth : Nat) (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (l r : SExpr) (z : St) : Prop :=
   ∀ {p m t start hint y u}, ProbeOrder d b l r z p m t start hint y u →
-    TypeWrite.Survives c u r.sp ∧ ProbeChild c Γ n d b l r p m t hint u ∧
+    TypeWrite.Survives c u r.sp ∧ ProbeChild depth c Γ n d b l r p m t hint u ∧
     match bvAt c l.sp <|> bvAt c r.sp with
-    | some _ => TypeWrite.Survives c m l.sp ∧ BitChild c Γ n d start r hint
+    | some _ => TypeWrite.Survives c m l.sp ∧ BitChild depth c Γ n d start r hint
     | none => ∀ {σ q}, BodyExpr.Frame c.st start Γ c →
         (Check.exprAt d r hint).run start = .ok (y,u) →
-        ScanCx.toCx q = scanCx { c with met := none } → visit 999 q n (.value r) = .ok () →
+        ScanCx.toCx q = scanCx { c with met := none } → visit depth q n (.value r) = .ok () →
         lay c.st layDepth y.ty = some (.set σ) → ∃ a, tr n .empty Γ c r = .ok ⟨.set σ,a⟩
 theorem domainTerms (ordinary : ∀ lo hi inc, r.k ≠ .range lo hi inc)
     (run : ProbeRun d b l r z) (frame : BodyExpr.Frame c.st b Γ c)
-    (scanner : q.toCx = scanCx { c with met := none }) (left : expected 999 q n l = .ok ())
-    (ok : (MemberVisit.right q l r).run 999 q n = .ok ())
-    (children : DomainChildren c Γ n d b l r z) :
+    (scanner : q.toCx = scanCx { c with met := none }) (left : expected depth q n l = .ok ())
+    (ok : (MemberVisit.right q l r).run depth q n = .ok ())
+    (children : DomainChildren depth c Γ n d b l r z) :
     ∃ a, trBinary (n+1) .empty Γ c .in_ l r = .ok ⟨.bool,a⟩ := by
   obtain ⟨p,m,t,start,hint,y,u,order⟩ := run
   obtain ⟨domain,probe,rest⟩ := children order

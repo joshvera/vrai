@@ -819,6 +819,13 @@ asks for those visits in the original context. Two applications of
 collection forms with a final Int receiver at a Nat destination. Both
 need ten fuel, preserve the values for 2 and reject −1.
 
+For binary fields, `Binary.rhsBinary` dispatches the same six cases
+as an initializer. The scan supplies depth 998 for field operands and
+999 for initializer operands. The gate checks right-first inference,
+equality, ordering, addition and subtraction chains, sequence append,
+fixed-width set membership and both range endpoint conventions.
+The same recursive translations and operand recording premises remain.
+
 For unary fields, `rhsNot` and `rhsMinus` use the nested operand slot
 at the field scan depth. The gate checks Boolean negation, double
 negation and signed eight-bit values. The checker rejects −129 and

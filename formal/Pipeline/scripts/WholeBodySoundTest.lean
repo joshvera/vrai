@@ -1065,11 +1065,11 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     (.struct (name "Bucket" ⟨2810,2816⟩) []
       [(⟨"items",2819,2824⟩,some (.mk (.unary op (.mk arg ⟨2827,2833⟩)) ⟨2826,2833⟩))] none)
     ⟨2810,2835⟩
-  let unaryState := fun ty => { bucket with types := #[⟨"Bucket",.struct [⟨"items",ty⟩]⟩] }
-  checkTyped (unaryRow .not (.bool false)) none (.bool true) (start := unaryState .bool)
+  let fieldState := fun ty => { bucket with types := #[⟨"Bucket",.struct [⟨"items",ty⟩]⟩] }
+  checkTyped (unaryRow .not (.bool false)) none (.bool true) (start := fieldState .bool)
   checkTyped (unaryRow .neg (.unary .neg (.mk (.int 5) ⟨2828,2829⟩)))
-    none (.int 5) (start := unaryState .int)
-  let signed := unaryState (.bv true 8)
+    none (.int 5) (start := fieldState .int)
+  let signed := fieldState (.bv true 8)
   checkTyped (unaryRow .neg (.bitVec "127i8")) none
     (.bv .signed .w8 (BitVec.ofNat 8 129)) (start := signed)
   checkTyped (unaryRow .neg (.int 128)) none
@@ -1091,6 +1091,31 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     | .neg,.error ⟨.limit .bitDigits,0,"test",⟨2827,2833⟩,_⟩ => pure ()
     | _,_ => throw <| IO.userError s!"unexpected unary field limit {repr scan}"
   IO.println "Checked unary fields, signed magnitudes and the bit-vector not limit"
+  let binaryField := fun op l r => _root_.Surface.Expr.mk
+    (.struct (name "Bucket" ⟨2840,2846⟩) []
+      [(⟨"items",2849,2854⟩,some (.mk (.binary op l r) ⟨2856,2878⟩))] none) ⟨2840,2880⟩
+  let five : SExpr := .mk (.int 5) ⟨2857,2858⟩
+  let three : SExpr := .mk (.int 3) ⟨2861,2862⟩
+  let two : SExpr := .mk (.int 2) ⟨2866,2867⟩
+  let fixed : SExpr := .mk (.bitVec "5i8") ⟨2866,2869⟩
+  let boolField := fieldState .bool
+  checkTyped (binaryField .lt five fixed) none (.bool false) (start := boolField)
+  checkTyped (binaryField .eq five fixed) none (.bool true) (start := boolField)
+  checkTyped (binaryField .le three two) none (.bool false) (start := boolField)
+  let chain := fun op => binaryField op (.mk (.binary op five three) ⟨2857,2862⟩) two
+  checkTyped (chain .add) none (.int 10) (start := fieldState .int)
+  checkTyped (chain .sub) none (.int 0) (start := fieldState .int)
+  let one : SExpr := .mk (.seq [two]) ⟨2865,2868⟩
+  checkTyped (binaryField .concat (.mk (.seq []) ⟨2857,2859⟩) one) none
+    (.seq [.int 2]) (start := fieldState (.seq .int))
+  let probe : SExpr := .mk (.bitVec "5i8") ⟨2857,2860⟩
+  let high : SExpr := .mk (.int 5) ⟨2873,2874⟩
+  checkTyped (binaryField .in_ probe (.mk (.set [three,high]) ⟨2860,2875⟩))
+    none (.bool true) (start := boolField)
+  for closed in [false,true] do
+    checkTyped (binaryField .in_ five (.mk (.range three high closed) ⟨2861,2874⟩))
+      none (.bool closed) (start := boolField)
+  IO.println "Checked all six binary field paths including inferred widths and range membership"
 
 #eval show IO Unit from do
   let seed : Check.St :=
@@ -2216,6 +2241,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.listValues, ``BodyStmt.Braces.listReady, ``BodyStmt.Braces.fieldTerm,
   ``BodyStmt.Braces.fromParts,
   ``BodyStmt.EntrySpace.deeper,
+  ``BodyStmt.Binary.rhsBinary,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

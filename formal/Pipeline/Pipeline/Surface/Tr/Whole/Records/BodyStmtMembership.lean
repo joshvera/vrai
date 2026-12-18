@@ -11,24 +11,24 @@ open BodyLayout ValueOperands MemberVisit
 open BodyQuant (ProbeRun ProbeOrder RangeVisit)
 open Front (lay layDepth)
 
-variable {st b z : St} {Γ : TyEnv} {c : Cx} {q : ScanCx} {d n i : Nat}
+variable {st b z : St} {Γ : TyEnv} {c : Cx} {q : ScanCx} {depth d n i : Nat}
   {v : V} {σ : Ty} {w : Option Check.Ty} {s : Span}
   {l r : SExpr} {mark : Option (Nat × Nat × Nat)}
 
-def Children (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (l r : SExpr) (z : St) : Prop :=
+def Children (depth : Nat) (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (l r : SExpr) (z : St) : Prop :=
   match r with
   | .mk (.range lo hi inc) pos =>
     ∀ range : RangeVisit d b z l lo hi inc pos,
       TypeWrite.Survives c range.mid pos ∧ TypeWrite.Survives c z l.sp ∧
-      EntryChild c Γ n d range.mid l (some .int) ∧
-      EntryChild c Γ n range.i b lo (some .int) ∧
-      EntryChild c Γ n range.i range.u hi (some .int)
-  | _ => DomainChildren c Γ n d b l r z
+      EntryChild c Γ n d range.mid l (some .int) depth ∧
+      EntryChild c Γ n range.i b lo (some .int) depth ∧
+      EntryChild c Γ n range.i range.u hi (some .int) depth
+  | _ => DomainChildren depth c Γ n d b l r z
 
 theorem memberTerms (run : ProbeRun d b l r z) (frame : BodyExpr.Frame c.st b Γ c)
-    (scanner : q.toCx = scanCx { c with met := none }) (left : expected 999 q n l = .ok ())
-    (ok : (MemberVisit.right q l r).run 999 q n = .ok ())
-    (children : Children c Γ n d b l r z) :
+    (scanner : q.toCx = scanCx { c with met := none }) (left : expected depth q n l = .ok ())
+    (ok : (MemberVisit.right q l r).run depth q n = .ok ())
+    (children : Children depth c Γ n d b l r z) :
     ∃ a, trBinary (n+1) .empty Γ c .in_ l r = .ok ⟨.bool,a⟩ := by
   unfold Children at children
   split at children
@@ -37,7 +37,7 @@ theorem memberTerms (run : ProbeRun d b l r z) (frame : BodyExpr.Frame c.st b Γ
     obtain ⟨domain,probe,lhs,low,high⟩ := children range
     have bits : (bvAt c l.sp <|> bvAt c (.mk (.range lo hi inc) pos : SExpr).sp) = none :=
       range.noBits frame.recording domain probe
-    change (Right.range lo hi).run 999 q n = .ok () at ok
+    change (Right.range lo hi).run depth q n = .ok () at ok
     rw [Right.run] at ok
     obtain ⟨_,a,b⟩ := splitRun ok
     obtain ⟨_,_,_,_,lt⟩ := BodyExpr.traceExpr range.left
@@ -61,23 +61,23 @@ theorem memberTerms (run : ProbeRun d b l r z) (frame : BodyExpr.Frame c.st b Γ
     subst k
     exact ordinary _ _ _ _ rfl
 
-def Inputs (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (l r : SExpr) : Prop :=
-  ∀ {z}, ProbeRun d b l r z → Children c Γ n d b l r z
+def Inputs (depth : Nat) (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (l r : SExpr) : Prop :=
+  ∀ {z}, ProbeRun d b l r z → Children depth c Γ n d b l r z
 
 theorem rhsMember (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.binary .in_ l r) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c)
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.binary .in_ l r) s)))
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (.binary .in_ l r) s)))
     (layout : lay st layDepth v.ty = some σ)
-    (children : Inputs { c with met := mark } Γ (n - charge c s - 2) (d-4) b l r) :
+    (children : Inputs depth { c with met := mark } Γ (n - charge c s - 2) (d-4) b l r) :
     ∃ t, tr (n - charge c s) .empty Γ { c with met := mark }
       (.mk (.binary .in_ l r) s) = .ok ⟨σ,t⟩ := by
   let a := { c with met := mark }
   obtain ⟨caller,_,q,scanner,budget,ok⟩ := operandScan mark fresh frame seen
-  obtain ⟨clean,room⟩ := valueSite (d := 999) ok
+  obtain ⟨clean,room⟩ := valueSite (d := depth) ok
   simp only [_root_.Surface.Expr.sp] at clean room
-  rw [MemberVisit.valueRun (d := 999) clean room,MemberVisit.run,budget] at ok
+  rw [MemberVisit.valueRun (d := depth) clean room,MemberVisit.run,budget] at ok
   obtain ⟨_,left,right⟩ := splitRun ok
   apply wrap (c := a) skip (expectedRoom left)
   obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run

@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtBinaryTerms
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtTuples
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtMatch
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordStructScan
@@ -235,6 +236,8 @@ still requires the ordinary translation of the whole field. -/
 def FieldWork (k d : Nat) (Γ : TyEnv) (c : Cx) (b : St) (e : SExpr)
     (w : Option Check.Ty) (τ : Ty) : Prop :=
   match e.k with
+  | .binary op l r => Parts k Γ c e τ fun mark =>
+      Binary.Inputs 998 { c with met := mark } Γ (k - charge c e.sp) d b op l r e.sp w τ
   | .unary .not x => Parts k Γ c e τ fun mark =>
       EntryChild { c with met := mark } Γ (k - charge c e.sp - 1) (d-3) b x none 998
   | .unary .neg x => Parts k Γ c e τ fun mark =>
@@ -272,6 +275,12 @@ theorem fieldTerm {k τ} (space : EntrySpace c)
   obtain ⟨kind,s⟩ := e
   unfold FieldWork at work
   split at work
+  · rename_i op l r eq
+    change kind = .binary op l r at eq
+    subst kind
+    apply BodyExpr.readyOfValue (by rintro ⟨_,h⟩; cases h)
+    exact fromParts fresh frame run slot seen work
+      (fun skip children => Binary.rhsBinary fresh skip run frame seen layout children)
   · rename_i x eq
     change kind = .unary .not x at eq
     subst kind
