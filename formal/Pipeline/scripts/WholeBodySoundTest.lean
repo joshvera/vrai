@@ -659,6 +659,38 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     | throw <| IO.userError "unselected ordinary type clash rejected a specialized read"
   IO.println "Checked nested conditional type writes and conflicting sites"
 
+#eval show IO Unit from do
+  let seed : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  let start := { seed with
+    types := #[⟨"Box",.struct [⟨"n",.int⟩,⟨"flag",.bool⟩]⟩]
+    typeUnits := #[0]
+    names := seed.names.insert "Box" (.def_ 0)
+    derived := [(0,"flag","Box::flag",.int),(0,"extra","Box::extra",.int)] }
+  let path := _root_.Surface.Path.mk [⟨"Box",801,804⟩] ⟨801,804⟩
+  let box : SExpr := .mk (.struct path []
+    [(⟨"flag",806,810⟩,some (.mk (.bool true) ⟨812,816⟩)),
+     (⟨"n",818,819⟩,some (.mk (.int 7) ⟨821,822⟩))] none) ⟨801,824⟩
+  let access := fun name => _root_.Surface.Expr.mk (.field box ⟨name,825,829⟩) ⟨801,829⟩
+  let .ok (v,st) := (Check.exprAt 32 (access "flag") none).run start
+    | throw <| IO.userError "stored field did not check"
+  let c := Cx.forCall st 0 "test" "test"
+  unless v.ty == .bool && (c.resAtRec 0 ⟨825,829⟩).isNone do
+    throw <| IO.userError "derived field shadowed the stored field"
+  let scan := fun (cx : Cx) => BodyLimits.Failure.visit 1000
+    ⟨BodyStmt.scanCx cx,Thunk.mk fun _ => some start⟩ 16 (.value (access "flag"))
+  let .ok () := scan c
+    | throw <| IO.userError "stored field failed to scan"
+  let polluted := { st with resAt := st.resAt.insert (0,825,829) (.fn "Box::flag") }
+  let .error ⟨.limit .siteConflict,0,"test",⟨825,829⟩,_⟩ := scan { c with st := polluted }
+    | throw <| IO.userError "stored field accepted an inherited resolution"
+  let .ok (other,after) := (Check.exprAt 32 (access "extra") none).run start
+    | throw <| IO.userError "missing stored field failed to resolve a derived field"
+  let some (.fn "Box::extra") := after.resAt.get? (0,825,829)
+    | throw <| IO.userError "derived field did not record its key"
+  unless other.ty == .int do throw <| IO.userError "wrong derived field type"
+  IO.println "Checked stored fields, inherited resolution rejection and derived fallback"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -691,6 +723,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Conditional.blockLayout, ``BodyStmt.Conditional.Prefix.aligned, ``BodyStmt.Conditional.Schedule.layouts,
   ``BodyStmt.Conditional.peeled, ``BodyStmt.Conditional.translateRow, ``BodyStmt.Conditional.remaining, ``BodyStmt.Conditional.rhsIf,
   ``BodyStmt.Conditional.closeWrites, ``BodyStmt.Conditional.Retained.read,
+  ``BodyStmt.Fields.fieldRun, ``BodyStmt.Fields.storedIndex, ``BodyStmt.Fields.missingIndex, ``BodyStmt.Fields.storedLayout, ``BodyStmt.Fields.storedScan,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

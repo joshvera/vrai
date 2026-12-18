@@ -635,6 +635,11 @@ ordinary write when the join is ordinary. The mixed-table control shows
 why the latter is separate. A specialized slot can hide an ordinary
 conflict and return a different type. Children supply recursive terms
 and absence of conversions at skipped wrappers.
+`Fields.fieldRun` distinguishes stored and derived fields after checking
+the receiver. `storedLayout` matches the first stored field to its tuple
+position. `storedScan` uses the rejection of inherited resolutions to
+recover the receiver scan. The gate checks a stored field with a derived
+namesake, a fabricated resolution and the derived fallback.
 `checkedRhsForm` excludes `BodyLayout.NonValue` (including an `if`
 without an `else`) and generic paths without a member. The other
 non-leaves still need their value translation. When a recorded
