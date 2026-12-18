@@ -446,10 +446,29 @@ endpoints directly. A nonempty bitvector set uses the collection
 entry proof at the reduced budget. An empty set still takes the
 ordinary expected-type path and requires its type record.
 
+[PathVisit.failure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyPathVisit.lean)
+uses the name span for resolution and the expression span for the
+destination type. A constant value runs in its assignment unit with
+the key on the active stack. Missing declarations, assignments and
+type records remain separate from resolution conflicts and cycles.
+
+[RecordVisit.failure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordVisit.lean)
+distinguishes direct record declarations from recorded variant
+constructors. It follows an explicit field through its destination
+type and a spread through its expected type. A shorthand field uses
+the identifier's resolution and, for a local with nested Nat, the
+recorded source type. At four units the explicit field in the control
+exhausts its budget. At five the failure moves to the spread base.
+
+[remainingValue](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRemaining.lean)
+exhausts the expression syntax. After the common site and budget
+checks, seven forms used outside their value context give a missing
+record. The recursive value cases still to classify are calls, methods,
+field access, set, sequence and map comprehensions, and quantifiers.
+
 `OpenVisit` keeps the failed leaf of each such path with its original
-diagnostic. The remaining leaves are nonterminal values,
-missing literal, scrutinee, pattern or bound records and the first failing
-statement of a nested block.
+diagnostic. The remaining leaves are the seven pending value forms,
+missing records and the first failing statement of a nested block.
 At the selected root there is also a
 possible `DispatchGap` at the recorded path or method span. This case
 requires a conflict-free final lookup that disagrees with the checker's
