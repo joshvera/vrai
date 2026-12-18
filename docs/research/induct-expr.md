@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 276
+# F0019 expression induction, #440 checkpoint 277
 
 ## Accepted interface change, derived field arity
 
@@ -335,6 +335,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 277, getter headers from concrete declarations
+
+For a non-generic struct, every derived function occurs in the actual
+ordinary header list with that owner and no trait. The key made from
+this header is the qualified field key. Neither proof parses the key
+back into identifiers. Establishing that the owner of a registered
+row passed this filter remains part of `derivedField`. 15 open.
 
 ### Checkpoint 276, active retry in the field case
 
