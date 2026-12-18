@@ -1900,6 +1900,42 @@ last two reads are below the block tail, beyond both bindings. -/
         unless sp == Span.mk 9 11 do throw <| IO.userError "wrong missing signature site"
   IO.println "Checked steps_to target collisions and erased action signatures in both resolution tables"
 
+#eval show IO Unit from do
+  let ty := TypeExpr.mk (.path ⟨[⟨"Bool",35,39⟩],⟨35,39⟩⟩ []) ⟨35,39⟩
+  let fn : FnItem := ⟨false,.action,⟨"go",30,32⟩,none,[],ty,
+    .mk [] (.mk (.bool true) ⟨42,46⟩) ⟨41,47⟩,⟨25,47⟩,[]⟩
+  let start := emptyContext.st
+  let read := fun name off =>
+    let sp := Span.mk off (off+name.length)
+    Expr.mk (.path ⟨[⟨name,sp⟩],sp⟩) sp
+  let act := Expr.mk (.call (read "go" 9) []) ⟨9,13⟩
+  let pick : FnItem := ⟨false,.fn,⟨"pick",64,68⟩,some ⟨.move,69,73⟩,[],
+    .mk (.path ⟨[⟨"Bool",75,79⟩],⟨75,79⟩⟩ []) ⟨75,79⟩,
+    .mk [] (.mk (.bool true) ⟨82,86⟩) ⟨81,87⟩,⟨61,87⟩,[]⟩
+  let imp : ImplItem := ⟨[⟨"T",50,51⟩],[],none,[],⟨"G",53,54⟩,
+    [.mk (.path ⟨[⟨"T",55,56⟩],⟨55,56⟩⟩ []) ⟨55,56⟩],[pick],⟨48,89⟩⟩
+  let st := { start with
+    types := #[⟨"G<Int>",.struct []⟩]
+    typeUnits := #[0]
+    monoOrigin := .ofList [(0,("G",[.int]))]
+    genericImpls := .ofList [("G",[(0,imp)])]
+    fnDefs := .ofList [("go",(fn,0))]
+    callables := .ofList [("go",.action [] .bool)] }
+  let .ok (_,b) := (Check.bind "r" (.def_ 0)).run st
+    | throw <| IO.userError "could not bind target receiver"
+  let target := Expr.mk (.method (read "r" 15) ⟨"pick",17,21⟩ []) ⟨15,23⟩
+  let root := Expr.mk (.call (read "steps_to" 0) [.mk none act,.mk none target]) ⟨0,24⟩
+  let .ok (_,z) := (Check.exprAt 48 root none).run b
+    | throw <| IO.userError "steps_to target did not instantiate the method"
+  unless z.callableOrder == ["G<Int>::pick"] && z.pending.map (·.key) == ["G<Int>::pick"] do
+    throw <| IO.userError "target did not enqueue exactly its own instance"
+  let some (.action [] .bool) := z.callables.get? "go" | throw <| IO.userError "action signature lost"
+  let cx : BodyLimits.ScanCx := { emptyContext with st := z, key := "caller" }
+  unless boundKey cx act == some "go" do throw <| IO.userError "target changed action dispatch"
+  let .ok () := visit 32 cx 64 (.value root)
+    | throw <| IO.userError "target with newly registered signature did not scan"
+  IO.println "Checked action signature survival through lazy target method registration"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -2001,7 +2037,12 @@ end Bindings
     ``ActionPredicate.direct, ``ActionPredicate.specialized, ``ActionPredicate.method,
     ``ActionPredicate.Probe.inputs, ``ActionPredicate.Probe.follow,
     ``ValueRun.afterBody, ``PathVisit.exprOwner,
-    ``ActionPredicate.Origin.written, ``ActionPredicate.Origin.missing,
+    ``ActionPredicate.Origin.written, ``ActionPredicate.Origin.committed,
+    ``BodyHistory.Growth.unchanged, ``BodyHistory.Growth.trans, ``BodyHistory.Growth.register,
+    ``BodyHistory.Pass.CallFrame.same, ``BodyHistory.Pass.CallFrame.trans, ``BodyHistory.Pass.Effect.calls,
+    ``BodyHistory.Pass.Progress.during, ``BodyHistory.Pass.During.refl, ``BodyHistory.Pass.During.trans,
+    ``BodyStmt.Calls.Link.same, ``BodyStmt.Calls.Link.trans, ``BodyStmt.Calls.Link.ofEffect,
+    ``ActionPredicate.Origin.noFallback,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,

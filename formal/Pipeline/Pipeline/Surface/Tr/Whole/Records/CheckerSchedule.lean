@@ -35,6 +35,8 @@ structure Growth (s t : St) : Prop where
     (∀ mb ∈ added, Queued t mb) ∧
     ∀ k a, signature (t.callables.get? k) = some a →
       signature (s.callables.get? k) = some a ∨ ∃ mb ∈ added, mb.key = k
+  /-- A lookup can precede the visit that pairs it with a declaration. -/
+  read : ∀ {k c}, s.callables.get? k = some c → t.callables.get? k = some c
 
 /-- A check which only affects other fields leaves the callable
 account unchanged. -/
@@ -44,11 +46,13 @@ theorem Growth.unchanged (items : t.fnDefs = s.fnDefs) (calls : t.callables = s.
   · intro k f u a d
     exact ⟨by rw [items,d.item],by rw [calls,d.callable],d.kind,d.arity⟩
   · exact ⟨[],by simp [queue],by simp,fun k a sig => .inl (by rwa [calls] at sig)⟩
+  · intro k c hit; rwa [calls]
 
 theorem Growth.trans {b : St} (x : Growth s b) (y : Growth b t) : Growth s t := by
   obtain ⟨xs,xq,xsOk,xsAll⟩ := x.enqueue
   obtain ⟨ys,yq,ysOk,ysAll⟩ := y.enqueue
-  refine ⟨fun d => y.retain (x.retain d),xs ++ ys,by rw [yq,xq,List.append_assoc],?_,?_⟩
+  refine ⟨fun d => y.retain (x.retain d),
+    ⟨xs ++ ys,by rw [yq,xq,List.append_assoc],?_,?_⟩,fun hit => y.read (x.read hit)⟩
   · intro mb mem
     rcases List.mem_append.mp mem with old | new
     · obtain ⟨a,d⟩ := xsOk mb old
@@ -89,6 +93,12 @@ theorem Growth.register {mb : Pending} {c : Check.Callable} {a : Signature}
       · exact .inr ⟨mb,.head _,eq⟩
       · rw [calls,Std.HashMap.get?_insert,ite_eq_right (by simpa using eq)] at found
         exact .inl found
+  · intro k value hit
+    have ne : mb.key ≠ k := by
+      intro eq
+      rw [← eq,fresh] at hit
+      contradiction
+    rw [calls,Std.HashMap.get?_insert,ite_eq_right (by simpa using ne),hit]
 
 theorem Account.grow (inv : Account s xs) (write : Growth s t) : Account t xs := by
   obtain ⟨added,eq,news,covers⟩ := write.enqueue
