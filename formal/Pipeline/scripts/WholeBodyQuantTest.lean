@@ -3,6 +3,7 @@ import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantParent
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantArithmetic
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantLiterals
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantEntries
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantLookup
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantMethods
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantCalls
@@ -133,6 +134,24 @@ theorem atomicEntry {d l k : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {kt vt : 
   intro _
   unfold EntryInput
   split <;> exact ⟨keep,fun recur => False.elim (recur leaf plain)⟩
+
+open BodyHistory.Slots in
+/-- Even when the checker sees the same integer twice, a map key
+and value sharing a span cannot consume just one occurrence. -/
+theorem sharedEntrySpan {pre rest : List (SExpr × SExpr)} {inner outer : Span}
+    (mode : Mode) (n : Nat) (i j : Int) :
+    ¬ Room inner (BodyLimits.Occurrence.visit (n+1) (.expr (.mk (.map
+      (pre ++ (.mk (.int i) inner,.mk (.int j) inner)::rest)) outer))) 1 := by
+  intro room
+  obtain ⟨_,_,_,other,_⟩ := entryRoom (k := focus mode inner) true rfl room
+  change Good (focus mode inner) (_root_.Surface.Expr.mk (.int j) inner) at other
+  rcases other with hole | disjoint
+  · contradiction
+  obtain ⟨d,a,b,hit,eq⟩ := disjoint ⟨rfl,rfl⟩
+  have paid := costRoot (d+1) (.mk (.int j) inner) a b hit
+  change a.count (pin inner) + 1 ≤ b.count (pin inner) at paid
+  change b.count (pin inner) = a.count (pin inner) at eq
+  omega
 
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
@@ -1526,6 +1545,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``entryCost, ``entryRoom, ``entrySnapshot, ``mapEntrySnapshot, ``sharedEntrySpan,
     ``ChildValue.term, ``LiteralOperand.argument, ``LiteralOperand.entry, ``ElementCheck.atPost, ``booleanSetChildren, ``atomicEntry,
     ``destinationTables, ``noCoercion, ``atomicTables, ``pairTables, ``mapWithoutDestination,
     ``bindingChildren, ``drawCheck, ``DrawCheck.layouts, ``DrawCheck.domainLayout,

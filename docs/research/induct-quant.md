@@ -1,5 +1,22 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 37, inner map recordings
+
+[BodyQuantEntries](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantEntries.lean)
+splits the occurrence walk at an indexed literal map entry.
+`entryRoom` isolates either operand from the other, both surrounding
+lists and the outer map. `mapEntrySnapshot` follows the same
+`pairLoop` prefix as the translation proof. It protects the key
+through the value check, then either write through the remaining
+pairs and the map's own type and coercion checks.
+
+The [shared-span control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+rules out charging one occurrence for a key and value that reuse a
+span, even for equal integers. The audits cover 267 local results
+and four integration results. The snapshot is local to the entire
+map check. Its transport to the committed visit and final lookup
+in `ArgumentInput` remains open.
+
 ## Checkpoint 36, committed action writes
 
 [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
