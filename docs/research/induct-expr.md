@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 334
+# F0019 expression induction, #440 checkpoint 335
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 335, immediate bit-vector destinations
+
+`immediateBits` recovers the sign, width and magnitude check from
+the assignment span. `immediateDestination` proves both literal forms
+translate with just the two destination steps when the recorded and
+destination layouts agree. The proof excludes nested Nat conversions
+using the layout, including singleton tuples.
+
+The gate checks signed i8 values 127 and −128 with zero recursive
+scan depth. Both the scan and translation succeed at fuel two and
+fail at fuel one. All 1114 expression reports pass. **13** obligations
+remain, including the link between the assignment and use layouts.
 
 ### Checkpoint 334, destination checks for ordinary assignment visits
 

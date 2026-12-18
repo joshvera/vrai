@@ -38,6 +38,55 @@ theorem BVLiteral.scanned (lit : BVLiteral τ e) (read : RecordedLayout c e.sp �
     simpa only [FitsLiteral,_root_.Surface.Expr.k,_root_.Surface.Expr.sp,BodyLimits.validLiteral,
       BodyLimits.fitsMagnitude,bvAt,read,Bool.and_eq_true,Bool.false_eq_true,↓reduceIte] using digits
 
+/-- The expected-type shortcut reads the width at the assignment
+span. Its success is independent of the scanner's source thunk. -/
+theorem immediateBits {q : BodyLimits.ScanCx}
+    (scan : BodyLimits.Failure.expected j q (n+1) e = .ok ())
+    (imm : BodyLimits.Failure.immediate q e = true)
+    (read : RecordedLayout q e.sp τ) :
+    BVLiteral τ e ∧ FitsLiteral τ e := by
+  have expected : BodyLimits.AtTypeScan j q (n+1) e := by
+    obtain ⟨a,same,_,atType,_⟩ := BodyRecords.contextOf q
+    apply (atType _ _ _).mp
+    rw [BodyLimits.Failure.expectedSucc,imm,ite_eq_left rfl] at scan
+    rw [BodyLimits.Failure.expectedSucc,same,imm]
+    exact scan
+  have lit : BVLiteral τ e := by
+    obtain ⟨t,slot,layout⟩ := Option.bind_eq_some_iff.mp read
+    cases e with
+    | mk kind sp =>
+      simp only [BodyLimits.Failure.immediate,BodyLimits.typed,slot,_root_.Surface.Expr.k] at imm
+      split at imm <;> first | contradiction | skip
+      all_goals
+        obtain ⟨_,_,rfl⟩ := bitsLayout layout (Option.some.inj (by assumption))
+        constructor
+  exact ⟨lit,lit.scanned read expected⟩
+
+/-- At the minimum destination budget the value itself is never
+visited. A bit-vector layout also rules out a nested Nat check,
+including when a singleton tuple has the same scalar layout. -/
+theorem immediateDestination {Φ : FnTyEnv} {Γ : TyEnv} {q : BodyLimits.ScanCx} {t}
+    (scan : BodyLimits.Failure.destination j q n t e = .ok ())
+    (imm : BodyLimits.Failure.immediate q e = true)
+    (read : RecordedLayout q e.sp τ) (layout : Front.lay q.st Front.layDepth t = some τ) :
+    ∃ tm, trDest n Φ Γ c t τ e = .ok tm := by
+  have passed := BodyRecords.destinationExpected scan
+  have room : n-1 ≠ 0 := by
+    intro short
+    obtain ⟨_,spent⟩ := BodyLimits.Failure.expectedZero (d := j) (c := q) (e := e)
+    rw [short,spent] at passed
+    contradiction
+  obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
+  obtain ⟨lit,fits⟩ := immediateBits (n := k) passed imm read
+  obtain ⟨tm,ok⟩ := lit.argument (n := k) (Φ := Φ) (Γ := Γ) (cx := c) fits
+  have noNat : mentionsNat t = false := by
+    cases lit <;> exact Bool.eq_false_iff.mpr (bitLayoutNoNat layout)
+  have other : t ≠ .nat := by intro eq; subst t; contradiction
+  refine ⟨tm,?_⟩
+  rw [trDest]
+  cases c.wantAtRec c.unit e.sp <;>
+    simp [natNested,noNat,natDest,other,ok,Bind.bind,Except.bind,pure,Except.pure]
+
 /-- The arm body can be checked out of source order. Use the prefix
 that actually ran, then enter its pattern scope before reading the slot. -/
 theorem VisitPath.armDigits {arms target p u m hint fuel}

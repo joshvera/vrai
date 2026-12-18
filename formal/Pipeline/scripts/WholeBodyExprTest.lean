@@ -694,6 +694,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``BodyUse.committedAddress,
     ``BodyUse.constantRecording,
     ``constantOfReady,
+    ``immediateBits,
+    ``immediateDestination,
     ``BodyUse.constantTerm,
     ``BodyUse.constantRead,
     ``BodyUse.checkedMatch,
@@ -1388,6 +1390,28 @@ private def checkSkipped (mono synthetic : Bool) : IO Unit := do
   checkSkipped true false
   checkSkipped false true
   IO.println "Checked arithmetic and Boolean prefixes in ordinary, instance and synthetic recordings"
+
+open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits in
+#eval show IO Unit from do
+  let byte := Check.Ty.bv true 8
+  let target := TypedTLA.Ty.bv .signed .w8
+  let pos := Expr.mk (.int 127) ⟨5,8⟩
+  let neg := Expr.mk (.unary .neg (.mk (.int 128) ⟨6,9⟩)) ⟨5,9⟩
+  for e in [pos,neg] do
+    let (_,st) ← IO.ofExcept (((Check.expr e (some byte)).run start).mapError (·.msg))
+    let cx : Cx := { st, unit := 0, fn := "constant", consts := ["limit"] }
+    let sc : ScanCx := ⟨cx,Thunk.mk fun _ => some st⟩
+    unless cx.tyAtRec 0 e.sp == some byte && Failure.immediate cx e do
+      throw <| IO.userError "expected an immediate i8 recording"
+    let .ok () := Failure.destination 0 sc 2 byte e
+      | throw <| IO.userError "immediate destination needed a recursive scan"
+    let .error _ := Failure.destination 0 sc 1 byte e
+      | throw <| IO.userError "immediate destination skipped its expected-type step"
+    let _ ← IO.ofExcept (trDest 2 .empty (fun _ => none) cx byte target e)
+    let .error msg := trDest 1 .empty (fun _ => none) cx byte target e
+      | throw <| IO.userError "translated an immediate destination below its fuel boundary"
+    unless msg == exhausted do throw <| IO.userError msg
+  IO.println "Checked immediate i8 destinations at both signed limits with two fuel steps"
 
 private def checkFuelBoundary (e : Expr) (want : Option Check.Ty) (source : Check.Ty)
     (target : TypedTLA.Ty) (fuel : Nat) (expected : Option Bool := none) : IO Unit := do
