@@ -183,8 +183,8 @@ private theorem queueModes {n} {flags : Bool × Bool × Bool} (run : (queue n).r
   cases List.mem_singleton.mp mem
   exact pre.1
 
-private theorem visitModes (w : History g m st) :
-    ∀ v ∈ w.visits, modeBits v.before = modeBits w.source := by
+theorem historyModes (w : History g m st) :
+    modeBits st = modeBits w.source ∧ ∀ v ∈ w.visits, modeBits v.before = modeBits w.source := by
   obtain ⟨p⟩ := phases w
   have declared := (setupRun p.setup).2.1
   have jobs := direct p.calls
@@ -195,6 +195,8 @@ private theorem visitModes (w : History g m st) :
   have early := queueModes p.first (jobs.effect.flags.trans declared)
     (List.forall_mem_append.mp pre).2
   have last := queueModes p.second ((model p).flags.trans early.1) late
+  refine ⟨?_,?_⟩
+  · exact (congrArg modeBits w.output).trans ((congrArg modeBits p.finished).trans last.1)
   exact List.forall_mem_append.mpr ⟨List.forall_mem_append.mpr
     ⟨fun v hv => (jobs.steps v hv).1.flags.trans declared,early.2⟩,last.2⟩
 
@@ -203,7 +205,7 @@ actual visit. No uniqueness, selection or layout assumption is needed. -/
 theorem modesAt {i p} (pos : At w i p) :
     modeBits p.start = modeBits w.source := by
   obtain ⟨v,atPos,hit⟩ := Option.bind_eq_some_iff.mp pos.position
-  have before := visitModes w v (List.mem_of_getElem? atPos)
+  have before := (historyModes w).2 v (List.mem_of_getElem? atPos)
   obtain ⟨k,sig,z,read,_⟩ := checkedAt w atPos
   rw [blockAt,read] at hit
   cases sig with
