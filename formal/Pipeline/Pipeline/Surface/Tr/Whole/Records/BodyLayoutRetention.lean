@@ -44,13 +44,25 @@ theorem intervalRecorded {lo hi inclusive sp l h k}
   · cases List.mem_singleton.mp tail
     rw [(rest _ _ right).1]; simp
 
+open BodyHistory BodyHistory.Pass in
+/-- The suffix may start partway through the ordinary headers. Separate
+their keys from the instance log at the actual declaration boundary. -/
+theorem headerCalls {w : History g m st} {js} (p : Phases w)
+    (headers : Stage s p.declared js) (distinct : BodyLimits.Declaration.Distinct st) :
+    CallFrame s st := by
+  have atStart := (direct p.calls).effect.toEffect.trail.unique
+    ((logs p).1.unique (unique distinct))
+  exact CallFrame.trans ⟨headers.trail.order,fun _ => headers.calls atStart⟩
+    (intervals p).total.calls
+
 /-- The cut starts at the actual definition pass, before callable
 headers, both instance drains and model lowering. -/
-theorem definitionFrame (hc : Check.checkModel g m true = .ok st) :
+theorem definitionHistory (hc : Check.checkModel g m true = .ok st) :
     ∃ a b c z, Check.declareTypes.run (BodyEntry.recordingStart st) = .ok ((),a) ∧
       (Check.declareConsts false).run a = .ok ((),b) ∧
       Check.checkGivens.run b = .ok ((),c) ∧
-      Check.defineTypes.run c = .ok ((),z) ∧ BoundFrame z st := by
+      Check.defineTypes.run c = .ok ((),z) ∧ BoundFrame z st ∧
+      (BodyLimits.Declaration.Distinct st → BodyHistory.Pass.CallFrame z st) := by
   obtain ⟨w⟩ := BodyHistory.checkedHistory hc
   obtain ⟨p⟩ := BodyHistory.phases w
   have setup := p.setup
@@ -67,8 +79,42 @@ theorem definitionFrame (hc : Check.checkModel g m true = .ok st) :
     have post : Progress true e p.declared :=
       (((Safe.declareDerived.progress derived).trans (Safe.declareSpecs.progress specs)).trans
         (Safe.defineConsts.progress finish))
+  have headers := (BodyHistory.Pass.declare calls).after post
   exact ⟨a,b,c,z,types,consts,givens,defs,
-    ((BodyHistory.Pass.declare calls).after post).bounds.trans (BodyHistory.Pass.intervals p).total.bounds⟩
+    headers.bounds.trans (BodyHistory.Pass.intervals p).total.bounds,headerCalls p headers⟩
+
+theorem definitionFrame (hc : Check.checkModel g m true = .ok st) :
+    ∃ a b c z, Check.declareTypes.run (BodyEntry.recordingStart st) = .ok ((),a) ∧
+      (Check.declareConsts false).run a = .ok ((),b) ∧
+      Check.checkGivens.run b = .ok ((),c) ∧
+      Check.defineTypes.run c = .ok ((),z) ∧ BoundFrame z st := by
+  obtain ⟨a,b,c,z,types,consts,givens,defs,bounds,_⟩ := definitionHistory hc
+  exact ⟨a,b,c,z,types,consts,givens,defs,bounds⟩
+
+open BodyHistory BodyHistory.Pass in
+/-- Retain the signature from the exit of either endpoint through the
+payload write and, for a lower bound, the check of its upper sibling.
+The remaining checker interval supplies the final registration log. -/
+theorem intervalCalls {lo hi inclusive sp l h}
+    (run : (Check.tyAt (d+2) (.mk (.range lo hi inclusive) sp)).run s = .ok (.range l h,t)) :
+    ∃ a b v w,
+      (Check.withBody (Check.freshBody (.const false))
+        (Check.exprAt d lo (some .int))).run s = .ok (v,a) ∧
+      (∃ mid, (Check.boundConstAt (d+1) lo false).run s = .ok (l,mid) ∧
+        (Check.withBody (Check.freshBody (.const false))
+          (Check.exprAt d hi (some .int))).run mid = .ok (w,b)) ∧
+      CallFrame a t ∧ CallFrame b t := by
+  obtain ⟨mid,left,right⟩ := intervalWrites run
+  obtain ⟨v,a,ln,low,put⟩ := endpointWrite left
+  obtain ⟨w,b,hn,high,save⟩ := endpointWrite right
+  have first : Progress true a mid := by
+    apply boundWrite (p := Check.boundPayload lo a.cur false) (name := ln) (k := l) (y := a)
+    rw [put]; rfl
+  have last : Progress true b t := by
+    apply boundWrite (p := Check.boundPayload hi b.cur (!inclusive)) (name := hn) (k := h) (y := b)
+    rw [save]; rfl
+  have upper := ((step (d+1)).boundConstAt hi (!inclusive)).progress (b := true) right
+  exact ⟨a,b,v,w,low,⟨mid,left,high⟩,(first.trans upper).toEffect.calls,last.toEffect.calls⟩
 
 /-- A visit can be ordinary or come from either drain. -/
 theorem visitFrame (w : History g m st) {v} (mem : v ∈ w.visits) : BoundFrame v.after st := by
