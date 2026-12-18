@@ -422,9 +422,33 @@ The step plan retains the earlier selected bodies in constructor order.
 `ProbeAt.stepReaches` places the selected action at the original budget.
 `StepSpent.issue` maps exhaustion to `.bodyFuel` at the checked pattern.
 `FirstRefusal.ordered` recovers the original ordered plan after that
-prefix on a completed refusal. Value matches still need the corresponding
-argument for their chain of payload environments. They spend an extra
-unit before flat probing and regain it on retry.
+prefix on a completed refusal.
+
+[Value constructor chains](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordValuePlan.lean)
+recover the constructor index from the successful prefix in the zipped
+payload table. Each right branch extends the environment with the
+remaining sum. With `k+1` units for the scrutinee, `ValueChain.reaches`
+places the selected body at `k` and `ValueChain.issue` locates a spent
+alternative at its own span. A successful run excludes that issue.
+`ValueRetry.scan` keeps earlier flat bodies and recovers the ordered
+queue from the first source arm at `k+1`.
+
+[Enclosing scans](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordMatchScan.lean)
+recover the scrutinee and plan at the recorded type. `stepMatchScan`
+uses the selected statement tail. `valueMatchScan` takes a local value
+scan and a site without a recorded conversion. Clearing target names
+preserves constructor resolution even in nested alternatives.
+`scannedValueDispatch` passes the smaller scans to the scrutinee and
+payload inductions. It derives the fuel check and hands the ordered
+induction a successful run only on ordinary refusal.
+
+At checkpoint 8 the gate audits 148 public results in 23 modules. It
+checks a second constructor after a success, exhaustion inside an
+alternative, an ordered retry for `Some(None)`, and the two different
+child budgets of an enclosing value match. The ordered induction still
+needs to connect each actual pattern result to the scanned queue.
+Step dispatch still needs to carry that scan through the first refusal.
+The general value induction must supply the local scan at each visit.
 
 ## Enumeration from the checker
 

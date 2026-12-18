@@ -16,6 +16,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordProbes
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordProbeFuel
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordProbeSelection
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValuePlan
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLets
@@ -188,6 +189,21 @@ example (s : Span) (sc : BodyLimits.ScanCx) (Γ : TypedTLA.TyEnv) (left right ot
   | nil => exact .test (.arm (.test .here))
   | cons _ _ ih => exact .arm ih
 
+-- A scan at six units leaves five for the scrutinee and four
+-- for the selected payload, even under a nonempty local environment.
+example (s : Span) (c : Cx) (e body : SExpr) (depth : Nat)
+    (plain : c.wantAtRec c.unit s = none) (read : c.checkTy e.sp = .ok (.option .bool))
+    (scan : BodyLimits.Scanned (depth+1) (BodyStmt.scanCx c) 6
+      (.value (.mk (.match_ e [.mk (.mk .wild s) body s]) s))) :
+    ∃ sc : BodyLimits.ScanCx, sc.toCx = BodyStmt.scanCx c ∧
+      BodyLimits.Failure.visit depth sc 5 (.value e) = .ok () ∧
+      BodyLimits.Failure.expected depth sc 4 body = .ok () := by
+  obtain ⟨sc,same,test,arms⟩ := valueMatchScan scan plain read
+  have edge : BodyLayout.ArmPlan.Reaches
+      (BodyLayout.ArmPlan.plan sc e.sp false (.option .bool) 5 [.mk (.mk .wild s) body s])
+      4 body := .here
+  exact ⟨sc,same,test,edge.passes arms⟩
+
 -- Inference visits the third arm first. Plainness still comes from
 -- index zero, even when two source arms produce equal values.
 example :
@@ -347,6 +363,8 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``valuePayloadCount, ``scannedCtors, ``ProbeAt.planPrefix,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,
+    ``valueMatchScan, ``stepMatchScan,
+    ``scanFlatNames, ``scannedValueDispatch,
     ``ValueChain.member, ``valuePayloads, ``valueChainResult,
     ``QueueAt.budget, ``OrderedInput.ordered, ``sequentialValue, ``flatValueDispatch,
     ``probeSlots, ``payloadReady, ``actionPayload,
