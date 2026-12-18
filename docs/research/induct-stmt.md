@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 637 named
+The `experimental-whole-batch` recipe builds it and checks all 639 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -119,6 +119,14 @@ body exclusion above. This locates the remaining source checks for
 `LetLookups.valueCall`. The gate lets a model lookup write an action
 at the empty inferred-`Some` path and checks rejection only for a
 collision in the same unit.
+
+[`Sites.Installs.atVisit`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtInstall.lean)
+locates a visit's ordinary change in the checked block or an ordinary
+receiver lookup. A receiver that names an alias can run a range
+endpoint before the block. The control observes this ordinary write
+and checks that the occurrence walk rejects a collision with the
+selected action. `Sites.Installs.note` ties the actual function write
+to its unit, span, recording flags and target.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a

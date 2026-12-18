@@ -1222,6 +1222,21 @@ private def rangeAnn (incl : Bool) : TypeExpr :=
     | throw (IO.userError "a distinct model setting collided with the action")
   let .ok () := BodyLimits.Occurrence.check [file separate,⟨[setting key]⟩] 0
     | throw (IO.userError "the same resolution span in a different unit was rejected")
+  let boundOwner : Ident := ⟨"Bound",⟨660,665⟩⟩
+  let job := BodyHistory.Job.ordinary 0 (some boundOwner,none,method)
+  let receiverState := { base with
+    names := base.names.insert boundOwner.text (.alias (bound key) 0)
+    callables := base.callables.insert "size" (.fn [] .int) }
+  let .ok (some _,entered) := job.owner.run (job.localState receiverState)
+    | throw (IO.userError "an alias owner did not check its range bound")
+  let some (.fn "size") := entered.resAt.get? (0,key.lo,key.hi)
+    | throw (IO.userError "ordinary owner lookup failed to record its endpoint")
+  let aliasSource (pos : Span) : File :=
+    ⟨[.type ⟨boundOwner,[],.alias (bound pos),default⟩] ++ (file separate).items⟩
+  let .error (.alias 0 (.resolution,10,14)) := BodyLimits.Occurrence.check [aliasSource key] 0
+    | throw (IO.userError "an owner alias could supply the inferred Some target")
+  let .ok () := BodyLimits.Occurrence.check [aliasSource ⟨501,505⟩] 0
+    | throw (IO.userError "a disjoint owner alias was rejected")
   let .ok ((),bad) := (Check.stepStmtAt 18 (stmt key "read")).run base
     | throw (IO.userError "aliased nested call did not reach recording")
   let some (.fn "read") := bad.resAt.get? (0,key.lo,key.hi)
@@ -1807,6 +1822,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Registry.types, ``Registry.consts, ``Sites.declared, ``Sites.sources,
     ``Sites.Surrounds.run, ``Sites.through, ``Sites.writer,
     ``StmtReached.placed, ``StmtReached.ordinaryWriter,
+    ``Sites.Installs.note, ``Sites.Installs.atVisit,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,

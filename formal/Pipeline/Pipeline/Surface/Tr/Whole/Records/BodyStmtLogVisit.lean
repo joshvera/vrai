@@ -30,6 +30,11 @@ theorem Between.trans (a : Between s t) (b : Between t u) : Between s u :=
 
 structure VisitLog (v : Visit) : Prop extends History true v.before v.after where
   origins : Registry.Keep v.before v.after
+  dispatchTables : v.after.resAt = v.before.resAt ∨
+    ∃ q o y z, blockAt v = some q ∧
+      v.job.owner.run (v.job.localState v.before) = .ok (o,y) ∧
+      q.start.resAt = y.resAt ∧
+      (checkBlock q.sig q.item).run q.start = .ok ((),z) ∧ v.after.resAt = z.resAt
   idle : owner v.before = none → owner v.after = none
   quiet : owner v.before = none → ∀ k, (∀ q, blockAt v = some q → owner q.start ≠ some k) →
     Unchanged k v.before v.after
@@ -41,14 +46,15 @@ structure VisitLog (v : Visit) : Prop extends History true v.before v.after wher
 
 private theorem localEnd (h : Completed v) :
     ∃ z, v.job.definition.run (v.job.localState v.before) = .ok ((),z) ∧ Between z v.after ∧
-      (∀ k, Unchanged k z v.after) ∧ Pass.Tables z v.after ∧ Registry.Keep z v.after := by
+      (∀ k, Unchanged k z v.after) ∧ Pass.Tables z v.after ∧ Registry.Keep z v.after ∧
+      v.after.resAt = z.resAt := by
   obtain ⟨j,b,a⟩ := v
   cases j with
   | ordinary unit hdr =>
     obtain ⟨o,i,f⟩ := hdr
     obtain ⟨z,run,rfl⟩ := Pass.inUnitEffect (i := unit) (f := Check.defineCallable o i f)
       (s := b) (t := a) (a := ()) h
-    exact ⟨z,run,Progress.between (by apply sameFields <;> rfl),fun _ _ => rfl,.same rfl rfl rfl rfl rfl rfl rfl,.same rfl rfl rfl⟩
+    exact ⟨z,run,Progress.between (by apply sameFields <;> rfl),fun _ _ => rfl,.same rfl rfl rfl rfl rfl rfl rfl,.same rfl rfl rfl,rfl⟩
   | instanceOf mb =>
     obtain ⟨z,run,rfl⟩ := Pass.inUnitEffect (i := mb.unit)
       (f := Check.withSubst mb.subst (Check.defineMono mb)) (s := b) (t := a) (a := ()) h
@@ -58,16 +64,25 @@ private theorem localEnd (h : Completed v) :
     cases last
     exact ⟨y,Pass.uncatch good (fun _ => ⟨_,rfl⟩),
       ⟨⟨rfl,rfl,fun _ => id,fun _ _ => id,fun _ _ => id,fun _ _ h _ => ⟨_,h,rfl⟩⟩,id,fun _ _ _ => rfl⟩,fun _ _ => rfl,
-      .same rfl rfl rfl rfl rfl rfl rfl,.same rfl rfl rfl⟩
+      .same rfl rfl rfl rfl rfl rfl rfl,.same rfl rfl rfl,rfl⟩
 
 private theorem clear {j : Job} {o b} (h : j.clear.run {s with selfTy? := o,body := b} = .ok ((),t)) :
-    History true s t ∧ owner t = none ∧ (∀ k, Unchanged k s t) ∧ Pass.Tables s t ∧ Registry.Keep s t := by
+    History true s t ∧ owner t = none ∧ (∀ k, Unchanged k s t) ∧ Pass.Tables s t ∧ Registry.Keep s t ∧
+      t.resAt = s.resAt := by
   cases j <;> cases h <;>
     exact ⟨⟨rfl,rfl,fun _ => id,fun _ _ => id,fun _ _ => id,fun _ _ h _ => ⟨_,h,rfl⟩⟩,
-      by simp [owner],fun _ _ => rfl,.same rfl rfl rfl rfl rfl rfl rfl,.same rfl rfl rfl⟩
+      by simp [owner],fun _ _ => rfl,.same rfl rfl rfl rfl rfl rfl rfl,.same rfl rfl rfl,rfl⟩
+
+private theorem keyState {j : Job} (run : j.key.run s = .ok (k,t)) : t = s := by
+  cases j with
+  | instanceOf => cases run; rfl
+  | ordinary u h =>
+    change (Check.callableKey h.1 h.2.2 h.2.1).run s = _ at run
+    rw [Pass.keyRun s h] at run
+    cases run; rfl
 
 theorem visitLog (h : Completed v) : VisitLog v := by
-  obtain ⟨z,run,out,same,exitTables,exitOrigins⟩ := localEnd h
+  obtain ⟨z,run,out,same,exitTables,exitOrigins,exitRes⟩ := localEnd h
   rw [dispatch_eq,dispatch] at run
   obtain ⟨k,b,key,body⟩ := bindRun run
   rw [StateT.run_bind,StateT.run_get,pure_bind] at body
@@ -83,13 +98,16 @@ theorem visitLog (h : Completed v) : VisitLog v := by
     have e : Pass.Effect true (v.job.localState v.before) b :=
       (show Pass.Safe v.job.key by cases v.job <;> unfold Job.key <;> checker_effect).run key
     rw [e.cur]; cases v.job <;> rfl
+  have unchanged := keyState key
   cases hs : signature (b.callables.get? k) with
   | none =>
     rw [hs] at body read
     have empty : blockAt v = none := by rw [blockAt,read]; rfl
     cases body
     have keep := (first.trans one.between).trans out
-    exact ⟨keep.toHistory,(enterOrigins.trans (one.origins rfl)).trans exitOrigins,keep.idle,fun off k _ => keep.quiet off k,by simp [empty]⟩
+    exact ⟨keep.toHistory,(enterOrigins.trans (one.origins rfl)).trans exitOrigins,
+      .inl (exitRes.trans ((congrArg St.resAt unchanged).trans (by cases v.job <;> rfl))),
+      keep.idle,fun off k _ => keep.quiet off k,by simp [empty]⟩
   | some sig =>
     rw [hs] at body read
     unfold call at body
@@ -120,15 +138,17 @@ theorem visitLog (h : Completed v) : VisitLog v := by
     have actual : (checkBlock q.sig q.item).run q.start = .ok ((),d) :=
       Pass.uncatch done (fun _ => ⟨_,rfl⟩)
     have keep := (show Safe (checkBlock q.sig q.item) by unfold checkBlock; check_log).run actual
-    obtain ⟨endLog,idle,last,cleanup,clearOrigins⟩ := clear (s := d) reset
+    obtain ⟨endLog,idle,last,cleanup,clearOrigins,clearRes⟩ := clear (s := d) reset
     have after := endLog.trans out.toHistory
     have entry : Registry.Keep y q.start := by
       unfold q
       cases v.job <;> exact .same rfl rfl rfl
     have origins := enterOrigins.trans ((one.origins rfl).trans ((two.origins rfl).trans
       (entry.trans ((keep.origins rfl).trans (clearOrigins.trans exitOrigins)))))
-    refine ⟨before.toHistory.trans (mark.1.trans (keep.toHistory.trans after)),origins,
+    refine ⟨before.toHistory.trans (mark.1.trans (keep.toHistory.trans after)),origins,?_,
       fun _ => out.idle idle,?_,?_⟩
+    · exact .inr ⟨q,o,y,d,hit,by rw [← unchanged]; exact own,
+        by unfold q; cases v.job <;> rfl,actual,exitRes.trans clearRes⟩
     · intro off j ok
       exact (before.quiet off j).trans ((mark.2 j).trans
         (Unchanged.trans (keep.other j (ok q hit)) ((last j).trans (same j))))
