@@ -1,0 +1,150 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyValueDescent
+import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
+
+/-! F0019, #440. Restart a recursive path at the committed visit for
+the callee. A retry may have replaced both the signature and the owner. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
+open _root_.Surface
+open BodyHistory (History At)
+open BodyLimits (ScanCx Problem roots directValue)
+
+variable {g : Graph} {m : String} {st : Check.St} {rs : BodyLimits.RequestRoots st}
+  {c : ScanCx} {n i j : Nat} {mode : Bool} {ss : List Stmt} {e : Expr} {sp : Span}
+  {leaf : Child} {err : Problem}
+
+/-- The nominal Result loop checks a different expression at a propagating let.
+Keep the actual loop witness and its position for subsequent slot proofs. -/
+def RecordedResult (g : Graph) (m : String) (c : ScanCx) (b : Block) : Prop :=
+  ∃ w : History g m c.st, ∃ i q, At w i q ∧ q.key = c.key ∧ q.start.cur = c.unit ∧
+    q.item.body = b ∧ BodyStmt.ResultTrace q
+
+theorem Requirements.CallTarget.trace
+    (target : Requirements.CallTarget st (.job c n (.block mode (.mk ss e sp))))
+    (hc : Check.checkModel g m true = .ok st) (selected : roots st = .ok rs) :
+    c.st = st ∧ ((∃ f : FnItem, f.body = .mk ss e sp ∧ RecordedSuffix g m c f mode ss e) ∨
+      (mode = false ∧ RecordedResult g m c (.mk ss e sp))) := by
+  obtain ⟨rfl,f,ps,r,item,call,body⟩ := target
+  refine ⟨rfl,?_⟩
+  have sig : BodyHistory.signature (c.st.callables.get? c.key) = some ⟨ps,mode,r⟩ := by
+    rw [call]; cases mode <;> rfl
+  by_cases regular : ∀ id, mode = false → r = .def_ id → Check.hasTryLet ss = false
+  · exact .inl ⟨f,body,recordedCall (c := c) hc selected item sig regular body⟩
+  simp only [Classical.not_forall,Bool.not_eq_false] at regular
+  obtain ⟨id,rfl,rfl,has⟩ := regular
+  obtain ⟨w⟩ := BodyHistory.checkedHistory hc
+  obtain ⟨idx,q,visit,key⟩ := BodyHistory.callableCoverage w selected sig
+  have decl := BodyHistory.declarationPreservation selected visit
+  rw [key] at decl
+  obtain ⟨fn,unit⟩ := Prod.mk.inj (Option.some.inj (decl.item.symm.trans item))
+  have same := Option.some.inj (decl.callable.symm.trans sig)
+  have shape := (congrArg FnItem.body fn).trans body
+  refine .inr ⟨rfl,w,idx,q,visit,key,unit,shape,?_⟩
+  have pure : q.sig.action = false := congrArg BodyHistory.Signature.action same
+  have nominal : q.sig.result = .def_ id := congrArg BodyHistory.Signature.result same
+  obtain ⟨z,run⟩ := visit.checked
+  simp only [pure,Bool.false_eq_true,↓reduceIte] at run
+  obtain ⟨v,run⟩ := run
+  apply BodyStmt.traceResult (v := v) (z := z) (BodyStmt.plainAt visit) pure nominal shape has
+  simpa only [shape,Check.fnBlock,nominal] using run
+
+/-- The recursive block either enters a recorded value under the new
+key or needs one of the non-value checker rules below. -/
+inductive CallRest (g : Graph) (m : String) (c : ScanCx) (i j : Nat)
+    (leaf : Child) (err : Problem) : Prop where
+  | probe {before stmt after tail site} {f : FnItem} (shape : f.body = Block.mk (before ++ stmt :: after) tail site)
+      (seen : RecordedSuffix g m c f true (before ++ stmt :: after) tail)
+      (gap : ProbeGap c err true stmt) : CallRest g m c i j leaf err
+  | result {b fuel k child} (seen : RecordedResult g m c b)
+      (edge : ChildEdge i (.job c fuel (.block false b)) k child)
+      (path : ChildPath k child j leaf) : CallRest g m c i j leaf err
+  | statement {before stmt after tail site mode n req k child} {f : FnItem}
+      (shape : f.body = Block.mk (before ++ stmt :: after) tail site)
+      (seen : RecordedSuffix g m c f mode (before ++ stmt :: after) tail)
+      (lt : k < i) (plan : Requirements.StatementPlan c n mode stmt req)
+      (need : req.needs child) (path : ChildPath k child j leaf) : CallRest g m c i j leaf err
+  | action {xs tail site n k} {f : FnItem} (shape : f.body = Block.mk xs tail site)
+      (seen : RecordedSuffix g m c f true xs tail) (other : directValue tail.k = false)
+      (lt : k < i) (path : ChildPath k (.job c n (.action tail)) j leaf) :
+      CallRest g m c i j leaf err
+
+theorem Requirements.CallTarget.descend {b : Block}
+    (target : Requirements.CallTarget st (.job c n (.block mode b)))
+    (hc : Check.checkModel g m true = .ok st) (selected : roots st = .ok rs)
+    (path : ChildPath i (.job c n (.block mode b)) j leaf) (gap : Frontier err j leaf) :
+    c.st = st ∧ (CallRest g m c i j leaf err ∨
+      ∃ w : History g m st, ∃ idx q k fuel x, At w idx q ∧ q.key = c.key ∧ k < i ∧
+        ValueRecording c x ∧ ChildPath k (.job c fuel (.value x)) j leaf) := by
+  obtain ⟨xs,tail,site⟩ := b
+  obtain ⟨rfl,visit⟩ := target.trace hc selected
+  refine ⟨rfl,?_⟩
+  rcases visit with ⟨f,body,seen⟩ | ⟨rfl,seen⟩
+  · cases path with
+    | here =>
+      obtain ⟨rfl,before,stmt,after,y,s,eq,probe⟩ := target.probe hc selected gap
+      cases eq
+      exact .inl (.probe body seen probe)
+    | down edge rest =>
+      cases edge with
+      | statement plan need _ =>
+        exact .inl (.statement body seen (Nat.lt_succ_self _) plan need rest)
+      | tail =>
+        by_cases plain : mode = true → directValue tail.k = true
+        · have val := seen.valueRecording selected body plain
+          obtain ⟨w,idx,q,_,_,_,_,atQ,key,_⟩ := seen
+          right
+          cases mode with
+          | false => exact ⟨w,idx,q,_,_,_,atQ,key,Nat.lt_succ_self _,val,rest⟩
+          | true =>
+            obtain ⟨_,_,rfl,_,more⟩ := ChildPath.directResult (plain rfl) rest gap
+            exact ⟨w,idx,q,_,_,_,atQ,key,Nat.lt_succ_of_lt (Nat.lt_succ_self _),val,more⟩
+        cases mode with
+        | false => exact False.elim (plain (by intro h; contradiction))
+        | true => exact .inl (.action body seen (Bool.eq_false_iff.mpr (fun h => plain (fun _ => h)))
+            (Nat.lt_succ_self _) rest)
+  · cases path with
+    | here => exact False.elim (target.pure hc selected gap)
+    | down edge rest => exact .inl (.result seen edge rest)
+
+namespace ValueRecording
+
+/-- Calls and assignments may alternate. The final lookup or bound keeps
+the committed owner of its own frame, even after crossing several calls. -/
+inductive AfterReturns (g : Graph) (m : String) (st : Check.St) (cap j : Nat)
+    (leaf : Child) (err : Problem) : Prop where
+  | lookup {w : History g m st} {idx q kind sp n} {a : ScanCx}
+      (caller : At w idx q) (state : a.st = st) (key : a.key = q.key)
+      (ok : ValueRecording a (.mk kind sp)) (same : leaf = .job a n (.value (.mk kind sp)))
+      (notLength : ¬ MethodVisit.Length kind) (notPredicate : ¬ ActionPredicate.Form kind)
+      (form : CompoundForm kind) : AfterReturns g m st cap j leaf err
+  | callee {a : ScanCx} {k} (lt : k < cap) (state : a.st = st)
+      (rest : CallRest g m a k j leaf err) : AfterReturns g m st cap j leaf err
+  | bound {w : History g m st} {idx q} {a : ScanCx} {k code u x adj fuel}
+      (caller : At w idx q) (lt : k < cap) (state : a.st = st) (key : a.key = q.key)
+      (stored : st.boundExprs.get? code = some (x,u,adj))
+      (path : ChildPath k (.job (endpoint a code u) fuel (.value x)) j leaf) :
+      AfterReturns g m st cap j leaf err
+
+theorem throughReturns {w : History g m st} {idx q}
+    (hc : Check.checkModel g m true = .ok st) (selected : roots st = .ok rs)
+    (caller : At w idx q) (state : c.st = st) (key : c.key = q.key)
+    (ok : ValueRecording c e) (path : ChildPath i (.job c n (.value e)) j leaf)
+    (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
+    AfterReturns g m st i j leaf err := by
+  suffices ∀ cap, i ≤ cap → AfterReturns g m st cap j leaf err from this i (Nat.le_refl _)
+  intro cap le
+  induction i using Nat.strongRecOn generalizing w idx q c n e with
+  | ind i ih =>
+    cases ok.constantDescent hc selected caller state key path gap bad with
+    | lookup home owner hit eq len pred form => exact .lookup caller home owner hit eq len pred form
+    | bound lt home owner stored more =>
+      exact .bound caller (Nat.lt_of_lt_of_le lt le) home owner stored more
+    | callee lt target more =>
+      obtain ⟨home,rest⟩ := target.descend hc selected more gap
+      rcases rest with stop | ⟨next,k,b,depth,_,_,visited,owner,down,hit,tail⟩
+      · exact .callee (Nat.lt_of_lt_of_le lt le) home stop
+      have smaller := Nat.lt_trans down lt
+      exact ih depth smaller visited home owner.symm hit tail (Nat.le_trans (Nat.le_of_lt smaller) le)
+
+end ValueRecording
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
