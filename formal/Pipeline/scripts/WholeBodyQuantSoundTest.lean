@@ -770,6 +770,21 @@ private theorem listedVariantValues {a : BodyLimits.ScanCx} {c : Cx}
     cases mem
     exact listedRecordValues hc same row
 
+/-- A type-domain visit in the scan context suffices at a binder
+whose local translation context has a different environment. -/
+private theorem scannedNominalVariant {a : BodyLimits.ScanCx} {c : Cx}
+    {Φ : FnTyEnv} {Γ : TyEnv} {g : Graph} {model record variant : String}
+    {d rid vid n count : Nat} {s : Span} {τ : Ty}
+    (hc : Check.checkModel g model true = .ok c.st) (same : c.st = a.st)
+    (row : c.st.types[rid]? = some ⟨record,.struct [⟨"a",.bool⟩,⟨"b",.option .bool⟩]⟩)
+    (tags : c.st.types[vid]? = some ⟨variant,
+      .variant [⟨"Empty",[]⟩,⟨"Full",[⟨"0",.def_ rid⟩]⟩]⟩)
+    (lay : Front.lay c.st Front.layDepth (.def_ vid) = some τ)
+    (size : BodyLimits.sizeOfDomain (domainWalk d) a s n .typeDom (.def_ vid) = .ok count) :
+    ∃ u, typeDom n Φ Γ c (.def_ vid) = .ok ⟨.set τ,u⟩ :=
+  scannedTypeDomain size rfl same lay (nominalInputs same (.inr ⟨_,_,tags⟩) lay
+    fun _ state => listedVariantValues hc state row tags)
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -814,6 +829,7 @@ private theorem listedVariantValues {a : BodyLimits.ScanCx} {c : Cx}
     ``ListedValues.record, ``listedRecordValues,
     ``Listed.branches, ``variantSuffix,
     ``ListedValues.variant, ``listedVariantValues,
+    ``nominalInputs, ``scannedNominalVariant,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

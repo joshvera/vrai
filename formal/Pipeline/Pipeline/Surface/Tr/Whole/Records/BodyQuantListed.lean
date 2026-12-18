@@ -456,4 +456,32 @@ theorem ListedValues.variant {id : Nat} {name : String} {ks : List Check.Ctor}
         rw [run]
         rfl
 
+/-- At a nominal binder the scanner and the translator dispatch
+through the same declaration. Atom enumerations take the separate
+tyDom branch and cannot use this rule. -/
+theorem nominalInputs {id : Nat} (same : c.st = base.st)
+    (decl : (∃ name fs, c.st.types[id]? = some ⟨name,.struct fs⟩) ∨
+      (∃ name ks, c.st.types[id]? = some ⟨name,.variant ks⟩))
+    (lay : Front.lay c.st Front.layDepth (.def_ id) = some τ)
+    (values : ∀ a : ScanCx, c.st = a.st → ListedValues d a Φ Γ c (.def_ id)) :
+    TypedInputs d n Φ Γ base c (.def_ id) τ := by
+  rw [TypedInputs.eq_def]
+  rintro ⟨a,owner,⟨⟨m,size⟩,visits⟩⟩
+  have state := same.trans (congrArg Cx.st owner.symm)
+  have layout : c.lay (.def_ id) = .ok τ := by rw [Cx.lay,lay]; rfl
+  cases n with
+  | zero => contradiction
+  | succ k =>
+    have dispatch : Sizing.ofType a (k+1) .typeDom (.def_ id) =
+        Sizing.ofType a k .tyVals (.def_ id) := by
+      rcases decl with ⟨_,_,hit⟩ | ⟨_,_,hit⟩ <;>
+        simp only [Sizing.ofType,← state,hit,↓reduceIte]
+    rw [dispatch] at size visits
+    obtain ⟨xs,run,_⟩ := values a state lay (show Counted d a
+      (Sizing.ofType a k .tyVals (.def_ id)) m from ⟨size,visits⟩)
+    refine ⟨setLit τ xs,?_⟩
+    rw [typeDom.eq_def]
+    rcases decl with ⟨_,_,hit⟩ | ⟨_,_,hit⟩ <;>
+      simp only [hit,↓reduceIte,layout,Bind.bind,Except.bind,run] <;> rfl
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

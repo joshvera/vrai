@@ -1,5 +1,14 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 214, dispatch a scanned nominal binder to listed values
+
+`nominalInputs` relates the type-domain dispatches through the
+declaration in the shared checker state. It spends one unit before
+the listed-value call and passes on the scan's count and visits.
+`scannedNominalVariant` uses this rule to translate a variant of a
+record with different scanner and caller contexts. The integration
+audit verified 130 reports.
+
 ## Checkpoint 213, translate nominal variant values from the checked layout
 
 `ListedValues.variant` uses the shared payload layout theorem to
