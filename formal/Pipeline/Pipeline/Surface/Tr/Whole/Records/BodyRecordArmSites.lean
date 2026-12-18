@@ -22,59 +22,11 @@ variable {st b u z : St} {rs : BodyLimits.RequestRoots st}
 private theorem growth (h : Pass.Progress true b u) : extent b ≤ extent u :=
   ⟨(h.tables rfl).size,fun _ prev => Pass.BoundFrame.trans prev h.bounds⟩
 
-private theorem resultBound {k : Extent} {v : Option Check.Callable} {sig : Signature}
-    (valid : Good k v) (h : signature v = some sig) : Good k sig.result := by
-  unfold signature at h
-  split at h <;> try contradiction
-  · cases h; exact (Good.fn (Good.unsome valid)).2
-  · cases h; exact (Good.action (Good.unsome valid)).2
-
 /-- Read the result at dispatch, before the owner and parameters run.
 The final model's bound would be too late for a sibling branch. -/
 theorem resultAt {g model} {w : History g model st} {i q}
-    (atBlock : At w i q) : Good (extent q.start) q.sig.result := by
-  obtain ⟨v,hit,pos⟩ := Option.bind_eq_some_iff.mp atBlock.position
-  obtain ⟨start,job⟩ := Index.snapshots w v (List.mem_of_getElem? hit)
-  have localOk : Index.State (extent v.before) (v.job.localState v.before) := by
-    cases eq : v.job with
-    | ordinary =>
-      simp only [Job.localState]
-      checker_index
-    | instanceOf mb =>
-      rw [eq] at job
-      change Good (extent v.before) mb at job
-      simp only [Job.localState]
-      checker_index
-  have same : extent v.before = extent (v.job.localState v.before) := by
-    cases v.job <;> rfl
-  have keyOk : Index.Safe (extent v.before) v.job.key := by
-    cases v.job <;> simp only [Job.key] <;> checker_index
-  unfold blockAt lookup at pos
-  cases key : v.job.key.run (v.job.localState v.before) with
-  | error => rw [key] at pos; contradiction
-  | ok pair =>
-    obtain ⟨name,a⟩ := pair
-    obtain ⟨_,hs,_⟩ := keyOk (by rw [← same]; exact Extent.refl _) (same ▸ localOk) key
-    simp only [key,okBind] at pos
-    cases sig : signature (a.callables.get? name) with
-    | none => rw [sig] at pos; contradiction
-    | some s =>
-      rw [sig] at pos
-      change (enter v.job name s a).toOption = some q at pos
-      cases run : enter v.job name s a with
-      | error => rw [run] at pos; contradiction
-      | ok block =>
-        rw [run] at pos; cases pos
-        unfold enter at run
-        obtain ⟨⟨o,y⟩,owner,rest⟩ := bindResult run
-        obtain ⟨⟨body,m⟩,args,last⟩ := bindResult rest
-        have one := (show Pass.Safe v.job.owner by
-          cases v.job <;> unfold Job.owner <;> checker_effect).progress (b := true) owner
-        have two := (show Pass.Safe (parameters v.job.item s o) by
-          unfold parameters; checker_effect).progress (b := true) args
-        have valid := Bound.more (growth (one.trans two)) (resultBound (hs.callables name) sig)
-        cases last
-        cases v.job <;> exact valid
+    (atBlock : At w i q) : Good (extent q.start) q.sig.result :=
+  (Index.signatureAt atBlock).2
 
 /-- Retain the selected action's result type as well as its occurrence. -/
 private theorem source {g model step xs}

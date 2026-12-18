@@ -7,7 +7,7 @@ states on both sides of the selected expression. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
 open _root_.Surface TypedTLA
 open _root_.Surface.Check (St V)
-open BodyHistory (bindRun scopeRun checkBlock)
+open BodyHistory (bindRun)
 open BodyHistory.Slots
 open BodyLimits.Occurrence
 open BodyStmt (Suffixes StmtReached)
@@ -38,22 +38,12 @@ private theorem SuffixSlot.next {stmt : SStmt}
   rw [suffixCons] at room
   obtain ⟨first,later⟩ := room.split growsStmt (slot.cost n)
   have good := child.stmt (k := k) (fun _ => first.none growsStmt)
-  have prior : State k a := by
-    cases act with
-    | true => exact ((step d).stepStmtAt _ good initial head).1
-    | false =>
-      cases stmt with
-      | require | requireLet => contradiction
-      | let_ _ _ _ sp =>
-        obtain ⟨_,_,⟨_,_,_,ann,expr,_,pat⟩⟩ := BodyStmt.rhsRun (sp := sp) head
-        have h := (optMap good.1 (fun t ok => (step d).tyAt t ok) initial ann).1
-        have r := ((step d).exprAt _ _ good.2 h expr).1
-        exact ((step d).letPatternAt _ _ _ r pat).1
+  obtain ⟨prior,record⟩ := afterHead good initial head
   cases trace with
   | cons run _ more =>
     rw [head] at run
     cases run
-    exact slot.protect prior ((BodyStmt.headEffect head).record.trans active) later more
+    exact slot.protect prior (record.trans active) later more
 
 private theorem SuffixSlot.predicate (slot : ValueSlot x u d b e (some ret)) :
     SuffixSlot x u ret e false d b [] := by
@@ -150,48 +140,6 @@ private theorem SuffixSlot.returned (slot : ValueSlot x u d a e (some ret))
     obtain ⟨_,_,_,expr⟩ := traced.continuation
     exact slot.protect initial active room expr
 
-private theorem SuffixSlot.block {q : BodyHistory.Block}
-    (slot : SuffixSlot x u q.sig.result tail q.sig.action (checkDepth-1) b ss)
-    (body : q.item.body = .mk ss tail s)
-    (entered : Check.enter.run q.start = .ok ((),b))
-    (plain : q.start.structLets = false)
-    (ordinary : q.sig.action = true ∨ q.sig.result = .bool) :
-    Cost x.sp (bodySites q.item) 1 ∧ Local q x u := by
-  constructor
-  · rw [bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,blockSites]
-    exact slot.cost _
-  intro mode k initial active room z run
-  rw [bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,blockSites] at room
-  have start := (Safe.enter initial entered).1
-  have record : b.record = true := by cases entered; exact active
-  have off : b.structLets = false := by cases entered; exact plain
-  unfold checkBlock at run
-  rw [body] at run
-  split at run
-  · rename_i action
-    rw [Check.stepBlock,show checkDepth = (checkDepth-1)+1 from rfl,BodyStmt.stepBlockRun] at run
-    obtain ⟨_,_,entry,loop,leave⟩ := scopeRun run
-    rw [entered] at entry
-    cases entry
-    rw [action] at slot
-    obtain ⟨last,saved⟩ := slot.protect start record room (BodyStmt.actionSuffixes off loop)
-    exact ⟨(Safe.leave last leave).1,saved⟩
-  · rename_i value
-    obtain ⟨_,_,block,last⟩ := bindRun run
-    cases last
-    have bool := ordinary.resolve_left value
-    rw [bool] at block
-    change (Check.block (.mk ss tail s) (some .bool)).run q.start = _ at block
-    rw [Check.block,show checkDepth = (checkDepth-1)+1 from rfl,BodyStmt.blockRun] at block
-    obtain ⟨_,_,entry,inside,leave⟩ := scopeRun block
-    rw [entered] at entry
-    cases entry
-    obtain ⟨_,_,loop,last⟩ := bindRun inside
-    cases last
-    rw [Bool.eq_false_iff.mpr value,bool] at slot
-    obtain ⟨last,saved⟩ := slot.protect start record room (BodyStmt.valueSuffixes off loop)
-    exact ⟨(Safe.leave last leave).1,saved⟩
-
 private theorem SuffixSlot.survives {g model}
     (selected : BodyLimits.roots st = .ok rs)
     (hc : Check.checkModel g model true = .ok st)
@@ -223,7 +171,8 @@ private theorem SuffixSlot.survives {g model}
       rw [signature.1,signature.2]
       cases act <;> simp
     rw [← signature.2,← signature.1] at slot
-    obtain ⟨cost,protect⟩ := slot.block body entered (BodyStmt.plainAt atQ) ordinary
+    obtain ⟨cost,protect⟩ := fromOrdinarySuffix (BodyStmt.plainAt atQ) (ordinaryRoot ordinary)
+      body entered (slot.cost _) (fun _ h flag room {_ _} run => slot.protect h flag room run)
     have saved := committed selected atQ cost protect
     obtain ⟨state,unit,owner,_⟩ := BodySound.requestedContext entry.requested
     exact saved.survives state (unit.trans (saved.unit.trans home).symm) (owner.trans key.symm)
