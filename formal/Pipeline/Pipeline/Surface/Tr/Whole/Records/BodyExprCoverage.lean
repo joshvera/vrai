@@ -2575,4 +2575,96 @@ theorem VisitGap.remaining (gap : VisitGap rs c (d+2) b e w)
   | logicRight parent kind _ ordinary left => exact (gap.logicRight parent kind ordinary left).elim
   | arm parent _ first _ _ _ row scope => exact (gap.noDirect (.arm parent first row scope)).elim
 
+section RecordFields
+open BodyHistory BodyHistory.Slots BodyLayout.Operand
+local notation "walk" => BodyLimits.Occurrence.visit
+private abbrev FieldRow := Ident × Option SExpr
+variable {z : St} {args : List TypeExpr} {p : _root_.Surface.Path}
+  {base : Option SExpr} {fields ls rest : List FieldRow} {name : Ident}
+
+private def recordRowSites (m : Nat) : FieldRow → Collect
+  | (_,some value) => walk m (.expr value)
+  | (id,none) => do add .resolution id.span; add .expression id.span
+
+private def spreadRows (base : Option SExpr) : List FieldRow :=
+  base.toList.map fun x => (default,some x)
+
+private theorem rowGrows {s m} (row : FieldRow) : Grows s (recordRowSites m row) := by
+  obtain ⟨_,_|_⟩ := row
+  · exact Grows.seq growsAdd growsAdd
+  exact growsVisit
+
+private def headerSites (p : _root_.Surface.Path) (ts : List TypeExpr) (m : Nat) : Collect := do
+  add .resolution p.span
+  ts.forM fun t => walk m (.ty t)
+
+private theorem structWalk (m : Nat) :
+    walk (m+1) (.expr (.mk (.struct p args fields base) sp)) = (do
+      add .expression sp
+      headerSites p args m
+      (fields ++ spreadRows base).forM (recordRowSites m)) := by
+  rw [BodyLimits.Occurrence.visit]
+  dsimp only
+  rw [Slots.loop (g := recordRowSites m) (by rintro ⟨i,_|e⟩ <;> simp only [recordRowSites,bind_assoc])]
+  unfold headerSites
+  have append : (fields ++ spreadRows base).forM (recordRowSites m) =
+      (fields.forM (recordRowSites m) >>= fun _ => (spreadRows base).forM (recordRowSites m)) :=
+    List.forM_append
+  rw [append,bind_assoc]
+  cases base <;> simp [spreadRows,recordRowSites]
+
+/-- Use the actual field position and checker input. A record keeps
+its spread last in both the occurrence walk and the checker. -/
+theorem Anchored.recordChild {y t out}
+    (parent : Anchored rs c (d+4) b (.mk (.struct p args fields base) sp) w)
+    (body : (Check.exprBodyAt (d+2) (.mk (.struct p args fields base) sp) w).run b = .ok (v,z))
+    (eq : fields ++ spreadRows base = ls ++ (name,some e) :: rest)
+    (run : (Check.exprAt d e t).run a = .ok (y,out))
+    (flag : a.record = b.record)
+    (before : ∀ {k : Focus}, Good k args → Good k ls → State k b → State k a)
+    (after : ∀ {k : Focus}, Good k rest → State k out → State k z) :
+    Enclosed rs c d a e t := by
+  obtain ⟨full,_,_,_,_,_,root,lift⟩ := parent
+  refine ⟨⟨_,_,run⟩,_,_,_,_,root,?_⟩
+  intro f post slot
+  have grow (m) : Grows f.sp (headerSites p args m) :=
+    Grows.seq growsAdd (growsList fun _ => growsVisit)
+  have perm : (fields ++ spreadRows base).Perm ((name,some e) :: (ls ++ rest)) :=
+    eq.symm ▸ List.perm_middle
+  have cut := fun m => focusItem (f := recordRowSites m) perm rowGrows (slot.cost m)
+  apply lift
+  apply encloseEither full (sites := fun m => headerSites p args m >>= fun _ =>
+      (fields ++ spreadRows base).forM (recordRowSites m))
+    (by rintro (_|i) s out miss <;> cases miss <;> rfl) structWalk
+    (fun m => Cost.seq (grow m) (cut m).1)
+  intro m mode val endState h active room check
+  rw [body] at check
+  cases check
+  obtain ⟨front,items⟩ := room.split (grow m) (cut m).1
+  obtain ⟨here,away⟩ := (cut m).2 items
+  have clean {k : Focus} (same : k.key.span = f.sp) : Good k (ls ++ rest) := by
+    rintro ⟨id,value⟩ mem
+    refine ⟨by cases value <;> trivial,?_⟩
+    rintro x rfl
+    apply child.expr (d := m)
+    intro _; rw [same]; exact away _ mem
+  have clear : child (focus mode f.sp) (headerSites p args m) := fun _ => front.none (grow m)
+  have types := (clear.split growsAdd (growsList fun _ => growsVisit)).2
+  have pre := before (fun t i => (types.each (fun _ => growsVisit) t i).ty)
+    (fun x i => clean rfl x (List.mem_append_left _ i)) h
+  obtain ⟨saved,snap⟩ := slot.keep pre (flag.trans active) here run
+  exact ⟨after (fun x i => clean rfl x (List.mem_append_right _ i)) saved,snap⟩
+
+theorem Anchored.spread {fs first y}
+    (parent : Anchored rs c (d+4) b (.mk (.struct p args fields (some e)) sp) w)
+    (body : (Check.exprBodyAt (d+2) (.mk (.struct p args fields (some e)) sp) w).run b = .ok (v,z))
+    (start : (recordStart d p args fields w sp).run b = .ok (some (fs,first),a))
+    (term : (Check.exprAt d e (some v.ty)).run a = .ok (y,z)) :
+    Enclosed rs c d a e (some v.ty) :=
+  parent.recordChild (ls := fields) (name := default) (rest := []) body rfl term
+    (recordEndProgress start).record (fun types rows h => recordStartSlots start types rows h)
+    (fun _ h => h)
+
+end RecordFields
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

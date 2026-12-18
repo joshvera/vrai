@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 206
+# F0019 expression induction, #440 checkpoint 207
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 207, struct preparation and spread bases
+
+`Anchored.recordChild` isolates a source field or the last spread in
+the occurrence walk using `BodyLayout.Operand.focusItem`. It uses the
+checker input and depth from the expression slot. `recordStartSlots`
+carries the saved address past the overrides, including shorthand, so
+`Anchored.spread` covers the base. `recordFirstSlots` stops before the
+overrides for the remaining explicit initializer case. There are
+19 open obligations.
 
 ### Checkpoint 206, exhaustive first-gap reduction
 
