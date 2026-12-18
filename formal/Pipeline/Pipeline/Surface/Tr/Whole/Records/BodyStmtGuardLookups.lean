@@ -76,9 +76,13 @@ theorem Lexical.frame {Δ} (h : Lexical b u) (f : Frame b Δ c) : Frame u Δ c :
   · rw [h.receiver,h.selfTy]; exact f.scope.receiver
   · rw [h.locals]; exact f.scope.visible
 
+theorem Lexical.under (h : Lexical b u) (outer : Ambient) :
+    Lexical (Guard.under outer b) (Guard.under outer u) :=
+  ⟨h.owner,h.unit,h.record,h.receiver,h.selfTy,by simp only [Guard.under,h.locals]⟩
+
 theorem Valid.before {r : PRes Φ} (h : Valid x ξ u z c r) (same : Lexical b u) :
     Valid x ξ b z c r :=
-  ⟨⟨h.state,h.unit,h.keep,fun f => h.post (same.frame f)⟩,h.trivial,h.test,h.ready⟩
+  ⟨⟨h.state,h.unit,h.keep,fun outer {_} f => h.postAt outer ((same.under outer).frame f)⟩,h.trivial,h.test,h.ready⟩
 
 def Induction (a : Cx) (d : Nat) : Prop :=
   ∀ {b p t pat z}, (Check.patternAt d p t none).run b = .ok (pat,z) →

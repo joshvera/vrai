@@ -1,0 +1,654 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtBoundary
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRhsSlots
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSetup
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingComprehensions
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingIf
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtOrder
+
+/-! F0019, #440. Apply shared recording rules to the checked heads on
+either side of an initializer, keeping the expression call out of both. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Want
+open _root_.Surface
+open _root_.Surface.Check (St V)
+open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+open BodyLimits.Occurrence
+open BodyQuant (wantPolicy)
+
+variable {k : Focus} {act : Bool} {d n : Nat} {b u z a finish : St}
+  {tail e : SExpr} {ret : Check.Ty} {out : Option V} {xs : List SStmt}
+  {p : _root_.Surface.Pattern} {ann : Ann} {w : Option Check.Ty} {v : V} {s : Span}
+
+abbrev Across (k : Focus) := Carries (wantPolicy k.key) (Active k)
+
+/-- Reuse the shared block calls at the checker's actual depth. Range
+endpoints can run in the declaration unit even inside a method. -/
+structure LocalRules (k : Focus) : Prop where
+  bound : ∀ i, i+3 < checkDepth → ∀ j x, Good (quiet k.key j) x →
+    Walks (wantPolicy k.key) (quiet k.key j) (Check.exprBodyAt i x (some .int))
+  body : ∀ i, i+2 ≤ checkDepth → ∀ x w, Good k x →
+    Walks (wantPolicy k.key) k (Check.exprBodyAt i x w)
+
+/-- A literal-set membership probe may stop between the intrinsic
+stamp and the expected-value check. -/
+theorem LocalRules.inner (rules : LocalRules k) (le : d+1 ≤ checkDepth) (src : Good k e) :
+    Walks (wantPolicy k.key) k (Check.exprInnerAt d e w) := by
+  cases d with
+  | zero => rw [Check.exprInnerAt]; exact Walks.failure _
+  | succ d => exact Walks.exprInnerAt (BodyQuant.wantValues _) src (rules.body d le _ _ src)
+
+theorem LocalRules.expr (rules : LocalRules k) (d : Nat) (le : d ≤ checkDepth) (e w)
+    (src : Good k e) : Walks (wantPolicy k.key) k (Check.exprAt d e w) := by
+  intro start value finish run
+  obtain ⟨i,_,_,rfl,_⟩ := BodyExpr.traceExpr run
+  exact Walks.exprAt (BodyQuant.wantValues _) src (rules.body i le e w src) run
+
+theorem LocalRules.calls (rules : LocalRules k) :
+    BlockCalls (wantPolicy k.key) k checkDepth :=
+  .ofExpressions (BodyQuant.wantPassive _) (BodyQuant.wantValues _) rules.bound rules.expr
+
+/-- At the selected RHS the outer span is live. Only the receiver,
+type arguments and value arguments are disjoint. The shared probe
+rule takes exactly that evidence, including on a negative result. -/
+theorem LocalRules.probe (rules : LocalRules k) (lt : d+1 < checkDepth) (good : Good k e.k) :
+    Walks (wantPolicy k.key) k (Check.actionCallAt d e) := by
+  have ok := BodyQuant.wantPassive k.key
+  have home := Walks.declarationType ok (BodyQuant.wantValues _) rules.bound
+  cases d with
+  | zero => rw [Check.actionCallAt.eq_def]; exact Walks.failure _
+  | succ d =>
+    refine Walks.actionCallAt ok good (fun x => rules.expr d (by omega) x none) ?_ ?_
+      (Walks.ensureMonoAt ok (fun i _ => home i (by omega)))
+    · intro args src ps name sp
+      cases d with
+      | zero => rw [Check.callArgsAt.eq_def]; exact Walks.failure _
+      | succ d => exact Walks.callArgsAt src (rules.expr d (by omega)) ps name sp
+    · intro base ts loc src
+      cases d with
+      | zero => rw [Check.instGenericAt.eq_def]; exact Walks.failure _
+      | succ d =>
+        apply BodyExpr.Ordinary.generic (rules.calls.ty d (by omega)) _ src
+        intro tys
+        cases d with
+        | zero => rw [Check.instTysAt.eq_def]; exact Walks.failure _
+        | succ d => exact BodyExpr.Ordinary.instanceTypes ok (home d (by omega))
+
+/-- Binding writes change only the lexical scopes, including the
+checker-generated slots in destructuring patterns. -/
+theorem installed (k : Focus) (b : St) (ws : List BodyBindings.Write) :
+    Across k b (ws.foldl BodyBindings.push b) := by
+  induction ws generalizing b with
+  | nil => exact Carries.refl _
+  | cons x xs ih =>
+    have one : Across k b (BodyBindings.push b x) := by
+      intro active
+      refine ⟨⟨active.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,active.mode⟩,?_⟩
+      refine .checked (f := modify (fun s => BodyBindings.push s x)) (y := ()) rfl ?_
+      intro _ _ _ run
+      cases run
+      exact ⟨rfl,rfl⟩
+    exact one.trans (ih _)
+
+private theorem annotation (rules : LocalRules k) (le : d ≤ checkDepth) (good : Good k ann)
+    (run : (ann.mapM (Check.tyAt d)).run b = .ok (w,z)) : Across k b z := by
+  cases ann with
+  | none => cases run; exact Carries.refl _
+  | some t =>
+    rw [Option.mapM_some,← bind_pure_comp] at run
+    obtain ⟨_,_,ty,ret⟩ := bindRun run
+    cases ret
+    exact rules.calls.ty d le _ (good t rfl) ty
+
+private theorem LocalRules.pattern (rules : LocalRules k) (i : Nat) (lt : i+1 < checkDepth)
+    (p t) : Walks (wantPolicy k.key) k (Check.patternAt i p t none) :=
+  Walks.guardPattern (BodyQuant.wantPassive _) (BodyQuant.wantValues _) rules.bound i (by omega) p t none
+
+/-- Away from the selected RHS the whole statement is disjoint.
+Use the committed run directly for both kinds of block. -/
+theorem LocalRules.head {stmt} (rules : LocalRules k) (lt : d < checkDepth)
+    (good : Good k stmt)
+    (run : (if act then Check.stepStmtAt d stmt else binding d stmt).run b = .ok ((),a)) :
+    Across k b a := by
+  have ok := BodyQuant.wantPassive k.key
+  cases act
+  · exact rules.calls.binding ok (Nat.le_of_lt lt) stmt good run
+  exact rules.calls.statement ok rules.pattern lt stmt good run
+
+theorem remaining (rules : LocalRules k) (depth : d = checkDepth-1)
+    (trace : Suffixes d ret tail finish act out b xs)
+    (apart : Slots.Apart k.key.span (suffixSites n xs tail)) : Across k b finish := by
+  subst d
+  induction trace with
+  | value run =>
+    rw [suffixNil] at apart
+    exact rules.expr _ (by decide) _ _ (child.expr fun _ => apart) run
+  | action run =>
+    rw [suffixNil] at apart
+    exact rules.calls.actionTail (BodyQuant.wantPassive _) rules.pattern (by decide)
+      _ _ (child.expr fun _ => apart) run
+  | cons run _ _ ih =>
+    rw [suffixCons] at apart
+    obtain ⟨first,rest⟩ := apart.seq growsStmt growsSuffix
+    exact (rules.head (by decide) (child.stmt fun _ => first) run).trans (ih rest)
+
+private theorem beginRhs (rules : LocalRules k)
+    (depth : (if act then d+1 else d) = checkDepth-1) (good : Good k ann) (sep : Good k e.k)
+    (start : BeforeRhs (p := p) act d b ann e w z) : Across k b z := by
+  cases act <;> simp only [Bool.false_eq_true,↓reduceIte] at depth
+  · exact annotation rules (by omega) good start
+  obtain ⟨_,_,read,test⟩ := start
+  exact (annotation rules (by omega) good read).trans (rules.probe (by omega) sep test)
+
+/-- These initializers introduce scopes inside the value check.
+The occurrence of the parent itself need not be disjoint. -/
+inductive ScopedBody : SExpr → Prop where
+  | block {b sp} : ScopedBody (.mk (.block b) sp)
+  | quant {q bs b sp} : ScopedBody (.mk (.quant q bs b) sp)
+  | setOf {x bs guard sp} : ScopedBody (.mk (.setOf x bs guard) sp)
+  | seqOf {x bs guard sp} : ScopedBody (.mk (.seqOf x bs guard) sp)
+  | mapOf {x y bs sp} : ScopedBody (.mk (.mapOf x y bs) sp)
+
+theorem ScopedBody.walk (shape : ScopedBody e) (rules : LocalRules k)
+    (src : Good k e.k) (le : d ≤ checkDepth) :
+    Walks (wantPolicy k.key) k (Check.exprBodyAt d e w) := by
+  have ok := BodyQuant.wantPassive k.key
+  have calls := rules.calls
+  cases d with
+  | zero => rw [Check.exprBodyAt]; exact Walks.failure _
+  | succ d =>
+    have smaller : d ≤ checkDepth := Nat.le_of_succ_le le
+    cases shape with
+    | block =>
+      rw [Check.exprBodyAt.eq_def]
+      exact calls.value ok smaller _ _ src.takeExprKind_block
+    | quant =>
+      obtain ⟨binders,body⟩ := src.takeExprKind_quant
+      exact Walks.quantBody ok (calls.binders ok smaller _ _ binders)
+        (calls.value ok smaller _ _ body)
+    | @setOf x bs guard sp =>
+      obtain ⟨item,binders,filter⟩ := src.takeExprKind_setOf
+      exact Walks.comprehension false (filter := guard) (value := x) ok
+        (calls.binders ok smaller bs false binders)
+        (fun f eq => rules.expr d smaller f _ (filter _ eq))
+        (rules.expr d smaller _ _ item)
+    | @seqOf x bs guard sp =>
+      obtain ⟨item,binders,filter⟩ := src.takeExprKind_seqOf
+      exact Walks.comprehension true (filter := guard) (value := x) ok
+        (calls.binders ok smaller bs true binders)
+        (fun f eq => rules.expr d smaller f _ (filter _ eq))
+        (rules.expr d smaller _ _ item)
+    | @mapOf x y bs sp =>
+      rw [Check.exprBodyAt.eq_def]
+      change Walks _ k (Check.mapOfAt d x y bs w sp)
+      cases d with
+      | zero => rw [Check.mapOfAt.eq_def]; exact Walks.failure _
+      | succ d =>
+        refine Walks.mapOfAt ok src ?_ (fun xs => calls.binders ok (by omega) xs false)
+          (rules.expr d (by omega))
+        intro dom expected good
+        cases d with
+        | zero => rw [Check.domainWantAt.eq_def]; exact Walks.failure _
+        | succ d =>
+          apply Walks.domainWantAt
+          cases dom with
+          | in_ e => exact calls.domain (by omega) e _ false good
+          | type t => exact calls.ty _ (by omega) t good
+
+private theorem tupleSteps {es ws vs} (rules : LocalRules k) (le : d ≤ checkDepth)
+    (checked : BodyExpr.Items d b es ws z vs) (src : Good k es) : Across k b z := by
+  induction checked with
+  | nil => exact Carries.refl _
+  | cons run _ ih =>
+    exact (rules.expr d le _ _ (src _ (.head _)) run).trans
+      (ih (fun x mem => src x (List.mem_cons_of_mem _ mem)))
+
+private theorem mapSteps {es kt vt kw vw} (rules : LocalRules k) (le : d ≤ checkDepth)
+    (rows : BodyExpr.Rows d kt vt b es kw vw z) (src : Good k es) : Across k b z := by
+  induction rows with
+  | nil => exact Carries.refl _
+  | cons key value _ _ _ ih =>
+    have pair := src _ (.head _)
+    exact (rules.expr d le _ _ pair.1 key).trans
+      ((rules.expr d le _ _ pair.2 value).trans
+        (ih (fun x mem => src x (List.mem_cons_of_mem _ mem))))
+
+/-- The seed, when present, is checked before the loop and is only
+reused at its source position. All other indices pay one child check. -/
+private theorem siblings {es t} (rules : LocalRules k) (le : d ≤ checkDepth)
+    (order : BodyExpr.Schedule d es b t z w) (src : Good k es) : Across k b z := by
+  have item (i) (mem : i ∈ List.range es.length) : Good k es[i]! := by
+    rw [getElem!_pos es i (List.mem_range.mp mem)]
+    exact src _ (List.getElem_mem _)
+  have rest {pre a indices expected z} (steps : BodyExpr.Steps d es pre t a indices expected z)
+      (subset : indices ⊆ List.range es.length) : Across k a z := by
+    induction steps with
+    | nil => exact Carries.refl _
+    | check _ run _ _ ih =>
+      exact (rules.expr d le _ _ (item _ (subset (.head _))) run).trans
+        (ih (fun _ mem => subset (List.mem_cons_of_mem _ mem)))
+    | reuse _ _ ih => exact ih (fun _ mem => subset (List.mem_cons_of_mem _ mem))
+  cases order with
+  | direct _ steps => exact rest steps (fun _ h => h)
+  | seed pick checked _ steps =>
+    have mem := (BodyExpr.seedIndexRun pick).2 _ rfl
+    exact (rules.expr d le _ _ (item _ mem) checked).trans (rest steps (fun _ h => h))
+
+theorem collectionWalk (lit : BodyLayout.CollectionLiteral) (rules : LocalRules k)
+    (src : Good k lit.kind) (le : d ≤ checkDepth) :
+    Walks (wantPolicy k.key) k (Check.exprBodyAt d (.mk lit.kind s) w) := by
+  intro start val finish run
+  cases d with
+  | zero => rw [Check.exprBodyAt] at run; contradiction
+  | succ d =>
+    cases lit with
+    | pairs =>
+      obtain ⟨_,_,_,rows⟩ := BodyExpr.mapRun run
+      exact mapSteps rules (Nat.le_of_succ_le le) rows src
+    | values shape es =>
+      cases shape with
+      | tuple =>
+        obtain ⟨_,items,_⟩ := BodyExpr.tupleRun run
+        exact tupleSteps rules (Nat.le_of_succ_le le) items src
+      | set =>
+        cases es with
+        | nil =>
+          rw [Check.exprBodyAt.eq_def] at run
+          simp only [BodyLayout.CollectionLiteral.kind,_root_.Surface.Expr.k,List.isEmpty_nil,↓reduceIte] at run
+          split at run <;> cases run <;> exact Carries.refl _
+        | cons =>
+          obtain ⟨i,_,rfl,_,order⟩ := BodyExpr.setRun run
+          exact siblings rules (by omega) order src
+      | seq =>
+        cases es with
+        | nil =>
+          rw [Check.exprBodyAt.eq_def] at run
+          simp only [BodyLayout.CollectionLiteral.kind,_root_.Surface.Expr.k,List.isEmpty_nil,↓reduceIte] at run
+          split at run <;> cases run <;> exact Carries.refl _
+        | cons =>
+          obtain ⟨i,_,rfl,_,order⟩ := BodyExpr.seqRun run
+          exact siblings rules (by omega) order src
+
+/-- At the outer if, the chain stamps only the nested branch sites.
+The shared conditional rule includes a possible early inference call. -/
+theorem conditionalWalk {test yes other} (rules : LocalRules k)
+    (src : Good k (ExprKind.if_ test yes (some other))) (le : d ≤ checkDepth) :
+    Walks (wantPolicy k.key) k
+      (Check.exprBodyAt d (.mk (.if_ test yes (some other)) s) w) := by
+  cases d with
+  | zero => rw [Check.exprBodyAt]; exact Walks.failure _
+  | succ d =>
+    rw [Check.exprBodyAt.eq_def]
+    change Walks _ k (Check.ifExprAt d (.mk (.if_ test yes (some other)) s) w)
+    cases d with
+    | zero => rw [Check.ifExprAt]; exact Walks.failure _
+    | succ d =>
+      exact Walks.ifExprAt (rules.expr d (by omega))
+        (rules.calls.value (BodyQuant.wantPassive _) (by omega)) (BodyQuant.wantValues _) src
+
+theorem membershipWalk {l r : SExpr} (rules : LocalRules k)
+    (src : Good k (ExprKind.binary .in_ l r)) (le : d ≤ checkDepth) :
+    Walks (wantPolicy k.key) k (Check.exprBodyAt d (.mk (.binary .in_ l r) s) w) := by
+  obtain ⟨left,right⟩ := src.takeExprKind_binary
+  match d with
+  | 0 => rw [Check.exprBodyAt]; exact Walks.failure _
+  | 1 =>
+    rw [Check.exprBodyAt.eq_def]
+    change Walks _ k (Check.binaryAt 0 .in_ l r w s)
+    rw [Check.binaryAt]; exact Walks.failure _
+  | i+2 =>
+    intro b value z run
+    rw [Check.exprBodyAt.eq_def] at run
+    change (Check.binaryAt (i+1) .in_ l r w s).run b = .ok (value,z) at run
+    obtain ⟨_,_,_,_,_,_,_,_,order⟩ := BodyQuant.probeRun run
+    have check := rules.expr i (by omega)
+    cases order with
+    | literal _ lhs width rhs =>
+      refine (rules.inner (by omega) left lhs).trans (Carries.trans ?_ (check r _ right rhs))
+      rcases BodyQuant.literalProbe width with ⟨_,_,rfl⟩ | ⟨_,_,_,meet⟩
+      · exact Carries.refl _
+      · exact Walks.expectedInt meet
+    | infer _ test lhs rhs =>
+      cases BodyExpr.contextProbe test
+      exact (check l _ left lhs).trans (check r _ right rhs)
+    | known _ test rhs _ lhs =>
+      cases BodyExpr.contextProbe test
+      exact (check r _ right rhs).trans (check l _ left lhs)
+
+/-- The sibling checker may infer the right side first. In the other
+order its last call stops before the expected-value check. -/
+theorem pairWalk {l r : SExpr} (rules : LocalRules k) (le : d ≤ checkDepth)
+    (left : Good k l) (right : Good k r) :
+    Walks (wantPolicy k.key) k (Check.pairAt d l r) := by
+  cases d with
+  | zero => rw [Check.pairAt]; exact Walks.failure _
+  | succ d =>
+    rintro b ⟨p,h⟩ z run
+    have check := rules.expr d (by omega)
+    cases Binary.siblings run with
+    | left _ lhs rhs _ _ =>
+      exact (check l _ left lhs).trans (rules.inner (by omega) right rhs)
+    | right _ rhs lhs _ _ =>
+      exact (check r _ right rhs).trans (check l _ left lhs)
+
+theorem comparisonWalk {op l r} (kind : Binary.Equality op ∨ op = .le)
+    (rules : LocalRules k) (src : Good k (ExprKind.binary op l r)) (le : d ≤ checkDepth) :
+    Walks (wantPolicy k.key) k (Check.exprBodyAt d (.mk (.binary op l r) s) w) := by
+  obtain ⟨left,right⟩ := src.takeExprKind_binary
+  cases d with
+  | zero => rw [Check.exprBodyAt]; exact Walks.failure _
+  | succ d =>
+    intro b value z run
+    rcases kind with eq | rfl
+    · obtain ⟨i,_,_,rfl,_,pair⟩ := Binary.equalityRun eq run
+      exact pairWalk rules (by omega) left right pair
+    · obtain ⟨i,_,_,rfl,_,pair,_⟩ := Binary.orderRun run
+      exact pairWalk rules (by omega) left right pair
+
+private theorem operandCarries {first t} (rules : LocalRules k) (le : d ≤ checkDepth)
+    (src : Good k e) (item : Binary.Operand first d t b e z) : Across k b z := by
+  cases item with
+  | logic _ run | numeric _ run _ => exact rules.expr d le e _ src run
+
+private theorem chainCarries {op t j} (rules : LocalRules k) (le : d ≤ checkDepth)
+    (src : Good k e) (tree : Binary.Chain op d t b j e z) : Across k b z := by
+  induction tree with
+  | first _ item => exact operandCarries rules le src item
+  | step _ _ item ih =>
+    obtain ⟨left,right⟩ := Good.takeExprKind_binary src.ofExpr
+    exact (ih left).trans (operandCarries rules le right item)
+
+/-- A flattened node has no operand stamp. Start with its two children,
+then follow the checked spine down to the first actual operand. -/
+theorem chainWalk {op l r} (kind : BodyExpr.Logical op ∨ BodyExpr.Arithmetic op)
+    (other : ¬ BodyExpr.Paired op l)
+    (rules : LocalRules k) (src : Good k (ExprKind.binary op l r)) (le : d ≤ checkDepth) :
+    Walks (wantPolicy k.key) k (Check.exprBodyAt d (.mk (.binary op l r) s) w) := by
+  cases d with
+  | zero => rw [Check.exprBodyAt]; exact Walks.failure _
+  | succ d =>
+    intro b value z run
+    have data : ∃ i t, d = i+1 ∧ Binary.Chain op i t b (i+4) (.mk (.binary op l r) s) z := by
+      rcases kind with logic | arith
+      · obtain ⟨i,depth,_,tree⟩ := BodyExpr.logicRun logic run
+        exact ⟨i,_,depth,Binary.logicalChain tree⟩
+      · obtain ⟨t,_,⟨single,_⟩ | ⟨_,i,depth,tree⟩⟩ := BodyExpr.arithmeticRun arith run
+        · exact (other (.inr ⟨arith,single⟩)).elim
+        exact ⟨i,t,depth,Binary.arithmeticChain arith tree⟩
+    obtain ⟨i,t,rfl,tree⟩ := data
+    obtain ⟨left,right⟩ := src.takeExprKind_binary
+    cases tree with
+    | step _ rest item =>
+      exact (chainCarries rules (by omega) left rest).trans (operandCarries rules (by omega) right item)
+
+private theorem typedCarries {op} (kind : BodyExpr.TypedOp op) (rules : LocalRules k)
+    (le : d ≤ checkDepth) (src : Good k e.k)
+    (tree : BodyExpr.TypedOp.Spine op d w b e v z) : Across k b z := by
+  induction tree with
+  | start _ pair combine =>
+    cases (BodyExpr.TypedOp.values kind combine).1
+    obtain ⟨left,right⟩ := Good.takeExprKind_binary src
+    unfold BodyExpr.TypedOp.first at pair
+    split at pair
+    · obtain ⟨_,_,lhs,more⟩ := bindRun pair
+      obtain ⟨_,_,rhs,done⟩ := bindRun more
+      cases done
+      exact (rules.expr d le _ _ left lhs).trans (rules.expr d le _ _ right rhs)
+    · exact pairWalk rules le left right pair
+  | extend rest pair combine ih =>
+    cases (BodyExpr.TypedOp.values kind combine).1
+    obtain ⟨left,right⟩ := Good.takeExprKind_binary src
+    refine (ih left.ofExpr).trans ?_
+    unfold BodyExpr.TypedOp.next at pair
+    split at pair
+    · obtain ⟨_,_,rhs,done⟩ := bindRun pair
+      cases done
+      exact rules.expr d le _ _ right rhs
+    · cases d with
+      | zero => rw [Check.pairRhsAt] at pair; contradiction
+      | succ d =>
+        rw [Check.pairRhsAt.eq_def] at pair
+        obtain ⟨_,_,rhs,done⟩ := bindRun pair
+        obtain ⟨_,rfl,_⟩ := Binary.pairCompatible done
+        exact rules.inner le right rhs
+
+theorem typedWalk {op l r} (kind : BodyExpr.TypedOp op)
+    (rules : LocalRules k) (src : Good k (ExprKind.binary op l r)) (le : d ≤ checkDepth) :
+    Walks (wantPolicy k.key) k (Check.exprBodyAt d (.mk (.binary op l r) s) w) := by
+  cases d with
+  | zero => rw [Check.exprBodyAt]; exact Walks.failure _
+  | succ d =>
+    intro b value z run
+    obtain ⟨i,rfl,tree⟩ := BodyExpr.TypedOp.recover kind run
+    exact typedCarries (e := .mk (.binary op l r) s) kind rules (by omega) src tree
+
+private theorem pairedValues {p q op l} (kind : BodyExpr.Paired op l) :
+    Walks (wantPolicy k.key) k (Check.binaryValuesAt d op p q s) := by
+  intro b v z run
+  suffices z = b by subst z; exact .refl _
+  rcases kind with ⟨_,scalar⟩ | ⟨arith,_⟩
+  · cases d with
+    | zero => rw [Check.binaryValuesAt] at run; contradiction
+    | succ d =>
+      rw [Check.binaryValuesAt.eq_def] at run
+      cases scalar <;> dsimp only at run
+      all_goals
+        repeat' first
+          | solve | cases run; rfl
+          | solve
+            | obtain ⟨_,_,fail,_⟩ := bindRun run
+              obtain ⟨_,_,_,bad⟩ := bindRun fail
+              contradiction
+          | split at run
+  · exact (BodyExpr.arithmeticValues arith run).1
+
+theorem pairedWalk {op l r} (kind : BodyExpr.Paired op l)
+    (rules : LocalRules k) (src : Good k (ExprKind.binary op l r)) (le : d ≤ checkDepth) :
+    Walks (wantPolicy k.key) k (Check.exprBodyAt d (.mk (.binary op l r) s) w) := by
+  obtain ⟨left,right⟩ := src.takeExprKind_binary
+  cases d with
+  | zero => rw [Check.exprBodyAt]; exact Walks.failure _
+  | succ d =>
+    rw [Check.exprBodyAt.eq_def]
+    change Walks _ k (Check.binaryAt d op l r w s)
+    cases d with
+    | zero => rw [Check.binaryAt]; exact Walks.failure _
+    | succ d =>
+      have single : Walks (wantPolicy k.key) k (Check.defaultBinaryAt d op l r w s) := by
+        cases d with
+        | zero => rw [Check.defaultBinaryAt]; exact Walks.failure _
+        | succ d =>
+          have both := (pairWalk rules (d := d) (by omega) left right).bind
+            (fun pq => pairedValues kind (d := d) (op := op) (p := pq.1) (q := pq.2) (s := s))
+          rw [Check.defaultBinaryAt.eq_def]
+          rcases kind with ⟨_,scalar⟩ | ⟨arith,_⟩
+          · cases scalar <;> exact both
+          · cases arith <;> exact both
+      rw [Check.binaryAt.eq_def]
+      rcases kind with ⟨_,scalar⟩ | ⟨arith,one⟩
+      · cases scalar <;> exact single
+      · unfold BodyExpr.sameLeft at one
+        dsimp only
+        generalize l.k = lk at one ⊢
+        cases arith <;> cases lk <;> first | exact single | rw [ite_eq_right one]; exact single
+
+theorem binaryWalk {op l r} (rules : LocalRules k)
+    (src : Good k (ExprKind.binary op l r)) (le : d ≤ checkDepth) :
+    Walks (wantPolicy k.key) k (Check.exprBodyAt d (.mk (.binary op l r) s) w) := by
+  by_cases pair : BodyExpr.Paired op l
+  · exact pairedWalk pair rules src le
+  cases op with
+  | in_ => exact membershipWalk rules src le
+  | eq => exact comparisonWalk (.inl (.inl rfl)) rules src le
+  | ne => exact comparisonWalk (.inl (.inr rfl)) rules src le
+  | le => exact comparisonWalk (.inr rfl) rules src le
+  | and => exact chainWalk (.inl (.inl rfl)) pair rules src le
+  | or => exact chainWalk (.inl (.inr (.inl rfl))) pair rules src le
+  | implies => exact chainWalk (.inl (.inr (.inr rfl))) pair rules src le
+  | add | div | rem | mul => exact chainWalk (.inr (by constructor)) pair rules src le
+  | sub | union | intersect | concat => exact typedWalk (by constructor) rules src le
+  | lt | gt | ge | xor | shl | shr =>
+    exact (pair (.inl ⟨_,by constructor⟩)).elim
+
+/-- The checker can change mode below a path or a pattern. Use the
+completed induction only for smaller bodies, with their actual mode. -/
+theorem below (r : Address) (le : n+3 ≤ checkDepth) :
+    BodyExpr.Ordinary.Below (wantPolicy r) r n :=
+  fun mode i small => BodyExpr.Ordinary.intrinsic
+    (BodyQuant.wantPassive r) (BodyQuant.wantValues r) mode i (by omega)
+
+inductive FramedBody : SExpr → Prop where
+  | generic {p ts name sp} : FramedBody (.mk (.genericPath p ts (some name)) sp)
+  | struct {p ts fs base sp} : FramedBody (.mk (.struct p ts fs base) sp)
+  | call {fn args sp} : FramedBody (.mk (.call fn args) sp)
+  | method {recv name args sp} : FramedBody (.mk (.method recv name args) sp)
+  | path {p sp} : FramedBody (.mk (.path p) sp)
+  | match_ {x arms sp} : FramedBody (.mk (.match_ x arms) sp)
+  | binary {op l r sp} : FramedBody (.mk (.binary op l r) sp)
+  | conditional {test yes other sp} : FramedBody (.mk (.if_ test yes (some other)) sp)
+  | scope {e : SExpr} : ScopedBody e → FramedBody e
+  | operands {e : SExpr} : OperandBody (fun _ => True) e → FramedBody e
+  | collection {s : Span} (lit : BodyLayout.CollectionLiteral) : FramedBody (.mk lit.kind s)
+
+theorem FramedBody.walk (shape : FramedBody e) (rules : LocalRules k)
+    (src : Good k e.k) (depth : d+2 ≤ checkDepth) :
+    Walks (wantPolicy k.key) k (Check.exprBodyAt d e w) := by
+  have le : d ≤ checkDepth := by omega
+  cases shape with
+  | path =>
+    cases d with
+    | zero => rw [Check.exprBodyAt]; exact Walks.failure _
+    | succ d =>
+      exact BodyExpr.Ordinary.pathReference (below _ depth)
+        (BodyQuant.wantPassive _) (BodyQuant.wantValues _)
+  | generic =>
+    cases d with
+    | zero => rw [Check.exprBodyAt]; exact Walks.failure _
+    | succ d =>
+      exact BodyExpr.Ordinary.genericReference (below _ depth)
+        (BodyQuant.wantPassive _) (BodyQuant.wantValues _) src
+  | struct =>
+    cases d with
+    | zero => rw [Check.exprBodyAt]; exact Walks.failure _
+    | succ d =>
+      exact BodyExpr.Ordinary.structOperands (below _ depth)
+        (BodyQuant.wantPassive _) (BodyQuant.wantValues _) src
+  | call =>
+    cases d with
+    | zero => rw [Check.exprBodyAt]; exact Walks.failure _
+    | succ d =>
+      exact BodyExpr.Ordinary.callOperands (below _ depth)
+        (BodyQuant.wantPassive _) (BodyQuant.wantValues _) src
+  | method =>
+    cases d with
+    | zero => rw [Check.exprBodyAt]; exact Walks.failure _
+    | succ d =>
+      exact BodyExpr.Ordinary.methodOperands (below _ depth)
+        (BodyQuant.wantPassive _) (BodyQuant.wantValues _) src
+  | @match_ x arms sp =>
+    cases d with
+    | zero => rw [Check.exprBodyAt]; exact Walks.failure _
+    | succ d =>
+      obtain ⟨subject,rows⟩ := Good.takeExprKind_match_ src
+      refine BodyExpr.Ordinary.matchOperands (arms := arms.map (·,none)) (below _ depth)
+        (BodyQuant.wantPassive _) (BodyQuant.wantValues _) subject ?_ (.inr ⟨arms,rfl,rfl⟩)
+      intro row mem
+      obtain ⟨arm,member,rfl⟩ := List.mem_map.mp mem
+      exact ⟨rows _ member,fun _ h => by contradiction⟩
+  | binary => exact binaryWalk rules src le
+  | conditional => exact conditionalWalk rules src le
+  | scope h => exact h.walk rules src le
+  | operands h =>
+    intro start value finish run
+    refine h.carries src ?_ ?_ run
+    · intro x i hint a y z smaller _ good hit
+      exact rules.expr i (Nat.le_trans (Nat.le_of_lt smaller) le) x hint good hit
+    · intro pos key a z write
+      exact BodyExpr.Ordinary.nameRecord (BodyQuant.wantPassive _) _ _ write
+  | collection lit => exact collectionWalk lit rules src le
+
+/-- The cut follows the same heads as the checked suffix. The two
+pieces are independent of what the expression writes in between. -/
+structure Window (act : Bool) (d : Nat) (b : St) (xs : List SStmt) (tail e : SExpr)
+    (z u : St) : Prop where
+  slot : ∀ ret, SlotInSuffix e u ret tail act d b xs
+  sides : ∀ {k : Focus} {n ret finish out}, LocalRules k → d = checkDepth-1 → k.key.span = e.sp →
+    Room e.sp (suffixSites n xs tail) 1 →
+    Suffixes d ret tail finish act out b xs → Across k b z ∧ Across k u finish ∧ Good k e.k
+
+theorem Window.before {stmt}
+    (head : (if act then Check.stepStmtAt d stmt else binding d stmt).run b = .ok ((),a))
+    (site : Window act d a xs tail e z u) :
+    Window act d b (stmt :: xs) tail e z u where
+  slot ret := .next head (site.slot ret)
+  sides := by
+    intro k n ret finish out rules depth same room trace
+    rw [suffixCons] at room
+    obtain ⟨front,rest⟩ := room.split growsStmt (costSlot (site.slot ret))
+    have free := front.none growsStmt
+    rw [← same] at free
+    cases trace with
+    | cons run _ more =>
+      rw [head] at run
+      cases run
+      obtain ⟨pre,post⟩ := site.sides rules depth same rest more
+      exact ⟨(rules.head (d := d) (by rw [depth]; decide) (child.stmt fun _ => free) head).trans pre,post⟩
+
+theorem Window.binding
+    (ordinary : ∀ path fn name arg, e.k = .call (.mk (.path path) fn) [.mk name arg] →
+      Check.pathText path ≠ "one_of" ∨ act = false)
+    (start : BeforeRhs (p := p) act d b ann e w z)
+    (run : (Check.exprAt d e w).run z = .ok (v,u)) :
+    Window act (if act then d+1 else d) b (.let_ p ann e s :: xs) tail e z u where
+  slot := by
+    intro ret
+    cases act
+    · exact .value start run
+    obtain ⟨_,_,read,test⟩ := start
+    exact .step (fun _ _ _ _ eq => (ordinary _ _ _ _ eq).resolve_right (by decide)) read test run
+  sides := by
+    intro k n ret finish out rules depth same room trace
+    rw [suffixCons,statements] at room
+    have opt := growsOpt (sp := e.sp) (o := ann)
+      (f := fun t => BodyLimits.Occurrence.visit n (.ty t)) fun _ => growsVisit
+    have pair := Cost.seq opt (costRoot n e)
+    obtain ⟨head,rest⟩ := room.split (Cost.seq growsVisit pair) growsSuffix
+    obtain ⟨annRoom,inner⟩ := (head.split growsVisit pair).2.split opt (costRoot n e)
+    have first := annRoom.none opt
+    have last := rest.none growsSuffix
+    rw [← same] at first last
+    have good : Good k ann := fun _ i => child.ty fun _ => first.opt _ i
+    refine ⟨beginRhs rules depth good (Slots.children inner same) start,?_,Slots.children inner same⟩
+    cases act <;> simp only [Bool.false_eq_true,↓reduceIte] at trace depth
+    · cases trace with
+      | cons _ hd more =>
+        cases hd with
+        | value read rhs _ post _ =>
+          change (ann.mapM (Check.tyAt d)).run b = .ok (w,z) at start
+          rw [start] at read
+          cases read
+          rw [run] at rhs
+          cases rhs
+          apply Carries.trans _ (remaining rules depth more last)
+          rw [post]
+          exact installed _ _ _
+    · obtain ⟨_,_,read,probe⟩ := start
+      cases trace with
+      | cons _ hd more =>
+        cases hd with
+        | step check intro post =>
+          rw [read] at check
+          cases check
+          cases intro with
+          | action test | destruct test => rw [probe] at test; cases test
+          | choice draw one =>
+            obtain ⟨_,eq⟩ := draw
+            exact False.elim (((ordinary _ _ _ _ eq).resolve_right (by decide)) one)
+          | value test rhs _ =>
+            rw [probe] at test
+            cases test
+            rw [run] at rhs
+            cases rhs
+            apply Carries.trans _ (remaining rules depth more last)
+            rw [post]
+            exact installed _ _ _
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Want

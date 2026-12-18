@@ -206,9 +206,10 @@ theorem oneOf {name one : _root_.Surface.Ident} {path pat pos fn s : Span}
   have draw : BodyStmt.Draw (.mk (.path ⟨[name],path⟩) pat)
       (.mk (.call (.mk (.path ⟨[one],pos⟩) fn) [.mk none arg]) sp) :=
     ⟨⟨_,_,_,rfl⟩,_,_,_,_,_,_,rfl,id⟩
-  obtain ⟨σ,lay,owner,scope,term,maps⟩ := children.draw here id read expr set
+  obtain ⟨σ,lay,scope,term,maps⟩ := children.draw here id read expr set
   have frame := here.frame.afterCheck ((BodyStmt.annotationEffect read).trans
-    (((BodyHistory.Pass.step d).exprAt _ _).run expr)) owner scope
+    (((BodyHistory.Pass.step d).exprAt _ _).run expr))
+    ((BodyStmt.exprOwner expr).trans (BodyStmt.annotationOwner read)) scope
   have key : Check.pathText ⟨[one],pos⟩ = "one_of" := by simp [Check.pathText,id]
   have seen := (here.path.scanned selected here.scan).draw key
   refine BodyStmt.stepDraw (σ := σ) id (here.choiceRead selected draw) ?_ ?_ ?_
@@ -219,7 +220,7 @@ theorem oneOf {name one : _root_.Surface.Ident} {path pat pos fn s : Span}
   · intro l r pair
     rcases seen with ⟨other,_⟩ | ⟨_,_,eq,scan⟩
     · exact False.elim (other ⟨l,r,pair⟩)
-    · refine maps l r pair ?_
+    · refine BodyStmt.Picks.mapsChild here.path.pickFresh (maps l r pair ?_)
       obtain ⟨_,_,_,_,_,_,rfl⟩ := pair
       obtain ⟨_,_,_,_,_,_,h⟩ := eq
       cases h

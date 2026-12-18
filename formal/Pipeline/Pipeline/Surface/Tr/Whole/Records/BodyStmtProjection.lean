@@ -1,0 +1,150 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtUnary
+
+/-! F0019, #440. The scanner checks the base at its recorded type.
+The checker fixes which component is selected. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
+open _root_.Surface TypedTLA
+open _root_.Surface.Check (St V)
+open BodyLimits (Scanned ScanCx)
+open BodyLimits.Failure (visit expected charge valueSite)
+open BodyLayout ValueOperands
+open Front (lay layDepth)
+
+variable {st b z : St} {Γ : TyEnv} {c : Cx} {d n j : Nat} {x : SExpr}
+  {v : V} {σ : Ty} {w : Option Check.Ty} {s js : Span}
+  {mark : Option (Nat × Nat × Nat)}
+
+theorem expectedSite {q : ScanCx} {i : Nat} (ok : expected i q n x = .ok ()) :
+    BodyLimits.site q x.sp = .ok () := by
+  cases n with
+  | zero =>
+    obtain ⟨_,bad⟩ := BodyLimits.Failure.expectedZero (d := i) (c := q) (e := x)
+    rw [bad] at ok
+    contradiction
+  | succ n =>
+    rw [BodyLimits.Failure.expectedSucc] at ok
+    split at ok
+    · unfold BodyLimits.immediateCheck at ok
+      obtain ⟨⟨⟩,site,_⟩ := BodyLimits.splitRun ok
+      exact site
+    · cases i with
+      | zero => contradiction
+      | succ => exact (valueSite ok).1
+
+theorem rhsComponent (fresh : c.met = none)
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (run : (Check.exprAt d (.mk (.component x j js) s) w).run b = .ok (v,z))
+    (frame : BodyExpr.Frame st b Γ c)
+    (slots : RhsSlots c b z (.mk (.component x j js) s))
+    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.component x j js) s)))
+    (layout : lay st layDepth v.ty = some σ)
+    (children : EntryChild { c with met := mark } Γ (n - charge c s - 1) (d-3) b x none) :
+    ∃ t, tr (n - charge c s) .empty Γ { c with met := mark }
+      (.mk (.component x j js) s) = .ok ⟨σ,t⟩ := by
+  let a := { c with met := mark }
+  obtain ⟨caller,room,q,scanner,budget,ok⟩ := operandScan mark fresh frame seen
+  have checked : expected 999 q (valueBudget q n s) x = .ok () :=
+    Edge.passes (d := 999) .projection (.one (atType := true)) ok
+  rw [budget] at checked
+  obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+  have body := trace.body
+  have intrinsic := trace.intrinsicLayout.trans layout
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    obtain ⟨base,cs,child,ty,item⟩ := BodyExpr.componentRun body
+    have slot := slots.onlyChild trivial run body
+      (fun _ => by rw [BodyLimits.Occurrence.visit.eq_def]; rfl) (.here child)
+    obtain ⟨_,read,_,exactType⟩ := TypeWrite.agreement child frame.recording slot
+    rw [exactType rfl,ty] at read
+    have site := expectedSite checked
+    rw [scanner] at site
+    obtain ⟨ρ,baseLayout⟩ := BodyExpr.siteLayout (c := scanCx { a with met := none }) site read
+    change lay a.st layDepth (.tuple cs) = some ρ at baseLayout
+    obtain ⟨ts,τ,rfl,mapped,atIndex,field⟩ :=
+      BodyExpr.projectionLayout (c := a) baseLayout item
+    rw [← frame.finalState] at intrinsic
+    cases Option.some.inj (field.symm.trans intrinsic)
+    obtain ⟨t,term⟩ := children caller child scanner checked (ty.symm ▸ baseLayout)
+    change trAt _ .empty Γ a (Front.tupTy ts) x = .ok t at term
+    change a.tyAtRec a.unit x.sp = some (.tuple cs) at read
+    change ∃ u, tr _ .empty Γ a _ = .ok ⟨_,u⟩
+    rw [show n - charge c s = (n - charge c s - 1)+1 by omega]
+    have bypass : a.wantAtRec a.unit s = none ∨
+        ∃ dst, a.wantAtRec a.unit s = some dst ∧ (a.met != some (a.unit,s.lo,s.hi)) = false :=
+      skipMeeting skip
+    rcases bypass with eq | ⟨_,eq,off⟩
+    · exact BodyExpr.componentValue eq read mapped atIndex term
+    · rw [tr,eq]
+      simp only [off,Bool.false_eq_true,↓reduceIte,Cx.checkTy,read,Bind.bind,Except.bind,
+        Pure.pure,Except.pure,mapped,term]
+      exact BodyExpr.fieldAt atIndex t
+
+/-- The base is translated directly. The domain determines the key
+check, and that check starts in the state returned by the base. -/
+def IndexChildren (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x key : SExpr) : Prop :=
+  ∀ {base u result k}, (Check.exprAt d x none).run b = .ok (base,u) →
+    BodyExpr.Domain result base.ty k →
+    (∀ {σ q}, BodyExpr.Frame a.st b Γ a → ScanCx.toCx q = scanCx { a with met := none } →
+      visit 999 q n (.value x) = .ok () → lay a.st layDepth base.ty = some σ →
+      ∃ t, tr n .empty Γ a x = .ok ⟨σ,t⟩) ∧
+    EntryChild a Γ n d u key (some k)
+
+theorem rhsIndex {key : SExpr} (fresh : c.met = none)
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (run : (Check.exprAt d (.mk (.index x key) s) w).run b = .ok (v,z))
+    (frame : BodyExpr.Frame st b Γ c)
+    (slots : RhsSlots c b z (.mk (.index x key) s))
+    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.index x key) s)))
+    (layout : lay st layDepth v.ty = some σ)
+    (children : IndexChildren { c with met := mark } Γ (n - charge c s - 1) (d-3) b x key) :
+    ∃ t, tr (n - charge c s) .empty Γ { c with met := mark }
+      (.mk (.index x key) s) = .ok ⟨σ,t⟩ := by
+  let a := { c with met := mark }
+  obtain ⟨caller,room,q,scanner,budget,ok⟩ := operandScan mark fresh frame seen
+  have left : visit 999 q (valueBudget q n s) (.value x) = .ok () :=
+    Edge.passes (d := 999) (child := .job q (valueBudget q n s) (.value x))
+      .index (.left (atType := false)) ok
+  have right : expected 999 q (valueBudget q n s) key = .ok () :=
+    Edge.passes (d := 999) .index (.right (atType := false)) ok
+  rw [budget] at left right
+  obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+  have body := trace.body
+  have intrinsic := trace.intrinsicLayout.trans layout
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    obtain ⟨base,u,k,arg,child,dom,check⟩ := BodyExpr.indexRun body
+    obtain ⟨baseTerm,keyTerm⟩ := children child dom
+    have slot := slots trivial (RhsSlots.insideFirst
+      (rest := fun n => BodyLimits.Occurrence.visit n (.expr key)) run body
+      (fun _ => by rw [BodyLimits.Occurrence.visit.eq_def]; rfl)
+      (fun _ => BodyHistory.Slots.growsVisit)
+      (((BodyHistory.Pass.step i).exprAt _ _).progress (b := true) check).during
+      (fun apart h => ((BodyHistory.Slots.step i).exprAt _ _
+        (BodyHistory.Slots.child.expr fun _ => apart) h check).1) (.here child))
+    obtain ⟨_,read,_,eq⟩ := TypeWrite.agreement child frame.recording slot
+    rw [eq rfl] at read
+    have site := (valueSite (d := 998) left).1
+    rw [scanner] at site
+    obtain ⟨ρ,baseLayout⟩ := BodyExpr.siteLayout (c := scanCx { a with met := none }) site read
+    change lay a.st layDepth base.ty = some ρ at baseLayout
+    rw [← frame.finalState] at intrinsic
+    obtain ⟨κ,keyLayout,kind⟩ := dom.layout baseLayout intrinsic
+    obtain ⟨t,first⟩ := baseTerm caller scanner left baseLayout
+    obtain ⟨_,_,_,_,argTrace⟩ := BodyExpr.traceExpr check
+    obtain ⟨l,last⟩ := keyTerm (caller.transport (BodyExpr.exprPreserves child)) check scanner
+      right (argTrace.expectedLayout.trans keyLayout)
+    change tr _ .empty Γ a x = .ok ⟨ρ,t⟩ at first
+    change trAt _ .empty Γ a κ key = .ok l at last
+    change ∃ u, tr _ .empty Γ a _ = .ok ⟨_,u⟩
+    rw [show n - charge c s = (n - charge c s - 1)+1 by omega]
+    have bypass : a.wantAtRec a.unit s = none ∨
+        ∃ dst, a.wantAtRec a.unit s = some dst ∧ (a.met != some (a.unit,s.lo,s.hi)) = false :=
+      skipMeeting skip
+    rcases bypass with plain | ⟨_,hit,off⟩
+    · exact BodyExpr.indexValue plain kind first last
+    · rw [tr,hit]
+      cases kind <;> simp [off,first,last,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

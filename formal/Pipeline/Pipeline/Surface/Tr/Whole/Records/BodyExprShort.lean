@@ -431,8 +431,8 @@ theorem FieldWrites.boundNames {binds : List (Nat × String)}
 
 /-- When the selected payload and checker row have the same visible
 names, shadowing in either order does not affect absence. -/
-theorem FieldWrites.reflects {binds : List (Nat × String)} {arms input target pat e hint}
-    (writes : FieldWrites fs binds a z) (row : RowAt d arms input target b w pat e a u hint)
+theorem FieldWrites.reflects {start : St} {binds : List (Nat × String)} {arms input target pat e hint}
+    (writes : FieldWrites fs binds start z) (row : RowAt d arms input target b w pat e a u hint)
     (prev : ReflectsLocals b c) (back : ∀ name, BodyBindings.visible u name = none →
       BodyBindings.visible z name = none) :
     ReflectsLocals u (binds.foldl (fun scope item => scope.bind item.2) c) := by

@@ -384,6 +384,12 @@ private theorem stable {α : Type} (f : Nat → E α)
     | bot => exact False.elim (done rfl)
     | refl => rfl
 
+theorem atType {Φ Γ cx k k' τ e t} (le : k ≤ k')
+    (hit : trAt k Φ Γ cx τ e = .ok t) :
+    trAt k' Φ Γ cx τ e = .ok t :=
+  (stable (fun n => trAt n Φ Γ cx τ e) (fun n => (steps n).trAt Φ Γ cx τ e)
+    le (by rw [hit]; exact nofun)).trans hit
+
 theorem block {Φ Γ cx k k' ss e} (le : k ≤ k')
     (done : trBlock k Φ Γ cx ss e ≠ fuelErr) :
     trBlock k' Φ Γ cx ss e = trBlock k Φ Γ cx ss e :=
