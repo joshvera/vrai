@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRanges
+import Pipeline.Surface.Tr.Whole.Records.BodyValueTail
 
 /-! F0019, #440. Tuple initializers outside expression roots. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
@@ -119,6 +120,25 @@ theorem rhsTuple (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.l
       simp only [want,off,Bool.false_eq_true,↓reduceIte,translated]
       exact ⟨_,rfl⟩
 
+/-- The value checker excludes incomplete conditionals and action-only
+syntax. A generic path also needs an actual member to produce a value. -/
+theorem checkedRhsForm (run : (Check.exprAt d e w).run b = .ok (v,z)) :
+    ¬ BodyLayout.NonValue e.k ∧ ¬ ∃ p ts, e.k = .genericPath p ts none := by
+  obtain ⟨k,s⟩ := e
+  refine ⟨fun bad => BodyLayout.NonValue.impossible bad run,?_⟩
+  rintro ⟨p,ts,eq⟩
+  change k = .genericPath p ts none at eq
+  subst k
+  obtain ⟨i,_,_,_,trace⟩ := BodyExpr.traceExpr run
+  have checked := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at checked; contradiction
+  | succ i =>
+    rw [Check.exprBodyAt.eq_def] at checked
+    simp only [_root_.Surface.Expr.k] at checked
+    obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun checked
+    contradiction
+
 /-- For collections and ranges only child translations remain, with one expression
 step removed from the budget after the optional conversion. -/
 def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
@@ -131,7 +151,8 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
       RowChildren { c with met := mark } Γ (n-1) (d-3) b xs
         (BodyExpr.mapWants w).1 (BodyExpr.mapWants w).2 κ υ
   | .range lo hi _ => Endpoints { c with met := mark } Γ (n-1) (d-3) b lo hi
-  | _ => ∃ a, tr n .empty Γ { c with met := mark } e = .ok ⟨σ,a⟩
+  | _ => ¬ BodyLayout.NonValue e.k → (¬ ∃ p ts, e.k = .genericPath p ts none) →
+      ∃ a, tr n .empty Γ { c with met := mark } e = .ok ⟨σ,a⟩
 
 theorem rhsRaw (space : EntrySpace c) (fresh : c.met = none)
     (skip : c.wantAtRec c.unit e.sp = none ∨ mark = some (c.unit,e.sp.lo,e.sp.hi))
@@ -163,6 +184,7 @@ theorem rhsRaw (space : EntrySpace c) (fresh : c.met = none)
     change k = .range lo hi inclusive at h
     subst k
     exact rhsRange fresh skip run frame seen layout work
-  · exact work
+  · obtain ⟨value,member⟩ := checkedRhsForm run
+    exact work value member
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

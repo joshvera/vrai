@@ -246,6 +246,19 @@ destination takes two steps, then the conversion and receiver one each. -/
       throw <| IO.userError "translated range changed its endpoint convention"
   IO.println "Checked inclusive and exclusive range initializers at three fuel"
 
+#eval show IO Unit from do
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  let pos : Span := ⟨70,74⟩
+  let x : SExpr := .mk (.bool true) pos
+  let .ok _ := (Check.exprAt 20 (.mk (.if_ x (.mk [] x pos) (some x)) pos) none).run start
+    | throw <| IO.userError "complete conditional did not check"
+  for k in [ExprKind.hole, .if_ x (.mk [] x pos) none,
+      .genericPath ⟨[⟨"G",pos⟩],pos⟩ [] none] do
+    let .error _ := (Check.exprAt 20 (.mk k pos) none).run start
+      | throw <| IO.userError "an incomplete initializer checked as a value"
+  IO.println "Checked incomplete initializer exclusions"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -261,6 +274,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.literalVisits, ``BodyStmt.listFrame, ``BodyStmt.listTerms, ``BodyStmt.rhsList,
   ``BodyStmt.StmtPath.entryFresh, ``BodyStmt.EntrySpace.extend, ``BodyStmt.rowTerms, ``BodyStmt.rhsMap,
   ``BodyStmt.rhsRange,
+  ``BodyStmt.checkedRhsForm,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

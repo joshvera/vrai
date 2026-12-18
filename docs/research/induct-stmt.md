@@ -544,7 +544,9 @@ prove the duplicate-key semantics for all maps.
 gives both endpoints the same translation budget and threads the
 lower bound’s checker state into the upper check. The controls evaluate
 both inclusive and exclusive endpoints.
-Other non-leaves still need their value translation. When a recorded
+`checkedRhsForm` excludes `BodyLayout.NonValue` (including an `if`
+without an `else`) and generic paths without a member. The other
+non-leaves still need their value translation. When a recorded
 target differs from the expectation and its layout disagrees, the
 translation follows by excluding that writer under
 [`Want.Outside`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtIntervals.lean).
