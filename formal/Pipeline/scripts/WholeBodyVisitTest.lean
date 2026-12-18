@@ -2153,6 +2153,73 @@ private def replayRead (probed : Check.St) (root : Expr) (name : String) (pos : 
   check (.seq .bool) (.seq .bool) .eq (.mk (.seq []) ⟨2,4⟩) false (some .bool)
   IO.println "Checked repeated binary inference, intrinsic operands and flattened left chains"
 
+-- Check the same membership key twice. Even when the domain was
+-- inferred first, scanning must report the element before the domain.
+#eval show IO Unit from do
+  let read := fun name off =>
+    let sp := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨name,off,off+1⟩],sp⟩) sp
+  let x := read "x" 2
+  let y := read "y" 8
+  let z := read "z" 12
+  let cx : Check.St → BodyLimits.ScanCx := fun st => {emptyContext with st, key := "caller"}
+  let check := fun (t u : Check.Ty) (domain : Expr) (items : List Expr) => do
+    let .ok (_,bound) := (do
+      Check.bind "m" (.map .bool (.seq .int))
+      Check.bind "x" t
+      Check.bind "y" u
+      Check.bind "z" u).run emptyContext.st
+      | throw <| IO.userError "binding the membership inputs failed"
+    let key := Expr.mk (.binary .in_ x domain) ⟨2,domain.sp.hi⟩
+    let recv := Expr.mk (.index (read "m" 0) key) ⟨0,15⟩
+    let root := Expr.mk (.method recv ⟨"len",16,19⟩ []) ⟨0,21⟩
+    for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
+      let initial := {bound with within := some "caller", inMono, synthetic}
+      let .ok (none,probed) := (Check.actionCallAt 46 root).run initial
+        | throw <| IO.userError "membership did not take the negative probe"
+      let .ok (_,done) := (Check.exprAt 46 root none).run probed
+        | throw <| IO.userError "membership did not check on replay"
+      for st in [probed,done] do
+        unless BodyLimits.typed (cx st) x.sp == some t &&
+            BodyLimits.typed (cx st) domain.sp == some (.set t) &&
+            BodyLimits.typed (cx st) key.sp == some .bool do
+          throw <| IO.userError "membership lost the element, domain or result recording"
+        for item in items do
+          unless BodyLimits.typed (cx st) item.sp == some t do
+            throw <| IO.userError "membership lost a range endpoint or set entry"
+      let scan := fun st => visit 32 (cx st) 64 (.value root)
+      let .ok () := scan done | throw <| IO.userError "recorded membership was refused"
+      replayRead probed root "x" x.sp
+      for e in domain :: items do
+        if let .path p := e.k then replayRead probed root (Check.pathText p) e.sp
+      let mark := fun (st : Check.St) (e : Expr) =>
+        {st with monoClash := st.monoClash.insert ("caller",0,e.sp.lo,e.sp.hi)}
+      let expect := fun st (pos : Span) => do
+        let .error ⟨.limit .siteConflict,0,"caller",actual,_⟩ := scan st
+          | throw <| IO.userError s!"membership missed conflict at {pos.lo}"
+        unless actual == pos do throw <| IO.userError "membership reported conflicts out of order"
+      let wrapper := mark done domain
+      if let .range .. := domain.k then
+        let .ok () := scan wrapper | throw <| IO.userError "membership scanned the range wrapper"
+      else
+        expect wrapper domain.sp
+      for item in items do expect (mark done item) item.sp
+      let all := items.foldl mark done
+      if let first :: _ := items then expect all first.sp
+      expect (mark (mark all domain) x) x.sp
+  for t in [Check.Ty.int,.bv false 8] do
+    check t (.set t) y []
+    check t t (.mk (.set []) ⟨7,9⟩) []
+    let ints := [Expr.mk (.int 3) y.sp,Expr.mk (.int 7) z.sp]
+    check t t (.mk (.set ints) ⟨7,14⟩) ints
+    check t t (.mk (.set [y,z]) ⟨7,14⟩) [y,z]
+  -- The later path supplies the empty set's type. Scanning still starts at the empty set.
+  let nested := [Expr.mk (.set []) ⟨8,10⟩,z]
+  check (.set .bool) (.set .bool) (.mk (.set nested) ⟨7,14⟩) nested
+  for closed in [false,true] do
+    check .int .int (.mk (.range y z closed) ⟨8,13⟩) [y,z]
+  IO.println "Checked repeated membership probes, range endpoints and bitvector set entries"
+
 #eval show IO Unit from do
   let .ok (_,a) := (Check.bind "i" .int).run emptyContext.st
     | throw <| IO.userError "failed to bind range endpoint"
@@ -2845,6 +2912,22 @@ end Bindings
     ``StatementSlot.Replayed.child,
     ``StatementSlot.CheckedPiece.binary,
     ``StatementSlot.Replayed.binaryPath,
+    ``Operand.Elements.isolate,
+    ``Operand.Same.Search.indices,
+    ``Operand.Same.Search.region,
+    ``Operand.Same.ordered,
+    ``StatementSlot.Slice.item,
+    ``StatementSlot.Piece.item,
+    ``StatementSlot.searchFrame,
+    ``StatementSlot.Piece.same,
+    ``StatementSlot.CheckedPiece.setItem,
+    ``StatementSlot.Pieces.literalMember,
+    ``StatementSlot.Pieces.membership,
+    ``StatementSlot.Replayed.membership,
+    ``StatementSlot.Replayed.range,
+    ``StatementSlot.Replayed.rangePath,
+    ``StatementSlot.Replayed.memberPath,
+    ``StatementSlot.Replayed.operator,
     ``StatementSlot.Remaining.methodPath,
     ``StatementSlot.negative,
     ``StatementSlot.Checked.stepLet,
