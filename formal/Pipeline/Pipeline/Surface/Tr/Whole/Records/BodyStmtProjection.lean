@@ -14,18 +14,20 @@ variable {st b z : St} {Γ : TyEnv} {c : Cx} {d n j : Nat} {x : SExpr}
   {v : V} {σ : Ty} {w : Option Check.Ty} {s js : Span}
   {mark : Option (Nat × Nat × Nat)}
 
-private theorem expectedSite {q : ScanCx} (ok : expected 999 q n x = .ok ()) :
+theorem expectedSite {q : ScanCx} {i : Nat} (ok : expected i q n x = .ok ()) :
     BodyLimits.site q x.sp = .ok () := by
   cases n with
   | zero =>
-    obtain ⟨_,bad⟩ := BodyLimits.Failure.expectedZero (d := 999) (c := q) (e := x)
+    obtain ⟨_,bad⟩ := BodyLimits.Failure.expectedZero (d := i) (c := q) (e := x)
     rw [bad] at ok
     contradiction
   | succ n =>
     rw [BodyLimits.Failure.expectedSucc] at ok
     split at ok
     · exact ok
-    · exact (valueSite (d := 998) ok).1
+    · cases i with
+      | zero => contradiction
+      | succ => exact (valueSite ok).1
 
 def ComponentBase (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr) : Prop :=
   EntryChild a Γ n d b x none ∧

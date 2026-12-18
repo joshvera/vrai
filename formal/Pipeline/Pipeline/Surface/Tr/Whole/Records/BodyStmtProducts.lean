@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtProjection
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtPairs
 import Pipeline.Surface.Tr.Whole.Records.BodyValueTail
 
 /-! F0019, #440. Tuple initializers outside expression roots. -/
@@ -139,6 +139,7 @@ theorem checkedRhsForm (run : (Check.exprAt d e w).run b = .ok (v,z)) :
     obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun checked
     contradiction
 
+open scoped Classical in
 /-- Collections, ranges and unary operations pass the budget after the
 conversion and one expression step to their children. -/
 def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
@@ -150,6 +151,9 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
   | .map xs => ∀ {κ υ}, σ = .map κ υ →
       RowChildren { c with met := mark } Γ (n-1) (d-3) b xs
         (BodyExpr.mapWants w).1 (BodyExpr.mapWants w).2 κ υ
+  | .binary op l r =>
+    if BodyExpr.Paired op l then Binary.PairChildren { c with met := mark } Γ (n-2) (d-6) b l r
+    else ∃ a, tr n .empty Γ { c with met := mark } e = .ok ⟨σ,a⟩
   | .index x key => IndexChildren { c with met := mark } Γ (n-1) (d-3) b x key
   | .component x _ _ => ComponentBase { c with met := mark } Γ (n-1) (d-3) b x
   | .unary .not x => NotOperand { c with met := mark } Γ (n-1) (d-3) b x
@@ -184,6 +188,12 @@ theorem rhsRaw (space : EntrySpace c) (fresh : c.met = none)
     change k = .map xs at h
     subst k
     exact rhsMap space fresh skip run frame read seen layout work
+  · rename_i op l r h
+    change k = .binary op l r at h
+    subst k
+    split at work
+    · exact Binary.rhsPair (by assumption) fresh skip run frame seen layout work
+    · exact work
   · rename_i x key h
     change k = .index x key at h
     subst k

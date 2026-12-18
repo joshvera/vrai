@@ -365,6 +365,33 @@ destination takes two steps, then the conversion and receiver one each. -/
         let .error _ := run | throw <| IO.userError "index with the wrong key type checked"
   IO.println "Checked map and sequence index domains"
 
+#eval show IO Unit from do
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  for reverse in [false,true] do
+    let l : SExpr := .mk (if reverse then .int 1 else .bitVec "1i8") ⟨141,144⟩
+    let r : SExpr := .mk (if reverse then .bitVec "2i8" else .int 2) ⟨147,150⟩
+    for op in [_root_.Surface.BinaryOp.lt,.gt,.ge,.xor,.shl,.shr,.add,.mul,.div,.rem] do
+      let e : SExpr := .mk (.binary op l r) ⟨141,150⟩
+      let .ok (v,st) := (Check.exprAt 32 e none).run start
+        | throw <| IO.userError s!"numeric pair failed to check {repr op}, reverse {reverse}"
+      let c := Cx.forCall st 0 "test" "test"
+      unless c.tyAtRec 0 l.sp == some (.bv true 8) && c.tyAtRec 0 r.sp == some (.bv true 8) do
+        throw <| IO.userError "literal did not take the other operand's width"
+      let a : BodyLimits.ScanCx := ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some start⟩
+      let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := BodyLimits.Failure.visit 1000 a 3 (.value e)
+        | throw <| IO.userError "numeric pair lost the trBinary charge"
+      let .ok () := BodyLimits.Failure.visit 1000 a 4 (.value e)
+        | throw <| IO.userError "numeric pair failed the four-fuel scan"
+      let .ok term := tr 4 .empty (fun _ => none) c e
+        | throw <| IO.userError "numeric pair failed to translate at four fuel"
+      unless some term.ty == Front.lay st Front.layDepth v.ty do
+        throw <| IO.userError "numeric pair changed the checked layout"
+      if op == .lt then
+        let .ok (.bool true) := TypedTLA.evalM elabCfg .empty (fun _ => none) term.tm.e
+          | throw <| IO.userError "inference order reversed the comparison"
+  IO.println "Checked both inference orders for ten numeric operators"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -385,6 +412,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.rhsMinus,
   ``BodyStmt.operandScan, ``BodyStmt.rhsComponent,
   ``BodyStmt.rhsIndex,
+  ``BodyStmt.Binary.operands, ``BodyStmt.Binary.number, ``BodyStmt.Binary.numericTerms, ``BodyStmt.Binary.rhsPair,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

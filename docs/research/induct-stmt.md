@@ -563,6 +563,12 @@ scan budget proof with ranges and unary operators.
 result. Its children are the direct base translation, its recording
 survival, and the key translation in the base’s post-state. The controls
 swap Boolean and integer keys between a map and a sequence.
+[`Binary.rhsPair`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtPairs.lean)
+uses the actual order chosen by the checker for comparisons, shifts,
+XOR and single add, multiply, divide and remainder operations. Each
+operand needs recording survival and its expected-type translation.
+The controls infer a signed byte from either side and check both the
+three-fuel rejection and four-fuel translation.
 `checkedRhsForm` excludes `BodyLayout.NonValue` (including an `if`
 without an `else`) and generic paths without a member. The other
 non-leaves still need their value translation. When a recorded
