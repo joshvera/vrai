@@ -201,6 +201,15 @@ inductive DirectParent (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat) :
       (pos : RowPosition d b ps (mapWants w).1 (mapWants w).2 j a e t)
       (same : BodyStmt.caller c = BodyStmt.caller outer) :
       DirectParent rs c d a e t
+  | seqFilter {outer b x e sp w n a}
+      (parent : ValuePath rs outer (d+3) b (.mk (.seqOf x [] (some e)) sp) w n)
+      (enter : Check.enter.run b = .ok ((),a)) (scope : c = outer.deeper) :
+      DirectParent rs c d a e (some .bool)
+  | seqValue {outer b e filter sp w n a u}
+      (parent : ValuePath rs outer (d+3) b (.mk (.seqOf e [] filter) sp) w n)
+      (enter : Check.enter.run b = .ok ((),a)) (guard : FilterRun d a filter u)
+      (scope : c = outer.deeper) :
+      DirectParent rs c d u e (seqWant w)
   | seqElement {xs b sp w n j a t v z}
       (parent : ValuePath rs c (d+4) b (.mk (.seq xs) sp) w n)
       (pos : ListPosition d xs b (seqWant w) j a t)
@@ -608,7 +617,7 @@ theorem RowPosition.run (pos : RowPosition d b ps kw vw j a e t)
       cases second
       exact ih rest
 
-private theorem beforeRow (run : (Check.exprAt d e t).run b = .ok (v,a))
+private theorem beforeOperand (run : (Check.exprAt d e t).run b = .ok (v,a))
     (apart : Slots.Apart x.sp (BodyLimits.Occurrence.visit n (.expr e)))
     {m} (h : State (focus m x.sp) b) (active : b.record = true) :
     State (focus m x.sp) a ∧ a.record = true :=
@@ -640,7 +649,7 @@ theorem RowPosition.keep {m} (pos : RowPosition d b ps kw vw j a e t)
       obtain ⟨one,more⟩ := room.split growsVisit
         (Cost.seq (slot.cost n) (growsList fun _ => growsVisit))
       obtain ⟨two,tail⟩ := more.split (slot.cost n) (growsList fun _ => growsVisit)
-      obtain ⟨mid,onKey⟩ := beforeRow key (one.none growsVisit) h active
+      obtain ⟨mid,onKey⟩ := beforeOperand key (one.none growsVisit) h active
       obtain ⟨saved,snap⟩ := slot.keep mid onKey two second
       exact ⟨afterRows (n := n) rest (tail.none (growsList fun _ => growsVisit)) saved,snap⟩
   | later key value pos ih =>
@@ -652,8 +661,8 @@ theorem RowPosition.keep {m} (pos : RowPosition d b ps kw vw j a e t)
       cases second
       obtain ⟨one,more⟩ := room.split growsVisit (Cost.seq growsVisit (pos.cost slot n))
       obtain ⟨two,tail⟩ := more.split growsVisit (pos.cost slot n)
-      obtain ⟨mid,onKey⟩ := beforeRow key (one.none growsVisit) h active
-      obtain ⟨next,onValue⟩ := beforeRow value (two.none growsVisit) mid onKey
+      obtain ⟨mid,onKey⟩ := beforeOperand key (one.none growsVisit) h active
+      obtain ⟨next,onValue⟩ := beforeOperand value (two.none growsVisit) mid onKey
       exact ih rest slot tail next onValue
 
 /-- Both the direct entry and the value under the duplicate-key
@@ -867,6 +876,87 @@ theorem Anchored.arm {p y m}
 
 end Matches
 
+section SequenceLeaf
+open BodyHistory BodyHistory.Slots
+local notation "walk" => BodyLimits.Occurrence.visit
+
+/-- At a binder-free leaf, the occurrence walk puts the value first.
+The checker runs the filter first, so the selected filter write must
+survive the value check and the scope exit. -/
+theorem Anchored.seqFilter
+    (parent : Anchored rs c (d+3) b (.mk (.seqOf x [] (some e)) sp) w)
+    (enter : Check.enter.run b = .ok ((),a)) :
+    Enclosed rs c.deeper d a e (some .bool) := by
+  refine Enclosed.scope (c := c) ?_ rfl
+  refine parent.descend ?_ ?_
+  · intro y z body
+    obtain ⟨_,_,_,_,start,guard,_⟩ := seqLeafRun body
+    rw [enter] at start
+    cases start
+    cases guard with
+    | present hit => exact ⟨_,_,hit⟩
+  · intro full f post slot
+    apply encloseEither full (sites := fun n => walk n (.expr x) >>= fun _ => walk n (.expr e))
+      (by rintro (_|i) s out miss <;> cases miss <;> rfl) (fun _ => rfl)
+      (fun n => Cost.seq growsVisit (slot.cost n))
+    intro n m y z h active room body
+    obtain ⟨_,_,_,_,start,guard,value,_,leave⟩ := seqLeafRun body
+    rw [enter] at start
+    cases start
+    obtain ⟨away,paid⟩ := room.split growsVisit (slot.cost n)
+    cases guard with
+    | present hit =>
+      have onEntry := (Pass.Safe.enter.progress (b := true) enter).record.trans active
+      obtain ⟨saved,snap⟩ := slot.keep (Safe.enter h enter).1 onEntry paid hit
+      have kept := ((Slots.step d).exprAt _ _
+        (by exact child.expr (d := n) fun _ => away.none growsVisit) saved value).1
+      exact ⟨(Safe.leave kept leave).1,snap⟩
+
+private theorem FilterRun.value {filter y z}
+    (guard : FilterRun d a filter u) (enter : Check.enter.run b = .ok ((),a))
+    (body : (Check.exprBodyAt (d+1) (.mk (.seqOf e [] filter) sp) w).run b = .ok (y,z)) :
+    ∃ v m, (Check.exprAt d e (seqWant w)).run u = .ok (v,m) ∧
+      Check.leave.run m = .ok ((),z) := by
+  obtain ⟨_,_,_,_,start,actual,value,_,leave⟩ := seqLeafRun body
+  rw [enter] at start
+  cases start
+  cases guard with
+  | absent => cases actual; exact ⟨_,_,value,leave⟩
+  | present run =>
+    cases actual with
+    | present hit =>
+      rw [run] at hit
+      cases hit
+      exact ⟨_,_,value,leave⟩
+
+theorem Anchored.seqValue {filter}
+    (parent : Anchored rs c (d+3) b (.mk (.seqOf e [] filter) sp) w)
+    (enter : Check.enter.run b = .ok ((),a)) (guard : FilterRun d a filter u) :
+    Enclosed rs c.deeper d u e (seqWant w) := by
+  refine Enclosed.scope (c := c) ?_ rfl
+  refine parent.descend ?_ ?_
+  · intro y z body
+    obtain ⟨_,_,value,_⟩ := guard.value enter body
+    exact ⟨_,_,value⟩
+  · intro full f post slot
+    apply encloseEither full (sites := fun n => walk n (.expr e) >>= fun _ =>
+        filter.forM fun test => walk n (.expr test))
+      (by rintro (_|i) s out miss <;> cases miss <;> rfl) (fun _ => rfl)
+      (fun n => Cost.seq (slot.cost n) (growsOpt fun _ => growsVisit))
+    intro n m y z h active room body
+    obtain ⟨_,_,value,leave⟩ := guard.value enter body
+    obtain ⟨paid,away⟩ := room.split (slot.cost n) (growsOpt fun _ => growsVisit)
+    have onEntry := (Pass.Safe.enter.progress (b := true) enter).record.trans active
+    have ready : State (focus m f.sp) u ∧ u.record = true := by
+      cases guard with
+      | absent => exact ⟨(Safe.enter h enter).1,onEntry⟩
+      | present run =>
+        exact beforeOperand (n := n) run (away.none growsVisit) (Safe.enter h enter).1 onEntry
+    obtain ⟨saved,snap⟩ := slot.keep ready.1 ready.2 paid value
+    exact ⟨(Safe.leave saved leave).1,snap⟩
+
+end SequenceLeaf
+
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
   intro edge
   cases edge with
@@ -888,6 +978,12 @@ theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d
     exact gap.missing ((gap.parents (by omega) parent).memberContainer order).anchored
   | mapElement parent pos same =>
     exact gap.missing (((gap.parents (by omega) parent).mapElement pos).scope same).anchored
+  | seqFilter parent enter scope =>
+    subst c
+    exact gap.missing ((gap.parents (by omega) parent).seqFilter enter).anchored
+  | seqValue parent enter guard scope =>
+    subst c
+    exact gap.missing ((gap.parents (by omega) parent).seqValue enter guard).anchored
   | seqElement parent pos checked =>
     exact gap.missing ((gap.parents (by omega) parent).seqElement pos checked).anchored
   | setElement parent pos checked =>
