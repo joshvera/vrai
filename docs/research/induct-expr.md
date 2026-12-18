@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 52
+# F0019 expression induction, #440 checkpoint 53
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,14 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 53 proves `recordStartTables` from the successful checker
+prefix. It relates the state at the record expression to the saved
+state before the first initializer. Generic specialization can allocate
+types on this path. The proof preserves previous rows and constructor
+lookups without requiring equality of the two type tables. For the spread base,
+`recordEndTables` carries the same facts past the full initializer loop,
+including any shorthand fields.
 
 Checkpoint 52 carries the global constructor facts through a
 `StmtPath`. It recovers the committed occurrence using the graph's

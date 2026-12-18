@@ -158,6 +158,69 @@ def recordStart (depth : Nat) (p : Path) (targs : List TypeExpr)
       return some (decls,before)
   return none
 
+private def BeforeFields (first a : St) (fs : List Check.Field) (b : St)
+    (m : Check.M (Option (List Check.Field × St))) : Prop :=
+  m.run b = .ok (some (fs,first),a) → BodyHistory.Pass.Tables b first
+
+private theorem BeforeFields.bind {α} {b first a fs} {m : Check.M α}
+    {k : α → Check.M (Option (List Check.Field × St))}
+    (safe : BodyHistory.Pass.Safe m)
+    (next : ∀ t u, BeforeFields first a fs u (k t)) :
+    BeforeFields first a fs b (m >>= k) := by
+  intro run
+  obtain ⟨t,u,head,tail⟩ := bindRun run
+  exact (safe.tables head).trans (next t u tail)
+
+open BodyHistory.Pass (Tables) in
+/-- Generic specialization may extend the type table before the first field. -/
+theorem recordStartTables {i p args gs w s b fs first a}
+    (run : (recordStart i p args gs w s).run b = .ok (some (fs,first),a)) : Tables b first := by
+  unfold recordStart at run
+  extract_lets selfName stop named cont at run
+  have got : ∀ arg u, BeforeFields first a fs u (named arg) := by
+    intro arg u h
+    unfold named stop at h
+    split at h
+    · obtain ⟨_,_,read,rest⟩ := bindRun h
+      cases read
+      split at rest
+      · obtain ⟨_,_,get,loop⟩ := bindRun rest
+        cases get
+        obtain ⟨_,_,_,ret⟩ := bindRun loop
+        cases ret
+        exact .refl _
+      · cases rest
+    · cases h
+  have _ih := BodyHistory.Pass.step i
+  have more : ∀ arg u, BeforeFields first a fs u (cont arg) := by
+    intro arg u
+    unfold cont
+    repeat' first
+      | exact got _ _
+      | (apply BeforeFields.bind; · checker_effect
+         intro t m)
+      | (split <;> (try simp only))
+  revert run
+  cases selfName with
+  | none => exact BeforeFields.bind (by checker_effect) more
+  | some n =>
+    apply BeforeFields.bind
+    · checker_effect
+    intro t m
+    cases t.body.owner with
+    | none => exact BeforeFields.bind (by checker_effect) more
+    | some ty => cases ty <;> exact BeforeFields.bind (by checker_effect) more
+
+
+open BodyHistory.Pass (Tables) in
+/-- A spread base is checked after every override, including shorthand fields. -/
+theorem recordEndTables {i p args gs w s b fs first a}
+    (run : (recordStart i p args gs w s).run b = .ok (some (fs,first),a)) : Tables b a := by
+  have _ih := BodyHistory.Pass.step i
+  refine BodyHistory.Pass.Safe.tables ?_ run
+  unfold recordStart initializerStep
+  checker_effect
+
 theorem Initializers.tables {i fs b gs z} (steps : Initializers i fs b gs z) :
     BodyHistory.Pass.Tables b z := by
   induction steps with

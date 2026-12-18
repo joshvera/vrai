@@ -114,6 +114,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``TypeAt.exactType, ``TypeHistory.unhinted, ``TypeHistory.layouts, ``TypeHistory.bases,
     ``FieldsBuilt.concrete, ``FieldsBuilt.specialized, ``FieldsBuilt.unique, ``FieldsBuilt.lookup, ``FieldsBuilt.reads,
     ``bitLayoutNoNat, ``LayoutRecording.argument,
+    ``recordStartTables, ``recordEndTables,
     ``Initializers.tables, ``Initializers.declaration,
     ``Initializers.cut, ``Initializers.before, ``BodyUse.initializers,
     ``GlobalCtors.statement, ``GlobalCtors.atStatement, ``NameVisit.tables,
