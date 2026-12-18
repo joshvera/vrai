@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.CheckerEndpointTypes
 import Pipeline.Surface.Tr.Whole.Records.CheckerRegistry
 
 /-! Nominal IDs in checker values refer to rows already allocated.
@@ -193,11 +194,11 @@ end KeepsSlots
 
 /-- Retain the actual entry snapshot, including the histories of
 endpoints already present there. Track the immutable source, checker
-modes and occupied slot addresses through later writes. A later use of
+modes, occupied addresses and type agreement through later writes. A later use of
 the same key may have different locals, receiver, unit and substitution. -/
 inductive WriteAt : BodyLimits.Cache.Source → (Bool × Bool × Bool) →
-    (Option String → Pass.NameSite → Prop) → String → Check.BoundPayload → Option Check.BoundInfo → Prop where
-  | first {source flags later k b info d e dec s v post name out}
+    (Option String → Pass.NameSite → Prop) → Cells → String → Check.BoundPayload → Option Check.BoundInfo → Prop where
+  | first {source flags later types k b info d e dec s v post name out}
       (input : source = BodyLimits.Cache.source s) (modes : flags = Pass.modeBits s)
       (run : (Check.boundConstAt (d+1) e dec).run s = .ok (k,out))
       (checked : (Check.withBody (Check.freshBody (.const false))
@@ -208,12 +209,12 @@ inductive WriteAt : BodyLimits.Cache.Source → (Bool × Bool × Bool) →
       (context : info = some (post.boundInfo name))
       (valid : Indexed (extent s) s True)
       (prior : ∀ j x, s.boundExprs.get? j = some x →
-        WriteAt (BodyLimits.Cache.source s) (Pass.modeBits s) (occupied s) j x (s.boundNames.get? j))
-      (saved : KeepsSlots post later) :
-      WriteAt source flags later k b info
+        WriteAt (BodyLimits.Cache.source s) (Pass.modeBits s) (occupied s) (cells s) j x (s.boundNames.get? j))
+      (saved : KeepsSlots post later) (agree : PreservesTypes (cells post) types) :
+      WriteAt source flags later types k b info
 
 def FirstWrite (st : St) :=
-  WriteAt (BodyLimits.Cache.source st) (Pass.modeBits st) (occupied st)
+  WriteAt (BodyLimits.Cache.source st) (Pass.modeBits st) (occupied st) (cells st)
 
 def Entries (s : St) : Prop :=
   ∀ k b, s.boundExprs.get? k = some b → FirstWrite s k b (s.boundNames.get? k)
@@ -223,15 +224,16 @@ theorem Entries.keep {s t : St} (h : Entries s)
     (flags : Pass.modeBits t = Pass.modeBits s)
     (keys : t.boundExprs = s.boundExprs) (names : t.boundNames = s.boundNames)
     (plain : ∀ p, s.tyAt.get? p ≠ none → t.tyAt.get? p ≠ none)
-    (mono : ∀ p, s.monoTy.get? p ≠ none → t.monoTy.get? p ≠ none) :
+    (mono : ∀ p, s.monoTy.get? p ≠ none → t.monoTy.get? p ≠ none)
+    (history : PreservesTypes (cells s) (cells t)) :
     Entries t := by
   intro k x hit
   rw [keys] at hit
   unfold FirstWrite
   rw [source,flags,names]
-  obtain ⟨input,modes,run,checked,fresh,payload,write,context,valid,prior,saved⟩ := h _ _ hit
-  exact .first input modes run checked fresh payload write context valid prior fun o p a =>
-    KeepsSlots.ofTables plain mono o p (saved o p a)
+  obtain ⟨input,modes,run,checked,fresh,payload,write,context,valid,prior,saved,agree⟩ := h _ _ hit
+  exact .first input modes run checked fresh payload write context valid prior
+    (fun o p a => KeepsSlots.ofTables plain mono o p (saved o p a)) (agree.trans history)
 
 theorem keepSame {κ : Type} [BEq κ] [Hashable κ] {xs : Std.HashMap κ Check.Ty} :
     ∀ p, xs.get? p ≠ none → xs.get? p ≠ none := fun _ => id
