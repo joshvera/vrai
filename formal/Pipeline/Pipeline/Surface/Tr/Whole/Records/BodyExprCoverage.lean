@@ -180,13 +180,21 @@ inductive DirectParent (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat) :
       (parent : ValuePath rs c (d+3) b (.mk (.range l r incl) sp) w n)
       (pos : (x = l ∧ a = b) ∨ (x = r ∧ ∃ y, (Check.exprAt d l (some .int)).run b = .ok (y,a))) :
       DirectParent rs c d a x (some .int)
-  | logicRight {op l r sp w n b j a}
-      (parent : ValuePath rs c (d+4) b (.mk (.binary op l r) sp) w n)
+  | logicLeft {actual op l r sp w n b a}
+      (parent : VisitPath rs c actual (d+4) b (.mk (.binary op l r) sp) w n)
+      (kind : Logical op) (left : Spine op d d b l a) :
+      DirectParent rs c d b l (some .bool)
+  | arithLeft {actual op l r sp w n b a t v}
+      (parent : VisitPath rs c actual (d+4) b (.mk (.binary op l r) sp) w n)
+      (kind : Arithmetic op) (chain : actual = true → sameLeft op l = true)
+      (left : ArithSpine op d t d b l v a) : DirectParent rs c d b l none
+  | logicRight {actual op l r sp w n b j a}
+      (parent : VisitPath rs c actual (d+4) b (.mk (.binary op l r) sp) w n)
       (kind : Logical op) (ordinary : op = .implies → j = d)
       (left : Spine op d j b l a) : DirectParent rs c d a r (some .bool)
-  | arithRight {op l r sp w n b j a t v}
-      (parent : ValuePath rs c (d+4) b (.mk (.binary op l r) sp) w n)
-      (kind : Arithmetic op) (chain : sameLeft op l = true)
+  | arithRight {actual op l r sp w n b j a t v}
+      (parent : VisitPath rs c actual (d+4) b (.mk (.binary op l r) sp) w n)
+      (kind : Arithmetic op) (chain : actual = true → sameLeft op l = true)
       (left : ArithSpine op d t j b l v a) : DirectParent rs c d a r (some t)
   | paired {outer b op l r sp w n left a e t}
       (parent : ValuePath rs outer (d+6) b (.mk (.binary op l r) sp) w n)
@@ -2079,6 +2087,134 @@ theorem FoldSite.arithmeticPrefix {t} (site : FoldSite rs c b z e)
     | leaf atomic => exact (atomic (by cases op <;> rfl)).elim
     | branch prev right => exact ih (site.left right) prev
 
+/-- The ancestor has the same checker depth as the skipped node.
+Recover its checked left prefix at that depth, not at translation fuel. -/
+theorem VisitPath.logicalSite {hint}
+    (path : VisitPath rs c false (d+4) b (.mk (.binary op l r) sp) hint n)
+    (kind : Logical op) (parents : ∀ {e t m}, ValuePath rs c (d+4) b e t m →
+      Anchored rs c (d+4) b e t) :
+    ∃ z, Spine op d (d+4) b (.mk (.binary op l r) sp) z ∧
+      FoldSite rs c b z (.mk (.binary op l r) sp) := by
+  have flat : op = .and ∨ op = .or := by
+    rcases kind with h | h | h
+    · exact .inl h
+    · exact .inr h
+    subst op
+    generalize eq : false = actual at path
+    cases path <;> try contradiction
+    case typedPrefix =>
+      rename_i prev _
+      cases prev <;> cases (by assumption : TypedOp .implies)
+    case arithLeft =>
+      rename_i left
+      cases left with
+      | leaf => simp at eq
+      | branch => cases (by assumption : Arithmetic .implies)
+    case logicLeft =>
+      rename_i left
+      cases left with
+      | leaf => simp at eq
+      | branch =>
+        have bad : BinaryOp.implies = .implies → d + 4 = d := by assumption
+        have := bad rfl
+        omega
+  obtain ⟨_,_,_,_,_,_,depth,parent,pos⟩ := path.flatParent rfl (.inr flat)
+    (ArithPrefix.here (by cases op <;> rfl))
+  cases depth
+  have root := parents parent
+  obtain ⟨_,_,body⟩ := root.bodyRun
+  obtain ⟨_,same,_,tree⟩ := logicRun kind body
+  cases same
+  cases tree with
+  | branch _ prev right =>
+    have ne : op ≠ .implies := by rcases flat with rfl | rfl <;> decide
+    obtain ⟨_,_,target,site⟩ := (root.foldLeft body right).logicalPrefix prev ne pos
+    cases target with
+    | leaf atomic => exact ((atomic.resolve_left ne) _ _ _ rfl).elim
+    | branch rule left last => exact ⟨_,.branch rule left last,site⟩
+
+theorem VisitPath.arithmeticSite {hint}
+    (path : VisitPath rs c false (d+4) b (.mk (.binary op l r) sp) hint n)
+    (kind : Arithmetic op) (parents : ∀ {e t m}, ValuePath rs c (d+4) b e t m →
+      Anchored rs c (d+4) b e t) :
+    ∃ t y z, ArithSpine op d t (d+4) b (.mk (.binary op l r) sp) y z ∧
+      FoldSite rs c b z (.mk (.binary op l r) sp) := by
+  obtain ⟨_,_,_,_,_,_,depth,parent,pos⟩ := path.flatParent rfl (.inl kind)
+    (ArithPrefix.here (by cases op <;> rfl))
+  cases depth
+  have root := parents parent
+  obtain ⟨_,_,body⟩ := root.bodyRun
+  obtain ⟨_,_,pair | ⟨_,_,same,tree⟩⟩ := arithmeticRun kind body
+  · exact (pair.1 pos.same).elim
+  cases same
+  cases tree with
+  | branch prev right =>
+    obtain ⟨_,_,_,target,site⟩ := (root.foldLeft body right).arithmeticPrefix prev pos
+    cases target with
+    | leaf atomic => exact (atomic (by cases op <;> rfl)).elim
+    | branch left last ty join => exact ⟨_,_,_,.branch left last ty join,site⟩
+
+variable {actual : Bool}
+
+theorem VisitGap.logicLeft (gap : VisitGap rs c d b l (some .bool))
+    (parent : VisitPath rs c actual (d+4) b (.mk (.binary op l r) sp) w n)
+    (kind : Logical op) (left : Spine op d d b l a) : False := by
+  cases actual with
+  | true => exact gap.missing ((gap.parents (by omega) parent).logicLeft kind left).anchored
+  | false =>
+    obtain ⟨_,tree,site⟩ := parent.logicalSite kind (gap.parents (by omega))
+    cases tree with
+    | branch regular prev run =>
+      cases left.sameExit prev (fun _ => rfl) regular
+      cases left with
+      | leaf _ lhs => exact gap.missing ((site.left run).enclosed lhs).anchored
+
+theorem VisitGap.logicRight (gap : VisitGap rs c d a r (some .bool))
+    (parent : VisitPath rs c actual (d+4) b (.mk (.binary op l r) sp) w n)
+    (kind : Logical op) (ordinary : op = .implies → j = d)
+    (left : Spine op d j b l a) : False := by
+  cases actual with
+  | true =>
+    exact gap.missing ((gap.parents (by omega) parent).logicRight kind ordinary left).anchored
+  | false =>
+    obtain ⟨_,tree,site⟩ := parent.logicalSite kind (gap.parents (by omega))
+    cases tree with
+    | branch regular prev run =>
+      cases left.sameExit prev ordinary regular
+      have pre := intervalSpine (BodyLayout.StatementSlot.Spine.logical left).visits
+      exact gap.missing ((site.right pre).enclosed run).anchored
+
+theorem VisitGap.arithLeft {t} (gap : VisitGap rs c d b l none)
+    (parent : VisitPath rs c actual (d+4) b (.mk (.binary op l r) sp) w n)
+    (kind : Arithmetic op) (chain : actual = true → sameLeft op l = true)
+    (left : ArithSpine op d t d b l v a) : False := by
+  cases actual with
+  | true =>
+    cases left with
+    | leaf atomic => exact atomic (chain rfl)
+  | false =>
+    obtain ⟨_,_,_,tree,site⟩ := parent.arithmeticSite kind (gap.parents (by omega))
+    cases tree with
+    | branch prev run =>
+      obtain ⟨rfl,rfl⟩ := left.sameExit prev
+      cases left with
+      | leaf _ lhs => exact gap.missing ((site.left run).enclosed lhs).anchored
+
+theorem VisitGap.arithRight {t} (gap : VisitGap rs c d a r (some t))
+    (parent : VisitPath rs c actual (d+4) b (.mk (.binary op l r) sp) w n)
+    (kind : Arithmetic op) (chain : actual = true → sameLeft op l = true)
+    (left : ArithSpine op d t j b l v a) : False := by
+  cases actual with
+  | true =>
+    exact gap.missing ((gap.parents (by omega) parent).arithRight kind (chain rfl) left).anchored
+  | false =>
+    obtain ⟨_,_,_,tree,site⟩ := parent.arithmeticSite kind (gap.parents (by omega))
+    cases tree with
+    | branch prev run =>
+      obtain ⟨rfl,rfl⟩ := left.sameExit prev
+      have pre := intervalSpine (BodyLayout.StatementSlot.Spine.arithmetic left).visits
+      exact gap.missing ((site.right pre).enclosed run).anchored
+
 end Flattened
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
@@ -2093,10 +2229,10 @@ theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d
   | indexKey parent base dom =>
     exact gap.missing ((gap.parents (by omega) parent).indexKey base dom).anchored
   | endpoint parent pos => exact gap.missing ((gap.parents (by omega) parent).endpoint pos).anchored
-  | logicRight parent kind ordinary left =>
-    exact gap.missing ((gap.parents (by omega) parent).logicRight kind ordinary left).anchored
-  | arithRight parent kind chain left =>
-    exact gap.missing ((gap.parents (by omega) parent).arithRight kind chain left).anchored
+  | logicLeft parent kind left => exact gap.logicLeft parent kind left
+  | logicRight parent kind ordinary left => exact gap.logicRight parent kind ordinary left
+  | arithLeft parent kind chain left => exact gap.arithLeft parent kind chain left
+  | arithRight parent kind chain left => exact gap.arithRight parent kind chain left
   | paired parent kind pos same =>
     exact gap.missing (((gap.parents (by omega) parent).paired kind pos).scope same)
   | item parent pos => exact gap.missing ((gap.parents (by omega) parent).item pos).anchored
