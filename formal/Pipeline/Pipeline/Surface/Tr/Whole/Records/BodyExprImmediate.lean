@@ -253,4 +253,102 @@ theorem SlotPath.digits (slot : SlotPath rs c d a e w n)
 
 end
 
+/-- Supplying an expected element type rules out the seed pass and
+keeps the same hint through the entire source-order loop. -/
+theorem ListPosition.fixedHint {xs i t hint}
+    (pos : ListPosition d xs b (some t) i a hint) : hint = some t := by
+  cases pos with
+  | direct _ step =>
+    suffices ∀ {u is first}, StepPosition d xs none u is first i a hint →
+        first = some t → hint = some t from this step rfl
+    clear step
+    intro u is first h
+    induction h with
+    | here => exact id
+    | next _ _ _ ih => intro eq; apply ih; rw [eq]; rfl
+    | skip hit => contradiction
+
+/-- The layout alone could also describe a one-field record. An
+untyped literal checked with this hint forces a scalar source type. -/
+theorem literalWidth {t sign width}
+    (lit : Check.untypedLiteral e = true)
+    (run : (Check.exprAt d e (some t)).run a = .ok (y,z))
+    (layout : Front.lay st Front.layDepth t = some (.bv sign width)) :
+    Check.isBv t = true := by
+  obtain ⟨i,raw,_,_,trace⟩ := traceExpr run
+  have body := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt.eq_def] at body; contradiction
+  | succ i =>
+    obtain ⟨kind,p⟩ := e
+    have num : NumericSite kind := by
+      rw [Check.untypedLiteral.eq_def] at lit
+      split at lit <;> first | contradiction | (rename_i eq; cases eq; exact True.intro)
+    obtain ⟨u,scalarTy⟩ := numericScalar num body
+    rw [← trace.scalarEq,trace.scalarExpected] at scalarTy
+    cases t <;> first | rfl | cases scalarTy <;> cases layout
+
+/-- In the literal-set fast path, recover the supplied width from
+the selected element check and the probe's recording from type history.
+This is a slot even when trAt translates the element immediately. -/
+theorem VisitPath.memberDigits {l xs p sign width}
+    (path : ValuePath rs c (d+4) b (.mk (.binary .in_ l (.mk (.set (x::xs)) p)) sp) w n)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : BodyLimits.scan st = .ok ()) (scans : ScanTrace rs c)
+    (plain : c.wantAtRec c.unit sp = none)
+    (inner : (Check.exprInnerAt d l (some .int)).run b = .ok (v,a))
+    (rhs : (Check.exprAt d (.mk (.set (x::xs)) p) (some (.set v.ty))).run a = .ok (y,z))
+    (layout : Front.lay st Front.layDepth v.ty = some (.bv sign width))
+    (all : ∀ e ∈ x::xs, Check.untypedLiteral e = true) :
+    ∀ e ∈ x::xs, FitsLiteral (.bv sign width) e := by
+  intro item mem
+  have lit := all item mem
+  have arg : BVLiteral (.bv sign width) item := by
+    rw [Check.untypedLiteral.eq_def] at lit
+    split at lit <;> first | constructor | contradiction
+  obtain ⟨i,lt,rfl⟩ := List.mem_iff_getElem.mp mem
+  rw [← getElem!_pos (x::xs) i lt] at lit arg ⊢
+  obtain ⟨h,raw,_,rfl,trace⟩ := traceExpr rhs
+  cases h with
+  | zero => have bad := trace.body; rw [Check.exprBodyAt.eq_def] at bad; contradiction
+  | succ h =>
+    obtain ⟨k,_,rfl,_,schedule⟩ := setRun trace.body
+    obtain ⟨u,hint,res,out,pos,run,_⟩ := schedule.element i lt
+    change ListPosition k _ a (some v.ty) i u hint at pos
+    have eq := pos.fixedHint
+    subst hint
+    have literal : Check.literalSet (.mk (.set (x::xs)) p) = true := by
+      simpa [Check.literalSet,List.all_eq_true] using all
+    have order := MemberOrder.bits literal inner (literalWidth lit run layout) rhs
+    have site := path.anchored.memberElement order pos run
+    obtain ⟨_,_,checked⟩ := path.checkedModel
+    obtain ⟨history⟩ := BodyHistory.checkedHistory checked
+    obtain ⟨_,_,_,_,root,lift⟩ := site.lift
+    have state := (root.committed history selected (lift (.here run))).1
+    have recording : LayoutRecording rs c :=
+      TypeHistory.layouts (typeHistory selected scan c) selected scans.budgetAt
+    obtain ⟨_,read,same⟩ := recording (.probe path plain order) inner
+    have bits : bvAt c l.sp ≠ none := by
+      have saved : RecordedLayout c l.sp (.bv sign width) := by
+        unfold RecordedLayout
+        rw [read,state]
+        exact same.trans layout
+      unfold RecordedLayout at saved
+      simp only [bvAt,saved,ne_eq,reduceCtorEq,not_false_eq_true]
+    obtain ⟨m,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (scans.budgetAt path).2.1)
+    obtain ⟨_,_,_,_,element⟩ := traceExpr run
+    exact SlotPath.digits ⟨_,_,_,_,_,_,path,plain,.member order bits pos⟩ selected scans
+      run (element.expectedLayout.trans layout) arg
+
+/-- Direct literals need no child translation premise. Each bound comes
+from its own checked position and the scanner's expected-type visit. -/
+theorem directLiteralBounds (selected : BodyLimits.roots st = .ok rs)
+    (scan : BodyLimits.scan st = .ok ()) (scans : ScanTrace rs c) :
+    DirectLiteralBounds rs c where
+  slot slot := slot.digits selected scans
+  index path _ := path.indexDigits selected scans
+  arm path _ child _ _ _ row _ := path.armDigits selected child row
+  seqValue path _ := path.seqDigits selected scans
+  member path := path.memberDigits selected scan scans
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

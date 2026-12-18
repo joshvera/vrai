@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 300
+# F0019 expression induction, #440 checkpoint 301
 
 ## Interface change request, unmarked nested Nat returns
 
@@ -430,6 +430,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 301, direct literal bounds from checked visits
+
+`directLiteralBounds` discharges `bitDigits` using the existing scan
+trace and selected checker history. For a nonempty set of untyped
+literals, the element check keeps the supplied hint through the loop.
+The literal's scalar type rules out a record with the same layout.
+The probe recording then identifies the direct membership slot, so
+the slot proof applies even to negative literals and repeated elements.
+
+All five fields of `DirectLiteralBounds` are now proved. The sketch
+uses the theorem directly and retains 14 named obligations, including
+`scanVisits`. The gate verified 1,033 distinct expression axiom reports.
 
 ### Checkpoint 300, expected scans at every argument slot
 
