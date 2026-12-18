@@ -447,7 +447,7 @@ theorem GetterSite.inlineTerm {Φ : FnTyEnv} {Γ : TyEnv} {ρ τ : Ty} {fn home 
     (finalState : c.st = st)
     (layout : Front.lay st Front.layDepth v.ty = some τ) (recv : Tm Φ Γ ρ)
     (retry : ∀ j, BodyLimits.Scanned j c (n-1) (.value x) →
-      (¬ BodyRecords.DirectOperand b x →
+      (¬ ReplayOperand b c x →
         ∃ u, tr (n-1) (Φ.extend key ρ τ) Γ c x = .ok ⟨ρ,u⟩) →
       ∃ u, tr (n-1) (Φ.extend key ρ τ) Γ c x = .ok ⟨ρ,u⟩)
     (rest :
@@ -459,7 +459,7 @@ theorem GetterSite.inlineTerm {Φ : FnTyEnv} {Γ : TyEnv} {ρ τ : Ty} {fn home 
           BodyLimits.Failure.visit j
             {BodyLimits.Failure.callScope c key fn home with recs := [(key,ρ,τ)]}
             (n-4) (.block false fn.body) = .ok () →
-          (¬ BodyRecords.DirectOperand b x →
+          (¬ ReplayOperand b c x →
             ∃ u, tr (n-1) (Φ.extend key ρ τ) Γ c x = .ok ⟨ρ,u⟩) ∧
           GetterInline.RetryTerm (n-4) Φ Γ c key home ρ τ fn.body) ∧
       (∀ j, GetterInline.Inactive c key home → 2 < n →
@@ -667,6 +667,27 @@ theorem BodyUse.replayGetter {Φ : FnTyEnv} {Γ : TyEnv} {result out j parent}
     have plain := here.path.receiverPlain here.selected child ty (here.path.fieldBase here.selected child) scan
     exact here.directGetter child note (by rw [ty]; exact site.layout) scan (direct.receiver plain)
   exact rest direct
+
+/-- Use the first scan to locate the checked receiver, then replay
+its projections at the retry budget under the extended environment. -/
+theorem BodyUse.replayComputed {Φ : FnTyEnv} {Γ : TyEnv} {result out j} {τ ρ : Ty}
+    (here : BodyUse rs (d+1) b (.mk (.field x f) s) w v z result out (n+1) Φ Γ c τ)
+    (site : GetterSite c d b x f v z n id key ρ)
+    (history : TypeHistory rs c) (scans : ScanTrace rs c)
+    (plain : c.wantAtRec c.unit s = none) (free : c.wantAtRec c.unit x.sp = none)
+    (scan : BodyLimits.Scanned j c (n-1) (.value x))
+    (rest : ¬ ReplayOperand b c x →
+      ∃ t, tr (n-1) (Φ.extend key ρ τ) Γ c x = .ok ⟨ρ,t⟩) :
+    ∃ t, tr (n-1) (Φ.extend key ρ τ) Γ c x = .ok ⟨ρ,t⟩ := by
+  by_cases chain : ReplayOperand b c x
+  · obtain ⟨y,a,child,ty,_⟩ := site.child
+    obtain ⟨_,_,_,first,_⟩ := site.scanned
+    have path := VisitPath.getterReceiver here.path plain site.resolved first
+    have layout := site.layout
+    rw [here.finalState] at layout
+    exact (chain.ready (Φ := Φ.extend key ρ τ) here.selected here.toFrame scans history
+      path child (ρ := ρ) (by rw [ty]; exact layout) free scan).1
+  exact rest chain
 
 /-- Inlining consumes the exact translated receiver. The remaining
 receiver premise applies only outside the two direct forms. -/

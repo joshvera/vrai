@@ -191,4 +191,12 @@ theorem ReplayOperand.storedReady (base : ReplayOperand b c x)
       exact readyOfValue (by simp [_root_.Surface.Expr.k])
         ⟨_,BodyRecords.storedField plain checked ordinary shape mapped index baseTr slot⟩
 
+theorem ReplayOperand.ready (chain : ReplayOperand b c x)
+    (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
+    (scans : ScanTrace rs c) (history : TypeHistory rs c) : ReceiverReplay rs b c Γ Φ x := by
+  induction chain with
+  | direct leaf => exact directReady leaf selected frame scans
+  | component base free ih => exact base.componentReady free ih selected frame scans history
+  | stored base free absent ih => exact base.storedReady free absent ih selected frame scans history
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
