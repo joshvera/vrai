@@ -27,9 +27,13 @@ theorem DispatchTarget.excludes (hit : DispatchTarget c r) (read : resolved c si
   cases hit with
   | constructorRow row => rw [row] at bad; contradiction
 
+theorem DispatchTarget.functionAt {key ps t} (read : b.callables.get? key = some (.fn ps t))
+    (later : CallFrame b c.st) (selected : roots c.st = .ok rs) : DispatchTarget c (.fn key) :=
+  .function (later.read (Pass.unique (BodyLimits.roots_distinctDeclarations selected)).order read)
+
 theorem DispatchTarget.fn {key ps t} (read : b.callables.get? key = some (.fn ps t))
     (later : During b c.st) (selected : roots c.st = .ok rs) : DispatchTarget c (.fn key) :=
-  .function (later.calls.read (Pass.unique (BodyLimits.roots_distinctDeclarations selected)).order read)
+  .functionAt read later.calls selected
 
 private theorem constructors (c : ScanCx) (t : Check.Ty) :
     BodyLimits.ctors c t = (variants c.st t).getD [] := by
@@ -61,35 +65,64 @@ the arguments, plus evidence that this target is still available. -/
 def DispatchWrite (c : ScanCx) (site : Span) (a : St) :=
   ∃ u r, (Check.noteRes site r).run u = .ok ((),a) ∧ DispatchTarget c r
 
+/-- The callable or constructor selected before checking the arguments.
+This evidence ends at the name write. A bound may be checked before
+ordinary registration has finished, so keep its later history separate. -/
+inductive LocalTarget (z : St) : Res → Prop where
+  | fn {b : St} {key : String} (read : b.callables.get? key = some (.fn ps t))
+      (later : During b z) : LocalTarget z (.fn key)
+  | tag {b : St} (found : RecordVisit.Tag b t i) (valid : Index.Good (Index.extent b) t)
+      (later : During b z) : LocalTarget z (.ctor t i)
+
+def LocalWrite (site : Span) (z : St) : Prop :=
+  ∃ u r, (Check.noteRes site r).run u = .ok ((),z) ∧ LocalTarget z r
+
+theorem LocalWrite.commit (write : LocalWrite site z) (later : During z c.st)
+    (reg : Registry c.st) (selected : roots c.st = .ok rs) : DispatchWrite c site z := by
+  obtain ⟨u,r,note,hit⟩ := write
+  refine ⟨u,r,note,?_⟩
+  cases hit with
+  | fn read after => exact .fn read (after.trans later) selected
+  | tag found valid after => exact .tag found valid (after.trans later) reg
+
+theorem ValueRun.resolvedWrite {e w v u} (run : ValueRun d b e w z)
+    (body : (Check.exprBodyAt d e w).run b = .ok (v,a))
+    (unit : b.cur = c.unit) (later : ResFrame z c.st) (active : z.record = true)
+    (withinKey : (z.inMono || z.synthetic) = true → z.within = some c.key)
+    (free : (z.inMono || z.synthetic) = false → NoOverlap c z)
+    (clean : resolutionClash c site = false) (note : (Check.noteRes site r).run u = .ok ((),a)) :
+    resolved c site = some r := by
+  obtain ⟨post,mode⟩ := run.afterBody body
+  have eq := Prod.mk.inj (mode.trans (resOwner note))
+  have wrote := (Pass.Safe.noteRes _ _).progress (b := true) note
+  have on := wrote.record.symm.trans (post.record.symm.trans active)
+  have home := wrote.cur.symm.trans ((((Pass.step d).exprBodyAt _ _).progress (b := true) body).cur.trans unit)
+  refine PathVisit.selected (a := u) ?_
+    (atRecordedSite free note on post.resolutions eq.2 home) clean
+  rw [← home]
+  split
+  · rename_i special
+    have within := eq.1.symm.trans (withinKey (eq.2.trans special))
+    exact (ResFrame.specialized note on special within).later (post.resolutions.trans later)
+  · exact (ResFrame.ordinary note on (Bool.eq_false_iff.mpr (by assumption))).later
+      (post.resolutions.trans later)
+
 theorem ValueRun.dispatch {e w v} (run : ValueRun d b e w z)
     (body : (Check.exprBodyAt d e w).run b = .ok (v,a))
     (unit : b.cur = c.unit) (later : During z c.st) (saved : Saved c z e.sp)
     (clean : resolutionClash c site = false) (write : DispatchWrite c site a) :
     ∃ r, resolved c site = some r ∧ DispatchTarget c r := by
   obtain ⟨u,r,note,hit⟩ := write
-  obtain ⟨post,mode⟩ := run.afterBody body
-  have eq := Prod.mk.inj (mode.trans (resOwner note))
-  have wrote := (Pass.Safe.noteRes _ _).progress (b := true) note
-  have on := wrote.record.symm.trans (post.record.symm.trans saved.active)
-  have home := wrote.cur.symm.trans ((((Pass.step d).exprBodyAt _ _).progress (b := true) body).cur.trans unit)
-  refine ⟨_,PathVisit.selected (a := u) ?_
-    (atRecordedSite saved.noShadow note on post.during.resolutions eq.2 home) clean,hit⟩
-  rw [← home]
-  split
-  · rename_i special
-    have within := eq.1.symm.trans (saved.stable.1 (eq.2.trans special)).1
-    exact (ResFrame.specialized note on special within).later (post.during.trans later).resolutions
-  · exact (ResFrame.ordinary note on (Bool.eq_false_iff.mpr (by assumption))).later
-      (post.during.trans later).resolutions
+  exact ⟨_,run.resolvedWrite body unit later.resolutions saved.active
+    (fun on => (saved.stable.1 on).1) saved.noShadow clean note,hit⟩
 
 namespace Specialized
 variable {p : _root_.Surface.Path} {ts : List TypeExpr} {mem : Ident} {args : List Arg} {s : Span}
 
-theorem dispatchWrite {w v}
+theorem localWrite {w v}
     (run : (Check.callExprAt (d+1) (.mk (.genericPath p ts (some mem)) sp) args w s).run b =
-      .ok (v,z)) (valid : Index.State (Index.extent b) b)
-    (later : During z c.st) (reg : Registry c.st) (selected : roots c.st = .ok rs) :
-    DispatchWrite c p.span z := by
+      .ok (v,z)) (valid : Index.State (Index.extent b) b) :
+    LocalWrite p.span z := by
   rw [Check.callExprAt.eq_def] at run
   dsimp only [Expr.k,Expr.sp] at run
   obtain ⟨_,_,first,rest⟩ := bindRun run
@@ -114,7 +147,7 @@ theorem dispatchWrite {w v}
     have after := ((Pass.step d).callArgsAt _ _ _ _).progress (b := true) params
     have wrote := (Pass.Safe.noteRes _ _).progress (b := true) note
     exact ⟨_,_,note,.tag (.localIndex rows row) good
-      (after.during.trans (wrote.during.trans later)) reg⟩
+      (after.during.trans wrote.during)⟩
   obtain ⟨_,_,read,rest⟩ := bindRun more
   cases read
   split at rest
@@ -138,7 +171,14 @@ theorem dispatchWrite {w v}
   have refs := (Pass.Safe.addRef _).progress (b := true) add
   have wrote := (Pass.Safe.noteRes _ _).progress (b := true) note
   exact ⟨_,_,note,.fn lookup (after.during.trans
-    (refs.during.trans (wrote.during.trans later))) selected⟩
+    (refs.during.trans wrote.during))⟩
+
+theorem dispatchWrite {w v}
+    (run : (Check.callExprAt (d+1) (.mk (.genericPath p ts (some mem)) sp) args w s).run b =
+      .ok (v,z)) (valid : Index.State (Index.extent b) b)
+    (later : During z c.st) (reg : Registry c.st) (selected : roots c.st = .ok rs) :
+    DispatchWrite c p.span z :=
+  (localWrite run valid).commit later reg selected
 
 end Specialized
 

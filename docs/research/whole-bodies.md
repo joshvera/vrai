@@ -291,6 +291,14 @@ a separate callable preservation premise. A type domain inside a binder
 can select another first writer. `EndpointValue.selectedBinderPath`
 recovers its own scope while retaining the same final callable table.
 
+For computed bounds, `EndpointRegion.nameRead` follows the resolution
+written by the checker through the remaining visits. The callable history
+excludes a missing signature for named and specialized functions, methods
+and derived fields. `Index.GetterIndex` links each installed getter row to
+the signature read at registration. Constructor rows still need a separate
+preservation argument. Implicit builtins and stored fields write no name
+and need an absence proof at the corresponding site.
+
 `Path.origin` follows the initializer result through the final rows to
 recover the range check. `Path.recorded` applies `intervalRecorded` to
 either key, including equal keys. The audit excludes a dangling nominal
