@@ -23,11 +23,15 @@ variable {e : _root_.Surface.Expr}
 
 /-- Follow the checker through receiver and generic setup to the
 signature test, argument check and final write. -/
-theorem probeWrite {b z : St} {call : Check.ActionCall} {d : Nat}
+theorem probeInputs {b z : St} {call : Check.ActionCall} {d : Nat}
     (run : (Check.actionCallAt d e).run b = .ok (some call,z)) :
     ∃ sp recv args, ∃ a m : St, CallSite e sp recv args ∧ Link b a ∧ Link a z ∧
       a.callables.get? call.key = some (.action call.params call.state) ∧
-      (Check.noteRes sp (.fn call.key)).run m = .ok ((),z) := by
+      (Check.noteRes sp (.fn call.key)).run m = .ok ((),z) ∧
+      (∀ x, recv = some x → ∃ v u, (Check.exprAt (d-1) x none).run b = .ok (v,u) ∧
+        call.params.head? = some v.ty) ∧
+      ∃ name vs, (Check.callArgsAt (d-1) args (if recv.isSome then call.params.tail else call.params)
+        name e.sp).run a = .ok (vs,m) := by
   cases d with
   | zero => rw [Check.actionCallAt.eq_def] at run; contradiction
   | succ d =>
@@ -80,8 +84,19 @@ theorem probeWrite {b z : St} {call : Check.ActionCall} {d : Nat}
       cases ret
       have post := (linked ((step d).callArgsAt _ _ _ _) args).trans (linked (Safe.noteRes _ _) note)
       first
-        | exact ⟨_,_,_,_,_,.method,pre,post,item,note⟩
-        | exact ⟨_,_,_,_,_,.direct,pre,post,item,note⟩
-        | exact ⟨_,_,_,_,_,.generic,pre,post,item,note⟩
+        | refine ⟨_,_,_,_,_,.method,pre,post,item,note,?_,_,_,args⟩
+          rintro _ h
+          cases h
+          exact ⟨_,_,recv,by simp_all only [bne_iff_ne]; exact Classical.byContradiction (by assumption)⟩
+        | exact ⟨_,_,_,_,_,.direct,pre,post,item,note,by simp,_,_,args⟩
+        | exact ⟨_,_,_,_,_,.generic,pre,post,item,note,by simp,_,_,args⟩
+
+theorem probeWrite {b z : St} {call : Check.ActionCall} {d : Nat}
+    (run : (Check.actionCallAt d e).run b = .ok (some call,z)) :
+    ∃ sp recv args, ∃ a m : St, CallSite e sp recv args ∧ Link b a ∧ Link a z ∧
+      a.callables.get? call.key = some (.action call.params call.state) ∧
+      (Check.noteRes sp (.fn call.key)).run m = .ok ((),z) := by
+  obtain ⟨sp,r,args,a,m,site,pre,post,item,note,_⟩ := probeInputs run
+  exact ⟨sp,r,args,a,m,site,pre,post,item,note⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Calls

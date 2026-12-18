@@ -118,4 +118,99 @@ theorem StmtReached.boundLayouts
   rw [← here.finalState]
   exact checks.layouts
 
+open BodyHistory.Pass
+
+theorem Calls.argumentCount {ps name sp vs}
+    (checked : (Check.callArgsAt d args ps name sp).run b = .ok (vs,z)) :
+    args.length = ps.length := by
+  cases d with
+  | zero => rw [Check.callArgsAt.eq_def] at checked; contradiction
+  | succ d =>
+    rw [Check.callArgsAt.eq_def] at checked
+    obtain ⟨_,_,_,rest⟩ := bindRun checked
+    split at rest
+    · obtain ⟨_,_,bad,_⟩ := bindRun rest
+      contradiction
+    · simpa using ‹¬ (args.length != ps.length) = true›
+
+/-- Use the actual probe for the number of arguments, and the committed
+declaration for the number of binders. A method consumes its receiver
+before binding any explicit parameter. -/
+theorem StmtReached.boundArity
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail (j+2) Γ c)
+    (plain : ¬ Draw p e) (probe : Probe d b ann e w (some call) z)
+    (called : calledAction c e = some (call.key,recv,args))
+    (item : c.st.fnDefs.get? call.key = some (f,home)) :
+    call.params.length = f.params.length + f.selfParam.toList.length ∧
+      args.length = f.params.length := by
+  obtain ⟨_,_,sig,_⟩ := here.positive selected plain probe
+  have form := ((here.boundScan selected plain probe called).checks item sig).receiver
+  have table : signature (st.callables.get? call.key) = some ⟨call.params,true,call.state⟩ := by
+    rw [← here.finalState,sig]
+    rfl
+  obtain ⟨_,_,ok⟩ := here.checked
+  obtain ⟨history⟩ := checkedHistory ok
+  obtain ⟨i,q,pos,key⟩ := callableCoverage history selected table
+  have decl := declarationPreservation selected pos
+  rw [here.finalState] at item
+  have arity := decl.arity
+  rw [← key] at item table
+  have same := Option.some.inj (decl.callable.symm.trans table)
+  have fn := congrArg Prod.fst (Option.some.inj (decl.item.symm.trans item))
+  dsimp only at fn
+  rw [same,fn] at arity
+  change call.params.length = _ at arity
+  refine ⟨arity,?_⟩
+  obtain ⟨_,_,run⟩ := probe
+  obtain ⟨_,r,as,_,_,site,_,_,_,_,_,_,_,check⟩ := Calls.probeInputs run
+  obtain ⟨hr,hs⟩ := site.actuals called
+  subst r as
+  have actual := Calls.argumentCount check
+  rw [form] at actual
+  cases h : f.selfParam <;> simp [h] at actual arity <;> omega
+
+/-- After the inline wrapper and the argument binders, the block
+scanner still charged a positive budget. -/
+theorem InlineScan.room (seen : InlineScan c j call recv args)
+    (item : c.st.fnDefs.get? call.key = some (f,home))
+    (sig : c.st.callables.get? call.key = some (.action call.params call.state)) :
+    args.length + 1 < j := by
+  obtain ⟨a,pos,ha,pass⟩ := seen
+  have caller : a.st = c.st := (congrArg Cx.st ha).trans rfl
+  rw [← caller] at sig item
+  rw [inlineAction item sig] at pass
+  obtain ⟨_,_,rest⟩ := splitRun pass
+  dsimp only at rest
+  split at rest <;> try contradiction
+  split at rest <;> try contradiction
+  obtain ⟨_,_,rest⟩ := splitRun rest
+  have body : BodyLimits.Failure.actionBody 999 a (j+1) call.key f home args call.params = .ok () := by
+    split at rest
+    · obtain ⟨_,_,rest⟩ := splitRun rest
+      split at rest <;> first | contradiction | assumption
+    · split at rest <;> first | contradiction | assumption
+  unfold BodyLimits.Failure.actionBody at body
+  obtain ⟨_,_,visit⟩ := splitRun body
+  cases h : j+1-2-args.length with
+  | succ => omega
+  | zero =>
+    rw [h] at visit
+    cases eq : f.body
+    rw [eq] at visit
+    contradiction
+
+theorem parameterLayouts {ps : List Check.Ty}
+    (all : ∀ t ∈ ps, ∃ τ, Front.lay c.st Front.layDepth t = some τ) :
+    ∃ pts, ps.mapM c.lay = .ok pts ∧ pts.length = ps.length := by
+  induction ps with
+  | nil => exact ⟨[],rfl,rfl⟩
+  | cons t ts ih =>
+    obtain ⟨τ,hit⟩ := all t (.head _)
+    obtain ⟨pts,rest,len⟩ := ih (fun x h => all x (.tail _ h))
+    have one : c.lay t = .ok τ := by rw [Cx.lay,hit]; rfl
+    refine ⟨τ :: pts,?_,by simp [len]⟩
+    rw [List.mapM_cons,one,rest]
+    rfl
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

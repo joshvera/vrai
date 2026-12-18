@@ -2,7 +2,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyStmtCommitted
 import Pipeline.Surface.Tr.Whole.Records.BodyCases
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtAction
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtNames
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtInline
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtArguments
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuardCheck
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtTuple
 
@@ -252,8 +252,9 @@ structure ActionLetChildren (rs : RequestRoots st) (alg : Alg Φ F) : Prop where
     ¬ Draw p e → Probe d b ann e w (some call) z →
     calledAction c e = some (call.key,recv,args) →
     InlineScan c j call recv args →
-    ∀ {σ}, Front.lay st Front.layDepth call.state = some σ → BodyEntry.Scope z Γ c ∧
-      InlineChild Φ Γ c (j+1) alg call.key recv args σ
+    ∀ {σ f home pts}, Front.lay st Front.layDepth call.state = some σ →
+    c.st.fnDefs.get? call.key = some (f,home) → call.params.mapM c.lay = .ok pts →
+    BodyEntry.Scope z Γ c ∧ InlineTerms Γ c j alg σ call recv args f home pts
   draw : ∀ {d b ann s xs tail n Γ c w z v u t} {x one : Ident} {path pat pos fn arg sp},
     StmtReached rs true (d+1) b (.let_ (.mk (.path ⟨[x],path⟩) pat) ann
       (.mk (.call (.mk (.path ⟨[one],pos⟩) fn) [.mk none arg]) sp) s :: xs) tail n Γ c →
@@ -277,12 +278,18 @@ theorem actionLet (selected : BodyLimits.roots st = .ok rs)
     obtain ⟨σ,child,name,pattern⟩ := rhs.translate (j := j) selected here start expr pat
     exact .value plain ⟨a,v,u,probe,expr,rfl,pat⟩ room child name pattern
   · rintro j w call z rfl room plain source
-    obtain ⟨key,_,sig,recv,args,_,_,called,_⟩ := here.positive selected plain source
+    obtain ⟨key,regular,sig,recv,args,f,home,called,item⟩ := here.positive selected plain source
     obtain ⟨_,seen,_⟩ := (here.path.scanned selected here.scan).bound
       (here.notChoice selected plain) key sig
-    obtain ⟨σ,lay⟩ := here.boundLayouts selected plain source call.state (.head _)
+    have layouts := here.boundLayouts selected plain source
+    obtain ⟨σ,lay⟩ := layouts call.state (.head _)
     have scan := here.boundScan selected plain source called
-    obtain ⟨scope,invoke⟩ := ih.invoke here plain source called scan lay
+    obtain ⟨arity,count⟩ := here.boundArity selected plain source called item
+    obtain ⟨pts,mapped,len⟩ := parameterLayouts (c := c) (ps := call.params)
+      (fun t h => by rw [here.finalState]; exact layouts t (.tail _ h))
+    obtain ⟨scope,terms⟩ := ih.invoke here plain source called scan lay item mapped
+    have invoke := inlineTerms item sig regular scan arity count (by rw [here.finalState]; exact lay)
+      mapped len terms
     have frame := here.frame.afterCheck (probeEffect source) (probeOwner source) scope
     obtain ⟨a,u,ws,read,edge,writes,rfl⟩ := here.boundWrites selected head plain source
     have after := frame.afterStep edge

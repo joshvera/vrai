@@ -54,6 +54,29 @@ private def scanReceiver (t : Check.Ty) :=
   let .error ⟨.limit .staticScalar,0,"test",⟨13,17⟩,_⟩ := scanReceiver .str
     | throw <| IO.userError "missing bound receiver layout went unnoticed"
 
+/- Both method paths bind exactly one explicit parameter. Read back
+the receiver so a missing or unnecessary temporary is observable. -/
+#eval show IO Unit from do
+  let read : SExpr := .mk .selfValue ⟨20,24⟩
+  let f := { takeFn with
+    selfParam := some ⟨.move,default⟩
+    params := [.mk ⟨"p",default⟩ takeFn.ret default]
+    body := .mk [] read default }
+  let st := { actionStart with
+    fnDefs := start.fnDefs.insert "take" (f,0)
+    callables := start.callables.insert "take" (.action [.bool,.bool] .bool) }
+  let run := fun x args => inlineA 12 noFns (emptyΓ.extend "caller" .bool)
+    { ctx st with self := some "caller" } _ (Alg.act noFns .bool) "take" (some x) args (.top .bool)
+  let args : List Arg := [.mk none (.mk (.bool false) ⟨30,35⟩)]
+  let .ok ⟨.letAct _ (.boolLit false) (.ret (.var "caller")),_⟩ := run read args
+    | throw <| IO.userError "variable receiver was rebound or lost"
+  let .ok ⟨.letAct v (.boolLit true) (.letAct p (.boolLit false) (.ret (.var r))),_⟩ :=
+      run literal args
+    | throw <| IO.userError "computed receiver must be bound before the explicit argument"
+  unless v == r && v != p do throw <| IO.userError "parameter captured the receiver"
+  let .error "translator: wrong number of arguments" := run literal []
+    | throw <| IO.userError "method receiver counted as an explicit argument"
+
 private def plan (c : Cx) (step : Bool) : PRes noFns :=
   let v : Open noFns pairTy := fun _ => do
     (← varAt (c.temp "l") pairTy).at? pairTy "a tuple"
@@ -1872,6 +1895,8 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Ordinary.carry, ``Ordinary.selectedBlock,
     ``Sites.LocalWrite.excluded, ``StmtReached.noInherited, ``letLookups,
     ``Calls.CallSite.actuals, ``StmtReached.boundScan, ``InlineScan.checks, ``StmtReached.boundLayouts,
+    ``Calls.probeInputs, ``Calls.argumentCount, ``StmtReached.boundArity, ``InlineScan.room,
+    ``parameterLayouts, ``bindArguments, ``inlineTerms,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,

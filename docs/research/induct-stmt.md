@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 675 named
+The `experimental-whole-batch` recipe builds it and checks all 682 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses.
@@ -170,6 +170,15 @@ action. `StmtReached.boundLayouts` derives the result and parameter
 layouts, including the receiver. `InlineScan.checks` also rules out a
 receiver mismatch, a Nat result and an active call. The gate varies
 only the receiver type to check the missing-layout diagnostic.
+
+[BodyStmtArguments](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtArguments.lean)
+assembles `inlineA` from the receiver, destination terms and callee
+block. `Calls.probeInputs` recovers the actual receiver and argument
+checks. `StmtReached.boundArity` combines their count with the committed
+declaration, so zipping the argument terms cannot drop a parameter.
+`InlineScan.room` proves enough fuel remains for every binder.
+The gate checks that a variable receiver stays in place and a computed
+receiver gets one temporary before the explicit argument.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a
