@@ -2232,6 +2232,14 @@ its name. `queuedBeforeModel` supplies an empty ordinary slot after
 the first drain for either queue and at every early job input. The
 control checks both observations for an early job.
 
+## Checkpoint 170
+
+A `FormulaLog` keeps the consumed registration prefix and a signature
+for each generated key. A new key always has a callable signature,
+which excludes the formula variant. Outside the order the table read
+does not change. `formulaLogAtModel` carries this through the ordinary
+checks and each pop, tracing all formula reads to declaration setup.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -1121,6 +1121,15 @@ example {g model st} {w : History g model st} {rs : BodyLimits.RequestRoots st}
   obtain ⟨last,inputs⟩ := queuedBeforeModel p roots (List.mem_append_left _ mem) hit cost
   exact ⟨(resolutionEntry hit (inputs v mem)).protectedSite,last.protectedSite⟩
 
+-- Checking a direct method or popping a queued job cannot install
+-- a formula. A model-entry formula still has its original body and unit.
+open BodyHistory in
+example {g model st} {w : History g model st} {rs : BodyLimits.RequestRoots st}
+    {name f fair j} (p : Phases w) (roots : BodyLimits.roots st = .ok rs)
+    (found : p.defined.callables.get? name = some (.formula f fair j)) :
+    p.declared.callables.get? name = some (.formula f fair j) :=
+  (formulaLogAtModel p roots).previous _ _ _ _ found
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2887,6 +2896,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``afterModel, ``lookupAbsent,
     ``queuedUnlisted, ``queuedFormulas,
     ``queuedBeforeModel,
+    ``FormulaLog.progress, ``formulaLogAtModel,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

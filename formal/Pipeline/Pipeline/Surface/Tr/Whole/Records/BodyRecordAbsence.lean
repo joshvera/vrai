@@ -606,4 +606,72 @@ theorem queuedBeforeModel (p : Phases w) (selected : BodyLimits.roots st = .ok r
   rw [same,← item] at listed
   exact queuedUnlisted p selected mem listed
 
+/-- The consumed part of the order survives queue pops. Every key
+in the order has a signature, so no new formula can enter there. -/
+structure FormulaLog (base s : St) : Prop where
+  ledger : ∃ done, s.callableOrder.reverse = done ++ s.pending.map (·.key)
+  signatures : ∀ k ∈ s.callableOrder, ∃ a, signature (s.callables.get? k) = some a
+  previous : ∀ k f b j, s.callables.get? k = some (.formula f b j) →
+    base.callables.get? k = some (.formula f b j)
+
+theorem FormulaLog.progress {base s t : St} (prior : FormulaLog base s)
+    (eff : Pass.Progress true s t) (nd : t.callableOrder.Nodup) : FormulaLog base t := by
+  obtain ⟨done,e⟩ := prior.ledger
+  have next := eff.ledger done e
+  have growth := eff.toEffect.growth nd
+  have sig : ∀ k ∈ t.callableOrder, ∃ a, signature (t.callables.get? k) = some a := by
+    intro k mem
+    by_cases old : k ∈ s.callableOrder
+    · obtain ⟨a,hit⟩ := prior.signatures k old
+      cases row : s.callables.get? k with
+      | none => rw [row] at hit; contradiction
+      | some c => exact ⟨a,by rw [growth.read row,← row]; exact hit⟩
+    obtain ⟨added,eq,fresh,_⟩ := growth.enqueue
+    have after := List.mem_reverse.mpr mem
+    rw [next,eq,List.map_append,← List.append_assoc,← e] at after
+    obtain ⟨mb,here,rfl⟩ := List.mem_map.mp ((List.mem_append.mp after).resolve_left
+      (mt List.mem_reverse.mp old))
+    obtain ⟨a,decl⟩ := fresh mb here
+    exact ⟨a,decl.callable⟩
+  refine ⟨⟨done,next⟩,sig,?_⟩
+  intro k f b j found
+  by_cases present : k ∈ t.callableOrder
+  · obtain ⟨_,hit⟩ := sig k present
+    rw [found] at hit
+    contradiction
+  exact prior.previous k f b j ((eff.toEffect.outside k present).1.symm.trans found)
+
+theorem formulaLogAtModel (p : Phases w) (selected : BodyLimits.roots st = .ok rs) :
+    FormulaLog p.declared p.defined := by
+  have source : w.source.callableOrder.reverse = [] ++ w.source.pending.map (·.key) := by
+    rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
+    rfl
+  have ledger := (Pass.setupWithLedger p.setup).1 [] source
+  have account := (Pass.setup p).2 (BodyLimits.roots_distinctDeclarations selected)
+  have start : FormulaLog p.declared p.declared := by
+    refine ⟨⟨[],ledger⟩,?_,fun _ _ _ _ => id⟩
+    intro k m
+    have mem := List.mem_reverse.mpr m
+    rw [ledger,List.nil_append] at mem
+    obtain ⟨mb,here,rfl⟩ := List.mem_map.mp mem
+    obtain ⟨a,decl⟩ := account.pending mb here
+    exact ⟨a,decl.callable⟩
+  have nd := ((Pass.model p).trail.trans (Pass.logs p).2.1).unique
+    (Pass.unique (BodyLimits.roots_distinctDeclarations selected))
+  let inv := fun (s : St) (_ : List BodyHistory.Visit) =>
+    s.callableOrder.Nodup → FormulaLog p.declared s
+  refine (drain (xs := []) (P := inv) (Q := Completed) ?_ p.first
+    (start.progress (Pass.direct p.calls).effect)
+    (fun j m => w.completed j (queuedMem p (List.mem_append_left _ m)))).2 nd.order
+  intro b prev mb ms z pop pre run unique
+  have eff : Pass.Progress true {b with pending := ms} z :=
+    (Pass.Safe.job (.instanceOf mb)).progress run
+  have before := pre (eff.order.sublist.nodup unique)
+  refine FormulaLog.progress ?_ eff unique
+  refine ⟨?_,before.signatures,before.previous⟩
+  obtain ⟨done,eq⟩ := before.ledger
+  refine ⟨done ++ [mb.key],?_⟩
+  rw [pop,List.map_cons] at eq
+  simpa only [List.append_assoc,List.singleton_append] using eq
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
