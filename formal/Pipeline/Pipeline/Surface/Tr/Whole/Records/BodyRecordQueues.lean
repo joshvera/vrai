@@ -162,6 +162,82 @@ theorem orderedStepMatch {v : V} {a : Tm Φ Γ σ}
     rfl
   exact .inr refusal
 
+open Families.Matching (Constructor)
+
+/-- Ordered fallback uses the original queue, and only after an
+ordinary refusal. Keep the first failed flat probe even when it
+exhausts its budget, so that its source can be located separately. -/
+theorem flatStepMatch {v : V} {a : Tm Φ Γ σ} {cs : List Constructor}
+    (selected : BodyLimits.roots st = .ok rs)
+    (reached : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e xs) s) z (n+2) Γ c alg out)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (layout : Front.lay st Front.layDepth v.ty = some σ)
+    (term : tr n Φ Γ c e = .ok ⟨σ,a⟩)
+    (ctors : c.ctorInfo v.ty = .ok cs) (flat : flatNames c v.ty xs = true)
+    (payload : ∀ {ctor : Constructor} {i ts binds body p pos fuel},
+      ProbeAt (ctorProbe c n xs) cs.zipIdx (ctor,i) →
+      ctorProbe c n xs (ctor,i) = .ok (binds,body) →
+      Origin d v.ty rs.state u xs (.mk p body pos) →
+      (∀ ps a, p ≠ Pattern.mk (.or ps) a) →
+      fuel ≤ n → patBinds ctor.1 (ctor.2.map c.patternField) fuel p = some (.ok binds) →
+      ctor.2.mapM (c.lay ·.ty) = .ok ts →
+      BodyStmt.Guard.Layouts c (ctor.2.map (·.ty)) ts →
+      let env := Γ.extend c.matchVar σ
+      if binds.isEmpty then ∃ r, trA n Φ env c F alg out body = .ok r else
+        let pair := fieldLets (Φ := Φ) c ts (generated "p") binds
+        let branch := env.extend (generated "p") (Front.payloadTy ts)
+        ∃ r, trA n Φ (letEnv pair.1 branch) pair.2 F alg out body = .ok r)
+    (retry : ∀ {pts msg}, c.payloadTys v.ty = .ok pts →
+      FirstRefusal (Γ.extend c.matchVar σ) c alg out n xs pts cs msg → msg ≠ exhausted →
+      ∀ {k p body pos rest r},
+      QueueAt c v.ty (fun _ => varAt (Φ := Φ) c.matchVar σ) n xs (k+1) (.mk p body pos :: rest) →
+      k < n → (∀ ps a, p ≠ Pattern.mk (.or ps) a) →
+      Origin d v.ty rs.state u xs (.mk p body pos) →
+      BodyLimits.pattern c false k v.ty p = .ok () →
+      matchPat .testing k c p v.ty σ (fun _ => varAt c.matchVar σ) = .ok (r : PRes Φ) →
+      Ready r.lets (Γ.extend c.matchVar σ) →
+      ∃ a, trA k Φ (letEnv r.lets (Γ.extend c.matchVar σ)) r.cx F alg out body = .ok a) :
+    (∃ result, trA (n+2) Φ Γ c F alg out (.mk (.match_ e xs) s) = .ok result) ∨
+    ∃ pts msg, c.payloadTys v.ty = .ok pts ∧
+      FirstRefusal (Γ.extend c.matchVar σ) c alg out n xs pts cs msg ∧
+      (msg = exhausted ∨ (msg ≠ exhausted ∧
+        ∃ loc tag, QueueLimit c e.sp c v.ty (fun _ => varAt (Φ := Φ) c.matchVar σ) n xs loc tag)) := by
+  obtain ⟨_,_,check,runs⟩ := stepMatch selected reached
+  rw [expr] at check
+  cases check
+  obtain ⟨_,_,hc⟩ := reached.site.checked
+  obtain ⟨history⟩ := checkedHistory hc
+  have clear := Pass.noOpaque history
+  rw [← reached.site.finalState] at layout clear
+  obtain ⟨pts,rfl,types,_⟩ := flatLayouts clear ctors layout
+  have read := stepScrutineeRead selected reached expr
+  have recorded : ∀ {w y}, (Check.exprAt d e none).run b = .ok (w,y) → w.ty = v.ty := by
+    intro w y other
+    rw [expr] at other
+    cases other
+    rfl
+  apply Classical.byContradiction
+  intro no
+  apply no
+  left
+  refine flatDispatch selected reached recorded read clear layout ⟨a,term⟩ ctors flat ?_ ?_
+  · intro _ _ pts' same ctor i ts binds body _ _ _ path hit _ _ _ _ _ fields slot items
+    rw [types] at same
+    cases same
+    have chosen : ctorArm ctor.1 (ctor.2.map c.patternField) n xs = .ok (binds,body) := hit
+    obtain ⟨p,pos,k,le,origin,_,single,bind⟩ := runs.selected chosen
+    exact actionPayload single bind items slot (payload path hit origin single le bind fields items)
+  · intro pts' same msg failed
+    rw [types] at same
+    cases same
+    have paid : msg ≠ exhausted := fun eq => no (.inr ⟨pts,msg,types,failed,.inl eq⟩)
+    refine ⟨paid,?_⟩
+    rcases stepQueue selected reached expr layout
+        (fun path single => retry types failed paid path path.budget single) with plans | limit
+    · exact plans
+    exact False.elim (no (.inr ⟨pts,msg,types,failed,.inr ⟨paid,limit⟩⟩))
+
 /-- The value translation uses a deeper context and the scrutinee
 temporary. The checker and the scan still use the enclosing context. -/
 theorem valueQueue {want : Option CTy} {raw result : V} {after : St}
