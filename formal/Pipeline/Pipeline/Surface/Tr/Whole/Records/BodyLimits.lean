@@ -1748,6 +1748,58 @@ theorem picksRun {keys vals} :
         if count > 0 then expected d c (n-1-count) vals) := by
   rfl
 
+/-- Dispatch checks a path or a member. The inlining budget belongs
+to the whole call or the member, respectively. -/
+inductive CallForm : Expr → Span → Option Expr → List Arg → Prop where
+  | function {sp : Span} : CallForm (.mk (.call f args) sp) sp none args
+  | method {sp : Span} : CallForm (.mk (.method x m args) sp) m.span (some x) args
+
+def inlineCall (d : Nat) := invoke (walk d)
+
+theorem CallForm.dispatch {pos recv args} (form : CallForm e pos recv args) :
+    ((∀ s, ¬ Collision c e s) ∧
+      visit (d+1) c (n+1) (.action e) = match boundKey c e with
+        | some key => inlineCall d c n pos key recv args
+        | none => visit d c n (.value e)) ∨
+    ∃ s msg, Collision c e s ∧
+      visit (d+1) c (n+1) (.action e) = stop c s .siteConflict msg := by
+  rcases keyCases c e with ⟨clean,key⟩ | ⟨s,msg,bad,fail⟩
+  · refine .inl ⟨clean,?_⟩
+    rw [visit,walk]
+    change action (walk d) c n e = _
+    cases h : boundKey c e <;> rw [h] at key <;>
+      cases form <;> simp only [action,Expr.k,key] <;> rfl
+  · refine .inr ⟨s,msg,bad,?_⟩
+    rw [visit,walk]
+    change action (walk d) c n e = _
+    cases form <;> simp only [action,Expr.k,fail] <;> rfl
+
+def callScope (c : Cx) (key : String) (f : FnItem) (u : Nat) : ScanCx :=
+  callable { Cx.forCall c.st u key f.name.text c.active with recs := c.recs, consts := c.consts }
+
+def actionArgs (f : FnItem) (args : List Arg) (ps : List Check.Ty) :=
+  (args.zip (ps.drop f.selfParam.toList.length)).zipIdx
+
+def actionBody (d : Nat) (c : ScanCx) (n : Nat) (key : String) (f : FnItem) (u : Nat)
+    (args : List Arg) (ps : List Check.Ty) : Result := do
+  for ((.mk _ a,t),i) in actionArgs f args ps do destination d c (n-2-i) t a
+  visit d (callScope c key f u) (n-2-args.length) (.block true f.body)
+
+theorem inlineAction {key f u ps t pos recv args}
+    (item : c.st.fnDefs.get? key = some (f,u))
+    (sig : c.st.callables.get? key = some (.action ps t)) :
+    inlineCall d c n pos key recv args = (do
+      budget c pos n "inline call"
+      if recv.isSome != f.selfParam.isSome then stop c pos .receiverForm key
+      if t == .nat then stop c pos .natActionResult key
+      for r in t :: ps do layout c pos r
+      if let some x := recv then visit d c (n-1) (.value x)
+      if (c.recs.lookup key).isSome || c.active.contains key then stop c pos .actionCycle key
+      actionBody d c n key f u args ps) := by
+  simp only [inlineCall,invoke,item,sig,pure_bind,Bool.not_true,Bool.false_and,
+    Bool.false_eq_true,↓reduceIte,Bool.true_and]
+  cases recv <;> rfl
+
 end Failure
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits
