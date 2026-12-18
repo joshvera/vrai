@@ -16,7 +16,7 @@ local notation "walk" => BodyLimits.Occurrence.visit
 variable {b a u z : St} {c : ScanCx} {d : Nat} {ss : List Stmt} {t : Expr}
     {w : Option Check.Ty} {v : V} {s : Span} {x : Stmt}
 
-private theorem pastScope (initial : Index.State (Index.extent b) b)
+theorem pastScope (initial : Index.State (Index.extent b) b)
     (enter : Check.enter.run b = .ok ((),a)) (leave : Check.leave.run u = .ok ((),z))
     (dest : Index.Good (Index.extent b) w) (t : _root_.Surface.Block) :
     Window b z (.block t) a u (.block t) ∧ Index.Good (Index.extent a) w := by
@@ -228,6 +228,21 @@ theorem Entered.value {src e} (entry : Entered b z src e) (reg : Region c b z sr
     ValueRecording c e := by
   obtain ⟨_,_,_,_,_,win,run,good⟩ := entry
   exact (win.region reg).value run good
+
+/-- A child reached inside the body has a proper span even before
+the parent has written its own type. -/
+theorem Window.operand {root e : Expr} {full}
+    (part : Window b z (.expr root) a u (.expr e)) (reg : Operand.Region c b z root full) :
+    Operand.Region c a u e true := by
+  refine ⟨reg.registry,reg.ready,part.valid,part.pre.cur.trans reg.home,part.post.trans reg.tables,?_⟩
+  intro y t site _
+  obtain ⟨inside,proper⟩ := part.inside (x := y) (t := t) ⟨site.later,site.cost,site.protect⟩
+  exact reg.keep ⟨inside.later,inside.cost,inside.protect⟩ (fun _ => proper _ rfl)
+
+theorem Entered.fromBody {root e : Expr} {full} (entry : Entered b z (.expr root) e)
+    (reg : Operand.Region c b z root full) : ValueRecording c e := by
+  obtain ⟨_,_,_,_,_,part,body,expected⟩ := entry
+  exact (part.operand reg).checked body expected
 
 /-- Only ordinary let statements can occur in a checked value block.
 The pattern is known from the check after the RHS, independently of

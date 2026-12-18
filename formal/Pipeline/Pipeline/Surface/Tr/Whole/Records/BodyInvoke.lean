@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyRequirements
+import Pipeline.Surface.Tr.Whole.Records.BodyLookupRules
 
 /-! F0019, #440. Inlining either checks an ordinary callee, enters the
 first recursive body with its packed signature, or calls that signature.
@@ -370,6 +370,103 @@ theorem invokeTargets : Targets c (invoke (source c) n s key recv args) := by
   cases invokeChildren hit with
   | receiver | retry | argument => trivial
   | body _ target => exact target
+
+/-- Receivers, arguments and recursive retries have their own
+visits or named limits. Only these declaration reads can be absent
+during the local inline check. -/
+inductive InvokeGap (c : ScanCx) (key : String) : Prop where
+  | item (absent : c.st.fnDefs.get? key = none)
+  | signature (absent : ∀ ps r, c.st.callables.get? key ≠ some (.fn ps r) ∧
+      c.st.callables.get? key ≠ some (.action ps r))
+  | layout {action : Bool} (sig : c.st.callables.get? key = some (if action then .action params result else .fn params result))
+      (member : t ∈ result :: params) (bad : Diagnosis c.st t .missingRecord)
+
+private theorem retryGap {allowed : Span → Prop} :
+    Gaps allowed (retry (source c) n s key recv args f u step ps r stack recs) := by
+  unfold retry
+  refine Gaps.branch Gaps.stopped ?_
+  refine Gaps.branch Gaps.stopped ?_
+  refine Gaps.branch Gaps.stopped ?_
+  split
+  case h_2 => exact Gaps.limit
+  apply Gaps.branch
+  case' yes =>
+    cases recv
+    case' some => refine Gaps.bind Gaps.ask (fun _ => ?_)
+  all_goals
+    apply Gaps.bind
+    · apply Gaps.loop
+      rintro ⟨_,_⟩ _ _
+      exact Gaps.bind Gaps.ask (fun _ => Gaps.pure)
+    intro _
+    cases recs.lookup key with
+    | none => exact Gaps.ask
+    | some => exact Gaps.branch Gaps.stopped Gaps.pure
+
+private theorem enterGap {allowed : Span → Prop} :
+    Gaps allowed (enter (source c) n s key recv args f u step ps r foreign) := by
+  unfold enter
+  cases foreign <;> dsimp only [Bool.false_eq_true,↓reduceIte] <;> refine Gaps.branch retryGap ?_
+  all_goals
+    apply Gaps.bind
+    · apply Gaps.loop
+      rintro ⟨⟨⟨_,_⟩,_⟩,_⟩ _ _
+      exact Gaps.bind Gaps.ask (fun _ => Gaps.pure)
+    intro _
+    exact Gaps.ask
+
+private theorem signatureGap
+    (sig : c.st.callables.get? key = some (if step then .action ps r else .fn ps r)) :
+    Gaps (fun loc => loc = s ∧ InvokeGap c key)
+      (signature (source c) n s key recv args f u step ps r foreign) := by
+  unfold signature
+  refine Gaps.branch Gaps.stopped ?_
+  apply Gaps.bind
+  · apply Gaps.loop
+    intro t hit _
+    exact Gaps.bind (fun _ bad => ⟨bad.1,.layout sig hit bad.2⟩) (fun _ => Gaps.pure)
+  intro _
+  apply Gaps.branch
+  · cases recv
+    · exact enterGap
+    exact Gaps.bind Gaps.ask (fun _ => enterGap)
+  exact enterGap
+
+private theorem checkGap
+    (sig : c.st.callables.get? key = some (if step then .action ps r else .fn ps r)) :
+    Gaps (fun loc => loc = s ∧ InvokeGap c key)
+      (checkCall (source c) n s key recv args f u step ps r) := by
+  unfold checkCall
+  refine Gaps.branch Gaps.stopped ?_
+  apply Gaps.branch
+  · split <;> first | exact Gaps.stopped | exact Gaps.branch Gaps.stopped (signatureGap sig)
+  exact signatureGap sig
+
+theorem invokeGap : Gaps (fun loc => loc = s ∧ InvokeGap c key)
+    (invoke (source c) n s key recv args) := by
+  unfold invoke
+  refine Gaps.bind Gaps.pay ?_
+  intro _
+  split
+  case h_2 =>
+    rename_i absent
+    intro loc why
+    refine ⟨why.1,.item ?_⟩
+    cases eq : c.st.fnDefs.get? key with
+    | none => rfl
+    | some p => cases p; exact False.elim (absent _ _ eq)
+  split
+  case h_3 =>
+    rename_i notFn notAction
+    rintro loc (why | ⟨_,bad,_⟩)
+    · exact ⟨why.1,.signature fun a b => ⟨notFn a b,notAction a b⟩⟩
+    exact False.elim bad
+  all_goals
+    rename_i ps r sig
+    rintro loc (bad | ⟨_,rfl,why⟩)
+    · contradiction
+  · exact checkGap (step := false) (n := n) (s := s) (recv := recv) (args := args) sig why
+  exact checkGap (step := true) (n := n) (s := s) (recv := recv) (args := args) sig why
 
 end Requirements
 

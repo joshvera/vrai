@@ -24,15 +24,14 @@ private theorem noStruct {i fs} (hit : c.literalCtor t (some (.ctor t i)) = some
       cases k <;> try rfl
       simp [Cx.literalCtor,Cx.ctorInfo,slot] at hit
 
-theorem committedDeclaration (ok : ValueRecording c (.mk (.struct p ts rows base) s))
+theorem committedDeclaration (ok : RootRecording c (.mk (.struct p ts rows base) s))
     (read : typed c s = some t) :
     ∃ fs, (∀ r ∈ rows, Has fs r) ∧
       (direct c t = some fs ∨ (direct c t = none ∧
         ∀ _ : resolutionClash c p.span = false, ∃ i, c.literalCtor t (resolved c p.span) = some (i,fs))) := by
-  obtain ⟨d,b,w,z,run,valid,expect,unit,later,keep⟩ := ok.visit
+  obtain ⟨d,b,w,z,run,valid,expect,unit,later,saved⟩ := ok.visit
   obtain ⟨v,a,body,eff⟩ := run.body
   obtain ⟨post,mode⟩ := run.afterBody body
-  have saved := keep (u := z) (run.choose_spec.elim (fun h => .here h) (fun h => .intrinsic h))
   obtain ⟨plain,fs,all,source⟩ := declaration ok.registry valid expect body (eff.trans later).toTables
   have ty : typed c s = some v.ty := run.typedBody body plain saved
   have same := Option.some.inj (read.symm.trans ty)
@@ -58,7 +57,7 @@ theorem committedDeclaration (ok : ValueRecording c (.mk (.struct p ts rows base
     · exact (ResFrame.ordinary note on (Bool.eq_false_iff.mpr (by assumption))).later (eff.trans later).resolutions
   exact ⟨i,by rwa [recorded]⟩
 
-theorem declaredFields {decl} (ok : ValueRecording c (.mk (.struct p ts rows base) s))
+theorem declaredFields {decl} (ok : RootRecording c (.mk (.struct p ts rows base) s))
     (read : typed c s = some t) (found : fields c t p = .ok decl) : ∀ r ∈ rows, Has decl r := by
   obtain ⟨fs,all,source⟩ := committedDeclaration ok read
   rw [fieldsRun,PathVisit.resolutionRun] at found
@@ -75,7 +74,7 @@ theorem declaredFields {decl} (ok : ValueRecording c (.mk (.struct p ts rows bas
     cases found
     exact all
 
-theorem noDeclarationGap {kind} (ok : ValueRecording c (.mk kind s)) (why : DeclarationGap c s kind) :
+theorem noDeclarationGap {kind} (ok : RootRecording c (.mk kind s)) (why : DeclarationGap c s kind) :
     False := by
   cases why with
   | lookup read miss =>

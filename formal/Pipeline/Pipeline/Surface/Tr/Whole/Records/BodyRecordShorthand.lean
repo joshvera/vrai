@@ -45,14 +45,13 @@ theorem Visits.shorthand (order : Visits b rows z) (hit : (name,none) ∈ rows) 
     obtain ⟨_,_,_,pre,more⟩ := ih later
     exact ⟨_,_,_,(Operand.interval run dest).progress.trans pre,more⟩
 
-theorem committedShorthand (ok : ValueRecording c (.mk (.struct p ts rows base) s))
+theorem committedShorthand (ok : RootRecording c (.mk (.struct p ts rows base) s))
     (hit : (name,none) ∈ rows) (clean : resolutionClash c name.span = false) :
     ∃ r, resolved c name.span = some r ∧ ∀ key, r ≠ Res.fn key := by
-  obtain ⟨d,b,w,z,run,valid,expect,unit,later,keep⟩ := ok.visit
+  obtain ⟨d,b,w,z,run,valid,expect,unit,later,saved⟩ := ok.visit
   obtain ⟨_,_,body,_⟩ := run.body
   obtain ⟨post,mode⟩ := run.afterBody body
-  obtain ⟨active,stable,free⟩ := keep (u := z)
-    (run.choose_spec.elim (fun h => .here h) (fun h => .intrinsic h))
+  obtain ⟨active,stable,free⟩ := saved
   cases d with
   | zero => rw [Check.exprBodyAt] at body; contradiction
   | succ d =>
@@ -78,7 +77,7 @@ theorem committedShorthand (ok : ValueRecording c (.mk (.struct p ts rows base) 
         exact (ResFrame.specialized note on special within).later tables.resolutions
       · exact (ResFrame.ordinary note on (Bool.eq_false_iff.mpr (by assumption))).later tables.resolutions
 
-theorem noMissingShorthand {n t} (ok : ValueRecording c (.mk (.struct p ts rows base) s))
+theorem noMissingShorthand {n t} (ok : RootRecording c (.mk (.struct p ts rows base) s))
     (hit : (name,none) ∈ rows) (why : ShortIssue c n name t .missingRecord) : False := by
   cases why with
   | unresolved clean miss =>
@@ -100,7 +99,7 @@ inductive DeclarationGap (cx : ScanCx) (sp : Span) : ExprKind → Prop where
       (miss : decl.find? (·.name == id.text) = none) :
       DeclarationGap cx sp (.struct path args rs spreadBase)
 
-theorem remaining {n pos} (ok : ValueRecording c (.mk (.struct p ts rows base) s))
+theorem remaining {n pos} (ok : RootRecording c (.mk (.struct p ts rows base) s))
     (why : Issue c n s p rows pos .missingRecord) : DeclarationGap c s (.struct p ts rows base) := by
   cases why with
   | absent miss =>

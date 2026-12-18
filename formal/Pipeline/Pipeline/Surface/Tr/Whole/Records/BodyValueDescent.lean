@@ -115,7 +115,8 @@ theorem lookup {kind sp} (ok : ValueRecording c (.mk kind sp))
   cases gap with
   | path form missing loc why => exact False.elim (form.remaining ok hc bad missing why)
   | compound form => exact form
-  | record _ _ why => exact (RecordVisit.noDeclarationGap ok (RecordVisit.remaining ok why)).elim
+  | record _ _ why =>
+    exact (RecordVisit.noDeclarationGap ok.rootSlot (RecordVisit.remaining ok.rootSlot why)).elim
   | emptyType => exact False.elim (ok.checkedValue.noLiteral stuck)
   | nonValue form => exact False.elim (ok.checkedValue.isValue form)
   | missing _ _ why => cases why <;> exact False.elim (ok.scrutinee.2 stuck)
@@ -136,30 +137,38 @@ theorem Named.children {kind sp k child} (named : Named kind)
     obtain ⟨lt,need⟩ := Arguments.edgeOf enabled steps edge
     exact ⟨_,_,lt,need,fun hit => Arguments.namedArgument ok enabled steps hit⟩
   | specialized =>
-    obtain ⟨lt,need⟩ := Specialized.edgeOf ok edge
+    obtain ⟨lt,need⟩ := Specialized.edgeOf ok.rootSlot edge
     exact ⟨_,_,lt,need,fun hit => Specialized.argument ok hit⟩
 
-theorem namedOrPredicate {f args s} (ok : ValueRecording c (.mk (.call f args) s))
+theorem resolvedName {f args s} (ok : ResolutionRoot c (.mk (.call f args) s))
     (plain : ¬ ActionPredicate.Form (.call f args)) : Named (.call f args) := by
-  obtain ⟨d,_,_,_,_,body,_,_⟩ := Operand.Region.body ok
-  rw [Check.exprBodyAt.eq_def] at body
-  dsimp only [Expr.k] at body
+  obtain ⟨d,_,_,_,run,_⟩ := ok
+  obtain ⟨_,_,body,_⟩ := run.body
   cases d with
-  | zero => rw [Check.callExprAt] at body; contradiction
+  | zero => rw [Check.exprBodyAt] at body; contradiction
   | succ d =>
-    rw [Check.callExprAt.eq_def] at body
-    dsimp only at body
-    split at body
-    · rename_i eq
-      cases f
-      cases eq
-      exact .specialized
-    split at body
-    · rename_i eq
-      cases f
-      cases eq
-      exact .ordinary (fun h => plain (.predicate (.inl h))) (fun h => plain (.predicate (.inr h)))
-    contradiction
+    rw [Check.exprBodyAt.eq_def] at body
+    dsimp only [Expr.k] at body
+    cases d with
+    | zero => rw [Check.callExprAt] at body; contradiction
+    | succ d =>
+      rw [Check.callExprAt.eq_def] at body
+      dsimp only at body
+      split at body
+      · rename_i eq
+        cases f
+        cases eq
+        exact .specialized
+      split at body
+      · rename_i eq
+        cases f
+        cases eq
+        exact .ordinary (fun h => plain (.predicate (.inl h))) (fun h => plain (.predicate (.inr h)))
+      contradiction
+
+theorem namedOrPredicate {f args s} (ok : RootRecording c (.mk (.call f args) s))
+    (plain : ¬ ActionPredicate.Form (.call f args)) : Named (.call f args) :=
+  resolvedName ok.resolution plain
 
 /-- Keep the actual unresolved suffix, including the child's exact
 context. Only a compound form can still fail locally.
@@ -313,7 +322,7 @@ theorem descend {rs} (ok : ValueRecording c e) (hc : Check.checkModel g m true =
         | body _ target => exact .callee (Nat.lt_of_succ_le le) target rest
       by_cases call : ∃ f args, kind = .call f args
       · obtain ⟨_,_,rfl⟩ := call
-        obtain ⟨_,_,rfl,step,recorded⟩ := (namedOrPredicate ok predicate).children ok edge
+        obtain ⟨_,_,rfl,step,recorded⟩ := (namedOrPredicate ok.rootSlot predicate).children ok edge
         cases step with
         | actual hit =>
           obtain ⟨_,_,_,arg,tail⟩ := hit.value rest gap
@@ -332,22 +341,14 @@ theorem descend {rs} (ok : ValueRecording c e) (hc : Check.checkModel g m true =
       | record => exact False.elim (record ⟨_,_,_,_,rfl⟩)
       | path f h => exact .constant (Nat.lt_of_succ_le le) ok f h rest
       | compound f need =>
-        have route : Requirements.BinderChild c child := by
-          cases f with
-          | method => exact False.elim (method ⟨_,_,_,rfl⟩)
-          | call => exact False.elim (call ⟨_,_,rfl⟩)
-          | field => exact False.elim (field ⟨_,_,rfl⟩)
-          | setOf => exact Requirements.projectChildren (seq := false) ok need
-          | seqOf => exact Requirements.projectChildren (seq := true) ok need
-          | mapOf => exact Requirements.mapChildren ok need
-          | quant => exact Requirements.quantChildren ok need
-        cases route with
-        | value hit => exact next (Nat.lt_succ_self _) hit rest
+        cases Requirements.binderChild f need field method call with
+        | value hit => exact next (Nat.lt_succ_self _) (hit.recorded ok) rest
+        | item hit member => exact next (Nat.lt_succ_self _) (Operand.seqItem (hit.recorded ok) member) rest
         | expected hit =>
           obtain ⟨_,tail⟩ := Operand.expected rest gap
-          exact next (Nat.lt_succ_self _) hit tail
+          exact next (Nat.lt_succ_self _) (hit.recorded ok) tail
         | block block =>
-          obtain ⟨_,_,_,less,hit,tail⟩ := block.descend rest gap
+          obtain ⟨_,_,_,less,hit,tail⟩ := Conditions.BlockRecording.descend (block.recorded ok) rest gap
           exact next (Nat.lt_trans less (Nat.lt_succ_self _)) hit tail
         | bound stored => exact .bound (Nat.lt_of_succ_le le) stored rest
 

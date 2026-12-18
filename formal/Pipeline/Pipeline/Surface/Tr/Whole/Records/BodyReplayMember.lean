@@ -13,10 +13,49 @@ open Operand
 variable {b z : St} {l r : Expr} {s : Span} {d i j n : Nat}
   {w : Option Check.Ty} {v : V} {c : ScanCx} {leaf : Child} {err : BodyLimits.Problem}
 
-theorem Pieces.literalMember (valid : Index.State (Index.extent b) b)
+/-- The probe and the full element check can use different depths.
+Only keep the interval that contributes to the committed pair. -/
+inductive MemberOrder (l r : Expr) : St → St → Prop where
+  | context {b a z test} (check : (Check.needsContext r).run b = .ok (test,a))
+      (rest : MemberOrder l r a z) : MemberOrder l r b z
+  | probe {b a z v p d w w'}
+      (lhs : (Check.exprInnerAt d l w).run b = .ok (v,a))
+      (rhs : (Check.exprAt d r w').run a = .ok (p,z))
+      (first : Index.Good (Index.extent b) w) (last : Index.Good (Index.extent a) w') :
+      MemberOrder l r b z
+  | forward {b a z v p d k w w'}
+      (lhs : (Check.exprAt d l w).run b = .ok (v,a))
+      (rhs : (Check.exprAt k r w').run a = .ok (p,z))
+      (first : Index.Good (Index.extent b) w) (last : Index.Good (Index.extent a) w') :
+      MemberOrder l r b z
+  | reverse {b a z v p d w}
+      (rhs : (Check.exprAt d r none).run b = .ok (v,a))
+      (lhs : (Check.exprAt d l w).run a = .ok (p,z))
+      (last : Index.Good (Index.extent a) w) : MemberOrder l r b z
+
+theorem MemberOrder.pieces (trace : MemberOrder l r b z) (valid : Index.State (Index.extent b) b) :
+    Pieces b z .in_ l r s := by
+  induction trace with
+  | context check _ ih =>
+    obtain ⟨mid,back⟩ := Pieces.context (op := .in_) (s := s) (l := l) (r := r) valid check
+    exact back (ih mid)
+  | probe lhs rhs first last =>
+    obtain ⟨one,two⟩ := Slice.sibling (.binary (op := .in_) (sp := s)) valid
+      (intrinsicInterval lhs first) (interval rhs last)
+    exact ⟨.inner one lhs first,.full two rhs last⟩
+  | forward lhs rhs first last =>
+    obtain ⟨one,two⟩ := Slice.sibling (.binary (op := .in_) (sp := s)) valid
+      (interval lhs first) (interval rhs last)
+    exact ⟨.full one lhs first,.full two rhs last⟩
+  | reverse rhs lhs last =>
+    obtain ⟨one,two⟩ := Slice.reverse (.binary (op := .in_) (sp := s)) valid
+      (interval rhs Index.Good.none) (interval lhs last)
+    exact ⟨.full one lhs last,.full two rhs Index.Good.none⟩
+
+theorem MemberOrder.literal (valid : Index.State (Index.extent b) b)
     (literal : Check.literalSet r = true)
     (body : (Check.exprBodyAt (d+1) (.mk (.binary .in_ l r) s) w).run b = .ok (v,z)) :
-    Pieces b z .in_ l r s := by
+    MemberOrder l r b z := by
   obtain ⟨n,a,x,first,branch⟩ := Operand.probe literal body
   have int : ∀ u, Index.Good (Index.extent u) Check.Ty.int :=
     fun _ => Index.Nominal.scalar (by trivial)
@@ -26,20 +65,16 @@ theorem Pieces.literalMember (valid : Index.State (Index.extent b) b)
         (Index.Extent.refl _) valid first).2.2
     have dest : Index.Good (Index.extent a) (some (Check.Ty.set x.ty)) :=
       Index.Good.some (Index.Nominal.set ty)
-    obtain ⟨one,two⟩ := Slice.sibling (.binary (op := .in_) (sp := s)) valid
-      (intrinsicInterval first (Index.Good.some (int _))) (interval last dest)
-    exact ⟨.inner one first (Index.Good.some (int _)),.full two last dest⟩
+    exact .probe first last (Index.Good.some (int _)) dest
   · have dest : Index.Good (Index.extent u) (some (Check.Ty.set .int)) :=
       Index.Good.some (Index.Nominal.set (int u))
-    obtain ⟨one,two⟩ := Slice.sibling (.binary (op := .in_) (sp := s)) valid
-      (interval left (Index.Good.some (int _))) (interval last dest)
-    exact ⟨.full one left (Index.Good.some (int _)),.full two last dest⟩
+    exact .forward left last (Index.Good.some (int _)) dest
 
-theorem Pieces.membership (valid : Index.State (Index.extent b) b)
+theorem MemberOrder.checked (valid : Index.State (Index.extent b) b)
     (run : (Check.exprBodyAt (d+1) (.mk (.binary .in_ l r) s) w).run b = .ok (v,z)) :
-    Pieces b z .in_ l r s := by
+    MemberOrder l r b z := by
   cases literal : Check.literalSet r with
-  | true => exact literalMember valid literal run
+  | true => exact MemberOrder.literal valid literal run
   | false =>
     rw [Check.exprBodyAt.eq_def] at run
     simp only [_root_.Surface.Expr.k] at run
@@ -49,8 +84,8 @@ theorem Pieces.membership (valid : Index.State (Index.extent b) b)
       rw [Check.binaryAt.eq_def] at run
       simp only [literal,Bool.false_eq_true,↓reduceIte] at run
       obtain ⟨test,a,ctx,rest⟩ := bindRun run
-      obtain ⟨mid,back⟩ := context (op := .in_) (s := s) (l := l) (r := r) (z := z) valid ctx
-      apply back
+      have mid := (Index.Safe.needsContext _ (Index.Extent.refl _) valid ctx).2.1
+      apply MemberOrder.context ctx
       cases test <;> simp only [Bool.false_eq_true,↓reduceIte] at rest
       · obtain ⟨x,u,rhs,last⟩ := bindRun rest
         split at last
@@ -61,9 +96,7 @@ theorem Pieces.membership (valid : Index.State (Index.extent b) b)
             ((Index.step d).exprAt _ _ Index.Good.none (Index.Extent.refl _) mid rhs).2.2
           rw [eq] at good
           have dest := Index.Good.some (Index.Good.probe (Index.Good.setTy good))
-          obtain ⟨one,two⟩ := Slice.reverse (.binary (op := .in_) (sp := s)) mid
-            (interval rhs Index.Good.none) (interval lhs dest)
-          exact ⟨.full one lhs dest,.full two rhs Index.Good.none⟩
+          exact .reverse rhs lhs dest
         · obtain ⟨_,_,_,bad⟩ := bindRun last
           contradiction
       · obtain ⟨x,u,lhs,last⟩ := bindRun rest
@@ -73,9 +106,18 @@ theorem Pieces.membership (valid : Index.State (Index.extent b) b)
           ((Index.step d).exprAt _ _ Index.Good.none (Index.Extent.refl _) mid lhs).2.2
         have dest : Index.Good (Index.extent u) (some (Check.Ty.set x.ty)) :=
           Index.Good.some (Index.Nominal.set good)
-        obtain ⟨one,two⟩ := Slice.sibling (.binary (op := .in_) (sp := s)) mid
-          (interval lhs Index.Good.none) (interval rhs dest)
-        exact ⟨.full one lhs Index.Good.none,.full two rhs dest⟩
+        exact .forward lhs rhs Index.Good.none dest
+
+theorem Pieces.literalMember (valid : Index.State (Index.extent b) b)
+    (literal : Check.literalSet r = true)
+    (body : (Check.exprBodyAt (d+1) (.mk (.binary .in_ l r) s) w).run b = .ok (v,z)) :
+    Pieces b z .in_ l r s :=
+  (MemberOrder.literal valid literal body).pieces valid
+
+theorem Pieces.membership (valid : Index.State (Index.extent b) b)
+    (run : (Check.exprBodyAt (d+1) (.mk (.binary .in_ l r) s) w).run b = .ok (v,z)) :
+    Pieces b z .in_ l r s :=
+  (MemberOrder.checked valid run).pieces valid
 
 theorem Replayed.membership (twice : Replayed c (.mk (.binary .in_ l r) s)) :
     Replayed c l ∧ Replayed c r := by
@@ -115,10 +157,12 @@ theorem Replayed.rangePath {closed} (twice : Replayed c (.mk (.range l r closed)
 
 /-- The RHS plan may bypass the domain node entirely. In that case
 use its actual checker visits to reach each endpoint or literal entry. -/
-theorem Replayed.memberPath (twice : Replayed c (.mk (.binary .in_ l r) s))
+theorem memberDescent {P : Expr → Prop} (lhs : P l) (rhs : P r)
+    (range : ∀ {x y closed pos}, P (.mk (.range x y closed) pos) → P x ∧ P y)
+    (item : ∀ {kind xs x pos}, Elements kind xs → x ∈ xs → P (.mk kind pos) → P x)
     (path : ChildPath i (.job c n (.value (.mk (.binary .in_ l r) s))) j leaf)
     (gap : Frontier err j leaf) :
-    ∃ k f x, k < i ∧ Replayed c x ∧ ChildPath k (.job c f (.value x)) j leaf := by
+    ∃ k f x, k < i ∧ P x ∧ ChildPath k (.job c f (.value x)) j leaf := by
   cases path with
   | here =>
     generalize eq : ExprKind.binary .in_ l r = kind at gap
@@ -133,19 +177,18 @@ theorem Replayed.memberPath (twice : Replayed c (.mk (.binary .in_ l r) s))
     | record => contradiction
   | @down _ _ k child _ _ edge rest =>
     obtain ⟨rfl,step⟩ := MemberVisit.edgeOf edge
-    obtain ⟨lhs,rhs⟩ := twice.membership
-    have source := MemberVisit.source (P := Replayed) (x := l) rhs
+    have source := MemberVisit.source (P := fun _ => P) (c := c) (x := l) rhs
     clear edge
     generalize MemberVisit.right c l r = plan at step source
-    have next : ∀ {x f}, Replayed c x → ChildPath k (.expected c f x) j leaf →
-        ∃ m fuel y, m < k+1 ∧ Replayed c y ∧ ChildPath m (.job c fuel (.value y)) j leaf := by
+    have next : ∀ {x f}, P x → ChildPath k (.expected c f x) j leaf →
+        ∃ m fuel y, m < k+1 ∧ P y ∧ ChildPath m (.job c fuel (.value y)) j leaf := by
       intro x f checked tail
       obtain ⟨_,last⟩ := Operand.expected tail gap
       exact ⟨_,_,_,Nat.lt_succ_self _,checked,last⟩
     cases step with
     | left => exact next lhs rest
-    | lower => cases source with | range hit => exact next hit.range.1 rest
-    | upper => cases source with | range hit => exact next hit.range.2 rest
+    | lower => cases source with | range hit => exact next (range hit).1 rest
+    | upper => cases source with | range hit => exact next (range hit).2 rest
     | @operand flag _ =>
       cases source with
       | operand hit =>
@@ -155,8 +198,15 @@ theorem Replayed.memberPath (twice : Replayed c (.mk (.binary .in_ l r) s))
     | entry row =>
       cases source with
       | literal hit =>
-        obtain ⟨_,_,item,tail⟩ := hit.item row rest gap
-        exact ⟨_,_,_,Nat.lt_succ_self _,item,tail⟩
+        obtain ⟨_,_,_,form,mem,tail⟩ := row.position rest gap
+        exact ⟨_,_,_,Nat.lt_succ_self _,item form mem hit,tail⟩
+
+theorem Replayed.memberPath (twice : Replayed c (.mk (.binary .in_ l r) s))
+    (path : ChildPath i (.job c n (.value (.mk (.binary .in_ l r) s))) j leaf)
+    (gap : Frontier err j leaf) :
+    ∃ k f x, k < i ∧ Replayed c x ∧ ChildPath k (.job c f (.value x)) j leaf :=
+  memberDescent twice.membership.1 twice.membership.2 (fun hit => hit.range)
+    (fun form mem hit => hit.child (CheckedPiece.item form mem)) path gap
 
 theorem Replayed.operator {op} (twice : Replayed c (.mk (.binary op l r) s))
     (path : ChildPath i (.job c n (.value (.mk (.binary op l r) s))) j leaf)

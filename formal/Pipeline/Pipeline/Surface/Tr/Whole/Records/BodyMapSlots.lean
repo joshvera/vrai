@@ -136,9 +136,12 @@ theorem mapOrder (valid : Index.State (Index.extent b) b)
         rw [same] at eq
         contradiction
 
-theorem map (ok : ValueRecording c (.mk (.mapOf key e bs) s)) :
-    Recorded c bs ∧ ValueRecording c e ∧ (∀ xs, key.k = .tuple xs → ValueRecording c key) := by
-  obtain ⟨d,_,_,_,_,run,dest,reg⟩ := Operand.Region.body ok
+private theorem mapParts (valid : Index.State (Index.extent b) b)
+    (dest : Index.Good (Index.extent b) w)
+    (run : (Check.exprBodyAt (d+1) (.mk (.mapOf key e bs) s) w).run b = .ok (v,z)) :
+    let root := Expr.mk (.mapOf key e bs) s
+    (∀ {p x loc}, Binder.mk p (.in_ x) loc ∈ bs → Selected b z root (.expr x)) ∧
+    Selected b z root (.expr e) ∧ (∀ xs, key.k = .tuple xs → Selected b z root (.expr key)) := by
   rw [Check.exprBodyAt.eq_def] at run
   dsimp only [Expr.k] at run
   cases d with
@@ -150,19 +153,31 @@ theorem map (ok : ValueRecording c (.mk (.mapOf key e bs) s)) :
       intro m
       rw [BodyLimits.Occurrence.visit]
       simp [inputs,List.forM_map]
-    rcases mapOrder reg.valid dest run with ⟨visits,single⟩ | visits
-    · have schedule : Schedule c (.mk (.mapOf key e bs) s) (inputs bs ++ [.expr e]) := by
-        refine ⟨⟨_,_,reg,visits⟩,_,[.expr key],?_,order⟩
+    rcases mapOrder valid dest run with ⟨visits,single⟩ | visits
+    · have schedule : Schedule b z (.mk (.mapOf key e bs) s) (inputs bs ++ [.expr e]) := by
+        refine ⟨visits,_,[.expr key],?_,order⟩
         exact (List.Perm.cons _ (List.perm_append_comm (l₁ := [Node.expr e]))).trans
           (List.perm_append_comm (l₁ := [Node.expr key]))
-      exact ⟨schedule.domains,schedule.value (List.mem_append_right _ List.mem_cons_self) .expr,
+      exact ⟨fun hit => schedule.domains hit,schedule.select (List.mem_append_right _ List.mem_cons_self) .expr,
         fun xs eq => False.elim (single xs eq)⟩
-    have schedule : Schedule c (.mk (.mapOf key e bs) s) (inputs bs ++ [.expr key,.expr e]) := by
-      refine ⟨⟨_,_,reg,visits⟩,_,[],?_,order⟩
+    have schedule : Schedule b z (.mk (.mapOf key e bs) s) (inputs bs ++ [.expr key,.expr e]) := by
+      refine ⟨visits,_,[],?_,order⟩
       rw [List.append_nil]
       exact List.perm_append_comm (l₁ := [Node.expr key,.expr e])
-    exact ⟨schedule.domains,schedule.value (List.mem_append_right _ (.tail _ List.mem_cons_self)) .expr,
-      fun _ _ => schedule.value (List.mem_append_right _ List.mem_cons_self) .expr⟩
+    exact ⟨fun hit => schedule.domains hit,schedule.select (List.mem_append_right _ (.tail _ List.mem_cons_self)) .expr,
+      fun _ _ => schedule.select (List.mem_append_right _ List.mem_cons_self) .expr⟩
+
+theorem map :
+    let root := Expr.mk (.mapOf key e bs) s
+    Domains root bs ∧ CheckedPart root (.expr e) ∧
+      (∀ xs, key.k = .tuple xs → CheckedPart root (.expr key)) := by
+  refine ⟨?_,?_,?_⟩
+  · intro p x loc hit d b v w z valid dest run
+    exact (mapParts valid dest run).1 hit
+  · intro d b v w z valid dest run
+    exact (mapParts valid dest run).2.1
+  intro xs eq d b v w z valid dest run
+  exact (mapParts valid dest run).2.2 xs eq
 
 end BinderVisit
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

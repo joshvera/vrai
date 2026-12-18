@@ -21,9 +21,11 @@ private theorem checkedArgs {vs ps label loc r}
   ⟨_,_,.refl _,valid,order run valid types,
     frame (Pass.Safe.noteRes _ _) (fun {k} => Slots.Safe.noteRes (k := k) _ _ trivial) note⟩
 
-theorem direct (ok : Probe c (.mk (.call (.mk (.path p) sp) args) s))
-    (hit : Arg.mk id e ∈ args) : ValueRecording c e := by
-  obtain ⟨d,_,_,_,run,reg⟩ := ok
+theorem direct {call}
+    (run : (Check.actionCallAt d (.mk (.call (.mk (.path p) sp) args) s)).run b = .ok (some call,z))
+    (initial : Index.State (Index.extent b) b)
+    (hit : Arg.mk id e ∈ args) :
+    Conditions.Entered b z (.expr (.mk (.call (.mk (.path p) sp) args) s)) e := by
   cases d with
   | zero => rw [Check.actionCallAt] at run; contradiction
   | succ d =>
@@ -37,9 +39,9 @@ theorem direct (ok : Probe c (.mk (.call (.mk (.path p) sp) args) s))
     obtain ⟨_,_,note,ret⟩ := bindRun post
     cases ret
     have pre := frame (Pass.Safe.qualify _) (fun {_} => Slots.Safe.qualify _) lookup
-    have valid := ((Index.Safe.qualify p) (Index.Extent.refl _) reg.valid lookup).2.1
-    refine Arguments.recorded (head := fun m => walk m (.expr (.mk (.path p) sp)))
-      reg ?_ (fun _ => growsVisit) pre.progress (fun _ => pre.safe)
+    have valid := ((Index.Safe.qualify p) (Index.Extent.refl _) initial lookup).2.1
+    refine Arguments.entered (head := fun m => walk m (.expr (.mk (.path p) sp)))
+      ?_ (fun _ => growsVisit) pre.progress (fun _ => pre.safe)
       (checkedArgs valid (by checker_index) inputs note) hit
     intro m
     rw [BodyLimits.Occurrence.visit]
@@ -53,10 +55,11 @@ private theorem back (pre : Frame b a) (steps : Trace args a z) :
   obtain ⟨_,_,start,rest⟩ := steps
   exact ⟨_,_,pre.trans start,rest⟩
 
-theorem specialized {ts mem}
-    (ok : Probe c (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
-    (hit : Arg.mk id e ∈ args) : ValueRecording c e := by
-  obtain ⟨d,_,_,_,run,reg⟩ := ok
+theorem specialized {ts mem call}
+    (run : (Check.actionCallAt d (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s)).run b = .ok (some call,z))
+    (initial : Index.State (Index.extent b) b)
+    (hit : Arg.mk id e ∈ args) :
+    Conditions.Entered b z (.expr (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s)) e := by
   cases d with
   | zero => rw [Check.actionCallAt] at run; contradiction
   | succ d =>
@@ -68,7 +71,7 @@ theorem specialized {ts mem}
     split at rest <;> try solve | cases rest
     obtain ⟨_,_,inst,rest⟩ := bindRun rest
     have pre := frame (Pass.Safe.qualify _) (fun {_} => Slots.Safe.qualify _) lookup
-    have valid := ((Index.Safe.qualify p) (Index.Extent.refl _) reg.valid lookup).2.1
+    have valid := ((Index.Safe.qualify p) (Index.Extent.refl _) initial lookup).2.1
     obtain ⟨_,ready,good⟩ := (Index.step d).instGenericAt _ _ _ (Index.Extent.refl _) valid inst
     split at rest <;> try solve | cases rest
     obtain ⟨_,_,ensure,rest⟩ := bindRun rest
@@ -84,8 +87,8 @@ theorem specialized {ts mem}
     have setup := (frame ((Pass.step d).ensureMonoAt _)
       (fun {_} => (Slots.step d).ensureMonoAt _) ensure).trans
       (frame (Pass.Safe.defOf _) (fun {_} => Slots.Safe.defOf _) row)
-    refine Arguments.recorded (head := fun m => walk m (.expr (.mk (.genericPath p ts (some mem)) sp)))
-      reg ?_ (fun _ => growsVisit)
+    refine Arguments.entered (head := fun m => walk m (.expr (.mk (.genericPath p ts (some mem)) sp)))
+      ?_ (fun _ => growsVisit)
       (pre.progress.trans (((Pass.step d).instGenericAt _ _ _).progress inst)) ?_
       (back setup (checkedArgs next (by checker_index) inputs note)) hit
     · intro m
@@ -133,17 +136,19 @@ private theorem methodTrace {call}
     cases ret
     exact ⟨_,_,recv,back before (checkedArgs ok (by checker_index) inputs note)⟩
 
-theorem method (ok : Probe c (.mk (.method x f args) s)) :
-    ValueRecording c x ∧ ∀ {id e}, Arg.mk id e ∈ args → ValueRecording c e := by
-  obtain ⟨d,_,_,_,run,reg⟩ := ok
+theorem method {call}
+    (run : (Check.actionCallAt d (.mk (.method x f args) s)).run b = .ok (some call,z))
+    (initial : Index.State (Index.extent b) b) :
+    Conditions.Entered b z (.expr (.mk (.method x f args) s)) x ∧
+      ∀ {id e}, Arg.mk id e ∈ args → Conditions.Entered b z (.expr (.mk (.method x f args) s)) e := by
   cases d with
   | zero => rw [Check.actionCallAt] at run; contradiction
   | succ d =>
-    obtain ⟨_,_,recv,trace⟩ := methodTrace run reg.valid
-    refine ⟨?_,fun hit => Arguments.fromMethod reg recv trace hit⟩
+    obtain ⟨_,_,recv,trace⟩ := methodTrace run initial
+    refine ⟨?_,fun hit => Arguments.methodInput recv trace hit⟩
     obtain ⟨_,_,start,_,order,finish⟩ := trace
-    refine MethodVisit.receiverOfRun reg recv
-      (start.progress.trans (order.progress.trans finish.progress)).during ?_
+    refine ⟨_,_,_,_,_,MethodVisit.receiverWindow initial
+      (start.progress.trans (order.progress.trans finish.progress)).during ?_,recv,Index.Good.none⟩
     intro k clean h
     refine finish.safe (order.safe ?_ (start.safe h))
     intro y mem
@@ -152,33 +157,36 @@ theorem method (ok : Probe c (.mk (.method x f args) s)) :
 
 open BodyLimits.Failure (CallForm boundKey callScope)
 
-theorem Probe.inputs {pos recv}
-    (ok : Probe c x) (form : CallForm x pos recv args) :
-    (∀ {a}, recv = some a → ValueRecording c a) ∧
-      (∀ {id e}, Arg.mk id e ∈ args → ValueRecording c e) := by
-  have ⟨_,_,_,_,run,_⟩ := ok
+theorem Probe.inputs {pos recv call}
+    (run : (Check.actionCallAt d x).run b = .ok (some call,z))
+    (initial : Index.State (Index.extent b) b) (form : CallForm x pos recv args) :
+    (∀ {a}, recv = some a → Conditions.Entered b z (.expr x) a) ∧
+      (∀ {id e}, Arg.mk id e ∈ args → Conditions.Entered b z (.expr x) e) := by
   obtain ⟨_,_,_,_,_,site,_⟩ := BodyStmt.Calls.probeWrite run
   cases site <;> cases form
-  · obtain ⟨rec,all⟩ := method ok
+  · obtain ⟨rec,all⟩ := method run initial
     exact ⟨fun eq => by cases eq; exact rec,all⟩
-  · exact ⟨fun eq => by contradiction,fun hit => direct ok hit⟩
-  exact ⟨fun eq => by contradiction,fun hit => specialized ok hit⟩
+  · exact ⟨fun eq => by contradiction,fun hit => direct run initial hit⟩
+  exact ⟨fun eq => by contradiction,fun hit => specialized run initial hit⟩
 
 variable {k n j : Nat} {leaf child : Child} {err : BodyLimits.Problem}
 
 /-- A dispatched action visits the receiver and actuals in caller
 scope. Its block must use the declaration selected in the final table. -/
-theorem Probe.follow (ok : Probe c x) (edge : DispatchChild c n x child)
+theorem followInputs {P : Expr → Prop}
+    (inputs : ∀ {pos recv args}, CallForm x pos recv args →
+      (∀ {a}, recv = some a → P a) ∧ (∀ {id e}, Arg.mk id e ∈ args → P e))
+    (edge : DispatchChild c n x child)
     (rest : ChildPath k child j leaf) (gap : Frontier err j leaf) :
     ((boundKey c x = none ∧ ∀ s, ¬ BodyLimits.Failure.Collision c x s) ∧
       ChildPath k (.job c n (.value x)) j leaf) ∨
-    (∃ e f, ValueRecording c e ∧ ChildPath k (.job c f (.value e)) j leaf) ∨
+    (∃ e f, P e ∧ ChildPath k (.job c f (.value e)) j leaf) ∨
     (∃ a f block, Requirements.CallTarget c.st (.job a f (.block true block)) ∧
       ChildPath k (.job a f (.block true block)) j leaf) := by
   cases edge with
   | value _ miss => exact .inl ⟨miss,rest⟩
   | inline form _ item sig step =>
-    obtain ⟨recv,actual⟩ := ok.inputs form
+    obtain ⟨recv,actual⟩ := inputs form
     cases step with
     | receiver same => exact .inr (.inl ⟨_,_,recv same,rest⟩)
     | argument hit =>
@@ -188,6 +196,19 @@ theorem Probe.follow (ok : Probe c x) (edge : DispatchChild c n x child)
     | body =>
       refine .inr (.inr ⟨_,_,_,?_,rest⟩)
       exact ⟨rfl,_,_,_,item,sig,rfl⟩
+
+theorem Probe.follow (ok : Probe c x) (edge : DispatchChild c n x child)
+    (rest : ChildPath k child j leaf) (gap : Frontier err j leaf) :
+    ((boundKey c x = none ∧ ∀ s, ¬ BodyLimits.Failure.Collision c x s) ∧
+      ChildPath k (.job c n (.value x)) j leaf) ∨
+    (∃ e f, ValueRecording c e ∧ ChildPath k (.job c f (.value e)) j leaf) ∨
+    (∃ a f block, Requirements.CallTarget c.st (.job a f (.block true block)) ∧
+      ChildPath k (.job a f (.block true block)) j leaf) := by
+  obtain ⟨_,_,_,_,run,reg⟩ := ok
+  refine followInputs ?_ edge rest gap
+  intro pos recv args form
+  obtain ⟨base,actual⟩ := Probe.inputs run reg.valid form
+  exact ⟨fun eq => (base eq).fromBody reg,fun hit => (actual hit).fromBody reg⟩
 
 end ActionPredicate
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

@@ -82,25 +82,30 @@ theorem domainChildren : Routes (DomainChild c bs) (domains (inputs c) n mode bs
 
 /-- The only child outside the lexical scope of a binder is the
 expression stored for a type bound. -/
-inductive BinderChild (c : ScanCx) : Child → Prop where
-  | value (ok : ValueRecording c e) : BinderChild c (.job c fuel (.value e))
-  | expected (ok : ValueRecording c e) : BinderChild c (.expected c fuel e)
-  | block (ok : Conditions.BlockRecording c b) : BinderChild c (.job c fuel (.block false b))
+inductive BinderChild (c : ScanCx) (root : Expr) : Child → Prop where
+  | value (hit : BinderVisit.CheckedPart root (.expr e)) :
+      BinderChild c root (.job c fuel (.value e))
+  | item (hit : BinderVisit.CheckedPart root (.expr (.mk (.seq xs) pos))) (member : e ∈ xs) :
+      BinderChild c root (.job c fuel (.value e))
+  | expected (hit : BinderVisit.CheckedPart root (.expr e)) :
+      BinderChild c root (.expected c fuel e)
+  | block (hit : BinderVisit.CheckedPart root (.block b)) :
+      BinderChild c root (.job c fuel (.block false b))
   | bound (stored : c.st.boundExprs.get? key = some (e,u,adj)) :
-      BinderChild c (.job (endpoint c key u) fuel (.value e))
+      BinderChild c root (.job (endpoint c key u) fuel (.value e))
 
-theorem domainRecorded (ok : BinderVisit.Recorded c bs) :
-    Routes (BinderChild c) (domains (inputs c) n mode bs) := by
+theorem domainRecorded {root} (ok : BinderVisit.Domains root bs) :
+    Routes (BinderChild c root) (domains (inputs c) n mode bs) := by
   intro child edge
   cases domainChildren edge with
   | value hit => exact .value (ok hit)
-  | item hit member => exact .value (Operand.seqItem (ok hit) member)
+  | item hit member => exact .item (ok hit) member
   | bound _ _ _ stored => exact .bound stored
 
-theorem projectChildren {seq x filter}
-    (ok : ValueRecording c (.mk (BinderVisit.collect seq x bs filter) s)) :
-    Routes (BinderChild c) (project (inputs c) n s seq x bs filter) := by
-  obtain ⟨ds,body,keep⟩ := BinderVisit.collection ok
+theorem projectChildren {seq x filter} :
+    Routes (BinderChild c (.mk (BinderVisit.collect seq x bs filter) s))
+      (project (inputs c) n s seq x bs filter) := by
+  obtain ⟨ds,body,keep⟩ := BinderVisit.collection (seq := seq) (e := x) (bs := bs) (g := filter) (s := s)
   unfold project
   refine Routes.branch Routes.stopped ?_
   refine Routes.bind (domainRecorded ds) ?_
@@ -113,10 +118,9 @@ theorem projectChildren {seq x filter}
     exact Routes.ask (.expected (keep _ rfl))
   exact Routes.pure
 
-theorem mapChildren {key x}
-    (ok : ValueRecording c (.mk (.mapOf key x bs) s)) :
-    Routes (BinderChild c) (mapOf (inputs c) n key x bs) := by
-  obtain ⟨ds,body,keyed⟩ := BinderVisit.map ok
+theorem mapChildren {key x} :
+    Routes (BinderChild c (.mk (.mapOf key x bs) s)) (mapOf (inputs c) n key x bs) := by
+  obtain ⟨ds,body,keyed⟩ := BinderVisit.map (key := key) (e := x) (bs := bs) (s := s)
   unfold mapOf
   refine Routes.branch ?_ Routes.stopped
   split
@@ -125,12 +129,29 @@ theorem mapChildren {key x}
       Routes.bind (Routes.ask (.expected (keyed xs tuple))) (fun _ => Routes.ask (.expected body)))
   exact Routes.bind (domainRecorded ds) (fun _ => Routes.ask (.expected body))
 
-theorem quantChildren {q b} (ok : ValueRecording c (.mk (.quant q bs b) s)) :
-    Routes (BinderChild c) (quantify (inputs c) n s q bs b) := by
-  obtain ⟨ds,body⟩ := BinderVisit.quantified ok
+theorem quantChildren {q b} :
+    Routes (BinderChild c (.mk (.quant q bs b) s)) (quantify (inputs c) n s q bs b) := by
+  obtain ⟨ds,body⟩ := BinderVisit.quantified (q := q) (bs := bs) (body := b) (s := s)
   cases q
   all_goals first
     | exact Routes.bind (domainRecorded ds) (fun _ => Routes.ask (.block body))
     | exact Routes.branch (Routes.bind (domainRecorded ds) (fun _ => Routes.ask (.block body))) Routes.stopped
+
+/-- Once calls and field access are dispatched, the remaining
+compound edges are exactly the binder forms. -/
+theorem binderChild {kind child} (form : CompoundForm kind)
+    (need : (forValue c n s kind).needs child)
+    (field : ¬ ∃ x f, kind = .field x f)
+    (method : ¬ ∃ x f args, kind = .method x f args)
+    (call : ¬ ∃ x args, kind = .call x args) :
+    BinderChild c (.mk kind s) child := by
+  cases form with
+  | method => exact False.elim (method ⟨_,_,_,rfl⟩)
+  | call => exact False.elim (call ⟨_,_,rfl⟩)
+  | field => exact False.elim (field ⟨_,_,rfl⟩)
+  | setOf => exact projectChildren (seq := false) need
+  | seqOf => exact projectChildren (seq := true) need
+  | mapOf => exact mapChildren need
+  | quant => exact quantChildren need
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.Requirements

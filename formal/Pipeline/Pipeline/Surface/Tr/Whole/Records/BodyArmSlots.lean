@@ -195,13 +195,7 @@ match, including occurrences arbitrarily far below the arm root. -/
 theorem recorded {site} (ok : ValueRecording c (.mk (.match_ x xs) s))
     (hit : Arm.mk q e site ∈ xs) : ValueRecording c e := by
   obtain ⟨d,b,w,_,z,run,dest,reg⟩ := Operand.Region.body ok
-  obtain ⟨_,_,_,_,_,part,body,expected⟩ :=
-    entered (c := c) run reg.valid dest reg.home reg.tables.toTables hit
-  refine Operand.Region.checked ?_ body expected
-  refine ⟨reg.registry,reg.ready,part.valid,part.pre.cur.trans reg.home,part.post.trans reg.tables,?_⟩
-  intro y t site _
-  obtain ⟨inside,proper⟩ := part.inside (x := y) (t := t) ⟨site.later,site.cost,site.protect⟩
-  exact reg.keep ⟨inside.later,inside.cost,inside.protect⟩ (fun _ => proper _ rfl)
+  exact (entered (c := c) run reg.valid dest reg.home reg.tables.toTables hit).fromBody reg
 
 end ValueArms
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
