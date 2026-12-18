@@ -330,6 +330,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``headerApart, ``Registry.FormulaOverlap.headers,
     ``Registry.Formulas.write, ``Registry.Indexed.instanceWrite, ``Registry.firstDrain,
     ``Registry.FormulaOverlap.calls, ``Registry.FormulaOverlap.beforeModel,
+    ``Registry.EntryInputs.assignment,
     ``Registry.entryInputs, ``Registry.FormulaOverlap.inputs, ``Registry.FormulaOverlap.registries,
     ``Registry.prefixExcludesFiles, ``Registry.prefixExcludesStart,
     ``ArithPrefix.boolean, ``During.boolean,

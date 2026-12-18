@@ -98,16 +98,13 @@ theorem takePayload_positional {ts} (h : Good n (Payload.positional ts)) :
     Good n ts := h
 theorem takeModelEntry_set {i e s} (h : Good n (ModelEntry.set i e s)) :
     Good n e := h
-theorem takeModelEntry_const {i e s} (h : Good n (ModelEntry.const i e s)) :
-    Good n e := h
-
 theorem alias {t u} (h : Good n (Check.TypeName.alias t u)) : Good (n.home u) t := h
 
 theorem formula {f b u} (h : Good n (Check.Callable.formula f b u)) :
     Good (n.home u) f.body := h
 
 theorem constType {c : Check.ConstDef} (h : Good n c) :
-    Good (n.home c.unit) c.item.ty := h.1
+    Good (n.home c.unit) c.item.ty := h
 theorem forImpl {u i} (h : Good n ((u,i) : Nat × ImplItem)) : Good (n.home u) i := h
 theorem forType {t u} (h : Good n ((t,u) : TypeItem × Nat)) : Good (n.home u) t := h
 theorem forStruct {t u} (h : Good n ((t,u) : StructItem × Nat)) : Good (n.home u) t := h

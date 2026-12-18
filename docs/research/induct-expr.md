@@ -266,17 +266,21 @@ to the target width at these sites. There are 22 open obligations.
 
 ### Checkpoint 121, preliminary constant declarations
 
-`Ordinary.preliminaryConsts` preserves the recording and establishes
-support for both fields of each constant row. The type belongs to the
-declaring file. An inline value belongs to that same file, a model
-assignment to unit zero and an imported assignment to the importing
-unit. The proof follows the successful assignment search, then uses
-the shared traversal for dependency calculation and sorting. The
-installation loop preserves support at every selected index.
+`Ordinary.preliminaryConsts` establishes support for the declared
+type of every installed constant row. It follows successful imports,
+dependency calculation, sorting and insertion. `Ordinary.setupActive`
+now supplies both preliminary declaration walks.
 
-`Ordinary.setupActive` no longer takes a preliminary declaration
-premise. Intrinsic range checks, callable registration and constant
-definitions remain as inputs. There are 22 open obligations.
+The shared table invariant at `a5348cb6` defers values to scheduled
+assignment checks. The expression registry retains its prior coverage
+of inline values, model assignments and imported givens at the source
+item. `Registry.EntryInputs.assignment` projects this fact for use at
+the scheduled visit. The skipped occurrence lies in an impl, so the
+one-occurrence argument gives each assignment item a disjoint span.
+The ordinary frame still takes the same three registry inputs.
+
+Intrinsic range checks, callable registration and constant definitions
+remain as inputs. There are 22 open obligations.
 
 ### Checkpoint 120, preliminary type declarations
 

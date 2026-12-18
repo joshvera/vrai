@@ -115,7 +115,8 @@ theorem omittedFallback {f : FnItem} {unit : Nat} {sp : Span}
       intro _
       change 1 ≤ weight sp (sourceFns st unit)
       omega
-  have first := ((Slots.Safe.declarations (quiet r)) start p.setup).1
+  have first := BodyLayout.ConstantRows.setupSlots (a := quiet r) p inj
+    (by intro _; change 1 ≤ weight sp (sourceFns st unit); omega) start
   exact ((Slots.sequence p).run track
     (fun v mem => ⟨lines p uniq mem,w.completed v mem⟩) zero first).stored
 
@@ -223,19 +224,41 @@ callable-table invariant. -/
 def Signatures (k : Focus) (imp : ImplItem) : Prop :=
   Good k imp.tyArgs ∧ ∀ f ∈ imp.items, Good k f.params ∧ Good k f.ret
 
+open BodyLayout.ConstantRows (Assignment)
+
+/-- The shared table support now projects only the declared type.
+Keep the original expression premise for assignments at their source
+items, so it can be spent once at the scheduled value check. -/
+private def withAssignments (k : Focus) (item : Item) : Prop :=
+  Good k item ∧ ∀ x, Assignment x item → Good k x
+
 def EntryInputs (k : Focus) : Item → Prop
   | .impl imp => Signatures k imp
+  | .const c => withAssignments k (.const c)
+  | .model m => withAssignments k (.model m)
+  | .use u => withAssignments k (.use u)
   | item => Good k item
 
-private theorem fromGood {item : Item} (safe : Good k item) : EntryInputs k item := by
-  cases item <;> try exact safe
-  case impl i =>
-    have h : Good k i := safe
-    exact ⟨h.1,fun f mem => ⟨(h.2 f mem).1,(h.2 f mem).2.1⟩⟩
+theorem EntryInputs.assignment {item : Item} {x : SExpr} (safe : EntryInputs k item)
+    (hit : Assignment x item) : Good k x := by
+  cases item <;> first | exact safe.2 _ hit | cases hit
 
 private theorem allow {w : Collect} {n : Nat} (free : Room sp w 0) : Room sp w n := by
   obtain ⟨x,y,run,bound⟩ := free
   exact ⟨x,y,run,by omega⟩
+
+private theorem fromFree {item : Item}
+    (free : k.live → Room k.key.span (itemSites item) 0) : EntryInputs k item := by
+  have safe : Good k item := Paid.item (fun live => allow (free live))
+  have values : ∀ x, Assignment x item → Good k x := by
+    intro x hit
+    apply child.expr (d := checkDepth)
+    exact fun live => (hit.room (free live)).none growsVisit
+  cases item <;> try exact safe
+  case impl i =>
+    have h : Good k i := safe
+    exact ⟨h.1,fun f mem => ⟨(h.2 f mem).1,(h.2 f mem).2.1⟩⟩
+  all_goals exact ⟨safe,values⟩
 
 /-- Spending the one occurrence in the selected item leaves every
 other item free, independently of its syntactic classification. -/
@@ -298,9 +321,8 @@ theorem entryInputs {unit : Nat} {f : FnItem} {imp : ImplItem}
     have room := fileRoom inj lt k.key.span
     rcases others (fun _ => growsItem) room source (consumesItem method cost) mem with rfl | free
     · exact selectedImpl (room.each (fun _ => growsItem) _ source) method cost
-    · exact fromGood (Paid.item (fun _ => allow free))
-  · apply fromGood
-    apply Paid.item
+    · exact fromFree (fun _ => free)
+  · apply fromFree
     intro live
     exact False.elim (same (live.1.trans home))
 

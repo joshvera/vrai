@@ -61,7 +61,6 @@ private def splitValue : Name → Name
   | ``_root_.Surface.Item.impl => ``Good.Item_impl
   | ``_root_.Surface.Item.const => ``Good.Item_const
   | ``_root_.Surface.Given.type => ``Good.typedGiven
-  | ``_root_.Surface.Given.const => ``Good.valGiven
   | ``Prod.mk => ``Good.prod
   | ``List.cons => ``Good.uncons
   | ``Option.some => ``Good.unsome
@@ -109,7 +108,6 @@ private def splitValue : Name → Name
   | ``_root_.Surface.Payload.named => ``Good.takePayload_named
   | ``_root_.Surface.Payload.positional => ``Good.takePayload_positional
   | ``_root_.Surface.ModelEntry.set => ``Good.takeModelEntry_set
-  | ``_root_.Surface.ModelEntry.const => ``Good.takeModelEntry_const
   | ``_root_.Surface.Block.mk => ``Good.unwrapBlock
   | ``Check.TypeName.alias => ``Good.alias
   | ``Check.Callable.formula => ``Good.formula
@@ -122,9 +120,7 @@ private def valueRule : Name → Name
   | ``_root_.Surface.StructItem.derived => ``Good.derived
   | ``_root_.Surface.Check.constItems => ``Good.constants
   | ``_root_.Surface.UseItem.givens => ``Good.givens
-  | ``_root_.Surface.ConstItem.value => ``Good.defined
   | ``_root_.Surface.ConstItem.ty => ``Good.declared
-  | ``_root_.Surface.Check.ConstDef.value => ``Good.value
   | ``_root_.Surface.Check.ConstDef.mk => ``Good.putConst
   | ``_root_.Surface.Check.TypeName.alias => ``Good.putName
   | ``_root_.Surface.Check.TypeName.def_ => ``Good.putId
@@ -212,7 +208,7 @@ private partial def component (want p : Lean.Expr) : MetaM (Option Lean.Expr) :=
   if a == want then return some p
   let mut rule := splitValue (a.getAppFn.constName?.getD .anonymous)
   if a.isAppOf ``Prod.mk then
-    for split in [``Good ++ `unpack,``Good.fromUse,``Good.fromExpr,``Good.fromAlias,``Good.defGiven,
+    for split in [``Good ++ `unpack,``Good.fromUse,``Good.fromAlias,``Good.defGiven,
         ``Good.forType,``Good.forImpl,``Good.forStruct,``Good.forSpec] do
       if (← getEnv).contains split then
         if let some q ← observing? (mkAppM split #[p]) then return ← component want q
@@ -227,7 +223,7 @@ private partial def free (g : MVarId) (fuel : Nat := 18) : MetaM Unit := g.withC
   let t ← instantiateMVars (← g.getType)
   if t.isForall then return ← free (← g.intro1).2 (fuel-1)
   let inst := t.getAppArgs[1]!.getAppFn.constName?.getD .anonymous
-  if inst == ``trivialSupport || inst == ``Good.opaqueReturns then return ← g.assign (mkConst ``True.intro)
+  if inst == ``trivialSupport || inst == ``Good.opaqueReturns || inst == ``Good.deferredValue then return ← g.assign (mkConst ``True.intro)
   let rule := match t.getAppArgs[0]!.getAppFn.constName?.getD .anonymous with
     | ``List => ``allList
     | ``Array => ``allArray
@@ -414,7 +410,7 @@ private partial def proveSlots (g : MVarId) : TacticM Unit := g.withContext do
       for m in ← g.applyConst ``Good.fileAt do proveSlots m
       return
     if head == ``Prod.mk then
-      for put in [``Good.putExpr,``Good.putAlias,``Good.putSpec,``Good.putGiven,``Good.putType,
+      for put in [``Good.putAlias,``Good.putSpec,``Good.putGiven,``Good.putType,
           ``Good.putImpl,``Good.putStruct] do
         if let some gs ← observing? (g.applyConst put) then
           for m in gs do proveSlots m
@@ -441,9 +437,6 @@ private partial def proveSlots (g : MVarId) : TacticM Unit := g.withContext do
       return
     if let some h ← source e then
       if ← isDefEq t (← inferType h) then return ← g.assign h
-      if let some gs ← observing? (g.applyConst ``Good.entryZero) then
-        for m in gs do proveSlots m
-        return
     if e.isAppOf ``default then
       for r in [``Good.emptyDef,``Good.hole,``Good.blockDefault,``Good.emptyTy,``Good.emptyArm,``Good.emptyBinder] do
         if (← observing? (g.applyConst r)).isSome then return

@@ -92,12 +92,12 @@ theorem Paid.item {x} (h : Paid k (itemSites x) (weight k.key.span (functions x)
     have w := r.each (by intro v; cases v <;> exact growsVisit) _ mem
     cases g
     · exact child.ty w
-    · exact child.expr w
+    · trivial
   case const c =>
     have r := h.free growsItem
     rw [itemSites] at r
     have p := r.split growsVisit (growsOpt fun _ => growsVisit)
-    exact ⟨p.1.ty,fun _ mem => child.expr (p.2.opt _ mem)⟩
+    exact p.1.ty
   case type t => exact goodDecl (h.free growsItem)
   case spec => exact child.entries (h.free growsItem)
   case model => exact child.entries (h.free growsItem)

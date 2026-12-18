@@ -996,7 +996,7 @@ private theorem supportedModel {file : File} {rm}
     obtain ⟨y,member,rfl⟩ := List.mem_map.mp mem
     obtain ⟨z,present,hit⟩ := List.mem_filterMap.mp member
     cases z <;> cases hit
-    exact items _ present
+    exact (items _ present).1
   have same : only.items.filterMap project = file.items.filterMap project := by
     change (models.map Item.model).filterMap project = models
     simp [List.filterMap_map,Function.comp_def,project]
@@ -1031,7 +1031,7 @@ theorem SignatureSupport.resolved (sig : SignatureSupport k st) (run : History g
     by_cases lt : j < us.size
     · rintro ⟨item,i⟩ hit
       obtain ⟨_,mem⟩ := link.origin j lt item i hit
-      exact support i (.use item) mem
+      exact (support i (.use item) mem).1
     · rw [getElem!_neg us j lt]
       exact Good.none
 

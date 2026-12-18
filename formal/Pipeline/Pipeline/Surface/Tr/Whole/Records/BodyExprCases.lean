@@ -914,7 +914,7 @@ private theorem entriesOf {k : Focus} (sig : Registry.SignatureSupport k st) :
     Entries k st := by
   intro u item mem
   have input := sig u item mem
-  cases item <;> exact input
+  cases item <;> first | exact input | exact input.1
 
 /-- Exercise the shared registration and committed-block rules at
 an omitted method's ordinary address. Selection supplies injective
@@ -2797,38 +2797,16 @@ private theorem constantsInUnit (live : Active k b) (u : Nat) :
   cases i <;> cases eq
   exact live.sources.files u _ atFile
 
-private theorem importedValue {name x} (live : Active k b)
-    (run : (Check.givenConst name).run b = .ok (x,z)) :
-    z = b ∧ Good (k.home x.2) x.1 := by
-  unfold Check.givenConst at run
-  simp only [Check.unit,StateT.run_bind,StateT.run_get,pure_bind,StateT.run_pure] at run
-  split at run
-  · obtain ⟨y,t,loop,last⟩ := bindRun run
-    rename_i imp parent used
-    have source := Good.givens (Good.fromUse (live.sources.used b.cur _ used))
-    have saved : t = b ∧ ∀ r, y.1 = some r → Good (k.home r.2) r.1 := by
-      refine readLoop loop (fun y => ∀ r, y.1 = some r → Good (k.home r.2) r.1) (by simp) ?_
-      intro g mem a v s _ step
-      cases g with
-      | type => cases step; exact ⟨rfl,by simp⟩
-      | const =>
-        dsimp only at step
-        split at step
-        · cases step
-          refine ⟨rfl,?_⟩
-          intro r eq
-          cases eq
-          exact Good.valGiven (source _ mem)
-        · cases step; exact ⟨rfl,by simp⟩
-    split at last
-    · cases last; exact ⟨saved.1,saved.2 _ (by assumption)⟩
-    · contradiction
-  · contradiction
+private theorem importedValue {name x}
+    (run : (Check.givenConst name).run b = .ok (x,z)) : z = b := by
+  have read : Lexical.Keeps (fun s => s = b) (Check.givenConst name) := by
+    unfold Check.givenConst Check.unit
+    walk_type_path
+  exact read rfl run
 
 set_option maxHeartbeats 1800000 in
-/-- Each constant keeps the unit of its declared type and the possibly
-different unit of its assignment. Sorting the dependencies changes
-neither source, and installing the rows preserves the recording. -/
+/-- Declaring a constant retains the unit of its type. The value
+is checked separately at its scheduled assignment visit. -/
 theorem preliminaryConsts (ok : Passive pol) :
     Walks pol k (Check.declareConsts false) := by
   intro s x t run live
@@ -2836,18 +2814,12 @@ theorem preliminaryConsts (ok : Passive pol) :
   unfold Check.declareConsts at run
   rw [StateT.run_bind,StateT.run_get,pure_bind] at run
   obtain ⟨given,a,inputs,rest⟩ := bindRun run
-  have model : a = s ∧ Good (quiet k.key) given := by
-    refine readLoop inputs (Good (quiet k.key)) Good.nil ?_
-    intro entry mem _ _ _ old one
+  have eq : a = s := by
+    refine (readLoop inputs (fun _ => True) trivial ?_).1
+    intro entry _ _ _ _ _ one
     dsimp only at one
-    split at one
-    · split at one <;> try contradiction
-      split at one <;> try contradiction
-      split at one <;> try contradiction
-      cases one
-      exact ⟨rfl,Good.append old (Good.cons ⟨trivial,live.sources.model _ mem⟩ Good.nil)⟩
-    · cases one; exact ⟨rfl,old⟩
-  obtain ⟨eq,model⟩ := model
+    repeat' first | split at one | contradiction | cases one
+    all_goals exact ⟨rfl,trivial⟩
   subst a
   obtain ⟨defs,b,rows,rest⟩ := bindRun rest
   have collected : b = s ∧ Good (quiet k.key) defs := by
@@ -2872,16 +2844,11 @@ theorem preliminaryConsts (ok : Passive pol) :
         split at one
         case' isTrue =>
           obtain ⟨_,inner,imported,rest⟩ := bindRun one
-          have atUnit : Active {k with mode.cur := u} {s with cur := u} := by
-            refine ⟨live.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,?_⟩
-            change {Mode.ofState s with cur := u} = _
-            rw [live.mode]
-          obtain ⟨same,parent⟩ := importedValue atUnit imported
+          have same := importedValue imported
           subst inner
           clear one
           have one := rest
         case' isFalse =>
-          have zero : u = 0 := by simpa using (show ¬(u != 0) = true from by assumption)
           split at one
           case h_2 =>
             obtain ⟨_,_,_,rest⟩ := bindRun one
@@ -2889,11 +2856,7 @@ theorem preliminaryConsts (ok : Passive pol) :
             split at err <;> contradiction
       all_goals
         cases one
-        refine ⟨rfl,Good.arrayPush prev ⟨trivial,Good.putConst source (Good.some ?_)⟩⟩
-        first
-        | exact Good.defined source _ (by assumption)
-        | exact parent
-        | rw [zero]; exact Good.lookup model _ (by assumption)
+        exact ⟨rfl,Good.arrayPush prev ⟨trivial,Good.putConst source⟩⟩
     obtain ⟨rfl,filled⟩ := added
     exact ⟨rfl,Good.appendArray old filled⟩
   obtain ⟨rfl,defsGood⟩ := collected
