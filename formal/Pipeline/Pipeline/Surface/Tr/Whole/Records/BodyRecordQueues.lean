@@ -62,16 +62,8 @@ expansion. The selected body was checked after the source pattern. -/
 theorem QueueAt.origins {seen}
     (runs : ArmRuns d t state s u seen xs z)
     (path : QueueAt cx t input n xs k queue) :
-    ∀ arm ∈ queue, Origin d t state u xs arm := by
-  induction path with
-  | start => exact runs.origins
-  | expand _ ih =>
-    intro arm mem
-    rcases List.mem_append.mp mem with head | tail
-    · obtain ⟨q,h,rfl⟩ := List.mem_map.mp head
-      exact .expand (ih _ (.head _)) h
-    exact ih arm (List.mem_cons_of_mem _ tail)
-  | next _ _ _ _ ih => exact fun arm mem => ih arm (List.mem_cons_of_mem _ mem)
+    ∀ arm ∈ queue, Origin d t state u xs arm :=
+  fun arm mem => (path.leaf arm mem).origin runs
 
 /-- Supply the ordered branch argument of both step dispatch theorems.
 Their branch parameter ranges over runs of the arm loop. The body

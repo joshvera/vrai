@@ -3203,6 +3203,18 @@ example {step : Bool} {sc : BodyLimits.ScanCx} {depth n : Nat}
       (.expand (ps := [q,sub]) (s := outer) (.source (.head _)) (by simp [sub])) (by simp)
   simpa only [miss] using leaf.pathRole ok
 
+-- After a conditional prefix, the original scan still checks the
+-- constructor index at the head of the remaining queue.
+example {Φ : TypedTLA.FnTyEnv} {σ : TypedTLA.Ty} {input : Open Φ σ}
+    {c : Cx} {sc : BodyLimits.ScanCx} {step : Bool} {t : Check.Ty}
+    {xs rest : Arms} {n k depth i : Nat} {p : _root_.Surface.Path}
+    {s loc pos : Span} {body : SExpr} {name fs}
+    (path : QueueAt c t input n xs (k+1) (.mk (.mk (.path p) loc) body pos :: rest))
+    (ok : (BodyLayout.ArmPlan.plan sc s step t n xs).run depth sc step t = .ok ())
+    (hit : sc.toCx.lookupCtor t p = some (i,name,fs)) :
+    BodyLimits.roleAgrees sc.toCx loc t (.ctor t i) = true := by
+  simpa only [hit] using (path.leaf _ (.head _)).pathRole ok
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4826,6 +4838,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``valuePayloadCount, ``scannedCtors, ``ProbeAt.planPrefix,
     ``scannedReplay,
     ``ArmLeaf.replayed, ``ArmLeaf.pathRole,
+    ``QueueAt.leaf,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,
     ``ValueEntry.matchScan, ``stepMatchScan,

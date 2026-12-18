@@ -3393,6 +3393,14 @@ the first recorded role at that pattern's span, including the owner
 and index in the constructor case. The control follows a second
 alternative into a nested disjunction.
 
+## Checkpoint 342
+
+`QueueAt.leaf` retains the source arm through each expansion and
+conditional tail. Value branches and action origins now use this
+single induction. The same evidence gives role agreement for the
+constructor at any reached path head, with the original plan budget
+independent of the current queue budget.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
