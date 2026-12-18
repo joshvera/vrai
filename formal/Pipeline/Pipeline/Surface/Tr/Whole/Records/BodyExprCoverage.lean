@@ -202,6 +202,11 @@ inductive DirectParent (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat) :
       (pos : RowPosition d b ps (mapWants w).1 (mapWants w).2 j a e t)
       (same : BodyStmt.caller c = BodyStmt.caller outer) :
       DirectParent rs c d a e t
+  | terminalElse {e yes other sp w n b u hint y a t result}
+      (parent : ValuePath rs c (d+4) b (.mk (.if_ e yes (some other)) sp) w n)
+      (first : IfFirst d b w e yes other u hint y) (stop : FinalElse other)
+      (pos : ElsePosition d b w yes other u hint y a t result) :
+      DirectParent rs c d a (ifElse other) t
   | ifGuard {e yes other sp w n b a hint v u}
       (parent : ValuePath rs c (d+4) b (.mk (.if_ e yes (some other)) sp) w n)
       (start : IfPrefix d b w e yes other a hint)
@@ -1348,6 +1353,50 @@ theorem ElsePosition.keep {y t result post mode i}
     obtain ⟨saved,snap⟩ := slot.keep ready onEntry paid run
     exact ⟨terminalClose close saved,snap⟩
 
+/-- The source walk also visits the empty block wrapper when present.
+The shared chain budget still pays for the exact tail checked by ifElse. -/
+theorem Anchored.terminalElse {y t result}
+    (parent : Anchored rs c (d+4) b (.mk (.if_ e yes (some other)) sp) w)
+    (first : IfFirst d b w e yes other u hint y) (stop : FinalElse other)
+    (pos : ElsePosition d b w yes other u hint y a t result) :
+    Enclosed rs c d a (ifElse other) t := by
+  obtain ⟨_,run,_⟩ := pos.checked first
+  refine parent.descend (fun _ => ⟨_,_,run⟩) ?_
+  intro full f post slot
+  have chain : Chain other [] [] (ifElse other) := .last stop
+  have budget (n : Nat) : Cost f.sp (walk n (.expr other))
+      (count f.sp (.expr (ifElse other))) := by
+    simpa [stamp,parts] using chain.cost f.sp n
+  have paid (n : Nat) : Cost f.sp (walk n (.expr other)) 1 :=
+    (budget n).weaker (countPositive slot.cost)
+  apply encloseEither full (sites := fun n => do
+      walk n (.expr e)
+      walk n (.block yes)
+      walk n (.expr other))
+    (by rintro (_|i) s out miss <;> cases miss <;> rfl) (fun _ => rfl)
+    (fun n => Cost.seq growsVisit (Cost.seq growsVisit (paid n)))
+  intro n m v z h active room body
+  obtain ⟨test,branches⟩ := room.split growsVisit (Cost.seq growsVisit (paid n))
+  obtain ⟨head,alt⟩ := branches.split growsVisit (paid n)
+  obtain ⟨_,inside⟩ := countRoom (alt.bound (budget n))
+  exact pos.keep first stop slot h active (test.none growsVisit) (head.none growsVisit) inside body
+
+theorem DirectParent.fallback {y t result}
+    (parent : ValuePath rs c (d+4) b (.mk (.if_ e yes (some other)) sp) w n)
+    (first : IfFirst d b w e yes other u hint y) (direct : DirectElse other)
+    (pos : ElsePosition d b w yes other u hint y a t result) :
+    DirectParent rs c d a other t := by
+  have edge := DirectParent.terminalElse parent first direct.1 pos
+  rwa [direct.2] at edge
+
+theorem DirectParent.ifElseTail {y t result p q tail}
+    (parent : ValuePath rs c (d+4) b
+      (.mk (.if_ e yes (some (.mk (.block (.mk [] tail p)) q))) sp) w n)
+    (first : IfFirst d b w e yes (.mk (.block (.mk [] tail p)) q) u hint y)
+    (pos : ElsePosition d b w yes (.mk (.block (.mk [] tail p)) q) u hint y a t result) :
+    DirectParent rs c d a tail t :=
+  .terminalElse parent first (by intro _ _ _ eq; cases eq) pos
+
 end Conditionals
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
@@ -1371,6 +1420,8 @@ theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d
     exact gap.missing ((gap.parents (by omega) parent).memberContainer order).anchored
   | mapElement parent pos same =>
     exact gap.missing (((gap.parents (by omega) parent).mapElement pos).scope same).anchored
+  | terminalElse parent first stop pos =>
+    exact gap.missing ((gap.parents (by omega) parent).terminalElse first stop pos).anchored
   | ifGuard parent start guard =>
     exact gap.missing ((gap.parents (by omega) parent).ifGuard start guard).anchored
   | seqFilter parent enter scope =>
