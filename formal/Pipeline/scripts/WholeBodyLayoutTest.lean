@@ -1022,6 +1022,15 @@ open _root_.Surface in
       throw <| IO.userError "wrong missing-scrutinee diagnostic"
   IO.println "Checked ordered match inference and scrutinee deletion in both endpoint tables"
 
+/-- A stored or derived field may itself return the record that
+supplies the indexed sequence. Each receiver keeps its own visit. -/
+theorem endpointFieldInputs {c key d b z v x f g i s t loc}
+    (run : EndpointRun c key (.mk (.index
+      (.mk (.field (.mk (.field x f) s) g) t) i) loc) d b z v) :
+    CheckedValue c x ∧ CheckedValue c (.mk (.field x f) s) ∧ CheckedValue c i := by
+  obtain ⟨base,idx⟩ := run.value.indexPair
+  exact ⟨base.field.field.checked,base.field.checked,idx.checked⟩
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -1213,6 +1222,7 @@ open _root_.Surface in
     ``ValueArms.Steps.endpoints, ``EndpointRegion.matchVisits, ``EndpointValue.matching,
     ``EndpointRegion.inferredType, ``PatternKnown.narrowed, ``EndpointPatternGap.excludes,
     ``EndpointRegion.matchGap, ``EndpointValue.matchPath, ``endpointMatchInputs, ``endpointScalarArms,
+    ``EndpointRegion.receiver, ``EndpointValue.field, ``EndpointValue.fieldPath, ``endpointFieldInputs,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
