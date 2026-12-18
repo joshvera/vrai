@@ -264,6 +264,26 @@ and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
 
+### Checkpoints 254 and 255, converted getter scans
+
+`ScanTrace.resolvedField` subtracts the conversion charge before
+dispatch. For a converted visit with fuel `n+2`, the marked field
+has `n+1` and both the receiver and inline call have `n`. For an
+ordinary visit with `n+1`, both also have `n`.
+
+`GetterSite` packages the receiver check, resolution write, layout,
+registered function and matching scan for either branch. The receiver
+scan can now have less fuel than the parent visit minus one. The
+self and local path proofs use that exact scan. The records lane's
+`ValueScan.scanCx` preserves the original self scan when translation
+installs a marker.
+
+`BodyUse.markedFields` reduces a resolved converted field to
+`PendingCall` under the marker. In `effectiveMeet` this leaves the
+computed receiver and the inline call, along with the other unhandled
+forms. The ordinary case still needs only inlining in `derivedField`.
+There are 15 open obligations.
+
 ### Checkpoint 253, caller markers on direct getter operands
 
 `BodyUse.directGetter` reads self and local path receivers with the

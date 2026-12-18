@@ -119,6 +119,19 @@ theorem ScanTrace.resolvedField {name k}
   rw [← show n+1 - BodyLimits.Failure.charge q s - 1 = k by rw [left,Nat.succ_sub_one]]
   exact ⟨j,q,same,close _ _ _ child,call⟩
 
+/-- Both dispatch paths use the checker's receiver and name write.
+The inline scan retains the context that visited that same receiver. -/
+structure GetterSite (c : Cx) (d : Nat) (b : St) (x : SExpr) (f : Ident) (v : V)
+    (z : St) (k id : Nat) (key : String) (ρ : Ty) : Prop where
+  child : ∃ base m, (Check.exprAt d x none).run b = .ok (base,m) ∧ base.ty = .def_ id ∧
+    (Check.noteRes f.span (.fn key)).run m = .ok ((),z)
+  layout : Front.lay c.st Front.layDepth (.def_ id) = some ρ
+  resolved : c.resAtRec c.unit f.span = some (.fn key)
+  method : c.derivedKey (.def_ id) f.text = some key
+  signature : ∃ ps, c.st.callables.get? key = some (.fn ps v.ty)
+  scanned : ∃ j, ∃ q : BodyLimits.ScanCx, q.toCx = c ∧ BodyLimits.Scanned j c k (.value x) ∧
+    BodyLimits.Failure.inlineCall j q k f.span key (some x) [] = .ok ()
+
 /-- Field translation reduces to evaluating the receiver and
 inlining the selected function at the scanner's exact budget. -/
 theorem BodyUse.getterTerm {k} {mark : Option (Nat × Nat × Nat)}
@@ -128,15 +141,7 @@ theorem BodyUse.getterTerm {k} {mark : Option (Nat × Nat × Nat)}
     (paid : n+1 - BodyLimits.Failure.charge c s = k+1)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (present : c.resAtRec c.unit f.span ≠ none)
-    (invoke : ∀ {id key ps ρ j} {q : BodyLimits.ScanCx},
-      (∃ base m, (Check.exprAt d x none).run b = .ok (base,m) ∧ base.ty = .def_ id ∧
-        (Check.noteRes f.span (.fn key)).run m = .ok ((),z)) →
-      Front.lay c.st Front.layDepth (.def_ id) = some ρ →
-      c.resAtRec c.unit f.span = some (.fn key) →
-      c.derivedKey (.def_ id) f.text = some key →
-      c.st.callables.get? key = some (.fn ps v.ty) →
-      q.toCx = c → BodyLimits.Scanned j c k (.value x) →
-      BodyLimits.Failure.inlineCall j q k f.span key (some x) [] = .ok () →
+    (invoke : ∀ {id key ρ}, GetterSite c d b x f v z k id key ρ →
       ∃ recv, tr k Φ Γ {c with met := mark} x = .ok ⟨ρ,recv⟩ ∧
         ∃ t, inlineFn k Φ Γ {c with met := mark} key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨τ,t⟩) :
     ∃ t, tr (k+1) Φ Γ {c with met := mark} (.mk (.field x f) s) = .ok ⟨τ,t⟩ := by
@@ -166,7 +171,8 @@ theorem BodyUse.getterTerm {k} {mark : Option (Nat × Nat × Nat)}
     have site := (BodyLimits.Failure.valueSite ok).1
     rw [eq] at site
     obtain ⟨ρ,layout⟩ := siteLayout site read
-    obtain ⟨recv,translated,done⟩ := invoke ⟨_,_,child,ty,note⟩ layout hit method sig same seen call
+    obtain ⟨recv,translated,done⟩ := invoke (id := owner) (key := key) (ρ := ρ)
+      ⟨⟨_,_,child,ty,note⟩,layout,hit,method,⟨_,sig⟩,⟨_,q,same,seen,call⟩⟩
     have visible : c.st.opaqueTys.contains owner = false := by
       rw [here.finalState,path.noOpaque]; rfl
     exact BodyStmt.Fields.derivedTerm (c := {c with met := mark}) skip read visible decl layout miss method
@@ -185,15 +191,15 @@ theorem cleanReceiverPath {p : _root_.Surface.Path} {j}
 
 /-- Carry the receiver's lookup through the receiver wrappers and
 the getter's subsequent resolution write at the field name. -/
-theorem VisitPath.receiverName {p : _root_.Surface.Path} {pos j name}
+theorem VisitPath.receiverName {p : _root_.Surface.Path} {pos j name fuel}
     (path : ValuePath rs c (d+3) b (.mk (.field (.mk (.path p) pos) f) s) w (n+1))
     (selected : BodyLimits.roots st = .ok rs) (finalState : c.st = st)
     (body : (Check.exprBodyAt (d+1) (.mk (.field (.mk (.path p) pos) f) s) w).run b =
       .ok (v,z))
     (write : (Check.noteRes p.span (.local_ name)).run b = .ok ((),a))
     (later : Pass.During a z) (same : BodyLayout.PathVisit.owner z = BodyLayout.PathVisit.owner a)
-    (scan : BodyLimits.Scanned j c n (.value (.mk (.path p) pos))) :
-    1 < n ∧ c.resAtRec c.unit p.span = some (.local_ name) := by
+    (scan : BodyLimits.Scanned j c fuel (.value (.mk (.path p) pos))) :
+    1 < fuel ∧ c.resAtRec c.unit p.span = some (.local_ name) := by
   obtain ⟨room,clean⟩ := cleanReceiverPath scan
   have post : Pass.During a c.st := by
     rw [finalState]
@@ -241,9 +247,9 @@ theorem getterSelfScan {j ρ}
 /-- Read direct receivers in the enclosing lexical frame, with
 the receiver's own scan budget and lookup address. The caller's
 conversion marker changes neither the binding nor the resolution. -/
-theorem BodyUse.directGetter {Φ : FnTyEnv} {Γ : TyEnv} {result out j} {τ ρ : Ty}
+theorem BodyUse.directGetter {Φ : FnTyEnv} {Γ : TyEnv} {result out j parent} {τ ρ : Ty}
     {mark : Option (Nat × Nat × Nat)}
-    (here : BodyUse rs (d+1) b (.mk (.field x f) s) w v z result out (n+1) Φ Γ c τ)
+    (here : BodyUse rs (d+1) b (.mk (.field x f) s) w v z result out (parent+1) Φ Γ c τ)
     (child : (Check.exprAt d x none).run b = .ok (y,a))
     (note : (Check.noteRes f.span (.fn key)).run a = .ok ((),z))
     (layout : Front.lay c.st Front.layDepth y.ty = some ρ)
@@ -286,9 +292,9 @@ theorem BodyUse.directGetter {Φ : FnTyEnv} {Γ : TyEnv} {result out j} {τ ρ :
 
 /-- Inlining consumes the exact translated receiver. The remaining
 receiver premise applies only outside the two direct forms. -/
-theorem BodyUse.getterArguments {Φ : FnTyEnv} {Γ : TyEnv} {result out j} {τ ρ : Ty}
+theorem BodyUse.getterArguments {Φ : FnTyEnv} {Γ : TyEnv} {result out j parent} {τ ρ : Ty}
     {mark : Option (Nat × Nat × Nat)}
-    (here : BodyUse rs (d+1) b (.mk (.field x f) s) w v z result out (n+1) Φ Γ c τ)
+    (here : BodyUse rs (d+1) b (.mk (.field x f) s) w v z result out (parent+1) Φ Γ c τ)
     (base : ∃ y a, (Check.exprAt d x none).run b = .ok (y,a) ∧ y.ty = .def_ id ∧
       (Check.noteRes f.span (.fn key)).run a = .ok ((),z))
     (layout : Front.lay c.st Front.layDepth (.def_ id) = some ρ)
@@ -307,6 +313,35 @@ theorem BodyUse.getterArguments {Φ : FnTyEnv} {Γ : TyEnv} {result out j} {τ �
   obtain ⟨recv,term⟩ := value
   exact ⟨recv,term,rest.invoke recv term⟩
 
+
+/-- A resolved, converted field needs only the pending call. It uses
+one step for conversion and one for dispatch. A stored field or other
+syntax still needs its own translation under the installed marker. -/
+theorem BodyUse.markedFields {Φ : FnTyEnv} {Γ : TyEnv} {result out dst kind} {τ : Ty}
+    (here : BodyUse rs (d+1) b (.mk kind s) w v z result out (n+2) Φ Γ c τ)
+    (trace : ScanTrace rs c) (want : c.wantAtRec c.unit s = some dst)
+    (rest :
+      let marked := {c with met := some (c.unit,s.lo,s.hi)}
+      let raw := ∃ t, tr (n+1) Φ Γ marked (.mk kind s) = .ok ⟨τ,t⟩
+      match kind with
+      | .field x f =>
+        if c.resAtRec c.unit f.span = none then raw else
+          ∀ {id key ρ}, GetterSite c d b x f v z n id key ρ →
+            c.wantAtRec c.unit x.sp = none → BodyRecords.PendingCall Φ Γ marked b n x key ρ τ
+      | _ => raw) :
+    ∃ t, tr (n+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk kind s) = .ok ⟨τ,t⟩ := by
+  dsimp only at rest
+  split at rest
+  · split at rest
+    · exact rest
+    rename_i here present
+    refine here.getterTerm (k := n) (mark := some (c.unit,s.lo,s.hi)) trace
+      (by simp [BodyLimits.Failure.charge,want]) (.inr rfl) present ?_
+    intro id key ρ site
+    obtain ⟨_,_,_,seen,_⟩ := site.scanned
+    exact here.getterArguments (mark := some (c.unit,s.lo,s.hi)) site.child site.layout seen
+      (rest site)
+  · exact rest
 
 /-- The records lane's pending call uses its own Visit. The expression
 induction has both full and inner checks, so use its smaller checked
