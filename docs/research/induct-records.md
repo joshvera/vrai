@@ -2959,6 +2959,10 @@ tupleRemaining recovers the budget after any recorded conversion and proves the 
 
 ValueEntry identifies a plain or converted descent by the recorded destination. The element edge uses that evidence to charge the parent, preserving the actual prefix run, expected type and child state in both cases. The control follows the second element of a converted pair.
 
+## Checkpoint 283
+
+The same induction over BodyExpr.Items now translates every suffix in its actual caller context. ValueEntry.charge removes the recorded charge from the local scan independently of the expression path, keeping their original slack.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -311,6 +311,11 @@ private theorem writtenValue {owner args fs base} {f : Ident}
     simp [valueBudget,BodyLimits.Failure.charge,no] at eq
     exact ⟨k,by omega,(job _ _ _).mp child⟩
 
+theorem ValueEntry.charge {mark fee} (entry : ValueEntry c s mark fee) :
+    BodyLimits.Failure.charge c s = fee := by
+  cases entry with
+  | plain h | marked h => simp [BodyLimits.Failure.charge,h]
+
 theorem tupleRemaining {xs : List SExpr}
     (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.tuple xs) s))) :
     let budget := n - BodyLimits.Failure.charge c s
@@ -446,10 +451,7 @@ theorem ValuePath.scanned (selected : BodyLimits.roots st = .ok rs)
     refine descend parent ?_
     intro j m scan
     obtain ⟨k,paid,child⟩ := (tupleRemaining scan).2 (tuplePosition pos)
-    have cost : BodyLimits.Failure.charge c s = fee := by
-      cases entry with
-      | plain h | marked h => simp [BodyLimits.Failure.charge,h]
-    rw [cost] at paid
+    rw [entry.charge] at paid
     exact ⟨k,by omega,child⟩
 
 /-- For a match neither bypass is possible. Keep the scrutinee's

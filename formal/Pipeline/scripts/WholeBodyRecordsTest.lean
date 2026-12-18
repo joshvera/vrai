@@ -2516,6 +2516,19 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
     StateT.run_pure,pure_bind]
   rfl
 
+-- The third element uses the remaining budget after conversion
+-- even though the caller has already installed the new marker.
+example {d n c s x y z dst}
+    (scan : BodyLimits.Scanned (d+1) (ValueScan.scanCx c) (n+5)
+      (.value (.mk (.tuple [x,y,z]) s)))
+    (hit : c.wantAtRec c.unit s = some dst) :
+    BodyLimits.Scanned d (ValueScan.scanCx {c with met := some (c.unit,s.lo,s.hi)})
+      n (.value z) := by
+  obtain ⟨k,cost,child⟩ := ((ValueEntry.marked hit).tupleBudget (n := n+4) scan).2
+    (e := z) (i := 2) (List.mk_mem_zipIdx_iff_getElem?.mpr rfl)
+  have eq : k = n := by omega
+  exact eq ▸ child
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4170,6 +4183,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.operandRead, ``Visit.operand, ``Visit.rawLayout, ``scannedComponent,
     ``scannedValueSite, ``tupleBudget, ``tuplePosition, ``scannedTuple, ``scannedBool,
     ``tupleRemaining,
+    ``ValueEntry.charge, ``ValueEntry.tupleBudget,
     ``ScanCases.translate, ``ScanCases.atValue, ``ScanCases.atMatch,
     ``fieldRun, ``fieldValue, ``scannedField,
     ``fieldResolution,
