@@ -726,6 +726,53 @@ theorem ifGuard {yes other hint} (selected : roots st = .ok rs)
     (path.anchored.ifGuard start run) run (τ := .bool) (saved.expectedLayout.trans rfl)
     (by intro lit; cases lit) (branch plain).guard
 
+/-- The pattern environment can differ from the scrutinee's context.
+Move the selected row's scan by caller agreement alone. -/
+theorem arm {v t σ original u m hint cx j k r out}
+    (selected : roots st = .ok rs)
+    (path : ValuePath rs c (i+3) b (.mk (.match_ x arms) s) w (n+1))
+    (plain : c.wantAtRec c.unit s = none)
+    (child : (Check.exprAt i x none).run b = .ok (y,a))
+    (schedule : ArmSchedule i arms y.ty s a w v z)
+    (recorded : c.checkTy x.sp = .ok t) (input : Front.lay c.st Front.layDepth t = some σ)
+    (row : RowAt i arms y.ty v.ty a w original e u m hint)
+    (scope : ArmContext c t σ arms original e (k+1) cx)
+    (scanned : AtTypeScan j c (k+1) e ∧ k+1 < n)
+    (checked : (Check.exprAt i e hint).run m = .ok (r,out))
+    (layout : Front.lay st Front.layDepth r.ty = some τ) (visit : ¬ BVLiteral τ e) :
+    VisitScan cx k e := by
+  have same : scanCx cx = scanCx c := by unfold scanCx; rw [scope.sameCaller]
+  have pass := canonicalExpected.mpr scanned.1
+  rw [← same] at pass
+  exact checkedChild (n := k+1) selected
+    (.arm path plain child schedule recorded input row scope scanned checked layout visit)
+    ((path.anchored.arm child row).scope scope.sameCaller) checked layout visit
+    (canonicalExpected.mp pass)
+
+private theorem tupleIndex {xs ws t m} (pos : Element i b xs ws n a e t m) :
+    ∃ j, xs[j]? = some e ∧ m = n-1-j := by
+  induction pos with
+  | here => exact ⟨0,rfl,by omega⟩
+  | later _ _ ih =>
+    obtain ⟨j,found,cost⟩ := ih
+    exact ⟨j+1,by simpa using found,by omega⟩
+
+open BodyLayout (CollectionLiteral valueBudget)
+
+theorem item {xs ws t m}
+    (seen : VisitScan c (n+1) (.mk (.tuple xs) s))
+    (plain : c.wantAtRec c.unit s = none)
+    (pos : Element i b xs ws n a e t m) : VisitScan c m e := by
+  obtain ⟨j,scan⟩ := seen.composite (by intro lit; cases lit)
+  obtain ⟨k,found,cost⟩ := tupleIndex pos
+  have row : (e,k) ∈ xs.zipIdx := List.mk_mem_zipIdx_iff_getElem?.mpr (by simp [found])
+  obtain ⟨q,same,job,_,_⟩ := BodyRecords.contextOf c
+  have pass := (job _ _ _).mpr scan
+  have room : valueBudget q (n+1) s = n := by simp [valueBudget,Failure.charge,same,plain]
+  refine .value ((job j _ _).mp ?_)
+  rw [cost,← room]
+  exact (CollectionLiteral.Entry.item (shape := .tuple) row).passes (d := j) pass
+
 end Edges
 
 end VisitScan
