@@ -259,6 +259,28 @@ destination takes two steps, then the conversion and receiver one each. -/
       | throw <| IO.userError "an incomplete initializer checked as a value"
   IO.println "Checked incomplete initializer exclusions"
 
+#eval show IO Unit from do
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  for bits in [false,true] do
+    let x : SExpr := .mk (if bits then .bitVec "1i8" else .bool true) ⟨71,75⟩
+    let e : SExpr := .mk (.unary .not x) ⟨70,75⟩
+    let .ok (_,st) := (Check.exprAt 12 e none).run start
+      | throw <| IO.userError "not failed before scanning"
+    let c := Cx.forCall st 0 "test" "test"
+    let a : BodyLimits.ScanCx := ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some start⟩
+    let scan := BodyLimits.Failure.visit 1000 a 3 (.value e)
+    if bits then
+      let .error ⟨.limit .bitNot,_,_,_,_⟩ := scan
+        | throw <| IO.userError "bit-vector not escaped its scanner limit"
+    else
+      let .ok () := scan | throw <| IO.userError "Boolean not rejected at three fuel"
+      let .ok ⟨.bool,term⟩ := tr 3 .empty (fun _ => none) c e
+        | throw <| IO.userError "Boolean not failed at three fuel"
+      let .ok (.bool false) := TypedTLA.evalM elabCfg .empty (fun _ => none) term.e
+        | throw <| IO.userError "not true did not evaluate to false"
+  IO.println "Checked Boolean negation and the bit-vector not limit"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -275,6 +297,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.StmtPath.entryFresh, ``BodyStmt.EntrySpace.extend, ``BodyStmt.rowTerms, ``BodyStmt.rhsMap,
   ``BodyStmt.rhsRange,
   ``BodyStmt.checkedRhsForm,
+  ``BodyStmt.rhsNot,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

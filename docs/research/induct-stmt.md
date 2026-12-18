@@ -544,6 +544,11 @@ prove the duplicate-key semantics for all maps.
 gives both endpoints the same translation budget and threads the
 lower bound’s checker state into the upper check. The controls evaluate
 both inclusive and exclusive endpoints.
+[`rhsNot`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtUnary.lean)
+derives the Boolean input and result layouts from the checked operand
+and scan. A bit-vector operand requires survival of its recorded type
+to contradict the successful scan. The Boolean child still needs its
+expected-type translation.
 `checkedRhsForm` excludes `BodyLayout.NonValue` (including an `if`
 without an `else`) and generic paths without a member. The other
 non-leaves still need their value translation. When a recorded
