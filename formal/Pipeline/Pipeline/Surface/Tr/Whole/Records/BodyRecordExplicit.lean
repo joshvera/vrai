@@ -328,4 +328,30 @@ theorem Visit.firstEntry {σ : Ty}
   split at layout <;> cases layout
   assumption
 
+/-- Each field spends the same four units, independently of the
+number of earlier writes. Only its checker input depends on the prefix. -/
+theorem ExplicitSite.visit {σ : Ty} {j : Nat}
+    (site : ExplicitSite d depth k c a m fs gs f g x e)
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none)
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs) (finish : RowFinish d id fs gs m base mid)
+    (layout : c.lay g.ty = .ok σ) (room : j+4 ≤ fuel)
+    (scan : Scanned depth (scanCx c) j (.value e)) :
+    ∃ i u r q v z, d = i+2 ∧ Visit rs i u e (some g.ty) r q v z (fuel-4) Γ c σ := by
+  obtain ⟨u,v,z,field,frame,expr⟩ := site.indexed here ty start decl finish
+  have path : ValuePath rs Γ c d u e (some g.ty) (fuel-4) := by
+    refine .written ?_ plain field
+    rw [Nat.sub_add_cancel (by omega : 4 ≤ fuel)]
+    exact here.path
+  obtain ⟨i,r,q,rfl,trace⟩ := BodyExpr.traceExpr expr
+  obtain ⟨z',inner,expected,_⟩ := trace.continuation
+  obtain ⟨sc,same,pass,_⟩ := contextOf (scanCx c)
+  refine ⟨i,u,r,q,v,z,rfl,here.checked,here.clear,path,frame,here.finalState,
+    scannedValueSite same ((pass _ _ _).mpr scan),trace.body,⟨z',inner,expected⟩,expr,?_⟩
+  rw [trace.expectedLayout,← here.finalState]
+  rw [Cx.lay] at layout
+  split at layout <;> cases layout
+  assumption
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordRowChecks
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordArmSites
 
 /-! F0019, #440. Bounds at the input of a checked value, before
@@ -59,6 +60,38 @@ private theorem tupleIndex {xs : List SExpr} {k : Extent}
     · exact Good.listMap (fun _ _ => trivial) fun _ _ => Good.none
   · exact Good.listMap (fun _ _ => trivial) fun _ _ => Good.none
 
+private theorem prefixIndex {fs gs} (rows : RowChecks d fs b gs z)
+    (valid : State (extent b) b) (fields : Good (extent b) fs) :
+    extent b ≤ extent z ∧ State (extent z) z := by
+  induction rows with
+  | nil => exact ⟨Extent.refl _,valid⟩
+  | cons lookup checked _ ih =>
+    have good := Good.some (Good.field (fields _ (List.mem_of_find?_eq_some lookup)))
+    cases checked with
+    | explicit expr =>
+      obtain ⟨le,ok,_⟩ := (step d).exprAt _ _ good (Extent.refl _) valid expr
+      obtain ⟨more,last⟩ := ih ok (Bound.more le fields)
+      exact ⟨Extent.trans le more,last⟩
+    | shorthand path _ =>
+      obtain ⟨le,ok,_⟩ := (step d).pathExprAt _ _ good (Extent.refl _) valid path
+      obtain ⟨more,last⟩ := ih ok (Bound.more le fields)
+      exact ⟨Extent.trans le more,last⟩
+
+private theorem writtenIndex {p args gs base s x g}
+    (field : WrittenField d b p args gs base s want z x e g)
+    (valid : State (extent b) b) :
+    State (extent z) z ∧ Good (extent z) (some g.ty) := by
+  obtain @⟨_,_,a,fs,_,_,_,_,_,id,_,_,start,decl,_,earlier,lookup,_,_,_⟩ := field
+  have first : State (extent a) a := by
+    rcases start with rfl | ⟨_,_,_,_,_,_,run⟩
+    · exact valid
+    exact ((step d).instGenericAt _ _ _ (Extent.refl _) valid run).2.1
+  have kind := Good.kind (Good.arrayBang (i := id) first.types (by checker_index))
+  rw [decl] at kind
+  have fields := Good.records kind
+  obtain ⟨le,after⟩ := prefixIndex earlier first fields
+  exact ⟨after,Good.some (Bound.more le (Good.field (fields _ (List.mem_of_find?_eq_some lookup))))⟩
+
 theorem ValuePath.index (path : ValuePath rs Γ c d b e want n)
     (selected : BodyLimits.roots st = .ok rs) :
     State (extent b) b ∧ Good (extent b) want := by
@@ -74,6 +107,7 @@ theorem ValuePath.index (path : ValuePath rs Γ c d b e want n)
       optMap (fun _ _ => trivial) fun _ _ => (step i).tyAt _
     exact (ok (Extent.refl _) (atStatement selected site).1 annotation).2
   | scrutinee _ _ ih | field _ _ _ ih | component _ _ ih => exact ⟨ih.1,Good.none⟩
+  | written _ _ field ih => exact writtenIndex field ih.1
   | firstField _ _ record _ lookup ih =>
     have row := ih.1.types _ (Array.mem_toList_iff.mpr (Array.mem_of_getElem? record))
     have fields := Good.records (Good.kind row)

@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordVisit
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueRead
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCases
@@ -176,32 +177,31 @@ theorem fieldValue {f}
   rw [← Nat.sub_zero n,← free same plain]
   exact passed
 
-private theorem firstFieldValue {owner f fs}
+open BodyLayout in
+private theorem writtenValue {owner args fs base} {f : Ident}
     (scan : Scanned (d+1) (scanCx c) n
-      (.value (.mk (.struct owner [] ((f,some e)::fs) none) s)))
-    (plain : c.wantAtRec c.unit s = none) (regular : immediate c e = false) :
+      (.value (.mk (.struct owner args fs base) s)))
+    (plain : c.wantAtRec c.unit s = none) (mem : (f,some e) ∈ fs)
+    (regular : immediate c e = false) :
     ∃ k, n = k+4 ∧ Scanned d (scanCx c) k (.value e) := by
   obtain ⟨a,same,job,_⟩ := contextOf (scanCx c)
   have ok := (job _ _ _).mpr scan
-  obtain ⟨_,_,rest⟩ := splitRun ok
-  obtain ⟨_,_,passed⟩ := splitRun rest
-  have no : a.wantAtRec a.unit s = none := by rw [same]; exact plain
-  simp only [_root_.Surface.Expr.k,_root_.Surface.Expr.sp,no,Option.isSome_none,
-    Bool.false_eq_true,↓reduceIte,Nat.sub_zero] at passed
-  conv at passed => lhs; whnf
+  obtain ⟨clean,room⟩ := BodyLimits.Failure.valueSite ok
+  have passed := ok
+  rw [RecordVisit.valueRun (s := s) clean room,RecordVisit.run] at passed
   split at passed <;> try contradiction
-  simp only [] at passed
+  rename_i t read
   split at passed <;> try contradiction
-  obtain ⟨decl,_,rows⟩ := splitRun passed
-  obtain ⟨_,_,rows⟩ := splitRun rows
-  obtain ⟨_,loop,_⟩ := splitRun rows
-  rw [List.forIn_cons] at loop
-  obtain ⟨_,head,_⟩ := splitRun loop
-  split at head <;> try contradiction
-  obtain ⟨_,dest,_⟩ := splitRun head
-  obtain ⟨k,eq,child⟩ := destinationValue (d := d) (a := a) (e := e) dest
-    (by rw [same]; exact regular)
-  exact ⟨k,by omega,(job _ _ _).mp child⟩
+  obtain ⟨decl,found,_⟩ := splitRun passed
+  cases hit : decl.find? (·.name == f.text) with
+  | none => exact False.elim (RecordVisit.Issue.rejects (.field read found mem (.absent hit)) ok)
+  | some g =>
+    have dest := RecordVisit.Edge.passes (.field read found mem (.explicit hit)) ok
+    obtain ⟨k,eq,child⟩ := destinationValue (d := d) (a := a) (e := e) (t := g.ty)
+      (n := valueBudget a n s - 1) dest (by rw [same]; exact regular)
+    have no : a.wantAtRec a.unit s = none := by rw [same]; exact plain
+    simp [valueBudget,BodyLimits.Failure.charge,no] at eq
+    exact ⟨k,by omega,(job _ _ _).mp child⟩
 
 theorem tupleBudget {xs : List SExpr}
     (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.tuple xs) s)))
@@ -276,8 +276,12 @@ theorem ValuePath.scanned (selected : BodyLimits.roots st = .ok rs)
     exact descend (ih (notImmediate trivial) rfl) (fun scan => fieldValue scan plain stored regular)
   | component _ plain ih =>
     exact descend (ih (notImmediate trivial) rfl) (fun scan => componentValue scan plain regular)
+  | written _ plain field ih =>
+    obtain ⟨_,_,_,_,rfl,_,_,_,_,_⟩ := field
+    exact descend (ih (notImmediate trivial) rfl)
+      (fun scan => writtenValue scan plain (List.mem_append_right _ (.head _)) regular)
   | firstField _ plain _ _ _ ih =>
-    exact descend (ih (notImmediate trivial) rfl) (fun scan => firstFieldValue scan plain regular)
+    exact descend (ih (notImmediate trivial) rfl) (fun scan => writtenValue scan plain (.head _) regular)
   | element _ plain pos _ ih =>
     apply descend (cost := 2+_) _ (fun scan => (tupleBudget scan plain).2 (tuplePosition pos))
     rw [← Nat.add_assoc]

@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordRowChecks
 import Pipeline.Surface.Tr.Whole.Records.BodyDispatch
 import Pipeline.Surface.Tr.Families.Records
 import Pipeline.Surface.Tr.Families.Flat
@@ -326,6 +327,11 @@ inductive ValuePath (rs : BodyLimits.RequestRoots st) (Γ : TyEnv) (c : Cx) :
       (parent : ValuePath rs Γ c (i+3) b (.mk (.component e j pos) s) w (n+2))
       (plain : c.wantAtRec c.unit s = none) :
       ValuePath rs Γ c i b e none n
+  | written {i b p args gs base s w n u x e g}
+      (parent : ValuePath rs Γ c (i+4) b (.mk (.struct p args gs base) s) w (n+4))
+      (plain : c.wantAtRec c.unit s = none)
+      (field : WrittenField i b p args gs base s w u x e g) :
+      ValuePath rs Γ c i u e (some g.ty) n
   | firstField {i b e f fs s w n owner} {id : Nat} {name : String}
       {decls : List Check.Field} {field : Check.Field}
       (parent : ValuePath rs Γ c (i+4) b

@@ -1157,6 +1157,17 @@ and the enclosing recording wrappers. The control carries a match
 scrutinee through an update with fields on both sides. The audit
 covers 285 results.
 
+## Checkpoint 52
+
+`ValuePath.written` descends to any checked explicit struct field.
+`ExplicitSite.visit` uses the expectation from the checker's selected
+declaration and the state after the written prefix. Both the path
+budget and the local scan spend four units independent of position.
+The path inductions now carry the input type bounds, the remaining
+checker interval and the recorded slot across this edge. A nested
+match after a shorthand has a visit and a surviving recording even
+with later fields and a spread. The gate audits 286 results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

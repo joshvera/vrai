@@ -159,6 +159,15 @@ private theorem pathEnd (path : ValuePath rs Γ c d b e want n)
     obtain ⟨_,_,expr,tail⟩ := bindRun body
     have _ih := Pass.step i
     exact ⟨_,_,expr,(tailInterval tail (by checker_effect)).trans post⟩
+  | @written i _ _ _ _ _ _ _ _ _ _ _ _ _ _ field ih =>
+    obtain ⟨_,_,body,post⟩ := ih.body
+    obtain ⟨run,_,_,_,_,_,_,expr,later,finish⟩ := field
+    rw [run] at body
+    cases body
+    refine ⟨_,_,expr,later.progress.during.trans ?_⟩
+    cases finish with
+    | whole => exact post
+    | update base => exact (tailInterval base ((Pass.step i).exprAt _ _)).trans post
   | firstField _ _ record resolved lookup ih =>
     obtain ⟨_,_,body,post⟩ := ih.body
     obtain ⟨_,_,_,expr,tail,safe,_⟩ := firstFieldRun record resolved lookup body
