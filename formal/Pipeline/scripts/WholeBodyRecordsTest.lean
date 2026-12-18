@@ -2543,6 +2543,20 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   intro i a e t p m v z σ k f _ eq _ fits sub test
   exact (go (by omega) sub fits test).1
 
+-- A nested tuple needs neither the general marked callback nor a
+-- supplied translation of the inner pair. The outer lookup is open.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x y z t s w raw mid result after fuel Γ c τ depth n}
+    (here : Visit rs (d+1) b (.mk (.tuple [x,.mk (.tuple [y,z]) t]) s)
+      w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n
+      (.value (.mk (.tuple [x,.mk (.tuple [y,z]) t]) s)))
+    (go : ∀ {mark}, SmallerValues rs Φ Γ {c with met := mark} d) :
+    BodyExpr.Ready n Φ Γ c (.mk (.tuple [x,.mk (.tuple [y,z]) t]) s) τ :=
+  here.tupleReady selected fits scan go
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4199,6 +4213,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``tupleRemaining,
     ``ValueEntry.charge, ``ValueEntry.tupleBudget,
     ``ValueEntry.tupleTerm,
+    ``Visit.tupleReady,
     ``ScanCases.translate, ``ScanCases.atValue, ``ScanCases.atMatch,
     ``fieldRun, ``fieldValue, ``scannedField,
     ``fieldResolution,

@@ -665,6 +665,27 @@ theorem Visit.scannedStruct {p args gs base}
   | succ d =>
     exact here.orderedStruct selected (here.structPlain selected scan) fits scan smaller
 
+/-- A recorded destination spends one unit from both budgets.
+The prefix proof and each child use the resulting caller context. -/
+theorem Visit.tupleReady {xs}
+    (here : Visit rs (d+1) b (.mk (.tuple xs) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (fits : n ≤ fuel)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.tuple xs) s)))
+    (go : ∀ {mark}, SmallerValues rs Φ Γ {c with met := mark} d) :
+    BodyExpr.Ready n Φ Γ c (.mk (.tuple xs) s) τ := by
+  cases target : c.wantAtRec c.unit s with
+  | none =>
+    refine scannedTuple here fits scan target tuplePrefixScope ?_
+    intro i a x t p m v z σ k pathFuel _ eq _ room sub child
+    exact (go (mark := c.met) (by omega) sub room child).1
+  | some dst =>
+    obtain ⟨n,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom scan).2)
+    obtain ⟨fuel,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : fuel ≠ 0)
+    apply here.converted selected trivial target
+    refine (ValueEntry.marked target).tupleTerm (fuel := fuel) here (by omega) scan tuplePrefixScope ?_
+    intro i a x t p m v z σ k pathFuel _ eq _ room sub child
+    exact (go (mark := some (c.unit,s.lo,s.hi)) (by omega) sub room child).1
+
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where
@@ -681,7 +702,7 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
     Visit rs (d+1) b e w r m v z f Γ c τ → n+1 ≤ f →
     Scanned depth (scanCx c) (n+1) (.value e) → c.wantAtRec c.unit e.sp = some dst →
     Enclosing e.k → (¬ ∃ p args gs base, e.k = .struct p args gs base) →
-    (¬ ∃ x j pos, e.k = .component x j pos) →
+    (¬ ∃ xs, e.k = .tuple xs) → (¬ ∃ x j pos, e.k = .component x j pos) →
     (¬ ∃ x field, e.k = .field x field) →
     SmallerValues rs Φ Γ c d →
     ∃ a, tr n Φ Γ {c with met := some (c.unit,e.sp.lo,e.sp.hi)} e = .ok ⟨τ,a⟩
@@ -801,6 +822,9 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
   by_cases record : ∃ path args gs base, kind = .struct path args gs base
   · obtain ⟨path,args,gs,base,rfl⟩ := record
     exact visit.scannedStruct selected room test go
+  by_cases pair : ∃ xs, kind = .tuple xs
+  · obtain ⟨xs,rfl⟩ := pair
+    exact visit.tupleReady selected room test go
   by_cases plain : c.wantAtRec c.unit sp = none
   case neg =>
     by_cases form : Enclosing kind
@@ -814,7 +838,7 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
       · obtain ⟨x,f,rfl⟩ := field
         exact (Visit.storedProjection selected visit room test hit go).elim
           (laws.markedGetter selected visit room test hit go) id
-      exact laws.marked visit room test hit form record component field go
+      exact laws.marked visit room test hit form record pair component field go
     exact laws.meet visit room test plain form go
   cases kind <;> try exact laws.other visit room test plain trivial go
   case guardedMatch => exact False.elim (guard ⟨_,_,rfl⟩)
@@ -838,10 +862,7 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
     refine scannedComponent selected visit room test plain ?_
     intro _ i r m v τ eq sub child
     exact go (by omega) sub (by omega) child
-  case tuple =>
-    refine scannedTuple visit room test plain tuplePrefixScope ?_
-    intro i b e w r m v last τ k pathFuel _ eq _ fits sub child
-    exact (go (by omega) sub fits child).1
+  case tuple => exact False.elim (pair ⟨_,rfl⟩)
   case match_ =>
     obtain ⟨payload,ordered⟩ := laws.arms visit room test plain
     apply BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)

@@ -2967,6 +2967,10 @@ The same induction over BodyExpr.Items now translates every suffix in its actual
 
 ValueEntry.tupleTerm translates a tuple using the same item and layout induction for both caller modes. The marked branch skips only the current tuple's conversion, and the ordinary branch keeps the caller's previous marker. The pair control supplies only smaller checked visits.
 
+## Checkpoint 285
+
+Visit.tupleReady handles absent and present destinations using smaller visits under the recorded marker. ScanCases.translate handles tuple construction before the generic conversion split. ScanCases.marked excludes tuples, and the new control obtains both translations for a nested pair without assuming ScanCases.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
