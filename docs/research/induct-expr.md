@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 125
+# F0019 expression induction, #440 checkpoint 126
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,21 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 126, callable registration
+
+`Ordinary.callableInterval` derives the recording interval for a
+successful `Check.declareCallables` run. It uses the supported type
+traversal and the actual headers at registration. The preparation
+and header proofs now consume the same unit runs as the earlier
+owner lookup proof. Preparation preserves the environment read by
+`fnItems`. Each completed unit preserves the header list needed by
+later units, even while extending the callable table.
+
+`Ordinary.setupActive` no longer takes a registration interval as an
+input. The remaining recursive checks in setup are range endpoints
+and scheduled assignment bodies. The shared frame also needs block
+checks and model lowering. There are 22 open obligations.
 
 ### Checkpoint 125, trait and impl preparation
 

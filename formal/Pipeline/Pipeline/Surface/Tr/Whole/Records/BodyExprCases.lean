@@ -1612,59 +1612,115 @@ private theorem regStep {s t : St} {u o i f k formula r}
         exact ⟨rfl,final.toEffect.env.trans ⟨rfl,rfl,rfl⟩,final.cur,
           (final.tables rfl).trans (.same rfl rfl rfl rfl rfl rfl rfl)⟩
 
-set_option maxHeartbeats 1600000 in
-private theorem registered (run : Check.declareCallables.run b = .ok ((),z)) :
-    Registered b z (Pass.slots b (List.range b.units.size)) := by
+open Check (builtinHead monoImpl q) in
+private def prepareLoop (j : Nat) (xs : List Item) : M (Std.HashMap (String × String) TypeExpr) :=
+  forIn xs ({} : Std.HashMap (String × String) TypeExpr)
+    fun item declaredReturns => do
+      let mut declaredReturns := declaredReturns
+      if let .trait t := item then
+        if j == 0 && t.keyword == .trait && t.typeParams.isEmpty then
+          for method in t.items do
+            declaredReturns := declaredReturns.insert (t.name.text, method.name.text) method.ret
+      let .impl i := item | return .yield declaredReturns
+      if ← builtinHead i then
+        modify fun s => { s with builtinImpls := s.builtinImpls ++ [(j, i)] }
+      else if i.traitPath.isNone && (← monoImpl i) then
+        let key ← q i.ty.text
+        modify fun s => { s with genericImpls := s.genericImpls.insert key ((s.genericImpls.getD key []) ++ [(j, i)]) }
+      return .yield declaredReturns
+
+open Check (err callableKey Opaque) in
+private def headerLoop (j : Nat) (declaredReturns : Std.HashMap (String × String) TypeExpr)
+    (hs : List Header) : M PUnit :=
+  forIn hs PUnit.unit fun (owner, iface, f) _ => do
+    unless f.typeParams.isEmpty do err f.name.span "unsupported generic function"
+    let key ← callableKey owner f iface
+    if (← get).callables.contains key then err f.name.span s!"{key} is defined twice"
+    if let some ⟨[i], _⟩ := iface then
+      if let some declared := declaredReturns.get? (i.text, f.name.text) then
+        let result := if f.kind == .fn then f.ret else declared
+        match Opaque.ofType result (.iface i.text) with
+        | .none => pure ()
+        | shape => modify fun s => { s with plainReturns := s.plainReturns.insert key shape }
+    commitHeader j owner f key (Pass.formulaClass f)
+
+private def registerUnit (j : Nat) (_ : PUnit) : M (ForInStep PUnit) := do
+  Check.inUnit j do
+    let returns ← prepareLoop j (← Check.unit).file.items
+    let _ ← headerLoop j returns (← Check.fnItems)
+    pure ()
+  return .yield ()
+
+/-- The two loops split at the checker's actual read of fnItems. -/
+private theorem registrationRun (run : Check.declareCallables.run b = .ok ((),z)) :
+    (forIn (List.range b.units.size) PUnit.unit registerUnit).run b = .ok (PUnit.unit,z) := by
   unfold Check.declareCallables at run
   rw [StateT.run_bind,StateT.run_get,pure_bind] at run
   obtain ⟨⟨⟩,_,loop,last⟩ := bindRun run
   cases last
-  refine registrationLoop (fun s u => (Pass.items s u).map (u,·))
-    (fun env _ u => by rw [env.itemsEq]) loop ?_
-  intro u a t r ok
-  clear loop run
-  obtain ⟨⟨⟩,_,inside,done⟩ := bindRun ok
+  exact loop
+
+private theorem prepared {j xs returns} (run : (prepareLoop j xs).run b = .ok (returns,z)) :
+    Env b z ∧ z.cur = b.cur ∧ Tables b z := by
+  unfold prepareLoop at run
+  refine (show Lexical.Keeps (fun t => Env b t ∧ t.cur = b.cur ∧ Tables b t) _
+    from ?_) (s := b) ⟨.refl _,rfl,.refl _⟩ run
+  apply Lexical.loop
+  intro item acc
+  cases item <;> dsimp only <;> try exact Lexical.ret
+  case trait =>
+    split
+    · apply Lexical.seq
+      · apply Lexical.loop; intros; exact Lexical.ret
+      · intros; exact Lexical.ret
+    · exact Lexical.ret
+  case impl i =>
+    apply Lexical.seq (prepStep (Pass.Safe.builtinHead _) _)
+    intro builtin
+    split
+    · intro s pre v t run
+      cases run
+      exact ⟨pre.1.trans ⟨rfl,rfl,rfl⟩,pre.2.1,pre.2.2.trans (.same rfl rfl rfl rfl rfl rfl rfl)⟩
+    · apply Lexical.seq (prepStep (Pass.Safe.monoImpl _) _)
+      intro mono
+      split
+      · intro s pre v t run
+        obtain ⟨_,_,read,put⟩ := bindRun run
+        cases read; cases put
+        exact ⟨pre.1.trans ⟨rfl,rfl,rfl⟩,pre.2.1,pre.2.2.trans (.same rfl rfl rfl rfl rfl rfl rfl)⟩
+      · exact Lexical.ret
+
+/-- Both the table history and the recording proof use these same
+intermediate states, including the unit restored at the end. -/
+private theorem unitRuns {s t : St} {r} (run : (registerUnit j PUnit.unit).run s = .ok (r,t)) :
+    ∃ returns, ∃ y c : St, r = .yield PUnit.unit ∧ t = {c with cur := s.cur} ∧
+      (prepareLoop j s.units[j]!.file.items).run {s with cur := j} = .ok (returns,y) ∧
+      (headerLoop j returns (Pass.items y y.cur)).run y = .ok (PUnit.unit,c) := by
+  unfold registerUnit at run
+  obtain ⟨⟨⟩,_,inside,done⟩ := bindRun run
   cases done
   obtain ⟨c,body,rfl⟩ := Pass.inUnitEffect inside
   obtain ⟨file,x,unit,rest⟩ := bindRun body
   obtain ⟨returns,y,prep,checking⟩ := bindRun rest
   cases unit
-  clear ok inside body rest
-  let start := {a with cur := u}
-  have before : Env start y ∧ y.cur = start.cur ∧ Tables start y := by
-    refine (show Lexical.Keeps (fun t => Env start t ∧ t.cur = start.cur ∧ Tables start t) _
-      from ?_) (s := start) ⟨.refl _,rfl,.refl _⟩ prep
-    apply Lexical.loop
-    intro item acc
-    cases item <;> dsimp only <;> try exact Lexical.ret
-    case trait =>
-      split
-      · apply Lexical.seq
-        · apply Lexical.loop; intros; exact Lexical.ret
-        · intros; exact Lexical.ret
-      · exact Lexical.ret
-    case impl i =>
-      apply Lexical.seq (prepStep (Pass.Safe.builtinHead _) _)
-      intro builtin
-      split
-      · intro s pre v t run
-        cases run
-        exact ⟨pre.1.trans ⟨rfl,rfl,rfl⟩,pre.2.1,pre.2.2.trans (.same rfl rfl rfl rfl rfl rfl rfl)⟩
-      · apply Lexical.seq (prepStep (Pass.Safe.monoImpl _) _)
-        intro mono
-        split
-        · intro s pre v t run
-          obtain ⟨_,_,read,put⟩ := bindRun run
-          cases read; cases put
-          exact ⟨pre.1.trans ⟨rfl,rfl,rfl⟩,pre.2.1,pre.2.2.trans (.same rfl rfl rfl rfl rfl rfl rfl)⟩
-        · exact Lexical.ret
   rw [StateT.run_bind,Pass.itemsRun,okBind] at checking
   obtain ⟨⟨⟩,_,steps,last⟩ := bindRun checking
   cases last
+  exact ⟨returns,y,c,rfl,rfl,prep,steps⟩
+
+set_option maxHeartbeats 1600000 in
+private theorem registeredUnit {u : Nat} {a t : St} {r}
+    (ok : (registerUnit u PUnit.unit).run a = .ok (r,t)) :
+    r = .yield PUnit.unit ∧ Registered a t ((Pass.items a u).map (u,·)) := by
+  obtain ⟨returns,y,c,rfl,rfl,prep,steps⟩ := unitRuns ok
+  clear ok
+  let start := {a with cur := u}
+  have before : Env start y ∧ y.cur = start.cur ∧ Tables start y := prepared prep
+  unfold headerLoop at steps
   have stage : Registered y c ((Pass.items y y.cur).flatMap (fun h => [(y.cur,h)])) := by
     refine registrationLoop (fun s h => [(s.cur,h)]) (fun _ cur _ => by rw [cur]) steps ?_
     rintro ⟨o,i,f⟩ a b r each
-    clear checking prep steps
+    clear prep steps
     clear before start
     rcases pick each with ⟨_,chosen⟩ | ⟨_,bad⟩
     case inr => contradiction
@@ -1676,16 +1732,11 @@ private theorem registered (run : Check.declareCallables.run b = .ok ((),z)) :
     rcases pick check with ⟨_,bad⟩ | ⟨_,record⟩
     · contradiction
     clear each rest chosen check
-    let form : Option Bool := match f.ret with
-      | .mk (.path p []) _ => match p.segments with
-        | [n] => if n.text == "Temporal" then some false else if n.text == "Fairness" then some true else none
-        | _ => none
-      | _ => none
     dsimp only at record
     split at record
     · split at record
       · split at record
-        · exact regStep (formula := form) rfl record
+        · exact regStep (formula := Pass.formulaClass f) rfl record
         · obtain ⟨⟨⟩,m,plain,work⟩ := bindRun record
           have env : Env a m := by cases plain; exact ⟨rfl,rfl,rfl⟩
           have keep : Tables a m := by cases plain; exact .same rfl rfl rfl rfl rfl rfl rfl
@@ -1694,9 +1745,9 @@ private theorem registered (run : Check.declareCallables.run b = .ok ((),z)) :
           suffices r = .yield PUnit.unit ∧ Registered m b _ by
             exact ⟨this.1,env.trans this.2.env,this.2.cur.trans cur,
               keep.trans this.2.tables,this.2.prior⟩
-          exact regStep (formula := form) rfl work
-      · exact regStep (formula := form) rfl record
-    · exact regStep (formula := form) rfl record
+          exact regStep (formula := Pass.formulaClass f) rfl work
+      · exact regStep (formula := Pass.formulaClass f) rfl record
+    · exact regStep (formula := Pass.formulaClass f) rfl record
   have env := before.1.trans stage.env
   have tables := before.2.2.trans stage.tables
   refine ⟨rfl,⟨env.input,env.names,env.generic⟩,rfl,?_,?_⟩
@@ -1708,6 +1759,10 @@ private theorem registered (run : Check.declareCallables.run b = .ok ((),z)) :
     rw [before.2.1] at he
     exact priorLater he (.same rfl rfl rfl rfl rfl rfl rfl)
 
+private theorem registered (run : Check.declareCallables.run b = .ok ((),z)) :
+    Registered b z (Pass.slots b (List.range b.units.size)) := by
+  exact registrationLoop (fun s u => (Pass.items s u).map (u,·))
+    (fun env _ u => by rw [env.itemsEq]) (registrationRun run) (fun _ _ _ _ => registeredUnit)
 
 variable {g : Graph} {model : String} {w : History g model st} {v : Visit}
 
@@ -3039,22 +3094,13 @@ private theorem headerVisit {o : Option Ident} {f : FnItem} {key : String}
         · intro _ _ _ bad; contradiction
         apply Walks.bind (install ok Good.makeAction)
         intro _; exact Walks.pure _
-open Check (err callableKey Opaque) in
+
 theorem headerChecks {hs : List Header} {declaredReturns : Std.HashMap (String × String) TypeExpr}
     (ok : Passive pol) (src : Good (quiet a j) hs)
     (ty : ∀ u (t : TypeExpr), Good (quiet a u) t → ∀ n, n ≤ checkDepth →
       Walks pol (quiet a u) (Check.tyAt n t)) :
-    Walks pol (quiet a j) (forIn hs PUnit.unit fun (owner, iface, f) _ => do
-      unless f.typeParams.isEmpty do err f.name.span "unsupported generic function"
-      let key ← callableKey owner f iface
-      if (← get).callables.contains key then err f.name.span s!"{key} is defined twice"
-      if let some ⟨[i], _⟩ := iface then
-        if let some declared := declaredReturns.get? (i.text, f.name.text) then
-          let result := if f.kind == .fn then f.ret else declared
-          match Opaque.ofType result (.iface i.text) with
-          | .none => pure ()
-          | shape => modify fun s => { s with plainReturns := s.plainReturns.insert key shape }
-      commitHeader j owner f key (Pass.formulaClass f) : M PUnit) := by
+    Walks pol (quiet a j) (headerLoop j declaredReturns hs) := by
+  unfold headerLoop
   apply Walks.loop
   rintro ⟨o,i,f⟩ mem ⟨⟩
   have good : Good (quiet a j) f := (src _ mem).2.2
@@ -3103,25 +3149,12 @@ private theorem monoRead (i : ImplItem) : Walks pol k (Check.monoImpl i) := by
   cases run
   exact .refl _
 
-open Check (builtinHead monoImpl q) in
 /-- Trait return types are accumulated locally. For the impl tables,
 only the signatures from the current unit are needed. -/
 theorem prepareHeaders {xs : List Item} (ok : Passive pol)
     (src : ∀ x ∈ xs, EntryInputs (quiet a j) x) :
-    Walks pol (quiet a j) (forIn xs ({} : Std.HashMap (String × String) TypeExpr)
-      fun item declaredReturns => do
-        let mut declaredReturns := declaredReturns
-        if let .trait t := item then
-          if j == 0 && t.keyword == .trait && t.typeParams.isEmpty then
-            for method in t.items do
-              declaredReturns := declaredReturns.insert (t.name.text, method.name.text) method.ret
-        let .impl i := item | return .yield declaredReturns
-        if ← builtinHead i then
-          modify fun s => { s with builtinImpls := s.builtinImpls ++ [(j, i)] }
-        else if i.traitPath.isNone && (← monoImpl i) then
-          let key ← q i.ty.text
-          modify fun s => { s with genericImpls := s.genericImpls.insert key ((s.genericImpls.getD key []) ++ [(j, i)]) }
-        return .yield declaredReturns : M (Std.HashMap (String × String) TypeExpr)) := by
+    Walks pol (quiet a j) (prepareLoop j xs) := by
+  unfold prepareLoop
   apply Walks.loop
   intro item mem acc
   have source := src item mem
@@ -3177,6 +3210,59 @@ theorem prepareHeaders {xs : List Item} (ok : Passive pol)
       · exact Walks.pure _
 end
 
+section
+variable {pol : Policy}
+
+private theorem unitInterval {s t : St} {r} (ok : Passive pol)
+    (ty : ∀ u (t : TypeExpr), Good (quiet a u) t → ∀ n, n ≤ checkDepth →
+      Walks pol (quiet a u) (Check.tyAt n t))
+    (headers : Headers (quiet a) s)
+    (run : (registerUnit j PUnit.unit).run s = .ok (r,t)) :
+    Carries pol (Active (quiet a)) s t := by
+  obtain ⟨returns,y,c,_,rfl,prep,steps⟩ := unitRuns run
+  intro h
+  let start := {s with cur := j}
+  have inputs : Active (quiet a j) start := by
+    refine ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,?_⟩
+    change {Mode.ofState s with cur := j} = _
+    rw [h.mode]; rfl
+  have env : Pass.Env s start := ⟨rfl,rfl,rfl⟩
+  obtain ⟨kept,cur,_⟩ := prepared prep
+  have good : Good (quiet a j) (Pass.items y y.cur) := by
+    rw [cur]
+    exact headers.after (env.trans kept) j
+  obtain ⟨active,first⟩ := prepareHeaders (j := j) ok (h.sources.files j) prep inputs
+  obtain ⟨out,second⟩ := headerChecks ok good ty steps active
+  refine ⟨⟨out.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,?_⟩,
+    .seq (ok.change (fun b => {b with cur := j}) (fun _ => ⟨rfl,rfl,rfl⟩) s)
+      (.seq first (.seq second (ok.change (fun b => {b with cur := s.cur})
+        (fun _ => ⟨rfl,rfl,rfl⟩) c)))⟩
+  have home : s.cur = 0 := congrArg Mode.cur h.mode
+  change {Mode.ofState c with cur := s.cur} = _
+  rw [out.mode,home]; rfl
+
+/-- Replay the actual units in order. Earlier registration can extend
+the callable table, but preserves the environment used by fnItems. -/
+theorem callableInterval (ok : Passive pol)
+    (ty : ∀ u (t : TypeExpr), Good (quiet a u) t → ∀ n, n ≤ checkDepth →
+      Walks pol (quiet a u) (Check.tyAt n t))
+    (headers : Headers (quiet a) b)
+    (run : Check.declareCallables.run b = .ok ((),z)) :
+    Carries pol (Active (quiet a)) b z := by
+  have loop := registrationRun run
+  clear run
+  generalize List.range b.units.size = units at loop
+  induction units generalizing b with
+  | nil =>
+    rw [List.forIn_nil] at loop
+    cases loop; exact .refl _
+  | cons j js ih =>
+    rw [List.forIn_cons] at loop
+    obtain ⟨r,m,one,rest⟩ := bindRun loop
+    obtain ⟨rfl,stage⟩ := registeredUnit one
+    exact (unitInterval ok ty headers one).trans (ih (headers.after stage.env) rest)
+end
+
 /-- Replay the committed declaration stages at their actual inputs.
 The callables pass receives headers only after type definitions. -/
 theorem setupActive {g m} {w : History g m st} (p : Phases w)
@@ -3184,24 +3270,23 @@ theorem setupActive {g m} {w : History g m st} (p : Phases w)
     (plain : a.owner = none) (registration : AtRegistration (quiet a) w.source st)
     (body : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet a j) e →
       Walks (policy a.unit a.span) (quiet a j) (Check.exprBodyAt d e (some .int)))
-    (calls : ∀ {s t}, Pass.Env s st → Headers (quiet a) s →
-      Check.declareCallables.run s = .ok ((),t) →
-      Carries (policy a.unit a.span) (Active (quiet a)) s t)
     (assign : ∀ j e ty, Good (quiet a j) e →
       Walks (policy a.unit a.span) (quiet a j) (Check.exprBodyAt (checkDepth-2) e (some ty))) :
     Active (quiet a) p.declared ∧
       CommittedInterval (policy a.unit a.span) w.source p.declared := by
-  obtain ⟨r,h,pre,reg,env,headers⟩ := registration
+  obtain ⟨r,h,pre,reg,_,headers⟩ := registration
   obtain ⟨_,_,fields,spec,last⟩ := afterRegistration p pre reg
   have prefixRun := registrationPrefix (preliminaryTypes passive) (preliminaryConsts passive)
     (definitionBodies passive (pairValues plain) body) pre
   have ranges := boundChecks (pairValues plain) body
-  have finish := declarationVisits p passive sig (by
-    intro j t good
-    exact supportedType passive ranges (supportedGenerics passive ranges) (Nat.sub_le _ _) good) (by
+  have ty : ∀ j (t : TypeExpr), Good (quiet a j) t → ∀ n, n ≤ checkDepth →
+      Walks (policy a.unit a.span) (quiet a j) (Check.tyAt n t) :=
+    fun _ _ good _ le => supportedType passive ranges (supportedGenerics passive ranges) le good
+  have calls := callableInterval passive ty headers reg
+  have finish := declarationVisits p passive sig (fun j t good => ty j t good _ (Nat.sub_le _ _)) (by
     intro j e ty good
     exact Walks.exprAt (d := checkDepth-2) (pairValues plain) good (assign j e ty good)) last
-  apply prefixRun.trans ((calls env headers reg).trans ((derived passive fields).trans
+  apply prefixRun.trans (calls.trans ((derived passive fields).trans
     ((specs passive spec).trans finish)))
   rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
   obtain ⟨model,used⟩ := sig.resolved w
