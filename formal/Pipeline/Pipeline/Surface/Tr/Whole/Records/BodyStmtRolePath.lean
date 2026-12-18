@@ -44,7 +44,7 @@ theorem result (x y : Check.Ty) : SiteWalk c sp k (Check.resultTy x y) := by
   have q := start.2 pos h
   exact ⟨q.names,q.consts,q.structs,q.types,q.impls,q.builtin,q.model,q.specs,q.calls,q.files⟩
 
-private theorem extend {α : Type} {f : M α} (walk : SiteWalk c sp k f) :
+theorem extend {α : Type} {f : M α} (walk : SiteWalk c sp k f) :
     BodyExpr.Lexical.Keeps (Carries (policy c sp) (Ready c k) b) f := by
   intro a pre x z run
   exact pre.trans (walk run)

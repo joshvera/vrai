@@ -973,7 +973,18 @@ remaining endpoint obligation to the forms in `Alias.Remaining`.
 `nonValueRoles` removes impossible value checks, including `try_` in
 expression position and generic paths with no member. `remainingRoleCases`
 checks the exact list still delegated to `Other` by cases on `ExprKind`.
-Only structs, calls and methods remain.
+Only calls and methods remain.
+
+[BodyStmtRoleStruct](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleStruct.lean)
+proves `Alias.structSteps` for both field loops. Shorthand uses
+`Bounds.readPath` directly. Explicit values use the declared field type,
+and a spread follows the fields with the struct owner as its hint.
+`Bounds.instantiate` supplies the type argument and declaration checks
+for generic structs and member paths under the two source supports.
+`structBranchRoles` checks the remaining child premises for a literal
+without type arguments. The gate shares a pattern slot between a field
+and the base to expose their order, separates the slots to verify both
+writes, and checks rejection of a constructor spread before a bad field.
 
 `Alias.reference` covers local and atom resolution and uses the existing
 alias intervals for constructor probes. `Alias.constantType` uses the

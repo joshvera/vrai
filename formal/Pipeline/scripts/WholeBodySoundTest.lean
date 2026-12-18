@@ -1065,6 +1065,53 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
   IO.println "Checked guarded match inference order, scoped patterns and coverage"
 
 #eval show IO Unit from do
+  let decls : List Check.Field := [⟨"flag",.bool⟩,⟨"items",.set .int⟩]
+  let seed : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test"
+      types := #[⟨"Box",.struct decls⟩,⟨"Choice",.variant [⟨"Pack",decls⟩]⟩]
+      typeUnits := #[0,0]
+      names := ({} : Std.HashMap String Check.TypeName).insert "Box" (.def_ 0)
+      ctors := ({} : Std.HashMap String (List (Nat × Nat))).insert "Pack" [(1,0)] }
+  let .ok (_,one) := (Check.bind "flag" .bool).run seed
+    | throw <| IO.userError "failed to bind the shorthand field"
+  let .ok (_,start) := (Check.bind "box" (.def_ 0)).run one
+    | throw <| IO.userError "failed to bind the spread source"
+  let path := fun (n : String) (s : Span) => _root_.Surface.Path.mk [⟨n,s⟩] s
+  let pat := fun (n : String) (s : Span) => Pattern.mk (.path (path n s)) s
+  let shared : Span := ⟨4090,4091⟩
+  let value : SExpr := .mk (.match_ (.mk (.bool true) ⟨4083,4087⟩)
+    [.mk (pat "a" shared) (.mk (.set []) ⟨4095,4097⟩) ⟨4090,4097⟩]) ⟨4077,4099⟩
+  let read : SExpr := .mk (.path (path "box" ⟨4120,4123⟩)) ⟨4120,4123⟩
+  let base := fun pos => _root_.Surface.Expr.mk (.match_ (.mk (.int 1) ⟨4110,4111⟩)
+    [.mk (pat "b" pos) read ⟨4114,4123⟩]) ⟨4104,4125⟩
+  let fields := [(Ident.mk "items" ⟨4070,4075⟩,some value),(Ident.mk "flag" ⟨4100,4104⟩,none)]
+  let literal := fun name rows spread => _root_.Surface.Expr.mk
+    (.struct (path name ⟨4060,4064⟩) [] rows spread) ⟨4060,4127⟩
+  for pos in [shared,⟨4114,4115⟩] do
+    let .ok (v,post) := (Check.exprAt 40 (literal "Box" fields (some (base pos))) none).run start
+      | throw <| IO.userError "struct field or computed spread failed"
+    let cx := Cx.forCall post 0 "test" "test"
+    unless v.ty == .def_ 0 && cx.resAtRec 0 ⟨4100,4104⟩ == some (.local_ "flag") &&
+        cx.tyAtRec 0 value.sp == some (.set .int) && cx.tyAtRec 0 (base pos).sp == some (.def_ 0) &&
+        post.patternRoles.get? (none,0,4090,4091) == some (.bool,.binding) &&
+        post.patternRoles.get? (none,0,pos.lo,pos.hi) ==
+          some ((if pos.lo == shared.lo then .bool else .int),.binding) do
+      throw <| IO.userError "lost field hint, shorthand or field-before-spread recording"
+  let .ok (_,post) := (Check.exprAt 40 (literal "Pack" fields none) none).run start
+    | throw <| IO.userError "named constructor payload failed"
+  let cx := Cx.forCall post 0 "test" "test"
+  unless cx.resAtRec 0 ⟨4060,4064⟩ == some (.ctor (.def_ 1) 0) &&
+      cx.resAtRec 0 ⟨4100,4104⟩ == some (.local_ "flag") &&
+      post.patternRoles.get? (none,0,4090,4091) == some (.bool,.binding) do
+    throw <| IO.userError "named payload lost its constructor, shorthand or match role"
+  let bad := literal "Pack" [(⟨"unknown",4070,4077⟩,none)] (some read)
+  let .error why := (Check.exprAt 40 bad none).run start
+    | throw <| IO.userError "constructor accepted a spread"
+  unless why.msg == "`..base` is for structs, not constructors" do
+    throw <| IO.userError "constructor checked a field before rejecting the spread"
+  IO.println "Checked struct field and spread order, shorthand and constructor rejection"
+
+#eval show IO Unit from do
   let named := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
   let pairPat := fun x y (k : Nat) =>
     Pattern.mk (.tuple [named x ⟨k+1,k+2⟩,named y ⟨k+3,k+4⟩]) ⟨k,k+5⟩
@@ -3058,6 +3105,24 @@ theorem probeBranchRoles (c : Cx) (s : Span) (k : Focus) (x : SExpr)
     simp [zero,Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive]
 
 open BodyHistory.Slots BodyStmt.Guard.Observed in
+/-- An unparameterized literal with shorthand has just the explicit
+field and the spread as recursive obligations. -/
+theorem structBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.Path)
+    (a b : _root_.Surface.Ident) (value base : SExpr) (w : Option Check.Ty)
+    (field : ∀ t, Alias.Branches c s k 10 value (some t))
+    (spread : ∀ id, Alias.Branches c s k 10 base (some (.def_ id))) :
+    Alias.Branches c s k 14 (.mk (.struct p [] [(a,none),(b,some value)] (some base)) s) w := by
+  rw [Alias.Branches]
+  refine ⟨fun h => (h rfl).elim,?_,?_⟩
+  · intro f x mem t
+    simp only [List.mem_cons,List.not_mem_nil,or_false,Prod.mk.injEq] at mem
+    rcases mem with ⟨_,bad⟩ | ⟨_,eq⟩
+    · contradiction
+    · cases eq; exact field t
+  · intro x eq id
+    cases eq; exact spread id
+
+open BodyHistory.Slots BodyStmt.Guard.Observed in
 theorem guardedBranchRoles (c : Cx) (s : Span) (k : Focus)
     (p : _root_.Surface.Pattern) (x guard body fallback : SExpr)
     (input : Alias.Branches c s k 9 x none)
@@ -3156,7 +3221,7 @@ walk, independently of its exclusion list. -/
 theorem remainingRoleCases (kind : _root_.Surface.ExprKind) :
     Alias.Remaining kind ↔
     match kind with
-    | .struct .. | .call .. | .method .. => True
+    | .call .. | .method .. => True
     | _ => False := by
   cases kind <;> try rfl
   case if_ _ _ alt => cases alt <;> rfl
@@ -3990,6 +4055,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Alias.guardedSteps, ``guardedBranchRoles,
   ``BodyStmt.Guard.Observed.Alias.genericMember,
   ``BodyStmt.Guard.Observed.Alias.constantType, ``BodyStmt.Guard.Observed.Alias.reference,
+  ``BodyStmt.Guard.Observed.Alias.structSteps, ``structBranchRoles,
+  ``BodyStmt.Guard.Observed.Alias.Bounds.readPath, ``BodyStmt.Guard.Observed.Alias.Bounds.instantiate,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

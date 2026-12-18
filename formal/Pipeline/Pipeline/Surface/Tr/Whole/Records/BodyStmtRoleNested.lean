@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleArms
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleStruct
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtWindow
 import Pipeline.Surface.Tr.Whole.Records.BodyValueTail
 
@@ -15,7 +15,7 @@ variable {c : Cx} {sp loc : Span} {k : Focus} {d u : Nat} {x e : SExpr}
 
 def Remaining : _root_.Surface.ExprKind → Prop
   | .path .. | .match_ .. | .guardedMatch .. | .tuple .. | .range .. | .component .. | .index .. | .unary .. | .field .. => False
-  | .map .. | .mapOf .. | .set .. | .seq .. | .binary .. | .block .. | .if_ _ _ (some _) => False
+  | .struct .. | .map .. | .mapOf .. | .set .. | .seq .. | .binary .. | .block .. | .if_ _ _ (some _) => False
   | .if_ _ _ none | .any .. | .random .. | .within .. | .lambda .. | .closure ..
   | .try_ _ | .genericPath _ _ none | .genericPath _ _ (some _) | .quant .. | .setOf .. | .seqOf .. => False
   | kind => Recursive kind
@@ -598,6 +598,10 @@ def Branches (c : Cx) (sp : Span) (k : Focus) : Nat → SExpr → Option Check.T
   | d+3,e,w =>
     match e.k with
     | .path _ => True
+    | .struct p ts fields base =>
+        (ts ≠ [] → ∀ key, SiteWalk c sp k (Check.instGenericAt (d-1) key ts p.span)) ∧
+        (∀ f x, (f,some x) ∈ fields → ∀ t, Branches c sp k (d-1) x (some t)) ∧
+        ∀ x, base = some x → ∀ id, Branches c sp k (d-1) x (some (.def_ id))
     | .genericPath _ args (some _) =>
         ∀ key, SiteWalk c sp k (Check.instGenericAt d key args e.sp)
     | .match_ x arms =>
@@ -712,21 +716,19 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
       split at calls <;> try subst kind
       case _ p =>
         rw [Check.exprBodyAt.eq_def]
-        change SiteWalk c sp k (Check.pathExprAt j p w)
+        exact (bounds (j+1) (by omega)).readPath support (by omega) (by omega)
+      case _ p ts fields base =>
+        rw [Check.exprBodyAt.eq_def]
+        change SiteWalk c sp k (Check.structExprAt j p ts fields base w loc)
         cases j with
-        | zero => rw [Check.pathExprAt.eq_def]; exact atSite (Walks.failure _)
+        | zero => rw [Check.structExprAt.eq_def]; exact atSite (Walks.failure _)
         | succ m =>
-          have work := bounds (m+2) (by omega)
-          apply reference SiteWalk.note
-          · intro key pos
-            cases m with
-            | zero => rw [Check.constTyAt.eq_def]; exact atSite (Walks.failure _)
-            | succ i =>
-              apply constantType support
-              exact fun _ _ good sites => work.type support (by omega) (by omega) good sites
-          · have targets := work.targets support (by omega)
-            exact atSite ((targets.intervals support (by omega)).resolve support (by omega)
-              m (by omega) p w)
+          obtain ⟨_,_,rows,spread⟩ := away.ofExpr.takeExprKind_struct
+          apply structSteps (bounds (m+2) (by omega)) support (by omega) calls.1
+          · intro f x mem t
+            exact (below (Nat.le_succ m) (calls.2.1 f x mem t) (rows _ mem).fieldRow.unsome).walk
+          · intro x h id
+            exact (below (Nat.le_succ m) (calls.2.2 x h id) (spread x h)).walk
       case _ p args member => exact genericMember calls
       case _ x arms =>
         obtain ⟨n,separate⟩ := matchSites away
@@ -961,19 +963,17 @@ theorem Other.branches (calls : Other c sp k d) (support : Tables (site c sp) c.
       dsimp only [_root_.Surface.Expr.k]
       split <;> try subst kind
       case _ p => exact True.intro
+      case _ p ts fields base =>
+        obtain ⟨_,types,rows,spread⟩ := src.ofExpr.takeExprKind_struct
+        obtain ⟨_,args,sites,last⟩ := away.ofExpr.takeExprKind_struct
+        refine ⟨fun _ _ => bounds.instantiate support (by omega) (by omega) types args,?_,?_⟩
+        · intro f x mem t
+          exact ih (j-1) (by omega) (by omega) (rows _ mem).fieldRow.unsome (sites _ mem).fieldRow.unsome
+        · intro x h id
+          exact ih (j-1) (by omega) (by omega) (spread x h) (last x h)
       case _ p args member =>
-        intro key
-        cases j with
-        | zero => rw [Check.instGenericAt.eq_def]; exact atSite (Walks.failure _)
-        | succ m =>
-          have below (i) (small : i ≤ m) (home) : AtHome c sp k i home :=
-            fun _ good apart => bounds.type support (by omega) (by omega) good apart
-          apply genericAt (below m (Nat.le_refl _) u) _
-            src.ofExpr.takeExprKind_genericPath.2 away.ofExpr.takeExprKind_genericPath.2
-          intro tys
-          cases m with
-          | zero => rw [Check.instTysAt.eq_def]; exact atSite (Walks.failure _)
-          | succ i => exact instanceAt support (below i (Nat.le_succ _))
+        exact fun _ => bounds.instantiate support (by omega) (by omega)
+          src.ofExpr.takeExprKind_genericPath.2 away.ofExpr.takeExprKind_genericPath.2
       case _ x arms =>
         obtain ⟨subject,rows⟩ := src.ofExpr.takeExprKind_match_
         obtain ⟨input,sites⟩ := away.ofExpr.takeExprKind_match_
