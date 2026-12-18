@@ -1,6 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtBoundary
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRhsSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSetup
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingComprehensions
 
 /-! F0019, #440. Apply shared recording rules to the checked heads on
 either side of an initializer, keeping the expression call out of both. -/
@@ -119,6 +120,61 @@ private theorem beginRhs (rules : LocalRules k)
   obtain ⟨_,_,read,test⟩ := start
   exact (annotation rules (by omega) good read).trans (rules.probe (by omega) sep test)
 
+/-- These initializers introduce scopes inside the value check.
+The occurrence of the parent itself need not be disjoint. -/
+inductive ScopedBody : SExpr → Prop where
+  | block {b sp} : ScopedBody (.mk (.block b) sp)
+  | quant {q bs b sp} : ScopedBody (.mk (.quant q bs b) sp)
+  | setOf {x bs guard sp} : ScopedBody (.mk (.setOf x bs guard) sp)
+  | seqOf {x bs guard sp} : ScopedBody (.mk (.seqOf x bs guard) sp)
+  | mapOf {x y bs sp} : ScopedBody (.mk (.mapOf x y bs) sp)
+
+theorem ScopedBody.walk (shape : ScopedBody e) (rules : LocalRules k)
+    (src : Good k e.k) (le : d ≤ checkDepth) :
+    Walks (wantPolicy k.key) k (Check.exprBodyAt d e w) := by
+  have ok := BodyQuant.wantPassive k.key
+  have calls := rules.calls
+  cases d with
+  | zero => rw [Check.exprBodyAt]; exact Walks.failure _
+  | succ d =>
+    have smaller : d ≤ checkDepth := Nat.le_of_succ_le le
+    cases shape with
+    | block =>
+      rw [Check.exprBodyAt.eq_def]
+      exact calls.value ok smaller _ _ src.takeExprKind_block
+    | quant =>
+      obtain ⟨binders,body⟩ := src.takeExprKind_quant
+      exact Walks.quantBody ok (calls.binders ok smaller _ _ binders)
+        (calls.value ok smaller _ _ body)
+    | @setOf x bs guard sp =>
+      obtain ⟨item,binders,filter⟩ := src.takeExprKind_setOf
+      exact Walks.comprehension false (filter := guard) (value := x) ok
+        (calls.binders ok smaller bs false binders)
+        (fun f eq => rules.expr d smaller f _ (filter _ eq))
+        (rules.expr d smaller _ _ item)
+    | @seqOf x bs guard sp =>
+      obtain ⟨item,binders,filter⟩ := src.takeExprKind_seqOf
+      exact Walks.comprehension true (filter := guard) (value := x) ok
+        (calls.binders ok smaller bs true binders)
+        (fun f eq => rules.expr d smaller f _ (filter _ eq))
+        (rules.expr d smaller _ _ item)
+    | @mapOf x y bs sp =>
+      rw [Check.exprBodyAt.eq_def]
+      change Walks _ k (Check.mapOfAt d x y bs w sp)
+      cases d with
+      | zero => rw [Check.mapOfAt.eq_def]; exact Walks.failure _
+      | succ d =>
+        refine Walks.mapOfAt ok src ?_ (fun xs => calls.binders ok (by omega) xs false)
+          (rules.expr d (by omega))
+        intro dom expected good
+        cases d with
+        | zero => rw [Check.domainWantAt.eq_def]; exact Walks.failure _
+        | succ d =>
+          apply Walks.domainWantAt
+          cases dom with
+          | in_ e => exact calls.domain (by omega) e _ false good
+          | type t => exact calls.ty _ (by omega) t good
+
 /-- The cut follows the same heads as the checked suffix. The two
 pieces are independent of what the expression writes in between. -/
 structure Window (act : Bool) (d : Nat) (b : St) (xs : List SStmt) (tail e : SExpr)
@@ -126,7 +182,7 @@ structure Window (act : Bool) (d : Nat) (b : St) (xs : List SStmt) (tail e : SEx
   slot : ∀ ret, SlotInSuffix e u ret tail act d b xs
   sides : ∀ {k : Focus} {n ret finish out}, LocalRules k → d = checkDepth-1 → k.key.span = e.sp →
     Room e.sp (suffixSites n xs tail) 1 →
-    Suffixes d ret tail finish act out b xs → Across k b z ∧ Across k u finish
+    Suffixes d ret tail finish act out b xs → Across k b z ∧ Across k u finish ∧ Good k e.k
 
 theorem Window.before {stmt}
     (head : (if act then Check.stepStmtAt d stmt else binding d stmt).run b = .ok ((),a))
@@ -170,7 +226,7 @@ theorem Window.binding
     have last := rest.none growsSuffix
     rw [← same] at first last
     have good : Good k ann := fun _ i => child.ty fun _ => first.opt _ i
-    refine ⟨beginRhs rules depth good (Slots.children inner same) start,?_⟩
+    refine ⟨beginRhs rules depth good (Slots.children inner same) start,?_,Slots.children inner same⟩
     cases act <;> simp only [Bool.false_eq_true,↓reduceIte] at trace depth
     · cases trace with
       | cons _ hd more =>

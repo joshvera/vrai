@@ -47,6 +47,11 @@ theorem Inputs.schedule (input : Inputs r) : Rules (wantPolicy r) r :=
 theorem Inputs.calls (input : Inputs r) (job key) : LocalRules ⟨r,localMode job key⟩ :=
   ⟨input.bound,input.expr job key,input.step job key⟩
 
+/-- Run the interior only up to the initializer's own stamp. -/
+def ScopedInterval (r : Address) (d : Nat) (z : St) (e : SExpr) (w : Option Check.Ty) : Prop :=
+  ScopedBody e → ∀ {i v m}, d = i+2 →
+    (Check.exprBodyAt i e w).run z = .ok (v,m) → Interval r z m
+
 theorem Window.intervals (ph : Phases h) (selected : BodyLimits.roots st = .ok rs)
     (visit : At h i q) (pos : h.visits[i]? = some v) (hit : blockAt v = some q)
     (root : q.sig.action = true ∨ q.sig.result = .bool)
@@ -55,7 +60,7 @@ theorem Window.intervals (ph : Phases h) (selected : BodyLimits.roots st = .ok r
     (run : (Check.exprAt d e w).run z = .ok (x,u))
     (addr : r = ⟨home v.job,r.owner,e.sp,none,none⟩)
     (owner : r.owner = none ∨ r.owner = some q.key) (input : Inputs r) :
-    Interval r h.source z ∧ Interval r u st := by
+    Interval r h.source z ∧ Interval r u st ∧ ScopedInterval r d z e w := by
   have mem := List.mem_of_getElem? pos
   have plain := plainAt visit
   have occurrence := slotInBlock h visit root body enter (site.slot q.sig.result)
@@ -72,7 +77,7 @@ theorem Window.intervals (ph : Phases h) (selected : BodyLimits.roots st = .ok r
     Slots.blockSites] at room
   let k : Focus := ⟨r,localMode v.job q.key⟩
   have rules := input.calls v.job q.key
-  obtain ⟨prior,later⟩ := site.sides (n := checkDepth-1) rules rfl span room trace
+  obtain ⟨prior,later,src⟩ := site.sides (n := checkDepth-1) rules rfl span room trace
   obtain ⟨inside,first⟩ := Walks.enter input.schedule.passive enter start
   obtain ⟨ready,before⟩ := prior inside
   have resume : Active k u := by
@@ -85,7 +90,10 @@ theorem Window.intervals (ph : Phases h) (selected : BodyLimits.roots st = .ok r
     exact (rules.expr d (Nat.le_trans le (by decide)) e w (.inr fun on => (live on).elim) run ready).1
   obtain ⟨endScope,after⟩ := later resume
   obtain ⟨done,last⟩ := Walks.leave input.schedule.passive leave endScope
-  exact ⟨.seq pre (.seq first before),.seq after (.seq last (post done))⟩
+  refine ⟨.seq pre (.seq first before),.seq after (.seq last (post done)),?_⟩
+  intro shape i v m depth bodyRun
+  have small : i ≤ checkDepth := Nat.le_trans (by omega : i ≤ checkDepth-1) (by decide)
+  exact (shape.walk rules src small bodyRun ready).2
 
 theorem alongPath (witness : History g model st) (selected : BodyLimits.roots st = .ok rs)
     {depth : Nat} (path : StmtPath rs tail act depth b xs n Γ c)
@@ -93,7 +101,7 @@ theorem alongPath (witness : History g model st) (selected : BodyLimits.roots st
     (run : (Check.exprAt d e w).run z = .ok (x,u))
     (addr : r = ⟨c.unit,r.owner,e.sp,none,none⟩)
     (owner : r.owner = none ∨ r.owner = some c.key) (input : Inputs r) :
-    Interval r witness.source z ∧ Interval r u c.st := by
+    Interval r witness.source z ∧ Interval r u c.st ∧ ScopedInterval r d z e w := by
   induction path with
   | suffix _ head move ih =>
     have same := moveCaller move
@@ -118,14 +126,14 @@ theorem alongPath (witness : History g model st) (selected : BodyLimits.roots st
     exact Window.intervals ph selected visit pos hit root body enter le (by rw [action]; exact site)
       run addr owner input
 
-/-- A non-direct interior remains a separate expression obligation.
+/-- An interior outside the direct and scoped cases remains a separate expression obligation.
 The caller supplies shared checker rules, never a prefix or suffix. -/
 def Pending (c : Cx) (d : Nat) (z : St) (e : SExpr)
     (w : Option Check.Ty) (x : V) (u : St) : Prop :=
   ∀ owner, owner = some c.key ∨ owner = none →
     let r := wantAddress c e.sp owner
     Inputs r ∧
-    (¬ RhsLeaf e → ¬ LiteralTree (fun _ => True) e → ¬ DirectBody e →
+    (¬ RhsLeaf e → ¬ LiteralTree (fun _ => True) e → ¬ DirectBody e → ¬ ScopedBody e →
       ∀ {i v m}, d = i+2 → BodyExpr.Trace i z e w v m x u → Interval r z m)
 
 theorem Pending.outside {p : _root_.Surface.Pattern} {ann : Ann}
@@ -148,6 +156,10 @@ theorem Pending.outside {p : _root_.Surface.Pattern} {ann : Ann}
   obtain ⟨input,inner⟩ := pending owner own
   have pair := alongPath (r := wantAddress c e.sp owner) witness selected here.path (by split <;> omega) site
     run rfl own.symm input
-  exact ⟨pair.1,pair.2,inner⟩
+  refine ⟨pair.1,pair.2.1,?_⟩
+  intro leaf tree direct i v m depth trace
+  by_cases shape : ScopedBody e
+  · exact pair.2.2 shape depth trace.body
+  exact inner leaf tree direct shape depth trace
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Want

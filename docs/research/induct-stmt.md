@@ -727,8 +727,15 @@ Boolean and bit-vector paths. `Want.minusRun` also allows the signed
 literal shortcut, which skips the magnitude. The gate checks both operators
 for conversion writes and compares magnitude records with and without a
 signed expectation. It also checks that a range key converted to a set of
-Nat changes the parent's destination only in a fabricated span alias. Other
-non-leaves still need the interval before the outer stamp.
+Nat changes the parent's destination only in a fabricated span alias.
+
+`Want.ScopedBody.walk` covers nested blocks, quantifiers and set,
+sequence and map comprehensions. The window retains the child
+occurrences and the active recording mode after the annotation and probe.
+The shared scope and binder rules then preserve the destination up to
+the outer stamp. The control checks a nested binding's Nat conversion at
+that boundary for both owners, including the alias rejected by selection.
+Other non-leaves still need the interval before the outer stamp.
 [`Want.origin`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtWant.lean)
 separates a later write from a destination already visible at entry and
 one introduced during the intrinsic body check. Only non-leaves can

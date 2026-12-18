@@ -929,6 +929,27 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
             (BodyQuant.wantSlot unused final).isNone do
           throw <| IO.userError "neighboring conversions changed the wrong initializer or owner"
   IO.println "Checked prefix and suffix conversions in value and action blocks"
+  let outer : Span := ⟨1030,1063⟩
+  for aliasing in [false,true] do
+    let loc : Span := if aliasing then outer else ⟨1050,1054⟩
+    let nested : SExpr := .mk (.block (.mk [typed "inner" 1034 "Nat" loc]
+      (.mk .selfValue ⟨1057,1061⟩) outer)) outer
+    if aliasing then
+      let .error (.alias 0 (.expression,1030,1063)) := sites nested
+        | throw <| IO.userError "a nested binding shared the block expression slot"
+    else
+      let .ok () := sites nested
+        | throw <| IO.userError "disjoint nested binding rejected"
+    for mono in [false,true] do
+      let initial : Check.St :=
+        { units := #[default], model := default, record := true, within := some "test",
+          inMono := mono, body := { ctx := .action, hasSelf := true, selfTy := .int } }
+      let .ok (_,inside) := (Check.exprBodyAt 32 nested (some .int)).run initial
+        | throw <| IO.userError "nested conversion failed before the block stamp"
+      let cx := Cx.forCall inside 0 "test" "test"
+      unless cx.wantAtRec 0 loc == some .nat && (cx.wantAtRec 0 outer).isSome == aliasing do
+        throw <| IO.userError "wrong conversion destination at the nested block exit"
+  IO.println "Checked nested binding conversions before the initializer stamp"
   let pair : SExpr := .mk (.tuple [.mk (.bool true) ⟨804,808⟩,.mk (.bool false) ⟨809,814⟩]) ⟨803,815⟩
   let seq : SExpr := .mk (.seq [pair]) ⟨802,816⟩
   let idx : SExpr := .mk (.index seq (.mk (.int 0) ⟨817,818⟩)) ⟨802,819⟩
@@ -998,6 +1019,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Want.LocalRules.calls,
   ``BodyStmt.Want.generatedInput,
   ``BodyStmt.Want.Inputs.expr, ``BodyStmt.Want.Inputs.schedule, ``BodyStmt.Want.Inputs.calls,
+  ``BodyStmt.Want.ScopedBody.walk,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
