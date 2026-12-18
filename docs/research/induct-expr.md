@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 471
+# F0019 expression induction, #440 checkpoint 472
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 472, Temporary depth at nested constant reads
+
+`ConstantPath.atDepth` uses scan normalization to transport the value
+visit at a nested alias to its actual translation depth. The nested
+route passes that depth to destination replay, retaining the recorded
+source, target, active keys and strict fuel decrease. The origin lemma
+no longer requires translation and scanner depths to coincide.
+The gate checks 1,432 reports. Twelve obligations remain.
 
 ### Checkpoint 471, Set comparison under the right-set temporary
 

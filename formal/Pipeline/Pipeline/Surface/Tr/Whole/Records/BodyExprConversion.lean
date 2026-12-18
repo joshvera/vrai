@@ -2,6 +2,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordReceiver
 import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyExprShort
 import Pipeline.Surface.Tr.Whole.Records.BodyExprImmediate
+import Pipeline.Surface.Tr.Whole.Records.BodyExprVisitScan
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCachePath
 import Pipeline.Surface.Tr.Whole.Records.BodyExprAtoms
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
@@ -3224,7 +3225,7 @@ inductive Route (st declared : St) (start : BodyLimits.ScanCx) (first : String)
       (look : (Check.constTyAt depth target loc).run a = .ok (raw.ty,mid))
       (resolved : q.resAtRec q.unit p.span = some (.const target))
       (free : q.consts.contains target = false) (less : k < n) :
-      Route st declared start first initial budget q target raw.ty k
+      Route st declared start first initial budget {q with tempDepth := c.tempDepth} target raw.ty k
 
 /-- A value job starts at the exact assigned tree left by destination
 dispatch. Keep the original route and scan when entering a child. -/
@@ -3286,18 +3287,18 @@ theorem ValueSite.fuel
 
 theorem ValueSite.origin
     (site : ValueSite st declared start first initial budget q Γ c d b x w v z τ k) :
-    (∃ root key item, q = home root key item) ∧ c.locals = [] ∧ c.tempDepth = q.tempDepth := by
+    (∃ root key item, q = home root key item) ∧ c.locals = [] := by
   induction site using ValueSite.rec (motive_1 := fun _ _ _ _ _ => True) with
   | root | alias | nested => trivial
-  | assignment => exact ⟨⟨_,_,_,rfl⟩,rfl,rfl⟩
-  | operand _ _ _ _ _ _ ih | paired _ _ _ _ _ ih => exact ⟨ih.1,rfl,ih.2.2⟩
+  | assignment => exact ⟨⟨_,_,_,rfl⟩,rfl⟩
+  | operand _ _ _ _ _ _ ih | paired _ _ _ _ _ ih => exact ⟨ih.1,rfl⟩
 
 theorem ValueSite.context
     (site : ValueSite st declared start first initial budget q Γ c d b x w v z τ k)
     (input : ValueInput q Γ c d b x w v z τ) :
     c = {q.toCx with met := c.met, tempDepth := c.tempDepth, locals := [], self := none} := by
   have eq := input.context
-  rw [site.origin.2.1] at eq
+  rw [site.origin.2] at eq
   exact eq
 
 /-- Keep the enclosing assignment, its owner and all trailing writes
@@ -3440,6 +3441,18 @@ inductive AliasRead (b : St) (w : Option Check.Ty) (v : V) (z : St) : Nat → SE
       (lookup : (Check.constTyAt depth target loc).run a = .ok (raw.ty,mid)) :
       AliasRead b w v z (depth+4) (.mk (.path p) s)
 
+/-- Generated temporaries change the translation depth at a nested
+constant read. Normalizing the two scans gives the identical visit,
+including the active keys and supplying checker state. -/
+theorem atDepth {depth : Nat}
+    (seen : BodyLimits.Failure.visit j q k (.value x) = .ok ()) :
+    BodyLimits.Failure.visit j {q with tempDepth := depth} k (.value x) = .ok () := by
+  have same : BodyLimits.Failure.visit j {q with tempDepth := depth} =
+      BodyLimits.Failure.visit j q :=
+    (congrFun (VisitScan.normalVisit j) {q with tempDepth := depth}).symm.trans
+      (congrFun (VisitScan.normalVisit j) q)
+  rwa [same]
+
 /-- An operand can return to destination checking in a different
 unit and at a different layout from the original constant. -/
 theorem Smaller.alias {g model} {h : History g model st} {phase : Phases h} {i job}
@@ -3457,10 +3470,15 @@ theorem Smaller.alias {g model} {h : History g model st} {phase : Phases h} {i j
       obtain ⟨hit,cached⟩ := site.alias input selected caller name trace note lookup seen
       obtain ⟨root,key,item,_,_,_,_,state,owner,_,_,rfl,_⟩ := site.interval input
       have read := input.region.resultLayout input.run input.layout
-      rw [site.context input,site.origin.2.2]
-      apply pathReady .simple trace (ConstantPairs.source input.pairs input.region input.run) read seen
+      obtain ⟨src,stored,ok,pair⟩ := ConstantPairs.source input.pairs input.region input.run
+      have source : ConstantSource { (home root key item).toCx with tempDepth := c.tempDepth } s v.ty :=
+        ⟨src,stored,ok,fun dst _ => pair dst (BodyLimits.Failure.valueSite seen).1⟩
+      have deeper := atDepth (depth := c.tempDepth) seen
+      rw [site.context input]
+      apply pathReady (q := {home root key item with tempDepth := c.tempDepth}) .simple trace
+        source read deeper
       intro m paid rawLayout next
-      apply constantAtVisit seen paid hit read
+      apply constantAtVisit deeper paid hit read
       intro idx row value t free found assigned _ layout pass
       have final : st.consts.get? target = some row := by rw [← state]; exact found
       obtain ⟨other⟩ := committed phase final assigned
