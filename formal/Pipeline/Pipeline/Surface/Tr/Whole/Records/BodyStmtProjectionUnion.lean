@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtProjectionWant
 
-/-! F0019, #440. Translate the last local read at every terminal
+/-! F0019, #440. Translate a local read at every terminal
 prefix that the union translator can actually reach. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Quantified
 open _root_.Surface TypedTLA
@@ -13,14 +13,10 @@ variable {st b start m u z : St} {rs : RequestRoots st} {Γ Δ : TyEnv} {c targe
   {bs : List SBinder} {y : _root_.Surface.Ident} {atRead value sp : Span}
   {j budget d depth : Nat} {acc : BodyQuant.History} {a : V}
 
-variable {prior : List SBinder} {x : _root_.Surface.Ident} {path name site : Span}
-  {dom : _root_.Surface.Domain}
-
 /-- Use the layout from the checked projection to identify the type
 of the translated variable, even when an earlier binder has the same name. -/
 theorem projectionAtPrefix {σ : Ty}
-    (same : y.text = x.text)
-    (last : bs = prior ++ [.mk (.mk (.path ⟨[x],path⟩) name) dom site])
+    (named : NamedBinders bs) (source : some y.text ∈ bs.map projectionName)
     (plain : c.wantAtRec c.unit value = none)
     (binders : (Check.bindersAt (d+1) bs false).run start = .ok (acc,m))
     (scope : LocalBinders rs d start bs budget Δ c m acc [] j .empty Δ target)
@@ -30,8 +26,10 @@ theorem projectionAtPrefix {σ : Ty}
     (layout : lay st layDepth a.ty = some σ)
     (leave : Check.leave.run u = .ok ((),z)) (post : RhsSuffix c z) :
     BodyQuant.Projection (j+1) .empty Δ target σ (.mk (.path ⟨[y],atRead⟩) value) none := by
-  obtain ⟨_,t,v,τ,hit,found,recorded,typed⟩ := projectionLookup (atRead := atRead) same last
-    binders scope steps
+  rw [BodyQuant.bindersRun] at binders
+  obtain ⟨t,hit⟩ := namedLocal named (.inr source) binders
+  obtain ⟨v,found⟩ := namedTranslated named source steps (by simp)
+  obtain ⟨τ,recorded,typed⟩ := projectionLayout scope hit found
   obtain ⟨eq,room,res⟩ := projectionResolution scope steps scan hit run leave post
   rw [eq,← scope.sameState] at layout
   cases Option.some.inj (recorded.symm.trans layout)
@@ -51,14 +49,13 @@ theorem localProjectionReady {raw v out τ}
     (post : RhsSuffix c z) (enter : Check.enter.run b = .ok ((),start))
     (children : BodyQuant.UnionChildren rs d start bs budget .empty Γ c)
     (outer : c.wantAtRec c.unit sp = none) (plain : c.wantAtRec c.unit value = none)
-    (same : y.text = x.text)
-    (last : bs = prior ++ [.mk (.mk (.path ⟨[x],path⟩) name) dom site]) :
+    (named : NamedBinders bs) (source : some y.text ∈ bs.map projectionName) :
     BodyExpr.Ready (budget+2) .empty Γ c
       (.mk (.setOf (.mk (.path ⟨[y],atRead⟩) value) bs none) sp) τ := by
   obtain ⟨active,recs,sep,_⟩ := BodyQuant.visitScope Γ here.path
   have room := Nat.le_of_lt_succ scan.room
   cases bs with
-  | nil => simp at last
+  | nil => simp at source
   | cons hd rest =>
     refine BodyQuant.setComprehension here.useBody outer read active sep room (by simp [recs]) ?_ ?_
     · intro s ent
@@ -66,12 +63,11 @@ theorem localProjectionReady {raw v out τ}
       exact children
     intro s r m u a w σ ent loop filter project layout leave j Δ target scope steps
     cases filter
-    exact projectionAtPrefix same last plain loop scope steps scan project layout leave post
+    exact projectionAtPrefix named source plain loop scope steps scan project layout leave post
 
 /-- Selected first lets with named literal domains and an unmarked
-read of the final binder. -/
-theorem checkedProjectionUnion {prior : List SBinder} {x : _root_.Surface.Ident}
-    {path name site : Span} {dom : _root_.Surface.Domain}
+read of any binder in the list. -/
+theorem checkedProjectionUnion
     {graph : Graph} {model : String} {r : BodyLimits.Root}
     {pat : _root_.Surface.Pattern} {ss : List SStmt} {tail : SExpr}
     {y : _root_.Surface.Ident} {atRead value sp loc pos : Span}
@@ -84,8 +80,7 @@ theorem checkedProjectionUnion {prior : List SBinder} {x : _root_.Surface.Ident}
       ∃ x path name values atSet, p = .mk (.path ⟨[x],path⟩) name ∧
         dom = .in_ (.mk (.set values) atSet) ∧
         BodyQuant.LiteralTree (fun _ => True) (.mk (.set values) atSet))
-    (same : y.text = x.text)
-    (last : bs = prior ++ [.mk (.mk (.path ⟨[x],path⟩) name) dom site])
+    (source : some y.text ∈ bs.map projectionName)
     (plain : c.wantAtRec c.unit value = none) :
     ∃ b raw mid v out τ, BodyEntry.Entry rs false r b c (.graph graph model) ∧
       BodyExpr.ExprReached rs (checkDepth-5+2) b
@@ -97,8 +92,12 @@ theorem checkedProjectionUnion {prior : List SBinder} {x : _root_.Surface.Ident}
     BodyQuant.checkedProjectionInputs hc selected scanned request binding body each
   obtain ⟨raw,mid,v,out,τ,here,read,scan,post⟩ :=
     projectionRoot hc selected scanned entry binding body
+  have named : NamedBinders bs := by
+    intro p dom site mem
+    obtain ⟨x,path,name,_,_,eq,_⟩ := each mem
+    exact ⟨x,path,name,eq⟩
   exact ⟨b,raw,mid,v,out,τ,entry,here,localProjectionReady (depth := 998) (budget := 995)
     (d := checkDepth-5) here read scan post enter children
-    (BodyQuant.firstLetSetPlain here rfl) plain same last⟩
+    (BodyQuant.firstLetSetPlain here rfl) plain named source⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Quantified

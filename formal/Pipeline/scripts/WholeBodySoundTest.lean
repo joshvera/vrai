@@ -1037,6 +1037,21 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
   IO.println "Checked three union binders with a change of layout at the shadowing binder and fuel 10"
 
 #eval show IO Unit from do
+  let bind := fun (x : String) (n : Nat) (flag : Bool) =>
+    let atName : Span := ⟨n,n+1⟩
+    _root_.Surface.Binder.mk (.mk (.path ⟨[⟨x,atName⟩],atName⟩) atName)
+      (.in_ (.mk (.set [.mk (.bool flag) ⟨n+5,n+10⟩]) ⟨n+4,n+11⟩)) ⟨n,n+11⟩
+  let read : SExpr := .mk (.path ⟨[⟨"x",⟨2,3⟩⟩],⟨2,3⟩⟩) ⟨1,4⟩
+  for mono in [false,true] do
+    let start : Check.St :=
+      { units := #[default], model := default, record := true, within := some "test", inMono := mono }
+    for shadow in [false,true] do
+      let bs := [bind "x" 10 true,bind (if shadow then "x" else "y") 30 false,bind "z" 50 false]
+      let e : SExpr := .mk (.setOf read bs none) ⟨0,62⟩
+      checkTyped e none (.set [.bool (!shadow)]) (start := start)
+  IO.println "Checked a projected Boolean through two later binders and a shadowing write"
+
+#eval show IO Unit from do
   let named := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
   let read : SExpr := .mk (.path ⟨[⟨"x",46,47⟩],⟨46,47⟩⟩) ⟨46,47⟩
   let typed : SBinder := .mk (named "x" ⟨5,6⟩)
@@ -2712,6 +2727,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Quantified.projectionScan, ``BodyStmt.Quantified.projectionResolution, ``BodyStmt.Quantified.projectionVisit, ``BodyStmt.Quantified.projectionTerm, ``BodyStmt.Quantified.checkedProjectionRead,
   ``BodyStmt.Quantified.projectionBinders, ``BodyStmt.Quantified.projectionWalk, ``BodyStmt.Quantified.projectionInterior,
   ``BodyStmt.Quantified.projectionRoot, ``BodyStmt.Quantified.projectionAtPrefix, ``BodyStmt.Quantified.localProjectionReady, ``BodyStmt.Quantified.checkedProjectionUnion,
+  ``BodyStmt.Quantified.namedLocal, ``BodyStmt.Quantified.namedTranslated, ``BodyStmt.Quantified.projectionLayout,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

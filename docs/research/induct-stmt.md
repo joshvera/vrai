@@ -654,6 +654,14 @@ again over `{7, 8}`. Projecting `x` yields `{7, 8}` in both recording
 modes. The scanner and translator accept this fixture at ten fuel
 and exhaust at nine.
 
+The projection can name any binder in the list. `namedLocal` follows
+the checker through later domains and writes, allowing the type to
+change on shadowing. `namedTranslated` recovers the corresponding
+table hit once the unprocessed suffix no longer binds the name.
+The gate reads the first Boolean through two later writes, then
+changes the middle binder to shadow the first and checks that the
+result changes from true to false.
+
 [`rhsMatch`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtMatch.lean)
 uses the checked prefix and optional action probe to establish valid
 indices at the initializer. The scrutinee is checked without a hint,
