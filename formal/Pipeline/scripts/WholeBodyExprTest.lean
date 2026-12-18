@@ -611,6 +611,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Enclosed.scalarPlain,
     ``ReplayOperand.booleanProjection,
     ``ReplayOperand.suffixProjection,
+    ``ReplayOperand.integerProjection,
     ``replayBlockScan,
     ``Element.retryIndex,
     ``replayTupleScan,
@@ -793,6 +794,17 @@ example (b : Check.St) (c : Cx) (r s t p : Span) :
       | here => exact .direct .self
       | later _ last => cases last
 
+example (b : Check.St) (c : Cx) (r s t : Span) :
+    ReplayOperand b c (.mk (.tuple [.mk (.int 1) r,.mk .selfValue s]) t) := by
+  apply ReplayOperand.tuple
+  intro d u e m n pos
+  cases pos with
+  | here => exact .integer
+  | later _ tail =>
+    cases tail with
+    | here => exact .direct .self
+    | later _ last => cases last
+
 -- The active getter installs its own signature before replaying the receiver.
 private def recursiveReceiver (receiver : Expr) (fuel : Nat) : IO Unit := do
   let field := ident "test" 401
@@ -825,6 +837,9 @@ private def recursiveReceiver (receiver : Expr) (fuel : Nat) : IO Unit := do
     .mk .selfValue ⟨390,394⟩]) ⟨380,395⟩
   recursiveReceiver (.mk (.component mixed 2 ⟨396,397⟩) ⟨380,397⟩) 7
   IO.println "Checked recursive receiver replay past Boolean and fixed-width tuple elements"
+  let ints := Expr.mk (.tuple [.mk (.int 1) ⟨383,384⟩,.mk .selfValue ⟨386,390⟩]) ⟨382,391⟩
+  recursiveReceiver (.mk (.component ints 1 ⟨392,393⟩) ⟨382,393⟩) 6
+  IO.println "Checked recursive receiver replay past an unsuffixed integer"
 
 -- A type parameter can resolve before the reserved formula spelling.
 -- The registered watch property resolves State::test. The queued
