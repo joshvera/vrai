@@ -164,18 +164,42 @@ def Scheduled (c : ScanCx) (z : St) (root : Expr) (rows : Array Row)
   ∃ a u order, Operand.Region c a z root false ∧
     (parts rows.toList ++ [Part.expr last]).Perm order ∧ Visits a order u ∧ Closing sites u z
 
-private theorem plain (reg : Operand.Region c b z root false)
+/-- Context probes precede the first scheduled visit. Keep their
+actual endpoints so two runs can start inference in different rows. -/
+inductive Probes (start : St) : St → Prop where
+  | nil (valid : Index.State (Index.extent start) start) : Probes start start
+  | more {b a x test} (prior : Probes start b)
+      (probe : (Check.needsContext x).run b = .ok (test,a)) : Probes start a
+
+variable {start : St}
+
+theorem Probes.valid (probes : Probes start b) : Index.State (Index.extent b) b := by
+  induction probes with
+  | nil h => exact h
+  | more _ run ih => exact (Index.Safe.needsContext _ (Index.Extent.refl _) ih run).2.1
+
+theorem Probes.region (probes : Probes start b) (reg : Operand.Region c start z root false) :
+    Operand.Region c b z root false := by
+  induction probes with
+  | nil => exact reg
+  | more _ run ih => exact ih.afterContext run
+
+def Ordered (start z : St) (rows : Array Row) (sites : Array Span) (last : Expr) :=
+  ∃ a u order, Probes start a ∧
+    (parts rows.toList ++ [Part.expr last]).Perm order ∧ Visits a order u ∧ Closing sites u z
+
+private theorem plain (reg : Probes start b)
     (good : Index.Good (Index.extent b) w)
     (run : (complete d rows sites last (w,none,empty rows) none).run b = .ok (v,z)) :
-    Scheduled c z root rows sites last := by
+    Ordered start z rows sites last := by
   obtain ⟨_,order,post⟩ := done run reg.valid good (by simp [empty])
   dsimp only at order
   rw [allPending (fun _ h => List.mem_range.mp h),rowList] at order
   exact ⟨_,_,_,reg,.refl _,order,post⟩
 
-private theorem find {found a} (reg : Operand.Region c b z root false)
+private theorem find {found a} (reg : Probes start b)
     (run : (is.findM? (infer rows)).run b = .ok (found,a)) :
-    Operand.Region c a z root false ∧ ∀ i, found = some i → i ∈ is := by
+    Probes start a ∧ ∀ i, found = some i → i ∈ is := by
   induction is generalizing b with
   | nil => cases run; exact ⟨reg,by intro _ eq; contradiction⟩
   | cons i is ih =>
@@ -183,18 +207,18 @@ private theorem find {found a} (reg : Operand.Region c b z root false)
     obtain ⟨_,_,head,rest⟩ := bindRun run
     obtain ⟨_,_,read,done⟩ := bindRun head
     cases done
-    have next := reg.afterContext read
+    have next := reg.more read
     split at rest
     · cases rest
       exact ⟨next,by intro j h; cases h; exact List.mem_cons_self⟩
     obtain ⟨last,mem⟩ := ih next rest
     exact ⟨last,fun j h => List.mem_cons_of_mem _ (mem j h)⟩
 
-theorem schedule (reg : Operand.Region c b z root false) (good : Index.Good (Index.extent b) w)
-    (run : (check d rows sites last w).run b = .ok (v,z)) : Scheduled c z root rows sites last := by
+theorem arrange (reg : Probes start b) (good : Index.Good (Index.extent b) w)
+    (run : (check d rows sites last w).run b = .ok (v,z)) : Ordered start z rows sites last := by
   unfold check at run
   obtain ⟨_,a,probe,rest⟩ := bindRun run
-  have start := reg.afterContext probe
+  have start := reg.more probe
   have bound : ∀ i ∈ List.range rows.size, i < rows.size := fun _ h => List.mem_range.mp h
   split at rest
   · rename_i inferTest
@@ -214,7 +238,7 @@ theorem schedule (reg : Operand.Region c b z root false) (good : Index.Good (Ind
       exact perm.append_right [Part.expr last]
     | none =>
       obtain ⟨_,_,probe,rest⟩ := bindRun rest
-      have next := mid.afterContext probe
+      have next := mid.more probe
       split at rest
       · obtain ⟨val,_,early,rest⟩ := bindRun rest
         obtain ⟨_,valid,ty⟩ := (Index.step d).exprAt _ _ Index.Good.none
@@ -230,6 +254,11 @@ theorem schedule (reg : Operand.Region c b z root false) (good : Index.Good (Ind
         | none => exact plain next Index.Good.none rest
   · have le := (Index.Safe.needsContext _ (Index.Extent.refl _) reg.valid probe).1
     exact plain start (Index.Bound.more le good) rest
+
+theorem schedule (reg : Operand.Region c b z root false) (good : Index.Good (Index.extent b) w)
+    (run : (check d rows sites last w).run b = .ok (v,z)) : Scheduled c z root rows sites last := by
+  obtain ⟨_,_,_,pre,order,visits,close⟩ := arrange (.nil reg.valid) good run
+  exact ⟨_,_,_,pre.region reg,order,visits,close⟩
 
 end Conditions
 

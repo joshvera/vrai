@@ -105,11 +105,15 @@ theorem CheckedPiece.value (check : CheckedPiece e x) (run : ValueRun d b e w z)
     obtain ⟨_,_,_,_,part,dest,hit⟩ := check valid good body
     exact ⟨_,_,_,_,part.finish run body,dest,hit⟩
 
+theorem ReplayRegion.piece {root : Expr} {u : St} (reg : ReplayRegion c b u a z root)
+    (one : Piece b u root x) (two : Piece a z root x) : Replayed c x := by
+  obtain ⟨_,_,_,_,early,good,first⟩ := one
+  obtain ⟨_,_,_,_,late,dest,second⟩ := two
+  exact ⟨_,_,_,_,_,_,_,_,first,second,good,dest,reg.slice early late⟩
+
 theorem Replayed.child (twice : Replayed c e) (check : CheckedPiece e x) : Replayed c x := by
   obtain ⟨_,_,_,_,_,_,_,_,one,two,g,g',reg⟩ := twice
-  obtain ⟨_,_,_,_,early,good,first⟩ := check.value one reg.priorValid g
-  obtain ⟨_,_,_,_,later,good',second⟩ := check.value two reg.valid g'
-  exact ⟨_,_,_,_,_,_,_,_,first,second,good,good',reg.slice early later⟩
+  exact reg.piece (check.value one reg.priorValid g) (check.value two reg.valid g')
 
 theorem CheckedPiece.binary (other : op ≠ .in_)
     (path : ChildPath i (.job c n (.value (.mk (.binary op l r) s))) j leaf)
