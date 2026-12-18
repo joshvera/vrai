@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 128
+# F0019 expression induction, #440 checkpoint 129
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 129, callable paths in model settings
+
+`Ordinary.nameRecord` frames the two name resolution tables and the
+clash flag. `Ordinary.modelCallable` handles plain paths and uses the
+type arguments of the actual generic path for instantiation. Model
+lookup starts at full checker depth. The private generic traversal
+now includes that depth, since its type arguments and their range
+endpoints already use smaller depths.
+
+This still needs the supported range checks used in setup and the
+`ensureMono` interval for generic methods. The remaining model
+settings after behavior selection and the block intervals are still
+open. There are 22 named obligations.
 
 ### Checkpoint 128, behavior settings and stateless models
 

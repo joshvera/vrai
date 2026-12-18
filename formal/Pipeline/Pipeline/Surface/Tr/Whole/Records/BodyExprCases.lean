@@ -2570,7 +2570,7 @@ the declaration unit, at a strictly smaller checker depth. -/
 private theorem supportedGenerics {r : Address} (ok : Passive pol)
     (expr : ∀ d, d+1 < checkDepth → ∀ j e, Good (quiet r j) e →
       Walks pol (quiet r j) (Check.exprAt d e (some .int))) :
-    ∀ d, d < checkDepth → ∀ j key args s, Good (quiet r j) args →
+    ∀ d, d ≤ checkDepth → ∀ j key args s, Good (quiet r j) args →
       Walks pol (quiet r j) (Check.instGenericAt d key args s) := by
   intro d
   induction d using Nat.strongRecOn with
@@ -2597,7 +2597,7 @@ theorem genericDefinitions {r : Address} (ok : Passive pol)
     (expr : ∀ d, d+1 < checkDepth → ∀ j e, Good (quiet r j) e →
       Walks pol (quiet r j) (Check.exprAt d e (some .int))) :
     Walks pol (quiet r) Check.defineTypes :=
-  supportedDefinitions ok expr (supportedGenerics ok expr)
+  supportedDefinitions ok expr (fun d lt => supportedGenerics ok expr d (Nat.le_of_lt lt))
 end
 /-- A bare stamp leaves both coercion tables alone. The shared type
 rule and the write location suffice for the ordinary pair. -/
@@ -3281,7 +3281,8 @@ theorem setupActive {g m} {w : History g m st} (p : Phases w)
   have ranges := boundChecks (pairValues plain) body
   have ty : ∀ j (t : TypeExpr), Good (quiet a j) t → ∀ n, n ≤ checkDepth →
       Walks (policy a.unit a.span) (quiet a j) (Check.tyAt n t) :=
-    fun _ _ good _ le => supportedType passive ranges (supportedGenerics passive ranges) le good
+    fun _ _ good _ le => supportedType passive ranges
+      (fun d lt => supportedGenerics passive ranges d (Nat.le_of_lt lt)) le good
   have calls := callableInterval passive ty headers reg
   have finish := declarationVisits p passive sig (fun j t good => ty j t good _ (Nat.sub_le _ _)) (by
     intro j e ty good
@@ -3478,6 +3479,75 @@ theorem modelValues {resolver : SExpr → M (List Check.Contract)}
   all_goals cases one
   all_goals first | exact ⟨rfl,good⟩ | exact ⟨rfl,Good.append good (Good.cons ⟨trivial,entry⟩ Good.nil)⟩
 
+end
+
+section
+variable {pol : Policy} {k : Focus}
+
+/-- Resolution updates can affect the ordinary or specialized name
+table and the clash flag. None of these edits changes source support. -/
+theorem nameRecord (ok : Passive pol) (pos r) :
+    Walks pol k (Check.noteRes pos r) := by
+  intro s x t run h
+  let save := fun (v b : St) =>
+    { b with resAt := v.resAt, monoRes := v.monoRes, resClash := v.resClash }
+  have preserved : ∀ v, Carries pol (Active k) s (save v s) := by
+    intro v live
+    exact ⟨⟨live.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,live.mode⟩,
+      ok.change (save v) (fun _ => ⟨rfl,rfl,rfl⟩) s⟩
+  have same : save t s = t := by
+    simp only [Check.noteRes,StateT.run_bind,StateT.run_get,pure_bind] at run
+    repeat' first | split at run | (cases run; rfl)
+  exact same ▸ preserved t h
+
+/-- A generic model reference uses the same range checks as setup.
+It enters method registration only if instantiation returns a definition. -/
+theorem modelCallable {e : SExpr} {what : String} (ok : Passive pol) (src : Good (quiet a j) e)
+    (ranges : ∀ d, d+1 < checkDepth → ∀ u x, Good (quiet a u) x →
+      Walks pol (quiet a u) (Check.exprAt d x (some .int)))
+    (mono : ∀ id, Walks pol (quiet a j) (Check.ensureMono id)) :
+    Walks pol (quiet a j) (Check.callable e what) := by
+  unfold Check.callable
+  dsimp only
+  split
+  · rename_i p ts m eq
+    have good := src.ofExpr
+    rw [eq] at good
+    apply Walks.bind (readPath p)
+    intro base
+    apply Walks.read
+    intro _ _
+    split
+    · apply Walks.bind (supportedGenerics ok ranges checkDepth (Nat.le_refl _) j base ts _
+        good.takeExprKind_genericPath)
+      intro ty
+      split
+      · apply Walks.bind (mono _)
+        intro _
+        unfold Check.defOf
+        apply Walks.bind
+        · apply Walks.read; intro _ _; exact Walks.pure _
+        intro _
+        apply Walks.bind (nameRecord ok _ _)
+        intro _
+        apply Walks.read
+        intro _ _
+        split
+        · exact Walks.pure _
+        · exact Walks.failure _
+      · rw [eq]; exact Walks.failure _
+    · rw [eq]; exact Walks.failure _
+  · split
+    · apply Walks.bind (readPath _)
+      intro _
+      apply Walks.bind (nameRecord ok _ _)
+      intro _
+      apply Walks.read
+      intro _ _
+      split
+      · exact Walks.pure _
+      · exact Walks.failure _
+    · exact Walks.failure _
 end
 
 end Ordinary
