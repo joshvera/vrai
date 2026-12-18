@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 110
+# F0019 expression induction, #440 checkpoint 111
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,16 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 111, derived fields and specs
+
+`Ordinary.derived` and `Ordinary.specs` prove the two corresponding
+`RecordingFrame.Rules` intervals for every passive policy. The first
+reads signatures and installs the derived fields while restoring the
+unit. The second uses the actual file entry for each new spec, so
+later lowering can still use its source at the declaring unit.
+Both preserve the full `Active` invariant and compose the committed
+intervals. There are 21 open obligations.
 
 ### Checkpoint 110, replay of a named owner
 

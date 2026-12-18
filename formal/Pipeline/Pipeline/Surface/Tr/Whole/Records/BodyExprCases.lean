@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
 import Pipeline.Surface.Tr.Whole.Records.BodyRecords
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordingVisit
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingPass
 
 /-! F0019, #440. Apply the expression and record cases at the checker
 depth of each occurrence. The remaining laws are proof obligations.
@@ -1344,6 +1344,120 @@ theorem ownerReplay {s t : St} {name : Ident} {x y : Check.Ty}
   rw [tables.names,tables.units,unit] at hit
   rw [tables.units,unit]
   exact ⟨x,later.cache _ _ (cached _ _ hit)⟩
+
+section
+variable {pol : Policy} {k : Focus} {α : Type}
+
+private theorem walkItems {xs : List α} {step : α → PUnit → M (ForInStep PUnit)}
+    (run : (forIn xs PUnit.unit step).run b = .ok (PUnit.unit,z))
+    (each : ∀ x ∈ xs, Walks pol k (step x PUnit.unit)) :
+    Carries pol (Active k) b z := by
+  induction xs generalizing b with
+  | nil => rw [List.forIn_nil] at run; cases run; exact .refl _
+  | cons x xs ih =>
+    rw [List.forIn_cons] at run
+    obtain ⟨r,t,head,tail⟩ := bindRun run
+    have first := each x (.head _) head
+    cases r with
+    | done => cases tail; exact first
+    | yield => exact first.trans (ih tail (fun y mem => each y (.tail _ mem)))
+
+/-- Specs are registered at their file unit. The pass can install
+a new source for model lowering but cannot change a recording. -/
+theorem specs (ok : Passive pol) : Walks pol k Check.declareSpecs := by
+  intro b x z run
+  unfold Check.declareSpecs at run
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+  obtain ⟨⟨⟩,_,units,last⟩ := bindRun run
+  cases last
+  apply walkItems units
+  intro u _ s y t step active
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at step
+  obtain ⟨⟨⟩,_,items,last⟩ := bindRun step
+  cases last
+  refine walkItems items ?_ active
+  intro item mem v x w run pre
+  have source := active.sources.files u item mem
+  cases item <;> try solve | cases run; exact ⟨pre,.empty⟩
+  case spec d =>
+    have good : Good (quiet k.key u) d := source
+    dsimp only at run
+    rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+    split at run
+    · contradiction
+    · cases run
+      let update := fun (a : St) =>
+        {a with specs := a.specs.insert (s.units[u]!.pre ++ d.name.text) (d,u)}
+      refine ⟨⟨?_,pre.mode⟩,ok.change update (fun _ => ⟨rfl,rfl,rfl⟩) v⟩
+      have h := pre.sources
+      exact ⟨h.names,h.consts,h.structs,h.types,h.impls,h.builtin,h.model,
+        Good.insert h.specs (Good.putSpec (u := u) good),h.calls,h.files,h.used⟩
+
+private theorem walkUnit {u : Nat} {work : M α} (ok : Passive pol)
+    (inside : Walks pol (⟨k.key,{k.mode with cur := u}⟩ : Focus) work) :
+    Walks pol k (Check.inUnit u work) := by
+  intro s x t run pre
+  obtain ⟨z,body,rfl⟩ := Pass.inUnitEffect run
+  have entry : Mode.ofState {s with cur := u} = {k.mode with cur := u} := by
+    rw [← pre.mode]; rfl
+  obtain ⟨after,mid⟩ := inside body ⟨pre.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,entry⟩
+  refine ⟨⟨after.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,?_⟩,
+    .seq (ok.change (fun a => {a with cur := u}) (fun _ => ⟨rfl,rfl,rfl⟩) s)
+      (.seq mid (ok.change (fun a => {a with cur := s.cur}) (fun _ => ⟨rfl,rfl,rfl⟩) z))⟩
+  change {Mode.ofState z with cur := s.cur} = k.mode
+  rw [after.mode,← pre.mode]; rfl
+
+/-- Registering derived fields reads callable signatures and extends
+only the derived-field list. It never enters the method body. -/
+theorem derived (ok : Passive pol) : Walks pol k Check.declareDerived := by
+  intro b x z run
+  unfold Check.declareDerived at run
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+  obtain ⟨⟨⟩,_,units,last⟩ := bindRun run
+  cases last
+  apply walkItems units
+  intro u _ s y t step
+  obtain ⟨⟨⟩,_,inner,last⟩ := bindRun step
+  cases last
+  refine walkUnit ok ?_ inner
+  intro a x c body
+  obtain ⟨_,_,unit,rest⟩ := bindRun body
+  cases unit
+  obtain ⟨⟨⟩,_,items,last⟩ := bindRun rest
+  cases last
+  apply walkItems items
+  intro item _ r y t call
+  cases item <;> try solve | cases call; exact .refl _
+  case struct d _ =>
+    dsimp only at call
+    split at call
+    · cases call; exact .refl _
+    obtain ⟨_,_,get,read⟩ := bindRun call
+    cases get
+    obtain ⟨_,_,key,check⟩ := bindRun read
+    cases key
+    split at check
+    · obtain ⟨⟨⟩,_,fields,last⟩ := bindRun check
+      cases last
+      apply walkItems fields
+      intro f _ p x q field h
+      split at field
+      · contradiction
+      obtain ⟨_,_,read,tail⟩ := bindRun field
+      rw [Pass.keyRun p (some d.name,none,f)] at read
+      cases read
+      obtain ⟨_,_,get,put⟩ := bindRun tail
+      cases get
+      split at put
+      · obtain ⟨_,_,write,last⟩ := bindRun put
+        cases last
+        refine ⟨?_,.checked write (by apply ok; exact fun _ => ⟨rfl,rfl,rfl⟩)⟩
+        cases write
+        exact ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩
+      · contradiction
+    · cases check; exact .refl _
+
+end
 
 end Ordinary
 
