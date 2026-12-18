@@ -1,5 +1,15 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 216, supply direct atom domain inputs
+
+A successful size scan rules out both insufficient dispatch budgets.
+`atomInputs` uses the final atom declaration and layout to produce
+the direct domain at any remaining allowance. The proof needs no
+comparison of constructor tables. `scannedAtomMap` exercises the
+rule at a map key and in both value contexts. The integration audit
+verified 134 reports. A listed atom field still needs the closed-set
+evaluation and quotation count.
+
 ## Checkpoint 215, use checked nominal fields in selected binders
 
 Each nominal edge in `BooleanField` now uses the declaration at its

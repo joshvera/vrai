@@ -827,6 +827,26 @@ private theorem nominalProjectionDomain {c : Cx}
     · exact .bool
     exact .option .bool
 
+/-- An atom domain can serve as both map key and map value.
+The latter is also translated underneath the key-set temporary. -/
+private theorem scannedAtomMap {a : BodyLimits.ScanCx} {c : Cx}
+    {Φ : FnTyEnv} {Γ : TyEnv} {g : Graph} {model name : String} {labels}
+    {d id n count : Nat} {s : Span} {τ : Ty}
+    (hc : Check.checkModel g model true = .ok c.st) (same : c.st = a.st)
+    (decl : c.st.types[id]? = some ⟨name,.atoms labels⟩)
+    (lay : Front.lay c.st Front.layDepth (.map (.def_ id) (.def_ id)) = some τ)
+    (size : BodyLimits.sizeOfDomain (domainWalk d) a s n .typeDom
+      (.map (.def_ id) (.def_ id)) = .ok count) :
+    ∃ u, typeDom n Φ Γ c (.map (.def_ id) (.def_ id)) = .ok ⟨.set τ,u⟩ := by
+  obtain ⟨history⟩ := BodyHistory.checkedHistory hc
+  have clear := BodyHistory.Pass.noOpaque history
+  apply scannedTypeDomain size rfl same lay
+  obtain ⟨κ,ν,rfl,key,value⟩ := mapLayout lay
+  rw [TypedInputs.eq_def]
+  rintro _ _ eq
+  cases eq
+  exact ⟨atomInputs clear decl key,atomInputs clear decl value,atomInputs clear decl value⟩
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -873,6 +893,7 @@ private theorem nominalProjectionDomain {c : Cx}
     ``ListedValues.variant, ``listedVariantValues,
     ``nominalInputs, ``scannedNominalVariant,
     ``BooleanField.inputs, ``nominalProjectionDomain,
+    ``atomInputs, ``scannedAtomMap,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

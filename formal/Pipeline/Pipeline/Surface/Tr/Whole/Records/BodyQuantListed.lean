@@ -470,6 +470,29 @@ theorem nominalInputs {id : Nat} (same : c.st = base.st)
     rcases decl with ⟨_,_,hit⟩ | ⟨_,_,hit⟩ <;>
       simp only [hit,↓reduceIte,layout,Bind.bind,Except.bind,run] <;> rfl
 
+/-- A direct atom binder spends one dispatch on typeDom and one
+on tyDom. It enumerates indices at the final atom base, including
+when no label is present. -/
+theorem atomInputs {id : Nat} {name labels}
+    (clear : c.st.opaqueTys = [])
+    (decl : c.st.types[id]? = some ⟨name,.atoms labels⟩)
+    (lay : Front.lay c.st Front.layDepth (.def_ id) = some τ) :
+    TypedInputs d n Φ Γ base c (.def_ id) τ := by
+  rw [show Front.layDepth = (Front.layDepth-1)+1 from rfl,Front.lay] at lay
+  simp only [clear,List.contains_nil,Bool.false_eq_true,↓reduceIte,decl,
+    Bind.bind,Option.bind] at lay
+  cases lay
+  rw [TypedInputs.eq_def]
+  rintro ⟨_,_,⟨⟨m,size⟩,_⟩⟩
+  match n with
+  | 0 | 1 => contradiction
+  | k+2 =>
+    rw [typeDom.eq_def]
+    simp only [decl]
+    rw [tyDom.eq_def]
+    simp only [decl]
+    exact ⟨_,rfl⟩
+
 /-- Boolean leaves may be nested through tuple, option, record and
 variant fields. Each nominal edge is indexed by the exact checked
 declaration. No constructor name lookup is performed. -/
