@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 448
+# F0019 expression induction, #440 checkpoint 449
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 449, return calls that skip the resolution write
+
+`VisitScan.skippedReturn` protects the specialized and ordinary slots
+through probe and built-in children. `Unwritten.prefix` uses the
+statement lane's earlier-write exclusion to cover the prefix too.
+`ReturnBlock.silent` applies source span injectivity and the block
+boundary to exclude an inherited function target in both tables.
+The gate checks 1,395 reports. 13 obligations remain.
 
 ### Checkpoint 448, ordinary function writes at returns
 

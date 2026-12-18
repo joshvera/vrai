@@ -971,5 +971,148 @@ theorem ReturnBlock.regular {Γ} (checked : Check.checkModel g model true = .ok 
   obtain ⟨mid,ps,t,first,last,hit⟩ := read k eq
   exact ⟨ps,t,interval.fn (.ofEffect (pre.trans first)) (.ofEffect (last.trans after)) hit⟩
 
+open BodyLimits.Occurrence BodyStmt.Sites
+
+private abbrev watching (c : Cx) (s : Span) (k : String) (mode : Slots.Mode) :=
+  BodyStmt.Ordinary.State ⟨⟨c.unit,s,k,true⟩,mode,false⟩
+
+/-- Both resolution tables are protected at the same source span.
+The specialized slot starts empty at entry. The ordinary slot uses
+the declaration frame, including its recording mode. -/
+structure Unwritten (c : Cx) (s : Span) (k : String) (a z : St) : Prop where
+  mono : ¬ Hit c s k a → ¬ Hit c s k z
+  plain : ∀ {mode}, watching c s k mode a → z.resAt.get? (c.unit,s.lo,s.hi) ≠ some (.fn k)
+
+private theorem childrenClear {mode}
+    (receiver : ∀ r, recv = some r → AtMost (resolution s) (visit n (.expr r)) 0)
+    (arguments : ∀ x ∈ args, AtMost (resolution s) (argSites n x) 0)
+    (path : Calls.Children recv args b z) :
+    (¬ Hit c s k b → ¬ Hit c s k z) ∧
+    (watching c s k mode b → watching c s k mode z) := by
+  induction path with
+  | refl => exact ⟨id,id⟩
+  | receiver loc run =>
+    have room := receiver _ loc
+    exact ⟨fun early late => Sites.noChange (c := c) (sp := s) (k := k)
+      ⟨_,_,_,_,_,_,⟨_,room⟩,run,early,late⟩,fun h =>
+      ((BodyStmt.Ordinary.step _).exprAt _ _ (BodyStmt.Ordinary.child.expr fun _ => room) h run).1⟩
+  | argument mem run =>
+    have room := arguments _ mem
+    exact ⟨fun early late => Sites.noChange (c := c) (sp := s) (k := k)
+      ⟨_,_,_,_,_,_,⟨_,room⟩,run,early,late⟩,fun h =>
+      ((BodyStmt.Ordinary.step _).exprAt _ _ (BodyStmt.Ordinary.child.expr fun _ => room) h run).1⟩
+  | ensure run =>
+    constructor
+    · unfold Hit
+      rw [Calls.Setup.ensure _ _ run]
+      exact id
+    · exact fun h => ((BodyStmt.Ordinary.step _).ensureMonoAt _ h run).1
+  | trans _ _ left right =>
+    exact ⟨fun h => right.1 (left.1 h),fun h => right.2 (left.2 h)⟩
+
+theorem skippedReturn (site : Calls.CallSite e s recv args)
+    (probe : (Check.actionCallAt i e).run b = .ok (none,u))
+    (expr : (Check.exprAt i e (some rs.state)).run u = .ok (y,z))
+    (skip : Calls.MaySkip i u (some rs.state) e) (allowed : ¬ Calls.Veto e)
+    (room : AtMost (resolution s) (visit n (.expr e)) 1) : Unwritten c s k b z := by
+  obtain ⟨receiver,argsClear⟩ := (callee site n).2 room
+  obtain ⟨depth,raw,mid,rfl,trace⟩ := traceExpr expr
+  have path : Calls.Children recv args b mid := by
+    refine (Calls.probeChildren site skip probe).trans ?_
+    have body := trace.body
+    cases depth with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ depth =>
+      cases depth with
+      | zero => cases site <;> rw [Check.exprBodyAt.eq_def] at body <;> cases body
+      | succ depth =>
+        apply Calls.builtinChildren site skip _ body
+        rintro _ _ _ rfl
+        exact allowed
+  obtain ⟨plain,mono⟩ := Calls.wrapperTables trace
+  constructor
+  · unfold Hit
+    rw [mono]
+    exact (childrenClear (c := c) (k := k) (mode := Slots.Mode.ofState b) receiver argsClear path).1
+  · intro mode h
+    rw [plain]
+    exact ((childrenClear receiver argsClear path).2 h).stored rfl
+
+theorem Unwritten.prefix {ss}
+    (safe : Unwritten c s k b z) (prev : Before d a ss b [])
+    (room : ∀ x ∈ ss, AtMost (resolution s) (Slots.statements n x) 0) :
+    Unwritten c s k a z := by
+  have advance {t xs mode} (pre : Before d a ss t xs)
+      (initial : watching c s k mode a) : watching c s k mode t := by
+    induction pre with
+    | here => exact initial
+    | next pre head ih =>
+      obtain ⟨_,eq⟩ := Sites.preceding pre
+      exact ((BodyStmt.Ordinary.step d).stepStmtAt _ (BodyStmt.Ordinary.child.stmt fun _ =>
+        room _ (by rw [eq]; simp)) ih head).1
+  refine ⟨fun early => safe.mono ?_,fun start => safe.plain (advance prev start)⟩
+  intro hit
+  obtain ⟨pre,eq,change⟩ := Sites.earlier (c := c) (sp := s) (k := k) prev
+  rw [List.append_nil] at eq
+  exact Sites.noChange (change early hit n (by rw [← eq]; exact room))
+
+/-- The returned call consumes the unique source occurrence. Its
+children and the preceding action statements cannot have supplied
+a function target if the built-in skipped its own write. -/
+theorem ReturnBlock.silent (selected : roots st = .ok rs) (finalState : c.st = st)
+    (block : ReturnBlock h c e b z)
+    (site : Calls.CallSite e s recv args)
+    (probe : (Check.actionCallAt i e).run b = .ok (none,u))
+    (expr : (Check.exprAt i e (some rs.state)).run u = .ok (y,z))
+    (skip : Calls.MaySkip i u (some rs.state) e) (allowed : ¬ Calls.Veto e) :
+    c.resAtRec c.unit s ≠ some (.fn k) := by
+  obtain ⟨ph⟩ := phases h
+  obtain ⟨j,q,ss,loc,start,finish,atQ,action,key,unit,body,entered,prev,run,leave⟩ := block
+  obtain ⟨v,pos,hit⟩ := Option.bind_eq_some_iff.mp atQ.position
+  have mem := List.mem_of_getElem? pos
+  have row := Slots.lines ph (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem
+  have home : c.unit = Slots.home v.job :=
+    unit.symm.trans ((Log.visitLog (h.completed v mem)).block _ hit).1
+  have src := row.source
+  have lt := row.unit
+  rw [← (row.block _ hit).2.1] at src
+  rw [← home] at src lt
+  have inj := BodyLimits.roots_spanInjective selected
+  have paid : AtLeast (resolution s) (Slots.bodySites q.item) 1 := by
+    rw [Slots.bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,Slots.blockSites]
+    exact AtLeast.seq (many fun _ => Sites.stmt) (callee site _).1
+  have room := Sites.source (k := resolution s) inj lt src
+  rw [Slots.bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,Slots.blockSites] at room
+  obtain ⟨before,tail⟩ := room.split (many fun _ => Sites.stmt) (callee site _).1
+  have keep : Unwritten c s k start z :=
+    (skippedReturn site probe expr skip allowed tail).prefix prev (before.each fun _ => Sites.stmt)
+  have ordinary : st.resAt.get? (c.unit,s.lo,s.hi) ≠ some (.fn k) := by
+    refine Sites.noOrdinary selected ph atQ action unit paid (Sites.outside inj lt src paid) ?_
+    intro mode endState entry checked _
+    rw [run] at checked; cases checked
+    have first := (BodyStmt.Ordinary.Safe.enter entry entered).1
+    cases leave
+    exact keep.plain first
+  have mono : st.monoRes.get? (c.key,c.unit,s.lo,s.hi) ≠ some (.fn k) := by
+    obtain ⟨empty,same⟩ := Log.blockBoundary selected atQ run
+    intro final
+    rw [key,same] at final
+    have late : Hit c s k z := by
+      unfold Hit
+      rw [key]
+      cases leave
+      exact final
+    refine keep.mono ?_ late
+    unfold Hit
+    rw [key]
+    cases entered
+    rw [empty]
+    simp
+  unfold Cx.resAtRec
+  rw [finalState]
+  cases eq : st.monoRes.get? (c.key,c.unit,s.lo,s.hi) with
+  | none => exact ordinary
+  | some r => rw [eq] at mono; exact mono
+
 end VisitScan
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
