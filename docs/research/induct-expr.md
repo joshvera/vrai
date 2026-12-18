@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 339
+# F0019 expression induction, #440 checkpoint 340
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 340, cached types at statement suffixes
+
+[BodyExprCachePath](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprCachePath.lean)
+starts with `ConstantCache.atBlock` from checkpoint 339. It identifies
+the selected visit, checks scope entry, and follows each value binding
+or action statement. `boundary` covers predicate tails, let initializers,
+guards, matching guards and the ordinary return after an action probe.
+Nested expression paths and ordinary constant replay remain under
+`constReplay`. All 13 named obligations remain open.
 
 ### Checkpoint 339, cached types at committed block entry
 
