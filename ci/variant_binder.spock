@@ -1,0 +1,23 @@
+// The same ordering rule holds for user-defined variants and action arms.
+type Reply = | Success(Int) | Failure(Int)
+struct State { value: Reply, n: Int }
+impl State {
+    action init() -> State { State { value: Failure(1), n: 0 } }
+    action next(self) -> State {
+        match self.value {
+            Success(_) => self,
+            other => State { value: other, n: 1 },
+            Failure(_) => self,
+        }
+    }
+    fn stays_zero(self) -> Bool { self.n == 0 }
+    fn accepts(self) -> Bool {
+        match self.value {
+            Success(_) => true,
+            other => false,
+            Failure(_) => true,
+        }
+    }
+}
+model action_binder { init = State::init; next = State::next; invariants = [State::stays_zero]; }
+model variant_binder { init = State::init; next = State::next; invariants = [State::accepts]; }

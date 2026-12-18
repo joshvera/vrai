@@ -35,7 +35,8 @@ pub use tests_check::{
     CoverageMode, DriveStrategy, FaultProfile, ResolvedTest, TestExpect, TestMode, resolve_tests,
 };
 pub use trace::{
-    Probe, check_no_duplicate_json_keys, strict_trace, trace, trace_json_event, trace_line,
+    Probe, check_no_duplicate_json_keys, experimental_abstract_sends, strict_trace, trace,
+    trace_json_event, trace_line,
 };
 
 #[inline(always)]

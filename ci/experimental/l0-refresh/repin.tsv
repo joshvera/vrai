@@ -1,0 +1,47 @@
+plan_line	old	current	anchor
+26	prove.rs:222	prove.rs:229	flatten_opaque_fields
+49	prove.rs:2196-2198	prove.rs:2225-2227	saturating_mul(4)
+181	prove.rs:271-286	prove.rs:315-330	encode_for(
+181	encode.rs:5402-5412	encode.rs:5935-5946	Set::len on an unbounded
+181	encode.rs:5606-5614	encode.rs:6139-6148	Map::len on an unbounded
+181	encode.rs:5167-5200	encode.rs:5700-5733	fn try_encode_len_zero_cmp
+211	prove.rs:623	prove/nonvacuity.rs:71-86	query("")?
+211	prove.rs:245-270	prove.rs:262-281	try_prove(epr_program
+211	prove.rs:122	prove.rs:123	fn exit_code(
+259	prove.rs:45	prove.rs:46-47	struct ProveOptions
+259	prove.rs:435	prove.rs:422-429	let vc_cache =
+275	prove.rs:622	prove.rs:638-643	fn commit_cache(
+275	prove.rs:458	prove.rs:448	commit_cache(
+275	prove.rs:498	prove.rs:497	commit_cache(
+285	prove.rs:2335	prove.rs:2350	session.check_sat()?
+285	prove.rs:2350	prove.rs:2365	session.check_sat()?
+285	prove.rs:342	prove.rs:371-383	ProveOutcome::Error
+285	prove.rs:323	prove.rs:352-370	ConstCheckResult::Unknown
+286	prove.rs:642	prove/nonvacuity.rs:63-72	session.check_sat()
+286	prove.rs:418	prove/nonvacuity.rs:27-31	ProveOutcome::Error
+286	prove.rs:399	prove/nonvacuity.rs:83-85	ObligationKind::Vacuity
+287	prove.rs:637	prove/nonvacuity.rs:89-106	query(&init_query(enc, branches))
+288	prove.rs:698	prove.rs:701-709	s.check_sat()
+288	prove.rs:457	prove.rs:445-460	ProveOutcome::Error
+288	prove.rs:703-709	prove.rs:710-717	if sat == CheckSat::Unsat
+289	prove.rs:2084	prove.rs:2099	session.check_sat()
+290	prove.rs:2142	prove.rs:2157	session.check_sat()
+290	prove.rs:2143	prove.rs:2158-2159	crosscheck_abstract_unsat
+291	prove.rs:2201	prove.rs:2216	session.check_sat()
+291	prove.rs:2214	prove.rs:2228-2231	CheckSat::Unsat
+291	prove.rs:2221	prove.rs:2236	answer => return
+291	prove.rs:2224	prove.rs:2239	put(session, "", &task.body)
+291	prove.rs:518	prove.rs:516-528	ProveOutcome::Error
+291	prove.rs:2220	prove.rs:2235	CheckSat::Unknown
+292	prove.rs:2255	prove.rs:2270	session.check_sat()
+292	prove.rs:2266	prove.rs:2281	session.check_sat()
+292	prove.rs:2256	prove.rs:2271	matches!(check, Ok(CheckSat::Sat))
+292	prove.rs:2261	prove.rs:2276	let _ = session
+293	prove.rs:2285	prove.rs:2300	session.check_sat()
+293	prove.rs:2294	prove.rs:2309	Err(e) => return Err(e)
+293	prove.rs:2291	prove.rs:2306	saw_unknown = Some
+294	prove.rs:2442	prove.rs:2457	abstract_card).ok()
+294	prove.rs:2455	prove.rs:2470	.ok()
+304	prove.rs:242	prove.rs:249-254	fn prove_here(
+304	prove.rs:245-270	prove.rs:262-281	try_prove(epr_program
+304	prove.rs:358	prove.rs:401-406	nonvacuity::check

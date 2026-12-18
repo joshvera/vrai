@@ -1,0 +1,48 @@
+# Exercise the proposed learner's archived outputs using today's plain prover.
+[working-directory: '../../..']
+prepare:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+    mkdir l0-refresh l0-refresh/archive
+    archive=22d2153f890944bc1a8c5cd2e0b9ac1be47b6e5d
+    src=research/unbounded-liveness
+    git archive "$archive:$src" models sf_baseline/certs post_nv0_fix/{H,E}.tsv engine_hot.{py,txt} repin.tsv | tar -x -C l0-refresh/archive
+    git show "$archive:docs/research/unbounded-liveness/l1-build.md" > l0-refresh/l1-build.md
+    git rev-parse HEAD HEAD:spock HEAD:tools/spock "$archive" > l0-refresh/revisions.txt
+
+[working-directory: '../../..']
+references:
+    python3 -Bu ci/experimental/l0-refresh/references.py
+
+[working-directory: '../../..']
+measure:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    python3 -m pip download -q --only-binary=:all: --no-deps -d "$tmp" z3-solver==5.3.3.0
+    python3 -m zipfile -e "$tmp"/*.whl "$tmp"
+    export Z3_BIN="$tmp/z3_solver-5.3.3.0.data/data/bin/z3"
+    chmod +x "$Z3_BIN"
+    mkdir "$tmp/bin"
+    cat > "$tmp/bin/z3" <<'SH'
+    #!/bin/sh
+    case " $* " in *" -in -smt2 "*) echo "$*" >> solver.log ;; esac
+    exec "$Z3_BIN" "$@"
+    SH
+    chmod +x "$tmp/bin/z3"
+    export PATH="$tmp/bin:$PATH"
+    {
+      echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+      cat l0-refresh/revisions.txt
+      spock/target/release/spock --version
+      z3 --version | grep -F 'Z3 version 5.3.3 '
+      sha256sum spock/target/release/spock "$Z3_BIN"
+    } | tee l0-refresh/provenance.txt
+    python3 -Bu ci/experimental/l0-refresh/measure.py
+
+[working-directory: '../../..']
+controls:
+    python3 -Bu ci/experimental/l0-refresh/controls.py

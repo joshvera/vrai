@@ -80,6 +80,11 @@ fn permutation_sizes(program: &Program) -> Vec<Option<usize>> {
 }
 
 impl Symmetry {
+    #[cfg(all(test, feature = "keep-bridge"))]
+    pub(crate) fn nonidentity(&self, ty: usize) -> Vec<&[u32]> {
+        self.perms.iter().filter_map(|p| p.atoms[ty].as_deref()).collect()
+    }
+
     /// The symmetry of `program`'s model, whose state is laid out by `layout`, if it has
     /// one. `consts` are the constants' values: each must be the same under every renaming.
     pub(crate) fn new(
@@ -462,6 +467,8 @@ fn generators(sizes: &[Option<usize>]) -> Vec<Perm> {
 /// A worker's renaming of states: its cache of renamed values, and room for two states.
 #[derive(Default)]
 pub(crate) struct Renamer {
+    #[cfg(all(test, feature = "keep-bridge"))]
+    pub(crate) inputs: Option<Vec<Vec<Word>>>,
     /// Renamed compound values, indexed by permutation index `k`.
     cache: Vec<FxHashMap<Word, Word>>,
     cache_entries: usize,
@@ -507,6 +514,10 @@ impl Renamer {
         state: &[Word],
         keep_slot_order: bool,
     ) -> &[Word] {
+        #[cfg(all(test, feature = "keep-bridge"))]
+        if let Some(inputs) = &mut self.inputs {
+            inputs.push(state.to_vec());
+        }
         if self.cache_entries > CACHE_MAX {
             for m in &mut self.cache {
                 m.clear();

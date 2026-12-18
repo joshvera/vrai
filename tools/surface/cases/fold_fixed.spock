@@ -1,0 +1,12 @@
+// F0019, #524. The sign in -128i8 is part of the literal. The outer
+// negation is a checked operation, even though its operand is a literal.
+struct State { x: i8 }
+impl State {
+    action minimum() -> State { State { x: -128i8 } }
+    action overflow() -> State { State { x: -(-128i8) } }
+    action maximum() -> State { State { x: -(-127i8) } }
+    action next(self) -> State { self }
+}
+model signed_min { init = State::minimum; next = State::next; }
+model signed_overflow { init = State::overflow; next = State::next; }
+model signed_max { init = State::maximum; next = State::next; }

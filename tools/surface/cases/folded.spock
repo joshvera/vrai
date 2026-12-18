@@ -1,0 +1,19 @@
+struct State {
+    x: Int,
+}
+
+impl State {
+    action init() -> State {
+        let m = one_of(maps(9223372036854775807..-(-9223372036854775808), {1}));
+        State { x: 1 }
+    }
+
+    action next(self) -> State {
+        self
+    }
+}
+
+model demo {
+    init = State::init;
+    next = State::next;
+}

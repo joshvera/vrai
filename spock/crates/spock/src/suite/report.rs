@@ -279,9 +279,48 @@ fn actual_text(case: &Case, run: &CaseRun) -> String {
             match answer {
                 Answer::Checked { report, .. } => spock_report::check(&sources, report),
                 Answer::Symbolic { report, .. } => spock_report::symbolic(&sources, report),
-                Answer::Proved { report, triage, .. } => {
-                    spock_report::prove_with_triage(&sources, report, triage)
+                Answer::Proved { report, triage, nonvacuity, .. } => {
+                    let mut text = spock_report::prove_with_triage(&sources, report, triage);
+                    if let Some(result) = nonvacuity {
+                        append_nonvacuity(&mut text, result);
+                    }
+                    text
                 }
+            }
+        }
+    }
+}
+
+fn append_nonvacuity(text: &mut String, result: &spock_engine::nonvacuity::Analysis) {
+    use spock_engine::nonvacuity::{Activation, Analysis};
+    use std::fmt::Write as _;
+    text.push_str("\nexperimental nonvacuity: ");
+    match result {
+        Analysis::Unknown { reason } => {
+            let _ = writeln!(text, "unknown ({reason})");
+        }
+        Analysis::Complete { states, fair_states, machine_closed, triggers, .. } => {
+            let label = if *machine_closed { "closed" } else { "not closed" };
+            let _ = writeln!(
+                text,
+                "machine {label} ({fair_states}/{states} states have a fair continuation)"
+            );
+            for t in triggers {
+                let label = match t.status {
+                    Activation::Witnessed => "antecedent witnessed",
+                    Activation::Unreachable => "vacuous antecedent (unreachable)",
+                    Activation::Trapped => {
+                        "vacuous antecedent (only on prefixes without a fair continuation)"
+                    }
+                    Activation::EmptyDomain => "empty antecedent domain",
+                    Activation::Unsupported => "unsupported antecedent context",
+                };
+                let _ =
+                    write!(text, "  properties[{}] {} {}", t.property_index, t.property, t.path);
+                if !t.bindings.is_empty() {
+                    let _ = write!(text, " {:?}", t.bindings);
+                }
+                let _ = writeln!(text, ": {label}");
             }
         }
     }
@@ -334,15 +373,21 @@ fn actual_json(case: &Case, run: &CaseRun, presentation: Presentation) -> String
                         &case.spec, program, report, location, assessment,
                     )
                 }
-                Answer::Proved { report, triage, .. } => {
+                Answer::Proved { report, triage, nonvacuity, .. } => {
                     let location = match &report.outcome {
                         spock_smt::ProveOutcome::Error { span: Some(span), .. } => {
                             crate::span_location(&sources, *span)
                         }
                         _ => None,
                     };
-                    json::prove_report_assessed(
-                        &case.spec, program, report, triage, location, assessment,
+                    json::prove_report_with_nonvacuity(
+                        &case.spec,
+                        program,
+                        report,
+                        triage,
+                        location,
+                        assessment,
+                        nonvacuity.as_deref(),
                     )
                 }
             }

@@ -21,6 +21,9 @@
 //! requires a step that changes the state, or its `changes` view: whether it is enabled, and
 //! whether a step is one of its steps, as RFD0005 builds a refinement's steps.
 
+mod triggers;
+pub(crate) use triggers::{Trigger, nonvacuity};
+
 use std::borrow::Cow;
 
 use serde::Serialize;
@@ -247,6 +250,8 @@ impl Lowered<'_> {
 /// What the liveness check runs (RFD0006).
 #[derive(Default)]
 pub(crate) struct Live {
+    pub triggers: Vec<Trigger>,
+    pub exhaustive_from: Option<usize>,
     pub properties: Vec<Liveness>,
     pub fairness: Vec<Fair>,
     /// The functions it runs with arguments: each with how many states it takes, and how many
@@ -585,6 +590,16 @@ pub(crate) fn fair_via(
     via: Option<(FnId, Ty)>,
     fns: &mut Vec<(FnId, usize, usize)>,
 ) -> Fair {
+    fair_predicates(program, fairness, via, fns, false)
+}
+
+fn fair_predicates(
+    program: &mut Program,
+    fairness: &Fairness,
+    via: Option<(FnId, Ty)>,
+    fns: &mut Vec<(FnId, usize, usize)>,
+    constrained: bool,
+) -> Fair {
     let span = fairness.span;
     let state = program.intern(Type::Def(program.state));
     let high = via.map_or(state, |(_, high)| high);
@@ -632,6 +647,16 @@ pub(crate) fn fair_via(
         let mut cond = binary(BinOp::Ne, view(program, t), view(program, 0));
         if states == 2 {
             cond = binary(BinOp::And, binary(BinOp::Eq, at(t), at(1)), cond);
+        } else if constrained {
+            // Enabled_C ranges over all changing action results that pass C,
+            // even outside Next. Taken already compares a legal pair.
+            let test = |f, args| Expr { kind: ExprKind::Call(f, args), ty: bool, span };
+            for &f in &program.model.constraints {
+                cond = binary(BinOp::And, cond, test(f, vec![at(t)]));
+            }
+            for &f in &program.model.step_constraints {
+                cond = binary(BinOp::And, cond, test(f, vec![at(0), at(t)]));
+            }
         }
         let mut args = vec![at(0)];
         args.extend(fairness.args.iter().map(|arg| {

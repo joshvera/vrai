@@ -2,7 +2,9 @@
 # was merged from. This times this commit's spock against upstream leostera/spock at
 # UPSTREAM_REF, a fixed reference that does not move when a slowdown is accepted, on the
 # perf corpus (spock/bench/perf/models.txt, 14 models) at 1 and 4 workers, medians of 3
-# with the builds taking turns run by run on one runner. Each build reads its own specs.
+# with the builds taking turns run by run on one runner. Both 0.18 builds read the same
+# Vrai specs with --local --exact. Manual runs also measure the pre-import Vrai baseline
+# with its original syntax and its exact default. Only its answers are gated.
 #
 # `perf.py --check --gate head` fails the run when head answers differently from upstream, or
 # - is slower on a model by more than 15% and 0.25 s, or peaks higher by more than 10% and
@@ -27,14 +29,15 @@ defaults:
     shell: bash
 env:
   CARGO_TERM_COLOR: never
-  # leostera/spock main as spock/ last merged it (114f17f, "merge leostera/spock main e8cf703").
-  UPSTREAM_REF: e8cf7034b34d8b755793f15f5ba43c8313d893c9
+  # Stock leostera/spock v0.18.0 from #367 and the Vrai parent of that import.
+  UPSTREAM_REF: 59c04aa3b50a7cb5f9dc74837fcf101a427d4668
+  BEFORE_REF: 9f399e3335bcc3801a7aa38f1f0f9e7528341bd8
 jobs:
   build:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     strategy:
       matrix:
-        build: [head, upstream]
+        build: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["head","upstream","before"]' || '["head","upstream"]') }}
     steps:
       - &mask-cache
         name: Mask runner cache credentials
@@ -76,40 +79,86 @@ jobs:
       - uses: actions/checkout@v5
         if: matrix.build == 'head'
       - uses: actions/checkout@v5
+        if: matrix.build == 'before'
+        with:
+          ref: ${{ env.BEFORE_REF }}
+      - uses: actions/checkout@v5
         if: matrix.build == 'upstream'
         with:
           repository: leostera/spock
           ref: ${{ env.UPSTREAM_REF }}
           fetch-depth: 0
           path: spock
-      # Upstream is a fixed commit, so its binary is cached by UPSTREAM_REF and built only when
-      # the ref, the toolchain or the runner changes. Head builds every run.
-      - id: upstream-bin
+      # Stock must be built from the pinned checkout even on a cache hit.
+      - name: Cache stock crate downloads only
         if: matrix.build == 'upstream'
         uses: actions/cache@v4
         with:
-          path: |
-            spock/target/release/spock
-            spock/target/release/COMMIT
-          key: spock-perf-upstream-bin-${{ env.UPSTREAM_REF }}-rust1.97-${{ vars.CI_RUNNER || 'ubuntu-latest' }}-${{ runner.os }}-${{ runner.arch }}
+          path: ~/.cargo/registry/cache
+          key: spock-perf-crates-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('spock/Cargo.lock') }}
       - uses: Swatinem/rust-cache@v2
-        if: steps.upstream-bin.outputs.cache-hit != 'true'
+        if: matrix.build != 'upstream'
         with:
           workspaces: spock
           key: spock-perf-${{ matrix.build }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - working-directory: spock
-        if: steps.upstream-bin.outputs.cache-hit != 'true'
+      - name: Build the pinned CLI and record its digest
+        id: compile
+        working-directory: spock
         run: |
+          target="$PWD/target"
+          if [[ "${{ matrix.build }}" == upstream ]]; then
+            test "$(git rev-parse HEAD)" = "$UPSTREAM_REF"
+            target=$(mktemp -d "$RUNNER_TEMP/stock.XXXXXXXX")
+          fi
           rustup toolchain install 1.97 --profile minimal
-          cargo +1.97 build -q --release --locked -p spock-cli
-          git rev-parse HEAD > target/release/COMMIT
+          cargo +1.97 build -q --release --locked -p spock-cli --bin spock --target-dir "$target"
+          digest=$(sha256sum < "$target/release/spock" | cut -d' ' -f1)
+          echo "release=$target/release" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          {
+            git rev-parse HEAD
+            rustc +1.97 -Vv
+            sha256sum Cargo.lock
+            printf '%s  spock\n' "$digest"
+          } > "$target/release/PROVENANCE"
+      - name: Verify the upload against the build and reject a substituted cache pair
+        working-directory: spock
+        env:
+          RELEASE: ${{ steps.compile.outputs.release }}
+          BUILT_SHA256: ${{ steps.compile.outputs.digest }}
+        run: |
+          check_manifest() {
+            test "$(head -1 "$1/PROVENANCE")" = "$(git rev-parse HEAD)" &&
+              grep '  Cargo.lock$' "$1/PROVENANCE" | sha256sum -c - &&
+              (cd "$1" && grep '  spock$' PROVENANCE | sha256sum -c -)
+          }
+          check_build() {
+            check_manifest "$1" &&
+              test "$(sha256sum < "$1/spock" | cut -d' ' -f1)" = "$BUILT_SHA256"
+          }
+          [[ "$BUILT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          check_build "$RELEASE"
+          if [[ "${{ matrix.build }}" == upstream ]]; then
+            # Simulate the old cache hit with the real revision and lockfile,
+            # but another executable and its matching checksum.
+            hit=$(mktemp -d "$RUNNER_TEMP/cache-hit.XXXXXXXX")
+            cp /bin/true "$hit/spock"
+            sed '$d' "$RELEASE/PROVENANCE" > "$hit/PROVENANCE"
+            (cd "$hit" && sha256sum spock >> PROVENANCE)
+            check_manifest "$hit"
+            if check_build "$hit"; then
+              echo "accepted a substituted stock executable" >&2
+              exit 1
+            fi
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: spock-perf-bin-${{ matrix.build }}
           path: |
-            spock/target/release/spock
-            spock/target/release/COMMIT
+            ${{ steps.compile.outputs.release }}/spock
+            ${{ steps.compile.outputs.release }}/PROVENANCE
+          if-no-files-found: error
           retention-days: 7
   perf:
     needs: build
@@ -118,12 +167,13 @@ jobs:
     steps:
       - *mask-cache
       - uses: actions/checkout@v5
-      # Upstream reads the corpus's specs in its own syntax.
       - uses: actions/checkout@v5
+        if: github.event_name == 'workflow_dispatch'
         with:
-          repository: leostera/spock
-          ref: ${{ env.UPSTREAM_REF }}
-          path: upstream-src
+          ref: ${{ env.BEFORE_REF }}
+          path: before-src
+          sparse-checkout: spock/specs
+      - uses: extractions/setup-just@v3
       - uses: actions/download-artifact@v4
         with:
           pattern: spock-perf-bin-*
@@ -132,16 +182,20 @@ jobs:
         run: |
           chmod +x bin/*/spock
           nproc; lscpu | grep -E "Model name|^CPU\(s\)"; free -g | head -2
-          echo "upstream $(cat bin/spock-perf-bin-upstream/COMMIT), head $(cat bin/spock-perf-bin-head/COMMIT)"
-      - name: time the corpus against upstream
-        working-directory: spock
-        run: |
-          set -o pipefail
-          python3 bench/perf/perf.py --models bench/perf/models.txt --workers 1,4 --repeats 3 \
-            --engine upstream=../bin/spock-perf-bin-upstream/spock --engine-root upstream=../upstream-src \
-            --engine head=../bin/spock-perf-bin-head/spock \
-            --engine head-unpacked=../bin/spock-perf-bin-head/spock,SPOCK_PACK=0 \
-            --out perf.json --table --check --gate head | tee perf.md
+          test "$(head -1 bin/spock-perf-bin-head/PROVENANCE)" = "$GITHUB_SHA"
+          test "$(head -1 bin/spock-perf-bin-upstream/PROVENANCE)" = "$UPSTREAM_REF"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            test "$(head -1 bin/spock-perf-bin-before/PROVENANCE)" = "$BEFORE_REF"
+          fi
+          for dir in bin/spock-perf-bin-*; do
+            (cd "$dir" && grep '  spock$' PROVENANCE | sha256sum -c -)
+            echo "$dir" >> spock/provenance.txt
+            cat "$dir/PROVENANCE" >> spock/provenance.txt
+          done
+          cat spock/provenance.txt
+      - name: Compare exact searches against stock Spock 0.18
+        working-directory: spock/bench/perf
+        run: just exact
       - if: always() && hashFiles('spock/perf.md') != ''
         run: |
           { echo "## spock vs upstream leostera/spock $UPSTREAM_REF"; cat spock/perf.md; } \
@@ -150,7 +204,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: spock-perf-runs
-          path: spock/perf.json
+          path: |
+            spock/perf.json
+            spock/perf.md
+            spock/provenance.txt
 
   scan-logs:
     if: always() && contains(github.workflow_ref, '/.github/workflows/spock-perf.yml@')

@@ -1,14 +1,13 @@
 # C8 redb reproduction at testbed #44
 
-**Status.** The [reading packet](headline-claims.md) limits C8 to the three
-corrected certificate runs below. The excerpts still pin `4fe6f53`.
-[#259](https://github.com/vrai-lang/vrai/issues/259) tracks moving those pins
-and reconciling the property inventory. The eviction-enabled `cert` in the
-historical excerpt has an unbounded pending sequence at the tested revision
-even with three versions. Testbed [PR 48](https://github.com/joshvera/conformance-testbed/pull/48)
-proposes bounding that queue and reports a Spock search. A certificate for
-that case remains open. The narrowed C8 wording is unsigned: Josh decides
-whether to sign it.
+**Status.** [PR #218](https://github.com/vrai-lang/vrai/pull/218) narrowed
+C8 to the three corrected runs below. The [packet](headline-claims.md#c8-redb-model-crash-safety-under-reordering-without-early-eviction-or-on-a-strict-disk)
+pins both files at testbed `890601b`. The protocol excerpt includes
+`walk`, `cert` and `cert4` to show inheritance. Only `cert_noevict`,
+`cert5` and `cert_strict` are review targets. Eviction-enabled Reorder
+has no certificate here. [Testbed PR 48](https://github.com/joshvera/conformance-testbed/pull/48)
+proposes a different bound. [#259](https://github.com/vrai-lang/vrai/issues/259)
+remains open for Josh's review. C8 is unsigned.
 
 ## Corrected runs
 
@@ -18,7 +17,7 @@ The cut `at` ranges from 0 through 15, the first I/O not performed.
 At or beyond the length of the operation list there is no crash.
 Reorder can retain any subset of unsynced writes in order, including
 the early-page alternatives in `survivors`. Despite the README's
-description of immediate durability, `Strict.io` (lines 158–174) drops
+description of immediate durability, `Strict.io` (lines 158–171) drops
 unsynced writes on failure and ignores evictions.
 
 | Model | Disk | VMAX / NV / EVICT | Search, distinct / generated | Binary emission, edges | IR-bound Lean chunks |
@@ -183,19 +182,13 @@ proof of the export, or a guarantee about a redb binary.
 
 ## Artifacts and SHA-256
 
-The local run directory is `/private/tmp/redb8.EbKosnj7`. Preserve
-`out/` (binaries, IR, manifests, logs, timings and source checksums),
-`negative/`, the rerun scripts and `SHA256SUMS` through independent
-review and Josh's disposition. The inventory also covers the two built
-executables. From that directory run `shasum -a 256 -c SHA256SUMS`
-before replay. Each `out/MODEL.manifest.json` binds the checker, IR and
-binary digests to 16 rows in index order with timings, peak RSS and
-hashes of the individual log and process record. No manifest or binary
-exists for `cert`. The bundle contains only this record. Temporary
-storage can be purged. For longer retention copy the run directory to
-local archival storage and verify the inventory there. If lost, rerun
-from the pinned commits and record new digests. Timestamps, paths and
-parallel enumeration can affect artifact hashes.
+The original temporary run directory was unavailable during review.
+The digests below record the original run. They cannot recover the logs
+or independently establish chunk completeness. Each recorded manifest
+bound one checker, IR and binary to 16 indexed log and process records.
+No manifest or binary existed for `cert`. A fresh replay needs fresh
+digests. The historical instructions below describe the original tools
+and layout. They do not require the current checkout to ship `spockcert`.
 
 ```text
 fae1444913b49a48ba53e1e8bfd9683ff4f225a1730b625f3e03d31e3bc87609  historical redb.spock
@@ -324,7 +317,7 @@ many bytes at offset 24 as JSON. Check the header's `spec`, `model`,
 `refinement` and equality of `program` to the separately exported JSON.
 Recheck source hashes before and after emission.
 
-A reviewer can skip the searches by copying the retained binaries into a
+If the original binaries are recovered, skip the searches by copying them into a
 fresh output directory, checking their SHA-256 and regenerating the IR
 from the clean corrected checkout. For a sequential replay use the
 following with each available model. For parallel replay split the same
@@ -381,22 +374,16 @@ place, and a failed verdict in its place.
 
 ### Packet control
 
-In a disposable clone of Vrai at the review base, with `T2=$R/corrected`,
-`python3 tools/review/review.py check --testbed "$T2"` passed with the
-original pins. Temporarily replacing the three redb revisions in
-`docs/review/items.toml` with the full corrected SHA, leaving the packet
-alone, made that command exit 1 on `redb.store`. The other two bodies are
-unchanged. The checker compares excerpt text, so an old link alone does
-not trigger it. Running `python3 tools/review/review.py render --testbed "$T2"`
-then the same check gave `review: ok`. The C8 links became lines 1–76,
-492–497 and 533–541. Rendering also refreshed unrelated Vrai links.
-None of this disposable diff belongs in the unresolved packet.
-The tool reads pinned Git objects, skips pinned items in sign-off
-comparisons, and does not validate certificate hashes or chunk coverage.
+Before #218, changing the three historical pins without regenerating the
+packet failed on `redb.store`. The old mapping and `cert` text happened
+to match. That experiment showed why an excerpt check alone could leave
+the wrong entry model under review.
 
-## Shortcuts
-
-None approved or taken. The eviction run failed to close. Keep C8
-unresolved until there is evidence for the intended model or Josh
-approves a narrower claim. Any change to the model or guarantee needs
-its own decision. No human review or signature is recorded here.
+For the current packet, `just review-check` compares the corrected store,
+mapping, three entry models and complete protocol to the pinned Git objects.
+The claim hash covers the wording before the first excerpt and the ordered
+source identities, including the revision. Neither check verifies the
+certificate files. The [property ledger](../F0023-property-ledger.md#shortcuts)
+counts all three inherited refinements as omitted in both tiers under
+[#191](https://github.com/vrai-lang/vrai/issues/191). The older compiled
+replays do not earn credit in the current differential.

@@ -16,9 +16,25 @@ use spock_ir::{
     LocalId, Program, Step, Ty, Type, TypeDefKind,
 };
 
+/// How to choose up to K roots for the next history search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeedSelection {
+    /// Keep the first K distinct hits in breadth-first order (the default).
+    First(NonZeroUsize),
+    /// Prefer one hit per distinct segment depth, filling spare slots in BFS order.
+    ByDepth(NonZeroUsize),
+}
+
+impl From<NonZeroUsize> for SeedSelection {
+    fn from(limit: NonZeroUsize) -> Self {
+        Self::First(limit)
+    }
+}
+
 pub(crate) struct Seeds<'a> {
     pub probe: Option<ActionId>,
     pub limit: usize,
+    pub by_depth: bool,
     pub roots: Option<&'a [State]>,
 }
 
@@ -220,6 +236,65 @@ fn augment(p: &mut Program, goal: &CoverGoal) -> ActionId {
     entry
 }
 
+/// Replay-only goal entry. The case checker interleaves these observations
+/// with real inputs. The engine retains one possible frontier throughout,
+/// so different branches cannot satisfy different stages of the same case.
+pub struct ReplayProbes {
+    program: Program,
+    entry: ActionId,
+    pub actions: Vec<ActionId>,
+}
+
+impl ReplayProbes {
+    pub fn new(program: &Program) -> Self {
+        let mut p = program.clone();
+        let state = p.intern(Type::Def(p.state));
+        let span = p.actions[p.model.next.index()].span;
+        let mut actions = Vec::new();
+        let mut branches = Vec::new();
+        for goal in &program.model.covers {
+            // augment appends the yielding action first, then a key iterator
+            // if needed. The yielding action carries the actual key.
+            actions.push(ActionId(p.actions.len() as u32));
+            let probe = augment(&mut p, goal);
+            branches.push(Step::Bind {
+                local: LocalId(1),
+                action: probe,
+                args: vec![Expr { kind: ExprKind::Local(LocalId(0)), ty: state, span }],
+                then: Box::new(Step::Yield(Expr {
+                    kind: ExprKind::Local(LocalId(1)),
+                    ty: state,
+                    span,
+                })),
+            });
+        }
+        let entry = ActionId(p.actions.len() as u32);
+        p.actions.push(Action {
+            name: "@history_replay".into(),
+            params: 1,
+            locals: vec![
+                Local { name: "self".into(), ty: state, span },
+                Local { name: "observed".into(), ty: state, span },
+            ],
+            body: Step::Any(branches),
+            span,
+            op: None,
+        });
+        Self { program: p, entry, actions }
+    }
+
+    /// Positions are zero-based offsets in the expanded replay, including
+    /// the observation steps. Only real inputs are subject to step constraints.
+    pub fn replay(
+        &self,
+        options: &Options,
+        replay: &crate::walk::Replay<'_>,
+        positions: &[usize],
+    ) -> crate::Report {
+        crate::search::history_replay(&self.program, options, replay, self.entry, positions)
+    }
+}
+
 /// One hit per stage in this particular prefix. Depth counts real steps
 /// since the previous hit (zero when the seed already satisfies the goal).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -309,7 +384,7 @@ fn finish(
 pub(crate) fn ladder(
     program: &Program,
     options: &Options,
-    limit: NonZeroUsize,
+    selection: SeedSelection,
     covered: &mut Covered,
 ) {
     if !program.model.symmetry.is_empty() {
@@ -332,7 +407,13 @@ pub(crate) fn ladder(
     m.properties.clear();
     m.fairness.clear();
     m.refinements.clear();
+    let (limit, by_depth) = match selection {
+        SeedSelection::First(k) => (k, false),
+        SeedSelection::ByDepth(k) => (k, true),
+    };
     for i in 0..stages.len() {
+        // The last stage produces no seeds. Keep its first K witnesses.
+        let selecting_roots = i + 1 < stages.len();
         let (earlier, rest) = stages.split_at_mut(i);
         let stage = &mut rest[0];
         let previous = earlier.last().map_or(&[][..], |s| s.witnesses.as_slice());
@@ -342,6 +423,7 @@ pub(crate) fn ladder(
             roots: (i > 0).then_some(&stage.seeds),
             probe: Some(probe),
             limit: limit.get(),
+            by_depth: selecting_roots && by_depth,
         };
         let (mut report, found) = crate::search::cover_from(&p, options, &seeds);
         p.actions.truncate(program.actions.len());
@@ -393,7 +475,7 @@ mod tests {
             let (report, _) = crate::search::cover_from(
                 &p,
                 &options,
-                &Seeds { roots: Some(&roots), probe: None, limit: 1 },
+                &Seeds { roots: Some(&roots), probe: None, limit: 1, by_depth: false },
             );
             assert_eq!(report.outcome, Outcome::Ok);
             assert_eq!(report.distinct, 2);

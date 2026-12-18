@@ -47,3 +47,34 @@ would still leave source elaboration and certificate transfer open.
   Historical name matches give no timing evidence. Keep the
   [upstream performance gate](../../../.github/workflows/spock-perf.yml)
   and separate base comparisons for arm S and #282.
+
+### Experimental L0 refresh
+
+Repeat the **Experimental L0 refresh** workflow on the base chosen for L1
+when L1 is authorized. [#160](https://github.com/vrai-lang/vrai/issues/160)
+stays open until then. The hosted job uses the `prepare`, `measure`,
+`references` and `controls` recipes in the
+[L0 justfile](../../../ci/experimental/l0-refresh/justfile).
+The `l0-refresh` artifact records the source revisions, binary hashes,
+per-case inputs, solver invocations and raw reports.
+
+The solver probe follows the archived plan §3.3. It runs plain, uncached
+`spock prove` with Z3 5.3.3 on all five H controls and two E cases,
+`history_ghost_map.clean` (step property) and `two_phase.three_rms`
+(inductiveness). Each original must fail its expected obligation. Each
+archived certificate must prove under the same settings. The deadlock
+check on `three_rms` stays outside the safety proof. This measures solver
+compatibility for these certificates only. Learner support remains untested.
+
+[repin.tsv](../../../ci/experimental/l0-refresh/repin.tsv) maps citations
+by line of the archived `l1-build.md` to locations under
+`spock/crates/spock_smt/src`. The query table uses bare numbers for
+prover calls even after citing another file. The map follows the operation
+described, including the move to `prove/nonvacuity.rs`. CI checks the
+occurrences and source anchors. Review their meaning again on a new base.
+
+The artifact's top-level `engine_hot.txt` comes from running the pinned
+script on the checked-out engine. Compare it with `archive/engine_hot.txt`.
+The controls check positions inside the level loop, worker and evaluator
+and outside them in a unit test. This is a name-based inventory. It gives
+no performance measurement or guarantee of complete call coverage.

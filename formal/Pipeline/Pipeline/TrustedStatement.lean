@@ -34,7 +34,8 @@ def projectModules : List Name := [
     `Pipeline.Surface.Front, `Pipeline.Surface.Limits,
     -- Typed terms, checker lookups, pattern matching and expression/action translation.
     `Pipeline.Surface.Tr.Base, `Pipeline.Surface.Tr.Cx, `Pipeline.Surface.Tr.Pattern,
-    `Pipeline.Surface.Tr.Expr,
+    `Pipeline.Surface.Tr.Expr, `Pipeline.Surface.Tr.Expr.Actions,
+    `Pipeline.Surface.Tr.Expr.Bindings, `Pipeline.Surface.Tr.Expr.Scalar,
     -- Model assembly, formula translation, rankings and request output.
     `Pipeline.Surface.Tr.Model, `Pipeline.Surface.Tr.Props,
     `Pipeline.Surface.Meaning, `Pipeline.Surface.Tr.Full,

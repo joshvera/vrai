@@ -1,0 +1,28 @@
+# In spock-perf CI the three comparison arms share Vrai's 0.18 inputs.
+# Manual dispatch adds Vrai 0.15 with the pre-migration predicate spelling.
+exact:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd ../..
+    python3 -B -m unittest discover -s bench/perf -p test_perf.py
+    engines=(
+        --engine upstream=../bin/spock-perf-bin-upstream/spock
+        --engine head=../bin/spock-perf-bin-head/spock
+        --engine head-unpacked=../bin/spock-perf-bin-head/spock,SPOCK_PACK=0
+    )
+    if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]]; then
+        engines+=(--engine before=../bin/spock-perf-bin-before/spock --vrai-015 before)
+    fi
+    # A spare bit doubles this search. Agreement alone would miss shared reduction.
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    echo "spare $(realpath ../research/upstream-parity/exact.spock) exact" > "$tmp/models"
+    python3 -B bench/perf/perf.py --exact "${engines[@]}" --models "$tmp/models" \
+        --workers 1 --warmup no --repeats 1 --out "$tmp/control.json" --check --gate ''
+    jq -e 'all(.points[0].engines[].answer; [.distinct, .generated, .depth] == [4, 9, 3])' "$tmp/control.json"
+    if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]]; then
+        engines+=(--engine-root before=../before-src/spock)
+    fi
+    test "$(grep -Ec '^[^#[:space:]]' bench/perf/models.txt)" = 14
+    python3 -B bench/perf/perf.py --exact "${engines[@]}" --models bench/perf/models.txt \
+        --workers 1,4 --repeats 3 --out perf.json --table --check --gate head | tee perf.md

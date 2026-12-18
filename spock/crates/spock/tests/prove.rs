@@ -620,3 +620,104 @@ model misranked {
     assert!(stdout.contains("note: rankings certify State::live"), "stdout: {stdout}");
     assert!(!stdout.contains("not checked by `spock prove`"), "stdout: {stdout}");
 }
+
+#[test]
+fn experimental_nonvacuity_can_reject_a_successful_proof() {
+    if !has_z3() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let spec = write_spec(
+        &dir,
+        "nonvacuity.spock",
+        r#"
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action stay(self) -> State { self }
+    action escape(self) -> State { State { n: 1 } }
+    fn zero(self) -> Bool { self.n == 0 }
+    fn one(self) -> Bool { self.n == 1 }
+    fn unreachable() -> Temporal { always(State::one ==> State::zero) }
+    fn reachable() -> Temporal { always(State::zero ==> State::zero) }
+    fn history_trigger() -> Temporal { always(State::one ==> once(State::zero)) }
+    fn bounded_trigger() -> Temporal { within(1) { leads_to(State::one, State::zero) } }
+    fn history_only() -> Temporal { always(once(State::zero)) }
+    fn bounded_only() -> Temporal { within(1) { inevitably(State::zero) } }
+}
+model base {
+    init = State::init; next = State::stay;
+    invariants = [State::zero]; deadlock = false;
+}
+model stuck { ..base; fairness = [weakly_fair(State::escape)]; }
+model vacuous { ..base; properties = [State::unreachable]; }
+model hit { ..base; properties = [State::reachable]; }
+model history_case { ..base; properties = [State::history_trigger]; }
+model bounded_case { ..base; properties = [State::bounded_trigger]; }
+model no_trigger { ..base; properties = [State::history_only, State::bounded_only]; }
+"#,
+    );
+    let run = |model: &str, flags: &[&str]| {
+        spock()
+            .args(["prove", "--local", "--no-cache", "--model", model, &spec])
+            .args(flags)
+            .output()
+            .unwrap()
+    };
+    let flag = "--experimental-nonvacuity";
+    // History and branching-time lowering move implications out of the linear tree.
+    // Neither may disappear just because the invariant proved and the machine is closed.
+    for model in ["history_case", "bounded_case"] {
+        let out = run(model, &[flag, "--ignore-expect", "--json"]);
+        let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(json["outcome"]["kind"], "proved", "{model}: {json}");
+        let diag = &json["nonvacuity"];
+        assert_eq!(diag["machine_closed"], true, "{model}: {json}");
+        assert_eq!(diag["triggers"].as_array().unwrap().len(), 1, "{model}: {json}");
+        assert_eq!(diag["triggers"][0]["status"], "unsupported", "{model}: {json}");
+        assert_eq!(json["passed"], false);
+        assert_eq!(out.status.code(), Some(15), "{out:?}");
+    }
+    let plain = run("no_trigger", &[flag, "--ignore-expect", "--json"]);
+    assert!(plain.status.success(), "{plain:?}");
+    let json: Value = serde_json::from_slice(&plain.stdout).unwrap();
+    assert!(json["nonvacuity"]["triggers"].as_array().unwrap().is_empty());
+
+    for (model, reason) in
+        [("vacuous", "vacuous antecedent (unreachable)"), ("stuck", "machine not closed")]
+    {
+        let baseline = run(model, &["--ignore-expect", "--json"]);
+        assert!(baseline.status.success(), "{baseline:?}");
+        let proof: Value = serde_json::from_slice(&baseline.stdout).unwrap();
+        assert_eq!(proof["outcome"]["kind"], "proved");
+        assert!(proof.get("nonvacuity").is_none());
+
+        let out = run(model, &[flag, "--ignore-expect", "--json"]);
+        assert_eq!(out.status.code(), Some(10), "{out:?}");
+        let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(json["outcome"], proof["outcome"]);
+        assert_eq!(json["passed"], false);
+        let diag = &json["nonvacuity"];
+        assert_eq!(diag["status"], "complete");
+        if model == "stuck" {
+            assert_eq!(diag["machine_closed"], false);
+            assert_eq!(diag["fair_states"], 0);
+            assert_eq!(diag["blocked_prefix"].as_array().unwrap().len(), 1);
+        } else {
+            assert_eq!(diag["machine_closed"], true);
+            assert_eq!(diag["triggers"][0]["status"], "unreachable");
+        }
+        let text = run(model, &[flag]);
+        assert_eq!(text.status.code(), Some(1), "{text:?}");
+        assert!(String::from_utf8_lossy(&text.stdout).contains(reason), "{text:?}");
+    }
+    let ok = run("hit", &[flag, "--ignore-expect", "--json"]);
+    assert!(ok.status.success(), "{ok:?}");
+    let json: Value = serde_json::from_slice(&ok.stdout).unwrap();
+    assert_eq!(json["nonvacuity"]["triggers"][0]["status"], "witnessed");
+    assert_eq!(json["nonvacuity"]["machine_closed"], true);
+    // A fair hit does not prove the implication.
+    assert_eq!(run("hit", &[flag]).status.code(), Some(15));
+    assert_eq!(run("base", &[flag]).status.code(), Some(0));
+    assert_eq!(run("base", &[flag, "--no-vacuity"]).status.code(), Some(2));
+}

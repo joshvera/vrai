@@ -1,0 +1,44 @@
+// F0019, #524. MIN and MAX are valid. Spock parses MIN as a single
+// literal. The other bounds must fail while computing the initial states.
+const MIN: Int = -9223372036854775808;
+fn high() -> Int { -(-9223372036854775808) }
+
+struct State { x: Int }
+
+impl State {
+    action minimum() -> State {
+        let m = one_of(maps(-9223372036854775808..-9223372036854775808, {1}));
+        State { x: m.len() }
+    }
+    action maximum() -> State {
+        let m = one_of(maps(9223372036854775806..-(-9223372036854775807), {1}));
+        State { x: m.len() }
+    }
+    action plus_two() -> State {
+        let m = one_of(maps(9223372036854775807..(9223372036854775807 + 2), {1}));
+        State { x: 1 }
+    }
+    action constant_end() -> State {
+        let m = one_of(maps(9223372036854775807..-MIN, {1}));
+        State { x: 1 }
+    }
+    action inline_end() -> State {
+        let m = one_of(maps(9223372036854775807..high(), {1}));
+        State { x: 1 }
+    }
+    action nested() -> State {
+        let m = one_of(maps(0..={
+            let r = 9223372036854775807..-(-9223372036854775808);
+            3
+        }, {1}));
+        State { x: 1 }
+    }
+    action next(self) -> State { self }
+}
+
+model minimum { init = State::minimum; next = State::next; }
+model maximum { init = State::maximum; next = State::next; }
+model plus_two { init = State::plus_two; next = State::next; }
+model constant_end { init = State::constant_end; next = State::next; }
+model inline_end { init = State::inline_end; next = State::next; }
+model nested { init = State::nested; next = State::next; }

@@ -1,0 +1,61 @@
+// Pattern bindings scope over the guard and body, never over the next arm.
+// A missed pattern masks the division, a reached zero divisor must fail.
+type Input = Value(Int) | Empty;
+
+fn classify(input: Input, n: Int) -> Int {
+    match input {
+        Value(x) if 6 / x == 3 => x + n,
+        Value(x) if x == 3 => x,
+        Value(n) if n == 4 => n + 10,
+        _ => n,
+    }
+}
+
+fn ordered(pair: (Int, Int)) -> Int {
+    match pair {
+        (x, _) | (_, x) if x == 2 => 20,
+        (1, _) if true => 10,
+        _ => 0,
+    }
+}
+
+struct State { k: Int, result: Int, done: Bool }
+
+impl State {
+    action init() -> State {
+        any k in 0..=5 { State { k, result: 0, done: false } }
+    }
+
+    action positive() -> State {
+        any k in 1..=5 { State { k, result: 0, done: false } }
+    }
+
+    action next(self) -> State {
+        require !self.done;
+        let input = if self.k == 5 { Empty } else { Value(self.k) };
+        State { ..self, result: classify(input, 7) + ordered((self.k, 2)), done: true }
+    }
+
+    fn correct(self) -> Bool {
+        !self.done || self.result == match self.k {
+            1 => 17, 2 => 29, 3 => 3, 4 => 14, _ => 7,
+        }
+    }
+
+    fn masked(self) -> Bool {
+        match self.k {
+            0 if true => true,
+            x if 1 / x == 1 => false,
+            _ => true,
+        }
+    }
+}
+
+model guards { init = State::init; next = State::next; invariants = [State::masked]; }
+
+model positive {
+    init = State::positive;
+    next = State::next;
+    deadlock = false;
+    invariants = [State::correct];
+}

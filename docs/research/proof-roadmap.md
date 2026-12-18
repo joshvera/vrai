@@ -22,7 +22,7 @@ The review also identified concrete gaps and a separate case-study decision.
 
 - [#255](https://github.com/vrai-lang/vrai/issues/255) Support weak and strong fairness with a `changes:` view, including its effect on enabledness.
 - [#163](https://github.com/vrai-lang/vrai/issues/163) Establish machine closure under constraints and distinguish unreachable property antecedents.
-- [#259](https://github.com/vrai-lang/vrai/issues/259) Reconcile the historical C8 review pins with the corrected redb store and the narrower certified configurations.
+- [#259](https://github.com/vrai-lang/vrai/issues/259) Review the corrected C8 packet for the three certified redb configurations.
 
 Two existing workstreams affect the eventual scope.
 
@@ -174,7 +174,7 @@ deferrals as linked shortcuts in the affected design.
 | C2 and C3 | Revisit the wording when the supported fairness, constraint or non-vacuity conditions change. |
 | C4 | Preserve the typed translator as the current formal meaning. State any independently proved completeness or preservation result with its exact fragment and bounds. |
 | C5 | Preserve conditional safety transfer. Stronger equivalence or counterexample transfer requires its own theorem and review. |
-| C8 | Keep the historical pins and current narrow wording pending #259. Corrected evidence covers three configurations. Eviction-enabled reordering remains excluded. |
+| C8 | The corrected pins cover three configurations pending human review in #259. Eviction-enabled reordering remains excluded. |
 
 Josh decided on 2026-12-13 to adopt the bounded first fragment in
 [proof-fragment.md](proof-fragment.md), widening it one construct at a time

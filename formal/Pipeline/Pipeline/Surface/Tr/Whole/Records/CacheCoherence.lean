@@ -22,7 +22,7 @@ def source (s : Check.St) : Source := ⟨s.units,s.model,s.plain⟩
 must remain stable when resolving a type again. Generic aliases, in
 contrast, cache a computed result and must be expanded again. -/
 private def nominal (s : Check.St) (key : String) : Bool :=
-  s.genericStructs.contains key || match s.genericTypes.get? key with
+  key == "$Result" || s.genericStructs.contains key || match s.genericTypes.get? key with
     | some (⟨_,_,.variant _,_⟩,_) => true
     | _ => false
 
@@ -52,6 +52,10 @@ def fresh (src : Source) : Option Check.St := do
     constants := constants.insert k (← resolve d.unit [] d.item.ty)
   let mut instances := []
   for ((k,args),t) in s.monoTypes do
+    -- Result is allocated directly by resultTy. Preserve the same
+    -- owner and argument checks as for a user-defined variant.
+    if k == "$Result" then
+      guard (args.length == 2 && !s.genericTypes.contains k && !s.genericStructs.contains k)
     if nominal s k then
       let .def_ i := t | none
       guard (s.monoOrigin.get? i == some (k,args))

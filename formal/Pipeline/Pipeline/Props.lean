@@ -20,9 +20,10 @@ step predicates all stand under a temporal operator is then insensitive to stutt
 reads the behaviour's first step and is not. Every shape the checker decides is of the
 first kind.
 
-**Errors.** A predicate that errs is not `true`. The checker below asks for no more: it
-proves `Holds` from what evaluates to `true`. (spock stops at an error; `SafeC` and the
-checks of the reachable states the verdict also carries find none, see `Surface/Verify.lean`.)
+**Errors.** Before using Boolean predicates for seed selection or progress, the
+checker requires Boolean results for every predicate of the instantiated goal.
+This includes both sides of an implication or leads-to, even when its trigger
+never holds. Failure to check a property gives no evidence of its negation.
 
 **The verdict** `Holds M φ`: every fair behaviour of `M` (`Model.FairBehavior`: `init`, then
 `next` steps or stutters, and every weak and strong fairness condition of the model) satisfies
@@ -496,8 +497,22 @@ theorem invFromB_sound {M : Model} {ρ : ValEnv} {p q : Expr} {fuel : Nat}
   simp only [Bool.and_eq_true] at hx
   exact hx.1
 
-/-- A goal, checked on the states of `t`. -/
-def checkGoal (M : Model) (t : VTree) (fuel : Nat) : ValEnv × Goal → Bool
+/-- Check both polarities before using a truth test. Use the actual binder
+environment and all searched states, including for initial implications.
+For a step, inspect every explicit Next edge. An implicit stutter has its
+truth value from the temporal operator and needs no predicate evaluation. -/
+def goalDefined (M : Model) (t : VTree) (g : ValEnv × Goal) : Bool :=
+  let (ρ, goal) := g
+  let state := fun p => t.all fun s => M.ev (stEnv ρ s) p matches .ok (.bool _)
+  match goal with
+  | .inv p | .stab p => state p
+  | .leads p q | .ev p q => p.all state && state q
+  | .invFrom p q => state p && state q
+  | .stepInv a | .inf a => t.all fun s =>
+      (succs M M.next s).all fun u => M.ev (spEnv ρ s u) a matches .ok (.bool _)
+
+/-- The Boolean search is private to the checked entry point below. -/
+private def checkDefinedGoal (M : Model) (t : VTree) (fuel : Nat) : ValEnv × Goal → Bool
   | (ρ, .inv p) => t.all (stB M ρ p)
   | (ρ, .stepInv a) => t.all fun s =>
     (succs M M.next s).all fun s' => StateEq.eq s' s || spB M ρ a s s'
@@ -506,9 +521,13 @@ def checkGoal (M : Model) (t : VTree) (fuel : Nat) : ValEnv × Goal → Bool
     | some E => exitOn M E fuel
     | none => false
 
+def checkGoal (M : Model) (t : VTree) (fuel : Nat) (g : ValEnv × Goal) : Bool :=
+  goalDefined M t g && checkDefinedGoal M t fuel g
+
 theorem checkGoal_sound {M : Model} {t : VTree} {fuel : Nat} {ρ : ValEnv} {g : Goal}
     (ht : ∀ s, Reachable M.Init M.Next s → s ∈ t.toList) (h : checkGoal M t fuel (ρ, g) = true) :
     g.Holds M ρ := by
+  have h := (Bool.and_eq_true _ _).mp h |>.2
   have hreach : ∀ σ, M.FairBehavior σ → ∀ m, σ m ∈ t.toList :=
     fun σ hσ m => ht _ (reachable_of_behavior hσ.1 hσ.2.1 m)
   cases g with
@@ -522,7 +541,7 @@ theorem checkGoal_sound {M : Model} {t : VTree} {fuel : Nat} {ρ : ValEnv} {g : 
       · exact Or.inr hq
     · exact Or.inl he
   | leads p q =>
-    simp only [checkGoal, Goal.exit] at h
+    simp only [checkDefinedGoal, Goal.exit] at h
     intro σ hσ m hp
     refine Classical.byContradiction fun hno => ?_
     have hq : ∀ n, m ≤ n → stB M ρ q (σ n) = false := fun n hn =>
@@ -531,7 +550,7 @@ theorem checkGoal_sound {M : Model} {t : VTree} {fuel : Nat} {ρ : ValEnv} {g : 
       (List.mem_filter.2 ⟨hreach σ hσ m, by simp [hp, hq m (Nat.le_refl _)]⟩)
       (fun n hn => ⟨by simp [hq n hn], fun _ => rfl⟩) (fun j => ⟨j, Nat.le_refl _, rfl⟩)
   | inf a =>
-    simp only [checkGoal, Goal.exit] at h
+    simp only [checkDefinedGoal, Goal.exit] at h
     intro σ hσ m
     refine Classical.byContradiction fun hno => ?_
     have ha : ∀ n, m ≤ n → σ (n + 1) ≠ σ n → spB M ρ a (σ n) (σ (n + 1)) = false :=
@@ -540,7 +559,7 @@ theorem checkGoal_sound {M : Model} {t : VTree} {fuel : Nat} {ρ : ValEnv} {g : 
       (hreach σ hσ m) (fun n hn => ⟨rfl, fun hne => by simp [ha n hn hne]⟩)
       (fun j => ⟨j, Nat.le_refl _, rfl⟩)
   | stab p =>
-    simp only [checkGoal, Goal.exit] at h
+    simp only [checkDefinedGoal, Goal.exit] at h
     intro σ hσ
     refine Classical.byContradiction fun hno => ?_
     have hp : ∀ j, ∃ n, n ≥ j ∧ stB M ρ p (σ n) = false := fun j =>
@@ -550,7 +569,7 @@ theorem checkGoal_sound {M : Model} {t : VTree} {fuel : Nat} {ρ : ValEnv} {g : 
       (hreach σ hσ 0) (fun _ _ => ⟨rfl, fun _ => rfl⟩)
       (fun j => let ⟨n, hn, hpn⟩ := hp j; ⟨n, hn, by simp [hpn]⟩)
   | ev p q =>
-    simp only [checkGoal, Goal.exit] at h
+    simp only [checkDefinedGoal, Goal.exit] at h
     intro σ hσ hp
     refine Classical.byContradiction fun hno => ?_
     have hq : ∀ n, stB M ρ q (σ n) = false := fun n =>
@@ -564,6 +583,20 @@ def checkPropIn (M : Model) (t : VTree) (fuel : Nat) (φ : Temp) : Bool :=
   match φ.goals M (fun _ => none) with
   | some gs => gs.all (checkGoal M t fuel)
   | none => false
+
+/-- A successful check never relies on a failed evaluation to remove a
+trigger, even in a conjunction or under a quantified binder. -/
+theorem checkPropIn_defined {M : Model} {t : VTree} {fuel : Nat} {φ : Temp}
+    (h : checkPropIn M t fuel φ = true) :
+    ∃ gs, φ.goals M (fun _ => none) = some gs ∧ ∀ g ∈ gs, goalDefined M t g = true := by
+  unfold checkPropIn at h
+  split at h
+  · next gs hgs =>
+    refine ⟨gs, hgs, ?_⟩
+    intro g hg
+    have hg' := List.all_eq_true.1 h g hg
+    exact ((Bool.and_eq_true _ _).mp hg').1
+  · cases h
 
 /-- **A property, checked**: the states of `t` hold every reachable state, and every goal of
 the formula holds on them. -/

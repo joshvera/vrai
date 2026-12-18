@@ -90,6 +90,16 @@ def Frontend.tr (g : _root_.Surface.Graph) : Frontend where
     disciplineOf st file m
     trRefineSym st k
 
+/-- Experimental safety comparison with Spock's experimental-upstream profile.
+Change just the checker's struct-let switch, retaining the handle discipline. -/
+def Frontend.structLets (g : _root_.Surface.Graph) : Frontend :=
+  { Frontend.tr g with meaning := fun m => do
+      let some entry := g.files.head? | throw "no entry file"
+      let (_, st) ← (_root_.Surface.Check.checkModelInfo g m true false (structLets := true)).mapError (·.msg)
+      let t ← trFull st
+      disciplineOf st (SurfaceErase.file entry.ast) m
+      return t.meaning }
+
 /-- The ordinary model returned by `Frontend.meaning` is the accepted model with
 its property errors and ignored settings. Effect and refinement readings are separate. -/
 theorem tr_meaning_of_accept {g : _root_.Surface.Graph} {m : String} {t : TFull}

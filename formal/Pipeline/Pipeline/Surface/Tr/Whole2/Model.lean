@@ -38,12 +38,13 @@ theorem Selected.settings (v : Selected j st u) :
     unfold Plan.entries Plan.actions
     cases j.source.flag <;> rfl
 
-theorem Selected.assemble (v : Selected j st u) {id S i n}
+theorem Selected.assembleExact (v : Selected j st u) {id S i n}
     (state : stateOf st = .ok (.def_ id,S))
     (range : typeOkOf st (.def_ id) S j.source.init.unit = .ok none)
     (first : stepActOf st S j.source.init.resolved (fun _ => none) false = .ok i)
     (step : stepActOf st S j.source.next.resolved (Model.selfTy S) true = .ok n) :
-    ∃ t, Job.Exact Kept j t := by
+    ∃ ok, Job.Exact Kept j (result j.source
+      ⟨{ init := i.a, next := n.a, invs := [], deadlock := j.source.deadlock, cfg := elabCfg },S,ok⟩) := by
   obtain ⟨absent,dead,ignored⟩ := v.settings
   have empty := v.uses.expanded.2
   have behavior := v.behavior
@@ -74,10 +75,20 @@ theorem Selected.assemble (v : Selected j st u) {id S i n}
   have front : Front.run j.graph j.name = .ok st := by rw [Front.run,v.checked]; rfl
   have accepted := accept_iff.mpr ⟨file,st,head,front,full,by
     simp only [disciplineOf,boundOf,v.plain.effects]; rfl⟩
-  refine ⟨_,st,front,full,accepted,t.ok,?_⟩
   obtain ⟨m,s,ok⟩ := t
   change s = S at ty
   subst s
-  exact ⟨_,_,first,step,target,rfl⟩
+  change m = _ at target
+  subst m
+  exact ⟨ok,st,front,full,accepted,ok,_,_,first,step,rfl,rfl⟩
+
+theorem Selected.assemble (v : Selected j st u) {id S i n}
+    (state : stateOf st = .ok (.def_ id,S))
+    (range : typeOkOf st (.def_ id) S j.source.init.unit = .ok none)
+    (first : stepActOf st S j.source.init.resolved (fun _ => none) false = .ok i)
+    (step : stepActOf st S j.source.next.resolved (Model.selfTy S) true = .ok n) :
+    ∃ t, Job.Exact Kept j t := by
+  obtain ⟨_,hit⟩ := v.assembleExact state range first step
+  exact ⟨_,hit⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole2

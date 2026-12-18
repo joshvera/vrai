@@ -40,7 +40,7 @@ items = ["Matcher", "Line", "WStep", "verdict", "verdict_exact", "GapSim", "Skip
 [[claim]]
 id = "C8"
 title = "redb model crash safety under reordering without early eviction or on a strict disk"
-items = ["redb.store", "redb.as_store", "redb.cert"]
+items = ["redb.store", "redb.as_store", "redb.cert_noevict", "redb.cert5", "redb.cert_strict", "redb.protocol"]
 
 [[claim]]
 id = "C9"
@@ -626,21 +626,41 @@ decl = "verdict_accepts_of_skips"
 id = "redb.store"
 repo = "testbed"
 file = "specs/redb/store.spock"
-rev = "4fe6f53"
+rev = "890601b2a231481ed7331ac272c8feaec3bfbf9e"
 
 [[item]]
 id = "redb.as_store"
 repo = "testbed"
 file = "specs/redb/redb.spock"
 decl = "fn as_store"
-rev = "4fe6f53"
+rev = "890601b2a231481ed7331ac272c8feaec3bfbf9e"
 
 [[item]]
-id = "redb.cert"
+id = "redb.cert_noevict"
 repo = "testbed"
 file = "specs/redb/redb.spock"
-decl = "model cert"
-rev = "4fe6f53"
+decl = "model cert_noevict"
+rev = "890601b2a231481ed7331ac272c8feaec3bfbf9e"
+
+[[item]]
+id = "redb.cert5"
+repo = "testbed"
+file = "specs/redb/redb.spock"
+decl = "model cert5"
+rev = "890601b2a231481ed7331ac272c8feaec3bfbf9e"
+
+[[item]]
+id = "redb.cert_strict"
+repo = "testbed"
+file = "specs/redb/redb.spock"
+decl = "model cert_strict"
+rev = "890601b2a231481ed7331ac272c8feaec3bfbf9e"
+
+[[item]]
+id = "redb.protocol"
+repo = "testbed"
+file = "specs/redb/redb.spock"
+rev = "890601b2a231481ed7331ac272c8feaec3bfbf9e"
 
 [[item]]
 id = "raftrs.commit"

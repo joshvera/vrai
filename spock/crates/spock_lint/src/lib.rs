@@ -91,6 +91,13 @@ pub struct LintReport {
 /// Run all enabled lint rules on `program`.
 pub fn lint(spec: &str, source: &str, program: &Program, options: &LintOptions) -> LintReport {
     let mut lints = Vec::new();
+    if !program.model.covers.is_empty() {
+        lints.push(note(
+            "experimental-history-goals",
+            "The covers setting is experimental and inert during ordinary checks.".into(),
+            "Use --experimental-history-goals --cover history to search these goals.".into(),
+        ));
+    }
     let plain_models = sibling_plain_models(spec, source, program);
     for breaker in symmetry::breakers(program, &program.model.symmetry) {
         lints.push(symmetry_choose(spec, source, program, &breaker, &plain_models));

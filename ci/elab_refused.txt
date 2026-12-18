@@ -21,7 +21,7 @@ examples_escrow_ghost__conserved_escrow  # experimental-language exclusion: stru
 examples_escrow_ghost__leaked_fee  # experimental-language exclusion: struct destructuring in let
 examples_generic_pipeline__calibrated_batch  # experimental-language exclusion: generic map_seq<A, B>
 examples_generic_pipeline__unclipped_gain  # experimental-language exclusion: generic map_seq<A, B>
-examples_order_pipeline__unchecked_discount  # experimental-language exclusion: Result<Int, Reject> type arguments
-examples_order_pipeline__validated_orders  # experimental-language exclusion: Result<Int, Reject> type arguments
+examples_order_pipeline__unchecked_discount  # experimental-language exclusion: struct destructuring in let
+examples_order_pipeline__validated_orders  # experimental-language exclusion: struct destructuring in let
 
 specs_ddmin__ddmin_unbounded  # concrete translation needs a bound (MAX_ATTEMPTS). Rust proof finds integer overflow in State::subset_hit.

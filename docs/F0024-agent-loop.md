@@ -220,6 +220,18 @@ distinguish three questions.
 These experimental checks cannot attest reset, process waits or the identity
 of the system that emitted the observations.
 
+### Experimental recorded input order
+
+`just replay-order` checks the in-process part of [#207](https://github.com/vrai-lang/vrai/issues/207).
+Reordering the cache adapter's alphabet can change the first call even when
+the seed and step count agree. `Drive::experimental_run_recorded` takes the
+recorded inputs and an independent count via `steps`. It uses one fresh
+adapter and checks each action and its arguments against enabled inputs
+before applying it. Missing, disabled, refused or unsupported calls and
+in-call observations stop the run. Success requires the whole sequence
+and the normal session finish. The caller still owns package validation,
+complete observations and reset evidence.
+
 ## 5. Specify what would qualify a backend replacement
 
 **Decided (Josh, 2026-12-12)**
@@ -244,7 +256,7 @@ The demo establishes neither application equivalence nor general implementation 
 Deliberate deferrals pending tracking links from the respective workstreams.
 
 - **Composition.** Enforce observation projections and preservation obligations when scope changes.
-- **Replay.** Exact live reproduction and repair verification remain open.
+- **Replay.** [Exact live reproduction and repair verification](https://github.com/vrai-lang/vrai/issues/207) remain open.
   [#208](https://github.com/vrai-lang/vrai/issues/208) tracks refusals and
   mid-call observations outside the experimental took-only profile.
 - **Rewrite.** Write acceptance criteria and map each replacement claim to its required evidence.

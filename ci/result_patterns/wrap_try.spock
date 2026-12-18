@@ -1,0 +1,35 @@
+// At n = 1 the destructured Wrap(2) makes the quotient 7, not 6.
+type V = | Wrap(Int);
+
+fn classify(n: Int) -> Result<Bool, Int> {
+    if n == 0 { Err(0) } else { Ok(n == 1) }
+}
+
+fn quotient(n: Int) -> Result<Int, Int> {
+    let actual = Wrap(2);
+    let Wrap = Wrap(1);
+    let (Wrap, b) = (actual, 2);
+    let a = match Wrap { Wrap(x) => x, };
+    let small = classify(n)?;
+    Ok(if small { (a + b + 3) / n } else { 10 })
+}
+
+struct State { n: Int }
+impl State {
+    action init() -> State { any k in 0..=2 { State { n: k } } }
+    action next(self) -> State { self }
+    fn old_value(self) -> Bool {
+        match quotient(self.n) {
+            Err(_) => self.n == 0,
+            Ok(v) => (self.n == 1 && v == 6) || (self.n == 2 && v == 10),
+        }
+    }
+    fn correct(self) -> Bool {
+        match quotient(self.n) {
+            Err(e) => e == 0 && self.n == 0,
+            Ok(v) => (self.n == 1 && v == 7) || (self.n == 2 && v == 10),
+        }
+    }
+}
+model wrap_try { init = State::init; next = State::next; invariants = [State::old_value]; }
+model wrap_try_correct { init = State::init; next = State::next; invariants = [State::correct]; }

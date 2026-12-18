@@ -180,8 +180,23 @@ def spec_for(engine, model):
 
 
 def spock_command(engine, model, workers):
-    return [engine["bin"], "check", "--json", "--no-cache", "--workers", str(workers),
+    flags = []
+    if engine.get("exact"):
+        flags = ["--no-config", "--ignore-expect"]
+        # Pre-import Vrai has no remote target or --exact. Its reductions are opt-in.
+        if not engine.get("vrai_015"):
+            flags.extend(["--local", "--exact"])
+    return [engine["bin"], "check", "--json", "--no-cache", *flags, "--workers", str(workers),
             "--model", model["model"], *model["args"], spec_for(engine, model)]
+
+
+def complete_exact(report, spec, model):
+    """The exact performance corpus consists of successful, nonempty searches."""
+    return (isinstance(report, dict) and report.get("spec") == spec
+            and report.get("model") == model and report.get("unchecked") == []
+            and report.get("outcome") == {"kind": "ok"} and report.get("trace") == []
+            and all(type(report.get(k)) is int and report[k] > 0
+                    for k in ("distinct", "generated", "depth")))
 
 
 def warpspec_command(engine, model, workers):
@@ -211,6 +226,9 @@ def one(engine, model, workers, timeout, keys):
             report = json.loads(out)
         except ValueError:
             report = None
+        if engine.get("exact") and not complete_exact(report, cmd[-1], model["model"]):
+            result["invalid_report"] = True
+            return result
         result["common"] = common(report, engine["kind"])
         detail = KINDS[engine["kind"]]["detail"]
         if detail and report is not None:
@@ -233,7 +251,10 @@ def measure(args, engines, models):
             runs = {e["name"]: [] for e in engines}
             if args.warmup:
                 for engine in engines:
-                    one(engine, model, workers, args.timeout, args.answer_keys)
+                    warm = one(engine, model, workers, args.timeout, args.answer_keys)
+                    if engine.get("exact") and (warm.get("code") != 0 or warm.get("invalid_report")):
+                        raise SystemExit(f"{model['name']} {workers}w {engine['name']}: "
+                                         "exact warm-up failed or gave an incomplete report")
             for pair in range(args.repeats):
                 # Alternate first position without changing the reference or sample indices.
                 for engine in (engines if pair % 2 == 0 else reversed(engines)):
@@ -242,7 +263,8 @@ def measure(args, engines, models):
             point = {"model": model["name"], "workers": workers, "engines": {}}
             kinds = {e["name"]: e["kind"] for e in engines}
             for name, rs in runs.items():
-                ok = [r for r in rs if not r.get("timeout") and r.get("code") == 0]
+                ok = [r for r in rs if not r.get("timeout") and not r.get("invalid_report")
+                      and r.get("code") == 0]
                 answers = {json.dumps(r.get("answer"), sort_keys=True) for r in rs}
                 point["engines"][name] = {
                     "runs": [{k: v for k, v in r.items() if k not in ("answer", "common")}
@@ -379,6 +401,10 @@ def main():
     ap.add_argument("--engine", action="append", required=True, type=parse_engine,
                     help="NAME=BIN[,VAR=VALUE...]; the first is the reference")
     ap.add_argument("--models", required=True, help="the models file")
+    ap.add_argument("--exact", action="store_true",
+                    help="measure complete local Spock searches with reductions disabled")
+    ap.add_argument("--vrai-015", metavar="NAME",
+                    help="pre-import Vrai comparison engine with exact search by default")
     ap.add_argument("--root", default=None,
                     help="what SPEC paths are relative to (default: the repository)")
     ap.add_argument("--engine-root", action="append", default=[], metavar="NAME=DIR",
@@ -417,6 +443,14 @@ def main():
     if len({e["name"] for e in engines}) != len(engines):
         raise SystemExit("engine names must differ")
     by_name = {e["name"]: e for e in engines}
+    if args.vrai_015 and (not args.exact or args.vrai_015 not in by_name):
+        ap.error("--vrai-015 requires --exact and a named engine")
+    if args.exact:
+        if args.load or any(e["kind"] != "spock" for e in engines):
+            ap.error("--exact requires live Spock engines")
+        for engine in engines:
+            engine["exact"] = True
+            engine["vrai_015"] = engine["name"] == args.vrai_015
     for text in args.engine_root:
         name, eq, d = text.partition("=")
         if not eq or name not in by_name:
@@ -435,6 +469,9 @@ def main():
             if unknown:
                 raise SystemExit(f"--only names unknown models: {sorted(unknown)}")
             models = [m for m in models if m["name"] in wanted]
+        if args.exact and (not models or any(m["args"] for m in models)
+                           or len({m["name"] for m in models}) != len(models)):
+            ap.error("--exact requires distinct cases without model-specific flags")
         points = measure(args, engines, models)
         if args.out:
             with open(args.out, "w") as f:

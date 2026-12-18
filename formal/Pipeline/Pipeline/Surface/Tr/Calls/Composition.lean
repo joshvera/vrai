@@ -166,7 +166,7 @@ theorem translate {cx : Cx} {Δ : TyEnv} {k e out} (h : Form cx Δ k e out) :
     rfl
   | method site op _ _ recv args => exact applyMethod site op recv args
   | helper site _ ih => exact invoke site _ ih
-  | done _ ih => simp only [List.map_nil,bindParams,trBlock,ih]
+  | done _ ih => simp only [List.map_nil,bindParams,trBlock,ih] <;> rfl
   | next _ _ _ actual tail => exact bindNext actual tail
 
 theorem translateWP {cx : Cx} {Δ : TyEnv} {k e out} (h : Form cx Δ k e out)

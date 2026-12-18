@@ -1,0 +1,38 @@
+diff --git a/formal/Surface/Surface/Check/Expr.lean b/formal/Surface/Surface/Check/Expr.lean
+index 7d48f491..975f0b6a 100644
+--- a/formal/Surface/Surface/Check/Expr.lean
++++ b/formal/Surface/Surface/Check/Expr.lean
+@@ -2574,7 +2574,6 @@ def patternAt (depth : Nat) (p : Pattern) (t : Ty) (bound : Option (List (String
+         let mut subs : Array (Option IPat) := c.fields.toArray.map fun _ => none
+         for (f, sub) in fields do
+           let some j := c.fields.findIdx? (·.name == f.text) | err f.span s!"{c.name} has no field {f.text}"
+-          if subs[j]!.isSome then err f.span s!"field {f.text} is matched twice"
+           let ft := c.fields[j]!.ty
+           let sp ← match sub with
+             | some s => pattern s ft bound
+diff --git a/formal/Surface/Surface/Check/StaticTest.lean b/formal/Surface/Surface/Check/StaticTest.lean
+index 6427b797..c90bb4d2 100644
+--- a/formal/Surface/Surface/Check/StaticTest.lean
++++ b/formal/Surface/Surface/Check/StaticTest.lean
+@@ -79,21 +79,4 @@ private def method (e : Expr) (name : String) (args : List Expr := []) : Expr :=
+     let .ok (some (.int, _), _) := check false alt |
+       throw (IO.userError "lost a consistent or-pattern binding")
+ 
+--- A { n: y } | B { n: y, n: _ } must not count a binding it discards.
+-#eval show IO Unit from do
+-  let n : Ident := ⟨"n", default⟩
+-  let y := Pattern.mk (.path ⟨[⟨"y", default⟩], default⟩) default
+-  let arm := fun tag fields => Pattern.mk (.named ⟨[⟨tag, default⟩], default⟩ fields false) default
+-  let ctor := fun tag => Ctor.mk tag [⟨"n", .int⟩]
+-  let st : St :=
+-    { model := default, units := #[default],
+-      types := #[⟨"V", .variant [ctor "A", ctor "B"]⟩] }
+-  let check := fun extra => (pattern (.mk (.or [arm "A" [(n, some y)],
+-    arm "B" ((n, some y) :: extra)]) default) (.def_ 0) none).run st
+-  let .ok _ := check [] | throw (IO.userError "rejected distinct field slots")
+-  for sub in [Pattern.mk .wild default, .mk (.bool false) default] do
+-    match check [(n, some sub)] with
+-    | .error d => unless d.msg == "field n is matched twice" do throw (IO.userError d.msg)
+-    | .ok _ => throw (IO.userError "accepted a repeated variant field")
+-
+ end Surface.Check.StaticTest

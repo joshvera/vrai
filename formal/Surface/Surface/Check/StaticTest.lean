@@ -79,4 +79,21 @@ private def method (e : Expr) (name : String) (args : List Expr := []) : Expr :=
     let .ok (some (.int, _), _) := check false alt |
       throw (IO.userError "lost a consistent or-pattern binding")
 
+-- A { n: y } | B { n: y, n: _ } must not count a binding it discards.
+#eval show IO Unit from do
+  let n : Ident := ⟨"n", default⟩
+  let y := Pattern.mk (.path ⟨[⟨"y", default⟩], default⟩) default
+  let arm := fun tag fields => Pattern.mk (.named ⟨[⟨tag, default⟩], default⟩ fields false) default
+  let ctor := fun tag => Ctor.mk tag [⟨"n", .int⟩]
+  let st : St :=
+    { model := default, units := #[default],
+      types := #[⟨"V", .variant [ctor "A", ctor "B"]⟩] }
+  let check := fun extra => (pattern (.mk (.or [arm "A" [(n, some y)],
+    arm "B" ((n, some y) :: extra)]) default) (.def_ 0) none).run st
+  let .ok _ := check [] | throw (IO.userError "rejected distinct field slots")
+  for sub in [Pattern.mk .wild default, .mk (.bool false) default] do
+    match check [(n, some sub)] with
+    | .error d => unless d.msg == "field n is matched twice" do throw (IO.userError d.msg)
+    | .ok _ => throw (IO.userError "accepted a repeated variant field")
+
 end Surface.Check.StaticTest

@@ -57,6 +57,7 @@ pub(crate) enum Answer {
         unchecked: Vec<String>,
         assumed: Vec<String>,
         checked_vacuity: bool,
+        nonvacuity: Option<Box<spock_engine::nonvacuity::Analysis>>,
     },
 }
 
@@ -143,13 +144,43 @@ impl Actual {
     }
 }
 
+/// An extra requirement, independent of whether the proof met its expectation.
+fn nonvacuity_failure(result: &spock_engine::nonvacuity::Analysis) -> Option<Verdict> {
+    use spock_engine::nonvacuity::{Activation, Analysis};
+    match result {
+        Analysis::Unknown { .. } => Some(Verdict::Incomplete),
+        Analysis::Complete { machine_closed, triggers, .. } => {
+            if !machine_closed
+                || triggers.iter().any(|t| {
+                    matches!(
+                        t.status,
+                        Activation::Unreachable | Activation::Trapped | Activation::EmptyDomain
+                    )
+                })
+            {
+                Some(Verdict::Mismatch)
+            } else if !result.passes() {
+                Some(Verdict::Incomplete)
+            } else {
+                None
+            }
+        }
+    }
+}
+
 impl Answer {
     fn verdict(&self, expect: &Expect) -> Verdict {
         match self {
             Answer::Checked { report, .. } => checked_verdict(expect, report),
             Answer::Symbolic { report, unchecked } => symbolic_verdict(expect, report, unchecked),
-            Answer::Proved { report, unchecked, checked_vacuity, .. } => {
-                proof_verdict(expect, report, unchecked, *checked_vacuity)
+            Answer::Proved { report, unchecked, checked_vacuity, nonvacuity, .. } => {
+                let base = proof_verdict(expect, report, unchecked, *checked_vacuity);
+                match base {
+                    Verdict::Matched | Verdict::Incomplete => {
+                        nonvacuity.as_deref().and_then(nonvacuity_failure).unwrap_or(base)
+                    }
+                    _ => base,
+                }
             }
         }
     }
@@ -158,7 +189,14 @@ impl Answer {
         let code = match self {
             Answer::Checked { report, .. } => report.outcome.exit_code(),
             Answer::Symbolic { report, .. } => symbolic_exit(&report.outcome),
-            Answer::Proved { report, .. } => report.outcome.exit_code(),
+            Answer::Proved { report, nonvacuity, .. } => {
+                let code = report.outcome.exit_code();
+                match (code, nonvacuity.as_deref().and_then(nonvacuity_failure)) {
+                    (0, Some(Verdict::Mismatch)) => 10,
+                    (0, Some(_)) => 15,
+                    _ => code,
+                }
+            }
         };
         u8::try_from(code).unwrap_or(SPEC_ERROR)
     }
@@ -171,8 +209,16 @@ impl Answer {
             Answer::Symbolic { report, unchecked } => {
                 describe_unchecked(describe_symbolic(report), unchecked)
             }
-            Answer::Proved { report, unchecked, assumed, .. } => {
-                let proof = describe_assumed(describe_proof(report, unchecked, expect), assumed);
+            Answer::Proved { report, unchecked, assumed, nonvacuity, .. } => {
+                let mut proof =
+                    describe_assumed(describe_proof(report, unchecked, expect), assumed);
+                if let Some(result) = nonvacuity {
+                    proof.push_str(match nonvacuity_failure(result) {
+                        None => "; experimental nonvacuity passed",
+                        Some(Verdict::Mismatch) => "; experimental nonvacuity failed",
+                        _ => "; experimental nonvacuity incomplete",
+                    });
+                }
                 match &report.liveness {
                     Some(liveness) => format!("{proof}; {}", spock_report::liveness_note(liveness)),
                     None => proof,

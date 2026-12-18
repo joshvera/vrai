@@ -292,11 +292,22 @@ def seqLit {Φ Γ} (τ : Ty) : List (Tm Φ Γ τ) → Tm Φ Γ (.seq τ)
   | [] => Tm.seqEmpty τ
   | x :: xs => Tm.seqAppend (Tm.seqSingle x) (seqLit τ xs)
 
-/-- `Elab.rangeExcl`: `lo..<hi`. -/
+/-- Keep failed negations strict, even when another fold could bring the result
+back into range. The operand itself can be out of range in a supplied graph. -/
+def negIntLit {Φ Γ} (n : Int) : Tm Φ Γ .int :=
+  if inI64b n && inI64b (-n) then Tm.intLit (-n)
+  else Tm.sub (Tm.intLit 0) (Tm.intLit n)
+
+/-- A contextual literal must fit before BitVec.ofInt can truncate it. -/
+def checkedBvLit {Φ Γ} (s : Signedness) (w : IntWidth) (n : Int) : E (Tm Φ Γ (.bv s w)) := do
+  unless inBvBounds s w n do throw s!"translator: fixed-width literal out of range: {n}"
+  return Tm.bvLit s w n
+
+/-- An exclusive bound must itself be valid before replacing it by its predecessor. -/
 def rangeExcl {Φ Γ} (lo hi : Tm Φ Γ .int) : Tm Φ Γ (.set .int) :=
   match hi.e with
   | .intLit n =>
-    if TypedTLA.inI64b (n - 1) then Tm.rangeSet lo (Tm.intLit (n - 1))
+    if inI64b n && inI64b (n - 1) then Tm.rangeSet lo (Tm.intLit (n - 1))
     else Tm.setDiff (Tm.rangeSet lo hi) (setLit .int [hi])
   | _ => Tm.setDiff (Tm.rangeSet lo hi) (setLit .int [hi])
 
@@ -336,12 +347,19 @@ def closedElems {Φ Γ} (what : String) (τ : Ty) (d : TypedTLA.Expr) : E (List 
 
 /-- `Elab.exclBounds`: the inclusive bounds of `lo..<hi`. -/
 def exclBounds {Φ Γ} (lo hi : Tm Φ Γ .int) : Tm Φ Γ .int × Tm Φ Γ .int :=
-  let decr (h : Tm Φ Γ .int) : Tm Φ Γ .int := match h with
-    | ⟨.intLit n, _⟩ => Tm.intLit (n - 1)
-    | h => Tm.sub h (Tm.intLit 1)
+  let sub := Tm.sub hi (Tm.intLit 1)
   match TypedTLA.evalM elabCfg .empty (fun _ => none) hi.e with
-  | .ok (.int n) => if TypedTLA.inI64b (n - 1) then (lo, decr hi) else (Tm.intLit 1, Tm.intLit 0)
-  | _ => (lo, decr hi)
+  | .ok (.int n) =>
+    if !inI64b n then (lo, sub)
+    else if !inI64b (n - 1) then
+      -- Every range ending before MIN is empty, but its lower bound can still fail.
+      match TypedTLA.evalM elabCfg .empty (fun _ => none) lo.e with
+      | .ok (.int _) => (Tm.intLit 1, Tm.intLit 0)
+      | _ => (Tm.letIn "_" lo (Tm.intLit 1), Tm.intLit 0)
+    else match hi.e with
+      | .intLit _ => (lo, Tm.intLit (n - 1))
+      | _ => (lo, sub)
+  | _ => (lo, sub)
 
 /-- The terms of `xs` typed `ts`, as one record (`Layout.tup`). -/
 def tupOf {Φ Γ} (ts : List Ty) (xs : List (STm Φ Γ)) : E (Tm Φ Γ (Front.tupTy ts)) :=
@@ -365,40 +383,103 @@ def kindName : _root_.Surface.ExprKind → String
   | .closure .. => "a closure" | .bitVec _ => "a bit vector" | .hole => "a hole"
   | .quant .. => "this quantifier" | _ => "this expression"
 
+/-- A variant literal may have been inferred without an expected type.
+Use its recorded constructor, checking both ownership and the payload index. -/
+def Cx.literalCtor (cx : Cx) (t : CTy) (recorded : Option _root_.Surface.Check.Res) :
+    Option (Nat × List _root_.Surface.Check.Field) := do
+  let some (.ctor owner i) := recorded | none
+  guard (owner == t)
+  let .ok cs := cx.ctorInfo t | none
+  let (_,fs) ← cs[i]?
+  return (i,fs)
+
+/-- Resolve a pattern path at the checked type in the caller's source unit.
+A singleton declared on this type wins immediately, as in Check.resolveCtor.
+For every other spelling let the checker scope the path and resolve aliases,
+generic owners and unique global names. An identifier can contain literal
+`::` characters. Only the declaration index selects the payload. -/
+def Cx.lookupCtor (cx : Cx) (t : CTy) (p : _root_.Surface.Path) :
+    Option (Nat × String × List _root_.Surface.Check.Field) := do
+  let .ok (first :: rest) := cx.ctorInfo t | none
+  let cs := first :: rest
+  if let [x] := p.segments then
+    if let some i := cs.findIdx? (·.1 == x.text) then return (i, ← cs[i]?)
+  guard (cx.unit < cx.st.units.size)
+  let .ok (some (owner,i),_) :=
+    (_root_.Surface.Check.resolveCtor p (some t)).run { cx.st with cur := cx.unit } | none
+  guard (owner == t)
+  return (i, ← cs[i]?)
+
+/-- A payload path is a binding only if constructor resolution at this
+field's checked type misses. Shorthand uses the same path as the checker. -/
+abbrev PatternField := String × (_root_.Surface.Path → Bool)
+
+def Cx.patternField (cx : Cx) (f : _root_.Surface.Check.Field) : PatternField :=
+  (f.name, fun p => (cx.lookupCtor f.ty p).isSome)
+
+/-- The flat loop dispatches by declared name. Only use it when that name
+is the final identifier of the resolved path. Whole-value bindings and
+noncanonical spellings go through the ordered matcher with the full path. -/
+def Cx.flatCtor (cx : Cx) (t : CTy) (p : _root_.Surface.Path) : Bool :=
+  match cx.lookupCtor t p with
+  | some (_,name,_) => p.segments.getLast?.any (·.text == name)
+  | none => false
+
+mutual
+def flatPattern (cx : Cx) (t : CTy) : _root_.Surface.Pattern → Bool
+  | .mk (.path p) _ | .mk (.positional p _) _ | .mk (.named p _ _) _ => cx.flatCtor t p
+  | .mk (.or alts) _ => flatAlts cx t alts
+  | _ => true
+termination_by structural p => p
+
+def flatAlts (cx : Cx) (t : CTy) : List _root_.Surface.Pattern → Bool
+  | [] => true
+  | p :: ps => flatPattern cx t p && flatAlts cx t ps
+termination_by structural ps => ps
+
+end
+
+def flatNames (cx : Cx) (t : CTy) (arms : List _root_.Surface.Arm) : Bool :=
+  arms.all fun (.mk pat _ _) => flatPattern cx t pat
+
 /-- `Elab.patBinds`: whether a pattern is for the constructor `name` with fields `fields`,
 and the fields it binds, by index, to variables. -/
-def patBinds (name : String) (fields : List String) : Nat → _root_.Surface.Pattern →
+def patBinds (name : String) (fields : List PatternField) : Nat → _root_.Surface.Pattern →
     Option (E (List (Nat × String)))
   | 0, _ => some fuelErr
   | fuel + 1, .mk k _ =>
     let isC (p : _root_.Surface.Path) := p.segments.getLast?.map (·.text) == some name
+    let bindField (i : Nat) (test : _root_.Surface.Path → Bool) (x : _root_.Surface.Ident) :
+        E (Option (Nat × String)) := do
+      if test ⟨[x],x.span⟩ then throw "translator: nested constructor pattern"
+      pure (some (i, x.text))
     match k with
     | .wild => some (pure [])
     | .path p => if isC p then some (pure []) else none
     | .positional p pats =>
       if !isC p then none else some do
         if pats.length != fields.length then throw s!"translator: pattern {name}: wrong number of fields"
-        let bs ← pats.zipIdx.mapM fun
-          | (.mk .wild _, _) => pure none
-          | (.mk (.path ⟨[v], _⟩) _, i) => pure (some (i, v.text))
+        let bs ← (pats.zip fields).zipIdx.mapM fun
+          | ((.mk .wild _, _), _) => pure none
+          | ((.mk (.path ⟨[v], _⟩) _, (_, test)), i) => bindField i test v
           | _ => throw "translator: not yet a nested pattern"
         pure (bs.filterMap id)
     | .named p fs _ =>
       if !isC p then none else some do
         let bs ← fs.mapM fun (f, pat) => do
-          let some (_, i) := fields.zipIdx.find? (·.1 == f.text)
+          let some ((_, test), i) := fields.zipIdx.find? (·.1.1 == f.text)
             | throw s!"translator: pattern {name}: no field {f.text}"
           match pat with
-          | none => pure (some (i, f.text))
+          | none => bindField i test f
           | some (.mk .wild _) => pure none
-          | some (.mk (.path ⟨[v], _⟩) _) => pure (some (i, v.text))
+          | some (.mk (.path ⟨[v], _⟩) _) => bindField i test v
           | some _ => throw "translator: not yet a nested pattern"
         pure (bs.filterMap id)
     | .or alts => alts.findSome? (patBinds name fields fuel)
     | _ => some (throw "translator: not yet a match on a literal or tuple pattern")
 
 /-- The first matching arm, keeping exhaustion distinct from no match. -/
-def ctorArm (name : String) (fields : List String) (fuel : Nat)
+def ctorArm (name : String) (fields : List PatternField) (fuel : Nat)
     (arms : List _root_.Surface.Arm) : E (List (Nat × String) × SExpr) := do
   let some (binds, body) := arms.findSome? fun (.mk pat body _) =>
       (patBinds name fields fuel pat).map (·, body)

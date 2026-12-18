@@ -1,0 +1,54 @@
+# Run from the checkouts in cover-guard.yml. The testbed supplies the effectful
+# model, the two independent implementations and the replay harness.
+[working-directory: '../../..']
+replay:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export SPOCK_BIN="$PWD/spock/target/release/spock" SPOCK_VM=1
+    model=testbed/crates/drivers/membership/membership.spock
+    raft=testbed/specs/raftrs/raftrs.spock
+    out=guard-results
+    mkdir "$out"
+    {
+        git rev-parse HEAD
+        git -C testbed rev-parse HEAD
+        "$SPOCK_BIN" --version
+        sha256sum "$SPOCK_BIN" "$model" "$raft"
+    } | tee "$out/inputs.txt"
+
+    # The ordinary family still probes remove. A successful search with no
+    # campaign case cannot establish that the implementation refuses it.
+    "$SPOCK_BIN" check "$model" --model m --cover guards --json > "$out/legacy.json"
+    jq -e '.coverage.guards | any(.action == "State::remove" and .probe != null) and all(.action != "State::campaign")' "$out/legacy.json"
+
+    cover=(--experimental-negated-guards --cover negated-guards --json)
+    "$SPOCK_BIN" check "$model" --model m "${cover[@]}" --cases "$out/cases" > "$out/membership.json"
+    python3 testbed/ci/negated_guards.py goal "$out/membership.json" State::campaign --status reached --cases "$out/cases"
+    "$SPOCK_BIN" cases check "$out/cases" --json | tee "$out/recheck.json"
+    jq -e '.agree | length == 2' "$out/recheck.json"
+
+    # Even a reached goal is insufficient if its final attempt gets dropped.
+    cp -r "$out/cases" "$out/truncated"
+    id=$(jq -er '.coverage.negated_guards[] | select(.action == "State::campaign") | .id' "$out/membership.json")
+    jq 'del(.inputs[-1])' "$out/cases/$id.json" > "$out/truncated/$id.json"
+    rc=0
+    "$SPOCK_BIN" cases check "$out/truncated" --json > "$out/rejected.json" || rc=$?
+    test "$rc" = 21
+    jq -e --arg file "$id.json" '(.conflicts | map(.case)) == [$file] and (.agree | length == 1)' "$out/rejected.json"
+
+    # The pinned suite regenerates the witnesses and tries each one against
+    # both implementations. Only the omitted guard may take the disabled call.
+    rustup toolchain install 1.97 --profile minimal
+    cargo +1.97 test --locked --manifest-path testbed/Cargo.toml -p membership-driver \
+        --test negated_guards -- --ignored --format pretty --color never | tee "$out/driver.log"
+    grep -Fx 'test generated_refusals_pass_the_enforcing_implementation_and_catch_the_one_that_omits_the_guard ... ok' "$out/driver.log"
+    grep -Fx 'test a_guard_no_state_can_refuse_gets_no_case_from_a_complete_search ... ok' "$out/driver.log"
+
+    # A deliberately short search on the unchanged raft-rs model must stay
+    # incomplete. Exit 20 is the distinct-state limit, never a replay verdict.
+    status=0
+    "$SPOCK_BIN" check "$raft" --model wide_conf_bounded "${cover[@]}" --max-distinct 5000 \
+        --cases "$out/budget-cases" > "$out/budget.json" || status=$?
+    echo "bounded search exit $status"
+    test "$status" = 20
+    python3 testbed/ci/negated_guards.py goal "$out/budget.json" State::campaign --status budget_exhausted --cases "$out/budget-cases"

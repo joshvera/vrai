@@ -219,15 +219,15 @@ bounded certificate evidence about these models. A per-file kernel theorem
 about the source would require a separate result
 ([F0014](../F0014-effects-and-certificates.md)).
 
-In the [historical excerpts](headline-claims.md#c8-redb-model-crash-safety-under-reordering-without-early-eviction-or-on-a-strict-disk)
+In the [historical store](redb-reproduction.md#what-changed)
 at testbed `4fe6f53`, the crash action could choose arbitrary recovery
 values. Testbed [#44](https://github.com/joshvera/conformance-testbed/pull/44)
 retains the interrupted write in the down state and tightens the page-write
 rule. Spock rejects the torn-pair and missing-page controls under the
 corrected spec.
 
-**Pending.** [#259](https://github.com/vrai-lang/vrai/issues/259) tracks
-re-pinning the excerpts and reconciling the property ledger. Testbed
+**Pending.** [#259](https://github.com/vrai-lang/vrai/issues/259) awaits
+Josh's review of the corrected packet. Testbed
 [PR 48](https://github.com/joshvera/conformance-testbed/pull/48) proposes
 bounding the eviction-enabled Reorder case. The branch reports a Spock
 search and no certificate for that case. Any extension to the three

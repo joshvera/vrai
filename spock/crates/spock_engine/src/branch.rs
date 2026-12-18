@@ -146,6 +146,10 @@ impl<'a> Check<'a> {
         self
     }
 
+    pub(crate) fn admits_fair_suffix(&self, state: usize) -> bool {
+        self.fair_states.as_ref().is_none_or(|good| good[state])
+    }
+
     fn reach_ranks(&self, mut target: Vec<bool>, op: &BranchOp) -> Vec<u32> {
         if matches!(op, BranchOp::PossiblyFair(_))
             && let Some(fair) = &self.fair_states

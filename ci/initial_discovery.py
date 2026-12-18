@@ -10,6 +10,17 @@ import sys
 
 from determinism import CHECK, corpus
 
+# #458. Both default builds refuse these six models before search. Keep them
+# in the input shards so a changed diagnostic or newly supported case fails.
+EXCLUSIONS = {
+    **{("examples/escrow_ghost.spock", m): ("unsupported ghost fields", 6, 5)
+       for m in ("conserved_escrow", "leaked_fee")},
+    **{("examples/generic_pipeline.spock", m): ("unsupported generic functions", 4, 4)
+       for m in ("calibrated_batch", "unclipped_gain")},
+    **{("examples/order_pipeline.spock", m): ("unsupported struct patterns in let bindings", 64, 13)
+       for m in ("unchecked_discount", "validated_orders")},
+}
+
 
 def check(binary: Path, path: str, model: str, vm: bool, output: Path) -> tuple[int, dict]:
     env = os.environ.copy()
@@ -51,6 +62,28 @@ def validate(model: str, code: int, row: dict) -> None:
             raise ValueError("missing trace or counts")
 
 
+def compare(path: str, model: str, old: tuple[int, dict], new: tuple[int, dict]) -> str | None:
+    """Return the reason for a verified exclusion, or None for a completed comparison."""
+    report = json.dumps(old, sort_keys=True)
+    if report != json.dumps(new, sort_keys=True):
+        raise ValueError("exit or JSON report differs")
+    refusal = EXCLUSIONS.get((path, model))
+    if refusal is None:
+        validate(model, *old)
+        return None
+    message, line, column = refusal
+    expected = {
+        "version": 1, "spec": path, "model": model,
+        "outcome": {"kind": "error", "message": message,
+                    "location": {"file": path, "line": line, "column": column}},
+        "distinct": 0, "generated": 0, "depth": 0, "unchecked": [], "trace": [],
+        "expected": None, "expectation_matched": False, "passed": False,
+    }
+    if report != json.dumps((150, expected), sort_keys=True):
+        raise ValueError(f"expected exit 150 before search: {message} at {line}:{column}")
+    return message
+
+
 def shard_cases(index: int) -> dict[str, list[tuple[str, str]]]:
     if index not in (0, 1):
         raise ValueError("expected shard 0 or 1")
@@ -66,12 +99,17 @@ def shard_cases(index: int) -> dict[str, list[tuple[str, str]]]:
             raise ValueError(f"no models in {path}")
         models.extend((path, name) for name in names)
     pairs = {(r["spock"], r["model"]) for r in json.loads(Path("specs/pairs.json").read_text())}
-    if (len(models) != 293 or len(set(models)) != 293 or len(libraries) != 1
-            or len(pairs) != 179 or not pairs <= set(models)):
+    # Append the post-D3 model when present, preserving both original shards.
+    later = set(models) & {("specs/history_read_index.spock", "flat")}
+    original = set(models) - later
+    if (len(models) != len(original) + len(later) or len(original) != 293 or len(libraries) != 1
+            or len(pairs) != 179 or not pairs <= original):
         raise ValueError("expected 293 distinct models including 179 oracles and one separate library")
+    if len(EXCLUSIONS) != 6 or not EXCLUSIONS.keys() <= original - pairs:
+        raise ValueError("expected all six D3 exclusions among the additional models")
     return {
         "oracle": sorted(pairs)[index::2],
-        "additional": sorted(set(models) - pairs)[index::2],
+        "additional": (sorted(original - pairs) + sorted(later))[index::2],
         "library": libraries[index::2],
     }
 
@@ -82,6 +120,8 @@ def main(before: Path, after: Path, out: Path, backend: str, index: int) -> int:
     groups = shard_cases(index)
     (out / "inventory.json").write_text(json.dumps(groups, indent=2) + "\n")
     failed = []
+    excluded = []
+    counts = {}
     for group, cases in groups.items():
         totals = Counter()
         # Overlap one-worker VM checks of known oracle pairs only. The larger
@@ -106,12 +146,15 @@ def main(before: Path, after: Path, out: Path, backend: str, index: int) -> int:
                     continue
                 try:
                     old, new = results
-                    if json.dumps(old, sort_keys=True) != json.dumps(new, sort_keys=True):
-                        raise ValueError("exit or JSON report differs")
-                    validate(model, *old)
+                    reason = compare(path, model, old, new)
                 except (KeyError, TypeError, ValueError) as error:
                     failed.append(f"{label}: {error}")
                     print(failed[-1], flush=True)
+                    continue
+                if reason is not None:
+                    excluded.append(dict(spec=path, model=model, message=reason))
+                    totals["excluded"] += 1
+                    print(f"{label}: excluded ({reason})", flush=True)
                     continue
                 row = old[1]
                 totals["matched"] += 1
@@ -123,7 +166,10 @@ def main(before: Path, after: Path, out: Path, backend: str, index: int) -> int:
                     totals["checks"] += 1
                     totals["nonempty_traces"] += bool(row["trace"])
                     totals["trace_steps"] += len(row["trace"])
+        counts[group] = totals
         print(group, backend, len(cases), dict(totals), flush=True)
+    summary = dict(backend=backend, shard=index, totals=counts, excluded=excluded, failed=failed)
+    (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(f"{len(failed)} differing or incomplete results", *failed, sep="\n")
     return int(bool(failed))
 

@@ -30,12 +30,12 @@ inductive Ordered (cx : Cx) (c : CTy) (v : Open Φ sty) (Δ : TyEnv) (τ : Ty) :
       Ordered cx c v Δ τ k (ps.map (_root_.Surface.Arm.mk · e asp) ++ rest) b →
       Ordered cx c v Δ τ (k+1) (.mk (.mk (.or ps) sp) e asp :: rest) b
   | stop {k : Nat} {pat e asp rest r b} (single : ∀ ps sp, pat ≠ _root_.Surface.Pattern.mk (.or ps) sp)
-      (pattern : matchPat k cx pat c sty v = .ok r)
+      (pattern : matchPat .testing k cx pat c sty v = .ok r)
       (body : Bound (fun env => trAt k Φ env r.cx τ e) r.lets Δ b)
       (always : r.isTrue = true) :
       Ordered cx c v Δ τ (k+1) (.mk pat e asp :: rest) b
   | test {k : Nat} {pat e asp rest r b a tail} (single : ∀ ps sp, pat ≠ _root_.Surface.Pattern.mk (.or ps) sp)
-      (pattern : matchPat k cx pat c sty v = .ok r)
+      (pattern : matchPat .testing k cx pat c sty v = .ok r)
       (body : Bound (fun env => trAt k Φ env r.cx τ e) r.lets Δ b)
       (conditional : r.isTrue = false) (read : r.cond Δ = .ok a)
       (later : Ordered cx c v Δ τ k rest tail) :

@@ -28,7 +28,7 @@ private def keyPolicies : List (Name × Lean.Expr) :=
   let keyed (fs : List Name) (k : Lean.Expr) := fs.map (·, k)
   keyed [`tyAt,`resAt,`patTy,`wantAt] site ++
   keyed [`monoTy,`monoRes,`monoPat,`monoWant,`monoClash] (pair str site) ++
-  [(`resClash,conflict), (`typeClash,pair (mkConst ``Surface.Check.TypeSite) conflict)] ++
+  [(`patternRoles,conflict), (`resClash,conflict), (`typeClash,pair (mkConst ``Surface.Check.TypeSite) conflict)] ++
   keyed [`boundNames,`boundExprs] str ++
   keyed byName str ++
   [(`plainFields,pair nat str), (`monoOrigin,nat)] ++
@@ -59,7 +59,7 @@ private def tableFields := [`typed,`monoTypes,`derived,`callableOrder,`constOrde
 -- transient scope/recursion state or scalar settings.
 private def otherFields := [`units,`cur,`model,`types,`typeUnits,`atomBases,`effects,
   `opaqueTys,`fxOps,`refined,`aliasStack,`constStack,`plain,`body,`selfTy?,`within,
-  `record,`staticOnly,`stateTy,`expect,`tySubst,`builtinImpls,`monoStack,`monoDone,
+  `record,`staticOnly,`structLets,`stateTy,`expect,`tySubst,`builtinImpls,`monoStack,`monoDone,
   `pending,`inMono,`synthetic]
 
 -- The ordered multimap law append_preserves applies precisely to this
@@ -135,7 +135,7 @@ private def inventory (env : Environment) (dir : System.FilePath) : IO (Array St
   for s in sites do
     let i := seen.getD s 0 + 1
     seen := seen.insert s i
-    indexed := indexed.push (if ["notePat","noteRes","expectedV","recordBound",".callables"].any (s.endsWith ·)
+    indexed := indexed.push (if ["notePat","noteRes","expectedV","recordBound",".callables",".patternRoles"].any (s.endsWith ·)
       then s!"{s}.{i}" else s)
   return indexed
 
@@ -202,6 +202,7 @@ private def names : List (String × Check.Res × Check.M Unit) :=
    ("Expr.pathExprAt.noteRes.2", .const "C", discard <| Check.pathExpr (path "C") none),
    ("Expr.pathExprAt.noteRes.3", .atom 2 0, discard <| Check.pathExpr (path "a") none),
    ("Expr.pathExprAt.noteRes.4", ctor, discard <| Check.pathExpr (path "Nil") none),
+   ("Expr.structExprAt.noteRes.1", ctor, discard <| Check.structExpr (path "Nil") [] [] none none key),
    ("Expr.callExprAt.noteRes.1", ctor, discard <| Check.callExpr (generic "V" "Nil") [] none key),
    ("Expr.callExprAt.noteRes.2", .fn "G<Int>::make",
      discard <| Check.callExpr (generic "G" "make") [] none key),
@@ -343,11 +344,34 @@ private def testBound (label : String) (direct poison : Bool) : IO Unit := do
     | throw <| IO.userError s!"{label} changed an equivalent endpoint"
   unless original == key do throw <| IO.userError s!"{label} replaced the first occurrence"
 
+-- A conflicting revisit cannot replace a retained bound's first decision.
+-- A different specialization, unit or end offset must not supply its role.
+private def testRole (s : Check.St) (label : String) (k : PatternKind)
+    (role : Check.PatternRole) (poison : Bool) : IO Unit := do
+  let owner := if s.inMono || s.synthetic then s.within else none
+  let slot := (owner,0,key.lo,key.hi)
+  let t := Check.Ty.def_ 1
+  let prior := (t,Check.PatternRole.ctor t 1)
+  let roles := s.patternRoles.insert (some "other",0,key.lo,key.hi) prior
+    |>.insert (owner,1,key.lo,key.hi) prior |>.insert (owner,0,key.lo,key.hi+1) prior
+  let start := { s with patternRoles := if poison then roles.insert slot prior else roles }
+  let p := Pattern.mk k key
+  let st ← run label (do let _ ← Check.pattern p t none; pure ()) start
+  unless st.patternRoles.get? slot == some (if poison then prior else (t,role)) &&
+      replayPattern (context st) checkDepth t p == (if poison then some key else none) do
+    throw <| IO.userError s!"{label} lost the first checked pattern role"
+
 -- Run each helper caller with each recording mode. Inventory physical
 -- updates separately so an additional insert in a covered function fails.
 private def sweep (poison : Bool) : IO (Array String) := do
   let mut covered := #[]
   let modes := [initial, {initial with inMono := true}, {initial with synthetic := true}]
+  let ctor := Check.PatternRole.ctor (.def_ 1) 0
+  for ((k,r),i) in [(PatternKind.path (path "Nil"),ctor),(.path (path "x"),.binding),
+      (.positional (path "Nil") [],ctor),(.named (path "Nil") [] false,ctor)].zipIdx 1 do
+    let label := s!"Expr.patternAt.patternRoles.{i}"
+    for s in modes do testRole s label k r poison
+    covered := covered.push label
   for (label,r,act) in names do
     for s in modes do testName s label r act poison
     covered := covered.push label
@@ -405,7 +429,7 @@ private def declarationSites := #[
   "Model.declareCallables.callables.1", "Model.declareCallables.callables.2",
   "Model.declareCallables.callables.3", "Model.declareDerived.derived",
   "Expr.typeNamedAt.aliasTys", "Expr.constTyAt.constTys",
-  "Expr.instTysAt.monoTypes+monoOrigin", "Expr.instTysAt.monoTypes",
+  "Expr.resultTy.monoTypes+monoOrigin", "Expr.instTysAt.monoTypes+monoOrigin", "Expr.instTysAt.monoTypes",
   "Expr.declareMonoAt.callables+fnDefs+callableOrder"]
 
 private def appendSites := #["Model.declareTypes.atoms", "Model.defineTypes.ctors",
@@ -415,6 +439,16 @@ private def appendSites := #["Model.declareTypes.atoms", "Model.defineTypes.ctor
 private def fixtureSites := #["RangeNamesTest.initial.consts+constTys", "StaticTest.names"]
 
 private def testDeclarations : IO Unit := do
+  let .ok (a,first) := (Check.resultTy .bool .int).run initial
+    | throw <| IO.userError "cannot allocate Result<Bool,Int>"
+  let .ok (b,both) := (Check.resultTy .int .bool).run first
+    | throw <| IO.userError "cannot allocate Result<Int,Bool>"
+  let .ok (again,done) := (Check.resultTy .bool .int).run both
+    | throw <| IO.userError "cannot reuse Result<Bool,Int>"
+  unless a != b && a == again && done.types.size == initial.types.size + 2 &&
+      ((Check.resultParts a).run done).toOption.map Prod.fst == some (some (.bool,.int)) &&
+      ((Check.resultParts b).run done).toOption.map Prod.fst == some (some (.int,.bool)) do
+    throw <| IO.userError "Result instantiation lost its ordered success and error types"
   let field : FieldDecl := ⟨ident "x", int, key⟩
   let struct := fun fs => Item.struct ⟨ident "R",[],fs,[],key⟩
   let genericR := Item.struct ⟨ident "R",[ident "T"],[],[],key⟩
@@ -445,7 +479,7 @@ private def testDeclarations : IO Unit := do
   -- Membership here means the field is covered by the same lookup theorem.
   -- Check the actual inventory consumed by selection, including monoTypes.
   let recordings := [`tyAt,`resAt,`patTy,`wantAt,`monoTy,`monoRes,`monoPat,`monoWant,
-    `monoClash,`resClash,`typeClash]
+    `monoClash,`resClash,`typeClash,`patternRoles]
   let semantic := Cache.maps.map fun i => Lean.Name.mkSimple i.name
   let covered := recordings ++ semantic
   unless covered.length == actual.length && actual.all (fun (f,_) => covered.count f == 1) do

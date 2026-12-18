@@ -15,10 +15,11 @@ def usage : String :=
   "       pipeline diff GRAPH MODEL IR MAX_STATES SAMPLES SEED\n" ++
   "       pipeline count GRAPH MODEL\n" ++
   "       pipeline lowercheck GRAPHS_JSONL SPEC MODEL IR\n" ++
-  "       pipeline verdict GRAPH MODEL\n" ++
+  "       pipeline verdict [--experimental-struct-lets] GRAPH MODEL\n" ++
   "       pipeline leangraph GRAPH NAME SOURCE\n" ++
   "       pipeline refine GRAPH MODEL K\n" ++
   "       pipeline props GRAPH MODEL\n" ++
+  "       pipeline props --experimental-fairness-views GRAPH MODEL\n" ++
   "       pipeline props --experimental-obligations GRAPH MODEL\n" ++
   "       pipeline refdiff GRAPH MODEL K IR MAX_STATES\n" ++
   "       pipeline fxcensus GRAPH\n" ++
@@ -51,6 +52,11 @@ def report (r : Except String Tally) : IO UInt32 := do
   | .error e =>
     IO.println (Lean.Json.mkObj [("rejected", e)]).compress
     return 2
+
+private def runVerdict (fe : Frontend) (model : String) : IO UInt32 := do
+  let line := verdictLine fe model
+  IO.println line.compress
+  return if (line.getObjValAs? String "verdict").toOption == some "empty_init" then 150 else 0
 
 /-- The commands of the effect form (`fx`-prefixed) run the same code with `fx := true`. -/
 def main (args : List String) : IO UInt32 := do
@@ -114,10 +120,10 @@ def main (args : List String) : IO UInt32 := do
     match (← loadFrontend graph).meaning model >>= (Pipeline.countsC ·.model) with
     | .ok (d, g) => IO.println s!"{d} distinct, {g} generated"; return 0
     | .error e => IO.eprintln e; return 1
-  | ["verdict", graph, model] =>
-    let line := verdictLine (← loadFrontend graph) model
-    IO.println line.compress
-    return if (line.getObjValAs? String "verdict").toOption == some "empty_init" then 150 else 0
+  | ["verdict", graph, model] => runVerdict (← loadFrontend graph) model
+  | ["verdict", "--experimental-struct-lets", graph, model] =>
+    let g ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile graph) >>= Surface.decodeGraph)
+    runVerdict (Pipeline.Surface.Tr.Frontend.structLets g) model
   | ["refine", graph, model, k] =>
     let (line, ok) := refineLine (← loadFrontend graph) model k.toNat!
     IO.println line
@@ -127,6 +133,19 @@ def main (args : List String) : IO UInt32 := do
     let (line, closed) := Pipeline.Obligations.line g model
     IO.println line.compress
     return if closed then 0 else 1
+  | ["props", "--experimental-fairness-views", graph, model] =>
+    let g ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile graph) >>= Surface.decodeGraph)
+    let result : Except String (String × Bool) := do
+      let (r, states) ← Tr.FairViews.checked g model
+      let errors ← Tr.reportRefusals g model r.propErrs
+      return propsResult model r errors states
+    match result with
+    | .error why =>
+      IO.println (Lean.Json.mkObj [("model", model), ("rejected", why)]).compress
+      return 1
+    | .ok (line, ok) =>
+      IO.println line
+      return if ok then 0 else 1
   | ["props", graph, model] =>
     let g ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile graph) >>= Surface.decodeGraph)
     let (line, ok) := propsLine (Tr.Frontend.tr g) model (Tr.reportRefusals g model)

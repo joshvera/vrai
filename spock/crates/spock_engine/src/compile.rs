@@ -481,6 +481,9 @@ pub(crate) struct CompileOptions {
     pub(crate) ops: bool,
     /// Compile the ample-set candidates of partial-order reduction (`crate::por`).
     pub(crate) por: bool,
+    /// Generated fairness filters in the nonvacuity search. A successful first
+    /// alternative must not hide an error in another alternative.
+    pub(crate) exhaustive_from: Option<usize>,
     #[cfg(feature = "experimental-history-goals")]
     pub(crate) history: Option<ActionId>,
 }
@@ -524,6 +527,7 @@ pub(crate) fn compile_with_options(
         gates,
         ops,
         por,
+        exhaustive_from,
         #[cfg(feature = "experimental-history-goals")]
         history,
     } = opts;
@@ -549,6 +553,7 @@ pub(crate) fn compile_with_options(
         }
     }
     let mut c = Compiler::new(program, heap, backend);
+    c.exhaustive_from = exhaustive_from;
     c.constants()?;
     c.hoist.ints = c.consts.iter().map(|w| w.as_small()).collect();
     c.code.layout = Layout::new(program, c.heap, &c.consts, flatten(program, ops));
@@ -757,6 +762,7 @@ struct Compiler<'p, 'h, 's> {
     /// Which types can hold an atom the model's symmetry permutes, if it has one
     /// (`atom_ordered`).
     permuted: Option<crate::symmetry::Mentions>,
+    exhaustive_from: Option<usize>,
     /// With `spock check --arms`: each arm's place in `Code::arms`. One arm per place in
     /// the source, however often the compiler inlines the function it is in.
     arms: Option<HashMap<crate::report::Arm, u32>>,
@@ -832,6 +838,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             lenient: false,
             owner: None,
             permuted: crate::symmetry::Mentions::of_model(p),
+            exhaustive_from: None,
             arms: None,
             in_const: false,
             in_function: false,
@@ -4900,6 +4907,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         let outer = std::mem::replace(&mut self.lenient, lenient);
         self.flagging += 1;
         let all = self.permuted.is_some()
+            || self.exhaustive_from.is_some_and(|first| action.index() >= first)
             || p.model.refinements.iter().any(|r| r.exhaustive.contains(&action));
         let stepped = self.step(&body, &mut inner, Yield::Flag { reg, mark, done, all });
         self.flagging -= 1;

@@ -178,7 +178,14 @@ pub trait Seen: Inner + Sync {
     /// If the arena has a writer already.
     fn writer(&self, worker: usize) -> Writer<'_, Self> {
         self.table().claim(worker);
-        Writer { set: self, worker, len: 0, packed: Vec::new() }
+        Writer {
+            set: self,
+            worker,
+            len: 0,
+            packed: Vec::new(),
+            #[cfg(all(test, feature = "keep-bridge"))]
+            lookups: None,
+        }
     }
 
     /// The entry with the key of `entry`, an entry of the set's width, if the set has one. An
@@ -271,6 +278,8 @@ pub trait Seen: Inner + Sync {
 
 /// The one writer of a worker's arena.
 pub struct Writer<'s, S: Seen + ?Sized = SeenSet> {
+    #[cfg(all(test, feature = "keep-bridge"))]
+    pub(crate) lookups: Option<Vec<(u64, Vec<u32>)>>,
     set: &'s S,
     worker: usize,
     len: usize,
@@ -324,6 +333,10 @@ impl<S: Seen + ?Sized> Writer<'_, S> {
         hash: EntryHash,
         mark: u64,
     ) -> Inserted {
+        #[cfg(all(test, feature = "keep-bridge"))]
+        if let Some(log) = &mut self.lookups {
+            log.push((mark, key.to_vec()));
+        }
         let set = self.set;
         let table = set.table();
         debug_assert_eq!(state.len(), table.width);

@@ -28,7 +28,7 @@ theorem tag_pattern (d : Nat) {st : St} {id i name cs} (x : Ident) (p sp : Span)
     (found : cs.findIdx? (·.name == x.text) = some i)
     (tag : cs[i]? = some (Check.Ctor.mk x.text [])) :
     (patternAt (d + 2) (.mk (.path ⟨[x], p⟩) sp) (.def_ id) none).run st =
-      .ok (.ctor i [], st) := by
+      .ok (.ctor i [], { st with patternRoles := st.observePattern sp (.def_ id) (.ctor (.def_ id) i) }) := by
   have hit : (resolveCtorAt (d + 1) ⟨[x], p⟩ (some (.def_ id))).run st =
       .ok (some (.def_ id, i), st) := by
     rw [resolveCtorAt]
@@ -46,12 +46,20 @@ theorem tag_pattern (d : Nat) {st : St} {id i name cs} (x : Ident) (p sp : Span)
     Bool.false_or, Bool.false_eq_true, getElem!_pos cs i bound, atI, List.isEmpty_nil]
   rfl
 
+private theorem variant_not_struct {st : St} {id name cs}
+    (layout : st.types[id]? = some (TypeDef.mk name (.variant cs))) :
+    (Check.structFields (.def_ id)).run st = .ok (none, st) := by
+  obtain ⟨lt, atId⟩ := Array.getElem?_eq_some_iff.mp layout
+  simp only [Check.structFields, defOf, StateT.run_bind, StateT.run_get,
+    StateT.run_pure, pure_bind, getElem!_pos st.types id lt, atId]
+  rfl
+
 theorem tag_default_exhaustive {st : St} {id name a b} (sp : Span)
     (layout : st.types[id]? = some (TypeDef.mk name (.variant [⟨a, []⟩, ⟨b, []⟩]))) :
     (exhaustive (.def_ id) [.ctor 0 [], .wild] sp).run st = .ok ((), st) := by
   have hs : (heads (.def_ id)).run st =
       .ok (some [⟨.ctor 0, a, []⟩, ⟨.ctor 1, b, []⟩], st) := by
-    simp only [heads, StateT.run_bind, variants layout, ok_bind]
+    simp only [heads, StateT.run_bind, variant_not_struct layout, variants layout, ok_bind]
     rfl
   unfold exhaustive missing uncovered
   rw [show checkDepth = 99999 + 1 from rfl, uncoveredAt]
@@ -100,12 +108,18 @@ def bound (x : String) (id : Nat) (st : St) : St :=
     synthetic := false, within := some "S::step", selfTy? := some (.def_ id)
     body := {ctx with scopes := [(x, .int, st.plainFields.getD (id, "n") .none)] :: ctx.scopes}}
 
-def tagged (eid : Nat) (st : St) : St :=
+-- The scrutinee is visited immediately before the first tag pattern.
+def tagged (eid : Nat) (st : St) (tested := true) : St :=
   {st with
+    patternRoles := if tested then st.observePattern ⟨170,171⟩ (.def_ eid) (.ctor (.def_ eid) 0)
+      else st.patternRoles
     resAt := st.resAt.insert (0,154,155) (.ctor (.def_ eid) 0)
     resClash := st.afterRes none 0 154 155 (.ctor (.def_ eid) 0)
     typed := st.typed.push (st.units[st.cur]!.path, ⟨154,155⟩, .def_ eid)
     tyAt := st.tyAt.insert (st.cur,154,155) (.def_ eid)}
+
+def matched (eid : Nat) (st : St) : St :=
+  { st with patternRoles := st.observePattern ⟨170,171⟩ (.def_ eid) (.ctor (.def_ eid) 0) }
 
 def used (x : String) (id : Nat) (st : St) : St :=
   let p := (ident x 182).span
@@ -186,9 +200,9 @@ def pop (st : St) : St :=
   {st with body := {st.body with scopes := st.body.scopes.tail}}
 
 private theorem scoped_arm (d : Nat) (p : _root_.Surface.Pattern) (e : _root_.Surface.Expr)
-    {st t id eid pv}
-    (pat : (patternAt d p (.def_ eid) none).run (push st) = .ok (pv, push st))
-    (arm : (stepBranchAt d e (.def_ id)).run (push st) = .ok ((), t)) :
+    {st u t id eid pv}
+    (pat : (patternAt d p (.def_ eid) none).run (push st) = .ok (pv, push u))
+    (arm : (stepBranchAt d e (.def_ id)).run (push u) = .ok ((), t)) :
     (Check.scope do
       let v ← patternAt d p (.def_ eid) none
       stepBranchAt d e (.def_ id)
@@ -205,7 +219,7 @@ private theorem choice_run (d : Nat) (x : String) {st a b c id eid}
     (scrut : (exprAt (d + 10) (ref "A" 154) none).run st =
       .ok ({ty := .def_ eid}, a))
     (enum : a.types[eid]? = some ⟨"E", tags⟩)
-    (first : (stepBranchAt (d + 10) (copy x).term (.def_ id)).run (push a) = .ok ((), push b))
+    (first : (stepBranchAt (d + 10) (copy x).term (.def_ id)).run (push (matched eid a)) = .ok ((), push b))
     (second : (stepBranchAt (d + 10) fallback.term (.def_ id)).run (push b) = .ok ((), push c))
     (last : c.types[eid]? = some ⟨"E", tags⟩) :
     (stepAt (d + 11) (choice x) (.def_ id)).run st = .ok ((), c) := by
@@ -214,7 +228,7 @@ private theorem choice_run (d : Nat) (x : String) {st a b c id eid}
   have wild : (patternAt (d + 10) (.mk .wild ⟨201,202⟩) (.def_ eid) none).run (push b) =
       .ok (.wild, push b) := by rw [patternAt]; rfl
   change (patternAt (d + 10) (.mk (.path (path "A" 170)) ⟨170,171⟩) (.def_ eid) none).run
-    (push a) = .ok (.ctor 0 [], push a) at pat
+    (push a) = .ok (.ctor 0 [], push (matched eid a)) at pat
   have left := scoped_arm _ _ _ pat first
   have right := scoped_arm _ _ _ wild second
   have exit (u : St) : pop (push u) = u := rfl
@@ -270,7 +284,7 @@ private theorem scrutinee (ready : LoopReady s id (header x :: hs) st)
     (ctor : st.ctors.get? "A" = some [(eid,0)])
     (enum : st.types[eid]? = some ⟨"E", tags⟩) (d : Nat) :
     (exprAt (d + 10) (ref "A" 154) none).run (bound x id st) =
-      .ok ({ty := .def_ eid}, tagged eid (bound x id st)) := by
+      .ok ({ty := .def_ eid}, tagged eid (bound x id st) false) := by
   have plain := ready.scope.plain
   refine bare_tag (d + 5) (st := bound x id st) (sp := ⟨154,155⟩)
     (id := eid) (i := 0) (name := "E") (key := "S::step")
@@ -321,7 +335,10 @@ private theorem match_step (ready : LoopReady s id (header x :: hs) st)
     ⟨p.cur, p.root, p.subs, p.structs, p.types⟩ hit slot
     (latest ready eid (by unfold Syntax.Inside; decide) (by decide))
     (latest ready eid (by unfold Syntax.Inside; decide) (by decide))
-  exact choice_run d x (scrutinee ready apart empty ctor enum d) enum first second enum
+  have next : matched eid (tagged eid (bound x id st) false) = a := rfl
+  refine choice_run d x (scrutinee ready apart empty ctor enum d) enum ?_ second enum
+  rw [next]
+  exact first
 
 /-- The match is a step, so the trace ends at the default record.
 Neither the match nor the patterns have separate expression entries. -/

@@ -1,0 +1,61 @@
+name: Experimental D3 exclusions
+on:
+  push:
+    branches: [codex/d3-unsupported-458]
+    paths:
+      - .github/workflows/d3-unsupported.yml
+      - ci/initial_discovery.py
+      - ci/test_d3_unsupported.py
+      - ci/fixtures/d3_unsupported.jsonl
+      - justfile
+  workflow_dispatch:
+
+concurrency:
+  group: >-
+    d3-unsupported-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: >-
+    ${{ github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - name: Run the CI regression suite with the frozen reports
+        run: python3 -B -m unittest discover -s ci -p 'test_*.py'
+      - uses: actions/checkout@v5
+        with:
+          ref: 3123c5181d4e7a1d79b2378c53255752c13a4eb5
+          path: original
+          sparse-checkout: ci
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49936302366
+          pattern: d3-*-?-49936302366-1
+          path: archives
+      - name: Replay the four original shards on both drivers
+        run: just experimental-d3-archive
+
+  scan-logs:
+    if: always()
+    needs: [replay]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml
