@@ -519,8 +519,9 @@ needed only after the lower bound evaluates. For exclusive intervals,
 `Picks.exclusive` bounds the filtered set by removing the upper member,
 or uses the literal predecessor when translation folded it.
 `Picks.literalEnd` proves agreement for uncoerced Int literals, including
-the exclusive endpoint at 2^63. The gate checks that the sole key is
-2^63 − 1 and that the inclusive form falls back. The remaining
+a direct negation of an integer literal. The gate checks the single
+keys −2^63 and 2^63 − 1 at the two extremes and verifies that an
+inclusive upper endpoint of 2^63 falls back. The remaining
 `Picks.KeyChildren` obligations cover other endpoints and key expressions,
 including outer conversions.
 `statementCases` composes these proofs with the inline and tail children.

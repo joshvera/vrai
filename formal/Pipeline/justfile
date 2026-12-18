@@ -218,7 +218,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked sibling scopes and recordings across an else-if chain' "$log"
     grep -Fxq 'Checked negative final dispatch for a function and an intrinsic method' "$log"
     grep -Fxq 'Checked positive final dispatch at the same call span' "$log"
-    grep -Fxq 'Checked folded and inclusive map endpoints at 2^63' "$log"
+    grep -Fxq 'Checked exclusive and inclusive endpoints at 2^63 and a negated lower limit' "$log"
     grep -Fxq 'Checked scalar projections and one-key and ten-key ranges' "$log"
     grep -Fxq 'Checked scalar and nested Nat destinations' "$log"
     grep -Fxq 'Checked empty, two-key and symbolic map choices' "$log"

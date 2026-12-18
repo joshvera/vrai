@@ -222,36 +222,46 @@ private theorem integerEnd {i y : Int} {incl : Bool}
   · obtain ⟨rfl,fit⟩ := checkedInt hit
     exact ⟨rfl,.inl fit⟩
 
+/-- The translator and observer fold exactly one negation applied
+directly to a literal. The inner literal is not evaluated separately. -/
+inductive Literal : ExprKind → Int → Prop where
+  | direct (i : Int) : Literal (.int i) i
+  | negated (i : Int) (inner : Span) : Literal (.unary .neg (.mk (.int i) inner)) (-i)
+
 /-- A plain integer endpoint agrees even if only its predecessor fits. -/
-theorem literalEnd {s : Span} {i : Int} {incl : Bool} {a : Tm Φ Γ .int} {n}
+theorem literalEnd {s : Span} {i : Int} {incl : Bool} {a : Tm Φ Γ .int} {n k}
+    (shape : Literal k i)
     (plain : c.wantAtRec c.unit s = none) (read : c.tyAtRec c.unit s = some .int)
-    (term : trAt n Φ Γ c .int (.mk (.int i) s) = .ok a) :
-    Endpoint c (.mk (.int i) s) incl a := by
-  cases n with
-  | zero => rw [trAt] at term; contradiction
-  | succ n =>
+    (term : trAt n Φ Γ c .int (.mk k s) = .ok a) :
+    Endpoint c (.mk k s) incl a := by
+  have eq : a = Tm.intLit i := by
     cases n with
-    | zero => simp only [trAt] at term; rw [tr] at term; contradiction
+    | zero => rw [trAt] at term; contradiction
     | succ n =>
-      have noBv : bvAt c s = none := by unfold bvAt; rw [read]; rfl
-      simp only [trAt] at term
-      rw [tr,plain,noBv] at term
-      change Except.ok (Tm.intLit i) = _ at term
-      cases term
-      intro y hit
-      obtain ⟨rfl,fit⟩ := integerEnd (Φ := Φ) (Γ := Γ) (incl := incl) (i := i) hit
-      have raw : (scanCx c).wantAtRec (scanCx c).unit s = none := plain
-      have ty : typed (scanCx c) s = some .int := read
-      rw [BodyLimits.observe_mk,BodyLimits.Observation.step]
-      by_cases ok : inI64b y = true
-      · simp only [BodyLimits.checked,ok,↓reduceIte,Bind.bind,Except.bind,
-          BodyLimits.Observation.finish,raw,ty]
-        cases incl <;> rfl
-      · obtain ⟨rfl,pred⟩ := fit.resolve_left ok
-        simp only [BodyLimits.checked,ok,Bind.bind,Except.bind,
-          BodyLimits.Observation.upper,BodyLimits.Observation.head,
-          BodyLimits.Observation.variableAt,Expr.k,Expr.sp,raw]
-        simp [ok,pred]
+      cases n with
+      | zero => simp only [trAt] at term; rw [tr] at term; contradiction
+      | succ n =>
+        have noBv : bvAt c s = none := by unfold bvAt; rw [read]; rfl
+        cases shape <;> simp only [trAt] at term <;> rw [tr,plain,noBv] at term <;>
+          exact (Except.ok.inj term).symm
+  subst a
+  intro y hit
+  obtain ⟨rfl,fit⟩ := integerEnd (Φ := Φ) (Γ := Γ) (incl := incl) (i := i) hit
+  have raw : (scanCx c).wantAtRec (scanCx c).unit s = none := plain
+  have ty : typed (scanCx c) s = some .int := read
+  have seen : observe 999 (scanCx c) [] none (.mk k s) =
+      (BodyLimits.checked y >>= BodyLimits.Observation.finish (scanCx c) s) := by
+    cases shape <;> rw [BodyLimits.observe_mk,BodyLimits.Observation.step] <;> rfl
+  rw [seen]
+  by_cases ok : inI64b y = true
+  · simp only [BodyLimits.checked,ok,↓reduceIte,Bind.bind,Except.bind,
+      BodyLimits.Observation.finish,raw,ty]
+    cases incl <;> rfl
+  · obtain ⟨rfl,pred⟩ := fit.resolve_left ok
+    have head : BodyLimits.Observation.head 999 (scanCx c) (.mk k s) = .literal y := by
+      cases shape <;> rw [BodyLimits.Observation.head] <;>
+        simp [BodyLimits.Observation.variableAt,Expr.k,Expr.sp,raw]
+    simp [BodyLimits.checked,ok,Bind.bind,Except.bind,BodyLimits.Observation.upper,head,pred]
 
 /-- It suffices to compare the two endpoints. Exclusive intervals can
 evaluate even when the unfolded upper endpoint would overflow. -/
@@ -291,14 +301,14 @@ theorem observedInterval {l h : SExpr} {incl : Bool} {s : Span} {d b v u n}
         exact intervalSize x y
 
 def PlainInt (c : Cx) (e : SExpr) : Prop :=
-  ∃ i s, e = .mk (.int i) s ∧ c.wantAtRec c.unit s = none ∧ c.tyAtRec c.unit s = some .int
+  ∃ k i s, e = .mk k s ∧ Literal k i ∧ c.wantAtRec c.unit s = none ∧ c.tyAtRec c.unit s = some .int
 
 private theorem endpointOf {n} {a : Tm Φ Γ .int} {incl : Bool}
     (term : trAt n Φ Γ c .int e = .ok a)
     (other : ¬ PlainInt c e → Endpoint c e incl a) : Endpoint c e incl a := by
   by_cases simple : PlainInt c e
-  · obtain ⟨i,s,rfl,plain,read⟩ := simple
-    exact literalEnd plain read term
+  · obtain ⟨k,i,s,rfl,shape,plain,read⟩ := simple
+    exact literalEnd shape plain read term
   exact other simple
 
 /-- Require agreement only for the two actual translations, and only

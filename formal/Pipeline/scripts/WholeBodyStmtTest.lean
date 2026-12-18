@@ -235,7 +235,7 @@ example : Picks.Endpoint limitCx (keyEndpoint 9223372036854775808) false
   have ty : limitCx.tyAtRec limitCx.unit s = some .int := by
     simp [Cx.tyAtRec,limitCx,ctx,Cx.forCall,start,s]
   have bv : bvAt limitCx s = none := by unfold bvAt; rw [ty]; rfl
-  apply Picks.literalEnd (n := 4) (i := 9223372036854775808) raw ty
+  apply Picks.literalEnd (n := 4) (.direct 9223372036854775808) raw ty
   simp only [trAt]
   rw [tr,raw,bv]
   rfl
@@ -255,7 +255,19 @@ example : Picks.Endpoint limitCx (keyEndpoint 9223372036854775808) false
         throw <| IO.userError "wrong sole key at the exclusive upper limit"
     | true, .ok (.fallback _), .error _ => pure ()
     | _, _, _ => throw <| IO.userError "inclusive and exclusive upper limits disagreed"
-  IO.println "Checked folded and inclusive map endpoints at 2^63"
+  let negative := fun (i : Int) (s : Span) =>
+    (Expr.mk (.unary .neg (.mk (.int i) default)) s)
+  let keys : SExpr := .mk (.range (negative 9223372036854775808 ⟨61,62⟩)
+    (negative 9223372036854775807 ⟨65,66⟩) false) ⟨61,66⟩
+  let .ok (.closed 1) := BodyLimits.enumeration (scanCx limitCx) keys
+    | throw <| IO.userError "expected one key at the negated lower limit"
+  let .ok ⟨.set .int,dom⟩ := tr 12 noFns emptyΓ limitCx keys
+    | throw <| IO.userError "negated endpoint translation failed"
+  let .ok [key] := closedElems (Φ := noFns) (Γ := emptyΓ) "maps" .int dom.e
+    | throw <| IO.userError "negated range did not close with one key"
+  unless key.e == .intLit (-9223372036854775808) do
+    throw <| IO.userError "wrong sole key at the negated lower limit"
+  IO.println "Checked exclusive and inclusive endpoints at 2^63 and a negated lower limit"
 
 /- Closed maps allocate one pick per key. A symbolic domain uses a
 single map-valued choice. All three continuations read the bound map. -/
