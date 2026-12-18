@@ -2943,6 +2943,10 @@ ProjectionBase.fromPath supplies tr and trAt from the same checked receiver run 
 
 Visit.markedField passes the actual absence of a derived resolution and the remaining budget to the stored branch. Visit.storedProjection consumes those facts to build the child path. The stored-field control now requires no ScanCases value.
 
+## Checkpoint 279
+
+Visit.componentProjection takes the expected-layout result of the smaller visit directly. The component control drops its ScanCases assumption, including when the tuple has a conversion of its own. The induction no longer needs a separate computed operand premise for either projection.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

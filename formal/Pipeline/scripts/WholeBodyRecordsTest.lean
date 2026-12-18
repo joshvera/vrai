@@ -2005,13 +2005,13 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     {d b e i pos s w raw mid result after fuel Γ c τ depth n dst}
     (here : Visit rs (d+1) b (.mk (.component e i pos) s)
       w raw mid result after fuel Γ c τ)
-    (roots : BodyLimits.roots st = .ok rs) (laws : ScanCases rs Φ)
+    (roots : BodyLimits.roots st = .ok rs)
     (fits : n+1 ≤ fuel) (hit : c.wantAtRec c.unit s = some dst)
     (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1)
       (.value (.mk (.component e i pos) s)))
-    (go : SmallerValues rs Φ Γ c d) :
+    (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d) :
     ∃ a, trAt (n+2) Φ Γ c τ (.mk (.component e i pos) s) = .ok a := by
-  have inner := laws.component roots here fits scan hit go
+  have inner := Visit.componentProjection roots here fits scan hit go
   exact (here.converted (Φ := Φ) roots trivial hit inner).2
 
 -- A converted stored field spends three units before the receiver.
@@ -2125,7 +2125,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
       v.ty = .tuple cs → cs[j]? = some raw.ty →
       ∃ term, trAt (n-2+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ e = .ok term) :
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.component e j pos) s) τ :=
-  here.converted roots trivial hit (here.markedComponent roots scan hit child)
+  here.converted roots trivial hit (here.markedComponent roots scan hit (fun _ => child))
 
 -- A converted projection of a local tuple needs no supplied term
 -- or path resolution, including when the local has a destination.
@@ -2141,7 +2141,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.component (.mk (.path p) x) j pos) s) τ := by
   apply here.converted roots trivial hit
   refine here.markedComponent roots scan hit ?_
-  intro v σ cs base ty item
+  intro _ v σ cs base ty item
   exact (here.tupleLocal (Φ := Φ) roots base ty item seen).2
 
 -- A second destination at the operand uses the operand's layout,
@@ -2218,7 +2218,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.component (.mk .selfValue x) j pos) s) τ := by
   apply here.converted roots trivial hit
   refine here.markedComponent roots scan hit ?_
-  intro v σ cs base ty item
+  intro _ v σ cs base ty item
   exact (here.tupleSelf (Φ := Φ) roots base ty item).2
 
 -- Either kind of direct operand completes the component without
@@ -2233,7 +2233,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.component x j pos) s) τ := by
   apply here.converted roots trivial hit
   refine here.markedComponent roots scan hit ?_
-  intro v σ cs base ty item
+  intro _ v σ cs base ty item
   exact (here.directTuple (Φ := Φ) roots base ty item direct).2
 
 -- The key that translation reconstructs has the signature of the
@@ -4340,7 +4340,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.projectComponent, ``Visit.markedComponent,
     ``Visit.directTuple,
     ``PartsAt.ofSite, ``Visit.tupleDestination,
-    ``ScanCases.component,
+    ``Visit.componentProjection,
     ``PartsAt.convert,
     ``Visit.tupleFresh,
     ``ProjectionBase.ready, ``Visit.tupleArgument,

@@ -238,7 +238,7 @@ theorem Visit.markedComponent {j pos dst}
     (selected : BodyLimits.roots st = .ok rs)
     (scan : Scanned depth (scanCx c) (n+1) (.value (.mk (.component e j pos) s)))
     (hit : c.wantAtRec c.unit s = some dst)
-    (child : ∀ {v σ cs}, ProjectionBase c d b e v mid (depth-1) (n-2) σ →
+    (child : 2 ≤ n → ∀ {v σ cs}, ProjectionBase c d b e v mid (depth-1) (n-2) σ →
       v.ty = .tuple cs → cs[j]? = some raw.ty →
       ∃ term, trAt (n-2+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ e = .ok term) :
     ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.component e j pos) s) =
@@ -248,7 +248,7 @@ theorem Visit.markedComponent {j pos dst}
   subst n
   obtain ⟨σ,base⟩ := projectionBase run read test
   exact here.projectComponent (.inr rfl) (read.trans (congrArg some ty)) item
-    (ty ▸ base.layout) (child base ty item)
+    (ty ▸ base.layout) (child (by omega) base ty item)
 
 /-- A converted stored field only needs the expected-layout
 translation of the smaller receiver under this exact marker. -/

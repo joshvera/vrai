@@ -665,15 +665,6 @@ theorem Visit.scannedStruct {p args gs base}
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where
-  tupleBase : ∀ {Γ c d b x j pos s w r m v z f τ depth n dst y σ cs},
-    Visit rs (d+1) b (.mk (.component x j pos) s) w r m v z f Γ c τ → n+1 ≤ f →
-    Scanned depth (scanCx c) (n+1) (.value (.mk (.component x j pos) s)) →
-    c.wantAtRec c.unit s = some dst → ¬ DirectOperand b x →
-    ProjectionBase c d b x y m (depth-1) (n-2) σ → y.ty = .tuple cs → cs[j]? = some r.ty →
-    SmallerValues rs Φ Γ c d →
-    let sp := if (c.wantAtRec c.unit x.sp).isSome then x.sp else s
-    ∃ term, tr (n-2 - BodyLimits.Failure.charge c x.sp) Φ Γ
-      {c with met := some (c.unit,sp.lo,sp.hi)} x = .ok ⟨σ,term⟩
   convertedCall : ∀ {Γ c d b e field s w r m v z f τ depth n dst id key σ ps},
     Visit rs (d+1) b (.mk (.field e field) s) w r m v z f Γ c τ → n+1 ≤ f →
     Scanned depth (scanCx c) (n+1) (.value (.mk (.field e field) s)) →
@@ -727,20 +718,24 @@ theorem ScanCases.pending {f id key σ ps} (laws : ScanCases rs Φ)
   ⟨fun _ => (site.receiverReady here plain (by omega) go).1,
     laws.derived here fits scan plain enough site free sig⟩
 
-theorem ScanCases.component {x j pos dst} (laws : ScanCases rs Φ)
+/-- Take the expected-layout translation from the smaller visit.
+Its own conversion, if any, belongs to that child. -/
+theorem Visit.componentProjection {x j pos dst}
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+1) b (.mk (.component x j pos) s) w raw mid result after fuel Γ c τ)
     (fits : n+1 ≤ fuel)
     (scan : Scanned depth (scanCx c) (n+1) (.value (.mk (.component x j pos) s)))
-    (hit : c.wantAtRec c.unit s = some dst) (go : SmallerValues rs Φ Γ c d) :
+    (hit : c.wantAtRec c.unit s = some dst)
+    (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d) :
     ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.component x j pos) s) =
       .ok ⟨τ,a⟩ := by
   refine here.markedComponent selected scan hit ?_
-  intro v σ cs base ty item
-  by_cases direct : DirectOperand b x
-  · exact (here.directTuple (Φ := Φ) selected base ty item direct).2
-  exact (here.tupleArgument (Φ := Φ) selected base ty item
-    (laws.tupleBase here fits scan hit direct base ty item go)).2
+  intro room v σ cs base _ _
+  have path : ValuePath rs Γ {c with met := some (c.unit,s.lo,s.hi)} d b x none (fuel-3) := by
+    refine .markedComponent (j := j) (pos := pos) (s := s) (w := w) ?_ hit
+    rw [Nat.sub_add_cancel (by omega : 3 ≤ fuel)]
+    exact here.path
+  exact (base.fromPath (mark := some (c.unit,s.lo,s.hi)) here path (by omega) go).2
 
 /-- The stored branch needs only a smaller value call. A method
 still carries the actual derived checker run into dispatch. -/
@@ -813,7 +808,7 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
       apply visit.converted selected form hit
       by_cases component : ∃ x j pos, kind = .component x j pos
       · obtain ⟨x,i,pos,rfl⟩ := component
-        exact laws.component selected visit room test hit go
+        exact Visit.componentProjection selected visit room test hit go
       by_cases field : ∃ x f, kind = .field x f
       · obtain ⟨x,f,rfl⟩ := field
         exact (Visit.storedProjection selected visit room test hit go).elim
