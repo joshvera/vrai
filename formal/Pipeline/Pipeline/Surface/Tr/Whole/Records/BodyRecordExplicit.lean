@@ -398,4 +398,31 @@ theorem RecordScan.checkedRow {ts : List Ty} {name : String}
       exact closeExplicit children (f := f) (g := g) (x := x) (e := e)
         ⟨mem,found,decl,⟨pre,rest,u,v,_,pos,first,run,last⟩,sc,same,child,dest⟩ lay
 
+/-- A computed spread is evaluated once. Inherited fields project
+from that binding, and the same extended environment serves both the
+checked shorthand reads and the explicit destinations. -/
+theorem RecordScan.computedUpdate {ts : List Ty} {name : String}
+    {term : Tm Φ Γ (Front.tupTy ts)}
+    (scan : RecordScan depth k c fs gs (some e))
+    (layout : Layout c s id name fs ts) (slots : BodyStmt.Guard.Layouts c (fs.map (·.ty)) ts)
+    (scope : BodyEntry.Scope b (Γ.extend (c.temp "base") (Front.tupTy ts)) c.deeper)
+    (start : RowStart d p args b a) (rows : RowChecks d fs a gs m)
+    (finish : RowFinish d id fs gs m (some e) mid)
+    (names : (fs.map (·.name)).Nodup)
+    (locals : ∀ {f : Check.Field} {x}, f ∈ fs →
+      gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f)
+    (child : trAt (k+1) Φ Γ c (Front.tupTy ts) e = .ok term)
+    (nonvar : ∀ v, term.e ≠ .var v)
+    (children : FieldValues d depth k Φ (Γ.extend (c.temp "base") (Front.tupTy ts))
+      c.deeper a m fs gs) :
+    BodyExpr.Ready (k+2) Φ Γ c (.mk (.struct p args gs (some e)) s) (Front.tupTy ts) := by
+  have deeper : RecordScan depth k c.deeper fs gs (some e) := scan
+  have lay : Layout c.deeper s id name fs ts :=
+    ⟨layout.plain,layout.ty,layout.lay,layout.decl,layout.types⟩
+  obtain ⟨bound,read⟩ := freshRead (Φ := Φ) (Γ := Γ) (τ := Front.tupTy ts) (c.temp "base")
+  obtain ⟨_,written⟩ := deeper.checkedRow (term := some bound)
+    lay slots scope start rows finish rfl children names locals
+  exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
+    ⟨_,Families.Records.computed layout child nonvar read written p args⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

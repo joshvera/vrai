@@ -918,6 +918,29 @@ example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : C
   intro f g x e σ site
   exact False.elim (short x e (List.mem_of_find?_eq_some site.found))
 
+-- A computed spread with ordinary locals and any number of
+-- interleaved Boolean overrides needs no field translation input.
+example {b a m mid : Check.St} {d depth k id : Nat} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {ts name fs gs e p args s}
+    {term : Tm Φ Γ (Front.tupTy ts)}
+    (scan : RecordScan depth k c fs gs (some e))
+    (layout : Families.Records.Layout c s id name fs ts)
+    (slots : BodyStmt.Guard.Layouts c (fs.map (·.ty)) ts)
+    (scope : BodyEntry.Scope b (Γ.extend (c.temp "base") (Front.tupTy ts)) c.deeper)
+    (start : RowStart d p args b a) (rows : RowChecks d fs a gs m)
+    (finish : RowFinish d id fs gs m (some e) mid)
+    (names : (fs.map (·.name)).Nodup)
+    (locals : ∀ {f : Check.Field} {x}, f ∈ fs →
+      gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f)
+    (bits : ∀ x y, (x,some y) ∈ gs → ∃ v t, y = .mk (.bool v) t ∧ c.wantAtRec c.unit t = none)
+    (child : trAt (k+1) Φ Γ c (Front.tupTy ts) e = .ok term)
+    (nonvar : ∀ v, term.e ≠ .var v) :
+    BodyExpr.Ready (k+2) Φ Γ c (.mk (.struct p args gs (some e)) s) (Front.tupTy ts) := by
+  refine scan.computedUpdate layout slots scope start rows finish names locals child nonvar ?_
+  intro f g x y σ site _ pending
+  obtain ⟨v,t,eq,plain⟩ := bits x y (List.mem_of_find?_eq_some site.found)
+  exact False.elim (pending v t eq plain (congrArg Check.Field.ty (site.sameDeclaration names)))
+
 -- The general struct case can never send an update to a variant
 -- obligation. With an empty row only the smaller base term remains.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -1601,6 +1624,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``closeWritten,
     ``RecordScan.checkedRow, ``scannedLocalRow,
     ``scannedLocalUpdate,
+    ``RecordScan.computedUpdate,
     ``scannedStruct,
     ``destinationExpected, ``DirectBits.ofImmediate, ``ExplicitSite.bits,
     ``localPathRun, ``FieldCheck.localShort, ``RowChecks.localShort,

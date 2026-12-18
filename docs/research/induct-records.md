@@ -1215,6 +1215,16 @@ that same base. With only local overrides, the control needs
 the base translation alone. Computed spreads still need a proof
 in the extended environment. The gate audits 290 results.
 
+## Checkpoint 57
+
+`RecordScan.computedUpdate` builds the row under the translator's
+single base binding. Inherited projections read that binding. Both
+ordinary shorthand reads and indexed explicit children use the
+extended environment. The control interleaves local overrides
+with plain Booleans and supplies no field translations. This row
+lemma takes the extended scope as input. The integration still
+needs to derive it from the reached path. The gate audits 291 results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
