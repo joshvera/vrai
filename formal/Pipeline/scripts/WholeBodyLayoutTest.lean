@@ -605,6 +605,33 @@ theorem optionLowerKey {c : BodyLimits.ScanCx} {sp : Span} {lo hi : String} {g m
   simp [Sizing.ofType, BodyLimits.ctors, Sizing.fold, Sizing.product, Sizing.next,
     Sizing.interval, Sizing.bound, Sizing.count, absent, BodyLimits.cap, maxTyVals]
 
+open _root_.Surface NamedDispatch in
+/-- The second component of a later binder contains a positional
+constructor. Even an otherwise well-recorded loop cannot accept it. -/
+theorem nestedConstructorBinder {c : BodyLimits.ScanCx} {d seq start} {first : _root_.Surface.Binder}
+    {dom : _root_.Surface.Domain} {pos outer inner wild loc : Span} {p : _root_.Surface.Path}
+    (loop : BinderPath.Loop c d seq [first, .mk (.mk (.tuple [.mk .wild wild,
+      .mk (.tuple [.mk (.positional p []) loc]) inner]) outer) dom pos] start) : False := by
+  have bad : PatternIssue c true 8 (.tuple [.bool,.tuple [.bool]])
+      (.mk (.tuple [.mk .wild wild,.mk (.tuple [.mk (.positional p []) loc]) inner]) outer)
+      loc .missingRecord :=
+    .child .tuple (i := 1) (u := .tuple [.bool])
+      (pat := .mk (.tuple [.mk (.positional p []) loc]) inner) (.tail _ (.head _))
+      (.child .tuple (i := 0) (u := .bool) (pat := .mk (.positional p []) loc)
+        (.head _) (.positional rfl))
+  exact loop.checkedPatterns.known (.tail _ (.head _)) bad
+
+open _root_.Surface in
+/-- An arbitrary inner pattern needs no extra lookup premise at an
+action choice. The checker visit supplies its nested binding proof. -/
+theorem nestedChoiceGap {c : BodyLimits.ScanCx} {pos s loc outer inner : Span}
+    {p : _root_.Surface.Pattern} {dom : _root_.Surface.Domain} {body : _root_.Surface.AnyBody} {g m}
+    (hc : Check.checkModel g m true = .ok c.st)
+    (trace : Choices.Trace c [.mk (.mk (.tuple [.mk (.tuple [p]) inner]) outer) dom pos] body s)
+    (gap : Requirements.BinderGap c [.mk (.mk (.tuple [.mk (.tuple [p]) inner]) outer) dom pos] loc) :
+    False :=
+  trace.noGap hc gap
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -742,6 +769,11 @@ theorem optionLowerKey {c : BodyLimits.ScanCx} {sp : Span} {lo hi : String} {g m
     ``NamedDispatch.constantCollectionRead, ``assignedSecondPattern, ``assignedMapShadow,
     ``recordedPattern, ``Sizing.constructors, ``Sizing.retained,
     ``NamedDispatch.BinderPath.Recorded.patternOnly, ``choiceNameGap, ``optionLowerKey,
+    ``NamedDispatch.BinderPath.Loop.checkedPatterns, ``NamedDispatch.Framed.checkedMap,
+    ``NamedDispatch.BinderPath.CheckedPatterns.noGap, ``Choices.Trace.noGap,
+    ``NamedDispatch.Framed.noCollectionGap, ``NamedDispatch.Framed.noQuantifierGap,
+    ``NamedDispatch.Framed.noLookup, ``NamedDispatch.Framed.exit,
+    ``nestedConstructorBinder, ``nestedChoiceGap,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
