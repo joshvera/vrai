@@ -660,6 +660,32 @@ theorem earlierEndpoint {c key e d b z v earlier payload}
   rintro rfl
   exact nomatch first.symm.trans run.absent
 
+/-- Even if a specialized lookup would mask the fallback, the ordinary
+recording itself still exists after both pending queues. -/
+theorem ordinaryEndpointSlot {c key e d b z v}
+    (run : EndpointRun c key e d b z v) (ordinary : (z.inMono || z.synthetic) = false) :
+    CheckedValue c e ∧ c.st.tyAt.get? (c.unit,e.sp.lo,e.sp.hi) ≠ none := by
+  have stored := run.occupied fun on => nomatch ordinary.symm.trans on
+  rw [ordinary] at stored
+  exact ⟨run.ordinary ordinary,stored⟩
+
+open _root_.Surface in
+/-- A named writer cannot be satisfied by an ordinary slot at the
+same span. This also exercises the scanner's lookup under a shared key. -/
+theorem specializedEndpointSlot {c : BodyLimits.ScanCx} {g m key u adj e}
+    (hc : Check.checkModel g m true = .ok c.st)
+    (hit : c.st.boundExprs.get? key = some (e,u,adj))
+    (nonlit : ∀ i sp, e ≠ .mk (.int i) sp)
+    (named : c.st.boundOwner key ≠ "") :
+    CheckedValue (endpoint c key u) e ∧
+      c.st.monoTy.get? (c.st.boundOwner key,u,e.sp.lo,e.sp.hi) ≠ none := by
+  obtain ⟨_,_,_,_,run⟩ := endpointRun hc hit nonlit
+  have eq := Prod.mk.inj (PathVisit.exprOwner run.checked)
+  obtain ⟨on,owner⟩ := run.specialized named
+  have stored := run.occupied fun _ => eq.1.trans owner
+  rw [eq.2,on] at stored
+  exact ⟨run.named named,stored⟩
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -806,6 +832,12 @@ theorem earlierEndpoint {c key e d b z v earlier payload}
     ``endpointRun, ``ChildPath.endpointRun, ``EndpointRun.indices, ``EndpointRun.progress,
     ``EndpointRun.absent, ``EndpointRun.recorded, ``EndpointRun.entryOwner, ``EndpointRun.specialized,
     ``borrowedEndpoint, ``earlierEndpoint,
+    ``BodyHistory.Index.KeepsSlots.refl, ``BodyHistory.Index.KeepsSlots.ofTables,
+    ``BodyHistory.Index.KeepsSlots.insert, ``BodyHistory.Index.KeepsSlots.insertIfNew,
+    ``BodyHistory.Index.Entries.keep, ``BodyHistory.Index.keepSame, ``BodyExpr.innerActive,
+    ``BodyExpr.ActiveType.expected, ``BodyHistory.Slots.Write.occupied, ``EndpointRun.occupied,
+    ``EndpointRun.present, ``EndpointRun.checkedValue, ``EndpointRun.ordinary, ``EndpointRun.named,
+    ``ordinaryEndpointSlot, ``specializedEndpointSlot,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,

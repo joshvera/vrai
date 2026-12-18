@@ -241,7 +241,19 @@ private partial def proveIndex (g : MVarId) : TacticM Unit := g.withContext do
       let some d := d | continue
       if d.type.isAppOf ``State && values.isAppOf ``Check.St.boundExprs &&
           d.type.appArg! == values.appArg! then
-        return ← g.assign (← mkAppM ``Indexed.entries #[d.toExpr])
+        let old ← mkAppM ``Indexed.entries #[d.toExpr]
+        if ← isDefEq (← inferType old) t then return ← g.assign old
+        let rule ← mkAppOptM ``Entries.keep #[some d.type.appArg!,some t.appArg!,some old]
+        for h in ← g.apply rule do
+          if (← h.getType).isAppOf ``Eq then
+            h.refl
+            continue
+          let ok ← [``keepSame,``KeepsSlots.insert,``KeepsSlots.insertIfNew].anyM fun name =>
+            return (← observing? (do
+              let [] ← h.applyConst name | throwError "incomplete slot preservation"
+              pure ())).isSome
+          unless ok do throwError "unclassified expression type write {h}"
+        return
     throwError "missing sources for range table {values}"
   if t.isAppOf ``Homes then
     let rows ← project (← reduce t.appFn!.appArg!)
