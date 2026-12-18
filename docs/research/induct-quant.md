@@ -1,5 +1,21 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 235, check nested projections through a shadowing binder
+
+The predicate's first unannotated let now exercises an optional
+Boolean map with range values, followed by a Boolean binder of the
+same name. The executable control checks the saved plain integers
+1 and 7 for the range ending before 8 and counts 65 alternatives.
+`rangeMapUnionChildren` derives the checked union at that shape from
+selection, layout and the recorded slots. The integration audit
+verified 189 reports.
+
+Open inputs include `Listed.Endpoint` for computed bounds and
+closed quotation for listed products or nominal sums used as
+collection elements. The general result still assumes
+`BodyLayout.Remaining`, `ExpressionInputs`, `BodyStmt.RhsChildren`,
+`BindingInputs` and `ActionInputs`.
+
 ## Checkpoint 234, integrate nested domain proofs into projection fields
 
 Moved `ListedField` and its induction to `BodyQuantFinite` so the

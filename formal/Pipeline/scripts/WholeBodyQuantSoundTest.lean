@@ -65,6 +65,10 @@ private def sample (bs : List Binder) (nominals : List Item) (settings : List Mo
   let interval := TypeExpr.mk (.range (.mk (.int 1) ⟨400,401⟩) hi true) ⟨400,413⟩
   let literalRange := TypeExpr.mk
     (.range (.mk (.int 1) ⟨407,408⟩) (.mk (.int 8) ⟨411,412⟩) false) ⟨407,412⟩
+  let valueRange := TypeExpr.mk
+    (.range (.mk (.int 1) ⟨416,417⟩) (.mk (.int 8) ⟨420,421⟩) false) ⟨416,421⟩
+  let rangeMap := TypeExpr.mk (.path (path "Map" 407) [ty "Bool" 411,valueRange]) ⟨407,422⟩
+  let optRangeMap := TypeExpr.mk (.path (path "Option" 400) [rangeMap]) ⟨400,423⟩
   let optRange := TypeExpr.mk (.path (path "Option" 400) [literalRange]) ⟨400,413⟩
   let maybe := TypeExpr.mk (.path (path "Option" 630) [ty "Bool" 637]) ⟨630,642⟩
   let row := Item.struct ⟨ident "Row" 605,[],
@@ -84,6 +88,7 @@ private def sample (bs : List Binder) (nominals : List Item) (settings : List Mo
     ("nested tuple",[typed tuple,binder 426],some (.tuple [.bool,.tuple [.bool,.bool]])),
     ("nominal row",[typed (ty "Row" 400),binder 426],some (.def_ 1)),
     ("nominal variant",[typed (ty "Tag" 400),binder 426],some (.def_ 2)),
+    ("optional range map",[typed optRangeMap,binder 426],none),
     ("optional range",[typed optRange,binder 426],none),
     ("computed range",[typed interval,binder 426],none)]
   let check (label : String) (bs : List Binder) (expected : Option Check.Ty)
@@ -114,6 +119,9 @@ private def sample (bs : List Binder) (nominals : List Item) (settings : List Mo
       unless actual == t do throw <| IO.userError s!"wrong outer binder type ({label})"
     else
       let interval ← match actual with
+        | .option (.map .bool t) => do
+          unless label == "optional range map" do throw <| IO.userError "unexpected nested map"
+          pure t
         | .option t => do
           unless label == "optional range" do throw <| IO.userError "unexpected optional range"
           pure t
@@ -123,6 +131,15 @@ private def sample (bs : List Binder) (nominals : List Item) (settings : List Mo
       let .range low high := interval | throw <| IO.userError "expected range keys"
       unless BodyLimits.boundValue c low == some 1 && BodyLimits.boundValue c high == some 7 do
         throw <| IO.userError s!"expected inclusive bounds 1 and 7 ({label})"
+      if label == "optional range map" then
+        for (key,i) in [(low,(1 : Int)),(high,7)] do
+          let some (.mk (.int raw) span,u,false) := st.boundExprs.get? key
+            | throw <| IO.userError "expected two recorded literal bounds after folding"
+          let owner := BodyQuant.endpointCx c key u
+          unless raw == i && (owner.wantAtRec u span).isNone && (bvAt owner span).isNone do
+            throw <| IO.userError "expected plain integer bounds at the saved owners"
+        unless c.patTyRec c.unit ⟨426,427⟩ == some .bool do
+          throw <| IO.userError "missing shadowing Boolean binder"
     if let some labels := atoms then
       let some (Check.TypeDef.mk _ (.atoms names)) := st.types[1]?
         | throw <| IO.userError "missing atom declaration"
@@ -160,6 +177,7 @@ private def sample (bs : List Binder) (nominals : List Item) (settings : List Mo
             let n := (atoms.getD []).length
             1 + (n+1) ^ n
           | .option (.map .bool (.set .bool)) => 26
+          | .option (.map .bool (.range ..)) => 65
           | .option (.range ..) => 8
           | .option _ => 3
           | .def_ 1 => 6
@@ -743,16 +761,16 @@ private theorem listedTupleDomain {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : T
   simp only [List.mem_cons,List.not_mem_nil,or_false,or_self,forall_eq]
   exact ListedValues.bool
 
-/-- The first typed binder is listed. Its probe refuses direct
-enumeration, but typeDom can construct the option and tuple values.
-The literal binder then shadows the same name. -/
-private theorem listedUnionChildren {p : Input} {rs : RequestRoots p.st} {r : Whole2.Ref}
+/-- Use the first recorded type and the selected initializer to
+recover the checked union through a shadowing Boolean binder. -/
+private theorem typedShadowChildren {p : Input} {rs : RequestRoots p.st} {r : Whole2.Ref}
     {pat : _root_.Surface.Pattern} {ss : List SStmt} {tail : SExpr} {te : _root_.Surface.TypeExpr}
     {sp loc pos value p₁ b₁ p₂ e₂ s₂ b₂ : Span}
+    {t : Check.Ty} (shape : ProjectionType p.st t)
     (selected : BodySound.Selected p rs) (mem : r ∈ p.predicates)
     (lay : Front.lay p.st Front.layDepth rs.state = some p.S)
     (recorded : let c := (Cx.forCall p.st r.unit r.key r.decl.name.text).bindState r.decl
-      c.patTyRec c.unit p₁ = some (.option (.tuple [.bool,.bool])))
+      c.patTyRec c.unit p₁ = some t)
     (body : r.decl.body = .mk (.let_ pat none (.mk (.setOf (.mk (.path ⟨[⟨"x",value⟩],value⟩) value)
       [.mk (.mk (.path ⟨[⟨"x",p₁⟩],p₁⟩) p₁) (.type te) b₁,
        boolBinder ⟨"x",p₂⟩ p₂ p₂ e₂ s₂ b₂] none) sp) loc :: ss) tail pos) :
@@ -765,12 +783,53 @@ private theorem listedUnionChildren {p : Input} {rs : RequestRoots p.st} {r : Wh
   · refine ⟨_,_,_,rfl,?_⟩
     intro t read
     rw [Option.some.inj (read.symm.trans recorded)]
-    refine .field (.option (.tuple ?_))
-    simp only [List.mem_cons,List.not_mem_nil,or_false,or_self,forall_eq]
-    exact .bool
+    unfold Cx.bindState
+    split <;> exact shape
   · refine ⟨_,_,_,rfl,_,_,rfl,.set trivial ?_⟩
     simp only [List.mem_singleton,forall_eq]
     exact .atom .boolean trivial
+
+/-- The optional pair uses listed enumeration after the direct
+probe refuses it. -/
+private theorem listedUnionChildren {p : Input} {rs : RequestRoots p.st} {r : Whole2.Ref}
+    {pat : _root_.Surface.Pattern} {ss : List SStmt} {tail : SExpr} {te : _root_.Surface.TypeExpr}
+    {sp loc pos value p₁ b₁ p₂ e₂ s₂ b₂ : Span}
+    (selected : BodySound.Selected p rs) (mem : r ∈ p.predicates)
+    (lay : Front.lay p.st Front.layDepth rs.state = some p.S)
+    (recorded : let c := (Cx.forCall p.st r.unit r.key r.decl.name.text).bindState r.decl
+      c.patTyRec c.unit p₁ = some (.option (.tuple [.bool,.bool])))
+    (body : r.decl.body = .mk (.let_ pat none (.mk (.setOf (.mk (.path ⟨[⟨"x",value⟩],value⟩) value)
+      [.mk (.mk (.path ⟨[⟨"x",p₁⟩],p₁⟩) p₁) (.type te) b₁,
+       boolBinder ⟨"x",p₂⟩ p₂ p₂ e₂ s₂ b₂] none) sp) loc :: ss) tail pos) :
+    CheckedUnion p rs r [.mk (.mk (.path ⟨[⟨"x",p₁⟩],p₁⟩) p₁) (.type te) b₁,
+      boolBinder ⟨"x",p₂⟩ p₂ p₂ e₂ s₂ b₂] := by
+  refine typedShadowChildren (.field (.option (.tuple ?_))) selected mem lay recorded body
+  simp only [List.mem_cons,List.not_mem_nil,or_false,or_self,forall_eq]
+  exact .bool
+
+/-- At the selected unannotated initializer the recorded literal
+bounds suffice even under the map temporary and the shadowing binder. -/
+private theorem rangeMapUnionChildren {p : Input} {rs : RequestRoots p.st} {r : Whole2.Ref}
+    {pat : _root_.Surface.Pattern} {ss : List SStmt} {tail : SExpr} {te : _root_.Surface.TypeExpr}
+    {sp loc pos value p₁ b₁ p₂ e₂ s₂ b₂ : Span}
+    {low high : String} {i j : Int} {lo hi : Span} {u w : Nat} {c : Cx}
+    (state : c.st = p.st)
+    (first : c.st.boundExprs.get? low = some (.mk (.int i) lo,u,false))
+    (last : c.st.boundExprs.get? high = some (.mk (.int j) hi,w,false))
+    (left : PlainEndpoint (endpointCx c low u) (.mk (.int i) lo))
+    (right : PlainEndpoint (endpointCx c high w) (.mk (.int j) hi))
+    (selected : BodySound.Selected p rs) (mem : r ∈ p.predicates)
+    (lay : Front.lay p.st Front.layDepth rs.state = some p.S)
+    (recorded : let c := (Cx.forCall p.st r.unit r.key r.decl.name.text).bindState r.decl
+      c.patTyRec c.unit p₁ = some (.option (.map .bool (.range low high))))
+    (body : r.decl.body = .mk (.let_ pat none (.mk (.setOf (.mk (.path ⟨[⟨"x",value⟩],value⟩) value)
+      [.mk (.mk (.path ⟨[⟨"x",p₁⟩],p₁⟩) p₁) (.type te) b₁,
+       boolBinder ⟨"x",p₂⟩ p₂ p₂ e₂ s₂ b₂] none) sp) loc :: ss) tail pos) :
+    CheckedUnion p rs r [.mk (.mk (.path ⟨[⟨"x",p₁⟩],p₁⟩) p₁) (.type te) b₁,
+      boolBinder ⟨"x",p₂⟩ p₂ p₂ e₂ s₂ b₂] := by
+  refine typedShadowChildren ?_ selected mem lay recorded body
+  exact .field (.option (.quotable (.map .bool (.range
+    (.saved state first (by simp) left) (.saved state last (by simp) right)))))
 
 /-- The same nominal declaration is read through distinct scanner
 and translator contexts. The model run discharges opacity. -/
@@ -1259,6 +1318,7 @@ private theorem nestedVariantProjection {c : Cx} {tag name : String}
     ``Listed.LiteralBound.read, ``Listed.LiteralBound.endpoint, ``Listed.LiteralBound.input, ``nestedBoundInputs,
     ``Listed.Quotable.domain, ``Listed.Quotable.values, ``Listed.Quotable.inputs, ``rangeMapInputs,
     ``scannedCollectionProduct, ``nestedVariantProjection,
+    ``typedShadowChildren, ``rangeMapUnionChildren,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do
