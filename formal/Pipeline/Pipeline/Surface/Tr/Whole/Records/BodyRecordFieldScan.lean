@@ -90,20 +90,33 @@ private theorem mappedFields (fs : List Check.Field) :
   | nil => rfl
   | cons _ _ ih => simp only [List.map_cons,List.mapM_cons,ih]
 
+/-- A successful field call scans both the base expression and the
+inline call in the caller's context at the same remaining budget. -/
+def FieldCall (depth : Nat) (c : Cx) (k : Nat) (e : SExpr) (f : Ident) (key : String) : Prop :=
+  Scanned depth (scanCx c) k (.value e) ∧
+  ∃ a : BodyLimits.ScanCx, a.toCx = scanCx c ∧
+    BodyLimits.Failure.visit depth a k (.value e) = .ok () ∧
+    BodyLimits.Failure.inlineCall depth a k f.span key (some e) [] = .ok ()
+
+private theorem fallthrough {p : Prop} [Decidable p] {α : Type} {x r : α} {err : BodyLimits.Problem}
+    (ok : (if p then Except.error err else .ok x) = .ok r) : x = r := by
+  split at ok
+  · contradiction
+  exact Except.ok.inj ok
+
 private theorem fieldResolution
     (scan : Scanned (depth+1) (scanCx c) n (.value (.mk (.field e f) s))) :
     (∃ a : BodyLimits.ScanCx, a.toCx = scanCx c ∧ BodyLimits.Failure.resolutionClash a f.span = false) ∧
+    (∀ {key}, c.wantAtRec c.unit s = none → c.resAtRec c.unit f.span = some (.fn key) →
+      FieldCall depth c (n-1) e f key) ∧
     ∀ {id : Nat} {name : String} {fs : List Check.Field} {fd : Check.Field},
       c.tyAtRec c.unit e.sp = some (.def_ id) →
       c.st.types[id]? = some ⟨name,.struct fs⟩ →
       fs.find? (·.name == f.text) = some fd → c.resAtRec c.unit f.span = none := by
-  have opened : ∃ sc : BodyLimits.ScanCx, sc.toCx = scanCx c ∧
-      BodyLimits.Failure.visit (depth+1) sc n (.value (.mk (.field e f) s)) = .ok () :=
-    ⟨_,rfl,scan⟩
-  obtain ⟨a,same,ok⟩ := opened
+  obtain ⟨a,same,ok,close⟩ := openScan scan
   obtain ⟨_,_,rest⟩ := BodyLimits.splitRun ok
   obtain ⟨_,_,passed⟩ := BodyLimits.splitRun rest
-  obtain ⟨r,dispatch,_⟩ := BodyLimits.splitRun passed
+  obtain ⟨r,dispatch,branch⟩ := BodyLimits.splitRun passed
   obtain ⟨q,read,ret⟩ := BodyLimits.splitRun dispatch
   change BodyLimits.resolution a f.span = .ok q at read
   rw [BodyLayout.PathVisit.resolutionRun] at read
@@ -111,7 +124,17 @@ private theorem fieldResolution
   · contradiction
   rename_i clean
   cases read
-  refine ⟨⟨a,same,Bool.eq_false_iff.mpr clean⟩,?_⟩
+  refine ⟨⟨a,same,Bool.eq_false_iff.mpr clean⟩,?_,?_⟩
+  · intro key plain hit
+    have resolved : BodyLimits.resolved a f.span = some (.fn key) := by rw [same]; exact hit
+    rw [resolved] at ret
+    simp only [_root_.Surface.Expr.k,Option.isSome_some,↓reduceIte] at ret
+    cases fallthrough ret
+    have free : a.wantAtRec a.unit s = none := by rw [same]; exact plain
+    simp only [_root_.Surface.Expr.sp,free,Option.isSome_none,Bool.false_eq_true,
+      ↓reduceIte,Nat.sub_zero] at branch
+    obtain ⟨_,child,call⟩ := BodyLimits.splitRun branch
+    exact ⟨close _ _ _ child,a,same,child,call⟩
   intro id name fs fd base decl hit
   have valid := List.find?_some hit
   have any : fs.any (·.name == f.text) = true :=
@@ -165,7 +188,7 @@ theorem scannedField (selected : BodyLimits.roots st = .ok rs)
   cases depth with
   | zero => contradiction
   | succ depth =>
-    have empty := (fieldResolution scan).2 base decl hit
+    have empty := (fieldResolution scan).2.2 base decl hit
     obtain ⟨k,rfl,test⟩ := fieldValue scan plain empty regular
     have path : ValuePath rs Γ c d b e none (fuel-2) :=
       .field (f := f) (s := s) (w := w)
@@ -296,5 +319,19 @@ theorem DerivedRead.present (read : DerivedRead c d b e f raw mid) :
   obtain ⟨_,_,_,_,_,_,_,_,hit|⟨_,other,hit⟩⟩ := read
   · rw [hit]; exact nofun
   · rw [Cx.resAtRec,hit]; exact nofun
+
+/-- At an unconverted function field, both scans have exactly one
+less unit than the parent. The base must have room for its own value. -/
+theorem fieldCallScan {key : String}
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.field e f) s)))
+    (plain : c.wantAtRec c.unit s = none)
+    (hit : c.resAtRec c.unit f.span = some (.fn key)) :
+    1 < n ∧ FieldCall (depth-1) c (n-1) e f key := by
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    have passed := (fieldResolution scan).2.1 plain hit
+    have room := (valueRoom passed.1).2
+    exact ⟨by omega,passed⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

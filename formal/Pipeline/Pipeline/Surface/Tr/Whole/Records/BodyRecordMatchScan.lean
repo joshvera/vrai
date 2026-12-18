@@ -13,7 +13,7 @@ open BodyStmt (scanCx StmtReached)
 variable {c : Cx} {sc : ScanCx} {k depth pathFuel : Nat} {xs : Arms}
   {e : SExpr} {s : Span} {t : Check.Ty}
 
-private theorem openScan {job : BodyLimits.Job}
+theorem openScan {job : BodyLimits.Job}
     (scan : BodyLimits.Scanned depth c k job) :
     ∃ a : ScanCx, a.toCx = c ∧ visit depth a k job = .ok () ∧
       ∀ d n j, visit d a n j = .ok () → BodyLimits.Scanned d c n j := by

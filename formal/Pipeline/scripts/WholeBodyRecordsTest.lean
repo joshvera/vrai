@@ -355,6 +355,42 @@ private def boolWildcard : SExpr :=
   let .error msg := tr 3 .empty Γ c field | throw <| IO.userError "missing projection charge"
   unless msg == exhausted do throw <| IO.userError msg
 
+-- The derived field pays for the receiver as a value, then the call
+-- inlines the Boolean body. The name span is smaller than the field.
+#eval show IO Unit from do
+  let key := "Cell::ready"
+  let body := _root_.Surface.Expr.mk (.bool true) ⟨40,44⟩
+  let fn : _root_.Surface.FnItem := ⟨false,.fn,⟨"ready",17,22⟩,some ⟨.move,23,27⟩,[],
+    .mk (.path ⟨[⟨"Bool",32,36⟩],⟨32,36⟩⟩ []) ⟨32,36⟩,
+    .mk [] body ⟨38,46⟩,⟨14,46⟩,[]⟩
+  let start : Check.St := {
+    units := #[default], model := default, record := true
+    types := #[⟨"Cell",.struct [⟨"active",.bool⟩]⟩]
+    body := { ctx := .fn, scopes := [[("point",.def_ 0,.none)]] }
+    derived := [(0,"ready",key,.bool)]
+    fnDefs := .ofList [(key,(fn,0))]
+    callables := .ofList [(key,.fn [.def_ 0] .bool)] }
+  let base := _root_.Surface.Expr.mk (.path ⟨[⟨"point",0,5⟩],⟨0,5⟩⟩) ⟨0,5⟩
+  let field := _root_.Surface.Expr.mk (.field base ⟨"ready",6,11⟩) ⟨0,11⟩
+  let .ok (v,st) := (Check.exprAt 32 field none).run start
+    | throw <| IO.userError "checker rejected derived field"
+  let .bool := v.ty | throw <| IO.userError "wrong derived field type"
+  let c : Cx := {st, unit := 0, fn := "run", locals := [("point","arg")]}
+  let some (.fn "Cell::ready") := c.resAtRec 0 ⟨6,11⟩
+    | throw <| IO.userError "missing derived method at the name span"
+  let sc : BodyLimits.ScanCx := { BodyStmt.scanCx c with source := Thunk.mk fun _ => some st }
+  let scan := fun n => BodyLimits.Failure.visit 32 sc n (.value field)
+  let .ok () := scan 5 | throw <| IO.userError "derived field scan failed"
+  let .error ⟨.limit .bodyFuel,_,_,⟨40,44⟩,_⟩ := scan 4
+    | throw <| IO.userError "expected exhaustion in the derived method"
+  let .error ⟨.limit .bodyFuel,_,_,⟨0,5⟩,_⟩ := scan 2
+    | throw <| IO.userError "expected exhaustion at the derived receiver"
+  let Γ : TypedTLA.TyEnv := fun name =>
+    if name == "arg" then some (Front.tupTy [.bool]) else none
+  let .ok ⟨.bool,_⟩ := tr 5 .empty Γ c field | throw <| IO.userError "derived translation failed"
+  let .error msg := tr 4 .empty Γ c field | throw <| IO.userError "missing derived call charge"
+  unless msg == exhausted do throw <| IO.userError msg
+
 -- Every nonfinal element of this tuple must leave a frame for the
 -- next one. The scan supplies the budget after each earlier element.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -770,6 +806,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ScopeValue.preserves, ``closePrefix,
     ``suffixInterval, ``Visit.during, ``Visit.survives,
     ``DerivedRun.committed, ``DerivedRun.read, ``DerivedRead.present,
+    ``openScan, ``fieldCallScan,
     ``resultAt, ``ValuePath.index,
     ``suffixTables, ``Visit.tables,
     ``ValuePath.scanned, ``ValuePath.matchScan,
