@@ -379,6 +379,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked match initializer and local path conversion slots' "$log"
     grep -Fxq 'Checked generic member slots on initial and cached instantiation' "$log"
     grep -Fxq 'Checked nested conversion slots in struct fields, call arguments and method receivers' "$log"
+    grep -Fxq 'Checked constant, nullary and generic constructor fields in both recording modes' "$log"
     grep -Fxq 'Checked local, constant and generic initializer paths at separate name and type spans' "$log"
     grep -Fxq 'Checked match initializer inference order and scoped arm evaluation' "$log"
     grep -Fxq 'Checked ordered initializer fuel for wildcards and nested alternatives' "$log"

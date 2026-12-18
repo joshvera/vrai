@@ -12,7 +12,7 @@ open BodyLimits (Scanned ScanCx)
 open BodyLimits.Failure (visit charge)
 open Front (lay layDepth)
 
-variable {st b z u : St} {c : Cx} {Γ : TyEnv} {n d : Nat}
+variable {st b z u : St} {c : Cx} {Γ : TyEnv} {depth n d : Nat}
   {p : _root_.Surface.Path} {s : Span} {w : Option Check.Ty} {v : V} {σ : Ty}
   {mark : Option (Nat × Nat × Nat)}
 
@@ -127,7 +127,7 @@ theorem generic {ts name}
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.genericPath p ts (some name)) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b z)
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.genericPath p ts (some name)) s)))
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (.genericPath p ts (some name)) s)))
     (layout : lay st layDepth v.ty = some σ) :
     ∃ t, tr (n-charge c s) .empty Γ { c with met := mark }
       (.mk (.genericPath p ts (some name)) s) = .ok ⟨σ,t⟩ := by
@@ -150,24 +150,24 @@ open BodyLayout.PathVisit (home Edge Issue)
 
 /-- Only the definition's value recurses. Keep the value unit, active
 constant stack, enclosing type read and paid destination budget. -/
-def ConstantChild (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Nat × Nat))
+def ConstantChild (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Nat × Nat))
     (n : Nat) (p : _root_.Surface.Path) (s : Span) (σ : Ty) : Prop :=
   ∀ {q : ScanCx} {key item value t}, q.toCx = scanCx c →
     c.resAtRec c.unit p.span = some (.const key) → c.consts.contains key = false →
     c.st.consts.get? key = some item → item.value = some value →
     c.tyAtRec c.unit s = some t → lay c.st layDepth t = some σ →
-    BodyLimits.Failure.destination 999 (home q key item) n t value = .ok () →
+    BodyLimits.Failure.destination depth (home q key item) n t value = .ok () →
     ∃ tm, trDest n .empty Γ (Picks.constantCx { c with met := mark } key item.valueUnit)
       t σ value = .ok tm
 
 private theorem constantTerm {key}
     (hit : c.resAtRec c.unit p.span = some (.const key))
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.path p) s)))
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (.path p) s)))
     (recorded : BodyExpr.NumericRead c s σ)
-    (child : ConstantChild c Γ mark (n-charge c s-2) p s σ) :
+    (child : ConstantChild depth c Γ mark (n-charge c s-2) p s σ) :
     ∃ tm, trPath (n-charge c s-2+1) .empty Γ { c with met := mark } p.span s = .ok ⟨σ,tm⟩ := by
   have scan : ∃ q : ScanCx, q.toCx = scanCx c ∧
-      visit (999+1) q n (.value (.mk (.path p) s)) = .ok () := by
+      visit (depth+1) q n (.value (.mk (.path p) s)) = .ok () := by
     unfold Scanned at seen
     exact ⟨_,rfl,seen⟩
   obtain ⟨q,eq,ok⟩ := scan
@@ -183,7 +183,7 @@ private theorem constantTerm {key}
       obtain ⟨t,slot,layout⟩ := Option.bind_eq_some_iff.mp recorded
       have ty : BodyLimits.typed q s = some t := by rw [eq]; exact slot
       have pass := (Edge.constant found defn body ty).passes .plain ok
-      change BodyLimits.Failure.destination 999 (home q key item)
+      change BodyLimits.Failure.destination depth (home q key item)
         (n-charge q s-1-1) t value = .ok () at pass
       rw [eq] at free defn
       have budget : charge q s = charge c s := by rw [eq]; rfl
@@ -212,9 +212,9 @@ theorem plain
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.path p) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b z)
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.path p) s)))
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (.path p) s)))
     (layout : lay st layDepth v.ty = some σ) (recorded : BodyExpr.NumericRead c s σ)
-    (child : ConstantChild c Γ mark (n-charge c s-2) p s σ) :
+    (child : ConstantChild depth c Γ mark (n-charge c s-2) p s σ) :
     ∃ t, tr (n-charge c s) .empty Γ { c with met := mark } (.mk (.path p) s) = .ok ⟨σ,t⟩ := by
   obtain ⟨room,clean⟩ := scan .plain seen
   rw [show n-charge c s = n-charge c s-2+2 by omega,unwrapped .simple skip]

@@ -39,7 +39,7 @@ conversion and one expression step to their children. -/
 def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
     (d : Nat) (b : St) (e : SExpr) (w : Option Check.Ty) (σ : Ty) : Prop :=
   match e.k with
-  | .path p => Paths.ConstantChild c Γ mark (n-2) p e.sp σ
+  | .path p => Paths.ConstantChild 999 c Γ mark (n-2) p e.sp σ
   | .genericPath _ _ (some _) => True
   | .struct p args gs none => Braces.Inputs Γ { c with met := mark } (n-2) (d-4) b p args gs e.sp w
   | .struct p args gs (some x) =>

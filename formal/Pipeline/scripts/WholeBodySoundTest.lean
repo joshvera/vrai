@@ -1117,6 +1117,31 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
       none (.bool closed) (start := boolField)
   IO.println "Checked all six binary field paths including inferred widths and range membership"
 
+private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.TypeItem)
+    (member val keyExpr tag : SExpr) : IO Unit := do
+  let name := fun (text : String) (s : Span) => _root_.Surface.Path.mk [⟨text,s⟩] s
+  let withGeneric := { table with genericTypes := table.genericTypes.insert "Maybe" (genericDef,0) }
+  let .ok (_,warm) := (Check.exprAt 32 member none).run withGeneric
+    | throw <| IO.userError "failed to instantiate the generic field type"
+  let .ok (_,warm) := (Check.exprAt 32 val none).run warm
+    | throw <| IO.userError "failed to stamp the field constant"
+  let packet := { warm with
+    types := warm.types.push ⟨"Packet",.struct
+      [⟨"flag",.bool⟩,⟨"mode",.def_ 0⟩,⟨"value",.def_ 1⟩]⟩
+    typeUnits := warm.typeUnits.push 0
+    names := warm.names.insert "Packet" (.def_ 2) }
+  let row : SExpr := .mk (.struct (name "Packet" ⟨2890,2896⟩) []
+    [(⟨"value",2900,2905⟩,some member),(⟨"flag",2907,2911⟩,some keyExpr),
+     (⟨"mode",2913,2917⟩,some tag)] none) ⟨2890,2919⟩
+  checkTyped row none (.pair (.bool true) (.pair (.inr (.bool false)) (.inl (.bool false))))
+    (start := packet)
+  let .ok (_,afterRow) := (Check.exprAt 32 row none).run packet
+    | throw <| IO.userError "constructor and constant fields did not check"
+  let cx := Cx.forCall afterRow 0 "test" "test"
+  let .error "translator: the constant K needs itself" :=
+      tr 16 .empty (fun _ => none) { cx with consts := ["K"] } row
+    | throw <| IO.userError "field translation dropped the recursive constant stack"
+
 #eval show IO Unit from do
   let seed : Check.St :=
     { units := #[default], model := default, record := true, within := some "test" }
@@ -2111,6 +2136,8 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
       throw <| IO.userError "wrong singleton constructor index"
     let .ok _ := tr 2 .empty (fun _ => none) cx tag
       | throw <| IO.userError "singleton nullary constructor did not translate"
+    checkPathFields table genericDef member val keyExpr tag
+  IO.println "Checked constant, nullary and generic constructor fields in both recording modes"
   IO.println "Checked local, constant and generic initializer paths at separate name and type spans"
   let wrapSite : Span := ⟨1490,1575⟩
   let record : SExpr := .mk (.struct (name "Box" ⟨1490,1493⟩) []

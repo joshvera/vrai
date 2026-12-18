@@ -236,6 +236,9 @@ still requires the ordinary translation of the whole field. -/
 def FieldWork (k d : Nat) (Γ : TyEnv) (c : Cx) (b : St) (e : SExpr)
     (w : Option Check.Ty) (τ : Ty) : Prop :=
   match e.k with
+  | .path p => Parts k Γ c e τ fun mark =>
+      Paths.ConstantChild 998 c Γ mark (k - charge c e.sp - 2) p e.sp τ
+  | .genericPath _ _ (some _) => Parts k Γ c e τ fun _ => True
   | .field x f => Parts k Γ c e τ fun mark =>
       Fields.Inputs 998 { c with met := mark } Γ (k - charge c e.sp) (d-3) b x f τ
   | .binary op l r => Parts k Γ c e τ fun mark =>
@@ -278,6 +281,19 @@ theorem fieldTerm {k τ} (space : EntrySpace c)
   obtain ⟨kind,s⟩ := e
   unfold FieldWork at work
   split at work
+  · rename_i p eq
+    change kind = .path p at eq
+    subst kind
+    apply BodyExpr.readyOfValue (by rintro ⟨_,h⟩; cases h)
+    exact fromParts fresh frame run slot seen work
+      (fun skip children => Paths.plain skip run frame tables seen layout
+        (rhsNumericRead run frame slot layout) children)
+  · rename_i p args name eq
+    change kind = .genericPath p args (some name) at eq
+    subst kind
+    apply BodyExpr.readyOfValue (by rintro ⟨_,h⟩; cases h)
+    exact fromParts fresh frame run slot seen work
+      (fun skip _ => Paths.generic skip run frame tables seen layout)
   · rename_i x f eq
     change kind = .field x f at eq
     subst kind

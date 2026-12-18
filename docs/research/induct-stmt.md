@@ -819,6 +819,12 @@ asks for those visits in the original context. Two applications of
 collection forms with a final Int receiver at a Nat destination. Both
 need ten fuel, preserve the values for 2 and reject −1.
 
+For ordinary and generic paths, `Paths.plain` and `Paths.generic`
+use the field's checker state and scan. Only the constant definition's
+value recurses. The gate checks a constant, a nullary constructor and
+a cached generic constructor in one row, and rejects a recursive
+constant stack in both recording modes.
+
 For stored and derived accesses inside fields, the row prefix carries
 constructor agreement and the caller context to the access. The suffix
 preserves its dispatch through later writes. `Fields.rhsField` uses both
