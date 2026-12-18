@@ -66,21 +66,23 @@ example (s : Span) (body : SExpr) (name : String) (fields : List PatternField) :
 
 -- Both the first arm and the first alternative miss B. The nested
 -- wildcard has no fuel left. Neither later wildcard can win.
-example (s inner arm : Span) (left right : SExpr) :
+example (s inner arm : Span) (left right : SExpr) (sc : BodyLimits.ScanCx) :
     let a := _root_.Surface.Pattern.mk (.path ⟨[⟨"A",s⟩],s⟩) s
     let leaf := _root_.Surface.Pattern.mk .wild inner
     let nested := _root_.Surface.Pattern.mk (.or [leaf]) s
     let xs : Arms := [.mk a left s, .mk (.mk (.or [a,nested,.mk .wild s]) s) right arm,
       .mk (.mk .wild s) left s]
-    SpentArm "B" [] 2 xs leaf right arm ∧ ctorArm "B" [] 2 xs = .error exhausted ∧
-      ctorArm "B" [] 3 xs = .ok ([],right) := by
+    BodyLayout.ArmPlan.probe sc 2 xs ⟨"B",[]⟩ = some (.exhausted inner,right) ∧
+      ctorArm "B" [] 2 xs = .error exhausted ∧ ctorArm "B" [] 3 xs = .ok ([],right) := by
   intro a leaf nested xs
   have site : SpentArm "B" [] 2 xs leaf right arm := by
     refine ⟨[.mk a left s],.mk (.or [a,nested,.mk .wild s]) s,[.mk (.mk .wild s) left s],
       rfl,?_,.alt (pre := [a]) (q := nested) (rest := [.mk .wild s]) ?_
         (.alt (pre := []) (q := leaf) (rest := []) (by simp) .here)⟩
     all_goals intro x mem; cases List.mem_singleton.mp mem; rfl
-  exact ⟨site,spentArm.mpr ⟨_,_,_,site⟩,rfl⟩
+  have scanned : BodyLayout.ArmPlan.probe sc 2 xs ⟨"B",[]⟩ = some (.exhausted inner,right) :=
+    scannedExhaustion.mpr ⟨leaf,arm,site,rfl⟩
+  exact ⟨scanned,(probeExhausted (sc := sc) (ctor := ⟨"B",[]⟩)).mpr ⟨_,_,scanned⟩,rfl⟩
 
 -- An ordinary refusal in an earlier alternative stops this probe,
 -- even if later alternatives and arms would supply a body.
@@ -243,6 +245,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``selectedLeaf, ``valueSelected,
     ``ArmLeaf.origin, ``ArmLeaf.valueBranch, ``spentArm, ``SpentArm.leaf,
     ``FirstRefusal.spent, ``ValueRefusal.spent,
+    ``probeMiss, ``scannedExhaustion, ``probeExhausted,
     ``ValueChain.member, ``valuePayloads, ``valueChainResult,
     ``QueueAt.budget, ``OrderedInput.ordered, ``sequentialValue, ``flatValueDispatch,
     ``probeSlots, ``payloadReady, ``actionPayload,

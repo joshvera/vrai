@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueDispatch
+import Pipeline.Surface.Tr.Whole.Records.BodyArmPlan
 
 /-! F0019, #440. A flat probe spends fuel only at the head pattern
 and when entering an alternative. Keep the prefix of misses at
@@ -186,5 +187,83 @@ theorem ValueRefusal.spent {cs : Cases} {Δ : TyEnv} {rs : BodyLimits.RequestRoo
   obtain ⟨env,ctor,ty,rest,path,stop⟩ := failed
   obtain ⟨leaf,body,pos,spent⟩ := spentArm.mp stop
   exact ⟨env,ctor,ty,rest,leaf,body,pos,path,spent,spent.leaf.valueBranch visit recorded⟩
+
+open BodyLimits (probePattern ScanCx)
+open BodyLayout (ArmPlan)
+
+private theorem lastName (x : Option Ident) :
+    (x.map (·.text) == some name) = x.any (·.text == name) := by
+  cases x <;> rfl
+
+/-- A miss, including a whole list of missed alternatives, skips
+the same pattern in the source scan and the flat translator. -/
+theorem probeMiss : probePattern name fields k p = none ↔ patBinds name fields k p = none := by
+  induction k generalizing p with
+  | zero => simp [probePattern,patBinds]
+  | succ k ih =>
+    obtain ⟨kind,s⟩ := p
+    cases kind <;> simp only [probePattern,patBinds,lastName,List.findSome?_eq_none_iff,ih]
+    all_goals first | rfl | solve | simp | split <;> simp
+
+private theorem scannedPattern {loc : Span} :
+    probePattern name fields k p = some (.exhausted loc) ↔
+      ∃ leaf, SpentPattern name fields k p leaf ∧ leaf.sp = loc := by
+  induction k generalizing p with
+  | zero =>
+    constructor
+    · intro hit
+      cases hit
+      exact ⟨_,.here,rfl⟩
+    · rintro ⟨_,run,rfl⟩
+      cases run
+      rfl
+  | succ k ih =>
+    constructor
+    · intro failed
+      obtain ⟨kind,s⟩ := p
+      cases kind <;> simp only [probePattern] at failed
+      case or =>
+        obtain ⟨pre,q,rest,rfl,hit,miss⟩ := List.findSome?_eq_some_iff.mp failed
+        obtain ⟨leaf,child,same⟩ := ih.mp hit
+        exact ⟨_,.alt (fun a h => probeMiss.mp (miss a h)) child,same⟩
+      all_goals repeat' first | contradiction | split at failed | cases failed
+    · rintro ⟨leaf,run,rfl⟩
+      cases run with
+      | @alt pre q rest s _ _ skipped child =>
+        exact List.findSome?_eq_some_iff.mpr ⟨pre,q,rest,rfl,ih.mpr ⟨_,child,rfl⟩,
+          fun a h => probeMiss.mpr (skipped a h)⟩
+
+/-- A scan exhaustion identifies the very same body and source
+pattern as the translator, even for an expanded alternative. -/
+theorem scannedExhaustion {sc : ScanCx} {ctor : Check.Ctor} {loc : Span} {body : SExpr} :
+    ArmPlan.probe sc k xs ctor = some (.exhausted loc,body) ↔
+      ∃ leaf pos, SpentArm ctor.name (ctor.fields.map sc.toCx.patternField) k xs leaf body pos ∧
+        leaf.sp = loc := by
+  unfold ArmPlan.probe
+  constructor
+  · intro found
+    obtain ⟨pre,⟨q,e,pos⟩,rest,rfl,hit,miss⟩ := List.findSome?_eq_some_iff.mp found
+    obtain ⟨result,run,same⟩ := Option.map_eq_some_iff.mp hit
+    cases same
+    obtain ⟨leaf,spent,site⟩ := scannedPattern.mp run
+    refine ⟨leaf,_,⟨pre,q,rest,rfl,?_,spent⟩,site⟩
+    rintro ⟨a,b,s⟩ mem
+    exact probeMiss.mp (Option.map_eq_none_iff.mp (miss _ mem))
+  · rintro ⟨leaf,pos,⟨pre,q,rest,rfl,miss,spent⟩,rfl⟩
+    refine List.findSome?_eq_some_iff.mpr ⟨pre,_,rest,rfl,?_,?_⟩
+    · exact Option.map_eq_some_iff.mpr ⟨_,scannedPattern.mpr ⟨_,spent,rfl⟩,rfl⟩
+    rintro ⟨a,b,s⟩ mem
+    exact Option.map_eq_none_iff.mpr (probeMiss.mpr (miss _ mem))
+
+theorem probeExhausted {sc : ScanCx} {ctor : Check.Ctor} :
+    ctorArm ctor.name (ctor.fields.map sc.toCx.patternField) k xs = .error exhausted ↔
+      ∃ loc body, ArmPlan.probe sc k xs ctor = some (.exhausted loc,body) := by
+  rw [spentArm]
+  constructor
+  · rintro ⟨leaf,body,pos,spent⟩
+    exact ⟨_,_,scannedExhaustion.mpr ⟨leaf,pos,spent,rfl⟩⟩
+  · rintro ⟨loc,body,hit⟩
+    obtain ⟨leaf,pos,spent,_⟩ := scannedExhaustion.mp hit
+    exact ⟨leaf,body,pos,spent⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

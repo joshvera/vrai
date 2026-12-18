@@ -369,8 +369,8 @@ and table bounds, also remain to be proved.
 
 [WholeBodyRecordsTest](../../formal/Pipeline/scripts/WholeBodyRecordsTest.lean)
 checks the second alternative after a conditional first test and a
-fuel failure at the second pattern's span. The gate includes eighteen
-records modules and audits 115 public results.
+fuel failure at the second pattern's span. At checkpoint 6 the gate
+included eighteen records modules and audited 115 public results.
 
 ## Step scrutinee storage and dispatch
 
@@ -389,9 +389,27 @@ uses that read for both strategies. `orderedStepMatch` supplies a
 translation or a queue limit for a nonvariant or whole-value binder.
 `flatStepMatch` derives payload readiness at each visited constructor
 and only invokes the ordered induction on a completed refusal.
-The failure result retains the first rejected probe. A fuel failure
-there still needs a source span. Both proofs require the scrutinee
-term and layout and the smaller body translations.
+The failure result retains the first rejected probe and locates
+fuel exhaustion in a checked alternative. Both proofs require the
+scrutinee term and layout and the smaller body translations.
+
+[Flat probe fuel](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordProbeFuel.lean)
+relates the translator to the shared `ArmPlan.probe`. A constructor
+miss skips the same pattern in both searches. `spentArm` identifies
+the first arm and nested alternative reached with zero fuel. Each
+earlier arm and alternative must have missed. `scannedExhaustion`
+recovers the enclosing body and the exhausted pattern's own span.
+`probeExhausted` proves that either search exhausts its fuel exactly
+when the other does. The step and value proofs recover the recorded
+branch through `ArmLeaf.origin` and `ArmLeaf.valueBranch`.
+
+At checkpoint 7 the gate checks a nested alternative after two misses,
+with a later wildcard available. At two units the scanner reports the
+inner span and the translator exhausts its fuel. At three the same
+branch succeeds. The gate audits 128 public results in twenty modules.
+Connecting these results to the enclosing match still requires proving
+agreement on successful probes and ordinary refusals, then following
+the plan through the successful constructor prefix and ordered retry.
 
 ## Enumeration from the checker
 
