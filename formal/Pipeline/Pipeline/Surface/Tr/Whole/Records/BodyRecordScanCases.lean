@@ -611,7 +611,7 @@ theorem Visit.convertedSelfField {x f dst}
   obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom scan).2)
   refine (here.markedField (Φ := Φ) selected scan hit ?_).imp_right
     (here.converted selected trivial hit)
-  intro v σ id base ty
+  intro _ _ v σ id base ty
   exact (base.selfValue (Φ := Φ) (mark := some (c.unit,s.lo,s.hi)) here.frame.scope
     (here.receiverPlain selected base ty)).2
 
@@ -665,13 +665,6 @@ theorem Visit.scannedStruct {p args gs base}
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where
-  receiver : ∀ {Γ c d b x field s w r m v z f τ depth n dst y σ id},
-    Visit rs (d+1) b (.mk (.field x field) s) w r m v z f Γ c τ → n+1 ≤ f →
-    Scanned depth (scanCx c) (n+1) (.value (.mk (.field x field) s)) →
-    c.wantAtRec c.unit s = some dst → ¬ DirectOperand b x →
-    ProjectionBase c d b x y m (depth-1) (n-2) σ → y.ty = .def_ id →
-    c.wantAtRec c.unit x.sp = none → SmallerValues rs Φ Γ c d →
-    ∃ term, tr (n-2) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x = .ok ⟨σ,term⟩
   tupleBase : ∀ {Γ c d b x j pos s w r m v z f τ depth n dst y σ cs},
     Visit rs (d+1) b (.mk (.component x j pos) s) w r m v z f Γ c τ → n+1 ≤ f →
     Scanned depth (scanCx c) (n+1) (.value (.mk (.component x j pos) s)) →
@@ -751,22 +744,23 @@ theorem ScanCases.component {x j pos dst} (laws : ScanCases rs Φ)
 
 /-- The stored branch needs only a smaller value call. A method
 still carries the actual derived checker run into dispatch. -/
-theorem ScanCases.field {x f dst} (laws : ScanCases rs Φ)
+theorem Visit.storedProjection {x f dst}
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
     (fits : n+1 ≤ fuel)
     (scan : Scanned depth (scanCx c) (n+1) (.value (.mk (.field x f) s)))
-    (hit : c.wantAtRec c.unit s = some dst) (go : SmallerValues rs Φ Γ c d) :
+    (hit : c.wantAtRec c.unit s = some dst)
+    (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d) :
     DerivedRun d b x f raw mid ∨
       ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.field x f) s) =
         .ok ⟨τ,a⟩ := by
   refine here.markedField selected scan hit ?_
-  intro v σ id base ty
-  have free := here.receiverPlain selected base ty
-  by_cases direct : DirectOperand b x
-  · exact (here.directBase (Φ := Φ) selected base (direct.receiver free)).2
-  exact (base.ready (fun t => by rw [ty]; intro h; contradiction)
-    (laws.receiver here fits scan hit direct base ty free go)).2
+  intro room stored v σ id base _
+  have path : ValuePath rs Γ {c with met := some (c.unit,s.lo,s.hi)} d b x none (fuel-3) := by
+    refine .markedField (f := f) (s := s) (w := w) ?_ hit stored
+    rw [Nat.sub_add_cancel (by omega : 3 ≤ fuel)]
+    exact here.path
+  exact (base.fromPath (mark := some (c.unit,s.lo,s.hi)) here path (by omega) go).2
 
 /-- Only inlining remains after translating the marked receiver. -/
 theorem ScanCases.markedGetter {x f dst} (laws : ScanCases rs Φ)
@@ -822,7 +816,7 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
         exact laws.component selected visit room test hit go
       by_cases field : ∃ x f, kind = .field x f
       · obtain ⟨x,f,rfl⟩ := field
-        exact (laws.field selected visit room test hit go).elim
+        exact (Visit.storedProjection selected visit room test hit go).elim
           (laws.markedGetter selected visit room test hit go) id
       exact laws.marked visit room test hit form record component field go
     exact laws.meet visit room test plain form go

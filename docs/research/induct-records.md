@@ -2939,6 +2939,10 @@ Both stored fields and tuple components descend through conversion, projection a
 
 ProjectionBase.fromPath supplies tr and trAt from the same checked receiver run and the path-specific marker. It keeps the scanner budget separate from the expression path budget, including two units of slack at a let.
 
+## Checkpoint 278
+
+Visit.markedField passes the actual absence of a derived resolution and the remaining budget to the stored branch. Visit.storedProjection consumes those facts to build the child path. The stored-field control now requires no ScanCases value.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

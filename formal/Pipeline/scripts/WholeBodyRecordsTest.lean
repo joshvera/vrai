@@ -2052,7 +2052,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
       ∃ term, trAt (n-2+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ e = .ok term) :
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.field e f) s) τ :=
   here.converted roots trivial hit
-    ((here.markedField roots scan hit child).resolve_left stored)
+    ((here.markedField roots scan hit (fun _ _ => child)).resolve_left stored)
 
 -- Changing the parent marker cannot expose a conversion for a
 -- nominal receiver, even if the receiver is a computed value.
@@ -2094,7 +2094,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.field (.mk (.path p) x) f) s) τ := by
   apply here.converted roots trivial hit
   refine (here.markedField (Φ := Φ) roots scan hit ?_).resolve_left stored
-  intro v σ id base ty
+  intro _ _ v σ id base ty
   exact (here.directBase (Φ := Φ) roots base
     (.path seen (here.receiverPlain roots base ty))).2
 
@@ -2195,12 +2195,13 @@ open TypedTLA in
 example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     {d b x f s w raw mid result after fuel Γ c τ depth n dst}
     (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
-    (roots : BodyLimits.roots st = .ok rs) (laws : ScanCases rs Φ)
+    (roots : BodyLimits.roots st = .ok rs)
     (fits : n+1 ≤ fuel) (hit : c.wantAtRec c.unit s = some dst)
     (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1) (.value (.mk (.field x f) s)))
-    (stored : ¬ DerivedRun d b x f raw mid) (go : SmallerValues rs Φ Γ c d) :
+    (stored : ¬ DerivedRun d b x f raw mid)
+    (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d) :
     ∃ a, trAt (n+2) Φ Γ c τ (.mk (.field x f) s) = .ok a := by
-  have inner := (laws.field roots here fits scan hit go).resolve_left stored
+  have inner := (Visit.storedProjection roots here fits scan hit go).resolve_left stored
   exact (here.converted (Φ := Φ) roots trivial hit inner).2
 
 -- A self receiver need not have a source local. Neither the
@@ -4343,7 +4344,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``PartsAt.convert,
     ``Visit.tupleFresh,
     ``ProjectionBase.ready, ``Visit.tupleArgument,
-    ``ScanCases.field,
+    ``Visit.storedProjection,
     ``Visit.tupleLocal,
     ``ProjectionBase.selfInner, ``Visit.tupleSelf,
     ``Visit.freeShort, ``Visit.directRow,
