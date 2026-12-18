@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
 import Pipeline.Surface.Tr.Whole.Records.BodyRecords
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSchedule
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingVisit
 
 /-! F0019, #440. Apply the expression and record cases at the checker
 depth of each occurrence. The remaining laws are proof obligations.
@@ -1144,13 +1144,10 @@ private theorem keyState {job : Job} {key : String}
   | instanceOf => cases run; rfl
   | ordinary u hdr =>
     obtain ⟨o,i,f⟩ := hdr
-    cases o <;> cases i <;>
-      simp only [Job.key,Check.callableKey,Check.q,Check.unit,StateT.run_bind,
-        StateT.run_get,StateT.run_pure,pure_bind] at run
-    all_goals try solve | cases run; rfl
-    obtain ⟨⟨_,_⟩,read,last⟩ := bindResult run
-    cases last
-    exact qualifyState read
+    have read := Pass.keyRun b (o,i,f)
+    change (Check.callableKey o f i).run b = _ at read run
+    rw [read] at run
+    cases run; rfl
 
 private theorem locally {v : Visit} (done : Completed v) :
     ∃ t, v.job.definition.run (v.job.localState v.before) = .ok ((),t) ∧
@@ -1232,6 +1229,102 @@ theorem visit {v : Visit} (done : Completed v)
     have finish : ordinaryPair j sp z = ordinaryPair j sp d := by
       cases h : v.job <;> rw [h] at clear <;> cases clear <;> rfl
     exact finish.trans (checked.trans (start.trans before))
+
+private theorem ownerRead {key : String} {name : Ident} {ty : Check.Ty} {n : Nat}
+    (ready : ∀ te u, b.names.get? key = some (.alias te u) →
+      ∃ t, b.aliasTys.get? key = some t)
+    (run : (Check.typeNamedAt (n+1) key name).run b = .ok (ty,z)) : z = b := by
+  cases hit : b.names.get? key with
+  | some row =>
+    cases row with
+    | alias te u =>
+      obtain ⟨_,cache⟩ := ready te u hit
+      rw [Pass.aliasCached hit cache name n] at run
+      cases run; rfl
+    | def_ id =>
+      rw [Check.typeNamedAt.eq_def] at run
+      dsimp only at run
+      erw [Std.Legacy.Range.forIn_eq_forIn_range'] at run
+      have steps : ([:checkDepth] : Std.Legacy.Range).size = (checkDepth - 1) + 1 := by decide
+      rw [steps,List.range'_succ,List.forIn_cons] at run
+      simp only [StateT.run_bind,StateT.run_get,StateT.run_modify,StateT.run_pure,
+        pure_bind,hit,List.foldl_nil,List.contains_nil,Bool.not_false,↓reduceIte] at run
+      rw [List.filter_eq_self.mpr (by simp)] at run
+      cases run; rfl
+  | none =>
+    rw [Check.typeNamedAt.eq_def] at run
+    dsimp only at run
+    erw [Std.Legacy.Range.forIn_eq_forIn_range'] at run
+    have steps : ([:checkDepth] : Std.Legacy.Range).size = (checkDepth - 1) + 1 := by decide
+    rw [steps,List.range'_succ,List.forIn_cons] at run
+    simp only [StateT.run_bind,StateT.run_get,StateT.run_pure,
+      pure_bind,hit,Check.q,Check.unit] at run
+    split at run
+    · have scalar : ∃ t, (Check.scalarType? name.text).run b = .ok (t,b) := by
+        simp only [Check.scalarType?,Check.q,Check.unit,StateT.run_bind,StateT.run_get,
+          StateT.run_pure,pure_bind]
+        split <;> exact ⟨_,rfl⟩
+      obtain ⟨t,read⟩ := scalar
+      cases t <;> simp only [StateT.run_bind,read,okBind,StateT.run_modify,StateT.run_pure,
+        pure_bind,List.foldl_nil,List.contains_nil,Bool.not_false,↓reduceIte] at run
+      · contradiction
+      · rw [List.filter_eq_self.mpr (by simp)] at run
+        cases run; rfl
+    · contradiction
+
+/-- Apply the shared named-owner rule with a smaller case. Only
+an alias missing at the qualified key can enter type evaluation.
+A cache entry for the same spelling in another unit does not count. -/
+theorem named {a : Address}
+    (miss : ∀ {u s t name ty}, Active (quiet a u) s →
+      (Check.namedType name).run s = .ok (ty,t) →
+      let key := s.units[s.cur]!.pre ++ name.text
+      ∀ te home, s.names.get? key = some (.alias te home) →
+        s.aliasTys.get? key = none →
+        Active (quiet a u) t ∧ CommittedInterval (policy a.unit a.span) s t) :
+    Named (policy a.unit a.span) a := by
+  intro u s t name ty active run
+  let key := s.units[s.cur]!.pre ++ name.text
+  by_cases ready : ∀ te home, s.names.get? key = some (.alias te home) →
+      ∃ x, s.aliasTys.get? key = some x
+  · unfold Check.namedType at run
+    rw [show checkDepth = (checkDepth - 2) + 1 + 1 from rfl,Check.namedTypeAt.eq_def] at run
+    simp only [Check.q,Check.unit,StateT.run_bind,StateT.run_get,StateT.run_pure,pure_bind] at run
+    obtain rfl := ownerRead (n := checkDepth - 2) (name := name) ready run
+    exact ⟨active,.empty⟩
+  · apply Classical.byContradiction
+    intro bad
+    apply ready
+    intro te home hit
+    cases h : s.aliasTys.get? key with
+    | none => exact False.elim (bad (miss active run te home hit h))
+    | some x => exact ⟨x,rfl⟩
+
+/-- The shared dispatch changes only administrative fields at unit,
+substitution, mark and restore boundaries. -/
+theorem passive : Passive (policy j sp) := by
+  intro f same s x t run
+  cases run
+  obtain ⟨ty,want,_⟩ := same s
+  simp [ordinaryPair,ordinaryType,ordinaryWant,ty,want]
+
+/-- Use the shared dispatch when local checks preserve the source
+invariant. This also handles both queue pops with the same policy. -/
+theorem shared {g m} {w : History g m st} (p : Phases w)
+    {a : Address} (plain : a.owner = none)
+    (sig : Registry.SignatureSupport (quiet a) st)
+    (bodies : Registry.RegisteredBodySupport (quiet a) st)
+    (apart : Registry.DirectWritesApart (quiet a) w)
+    (setup : AtRegistration (quiet a) w.source st → Active (quiet a) p.declared ∧
+      CommittedInterval (policy a.unit a.span) w.source p.declared)
+    (model : Carries (policy a.unit a.span) (Active (quiet a)) p.defined p.lowered)
+    (owners : Named (policy a.unit a.span) a)
+    (blocks : Blocks (policy a.unit a.span) a) :
+    ordinaryPair a.unit a.span p.drained = ordinaryPair a.unit a.span w.source := by
+  apply keep
+  exact ordinarySchedule (p := p) (k := quiet a) plain (entriesOf sig) bodies apart
+    (fun reg => ⟨setup reg,fun b _ ms _ => passive.pop b ms,model⟩)
+    (RecordingFrame.visits passive owners blocks)
 
 end Ordinary
 

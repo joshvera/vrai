@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 108
+# F0019 expression induction, #440 checkpoint 109
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,25 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 109, named owners and shared dispatch
+
+`Ordinary.named` reduces the shared owner rule to a missing alias
+entry at the qualified key in the input state. It proves state
+equality for a nominal declaration, a cached alias and a successful
+scalar fallback. It makes no assumption about cache hits under a
+different unit or substitution.
+
+`Ordinary.passive` and `Ordinary.shared` use the shared dispatch and
+queue rules with the paired expression policy. This route needs the
+shared `Active` invariant through setup, model lowering and blocks,
+plus the owner rule above. The visit-specific proof at checkpoint
+108 can instead use the actual registry and run without requiring
+`Active` on arbitrary input states. Its key read now uses
+`Pass.keyRun`.
+
+There are 21 open obligations. Neither route yet supplies all the
+local intervals for `SkippedWrites`.
 
 ### Checkpoint 108, completed jobs
 
