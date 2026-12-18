@@ -1195,6 +1195,16 @@ Neither the shorthand slot nor the range term is assumed. The
 audit covers 289 results. This supplies the local construction
 case for the remaining shorthand branch of `StructInputs`.
 
+## Checkpoint 55
+
+`StructInputs.record` now routes both all-explicit rows and
+construction with ordinary local shorthands and distinct declared
+names to the indexed children. The latter case uses
+`scannedLocalRow`. A control with only local shorthands closes
+the record branch without any expression child. Updates with
+shorthands and construction with nonlocal abbreviations are still
+open. The existing 289-result audit includes `scannedStruct`.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

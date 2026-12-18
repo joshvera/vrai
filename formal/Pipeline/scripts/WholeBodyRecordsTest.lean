@@ -864,6 +864,33 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   apply missing
   exact ⟨⟨rfl,_,[],id,name,_,rfl,record,.inl ⟨_,path,self,owner⟩,by simp⟩,by rw [regular]; rfl⟩
 
+-- Construction with only local shorthands needs no field expression
+-- hypothesis, even when instantiation changes the checker state.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
+    {d depth n fuel : Nat} {raw result : Check.V} {p args s w gs}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+2) b (.mk (.struct p args gs none) s)
+      w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+      (.value (.mk (.struct p args gs none) s)))
+    (smaller : SmallerValues rs Φ Γ c (d+1))
+    (shorthand : ∀ x e, (x,some e) ∉ gs)
+    (direct : ∀ {a id fs}, raw = {ty := .def_ id} → RowStart d p args b a →
+      a.types[id]!.kind = .struct fs → (fs.map (·.name)).Nodup ∧ ∀ f ∈ fs, LocalShort b f)
+    (noCtor : ∀ {a t i u}, RowStart d p args b a →
+      (Check.resolveCtorAt d p w).run a ≠ .ok (some (t,i),u)) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs none) s) τ := by
+  refine scannedStruct here selected plain fits scan smaller ⟨?_,?_⟩
+  · intro a id fs m ty start decl _ _ _ _ _
+    obtain ⟨names,locals⟩ := direct ty start decl
+    refine ⟨?_,fun bad => False.elim (bad (.inr ⟨rfl,names,fun mem _ => locals _ mem⟩))⟩
+    intro _ f g x e σ site
+    exact False.elim (shorthand x e (List.mem_of_find?_eq_some site.found))
+  · intro a t i u cs m _ _ start ctor
+    exact False.elim (noCtor start ctor)
+
 -- The general struct case can never send an update to a variant
 -- obligation. With an empty row only the smaller base term remains.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -884,7 +911,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   refine scannedStruct here selected plain fits scan smaller ⟨?_,?_⟩
   · intro a id fs m _ _ _ rows _ _ body within
     cases rows
-    refine ⟨?_,fun bad => False.elim (bad (by simp [AllExplicit]))⟩
+    refine ⟨?_,fun bad => False.elim (bad (.inl (by simp [AllExplicit])))⟩
     intro _ v check passed
     obtain ⟨term,base⟩ := child body within check passed
     refine ⟨term,base,?_,?_⟩

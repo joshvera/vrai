@@ -135,18 +135,26 @@ def IndexedRow (d depth k id : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : T
       ((∀ name, term.e ≠ .var name) →
         FieldValues d depth k Φ (Γ.extend (c.temp "base") τ) c.deeper a m fs gs)
 
-/-- Separate ordinary rows from shorthand and named payloads.
-The latter branches retain the actual constructor choice and the
-exact state after the last checker write. -/
+/-- Explicit rows need no name hypotheses. For construction with
+local abbreviations, distinct declarations identify the exact
+expectation used by each successful shorthand path. -/
+def DirectRow (b : St) (fs : List Check.Field) (gs : Entries) (base : Option SExpr) : Prop :=
+  AllExplicit gs ∨
+    (base = none ∧ (fs.map (·.name)).Nodup ∧
+      ∀ {f : Check.Field} {x}, f ∈ fs →
+        gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f)
+
+/-- Direct rows consume smaller values. Other shorthands and named
+payloads retain the actual constructor choice and final checker state. -/
 structure StructInputs (d depth n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty)
     (b : St) (p : _root_.Surface.Path) (args : List TypeExpr) (gs : Entries)
     (base : Option SExpr) (s : Span) (w : Option Check.Ty) (raw : V) (mid : St) : Prop where
   record : ∀ {a id fs m}, raw = {ty := .def_ id} → RowStart d p args b a →
     a.types[id]!.kind = .struct fs → RowChecks d fs a gs m → RowFinish d id fs gs m base mid →
     (gs.map (·.1.text)).Nodup → a.body = b.body → a.within = b.within →
-    (AllExplicit gs →
+    (DirectRow b fs gs base →
       IndexedRow d (depth-1) (n-2) id Φ Γ c τ a m mid fs gs base) ∧
-    (¬AllExplicit gs → BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ)
+    (¬DirectRow b fs gs base → BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ)
   variant : ∀ {a t i u cs m}, base = none → raw = {ty := t} → RowStart d p args b a →
     (Check.resolveCtorAt d p w).run a = .ok (some (t,i),u) →
     (Check.variantCtors t).run u = .ok (cs,u) → RowChecks d (cs.getD [])[i]!.fields u gs m →
@@ -167,12 +175,14 @@ theorem scannedStruct
   dsimp only [Expr.k] at run
   obtain ⟨construction,unique⟩ := structChecks run
   cases construction with
-  | record start decl rows finish =>
+  | @record a id fs m _ _ start decl rows finish =>
     obtain ⟨fields,short⟩ := inputs.record rfl start decl rows finish unique start.scope.1 start.scope.2
-    by_cases explicit : AllExplicit gs
+    by_cases direct : DirectRow b fs gs base
+    case neg => exact short direct
+    have supplied := fields direct
+    rcases direct with explicit | ⟨rfl,names,locals⟩
     · refine scannedExplicit here selected plain scan rfl start decl rows finish explicit ?_
       intro _ _
-      have supplied := fields explicit
       have close := closeWritten (depth := depth-1) here plain fits smaller rfl start decl finish
       cases base with
       | none =>
@@ -182,7 +192,10 @@ theorem scannedStruct
         intro v check passed
         obtain ⟨term,run,simple,computed⟩ := supplied check passed
         exact ⟨term,run,fun isVar => close (simple isVar),computed⟩
-    exact short explicit
+    cases finish with
+    | whole full =>
+      exact scannedLocalRow here selected plain fits scan smaller rfl start decl rows
+        full names locals supplied
   | variant start ctor ctors rows complete note =>
     exact inputs.variant rfl rfl start ctor ctors rows complete unique note
 
