@@ -15,7 +15,7 @@ variable {c : ScanCx} {b z : St} {v : V} {x : Expr} {s : Span} {f : Ident}
 
 /-- The continuation may depend on the inferred value. Its index
 bound begins at the receiver's exit, before any lookup or name write. -/
-theorem EndpointRegion.receiver {d} {next : V → M V}
+theorem EndpointRegion.receiver {d} {α : Type} [Index.Bound α] {v : α} {next : V → M α}
     (reg : EndpointRegion c b z)
     (run : (Check.exprAt d x none >>= next).run b = .ok (v,z))
     (later : ∀ a m, Index.Good m a → Index.Safe m (next a)) :

@@ -1077,6 +1077,23 @@ theorem endpointNestedDispatch {g m c key d b z v p ts mem a s t recv f y}
     ∃ r, BodyLimits.resolved c p.span = some r ∧ Specialized.Target r :=
   (run.value.methodArgument (.head _)).specializedTarget hc clean
 
+open _root_.Surface in
+/-- The action is a probe, while its two inputs and the later target
+are all checked values in this conditional bound. -/
+theorem endpointStepsTo {c key d b z v p a x f y loc t pos yes no blk s}
+    (run : EndpointRun c key (.mk (.if_ (.mk (.call (.mk (.path p) a)
+      [.mk none (.mk (.method x f [.mk none y]) loc),.mk none t]) pos)
+      (.mk [] yes blk) (some no)) s) d b z v)
+    (st : Check.pathText p = "steps_to") :
+    CheckedValue c x ∧ CheckedValue c y ∧ CheckedValue c t := by
+  cases run.value.conditional with
+  | last final => exact False.elim (final _ _ _ rfl)
+  | more guard _ _ =>
+    obtain ⟨_,_,_,_,eq,probe,target⟩ := guard.stepsTo st
+    cases eq
+    obtain ⟨recv,args⟩ := probe.inputs .method
+    exact ⟨(recv rfl).checked,(args (.head _)).checked,target.checked⟩
+
 /-- Scanning a range length skips the range node itself. The checker still
 records the receiver range and both integer operands. -/
 theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
@@ -1282,7 +1299,8 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``EndpointRegion.argument, ``EndpointValue.methodArgument, ``EndpointValue.methodPath,
     ``endpointMethodInputs, ``EndpointValue.namedArgument, ``EndpointValue.specializedArgument,
     ``endpointCallInputs, ``EndpointValue.specializedTarget, ``EndpointValue.namedPath,
-    ``endpointNestedDispatch,
+    ``endpointNestedDispatch, ``EndpointValue.enabled, ``EndpointValue.stepsTo,
+    ``EndpointProbe.inputs, ``EndpointProbe.resolved, ``endpointStepsTo,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
