@@ -845,6 +845,54 @@ def RouteIntervals (cx : Cx) (d : Nat) (u z : St) (t : Check.Ty)
     patBinds k.name (k.fields.map cx.patternField) (fuel+1) leaf = some (.ok binds) →
     LeafIntervals cx j a v t leaf
 
+open Guard.Observed RecordingFrame in
+/-- The remaining recording inputs live at the outer arm. For each
+charged role, account for the surrounding calls and the resolver. -/
+structure ArmIntervals (cx : Cx) (d : Nat) (u z : St) (p : _root_.Surface.Pattern) : Prop where
+  walk : WalksPatternRoles
+  outside : ∀ sp, Charged sp p →
+    Interval cx sp (BodyEntry.recordingStart cx.st) u ∧ Interval cx sp z cx.st
+  active : ∃ f : Slots.Focus, Active f u ∧ ∀ sp, Charged sp p →
+    ∀ i, i < d → ∀ path w, Walks (policy cx sp) f (Check.resolveCtorAt i path w)
+
+open Guard.Observed RecordingFrame in
+theorem ArmIntervals.route {cx : Cx} {p : _root_.Surface.Pattern} {level k binds}
+    (outer : ArmIntervals cx d u z p) (facts : ReplayAt cx u p t level) :
+    RouteIntervals cx d u z t p k binds := by
+  intro leaf j a v fuel descent _single _pick
+  obtain ⟨f,start,walks⟩ := outer.active
+  have depth := descentDepth descent
+  have frame (sp : Span) (cost : Charged sp leaf) :
+      Active f a ∧ Interval cx sp (BodyEntry.recordingStart cx.st) a ∧
+      Interval cx sp v cx.st ∧
+      ∀ path, Walks (policy cx sp) f (Check.resolveCtorAt (j+2) path (some t)) := by
+    have root := descentCharge descent cost
+    obtain ⟨first,last⟩ := outer.outside sp root
+    have resolve := walks sp root
+    obtain ⟨active,l,r⟩ := descentIntervals outer.walk resolve descent (facts.room sp) cost start
+    exact ⟨active,.seq first l,.seq r last,fun path => resolve (j+2) depth path _⟩
+  obtain ⟨kind,pos⟩ := leaf
+  cases kind <;> try exact True.intro
+  case path path =>
+    obtain ⟨active,before,later,resolve⟩ := frame pos (fun _ => Guard.Observed.patternCost _)
+    exact ⟨fun _ _ run => .seq before (bareInterval (resolve path) run active),later⟩
+  case positional path ps =>
+    intro i r m atSite
+    constructor
+    · intro sp mem
+      obtain ⟨active,before,_,resolve⟩ := frame sp (positionalCharge mem)
+      exact .seq before ((resolve path) atSite.hit active).2
+    · intro sp mem
+      exact (frame sp (positionalCharge mem)).2.2.1
+  case named path xs other =>
+    intro i r m atSite
+    constructor
+    · intro sp mem
+      obtain ⟨active,before,_,resolve⟩ := frame sp (namedCharge mem)
+      exact .seq before ((resolve path) atSite.hit active).2
+    · intro sp mem
+      exact (frame sp (namedCharge mem)).2.2.1
+
 theorem routeWrites {level ip} {p : _root_.Surface.Pattern} {binds cs} {k : Check.Ctor}
     (same : q.toCx = scanCx { c with met := none })
     (facts : ReplayAt q.toCx u p t level)
@@ -895,7 +943,7 @@ theorem leafBody {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endStat
     (row : BodyExpr.RowAt d arms t target a w p e u z hint)
     (valid : ArmIndices c.st t u z hint)
     (room : n+2 ≤ d)
-    (intervals : RouteIntervals q.toCx d u z t p k binds) :
+    (intervals : ArmIntervals q.toCx d u z p) :
     let x := if binds.isEmpty then generated "ignore" else generated "p"
     let pair := fieldLets (Φ := .empty) c ts x binds
     ∃ b, trAt n .empty (letEnv pair.1 (Δ.extend x (Front.tupTy ts))) pair.2 τ e = .ok b := by
@@ -911,7 +959,7 @@ theorem leafBody {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endStat
     exact ((valid.scrutinee row).2 id rfl).trans
       (progress.rows id (Index.Good.allocated valid.input)).symm
   obtain ⟨_,writes,exported⟩ := routeWrites (k := k) same facts run empty room
-    valid.state valid.input retained (tags.names t) table member flat found intervals
+    valid.state valid.input retained (tags.names t) table member flat found (intervals.route facts)
   exact work.install fresh after reached fields pick scan mem found row valid writes exported
 
 theorem dispatch {term : Tm .empty Γ σ}

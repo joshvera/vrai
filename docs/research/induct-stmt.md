@@ -899,6 +899,12 @@ all fields read by a successful probe, including shorthand fields.
 `bareInterval` handles a short name. A caught resolver error restores
 the entry state, so only a successful lookup contributes writes.
 
+`ArmIntervals.route` derives `RouteIntervals` from the outer arm.
+`leafBody` takes the remaining inputs there. They are the open
+traversal rule, an active focus with resolver walks, and the intervals
+before and after the entire pattern for each charged site. No caller
+has to supply an interval inside a selected alternative.
+
 `Window.push` recovers the original binding state, including the role
 write, from a singleton miss and the checked probe. `Window.fieldStep`
 installs this local at the payload index or skips a wildcard. It needs
