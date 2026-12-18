@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 490
+# F0019 expression induction, #440 checkpoint 491
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 491, Binary operators that read collection hints
+
+`binaryHint` recovers the identical unhinted checker run unless the
+operator belongs to `TypedOp` and the hint is a set or sequence.
+`binaryPending` rules out sequence hints by compatibility. The binary
+alternative in `PendingSibling` now carries the operator classification
+and a set hint. Proving preservation across the typed accumulator is
+still open. The gate checks 1,454 reports. Twelve obligations remain.
 
 ### Checkpoint 490, Match results in right operands
 

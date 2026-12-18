@@ -4093,12 +4093,71 @@ theorem guardedRefused {xs q}
   rw [visit] at bad
   contradiction
 
+/-- Only the four typed operators pass a collection hint to their
+operands. All other binary checks can use the unhinted run verbatim. -/
+theorem binaryHint {op l r t}
+    (miss : ¬ (TypedOp op ∧ Check.isSetOrSeq t = true)) :
+    Check.binaryAt d op l r (some t) s = Check.binaryAt d op l r none s := by
+  cases d with
+  | zero => rw [Check.binaryAt,Check.binaryAt]
+  | succ d =>
+    have simple : Check.defaultBinaryAt d op l r (some t) s =
+        Check.defaultBinaryAt d op l r none s := by
+      cases d with
+      | zero => rw [Check.defaultBinaryAt,Check.defaultBinaryAt]
+      | succ d =>
+        rw [Check.defaultBinaryAt.eq_def,Check.defaultBinaryAt.eq_def]
+        cases op <;> try rfl
+        all_goals
+          have off : Check.isSetOrSeq t = false := Bool.eq_false_iff.mpr fun h =>
+            miss ⟨by constructor,h⟩
+          simp only [Option.map_some,Option.map_none,Option.getD_some,Option.getD_none,off,Bool.true_and,
+            Bool.false_eq_true,↓reduceIte]
+    rw [Check.binaryAt.eq_def,Check.binaryAt.eq_def]
+    cases op <;> try rfl
+    all_goals
+      first
+      | exact simple
+      | simp only [simple]
+    all_goals
+      have off : Check.isSetOrSeq t = false := Bool.eq_false_iff.mpr fun h =>
+        miss ⟨by constructor,h⟩
+      cases d with
+      | zero => rw [Check.typedChainAt,Check.typedChainAt]
+      | succ d =>
+        rw [Check.typedChainAt.eq_def,Check.typedChainAt.eq_def]
+        simp only [Option.map_some,Option.map_none,Option.getD_some,Option.getD_none,off,
+          Bool.false_eq_true,↓reduceIte]
+
+theorem binaryPending {op l r t u}
+    (ok : Check.compatible u t = true) (need : Check.needsCoerce u t = true)
+    (depends : (Check.exprBodyAt (d+1) (.mk (.binary op l r) s) (some t)).run b ≠
+      (Check.exprBodyAt (d+1) (.mk (.binary op l r) s) none).run b) :
+    TypedOp op ∧ ∃ y, t = .set y := by
+  have both : TypedOp op ∧ Check.isSetOrSeq t = true := by
+    apply Classical.byContradiction
+    intro miss
+    apply depends
+    rw [Check.exprBodyAt.eq_def,Check.exprBodyAt.eq_def]
+    exact congrArg (fun f : Check.M V => f.run b) (binaryHint miss)
+  refine ⟨both.1,?_⟩
+  have kept := both.2
+  cases t <;> try contradiction
+  case set y => exact ⟨y,rfl⟩
+  cases u <;> try contradiction
+  rw [Check.needsCoerce.eq_def] at need
+  split at need
+  · contradiction
+  · rename_i diff
+    rw [Check.compatible.eq_def,ite_eq_right diff] at ok
+    simp [Check.narrowsToNat] at need
+    simp [Check.isInt,need] at ok
+
 /-- Remaining syntax in a hint-dependent right operand that still needs a
 conversion after its intrinsic check. -/
-def PendingSibling : _root_.Surface.ExprKind → Prop
-  | .binary ..
-  | .struct .. | .call ..
-  | .if_ .. => True
+def PendingSibling (t : Check.Ty) : _root_.Surface.ExprKind → Prop
+  | .binary op .. => TypedOp op ∧ ∃ y, t = .set y
+  | .struct .. | .call .. | .if_ .. => True
   | _ => False
 
 theorem pendingSibling {t q j k}
@@ -4106,8 +4165,10 @@ theorem pendingSibling {t q j k}
     (inner : (Check.exprInnerAt d x (some t)).run b = .ok (v,z))
     (ok : Check.compatible v.ty t = true)
     (need : Check.needsCoerce v.ty t = true)
+    (depends : (Check.exprBodyAt (d-1) x (some t)).run b ≠
+      (Check.exprBodyAt (d-1) x none).run b)
     (contextual : ¬ (IgnoresHint x ∨ NumericForm x.k))
-    (notPath : ∀ p pos, x ≠ .mk (.path p) pos) : PendingSibling x.k := by
+    (notPath : ∀ p pos, x ≠ .mk (.path p) pos) : PendingSibling t x.k := by
   have other := siblingCollection inner ok need
   cases d with
   | zero => rw [Check.exprInnerAt] at inner; contradiction
@@ -4123,6 +4184,7 @@ theorem pendingSibling {t q j k}
         | exact False.elim (contextual (.inr True.intro))
         | exact False.elim (other True.intro)
         | exact False.elim (notPath _ _ rfl)
+        | exact binaryPending ok need depends
         | refine False.elim (Bool.noConfusion (show true = false from need.symm.trans ?_))
       case setOf => exact collectExit false body
       case seqOf => exact collectExit true body
@@ -4186,7 +4248,7 @@ inductive ComparisonRest (q : BodyLimits.ScanCx) (d : Nat) (b : St) (w : Option 
       (need : Check.needsCoerce rv.ty (Check.siblingTy lv.ty) = true)
       (depends : (Check.exprBodyAt (i-2) r (some (Check.siblingTy lv.ty))).run u ≠
         (Check.exprBodyAt (i-2) r none).run u)
-      (pending : PendingSibling r.k)
+      (pending : PendingSibling (Check.siblingTy lv.ty) r.k)
       (left : PairInput q d b (.mk (.binary op l r) s) w v z l r i l lv)
       (edge : PairEdge d b (.mk (.binary op l r) s) w v z l r i u r (some (Check.siblingTy lv.ty)) rv mid)
       (right : ConstantRegion q u mid r true)
@@ -4256,7 +4318,8 @@ theorem Smaller.nonScalar {domain}
               (site.childScope (mark := q.met) (depth := q.tempDepth) input edge.interval.1)
               inner need bare
           obtain ⟨_,_,_,rhsScan⟩ := NumericComparison.scan (.inr kind) plain seen
-          have pending := pendingSibling rhsScan inner ok need contextual notPath
+          have pending := pendingSibling rhsScan inner ok need
+            (by rw [Nat.sub_sub]; exact bare) contextual notPath
           exact .inr (.sibling kind levels trace pair post other order lhs inner ok need
             bare pending left edge right good hit layouts)
         | false =>
