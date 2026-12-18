@@ -109,6 +109,52 @@ theorem fourOperands {c : BodyLimits.ScanCx} {g m cut d n}
           | last => exact hy
     exact form.term hc child visitOk
 
+/- Either side of a range in a later let can contain the skipped node.
+The body, selection and check supply its entire setup history. -/
+open _root_.Surface BodyHistory BodyHistory.Slots in
+theorem beforeAnnotation {g m st} {hist : History g m st} {rs : BodyLimits.RequestRoots st}
+    {u f xs tail loc pat value sp lo hi inc ann op l r s t d b z low high}
+    (p : Phases hist) (selected : BodyLimits.roots st = .ok rs)
+    (mem : f ∈ sourceFns st u) (regular : Pass.formulaClass f = none)
+    (body : f.body = .mk xs tail loc)
+    (stmt : _root_.Surface.Stmt.let_ pat (some (.mk (.range lo hi inc) ann)) value sp ∈ xs)
+    (prior : Accumulator op l t) (kind : IntegerOp op)
+    (side : _root_.Surface.Expr.mk (.binary op l r) s ∈ [lo,hi])
+    (valid : Index.State (Index.extent b) b)
+    (run : (Check.tyAt (d+2) (.mk (.range lo hi inc) ann)).run b = .ok (.range low high,z)) :
+    PrefixEmpty p.declared u t :=
+  (PrefixEmpty.body p selected mem regular
+    ((prior.range kind valid side run).letCost body stmt)).2
+
+/- The two skipped nodes of the preceding example need no table
+hypotheses when the chain is the checked assignment of a constant. -/
+open _root_.Surface BodyLimits.Failure in
+theorem assignedFour {c : BodyLimits.ScanCx} {g m cut d n k row}
+    {rs : BodyLimits.RequestRoots c.st}
+    {op : _root_.Surface.BinaryOp} {y z w : SExpr} {i p a b s}
+    (kind : IntegerOp op) (hc : Check.checkModel g m true = .ok c.st)
+    (selected : BodyLimits.roots c.st = .ok rs)
+    (found : c.st.consts.get? k = some row) (unit : c.unit = row.valueUnit)
+    (assigned : row.value = some (.mk (.binary op
+      (.mk (.binary op (.mk (.binary op (.mk (.int i) p) y) a) z) b) w) s))
+    (hy : SignedBound y) (hz : SignedBound z) (hw : SignedBound w)
+    (seen : IntegerVisit c cut (.mk (.binary op
+      (.mk (.binary op (.mk (.binary op (.mk (.int i) p) y) a) z) b) w) s))
+    (ok : visit d c n (.value (.mk (.binary op
+      (.mk (.binary op (.mk (.binary op (.mk (.int i) p) y) a) z) b) w) s)) = .ok ()) :
+    IntegerTerm c n (.mk (.binary op
+      (.mk (.binary op (.mk (.binary op (.mk (.int i) p) y) a) z) b) w) s) := by
+  refine fourOperands kind hc hy hz hw ?_ seen ok
+  intro sp mem
+  have prior : Accumulator op (.mk (.binary op (.mk (.binary op (.mk (.int i) p) y) a) z) b) sp := by
+    simp only [List.mem_cons,List.not_mem_nil,or_false] at mem
+    rcases mem with rfl | rfl
+    · exact .earlier .here
+    · exact .here
+  rw [unit]
+  obtain ⟨plain,special⟩ := prior.constant kind hc selected found assigned
+  exact ⟨plain,fun _ => special _⟩
+
 open _root_.Surface in
 #eval show IO Unit from do
   for owner in ([none,some "G<Int>::make"] : List (Option String)) do
@@ -3315,6 +3361,10 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Skipped.lower, ``Skipped.upper, ``Accumulator.range,
     ``SkippedType.keyedAt, ``SkippedType.ordinaryAt, ``SkippedType.absent,
     ``EndpointRun.skippedKeyed, ``IntegerOp.Root.unwritten,
+    ``PrefixEmpty.read, ``PrefixEmpty.ofPlain, ``PrefixEmpty.body, ``SkippedType.letCost,
+    ``Early.scheduled, ``Early.passes, ``Early.Passes.initial, ``Early.Passes.metadata,
+    ``Early.Passes.writer, ``Early.declarationCases, ``ConstantRows.Visit.skipped,
+    ``Accumulator.constant, ``assignedFour, ``beforeAnnotation,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,
