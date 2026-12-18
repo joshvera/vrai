@@ -954,6 +954,74 @@ open _root_.Surface in
       throw <| IO.userError "conditional closing lost a conflicting branch observation"
   IO.println "Checked branch inference and scoped bindings in both endpoint tables"
 
+open _root_.Surface in
+/-- Even with an or-pattern first and a later inference seed, both
+source arms keep their own visits through the enclosing index. -/
+theorem endpointMatchInputs {c key d b z v x ps p y q r a h s i loc}
+    (run : EndpointRun c key (.mk (.index (.mk (.match_ x
+      [.mk (.mk (.or ps) p) y q,.mk r a h]) s) i) loc) d b z v) :
+    CheckedValue c x ∧ CheckedValue c y ∧ CheckedValue c a := by
+  obtain ⟨input,arms⟩ := run.value.indexPair.1.matching
+  exact ⟨input.checked,(arms (.head _)).checked,(arms (.tail _ (.head _))).checked⟩
+
+open _root_.Surface in
+/-- A match on two scalar alternatives cannot stop at a missing
+constructor, including after a later narrowing of the scrutinee. -/
+theorem endpointScalarArms {c d z i j a b s t u v e f}
+    (gap : EndpointPatternGap c d [.mk (.mk (.or [.mk (.int i) a,.mk (.int j) b]) s) e t,
+      .mk (.mk .wild u) f v] z) : False := by
+  obtain ⟨_,_,_,_,hit,_,miss⟩ := gap
+  rcases List.mem_cons.mp hit with eq | later
+  · cases eq
+    apply miss
+    apply ArmPlan.AlternativesKnown.or
+    intro pat mem q alt
+    rcases List.mem_cons.mp mem with rfl | last
+    · cases alt; exact PatternKnown.simple rfl
+    obtain rfl := List.mem_singleton.mp last
+    cases alt; exact PatternKnown.simple rfl
+  obtain eq := List.mem_singleton.mp later
+  cases eq
+  apply miss
+  intro pat alt
+  cases alt; exact PatternKnown.simple rfl
+
+open _root_.Surface in
+#eval show IO Unit from do
+  -- (match 7 { 0 | 1 => [], y => [y] })[0]
+  let src := _root_.Surface.Expr.mk (.int 7) ⟨7,8⟩
+  let empty := _root_.Surface.Expr.mk (.seq []) ⟨20,22⟩
+  let read := _root_.Surface.Expr.mk (.path ⟨[⟨"y",30,31⟩],⟨30,31⟩⟩) ⟨30,31⟩
+  let seed := _root_.Surface.Expr.mk (.seq [read]) ⟨29,32⟩
+  let arms : List _root_.Surface.Arm := [
+    .mk (.mk (.or [.mk (.int 0) ⟨11,12⟩,.mk (.int 1) ⟨15,16⟩]) ⟨11,16⟩) empty ⟨11,22⟩,
+    .mk (.mk (.path ⟨[⟨"y",24,25⟩],⟨24,25⟩⟩) ⟨24,25⟩) seed ⟨24,32⟩]
+  let xs := _root_.Surface.Expr.mk (.match_ src arms) ⟨1,34⟩
+  let bound := _root_.Surface.Expr.mk (.index xs (.mk (.int 0) ⟨36,37⟩)) ⟨0,38⟩
+  for owner in ([none,some "G<Int>::make"] : List (Option String)) do
+    let st : Check.St := { units := #[default], model := default, record := true,
+                           inMono := owner.isSome, within := owner }
+    let .ok (some 1,_) := ((List.range 2).findM? (ValueArms.infer (ValueArms.plain arms))).run st
+      | throw <| IO.userError "the second arm must supply the sequence type"
+    let (key,z) ← IO.ofExcept (((Check.boundConstAt checkDepth bound false).run st).mapError (·.msg))
+    for (sp,ty) in [(src.sp,Check.Ty.int),(empty.sp,.seq .int),(seed.sp,.seq .int),
+        (read.sp,.int),(xs.sp,.seq .int),(bound.sp,.int)] do
+      unless BodyHistory.Index.cells z owner (0,sp.lo,sp.hi) == (some ty,false) do
+        throw <| IO.userError s!"missing or conflicting match slot at {sp.lo}..{sp.hi}"
+    let .ok (none,_) := (Check.lookup "y").run z
+      | throw <| IO.userError "match-local binding escaped the endpoint"
+    let scan := fun state => BodyLimits.Failure.visit 32
+      (endpoint { st := state, unit := 0, fn := "run", source := Thunk.mk fun _ => some state } key 0)
+      64 (.value bound)
+    let .ok () := scan z | throw <| IO.userError "recorded endpoint match failed to scan"
+    let missing := match owner with
+      | none => {z with tyAt := z.tyAt.erase (0,7,8)}
+      | some k => {z with monoTy := z.monoTy.erase (k,0,7,8)}
+    let .error problem := scan missing | throw <| IO.userError "missing scrutinee escaped detection"
+    unless problem.kind == .missingRecord && problem.span == src.sp do
+      throw <| IO.userError "wrong missing-scrutinee diagnostic"
+  IO.println "Checked ordered match inference and scrutinee deletion in both endpoint tables"
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -1141,6 +1209,10 @@ open _root_.Surface in
     ``EndpointValue.block, ``Conditions.Closing.trail, ``Conditions.Part.growth,
     ``Conditions.Visits.trail, ``EndpointRegion.part, ``EndpointValue.conditional,
     ``EndpointValue.branchPath, ``endpointScopedLets, ``endpointElseIf, ``endpointBranchPath,
+    ``StatementSlot.cleanBeforeMissing, ``StatementSlot.scrutineeSite,
+    ``ValueArms.Steps.endpoints, ``EndpointRegion.matchVisits, ``EndpointValue.matching,
+    ``EndpointRegion.inferredType, ``PatternKnown.narrowed, ``EndpointPatternGap.excludes,
+    ``EndpointRegion.matchGap, ``EndpointValue.matchPath, ``endpointMatchInputs, ``endpointScalarArms,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
