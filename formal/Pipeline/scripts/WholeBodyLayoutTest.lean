@@ -335,6 +335,43 @@ open _root_.Surface in
   unless clash.resClash.contains (none,0,32,34) do
     throw <| IO.userError "a conflicting return call silently replaced the original name"
   IO.println "Checked ordinary names and conflicting writes on repeated header checks"
+  let app (name : String) (ts : List _root_.Surface.TypeExpr) : _root_.Surface.TypeExpr :=
+    .mk (.path ⟨[⟨name,100,105⟩],⟨100,105⟩⟩ ts) ⟨100,179⟩
+  let wrap : _root_.Surface.TypeItem :=
+    ⟨⟨"Wrap",190,194⟩,[⟨"T",195,196⟩],.alias (named "T" 200),⟨185,201⟩⟩
+  let nested (first : _root_.Surface.TypeExpr) :=
+    app "Map" [first,app "Wrap" [.mk (.tuple [app "Option" [intrinsic 120],second]) ⟨110,178⟩]]
+  let source (first : _root_.Surface.TypeExpr) :=
+    headers [.type wrap,.fn lo,.fn {row with ret := nested first}]
+  let src := source bounds
+  let .ok () := BodyLimits.checkSpans src
+    | throw <| IO.userError "nested header sites should be distinct"
+  let (_,cold) ← IO.ofExcept (Check.declareCallables.run
+    {src with genericTypes := src.genericTypes.insert "Wrap" (wrap,0)} |>.mapError (·.msg))
+  let some (.fn [] (.map (.range left _) (.tuple [.option (.range middle _),.range right _]))) :=
+      cold.callables.get? "row" | throw <| IO.userError "unexpected nested result signature"
+  unless left == right && middle != left && !cold.monoTypes.isEmpty do
+    throw <| IO.userError "nested header failed to share the call key or cache Wrap"
+  let (_,warm) ← IO.ofExcept ((Check.ty (nested bounds)).run cold |>.mapError (·.msg))
+  for state in [cold,warm] do
+    let some (.fn "lo") := state.resAt.get? (0,32,34)
+      | throw <| IO.userError "missing Map key call"
+    let some (.fn "lo") := state.resAt.get? (0,62,64)
+      | throw <| IO.userError "missing later tuple sibling call"
+    unless (state.resAt.get? (0,127,130)).isNone do
+      throw <| IO.userError "nested builtin inherited a sibling name"
+  let aliasRef := Expr.mk (.path ⟨[⟨"lo",127,130⟩],⟨127,130⟩⟩) ⟨127,130⟩
+  let collision := source (.mk (.range (.mk (.call aliasRef []) ⟨32,36⟩)
+    (.mk (.int 4) ⟨39,40⟩) true) ⟨32,40⟩)
+  let (_,aliased) ← IO.ofExcept (Check.declareCallables.run
+    {collision with genericTypes := collision.genericTypes.insert "Wrap" (wrap,0)} |>.mapError (·.msg))
+  let some (.fn "lo") := aliased.resAt.get? (0,127,130)
+    | throw <| IO.userError "sibling mutation failed to reach the builtin name"
+  if aliased.resClash.contains (none,0,127,130) then
+    throw <| IO.userError "sibling mutation should be silent at the builtin"
+  let .error (.alias 0 (.resolution,127,130)) := BodyLimits.checkSpans collision
+    | throw <| IO.userError "accepted a sibling call at the nested builtin's name"
+  IO.println "Checked nested header names through cold and cached type arguments and a sibling alias"
 
 /-- Neither endpoint can be missing under a variant and a map. The
 empty first row is skipped by the generated state predicate. -/
@@ -1514,6 +1551,15 @@ theorem assignedRangeMembers {g m key before after pat x loc tail outer s site
   · rw [show (endpoint c l row.valueUnit).key = "" from left]; split <;> rfl
   rw [show (endpoint c r row.valueUnit).key = "" from right]; split <;> rfl
 
+open _root_.Surface NamedDispatch.HeaderName in
+/-- Exercise the nested visit proof on the same path as the executable
+control, including the generic argument and the later tuple sibling. -/
+theorem nestedHeaderPath {x y range : _root_.Surface.TypeExpr} {p q r outer mid pair inner} :
+    Nested range (.mk (.path p [x,.mk (.path q [
+      .mk (.tuple [.mk (.path r [range]) inner,y]) pair]) mid]) outer) :=
+  .child .path (.tail _ (.head _)) (.child .path (.head _)
+    (.child .tuple (.head _) (.child .path (.head _) .here)))
+
 open _root_.Surface NamedDispatch in
 /-- After registration and a second annotation check the first
 ordinary name comes from one of the actual type visits. -/
@@ -1933,6 +1979,12 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.HeaderName.Segment.parameters, ``NamedDispatch.HeaderName.Segment.header,
     ``NamedDispatch.HeaderName.Segment.walk, ``NamedDispatch.HeaderName.Segment.register,
     ``NamedDispatch.HeaderName.Segment.origin, ``NamedDispatch.HeaderName.Source.preserve,
+    ``NamedDispatch.HeaderName.Children.tuple, ``NamedDispatch.HeaderName.Children.generic,
+    ``NamedDispatch.HeaderName.Children.path, ``NamedDispatch.HeaderName.Wrapper.sites,
+    ``NamedDispatch.HeaderName.Wrapper.children, ``NamedDispatch.HeaderName.Wrapper.focus,
+    ``NamedDispatch.HeaderName.Nested.visit, ``NamedDispatch.HeaderName.Nested.range,
+    ``NamedDispatch.HeaderName.Nested.header, ``NamedDispatch.HeaderName.Nested.letBounds,
+    ``NamedDispatch.HeaderName.Nested.assignmentBounds, ``nestedHeaderPath,
     ``headerReplay, ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds,
     ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,
