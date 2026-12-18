@@ -857,6 +857,34 @@ theorem predicateVisitFallback {g : Graph} {model : String} {st b : Check.St}
   rw [ordinary,mono,miss,prior]
   rfl
 
+/-- Opening an instance installs its substitution. Neither table
+needs a law about named owners for this job. -/
+theorem instanceVisitLookup {g : Graph} {model : String} {st b z s : Check.St}
+    {w : BodyHistory.History g model st} {j : Nat} {q : BodyHistory.Block}
+    {mb : Check.Pending} {xs : List SStmt} {tail : SExpr} {sp pos : Span} {c : Cx}
+    (visit : BodyHistory.At w j q)
+    (hit : w.visits[j]? = some ⟨.instanceOf mb,b,z⟩)
+    (mode : q.sig.action = true) (body : q.item.body = .mk xs tail sp)
+    (entered : Check.enter.run q.start = .ok ((),s))
+    (heads : ∀ stmt ∈ xs, LiteralStep stmt) (last : LiteralCheck tail) :
+    ({ c with st := z } : Cx).wantAtRec c.unit pos =
+      ({ c with st := b } : Cx).wantAtRec c.unit pos := by
+  have block := visit.position
+  rw [hit] at block
+  obtain ⟨one,two⟩ := visitStartTables (v := ⟨.instanceOf mb,b,z⟩) block (by trivial)
+  obtain ⟨ordinary,mono⟩ := literalVisitTables visit hit (.inl mode) body entered
+    (by rw [ite_eq_left mode]; exact ⟨heads,fun _ _ => .value last⟩)
+  have first : z.wantAt = b.wantAt := ordinary.trans one
+  have second : z.monoWant = b.monoWant := mono.trans two
+  simp only [Cx.wantAtRec,first,second]
+
+/-- A free function needs no owner law at entry either. -/
+theorem freeVisitStart {u : Nat} {f : _root_.Surface.FnItem} {b z : Check.St}
+    {q : BodyHistory.Block}
+    (hit : BodyHistory.blockAt ⟨.ordinary u (none,none,f),b,z⟩ = some q) :
+    q.start.wantAt = b.wantAt ∧ q.start.monoWant = b.monoWant :=
+  visitStartTables hit (by trivial)
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -2335,6 +2363,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``visitStartTables, ``instanceVisitLookup, ``freeVisitStart,
     ``literalVisitTables, ``literalEntryTables, ``committedGuardAbsence, ``predicateVisitFallback,
     ``checkedProbeTables, ``matchingGuardTables,
     ``drawAfterBinding,

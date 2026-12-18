@@ -1,5 +1,20 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 66, coercion tables before scope entry
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+proves `visitStartTables` from the job key, owner resolution and
+parameter installation. The `OwnerTables` obligation is specific to
+ordinary methods whose named owner is resolved in the local unit.
+No claim about alias or constant caches is needed for a free function
+or for an instance job, which carries its owner.
+
+The [entry controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+check free function entry and carry a lookup across a complete literal
+instance action, including its substitution. Named owners and writes
+elsewhere in the schedule remain open. The audits cover 355 local and
+four integration results.
+
 ## Checkpoint 65, committed visit outputs
 
 [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)

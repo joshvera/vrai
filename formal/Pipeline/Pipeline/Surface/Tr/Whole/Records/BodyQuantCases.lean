@@ -444,6 +444,73 @@ theorem literalEntryTables {act : Bool} {r : BodyLimits.Root} {sp : Span}
   cases entered
   exact equal
 
+/-- Only an ordinary method with a named owner needs a separate lookup
+law here. Its type resolution runs in the job's unit and can follow
+aliases. Instance jobs already carry the resolved owner. -/
+def OwnerTables : BodyHistory.Visit → Prop
+  | ⟨.ordinary u (some name,_,_),s,_⟩ =>
+    ∀ t z, (Check.namedType name).run {s with cur := u} = .ok (t,z) →
+      z.wantAt = s.wantAt ∧ z.monoWant = s.monoWant
+  | _ => True
+
+private theorem keyState {j : Job} {key : String}
+    (run : j.key.run b = .ok (key,z)) : z = b := by
+  cases j with
+  | ordinary u hdr =>
+    obtain ⟨owner,iface,f⟩ := hdr
+    have read := Pass.keyRun b (owner,iface,f)
+    change (Check.callableKey owner f iface).run b = _ at read run
+    rw [read] at run
+    cases run
+    rfl
+  | instanceOf => cases run; rfl
+
+private theorem ownerTablesAt {owner} (law : OwnerTables v)
+    (run : v.job.owner.run (v.job.localState v.before) = .ok (owner,z)) :
+    z.wantAt = v.before.wantAt ∧ z.monoWant = v.before.monoWant := by
+  obtain ⟨job,s,_⟩ := v
+  cases job with
+  | instanceOf => cases run; exact ⟨rfl,rfl⟩
+  | ordinary u hdr =>
+    obtain ⟨name,iface,f⟩ := hdr
+    cases name with
+    | none => cases run; exact ⟨rfl,rfl⟩
+    | some name =>
+      change ((some name).mapM Check.namedType).run {s with cur := u} = .ok (owner,z) at run
+      rw [Option.mapM_some,← bind_pure_comp] at run
+      obtain ⟨_,_,ty,done⟩ := bindRun run
+      cases done
+      exact law _ _ ty
+
+/-- The exact dispatch and parameter checks leave only owner resolution
+between the input to the job and the input to the selected block. -/
+theorem visitStartTables (hit : blockAt v = some q) (owner : OwnerTables v) :
+    q.start.wantAt = v.before.wantAt ∧ q.start.monoWant = v.before.monoWant := by
+  unfold blockAt lookup at hit
+  cases key : v.job.key.run (v.job.localState v.before) with
+  | error => rw [key] at hit; contradiction
+  | ok pair =>
+    obtain ⟨k,s⟩ := pair
+    simp only [key,okBind] at hit
+    obtain rfl := keyState key
+    cases found : signature ((v.job.localState v.before).callables.get? k) with
+    | none => rw [found] at hit; contradiction
+    | some sig =>
+      rw [found] at hit
+      change (enter v.job k sig (v.job.localState v.before)).toOption = some q at hit
+      cases call : enter v.job k sig (v.job.localState v.before) with
+      | error => rw [call] at hit; contradiction
+      | ok p =>
+        rw [call] at hit
+        cases hit
+        unfold enter at call
+        obtain ⟨⟨_,_⟩,read,rest⟩ := bindResult call
+        obtain ⟨⟨_,_⟩,params,done⟩ := bindResult rest
+        cases done
+        cases parametersUnchanged params
+        have same := ownerTablesAt owner read
+        cases v.job <;> exact same
+
 end VisitTables
 
 /-- Protect a particular expression write through the actual
