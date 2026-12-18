@@ -202,6 +202,18 @@ inductive DirectParent (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat) :
       (pos : RowPosition d b ps (mapWants w).1 (mapWants w).2 j a e t)
       (same : BodyStmt.caller c = BodyStmt.caller outer) :
       DirectParent rs c d a e t
+  | ifThen {outer b ss tail p sp w start n a e t k test other u hint y}
+      (parent : ValuePath rs outer (d+5) start
+        (.mk (.if_ test (.mk ss tail p) (some other)) sp) w (n+1))
+      (first : IfFirst (d+1) start w test (.mk ss tail p) other u hint y)
+      (enter : Check.enter.run u = .ok ((),b))
+      (pos : NameVisit d tail hint outer b ss (n-1) c a e t k) :
+      DirectParent rs c d a e t
+  | blockChild {outer b ss tail p sp w start n a e t k}
+      (parent : ValuePath rs outer (d+4) start (.mk (.block (.mk ss tail p)) sp) w (n+1))
+      (enter : Check.enter.run start = .ok ((),b))
+      (pos : NameVisit d tail w outer b ss n c a e t k) :
+      DirectParent rs c d a e t
   | terminalElse {e yes other sp w n b u hint y a t result}
       (parent : ValuePath rs c (d+4) b (.mk (.if_ e yes (some other)) sp) w n)
       (first : IfFirst d b w e yes other u hint y) (stop : FinalElse other)
@@ -1099,17 +1111,18 @@ private theorem laterRow {i : Nat} (ok : Good k rows) :
   exact Good.arrayBang ok ⟨.inl rfl,.inr rfl⟩
 
 theorem IfSeed.beforeGuard (seed : IfSeed d b w (#[(e,yes)] ++ rows) last a hint)
-    (head : Good k yes) (more : Good k rows) (final : Good k (ifElse last))
+    (more : Good k rows) (final : Good k (ifElse last))
     (h : State k b) : State k a := by
   cases seed with
   | direct => exact h
-  | @search pick _ _ _ _ _ start =>
+  | @search pick _ _ probe _ choice start =>
     cases pick with
     | some i =>
+      have later := IfSeed.laterIndex probe choice
       obtain ⟨_,_,early,_⟩ := start
       have ok : Good k (#[(e,yes)] ++ rows)[i]!.2 := by
         cases i with
-        | zero => simpa [getElem!_def,← Array.getElem?_toList] using head
+        | zero => omega
         | succ j => exact (laterRow (i := j) more).2
       exact ((Slots.step d).blockAt _ _ ok h early).1
     | none =>
@@ -1149,16 +1162,34 @@ private theorem afterTest {i is acc out}
     | cases rest; assumption
     | exact next (by assumption) rest
 
+private theorem afterIfRows {acc prior}
+    (run : (complete d (#[(e,yes)] ++ rows) sites last acc prior).run b = .ok (v,z))
+    (stamps : Good k sites) (final : Good k last)
+    (keep : ∀ {out s}, (loop d (#[(e,yes)] ++ rows)
+      (0 :: (List.range rows.size).map Nat.succ) acc).run b = .ok (out,s) → State k s) :
+    State k z := by
+  unfold complete at run
+  obtain ⟨_,_,steps,rest⟩ := bindRun run
+  rw [Array.size_append,show #[(e,yes)].size = 1 from rfl,Nat.add_comm,
+    List.range_succ_eq_map] at steps
+  have held := keep steps
+  cases prior with
+  | none =>
+    obtain ⟨_,_,alt,finish⟩ := bindRun rest
+    exact (closeSafe stamps ((Slots.step d).exprAt _ _ final held alt).1 finish).1
+  | some =>
+    obtain ⟨_,_,alt,finish⟩ := bindRun rest
+    cases alt
+    exact (closeSafe stamps held finish).1
+
 theorem afterGuardSlot {acc prior y}
     (run : (complete d (#[(e,yes)] ++ rows) sites last acc prior).run b = .ok (v,z))
     (guard : (Check.exprAt d e (some .bool)).run b = .ok (y,a)) (saved : State k a)
     (head : Good k yes) (more : Good k rows) (stamps : Good k sites)
     (final : Good k last) : State k z := by
-  unfold complete at run
-  obtain ⟨_,_,steps,rest⟩ := bindRun run
-  rw [Array.size_append,show #[(e,yes)].size = 1 from rfl,Nat.add_comm,
-    List.range_succ_eq_map] at steps
-  have held := afterTest (k := k) steps (by
+  refine afterIfRows run stamps final ?_
+  intro out post steps
+  exact afterTest (k := k) steps (by
     intro v m first
     have same : (#[(e,yes)] ++ rows)[0]! = (e,yes) := by simp [getElem!_def,← Array.getElem?_toList]
     rw [same] at first
@@ -1169,14 +1200,45 @@ theorem afterGuardSlot {acc prior y}
     intro j hit
     obtain ⟨_,_,rfl⟩ := List.mem_map.mp hit
     exact laterRow more)
-  cases prior with
-  | none =>
-    obtain ⟨_,_,alt,finish⟩ := bindRun rest
-    exact (closeSafe stamps ((Slots.step d).exprAt _ _ final held alt).1 finish).1
-  | some =>
-    obtain ⟨_,_,alt,finish⟩ := bindRun rest
-    cases alt
-    exact (closeSafe stamps held finish).1
+
+/-- The first block is still pending after inference. Once it runs,
+every remaining index denotes a later row, even in a flattened chain. -/
+theorem afterThenSlot {first vs prior y r m}
+    (run : (complete d (#[(e,yes)] ++ rows) sites last (hint,first,vs) prior).run b = .ok (v,z))
+    (empty : vs[0]! = none)
+    (guard : (Check.exprAt d e (some .bool)).run b = .ok (r,u))
+    (block : (Check.blockAt d yes hint).run u = .ok (y,m))
+    (saved : State k m) (more : Good k rows) (stamps : Good k sites)
+    (final : Good k last) : State k z := by
+  refine afterIfRows run stamps final ?_
+  intro out post steps
+  rw [BodyLayout.Conditions.loop,List.forIn_cons] at steps
+  obtain ⟨_,_,row,rest⟩ := bindRun steps
+  obtain ⟨_,_,test,branch⟩ := bindRun row
+  have same : (#[(e,yes)] ++ rows)[0]! = (e,yes) := by simp [getElem!_def,← Array.getElem?_toList]
+  rw [same] at test
+  change (Check.exprAt d e (some .bool)).run b = _ at test
+  rw [guard] at test
+  cases test
+  rw [empty,Option.isNone_none,ite_eq_left rfl] at branch
+  obtain ⟨_,_,checked,done⟩ := bindRun branch
+  rw [same] at checked
+  change (Check.blockAt d yes hint).run u = _ at checked
+  rw [block] at checked
+  cases checked
+  have later {acc} (tail : (loop d (#[(e,yes)] ++ rows)
+      ((List.range rows.size).map Nat.succ) acc).run m = .ok (out,post)) : State k post := by
+    generalize List.range rows.size = is at tail
+    cases is with
+    | nil => cases tail; exact saved
+    | cons j js =>
+      rw [List.map_cons] at tail
+      have ok := laterRow (e := e) (yes := yes) (i := j) more
+      refine afterTest tail (fun h => ((Slots.step d).exprAt _ _ ok.1 saved h).1) ok.2 ?_
+      intro i mem
+      obtain ⟨_,_,rfl⟩ := List.mem_map.mp mem
+      exact laterRow more
+  split at done <;> cases done <;> exact later rest
 
 /-- Anchor the first guard at the state left by the actual inference
 seed. The saved slot may belong to a descendant of the guard. -/
@@ -1203,8 +1265,8 @@ theorem Anchored.ifGuard
       Good k yes ∧ Good k rows ∧ Good k sites ∧ Good k (ifElse last) := by
     rw [← same] at head more
     exact ⟨child.block (d := n) fun _ => head,chain.away more⟩
-  obtain ⟨yesPre,rowsPre,_,lastPre⟩ := clear (k := focus m f.sp) rfl
-  have ready := seed.beforeGuard yesPre rowsPre lastPre h
+  obtain ⟨_,rowsPre,_,lastPre⟩ := clear (k := focus m f.sp) rfl
+  have ready := seed.beforeGuard rowsPre lastPre h
   obtain ⟨saved,snap⟩ := slot.keep ready (flag.trans active) paid guard
   obtain ⟨yesPost,rowsPost,stamps,lastPost⟩ := clear (k := save (focus m f.sp) post) rfl
   exact ⟨afterGuardSlot rest guard saved yesPost rowsPost stamps lastPost,snap⟩
@@ -1497,6 +1559,96 @@ theorem NameVisit.keep {i m} (pos : NameVisit d tail w c b ss n cx a e t k)
     obtain ⟨front,back⟩ := room.split growsStmt (pos.cost slot i)
     exact ih slot (afterBinding head (front.none growsStmt) h) back rest onChild
 
+variable {start : St} {p : Span}
+
+private theorem enteredValues (enter : Check.enter.run start = .ok ((),b))
+    (run : (Check.blockAt (d+1) (.mk ss tail p) w).run start = .ok (v,z)) :
+    ∃ y s, (BodyStmt.values d w ss tail).run b = .ok (y,s) ∧
+      Check.leave.run s = .ok ((),z) := by
+  rw [BodyStmt.blockRun] at run
+  obtain ⟨_,_,entered,loop,exit⟩ := scopeRun run
+  rw [enter] at entered
+  cases entered
+  obtain ⟨_,_,values,last⟩ := bindRun loop
+  cases last
+  exact ⟨_,_,values,exit⟩
+
+theorem NameVisit.blockCost (pos : NameVisit d tail w c b ss n cx a e t k)
+    (slot : Nested d a e t x u) (i : Nat) :
+    Cost x.sp (BodyLimits.Occurrence.visit i (.block (.mk ss tail p))) 1 := by
+  cases i with
+  | zero => intro _ _ bad; contradiction
+  | succ i => rw [blockSites]; exact pos.cost slot i
+
+theorem NameVisit.blockKeep {i m} (pos : NameVisit d tail w c b ss n cx a e t k)
+    (enter : Check.enter.run start = .ok ((),b)) (slot : Nested d a e t x u)
+    (h : State (focus m x.sp) start) (active : start.record = true)
+    (room : Room x.sp (BodyLimits.Occurrence.visit i (.block (.mk ss tail p))) 1)
+    (run : (Check.blockAt (d+1) (.mk ss tail p) w).run start = .ok (v,z)) :
+    State (save (focus m x.sp) u) z ∧ Snapshot (focus m x.sp) u := by
+  obtain ⟨_,_,values,exit⟩ := enteredValues enter run
+  cases i with
+  | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+  | succ i =>
+    rw [blockSites] at room
+    have flag := (Pass.Safe.enter.progress (b := true) enter).record.trans active
+    obtain ⟨saved,snap⟩ := pos.keep (i := i) slot (Safe.enter h enter).1 flag room values
+    exact ⟨(Safe.leave saved exit).1,snap⟩
+
+theorem Anchored.blockChild
+    (parent : Anchored rs c (d+4) start (.mk (.block (.mk ss tail p)) sp) w)
+    (enter : Check.enter.run start = .ok ((),b))
+    (pos : NameVisit d tail w c b ss n cx a e t k) : Enclosed rs cx d a e t := by
+  refine Enclosed.scope (parent.descend ?_ ?_) pos.sameCaller
+  · intro _ _ body
+    rw [Check.exprBodyAt.eq_def] at body
+    simp only [_root_.Surface.Expr.k] at body
+    obtain ⟨_,_,values,_⟩ := enteredValues enter body
+    exact pos.checked values
+  intro full f post slot
+  apply encloseEither full (sites := fun i => BodyLimits.Occurrence.visit i (.block (.mk ss tail p)))
+    (by rintro (_|i) s out miss <;> cases miss <;> rfl) (fun _ => rfl) (pos.blockCost slot)
+  intro i m y out h active room body
+  rw [Check.exprBodyAt.eq_def] at body
+  simp only [_root_.Surface.Expr.k] at body
+  exact pos.blockKeep enter slot h active room body
+
+/-- The first then-block has its own lexical scope. The checker can
+seed a later branch before the guard, but never this block. -/
+theorem Anchored.ifThen {test other hint y}
+    (parent : Anchored rs c (d+5) start
+      (.mk (.if_ test (.mk ss tail p) (some other)) sp) w)
+    (first : IfFirst (d+1) start w test (.mk ss tail p) other u hint y)
+    (enter : Check.enter.run u = .ok ((),b))
+    (pos : NameVisit d tail hint c b ss n cx a e t k) : Enclosed rs cx d a e t := by
+  have flag := first.preserves.2.2.2.1
+  obtain ⟨_,_,_,⟨rows,sites,last,chain,seed⟩,guard,block⟩ := first
+  obtain ⟨_,_,values,_⟩ := enteredValues enter block
+  refine Enclosed.scope (parent.descend (fun _ => pos.checked values) ?_) pos.sameCaller
+  intro full f post slot
+  apply encloseEither full (sites := fun i => do
+      BodyLimits.Occurrence.visit i (.expr test)
+      BodyLimits.Occurrence.visit i (.block (.mk ss tail p))
+      BodyLimits.Occurrence.visit i (.expr other))
+    (by rintro (_|i) s out miss <;> cases miss <;> rfl) (fun _ => rfl)
+    (fun i => Cost.seq growsVisit (Cost.seq (pos.blockCost slot i) growsVisit))
+  intro i m r endState h active room body
+  obtain ⟨_,_,_,rest,empty,_⟩ := chain.resume seed body
+  obtain ⟨testRoom,branches⟩ := room.split growsVisit (Cost.seq (pos.blockCost slot i) growsVisit)
+  obtain ⟨paid,more⟩ := branches.split (pos.blockCost slot i) growsVisit
+  have clear {q : Focus} (same : q.key.span = f.sp) :
+      Good q rows ∧ Good q sites ∧ Good q (ifElse last) := by
+    have away := more.none growsVisit
+    rw [← same] at away
+    exact chain.away away
+  obtain ⟨rowsPre,_,lastPre⟩ := clear (q := focus m f.sp) rfl
+  have ready := seed.beforeGuard rowsPre lastPre h
+  have ok : Good (focus m f.sp) test := child.expr (d := i) fun _ => testRoom.none growsVisit
+  have pre := ((Slots.step (d+1)).exprAt _ _ ok ready guard).1
+  obtain ⟨saved,snap⟩ := pos.blockKeep enter slot pre (flag.trans active) paid block
+  obtain ⟨rowsPost,stamps,lastPost⟩ := clear (q := save (focus m f.sp) post) rfl
+  exact ⟨afterThenSlot rest empty guard block saved rowsPost stamps lastPost,snap⟩
+
 end NamedBlocks
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
@@ -1520,6 +1672,10 @@ theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d
     exact gap.missing ((gap.parents (by omega) parent).memberContainer order).anchored
   | mapElement parent pos same =>
     exact gap.missing (((gap.parents (by omega) parent).mapElement pos).scope same).anchored
+  | ifThen parent first enter pos =>
+    exact gap.missing ((gap.parents (by omega) parent).ifThen first enter pos).anchored
+  | blockChild parent enter pos =>
+    exact gap.missing ((gap.parents (by omega) parent).blockChild enter pos).anchored
   | terminalElse parent first stop pos =>
     exact gap.missing ((gap.parents (by omega) parent).terminalElse first stop pos).anchored
   | ifGuard parent start guard =>
