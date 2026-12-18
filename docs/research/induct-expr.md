@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 432
+# F0019 expression induction, #440 checkpoint 433
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 433, scanner fuel across all seven argument slots
+
+`Slot.scanBudget` projects an expected scan at the checked position
+directly from the parent scan. Record initializers spend two steps,
+spread and fallback use the full child budget, and lists and maps
+use the source index. A bit-vector probe selects the literal member
+walk. Only the alternate set walk can give translation one more step
+than scanning. `SlotPath.expected` now uses this projection.
+The expression audit checks 1,331 reports. All 13 obligations remain.
 
 ### Checkpoint 432, match rows and tuple components
 

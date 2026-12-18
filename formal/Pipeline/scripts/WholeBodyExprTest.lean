@@ -1315,6 +1315,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ListPosition.zipped,
     ``membershipExpected,
     ``initializerExpected,
+    ``Slot.nonliteral,
+    ``Slot.scanBudget,
     ``SlotPath.expected,
     ``SlotPath.digits,
     ``ListPosition.fixedHint,
