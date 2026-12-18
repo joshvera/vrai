@@ -35,14 +35,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       fun i le b x w v m y z n τ h => ih i le b x w v m h.finish.body y z n Φ Δ cx τ h⟩
   have go := atScope c Γ
   have rawLayout := (reached.finish.layout st Front.layDepth).symm.trans reached.layout
-  have sites : ∀ scope, VisitSites rs scope := by
-    intro scope
-    apply VisitSites.ofGaps
-    intro cx i start x hint fuel path gap
-    have row := gap.remaining path
-    sorry -- [typeHistory] retain explicit initializer and spread-base writes through the struct check
-  have histories : ∀ scope, TypeHistory rs scope := fun scope =>
-    VisitSites.history (sites scope) reached.selected reached.scan
+  have sites := visitSites rs
+  have histories := typeHistory reached.selected reached.scan
   have history : TypeHistory rs c := histories c
   have recording : LayoutRecording rs c := history.layouts reached.selected budget
   have read : RecordedLayout c s target := reached.directRead recording rawLayout

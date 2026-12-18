@@ -480,6 +480,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``VisitGap.remaining,
     ``recordFirstSlots, ``recordStartSlots, ``Anchored.recordChild,
     ``Anchored.spread,
+    ``Initializers.keep, ``RowEnd.keep, ``Anchored.initializer,
+    ``StructSlot.enclosed, ``visitSites, ``typeHistory,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

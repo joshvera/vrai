@@ -2667,4 +2667,66 @@ theorem Anchored.spread {fs first y}
 
 end RecordFields
 
+section RecordCompletion
+open BodyHistory BodyHistory.Slots
+variable {z : St} {args : List TypeExpr} {p : _root_.Surface.Path}
+  {base : Option SExpr} {fields ls rest : List FieldRow} {name : Ident}
+
+theorem Initializers.keep {fs} {k : Focus} (checks : Initializers d fs b fields z)
+    (ok : Good k fields) (h : State k b) : State k z := by
+  induction checks with
+  | nil => exact h
+  | cons _ checked _ ih =>
+    have good := (ok _ (.head _)).2 _ rfl
+    exact ih (fun _ mem => ok _ (.tail _ mem)) (((Slots.step d).exprAt _ _ good h checked).1)
+
+theorem RowEnd.keep {t} {k : Focus} (term : RowEnd d base t a z)
+    (ok : Good k (spreadRows base)) (h : State k a) : State k z := by
+  cases base with
+  | none =>
+    change a = z at term
+    exact term ▸ h
+  | some x =>
+    obtain ⟨_,run⟩ := term
+    have good : Good k x := (ok _ (.head _)).2 _ rfl
+    exact ((Slots.step d).exprAt _ _ good h run).1
+
+theorem Anchored.initializer {fs first m f y out}
+    (parent : Anchored rs c (d+4) b
+      (.mk (.struct p args (ls ++ (name,some e)::rest) base) sp) w)
+    (body : (Check.exprBodyAt (d+2)
+      (.mk (.struct p args (ls ++ (name,some e)::rest) base) sp) w).run b = .ok (v,z))
+    (start : (recordStart d p args (ls ++ (name,some e)::rest) w sp).run b = .ok (some (fs,first),a))
+    (term : RowEnd d base v.ty a z) (pre : Initializers d fs first ls m)
+    (run : (Check.exprAt d e (some f)).run m = .ok (y,out))
+    (post : Initializers d fs out rest a) : Enclosed rs c d m e (some f) := by
+  refine parent.recordChild (ls := ls) (name := name) (rest := rest ++ spreadRows base)
+    body (by simp only [List.append_assoc,List.cons_append]) run
+    (pre.progress.record.trans (recordStartProgress start).record) ?_ ?_
+  · intro k types left h
+    exact pre.keep left (recordFirstSlots start types h)
+  · intro k right h
+    exact term.keep (fun x i => right x (List.mem_append_right _ i))
+      (post.keep (fun x i => right x (List.mem_append_left _ i)) h)
+
+theorem StructSlot.enclosed (slot : StructSlot rs c d a e w) : Enclosed rs c d a e w := by
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,parent,pos⟩ := slot
+  cases pos with
+  | initializer body start term pre _ run post =>
+    exact parent.initializer body start term pre run post
+  | spread body start term => exact parent.spread body start term
+
+/-- The first missing visit would have to be a struct argument, but
+both an explicit initializer and a spread have enclosing boundaries. -/
+theorem visitSites (rs : BodyLimits.RequestRoots st) (c : Cx) : VisitSites rs c := by
+  apply VisitSites.ofGaps
+  intro cx i start x hint fuel path gap
+  exact gap.missing (gap.remaining path).enclosed.anchored
+
+theorem typeHistory (selected : BodyLimits.roots st = .ok rs)
+    (scan : BodyLimits.scan st = .ok ()) (c : Cx) : TypeHistory rs c :=
+  VisitSites.history (visitSites rs c) selected scan
+
+end RecordCompletion
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

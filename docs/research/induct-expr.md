@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 207
+# F0019 expression induction, #440 checkpoint 208
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 208, type history closed
+
+`Initializers.keep` threads the incoming slot through the earlier
+fields and the saved slot through later ones. `RowEnd.keep` covers
+both exits, with or without a final spread. `StructSlot.enclosed`
+therefore covers the two positions left by `VisitGap.remaining`.
+
+`visitSites` eliminates the first missing boundary at every expression
+scope. `typeHistory` uses the selected roots and successful scan to
+recover the recorded type for each successful inner visit. Both are
+audited. The sketch now has 18 named obligations, down from 19.
+`recordFields` still concerns translation of the struct itself,
+including shorthand and unlisted declaration owners.
 
 ### Checkpoint 207, struct preparation and spread bases
 
