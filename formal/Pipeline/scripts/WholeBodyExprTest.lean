@@ -323,6 +323,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Registry.SignatureSupport.source, ``Registry.SignatureSupport.header, ``Registry.SignatureSupport.fnItems,
     ``Registry.SignatureSupport.direct,
     ``Registry.blockMode, ``Registry.DirectWritesApart.committed,
+    ``Trace.keyedOrdinary, ``Trace.ordinarySuffix,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
@@ -1308,6 +1309,22 @@ private def checkIntrinsic (mono synthetic : Bool) : IO Unit := do
     throw <| IO.userError "expected an intrinsic Int followed by in-place Nat narrowing"
   let sum := Expr.mk (.binary .add (.mk (.int 1) ⟨16,17⟩) (.mk (.int 2) ⟨18,19⟩)) ⟨16,19⟩
   let (_,met) ← IO.ofExcept (((Check.expr sum (some .nat)).run final).mapError (·.msg))
+  if mono || synthetic then
+    -- Same unit and span, with an occupied ordinary fallback. Observe
+    -- all four tables since an effective read can hide a stale write.
+    let plain := { initial with inMono := false, synthetic := false }
+    let (_,prior) ← IO.ofExcept (((Check.expr sum (some .nat)).run plain).mapError (·.msg))
+    let same := Expr.mk (.int 7) sum.sp
+    let (_,narrow) ← IO.ofExcept (((Check.expr same (some .nat)).run
+      { prior with inMono := mono, synthetic }).mapError (·.msg))
+    unless observations key 0 sum.sp narrow == (some .int,some .nat,some .nat,none) do
+      throw <| IO.userError "keyed narrowing changed the ordinary type or destination"
+    let flag := Expr.mk (.bool true) sum.sp
+    let (_,seed) ← IO.ofExcept (((Check.expr flag none).run plain).mapError (·.msg))
+    let (_,coerced) ← IO.ofExcept (((Check.expr sum (some .nat)).run
+      { seed with inMono := mono, synthetic }).mapError (·.msg))
+    unless observations key 0 sum.sp coerced == (some .bool,some .int,none,some .nat) do
+      throw <| IO.userError "keyed coercion changed the ordinary Bool recording"
   let expected : Option Check.Ty × Option Check.Ty × Option Check.Ty × Option Check.Ty :=
     if mono || synthetic then (none,some .int,none,some .nat)
     else (some .int,none,some .nat,none)

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 98
+# F0019 expression induction, #440 checkpoint 99
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,28 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 99, value suffixes at the same address
+
+For the shared `RecordingFrame.Preserves.value` case, the expression
+side now supplies `Trace.ordinarySuffix` in `BodyExprCases`. Use a
+policy whose value condition requires `Good ⟨a,Mode.ofState u⟩ e` at
+the state `u` after the intrinsic body, with `a.owner = none`. The
+result covers both ordinary observations. This condition also works
+when the local span equals the protected span in keyed mode.
+
+`Trace.keyedOrdinary` proves both ordinary tables unchanged across
+the intrinsic stamp and expected check, including synthetic copies
+and in-place literal narrowing. Ordinary mode uses `Trace.otherSite`
+after excluding a hole and projecting span separation. The proof
+begins at the end of the intrinsic body. A traversal must still cover
+that body's calls and supply the actual recording mode.
+
+The controls start with an ordinary Int and Nat destination, then
+narrow a keyed literal at the same address. A second control starts
+with an ordinary Bool and records a keyed Int and Nat destination.
+Both inspect all four slots in instance and synthetic modes. There
+are 21 open obligations.
 
 ### Checkpoint 98, committed block recording modes
 

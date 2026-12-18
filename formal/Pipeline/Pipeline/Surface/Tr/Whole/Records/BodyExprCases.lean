@@ -732,6 +732,81 @@ def OrdinaryFrame (read : St → Nat → Span → Option Check.Ty) (st : St) : P
 def ordinaryType (s : St) (j : Nat) (sp : Span) := s.tyAt.get? (j,sp.lo,sp.hi)
 def ordinaryWant (s : St) (j : Nat) (sp : Span) := s.wantAt.get? (j,sp.lo,sp.hi)
 
+set_option maxHeartbeats 1000000 in
+/-- At an instance or synthetic site the intrinsic stamp can set a
+keyed type or clash. Its diagnostic log is separate from tyAt. -/
+private theorem keyedInner {a : St}
+    (body : (Check.exprBodyAt i e w).run b = .ok (r,u))
+    (inner : (Check.exprInnerAt (i+1) e w).run b = .ok (r,a))
+    (keyed : (u.inMono || u.synthetic) = true) :
+    (a.inMono || a.synthetic) = true ∧ a.tyAt = u.tyAt ∧ a.wantAt = u.wantAt := by
+  rw [Check.exprInnerAt,StateT.run_bind,body,BodyHistory.okBind] at inner
+  dsimp only at inner
+  cases recOn : u.record <;> cases inst : u.inMono <;> cases syn : u.synthetic
+  all_goals simp only [inst,syn,Bool.false_or,Bool.true_or,Bool.false_eq_true] at keyed
+  all_goals
+    repeat' first
+      | split at inner
+      | simp only [StateT.run_bind,StateT.run_get,StateT.run_set,StateT.run_pure,
+          Check.unit,pure_bind,recOn,inst,syn,Bool.false_and,Bool.true_and,Bool.false_or,
+          Bool.true_or,Bool.not_true,Bool.not_false,Bool.false_eq_true,↓reduceIte] at inner
+  all_goals cases inner <;> exact ⟨by simp [inst,syn],rfl,rfl⟩
+
+set_option maxHeartbeats 1000000 in
+private theorem keyedExpected (run : (Check.expectedV e r w).run u = .ok (v,z))
+    (keyed : (u.inMono || u.synthetic) = true) :
+    z.tyAt = u.tyAt ∧ z.wantAt = u.wantAt := by
+  cases w with
+  | none => cases run; exact ⟨rfl,rfl⟩
+  | some t =>
+    have ok := (expectedResult run).1 t rfl
+    simp only [Check.expectedV,ok,Bool.not_true,Bool.false_and,Bool.false_eq_true,↓reduceIte] at run
+    simp only [Check.expectTy,ok,↓reduceIte,pure_bind] at run
+    split at run <;> split at run <;> (try split at run)
+    all_goals try solve | cases run
+    all_goals
+      obtain ⟨_,_,get,final⟩ := bindRun run
+      cases get
+      simp only [keyed,↓reduceIte] at final
+      repeat' first | cases final | split at final
+      all_goals exact ⟨rfl,rfl⟩
+
+/-- The value suffix starts at the state returned by exprBodyAt.
+It preserves ordinary recordings even at the very same unit and span
+when the recording mode is keyed. -/
+theorem Trace.keyedOrdinary (trace : Trace i b e w r u v z)
+    (keyed : (u.inMono || u.synthetic) = true) :
+    z.tyAt = u.tyAt ∧ z.wantAt = u.wantAt := by
+  obtain ⟨_,inner,meet,_⟩ := trace.continuation
+  obtain ⟨mode,ty,want⟩ := keyedInner trace.body inner keyed
+  obtain ⟨ty',want'⟩ := keyedExpected meet mode
+  exact ⟨ty'.trans ty,want'.trans want⟩
+
+/-- Use actual mode support for both observations. A direct site
+must be disjoint only when it can write the ordinary table. -/
+theorem Trace.ordinarySuffix {a : Address} (trace : Trace i b e w r u v z)
+    (plain : a.owner = none) (supported : Good (⟨a,Mode.ofState u⟩ : Focus) e) :
+    ordinaryType z a.unit a.span = ordinaryType u a.unit a.span ∧
+    ordinaryWant z a.unit a.span = ordinaryWant u a.unit a.span := by
+  cases keyed : (u.inMono || u.synthetic) with
+  | true =>
+    obtain ⟨ty,want⟩ := trace.keyedOrdinary keyed
+    simp [ordinaryType,ordinaryWant,ty,want]
+  | false =>
+    have real : e.k ≠ .hole := by
+      intro bad
+      have body := trace.body
+      cases i with
+      | zero => rw [Check.exprBodyAt] at body; contradiction
+      | succ => rw [Check.exprBodyAt.eq_def] at body; dsimp only at body; rw [bad] at body; contradiction
+    have ne : (u.cur,e.sp.lo,e.sp.hi) ≠ (a.unit,a.span.lo,a.span.hi) := by
+      intro eq
+      obtain ⟨unit,span⟩ := Prod.mk.inj eq
+      apply Good.span supported real ⟨unit,by simp [Mode.owner,Mode.ofState,keyed,plain]⟩
+      exact congrArg (fun p => Span.mk p.1 p.2) span
+    have other := trace.otherSite (key := "") (u := a.unit) (sp := a.span) ne
+    exact ⟨congrArg Prod.fst other,congrArg (fun x => x.2.2.1) other⟩
+
 /-- A frame for either observed table suffices at the omitted source.
 The start is empty and neither the recursion check nor the effects
 update can install a recording after the second drain. -/
