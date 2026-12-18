@@ -202,6 +202,11 @@ inductive DirectParent (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat) :
       (pos : RowPosition d b ps (mapWants w).1 (mapWants w).2 j a e t)
       (same : BodyStmt.caller c = BodyStmt.caller outer) :
       DirectParent rs c d a e t
+  | terminalElse {e yes other sp w n b u hint y a t result}
+      (parent : ValuePath rs c (d+4) b (.mk (.if_ e yes (some other)) sp) w n)
+      (first : IfFirst d b w e yes other u hint y) (stop : FinalElse other)
+      (pos : ElsePosition d b w yes other u hint y a t result) :
+      DirectParent rs c d a (ifElse other) t
   | ifGuard {e yes other sp w n b a hint v u}
       (parent : ValuePath rs c (d+4) b (.mk (.if_ e yes (some other)) sp) w n)
       (start : IfPrefix d b w e yes other a hint)
@@ -1304,6 +1309,94 @@ theorem IfPrefix.finish {r y m}
     obtain ⟨early,late⟩ := terminalLoop (e := e) (yes := yes) rest empty guard block
     exact ⟨fun ne => early (mt (pending rfl).mp ne),fun eq => late ((pending rfl).mpr eq)⟩
 
+private theorem terminalClose (endCheck : Closing #[] b z)
+    (h : State k b) : State k z := by
+  obtain ⟨_,_,_,_,close⟩ := endCheck
+  exact (closeSafe (by intro _ mem; contradiction) h close).1
+
+/-- A seed must survive the guard and then-block. A pending alternative
+instead receives the state left by those two checks. -/
+theorem ElsePosition.keep {y t result post mode i}
+    (pos : ElsePosition d b w yes other u hint y a t result)
+    (first : IfFirst d b w e yes other u hint y) (stop : FinalElse other)
+    (slot : Nested d a (ifElse other) t x post)
+    (h : State (focus mode x.sp) b) (active : b.record = true)
+    (test : Slots.Apart x.sp (walk n (.expr e)))
+    (head : Slots.Apart x.sp (walk n (.block yes)))
+    (paid : Room x.sp (walk i (.expr (ifElse other))) 1)
+    (body : (Check.exprBodyAt (d+2) (.mk (.if_ e yes (some other)) sp) w).run b = .ok (v,z)) :
+    State (save (focus mode x.sp) post) z ∧ Snapshot (focus mode x.sp) post := by
+  have onEntry := (pos.preserves first).2.2.2.1.trans active
+  obtain ⟨_,_,_,start,guard,block⟩ := first
+  have input := pos.guardInput start stop
+  have finish := start.finish stop guard block body
+  cases pos with
+  | early infer seed _ =>
+    rcases input with ⟨_,run⟩ | ⟨bad,_⟩
+    · obtain ⟨saved,snap⟩ := slot.keep h active paid run
+      have mid := ((Slots.step d).exprAt _ _
+        (by exact child.expr (d := n) fun _ => test) saved guard).1
+      have kept := ((Slots.step d).blockAt _ _
+        (by exact child.block (d := n) fun _ => head) mid block).1
+      exact ⟨terminalClose (finish.1 (by rw [infer,seed]; simp)) kept,snap⟩
+    · cases bad
+  | later order checked _ =>
+    rcases input with ⟨bad,_⟩ | ⟨_,rfl⟩
+    · cases bad
+    rw [checked] at block
+    cases block
+    have mid := ((Slots.step d).exprAt _ _
+      (by exact child.expr (d := n) fun _ => test) h guard).1
+    have ready := ((Slots.step d).blockAt _ _
+      (by exact child.block (d := n) fun _ => head) mid checked).1
+    obtain ⟨_,_,run,close⟩ := finish.2 order
+    obtain ⟨saved,snap⟩ := slot.keep ready onEntry paid run
+    exact ⟨terminalClose close saved,snap⟩
+
+/-- The source walk also visits the empty block wrapper when present.
+The shared chain budget still pays for the exact tail checked by ifElse. -/
+theorem Anchored.terminalElse {y t result}
+    (parent : Anchored rs c (d+4) b (.mk (.if_ e yes (some other)) sp) w)
+    (first : IfFirst d b w e yes other u hint y) (stop : FinalElse other)
+    (pos : ElsePosition d b w yes other u hint y a t result) :
+    Enclosed rs c d a (ifElse other) t := by
+  obtain ⟨_,run,_⟩ := pos.checked first
+  refine parent.descend (fun _ => ⟨_,_,run⟩) ?_
+  intro full f post slot
+  have chain : Chain other [] [] (ifElse other) := .last stop
+  have budget (n : Nat) : Cost f.sp (walk n (.expr other))
+      (count f.sp (.expr (ifElse other))) := by
+    simpa [stamp,parts] using chain.cost f.sp n
+  have paid (n : Nat) : Cost f.sp (walk n (.expr other)) 1 :=
+    (budget n).weaker (countPositive slot.cost)
+  apply encloseEither full (sites := fun n => do
+      walk n (.expr e)
+      walk n (.block yes)
+      walk n (.expr other))
+    (by rintro (_|i) s out miss <;> cases miss <;> rfl) (fun _ => rfl)
+    (fun n => Cost.seq growsVisit (Cost.seq growsVisit (paid n)))
+  intro n m v z h active room body
+  obtain ⟨test,branches⟩ := room.split growsVisit (Cost.seq growsVisit (paid n))
+  obtain ⟨head,alt⟩ := branches.split growsVisit (paid n)
+  obtain ⟨_,inside⟩ := countRoom (alt.bound (budget n))
+  exact pos.keep first stop slot h active (test.none growsVisit) (head.none growsVisit) inside body
+
+theorem DirectParent.fallback {y t result}
+    (parent : ValuePath rs c (d+4) b (.mk (.if_ e yes (some other)) sp) w n)
+    (first : IfFirst d b w e yes other u hint y) (direct : DirectElse other)
+    (pos : ElsePosition d b w yes other u hint y a t result) :
+    DirectParent rs c d a other t := by
+  have edge := DirectParent.terminalElse parent first direct.1 pos
+  rwa [direct.2] at edge
+
+theorem DirectParent.ifElseTail {y t result p q tail}
+    (parent : ValuePath rs c (d+4) b
+      (.mk (.if_ e yes (some (.mk (.block (.mk [] tail p)) q))) sp) w n)
+    (first : IfFirst d b w e yes (.mk (.block (.mk [] tail p)) q) u hint y)
+    (pos : ElsePosition d b w yes (.mk (.block (.mk [] tail p)) q) u hint y a t result) :
+    DirectParent rs c d a tail t :=
+  .terminalElse parent first (by intro _ _ _ eq; cases eq) pos
+
 end Conditionals
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
@@ -1327,6 +1420,8 @@ theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d
     exact gap.missing ((gap.parents (by omega) parent).memberContainer order).anchored
   | mapElement parent pos same =>
     exact gap.missing (((gap.parents (by omega) parent).mapElement pos).scope same).anchored
+  | terminalElse parent first stop pos =>
+    exact gap.missing ((gap.parents (by omega) parent).terminalElse first stop pos).anchored
   | ifGuard parent start guard =>
     exact gap.missing ((gap.parents (by omega) parent).ifGuard start guard).anchored
   | seqFilter parent enter scope =>
