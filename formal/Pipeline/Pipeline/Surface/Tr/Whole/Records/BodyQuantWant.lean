@@ -673,45 +673,38 @@ private theorem LiteralTree.transport {p q : Span → Prop} (tree : LiteralTree 
 
 variable {xs : List SExpr} {setPos : Span} {j n : Nat} {Φ : FnTyEnv} {Γ : TyEnv}
 
-private theorem plainGuardChildren {mid : St}
+/-- Plain literal membership has no recursive operand cases even
+below a comparison or another membership probe. -/
+theorem plainMemberChildren {mid : St}
     (lhs : LiteralTree (fun site => c.wantAtRec c.unit site = none) l)
-    (rhs : LiteralTree (fun site => c.wantAtRec c.unit site = none) (.mk (.set xs) setPos))
-    (shallow : ¬ PendingWrite (d+4)) :
-    ProbeChildren d j n Φ Γ c b mid l (.mk (.set xs) setPos) (PendingWrite (d+4))
-      (NeedsChildren c (d+4)) := by
-  have done {x} (tree : LiteralTree (fun site => c.wantAtRec c.unit site = none) x) :
-      ¬ NeedsChildren c (d+4) x := by
-    intro need
-    exact need.elim shallow fun absent => absent tree
+    (rhs : LiteralTree (fun site => c.wantAtRec c.unit site = none) (.mk (.set xs) setPos)) :
+    ProbeChildren d j n Φ Γ c b mid l (.mk (.set xs) setPos) False (NeedsTranslation c) := by
   intro x m t start expected y u order
-  refine ⟨fun h => False.elim (shallow h),?_⟩
+  refine ⟨fun h => False.elim h,?_⟩
   split
-  · exact ⟨fun h => False.elim (shallow h),fun _ h => False.elim (done lhs h),
-      fun _ h => False.elim (done rhs h)⟩
-  · exact fun _ _ _ => ⟨fun h => False.elim (done lhs h),fun h => False.elim (done rhs h)⟩
+  · exact ⟨fun h => False.elim h,fun _ h => False.elim (h lhs),
+      fun _ h => False.elim (h rhs)⟩
+  · exact fun _ _ _ => ⟨fun h => False.elim (h lhs),fun h => False.elim (h rhs)⟩
 
 /-- The operand obligations for literal membership in a guard.
 Neither scanner branch needs a child translation or a final-state
-lookup premise at statement depth. -/
+lookup premise. -/
 theorem guardChildren {mid : St}
     (lhs : LiteralTree (GuardSite c b z tail) l)
     (rhs : LiteralTree (GuardSite c b z tail) (.mk (.set xs) setPos))
     (shape : DirectResult tail)
     (run : (BodyStmt.steps (d+5) ret
-      [.require (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) pos] tail).run b = .ok ((),z))
-    (shallow : ¬ PendingWrite (d+4)) :
-    ProbeChildren d j n Φ Γ c b mid l (.mk (.set xs) setPos) (PendingWrite (d+4))
-      (NeedsChildren c (d+4)) := by
+      [.require (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) pos] tail).run b = .ok ((),z)) :
+    ProbeChildren d j n Φ Γ c b mid l (.mk (.set xs) setPos) False (NeedsTranslation c) := by
   have plain := fun site => guardPlain (site := site) (c := c)
     (lhs.transport (fun _ _ => trivial)) (rhs.transport (fun _ _ => trivial)) shape run
-  exact plainGuardChildren (lhs.transport plain) (rhs.transport plain) shallow
+  exact plainMemberChildren (lhs.transport plain) (rhs.transport plain)
 
 /-- At the reached guard, recover the parent lookup as well. The suffix
 starts at precisely the output of the guard's own checker visit. -/
 theorem framedGuardReady {st m mid : St} {rs : BodyLimits.RequestRoots st} {raw : V}
     (here : BodyExpr.ExprReached rs (d+2) b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)
       (some .bool) raw mid v m (n+2) Φ Γ c .bool)
-    (shallow : ¬ PendingWrite (d+4))
     (scan : BodyLimits.Scanned (j+1) c (n+2)
       (.value (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)))
     (lhs : LiteralTree (GuardSite c b z tail) l)
@@ -725,13 +718,12 @@ theorem framedGuardReady {st m mid : St} {rs : BodyLimits.RequestRoots st} {raw 
   apply scannedMembership here plain scan
   intro i eq _
   cases Nat.succ.inj eq
-  exact probeChildrenAtVisit here (guardChildren lhs rhs shape run shallow)
+  exact probeChildrenAtVisit here (guardChildren lhs rhs shape run)
 
 private def LiteralMemberInputs (d j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx)
     (b mid : St) (l r : SExpr) (sp : Span) : Prop :=
   c.wantAtRec c.unit sp = none ∧
-    (ProbeRun d b l r mid → ProbeChildren d j k Φ Γ c b mid l r (PendingWrite (d+4))
-      (NeedsChildren c (d+4)))
+    (ProbeRun d b l r mid → ProbeChildren d j k Φ Γ c b mid l r False (NeedsTranslation c))
 
 private theorem observedMemberInputs {st mid out : St} {rs : BodyLimits.RequestRoots st}
     {raw : V} {τ : Ty}
@@ -739,7 +731,6 @@ private theorem observedMemberInputs {st mid out : St} {rs : BodyLimits.RequestR
       (some .bool) raw mid v out n Φ Γ c τ)
     (lhs : LiteralTree (fun _ => True) l)
     (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos))
-    (shallow : ¬ PendingWrite (d+4))
     (read : ∀ {e post}, BodyLayout.InsideValue b out
       (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) e post → c.wantAtRec c.unit e.sp = none) :
     LiteralMemberInputs d j (n-2) Φ Γ c b mid l (.mk (.set xs) setPos) sp := by
@@ -749,7 +740,7 @@ private theorem observedMemberInputs {st mid out : St} {rs : BodyLimits.RequestR
   obtain ⟨_,_,_,_,_,_,_,order⟩ := probe
   obtain ⟨left,right⟩ := order.observe (q := fun site => c.wantAtRec c.unit site = none)
     here.toTrace lhs rhs (fun child _ => read child)
-  exact plainGuardChildren left right shallow
+  exact plainMemberChildren left right
 
 private theorem LiteralMemberInputs.ready {st mid out : St} {rs : BodyLimits.RequestRoots st} {raw : V}
     (here : BodyExpr.ExprReached rs (d+2) b (.mk (.binary .in_ l r) sp)
@@ -789,7 +780,7 @@ private theorem scheduledGuardInputs {τ : Ty} {entry : St} {ss : List SStmt}
       c.wantAtRec c.unit e.sp = none :=
     membershipDestinationAfter p here.selected atPos hit action body enter loop prev run child
       unit key lhs rhs
-  exact observedMemberInputs here lhs rhs (by unfold PendingWrite; omega) read
+  exact observedMemberInputs here lhs rhs read
 
 open BodyHistory in
 open BodyHistory.Slots (home) in
@@ -930,7 +921,7 @@ theorem literalGuardInputs {st mid out : St} {rs : BodyLimits.RequestRoots st} {
       ∃ j, BodyLimits.Scanned (j+1) c (n+1) (.value (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)) ∧
         ∀ d, i = d+1 → ProbeRun d b l (.mk (.set xs) setPos) mid →
           ProbeChildren d j (n-1) Φ Γ c b mid l (.mk (.set xs) setPos)
-            (PendingWrite (i+3)) (NeedsChildren c (i+3)) := by
+            False (NeedsTranslation c) := by
   obtain ⟨_,_,_,_,path⟩ := guardPath state here.path depth rfl
   obtain ⟨_,_,checked⟩ := here.path.checkedModel
   rw [← here.finalState] at checked
@@ -1007,11 +998,11 @@ theorem literalPredicateInputs {st mid out : St} {rs : BodyLimits.RequestRoots s
       ∃ j, BodyLimits.Scanned (j+1) c (n+1) (.value (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)) ∧
         ∀ d, i = d+1 → ProbeRun d b l (.mk (.set xs) setPos) mid →
           ProbeChildren d j (n-1) Φ Γ c b mid l (.mk (.set xs) setPos)
-            (PendingWrite (i+3)) (NeedsChildren c (i+3)) := by
+            False (NeedsTranslation c) := by
   have scan := predicateMembershipScan here depth lhs rhs
   have idx : i = checkDepth-5+1 := Nat.succ.inj (Nat.succ.inj (Nat.succ.inj depth))
   subst i
-  have inputs := observedMemberInputs (j := 999) here lhs rhs (by unfold PendingWrite; omega)
+  have inputs := observedMemberInputs (j := 999) here lhs rhs
     (fun child => predicateMemberPlain here rfl lhs rhs child)
   refine ⟨inputs.1,999,scan,?_⟩
   intro d eq

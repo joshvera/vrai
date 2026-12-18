@@ -624,7 +624,7 @@ theorem plainRangeGuard {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st
   apply scannedMembership here plain scan
   intro i eq _
   cases Nat.succ.inj eq
-  apply probeChildrenAtVisit (pending := False) here
+  apply probeChildrenAtVisit here
   intro range
   exact ⟨fun h => False.elim h,fun h => False.elim h,
     fun _ _ => lhs.term (k := n),fun _ _ => lower.term (k := n),fun _ _ => upper.term (k := n)⟩
@@ -646,31 +646,29 @@ theorem guardDomainValue {st b mid z m start u : Check.St} {rs : BodyLimits.Requ
   obtain ⟨σ,left,right⟩ := order.layouts here.recording (keep (.here order.right)) (.inl scan)
   exact ⟨σ,left,tree.ready order.right (order.rightRecord here.recording) right keep scan⟩
 
-/-- A statement with a plain set tree needs only the residual
+/-- A membership with a plain set tree needs only the residual
 translation of the probe in either scanner branch. -/
 theorem setGuardReady {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
     {d j n : Nat} {sp pos : Span} {l : SExpr} {xs : List SExpr} {raw v : Check.V}
     {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx}
     (here : BodyExpr.ExprReached rs (d+2) b (.mk (.binary .in_ l (.mk (.set xs) pos)) sp)
       (some .bool) raw mid v z (n+2) Φ Γ c .bool)
-    (depth : d+4 = checkDepth-2 ∨ d+4 = checkDepth-1)
     (plain : c.wantAtRec c.unit sp = none)
     (tree : LiteralTree (fun s => c.wantAtRec c.unit s = none) (.mk (.set xs) pos))
     (scan : BodyLimits.Scanned (j+1) c (n+2)
       (.value (.mk (.binary .in_ l (.mk (.set xs) pos)) sp)))
     (probe : ∀ x m t start expected y u σ,
       ProbeOrder d b l (.mk (.set xs) pos) mid x m t start expected y u →
-      Front.lay c.st Front.layDepth x.ty = some σ → NeedsChildren c (d+4) l →
+      Front.lay c.st Front.layDepth x.ty = some σ → NeedsTranslation c l →
       BodyLimits.AtTypeScan j c n l →
       ¬ BodyExpr.BVLiteral σ l → ∃ a, trAt n Φ Γ c σ l = .ok a) :
     BodyExpr.Ready (n+2) Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) pos)) sp) .bool := by
-  have shallow : ¬ PendingWrite (d+4) := by unfold PendingWrite; omega
-  have complete : ¬ NeedsChildren c (d+4) (.mk (.set xs) pos) :=
-    fun h => h.elim shallow fun missing => missing tree
+  have complete : ¬ NeedsTranslation c (.mk (.set xs) pos) :=
+    fun h => h tree
   apply scannedMembership here plain scan
   intro i eq _
   cases Nat.succ.inj eq
-  apply probeChildrenAtVisit (pending := False) here
+  apply probeChildrenAtVisit here
   intro x m t start expected y u order
   refine ⟨fun h => False.elim h,?_⟩
   split
@@ -689,19 +687,19 @@ as a hypothesis, even when the probe itself is a collection. -/
 theorem literalSetGuardReady {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
     {d j n : Nat} {sp pos : Span} {l : SExpr} {xs : List SExpr} {raw v : Check.V}
     {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx}
-    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.binary .in_ l (.mk (.set xs) pos)) sp)
-      (some .bool) raw mid v z (n+2) Φ Γ c .bool)
-    (depth : d+4 = checkDepth-2 ∨ d+4 = checkDepth-1)
+    {w : Option Check.Ty} {τ : Ty}
+    (here : BodyExpr.BodyUse rs (d+2) b (.mk (.binary .in_ l (.mk (.set xs) pos)) sp)
+      w raw mid v z (n+2) Φ Γ c τ)
     (plain : c.wantAtRec c.unit sp = none)
     (left : LiteralTree (fun s => c.wantAtRec c.unit s = none) l)
     (tree : LiteralTree (fun s => c.wantAtRec c.unit s = none) (.mk (.set xs) pos))
     (scan : BodyLimits.Scanned (j+1) c (n+2)
       (.value (.mk (.binary .in_ l (.mk (.set xs) pos)) sp))) :
-    BodyExpr.Ready (n+2) Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) pos)) sp) .bool := by
-  apply setGuardReady here depth plain tree scan
-  intro x m t start expected y u σ order layout need
-  have shallow : ¬ PendingWrite (d+4) := by unfold PendingWrite; omega
-  exact False.elim (need.elim shallow fun missing => missing left)
+    BodyExpr.Ready (n+2) Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) pos)) sp) τ := by
+  apply membershipAtUse here plain scan
+  intro i eq _
+  cases Nat.succ.inj eq
+  exact plainMemberChildren left tree
 
 /-- The upper endpoint can be computed. The probe and lower endpoint
 use their own visits, independently of the upper endpoint's syntax. -/
@@ -711,24 +709,22 @@ theorem computedUpperGuard {st b mid z : Check.St} {rs : BodyLimits.RequestRoots
     (here : BodyExpr.ExprReached rs (d+2) b
       (.mk (.binary .in_ l (.mk (.range lo hi inc) pos)) sp)
       (some .bool) raw mid v z (n+2) Φ Γ c .bool)
-    (depth : d+4 = checkDepth-2 ∨ d+4 = checkDepth-1)
     (plain : c.wantAtRec c.unit sp = none)
     (lhs : LiteralTree (fun s => c.wantAtRec c.unit s = none) l)
     (lower : LiteralTree (fun s => c.wantAtRec c.unit s = none) lo)
     (scan : BodyLimits.Scanned (j+1) c (n+2)
       (.value (.mk (.binary .in_ l (.mk (.range lo hi inc) pos)) sp)))
-    (upper : ∀ _ : RangeVisit d b mid l lo hi inc pos, NeedsChildren c (d+4) hi →
+    (upper : ∀ _ : RangeVisit d b mid l lo hi inc pos, NeedsTranslation c hi →
       BodyLimits.AtTypeScan j c n hi → ∃ t, trAt n Φ Γ c .int hi = .ok t) :
     BodyExpr.Ready (n+2) Φ Γ c (.mk (.binary .in_ l (.mk (.range lo hi inc) pos)) sp) .bool := by
-  have shallow : ¬ PendingWrite (d+4) := by unfold PendingWrite; omega
   apply scannedMembership here plain scan
   intro i eq _
   cases Nat.succ.inj eq
-  apply probeChildrenAtVisit (pending := False) here
+  apply probeChildrenAtVisit here
   intro range
   exact ⟨fun h => False.elim h,fun h => False.elim h,
-    fun h => False.elim (h.elim shallow fun missing => missing lhs),
-    fun h => False.elim (h.elim shallow fun missing => missing lower),upper range⟩
+    fun h => False.elim (h lhs),
+    fun h => False.elim (h lower),upper range⟩
 
 /-- From the real value loop, carry a missing destination across a
 collection binding, its pattern writes, and a fixed-width membership
@@ -1010,18 +1006,17 @@ theorem narrowingGuardChildren {b z mid : Check.St} {c : Cx} {j n : Nat}
     (run : (BodyStmt.steps (checkDepth-1) .nat [guardTest] (.mk .selfValue ⟨12,16⟩)).run b =
       .ok ((),z)) :
     ProbeChildren (checkDepth-6) j n Φ Γ {c with st := z} b mid guardNeedle guardSet
-      (PendingWrite (checkDepth-2)) (NeedsChildren {c with st := z} (checkDepth-2)) := by
+      False (NeedsTranslation {c with st := z}) := by
   have outside {s} (apart : Apart s (.mk .selfValue ⟨12,16⟩)) :
       GuardSite {c with st := z} b z (.mk .selfValue ⟨12,16⟩) s :=
     ⟨apart,b,fresh.1,fresh.2,fun _ _ => ⟨.empty,.empty⟩⟩
   refine guardChildren (d := checkDepth-6) (xs := guardItems) (setPos := ⟨7,10⟩)
-    (sp := ⟨2,10⟩) (pos := ⟨0,11⟩) (ret := .nat) ?_ ?_ (.receiver (pos := ⟨12,16⟩)) run ?_
+    (sp := ⟨2,10⟩) (pos := ⟨0,11⟩) (ret := .nat) ?_ ?_ (.receiver (pos := ⟨12,16⟩)) run
   · exact .atom .integer (outside ⟨0,[],[BodyHistory.Slots.pin ⟨12,16⟩],rfl,by decide⟩)
   · refine .set (outside ⟨0,[],[BodyHistory.Slots.pin ⟨12,16⟩],rfl,by decide⟩) ?_
     intro x mem
     cases List.mem_singleton.mp mem
     exact .atom .integer (outside ⟨0,[],[BodyHistory.Slots.pin ⟨12,16⟩],rfl,by decide⟩)
-  · unfold PendingWrite; decide
 
 /-- The source premise really fails for a return reusing the probe. -/
 theorem overlappingGuardRejected {p : Span} : ¬ Apart p (.mk .selfValue p) := by
@@ -4039,7 +4034,7 @@ theorem tupleValueContexts :
     ``queuedBodySupport, ``generatedSameSpan, ``directSameSpanRejected,
     ``omittedMethodSupport,
     ``expectedWant, ``wantFrame, ``directWant, ``guardInterval, ``guardPlain,
-    ``guardChildren, ``framedGuardReady, ``narrowingGuardChildren, ``overlappingGuardRejected,
+    ``plainMemberChildren, ``guardChildren, ``framedGuardReady, ``narrowingGuardChildren, ``overlappingGuardRejected,
     ``BodyHistory.RecordingFrame.registeredBodies,
     ``BodyHistory.RecordingFrame.frame,
     ``BodyHistory.RecordingFrame.Keeps.bind,

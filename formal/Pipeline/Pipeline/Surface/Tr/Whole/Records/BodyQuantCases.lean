@@ -1440,11 +1440,16 @@ theorem setChildrenAtVisit {l : Nat} {xs : List SExpr} {sp : Span}
   | reused found skip find read => exact .reused found skip find read.checked
   | fresh diff read => exact .fresh diff read.checked
 
+/-- A plain literal tree needs no recursive translation once the
+committed parent supplies all its recordings. -/
+def NeedsTranslation (c : Cx) (e : SExpr) : Prop :=
+  ¬ LiteralTree (fun pos => c.wantAtRec c.unit pos = none) e
+
 /-- At statement depth an ordinary literal tree has no residual
 child obligation. Other syntax and recorded coercions still use
 the indexed child induction. -/
 def NeedsChildren (c : Cx) (depth : Nat) (e : SExpr) : Prop :=
-  PendingWrite depth ∨ ¬ LiteralTree (fun pos => c.wantAtRec c.unit pos = none) e
+  PendingWrite depth ∨ NeedsTranslation c e
 
 private theorem completeBits {l : Nat} {Φ Γ τ v} {p : Prop}
     (keep : ¬ p → WritesInside c b z e)
@@ -1465,36 +1470,33 @@ private theorem completeProbe {j k : Nat} {l r : SExpr} {sp : Span} {raw mid res
     (order : ProbeOrder d b l r mid x m t start expected y u)
     (layout : Front.lay c.st Front.layDepth x.ty = some σ)
     (scan : BodyLimits.AtTypeScan j c k l)
-    (rest : NeedsChildren c (d+4) l → ∃ a, trAt k Φ Γ c σ l = .ok a) :
+    (rest : NeedsTranslation c l → ∃ a, trAt k Φ Γ c σ l = .ok a) :
     ∃ a, trAt k Φ Γ c σ l = .ok a := by
-  by_cases need : NeedsChildren c (d+4) l
+  by_cases need : NeedsTranslation c l
   · exact rest need
-  obtain ⟨_,tree⟩ := not_or.mp need
   exact order.literalArgument here.toTrace here.recording (membershipInsideAtVisit here)
-    (Classical.byContradiction tree) layout scan
+    (Classical.byContradiction need) layout scan
 
 private theorem completeEndpoint {i j k : Nat} {Φ Γ v}
     (checked : (Check.exprAt i e (some .int)).run b = .ok (v,z)) (active : b.record = true)
     (keep : WritesInside c b z e)
-    (rest : NeedsChildren c (d+4) e → BodyLimits.AtTypeScan j c k e →
+    (rest : NeedsTranslation c e → BodyLimits.AtTypeScan j c k e →
       ∃ t, trAt k Φ Γ c .int e = .ok t)
     (scan : BodyLimits.AtTypeScan j c k e) :
     ∃ t, trAt k Φ Γ c .int e = .ok t := by
-  by_cases need : NeedsChildren c (d+4) e
+  by_cases need : NeedsTranslation c e
   · exact rest need scan
-  obtain ⟨_,tree⟩ := not_or.mp need
   obtain ⟨_,_,_,_,visit⟩ := BodyExpr.traceExpr checked
   have op : LiteralOperand i j k c b e (some .int) v z .int :=
     ⟨checked,active,visit.intLayout,scan⟩
   exact op.argument (.inl rfl) (by intro lit; cases lit)
-    (LiteralTree.input (Classical.byContradiction tree) op rfl keep)
+    (LiteralTree.input (Classical.byContradiction need) op rfl keep)
 
 /-- The selected check supplies all operand writes, including nested
 bit-set elements. Only translation still depends on the child case. -/
-theorem probeChildrenAtVisit {j k : Nat} {pending : Prop} {l r : SExpr} {sp : Span} {raw mid result Φ Γ τ}
+theorem probeChildrenAtVisit {j k : Nat} {l r : SExpr} {sp : Span} {raw mid result Φ Γ τ}
     (here : ExprReached rs (d+2) b (.mk (.binary .in_ l r) sp) w raw mid result z n Φ Γ c τ)
-    (children : ProbeChildren d j k Φ Γ c b mid l r pending
-      (NeedsChildren c (d+4))) :
+    (children : ProbeChildren d j k Φ Γ c b mid l r False (NeedsTranslation c)) :
     ProbeChildren d j k Φ Γ c b mid l r := by
   unfold ProbeChildren at children ⊢
   split
@@ -1523,19 +1525,17 @@ theorem probeChildrenAtVisit {j k : Nat} {pending : Prop} {l r : SExpr} {sp : Sp
       · intro layout _ scan child
         exact completeProbe here order layout scan fun need => left layout need scan child
       intro layout _
-      by_cases need : NeedsChildren c (d+4) r
+      by_cases need : NeedsTranslation c r
       · exact completeBits (fun _ => saved.2) (right layout need)
-      obtain ⟨_,tree⟩ := not_or.mp need
-      exact (Classical.byContradiction tree).bitInputs order.right
+      exact (Classical.byContradiction need).bitInputs order.right
         (order.rightRecord here.recording) layout saved.2
     · intro σ lhs rhs
       obtain ⟨probe,domain⟩ := terms σ lhs rhs
       refine ⟨fun _ scan => completeProbe here order lhs scan fun need => probe need scan,?_⟩
       intro _ scan
-      by_cases need : NeedsChildren c (d+4) r
+      by_cases need : NeedsTranslation c r
       · exact domain need scan
-      obtain ⟨_,tree⟩ := not_or.mp need
-      exact (LiteralTree.ready (Classical.byContradiction tree) order.right
+      exact (LiteralTree.ready (Classical.byContradiction need) order.right
         (order.rightRecord here.recording) rhs saved.2 scan).1
 
 /-- Only this occurrence's site is needed for the layout read.
@@ -1805,7 +1805,7 @@ theorem membershipAtUse {i j k : Nat} {l domain : SExpr} {sp : Span} {u : St}
     (plain : c.wantAtRec c.unit sp = none)
     (scan : Scanned (j+1) c (k+1) (.value (.mk (.binary .in_ l domain) sp)))
     (children : ∀ d, i = d+1 → ProbeRun d b l domain u →
-      ProbeChildren d j (k-1) Φ Γ c b u l domain False (NeedsChildren c (i+3))) :
+      ProbeChildren d j (k-1) Φ Γ c b u l domain False (NeedsTranslation c)) :
     Ready (k+1) Φ Γ c (.mk (.binary .in_ l domain) sp) τ := by
   have visit := membershipReached here
   apply scannedMembership visit plain scan

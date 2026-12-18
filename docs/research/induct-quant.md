@@ -1,5 +1,27 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 170, translate plain membership operands at arbitrary depth
+
+`NeedsTranslation` restricts recursion to expressions outside the
+plain literal tree. Membership supplies every write from its own
+committed interval, so neither a statement cutoff nor an operand
+recording assumption appears in `membershipAtUse`. The direct
+bit-set path retains its own element budget. The ordinary path
+retains the actual scanner budget for the domain.
+
+`literalSetGuardReady` now starts with a `BodyUse` at an arbitrary
+depth and expectation. It proves readiness without a translation
+premise for either operand. The computed upper bound control needs
+only the upper child, and the guard with a later Nat narrowing
+still checks. The focused audit verified 679 reports and 53
+output checks.
+
+Remaining obligations include nested collection trees outside
+membership (`NeedsChildren`), plain destination reads beyond the
+covered paths, nonliteral child translations, `DomainIH`, typed
+and general `PatternHistory`, tuple-key translation and recording,
+temporary freshness, picks and `checkedSound`.
+
 ## Checkpoint 169, recover nested membership recordings at the Boolean exit
 
 `writesAtExit` lifts a protected recording through either form of
