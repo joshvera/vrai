@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtFields
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtPaths
 import Pipeline.Surface.Tr.Whole.Records.BodyValueTail
 
 /-! F0019, #440. Tuple initializers outside expression roots. -/
@@ -179,7 +179,7 @@ theorem rhsRaw (space : EntrySpace c) (fresh : c.met = none)
     (run : (Check.exprAt d e w).run b = .ok (v,z)) (frame : BodyExpr.Frame st b Γ c)
     (seen : Scanned 1000 (scanCx c) n (.value e)) (layout : lay st layDepth v.ty = some σ)
     (read : BodyExpr.NumericRead c e.sp σ)
-    (tables : RhsTables c z) (slots : RhsSlots c b z e)
+    (tables : RhsTables c b z) (slots : RhsSlots c b z e)
     (work : RhsRaw (n - charge c e.sp) Γ c mark d b e w σ) :
     ∃ t, tr (n - charge c e.sp) .empty Γ { c with met := mark } e = .ok ⟨σ,t⟩ := by
   obtain ⟨k,sp⟩ := e

@@ -26,28 +26,62 @@ theorem methodKeys {g model} {rs : BodyLimits.RequestRoots st}
   obtain ⟨name,hit,eq⟩ := Log.registeredFields w _ _ _ _ mem
   exact ⟨name,(Pass.registry w selected).names _ _ hit,eq⟩
 
-structure RhsTables (c : Cx) (u : St) : Prop extends RhsSuffix c u where
+/-- Statement initializers inherit the callable context through each
+checked head. The annotation and a negative probe restore the same body. -/
+theorem StmtPath.noModelConst {rs : BodyLimits.RequestRoots st} {tail step xs}
+    (path : StmtPath rs tail step d b xs n Γ c) : Check.ctxIsModelConst b.body.ctx = false := by
+  induction path with
+  | root entry _ =>
+    obtain ⟨_,_,committed,_,_,_,_,entered,_⟩ := entry.block
+    exact BodyExpr.entryContext committed entered
+  | @suffix d _ _ stmt _ _ _ _ _ _ _ _ head _ ih =>
+    cases step with
+    | true => rwa [BodyExpr.stepContext head]
+    | false =>
+      simp only [Bool.false_eq_true,↓reduceIte] at head
+      cases stmt with
+      | require | requireLet => contradiction
+      | let_ p ann x _ => rwa [BodyExpr.letContext (n := d) (p := p) (ann := ann) (v := x) head]
+
+theorem BeforeRhs.progress {step p ann}
+    (start : BeforeRhs (p := p) step d b ann e w z) : Pass.Progress true b z := by
+  have visit := Pass.step d
+  cases step with
+  | false => exact Pass.optMap (fun x => visit.tyAt x true b) (.refl b) start
+  | true =>
+    obtain ⟨_,_,read,probe⟩ := start
+    exact (Pass.optMap (fun x => visit.tyAt x true b) (.refl b) read).trans
+      ((visit.actionCallAt _).progress probe)
+
+structure RhsTables (c : Cx) (start u : St) : Prop extends RhsSuffix c u where
   visible : c.st.opaqueTys = []
   methods : MethodKeys c.st
+  globals : BodyExpr.GlobalCtors start c.st
+  registry : Guard.Registry c.st
+  ordinary : Check.ctxIsModelConst start.body.ctx = false
 
 theorem StmtReached.rhsTables {rs : BodyLimits.RequestRoots st} {step p ann xs tail}
     (here : StmtReached rs step (if step then d+1 else d) b (.let_ p ann e s :: xs) tail n Γ c)
     (selected : BodyLimits.roots st = .ok rs)
     (start : BeforeRhs (p := p) step d b ann e w z)
-    (run : (Check.exprAt d e w).run z = .ok (v,u)) : RhsTables c u := by
+    (run : (Check.exprAt d e w).run z = .ok (v,u)) : RhsTables c z u := by
   obtain ⟨_,_,expr,later⟩ := here.rhsCaches selected start
   rw [run] at expr
   cases expr
   obtain ⟨_,_,hc⟩ := here.checked
   obtain ⟨history⟩ := BodyHistory.checkedHistory hc
   exact ⟨later,by rw [here.finalState]; exact Pass.noOpaque history,
-    by rw [here.finalState]; exact methodKeys history selected⟩
+    by rw [here.finalState]; exact methodKeys history selected,
+    by rw [here.finalState]; exact ((BodyExpr.VisitFacts.atStatement here selected).advance
+      start.progress).toGlobalCtors,
+    by rw [here.finalState]; exact Guard.registered history selected,
+    by rw [start.preserves.1]; exact here.path.noModelConst⟩
 
 theorem RhsTables.body {raw m}
-    (h : RhsTables c z)
+    (h : RhsTables c b z)
     (run : (Check.exprAt (d+2) e w).run b = .ok (v,z))
     (body : (Check.exprBodyAt d e w).run b = .ok (raw,m)) :
-    RhsTables c m := by
+    RhsTables c b m := by
   obtain ⟨_,_,check,later⟩ := BodyLayout.expressionInterval run
   rw [body] at check
   cases check
@@ -55,13 +89,13 @@ theorem RhsTables.body {raw m}
   obtain rfl : d = i := by omega
   rw [body] at check
   cases check
-  exact ⟨h.before later hist,h.visible,h.methods⟩
+  exact ⟨h.before later hist,h.visible,h.methods,h.globals,h.registry,h.ordinary⟩
 
 namespace Fields
 
 /-- Even if more than one row matches, the checker-selected row
 has the key reconstructed from the final owner's type declaration. -/
-theorem methodKey {owner field key ty} (tables : RhsTables c z)
+theorem methodKey {b : St} {owner field key ty} (tables : RhsTables c b z)
     (note : (Check.noteRes f.span (.fn key)).run u = .ok ((),z))
     (lookup : (Check.derivedField owner field).run u = .ok (some (key,ty),u)) :
     c.derivedKey (.def_ owner) field = some key := by
@@ -85,7 +119,7 @@ theorem methodKey {owner field key ty} (tables : RhsTables c z)
   · contradiction
 
 theorem dispatch {q : ScanCx} {key : String}
-    (tables : RhsTables c z)
+    (tables : RhsTables c b z)
     (frame : BodyExpr.Frame st b Γ c)
     (body : (Check.exprBodyAt (d+1) (.mk (.field x f) s) w).run b = .ok (v,z))
     (note : (Check.noteRes f.span (.fn key)).run u = .ok ((),z))
@@ -107,8 +141,8 @@ theorem dispatch {q : ScanCx} {key : String}
   rw [scanner] at read
   exact read
 
-theorem retained {owner : Nat} {fs : List Field}
-    (tables : RhsTables c z) (later : Pass.Tables b z)
+theorem retained {a : St} {owner : Nat} {fs : List Field}
+    (tables : RhsTables c a z) (later : Pass.Tables b z)
     (decl : b.types[owner]!.kind = .struct fs) :
     c.st.opaqueTys.contains owner = false ∧
       ∃ name, c.st.types[owner]? = some ⟨name,.struct fs⟩ := by
@@ -232,7 +266,7 @@ theorem receiver {m mid raw owner fs} {y : SExpr} {post}
 theorem rhsField (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.field x f) s) w).run b = .ok (v,z))
-    (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c z)
+    (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b z)
     (slots : RhsSlots c b z (.mk (.field x f) s))
     (seen : Scanned 1000 (scanCx c) n (.value (.mk (.field x f) s)))
     (layout : lay st layDepth v.ty = some σ)
@@ -291,50 +325,4 @@ theorem rhsField (fresh : c.met = none)
       exact storedTerm (c := a) skip read visible record first intrinsic baseLayout term
 
 end Fields
-
-namespace Paths
-open BodyHistory.Pass (ResFrame)
-open BodyLayout.PathVisit (Form)
-open BodyLimits.Failure (resolutionClash)
-
-variable {pos : Span} {k : ExprKind}
-
-/-- The scanner charges the inner name and checks the selected table
-even when the enclosing expression has a different span. -/
-theorem scan (form : Form k pos)
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk k s))) :
-    1 < n - charge c s ∧ resolutionClash c pos = false := by
-  have step {q : ScanCx} (ok : visit (999+1) q n (.value (.mk k s)) = .ok ()) :
-      1 < n - charge q s ∧ resolutionClash q pos = false := by
-    have room : BodyLayout.valueBudget q n s ≠ 0 := fun h =>
-      (BodyLayout.PathVisit.Issue.spent h).rejects form ok
-    change n - charge q s - 1 ≠ 0 at room
-    exact ⟨by omega,Bool.eq_false_iff.mpr fun h =>
-      (BodyLayout.PathVisit.Issue.conflict h).rejects form ok⟩
-  exact step seen
-
-/-- A clean effective read keeps the exact tag and payload, including
-the local name. In ordinary mode the committed caller rules out an
-instance-specific shadow of the same name span. -/
-theorem read {r : Check.Res} (post : RhsSuffix c z)
-    (note : (Check.noteRes pos r).run u = .ok ((),z))
-    (record : z.record = true) (unit : z.cur = c.unit)
-    (owner : z.within = some c.key) (clean : resolutionClash c pos = false) :
-    c.resAtRec c.unit pos = some r := by
-  have keep := (Pass.Safe.noteRes _ _).run (b := true) note
-  have active := keep.record.symm.trans record
-  have home := keep.cur.symm.trans unit
-  have within := (congrArg Prod.fst (BodyLayout.PathVisit.resOwner note)).symm.trans owner
-  refine BodyLayout.PathVisit.selected (c := ⟨c,Thunk.mk fun _ => none⟩) (a := u) ?_ ?_ clean
-  · rw [← home]
-    split
-    · exact (ResFrame.specialized note active (by assumption) within).later post.during.resolutions
-    · exact (ResFrame.ordinary note active (Bool.eq_false_iff.mpr (by assumption))).later
-        post.during.resolutions
-  · intro off
-    apply post.retained.fallback
-    rw [((Log.Safe.noteRes _ _).run note).mode]
-    simp [Log.owner,off]
-
-end Paths
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
