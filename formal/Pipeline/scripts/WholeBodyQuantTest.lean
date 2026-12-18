@@ -445,6 +445,19 @@ theorem mapInSetWrite {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
       (setDescendantInside here.toTrace hit init loop order prior
         (.fresh diff ⟨read,site⟩) last)⟩
 
+/-- One map visit supplies every nested write, even inside set-valued
+entries. No child snapshot is supplied by the caller. -/
+theorem nestedMapWrites {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d n : Nat} {pairs : List (SExpr × SExpr)} {sp : Span}
+    {raw v : Check.V} {w : Option Check.Ty} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {τ : Ty}
+    (here : BodyExpr.ExprReached rs (d+1) b (.mk (.map pairs) sp) w raw mid v z n Φ Γ c τ)
+    (depth : d+3 = checkDepth-2 ∨ d+3 = checkDepth-1)
+    (tree : LiteralTree (fun _ => True) (.mk (.map pairs) sp)) :
+    LiteralTree (fun site => ∃ post, BodyStmt.TypeWrite.Survives c post site) (.mk (.map pairs) sp) := by
+  obtain ⟨_,_,_,run⟩ := here.continuation
+  have shallow : ¬ PendingWrite (d+3) := by unfold PendingWrite; omega
+  exact tree.observe run fun child _ => ⟨_,mapInsideAtVisit here shallow child⟩
+
 /-- This singleton map starts with an empty accumulator, so its only
 entry takes the direct branch. The reached map supplies the set's
 saved type and the element writes needed for integer scans. -/
@@ -3666,6 +3679,7 @@ theorem tupleValueContexts :
     ``LiteralTree.tables, ``LiteralTree.wantAtRec,
     ``pivotInBounds, ``LiteralTree.probe, ``LiteralTree.pivotState, ``deferredPivot,
     ``collectionOfScan, ``singletonChildObligation, ``receiverChildObligation,
+    ``LiteralTree.observe, ``nestedMapWrites,
     ``LiteralTree.input, ``LiteralTree.setInputs, ``LiteralTree.mapInputs, ``LiteralTree.collection, ``nestedStatementMap,
     ``setDescendantInside, ``setInsideAtVisit, ``mapInSetWrite,
     ``mapEntryInside, ``mapInsideAtVisit, ``setEntryElementWrite,

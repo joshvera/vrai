@@ -1,5 +1,15 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 122, nested observations from a single literal check
+
+[LiteralTree.observe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantEntries.lean)
+lifts an observation of checked sites to every span of a literal
+tree. The set case distinguishes a reused pivot from a fresh loop
+check. Both map children use the real entry prefix. The gate's
+`nestedMapWrites` recovers a surviving type write at every site of
+an arbitrary nested literal map from one reached statement visit.
+The focused audit covers 582 declarations.
+
 ## Checkpoint 121, using the completed expression induction
 
 The expression dispatch merged from induct-expr at `27b2fef3`

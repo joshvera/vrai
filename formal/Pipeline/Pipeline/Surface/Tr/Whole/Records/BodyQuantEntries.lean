@@ -523,6 +523,60 @@ context. The translation context may have additional entry bindings. -/
 def WritesInside (cx : Cx) (b z : St) (x : SExpr) : Prop :=
   ∀ {e post}, BodyLayout.InsideValue b z x e post → BodyStmt.TypeWrite.Survives cx post e.sp
 
+/-- Read a property of every literal occurrence from one completed
+check. Each descent carries the actual child interval, including a
+reused pivot and both sides of an entry in the map loop. -/
+theorem LiteralTree.observe {p q : Span → Prop} {w : Option Check.Ty}
+    (tree : LiteralTree p x)
+    (run : (Check.exprAt d x w).run b = .ok (v,z))
+    (read : ∀ {e post}, BodyLayout.InsideValue b z x e post → p e.sp → q e.sp) :
+    LiteralTree q x := by
+  induction tree generalizing d b w v z with
+  | atom leaf h => exact .atom leaf (read (.here run) h)
+  | @set xs pos h _ ih =>
+    refine .set (read (.here run) h) ?_
+    intro item mem
+    obtain ⟨i,hit⟩ := List.mem_iff_getElem?.mp mem
+    obtain ⟨depth,_,_,_,visit⟩ := BodyExpr.traceExpr run
+    cases depth with
+    | zero => have bad := visit.body; rw [Check.exprBodyAt] at bad; contradiction
+    | succ depth =>
+      obtain ⟨_,_,same,_⟩ := nonemptySetRun (List.ne_nil_of_mem mem) visit.body
+      cases depth with
+      | zero => rw [Check.sameTypeAt] at same; contradiction
+      | succ depth =>
+        obtain ⟨_,_,_,init,loop,_⟩ := setLoopRun same
+        obtain ⟨_,_,_,_,_,_,order,_,prior,elem,last⟩ := elementVisit hit init loop
+        cases elem with
+        | reused pivot skip find checked =>
+          apply ih item mem checked
+          intro e post site
+          exact read (setDescendantInside visit hit init loop order prior
+            (.reused pivot skip find ⟨checked,site⟩) last)
+        | fresh diff checked =>
+          apply ih item mem checked
+          intro e post site
+          exact read (setDescendantInside visit hit init loop order prior
+            (.fresh diff ⟨checked,site⟩) last)
+  | @map pairs pos h _ _ keys values =>
+    have each : ∀ pair ∈ pairs, LiteralTree q pair.1 ∧ LiteralTree q pair.2 := by
+      intro pair mem
+      obtain ⟨key,value⟩ := pair
+      obtain ⟨pre,rest,rfl⟩ := List.mem_iff_append.mp mem
+      obtain ⟨depth,_,_,_,visit⟩ := BodyExpr.traceExpr run
+      cases depth with
+      | zero => have bad := visit.body; rw [Check.exprBodyAt] at bad; contradiction
+      | succ depth =>
+        obtain ⟨_,_,_,_,loop⟩ := mapPairsRun visit.body
+        obtain ⟨_,_,_,_,_,_,prior,left,right,last⟩ := pairVisit pre rest loop
+        constructor
+        · exact keys _ mem left fun site =>
+            read (mapEntryInside true visit prior left right last site)
+        · exact values _ mem right fun site =>
+            read (mapEntryInside false visit prior left right last site)
+    exact .map (read (.here run) h) (fun pair mem => (each pair mem).1)
+      (fun pair mem => (each pair mem).2)
+
 private theorem operandRoom {l k : Nat} {cx : Cx} {w : Option Check.Ty} {τ : Ty}
     (op : LiteralOperand d l k cx b x w v z τ)
     (scan : BodyLimits.Scanned l cx (k-1) (.value x)) :
