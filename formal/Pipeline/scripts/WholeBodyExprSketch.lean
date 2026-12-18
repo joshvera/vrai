@@ -1,6 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyExprResolution
 import Pipeline.Surface.Tr.Whole.Records.BodyExprIndices
+import Pipeline.Surface.Tr.Whole.Records.BodyExprGetter
 
 /-! Ungated expression induction sketch for F0019, #440. Each placeholder
 names a remaining obligation. The gate checks the completed rules in
@@ -111,7 +112,9 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     by_cases stored : c.resAtRec c.unit f.span = none
     · have fields : FieldRecording rs c := fieldOwner reached.selected reached.finalState (scans c)
       exact go.storedTerm history fields plain stored reached.toFrame reached.path checked
-    · sorry -- [derivedField] selected derived key, receiver and inline function body
+    · refine ⟨target,rawLayout,reached.getterTerm (scans c) plain stored ?_⟩
+      intro id key ps ρ j q receiver layout method signature same seen call
+      sorry -- [derivedField] translate the scanned receiver and inline this registered getter
   | component => exact go.componentTerm (history.bases reached.selected budget) plain reached.toFrame reached.path checked
   | index =>
     exact ⟨target,rawLayout,go.indexTerm recording plain reached.toFrame reached.path checked rawLayout⟩
