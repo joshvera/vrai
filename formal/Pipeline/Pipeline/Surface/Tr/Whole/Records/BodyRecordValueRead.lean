@@ -203,6 +203,18 @@ private theorem throughPath (selected : BodyLimits.roots st = .ok rs)
     exact ih trivial (slot.firstField record resolved lookup)
   | element _ _ position earlier ih => exact ih trivial (slot.element position earlier)
 
+/-- A checked operand with no expected type has its exact type in
+the recorded slot. The enclosing check protects it through its tail. -/
+theorem Visit.operandRead {v raw result : V} {mid after : St} {τ : Ty}
+    (here : Visit rs (d+1) b x w raw mid result after n Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing x.k)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (edge : ValueSlot e u d b e none → ValueSlot e u (d+3) b x w) :
+    c.tyAtRec c.unit e.sp = some v.ty := by
+  have keep := throughPath selected here.path kind (edge (ValueSlot.here expr))
+  obtain ⟨_,read,_,same⟩ := BodyStmt.TypeWrite.agreement expr here.frame.recording keep
+  exact read.trans (congrArg some (same rfl))
+
 /-- The checker checked this scrutinee without an expected type.
 The same type is still stored at the caller's key in the final model. -/
 theorem valueScrutineeRead {xs : Arms} {v raw result : V} {mid after : St} {τ : Ty}
@@ -210,9 +222,7 @@ theorem valueScrutineeRead {xs : Arms} {v raw result : V} {mid after : St} {τ :
     (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after n Γ c τ)
     (expr : (Check.exprAt d e none).run b = .ok (v,u)) :
     c.checkTy e.sp = .ok v.ty := by
-  have keep := throughPath selected here.path trivial (ValueSlot.here expr).scrutinee
-  obtain ⟨_,read,_,same⟩ := BodyStmt.TypeWrite.agreement expr here.frame.recording keep
-  rw [Cx.checkTy,read,same rfl]
+  rw [Cx.checkTy,here.operandRead selected trivial expr (fun slot => slot.scrutinee)]
   rfl
 
 /-- Expected-value conversion can change the type slot. Compatibility
@@ -265,6 +275,26 @@ theorem scannedSiteLayout {t : Check.Ty} {sc : BodyLimits.ScanCx}
       Option.isNone_some,Bool.false_eq_true,↓reduceIte,sameConversion] at site ⊢
     exact site
 
+/-- Both a projection and a match check their operand at the original
+scope with no expected type. Retain its path budget separately. -/
+theorem Visit.operand {depth k fuel : Nat} {v raw result : V}
+    {mid after : St} {τ : Ty}
+    (here : Visit rs (d+1) b x w raw mid result after n Γ c τ)
+    (path : ValuePath rs Γ c d b e none fuel)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (read : c.checkTy e.sp = .ok v.ty)
+    (scan : BodyLimits.Scanned depth (scanCx c) k (.value e)) :
+    ∃ i p m σ, d = i+2 ∧ Visit rs i b e none p m v u fuel Γ c σ := by
+  have opened : ∃ sc : BodyLimits.ScanCx, sc.toCx = scanCx c ∧
+      BodyLimits.Failure.visit depth sc k (.value e) = .ok () := ⟨_,rfl,scan⟩
+  obtain ⟨sc,same,test⟩ := opened
+  obtain ⟨site,σ,layout⟩ := scannedSiteLayout same test read
+  rw [here.finalState] at layout
+  obtain ⟨i,p,m,rfl,trace⟩ := BodyExpr.traceExpr expr
+  obtain ⟨q,inside,expected,_⟩ := trace.continuation
+  exact ⟨i,p,m,σ,rfl,here.checked,here.clear,path,here.frame,
+    here.finalState,site,trace.body,⟨q,inside,expected⟩,expr,layout⟩
+
 /-- Use the same checker input, output and path when handing the
 scrutinee to the induction. The scan may have a smaller budget. -/
 theorem Visit.scrutinee {depth k : Nat} {xs : Arms} {v raw result : V}
@@ -276,16 +306,7 @@ theorem Visit.scrutinee {depth k : Nat} {xs : Arms} {v raw result : V}
     (scan : BodyLimits.Scanned depth (scanCx c) k (.value e)) :
     c.checkTy e.sp = .ok v.ty ∧ ∃ i p m σ, d = i+2 ∧ Visit rs i b e none p m v u (n-1) Γ c σ := by
   have read := valueScrutineeRead selected here expr
-  have opened : ∃ sc : BodyLimits.ScanCx, sc.toCx = scanCx c ∧
-      BodyLimits.Failure.visit depth sc k (.value e) = .ok () := ⟨_,rfl,scan⟩
-  obtain ⟨sc,same,test⟩ := opened
-  obtain ⟨site,σ,layout⟩ := scannedSiteLayout same test read
-  rw [here.finalState] at layout
-  obtain ⟨i,p,m,rfl,trace⟩ := BodyExpr.traceExpr expr
-  obtain ⟨q,inside,expected,_⟩ := trace.continuation
-  refine ⟨read,i,p,m,σ,rfl,here.checked,here.clear,
-    .scrutinee (as_ := xs) (w := w) ?_ plain,here.frame,
-    here.finalState,site,trace.body,⟨q,inside,expected⟩,expr,layout⟩
+  refine ⟨read,here.operand (.scrutinee (as_ := xs) (w := w) ?_ plain) expr read scan⟩
   rw [Nat.sub_add_cancel room]
   exact here.path
 

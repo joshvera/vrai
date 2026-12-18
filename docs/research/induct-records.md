@@ -603,6 +603,24 @@ preservation from the selected visit. The audit covers 177 results
 in 29 modules. The translation still needs the appropriate expected
 type path and translations of the children at their smaller budgets.
 
+After merging `whole-bodies` at `75f4daa6`, the proofs use
+`signatureAt`, `callableTables`, `afterHead`, `ordinarySuffixRun` and
+`fromOrdinarySuffix` for the shared parts of the declaration and
+statement history.
+
+## Checkpoint 14
+
+`Visit.operandRead` and `Visit.operand` support both the scrutinee and
+a tuple projection base. `scannedComponent` obtains the tuple type
+from the checker, rules out an immediate bit-vector translation,
+and gives the child a checked visit and its scan. Both path fuel
+and translation fuel decrease by two. The proof derives the index
+and element layout, then uses the child's expected-type translation.
+
+The gate checks the projection of the second element of a pair
+containing a Boolean wildcard match. Scan and translation succeed at
+nine units and exhaust at eight. The audit covers 181 results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

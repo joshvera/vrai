@@ -1,4 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueRead
+import Pipeline.Surface.Tr.Whole.Records.BodyExprCases
 
 /-! F0019, #440. Recover the scan at the expression reached from a
 selected statement. A Nat destination at a let spends two units before
@@ -287,5 +289,51 @@ theorem ValuePath.matchScan {xs : Arms} (selected : BodyLimits.roots st = .ok rs
   obtain ⟨j,k,rfl,rfl,child⟩ := valueMatchStart scan plain
   refine ⟨j,k,charge,scan,?_,child⟩
   exact .scrutinee (by rwa [show n - 1 + 1 = n by omega]) plain
+
+open _root_.Surface.Check (St V)
+variable {mid after : St} {raw result : V} {τ : Ty} {Φ : FnTyEnv} {depth pathFuel : Nat}
+
+theorem Visit.rawLayout (here : Visit rs d b e w raw mid result after n Γ c τ) :
+    Front.lay st Front.layDepth raw.ty = some τ := by
+  obtain ⟨q,inner,meet⟩ := here.recorded
+  obtain ⟨accepts,eq⟩ := BodyExpr.expectedResult meet
+  have trace : BodyExpr.Trace d b e w raw mid result after :=
+    ⟨here.body,accepts,⟨q,inner,meet,here.effective⟩,by cases w <;> exact eq⟩
+  exact trace.intrinsicLayout.trans here.layout
+
+/-- Projection pays once for the value and once for trAt. A recorded
+tuple base cannot take the immediate bit-vector shortcut. -/
+theorem scannedComponent {j : Nat} {pos : Span}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.component e j pos) s) w raw mid result after pathFuel Γ c τ)
+    (fits : n ≤ pathFuel)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.component e j pos) s)))
+    (plain : c.wantAtRec c.unit s = none)
+    (child : n-2 < n → ∀ {i p m v σ}, d = i+2 →
+      Visit rs i b e none p m v mid (pathFuel-2) Γ c σ →
+      Scanned (depth-1) (scanCx c) (n-2) (.value e) →
+      BodyExpr.Ready (n-2) Φ Γ c e σ) :
+    BodyExpr.Ready n Φ Γ c (.mk (.component e j pos) s) τ := by
+  obtain ⟨v,cs,run,ty,item⟩ := BodyExpr.componentRun here.body
+  have read := here.operandRead selected trivial run (fun slot => slot.component)
+  have base := read.trans (congrArg some ty)
+  have regular : immediate c e = false := by
+    simp only [immediate,BodyLimits.typed,base]
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    obtain ⟨k,rfl,test⟩ := componentValue scan plain regular
+    have path : ValuePath rs Γ c d b e none (pathFuel-2) :=
+      .component (j := j) (pos := pos) (s := s) (w := w)
+        (by rw [Nat.sub_add_cancel (by omega : 2 ≤ pathFuel)]; exact here.path) plain
+    obtain ⟨i,p,m,σ,eq,sub⟩ := here.operand path run (by rw [Cx.checkTy,read]; rfl) test
+    have layout : Front.lay c.st Front.layDepth (.tuple cs) = some σ := by
+      rw [here.finalState,← ty]; exact sub.layout
+    obtain ⟨ts,t,rfl,mapped,slot,field⟩ := BodyExpr.projectionLayout layout item
+    rw [here.finalState,here.rawLayout] at field
+    cases field
+    obtain ⟨_,term⟩ := (child (by omega) eq sub test).2
+    exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
+      (BodyExpr.componentValue plain base mapped slot term)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

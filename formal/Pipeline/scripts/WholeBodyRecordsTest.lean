@@ -281,6 +281,22 @@ private def boolWildcard : SExpr :=
   let .error msg := translate 8 | throw <| IO.userError "missing Nat tuple translation charge"
   unless msg == exhausted do throw <| IO.userError msg
 
+  -- Projection checks its base without an expected type. The two units
+  -- before the tuple are the expression itself and trAt on the base.
+  let projection := _root_.Surface.Expr.mk (.component pair 1 ⟨31,32⟩) ⟨0,32⟩
+  let .ok (v,st) := (Check.exprAt 32 projection none).run start
+    | throw <| IO.userError "checker rejected tuple projection"
+  let .bool := v.ty | throw <| IO.userError "expected Boolean second component"
+  let sc : BodyLimits.ScanCx := {st, unit := 0, fn := "run", source := Thunk.mk fun _ => some st}
+  let scan := fun n => BodyLimits.Failure.visit 32 sc n (.value projection)
+  let .ok () := scan 9 | throw <| IO.userError "projection scan failed at nine"
+  let .error ⟨.limit .bodyFuel,_,_,⟨22,27⟩,_⟩ := scan 8
+    | throw <| IO.userError "expected projection exhaustion at the Boolean arm"
+  let project := fun n => tr n .empty (fun _ => none) sc.toCx projection
+  let .ok ⟨.bool,_⟩ := project 9 | throw <| IO.userError "projection failed at nine"
+  let .error msg := project 8 | throw <| IO.userError "projection succeeded at eight"
+  unless msg == exhausted do throw <| IO.userError msg
+
 -- Apply the shared induction to this visit without supplying a constructor
 -- table. The literal fixes the type and the ordered plan fixes the only body.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -586,6 +602,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``valueScrutineeRead,
     ``Visit.target,
     ``scannedSiteLayout, ``Visit.scrutinee,
+    ``Visit.operandRead, ``Visit.operand, ``Visit.rawLayout, ``scannedComponent,
     ``resultAt, ``ValuePath.index,
     ``suffixTables, ``Visit.tables,
     ``ValuePath.scanned, ``ValuePath.matchScan,
