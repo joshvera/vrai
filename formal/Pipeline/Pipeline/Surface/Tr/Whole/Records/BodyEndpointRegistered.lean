@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyEndpointOrigin
 import Pipeline.Surface.Tr.Whole.Records.BodyEndpointSigned
 
 /-! F0019, #440. A signature lookup performed in an endpoint can
@@ -69,9 +70,6 @@ theorem Safe.defineTypes : Tracks (Check.defineTypes) := by
 theorem Safe.callableKey a b c : Tracks (Check.callableKey a b c) := by
   unfold Check.callableKey; signature_effect
 
-theorem Safe.declareSpecs : Tracks (Check.declareSpecs) := by
-  unfold Check.declareSpecs; signature_effect
-
 theorem Safe.defineConsts : Tracks (Check.defineConsts) := by
   unfold Check.defineConsts; signature_effect
 
@@ -113,12 +111,15 @@ theorem register (walk : Pass.HeaderWalk s t) (start : Frame r s) : Frame r t :=
 theorem initial (st : St) : Sound (BodyEntry.recordingStart st) := by
   simp [Sound,SignedGetters,BodyEntry.recordingStart]
 
-theorem defined (front : Index.beforeHeaders.run (BodyEntry.recordingStart st) = .ok ((),s)) :
-    Sound s := by
+theorem definitionFrame (front : Index.beforeHeaders.run (BodyEntry.recordingStart st) = .ok ((),s)) :
+    Frame (BodyEntry.recordingStart st) s := by
   obtain ⟨a,b,c,types,consts,givens,_,_,_,defs⟩ := Prefix.before front
   have one := Safe.declareTypes (.refl (initial st)) types
   have two := Safe.declareConsts false one consts
-  exact (Safe.defineTypes (Safe.checkGivens two givens) defs).sound (initial st)
+  exact Safe.defineTypes (Safe.checkGivens two givens) defs
+
+theorem defined (front : Index.beforeHeaders.run (BodyEntry.recordingStart st) = .ok ((),s)) :
+    Sound s := (definitionFrame front).sound (initial st)
 
 theorem registered (front : Index.beforeHeaders.run (BodyEntry.recordingStart st) = .ok ((),s))
     (calls : Check.declareCallables.run s = .ok ((),t)) : Frame s t :=
@@ -143,10 +144,16 @@ theorem getters (front : Index.beforeHeaders.run (BodyEntry.recordingStart st) =
     post.getters post.order).valid nd
   simp [Pass.Getters,BodyEntry.recordingStart]
 
+theorem Specs.derived : Keeps (fun s => s.specs = r.specs) Check.declareDerived := by
+  unfold Check.declareDerived Check.inUnit Check.callableKey Check.qualify Check.scopedPath Check.q Check.unit
+  prefix_effect
+
 /-- The metadata passes install derived getters but do not change
 the resolution table. Use their checked signatures for constant RHSs. -/
-theorem declared {rs : BodyLimits.RequestRoots st} (p : Phases hist)
-    (selected : BodyLimits.roots st = .ok rs) : Sound p.declared := by
+theorem declarationHistory {rs : BodyLimits.RequestRoots st} (p : Phases hist)
+    (selected : BodyLimits.roots st = .ok rs) :
+    Sound p.declared ∧ ∃ x y : St, x.units = st.units ∧ x.specs = ∅ ∧
+      Check.declareSpecs.run x = .ok ((),y) ∧ p.declared.specs = y.specs := by
   have setup := p.setup
   rw [recordingStartOfStable (w := hist) (resolvedInputStability hist)] at setup
   unfold BodyHistory.declarations at setup
@@ -155,7 +162,7 @@ theorem declared {rs : BodyLimits.RequestRoots st} (p : Phases hist)
   obtain ⟨⟨⟩,_,givens,rest⟩ := bindRun rest
   obtain ⟨⟨⟩,s,defs,rest⟩ := bindRun rest
   obtain ⟨⟨⟩,t,calls,rest⟩ := bindRun rest
-  obtain ⟨⟨⟩,_,derived,rest⟩ := bindRun rest
+  obtain ⟨⟨⟩,x,derived,rest⟩ := bindRun rest
   obtain ⟨⟨⟩,y,specs,finish⟩ := bindRun rest
   have front : Index.beforeHeaders.run (BodyEntry.recordingStart st) = .ok ((),s) := by
     unfold Index.beforeHeaders
@@ -177,7 +184,15 @@ theorem declared {rs : BodyLimits.RequestRoots st} (p : Phases hist)
     · intro o name k ty mem
       obtain ⟨_,fn⟩ := rows mem
       exact Signed.fn fn
-  exact (Safe.defineConsts (.refl ready) finish).sound ready
+  have checked := Safe.defineConsts (.refl ready) finish
+  have env := (Pass.Safe.declareSpecs.progress (b := true) specs).toEffect.trail.trans suffix
+  refine ⟨checked.sound ready,x,y,env.env.units.symm,?_,specs,checked.specs⟩
+  rw [Specs.derived (r := t) rfl derived,(registered front calls).specs,(definitionFrame front).specs]
+  rfl
+
+theorem declared {rs : BodyLimits.RequestRoots st} (p : Phases hist)
+    (selected : BodyLimits.roots st = .ok rs) : Sound p.declared :=
+  (declarationHistory p selected).1
 
 /-- No declaration pass can supply a function name whose signature
 is missing in the selected final state. This also covers a second

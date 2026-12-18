@@ -314,6 +314,39 @@ open _root_.Surface in
         throw <| IO.userError "formula acquired an executable signature"
   IO.println "Checked endpoint signatures through ordinary visits and both queue drains around a formula lookup"
 
+  let fair := {lo with
+    name := ⟨"wf",54,56⟩, ret := named "Fairness" 60,
+    body := .mk [] (.mk (.seq []) ⟨71,73⟩) ⟨70,74⟩, span := ⟨51,74⟩}
+  let fairRef := _root_.Surface.Expr.mk (.path ⟨[⟨"wf",32,34⟩],ref.sp⟩) ⟨31,35⟩
+  let spec : _root_.Surface.SpecItem := ⟨⟨"S",6,7⟩,
+    [.set ⟨"fairness",18,26⟩ fairRef ⟨18,36⟩],⟨1,38⟩⟩
+  let leaf : Check.SrcUnit := ⟨⟨[.fn fair,.spec spec]⟩,"leaf.spock","leaf::",none,[]⟩
+  let root := headers [.fn lo,.fn row]
+  let imported := {root with units := root.units.push leaf}
+  let .ok () := BodyLimits.checkSpans imported
+    | throw <| IO.userError "equal offsets from different units collided"
+  let ([],registered) ← IO.ofExcept (BodyHistory.declarations.run imported |>.mapError (·.msg))
+    | throw <| IO.userError "imported declarations failed"
+  let some (item,unit) := registered.specs.get? "leaf::S"
+    | throw <| IO.userError "missing imported spec"
+  let ([("fairness",term)],ready) ← IO.ofExcept ((Check.specSettings item unit).run registered
+    |>.mapError (·.msg)) | throw <| IO.userError "missing fairness setting"
+  let (_,done) ← IO.ofExcept ((Check.inUnit unit (Check.fairnessIn term .int 0)).run ready
+    |>.mapError (·.msg))
+  let some (.fn "leaf::wf") := done.resAt.get? (1,32,34)
+    | throw <| IO.userError "formula did not resolve at the spec's unit"
+  let some (.fn "lo") := done.resAt.get? (0,32,34)
+    | throw <| IO.userError "imported formula displaced the ordinary header"
+  let shared := headers [.fn lo,.fn row,.fn fair,.spec spec]
+  let ([],same) ← IO.ofExcept (BodyHistory.declarations.run shared |>.mapError (·.msg))
+    | throw <| IO.userError "same-unit control failed during declarations"
+  let (_,clash) ← IO.ofExcept ((Check.fairnessIn term .int 0).run same |>.mapError (·.msg))
+  unless clash.resClash.contains (none,0,32,34) do
+    throw <| IO.userError "same-unit fairness reference missed the endpoint slot"
+  let .error (.alias 0 (.resolution,32,34)) := BodyLimits.checkSpans shared
+    | throw <| IO.userError "accepted a spec path at a header name in the same file"
+  IO.println "Checked imported fairness and endpoint names at equal offsets and rejected a same-unit alias"
+
   for firstAction in [true,false] do
     let pair := if firstAction then [move,row] else [row,move]
     let main := headers ((lo :: pair ++ [law]).map _root_.Surface.Item.fn)
@@ -2217,6 +2250,15 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.HeaderName.Lookup.ordinaryBodies, ``NamedDispatch.HeaderName.Lookup.beforeModel,
     ``NamedDispatch.HeaderName.Lookup.lateGetters, ``NamedDispatch.HeaderName.Lookup.lateBodies,
     ``NamedDispatch.HeaderName.Lookup.modelWrite, ``NamedDispatch.HeaderName.Lookup.memberAtModel,
+    ``NamedDispatch.HeaderName.Lookup.declarationHistory,
+    ``NamedDispatch.HeaderName.Lookup.specsAtModel,
+    ``NamedDispatch.HeaderName.Lookup.formulasAtModel,
+    ``NamedDispatch.HeaderName.Lookup.atModel,
+    ``NamedDispatch.HeaderName.Lookup.Guard.progress,
+    ``NamedDispatch.HeaderName.Lookup.Guard.noteRes,
+    ``NamedDispatch.HeaderName.Lookup.Guard.callable,
+    ``NamedDispatch.HeaderName.Lookup.Guard.behavior,
+    ``NamedDispatch.HeaderName.Lookup.Guard.actionsOf,
     ``headerReplay, ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds,
     ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,

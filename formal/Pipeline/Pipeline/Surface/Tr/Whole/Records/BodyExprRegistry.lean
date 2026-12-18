@@ -66,7 +66,7 @@ theorem Indexed.pop {job : Check.Pending} {rest} (prior : Indexed st s)
   ⟨prior.2.2.1 job (by rw [head]; exact .head _),prior.1,prior.2.1,
     (fun x mem => prior.2.2.1 x (by rw [head]; exact .tail _ mem)),prior.2.2.2⟩
 
-private theorem members {P : St → Prop} {α β : Type} {xs : List α} {init : β}
+theorem members {P : St → Prop} {α β : Type} {xs : List α} {init : β}
     {step : α → β → M (ForInStep β)} (each : ∀ a ∈ xs, ∀ b, Keeps P (step a b)) :
     Keeps P (forIn xs init step) := by
   induction xs generalizing init with
