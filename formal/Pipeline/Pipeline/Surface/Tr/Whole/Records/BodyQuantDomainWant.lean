@@ -84,4 +84,101 @@ theorem LiteralTree.walks {p : Span → Prop} (tree : LiteralTree p e) :
     intro _
     repeat' first | exact Walks.pure _ | exact Walks.failure _ | split
 
+open BodyLimits.Occurrence (Node)
+open BinderVisit (inputs)
+local notation "walk" => BodyLimits.Occurrence.visit
+
+variable {prior rest bs : List SBinder} {pat : Pattern} {loc sp : Span} {seq : Bool}
+  {x root : SExpr} {b mid z start a u post : St} {xs : List Node} {m : Nat}
+
+/-- Charge the selected descendant, wherever it occurs in the domain.
+The source walk can put a projection before the binders even though
+the checker evaluates it after the filter. -/
+theorem domainApart (mode : Slots.Mode)
+    (path : BinderPath.Path d seq bs b mid root start xs)
+    (split : bs = prior ++ .mk pat (.in_ e) loc :: rest)
+    (child : InsideValue a u e x post)
+    (room : Slots.Room x.sp (walk m (.expr root)) 1) :
+    let k := Slots.focus mode x.sp
+    k.clear root.sp ∧ Good k (prior ++ rest) ∧
+      ∃ j, ∀ node ∈ xs, Slots.child k (walk j node) := by
+  subst bs
+  obtain ⟨source,perm,order⟩ := path.order
+  let item := Node.binder (.mk pat (.in_ e) loc)
+  have reorder : source.Perm (item :: (inputs (prior ++ rest) ++ xs)) := by
+    apply List.Perm.trans perm
+    simp only [inputs,List.map_append,List.map_cons]
+    exact List.perm_middle.append_right xs
+  cases m with
+  | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+  | succ m =>
+    have use : BinderVisit.Uses item (.expr e) := .domain
+    have cut := Operand.focusItem (f := walk m) reorder (fun _ => Slots.growsVisit)
+      (use.cost (y := x) child.cost)
+    rw [order] at room
+    obtain ⟨stamp,all⟩ := room.split Slots.growsAdd cut.1
+    have apart := (cut.2 all).2
+    refine ⟨fun _ => Slots.Apart.add (stamp.none Slots.growsAdd),?_,m,?_⟩
+    · intro binder mem
+      apply Slots.child.binder (d := m)
+      exact fun _ => apart _ (List.mem_append_left _ (List.mem_map.mpr ⟨binder,mem,rfl⟩))
+    · exact fun node mem _ => apart node (List.mem_append_right _ mem)
+
+/-- For every nonselected binder use the checker induction, including
+listed types. For the selected expression use the literal recording
+proof at arbitrary input state, with either sequence setting. -/
+theorem literalBinders {p : Span → Prop}
+    (calls : BlockCalls (wantPolicy k.key) k (d+1))
+    (split : bs = prior ++ .mk pat (.in_ e) loc :: rest)
+    (others : Good k (prior ++ rest)) (tree : LiteralTree p e) :
+    Walks (wantPolicy k.key) k (Check.bindersAt (d+1) bs seq) := by
+  subst bs
+  have casesOf (binder : SBinder) (mem : binder ∈ prior ++ .mk pat (.in_ e) loc :: rest) :
+      binder = .mk pat (.in_ e) loc ∨ Good k binder := by
+    rcases List.mem_append.mp mem with h | h
+    · exact .inr (others _ (List.mem_append_left _ h))
+    rcases List.mem_cons.mp h with h | h
+    · exact .inl h
+    · exact .inr (others _ (List.mem_append_right _ h))
+  have ok := wantPassive k.key
+  refine Walks.bindersAtBy ok ?_ ?_ (fun p t => Walks.letPatternAt ok d p t .none)
+  · intro q y pos mem
+    rcases casesOf _ mem with eq | away
+    · cases eq
+      cases d with
+      | zero => rw [Check.valueDomainAt.eq_def]; exact Walks.failure _
+      | succ d => exact Walks.valueDomainAt tree.walks
+    · exact calls.domain (by omega) _ _ _ away.takeBinder_mk.takeDomain_in_
+  · intro q ty pos mem
+    rcases casesOf _ mem with eq | away
+    · cases eq
+    cases d with
+    | zero => rw [Check.domainWantAt.eq_def]; exact Walks.failure _
+    | succ d =>
+      exact Walks.domainWantAt (dom := .type ty)
+        (calls.ty d (by omega) ty away.takeBinder_mk.takeDomain_type)
+
+variable {q : Quant} {body : SBlock}
+
+/-- The entire quantifier preserves this destination. The checker
+may still write other destinations before or after this domain. -/
+theorem quantifiedWant (mode : Slots.Mode) (fuel : d+4 ≤ checkDepth)
+    (path : BinderPath.Path d seq bs b mid (.mk (.quant q bs body) sp) start [.block body])
+    (split : bs = prior ++ .mk pat (.in_ e) loc :: rest)
+    (tree : LiteralTree (fun _ => True) e)
+    (child : InsideValue a u e x post)
+    (room : Slots.Room x.sp (walk m (.expr (.mk (.quant q bs body) sp))) 1) :
+    let k := Slots.focus mode x.sp
+    Walks (wantPolicy k.key) k (Check.exprAt (d+4) (.mk (.quant q bs body) sp) w) := by
+  let key := Slots.focus mode x.sp
+  have ok := wantPassive key.key
+  have values := wantValues key.key
+  have below : BodyExpr.Ordinary.Below (wantPolicy key.key) key.key (d+1) :=
+    fun j i le => BodyExpr.Ordinary.intrinsic ok values j i (by omega)
+  have calls := BlockCalls.ofBelow (k := key) below ok values
+  obtain ⟨away,others,j,tail⟩ := domainApart mode path split child room
+  exact Walks.exprAtClear values away (Walks.quantBody ok
+    (literalBinders calls split others tree)
+    (calls.value ok (Nat.le_refl _) body _ (Slots.child.block (d := j) (tail _ List.mem_cons_self))))
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

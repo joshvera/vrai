@@ -1,5 +1,19 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 184, separate the other binders and quantified body
+
+`Walks.bindersAtBy` accepts a proof per domain occurrence. The
+previous all-disjoint rule follows by projection. `literalBinders`
+uses the literal proof only at the selected binder and the existing
+checker induction for arbitrary siblings, including listed types.
+
+`domainApart` places the charge at a descendant of the domain and
+separates the parent stamp, other binders and remaining visits using
+the binder path's source order. `quantifiedWant` covers the whole
+quantifier check, with the sequence setting taken from its constructor.
+`duplicateDestination` rules out paying for a parent and a descendant
+at the same span. The integration audit verified 53 reports.
+
 ## Checkpoint 183, retain the recording context through a selected literal
 
 A type stamp at the selected literal prevents treating the entire

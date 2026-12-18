@@ -209,6 +209,20 @@ private theorem nestedDestination {mode : Slots.Mode} {d : Nat} {s t : St}
   obtain ⟨later,interval⟩ := tree.walks run active
   exact ⟨later,wantFrame interval⟩
 
+open BodyHistory BodyLayout in
+/-- When the parent and the selected occurrence share a span, the
+source budget cannot authorize a separated parent write. -/
+private theorem duplicateDestination {d m : Nat} {b mid start a u post : St}
+    {e root x : SExpr} {seq : Bool} {loc : Span} {pat : _root_.Surface.Pattern}
+    {bs prior rest : List SBinder} {xs : List BodyLimits.Occurrence.Node}
+    (path : BinderPath.Path d seq bs b mid root start xs)
+    (split : bs = prior ++ .mk pat (.in_ e) loc :: rest)
+    (child : InsideValue a u e x post) (same : root.sp = x.sp) :
+    ¬ Slots.Room x.sp (BodyLimits.Occurrence.visit m (.expr root)) 1 := by
+  intro room
+  have away := (domainApart (Slots.Mode.ofState a) path split child room).1
+  exact away ⟨rfl,rfl⟩ same
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -225,6 +239,8 @@ private theorem nestedDestination {mode : Slots.Mode} {d : Nat} {s t : St}
     ``statementBoundary, ``statementIndices, ``predicateDomain, ``actionDomainIndices,
     ``BodyHistory.RecordingFrame.Walks.exprAtBy, ``BodyHistory.RecordingFrame.Walks.exprAtClear,
     ``LiteralTree.walks, ``nestedDestination,
+    ``BodyHistory.RecordingFrame.Walks.bindersAtBy, ``domainApart, ``literalBinders,
+    ``quantifiedWant, ``duplicateDestination,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do
