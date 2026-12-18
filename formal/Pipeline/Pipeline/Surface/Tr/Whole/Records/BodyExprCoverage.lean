@@ -488,6 +488,53 @@ theorem ListPosition.keep {n m post} (pos : ListPosition d xs b w j a t)
       exact child.expr (d := n) fun _ => apart _ ((seedIndexRun pick).2 _ rfl)
         (loop.freshAt.2 _ _ rfl)
 
+/-- The parent check determines the inference schedule. The child
+visit supplies its own successful run, as in VisitPath.argument. -/
+theorem Anchored.elements {kind want}
+    (parent : Anchored rs c (d+4) b (.mk kind sp) w)
+    (form : Elements kind xs) (pos : ListPosition d xs b want j a t)
+    (checked : (Check.exprAt d xs[j]! t).run a = .ok (v,z))
+    (schedule : ∀ {y u}, (Check.exprBodyAt (d+2) (.mk kind sp) w).run b = .ok (y,u) →
+      ∃ ty, Schedule d xs b ty u want) :
+    Enclosed rs c d a xs[j]! t := by
+  refine parent.descend (fun _ => ⟨_,_,checked⟩) ?_
+  intro full f post slot
+  apply encloseEither full
+    (sites := fun n => xs.forM fun e => BodyLimits.Occurrence.visit n (.expr e))
+    (by cases form <;> (rintro (_|i) s out miss <;> cases miss <;> rfl))
+    (fun n => form.walks n) (fun n => (pos.isolate (n := n) slot).1)
+  intro n m y u h active room body
+  obtain ⟨_,plan⟩ := schedule body
+  exact pos.keep plan slot room h active
+
+theorem Anchored.seqElement
+    (parent : Anchored rs c (d+4) b (.mk (.seq xs) sp) w)
+    (pos : ListPosition d xs b (seqWant w) j a t)
+    (checked : (Check.exprAt d xs[j]! t).run a = .ok (v,z)) :
+    Enclosed rs c d a xs[j]! t := by
+  refine parent.elements .seq pos checked ?_
+  intro y u body
+  cases xs with
+  | nil => have := pos.index; simp at this
+  | cons x xs =>
+    obtain ⟨_,_,eq,_,plan⟩ := seqRun body
+    cases eq
+    exact ⟨_,plan⟩
+
+theorem Anchored.setElement
+    (parent : Anchored rs c (d+4) b (.mk (.set xs) sp) w)
+    (pos : ListPosition d xs b (setWant w) j a t)
+    (checked : (Check.exprAt d xs[j]! t).run a = .ok (v,z)) :
+    Enclosed rs c d a xs[j]! t := by
+  refine parent.elements .set pos checked ?_
+  intro y u body
+  cases xs with
+  | nil => have := pos.index; simp at this
+  | cons x xs =>
+    obtain ⟨_,_,eq,_,plan⟩ := setRun body
+    cases eq
+    exact ⟨_,plan⟩
+
 end Lists
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

@@ -430,6 +430,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``StepPosition.freshAt, ``ListPosition.index, ``ListPosition.isolate,
     ``Steps.preserve, ``StepPosition.keep,
     ``ListPosition.keep,
+    ``Anchored.elements, ``Anchored.seqElement, ``Anchored.setElement,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
