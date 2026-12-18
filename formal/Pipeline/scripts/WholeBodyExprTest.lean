@@ -36,6 +36,21 @@ theorem constantMixedArithmetic {q key item} {Φ : FnTyEnv} {Γ : TyEnv}
   apply ConstantArithmeticChain.replay
   exact .binary .add (.binary .add .suffix (.digits .pos)) (.binary .rem (.digits .pos) .suffix)
 
+-- The flattened conjunction contains an integer equality and an
+-- ordering whose right operand determines the scalar width.
+open Surface Pipeline.Surface.Tr in
+theorem constantComparisonChain {a b c d e f g h i : Span} {text : String} :
+    let equal := Expr.mk (.binary .eq (.mk (.int 1) a) (.mk (.int 2) b)) c
+    let ordered := Expr.mk (.binary .le (.mk (.int 3) d) (.mk (.bitVec text) e)) f
+    let both := Expr.mk (.binary .and equal ordered) g
+    ConstantBoolChain (.mk (.binary .and both (.mk (.bool true) h)) i) := by
+  intro equal ordered both
+  exact .binary (.inl rfl)
+    (.binary (.inl rfl)
+      (.compare (.inr (.inl .eq)) (.digits .pos) (.digits .pos))
+      (.compare (.inr (.inr rfl)) (.digits .pos) .suffix))
+    .literal
+
 -- A checked match can be the predicate tail. Neither the family
 -- inputs nor the lexical extensions carry separate pattern facts.
 open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -778,6 +793,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``NumericComparison.term,
     ``comparisonRegular,
     ``ConstantArithmeticChain.compare,
+    ``constantComparisonChain,
     ``ConstantBoolChain.ready,
     ``BodyUse.constantAssignment,
     ``BodyUse.constantTerm,

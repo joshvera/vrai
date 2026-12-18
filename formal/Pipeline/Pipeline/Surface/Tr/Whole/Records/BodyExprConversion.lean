@@ -575,13 +575,15 @@ theorem ConstantPairs.source {q : BodyLimits.ScanCx} (pairs : ConstantPairs q x)
   obtain ⟨src,read,ok⟩ := reg.read run
   exact ⟨src,read,ok,fun _ site => pairs (y := x) (fun i => costRoot i x) site read⟩
 
-/-- Boolean constants built from literals, negation and logical binaries.
+/-- Boolean constants built from literals, numeric comparisons, negation and logical binaries.
 The checker can flatten consecutive left operands of the same operator. -/
 inductive ConstantBoolChain : SExpr → Prop where
   | literal {flag sp} : ConstantBoolChain (.mk (.bool flag) sp)
   | invert {e sp} (child : ConstantBoolChain e) : ConstantBoolChain (.mk (.unary .not e) sp)
   | binary {op l r sp} (logic : Logical op) (left : ConstantBoolChain l)
       (right : ConstantBoolChain r) : ConstantBoolChain (.mk (.binary op l r) sp)
+  | compare {op l r sp} (kind : NumericComparison op) (left : ConstantArithmeticChain l)
+      (right : ConstantArithmeticChain r) : ConstantBoolChain (.mk (.binary op l r) sp)
 
 theorem ConstantBoolChain.regular {q : Cx} (chain : ConstantBoolChain x) :
     BodyLimits.Failure.immediate q x = false := by
@@ -589,44 +591,6 @@ theorem ConstantBoolChain.regular {q : Cx} (chain : ConstantBoolChain x) :
   cases BodyLimits.typed q x.sp with
   | none => rfl
   | some t => cases t <;> first | rfl | cases chain <;> rfl
-
-theorem ConstantBoolChain.ready {q : BodyLimits.ScanCx} {key item mark j}
-    (same : q.toCx = c) (chain : ConstantBoolChain x)
-    (step : ConstantBoolRun (BodyLayout.PathVisit.home q key item) x τ)
-    (pairs : ConstantPairs (BodyLayout.PathVisit.home q key item) x)
-    (scan : BodyLimits.Failure.visit j (BodyLayout.PathVisit.home q key item) n
-      (.value x) = .ok ()) :
-    Ready n Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit) x τ := by
-  subst c
-  induction chain generalizing n j τ with
-  | literal =>
-    cases step with
-    | actual run _ reg layout => exact constantBool rfl run (pairs.source reg run) layout scan
-  | @invert e sp _ ih =>
-    cases j with
-    | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
-    | succ j =>
-      obtain ⟨rfl,layout,child,m,cost,seen⟩ := step.invert scan
-      have plain := pairs.plain .boolean layout (BodyLimits.Failure.valueSite scan).1
-      simp only [_root_.Surface.Expr.sp] at plain
-      have fuel : n = m+2 := by
-        simp [BodyLayout.valueBudget,BodyLimits.Failure.charge,plain] at cost
-        omega
-      subst n
-      obtain ⟨_,term⟩ := (ih child (pairs.single .unary) seen).2
-      exact readyOfValue (by simp [_root_.Surface.Expr.k]) ⟨_,negation plain term⟩
-  | @binary op l r sp logic left right il ir =>
-    cases j with
-    | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
-    | succ j =>
-      obtain ⟨rfl,dispatch,childL,childR⟩ := step.logical logic
-      have plain := dispatch.elim
-        (fun layout => pairs.plain .boolean layout (BodyLimits.Failure.valueSite scan).1) id
-      obtain ⟨m,rfl,ls,rs⟩ := ConstantRegion.logicalScan logic plain left.regular right.regular scan
-      obtain ⟨lp,rp⟩ := pairs.split .binary
-      obtain ⟨_,lt⟩ := (il childL lp ls).2
-      obtain ⟨_,rt⟩ := (ir childR rp rs).2
-      exact readyOfValue (by simp [_root_.Surface.Expr.k]) (logicTerm logic plain lt rt)
 
 /-- Operand translation must allow the extra unit left when a caller
 already marked the parent conversion. -/
@@ -723,6 +687,45 @@ theorem ConstantArithmeticChain.compare {q key item op l r j mark}
       rw [flag] at ls
       exact left.argument (Φ := Φ) (Γ := Γ) (c := cx) (m := k) ls
         (fun regular seen => lhs.replay left lp regular seen (Nat.le_refl _))
+
+theorem ConstantBoolChain.ready {q : BodyLimits.ScanCx} {key item mark j}
+    (same : q.toCx = c) (chain : ConstantBoolChain x)
+    (step : ConstantBoolRun (BodyLayout.PathVisit.home q key item) x τ)
+    (pairs : ConstantPairs (BodyLayout.PathVisit.home q key item) x)
+    (scan : BodyLimits.Failure.visit j (BodyLayout.PathVisit.home q key item) n
+      (.value x) = .ok ()) :
+    Ready n Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit) x τ := by
+  subst c
+  induction chain generalizing n j τ with
+  | literal =>
+    cases step with
+    | actual run _ reg layout => exact constantBool rfl run (pairs.source reg run) layout scan
+  | @invert e sp _ ih =>
+    cases j with
+    | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
+    | succ j =>
+      obtain ⟨rfl,layout,child,m,cost,seen⟩ := step.invert scan
+      have plain := pairs.plain .boolean layout (BodyLimits.Failure.valueSite scan).1
+      simp only [_root_.Surface.Expr.sp] at plain
+      have fuel : n = m+2 := by
+        simp [BodyLayout.valueBudget,BodyLimits.Failure.charge,plain] at cost
+        omega
+      subst n
+      obtain ⟨_,term⟩ := (ih child (pairs.single .unary) seen).2
+      exact readyOfValue (by simp [_root_.Surface.Expr.k]) ⟨_,negation plain term⟩
+  | @binary op l r sp logic left right il ir =>
+    cases j with
+    | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
+    | succ j =>
+      obtain ⟨rfl,dispatch,childL,childR⟩ := step.logical logic
+      have plain := dispatch.elim
+        (fun layout => pairs.plain .boolean layout (BodyLimits.Failure.valueSite scan).1) id
+      obtain ⟨m,rfl,ls,rs⟩ := ConstantRegion.logicalScan logic plain left.regular right.regular scan
+      obtain ⟨lp,rp⟩ := pairs.split .binary
+      obtain ⟨_,lt⟩ := (il childL lp ls).2
+      obtain ⟨_,rt⟩ := (ir childR rp rs).2
+      exact readyOfValue (by simp [_root_.Surface.Expr.k]) (logicTerm logic plain lt rt)
+  | compare kind left right => exact ConstantArithmeticChain.compare kind left right step pairs scan
 
 /-- The assignment is checked in its own declaration pass. Immediate
 literals need only the layout of that check's expected type. All other
