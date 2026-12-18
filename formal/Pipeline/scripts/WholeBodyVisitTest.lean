@@ -658,6 +658,32 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
   exact .constant hit found value read
 
 #eval show IO Unit from do
+  -- The entry, importer and declaring file must all be different.
+  let entry : File := ⟨[.use ⟨⟨[],⟨"middle",4,10⟩,⟨4,10⟩⟩,none,.path,[],⟨0,11⟩⟩]⟩
+  let leaf : File := ⟨[.const ⟨⟨"K",2,3⟩,natName,none,⟨0,11⟩⟩]⟩
+  let ref : Expr := .mk (.path ⟨[⟨"P",42,43⟩],⟨42,43⟩⟩) ⟨41,44⟩
+  let setup := fun (name : String) => do
+    let binding := Given.const ⟨name,36,37⟩ ref ⟨30,45⟩
+    let middle : File := ⟨[
+      .const ⟨⟨"P",2,3⟩,natName,some (.mk (.int 7) ⟨14,15⟩),⟨0,16⟩⟩,
+      .use ⟨⟨[],⟨"leaf",21,25⟩,⟨21,25⟩⟩,none,.path,[binding],⟨17,46⟩⟩]⟩
+    let g : Graph := ⟨"root.spock","",[],[],[⟨"root.spock",none,entry⟩,
+      ⟨"middle.spock",some "middle",middle⟩,⟨"leaf.spock",some "leaf",leaf⟩]⟩
+    let units ← Check.mkUnits entry g
+    ConstantRows.headers.run (BodyEntry.recordingStart {emptyContext.st with units})
+  let .ok (_,ready) := setup "K" | throw <| IO.userError "imported constant was not installed"
+  let some row := ready.consts.get? "middle::leaf::K" | throw <| IO.userError "missing imported K"
+  let .ok ([],done) := Check.defineConsts.run ready
+    | throw <| IO.userError "imported value could not read the importing file's P"
+  unless row.unit == 2 && row.valueUnit == 1 && !row.fromModel &&
+      done.resAt.get? (1,42,43) == some (.const "middle::P") &&
+      done.tyAt.get? (1,41,44) == some .nat &&
+      [0,2].all (fun u => (done.resAt.get? (u,42,43)).isNone && (done.tyAt.get? (u,41,44)).isNone) do
+    throw <| IO.userError "imported constant recorded outside its assignment unit"
+  let .error _ := setup "Other" | throw <| IO.userError "unrelated given supplied the missing K"
+  IO.println "Checked a nested import records the assignment in its importing unit"
+
+#eval show IO Unit from do
   -- Keep the resolution key distinct from the enclosing type slot.
   let path : _root_.Surface.Path := ⟨[⟨"K",2,3⟩],⟨2,3⟩⟩
   let start := emptyContext.st
@@ -2211,6 +2237,7 @@ end Bindings
     ``BodyHistory.Pass.ResFrame.specialized, ``BodyHistory.Pass.ResFrame.note,
     ``BodyHistory.Pass.ResFrame.Wrote.later, ``BodyHistory.callableInterval,
     ``MatchSlot.actionAfter, ``MatchSlot.valueAfter, ``expressionInterval,
+    ``ConstantRows.scheduleWithOrigins, ``ConstantRows.scheduledSources, ``ConstantRows.origin,
     ``ConstantRows.schedule, ``ConstantRows.install, ``ConstantRows.declared,
     ``ConstantRows.scheduled, ``ConstantRows.definition, ``ConstantRows.assignment, ``ConstantRows.checked, ``ConstantRows.value,
     ``ConstantRows.passes, ``ConstantRows.Visits.cut, ``ConstantRows.Visits.progress,
