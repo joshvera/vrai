@@ -71,16 +71,19 @@ theorem ReflectsLocals.root {root : BodyLimits.Root} {g : Graph} {model : String
     simp [Cx.bindVar,absent]
   rfl
 
-theorem ReflectsLocals.annotation {ann : BodyStmt.Ann} {w}
-    (prev : ReflectsLocals b c) (run : (ann.mapM (Check.tyAt d)).run b = .ok (w,z)) :
-    ReflectsLocals z c := by
+private theorem annotationBody {ann : BodyStmt.Ann} {w}
+    (run : (ann.mapM (Check.tyAt d)).run b = .ok (w,z)) : z.body = b.body := by
   cases ann with
-  | none => cases run; exact prev
+  | none => cases run; rfl
   | some te =>
     rw [Option.mapM_some,← bind_pure_comp] at run
     obtain ⟨_,_,ty,ret⟩ := BodyHistory.bindRun run
     cases ret
-    exact prev.restore (((BodyExpr.Lexical.step d).tyAt te).run ty).1
+    exact (((BodyExpr.Lexical.step d).tyAt te).run ty).1
+
+theorem ReflectsLocals.annotation {ann : BodyStmt.Ann} {w}
+    (prev : ReflectsLocals b c) (run : (ann.mapM (Check.tyAt d)).run b = .ok (w,z)) :
+    ReflectsLocals z c := prev.restore (annotationBody run)
 
 private theorem afterName {x : Ident} {path pat t o}
     (prev : ReflectsLocals b c)
@@ -129,5 +132,51 @@ theorem predicateLocals (selected : BodyLimits.roots st = .ok rs)
     subst step
     obtain ⟨plain,prev⟩ := ih
     exact ⟨(BodyStmt.headEffect head).structLets.trans plain,prev.valueMove plain head move⟩
+
+private theorem elementBody {pre : List (SExpr × Option Check.Ty)} {vs}
+    (earlier : (pre.mapM fun x => Check.exprAt d x.1 x.2).run b = .ok (vs,z)) :
+    z.body = b.body := by
+  have safe : BodyExpr.Lexical.Safe (pre.mapM fun x => Check.exprAt d x.1 x.2) :=
+    fun mode ref => BodyExpr.Lexical.listMap fun x _ =>
+      (BodyExpr.Lexical.step d).exprAt x.1 x.2 mode ref
+  exact (safe.run earlier).1
+
+/-- Recover both scopes at the enclosing statement, including through
+a computed override where the target environment itself has changed. -/
+theorem ValuePath.localSource {e w} (path : ValuePath rs Γ c d b e w n) :
+    ∃ act i a xs ret k Δ next, StmtReached rs act i a xs ret k Δ next ∧
+      b.body = a.body ∧ c.locals = next.locals := by
+  induction path with
+  | predicate site | guard site => exact ⟨_,_,_,_,_,_,_,_,site,rfl,rfl⟩
+  | returned site _ probe => exact ⟨_,_,_,_,_,_,_,_,site,(BodyExpr.probePreserves probe).1,rfl⟩
+  | rhs site ann => exact ⟨_,_,_,_,_,_,_,_,site,annotationBody ann,rfl⟩
+  | spread _ _ last ih =>
+    obtain ⟨_,_,_,_,_,_,_,_,site,body,locals⟩ := ih
+    cases last with
+    | atEnd _ _ start _ rows _ =>
+      exact ⟨_,_,_,_,_,_,_,_,site,
+        (rows.scope (fieldScopes _ _)).1.trans (start.scope.1.trans body),locals⟩
+  | written _ _ field ih | computed _ _ field _ ih =>
+    obtain ⟨_,_,_,_,_,_,_,_,site,body,locals⟩ := ih
+    cases field with
+    | atEntry _ _ route _ earlier _ _ _ =>
+      exact ⟨_,_,_,_,_,_,_,_,site,
+        (earlier.scope (fieldScopes _ _)).1.trans (route.before.2.1.trans body),locals⟩
+  | element _ _ _ earlier ih =>
+    obtain ⟨_,_,_,_,_,_,_,_,site,body,locals⟩ := ih
+    exact ⟨_,_,_,_,_,_,_,_,site,(elementBody earlier).trans body,locals⟩
+  | _ => assumption
+
+theorem ValuePath.localAgreement {e w} (path : ValuePath rs Γ c d b e w n)
+    (selected : BodyLimits.roots st = .ok rs)
+    (actions : ∀ {i a xs ret k Δ next}, StmtReached rs true i a xs ret k Δ next →
+      b.body = a.body → c.locals = next.locals → ReflectsLocals a next) :
+    ReflectsLocals b c := by
+  obtain ⟨act,_,_,_,_,_,_,_,site,body,locals⟩ := path.localSource
+  unfold ReflectsLocals
+  rw [locals]
+  cases act with
+  | false => exact (predicateLocals selected site).restore body
+  | true => exact (actions site body locals).restore body
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

@@ -484,6 +484,15 @@ example {st b z : Check.St} {rs : BodyLimits.RequestRoots st}
     c.locals.lookup name = none :=
   (predicateLocals selected site).annotation read name absent
 
+-- A free shorthand below a computed base cannot select the base temporary.
+example {st b : Check.St} {rs : BodyLimits.RequestRoots st}
+    {Γ c d e w n} {name : String}
+    (path : ValuePath rs Γ c d b e w n) (selected : BodyLimits.roots st = .ok rs)
+    (actions : ∀ {i a xs ret k Δ next}, BodyStmt.StmtReached rs true i a xs ret k Δ next →
+      b.body = a.body → c.locals = next.locals → ReflectsLocals a next)
+    (absent : BodyBindings.visible b name = none) : c.deeper.locals.lookup name = none :=
+  path.localAgreement selected actions name absent
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2213,6 +2222,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.shortWrite, ``Visit.shortLocal,
     ``nullarySlot, ``Visit.shortConstructor,
     ``Visit.rowShorts,
+    ``ValuePath.localSource, ``ValuePath.localAgreement,
     ``ReflectsLocals.annotation, ``ReflectsLocals.valueMove, ``predicateLocals,
     ``ReflectsLocals.root, ``ReflectsLocals.restore, ``ReflectsLocals.sameRead,
     ``expressionScope, ``tuplePrefixScope, ``fieldScopes, ``Construction.checkedScope, ``RowChecks.checkedLocalShort,

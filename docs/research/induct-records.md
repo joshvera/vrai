@@ -1838,6 +1838,15 @@ annotation, value and pattern. The pattern case uses the successful
 `matchBinding` result and `BodyBindings.valueReads`, including internal
 tuple slots. The single-name case reads the checker write directly.
 
+## Checkpoint 123
+
+The `ValuePath.localSource` induction recovers the two original
+scopes across all eleven edges. In particular, a computed update can
+change both the type environment and the temporary depth. Earlier
+tuple items and earlier fields keep their actual checker runs.
+`localAgreement` closes predicate sources and isolates the action
+statement obligation at those same scopes.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
