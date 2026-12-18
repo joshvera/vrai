@@ -3,7 +3,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyExprShort
 import Pipeline.Surface.Tr.Whole.Records.BodyExprImmediate
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCachePath
-import Pipeline.Surface.Tr.Whole.Records.BodyExprConstantRegion
+import Pipeline.Surface.Tr.Whole.Records.BodyExprConstantArithmetic
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
 
