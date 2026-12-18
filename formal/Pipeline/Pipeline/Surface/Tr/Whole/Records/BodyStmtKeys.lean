@@ -228,22 +228,28 @@ inductive Literal : ExprKind → Int → Prop where
   | direct (i : Int) : Literal (.int i) i
   | negated (i : Int) (inner : Span) : Literal (.unary .neg (.mk (.int i) inner)) (-i)
 
+private theorem literalTerm {s : Span} {i : Int} {a : Tm Φ Γ .int} {n k}
+    (shape : Literal k i)
+    (plain : c.wantAtRec c.unit s = none) (read : c.tyAtRec c.unit s = some .int)
+    (term : trAt n Φ Γ c .int (.mk k s) = .ok a) :
+    a = Tm.intLit i := by
+  cases n with
+  | zero => rw [trAt] at term; contradiction
+  | succ n =>
+    cases n with
+    | zero => simp only [trAt] at term; rw [tr] at term; contradiction
+    | succ n =>
+      have noBv : bvAt c s = none := by unfold bvAt; rw [read]; rfl
+      cases shape <;> simp only [trAt] at term <;> rw [tr,plain,noBv] at term <;>
+        exact (Except.ok.inj term).symm
+
 /-- A plain integer endpoint agrees even if only its predecessor fits. -/
 theorem literalEnd {s : Span} {i : Int} {incl : Bool} {a : Tm Φ Γ .int} {n k}
     (shape : Literal k i)
     (plain : c.wantAtRec c.unit s = none) (read : c.tyAtRec c.unit s = some .int)
     (term : trAt n Φ Γ c .int (.mk k s) = .ok a) :
     Endpoint c (.mk k s) incl a := by
-  have eq : a = Tm.intLit i := by
-    cases n with
-    | zero => rw [trAt] at term; contradiction
-    | succ n =>
-      cases n with
-      | zero => simp only [trAt] at term; rw [tr] at term; contradiction
-      | succ n =>
-        have noBv : bvAt c s = none := by unfold bvAt; rw [read]; rfl
-        cases shape <;> simp only [trAt] at term <;> rw [tr,plain,noBv] at term <;>
-          exact (Except.ok.inj term).symm
+  have eq := literalTerm shape plain read term
   subst a
   intro y hit
   obtain ⟨rfl,fit⟩ := integerEnd (Φ := Φ) (Γ := Γ) (incl := incl) (i := i) hit
@@ -344,6 +350,239 @@ theorem rangeTranslation {l h : SExpr} {incl : Bool} {s : Span} {d b v u n}
         · exact endpointOf left lower
         · intro x hit
           exact endpointOf right (upper x hit)
+
+private theorem distinctSorted {xs : List Val} (sorted : IsSorted xs) :
+    (dedupSorted xs).Nodup := by
+  induction xs with
+  | nil => exact List.nodup_nil
+  | cons a xs ih =>
+    cases xs with
+    | nil => simp [dedupSorted]
+    | cons b bs =>
+      have tail := ih sorted.2
+      rw [dedupSorted]
+      split
+      · exact tail
+      · rename_i ne
+        refine List.nodup_cons.mpr ⟨?_,tail⟩
+        intro mem
+        rcases List.mem_cons.mp (mem_dedupSorted.mp mem) with same | later
+        · exact ne same
+        rcases Val.lt_trichotomy a b with ab | eq | ba
+        · exact sorted.2.1 a later ab
+        · exact ne eq
+        · exact sorted.1 b List.mem_cons_self ba
+
+private theorem consValue {t : Tm Φ Γ κ} {ts : List (Tm Φ Γ κ)} {xs : List Val}
+    (run : evalM elabCfg .empty (fun _ => none) (setLit κ (t::ts)).e = .ok (.set xs)) :
+    ∃ x ys, evalM elabCfg .empty (fun _ => none) t.e = .ok x ∧
+      evalM elabCfg .empty (fun _ => none) (setLit κ ts).e = .ok (.set ys) ∧
+      xs = canonSet (x::ys) := by
+  rw [setLit,Tm.setInsert,evalM] at run
+  cases first : evalM elabCfg .empty (fun _ => none) t.e with
+  | err => rw [first] at run; contradiction
+  | ok v =>
+    rw [first] at run
+    cases last : evalM elabCfg .empty (fun _ => none) (setLit κ ts).e with
+    | err => rw [last] at run; contradiction
+    | ok w =>
+      rw [last] at run
+      cases w <;> try contradiction
+      cases run
+      exact ⟨_,_,rfl,rfl,rfl⟩
+
+theorem literalMembers {ts : List (Tm Φ Γ κ)} {xs : List Val}
+    (run : evalM elabCfg .empty (fun _ => none) (setLit κ ts).e = .ok (.set xs)) :
+    xs.Nodup ∧ ∀ x ∈ xs, ∃ t ∈ ts, evalM elabCfg .empty (fun _ => none) t.e = .ok x := by
+  induction ts generalizing xs with
+  | nil =>
+    simp only [setLit,Tm.setEmpty,evalM] at run
+    cases run
+    simp
+  | cons t ts ih =>
+    obtain ⟨v,ys,first,last,rfl⟩ := consValue run
+    refine ⟨distinctSorted (sortVals_sorted _),?_⟩
+    intro x mem
+    rcases List.mem_cons.mp (mem_canonSet.mp mem) with rfl | tail
+    · exact ⟨t,List.mem_cons_self,first⟩
+    obtain ⟨child,hit,ev⟩ := (ih last).2 x tail
+    exact ⟨child,List.mem_cons_of_mem _ hit,ev⟩
+
+private theorem factEquality : LawfulBEq BodyLimits.Fact where
+  rfl := by
+    intro a
+    cases a <;> simp [BEq.beq,BodyLimits.instBEqFact.beq]
+  eq_of_beq := by
+    intro a b
+    cases a <;> cases b <;> simp [BEq.beq,BodyLimits.instBEqFact.beq]
+
+def scalarValue (c : Cx) : BodyLimits.Fact → Option Val
+  | .int i => some (.int i)
+  | .bool b => some (.bool b)
+  | .atom t i => some (.atom (c.atomBase t + i))
+  | _ => none
+
+/-- Every target member needs a source witness. Distinct source atoms
+may share an encoding without invalidating this upper bound. -/
+theorem literalSize {vs : List BodyLimits.Fact} {xs : List Val} (distinct : xs.Nodup)
+    (cover : ∀ x ∈ xs, ∃ v ∈ vs, scalarValue c v = some x) :
+    xs.length ≤ vs.eraseDups.length := by
+  letI := factEquality
+  apply Nat.le_trans _ (List.length_filterMap_le (scalarValue c) vs.eraseDups)
+  apply distinct.length_le_of_subset
+  intro x mem
+  obtain ⟨v,hit,eq⟩ := cover x mem
+  exact List.mem_filterMap.mpr ⟨v,List.mem_eraseDups.mpr hit,eq⟩
+
+def Element (c : Cx) (e : SExpr) (t : Tm Φ Γ κ) : Prop :=
+  ∀ x, evalM elabCfg .empty (fun _ => none) t.e = .ok x →
+    (∃ a : Tm Φ Γ κ, quoteAt κ x = some a) →
+    ∃ v, observe 999 (scanCx c) [] none e = .ok v ∧ scalarValue c v = some x
+
+inductive PlainElement (c : Cx) : Ty → SExpr → Prop where
+  | int {e : SExpr} (lit : PlainInt c e) : PlainElement c .int e
+  | bool {b : Bool} {s : Span} (plain : c.wantAtRec c.unit s = none)
+      (slot : (typed (scanCx c) s).any Check.isBv = false) :
+      PlainElement c .bool (.mk (.bool b) s)
+
+theorem plainElement {n} {t : Tm Φ Γ κ}
+    (simple : PlainElement c κ e) (term : trAt n Φ Γ c κ e = .ok t) : Element c e t := by
+  cases simple with
+  | int lit =>
+    obtain ⟨k,i,s,rfl,shape,plain,read⟩ := lit
+    have endpoint := literalEnd (incl := true) shape plain read term
+    intro x hit _
+    have form := literalTerm shape plain read term
+    subst t
+    simp only [Tm.intLit,evalM,elabCfg,IntMode.chk] at hit
+    split at hit <;> cases hit
+    exact ⟨.int i,endpoint i (IntMode.chk_of elabCfg.ints (inI64b_iff.mp (by assumption))),rfl⟩
+  | @bool b s plain slot =>
+    have raw : (scanCx c).wantAtRec (scanCx c).unit s = none := plain
+    cases n with
+    | zero => rw [trAt] at term; contradiction
+    | succ n =>
+      cases n with
+      | zero => simp only [trAt] at term; rw [tr] at term; contradiction
+      | succ n =>
+        simp only [trAt] at term
+        rw [tr,plain] at term
+        cases term
+        intro x hit _
+        cases hit
+        refine ⟨.bool b,?_,rfl⟩
+        rw [BodyLimits.observe_mk,BodyLimits.Observation.step]
+        simp only [Bind.bind,Except.bind,pure,Except.pure,BodyLimits.Observation.finish,
+          raw,slot,Bool.false_eq_true,↓reduceIte]
+
+def Elements (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (κ : Ty) (n : Nat) (es : List SExpr) : Prop :=
+  ∀ i e, es[i]? = some e → ∀ t : Tm Φ Γ κ,
+    trAt (n-(i+1)) Φ Γ c κ e = .ok t → ¬ PlainElement c κ e → Element c e t
+
+theorem scalarElements {es : List SExpr} {n} {ts : List (Tm Φ Γ κ)}
+    (children : Elements Φ Γ c κ n es)
+    (terms : trListAt n Φ Γ c κ es = .ok ts)
+    (xs : List Val) (run : evalM elabCfg .empty (fun _ => none) (setLit κ ts).e = .ok (.set xs))
+    (quotes : ∀ x ∈ xs, ∃ a : Tm Φ Γ κ, quoteAt κ x = some a) :
+    ∃ vs, es.mapM (observe 999 (scanCx c) [] none) = .ok vs ∧
+      vs.all BodyLimits.Observation.scalar = true ∧
+      ∀ t ∈ ts, ∀ x, evalM elabCfg .empty (fun _ => none) t.e = .ok x →
+        ∃ v ∈ vs, scalarValue c v = some x := by
+  induction es generalizing n ts xs with
+  | nil =>
+    cases n <;> rw [trListAt] at terms <;> cases terms
+    exact ⟨[],rfl,rfl,by simp⟩
+  | cons e es ih =>
+    cases n with
+    | zero => rw [trListAt] at terms; contradiction
+    | succ n =>
+      rw [trListAt] at terms
+      cases first : trAt n Φ Γ c κ e with
+      | error => rw [first] at terms; contradiction
+      | ok t =>
+        rw [first] at terms
+        cases tail : trListAt n Φ Γ c κ es with
+        | error => rw [tail] at terms; contradiction
+        | ok rest =>
+          rw [tail] at terms
+          cases terms
+          obtain ⟨x,ys,ev,more,rfl⟩ := consValue run
+          have here : Element c e t := by
+            by_cases simple : PlainElement c κ e
+            · exact plainElement simple first
+            exact children 0 e rfl t first simple
+          obtain ⟨v,seen,value⟩ := here x ev
+            (quotes x (mem_canonSet.mpr List.mem_cons_self))
+          have later : Elements Φ Γ c κ n es := by
+            intro i a mem b hit
+            apply children (i+1) a mem b
+            rwa [show n+1-(i+1+1) = n-(i+1) by omega]
+          obtain ⟨vs,read,all,cover⟩ := ih later tail _ more
+            (fun z mem => quotes z (mem_canonSet.mpr (List.mem_cons_of_mem _ mem)))
+          refine ⟨v::vs,by rw [List.mapM_cons,seen,read]; rfl,?_,?_⟩
+          · have scalar : BodyLimits.Observation.scalar v = true := by
+              cases v <;> first | rfl | contradiction
+            simp [scalar,all]
+          · intro a mem z val
+            rcases List.mem_cons.mp mem with rfl | mem
+            · cases EvalRes.ok.inj (ev.symm.trans val)
+              exact ⟨v,List.mem_cons_self,value⟩
+            obtain ⟨b,hit,eq⟩ := cover a mem z val
+            exact ⟨b,List.mem_cons_of_mem _ hit,eq⟩
+
+/-- Only evaluated, quotable elements need scalar observations.
+Empty target sets never reach the cardinality test. -/
+theorem observedLiteral {es : List SExpr} {s : Span} {d b u v n}
+    {ts : List (Tm Φ Γ κ)}
+    (input : Operand c Γ d b (.mk (.set es) s) none v u n κ)
+    (elements : ∀ xs, evalM elabCfg .empty (fun _ => none) (setLit κ ts).e = .ok (.set xs) →
+      xs ≠ [] → (∀ x ∈ xs, ∃ a : Tm Φ Γ κ, quoteAt κ x = some a) →
+      ∃ vs, es.mapM (observe 999 (scanCx c) [] none) = .ok vs ∧
+        vs.all BodyLimits.Observation.scalar = true ∧
+        ∀ t ∈ ts, ∀ x, evalM elabCfg .empty (fun _ => none) t.e = .ok x →
+          ∃ v ∈ vs, scalarValue c v = some x) :
+    Observed c (.mk (.set es) s) (setLit κ ts) := by
+  intro xs run many quotes strategy ok
+  obtain ⟨vs,seen,scalar,cover⟩ := elements xs run many quotes
+  obtain ⟨distinct,source⟩ := literalMembers run
+  rw [BodyLimits.enumeration_eq,BodyLimits.observe_mk,BodyLimits.Observation.step] at ok
+  simp only [seen,scalar,Bind.bind,Except.bind,↓reduceIte,pure,Except.pure] at ok
+  rcases finishCount (s := s) (n := vs.eraseDups.length) (setSlot input) with hit | fail
+  · rw [hit] at ok
+    cases ok
+    apply literalSize (c := c) distinct
+    intro x mem
+    obtain ⟨t,elem,value⟩ := source x mem
+    exact cover t elem x value
+  · rw [fail] at ok; contradiction
+
+/-- Keep element agreement conditional on the successful closed read.
+A strict failure in a sibling can select symbolic fallback instead. -/
+def SetChildren (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (κ : Ty) (n : Nat) (es : List SExpr) : Prop :=
+  ∀ ts xs, trListAt n Φ Γ c κ es = .ok ts →
+    evalM elabCfg .empty (fun _ => none) (setLit κ ts).e = .ok (.set xs) →
+    xs ≠ [] → (∀ x ∈ xs, ∃ a : Tm Φ Γ κ, quoteAt κ x = some a) →
+    Elements Φ Γ c κ n es
+
+theorem literalTranslation {es : List SExpr} {s : Span} {d b u v n}
+    (input : Operand c Γ d b (.mk (.set es) s) none v u n κ)
+    (plain : c.wantAtRec c.unit s = none) (layout : c.tyAt s = .ok (.set κ))
+    (term : tr n Φ Γ c (.mk (.set es) s) = .ok ⟨.set κ,dom⟩)
+    (children : SetChildren Φ Γ c κ (n-1) es) :
+    Observed c (.mk (.set es) s) dom := by
+  cases n with
+  | zero => rw [tr] at term; contradiction
+  | succ n =>
+    rw [tr,plain,layout] at term
+    simp only [Bind.bind,Except.bind] at term
+    cases terms : trListAt n Φ Γ c κ es with
+    | error => rw [terms] at term; contradiction
+    | ok ts =>
+      rw [terms] at term
+      cases term
+      apply observedLiteral input
+      intro xs run many quotes
+      exact scalarElements (children ts xs terms run many quotes) terms xs run quotes
 
 theorem observedEmpty (empty : dom.e = .setEmpty) : Observed c e dom := by
   intro xs run many

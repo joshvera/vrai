@@ -270,7 +270,7 @@ example : Picks.Endpoint limitCx (keyEndpoint 9223372036854775808) false
   IO.println "Checked exclusive and inclusive endpoints at 2^63 and a negated lower limit"
 
 /- Closed maps allocate one pick per key. A symbolic domain uses a
-single map-valued choice. All three continuations read the bound map. -/
+single map-valued choice. All four continuations read the bound map. -/
 #eval show IO Unit from do
   let st := { start with tyAt :=
     (start.tyAt.insert (0,10,26) (.set .bool)).insert (0,30,38) (.set .bool) }
@@ -284,12 +284,19 @@ single map-valued choice. All three continuations read the bound map. -/
     | throw <| IO.userError "two map keys did not produce two picks"
   unless a != b && x == y && x == c.name "m" do
     throw <| IO.userError "map choice lost a pick or the result binder"
+  let repeated : SExpr := .mk (.set [literal,.mk (.bool true) ⟨20,25⟩]) ⟨10,26⟩
+  let .ok (.closed 1) := BodyLimits.enumeration (scanCx c) repeated
+    | throw <| IO.userError "repeated true keys were charged twice"
+  let .ok ⟨.oneOf _ _ (.letAct k _ (.ret (.var result))),_⟩ := run repeated
+    | throw <| IO.userError "repeated keys did not produce exactly one pick"
+  unless k == result && k == c.name "m" do
+    throw <| IO.userError "repeated keys lost the result binder"
   let .ok ⟨.letAct _ _ (.ret _),_⟩ := run (.mk (.set []) ⟨10,26⟩)
     | throw <| IO.userError "empty map domain introduced a pick"
   let .ok ⟨.oneOf x _ (.ret (.var y)),_⟩ := run (.mk .selfValue ⟨10,26⟩)
     | throw <| IO.userError "symbolic domain did not choose a map"
   unless x == y do throw <| IO.userError "symbolic map binder was lost"
-  IO.println "Checked empty, two-key and symbolic map choices"
+  IO.println "Checked empty, repeated, distinct and symbolic map choices"
 
 private def plan (c : Cx) (step : Bool) : PRes noFns :=
   let v : Open noFns pairTy := fun _ => do
@@ -2152,6 +2159,8 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Picks.evaluated, ``Picks.intervalSize, ``Picks.observedRange, ``Picks.observedVariable,
     ``Picks.exclusive, ``Picks.rangeCount, ``Picks.literalEnd, ``Picks.observedInterval,
     ``Picks.rangeTranslation, ``Picks.observations,
+    ``Picks.literalMembers, ``Picks.literalSize, ``Picks.plainElement,
+    ``Picks.scalarElements, ``Picks.observedLiteral, ``Picks.literalTranslation,
     ``Picks.observedEmpty, ``Picks.count, ``Picks.Operand.room,
     ``Calls.probeTrace, ``StmtPath.receiverFresh, ``Invoke.visits, ``Invoke.sequence, ``Invoke.inputs,
     ``Invoke.Prefix.caller, ``Invoke.bind, ``Invoke.inline, ``invocations,

@@ -75,17 +75,26 @@ def KeyObservations (rs : RequestRoots st) (Φ : FnTyEnv) : Prop :=
 def PlainRange (c : Cx) (keys : SExpr) : Prop :=
   ∃ l h incl s, keys = .mk (.range l h incl) s ∧ c.wantAtRec c.unit s = none
 
-/-- For a plain range only the two endpoint observations remain.
-Keep the committed visit and the scanner result available in both cases. -/
+def PlainSet (c : Cx) (keys : SExpr) (κ : Ty) : Prop :=
+  ∃ es s, keys = .mk (.set es) s ∧ c.wantAtRec c.unit s = none ∧ c.tyAt s = .ok (.set κ)
+
+/-- Plain ranges and set literals need only their indexed child observations.
+Keep the committed visit and scanner result available in every case. -/
 structure KeyChildren (rs : RequestRoots st) (Φ : FnTyEnv) : Prop where
   bounds : ∀ {Γ c n d z e w l h incl s vals p m κ},
     DrawRun rs Γ c n (d+4) z e w → Maps e (.mk (.range l h incl) s) vals →
     PicksScan (scanCx c) n (.mk (.range l h incl) s) vals →
     Operand c Γ d z (.mk (.range l h incl) s) none p m (n-1) κ →
     c.wantAtRec c.unit s = none → Bounds Φ Γ c (n-1-1) l h incl
+  literal : ∀ {Γ c n d z e w es s vals p m κ},
+    DrawRun rs Γ c n (d+4) z e w → Maps e (.mk (.set es) s) vals →
+    PicksScan (scanCx c) n (.mk (.set es) s) vals →
+    Operand c Γ d z (.mk (.set es) s) none p m (n-1) κ →
+    c.wantAtRec c.unit s = none → c.tyAt s = .ok (.set κ) → SetChildren Φ Γ c κ (n-1-1) es
   other : ∀ {Γ c n d z e w keys vals p m κ}, DrawRun rs Γ c n (d+4) z e w → Maps e keys vals →
     PicksScan (scanCx c) n keys vals → Operand c Γ d z keys none p m (n-1) κ →
-    ¬ PlainRange c keys → ∀ dom : Tm Φ Γ (.set κ), tr (n-1) Φ Γ c keys = .ok ⟨.set κ,dom⟩ →
+    ¬ PlainRange c keys → ¬ PlainSet c keys κ →
+    ∀ dom : Tm Φ Γ (.set κ), tr (n-1) Φ Γ c keys = .ok ⟨.set κ,dom⟩ →
     dom.e ≠ .setEmpty → (∀ x, dom.e ≠ .var x) → Observed c keys dom
 
 theorem observations (children : KeyChildren rs Φ) : KeyObservations rs Φ := by
@@ -93,7 +102,11 @@ theorem observations (children : KeyChildren rs Φ) : KeyObservations rs Φ := b
   by_cases range : PlainRange c keys
   · obtain ⟨l,h,incl,s,rfl,plain⟩ := range
     exact rangeTranslation input plain term (children.bounds source shape seen input plain)
-  exact children.other source shape seen input range dom term nonempty closed
+  by_cases literal : PlainSet c keys κ
+  · obtain ⟨es,s,rfl,plain,layout⟩ := literal
+    exact literalTranslation input plain layout term
+      (children.literal source shape seen input plain layout)
+  exact children.other source shape seen input range literal dom term nonempty closed
 
 theorem terms {p m q a} (expr : Expressions rs Φ) (observe : KeyObservations rs Φ)
     (source : DrawRun rs Γ c n (d+4) z e w) (shape : Maps e keys vals)
