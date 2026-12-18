@@ -31,7 +31,7 @@ private theorem resultBound {k : Extent} {v : Option Check.Callable} {sig : Sign
 
 /-- Read the result at dispatch, before the owner and parameters run.
 The final model's bound would be too late for a sibling branch. -/
-private theorem resultAt {g model} {w : History g model st} {i q}
+theorem resultAt {g model} {w : History g model st} {i q}
     (atBlock : At w i q) : Good (extent q.start) q.sig.result := by
   obtain ⟨v,hit,pos⟩ := Option.bind_eq_some_iff.mp atBlock.position
   obtain ⟨start,job⟩ := Index.snapshots w v (List.mem_of_getElem? hit)

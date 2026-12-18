@@ -1,0 +1,92 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordArmSites
+
+/-! F0019, #440. Bounds at the input of a checked value, before
+inference or a later arm can allocate new types. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
+open _root_.Surface TypedTLA
+open _root_.Surface.Check (St)
+open BodyHistory.Index
+open BodyStmt (StmtReached)
+
+set_option maxHeartbeats 1600000
+
+variable {st b z : St} {rs : BodyLimits.RequestRoots st} {act : Bool}
+  {Γ : TyEnv} {c : Cx} {d n : Nat} {e tail : SExpr} {ss : List SStmt}
+  {want : Option Check.Ty}
+
+private theorem bindingIndex {stmt : SStmt}
+    (head : (if act then Check.stepStmtAt d stmt else BodyStmt.binding d stmt).run b =
+      .ok ((),z)) (valid : State (extent b) b) :
+    extent b ≤ extent z ∧ State (extent z) z := by
+  have ok : BodyHistory.Index.Safe (extent b)
+      (if act then Check.stepStmtAt d stmt else BodyStmt.binding d stmt) := by
+    split
+    · exact (step d).stepStmtAt _
+    have _ih := step d
+    cases stmt <;> unfold BodyStmt.binding <;> checker_index
+  obtain ⟨le,after,_⟩ := ok (Extent.refl _) valid head
+  exact ⟨le,after⟩
+
+private theorem atStatement (selected : BodyLimits.roots st = .ok rs)
+    (site : StmtReached rs act d b ss tail n Γ c) :
+    State (extent b) b ∧ (act = true → Good (extent b) rs.state) := by
+  obtain ⟨g,model,hc⟩ := site.checked
+  have path := site.path
+  clear site
+  induction path with
+  | root entry _ =>
+    obtain ⟨sig,hit,_⟩ := BodySound.requestedArity entry.requested
+    obtain ⟨w,i,q,atQ,_,_,_,same,_,_,entered⟩ := committedVisit hc selected entry hit
+    obtain ⟨le,valid,_⟩ := Safe.enter (Extent.refl _) (stateAt atQ) entered
+    refine ⟨valid,?_⟩
+    rintro rfl
+    have good := Bound.more le (resultAt atQ)
+    rw [same] at good
+    rcases entry.requested with ⟨_,init,_⟩ | ⟨_,next,_⟩
+    · rw [init] at hit; cases hit; exact good
+    · rw [next] at hit; cases hit; exact good
+  | suffix _ head _ ih =>
+    obtain ⟨le,valid⟩ := bindingIndex head ih.1
+    exact ⟨valid,fun action => Bound.more le (ih.2 action)⟩
+
+private theorem tupleIndex {xs : List SExpr} {k : Extent}
+    (expected : Good k want) : Good k (componentChecks xs want) := by
+  unfold componentChecks
+  apply Good.zip (fun _ _ => trivial)
+  split
+  · split
+    · exact Good.listMap (Good.tupleTy (Good.unsome expected)) fun _ h => Good.some h
+    · exact Good.listMap (fun _ _ => trivial) fun _ _ => Good.none
+  · exact Good.listMap (fun _ _ => trivial) fun _ _ => Good.none
+
+theorem ValuePath.index (path : ValuePath rs Γ c d b e want n)
+    (selected : BodyLimits.roots st = .ok rs) :
+    State (extent b) b ∧ Good (extent b) want := by
+  induction path with
+  | predicate site | guard site =>
+    exact ⟨(atStatement selected site).1,Good.some (by checker_index)⟩
+  | @returned i b z _ e site _ probe =>
+    obtain ⟨valid,ret⟩ := atStatement selected site
+    obtain ⟨le,after,_⟩ := (step i).actionCallAt e (Extent.refl _) valid probe
+    exact ⟨after,Good.some (Bound.more le (ret rfl))⟩
+  | @rhs i b _ ann _ _ _ _ _ _ _ site annotation =>
+    have ok : BodyHistory.Index.Safe (extent b) (ann.mapM (Check.tyAt i)) :=
+      optMap (fun _ _ => trivial) fun _ _ => (step i).tyAt _
+    exact (ok (Extent.refl _) (atStatement selected site).1 annotation).2
+  | scrutinee _ _ ih | field _ _ _ ih | component _ _ ih => exact ⟨ih.1,Good.none⟩
+  | firstField _ _ record _ lookup ih =>
+    have row := ih.1.types _ (Array.mem_toList_iff.mpr (Array.mem_of_getElem? record))
+    have fields := Good.records (Good.kind row)
+    exact ⟨ih.1,Good.some (Good.field (fields _ (List.mem_of_find?_eq_some lookup)))⟩
+  | @element i b xs s w n e a z vs pre rest _ _ position earlier ih =>
+    have all := tupleIndex (xs := xs) ih.2
+    rw [position] at all
+    have before : Good (extent b) pre := fun _ mem => all _ (List.mem_append_left _ mem)
+    have item : Good (extent b) (e,a) := all _ (List.mem_append_right _ (.head _))
+    have ok : BodyHistory.Index.Safe (extent b)
+        (pre.mapM fun p => Check.exprAt i p.1 p.2) :=
+      listMap before fun _ _ _ h => (step i).exprAt _ _ h.2
+    obtain ⟨le,valid,_⟩ := ok (Extent.refl _) ih.1 earlier
+    exact ⟨valid,Bound.more le item.2⟩
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

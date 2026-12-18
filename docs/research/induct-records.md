@@ -573,6 +573,22 @@ uses the child visit and supplies neither type lookup nor layout.
 The audit covers 171 results. General child translations and the
 index and table premises remain open.
 
+## Step layout and value input bounds
+
+`scannedStepMatch` uses the recorded scrutinee and the selected scan to
+derive its source site and layout once, before the constructor lookup.
+The gate checks a Boolean action match with arbitrary arms. The only
+branch translations in that control are the ordered children.
+
+`ValuePath.index` follows each statement head from the selected
+declaration and tracks bounds as the checker allocates types. A return
+inherits the result bound at dispatch. Component expectations come
+from the actual zipped tuple checks. An earlier component can increase
+the allocation bound. A struct field uses its row at the checker input.
+The shared value induction now derives both input bounds. The gate
+covers 173 results in 28 modules. The next table obligation is to
+preserve the tables after the match body through the final state.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
