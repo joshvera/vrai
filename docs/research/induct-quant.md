@@ -1,5 +1,336 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 216, supply direct atom domain inputs
+
+A successful size scan rules out both insufficient dispatch budgets.
+`atomInputs` uses the final atom declaration and layout to produce
+the direct domain at any remaining allowance. The proof needs no
+comparison of constructor tables. `scannedAtomMap` exercises the
+rule at a map key and in both value contexts. The integration audit
+verified 134 reports. A listed atom field still needs the closed-set
+evaluation and quotation count.
+
+## Checkpoint 215, use checked nominal fields in selected binders
+
+Each nominal edge in `BooleanField` now uses the declaration at its
+type ID in the final checked state. `BooleanField.inputs` composes
+records and variants with options and tuples. The selected projection
+proofs recover the common checker state and absence of opaque types
+from the reached path. They do not transport a constructor name lookup
+across declarations.
+
+The selected first-let controls check the recorded row and tag payloads
+and a later literal binder shadowing the typed one. The probe declines
+both nominal types without exhaustion. Listed enumeration produces six
+rows and seven tagged values, and both models translate. The integration
+audit verified 132 reports.
+
+Open work includes `ListedValues` for atoms, ranges and nested set
+and map fields, general computed `EndpointInput`, the remaining
+`ProjectionInputs.body` cases and the general `ExpressionInputs`,
+`BindingInputs` and `ActionInputs` needed by `soundOfChildren`.
+
+## Checkpoint 214, dispatch a scanned nominal binder to listed values
+
+`nominalInputs` relates the type-domain dispatches through the
+declaration in the shared checker state. It spends one unit before
+the listed-value call and passes on the scan's count and visits.
+`scannedNominalVariant` uses this rule to translate a variant of a
+record with different scanner and caller contexts. The integration
+audit verified 130 reports.
+
+## Checkpoint 213, translate nominal variant values from the checked layout
+
+`ListedValues.variant` uses the shared payload layout theorem to
+recover all constructor indices and field layouts from the final
+declaration. The scanner's two dispatches pay for the corresponding
+calls to `tyVals` and `variantVals`. The control composes a nullary
+tag with a second tag carrying a nominal Boolean and optional Boolean
+record. The integration audit verified 128 reports.
+
+## Checkpoint 212, enumerate constructor suffixes at their original indices
+
+`Listed.branches` walks the constructor list in the scanner's order,
+using the field product and payload injection of each constructor.
+The index advances by one and the count by the field product.
+`variantSuffix` starts after a Boolean constructor. With index one
+and two values already counted, a nullary constructor and a pair of
+Booleans contribute five more values. This control supplies the
+scan directly and has no assumptions about translated fields.
+The integration audit verified 126 reports.
+
+## Checkpoint 211, reuse tuple enumeration for nominal records
+
+`ListedValues.record` reads one struct declaration in the shared
+checker state. Both the scan and the translator use its field types
+in declaration order. The proof reduces their computations to the
+tuple case and keeps every nested endpoint allowance. The control
+uses a Boolean field followed by an optional Boolean field and
+derives the absence of opaque types from the model check. The
+integration audit verified 124 reports.
+
+## Checkpoint 210, translate option payloads in selected projections
+
+`Listed.branchValues` reuses the record lane's payload and injection
+proofs at a constructor index. `ListedValues.option` accounts for both
+the empty constructor and its singleton-field sibling. `BooleanField`
+allows arbitrary nesting of Boolean, tuple and option fields. The
+checked layout now flows into `BooleanCollection.inputs` for these
+fields, including the nested value under a map key temporary.
+
+`listedUnionChildren` uses an option of Boolean pairs and a shadowing
+literal binder. The selected predicate controls checked 3 values for
+an option of Booleans, 5 for an option of pairs and 8 for a nested
+tuple. All three translated after direct probe refusal. The integration
+audit verified 122 reports.
+
+Still open are nominal struct and variant enumeration, closed
+enumeration of other field types, `EndpointInput` beyond the paired
+trees (including coercion reads), and the general body translation
+in `ProjectionInputs.body`.
+
+## Checkpoint 209, translate listed tuples from counted fields
+
+`Counted.next` splits successful sizing and endpoint visits for
+each field. `Listed.rows` checks the exact translator product
+against the saturated scan, including a zero column after an
+oversized prefix. `ListedValues.tuple` then builds the record terms
+at the checked layout. `listedTupleDomain` translates a nested
+Boolean tuple directly from the scan. The corresponding selected
+predicate translated even though its separate enumeration probe
+refused the listed type. The integration audit verified 118 reports.
+
+## Checkpoint 208, translate computed arithmetic trees at scan fuel
+
+`ArithmeticTree.value` translates arbitrary nesting of addition,
+multiplication, division and remainder when the checker uses pairs.
+`arithmeticInput` supplies `EndpointInput` from the stored root and
+the coercion reads. The selected first-let control checks a typed
+range from 1 through 1 + 2 * 3 followed by a shadowing binder. It
+recovers both generated keys, checks the two bounds and enumerates
+seven integers. Flattened prefixes, subtraction and other computed
+expressions still have separate obligations. The audits verified
+714 quantifier reports, 53 markers and 110 integration reports.
+
+## Checkpoint 207, keep integer evidence in pair inference order
+
+`integerPair` matches the scalar proof to the actual exit of
+`pairAt`. The second operand inherits the first operand's indices
+and the first operand retains the second operand's type trail.
+`EndpointInteger.widths` uses the two expected-site checks before
+recovering the value scans. `deferredOperandVisits` exercises a
+literal on the left and a product on the right. The quantifier
+audit verified 711 reports and 53 markers.
+
+## Checkpoint 206, read computed integer endpoints from the saved interval
+
+`computedInput` uses #440's `endpointRun` to match the stored
+expression with its original integer check. `EndpointInteger.ordinary`
+applies `EndpointRegion.agreement` at a clean site. Both an unchanged
+type and narrowing to Nat give the integer layout. `storedNegative`
+therefore needs only the hit, the checked model, the shared state and
+the outer coercion read. Folded exclusive literals are outside this
+inverse. The quantifier audit verified 707 reports and 53 markers.
+
+## Checkpoint 205, use both probes in selected predicate initializers
+
+`checkedProjectionInputs` now handles named binders mixing literal
+sets with typed domains built from Booleans, sets and maps.
+`BinderScan.recorded` identifies the checked pattern type in the
+scanner's context. `BooleanCollection.inputs` supplies the recursive
+`TypedInputs` for that type, including a map's value under the
+temporary for its keys. `UnionScan.probeAt` discharges the probe
+from the first translation for a typed binder and from the scan
+for a closed expression binder. Only the latter can need a free
+mapDomain slot.
+
+`mixedUnionChildren` uses a recorded map type followed by a
+shadowing Boolean binder. It recovers the completed binder prefix
+without assuming a probe budget. In the executable controls the
+outer probes produced two Booleans and 25 partial maps from
+Booleans to sets of Booleans. A listed option refused enumeration
+without exhausting fuel and the whole model translated. That last
+control exercises the fallback only. General listed-value translation,
+computed endpoints and `ProjectionInputs.body` remain open.
+The integration audit verified 110 reports.
+
+## Checkpoint 204, combine both probe paths at a union prefix
+
+`UnionScan.probeAt` fills the budget and preservation part
+of `UnionInputs`. It requests a free mapDomain slot only after
+a nonfinal expression binder successfully enumerates its closed
+element type. `refusedUnionProbe` uses a failed enumeration to
+discharge this condition and proves that the failure was not
+exhaustion. The integration audit verified 107 reports after the
+first-let correction.
+
+## Checkpoint 203, read the typed probe from binderDom
+
+`typedBinderProbe` extracts the actual `typeDom` call
+from the translated binder. Its budget suffices for the later
+probe. The union leaves the environment unchanged for every
+suffix. `typedOuterStep` runs the outer binder with only the
+ordinary extended environment at its continuation, without
+a temporary freshness or fuel premise. The quantifier audit
+verified 702 reports and all 53 gate markers.
+
+## Checkpoint 202, derive typed probe fuel from the original domain
+
+`typedProbeBudget` starts with a successful `typeDom`.
+For an unlisted type the inner `tyDom` has two fewer steps
+than the probe, so `Fuel.domain` applies. Options, tuples
+and nominal definitions dispatch directly at the probe.
+`raisedRangeProbe` needs only the original two endpoint
+visits. `listedProbeFallback` checks that the translator
+selects the symbolic union for a tuple. The quantifier audit
+verified 700 reports and all 53 gate markers.
+
+## Checkpoint 201, lift completed domain probes to larger budgets
+
+`Fuel.domain` projects the existing adjacent-budget induction
+for `tyDom`. Only a completed call can be lifted. A refusal stays
+the same refusal, so a retry can still choose the symbolic union.
+`raisedProbe` checks both a nested powerset and an option at
+larger budgets. The quantifier audit verified 697 reports and
+all 53 gate markers.
+
+## Review correction for checkpoints 191 through 200
+
+The old set-comprehension controls asked the checker for a Boolean
+or nominal state result. A set cannot satisfy either expectation.
+The axiom audits at those checkpoints checked dependencies only.
+
+`checkedProjectionInputs` starts with a requested predicate, its
+state binding, and a first unannotated let. `firstLetOccurrence`
+recovers the committed initializer at `checkDepth-1` with expectation
+`none`. The recording proof protects both destination lookups
+through the rest of that block. The block scan clears locals and
+the receiver, so the proof transfers the literal domain scan and
+keeps the actual scope for pattern reads and binding writes.
+
+The theorem supplies `UnionInputs` and `UnionChildren` at the
+initializer's budget. It follows the successful binder run to a
+`UnionPrefix` with no binders left. The controls start from
+`BodySound.Selected`, predicate membership, the state layout and
+the first statement's syntax. One projects `x` over a singleton
+Boolean set. The other binds `x` again at a second source location.
+
+The two executable controls in `WholeBodyQuantSoundTest` passed
+request selection, the limit scan and translation of both the
+initializer and the whole model. Both rejected the two former
+expectations and inferred a Boolean set without a hint. The
+integration audit verified 105 reports. Filter and projection
+translation in `ProjectionInputs.body` remains open.
+
+## Checkpoint 200, supply named literal inputs throughout a set comprehension
+
+`namedProjectionInputs` supplies `UnionInputs` for all named
+literal sets in the first unannotated predicate let. It recovers the domain,
+pattern and probe obligations at each prefix from the reached
+expression and union scan. It still asks for mapDomain freshness
+at the root if the list can have a nonfinal step. The filter and
+projection themselves remain separate translation obligations.
+`shadowingUnionChildren` uses the result with a second occurrence
+of the same name. The integration audit verified 99 reports.
+
+## Checkpoint 199, transport a free slot through named union binders
+
+`UnionPrefix.namedSpace` follows the actual translator steps.
+Named binders install source variables and preserve the temporary
+depth, even when they shadow earlier names. `middleUnionSpace`
+applies this fact to `unionPreserves` in the middle of three
+identical binders. The only freshness input is at the root of
+the prefix. The integration audit verified 97 reports.
+
+## Checkpoint 198, pay for expression probes from the translated prefix
+
+`UnionScan.expressionProbe` matches the type from `binderDom`
+to the size scan by the actual `UnionPrefix`. Changes to locals
+and temporary depth preserve this lookup and closedness. It
+supplies `ProbeBudget` for a nonfinal expression binder, including
+after an arbitrary prefix. `paidUnionStep` derives nonexhaustion
+in that scope. The integration audit verified 95 reports.
+
+## Checkpoint 197, recover the nonfinal probe at its exact index
+
+The private domain scan induction now retains the extra `.tyDom`
+size result alongside the existing `BinderScan`. The public
+`unionSizeAtPrefix` projects it for a nonfinal, closed expression
+domain. `middleProbeExhausted` repeats the same binder twice
+before the final binder. The first probe would have five units
+but the second has only four. That precludes a successful scan.
+The quantifier audit verified 695 reports and all 53 gate markers.
+
+## Checkpoint 196, bound the extra union probe from the size scan
+
+`scannedClosedCost` follows the direct `.tyDom` size scan.
+A powerset spends an additional dispatch before recursion on
+its element. This bound is independent of the computed count.
+`nestedProbeScan` excludes every count at fuel four for a set
+of sets of Booleans. At five it derives nonexhaustion from the
+successful scan with count sixteen. The quantifier audit verified
+693 reports and all 53 gate markers.
+
+## Checkpoint 195, discharge the final named union step
+
+`singleProjectionInputs` recovers the selected suffix from the
+singleton binder list. The tail is empty, so `unionBase` keeps
+the incoming environment and there is no enumeration charge.
+`singleUnionChildren` now exercises that case through the selected
+predicate initializer. The original integration audit verified
+93 reports. Nonfinal steps still need the probe
+budget and preservation of live names when installing mapDomain.
+
+## Checkpoint 194, recover both records at a union prefix
+
+`projectionBinderInputs` derives `PatternHistory` and `DomainIH`
+from an unhinted predicate initializer, using
+the same checker suffix and `UnionPrefix`. A tuple still requires
+target separation and a fresh binder temporary. `projectedBinder`
+checks the unfiltered case at any named Boolean-set binder, without
+either tuple premise. The integration audit verified 91 reports.
+
+## Checkpoint 193, protect literal domains through filtered projections
+
+The shared `binderDomainPlain` uses the actual binder visit to
+charge each descendant to its parent. `collectionWant` splits the
+remaining source allowance between the other binders, the optional
+filter and the projection. It handles both sequence settings.
+`collectionDomainPlain` specializes the shared proof. A filtered
+set comprehension with a map inside a literal domain exercises
+the unannotated initializer in `filteredDomain` via
+`firstLetDomainPlain`. The original integration audit verified
+89 reports.
+
+## Checkpoint 192, supply named literal children to the parent induction
+
+`literalBinderInputs` obtains `PatternHistory` and `DomainIH`
+at the same checked prefix. For a tuple it still asks for target
+separation and freshness of the binder temporary at that prefix.
+
+`namedLiteralChildren` proves `QuantChildren` for all and exists
+with named binders over literal sets at Boolean statement sites.
+The caller only classifies the binders by syntax. `twoNamedChildren`
+passes two Boolean-set binders through `scannedChildren` to obtain
+the parent induction's `BinderChildren` input, including the second
+binder after the first scope change. The integration audit verified
+85 reports.
+
+## Checkpoint 191, recover pattern history at a checked binder prefix
+
+`binderRecording` uses the expression lane's `VisitPath.anchored`
+and `VisitPath.afterExit`. They identify the active owner at the
+enclosing statement and the committed interval after the expression
+body, including an operand checked only through its intrinsic exit.
+
+`historyAtPrefix` matches the checker prefix and the domain run
+to #440's `BinderPath.Loop.afterDomain`. It supplies `PatternHistory`
+for value and listed domains in non-sequence binder loops. The
+translation must preserve the source unit. The checked suffix
+supplies the final state and key. `listedAtPrefix` uses a listed
+domain under a quantified predicate. The integration audit verified
+82 reports.
+
 ## Checkpoint 190, supply single-binder translations at expected sites
 
 `expectedSingleDomain` supplies `DomainIH` under an arbitrary

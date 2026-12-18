@@ -103,7 +103,7 @@ theorem peeled (frame : BodyExpr.Frame c.st b Γ c)
     (plain : c.wantAtRec c.unit s = none)
     (scanner : q.toCx = scanCx { c with met := none })
     (ok : expected (i+3) q n (.mk (.block (.mk [] tail pos)) s) = .ok ())
-    (child : Nested.Children d (i+1) w tail σ [] b Γ c (n-2)) :
+    (child : Nested.Children (scanCx { c with met := none }) d (i+1) w tail σ [] b Γ c (n-2)) :
     ∃ t, trAt n .empty Γ c σ (.mk (.block (.mk [] tail pos)) s) = .ok t := by
   have room := Binary.expectedRoom ok
   cases n with

@@ -174,4 +174,144 @@ theorem ordinary {recv : Tm Φ Γ ρ}
   rw [pass]
   exact out
 
+/-- An active key without an installed signature triggers the recursive
+retry. Its receiver is scanned again in the caller. Only the body sees
+the new signature, after charging for the singleton unpack. -/
+theorem retryScan {j : Nat} {q : BodyLimits.ScanCx} {s : Span}
+    (call : BodyLimits.Failure.inlineCall j q n s key (some x) [] = .ok ())
+    (item : q.st.fnDefs.get? key = some (fn,home))
+    (sig : q.st.callables.get? key = some (.fn [t] r))
+    (receiver : fn.selfParam.isSome = true)
+    (param : Front.lay q.st Front.layDepth t = some σ)
+    (layout : Front.lay q.st Front.layDepth r = some τ)
+    (localUnit : home = q.unit) (empty : q.recs = [])
+    (active : q.active.contains key = true) :
+    (r == .nat) = false ∧ (t == .nat) = false ∧
+    BodyLimits.Failure.visit j q (n-1) (.value x) = .ok () ∧ 4 < n ∧
+    BodyLimits.Failure.visit j
+      {BodyLimits.Failure.callScope q key fn home with recs := [(key,σ,τ)]}
+      (n-4) (.block false fn.body) = .ok () := by
+  have mapped : [r,t].mapM (Front.lay q.st Front.layDepth) = some [τ,σ] := by
+    rw [List.mapM_cons,List.mapM_cons,layout,param]; rfl
+  obtain ⟨_,_,rest⟩ := BodyLimits.splitRun call
+  simp only [item,sig,pure_bind,Option.isSome_some,receiver,bne_self_eq_false,
+    Bool.not_false,Bool.true_and,Bool.false_and,Bool.false_eq_true,↓reduceIte,
+    localUnit] at rest
+  obtain ⟨_,_,retry⟩ := BodyLimits.splitRun rest
+  simp only [empty,active,Bool.or_true,↓reduceIte] at retry
+  split at retry
+  · contradiction
+  rename_i nonNat
+  split at retry
+  · contradiction
+  rw [mapped] at retry
+  obtain ⟨_,replay,body⟩ := BodyLimits.splitRun retry
+  clear retry rest
+  have types : (r == .nat) = false ∧ (t == .nat) = false := by
+    simp at nonNat
+    exact ⟨beq_eq_false_iff_ne.mpr nonNat.1,beq_eq_false_iff_ne.mpr (Ne.symm nonNat.2)⟩
+  refine ⟨types.1,types.2,replay,?_⟩
+  suffices seen : BodyLimits.Failure.visit j
+      {BodyLimits.Failure.callScope q key fn home with recs := [(key,σ,τ)]}
+      (n-4) (.block false fn.body) = .ok () by
+    have fuel := room (n := n-2) seen
+    exact ⟨by omega,seen⟩
+  rw [localUnit]
+  exact body
+
+/-- A recursive retry unpacks just self. The ordinary block pays one
+step for trBlockAt. A result block is entered directly. -/
+def RetryBlock (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (a : Cx) (body : SBlock) (τ : Ty) : Prop :=
+  let .mk ss tail _ := body
+  ∃ b, (if Check.hasTryLet ss then trResultBlock (n+1) Φ Γ a ss tail
+        else trBlock n Φ Γ a ss tail) = .ok ⟨τ,b⟩
+
+theorem unpackReceiver {a : Cx} {arg self : Var} {body : SBlock}
+    (term : RetryBlock n Φ ((Γ.extend arg σ).extend self σ) a body τ) :
+    ∃ b, unpack (n+3) Φ (Γ.extend arg σ) a [σ] arg [(self,none)] 0 τ body = .ok b := by
+  obtain ⟨v,read⟩ := BodyStmt.Guard.variableRead (Φ := Φ) (Γ := Γ.extend arg σ)
+    (x := arg) (ξ := σ) (by simp [TyEnv.extend])
+  have inner : ∃ b, unpack (n+2) Φ ((Γ.extend arg σ).extend self σ) a [σ] arg [] 1 τ body =
+      .ok b := by
+    cases body with
+    | mk ss tail pos =>
+      obtain ⟨t,ok⟩ := term
+      rw [unpack.eq_def]
+      cases h : Check.hasTryLet ss <;>
+        simp [h] at ok <;>
+        simp [h,trBlockAt.eq_def,ok,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+  obtain ⟨b,done⟩ := inner
+  rw [unpack.eq_def]
+  simp only [Front.tupTy,read,Bind.bind,Except.bind]
+  change ∃ t, (unpack (n+2) Φ ((Γ.extend arg σ).extend self σ) a [σ] arg [] 1 τ body >>=
+    fun u => pure (Tm.letIn self v u)) = .ok t
+  rw [done]
+  exact ⟨_,rfl⟩
+
+/-- The retry sentinel is distinct from exhaustion for every source
+key, including the empty string. -/
+theorem retryError (key : String) : recErr key ≠ exhausted := by
+  intro bad
+  have len := congrArg String.length bad
+  change ("translator: " ++ key ++ " is recursive").length = 23 at len
+  rw [String.length_append,String.length_append] at len
+  change 12 + key.length + 13 = 23 at len
+  omega
+
+def RetryTerm (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (key : String)
+    (home : Nat) (σ τ : Ty) (body : SBlock) : Prop :=
+  let a := scope c key home
+  let sv := a.temp "receiver"
+  let own := {a with recs := [(key,σ,τ)], self := some sv}
+  RetryBlock n (Φ.extend key σ τ) ((Γ.extend (a.temp "args") σ).extend sv σ) own body τ
+
+theorem installedCall (arg : Tm (Φ.extend key σ τ) Γ σ) :
+    ∃ v, Tm.call key arg τ = .ok v := by
+  have read : Φ.extend key σ τ key = some (σ,τ) := by simp [FnTyEnv.extend]
+  unfold Tm.call
+  split <;> rename_i eq <;> rw [read] at eq <;> cases eq
+  simp [pure,Except.pure]
+
+set_option maxHeartbeats 1600000 in
+/-- The active predicate retries immediately. Its actual argument is
+the translation under the extended environment, not the first term. -/
+theorem retry {recv : Tm Φ Γ ρ}
+    (item : c.st.fnDefs.get? key = some (fn,home))
+    (sig : c.st.callables.get? key = some (.fn [t] r))
+    (kind : fn.kind = .fn) (receiver : fn.selfParam.isSome = true) (empty : fn.params = [])
+    (param : Front.lay c.st Front.layDepth t = some σ)
+    (layout : Front.lay c.st Front.layDepth r = some τ)
+    (localUnit : home = c.unit) (noneYet : c.recs = []) (active : c.active.contains key = true)
+    (ret : (r == .nat) = false) (arg : (t == .nat) = false)
+    (replay : ∃ v, tr (n+3) (Φ.extend key σ τ) Γ c x = .ok ⟨σ,v⟩)
+    (term : RetryTerm n Φ Γ c key home σ τ fn.body) :
+    ∃ b, inlineFn (n+4) Φ Γ c key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨τ,b⟩ := by
+  subst home
+  obtain ⟨v,read⟩ := replay
+  obtain ⟨b,done⟩ := unpackReceiver term
+  have mapped : [t].mapM c.lay = .ok [σ] := by
+    rw [List.mapM_cons,Cx.lay,param]; rfl
+  have result : c.lay r = .ok τ := by rw [Cx.lay,layout]; rfl
+  have dest : [t].mapM natDest = .ok [false] := by rw [List.mapM_cons,natDest,arg]; rfl
+  obtain ⟨self,has⟩ := Option.isSome_iff_exists.mp receiver
+  have pureFn : (fn.kind == .action) = false := by rw [kind]; rfl
+  have noLookup : List.lookup key ([] : List (String × Ty × Ty)) = none := rfl
+  rw [inlineFn.eq_def]
+  simp only [item,sig,pureFn,mapped,result,dest,has,empty,Option.isSome_some,Bool.true_and,
+    bne_self_eq_false,Bool.false_and,noneYet,noLookup,active,Bool.false_eq_true,
+    ↓reduceIte,natDest,ret,pure,Except.pure,Bind.bind,Except.bind,throw,throwThe,MonadExceptOf.throw,
+    tryTranslation,retryError,List.any_cons,List.any_nil,id_eq,Bool.false_or,Front.tupTy,read,
+    Functor.map,Except.map,List.drop_succ_cons,List.drop_zero,List.zip_nil_right,
+    List.mapM_nil,List.length_nil,List.map_nil,Option.map_some]
+  have packed : tupOf [σ] [⟨σ,v⟩] = .ok v := by
+    simp only [tupOf,List.map_cons,List.map_nil,↓reduceDIte]
+    rfl
+  erw [packed]
+  dsimp only
+  rw [dite_eq_left (by rfl)]
+  obtain ⟨u,ok⟩ := installedCall v
+  simp only [scope,stacks,bne_self_eq_false,Bool.false_eq_true,↓reduceIte,noneYet] at done
+  erw [done,ok]
+  exact ⟨_,rfl⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.GetterInline

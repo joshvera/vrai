@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFlatScope
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleChildren
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtTagModel
 import Pipeline.Surface.Tr.Whole.Records.BodyArmSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyLetSlot
@@ -458,6 +459,46 @@ def Branches (scanDepth : Nat) (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty)
     (BodyLayout.ArmPlan.flat q k arms retry (BodyLimits.ctors q t)).run scanDepth q false t = .ok () →
     onFlat
 
+/-- The scanner replays every source pattern before choosing flat
+or ordered dispatch. This also covers arms after a wildcard. -/
+theorem replayClear {step : Bool}
+    (ok : (BodyLayout.ArmPlan.plan q s step t n arms).run scanDepth q step t = .ok ()) :
+    BodyLimits.replaySite q.toCx t arms = none := by
+  cases hit : BodyLimits.replaySite q.toCx t arms with
+  | none => rfl
+  | some z =>
+    rw [BodyLayout.ArmPlan.plan,hit] at ok
+    contradiction
+
+theorem replayMember {step : Bool} {p : _root_.Surface.Pattern} {loc : Span}
+    (ok : (BodyLayout.ArmPlan.plan q s step t n arms).run scanDepth q step t = .ok ())
+    (mem : _root_.Surface.Arm.mk p e loc ∈ arms) :
+    BodyLimits.replayPattern q.toCx checkDepth t p = none := by
+  have clear := replayClear ok
+  unfold BodyLimits.replaySite at clear
+  exact List.findSome?_eq_none_iff.mp clear _ mem
+
+/-- Restore the incoming frame along the checker's actual arm order.
+The bare binding needs only its recording intervals and a successful
+scan of this plan, even for a source arm beyond an ordered wildcard. -/
+theorem replayBinding {path : _root_.Surface.Path} {pos loc : Span}
+    {target : Check.Ty} {hint : Option Check.Ty}
+    (same : q.toCx = scanCx { c with met := none })
+    (after : BodyExpr.Frame c.st a Γ c)
+    (ok : (BodyLayout.ArmPlan.plan q s false t n arms).run scanDepth q false t = .ok ())
+    (mem : _root_.Surface.Arm.mk (.mk (.path path) pos) e loc ∈ arms)
+    (row : BodyExpr.RowAt (d+2) arms t target a w (.mk (.path path) pos) e u z hint)
+    (short : path.segments.length ≤ 1)
+    (bind : (Check.patternAt (d+2) (.mk (.path path) pos) t none).run u = .ok (.bind,z))
+    (before : Guard.Observed.Interval q.toCx pos (BodyEntry.recordingStart q.toCx.st) u)
+    (later : Guard.Observed.Interval q.toCx pos z q.toCx.st) :
+    Guard.Lookups q.toCx (d+2) u (.mk (.path path) pos) t := by
+  obtain ⟨_,_,_,_,_,_,pre,_,enter⟩ := row.start
+  have opened := (after.transport pre.restore).entered enter
+  exact Guard.Observed.bindingOfIntervals (n := checkDepth-1) short bind opened.recording
+    (by rw [same]; exact opened.unit) (by rw [same]; exact opened.owner)
+    before later (replayMember ok mem)
+
 theorem dispatch {term : Tm .empty Γ σ}
     (same : q.toCx = scanCx { c with met := none })
     (visible : c.st.opaqueTys = [])
@@ -467,8 +508,8 @@ theorem dispatch {term : Tm .empty Γ σ}
       (FlatBodies scanDepth q Γ c τ n arms (BodyLimits.ctors q t))) :
     BodyExpr.ArmPlan .empty Γ c t τ n arms term := by
   have table := tableAgreement (t := t) same
-  unfold BodyLayout.ArmPlan.plan at ok
-  simp only [flatAgreement same] at ok
+  have replay := replayClear ok
+  simp only [BodyLayout.ArmPlan.plan,replay,flatAgreement same] at ok
   cases names : c.ctorInfo t with
   | error msg =>
     rw [names] at table

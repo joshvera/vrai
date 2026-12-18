@@ -336,7 +336,7 @@ theorem StmtReached.boundSignature {call}
     cases item <;> cases final
     rfl
 
-private theorem headLog {stmt}
+theorem headLog {stmt}
     (head : (if step then Check.stepStmtAt d stmt else binding d stmt).run b = .ok ((),m)) :
     Log.Progress true b m := by
   cases step with

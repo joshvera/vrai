@@ -39,7 +39,7 @@ theorem protectedTemp {role} (h : role = "l" ∨ role = "p") :
   intro i le eq
   have same := slotRoles (c := c) (i := c.tempDepth) h (.inr (.inl rfl)) eq
   subst role
-  have := slotDepth (c := c) (i := c.tempDepth) (j := i) (role := "p") eq
+  have := slotDepth (c := c) (other := c) (i := c.tempDepth) (j := i) (role := "p") eq
   change c.tempDepth + 1 ≤ i at le
   omega
 

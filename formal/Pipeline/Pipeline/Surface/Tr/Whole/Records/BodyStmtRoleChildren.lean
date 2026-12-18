@@ -1,0 +1,233 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleFrame
+import Pipeline.Surface.Tr.Whole.Records.BodyExprRestores
+
+/-! F0019, #440. Recover child observations in the order used by
+the checked guard, including named fields written in shorthand. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed
+open _root_.Surface
+open _root_.Surface.Check (St)
+open BodyHistory (bindRun)
+
+variable {c : Cx} {t : Check.Ty} {p : _root_.Surface.Path} {sp : Span}
+  {ps : List Pattern} {fs : List Check.Field} {xs : Named} {d n i : Nat}
+
+def Children (c : Cx) (n : Nat) (qs : List (Pattern × Check.Ty)) : Prop :=
+  ∀ q u, (q,u) ∈ qs → BodyLimits.replayPattern c n u q = none
+
+private theorem zipChildren (ok : (ps.zip fs).findSome? (fun (q,f) =>
+    BodyLimits.replayPattern c n f.ty q) = none) :
+    Children c n (ps.zip (fs.map (·.ty))) := by
+  intro q u mem
+  induction ps generalizing fs with
+  | nil => simp at mem
+  | cons r rs ih =>
+    cases fs with
+    | nil => simp at mem
+    | cons f fs =>
+      simp only [List.map_cons,List.zip_cons_cons,List.mem_cons,Prod.mk.injEq] at mem
+      rw [List.zip_cons_cons,List.findSome?_cons] at ok
+      cases head : BodyLimits.replayPattern c n f.ty r with
+      | some bad => simp [head] at ok
+      | none =>
+        rcases mem with ⟨rfl,rfl⟩ | tail
+        · exact head
+        · exact ih (by simpa [head] using ok) tail
+
+theorem positional (ok : BodyLimits.replayPattern c (n+1) t (.mk (.positional p ps) sp) = none)
+    (seen : read c sp = some (t,.ctor t i)) (clear : c.st.opaqueTys = []) :
+    ∃ name fs, c.lookupCtor t p = some (i,name,fs) ∧ Table c t p i fs ∧
+      Children c n (ps.zip (fs.map (·.ty))) := by
+  rw [BodyLimits.replayPattern] at ok
+  dsimp only at ok
+  split at ok
+  · contradiction
+  rename_i j name fs hit
+  split at ok
+  · rename_i agree
+    have same := (roleAt agree).symm.trans seen
+    simp only [Option.some.injEq,Prod.mk.injEq,Check.PatternRole.ctor.injEq] at same
+    obtain ⟨_,_,rfl⟩ := same
+    exact ⟨name,fs,hit,tableOfLookup clear hit,zipChildren ok⟩
+  · contradiction
+
+private theorem namedChildren (ok : xs.findSome? (fun (x,v) =>
+    match fs.find? (·.name == x.text) with
+    | none => some x.span
+    | some f => BodyLimits.replayPattern c n f.ty (shorthand x v)) = none) :
+    Children c n (namedSites fs xs) := by
+  intro q u mem
+  obtain ⟨⟨x,v⟩,src,found⟩ := List.mem_filterMap.mp mem
+  have child := List.findSome?_eq_none_iff.mp ok _ src
+  cases field : fs.find? (·.name == x.text) with
+  | none => simp [field] at child
+  | some f =>
+    simp [field] at found
+    obtain ⟨rfl,rfl⟩ := found
+    simpa [field] using child
+
+theorem named {rest : Bool}
+    (ok : BodyLimits.replayPattern c (n+1) t (.mk (.named p xs rest) sp) = none)
+    (seen : read c sp = some (t,.ctor t i)) (clear : c.st.opaqueTys = [])
+    (variant : (c.structFields t).isOk = false) :
+    ∃ name fs, c.lookupCtor t p = some (i,name,fs) ∧ Table c t p i fs ∧
+      Children c n (namedSites fs xs) := by
+  rw [BodyLimits.replayPattern] at ok
+  dsimp only at ok
+  split at ok
+  · rename_i hit
+    rw [hit] at variant
+    contradiction
+  split at ok
+  · contradiction
+  rename_i j name fs hit
+  split at ok
+  · rename_i agree
+    have same := (roleAt agree).symm.trans seen
+    simp only [Option.some.injEq,Prod.mk.injEq,Check.PatternRole.ctor.injEq] at same
+    obtain ⟨_,_,rfl⟩ := same
+    exact ⟨name,fs,hit,tableOfLookup clear hit,namedChildren ok⟩
+  · contradiction
+
+theorem structureFields {rest : Bool}
+    (ok : BodyLimits.replayPattern c (n+1) t (.mk (.named p xs rest) sp) = none)
+    (fields : c.structFields t = .ok fs) : Children c n (namedSites fs xs) := by
+  rw [BodyLimits.replayPattern] at ok
+  dsimp only at ok
+  rw [fields] at ok
+  exact namedChildren ok
+
+theorem tuple {us : List Check.Ty}
+    (ok : BodyLimits.replayPattern c (n+1) (.tuple us) (.mk (.tuple ps) sp) = none) :
+    Children c n (ps.zip us) := by
+  rw [BodyLimits.replayPattern] at ok
+  intro q u mem
+  exact List.findSome?_eq_none_iff.mp ok (q,u) mem
+
+theorem alternative {q : Pattern}
+    (ok : BodyLimits.replayPattern c (n+1) t (.mk (.or ps) sp) = none)
+    (mem : q ∈ ps) : BodyLimits.replayPattern c n t q = none := by
+  rw [BodyLimits.replayPattern] at ok
+  exact List.findSome?_eq_none_iff.mp ok q mem
+
+variable {b u v z : St} {pat : Check.IPat}
+
+theorem writtenRole {k : PatternKind} {role : Check.PatternRole}
+    (run : (Check.patternAt d (.mk k sp) t none).run b = .ok (pat,z))
+    (write : z = { v with patternRoles := v.observePattern sp t role })
+    (active : b.record = true) (unit : b.cur = c.unit) (owner : b.within = some c.key)
+    (before : Interval c sp (BodyEntry.recordingStart c.st) v)
+    (after : Interval c sp z c.st) : read c sp = some (t,role) := by
+  have effect := ((BodyHistory.Pass.step d).patternAt _ _ _).run (b := true) run
+  have keep := (BodyExpr.Lexical.step d).patternAt _ _ _ b ⟨rfl,rfl⟩ run
+  change slot c sp c.st = _
+  rw [survives after]
+  subst z
+  exact first (a := c) (b := v) (effect.record.trans active) (effect.cur.trans unit)
+    (keep.owner.trans owner) (vacant before)
+
+theorem resolvedScope (hit : (Check.resolveCtorAt d p (some t)).run b = .ok (some (t,i),u)) :
+    Lexical b u := by
+  obtain ⟨body,owner⟩ := ((BodyExpr.Lexical.step d).resolveCtorAt _ _).run hit
+  have eff := ((BodyHistory.Pass.step d).resolveCtorAt _ _).run (b := true) hit
+  exact ⟨owner,eff.cur,eff.record,by rw [body],by rw [body],by rw [body]⟩
+
+/-- State immediately before the enclosing observation, after all
+children have been checked in the order of the positional payload. -/
+structure PositionalVisit (d : Nat) (b : St) (p : _root_.Surface.Path) (ps : List Pattern)
+    (sp : Span) (t : Check.Ty) (i : Nat) (u v z : St) : Prop where
+  hit : (Check.resolveCtorAt d p (some t)).run b = .ok (some (t,i),u)
+  checks : ∃ pats, (checkList d (ps.zip (((variants u t).getD [])[i]!.fields.map (·.ty)))).run u =
+    .ok (pats,v)
+  write : z = { v with patternRoles := v.observePattern sp t (.ctor t i) }
+
+theorem positionalVisit
+    (run : (Check.patternAt (d+1) (.mk (.positional p ps) sp) t none).run b = .ok (pat,z)) :
+    ∃ i u v, PositionalVisit d b p ps sp t i u v z := by
+  rw [Check.patternAt.eq_def] at run
+  obtain ⟨result,m,resolve,rest⟩ := bindRun run
+  obtain _ | ⟨vt,j⟩ := result
+  · contradiction
+  dsimp only at rest
+  split at rest
+  · obtain ⟨_,_,_,bad⟩ := bindRun rest; contradiction
+  rename_i eq
+  have same : vt = t := by
+    apply Classical.byContradiction
+    intro diff
+    exact eq (bne_iff_ne.mpr diff)
+  subst vt
+  obtain ⟨cs,u,ctors,fields⟩ := bindRun rest
+  rw [variantRun] at ctors
+  cases ctors
+  split at fields
+  · contradiction
+  obtain ⟨subs,v,checks,last⟩ := bindRun fields
+  rw [positionalChecks] at checks
+  cases last
+  exact ⟨j,m,v,resolve,⟨subs,checks⟩,rfl⟩
+
+/-- Recursive work is required at the checked prefix of each child.
+The parent supplies both the successful child check and its replay. -/
+def ChildCase (c : Cx) (d n : Nat) (b : St) (q : Pattern) (t : Check.Ty) : Prop :=
+  ∀ {pat z}, (Check.patternAt d q t none).run b = .ok (pat,z) →
+    BodyLimits.replayPattern c n t q = none → Lookups c d b q t
+
+theorem Children.lookups {qs pats} (replayed : Children c n qs)
+    (checks : (checkList d qs).run b = .ok (pats,z))
+    (ih : Each d (ChildCase c d n) b qs) : Each d (Lookups c d) b qs := by
+  unfold checkList at checks
+  induction qs generalizing b pats with
+  | nil => exact trivial
+  | cons pair qs more =>
+    obtain ⟨q,t⟩ := pair
+    rw [List.mapM_cons] at checks
+    obtain ⟨pat,m,head,rest⟩ := bindRun checks
+    obtain ⟨_,_,tail,last⟩ := bindRun rest
+    cases last
+    rw [Each] at ih ⊢
+    refine ⟨ih.1 head (replayed q t (.head _)),?_⟩
+    intro _ _ actual
+    rw [head] at actual
+    cases actual
+    exact more (fun _ _ mem => replayed _ _ (.tail _ mem)) tail (ih.2 pat m head)
+
+theorem positionalOfIntervals
+    (run : (Check.patternAt (d+1) (.mk (.positional p ps) sp) t none).run b = .ok (pat,z))
+    (atSite : PositionalVisit d b p ps sp t i u v z)
+    (active : b.record = true) (unit : b.cur = c.unit) (owner : b.within = some c.key)
+    (before : Interval c sp (BodyEntry.recordingStart c.st) v)
+    (after : Interval c sp z c.st)
+    (ok : BodyLimits.replayPattern c (n+1) t (.mk (.positional p ps) sp) = none)
+    (clear : c.st.opaqueTys = [])
+    (payload : ∀ name fs, c.lookupCtor t p = some (i,name,fs) →
+      fs = ((variants u t).getD [])[i]!.fields)
+    (ih : Each d (ChildCase c d n) u (ps.zip (((variants u t).getD [])[i]!.fields.map (·.ty)))) :
+    Lookups c (d+1) b (.mk (.positional p ps) sp) t := by
+  have seen := writtenRole run atSite.write active unit owner before after
+  obtain ⟨name,fs,found,table,replayed⟩ := positional ok seen clear
+  rw [payload _ _ found] at table replayed
+  obtain ⟨_,checks⟩ := atSite.checks
+  rw [Lookups]
+  intro j m cs a actual rows
+  rw [atSite.hit] at actual
+  cases actual
+  rw [variantRun] at rows
+  cases rows
+  exact ⟨resolvedScope atSite.hit,table,replayed.lookups checks ih⟩
+
+theorem tupleLookups {us : List Check.Ty}
+    (run : (Check.patternAt (d+1) (.mk (.tuple ps) sp) (.tuple us) none).run b = .ok (pat,z))
+    (ok : BodyLimits.replayPattern c (n+1) (.tuple us) (.mk (.tuple ps) sp) = none)
+    (ih : Each d (ChildCase c d n) b (ps.zip us)) :
+    Lookups c (d+1) b (.mk (.tuple ps) sp) (.tuple us) := by
+  rw [Check.patternAt.eq_def] at run
+  simp only [Check.tupleTys?] at run
+  split at run
+  · contradiction
+  obtain ⟨subs,m,checks,_⟩ := bindRun run
+  rw [Lookups]
+  intro ts eq
+  cases eq
+  exact (tuple ok).lookups (pats := subs) checks ih
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed

@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprGetterOwner
 import Pipeline.Surface.Tr.Whole.Records.BodyExprInline
 import Pipeline.Surface.Tr.Whole.Records.BodyExprConversion
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFields
@@ -85,7 +86,8 @@ theorem ScanTrace.resolvedField {name k}
     fs.find? (·.name == f.text) = none ∧
     ∀ {key}, c.resAtRec c.unit f.span = some (.fn key) →
       ∃ j, ∃ q : BodyLimits.ScanCx, q.toCx = c ∧ BodyLimits.Scanned j c k (.value x) ∧
-        BodyLimits.Failure.inlineCall j q k f.span key (some x) [] = .ok () := by
+        BodyLimits.Failure.inlineCall j q k f.span key (some x) [] = .ok () ∧
+        (BodyLimits.Failure.visit j q (k-1) (.value x) = .ok () → BodyLimits.Scanned j c (k-1) (.value x)) := by
   obtain ⟨_|j,h⟩ := scan.fieldValue path
   · contradiction
   obtain ⟨q,same,ok,close⟩ := BodyRecords.openScan h
@@ -118,7 +120,7 @@ theorem ScanTrace.resolvedField {name k}
   have left : n+1 - BodyLimits.Failure.charge q s = k+1 := by rw [same]; exact paid
   obtain ⟨_,child,call⟩ := BodyLimits.splitRun branch
   rw [← show n+1 - BodyLimits.Failure.charge q s - 1 = k by rw [left,Nat.succ_sub_one]]
-  exact ⟨j,q,same,close _ _ _ child,call⟩
+  exact ⟨j,q,same,close _ _ _ child,call,close _ _ _⟩
 
 /-- Both dispatch paths use the checker's receiver and name write.
 The inline scan retains the context that visited that same receiver. -/
@@ -131,7 +133,34 @@ structure GetterSite (c : Cx) (d : Nat) (b : St) (x : SExpr) (f : Ident) (v : V)
   method : c.derivedKey (.def_ id) f.text = some key
   signature : ∃ ps, c.st.callables.get? key = some (.fn ps v.ty)
   scanned : ∃ j, ∃ q : BodyLimits.ScanCx, q.toCx = c ∧ BodyLimits.Scanned j c k (.value x) ∧
-    BodyLimits.Failure.inlineCall j q k f.span key (some x) [] = .ok ()
+    BodyLimits.Failure.inlineCall j q k f.span key (some x) [] = .ok () ∧
+    (BodyLimits.Failure.visit j q (k-1) (.value x) = .ok () → BodyLimits.Scanned j c (k-1) (.value x))
+
+/-- The translator reconstructs a key from the nominal row. Identify
+it with the selected source header before reading parameter types. -/
+theorem GetterSite.owner {ρ}
+    (site : GetterSite c d b x f v z n id key ρ)
+    (checked : ∃ g m, Check.checkModel g m true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (finalState : c.st = st) :
+    GetterOwner.Owns c.st id f.text key := by
+  subst st
+  obtain ⟨_,_,ok⟩ := checked
+  obtain ⟨history⟩ := checkedHistory ok
+  have method := site.method
+  simp only [Cx.derivedKey] at method
+  split at method
+  · rename_i any
+    obtain ⟨⟨i,name,k,ty⟩,mem,hit⟩ := List.any_eq_true.mp any
+    simp only [Bool.and_eq_true,beq_iff_eq] at hit
+    obtain ⟨rfl,eq⟩ := hit
+    subst name
+    obtain ⟨owner,slot,keyEq⟩ := BodyStmt.methodKeys history selected _ _ _ _ mem
+    obtain ⟨row,decl,rfl⟩ := Option.map_eq_some_iff.mp slot
+    rw [decl,Option.map_some] at method
+    have same : k = key := keyEq.trans (Option.some.inj method)
+    rw [← same]
+    exact GetterOwner.registered history selected mem
+  · contradiction
 
 /-- A field call supplies only its receiver. Use the actual scan for
 the number of arguments and the completed visit for the number of
@@ -151,7 +180,7 @@ theorem GetterSite.declaration {ρ}
   have decl := declarationPreservation selected pos
   have same := Option.some.inj (decl.callable.symm.trans table)
   rw [same] at decl
-  obtain ⟨j,q,rfl,_,call⟩ := site.scanned
+  obtain ⟨j,q,rfl,_,call,_⟩ := site.scanned
   obtain ⟨receiver,count⟩ := BodyLayout.Requirements.invokeArity decl.item sig call
   have hasSelf : p.item.selfParam.isSome = true := receiver.symm
   have arity : ps.length = p.item.params.length + p.item.selfParam.toList.length := decl.arity
@@ -180,7 +209,7 @@ theorem GetterSite.checks {ρ fn home t}
       (home ≠ c.unit → Front.lay c.st Front.layDepth v.ty = some .int ∨
         Front.lay c.st Front.layDepth v.ty = some .bool) ∧
       GetterBodyScan c key fn home n := by
-  obtain ⟨j,q,rfl,_,call⟩ := site.scanned
+  obtain ⟨j,q,rfl,_,call,_⟩ := site.scanned
   obtain ⟨ps,sig⟩ := site.signature
   have same := decl.callable
   rw [sig] at same
@@ -308,6 +337,31 @@ theorem GetterSite.routes {ρ fn home t} {i e hint k}
   right
   simp [GetterInline.Inactive,foreign,empty,path.matchScope.active,localKey]
 
+/-- Keep the caller's source lookup for the smaller retry visit.
+The scanner installs the signature only after that visit. -/
+theorem GetterSite.retry {ρ σ τ fn home t} {i e hint k}
+    (site : GetterSite c d b x f v z n id key ρ)
+    (decl : Declaration c.st key fn home ⟨[t],false,v.ty⟩)
+    (receiver : fn.selfParam.isSome = true)
+    (path : ValuePath rs c (i+2) b e hint k)
+    (param : Front.lay c.st Front.layDepth t = some σ)
+    (layout : Front.lay c.st Front.layDepth v.ty = some τ)
+    (localUnit : home = c.unit) (same : key = c.key) :
+    (v.ty == .nat) = false ∧ (t == .nat) = false ∧ 4 < n ∧
+    ∃ j, BodyLimits.Scanned j c (n-1) (.value x) ∧
+      BodyLimits.Failure.visit j
+        {BodyLimits.Failure.callScope c key fn home with recs := [(key,σ,τ)]}
+        (n-4) (.block false fn.body) = .ok () := by
+  obtain ⟨ps,sig⟩ := site.signature
+  have one := decl.callable
+  rw [sig] at one
+  cases one
+  have active : c.active.contains key = true := by simp [path.matchScope.active,same]
+  obtain ⟨j,q,rfl,_,call,close⟩ := site.scanned
+  obtain ⟨ret,arg,replay,paid,seen⟩ :=
+    GetterInline.retryScan call decl.item sig receiver param layout localUnit path.pureCaller.1 active
+  exact ⟨ret,arg,paid,j,close replay,seen⟩
+
 /-- Reduce a visited field to the callee block and return conversion.
 An already active predicate takes the retry route immediately. An
 inactive getter can also request a retry from within its body. -/
@@ -317,10 +371,23 @@ theorem GetterSite.inlineTerm {Φ : FnTyEnv} {Γ : TyEnv} {ρ τ : Ty} {fn home 
     (receiver : fn.selfParam.isSome = true) (empty : fn.params = [])
     (path : ValuePath rs c (i+2) b e hint k) (finalState : c.st = st)
     (layout : Front.lay st Front.layDepth v.ty = some τ) (recv : Tm Φ Γ ρ)
+    (retry : ∀ j, BodyLimits.Scanned j c (n-1) (.value x) →
+      (¬ BodyRecords.DirectOperand b x →
+        ∃ u, tr (n-1) (Φ.extend key ρ τ) Γ c x = .ok ⟨ρ,u⟩) →
+      ∃ u, tr (n-1) (Φ.extend key ρ τ) Γ c x = .ok ⟨ρ,u⟩)
     (rest :
       let done := ∃ b, inlineFn n Φ Γ c key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨τ,b⟩
       let a := GetterInline.scope c key home
-      (home = c.unit → key = c.key → t = rs.state → v.ty = .bool → done) ∧
+      (home = c.unit → key = c.key → t = rs.state → v.ty = .bool →
+        ∀ σ j, Front.lay c.st Front.layDepth t = some σ → 4 < n →
+          BodyLimits.Scanned j c (n-1) (.value x) →
+          BodyLimits.Failure.visit j
+            {BodyLimits.Failure.callScope c key fn home with recs := [(key,σ,τ)]}
+            (n-4) (.block false fn.body) = .ok () →
+          ρ = σ ∧
+          (¬ BodyRecords.DirectOperand b x →
+            ∃ u, tr (n-1) (Φ.extend key σ τ) Γ c x = .ok ⟨ρ,u⟩) ∧
+          GetterInline.RetryTerm (n-4) Φ Γ c key home σ τ fn.body) ∧
       (∀ j, GetterInline.Inactive c key home → 2 < n →
         BodyLimits.Failure.visit j
           (BodyLimits.Failure.callScope (if home != c.unit then {c with stack := [], recs := []} else c)
@@ -330,16 +397,23 @@ theorem GetterSite.inlineTerm {Φ : FnTyEnv} {Γ : TyEnv} {ρ τ : Ty} {fn home 
             GetterInline.BodyTerm (n-2) a recv fn.body τ))) :
     ∃ b, inlineFn n Φ Γ c key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨τ,b⟩ := by
   obtain ⟨_,⟨σ,param⟩,foreign,bodyScan⟩ := site.checks decl receiver
+  obtain ⟨ps,sig⟩ := site.signature
+  have one := decl.callable
+  rw [sig] at one
+  cases one
+  rw [← finalState] at layout
   rcases site.routes decl path finalState bodyScan with
     ⟨localUnit,same,state,boolean⟩ | ⟨off,room,j,seen⟩
-  · exact rest.1 localUnit same state boolean
+  · obtain ⟨ret,arg,room,j,second,block⟩ := site.retry decl receiver path param layout localUnit same
+    obtain ⟨rfl,computed,term⟩ := rest.1 localUnit same state boolean σ j param room second block
+    have replay := retry j second computed
+    have left : n-1 = n-4+3 := by omega
+    rw [left] at replay
+    rw [← Nat.sub_add_cancel (Nat.le_of_lt room)]
+    exact GetterInline.retry decl.item sig decl.kind receiver empty param layout localUnit
+      path.pureCaller.1 (by simp [path.matchScope.active,same]) ret arg replay term
   rcases rest.2 j off room seen with ⟨_,done⟩ | ⟨scan,body⟩
   · exact done
-  obtain ⟨ps,sig⟩ := site.signature
-  have same := decl.callable
-  rw [sig] at same
-  cases same
-  rw [← finalState] at layout
   have allowed (other : home ≠ c.unit) : τ = .int ∨ τ = .bool := by
     simpa only [layout,Option.some.injEq] using foreign other
   rw [← Nat.sub_add_cancel (Nat.le_of_lt room)]
@@ -378,14 +452,14 @@ theorem BodyUse.getterTerm {k} {mark : Option (Nat × Nat × Nat)}
   | @derived key miss lookup note =>
     obtain ⟨hit,method,ps,sig⟩ := path.getter here.selected here.finalState scan body
       child ty kind miss lookup note
-    obtain ⟨j,q,same,seen,call⟩ := dispatch hit
+    obtain ⟨j,q,same,seen,call,close⟩ := dispatch hit
     obtain ⟨j',rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (BodyRecords.valueRoom seen).1)
     obtain ⟨a,eq,ok,_⟩ := BodyRecords.openScan seen
     have site := (BodyLimits.Failure.valueSite ok).1
     rw [eq] at site
     obtain ⟨ρ,layout⟩ := siteLayout site read
     obtain ⟨recv,translated,done⟩ := invoke (id := owner) (key := key) (ρ := ρ)
-      ⟨⟨_,_,child,ty,note⟩,layout,hit,method,⟨_,sig⟩,⟨_,q,same,seen,call⟩⟩
+      ⟨⟨_,_,child,ty,note⟩,layout,hit,method,⟨_,sig⟩,⟨_,q,same,seen,call,close⟩⟩
     have visible : c.st.opaqueTys.contains owner = false := by
       rw [here.finalState,path.noOpaque]; rfl
     exact BodyStmt.Fields.derivedTerm (c := {c with met := mark}) skip read visible decl layout miss method
@@ -460,7 +534,7 @@ theorem getterSelfScan {j ρ}
 /-- Read direct receivers in the enclosing lexical frame, with
 the receiver's own scan budget and lookup address. The caller's
 conversion marker changes neither the binding nor the resolution. -/
-theorem BodyUse.directGetter {Φ : FnTyEnv} {Γ : TyEnv} {result out j parent} {τ ρ : Ty}
+theorem BodyUse.directGetter {Φ Ψ : FnTyEnv} {Γ : TyEnv} {result out j parent} {τ ρ : Ty}
     {mark : Option (Nat × Nat × Nat)}
     (here : BodyUse rs (d+1) b (.mk (.field x f) s) w v z result out (parent+1) Φ Γ c τ)
     (child : (Check.exprAt d x none).run b = .ok (y,a))
@@ -468,7 +542,7 @@ theorem BodyUse.directGetter {Φ : FnTyEnv} {Γ : TyEnv} {result out j parent} {
     (layout : Front.lay c.st Front.layDepth y.ty = some ρ)
     (scan : BodyLimits.Scanned j c n (.value x))
     (direct : BodyRecords.DirectReceiver b c x) :
-    ∃ t, tr n Φ Γ {c with met := mark} x = .ok ⟨ρ,t⟩ := by
+    ∃ t, tr n Ψ Γ {c with met := mark} x = .ok ⟨ρ,t⟩ := by
   cases direct with
   | self plain =>
     cases j with
@@ -477,7 +551,7 @@ theorem BodyUse.directGetter {Φ : FnTyEnv} {Γ : TyEnv} {result out j parent} {
       have base : BodyRecords.ProjectionBase c d b (.mk .selfValue _) y a (j+1) n ρ :=
         ⟨child,here.path.fieldBase here.selected child,
           getterSelfScan scan plain (here.path.fieldBase here.selected child) layout,layout⟩
-      exact (base.selfValue (Φ := Φ) (mark := mark) here.scope plain).1
+      exact (base.selfValue (Φ := Ψ) (mark := mark) here.scope plain).1
   | @path p pos seen plain =>
     obtain ⟨x,t,info,seg,hit⟩ := seen
     obtain ⟨i,r,m,eq,trace⟩ := traceExpr child
@@ -498,10 +572,26 @@ theorem BodyUse.directGetter {Φ : FnTyEnv} {Γ : TyEnv} {result out j parent} {
     obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
     have marked : Frame st b Γ {c with met := mark} :=
       { here.toFrame with scope := ⟨here.scope.receiver,here.scope.visible⟩ }
-    obtain ⟨σ,lay,translated⟩ := lexicalRead (k := k) (Φ := Φ) marked plain found hit
+    obtain ⟨σ,lay,translated⟩ := lexicalRead (k := k) (Φ := Ψ) marked plain found hit
     rw [here.finalState,typed,step.1] at layout
     cases lay.symm.trans layout
     exact translated
+
+/-- The retry reads self or a local under the extended function
+environment. Only computed receivers need another translation proof. -/
+theorem BodyUse.replayGetter {Φ : FnTyEnv} {Γ : TyEnv} {result out j parent}
+    {τ ρ σ ret : Ty} {mark : Option (Nat × Nat × Nat)}
+    (here : BodyUse rs (d+1) b (.mk (.field x f) s) w v z result out (parent+1) Φ Γ c τ)
+    (site : GetterSite c d b x f v z n id key ρ)
+    (scan : BodyLimits.Scanned j c (n-1) (.value x))
+    (rest : ¬ BodyRecords.DirectOperand b x →
+      ∃ t, tr (n-1) (Φ.extend key σ ret) Γ {c with met := mark} x = .ok ⟨ρ,t⟩) :
+    ∃ t, tr (n-1) (Φ.extend key σ ret) Γ {c with met := mark} x = .ok ⟨ρ,t⟩ := by
+  by_cases direct : BodyRecords.DirectOperand b x
+  · obtain ⟨y,a,child,ty,note⟩ := site.child
+    have plain := here.path.receiverPlain here.selected child ty (here.path.fieldBase here.selected child) scan
+    exact here.directGetter child note (by rw [ty]; exact site.layout) scan (direct.receiver plain)
+  exact rest direct
 
 /-- Inlining consumes the exact translated receiver. The remaining
 receiver premise applies only outside the two direct forms. -/

@@ -126,11 +126,13 @@ theorem positionalChecked {path ps sp ip n cs}
   obtain ⟨ctors,a,rows,checks⟩ := bindRun rest
   split at checks
   · contradiction
-  obtain ⟨_,_,fields,last⟩ := bindRun checks
+  obtain ⟨_,w,fields,last⟩ := bindRun checks
   cases last
   obtain ⟨lex,info⟩ := sites.1.table unit clear resolve rows
   have same := Option.some.inj (selected.symm.trans info.1)
   rw [same] at pick ⊢
-  exact ⟨a,by unfold locals; rw [lex.locals],positionalAt unit (sites.2 resolve rows) fields pick⟩
+  let recorded := { w with patternRoles := w.observePattern sp t (.ctor t i) }
+  exact ⟨withRoles recorded a,show locals a = locals s by unfold locals; rw [lex.locals],
+    positionalAt (snapshot := recorded) unit (sites.2 resolve rows) fields pick⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.MatchRhs

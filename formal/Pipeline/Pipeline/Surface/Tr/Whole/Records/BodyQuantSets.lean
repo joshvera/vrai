@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Fuel
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantCalls
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuardTerms
@@ -284,6 +285,80 @@ def ProbeBudget (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (t : Check.Ty)
     (typed : Bool) : Prop :=
   if typed then tyDom n Φ Γ c t ≠ .error exhausted
   else c.closedValues t = true → closedCost t ≤ n
+
+/-- The typed binder first calls typeDom, then probes tyDom with two
+more steps than the unlisted branch spent on tyDom. Listed types can
+refuse the probe immediately, allowing the symbolic union. -/
+theorem typedProbeBudget {t : Check.Ty} {term : STm Φ Γ}
+    (hit : typeDom k Φ Γ cx t = .ok term) :
+    ProbeBudget (k+1) Φ Γ cx t true := by
+  change tyDom (k+1) Φ Γ cx t ≠ fuelErr
+  cases k with
+  | zero => rw [typeDom.eq_def] at hit; contradiction
+  | succ k =>
+    have lift {u : Check.Ty} (ok : tyDom k Φ Γ cx u = .ok term) :
+        tyDom (k+2) Φ Γ cx u ≠ fuelErr := by
+      have done : tyDom k Φ Γ cx u ≠ fuelErr := by rw [ok]; exact nofun
+      rw [Fuel.domain (show k ≤ k+2 by omega) done]
+      exact done
+    have refusal {α : Type} :
+        (Except.error "translator: a binder over this type" : E α) ≠ fuelErr :=
+      fun eq => (by decide : "translator: a binder over this type" ≠ exhausted)
+        (Except.error.inj eq)
+    rw [typeDom.eq_def] at hit
+    cases t
+    case def_ i =>
+      rw [tyDom.eq_def]
+      dsimp only
+      split
+      · intro err; contradiction
+      · exact refusal
+    case option | tuple => rw [tyDom.eq_def]; exact refusal
+    all_goals apply lift; exact hit
+
+/-- A successful type binder paid for typeDom in this exact scope.
+The probe cannot exhaust its larger allowance, and even a successful
+enumeration leaves the incoming environment unchanged. -/
+theorem typedBinderProbe {t : Check.Ty} {te : _root_.Surface.TypeExpr}
+    {σ : Ty} {term : Tm Φ Γ (.set σ)} {typed : Bool}
+    (read : binderDom (k+1) Φ Γ cx sp (.type te) = .ok (⟨.set σ,term⟩,t,typed)) :
+    ProbeBudget (k+1) Φ Γ cx t typed ∧
+      ∀ rest, unionBase (k+1) Φ Γ cx t σ typed rest = Γ := by
+  rw [binderDom] at read
+  cases hit : cx.patTyRec cx.unit sp with
+  | none => rw [hit] at read; contradiction
+  | some actual =>
+    rw [hit] at read
+    cases run : typeDom k Φ Γ cx actual <;>
+      simp only [run,Bind.bind,Except.bind,pure,Except.pure] at read
+    · contradiction
+    cases read
+    exact ⟨typedProbeBudget run,fun rest => by cases rest <;> rfl⟩
+
+/-- The union scan starts directly at tyDom. At each powerset the
+scanner and the translator both spend a step on the type dispatcher
+before the next tyDom. This lower bound uses no cardinality estimate. -/
+theorem scannedClosedCost {visit : BodyLimits.ValueVisit} {a : BodyLimits.ScanCx}
+    {t : Check.Ty} {count : Nat}
+    (size : BodyLimits.sizeOfDomain visit a sp k .tyDom t = .ok count) :
+    closedCost t ≤ k := by
+  induction k using Nat.strongRecOn generalizing t count with
+  | ind k ih =>
+    cases k with
+    | zero => contradiction
+    | succ k =>
+      cases t <;> try exact Nat.succ_le_succ (Nat.zero_le _)
+      case set t =>
+        rw [BodyLimits.sizeOfDomain] at size
+        obtain ⟨count,inner,_⟩ := BodyLimits.splitRun size
+        rw [closedCost]
+        match k with
+        | 0 | 1 => contradiction
+        | j+2 =>
+          cases t <;> try exact Nat.le_add_left 3 j
+          case set t =>
+            have sub := ih (j+1) (by omega) (t := .set t) (count := count) inner
+            omega
 
 /-- One checked nonfinal binder. Use the suffix once in the environment
 chosen by the probe, including the binder's own writes and lets. -/

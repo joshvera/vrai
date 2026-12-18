@@ -221,13 +221,21 @@ def BinderScan (a : ScanCx) (visit : ValueVisit) (n : Nat) (b : Binder) : Prop :
       ∀ t, a.patTyRec a.unit p.sp = some t →
         ∃ count, sizeOfDomain visit a pos (n-2) .typeDom t = .ok count
 
+private def ProbeScan (a : ScanCx) (visit : ValueVisit) (fuel : Nat) (mode : Mode)
+    (count : Nat) (pair : Binder × Nat) : Prop :=
+  ∀ p e s t, pair.1 = .mk p (.in_ e) s → mode = .union → pair.2+1 < count →
+    a.patTyRec a.unit p.sp = some t → a.toCx.closedValues t = true →
+    ∃ size, sizeOfDomain visit a s (fuel-pair.2-1) .tyDom t = .ok size
+
 set_option maxHeartbeats 1400000 in
 private theorem scanLoop {done : Bool} (other : (mode == .sequence) = false)
     (scan : domains visit a fuel mode bs = .ok done) :
-    done = true ∧ ∀ pair ∈ bs.zipIdx, BinderScan a visit (fuel-pair.2) pair.1 := by
+    done = true ∧ ∀ pair ∈ bs.zipIdx, BinderScan a visit (fuel-pair.2) pair.1 ∧
+      ProbeScan a visit fuel mode bs.length pair := by
   unfold domains at scan
   obtain ⟨last,loop,result⟩ := bindSuccess scan
-  suffices h : last = (none,()) ∧ ∀ pair ∈ bs.zipIdx, BinderScan a visit (fuel-pair.2) pair.1 by
+  suffices h : last = (none,()) ∧ ∀ pair ∈ bs.zipIdx, BinderScan a visit (fuel-pair.2) pair.1 ∧
+      ProbeScan a visit fuel mode bs.length pair by
     obtain ⟨rfl,entries⟩ := h
     cases result
     exact ⟨rfl,entries⟩
@@ -276,11 +284,27 @@ private theorem scanLoop {done : Bool} (other : (mode == .sequence) = false)
           cases read
           obtain ⟨_,size,_⟩ := bindSuccess more
           exact ⟨_,size⟩
+      have probe : ProbeScan a visit fuel mode bs.length (.mk p d s,j) := by
+        intro q e loc u eq kind later read closed
+        cases eq
+        rw [hit] at read
+        cases read
+        subst mode
+        change j+1 < bs.length at later
+        simp only [show (Mode.union == Mode.union) = true from rfl,
+          show (Mode.union == Mode.sum) = false from rfl,decide_eq_true later,
+          closed,Bool.true_and,Bool.false_eq_true,↓reduceIte] at more
+        split at more
+        all_goals
+          obtain ⟨_,_,tail⟩ := bindSuccess more
+          obtain ⟨_,probe,_⟩ := bindSuccess tail
+          obtain ⟨_,size,_⟩ := bindSuccess probe
+          exact ⟨_,size⟩
       cases d <;> simp only [Bind.bind,Except.bind,pure,Except.pure] at more
       all_goals repeat' first | contradiction | split at more
       all_goals
         cases more
-        refine ⟨⟨?_,typed⟩,rfl⟩
+        refine ⟨⟨⟨?_,typed⟩,probe⟩,rfl⟩
         intro e eq
         cases eq <;> assumption
   · contradiction
@@ -288,7 +312,7 @@ private theorem scanLoop {done : Bool} (other : (mode == .sequence) = false)
 theorem domainScans {done : Bool} (other : (mode == .sequence) = false)
     (scan : domains visit a fuel mode bs = .ok done) :
     ∀ pair ∈ bs.zipIdx, BinderScan a visit (fuel-pair.2) pair.1 :=
-  (scanLoop other scan).2
+  fun pair mem => ((scanLoop other scan).2 pair mem).1
 
 /-- Recover the entry at the end of a checked prefix, with the fuel
 at that position. The scan starts one step above the binder loop. -/
@@ -302,6 +326,27 @@ theorem scanAtPrefix {left : List Binder} {b : Binder} {n : Nat} {done : Bool}
   have h := domainScans other scan _ mem
   change BinderScan a visit (fuel+1-left.length) b at h
   rwa [show fuel+1-left.length = n+1 by omega] at h
+
+/-- Recover the extra size scan for a closed expression domain
+with a nonempty suffix. Read its size at this prefix's fuel, even
+when identical binders occur more than once. -/
+theorem unionSizeAtPrefix {left : List Binder} {p : Pattern} {e : Expr}
+    {n : Nat} {done : Bool}
+    (scan : domains visit a (fuel+1) .union (left ++ .mk p (.in_ e) sp :: bs) = .ok done)
+    (cost : n + left.length = fuel) (later : bs ≠ [])
+    (read : a.patTyRec a.unit p.sp = some t) (closed : a.toCx.closedValues t = true) :
+    ∃ count, sizeOfDomain visit a sp n .tyDom t = .ok count := by
+  have mem : (Binder.mk p (.in_ e) sp,left.length) ∈ (left ++ .mk p (.in_ e) sp :: bs).zipIdx := by
+    rw [List.zipIdx_append,List.zipIdx_cons,Nat.zero_add]
+    exact List.mem_append_right _ (.head _)
+  have probe := ((scanLoop (mode := .union) rfl scan).2 _ mem).2
+  have next : left.length+1 < (left ++ Binder.mk p (.in_ e) sp :: bs).length := by
+    simp only [List.length_append,List.length_cons]
+    have : bs.length ≠ 0 := fun h => later (List.length_eq_zero_iff.mp h)
+    omega
+  have size := probe p e sp t rfl rfl next read closed
+  simp only [show fuel+1-left.length-1 = n by omega] at size
+  exact size
 
 /-- The two remaining facts for a committed pattern occurrence. The
 ordinary lookup must exclude a specialized entry at the same owner. -/

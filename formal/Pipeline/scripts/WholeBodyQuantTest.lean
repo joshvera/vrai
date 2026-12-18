@@ -2175,6 +2175,59 @@ theorem literalRangeSets {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : TyEnv}
     intro key side e u adjust hit _ nonliteral
     exact False.elim (nonliteral (literal key side e u adjust hit))
 
+/-- A stored negative literal uses the outer span. Its saved check
+supplies the width even with different scanner and caller contexts. -/
+theorem storedNegative {a c : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
+    {g : Graph} {model key : String} {d n u : Nat} {i : Int} {s pos : Span} {adj : Bool}
+    (hc : Check.checkModel g model true = .ok c.st) (state : c.st = a.st)
+    (hit : c.st.boundExprs.get? key =
+      some (.mk (.unary .neg (.mk (.int i) s)) pos,u,adj))
+    (plain : (endpointCx c key u).wantAtRec u pos = none) :
+    EndpointInput d n Φ Γ a c key := by
+  apply computedInput hc state hit (by intro _ _ h; cases h)
+  intro seen paid
+  have lit := seen.literal hc state rfl plain paid
+  have visit : EndpointVisit d (n-4) a key :=
+    ⟨_,_,adj,by rw [← state]; exact hit,paid⟩
+  obtain ⟨k,eq⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt visit.room)
+  rw [eq]
+  exact lit.value
+
+/-- The left literal can be deferred until after the product. Both
+value scans are recovered without width or slot survival premises. -/
+theorem deferredOperandVisits {a : BodyLimits.ScanCx} {g : Graph} {model : String}
+    {d n : Nat} {i : Int} {s pos mul : Span} {y z : SExpr}
+    (hc : Check.checkModel g model true = .ok a.st)
+    (seen : EndpointInteger a (.mk (.binary .add (.mk (.int i) s)
+      (.mk (.binary .mul y z) mul)) pos))
+    (scan : domainWalk d a n (.mk (.binary .add (.mk (.int i) s)
+      (.mk (.binary .mul y z) mul)) pos) = .ok ()) :
+    let k := n - BodyLimits.Failure.charge a pos - 3
+    domainWalk (d-1) a k (.mk (.int i) s) = .ok () ∧
+    domainWalk (d-1) a k (.mk (.binary .mul y z) mul) = .ok () := by
+  obtain ⟨left,right⟩ := seen.widths hc .add (by intro h; contradiction) scan
+  exact (arithmeticVisits .add left right scan).2.2
+
+/-- A product inside a sum is translated at the budget supplied
+by the outer range scan. The upper bound needs only its hit and
+five coercion reads. -/
+theorem computedRange {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : TyEnv}
+    {g : Graph} {model lo hi : String} {d n u count : Nat} {i j k : Int}
+    {x y z sum mul s : Span} {adj : Bool}
+    (hc : Check.checkModel g model true = .ok a.st)
+    (size : BodyLimits.sizeOfDomain (domainWalk d) a s n .typeDom (.range lo hi) = .ok count)
+    (lower : EndpointInput d n Φ Γ a a lo)
+    (hit : a.st.boundExprs.get? hi = some (.mk (.binary .add (.mk (.int i) x)
+      (.mk (.binary .mul (.mk (.int j) y) (.mk (.int k) z)) mul)) sum,u,adj))
+    (plain : ∀ sp ∈ [x,y,z,sum,mul], (endpointCx a hi u).wantAtRec u sp = none) :
+    ∃ v, typeDom n Φ Γ a (.range lo hi) = .ok ⟨.set .int,v⟩ := by
+  obtain ⟨one,two⟩ := rangeVisits size
+  refine scannedRange rfl one two lower (arithmeticInput hc rfl hit ?_)
+  exact .pair .add (by intro h; contradiction) (plain sum (by simp))
+    (.literal rfl (plain x (by simp)))
+    (.pair .mul (by intro h; contradiction) (plain mul (by simp))
+      (.literal rfl (plain y (by simp))) (.literal rfl (plain z (by simp))))
+
 /-- The same endpoint key can supply both sides of a range. Select
 one writer from the checker before asking for its recording to survive. -/
 theorem sharedEndpointRange {a : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
@@ -3726,6 +3779,88 @@ theorem nestedProbeBudget (Γ : TyEnv) (c : Cx) :
   rw [ite_eq_left (show closedCost (.set (.set .bool)) ≤ 5 by decide)] at high
   exact ⟨low,high⟩
 
+/-- The accepted scan covers the translator's exact cutoff. At four
+units no count can be returned. Five give sixteen values and rule
+out exhaustion of the independent outer enumeration probe. -/
+theorem nestedProbeScan (visit : BodyLimits.ValueVisit) (a : BodyLimits.ScanCx)
+    (sp : Span) (Γ : TyEnv) :
+    (∀ count, BodyLimits.sizeOfDomain visit a sp 4 .tyDom (.set (.set .bool)) ≠ .ok count) ∧
+    BodyLimits.sizeOfDomain visit a sp 5 .tyDom (.set (.set .bool)) = .ok 16 ∧
+    tyDom 5 .empty Γ a.toCx (.set (.set .bool)) ≠ .error exhausted := by
+  have size : BodyLimits.sizeOfDomain visit a sp 5 .tyDom (.set (.set .bool)) = .ok 16 := rfl
+  refine ⟨?_,size,(closedBudget rfl).2 (scannedClosedCost size)⟩
+  intro count hit
+  exact (by decide : ¬ closedCost (.set (.set .bool)) ≤ 4) (scannedClosedCost hit)
+
+/-- The probe of a middle expression binder uses one unit less
+than the first, even if both are identical. Only four remain here. -/
+theorem middleProbeExhausted {visit : BodyLimits.ValueVisit} {a : BodyLimits.ScanCx}
+    {p : _root_.Surface.Pattern} {e : SExpr} {sp : Span} {last : SBinder}
+    {done : Bool} (read : a.patTyRec a.unit p.sp = some (.set (.set .bool))) :
+    BodyLimits.domains visit a 6 .union
+      [.mk p (.in_ e) sp,.mk p (.in_ e) sp,last] ≠ .ok done := by
+  intro scan
+  obtain ⟨count,size⟩ := unionSizeAtPrefix (fuel := 5) (n := 4) (bs := [last])
+    (left := [.mk p (.in_ e) sp]) (p := p) (sp := sp) (e := e) scan rfl (by simp) read rfl
+  exact (by decide : ¬ closedCost (.set (.set .bool)) ≤ 4) (scannedClosedCost size)
+
+/-- Raising the probe budget preserves both successful enumeration
+and the refusal that selects the symbolic union for a listed type. -/
+theorem raisedProbe (Γ : TyEnv) (c : Cx) (k : Nat) :
+    tyDom (k+5) .empty Γ c (.set (.set .bool)) = tyDom 5 .empty Γ c (.set (.set .bool)) ∧
+    tyDom (k+5) .empty Γ c (.option .bool) = tyDom 1 .empty Γ c (.option .bool) := by
+  obtain ⟨_,_,hit⟩ := (nestedProbeBudget Γ c).2
+  constructor
+  · apply Fuel.domain (by omega)
+    rw [hit]
+    exact nofun
+  · apply Fuel.domain (by omega)
+    rw [tyDom.eq_def]
+    exact fun bad => (by decide : "translator: a binder over this type" ≠ exhausted)
+      (Except.error.inj bad)
+
+/-- The endpoint hypotheses pay for the original translations only.
+The outer probe uses two more steps and does not need fresh visits. -/
+theorem raisedRangeProbe {Φ : FnTyEnv} {Γ Δ : TyEnv} {c : Cx} {k : Nat}
+    {l h : String} {lower adjust : Bool}
+    (lo : ∃ a, trBound k Φ Γ c l = .ok (a,lower))
+    (hi : ∃ b, trBound k Φ Γ c h = .ok (b,adjust)) :
+    outerElems (k+3) Φ Γ c (.range l h) .int Δ ≠ .error exhausted := by
+  obtain ⟨_,hit⟩ := rangeDomain lo hi
+  exact outerProbe _ _ (typedProbeBudget hit)
+
+/-- A listed tuple takes the symbolic route even when typeDom has
+successfully listed its members. No tyDom success is assumed. -/
+theorem listedProbeFallback {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {k : Nat}
+    {ts : List Check.Ty} {σ : Ty} {v : Tm Φ Γ (.set σ)}
+    (hit : typeDom k Φ Γ c (.tuple ts) = .ok ⟨.set σ,v⟩) :
+    ProbeBudget (k+1) Φ Γ c (.tuple ts) true ∧
+    tryTranslation (outerElems (k+1) Φ Γ c (.tuple ts) σ Γ)
+      (fun _ => .error "unexpected enumeration") (fun _ => .ok ()) = .ok () := by
+  refine ⟨typedProbeBudget hit,?_⟩
+  unfold outerElems
+  rw [tyDom.eq_def]
+  rfl
+
+/-- A type binder uses the ordinary extended environment even if a
+live variable occupies the mapDomain slot. The continuation supplies
+no second domain proof or budget. -/
+theorem typedOuterStep {Φ : FnTyEnv} {Γ : TyEnv} {c next : Cx} {k : Nat}
+    {t : Check.Ty} {te : _root_.Surface.TypeExpr} {σ τ : Ty} {u : Tm Φ Γ (.set σ)}
+    {pat : _root_.Surface.Pattern} {sp : Span} {typed : Bool} {x : Var} {ls : List (PLet Φ)}
+    {b : SBinder} {bs : List SBinder} {value : SExpr} {filter : Option SExpr}
+    (read : binderDom (k+1) Φ Γ c pat.sp (.type te) = .ok (⟨.set σ,u⟩,t,typed))
+    (bind : bindPat (Φ := Φ) (k+1) c pat t σ = .ok (x,ls,next))
+    (ready : BodyStmt.Ready ls (Γ.extend x σ))
+    (child : ∃ v, trUnion (k+1) Φ (BodyStmt.letEnv ls (Γ.extend x σ)) next τ
+      (b :: bs) value filter = .ok v) :
+    ∃ v, trUnion (k+2) Φ Γ c τ (.mk pat (.type te) sp :: b :: bs) value filter = .ok v := by
+  obtain ⟨paid,keep⟩ := typedBinderProbe read
+  apply outerBinder read bind paid
+  have eq : unionEnv (k+1) Φ Γ c t σ typed = Γ := keep (b :: bs)
+  rw [eq]
+  exact ⟨ready,child⟩
+
 /-- A singleton map checks the expression domain against the map's
 key type and the value against its value type. The general binder loop
 would check the domain without this key expectation. -/
@@ -4153,6 +4288,10 @@ theorem tupleValueContexts :
     ``scannedChildren, ``scannedBoolean, ``tupleAliasShadow, ``booleanScan,
     ``PatternTrail.refl, ``patternLookup, ``domainScans, ``scanAtPrefix,
     ``PlainEndpoint.value, ``PlainEndpoint.term, ``EndpointInput.term, ``literalRangeSets,
+    ``EndpointInteger.ofRun, ``EndpointInteger.ordinary, ``EndpointInteger.literal,
+    ``computedInput, ``storedNegative,
+    ``integerPair, ``EndpointInteger.operands, ``EndpointInteger.widths, ``deferredOperandVisits,
+    ``ArithmeticTree.value, ``arithmeticInput, ``computedRange,
     ``literalArithmeticValue, ``EndpointWrite.arithmeticPair, ``rightFirstEndpoint,
     ``EndpointWrite.arithmeticChain, ``threeTermEndpoint,
     ``EndpointWrite.subtractionChain, ``threeDifferences,
@@ -4188,7 +4327,11 @@ theorem tupleValueContexts :
     ``AnyPrefix.separate, ``separatedNameBinding, ``anyRejectsCapture, ``anyReachesShadow,
     ``oneOf, ``anyBinders, ``anyStep, ``setRun,
     ``setLayout, ``finalBinder, ``setComprehension, ``keyFields,
-    ``closedDomain, ``closedBudget, ``nestedProbeBudget,
+    ``closedDomain, ``closedBudget, ``nestedProbeBudget, ``scannedClosedCost, ``nestedProbeScan,
+    ``unionSizeAtPrefix, ``middleProbeExhausted,
+    ``Fuel.domain, ``raisedProbe,
+    ``typedProbeBudget, ``raisedRangeProbe, ``listedProbeFallback,
+    ``typedBinderProbe, ``typedOuterStep,
     ``UnionPrefix.separate, ``unionBinders, ``twoBinderProjection,
     ``unionPreserves, ``unionNameBinding, ``unionSlots,
     ``outerProbe, ``outerBinder, ``outerRetryBoundary, ``outerBoolName,
