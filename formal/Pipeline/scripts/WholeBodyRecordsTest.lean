@@ -2339,6 +2339,18 @@ example {c : Cx} {s : Span} {e : SExpr} {f : Ident} {d n key dst}
     0 < n ∧ FieldCall d c n e f key := by
   simpa [BodyLimits.Failure.charge,hit] using getterBudget scan keyed
 
+-- The marked branch recovers a checked site at the reduced budget.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b x f s w raw mid result after fuel Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1)
+      (.value (.mk (.field x f) s)))
+    (hit : c.wantAtRec c.unit s = some dst)
+    (run : DerivedRun d b x f raw mid) :
+    1 < n ∧ ∃ id key σ, DerivedSite c d b x f raw mid (depth-1) (n-1) id key σ := by
+  simpa [BodyLimits.Failure.charge,hit] using run.site here roots scan
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3996,6 +4008,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``fieldRun, ``fieldValue, ``scannedField,
     ``fieldResolution,
     ``getterBudget,
+    ``DerivedRun.site,
     ``ValueBranch.sourceRun, ``ValueBranch.atExpected, ``closePayloadArms, ``closeOrderedArms,
     ``booleanArms,
     ``valueRoom, ``scannedSelf,

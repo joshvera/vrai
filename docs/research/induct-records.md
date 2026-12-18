@@ -2869,6 +2869,13 @@ dispatch. `getterBudget` gives both the receiver and inline call the
 same remaining budget. The marked control exercises a positive charge
 and the nested ordinary control still spends one unit per getter.
 
+## Checkpoint 267
+
+`DerivedRun.site` recovers the method key, receiver layout and two
+scan jobs at the post-conversion budget. The ordinary field proof
+uses the same extraction as the marked control, including the exact
+resolution write following the receiver.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
