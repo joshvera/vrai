@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyMethodSlots
+import Pipeline.Surface.Tr.Whole.Records.BodyArgumentSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyTypedChain
 import Pipeline.Surface.Tr.Whole.Records.BodyMemberSlots
 import Pipeline.Surface.Tr.Whole.Records.BodySingleSlots
@@ -127,11 +127,6 @@ inductive Remaining (c : ScanCx) (cap j : Nat) (leaf : Child) : Prop where
   | callee {a : ScanCx} {n mode block k} (lt : k < cap)
       (target : Requirements.CallTarget c.st (.job a n (.block mode block)))
       (path : ChildPath k (.job a n (.block mode block)) j leaf) : Remaining c cap j leaf
-  | methodArgument {x f args sp name e n k} (lt : k < cap)
-      (ok : ValueRecording c (.mk (.method x f args) sp))
-      (notLength : ¬ MethodVisit.Length (.method x f args))
-      (hit : Arg.mk name e ∈ args)
-      (path : ChildPath k (.job c n (.value e)) j leaf) : Remaining c cap j leaf
   | child {i : Nat} {kind sp n} (le : i ≤ cap) (ok : ValueRecording c (.mk kind sp))
       (different : ∀ x xs, kind ≠ .match_ x xs) (other : ¬ ValueOperands.Form kind)
       (notMember : ∀ l r, kind ≠ .binary .in_ l r)
@@ -252,7 +247,7 @@ theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok 
           exact False.elim (length (.range len))
         | actual hit =>
           obtain ⟨_,_,_,arg,tail⟩ := hit.value rest gap
-          exact .methodArgument (Nat.lt_of_succ_le le) ok length arg tail
+          exact next (Nat.lt_succ_self _) (Arguments.methodArgument ok arg) tail
         | body _ target => exact .callee (Nat.lt_of_succ_le le) target rest
       exact .child le ok (fun x xs eq => branch ⟨x,xs,eq⟩) form
         (fun l r eq => member ⟨l,r,eq⟩) (fun a eq => literal ⟨a,eq⟩) conditional
