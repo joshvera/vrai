@@ -1,5 +1,24 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 28, the two operand orders
+
+[BodyQuantArithmetic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantArithmetic.lean)
+recovers the pair checked by a non-flattened arithmetic endpoint.
+`PairPosition` fixes the operand's starting state and expected type.
+The second check uses the first one's post-state, in either order.
+Survival of each actual type write rules out a fixed width. A plain
+literal then translates directly. Another operand still requires
+its value translation at the visit derived from the scan. A chain
+of the same operator on the left is outside the pair rule.
+
+The [right-first proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+uses a literal plus a product. The left write is needed only after
+the checked product. Both the product and sum translate without
+a child term premise. The controls put the product on either side.
+Six units fail at the first factor. Seven cover the value scan and
+nine cover `trBound`. The audits cover 237 local results and four
+integration results.
+
 ## Checkpoint 27, arithmetic operand visits
 
 [BodyQuantArithmetic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantArithmetic.lean)

@@ -89,6 +89,19 @@ private theorem integerArithmetic {k : Nat} (kind : BodyExpr.Arithmetic op)
   have no : (bvAt c x.sp <|> bvAt c y.sp) = none := by rw [left,right]; rfl
   cases kind <;> rw [tr,plain,trBinary] <;> simp only [no,l,r] <;> exact ⟨_,rfl⟩
 
+/-- Literal arithmetic can also occur as a nested operand, with
+the smaller depth and budget supplied by the enclosing operation. -/
+theorem literalArithmeticValue (state : c.st = base.st) (kind : BodyExpr.Arithmetic op)
+    (plain : (endpointCx c key u).wantAtRec u sp = none)
+    (left : PlainEndpoint (endpointCx c key u) x)
+    (right : PlainEndpoint (endpointCx c key u) y)
+    (scan : domainWalk d (boundScope base key u) n (.mk (.binary op x y) sp) = .ok ()) :
+    ∃ t, tr n Φ Γ (endpointCx c key u) (.mk (.binary op x y) sp) = .ok ⟨.int,t⟩ := by
+  obtain ⟨room,_,_⟩ := endpointOperands state kind plain left.2.2 right.2.2 scan
+  obtain ⟨k,eq⟩ : ∃ k, n = k+4 := ⟨n-4,by omega⟩
+  rw [eq]
+  exact integerArithmetic (k := k+1) kind plain left.2.2 right.2.2 left.term right.term
+
 /-- No initial fuel inequality or child term is needed when both
 operands are plain literals. The scan supplies the allowance. -/
 theorem EndpointWrite.literalArithmetic
@@ -102,9 +115,108 @@ theorem EndpointWrite.literalArithmetic
   intro check scan σ layout
   obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr check
   cases Option.some.inj ((trace.intLayout (st := c.st)).symm.trans layout)
-  obtain ⟨room,_,_⟩ := endpointOperands state kind plain left.2.2 right.2.2 scan
-  obtain ⟨k,eq⟩ : ∃ k, n-4 = k+4 := ⟨n-8,by omega⟩
-  rw [eq]
-  exact integerArithmetic (k := k+1) kind plain left.2.2 right.2.2 left.term right.term
+  exact literalArithmeticValue state kind plain left right scan
+
+open _root_.Surface.Check (St V)
+open BodyExpr (CheckedPair PairPosition scalar)
+variable {i j : Nat} {b z : St} {w : Option Check.Ty} {v : V}
+
+/-- Keep the post-state of this occurrence. Only a non-plain
+operand needs a child translation, at its actual scan allowance. -/
+def OperandInput (d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (a : ScanCx) (c : Cx)
+    (x : SExpr) (z : St) : Prop :=
+  BodyStmt.TypeWrite.Survives c z x.sp ∧
+  (domainWalk d a n x = .ok () → ¬ PlainEndpoint c x →
+    ∃ t, tr n Φ Γ c x = .ok ⟨.int,t⟩)
+
+private theorem operandRecord (run : (Check.exprAt i x w).run b = .ok (v,z))
+    (on : b.record = true) : z.record = true :=
+  (((BodyHistory.Pass.step i).exprAt _ _).run (b := true) run).record.trans on
+
+private theorem OperandInput.ordinary (input : OperandInput d n Φ Γ a c x z)
+    (run : (Check.exprAt i x w).run b = .ok (v,z))
+    (on : b.record = true) (ty : scalar v.ty = some .int) : bvAt c x.sp = none := by
+  obtain ⟨t,read,compat,_⟩ := BodyStmt.TypeWrite.agreement run on input.1
+  have layout : Front.lay c.st Front.layDepth t = some .int :=
+    (BodyExpr.compatibleLayout compat).trans ((BodyExpr.scalarLayout ty c.st).trans rfl)
+  simp only [bvAt,read,Bind.bind,Option.bind,layout]
+
+private theorem OperandInput.term (input : OperandInput d n Φ Γ a c x z)
+    (positive : 0 < n) (paid : domainWalk d a n x = .ok ()) :
+    ∃ t, trAt (n+1) Φ Γ c .int x = .ok t := by
+  by_cases literal : PlainEndpoint c x
+  · obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt positive)
+    exact literal.term
+  · obtain ⟨t,child⟩ := input.2 paid literal
+    exact ⟨t,BodyExpr.intAt child⟩
+
+/-- The second operand starts in the first operand's post-state,
+including when the checker visits a nonliteral right side first. -/
+def PairInputs (i d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (a : ScanCx) (c : Cx)
+    (b : St) (x y : SExpr) : Prop :=
+  ∀ {s e want v z}, PairPosition i b x y s e want →
+    (Check.exprAt i e want).run s = .ok (v,z) → scalar v.ty = some .int →
+    OperandInput d n Φ Γ a c e z
+
+private theorem pairTerms
+    (state : c.st = base.st) (kind : BodyExpr.Arithmetic op)
+    (plain : (endpointCx c key u).wantAtRec u sp = none)
+    (on : b.record = true) (pair : CheckedPair i b x y .int)
+    (scan : domainWalk d (boundScope base key u) n (.mk (.binary op x y) sp) = .ok ())
+    (children : PairInputs i (d-1) (n-3) Φ Γ (boundScope base key u) (endpointCx c key u) b x y) :
+    ∃ t, tr n Φ Γ (endpointCx c key u) (.mk (.binary op x y) sp) = .ok ⟨.int,t⟩ := by
+  have combine {p q : St}
+      (left : OperandInput (d-1) (n-3) Φ Γ (boundScope base key u) (endpointCx c key u) x p)
+      (right : OperandInput (d-1) (n-3) Φ Γ (boundScope base key u) (endpointCx c key u) y q)
+      (lx : bvAt (endpointCx c key u) x.sp = none)
+      (ry : bvAt (endpointCx c key u) y.sp = none) :
+      ∃ t, tr n Φ Γ (endpointCx c key u) (.mk (.binary op x y) sp) = .ok ⟨.int,t⟩ := by
+    obtain ⟨room,lhs,rhs⟩ := endpointOperands state kind plain lx ry scan
+    have translated := integerArithmetic kind plain lx ry
+      (left.term (by omega) lhs) (right.term (by omega) rhs)
+    rwa [show n-3+3 = n by omega] at translated
+  cases pair with
+  | left order lhs _ rhs lt rt =>
+    have left := children (.lhs order) lhs lt
+    have right := children (.sibling order lhs) rhs rt
+    exact combine left right (left.ordinary lhs on lt)
+      (right.ordinary rhs (operandRecord lhs on) rt)
+  | right order rhs lhs lt rt =>
+    have right := children (.rhs order rhs) rhs rt
+    have left := children (.inferred order rhs) lhs lt
+    exact combine left right (left.ordinary lhs (operandRecord rhs on) lt)
+      (right.ordinary rhs on rt)
+
+/-- A non-flattened arithmetic endpoint checks a pair six checker
+steps below exprAt. Each operand has spent four units on the domain
+and three on the arithmetic expression. -/
+theorem EndpointWrite.arithmeticPair
+    (visit : EndpointWrite c key (.mk (.binary op x y) sp) u adjust)
+    (state : c.st = base.st) (kind : BodyExpr.Arithmetic op)
+    (single : BodyExpr.sameLeft op x ≠ true)
+    (plain : (endpointCx c key u).wantAtRec u sp = none)
+    (children : PairInputs (visit.depth-6) (d-1) (n-7) Φ Γ
+      (boundScope base key u) (endpointCx c key u)
+      { visit.before with body := Check.freshBody (.const false) } x y) :
+    EndpointInput d n Φ Γ base c key := by
+  apply visit.computed state (by intro i s h; cases h)
+  intro check scan σ layout
+  obtain ⟨j,raw,m,depth,trace⟩ := BodyExpr.traceExpr check
+  cases Option.some.inj ((trace.intLayout (st := c.st)).symm.trans layout)
+  cases j with
+  | zero =>
+    have impossible := trace.body
+    rw [Check.exprBodyAt.eq_1] at impossible
+    contradiction
+  | succ j =>
+    obtain ⟨t,ty,checked⟩ := BodyExpr.arithmeticRun kind trace.body
+    have int : scalar raw.ty = some .int := trace.scalarEq.symm.trans trace.scalarExpected
+    cases Option.some.inj (ty.symm.trans int)
+    rcases checked with ⟨_,i,rfl,pair⟩ | ⟨chain,_⟩
+    · rw [depth] at children
+      refine pairTerms state kind plain ?_ pair scan ?_
+      · exact visit.record
+      · exact @children
+    · exact False.elim (single chain)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

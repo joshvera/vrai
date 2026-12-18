@@ -147,6 +147,43 @@ theorem sumEndpointInput {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : TyEnv}
   exact scannedRange rfl lower upper (low.input literal read keep)
     (high.literalArithmetic rfl .add plain left right)
 
+/-- A literal plus a product checks the product first. The left
+literal's surviving write is required only after that exact run. -/
+theorem rightFirstEndpoint {base c : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
+    {key : String} {i : Int} {y z : SExpr} {u d n : Nat} {arg pos root : Span} {adj : Bool}
+    (w : EndpointWrite c key
+      (.mk (.binary .add (.mk (.int i) arg) (.mk (.binary .mul y z) pos)) root) u adj)
+    (state : c.st = base.st)
+    (plain : (endpointCx c key u).wantAtRec u root = none)
+    (product : (endpointCx c key u).wantAtRec u pos = none)
+    (lit : PlainEndpoint (endpointCx c key u) (.mk (.int i) arg))
+    (first : PlainEndpoint (endpointCx c key u) y)
+    (second : PlainEndpoint (endpointCx c key u) z)
+    (survival : ∀ p m, (Check.exprAt (w.depth-6) (.mk (.binary .mul y z) pos) none).run
+        { w.before with body := Check.freshBody (.const false) } = .ok (p,m) →
+      BodyStmt.TypeWrite.Survives (endpointCx c key u) m pos ∧
+      ∀ want v b, BodyExpr.RightFirst { w.before with body := Check.freshBody (.const false) }
+        (.mk (.int i) arg) (.mk (.binary .mul y z) pos) p want →
+        (Check.exprAt (w.depth-6) (.mk (.int i) arg) want).run m = .ok (v,b) →
+        BodyStmt.TypeWrite.Survives (endpointCx c key u) b arg) :
+    EndpointInput d n Φ Γ base c key := by
+  apply w.arithmeticPair state .add (by intro h; contradiction) plain
+  intro b e want v out position run _
+  have notLeft (s : Check.St) :
+      ¬ BodyExpr.LeftFirst s (.mk (.int i) arg) (.mk (.binary .mul y z) pos) := by
+    rintro ⟨_,test,_,probe,no,_⟩
+    have answer : (Check.needsContext (.mk (.binary .mul y z) pos)).run s = .ok (false,s) := rfl
+    rw [answer] at probe
+    cases probe
+    exact no rfl
+  cases position with
+  | lhs order | sibling order _ => exact False.elim (notLeft _ order)
+  | rhs _ _ =>
+    exact ⟨(survival _ _ run).1,fun scan _ =>
+      literalArithmeticValue state .mul product first second scan⟩
+  | inferred order prior =>
+    exact ⟨(survival _ _ prior).2 _ _ _ order run,fun _ other => False.elim (other lit)⟩
+
 namespace ScanExample
 
 private def x : _root_.Surface.Ident := ⟨"x",10,11⟩
@@ -344,6 +381,42 @@ private def plainBound (c : Cx) (e : SExpr) : Bool :=
   let both := { bits with monoTy := bits.monoTy.insert ("Sum",1,95,96) (.bv false 8) }
   let .ok () := walk both 1 3 | throw <| IO.userError "immediate literals required a value visit"
   IO.println "Verified arithmetic operand visits and width shortcuts"
+
+#eval show IO Unit from do
+  let input := { ctx.st with
+    units := #[default,default], record := true, cur := 1, inMono := true, within := some "Pair" }
+  let x : SExpr := .mk (.int 4) ⟨101,102⟩
+  let y : SExpr := .mk (.int 5) ⟨105,106⟩
+  let z : SExpr := .mk (.int 6) ⟨109,110⟩
+  let product : SExpr := .mk (.binary .mul y z) ⟨105,110⟩
+  let upper : SExpr := .mk (.binary .add x product) ⟨101,110⟩
+  let .ok (j,st) := (Check.boundConstAt 32 upper false).run input
+    | throw <| IO.userError "right-first bound check failed"
+  let c := { ctx with st := st }
+  let walk := fun depth fuel => domainWalk depth (boundScope c j 1) fuel upper
+  let .error ⟨.limit .bodyFuel,1,"Pair",⟨105,106⟩,_⟩ := walk 3 6
+    | throw <| IO.userError "short scan missed the product's first operand"
+  let .ok () := walk 3 7 | throw <| IO.userError "sum reused the product's allowance"
+  let .error _ := trBound 8 .empty (fun _ => none) c j
+    | throw <| IO.userError "nested term skipped a conversion"
+  let .ok (v,false) := trBound 9 .empty (fun _ => none) c j
+    | throw <| IO.userError "nested sum exceeded the scanned allowance"
+  let .ok (.int 34) := TypedTLA.evalM elabCfg .empty (fun _ => none) v.e
+    | throw <| IO.userError "nested sum changed its value"
+  let mul : SExpr := .mk (.binary .mul x y) ⟨101,106⟩
+  let lower : SExpr := .mk (.binary .add mul z) ⟨101,110⟩
+  let .ok (l,other) := (Check.boundConstAt 32 lower false).run input
+    | throw <| IO.userError "left-first bound check failed"
+  let left := { ctx with st := other }
+  let scope := boundScope left l 1
+  let .error ⟨.limit .bodyFuel,1,"Pair",⟨101,102⟩,_⟩ := domainWalk 3 scope 6 lower
+    | throw <| IO.userError "left product did not use the smaller visit"
+  let .ok () := domainWalk 3 scope 7 lower | throw <| IO.userError "left product lost fuel"
+  let .ok (w,false) := trBound 9 .empty (fun _ => none) left l
+    | throw <| IO.userError "left-first sum failed at the scanned budget"
+  let .ok (.int 26) := TypedTLA.evalM elabCfg .empty (fun _ => none) w.e
+    | throw <| IO.userError "left-first sum changed its value"
+  IO.println "Verified nested arithmetic endpoint visits"
 
 private def sumDomain (ty : Check.Ty) : Except BodyLimits.Problem Bool :=
   let st := { ctx.st with tyAt := ctx.st.tyAt.insert (0,14,15) ty }
@@ -1103,6 +1176,7 @@ theorem tupleValueContexts :
     ``scannedChildren, ``scannedBoolean, ``tupleAliasShadow, ``booleanScan,
     ``PatternTrail.refl, ``patternLookup, ``domainScans, ``scanAtPrefix,
     ``PlainEndpoint.term, ``EndpointInput.term, ``literalRangeSets,
+    ``literalArithmeticValue, ``EndpointWrite.arithmeticPair, ``rightFirstEndpoint,
     ``arithmeticVisits, ``EndpointWrite.literalArithmetic,
     ``EndpointWrite.computed, ``sumEndpointInput,
     ``endpointWrite, ``EndpointWrite.plain, ``EndpointWrite.input, ``sharedEndpointRange,
