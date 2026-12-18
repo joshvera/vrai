@@ -17,7 +17,8 @@ local instance : LawfulBEq Check.TypeSite where
 
 def Agrees (b : St) (key : String) (s : Span) :=
   (b.inMono || b.synthetic) = true →
-    b.within = some key ∧ b.typeClash.contains (.expression,some key,b.cur,s.lo,s.hi) = false
+    b.within = some key ∧ (b.monoTy.contains (key,b.cur,s.lo,s.hi) = true →
+      b.typeClash.contains (.expression,some key,b.cur,s.lo,s.hi) = false)
 
 def Written (z : St) (s : Span) (t : Check.Ty) :=
   ∀ key, Agrees z key s → TypeWrite.slot z key s = some t
@@ -65,8 +66,13 @@ private theorem stampWrite {step}
       simp only [TypeWrite.slot,mono,↓reduceIte]
       by_cases eq : s = p
       · subst s
-        exact monoHit free
-      · have clear : b.typeClash.contains (.expression,some k,b.cur,s.lo,s.hi) = false := by
+        apply monoHit
+        apply free
+        simp
+      · have clear : b.monoTy.contains (k,b.cur,s.lo,s.hi) = true →
+            b.typeClash.contains (.expression,some k,b.cur,s.lo,s.hi) = false := by
+          intro present
+          specialize free (by simp [present])
           change (b.afterType .expression (some k) p t).contains
             (.expression,some k,b.cur,s.lo,s.hi) = false at free
           simp only [St.afterType] at free
@@ -130,16 +136,53 @@ theorem closeWrites {sites : Array Span} {first : Option Check.Ty} {vs : Array (
     · cases post
       contradiction
 
-/-- Only the transport from the join to the final selected table
-and absence of a conflicting specialized write remain. -/
-def Retained (c : Cx) (z : St) (s : Span) :=
-  Agrees z c.key s ∧ c.tyAtRec c.unit s = TypeWrite.slot z c.key s
+/-- The suffix only has to transport writes and their conflict flags.
+The scan discharges absence of a conflict. -/
+def Retained (c : Cx) (z : St) (s : Span) : Prop :=
+  let k := (c.unit,s.lo,s.hi)
+  if z.inMono || z.synthetic then
+    c.st.monoTy.get? (c.key,k) = z.monoTy.get? (c.key,k) ∧
+    (z.typeClash.contains (.expression,some c.key,k) = true →
+      c.st.typeClash.contains (.expression,some c.key,k) = true)
+  else c.tyAtRec c.unit s = z.tyAt.get? k
 
 theorem Retained.read {σ : TypedTLA.Ty} (keep : Retained c z s) (write : Written z s t)
+    (unit : z.cur = c.unit) (owner : z.within = some c.key)
+    (scan : BodyLimits.site (scanCx { c with met := none }) s = .ok ())
     (layout : Front.lay c.st Front.layDepth t = some σ) : c.tyAt s = .ok σ := by
   apply markedRead (c := c) (mark := c.met)
   unfold BodyExpr.NumericRead
-  rw [keep.2,write _ keep.1]
+  have hit : c.tyAtRec c.unit s = some t := by
+    unfold Retained at keep
+    dsimp only at keep
+    split at keep
+    · rename_i mode
+      obtain ⟨same,carry⟩ := keep
+      have valid : Agrees z c.key s := by
+        intro _
+        refine ⟨owner,?_⟩
+        rw [unit]
+        intro present
+        apply Bool.eq_false_iff.mpr
+        intro bad
+        have used : c.st.monoTy.contains (c.key,c.unit,s.lo,s.hi) = true := by
+          rw [Std.HashMap.contains_eq_isSome_getElem?,← Std.HashMap.get?_eq_getElem?,same]
+          simpa only [Std.HashMap.contains_eq_isSome_getElem?,Std.HashMap.get?_eq_getElem?] using present
+        unfold BodyLimits.site at scan
+        obtain ⟨_,site,_⟩ := BodyLimits.splitRun scan
+        apply BodyLayout.TypeConflict.excluded site
+        change BodyLayout.TypeConflict c s .expression
+        simp only [BodyLayout.TypeConflict,used,↓reduceIte]
+        exact carry bad
+      have found := write _ valid
+      rw [TypeWrite.slot,ite_eq_left mode,unit] at found
+      rw [Cx.tyAtRec,same,found]
+      rfl
+    · rename_i mode
+      have found := write c.key (fun h => (mode h).elim)
+      rw [TypeWrite.slot,ite_eq_right mode,unit] at found
+      exact keep.trans found
+  rw [hit]
   exact layout
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Conditional

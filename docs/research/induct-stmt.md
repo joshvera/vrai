@@ -628,9 +628,13 @@ tail. The gate checks both boundaries on a three-row chain.
 `Conditional.closeWrites` recovers the joined type at every nested
 span, including repeated spans. The gate checks ordinary replacement,
 specialized first-write retention and rejection of both kinds of conflict.
-`Retained` still requires transport to the selected table, the specialized
-owner and freedom from specialized type conflicts. Children supply
-recursive terms and absence of conversions at skipped wrappers.
+The committed check supplies the unit and owner. A successful scan
+rules out a conflict at the selected specialized slot. `Retained` still
+requires transport of its type and conflict flag, or agreement with the
+ordinary write when the join is ordinary. The mixed-table control shows
+why the latter is separate. A specialized slot can hide an ordinary
+conflict and return a different type. Children supply recursive terms
+and absence of conversions at skipped wrappers.
 `checkedRhsForm` excludes `BodyLayout.NonValue` (including an `if`
 without an `else`) and generic paths without a member. The other
 non-leaves still need their value translation. When a recorded

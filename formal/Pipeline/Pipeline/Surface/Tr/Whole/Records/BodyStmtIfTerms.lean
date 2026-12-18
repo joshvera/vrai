@@ -156,6 +156,7 @@ theorem remaining {rs : List Row} {spans : List Span}
     (chain : Chain e rs spans last)
     (frame : BodyExpr.Frame c.st b Γ c) (layout : lay c.st layDepth v.ty = some σ)
     (nonempty : 0 < rows.size) (eq : rows.toList.drop j = rs)
+    (unit : z.cur = c.unit) (owner : z.within = some c.key)
     (writes : ∀ p ∈ spans, Written z p v.ty)
     (scanner : q.toCx = scanCx { c with met := none })
     (room : 2 ≤ i) (ok : expected i q n e = .ok ())
@@ -169,7 +170,9 @@ theorem remaining {rs : List Row} {spans : List Span}
     obtain ⟨k,rfl⟩ : ∃ k, i = k+1 := ⟨i-1,by omega⟩
     rw [TailChildren.eq_def] at children
     obtain ⟨plain,keep,one,later⟩ := children
-    have read := keep.read (writes s List.mem_cons_self) layout
+    have checked : BodyLimits.site q.toCx s = .ok () := expectedSite ok
+    rw [scanner] at checked
+    have read := keep.read (writes s List.mem_cons_self) unit owner checked layout
     apply alternative plain scanner ok
     intro scan
     have enough := branchDepth scan
@@ -225,9 +228,10 @@ theorem rhsIf (fresh : c.met = none)
           scanner ok one
         intro pass
         obtain ⟨nonempty,_,tail⟩ := headRow (j := 0) pos
-        have active := (((BodyHistory.Pass.step (j+2)).exprBodyAt _ _).run
-          (b := true) body).record.trans frame.recording
+        have effect := ((BodyHistory.Pass.step (j+2)).exprBodyAt _ _).run (b := true) body
+        have active := effect.record.trans frame.recording
         exact remaining rest caller intrinsic nonempty tail
+          (effect.cur.trans frame.unit) ((exprBodyOwner body).trans frame.owner)
           (fun _ mem => closeWrites h.join active mem) scanner (by decide) pass later
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Conditional

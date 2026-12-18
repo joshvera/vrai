@@ -647,6 +647,16 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     let .error { kind := .limit .siteConflict, .. } :=
         BodyLimits.site (Cx.forCall bad 0 "test" "test") s
       | throw <| IO.userError "conflicting conditional write survived the scan"
+  -- A specialization can hide a conflicting ordinary write.
+  let both := { start with monoTy := start.monoTy.insert ("test",0,s.lo,s.hi) .int,
+                           tyAt := start.tyAt.insert (0,s.lo,s.hi) .int }
+  let .ok (_,mixed) := join.run both
+    | throw <| IO.userError "ordinary conditional with a specialized slot failed"
+  let selected := Cx.forCall mixed 0 "test" "test"
+  unless selected.tyAtRec 0 s == some .int && mixed.tyAt.get? (0,s.lo,s.hi) == some .bool do
+    throw <| IO.userError "ordinary replacement lost the selected specialization"
+  let .ok () := BodyLimits.site selected s
+    | throw <| IO.userError "unselected ordinary type clash rejected a specialized read"
   IO.println "Checked nested conditional type writes and conflicting sites"
 
 private def audited : List Lean.Name := [
