@@ -1572,7 +1572,7 @@ inductive PairEdge (d : Nat) (b : St) (parent : SExpr) (w : Option Check.Ty) (v 
       (lhs : (Check.exprAt i l none).run b = .ok (lv,a))
       (inner : (Check.exprInnerAt (i-1) r (some (Check.siblingTy lv.ty))).run a = .ok (rv,mid))
       (checked : hint = some (Check.siblingTy lv.ty) ∨
-        (hint = none ∧ (Check.exprAt i r none).run a = .ok (rv,mid))) :
+        ((hint = none ∨ hint = some rv.ty) ∧ (Check.exprAt i r hint).run a = .ok (rv,mid))) :
       PairEdge d b parent w v z l r i a r hint rv mid
 
 theorem PairEdge.source {l r parent i hint u}
@@ -4649,6 +4649,62 @@ theorem pendingSibling {left q j k}
         rw [Check.exprBodyAt.eq_def] at body
         exact checkedBlockExit body
 
+/-- A hint-dependent Some can be an ordinary function. Use the exact
+option return type as a fresh hint. This reconstructs a full check with
+the original inner exit, including the original resolution write. -/
+theorem shadowReplay {t}
+    (pending : PendingSibling t x.k)
+    (inner : (Check.exprInnerAt (d-1) x (some t)).run b = .ok (v,z))
+    (need : Check.needsCoerce v.ty t = true)
+    (valid : Index.State (Index.extent b) b) :
+    (∀ p sp args pos, x = .mk (.call (.mk (.path p) sp) args) pos →
+      ∃ key, (Check.qualify p).run b = .ok (key,b) ∧ b.callables.contains key = false) ∨
+    (Index.Good (Index.extent b) v.ty ∧
+      (Check.exprAt d x (some v.ty)).run b = .ok (v,z)) := by
+  by_cases no : Index.Good (Index.extent b) v.ty ∧
+      (Check.exprAt d x (some v.ty)).run b = .ok (v,z)
+  · exact .inr no
+  left
+  rintro p sp args pos rfl
+  obtain ⟨⟨elem,rfl⟩,p',path,name⟩ := pending
+  cases path
+  match d with
+  | 0 | 1 => rw [show _ - 1 = 0 from rfl,Check.exprInnerAt] at inner; contradiction
+  | d+2 =>
+    change (Check.exprInnerAt (d+1) _ _).run b = _ at inner
+    obtain ⟨a,body⟩ := innerRun inner
+    cases d with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ d =>
+      rw [Check.exprBodyAt.eq_def] at body
+      dsimp only [_root_.Surface.Expr.k] at body
+      cases d with
+      | zero => rw [Check.callExprAt] at body; contradiction
+      | succ d =>
+        obtain miss | ⟨good,again⟩ := installedCall body name valid
+        · exact miss
+        refine (no ⟨good,?_⟩).elim
+        have option : ∃ y, v.ty = .option y := by
+          cases eq : v.ty <;> rw [eq] at need <;> try contradiction
+          exact ⟨_,rfl⟩
+        obtain ⟨y,eq⟩ := option
+        rw [Check.exprAt,StateT.run_bind,Check.exprInnerAt,StateT.run_bind]
+        rw [Check.exprInnerAt,StateT.run_bind] at inner
+        rw [Check.exprBodyAt.eq_def] at inner ⊢
+        dsimp only [_root_.Surface.Expr.k] at inner ⊢
+        rw [body,okBind] at inner
+        rw [eq,again,okBind,inner,okBind]
+        have compat : Check.compatible v.ty (.option y) = true := by
+          rw [eq,Check.compatible.eq_def,beq_self_eq_true]; rfl
+        have clear : Check.needsCoerce v.ty (.option y) = false := by
+          rw [eq,Check.needsCoerce.eq_def,beq_self_eq_true]; rfl
+        have notNat : (Check.Ty.option y == Check.Ty.nat) = false := rfl
+        have narrow : Check.narrowsToNat v.ty (.option y) = false := by rw [eq]; rfl
+        simp only [Check.expectedV,Check.expectTy,compat,notNat,narrow,clear,
+          Check.coerce,_root_.Surface.Expr.k,Bool.not_false,Bool.false_and,
+          Bool.false_eq_true,↓reduceIte,StateT.run_bind,StateT.run_get,pure_bind]
+        repeat' first | rfl | split
+
 /-- A left-first comparison records the intrinsic right type. Read it
 at the actual exit of pairRhsAt and recover the common layout from
 the expected visit, even when expectedV would change the recording. -/
@@ -4701,6 +4757,8 @@ inductive ComparisonRest (q : BodyLimits.ScanCx) (d : Nat) (b : St) (w : Option 
       (depends : (Check.exprBodyAt (i-2) r (some (Check.siblingTy lv.ty))).run u ≠
         (Check.exprBodyAt (i-2) r none).run u)
       (pending : PendingSibling (Check.siblingTy lv.ty) r.k)
+      (missing : ∀ p sp args pos, r = .mk (.call (.mk (.path p) sp) args) pos →
+        ∃ key, (Check.qualify p).run u = .ok (key,u) ∧ u.callables.contains key = false)
       (left : PairInput q d b (.mk (.binary op l r) s) w v z l r i l lv)
       (edge : PairEdge d b (.mk (.binary op l r) s) w v z l r i u r (some (Check.siblingTy lv.ty)) rv mid)
       (right : ConstantRegion q u mid r true)
@@ -4758,7 +4816,7 @@ theorem Smaller.nonScalar {domain}
           by_cases bare : (Check.exprBodyAt (i-2) r (some (Check.siblingTy lv.ty))).run u =
               (Check.exprBodyAt (i-2) r none).run u
           · have rhs := intrinsicUnhinted inner bare
-            exact .inl (finish left ⟨_,_,_,.inner result order lhs inner (.inr ⟨rfl,rhs⟩),
+            exact .inl (finish left ⟨_,_,_,.inner result order lhs inner (.inr ⟨.inl rfl,rhs⟩),
               rhs,Index.Good.none,right⟩ same inferred)
           have contextual : ¬ (IgnoresHint r ∨ NumericForm r.k) := by
             rintro (plain | numeric)
@@ -4772,8 +4830,11 @@ theorem Smaller.nonScalar {domain}
           obtain ⟨_,_,_,rhsScan⟩ := NumericComparison.scan (.inr kind) plain seen
           have pending := pendingSibling rhsScan inner ok need
             (by rw [Nat.sub_sub]; exact bare) contextual notPath
-          exact .inr (.sibling kind levels trace pair post other order lhs inner ok need
-            bare pending left edge right good hit layouts)
+          rcases shadowReplay (d := i) pending inner need right.slots.valid with missing | ⟨valid,rhs⟩
+          · exact .inr (.sibling kind levels trace pair post other order lhs inner ok need
+              bare pending missing left edge right good hit layouts)
+          · exact .inl (finish left ⟨_,_,_,.inner result order lhs inner (.inr ⟨.inr rfl,rhs⟩),
+              rhs,Index.Good.some valid,right⟩ same inferred)
         | false =>
           obtain ⟨_,_,_,cost,_⟩ := traceExpr lhs
           have rhs := siblingExpected inner (by omega) ok need

@@ -1325,6 +1325,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantPath.optionCallRun,
     ``ConstantPath.callShadow,
     ``ConstantPath.installedCall,
+    ``ConstantPath.shadowReplay,
     ``ConstantPath.replay,
     ``BodyUse.constantTerm,
     ``BodyUse.constantRead,
