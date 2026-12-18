@@ -980,6 +980,70 @@ theorem ConstantPairs.source {q : BodyLimits.ScanCx} (pairs : ConstantPairs q x)
   obtain ⟨src,read,ok⟩ := reg.read run
   exact ⟨src,read,ok,fun _ site => pairs (y := x) (fun i => costRoot i x) site read⟩
 
+/-- A conversion on the product changes the marker inherited by
+every component. Even a singleton product must use its own recorded
+source to reconstruct that conversion. -/
+theorem ComponentReplay.tuple {q : BodyLimits.ScanCx} {xs : List SExpr}
+    (children : ∀ e ∈ xs, ComponentReplay q Φ Γ e) :
+    ComponentReplay q Φ Γ (.mk (.tuple xs) s) := by
+  intro d b w v z τ j n mark run good reg pairs layout scan
+  obtain ⟨i,raw,mid,_,trace⟩ := traceExpr run
+  have body := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    cases j with
+    | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
+    | succ j =>
+      obtain ⟨_,items,ty⟩ := tupleRun body
+      have intrinsic := trace.intrinsicLayout.trans layout
+      rw [ty] at intrinsic
+      obtain ⟨ts,lay,rfl⟩ := tupleLayout intrinsic
+      have lists := fun next => (reg.body trace).tupleList (mark := next) pairs items
+        (tupleIndices good) lay scan children
+      obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite scan
+      change BodyLimits.Failure.charge q s < n at room
+      let cx := {q.toCx with met := mark, locals := [], self := none}
+      change Ready n Φ Γ cx _ _
+      cases want : cx.wantAtRec cx.unit s with
+      | none =>
+        have plain : q.wantAtRec q.unit s = none := want
+        obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : n ≠ 0)
+        obtain ⟨terms,translated,rfl⟩ := lists mark
+        simp only [valueBudget,BodyLimits.Failure.charge,plain,Option.isSome_none,
+          Bool.false_eq_true,↓reduceIte,Nat.sub_zero] at translated
+        change trList k Φ Γ cx xs = _ at translated
+        apply readyOfValue (by simp [_root_.Surface.Expr.k])
+        rw [tr,want]
+        simp only [translated]
+        exact ⟨_,rfl⟩
+      | some dst =>
+        have hit : q.wantAtRec q.unit s = some dst := want
+        simp [BodyLimits.Failure.charge,hit] at room
+        obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
+        let inner := {cx with met := some (cx.unit,s.lo,s.hi)}
+        obtain ⟨terms,translated,rfl⟩ := lists inner.met
+        simp [valueBudget,BodyLimits.Failure.charge,hit] at translated
+        change trList k Φ Γ inner xs = _ at translated
+        have term : ∃ t, tr (k+1) Φ Γ inner (.mk (.tuple xs) s) =
+            .ok ⟨Front.tupTy (terms.map (·.ty)),t⟩ := by
+          have read : inner.wantAtRec inner.unit s = some dst := hit
+          have paid : (inner.met != some (inner.unit,s.lo,s.hi)) = false := by simp [inner]
+          rw [tr]
+          simp only [read,paid,Bool.false_eq_true,↓reduceIte,translated]
+          exact ⟨_,rfl⟩
+        by_cases same : cx.met = some (cx.unit,s.lo,s.hi)
+        · have eq : inner = cx := by simp [inner,← same]
+          rw [eq] at term
+          exact BodyRecords.Enclosing.more (by trivial) term
+        obtain ⟨src,stored,ok,pair⟩ := pairs.source reg run
+        have dest := (compatibleLayout (pair dst site hit).compatible).symm.trans
+          ((compatibleLayout ok).trans layout)
+        have parts : BodyRecords.PartsAt cx 64 src dst (Front.tupTy (terms.map (·.ty))) :=
+          BodyRecords.PartsAt.ofSite (sc := q.toCx) (c := cx) (s := s) site stored hit dest
+        exact readyOfValue (by simp [_root_.Surface.Expr.k])
+          (parts.convert stored want dest (by simpa using same) term)
+
 /-- Boolean constants built from literals, comparisons, negation, logic and Boolean equality.
 The checker can flatten consecutive left operands of the same operator. -/
 inductive ConstantBoolChain : SExpr → Prop where

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 403
+# F0019 expression induction, #440 checkpoint 404
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 404, replay the conversion on a tuple
+
+`ComponentReplay.tuple` passes the parent conversion marker to
+every child, reuses a marker already at this span, and applies the
+recorded conversion when needed. It takes the source from the actual
+recording, including for a singleton with scalar layout. The gate
+checks 1,260 expression reports with 13 obligations remaining.
 
 ### Checkpoint 403, translate tuple components in order
 
