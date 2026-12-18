@@ -127,12 +127,12 @@ private theorem actionRest {w} {k : FocusAt true}
 variable {c : ScanCx} {g : Graph} {m : String} {rs : RequestRoots c.st}
   {f : FnItem} {act : Bool} {before after : List SStmt} {tail : Expr}
 
-private theorem prefixScope (pre : TailSlot.Prefix d act a b before)
-    (start : ProbeScope c b) : ProbeScope c a := by
+theorem prefixOwner (pre : TailSlot.Prefix d act a b before) :
+    Pass.Effect true b a ∧ PathVisit.owner a = PathVisit.owner b := by
   induction pre with
-  | here => exact start
+  | here => exact ⟨.refl _,rfl⟩
   | @next stmt t b _ run _ ih =>
-    apply ih (start.move (BodyStmt.headEffect run) _)
+    refine ⟨(BodyStmt.headEffect run).trans ih.1,ih.2.trans ?_⟩
     apply PathVisit.inactiveOwner
     intro k off h
     have clear (e : Expr) : Good k e := .inr (fun l => (off l).elim)
@@ -164,7 +164,7 @@ theorem annotationVisit
       ∀ {pos}, VacantType te pos b a → BodyLimits.resolved c pos = none := by
   obtain ⟨_,_,_,_,loop,entry,result,loc,tables,base,_,frame⟩ := interval evidence selected body
   obtain ⟨b,t,pre,head,actual,more⟩ := StatementSlot.splitAt loop
-  have scope := prefixScope pre (base.scope selected)
+  have scope := (base.scope selected).move (prefixOwner pre).1 (prefixOwner pre).2
   have home := (pre.indices entry result).2.2.trans loc
   have later := (StatementSlot.during more).trans tables
   have keep := fun {pos} (site : VacantHead _ pos b t) => frame ((site.suffix more).prefix pre)
@@ -220,7 +220,8 @@ def BoundOrigin (c : ScanCx) (key : String) (dec : Bool) (x : Expr) (b a : St) :
 theorem boundOrigin {name}
     (expr : (Check.exprAt d x (some .int)).run (boundStart b) = .ok (v,a))
     (write : Check.recordBound {a with body := b.body} (Check.boundPayload x a.cur dec) name = .ok (key,z))
-    (scope : ProbeScope c b) (home : b.cur = c.unit)
+    (withinKey : (b.inMono || b.synthetic) = true → b.within = some c.key)
+    (home : b.cur = c.unit)
     (post : Pass.During a z) (later : Pass.During z c.st) :
     BoundOrigin c key dec x (boundStart b) a := by
   cases old : a.boundExprs.get? key with
@@ -238,7 +239,8 @@ theorem boundOrigin {name}
     change (if a.inMono || a.synthetic then a.within.getD "" else "") = _
     rw [same.1,same.2]
     change (if (boundStart b).inMono || (boundStart b).synthetic then b.within.getD "" else "") = _
-    rw [scope.within]
+    split
+    · rename_i on; rw [withinKey on]; rfl
     rfl
 
 /-- The absence conclusion is about the very same expression visit,
@@ -246,7 +248,8 @@ including the caller's later statements and the whole checker suffix. -/
 structure ClearEndpoint (c : ScanCx) (key : String) (dec : Bool) (x : Expr)
     (d : Nat) (b a : St) : Prop where
   visit : ∃ v, (Check.exprAt d x (some .int)).run b = .ok (v,a)
-  scope : ProbeScope c b
+  active : b.record = true
+  withinKey : (b.inMono || b.synthetic) = true → b.within = some c.key
   home : b.cur = c.unit
   later : Pass.During a c.st
   origin : BoundOrigin c key dec x b a
@@ -273,6 +276,45 @@ theorem ClearEndpoint.reused {old}
   have prior := (((Pass.step _).exprAt _ _).progress (b := true) expr).bounds _ _ hit
   exact ⟨_,prior.1,seen.later.bounds _ _ prior.1⟩
 
+/-- Use one ordered traversal for callable annotations and ownerless
+declaration checks. The latter need no artificial enclosing callable. -/
+theorem checkedBounds {ty}
+    (run : (Check.tyAt (d+2) (.mk (.range lo hi inc) s)).run b = .ok (ty,z))
+    (active : b.record = true)
+    (withinKey : (b.inMono || b.synthetic) = true → b.within = some c.key)
+    (home : b.cur = c.unit) (later : Pass.During z c.st)
+    (frame : ∀ {pos}, VacantType (.mk (.range lo hi inc) s) pos b z →
+      ∀ {target : ScanCx}, target.st = c.st → target.unit = c.unit →
+        (target.key = c.key ∨ target.key = "") → BodyLimits.resolved target pos = none) :
+    ∃ mid l r lowExit highExit,
+      (Check.tyAt (d+2) (.mk (.range lo hi inc) s)).run b = .ok (.range l r,z) ∧
+      (Check.boundConstAt (d+1) lo false).run b = .ok (l,mid) ∧
+      (Check.boundConstAt (d+1) hi (!inc)).run mid = .ok (r,z) ∧
+      ClearEndpoint c l false lo d (boundStart b) lowExit ∧
+      ClearEndpoint c r (!inc) hi d (boundStart mid) highExit := by
+  have pair := run
+  rw [Check.tyAt.eq_def] at pair
+  dsimp only at pair
+  obtain ⟨l,mid,left,rest⟩ := bindRun pair
+  obtain ⟨r,_,right,last⟩ := bindRun rest
+  cases last
+  obtain ⟨_,_,low,⟨_,wl⟩,postL,_⟩ := boundVisit left
+  obtain ⟨_,_,high,⟨_,wh⟩,postH,_⟩ := boundVisit right
+  have pre := ((Pass.step _).boundConstAt _ _).progress (b := true) left
+  have post := ((Pass.step _).boundConstAt _ _).progress (b := true) right
+  have same : PathVisit.owner mid = PathVisit.owner b :=
+    PathVisit.inactiveOwner fun {_} off h =>
+      ((Slots.step _).boundConstAt _ _ (Or.inr (fun l => (off l).elim)) h left).1
+  have next : (mid.inMono || mid.synthetic) = true → mid.within = some c.key :=
+    fun on => (Prod.mk.inj same).1.trans (withinKey ((Prod.mk.inj same).2.symm.trans on))
+  exact ⟨_,_,_,_,_,run,left,right,
+    ⟨⟨_,low⟩,active,withinKey,home,postL.trans (post.during.trans later),
+      boundOrigin low wl withinKey home postL (post.during.trans later),
+      fun site => frame (site.lower low run)⟩,
+    ⟨⟨_,high⟩,pre.record.trans active,next,pre.cur.trans home,postH.trans later,
+      boundOrigin high wh next (pre.cur.trans home) postH later,
+      fun site => frame (site.upper high left right)⟩⟩
+
 theorem annotationBounds {outer}
     (evidence : RecordedSuffix g m c f act
       (before ++ .let_ pat (some (.mk (.range lo hi inc) s)) x loc :: after) tail)
@@ -289,27 +331,9 @@ theorem annotationBounds {outer}
   have depthEq : (if act then checkDepth-2 else checkDepth-1) = depth + 2 := by
     cases act <;> rfl
   rw [depthEq] at run
-  have pair := run
-  rw [Check.tyAt.eq_def] at pair
-  dsimp only at pair
-  obtain ⟨l,mid,left,rest⟩ := bindRun pair
-  obtain ⟨r,_,right,last⟩ := bindRun rest
-  cases last
-  obtain ⟨_,_,low,⟨_,wl⟩,postL,_⟩ := boundVisit left
-  obtain ⟨_,_,high,⟨_,wh⟩,postH,_⟩ := boundVisit right
-  have pre := ((Pass.step _).boundConstAt _ _).progress (b := true) left
-  have post := ((Pass.step _).boundConstAt _ _).progress (b := true) right
-  have same : PathVisit.owner mid = PathVisit.owner b :=
-    PathVisit.inactiveOwner fun {_} off h =>
-      ((Slots.step _).boundConstAt _ _ (Or.inr (fun l => (off l).elim)) h left).1
-  have start {a : St} (p : ProbeScope c a) : ProbeScope c (boundStart a) :=
-    ⟨p.plain,p.active,p.within,p.tables⟩
-  exact ⟨_,_,_,_,_,_,_,_,run,left,right,⟨⟨_,low⟩,start scope,home,postL.trans (post.during.trans later),
-      boundOrigin low wl scope home postL (post.during.trans later),
-      fun site => absentAt evidence (frame (site.lower low run))⟩,
-    ⟨⟨_,high⟩,start (scope.move pre.toEffect same),pre.cur.trans home,postH.trans later,
-      boundOrigin high wh (scope.move pre.toEffect same) (pre.cur.trans home) postH later,
-      fun site => absentAt evidence (frame (site.upper high left right))⟩⟩
+  obtain ⟨_,_,_,_,_,ty,rest⟩ := checkedBounds (c := c) run scope.active
+    (fun _ => scope.within) home later (fun site => absentAt evidence (frame site))
+  exact ⟨_,_,_,_,_,_,_,_,ty,rest⟩
 
 /-- At the effective owner of this annotation visit, a missing callable
 would require either a stale write or an inherited name. The scope and
@@ -325,16 +349,17 @@ theorem ClearEndpoint.noDispatch {pos : Span}
         target.key = (if b.inMono || b.synthetic then c.key else "") →
         BodyLimits.Failure.resolutionClash target pos = false →
         ∀ {whereAt}, ¬ Requirements.CallGap target pos whereAt := by
-  obtain ⟨⟨_,expr⟩,scope,home,later,_,empty⟩ := seen
+  obtain ⟨⟨_,expr⟩,active,withinKey,home,later,_,empty⟩ := seen
   obtain ⟨_,run⟩ := ValueRun.full expr
   intro target state unit key clean whereAt gap
   obtain ⟨v,a,body,after⟩ := run.body
   rcases classify state run body (after.trans later) with ⟨_,_,note,hit⟩ | vacant
-  · have finish := scope.move run.progressOwner.1.toEffect run.progressOwner.2
-    have keep : Pass.ResFrame z target.st := by rw [state]; exact later.resolutions
+  · have keep : Pass.ResFrame z target.st := by rw [state]; exact later.resolutions
     have same := (Prod.mk.inj run.progressOwner.2).2
-    have read := run.resolvedWrite (c := target) body (home.trans unit.symm) keep finish.active
-      (fun on => by rw [key,← same,on]; exact finish.within)
+    have read := run.resolvedWrite (c := target) body (home.trans unit.symm) keep (run.progressOwner.1.record.trans active)
+      (fun on => by
+        rw [key,← same,on]
+        exact (Prod.mk.inj run.progressOwner.2).1.trans (withinKey (same.symm.trans on)))
       (fun off p _ => by
         obtain ⟨hist⟩ := checkedHistory hc
         rw [key,← same,off,state]
