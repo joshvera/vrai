@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 243
+# F0019 expression induction, #440 checkpoint 244
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,22 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 244, direct getter receivers
+
+`BodyUse.directGetter` translates an unconverted self or local
+receiver. For self, `getterSelfScan` uses the recorded layout to
+supply the records family's `ProjectionBase.selfValue`. For a local,
+`BodyRecords.localPathRun` identifies the lookup and write. The
+enclosing visit preserves the name through both resolution writes.
+
+The induction sketch uses `BodyUse.getterArguments` with the records
+family's `PendingCall`. It asks for receiver translation only outside
+`DirectReceiver`, and inlining must use the same term returned by
+that translation. The registered key is already available.
+
+There are 15 open obligations, including `derivedField` for those
+remaining receivers and the inline call.
 
 ### Checkpoint 243, resolution of a local getter receiver
 
