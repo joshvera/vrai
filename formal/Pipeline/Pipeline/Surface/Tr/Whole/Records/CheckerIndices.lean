@@ -142,13 +142,52 @@ structure Indexed (n : Extent) (s : St) (history : Prop) : Prop where
   patTy : Good n s.patTy
   monoPat : Good n s.monoPat
 
+/-- A type slot can be narrowed after its first write. Preserve the
+address in its own table, without identifying pre- and post-coercion
+types or treating an ordinary entry as a specialized one. -/
+def occupied (s : St) : Option String → Pass.NameSite → Prop
+  | none, p => s.tyAt.get? p ≠ none
+  | some key, p => s.monoTy.get? (key,p) ≠ none
+
+def KeepsSlots (s : St) (later : Option String → Pass.NameSite → Prop) : Prop :=
+  ∀ o p, occupied s o p → later o p
+
+namespace KeepsSlots
+
+variable {s t : St}
+
+theorem refl (s : St) : KeepsSlots s (occupied s) := fun _ _ => id
+
+theorem ofTables
+    (plain : ∀ p, s.tyAt.get? p ≠ none → t.tyAt.get? p ≠ none)
+    (mono : ∀ p, s.monoTy.get? p ≠ none → t.monoTy.get? p ≠ none) :
+    KeepsSlots s (occupied t) := by
+  intro o p
+  cases o with
+  | none => exact plain p
+  | some key => exact mono (key,p)
+
+variable [BEq κ] [Hashable κ] [LawfulBEq κ] (xs : Std.HashMap κ Check.Ty) (k : κ) (x : Check.Ty)
+
+theorem insert : ∀ p, xs.get? p ≠ none → (xs.insert k x).get? p ≠ none := by
+  intro p
+  simp only [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert]
+  split <;> simp
+
+theorem insertIfNew : ∀ p, xs.get? p ≠ none → (xs.insertIfNew k x).get? p ≠ none := by
+  intro p
+  simp only [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insertIfNew]
+  split <;> simp
+
+end KeepsSlots
+
 /-- Retain the actual entry snapshot, including the histories of
-endpoints already present there. The index only mentions the immutable
-source and checker modes of the final state. A later use of the same
-key may have different locals, receiver, unit and substitution. -/
+endpoints already present there. Track the immutable source, checker
+modes and occupied slot addresses through later writes. A later use of
+the same key may have different locals, receiver, unit and substitution. -/
 inductive WriteAt : BodyLimits.Cache.Source → (Bool × Bool × Bool) →
-    String → Check.BoundPayload → Option Check.BoundInfo → Prop where
-  | first {source flags k b info d e dec s v post name out}
+    (Option String → Pass.NameSite → Prop) → String → Check.BoundPayload → Option Check.BoundInfo → Prop where
+  | first {source flags later k b info d e dec s v post name out}
       (input : source = BodyLimits.Cache.source s) (modes : flags = Pass.modeBits s)
       (run : (Check.boundConstAt (d+1) e dec).run s = .ok (k,out))
       (checked : (Check.withBody (Check.freshBody (.const false))
@@ -159,14 +198,33 @@ inductive WriteAt : BodyLimits.Cache.Source → (Bool × Bool × Bool) →
       (context : info = some (post.boundInfo name))
       (valid : Indexed (extent s) s True)
       (prior : ∀ j x, s.boundExprs.get? j = some x →
-        WriteAt (BodyLimits.Cache.source s) (Pass.modeBits s) j x (s.boundNames.get? j)) :
-      WriteAt source flags k b info
+        WriteAt (BodyLimits.Cache.source s) (Pass.modeBits s) (occupied s) j x (s.boundNames.get? j))
+      (saved : KeepsSlots post later) :
+      WriteAt source flags later k b info
 
 def FirstWrite (st : St) :=
-  WriteAt (BodyLimits.Cache.source st) (Pass.modeBits st)
+  WriteAt (BodyLimits.Cache.source st) (Pass.modeBits st) (occupied st)
 
 def Entries (s : St) : Prop :=
   ∀ k b, s.boundExprs.get? k = some b → FirstWrite s k b (s.boundNames.get? k)
+
+theorem Entries.keep {s t : St} (h : Entries s)
+    (source : BodyLimits.Cache.source t = BodyLimits.Cache.source s)
+    (flags : Pass.modeBits t = Pass.modeBits s)
+    (keys : t.boundExprs = s.boundExprs) (names : t.boundNames = s.boundNames)
+    (plain : ∀ p, s.tyAt.get? p ≠ none → t.tyAt.get? p ≠ none)
+    (mono : ∀ p, s.monoTy.get? p ≠ none → t.monoTy.get? p ≠ none) :
+    Entries t := by
+  intro k x hit
+  rw [keys] at hit
+  unfold FirstWrite
+  rw [source,flags,names]
+  obtain ⟨input,modes,run,checked,fresh,payload,write,context,valid,prior,saved⟩ := h _ _ hit
+  exact .first input modes run checked fresh payload write context valid prior fun o p a =>
+    KeepsSlots.ofTables plain mono o p (saved o p a)
+
+theorem keepSame {κ : Type} [BEq κ] [Hashable κ] {xs : Std.HashMap κ Check.Ty} :
+    ∀ p, xs.get? p ≠ none → xs.get? p ≠ none := fun _ => id
 
 abbrev State (n : Extent) (s : St) := Indexed n s (Entries s)
 
