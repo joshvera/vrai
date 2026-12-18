@@ -392,6 +392,44 @@ theorem setEntryElementWrite {st b mid z : Check.St} {rs : BodyLimits.RequestRoo
   exact ⟨_,_,_,_,read,mapInsideAtVisit here shallow
     (mapEntryInside false here.toTrace prior left right last inside)⟩
 
+/-- A map checked at any set index preserves each key write, even
+when type inference visits the map before the set loop. -/
+theorem mapInSetWrite {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d n i : Nat} {pre rest : List (SExpr × SExpr)} {key value : SExpr} {xs : List SExpr}
+    {sp inner : Span} {raw v : Check.V} {w : Option Check.Ty}
+    {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {τ : Ty}
+    (here : BodyExpr.ExprReached rs (d+5) b (.mk (.set xs) sp) w raw mid v z n Φ Γ c τ)
+    (depth : d+7 = checkDepth-2 ∨ d+7 = checkDepth-1)
+    (hit : xs[i]? = some (.mk (.map (pre ++ (key,value)::rest)) inner)) :
+    ∃ a target q post, (Check.exprAt d key target).run a = .ok (q,post) ∧
+      BodyStmt.TypeWrite.Survives c post key.sp := by
+  let entry : SExpr := .mk (.map (pre ++ (key,value)::rest)) inner
+  have innerWrite {a t m u} (run : (Check.exprAt (d+3) entry t).run a = .ok (m,u)) :
+      ∃ s want q post, (Check.exprAt d key want).run s = .ok (q,post) ∧
+        BodyLayout.InsideValue a u entry key post := by
+    obtain ⟨j,_,_,same,visit⟩ := BodyExpr.traceExpr run
+    have eq : j = d+1 := by omega
+    subst j
+    obtain ⟨_,_,_,_,loop⟩ := mapPairsRun visit.body
+    obtain ⟨_,_,_,_,_,_,prior,left,right,last⟩ := pairVisit pre rest loop
+    exact ⟨_,_,_,_,left,mapEntryInside true visit prior left right last (.here left)⟩
+  have items : xs ≠ [] := by rintro rfl; contradiction
+  have shallow : ¬ PendingWrite (d+7) := by unfold PendingWrite; omega
+  obtain ⟨_,_,run,_⟩ := nonemptySetRun items here.body
+  obtain ⟨_,_,_,init,loop,_⟩ := setLoopRun run
+  obtain ⟨_,_,_,_,_,_,order,_,prior,check,last⟩ := elementVisit hit init loop
+  cases check with
+  | reused pivot skip find read =>
+    obtain ⟨_,_,_,_,call,site⟩ := innerWrite read
+    exact ⟨_,_,_,_,call,setInsideAtVisit here items shallow
+      (setDescendantInside here.toTrace hit init loop order prior
+        (.reused pivot skip find ⟨read,site⟩) last)⟩
+  | fresh diff read =>
+    obtain ⟨_,_,_,_,call,site⟩ := innerWrite read
+    exact ⟨_,_,_,_,call,setInsideAtVisit here items shallow
+      (setDescendantInside here.toTrace hit init loop order prior
+        (.fresh diff ⟨read,site⟩) last)⟩
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -1784,6 +1822,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``setDescendantInside, ``setInsideAtVisit, ``mapInSetWrite,
     ``mapEntryInside, ``mapInsideAtVisit, ``setEntryElementWrite,
     ``LiteralOperand.mapChild, ``booleanMapEntry,
     ``LiteralOperand.read, ``ChildValue.ofReady, ``LiteralOperand.setChild, ``booleanSetEntry,

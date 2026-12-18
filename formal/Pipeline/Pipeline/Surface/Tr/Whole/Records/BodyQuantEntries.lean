@@ -228,27 +228,34 @@ private theorem setSites :
   rw [BodyLimits.Occurrence.visit]
   rfl
 
-private theorem indexCost (hit : xs[i]? = some x) :
-    Cost x.sp (xs.forM (elementSites n)) 1 := by
+private theorem indexCost {pos : Span} (hit : xs[i]? = some x)
+    (paid : Cost pos (walk n (.expr x)) 1) :
+    Cost pos (xs.forM (elementSites n)) 1 := by
   induction xs generalizing i with
   | nil => contradiction
   | cons y ys ih =>
-    change Cost x.sp (walk n (.expr y) >>= fun _ => ys.forM (elementSites n)) 1
+    change Cost pos (walk n (.expr y) >>= fun _ => ys.forM (elementSites n)) 1
     cases i with
     | zero =>
       cases hit
-      exact Cost.seq (costRoot _ _) (growsList fun _ => growsVisit)
+      exact Cost.seq paid (growsList fun _ => growsVisit)
     | succ i => exact Cost.seq growsVisit (ih hit)
 
-theorem elementCost (hit : xs[i]? = some x) :
-    Cost x.sp (walk n (.expr (.mk (.set xs) sp))) 1 := by
+private theorem elementCostAt {pos : Span} (hit : xs[i]? = some x)
+    (paid : ∀ j, Cost pos (walk j (.expr x)) 1) :
+    Cost pos (walk n (.expr (.mk (.set xs) sp))) 1 := by
   cases n with
   | zero => intro a b h; contradiction
   | succ n =>
     rw [setSites]
-    exact Cost.seq growsAdd (indexCost hit)
+    exact Cost.seq growsAdd (indexCost hit (paid n))
 
-private theorem otherElements (hit : xs[i]? = some x) (same : k.key.span = x.sp)
+theorem elementCost (hit : xs[i]? = some x) :
+    Cost x.sp (walk n (.expr (.mk (.set xs) sp))) 1 :=
+  elementCostAt hit fun j => costRoot j _
+
+private theorem otherElements (hit : xs[i]? = some x)
+    (paid : Cost k.key.span (walk n (.expr x)) 1)
     (room : Room k.key.span (xs.forM (elementSites n)) 1) :
     ∀ j, j < xs.length → j ≠ i → Good k xs[j]! := by
   induction xs generalizing i with
@@ -259,8 +266,7 @@ private theorem otherElements (hit : xs[i]? = some x) (same : k.key.span = x.sp)
     cases i with
     | zero =>
       cases hit
-      have cost : Cost k.key.span (walk n (.expr x)) 1 := by rw [same]; exact costRoot _ _
-      have clear := (room.split cost grows).2.none grows
+      have clear := (room.split paid grows).2.none grows
       intro j lt ne
       cases j with
       | zero => contradiction
@@ -269,8 +275,7 @@ private theorem otherElements (hit : xs[i]? = some x) (same : k.key.span = x.sp)
         exact child.expr fun _ => clear.each (fun _ => growsVisit) _ (List.getElem_mem _)
     | succ i =>
       have cost : Cost k.key.span (ys.forM (elementSites n)) 1 := by
-        rw [same]
-        exact indexCost (i := i) (xs := ys) hit
+        exact indexCost (i := i) (xs := ys) hit paid
       obtain ⟨head,rest⟩ := room.split growsVisit cost
       intro j lt ne
       cases j with
@@ -282,18 +287,27 @@ private theorem otherElements (hit : xs[i]? = some x) (same : k.key.span = x.sp)
         have good := ih (i := i) hit rest j small (by omega)
         simpa only [getElem!_pos (y :: ys) (j+1) lt,List.getElem_cons_succ,getElem!_pos ys j small] using good
 
+private theorem elementRoomAt (hit : xs[i]? = some x)
+    (paid : Cost k.key.span (walk n (.expr x)) 1)
+    (room : Room k.key.span (walk (n+1) (.expr (.mk (.set xs) sp))) 1) :
+    k.clear sp ∧ Room k.key.span (walk n (.expr x)) 1 ∧
+      ∀ j, j < xs.length → j ≠ i → Good k xs[j]! := by
+  rw [setSites] at room
+  have cost : Cost k.key.span (xs.forM (elementSites n)) 1 := indexCost hit paid
+  obtain ⟨outer,items⟩ := room.split growsAdd cost
+  exact ⟨fun _ => (outer.none growsAdd).add,
+    items.each (fun _ => growsVisit) _ (List.mem_of_getElem? hit),
+    otherElements hit paid items⟩
+
 /-- A set occurrence pays for the selected index once. Every
 different index is disjoint even if the checker visits it first. -/
 theorem elementRoom (hit : xs[i]? = some x) (same : k.key.span = x.sp)
     (room : Room k.key.span (walk (n+1) (.expr (.mk (.set xs) sp))) 1) :
     k.clear sp ∧ Room k.key.span (walk n (.expr x)) 1 ∧
       ∀ j, j < xs.length → j ≠ i → Good k xs[j]! := by
-  rw [setSites] at room
-  have cost : Cost k.key.span (xs.forM (elementSites n)) 1 := by rw [same]; exact indexCost hit
-  obtain ⟨outer,items⟩ := room.split growsAdd cost
-  exact ⟨fun _ => (outer.none growsAdd).add,
-    items.each (fun _ => growsVisit) _ (List.mem_of_getElem? hit),
-    otherElements hit same items⟩
+  apply elementRoomAt hit _ room
+  rw [same]
+  exact costRoot _ _
 
 variable {p : Pivot} {is_ : List Nat} {seed final : SetHistory}
 
@@ -370,6 +384,68 @@ private theorem afterSetStart {w : Option Check.Ty}
     exact ⟨((step d).exprAt _ _ safe before check).1,
       ((((BodyHistory.Pass.step d).exprAt _ _).run (b := true) check).record).trans flag⟩
 
+private theorem withElementWrite {a : St} {target : Option Check.Ty}
+    (check : ElementCheck d xs b s p i x a target v u) :
+    ElementCheck d xs b s p i x a target v u
+      (fun start want finish => (Check.exprAt d x want).run start = .ok (v,finish) ∧
+        BodyLayout.InsideValue start finish x x (elementPost p i s u)) := by
+  cases check with
+  | reused pivot skip find read =>
+    refine .reused pivot skip find ⟨read,?_⟩
+    simp only [elementPost,pivot,Option.map_some,↓reduceIte]
+    exact .here read
+  | fresh diff read =>
+    have ne : p.map Prod.fst ≠ some i := by
+      intro same
+      obtain ⟨⟨j,y⟩,found,rfl⟩ := Option.map_eq_some_iff.mp same
+      exact diff j y found rfl
+    refine .fresh diff ⟨read,?_⟩
+    rw [elementPost,ite_eq_right ne]
+    exact .here read
+
+private theorem elementSnapshotAt {e : SExpr} {post : St} {mode : Mode} {w : Option Check.Ty} {a : St}
+    {front back : List Nat} {pos : SetHistory}
+    (hit : xs[i]? = some x)
+    (init : SetStart d xs b w p s)
+    (loop : (setLoop d xs p (List.range xs.length) (setSeed w p)).run s = .ok (final,z))
+    (order : List.range xs.length = front ++ i::back)
+    (prior : (setLoop d xs p front (setSeed w p)).run s = .ok (pos,a))
+    (check : ElementCheck d xs b s p i x a pos.1 v u
+      (fun start want finish => (Check.exprAt d x want).run start = .ok (v,finish) ∧
+        BodyLayout.InsideValue start finish x e post))
+    (last : (setLoop d xs p back (advanceSet pos v)).run u = .ok (final,z))
+    (paid : ∀ j, Cost e.sp (walk j (.expr x)) 1)
+    (active : b.record = true) :
+    let k := focus mode e.sp
+    State k b → Room e.sp (walk (n+1) (.expr (.mk (.set xs) sp))) 1 →
+    State (save k post) z ∧ Recorded k e post ∧ (save k post).clear sp := by
+  intro k start room
+  obtain ⟨_,node,early⟩ := elementRoomAt (k := k) hit (paid n) room
+  obtain ⟨clear,_,other⟩ := elementRoomAt (k := save k post) hit (paid n) room
+  rw [← and_assoc]
+  refine ⟨?_,clear⟩
+  cases check with
+  | reused pivot _ find read =>
+    obtain ⟨before,on⟩ := afterFind start find
+    obtain ⟨saved,recorded⟩ := read.2.protect before (on.trans active) node
+    refine ⟨(afterElements ?_ saved loop).1,recorded⟩
+    intro j mem fresh
+    exact other j (List.mem_range.mp mem) (by rintro rfl; exact fresh v pivot)
+  | fresh diff read =>
+    obtain ⟨before,on⟩ := afterSetStart init diff early start
+    have distinct := List.nodup_range (n := xs.length)
+    rw [order,List.nodup_append,List.nodup_cons] at distinct
+    have pre : ∀ j ∈ front, (∀ t, p ≠ some (j,t)) → Good k xs[j]! := by
+      intro j mem _
+      exact early j (List.mem_range.mp (by rw [order]; simp [mem]))
+        (distinct.2.2 j mem i (by simp))
+    obtain ⟨atIndex,flag⟩ := afterElements pre before prior
+    obtain ⟨saved,recorded⟩ := read.2.protect atIndex (flag.trans (on.trans active)) node
+    refine ⟨(afterElements ?_ saved last).1,recorded⟩
+    intro j mem _
+    exact other j (List.mem_range.mp (by rw [order]; simp [mem]))
+      (by rintro rfl; exact distinct.2.1.1 mem)
+
 /-- Protect the actual recording from the set checker. A pivot is
 recorded by the preliminary check, before even the first iteration.
 A fresh element uses the state following its own list prefix. -/
@@ -388,40 +464,38 @@ theorem elementSnapshot {mode : Mode} {w : Option Check.Ty} {a : St}
     State k b → Room x.sp (walk (n+1) (.expr (.mk (.set xs) sp))) 1 →
     State (save k post) z ∧ Recorded k x post ∧ (save k post).clear sp := by
   intro post k start room
-  obtain ⟨_,node,early⟩ := elementRoom (k := k) hit rfl room
-  obtain ⟨clear,_,other⟩ := elementRoom (k := save k post) hit rfl room
-  rw [← and_assoc]
-  refine ⟨?_,clear⟩
-  cases check with
-  | reused pivot _ find read =>
-    have eq : post = s := by simp [post,elementPost,pivot]
-    rw [eq] at other ⊢
-    obtain ⟨before,on⟩ := afterFind start find
-    have recorded := snapshot before (on.trans active) node read
-    refine ⟨(afterElements ?_ recorded.atNode loop).1,recorded⟩
-    intro j mem fresh
-    exact other j (List.mem_range.mp mem) (by rintro rfl; exact fresh v pivot)
-  | fresh diff read =>
-    have eq : post = u := by
-      have ne : p.map Prod.fst ≠ some i := by
-        intro same
-        obtain ⟨⟨j,y⟩,found,rfl⟩ := Option.map_eq_some_iff.mp same
-        exact diff j y found rfl
-      exact ite_eq_right ne
-    rw [eq] at other ⊢
-    obtain ⟨before,on⟩ := afterSetStart init diff early start
-    have distinct := List.nodup_range (n := xs.length)
-    rw [order,List.nodup_append,List.nodup_cons] at distinct
-    have pre : ∀ j ∈ front, (∀ t, p ≠ some (j,t)) → Good k xs[j]! := by
-      intro j mem _
-      exact early j (List.mem_range.mp (by rw [order]; simp [mem]))
-        (distinct.2.2 j mem i (by simp))
-    obtain ⟨atIndex,flag⟩ := afterElements pre before prior
-    have recorded := snapshot atIndex (flag.trans (on.trans active)) node read
-    refine ⟨(afterElements ?_ recorded.atNode last).1,recorded⟩
-    intro j mem _
-    exact other j (List.mem_range.mp (by rw [order]; simp [mem]))
-      (by rintro rfl; exact distinct.2.1.1 mem)
+  exact elementSnapshotAt hit init loop order prior (withElementWrite check) last
+    (fun j => costRoot j _) active start room
+
+/-- Lift a descendant of the selected set element. Its interval
+must be the preliminary pivot check or the actual fresh iteration. -/
+theorem setDescendantInside {e : SExpr} {post : St} {w : Option Check.Ty} {a out : St} {raw result : V}
+    {front back : List Nat} {pos : SetHistory}
+    (visit : BodyExpr.Trace (d+2) b (.mk (.set xs) sp) w raw z result out)
+    (hit : xs[i]? = some x)
+    (init : SetStart d xs b (elementWant w) p s)
+    (loop : (setLoop d xs p (List.range xs.length) (setSeed (elementWant w) p)).run s =
+      .ok (final,z))
+    (order : List.range xs.length = front ++ i::back)
+    (prior : (setLoop d xs p front (setSeed (elementWant w) p)).run s = .ok (pos,a))
+    (check : ElementCheck d xs b s p i x a pos.1 v u
+      (fun start want finish => (Check.exprAt d x want).run start = .ok (v,finish) ∧
+        BodyLayout.InsideValue start finish x e post))
+    (last : (setLoop d xs p back (advanceSet pos v)).run u = .ok (final,z)) :
+    BodyLayout.InsideValue b out (.mk (.set xs) sp) e post := by
+  have paid : ∀ j, Cost e.sp (walk j (.expr x)) 1 := by
+    cases check with
+    | reused _ _ _ site | fresh _ site => exact site.2.cost
+  refine ⟨fun _ => elementCostAt hit paid,?_⟩
+  intro mode n k start active room
+  cases n with
+  | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+  | succ n =>
+    obtain ⟨saved,recorded,clear⟩ :=
+      elementSnapshotAt hit init loop order prior check last paid active start room
+    obtain ⟨_,inner,meet,_⟩ := visit.continuation
+    have next := BodyLayout.MatchSlot.wrapInner inner visit.body saved clear
+    exact ⟨(Safe.expectedV _ _ _ clear next meet).1,recorded⟩
 
 /-- The same inner-visit certificate used for a match scrutinee
 also protects either sort of set element through the outer check. -/
@@ -436,17 +510,8 @@ theorem setElementInside {w : Option Check.Ty} {a out : St} {raw result : V}
     (prior : (setLoop d xs p front (setSeed (elementWant w) p)).run s = .ok (pos,a))
     (check : ElementCheck d xs b s p i x a pos.1 v u)
     (last : (setLoop d xs p back (advanceSet pos v)).run u = .ok (final,z)) :
-    BodyLayout.InsideValue b out (.mk (.set xs) sp) x (elementPost p i s u) := by
-  refine ⟨fun _ => elementCost hit,?_⟩
-  intro mode n k start active room
-  cases n with
-  | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
-  | succ n =>
-    obtain ⟨saved,recorded,clear⟩ :=
-      elementSnapshot hit init loop order prior check last active start room
-    obtain ⟨_,inner,meet,_⟩ := visit.continuation
-    have next := BodyLayout.MatchSlot.wrapInner inner visit.body saved clear
-    exact ⟨(Safe.expectedV _ _ _ clear next meet).1,recorded⟩
+    BodyLayout.InsideValue b out (.mk (.set xs) sp) x (elementPost p i s u) :=
+  setDescendantInside visit hit init loop order prior (withElementWrite check) last
 
 end SetElements
 

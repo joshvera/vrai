@@ -1,5 +1,21 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 47, nested recordings through set elements
+
+[BodyQuantEntries](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantEntries.lean)
+lifts an `InsideValue` for a descendant of a set element. The
+certificate starts and ends at the preliminary check for a reused
+pivot, or at the fresh iteration for any other element. Its cost
+excludes writes from other indices and the outer set wrapper.
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+commits that recording at a nonempty statement set.
+
+The [map-in-set proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+extracts the checker call and surviving type write for an arbitrary
+key in a map at any set index. The audits cover 302 local results
+and four integration results. Nested literal translations still
+need the committed recordings threaded to their child inputs.
+
 ## Checkpoint 46, nested recordings through map entries
 
 [BodyQuantEntries](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantEntries.lean)

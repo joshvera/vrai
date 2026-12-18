@@ -491,6 +491,24 @@ private theorem setProbe {a : St} {sp xs}
     cases check
     rfl
 
+/-- A nonempty set at statement depth preserves any recording
+protected through its actual checker interval. -/
+theorem setInsideAtVisit {xs : List SExpr} {sp : Span} {post : St}
+    {raw mid result Φ Γ τ}
+    (here : ExprReached rs (d+1) b (.mk (.set xs) sp) w raw mid result z n Φ Γ c τ)
+    (items : xs ≠ [])
+    (shallow : ¬ PendingWrite (d+3))
+    (site : InsideValue b z (.mk (.set xs) sp) e post) :
+    BodyStmt.TypeWrite.Survives c post e.sp := by
+  obtain ⟨_,_,_,kind⟩ := nonemptySetRun items here.body
+  have other : w ≠ some .bool := by
+    intro same
+    have accepts := here.accepts .bool same
+    rw [kind] at accepts
+    contradiction
+  obtain ⟨_,_,_,run⟩ := here.continuation
+  exact childAtVisit here.selected here.path run shallow other (fun _ => setProbe) site
+
 /-- Use the committed write at the checker-selected occurrence,
 including an element checked before the loop and reused later. -/
 theorem setChildrenAtVisit {l : Nat} {xs : List SExpr} {sp : Span}
@@ -502,17 +520,11 @@ theorem setChildrenAtVisit {l : Nat} {xs : List SExpr} {sp : Span}
   apply completeArgument (children vs t σ p s r kind lay run init loop done
     i x pre rest h a v u hit order len prior op last child)
   intro shallow
-  have other : w ≠ some .bool := by
-    intro same
-    have accepts := here.accepts .bool same
-    rw [kind] at accepts
-    contradiction
   have checked : ElementCheck d xs b s p i x a h.1 v u := by
     cases op with
     | reused found skip find read => exact .reused found skip find read.checked
     | fresh diff read => exact .fresh diff read.checked
-  obtain ⟨_,_,_,actual⟩ := here.continuation
-  exact childAtVisit here.selected here.path actual shallow other (fun _ => setProbe)
+  exact setInsideAtVisit here (by rintro rfl; contradiction) shallow
     (setElementInside here.toTrace hit init loop order prior checked last)
 
 private theorem collectionWrite {raw mid v n Φ Γ τ}
