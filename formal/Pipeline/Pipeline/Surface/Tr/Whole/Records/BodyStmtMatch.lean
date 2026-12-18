@@ -1052,9 +1052,7 @@ structure MatchSteps (cx : Cx) (d : Nat) (b m : St) (x : SExpr)
   backed : Backed cx b
   calls : ∀ p e loc, _root_.Surface.Arm.mk p e loc ∈ arms →
     ∀ sp, Charged sp p →
-      (ArmInputs cx sp f d (checkDepth-3) arms ∧ Alias.Other cx sp f d) ∧
-      (Slots.ByRole.Apart sp (BodyLimits.Occurrence.visit ((checkDepth-3)+1) (.expr x)) .pattern →
-        Intrinsic cx sp f d x none) ∧
+      Alias.Sources cx sp f d x arms ∧
       Interval cx sp (BodyEntry.recordingStart cx.st) b ∧ Interval cx sp m cx.st
 
 def MatchIntervals (cx : Cx) (d : Nat) (b m : St) (x : SExpr)
@@ -1080,11 +1078,9 @@ theorem MatchIntervals.row {rs : BodyLimits.RequestRoots st} {act dep xs tail fu
   obtain ⟨_,inner,meet,_⟩ := trace.continuation
   exact ArmIntervals.ofSchedule (level := checkDepth-3) first schedule row
     (Guard.Observed.selectedSlotRoom selected here slot) ⟨active,steps.backed⟩
+    (fun sp cost => (calls sp cost).1.calls (n := checkDepth-4) limit)
     (fun sp cost => by
-      obtain ⟨⟨inputs,other⟩,subject,_⟩ := calls sp cost
-      exact ⟨⟨inputs,limit,other.bounds inputs.supported limit⟩,subject⟩)
-    (fun sp cost => by
-      obtain ⟨left,right⟩ := (calls sp cost).2.2
+      obtain ⟨left,right⟩ := (calls sp cost).2
       exact ⟨left,.seq (.finish trace inner meet trivial) right⟩)
 
 /-- Ordered fallback reads the committed roles of just the reached

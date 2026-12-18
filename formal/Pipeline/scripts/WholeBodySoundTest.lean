@@ -2710,6 +2710,15 @@ theorem sameSpanRoles (c : Cx) (s : Span) (k : Focus) (d : Nat) :
     SiteWalk c s k (Check.exprAt d (.mk .selfValue s) none) := by
   constructor <;> apply Intrinsic.walk <;> intro impossible <;> exact False.elim impossible
 
+open BodyHistory.Slots BodyStmt.Guard.Observed in
+/-- A match in both child positions leaves no expression premises if
+its leaves are literals. Pattern support is checked at use time. -/
+theorem nestedBranchRoles (c : Cx) (s t : Span) (k : Focus) (p q : _root_.Surface.Pattern)
+    (w : Option Check.Ty) :
+    let inner : SExpr := .mk (.match_ (.mk (.bool true) t) [.mk p (.mk (.bool false) t) t]) t
+    Alias.Branches c s k 12 (.mk (.match_ inner [.mk q inner s]) s) w := by
+  simp [Alias.Branches,_root_.Surface.Expr.k,BodyExpr.armBody,Intrinsic,Recursive]
+
 open BodyHistory.Slots BodyLimits.Occurrence BodyStmt.Guard.Observed in
 /-- A lower-bound match at home cannot bind the watched pattern in a
 supported alias, regardless of the spans of the surrounding expressions. -/
@@ -3311,11 +3320,14 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Ready.expected,
   ``BodyStmt.Guard.Observed.baseBody,
   ``BodyStmt.Guard.Observed.Intrinsic.walk,
-  ``sameSpanRoles,
+  ``sameSpanRoles, ``nestedBranchRoles,
   ``BodyStmt.Guard.Observed.unitPattern,
   ``BodyStmt.Guard.Observed.ArmCalls.whole,
   ``BodyStmt.Guard.Observed.Alias.Other.intrinsic,
   ``BodyStmt.Guard.Observed.Alias.Other.bounds,
+  ``BodyStmt.Guard.Observed.Alias.Branches.intrinsic,
+  ``BodyStmt.Guard.Observed.Alias.Other.branches,
+  ``BodyStmt.Guard.Observed.Alias.Sources.calls,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

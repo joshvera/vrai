@@ -969,10 +969,17 @@ watched unit. The gate checks that the second unit records the binding
 and leaves the caller's slot empty. `Alias.Other.bounds` reduces the
 remaining endpoint obligation to non-match bodies.
 
+`Alias.Branches.intrinsic` uses the same induction for the initializer's
+scrutinee and arm bodies. It asks for the scrutinee without a hint and
+the arm bodies for every hint. The control
+`nestedBranchRoles` places a match in both positions. Literal leaves
+leave no expression obligations. `Alias.Sources.calls` uses occurrence
+separation to supply the pattern support for those visits.
+
 For a range alias `A` with lower bound `match true { x => 0 }` and
 upper bound `1`, the checker can resolve `A::K` to no constructor and
 still record `x`. The enclosing expression span says nothing about that
-binding. `ArmInputs.supported` checks the committed declaration tables
+binding. `Alias.Sources.supported` checks the committed declaration tables
 at the watched pattern span. `MatchSteps.backed` carries that support
 into the initializer. `scopedRole` preserves support even across the
 selected pattern, whose own writes are allowed. `Backed.named` uses
