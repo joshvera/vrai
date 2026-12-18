@@ -567,7 +567,7 @@ theorem LiteralOperand.atCaller {k : Nat} {x : SExpr} {c : Cx}
       simp only [hit,Bind.bind,Option.bind,(BodyExpr.compatibleLayout ok).trans op.layout]
   · exact op.inCaller scope lit input
 
-private theorem pairsSafe (d : Nat) (pairs : List (SExpr × SExpr)) (a : PairHistory) :
+theorem pairsSafe (d : Nat) (pairs : List (SExpr × SExpr)) (a : PairHistory) :
     BodyHistory.Pass.Safe (pairLoop d pairs a) := by
   intro b r
   unfold pairLoop
@@ -983,7 +983,7 @@ private theorem startRecord {p : Pivot} {s : St} (init : SetStart d xs before w 
     have first := ((pivotSafe _).run (b := true) find).record.trans active
     exact (((BodyHistory.Pass.step d).exprAt _ _).run (b := true) check).record.trans first
 
-private theorem elementsSafe (d : Nat) (xs : List SExpr) (p : Pivot) (indices : List Nat)
+theorem elementsSafe (d : Nat) (xs : List SExpr) (p : Pivot) (indices : List Nat)
     (a : SetHistory) : BodyHistory.Pass.Safe (setLoop d xs p indices a) := by
   intro b r
   unfold setLoop

@@ -667,7 +667,8 @@ private theorem SuffixWrite.next {act : Bool} {a : St} {stmt : SStmt}
     intro mode n u out k h active room trace
     rw [suffixCons] at room
     obtain ⟨front,rest⟩ := room.split growsStmt (slot.cost n)
-    obtain ⟨prior,flag⟩ := afterHead (child.stmt fun _ => front.none growsStmt) h
+    obtain ⟨prior,flag⟩ := afterHead
+      (child.stmt (k := k) (d := n) fun _ => front.none growsStmt) h
       (act := act) (d := d) (stmt := stmt) head
     cases trace with
     | cons run _ more =>
