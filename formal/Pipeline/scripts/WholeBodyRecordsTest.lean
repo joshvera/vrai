@@ -116,6 +116,20 @@ example (s : Span) (sc : BodyLimits.ScanCx) (left right : SExpr) :
   intro ctor p xs
   exact (probeRetry (sc := sc) (ctor := ctor)).mp (.inr ⟨left,rfl⟩)
 
+-- The second constructor retains the original action budget after
+-- the first constructor selected a different body.
+example (s : Span) (sc : BodyLimits.ScanCx) (left right : SExpr) :
+    let xs : Arms := [.mk (.mk (.path ⟨[⟨"None",s⟩],s⟩) s) left s,.mk (.mk .wild s) right s]
+    BodyLayout.ArmPlan.Reaches (BodyLayout.ArmPlan.plan sc s true (.option .bool) 4 xs) 4 right := by
+  intro xs
+  let cs : List Families.Matching.Constructor := [("None",[]),("Some",[⟨"0",.bool⟩])]
+  refine ProbeAt.stepReaches (cs := cs) (a := ("Some",[⟨"0",.bool⟩])) (i := 1) (binds := [])
+    ?_ rfl rfl rfl
+  refine ⟨[(("None",[]),0)],[],rfl,?_⟩
+  intro pair mem
+  cases List.mem_singleton.mp mem
+  exact ⟨([],left),rfl⟩
+
 -- Inference visits the third arm first. Plainness still comes from
 -- index zero, even when two source arms produce equal values.
 example :
@@ -271,6 +285,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``FirstRefusal.spent, ``ValueRefusal.spent,
     ``probeName, ``probeMiss, ``scannedExhaustion, ``probeExhausted,
     ``selectedPattern, ``probeSelected, ``probeRetry,
+    ``ProbeAt.stepReaches, ``StepSpent.issue, ``FirstRefusal.ordered,
     ``ValueChain.member, ``valuePayloads, ``valueChainResult,
     ``QueueAt.budget, ``OrderedInput.ordered, ``sequentialValue, ``flatValueDispatch,
     ``probeSlots, ``payloadReady, ``actionPayload,

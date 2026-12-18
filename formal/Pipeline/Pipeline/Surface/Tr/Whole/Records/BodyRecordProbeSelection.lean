@@ -206,4 +206,114 @@ theorem probeRetry :
         rw [hit] at spent
         exact False.elim (paid (Except.error.inj spent))
 
+open Families.Matching (Constructor)
+
+private def ctorPair (a : Check.Ctor) : Constructor := (a.name,a.fields)
+
+private theorem sameCtors {c : Cx} {t : Check.Ty} {cs : List Constructor}
+    (known : c.ctorInfo t = .ok cs) : (BodyLimits.ctors c t).map ctorPair = cs := by
+  cases t <;> simp only [Cx.ctorInfo,BodyLimits.ctors] at known ⊢ <;> try contradiction
+  case option => cases known; rfl
+  case def_ =>
+    split at known <;> try contradiction
+    rename_i h
+    cases known
+    rw [h]
+    rfl
+
+/-- All earlier selected bodies are retained in order before the
+current constructor. A retry never drops this prefix from the plan. -/
+private theorem prefixPlan {pre rest : List (Constructor × Nat)} {a : Constructor}
+    {i j : Nat} {retry : ArmPlan} {cs : List Check.Ctor}
+    (split : (cs.map ctorPair).zipIdx j = pre ++ (a,i) :: rest)
+    (earlier : ∀ pair ∈ pre, ∃ v, ctorProbe sc k xs pair = .ok v) :
+    ∃ bodies : List SExpr, ∃ tail,
+      ArmPlan.flat sc k xs retry cs = bodies.foldr (ArmPlan.arm k)
+        (ArmPlan.flat sc k xs retry (⟨a.1,a.2⟩ :: tail)) := by
+  induction pre generalizing cs j with
+  | nil =>
+    cases cs with
+    | nil => contradiction
+    | cons x cs =>
+      simp only [List.map_cons,List.zipIdx_cons,List.nil_append,List.cons.injEq,Prod.mk.injEq] at split
+      obtain ⟨⟨rfl,_⟩,_⟩ := split
+      exact ⟨[],cs,rfl⟩
+  | cons pair pre ih =>
+    cases cs with
+    | nil => contradiction
+    | cons x cs =>
+      simp only [List.map_cons,List.zipIdx_cons,List.cons_append,List.cons.injEq] at split
+      obtain ⟨rfl,later⟩ := split
+      obtain ⟨⟨binds,e⟩,hit⟩ := earlier _ (.head _)
+      obtain ⟨bodies,tail,eq⟩ := ih later (fun y h => earlier y (List.mem_cons_of_mem _ h))
+      have one : ArmPlan.probe sc k xs x = some (.selected,e) := probeSelected.mpr ⟨binds,hit⟩
+      refine ⟨e::bodies,tail,?_⟩
+      rw [ArmPlan.flat,one,List.foldr_cons,eq]
+
+variable {cs : List Constructor} {t : Check.Ty} {s : Span} {a : Constructor} {i : Nat}
+
+private theorem ProbeAt.stepPrefix (visit : ProbeAt (ctorProbe sc k xs) cs.zipIdx (a,i))
+    (known : sc.toCx.ctorInfo t = .ok cs) (flat : flatNames sc.toCx t xs = true) :
+    ∃ bodies : List SExpr, ∃ tail, ArmPlan.plan sc s true t k xs = bodies.foldr (ArmPlan.arm k)
+      (ArmPlan.flat sc k xs (ArmPlan.ordered sc s t k xs) (⟨a.1,a.2⟩ :: tail)) := by
+  obtain ⟨pre,rest,split,prior⟩ := visit
+  rw [← sameCtors known] at split
+  have nonempty : (BodyLimits.ctors sc.toCx t).isEmpty = false := by
+    cases h : BodyLimits.ctors sc.toCx t with
+    | nil => rw [h] at split; simp at split
+    | cons => rfl
+  simp only [ArmPlan.plan,flat,nonempty,Bool.not_true,Bool.or_self,Bool.false_eq_true,↓reduceIte]
+  exact prefixPlan split prior
+
+theorem ProbeAt.stepReaches {binds} (visit : ProbeAt (ctorProbe sc k xs) cs.zipIdx (a,i))
+    (known : sc.toCx.ctorInfo t = .ok cs) (flat : flatNames sc.toCx t xs = true)
+    (hit : ctorProbe sc k xs (a,i) = .ok (binds,body)) :
+    ArmPlan.Reaches (ArmPlan.plan sc s true t k xs) k body := by
+  obtain ⟨bodies,tail,eq⟩ := visit.stepPrefix (s := s) known flat
+  have chosen : ArmPlan.probe sc k xs ⟨a.1,a.2⟩ = some (.selected,body) :=
+    probeSelected.mpr ⟨binds,hit⟩
+  rw [eq,ArmPlan.flat,chosen]
+  clear eq
+  induction bodies with
+  | nil => exact .here
+  | cons _ _ ih => exact .arm ih
+
+/-- The checked step witness identifies a named fuel limit in the
+enclosing plan, even after earlier payload branches were selected. -/
+theorem StepSpent.issue {d : Nat} {state : Check.Ty} {b : Check.St} {loc : Span}
+    (spent : StepSpent sc.toCx k xs cs d t state b loc)
+    (known : sc.toCx.ctorInfo t = .ok cs) (flat : flatNames sc.toCx t xs = true) :
+    ArmPlan.Issue sc t (ArmPlan.plan sc s true t k xs) loc (.limit .bodyFuel) := by
+  obtain ⟨a,i,p,e,pos,visit,hit,_,rfl⟩ := spent
+  have stop : ArmPlan.probe sc k xs ⟨a.1,a.2⟩ = some (.exhausted p.sp,e) :=
+    scannedExhaustion.mpr ⟨p,pos,hit,rfl⟩
+  obtain ⟨bodies,tail,eq⟩ := ProbeAt.stepPrefix (sc := sc) (s := s) visit known flat
+  rw [eq,ArmPlan.flat,stop]
+  clear eq
+  induction bodies with
+  | nil => exact .spent
+  | cons _ _ ih => exact .arm ih
+
+open TypedTLA
+
+/-- A completed refusal resumes the full ordered plan with the
+original budget after the earlier flat bodies. -/
+theorem FirstRefusal.ordered {Φ : FnTyEnv} {Γ : TyEnv} {F : TyEnv → Type} {alg : Alg Φ F}
+    {out : Out Φ F} {pts : List Ty} {msg : String}
+    (failed : FirstRefusal Γ sc.toCx alg out k xs pts cs msg) (paid : msg ≠ exhausted)
+    (known : sc.toCx.ctorInfo t = .ok cs) (flat : flatNames sc.toCx t xs = true) :
+    ∃ bodies : List SExpr, ArmPlan.plan sc s true t k xs =
+      bodies.foldr (ArmPlan.arm k) (ArmPlan.ordered sc s t k xs) := by
+  obtain ⟨pre,name,fs,i,rest,split,prior,refused⟩ := failed
+  have path : ProbeAt (ctorProbe sc k xs) cs.zipIdx ((name,fs),i) := by
+    refine ⟨pre,rest,split,?_⟩
+    rintro ⟨ctor,j⟩ mem
+    obtain ⟨binds,e,_,hit,_⟩ := prior ctor j mem
+    exact ⟨(binds,e),hit⟩
+  obtain ⟨bodies,tail,eq⟩ := path.stepPrefix (sc := sc) (s := s) known flat
+  refine ⟨bodies,?_⟩
+  rw [eq,ArmPlan.flat]
+  rcases (probeRetry (sc := sc) (ctor := ⟨name,fs⟩)).mpr ⟨msg,refused,paid⟩ with h | ⟨e,h⟩
+  all_goals rw [h]
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

@@ -407,9 +407,24 @@ At checkpoint 7 the gate checks a nested alternative after two misses,
 with a later wildcard available. At two units the scanner reports the
 inner span and the translator exhausts its fuel. At three the same
 branch succeeds. The gate audits 128 public results in twenty modules.
-Connecting these results to the enclosing match still requires proving
-agreement on successful probes and ordinary refusals, then following
-the plan through the successful constructor prefix and ordered retry.
+
+## Flat constructor selection and retry
+
+[Probe selection](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordProbeSelection.lean)
+relates the scanner's field tests to the translator's positional and
+named projections. The named case uses the same first field even if
+names repeat. A payload binder succeeds precisely when its path does
+not resolve to a constructor at the field's checked type. `probeSelected`
+recovers the same body. `probeRetry` distinguishes a missing arm or
+nonflat payload from exhausted fuel.
+
+The step plan retains the earlier selected bodies in constructor order.
+`ProbeAt.stepReaches` places the selected action at the original budget.
+`StepSpent.issue` maps exhaustion to `.bodyFuel` at the checked pattern.
+`FirstRefusal.ordered` recovers the original ordered plan after that
+prefix on a completed refusal. Value matches still need the corresponding
+argument for their chain of payload environments. They spend an extra
+unit before flat probing and regain it on retry.
 
 ## Enumeration from the checker
 
