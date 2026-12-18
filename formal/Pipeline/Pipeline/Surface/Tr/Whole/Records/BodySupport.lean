@@ -4,6 +4,10 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots
 open _root_.Surface
 open BodyLimits.Occurrence
 
+/-- Protect an entire specialized namespace or a single name in it.
+The latter lets other names in the same method be recorded normally. -/
+abbrev Reservation := Option (String × Option (Nat × Nat × Nat))
+
 /-- A write is relevant only at its declaration unit and recording
 owner. Ordinary records use none, even inside a named callable. -/
 structure Address where
@@ -11,7 +15,7 @@ structure Address where
   owner : Option String
   span : Span
   expected : Option Check.Ty
-  reserved : Option String := none
+  reserved : Reservation := none
 
 structure Mode where
   cur : Nat
