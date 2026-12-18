@@ -1275,6 +1275,12 @@ unchanged. `SiteWalk.actionsOf` covers the plain paths in action lists.
 The gate compares an ordinary initializer with a cold generic reference
 whose range argument records a binding.
 
+For formula closures, `LocalChecks.liftFn` and `LocalChecks.liftAction`
+follow the parameter checks and the fresh body. The action uses
+`actionBranch` at full checker depth. The gate exercises both bare
+and block-wrapped matches, checks the outer scope after each call,
+and requires failure without the captured local.
+
 `Intrinsic.walk` uses the actual expression trace to open the body
 two checker steps below the call. `Ready.stamp` and `Ready.expected`
 preserve source support through the final type and conversion writes.

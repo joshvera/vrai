@@ -115,5 +115,73 @@ theorem SiteWalk.actionsOf (e key init next state) :
       repeat' first | (intro s x t run; contradiction) | exact SiteWalk.ret _ | split
     · exact atSite (Walks.failure _)
   intro _; exact SiteWalk.ret _
+theorem SiteWalk.withBody {α} {f : M α} {inner : Check.Body} (walk : SiteWalk c sp k f) :
+    SiteWalk c sp k (Check.withBody inner f) := by
+  intro b x z run
+  simp only [Check.withBody,StateT.run_bind,StateT.run_get,StateT.run_modify,
+    pure_bind,StateT.run_pure] at run
+  obtain ⟨⟨_,_⟩,work,last⟩ := bindResult run
+  cases last
+  have inside := walk (BodyHistory.Pass.uncatch work (fun _ => ⟨_,rfl⟩))
+  exact (Alias.replaceBody inner).trans (inside.trans (Alias.replaceBody b.body))
+
+private theorem captures (body) : SiteWalk c sp k (Check.captures body) := by
+  apply atSite
+  apply Walks.query
+  intro b
+  unfold Check.captures
+  lexical_effect
+
+namespace LocalChecks
+variable {ps : List _root_.Surface.Param}
+
+theorem liftFn (checks : LocalChecks c sp k)
+    (params : Good (localSite c sp k.mode) ps)
+    (body : Good (localSite c sp k.mode) e) (state ret what) :
+    SiteWalk c sp k (Check.liftFn ps e state ret what) := by
+  unfold Check.liftFn
+  split
+  · intro _ _ _ run; contradiction
+  apply SiteWalk.bind (captures _)
+  intro caps
+  apply SiteWalk.bind
+  · apply SiteWalk.loop
+    rintro ⟨_,t,_⟩ mem inner
+    apply SiteWalk.bind (checks.ty (d := checkDepth) (by omega) (params _ mem).takeParam_mk)
+    intro _
+    apply SiteWalk.bind (atSite (Walks.expectTy _ _ _))
+    intro _; exact SiteWalk.ret _
+  intro _
+  apply SiteWalk.bind
+  · apply SiteWalk.loop
+    rintro ⟨_,_⟩ _ _
+    exact SiteWalk.ret _
+  intro _
+  apply SiteWalk.withBody
+  apply SiteWalk.bind (checks.value (d := checkDepth) (by omega) body ret)
+  intro _; exact SiteWalk.ret _
+
+theorem liftAction (checks : LocalChecks c sp k)
+    (params : Good (localSite c sp k.mode) ps)
+    (body : Good (localSite c sp k.mode) e) (state) :
+    SiteWalk c sp k (Check.liftAction ps e state) := by
+  unfold Check.liftAction
+  split
+  · apply SiteWalk.bind (captures _)
+    intro caps
+    apply SiteWalk.bind (checks.ty (d := checkDepth) (by omega) (params _ (.head _)).takeParam_mk)
+    intro _
+    apply SiteWalk.bind (atSite (Walks.expectTy _ _ _))
+    intro _
+    apply SiteWalk.bind
+    · apply SiteWalk.loop
+      rintro ⟨_,_⟩ _ _
+      exact SiteWalk.ret _
+    intro _
+    exact SiteWalk.withBody (checks.actionBranch body state)
+  · intro _ _ _ run; contradiction
+
+end LocalChecks
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed
 

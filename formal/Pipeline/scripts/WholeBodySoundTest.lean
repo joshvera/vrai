@@ -3862,6 +3862,30 @@ open BodyHistory.Slots in
   IO.println "Checked pattern writes for generic and plain model action settings"
 
 #eval show IO Unit from do
+  let seed : Check.St := { units := #[default], model := default, record := true }
+  let .ok ((),b) := (Check.bind "outer" .bool).run seed
+    | throw <| IO.userError "could not seed model capture"
+  let arg := TypeExpr.mk (.path ⟨[⟨"Bool",4803,4807⟩],4803,4807⟩ []) ⟨4803,4807⟩
+  let ps : List _root_.Surface.Param := [.mk ⟨"s",4800,4801⟩ arg ⟨4800,4807⟩]
+  let pat := Pattern.mk (.path ⟨[⟨"x",4820,4821⟩],4820,4821⟩) ⟨4820,4821⟩
+  let body : SExpr := .mk (.match_ (.mk (.path ⟨[⟨"s",4816,4817⟩],4816,4817⟩) ⟨4816,4817⟩)
+    [.mk pat (.mk (.path ⟨[⟨"outer",4825,4830⟩],4825,4830⟩) ⟨4825,4830⟩)
+      ⟨4820,4830⟩]) ⟨4810,4832⟩
+  let wrapped : SExpr := .mk (.block (.mk [] body ⟨4809,4833⟩)) ⟨4809,4833⟩
+  for e in [body,wrapped] do
+    for act in [false,true] do
+      let checker := if act then Check.liftAction ps e .bool
+        else Check.liftFn ps e .bool (some .bool) "predicate"
+      let .error _ := checker.run seed
+        | throw <| IO.userError "model closure accepted an absent capture"
+      let .ok ((),z) := checker.run b
+        | throw <| IO.userError s!"capturing model closure failed, action={act}"
+      unless z.patternRoles.get? (none,0,4820,4821) == some (.bool,.binding) &&
+          (z.body.scopes.map (·.map fun (n,t,_) => (n,t))) == [[("outer",.bool)]] do
+        throw <| IO.userError s!"model closure lost the arm binding or leaked its scope, action={act}"
+  IO.println "Checked lifted function and fairness action captures, pattern writes and scope restoration"
+
+#eval show IO Unit from do
   let s : Span := ⟨2111,2115⟩
   let p := Pattern.mk (.path ⟨[⟨"None",s⟩],s⟩) s
   let q := Pattern.mk (.path ⟨[⟨"other",⟨2116,2121⟩⟩],⟨2116,2121⟩⟩) ⟨2116,2121⟩
@@ -4457,6 +4481,10 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.LocalChecks.callable,
   ``BodyStmt.Guard.Observed.LocalChecks.behavior,
   ``BodyStmt.Guard.Observed.SiteWalk.actionsOf,
+  ``BodyStmt.Guard.Observed.LocalChecks.actionBranch,
+  ``BodyStmt.Guard.Observed.SiteWalk.withBody,
+  ``BodyStmt.Guard.Observed.LocalChecks.liftFn,
+  ``BodyStmt.Guard.Observed.LocalChecks.liftAction,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

@@ -143,6 +143,18 @@ private theorem dispatch {e : SExpr} (checks : LocalChecks c sp k) (limit : d+2 
     exact prev.block body children.takeExprKind_block run
   · exact checks.stepReturn limit good run
 
+private theorem Actions.nextBranch (prev : Actions c sp k d ret) (e : SExpr)
+    (good : Good (localSite c sp k.mode) e) :
+    SiteWalk c sp k (Check.stepBranchAt (d+1) e ret) := by
+  rw [Check.stepBranchAt.eq_def]
+  dsimp only
+  split
+  · rename_i b shape
+    have form := good.ofExpr
+    rw [shape] at form
+    exact prev.block b form.takeExprKind_block
+  · exact prev.step e good
+
 private theorem actions (checks : LocalChecks c sp k) (limit : d < checkDepth) (ret) :
     Actions c sp k d ret := by
   induction d with
@@ -154,16 +166,12 @@ private theorem actions (checks : LocalChecks c sp k) (limit : d < checkDepth) (
   | succ d ih =>
     have prev := ih (by omega)
     refine ⟨fun _ good => checks.dispatch limit prev good,
-      fun _ good => checks.actionBlock (by omega) good prev.step,?_⟩
-    intro e good
-    rw [Check.stepBranchAt.eq_def]
-    dsimp only
-    split
-    · rename_i b shape
-      have form := good.ofExpr
-      rw [shape] at form
-      exact prev.block b form.takeExprKind_block
-    · exact prev.step e good
+      fun _ good => checks.actionBlock (by omega) good prev.step,prev.nextBranch⟩
+
+theorem actionBranch {e : SExpr} (checks : LocalChecks c sp k)
+    (good : Good (localSite c sp k.mode) e) (ret) :
+    SiteWalk c sp k (Check.stepBranch e ret) :=
+  (checks.actions (d := checkDepth-1) (by decide) ret).nextBranch e good
 
 theorem actionTail {e : SExpr} (checks : LocalChecks c sp k) (limit : d < checkDepth)
     (good : Good (localSite c sp k.mode) e) (ret) :

@@ -10,7 +10,7 @@ open BodyHistory.RecordingFrame BodyHistory.Slots
 
 variable {c : Cx} {sp : Span} {k : Focus} {d : Nat} {mode : Mode} {b z : St}
 
-private theorem replaceBody (body : Check.Body) :
+theorem replaceBody (body : Check.Body) :
     Carries (policy c sp) (Ready c k) b { b with body := body } := by
   intro start
   refine ⟨⟨⟨start.1.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,start.1.mode⟩,?_⟩,
