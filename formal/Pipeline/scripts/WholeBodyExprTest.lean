@@ -848,6 +848,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantPairs.split,
     ``ConstantRegion.element,
     ``ConstantPairs.element,
+    ``SeedChecks.cons,
+    ``Steps.seedChecks,
     ``Items.order,
     ``Element.surrounding,
     ``Items.translateComponents,

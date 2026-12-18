@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 405
+# F0019 expression induction, #440 checkpoint 406
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,13 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 406, preserve the collection inference order
+
+`Steps.seedChecks` retains the checker interval and common layout
+for each actual element check. The reuse step contributes the cached
+type to the next hint without adding a second slot writer. The gate
+checks 1,265 expression reports with 13 obligations remaining.
 
 ### Checkpoint 405, nested tuples of constant operator trees
 

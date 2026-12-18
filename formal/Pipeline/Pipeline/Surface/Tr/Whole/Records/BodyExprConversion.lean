@@ -462,6 +462,60 @@ theorem ConstantPairs.element {q : BodyLimits.ScanCx} {kind xs}
   exact pairs (y := y) (form.isolate (s := s) (y := y)
     (ls := ls) (rs := rs) (.refl _) cost).1
 
+/-- The actual checks in an inference loop, with the chosen seed
+omitted at its reuse index. Each checked value has the layout of the
+common element type even when the checker joins sibling types. -/
+structure SeedChecks (d : Nat) (ty : Check.Ty) (b : St) (xs : List SExpr) (z : St) : Prop where
+  order : Order b xs z
+  select : ∀ e ∈ xs, ∃ pre post a u w v, xs = pre ++ e :: post ∧
+    Order b pre a ∧ (Check.exprAt d e w).run a = .ok (v,u) ∧
+    Index.Good (Index.extent a) w ∧ LayoutEq v.ty ty ∧ Order u post z
+
+theorem SeedChecks.cons {ty xs} (run : (Check.exprAt d x w).run b = .ok (v,a))
+    (hint : Index.Good (Index.extent b) w) (layout : LayoutEq v.ty ty)
+    (tail : SeedChecks d ty a xs z) : SeedChecks d ty b (x :: xs) z := by
+  refine ⟨.cons run hint tail.order,?_⟩
+  intro e mem
+  rcases List.mem_cons.mp mem with rfl | later
+  · exact ⟨[],xs,_,_,_,_,rfl,.nil,run,hint,layout,tail.order⟩
+  obtain ⟨pre,post,_,_,_,_,rfl,first,checked,good,shape,last⟩ := tail.select e later
+  exact ⟨x :: pre,post,_,_,_,_,rfl,.cons run hint first,checked,good,shape,last⟩
+
+def pendingIndices (pre : Option (Nat × V)) (is : List Nat) : List Nat :=
+  match pre with
+  | none => is
+  | some (i,_) => is.filter (· != i)
+
+/-- A reused seed contributes its cached type to the next hint but
+no second expression check to the slot preservation argument. -/
+theorem Steps.seedChecks {xs pre ty is} (steps : Steps d xs pre ty b is w z)
+    (valid : Index.State (Index.extent b) b) (hint : Index.Good (Index.extent b) w)
+    (seed : Index.Good (Index.extent b) pre) :
+    SeedChecks d ty b ((pendingIndices pre is).map fun i => xs[i]!) z := by
+  induction steps with
+  | nil =>
+    have eq : pendingIndices pre [] = [] := by cases pre <;> rfl
+    rw [eq]
+    exact ⟨.nil,by simp⟩
+  | @check b i is w y a z fresh run shape _ ih =>
+    have eq : pendingIndices pre (i :: is) = i :: pendingIndices pre is := by
+      cases pre with
+      | none => rfl
+      | some row =>
+        obtain ⟨j,p⟩ := row
+        have ne := Ne.symm (fresh j p rfl)
+        simp [pendingIndices,ne]
+    rw [eq,List.map_cons]
+    obtain ⟨le,next,val⟩ := (Index.step d).exprAt _ _ hint (Index.Extent.refl _) valid run
+    exact .cons run hint shape (ih next
+      (Index.Good.some (Index.Good.getD (Index.Bound.more le hint) (Index.Good.val val)))
+      (Index.Bound.more le seed))
+  | reuse hit _ ih =>
+    subst pre
+    simp only [pendingIndices,List.filter_cons,bne_self_eq_false,Bool.false_eq_true,↓reduceIte]
+    have val := Index.Good.second (Index.Good.unsome seed)
+    exact ih valid (Index.Good.some (Index.Good.getD hint (Index.Good.val val))) seed
+
 /-- Keep the checker states of the tuple run. A hint from the
 original list is still allocated after each previous component. -/
 theorem Items.order {xs ws vs} (items : Items d b xs ws z vs)
