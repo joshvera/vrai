@@ -1031,6 +1031,14 @@ theorem endpointFieldInputs {c key d b z v x f g i s t loc}
   obtain ⟨base,idx⟩ := run.value.indexPair
   exact ⟨base.field.field.checked,base.field.checked,idx.checked⟩
 
+/-- Scanning a range length skips the range node itself. The checker still
+records the receiver range and both integer operands. -/
+theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
+    (run : EndpointRun c key (.mk (.method (.mk (.range lo hi closed) sp) f args) s) d b z v) :
+    CheckedValue c (.mk (.range lo hi closed) sp) ∧ CheckedValue c lo ∧ CheckedValue c hi := by
+  have recv := run.value.method
+  exact ⟨recv.checked,recv.rangePair.1.checked,recv.rangePair.2.checked⟩
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -1223,6 +1231,7 @@ theorem endpointFieldInputs {c key d b z v x f g i s t loc}
     ``EndpointRegion.inferredType, ``PatternKnown.narrowed, ``EndpointPatternGap.excludes,
     ``EndpointRegion.matchGap, ``EndpointValue.matchPath, ``endpointMatchInputs, ``endpointScalarArms,
     ``EndpointRegion.receiver, ``EndpointValue.field, ``EndpointValue.fieldPath, ``endpointFieldInputs,
+    ``EndpointValue.method, ``EndpointValue.lengthPath, ``endpointLengthInputs,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
