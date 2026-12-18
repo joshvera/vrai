@@ -1303,6 +1303,14 @@ methods cannot occur in the direct headers. For the direct function
 itself, charging its tail expression distinguishes a checked block
 from a formula body even when the pattern has no resolution site.
 
+`Model.readyAtModel` observes the unit just beyond the file array to
+recover the mode after direct visits and the first queue drain. No
+assignment or checked body can have that home. `Model.modelInterval`
+uses the registry, that mode and the duplicate-free exit order from
+the selected run. Its remaining premise is the walk for
+`Check.lowerModel false`. The interval in `PhaseInputs` stays explicit
+until that walk is proved.
+
 `Intrinsic.walk` uses the actual expression trace to open the body
 two checker steps below the call. `Ready.stamp` and `Ready.expected`
 preserve source support through the final type and conversion writes.

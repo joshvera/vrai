@@ -76,4 +76,45 @@ theorem registryAtModel (ph : Phases w) (selected : BodyLimits.roots c.st = .ok 
     exact .inl fun _ => ⟨checkDepth-1,zero.none ByRole.growsVisit⟩
   · exact .inl fun live => (same (live.1.trans unit)).elim
 
+/-- Observe a unit beyond the source files to recover the ordinary
+checker mode at model entry without reserving a source name. -/
+theorem readyAtModel (ph : Phases w) (selected : BodyLimits.roots c.st = .ok rs)
+    (owner : _root_.Surface.FnItem) : Ready c (modelFocus c 0) ph.defined := by
+  let u := c.st.units.size
+  let key := ordinaryName u default
+  have init : State (key.home 0) w.source := by
+    apply Slots.start w.input rfl
+    intro j bound i _
+    rw [recordingStartOfStable (w := w) (resolvedInputStability w)] at bound
+    have off : ¬ (key.home j).live := fun live => (Nat.ne_of_lt bound) live.1
+    apply HeaderSites.Budget.item (owner := owner)
+    constructor <;> intro live <;> exact (off live).elim
+  have declared := BodyLayout.ConstantRows.setupAway ph init (by
+    intro name row x found value
+    have lt := (BodyLayout.ConstantRows.assignmentItem ph found value).1
+    exact .inr fun live => (Nat.ne_of_lt lt live.1).elim)
+  have all := w.completed
+  rw [ph.visits] at all
+  obtain ⟨direct,queued⟩ := List.forall_mem_append.mp (List.forall_mem_append.mp all).1
+  have early := BodyRecords.resolutionDirect ph declared (by
+    intro j mem start
+    have line := directLine ph (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem
+    exact BodyRecords.resolutionInactive (direct j mem) start (.inl (Nat.ne_of_lt line.unit)))
+  have mode := (BodyRecords.resolutionDrain ph.first queued early).1.mode
+  refine ⟨Want.resumeSources (Tables.inactive _ ?_) mode,backedOfReady (Sites.Ready.model ph)⟩
+  intro j live
+  have bad : none = some c.key := live.2
+  contradiction
+
+theorem modelInterval (ph : Phases w) (selected : BodyLimits.roots c.st = .ok rs)
+    (mem : v ∈ w.visits) (hit : blockAt v = some q) (unit : c.unit = home v.job)
+    (cost : ByRole.Cost sp (bodySites q.item) 1 .pattern)
+    (lower : Walk c sp 0 (Check.lowerModel false)) :
+    Interval c sp ph.defined ph.lowered := by
+  have exit := (Pass.logs ph).2.1.unique
+    (Pass.unique (BodyLimits.roots_distinctDeclarations selected))
+  have registry := registryAtModel ph selected mem hit unit cost
+  exact ((Walk.inUnit (j := 0) lower).steps ph.model exit.order registry
+    (readyAtModel ph selected q.item)).2
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed.Model

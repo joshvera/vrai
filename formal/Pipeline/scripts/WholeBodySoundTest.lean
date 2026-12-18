@@ -4531,6 +4531,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Model.fairness,
   ``BodyStmt.Guard.Observed.Model.fair,
   ``BodyStmt.Guard.Observed.Model.registryAtModel,
+  ``BodyStmt.Guard.Observed.Model.readyAtModel,
+  ``BodyStmt.Guard.Observed.Model.modelInterval,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
