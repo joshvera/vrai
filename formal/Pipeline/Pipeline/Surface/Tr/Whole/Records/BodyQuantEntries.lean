@@ -187,7 +187,15 @@ theorem mapEntryInside {e : SExpr} {post : St} {w : Option Check.Ty} {out : St} 
     (site : BodyLayout.InsideValue (if key then s else m) (if key then m else u)
       (if key then x else y) e post) :
     BodyLayout.InsideValue b out (.mk (.map (pre ++ (x,y)::rest)) sp) e post := by
-  refine ⟨fun _ => entryCostAt key site.cost,?_⟩
+  obtain ⟨_,_,_,full⟩ := visit.continuation
+  obtain ⟨_,_,checked,exit⟩ := BodyLayout.expressionInterval full
+  rw [visit.body] at checked
+  cases checked
+  have tail := ((pairsSafe _ _ _).progress (b := true) last).during.trans exit
+  refine ⟨site.later.trans ?_,fun _ => entryCostAt key site.cost,?_⟩
+  · cases key with
+    | false => exact tail
+    | true => exact (((BodyHistory.Pass.step d).exprAt _ _).progress (b := true) right).during.trans tail
   intro mode n k start active room
   cases n with
   | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
@@ -468,7 +476,17 @@ theorem setDescendantInside {e : SExpr} {post : St} {w : Option Check.Ty} {a out
   have paid : ∀ j, Cost e.sp (walk j (.expr x)) 1 := by
     cases check with
     | reused _ _ _ site | fresh _ site => exact site.2.cost
-  refine ⟨fun _ => elementCostAt hit paid,?_⟩
+  obtain ⟨_,_,_,full⟩ := visit.continuation
+  obtain ⟨_,_,checked,exit⟩ := BodyLayout.expressionInterval full
+  rw [visit.body] at checked
+  cases checked
+  refine ⟨?_,fun _ => elementCostAt hit paid,?_⟩
+  · apply BodyHistory.Pass.During.trans _ exit
+    cases check with
+    | reused _ _ _ site =>
+      exact site.2.later.trans ((elementsSafe _ _ _ _ _).progress (b := true) loop).during
+    | fresh _ site =>
+      exact site.2.later.trans ((elementsSafe _ _ _ _ _).progress (b := true) last).during
   intro mode n k start active room
   cases n with
   | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction

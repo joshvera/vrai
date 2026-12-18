@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSteps
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingPatterns
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingDomains
 
 /-! F0019, #440. Close the recursive action calls at one recording
@@ -13,15 +13,13 @@ job's unit, instance key and synthetic flag throughout this recursion. -/
 structure BlockCalls (policy : Policy) (k : Focus) (n : Nat) : Prop where
   expr : ∀ d, d ≤ n → ∀ e w, Good k e → Walks policy k (Check.exprAt d e w)
   ty : ∀ d, d ≤ n → ∀ a, Good k a → Walks policy k (Check.tyAt d a)
-  bind : ∀ d, d ≤ n → ∀ p t o, Walks policy k (Check.letPatternAt d p t o)
-  pat : ∀ d, d+1 < n → ∀ p t, Walks policy k (Check.patternAt d p t none)
   probe : ∀ d, d+1 < n → ∀ e, Good k e → Walks policy k (Check.actionCallAt d e)
 
 variable {policy : Policy} {r : Address} {k : Focus} {n d : Nat}
 
-theorem BlockCalls.binding (calls : BlockCalls policy k n) (le : d ≤ n) :
+theorem BlockCalls.binding (calls : BlockCalls policy k n) (ok : Passive policy) (le : d ≤ n) :
     ∀ s, Good k s → Walks policy k (BodyStmt.binding d s) :=
-  fun _ src => Walks.binding src (calls.ty d le) (calls.expr d le) (calls.bind d le)
+  fun _ src => Walks.binding src (calls.ty d le) (calls.expr d le) (Walks.letPatternAt ok d)
 
 theorem BlockCalls.value (calls : BlockCalls policy k n) (ok : Passive policy) (le : d ≤ n)
     (b : _root_.Surface.Block) (w) (src : Good k b) :
@@ -29,17 +27,18 @@ theorem BlockCalls.value (calls : BlockCalls policy k n) (ok : Passive policy) (
   cases d with
   | zero => rw [Check.blockAt.eq_def]; exact Walks.failure _
   | succ d =>
-    exact Walks.blockAt ok src (calls.binding (by omega))
+    exact Walks.blockAt ok src (calls.binding ok (by omega))
       (fun e => calls.expr d (by omega) e w)
 
-theorem BlockCalls.statement (calls : BlockCalls policy k n) (ok : Passive policy) (lt : d < n)
+theorem BlockCalls.statement (calls : BlockCalls policy k n) (ok : Passive policy)
+    (pat : ∀ i, i+1 < n → ∀ p t, Walks policy k (Check.patternAt i p t none)) (lt : d < n)
     (s : SStmt) (src : Good k s) : Walks policy k (Check.stepStmtAt d s) := by
   cases d with
   | zero => rw [Check.stepStmtAt.eq_def]; exact Walks.failure _
   | succ d =>
     have le : d ≤ n := by omega
     exact Walks.stepStmtAt ok src (calls.ty d le) (calls.expr d le) (calls.probe d lt)
-      (calls.bind d le) (calls.pat d lt)
+      (Walks.letPatternAt ok d) (pat d lt)
 
 theorem BlockCalls.domain (calls : BlockCalls policy k n) (le : d ≤ n)
     (e : SExpr) (w seq) (src : Good k e) :
@@ -47,6 +46,15 @@ theorem BlockCalls.domain (calls : BlockCalls policy k n) (le : d ≤ n)
   cases d with
   | zero => rw [Check.valueDomainAt.eq_def]; exact Walks.failure _
   | succ d => exact Walks.valueDomainAt (calls.expr d (by omega) _ _ src)
+
+/-- The child of a tuple binder is a let pattern. Thus the only
+recursive inputs needed at depth d are expressions and types. -/
+theorem Walks.checkedDomains {bs : List SBinder} {seq : Bool} (ok : Passive policy)
+    (src : Good k bs)
+    (expr : ∀ e, Good k e → Walks policy k (Check.exprAt d e none))
+    (ty : ∀ a, Good k a → Walks policy k (Check.tyAt d a)) :
+    Walks policy k (Check.bindersAt (d+2) bs seq) :=
+  Walks.binderDomains ok src expr ty (fun p t => Walks.letPatternAt ok (d+1) p t .none)
 
 /-- At depth one the empty binder list can still succeed. Apply the
 loop rule and discharge its zero-depth calls only if reached. -/
@@ -57,20 +65,21 @@ theorem BlockCalls.binders (calls : BlockCalls policy k n) (ok : Passive policy)
   | 0 => rw [Check.bindersAt.eq_def]; exact Walks.failure _
   | 1 =>
     refine Walks.bindersAt ok src (fun e => calls.domain (by omega) e none seq)
-      ?_ (fun p t => calls.bind 0 (by omega) p t .none)
+      ?_ (fun p t => Walks.letPatternAt ok 0 p t .none)
     intro a _
     rw [Check.domainWantAt.eq_def]
     exact Walks.failure _
   | d+2 =>
-    exact Walks.binderDomains ok src (fun e => calls.expr d (by omega) e none)
-      (calls.ty d (by omega)) (fun p t => calls.bind (d+1) (by omega) p t .none)
+    exact Walks.checkedDomains ok src (fun e => calls.expr d (by omega) e none)
+      (calls.ty d (by omega))
 
 private structure Actions (policy : Policy) (k : Focus) (d : Nat) (ret : Check.Ty) : Prop where
   step : ∀ e, Good k e → Walks policy k (Check.stepAt d e ret)
   block : ∀ b, Good k b → Walks policy k (Check.stepBlockAt d b ret)
   branch : ∀ e, Good k e → Walks policy k (Check.stepBranchAt d e ret)
 
-private theorem actions (calls : BlockCalls policy k n) (ok : Passive policy) (lt : d < n)
+private theorem actions (calls : BlockCalls policy k n) (ok : Passive policy)
+    (pat : ∀ i, i+1 < n → ∀ p t, Walks policy k (Check.patternAt i p t none)) (lt : d < n)
     (ret : Check.Ty) : Actions policy k d ret := by
   induction d with
   | zero =>
@@ -85,25 +94,27 @@ private theorem actions (calls : BlockCalls policy k n) (ok : Passive policy) (l
     · intro e src
       exact Walks.stepAt ok src (calls.expr d le)
         (fun a => calls.domain le a none false) (fun bs => calls.binders ok le bs false)
-        (fun b => calls.value ok le b (some ret)) (calls.pat d lt) (calls.probe d lt)
+        (fun b => calls.value ok le b (some ret)) (pat d lt) (calls.probe d lt)
         prev.block prev.branch
     · intro b src
-      exact Walks.stepBlockAt ok src (calls.statement ok (by omega)) prev.step
+      exact Walks.stepBlockAt ok src (calls.statement ok pat (by omega)) prev.step
     · intro e src
       exact Walks.stepBranchAt src prev.step prev.block
 
 /-- One family of child calls gives the block rule for all jobs,
 including the full-depth Result loop and nested action dispatch. -/
 theorem Blocks.ofCalls (ok : Passive policy)
+    (pat : ∀ j key i, i+1 < checkDepth → ∀ p t,
+      Walks policy ⟨r,localMode j key⟩ (Check.patternAt i p t none))
     (calls : ∀ j key, BlockCalls policy ⟨r,localMode j key⟩ checkDepth) :
     Blocks policy r := by
   apply Blocks.ofStatements ok
   · intro j key
-    exact (calls j key).statement ok (by decide)
+    exact (calls j key).statement ok (pat j key) (by decide)
   · intro j key e ret
-    exact (actions (d := checkDepth-1) (calls j key) ok (by decide) ret).step e
+    exact (actions (d := checkDepth-1) (calls j key) ok (pat j key) (by decide) ret).step e
   · intro j key d depth
-    exact (calls j key).binding (by omega)
+    exact (calls j key).binding ok (by omega)
   · intro j key d depth
     exact (calls j key).expr d (by omega)
 

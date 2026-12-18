@@ -1408,10 +1408,9 @@ theorem ordinaryFromBodies (st : Check.St)
       BodyExpr.OrdinaryFrame BodyExpr.ordinaryWant st := by
   apply ordinaryFrames
   intro u sp
-  exact Rules.ofBodies BodyExpr.Ordinary.passive
-    (BodyExpr.Ordinary.pairValues (a := ⟨u,none,sp,none,none⟩) rfl)
-    (bounds u sp) (assign u sp)
-    (Blocks.ofCalls BodyExpr.Ordinary.passive (children u sp)) (model u sp)
+  have values := BodyExpr.Ordinary.pairValues (a := ⟨u,none,sp,none,none⟩) rfl
+  exact Rules.ofBodies BodyExpr.Ordinary.passive values (bounds u sp) (assign u sp)
+    (Blocks.ofChildren BodyExpr.Ordinary.passive values (bounds u sp) (children u sp)) (model u sp)
 
 /-- The constant value at the protected ordinary address itself must
 rule out the signature premise, even if its type is disjoint. -/
@@ -1491,13 +1490,12 @@ theorem anyArmsFromDomains {u n d : Nat} {sp : Span} {bs : List SBinder}
     let walk := fun {α : Type} (f : Check.M α) => Walks (typePolicy u sp) k f
     (∀ e, Good k e → walk (Check.exprAt d e none)) →
     (∀ a, Good k a → walk (Check.tyAt d a)) →
-    (∀ p a, walk (Check.letPatternAt (d+1) p a .none)) →
     (∀ e, Good k e → walk (Check.stepAt (d+1) e ret)) →
     (∀ b, Good k b → walk (Check.stepBlockAt (d+1) b ret)) →
     ordinarySlot u sp t = ordinarySlot u sp s := by
-  intro k walk expr ty tuple step block
+  intro k walk expr ty step block
   exact anyArmsBeforeWrite room start run
-    (fun src => Walks.binderDomains (typePassive u sp) src expr ty tuple) step block
+    (fun src => Walks.checkedDomains (typePassive u sp) src expr ty) step block
 
 /-- A pattern and a value may share their span in either recording
 mode. A note can set the clash flag without touching the value. -/
@@ -1542,13 +1540,12 @@ theorem chooseInterval {k : Focus} {d : Nat} {sp : Span} {bs : List SBinder}
     (src : Good k (_root_.Surface.Expr.mk (.quant .choose bs body) sp))
     (expr : ∀ e, Good k e → Walks (wantPolicy k.key) k (Check.exprAt d e none))
     (ty : ∀ a, Good k a → Walks (wantPolicy k.key) k (Check.tyAt d a))
-    (tuple : ∀ p a, Walks (wantPolicy k.key) k (Check.letPatternAt (d+1) p a .none))
     (predicate : Good k body →
       Walks (wantPolicy k.key) k (Check.blockAt (d+2) body (some .bool)))
     (run : (Check.exprAt (d+5) (.mk (.quant .choose bs body) sp) (some .nat)).run s = .ok (v,t)) :
     wantSlot k.key t = wantSlot k.key s := by
   have parts : Good k bs ∧ Good k body := src.ofMk
-  have binders := Walks.binderDomains (seq := false) (wantPassive k.key) parts.1 expr ty tuple
+  have binders := Walks.checkedDomains (seq := false) (wantPassive k.key) parts.1 expr ty
   have check := Walks.quantBody (q := .choose) (sp := sp) (want := some .nat)
     (wantPassive k.key) binders (predicate parts.2)
   exact wantFrame (Walks.exprAt (wantValues k.key) src check run start).2
@@ -2821,6 +2818,41 @@ guarded branch. The duplicate must take it. -/
   IO.println "Verified action call and value fallback recordings"
 
 #eval show IO Unit from do
+  let site : Span := ⟨1,9⟩
+  let base := { ctx.st with
+    units := #[default], record := true, cur := 0, patTy := ∅
+    tyAt := ctx.st.tyAt.insert (0,1,9) .int, wantAt := ctx.st.wantAt.insert (0,1,9) .nat }
+  let ty := Check.Ty.tuple [.option .int,.bool]
+  let (_,start) ← IO.ofExcept (((Check.bind "xs" (.set ty)).run base).mapError (·.msg))
+  let name : _root_.Surface.Pattern := .mk (.path ⟨[⟨"None",2,6⟩],⟨2,6⟩⟩) ⟨2,6⟩
+  let pair : _root_.Surface.Pattern := .mk (.tuple [name,.mk .wild ⟨7,8⟩]) site
+  let input : SExpr := .mk (.path ⟨[⟨"xs",13,15⟩],⟨13,15⟩⟩) ⟨13,15⟩
+  let binder : SBinder := .mk pair (.in_ input) ⟨1,15⟩
+  let (_,bound) ← IO.ofExcept (((Check.bindersAt 16 [binder] false).run start).mapError (·.msg))
+  let (_,tested) ← IO.ofExcept (((Check.patternAt 16 pair ty none).run start).mapError (·.msg))
+  unless (BodyBindings.visible bound "None").map Prod.fst == some (.option .int) &&
+      (BodyBindings.visible tested "None").isNone && bound.patTy.get? (0,1,9) == some ty &&
+      bound.tyAt.get? (0,1,9) == some .int && bound.wantAt.get? (0,1,9) == some .nat do
+    throw (IO.userError "the tuple binder must bind None, preserve the value, and differ from a guard")
+  IO.println "Verified tuple binder and constructor guard recordings"
+
+#eval show IO Unit from do
+  let boolTy := _root_.Surface.TypeExpr.mk (.path ⟨[⟨"Bool",34,38⟩],⟨34,38⟩⟩ []) ⟨34,38⟩
+  let alias := _root_.Surface.TypeExpr.mk (.path ⟨[⟨"Option",27,33⟩],⟨27,33⟩⟩ [boolTy]) ⟨27,39⟩
+  let base := { ctx.st with
+    units := #[default,default], record := true, cur := 0, within := some "job", inMono := true
+    names := ctx.st.names.insert "Opt" (.alias alias 1), aliasTys := ∅
+    wantAt := ctx.st.wantAt.insert (0,1,10) .nat }
+  let path : _root_.Surface.Path := ⟨[⟨"Opt",1,4⟩,⟨"None",6,10⟩],⟨1,10⟩⟩
+  let (_,last) ← IO.ofExcept (((Check.patternAt 32 (.mk (.path path) path.span)
+    (.option .bool) none).run base).mapError (·.msg))
+  unless last.aliasTys.get? "Opt" == some (.option .bool) && last.cur == 0 &&
+      last.within == some "job" && last.inMono && last.wantAt.get? (0,1,10) == some .nat &&
+      (BodyBindings.visible last "None").isNone do
+    throw (IO.userError "the qualified guard must resolve the alias and restore the caller")
+  IO.println "Verified qualified guard alias recordings"
+
+#eval show IO Unit from do
   let base := { ctx.st with units := #[default], record := true, cur := 0, patTy := ∅, resAt := ∅ }
   let (_,start) ← IO.ofExcept (((Check.bind "x" (.set .int)).run base).mapError (·.msg))
   let read := fun (name : String) (s : Span) => _root_.Surface.Expr.mk (.path ⟨[⟨name,s⟩],s⟩) s
@@ -3310,6 +3342,12 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.Walks.notePat, ``BodyHistory.RecordingFrame.Walks.domainWantAt,
     ``BodyHistory.RecordingFrame.Walks.bindersAt, ``BodyHistory.RecordingFrame.Walks.namesAt,
     ``BodyHistory.RecordingFrame.Walks.binderDomains, ``anyArmsFromDomains, ``patternAtValue,
+    ``BodyHistory.RecordingFrame.Walks.query, ``BodyHistory.RecordingFrame.Walks.structFields,
+    ``BodyHistory.RecordingFrame.Walks.structPattern, ``BodyHistory.RecordingFrame.Walks.letPatternAt,
+    ``BodyHistory.RecordingFrame.Walks.checkedDomains,
+    ``BodyHistory.RecordingFrame.Walks.extend, ``BodyHistory.RecordingFrame.Walks.fromEmpty,
+    ``BodyHistory.RecordingFrame.Walks.resolveCtorAt, ``BodyHistory.RecordingFrame.Walks.patternAt,
+    ``BodyHistory.RecordingFrame.Walks.guardPattern, ``BodyHistory.RecordingFrame.Blocks.ofChildren,
     ``BodyHistory.RecordingFrame.Walks.quantBody, ``BodyHistory.RecordingFrame.Walks.comprehension,
     ``chooseInterval, ``filteredSetInterval,
     ``BodyHistory.RecordingFrame.Walks.mapOfAt, ``mapBeforeWrite,

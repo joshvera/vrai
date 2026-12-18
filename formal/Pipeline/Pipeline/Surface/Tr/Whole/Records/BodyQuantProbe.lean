@@ -228,10 +228,14 @@ open BodyLayout (InsideValue)
 open BodyLayout.Operand (Pair Proper)
 local notation "walk" => BodyLimits.Occurrence.visit
 
+private theorem afterExpr {e : SExpr} {w : Option Check.Ty}
+    (run : (Check.exprAt d e w).run before = .ok (x,m)) : Pass.During before m :=
+  (((Pass.step d).exprAt _ _).progress (b := true) run).during
+
 /-- Follow the left operand's actual interval. The domain may run
 before or after it, but the occurrence walk stays in source order. -/
 private theorem leftThrough {a z post : St} {e : SExpr}
-    (site : InsideValue a z l e post)
+    (site : InsideValue a z l e post) (suffix : Pass.During z after)
     (pre : ∀ {q : Focus}, Good q r → State q before → State q a)
     (flag : before.record = true → a.record = true)
     (later : ∀ {q : Focus}, Good q r → State q z → State q after) :
@@ -241,7 +245,7 @@ private theorem leftThrough {a z post : St} {e : SExpr}
   have cost : ∀ n, Cost e.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
     fun n => Cost.seq (site.cost n) growsVisit
   obtain ⟨whole,proper⟩ := pair.enclose (x := e) cost
-  refine ⟨⟨whole,?_⟩,proper⟩
+  refine ⟨⟨site.later.trans suffix,whole,?_⟩,proper⟩
   intro mode n k h active room
   cases n with
   | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
@@ -259,17 +263,20 @@ private theorem ProbeOrder.leftInside
       Proper (.mk (.binary .in_ l r) sp) l := by
   cases order with
   | literal _ left width right =>
-    refine leftThrough (.intrinsic left) (fun _ => id) id ?_
+    refine leftThrough (.intrinsic left) (.trans ?_ (afterExpr right)) (fun _ => id) id ?_
+    · rcases literalProbe width with ⟨_,_,rfl⟩ | ⟨_,_,_,meet⟩
+      · exact .refl _
+      · exact ((Pass.Safe.expectedV _ _ _).progress (b := true) meet).during
     intro q good held
     refine ((Slots.step d).exprAt _ _ good ?_ right).1
     rcases literalProbe width with ⟨_,_,rfl⟩ | ⟨_,_,_,meet⟩
     · exact held
     · exact (Slots.Safe.expectedInt _ _ held meet).1
   | infer _ test left right =>
-    exact leftThrough (.here left) (fun _ h => (Slots.Safe.needsContext _ h test).1)
+    exact leftThrough (.here left) (afterExpr right) (fun _ h => (Slots.Safe.needsContext _ h test).1)
       (contextRecord test) (fun good h => ((Slots.step d).exprAt _ _ good h right).1)
   | known _ test right _ left =>
-    exact leftThrough (.here left) (fun good h => ((Slots.step d).exprAt _ _ good
+    exact leftThrough (.here left) (.refl _) (fun good h => ((Slots.step d).exprAt _ _ good
       (Slots.Safe.needsContext _ h test).1 right).1)
       (fun h => exprRecord right (contextRecord test h)) (fun _ => id)
 
@@ -284,7 +291,10 @@ private theorem ProbeOrder.rightInside {e : SExpr} {post : St}
   have cost : ∀ n, Cost e.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
     fun n => Cost.seq growsVisit (site.cost n)
   obtain ⟨whole,proper⟩ := pair.enclose (x := e) cost
-  refine ⟨⟨whole,?_⟩,proper⟩
+  refine ⟨⟨site.later.trans ?_,whole,?_⟩,proper⟩
+  · cases order with
+    | literal | infer => exact .refl _
+    | known _ _ _ _ left => exact afterExpr left
   intro mode n k h active room
   cases n with
   | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
@@ -378,6 +388,7 @@ theorem ProbeOrder.literalArgument {v : V} {z : St} {j : Nat}
   have applyLeft {a out : St} {i target val}
       (left : (Check.exprAt i l target).run a = .ok (val,out))
       (ty : Front.lay cx.st Front.layDepth val.ty = some τ)
+      (suffix : Pass.During out after)
       (pre : ∀ {q : Focus}, Good q r → State q before → State q a)
       (flag : before.record = true → a.record = true)
       (later : ∀ {q : Focus}, Good q r → State q out → State q after) :
@@ -386,7 +397,7 @@ theorem ProbeOrder.literalArgument {v : V} {z : St} {j : Nat}
     apply op.atCaller rfl
     apply tree.input op rfl
     intro e post site
-    obtain ⟨inside,proper⟩ := leftThrough (sp := sp) site pre flag later
+    obtain ⟨inside,proper⟩ := leftThrough (sp := sp) site suffix pre flag later
     exact keep (BodyLayout.Operand.wrap ⟨_,.inl run⟩ visit.body inside proper)
   cases order with
   | literal _ left width right =>
@@ -398,13 +409,13 @@ theorem ProbeOrder.literalArgument {v : V} {z : St} {j : Nat}
       exact meet
     obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr full
     have actual := (BodyExpr.compatibleLayout ((BodyExpr.expectedResult meet).1 _ rfl)).symm.trans layout
-    exact applyLeft full (trace.expectedLayout.trans actual) (fun _ => id) id
+    exact applyLeft full (trace.expectedLayout.trans actual) (afterExpr right) (fun _ => id) id
       (fun good h => ((Slots.step d).exprAt _ _ good h right).1)
   | infer _ test left right =>
-    exact applyLeft left layout (fun _ h => (Slots.Safe.needsContext _ h test).1)
+    exact applyLeft left layout (afterExpr right) (fun _ h => (Slots.Safe.needsContext _ h test).1)
       (contextRecord test) (fun good h => ((Slots.step d).exprAt _ _ good h right).1)
   | known _ test right _ left =>
-    exact applyLeft left layout (fun good h => ((Slots.step d).exprAt _ _ good
+    exact applyLeft left layout (.refl _) (fun good h => ((Slots.step d).exprAt _ _ good
       (Slots.Safe.needsContext _ h test).1 right).1)
       (fun h => exprRecord right (contextRecord test h)) (fun _ => id)
 
