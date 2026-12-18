@@ -1784,6 +1784,33 @@ private def start : Check.St := { units := #[default], model := default, record 
         own.ty == .option .nat && { cx with st := replayed }.resAtRec 0 p.span == some (.fn key) do
       throw <| IO.userError s!"lost option-hinted function dispatch for {key}"
 
+-- The qualified constructor may get its option from an alias. Exercise
+-- both the first lookup and the cached one against a different sibling.
+#eval show IO Unit from do
+  let nat := TypeExpr.mk (.path ⟨[⟨"Nat",⟨40,43⟩⟩],⟨40,43⟩⟩ []) ⟨40,43⟩
+  let target := TypeExpr.mk (.path ⟨[⟨"Option",⟨33,39⟩⟩],⟨33,39⟩⟩ [nat]) ⟨33,44⟩
+  let p : _root_.Surface.Path := ⟨[⟨"Option",⟨12,18⟩⟩,⟨"Some",⟨20,24⟩⟩],⟨12,24⟩⟩
+  let l := Expr.mk (.call (.mk (.path ⟨[⟨"Some",⟨1,5⟩⟩],⟨1,5⟩⟩) ⟨1,5⟩)
+    [.mk none (.mk (.int 0) ⟨6,7⟩)]) ⟨1,8⟩
+  let arg := Expr.mk (.int 1) ⟨25,26⟩
+  let r := Expr.mk (.call (.mk (.path p) p.span) [.mk none arg]) ⟨12,27⟩
+  let e := Expr.mk (.binary .eq l r) ⟨1,27⟩
+  let cold := { start with names := start.names.insert "Option" (.alias target 0) }
+  for b in [cold, { cold with aliasTys := cold.aliasTys.insert "Option" (.option .nat) }] do
+    let (v,st) ← IO.ofExcept (((Check.expr e none).run b).mapError (·.msg))
+    let (own,replayed) ← IO.ofExcept (((Check.expr r (some (.option .nat))).run b).mapError (·.msg))
+    unless v.ty == .bool && own.ty == .option .nat do
+      throw <| IO.userError "wrong result checking equality with a qualified option constructor"
+    for state in [st,replayed] do
+      let cx : Cx := { st := state, unit := 0, fn := "alias" }
+      unless state.aliasTys.get? "Option" == some (.option .nat) &&
+          cx.resAtRec 0 p.span == some (.ctor (.option .nat) 1) &&
+          cx.tyAtRec 0 arg.sp == some .nat && cx.tyAtRec 0 r.sp == some (.option .nat) &&
+          (cx.wantAtRec 0 r.sp).isNone do
+        throw <| IO.userError "option alias replay changed the constructor, payload or conversion"
+    let term ← IO.ofExcept (tr 12 .empty (fun _ => none) { st, unit := 0, fn := "alias" } e)
+    unless term.ty == .bool do throw <| IO.userError "option alias equality lost its Boolean layout"
+
 private def pair (op : BinaryOp) (left right : ExprKind) : Expr :=
   .mk (.binary op (.mk left ⟨1,4⟩) (.mk right ⟨7,10⟩)) ⟨1,10⟩
 

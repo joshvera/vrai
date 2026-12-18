@@ -4653,8 +4653,9 @@ theorem bareLookup {p : _root_.Surface.Path} {i hit} {xid : Ident}
       Bool.or_true,↓reduceIte] at run
     contradiction
 
-/-- Qualification for a Some spelling can reach an installed function.
-Both option hints skip inference and go straight to the same signature. -/
+/-- A Some spelling can reach an installed function or a constructor.
+Only a cold qualified alias can supply a result whose indices have
+not already been established at entry. -/
 theorem installedCall {p : _root_.Surface.Path} {sp args elem}
     (run : (Check.callExprAt (d+1) (.mk (.path p) sp) args (some (.option elem)) s).run b =
       .ok (v,z))
@@ -4662,6 +4663,7 @@ theorem installedCall {p : _root_.Surface.Path} {sp args elem}
     (need : Check.needsCoerce v.ty (.option elem) = true)
     (valid : Index.State (Index.extent b) b) :
     (∃ key, (Check.qualify p).run b = .ok (key,b) ∧ b.callables.contains key = false ∧
+        ColdAlias b p ∧ ¬ Index.Good (Index.extent b) v.ty ∧
         ∀ i xid, Check.scopedPath.go b b.cur p.segments = (i,[xid]) → xid.text ≠ "Some") ∨
     (Index.Good (Index.extent b) v.ty ∧ ∀ elem',
       (Check.callExprAt (d+1) (.mk (.path p) sp) args (some (.option elem')) s).run b =
@@ -4711,7 +4713,31 @@ theorem installedCall {p : _root_.Surface.Path} {sp args elem}
       cases ret
       rw [Check.needsCoerce.eq_def,beq_self_eq_true] at need
       contradiction
-    exact .inl ⟨_,qual,found,fun _ _ scope name => bareLookup (optionLookup pick diff) scope name⟩
+    have bare := optionLookup pick diff
+    by_cases good : Index.Good (Index.extent b) v.ty
+    · exact .inr ⟨good,replay⟩
+    have changed : next ≠ b := by
+      rintro rfl
+      cases hit with
+      | none =>
+        have absent : next.callables.get? key = none := by
+          rw [Std.HashMap.contains_eq_isSome_getElem?] at found
+          rw [Std.HashMap.get?_eq_getElem?]
+          simpa using found
+        simp only [StateT.run_bind,StateT.run_get,pure_bind,absent] at tail
+        contradiction
+      | some pair =>
+        obtain ⟨ty,i⟩ := pair
+        dsimp only at tail
+        obtain ⟨_,_,_,rows⟩ := bindRun tail
+        obtain ⟨_,_,_,note⟩ := bindRun rows
+        obtain ⟨_,_,_,ret⟩ := bindRun note
+        cases ret
+        have hit := ((Index.step d).resolveCtorAt p none Index.Good.none
+          (Index.Extent.refl _) valid bare).2.2
+        exact good (Index.Good.first (Index.Good.unsome hit))
+    exact .inl ⟨_,qual,found,lookupChange bare changed,good,
+      fun _ _ scope name => bareLookup bare scope name⟩
   | true =>
     right
     rw [found] at body
@@ -4777,9 +4803,9 @@ theorem pendingSibling {left q j k}
         rw [Check.exprBodyAt.eq_def] at body
         exact checkedBlockExit body
 
-/-- A hint-dependent Some can be an ordinary function. Use the exact
-option return type as a fresh hint. This reconstructs a full check with
-the original inner exit, including the original resolution write. -/
+/-- Use the exact option result as a fresh hint for either dispatch.
+This reconstructs a full check with the original inner exit, including
+the original resolution write, whenever the result is indexed at entry. -/
 theorem shadowReplay {t}
     (pending : PendingSibling t x.k)
     (inner : (Check.exprInnerAt (d-1) x (some t)).run b = .ok (v,z))
@@ -4787,6 +4813,7 @@ theorem shadowReplay {t}
     (valid : Index.State (Index.extent b) b) :
     (∀ p sp args pos, x = .mk (.call (.mk (.path p) sp) args) pos →
       ∃ key, (Check.qualify p).run b = .ok (key,b) ∧ b.callables.contains key = false ∧
+        ColdAlias b p ∧ ¬ Index.Good (Index.extent b) v.ty ∧
         ∀ i xid, Check.scopedPath.go b b.cur p.segments = (i,[xid]) → xid.text ≠ "Some") ∨
     (Index.Good (Index.extent b) v.ty ∧
       (Check.exprAt d x (some v.ty)).run b = .ok (v,z)) := by
@@ -4888,6 +4915,7 @@ inductive ComparisonRest (q : BodyLimits.ScanCx) (d : Nat) (b : St) (w : Option 
       (pending : PendingSibling (Check.siblingTy lv.ty) r.k)
       (missing : ∀ p sp args pos, r = .mk (.call (.mk (.path p) sp) args) pos →
         ∃ key, (Check.qualify p).run u = .ok (key,u) ∧ u.callables.contains key = false ∧
+          ColdAlias u p ∧ ¬ Index.Good (Index.extent u) rv.ty ∧
           ∀ i xid, Check.scopedPath.go u u.cur p.segments = (i,[xid]) → xid.text ≠ "Some")
       (left : PairInput q d b (.mk (.binary op l r) s) w v z l r i l lv)
       (edge : PairEdge d b (.mk (.binary op l r) s) w v z l r i u r (some (Check.siblingTy lv.ty)) rv mid)

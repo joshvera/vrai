@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 504
+# F0019 expression induction, #440 checkpoint 505
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,17 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 505, qualified Some constructor replay
+
+`shadowReplay` feeds qualified constructors into the same smaller
+operand job as installed functions whenever the return type is indexed
+at entry. This includes every cached alias. A residual call now requires
+a qualified alias cache miss and a result type lacking an entry index.
+The other sibling case is conditional. The test checks equality with
+`Option::Some` against an Option Nat alias on first use and a cache hit,
+including the constructor, payload, missing conversion and translation.
+The expression gate checks 1,475 reports. Twelve named obligations remain.
 
 ### Checkpoint 504, one option call replay rule
 
