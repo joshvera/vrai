@@ -551,7 +551,7 @@ theorem plainElement {n} {t : Tm Φ Γ κ}
 def Elements (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (depth : Nat) (stack : List String)
     (κ : Ty) (n : Nat) (es : List SExpr) : Prop :=
   ∀ i e, es[i]? = some e → ∀ t : Tm Φ Γ κ,
-    trAt (n-(i+1)) Φ Γ c κ e = .ok t → ¬ PlainElement c κ e → Element c depth stack e t
+    trAt (n-(i+1)) Φ Γ c κ e = .ok t → Element c depth stack e t
 
 theorem scalarElements {es : List SExpr} {n} {ts : List (Tm Φ Γ κ)}
     (children : Elements Φ Γ c depth stack κ n es)
@@ -581,10 +581,7 @@ theorem scalarElements {es : List SExpr} {n} {ts : List (Tm Φ Γ κ)}
           rw [tail] at terms
           cases terms
           obtain ⟨x,ys,ev,more,rfl⟩ := consValue run
-          have here : Element c depth stack e t := by
-            by_cases simple : PlainElement c κ e
-            · exact plainElement simple first
-            exact children 0 e rfl t first simple
+          have here := children 0 e rfl t first
           obtain ⟨v,seen,value⟩ := here x ev
             (quotes x (mem_canonSet.mpr List.mem_cons_self))
           have later : Elements Φ Γ c depth stack κ n es := by
@@ -626,48 +623,6 @@ theorem literalCount {es : List SExpr} {s : Span} {n} {xs : List Val} {ts : List
     obtain ⟨t,elem,value⟩ := source x mem
     exact cover t elem x value
   · exact .inl fail
-
-/-- Keep element agreement conditional on the successful closed read.
-A strict failure in a sibling can select symbolic fallback instead. -/
-def SetChildren (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (κ : Ty) (n : Nat) (es : List SExpr) : Prop :=
-  ∀ ts xs, trListAt n Φ Γ c κ es = .ok ts →
-    evalM elabCfg .empty (fun _ => none) (setLit κ ts).e = .ok (.set xs) →
-    xs ≠ [] → (∀ x ∈ xs, ∃ a : Tm Φ Γ κ, quoteAt κ x = some a) →
-    Elements Φ Γ c 998 c.consts κ n es
-
-theorem observedLiteral {es : List SExpr} {s : Span} {d b u v n j}
-    {ts : List (Tm Φ Γ κ)}
-    (input : Operand c Γ d b (.mk (.set es) s) none v u n κ)
-    (terms : trListAt j Φ Γ c κ es = .ok ts)
-    (elements : SetChildren Φ Γ c κ j es) :
-    Observed c (.mk (.set es) s) (setLit κ ts) := by
-  intro xs run many quotes strategy ok
-  rw [BodyLimits.enumeration_eq] at ok
-  rcases literalCount (s := s) (setSlot input) terms run quotes
-      (elements ts xs terms run many quotes) with fail | ⟨m,hit,size⟩
-  · change observe 1000 (scanCx c) [] none (.mk (.set es) s) = .error .unknown at fail
-    rw [fail] at ok; contradiction
-  · change observe 1000 (scanCx c) [] none (.mk (.set es) s) = .ok (.count m) at hit
-    rw [hit] at ok; cases ok
-    exact size
-
-theorem literalTranslation {es : List SExpr} {s : Span} {d b u v n}
-    (input : Operand c Γ d b (.mk (.set es) s) none v u n κ)
-    (plain : c.wantAtRec c.unit s = none) (layout : c.tyAt s = .ok (.set κ))
-    (term : tr n Φ Γ c (.mk (.set es) s) = .ok ⟨.set κ,dom⟩)
-    (children : SetChildren Φ Γ c κ (n-1) es) :
-    Observed c (.mk (.set es) s) dom := by
-  cases n with
-  | zero => rw [tr] at term; contradiction
-  | succ n =>
-    rw [tr,plain,layout] at term
-    simp only [Bind.bind,Except.bind] at term
-    cases terms : trListAt n Φ Γ c κ es with
-    | error => rw [terms] at term; contradiction
-    | ok ts =>
-      rw [terms] at term
-      cases term
-      exact observedLiteral input terms children
 
 theorem observedEmpty (empty : dom.e = .setEmpty) : Observed c e dom := by
   intro xs run many

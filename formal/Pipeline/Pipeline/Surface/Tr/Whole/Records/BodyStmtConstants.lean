@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtKeys
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtScalarKeys
 
 /-! F0019, #440. A constant used as a map domain is evaluated in the
 unit of its value. Only the translator extends the recursion stack. -/
@@ -8,57 +8,6 @@ open BodyLimits (observe enumeration typed)
 
 variable {Γ : TyEnv} {c : Cx} {Φ : FnTyEnv} {κ : Ty} {dom : Tm Φ Γ (.set κ)}
   {key : String} {n : Nat} {s sp : Span} {k : ExprKind}
-
-/-- Both path forms pass the resolution span and enclosing type span
-separately to the path translator. -/
-inductive ConstantPath : ExprKind → Span → Prop where
-  | path (p : _root_.Surface.Path) : ConstantPath (.path p) p.span
-  | member (p : _root_.Surface.Path) (ts : List TypeExpr) (m : Ident) :
-      ConstantPath (.genericPath p ts (some m)) p.span
-
-def constantCx (c : Cx) (key : String) (u : Nat) : Cx :=
-  { c with unit := u, locals := [], self := none, consts := key :: c.consts }
-
-theorem constantTerm (path : ConstantPath k sp)
-    (plain : c.wantAtRec c.unit s = none) (read : c.resAtRec c.unit sp = some (.const key))
-    (term : tr n Φ Γ c (.mk k s) = .ok ⟨.set κ,dom⟩) :
-    ∃ defn value ty, c.st.consts.get? key = some defn ∧ defn.value = some value ∧
-      c.consts.contains key = false ∧ c.checkTy s = .ok ty ∧ c.tyAt s = .ok (.set κ) ∧
-      trDest (n-2) Φ Γ (constantCx c key defn.valueUnit) ty (.set κ) value = .ok dom := by
-  cases n with
-  | zero => rw [tr] at term; contradiction
-  | succ n =>
-    have call : trPath n Φ Γ c sp s = .ok ⟨.set κ,dom⟩ := by
-      cases path <;> rw [tr,plain] at term <;> exact term
-    cases n with
-    | zero => rw [trPath] at call; contradiction
-    | succ n =>
-      rw [trPath,Cx.res,read] at call
-      simp only [Bind.bind,Except.bind,pure,Except.pure] at call
-      split at call <;> try contradiction
-      rename_i defn found
-      split at call <;> try contradiction
-      rename_i value body
-      split at call <;> try contradiction
-      rename_i fresh
-      cases layout : c.tyAt s with
-      | error => rw [layout] at call; contradiction
-      | ok τ =>
-        rw [layout] at call
-        cases ty : c.checkTy s with
-        | error => rw [ty] at call; contradiction
-        | ok t =>
-          rw [ty] at call
-          cases dest : trDest n Φ Γ (constantCx c key defn.valueUnit) t τ value with
-          | error =>
-            unfold constantCx at dest
-            simp only [dest] at call
-            contradiction
-          | ok a =>
-            unfold constantCx at dest
-            simp only [dest] at call
-            cases call
-            exact ⟨defn,value,t,found,body,Bool.eq_false_iff.mpr fresh,rfl,rfl,dest⟩
 
 private theorem declaredCount {a : Cx} {v : SExpr} {ty : Check.Ty} {m : Nat} :
     BodyLimits.Observation.declared a v ty (.count m) = .ok (.count m) ∨
@@ -108,19 +57,6 @@ theorem constantCount {defn : Check.ConstDef} {value : SExpr} {answer : BodyLimi
     · simp only [fail] at ok
       contradiction
 
-private theorem simpleDest {ty : Check.Ty} {e : SExpr}
-    (direct : natNested ty = false) (ordinary : (ty == .nat) = false)
-    (term : trDest n Φ Γ c ty (.set κ) e = .ok dom) :
-    trAt (n-1) Φ Γ c (.set κ) e = .ok dom := by
-  cases n with
-  | zero => rw [trDest] at term; contradiction
-  | succ n =>
-    rw [trDest] at term
-    simp only [direct,natDest,ordinary,Bool.false_eq_true,↓reduceIte,Bind.bind,
-      Except.bind,pure,Except.pure,Bool.not_false] at term
-    split at term <;> cases h : trAt n Φ Γ c (.set κ) e <;>
-      rw [h] at term <;> cases term <;> exact h
-
 private theorem typedSet {es : List SExpr}
     (shape : κ = .int ∨ κ = .bool ∨ κ = .atom)
     (plain : c.wantAtRec c.unit s = none) (layout : c.tyAt s = .ok (.set κ))
@@ -160,7 +96,7 @@ no additional expression cases. -/
 def ScalarInitializer (c : Cx) (ty : Check.Ty) (κ : Ty) (value : SExpr) : Prop :=
   natNested ty = false ∧ (ty == .nat) = false ∧ (κ = .int ∨ κ = .bool ∨ κ = .atom) ∧
   ∃ es s, value = .mk (.set es) s ∧ c.wantAtRec c.unit s = none ∧ c.tyAt s = .ok (.set κ) ∧
-    (typed (scanCx c) s).any Check.isBv = false ∧ ∀ e ∈ es, PlainElement c κ e
+    (typed (scanCx c) s).any Check.isBv = false ∧ ∀ e ∈ es, ScalarKey c 997 κ e
 
 theorem initializerCount {ty : Check.Ty} {value : SExpr} {u : Nat} {xs : List Val}
     (simple : ScalarInitializer (constantCx c key u) ty κ value)
@@ -172,8 +108,8 @@ theorem initializerCount {ty : Check.Ty} {value : SExpr} {u : Nat} {xs : List Va
   obtain ⟨direct,ordinary,shape,es,s,rfl,plain,layout,slot,all⟩ := simple
   obtain ⟨ts,terms,rfl⟩ := typedSet shape plain layout (simpleDest direct ordinary dest)
   refine literalCount (depth := 997) (stack := c.consts) (s := s) slot terms run quotes ?_
-  intro i e mem t term other
-  exact (other (all _ (List.mem_of_getElem? mem))).elim
+  intro i e mem t term
+  exact scalarKeyElement (all _ (List.mem_of_getElem? mem)) term
 
 /-- The hypothesis concerns only the initializer at its actual
 destination, with the scanner in the value's unit and no lexical bindings.

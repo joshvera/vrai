@@ -324,7 +324,7 @@ example : Picks.ScalarInitializer scalarCx (.set .bool) .bool
     rfl
   · intro e mem
     obtain rfl := List.mem_singleton.mp mem
-    refine .bool ?_ ?_
+    refine .literal (.bool ?_ ?_)
     · simp [scalarCx,Picks.constantCx,Cx.wantAtRec,ctx,Cx.forCall,start]
     · change (scalarCx.tyAtRec 1 ⟨14,18⟩).any Check.isBv = false
       simp [scalarCx,Picks.constantCx,Cx.tyAtRec,ctx,Cx.forCall,start,Std.HashMap.getElem_insert,Check.isBv]
@@ -333,23 +333,28 @@ example (c : Cx) (e : SExpr) : ¬ Picks.ScalarInitializer c (.set .nat) .int e :
   fun h => Bool.noConfusion h.1
 
 /- The reader and initializer have separate recording units.
-Only the initializer's unit resolves the repeated constant B. -/
+Only the initializer's unit resolves the repeated B → C chain. -/
 #eval show IO Unit from do
   let home := { (default : Check.SrcUnit) with pre := "leaf::" }
   let root := { (default : Check.SrcUnit) with uses := [("lib",1)] }
   let ty := fun (x : String) (args : List TypeExpr) =>
     TypeExpr.mk (.path ⟨[⟨x,default⟩],default⟩ args) default
   let bool := ty "Bool" []
-  let flag : ConstItem := ⟨⟨"B",default⟩,bool,some literal,default⟩
+  let atC : SExpr := .mk (.path ⟨[⟨"C",⟨50,51⟩⟩],⟨50,51⟩⟩) ⟨49,52⟩
+  let leaf : ConstItem := ⟨⟨"C",default⟩,bool,some literal,default⟩
+  let flag : ConstItem := ⟨⟨"B",default⟩,bool,some atC,default⟩
   let atB := fun (pos : Nat) => Expr.mk (.path ⟨[⟨"B",⟨pos,pos+1⟩⟩],⟨pos,pos+1⟩⟩) ⟨pos,pos+1⟩
   let value : SExpr := .mk (.set [atB 40,atB 43]) ⟨39,45⟩
   let item : ConstItem := ⟨⟨"K",default⟩,ty "Set" [bool],some value,default⟩
-  let defs := (start.consts.insert "leaf::B" ⟨flag,1,some literal,1,false⟩).insert
+  let defs := ((start.consts.insert "leaf::C" ⟨leaf,1,some literal,1,false⟩).insert
+    "leaf::B" ⟨flag,1,some atC,1,false⟩).insert
     "leaf::K" ⟨item,1,some value,1,false⟩
   let base := { start with units := #[root,home], cur := 1, consts := defs }
   let .ok (_,first) := (Check.exprAt 16 literal (some .bool)).run base
     | throw <| IO.userError "Bool initializer failed"
-  let .ok (_,second) := (Check.exprAt 24 value (some (.set .bool))).run first
+  let .ok (_,middle) := (Check.exprAt 16 atC (some .bool)).run first
+    | throw <| IO.userError "nested initializer failed"
+  let .ok (_,second) := (Check.exprAt 24 value (some (.set .bool))).run middle
     | throw <| IO.userError "set initializer failed"
   let keys : SExpr := .mk (.path ⟨[⟨"lib",⟨10,13⟩⟩,⟨"K",⟨15,16⟩⟩],⟨10,16⟩⟩) ⟨9,17⟩
   let .ok (_,recorded) := (Check.exprAt 24 keys none).run { second with cur := 0 }
@@ -357,6 +362,11 @@ Only the initializer's unit resolves the repeated constant B. -/
   let c := ctx recorded
   let .error .unknown := BodyLimits.observe 999 (scanCx c) [] none value
     | throw <| IO.userError "caller unexpectedly resolved the initializer's names"
+  let localCx := scanCx { c with unit := 1 }
+  let .error .unknown := BodyLimits.observe 2 localCx [] none (atB 40)
+    | throw <| IO.userError "nested read skipped a scanner step"
+  let .ok (.bool true) := BodyLimits.observe 3 localCx [] none (atB 40)
+    | throw <| IO.userError "nested read lost the leaf value"
   let .ok (.closed 1) := BodyLimits.enumeration (scanCx c) keys
     | throw <| IO.userError "imported constant did not count one distinct key"
   let .ok ⟨.set .bool,dom⟩ := tr 24 noFns emptyΓ c keys
@@ -366,6 +376,8 @@ Only the initializer's unit resolves the repeated constant B. -/
   unless a.e == .boolLit true do throw <| IO.userError "imported key lost its value"
   let .error _ := tr 24 noFns emptyΓ { c with consts := ["leaf::K"] } keys
     | throw <| IO.userError "recursive set lookup was accepted"
+  let .error _ := tr 24 noFns emptyΓ { c with consts := ["leaf::C"] } keys
+    | throw <| IO.userError "nested lookup lost the caller's constant stack"
   IO.println "Checked imported map keys and constant stack exclusion"
 
 /- Closed maps allocate one pick per key. A symbolic domain uses a
@@ -2259,6 +2271,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Picks.exclusive, ``Picks.rangeCount, ``Picks.literalEnd, ``Picks.observedInterval,
     ``Picks.rangeTranslation, ``Picks.observations,
     ``Picks.setSlot, ``Picks.constantTerm, ``Picks.constantCount, ``Picks.constantTranslation,
+    ``Picks.simpleDest, ``Picks.scalarKeyElement,
     ``Picks.literalCount, ``Picks.initializerCount,
     ``Picks.literalMembers, ``Picks.literalSize, ``Picks.atomElement, ``Picks.plainElement,
     ``Picks.scalarElements, ``Picks.observedLiteral, ``Picks.literalTranslation,
