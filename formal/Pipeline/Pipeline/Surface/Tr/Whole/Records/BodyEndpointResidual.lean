@@ -13,6 +13,7 @@ variable {g : Graph} {m : String} {c : ScanCx} {rs : RequestRoots c.st}
   {key : String} {u : Nat} {adj : Bool}
 
 def UnsignedRead (c : ScanCx) (pos : Span) :=
+  BodyLimits.Failure.resolutionClash c pos = false ∧
   ∃ name, BodyLimits.resolved c pos = some (.fn name) ∧ signature (c.st.callables.get? name) = none
 
 theorem UnsignedRead.notSeparate (read : UnsignedRead c pos)
@@ -21,7 +22,7 @@ theorem UnsignedRead.notSeparate (read : UnsignedRead c pos)
   rintro apart
   obtain ⟨hist⟩ := checkedHistory hc
   obtain ⟨phase⟩ := phases hist
-  obtain ⟨_,hit,miss⟩ := read
+  obtain ⟨_,_,hit,miss⟩ := read
   exact siteSignature phase selected apart ((apart.read hist selected).symm.trans hit) miss
 
 theorem DispatchSite.unsigned (site : DispatchSite kind pos)
@@ -29,16 +30,54 @@ theorem DispatchSite.unsigned (site : DispatchSite kind pos)
     (gap : Frontier err j (.job c n (.value (.mk kind s)))) :
     Located c pos err ∧ UnsignedRead c pos := by
   obtain ⟨loc,atLoc,issue⟩ := gap.compoundIssue site.compound
-  have miss : Requirements.CallGap c pos loc := by
+  have ready : BodyLimits.Failure.resolutionClash c pos = false ∧ Requirements.CallGap c pos loc := by
     cases site with
     | member hit =>
       cases hit with
-      | field => exact Requirements.fieldGap issue
-      | method => exact Requirements.methodGap issue
-    | call => exact Requirements.callGap (.inl ⟨_,rfl⟩) issue
-    | specialized => exact Requirements.callGap (.inr ⟨_,_,_,rfl⟩) issue
-  obtain ⟨_,read,absent,rfl⟩ := miss.missingSignature hc selected
-  exact ⟨atLoc,_,read,absent⟩
+      | field => exact ⟨(Requirements.fieldReady issue).1,Requirements.fieldGap issue⟩
+      | method => exact ⟨(Requirements.methodReady issue).1,Requirements.methodGap issue⟩
+    | @call p sp args =>
+      obtain ⟨clean,_,miss⟩ := Requirements.callReady (p := p) (x := .mk (.path p) sp)
+        (.inl ⟨_,rfl⟩) issue
+      exact ⟨clean,miss⟩
+    | @specialized p sp args ts mem =>
+      obtain ⟨clean,_,miss⟩ := Requirements.callReady (p := p) (x := .mk (.genericPath p ts (some mem)) sp)
+        (.inr ⟨_,_,_,rfl⟩) issue
+      exact ⟨clean,miss⟩
+  obtain ⟨_,read,absent,rfl⟩ := ready.2.missingSignature hc selected
+  exact ⟨atLoc,ready.1,_,read,absent⟩
+
+/-- Pin the unsigned name to its actual table. A specialized read
+requires a write in a committed body. For an ordinary read, no
+signature-free entry could survive from before model lowering. -/
+theorem UnsignedRead.origin {hist : History g m c.st} (read : UnsignedRead c pos)
+    (p : Phases hist) (selected : roots c.st = .ok rs) :
+    let site := (c.unit,pos.lo,pos.hi)
+    ∃ name, signature (c.st.callables.get? name) = none ∧
+      ((c.st.monoRes.get? (c.key,site) = some (.fn name) ∧
+        Pass.Uncontested c.st (some c.key) site ∧
+        ∃ v ∈ hist.visits, ∃ q, blockAt v = some q ∧ q.key = c.key ∧ Slots.ResolutionWrite v q site) ∨
+       (c.st.monoRes.get? (c.key,site) = none ∧ Pass.Uncontested c.st none site ∧
+        c.st.resAt.get? site = some (.fn name) ∧ p.defined.resAt.get? site = none ∧
+        p.lowered.resAt.get? site = some (.fn name))) := by
+  obtain ⟨clean,name,hit,missing⟩ := read
+  refine ⟨name,missing,?_⟩
+  change (c.st.monoRes.get? (c.key,c.unit,pos.lo,pos.hi)).orElse _ = _ at hit
+  simp only [BodyLimits.Failure.resolutionClash,Std.HashMap.contains_eq_isSome_getElem?,
+    ← Std.HashMap.get?_eq_getElem?] at clean
+  cases row : c.st.monoRes.get? (c.key,c.unit,pos.lo,pos.hi) with
+  | some value =>
+    rw [row] at hit
+    refine .inl ⟨hit,.inl ?_,Slots.resolutionOrigin p
+      (BodyLimits.roots_spanInjective selected) (Pass.unique (BodyLimits.roots_distinctDeclarations selected))
+      (Option.ne_none_iff_exists'.mpr ⟨value,row⟩)⟩
+    simpa only [row,Option.isSome_some,↓reduceIte] using clean
+  | none =>
+    rw [row] at hit
+    have free : Pass.Uncontested c.st none (c.unit,pos.lo,pos.hi) := by
+      left
+      simpa only [row,Option.isSome_none,Bool.false_eq_true,↓reduceIte] using clean
+    exact .inr ⟨rfl,free,hit,HeaderName.Lookup.modelWrite p selected free hit missing⟩
 
 /-- A local failure needs a slot left unwritten by the actual
 endpoint, a conflicting source of the lookup, and a missing signature.

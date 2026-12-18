@@ -2440,6 +2440,24 @@ theorem endpointNestedPredicate {c key d b z v p a args pos yes no s ss blk loc 
   | last final => exact False.elim (final _ _ _ rfl)
   | more guard _ _ => exact guard.predicatePath hc selected (.predicate (.inr st)) path gap
 
+open BodyHistory in
+/-- An ordinary bound cannot inherit a specialization, even if the
+same expression is later read inside a method. Recover both ends of
+the model-lowering interval for the name in the diagnostic. -/
+theorem ordinaryInheritedName {g m} {c : BodyLimits.ScanCx} {pos key x err}
+    {hist : History g m c.st} {rs : BodyLimits.RequestRoots c.st}
+    (p : Phases hist) (selected : BodyLimits.roots c.st = .ok rs)
+    (plain : c.key = "") (miss : Inherited c key x pos err) :
+    let site := (c.unit,pos.lo,pos.hi)
+    p.defined.resAt.get? site = none ∧
+      ∃ name, p.lowered.resAt.get? site = some (.fn name) ∧
+        c.st.resAt.get? site = some (.fn name) ∧ signature (c.st.callables.get? name) = none := by
+  obtain ⟨name,missing,writer⟩ := miss.read.origin p selected
+  rcases writer with ⟨hit,_⟩ | ⟨_,_,hit,empty,created⟩
+  · rw [plain,(Slots.emptyKey hist c.unit pos).2.owner] at hit
+    contradiction
+  exact ⟨empty,name,created,hit,missing⟩
+
 open _root_.Surface in
 /-- Recover a constant assignment from a path in the receiver of a
 method. The resolution and expression can have distinct source spans. -/
@@ -2733,6 +2751,7 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.BinderPath.Entry.comprehensionPath, ``NamedDispatch.BinderPath.Entry.quantifierPath,
     ``NamedDispatch.BinderPath.Entry.checkedMap, ``repeatedMapLookup,
     ``UnsignedRead.notSeparate, ``DispatchSite.unsigned, ``Inherited.outside,
+    ``UnsignedRead.origin, ``ordinaryInheritedName,
     ``ChildPath.dispatchFailure, ``CompoundLookup.dispatch, ``RecursiveSite.residual,
     ``MemberChild.next, ``EndpointValue.binderStep, ``EndpointValue.advance, ``EndpointValue.route,
     ``EndpointGap.noRoot, ``EndpointValue.localFailure, ``RecursiveSite.route,
