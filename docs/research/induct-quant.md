@@ -1,5 +1,15 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 244, derive tuple columns from the checked product scan
+
+`Listed.ProductColumns.ofScan` recovers each child column in
+translator order with its own endpoint visits. `Listed.Values.tuple`
+uses the existing size guard and shares `Listed.tupleTerms` with the
+count proof. Controls cover the unit term, an arbitrary singleton
+and the six distinct Boolean and optional Boolean pairs at fuel five.
+The same pair reports `bodyFuel` at four. The integration audit
+verified 221 reports.
+
 ## Checkpoint 243, prove that packed rows form a closed column
 
 `Listed.ProductColumns.pack` turns the checked field columns into

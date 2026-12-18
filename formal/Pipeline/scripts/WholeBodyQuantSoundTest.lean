@@ -1435,6 +1435,47 @@ private theorem emptyProducts {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
     cases run
     exact ⟨[],ys,by rw [none]; rfl,col,List.length_eq_zero_iff.mp col.length.symm⟩
 
+/-- The tuple adds one dispatch above the option, whose payload
+uses the last two steps. Its six values remain distinct as a set. -/
+private theorem tupleColumnCount {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : TyEnv} :
+    ∃ ts xs, tyVals 5 Φ Γ a.toCx (.tuple [.bool,.option .bool])
+        (.pair .bool (.sum .bool .bool)) = .ok ts ∧
+      Listed.Enumerates (setLit _ ts) xs ∧ xs.length = 6 ∧
+      (BodyLayout.Sizing.ofType a 4 .tyVals (.tuple [.bool,.option .bool])).result =
+        .error (.limit .bodyFuel) := by
+  have boolean : Listed.Values 0 a Φ Γ a.toCx .bool :=
+    Listed.Domain.values Listed.Domain.bool .bool
+  have pair : Listed.Values 0 a Φ Γ a.toCx (.tuple [.bool,.option .bool]) := by
+    apply Listed.Values.tuple
+    intro t mem
+    simp only [List.mem_cons,List.not_mem_nil,or_false] at mem
+    rcases mem with rfl | rfl
+    · exact boolean
+    · exact Listed.Values.option boolean
+  have paid : Counted 0 a (BodyLayout.Sizing.ofType a 5 .tyVals (.tuple [.bool,.option .bool])) 6 :=
+    ⟨rfl,by change ∀ {key fuel}, (key,fuel) ∈ ([] : List (String × Nat)) → _; simp⟩
+  obtain ⟨ts,xs,run,col,count⟩ := pair (τ := .pair .bool (.sum .bool .bool)) rfl paid
+  obtain ⟨dom,len⟩ := col.domain
+  refine ⟨_,_,run,dom,?_,rfl⟩
+  rw [len]
+  unfold BodyLimits.cap maxTyVals at count
+  omega
+
+private theorem unitTupleTerms {c : Cx} {Φ : FnTyEnv} {Γ : TyEnv} :
+    tyVals 1 Φ Γ c (.tuple []) .bool = .ok [Tm.boolLit true] := by
+  exact Listed.tupleTerms (ts := []) (cols := []) (n := 0) rfl rfl
+    (by change ¬ 1 > maxTyVals; decide) rfl
+
+private theorem singleFieldTerms {c : Cx} {Φ : FnTyEnv} {Γ : TyEnv} {n : Nat}
+    {t : Check.Ty} {τ : Ty} {terms : List (Tm Φ Γ τ)}
+    (field : c.lay t = .ok τ) (run : tyVals n Φ Γ c t τ = .ok terms)
+    (small : ¬ terms.length > maxTyVals) :
+    tyVals (n+1) Φ Γ c (.tuple [t]) τ = .ok terms := by
+  have cols : [t].mapM c.lay = .ok [τ] := by rw [List.mapM_cons,field]; rfl
+  refine Listed.tupleTerms cols ?_ ?_ (Listed.singleRows terms)
+  · simp only [List.zip_cons_cons,List.zip_nil_left,List.mapM_cons,Listed.column,run]; rfl
+  · simpa using small
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -1510,6 +1551,8 @@ private theorem emptyProducts {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
     ``Listed.Literal.pair, ``Listed.Column.pair, ``optionalPairPower,
     ``Listed.singleRows, ``Listed.prependRows, ``threeFieldOrder,
     ``Listed.ProductColumns.pack, ``emptyProducts,
+    ``Listed.tupleTerms, ``Listed.ProductColumns.ofScan, ``Listed.Values.tuple, ``tupleColumnCount,
+    ``unitTupleTerms, ``singleFieldTerms,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

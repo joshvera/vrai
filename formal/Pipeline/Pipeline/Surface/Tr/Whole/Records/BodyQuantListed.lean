@@ -290,6 +290,26 @@ theorem records {cols : List (List (STm Φ Γ))} (cells : Cells ts cols) :
   obtain ⟨xs,run,len,_⟩ := BodyLayout.batch (P := fun _ _ => True) step
   exact ⟨xs,run,len⟩
 
+/-- Share the translator's single product guard between the count
+proof and the proof that reconstructs each row's value. -/
+theorem tupleTerms {cols : List (List (STm Φ Γ))} {terms : List (Tm Φ Γ (Front.tupTy ts))}
+    (layout : cs.mapM c.lay = .ok ts)
+    (run : (cs.zip ts).mapM (column n Φ Γ c) = .ok cols)
+    (small : ¬ cols.foldl (fun x col => x * col.length) 1 > maxTyVals)
+    (packed : (product cols).mapM (recordRow ts (Front.tupTy ts)) = .ok terms) :
+    tyVals (n+1) Φ Γ c (.tuple cs) (Front.tupTy ts) = .ok terms := by
+  rw [tyVals.eq_def]
+  change (do
+    let (us,rs) ← (do
+      let us ← cs.mapM c.lay
+      let cols ← (cs.zip us).mapM (column n Φ Γ c)
+      if cols.foldl (fun x (col : List (STm Φ Γ)) => x * col.length) 1 > maxTyVals then
+        throw "translator: a binder over a type with too many values"
+      return (us,product cols))
+    rs.mapM (recordRow us (Front.tupTy ts))) = _
+  simp only [layout,Bind.bind,Except.bind,run,small,↓reduceIte]
+  exact packed
+
 end Listed
 
 /-- A tuple's listed values only need translations of its fields at
@@ -306,17 +326,7 @@ theorem ListedValues.tuple (each : ∀ t ∈ cs, ListedValues d a Φ Γ c t) :
     obtain ⟨cols,run,cells,small,count⟩ := Listed.rows (n := k) layout each scan
     obtain ⟨xs,terms,len⟩ := Listed.records cells
     refine ⟨xs,?_,by rw [len,count]⟩
-    rw [tyVals.eq_def]
-    change (do
-      let (us,rs) ← (do
-        let us ← cs.mapM c.lay
-        let cols ← (cs.zip us).mapM (Listed.column k Φ Γ c)
-        if cols.foldl (fun x (col : List (STm Φ Γ)) => x * col.length) 1 > maxTyVals then
-          throw "translator: a binder over a type with too many values"
-        return (us,product cols))
-      rs.mapM (Listed.recordRow us (Front.tupTy ts))) = _
-    simp only [layout,Bind.bind,Except.bind,run,small,↓reduceIte]
-    exact terms
+    exact Listed.tupleTerms layout run small terms
 
 namespace Listed
 

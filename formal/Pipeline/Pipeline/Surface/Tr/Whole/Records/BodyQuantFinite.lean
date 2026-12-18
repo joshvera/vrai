@@ -377,6 +377,64 @@ theorem ProductColumns.pack {types : List Ty} {cols : List (List (STm Φ Γ))}
       obtain ⟨vs,zs,run,col⟩ := ih
       exact ⟨_,_,prependRows terms run,head.pair col⟩
 
+/-- Follow the same field scans as the translator. The accumulator
+is the prefix product, so no separate bound on a suffix is assumed. -/
+theorem ProductColumns.ofScan {i : Nat} {cs : List Check.Ty} {types : List Ty}
+    {cols : List (List (STm Φ Γ))} (layout : cs.mapM c.lay = .ok types)
+    (each : ∀ u ∈ cs, Values d a Φ Γ c u)
+    (scan : Counted d a (Sizing.fold (Sizing.ofType a n .tyVals)
+      (fun x y => cap (x*y)) cs i) m)
+    (run : (cs.zip types).mapM (column n Φ Γ c) = .ok cols) :
+    ProductColumns types cols := by
+  induction cs generalizing i types cols with
+  | nil => cases layout; cases run; exact .nil
+  | cons u cs ih =>
+    rw [List.mapM_cons] at layout
+    cases field : c.lay u with
+    | error => rw [field] at layout; contradiction
+    | ok σ =>
+      rw [field] at layout
+      cases tail : cs.mapM c.lay with
+      | error => rw [tail] at layout; contradiction
+      | ok rest =>
+        rw [tail] at layout
+        cases layout
+        have lay : Front.lay c.st Front.layDepth u = some σ := by
+          unfold Cx.lay at field
+          split at field <;> first | contradiction | cases field; assumption
+        rw [Sizing.fold] at scan
+        obtain ⟨k,paid,more⟩ := scan.next
+        obtain ⟨terms,ys,hit,col,_⟩ := each u (.head _) lay paid
+        have first : column n Φ Γ c (u,σ) = .ok (terms.map fun v => ⟨σ,v⟩) := by
+          simp only [column,hit]; rfl
+        rw [List.zip_cons_cons,List.mapM_cons,first] at run
+        cases last : (cs.zip rest).mapM (column n Φ Γ c) with
+        | error => rw [last] at run; contradiction
+        | ok fields =>
+          rw [last] at run
+          cases run
+          exact .cons col (ih tail (fun t mem => each t (.tail _ mem)) more last)
+
+/-- Lift the successful product guard and all child visits to the
+actual column returned by tyVals. -/
+theorem Values.tuple {cs : List Check.Ty} (each : ∀ u ∈ cs, Values d a Φ Γ c u) :
+    Values d a Φ Γ c (.tuple cs) := by
+  intro n τ m lay scan
+  obtain ⟨types,rfl,layout,_⟩ := BodyStmt.Guard.tupleLayout (a := c) lay
+  cases n with
+  | zero => have := scan.size; contradiction
+  | succ k =>
+    rw [Sizing.ofType] at scan
+    obtain ⟨cols,run,cells,small,count⟩ := rows (n := k) layout
+      (fun u mem => Values.listed (each u mem)) scan
+    obtain ⟨_,fields,_⟩ := scan.next
+    have packed := ProductColumns.ofScan layout each fields run
+    obtain ⟨terms,ys,hit,col⟩ := packed.pack
+    obtain ⟨_,out,len⟩ := records cells
+    rw [hit] at out
+    cases out
+    exact ⟨terms,ys,tupleTerms layout run small hit,col,by rw [← col.length,len,count]⟩
+
 /-- Both literal and symbolic powersets have the same ordered result,
 including when one branch materializes the empty set. -/
 theorem Enumerates.literalPower {dom : Tm Φ Γ (.set τ)} {terms : List (Tm Φ Γ τ)}
