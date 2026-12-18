@@ -620,4 +620,105 @@ theorem IntervalGap.blockChild (gap : IntervalGap rs d a e t)
 
 end NamedBlocks
 
+section Conditionals
+open BodyLayout.Conditions
+variable {other last : SExpr} {yes : _root_.Surface.Block}
+  {rows : IfRows} {sites : Array Span}
+
+private theorem closeInterval (done : Closing sites b z) : Pass.During b z := by
+  obtain ⟨_,_,_,_,run⟩ := done
+  exact intervalOf run closePass
+
+/-- Inference can have checked a later branch before the first
+guard. The first then-block itself is still pending. -/
+theorem IfPrefix.blockAfter {r}
+    (start : IfPrefix d b w e yes other a hint)
+    (guard : (Check.exprAt d e (some .bool)).run a = .ok (r,u))
+    (body : (Check.exprBodyAt (d+2) (.mk (.if_ e yes (some other)) sp) w).run b = .ok (v,z)) :
+    ∃ y m, (Check.blockAt d yes hint).run u = .ok (y,m) ∧ Pass.During m z := by
+  obtain ⟨rows,sites,last,chain,seed⟩ := start
+  obtain ⟨_,_,prior,run,empty,_⟩ := chain.resume seed body
+  unfold complete at run
+  obtain ⟨out,post,steps,finish⟩ := bindRun run
+  have after : Pass.During post z := by
+    cases prior with
+    | none =>
+      obtain ⟨_,_,alt,done⟩ := bindRun finish
+      exact (intervalOf alt ((Pass.step d).exprAt _ _)).trans (intervalOf done closePass)
+    | some =>
+      obtain ⟨_,_,skip,done⟩ := bindRun finish
+      cases skip
+      exact intervalOf done closePass
+  rw [Array.size_append,show #[(e,yes)].size = 1 from rfl,Nat.add_comm,
+    List.range_succ_eq_map,BodyLayout.Conditions.loop,List.forIn_cons] at steps
+  obtain ⟨_,_,row,rest⟩ := bindRun steps
+  obtain ⟨_,_,test,branch⟩ := bindRun row
+  have same : (#[(e,yes)] ++ rows)[0]! = (e,yes) := by simp [getElem!_def,← Array.getElem?_toList]
+  rw [same] at test
+  change (Check.exprAt d e (some .bool)).run a = _ at test
+  rw [guard] at test
+  cases test
+  rw [empty,Option.isNone_none,ite_eq_left rfl] at branch
+  obtain ⟨_,m,checked,done⟩ := bindRun branch
+  rw [same] at checked
+  refine ⟨_,m,checked,Pass.During.trans ?_ after⟩
+  have later {acc} (tail : (loop d (#[(e,yes)] ++ rows)
+      ((List.range rows.size).map Nat.succ) acc).run m = .ok (out,post)) : Pass.During m post := by
+    have _ih := Pass.step d
+    exact intervalOf tail (by unfold BodyLayout.Conditions.loop; checker_effect)
+  split at done <;> cases done <;> exact later rest
+
+theorem IntervalGap.ifGuard (gap : IntervalGap rs d a e (some .bool))
+    (parent : ValuePath rs c (d+4) b (.mk (.if_ e yes (some other)) sp) w n)
+    (start : IfPrefix d b w e yes other a hint)
+    (guard : (Check.exprAt d e (some .bool)).run a = .ok (v,u)) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  obtain ⟨_,_,block,later⟩ := start.blockAfter guard body
+  exact gap.missing (.ofFull guard ((intervalOf block ((Pass.step d).blockAt _ _)).trans
+    (later.trans post)))
+
+theorem IntervalGap.ifThen {test ss tail p start y cx k m} (gap : IntervalGap rs d a e t)
+    (parent : ValuePath rs c (d+5) start
+      (.mk (.if_ test (.mk ss tail p) (some other)) sp) w n)
+    (first : IfFirst (d+1) start w test (.mk ss tail p) other u hint y)
+    (enter : Check.enter.run u = .ok ((),b))
+    (pos : NameVisit d tail hint c b ss m cx a e t k) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  obtain ⟨_,_,_,pre,guard,_⟩ := first
+  obtain ⟨_,_,block,later⟩ := pre.blockAfter guard body
+  exact gap.missing (pos.blockInterval enter block (later.trans post))
+
+/-- A terminal else checked as the inference seed must survive the
+guard and first branch. A later else only crosses the closing checks. -/
+theorem ElsePosition.exitInterval {y result}
+    (pos : ElsePosition d b w yes other u hint y a t result)
+    (first : IfFirst d b w e yes other u hint y) (stop : FinalElse other)
+    (body : (Check.exprBodyAt (d+2) (.mk (.if_ e yes (some other)) sp) w).run b = .ok (v,z))
+    (post : Pass.During z st) : ExitInterval st d a (ifElse other) t := by
+  obtain ⟨_,_,_,start,guard,block⟩ := first
+  have input := pos.guardInput start stop
+  have finish := start.finish stop guard block body
+  cases pos with
+  | early infer seed _ =>
+    rcases input with ⟨_,run⟩ | ⟨bad,_⟩
+    · have later := closeInterval (finish.1 (by rw [infer,seed]; simp))
+      exact .ofFull run ((intervalOf guard ((Pass.step d).exprAt _ _)).trans
+        ((intervalOf block ((Pass.step d).blockAt _ _)).trans (later.trans post)))
+    · cases bad
+  | later order checked _ =>
+    rw [checked] at block
+    cases block
+    obtain ⟨_,_,run,done⟩ := finish.2 order
+    exact .ofFull run ((closeInterval done).trans post)
+
+theorem IntervalGap.terminalElse {test y result}
+    (gap : IntervalGap rs d a (ifElse other) t)
+    (parent : ValuePath rs c (d+4) b (.mk (.if_ test yes (some other)) sp) w n)
+    (first : IfFirst d b w test yes other u hint y) (stop : FinalElse other)
+    (pos : ElsePosition d b w yes other u hint y a t result) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  exact gap.missing (pos.exitInterval first stop body post)
+
+end Conditionals
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
