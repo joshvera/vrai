@@ -232,6 +232,34 @@ theorem mapDomainValue {e : SExpr} {w : Option Check.Ty}
     obtain ⟨i,v,rfl,expr,ty⟩ := valueDomainRun (w := w) (d := j) (e := e) run
     exact ⟨i,v,rfl,expr,ty⟩
 
+private theorem frameAfterDomain (frame : BodyStmt.Frame s Γ c)
+    (preserved : BodyExpr.Preserves s b) : BodyStmt.Frame b Γ c := by
+  obtain ⟨body,unit,owner,record,_⟩ := preserved
+  refine ⟨unit.trans frame.unit,owner.trans frame.owner,frame.active,
+    record.trans frame.recording,?_⟩
+  constructor
+  · rw [body]; exact frame.scope.receiver
+  · rw [body]; exact frame.scope.visible
+
+/-- A domain check can populate caches and recordings. Its lexical
+body and caller fields are the ones needed for the next pattern. -/
+theorem domainWantFrame {w : Option Check.Ty}
+    (frame : BodyStmt.Frame s Γ c)
+    (run : (Check.domainWantAt d dom w).run s = .ok (t,b)) :
+    BodyStmt.Frame b Γ c := by
+  obtain ⟨body,owner⟩ := ((BodyExpr.Lexical.step d).domainWantAt dom w).run run
+  have eff := ((BodyHistory.Pass.step d).domainWantAt dom w).run (b := true) run
+  exact frameAfterDomain frame ⟨body,eff.cur,owner,eff.record,eff.staticOnly⟩
+
+theorem checkDomainFrame (frame : BodyStmt.Frame s Γ c)
+    (run : (checkDomain d dom).run s = .ok (t,b)) :
+    BodyStmt.Frame b Γ c := by
+  cases dom with
+  | type te => exact domainWantFrame (dom := .type te) (w := none) frame run
+  | in_ e =>
+    obtain ⟨_,_,_,expr,_⟩ := domainValue run
+    exact frameAfterDomain frame (BodyExpr.exprPreserves expr)
+
 private theorem afterNote (frame : BodyStmt.Frame b Γ c)
     (note : (Check.notePat sp t).run b = .ok ((),m)) : BodyStmt.Frame m Γ c := by
   unfold Check.notePat at note
@@ -964,7 +992,7 @@ structure NameMapInputs (st : St) (l d k : Nat) (Φ : FnTyEnv) (Γ : TyEnv)
       (Check.domainWantAt d dom (mapWants w).1).run s = .ok (t,b) →
       (Check.notePat pos t).run b = .ok ((),m) →
       Front.lay st Front.layDepth t = some σ →
-      BodyStmt.Frame b Γ cx ∧ PatternHistory m cx pos ∧
+      PatternHistory m cx pos ∧
       match dom with
       | .in_ e => ∀ i a, d = i+2 →
           (Check.exprAt i e ((mapWants w).1.map .set)).run s = .ok (a,b) →
@@ -1000,8 +1028,11 @@ theorem scannedMapName {x y : _root_.Surface.Ident} {kp path binder : Span}
   obtain ⟨same,paid,a,base,site,child⟩ := nameMapScan plain scan
   refine checkedMapName here plain read same sep ?_ ?_
   · intro s t b m σ entry run note layout
-    obtain ⟨post,hist,ih⟩ := domain s t b m σ entry run note layout
-    have frame := afterNote post note
+    obtain ⟨hist,ih⟩ := domain s t b m σ entry run note layout
+    have entered := here.toFrame.entered entry
+    have initial : BodyStmt.Frame s Γ cx := ⟨entered.unit,entered.owner,
+      (visitScope Γ here.path).1,entered.recording,entered.scope⟩
+    have frame := afterNote (domainWantFrame initial run) note
     obtain ⟨read,_,_⟩ := site.checked (congrArg Cx.st base.symm) (congrArg Cx.unit base.symm)
       (congrArg Cx.key base.symm) note frame.recording frame.unit frame.owner hist
     refine ⟨frame,read,?_⟩

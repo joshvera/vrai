@@ -1,5 +1,19 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 156, preserve the frame across domain checks
+
+The lexical and checker pass lemmas give `domainWantFrame`
+for a domain checked with the map's key expectation. For an ordinary
+binder `checkDomainFrame` uses that result for a typed domain and
+the actual expression run for a value domain. Both preserve the
+lexical body, owner, unit and recording flag while allowing the
+checker tables to change.
+
+The name-keyed map now derives its post-domain frame from the
+actual `enter` step. `NameMapInputs.domain` still supplies pattern
+history and the typed or value-domain children. The focused audit
+verified 660 reports and 53 output checks.
+
 ## Checkpoint 155, share the pending translation across sibling joins
 
 `PendingChildren` carries the same scanned children for a full
