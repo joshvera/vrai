@@ -258,6 +258,39 @@ theorem scannedReplay {step : Bool} {n depth : Nat}
   | none => rfl
   | some z => exact False.elim ((ArmPlan.replayIssue hit).rejects ok)
 
+/-- A successful plan checks every source alternative, including those
+skipped by a flat probe. Each expansion consumes one replay level. -/
+theorem ArmLeaf.replayed {step : Bool} {n depth : Nat} {arm : _root_.Surface.Arm}
+    (leaf : ArmLeaf xs arm)
+    (ok : (ArmPlan.plan sc s step t n xs).run depth sc step t = .ok ()) :
+    ∃ j, j < checkDepth ∧ BodyLimits.replayPattern sc.toCx (j+1) t (headPattern arm) = none := by
+  induction leaf with
+  | @source arm mem =>
+    obtain ⟨p,e,pos⟩ := arm
+    have clear := scannedReplay ok
+    unfold BodyLimits.replaySite at clear
+    exact ⟨checkDepth-1,by decide,List.findSome?_eq_none_iff.mp clear _ mem⟩
+  | @expand ps loc body pos p _ mem ih =>
+    obtain ⟨j,lt,pass⟩ := ih
+    rw [headPattern,BodyLimits.replayPattern] at pass
+    have child : BodyLimits.replayPattern sc.toCx j t p = none :=
+      List.findSome?_eq_none_iff.mp pass p mem
+    cases j with
+    | zero => rw [BodyLimits.replayPattern] at child; contradiction
+    | succ j => exact ⟨j,by omega,child⟩
+
+/-- Compare the final lookup to the recorded decision at the pattern
+span. A binding is distinct from every constructor index. -/
+theorem ArmLeaf.pathRole {step : Bool} {n depth : Nat} {p : _root_.Surface.Path} {loc pos}
+    (leaf : ArmLeaf xs (.mk (.mk (.path p) loc) body pos))
+    (ok : (ArmPlan.plan sc s step t n xs).run depth sc step t = .ok ()) :
+    BodyLimits.roleAgrees sc.toCx loc t (match sc.toCx.lookupCtor t p with
+      | some (i,_,_) => .ctor t i
+      | none => .binding) = true := by
+  obtain ⟨_,_,pass⟩ := leaf.replayed ok
+  rw [headPattern,BodyLimits.replayPattern] at pass
+  split <;> rename_i eq <;> rw [eq] at pass <;> simpa using pass
+
 /-- Flat value probes run one unit below the retry budget. Step probes
 use the full budget. Both retain each earlier selected expression. -/
 theorem ProbeAt.planPrefix {step : Bool} {n : Nat}

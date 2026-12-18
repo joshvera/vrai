@@ -3384,6 +3384,15 @@ the recorded rows. The nested tuple control removes all three
 destination assumptions, for the tuple, each match and each path.
 It retains the source shapes and excludes pending path resolutions.
 
+## Checkpoint 341
+
+A successful arm plan covers every `ArmLeaf` even if a flat probe
+skips it. `ArmLeaf.replayed` follows each expansion down one level.
+For a path, `ArmLeaf.pathRole` obtains the scanner's comparison with
+the first recorded role at that pattern's span, including the owner
+and index in the constructor case. The control follows a second
+alternative into a nested disjunction.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

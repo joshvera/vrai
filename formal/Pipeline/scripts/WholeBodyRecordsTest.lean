@@ -3187,6 +3187,22 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   apply here.converted selected trivial hit
   exact here.markedPath selected scan hit fun _ _ _ _ res => False.elim (missing _ res)
 
+-- Replay covers the second alternative of the nested disjunction
+-- even when dispatch could already select the enclosing first arm.
+example {step : Bool} {sc : BodyLimits.ScanCx} {depth n : Nat}
+    {s outer inner loc : Span} {p : _root_.Surface.Path} {q r : _root_.Surface.Pattern}
+    {t : Check.Ty} {body fallback : SExpr} :
+    let sub := Pattern.mk (.or [r,.mk (.path p) loc]) inner
+    let xs : Arms := [.mk (.mk (.or [q,sub]) outer) body outer,.mk (.mk .wild s) fallback s]
+    (BodyLayout.ArmPlan.plan sc s step t n xs).run depth sc step t = .ok () →
+    sc.toCx.lookupCtor t p = none →
+    BodyLimits.roleAgrees sc.toCx loc t .binding = true := by
+  intro sub xs ok miss
+  have leaf : ArmLeaf xs (.mk (.mk (.path p) loc) body outer) :=
+    .expand (ps := [r,.mk (.path p) loc]) (s := inner)
+      (.expand (ps := [q,sub]) (s := outer) (.source (.head _)) (by simp [sub])) (by simp)
+  simpa only [miss] using leaf.pathRole ok
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4809,6 +4825,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``orderedSuffix, ``FirstRefusal.scan,
     ``valuePayloadCount, ``scannedCtors, ``ProbeAt.planPrefix,
     ``scannedReplay,
+    ``ArmLeaf.replayed, ``ArmLeaf.pathRole,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,
     ``ValueEntry.matchScan, ``stepMatchScan,
