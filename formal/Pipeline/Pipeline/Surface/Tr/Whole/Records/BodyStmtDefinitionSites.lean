@@ -185,6 +185,31 @@ theorem DefinitionSites.paired {z mid raw v w l r op}
     obtain ⟨ls,flag,rs⟩ := sites.reversed run body .binary rhs lhs
     exact ⟨⟨_,_,_,_,lhs,flag.trans active,ls,lt⟩,⟨_,_,_,_,rhs,active,rs,rt⟩⟩
 
+/-- Implication always checks its left operand. For conjunction and
+disjunction this two-call schedule applies at the base of a chain. -/
+theorem DefinitionSites.logical {z mid raw v w l r op}
+    (kind : BodyExpr.Logical op) (single : op = .implies ∨ BodyExpr.sameLeft op l ≠ true)
+    (sites : DefinitionSites c b z (.mk (.binary op l r) s))
+    (run : (Check.exprAt (d+3) (.mk (.binary op l r) s) w).run b = .ok (v,z))
+    (body : (Check.exprBodyAt (d+1) (.mk (.binary op l r) s) w).run b = .ok (raw,mid)) :
+    raw.ty = .bool ∧ ∃ i a x y, d = i+1 ∧
+      (Check.exprAt i l (some .bool)).run b = .ok (x,a) ∧
+      (Check.exprAt i r (some .bool)).run a = .ok (y,mid) ∧
+      DefinitionSites c b a l ∧ a.record = b.record ∧ DefinitionSites c a mid r := by
+  obtain ⟨i,rfl,ty,tree⟩ := BodyExpr.logicRun kind body
+  cases tree with
+  | branch ordinary left rhs =>
+    cases left with
+    | leaf _ lhs =>
+      have good : Index.Good (Index.extent b) (some Check.Ty.bool) :=
+        Index.Good.some (Index.Nominal.scalar trivial)
+      exact ⟨ty,_,_,_,_,rfl,lhs,rhs,sites.pair run body .binary (Operand.interval lhs good) rhs⟩
+    | branch =>
+      rcases single with yes | no
+      · have := ordinary yes
+        omega
+      · exact (no (by cases op <;> rfl)).elim
+
 end
 
 section

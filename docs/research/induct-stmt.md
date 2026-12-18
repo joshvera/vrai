@@ -1634,7 +1634,16 @@ and recursive translation. The paired branch of `ProductDefinition`
 covers scalar comparisons, shifts, xor and single arithmetic steps.
 The match controls check `2 + (3 * 4)` and `2 + (3u8 * 4)` at twelve
 fuel. Only the latter supplies a width to the leading literal.
-Repeated left operators use a separate flattened checker schedule.
+Left chains of the same arithmetic operator use a separate flattened
+checker schedule.
+
+`DefinitionSites.logical` recovers the two Boolean checks for
+implication and the base of a conjunction or disjunction chain.
+Implication keeps a left-nested occurrence even when its operator
+matches the parent. The control checks the recorded antecedent and
+evaluates `(false => true) => false` to false at twelve fuel.
+Flattened prefixes of repeated conjunctions and disjunctions still
+need a separate proof.
 
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `emptyReady`

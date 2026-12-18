@@ -2533,6 +2533,27 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     let answer := if bits then TypedTLA.Val.bv .unsigned .w8 (BitVec.ofNat 8 14) else .int 14
     checkTyped (matched nameN) none answer 12 (start := back)
   IO.println "Checked nested constant products and sums at Int and inferred byte widths"
+  -- A nested implication retains its own entry. Reassociating
+  -- (false => true) => false would change the answer to true.
+  for (op,answer) in [(_root_.Surface.BinaryOp.implies,false),(.and,false),(.or,true)] do
+    let x : SExpr := .mk (.bool false) ⟨1881,1886⟩
+    let y : SExpr := .mk (.bool true) ⟨1890,1894⟩
+    let z : SExpr := .mk (.bool false) ⟨1899,1904⟩
+    let antecedent : SExpr := .mk (.binary .implies x y) ⟨1880,1895⟩
+    let value : SExpr := .mk (.binary op antecedent z) ⟨1880,1904⟩
+    let setup := { table with
+      consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+      constTys := table.constTys.insert "N" .bool
+      body := Check.freshBody (.const false), inMono := false, within := none }
+    let .ok (_,assigned) := (Check.exprAt 32 value (some .bool)).run setup
+      | throw <| IO.userError "logical constant failed to check"
+    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+    let cx := Cx.forCall back 0 "test" "test"
+    for operand in [x,y,antecedent,z] do
+      unless cx.tyAtRec 0 operand.sp == some .bool do
+        throw <| IO.userError "logical constant lost its checked operand"
+    checkTyped (matched nameN) none (.bool answer) 12 (start := back)
+  IO.println "Checked logical constant operands including a left-nested implication"
   let .ok (_,post) := (Check.exprAt 32 (matched keyExpr) none).run warm
     | throw <| IO.userError "constant scrutinee failed to check"
   let cx := Cx.forCall post 0 "test" "test"
@@ -5662,6 +5683,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.checkedIndex,
   ``BodyStmt.Paths.DefinitionSites.paired,
   ``BodyStmt.Paths.NumericOperand.term,
+  ``BodyStmt.Paths.DefinitionSites.logical,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

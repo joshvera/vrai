@@ -724,6 +724,8 @@ inductive ProductDefinition : SExpr → Prop where
       ProductDefinition (.mk (.range lo hi closed) pos)
   | tuple {xs pos} : (∀ x ∈ xs, ProductDefinition x) →
       ProductDefinition (.mk (.tuple xs) pos)
+  | logical {op l r pos} : BodyExpr.Logical op → (op = .implies ∨ BodyExpr.sameLeft op l ≠ true) →
+      ProductDefinition l → ProductDefinition r → ProductDefinition (.mk (.binary op l r) pos)
   | paired {op l r pos} : BodyExpr.Paired op l → ProductDefinition l → ProductDefinition r →
       ProductDefinition (.mk (.binary op l r) pos)
   | index {x key pos} : ProductDefinition x → ProductDefinition key →
@@ -754,7 +756,7 @@ private theorem ProductDefinition.atExpected {z v w outer} (form : ProductDefini
     | @values seq x xs pos items =>
       cases seq <;> simp only [listShape,↓reduceIte,Bool.false_eq_true,BodyLimits.Failure.immediate,Expr.k] <;>
         split <;> first | rfl | (rename_i bad; exact nomatch bad)
-    | tuple | interval | map | component | index | paired =>
+    | tuple | interval | map | component | index | paired | logical =>
       simp only [BodyLimits.Failure.immediate,Expr.k]
       split <;> first | rfl | (rename_i bad; exact nomatch bad)
   rw [BodyLimits.Failure.expectedSucc,regular] at pass
@@ -802,6 +804,43 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
   | interval lower upper =>
     exact BodyExpr.readyOfValue (by simp [Expr.k])
       (intervalValue lower upper run active sites same pass layout)
+  | @logical op l r pos kind single lf rf il ir =>
+    apply BodyExpr.readyOfValue (by simp [Expr.k])
+    cases depth with
+    | zero => contradiction
+    | succ depth =>
+      obtain ⟨room,left,right⟩ := Binary.operands (i := depth) (.inl kind) pass
+      obtain ⟨site,_⟩ := BodyLimits.Failure.valueSite pass
+      obtain ⟨_,read,_,_,target⟩ :=
+        DefinitionSites.root (c := c) sites run active same site layout
+      obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+      have body := trace.body
+      cases i with
+      | zero => rw [Check.exprBodyAt] at body; contradiction
+      | succ i =>
+        obtain ⟨ty,_,_,_,_,_,lhs,rhs,ls,flag,rs⟩ :=
+          DefinitionSites.logical kind single sites run body
+        have intrinsic := trace.intrinsicLayout.trans layout
+        rw [ty] at intrinsic
+        cases intrinsic
+        obtain ⟨_,_,_,_,x⟩ := BodyExpr.traceExpr lhs
+        obtain ⟨_,_,_,_,y⟩ := BodyExpr.traceExpr rhs
+        refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
+        intro j m enough _ skip
+        let a := { c with met := m }
+        have cost : n - BodyLimits.Failure.charge q pos - 2 ≤ j-2 := by
+          rw [same]
+          exact Nat.sub_le_sub_right enough 2
+        generalize n - BodyLimits.Failure.charge q pos - 2 = budget at left right room cost
+        cases budget with
+        | zero => contradiction
+        | succ k =>
+          obtain ⟨_,lt⟩ := lf.atExpected (c := a) (Γ := Γ) lhs active ls same left x.boolLayout
+            (fun seen => il lhs active ls same seen x.boolLayout)
+          obtain ⟨_,rt⟩ := rf.atExpected (c := a) (Γ := Γ) rhs (flag.trans active) rs same right y.boolLayout
+            (fun seen => ir rhs (flag.trans active) rs same seen y.boolLayout)
+          exact Binary.wrap (c := a) skip (Nat.lt_of_lt_of_le room cost)
+            (Binary.logicTerms kind (Fuel.atType cost lt) (Fuel.atType cost rt))
   | @paired op l r pos kind leftForm rightForm il ir =>
     apply BodyExpr.readyOfValue (by simp [Expr.k])
     cases depth with
