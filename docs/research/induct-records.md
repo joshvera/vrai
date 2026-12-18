@@ -3503,6 +3503,13 @@ the pattern path with the checker's search over unguarded inputs.
 Only in-range indices enter the comparison. The empty-set control
 selects the second body and then returns to the first source arm.
 
+## Checkpoint 357
+
+`BeforeRow.enter` follows the actual earlier patterns and bodies
+through scope exit. Distinct indices prevent an early stop, including
+when source arms have identical syntax. The control recovers entry
+for index zero after inference starts at index one.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

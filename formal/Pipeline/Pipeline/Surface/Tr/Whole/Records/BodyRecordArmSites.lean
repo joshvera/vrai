@@ -137,16 +137,65 @@ private theorem armTables (runs : ArmRuns d t state sp b seen arms z) : Pass.Tab
     exact (Pass.Safe.enter.tables enter).trans ((((Pass.step d).patternAt _ _ _).tables pattern).trans
       ((((Pass.step d).stepBranchAt _ _).tables child).trans ((Pass.Safe.leave.tables leave).trans ih)))
 
-private theorem scopeSuccess {f : Check.M Unit} {a y next : St}
+private theorem scopeSuccess {α : Type} {x : α} {f : Check.M α} {a y next : St}
     (enter : Check.enter.run b = .ok ((),a))
-    (run : f.run a = .ok ((),y))
+    (run : f.run a = .ok (x,y))
     (leave : Check.leave.run y = .ok ((),next)) :
-    (Check.scope f).run b = .ok ((),next) := by
-  have success : (tryCatch f (fun d => do Check.leave; throw d)).run a = .ok ((),y) := by
-    change tryCatch (f.run a) (fun d => (do Check.leave; throw d : Check.M Unit).run a) = _
+    (Check.scope f).run b = .ok (x,next) := by
+  have success : (tryCatch f (fun d => do Check.leave; throw d)).run a = .ok (x,y) := by
+    change tryCatch (f.run a) (fun d => (do Check.leave; throw d : Check.M α).run a) = _
     rw [run]; rfl
   simp only [Check.scope,StateT.run_bind,enter,okBind,success,leave,StateT.run_pure]
   <;> rfl
+
+/-- Run the checked value-arm prefix, stopping immediately after
+entering the requested source index in inference order. -/
+def enterRow (d : Nat) (t : CTy) (xs : Arms) (index : Nat)
+    (order : List Nat) (want : Option CTy) : Check.M St := do
+  let mut w := want
+  for i in order do
+    if i == index then
+      Check.enter
+      return ← get
+    let .mk pat body _ := xs[i]!
+    let result ← Check.scope do
+      let _ ← Check.patternAt d pat t none
+      Check.exprAt d body w
+    if w.isNone then w := some (Check.siblingTy result.ty)
+  Check.err default "missing arm"
+
+private theorem BeforeRow.member {xs i q target w order}
+    (prior : BeforeRow d xs t i q target b w order) : i ∈ order := by
+  induction prior with
+  | here => exact .head _
+  | next _ _ _ _ _ _ ih => exact .tail _ ih
+
+theorem BeforeRow.enter {xs i q target a w order}
+    (prior : BeforeRow d xs t i q target b w order)
+    (unique : order.Nodup) (entry : Check.enter.run q = .ok ((),a)) :
+    (enterRow d t xs i order w).run b = .ok (a,a) := by
+  induction prior with
+  | here =>
+    simp only [enterRow,List.forIn_cons,beq_self_eq_true,↓reduceIte,bind_assoc,
+      StateT.run_bind,entry,okBind,StateT.run_get,StateT.run_pure,pure_bind]
+    <;> rfl
+  | @next start want j p body sp x pat m v y next rest hit opened pattern child leave later ih =>
+    obtain ⟨fresh,nd⟩ := List.nodup_cons.mp unique
+    have ne : (j == i) = false := beq_eq_false_iff_ne.mpr (by
+      rintro rfl
+      exact fresh later.member)
+    obtain ⟨lt,source⟩ := List.getElem?_eq_some_iff.mp hit
+    have read : xs[j]! = .mk p body sp := by rw [getElem!_pos xs j lt,source]
+    have priorRun : (Check.scope (do
+        let _ ← Check.patternAt d p t none
+        Check.exprAt d body want)).run start = .ok (v,next) := by
+      refine scopeSuccess opened ?_ leave
+      simp only [StateT.run_bind,pattern,okBind,child]
+    specialize ih nd
+    cases want <;>
+      simp only [enterRow,List.forIn_cons,ne,Bool.false_eq_true,↓reduceIte,read,bind_assoc,
+        StateT.run_bind,priorRun,okBind,Option.isNone_none,Option.isNone_some,pure_bind] at ih ⊢
+    all_goals exact ih
 
 private theorem prepend {a m y next : St} {pat : IPat}
     (enter : Check.enter.run b = .ok ((),a))

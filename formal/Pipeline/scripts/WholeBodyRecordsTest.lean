@@ -3402,6 +3402,18 @@ example (s t : Span) {u b : Check.St} {order : List Nat} :
   cases run
   exact ⟨eq,rfl⟩
 
+-- The entry for the first source position comes after the other
+-- body's successful scope exit, with its inferred sibling type.
+example {xs : Arms} {t : Check.Ty} {d rows} {u b z : Check.St}
+    {p : _root_.Surface.Pattern} {body : SExpr} {s : Span}
+    (seed : InferenceOrder xs none u b [1,0])
+    (runs : ValueRuns d xs t b none [1,0] rows z)
+    (index : xs[0]? = some (.mk p body s)) :
+    ∃ a pat m, (enterRow d t xs 0 [1,0] none).run b = .ok (a,a) ∧
+      (Check.patternAt d p t none).run a = .ok (pat,m) := by
+  obtain ⟨pat,_,_,a,m,_,_,_,before,enter,run,_⟩ := runs.source seed index
+  exact ⟨a,pat,m,before.enter (by decide) enter,run⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -5025,6 +5037,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``inferFirst, ``sourceRowAt,
     ``InferenceOrder.perm,
     ``InferenceOrder.probes,
+    ``BeforeRow.enter,
     ``InferenceOrder.state, ``ValueRuns.indices, ``valueMatch, ``ValueRuns.source,
     ``ValueRuns.layout, ``valueArmLayout,
     ``ValueBranch.checked, ``QueueAt.branches, ``orderedValues,
