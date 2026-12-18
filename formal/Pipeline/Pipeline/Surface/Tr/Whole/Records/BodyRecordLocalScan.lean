@@ -11,7 +11,7 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
 open _root_.Surface TypedTLA
 open BodyLimits (ScanCx Scanned AtTypeScan splitRun)
 open BodyLimits.Failure (visit expected immediate boundKey CallForm)
-open BodyStmt (scanCx)
+open ValueScan (scanCx)
 
 variable {c : Cx} {d n : Nat} {e : SExpr} {s : Span}
 
@@ -365,14 +365,23 @@ theorem ValuePath.scanned (selected : BodyLimits.roots st = .ok rs)
     (regular : immediate c e = false) (unbound : boundKey c e = none) :
     LocalScan c n e := by
   induction path with
-  | predicate site => exact ⟨1000,_,.inl rfl,site.scannedTail selected⟩
+  | predicate site =>
+    unfold LocalScan
+    rw [ValueScan.atStatement site.path]
+    exact ⟨1000,_,.inl rfl,site.scannedTail selected⟩
   | returned site ordinary _ =>
+    unfold LocalScan
+    rw [ValueScan.atStatement site.path]
     exact ⟨999,_,.inl rfl,returnedValue (site.scannedTail selected) ordinary unbound⟩
   | @rhs _ _ _ _ _ _ _ _ _ _ m _ _ site _ =>
+    unfold LocalScan
+    rw [ValueScan.atStatement site.path]
     have root := site.path.scanned selected site.scan
     obtain ⟨_,_,scan,_⟩ := root.ordinary (step := false) (j := m) (by simp) (by simp)
     exact ⟨1000,rhsValue scan regular⟩
   | guard site =>
+    unfold LocalScan
+    rw [ValueScan.atStatement site.path]
     exact ⟨1000,_,.inl rfl,expectedValue (site.path.scanned selected site.scan).guard regular⟩
   | scrutinee _ plain ih =>
     refine descend (cost := 1) (ih (notImmediate trivial) rfl) ?_
@@ -387,6 +396,13 @@ theorem ValuePath.scanned (selected : BodyLimits.roots st = .ok rs)
     intro j m scan
     obtain ⟨room,call⟩ := fieldCallScan scan plain resolved
     exact ⟨m-1,by omega,call.1⟩
+  | @markedGetter _ c i b e f s w n key dst _ hit resolved ih =>
+    change LocalScan c n e
+    refine descend (cost := 2) (ih (notImmediate trivial) rfl) ?_
+    intro j m scan
+    have paid := getterBudget scan resolved
+    simp [BodyLimits.Failure.charge,hit] at paid
+    exact ⟨m-1-1,by omega,paid.2.1⟩
   | component _ plain ih =>
     exact descend (ih (notImmediate trivial) rfl) (fun scan => componentValue scan plain regular)
   | spread _ plain _ ih =>

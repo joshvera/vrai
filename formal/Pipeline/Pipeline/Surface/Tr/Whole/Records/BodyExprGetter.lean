@@ -220,19 +220,20 @@ theorem getterSelfScan {j ρ}
     (plain : c.wantAtRec c.unit s = none)
     (read : c.tyAtRec c.unit s = some y.ty)
     (layout : Front.lay c.st Front.layDepth y.ty = some ρ) :
-    BodyLimits.Scanned (j+1) (BodyStmt.scanCx c) n (.value (.mk .selfValue s)) := by
+    BodyLimits.Scanned (j+1) (BodyRecords.ValueScan.scanCx c) n (.value (.mk .selfValue s)) := by
   have ty : BodyLimits.typed c s = some y.ty := read
-  have ty' : BodyLimits.typed (BodyStmt.scanCx c) s = some y.ty := read
-  have view : BodyLimits.site (BodyStmt.scanCx c) s = BodyLimits.site c s := by
-    have want : (BodyStmt.scanCx c).wantAtRec (BodyStmt.scanCx c).unit s = none := plain
-    have lay : Front.lay (BodyStmt.scanCx c).st Front.layDepth y.ty = some ρ := layout
+  have ty' : BodyLimits.typed (BodyRecords.ValueScan.scanCx c) s = some y.ty := read
+  have view : BodyLimits.site (BodyRecords.ValueScan.scanCx c) s = BodyLimits.site c s := by
+    have want : (BodyRecords.ValueScan.scanCx c).wantAtRec
+        (BodyRecords.ValueScan.scanCx c).unit s = none := plain
+    have lay : Front.lay (BodyRecords.ValueScan.scanCx c).st Front.layDepth y.ty = some ρ := layout
     simp only [BodyLimits.site,ty,ty',want,plain,BodyLimits.layout,lay,layout,
       Option.isNone_some,Bool.false_eq_true,↓reduceIte]
     rfl
   change (BodyLimits.site c s >>= fun _ => BodyLimits.budget c s
     (n - (if (c.wantAtRec c.unit s).isSome then 1 else 0)) "expression" >>= fun _ =>
     Except.ok ()) = .ok () at scan
-  change (BodyLimits.site (BodyStmt.scanCx c) s >>= fun _ => BodyLimits.budget c s
+  change (BodyLimits.site (BodyRecords.ValueScan.scanCx c) s >>= fun _ => BodyLimits.budget c s
     (n - (if (c.wantAtRec c.unit s).isSome then 1 else 0)) "expression" >>= fun _ =>
     Except.ok ()) = .ok ()
   rwa [view]

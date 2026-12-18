@@ -10,7 +10,7 @@ open Families.Records (Entries)
 
 variable {st b mid after : St} {rs : BodyLimits.RequestRoots st} {Γ : TyEnv}
   {Φ : FnTyEnv} {c : Cx} {w : Option Check.Ty} {raw result : V} {τ : Ty}
-  {depth d n fuel : Nat} {s : Span} {p : _root_.Surface.Path} {args : List TypeExpr}
+  {depth d n fuel : Nat} {s : Span} {p : _root_.Surface.Path} {args : List _root_.Surface.TypeExpr}
   {gs : Entries} {fs : List Check.Field} {base : Option SExpr}
 
 /-- A free shorthand always takes the constructor branch of a direct
@@ -314,7 +314,7 @@ theorem RecordScan.orderedRow {term : Option (Tm Φ Γ (Front.tupTy ts))}
       exact ⟨value,by simp only [read]; rfl⟩
 
 open BodyLimits (Scanned)
-open BodyStmt (scanCx)
+open ValueScan (scanCx)
 
 set_option maxHeartbeats 2000000 in
 /-- The base translation chooses the environment in which the same
