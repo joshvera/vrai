@@ -13,7 +13,7 @@ namespace Operand.Chain
 variable {op : BinaryOp} {b a z : St} {d : Nat} {l r x y : Expr}
   {s t : Span} {want : Option Check.Ty} {v w p : V} {c : ScanCx}
 
-private def operand (d : Nat) (op : BinaryOp) (want : Option Check.Ty) (p : V) (r : Expr) :
+def operand (d : Nat) (op : BinaryOp) (want : Option Check.Ty) (p : V) (r : Expr) :
     Check.M (V × V) := do
   if (want.map Check.isSetOrSeq).getD false then
     let y ← Check.exprAt d r (some (Check.operandTy op p.ty))
@@ -89,7 +89,7 @@ private theorem normalize :
   cases h : (want.map Check.isSetOrSeq).getD false <;>
     simp only [fold,start,more,operand,h,Bool.false_eq_true,↓reduceIte,bind_assoc,pure_bind]
 
-private theorem peel
+theorem peel
     (run : (Check.typedChainAt (d+1) op (.mk (.binary op x y) t) r want s).run b = .ok (v,z)) :
     ∃ a acc u pair, (Check.typedChainAt (d+1) op x y want t).run b = .ok (acc,a) ∧
       (operand d op want acc r).run a = .ok (pair,u) ∧
@@ -162,7 +162,7 @@ inductive Typed : BinaryOp → Prop where
   | intersect : Typed .intersect
   | concat : Typed .concat
 
-private theorem first (kind : Typed op) (single : ∀ x y t, l ≠ .mk (.binary op x y) t) :
+theorem first (kind : Typed op) (single : ∀ x y t, l ≠ .mk (.binary op x y) t) :
     Check.typedChainAt (d+1) op l r want s = Check.defaultBinaryAt (d+1) op l r want s := by
   have plain : Check.chain op l r s = (l,[(r,s)]) := by
     unfold Check.chain
@@ -181,7 +181,7 @@ private theorem first (kind : Typed op) (single : ∀ x y t, l ≠ .mk (.binary 
     simp only [fold,start,more,List.forIn_nil,List.head!,List.tail_cons,h,
       Bool.false_eq_true,Bool.true_and,↓reduceIte,bind_assoc,pure_bind,bind_pure]
 
-private theorem checked (kind : Typed op)
+theorem checked (kind : Typed op)
     (body : (Check.exprBodyAt (d+1) (.mk (.binary op l r) s) want).run b = .ok (v,z)) :
     ∃ i, (Check.typedChainAt (i+1) op l r want s).run b = .ok (v,z) := by
   rw [Check.exprBodyAt.eq_def] at body
