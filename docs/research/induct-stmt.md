@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 736 named
+The `experimental-whole-batch` recipe builds it and checks all 737 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses.
@@ -531,11 +531,20 @@ now follows each conditional chain from the selected empty suffix.
 keeps the checker depth fixed across siblings and consumes one visit
 and one translation step per branch. The yes block restores the caller
 scope while retaining its recording writes. A negative action probe can
-reach the value case only in a final else. The remaining children are
-the condition expression, entered block loop, final value expression,
-call resolution and inlining, and the `any`, `random` and match cases.
-The gate shadows a Boolean with an integer inside a then block and
-checks that the next guard sees the outer binding or reports it missing.
+reach the value case only in a final else. The gate shadows a Boolean
+with an integer inside a then block and checks that the next guard sees
+the outer binding or reports it missing.
+
+[`Branches.negative`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTailCases.lean)
+proves that both the scanner and translator decline action dispatch
+after a negative final probe. A recorded function retains its signature
+through the enclosing action and later visits. A built-in that skips
+recording reserves the resolution span in the same source body.
+Earlier guards, blocks, the receiver and arguments cannot supply that
+target in either table. The control compares a function call with
+`pool().is_empty()` in the final else of a two-guard chain. Remaining
+children cover translated conditions, nested blocks, final values,
+positive calls and the `any`, `random` and match cases.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a

@@ -222,13 +222,7 @@ theorem negativeScan (form : BodySound.CallForm e)
     obtain ⟨pos,r,args,call⟩ := shape
     exact fallbackScan (l := l) (k := k) call _ key scan
 
-/-- A negative probe must agree with both dispatches. The scanner
-reads callables and the translator reads the declaration kind. -/
 structure Leaves (rs : RequestRoots st) (S : Ty) : Prop where
-  negative : ∀ {Γ c d z j n l b e u},
-    Last rs S Γ c d z (j+1) n l b e → l < 1000 → BodySound.CallForm e →
-    (Check.actionCallAt j e).run b = .ok (none,u) →
-    boundKey (scanCx c) e = none ∧ calledAction c e = none
   value : ∀ {Γ c d z j n l b e u v σ},
     Last rs S Γ c d z (j+1) n l b e → l < 1000 →
     (Check.actionCallAt j e).run b = .ok (none,u) →
@@ -246,92 +240,6 @@ structure Leaves (rs : RequestRoots st) (S : Ty) : Prop where
     (match e.k with | .any .. | .random .. | .match_ .. => True | _ => False) →
     Scanned l (scanCx c) n (.action e) → Front.lay st Front.layDepth rs.state = some σ →
     StepTerms Γ c (Alg.act .empty S) (Out.top S) σ (n-1) e
-
-private theorem valueLeaf
-    (ordinary : BodyExpr.Ordinary e) (negative : calledAction c e = none)
-    (value : ∃ t, tr (n-1) .empty Γ c e = .ok ⟨σ,t⟩) :
-    LeafChildren Γ c (Alg.act .empty S) (Out.top S) rs.state σ j l n b z e := by
-  unfold LeafChildren
-  split
-  · contradiction
-  · split
-    · exact fun _ _ _ => value
-    · intro _ _
-      obtain ⟨k,s⟩ := e
-      cases k <;> first | contradiction | simp only [StepTerms,CallTerms,negative]; exact value
-
-theorem ordinaryLeaf (modes : BodySound.Modes) (selected : BodyLimits.roots st = .ok rs)
-    (children : Leaves rs S) (last : Last rs S Γ c d z (j+1) n l b e)
-    (ordinary : BodyExpr.Ordinary e) (layout : Front.lay st Front.layDepth rs.state = some σ) :
-    LeafChildren Γ c (Alg.act .empty S) (Out.top S) rs.state σ (j+1) l n b z e := by
-  have frame := last.path.frame modes selected
-  have scan := last.path.scan selected
-  rcases BodyExpr.stepValue last.run ordinary with ⟨call,u,probe⟩ | ⟨u,v,probe,i,raw,mid,eq,trace⟩
-  · obtain ⟨sp,recv,args,_,_,site,_⟩ := Calls.probeWrite probe
-    obtain ⟨called,invoke⟩ := children.positive last frame probe site scan layout
-    cases site <;> simp only [LeafChildren,BodyLimits.directValue,StepTerms,CallTerms,called] <;> exact fun _ _ => invoke
-  · have after := last.after ordinary probe
-    have pair : Scanned (l-1) (scanCx c) (n-1) (.value e) ∧ calledAction c e = none := by
-      by_cases form : BodySound.CallForm e
-      · obtain ⟨key,negative⟩ := children.negative last after form probe
-        exact ⟨negativeScan form key scan,negative⟩
-      · have plain : BodyLimits.directValue e.k = true := by
-          obtain ⟨kind,s⟩ := e
-          cases kind <;> first | rfl | exact False.elim (form trivial) | contradiction
-        obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt scan.actionRoom)
-        obtain ⟨p,rfl,seen⟩ := scan.stateValue plain
-        exact ⟨seen,(BodySound.plainProbe (c := c) form probe).2.2⟩
-    obtain ⟨_,_,_,read⟩ := trace.continuation
-    rw [← eq] at read
-    exact valueLeaf (rs := rs) ordinary pair.2 (children.value last after probe
-      (frame.transport (BodyExpr.probePreserves probe)) read pair.1 (trace.expectedLayout.trans layout))
-
-theorem ends (modes : BodySound.Modes) (selected : BodyLimits.roots st = .ok rs)
-    (forks : Forks rs S) (children : Leaves rs S) : Ends rs S := by
-  intro Γ c d z j n l b e σ last layout
-  have run := last.run
-  cases j with
-  | zero => rw [Check.stepAt.eq_1] at run; contradiction
-  | succ j =>
-    by_cases ordinary : BodyExpr.Ordinary e
-    · exact ordinaryLeaf modes selected children last ordinary layout
-    have frame := last.path.frame modes selected
-    have scan := last.path.scan selected
-    have leaf := last.leaf
-    obtain ⟨kind,s⟩ := e
-    cases kind <;> try exact False.elim (ordinary trivial)
-    case if_ => contradiction
-    case quant q _ _ =>
-      cases q <;> first | exact False.elim (ordinary trivial) | rw [Check.stepAt.eq_def] at run; contradiction
-    case block q =>
-      obtain ⟨xs,tail,pos⟩ := q
-      rw [LeafChildren]
-      exact fun body seen => forks.nested (.finalArm last) frame body seen
-    all_goals
-      simp only [LeafChildren,BodyLimits.directValue]
-      exact fun _ _ => children.choice last frame trivial scan layout
-
-theorem tail (modes : BodySound.Modes) (selected : BodyLimits.roots st = .ok rs)
-    (forks : Forks rs S) (children : Leaves rs S)
-    (here : ActionReached rs (d+1) rs.state b [] e z n Γ c (Alg.act .empty S) (Out.top S))
-    (pending : BodySound.PendingStep d b e) (layout : Front.lay st Front.layDepth rs.state = some σ) :
-    TailChildren Γ c (Alg.act .empty S) (Out.top S) rs.state σ d n b z e := by
-  have path := Path.root here pending
-  have run : (Check.stepAt (d+1) e rs.state).run b = .ok ((),z) := here.run
-  have last : Ends rs S := ends modes selected forks children
-  unfold TailChildren
-  split
-  · rename_i t yes other eq
-    cases e
-    cases eq
-    exact chain modes selected forks last layout run path (fun _ h => h)
-  · rename_i plain
-    refine last (d := d) ⟨path,rfl,?_,run⟩ layout
-    unfold NonIf
-    split
-    · rename_i eq
-      exact False.elim (plain _ _ _ eq)
-    · trivial
 
 end Branches
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

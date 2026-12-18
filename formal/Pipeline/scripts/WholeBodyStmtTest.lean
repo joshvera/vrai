@@ -1204,6 +1204,23 @@ private def rangeAnn (incl : Bool) : TypeExpr :=
     | throw (IO.userError "the binder domain lost its specialized call")
   unless (finish.monoRes.get? ("test",0,key.lo,key.hi)).isNone do
     throw (IO.userError "a tail branch wrote to an absent path")
+  let receiver := probe "pool" 161 []
+  let intrinsic : SExpr := .mk (.method receiver ⟨"is_empty",⟨168,176⟩⟩ []) ⟨161,178⟩
+  let finalElse (call : SExpr) : SExpr := .mk (.if_ (branch 91) yes
+    (some (.mk (.if_ (branch 111) (.mk [] (branch 151) ⟨150,158⟩)
+      (some call)) ⟨109,180⟩))) ⟨90,181⟩
+  for (call,expected) in [(branch 161,"read"),(intrinsic,"pool")] do
+    let .ok ((),done) := (Check.stepAt 28 (finalElse call) .bool).run bound
+      | throw (IO.userError "a value call in the final else was rejected")
+    let c := ctx done
+    unless (BodyLimits.Failure.boundKey (scanCx c) call).isNone && (calledAction c call).isNone do
+      throw (IO.userError "a negative final probe was dispatched as an action")
+    let some (.fn target) := done.monoRes.get? ("test",0,161,165)
+      | throw (IO.userError "the final value or its receiver lost its dispatch")
+    unless target == expected &&
+        (done.monoRes.get? ("test",0,168,176)).isNone && (done.resAt.get? (0,168,176)).isNone do
+      throw (IO.userError "a sibling or receiver supplied the intrinsic's dispatch")
+  IO.println "Checked negative final dispatch for a function and an intrinsic method"
   let nonePath : SExpr := .mk (.path ⟨[⟨"None",⟨203,207⟩⟩],⟨203,207⟩⟩) ⟨203,207⟩
   let collection : SExpr := .mk (.seq [nonePath,probe "pick" 211 []]) ⟨202,218⟩
   let later := { act with callables := act.callables.insert "pick" (.fn [] (.option .bool)) }
@@ -2045,6 +2062,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Calls.probeTrace, ``StmtPath.receiverFresh, ``Invoke.visits, ``Invoke.sequence, ``Invoke.inputs,
     ``Invoke.Prefix.caller, ``Invoke.bind, ``Invoke.inline, ``invocations,
     ``branchRun,
+    ``Sites.noOrdinary,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,
