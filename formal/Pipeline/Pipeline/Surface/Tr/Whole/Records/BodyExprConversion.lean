@@ -1301,6 +1301,66 @@ theorem ConstantBoolChain.ready {q : BodyLimits.ScanCx} {key item mark j}
       obtain ⟨lp,rp⟩ := pairs.split .binary
       exact booleanEqualityTerm kind plain rl rr (il one lp ls) (ir two rp rs)
 
+/-- Tuple components run as values even when an expected-type
+visit could have used the bit-vector literal shortcut. Recover the
+same signed magnitude checks from that actual value scan. -/
+theorem componentDigits {q : BodyLimits.ScanCx} {j mark}
+    (pairs : ConstantPairs q x) (read : RecordedLayout q x.sp τ)
+    (imm : BodyLimits.Failure.immediate q x = true)
+    (scan : BodyLimits.Failure.visit j q n (.value x) = .ok ()) :
+    Ready n Φ Γ {q.toCx with met := mark, locals := [], self := none} x τ := by
+  cases j with
+  | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
+  | succ j =>
+    obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite scan
+    have leaf : BodyLimits.Failure.Leaf x.k none := by
+      unfold BodyLimits.Failure.immediate at imm
+      split at imm <;> try contradiction
+      all_goals rename_i eq; rw [eq]; constructor
+    have expected : BodyLimits.Failure.expected j q (n+1) x = .ok () := by
+      rw [BodyLimits.Failure.expectedSucc,imm,ite_eq_left rfl,BodyLimits.immediateCheck,site]
+      have same : BodyLimits.Failure.visit (j+1) q n (.value x) =
+          BodyLimits.literalCheck q x.sp x.k :=
+        BodyLimits.Failure.leafRun (d := j) leaf site room
+      rw [same] at scan
+      exact scan
+    obtain ⟨lit,fits⟩ := immediateBits expected imm read
+    obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : n ≠ 0)
+    let cx := {q.toCx with met := mark, locals := [], self := none}
+    change Ready (k+1) Φ Γ cx x τ
+    refine ⟨?_,lit.argument fits⟩
+    cases lit <;>
+      have plain : cx.wantAtRec cx.unit _ = none := pairs.plain .bits read site
+    all_goals
+      change (cx.tyAtRec cx.unit _ >>= Front.lay cx.st Front.layDepth) = _ at read
+      simp only [_root_.Surface.Expr.sp] at plain read
+      rw [tr.eq_def]
+      simp only [plain,bvAt,read]
+      simp [bvLitAt,checkedBvLit,fits.1,fits.2,Bind.bind,Except.bind,pure,Except.pure]
+
+/-- Products may nest and mix both classes of operator trees. -/
+inductive ConstantTree : SExpr → Prop where
+  | boolean {e} : ConstantBoolChain e → ConstantTree e
+  | number {e} : ConstantArithmeticChain e → ConstantTree e
+  | tuple {xs s} : (∀ e ∈ xs, ConstantTree e) → ConstantTree (.mk (.tuple xs) s)
+
+theorem ConstantTree.replay {q key item} (tree : ConstantTree x) :
+    ComponentReplay (BodyLayout.PathVisit.home q key item) Φ Γ x := by
+  induction tree with
+  | tuple _ ih => exact ComponentReplay.tuple ih
+  | boolean chain =>
+    intro d b w v z τ j n mark run good reg pairs lay scan
+    exact chain.ready (q := q) (key := key) (item := item) (mark := mark) rfl
+      (.actual run good reg (reg.resultLayout run lay)) pairs scan
+  | @number e chain =>
+    intro d b w v z τ j n mark run good reg pairs lay scan
+    have read := reg.resultLayout run lay
+    cases imm : BodyLimits.Failure.immediate (BodyLayout.PathVisit.home q key item) e with
+    | true => exact componentDigits (mark := mark) pairs read imm scan
+    | false =>
+      exact chain.replay (q := q) (key := key) (item := item) (mark := mark)
+        (.actual run good reg read) pairs imm scan (Nat.le_refl _)
+
 namespace ConstantPath
 open BodyLayout.ConstantRows
 
@@ -1812,8 +1872,8 @@ theorem emptyProduct {declared key item j mark} {q : BodyLimits.ScanCx}
         (BodyRecords.emptyTuple (k := k) (Φ := Φ) (Γ := Γ)
           (cx := {q.toCx with met := mark, locals := [], self := none}) body plain).2.2
 
-/-- Only terminal assignments outside the literal and operator
-inductions still need a value proof. -/
+/-- Paths, scanner leaves and nested tuples of the covered operator
+trees are discharged before reaching this continuation. -/
 def Remaining (st declared : St) (start : BodyLimits.ScanCx) (first : String)
     (initial : Check.Ty) (budget : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (τ : Ty) : Prop :=
   ∀ {q : BodyLimits.ScanCx} {key item value fuel j mark t}
@@ -1826,11 +1886,10 @@ def Remaining (st declared : St) (start : BodyLimits.ScanCx) (first : String)
     BodyLayout.ValueRecording atValue value → ConstantPairs atValue value →
     ConstantSource atValue value.sp visit.result.ty → RecordedLayout atValue value.sp τ →
     BodyLimits.Failure.immediate atValue value = false →
-    ¬ ConstantBoolChain value → ¬ ConstantArithmeticChain value →
+    ¬ ConstantTree value →
     (∀ p s, value ≠ .mk (.path p) s) →
     (∀ p args member s, value ≠ .mk (.genericPath p args member) s) →
     (∀ tag, ¬ BodyLimits.Failure.Leaf value.k tag) →
-    (∀ s, value ≠ .mk (.tuple []) s) →
     ∀ k, fuel = k+2 → BodyLimits.Failure.visit j atValue k (.value value) = .ok () →
       Ready k Φ Γ (BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit) value τ
 
@@ -1863,9 +1922,15 @@ theorem replay {g model} {h : History g model st} {phase : Phases h}
           cases j with
           | zero => rw [BodyLimits.Failure.visit] at seen; contradiction
           | succ j => exact emptyProduct (q := home q key item) visit pairs source read seen
+        by_cases tree : ConstantTree value
+        · obtain ⟨_,stored,ok⟩ := region.read visit.run
+          unfold RecordedLayout at read
+          rw [stored] at read
+          exact tree.replay (q := q) (key := key) (item := item) (mark := mark)
+            visit.run visit.indices.2 region pairs ((compatibleLayout ok).symm.trans read) seen
         exact work visit route state owner found assigned cached scan saved pairs source read
-          regular nonBool nonNumber other (fun p args m s eq => generic ⟨p,args,m,s,eq⟩)
-          (fun _ => noLeaf visit seen nonBool nonNumber) (fun s eq => product ⟨s,eq⟩) k spent seen
+          regular tree other (fun p args m s eq => generic ⟨p,args,m,s,eq⟩)
+          (fun _ => noLeaf visit seen nonBool nonNumber) k spent seen
       obtain ⟨p,args,member,s,rfl⟩ := generic
       obtain ⟨d,raw,z,_,trace⟩ := traceExpr visit.run
       have body := trace.body

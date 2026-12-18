@@ -25,6 +25,29 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
 the local, incomplete case split. -/
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
 
+-- A flattened arithmetic component lies between a Boolean and a
+-- singleton tuple whose signed literal can narrow at its own span.
+open Surface Pipeline.Surface.Tr TypedTLA Pipeline.Surface.Tr.Fragment.Whole.Records in
+theorem constantNestedTuple {q key item} {Φ : FnTyEnv} {Γ : TyEnv}
+    {a b c d e f g h i j : Span} :
+    let first := Expr.mk (.binary .add (.mk (.int 1) b) (.mk (.int 2) c)) d
+    let sum := Expr.mk (.binary .add first (.mk (.int 3) e)) f
+    let last := Expr.mk (.tuple [.mk (.unary .neg (.mk (.int 4) g)) h]) i
+    ComponentReplay (BodyLayout.PathVisit.home q key item) Φ Γ
+      (.mk (.tuple [.mk (.bool true) a,sum,last]) j) := by
+  intro first sum last
+  apply ConstantTree.replay
+  apply ConstantTree.tuple
+  intro x mem
+  simp only [List.mem_cons,List.not_mem_nil,or_false] at mem
+  rcases mem with rfl | rfl | rfl
+  · exact .boolean .literal
+  · exact .number (.binary .add (.binary .add (.digits .pos) (.digits .pos)) (.digits .pos))
+  · apply ConstantTree.tuple
+    intro y member
+    obtain rfl := List.mem_singleton.mp member
+    exact .number (.digits .neg)
+
 -- The outer addition skips its left wrapper, while the remainder
 -- still checks a literal against the width supplied by its right side.
 open Surface Pipeline.Surface.Tr TypedTLA in
@@ -927,6 +950,9 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantPath.noLeaf,
     ``ConstantPath.emptyProduct,
     ``ComponentReplay.tuple,
+    ``componentDigits,
+    ``ConstantTree.replay,
+    ``constantNestedTuple,
     ``ConstantPath.replay,
     ``BodyUse.constantTerm,
     ``BodyUse.constantRead,
