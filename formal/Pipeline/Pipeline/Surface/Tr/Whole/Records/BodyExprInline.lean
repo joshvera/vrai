@@ -258,4 +258,60 @@ theorem retryError (key : String) : recErr key ≠ exhausted := by
   change 12 + key.length + 13 = 23 at len
   omega
 
+def RetryTerm (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (key : String)
+    (home : Nat) (σ τ : Ty) (body : SBlock) : Prop :=
+  let a := scope c key home
+  let sv := a.temp "receiver"
+  let own := {a with recs := [(key,σ,τ)], self := some sv}
+  RetryBlock n (Φ.extend key σ τ) ((Γ.extend (a.temp "args") σ).extend sv σ) own body τ
+
+theorem installedCall (arg : Tm (Φ.extend key σ τ) Γ σ) :
+    ∃ v, Tm.call key arg τ = .ok v := by
+  have read : Φ.extend key σ τ key = some (σ,τ) := by simp [FnTyEnv.extend]
+  unfold Tm.call
+  split <;> rename_i eq <;> rw [read] at eq <;> cases eq
+  simp [pure,Except.pure]
+
+set_option maxHeartbeats 1600000 in
+/-- The active predicate retries immediately. Its actual argument is
+the translation under the extended environment, not the first term. -/
+theorem retry {recv : Tm Φ Γ ρ}
+    (item : c.st.fnDefs.get? key = some (fn,home))
+    (sig : c.st.callables.get? key = some (.fn [t] r))
+    (kind : fn.kind = .fn) (receiver : fn.selfParam.isSome = true) (empty : fn.params = [])
+    (param : Front.lay c.st Front.layDepth t = some σ)
+    (layout : Front.lay c.st Front.layDepth r = some τ)
+    (localUnit : home = c.unit) (noneYet : c.recs = []) (active : c.active.contains key = true)
+    (ret : (r == .nat) = false) (arg : (t == .nat) = false)
+    (replay : ∃ v, tr (n+3) (Φ.extend key σ τ) Γ c x = .ok ⟨σ,v⟩)
+    (term : RetryTerm n Φ Γ c key home σ τ fn.body) :
+    ∃ b, inlineFn (n+4) Φ Γ c key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨τ,b⟩ := by
+  subst home
+  obtain ⟨v,read⟩ := replay
+  obtain ⟨b,done⟩ := unpackReceiver term
+  have mapped : [t].mapM c.lay = .ok [σ] := by
+    rw [List.mapM_cons,Cx.lay,param]; rfl
+  have result : c.lay r = .ok τ := by rw [Cx.lay,layout]; rfl
+  have dest : [t].mapM natDest = .ok [false] := by rw [List.mapM_cons,natDest,arg]; rfl
+  obtain ⟨self,has⟩ := Option.isSome_iff_exists.mp receiver
+  have pureFn : (fn.kind == .action) = false := by rw [kind]; rfl
+  have noLookup : List.lookup key ([] : List (String × Ty × Ty)) = none := rfl
+  rw [inlineFn.eq_def]
+  simp only [item,sig,pureFn,mapped,result,dest,has,empty,Option.isSome_some,Bool.true_and,
+    bne_self_eq_false,Bool.false_and,noneYet,noLookup,active,Bool.false_eq_true,
+    ↓reduceIte,natDest,ret,pure,Except.pure,Bind.bind,Except.bind,throw,throwThe,MonadExceptOf.throw,
+    tryTranslation,retryError,List.any_cons,List.any_nil,id_eq,Bool.false_or,Front.tupTy,read,
+    Functor.map,Except.map,List.drop_succ_cons,List.drop_zero,List.zip_nil_right,
+    List.mapM_nil,List.length_nil,List.map_nil,Option.map_some]
+  have packed : tupOf [σ] [⟨σ,v⟩] = .ok v := by
+    simp only [tupOf,List.map_cons,List.map_nil,↓reduceDIte]
+    rfl
+  erw [packed]
+  dsimp only
+  rw [dite_eq_left (by rfl)]
+  obtain ⟨u,ok⟩ := installedCall v
+  simp only [scope,stacks,bne_self_eq_false,Bool.false_eq_true,↓reduceIte,noneYet] at done
+  erw [done,ok]
+  exact ⟨_,rfl⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.GetterInline
