@@ -1831,6 +1831,14 @@ example {s : Check.St} {sp : Span} {id : Nat} (h : ConversionSources s)
   · exact (nominalSource (allow clean)).elim
   · rfl
 
+-- Membership can stop after the inner probe, before any expected
+-- value is checked. A successful destination write has a source.
+example {s b z : Check.St} {d x w v}
+    (h : ConversionSources s)
+    (body : (Check.exprBodyAt d x w).run b = .ok (v,s))
+    (probe : (Check.exprInnerAt (d+1) x w).run b = .ok (v,z)) :
+    BodyExpr.CoercionsTyped z := (h.inner body probe).typed
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3651,6 +3659,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.typeOverlap,
     ``nominalSource, ``ConversionSources.crossed, ``Visit.nominalOverlap,
     ``ConversionSources.joinPlain, ``ConversionSources.joinKeyed, ``ConversionSources.inner,
+    ``ConversionSources.typed, ``ConversionSources.expected, ``ConversionSources.trace,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

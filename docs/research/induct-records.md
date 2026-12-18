@@ -2502,6 +2502,14 @@ expression conflict flag. A keyed join keeps the previous source.
 `ConversionSources.inner` handles both recording modes, including
 intrinsic conflicts and checks with recording disabled.
 
+## Checkpoint 224
+
+An actual intrinsic check supplies both the active address and the
+type at a clean address. `ConversionSources.trace` uses these facts
+for the matching expected-value check, including keyed insertion
+without replacement, ordinary assignment and in-place literal narrowing.
+It needs the invariant only after the intrinsic body.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

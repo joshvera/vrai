@@ -184,4 +184,120 @@ theorem ConversionSources.inner {d x w v}
         exact ⟨_,rfl,same ▸ allow⟩
     exact ⟨_,typed,allow⟩
 
+theorem ConversionSources.typed (h : ConversionSources s) : BodyExpr.CoercionsTyped s := by
+  constructor
+  · intro k mem
+    obtain ⟨_,eq,_⟩ := h.1 k (by simpa using mem)
+    exact Std.HashMap.mem_iff_isSome_getElem?.mpr (by rw [← Std.HashMap.get?_eq_getElem?,eq]; rfl)
+  · intro k mem
+    obtain ⟨_,eq,_⟩ := h.2 k (by simpa using mem)
+    exact Std.HashMap.mem_iff_isSome_getElem?.mpr (by rw [← Std.HashMap.get?_eq_getElem?,eq]; rfl)
+
+private theorem narrowPlain {log}
+    (h : ConversionSources s) : ConversionSources {s with
+      typed := log, tyAt := s.tyAt.insert (s.cur,sp.lo,sp.hi) .nat,
+      typeClash := s.afterType .expression none sp t} := by
+  refine ⟨?_,h.2⟩
+  intro k hit
+  dsimp only
+  rw [Std.HashMap.get?_insert]
+  split
+  · exact ⟨_,rfl,fun _ => .inl rfl⟩
+  exact ordinaryClean h _ hit
+
+private theorem narrowKeyed {key}
+    (h : ConversionSources s) : ConversionSources {s with
+      monoTy := s.monoTy.insert (key,s.cur,sp.lo,sp.hi) .nat,
+      typeClash := s.afterType .expression (some key) sp t} := by
+  refine ⟨ordinaryClean h,?_⟩
+  intro k hit
+  dsimp only
+  rw [Std.HashMap.get?_insert]
+  split
+  · exact ⟨_,rfl,fun _ => .inl rfl⟩
+  exact h.2 k hit
+
+private theorem meetPlain {src} (h : ConversionSources s)
+    (needed : Check.needsCoerce src t = true)
+    (read : s.tyAt.get? (s.cur,sp.lo,sp.hi) = some src) :
+    ConversionSources {s with
+      wantAt := s.wantAt.insert (s.cur,sp.lo,sp.hi) t,
+      typeClash := s.afterType .coercion none sp t} := by
+  refine ⟨?_,h.2⟩
+  intro k hit
+  dsimp only at hit
+  rw [Std.HashMap.get?_insert] at hit
+  split at hit
+  · rename_i eq
+    cases eq_of_beq eq
+    exact ⟨_,read,fun _ => .inr ⟨_,needed⟩⟩
+  exact ordinaryClean h _ hit
+
+private theorem meetKeyed {key src} (h : ConversionSources s)
+    (needed : Check.needsCoerce src t = true)
+    (present : s.monoTy.get? (key,s.cur,sp.lo,sp.hi) ≠ none)
+    (read : s.monoClash.contains (key,s.cur,sp.lo,sp.hi) = false →
+      s.monoTy.get? (key,s.cur,sp.lo,sp.hi) = some src) :
+    ConversionSources {s with
+      monoWant := s.monoWant.insertIfNew (key,s.cur,sp.lo,sp.hi) t,
+      typeClash := s.afterType .coercion (some key) sp t} := by
+  refine ⟨ordinaryClean h,?_⟩
+  intro k hit
+  dsimp only at hit
+  rw [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insertIfNew] at hit
+  split at hit
+  · rename_i written
+    cases eq_of_beq written.1
+    obtain ⟨old,eq⟩ := Option.ne_none_iff_exists'.mp present
+    refine ⟨_,eq,fun clean => ?_⟩
+    rw [read clean] at eq
+    cases eq
+    exact .inr ⟨_,needed⟩
+  exact h.2 k hit
+
+set_option maxHeartbeats 1500000 in
+/-- A new destination requires a coercible intrinsic source. The
+keyed conflict branch still has a source, even when it is unusable. -/
+theorem ConversionSources.expected {e : SExpr} {x v : V} {w}
+    (pre : ConversionSources s) (active : BodyExpr.ActiveType s e.sp)
+    (stored : BodyExpr.SlotWritten s e.sp x.ty)
+    (run : (Check.expectedV e x w).run s = .ok (v,z)) : ConversionSources z := by
+  cases w with
+  | none => cases run; exact pre
+  | some dst =>
+    have ok := (BodyExpr.expectedResult run).1 dst rfl
+    simp only [Check.expectedV,ok,Bool.not_true,Bool.false_and,Bool.false_eq_true,↓reduceIte] at run
+    simp only [Check.expectTy,ok,↓reduceIte,pure_bind] at run
+    split at run <;> split at run <;> (try split at run)
+    all_goals try solve | cases run
+    all_goals
+      obtain ⟨_,_,get,final⟩ := bindRun run
+      cases get
+      clear run
+      repeat' first | cases final | split at final
+    all_goals try exact pre
+    all_goals try apply narrowPlain pre
+    all_goals try apply narrowKeyed pre
+    all_goals
+      have on : s.record = true := by
+        have off : ¬(!s.record) = true := by assumption
+        simpa using off
+      have need : Check.needsCoerce x.ty dst = true := by assumption
+      specialize stored on
+      first
+      | have mode : (s.inMono || s.synthetic) = true := by assumption
+        specialize active on
+        rw [ite_eq_left mode] at active stored
+        exact meetKeyed (sp := e.sp) pre need (active _ (by assumption)) (stored _ (by assumption))
+      | have mode : ¬(s.inMono || s.synthetic) = true := by assumption
+        rw [ite_eq_right mode] at stored
+        exact meetPlain (sp := e.sp) pre need stored
+
+theorem ConversionSources.trace {d e w x v}
+    (pre : ConversionSources s) (visit : BodyExpr.Trace d b e w x s v z) :
+    ConversionSources z := by
+  obtain ⟨_,inner,meet,_⟩ := visit.continuation
+  exact (pre.inner visit.body inner).expected
+    (pre.typed.inner visit.body inner).2 (BodyExpr.innerSlot inner) meet
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
