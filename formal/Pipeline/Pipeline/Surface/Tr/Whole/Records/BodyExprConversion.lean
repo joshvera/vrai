@@ -3710,6 +3710,46 @@ theorem optionCtorRun {p : _root_.Surface.Path} {elem t i}
       simp only [StateT.run_bind,StateT.run_get,pure_bind] at pick ⊢
       split at pick <;> rename_i found <;> simp only [found,↓reduceIte] <;> exact pick
 
+/-- An option hint leaves local, constant and atom lookup unchanged.
+If the constructor returns a different type, its lookup also agrees,
+so the enclosing path runs to the same exit with no hint. -/
+theorem optionPathRun {p : _root_.Surface.Path} {elem t i} {a b : St}
+    (pick : (Check.resolveCtorAt d p (some (.option elem))).run b = .ok (some (t,i),a))
+    (other : t ≠ .option elem) :
+    (Check.pathExprAt (d+1) p (some (.option elem))).run b =
+      (Check.pathExprAt (d+1) p none).run b := by
+  rw [Check.pathExprAt.eq_def,Check.pathExprAt.eq_def]
+  dsimp -zeta only
+  extract_lets constTy resolveCtor site name missing needType notAtom ctor atom global bareCtor bareAtom bareGlobal
+  have ctorRun : (ctor ()).run b = (bareCtor ()).run b := by
+    unfold ctor bareCtor resolveCtor
+    rw [StateT.run_bind,StateT.run_bind,pick,optionCtorRun pick other]
+  have atomRun : (atom ()).run b = (bareAtom ()).run b := by
+    unfold atom bareAtom
+    split
+    · simp only [StateT.run_bind,StateT.run_get,pure_bind]
+      split
+      · simp only [StateT.run_bind,StateT.run_get,pure_bind]
+        repeat' first | exact ctorRun | rfl | split
+      · exact ctorRun
+    · exact ctorRun
+  have globalRun : (global ()).run b = (bareGlobal ()).run b := by
+    have scope : (Check.scopedPath p).run b = .ok (Check.scopedPath.go b b.cur p.segments,b) := rfl
+    unfold global bareGlobal
+    simp only [StateT.run_bind,scope,BodyHistory.okBind]
+    split
+    · simp only [StateT.run_bind,StateT.run_get,pure_bind]
+      split
+      · rfl
+      · exact atomRun
+    · exact atomRun
+  split
+  · simp only [Check.lookup,StateT.run_bind,StateT.run_get,pure_bind,StateT.run_pure]
+    split
+    · rfl
+    · exact globalRun
+  · exact globalRun
+
 /-- For a converting intrinsic sibling whose body really depends on
 the hint, a path can only name an option constructor. Constants use
 the unchanged-body route, and nominal tags need no conversion. -/

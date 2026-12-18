@@ -1293,6 +1293,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantPath.constHint,
     ``ConstantPath.siblingPath,
     ``ConstantPath.optionCtorRun,
+    ``ConstantPath.optionPathRun,
     ``ConstantPath.replay,
     ``BodyUse.constantTerm,
     ``BodyUse.constantRead,
