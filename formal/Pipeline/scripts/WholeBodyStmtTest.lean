@@ -77,6 +77,24 @@ the receiver so a missing or unnecessary temporary is observable. -/
   let .error "translator: wrong number of arguments" := run literal []
     | throw <| IO.userError "method receiver counted as an explicit argument"
 
+/- The map result narrows at the annotation. Neither operand gets
+that expectation and the value operand still records Set<Int>. -/
+#eval show IO Unit from do
+  let keys : SExpr := .mk (.set [literal]) ⟨13,19⟩
+  let vals : SExpr := .mk (.set [.mk (.int 1) ⟨22,23⟩]) ⟨21,24⟩
+  let fn : SExpr := .mk (.path ⟨[⟨"maps",⟨8,12⟩⟩],⟨8,12⟩⟩) ⟨8,12⟩
+  let want := Check.Ty.set (.map .bool .nat)
+  let run := fun name => (Check.exprAt 20
+    (.mk (.call fn [.mk none keys,.mk name vals]) ⟨8,25⟩) (some want)).run start
+  let .ok (v,u) := run none | throw <| IO.userError "annotated maps rejected"
+  unless v.ty == want && u.tyAt.get? (0,13,19) == some (.set .bool) &&
+      u.tyAt.get? (0,21,24) == some (.set .int) &&
+      u.tyAt.get? (0,8,25) == some (.set (.map .bool .int)) do
+    throw <| IO.userError "maps lost an operand recording or applied the expectation too early"
+  let .error _ := run (some ⟨"values",default⟩)
+    | throw <| IO.userError "maps accepted a named operand"
+  IO.println "Checked annotated maps operands and rejected a named argument"
+
 /- Closed maps allocate one pick per key. A symbolic domain uses a
 single map-valued choice. All three continuations read the bound map. -/
 #eval show IO Unit from do
@@ -1921,6 +1939,11 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``parameterLayouts, ``bindArguments, ``inlineTerms,
     ``StmtPath.pickFresh, ``Picks.closedKeys, ``Picks.preserved, ``Picks.present,
     ``Picks.updates, ``Picks.loop, ``Picks.mapsChild,
+    ``BodyExpr.exprPreserves, ``BodyExpr.probePreserves, ``Frame.restore, ``annotationPreserves, ``BeforeRhs.preserves,
+    ``Picks.inputs, ``Picks.scans, ``Picks.setLayout, ``Picks.mapLayout,
+    ``BodyHistory.Slots.Domain.root, ``BodyHistory.Slots.Domain.operands, ``BodyHistory.Slots.Domain.survives,
+    ``scannedSite, ``checkedLayout, ``Picks.operand, ``Picks.checkedMaps, ``Picks.checkedDraw,
+    ``Picks.scannedCount, ``Picks.repeated,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,

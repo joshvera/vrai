@@ -5,7 +5,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyStmtNames
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtArguments
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuardCheck
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtTuple
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtPicks
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtInputs
 
 /-! F0019, #440. Supply the two statement inductions with children of
 the actual checker calls. Each child gets the scan at its own fuel.

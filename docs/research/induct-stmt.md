@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 689 named
+The `experimental-whole-batch` recipe builds it and checks all 708 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses.
@@ -189,6 +189,16 @@ resuming the suffix. Symbolic domains resume directly under a map
 binder. `Picks.Terms` still requires the two set terms, sufficient fuel
 for the actual key count and repeated value-set terms in the extended
 environments. The gate exercises zero keys, two keys and a symbolic set.
+
+[`Picks.checkedDraw`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtInputs.lean)
+derives the scope and layout of a checked choice. For `maps` the key and
+value expressions have no expected type and the second starts where the
+first ended. [The slot proof](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtDrawSlots.lean)
+follows each through its siblings, the recording wrappers and the rest
+of the committed action. The control checks a map with integer values
+at a Nat destination and rejects a named argument. Lexical restoration
+uses the expression lane's proofs from `b2618d92` with the local
+`BodyExpr.Preserves` definition.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a
