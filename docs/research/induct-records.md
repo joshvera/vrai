@@ -2160,6 +2160,14 @@ It handles direct and queued jobs, using the mode installed by that
 job. The remaining obligation is to carry the declaration-pass result
 across preceding visits and the intervening model pass.
 
+## Checkpoint 161
+
+A completed visit preserves the ordinary name slot when the recorded
+block does. `resolutionVisit` covers both signature outcomes and
+restores the caller's unit and substitutions. `resolutionInactive`
+discharges the block obligation for another unit or a queued
+specialization, even if the latter revisits the same source body.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

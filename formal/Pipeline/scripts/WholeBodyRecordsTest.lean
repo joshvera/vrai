@@ -1005,6 +1005,16 @@ example {g model st} {w : History g model st} {rs : BodyLimits.RequestRoots st}
     exact resolutionSetup p roots mem hit cost
   exact (resolutionEntry hit initial).protectedSite
 
+-- Both queue drains can check the same source at the same unit.
+-- The registered job still cannot populate the ordinary name slot.
+open BodyHistory BodyHistory.Slots in
+example {g model st} {w : History g model st} {v : BodyHistory.Visit} {u} {sp : Span}
+    (p : Phases w) (mem : v ∈ p.early ++ p.late)
+    (initial : State (ordinaryName u sp) v.before) :
+    v.after.resAt.get? (u,sp.lo,sp.hi) = none := by
+  have checked := w.completed v (by rw [p.visits,List.append_assoc]; exact List.mem_append_right _ mem)
+  exact (resolutionInactive checked initial (.inr ((queueOrder p).methods v mem).1)).protectedSite
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2762,6 +2772,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``resolutionSetup,
     ``specializedStart, ``specializedAbsent,
     ``resolutionEntry,
+    ``resolutionVisit, ``resolutionInactive,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

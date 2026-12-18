@@ -165,4 +165,104 @@ theorem resolutionEntry (hit : blockAt v = some q)
         all_goals simp [Mode.ofState,Job.mark,localMode,prior.cur,prior.instance_,
           ordinaryName,FocusAt.home,home]
 
+/-- A name budget is preserved by a visit if the checked block
+preserves it. The skipped-signature branch performs only key lookup. -/
+private theorem dispatchName {z : St} (h : State (ordinaryName u sp) v.before)
+    (run : v.job.definition.run (v.job.localState v.before) = .ok ((),z))
+    (keep : ∀ q, blockAt v = some q → ∀ t,
+      (checkBlock q.sig q.item).run q.start = .ok ((),t) →
+      State (ordinaryAt v q u sp) q.start → State (ordinaryAt v q u sp) t) :
+    State ((ordinaryName u sp).home (home v.job)) z := by
+  rw [dispatch_eq,dispatch] at run
+  obtain ⟨key,b,keyRun,rest⟩ := bindRun run
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at rest
+  dsimp only at rest
+  have read : lookup v = .ok (key,signature (b.callables.get? key),b) := by
+    rw [lookup,keyRun,okBind]; rfl
+  cases sig : signature (b.callables.get? key) with
+  | none =>
+    rw [sig] at rest
+    cases rest
+    exact afterLookup h read
+  | some fn =>
+    rw [sig] at rest read
+    unfold call at rest
+    obtain ⟨o,_,owner,rest⟩ := bindRun rest
+    obtain ⟨args,a,params,rest⟩ := bindRun rest
+    let q : BodyHistory.Block :=
+      ⟨key,v.job.item,fn,{v.job.mark key a with selfTy? := o,body := args}⟩
+    have hit : blockAt v = some q := by
+      rw [blockAt,read]
+      change (enter v.job key fn b).toOption = _
+      simp only [enter,owner,okBind,params]; rfl
+    rw [StateT.run_bind,StateT.run_modify,pure_bind] at rest
+    obtain ⟨⟨⟩,_,inside,exitRun⟩ := bindRun rest
+    simp only [Check.withSelfTy,StateT.run_bind,StateT.run_get,StateT.run_modify,pure_bind,
+      StateT.run_pure] at inside
+    obtain ⟨⟨_,_⟩,checked,last⟩ := bindResult inside
+    cases last
+    have nested := Pass.uncatch checked (fun _ => ⟨_,rfl⟩)
+    simp only [Check.withBody,StateT.run_bind,StateT.run_get,StateT.run_modify,pure_bind,
+      StateT.run_pure] at nested
+    obtain ⟨⟨_,t⟩,actual,last⟩ := bindResult nested
+    cases last
+    have held := keep q hit t (Pass.uncatch actual (fun _ => ⟨_,rfl⟩)) (resolutionEntry hit h)
+    unfold ordinaryAt at held
+    have flags := held.mode
+    generalize v.job = j at exitRun flags ⊢
+    cases j <;> cases exitRun <;>
+      refine held.restore ?_ rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl .free
+    all_goals
+      obtain ⟨cur,_,mono,_⟩ := Mode.mk.inj flags
+      simp [Mode.ofState,home,cur,mono]
+
+/-- The checker restores the caller's unit and substitutions on
+both visit routes. The resolution table is the one after the body. -/
+theorem resolutionVisit (run : Completed v) (h : State (ordinaryName u sp) v.before)
+    (keep : ∀ q, blockAt v = some q → ∀ t,
+      (checkBlock q.sig q.item).run q.start = .ok ((),t) →
+      State (ordinaryAt v q u sp) q.start → State (ordinaryAt v q u sp) t) :
+    State (ordinaryName u sp) v.after := by
+  have dispatch := fun {z : St} (check :
+    v.job.definition.run (v.job.localState v.before) = .ok ((),z)) =>
+      dispatchName h check keep
+  obtain ⟨j,b,t⟩ := v
+  cases j with
+  | ordinary unit hdr =>
+    obtain ⟨o,i,f⟩ := hdr
+    obtain ⟨z,ok,rfl⟩ := Pass.inUnitEffect (i := unit)
+      (f := Check.defineCallable o i f) (s := b) (t := t) (a := ()) run
+    have held := dispatch ok
+    refine held.restore ?_ rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl .free
+    change { Mode.ofState z with cur := b.cur } = _
+    rw [held.mode,show b.cur = 0 from h.cur]; rfl
+  | instanceOf mb =>
+    obtain ⟨z,eq,rfl⟩ := Pass.inUnitEffect (i := mb.unit)
+      (f := Check.withSubst mb.subst (Check.defineMono mb)) (s := b) (t := t) (a := ()) run
+    simp only [Check.withSubst,StateT.run_bind,StateT.run_get,StateT.run_modify,pure_bind,
+      StateT.run_pure] at eq
+    obtain ⟨⟨_,y⟩,good,last⟩ := bindResult eq
+    cases last
+    have held := dispatch (Pass.uncatch good (fun _ => ⟨_,rfl⟩))
+    refine held.restore ?_ rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl .free
+    change { Mode.ofState y with cur := b.cur } = _
+    rw [held.mode,show b.cur = 0 from h.cur]; rfl
+
+/-- A generated body can check the same source item again. Its
+specialized owner keeps the ordinary resolution slot inactive. -/
+theorem resolutionInactive (run : Completed v) (h : State (ordinaryName u sp) v.before)
+    (away : home v.job ≠ u ∨ Slots.generated v.job = true) :
+    State (ordinaryName u sp) v.after := by
+  apply resolutionVisit run h
+  intro q hit t checked start
+  have good : Good (ordinaryAt v q u sp) q.item.body := by
+    left
+    intro live
+    rcases away with other | gen
+    · exact (other ((modeUnit v.job q.key).symm.trans live.1)).elim
+    have owner : (localMode v.job q.key).owner = none := live.2
+    rw [monoOwner gen] at owner
+    contradiction
+  exact (Slots.Safe.checkBlock good start checked).1
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
