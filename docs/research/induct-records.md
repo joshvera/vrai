@@ -1405,6 +1405,14 @@ sources at a Nat leaf. A translator control composes these results
 on a map of sets of optional range values. The control tests term
 construction independently of checker reachability.
 
+## Checkpoint 75
+
+`PartsAt.tuple` follows the translator's indexed loop over the zipped
+source and destination types. Each projection uses its declaration
+layout and the recursive test for that exact pair. The control checks
+a Boolean followed by an Int meeting a Nat, so it exercises a later
+component after an unchanged field.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

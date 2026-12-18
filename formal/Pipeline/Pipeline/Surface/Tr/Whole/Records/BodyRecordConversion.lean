@@ -86,6 +86,50 @@ theorem PartsAt.map {left right : CTy} {κ : Ty} (child : PartsAt c n src dst τ
   cases p <;> simp only [read,whole,get,ok,Bind.bind,Except.bind,pure,Except.pure,Tm.at?,
     ↓reduceDIte] <;> exact ⟨_,rfl⟩
 
+private theorem afterFields {α β γ : Type} {items : List α} {init : β}
+    {step : α → β → E (ForInStep β)} {finish : β → E γ}
+    (each : ∀ x ∈ items, ∀ b, ∃ next, step x b = .ok (.yield next))
+    (done : ∀ b, ∃ v, finish b = .ok v) :
+    ∃ v, (forIn items init step >>= finish) = .ok v := by
+  induction items generalizing init with
+  | nil => exact done init
+  | cons x xs ih =>
+    obtain ⟨next,run⟩ := each x (by simp) init
+    rw [List.forIn_cons,run]
+    exact ih (init := next) (fun y mem => each y (List.mem_cons_of_mem _ mem))
+
+theorem PartsAt.tuple {as_ bs : List CTy}
+    (layout : lay c.st layDepth (.tuple bs) = some τ)
+    (child : ∀ a b, (a,b) ∈ as_.zip bs → ∀ {σ},
+      lay c.st layDepth b = some σ → PartsAt c n a b σ) :
+    PartsAt c (n+1) (.tuple as_) (.tuple bs) τ := by
+  intro Φ Γ v
+  obtain ⟨ts,rfl,types,slots⟩ := BodyStmt.Guard.tupleLayout (a := c) layout
+  obtain ⟨whole,read⟩ := boundRead (Φ := Φ) (Γ := Γ) (c.temp s!"natTuple{n}") (Front.tupTy ts)
+  rw [natParts]
+  dsimp only
+  split
+  · exact ⟨_,rfl⟩
+  split
+  · exact ⟨_,rfl⟩
+  rw [types]
+  simp only [Bind.bind,Except.bind,read]
+  apply afterFields
+  · rintro ⟨⟨a,b⟩,i⟩ mem ps
+    obtain ⟨j,entry⟩ := List.mem_iff_getElem?.mp mem
+    simp only [List.getElem?_zipIdx,Nat.zero_add,Option.map_eq_some_iff,Prod.mk.injEq] at entry
+    obtain ⟨pair,hit,rfl,rfl⟩ := entry
+    have member := List.mem_of_getElem? hit
+    obtain ⟨len,idx⟩ := List.getElem?_eq_some_iff.mp hit
+    rw [List.getElem_zip] at idx
+    have lt := List.getElem?_eq_some_iff.mpr ⟨_,(Prod.mk.inj idx).2⟩
+    obtain ⟨σ,atSlot,layB⟩ := slots _ _ lt
+    obtain ⟨a',proj⟩ := BodyExpr.fieldAt atSlot whole
+    obtain ⟨p,ok⟩ := child _ _ member layB a'
+    cases p <;> simp only [proj,ok,pure,Except.pure] <;> exact ⟨_,rfl⟩
+  · intro ps
+    cases ps <;> exact ⟨_,rfl⟩
+
 theorem PartsAt.meet (parts : PartsAt c 64 src dst τ) (a : Tm Φ Γ τ) :
     ∃ b, natMeet c src dst ⟨τ,a⟩ = .ok ⟨τ,b⟩ := by
   obtain ⟨v,read⟩ := boundRead (Φ := Φ) (Γ := Γ) (c.temp "natMap") τ

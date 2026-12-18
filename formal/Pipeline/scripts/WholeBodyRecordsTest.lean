@@ -177,6 +177,19 @@ example {c : Cx} {e : SExpr} {Φ : TypedTLA.FnTyEnv} {Γ : TypedTLA.TyEnv} {k : 
   nestedDestination rfl plain read ready
     (PartsAt.map (PartsAt.set (PartsAt.option (PartsAt.narrow (.inr ⟨_,_,rfl⟩)))))
 
+-- The second projection receives the sign test. The first
+-- projection contributes no condition to the accumulated list.
+example {c : Cx} :
+    PartsAt c 64 (.tuple [.bool,.int]) (.tuple [.bool,.nat])
+      (Front.tupTy [.bool,.int]) := by
+  apply PartsAt.tuple (by rfl)
+  intro a b member σ layout
+  simp at member
+  rcases member with ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩
+  · exact PartsAt.same
+  · cases layout
+    exact PartsAt.narrow (.inl rfl)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -1822,6 +1835,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ExplicitSite.nestedScan,
     ``PartsAt.same, ``PartsAt.meet, ``nestedDestination,
     ``PartsAt.narrow, ``PartsAt.option, ``PartsAt.set, ``PartsAt.map,
+    ``PartsAt.tuple,
     ``ExplicitSite.boolean, ``ExplicitSite.sameDeclaration, ``closeExplicit, ``BooleanFields.explicit, ``BooleanFields.children,
     ``RecordScan.explicitRow, ``scannedExplicit,
     ``Visit.firstEntry, ``closeFirstEntry,
