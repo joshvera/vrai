@@ -329,6 +329,22 @@ theorem replayNamed {c : Cx} {path : _root_.Surface.Path} {ps rest}
     · contradiction
     exact ⟨_,by assumption,child⟩
 
+/-- Positional replay pairs each supplied pattern with its field in
+declaration order. It also verifies the enclosing constructor role. -/
+theorem replayPositional {c : Cx} {path : _root_.Surface.Path} {ps}
+    (ok : BodyLimits.replayPattern c (k+1) t (.mk (.positional path ps) s) = none) :
+    ∃ i name fs, c.lookupCtor t path = some (i,name,fs) ∧
+      BodyLimits.roleAgrees c s t (.ctor t i) = true ∧
+      ∀ q f, (q,f) ∈ ps.zip fs → BodyLimits.replayPattern c k f.ty q = none := by
+  rw [BodyLimits.replayPattern] at ok
+  dsimp only at ok
+  split at ok
+  · contradiction
+  split at ok
+  · rename_i i name fs hit agree
+    exact ⟨i,name,fs,hit,agree,fun q f mem => List.findSome?_eq_none_iff.mp ok (q,f) mem⟩
+  contradiction
+
 /-- Flat value probes run one unit below the retry budget. Step probes
 use the full budget. Both retain each earlier selected expression. -/
 theorem ProbeAt.planPrefix {step : Bool} {n : Nat}

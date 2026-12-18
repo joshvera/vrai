@@ -3408,6 +3408,12 @@ case, preserving each supplied field's type and pattern. The shorthand
 control uses `replayPathRole` at the synthesized identifier span. It
 starts at replay, before the separate struct pattern limit.
 
+## Checkpoint 344
+
+`replayPositional` pairs each supplied subpattern with its declared
+field. The nested Option control recovers both indices from replay,
+using the outer type at `Some` and the payload type at `None`.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -3236,6 +3236,20 @@ example {c : Cx} {k : Nat} {t : Check.Ty} {s : Span} {p : _root_.Surface.Path}
   rw [row] at bad
   contradiction
 
+-- The constructor indices for Some(None) belong to different owners.
+example {c : Cx} {k : Nat} {outer inner : Span} :
+    let t := Check.Ty.option .bool
+    let p := _root_.Surface.Pattern.mk (.path ⟨[⟨"None",inner⟩],inner⟩) inner
+    BodyLimits.replayPattern c (k+1) (.option t)
+      (.mk (.positional ⟨[⟨"Some",outer⟩],outer⟩ [p]) outer) = none →
+    BodyLimits.roleAgrees c outer (.option t) (.ctor (.option t) 1) = true ∧
+    BodyLimits.roleAgrees c inner t (.ctor t 0) = true := by
+  intro t p ok
+  obtain ⟨i,name,fs,hit,role,children⟩ := replayPositional ok
+  change some ((1,"Some",[⟨"0",t⟩]) : Nat × String × List Check.Field) = some (i,name,fs) at hit
+  cases hit
+  exact ⟨role,replayPathRole (children p ⟨"0",t⟩ (.head _))⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4861,6 +4875,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ArmLeaf.replayed, ``ArmLeaf.pathRole,
     ``QueueAt.leaf,
     ``replayNamed, ``replayPathRole,
+    ``replayPositional,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,
     ``ValueEntry.matchScan, ``stepMatchScan,
