@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 83
+# F0019 expression induction, #440 checkpoint 84
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,20 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 84, deriving both queue logs from registration
+
+`Registry.step` proves preservation by induction on the mutual checker
+depth. Only `stampImplAt` needs the source impl classification. Both
+callers supply it from the registry. `Registry.schedule` follows
+ordinary header visits, the first drain, model lowering and the second
+drain. A job enqueued during model lowering receives the same source
+guarantee as one enqueued by an ordinary check.
+
+`Registry.formulaOnly` now needs the registry invariant only at the
+end of declarations. Deriving it there and ruling out plain writes
+by registered formulas remain open. The sketch still has 21 named
+obligations, including `flatArithmeticRecording`.
 
 ### Checkpoint 83, retaining the declaring impl through method dispatch
 

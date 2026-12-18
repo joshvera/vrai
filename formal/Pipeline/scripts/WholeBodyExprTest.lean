@@ -302,6 +302,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``generatedMember, ``Registry.Origin.notDirect, ``Registry.Indexed.push,
     ``Registry.Indexed.pop, ``Registry.stamp, ``Registry.ensure,
     ``Registry.builtin, ``Registry.Log.drain, ``Registry.formulaOnly,
+    ``Registry.step, ``Registry.Safe.job, ``Registry.Safe.ordinary,
+    ``Registry.Safe.lowerModel, ``Registry.schedule,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
