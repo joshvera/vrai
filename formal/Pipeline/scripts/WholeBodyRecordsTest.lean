@@ -53,6 +53,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordConversion
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordInduction
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordShortSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScanCases
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordArmSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordInline
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordWant
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun
@@ -3005,6 +3006,20 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
     (ValueSlot.here expr).scrutinee expr here.frame.recording layout site hit
   exact target
 
+-- The checked body's own exit supplies the type, even under an inferred hint.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e xs s w raw mid result after fuel Γ c τ v u pat body a m hint y out}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (row : BodyExpr.RowAt d xs v.ty raw.ty u w pat body a m hint)
+    (run : (Check.exprAt d body hint).run m = .ok (y,out))
+    (record : m.record = true) :
+    ∃ t, c.tyAtRec c.unit body.sp = some t ∧ Check.compatible t y.ty = true ∧
+      (hint = none → t = y.ty) :=
+  here.path.slotAgreement selected trivial (ValueSlot.arm expr row run record) run record
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4861,6 +4876,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ConversionSources.pairOrCrossed,
     ``Visit.conversionPair, ``Visit.destination,
     ``ValuePath.slotAgreement, ``Visit.slotDestination,
+    ``ValueSlot.arm,
     ``Visit.conversionParts,
     ``ValuePath.marker,
     ``ValueScan.unmarkedStatements, ``ValueScan.atStatement,

@@ -3193,6 +3193,14 @@ destination and transports the child layout through compatibility.
 Visit.destination uses the root slot, and the control uses a match
 scrutinee whose layout may differ from the match result.
 
+## Checkpoint 318
+
+ValueSlot.arm uses RowAt.suffix and ValueArms.separate to protect the
+selected body's recording in checker order. The local prefix proof
+handles both earlier and later arms. During.viaValueRun carries the
+result through the enclosing match. The control reads a compatible
+type for the actual checked row and the exact result without a hint.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
