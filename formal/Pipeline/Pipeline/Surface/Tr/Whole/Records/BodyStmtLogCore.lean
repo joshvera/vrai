@@ -10,6 +10,11 @@ open BodyHistory
 set_option maxHeartbeats 2000000
 set_option maxRecDepth 4096
 
+/-- The impl selected by a method lookup was already registered at
+the snapshot for this traversal. -/
+def Registered (locked : Bool) (r : St) (u : Nat) (i : ImplItem) :=
+  locked = true → ∀ P, Registry.Sources P r → Registry.Methods P u i
+
 structure Step (n : Nat) : Prop where
   tyAt : ∀ a, Safe (Check.tyAt n a)
   namedTypeAt : ∀ a, Safe (Check.namedTypeAt n a)
@@ -52,7 +57,8 @@ structure Step (n : Nat) : Prop where
   instTysAt : ∀ a b c, Safe (Check.instTysAt n a b c)
   matchPatAt : ∀ a b c d e, Safe (Check.matchPatAt n a b c d e)
   declareMonoAt : ∀ a b c, Safe (Check.declareMonoAt n a b c)
-  stampImplAt : ∀ a b c d, Safe (Check.stampImplAt n a b c d)
+  stampImplAt : ∀ a b c d locked r, Registered locked r a b →
+    From locked r (Check.stampImplAt n a b c d)
   ensureMonoAt : ∀ a, Safe (Check.ensureMonoAt n a)
   pureMethodAt : ∀ a b, Safe (Check.pureMethodAt n a b)
   selfCallAt : ∀ a b c d e, Safe (Check.selfCallAt n a b c d e)

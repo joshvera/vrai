@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtOrdinary
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtRegistry
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtLogVisit
 
 /-! F0019, #440. Ordinary headers and instance registration use
 opposite branches of the checker's impl classification. -/
@@ -159,8 +159,6 @@ theorem instanceSource {i : ImplItem} {t : St}
 
 theorem queuedSource (p : Phases w)
     (start : Registry.Sources (InstanceSource st) p.declared)
-    (steps : ∀ v ∈ w.visits, Registry.Keep v.before v.after)
-    (model : Registry.Keep p.defined p.lowered)
     (mem : v ∈ w.visits) (gen : Slots.generated v.job = true) :
     InstanceSource st (home v.job) v.job.item := by
   rw [p.visits,List.append_assoc] at mem
@@ -170,7 +168,11 @@ theorem queuedSource (p : Phases w)
     obtain ⟨_,_,job⟩ := List.mem_map.mp pos
     rw [← job] at gen
     contradiction
-  · obtain ⟨mb,eq,src⟩ := Registry.Sources.visits p start steps model v queue
+  · have steps : ∀ v ∈ w.visits, Registry.Keep v.before v.after :=
+      fun v h => (Log.visitLog (w.completed v h)).origins
+    have model := (show Log.Safe (Check.inUnit 0 (Check.lowerModel false)) from
+      fun b _ => Log.Safe.inUnit (Log.Safe.lowerModel _ b)).run p.model
+    obtain ⟨mb,eq,src⟩ := Registry.Sources.visits p start steps (model.origins rfl) v queue
     rw [eq]
     exact src
 
@@ -179,8 +181,6 @@ An instance visit can reuse the same syntax in its own table. -/
 theorem neighbors {i q pre pat ann e s xs tail loc sp recv args}
     (selected : BodyLimits.roots st = .ok rs) (p : Phases w)
     (start : Registry.Sources (InstanceSource st) p.declared)
-    (steps : ∀ v ∈ w.visits, Registry.Keep v.before v.after)
-    (model : Registry.Keep p.defined p.lowered)
     (atQ : At w i q) (site : Calls.CallSite e sp recv args)
     (body : q.item.body = .mk (pre ++ .let_ pat ann e s :: xs) tail loc) :
     ∃ v, w.visits[i]? = some v ∧ blockAt v = some q ∧
@@ -194,7 +194,7 @@ theorem neighbors {i q pre pat ann e s xs tail loc sp recv args}
   | false => exact ordinary gen
   | true =>
     have mem := List.mem_of_getElem? pos
-    have src := queuedSource p start steps model mem gen
+    have src := queuedSource p start mem gen
     have row := lines p (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem
     rw [← (row.block _ hit).2.1] at src
     intro u other plain unit

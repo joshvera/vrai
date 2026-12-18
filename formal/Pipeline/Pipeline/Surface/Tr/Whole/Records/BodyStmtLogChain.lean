@@ -69,7 +69,8 @@ theorem chainQueue {n} (run : (queue n).run s = .ok (xs,t)) : Chain s t xs := by
   refine (drain (P := Chain s) (Q := fun _ => True) ?_ run (.stop (.refl _)) (by simp)).2
   intro b prev mb ms z _ pre _
   refine pre.append (.next ?_ (.stop (.refl _)))
-  exact Progress.between (by apply sameFields <;> rfl)
+  exact ⟨⟨rfl,rfl,fun _ => id,fun _ _ => id,fun _ _ => id,fun _ _ h _ => ⟨_,h,rfl⟩⟩,
+    id,fun _ _ _ => rfl⟩
 
 theorem sequence (p : Phases w) : Chain p.declared st w.visits := by
   have model := ((show Safe (Check.inUnit 0 (Check.lowerModel false)) from fun b _ => Safe.inUnit (Safe.lowerModel _ b)).run p.model).between

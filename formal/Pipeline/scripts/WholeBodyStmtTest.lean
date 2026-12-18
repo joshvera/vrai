@@ -1174,6 +1174,23 @@ private def rangeAnn (incl : Bool) : TypeExpr :=
     throw (IO.userError "drain lost the registered owner or polluted the ordinary table")
   let some (.fn "read") := drained.monoRes.get? (owner,slot)
     | throw (IO.userError "queued action lost its nested argument resolution")
+  let sibling : FnItem := { (default : FnItem) with
+    name := ⟨"again",⟨598,603⟩⟩, ret
+    body := .mk [] (.mk (.bool true) ⟨605,609⟩) ⟨604,610⟩ }
+  let pair := {inst with items := inst.items ++ [sibling]}
+  let .ok ((),two) := Check.declareCallables.run (withImpl pair)
+    | throw (IO.userError "failed to register the two-method impl")
+  let .ok (some second,both) := (Check.pureMethodAt 30 .int "again").run two
+    | throw (IO.userError "lookup failed to stamp the second method")
+  let .ok (some first,reused) := (Check.pureMethodAt 30 .int "bind").run both
+    | throw (IO.userError "stamping skipped the first method")
+  let .ok ([one,two],finished) := (BodyHistory.queue 3).run reused
+    | throw (IO.userError "expected exactly two queued visits after repeated lookup")
+  let .instanceOf a := one.job | throw (IO.userError "first visit lost its instance")
+  let .instanceOf b := two.job | throw (IO.userError "second visit lost its instance")
+  unless a.unit == 0 && b.unit == 0 && first != second && a.key == first && b.key == second &&
+      a.item.name.text == "bind" && b.item.name.text == "again" && finished.pending.isEmpty do
+    throw (IO.userError "stamping changed the order or origin of queued methods")
   let .ok ((),bad) := (Check.stepStmtAt 18 (stmt key "read")).run base
     | throw (IO.userError "aliased nested call did not reach recording")
   let some (.fn "read") := bad.resAt.get? (0,key.lo,key.hi)
@@ -1755,6 +1772,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Registry.Keep.same, ``Registry.Keep.trans, ``Registry.Sources.start, ``Registry.Sources.addBuiltin,
     ``Registry.Sources.addGeneric, ``Registry.Sources.push, ``Registry.Sources.drain, ``Registry.Sources.visits,
     ``Sites.queuedSource, ``Sites.neighbors,
+    ``Log.advance_stampImplAt, ``Log.advance_ensureMonoAt, ``Log.advance_pureMethodAt, ``Log.frame,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,

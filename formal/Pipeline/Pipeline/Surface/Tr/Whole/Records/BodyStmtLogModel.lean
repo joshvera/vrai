@@ -161,7 +161,7 @@ theorem Safe.noStates a b : Safe (Check.noStates a b) := by unfold Check.noState
 
 
 
-theorem Safe.declareCallables : Safe Check.declareCallables := by
+theorem Safe.declareCallables : ∀ r, From false r Check.declareCallables := by
   unfold Check.declareCallables
   check_log
 

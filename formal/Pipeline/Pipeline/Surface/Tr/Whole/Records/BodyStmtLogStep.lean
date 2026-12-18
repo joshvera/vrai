@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtLogCore
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtLogStamp
 
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Log
 open _root_.Surface
@@ -98,9 +98,9 @@ theorem step (n : Nat) : Step n := by
     · exact advance_instTysAt ih
     · intros; rw [Check.matchPatAt.eq_def]; dsimp -zeta only; check_log
     · intros; rw [Check.declareMonoAt.eq_def]; dsimp -zeta only; check_log
-    · intros; rw [Check.stampImplAt.eq_def]; dsimp -zeta only; check_log
-    · intros; rw [Check.ensureMonoAt.eq_def]; dsimp -zeta only; check_log
-    · intros; rw [Check.pureMethodAt.eq_def]; dsimp -zeta only; check_log
+    · exact advance_stampImplAt ih
+    · exact advance_ensureMonoAt ih
+    · exact advance_pureMethodAt ih
     · intros; rw [Check.selfCallAt.eq_def]; dsimp -zeta only; check_log
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Log

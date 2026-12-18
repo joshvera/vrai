@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.CheckerAliases
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRegistry
 
 /-! F0019, #440. A call resolution is stored at the callee, not at
 the expression's type slot. Track the ordinary and specialized writes
@@ -52,19 +53,31 @@ structure Progress (locked : Bool) (s t : St) : Prop extends History locked s t 
   self : t.selfTy? = s.selfTy?
   other : ∀ k, owner s ≠ some k → ∀ i, t.monoRes.get? (k,i) = s.monoRes.get? (k,i)
 
+  origins : locked = true → Registry.Keep s t
+
 theorem Progress.trans (a : Progress locked s t) (b : Progress locked t u) : Progress locked s u :=
   ⟨a.toHistory.trans b.toHistory,b.mode.trans a.mode,b.subst.trans a.subst,b.self.trans a.self,
-   fun k off i => (b.other k (a.mode.symm ▸ off) i).trans (a.other k off i)⟩
+   (fun k off i => (b.other k (a.mode.symm ▸ off) i).trans (a.other k off i)),
+   fun h => (a.origins h).trans (b.origins h)⟩
+
+def registrations (locked : Bool) (s : St) :=
+  if locked then some (s.genericImpls,s.builtinImpls,s.pending) else none
 
 theorem sameFields (tables : indexes locked t = indexes locked s) (ops : t.fxOps = s.fxOps) (clash : t.resClash = s.resClash)
     (mono : t.monoRes = s.monoRes) (plain : t.resAt = s.resAt) (mode : owner t = owner s)
     (subst : t.tySubst = s.tySubst) (self : t.selfTy? = s.selfTy?)
-    (instances : t.monoTypes = s.monoTypes) : Progress locked s t :=
+    (instances : t.monoTypes = s.monoTypes)
+    (sources : registrations locked t = registrations locked s) : Progress locked s t :=
   ⟨⟨tables,ops,by rw [clash]; exact fun _ => id,by rw [mono]; exact fun _ _ => id,
     by rw [instances]; exact fun _ _ => id,
-    fun _ _ h _ => ⟨_,by rw [plain,h],rfl⟩⟩,mode,subst,self,by rw [mono]; intros; rfl⟩
+    fun _ _ h _ => ⟨_,by rw [plain,h],rfl⟩⟩,mode,subst,self,(by rw [mono]; intros; rfl),by
+      rintro rfl
+      obtain ⟨a,b,c⟩ := show t.genericImpls = s.genericImpls ∧ t.builtinImpls = s.builtinImpls ∧
+          t.pending = s.pending from by simpa only [registrations,↓reduceIte,Option.some.injEq,
+            Prod.mk.injEq] using sources
+      exact .same a b c⟩
 
-theorem Progress.refl (s) : Progress locked s s := sameFields rfl rfl rfl rfl rfl rfl rfl rfl rfl
+theorem Progress.refl (s) : Progress locked s s := sameFields rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
 
 /-- A nested check can fill further slots before the outer insertion.
 The initial miss protects all lookups that existed at entry. -/
@@ -74,7 +87,7 @@ theorem Progress.insert {r : St} {k v} (p : Progress locked r s)
     (rest : Progress locked s { t with monoTypes := s.monoTypes }) :
     Progress locked r t ∧ t.monoTypes.lookup k = some v := by
   have e := p.trans rest
-  refine ⟨⟨⟨e.tables,e.ops,e.clean,e.mono,?_,e.ordinary⟩,e.mode,e.subst,e.self,e.other⟩,?_⟩
+  refine ⟨⟨⟨e.tables,e.ops,e.clean,e.mono,?_,e.ordinary⟩,e.mode,e.subst,e.self,e.other,fun h => (e.origins h).trans (.same rfl rfl rfl)⟩,?_⟩
   · intro i a hit
     have ne : i ≠ k := by rintro rfl; rw [miss] at hit; contradiction
     rw [put,List.lookup_cons]
@@ -105,7 +118,7 @@ theorem write {sp r} (run : (Check.noteRes sp r).run s = .ok ((),t)) : Progress 
     split at run
     · rename_i k found
       cases run
-      refine ⟨⟨rfl,rfl,fun i => cleanBefore (s := s) (o := (some k)) (a := s.cur) (b := sp.lo) (c := sp.hi) (r := r) (i := i),?_,fun _ _ h => h,fun _ _ h _ => ⟨_,h,rfl⟩⟩,rfl,rfl,rfl,?_⟩
+      refine ⟨⟨rfl,rfl,fun i => cleanBefore (s := s) (o := (some k)) (a := s.cur) (b := sp.lo) (c := sp.hi) (r := r) (i := i),?_,fun _ _ h => h,fun _ _ h _ => ⟨_,h,rfl⟩⟩,rfl,rfl,rfl,?_,fun _ => .same rfl rfl rfl⟩
       · intro i v h
         simp only [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insertIfNew] at h ⊢
         split
@@ -118,7 +131,7 @@ theorem write {sp r} (run : (Check.noteRes sp r).run s = .ok ((),t)) : Progress 
         simp [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insertIfNew,ne]
     · cases run; exact .refl _
   · cases run
-    refine ⟨⟨rfl,rfl,fun i => cleanBefore (s := s) (o := none) (a := s.cur) (b := sp.lo) (c := sp.hi) (r := r) (i := i),fun _ _ h => h,fun _ _ h => h,?_⟩,rfl,rfl,rfl,fun _ _ _ => rfl⟩
+    refine ⟨⟨rfl,rfl,fun i => cleanBefore (s := s) (o := none) (a := s.cur) (b := sp.lo) (c := sp.hi) (r := r) (i := i),fun _ _ h => h,fun _ _ h => h,?_⟩,rfl,rfl,rfl,(fun _ _ _ => rfl),fun _ => .same rfl rfl rfl⟩
     intro i v hit clear
     by_cases e : (s.cur,sp.lo,sp.hi) = i
     · subst i

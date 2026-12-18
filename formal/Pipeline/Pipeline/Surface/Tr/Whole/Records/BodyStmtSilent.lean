@@ -230,18 +230,18 @@ private theorem ret {a : α} : Quiet (pure a) := by intro s t a h i; cases h; rf
 private theorem change {f : St → St} (ok : ∀ s, (f s).monoRes = s.monoRes) :
     Quiet (modify f : M Unit) := by intro s t a h i; cases h; simp only [ok]
 
-theorem declaration {f : M α} {i sub} (h : Log.Safe f) :
+theorem declaration {f : M α} {i sub} (h : ∀ r, Log.From false r f) :
     Quiet (Check.inDeclaration i sub f) := by
   intro s t a run addr
   simp only [Check.inDeclaration,StateT.run_bind,StateT.run_get,StateT.run_modify,
     pure_bind,StateT.run_pure] at run
   obtain ⟨⟨_,z⟩,good,last⟩ := bindResult run
   cases last
-  have inside : Log.Safe (Check.inUnit i (Check.withSubst sub (Check.withSelfTy none
+  have inside : ∀ r, Log.From false r (Check.inUnit i (Check.withSubst sub (Check.withSelfTy none
       (Check.withBody (Check.freshBody .fn) f)))) :=
-    fun b _ => Log.Safe.inUnit fun _ => Log.Safe.withSubst fun _ => Log.Safe.withSelfTy
-      fun _ => Log.Safe.withBody (h b _)
-  have p := inside.run (Pass.uncatch good (fun _ => ⟨_,rfl⟩))
+    fun _ => Log.Safe.inUnit fun _ => Log.Safe.withSubst fun _ => Log.Safe.withSelfTy
+      fun _ => Log.Safe.withBody (h _)
+  have p := inside _ (.refl _) (Pass.uncatch good (fun _ => ⟨_,rfl⟩))
   exact p.other addr.1 (by simp [Log.owner]) addr.2
 
 private theorem atHome {i name} : Quiet (Check.inUnit i (Check.q name)) := by
@@ -271,7 +271,7 @@ theorem matching (n : Nat) (i params pat ty sub) :
   | zero => intro s t a h; rw [Check.matchPatAt.eq_def] at h; contradiction
   | succ n ih =>
     have home : ∀ i sub t, Quiet (Check.inDeclaration i sub (Check.tyAt n t)) :=
-      fun _ _ _ => declaration ((Log.step n).tyAt _)
+      fun _ _ _ => declaration ((Log.step n).tyAt _ false)
     rw [Check.matchPatAt.eq_def]
     dsimp only
     setup_quiet ih home
