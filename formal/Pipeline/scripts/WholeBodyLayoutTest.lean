@@ -1041,6 +1041,18 @@ theorem endpointMethodInputs {c key d b z v recv update idx val len inner outer}
   exact ⟨call.method.checked,(call.methodArgument (.head _)).checked,
     (call.methodArgument (.tail _ (.head _))).checked⟩
 
+/-- The inner call writes its dispatch after the selected argument.
+The outer call checks a sibling before recording its own dispatch. -/
+theorem endpointCallInputs {c key d b z v p q ts mem x y a h s t}
+    (run : EndpointRun c key (.mk (.call (.mk (.genericPath p ts (some mem)) h)
+      [.mk none (.mk (.call (.mk (.path q) a) [.mk none x]) s),.mk none y]) t) d b z v)
+    (enabled : _root_.Surface.Check.pathText q ≠ "enabled")
+    (steps : _root_.Surface.Check.pathText q ≠ "steps_to") :
+    CheckedValue c x ∧ CheckedValue c y := by
+  have inner := run.value.specializedArgument (.head _)
+  exact ⟨(inner.namedArgument enabled steps (.head _)).checked,
+    (run.value.specializedArgument (.tail _ (.head _))).checked⟩
+
 /-- Scanning a range length skips the range node itself. The checker still
 records the receiver range and both integer operands. -/
 theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
@@ -1243,7 +1255,8 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``EndpointRegion.receiver, ``EndpointValue.field, ``EndpointValue.fieldPath, ``endpointFieldInputs,
     ``EndpointValue.method, ``EndpointValue.lengthPath, ``endpointLengthInputs,
     ``EndpointRegion.argument, ``EndpointValue.methodArgument, ``EndpointValue.methodPath,
-    ``endpointMethodInputs,
+    ``endpointMethodInputs, ``EndpointValue.namedArgument, ``EndpointValue.specializedArgument,
+    ``endpointCallInputs,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
