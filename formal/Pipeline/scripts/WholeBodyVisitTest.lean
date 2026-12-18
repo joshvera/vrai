@@ -2068,6 +2068,32 @@ last two reads are below the block tail, beyond both bindings. -/
       unless sp == Span.mk i (i+1) do throw <| IO.userError s!"wrong binder read order at {i}"
   IO.println "Checked dependent domains, projection before filter and all four quantifier blocks"
 
+#eval show IO Unit from do
+  let path := fun name off =>
+    let sp := Span.mk off (off+1)
+    _root_.Surface.Path.mk [⟨name,sp⟩] sp
+  let read := fun name off => Expr.mk (.path (path name off)) ⟨off,off+1⟩
+  let bind := fun name off dom =>
+    Binder.mk (.mk (.path (path name off)) ⟨off,off+1⟩) (.in_ dom) ⟨off,off+8⟩
+  let one := bind "x" 10 (.mk (.set [.mk (.bool true) ⟨13,17⟩]) ⟨12,18⟩)
+  let two := bind "y" 20 (.mk (.set [read "x" 23]) ⟨22,25⟩)
+  for tuple in [false,true] do
+    let key := if tuple then Expr.mk (.tuple [read "x" 2,read "y" 4]) ⟨1,6⟩ else read "x" 2
+    let bs := if tuple then [one,two] else [one]
+    let root := Expr.mk (.mapOf key (read "x" 30) bs) ⟨0,40⟩
+    let .ok (_,z) := (Check.exprAt 64 root none).run emptyContext.st
+      | throw <| IO.userError "map binder check failed"
+    let run := fun st => visit 48 { emptyContext with st } 80 (.value root)
+    let .ok () := run z | throw <| IO.userError "map binder scan failed"
+    unless (z.tyAt.get? (0,key.sp.lo,key.sp.hi)).isSome == tuple do
+      throw <| IO.userError "map key recorded outside its checker scope"
+    for off in (if tuple then [23,2,4,30] else [30]) do
+      let broken := { z with resAt := z.resAt.erase (0,off,off+1) }
+      let .error ⟨.missingRecord,0,_,sp,_⟩ := run broken
+        | throw <| IO.userError s!"map key or value read missing at {off}"
+      unless sp == Span.mk off (off+1) do throw <| IO.userError "wrong map read span"
+  IO.println "Checked single binder map key omission and tuple key inner scope"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -2189,6 +2215,7 @@ end Bindings
     ``BinderVisit.Visits.safe, ``BinderVisit.Visits.select, ``BinderVisit.Step.extract, ``BinderVisit.Uses.cost,
     ``BinderVisit.Uses.room, ``BinderVisit.Schedule.select, ``BinderVisit.Schedule.value, ``BinderVisit.Schedule.block,
     ``BinderVisit.Schedule.domains, ``BinderVisit.collection, ``BinderVisit.quantified,
+    ``BinderVisit.mapOrder, ``BinderVisit.map,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,
