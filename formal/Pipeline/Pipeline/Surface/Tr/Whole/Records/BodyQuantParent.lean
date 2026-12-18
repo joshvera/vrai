@@ -1179,8 +1179,8 @@ structure ChooseChildren (l d k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
 
 /-- A choice returns the sole binder type. The checked predicate runs
 at the fresh target selected by quantVar, including under shadowing. -/
-theorem scannedChoose
-    (here : BodyExpr.ExprReached rs (d+1) before
+theorem chooseAtUse
+    (here : BodyExpr.BodyUse rs (d+1) before
       (.mk (.quant .choose whole (.mk ss tail bsp)) sp)
       w raw after v z (n+1) Φ Γ cx τ)
     (plain : cx.wantAtRec cx.unit sp = none)
@@ -1192,7 +1192,7 @@ theorem scannedChoose
     BodyExpr.Ready (n+1) Φ Γ cx (.mk (.quant .choose whole (.mk ss tail bsp)) sp) τ := by
   obtain ⟨d,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show d ≠ 0 by
     rintro rfl
-    have check := here.body
+    have check := here.finish.body
     rw [chooseRun] at check
     obtain ⟨_,_,_,inner,_⟩ := BodyHistory.scopeRun check
     obtain ⟨_,_,run,_⟩ := bindRun inner
@@ -1202,7 +1202,7 @@ theorem scannedChoose
   obtain ⟨x,path,pos,dom,binder,rfl⟩ := (namedScan false plain scan).form
   obtain ⟨domain,body⟩ := inputs d k x path pos dom binder rfl rfl rfl
   have visits := namedScan false plain scan
-  have check := here.body
+  have check := here.finish.body
   rw [chooseRun] at check
   obtain ⟨s,y,entry,inside,leave⟩ := BodyHistory.scopeRun check
   obtain ⟨⟨ts,parts⟩,u,binders,rest⟩ := bindRun inside
@@ -1215,12 +1215,26 @@ theorem scannedChoose
     cases ret
     exact ⟨rfl,rfl⟩
   obtain ⟨rfl,rfl⟩ := result
-  have same := here.toTrace.intrinsicLayout.trans here.layout
+  have same := (here.finish.layout st Front.layDepth).symm.trans here.layout
   rw [here.finalState] at layout
   cases Option.some.inj (layout.symm.trans same)
   rw [← here.finalState] at layout
   exact choose plain value (body s t u a q entry binders block leave layout scope
     (namedSeparate (visitScope Γ here.path).2.2.1 x.text) visits.body)
+
+/-- Specialize the body translation to a full checker visit. -/
+theorem scannedChoose
+    (here : BodyExpr.ExprReached rs (d+1) before
+      (.mk (.quant .choose whole (.mk ss tail bsp)) sp)
+      w raw after v z (n+1) Φ Γ cx τ)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (scan : BodyLimits.Scanned (l+1) cx (n+1) (.value (.mk
+      (.quant .choose whole (.mk ss tail bsp)) sp)))
+    (inputs : ∀ j k x path pos dom binder, d = j+1 → n = k+1 →
+      whole = [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] →
+      ChooseChildren l j k Φ Γ cx before after x path pos dom binder ss tail bsp τ) :
+    BodyExpr.Ready (n+1) Φ Γ cx (.mk (.quant .choose whole (.mk ss tail bsp)) sp) τ :=
+  chooseAtUse here.useBody plain scan inputs
 
 private theorem sumRun
     (run : (Check.exprBodyAt (d+1) (.mk (.quant .sum whole block) sp) w).run before =

@@ -1,5 +1,14 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 147, choice at an intrinsic visit
+
+The choice proof now uses `chooseAtUse` with the actual checker
+finish and raw layout. The binder visit and predicate still occur at
+the scanned fuel under the fresh binder, including under shadowing.
+A full `scannedChoose` visit specializes this proof. An intrinsic choice
+no longer needs a fabricated full trace to use the same children.
+The quantifier audit covers both entry points (641 reports).
+
 ## Checkpoint 146, identify a width probe by its missing continuation
 
 [widthAtUse](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)

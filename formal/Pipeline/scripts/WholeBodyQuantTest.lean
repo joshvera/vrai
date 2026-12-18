@@ -3906,7 +3906,7 @@ theorem tupleValueContexts :
     ``setScan, ``nameMapScan, ``tupleMapScan, ``mapShape,
     ``mapRoom, ``scannedMapProjection, ``containsScan, ``mapsScan,
     ``mapsRun, ``methodReceiver, ``mapProbeRun, ``scannedMaps, ``scannedContains,
-    ``namedRoom, ``namedScan, ``sumNotSequence, ``scannedChoose, ``scannedSum,
+    ``namedRoom, ``namedScan, ``sumNotSequence, ``chooseAtUse, ``scannedChoose, ``scannedSum,
     ``KeyPrefix.consts, ``KeyPrefix.spare, ``tupleValueContexts,
     ``BinderScan.domain, ``BinderScan.separated, ``scannedAnyOrdinary, ``scannedUnionChildren,
     ``tupleBinding, ``binderWrite, ``QuantPrefix.unit, ``domainValue,
