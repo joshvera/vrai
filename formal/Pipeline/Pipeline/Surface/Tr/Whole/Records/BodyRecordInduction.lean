@@ -495,6 +495,20 @@ theorem scannedStruct
   | variant start ctor ctors rows complete note =>
     exact inputs.variant rfl rfl start ctor ctors rows complete unique note
 
+/-- An ordinary registration certifies the final row independently
+of how this expression referred to it, including through Self. -/
+theorem Visit.registeredNames {name key}
+    (here : Visit rs d b e w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (hit : b.names.get? key = some (.def_ id))
+    (row : c.st.types[id]? = some ⟨name,.struct fs⟩) : (fs.map (·.name)).Nodup := by
+  obtain ⟨_,_,checked⟩ := here.checked
+  obtain ⟨history⟩ := BodyHistory.checkedHistory checked
+  have before := ((BodyHistory.Pass.step (d+2)).exprAt _ _).tables here.effective
+  have same := (before.trans (here.following selected).toTables).names
+  rw [here.finalState] at row same
+  exact ordinaryNames history (key := key) (by rwa [same]) row
+
 /-- Ordinary and freshly instantiated updates get distinct names from
 the checker. Only a reused row needs earlier publication evidence. -/
 theorem Visit.updateNames {spread : SExpr} {name}
@@ -502,20 +516,18 @@ theorem Visit.updateNames {spread : SExpr} {name}
       w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs) (tag : raw.ty = .def_ id)
     (row : c.st.types[id]? = some ⟨name,.struct fs⟩)
-    (reuse : ReusedRow d b p args w id → FieldOrigin c.st id) :
+    (reuse : ReusedRow d b p args w id →
+      (∀ key, b.names.get? key ≠ some (.def_ id)) → FieldOrigin c.st id) :
     (fs.map (·.name)).Nodup := by
   have run := here.body
   rw [Check.exprBodyAt.eq_def] at run
   dsimp only [Expr.k] at run
   rcases updateSource run tag with ⟨key,hit⟩ | fresh | old
-  · obtain ⟨_,_,checked⟩ := here.checked
-    obtain ⟨history⟩ := BodyHistory.checkedHistory checked
-    have later := ((BodyHistory.Pass.step (d+1)).structExprAt _ _ _ _ _ _).tables run
-    have same := (later.trans (here.tables selected)).names
-    rw [here.finalState] at row same
-    exact ordinaryNames history (key := key) (by rwa [same]) row
+  · exact here.registeredNames selected hit row
   · exact (fresh.later (here.tables selected)).names (by rw [getElem!_def,row])
-  · exact (reuse old).names (by rw [getElem!_def,row])
+  · by_cases registered : ∃ key, b.names.get? key = some (.def_ id)
+    · exact here.registeredNames selected registered.choose_spec row
+    exact (reuse old (fun k h => registered ⟨k,h⟩)).names (by rw [getElem!_def,row])
 
 /-- The final declaration is the one used to lay out the update.
 Its publication supplies uniqueness even if the checker allocated
@@ -527,7 +539,8 @@ theorem Visit.updateInputs {spread : SExpr}
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
     (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs (some spread)) s)))
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
-    (origin : ∀ {id}, raw.ty = .def_ id → ReusedRow d b p args w id → FieldOrigin c.st id)
+    (origin : ∀ {id}, raw.ty = .def_ id → ReusedRow d b p args w id →
+      (∀ key, b.names.get? key ≠ some (.def_ id)) → FieldOrigin c.st id)
     (locals : ∀ {id name fs}, raw.ty = .def_ id →
       c.st.types[id]? = some ⟨name,.struct fs⟩ → ∀ {f : Check.Field} {x}, f ∈ fs →
         gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
@@ -559,7 +572,7 @@ theorem Visit.ordinaryUpdateInputs {spread : SExpr}
         gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
     StructInputs d depth n Φ Γ c τ b p args gs (some spread) s w raw mid := by
   refine here.updateInputs selected plain fits scan smaller ?_ locals
-  intro id _ reuse
+  intro id _ reuse _
   cases reuse with
   | owner path _ => exact (named path).elim
   | inferred generic _ _ _ | cached generic _ _ _ _ => exact (ordinary _ generic).elim

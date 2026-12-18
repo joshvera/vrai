@@ -1208,6 +1208,20 @@ example {b a m mid : Check.St} {d depth k id : Nat} {c : Cx}
   obtain ⟨v,t,eq,plain⟩ := bits x y (List.mem_of_find?_eq_some site.found)
   exact False.elim (pending v t eq plain (congrArg Check.Field.ty (site.sameDeclaration names)))
 
+-- An impl can use Self for an ordinary owner. Other cache entries
+-- are immaterial when its index has an ordinary registration.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {τ : TypedTLA.Ty}
+    {d fuel : Nat} {raw result : Check.V} {pos s w gs spread id name fs key}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+2) b (.mk (.struct ⟨[⟨"Self",pos⟩],pos⟩ [] gs (some spread)) s)
+      w raw mid result after fuel Γ c τ)
+    (registered : b.names.get? key = some (.def_ id))
+    (tag : raw.ty = .def_ id) (row : c.st.types[id]? = some ⟨name,.struct fs⟩) :
+    (fs.map (·.name)).Nodup := by
+  refine here.updateNames selected tag row ?_
+  exact fun _ absent => (absent key registered).elim
+
 -- With no impl owner or generic structs, the recorded checker run
 -- suffices for the final row, with no publication premise.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -1221,7 +1235,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (tag : raw.ty = .def_ id) (row : c.st.types[id]? = some ⟨name,.struct fs⟩) :
     (fs.map (·.name)).Nodup := by
   refine here.updateNames selected tag row ?_
-  intro reuse
+  intro reuse _
   cases reuse with
   | owner _ self => simp [outside] at self
   | inferred generic _ _ _ | cached generic _ _ _ _ => simp [GenericHead,ordinary] at generic
@@ -1932,6 +1946,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``DistinctPrefix.later, ``reservedNames, ``definedNames, ``ordinaryNames,
     ``updateOwner, ``updateSource, ``Visit.updateNames,
     ``Visit.ordinaryUpdateInputs,
+    ``Visit.registeredNames,
     ``mappedFields, ``recordLayout, ``RowChecks.tables, ``RowFinish.tables,
     ``Visit.readDef, ``Visit.structLayout,
     ``contextOf, ``structBudget,

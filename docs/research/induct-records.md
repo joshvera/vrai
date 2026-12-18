@@ -1539,6 +1539,13 @@ the resolved key. Other generic declarations and an enclosing impl
 are allowed. The mixed shorthand and explicit update control now uses
 this result with the smaller value induction and local shorthands.
 
+## Checkpoint 91
+
+`Visit.registeredNames` uses the name table at the actual visit and
+the final declaration row. An update referring to its owner as
+`Self` now needs no publication premise when that owner is registered
+under an ordinary name. The remaining reused rows have no such name.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
