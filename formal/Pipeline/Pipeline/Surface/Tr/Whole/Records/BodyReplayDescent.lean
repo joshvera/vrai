@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyBoundSlot
+import Pipeline.Surface.Tr.Whole.Records.BodyActionSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyCalleeDescent
 
 /-! F0019, #440. Descend through any number of repeated expression
@@ -234,12 +234,57 @@ theorem StatementSlot.ProbedValue.descend {w : History g m st} {idx q}
         | body _ target => exact (BlockTarget.body target).follow hc selected le rest gap bad
   exact (input.single repeatVisit).afterCalls hc selected caller rfl key le path gap bad
 
-/-- Only non-direct action tails remain after descending through
-the ordinary statements and Result checker loop. -/
+theorem followBound {w : History g m c.st} {idx q name}
+    (probe : ActionPredicate.Probe c e ∨ ProbedValue c e)
+    (hit : BodyLimits.Failure.boundKey c e = some name)
+    (hc : Check.checkModel g m true = .ok c.st)
+    {rootsAt : BodyLimits.RequestRoots c.st} (selected : roots c.st = .ok rootsAt)
+    (caller : At w idx q) (key : c.key = q.key)
+    (lt : i < cap) (path : ChildPath i (.job c n (.action e)) j leaf)
+    (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
+    ValueFrontier g m c.st cap j leaf err := by
+  obtain ⟨_,_,down,tail,target | ⟨_,_,rfl,input⟩⟩ := boundChild probe hit path gap
+  · exact target.follow hc selected (Nat.lt_trans down lt) tail gap bad
+  have le := Nat.le_of_lt (Nat.lt_trans down lt)
+  rcases input with once | twice
+  · exact once.afterCalls hc selected caller rfl key le tail gap bad
+  exact twice.descend hc selected caller rfl key le tail gap bad
+
+theorem ActionSlot.dispatch {w : History g m c.st} {idx q}
+    (ok : ActionSlot c e) (call : IsCall e) (hc : Check.checkModel g m true = .ok c.st)
+    {rootsAt : BodyLimits.RequestRoots c.st} (selected : roots c.st = .ok rootsAt)
+    (caller : At w idx q) (key : c.key = q.key)
+    (lt : i < cap) (path : ChildPath i (.job c n (.action e)) j leaf)
+    (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
+    ValueFrontier g m c.st cap j leaf err := by
+  obtain ⟨_,_,_,form⟩ := call
+  have probe := ok.probed selected form
+  cases hit : BodyLimits.Failure.boundKey c e with
+  | some name =>
+    exact followBound (probe.imp_left And.left) hit hc selected caller key lt path gap bad
+  | none =>
+    cases path with
+    | here => cases gap with | action more => cases form <;> cases more
+    | down edge rest =>
+      cases edge with
+      | control other => cases form <;> cases other
+      | returned direct => cases form <;> contradiction
+      | call dispatch =>
+        cases dispatch with
+        | inline _ found => exact nomatch hit.symm.trans found.1
+        | value _ clear =>
+          rcases probe with ⟨_,noFallback⟩ | input
+          · exact False.elim (noFallback clear.2 hit)
+          exact input.descend hit hc selected caller rfl key (Nat.le_of_succ_le (Nat.le_of_lt lt))
+            rest gap bad
+
+/-- The remaining tail is a control expression. Its committed scope
+and protected interval are available before choosing a branch. -/
 inductive OpenBlock (g : Graph) (m : String) (c : ScanCx) (i j : Nat) (leaf : Child) : Prop where
-  | action {xs tail site n k} {f : FnItem} (shape : f.body = Block.mk xs tail site)
-      (seen : RecordedSuffix g m c f true xs tail) (other : BodyLimits.directValue tail.k = false)
-      (lt : k < i) (path : ChildPath k (.job c n (.action tail)) j leaf) :
+  | control {w : History g m c.st} {idx q tail n k}
+      (caller : At w idx q) (key : c.key = q.key)
+      (slot : ActionSlot c tail) (other : BodyLimits.directValue tail.k = false)
+      (control : ¬ IsCall tail) (lt : k < i) (path : ChildPath k (.job c n (.action tail)) j leaf) :
       OpenBlock g m c i j leaf
 
 theorem CallRest.afterProbes (stop : CallRest g m c i j leaf)
@@ -248,7 +293,12 @@ theorem CallRest.afterProbes (stop : CallRest g m c i j leaf)
     OpenBlock g m c i j leaf ∨ ValueFrontier g m st i j leaf err := by
   subst st
   cases stop with
-  | action shape seen other lt path => exact .inl (.action shape seen other lt path)
+  | @action xs tail site n k f shape seen other lt path =>
+    have slot := seen.actionSlot selected shape
+    obtain ⟨_,_,_,_,_,_,_,caller,key,_⟩ := seen
+    by_cases call : IsCall tail
+    · exact .inr (slot.dispatch call hc selected caller key.symm lt path gap bad)
+    exact .inl (.control caller key.symm slot other call lt path)
   | statement shape seen _ lt plan need path =>
     have checked := seen.statement selected shape
     obtain ⟨_,_,_,_,_,_,_,caller,key,_⟩ := seen
@@ -265,13 +315,8 @@ theorem CallRest.afterProbes (stop : CallRest g m c i j leaf)
         rcases need with impossible | ⟨_,_,same⟩
         · exact False.elim impossible
         cases same
-        obtain ⟨_,_,down,tail,target | ⟨_,_,rfl,input⟩⟩ :=
-          checked.boundChild ready noDraw hit path gap
-        · exact .inr (target.follow hc selected (Nat.lt_trans down lt) tail gap bad)
-        have le := Nat.le_of_lt (Nat.lt_trans down lt)
-        rcases input with once | twice
-        · exact .inr (once.afterCalls hc selected caller rfl key.symm le tail gap bad)
-        exact .inr (twice.descend hc selected caller rfl key.symm le tail gap bad)
+        exact .inr (followBound ((checked.probeInput noDraw).imp_left And.left) hit
+          hc selected caller key.symm lt path gap bad)
       | draw hit _ =>
         cases need
         exact .inr ((checked.draw hit).afterCalls hc selected caller rfl key.symm

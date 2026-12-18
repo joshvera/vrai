@@ -143,7 +143,8 @@ inductive DispatchRest (depth : Nat) (a : ScanCx) (fuel : Nat) (x : Expr)
     (err : Problem) : Prop where
   | value (miss : boundKey a x = none ∧ ∀ s, ¬ Collision a x s)
       (bad : visit depth a fuel (.value x) = .error err)
-  | inline (form : CallForm x atCall self actual) (hit : boundKey a x = some k)
+  | inline (form : CallForm x atCall self actual)
+      (hit : boundKey a x = some k ∧ ∀ s, ¬ Collision a x s)
       (item : a.st.fnDefs.get? k = some (fn,home))
       (sig : a.st.callables.get? k = some (.action params result))
       (more : InlineRest depth a fuel k fn home self actual params err)
@@ -172,7 +173,7 @@ theorem dispatchFailure {rs} (hc : Check.checkModel g m true = .ok c.st)
         ⟨g,m,hc⟩ selected (by rw [sig]; rfl)
       rcases inlineFailure hc item sig bad with ⟨loc,reason,kind,why⟩ | more
       · exact .inl ⟨_,_,loc,kind,.inline form hit item sig why⟩
-      exact .inr (.inline form hit item sig more)
+      exact .inr (.inline form ⟨hit,clean⟩ item sig more)
     exact .inr (.value ⟨by assumption,clean⟩ bad)
   rw [run] at bad
   cases bad

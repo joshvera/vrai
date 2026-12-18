@@ -84,7 +84,8 @@ inductive DispatchChild (a : ScanCx) (fuel : Nat) (x : Expr) : Child → Prop wh
   | value (form : CallForm x loc self actual)
       (miss : boundKey a x = none ∧ ∀ s, ¬ Collision a x s) :
       DispatchChild a fuel x (.job a fuel (.value x))
-  | inline (form : CallForm x loc self actual) (hit : boundKey a x = some k)
+  | inline (form : CallForm x loc self actual)
+      (hit : boundKey a x = some k ∧ ∀ s, ¬ Collision a x s)
       (item : a.st.fnDefs.get? k = some (fn,home))
       (sig : a.st.callables.get? k = some (.action params result))
       (source : InlineChild a fuel k fn home self actual params next) :
@@ -108,7 +109,7 @@ theorem DispatchChild.passes {child : Child} (edge : DispatchChild c n e child)
     rw [run] at ok; contradiction
   | inline form hit item sig source =>
     rcases form.dispatch (d := d) (n := n) (c := c) with ⟨_,run⟩ | ⟨_,_,_,run⟩
-    · rw [run,hit] at ok
+    · rw [run,hit.1] at ok
       exact source.passes item sig ok
     rw [run] at ok; contradiction
 
