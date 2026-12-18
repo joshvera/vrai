@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyPatternHistory
+import Pipeline.Surface.Tr.Whole.Records.BodyBindingKnown
 
 /-! F0019, #440. A single map key uses domainWantAt with a contextual
 key type. Tuple keys use the shared binder loop in an inner scope. -/
@@ -19,6 +20,44 @@ variable {b a u z : St} {e x : Expr} {sp s loc : Span} {kind : ExprKind}
 namespace BinderPath
 variable {key : Expr} {bs : List Binder} {kw vw : Option Check.Ty}
 
+open BodyQuant (bindersFrom bindersRun bindersAppend bindersCons)
+
+/-- A tuple binder is checked by the same recursive operation as a
+let. The checked syntax excludes constructor tests even when the type
+chosen by the scanner differs from the type used at the write. -/
+private theorem singleBinding {seq acc out pat dom pos}
+    (run : (bindersFrom d seq acc [.mk pat dom pos]).run b = .ok (out,z)) :
+    BindingKnown pat := by
+  obtain ⟨kind,loc⟩ := pat
+  cases dom <;> simp only [bindersFrom,List.forIn_cons,List.forIn_nil,bind_assoc] at run
+  all_goals
+    obtain ⟨_,_,_,post⟩ := bindRun run
+    obtain ⟨⟨⟩,_,_,afterNote⟩ := bindRun post
+    obtain ⟨_,_,finish,_⟩ := bindRun afterNote
+  case' in_ => split at finish <;> try contradiction
+  all_goals
+    cases kind <;> try contradiction
+    case path => exact BindingKnown.path
+    case tuple =>
+      obtain ⟨_,_,_,rest⟩ := bindRun finish
+      obtain ⟨⟨⟩,_,check,_⟩ := bindRun rest
+      exact bindingKnown check
+
+structure CheckedPatterns (c : ScanCx) (bs : List Binder) : Prop where
+  sites : Recorded c bs
+  known : ∀ ⦃p dom pos⦄, Binder.mk p dom pos ∈ bs → BindingKnown p
+
+theorem Loop.checkedPatterns {seq start} (loop : Loop c d seq bs start) :
+    CheckedPatterns c bs := by
+  refine ⟨loop.sites,?_⟩
+  intro p dom pos hit
+  obtain ⟨prior,rest,rfl⟩ := List.append_of_mem hit
+  obtain ⟨_,_,checked,_⟩ := loop.run
+  rw [bindersRun] at checked
+  obtain ⟨_,_,_,more⟩ := bindersAppend checked
+  obtain ⟨_,_,head,_⟩ := bindersCons more
+  exact singleBinding head
+
 private theorem single {q : _root_.Surface.Path} {dom pos name}
     (valid : Index.State (Index.extent b) b) (kd : Index.Good (Index.extent b) kw)
     (known : Recording c b) (later : Pass.During z c.st)
@@ -28,7 +67,12 @@ private theorem single {q : _root_.Surface.Path} {dom pos name}
       Check.bind name kt
       let item ← Check.exprAt d e vw
       pure ({ty := .map kt item.ty} : V))).run b = .ok (v,z)) :
-    Recorded c [.mk (.mk (.path q) sp) dom pos] := by
+    CheckedPatterns c [.mk (.mk (.path q) sp) dom pos] := by
+  constructor
+  case known =>
+    intro pat input loc hit
+    cases List.mem_singleton.mp hit
+    exact BindingKnown.path
   intro pat input loc hit
   cases List.mem_singleton.mp hit
   obtain ⟨_,_,enter,inside,leave⟩ := scopeRun run
@@ -59,7 +103,7 @@ private theorem tuple {names : List String}
       for (n,t) in names.zip pts do Check.bind n t
       let item ← Check.exprAt d e vw
       pure ({ty := .map kt item.ty} : V))).run b = .ok (v,z)) :
-    Recorded c bs := by
+    CheckedPatterns c bs := by
   obtain ⟨_,_,enter,inside,leave⟩ := scopeRun run
   obtain ⟨_,_,keys,last⟩ := bindRun inside
   obtain ⟨start,_,nest,check,pop⟩ := scopeRun keys
@@ -76,7 +120,7 @@ private theorem tuple {names : List String}
   cases d with
   | zero => rw [Check.bindersAt] at binders; contradiction
   | succ d =>
-    exact Loop.sites (d := d) (seq := false) (start := start)
+    exact Loop.checkedPatterns (d := d) (seq := false) (start := start)
       ⟨good,inner,_,_,binders,rest.during.trans later⟩
 
 end BinderPath
@@ -86,7 +130,8 @@ open BinderPath (Recorded)
 variable {key : Expr} {bs : List Binder} {seq : Bool} {filter : Option Expr}
   {q : Quant} {body : _root_.Surface.Block}
 
-theorem Framed.mapPatterns (seen : Framed c (.mk (.mapOf key e bs) s)) : Recorded c bs := by
+theorem Framed.checkedMap (seen : Framed c (.mk (.mapOf key e bs) s)) :
+    BinderPath.CheckedPatterns c bs := by
   obtain ⟨d,_,_,_,_,run,valid,dest,known,later⟩ := seen.patternEntry
   rw [Check.exprBodyAt.eq_def] at run
   dsimp only [Expr.k] at run
@@ -102,6 +147,9 @@ theorem Framed.mapPatterns (seen : Framed c (.mk (.mapOf key e bs) s)) : Recorde
         | solve | contradiction
         | solve | exact BinderPath.tuple valid known later run
         | solve | exact BinderPath.single valid (by checker_index) known later run
+
+theorem Framed.mapPatterns (seen : Framed c (.mk (.mapOf key e bs) s)) : Recorded c bs :=
+  seen.checkedMap.sites
 
 theorem Framed.collectionPatterns (seen : Framed c (.mk (BinderVisit.collect seq x bs filter) s)) :
     Recorded c bs := by
