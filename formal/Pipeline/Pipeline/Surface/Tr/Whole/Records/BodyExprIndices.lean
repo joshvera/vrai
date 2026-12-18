@@ -804,6 +804,30 @@ theorem BodyUse.braceTerm
     Bind.bind,Except.bind,pure,Except.pure,Option.isSome_none,Bool.false_eq_true,↓reduceIte,
     Tm.at?,dite_eq_left rfl,Tm.cast] <;> rfl
 
+/-- Recover both forms of brace construction at the depth of the
+initializer checks. The final type slot names a declaration, so the
+checker cannot have taken the option route or narrowed to Nat. -/
+theorem BodyUse.braceConstruction {base}
+    (here : BodyUse rs (d+1) b (.mk (.struct p args gs base) sp) w raw mid result z n Φ Γ c τ)
+    (history : TypeHistory rs c) (trace : ScanTrace rs c) :
+    ∃ j id, d = j+1 ∧ raw.ty = .def_ id ∧ c.checkTy sp = .ok (.def_ id) ∧
+      BodyRecords.Construction j b p args gs w base raw mid := by
+  obtain ⟨_,id,_,slot,_⟩ := (trace.budgetAt here.path).2.2.2
+  change c.tyAtRec c.unit sp = some (.def_ id) at slot
+  obtain ⟨_,inner⟩ := here.finish.inner
+  have owner : raw.ty = .def_ id := by
+    rcases (history here.path inner).read (here.path.innerRecording here.selected inner)
+      here.site (innerSlot inner) with direct | ⟨_,narrow⟩
+    · exact Option.some.inj (direct.symm.trans slot)
+    exact nomatch narrow.symm.trans slot
+  have run := here.finish.body
+  rw [Check.exprBodyAt.eq_def] at run
+  change (Check.structExprAt d p args gs base w sp).run b = .ok (raw,mid) at run
+  cases d with
+  | zero => rw [Check.structExprAt.eq_def] at run; contradiction
+  | succ j =>
+    exact ⟨j,id,rfl,owner,by rw [Cx.checkTy,slot]; rfl,(BodyRecords.structChecks run).1⟩
+
 end NamedRow
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
