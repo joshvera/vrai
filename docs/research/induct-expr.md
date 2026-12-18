@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 307
+# F0019 expression induction, #440 checkpoint 308
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,17 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 308, Boolean negation in getter receivers
+
+The scanner excludes bitwise negation at the operand span. The
+committed read rules out a bitvector checker result, and the same
+guard forces a full value scan under the expected-type check.
+`ReplayOperand.notProjection` uses the operand exit and the
+post-body interval to replay the child in the extended function
+environment. The control for `(!true, self).1` exhausts fuel six
+and succeeds at seven. The gate verifies 1,047 expression axiom
+reports. All 14 named obligations remain.
 
 ### Checkpoint 307, negative integers in getter tuples
 

@@ -21,6 +21,7 @@ inductive ReplayOperand : St → Cx → SExpr → Prop where
   | integer {b c value s} : ReplayOperand b c (.mk (.int value) s)
   | boolean {b c val s} : ReplayOperand b c (.mk (.bool val) s)
   | suffix {b c text s} : ReplayOperand b c (.mk (.bitVec text) s)
+  | negated {b c e s} (operand : ReplayOperand b c e) : ReplayOperand b c (.mk (.unary .not e) s)
   | direct {b c e} (seen : BodyRecords.DirectOperand b e) : ReplayOperand b c e
   | stored {b c e} {f : Ident} {s} (base : ReplayOperand b c e)
       (absent : c.resAtRec c.unit f.span = none) : ReplayOperand b c (.mk (.field e f) s)
@@ -755,12 +756,67 @@ theorem ReplayOperand.integerProjection {g model kind}
     rcases bypass with off | off <;> simp only [off,Bool.false_eq_true,↓reduceIte,ordinary]
     all_goals first | exact ⟨_,rfl⟩ | (split <;> exact ⟨_,rfl⟩)
 
+/-- The guard against bitwise negation excludes the immediate
+bitvector path as well, so the retry scans the entire operand. -/
+theorem ReplayOperand.notScan
+    (scan : Scanned j c n (.value (.mk (.unary .not x) s))) :
+    (BodyLimits.typed c x.sp).any Check.isBv = false ∧
+      ∃ m, n - charge c s = m+2 ∧ Scanned (j-1) c m (.value x) := by
+  obtain ⟨q,same,ok,close⟩ := BodyRecords.openScan scan
+  cases j with
+  | zero => contradiction
+  | succ j =>
+    obtain ⟨_,_,rest⟩ := splitRun ok
+    obtain ⟨_,_,passed⟩ := splitRun rest
+    change (if (BodyLimits.typed q x.sp).any Check.isBv then
+      BodyLimits.stop q s .bitNot "bit-vector not"
+      else expected j q (n - charge q s - 1) x) = .ok () at passed
+    split at passed
+    · contradiction
+    rename_i guard
+    rw [same] at guard
+    refine ⟨Bool.eq_false_iff.mpr guard,replayExpected ?_ same passed close⟩
+    intro _ sg w hit
+    rw [BodyLimits.typed,hit] at guard
+    exact guard rfl
+
+theorem ReplayOperand.notProjection {g model}
+    (ih : ProjectionReplay rs b c Γ Φ x)
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c) :
+    ProjectionReplay rs b c Γ Φ (.mk (.unary .not x) s) := by
+  intro i y a ρ j n k mark edge run later layout scan room
+  obtain ⟨d,r,z,rfl,trace⟩ := traceExpr run
+  have raw := trace.body
+  cases d with
+  | zero => rw [Check.exprBodyAt.eq_def] at raw; contradiction
+  | succ d =>
+    obtain ⟨off,m,cost,seen⟩ := notScan scan
+    obtain ⟨v,u,child,shape⟩ := notRun raw
+    have site := edge.unary (by intro eq; contradiction)
+    rcases shape with bits | ⟨arg,ty⟩
+    · have read := (site.replayRead checked selected frame child (replaySite seen)).1
+      simp only [BodyLimits.typed,read,Option.any_some,bits] at off
+      contradiction
+    obtain ⟨_,last⟩ := unaryEnd (by intro eq; contradiction) raw
+    rw [child] at last
+    cases last
+    have out : y.ty = .bool := by rw [trace.resultEq]; exact ty
+    have plain := (edge.scalarPlain checked selected frame run (.inl out) scan).1
+    rw [out] at layout
+    cases layout
+    obtain ⟨l,rfl⟩ : ∃ l, k = l+2 := ⟨k-2,by omega⟩
+    obtain ⟨term,ok⟩ := (ih (mark := mark) (k := l) (ρ := .bool) site child
+      ((BodyRecords.bodyInterval trace).trans later) (by rw [arg]; rfl) seen (by omega)).2
+    exact readyOfValue (by simp [_root_.Surface.Expr.k]) ⟨_,negation plain ok⟩
+
 theorem ReplayOperand.ready {g model} (chain : ReplayOperand b c x)
     (checked : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
     (facts : VisitFacts b st c.unit) : ProjectionReplay rs b c Γ Φ x := by
   induction chain with
   | tuple _ ih => exact tupleProjection ih checked selected frame facts
+  | negated _ ih => exact notProjection (ih frame facts) checked selected frame
   | boolean => exact booleanProjection checked selected frame
   | integer | negative => exact integerProjection rfl checked selected frame
   | suffix => exact suffixProjection checked selected frame
