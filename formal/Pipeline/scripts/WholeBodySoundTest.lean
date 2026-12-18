@@ -2289,6 +2289,27 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   checkTyped (matched nameN) none (.pair (.bv .signed .w8 (BitVec.ofNat 8 127))
     (.bv .signed .w8 (BitVec.ofNat 8 128))) 9 (start := back)
   IO.println "Checked fixed-width tuple values at both signed byte limits"
+  let unitValue : SExpr := .mk (.tuple []) ⟨1880,1882⟩
+  let inner : SExpr := .mk (.tuple [unitValue,once]) ⟨1879,1917⟩
+  let innerTy := Check.Ty.tuple [.tuple [],.bool]
+  let innerResult := TypedTLA.Val.pair (.bool true) (.bool false)
+  let bytes := TypedTLA.Val.pair (.bv .signed .w8 (BitVec.ofNat 8 127))
+    (.bv .signed .w8 (BitVec.ofNat 8 128))
+  let nested : SExpr := .mk (.tuple [bytePair,inner,last]) ⟨1863,1949⟩
+  let singleton : SExpr := .mk (.tuple [inner]) ⟨1878,1918⟩
+  for (value,ty,answer,budget) in
+      [(singleton,Check.Ty.tuple [innerTy],innerResult,13),
+       (nested,.tuple [byteTy,innerTy,.bv false 8],
+         .pair bytes (.pair innerResult (.bv .unsigned .w8 (BitVec.ofNat 8 7))),14)] do
+    let setup := { table with
+      consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+      constTys := table.constTys.insert "N" ty
+      body := Check.freshBody (.const false), inMono := false, within := none }
+    let .ok (_,assigned) := (Check.exprAt 32 value (some ty)).run setup
+      | throw <| IO.userError "nested tuple constant failed to check"
+    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+    checkTyped (matched nameN) none answer budget (start := back)
+  IO.println "Checked recursive tuple assignments with empty and singleton components"
   let .ok (_,post) := (Check.exprAt 32 (matched keyExpr) none).run warm
     | throw <| IO.userError "constant scrutinee failed to check"
   let cx := Cx.forCall post 0 "test" "test"
@@ -5405,7 +5426,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.tupleVisit,
   ``BodyStmt.tupleValue,
   ``BodyStmt.Paths.ScalarDefinition.value,
-  ``BodyStmt.Paths.TupleDefinition.term,
+  ``BodyStmt.Paths.ProductDefinition.term,
+  ``BodyStmt.Paths.ProductDefinition.value,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

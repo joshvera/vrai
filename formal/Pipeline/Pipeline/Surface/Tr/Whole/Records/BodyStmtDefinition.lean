@@ -473,62 +473,76 @@ theorem ScalarDefinition.value {z v w outer} (form : ScalarDefinition e)
     obtain ⟨_,term⟩ := form.term (c := c) run active sites same seen layout
     exact valueFromTerm literal (by cases form <;> simp [Expr.k]) term
 
-/-- A nonempty tuple uses value visits in order. The translator
-charges one list step for each preceding component. -/
-def TupleDefinition (e : SExpr) : Prop :=
-  ∃ xs, e.k = .tuple xs ∧ xs ≠ [] ∧ ∀ x ∈ xs, ScalarDefinition x
+/-- A tuple component can itself be a tuple. Each recursive step follows
+a value visit at the component's own position in the list. -/
+inductive ProductDefinition : SExpr → Prop where
+  | scalar {x} : ScalarDefinition x → ProductDefinition x
+  | tuple {xs pos} : (∀ x ∈ xs, ProductDefinition x) →
+      ProductDefinition (.mk (.tuple xs) pos)
 
-theorem TupleDefinition.term {z v w outer} (form : TupleDefinition e)
+theorem ProductDefinition.value {z v w outer} (form : ProductDefinition e)
+    (run : (Check.exprAt d e w).run b = .ok (v,z))
+    (active : b.record = true) (sites : DefinitionSites q b z e)
+    (same : q.toCx = scanCx { c with met := outer })
+    (pass : BodyLimits.Failure.visit depth q n (.value e) = .ok ())
+    (layout : lay c.st layDepth v.ty = some σ) :
+    ∃ a, tr n .empty Γ c e = .ok ⟨σ,a⟩ := by
+  induction form generalizing d n depth b z v w c σ with
+  | scalar leaf => exact leaf.value run active sites same pass layout
+  | @tuple xs pos children ih =>
+    cases depth with
+    | zero => contradiction
+    | succ depth =>
+      have site := (BodyLimits.Failure.valueSite pass).1
+      obtain ⟨enough,seen⟩ := tupleVisit (depth := depth) pass
+      have budget : BodyLayout.valueBudget q n pos = n - BodyLimits.Failure.charge c pos - 1 := by
+        unfold BodyLayout.valueBudget
+        rw [same]
+        rfl
+      rw [budget] at enough seen
+      obtain ⟨_,read,_,_,target⟩ :=
+        DefinitionSites.root (c := c) sites run active same site layout
+      obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+      cases i with
+      | zero => have body := trace.body; rw [Check.exprBodyAt] at body; contradiction
+      | succ i =>
+        refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
+        intro j m room _ skip
+        change n - BodyLimits.Failure.charge c pos ≤ j at room
+        let a := { c with met := m }
+        have terms : ItemTerms c Γ m i b xs (BodyExpr.tupleWants xs w)
+            (n - BodyLimits.Failure.charge c pos - 1) := by
+          intro u x hint k arg after τ atItem hit ty
+          obtain ⟨flag,sub⟩ := DefinitionSites.tuple sites run atItem hit
+          have mem := elementMember atItem
+          exact ih x mem (c := a) hit (flag.trans active) sub same (seen atItem) ty
+        have bare := tupleValue (c := c) (mark := m) skip run enough layout terms
+        have atTy := (BodyExpr.readyOfValue (by simp [Expr.k]) bare).2
+        obtain ⟨_,term⟩ := atTy
+        exact valueFromTerm (by intro h; cases h) (by simp [Expr.k])
+          (Fuel.atType (Nat.succ_le_succ room) term)
+where
+  elementMember {d b xs ws n a x t j} (pos : BodyExpr.Element d b xs ws n a x t j) : x ∈ xs := by
+    induction pos with
+    | here => exact List.mem_cons_self
+    | later _ _ ih => exact .tail _ ih
+
+theorem ProductDefinition.term {z v w outer} (form : ProductDefinition e)
     (run : (Check.exprAt d e w).run b = .ok (v,z))
     (active : b.record = true) (sites : DefinitionSites q b z e)
     (same : q.toCx = scanCx { c with met := outer })
     (pass : expected depth q (n+1) e = .ok ())
     (layout : lay c.st layDepth v.ty = some σ) :
     ∃ a, trAt (n+1) .empty Γ c σ e = .ok a := by
-  obtain ⟨kind,pos⟩ := e
-  obtain ⟨xs,eq,_,children⟩ := form
-  cases eq
-  have site := expectedSite pass
-  have regular : BodyLimits.Failure.immediate q (.mk (.tuple xs) pos) = false := by
-    simp only [BodyLimits.Failure.immediate,Expr.k]
-    split <;> first | rfl | (rename_i bad; exact nomatch bad)
-  rw [BodyLimits.Failure.expectedSucc,regular] at pass
-  cases depth with
-  | zero => contradiction
-  | succ depth =>
-    obtain ⟨enough,seen⟩ := tupleVisit (depth := depth) pass
-    have budget : BodyLayout.valueBudget q n pos = n - BodyLimits.Failure.charge c pos - 1 := by
-      unfold BodyLayout.valueBudget
-      rw [same]
-      rfl
-    rw [budget] at enough seen
-    obtain ⟨_,read,_,_,target⟩ :=
-      DefinitionSites.root (c := c) sites run active same site layout
-    obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
-    cases i with
-    | zero => have body := trace.body; rw [Check.exprBodyAt] at body; contradiction
-    | succ i =>
-      apply (BodyExpr.readyOfValue (by simp [Expr.k]) ?_).2
-      refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
-      intro j m room _ skip
-      change n - BodyLimits.Failure.charge c pos ≤ j at room
-      let a := { c with met := m }
-      have terms : ItemTerms c Γ m i b xs (BodyExpr.tupleWants xs w)
-          (n - BodyLimits.Failure.charge c pos - 1) := by
-        intro u x hint k arg after τ atItem hit ty
-        obtain ⟨flag,sub⟩ := DefinitionSites.tuple sites run atItem hit
-        have mem := elementMember atItem
-        exact (children x mem).value (c := a) hit (flag.trans active) sub same (seen atItem) ty
-      have bare := tupleValue (c := c) (mark := m) skip run enough layout terms
-      have atTy := (BodyExpr.readyOfValue (by simp [Expr.k]) bare).2
-      obtain ⟨_,term⟩ := atTy
-      exact valueFromTerm (by intro h; cases h) (by simp [Expr.k])
-        (Fuel.atType (Nat.succ_le_succ room) term)
-where
-  elementMember {d b xs ws n a x t j} (pos : BodyExpr.Element d b xs ws n a x t j) : x ∈ xs := by
-    induction pos with
-    | here => exact List.mem_cons_self
-    | later _ _ ih => exact .tail _ ih
+  cases form with
+  | scalar leaf => exact leaf.term run active sites same pass layout
+  | @tuple xs pos children =>
+    have regular : BodyLimits.Failure.immediate q (.mk (.tuple xs) pos) = false := by
+      simp only [BodyLimits.Failure.immediate,Expr.k]
+      split <;> first | rfl | (rename_i bad; exact nomatch bad)
+    rw [BodyLimits.Failure.expectedSucc,regular] at pass
+    exact (BodyExpr.readyOfValue (by simp [Expr.k])
+      (ProductDefinition.value (.tuple children) run active sites same pass layout)).2
 
 /-- The two endpoints of a range are checked in order. The result
 layout is a set of integers for either choice of upper boundary. -/
@@ -1000,9 +1014,8 @@ def DefinitionWork (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Na
     n = k+2 → BodyLayout.ValueRecording (home q key item) value →
     expected depth (home q key item) (k+1) value = .ok () →
     let own := Picks.constantCx { c with met := mark } key item.valueUnit
-    ¬ ScalarDefinition value →
     ¬ RangeDefinition value →
-    ¬ TupleDefinition value →
+    ¬ ProductDefinition value →
     ¬ EmptyRhs value.k →
     ¬ MemberDefinition own value σ →
     let base := Picks.constantCx c key item.valueUnit
@@ -1051,13 +1064,10 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
     have active := ((Pass.step checkDepth).exprAt _ _).progress (b := true) assignment.run
     have numeric := assignmentLayout (c := own) assignment state read ok cached
     rw [← eq] at sites
-    by_cases scalar : ScalarDefinition value
-    · exact scalar.term (d := checkDepth) (c := own) assignment.run
-        (active.record.symm.trans assignment.active) sites eq pass (resultLayout read ok numeric)
     by_cases interval : RangeDefinition value
     · exact interval.term (d := checkDepth) (c := own) assignment.run
         (active.record.symm.trans assignment.active) sites eq pass (resultLayout read ok numeric)
-    by_cases tuple : TupleDefinition value
+    by_cases tuple : ProductDefinition value
     · exact tuple.term (d := checkDepth) (c := own) assignment.run
         (active.record.symm.trans assignment.active) sites eq pass (resultLayout read ok numeric)
     by_cases empty : EmptyRhs value.k
@@ -1072,7 +1082,7 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
       · rfl
     rw [DefinitionWork] at work
     obtain ⟨terminal,next⟩ :=
-      work same hit free found assigned slot layout length record pass scalar interval tuple empty member
+      work same hit free found assigned slot layout length record pass interval tuple empty member
     let base := Picks.constantCx c key item.valueUnit
     by_cases nested : ∃ path sp, value = .mk (.path path) sp ∧ ConstantLink base path sp σ
     case neg => exact terminal nested (noTerminalPath (c := base) numeric member nested)

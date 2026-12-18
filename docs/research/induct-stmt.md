@@ -1557,13 +1557,18 @@ slot chosen inside the component. The mixed tuple control checks the
 nested signs between Boolean and unsigned byte siblings. It evaluates
 to `(false, 128, 7u8)` at eleven fuel.
 
-`TupleDefinition.term` translates nonempty tuples of scalar
-expressions. The same `tupleValue` proof assembles the checked
-components for constants and let initializers. `ScalarDefinition.value`
+`ProductDefinition.value` follows checked tuple components recursively
+through arbitrary nesting, including empty and singleton tuples.
+`ProductDefinition.term` also handles the scalar assignment at the root.
+The same `tupleValue` proof assembles the checked components for
+constants and let initializers. `ScalarDefinition.value`
 uses the recorded width and the paid value visit for a fixed-width
 literal. The signed byte pair `(127, -128)` needs nine fuel. The
 negative literal records the sign's type and skips the positive
-magnitude. Tuple elements outside `ScalarDefinition` remain open.
+magnitude. The singleton around `((), !true)` needs thirteen fuel.
+Placing that inner tuple between the byte pair and `7u8` needs fourteen.
+Both controls check the evaluated layout and reject one less fuel.
+Components other than scalars and tuples remain open.
 
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `definitionEmpty`
