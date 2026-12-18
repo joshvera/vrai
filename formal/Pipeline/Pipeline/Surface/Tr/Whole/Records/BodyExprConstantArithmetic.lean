@@ -96,14 +96,62 @@ theorem ConstantNumber.spine {full}
     | branch prev run lt combine =>
       exact .flattened (.branch prev run lt combine) lhs layout
 
+/-- Numeric leaves and the operators checked by arithmeticRun.
+Subtraction has a separate typed-operator check. -/
+inductive ConstantArithmeticChain : SExpr → Prop where
+  | digits {kind sp} (lit : ScanLiteral kind) : ConstantArithmeticChain (.mk kind sp)
+  | suffix {text sp} : ConstantArithmeticChain (.mk (.bitVec text) sp)
+  | minusSuffix {text p sp} :
+      ConstantArithmeticChain (.mk (.unary .neg (.mk (.bitVec text) p)) sp)
+  | binary {op l r sp} (kind : Arithmetic op) (left : ConstantArithmeticChain l)
+      (right : ConstantArithmeticChain r) : ConstantArithmeticChain (.mk (.binary op l r) sp)
+
+/-- Equality and less-or-equal allow nonscalar inputs in general.
+Recover the scalar type from the checked left operand itself. -/
+theorem ConstantArithmeticChain.numeric (chain : ConstantArithmeticChain x)
+    (run : (Check.exprAt d x w).run b = .ok (v,z)) : ∃ t, scalar v.ty = some t := by
+  obtain ⟨i,_,_,_,trace⟩ := traceExpr run
+  rw [trace.scalarEq]
+  have body := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    cases chain with
+    | digits lit => exact numericScalar (by cases lit <;> trivial) body
+    | suffix | minusSuffix => exact numericScalar (by trivial) body
+    | binary kind _ _ =>
+      obtain ⟨_,ty,_⟩ := arithmeticRun kind body
+      exact ⟨_,ty⟩
+
+/-- A comparison has a Boolean result, so its parent layout cannot
+supply the operand type. Retain the checked slot before choosing a
+layout from either the parent (arithmetic) or a child site (comparison). -/
+def ScalarOperand (q : ScanCx) (x : SExpr) (t : Check.Ty) : Prop :=
+  ∃ d w b v z, (Check.exprAt d x w).run b = .ok (v,z) ∧
+    Index.Good (Index.extent b) w ∧ ConstantRegion q b z x true ∧ scalar v.ty = some t
+
+theorem ScalarOperand.layout (operand : ScalarOperand q x t)
+    (site : BodyLimits.site q x.sp = .ok ()) :
+    ∃ τ, Front.lay q.st Front.layDepth t = some τ := by
+  obtain ⟨_,_,_,_,_,run,_,reg,ty⟩ := operand
+  obtain ⟨_,hit,ok⟩ := reg.read run
+  obtain ⟨τ,lay⟩ := siteLayout site hit
+  exact ⟨τ,(scalarLayout ty _).symm.trans ((compatibleLayout ok).symm.trans lay)⟩
+
+theorem ScalarOperand.number (operand : ScalarOperand q x t)
+    (lay : Front.lay q.st Front.layDepth t = some τ) :
+    ConstantNumber q x τ ∧ RecordedLayout q x.sp τ := by
+  obtain ⟨_,_,_,_,_,run,good,reg,ty⟩ := operand
+  have read := reg.resultLayout run ((scalarLayout ty _).trans lay)
+  exact ⟨.actual run good reg read,read⟩
+
 /-- Reconcile the scalar operand checks with the real exit state.
 On the left-first path the inner RHS check has no additional writes
 from the reconstructed expected-value wrapper or the pair join. -/
 theorem ConstantNumber.paired {p y}
     (order : PairOrder d b l r p y z) (check : CheckedPair d b l r t)
-    (reg : ConstantRegion q b z (.mk (.binary op l r) s) false)
-    (layout : Front.lay q.st Front.layDepth t = some τ) :
-    ConstantNumber q l τ ∧ ConstantNumber q r τ ∧ RecordedLayout q r.sp τ := by
+    (reg : ConstantRegion q b z (.mk (.binary op l r) s) false) :
+    ScalarOperand q l t ∧ ScalarOperand q r t := by
   cases check with
   | left first lhs inner rhs lt rt =>
     obtain ⟨_,_,left,tail⟩ := order.leftRuns first
@@ -121,9 +169,7 @@ theorem ConstantNumber.paired {p y}
       cases joinedState post
       obtain ⟨one,two⟩ := reg.split .binary (BodyLayout.Operand.interval lhs Index.Good.none)
         (BodyLayout.Operand.interval rhs good.2)
-      have hit := two.resultLayout rhs ((scalarLayout rt _).trans layout)
-      exact ⟨.actual lhs Index.Good.none one (one.resultLayout lhs ((scalarLayout lt _).trans layout)),
-        .actual rhs good.2 two hit,hit⟩
+      exact ⟨⟨_,_,_,_,_,lhs,Index.Good.none,one,lt⟩,⟨_,_,_,_,_,rhs,good.2,two,rt⟩⟩
   | right first rhs lhs lt rt =>
     obtain ⟨_,left⟩ := order.rightRun first rhs
     rw [lhs] at left
@@ -131,9 +177,7 @@ theorem ConstantNumber.paired {p y}
     have good := (PairPosition.inferred first rhs).indices reg.slots.valid
     obtain ⟨one,two⟩ := reg.reverse .binary (BodyLayout.Operand.interval rhs Index.Good.none)
       (BodyLayout.Operand.interval lhs good.2)
-    have hit := two.resultLayout rhs ((scalarLayout rt _).trans layout)
-    exact ⟨.actual lhs good.2 one (one.resultLayout lhs ((scalarLayout lt _).trans layout)),
-      .actual rhs Index.Good.none two hit,hit⟩
+    exact ⟨⟨_,_,_,_,_,lhs,good.2,one,lt⟩,⟨_,_,_,_,_,rhs,Index.Good.none,two,rt⟩⟩
 
 theorem ConstantNumber.width (step : ConstantNumber q x τ) :
     RecordedLayout q x.sp τ ∨ bvAt q x.sp = none := by
@@ -169,7 +213,8 @@ theorem ConstantNumber.binary (step : ConstantNumber q (.mk (.binary op l r) s) 
       rcases checks with ⟨single,j,rfl,pair⟩ | ⟨_,_,_,tree⟩
       · obtain ⟨_,_,_,both,post⟩ := UsesPair.body (.inl (.inr ⟨kind,single⟩)) body
         cases (arithmeticValues kind post).1
-        exact paired (pairOrder both) pair (reg.body trace) layout
+        obtain ⟨lhs,rhs⟩ := paired (pairOrder both) pair (reg.body trace)
+        exact ⟨(lhs.number layout).1,rhs.number layout⟩
       · exact (spine tree (reg.body trace) layout).2
 
 open BodyLimits.Failure (visit expected immediate valueSite charge)

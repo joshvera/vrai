@@ -665,16 +665,6 @@ theorem NumberReplay.binary {q key item op l r}
         (fun regular seen => ir right rp regular seen le)
       exact arithmeticAt (cx := cx) kind source layout left.width read lhs rhs
 
-/-- Numeric leaves and the operators checked by arithmeticRun.
-Subtraction has a separate typed-operator check. -/
-inductive ConstantArithmeticChain : SExpr → Prop where
-  | digits {kind sp} (lit : ScanLiteral kind) : ConstantArithmeticChain (.mk kind sp)
-  | suffix {text sp} : ConstantArithmeticChain (.mk (.bitVec text) sp)
-  | minusSuffix {text p sp} :
-      ConstantArithmeticChain (.mk (.unary .neg (.mk (.bitVec text) p)) sp)
-  | binary {op l r sp} (kind : Arithmetic op) (left : ConstantArithmeticChain l)
-      (right : ConstantArithmeticChain r) : ConstantArithmeticChain (.mk (.binary op l r) sp)
-
 theorem ConstantArithmeticChain.replay {q key item} (chain : ConstantArithmeticChain x) :
     NumberReplay q key item Φ Γ x := by
   induction chain with

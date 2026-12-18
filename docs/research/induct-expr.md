@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 354
+# F0019 expression induction, #440 checkpoint 355
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,18 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 355, operand layouts independent of the binary result
+
+`ConstantNumber.paired` keeps both checker runs and scalar evidence
+before deciding the layout. Arithmetic still supplies its result
+layout. For a comparison, `ScalarOperand.layout` obtains the layout
+from the scanned operand slot instead. `ConstantArithmeticChain.numeric`
+derives a scalar type for a successful numeric check, even for an
+operator that also accepts other types.
+
+The comparison step still belongs to `constReplay`. There are 13
+named obligations.
 
 ### Checkpoint 354, replay arithmetic constant assignments
 
