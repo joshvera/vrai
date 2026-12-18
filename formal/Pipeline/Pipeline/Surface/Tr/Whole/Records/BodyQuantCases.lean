@@ -1350,21 +1350,14 @@ theorem ValueInputs.cases {c : Cx} (inputs : ValueInputs rs c) : BodyExpr.Cases 
       exact scannedMaps here plain scan operands
     · exact children
 
-open BodyStmt (StmtReached Draw Probe scanCx InlineChild Maps)
+open BodyStmt (StmtReached Draw scanCx Maps)
 variable {S : Ty}
 
 /-- For a statement draw the expression supplies its checked post-frame
 and element layout. A maps call supplies its two operands and pick reads.
 The invocation rule belongs to the action-call induction. -/
 structure BindingInputs (rs : RequestRoots st) (S : Ty) : Prop where
-  invoke : ∀ {d b p ann e s xs tail j Γ c w call z recv args},
-    StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail (j+2) Γ c →
-    ¬ Draw p e → Probe d b ann e w (some call) z →
-    calledAction c e = some (call.key,recv,args) →
-    Scanned 1000 (scanCx c) (j+2) (.action e) →
-    ∃ σ, Front.lay st Front.layDepth call.state = some σ ∧ z.within = b.within ∧
-      BodyEntry.Scope z Γ c ∧
-      InlineChild .empty Γ c (j+1) (Alg.act .empty S) call.key recv args σ
+  invoke : BodyStmt.Invocations rs (Alg.act .empty S)
   draw : ∀ {d b ann s xs tail n Γ c w z v u t} {x one : Ident} {path pat pos fn arg sp},
     StmtReached rs true (d+1) b (.let_ (.mk (.path ⟨[x],path⟩) pat) ann
       (.mk (.call (.mk (.path ⟨[one],pos⟩) fn) [.mk none arg]) sp) s :: xs) tail n Γ c →
@@ -1387,18 +1380,42 @@ structure BindingInputs (rs : RequestRoots st) (S : Ty) : Prop where
 
 theorem bindingChildren (children : BindingInputs rs S) :
     BodyStmt.ActionLetChildren rs (Alg.act .empty S) where
-  invoke := children.invoke
+  invoke := by
+    intro d b p ann e s xs tail j Γ c w call z recv args here plain probe found seen σ f home pts
+      layout defn params
+    refine ⟨?_,children.invoke here plain probe found seen layout defn params⟩
+    obtain ⟨_,read,run⟩ := probe
+    exact ((here.frame.restore (BodyStmt.annotationPreserves read)).restore
+      (BodyExpr.probePreserves run)).scope
   draw := by
     intro d b ann s xs tail n Γ c w z v u t x one path pat pos fn arg sp here name read expr set
     obtain ⟨σ,lay,frame,term,draw⟩ := children.draw here name read expr set
-    refine ⟨σ,lay,frame.owner.trans here.frame.owner.symm,frame.scope,term,?_⟩
+    refine ⟨σ,lay,frame.scope,term,?_⟩
     intro keys vals pair scan
     obtain ⟨i,raw,last,lhs,mid,rhs,kty,vty,checked⟩ := drawCheck pair expr
     obtain ⟨kt,vt,shape,kl,vl⟩ := checked.layouts set lay
-    apply scannedDraw scan
-    intro left right
-    obtain ⟨key,val,first,second,picks⟩ := draw keys vals pair left right
+    have visits := drawVisits scan
+    obtain ⟨key,val,first,second,picks⟩ := draw keys vals pair visits.left visits.right
       i raw last lhs mid rhs kty vty checked kt vt shape kl vl
-    exact ⟨kt,vt,key,val,shape,first,second,picks⟩
+    refine ⟨kt,vt,key,val,shape,first,second,?_⟩
+    cases n with
+    | zero => rw [tr.eq_def] at first; contradiction
+    | succ n =>
+      intro ks closed
+      have reads := scannedPicks visits picks ks closed
+      refine ⟨reads.enough,?_⟩
+      have go (pre rest : List Nat) (eq : List.range ks.length = pre ++ rest) :
+          BodyStmt.Picks.Values .empty (pickEnv c vt Γ pre) c (n-pre.length) vt vals rest := by
+        induction rest generalizing pre with
+        | nil => trivial
+        | cons i rest ih =>
+          refine ⟨?_,?_⟩
+          · rw [show n-pre.length-1 = n-1-pre.length by omega]
+            exact reads.value pre i rest eq (BodyStmt.Picks.preserved here.path.pickFresh)
+          · have more := ih (pre ++ [i]) (by simp [eq])
+            simp only [List.length_append,List.length_singleton,← Nat.sub_sub,
+              pickEnv,List.foldl_append,List.foldl_cons,List.foldl_nil] at more
+            exact more
+      exact go [] _ rfl
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

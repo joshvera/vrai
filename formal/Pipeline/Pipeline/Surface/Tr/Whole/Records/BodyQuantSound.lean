@@ -90,14 +90,14 @@ theorem soundOfChildren
       BodyLayout.Remaining (BodyLimits.stateScope p.st rs.initial.unit) 400 rs.state)
     (families : ∀ {p : Input} {rs : RequestRoots p.st}, BodySound.Selected p rs →
       Front.lay p.st Front.layDepth rs.state = some p.S →
-      ExpressionInputs rs ∧ BodyStmt.LetLookups rs ∧ BodyStmt.RhsChildren rs .empty ∧
+      ExpressionInputs rs ∧ BodyStmt.RhsChildren rs .empty ∧
       BindingInputs rs p.S ∧ ActionInputs rs p.S) :
     Sound (BodySound.checkedBodies BodyLayout.Source) := by
   apply BodyLayout.families bounds
   intro p rs selected lay
-  obtain ⟨inputs,laws,rhs,bindings,actions⟩ := families selected lay
+  obtain ⟨inputs,rhs,bindings,actions⟩ := families selected lay
   have expr := expressionChildren inputs
-  exact ⟨expr,BodyStmt.remainder selected.selected expr laws rhs
+  exact ⟨expr,BodyStmt.remainder selected.selected expr rhs
     (bindingChildren bindings) (actionChildren selected.selected actions)⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
