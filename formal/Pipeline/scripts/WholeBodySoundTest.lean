@@ -865,6 +865,51 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
 
 #eval show IO Unit from do
   let named := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
+  let pairPat := fun x y (k : Nat) =>
+    Pattern.mk (.tuple [named x ⟨k+1,k+2⟩,named y ⟨k+3,k+4⟩]) ⟨k,k+5⟩
+  let read := fun (x : String) (s outer : Span) =>
+    _root_.Surface.Expr.mk (.path ⟨[⟨x,s⟩],s⟩) outer
+  let slot : Span := ⟨36,37⟩
+  let domain := read "s" slot ⟨35,38⟩
+  for flag in [true,false] do
+    let pair := fun (k : Nat) => _root_.Surface.Expr.mk (.tuple
+      [.mk (.bool flag) ⟨k+1,k+6⟩,.mk (.bool (!flag)) ⟨k+7,k+12⟩]) ⟨k,k+13⟩
+    for destruct in [true,false] do
+      let el := if destruct then pair 11 else _root_.Surface.Expr.mk (.bool flag) ⟨11,16⟩
+      let first : SBinder := .mk (named "s" ⟨4,5⟩)
+        (.in_ (.mk (.set [.mk (.set [el]) ⟨10,25⟩]) ⟨9,26⟩)) ⟨4,26⟩
+      let second : SBinder := .mk (if destruct then pairPat "x" "y" 28 else named "x" ⟨28,29⟩)
+        (.in_ domain) ⟨28,38⟩
+      let last : SBinder := if destruct then
+          .mk (named "s" ⟨40,41⟩) (.in_ (.mk (.set [.mk (.bool (!flag)) ⟨50,55⟩]) ⟨49,56⟩)) ⟨40,56⟩
+        else .mk (pairPat "z" "s" 40) (.in_ (.mk (.set [pair 50]) ⟨49,64⟩)) ⟨40,64⟩
+      let make := fun x pos => _root_.Surface.Expr.mk
+        (.quant (if destruct then .all else .exists_) [first,second,last]
+          (.mk [] (read x pos ⟨66,69⟩) ⟨65,70⟩)) ⟨0,70⟩
+      for mono in [true,false] do
+        let start : Check.St :=
+          { units := #[default], model := default, record := true, within := some "test", inMono := mono }
+        let root := make "x" ⟨67,68⟩
+        checkTyped root none (.bool flag) (start := start)
+        checkTyped (make "s" ⟨67,68⟩) none (.bool (!flag)) (start := start)
+        let .ok (_,post) := (Check.exprAt 32 root none).run start
+          | throw <| IO.userError "local set domain did not check"
+        let cx := Cx.forCall post 0 "test" "test"
+        unless cx.resAtRec 0 slot == some (.local_ "s") && (cx.resAtRec 0 domain.sp).isNone do
+          throw <| IO.userError "domain resolution lost its inner path span"
+        let bad := make "x" slot
+        let .ok (_,after) := (Check.exprAt 32 bad none).run start
+          | throw <| IO.userError "domain resolution conflict did not reach the scanner"
+        let scan : BodyLimits.ScanCx :=
+          ⟨BodyStmt.scanCx (Cx.forCall after 0 "test" "test"),Thunk.mk fun _ => some start⟩
+        let .error ⟨.limit .siteConflict,_,_,pos,_⟩ := BodyLimits.Failure.visit 1000 scan 16 (.value bad)
+          | throw <| IO.userError "body read replaced the set domain resolution"
+        unless pos == slot do
+          throw <| IO.userError "wrong conflict span for a local set domain"
+  IO.println "Checked local set domains through named and tuple binder suffixes and conflicting body reads"
+
+#eval show IO Unit from do
+  let named := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
   let read : SExpr := .mk (.path ⟨[⟨"x",46,47⟩],⟨46,47⟩⟩) ⟨46,47⟩
   let typed : SBinder := .mk (named "x" ⟨5,6⟩)
     (.type (.mk (.path ⟨[⟨"Bool",8,12⟩],⟨8,12⟩⟩ []) ⟨8,12⟩)) ⟨5,12⟩
@@ -2533,6 +2578,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Quantified.scopedBlock,
   ``BodyStmt.Quantified.beforeLeave, ``BodyStmt.Quantified.afterBinders, ``BodyStmt.Quantified.directTail,
   ``BodyStmt.Quantified.booleanValues, ``BodyStmt.Quantified.statements,
+  ``BodyStmt.Quantified.domainLog, ``BodyStmt.Quantified.localDomain,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

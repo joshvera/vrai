@@ -546,13 +546,23 @@ the checked binder prefix and the remaining Boolean block. `checkedDomains`
 selects the scanner entry at the exact prefix length. `BinderScan.domain`
 uses that entry for the checked layout and domain, including Boolean
 type domains. `quantNameBinding` and `tupleBinding` then install the
-locals. For a Boolean type domain or an unmarked literal set tree,
-`DirectDomain` eliminates the operand hypothesis. `BinderPath.Path.along`
+locals. `DirectDomain` eliminates the operand hypothesis for Boolean
+type domains, unmarked literal set trees and unmarked local set paths.
+`BinderPath.Path.along`
 identifies the value visit after its checked prefix. `RhsSlots` protects
 its nested recordings, which `BodyQuant.DomainIH.literalSet` uses for
 the actual translation environment. The gate checks an integer set of
 sets after a Boolean binder in ordinary and instance modes, and rejects
 an integer element reusing the first binder's Boolean element span.
+
+For a local set, `Quantified.domainLog` follows the checked binder
+prefix and singleton run, then uses that binder's actual accumulator
+for the suffix. `Quantified.localDomain` recovers the whole set layout
+from the scanned type slot and reads the resolution at the path span.
+The gate uses a third binder to shadow the set name after the read.
+It covers both named and tuple binders in both recording modes and
+rejects a body read of a different name at the domain's path span.
+
 The statement path and preceding record fields preserve the caller's
 recording mode. For an ordinary owner, `Slots.tablesAt` excludes
 specialized pattern entries. `BinderPath.Loop.afterDomain` then

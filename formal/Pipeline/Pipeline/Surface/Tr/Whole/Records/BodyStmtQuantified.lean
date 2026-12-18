@@ -71,13 +71,95 @@ theorem prefixSpace {Φ : FnTyEnv} {k Δ target rest}
   | start => exact space
   | step _ _ bind _ ih => exact (ih.scoped _).bindPat bind
 
+/-- The final binder can rename the lexical context. The selected key
+and final state still identify the same resolution history. -/
+theorem afterBinders {target : Cx} {a : St} (post : RhsSuffix c a)
+    (state : target.st = c.st) (key : target.key = c.key) : RhsSuffix target a := by
+  refine ⟨by rw [state]; exact post.during,⟨by rw [state]; exact post.retained.toHistory,?_⟩⟩
+  rw [state,key]
+  exact post.retained.fallback
+
+/-- Preserve the resolution log across the remaining binder loop,
+including the list of forbidden references to tuple components. -/
+private theorem suffixLog {acc result : BodyQuant.History}
+    (run : (BodyQuant.bindersFrom d false acc bs).run b = .ok (result,z)) :
+    Log.Progress true b z := by
+  have ih := Log.step d
+  refine Log.Safe.run ?_ run
+  unfold BodyQuant.bindersFrom
+  check_log
+
+/-- Follow the committed prefix and singleton check. The suffix uses
+the actual accumulator returned by this binder. -/
+theorem domainLog {start a u m last : St} {prior rest : List SBinder}
+    {p : _root_.Surface.Pattern} {dom loc t acc next result}
+    (binders : (Check.bindersAt (d+1) bs false).run start = .ok (result,last))
+    (later : Log.Retained c last)
+    (split : bs = prior ++ .mk p dom loc :: rest)
+    (pre : (BodyQuant.bindersFrom d false ([],[]) prior).run start = .ok (acc,a))
+    (head : (BodyQuant.bindersFrom d false acc [.mk p dom loc]).run a = .ok (next,m))
+    (note : (Check.notePat p.sp t).run b = .ok ((),u))
+    (write : BodyQuant.BinderWrite d t u m p) : Log.Retained c b := by
+  rw [BodyQuant.bindersRun,split] at binders
+  obtain ⟨_,_,first,more⟩ := BodyQuant.bindersAppend binders
+  rw [pre] at first
+  cases first
+  obtain ⟨_,_,one,tail⟩ := BodyQuant.bindersCons more
+  rw [head] at one
+  cases one
+  have saved := later.before (suffixLog tail)
+  apply Log.Retained.before _ ((Log.Safe.notePat _ _).run note)
+  cases write with
+  | name bind => exact saved.before ((Log.Safe.bind _ _ _).run bind)
+  | tuple bind parts =>
+    exact (saved.before (((Log.step d).letPatternAt _ _ _).run parts)).before
+      ((Log.Safe.bind _ _ _).run bind)
+
+/-- A local set needs the layout of the enclosing collection. Its
+element layout alone does not supply the extra layer of layout fuel. -/
+theorem localDomain {target : Cx} {p : _root_.Surface.Path} {t : Check.Ty}
+    (same : (target.st,target.unit,target.key) = (c.st,c.unit,c.key))
+    (frame : BodyExpr.Frame target.st b Γ target) (post : RhsSuffix target z)
+    (visible : BodyRecords.LocalPath b p) (plain : c.wantAtRec c.unit s = none)
+    (keep : BodyQuant.WritesInside (scanCx {c with met := none}) b z (.mk (.path p) s)) :
+    BodyQuant.DomainIH depth d n .empty Γ (scanCx {c with met := none}) target b z
+      (.in_ (.mk (.path p) s)) t := by
+  intro σ element i v _ checked kind seen
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    have paid := seen
+    unfold Scanned at paid
+    obtain ⟨site,_⟩ := BodyLimits.Failure.valueSite paid
+    obtain ⟨_,hit,_,equal⟩ := TypeWrite.agreement checked frame.recording (keep (.here checked))
+    rw [equal rfl,kind] at hit
+    change c.tyAtRec c.unit s = some (.set t) at hit
+    change BodyLimits.site (scanCx {c with met := none}) s = .ok () at site
+    obtain ⟨τ,layout⟩ := BodyExpr.siteLayout site hit
+    change lay c.st layDepth (.set t) = some τ at layout
+    obtain ⟨_,rfl,inner⟩ := BodyQuant.setLayout layout
+    obtain ⟨state,unit,key⟩ : target.st = c.st ∧ target.unit = c.unit ∧ target.key = c.key := by
+      simpa only [Prod.mk.injEq] using same
+    rw [state,inner] at element
+    have result : lay target.st layDepth v.ty = some (.set σ) := by
+      rw [state,kind,← Option.some.inj element]
+      exact layout
+    have free : target.wantAtRec target.unit s = none := by
+      rw [Cx.wantAtRec,state,unit,key]; exact plain
+    have term := Paths.localValue (src := {c with met := none}) (mark := target.met)
+      visible (.inl free) frame post checked seen same result
+    simpa only [charge,free,Option.isSome_none,Bool.false_eq_true,↓reduceIte,Nat.sub_zero]
+      using term
+
 /-- A type domain uses the checked type, so aliases of Bool are
 included. Literal sets use the scanner's ordinary reads throughout. -/
-inductive DirectDomain (c : Cx) : _root_.Surface.Domain → Check.Ty → Prop where
-  | boolean {te} : DirectDomain c (.type te) .bool
+inductive DirectDomain (c : Cx) (a : St) : _root_.Surface.Domain → Check.Ty → Prop where
+  | boolean {te} : DirectDomain c a (.type te) .bool
   | literal {xs sp t}
       (tree : BodyQuant.LiteralTree (fun p => c.wantAtRec c.unit p = none) (.mk (.set xs) sp)) :
-      DirectDomain c (.in_ (.mk (.set xs) sp)) t
+      DirectDomain c a (.in_ (.mk (.set xs) sp)) t
+  | name {p sp t} (visible : BodyRecords.LocalPath a p) (plain : c.wantAtRec c.unit sp = none) :
+      DirectDomain c a (.in_ (.mk (.path p) sp)) t
 
 /-- The scanner keeps the statement caller. The translator installs
 the preceding binders and may carry an outer conversion marker. -/
@@ -89,14 +171,17 @@ def Domains (rs : RequestRoots c.st) (depth d : Nat) (start : St)
     (BodyQuant.bindersFrom d false acc [.mk p dom loc]).run a = .ok (result,m) →
     ∀ t b u, (BodyQuant.checkDomain d dom).run a = .ok (t,b) →
       (Check.notePat p.sp t).run b = .ok ((),u) → BodyQuant.BinderWrite d t u m p →
-      ¬ DirectDomain c dom t → BodyQuant.DomainIH depth d k .empty Δ (scanCx {c with met := none})
+      ¬ DirectDomain c a dom t → BodyQuant.DomainIH depth d k .empty Δ (scanCx {c with met := none})
         target a b dom t
 
 /-- The domain scan is indexed by the checked prefix length. Repeated
 binder syntax and spans retain their distinct fuel budgets. -/
 theorem checkedDomains {rs : RequestRoots c.st} {start : St} {block : SBlock}
-    {mid : St} {root : SExpr}
+    {mid last : St} {root : SExpr} {out}
     (space : BinderSpace c)
+    (ordinary : b.staticOnly = false)
+    (binders : (Check.bindersAt (d+1) bs false).run start = .ok (out,last))
+    (later : Log.Retained c last) (during : BodyHistory.Pass.During mid c.st)
     (path : BinderPath.Path d false bs b mid root start [.block block])
     (loop : BinderPath.Loop ⟨c,Thunk.mk fun _ => none⟩ d false bs start)
     (owner : start.within = some c.key)
@@ -121,7 +206,7 @@ theorem checkedDomains {rs : RequestRoots c.st} {start : St} {block : SBlock}
       (Prod.ext suffix.sameState (Prod.ext translated.unit suffix.owner))
   have operand : BodyQuant.DomainIH depth d k .empty Δ (scanCx {c with met := none})
       target a b dom t := by
-    by_cases direct : DirectDomain c dom t
+    by_cases direct : DirectDomain c a dom t
     · cases direct with
       | boolean =>
         intro σ _
@@ -133,6 +218,16 @@ theorem checkedDomains {rs : RequestRoots c.st} {start : St} {block : SBlock}
         exact BodyQuant.DomainIH.literalSet tree
           (Prod.ext suffix.sameState (Prod.ext translated.unit suffix.owner))
           suffix.frame.recording (keep slice)
+      | name visible plain =>
+        have slice := BinderPath.namesAt (path.along split pre checked)
+        have post : RhsSuffix c b := ⟨slice.types.post.trans during,
+          domainLog binders later split pre head note write⟩
+        have active : BodyExpr.Frame target.st a Δ target :=
+          ⟨⟨suffix.frame.scope.receiver,suffix.frame.scope.visible⟩,rfl,
+            suffix.frame.unit,suffix.frame.owner,suffix.frame.recording,
+            slice.types.pre.toEffect.staticOnly.trans ordinary⟩
+        exact localDomain (Prod.ext suffix.sameState (Prod.ext translated.unit suffix.owner))
+          active (afterBinders post suffix.sameState suffix.owner) visible plain (keep slice)
     exact domain direct
   rw [split] at entries
   have site := BodyQuant.scanAtPrefix (mode := .set) (fuel := n) rfl entries cost
@@ -183,14 +278,6 @@ theorem beforeLeave {a u : St} (post : RhsSuffix c u)
     (leave : Check.leave.run a = .ok ((),u)) : RhsSuffix c a :=
   post.before (BodyHistory.Pass.Safe.leave.progress (b := true) leave).during
     (Log.Safe.leave.run leave)
-
-/-- The final binder can rename the lexical context. The selected key
-and final state still identify the same resolution history. -/
-theorem afterBinders {target : Cx} {a : St} (post : RhsSuffix c a)
-    (state : target.st = c.st) (key : target.key = c.key) : RhsSuffix target a := by
-  refine ⟨by rw [state]; exact post.during,⟨by rw [state]; exact post.retained.toHistory,?_⟩⟩
-  rw [state,key]
-  exact post.retained.fallback
 
 inductive DirectTail (b : St) (target : Cx) : SExpr → Prop where
   | literal {flag sp} (plain : target.wantAtRec target.unit sp = none) :
@@ -379,10 +466,15 @@ theorem rhsBoolean (all : Bool) (support : Support c) (fresh : c.met = none)
     refine ⟨frame.recording,frame.unit,fun _ => frame.owner,?_⟩
     intro off
     exact .inr ⟨frame.owner,tables.patterns (by simp [Log.owner,off])⟩
-  have loop := path.loop known (tables.body run trace.body).during
+  have outer := (tables.body run trace.body).toRhsSuffix
+  have post := afterBinders (target := cx) (beforeLeave outer exitScope) rfl rfl
+  have later : Log.Retained cx m :=
+    post.retained.before (((Log.step (i+1)).blockAt _ _).run body)
+  have loop := path.loop known outer.during
   have owner : start.within = some cx.key := by cases enter; exact frame.owner
   have space : BinderSpace cx := ⟨support.space.tuples,support.space.unused⟩
-  have domains := checkedDomains (c := cx) space path loop owner (by
+  have domains := checkedDomains (c := cx) space frame.ordinary binders later outer.during
+      path loop owner (by
     intro a u e slice y post child
     exact slots trivial ((slice.finish ⟨v,.inl run⟩ trace.body).inside child)) visit children
   obtain ⟨t,term⟩ := BodyQuant.quantify (ss := xs) (tail := tail) all binders initial domains
@@ -391,7 +483,6 @@ theorem rhsBoolean (all : Bool) (support : Support c) (fresh : c.met = none)
       obtain ⟨prior,eq,_,cost⟩ := suffix.prefixRun
       have scan := visit.body
       rw [eq,List.append_nil,show k+2-1-prior.length-2 = j-1 by omega] at scan
-      have post := beforeLeave (tables.body run trace.body).toRhsSuffix exitScope
       have mode := ((BodyHistory.Pass.step (i+1)).bindersAt _ _).run (b := true) binders
       have active : BodyExpr.Frame target.st m Δ target :=
         ⟨⟨suffix.frame.scope.receiver,suffix.frame.scope.visible⟩,rfl,suffix.frame.unit,
