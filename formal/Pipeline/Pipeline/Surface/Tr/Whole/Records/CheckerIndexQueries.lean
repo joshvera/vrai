@@ -229,9 +229,19 @@ theorem Safe.derivedField a b : Safe k (Check.derivedField a b) := by
   unfold Check.derivedField
   checker_index
 
+/-- A type write changes the observation part of the index. Move
+both state and result to the new index once the update is proved. -/
+theorem afterTypeWrite {s z : St} {v : Check.V}
+    (le : k ≤ extent s) (result : Good (extent s) v) (trail : TypeTrail s z)
+    (rows : z.types = s.types) (keys : z.boundExprs = s.boundExprs)
+    (names : z.boundNames = s.boundNames) (valid : State (extent s) z) :
+    k ≤ extent z ∧ State (extent z) z ∧ Good (extent z) v := by
+  have advance := Extent.write rows keys names trail
+  exact ⟨Extent.trans le advance,newer advance valid,Bound.more advance result⟩
+
 theorem Safe.expectedV a b c (_b : Good k b) (_c : Good k c) : Safe k (Check.expectedV a b c) := by
   intro s small valid y z run
-  have agree := PreservesTypes.expected run
+  have trail := TypeTrail.expected run
   obtain ⟨compatible,returned⟩ := BodyExpr.expectedResult run
   have result : Good (extent s) y := by
     rw [returned]
@@ -251,8 +261,7 @@ theorem Safe.expectedV a b c (_b : Good k b) (_c : Good k c) : Safe k (Check.exp
       cases get
       clear run
       repeat' first | cases final | split at final
-    all_goals refine ⟨small,?_,result⟩
-    all_goals change State (extent s) _
+    all_goals refine afterTypeWrite small result trail rfl rfl rfl ?_
     all_goals checker_index
 
 theorem Safe.pairCheckedV a b c (_a : Good k a) (_b : Good k b) : Safe k (Check.pairCheckedV a b c) := by
