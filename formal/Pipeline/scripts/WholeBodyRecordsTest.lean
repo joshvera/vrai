@@ -1398,6 +1398,20 @@ example {u j sp ty ps body loc f} {s t : Check.St} (h : ModelInputs u sp s j)
     (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none :=
   ((modelProperty src ty 0).preserve run nd h).initial.protectedSite
 
+-- A refinement counts the checked fairness items in its declared unit.
+open BodyHistory.Slots in
+example {u j sp ty count a b loc} {s t : Check.St} (h : ModelInputs u sp s j)
+    (src : Good ((ordinaryName u sp).home j)
+      [("fairness", _root_.Surface.Expr.mk (.seq [a,b]) loc)])
+    (run : (do
+      let mut n := 0
+      for e in [a,b] do
+        Check.withBody (Check.freshBody .formula) (Check.fairnessIn e ty 0)
+        n := n + 1
+      pure n : Check.M Nat).run s = .ok (count,t))
+    (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none :=
+  ((refinementFairnessList src ty).preserve run nd h).initial.protectedSite
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3187,6 +3201,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``temporalCall, ``modelTemporal,
     ``ModelCheck.withBody, ``modelFairnessBody,
     ``modelProperty,
+    ``ModelCheck.members, ``modelFairnessList, ``refinementFairnessList,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

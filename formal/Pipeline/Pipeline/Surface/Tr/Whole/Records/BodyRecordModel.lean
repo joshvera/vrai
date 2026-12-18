@@ -554,18 +554,18 @@ theorem temporalBranch {n e} (ih : TemporalStep u sp n)
   intro _
   exact modelPure _
 
-private theorem modelLoop {β : Type} {xs : List α} {init : β}
-    {step : α → β → M (ForInStep β)} (body : ∀ i a, ModelCheck u sp j (step i a)) :
+theorem ModelCheck.members {β : Type} {xs : List α} {init : β}
+    {step : α → β → M (ForInStep β)} (body : ∀ i ∈ xs, ∀ a, ModelCheck u sp j (step i a)) :
     ModelCheck u sp j (forIn xs init step) := by
   induction xs generalizing init with
   | nil => rw [List.forIn_nil]; exact modelPure _
   | cons x xs ih =>
     rw [List.forIn_cons]
-    apply ModelCheck.bind (body x init)
+    apply ModelCheck.bind (body x (.head _) init)
     intro next
     cases next
     · exact modelPure _
-    · exact ih
+    · exact ih (fun i mem => body i (.tail _ mem))
 
 theorem temporalHistoryArgs {n} {args : List Arg} (ih : TemporalStep u sp n)
     (src : Good ((ordinaryName u sp).home j) args) (ty d changes) :
@@ -575,8 +575,8 @@ theorem temporalHistoryArgs {n} {args : List Arg} (ih : TemporalStep u sp n)
           args[i]!.value.sp
       pure Check.T.past) := by
   apply ModelCheck.bind
-  · apply modelLoop
-    intro i _
+  · apply ModelCheck.members
+    intro i _ _
     have arg := Good.argValue (Good.bang (i := i) src Good.hole)
     rw [← bind_assoc]
     apply ModelCheck.bind (temporalHistory ih arg ty d changes)
@@ -820,5 +820,41 @@ theorem modelProperty {e : SExpr} (src : Good ((ordinaryName u sp).home j) e)
     · exact ⟨Pass.Safe.temporal _ _ _ _ _,fun _ _ _ run => modelTemporal u sp checkDepth src run⟩
     intro _
     exact modelPure _
+
+private theorem fairnessItemsGood {settings : List (String × SExpr)}
+    (src : Good ((ordinaryName u sp).home j) settings) :
+    Good ((ordinaryName u sp).home j) (((settings.lookup "fairness").map Check.listOf).getD []) :=
+  Good.getD (Good.optionMap (Good.lookup src) (fun _ good => Good.listOf good)) Good.nil
+
+theorem modelFairnessList {settings : List (String × SExpr)}
+    (src : Good ((ordinaryName u sp).home j) settings) (ty) :
+    ModelCheck u sp j (do
+      for e in ((settings.lookup "fairness").map Check.listOf).getD [] do
+        Check.withBody (Check.freshBody .formula) (Check.fairnessIn e ty 0)) := by
+  apply ModelCheck.bind
+  · apply ModelCheck.members
+    intro e mem _
+    apply ModelCheck.bind (modelFairnessBody (fairnessItemsGood src e mem) ty)
+    intro _
+    exact modelPure _
+  intro _
+  exact modelPure _
+
+theorem refinementFairnessList {settings : List (String × SExpr)}
+    (src : Good ((ordinaryName u sp).home j) settings) (ty) :
+    ModelCheck u sp j (do
+      let mut n := 0
+      for e in ((settings.lookup "fairness").map Check.listOf).getD [] do
+        Check.withBody (Check.freshBody .formula) (Check.fairnessIn e ty 0)
+        n := n + 1
+      pure n) := by
+  apply ModelCheck.bind
+  · apply ModelCheck.members
+    intro e mem _
+    apply ModelCheck.bind (modelFairnessBody (fairnessItemsGood src e mem) ty)
+    intro _
+    exact modelPure _
+  intro _
+  exact modelPure _
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

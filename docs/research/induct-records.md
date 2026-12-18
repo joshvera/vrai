@@ -2365,6 +2365,10 @@ ModelCheck.withBody follows the successful inner run and the checker's actual bo
 
 Property checking uses the fresh formula body. A path selects the formula kind and home unit from the checker lookup. An inline property runs the completed temporal induction with no bound. The control checks the first generated property label for an inline predicate closure.
 
+## Checkpoint 193
+
+ModelCheck.members supplies actual membership for each iteration, so the source of an expression follows from the checked setting. It covers the history argument loop and both fairness loops, including the refinement counter. The control uses a two-item fairness list in a refinement.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
