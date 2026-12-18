@@ -544,7 +544,14 @@ state. This lets each child use the constructor tables at its own visit.
 recovers those visits from the action checker. A local failure then
 requires a lost or changed scrutinee recording. A selected action child
 has its own checked branch visit, even on a flat probe before retry.
-The corresponding value proof must account for type inference order.
+
+[ValueArms.checked](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyValueArms.lean)
+uses the checker's inference order. With an expected type the checker
+visits the arms in source order. Otherwise it may move a later arm to
+the front to infer a type for its siblings. Each source index occurs
+once. The selected expression retains its actual expected type and
+checker state. For both match forms, the remaining local obligation is
+to show that the recorded scrutinee type survives.
 
 `experimental-whole-batch` audits [the composition proofs](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
 and evaluates a guarded record update at fields 1, 2 and 3. Switching the
