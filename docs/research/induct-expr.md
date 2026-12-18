@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 223
+# F0019 expression induction, #440 checkpoint 224
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,18 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 224, explicit struct fields
+
+`FieldsBuilt.published` recovers the checker loop for ordinary and
+specialized declarations from the records lane's `FieldPublication`.
+A reserved row uses the empty loop. `BodyUse.rowWork` combines
+`checkedPublications` at the final table with `VisitPath.afterExit`
+at the struct body. This supplies both parts of `RowWork` for the
+existing explicit-field and spread translation, including fresh owners.
+
+The sketch now invokes that proof directly. Only variants and
+shorthand remain in `recordFields`. There are 15 open obligations.
 
 ### Checkpoint 223, stored and derived field recording
 
