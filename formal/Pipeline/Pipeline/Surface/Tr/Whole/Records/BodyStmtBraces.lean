@@ -192,7 +192,7 @@ def RowSources (c : Cx) (d : Nat) (b : St) (e : SExpr)
     (Check.exprBodyAt (i+2) e w).run b = .ok ({ty := .def_ id},mid) →
     BodyRecords.FieldRoute i b p args gs w id base fs a m mid →
     RowChecks i fs a gs m → RecordScan 999 k c fs gs base →
-    ShortSources b c fs gs ∧ FieldSlots c i a m fs gs
+    ShortSources b c fs gs ∧ FieldSlots c i a m fs gs ∧ RhsSuffix c m
 
 theorem rowSources {rs : BodyLimits.RequestRoots st} {pat ann sp xs tail u j} {e : SExpr}
     (selected : BodyLimits.roots st = .ok rs)
@@ -204,12 +204,13 @@ theorem rowSources {rs : BodyLimits.RequestRoots st} {pat ann sp xs tail u j} {e
     (layout : lay st layDepth v.ty = some σ) : RowSources c d b e w := by
   intro i p args gs base s id a m mid fs k depth eq body route rows scan
   subst d e
-  refine ⟨?_,fieldSlots selected here start run body route⟩
+  have tables := (here.rhsTables selected start run).body run body
+  refine ⟨?_,fieldSlots selected here start run body route,Short.afterRow tables.toRhsSuffix route⟩
   cases act
   case true =>
     have reflects := (Short.actionLocals selected here).restore start.preserves.1
     intro f x ty first found lay
-    exact Short.sources ((here.rhsTables selected start run).body run body) frame reflects
+    exact Short.sources tables frame reflects
       route rows scan first found lay
   cases j with
   | zero => exact False.elim (Nat.not_lt_zero _ here.budget)
@@ -294,7 +295,8 @@ def Overrides (Γ : TyEnv) (c : Cx) (k i : Nat) (a m : St) (fs : List Check.Fiel
     c.lay f.ty = .ok τ → gs = pre ++ (x,some e)::rest →
     RowChecks i fs a pre u → BodyExpr.Frame c.st u Γ c →
     (Check.exprAt i e (some f.ty)).run u = .ok (val,z) →
-    RowChecks i fs z rest m → TypeWrite.Survives c z e.sp → lay c.st layDepth val.ty = some τ →
+    RowChecks i fs z rest m → RhsSuffix c z → TypeWrite.Survives c z e.sp →
+    lay c.st layDepth val.ty = some τ → ¬ BodyRecords.DirectReceiver u c e →
     BodyLimits.Failure.immediate c e = false → ¬ BodyRecords.DirectBits f τ e →
     (∀ v s, e = .mk (.bool v) s → c.wantAtRec c.unit s ≠ none) →
     ∀ j, k = j+2 → Scanned 999 (scanCx c) j (.value e) → FieldValue j Γ c e τ
@@ -302,7 +304,7 @@ def Overrides (Γ : TyEnv) (c : Cx) (k i : Nat) (a m : St) (fs : List Check.Fiel
 theorem fieldValues {a m mid : St}
     (frame : BodyExpr.Frame st b Γ c)
     (route : BodyRecords.FieldRoute d b p args gs w id base fs a m mid)
-    (slots : FieldSlots c d a m fs gs)
+    (slots : FieldSlots c d a m fs gs) (post : RhsSuffix c m)
     (names : (fs.map (·.name)).Nodup) (work : Overrides Γ c k d a m fs gs) :
     FieldValues d 999 k .empty Γ c a m fs gs := by
   by_cases bools : BooleanFields c gs
@@ -331,12 +333,18 @@ theorem fieldValues {a m mid : St}
       rw [Cx.lay] at layout
       split at layout <;> cases layout
       assumption
-    have value := work bools site layout pos earlier child run later keep
-      (trace.expectedLayout.trans laid) imm pending (fun v s eq plain => leaf v s eq plain rfl)
-    have read := rhsNumericRead run child keep (trace.expectedLayout.trans laid)
+    have actual := trace.expectedLayout.trans laid
+    have suffix := Short.beforeRow post later
     have ready : ∀ j, k = j+2 → Scanned 999 (scanCx c) j (.value e) →
-        BodyExpr.Ready j .empty Γ c e τ :=
-      fun j cost seen => fieldReady read (value j cost seen)
+        BodyExpr.Ready j .empty Γ c e τ := by
+      intro j cost seen
+      by_cases direct : BodyRecords.DirectReceiver u c e
+      · exact BodyExpr.readyOfValue (by
+          cases direct <;> rintro ⟨_,bad⟩ <;> contradiction)
+          (directBase direct child suffix run seen actual)
+      exact fieldReady (rhsNumericRead run child keep actual)
+        (work bools site layout pos earlier child run later suffix keep actual direct
+          imm pending (fun v s eq plain => leaf v s eq plain rfl) j cost seen)
     rw [imm,Bool.false_or]
     split
     · rename_i active
@@ -355,11 +363,11 @@ theorem overrides {a m mid endRow : St} {term : Option (Tm .empty Γ (Front.tupT
     (frame : BodyExpr.Frame st b Γ c)
     (route : BodyRecords.FieldRoute d b p args gs w id base fs a m endRow)
     (names : (fs.map (·.name)).Nodup)
-    (sources : ShortSources b c fs gs ∧ FieldSlots c d a m fs gs)
+    (sources : ShortSources b c fs gs ∧ FieldSlots c d a m fs gs ∧ RhsSuffix c m)
     (work : Overrides Γ c k d a m fs gs) :
     Written Γ c (k+1) fs ts gs term := by
   exact scan.orderedRow mapped frame.scope rows finish spread
-    (fieldValues frame route sources.2 names work) names sources.1
+    (fieldValues frame route sources.2.1 sources.2.2 names work) names sources.1
 
 /-- Both rows start from the original checker scope. The base expression
 itself runs later, after all the written entries. -/
@@ -445,8 +453,11 @@ theorem rhsSpread {mark}
               (direct var caller)
           · intro other bv _
             have ext := sites.extend (τ := Front.tupTy ts) caller
+            have tail := sources.2.2
+            have saved : RhsSuffix c.deeper m :=
+              ⟨tail.during,⟨tail.retained.toHistory,tail.retained.fallback⟩⟩
             exact overrides (c := c.deeper) scan mapped rows (.update child) rfl ext route names
-              ⟨fun first hit lay => (sources.1 first hit lay).deeper,sources.2⟩ (bound other ext)
+              ⟨fun first hit lay => (sources.1 first hit lay).deeper,sources.2.1,saved⟩ (bound other ext)
 
 /-- A named payload reads the final path write, after every field.
 The scan excludes a resolution clash at the path's own span. -/

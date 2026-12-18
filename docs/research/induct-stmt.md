@@ -815,6 +815,14 @@ the local and receiver different values, checks both recording modes
 and rejects a conflicting write at that span. Other bases, including
 those with a conversion marker, still need recursive translation.
 
+Explicit fields use the same proof at the earlier point where their
+expression ran. `Short.afterRow` and `Short.beforeRow` carry the
+resolution history back through the final constructor write or spread
+and the rest of the row. A computed spread extends the translation
+environment but keeps this history. The gate checks that an override
+reads its local or receiver, inherits the untouched field and rejects
+a conflicting name written by the later spread.
+
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.

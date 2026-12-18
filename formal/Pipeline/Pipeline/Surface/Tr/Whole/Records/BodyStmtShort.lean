@@ -21,7 +21,7 @@ private theorem registry (tables : RhsTables c b mid) : Guard.Registry b := by
   obtain ⟨_,row⟩ := tables.globals.listed id (.inr ⟨key,_,i,hit,by simp⟩)
   exact ⟨cs,item,by simpa only [Guard.variants,getElem!_def,row] using decl,slot⟩
 
-private theorem afterRow (post : RhsSuffix c mid)
+theorem afterRow (post : RhsSuffix c mid)
     (route : FieldRoute d b p args gs w id base fs a m mid) : RhsSuffix c m := by
   cases route with
   | record _ _ finish =>
@@ -34,7 +34,7 @@ private theorem afterRow (post : RhsSuffix c mid)
     exact post.before ((Pass.Safe.noteRes _ _).progress (b := true) note).during
       ((Log.Safe.noteRes _ _).run note)
 
-private theorem beforeRow (post : RhsSuffix c m) (rows : RowChecks d fs a gs m) :
+theorem beforeRow (post : RhsSuffix c m) (rows : RowChecks d fs a gs m) :
     RhsSuffix c a := by
   refine post.before rows.progress.during ?_
   clear post

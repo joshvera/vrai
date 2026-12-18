@@ -847,6 +847,42 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
         let .error ⟨.limit .siteConflict,0,"test",⟨2382,2385⟩,_⟩ := scan { cx with st := conflict }
           | throw <| IO.userError "spread scanner missed a conflict on the inner path"
   IO.println "Checked local and self spread bases after overrides and rejected conflicting path writes"
+  let slot : Span := ⟨2402,2406⟩
+  let outer : SExpr := .mk (.path (name "next" slot)) ⟨2401,2407⟩
+  let receiver : SExpr := .mk .selfValue ⟨2401,2405⟩
+  let .ok (_,start) := (Check.bind "next" .int).run
+      { record with body := { ctx := .fn, hasSelf := true, selfTy := .int } }
+    | throw <| IO.userError "could not bind the override"
+  let .ok (_,start) := (Check.bind "prior" .int).run start
+    | throw <| IO.userError "could not bind the computed spread input"
+  for (field,pos,n) in [(outer,⟨2421,2426⟩,31),(receiver,⟨2421,2426⟩,37),(outer,slot,31)] do
+    let inner : SExpr := .mk (.path (name "prior" pos)) ⟨2420,2427⟩
+    let base : SExpr := .mk (.struct (name "Box" ⟨2411,2414⟩) []
+      [(⟨"n",2416,2417⟩,some inner),(⟨"flag",2429,2433⟩,some (.mk (.bool true) ⟨2435,2439⟩))]
+      none) ⟨2411,2440⟩
+    let row : SExpr := .mk (.struct (name "Box" ⟨2392,2395⟩) []
+      [(⟨"n",2398,2399⟩,some field)] (some base)) ⟨2392,2441⟩
+    let .ok (_,post) := (Check.exprAt 32 row none).run start
+      | throw <| IO.userError "computed spread with an explicit field failed to check"
+    let c := Cx.forCall post 0 "test" "test"
+    let cx := { (c.bind "next").bind "prior" with self := some (c.name "receiver") }
+    let scan := BodyLimits.Failure.visit 1000
+      ⟨BodyStmt.scanCx cx,Thunk.mk fun _ => some start⟩ 16 (.value row)
+    if pos == slot then
+      let .error ⟨.limit .siteConflict,0,"test",⟨2402,2406⟩,_⟩ := scan
+        | throw <| IO.userError "later spread name masked the override resolution"
+    else
+      let .ok () := scan | throw <| IO.userError "distinct override and spread names failed to scan"
+      let env : TypedTLA.TyEnv := fun x =>
+        if [c.name "next",c.name "prior",c.name "receiver"].contains x then some .int else none
+      let .ok term := tr 16 .empty env cx row
+        | throw <| IO.userError "computed spread override failed to translate"
+      let vals := fun x => if x == c.name "next" then some (TypedTLA.Val.int 31)
+        else if x == c.name "receiver" then some (.int 37)
+        else if x == c.name "prior" then some (.int 41) else none
+      unless TypedTLA.evalM elabCfg .empty vals term.tm.e == .ok (.pair (.int n) (.bool true)) do
+        throw <| IO.userError "computed spread captured the override or lost the inherited field"
+  IO.println "Checked explicit local and self fields through a computed spread and a later name conflict"
 
 #eval show IO Unit from do
   let seed : Check.St :=
@@ -1966,6 +2002,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Braces.baseAt,
   ``BodyStmt.Braces.moreList, ``BodyStmt.Braces.setList, ``BodyStmt.Braces.fieldReady,
   ``BodyStmt.RhsSuffix.body, ``BodyStmt.Braces.directBase,
+  ``BodyStmt.Braces.Short.afterRow, ``BodyStmt.Braces.Short.beforeRow,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
