@@ -221,6 +221,69 @@ theorem recordEndProgress {i p args gs w s b fs first a}
   unfold recordStart initializerStep
   checker_effect
 
+open BodyHistory.Slots in
+/-- An explicit field may itself own the selected slot. Protect the
+input of the field loop without requiring the loop to avoid that slot. -/
+theorem recordFirstSlots {i p args gs w s b fs first a} {k : Focus}
+    (run : (recordStart i p args gs w s).run b = .ok (some (fs,first),a))
+    (types : Good k args) (h : State k b) : State k first := by
+  have _ih := BodyHistory.Slots.step i
+  unfold recordStart at run
+  extract_lets selfName stop named cont at run
+  have got : ∀ arg u, State k u → (named arg).run u = .ok (some (fs,first),a) → State k first := by
+    intro arg u held step
+    unfold named stop at step
+    split at step
+    · obtain ⟨_,_,read,rest⟩ := bindRun step
+      cases read
+      split at rest
+      · obtain ⟨_,_,get,loop⟩ := bindRun rest
+        cases get
+        obtain ⟨_,_,_,ret⟩ := bindRun loop
+        cases ret
+        exact held
+      · cases rest
+    · cases step
+  let keeps (u : St) (m : Check.M (Option (List Check.Field × St))) :=
+    State k u → m.run u = .ok (some (fs,first),a) → State k first
+  have bind : ∀ {α} [Support α] {m : Check.M α} {u} {f : α → Check.M (Option (List Check.Field × St))},
+      BodyHistory.Slots.Safe k m → (∀ t z, keeps z (f t)) → keeps u (m >>= f) := by
+    intro α _ m u f safe next held step
+    obtain ⟨t,z,pre,tail⟩ := bindRun step
+    exact next t z (safe held pre).1 tail
+  have more : ∀ arg u, keeps u (cont arg) := by
+    intro arg u
+    unfold cont
+    repeat' first
+      | exact got _ _
+      | (apply bind; · checker_slots
+         intro t m)
+      | (split <;> (try simp only))
+  suffices ∀ m, keeps b m → m.run b = .ok (some (fs,first),a) → State k first by
+    refine this _ ?_ run
+    cases selfName with
+    | none => exact bind (by checker_slots) more
+    | some n =>
+      apply bind
+      · checker_slots
+      intro t m
+      cases t.body.owner with
+      | none => exact bind (by checker_slots) more
+      | some ty => cases ty <;> exact bind (by checker_slots) more
+  exact fun _ safe => safe h
+
+open BodyHistory.Slots in
+/-- Preserve a spread operand's incoming slot across generic
+specialization and all overrides, including shorthand path checks. -/
+theorem recordStartSlots {i p args gs w s b fs first a} {k : Focus}
+    (run : (recordStart i p args gs w s).run b = .ok (some (fs,first),a))
+    (types : Good k args) (fields : Good k gs) (h : State k b) : State k a := by
+  have _ih := BodyHistory.Slots.step i
+  have safe : BodyHistory.Slots.Safe k (recordStart i p args gs w s) := by
+    unfold recordStart initializerStep
+    checker_slots
+  exact (safe h run).1
+
 theorem Initializers.progress {i fs b gs z} (steps : Initializers i fs b gs z) :
     BodyHistory.Pass.Progress true b z := by
   induction steps with
