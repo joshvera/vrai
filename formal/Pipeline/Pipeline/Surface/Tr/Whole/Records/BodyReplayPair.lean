@@ -100,14 +100,13 @@ theorem ReplayRegion.split (reg : ReplayRegion c b u a z e) (pair : Pair l r e)
   obtain ⟨both,proper⟩ := site.right pair lo lo'
   exact reg.keep (both.wrap proper first firstBody second secondBody)
 
-theorem checkedBody (run : (Check.exprAt d e w).run b = .ok (v,u)) :
+theorem checkedBody (run : ValueRun d b e w u) :
     ∃ m raw h, ValueRun (m+1) b e w u ∧
       (Check.exprBodyAt (m+1) e w).run b = .ok (raw,h) ∧ Pass.During h u := by
-  obtain ⟨m,full⟩ := ValueRun.full run
-  obtain ⟨_,_,body,later⟩ := full.body
-  cases m with
+  obtain ⟨_,_,body,later⟩ := run.body
+  cases d with
   | zero => rw [Check.exprBodyAt] at body; contradiction
-  | succ => exact ⟨_,_,_,full,body,later⟩
+  | succ => exact ⟨_,_,_,run,body,later⟩
 
 private theorem rangeRun {closed} (run : (Check.exprAt d (.mk (.range l r closed) s) w).run b =
     .ok (v,u)) :
@@ -115,7 +114,8 @@ private theorem rangeRun {closed} (run : (Check.exprAt d (.mk (.range l r closed
       (Check.exprBodyAt (n+1) (.mk (.range l r closed) s) w).run b = .ok (raw,h) ∧
       (Check.exprAt n l (some .int)).run b = .ok (lo,m) ∧
       (Check.exprAt n r (some .int)).run m = .ok (hi,h) := by
-  obtain ⟨_,_,_,value,body,_⟩ := checkedBody run
+  obtain ⟨_,full⟩ := ValueRun.full run
+  obtain ⟨_,_,_,value,body,_⟩ := checkedBody full
   have check := body
   rw [Check.exprBodyAt.eq_def] at check
   simp only [Expr.k] at check
