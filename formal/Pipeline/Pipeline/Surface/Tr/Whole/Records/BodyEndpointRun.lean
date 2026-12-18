@@ -18,6 +18,7 @@ structure EndpointRun (a : ScanCx) (key : String) (e : Expr)
     (d : Nat) (b z : St) (v : V) : Prop where
   valid : Index.State (extent b) b
   active : b.record = true
+  slots : Index.KeepsSlots z (Index.occupied a.st)
   input : Stable b a.st
   flags : Pass.modeBits a.st = Pass.modeBits b
   unit : b.cur = a.unit
@@ -32,7 +33,7 @@ theorem endpointRun {g m u adj}
     (hit : c.st.boundExprs.get? key = some (e,u,adj))
     (computed : ∀ i sp, e ≠ .mk (.int i) sp) :
     ∃ d b z v, EndpointRun (endpoint c key u) key e d b z v := by
-  obtain ⟨d,original,dec,s,v,z,post,name,out,valid,active,input,flags,_,expr,rfl,
+  obtain ⟨d,original,dec,s,v,z,post,name,out,valid,active,slots,input,flags,_,expr,rfl,
     unit,_,_,stored,absent,_,scope⟩ := endpointSnapshot hc hit
   cases stored with
   | fold => exact False.elim (computed _ _ rfl)
@@ -41,7 +42,7 @@ theorem endpointRun {g m u adj}
     have initial : Index.State (extent b) b := by
       cases valid
       constructor <;> first | assumption | exact Index.Good.fresh
-    refine ⟨d,b,z,v,initial,active,input,flags,unit,rfl,expr,absent,?_,?_⟩
+    refine ⟨d,b,z,v,initial,active,slots,input,flags,unit,rfl,expr,absent,?_,?_⟩
     all_goals simp only [endpoint,Check.St.boundOwner,Check.St.boundContext,scope,Check.St.boundInfo]
     all_goals rfl
 
