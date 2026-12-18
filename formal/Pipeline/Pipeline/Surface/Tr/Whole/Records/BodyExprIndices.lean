@@ -443,6 +443,40 @@ theorem spreadIndices {p args gs base sp v fs first}
   rw [getElem!_def,Array.getElem?_eq_none (Nat.le_of_not_gt lt)] at kind
   contradiction
 
+/-- Shorthand checks can allocate types just like explicit values.
+Keep the whole declaration available at the selected field, including
+when resolving a named constructor extended the table first. -/
+theorem writtenIndices {p args gs base sp key f}
+    (pos : BodyRecords.WrittenField d b p args gs base sp w a key e f)
+    (valid : RhsIndices b w) : RhsIndices a (some f.ty) := by
+  obtain @⟨pre,_,start,fs,_,_,_,_,_,id,_,_,route,eq,before,found,checked,_⟩ := pos
+  have row : Index.State (extent start) start ∧ Good (extent start) fs := by
+    cases route with
+    | record init decl =>
+      have state := (init.index valid.1).2
+      have kind := Good.kind (Good.arrayBang (i := id) state.types (by checker_index))
+      rw [decl] at kind
+      exact ⟨state,Good.records kind⟩
+    | @named _ i _ cs _ _ init ctor ctors =>
+      obtain ⟨le,state⟩ := init.index valid.1
+      obtain ⟨_,next,_⟩ := (Index.step d).resolveCtorAt _ _ (Bound.more le valid.2)
+        (Extent.refl _) state ctor
+      obtain ⟨_,_,entries⟩ := Index.Safe.variantCtors (.def_ id) (by checker_index)
+        (Extent.refl _) next ctors
+      exact ⟨next,Good.fields (Good.bang (Good.getD entries Good.nil) (Good.makeCtor Good.nil))⟩
+  clear route eq checked
+  induction before with
+  | nil => exact ⟨row.1,Good.some (Good.field (row.2 _ (List.mem_of_find?_eq_some found)))⟩
+  | cons lookup check _ ih =>
+    have hint := Good.some (Good.field (row.2 _ (List.mem_of_find?_eq_some lookup)))
+    cases check with
+    | explicit expr =>
+      obtain ⟨le,next,_⟩ := (Index.step d).exprAt _ _ hint (Extent.refl _) row.1 expr
+      exact ih ⟨next,Bound.more le row.2⟩
+    | shorthand path _ =>
+      obtain ⟨le,next,_⟩ := (Index.step d).pathExprAt _ _ hint (Extent.refl _) row.1 path
+      exact ih ⟨next,Bound.more le row.2⟩
+
 theorem Slot.indices {sp i kind m} (pos : Slot c sp i b kind w n d a x hint m)
     (valid : RhsIndices b w) : RhsIndices a hint := by
   cases pos with

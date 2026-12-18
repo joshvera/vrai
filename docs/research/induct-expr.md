@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 521
+# F0019 expression induction, #440 checkpoint 522
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 522, recordFields, allocation bounds for written fields
+
+writtenIndices follows the records lane’s WrittenField through
+generic instantiation, optional constructor lookup and each earlier
+shorthand or explicit check. The chosen field type is allocated
+before the child runs. The gate checks 1,497 expression reports.
+Twelve obligations remain.
 
 ### Checkpoint 521, recordFields, recover both construction routes
 
