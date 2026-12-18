@@ -1494,6 +1494,28 @@ type. The control now uses that publication and local shorthand
 evidence at the final declaration. It needs neither a uniqueness
 premise nor information about the intermediate declaration table.
 
+## Checkpoint 85
+
+In `BodyRecordOrdinary`, `reservedNames` starts at the empty type
+table and follows `Check.declareTypes` across all units. Every struct
+reservation has an empty field list. Variant and atom reservations
+preserve the claim about structs.
+
+## Checkpoint 86
+
+`definedNames` follows `Check.defineTypes` on the reserved prefix.
+A struct write consumes the actual result of `Check.fields`. A variant
+write cannot create a struct. Type resolution can allocate rows beyond
+the prefix. The proof also retains the ordinary name table.
+
+## Checkpoint 87
+
+`ordinaryNames` uses the recorded history and a final ordinary name
+lookup to put the index inside that prefix. It transports uniqueness
+through the remaining declarations and visits. The control excludes
+two fields with the same name and arbitrary types in that final row.
+A cached generic specialization need not have an ordinary name lookup.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

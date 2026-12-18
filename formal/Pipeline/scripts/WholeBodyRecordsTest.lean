@@ -35,6 +35,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordPathScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOwner
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPatternScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordDeclarations
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordOrdinary
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordRowChecks
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordStructScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordExplicit
@@ -267,6 +268,16 @@ example {b z : Check.St} {id d : Nat} {key args sp item unit fs}
   intro tys m lowered hit
   obtain ⟨a,k,u,_,miss,source,checked,tables⟩ := prior lowered hit
   exact .generic miss source checked tables
+
+-- The final ordinary table cannot contain two fields with the same
+-- name, even when the two types differ and more fields follow.
+example {g model st key id name label t u fs}
+    (history : BodyHistory.History g model st)
+    (hit : st.names.get? key = some (.def_ id))
+    (row : st.types[id]? = some ⟨name,.struct (⟨label,t⟩ :: ⟨label,u⟩ :: fs)⟩) :
+    False := by
+  have unique := ordinaryNames history hit row
+  simp at unique
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -1900,6 +1911,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``FieldOrigin.names, ``FieldOrigin.later,
     ``instStructOrigin, ``instGenericOrigin,
     ``Visit.updateInputs,
+    ``DistinctPrefix.later, ``reservedNames, ``definedNames, ``ordinaryNames,
     ``mappedFields, ``recordLayout, ``RowChecks.tables, ``RowFinish.tables,
     ``Visit.readDef, ``Visit.structLayout,
     ``contextOf, ``structBudget,
