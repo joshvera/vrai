@@ -138,12 +138,10 @@ theorem Rules.action {rs : BodyLimits.RequestRoots st} {site pos : Span}
       (fun a => { a with body := {a.body with scopes := a.body.scopes.tail} })
       (fun _ => ⟨rfl,rfl,rfl⟩) z) (post done)
 
-/-- Forget the stored type after a successful local slot proof. Only
-the signatures of impl methods survive this projection. -/
-theorem activeOfSaved {u} (h : Slots.State (Slots.save k u) t) : Active k t := by
-  have a : Slots.Tables k t := h.toTables.expect (y := k.key.expected)
+private theorem activeOfTables (a : Slots.Tables k t) (mode : Mode.ofState t = k.mode) :
+    Active k t := by
   refine ⟨⟨a.names,a.consts,a.structs,a.types,?_,?_,a.model,a.specs,
-    registeredBodies (key := quiet k.key) a.calls,?_,fun j => (a.files j).2⟩,h.mode⟩
+    registeredBodies (key := quiet k.key) a.calls,?_,fun j => (a.files j).2⟩,mode⟩
   · intro name xs hit item mem
     have impl := a.impls name xs hit item mem
     exact ⟨impl.1,fun f member => ⟨(impl.2 f member).1,(impl.2 f member).2.1⟩⟩
@@ -156,6 +154,16 @@ theorem activeOfSaved {u} (h : Slots.State (Slots.save k u) t) : Active k t := b
     case impl =>
       have impl := Slots.Good.Item_impl ok
       exact ⟨impl.1,fun f member => ⟨(impl.2 f member).1,(impl.2 f member).2.1⟩⟩
+
+/-- A local slot can supply the source and mode needed by the
+recording traversal before the chosen expression is reached. -/
+theorem activeOfState (h : Slots.State k t) : Active k t :=
+  activeOfTables h.toTables h.mode
+
+/-- Forget the stored type after a successful local slot proof. Only
+the signatures of impl methods survive this projection. -/
+theorem activeOfSaved {u} (h : Slots.State (Slots.save k u) t) : Active k t :=
+  activeOfTables (h.toTables.expect (y := k.key.expected)) h.mode
 
 theorem atBlockOf {i : Nat} (atPos : w.visits[i]? = some v) (hit : blockAt v = some q) :
     At w i q := by

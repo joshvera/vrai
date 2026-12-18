@@ -1,5 +1,15 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 126, framing the actual action prefix
+
+[actionPrefix](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingIntrinsic.lean)
+uses `BodyHistory.Before` to reach a suffix in the committed loop.
+Its single source occurrence excludes a competing write in each
+earlier statement. The traversal keeps the type state needed for
+descent, the remaining occurrence budget and the policy interval
+from entry. It permits new bindings along the way.
+The focused audit covers 588 declarations.
+
 ## Checkpoint 125, generated guards without fallback premises
 
 [generatedOrdinaryEmpty](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
