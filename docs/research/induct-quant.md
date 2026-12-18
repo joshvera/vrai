@@ -1,5 +1,13 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 243, prove that packed rows form a closed column
+
+`Listed.ProductColumns.pack` turns the checked field columns into
+the exact output of the tuple row traversal. It preserves evaluation,
+distinctness and quotation. The control distinguishes the one unit
+tuple from a product whose final field is empty, independently of
+the first column's length. The integration audit verified 215 reports.
+
 ## Checkpoint 242, pack product rows in the translator’s field order
 
 `Listed.singleRows` keeps the field itself. `Listed.prependRows`

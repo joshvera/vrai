@@ -345,6 +345,38 @@ theorem Column.pair {σ : Ty} {us : List (Tm Φ Γ σ)} {ys : List Val}
     obtain ⟨y,hy,rfl⟩ := List.mem_map.mp h
     exact Literal.pair (left.each x hx) (right.each y hy)
 
+/-- Keep the successful child columns in the order in which
+the product builder receives them. A zero-length column still
+has its own layout and does not discard the later checks. -/
+inductive ProductColumns : List Ty → List (List (STm Φ Γ)) → Prop where
+  | nil : ProductColumns [] []
+  | cons {σ : Ty} {types : List Ty} {terms : List (Tm Φ Γ σ)} {ys cols}
+      (head : Column terms ys) (tail : ProductColumns types cols) :
+      ProductColumns (σ :: types) ((terms.map fun v => ⟨σ,v⟩) :: cols)
+
+/-- The empty product has one unit value. A singleton keeps its
+layout, and all longer tuples are right-associated pairs. -/
+theorem ProductColumns.pack {types : List Ty} {cols : List (List (STm Φ Γ))}
+    (fields : ProductColumns types cols) :
+    ∃ terms ys, (product cols).mapM (recordRow types (Front.tupTy types)) = .ok terms ∧
+      Column terms ys := by
+  induction fields with
+  | nil =>
+    refine ⟨[Tm.boolLit true],[.bool true],rfl,fun _ => rfl,by simp,?_⟩
+    intro v mem
+    cases List.mem_singleton.mp mem
+    change Literal .bool (.bool true)
+    intro Φ Γ
+    exact ⟨Tm.boolLit true,by rw [quoteAt],fun _ => rfl⟩
+  | @cons σ types terms ys cols head tail ih =>
+    cases types with
+    | nil =>
+      cases tail
+      exact ⟨_,_,singleRows terms,head⟩
+    | cons u us =>
+      obtain ⟨vs,zs,run,col⟩ := ih
+      exact ⟨_,_,prependRows terms run,head.pair col⟩
+
 /-- Both literal and symbolic powersets have the same ordered result,
 including when one branch materializes the empty set. -/
 theorem Enumerates.literalPower {dom : Tm Φ Γ (.set τ)} {terms : List (Tm Φ Γ τ)}

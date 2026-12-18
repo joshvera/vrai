@@ -1407,6 +1407,34 @@ private theorem threeFieldOrder {Φ : FnTyEnv} {Γ : TyEnv}
            Tm.pair b (Tm.pair i x),Tm.pair b (Tm.pair i y)] := by
   exact Listed.prependRows [a,b] (Listed.prependRows [i] (Listed.singleRows [x,y]))
 
+/-- The unit tuple contributes one value. A field with an empty
+domain instead empties the product, even after a long first column. -/
+private theorem emptyProducts {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
+    {terms : List (Tm Φ Γ τ)} {xs : List Val} (head : Listed.Column terms xs) :
+    (∃ ts ys, (product ([] : List (List (STm Φ Γ)))).mapM
+      (Listed.recordRow [] .bool) = .ok ts ∧ Listed.Column ts ys ∧ ys.length = 1) ∧
+    (∃ ts ys, (product [terms.map fun t => (⟨τ,t⟩ : STm Φ Γ), []]).mapM
+      (Listed.recordRow [τ,.atom] (.pair τ .atom)) = .ok ts ∧ Listed.Column ts ys ∧ ys = []) := by
+  have empty : Listed.Column ([] : List (Tm Φ Γ .atom)) [] :=
+    ⟨fun _ => rfl,by simp,by simp⟩
+  have fields : Listed.ProductColumns [τ,.atom] [terms.map fun t => ⟨τ,t⟩, []] :=
+    .cons head (.cons empty .nil)
+  constructor
+  · obtain ⟨ts,ys,run,col⟩ := Listed.ProductColumns.pack
+      (Listed.ProductColumns.nil (Φ := Φ) (Γ := Γ))
+    have unit : (product ([] : List (List (STm Φ Γ)))).mapM (Listed.recordRow [] .bool) =
+        .ok [Tm.boolLit true] := rfl
+    change (product _).mapM (Listed.recordRow [] .bool) = _ at run
+    rw [unit] at run
+    cases run
+    exact ⟨_,_,unit,col,col.length.symm⟩
+  · obtain ⟨ts,ys,run,col⟩ := fields.pack
+    have none : product [terms.map fun t => (⟨τ,t⟩ : STm Φ Γ), []] = [] := by
+      simp [product]
+    rw [none] at run
+    cases run
+    exact ⟨[],ys,by rw [none]; rfl,col,List.length_eq_zero_iff.mp col.length.symm⟩
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -1481,6 +1509,7 @@ private theorem threeFieldOrder {Φ : FnTyEnv} {Γ : TyEnv}
     ``Listed.Values.optionDomain, ``Listed.Quotable.enumeration, ``optionalKeyChildren,
     ``Listed.Literal.pair, ``Listed.Column.pair, ``optionalPairPower,
     ``Listed.singleRows, ``Listed.prependRows, ``threeFieldOrder,
+    ``Listed.ProductColumns.pack, ``emptyProducts,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do
