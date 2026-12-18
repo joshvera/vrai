@@ -320,6 +320,10 @@ theorem Trace.scalarEq (h : Trace d s x w v a y z) : scalar y.ty = scalar v.ty :
     have same := scalarCompatible (h.accepts w rfl)
     exact (scalarCoerce v w same).trans same.symm
 
+theorem Trace.scalarSource {src : Check.Ty} (h : Trace d s x w v a y z)
+    (ok : Check.compatible src y.ty = true) : scalar src = scalar v.ty :=
+  (scalarCompatible ok).trans h.scalarEq
+
 theorem Trace.scalarExpected {t : Check.Ty} (h : Trace d s x (some t) v a y z) :
     scalar y.ty = scalar t :=
   h.scalarEq.trans (scalarCompatible (h.accepts _ rfl))

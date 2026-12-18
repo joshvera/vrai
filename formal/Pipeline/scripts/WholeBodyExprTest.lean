@@ -712,6 +712,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``immediateBits,
     ``immediateDestination,
     ``constantBool,
+    ``Trace.scalarSource,
+    ``constantDigits,
     ``BodyUse.constantAssignment,
     ``BodyUse.constantTerm,
     ``BodyUse.constantRead,

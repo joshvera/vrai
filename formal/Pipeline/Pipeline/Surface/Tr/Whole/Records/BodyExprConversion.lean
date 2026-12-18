@@ -362,6 +362,95 @@ theorem constantBool {q : BodyLimits.ScanCx} {key item mark j flag}
       (Nat.lt_of_le_of_lt (Nat.zero_le _) room))
     exact readyOfValue (by simp [_root_.Surface.Expr.k]) ⟨_,boolValue flag plain⟩
 
+/-- Ordinary unsuffixed digits, including a syntactic minus, can
+meet Nat. A marker inherited from the caller can suppress that meet. -/
+private theorem replayDigits {kind} (lit : ScanLiteral kind)
+    (read : c.tyAtRec c.unit s = some src) (noBits : bvAt c s = none)
+    (room : BodyLimits.Failure.charge c s < n)
+    (nat : ∀ dst, c.wantAtRec c.unit s = some dst → dst = .nat) :
+    Ready n Φ Γ c (.mk kind s) .int := by
+  apply readyOfValue (by cases lit <;> simp [_root_.Surface.Expr.k])
+  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt
+    (Nat.lt_of_le_of_lt (Nat.zero_le _) room))
+  cases want : c.wantAtRec c.unit s with
+  | none =>
+    cases lit <;> rw [tr.eq_def] <;> simp only [want,noBits] <;> exact ⟨_,rfl⟩
+  | some dst =>
+    have eq := nat _ want
+    subst dst
+    have pos : 0 < k := by simp [BodyLimits.Failure.charge,want] at room; omega
+    obtain ⟨l,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt pos)
+    cases mark : c.met != some (c.unit,s.lo,s.hi) with
+    | false =>
+      cases lit <;> rw [tr.eq_def] <;>
+        simp only [want,mark,Bool.false_eq_true,↓reduceIte,noBits] <;> exact ⟨_,rfl⟩
+    | true =>
+      let m := {c with met := some (c.unit,s.lo,s.hi)}
+      have raw : ∃ a, tr (l+1) Φ Γ m (.mk kind s) = .ok ⟨.int,a⟩ := by
+        have mWant : m.wantAtRec m.unit s = some .nat := want
+        have mMark : (m.met != some (m.unit,s.lo,s.hi)) = false := by simp [m]
+        have mBits : bvAt m s = none := noBits
+        cases lit <;> rw [tr.eq_def] <;>
+          simp only [mWant,mMark,Bool.false_eq_true,↓reduceIte,mBits] <;> exact ⟨_,rfl⟩
+      obtain ⟨a,raw⟩ := raw
+      obtain ⟨b,converted⟩ := toNatTerm (c.temp "n") a
+      rw [tr.eq_def]
+      simp only [want,mark,read,↓reduceIte]
+      dsimp only [m] at raw
+      exact ⟨b,by simp [raw,converted,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]⟩
+
+/-- The scalar source prevents a singleton record from masquerading
+as an integer. The expected-type shortcut already handled all digits
+whose recorded type is a bit-vector. -/
+theorem constantDigits {q : BodyLimits.ScanCx} {key item mark j kind}
+    (same : q.toCx = c) (lit : ScanLiteral kind)
+    (checked : (Check.exprAt d (.mk kind s) w).run a = .ok (v,z))
+    (source : ConstantSource (BodyLayout.PathVisit.home q key item) s v.ty)
+    (layout : RecordedLayout (BodyLayout.PathVisit.home q key item) s τ)
+    (regular : BodyLimits.Failure.immediate (BodyLayout.PathVisit.home q key item) (.mk kind s) = false)
+    (scan : BodyLimits.Failure.visit j (BodyLayout.PathVisit.home q key item) n
+      (.value (.mk kind s)) = .ok ()) :
+    Ready n Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
+      (.mk kind s) τ := by
+  subst c
+  let home := BodyLayout.PathVisit.home q key item
+  obtain ⟨i,raw,_,_,trace⟩ := traceExpr checked
+  obtain ⟨src,read,ok,pair⟩ := source
+  have numeric : ∃ t, scalar src = some t := by
+    rw [trace.scalarSource ok]
+    have body := trace.body
+    cases i with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ i => exact numericScalar (by cases lit <;> trivial) body
+  obtain ⟨t,ty⟩ := numeric
+  have recorded := layout
+  unfold RecordedLayout at layout
+  rw [read] at layout
+  change Front.lay q.st Front.layDepth src = some τ at layout
+  have integer : Check.isInt src = true := by
+    cases src <;> try rfl
+    all_goals cases ty <;> try cases layout
+    cases lit <;> simp [BodyLimits.Failure.immediate,BodyLimits.typed,read,
+      _root_.Surface.Expr.sp,_root_.Surface.Expr.k] at regular
+  have target : τ = .int := by
+    cases src <;> first | contradiction | exact (Option.some.inj (show some Ty.int = some τ from layout)).symm
+  subst τ
+  have noBits : bvAt home s = none := by
+    unfold RecordedLayout at recorded
+    rw [bvAt,show (home.tyAtRec home.unit s >>= Front.lay home.st Front.layDepth) = some .int from recorded]
+  cases j with
+  | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
+  | succ j =>
+    obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite scan
+    refine replayDigits lit (src := src) read noBits room ?_
+    intro dst want
+    have hit := pair dst site want
+    cases src <;> try contradiction
+    all_goals try exact hit.narrow (w := .nat) rfl
+    rcases hit with ⟨_,rfl⟩ | ⟨need,_⟩
+    · rfl
+    cases dst <;> first | rfl | contradiction
+
 /-- The assignment is checked in its own declaration pass. Immediate
 literals need only the layout of that check's expected type. All other
 assignments have a smaller value visit at their own source unit. -/
@@ -382,7 +471,7 @@ theorem BodyUse.constantAssignment {q : BodyLimits.ScanCx} {key item mark t j fu
       BodyLayout.ValueRecording home value → ConstantSource home value.sp visit.result.ty →
       RecordedLayout home value.sp τ →
       BodyLimits.Failure.immediate home value = false →
-      (¬ ∃ flag sp, value = .mk (.bool flag) sp) →
+      (¬ ∃ flag sp, value = .mk (.bool flag) sp) → ¬ ScanLiteral value.k →
       ∀ k, fuel = k+2 → BodyLimits.Failure.visit j home k (.value value) = .ok () →
         Ready k Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit) value τ) :
     ∃ tm, trDest fuel Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
@@ -404,7 +493,11 @@ theorem BodyUse.constantAssignment {q : BodyLimits.ScanCx} {key item mark t j fu
     · obtain ⟨val,sp,rfl⟩ := flag
       intro k _ seen
       exact constantBool same visit.run source read seen
-    exact work (phase := phase) visit cached saved source read imm flag
+    by_cases digits : ScanLiteral value.k
+    · obtain ⟨kind,sp⟩ := value
+      intro k _ seen
+      exact constantDigits same digits visit.run source read imm seen
+    exact work (phase := phase) visit cached saved source read imm flag digits
 
 /-- The destination shares the observed layout. After a Nat rewrite
 the final type is Nat too, but Int still witnesses the conversion. -/

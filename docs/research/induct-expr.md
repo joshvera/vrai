@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 342
+# F0019 expression induction, #440 checkpoint 343
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 343, ordinary integer constant assignments
+
+`constantDigits` uses the compatible scalar type from the committed
+check. A recorded bit-vector would have taken the immediate route.
+For the remaining integer layouts, the recorded conversion can only
+target Nat. The proof accounts for both possible caller markers and
+uses the extra unit of fuel charged for a recorded conversion.
+`constantAssignment` now handles unsuffixed digits and their syntactic
+negation. The count stays at 13, including `constReplay`.
 
 ### Checkpoint 342, Boolean constant assignments
 
