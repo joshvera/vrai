@@ -1068,6 +1068,21 @@ private theorem nestedBooleanMap {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : Ty
     (Listed.Domain.map Listed.Domain.bool (Listed.Domain.set Listed.Domain.bool)
       (fun _ => Listed.Domain.set Listed.Domain.bool)) .map)
 
+/-- MIN is a legal raw endpoint. Evaluating its predecessor
+would overflow, so the generated empty interval must still quote. -/
+private theorem belowMinimum {Φ : FnTyEnv} {Γ : TyEnv} {l : Int} {lo : Tm Φ Γ .int}
+    (lower : Listed.Integer lo l) :
+    let bounds := exclBounds lo (Tm.intLit (-9223372036854775808))
+    closedElems (Φ := Φ) (Γ := Γ) "a binder over a type" .int
+      (Tm.rangeSet bounds.1 bounds.2).e = .ok [] := by
+  have high := Listed.Integer.lit (Φ := Φ) (Γ := Γ) (l := -9223372036854775808) (by decide)
+  obtain ⟨ts,read,len,_⟩ := (lower.exclusive high).closed "a binder over a type"
+  have fit := lower.fits
+  simp only [inI64b,Bool.and_eq_true,decide_eq_true_eq] at fit
+  rw [Listed.intervalSize] at len
+  rw [List.eq_nil_of_length_eq_zero (show ts.length = 0 by omega)] at read
+  exact read
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -1128,6 +1143,7 @@ private theorem nestedBooleanMap {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : Ty
     ``Listed.quotePartialMap, ``repeatedSetValue,
     ``Listed.Enumerates.maps, ``listedSetMaps,
     ``Listed.Domain.map, ``nestedBooleanMap,
+    ``Listed.Integer.lit, ``Listed.intervalSize, ``Listed.Integer.range, ``Listed.Integer.exclusive, ``belowMinimum,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

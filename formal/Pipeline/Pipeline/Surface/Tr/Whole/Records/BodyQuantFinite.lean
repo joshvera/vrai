@@ -483,5 +483,68 @@ theorem Domain.map {u : Check.Ty} (keys : Domain d a Φ Γ c t)
       pure,Except.pure,read,inner]
     exact ⟨_,_,rfl,ksRun.maps vsRun term,count⟩
 
+/-- The range translator reads integer results in checked mode.
+Record the bound explicitly so every element can be quoted. -/
+structure Integer (term : Tm Φ Γ .int) (v : Int) : Prop where
+  fits : inI64b v = true
+  run : ∀ ρ, evalM elabCfg .empty ρ term.e = .ok (.int v)
+
+variable {l h : Int} {lo hi : Tm Φ Γ .int}
+
+theorem Integer.lit (fits : inI64b l = true) : Integer (Tm.intLit (Φ := Φ) (Γ := Γ) l) l :=
+  ⟨fits,fun _ => IntMode.chk_of _ (inI64b_iff.mp fits)⟩
+
+theorem intervalSize (l h : Int) : (makeRangeSet l h).length = (h-l+1).toNat := by
+  rw [IR.makeRangeSet_eq]
+  split
+  · simp only [List.length_nil]; omega
+  · simp [IR.ints]
+
+theorem Integer.range (left : Integer lo l) (right : Integer hi h) :
+    Enumerates (Tm.rangeSet lo hi) (makeRangeSet l h) := by
+  refine ⟨fun ρ => ?_,(IR.canon_rangeSet l h).2,?_⟩
+  · rw [Tm.rangeSet,evalM,left.run,right.run]
+  · intro x mem
+    rw [IR.makeRangeSet_eq] at mem
+    split at mem
+    · contradiction
+    obtain ⟨i,idx,rfl⟩ := List.mem_map.mp mem
+    have fits : inI64b (l+i) = true := by
+      have a := left.fits
+      have b := right.fits
+      rw [List.mem_range] at idx
+      simp only [inI64b,Bool.and_eq_true,decide_eq_true_eq] at a b ⊢
+      omega
+    intro Φ Γ
+    exact ⟨Tm.intLit _,by rw [quoteAt],(Integer.lit fits).run⟩
+
+private theorem Integer.subOne (right : Integer hi h) (fits : inI64b (h-1) = true) :
+    Integer (Tm.sub hi (Tm.intLit 1)) (h-1) := by
+  refine ⟨fits,fun ρ => ?_⟩
+  rw [Tm.sub,evalM,right.run,(Integer.lit (l := 1) (by decide)).run]
+  exact IntMode.chk_of _ (inI64b_iff.mp fits)
+
+/-- An exclusive end at MIN produces the empty interval. In
+particular this does not evaluate an overflowing subtraction. -/
+theorem Integer.exclusive (left : Integer lo l) (right : Integer hi h) :
+    Enumerates (Tm.rangeSet (exclBounds lo hi).1 (exclBounds lo hi).2)
+      (makeRangeSet l (h-1)) := by
+  simp only [exclBounds,right.run,right.fits, left.run,Bool.not_true,Bool.false_eq_true,
+    ↓reduceIte]
+  by_cases fits : inI64b (h-1) = true
+  · simp only [fits,Bool.not_true,Bool.false_eq_true,↓reduceIte]
+    split
+    · exact left.range (Integer.lit fits)
+    · exact left.range (right.subOne fits)
+  · have empty : h-1 < l := by
+      have a := left.fits
+      have b := right.fits
+      simp only [inI64b,Bool.and_eq_true,decide_eq_true_eq] at a b fits
+      omega
+    have eq : makeRangeSet l (h-1) = makeRangeSet 1 0 := by
+      simp [IR.makeRangeSet_eq,empty]
+    simp only [Bool.eq_false_iff.mpr fits,Bool.not_false,↓reduceIte,eq]
+    exact (Integer.lit (l := 1) (by decide)).range (Integer.lit (by decide))
+
 end Listed
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

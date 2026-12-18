@@ -1,5 +1,14 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 229, quote closed intervals at signed integer limits
+
+`Listed.Integer.range` proves every generated element stays in the
+checked integer range. `Listed.Integer.exclusive` covers literal
+folding, subtraction and the empty interval emitted when the raw
+upper bound is the least signed 64-bit integer. `belowMinimum`
+checks that quotation at this boundary returns the empty list for
+any checked lower bound. The integration audit verified 172 reports.
+
 ## Checkpoint 228, derive listed maps at the scanner budget
 
 The domain lemma uses the key and value scans at their exact
