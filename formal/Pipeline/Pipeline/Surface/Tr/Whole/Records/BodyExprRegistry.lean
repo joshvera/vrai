@@ -838,29 +838,6 @@ theorem FormulaOverlap.headers {key sp f} (h : FormulaOverlap st key u sp)
   obtain ⟨_,_,_,_,q,_,_,_,_,_,cost,⟨imp,⟨⟨lt,src⟩,yes⟩,method⟩,_⟩ := h.source
   exact headerApart inj lt src method cost yes listed
 
-/-- At a formula lookup, only actual direct headers supply a body.
-The omitted method's return syntax therefore cannot cause a read of
-its body through the callable table. -/
-theorem FormulaOverlap.calls {key sp} {k : Focus} (h : FormulaOverlap st key u sp)
-    (inj : BodyLimits.SpanInjective st) (idx : Indexed st s)
-    (unit : k.key.unit = u) (span : k.key.span = sp) : Good k s.callables := by
-  intro name c hit
-  cases c <;> try trivial
-  case formula f fair j =>
-    have listed := idx.2.2.2 name f fair j hit
-    apply child.block (d := checkDepth)
-    intro live
-    have eq : j = u := live.1.trans unit
-    subst j
-    change Slots.Apart k.key.span (bodySites f)
-    rw [span]
-    exact h.headers inj listed
-
-theorem FormulaOverlap.beforeModel {key sp} {k : Focus} {g m} {w : History g m st}
-    (h : FormulaOverlap st key u sp) (inj : BodyLimits.SpanInjective st) (p : Phases w)
-    (unit : k.key.unit = u) (span : k.key.span = sp) : Good k p.defined.callables :=
-  h.calls inj (firstDrain p (registered p)).1 unit span
-
 /-- Registration and instantiation can use the original signature of
 each method, even when the return type spells a formula class. -/
 theorem FormulaOverlap.inputs {key sp} {k : Focus}
@@ -871,16 +848,109 @@ theorem FormulaOverlap.inputs {key sp} {k : Focus}
   rw [← span] at cost
   exact entryInputs inj lt src method cost unit
 
+/-- Every file entry may supply a signature. In particular a method
+from an omitted impl need not have a disjoint executable body. -/
+def SignatureSupport (k : Focus) (st : St) : Prop :=
+  ∀ j x, x ∈ st.units[j]!.file.items → EntryInputs (k.home j) x
+
+/-- Only callable headers that registration can actually install
+supply executable formula bodies, including during declarations. -/
+def RegisteredBodySupport (k : Focus) (st : St) : Prop :=
+  ∀ j f, Listed st j f → Good (k.home j) f.body
+
+/-- Project to committed visits. An instance job runs in a keyed
+recording mode and is not an ordinary block write. -/
+def DirectWritesApart (k : Focus) {g m} (w : History g m st) : Prop :=
+  ∀ v ∈ w.visits, ∀ q, blockAt v = some q → Slots.generated v.job = false →
+    home v.job = k.key.unit → Slots.Apart k.key.span (bodySites q.item)
+
+section
+variable {sp : Span} {k : Focus} {key : String} {g : Graph} {m : String} {w : History g m st}
+
+theorem FormulaOverlap.signatureSupport (h : FormulaOverlap st key u sp)
+    (inj : BodyLimits.SpanInjective st) (unit : k.key.unit = u) (span : k.key.span = sp) :
+    SignatureSupport k st :=
+  h.inputs inj unit span
+
+theorem SignatureSupport.registries (sig : SignatureSupport k st) (idx : Indexed st s) :
+    (∀ name xs, s.genericImpls.get? name = some xs →
+      ∀ j i, (j,i) ∈ xs → Signatures (k.home j) i) ∧
+    (∀ j i, (j,i) ∈ s.builtinImpls → Signatures (k.home j) i) := by
+  have good (j i) (src : Stamped st j i) : Signatures (k.home j) i :=
+    sig j (.impl i) src.1.2
+  exact ⟨fun name xs hit j i mem => good j i (idx.1 name xs hit j i mem),
+    fun j i mem => good j i (idx.2.1 j i mem)⟩
+
+theorem SignatureSupport.method (sig : SignatureSupport k st) (src : Origin st u f) :
+    Good (k.home u) f.params ∧ Good (k.home u) f.ret := by
+  obtain ⟨i,⟨⟨_,item⟩,_⟩,mem⟩ := src
+  have support : Signatures (k.home u) i := sig u (.impl i) item
+  exact support.2 f mem
+
+theorem SignatureSupport.pending (sig : SignatureSupport k st) (idx : Indexed st s)
+    {job : Check.Pending} (mem : job ∈ s.pending) :
+    Good (k.home job.unit) job.item.params ∧ Good (k.home job.unit) job.item.ret :=
+  sig.method (idx.2.2.1 job mem)
+
+theorem SignatureSupport.generated (sig : SignatureSupport k st) (p : Phases w)
+    {v : Visit} (mem : v ∈ w.visits) (gen : Slots.generated v.job = true) :
+    Good (k.home (home v.job)) v.job.item.params ∧ Good (k.home (home v.job)) v.job.item.ret :=
+  sig.method ((schedule p (registered p)).2 _ (generatedMember p mem gen))
+
+theorem FormulaOverlap.registeredBodySupport (h : FormulaOverlap st key u sp)
+    (inj : BodyLimits.SpanInjective st) (unit : k.key.unit = u) (span : k.key.span = sp) :
+    RegisteredBodySupport k st := by
+  intro j f listed
+  apply child.block (d := checkDepth)
+  intro live
+  have eq : j = u := live.1.trans unit
+  subst j
+  change Slots.Apart k.key.span (bodySites f)
+  rw [span]
+  exact h.headers inj listed
+
+theorem RegisteredBodySupport.table {calls} (bodies : RegisteredBodySupport k st)
+    (known : Formulas st calls) : Good k calls := by
+  intro name c hit
+  cases c <;> try trivial
+  case formula f fair j => exact bodies j f (known name f fair j hit)
+
+theorem FormulaOverlap.directWritesApart (h : FormulaOverlap st key u sp)
+    (p : Phases w) (uniq : Pass.Unique st) (unit : k.key.unit = u) (span : k.key.span = sp) :
+    DirectWritesApart k w := by
+  intro v mem q hit direct same
+  rw [span]
+  exact h.apart (lines p uniq mem) direct (same.trans unit) hit
+
+theorem DirectWritesApart.body (apart : DirectWritesApart k w)
+    {v : Visit} (mem : v ∈ w.visits) {q : BodyHistory.Block} (hit : blockAt v = some q)
+    (direct : Slots.generated v.job = false) : Good (k.home (home v.job)) q.item.body := by
+  apply child.block (d := checkDepth)
+  intro live
+  exact apart v mem q hit direct live.1
+
+end
+
+/-- At a formula lookup, only actual direct headers supply a body.
+The omitted method's return syntax therefore cannot cause a read of
+its body through the callable table. -/
+theorem FormulaOverlap.calls {key sp} {k : Focus} (h : FormulaOverlap st key u sp)
+    (inj : BodyLimits.SpanInjective st) (idx : Indexed st s)
+    (unit : k.key.unit = u) (span : k.key.span = sp) : Good k s.callables := by
+  exact (h.registeredBodySupport inj unit span).table idx.2.2.2
+
+theorem FormulaOverlap.beforeModel {key sp} {k : Focus} {g m} {w : History g m st}
+    (h : FormulaOverlap st key u sp) (inj : BodyLimits.SpanInjective st) (p : Phases w)
+    (unit : k.key.unit = u) (span : k.key.span = sp) : Good k p.defined.callables :=
+  h.calls inj (firstDrain p (registered p)).1 unit span
+
 theorem FormulaOverlap.registries {key sp} {k : Focus} (h : FormulaOverlap st key u sp)
     (inj : BodyLimits.SpanInjective st) (idx : Indexed st s)
     (unit : k.key.unit = u) (span : k.key.span = sp) :
     (∀ name xs, s.genericImpls.get? name = some xs →
       ∀ j i, (j,i) ∈ xs → Signatures (k.home j) i) ∧
     (∀ j i, (j,i) ∈ s.builtinImpls → Signatures (k.home j) i) := by
-  have good (j i) (src : Stamped st j i) : Signatures (k.home j) i :=
-    h.inputs inj unit span j (.impl i) src.1.2
-  exact ⟨fun name xs hit j i mem => good j i (idx.1 name xs hit j i mem),
-    fun j i mem => good j i (idx.2.1 j i mem)⟩
+  exact (h.signatureSupport inj unit span).registries idx
 
 section
 variable {sp : Span} {k : Focus}

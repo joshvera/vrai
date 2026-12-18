@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 93
+# F0019 expression induction, #440 checkpoint 94
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,32 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 94, committed interval inputs for induct-quant
+
+The expression side of the shared traversal lives in
+[BodyExprRegistry](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprRegistry.lean)
+under `BodyExpr.Registry`. Use `k : BodyHistory.Slots.Focus` at
+the ordinary address (unit, no owner, span, no expected value,
+no reserved key). For `w : BodyHistory.History g m st`, the three
+inputs to the traversal are as follows.
+
+| Input | Where to use it |
+| --- | --- |
+| `SignatureSupport k st` | Declaration files via `EntryInputs`. The `registries`, `pending` and `generated` projections supply impl signatures, pending methods and jobs from either drain. |
+| `RegisteredBodySupport k st` | A body from a listed header in its declaration unit. Use `table` with `Formulas st calls` to get `Good k calls`, including partial tables during registration. |
+| `DirectWritesApart k w` | For a committed visit, use visit membership, a successful `blockAt` and a non-generated job. The `body` projection gives block support at the home unit. |
+
+The first two inputs depend only on the final source. The third
+uses `w.visits`. For any phases of that history, the three proofs
+follow from `FormulaOverlap` with span injectivity and declaration
+uniqueness from selection. The existing `calls` and `registries`
+theorems retain their signatures. The traversal must keep keyed
+writes separate and preserve the ordinary slot across declarations,
+direct calls, the first drain, model lowering and the late drain.
+Requiring `Slots.Files` for omitted impl bodies would recreate the
+checkpoint 90 obstruction. No change to `Keeps`, `BodyExprCoercion`
+or the frozen judgments is needed. There are still 21 obligations.
 
 ### Checkpoint 93, the ordinary Boolean coercion lookup
 
