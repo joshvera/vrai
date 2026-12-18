@@ -1728,6 +1728,63 @@ theorem PairInput.compare {q : BodyLimits.ScanCx} {l r i op lv rv t j mark depth
   apply readyOfValue (by simp [_root_.Surface.Expr.k])
   exact NumericComparison.term (cx := cx) kind plain ⟨_,lt⟩ lay rl rr (comparisonWidth q l r) lhs rhs
 
+/-- At equal layouts the translation branch depends only on the
+recorded bit width. In particular a non-scalar type can have a
+bit-vector layout. Keep both source reads when choosing the branch. -/
+theorem PairInput.equality {q : BodyLimits.ScanCx} {l r i op lv rv j mark depth}
+    (kind : EqualityOp op)
+    (one : PairInput q d b (.mk (.binary op l r) s) w v z l r i l lv)
+    (two : PairInput q d b (.mk (.binary op l r) s) w v z l r i r rv)
+    (same : LayoutEq lv.ty rv.ty)
+    (read : RecordedLayout q s .bool)
+    (pairs : ConstantPairs q (.mk (.binary op l r) s))
+    (scan : BodyLimits.Failure.visit (j+1) q n (.value (.mk (.binary op l r) s)) = .ok ())
+    (child : PairChildren q Φ Γ d b (.mk (.binary op l r) s) w v z l r n depth) :
+    Ready n Φ Γ {q.toCx with met := mark, tempDepth := depth, locals := [], self := none}
+      (.mk (.binary op l r) s) .bool := by
+  have plain : q.wantAtRec q.unit s = none :=
+    pairs.plain .boolean read (BodyLimits.Failure.valueSite scan).1
+  obtain ⟨k,rfl,ls,rs⟩ := NumericComparison.scan (.inr (.inl kind)) plain scan
+  obtain ⟨lp,rp⟩ := pairs.split .binary
+  have check := two
+  obtain ⟨_,_,_,_,right,_,rr⟩ := check
+  obtain ⟨_,hit,ok⟩ := rr.read right
+  obtain ⟨σ,lay⟩ := siteLayout (BodyStmt.expectedSite rs) hit
+  have rightLayout := (compatibleLayout ok).symm.trans lay
+  have leftLayout := (same _ _).trans rightLayout
+  have lhs := one.argument (mark := mark) child lp leftLayout ls
+  obtain ⟨_,rhs⟩ := two.expected (mark := mark) child rp rightLayout rs
+  let cx := {q.toCx with met := mark, tempDepth := depth, locals := [], self := none}
+  change trAt (k+1) Φ Γ cx σ r = _ at rhs
+  have noMeet : cx.wantAtRec cx.unit s = none := plain
+  have width : BodyLayout.ValueOperands.bits q l r =
+      (bvAt cx l.sp <|> bvAt cx r.sp).isSome := comparisonWidth q l r
+  rw [width] at lhs
+  apply readyOfValue (by simp [_root_.Surface.Expr.k])
+  change ∃ a, tr (k+3) Φ Γ cx (.mk (.binary op l r) s) = .ok ⟨.bool,a⟩
+  cases bits : (bvAt cx l.sp <|> bvAt cx r.sp) with
+  | none =>
+    rw [bits] at lhs
+    obtain ⟨val,left⟩ : ∃ a, tr (k+1) Φ Γ cx l = .ok ⟨σ,a⟩ := by cases kind <;> exact lhs
+    change tr (k+1) Φ Γ cx l = .ok ⟨σ,val⟩ at left
+    cases kind <;> rw [tr,noMeet,trBinary] <;>
+      simp only [bits,left,rhs,Bind.bind,Except.bind,Pure.pure,Except.pure] <;> exact ⟨_,rfl⟩
+  | some sw =>
+    obtain ⟨sign,width⟩ := sw
+    have ty : σ = .bv sign width := by
+      obtain ⟨_,_,_,_,left,_,lr⟩ := one
+      have rl : RecordedLayout cx l.sp σ := lr.resultLayout left leftLayout
+      have rr' : RecordedLayout cx r.sp σ := rr.resultLayout right rightLayout
+      unfold RecordedLayout at rl rr'
+      rw [bvAt,bvAt,rl,rr'] at bits
+      cases σ <;> cases bits <;> rfl
+    subst σ
+    rw [bits] at lhs
+    obtain ⟨val,left⟩ : ∃ a, trAt (k+1) Φ Γ cx (.bv sign width) l = .ok a := by cases kind <;> exact lhs
+    change trAt (k+1) Φ Γ cx (.bv sign width) l = .ok val at left
+    cases kind <;> rw [tr,noMeet,trBinary] <;>
+      simp only [bits,left,rhs,Bind.bind,Except.bind,Pure.pure,Except.pure] <;> exact ⟨_,rfl⟩
+
 /-- The scalar operators share a checked pair and two expected-type
 visits. Comparisons return Bool, so recover the common operand layout
 from a recorded operand instead of assuming the result layout. -/

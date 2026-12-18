@@ -1279,6 +1279,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``PairInput.compare,
     ``ComponentReplay.scalar,
     ``ConstantPath.Smaller.comparison,
+    ``PairInput.equality,
     ``ConstantPath.replay,
     ``BodyUse.constantTerm,
     ``BodyUse.constantRead,

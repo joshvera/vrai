@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 468
+# F0019 expression induction, #440 checkpoint 469
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 469, Replay equality using recorded operand layouts
+
+`PairInput.equality` takes two checked operands with matching layouts.
+It reads both recorded widths to choose value or expected-type replay
+for the left operand. A single-field record with bit-vector layout can
+therefore take the width branch. This step still needs both operand
+runs from the checker. The gate checks 1,426 reports. 12 obligations
+remain.
 
 ### Checkpoint 468, Dispatch numeric equality and less-or-equal from the checked domain
 
