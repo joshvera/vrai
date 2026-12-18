@@ -3764,6 +3764,7 @@ end Bindings
     ``CompoundLookup.source,
     ``StatementSlot.Replayed.binderFailure,
     ``RootRecording.resolution,
+    ``Specialized.targetAfter, ``Specialized.targetEdge, ``ValueRecording.callForm,
     ``Specialized.resolvedTarget,
     ``Specialized.resolvedEdge,
     ``ValueRecording.resolvedName,

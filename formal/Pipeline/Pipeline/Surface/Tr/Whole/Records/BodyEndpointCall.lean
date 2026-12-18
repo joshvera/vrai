@@ -37,4 +37,52 @@ theorem specializedArgument {ts mem}
     exact PathVisit.inactiveOwner fun {_} off h =>
       keep (fun _ _ => Slots.AllowedAt.source (fun live => (off live).elim)) h
 
+variable {g : Graph} {m : String}
+
+theorem specializedTarget {ts mem}
+    (seen : EndpointValue c (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
+    (hc : Check.checkModel g m true = .ok c.st)
+    (clean : BodyLimits.Failure.resolutionClash c p.span = false) :
+    ∃ r, BodyLimits.resolved c p.span = some r ∧ Specialized.Target r := by
+  obtain ⟨_,_,_,_,run,_,reg⟩ := seen
+  obtain ⟨pre,same⟩ := run.progressOwner
+  obtain ⟨owner,mode⟩ := Prod.mk.inj same
+  refine Specialized.targetAfter run reg.home reg.later.resolutions (pre.record.trans reg.active)
+    (fun on => owner.trans (reg.owner (mode.symm.trans on))) ?_ clean
+  intro off pos _
+  obtain ⟨history⟩ := checkedHistory hc
+  rw [reg.ordinary (mode.symm.trans off)]
+  exact (Slots.emptyKey history c.unit p.span).2.owner pos
+
+/-- A generic type named enabled or steps_to still selects the checked
+constructor or function. Only a plain predicate takes an action edge. -/
+theorem namedPath {x i n k child j leaf err}
+    (seen : EndpointValue c (.mk (.call x args) s))
+    (hc : Check.checkModel g m true = .ok c.st)
+    (plain : ¬ ActionPredicate.Form (.call x args))
+    (edge : ChildEdge i (.job c n (.value (.mk (.call x args) s))) k child)
+    (path : ChildPath k child j leaf) (gap : Frontier err j leaf) :
+    i = k+1 ∧ (StatementSlot.BlockTarget c.st child ∨
+      ∃ y fuel, EndpointValue c y ∧ ChildPath k (.job c fuel (.value y)) j leaf) := by
+  have route : ∃ p, i = k+1 ∧ Requirements.NamedChild c p args child ∧
+      ∀ {name y}, Arg.mk name y ∈ args → EndpointValue c y := by
+    have form : ValueRecording.Named (.call x args) := by
+      obtain ⟨_,_,_,_,run,_⟩ := seen
+      exact ValueRecording.callForm run plain
+    cases form with
+    | ordinary enabled steps =>
+      obtain ⟨lt,need⟩ := Arguments.edgeOf enabled steps edge
+      exact ⟨_,lt,need,fun hit => seen.namedArgument enabled steps hit⟩
+    | specialized =>
+      obtain ⟨lt,need⟩ := Specialized.targetEdge (seen.specializedTarget hc) edge
+      exact ⟨_,lt,need,fun hit => seen.specializedArgument hit⟩
+  obtain ⟨_,lt,step,recorded⟩ := route
+  refine ⟨lt,?_⟩
+  cases step with
+  | actual hit =>
+    obtain ⟨_,_,_,arg,tail⟩ := hit.value path gap
+    exact .inr ⟨_,_,recorded arg,tail⟩
+  | value arg => exact .inr ⟨_,_,recorded arg,path⟩
+  | body _ target => exact .inl (.body target)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.EndpointValue

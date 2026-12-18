@@ -140,9 +140,8 @@ theorem Named.children {kind sp k child} (named : Named kind)
     obtain ⟨lt,need⟩ := Specialized.edgeOf ok.rootSlot edge
     exact ⟨_,_,lt,need,fun hit => Specialized.argument ok hit⟩
 
-theorem resolvedName {f args s} (ok : ResolutionRoot c (.mk (.call f args) s))
+theorem callForm {f args s d b w z} (run : ValueRun d b (.mk (.call f args) s) w z)
     (plain : ¬ ActionPredicate.Form (.call f args)) : Named (.call f args) := by
-  obtain ⟨d,_,_,_,run,_⟩ := ok
   obtain ⟨_,_,body,_⟩ := run.body
   cases d with
   | zero => rw [Check.exprBodyAt] at body; contradiction
@@ -165,6 +164,11 @@ theorem resolvedName {f args s} (ok : ResolutionRoot c (.mk (.call f args) s))
         cases eq
         exact .ordinary (fun h => plain (.predicate (.inl h))) (fun h => plain (.predicate (.inr h)))
       contradiction
+
+theorem resolvedName {f args s} (ok : ResolutionRoot c (.mk (.call f args) s))
+    (plain : ¬ ActionPredicate.Form (.call f args)) : Named (.call f args) := by
+  obtain ⟨d,_,_,_,run,_⟩ := ok
+  exact callForm run plain
 
 theorem namedOrPredicate {f args s} (ok : RootRecording c (.mk (.call f args) s))
     (plain : ¬ ActionPredicate.Form (.call f args)) : Named (.call f args) :=

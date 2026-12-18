@@ -1065,6 +1065,18 @@ theorem endpointCallInputs {c key d b z v p q ts mem x y a h s t}
   exact ⟨(inner.namedArgument enabled steps (.head _)).checked,
     (run.value.specializedArgument (.tail _ (.head _))).checked⟩
 
+open _root_.Surface in
+/-- Dispatch in the first argument survives the outer call, even if
+the specialized type name could otherwise select an action predicate. -/
+theorem endpointNestedDispatch {g m c key d b z v p ts mem a s t recv f y}
+    (run : EndpointRun c key (.mk (.method recv f
+      [.mk none (.mk (.call (.mk (.genericPath p ts (some mem)) a) []) s),
+       .mk none y]) t) d b z v)
+    (hc : Check.checkModel g m true = .ok c.st)
+    (clean : BodyLimits.Failure.resolutionClash c p.span = false) :
+    ∃ r, BodyLimits.resolved c p.span = some r ∧ Specialized.Target r :=
+  (run.value.methodArgument (.head _)).specializedTarget hc clean
+
 /-- Scanning a range length skips the range node itself. The checker still
 records the receiver range and both integer operands. -/
 theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
@@ -1269,7 +1281,8 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``EndpointValue.method, ``EndpointValue.lengthPath, ``endpointLengthInputs,
     ``EndpointRegion.argument, ``EndpointValue.methodArgument, ``EndpointValue.methodPath,
     ``endpointMethodInputs, ``EndpointValue.namedArgument, ``EndpointValue.specializedArgument,
-    ``endpointCallInputs,
+    ``endpointCallInputs, ``EndpointValue.specializedTarget, ``EndpointValue.namedPath,
+    ``endpointNestedDispatch,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
