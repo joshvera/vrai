@@ -2063,6 +2063,174 @@ theorem defineTypes {r : Address} (ok : Passive pol)
   · intro _; exact Walks.pure _
 
 end
+section
+variable {pol : Policy} {k : Focus} {α : Type} {f : M α}
+
+private theorem restoreOnFailure {g : Check.Diag → M α} (inner : Walks pol k f)
+    (bad : ∀ s d, ∃ e, (g d).run s = .error e) : Walks pol k (tryCatch f g) := by
+  intro s x t run
+  exact inner (Pass.uncatch run (bad s))
+
+private theorem declarationContext {sub}
+    (ok : Passive pol) (inner : Walks pol k f) :
+    Walks pol k (Check.withSubst sub (Check.withSelfTy none
+      (Check.withBody (Check.freshBody .fn) f))) := by
+  unfold Check.withSubst Check.withSelfTy Check.withBody
+  iterate 3
+    apply Walks.read
+    intro _ _
+    apply Walks.bind
+    · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+        (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+    intro _
+    apply Walks.bind
+    case b =>
+      intro _
+      apply Walks.bind
+      · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+          (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+      intro _
+      exact Walks.pure _
+    apply restoreOnFailure _ (fun _ _ => ⟨_,rfl⟩)
+  exact inner
+
+/-- An alias body runs at its declaring unit with ordinary recording
+even if its caller is a generated method. The successful run restores
+the caller's mode and retains changes in the checked interval. -/
+theorem declaration {unit sub} (ok : Passive pol)
+    (inner : Walks pol (quiet k.key unit) f) :
+    Walks pol k (Check.inDeclaration unit sub f) := by
+  intro s x t run input
+  unfold Check.inDeclaration at run
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+  obtain ⟨⟨⟩,a,reset,body⟩ := bindRun run
+  cases reset
+  obtain ⟨y,b,work,tail⟩ := bindRun body
+  have call := Pass.uncatch work (fun _ => ⟨_,rfl⟩)
+  have start : Active (quiet k.key s.cur)
+      {s with within := none, inMono := false, synthetic := false} :=
+    ⟨input.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,rfl⟩
+  have ready := declarationContext (sub := sub) ok inner
+  obtain ⟨after,interval⟩ :=
+    Walks.inUnit (k := quiet k.key s.cur) (u := unit) ok ready call start
+  cases tail
+  refine ⟨⟨after.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,?_⟩,
+    .seq (ok.change (fun s => {s with within := none, inMono := false, synthetic := false})
+      (fun _ => ⟨rfl,rfl,rfl⟩) _)
+      (.seq interval (ok.change (fun t => {t with within := s.within, inMono := s.inMono, synthetic := s.synthetic}) (fun _ => ⟨rfl,rfl,rfl⟩) _))⟩
+  have cur : b.cur = s.cur := congrArg Mode.cur after.mode
+  rw [← input.mode]
+  simp [Mode.ofState,cur]
+
+private theorem scalarState {s z : St} {x name}
+    (run : (Check.scalarType? name).run s = .ok (x,z)) : z = s := by
+  simp only [Check.scalarType?,Check.q,Check.unit,StateT.run_bind,StateT.run_get,
+    StateT.run_pure,pure_bind] at run
+  split at run <;> cases run <;> rfl
+
+private theorem bare {n : Nat} {t : TypeExpr} : Walks pol k (Check.bareAliasStepAt n t) := by
+  intro s x z run
+  suffices z = s by subst z; exact .refl _
+  cases n with
+  | zero => rw [Check.bareAliasStepAt] at run; contradiction
+  | succ n =>
+    rw [Check.bareAliasStepAt.eq_def] at run
+    dsimp only at run
+    split at run
+    · obtain ⟨_,_,read,rest⟩ := bindRun run
+      cases read
+      split at rest
+      · cases rest; rfl
+      obtain ⟨_,_,get,rest⟩ := bindRun rest
+      cases get
+      split at rest
+      · obtain ⟨_,_,q,last⟩ := bindRun rest
+        cases last
+        exact qualifyState q
+      split at rest
+      · cases rest; rfl
+      obtain ⟨_,_,scalar,rest⟩ := bindRun rest
+      cases scalarState scalar
+      split at rest
+      · cases rest; rfl
+      cases rest; rfl
+    · cases run; rfl
+
+set_option maxHeartbeats 1800000 in
+/-- Cache hits and scalar fallback preserve the slot directly. Only
+an alias miss can lead to a recursive type check at the home unit. -/
+theorem typeNamed {n : Nat} {key : String} {name : Ident} (ok : Passive pol)
+    (ty : ∀ u (t : TypeExpr), Good (quiet k.key u) t → Walks pol (quiet k.key u) (Check.tyAt n t)) :
+    Walks pol k (Check.typeNamedAt (n+1) key name) := by
+  rw [Check.typeNamedAt.eq_def]
+  dsimp only
+  apply Walks.bind
+  · rw [Std.Legacy.Range.forIn_eq_forIn_range']
+    apply Walks.loop
+    intro _ _ acc
+    apply Walks.read
+    intro s active
+    split
+    · exact Walks.pure _
+    · rename_i t u hit
+      have src : Good (quiet k.key u) t := active.sources.names _ _ hit
+      apply Walks.read
+      intro _ _
+      split
+      · exact Walks.pure _
+      apply Walks.read
+      intro _ _
+      split
+      · exact Walks.failure _
+      apply Walks.bind
+      · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+          (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+      intro _
+      apply Walks.bind (declaration ok bare)
+      intro next
+      split
+      · exact Walks.pure _
+      apply Walks.bind (declaration ok (ty u t src))
+      intro _; exact Walks.pure _
+    · intro a y b call
+      obtain ⟨_,_,q,rest⟩ := bindRun call
+      cases q
+      split at rest
+      · obtain ⟨_,_,scalar,last⟩ := bindRun rest
+        cases scalarState scalar
+        split at last <;> first | contradiction | (cases last; exact .refl _)
+      · contradiction
+  · intro acc
+    split
+    case isFalse => exact Walks.failure _
+    apply Walks.bind
+    · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+        (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+    intro _
+    exact Walks.pure _
+
+theorem namedType {n : Nat} {name : Ident} (ok : Passive pol)
+    (ty : ∀ u (t : TypeExpr), Good (quiet k.key u) t → Walks pol (quiet k.key u) (Check.tyAt n t)) :
+    Walks pol k (Check.namedTypeAt (n+2) name) := by
+  rw [Check.namedTypeAt.eq_def]
+  dsimp only
+  intro s x t run
+  obtain ⟨_,_,q,call⟩ := bindRun run
+  cases q
+  exact typeNamed ok ty call
+
+/-- Reduce the entire definition loop, including alias chains, to
+checks of supported source types at two checker depths. -/
+theorem definitions {r : Address} (ok : Passive pol)
+    (ty : ∀ u (t : TypeExpr), Good (quiet r u) t → ∀ n,
+      n = checkDepth ∨ n = checkDepth - 2 → Walks pol (quiet r u) (Check.tyAt n t)) :
+    Walks pol (quiet r) Check.defineTypes := by
+  apply defineTypes ok (fun u t good => ty u t good _ (.inl rfl))
+  intro u s t name σ active run
+  exact namedType (n := checkDepth - 2) (k := quiet r u) (name := name) ok
+    (fun j t good => ty j t good _ (.inr rfl)) run active
+
+end
 end Ordinary
 
 /-- A frame for either observed table suffices at the omitted source.

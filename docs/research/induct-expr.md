@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 114
+# F0019 expression induction, #440 checkpoint 115
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -262,6 +262,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 115, named type intervals
+
+`Ordinary.declaration` switches to the declaration unit with ordinary
+recording, clears the caller context and restores it after a successful
+check. `Ordinary.typeNamed` walks the bounded alias loop. A hit reads the
+cache, and a miss either follows another bare name or checks the
+supported target in declaration scope. The stack and cache updates
+preserve the protected observations.
+
+`Ordinary.definitions` applies the walk to checkpoint 114. This leaves
+only supported type-expression checks at `checkDepth` and
+`checkDepth - 2` inside the type-definition interval. There are 22
+open obligations.
 
 ### Checkpoint 114, the type-definition pass
 

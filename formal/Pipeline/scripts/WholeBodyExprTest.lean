@@ -363,6 +363,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Ordinary.jobInterval,
     ``Ordinary.registrationStart, ``Ordinary.setup,
     ``Ordinary.defineTypes,
+    ``Ordinary.declaration, ``Ordinary.typeNamed, ``Ordinary.namedType,
+    ``Ordinary.definitions,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
