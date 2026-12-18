@@ -405,10 +405,20 @@ the binder. A failing endpoint becomes a value child with its saved
 unit, recording owner, scope and remaining budget. An absent endpoint
 record stays distinct from a recorded bound with no known value.
 
+[ArmPlan.matchRun](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyArmPlan.lean)
+recovers the scrutinee and the pattern tests and arm bodies the scanner
+visits. A flat match can visit the first constructor's action before
+a nested constructor test forces a retry from the first pattern.
+The control distinguishes that earlier action from the ordered retry
+at four units. At twenty units, `Some(None)` leaves the final wildcard
+reachable while `Some(_)` covers the remaining constructor.
+`ControlRest.missingRecord` restricts every remaining action failure
+to a missing checker record.
+
 `OpenVisit` keeps the failed leaf of each such path with its original
-diagnostic. The remaining leaves are nonterminal values, action matches,
-missing pattern or bound records and the first failing statement of a
-nested block.
+diagnostic. The remaining leaves are nonterminal values,
+missing scrutinee, pattern or bound records and the first failing
+statement of a nested block.
 At the selected root there is also a
 possible `DispatchGap` at the recorded path or method span. This case
 requires a conflict-free final lookup that disagrees with the checker's
