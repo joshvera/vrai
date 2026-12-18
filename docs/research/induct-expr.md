@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 280
+# F0019 expression induction, #440 checkpoint 281
 
 ## Accepted interface change, derived field arity
 
@@ -335,6 +335,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 281, recover the receiver owner at the getter site
+
+`GetterOwner.registered` traces each final derived row through the
+only pass that appends it. The struct, field name, nominal lookup and
+valid ordinary header all share the same unit and item.
+`GetterSite.owner` applies that result to the key reconstructed by
+translation. The remaining receiver step in `derivedField` is to
+follow this header's first parameter through callable registration
+and establish the layout equality used by recursive retry. 15 open.
 
 ### Checkpoint 280, concrete owners at the end of checking
 

@@ -289,4 +289,118 @@ theorem concrete {g model rs id}
     rw [after.names,same,before.names,empty] at hit
     contradiction
 
+/-- The owner and the function come from the same declaration. -/
+def Owns (st : St) (id : Nat) (field key : String) : Prop :=
+  ∃ (u : Nat) (name : _root_.Surface.Ident) (f : _root_.Surface.FnItem),
+    Pass.Valid st (u,some name,none,f) ∧
+    st.names.get? (st.units[u]!.pre ++ name.text) = some (.def_ id) ∧
+    f.name.text = field ∧ Pass.key st u (some name,none,f) = key
+
+private structure Tracked (st : St) (unit : Nat) (a : St) : Prop where
+  units : a.units = st.units
+  names : a.names = st.names
+  cur : a.cur = unit
+  rows : ∀ id field key ty, (id,field,key,ty) ∈ a.derived → Owns st id field key
+
+private theorem Tracked.append {st a : St} {id field ty}
+    (pre : Tracked st u a) (owned : Owns st id field key) :
+    Tracked st u {a with derived := a.derived ++ [(id,field,key,ty)]} := by
+  refine ⟨pre.units,pre.names,pre.cur,?_⟩
+  intro i n k y mem
+  rcases List.mem_append.mp mem with old | last
+  · exact pre.rows _ _ _ _ old
+  · cases List.mem_singleton.mp last; exact owned
+
+set_option maxHeartbeats 3000000 in
+set_option maxRecDepth 4096 in
+private theorem track {g model st rs}
+    (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
+    (start : Tracked st u s) (run : Check.declareDerived.run s = .ok ((),t)) :
+    Tracked st u t := by
+  unfold Check.declareDerived at run
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+  obtain ⟨⟨⟩,_,loop,last⟩ := bindRun run
+  cases last
+  refine forMembers (P := Tracked st u) loop start ?_
+  intro v lt _ a _ _ prior ok
+  rw [start.units] at lt
+  obtain ⟨⟨⟩,_,inside,done⟩ := bindRun ok
+  cases done
+  obtain ⟨z,body,rfl⟩ := Pass.inUnitEffect inside
+  obtain ⟨_,_,unit,afterUnit⟩ := bindRun body
+  cases unit
+  obtain ⟨_,_,items,done⟩ := bindRun afterUnit
+  cases done
+  suffices Tracked st v z from ⟨this.units,this.names,prior.cur,this.rows⟩
+  refine forMembers (P := Tracked st v) items ⟨prior.units,prior.names,rfl,prior.rows⟩ ?_
+  intro i src _ b _ _ old one
+  change i ∈ a.units[v]!.file.items at src
+  rw [prior.units] at src
+  cases i <;> dsimp only at one <;> try (cases one; exact old)
+  case struct x =>
+    split at one
+    · cases one; exact old
+    obtain ⟨_,_,get,rest⟩ := bindRun one
+    cases get
+    obtain ⟨_,_,qual,rest⟩ := bindRun rest
+    cases qual
+    split at rest
+    · rename_i id hit
+      change b.names.get? (b.units[b.cur]!.pre ++ x.name.text) = some (.def_ id) at hit
+      rw [old.names,old.units,old.cur] at hit
+      have plain := concrete history selected lt src hit
+      obtain ⟨_,_,ds,done⟩ := bindRun rest
+      cases done
+      refine forMembers (P := Tracked st v) ds old ?_
+      intro d field _ c _ _ pre entry
+      split at entry
+      · contradiction
+      obtain ⟨_,_,readKey,next⟩ := bindRun entry
+      cases readKey
+      obtain ⟨_,_,read,rest⟩ := bindRun next
+      cases read
+      split at rest
+      · obtain ⟨_,_,put,last⟩ := bindRun rest
+        cases put; cases last
+        apply pre.append
+        refine ⟨v,x.name,d,header lt src plain field,hit,rfl,?_⟩
+        rw [headerKey]
+        change (st.units[v]!.pre ++ x.name.text) ++ "::" ++ d.name.text =
+          c.units[c.cur]!.pre ++ (x.name.text ++ "::" ++ d.name.text)
+        simp only [pre.units,pre.cur,String.append_assoc]
+      · contradiction
+    · cases rest; exact old
+
+/-- Trace every selected getter row back to the ordinary registration
+slot for its own struct, including its unit and full owner identifier. -/
+theorem registered {g model rs id field ty}
+    (history : BodyHistory.History g model s) (selected : BodyLimits.roots s = .ok rs)
+    (mem : (id,field,key,ty) ∈ s.derived) : Owns s id field key := by
+  obtain ⟨ph⟩ := phases history
+  have setup := ph.setup
+  rw [recordingStartOfStable (w := history) (resolvedInputStability history)] at setup
+  unfold declarations at setup
+  obtain ⟨⟨⟩,_,types,h⟩ := bindRun setup
+  obtain ⟨⟨⟩,_,consts,h⟩ := bindRun h
+  obtain ⟨⟨⟩,_,givens,h⟩ := bindRun h
+  obtain ⟨⟨⟩,_,defs,h⟩ := bindRun h
+  obtain ⟨⟨⟩,a,calls,h⟩ := bindRun h
+  obtain ⟨⟨⟩,_,derived,h⟩ := bindRun h
+  obtain ⟨⟨⟩,_,specs,finish⟩ := bindRun h
+  have after := (Pass.Safe.declareDerived.tables derived).trans
+    ((Pass.Safe.declareSpecs.tables specs).trans ((Pass.Safe.defineConsts.tables finish).trans
+    (Pass.intervals ph).total.toTables))
+  open BodyStmt.Log in
+    have empty : a.derived = [] :=
+      (BodyStmt.Log.Safe.declareCallables (BodyEntry.recordingStart s)
+        (BodyStmt.Log.Safe.defineTypes false _ (BodyStmt.Log.Safe.checkGivens false _
+          (BodyStmt.Log.Safe.declareConsts false _ (BodyStmt.Log.Safe.declareTypes _
+            (.refl _) types) consts) givens) defs) calls).derived
+    have post := ((BodyStmt.Log.Safe.declareSpecs.run specs).trans
+      (BodyStmt.Log.Safe.defineConsts.run finish)).toHistory.trans
+        ((sequence ph).history history.completed)
+    rw [post.derived] at mem
+    have start : Tracked s a.cur a := ⟨after.units.symm,after.names.symm,rfl,by simp [empty]⟩
+    exact (track history selected start derived).rows _ _ _ _ mem
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.GetterOwner
