@@ -701,6 +701,36 @@ theorem failedEndpointValue {c : BodyLimits.ScanCx} {g m u adj key i n j leaf er
   obtain ⟨_,_,_,_,run⟩ := path.endpointRun hc hit gap
   exact run.checkedValue
 
+/-- A named endpoint cannot revert from Nat to an earlier integer
+observation or satisfy its read from an unrelated ordinary entry. -/
+theorem stableNatEndpoint {c key e d b z v}
+    (run : EndpointRun c key e d b z v) (ok : BodyLimits.site c.toCx e.sp = .ok ())
+    (named : c.key ≠ "") (nat : v.ty = .nat) : BodyLimits.typed c.toCx e.sp = some .nat := by
+  have on := PathVisit.exprOwner run.checked
+  have mode := (Prod.mk.inj on).2.trans (run.specialized named).1
+  rcases run.specializedAgreement ok mode with same | ⟨bad,_⟩
+  · rw [nat] at same; exact same
+  rw [nat] at bad
+  contradiction
+
+open _root_.Surface in
+#eval show IO Unit from do
+  let x := _root_.Surface.Expr.mk (.int 7) ⟨18,19⟩
+  for owner in ([none,some "G<Int>::make"] : List (Option String)) do
+    let st : Check.St := { units := #[default], model := default, record := true,
+                           inMono := owner.isSome, within := owner }
+    let (v,first) ← IO.ofExcept (((Check.exprAt 12 x (some .int)).run st).mapError (·.msg))
+    let cell := fun state => BodyHistory.Index.cells state owner (0,18,19)
+    unless cell first == (some .int,false) do
+      throw <| IO.userError "missing clean initial Int observation"
+    let (_,next) ← IO.ofExcept (((Check.expectedV x v (some .nat)).run first).mapError (·.msg))
+    unless cell next == (some .nat,false) do
+      throw <| IO.userError "valid literal narrowing lost its clean Nat slot"
+    let (_,last) ← IO.ofExcept (((Check.expectedV x v (some .nat)).run next).mapError (·.msg))
+    unless cell last == (some .nat,true) do
+      throw <| IO.userError "stale Int predecessor did not conflict with the narrowed Nat"
+  IO.println "Checked clean narrowing and stale predecessor conflicts in both endpoint tables"
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -857,6 +887,10 @@ theorem failedEndpointValue {c : BodyLimits.ScanCx} {g m u adj key i n j leaf er
     ``BodyHistory.Index.initialMode, ``BodyHistory.Index.directIndices,
     ``BodyHistory.Index.Safe.instanceVisit, ``EndpointRun.owned,
     ``emptyEndpointOwner, ``failedEndpointValue,
+    ``BodyHistory.Index.PreservesTypes.trans, ``BodyHistory.Index.PreservesTypes.inner,
+    ``BodyHistory.Index.PreservesTypes.expected, ``EndpointRun.written, ``EndpointRun.physical,
+    ``EndpointRun.agreement, ``EndpointRun.specializedAgreement, ``EndpointRun.exactType,
+    ``EndpointRun.layoutType, ``stableNatEndpoint,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
