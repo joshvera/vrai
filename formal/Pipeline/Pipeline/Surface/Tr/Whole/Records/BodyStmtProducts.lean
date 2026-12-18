@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtIfLayouts
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtIfTerms
 import Pipeline.Surface.Tr.Whole.Records.BodyValueTail
 
 /-! F0019, #440. Tuple initializers outside expression roots. -/
@@ -168,6 +168,8 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
   | .unary .neg x => MinusOperand { c with met := mark } Γ (n-1) (d-3) b x
   | .range lo hi _ => Endpoints { c with met := mark } Γ (n-1) (d-3) b lo hi
   | .block blk => Nested.Inputs { c with met := mark } Γ (n-1) 998 (d-4) b w blk σ
+  | .if_ test yes (some no) =>
+    Conditional.Inputs { c with met := mark } Γ n (d-4) b w test yes no e.sp σ
   | _ => ¬ BodyLayout.NonValue e.k → (¬ ∃ p ts, e.k = .genericPath p ts none) →
       ∃ a, tr n .empty Γ { c with met := mark } e = .ok ⟨σ,a⟩
 
@@ -239,6 +241,10 @@ theorem rhsRaw (space : EntrySpace c) (fresh : c.met = none)
     change k = .block blk at h
     subst k
     exact Nested.rhsBlock fresh skip run frame seen layout work
+  · rename_i test yes no h
+    change k = .if_ test yes (some no) at h
+    subst k
+    exact Conditional.rhsIf fresh skip run frame read seen layout work
   · obtain ⟨value,member⟩ := checkedRhsForm run
     exact work value member
 

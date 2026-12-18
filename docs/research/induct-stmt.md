@@ -621,6 +621,12 @@ the actual sibling join for the separate layout proof.
 `Schedule.layouts` proves that each completed branch and the final
 alternative have the joined layout, including after coercion and
 integer widening. The gate evaluates both sides of a Nat and Int join.
+`Conditional.rhsIf` consumes the checked schedule in source order.
+Each nested else-if costs two translation steps and one scan depth.
+The final empty block costs one more translation step than its bare
+tail. The gate checks both boundaries on a three-row chain. The
+children still supply recursive terms, type reads at nested conditional
+spans, and absence of recorded conversions at the skipped wrappers.
 `checkedRhsForm` excludes `BodyLayout.NonValue` (including an `if`
 without an `else`) and generic paths without a member. The other
 non-leaves still need their value translation. When a recorded

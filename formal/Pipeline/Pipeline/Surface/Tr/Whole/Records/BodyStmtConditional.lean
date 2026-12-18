@@ -80,13 +80,13 @@ theorem row {u m : St} {p : V}
       Bind.bind,Except.bind]
     exact ⟨_,rfl⟩
 
-private theorem uncharged (plain : c.wantAtRec c.unit s = none)
+theorem uncharged (plain : c.wantAtRec c.unit s = none)
     (scanner : q.toCx = scanCx { c with met := none }) : charge q s = 0 := by
   rw [scanner]
   change charge c s = 0
   simp [charge,plain]
 
-private theorem indirect {k : ExprKind} (branch : ValueBranch k) :
+theorem indirect {k : ExprKind} (branch : ValueBranch k) :
     BodyLimits.Failure.immediate q (.mk k s) = false := by
   unfold BodyLimits.Failure.immediate
   simp only [_root_.Surface.Expr.k,_root_.Surface.Expr.sp]

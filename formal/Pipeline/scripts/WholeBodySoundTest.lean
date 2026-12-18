@@ -483,11 +483,14 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
   let a : BodyLimits.ScanCx := ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some start⟩
   let fuel := if boundary == 0 then 16 else boundary
   if boundary != 0 then
-    let .binary _ l _ := e.k | throw <| IO.userError "expected a chain"
-    unless (c.tyAtRec 0 l.sp).isNone && (c.wantAtRec 0 l.sp).isNone do
-      throw <| IO.userError "flattened prefix unexpectedly recorded"
+    match e.k with
+    | .binary _ l _ =>
+      unless (c.tyAtRec 0 l.sp).isNone && (c.wantAtRec 0 l.sp).isNone do
+        throw <| IO.userError "flattened prefix unexpectedly recorded"
+    | .if_ .. => pure ()
+    | _ => throw <| IO.userError "expected a binary or conditional chain"
     let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := BodyLimits.Failure.visit 1000 a (fuel-1) (.value e)
-      | throw <| IO.userError s!"undercharged typed chain at {fuel-1}"
+      | throw <| IO.userError s!"undercharged initializer chain at {fuel-1}"
   let .ok () := BodyLimits.Failure.visit 1000 a fuel (.value e)
     | throw <| IO.userError s!"initializer scan failed at {fuel}"
   let .ok term := tr fuel .empty (fun _ => none) c e
@@ -607,6 +610,16 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     checkTyped e none (.int (if flag then 4 else 9))
   IO.println "Checked both alternatives of a Nat and Int sibling join"
 
+#eval show IO Unit from do
+  let cond := fun (k : Nat) (other : SExpr) =>
+    _root_.Surface.Expr.mk (.if_ (.mk (.bool false) ⟨k+3,k+8⟩)
+      (.mk [] (.mk (.int k) ⟨k+10,k+13⟩) ⟨k+9,k+14⟩) (some other)) ⟨k,780⟩
+  let chain := fun last => cond 700 (cond 720 (cond 740 last))
+  let last : SExpr := .mk (.int 42) ⟨773,775⟩
+  checkTyped (chain last) none (.int 42) 8
+  checkTyped (chain (.mk (.block (.mk [] last ⟨771,777⟩)) ⟨771,777⟩)) none (.int 42) 9
+  IO.println "Checked conditional chains at both final wrapper budgets"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -637,6 +650,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Nested.sequence, ``BodyStmt.Nested.block, ``BodyStmt.Nested.rhsBlock,
   ``BodyStmt.Conditional.start, ``BodyStmt.Conditional.Prefix.pending, ``BodyStmt.Conditional.Prefix.past, ``BodyStmt.Conditional.fromBody,
   ``BodyStmt.Conditional.blockLayout, ``BodyStmt.Conditional.Prefix.aligned, ``BodyStmt.Conditional.Schedule.layouts,
+  ``BodyStmt.Conditional.peeled, ``BodyStmt.Conditional.translateRow, ``BodyStmt.Conditional.remaining, ``BodyStmt.Conditional.rhsIf,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
