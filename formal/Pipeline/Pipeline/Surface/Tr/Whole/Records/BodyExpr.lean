@@ -430,14 +430,24 @@ def TypeHistory (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
   ∀ {i b e w n raw u}, ValuePath rs c (i+2) b e w n →
     (Check.exprInnerAt (i+1) e w).run b = .ok (raw,u) → TypeAt c e.sp u
 
-theorem TypeHistory.unhinted (history : TypeHistory rs cx) (budget : PathBudget rs cx)
+/-- The slot is written before expectedV. Follow the successful inner
+check to its own endpoint, including a sibling checked without expectedV. -/
+theorem VisitPath.innerRecording (path : ValuePath rs cx (i+2) before e want n)
+    (selected : BodyLimits.roots st = .ok rs)
+    (inner : (Check.exprInnerAt (i+1) e want).run before = .ok (v,after)) :
+    after.record = true :=
+  ((path.facts selected).advance (((BodyHistory.Pass.step _).exprInnerAt _ _).progress inner)).recording
+
+theorem TypeHistory.unhinted (history : TypeHistory rs cx)
+    (selected : BodyLimits.roots st = .ok rs) (budget : PathBudget rs cx)
     (path : ValuePath rs cx i before e none n)
     (run : (Check.exprAt i e none).run before = .ok (v,after))
     (keep : Check.narrowsToNat v.ty .nat ≠ true) : cx.tyAtRec cx.unit e.sp = some v.ty := by
   obtain ⟨_,_,_,rfl,trace⟩ := traceExpr run
   obtain ⟨_,inner,_⟩ := trace.continuation
   rw [trace.resultEq] at keep ⊢
-  exact (history path inner).exactType (budget path).1 (innerSlot inner) keep
+  exact (history path inner).exactType (path.innerRecording selected inner)
+    (budget path).1 (innerSlot inner) keep
 
 theorem Descent.notTerm {x : SExpr}
     (go : Descent rs d Φ Γ cx) (plain : cx.wantAtRec cx.unit sp = none)
@@ -450,7 +460,7 @@ theorem Descent.notTerm {x : SExpr}
   obtain ⟨a,u,child,bits | ⟨arg,ty⟩⟩ := notRun run
   · have excluded : (BodyLimits.typed cx x.sp).any Check.isBv = false :=
       (go.budget path).2.2.2
-    have read := history.unhinted go.budget p child (by
+    have read := history.unhinted go.selected go.budget p child (by
       intro can
       cases t : a.ty <;> rw [t] at bits can <;> contradiction)
     simp only [BodyLimits.typed,read,Option.any_some,bits] at excluded
@@ -658,9 +668,9 @@ theorem ctorTerm {p kind a u cs j} (selected : BodyLimits.roots st = .ok rs)
     (write : (Check.noteRes p.span (.ctor v.ty j)).run u = .ok ((),after)) :
     ∃ t, tr n Φ Γ cx (.mk kind sp) = .ok ⟨τ,t⟩ := by
   have enough := (budget path).2.2.1 p form
-  have resolved := (writes form path run).read write
-  have atExit := variantAfter decl write
   have global := (path.facts selected).body run
+  have resolved := (writes form path run).read global.recording write
+  have atExit := variantAfter decl write
   rw [← state] at global
   have row := global.toGlobalCtors.retains (ctors form path run resolved atExit)
   have bound : j < (cs.getD []).length := by
@@ -749,10 +759,12 @@ def LayoutRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
     ∃ t, c.tyAtRec c.unit e.sp = some t ∧
       Front.lay st Front.layDepth t = Front.lay st Front.layDepth raw.ty
 
-theorem TypeHistory.layouts (history : TypeHistory rs cx) (budget : PathBudget rs cx) :
+theorem TypeHistory.layouts (history : TypeHistory rs cx)
+    (selected : BodyLimits.roots st = .ok rs) (budget : PathBudget rs cx) :
     LayoutRecording rs cx := by
   intro i b e w n raw u path inner
-  exact (history path inner).layout (budget path).1 (innerSlot inner)
+  exact (history path inner).layout (path.innerRecording selected inner)
+    (budget path).1 (innerSlot inner)
 
 theorem finishRead (recording : LayoutRecording rs cx)
     (path : ValuePath rs cx (i+2) before e want n)
@@ -1618,10 +1630,11 @@ def BaseRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
     (∃ cs, y.ty = .tuple cs) →
     c.tyAtRec c.unit x.sp = some y.ty
 
-theorem TypeHistory.bases (history : TypeHistory rs cx) (budget : PathBudget rs cx) :
+theorem TypeHistory.bases (history : TypeHistory rs cx)
+    (selected : BodyLimits.roots st = .ok rs) (budget : PathBudget rs cx) :
     BaseRecording rs cx := by
   rintro i b x n y z path child ⟨cs,ty⟩
-  apply history.unhinted budget path child
+  apply history.unhinted selected budget path child
   rw [ty]
   intro can
   contradiction
@@ -1674,8 +1687,7 @@ def FieldRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
 and the field lookup. An absent effective resolution excludes a derived
 call because that branch writes the function key. -/
 theorem Descent.storedTerm {x : SExpr} {f : Ident}
-    (go : Descent rs d Φ Γ cx) (selected : BodyLimits.roots st = .ok rs)
-    (history : TypeHistory rs cx) (fields : FieldRecording rs cx)
+    (go : Descent rs d Φ Γ cx) (history : TypeHistory rs cx) (fields : FieldRecording rs cx)
     (plain : cx.wantAtRec cx.unit sp = none) (stored : cx.resAtRec cx.unit f.span = none)
     (frame : Frame st before Γ cx)
     (path : ValuePath rs cx (d+3) before (.mk (.field x f) sp) want (n+1))
@@ -1687,17 +1699,17 @@ theorem Descent.storedTerm {x : SExpr} {f : Ident}
   cases finish with
   | derived miss lookup write =>
     simp only [miss,Option.isSome_none,Bool.false_eq_true,↓reduceIte] at record
-    have resolved := record.read write
+    have resolved := record.read ((path.facts go.selected).body run).recording write
     rw [stored] at resolved
     contradiction
   | stored hit result _ =>
     simp only [hit,Option.isSome_some,↓reduceIte] at record
-    have global := (path.facts selected).toGlobalCtors.later (((BodyHistory.Pass.step d).exprAt _ _).tables child)
+    have global := (path.facts go.selected).toGlobalCtors.later (((BodyHistory.Pass.step d).exprAt _ _).tables child)
     rw [← frame.finalState] at global
     obtain ⟨name,decl⟩ := (global.retains record).declaration kind (by intro bad; contradiction)
     have visible : cx.st.opaqueTys.contains owner = false := by rw [frame.finalState,path.noOpaque]; rfl
     have edge := VisitPath.stored path plain stored
-    have read := history.unhinted go.budget edge child (by rw [ty]; intro can; contradiction)
+    have read := history.unhinted go.selected go.budget edge child (by rw [ty]; intro can; contradiction)
     obtain ⟨site,room,_⟩ := go.budget edge
     obtain ⟨ρ,layout⟩ := siteLayout site read
     rw [ty] at read layout
@@ -1898,10 +1910,11 @@ theorem Descent.matchTerm {x : SExpr} {arms : List Arm}
   obtain ⟨_,inner,_⟩ := trace.continuation
   have slot := innerSlot inner
   have written := history p inner
-  obtain ⟨t,hit,same⟩ := written.layout (st := st) site slot
+  have recording := p.innerRecording go.selected inner
+  obtain ⟨t,hit,same⟩ := written.layout (st := st) recording site slot
   have origin : t = y.ty ∨ (Check.narrowsToNat y.ty .nat = true ∧ t = .nat) := by
     rw [trace.resultEq]
-    rcases written.read site slot with direct | ⟨narrow,changed⟩
+    rcases written.read recording site slot with direct | ⟨narrow,changed⟩
     · exact .inl (Option.some.inj (hit.symm.trans direct))
     · exact .inr ⟨narrow,Option.some.inj (hit.symm.trans changed)⟩
   obtain ⟨σ,layout⟩ := siteLayout site hit

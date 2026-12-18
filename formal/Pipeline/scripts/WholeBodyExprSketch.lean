@@ -35,9 +35,9 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   have go := atScope c Γ
   have rawLayout := (reached.finish.layout st Front.layDepth).symm.trans reached.layout
   have histories : ∀ scope, TypeHistory rs scope := by
-    sorry -- [typeHistory] write mode, owner, conflict persistence and slot stability through narrowing and substitution
+    sorry -- [typeHistory] unit, instance owner, conflict persistence and slot stability through narrowing and substitution
   have history : TypeHistory rs c := histories c
-  have recording : LayoutRecording rs c := history.layouts budget
+  have recording : LayoutRecording rs c := history.layouts reached.selected budget
   have read : RecordedLayout c s target := reached.directRead recording rawLayout
   by_cases plain : c.wantAtRec c.unit s = none
   case neg =>
@@ -90,7 +90,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       obtain ⟨m,rfl⟩ : ∃ m, n = m+1 := ⟨n-1,by omega⟩
       cases pathRun checked with
       | local_ single visible write =>
-        exact lexicalRead reached.toFrame plain (resolved.read write) visible
+        have recorded := ((reached.path.facts reached.selected).body checked).recording
+        exact lexicalRead reached.toFrame plain (resolved.read recorded write) visible
       | const home name declared write look =>
         sorry -- [constReplay] constTy preserves the write, value unit, bound owner and substitution-indexed const cache
       | atom _ _ _ _ ctx _ =>
@@ -115,9 +116,9 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     by_cases stored : c.resAtRec c.unit f.span = none
     · have fields : FieldRecording rs c := by
         sorry -- [fieldOwner] unlisted owner row or effective resolution of the derived write
-      exact go.storedTerm reached.selected history fields plain stored reached.toFrame reached.path checked
+      exact go.storedTerm history fields plain stored reached.toFrame reached.path checked
     · sorry -- [derivedField] selected derived key, receiver and inline function body
-  | component => exact go.componentTerm (history.bases budget) plain reached.toFrame reached.path checked
+  | component => exact go.componentTerm (history.bases reached.selected budget) plain reached.toFrame reached.path checked
   | index =>
     exact ⟨target,rawLayout,go.indexTerm recording plain reached.toFrame reached.path checked rawLayout⟩
   | unary op x =>
@@ -244,13 +245,13 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     refine ⟨target,rawLayout,go.ifTerm plain reached.toFrame reached.path depth first seen
       (collectionRead read) ((shape _ _).trans rawLayout) last branches ?_⟩
     intro i ss tail p m cx z e t k _ _ _ _ _
-    exact ⟨TypeHistory.layouts (histories cx) (budgets cx),atScope cx⟩
+    exact ⟨TypeHistory.layouts (histories cx) reached.selected (budgets cx),atScope cx⟩
   | block b =>
     obtain ⟨ss,tail,p⟩ := b
     by_cases names : NamedLets c ss
     · refine ⟨target,rawLayout,go.namedBlock plain reached.toFrame reached.path checked rawLayout names ?_⟩
       intro i a cx u e t k _ _ _ _
-      exact ⟨TypeHistory.layouts (histories cx) (budgets cx),atScope cx⟩
+      exact ⟨TypeHistory.layouts (histories cx) reached.selected (budgets cx),atScope cx⟩
     · sorry -- [nestedBlock] Nat layout agreement and destructuring pattern and tail reads
   | match_ x arms =>
     refine ⟨target,rawLayout,go.matchTerm history plain reached.toFrame reached.path checked read ?_⟩

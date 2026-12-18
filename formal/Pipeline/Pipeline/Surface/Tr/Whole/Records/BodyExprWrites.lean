@@ -59,7 +59,7 @@ theorem siteNoClash (site : BodyLimits.site c sp = .ok ()) :
 Track the active table, the persistence of conflicts and the possible
 in-place narrowing to Nat. The intrinsic result is not a premise. -/
 def TypeAt (c : Cx) (sp : Span) (s : St) : Prop :=
-  s.record = true ∧ s.cur = c.unit ∧
+  s.cur = c.unit ∧
   ((s.inMono || s.synthetic) = true →
     s.within = some c.key ∧ (s.monoClash.contains (c.key,c.unit,sp.lo,sp.hi) = true →
       c.st.monoClash.contains (c.key,c.unit,sp.lo,sp.hi) = true)) ∧
@@ -68,11 +68,12 @@ def TypeAt (c : Cx) (sp : Span) (s : St) : Prop :=
     c.tyAtRec c.unit sp = some t ∨
     (Check.narrowsToNat t .nat = true ∧ c.tyAtRec c.unit sp = some .nat)
 
-theorem TypeAt.read (history : TypeAt c sp z) (site : BodyLimits.site c sp = .ok ())
+theorem TypeAt.read (history : TypeAt c sp z) (recording : z.record = true)
+    (site : BodyLimits.site c sp = .ok ())
     (slot : SlotWritten z sp ty) :
     c.tyAtRec c.unit sp = some ty ∨
       (Check.narrowsToNat ty .nat = true ∧ c.tyAtRec c.unit sp = some .nat) := by
-  obtain ⟨recording,unit,special,final⟩ := history
+  obtain ⟨unit,special,final⟩ := history
   apply final
   specialize slot recording
   rw [unit] at slot
@@ -89,20 +90,20 @@ theorem TypeAt.read (history : TypeAt c sp z) (site : BodyLimits.site c sp = .ok
   · rename_i mode
     rwa [ite_eq_right mode]
 
-theorem TypeAt.layout {st : St} (history : TypeAt c sp z)
+theorem TypeAt.layout {st : St} (history : TypeAt c sp z) (recording : z.record = true)
     (site : BodyLimits.site c sp = .ok ()) (slot : SlotWritten z sp ty) :
     ∃ t, c.tyAtRec c.unit sp = some t ∧
       Front.lay st Front.layDepth t = Front.lay st Front.layDepth ty := by
-  rcases history.read site slot with read | ⟨can,read⟩
+  rcases history.read recording site slot with read | ⟨can,read⟩
   · exact ⟨_,read,rfl⟩
   refine ⟨_,read,?_⟩
   cases ty <;> first | contradiction | rfl
 
-theorem TypeAt.exactType (history : TypeAt c sp z)
+theorem TypeAt.exactType (history : TypeAt c sp z) (recording : z.record = true)
     (site : BodyLimits.site c sp = .ok ()) (slot : SlotWritten z sp ty)
     (keep : Check.narrowsToNat ty .nat ≠ true) :
     c.tyAtRec c.unit sp = some ty := by
-  rcases history.read site slot with read | ⟨can,_⟩
+  rcases history.read recording site slot with read | ⟨can,_⟩
   · exact read
   exact False.elim (keep can)
 

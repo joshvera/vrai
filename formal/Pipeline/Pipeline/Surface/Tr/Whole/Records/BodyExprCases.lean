@@ -599,7 +599,8 @@ theorem BodyUse.recordTerm {p args gs base}
   obtain ⟨k,rfl⟩ : ∃ k, n = k+1 := ⟨n-1,by omega⟩
   obtain ⟨_,inner⟩ := here.finish.inner
   have ty : r.ty = .def_ id := by
-    rcases (history here.path inner).read here.site (innerSlot inner) with hit | ⟨_,hit⟩
+    rcases (history here.path inner).read (here.path.innerRecording here.selected inner)
+      here.site (innerSlot inner) with hit | ⟨_,hit⟩
     · exact Option.some.inj (hit.symm.trans read)
     · have bad : some Check.Ty.nat = some (.def_ id) := hit.symm.trans read
       cases bad
@@ -632,7 +633,7 @@ theorem BodyUse.recordTerm {p args gs base}
       have clear := here.path.noOpaque
       rw [← here.finalState] at registry clear
       exact BraceCtor.exclude registry clear stable global.globals ty decl
-    have recording : LayoutRecording rs c := history.layouts go.budget
+    have recording : LayoutRecording rs c := history.layouts here.selected go.budget
     have direct := here.initializers go plain full reads recording under branch
       (.inl ⟨rfl,rfl⟩) built stable ty decl
     cases base with
@@ -815,7 +816,7 @@ theorem Cases.translate (casesAt : Cases rs c)
       fun j le b x w a m y z n t h => ih j le b x w a m h.finish.body y z n Δ cx t inScope h⟩
   have go := step under Γ
   have layout := (here.finish.layout st Front.layDepth).symm.trans here.layout
-  have recording : LayoutRecording rs c := TypeHistory.layouts laws.history go.budget
+  have recording : LayoutRecording rs c := TypeHistory.layouts laws.history here.selected go.budget
   have read : RecordedLayout c sp target := here.directRead recording layout
   by_cases plain : c.wantAtRec c.unit sp = none
   case neg =>
@@ -855,7 +856,7 @@ theorem Cases.translate (casesAt : Cases rs c)
     | some => exact False.elim (pending trivial)
   | field x f =>
     have stored : c.resAtRec c.unit f.span = none := Classical.byContradiction pending
-    obtain ⟨_,lay,term⟩ := go.storedTerm here.selected laws.history laws.field plain stored here.toFrame here.path checked
+    obtain ⟨_,lay,term⟩ := go.storedTerm laws.history laws.field plain stored here.toFrame here.path checked
     rw [layout] at lay
     cases lay
     exact term
@@ -864,7 +865,7 @@ theorem Cases.translate (casesAt : Cases rs c)
     rintro x rfl j a e t k visit
     exact step (.spread under here.path visit)
   | component =>
-    obtain ⟨σ,lay,term⟩ := go.componentTerm (TypeHistory.bases laws.history go.budget) plain here.toFrame here.path checked
+    obtain ⟨σ,lay,term⟩ := go.componentTerm (TypeHistory.bases laws.history here.selected go.budget) plain here.toFrame here.path checked
     rw [layout] at lay
     cases lay
     exact term
@@ -932,7 +933,8 @@ theorem Cases.translate (casesAt : Cases rs c)
     apply go.namedBlock plain here.toFrame here.path checked layout names
     intro i a cx u e t n depth enter pos visit
     have nested := NestedScopes.named under here.path depth enter pos visit
-    exact ⟨TypeHistory.layouts (atScope nested).history (step nested Γ).budget,step nested⟩
+    exact ⟨TypeHistory.layouts (atScope nested).history here.selected (step nested Γ).budget,
+      step nested⟩
   | seqOf x bs filter =>
     cases bs with
     | nil =>
@@ -952,7 +954,8 @@ theorem Cases.translate (casesAt : Cases rs c)
       ((shape _ _).trans layout) last branches
     intro i ss tail p m cx z e t n shape inner enter pos visit
     have nested := NestedScopes.thenBody under here.path depth first shape inner enter pos visit
-    exact ⟨TypeHistory.layouts (atScope nested).history (step nested Γ).budget,step nested⟩
+    exact ⟨TypeHistory.layouts (atScope nested).history here.selected (step nested Γ).budget,
+      step nested⟩
   | call | method | quant =>
     exact False.elim (pending trivial)
   | floatLit | charLit | strLit =>

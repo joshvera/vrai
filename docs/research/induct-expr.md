@@ -246,8 +246,12 @@ alongside the constructor tables. The committed entry gives the
 flags from the start of the recording pass. Checker progress carries
 them through statement prefixes, nested scopes, probes and operand
 visits, including the saved state before the first record initializer.
-This proves recording is on. It does not identify an instance key or
-exclude a later conflicting write.
+`VisitPath.innerRecording` gives the flag at the intrinsic type write
+before `expectedV`, including siblings that go directly to a join.
+`VisitFacts.body` gives it at terminal path and field resolutions.
+Neither `TypeAt` nor `ResolutionAt` assumes the flag. The remaining
+22 obligations include instance identity, later conflicting writes
+and stability of fresh unlisted owner rows.
 
 Checkpoint 55 derives owner row stability for any ID in the type-name
 or constructor registry. The visit snapshot bounds each listed ID.
@@ -968,7 +972,7 @@ a member remain pending there.
 path span, which can differ from the expression span. Ordinary writes
 replace the entry. Instance and synthetic writes keep an existing
 entry, so the proof uses absence of a conflict to recover its identity.
-`pathRecorded` still requires the recording mode and unit at body exit,
+`pathRecorded` still requires the unit at body exit,
 the owner and conflict check for instance writes, and agreement of that
 slot with the final effective read. `constReplay` still needs the write
 to survive `constTyAt`, as well as the value unit, bound owner and
@@ -1002,7 +1006,7 @@ type and flags `monoClash`. The new `siteNoClash` proof excludes a
 conflict at the selected key in the final state.
 
 The open `typeHistory` obligation replaces `layoutRecording`. It must
-identify the mode, unit and keyed owner at the inner write, carry any
+identify the unit and keyed owner at the inner write, carry any
 conflict forward, and relate the active slot to the final effective
 lookup, including under range substitution. It allows a change to Nat
 when `narrowsToNat` permits one. This is a stronger history requirement
