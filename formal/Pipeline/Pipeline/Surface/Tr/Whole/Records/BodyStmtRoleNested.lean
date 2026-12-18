@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleImpl
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleMethod
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtWindow
 import Pipeline.Surface.Tr.Whole.Records.BodyValueTail
 
@@ -15,7 +15,7 @@ variable {c : Cx} {sp loc : Span} {k : Focus} {d u : Nat} {x e : SExpr}
 
 def Remaining : _root_.Surface.ExprKind → Prop
   | .path .. | .match_ .. | .guardedMatch .. | .tuple .. | .range .. | .component .. | .index .. | .unary .. | .field .. => False
-  | .struct .. | .map .. | .mapOf .. | .set .. | .seq .. | .binary .. | .block .. | .if_ _ _ (some _) => False
+  | .method .. | .struct .. | .map .. | .mapOf .. | .set .. | .seq .. | .binary .. | .block .. | .if_ _ _ (some _) => False
   | .if_ _ _ none | .any .. | .random .. | .within .. | .lambda .. | .closure ..
   | .try_ _ | .genericPath _ _ none | .genericPath _ _ (some _) | .quant .. | .setOf .. | .seqOf .. => False
   | kind => Recursive kind
@@ -598,6 +598,9 @@ def Branches (c : Cx) (sp : Span) (k : Focus) : Nat → SExpr → Option Check.T
   | d+3,e,w =>
     match e.k with
     | .path _ => True
+    | .method recv _ args =>
+        Branches c sp k (d-1) recv none ∧ Singleton (Branches c sp k (d-1)) args ∧
+        Arguments (Branches c sp k (d-2)) args ∧ Arguments (Branches c sp k (d-3)) args
     | .struct p ts fields base =>
         (ts ≠ [] → ∀ key, SiteWalk c sp k (Check.instGenericAt (d-1) key ts p.span)) ∧
         (∀ f x, (f,some x) ∈ fields → ∀ t, Branches c sp k (d-1) x (some t)) ∧
@@ -717,6 +720,24 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
       case _ p =>
         rw [Check.exprBodyAt.eq_def]
         exact (bounds (j+1) (by omega)).readPath support (by omega) (by omega)
+      case _ recv m args =>
+        rw [Check.exprBodyAt.eq_def]
+        change SiteWalk c sp k (Check.methodExprAt j recv m args loc)
+        cases j with
+        | zero => rw [Check.methodExprAt.eq_def]; exact atSite (Walks.failure _)
+        | succ i =>
+          obtain ⟨input,_,values⟩ := away.ofExpr.takeExprKind_method
+          apply methodSteps (bounds (i+2) (by omega)) support (by omega)
+            (below (Nat.le_succ _) calls.1 input).walk
+          · intro label x one hint
+            exact (below (Nat.le_succ _) (calls.2.1 label x one hint)
+              (values _ (by rw [one]; exact .head _)).takeArg_mk).walk
+          · intro label x mem t
+            exact (below (i := i-1) (by omega) (calls.2.2.1 label x mem t)
+              (values _ mem).takeArg_mk).walk
+          · intro label x mem t
+            exact (below (i := i-2) (by omega) (calls.2.2.2 label x mem t)
+              (values _ mem).takeArg_mk).walk
       case _ p ts fields base =>
         rw [Check.exprBodyAt.eq_def]
         change SiteWalk c sp k (Check.structExprAt j p ts fields base w loc)
@@ -963,6 +984,18 @@ theorem Other.branches (calls : Other c sp k d) (support : Tables (site c sp) c.
       dsimp only [_root_.Surface.Expr.k]
       split <;> try subst kind
       case _ p => exact True.intro
+      case _ recv m args =>
+        obtain ⟨base,_,values⟩ := src.ofExpr.takeExprKind_method
+        obtain ⟨input,_,sites⟩ := away.ofExpr.takeExprKind_method
+        refine ⟨ih (j-1) (by omega) (by omega) base input,?_,?_,?_⟩
+        · intro label x one hint
+          subst args
+          exact ih (j-1) (by omega) (by omega) (values _ (.head _)).takeArg_mk
+            (sites _ (.head _)).takeArg_mk
+        · intro label x mem t
+          exact ih (j-2) (by omega) (by omega) (values _ mem).takeArg_mk (sites _ mem).takeArg_mk
+        · intro label x mem t
+          exact ih (j-3) (by omega) (by omega) (values _ mem).takeArg_mk (sites _ mem).takeArg_mk
       case _ p ts fields base =>
         obtain ⟨_,types,rows,spread⟩ := src.ofExpr.takeExprKind_struct
         obtain ⟨_,args,sites,last⟩ := away.ofExpr.takeExprKind_struct

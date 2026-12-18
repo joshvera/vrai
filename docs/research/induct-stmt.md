@@ -973,10 +973,18 @@ remaining endpoint obligation to the forms in `Alias.Remaining`.
 `nonValueRoles` removes impossible value checks, including `try_` in
 expression position and generic paths with no member. `remainingRoleCases`
 checks the exact list still delegated to `Other` by cases on `ExprKind`.
-Only calls and methods remain.
+Only calls remain.
+
+[BodyStmtRoleMethod](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleMethod.lean)
+follows receiver-first dispatch. `methodBranchRoles` checks the three
+argument depths. The starting node of `reachable` is a direct expression,
+a parameter goes through `callArgsAt`, and an impl fallback first enters
+`selfCallAt`. The gate checks a sequence push, an implicit self call and
+a reachability query, including source order, distinct recording sites,
+named argument rejection and the method reference.
 
 [BodyStmtRoleImpl](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleImpl.lean)
-covers the registration steps shared by these cases. `Bounds.matchHead`
+covers the registration steps shared by calls and methods. `Bounds.matchHead`
 checks concrete patterns in the impl's unit and recurses on paired
 arguments. `Bounds.stamp` registers the parameter and result types under
 the matched substitution and queues the body. `Bounds.ensure` and

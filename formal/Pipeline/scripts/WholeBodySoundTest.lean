@@ -1157,6 +1157,40 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
   IO.println "Checked impl head and signature recording, substitution and cached dispatch"
 
 #eval show IO Unit from do
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test"
+      callables := ({} : Std.HashMap String Check.Callable).insert "Bool::pick"
+        (.fn [.bool,.set .int] .int) }
+  let pat := fun (n : String) (s : Span) => Pattern.mk (.path ⟨[⟨n,s⟩],s⟩) s
+  let read : SExpr := .mk (.path ⟨[⟨"r",4260,4261⟩],4260,4261⟩) ⟨4260,4261⟩
+  let shared : Span := ⟨4255,4256⟩
+  let recv : SExpr := .mk (.match_ (.mk (.bool true) ⟨4248,4252⟩)
+    [.mk (pat "a" shared) read ⟨4255,4261⟩]) ⟨4242,4263⟩
+  for (name,ty,result) in [("push",Check.Ty.seq (.set .int),Check.Ty.seq (.set .int)),
+      ("pick",.bool,.int),("reachable",.set (.tuple [.int,.int]),.set .int)] do
+    let graph := name == "reachable"
+    let .ok (_,seed) := (Check.bind "r" ty).run { start with staticOnly := graph }
+      | throw <| IO.userError "failed to bind the method receiver"
+    for pos in [shared,⟨4289,4290⟩] do
+      let body : SExpr := .mk (if graph then .int 1 else .set []) ⟨4294,4296⟩
+      let arg : SExpr := .mk (.match_ (.mk (.int 2) ⟨4285,4286⟩)
+        [.mk (pat "b" pos) body ⟨4289,4296⟩]) ⟨4279,4298⟩
+      let call := fun args => _root_.Surface.Expr.mk (.method recv ⟨name,4265,4274⟩ args) ⟨4241,4299⟩
+      let .ok (v,post) := (Check.exprAt 40 (call [.mk none arg]) none).run seed
+        | throw <| IO.userError s!"method argument failed on {name}"
+      unless v.ty == result && post.patternRoles.get? (none,0,4255,4256) == some (.bool,.binding) &&
+          post.patternRoles.get? (none,0,pos.lo,pos.hi) ==
+            some ((if pos.lo == shared.lo then .bool else .int),.binding) do
+        throw <| IO.userError s!"receiver or argument recording changed on {name}"
+      if name == "pick" then
+        unless post.refs.get? "test" == some ["Bool::pick"] &&
+            (Cx.forCall post 0 "test" "test").resAtRec 0 ⟨4265,4274⟩ == some (.fn "Bool::pick") do
+          throw <| IO.userError "implicit self call lost the reference or resolution"
+      let .error _ := (Check.exprAt 40 (call [.mk (some ⟨"n",4276,4277⟩) arg]) none).run seed
+        | throw <| IO.userError s!"named argument accepted on {name}"
+  IO.println "Checked receiver-first recording for builtin, implicit self and reachable arguments"
+
+#eval show IO Unit from do
   let named := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
   let pairPat := fun x y (k : Nat) =>
     Pattern.mk (.tuple [named x ⟨k+1,k+2⟩,named y ⟨k+3,k+4⟩]) ⟨k,k+5⟩
@@ -3150,6 +3184,28 @@ theorem probeBranchRoles (c : Cx) (s : Span) (k : Focus) (x : SExpr)
     simp [zero,Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive]
 
 open BodyHistory.Slots BodyStmt.Guard.Observed in
+/-- The receiver and reachable's starting node skip callArgsAt.
+Self dispatch adds one step before the parameter check. -/
+theorem methodBranchRoles (c : Cx) (s : Span) (k : Focus) (m : _root_.Surface.Ident)
+    (recv arg : SExpr) (w : Option Check.Ty)
+    (input : Alias.Branches c s k 10 recv none)
+    (direct : ∀ hint, Alias.Branches c s k 10 arg hint)
+    (params : ∀ t, Alias.Branches c s k 9 arg (some t))
+    (fallback : ∀ t, Alias.Branches c s k 8 arg (some t)) :
+    Alias.Branches c s k 14 (.mk (.method recv m [.mk none arg]) s) w := by
+  rw [Alias.Branches]
+  refine ⟨input,?_,?_,?_⟩
+  · intro label x one
+    cases one
+    exact direct
+  · intro label x mem
+    cases List.mem_singleton.mp mem
+    exact params
+  · intro label x mem
+    cases List.mem_singleton.mp mem
+    exact fallback
+
+open BodyHistory.Slots BodyStmt.Guard.Observed in
 /-- An unparameterized literal with shorthand has just the explicit
 field and the spread as recursive obligations. -/
 theorem structBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.Path)
@@ -3266,7 +3322,7 @@ walk, independently of its exclusion list. -/
 theorem remainingRoleCases (kind : _root_.Surface.ExprKind) :
     Alias.Remaining kind ↔
     match kind with
-    | .call .. | .method .. => True
+    | .call .. => True
     | _ => False := by
   cases kind <;> try rfl
   case if_ _ _ alt => cases alt <;> rfl
@@ -4107,6 +4163,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Alias.Bounds.stamp,
   ``BodyStmt.Guard.Observed.Alias.Bounds.ensure,
   ``BodyStmt.Guard.Observed.Alias.Bounds.pureMethod,
+  ``BodyStmt.Guard.Observed.Alias.arguments, ``BodyStmt.Guard.Observed.Alias.selfCall,
+  ``BodyStmt.Guard.Observed.Alias.methodSteps, ``methodBranchRoles,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
