@@ -266,6 +266,54 @@ open _root_.Surface in
     let some (.formula _ false 0) := out.callables.get? "law"
       | throw <| IO.userError "fresh formula was not retained"
   IO.println "Checked endpoint signatures across type definitions, registration, formulas and constant values"
+  let caller := {lo with
+    name := ⟨"read",50,54⟩, ret := named "Int" 56,
+    body := .mk [] (.mk (.call again []) ⟨62,66⟩) ⟨60,68⟩, span := ⟨47,68⟩}
+  let ([],start) ← IO.ofExcept (BodyHistory.declarations.run (headers [.fn lo,.fn row,.fn caller,.fn law])
+    |>.mapError (·.msg)) | throw <| IO.userError "unexpected errors during registration"
+  let (_,direct) ← IO.ofExcept ((BodyHistory.ordinary [0]).run start |>.mapError (·.msg))
+  let some (.fn "lo") := direct.resAt.get? (0,62,64)
+    | throw <| IO.userError "ordinary body did not resolve the function"
+  let inner := _root_.Surface.Expr.mk (.path ⟨[⟨"lo",135,137⟩],⟨135,137⟩⟩) ⟨135,137⟩
+  let method := {lo with
+    name := ⟨"read",120,124⟩, ret := named "Int" 126
+    body := .mk [] (.mk (.call inner []) ⟨135,139⟩) ⟨133,141⟩, span := ⟨117,141⟩}
+  let mut current := direct
+  for (owner,label) in [(Check.Ty.bool,"Bool"),(.int,"Int")] do
+    let key := label ++ "::read"
+    let impl : _root_.Surface.ImplItem :=
+      ⟨[],[],none,[],⟨label,110,110+label.length⟩,[],[method],⟨109,145⟩⟩
+    let (_,queued) ← IO.ofExcept ((Check.stampImplAt checkDepth 0 impl owner []).run current
+      |>.mapError (·.msg))
+    let .error failure := (BodyHistory.queue checkDepth).run
+        {queued with callables := queued.callables.erase "lo"}
+      | throw <| IO.userError s!"{key} inherited a removed signature"
+    unless failure.span == inner.sp && failure.msg == "there's no function lo" do
+      throw <| IO.userError s!"{key} failed before checking its body: {failure.msg}"
+    let ([_],out) ← IO.ofExcept ((BodyHistory.queue checkDepth).run queued |>.mapError (·.msg))
+      | throw <| IO.userError s!"expected exactly one queued visit for {key}"
+    let some (.fn "lo") := out.monoRes.get? (key,0,135,137)
+      | throw <| IO.userError s!"{key} lost its specialized resolution"
+    let some (.fn "lo") := out.resAt.get? (0,32,34)
+      | throw <| IO.userError s!"{key} lost the ordinary endpoint resolution"
+    let some (.fn [] .int) := out.callables.get? "lo"
+      | throw <| IO.userError s!"{key} lost the endpoint signature"
+    if key == "Bool::read" then
+      unless (out.resAt.get? (0,150,153)).isNone do
+        throw <| IO.userError "formula resolved before model lookup"
+      let lawRef := _root_.Surface.Expr.mk (.path ⟨[⟨"law",150,153⟩],⟨150,153⟩⟩) ⟨150,153⟩
+      let (("law",.formula ..),model) ← IO.ofExcept ((Check.callable lawRef "property").run out
+        |>.mapError (·.msg)) | throw <| IO.userError "model lookup missed the formula"
+      let some (.fn "law") := model.resAt.get? (0,150,153)
+        | throw <| IO.userError "model lookup left the formula slot empty"
+      current := model
+    else
+      let some (.fn "law") := out.resAt.get? (0,150,153)
+        | throw <| IO.userError "late queue lost the inherited formula name"
+      unless (BodyHistory.signature (out.callables.get? "law")).isNone do
+        throw <| IO.userError "formula acquired an executable signature"
+  IO.println "Checked endpoint signatures through ordinary visits and both queue drains around a formula lookup"
+
   for firstAction in [true,false] do
     let pair := if firstAction then [move,row] else [row,move]
     let main := headers ((lo :: pair ++ [law]).map _root_.Surface.Item.fn)
@@ -2165,6 +2213,10 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.HeaderName.Lookup.defined, ``NamedDispatch.HeaderName.Lookup.registered,
     ``NamedDispatch.HeaderName.Lookup.declared, ``NamedDispatch.HeaderName.Lookup.excludes,
     ``NamedDispatch.HeaderName.Lookup.empty, ``NamedDispatch.HeaderName.Lookup.memberAfter,
+    ``NamedDispatch.HeaderName.Lookup.Frame.sound, ``NamedDispatch.HeaderName.Lookup.Safe.queue,
+    ``NamedDispatch.HeaderName.Lookup.ordinaryBodies, ``NamedDispatch.HeaderName.Lookup.beforeModel,
+    ``NamedDispatch.HeaderName.Lookup.lateGetters, ``NamedDispatch.HeaderName.Lookup.lateBodies,
+    ``NamedDispatch.HeaderName.Lookup.modelWrite, ``NamedDispatch.HeaderName.Lookup.memberAtModel,
     ``headerReplay, ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds,
     ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,

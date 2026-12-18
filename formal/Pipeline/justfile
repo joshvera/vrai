@@ -490,6 +490,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked ordered match inference and scrutinee deletion in both endpoint tables' "$log"
     grep -Fxq 'Checked endpoint action predicates through target writes in both recording modes' "$log"
     grep -Fxq 'Checked endpoint signatures across type definitions, registration, formulas and constant values' "$log"
+    grep -Fxq 'Checked endpoint signatures through ordinary visits and both queue drains around a formula lookup' "$log"
     grep -Fxq 'Checked shared parameter and return bounds across ordinary headers and units' "$log"
     grep -Fxq 'Checked unwritten method names across shared header bounds in both orders' "$log"
     grep -Fxq 'Checked ordinary parameter and return resolutions under later header reuse' "$log"
@@ -501,7 +502,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked first bound writer through imported alias, cached signature and later defining unit' "$log"
     grep -Fxq 'Checked endpoint field and method lookup against a missing signature and an invalid constructor' "$log"
     grep -Fxq 'Checked endpoint constructor registration before and after name ambiguity' "$log"
-    grep -Fxq 'Verified 823 generated layout axiom reports' "$log"
+    grep -Fxq 'Verified 831 generated layout axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyVisitTest.lean 2>&1 | tee "$log"
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked choice name, scope and Nat refusal order' "$log"

@@ -111,14 +111,14 @@ theorem register (walk : Pass.HeaderWalk s t) (start : Frame r s) : Frame r t :=
     exact ok.imp_right fun eq => by rw [eq]; exact fresh
 
 theorem initial (st : St) : Sound (BodyEntry.recordingStart st) := by
-  simp [Sound,BodyEntry.recordingStart]
+  simp [Sound,SignedGetters,BodyEntry.recordingStart]
 
 theorem defined (front : Index.beforeHeaders.run (BodyEntry.recordingStart st) = .ok ((),s)) :
     Sound s := by
   obtain ⟨a,b,c,types,consts,givens,_,_,_,defs⟩ := Prefix.before front
   have one := Safe.declareTypes (.refl (initial st)) types
   have two := Safe.declareConsts false one consts
-  exact (Safe.defineTypes (Safe.checkGivens two givens) defs).1
+  exact (Safe.defineTypes (Safe.checkGivens two givens) defs).sound (initial st)
 
 theorem registered (front : Index.beforeHeaders.run (BodyEntry.recordingStart st) = .ok ((),s))
     (calls : Check.declareCallables.run s = .ok ((),t)) : Frame s t :=
@@ -172,11 +172,12 @@ theorem declared {rs : BodyLimits.RequestRoots st} (p : Phases hist)
     constructor
     · intro site k hit
       have eq := Prefix.sameResolution (Prefix.after derived specs).2 none site
-      exact ((registered front calls).1.1 site k (eq.symm.trans hit)).later metadata.toEffect.calls nd.order
+      have safe := (registered front calls).sound (defined front)
+      exact (safe.1 site k (eq.symm.trans hit)).later metadata.toEffect.calls nd.order
     · intro o name k ty mem
       obtain ⟨_,fn⟩ := rows mem
       exact Signed.fn fn
-  exact (Safe.defineConsts (.refl ready) finish).1
+  exact (Safe.defineConsts (.refl ready) finish).sound ready
 
 /-- No declaration pass can supply a function name whose signature
 is missing in the selected final state. This also covers a second
@@ -203,6 +204,18 @@ theorem empty {rs : BodyLimits.RequestRoots st} {name : String} {site : Pass.Nam
     have keep := ((Pass.intervals p).total.resolutions none site clean).2 r old
     exact (excludes p selected missing site (old.trans (keep.symm.trans hit))).elim
 
+theorem declarationClean {c : BodyLimits.ScanCx}
+    {w : History g m c.st} {key x u adj sp}
+    (p : Phases w)
+    (bound : p.declared.boundExprs.get? key = some (x,u,adj))
+    (clean : BodyLimits.Failure.resolutionClash (endpoint c key u) sp = false) :
+    Pass.Uncontested c.st none (u,sp.lo,sp.hi) := by
+  have owner := (declarationRead (c := c) p bound sp).1
+  have off := (Slots.emptyKey w u sp).2.owner (u,sp.lo,sp.hi)
+  left
+  simpa only [BodyLimits.Failure.resolutionClash,endpoint,owner,Std.HashMap.contains_eq_isSome_getElem?,
+    ← Std.HashMap.get?_eq_getElem?,off,Option.isSome_none,Bool.false_eq_true,↓reduceIte] using clean
+
 theorem memberAfter {c : BodyLimits.ScanCx} {rs : BodyLimits.RequestRoots c.st}
     {w : History g m c.st} {key x u adj sp loc}
     (p : Phases w) (selected : BodyLimits.roots c.st = .ok rs)
@@ -214,10 +227,6 @@ theorem memberAfter {c : BodyLimits.ScanCx} {rs : BodyLimits.RequestRoots c.st}
         signature (c.st.callables.get? name) = none := by
   obtain ⟨same,_,_,name,_,_,_,_,hit,missing,_⟩ := gap
   refine ⟨same,empty p selected missing ?_ hit,name,hit,missing⟩
-  have owner := (declarationRead (c := c) p bound sp).1
-  have off := (Slots.emptyKey w u sp).2.owner (u,sp.lo,sp.hi)
-  left
-  simpa only [BodyLimits.Failure.resolutionClash,endpoint,owner,Std.HashMap.contains_eq_isSome_getElem?,
-    ← Std.HashMap.get?_eq_getElem?,off,Option.isSome_none,Bool.false_eq_true,↓reduceIte] using clean
+  exact declarationClean (c := c) p bound clean
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.NamedDispatch.HeaderName.Lookup
