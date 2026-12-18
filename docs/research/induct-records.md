@@ -1867,6 +1867,15 @@ probe case for `(step)`. The other remaining source is `require let`.
 The witness includes the recorded statement prefix, checker head and
 target move. Existence of either disagreement is not established.
 
+## Checkpoint 126
+
+An earlier matching guard retains a `StmtPath` without a frame.
+`guardPrefixRead` recovers the exact uncoerced scrutinee type from
+its committed expression slot. `guardPrefixLookups` uses the original
+caller, the ordered checker prefix and the guard scan to recover the
+constructor lookups at that type. Binding agreement still needs to
+follow the pattern itself.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

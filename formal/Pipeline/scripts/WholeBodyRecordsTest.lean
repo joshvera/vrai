@@ -519,6 +519,19 @@ example {st b : Check.St} {rs : BodyLimits.RequestRoots st}
   | require => exact False.elim kind
   | let_ => exact (ordinary kind.1).elim
 
+-- A guard before later shadowing uses the pattern type at its own slot.
+example {g : Graph} {model : String} {st b u z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {tail d p e sp ss n Γ c v pat t}
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (scan : BodyLimits.scan st = .ok ())
+    (path : BodyStmt.StmtPath rs tail true (d+1) b (.requireLet p e sp :: ss) n Γ c)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (checked : (Check.patternAt d p v.ty none).run u = .ok (pat,z))
+    (read : c.checkTy e.sp = .ok t) :
+    BodyStmt.Guard.Lookups (BodyStmt.scanCx c) d u p t := by
+  rw [guardPrefixRead hc selected scan path expr read]
+  exact (guardPrefixLookups hc selected scan path expr checked).1
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2248,6 +2261,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.shortWrite, ``Visit.shortLocal,
     ``nullarySlot, ``Visit.shortConstructor,
     ``Visit.rowShorts,
+    ``guardPrefixRead, ``guardPrefixLookups,
     ``ValuePath.localConflict, ``Visit.rowObstruction,
     ``actionLetLocal,
     ``ValuePath.localSource, ``ValuePath.localAgreement,

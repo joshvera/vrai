@@ -1,3 +1,6 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtChildren
+import Pipeline.Surface.Tr.Whole.Records.BodySlotCommitted
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoots
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
 
 /-! F0019, #440. A shorthand missing from the checker must not
@@ -347,5 +350,65 @@ theorem ValuePath.localConflict {e w name} (path : ValuePath rs Γ c d b e w n)
     obtain ⟨_,_,hc⟩ := site.checked
     exact Classical.byContradiction fun ok =>
       hit ((actionAbsence hc selected site.path ok).2 absent)
+
+/-- Earlier guards on the path have no stored frame. Their committed
+slot and caller still determine the exact uncoerced scrutinee type. -/
+theorem guardPrefixRead {g model p e sp v u t}
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (scan : BodyLimits.scan st = .ok ())
+    (path : StmtPath rs tail true (d+1) b (.requireLet p e sp :: ss) n Γ c)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (read : c.checkTy e.sp = .ok t) : t = v.ty := by
+  obtain ⟨w⟩ := BodyHistory.checkedHistory hc
+  obtain ⟨_,_,_,_,req,pick,atBlock,occ,ctx⟩ := path.slot w selected (.matching expr)
+  have keep := (BodyHistory.committedExpressionSlot w selected scan req pick atBlock occ).2
+  have slot : BodyStmt.TypeWrite.Survives c u e.sp := by
+    change BodyStmt.TypeWrite.Survives (BodyStmt.caller c) u e.sp
+    rw [ctx]
+    exact keep
+  exact (BodyStmt.TypeWrite.read expr (path.recording hc) slot read).2 rfl
+
+private theorem pathContext (path : StmtPath rs tail act d b ss n Γ c) :
+    c.st = st ∧ b.cur = c.unit := by
+  induction path with
+  | root entry _ =>
+    obtain ⟨state,unit,_⟩ := BodySound.requestedContext entry.requested
+    obtain ⟨_,_,_,cur,_,_,_,entered,_⟩ := entry.block
+    cases entered
+    exact ⟨state,cur.trans unit.symm⟩
+  | suffix _ head move ih =>
+    have same := BodyStmt.moveCaller move
+    exact ⟨(congrArg Cx.st same).trans ih.1,
+      (BodyStmt.headEffect head).cur.trans (ih.2.trans (congrArg Cx.unit same).symm)⟩
+
+theorem guardPrefixLookups {g model p e sp v u pat}
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (scan : BodyLimits.scan st = .ok ())
+    (path : StmtPath rs tail true (d+1) b (.requireLet p e sp :: ss) n Γ c)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (checked : (Check.patternAt d p v.ty none).run u = .ok (pat,z)) :
+    BodyStmt.Guard.Lookups (BodyStmt.scanCx c) d u p v.ty ∧
+    BodyLimits.pattern (BodyStmt.scanCx c) false n v.ty p = .ok () := by
+  obtain ⟨_,t,read,seen⟩ := (path.scanned selected scan).matchGuard
+  change c.tyAtRec c.unit e.sp = some t at read
+  have eq := guardPrefixRead hc selected scan path expr (t := t) (by rw [Cx.checkTy,read]; rfl)
+  rw [eq] at seen
+  refine ⟨?_,seen⟩
+  obtain ⟨w⟩ := BodyHistory.checkedHistory hc
+  obtain ⟨depth,_,q,_,_,_,atQ,act,body,enter,prev⟩ := path.actionOccurrence w selected rfl
+  have same : d = checkDepth-2 := Nat.succ.inj depth
+  subst d
+  obtain ⟨state,unit⟩ := pathContext path
+  have caller : (BodyStmt.scanCx c).unit = q.start.cur := by
+    have cur := prev.progress.cur
+    cases enter
+    exact unit.symm.trans cur
+  obtain ⟨home,clear,facts⟩ := BodyHistory.committedConstructorTables
+    (a := BodyStmt.scanCx c) w selected atQ act body enter prev expr checked state caller
+  apply facts.lookups _ _ (Nat.lt_of_succ_lt_succ path.guardDepth) seen
+  · change c.unit < c.st.units.size
+    rw [state]; exact home
+  · change c.st.opaqueTys = []
+    rw [state]; exact clear
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
