@@ -42,7 +42,7 @@ theorem body (run : ValueRun d b e want z) :
     obtain ⟨_,_,hit,rest⟩ := bindRun run
     exact ⟨_,_,hit,(Pass.Safe.progress (b := true) (by checker_effect) rest).during⟩
 
-theorem finish {k} (run : ValueRun d b e want z)
+theorem finish {k : Focus} (run : ValueRun d b e want z)
     (body : (Check.exprBodyAt d e want).run b = .ok (v,a))
     (h : State k a) (clear : k.clear e.sp) : State k z := by
   obtain ⟨_,run | run⟩ := run

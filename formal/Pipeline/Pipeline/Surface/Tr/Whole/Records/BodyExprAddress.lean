@@ -46,7 +46,7 @@ theorem syntheticFallback {v : Visit} {sp : Span}
     cases Option.some.inj (same.symm.trans hit)
     have off : Good (⟨addr,localMode v.job q.key⟩ : Focus) q.item.body :=
       .inl fun on => False.elim (Option.some_ne_none _ (keyed.symm.trans on.2))
-    have body : Slots.Safe ⟨addr,localMode v.job q.key⟩ (checkBlock q.sig q.item) := by
+    have body : Slots.Safe (⟨addr,localMode v.job q.key⟩ : Focus) (checkBlock q.sig q.item) := by
       unfold checkBlock
       split
       · exact Slots.Safe.stepBlock _ _ off

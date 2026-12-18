@@ -34,6 +34,31 @@ structure ResolutionWrite (v : Visit) (q : Block) (site : NameSite) : Prop where
   created : ∃ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) ∧
     z.monoRes.get? (q.key,site) ≠ none
 
+/-- Every new specialized name belongs to a resolution occurrence in
+this block. The checker may also inspect declarations, but their home
+scope cannot write to the current specialization. -/
+theorem ResolutionWrite.occurrence {u : Nat} {sp : Span}
+    (write : ResolutionWrite v q (u,sp.lo,sp.hi)) :
+    q.start.cur = u ∧ ¬ ByRole.Apart sp (bodySites q.item) .resolution := by
+  let a : Address := ⟨u,some q.key,sp,none,none⟩
+  let k : FocusAt true := ⟨a,localMode v.job q.key⟩
+  have initial : State k q.start := by
+    refine ⟨Tables.inactive _ (fun _ h => nomatch h.2),write.mode,?_,.free,fun _ h => nomatch h⟩
+    intro key eq
+    cases Option.some.inj (show some q.key = some key from eq)
+    exact write.empty
+  obtain ⟨z,run,created⟩ := write.created
+  have needed : ¬ Good k q.item.body := by
+    intro away
+    have saved := (Safe.checkBlock away initial run).1.protectedSite
+    exact created (saved q.key rfl)
+  constructor
+  · apply Classical.byContradiction
+    intro bad
+    apply needed
+    exact .inl fun live => (bad ((congrArg Mode.cur write.mode).trans live.1)).elim
+  · exact fun apart => needed (.inl fun _ => ⟨checkDepth - 1,apart⟩)
+
 theorem ResolutionWrite.source (write : ResolutionWrite v q site)
     (line : Line st v) (hit : blockAt v = some q) :
     q.start.cur < st.units.size ∧ q.item ∈ sourceFns st q.start.cur := by

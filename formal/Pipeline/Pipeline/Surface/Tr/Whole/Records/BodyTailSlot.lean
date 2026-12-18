@@ -50,7 +50,7 @@ theorem Prefix.keep (pre : Prefix d act a b ss) (site : Inside d r act a tail x 
   | next head _ ih =>
     rw [suffixCons] at room
     obtain ⟨front,rest⟩ := room.split growsStmt site.costSuffix
-    obtain ⟨prior,flag⟩ := afterHead (child.stmt fun _ => front.none growsStmt) h head
+    obtain ⟨prior,flag⟩ := afterHead (child.stmt (k := focus mode x.sp) (d := n) fun _ => front.none growsStmt) h head
     cases trace with
     | cons run _ more =>
       rw [head] at run

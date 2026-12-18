@@ -97,7 +97,7 @@ private def Finish (acc : Acc) (t : Check.Ty) (f : M (ForInStep Acc)) :=
 
 private theorem finishStep {acc : Acc} {f : M (ForInStep Acc)}
     (index : ∀ {n}, Index.Good n acc → Index.Good n t → Index.Safe n f)
-    (eff : Pass.Safe f) (slots : ∀ {k}, Slots.Safe k f)
+    (eff : Pass.Safe f) (slots : ∀ {k : Focus}, Slots.Safe k f)
     (yielded : ∀ b a result, f.run b = .ok (result,a) → ∃ acc, result = .yield acc) :
     Finish acc t f := by
   intro b valid init good out a run

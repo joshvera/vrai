@@ -21,7 +21,7 @@ theorem Visits.progress (order : Visits b xs z) : Pass.Progress true b z := by
   | short step _ ih => exact step.frame.progress.trans ih
   | value run _ dest _ ih => exact (interval run dest).progress.trans ih
 
-theorem Visits.safe {k} (order : Visits b xs z) (ok : Good k xs) : State k b → State k z := by
+theorem Visits.safe {k : Focus} (order : Visits b xs z) (ok : Good k xs) : State k b → State k z := by
   induction order with
   | nil => exact id
   | short step _ ih => exact ih (fun _ mem => ok _ (.tail _ mem)) ∘ step.frame.safe
@@ -77,8 +77,8 @@ private theorem region {full : Bool} {ls rs : List Row} {u : St}
     (eq : inputs rows base = ls ++ (name,some e) :: rs)
     (valid : Index.State (Index.extent a) a)
     (pre : Pass.Progress true b a) (post : Pass.Progress true u z)
-    (before : ∀ {k m}, child k (head p ts m) → Good k ls → State k b → State k a)
-    (after : ∀ {k}, Good k rs → State k u → State k z) :
+    (before : ∀ {k : Focus} {m}, child k (head p ts m) → Good k ls → State k b → State k a)
+    (after : ∀ {k : Focus}, Good k rs → State k u → State k z) :
     Region c a u e true := by
   refine ⟨reg.registry,reg.ready,valid,pre.cur.trans reg.home,post.during.trans reg.tables,?_⟩
   intro y t site _
@@ -101,10 +101,10 @@ private theorem region {full : Bool} {ls rs : List Row} {u : St}
       obtain ⟨here,away⟩ := (cut m).2 items
       have clean : Good k (ls ++ rs) := by
         rintro ⟨id,v⟩ mem
-        refine ⟨trivial,?_⟩
+        refine ⟨by cases v <;> trivial,?_⟩
         rintro x rfl
         exact child.expr (d := m) fun _ => away _ mem
-      have prior := before (m := m) (fun _ => front.none (grow m))
+      have prior := before (k := k) (m := m) (fun _ => front.none (grow m))
         (fun x i => clean x (List.mem_append_left _ i)) h
       obtain ⟨held,snap⟩ := site.protect prior (pre.record.trans active) here
       exact ⟨after (fun x i => clean x (List.mem_append_right _ i)) held,snap⟩

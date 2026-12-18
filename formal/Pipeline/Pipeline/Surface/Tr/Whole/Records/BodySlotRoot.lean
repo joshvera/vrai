@@ -38,7 +38,8 @@ theorem State.capture (h : State k s)
   · exact ⟨names.symm ▸ h.names,consts.symm ▸ h.consts,structs.symm ▸ h.structs,
       types.symm ▸ h.types,impls.symm ▸ h.impls,builtin.symm ▸ h.builtin,
       model.symm ▸ h.model,specs.symm ▸ h.specs,calls.symm ▸ h.calls,units.symm ▸ h.files⟩
-  · simp only [Focus.expect,Address.stored,Address.value,clash]
+  · change (k.expect (k.key.value t)).key.stored t
+    simp only [Focus.expect,Address.stored,Address.value,clash]
     cases eq : k.key.owner
     · rfl
     · exact ⟨rfl,h.clear _ eq⟩

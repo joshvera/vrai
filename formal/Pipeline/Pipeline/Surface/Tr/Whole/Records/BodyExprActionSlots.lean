@@ -120,7 +120,7 @@ private theorem savePrefix {act : Bool} {stmt a ret}
   intro mode z out trace h active room
   rw [suffixCons] at room
   obtain ⟨first,rest⟩ := room.split growsStmt later.1
-  obtain ⟨prior,record⟩ := afterHead (child.stmt fun _ => first.none growsStmt) h head
+  obtain ⟨prior,record⟩ := afterHead (by exact child.stmt (d := n) fun _ => first.none growsStmt) h head
   have flag := record.trans active
   cases trace with
   | cons run _ more =>

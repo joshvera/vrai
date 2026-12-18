@@ -3519,7 +3519,7 @@ theorem modelCallable {e : SExpr} {what : String} (ok : Passive pol) (src : Good
     intro _ _
     split
     · apply Walks.bind (supportedGenerics ok ranges checkDepth (Nat.le_refl _) j base ts _
-        good.takeExprKind_genericPath)
+        good.takeExprKind_genericPath.2)
       intro ty
       split
       · apply Walks.bind (mono _)

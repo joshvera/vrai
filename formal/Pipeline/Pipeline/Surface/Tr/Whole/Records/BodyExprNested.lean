@@ -133,7 +133,7 @@ theorem Nested.field {f} (p : Nested d b e none x u) :
   obtain ⟨saved,recorded⟩ := p.keep h active (room.split (p.cost n) growsAdd).1 run
   cases last with
   | stored _ _ eq => exact ⟨eq.symm ▸ saved,recorded⟩
-  | derived _ _ write => exact ⟨(Safe.noteRes _ _ saved write).1,recorded⟩
+  | derived _ _ write => exact ⟨(Safe.noteRes _ _ (by trivial) saved write).1,recorded⟩
 
 theorem unaryEnd {op} (visit : op = UnaryOp.neg → ∀ i, e.k ≠ .int i)
     (body : (Check.exprBodyAt (d+1) (.mk (.unary op e) sp) w).run b = .ok (v,z)) :
@@ -203,7 +203,7 @@ theorem Nested.letTail {stmt p tail}
     have initial := (Safe.enter h enter).1
     have flag : s.record = true := by cases enter; exact active
     obtain ⟨prior,record⟩ := afterHead (act := false)
-      (child.stmt fun _ => first.none growsStmt) initial head
+      (by exact child.stmt (d := n) fun _ => first.none growsStmt) initial head
     obtain ⟨_,_,checked,exit⟩ := letTailRun enter head body
     obtain ⟨saved,snap⟩ := slot.keep prior (record.trans flag) rest checked
     exact ⟨(Safe.leave saved exit).1,snap⟩
@@ -245,7 +245,7 @@ theorem During.rangeContainer {lo hi incl p} (full : Bool)
   split at more
   · obtain ⟨_,_,element,last⟩ := bindRun more
     cases last
-    exact ⟨((Slots.step d).exprAt _ _ (child.expr fun _ => left.none growsVisit) saved element).1,snap⟩
+    exact ⟨((Slots.step d).exprAt _ _ (by exact child.expr (d := n) fun _ => left.none growsVisit) saved element).1,snap⟩
   · obtain ⟨_,_,_,bad⟩ := bindRun more
     contradiction
 
@@ -275,7 +275,7 @@ theorem During.bitProbe {post : St} (full : Bool) (literal : Check.literalSet r 
   simp only [bits,↓reduceIte,pure_bind] at rest
   obtain ⟨_,_,last,done⟩ := bindRun rest
   cases done
-  exact ⟨((Slots.step (d+1)).exprAt _ _ (child.expr fun _ => right.none growsVisit)
+  exact ⟨((Slots.step (d+1)).exprAt _ _ (by exact child.expr (d := n) fun _ => right.none growsVisit)
     saved last).1,snap⟩
 
 theorem Nested.bitProbe (literal : Check.literalSet r = true)
@@ -347,7 +347,7 @@ theorem ArithPrefix.preserve {j ty m} (p : ArithPrefix op x e)
       cases tree with
       | leaf atomic => exact False.elim (atomic (ArithPrefix.left prev).same)
       | branch tree run =>
-        exact ((Slots.step d).exprAt _ _ (child.expr fun _ => right.none growsVisit)
+        exact ((Slots.step d).exprAt _ _ (by exact child.expr (d := n) fun _ => right.none growsVisit)
           (ih tree left) run).1
 
 private theorem retainPrefix {x} (full : Bool) (p : ArithPrefix op x l)
@@ -364,7 +364,7 @@ private theorem retainPrefix {x} (full : Bool) (p : ArithPrefix op x l)
   intro n m y a h active room body
   obtain ⟨left,right⟩ := Room.split room (p.cost n) growsVisit
   obtain ⟨z,hint,v,prev,run⟩ := preserve h left body
-  have saved := ((Slots.step d).exprAt _ _ (child.expr fun _ => right.none growsVisit) prev run).1
+  have saved := ((Slots.step d).exprAt _ _ (by exact child.expr (d := n) fun _ => right.none growsVisit) prev run).1
   have empty : (focus m x.sp).key.value b = none := by
     have read := h.stored
     simp only [focus,Address.stored,Address.value] at read ⊢
@@ -430,7 +430,7 @@ theorem ArithPrefix.boolean {j m} (p : ArithPrefix op x e)
       cases tree with
       | leaf atomic => exact False.elim (notBoolLeaf flat (ArithPrefix.left prev).same atomic)
       | branch _ tree run =>
-        exact ((Slots.step d).exprAt _ _ (child.expr fun _ => right.none growsVisit)
+        exact ((Slots.step d).exprAt _ _ (by exact child.expr (d := n) fun _ => right.none growsVisit)
           (ih tree left) run).1
 
 theorem During.boolean {x} (full : Bool) (flat : op = .and ∨ op = .or)
@@ -507,7 +507,7 @@ theorem During.sibling {post : St} (full : Bool) (kind : UsesPair op l w) (order
     (fun n => Cost.seq growsVisit (slot.cost n))
   intro n m val out h active room body
   obtain ⟨left,right⟩ := Room.split room growsVisit (slot.cost n)
-  have prior := ((Slots.step (d+2)).exprAt _ _ (child.expr fun _ => left.none growsVisit) h lhs).1
+  have prior := ((Slots.step (d+2)).exprAt _ _ (by exact child.expr (d := n) fun _ => left.none growsVisit) h lhs).1
   have flag := (((Pass.step (d+2)).exprAt _ _).run (b := true) lhs).record.trans active
   obtain ⟨saved,snap⟩ := slot.keep prior flag right inner
   obtain ⟨_,_,_,pair,last⟩ := pairBody kind body
@@ -610,7 +610,7 @@ private theorem onLeft {kind : ExprKind}
   obtain ⟨_,_,_,_,first,last⟩ := children body
   obtain ⟨left,right⟩ := Room.split room (p.cost n) growsVisit
   obtain ⟨saved,recorded⟩ := p.keep h active left first
-  exact ⟨((Slots.step d).exprAt _ _ (child.expr fun _ => right.none growsVisit) saved last).1,
+  exact ⟨((Slots.step d).exprAt _ _ (by exact child.expr (d := n) fun _ => right.none growsVisit) saved last).1,
     recorded⟩
 
 private theorem onRight {kind : ExprKind}
@@ -626,7 +626,7 @@ private theorem onRight {kind : ExprKind}
   intro n m y z h active room body
   obtain ⟨_,_,_,first,last⟩ := children body
   obtain ⟨left,right⟩ := Room.split room growsVisit (p.cost n)
-  have prior := ((Slots.step d).exprAt _ _ (child.expr fun _ => left.none growsVisit) h first).1
+  have prior := ((Slots.step d).exprAt _ _ (by exact child.expr (d := n) fun _ => left.none growsVisit) h first).1
   have flag := (((Pass.step d).exprAt _ _).run (b := true) first).record.trans active
   exact p.keep prior flag right last
 
@@ -721,7 +721,7 @@ private theorem elementKeep {xs ws i j vs m} (pos : Element d b xs ws i a e t j)
       rw [run] at first
       cases first
       obtain ⟨one,more⟩ := room.split growsVisit (elementCost pos p n)
-      exact ih p rest ((Slots.step d).exprAt _ _ (child.expr fun _ => one.none growsVisit) h run).1
+      exact ih p rest ((Slots.step d).exprAt _ _ (by exact child.expr (d := n) fun _ => one.none growsVisit) h run).1
         ((((Pass.step d).exprAt _ _).run (b := true) run).record.trans active) more
 
 theorem Nested.item {xs i j} (p : Nested d a e t x u)

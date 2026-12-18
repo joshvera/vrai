@@ -30,7 +30,7 @@ theorem Region.reverse (reg : Region c b z e full) (pair : Pair l r e)
     | succ m =>
       rw [pair.walks] at room
       obtain ⟨focus,away⟩ := (room.split growsAdd (cost m)).2.split (site.cost m) growsVisit
-      have pre := first.safe (child.expr (d := m) fun _ => away.none growsVisit) h
+      have pre := first.safe (child.expr (k := k) (d := m) fun _ => away.none growsVisit) h
       exact site.protect pre (first.progress.record.trans active) focus
   · refine ⟨reg.registry,reg.ready,reg.valid,reg.home,last.progress.during.trans reg.tables,?_⟩
     intro x u site _
@@ -59,7 +59,7 @@ theorem Region.afterContext {test} (reg : Region c b z e full)
 
 theorem Region.before {α} [Support α] {f : Check.M α} {out} (reg : Region c b z e full)
     (run : f.run a = .ok (out,z)) (effects : Pass.Safe f)
-    (slots : ∀ k, Slots.Safe k f) : Region c b a e full := by
+    (slots : ∀ k : Focus, Slots.Safe k f) : Region c b a e full := by
   refine ⟨reg.registry,reg.ready,reg.valid,reg.home,
     (effects.progress (b := true) run).during.trans reg.tables,?_⟩
   intro y u site proper

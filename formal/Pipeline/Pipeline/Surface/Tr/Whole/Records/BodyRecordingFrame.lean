@@ -229,7 +229,7 @@ theorem ordinaryClear {k : Focus} {m : St} {check : {α : Type} → M α → St 
   intro same
   obtain ⟨unit,lo,hi⟩ := (Prod.mk.inj same).imp_right Prod.mk.inj
   apply away _ (congr (congrArg Span.mk lo) hi)
-  rw [Focus.live,← mode,owner]
+  rw [Slots.FocusAt.live,← mode,owner]
   exact ⟨unit,ite_eq_right active⟩
 
 /-- This is the direct-write premise at one actual block. There is
