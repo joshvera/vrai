@@ -190,6 +190,36 @@ theorem Visit.conversionParts {dst}
   obtain ⟨_,_,last⟩ := BodyLimits.splitRun rest
   simpa only [hit,bne_iff_ne.mpr nat,↓reduceIte] using last
 
+/-- Reassemble the translator's conversion wrapper from its marked
+recursive call. Scalar Nat and nested conversions share the same
+destination proof and consume a single translation step. -/
+theorem Visit.converted {k dst}
+    (here : Visit rs d b (.mk k s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing k)
+    (frames : StructFrames st) (hit : c.wantAtRec c.unit s = some dst)
+    (inner : ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk k s) = .ok ⟨τ,a⟩) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk k s) τ := by
+  apply BodyExpr.readyOfValue
+  · rintro ⟨es,eq⟩
+    change k = .set es at eq
+    subst k
+    contradiction
+  obtain ⟨src,stored,_,layout,parts⟩ := here.conversionParts selected kind frames hit
+  obtain ⟨a,run⟩ := inner
+  change c.tyAtRec c.unit s = some src at stored
+  have fresh : (c.met != some (c.unit,s.lo,s.hi)) = true := by rw [here.path.unmarked]; rfl
+  rw [tr.eq_def]
+  simp only [hit,fresh,stored,↓reduceIte]
+  by_cases scalar : dst == .nat
+  · have eq := eq_of_beq scalar
+    subst dst
+    change some Ty.int = some τ at layout
+    cases layout
+    obtain ⟨z,ok⟩ := natField (c.temp "n") a
+    exact ⟨z,by simp [run,ok,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]⟩
+  obtain ⟨z,ok⟩ := parts.meet a
+  exact ⟨z,by simp only [run,scalar,Bool.false_eq_true,↓reduceIte,ok,Bind.bind,Except.bind]⟩
+
 /-- At an enclosing visit the effective source of a recorded
 conversion is eligible, even when the lookups use different tables. -/
 theorem Visit.convertible {t}

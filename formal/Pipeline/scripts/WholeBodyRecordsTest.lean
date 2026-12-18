@@ -1993,6 +1993,19 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
   rw [here.path.unmarked]
   rfl
 
+-- The scalar conversion of a field uses one translation step and
+-- recovers its integer layout from the destination.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e field s w raw mid result after fuel Γ c τ n}
+    (here : Visit rs d b (.mk (.field e field) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (hit : c.wantAtRec c.unit s = some .nat)
+    (inner : ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)}
+      (.mk (.field e field) s) = .ok ⟨τ,a⟩) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.field e field) s) τ :=
+  here.converted roots trivial frames hit inner
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3824,6 +3837,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.conversionPair, ``Visit.destination,
     ``Visit.conversionParts,
     ``ValuePath.unmarked,
+    ``natField, ``Visit.converted,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

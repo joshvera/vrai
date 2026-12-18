@@ -2618,6 +2618,15 @@ move and every ordinary value edge, including the extra temporary
 under a computed spread. A destination hit therefore starts the
 translator's marked recursive call at the first visit.
 
+## Checkpoint 237
+
+Given the marked recursive translation, `Visit.converted`
+provides both value and expected-layout translation one step up.
+It uses the recorded pair for nested `natMeet` and the same
+`natField` proof for scalar Nat as explicit and shorthand fields.
+The latter now share the proof instead of unfolding `toNat` twice.
+The marked recursive translation is still an open obligation.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
