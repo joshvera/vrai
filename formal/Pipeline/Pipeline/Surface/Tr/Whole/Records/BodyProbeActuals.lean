@@ -164,12 +164,18 @@ theorem ProbedValue.genericArgument
 
 /-- The root slot is distinct from both probe prefixes, even if a
 receiver has already been checked at its own span. -/
-theorem ProbedValue.root (input : ProbedValue c e) :
-    ∃ d a w z, ValueRun d a e w z ∧ a.cur = c.unit ∧ Pass.During z c.st ∧ Saved c z e.sp := by
-  obtain ⟨j,b,a,w,_,z,test,expr,_,reg⟩ := input
+theorem ProbedValue.rootSlot (input : ProbedValue c e) : RootRecording c e := by
+  obtain ⟨j,b,a,w,_,z,test,expr,good,reg⟩ := input
   obtain ⟨_,run⟩ := ValueRun.full expr
   have first := ((Pass.step j).actionCallAt _).progress (b := true) test
-  exact ⟨_,a,w,z,run,first.cur.trans reg.home,reg.tables,afterProbe test expr reg⟩
+  obtain ⟨le,prior,_⟩ := (Index.step j).actionCallAt _ (Index.Extent.refl _) reg.valid test
+  exact ⟨reg.registry,_,a,w,z,run,prior,Index.Bound.more le good,
+    first.cur.trans reg.home,reg.tables,afterProbe test expr reg⟩
+
+theorem ProbedValue.root (input : ProbedValue c e) :
+    ∃ d a w z, ValueRun d a e w z ∧ a.cur = c.unit ∧ Pass.During z c.st ∧ Saved c z e.sp := by
+  obtain ⟨_,_,_,_,run,_,_,home,tables,saved⟩ := input.rootSlot.visit
+  exact ⟨_,_,_,_,run,home,tables,saved⟩
 
 theorem ProbedValue.follow {pos recv child i j leaf err}
     (input : ProbedValue c x) (twice : Revisit x)
