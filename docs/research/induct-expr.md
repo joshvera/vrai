@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 58
+# F0019 expression induction, #440 checkpoint 59
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,21 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 59 derives the intrinsic type history from the slot retained
+after a check. `ExitSlot.typeAt` follows `expectedV` for ordinary and
+keyed writes. A separate coercion leaves the type slot unchanged. A
+nonnegative literal can replace it with `Nat` only when
+`narrowsToNat` holds for the intrinsic type. The proof recovers that
+type from `innerSlot`. A sibling going directly to `pairCheckedV` can
+use its inner slot without invoking `expectedV`.
+
+`SuffixSlot.exit` uses the shared committed expression slot at the
+post-check state and the same caller. `SuffixSlot.predicate` and
+`SuffixSlot.guardLet` recover that occurrence from a reached predicate
+tail or pattern guard, including after a statement prefix.
+`TypeHistory.ofSlots` leaves slot retention open for visits outside
+this coverage. There are 22 named obligations.
 
 Checkpoint 58 derives `VisitPath.owner` alongside the exclusion of
 model constants. The committed entry or reached statement frame
@@ -999,11 +1014,12 @@ a member remain pending there.
 path span, which can differ from the expression span. Ordinary writes
 replace the entry. Instance and synthetic writes keep an existing
 entry, so the proof uses absence of a conflict to recover its identity.
-`pathRecorded` still requires the owner and conflict check for
-instance writes, and agreement of that
-slot with the final effective read. `constReplay` still needs the write
-to survive `constTyAt`, as well as the value unit, bound owner and
-substitution-indexed cache for translating the constant.
+`VisitPath.bodyRecording` supplies the caller unit and active key.
+`pathRecorded` still requires conflict freedom for instance writes
+and agreement of the slot with the final effective read.
+`constReplay` still needs the write to survive `constTyAt`, as well
+as the value unit, bound owner and substitution-indexed cache for
+translating the constant.
 
 `VisitPath.noModelConst` rules out a direct atom resolution in a selected
 callable. The separate `atomTerm` lemma constructs a literal at its base
@@ -1032,13 +1048,12 @@ synthetic recording uses `monoTy`. On a disagreement it keeps the old
 type and flags `monoClash`. The new `siteNoClash` proof excludes a
 conflict at the selected key in the final state.
 
-The open `typeHistory` obligation replaces `layoutRecording`. It must
-identify the keyed owner at the inner write, carry any
-conflict forward, and relate the active slot to the final effective
-lookup, including under range substitution. It allows a change to Nat
-when `narrowsToNat` permits one. This is a stronger history requirement
-than layout equality alone. Neither persistence nor lookup stability
-follows just from `innerSlot`.
+`VisitPath.innerRecording` supplies the caller unit and active key.
+Outside the covered statement slots, `typeHistory` must still show
+conflict freedom for keyed writes and agreement with the final effective
+lookup, including under range substitution. `ExitSlot.typeAt` accounts
+for literal narrowing between the inner write and the end of the check.
+Neither persistence nor lookup stability follows just from `innerSlot`.
 
 * `TypeHistory.layouts` derives `LayoutRecording` because narrowing
   preserves the layout. `finishRead` also uses `siteLayout`. On a direct

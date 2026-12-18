@@ -6,6 +6,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoots
 import Pipeline.Surface.Tr.Whole.Records.BodyExprElements
 import Pipeline.Surface.Tr.Whole.Records.BodyExprOperands
 import Pipeline.Surface.Tr.Whole.Records.BodyExprWrites
+import Pipeline.Surface.Tr.Whole.Records.BodySlot
 
 /-! F0019, #440. Selected expression positions and their target scopes. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
@@ -484,7 +485,7 @@ inductive RootSite (rs : BodyLimits.RequestRoots st) (r : BodyLimits.Root) (b : 
   | firstLet {x p s rest tail t} (body : r.fn.body = .mk (.let_ p none x s :: rest) tail t) :
       RootSite rs r b false (checkDepth-1) b x none 997
 
-private theorem rootSuffix (entry : Entry rs step r b c (.graph g model)) {ss e s}
+private theorem rootSuffix {source} (entry : Entry rs step r b c source) {ss e s}
     (body : r.fn.body = .mk ss e s) :
     if step then ∃ a, (BodyStmt.steps (checkDepth-1) rs.state ss e).run b = .ok ((),a)
     else ∃ a v, (BodyStmt.values (checkDepth-1) (some .bool) ss e).run b = .ok (v,a) := by
@@ -505,6 +506,52 @@ private theorem rootSuffix (entry : Entry rs step r b c (.graph g model)) {ss e 
     rw [entered] at first
     cases first
     exact ⟨_,loop⟩
+
+/-- A successful expression check at a slot covered by the statement
+suffix theorem. The witness uses the post-expectedV state, before
+binding the pattern or continuing with the next statement. -/
+def SuffixSlot (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat)
+    (b : St) (x : SExpr) (w : Option Check.Ty) : Prop :=
+  ∃ y z, (Check.exprAt d x w).run b = .ok (y,z) ∧
+    ∃ tail act i s xs k Γ, BodyStmt.StmtPath rs tail act i s xs k Γ c ∧
+      BodyStmt.SlotInSuffix x z (if act then rs.state else .bool) tail act i s xs
+
+private theorem suffixRun {tail xs n}
+    (path : BodyStmt.StmtPath rs tail step d b xs n Γ c) :
+    if step then ∃ a, (BodyStmt.steps d rs.state xs tail).run b = .ok ((),a)
+    else ∃ a v, (BodyStmt.values d (some .bool) xs tail).run b = .ok (v,a) := by
+  induction path with
+  | root entry body => exact rootSuffix entry body
+  | suffix _ head _ ih =>
+    cases step <;> simp only [Bool.false_eq_true,↓reduceIte] at head ih ⊢
+    · obtain ⟨_,_,run⟩ := ih
+      obtain ⟨_,first,rest⟩ := BodyStmt.valuesCons run
+      rw [head] at first
+      cases first
+      exact ⟨_,_,rest⟩
+    · obtain ⟨_,run⟩ := ih
+      obtain ⟨_,first,rest⟩ := BodyStmt.stepsCons run
+      rw [head] at first
+      cases first
+      exact ⟨_,rest⟩
+
+/-- Predicate tails retain their actual check after any binding prefix. -/
+theorem SuffixSlot.predicate {n}
+    (site : BodyStmt.StmtReached rs false d b [] x n Γ c) :
+    SuffixSlot rs c d b x (some .bool) := by
+  obtain ⟨_,_,run⟩ := suffixRun site.path
+  simp only [BodyStmt.values,List.forIn_nil,pure_bind] at run
+  exact ⟨_,_,run,_,_,_,_,_,_,_,site.path,.result rfl run⟩
+
+/-- The guard's scrutinee is recorded before the pattern extends the scope. -/
+theorem SuffixSlot.guardLet {p s ss tail n}
+    (site : BodyStmt.StmtReached rs true (d+1) b (.requireLet p x s :: ss) tail n Γ c) :
+    SuffixSlot rs c d b x none := by
+  obtain ⟨_,run⟩ := suffixRun site.path
+  obtain ⟨_,head,_⟩ := BodyStmt.stepsCons run
+  rw [Check.stepStmtAt] at head
+  obtain ⟨_,_,rhs,_⟩ := bindRun head
+  exact ⟨_,_,rhs,_,_,_,_,_,_,_,site.path,.matching rhs⟩
 
 theorem rootTrace (entry : Entry rs step r b c (.graph g model))
     (pos : RootSite rs r b step d u x w fuel) :

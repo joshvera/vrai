@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprVisitContext
+import Pipeline.Surface.Tr.Whole.Records.BodySlotCommitted
 import Pipeline.Surface.Tr.Whole.Records.BodyExprVisitTables
 import Pipeline.Surface.Tr.Whole.Records.BodyExprPattern
 import Pipeline.Surface.Tr.Whole.Records.BodyExprScan
@@ -438,6 +439,42 @@ theorem VisitPath.innerRecording (path : ValuePath rs cx (i+2) before e want n)
     (after.record = true ∧ after.cur = cx.unit) ∧ after.within = some cx.key :=
   ⟨((path.facts selected).advance (((BodyHistory.Pass.step _).exprInnerAt _ _).progress inner)).recording,
     (innerPreserves inner).2.2.1.trans path.owner⟩
+
+section
+open BodyStmt.TypeWrite (Survives)
+variable {b a : St} {x : SExpr} {w : Option Check.Ty} {c : Cx}
+
+theorem SuffixSlot.exit (selected : BodyLimits.roots st = .ok rs)
+    (scan : BodyLimits.scan st = .ok ())
+    (path : ValuePath rs c (d+2) b x w n)
+    (inner : (Check.exprInnerAt (d+1) x w).run b = .ok (v,a))
+    (covered : SuffixSlot rs c (d+2) b x w) : ExitSlot c a x v w := by
+  obtain ⟨_,_,checked⟩ := path.checkedModel
+  obtain ⟨h⟩ := BodyHistory.checkedHistory checked
+  obtain ⟨y,z,run,_,_,_,_,_,_,_,site,slot⟩ := covered
+  obtain ⟨_,_,_,_,req,pick,atBlock,occ,ctx⟩ := site.slot h selected slot
+  have keep : Survives c z x.sp := by
+    change Survives (BodyStmt.caller c) z x.sp
+    rw [ctx]
+    exact (BodyHistory.committedExpressionSlot h selected scan req pick atBlock occ).2
+  rw [Check.exprAt,StateT.run_bind,inner,BodyHistory.okBind] at run
+  exact .inr ⟨y,z,run,fun mode => (keep.1 mode).2,keep.2⟩
+
+/-- Only visits outside the statement slot theorem need separate
+persistence arguments. Both exits use the same narrowing proof. -/
+theorem TypeHistory.ofSlots (selected : BodyLimits.roots st = .ok rs)
+    (scan : BodyLimits.scan st = .ok ())
+    (other : ∀ {i b e w n raw u}, ValuePath rs c (i+2) b e w n →
+      (Check.exprInnerAt (i+1) e w).run b = .ok (raw,u) →
+      ¬ SuffixSlot rs c (i+2) b e w → ExitSlot c u e raw w) : TypeHistory rs c := by
+  intro i b e w n raw u path inner
+  have exit : ExitSlot c u e raw w := by
+    by_cases covered : SuffixSlot rs c (i+2) b e w
+    · exact covered.exit selected scan path inner
+    · exact other path inner covered
+  exact exit.typeAt (path.innerRecording selected inner) (innerSlot inner)
+
+end
 
 theorem TypeHistory.unhinted (history : TypeHistory rs cx)
     (selected : BodyLimits.roots st = .ok rs) (budget : PathBudget rs cx)

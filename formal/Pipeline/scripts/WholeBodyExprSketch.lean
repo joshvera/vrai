@@ -35,7 +35,10 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   have go := atScope c Γ
   have rawLayout := (reached.finish.layout st Front.layDepth).symm.trans reached.layout
   have histories : ∀ scope, TypeHistory rs scope := by
-    sorry -- [typeHistory] conflict persistence and slot stability through narrowing and substitution
+    intro scope
+    apply TypeHistory.ofSlots reached.selected reached.scan
+    intro i start x hint fuel raw recorded path inner outside
+    sorry -- [typeHistory] slot persistence outside statement suffixes, including substitution and pair siblings
   have history : TypeHistory rs c := histories c
   have recording : LayoutRecording rs c := history.layouts reached.selected budget
   have read : RecordedLayout c s target := reached.directRead recording rawLayout

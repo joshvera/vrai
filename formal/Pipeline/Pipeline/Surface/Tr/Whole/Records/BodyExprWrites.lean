@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprArithmetic
 import Pipeline.Surface.Tr.Whole.Records.BodyExprOperands
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtTypes
 
 /-! F0019, #440. Intrinsic type writes and their effective reads. Writes at
 other spans preserve flattened intermediates, including ordinary fallbacks. -/
@@ -66,6 +67,102 @@ def TypeAt (c : Cx) (sp : Span) (s : St) : Prop :=
           else s.tyAt.get? (c.unit,sp.lo,sp.hi)) = some t →
     c.tyAtRec c.unit sp = some t ∨
     (Check.narrowsToNat t .nat = true ∧ c.tyAtRec c.unit sp = some .nat)
+
+section
+open BodyStmt.TypeWrite (slot Clean)
+
+/-- The slot after the last write at this occurrence. The active key
+comes from the visit, including when the expression bypasses expectedV. -/
+def RetainedSlot (c : Cx) (s : St) (sp : Span) : Prop :=
+  ((s.inMono || s.synthetic) = true →
+    s.monoClash.contains (c.key,s.cur,sp.lo,sp.hi) = false) ∧
+  c.tyAtRec c.unit sp = slot s c.key sp
+
+/-- The inner slot can survive directly (including a pairCheckedV
+sibling), or the expected-value check can supply the surviving slot. -/
+def ExitSlot (c : Cx) (s : St) (x : SExpr) (v : V) (w : Option Check.Ty) : Prop :=
+  RetainedSlot c s x.sp ∨ ∃ y z, (Check.expectedV x v w).run s = .ok (y,z) ∧ RetainedSlot c z x.sp
+
+private theorem intrinsicRead
+    (recOn : b.record = true) (unit : b.cur = c.unit)
+    (write : SlotWritten b x.sp v.ty)
+    (obs : Clean b c.key x.sp ∧
+    (c.tyAtRec c.unit x.sp = slot b c.key x.sp ∨
+      Check.narrowsToNat v.ty .nat = true ∧ c.tyAtRec c.unit x.sp = some .nat)) :
+    TypeAt c x.sp b := by
+  obtain ⟨clean,read⟩ := obs
+  specialize write recOn
+  unfold TypeAt
+  rw [← unit]
+  constructor
+  · intro mode bad
+    rw [(clean mode).2] at bad
+    contradiction
+  · intro t hit
+    change slot b c.key x.sp = some t at hit
+    rw [unit]
+    rcases read with same | narrowed
+    · exact .inl (same.trans hit)
+    have raw : slot b c.key x.sp = some v.ty := by
+      unfold slot
+      split
+      · rename_i mode
+        rw [ite_eq_left mode] at write
+        exact write _ (clean mode).1 (clean mode).2
+      · rename_i mode
+        rwa [ite_eq_right mode] at write
+    cases Option.some.inj (hit.symm.trans raw)
+    exact .inr narrowed
+
+set_option maxHeartbeats 1500000 in
+private theorem expectedSlot {t : Check.Ty}
+    (owner : b.within = some c.key)
+    (ok : Check.compatible v.ty t = true)
+    (run : (Check.expectedV x v (some t)).run b = .ok (y,z))
+    (keep : RetainedSlot c z x.sp) :
+    Clean b c.key x.sp ∧
+    (c.tyAtRec c.unit x.sp = slot b c.key x.sp ∨
+      Check.narrowsToNat v.ty .nat = true ∧ c.tyAtRec c.unit x.sp = some .nat) := by
+  simp only [Check.expectedV,ok,Bool.not_true,Bool.false_and,Bool.false_eq_true,↓reduceIte] at run
+  simp only [Check.expectTy,ok,↓reduceIte,pure_bind] at run
+  split at run <;> split at run <;> (try split at run)
+  all_goals try solve | cases run
+  all_goals
+    obtain ⟨_,_,get,final⟩ := bindRun run
+    cases get
+    clear run
+    repeat' first | cases final | split at final
+  all_goals try exact ⟨fun mode => ⟨owner,keep.1 mode⟩,.inl keep.2⟩
+  all_goals
+    have lit : (Check.narrowsToNat v.ty t && (v.lit.map fun n => decide (n ≥ 0)).getD false) = true :=
+      by assumption
+    have narrow := (Bool.and_eq_true_iff.mp lit).1
+    have target := eq_of_beq (Bool.and_eq_true_iff.mp narrow).2
+    subst t
+    have clean : Clean b c.key x.sp := fun mode => ⟨owner,keep.1 mode⟩
+    refine ⟨clean,.inr ⟨narrow,keep.2.trans ?_⟩⟩
+    unfold slot
+    split
+    all_goals simp_all [Clean,Std.HashMap.get?_eq_getElem?]
+
+/-- Recover the intrinsic observation from the surviving slot. Coercions
+normally write a separate destination. Only literal narrowing can change
+the recorded type, and the old type then comes from the inner check. -/
+theorem ExitSlot.typeAt
+    (exit : ExitSlot c b x v w)
+    (recording : (b.record = true ∧ b.cur = c.unit) ∧ b.within = some c.key)
+    (write : SlotWritten b x.sp v.ty) : TypeAt c x.sp b := by
+  obtain ⟨⟨recOn,unit⟩,owner⟩ := recording
+  apply intrinsicRead recOn unit write
+  rcases exit with keep | ⟨y,z,run,keep⟩
+  · exact ⟨fun mode => ⟨owner,keep.1 mode⟩,.inl keep.2⟩
+  cases w with
+  | none =>
+    cases run
+    exact ⟨fun mode => ⟨owner,keep.1 mode⟩,.inl keep.2⟩
+  | some t => exact expectedSlot owner ((expectedResult run).1 t rfl) run keep
+
+end
 
 theorem TypeAt.read (history : TypeAt c sp z)
     (recording : (z.record = true ∧ z.cur = c.unit) ∧ z.within = some c.key)
