@@ -1121,6 +1121,31 @@ theorem endpointRecordInputs {g m c key d b z v p ts left x mid base s f loc}
     (seen.recordInput (name := default) (.tail _ (.tail _ (.head _)))).checked,
     seen.shorthand hc (.tail _ (.head _)) clean⟩
 
+open _root_.Surface in
+/-- The first domain and filter survive a later type domain and
+projection. Source order places the projection before the filter. -/
+theorem endpointComprehension {c key d b z v seq x first a second te loc keep project s f outer}
+    (run : EndpointRun c key (.mk (.method (.mk (BinderVisit.collect seq project
+      [.mk first (.in_ x) a,.mk second (.type te) loc] (some keep)) s) f []) outer) d b z v) :
+    CheckedValue c x ∧ CheckedValue c keep ∧ CheckedValue c project := by
+  obtain ⟨domains,value,filter⟩ := BinderVisit.collection (seq := seq) (s := s)
+    (bs := [.mk first (.in_ x) a,.mk second (.type te) loc]) (e := project) (g := some keep)
+  have seen := run.value.method
+  exact ⟨EndpointValue.checked (seen.binderPart (domains (.head _))),
+    EndpointValue.checked (seen.binderPart (filter _ rfl)),EndpointValue.checked (seen.binderPart value)⟩
+
+open _root_.Surface in
+/-- A sequence element and quantified block tail both survive the
+closing scope, even though the scan skips the sequence node. -/
+theorem endpointSum {c key d b z v x y pat dom loc result blk s}
+    (run : EndpointRun c key (.mk (.quant .sum [.mk pat (.in_ (.mk (.seq [x,y]) dom)) loc]
+      (.mk [] result blk)) s) d b z v) : CheckedValue c y ∧ CheckedValue c result := by
+  obtain ⟨domains,block⟩ := BinderVisit.quantified (q := .sum) (s := s)
+    (bs := [.mk pat (.in_ (.mk (.seq [x,y]) dom)) loc]) (body := .mk [] result blk)
+  have input : EndpointValue c _ := run.value.binderPart (domains (.head _))
+  obtain ⟨tail,_⟩ := run.value.binderPart block
+  exact ⟨(input.element .seq (.tail _ (.head _))).checked,tail.checked⟩
+
 /-- Scanning a range length skips the range node itself. The checker still
 records the receiver range and both integer operands. -/
 theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
@@ -1332,7 +1357,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``EndpointValue.freeAt, ``EndpointValue.pathRead, ``EndpointValue.pathComplete,
     ``endpointReceiverConstant, ``RecordVisit.Visits.trail, ``EndpointValue.recordInput,
     ``EndpointValue.shorthand, ``EndpointValue.recordGap, ``EndpointValue.recordPath,
-    ``endpointRecordInputs,
+    ``endpointRecordInputs, ``BinderVisit.Passage.enter, ``BinderVisit.Passage.leave,
+    ``BinderVisit.Visits.trail, ``EndpointValue.binderPart, ``EndpointValue.binderPath,
+    ``endpointComprehension, ``endpointSum,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
