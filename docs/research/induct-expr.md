@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 314
+# F0019 expression induction, #440 checkpoint 315
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 315, Boolean getter bodies in both inline paths
+
+`GetterInline.tailRoom` extracts the block and tail steps from a
+successful empty-statement scan. `GetterSite.inlineTerm` now uses
+that bound for ordinary calls and recursive retries when the tail
+is a Boolean literal, the declared layout is Boolean and the callee
+has no recorded destination at the tail. The callee lookup uses its
+own key and unit, including on a cross-unit ordinary call.
+
+Other bodies, retries triggered inside a body and receivers outside
+`ReplayOperand` remain in `derivedField`. The gate verifies 1,069
+expression axiom reports. There are 14 named obligations.
 
 ### Checkpoint 314, receiver bindings for statement-free getters
 
