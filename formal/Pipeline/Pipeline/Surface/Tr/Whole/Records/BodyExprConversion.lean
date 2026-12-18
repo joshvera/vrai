@@ -4800,6 +4800,11 @@ theorem installedCall {p : _root_.Surface.Path} {sp args elem}
     (valid : Index.State (Index.extent b) b) :
     (∃ key, (Check.qualify p).run b = .ok (key,b) ∧ b.callables.contains key = false ∧
         ColdAlias b p ∧ ¬ Index.Good (Index.extent b) v.ty ∧
+        (∃ hit next, (Check.resolveCtorAt d p none).run b = .ok (hit,next) ∧
+          Index.Good (Index.extent next) v.ty ∧
+          ((next.callables.contains key = true → hit = none) → ∀ y,
+            (Check.callExprAt (d+1) (.mk (.path p) sp) args (some (.option y)) s).run next =
+              .ok (v,z))) ∧
         ∀ i xid, Check.scopedPath.go b b.cur p.segments = (i,[xid]) → xid.text ≠ "Some") ∨
     (Index.Good (Index.extent b) v.ty ∧ ∀ elem',
       (Check.callExprAt (d+1) (.mk (.path p) sp) args (some (.option elem')) s).run b =
@@ -4811,6 +4816,7 @@ theorem installedCall {p : _root_.Surface.Path} {sp args elem}
       rw [eq,Check.needsCoerce.eq_def,beq_self_eq_true] at need
       contradiction
     exact optionCallRun run other (some y) (by intro h; contradiction)
+  have original := run
   rw [Check.callExprAt.eq_def] at run
   dsimp only [_root_.Surface.Expr.k] at run
   obtain ⟨_,_,unit,rest⟩ := bindRun run
@@ -4852,16 +4858,23 @@ theorem installedCall {p : _root_.Surface.Path} {sp args elem}
     have bare := optionLookup pick diff
     by_cases good : Index.Good (Index.extent b) v.ty
     · exact .inr ⟨good,replay⟩
-    have changed : next ≠ b := by
-      rintro rfl
+    have indexed : Index.Good (Index.extent next) v.ty := by
       cases hit with
       | none =>
-        have absent : next.callables.get? key = none := by
-          rw [Std.HashMap.contains_eq_isSome_getElem?] at found
-          rw [Std.HashMap.get?_eq_getElem?]
-          simpa using found
-        simp only [StateT.run_bind,StateT.run_get,pure_bind,absent] at tail
-        contradiction
+        have state := ((Index.step d).resolveCtorAt _ _ Index.Good.none
+          (Index.Extent.refl _) valid bare).2.1
+        obtain ⟨_,_,read,tail⟩ := bindRun tail
+        cases read
+        split at tail <;> try contradiction
+        rename_i ps ret sig
+        obtain ⟨_,_,_,refs⟩ := bindRun tail
+        obtain ⟨_,_,_,note⟩ := bindRun refs
+        obtain ⟨_,_,_,out⟩ := bindRun note
+        obtain ⟨_,_,read,done⟩ := bindRun out
+        cases read
+        cases done
+        have known : Index.Good (Index.extent next) (ps,ret) := state.callables key _ sig
+        exact Index.Good.second known
       | some pair =>
         obtain ⟨ty,i⟩ := pair
         dsimp only at tail
@@ -4869,8 +4882,10 @@ theorem installedCall {p : _root_.Surface.Path} {sp args elem}
         obtain ⟨_,_,_,note⟩ := bindRun rows
         obtain ⟨_,_,_,ret⟩ := bindRun note
         cases ret
-        exact good (lookupIndex valid bare)
-    exact .inl ⟨_,qual,found,lookupChange bare changed,good,
+        exact lookupIndex valid bare
+    have changed : next ≠ b := by rintro rfl; exact good indexed
+    have cold := lookupChange bare changed
+    exact .inl ⟨_,qual,found,cold,good,⟨_,_,bare,indexed,callAfter original name qual found cold bare⟩,
       fun _ _ scope name => bareLookup bare scope name⟩
   | true =>
     right
@@ -4939,7 +4954,8 @@ theorem pendingSibling {left q j k}
 
 /-- Use the exact option result as a fresh hint for either dispatch.
 This reconstructs a full check with the original inner exit, including
-the original resolution write, whenever the result is indexed at entry. -/
+the original resolution write. A first alias lookup supplies an indexed
+restart point if its constructor remains unshadowed. -/
 theorem shadowReplay {t}
     (pending : PendingSibling t x.k)
     (inner : (Check.exprInnerAt (d-1) x (some t)).run b = .ok (v,z))
@@ -4948,6 +4964,10 @@ theorem shadowReplay {t}
     (∀ p sp args pos, x = .mk (.call (.mk (.path p) sp) args) pos →
       ∃ key, (Check.qualify p).run b = .ok (key,b) ∧ b.callables.contains key = false ∧
         ColdAlias b p ∧ ¬ Index.Good (Index.extent b) v.ty ∧
+        (∃ hit next, (Check.resolveCtorAt (d-4) p none).run b = .ok (hit,next) ∧
+          Index.Good (Index.extent next) v.ty ∧
+          ((next.callables.contains key = true → hit = none) →
+            (Check.exprAt d x (some v.ty)).run next = .ok (v,z))) ∧
         ∀ i xid, Check.scopedPath.go b b.cur p.segments = (i,[xid]) → xid.text ≠ "Some") ∨
     (Index.Good (Index.extent b) v.ty ∧
       (Check.exprAt d x (some v.ty)).run b = .ok (v,z)) := by
@@ -4971,29 +4991,36 @@ theorem shadowReplay {t}
       cases d with
       | zero => rw [Check.callExprAt] at body; contradiction
       | succ d =>
+        have complete (start : St)
+            (again : ∀ y, (Check.callExprAt (d+1) (.mk (.path p) sp) args
+              (some (.option y)) pos).run start = .ok (v,a)) :
+            (Check.exprAt (d+4) (.mk (.call (.mk (.path p) sp) args) pos) (some v.ty)).run start =
+              .ok (v,z) := by
+          have option : ∃ y, v.ty = .option y := by
+            cases eq : v.ty <;> rw [eq] at need <;> try contradiction
+            exact ⟨_,rfl⟩
+          obtain ⟨y,eq⟩ := option
+          rw [Check.exprAt,StateT.run_bind,Check.exprInnerAt,StateT.run_bind]
+          rw [Check.exprInnerAt,StateT.run_bind] at inner
+          rw [Check.exprBodyAt.eq_def] at inner ⊢
+          dsimp only [_root_.Surface.Expr.k,_root_.Surface.Expr.sp] at body inner ⊢
+          rw [body,okBind] at inner
+          rw [eq,again,okBind,inner,okBind]
+          have compat : Check.compatible v.ty (.option y) = true := by
+            rw [eq,Check.compatible.eq_def,beq_self_eq_true]; rfl
+          have clear : Check.needsCoerce v.ty (.option y) = false := by
+            rw [eq,Check.needsCoerce.eq_def,beq_self_eq_true]; rfl
+          have notNat : (Check.Ty.option y == Check.Ty.nat) = false := rfl
+          have narrow : Check.narrowsToNat v.ty (.option y) = false := by rw [eq]; rfl
+          simp only [Check.expectedV,Check.expectTy,compat,notNat,narrow,clear,
+            Check.coerce,_root_.Surface.Expr.k,Bool.not_false,Bool.false_and,
+            Bool.false_eq_true,↓reduceIte,StateT.run_bind,StateT.run_get,pure_bind]
+          repeat' first | rfl | split
         obtain miss | ⟨good,again⟩ := installedCall body name need valid
-        · exact miss
-        refine (no ⟨good,?_⟩).elim
-        have option : ∃ y, v.ty = .option y := by
-          cases eq : v.ty <;> rw [eq] at need <;> try contradiction
-          exact ⟨_,rfl⟩
-        obtain ⟨y,eq⟩ := option
-        rw [Check.exprAt,StateT.run_bind,Check.exprInnerAt,StateT.run_bind]
-        rw [Check.exprInnerAt,StateT.run_bind] at inner
-        rw [Check.exprBodyAt.eq_def] at inner ⊢
-        dsimp only [_root_.Surface.Expr.k] at inner ⊢
-        rw [body,okBind] at inner
-        rw [eq,again,okBind,inner,okBind]
-        have compat : Check.compatible v.ty (.option y) = true := by
-          rw [eq,Check.compatible.eq_def,beq_self_eq_true]; rfl
-        have clear : Check.needsCoerce v.ty (.option y) = false := by
-          rw [eq,Check.needsCoerce.eq_def,beq_self_eq_true]; rfl
-        have notNat : (Check.Ty.option y == Check.Ty.nat) = false := rfl
-        have narrow : Check.narrowsToNat v.ty (.option y) = false := by rw [eq]; rfl
-        simp only [Check.expectedV,Check.expectTy,compat,notNat,narrow,clear,
-          Check.coerce,_root_.Surface.Expr.k,Bool.not_false,Bool.false_and,
-          Bool.false_eq_true,↓reduceIte,StateT.run_bind,StateT.run_get,pure_bind]
-        repeat' first | rfl | split
+        · obtain ⟨key,qual,found,cold,bad,⟨hit,next,pick,indexed,again⟩,scope⟩ := miss
+          exact ⟨key,qual,found,cold,bad,⟨hit,next,pick,indexed,
+            fun clear => complete next (again clear)⟩,scope⟩
+        exact (no ⟨good,complete b again⟩).elim
 
 /-- A left-first comparison records the intrinsic right type. Read it
 at the actual exit of pairRhsAt and recover the common layout from
@@ -5158,6 +5185,10 @@ inductive ComparisonRest (q : BodyLimits.ScanCx) (d : Nat) (b : St) (w : Option 
           ColdAlias u p ∧ ¬ Index.Good (Index.extent u) rv.ty ∧
           (∃ lo hi, RangeAt lo hi rv.ty ∧ ¬ Index.Origin (Index.extent u) lo hi ∧
             Index.Origin (Index.extent mid) lo hi) ∧
+          (∃ hit next, (Check.resolveCtorAt (i-4) p none).run u = .ok (hit,next) ∧
+            Index.Good (Index.extent next) rv.ty ∧
+            ((next.callables.contains key = true → hit = none) →
+              (Check.exprAt i r (some rv.ty)).run next = .ok (rv,mid))) ∧
           ∀ i xid, Check.scopedPath.go u u.cur p.segments = (i,[xid]) → xid.text ≠ "Some")
       (left : PairInput q d b (.mk (.binary op l r) s) w v z l r i l lv)
       (edge : PairEdge d b (.mk (.binary op l r) s) w v z l r i u r (some (Check.siblingTy lv.ty)) rv mid)
@@ -5234,8 +5265,8 @@ theorem Smaller.nonScalar {domain}
           · refine .inr (.sibling kind levels trace pair post other order lhs inner ok need
               bare pending ?_ left edge right good hit layouts)
             intro path sp args pos eq
-            obtain ⟨key,qual,absent,cold,bad,scope⟩ := missing path sp args pos eq
-            exact ⟨key,qual,absent,cold,bad,newRangeAt inner right.slots.valid good ok bad,scope⟩
+            obtain ⟨key,qual,absent,cold,bad,shift,scope⟩ := missing path sp args pos eq
+            exact ⟨key,qual,absent,cold,bad,newRangeAt inner right.slots.valid good ok bad,shift,scope⟩
           · exact .inl (finish left ⟨_,_,_,.inner result order lhs inner (.inr ⟨.inr rfl,rhs⟩),
               rhs,Index.Good.some valid,right⟩ same inferred)
         | false =>

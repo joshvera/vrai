@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 509
+# F0019 expression induction, #440 checkpoint 510
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,12 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 510, range origins at the qualified lookup exit
+
+`installedCall` derives the result indices immediately after the first lookup from either a constructor hit or a function signature after a miss. `shadowReplay` rebuilds the full operand check there when no newly installed callable shadows a constructor. `ComparisonRest.sibling` carries this evidence for the next induction step. Integration with the paired operand interval remains open.
+
+Merged whole-bodies through `fa1cec388`. The focused gates check 1,483 expression and 1,304 layout reports. Twelve named obligations remain.
 
 ### Checkpoint 509, option call at the cached exit
 
