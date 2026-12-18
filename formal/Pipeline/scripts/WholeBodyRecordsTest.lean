@@ -3366,6 +3366,28 @@ example {Φ : TypedTLA.FnTyEnv} {F : TypedTLA.TyEnv → Type} {σ : TypedTLA.Ty}
   cases check
   exact ⟨orig,a,pat,m,y,source⟩
 
+-- The last pattern starts after both earlier checks. Two tuple
+-- levels consume two replay steps irrespective of the earlier binds.
+example {st b z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {c : Cx} {d k : Nat} {u v t : Check.Ty} {s inner : Span}
+    {p q x : _root_.Surface.Pattern} {pat}
+    (site : PatternPath rs (d+2) b (.mk (.tuple [p,.mk (.tuple [q,x]) inner]) s)
+      (.tuple [u,.tuple [v,t]]))
+    (run : (Check.patternAt (d+2) (.mk (.tuple [p,.mk (.tuple [q,x]) inner]) s)
+      (.tuple [u,.tuple [v,t]]) none).run b = .ok (pat,z))
+    (pass : BodyLimits.replayPattern c (k+2) (.tuple [u,.tuple [v,t]])
+      (.mk (.tuple [p,.mk (.tuple [q,x]) inner]) s) = none) :
+    ∃ a r, PatternPath rs d a x t ∧ (Check.patternAt d x t none).run a = .ok (r,z) ∧
+      BodyLimits.replayPattern c k t x = none := by
+  obtain ⟨_,_,_,_,_,_,pair,check,last,replay⟩ := site.tupleReplay
+    (pre := [(p,u)]) (rest := []) (p := .mk (.tuple [q,x]) inner)
+    (t := .tuple [v,t]) run pass rfl
+  cases last
+  obtain ⟨_,a,r,_,_,_,child,hit,finish,ok⟩ := pair.tupleReplay
+    (pre := [(q,v)]) (rest := []) (p := x) (t := t) check replay rfl
+  cases finish
+  exact ⟨a,r,child,hit,ok⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -5010,6 +5032,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``stepReplayLeaf,
     ``Origin.sourceRun,
     ``ArmLeaf.stepSource,
+    ``PatternPath.tupleReplay,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,
     ``ValueEntry.matchScan, ``stepMatchScan,

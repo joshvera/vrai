@@ -137,6 +137,37 @@ theorem ArmLeaf.stepSource {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F
   exact List.findSome?_eq_none_iff.mp clear (.mk orig body loc)
     (List.mem_append_right pre (.head _))
 
+/-- The checker prefix selects the occurrence, even if two components
+have identical syntax. Replay uses one level for the tuple. -/
+theorem PatternPath.tupleReplay {rs : BodyLimits.RequestRoots st} {ps ts s pat z}
+    {pre rest : List (Pattern × Check.Ty)}
+    (parent : PatternPath rs (d+1) b (.mk (.tuple ps) s) (.tuple ts))
+    (checked : (Check.patternAt (d+1) (.mk (.tuple ps) s) (.tuple ts) none).run b = .ok (pat,z))
+    (pass : BodyLimits.replayPattern c (k+1) (.tuple ts) (.mk (.tuple ps) s) = none)
+    (position : ps.zip ts = pre ++ (p,t) :: rest) :
+    ∃ prior a q m tail,
+      (pre.mapM fun x => Check.patternAt d x.1 x.2 none).run b = .ok (prior,a) ∧
+      PatternPath rs d a p t ∧
+      (Check.patternAt d p t none).run a = .ok (q,m) ∧
+      (rest.mapM fun x => Check.patternAt d x.1 x.2 none).run m = .ok (tail,z) ∧
+      BodyLimits.replayPattern c k t p = none := by
+  rw [Check.patternAt.eq_def] at checked
+  simp only [Check.tupleTys?] at checked
+  split at checked
+  · contradiction
+  obtain ⟨subs,_,checks,last⟩ := BodyHistory.bindRun checked
+  cases last
+  rw [position,List.mapM_append] at checks
+  obtain ⟨_,_,before,more⟩ := BodyHistory.bindRun checks
+  obtain ⟨_,_,after,done⟩ := BodyHistory.bindRun more
+  cases done
+  rw [List.mapM_cons] at after
+  obtain ⟨_,_,child,later⟩ := BodyHistory.bindRun after
+  obtain ⟨_,_,tail,finish⟩ := BodyHistory.bindRun later
+  cases finish
+  refine ⟨_,_,_,_,_,before,.tuple parent position before,child,tail,?_⟩
+  exact replayField (bind := false) .tuple pass (by rw [position]; simp)
+
 /-- The original pattern produced the checker state for this child.
 Expansion retains the exact source index and checked expectation. -/
 structure ArmSource (st : St) (d : Nat) (b : St) (e : SExpr) (xs : Arms)

@@ -3489,6 +3489,13 @@ and exact checker result for a selected action. An ordered queue control
 recovers these inputs after arbitrary earlier tests. It takes the layout
 only as the index of its queue, without a separate lookup premise.
 
+## Checkpoint 355
+
+`PatternPath.tupleReplay` splits the checked component run into its
+prefix, selected check and suffix. Replay descends one level per tuple.
+The control reaches the second element of a nested pair and recovers
+its actual input after both preceding checks.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
