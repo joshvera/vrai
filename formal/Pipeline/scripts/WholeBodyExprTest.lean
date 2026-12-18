@@ -548,6 +548,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``getterSelfScan, ``BodyUse.directGetter, ``BodyUse.getterArguments,
     ``SavedAddress.noCrossedType, ``SavedAddress.conversion, ``VisitPath.receiverPlain,
     ``BodyUse.conversion, ``BodyUse.meetInputs,
+    ``BodyUse.markedScan, ``BodyUse.markedLiteral,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

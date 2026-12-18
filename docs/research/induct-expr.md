@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 246
+# F0019 expression induction, #440 checkpoint 247
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,18 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 247, marked value fuel and integers
+
+`BodyUse.markedScan` rules out the immediate bitvector shortcut
+using the conversion pair. Even an expected-type visit therefore
+supplies the actual value scan and positive remaining fuel after
+the conversion charge.
+
+`BodyUse.markedLiteral` uses that fuel and the scanner's bounds
+checks to translate integer literals and folded negatives with the
+marker set. The other marked translations remain in `effectiveMeet`.
+There are 15 open obligations.
 
 ### Checkpoint 246, effective conversion inputs
 

@@ -126,4 +126,74 @@ theorem BodyUse.meetInputs
     rcases pair with ⟨_,rfl⟩ | ⟨needs,_⟩
     · exact ⟨.int,by decide⟩
     exact ⟨_,needs⟩
+
+/-- The expected-type scanner can skip a value only for a fixed-width
+literal. Such a source cannot have a conversion destination. -/
+theorem BodyUse.markedScan
+    (here : BodyUse rs d b x w v z result out (n+1) Φ Γ c τ)
+    (trace : ScanTrace rs c) (want : c.wantAtRec c.unit x.sp = some dst) :
+    ∃ j, BodyLimits.Scanned j c (n+1) (.value x) ∧ 0 < n := by
+  have exclude : ∀ {sign width}, BodyLimits.typed c x.sp ≠ some (.bv sign width) := by
+    intro sign width hit
+    change c.tyAtRec c.unit x.sp = some (.bv sign width) at hit
+    have pair := here.conversion (src := .bv sign width) (by rw [Cx.checkTy,hit]; rfl) want
+    rcases pair.source with bad | ⟨t,bad⟩
+    · contradiction
+    rw [Check.needsCoerce.eq_def] at bad
+    split at bad <;> first | contradiction | (cases t <;> contradiction)
+  have visit : ∃ j, BodyLimits.Scanned j c (n+1) (.value x) := by
+    cases trace.visits here.path with
+    | value h => exact ⟨_,h⟩
+    | @expected j h _ =>
+      change (BodyLimits.budget c x.sp (n+1+1) "expected type" >>= fun _ =>
+        match BodyLimits.typed c x.sp, x.k with
+        | some (.bv ..), .int _ | some (.bv ..), .unary .neg (.mk (.int _) _) =>
+          BodyLimits.immediateCheck c x
+        | _, _ => (_ : BodyLimits.Result)) = .ok () at h
+      obtain ⟨_,_,tail⟩ := BodyLimits.splitRun h
+      split at tail
+      · exact (exclude (by assumption)).elim
+      · exact (exclude (by assumption)).elim
+      · exact ⟨j,tail⟩
+  obtain ⟨j,ok⟩ := visit
+  obtain ⟨j,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (BodyRecords.valueRoom ok).1)
+  obtain ⟨a,same,scan,_⟩ := BodyRecords.openScan ok
+  have room := (BodyLimits.Failure.valueSite scan).2
+  rw [same] at room
+  simp [BodyLimits.Failure.charge,want] at room
+  exact ⟨_,ok,room⟩
+
+/-- The conversion re-entry uses the scanner's literal checks at the
+original span, including a negation folded into a single literal. -/
+theorem BodyUse.markedLiteral {kind}
+    (here : BodyUse rs (d+1) b (.mk kind s) w v z result out (n+1) Φ Γ c τ)
+    (budget : PathBudget rs c) (read : RecordedLayout c s τ)
+    (want : c.wantAtRec c.unit s = some dst) (room : 0 < n) (lit : ScanLiteral kind) :
+    ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk kind s) = .ok ⟨τ,a⟩ := by
+  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt room)
+  have layout := (here.finish.layout st Front.layDepth).symm.trans here.layout
+  have checked := here.finish.body
+  have valid := PathBudget.digits budget here.path
+  have shape : τ = .int ∨ ∃ sign width, τ = .bv sign width := by
+    cases lit with
+    | pos =>
+      rcases intRun checked with ty | ⟨_,_,ty,_⟩
+      · rw [ty] at layout
+        exact .inl (Option.some.inj (show some Ty.int = some τ from layout)).symm
+      exact .inr (bitsLayout layout ty)
+    | neg => exact (negativeLayout (negativeRun checked) layout).1
+  unfold RecordedLayout at read
+  let marked := {c with met := some (c.unit,s.lo,s.hi)}
+  have hit : marked.wantAtRec marked.unit s = some dst := want
+  have source : (marked.tyAtRec marked.unit s >>= Front.lay marked.st Front.layDepth) = some τ := read
+  change ∃ a, tr (k+1) Φ Γ marked (.mk kind s) = .ok ⟨τ,a⟩
+  have same : (marked.met != some (marked.unit,s.lo,s.hi)) = false := by simp [marked]
+  cases lit <;> rw [tr.eq_def] <;> rcases shape with rfl | ⟨sign,width,rfl⟩ <;>
+    simp only [hit,same,Bool.false_eq_true,↓reduceIte,bvAt,source]
+  · exact ⟨_,rfl⟩
+  · simp only [BodyLimits.validLiteral,BodyLimits.fitsMagnitude,bvAt,read,Bool.and_eq_true,Bool.false_eq_true,↓reduceIte] at valid
+    simp [bvLitAt,checkedBvLit,valid.1,valid.2,Bind.bind,Except.bind,pure,Except.pure]
+  · exact ⟨_,rfl⟩
+  · simp only [BodyLimits.validLiteral,BodyLimits.fitsMagnitude,bvAt,read,Bool.and_eq_true,↓reduceIte] at valid
+    simp [bvLitAt,checkedBvLit,valid.1,valid.2,Bind.bind,Except.bind,pure,Except.pure]
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

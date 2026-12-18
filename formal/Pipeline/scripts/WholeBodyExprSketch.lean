@@ -47,7 +47,10 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     obtain ⟨dst,want⟩ := Option.ne_none_iff_exists'.mp plain
     have inputs : MeetInputs n Φ Γ c (.mk kind s) target dst := by
       refine reached.meetInputs read want ?_
-      sorry -- [effectiveMeet] translate the marked expression at the remaining budget
+      obtain ⟨j,seen,room⟩ := reached.markedScan (scans c) want
+      by_cases literal : ScanLiteral kind
+      · exact reached.markedLiteral budget read want room literal
+      sorry -- [effectiveMeet] marked value visits other than folded and positive integer literals
     exact inputs.ready reached.path.unmet reached.site read want
   obtain ⟨clean,flat⟩ := Ordinary.flatRecordings reached.selected (sites c) reached.finalState
   have flatTyped : FlatTyped rs c := Ordinary.typedRecordings reached.selected (sites c) reached.finalState
