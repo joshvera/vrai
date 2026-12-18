@@ -88,7 +88,7 @@ theorem sequence (p : Phases w) : Chain p.declared st w.visits := by
 
 /-- Reserve a whole resolution owner. Its type address is inactive in
 every visit, so the unit and span are immaterial. -/
-def reserve (key : String) : Address := ⟨0,some key,⟨0,0⟩,none,some key⟩
+def reserve (key : String) : Address := ⟨0,some key,⟨0,0⟩,none,some (key,none)⟩
 
 theorem Chain.vacant {key : String} (h : Chain s t xs)
     (jobs : ∀ v ∈ xs, Completed v ∧ ∀ q, blockAt v = some q →
@@ -121,7 +121,7 @@ theorem ordinaryVacant (p : Phases w) (inj : BodyLimits.SpanInjective st) (uniq 
   have first := BodyLayout.ConstantRows.setupSlots (a := quiet a) p inj (by simp [a,reserve,quiet]) source
   have post := (sequence p).vacant (key := q.key)
     (fun j other => ⟨w.completed j other,fun _ body => ordinaryExcludes p uniq mem hit plain other body⟩) first
-  exact post.vacant _ rfl
+  exact post.vacant.owner
 
 variable {a : Target} {r : Address}
 

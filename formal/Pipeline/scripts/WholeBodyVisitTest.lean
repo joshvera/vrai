@@ -842,9 +842,24 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
       let impl : ImplItem := ⟨[⟨"T",56,57⟩],[],none,[],⟨"G",58,59⟩,[],[method],⟨55,76⟩⟩
       let unit := done.units[0]!
       let file : File := ⟨unit.file.items ++ [.impl impl]⟩
-      let .ok ([],visited) := Check.drainPending.run {queued with
-          units := #[{unit with file}], pending := [⟨0,.def_ 0,owner,method,[("T",.int)]⟩]}
+      let start := {queued with
+        units := #[{unit with file}], pending := [⟨0,.def_ 0,owner,method,[("T",.int)]⟩]}
+      let .ok ([],visited) := Check.drainPending.run start
         | throw <| IO.userError "specialized name-span control did not check"
+      let .ok ([job],_) := (BodyHistory.queue checkDepth).run start
+        | throw <| IO.userError "expected one committed specialized visit"
+      let some block := BodyHistory.blockAt job
+        | throw <| IO.userError "the specialized visit lost its block"
+      let .ok ((),post) := (BodyHistory.checkBlock block.sig block.item).run block.start
+        | throw <| IO.userError "the committed specialized body did not replay"
+      let .some ((),sites) := (BodyHistory.Slots.bodySites block.item).run []
+        | throw <| IO.userError "the committed source walk was truncated"
+      let addr := (owner,0,pos.lo,pos.hi)
+      unless block.key == owner && block.start.cur == 0 && block.start.inMono &&
+          block.start.monoRes.get? addr == none && post.monoRes.get? addr == some (.const "N") &&
+          job.after.monoRes.get? addr == visited.monoRes.get? addr &&
+          sites.count (.resolution,pos.lo,pos.hi) == 1 && sites.count (.resolution,71,74) == 0 do
+        throw <| IO.userError "resolution did not originate at the committed method name"
       let inside := {home with st := visited}
       unless visited.monoRes.get? (owner,0,pos.lo,pos.hi) == some (.const "N") &&
           visited.resAt.get? (0,2,3) == some (.const "K") &&
@@ -2407,6 +2422,9 @@ end Bindings
     ``BodyHistory.Pass.installConstants,
     ``BodyHistory.Slots.Outside.plain, ``BodyHistory.Slots.Vacant.same,
     ``BodyHistory.Slots.Vacant.note, ``BodyHistory.Slots.preserveWhen,
+    ``BodyHistory.Slots.noteSite, ``BodyHistory.Slots.transferOpen,
+    ``BodyHistory.Slots.resolutionOrigin, ``BodyHistory.Slots.resolutionAt,
+    ``BodyHistory.Slots.ResolutionWrite.source, ``ConstantRows.Visit.shadowOrigin,
     ``BodyHistory.Slots.Chain.vacant, ``BodyHistory.Slots.ordinaryVacant,
     ``PathVisit.resOwner, ``PathVisit.inDecl, ``PathVisit.constOwner,
     ``PathVisit.innerOwner, ``PathVisit.expectedOwner, ``PathVisit.returns,

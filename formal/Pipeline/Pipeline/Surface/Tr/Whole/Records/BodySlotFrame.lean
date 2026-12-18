@@ -89,13 +89,14 @@ def Address.stored (a : Address) (s : St) : Prop :=
 
 /-- When protecting an ordinary caller, the *entire* specialized
 namespace for its key must stay empty. Path and type spans can differ. -/
-def Outside (reserved : Option String) (m : Mode) :=
-  ∀ key, reserved = some key → m.owner ≠ some key
+def Outside (reserved : Reservation) (m : Mode) :=
+  ∀ key, reserved.map Prod.fst = some key → m.owner ≠ some key
 
-def Vacant (reserved : Option String) (s : St) :=
-  ∀ key, reserved = some key → ∀ p, s.monoRes.get? (key,p) = none
+def Vacant (reserved : Reservation) (s : St) :=
+  ∀ key, reserved.map Prod.fst = some key → ∀ p,
+    (∀ site, reserved.bind Prod.snd = some site → site = p) → s.monoRes.get? (key,p) = none
 
-variable {o : Option String} {m : Mode} {s t : St}
+variable {o : Reservation} {m : Mode} {s t : St}
 
 theorem Outside.plain (mode : m.owner = none) : Outside o m := by
   intro key _ hit
@@ -104,34 +105,50 @@ theorem Outside.plain (mode : m.owner = none) : Outside o m := by
 
 theorem Outside.free : Outside none m := by intro key eq; contradiction
 
+theorem Vacant.owner {key} (h : Vacant (some (key,none)) s) :
+    ∀ p, s.monoRes.get? (key,p) = none :=
+  fun p => h key rfl p (by intro _ bad; contradiction)
+
 theorem Vacant.same (h : Vacant o s) (eq : t.monoRes = s.monoRes) : Vacant o t := by
   unfold Vacant
   rw [eq]
   exact h
 
-theorem Vacant.note {sp r} (h : Vacant o s) (ok : Outside o m)
-    (mode : Mode.ofState s = m) (run : (Check.noteRes sp r).run s = .ok ((),t)) :
-    Vacant o t := by
-  subst m
+/-- A new specialized entry identifies the exact checker write.
+Ordinary recording, a missing owner and existing entries are excluded. -/
+theorem noteSite {sp r key site}
+    (run : (Check.noteRes sp r).run s = .ok ((),t))
+    (empty : s.monoRes.get? (key,site) = none)
+    (present : t.monoRes.get? (key,site) ≠ none) :
+    (Mode.ofState s).owner = some key ∧ site = (s.cur,sp.lo,sp.hi) ∧
+      t.monoRes.get? (key,site) = some r := by
   simp only [Check.noteRes,StateT.run_bind,StateT.run_get,pure_bind] at run
   split at run
-  · cases run; exact h
+  · cases run; contradiction
   split at run
   · rename_i active
     split at run
     · rename_i name owner
       cases run
-      intro key eq p
-      have ne : name ≠ key := by
-        intro same
-        apply ok key eq
-        simp [Mode.owner,Mode.ofState,active,owner,same]
-      have diff : (name,s.cur,sp.lo,sp.hi) ≠ (key,p) :=
-        fun same => ne (Prod.mk.inj same).1
-      simpa [Std.HashMap.getElem?_insertIfNew,diff] using h key eq p
-    cases run; exact h
-  cases run
-  exact h
+      by_cases eq : (name,s.cur,sp.lo,sp.hi) = (key,site)
+      · obtain ⟨rfl,rfl⟩ := Prod.mk.inj eq
+        refine ⟨by simp [Mode.owner,Mode.ofState,active,owner],rfl,?_⟩
+        have fresh : (name,s.cur,sp.lo,sp.hi) ∉ s.monoRes := by simpa using empty
+        simp only [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insertIfNew,
+          fresh,not_false_eq_true,beq_self_eq_true,true_and,↓reduceIte]
+      exfalso
+      apply present
+      simpa [Std.HashMap.getElem?_insertIfNew,eq] using empty
+    cases run; contradiction
+  cases run; exact (present empty).elim
+
+theorem Vacant.note {sp r} (h : Vacant o s) (ok : Outside o m)
+    (mode : Mode.ofState s = m) (run : (Check.noteRes sp r).run s = .ok ((),t)) :
+    Vacant o t := by
+  intro key eq p selected
+  apply Classical.byContradiction
+  intro present
+  exact ok key eq (mode ▸ (noteSite run (h key eq p selected) present).1)
 
 structure State (k : Focus) (s : St) : Prop extends Tables k s where
   mode : Mode.ofState s = k.mode
