@@ -1045,6 +1045,18 @@ example {g model st} {w : History g model st} {rs : BodyLimits.RequestRoots st}
   exact resolutionInactive (w.completed j (mem j (List.mem_append_left _ before)))
     start (.inl (other j before))
 
+-- A second method of the same impl can have its own resolutions.
+-- Its body cannot spend the first method's path occurrence again.
+open BodyHistory BodyHistory.Slots in
+example {st : Check.St} {u} {sp : Span} {impl : ImplItem} {f other : _root_.Surface.FnItem}
+    (inj : BodyLimits.SpanInjective st) (lt : u < st.units.size)
+    (mem : _root_.Surface.Item.impl impl ∈ st.units[u]!.file.items)
+    (one : f ∈ impl.items) (two : other ∈ impl.items) (diff : f ≠ other)
+    (cost : ByRole.Cost sp (bodySites f) 1 .resolution) :
+    ByRole.Apart sp (bodySites other) .resolution :=
+  otherBody inj lt (List.mem_flatMap.mpr ⟨_,mem,one⟩) cost
+    (List.mem_flatMap.mpr ⟨_,mem,two⟩) diff
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2805,6 +2817,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``resolutionVisit, ``resolutionInactive,
     ``resolutionDrain,
     ``resolutionPrefix, ``resolutionDirect,
+    ``otherBody, ``resolutionOther,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

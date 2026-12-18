@@ -2183,6 +2183,14 @@ preservation only for earlier visits. `resolutionDirect` applies the
 same induction to the entire list before the first queue drain. The
 control discharges the prefix for visits from different units.
 
+## Checkpoint 164
+
+The file's occurrence budget isolates the selected resolution
+from every distinct function body. `otherBody` handles distinct
+items, sibling methods and derived fields. `resolutionOther`
+therefore protects the slot through every visit except an ordinary
+check of the very same source function at its home unit.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

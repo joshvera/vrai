@@ -352,4 +352,63 @@ theorem resolutionDirect (p : Phases w) (initial : State (ordinaryName u sp) p.d
   obtain ⟨start,held,last⟩ := preservedPrefix order initial keep
   exact (show start = p.beforeEarly from last) ▸ held
 
+private theorem siblingFunction {other : FnItem} {fs : List FnItem}
+    (cost : ByRole.Cost sp (bodySites f) 1 .resolution)
+    (room : ByRole.Room sp (fs.forM functionSites) 1 .resolution)
+    (here : f ∈ fs) (there : other ∈ fs) (diff : f ≠ other) :
+    ByRole.Room sp (bodySites other) 0 .resolution := by
+  apply ByRole.bodyRoom
+  exact separateAt (fun _ => ByRole.growsFunction) room here
+    (fun zero => Nat.not_succ_le_zero 0 ((ByRole.bodyRoom zero).bound cost)) there diff
+
+/-- Distinct declarations in the same file cannot share a name
+occurrence, even for siblings in one impl or one derived field list. -/
+theorem otherBody {other : FnItem} (inj : BodyLimits.SpanInjective st)
+    (lt : u < st.units.size) (source : f ∈ sourceFns st u)
+    (cost : ByRole.Cost sp (bodySites f) 1 .resolution)
+    (there : other ∈ sourceFns st u) (diff : f ≠ other) :
+    ByRole.Apart sp (bodySites other) .resolution := by
+  obtain ⟨i,mem,owns⟩ := List.mem_flatMap.mp there
+  apply ByRole.Room.none _ ByRole.growsVisit
+  by_cases same : f ∈ functions i
+  · have room := (ByRole.fileRoom (role := .resolution) inj lt sp).each
+      (fun _ => ByRole.growsItem) i mem
+    cases i <;> try contradiction
+    case fn =>
+      exact (diff ((List.mem_singleton.mp same).trans (List.mem_singleton.mp owns).symm)).elim
+    case struct item =>
+      rw [itemSites,loop (g := fun f => typeSites f.ty) (by intro; rfl)] at room
+      exact siblingFunction cost (room.split
+        (ByRole.growsList fun _ => ByRole.growsVisit)
+        (ByRole.growsList fun _ => ByRole.growsFunction)).2 same owns diff
+    case impl item =>
+      rw [itemSites] at room
+      have middle := (room.split (by site_growth) (by site_growth)).2
+      exact siblingFunction cost (middle.split (by site_growth)
+        (ByRole.growsList fun _ => ByRole.growsFunction)).2 same owns diff
+  exact ByRole.itemRoom (otherItem inj lt source cost mem same) _ owns
+
+/-- The only relevant visit is an ordinary check of the same source
+function in the same unit. Other visits can resolve their own names. -/
+theorem resolutionOther (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (source : f ∈ sourceFns st u) (cost : ByRole.Cost sp (bodySites f) 1 .resolution)
+    (mem : v ∈ w.visits)
+    (away : home v.job = u → Slots.generated v.job = false → f ≠ v.job.item)
+    (h : State (ordinaryName u sp) v.before) : State (ordinaryName u sp) v.after := by
+  have checked := w.completed v mem
+  by_cases same : home v.job = u
+  · by_cases gen : Slots.generated v.job = true
+    · exact resolutionInactive checked h (.inr gen)
+    subst u
+    have line := lines p (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem
+    have free := otherBody (BodyLimits.roots_spanInjective selected) line.unit source cost
+      line.source (away rfl (Bool.eq_false_iff.mpr gen))
+    apply resolutionVisit checked h
+    intro q hit t run initial
+    have good : Good (ordinaryAt v q (home v.job) sp) q.item.body := by
+      rw [(line.block _ hit).2.1]
+      exact .inl fun _ => ⟨checkDepth - 1,free⟩
+    exact (Slots.Safe.checkBlock good initial run).1
+  exact resolutionInactive checked h (.inl same)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
