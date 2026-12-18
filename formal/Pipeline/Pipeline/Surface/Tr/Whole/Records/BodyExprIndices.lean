@@ -181,6 +181,92 @@ theorem endpointIndices {lo hi : SExpr}
   exact ((Index.step d).exprAt _ (some .int) (Good.some (Index.Nominal.scalar trivial))
     (Extent.refl _) valid run).2.1
 
+/-- Each flattened operation checks its right operand after all the
+leaves of the left prefix, including any unrecorded intermediates. -/
+theorem Spine.indices {op j} (path : Spine op d j b x a)
+    (valid : Index.State (extent b) b) : RhsIndices a (some .bool) := by
+  have bool : ∀ i, Good i (some Check.Ty.bool) := fun _ => Good.some (Index.Nominal.scalar trivial)
+  induction path with
+  | leaf _ run =>
+    exact ⟨((Index.step d).exprAt _ _ (bool _) (Extent.refl _) valid run).2.1,bool _⟩
+  | branch _ _ run ih =>
+    obtain ⟨state,hint⟩ := ih valid
+    exact ⟨((Index.step d).exprAt _ _ hint (Extent.refl _) state run).2.1,bool _⟩
+
+theorem ArithSpine.indices {op j} (path : ArithSpine op d target j b x y a)
+    (valid : Index.State (extent b) b) : RhsIndices a (some target) := by
+  induction path with
+  | leaf _ run ty =>
+    refine ⟨((Index.step d).exprAt _ _ Good.none (Extent.refl _) valid run).2.1,?_⟩
+    generalize Check.V.ty _ = t at ty
+    cases t <;> simp only [scalar,Option.some.injEq] at ty <;>
+      first | contradiction | subst target; exact Good.some (Index.Nominal.scalar trivial)
+  | branch _ right _ _ ih =>
+    obtain ⟨state,hint⟩ := ih valid
+    obtain ⟨le,after,_⟩ := (Index.step d).exprAt _ _ hint (Extent.refl _) state right
+    exact ⟨after,Bound.more le hint⟩
+
+namespace TypedOp
+
+theorem firstIndices {i : Extent} (op : _root_.Surface.BinaryOp) (d : Nat) (l r : SExpr)
+    (hint : Good i w) : Index.Safe i (first op d w l r) := by
+  unfold first
+  split
+  · apply Index.seq ((Index.step d).exprAt _ _ (Good.optionMap hint fun _ h => Good.operand h))
+    intro p _ _ hp
+    apply Index.seq ((Index.step d).exprAt _ _ (Good.some (Good.operand (Good.val hp))))
+    intro q _ le hq
+    exact Index.ret (Good.makePair (Bound.more le hp) hq)
+  exact (Index.step d).pairAt _ _
+
+theorem nextIndices {i : Extent} (op : _root_.Surface.BinaryOp) (d : Nat) (r : SExpr)
+    (val : Good i y) : Index.Safe i (next op d w y r) := by
+  unfold next
+  split
+  · apply Index.seq ((Index.step d).exprAt _ _ (Good.some (Good.operand (Good.val val))))
+    intro q _ le hq
+    exact Index.ret (Good.makePair (Bound.more le val) hq)
+  exact (Index.step d).pairRhsAt _ _ val
+
+/-- Recompute the accumulator type at every join. The state after
+binaryValuesAt can have allocated more rows than either operand. -/
+theorem Spine.indices {op} (path : Spine op d w b x y a) (valid : RhsIndices b w) :
+    Index.State (extent a) a ∧ Good (extent a) y := by
+  induction path with
+  | start _ pair combine =>
+    obtain ⟨_,state,values⟩ := firstIndices op d _ _ valid.2 (Extent.refl _) valid.1 pair
+    obtain ⟨hp,hq⟩ := Good.prod values
+    exact ((Index.step d).binaryValuesAt _ _ _ _ hp hq (Extent.refl _) state combine).2
+  | extend _ pair combine ih =>
+    obtain ⟨before,val⟩ := ih
+    obtain ⟨_,state,values⟩ := nextIndices (w := w) op d _ val (Extent.refl _) before pair
+    obtain ⟨hp,hq⟩ := Good.prod values
+    exact ((Index.step d).binaryValuesAt _ _ _ _ hp hq (Extent.refl _) state combine).2
+
+theorem Sibling.indices {op l r j} (pos : Sibling op w b l r d j y a)
+    (valid : RhsIndices b w) : RhsIndices a (some (Check.siblingTy y.ty)) := by
+  cases pos with
+  | head _ _ _ lhs =>
+    obtain ⟨_,state,val⟩ := (Index.step j).exprAt _ _ Good.none (Extent.refl _) valid.1 lhs
+    exact ⟨state,Good.some (Good.siblingTy (Good.val val))⟩
+  | later _ prev =>
+    obtain ⟨state,val⟩ := prev.indices valid
+    exact ⟨state,Good.some (Good.siblingTy (Good.val val))⟩
+
+theorem rightIndices {op l}
+    (prev : (sameLeft op l ≠ true ∧
+      (Check.exprAt d l (w.map (Check.operandTy op))).run b = .ok (y,a)) ∨
+      Spine op d w b l y a) (valid : RhsIndices b w) :
+    RhsIndices a (some (Check.operandTy op y.ty)) := by
+  have after : Index.State (extent a) a ∧ Good (extent a) y := by
+    rcases prev with ⟨_,run⟩ | path
+    · exact ((Index.step d).exprAt _ _ (Good.optionMap valid.2 fun _ h => Good.operand h)
+        (Extent.refl _) valid.1 run).2
+    exact path.indices valid
+  exact ⟨after.1,Good.some (Good.operand (Good.val after.2))⟩
+
+end TypedOp
+
 theorem statementRoom {step tail ss Γ} (path : StmtPath rs tail step d b ss n Γ c) :
     n+4 ≤ d ∧ d < checkDepth := by
   induction path with
