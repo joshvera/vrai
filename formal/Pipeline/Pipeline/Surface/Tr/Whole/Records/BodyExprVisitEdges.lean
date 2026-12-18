@@ -1291,4 +1291,23 @@ theorem Frame.nestedPattern {Γ : TyEnv} {Φ : FnTyEnv} {p : _root_.Surface.Patt
     post.unit,post.owner,post.recording,ordinary⟩,
     .pattern complex (by intro h; contradiction) read lay ok.matched ok.total⟩
 
+/-- The terminal visit supplies both the statement child and the
+result read needed by every enclosing destructuring wrapper. -/
+theorem NameChildren.terminal {Γ : TyEnv} {Φ : FnTyEnv} {tail : SExpr} {i depth : Nat} {σ : Ty}
+    {v : V} (children : NameChildren rs depth d Φ c b [] tail w n)
+    (smaller : d ≤ depth) (site : Enclosed rs c d b tail w)
+    (start : Frame st b Γ c) (run : (values d w [] tail).run b = .ok (v,z))
+    (layout : Front.lay st Front.layDepth v.ty = some σ) :
+    Nested.Children d i w tail σ [] b Γ c n ∧
+      ∀ cx, caller cx = caller c → cx.tyAt tail.sp = .ok σ := by
+  obtain ⟨path,_,steps⟩ := children .tailValue
+  have go := steps Γ
+  obtain ⟨g,model,checked⟩ := path.checkedModel
+  simp only [values,List.forIn_nil,pure_bind] at run
+  refine ⟨?_,fun _ same => site.tailRead checked go.selected start run layout same⟩
+  intro q result out _ check _ _ _
+  obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Except.ok.inj (run.symm.trans check))
+  rw [← go.functions]
+  exact go.child smaller path start run (fun _ _ _ _ => layout)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 536
+# F0019 expression induction, #440 checkpoint 537
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,13 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 537, nestedBlock, derive the terminal child and enclosing tail reads
+
+`NameChildren.terminal` uses the empty suffix visit for the recursive
+translation and its committed check for every preceding wrapper with
+the same caller. The expression gate verifies 1,516 reports. Eleven
+named obligations remain.
 
 ### Checkpoint 536, nestedBlock, recover the wildcard and tuple transitions
 
