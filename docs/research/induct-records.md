@@ -1083,6 +1083,19 @@ and nested Nat conversions without a recording, except where the
 Boolean proof applies. None of these obligations is a new selection
 premise or a change to the shared judgments.
 
+## Checkpoint 46
+
+`ExplicitSite.bits` handles both literal forms directly at a
+bitvector destination. The destination scan supplies the two units
+needed by `trDest` and `trAt`. `DirectBits.ofImmediate` recovers
+the literal case for a declared bitvector at any successfully
+laid-out width. The remaining immediate obligation concerns
+destinations not yet identified as bitvectors.
+
+The controls cover a negated signed eight-bit literal at exactly
+two units and the general immediate case. Neither uses a smaller
+value translation. The audit covers 272 results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

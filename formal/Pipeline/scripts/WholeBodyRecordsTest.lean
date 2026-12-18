@@ -756,6 +756,25 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   · intro a t i u cs m impossible
     contradiction
 
+-- At exactly two destination units a negated bitvector literal
+-- gets one expected-type unit and no recursive value visit.
+example {a m : Check.St} {c : Cx} {Φ : TypedTLA.FnTyEnv} {Γ : TypedTLA.TyEnv}
+    {d depth fs gs f g x i s t}
+    (site : ExplicitSite d depth 2 c a m fs gs f g x (.mk (.unary .neg (.mk (.int i) t)) s))
+    (ty : f.ty = .bv true 8) :
+    Destination Φ Γ c 2 f g (.bv .signed .w8) (.mk (.unary .neg (.mk (.int i) t)) s) :=
+  site.bits ⟨⟨_,_,ty⟩,.neg⟩
+
+-- No value translation or literal digits are needed for either
+-- immediate form at any successfully laid-out bitvector width.
+example {a m : Check.St} {c : Cx} {Φ : TypedTLA.FnTyEnv} {Γ : TypedTLA.TyEnv}
+    {d depth k fs gs f g x e τ sign width}
+    (site : ExplicitSite d depth k c a m fs gs f g x e)
+    (ty : f.ty = .bv sign width) (layout : c.lay f.ty = .ok τ)
+    (immediate : BodyLimits.Failure.immediate c e = true) :
+    Destination Φ Γ c k f g τ e :=
+  site.bits (DirectBits.ofImmediate ty layout immediate)
+
 -- Every nonfinal element of this tuple must leave a frame for the
 -- next one. The scan supplies the budget after each earlier element.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -1318,6 +1337,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``RecordScan.explicitRow, ``scannedExplicit,
     ``Visit.firstEntry, ``closeFirstEntry,
     ``scannedStruct,
+    ``destinationExpected, ``DirectBits.ofImmediate, ``ExplicitSite.bits,
     ``instGenericScope, ``RowStart.scope, ``Construction.scope,
     ``suffixInterval, ``Visit.during, ``Visit.survives,
     ``DerivedRun.committed, ``DerivedRun.read, ``DerivedRead.present,

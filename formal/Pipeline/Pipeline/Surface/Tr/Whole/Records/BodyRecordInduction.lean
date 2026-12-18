@@ -62,7 +62,7 @@ theorem closeFirstEntry
     intro f g x e σ site layout
     by_cases first : ViaFirst b c p args gs f e
     case neg => exact other site layout first
-    intro _
+    intro _ _
     rw [first.2]
     simp only [Bool.false_eq_true,↓reduceIte]
     intro j cost scan

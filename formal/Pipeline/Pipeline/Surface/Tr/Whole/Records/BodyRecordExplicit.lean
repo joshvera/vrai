@@ -121,12 +121,50 @@ theorem ExplicitSite.sameDeclaration (site : ExplicitSite d depth k c a m fs gs 
     (unique : (fs.map (·.name)).Nodup) : f = g :=
   Option.some.inj ((firstDeclaration unique site.member).symm.trans site.decl)
 
+def DirectBits (f : Check.Field) (τ : Ty) (e : SExpr) : Prop :=
+  (∃ sign width, f.ty = .bv sign width) ∧ BodyExpr.BVLiteral τ e
+
+theorem DirectBits.ofImmediate {sign width}
+    (ty : f.ty = .bv sign width) (layout : c.lay f.ty = .ok τ)
+    (imm : immediate c e = true) : DirectBits f τ e := by
+  have lay : Front.lay c.st Front.layDepth f.ty = some τ := by
+    rw [Cx.lay] at layout
+    split at layout <;> cases layout
+    assumption
+  obtain ⟨_,_,rfl⟩ := BodyExpr.bitsLayout lay ty
+  refine ⟨⟨_,_,ty⟩,?_⟩
+  cases e with
+  | mk kind sp =>
+    simp only [immediate,_root_.Surface.Expr.k] at imm
+    split at imm <;> first | contradiction | exact .pos | exact .neg
+
+/-- With a bitvector destination the expected-type translator can
+build either literal form even when no value budget remains. -/
+theorem ExplicitSite.bits (site : ExplicitSite d depth k c a m fs gs f g x e)
+    (bits : DirectBits f τ e) : Destination Φ Γ c k f g τ e := by
+  obtain ⟨⟨sign,width,ty⟩,literal⟩ := bits
+  obtain ⟨sc,_,_,dest⟩ := site.passed
+  have pass := destinationExpected dest
+  have room : k-1 ≠ 0 := by
+    intro short
+    obtain ⟨_,spent⟩ := BodyLimits.Failure.expectedZero (d := depth) (c := sc) (e := e)
+    rw [short,spent] at pass
+    contradiction
+  obtain ⟨j,rfl⟩ : ∃ j, k = j+2 := ⟨k-2,by omega⟩
+  obtain ⟨term,run⟩ := literal.argument (n := j) (Φ := Φ) (Γ := Γ) (cx := c)
+  unfold Destination
+  refine ⟨term,?_⟩
+  rw [trDest,ty]
+  cases c.wantAtRec c.unit e.sp <;> simp [natNested,mentionsNat,natDest,run,
+    Bind.bind,Except.bind,pure,Except.pure]
+
 /-- An immediate bitvector literal bypasses value translation. A
 nested Nat conversion without a recording also needs the destination
 branch. Ordinary values use only the smaller value obligation. -/
 def PendingField (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (depth k : Nat)
     (f g : Check.Field) (τ : Ty) (e : SExpr) : Prop :=
   (∀ v s, e = .mk (.bool v) s → c.wantAtRec c.unit s = none → f.ty ≠ g.ty) →
+  ¬ DirectBits f τ e →
   if immediate c e || (natNested f.ty && (c.wantAtRec c.unit e.sp).isNone) then
     Destination Φ Γ c k f g τ e
   else
@@ -139,7 +177,9 @@ theorem closeExplicit
   by_cases leaf : ∃ v s, e = .mk (.bool v) s ∧ c.wantAtRec c.unit s = none ∧ f.ty = g.ty
   · obtain ⟨v,s,rfl,plain,same⟩ := leaf
     exact site.boolean layout same plain
-  have todo := other site layout (fun v s eq plain same => leaf ⟨v,s,eq,plain,same⟩)
+  by_cases bits : DirectBits f τ e
+  · exact site.bits bits
+  have todo := other site layout (fun v s eq plain same => leaf ⟨v,s,eq,plain,same⟩) bits
   split at todo
   · exact todo
   rename_i ordinary

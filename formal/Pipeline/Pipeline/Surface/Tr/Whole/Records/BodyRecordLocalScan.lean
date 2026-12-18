@@ -56,18 +56,21 @@ theorem expectedValueStart {a : ScanCx} (passed : expected d a n e = .ok ())
     obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : m ≠ 0)
     exact ⟨j,k,rfl,by omega,scan⟩
 
+theorem destinationExpected {a : ScanCx} {t : Check.Ty}
+    (scan : BodyLimits.Failure.destination d a n t e = .ok ()) :
+    expected d a (n-1) e = .ok () := by
+  rw [BodyLimits.Failure.destinationRun] at scan
+  split at scan
+  · split at scan
+    · exact (splitRun scan).choose_spec.2
+    · exact scan
+  · exact scan
+
 theorem destinationValue {a : ScanCx} {t : Check.Ty}
     (scan : BodyLimits.Failure.destination d a n t e = .ok ())
     (regular : immediate a e = false) :
-    ∃ k, n = k+2 ∧ visit d a k (.value e) = .ok () := by
-  rw [BodyLimits.Failure.destinationRun] at scan
-  have passed : expected d a (n-1) e = .ok () := by
-    split at scan
-    · split at scan
-      · exact (splitRun scan).choose_spec.2
-      · exact scan
-    · exact scan
-  exact expectedChild passed regular
+    ∃ k, n = k+2 ∧ visit d a k (.value e) = .ok () :=
+  expectedChild (destinationExpected scan) regular
 
 private theorem rhsValue {w : Option Check.Ty} (scan : BodyLimits.RhsScan c n e w)
     (regular : immediate c e = false) :
