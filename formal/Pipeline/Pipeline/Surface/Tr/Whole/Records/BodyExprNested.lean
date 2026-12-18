@@ -453,7 +453,7 @@ theorem During.boolean {x} (full : Bool) (flat : op = .and ∨ op = .or)
   | branch _ prev run =>
     exact ⟨_,_,_,p.boolean flat prev left h,run⟩
 
-private theorem pairBody (kind : UsesPair op l w)
+theorem UsesPair.body (kind : UsesPair op l w)
     (run : (Check.exprBodyAt (d+4) (.mk (.binary op l r) sp) w).run b = .ok (y,z)) :
     ∃ p q a, (Check.pairAt (d+1) l r).run b = .ok ((p,q),a) ∧
       (Check.binaryValuesAt (d+1) op p q sp).run a = .ok (y,z) := by
@@ -516,7 +516,7 @@ theorem During.sibling {post : St} (full : Bool) (kind : UsesPair op l w) (order
   have prior := ((Slots.step (d+2)).exprAt _ _ (by exact child.expr (d := n) fun _ => left.none growsVisit) h lhs).1
   have flag := (((Pass.step (d+2)).exprAt _ _).run (b := true) lhs).record.trans active
   obtain ⟨saved,snap⟩ := slot.keep prior flag right inner
-  obtain ⟨_,_,_,pair,last⟩ := pairBody kind body
+  obtain ⟨_,_,_,pair,last⟩ := kind.body body
   rw [siblingEnd order lhs inner pair] at last
   exact ⟨((Slots.step (d+3)).binaryValuesAt _ _ _ _ saved last).1,snap⟩
 

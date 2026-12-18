@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 191
+# F0019 expression induction, #440 checkpoint 193
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,21 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 193, left operand slot preservation
+
+`Anchored.pairLeft` splits the source walk once for both orders.
+A right-first interval preserves the incoming slot. A later sibling
+check preserves the saved left write. The shared binary result frame
+covers the final value check. There are 19 open obligations.
+
+### Checkpoint 192, actual sibling checks
+
+`UsesPair.body` exposes the pair check already used for sibling
+retention. `Anchored.bodyRun` uses the shared `ValueRun` to recover
+the body for either exit. `Anchored.pairSibling` now gets the right
+operand's inner check from that run and the left position, without a
+full expected-value check. There are 19 open obligations.
 
 ### Checkpoint 191, order of paired operand checks
 
