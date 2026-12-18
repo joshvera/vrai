@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordOrdinary
 import Pipeline.Surface.Tr.Whole.Records.CheckerTypeKeys
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtHeaders
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFields
@@ -253,5 +254,39 @@ theorem genericVacant {st : St}
       · obtain ⟨_,_,_,tail⟩ := bindRun tail
         obtain ⟨_,_,_,tail⟩ := bindRun tail
         split at tail <;> contradiction
+
+/-- The owner lookup used by a getter excludes the generic branch of
+the header filter, even if field definitions allocated instances. -/
+theorem concrete {g model rs id}
+    (history : BodyHistory.History g model s) (selected : BodyLimits.roots s = .ok rs)
+    (lt : u ∈ List.range s.units.size) (src : _root_.Surface.Item.struct x ∈ s.units[u]!.file.items)
+    (hit : s.names.get? (s.units[u]!.pre ++ x.name.text) = some (.def_ id)) :
+    x.typeParams.isEmpty = true := by
+  cases generic : x.typeParams.isEmpty with
+  | true => rfl
+  | false =>
+    obtain ⟨ph⟩ := phases history
+    have setup := ph.setup
+    rw [recordingStartOfStable (w := history) (resolvedInputStability history)] at setup
+    unfold declarations at setup
+    obtain ⟨⟨⟩,_,types,h⟩ := bindRun setup
+    obtain ⟨⟨⟩,_,consts,h⟩ := bindRun h
+    obtain ⟨_,_,givens,h⟩ := bindRun h
+    obtain ⟨⟨⟩,_,defs,h⟩ := bindRun h
+    obtain ⟨⟨⟩,_,calls,h⟩ := bindRun h
+    obtain ⟨_,_,derived,h⟩ := bindRun h
+    obtain ⟨_,_,specs,finish⟩ := bindRun h
+    have empty := genericVacant (s := BodyEntry.recordingStart s)
+      (BodyLimits.roots_distinctDeclarations selected)
+      lt src generic rfl (by simp [BodyEntry.recordingStart]) types
+    have before := (Pass.installConstants consts).2.2.2.2.trans
+      (Pass.Safe.checkGivens.tables givens)
+    have same := (BodyRecords.definedNames (n := 0)
+      ⟨Nat.zero_le _,fun _ _ _ lt => absurd lt (Nat.not_lt_zero _)⟩ defs).2
+    have after := (Pass.declare calls).tables.trans ((Pass.Safe.declareDerived.tables derived).trans
+      ((Pass.Safe.declareSpecs.tables specs).trans ((Pass.Safe.defineConsts.tables finish).trans
+      (Pass.intervals ph).total.toTables)))
+    rw [after.names,same,before.names,empty] at hit
+    contradiction
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.GetterOwner
