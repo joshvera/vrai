@@ -230,6 +230,41 @@ theorem rowSources {rs : BodyLimits.RequestRoots st} {pat ann sp xs tail u j} {e
     intro f x ty first found lay
     exact visit.shortSource selected scan route rows first found lay
 
+private theorem compatibleBits {src dst : Check.Ty} {sign width}
+    (ok : Check.compatible src dst = true) :
+    src = .bv sign width ↔ dst = .bv sign width := by
+  rw [Check.compatible.eq_def] at ok
+  split at ok
+  · rename_i eq
+    rw [eq_of_beq eq]
+  constructor
+  · rintro rfl
+    cases dst <;> contradiction
+  · rintro rfl
+    cases src <;> contradiction
+
+/-- An immediate field bypasses recursive value translation. Its recorded
+type, coerce result and declared destination agree on signedness and width. -/
+theorem immediateField {a m : St} {x : Ident} {e : SExpr} {f : Check.Field}
+    (site : BodyRecords.ExplicitSite d 999 k c a m fs gs f f x e)
+    (layout : c.lay f.ty = .ok σ)
+    (run : (Check.exprAt d e (some f.ty)).run b = .ok (v,z))
+    (record : b.record = true) (keep : TypeWrite.Survives c z e.sp)
+    (imm : BodyLimits.Failure.immediate c e = true) :
+    BodyRecords.DirectBits f σ e := by
+  obtain ⟨t,read,ok,_⟩ := TypeWrite.agreement run record keep
+  have bits : ∃ sign width, t = .bv sign width := by
+    simp only [BodyLimits.Failure.immediate,BodyLimits.typed,read] at imm
+    cases t <;> first | exact ⟨_,_,rfl⟩ | contradiction
+  obtain ⟨sign,width,eq⟩ := bits
+  obtain ⟨_,raw,_,_,trace⟩ := BodyExpr.traceExpr run
+  have accepted := trace.accepts f.ty rfl
+  have result := (compatibleBits ok).mp eq
+  rw [trace.resultEq] at result
+  have source := (compatibleBits (TypeWrite.coerced accepted)).mpr result
+  have dest := (compatibleBits accepted).mp source
+  exact BodyRecords.DirectBits.ofImmediate site dest layout (by rw [dest,read,eq]) imm
+
 /-- The selected explicit field uses its actual checker input, including
 all earlier row entries. Both name lookups pick the same declaration. -/
 def Overrides (Γ : TyEnv) (c : Cx) (k i : Nat) (a m : St) (fs : List Check.Field)
@@ -240,7 +275,7 @@ def Overrides (Γ : TyEnv) (c : Cx) (k i : Nat) (a m : St) (fs : List Check.Fiel
     RowChecks i fs a pre u → BodyExpr.Frame c.st u Γ c →
     (Check.exprAt i e (some f.ty)).run u = .ok (val,z) →
     RowChecks i fs z rest m → TypeWrite.Survives c z e.sp → lay c.st layDepth val.ty = some τ →
-    BodyRecords.PendingField .empty Γ c 999 k f f τ e
+    BodyLimits.Failure.immediate c e = false → BodyRecords.PendingField .empty Γ c 999 k f f τ e
 
 theorem fieldValues {a m mid : St}
     (frame : BodyExpr.Frame st b Γ c)
@@ -264,11 +299,16 @@ theorem fieldValues {a m mid : St}
   have test := List.find?_some site.found
   have key : x.text = f.name := eq_of_beq test
   have keep := slots pos earlier (f := f) (by rw [key]; exact site.decl) run later
-  apply work bools site layout pos earlier child run later keep
-  rw [trace.expectedLayout]
-  rw [Cx.lay] at layout
-  split at layout <;> cases layout
-  assumption
+  cases imm : BodyLimits.Failure.immediate c e with
+  | true =>
+    intro _ pending
+    exact (pending (immediateField site layout run child.recording keep imm)).elim
+  | false =>
+    refine work bools site layout pos earlier child run later keep ?_ imm
+    rw [trace.expectedLayout]
+    rw [Cx.lay] at layout
+    split at layout <;> cases layout
+    assumption
 
 theorem overrides {a m mid endRow : St} {term : Option (Tm .empty Γ (Front.tupTy ts))}
     (scan : RecordScan 999 k c fs gs base)

@@ -1582,6 +1582,30 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
         throw <| IO.userError "the suffix changed a distinct field recording"
       checkTyped e none (.inr (.pair (.inr (.bool false)) (.bool false))) (start := shortChoice)
   IO.println "Checked explicit field slots across a later field and the named constructor write"
+  let fixed := { pairSeed with
+    types := #[⟨"Pair",.variant [⟨"A",[]⟩,⟨"B",[⟨"lo",.bv true 8⟩,⟨"hi",.bv false 16⟩]⟩]⟩] }
+  let neg : SExpr := .mk (.unary .neg (.mk (.int 128) ⟨2298,2301⟩)) ⟨2297,2301⟩
+  let fixedRow := choice "B" [(⟨"hi",2283,2285⟩,some (.mk (.int 65535) ⟨2286,2291⟩)),
+    (⟨"lo",2293,2295⟩,some neg)]
+  let .ok (_,post) := (Check.exprAt 32 fixedRow none).run fixed
+    | throw <| IO.userError "fixed-width named fields did not check"
+  let cx := Cx.forCall post 0 "test" "test"
+  let sc : BodyLimits.ScanCx := ⟨BodyStmt.scanCx cx,Thunk.mk fun _ => some fixed⟩
+  let .error { kind := .limit .bodyFuel, .. } := BodyLimits.Failure.visit 1000 sc 3 (.value fixedRow)
+    | throw <| IO.userError "immediate fields did not spend the destination budget"
+  let .error msg := tr 3 .empty (fun _ => none) cx fixedRow
+    | throw <| IO.userError "immediate fields translated at three fuel"
+  unless msg == exhausted do throw <| IO.userError s!"unexpected field refusal {msg}"
+  let .ok () := BodyLimits.Failure.visit 1000 sc 4 (.value fixedRow)
+    | throw <| IO.userError "immediate fields needed a recursive value scan"
+  let .ok t := tr 4 .empty (fun _ => none) cx fixedRow
+    | throw <| IO.userError "immediate fields needed recursive value translation"
+  let .ok value := TypedTLA.evalM elabCfg .empty (fun _ => none) t.tm.e
+    | throw <| IO.userError "could not evaluate the fixed-width pair"
+  unless value == .inr (.pair (.bv .signed .w8 (BitVec.ofNat 8 128))
+      (.bv .unsigned .w16 (BitVec.ofNat 16 65535))) do
+    throw <| IO.userError s!"immediate field sign, width or value changed {repr value}"
+  IO.println "Checked signed and unsigned immediate fields at four fuel and rejected three"
   let swap := _root_.Surface.Pattern.mk (.named ctorPath
     [(⟨"p",1803,1804⟩,none),(⟨"flag",1806,1810⟩,none)] false) ⟨1800,1811⟩
   let rows := [_root_.Surface.Arm.mk swap (read "p" ⟨1816,1817⟩) ⟨1800,1817⟩]
@@ -1833,6 +1857,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Braces.Short.sources, ``BodyStmt.Braces.Short.actionLocals,
   ``BodyStmt.Braces.fieldValues,
   ``BodyStmt.Braces.fieldSlots,
+  ``BodyStmt.Braces.immediateField,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

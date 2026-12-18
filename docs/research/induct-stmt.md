@@ -785,7 +785,11 @@ tracks the write through later fields, a spread or the final tag, and
 the outer recording wrappers. The gate checks a computed Boolean after
 a constructor shorthand, rejects a tag in the Boolean field and checks
 two distinct field slots against a conflicting same-span pair.
-Recursive base and explicit field translations remain open.
+`immediateField` uses compatibility before and after coercion to identify
+the bit-vector destination with the recorded sign and width. The records
+proof then builds the literal directly. A reversed named payload with
+signed −128 and unsigned 65535 takes four fuel and fails at three.
+Recursive base and non-immediate field translations remain open.
 
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
