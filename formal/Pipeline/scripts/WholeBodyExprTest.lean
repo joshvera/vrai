@@ -609,6 +609,10 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``GetterSite.parameterLayout,
     ``ReplayOperand.regular,
     ``replayBlockScan,
+    ``Element.retryIndex,
+    ``replayTupleScan,
+    ``Items.replayTuple,
+    ``ReplayOperand.tupleProjection,
     ``ReplayOperand.blockProjection,
     ``ReplayOperand.componentScan,
     ``ReplayOperand.storedScan,
@@ -758,12 +762,23 @@ example (b : Check.St) (c : Cx) (s p q : Span) :
     ReplayOperand b c (.mk (.block (.mk [] (.mk .selfValue s) p)) q) := by
   exact .block rfl (.direct .self)
 
--- State::test(self) { { self }.test }. The active getter installs
--- its own signature and translates the block receiver again.
-#eval show IO Unit from do
-  let receiver := Expr.mk (.block (.mk [] (.mk .selfValue ⟨384,388⟩) ⟨382,390⟩)) ⟨382,390⟩
-  let field := ident "test" 391
-  let pred := Expr.mk (.field receiver field) ⟨382,395⟩
+example (b : Check.St) (c : Cx) (s t p q i : Span) :
+    ReplayOperand b c (.mk (.component
+      (.mk (.tuple [.mk .selfValue s,.mk .selfValue t]) p) 1 i) q) := by
+  apply ReplayOperand.component
+  apply ReplayOperand.tuple
+  intro d u e m n pos
+  cases pos with
+  | here => exact .direct .self
+  | later _ tail =>
+    cases tail with
+    | here => exact .direct .self
+    | later _ last => cases last
+
+-- The active getter installs its own signature before replaying the receiver.
+private def recursiveReceiver (receiver : Expr) (fuel : Nat) : IO Unit := do
+  let field := ident "test" 401
+  let pred := Expr.mk (.field receiver field) ⟨380,405⟩
   let st ← IO.ofExcept ((Check.checkModel (graph pred (derivedTest := true)) "demo" true).mapError (·.msg))
   let .ok rs := BodyLimits.roots st | throw <| IO.userError "recursive getter lost selection"
   let .ok () := BodyLimits.scan st | throw <| IO.userError "recursive getter scan failed"
@@ -774,12 +789,20 @@ example (b : Check.St) (c : Cx) (s p q : Span) :
   let (_,layout) ← IO.ofExcept (stateOf st)
   let env := TypedTLA.FnTyEnv.empty.extend r.key layout .bool
   let vars := Pipeline.Model.selfTy layout
-  let .error "translator: out of fuel" := tr 2 env vars cx receiver
-    | throw <| IO.userError "empty receiver block skipped a fuel charge"
-  let value ← IO.ofExcept (tr 3 env vars cx receiver)
+  let .error "translator: out of fuel" := tr (fuel-1) env vars cx receiver
+    | throw <| IO.userError "receiver skipped a fuel charge"
+  let value ← IO.ofExcept (tr fuel env vars cx receiver)
   unless value.ty == layout do throw <| IO.userError "replayed receiver lost the state layout"
   let _ ← IO.ofExcept (statePredFn st layout (fun _ => none) (r.fn,r.unit,r.key))
+  pure ()
+
+#eval show IO Unit from do
+  let block := Expr.mk (.block (.mk [] (.mk .selfValue ⟨384,388⟩) ⟨382,390⟩)) ⟨382,390⟩
+  recursiveReceiver block 3
   IO.println "Checked empty-block receiver replay at the recursive getter fuel boundary"
+  let pair := Expr.mk (.tuple [.mk .selfValue ⟨383,387⟩,.mk .selfValue ⟨389,393⟩]) ⟨382,394⟩
+  recursiveReceiver (.mk (.component pair 1 ⟨395,396⟩) ⟨382,396⟩) 6
+  IO.println "Checked recursive receiver replay through a tuple literal and its second projection"
 
 -- A type parameter can resolve before the reserved formula spelling.
 -- The registered watch property resolves State::test. The queued

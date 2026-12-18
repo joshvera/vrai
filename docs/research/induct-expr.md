@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 303
+# F0019 expression induction, #440 checkpoint 304
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,21 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 304, tuple literals in recursive getter receivers
+
+`replayTupleScan` uses the shared collection walk at the retry depth.
+`Element.retryIndex` locates each occurrence by the checked prefix.
+`Items.replayTuple` accounts for later siblings when preserving each
+write and allows the translator to have more fuel than the scanner.
+The unhinted tuple replays when each checked item belongs to
+`ReplayOperand` in its own entry state.
+
+The gate proves membership for `(self, self).1` and checks the
+recursive predicate with that receiver. Under the extended signature
+the receiver exhausts fuel at 5 and returns the state layout at 6.
+All 1,039 expression axiom reports passed. There are 14 named
+obligations, including receivers with other kinds of tuple elements.
 
 ### Checkpoint 303, empty blocks in recursive getter receivers
 
