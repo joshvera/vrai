@@ -181,4 +181,46 @@ theorem scannedField (selected : BodyLimits.roots st = .ok rs)
     exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
       ⟨_,storedField plain checked safe fields ((mappedFields fs).trans mapped) index ok proj⟩
 
+/-- The actual receiver slot in the checked scope supplies the
+variable, even when the source receiver has no corresponding local. -/
+theorem scannedSelf
+    (here : Visit rs d b (.mk .selfValue s) w raw mid result after fuel Γ c τ)
+    (scan : Scanned depth (scanCx c) n (.value (.mk .selfValue s)))
+    (plain : c.wantAtRec c.unit s = none) :
+    BodyExpr.Ready n Φ Γ c (.mk .selfValue s) τ := by
+  have body := here.body
+  cases d with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ d =>
+    obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom scan).2)
+    obtain ⟨has,ty⟩ := BodyExpr.selfRun body
+    obtain ⟨x,σ,name,layout,bound⟩ := here.frame.scope.receiver has
+    rw [here.finalState,← ty,here.rawLayout] at layout
+    cases layout
+    exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
+      ⟨_,BodyExpr.receiver plain name bound⟩
+
+/-- A declared field of the checked receiver cannot enter the
+function case. Its earlier declaration survives the receiver check. -/
+theorem DerivedRun.notStoredSelf {id : Nat} {name : String} {fs : List Check.Field} {fd}
+    (run : DerivedRun d b (.mk .selfValue s) f raw mid)
+    (owner : b.body.selfTy = .def_ id)
+    (row : b.types[id]? = some ⟨name,.struct fs⟩)
+    (stored : fs.find? (·.name == f.text) = some fd) : False := by
+  obtain ⟨val,y,other,_,decls,_,expr,ty,record,miss,_⟩ := run
+  obtain ⟨j,r,m,_,trace⟩ := BodyExpr.traceExpr expr
+  have check := trace.body
+  cases j with
+  | zero => rw [Check.exprBodyAt] at check; contradiction
+  | succ j =>
+    have same := (BodyExpr.selfRun check).2.trans owner
+    have result : val = r := trace.resultEq
+    rw [result,same] at ty
+    cases ty
+    have tables := ((BodyHistory.Pass.step d).exprAt _ _).tables expr
+    rw [tables.rows _ (Array.getElem?_eq_some_iff.mp row).1,row] at record
+    cases record
+    rw [stored] at miss
+    contradiction
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

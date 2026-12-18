@@ -156,20 +156,11 @@ theorem scannedBool {value : Bool}
   cases d with
   | zero => rw [Check.exprBodyAt] at body; contradiction
   | succ d =>
-    cases depth with
-    | zero => contradiction
-    | succ depth =>
-      have positive : 0 < n := by
-        have openScan : ∃ sc : BodyLimits.ScanCx,
-            BodyLimits.Failure.visit (depth+1) sc n (.value (.mk (.bool value) s)) =
-              .ok () := ⟨_,scan⟩
-        obtain ⟨_,ok⟩ := openScan
-        exact Nat.zero_lt_of_lt (BodyLimits.Failure.valueSite ok).2
-      obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt positive)
-      obtain ⟨_,ty,term⟩ := BodyExpr.checkedBool (Φ := Φ) (Γ := Γ) (k := k) body plain
-      have layout := here.rawLayout
-      rw [ty] at layout
-      cases layout
-      exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction) ⟨_,term⟩
+    obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom scan).2)
+    obtain ⟨_,ty,term⟩ := BodyExpr.checkedBool (Φ := Φ) (Γ := Γ) (k := k) body plain
+    have layout := here.rawLayout
+    rw [ty] at layout
+    cases layout
+    exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction) ⟨_,term⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

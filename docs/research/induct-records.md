@@ -692,6 +692,20 @@ A second control checks and translates `None | Some(_) => true`
 and checks both branches and the right payload binding. The local
 audit covers 197 results in 33 modules.
 
+## Checkpoint 19
+
+`scannedSelf` obtains the receiver variable and its layout from the
+checked scope. `DerivedRun.notStoredSelf` excludes a derived call for
+a declared field of that receiver. The shared induction now covers
+the receiver leaf. The Boolean and receiver proofs both use the
+positive budget from `valueRoom`.
+
+The gate composes these results for a match on a stored receiver
+field with unconverted Boolean arms. The declaration and the absence
+of conversions are explicit. The proof derives the local scan, the
+field index, the receiver binding and all child translations. The
+local audit covers 200 results in 33 modules.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

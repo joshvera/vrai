@@ -52,7 +52,7 @@ private theorem valueMatchRun
   obtain ⟨_,_,passed⟩ := BodyLimits.splitRun rest
   exact ⟨a,same,passed,close _ _ _ (ArmPlan.passed passed).1⟩
 
-private theorem valueRoom (scan : BodyLimits.Scanned depth c k (.value e)) :
+theorem valueRoom (scan : BodyLimits.Scanned depth c k (.value e)) :
     0 < depth ∧ 0 < k := by
   obtain ⟨a,_,ok,_⟩ := openScan scan
   cases depth with

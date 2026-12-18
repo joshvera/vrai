@@ -18,7 +18,7 @@ variable {st b mid after : St} {rs : BodyLimits.RequestRoots st} {Γ : TyEnv}
 /-- These cases have no direct rule below. Recorded conversions have
 their own obligation, and guarded matches fail the scan outright. -/
 def OtherValue : ExprKind → Prop
-  | .bool .. | .field .. | .component .. | .tuple .. | .match_ .. | .guardedMatch .. => False
+  | .bool .. | .selfValue | .field .. | .component .. | .tuple .. | .match_ .. | .guardedMatch .. => False
   | _ => True
 
 def SmallerValues (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx)
@@ -75,6 +75,7 @@ theorem ScanCases.translate (laws : ScanCases rs Φ Γ c)
   cases kind <;> try exact laws.other visit room test plain trivial go
   case guardedMatch => exact False.elim (guard ⟨_,_,rfl⟩)
   case bool => exact scannedBool visit test plain
+  case selfValue => exact scannedSelf visit test plain
   case field =>
     refine scannedField selected visit room test plain (fun run =>
       laws.derived visit room test plain run go) ?_

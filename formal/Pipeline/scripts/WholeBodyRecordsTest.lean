@@ -415,6 +415,41 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     cases mem
     exact ⟨_,_,rfl,py⟩
 
+-- Match a stored receiver field. A source declaration and unconverted
+-- literals suffice, with no receiver variable, field index, layout,
+-- local scan or translation supplied for any of the subexpressions.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
+    {d fuel id : Nat} {raw result : Check.V} {w : Option Check.Ty}
+    {f : Ident} {xs : Arms} {p q s : Span} {name : String} {fs : List Check.Field} {fd}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ (.mk (.field (.mk .selfValue p) f) q) xs) s)
+      w raw mid result after fuel Γ c τ)
+    (owner : b.body.selfTy = .def_ id)
+    (row : b.types[id]? = some ⟨name,.struct fs⟩)
+    (stored : fs.find? (·.name == f.text) = some fd)
+    (plain : c.wantAtRec c.unit s = none)
+    (field : c.wantAtRec c.unit q = none)
+    (receiver : c.wantAtRec c.unit p = none)
+    (arms : ∀ {i : Nat} {pat body pos}, xs[i]? = some (.mk pat body pos) →
+      ∃ x sp, body = .mk (.bool x) sp ∧ c.wantAtRec c.unit sp = none) :
+    ∃ k, (fuel = k ∨ fuel = k+2) ∧ ∃ t, tr k Φ Γ c
+      (.mk (.match_ (.mk (.field (.mk .selfValue p) f) q) xs) s) = .ok ⟨τ,t⟩ := by
+  obtain ⟨j,m,cost,scan,_⟩ := here.path.matchScan selected plain
+  refine ⟨_,cost,scannedValueMatch selected here (by omega) scan plain ?_
+    (booleanArms arms).1 (booleanArms arms).2⟩
+  intro _ i a z v u σ eq sub test
+  cases i with
+  | zero =>
+    have impossible := sub.body
+    rw [Check.exprBodyAt] at impossible
+    contradiction
+  | succ i =>
+    refine (scannedField selected sub (by omega) test field ?_ ?_).1
+    · exact fun run => False.elim (run.notStoredSelf owner row stored)
+    · intro _ _ _ _ _ _ _ base child
+      exact scannedSelf base child receiver
+
 -- For a match on a projected tuple containing another match, the
 -- induction supplies every scrutinee at its local budget. The remaining
 -- cases are shared. This control supplies no individual child translations.
@@ -689,6 +724,8 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``fieldRun, ``fieldValue, ``scannedField,
     ``ValueBranch.sourceRun, ``ValueBranch.atExpected, ``closePayloadArms, ``closeOrderedArms,
     ``booleanArms,
+    ``valueRoom, ``scannedSelf,
+    ``DerivedRun.notStoredSelf,
     ``resultAt, ``ValuePath.index,
     ``suffixTables, ``Visit.tables,
     ``ValuePath.scanned, ``ValuePath.matchScan,
