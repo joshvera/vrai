@@ -18,6 +18,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordingLoop
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingNodes
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingIf
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingConstants
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -1351,6 +1352,39 @@ theorem generatedBool {u : Nat} {sp : Span} {s t : Check.St} {key : String}
   exact ⟨ordinaryFrame ty.2 (fun call allowed => allowed call),wantFrame dest.2⟩
 
 end GeneratedStamp
+
+section AssignmentWrites
+open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- The constant value at the protected ordinary address itself must
+rule out the signature premise, even if its type is disjoint. -/
+theorem assignedSlotExcluded {st : Check.St} {g : Graph} {m key : String}
+    {w : BodyHistory.History g m st} (p : Phases w) {row : Check.ConstDef} {x : SExpr}
+    (found : st.consts.get? key = some row) (assigned : row.value = some x)
+    (real : x.k ≠ .hole) :
+    ¬ BodyExpr.Registry.SignatureSupport (quiet ⟨row.valueUnit,none,x.sp,none,none⟩) st := by
+  intro sig
+  rw [(Pass.intervals p).total.constants] at found
+  have good := AssignmentSources.ofRegistry p sig key row x found assigned
+  exact good.span real ⟨rfl,rfl⟩ rfl
+
+/-- At an instance key the assignment's ordinary recording is harmless.
+No method weight or source separation is required for this route. -/
+theorem keyedConstantPass {st s : Check.St} {g : Graph} {m key : String}
+    {w : BodyHistory.History g m st} (p : Phases w) (u : Nat) (sp : Span)
+    (inj : BodyLimits.SpanInjective st)
+    (run : Check.defineConsts.run s = .ok ([],p.declared)) :
+    let r : Address := ⟨u,some key,sp,none,none⟩
+    (∀ j name pos, Walks (wantPolicy r) (quiet r j) (Check.constTy name pos)) →
+    (∀ j x ty, Good (quiet r j) x →
+      Walks (wantPolicy r) (quiet r j) (Check.expr x (some ty))) →
+    Active (quiet r) s → wantSlot r p.declared = wantSlot r s := by
+  intro r types expr start
+  have support : AssignmentSources r p.declared :=
+    .ofCharge p inj (fun bad => by contradiction)
+  exact wantFrame (definedConstants (wantPassive r) types expr support run start).2
+
+end AssignmentWrites
 
 section ConditionalWrites
 open BodyHistory.RecordingFrame BodyHistory.Slots BodyLayout.Conditions
@@ -2958,6 +2992,10 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``BodyHistory.RecordingFrame.AssignmentSources.ofRegistry,
+    ``BodyHistory.RecordingFrame.AssignmentSources.ofCharge,
+    ``BodyHistory.RecordingFrame.definedConstants, ``wantPassive, ``assignedSlotExcluded,
+    ``keyedConstantPass,
     ``BodyHistory.RecordingFrame.Walks.needsContext, ``BodyHistory.RecordingFrame.Walks.ifExprAt,
     ``conditionalBeforeStamp,
     ``BodyHistory.RecordingFrame.conditionalSources, ``BodyHistory.RecordingFrame.Walks.conditionalClose,

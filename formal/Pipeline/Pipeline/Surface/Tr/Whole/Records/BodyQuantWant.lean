@@ -153,6 +153,11 @@ theorem wantValues (r : Address) : ValueRules (wantPolicy r) r := by
   · intro a m e x w mode _ h away
     exact wantClear (j := ⟨r,mode⟩) h away
 
+theorem wantPassive (r : Address) : Passive (wantPolicy r) := by
+  intro f same _ s x t done
+  cases done
+  exact (same s).2
+
 abbrev KeepsWant (k : Address) {α : Type} (f : Check.M α) := Keeps (wantPolicy k) f
 
 theorem wantFrame (run : CommittedInterval (wantPolicy k) b z) :
