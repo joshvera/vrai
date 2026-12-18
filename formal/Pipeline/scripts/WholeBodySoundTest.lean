@@ -963,6 +963,39 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
   IO.println "Checked binder type notes and match roles in quantified domains and predicates"
 
 #eval show IO Unit from do
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  let pat := fun (n : String) (s : Span) => Pattern.mk (.path ⟨[⟨n,s⟩],s⟩) s
+  let read : SExpr := .mk (.path ⟨[⟨"x",3742,3743⟩],⟨3742,3743⟩⟩) ⟨3742,3743⟩
+  -- A shared pattern site distinguishes guard-first from projection-first.
+  let pos : Span := ⟨3746,3747⟩
+  let guard : SExpr := .mk (.match_ read
+    [.mk (pat "a" pos) (.mk (.bool true) ⟨3751,3755⟩) ⟨3746,3755⟩]) ⟨3736,3757⟩
+  let value : SExpr := .mk (.match_ (.mk (.int 2) ⟨3707,3708⟩)
+    [.mk (pat "b" pos) (.mk (.set []) ⟨3716,3718⟩) ⟨3711,3718⟩]) ⟨3701,3720⟩
+  let binder := fun (seq : Bool) =>
+    let x : SExpr := .mk (.bool true) ⟨3729,3733⟩
+    _root_.Surface.Binder.mk (pat "x" ⟨3723,3724⟩)
+      (.in_ (.mk (if seq then .seq [x] else .set [x]) ⟨3728,3734⟩)) ⟨3723,3734⟩
+  for seq in [false,true] do
+    let ty := if seq then Check.Ty.seq (.set .int) else .set (.set .int)
+    for (filter,first) in [(some guard,Check.Ty.bool),(none,.int)] do
+      let e : SExpr := .mk (if seq then .seqOf value [binder seq] filter
+        else .setOf value [binder seq] filter) ⟨3700,3758⟩
+      let .ok (v,post) := (Check.exprAt 40 e (some ty)).run start
+        | throw <| IO.userError "hinted comprehension failed to check"
+      unless v.ty == ty && post.patternRoles.get? (none,0,pos.lo,pos.hi) == some (first,.binding) do
+        throw <| IO.userError "comprehension changed its result type or first pattern observation"
+      let .error _ := (Check.exprAt 40 e none).run start
+        | throw <| IO.userError "empty projected set inferred without a hint"
+      let .error _ := (Check.exprAt 40 read none).run post
+        | throw <| IO.userError "comprehension binder escaped its scope"
+  let bad : SExpr := .mk (.setOf value [binder true] none) ⟨3700,3758⟩
+  let .error _ := (Check.exprAt 40 bad (some (.set (.set .int)))).run start
+    | throw <| IO.userError "set comprehension accepted a sequence domain"
+  IO.println "Checked comprehension guard order, projection hints and binder scope"
+
+#eval show IO Unit from do
   let named := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
   let pairPat := fun x y (k : Nat) =>
     Pattern.mk (.tuple [named x ⟨k+1,k+2⟩,named y ⟨k+3,k+4⟩]) ⟨k,k+5⟩
@@ -2815,7 +2848,17 @@ theorem nestedBranchRoles (c : Cx) (s t : Span) (k : Focus) (p q : _root_.Surfac
     (w : Option Check.Ty) :
     let inner : SExpr := .mk (.match_ (.mk (.bool true) t) [.mk p (.mk (.bool false) t) t]) t
     Alias.Branches c s k 12 (.mk (.match_ inner [.mk q inner s]) s) w := by
-  simp [Alias.Branches,_root_.Surface.Expr.k,BodyExpr.armBody,Intrinsic,Recursive]
+  intro inner
+  have leaves (hint) : Alias.Branches c s k 9 inner hint := by
+    rw [Alias.Branches]
+    simp only [inner,_root_.Surface.Expr.k,List.mem_singleton,forall_eq,BodyExpr.armBody]
+    constructor
+    · rw [Alias.Branches]; intro bad; contradiction
+    · intro w
+      rw [Alias.Branches]; intro bad; contradiction
+  rw [Alias.Branches]
+  simp only [_root_.Surface.Expr.k,List.mem_singleton,forall_eq,BodyExpr.armBody]
+  exact ⟨leaves none,leaves⟩
 
 open BodyHistory.Slots BodyStmt.Guard.Observed in
 /-- In a tuple containing a range and an indexed read, a projected
@@ -2944,6 +2987,28 @@ theorem probeBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.Pat
   all_goals simp [Intrinsic,Recursive,_root_.Surface.Expr.k]
 
 open BodyHistory.Slots BodyStmt.Guard.Observed in
+/-- The domain uses two more steps than the guard and projection.
+Both containers pass their element type to the projection. -/
+theorem comprehensionRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.Pattern)
+    (domain guard value : SExpr) (t : Check.Ty)
+    (input : Alias.Branches c s k 9 domain none)
+    (test : Alias.Branches c s k 11 guard (some .bool))
+    (item : Alias.Branches c s k 11 value (some t)) :
+    let bs : List SBinder := [.mk p (.in_ domain) s]
+    Alias.Branches c s k 14 (.mk (.setOf value bs (some guard)) s) (some (.set t)) ∧
+    Alias.Branches c s k 14 (.mk (.seqOf value bs (some guard)) s) (some (.seq t)) := by
+  intro bs
+  have groups : Alias.BinderInputs c s k 9 (Alias.Branches c s k 9) bs := by
+    constructor
+    · intro a e pos mem
+      simp only [bs,List.mem_singleton,_root_.Surface.Binder.mk.injEq] at mem
+      obtain ⟨_,h,_⟩ := mem
+      cases h; exact input
+    · intro a x pos mem
+      simp [bs] at mem
+  constructor <;> rw [Alias.Branches] <;> exact ⟨groups,fun f h => by cases h; exact test,item⟩
+
+open BodyHistory.Slots BodyStmt.Guard.Observed in
 /-- A typed binder and a value domain share a depth. The predicate
 tail uses one more checker step and inherits a Boolean expectation. -/
 theorem quantBranchRoles (c : Cx) (s : Span) (k : Focus) (p q : _root_.Surface.Pattern)
@@ -2972,7 +3037,7 @@ theorem remainingRoleCases (kind : _root_.Surface.ExprKind) :
     Alias.Remaining kind ↔
     match kind with
     | .path .. | .genericPath _ _ (some _) | .struct .. | .call .. | .method ..
-    | .setOf .. | .seqOf .. | .mapOf .. | .guardedMatch .. => True
+    | .mapOf .. | .guardedMatch .. => True
     | _ => False := by
   cases kind <;> try rfl
   case if_ _ _ alt => cases alt <;> rfl
@@ -3760,6 +3825,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Alias.typedDomain,
   ``BodyStmt.Guard.Observed.Alias.valueDomain,
   ``BodyStmt.Guard.Observed.Alias.quantSteps, ``quantBranchRoles,
+  ``BodyStmt.Guard.Observed.Alias.comprehensionSteps, ``comprehensionRoles,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

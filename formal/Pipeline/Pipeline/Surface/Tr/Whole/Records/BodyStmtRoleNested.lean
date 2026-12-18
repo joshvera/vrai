@@ -17,7 +17,7 @@ def Remaining : _root_.Surface.ExprKind → Prop
   | .match_ .. | .tuple .. | .range .. | .component .. | .index .. | .unary .. | .field .. => False
   | .map .. | .set .. | .seq .. | .binary .. | .block .. | .if_ _ _ (some _) => False
   | .if_ _ _ none | .any .. | .random .. | .within .. | .lambda .. | .closure ..
-  | .try_ _ | .genericPath _ _ none | .quant .. => False
+  | .try_ _ | .genericPath _ _ none | .quant .. | .setOf .. | .seqOf .. => False
   | kind => Recursive kind
 
 def Other (c : Cx) (sp : Span) (k : Focus) (d : Nat) : Prop :=
@@ -297,6 +297,23 @@ def BinderInputs (c : Cx) (sp : Span) (k : Focus) (d : Nat)
   (∀ p e pos, .mk p (.in_ e) pos ∈ bs → child e none) ∧
     ∀ p t pos, .mk p (.type t) pos ∈ bs → SiteWalk c sp k (Check.tyAt d t)
 
+/-- The domain flag and element hint agree with the requested
+container. Scope entry precedes the binders, and the projection
+starts after the optional Boolean check. -/
+theorem comprehensionSteps (seq : Bool) {bs : List SBinder} {value filter}
+    (groups : SiteWalk c sp k (Check.bindersAt d bs seq))
+    (guard : ∀ f, filter = some f → SiteWalk c sp k (Check.exprAt d f (some .bool)))
+    (project : SiteWalk c sp k (Check.exprAt d value
+      (if seq then BodyExpr.seqWant w else BodyExpr.setWant w))) :
+    SiteWalk c sp k (Check.exprBodyAt (d+1) (.mk
+      (if seq then .seqOf value bs filter else .setOf value bs filter) loc) w) := by
+  rw [Check.exprBodyAt.eq_def]
+  cases seq <;> cases filter <;> apply scope <;> apply SiteWalk.bind groups <;> intro _
+  all_goals
+    first
+    | exact project.bind fun _ => SiteWalk.ret _
+    | exact (guard _ rfl).bind fun _ => project.bind fun _ => SiteWalk.ret _
+
 theorem quantSteps {bs : List SBinder} {q : _root_.Surface.Quant} {body}
     (groups : SiteWalk c sp k (Check.bindersAt d bs (q == .sum)))
     (value : SiteWalk c sp k (Check.blockAt d body (if q == .sum then none else some .bool))) :
@@ -387,6 +404,14 @@ def Branches (c : Cx) (sp : Span) (k : Focus) : Nat → SExpr → Option Check.T
     | .map pairs => ∀ pair ∈ pairs, (∀ hint, Branches c sp k d pair.1 hint) ∧
         (∀ hint, Branches c sp k d pair.2 hint)
     | .set items | .seq items => ∀ item ∈ items, ∀ hint, Branches c sp k (d-1) item hint
+    | .setOf value bs filter =>
+        BinderInputs c sp k (d-2) (Branches c sp k (d-2)) bs ∧
+        (∀ f, filter = some f → Branches c sp k d f (some .bool)) ∧
+        Branches c sp k d value (BodyExpr.setWant w)
+    | .seqOf value bs filter =>
+        BinderInputs c sp k (d-2) (Branches c sp k (d-2)) bs ∧
+        (∀ f, filter = some f → Branches c sp k d f (some .bool)) ∧
+        Branches c sp k d value (BodyExpr.seqWant w)
     | .quant q bs body =>
         BinderInputs c sp k (d-2) (Branches c sp k (d-2)) bs ∧
         BlockInputs c sp k (d-1) (Branches c sp k (d-1)) body (if q == .sum then none else some .bool)
@@ -548,6 +573,16 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
           obtain ⟨i,_,rfl,_,order⟩ := BodyExpr.seqRun run
           exact Want.siblingSteps order fun item mem =>
             element (calls item mem) (away.ofExpr.takeExprKind_seq item mem)
+      case _ value bs filter =>
+        obtain ⟨item,groups,guard⟩ := away.ofExpr.takeExprKind_setOf
+        exact comprehensionSteps false (value := value) (filter := filter)
+          (binders calls.1 groups) (fun f h => (child (calls.2.1 f h) (guard _ h)).walk)
+          (child calls.2.2 item).walk
+      case _ value bs filter =>
+        obtain ⟨item,groups,guard⟩ := away.ofExpr.takeExprKind_seqOf
+        exact comprehensionSteps true (value := value) (filter := filter)
+          (binders calls.1 groups) (fun f h => (child (calls.2.1 f h) (guard _ h)).walk)
+          (child calls.2.2 item).walk
       case _ q bs body =>
         obtain ⟨groups,tail⟩ := away.ofExpr.takeExprKind_quant
         exact quantSteps (binders calls.1 groups) (block (Nat.le_refl _) calls.2 tail)
@@ -693,6 +728,14 @@ theorem Other.branches (calls : Other c sp k d) (support : Tables (site c sp) c.
         intro item mem hint
         exact ih (j-1) (by omega) (by omega) (src.ofExpr.takeExprKind_seq item mem)
           (away.ofExpr.takeExprKind_seq item mem)
+      case _ value bs filter =>
+        obtain ⟨item,groups,guard⟩ := src.ofExpr.takeExprKind_setOf
+        obtain ⟨out,sites,test⟩ := away.ofExpr.takeExprKind_setOf
+        exact ⟨binders groups sites,fun f h => child (guard f h) (test f h),child item out⟩
+      case _ value bs filter =>
+        obtain ⟨item,groups,guard⟩ := src.ofExpr.takeExprKind_seqOf
+        obtain ⟨out,sites,test⟩ := away.ofExpr.takeExprKind_seqOf
+        exact ⟨binders groups sites,fun f h => child (guard f h) (test f h),child item out⟩
       case _ q bs body =>
         obtain ⟨groups,tail⟩ := src.ofExpr.takeExprKind_quant
         obtain ⟨sites,last⟩ := away.ofExpr.takeExprKind_quant

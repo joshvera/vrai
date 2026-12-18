@@ -974,7 +974,7 @@ remaining endpoint obligation to the forms in `Alias.Remaining`.
 expression position and generic paths with no member. `remainingRoleCases`
 checks the exact list still delegated to `Other` by cases on `ExprKind`.
 It includes ordinary and generic member paths, structs, calls, methods,
-the three comprehensions and guarded matches.
+map comprehensions and guarded matches.
 
 `Alias.binderSteps` follows the binder loop with both accumulators
 and the enclosing sequence flag. The domain check precedes the
@@ -984,6 +984,14 @@ except in sums. `quantBranchRoles` checks both domain depths and the
 predicate depth. The gate checks a typed Boolean binder followed by
 a set domain that matches on that binder, then another match in the
 predicate. Only the two matches install roles.
+
+`Alias.comprehensionSteps` reuses those binder checks for sets and
+sequences. The optional Boolean guard runs before the projection.
+`comprehensionRoles` checks the domain depth and the element hint for
+each container. The gate gives the guard and projection a shared
+pattern site so their first write reveals the order. An empty projected
+set needs the hint, and a sequence domain works only on the sequence
+route. A read after scope exit checks that the binder did not escape.
 
 `Alias.Branches.intrinsic` uses the same induction for the initializer's
 scrutinee and arm bodies. It asks for the scrutinee without a hint and
