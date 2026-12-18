@@ -283,7 +283,11 @@ theorem GetterIndex.append {s : St} {owner name key ty ps}
   cases List.mem_singleton.mp added
   exact ⟨ps,sig⟩
 
-def callHistory (s : St) := fun prior => CallTrail prior s
+/-- Registration may continue after the bound has been evaluated.
+The global constructor list grows independently of the callable log. -/
+def ExitTrail (s t : St) := CallTrail s t ∧ Pass.Published s.ctors t.ctors
+
+def callHistory (s : St) := fun prior => ExitTrail prior s
 
 /-- Retain the actual entry snapshot, including the histories of
 endpoints already present there. Track the immutable source, checker
@@ -321,7 +325,8 @@ theorem Entries.keep {s t : St} (h : Entries s)
     (source : BodyLimits.Cache.source t = BodyLimits.Cache.source s)
     (flags : Pass.modeBits t = Pass.modeBits s)
     (keys : t.boundExprs = s.boundExprs) (names : t.boundNames = s.boundNames)
-    (trail : TypeTrail s t) (keep : KeepsConstants s.consts t.consts) (step : CallTrail s t) :
+    (trail : TypeTrail s t) (keep : KeepsConstants s.consts t.consts) (step : CallTrail s t)
+    (published : Pass.Published s.ctors t.ctors) :
     Entries t := by
   intro k x hit
   rw [keys] at hit
@@ -331,7 +336,7 @@ theorem Entries.keep {s t : St} (h : Entries s)
   exact .first input modes run checked fresh payload write context valid prior
     (fun o p a => trail.occupied o p (saved o p a)) (agree.trans trail.types)
     (Pass.ResFrame.trans rest trail.resolutions) (fun k found => keep k (present k found))
-    (CallTrail.trans calls step source)
+    ⟨CallTrail.trans calls.1 step source,calls.2.trans published⟩
 
 abbrev State (n : Extent) (s : St) := Indexed n s (Entries s)
 

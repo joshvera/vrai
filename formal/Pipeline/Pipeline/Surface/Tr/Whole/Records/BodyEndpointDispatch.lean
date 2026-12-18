@@ -26,11 +26,25 @@ theorem EndpointRegion.nameRead {u r} (reg : EndpointRegion c c.st b z)
     (fun on => owner.trans (reg.owner (mode.symm.trans on))) (EndpointValue.freeAt reg hc same)
     clean note
 
-/-- Keep the checked constructor row for the separate table argument.
-The checker may still be filling nominal declarations at this point. -/
+/-- The final name may now be ambiguous. A constructor published at
+any earlier cut still has its own row in the completed variant. -/
+theorem publishedConstructor {id i : Nat} {key : String}
+    (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
+    (hit : (id,i) ∈ c.st.ctors.getD key []) :
+    ∃ row, (BodyLimits.ctors c (.def_ id))[i]? = some row := by
+  obtain ⟨history⟩ := checkedHistory hc
+  obtain ⟨_,rows,found,lt,_⟩ := (Pass.registry history selected).published _ _ _ hit
+  rw [BodyLimits.ctors,found]
+  exact ⟨_,List.getElem?_eq_getElem lt⟩
+
+/-- A remaining failure would have to be a local nominal lookup at
+an index never published under any global name. -/
 def EndpointTagGap (c : ScanCx) (site : Span) : Prop :=
-  ∃ t i, resolved c site = some (.ctor t i) ∧ (BodyLimits.ctors c t)[i]? = none ∧
-    ∃ a, RecordVisit.Tag a t i ∧ Index.Good (Index.extent a) t ∧ Pass.CallFrame a c.st
+  ∃ id i, resolved c site = some (.ctor (.def_ id) i) ∧
+    (BodyLimits.ctors c (.def_ id))[i]? = none ∧
+    (∀ key, (id,i) ∉ c.st.ctors.getD key []) ∧
+    ∃ a rows row, BodyStmt.Guard.variants a (.def_ id) = some rows ∧
+      rows[i]? = some row ∧ Index.Good (Index.extent a) (Check.Ty.def_ id) ∧ Pass.CallFrame a c.st
 
 theorem EndpointRegion.callGap (reg : EndpointRegion c c.st b z)
     (run : ValueRun d b e w z) (body : (Check.exprBodyAt d e w).run b = .ok (v,a))
@@ -44,12 +58,32 @@ theorem EndpointRegion.callGap (reg : EndpointRegion c c.st b z)
   | fn sig after =>
     have hit := DispatchTarget.functionAt sig (after.calls.trans tail) selected
     exact (hit.excludes read hc selected gap).elim
-  | tag found valid after =>
+  | @tag t i origin found valid after =>
     cases gap with
     | invoke fn => cases Option.some.inj (fn.symm.trans read)
     | ctor row miss =>
       cases Option.some.inj (row.symm.trans read)
-      exact ⟨_,_,read,miss,_,found,valid,after.calls.trans tail⟩
+      cases found with
+      | globalIndex hit =>
+        have table := reg.published
+        rw [← (run.progressOwner.1.tables rfl).globals, ((run.afterBody body).1.tables rfl).globals,
+          after.globals] at table
+        obtain ⟨_,present⟩ := publishedConstructor (c := c) hc selected (table.singleton hit)
+        rw [present] at miss
+        contradiction
+      | localIndex decl pos =>
+        cases t <;> try contradiction
+        case option =>
+          simp only [BodyStmt.Guard.variants] at decl
+          cases decl
+          rw [BodyLimits.ctors] at miss
+          rw [pos] at miss
+          contradiction
+        refine ⟨_,_,read,miss,?_,_,_,_,decl,pos,valid,after.calls.trans tail⟩
+        intro key present
+        obtain ⟨_,hit⟩ := publishedConstructor (c := c) hc selected present
+        rw [hit] at miss
+        contradiction
 
 namespace EndpointValue
 

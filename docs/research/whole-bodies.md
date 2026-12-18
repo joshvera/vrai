@@ -295,8 +295,12 @@ For computed bounds, `EndpointRegion.nameRead` follows the resolution
 written by the checker through the remaining visits. The callable history
 excludes a missing signature for named and specialized functions, methods
 and derived fields. `Index.GetterIndex` links each installed getter row to
-the signature read at registration. Constructor rows still need a separate
-preservation argument.
+the signature read at registration. `Index.ExitTrail` carries every
+published constructor pair from the first endpoint exit to the completed
+table. `Pass.Ready.published` covers earlier resolutions even if a later
+declaration makes the name ambiguous. `EndpointRegion.callGap` rules
+out these and option constructors. The remaining case is a local nominal
+row never published under a global name.
 
 `EndpointRegion.namedGap` reduces an unwritten named call to the exact
 visit of an inferred option. A rational call fails its type check in the

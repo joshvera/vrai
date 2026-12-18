@@ -323,6 +323,12 @@ private partial def proveIndex (g : MVarId) : TacticM Unit := g.withContext do
           if (← h.getType).isAppOf ``Eq then
             h.refl
             continue
+          if (← h.getType).isAppOf ``Pass.Published then
+            if (← observing? (do
+              let [] ← h.applyConst ``Pass.Published.refl | throwError "changed constructor table"
+              pure ())).isNone then
+              let [] ← h.applyConst ``Pass.Published.insert | throwError "unclassified constructor write"
+            continue
           if (← h.getType).isAppOf ``KeepsConstants then
             if (← observing? (do
               let [] ← h.applyConst ``KeepsConstants.refl | throwError "changed constants"
