@@ -132,18 +132,26 @@ theorem PartSlice.inputs {P : Expr → Prop} (part : PartSlice b z root a u (.bl
 
 /-- The visit starts at the parent body. Account for its final writes
 before crossing the rest of the enclosing committed checker run. -/
-theorem Framed.body (seen : Framed c e) :
+theorem Framed.bodyInterval (seen : Framed c e) :
     ∃ d b v w z, (Check.exprBodyAt (d+1) e w).run b = .ok (v,z) ∧
       Index.State (Index.extent b) b ∧ Index.Good (Index.extent b) w ∧
+      b.cur = c.unit ∧ Pass.During z c.st ∧
       ∀ {x}, NamePiece b z e x → Framed c x := by
   obtain ⟨_,_,_,_,run,valid,good,home,post,keep,frame⟩ := seen.visit
-  obtain ⟨_,_,_,full,body,_⟩ := checkedBody run
-  refine ⟨_,_,_,_,_,body,valid,good,?_⟩
+  obtain ⟨_,_,_,full,body,later⟩ := checkedBody run
+  refine ⟨_,_,_,_,_,body,valid,good,home,later.trans post,?_⟩
   rintro x ⟨_,_,_,_,piece,dest,hit⟩
   have part := piece.finish full body
   exact ⟨_,_,_,_,hit,part.types.valid,dest,part.types.pre.cur.trans home,
     part.types.post.trans post,fun site => keep (part.inside site),
     fun site => frame (part.names site)⟩
+
+theorem Framed.body (seen : Framed c e) :
+    ∃ d b v w z, (Check.exprBodyAt (d+1) e w).run b = .ok (v,z) ∧
+      Index.State (Index.extent b) b ∧ Index.Good (Index.extent b) w ∧
+      ∀ {x}, NamePiece b z e x → Framed c x := by
+  obtain ⟨_,_,_,_,_,body,valid,good,_,_,lift⟩ := seen.bodyInterval
+  exact ⟨_,_,_,_,_,body,valid,good,lift⟩
 
 theorem Framed.block (seen : Framed c (.mk (.block q) s)) : BlockInputs (Framed c) q := by
   obtain ⟨_,_,_,_,_,body,valid,good,lift⟩ := seen.body
