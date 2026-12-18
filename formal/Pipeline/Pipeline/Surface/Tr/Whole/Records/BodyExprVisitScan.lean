@@ -599,6 +599,68 @@ theorem root {r step source u}
     cases ann
     exact .value ((canonical (d := 1000)).mp ok)
 
+
+variable {a z : Check.St} {y : Check.V} {e : SExpr} {τ : TypedTLA.Ty}
+
+/-- An expected scan that bypassed recursion would be a bit-vector
+literal at exactly the saved layout. Use the checker interval here,
+before any path budget is available. -/
+theorem checkedChild (selected : roots st = .ok rs)
+    (path : ValuePath rs c i b e w (n-1)) (enclosed : Enclosed rs c i b e w)
+    (run : (Check.exprAt i e w).run b = .ok (y,z))
+    (layout : Front.lay st Front.layDepth y.ty = some τ) (visit : ¬ BVLiteral τ e)
+    (ok : AtTypeScan d c n e) : VisitScan c (n-1) e := by
+  apply regular ok
+  apply Bool.eq_false_iff.mpr
+  intro imm
+  obtain ⟨_,_,checked⟩ := path.checkedModel
+  have read := enclosed.immediateLayout checked selected (path.facts selected).caller path.owner run layout
+  obtain ⟨q,same,_,child,_⟩ := BodyRecords.contextOf c
+  have pass := (child _ _ _).mpr ok
+  obtain ⟨k,eq⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (ScanTrace.atTypeRoom ok))
+  rw [eq] at pass
+  exact visit (immediateBits pass (by rw [same]; exact imm) (τ := τ) (by rw [same]; exact read)).1
+
+theorem indexed {key}
+    (seen : VisitScan c (n+1) (.mk (.index x key) s)) (plain : c.wantAtRec c.unit s = none) :
+    VisitScan c n x ∧ ∃ j, AtTypeScan j c n key := by
+  obtain ⟨j,scan⟩ := seen.composite (by intro lit; cases lit)
+  obtain ⟨_,_,flow⟩ := splitRun scan
+  obtain ⟨_,_,children⟩ := splitRun flow
+  obtain ⟨_,base,arg⟩ := splitRun children
+  have cost : n+1 - Failure.charge c s - 1 = n := by
+    simp [Failure.charge,plain]
+  change Scanned j c (n+1 - Failure.charge c s - 1) (.value x) at base
+  change AtTypeScan j c (n+1 - Failure.charge c s - 1) key at arg
+  rw [cost] at base arg
+  exact ⟨.value base,j,arg⟩
+
+theorem indexKey {k t key}
+    (selected : roots st = .ok rs)
+    (path : ValuePath rs c (i+3) b (.mk (.index x key) s) w (n+1))
+    (seen : VisitScan c (n+1) (.mk (.index x key) s)) (plain : c.wantAtRec c.unit s = none)
+    (base : (Check.exprAt i x none).run b = .ok (y,a))
+    (dom : Domain t y.ty k) (layout : Front.lay st Front.layDepth k = some τ)
+    (visit : ¬ BVLiteral τ key) : VisitScan c (n-1) key := by
+  have enclosed := path.anchored.indexKey base dom
+  obtain ⟨_,_,run⟩ := enclosed.checked
+  obtain ⟨_,_,_,_,saved⟩ := traceExpr run
+  obtain ⟨_,arg⟩ := (seen.indexed plain).2
+  exact checkedChild selected (.indexKey path plain base dom layout visit)
+    enclosed run (saved.expectedLayout.trans layout) visit arg
+
+theorem scrutinee
+    (seen : VisitScan c (n+1) (.mk (.match_ x arms) s)) (plain : c.wantAtRec c.unit s = none) :
+    VisitScan c n x := by
+  obtain ⟨j,scan⟩ := seen.composite (by intro lit; cases lit)
+  obtain ⟨_,_,flow⟩ := splitRun scan
+  obtain ⟨_,_,children⟩ := splitRun flow
+  obtain ⟨_,base,_⟩ := splitRun children
+  change Scanned j c (n+1 - Failure.charge c s - 1) (.value x) at base
+  simp only [Failure.charge,plain,Option.isSome_none,Bool.false_eq_true,↓reduceIte,
+    Nat.sub_zero,Nat.add_sub_cancel] at base
+  exact .value base
+
 end Edges
 
 end VisitScan

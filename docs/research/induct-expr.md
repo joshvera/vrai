@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 429
+# F0019 expression induction, #440 checkpoint 430
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 430, indices and scrutinees at the parent budget
+
+`VisitScan.checkedChild` uses the enclosing checker history to rule out
+a fixed-width shortcut at a nonliteral slot. `indexKey` applies it to
+the checked domain. The indexed base and match scrutinee take direct
+value scans at the parent's residual fuel. The gate checks 1,323
+expression reports. All 13 named obligations remain open.
 
 ### Checkpoint 429, scan projection at expression roots
 
