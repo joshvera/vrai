@@ -175,6 +175,42 @@ def IndexedRow (d depth k id : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : T
       ((∀ name, term.e ≠ .var name) →
         OtherFields d depth k Φ (Γ.extend (c.temp "base") τ) c.deeper a m fs gs)
 
+/-- The same checked row serves constructors, variable spreads and
+computed spreads. Literal destinations use their protected recording
+even when no smaller value visit is available. -/
+theorem Visit.flatRow {k : Nat}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs) (finish : RowFinish d id fs gs m base mid)
+    (names : (fs.map (·.name)).Nodup) (flat : ∀ f ∈ fs, natNested f.ty = false) :
+    IndexedRow d depth k id Φ Γ c τ a m mid fs gs base := by
+  have close : ∀ {f g x e σ}, ExplicitSite d depth k c a m fs gs f g x e →
+      c.lay f.ty = .ok σ → ¬ DirectBits f σ e →
+      c.lay g.ty = .ok σ ∧
+        (immediate c e || (natNested f.ty && (c.wantAtRec c.unit e.sp).isNone)) = false := by
+    intro f g x e σ site layout pending
+    have same := site.sameDeclaration names
+    rw [← same,flat _ site.member]
+    refine ⟨layout,?_⟩
+    cases imm : immediate c e with
+    | false => rfl
+    | true =>
+      obtain ⟨_,_,bits,_⟩ := site.immediateType here selected ty start decl finish imm
+      exact False.elim (pending (DirectBits.ofImmediate (same.symm ▸ bits) layout imm))
+  cases base with
+  | none =>
+    intro f g x e σ site layout miss _ pending
+    exact False.elim (miss (close site layout pending))
+  | some spread =>
+    intro _ _ _ _ _
+    constructor
+    · intro _ f g x e σ site layout miss _ pending
+      exact False.elim (miss (close site layout pending))
+    · intro _ f g x e σ site layout miss _ pending
+      exact False.elim (miss (close
+        ⟨site.member,site.found,site.decl,site.checked,site.passed⟩ layout pending))
+
 /-- Only the overrides depend on the form of the translated base.
 The same smaller visit supplies that term for explicit and mixed rows. -/
 theorem spreadTerm {v : V} {k : Nat}

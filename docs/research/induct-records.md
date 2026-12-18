@@ -1357,6 +1357,15 @@ width of the first declaration found by the checker. The control uses
 a negative literal at destination budget two without assuming unique
 declarations or a field type.
 
+## Checkpoint 70
+
+For distinct declarations with no nested Nat destinations,
+`Visit.flatRow` supplies the field obligations for construction and
+both spread environments. The mixed update control now accepts both
+forms of immediate literal alongside arbitrary ordinary overrides.
+It uses the smaller induction with no assumption that all written
+expressions reach the value scan.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

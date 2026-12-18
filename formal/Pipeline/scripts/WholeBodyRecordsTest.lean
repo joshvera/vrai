@@ -1066,7 +1066,7 @@ example {b a m mid : Check.St} {d depth k id : Nat} {c : Cx}
   obtain ⟨v,t,eq,plain⟩ := bits x y (List.mem_of_find?_eq_some site.found)
   exact False.elim (pending v t eq plain (congrArg Check.Field.ty (site.sameDeclaration names)))
 
--- Interleaved local shorthands and arbitrary ordinary overrides
+-- Interleaved local shorthands and overrides, including literals,
 -- need only the smaller induction, whichever base term it produces.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
@@ -1078,26 +1078,16 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
       (.value (.mk (.struct p args gs (some spread)) s)))
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
-    (regular : ∀ x e, (x,some e) ∈ gs → BodyLimits.Failure.immediate c e = false)
     (direct : ∀ {a id fs}, raw = {ty := .def_ id} → RowStart d p args b a →
       a.types[id]!.kind = .struct fs → (fs.map (·.name)).Nodup ∧
         (∀ f ∈ fs, natNested f.ty = false) ∧ ∀ {f : Check.Field} {x}, f ∈ fs →
           gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some spread)) s) τ := by
   refine scannedStruct here selected plain fits scan smaller ⟨?_,?_⟩
-  · intro a id fs m ty start decl rows _ _ _ _
+  · intro a id fs m ty start decl rows finish _ _ _
     obtain ⟨names,flat,locals⟩ := direct ty start decl
     refine ⟨?_,fun bad => False.elim (bad (.inr ⟨names,locals⟩))⟩
-    intro _ _ _ _ _ _
-    constructor <;> intro _ f g x e σ site lay miss
-    all_goals
-      apply False.elim
-      apply miss
-      rw [← site.sameDeclaration names,flat _ site.member]
-      refine ⟨lay,?_⟩
-      change (BodyLimits.Failure.immediate c e || (false && _)) = false
-      rw [regular _ _ (List.mem_of_find?_eq_some site.found)]
-      rfl
+    exact fun _ => here.flatRow selected (congrArg Check.V.ty ty) start decl finish names flat
   · intro a t i u cs m absent
     contradiction
 
@@ -1782,6 +1772,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.firstEntry, ``closeFirstEntry,
     ``closeWritten,
     ``closeComputed,
+    ``Visit.flatRow,
     ``RecordScan.checkedRow, ``scannedLocalRow,
     ``scannedLocalUpdate,
     ``RecordScan.computedUpdate,
