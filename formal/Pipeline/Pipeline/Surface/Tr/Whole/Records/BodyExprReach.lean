@@ -6,7 +6,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoots
 import Pipeline.Surface.Tr.Whole.Records.BodyExprElements
 import Pipeline.Surface.Tr.Whole.Records.BodyExprOperands
 import Pipeline.Surface.Tr.Whole.Records.BodyExprWrites
-import Pipeline.Surface.Tr.Whole.Records.BodySlotCommitted
+import Pipeline.Surface.Tr.Whole.Records.BodyExprActionSlots
 
 /-! F0019, #440. Selected expression positions and their target scopes. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
@@ -631,6 +631,38 @@ theorem requestedCaller (req : Requested rs step r c) :
     rcases req with ⟨_,_,cx⟩ | ⟨_,_,cx⟩
     · exact .inl cx
     · exact .inr cx
+
+/-- Action positions not supplied by SlotInSuffix. The path fixes the
+checker input and the remaining statements before any slot is read. -/
+inductive ActionSlot (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat) (b : St) (x : SExpr) :
+    Option Check.Ty → Prop where
+  | guard {tail sp xs n Γ}
+      (path : BodyStmt.StmtPath rs tail true (d+1) b (.require x sp :: xs) n Γ c) :
+      ActionSlot rs c d b x (some .bool)
+
+theorem ActionSlot.rootGuard {sp xs tail s}
+    (checked : Check.checkModel g model true = .ok st)
+    (entry : Entry rs true r b c (.graph g model))
+    (body : r.fn.body = .mk (.require x sp :: xs) tail s) :
+    ActionSlot rs c (checkDepth-2) b x (some .bool) :=
+  .guard (Γ := fun _ => none) (.root (replayEntry checked entry) body)
+
+private theorem statementState {tail xs n}
+    (path : BodyStmt.StmtPath rs tail step d b xs n Γ c) : c.st = st := by
+  induction path with
+  | root entry _ => exact (requestedCaller entry.requested).1
+  | suffix _ _ move ih => exact (congrArg Cx.st (BodyStmt.moveCaller move)).trans ih
+
+theorem ActionSlot.committed (h : BodyHistory.History g model st)
+    (selected : BodyLimits.roots st = .ok rs) (site : ActionSlot rs c d b x w) :
+    c.st = st ∧ ∃ y z, (Check.exprAt d x w).run b = .ok (y,z) ∧
+      ∃ i q, BodyHistory.At h i q ∧ BodyHistory.Slots.Committed q x z st := by
+  cases site with
+  | @guard _ sp _ _ _ path =>
+    obtain ⟨_,run⟩ := suffixRun path
+    obtain ⟨_,head,_⟩ := BodyStmt.stepsCons run
+    obtain ⟨_,test⟩ := BodyStmt.guardRun (d := d) (sp := sp) head
+    exact ⟨statementState path,_,_,test,committedGuard h selected path test⟩
 
 /-- Use the committed visit for this exact graph. Coverage alone may
 identify a later invocation of the same key. -/

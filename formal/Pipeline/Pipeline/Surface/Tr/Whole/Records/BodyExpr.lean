@@ -1,5 +1,4 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprVisitContext
-import Pipeline.Surface.Tr.Whole.Records.BodyExprActionSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyExprVisitTables
 import Pipeline.Surface.Tr.Whole.Records.BodyExprPattern
 import Pipeline.Surface.Tr.Whole.Records.BodyExprScan
@@ -460,18 +459,36 @@ theorem SuffixSlot.exit (selected : BodyLimits.roots st = .ok rs)
   rw [Check.exprAt,StateT.run_bind,inner,BodyHistory.okBind] at run
   exact .inr ⟨y,z,run,fun mode => (keep.1 mode).2,keep.2⟩
 
-/-- Only visits outside the statement slot theorem need separate
+/-- The committed action slot and the actual visit agree on unit and
+owner. Align their post-state with the intrinsic write via exprAt. -/
+theorem ActionSlot.exit (selected : BodyLimits.roots st = .ok rs)
+    (path : ValuePath rs c (d+2) b x w n)
+    (inner : (Check.exprInnerAt (d+1) x w).run b = .ok (v,a))
+    (site : ActionSlot rs c (d+2) b x w) : ExitSlot c a x v w := by
+  obtain ⟨_,_,checked⟩ := path.checkedModel
+  obtain ⟨h⟩ := BodyHistory.checkedHistory checked
+  obtain ⟨state,y,z,run,_,q,_,saved⟩ := site.committed h selected
+  obtain ⟨_,unit,owner,_⟩ := exprPreserves run
+  have key : c.key = q.key := Option.some.inj ((owner.trans path.owner).symm.trans saved.owner)
+  have keep := saved.survives state (unit.trans (path.facts selected).caller).symm key
+  rw [Check.exprAt,StateT.run_bind,inner,BodyHistory.okBind] at run
+  exact .inr ⟨y,z,run,fun mode => (keep.1 mode).2,keep.2⟩
+
+/-- Only visits outside the covered suffixes and action slots need separate
 persistence arguments. Both exits use the same narrowing proof. -/
 theorem TypeHistory.ofSlots (selected : BodyLimits.roots st = .ok rs)
     (scan : BodyLimits.scan st = .ok ())
     (other : ∀ {i b e w n raw u}, ValuePath rs c (i+2) b e w n →
       (Check.exprInnerAt (i+1) e w).run b = .ok (raw,u) →
-      ¬ SuffixSlot rs c (i+2) b e w → ExitSlot c u e raw w) : TypeHistory rs c := by
+      ¬ SuffixSlot rs c (i+2) b e w → ¬ ActionSlot rs c (i+2) b e w →
+      ExitSlot c u e raw w) : TypeHistory rs c := by
   intro i b e w n raw u path inner
   have exit : ExitSlot c u e raw w := by
     by_cases covered : SuffixSlot rs c (i+2) b e w
     · exact covered.exit selected scan path inner
-    · exact other path inner covered
+    by_cases action : ActionSlot rs c (i+2) b e w
+    · exact action.exit selected path inner
+    · exact other path inner covered action
   exact exit.typeAt (path.innerRecording selected inner) (innerSlot inner)
 
 end

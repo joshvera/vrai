@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 62
+# F0019 expression induction, #440 checkpoint 63
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,14 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 63 carries the guard slot into `TypeHistory.ofSlots`.
+`ActionSlot.guard` covers a reached guard after a prefix, and
+`ActionSlot.rootGuard` covers a guard in first position using the
+graph entry. The suffix determines the actual Boolean check.
+`ActionSlot.exit` identifies the committed unit and key using the
+expression visit and transports the recorded type through `expectedV`.
+Ordinary guards are now excluded from the open retention case.
 
 Checkpoint 62 connects an ordinary `require` guard to the committed
 action visit. `committedGuard` follows the selected statement path,
