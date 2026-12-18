@@ -106,7 +106,9 @@ theorem probeRun (run : (Check.binaryAt (d+1) .in_ l r want sp).run before =
 section Coercion
 variable {plain : Span → Prop}
 
-private theorem checkedProbeTables {w : Option Check.Ty}
+/-- A full check of a literal tree or fixed-width literal preserves
+both tables, including at a guard scrutinee with no expectation. -/
+theorem checkedProbeTables {w : Option Check.Ty}
     (lhs : LiteralTree plain l ∨ ∃ text pos, l = .mk (.bitVec text) pos)
     (run : (Check.exprAt d l w).run before = .ok (x,after)) :
     after.wantAt = before.wantAt ∧ after.monoWant = before.monoWant := by

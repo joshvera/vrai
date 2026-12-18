@@ -1,5 +1,20 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 64, refutable literal guards
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+uses the checked scrutinee, pattern and coverage query from a
+`require let` head. Boolean and integer patterns leave the state
+unchanged. [BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)
+exports `checkedProbeTables` for the fixed-width literal case.
+
+The [guard controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+compose a Boolean membership test with an integer pattern against
+a fixed-width scrutinee. At width eight the unsigned pattern 255
+succeeds without a coercion and 256 fails. Constructor patterns
+remain outside this proof. The audits cover 348 local and four
+integration results.
+
 ## Checkpoint 63, action bindings and draws
 
 [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)

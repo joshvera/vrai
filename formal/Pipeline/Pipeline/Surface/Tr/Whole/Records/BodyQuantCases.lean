@@ -59,6 +59,7 @@ variable {xs : List SStmt} {tail : SExpr} {ret : Check.Ty}
 This makes no assumption about the destinations already recorded. -/
 inductive LiteralCheck : SExpr → Prop where
   | tree {x} (literal : LiteralTree (fun _ => True) x) : LiteralCheck x
+  | bitVec {text sp} : LiteralCheck (.mk (.bitVec text) sp)
   | member {l r sp}
       (probe : LiteralTree (fun _ => True) l ∨ ∃ text pos, l = .mk (.bitVec text) pos)
       (domain : LiteralTree (fun _ => True) r) :
@@ -69,6 +70,7 @@ theorem LiteralCheck.tables {v : Check.V} (h : LiteralCheck e)
     z.wantAt = b.wantAt ∧ z.monoWant = b.monoWant := by
   cases h with
   | tree literal => exact literal.tables run
+  | bitVec => exact checkedProbeTables (plain := fun _ => True) (.inr ⟨_,_,rfl⟩) run
   | member probe domain =>
     obtain ⟨j,_,_,_,visit⟩ := BodyExpr.traceExpr run
     have body := visit.body
@@ -124,11 +126,52 @@ private theorem LiteralCheck.direct (check : LiteralCheck e) :
     cases literal with
     | atom leaf _ => cases leaf <;> exact ⟨trivial,(fun _ => rfl),fun _ _ h => by cases h⟩
     | set | map => exact ⟨trivial,(fun _ => rfl),fun _ _ h => by cases h⟩
-  | member => exact ⟨trivial,(fun _ => rfl),fun _ _ h => by cases h⟩
+  | bitVec | member => exact ⟨trivial,(fun _ => rfl),fun _ _ h => by cases h⟩
+
+/-- Literal patterns admitted by the guard scan. A numeric pattern
+can also be checked against a fixed-width scrutinee. -/
+inductive LiteralPattern : _root_.Surface.Pattern → Prop where
+  | boolean {q sp} : LiteralPattern (.mk (.bool q) sp)
+  | integer {i sp} : LiteralPattern (.mk (.int i) sp)
+
+private theorem LiteralPattern.unchanged {p : _root_.Surface.Pattern} {t pat}
+    (literal : LiteralPattern p)
+    (run : (Check.patternAt d p t none).run b = .ok (pat,z)) : z = b := by
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    cases literal with
+    | boolean =>
+      rw [Check.patternAt.eq_def] at run
+      obtain ⟨_,_,ok,done⟩ := bindRun run
+      cases done
+      unfold Check.expectTy at ok
+      split at ok
+      · cases ok; rfl
+      · obtain ⟨_,_,_,rest⟩ := bindRun ok
+        obtain ⟨_,_,_,bad⟩ := bindRun rest
+        contradiction
+    | integer =>
+      rw [Check.patternAt.eq_def] at run
+      obtain ⟨_,_,width,done⟩ := bindRun run
+      unfold Check.bvWant at width
+      split at width
+      · split at width
+        · cases width; cases done; rfl
+        · obtain ⟨_,_,_,bad⟩ := bindRun width
+          contradiction
+      · cases width
+        simp only [Option.isSome_none,Bool.false_eq_true,↓reduceIte] at done
+        split at done
+        · cases done; rfl
+        · obtain ⟨_,_,_,bad⟩ := bindRun done
+          contradiction
 
 /-- Action heads for which the checker needs no coercion write. -/
 inductive LiteralStep : SStmt → Prop where
   | guard {test sp} (check : LiteralCheck test) : LiteralStep (.require test sp)
+  | matching {p rhs sp} (literal : LiteralPattern p) (check : LiteralCheck rhs) :
+      LiteralStep (.requireLet p rhs sp)
   | binding {p rhs sp} (check : LiteralCheck rhs) : LiteralStep (.let_ p none rhs sp)
   | draw {x one : _root_.Surface.Ident} {path pat pos fn arg site sp}
       (name : one.text = "one_of") (domain : LiteralTree (fun _ => True) arg) :
@@ -143,6 +186,11 @@ private theorem LiteralStep.tables {stmt : SStmt} (ok : LiteralStep stmt)
   | guard check =>
     cases head with
     | guard test => exact check.tables test
+  | matching literal check =>
+    cases head with
+    | matching rhs pattern missing =>
+      rw [BodyStmt.missingState missing,literal.unchanged pattern]
+      exact check.tables rhs
   | binding check =>
     obtain ⟨_,negative,notCall⟩ := check.direct
     cases head with

@@ -785,6 +785,26 @@ theorem drawAfterBinding {b z : Check.St} {d : Nat} {ret : Check.Ty}
   · exact .draw name domain
   · exact .guard guard
 
+/-- The Boolean guard checks a membership result. The integer pattern
+in the next guard takes its width from the checked scrutinee. -/
+theorem matchingGuardTables {b z : Check.St} {d : Nat} {ret : Check.Ty}
+    {l r tail : SExpr} {p s a f g h i : Span} {text : String} {n : Int} {c : Cx}
+    (plain : b.structLets = false) (left : LiteralTree (fun _ => True) l)
+    (right : LiteralTree (fun _ => True) r) (last : LiteralCheck tail)
+    (run : (BodyStmt.steps d ret [
+      .requireLet (.mk (.bool true) p) (.mk (.binary .in_ l r) s) a,
+      .requireLet (.mk (.int n) f) (.mk (.bitVec text) g) h] tail).run b = .ok ((),z)) :
+    ({ c with st := z } : Cx).wantAtRec c.unit i =
+      ({ c with st := b } : Cx).wantAtRec c.unit i := by
+  obtain ⟨ordinary,mono⟩ := literalActionTables (BodyStmt.actionSuffixes plain run)
+    (by
+      intro stmt mem
+      simp only [List.mem_cons,List.not_mem_nil,or_false] at mem
+      rcases mem with rfl | rfl
+      · exact .matching .boolean (.member (.inl left) right)
+      · exact .matching .integer .bitVec) (fun _ _ => .value last)
+  simp only [Cx.wantAtRec,ordinary,mono]
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -1821,6 +1841,17 @@ guarded branch. The duplicate must take it. -/
   IO.println "Verified action draw shadowing and coercions"
 
 #eval show IO Unit from do
+  let b := { ctx.st with units := #[default], cur := 0, record := true }
+  let test := fun (n : Int) => _root_.Surface.Stmt.requireLet (.mk (.int n) ⟨1,4⟩)
+    (.mk (.bitVec "255u8") ⟨6,11⟩) ⟨0,12⟩
+  let (_,after) ← IO.ofExcept (((actionHeads 24 [test 255]).run b).mapError (·.msg))
+  unless after.tyAt.get? (0,6,11) == some (.bv false 8) && after.wantAt.get? (0,6,11) == none do
+    throw (IO.userError "the u8 guard must use its intrinsic width with no destination")
+  if let .ok _ := (actionHeads 24 [test 256]).run b then
+    throw (IO.userError "an integer pattern outside u8 must still be rejected")
+  IO.println "Verified refutable fixed-width guard boundary"
+
+#eval show IO Unit from do
   let pos : Span := ⟨75,76⟩
   let x : SExpr := .mk (.int 7) pos
   let b := { ctx.st with units := #[default], record := true, cur := 0 }
@@ -2252,6 +2283,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``checkedProbeTables, ``matchingGuardTables,
     ``drawAfterBinding,
     ``literalActionTables, ``guardLiteralReturn,
     ``literalActionPrefix, ``repeatedGuardLookup,
