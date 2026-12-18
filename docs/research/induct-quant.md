@@ -1,5 +1,44 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 72, registration inputs
+
+[BodyRecordingSupport](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingSupport.lean)
+uses the three registry premises at the actual registration boundary
+and committed block entries. `ordinarySources` recovers signature and
+formula body support for the filtered headers. It ties the registration
+state to the four preceding calls in `declarations`. The signature
+premise for an arbitrary impl still omits its method bodies.
+
+For a guard, `selectedHeaders` uses the existing occurrence budget.
+The keyed slot needs no ordinary occurrence charge. An ordinary slot
+using this route still needs that charge. The
+[controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+exclude a formula-shaped method with overlapping body from the list
+read during registration and exercise a keyed guard without a charge.
+The audits cover 400 local and four integration results.
+`GuardSite.outside` and `OrdinaryFrame` still need the checker traversal
+and composition of the schedule around the selected visit.
+
+## Checkpoint 71, same-span generated recordings
+
+[BodyRecordingFrame](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingFrame.lean)
+now admits overlapping ordinary type slots in instance and synthetic
+mode. The stamp and expected call preserve both ordinary maps, even
+when a literal narrows or a receiver acquires a destination.
+`ordinaryBody` takes the direct-write premise at one visit and supplies
+the block at its actual mode. A generated job needs no disjointness
+proof for its body. A nested declaration can still return to ordinary
+mode and needs its own support.
+
+`ordinaryClear` and [`wantClear`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+consume the same mode-indexed occurrence condition. The
+[controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+cover overlapping receivers and narrowed literals in all four mode
+combinations. The ordinary branch rejects same-span exemption.
+The audits cover 391 local and four integration results.
+The schedule for `GuardSite.outside` and the three-input
+`OrdinaryFrame` remain open.
+
 ## Checkpoint 70, committed interval pilot
 
 [BodyRecordingFrame](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingFrame.lean)

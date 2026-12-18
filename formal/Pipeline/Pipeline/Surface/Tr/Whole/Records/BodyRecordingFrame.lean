@@ -1,7 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
 import Pipeline.Surface.Tr.Whole.Records.BodyExprTuple
 import Pipeline.Surface.Tr.Whole.Records.BodyExprWrites
-import Pipeline.Surface.Tr.Whole.Records.BodySlotFrame
+import Pipeline.Surface.Tr.Whole.Records.BodySlotCharge
 
 /-! F0019, #440. Pointwise observation of committed checker calls. No
 assumption about scope restoration or preservation of an entire table
@@ -170,10 +170,87 @@ for an expression that narrows a literal during the expected check.
 Larger traversals supply their own evidence for non-value calls. -/
 def ordinarySlot (u : Nat) (sp : Span) (s : St) := s.tyAt.get? (u,sp.lo,sp.hi)
 
+set_option maxHeartbeats 1200000 in
+/-- At a generated or synthetic site even a same-span stamp is
+private to the instance. The second part of exprInnerAt can append
+to typed in instance mode, so the claim is limited to ordinary maps. -/
+theorem specializedStamp {m : St} (body : (Check.exprBodyAt d e w).run b = .ok (x,a))
+    (stamp : (Check.exprInnerAt (d+1) e w).run b = .ok (x,m))
+    (mode : (a.inMono || a.synthetic) = true) :
+    (m.inMono || m.synthetic) = true ∧ m.tyAt = a.tyAt ∧ m.wantAt = a.wantAt := by
+  rw [Check.exprInnerAt,StateT.run_bind,body,okBind] at stamp
+  cases mono : a.inMono <;> cases syn : a.synthetic <;>
+    simp only [mono,syn,Bool.false_or,Bool.true_or,Bool.false_eq_true] at mode <;> try contradiction
+  all_goals
+    repeat' first
+      | simp only [StateT.run_bind,StateT.run_get,StateT.run_set,StateT.run_pure,
+          pure_bind,Check.unit,mono,syn,Bool.not_false,Bool.not_true,
+          Bool.true_or,Bool.false_or,Bool.and_false,Bool.and_true,
+          Bool.false_eq_true,↓reduceIte] at stamp
+      | split at stamp
+      | cases stamp
+    all_goals exact ⟨by simp [mono,syn],rfl,rfl⟩
+
+set_option maxHeartbeats 1000000 in
+/-- Literal narrowing and a non-literal destination take different
+branches. Neither branch may rewrite an ordinary caller's slot. -/
+theorem specializedExpected (meet : (Check.expectedV e x w).run a = .ok (v,z))
+    (mode : (a.inMono || a.synthetic) = true) :
+    z.tyAt = a.tyAt ∧ z.wantAt = a.wantAt := by
+  cases w with
+  | none => cases meet; exact ⟨rfl,rfl⟩
+  | some t =>
+    have ok := (BodyExpr.expectedResult meet).1 t rfl
+    simp only [Check.expectedV,ok,Bool.not_true,Bool.false_and,Bool.false_eq_true,↓reduceIte] at meet
+    simp only [Check.expectTy,ok,↓reduceIte,pure_bind] at meet
+    split at meet <;> split at meet <;> (try split at meet)
+    all_goals try solve | cases meet
+    all_goals
+      obtain ⟨_,_,read,final⟩ := bindRun meet
+      cases read
+      simp only [mode,↓reduceIte] at final
+      repeat' first | cases final | split at final
+      all_goals exact ⟨rfl,rfl⟩
+
 def ordinaryPolicy (u : Nat) (sp : Span)
     (check : {α : Type} → M α → St → Prop) : Policy where
   checked := check
-  value a _ e _ _ := (a.cur,e.sp.lo,e.sp.hi) ≠ (u,sp.lo,sp.hi)
+  value a _ e _ _ := (a.cur,e.sp.lo,e.sp.hi) ≠ (u,sp.lo,sp.hi) ∨
+    (a.inMono || a.synthetic) = true
+
+/-- A source fact at the actual mode suffices. A generated job can
+therefore protect an ordinary slot even when its own source overlaps. -/
+theorem ordinaryClear {k : Focus} {m : St} {check : {α : Type} → M α → St → Prop}
+    (owner : k.key.owner = none) (mode : Slots.Mode.ofState a = k.mode) (away : k.clear e.sp) :
+    (ordinaryPolicy k.key.unit k.key.span @check).value a m e x w := by
+  by_cases active : (a.inMono || a.synthetic) = true
+  · exact .inr active
+  left
+  intro same
+  obtain ⟨unit,lo,hi⟩ := (Prod.mk.inj same).imp_right Prod.mk.inj
+  apply away _ (congr (congrArg Span.mk lo) hi)
+  rw [Focus.live,← mode,owner]
+  exact ⟨unit,ite_eq_right active⟩
+
+/-- This is the direct-write premise at one actual block. There is
+no test on a generated body's spans. Its declaration lookups will
+still need support at the mode of the declaration. -/
+theorem ordinaryBody {r : Slots.Address} {j : Job} {key : String} {f : FnItem}
+    (owner : r.owner = none)
+    (direct : Slots.generated j = false → Slots.home j = r.unit →
+      Slots.Apart r.span (Slots.bodySites f)) :
+    Good (⟨r,Slots.localMode j key⟩ : Focus) f.body := by
+  apply Slots.child.block (d := checkDepth)
+  intro live
+  have unit := live.1
+  change (Slots.localMode j key).cur = r.unit at unit
+  rw [Slots.modeUnit] at unit
+  cases gen : Slots.generated j with
+  | false => exact direct gen unit
+  | true =>
+    have off : (Slots.localMode j key).owner = none := live.2.trans owner
+    rw [Slots.monoOwner gen] at off
+    contradiction
 
 theorem ordinaryFrame {u sp} {check : {α : Type} → M α → St → Prop}
     (run : CommittedInterval (ordinaryPolicy u sp @check) b z)
@@ -181,7 +258,11 @@ theorem ordinaryFrame {u sp} {check : {α : Type} → M α → St → Prop}
       check f s → ordinarySlot u sp t = ordinarySlot u sp s) :
     ordinarySlot u sp z = ordinarySlot u sp b := by
   refine frame ⟨calls,?_⟩ run
-  intro _ _ _ _ _ _ _ _ _ visit _ _ apart
-  exact congrArg Prod.fst (visit.otherSite (key := "") apart)
+  intro _ _ _ _ _ _ _ _ _ visit inner meet safe
+  rcases safe with apart | mode
+  · exact congrArg Prod.fst (visit.otherSite (key := "") apart)
+  · obtain ⟨active,save,_⟩ := specializedStamp visit.body inner mode
+    unfold ordinarySlot
+    rw [(specializedExpected meet active).1,save]
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.RecordingFrame

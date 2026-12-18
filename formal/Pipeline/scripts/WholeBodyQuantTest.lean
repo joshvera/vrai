@@ -10,6 +10,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyQuantCalls
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantCases
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingFrame
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantWant
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSupport
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -962,7 +963,9 @@ theorem ordinaryTupleLookup {b z : Check.St} {d u : Nat} {sp outer inner : Span}
   have walk : Keeps (ordinaryPolicy u sp (fun _ _ => False))
       (Check.exprAt d (.mk (.tuple [.mk .selfValue inner]) outer) w) := by
     refine shape.keeps (sp := sp) (fun bad => False.elim bad) ?_ (.inr fun _ => apart)
-    intro a m e raw w ne eq
+    intro a m e raw w ne
+    left
+    intro eq
     obtain ⟨_,lo,hi⟩ := (Prod.mk.inj eq).imp_right Prod.mk.inj
     exact ne (congr (congrArg Span.mk lo) hi)
   exact ordinaryFrame (walk run) (by intros; contradiction)
@@ -1019,6 +1022,78 @@ theorem omittedMethodSupport {s : Check.St} {k : Focus} {imp : _root_.Surface.Im
   · intro all
     have whole : Good k f := all.2 f List.mem_cons_self
     exact overlap (whole.2.2 form)
+
+section GeneratedFrame
+open BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- A queued method has no obligation to separate its own body
+from an ordinary span, even if that body fails the direct test. -/
+theorem queuedBodySupport (r : Address) (owner : r.owner = none)
+    (mb : Check.Pending) (key : String) :
+    Good (⟨r,localMode (.instanceOf mb) key⟩ : Focus) mb.item.body :=
+  ordinaryBody owner (by intro gen; contradiction)
+
+/-- Check the same span all the way through the actual receiver
+lookup, stamp and conversion. There is no source disjointness input. -/
+theorem generatedSameSpan {b z : Check.St} {d : Nat} {sp : Span} {v : Check.V}
+    (active : (b.inMono || b.synthetic) = true)
+    (run : (Check.exprAt (d+3) (.mk .selfValue sp) (some .nat)).run b = .ok (v,z)) :
+    ordinarySlot b.cur sp z = ordinarySlot b.cur sp b ∧
+    z.wantAt.get? (b.cur,sp.lo,sp.hi) = b.wantAt.get? (b.cur,sp.lo,sp.hi) := by
+  obtain ⟨i,_,_,depth,visit⟩ := BodyExpr.traceExpr run
+  cases Nat.succ.inj (Nat.succ.inj depth)
+  have body := visit.body
+  have present := (BodyExpr.selfRun body).1
+  rw [Check.exprBodyAt.eq_def] at body
+  simp only [_root_.Surface.Expr.k,StateT.run_bind,StateT.run_get,pure_bind,present] at body
+  cases body
+  constructor
+  · apply ordinaryFrame (check := fun _ _ => False) _ (by intros; contradiction)
+    exact complete visit .empty fun _ _ => .inr active
+  · obtain ⟨_,inner,meet,_⟩ := visit.continuation
+    obtain ⟨mode,_,kept⟩ := specializedStamp visit.body inner active
+    rw [(specializedExpected meet mode).2,kept]
+
+theorem directSameSpanRejected {b : Check.St} {sp : Span} {v : Check.V}
+    (regular : (b.inMono || b.synthetic) = false) :
+    ¬ (ordinaryPolicy b.cur sp (fun _ _ => False)).value b b (.mk .selfValue sp) v (some .nat) := by
+  rintro (ne | mode)
+  · exact ne rfl
+  · rw [regular] at mode
+    contradiction
+
+end GeneratedFrame
+
+section RegistrationFrame
+open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- The protected method may have a formula-shaped return and a
+body touching the observed slot. Its omission must be reflected in
+the actual list read during declaration, even after earlier headers. -/
+theorem omittedHeader {g : Graph} {m : String} {st a s t : Check.St}
+    {w : BodyHistory.History g m st} {k : Focus} {f : FnItem} {hs : List Header}
+    (p : Phases w) (sig : RecordingFrame.Entries k st) (bodies : FormulaHeaders k st)
+    (early : registrationInput.run w.source = .ok ((),a))
+    (earlier : Pass.Env a s) (read : Check.fnItems.run s = .ok (hs,t))
+    (form : Pass.formulaClass f ≠ none) (touch : ¬ Good (k.home s.cur) f.body) :
+    f ∉ hs.map (·.2.2) := by
+  obtain ⟨_,_,run,_,_,support⟩ := registration p (headers sig bodies)
+  rw [early] at run
+  cases run
+  have items := ((support.after earlier).read read).1
+  intro mem
+  obtain ⟨h,listed,rfl⟩ := List.mem_map.mp mem
+  exact touch ((items h listed).2.2.2.2 form)
+
+/-- A guard's specialized destination needs no charge against any
+ordinary function body when entering the declaration loop. -/
+theorem keyedRegistration {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {g : Graph} {m : String} {w : BodyHistory.History g m st} (p : Phases w)
+    (selected : BodyLimits.roots st = .ok rs) (c : Cx) (sp : Span) :
+    AtRegistration (quiet (wantAddress c sp (some c.key))) w.source st :=
+  selectedHeaders (k := quiet (wantAddress c sp (some c.key))) p selected rfl (by intro h; contradiction)
+
+end RegistrationFrame
 
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
@@ -2048,6 +2123,26 @@ guarded branch. The duplicate must take it. -/
   IO.println "Verified pointwise guard destination frame"
 
 #eval show IO Unit from do
+  let base := { ctx.st with
+    units := #[default], cur := 0, record := true
+    within := some ctx.key, body := {ctx := .fn, hasSelf := true, selfTy := .int}}
+  let sp : Span := ⟨32,36⟩
+  let site := (0,sp.lo,sp.hi)
+  for (mono,syn) in [(true,false),(false,true),(true,true),(false,false)] do
+    let active := mono || syn
+    let b := {base with inMono := mono, synthetic := syn}
+    let (_,z) ← IO.ofExcept (((Check.exprAt 12 (.mk .selfValue sp) (some .nat)).run b).mapError (·.msg))
+    let (_,lit) ← IO.ofExcept (((Check.exprAt 12 (.mk (.int 3) sp) (some .nat)).run b).mapError (·.msg))
+    let ordinary := fun (t : Check.Ty) => if active then none else some t
+    let keyed := fun (t : Check.Ty) => if active then some t else none
+    unless z.tyAt.get? site == ordinary .int && z.wantAt.get? site == ordinary .nat &&
+        z.monoTy.get? (ctx.key,site) == keyed .int && z.monoWant.get? (ctx.key,site) == keyed .nat &&
+        lit.tyAt.get? site == ordinary .nat && lit.monoTy.get? (ctx.key,site) == keyed .nat &&
+        lit.wantAt.get? site == none && lit.monoWant.get? (ctx.key,site) == none do
+      throw (IO.userError "the same span must record at exactly the active mode's address")
+  IO.println "Verified generated same-span recordings"
+
+#eval show IO Unit from do
   let b := { ctx.st with
     units := #[default], record := true, cur := 0
     body := {ctx := .fn, hasSelf := true, selfTy := .int} }
@@ -2526,6 +2621,13 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``BodyHistory.RecordingFrame.headers, ``BodyHistory.RecordingFrame.Headers.before,
+    ``BodyHistory.RecordingFrame.Headers.read, ``BodyHistory.RecordingFrame.Headers.after,
+    ``BodyHistory.RecordingFrame.registration, ``BodyHistory.RecordingFrame.ordinarySources,
+    ``BodyHistory.RecordingFrame.selectedHeaders, ``omittedHeader, ``keyedRegistration,
+    ``BodyHistory.RecordingFrame.specializedStamp, ``BodyHistory.RecordingFrame.specializedExpected,
+    ``BodyHistory.RecordingFrame.ordinaryClear, ``BodyHistory.RecordingFrame.ordinaryBody, ``wantClear,
+    ``queuedBodySupport, ``generatedSameSpan, ``directSameSpanRejected,
     ``omittedMethodSupport,
     ``expectedWant, ``wantFrame, ``directWant, ``guardInterval, ``guardPlain,
     ``guardChildren, ``framedGuardReady, ``narrowingGuardChildren, ``overlappingGuardRejected,
