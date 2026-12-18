@@ -3693,6 +3693,45 @@ theorem nameRecord (ok : Passive pol) (pos r) :
     repeat' first | split at run | (cases run; rfl)
   exact same ▸ preserved t h
 
+/-- A path-only setting skips generic instantiation. Name recording
+is the only possible state change during this lookup. -/
+theorem pathCallable {e : SExpr} {p : _root_.Surface.Path} {key} (ok : Passive pol)
+    (path : e.k = .path p) : Walks pol k (Check.callable e key) := by
+  unfold Check.callable
+  rw [path]
+  dsimp only
+  apply Walks.bind (readPath _)
+  intro _
+  apply Walks.bind (nameRecord ok _ _)
+  intro _
+  apply Walks.read
+  intro _ _
+  split
+  · exact Walks.pure _
+  · exact Walks.failure _
+
+/-- The checker requires a plain action path for every member of
+hidden, inputs and environment. -/
+theorem modelActions (ok : Passive pol) (e key init next state) :
+    Walks pol k (Check.actionsOf e key init next state) := by
+  unfold Check.actionsOf
+  apply Walks.bind
+  · unfold Check.reached
+    apply Walks.read
+    intro _ _
+    exact Walks.pure _
+  intro reached
+  apply Walks.bind
+  · apply Walks.loop
+    intro v _ ids
+    split
+    · rename_i p path
+      apply Walks.bind (pathCallable ok path)
+      rintro ⟨name,c⟩
+      repeat' first | (intro s x t run; contradiction) | exact Walks.pure _ | split
+    · exact Walks.failure _
+  intro _; exact Walks.pure _
+
 /-- A generic model reference uses the same range checks as setup.
 It enters method registration only if instantiation returns a definition. -/
 theorem modelCallable {e : SExpr} {what : String} (ok : Passive pol) (src : Good (quiet a j) e)
@@ -3732,15 +3771,11 @@ theorem modelCallable {e : SExpr} {what : String} (ok : Passive pol) (src : Good
       · rw [eq]; exact Walks.failure _
     · rw [eq]; exact Walks.failure _
   · split
-    · apply Walks.bind (readPath _)
-      intro _
-      apply Walks.bind (nameRecord ok _ _)
-      intro _
-      apply Walks.read
-      intro _ _
-      split
-      · exact Walks.pure _
-      · exact Walks.failure _
+    · rename_i p path
+      have plain := pathCallable (k := quiet a j) (key := what) ok path
+      unfold Check.callable at plain
+      rw [path] at plain
+      exact plain
     · exact Walks.failure _
 end
 

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 132
+# F0019 expression induction, #440 checkpoint 133
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 133, path-only action settings
+
+`Ordinary.pathCallable` isolates the non-generic path in model
+callable lookup. `modelActions` applies it to the checker’s hidden,
+inputs and environment lists. Each successful lookup must have
+passed the path test, so the interval requires neither range
+evaluation nor a method-registration hypothesis. There are 22
+open obligations.
 
 ### Checkpoint 132, generic method registration
 
