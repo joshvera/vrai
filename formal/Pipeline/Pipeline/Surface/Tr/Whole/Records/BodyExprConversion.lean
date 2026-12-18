@@ -4896,6 +4896,112 @@ theorem siblingLayouts {l r i op lv rv u mid}
     rw [hit]
     exact layout⟩
 
+/-- A range embedded in a checker type, without descending through
+nominal references. These are exactly the positions indexed by Origin. -/
+inductive RangeAt (l h : String) : Check.Ty → Prop where
+  | here : RangeAt l h (.range l h)
+  | option {t : Check.Ty} : RangeAt l h t → RangeAt l h (.option t)
+  | set {t : Check.Ty} : RangeAt l h t → RangeAt l h (.set t)
+  | seq {t : Check.Ty} : RangeAt l h t → RangeAt l h (.seq t)
+  | key {k v : Check.Ty} : RangeAt l h k → RangeAt l h (.map k v)
+  | value {k v : Check.Ty} : RangeAt l h v → RangeAt l h (.map k v)
+  | item {t : Check.Ty} {ts : List Check.Ty} : t ∈ ts → RangeAt l h t → RangeAt l h (.tuple ts)
+
+theorem RangeAt.origin {l h} {t : Check.Ty} {n : Index.Extent} (atTy : RangeAt l h t)
+    (valid : Index.Nominal n t) : Index.Origin n l h := by
+  induction atTy <;> cases valid <;> try contradiction
+  case here.range src => exact src
+  case item.list mem _ ih many => exact ih (many _ mem)
+  all_goals solve | apply_assumption <;> assumption
+
+/-- Compatibility preserves the nominal indices of the expected type.
+An integer-compatible range needs its own endpoint evidence. -/
+theorem compatibleIndices (n : Index.Extent) (a b : Check.Ty) :
+    Check.compatible a b = true → Index.Nominal n b →
+    (∀ l h, RangeAt l h a → Index.Origin n l h) → Index.Nominal n a := by
+  induction a,b using Check.compatible.induct (motive_2 := fun xs ys =>
+    xs.length = ys.length → Check.compatibleAll xs ys = true →
+    (∀ t ∈ ys, Index.Nominal n t) →
+    (∀ t ∈ xs, ∀ l h, RangeAt l h t → Index.Origin n l h) →
+    ∀ t ∈ xs, Index.Nominal n t) with
+  | case1 a b eq =>
+    rw [eq_of_beq eq]
+    exact fun _ good _ => good
+  | case2 a b ints _ =>
+    intro _ _ ranges
+    have left := (Bool.and_eq_true_iff.mp ints).1
+    cases a <;> first | contradiction | exact .scalar trivial | exact .range (ranges _ _ .here)
+  | case3 _ _ _ diff ih =>
+    intro ok good ranges
+    rw [Check.compatible.eq_def,ite_eq_right diff] at ok
+    cases good <;> try contradiction
+    exact .option (ih ok (by assumption) fun _ _ r => ranges _ _ (.option r))
+  | case4 _ _ _ diff ih =>
+    intro ok good ranges
+    rw [Check.compatible.eq_def,ite_eq_right diff] at ok
+    cases good <;> try contradiction
+    exact .set (ih ok (by assumption) fun _ _ r => ranges _ _ (.set r))
+  | case5 _ _ _ diff ih =>
+    intro ok good ranges
+    rw [Check.compatible.eq_def,ite_eq_right diff] at ok
+    cases good <;> try contradiction
+    exact .seq (ih (Bool.and_eq_true_iff.mp ok).1 (by assumption) fun _ _ r => ranges _ _ (.seq r))
+  | case6 _ _ _ _ _ diff keys values =>
+    intro ok good ranges
+    rw [Check.compatible.eq_def,ite_eq_right diff] at ok
+    cases good <;> try contradiction
+    obtain ⟨both,val⟩ := Bool.and_eq_true_iff.mp ok
+    exact .map (keys (Bool.and_eq_true_iff.mp both).1 (by assumption) fun _ _ r => ranges _ _ (.key r))
+      (values val (by assumption) fun _ _ r => ranges _ _ (.value r))
+  | case7 _ _ _ diff ih =>
+    intro ok good ranges
+    rw [Check.compatible.eq_def,ite_eq_right diff] at ok
+    cases good <;> try contradiction
+    obtain ⟨len,all⟩ := Bool.and_eq_true_iff.mp ok
+    exact .list (ih (eq_of_beq len) all (by assumption) fun _ mem _ _ r => ranges _ _ (.item mem r))
+  | case8 a b ints opt set seq map tuple diff =>
+    intro ok
+    rw [Check.compatible.eq_def,ite_eq_right diff] at ok
+    dsimp only at ok
+    rw [ite_eq_right ints] at ok
+    split at ok <;> try contradiction
+    · exact (opt _ _ rfl rfl).elim
+    · exact (set _ _ rfl rfl).elim
+    · exact (seq _ _ rfl rfl).elim
+    · exact (map _ _ _ _ rfl rfl).elim
+    · exact (tuple _ _ rfl rfl).elim
+  | case9 a xs b ys head tail len ok good ranges t mem =>
+    rw [Check.compatibleAll] at ok
+    obtain ⟨one,more⟩ := Bool.and_eq_true_iff.mp ok
+    rcases List.mem_cons.mp mem with rfl | rest
+    · exact head one (good _ (by simp)) (ranges _ (by simp))
+    · exact tail (Nat.succ.inj len) more (fun _ h => good _ (List.mem_cons_of_mem _ h))
+        (fun _ h => ranges _ (List.mem_cons_of_mem _ h)) t rest
+  | case10 xs ys last len _ _ _ t mem =>
+    cases xs <;> cases ys <;> simp_all only [List.length_cons,List.length_nil,List.not_mem_nil,
+      Nat.succ_ne_zero]
+    exact (last _ _ _ _ rfl rfl).elim
+
+/-- The actual sibling check establishes the range by its exit.
+If the result cannot serve as an entry hint, some range in it lacked
+that evidence on entry. -/
+theorem newRangeAt {t}
+    (inner : (Check.exprInnerAt d x (some t)).run b = .ok (v,z))
+    (valid : Index.State (Index.extent b) b)
+    (hint : Index.Good (Index.extent b) (some t))
+    (ok : Check.compatible v.ty t = true)
+    (bad : ¬ Index.Good (Index.extent b) v.ty) :
+    ∃ l h, RangeAt l h v.ty ∧ ¬ Index.Origin (Index.extent b) l h ∧
+      Index.Origin (Index.extent z) l h := by
+  have checked := (Index.step d).exprInnerAt _ _ hint (Index.Extent.refl _) valid inner
+  apply Classical.byContradiction
+  intro absent
+  apply bad
+  apply compatibleIndices _ _ _ ok (Index.Good.unsome hint)
+  intro l h atTy
+  apply Classical.byContradiction
+  exact fun missing => absent ⟨l,h,atTy,missing,atTy.origin (Index.Good.val checked.2.2)⟩
+
 /-- The residual sibling both depends on its hint and would record
 a conversion if the checker applied the expected wrapper. -/
 inductive ComparisonRest (q : BodyLimits.ScanCx) (d : Nat) (b : St) (w : Option Check.Ty) (v : V) (z : St) :
@@ -4916,6 +5022,8 @@ inductive ComparisonRest (q : BodyLimits.ScanCx) (d : Nat) (b : St) (w : Option 
       (missing : ∀ p sp args pos, r = .mk (.call (.mk (.path p) sp) args) pos →
         ∃ key, (Check.qualify p).run u = .ok (key,u) ∧ u.callables.contains key = false ∧
           ColdAlias u p ∧ ¬ Index.Good (Index.extent u) rv.ty ∧
+          (∃ lo hi, RangeAt lo hi rv.ty ∧ ¬ Index.Origin (Index.extent u) lo hi ∧
+            Index.Origin (Index.extent mid) lo hi) ∧
           ∀ i xid, Check.scopedPath.go u u.cur p.segments = (i,[xid]) → xid.text ≠ "Some")
       (left : PairInput q d b (.mk (.binary op l r) s) w v z l r i l lv)
       (edge : PairEdge d b (.mk (.binary op l r) s) w v z l r i u r (some (Check.siblingTy lv.ty)) rv mid)
@@ -4989,8 +5097,11 @@ theorem Smaller.nonScalar {domain}
           have pending := pendingSibling rhsScan inner ok need
             (by rw [Nat.sub_sub]; exact bare) contextual notPath
           rcases shadowReplay (d := i) pending inner need right.slots.valid with missing | ⟨valid,rhs⟩
-          · exact .inr (.sibling kind levels trace pair post other order lhs inner ok need
-              bare pending missing left edge right good hit layouts)
+          · refine .inr (.sibling kind levels trace pair post other order lhs inner ok need
+              bare pending ?_ left edge right good hit layouts)
+            intro path sp args pos eq
+            obtain ⟨key,qual,absent,cold,bad,scope⟩ := missing path sp args pos eq
+            exact ⟨key,qual,absent,cold,bad,newRangeAt inner right.slots.valid good ok bad,scope⟩
           · exact .inl (finish left ⟨_,_,_,.inner result order lhs inner (.inr ⟨.inr rfl,rhs⟩),
               rhs,Index.Good.some valid,right⟩ same inferred)
         | false =>

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 505
+# F0019 expression induction, #440 checkpoint 506
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 506, range evidence in the remaining alias call
+
+`compatibleIndices` follows the mutual induction for compatibility
+including tuple components. Nominal indices transfer from the sibling
+hint once the source ranges have origins. `newRangeAt` shows that a
+remaining call must contain a range with an origin at the inner exit
+and none at entry. This is a difference in origin evidence and does
+not assume a particular endpoint was inserted.
+The expression gate checks 1,478 reports. Twelve named obligations remain.
 
 ### Checkpoint 505, qualified Some constructor replay
 
