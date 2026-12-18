@@ -2231,6 +2231,155 @@ theorem definitions {r : Address} (ok : Passive pol)
     (fun j t good => ty j t good _ (.inr rfl)) run active
 
 end
+section
+variable {pol : Policy} {k : Focus} {α : Type}
+
+private theorem printType (t : Check.Ty) : Walks pol k (Check.showTy t) := by
+  induction t using Check.showTy.induct <;> rw [Check.showTy]
+  all_goals try exact Walks.pure _
+  all_goals try solve | intro s v z run; cases run; exact .refl _
+  all_goals
+    repeat' first
+      | assumption
+      | exact Walks.pure _
+      | apply Walks.bind
+      | apply positions
+      | intro
+
+private theorem checkResult (ok : Passive pol) (t f : Check.Ty) :
+    Walks pol k (Check.resultTy t f) := by
+  unfold Check.resultTy
+  apply Walks.read
+  intro _ _
+  split
+  · exact Walks.pure _
+  apply Walks.bind (printType t)
+  intro _
+  apply Walks.bind (printType f)
+  intro _
+  apply Walks.read
+  intro _ _
+  apply Walks.bind
+  · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+      (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+  intro _
+  exact Walks.pure _
+
+private theorem readPath (p : _root_.Surface.Path) : Walks pol k (Check.qualify p) := by
+  intro s x z run
+  cases qualifyState run
+  exact .refl _
+
+private def FromActive (pol : Policy) (k : Focus) (s t : St) : Prop :=
+  Active k t ∧ CommittedInterval pol s t
+
+private theorem fromWalk {f : M α} {s} (h : Walks pol k f) :
+    Lexical.Keeps (FromActive pol k s) f := by
+  intro a pre x b run
+  obtain ⟨post,step⟩ := h run pre.1
+  exact ⟨post,.seq pre.2 step⟩
+
+private theorem toWalk {f : M α} (h : ∀ s, Lexical.Keeps (FromActive pol k s) f) :
+    Walks pol k f := by
+  intro s x t run active
+  exact h s ⟨active,.empty⟩ run
+
+open Lean Elab Tactic in
+elab "walk_type_path" : tactic => do
+  let g ← getMainGoal
+  Lexical.preserveProof ((``policy).getPrefix ++ `AtPath) (fun goal => goal.assumption) g
+  replaceMainGoal []
+
+set_option maxHeartbeats 500000 in
+/-- One type-checking step. A path uses only its own arguments, even when
+several spelling and arity tests share the same continuation. -/
+theorem typeStep {n : Nat} {t : TypeExpr} (ok : Passive pol)
+    (next : ∀ t : TypeExpr, Good k t → Walks pol k (Check.tyAt n t))
+    (named : ∀ nm, Walks pol k (Check.namedTypeAt n nm))
+    (resolved : ∀ key nm, Walks pol k (Check.typeNamedAt n key nm))
+    (bound : ∀ e neg, Good k e → Walks pol k (Check.boundConstAt n e neg))
+    (inst : ∀ key args s, Good k args → Walks pol k (Check.instGenericAt n key args s))
+    (good : Good k t) : Walks pol k (Check.tyAt (n+1) t) := by
+  rw [Check.tyAt.eq_def]
+  dsimp only
+  obtain ⟨kind,s⟩ := t
+  cases kind with
+  | tuple ts =>
+    apply Walks.bind (positions (fun t pos => next t (good.ttuple _ pos)))
+    intro _; exact Walks.pure _
+  | fnType => exact Walks.failure _
+  | anyTrait p args =>
+    apply Walks.read
+    intro _ _
+    split
+    · apply Walks.read
+      intro _ _
+      split
+      · exact named _
+      · exact Walks.failure _
+    · exact Walks.failure _
+  | range l h incl =>
+    apply Walks.bind (bound l false good.trange.1)
+    intro _
+    apply Walks.bind (bound h (!incl) good.trange.2)
+    intro _; exact Walks.pure _
+  | path p args =>
+    dsimp -zeta only
+    have items := good.tpath
+    apply toWalk
+    intro start
+    have head : Lexical.Keeps (FromActive pol k start) (Check.tyAt n args.head!) :=
+      fromWalk (next _ (Good.headBang items Good.emptyTy))
+    have index : ∀ i : Nat, Lexical.Keeps (FromActive pol k start) (Check.tyAt n args[i]!) :=
+      fun _ => fromWalk (next _ (Good.bang items Good.emptyTy))
+    have result := fun t f => fromWalk (s := start) (k := k) (checkResult ok t f)
+    have qual := fromWalk (s := start) (k := k) (pol := pol) (readPath p)
+    have scope : Lexical.Keeps (FromActive pol k start) (Check.scopedPath p) := by
+      intro a input y t h; cases h; exact input
+    have byName := fun nm => fromWalk (s := start) (named nm)
+    have byKey := fun key nm => fromWalk (s := start) (resolved key nm)
+    have generic := fun key => fromWalk (s := start) (inst key args s items)
+    walk_type_path
+
+/-- Alias resolution recurses at the declaration unit. Only evaluated
+range endpoints and generic instantiation leave the type traversal. -/
+theorem typeWalk {r : Address} {n u : Nat} {t : TypeExpr} (ok : Passive pol)
+    (bound : ∀ d, d < n → ∀ j e neg, Good (quiet r j) e →
+      Walks pol (quiet r j) (Check.boundConstAt d e neg))
+    (inst : ∀ d, d < n → ∀ j key args s, Good (quiet r j) args →
+      Walks pol (quiet r j) (Check.instGenericAt d key args s))
+    (good : Good (quiet r u) t) : Walks pol (quiet r u) (Check.tyAt n t) := by
+  induction n using Nat.strongRecOn generalizing u t with
+  | ind n ih =>
+    have smaller : ∀ d, d < n → ∀ j t, Good (quiet r j) t →
+        Walks pol (quiet r j) (Check.tyAt d t) := by
+      intro d lt j t supported
+      exact ih d lt (fun i h => bound i (Nat.lt_trans h lt)) (fun i h => inst i (Nat.lt_trans h lt)) supported
+    cases n with
+    | zero => rw [Check.tyAt.eq_def]; exact Walks.failure _
+    | succ d =>
+      refine typeStep ok (smaller d (by omega) u) ?_ ?_ (bound d (by omega) u)
+        (inst d (by omega) u) good
+      · intro nm
+        cases d with
+        | zero => rw [Check.namedTypeAt.eq_def]; exact Walks.failure _
+        | succ d =>
+          cases d with
+          | zero =>
+            rw [Check.namedTypeAt.eq_def]
+            dsimp only
+            apply Walks.bind
+            · intro s x t run; cases run; exact .refl _
+            intro _
+            rw [Check.typeNamedAt.eq_def]
+            exact Walks.failure _
+          | succ d => exact namedType ok (smaller d (by omega))
+      · intro key nm
+        cases d with
+        | zero => rw [Check.typeNamedAt.eq_def]; exact Walks.failure _
+        | succ d => exact typeNamed ok (smaller d (by omega))
+
+end
 end Ordinary
 
 /-- A frame for either observed table suffices at the omitted source.

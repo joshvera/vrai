@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 115
+# F0019 expression induction, #440 checkpoint 116
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -262,6 +262,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 116, supported type expressions
+
+`Ordinary.typeStep` covers every constructor of `Check.tyAt`. The path
+branch threads the committed interval through `Lexical.Keeps`, so the
+checker’s shared continuations are proved once. It uses the supported
+type arguments for each nested check. The allocation for a fresh
+`Result` updates the type tables and preserves the recording pair.
+
+`Ordinary.typeWalk` inducts on checker depth across units. It discharges
+the recursive type and alias calls, leaving smaller-depth interval
+proofs for range endpoints and generic instantiation. The sketch still
+has 22 open obligations.
 
 ### Checkpoint 115, named type intervals
 
