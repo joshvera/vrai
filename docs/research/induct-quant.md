@@ -1,5 +1,99 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 121, using the completed expression induction
+
+The expression dispatch merged from induct-expr at `27b2fef3`
+proves `BodyExpr.Ordinary.intrinsic`. `wantRules` applies it at
+either address. `ordinaryRecordings` obtains both projections of
+`OrdinaryFrame` with just the three original registry inputs.
+
+`guardSuffix`, `guardDestination`, `membershipDestination` and
+`scheduledGuardPlain` now derive the recursive checks internally.
+The scheduled root lookup still takes generated `FallbackInputs`.
+At a nested site `membershipDestination` also takes the corresponding
+`InsideValue`. Connecting those sites to the literal operand trees
+and the remaining translation obligations of checkpoint 119 is open.
+The focused gate covers 580 declarations.
+
+## Checkpoint 120, public action tail for statement windows
+
+[BlockCalls.actionTail](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingActions.lean)
+projects the existing action induction at any smaller depth.
+Its pattern and depth arguments match `BlockCalls.statement`.
+The suffix and full block both use this projection.
+The gate's `windowActionTail` supplies the statement window's
+`step` field at `checkDepth-1` using only `bound` and `expr`.
+
+## Checkpoint 119, scheduled membership through arbitrary returns
+
+[BodyQuantWant](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+uses `protectedGuard` in `membershipDestination` to supply the
+local guard interval for a literal membership test. This also
+works at a nested site with its own `InsideValue` witness.
+`scheduledGuardPlain` now proves the root lookup for arbitrary
+remaining statements and return, without `DirectResult`.
+The focused gate covers 576 declarations.
+
+Remaining recording work includes the rest of the shared `Intrinsic`
+dispatch in induct-expr, generated `FallbackInputs` and nested
+`InsideValue` witnesses. The direct-return variant `framedGuardReady`
+still needs a parallel derivation for operand trees with arbitrary
+suffixes. Translation retains `ValueInputsAt.inner`, nested
+`TypeWrite.Survives`, `NeedsChildren`, `DomainIH`, picks, frame
+preservation, general child translations and the final `checkedSound`
+composition.
+
+## Checkpoint 118, both guard lookups
+
+`guardDestination` reads the keyed and ordinary destinations from
+the same committed history. Only the owner active during the guard
+needs the interval from action entry to the end of the guard. The
+inactive observation covers the whole block. Both lookups reduce to
+the empty tables at recording start.
+
+This proof allows any following statements and return. It takes
+`Intrinsic` at each address, generated `FallbackInputs`, the local
+guard interval and an `InsideValue` witness for the selected site.
+
+## Checkpoint 117, inactive guard observations
+
+For a different recording owner, `Rules.inactive` uses the entire
+committed block. It needs no separation at the selected span.
+`inactiveObservation` handles both destinations. The ordinary
+fallback of a generated job uses `Rules.ordinary` with the three
+`FallbackInputs` registry facts. A synthetic copy in a direct job
+still pays the ordinary source charge.
+
+The regression checks ordinary, synthetic and instance recording
+with a same-span `choose` return. It then switches the owner and
+checks both the new destination and the previous owner's stored
+destination. The audit covers 574 declarations.
+
+## Checkpoint 116, an arbitrary action suffix
+
+`BlockCalls.suffix` follows the actual remaining loop and return.
+`Walks.actionSuffix` supplies the statement, step and pattern checks
+from `Intrinsic`. For the owner active during this visit, `guardSuffix`
+identifies the loop's intermediate state with the output of the
+guard and frames the rest of the action. The inactive owner and
+assembly of both lookups remain open.
+
+The regression checks a membership guard, a second guard and a
+`choose` return narrowed to `Nat`. In both ordinary and instance
+modes the destination stays separate until the return deliberately
+reuses the first operand's span. The audit covers 572 declarations.
+
+## Checkpoint 115, resuming after a guard
+
+`actionStates` retains the selected slot state after action entry.
+`guardResume` applies `InsideValue.protect` to obtain the recording
+mode and source support at the output of the whole guard. A nested
+child's snapshot may be earlier. The same source count proves
+separation from every following statement and the final step.
+`GuardSite.ofVisit` uses that separation with an empty statement
+suffix. Applying the action traversal to the remaining steps and
+handling the inactive observation are still open.
+
 ## Checkpoint 114, quantified recordings at and away from the root
 
 The expression dispatch can import `BodyRecordingIntrinsic` and use

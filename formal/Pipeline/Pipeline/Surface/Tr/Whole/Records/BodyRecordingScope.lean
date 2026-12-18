@@ -61,6 +61,45 @@ private theorem afterSteps {xs : List SStmt} {tail : SExpr} {pos : Span}
   cases steps
   exact left
 
+/-- Selection pays for the chosen observation before we decide
+whether the block writes under that owner. For an ordinary address
+the charge must come from a direct job. -/
+private theorem Rules.chosenGaps {rs : BodyLimits.RequestRoots st} {site : Span}
+    {name : Option String} (rules : Rules policy ⟨home v.job,name,site,none,none⟩)
+    (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ w.visits) (hit : blockAt v = some q)
+    (cost : Slots.Cost site (Slots.bodySites q.item) 1)
+    (indexed : Slots.generated v.job = true → name = some q.key) :
+    Gaps policy (Active (quiet ⟨home v.job,name,site,none,none⟩)) p := by
+  have row := Slots.lines p (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem
+  apply rules.selected p selected rfl
+  intro plain
+  apply (Slots.chosenFacts row hit cost).2
+  apply Bool.eq_false_iff.mpr
+  intro gen
+  change name = none at plain
+  rw [indexed gen] at plain
+  contradiction
+
+/-- If the visit records under a different owner, the whole block
+is supported, including the selected occurrence at the very same
+span. The generated job's ordinary fallback uses Rules.ordinary. -/
+theorem Rules.inactive {rs : BodyLimits.RequestRoots st} {site : Span}
+    {name : Option String} (rules : Rules policy ⟨home v.job,name,site,none,none⟩)
+    (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ w.visits) (hit : blockAt v = some q)
+    (cost : Slots.Cost site (Slots.bodySites q.item) 1)
+    (owner : name = none ∨ name = some q.key)
+    (indexed : Slots.generated v.job = true → name = some q.key)
+    (off : (localMode v.job q.key).owner ≠ name) :
+    CommittedInterval policy w.source st := by
+  have gaps := rules.chosenGaps p selected mem hit cost indexed
+  obtain ⟨start,pre,_,call,post⟩ := gaps.block rules.passive rules.named rules.blocks
+    selected mem hit cost rfl owner indexed
+  obtain ⟨done,block⟩ := rules.blocks (j := v.job) (q := q) start
+    (.inl fun live => (off live.2).elim) call
+  exact .seq pre (.seq block (post done))
+
 /-- End the prefix after entry, and start the suffix before leave.
 This rule requires no preservation of the observation across the
 step loop. Its input and output are pinned by the checker equations. -/
@@ -79,17 +118,8 @@ theorem Rules.action {rs : BodyLimits.RequestRoots st} {site pos : Span}
     Active ⟨r,localMode v.job q.key⟩ b ∧ CommittedInterval policy w.source b ∧
     (((⟨r,localMode v.job q.key⟩ : Focus).live → Active ⟨r,localMode v.job q.key⟩ z) →
       CommittedInterval policy z st) := by
-  have row := Slots.lines p (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem
-  have spent := (Slots.chosenFacts row hit cost).2
   subst r
-  have gaps := rules.selected p selected rfl (by
-    intro plain
-    apply spent
-    apply Bool.eq_false_iff.mpr
-    intro gen
-    change name = none at plain
-    rw [indexed gen] at plain
-    contradiction)
+  have gaps := rules.chosenGaps p selected mem hit cost indexed
   obtain ⟨start,pre,finish,call,post⟩ := gaps.block rules.passive rules.named rules.blocks
     selected mem hit cost rfl owner indexed
   have inactive : ¬(⟨⟨home v.job,name,site,none,none⟩,localMode v.job q.key⟩ : Focus).live →
@@ -110,7 +140,7 @@ theorem Rules.action {rs : BodyLimits.RequestRoots st} {site pos : Span}
 
 /-- Forget the stored type after a successful local slot proof. Only
 the signatures of impl methods survive this projection. -/
-private theorem activeOfSaved {u} (h : Slots.State (Slots.save k u) t) : Active k t := by
+theorem activeOfSaved {u} (h : Slots.State (Slots.save k u) t) : Active k t := by
   have a : Slots.Tables k t := h.toTables.expect (y := k.key.expected)
   refine ⟨⟨a.names,a.consts,a.structs,a.types,?_,?_,a.model,a.specs,
     registeredBodies (key := quiet k.key) a.calls,?_,fun j => (a.files j).2⟩,h.mode⟩
@@ -139,10 +169,10 @@ theorem atBlockOf {i : Nat} (atPos : w.visits[i]? = some v) (hit : blockAt v = s
     cases same
     exact visit
 
-/-- For the one charged occurrence we have a stronger, local type
-proof. Use it only on that visit to recover the sources and mode for
-the continuation. No equality of the observed slot is needed here. -/
-theorem actionExit {rs : BodyLimits.RequestRoots st} {pos : Span} {i : Nat}
+/-- The committed transfer supplies the slot state at action entry.
+Keep it for prefixes that need to resume at an intermediate guard.
+The exit still comes from the very same completed call. -/
+theorem actionStates {rs : BodyLimits.RequestRoots st} {pos : Span} {i : Nat}
     {xs : List SStmt} {tail e : SExpr} {u : St}
     (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
     (atPos : w.visits[i]? = some v) (hit : blockAt v = some q)
@@ -150,7 +180,9 @@ theorem actionExit {rs : BodyLimits.RequestRoots st} {pos : Span} {i : Nat}
     (action : q.sig.action = true) (body : q.item.body = .mk xs tail pos)
     (enter : Check.enter.run q.start = .ok ((),b))
     (loop : (BodyStmt.steps (checkDepth-1) q.sig.result xs tail).run b = .ok ((),z)) :
-    Active (Slots.focus (localMode v.job q.key) e.sp) z := by
+    let focus := Slots.focus (localMode v.job q.key) e.sp
+    Slots.State focus b ∧ b.record = true ∧ Slots.Room e.sp (Slots.bodySites q.item) 1 ∧
+      Active focus z := by
   have mem := List.mem_of_getElem? atPos
   have inj := BodyLimits.roots_spanInjective selected
   have uniq := Pass.unique (BodyLimits.roots_distinctDeclarations selected)
@@ -176,7 +208,8 @@ theorem actionExit {rs : BodyLimits.RequestRoots st} {pos : Span} {i : Nat}
       rw [off] at bad
       contradiction
     simpa only [k,Slots.focus,mode,Slots.modeUnit] using spent plain
-  have result : (Slots.save k u).key.stored st ∧ Active k z := by
+  have result : (Slots.save k u).key.stored st ∧
+      Slots.State k b ∧ b.record = true ∧ Slots.Room e.sp (Slots.bodySites q.item) 1 ∧ Active k z := by
     refine Slots.through p inj uniq mem one (addr none) (addr _) rfl available ?_
     intro input
     refine Slots.transfer input (w.completed v mem) (fun _ _ => .free)
@@ -186,12 +219,27 @@ theorem actionExit {rs : BodyLimits.RequestRoots st} {pos : Span} {i : Nat}
     have flags := Pass.modesAt (atBlockOf atPos hit)
     rw [recordingStartOfStable (w := w) (resolvedInputStability w)] at flags
     have saved := (localRun mode prior (congrArg Prod.fst flags) room t run).1
-    refine ⟨saved,?_⟩
+    have on : b.record = true := by cases enter; exact congrArg Prod.fst flags
+    refine ⟨saved,(Slots.Safe.enter prior enter).1,on,room,?_⟩
     have exit := activeOfSaved (k := k) saved
     have left := afterSteps action body enter loop run
     cases left
     exact ⟨exit.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,exit.mode⟩
   exact result.2
+
+/-- For the one charged occurrence we have a stronger, local type
+proof. Use it only on that visit to recover the sources and mode for
+the continuation. No equality of the observed slot is needed here. -/
+theorem actionExit {rs : BodyLimits.RequestRoots st} {pos : Span} {i : Nat}
+    {xs : List SStmt} {tail e : SExpr} {u : St}
+    (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (atPos : w.visits[i]? = some v) (hit : blockAt v = some q)
+    (cost : Slots.Cost e.sp (Slots.bodySites q.item) 1) (localRun : Slots.Local q e u)
+    (action : q.sig.action = true) (body : q.item.body = .mk xs tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result xs tail).run b = .ok ((),z)) :
+    Active (Slots.focus (localMode v.job q.key) e.sp) z :=
+  (actionStates p selected atPos hit cost localRun action body enter loop).2.2.2
 
 /-- The selected action pays for the active slot via its local type
 write. An inactive observation can pass the entire block unchanged. -/

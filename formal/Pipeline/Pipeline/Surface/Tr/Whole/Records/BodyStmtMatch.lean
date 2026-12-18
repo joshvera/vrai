@@ -1,0 +1,581 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtFlatScope
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtTagModel
+import Pipeline.Surface.Tr.Whole.Records.BodyArmSlots
+import Pipeline.Surface.Tr.Whole.Records.BodyLetSlot
+
+/-! F0019, #440. A match initializer checks its scrutinee before
+choosing an arm order. Retain each arm at its own checker input. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
+open _root_.Surface TypedTLA
+open _root_.Surface.Check (St V)
+open BodyHistory
+open BodyLimits (Scanned ScanCx)
+open BodyLimits.Failure (visit charge)
+open BodyLayout (InsideValue ValueRun)
+open Front (lay layDepth)
+
+variable {st b a z u m : St} {c : Cx} {Γ : TyEnv} {n d : Nat}
+  {x y e : SExpr} {s : Span} {w : Option Check.Ty} {v raw : V} {σ : Ty}
+  {arms : List _root_.Surface.Arm} {mark : Option (Nat × Nat × Nat)}
+
+theorem StmtPath.valid {rs : BodyLimits.RequestRoots st} {tail step xs} {g model}
+    (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
+    (path : StmtPath rs tail step d b xs n Γ c) : Index.State (Index.extent b) b := by
+  induction path with
+  | root entry _ =>
+    obtain ⟨_,_,atBlock,_,_,_,enter,_⟩ := RhsSlots.selectedEntry history selected entry
+    exact (Index.Safe.enter (Index.Extent.refl _) (Index.stateAt atBlock) enter).2.1
+  | suffix _ head _ ih =>
+    have pre := BodyLayout.TailSlot.Prefix.next head .here
+    exact (pre.indices (r := .bool) ih (by checker_index)).1
+
+theorem StmtPath.matchBounds {rs : BodyLimits.RequestRoots st} {tail step xs} {g model}
+    (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
+    (path : StmtPath rs tail step d b xs n Γ c) :
+    c.unit < c.st.units.size ∧ n + 4 ≤ d := by
+  induction path with
+  | root entry _ =>
+    obtain ⟨_,_,atBlock,_,_,_,_,final,unit,_⟩ := RhsSlots.selectedEntry history selected entry
+    rw [final,unit]
+    exact ⟨Pass.unitAt atBlock,by cases step <;> decide⟩
+  | suffix _ _ move ih =>
+    have same := moveCaller move
+    refine ⟨?_,by omega⟩
+    change (caller _).unit < (caller _).st.units.size
+    rw [same]
+    exact ih.1
+
+def RhsIndices (b : St) (w : Option Check.Ty) :=
+  Index.State (Index.extent b) b ∧ Index.Good (Index.extent b) w
+
+theorem StmtReached.rhsIndices {rs : BodyLimits.RequestRoots st} {step p ann xs tail}
+    (here : StmtReached rs step (if step then d+1 else d) b (.let_ p ann e s :: xs) tail n Γ c)
+    (selected : BodyLimits.roots st = .ok rs)
+    (start : BeforeRhs (p := p) step d b ann e w z) : RhsIndices z w := by
+  obtain ⟨_,_,hc⟩ := here.checked
+  obtain ⟨history⟩ := BodyHistory.checkedHistory hc
+  have valid := here.path.valid history selected
+  cases step with
+  | false => exact BodyLayout.StatementSlot.inputStart valid start
+  | true =>
+    obtain ⟨_,_,ann,probe⟩ := start
+    obtain ⟨pre,dest⟩ := BodyLayout.StatementSlot.inputStart valid ann
+    obtain ⟨le,post,_⟩ := (Index.step d).actionCallAt _ (Index.Extent.refl _) pre probe
+    exact ⟨post,Index.Bound.more le dest⟩
+
+theorem StmtReached.matchScope {rs : BodyLimits.RequestRoots st} {step xs tail}
+    (here : StmtReached rs step d b xs tail n Γ c) : BodyExpr.MatchScope c := by
+  obtain ⟨ms,flat⟩ := here.path.matchFresh
+  refine ⟨here.frame.active,here.path.separate,here.path.spare,?_,?_,flat⟩
+  · intro eq; exact ms (by simp [Cx.live,eq])
+  · intro x mem; exact ms (by simp [Cx.live]; exact .inl ⟨x,mem⟩)
+
+namespace MatchRhs
+
+/-- Every source arm was checked, including arms visited before their
+predecessors to obtain an expected type. Keep nested recordings too. -/
+def ArmVisits (c : Cx) (b m : St) (x : SExpr) (s : Span) (arms : List _root_.Surface.Arm) : Prop :=
+  ∀ {pat y pos}, _root_.Surface.Arm.mk pat y pos ∈ arms →
+    ∃ a u i hint result,
+      BodyLayout.Conditions.Window b m (.expr (.mk (.match_ x arms) s)) a u (.expr y) ∧
+      (Check.exprAt i y hint).run a = .ok (result,u) ∧
+      RhsIndices a hint ∧ ∀ {child last}, InsideValue a u y child last →
+        TypeWrite.Survives c last child.sp
+
+theorem visits {q : ScanCx} (eq : q.toCx = scanCx c)
+    (run : (Check.exprAt (d+3) (.mk (.match_ x arms) s) w).run b = .ok (v,z))
+    (body : (Check.exprBodyAt (d+1) (.mk (.match_ x arms) s) w).run b = .ok (raw,m))
+    (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b m)
+    (valid : RhsIndices b w) (slots : RhsSlots c b z (.mk (.match_ x arms) s)) :
+    ArmVisits c b m x s arms := by
+  intro pat y pos hit
+  obtain ⟨a,u,i,hint,result,part,expr,dest⟩ := BodyLayout.ValueArms.entered (c := q)
+    body valid.1 valid.2 (by rw [eq]; exact frame.unit) (by rw [eq]; exact tables.during.toTables) hit
+  refine ⟨a,u,i,hint,result,part,expr,⟨part.valid,dest⟩,?_⟩
+  intro child last site
+  obtain ⟨inside,proper⟩ := part.inside (x := child) (t := last) ⟨site.later,site.cost,site.protect⟩
+  have full : ValueRun (d+1) b (.mk (.match_ x arms) s) w z := ⟨v,.inl run⟩
+  exact slots trivial (BodyLayout.Operand.wrap full body
+    ⟨inside.later,inside.cost,inside.protect⟩ (proper _ rfl))
+
+
+open Families
+
+/-- A recorded conversion revisits the same match with the outer
+destination disabled. Child terms and both dispatch paths use that mark. -/
+theorem translate {τ : Ty} {t : Check.Ty} {term : Tm .empty Γ σ}
+    (skip : c.wantAtRec c.unit s = none ∨ c.met = some (c.unit,s.lo,s.hi))
+    (result : c.tyAt s = .ok τ) (recorded : c.checkTy x.sp = .ok t)
+    (child : tr (n+1) .empty Γ c x = .ok ⟨σ,term⟩)
+    (plan : BodyExpr.ArmPlan .empty Γ c t τ n arms term) :
+    ∃ r, tr (n+2) .empty Γ c (.mk (.match_ x arms) s) = .ok ⟨τ,r⟩ := by
+  rcases skipMeeting skip with plain | ⟨_,eq,off⟩
+  · exact plan.translate plain result recorded child
+  cases plan with
+  | @ordered _ _ msg absent branches =>
+    obtain ⟨b,order⟩ := branches
+    have finished : msg ≠ exhausted := by
+      unfold Cx.ctorInfo at absent
+      repeat' first | split at absent | contradiction | solve | cases absent; decide
+    refine ⟨Tm.letIn (c.temp "ms") term b,?_⟩
+    rw [tr,eq]
+    simp only [off,Bool.false_eq_true,↓reduceIte,result,recorded,child,absent,Bind.bind,
+      Except.bind,tryTranslation,finished,order.sound]
+    rfl
+  | @flat _ _ term names payloads aligned known covered =>
+    obtain ⟨r,hit⟩ := Matching.flatArms known covered term
+    refine ⟨r,?_⟩
+    rw [tr,eq]
+    simp only [off,result,recorded,child,names,payloads,Bind.bind,Except.bind,aligned,
+      bne_self_eq_false,Bool.false_eq_true,↓reduceIte,STm.at,Tm.at?,Matching.sum,
+      dite_eq_left rfl,pure,Except.pure,Tm.cast]
+    erw [hit]
+    rfl
+  | @retry cs pts term names payloads aligned declined branches =>
+    obtain ⟨b,order⟩ := branches
+    have refusal : ∃ msg, msg ≠ exhausted ∧
+        trArms (n+1) .empty Γ c t τ (generated "m") (generated "p") arms (cs.zip pts) term =
+          .error msg := by
+      rcases declined with skipped | fail
+      · refine ⟨"translator: pattern requires ordered matching",by decide,?_⟩
+        rw [trArms,skipped]
+        rfl
+      exact fail
+    obtain ⟨_,finished,refused⟩ := refusal
+    refine ⟨Tm.letIn (c.temp "ms") term b,?_⟩
+    rw [tr,eq]
+    simp only [off,result,recorded,child,names,payloads,Bind.bind,Except.bind,aligned,
+      bne_self_eq_false,Bool.false_eq_true,↓reduceIte,STm.at,Tm.at?,Matching.sum,
+      dite_eq_left rfl,pure,Except.pure,Tm.cast]
+    erw [refused]
+    simp only [tryTranslation,finished,↓reduceIte]
+    erw [order.sound]
+
+
+open BodyLayout.ArmPlan (ordered)
+open BodyLimits (splitRun)
+
+variable {q : ScanCx} {t : Check.Ty} {τ : Ty}
+
+/-- The path consumed by trArmsSeq. Expansion costs one step.
+A later row requires an actual conditional test and translated body. -/
+inductive HeadAt (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : Ty)
+    (p : _root_.Surface.Pattern) (e : SExpr) (k : Nat) :
+    Nat → List _root_.Surface.Arm → Prop where
+  | here {sp rest} : HeadAt Γ c t σ τ p e k (k+1) (.mk p e sp :: rest)
+  | expand {j ps pos x sp rest} :
+      HeadAt Γ c t σ τ p e k j (ps.map (_root_.Surface.Arm.mk · x sp) ++ rest) →
+      HeadAt Γ c t σ τ p e k (j+1) (.mk (.mk (.or ps) pos) x sp :: rest)
+  | next {j pat x sp rest} {r : PRes .empty} {b a}
+      (single : ∀ ps pos, pat ≠ _root_.Surface.Pattern.mk (.or ps) pos)
+      (test : matchPat .testing j c.deeper pat t σ (fun _ => varAt (c.temp "ms") σ) = .ok r)
+      (body : Matching.Bound (fun Δ => trAt j .empty Δ r.cx τ x) r.lets
+        (Γ.extend (c.temp "ms") σ) b)
+      (cond : r.isTrue = false) (read : r.cond (Γ.extend (c.temp "ms") σ) = .ok a) :
+      HeadAt Γ c t σ τ p e k j rest →
+      HeadAt Γ c t σ τ p e k (j+1) (.mk pat x sp :: rest)
+
+theorem HeadAt.route {p k} (atHead : HeadAt Γ c t σ τ p e k n arms) :
+    ∃ original site, _root_.Surface.Arm.mk original e site ∈ arms ∧ Sibling.Route p k n original := by
+  induction atHead with
+  | here => exact ⟨_,_,List.mem_cons_self,.here⟩
+  | expand _ ih =>
+    obtain ⟨original,site,mem,trail⟩ := ih
+    rcases List.mem_append.mp mem with hit | later
+    · obtain ⟨_,inPs,eq⟩ := List.mem_map.mp hit
+      cases eq
+      exact ⟨_,_,List.mem_cons_self,.expand inPs trail⟩
+    exact ⟨_,_,.tail _ later,.skip trail⟩
+  | next _ _ _ _ _ _ ih =>
+    obtain ⟨original,site,mem,trail⟩ := ih
+    exact ⟨_,_,.tail _ mem,.skip trail⟩
+
+theorem HeadAt.source {p k} (atHead : HeadAt Γ c t σ τ p e k n arms) :
+    k < n ∧ BodyLayout.ArmPlan.SourceArm arms p e := by
+  obtain ⟨_,_,mem,route⟩ := atHead.route
+  exact ⟨route.source.1,_,_,mem,route.source.2⟩
+
+/-- The scanner runs in the caller context. Translation keeps the
+current locals, temporary depth, receiver and conversion marker. -/
+def Heads (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : Ty)
+    (n : Nat) (arms : List _root_.Surface.Arm) : Prop :=
+  ∀ {p e k}, HeadAt Γ c t σ τ p e k n arms →
+    (∀ ps sp, p ≠ _root_.Surface.Pattern.mk (.or ps) sp) →
+    BodyLimits.pattern q false k t p = .ok () →
+    BodyLimits.Failure.expected 999 q k e = .ok () →
+    ∃ r : PRes .empty, matchPat .testing k c.deeper p t σ (fun _ => varAt (c.temp "ms") σ) = .ok r ∧
+      (∃ a, r.cond (Γ.extend (c.temp "ms") σ) = .ok a) ∧
+      ∃ b, Matching.Bound (fun Δ => trAt k .empty Δ r.cx τ e) r.lets (Γ.extend (c.temp "ms") σ) b
+
+/-- Only a reached, scanned head requests a child term.
+The body sees the pattern's actual bindings and checker input. -/
+def OrderedChildren (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : Ty)
+    (n : Nat) (arms : List _root_.Surface.Arm) (d : Nat) (a : St)
+    (w : Option Check.Ty) (target : Check.Ty) : Prop :=
+  ∀ {p e k}, HeadAt Γ c t σ τ p e k n arms →
+    (∀ ps sp, p ≠ _root_.Surface.Pattern.mk (.or ps) sp) →
+    BodyLimits.pattern q false k t p = .ok () →
+    BodyLimits.Failure.expected 999 q k e = .ok () →
+    ∀ {original site u z hint}, _root_.Surface.Arm.mk original e site ∈ arms →
+      Sibling.Route p k n original →
+      BodyExpr.RowAt d arms t target a w original e u z hint →
+      ArmIndices c.st t u z hint →
+      ∀ {r : PRes .empty} {y m},
+        matchPat .testing k c.deeper p t σ (fun _ => varAt (c.temp "ms") σ) = .ok r →
+        BodyExpr.Frame c.st z (letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx →
+        (Check.exprAt d e hint).run z = .ok (y,m) → BodyExpr.LayoutEq y.ty target →
+        ∃ b, trAt k .empty (letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx τ e = .ok b
+
+theorem orderedHeads (same : q.toCx = scanCx { c with met := none })
+    (fresh : BodyExpr.MatchScope c) (after : BodyExpr.Frame c.st a Γ c)
+    (schedule : BodyExpr.ArmSchedule d arms t s a w raw m)
+    (indices : RhsIndices a w) (typed : Index.Good (Index.extent a) t)
+    (later : Pass.Tables m c.st)
+    (registry : Guard.Registry c.st) (unit : c.unit < c.st.units.size)
+    (clear : c.st.opaqueTys = []) (depth : n ≤ d)
+    (layout : lay c.st layDepth t = some σ)
+    (work : OrderedChildren q Γ c t σ τ n arms d a w raw.ty) :
+    Heads q Γ c t σ τ n arms := by
+  intro p e k reached single scan expected
+  obtain ⟨original,site,mem,route⟩ := reached.route
+  obtain ⟨u,z,hint,row,valid⟩ := checkedRow schedule indices.1 typed indices.2 later mem
+  have child := @work p e k reached single scan expected original site u z hint mem route row valid
+  obtain ⟨_,_,_,_,_,_,pre,_,entered⟩ := row.start
+  have start := (after.transport pre.restore).entered entered
+  obtain ⟨_,run⟩ := row.pattern
+  have empty : Sibling.locals u = [] := by cases entered; rfl
+  obtain ⟨j,b,pat,last,home,clearScope,test,look,agree⟩ :=
+    route.checked (c := q.toCx) empty run depth valid.state valid.input
+      (by rw [same]; exact start.unit) (by rw [same]; exact valid.tables)
+      (by rw [same]; exact registry) (by rw [same]; exact unit) (by rw [same]; exact clear) scan
+  obtain ⟨initial,exported⟩ := Sibling.installed run home clearScope empty
+    ((Sibling.patternFrame test).1.trans (home.trans (Sibling.patternFrame run).1.symm)) agree
+  let v : Open .empty σ := fun _ => varAt (c.temp "ms") σ
+  obtain ⟨r,hit,ok⟩ := Guard.checked q.toCx j test look (c := c.deeper) (v := v)
+    (by rw [same]; rfl) (by rw [same]; rfl) (by rw [same]; exact layout)
+    (BodyExpr.msProtected c) Guard.variableRead scan
+  have read : Γ.extend (c.temp "ms") σ (c.temp "ms") = some σ := by simp [TyEnv.extend]
+  obtain ⟨post,_⟩ := ok.postAt (some u.body.scopes.tail)
+    (initial.frame (start.matchScope (σ := σ) fresh))
+    fresh.separate fresh.spare.deeper
+  have out := exported.frame post
+  obtain ⟨y,lastBody,run,aligned⟩ := row.body
+  refine ⟨r,hit,ok.test read,BodyExpr.boundLets (ok.ready read) (child hit ?_ run aligned)⟩
+  exact ⟨out.scope,ok.state.trans after.finalState,out.unit,out.owner,out.recording,
+    row.mode.trans start.ordinary⟩
+
+private theorem tableAgreement (same : q.toCx = scanCx { c with met := none }) :
+    match c.ctorInfo t with
+    | .ok cs => Guard.rows (BodyLimits.ctors q t) = cs
+    | .error _ => BodyLimits.ctors q t = [] := by
+  rw [same]
+  cases t <;> try rfl
+  case def_ i =>
+    simp only [Cx.ctorInfo,BodyLimits.ctors,scanCx,caller]
+    cases c.st.types[i]? with
+    | none => rfl
+    | some decl =>
+      obtain ⟨_,kind⟩ := decl
+      cases kind <;> rfl
+
+/-- Recursively translate the selected arm in its installed scope. -/
+def FlatChildren (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (τ : Ty)
+    (n : Nat) (arms : List _root_.Surface.Arm) (d : Nat) (a : St)
+    (w : Option Check.Ty) (target : Check.Ty) : Prop :=
+  ∀ {Δ} {k : Check.Ctor} {rest ts binds e}, FlatAt Γ c τ n arms (BodyLimits.ctors q t) Δ (k::rest) →
+    k.fields.mapM (c.lay ·.ty) = .ok ts →
+    ctorArm k.name (k.fields.map c.patternField) n arms = .ok (binds,e) →
+    BodyLimits.Failure.expected 999 q n e = .ok () →
+    ∀ {p site u z hint}, _root_.Surface.Arm.mk p e site ∈ arms →
+      patBinds k.name (k.fields.map c.patternField) n p = some (.ok binds) →
+      BodyExpr.RowAt d arms t target a w p e u z hint → ArmIndices c.st t u z hint →
+      let role := if binds.isEmpty then "ignore" else "p"
+      let pair := fieldLets (Φ := .empty) c ts (generated role) binds
+      let env := letEnv pair.1 (Δ.extend (generated role) (Front.tupTy ts))
+      ∀ {y last}, BodyExpr.Frame c.st z env pair.2 →
+        (Check.exprAt d e hint).run z = .ok (y,last) → BodyExpr.LayoutEq y.ty target →
+        ∃ b, trAt n .empty env pair.2 τ e = .ok b
+
+theorem flatHeads {cs} (tags : Tags.Valid c.st) (same : q.toCx = scanCx { c with met := none })
+    (table : c.ctorInfo t = .ok cs) (fresh : BodyExpr.MatchScope c) (after : BodyExpr.Frame c.st a Γ c)
+    (schedule : BodyExpr.ArmSchedule d arms t s a w raw m)
+    (indices : RhsIndices a w) (typed : Index.Good (Index.extent a) t)
+    (later : Pass.Tables m c.st)
+    (registry : Guard.Registry c.st) (unit : c.unit < c.st.units.size)
+    (clear : c.st.opaqueTys = []) (depth : n+2 ≤ d) (known : flatNames c t arms = true)
+    (work : FlatChildren q Γ c t τ n arms d a w raw.ty) :
+    FlatBodies q Γ c τ n arms (BodyLimits.ctors q t) := by
+  intro Δ k rest ts binds e reached fields pick scan
+  obtain ⟨p,site,mem,found⟩ := BodyExpr.pickedArm pick
+  obtain ⟨u,z,hint,row,valid⟩ := checkedRow schedule indices.1 typed indices.2 later mem
+  obtain ⟨_,_,_,_,_,_,pre,_,entered⟩ := row.start
+  have opened := (after.transport pre.restore).entered entered
+  obtain ⟨_,run⟩ := row.pattern
+  have flat : flatPattern c t p = true := List.all_eq_true.mp known _ mem
+  have empty : Sibling.locals u = [] := by cases entered; rfl
+  have rows := tableAgreement (t := t) same
+  rw [table] at rows
+  have member : (k.name,k.fields) ∈ cs := by
+    rw [← show Guard.rows (BodyLimits.ctors q t) = cs from rows]
+    exact List.mem_map.mpr ⟨k,reached.source.2 _ List.mem_cons_self,rfl⟩
+  obtain ⟨_,writes,exported⟩ := flatWrites flat found run depth empty valid.state valid.input
+    opened.unit valid.tables registry unit clear (tags.names t) table member
+  let role := if binds.isEmpty then "ignore" else "p"
+  have kind : role = "ignore" ∨ role = "p" := by unfold role; split <;> simp
+  have held := opened.held fresh (reached.source.1.keep fresh role kind (Front.tupTy ts))
+  have read : Δ.extend (generated role) (Front.tupTy ts) (generated role) =
+      some (Front.tupTy ts) := by simp [TyEnv.extend]
+  obtain ⟨_,installed,same⟩ := writes.install (Φ := .empty) fields held fresh.separate read
+  have post := exported.frame installed
+  obtain ⟨_,_,run,layout⟩ := row.body
+  dsimp only
+  rw [show (if binds.isEmpty then generated "ignore" else generated "p") = generated role by
+    unfold role; split <;> rfl]
+  exact work reached fields pick scan mem found row valid
+    ⟨post.scope,same,post.unit,post.owner,post.recording,
+      row.mode.trans opened.ordinary⟩ run layout
+
+private theorem headScan {p : _root_.Surface.Pattern} {sp}
+    (same : q.toCx = scanCx { c with met := none })
+    (single : ∀ ps pos, p ≠ .mk (.or ps) pos)
+    (ok : (ordered q s t (n+1) (.mk p e sp :: arms)).run 999 q false t = .ok ()) :
+    BodyLimits.pattern q false n t p = .ok () ∧
+    BodyLimits.Failure.expected 999 q n e = .ok () ∧
+    (¬ BodyExpr.Stops c t p → (ordered q s t n arms).run 999 q false t = .ok ()) := by
+  obtain ⟨kind,pos⟩ := p
+  cases kind <;> simp only [ordered,BodyLayout.ArmPlan.run] at ok
+  case or => exact False.elim (single _ _ rfl)
+  all_goals
+    obtain ⟨_,pat,rest⟩ := splitRun ok
+    obtain ⟨_,body,tail⟩ := splitRun rest
+    refine ⟨pat,body,fun more => ?_⟩
+    first
+    | exact tail
+    | exact False.elim (more trivial)
+    | split at tail
+      · rename_i cover
+        simp [same] at cover
+        exact False.elim (more cover)
+      · exact tail
+
+theorem orderedArms (same : q.toCx = scanCx { c with met := none })
+    (ok : (ordered q s t n arms).run 999 q false t = .ok ())
+    (heads : Heads q Γ c t σ τ n arms) : BodyExpr.OrderedArms .empty Γ c t σ τ n arms := by
+  induction n generalizing arms with
+  | zero => rw [ordered,BodyLayout.ArmPlan.run] at ok; contradiction
+  | succ n ih =>
+    cases arms with
+    | nil => exact ⟨_,.empty⟩
+    | cons row rest =>
+      obtain ⟨p,e,sp⟩ := row
+      by_cases alt : ∃ ps pos, p = .mk (.or ps) pos
+      · obtain ⟨ps,pos,rfl⟩ := alt
+        rw [ordered] at ok
+        refine Exists.elim (ih ok ?_) (fun _ h => ⟨_,.alternatives h⟩)
+        exact fun reached => heads (.expand reached)
+      have single := not_exists.mp alt
+      have one := fun ps => not_exists.mp (single ps)
+      obtain ⟨pat,body,later⟩ := headScan same one ok
+      obtain ⟨r,test,⟨_,read⟩,_,bound⟩ := heads .here one pat body
+      cases cond : r.isTrue with
+      | true => exact ⟨_,.stop one test bound cond⟩
+      | false =>
+        have more := fun stop => Bool.false_ne_true (cond.symm.trans (BodyExpr.Stops.always stop test))
+        refine Exists.elim (ih (later more) ?_) (fun _ h => ⟨_,.test one test bound cond read h⟩)
+        exact fun reached => heads (.next one test bound cond read reached)
+
+private theorem flatAgreement (same : q.toCx = scanCx { c with met := none }) :
+    flatNames q.toCx t arms = flatNames c t arms := by
+  rw [same]
+  let a := scanCx { c with met := none }
+  have agrees (p : _root_.Surface.Pattern) : flatPattern a t p = flatPattern c t p := by
+    induction p using flatPattern.induct (motive_2 := fun ps => flatAlts a t ps = flatAlts c t ps)
+    all_goals simp_all only [flatPattern,flatAlts] <;> rfl
+  unfold flatNames
+  induction arms with
+  | nil => rfl
+  | cons arm rest ih =>
+    obtain ⟨p,_,_⟩ := arm
+    simp only [List.all_cons,ih]
+    rw [agrees p]
+
+/-- An independently affordable ordered scan does not establish that
+translation reached it. Record the dispatch decision for this term. -/
+inductive UsesOrdered (Γ : TyEnv) (c : Cx) (t : Check.Ty) (τ : Ty) (n : Nat)
+    (arms : List _root_.Surface.Arm) : {σ : Ty} → Tm .empty Γ σ → Prop where
+  | absent {σ : Ty} {term : Tm .empty Γ σ} {msg} (names : c.ctorInfo t = .error msg) :
+      UsesOrdered Γ c t τ n arms term
+  | declined {cs : List Matching.Constructor} {pts : List Ty} {term : Tm .empty Γ (Matching.sum (cs.zip pts))}
+      (names : c.ctorInfo t = .ok cs) (payload : c.payloadTys t = .ok pts)
+      (refusal : flatNames c t arms = false ∨ ∃ msg, msg ≠ exhausted ∧
+        trArms (n+1) .empty Γ c t τ (generated "m") (generated "p") arms (cs.zip pts) term =
+          .error msg) : UsesOrdered Γ c t τ n arms term
+
+theorem UsesOrdered.excludesCovered {cs pts} {term : Tm .empty Γ σ}
+    (use : UsesOrdered Γ c t τ n arms term)
+    (names : c.ctorInfo t = .ok cs) (read : c.payloadTys t = .ok pts)
+    (known : flatNames c t arms = true) :
+    ¬ Matching.Covered .empty c τ n arms Γ (cs.zip pts) := by
+  intro covered
+  cases use with
+  | absent miss => rw [names] at miss; contradiction
+  | @declined _ _ x found payload refusal =>
+    cases Except.ok.inj (found.symm.trans names)
+    cases Except.ok.inj (payload.symm.trans read)
+    rcases refusal with off | ⟨msg,_,error⟩
+    · rw [known] at off; contradiction
+    obtain ⟨_,success⟩ := Matching.flatArms known covered x
+    rw [success] at error
+    contradiction
+
+/-- Ordered arms require only the scanned pattern and its scoped body.
+Flat arms require the bodies at the selected payload projections. -/
+def Branches (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (τ : Ty)
+    (k : Nat) (arms : List _root_.Surface.Arm) (s : Span) (term : Tm .empty Γ σ)
+    (onRetry onFlat : Prop) : Prop :=
+  let retry := ordered q s t (k+1) arms
+  (UsesOrdered Γ c t τ k arms term → retry.run 999 q false t = .ok () → onRetry) ∧
+  ∀ {cs pts}, c.ctorInfo t = .ok cs → BodyExpr.Payloads c cs pts →
+    flatNames c t arms = true → BodyLimits.ctors q t ≠ [] →
+    (BodyLayout.ArmPlan.flat q k arms retry (BodyLimits.ctors q t)).run 999 q false t = .ok () →
+    onFlat
+
+theorem dispatch {term : Tm .empty Γ σ}
+    (same : q.toCx = scanCx { c with met := none })
+    (visible : c.st.opaqueTys = [])
+    (layout : lay c.st layDepth t = some σ)
+    (ok : (BodyLayout.ArmPlan.plan q s false t (n+1) arms).run 999 q false t = .ok ())
+    (branches : Branches q Γ c t τ n arms s term (Heads q Γ c t σ τ (n+1) arms)
+      (FlatBodies q Γ c τ n arms (BodyLimits.ctors q t))) :
+    BodyExpr.ArmPlan .empty Γ c t τ n arms term := by
+  have table := tableAgreement (t := t) same
+  unfold BodyLayout.ArmPlan.plan at ok
+  simp only [flatAgreement same] at ok
+  cases names : c.ctorInfo t with
+  | error msg =>
+    rw [names] at table
+    simp only [table,List.isEmpty_nil,Bool.true_or,↓reduceIte] at ok
+    exact .ordered names (orderedArms same ok (branches.1 (.absent names) ok))
+  | ok cs =>
+    obtain ⟨pts,read,fields,rfl⟩ := BodyExpr.matchPayloads names (by simp [visible]) layout
+    have align := fields.aligned.1
+    cases known : flatNames c t arms with
+    | false =>
+      simp only [known,Bool.not_false,Bool.or_true,↓reduceIte] at ok
+      exact .retry names read align (.inl known)
+        (orderedArms same ok (branches.1 (.declined names read (.inl known)) ok))
+    | true =>
+      cases ct : BodyLimits.ctors q t with
+      | nil =>
+        rw [names,ct] at table
+        change [] = cs at table
+        subst cs
+        simp only [ct,List.isEmpty_nil,Bool.true_or,↓reduceIte] at ok
+        have failed : ∃ msg, msg ≠ exhausted ∧
+            trArms (n+1) .empty Γ c t τ (generated "m") (generated "p") arms
+              ([].zip pts) term = .error msg := by
+          refine ⟨"translator: a match on a type without constructors",by decide,?_⟩
+          rw [trArms,known]
+          rfl
+        exact .retry names read align (.inr failed)
+          (orderedArms same ok (branches.1 (.declined names read (.inr failed)) ok))
+      | cons h rest =>
+        simp only [known,ct,List.isEmpty_cons,Bool.not_true,Bool.false_or,Bool.false_eq_true,
+          ↓reduceIte,Nat.add_sub_cancel] at ok
+        rw [names] at table
+        change Guard.rows (BodyLimits.ctors q t) = cs at table
+        subst cs
+        have someCtors : BodyLimits.ctors q t ≠ [] := by simp [ct]
+        rw [← ct] at ok
+        have bodies : FlatBodies q Γ c τ n arms (BodyLimits.ctors q t) :=
+          branches.2 names fields known someCtors ok
+        rcases flatChain same known ok fields someCtors .root bodies term with
+          covered | ⟨retry,failed⟩
+        · exact .flat names read align known covered
+        exact .retry names read align (.inr failed)
+          (orderedArms same retry (branches.1 (.declined names read (.inr failed)) retry))
+
+/-- The recursive calls use the checked scrutinee's intrinsic layout.
+The arm translation can use both the actual schedule and the recorded
+windows in source order, even for a context-dependent first arm. -/
+def Inputs (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr)
+    (arms : List _root_.Surface.Arm) (s : Span) (w : Option Check.Ty) (τ : Ty) : Prop :=
+  ∀ {q : ScanCx} {y a r m σ v z},
+    (Check.exprAt (d+3) (.mk (.match_ x arms) s) w).run b = .ok (v,z) →
+    RhsIndices b w → RhsSlots c b z (.mk (.match_ x arms) s) →
+    BodyExpr.MatchScope c → BodyExpr.Frame c.st b Γ c →
+    BodyExpr.Frame c.st a Γ c →
+    (Check.exprAt d x none).run b = .ok (y,a) →
+    BodyExpr.ArmSchedule d arms y.ty s a w r m →
+    q.toCx = scanCx { c with met := none } →
+    visit 999 q (n-1) (.value x) = .ok () →
+    lay c.st layDepth y.ty = some σ →
+    ArmVisits c b m x s arms →
+    (BodyLayout.ArmPlan.plan q x.sp false y.ty (n-1) arms).run 999 q false y.ty = .ok () →
+    ∃ term, tr (n-1) .empty Γ c x = .ok ⟨σ,term⟩ ∧
+      Branches q Γ c y.ty τ (n-2) arms x.sp term
+        (OrderedChildren q Γ c y.ty σ τ (n-2+1) arms d a w r.ty)
+        (FlatChildren q Γ c y.ty τ (n-2) arms d a w r.ty)
+
+theorem rhsMatch (tags : Tags.Valid c.st) (fresh : c.met = none) (scope : BodyExpr.MatchScope c)
+    (bounds : c.unit < c.st.units.size ∧ n+3 ≤ d)
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (run : (Check.exprAt d (.mk (.match_ x arms) s) w).run b = .ok (v,z))
+    (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b z)
+    (valid : RhsIndices b w) (slots : RhsSlots c b z (.mk (.match_ x arms) s))
+    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.match_ x arms) s)))
+    (result : BodyExpr.NumericRead c s σ)
+    (children : Inputs { c with met := mark } Γ (n-charge c s) (d-3) b x arms s w σ) :
+    ∃ t, tr (n-charge c s) .empty Γ { c with met := mark }
+      (.mk (.match_ x arms) s) = .ok ⟨σ,t⟩ := by
+  obtain ⟨caller,_,q,scanner,budget,ok⟩ := operandScan mark fresh frame seen
+  have eq : q.toCx = scanCx c := by
+    have clear : ({ c with met := none } : Cx) = c := by simp [← fresh]
+    rw [scanner]; exact congrArg scanCx clear
+  have paid := BodyLimits.Failure.valueSite (d := 999) ok
+  rw [BodyLayout.ValueBranch.matching.run (s := s) paid.1 paid.2,BodyLayout.branchRun] at ok
+  obtain ⟨pass,t,typed,plan⟩ := BodyLayout.ArmPlan.passed (d := 999) ok
+  rw [budget] at pass plan
+  obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite (d := 998) pass
+  have fuel : 2 ≤ n-charge c s := by omega
+  obtain ⟨i,r,m,rfl,trace⟩ := BodyExpr.traceExpr run
+  have body := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    obtain ⟨y,a,first,schedule⟩ := BodyExpr.matchRun body
+    have full : ValueRun (i+1) b (.mk (.match_ x arms) s) w z := ⟨v,.inl run⟩
+    have keep := slots trivial (InsideValue.scrutinee full first (.here first))
+    obtain ⟨_,read,_,same⟩ := TypeWrite.agreement first frame.recording keep
+    rw [same rfl] at read
+    unfold BodyLimits.typed at typed
+    rw [eq] at typed site
+    have agree : t = y.ty := Option.some.inj (typed.symm.trans read)
+    subst t
+    obtain ⟨ρ,layout⟩ := BodyExpr.siteLayout site typed
+    have checked : c.checkTy x.sp = .ok y.ty := by rw [Cx.checkTy,read]; rfl
+    have all : ArmVisits c b m x s arms := visits eq run body frame (tables.body run body) valid slots
+    have marked : BodyExpr.MatchScope { c with met := mark } :=
+      ⟨scope.active,scope.separate,scope.spare,scope.self,scope.locals,scope.flat⟩
+    have after := caller.transport (BodyExpr.exprPreserves first)
+    obtain ⟨term,child,work⟩ :=
+      children run valid slots marked caller after first schedule scanner pass layout all plan
+    rw [show n-charge c s-1 = n-charge c s-2+1 by omega] at child plan
+    obtain ⟨le,state,val⟩ :=
+      (Index.step i).exprAt _ none Index.Good.none (Index.Extent.refl _) valid.1 first
+    have armsOk := dispatch (term := term) scanner tables.visible layout plan
+      ⟨fun use retry => orderedHeads scanner marked after schedule
+        ⟨state,Index.Bound.more le valid.2⟩ (Index.Good.val val)
+        (tables.body run body).during.toTables tables.registry bounds.1 tables.visible
+        (by omega) layout (work.1 use retry),
+       fun names fields known ctors scanned =>
+         flatHeads (c := { c with met := mark }) tags scanner names marked after schedule
+         ⟨state,Index.Bound.more le valid.2⟩ (Index.Good.val val)
+         (tables.body run body).during.toTables tables.registry bounds.1 tables.visible
+         (by omega) known (work.2 names fields known ctors scanned)⟩
+    rw [show n-charge c s = n-charge c s-2+2 by omega]
+    exact translate (c := { c with met := mark }) skip
+      (BodyExpr.collectionRead (cx := c) result) checked child armsOk
+
+end MatchRhs
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

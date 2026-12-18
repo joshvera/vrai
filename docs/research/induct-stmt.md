@@ -2,13 +2,1375 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 361 named
+The `experimental-whole-batch` recipe builds it and checks all 761 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
-statement composition conditional on the indicated child hypotheses and
-lookup equations. Neither asserts whole-model soundness.
+statement composition conditional on the indicated child hypotheses.
+The selected run supplies the let lookup equations. Neither induction
+asserts whole-model soundness.
+
+## Interface change request for #440, folded exclusive map keys
+
+ICR #11 was accepted and applied in `f7fce1bb`. The reproducer below describes the earlier scanner.
+
+At `9233bea9` (whole-bodies `4e7e9f1b`, ICR #10), `Picks.KeyObservations`
+is false. The scanner accepts a selected initializer whose map draw
+exhausts translation fuel. This blocks `ActionLetChildren.draw`.
+
+### Reproducer and controls
+
+Let `B = 9223372036854775808`. The initializer draws
+`let m = one_of(maps((B-1000)..<B, {1}))` and returns `State { x: 1 }`.
+Both bounds are integer literals in the graph. The upper bound exceeds
+the signed 64-bit maximum by one. The next action returns its receiver.
+
+All six graph controls below passed `Check.checkModel g "demo" true`,
+`roots`, `stateOf` and `entryAt` for both selected actions under
+`lane_lean.py`. The only requests are `State::init` and `State::next`,
+with no effects. The first five rows use exclusive upper bounds.
+
+| Lower literal | Upper expression | Enumeration | Quoted keys | Scan | Init and whole model |
+| --- | --- | --- | ---: | --- | --- |
+| B − 1001 | B − 1 | closed 1000 | 1000 | bodyFuel | out of fuel |
+| B − 1000 | B | fallback | 1000 | success | out of fuel |
+| B − 1000 | negation of literal −B | fallback | 1000 | success | out of fuel |
+| B − 1000 | block returning B | fallback | 1000 | success | out of fuel |
+| B − 1 | B | fallback | 1 | success | success |
+| B − 1000 | B (inclusive) | fallback | not closed | success | success |
+
+[Observation.step](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyValues.lean#L135)
+evaluates both endpoints. `checked B` fails with `integer outside checked range`.
+[Enumeration](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyValues.lean#L268)
+maps that failure to fallback, so [picks](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLimits.lean#L304)
+skips the key budget. But [rangeExcl](../../formal/Pipeline/Pipeline/Surface/Tr/Cx.lean#L296)
+sees the **translated** upper term `.intLit B` and replaces it with
+`.intLit (B-1)` before evaluation. The resulting inclusive range is closed.
+[trOneOfMaps](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L1286)
+enters `trPicks` with 998 fuel and 1,000 keys. Both `stepActOf` and
+`trModel` return `translator: out of fuel`. Even the one-key case refutes
+[`Observed`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtKeys.lean#L66),
+which rules out fallback for nonempty quotable results.
+
+### Proposed fix and impact
+
+Recommend a scanner-only fix in the contextual range observation. For an
+exclusive range, propagate an uncertain upper endpoint failure as
+`.unknown` unless the scanner can establish that translation still evaluates
+that endpoint. This gives the existing `openEnumeration` limit instead of
+silently accepting fallback. Retain ordinary inclusive behavior. To preserve
+coverage, count a provably folded literal using its predecessor when that
+predecessor fits, and keep the conservative case for other possible folds.
+A check on the surface literal constructor alone misses the negation and
+block controls. Apply the rule inside `observe` so nested ranges use it too.
+
+The large exclusive cases must produce a named limit. An exact count
+would give `bodyFuel` at unit 0, `State::init`, span `⟨11030,11038⟩`,
+and keep the one-key example accepted. Conservative rejection can lose
+coverage for small ranges. Changing `rangeExcl` instead would change existing
+translation behavior. No change to selection, judgments or graph inputs
+is needed.
+
+<details>
+<summary>Lean fixture using the WholeBodyLimits graph helpers</summary>
+
+Use the [imports and helpers through graph](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L58)
+inside `namespace WholeBodyLimits`. The control uses the model, provenance,
+limits and entry imports.
+
+```lean
+private def foldedGraph (keys : Expr) : Graph :=
+  let vals := Expr.mk (.set [.mk (.int 1) ⟨11042,11043⟩]) ⟨11041,11044⟩
+  let maps := Expr.mk (.call (ref "maps" 11025) [.mk none keys,.mk none vals]) ⟨11025,11045⟩
+  let pick := Expr.mk (.call (ref "one_of" 11018) [.mk none maps]) ⟨11018,11046⟩
+  let draw := Stmt.let_ (.mk (.path (path "m" 11014)) ⟨11014,11015⟩) none pick ⟨11010,11047⟩
+  let tail := Expr.mk (.struct (path "State" 12000) []
+    [(ident "x" 12008, some (.mk (.int 1) ⟨12011,12012⟩))] none) ⟨12000,12014⟩
+  graph (ty "Int" 45) none [] (initBody := some (.mk [draw] tail ⟨99,12016⟩))
+
+#eval show IO Unit from do
+  let top : Int := 9223372036854775808
+  let lit (i : Int) : Expr := .mk (.int i) ⟨11036,11037⟩
+  let neg := Expr.mk (.unary .neg (lit (-top))) ⟨11035,11037⟩
+  let nested := Expr.mk (.block (.mk [] (lit top) ⟨11034,11038⟩)) ⟨11034,11038⟩
+  for (label,hi,width,incl) in [("below",lit (top-1),1001,false),
+      ("limit",lit top,1000,false), ("neg",neg,1000,false),
+      ("block",nested,1000,false), ("small",lit top,1,false),
+      ("inclusive",lit top,1000,true)] do
+    let keys := Expr.mk (.range (.mk (.int (top-width)) ⟨11030,11031⟩)
+      hi incl) ⟨11030,11038⟩
+    let g := foldedGraph keys
+    let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+    let .ok rs := roots st | throw <| IO.userError "selection failed"
+    let r := rs.initial
+    unless r.key == "State::init" && rs.next.key == "State::next" &&
+        rs.tests.isEmpty && st.effects.isEmpty do throw <| IO.userError "unexpected requests"
+    let c := Pipeline.Surface.Tr.Cx.forCall st r.unit r.key r.fn.name.text
+    let (_,ty) ← IO.ofExcept (Pipeline.Surface.Tr.stateOf st)
+    for root in [rs.initial,rs.next] do
+      let _ ← IO.ofExcept ((entryAt st root.key).mapError (·.msg))
+    IO.println s!"{label} {repr (scan st)}"
+    match enumeration c keys with
+    | .error e => IO.println e
+    | .ok (.closed n) => IO.println s!"closed {n}"
+    | .ok (.fallback msg) => IO.println s!"fallback {msg}"
+    let .ok ⟨.set .int,a⟩ := Pipeline.Surface.Tr.tr 998 .empty (fun _ => none) c keys
+      | throw <| IO.userError "no keys"
+    match Pipeline.Surface.Tr.closedElems (Φ := .empty) (Γ := fun _ => none) "maps" .int a.e with
+    | .ok ks => IO.println s!"actual {ks.length}"
+    | .error msg => IO.println msg
+    let init := Pipeline.Surface.Tr.stepActOf st ty (r.fn,r.unit,r.key) (fun _ => none) false
+    match init with
+    | .ok _ => IO.println "init ok"
+    | .error msg => IO.println s!"init {msg}"
+    match Pipeline.Surface.Tr.trModel st with
+    | .ok _ => IO.println "translated"
+    | .error reason => IO.println reason
+```
+
+</details>
+
+## Contextual key observations, ICR #10
+
+Fixed in whole-bodies `4e7e9f1b`. The evaluator and its equations are
+public. The following records the original proof interface gap.
+
+At `abf252ab` (whole-bodies `676d0923`, including ICR #9), the statement
+proof needs a way to induct on the **source** observation of each key
+expression. This is a proof interface gap. The receiver fix passes and
+I found no new soundness counterexample.
+
+### Counterexample to induction on the public projection
+
+The [statement control](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean)
+compares two integer endpoints in the same context at the same span.
+`BodyLimits.enumeration` returns the same error for `0` and `9`. Placing
+each in the same inclusive range with lower endpoint `0` gives different
+results, `.closed 1` and `.closed 10`. Translation and `closedElems` return
+one and ten keys respectively. Thus equal child projections do not give
+equal parent observations. The control runs in `experimental-whole-batch`.
+
+There is also no parameter for a receiver, lexical values or remaining
+observation depth in [`enumeration`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyValues.lean#L268).
+It always starts at 1000 with empty locals and no receiver. In the ICR #9
+method below, evaluating the receiver node in isolation loses precisely
+the input supplied by the caller. Lean rejects references to the private
+`BodyLimits.observe` and `BodyLimits.checked` from the statement module.
+
+### Requested change and impact
+
+Please expose a proof interface in `BodyValues` for the existing observation
+result (integer, Boolean, atom, count, unquotable, failed or unknown),
+indexed by depth, context, local values, optional receiver and expression.
+Provide its constructor equations, including the block and call transitions,
+and the projection to `enumeration`. Publishing the existing evaluator and
+the helper equations it uses would suffice. This keeps a single evaluator.
+No changes to execution, limits, selection or the checked judgments are
+needed.
+
+[`Picks.count`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtKeys.lean)
+already proves the bound on quoted keys given agreement on the evaluated
+values. The open `Picks.KeyObservations` case needs the contextual facts
+to prove that agreement for nonempty quotable sets. The statement proof
+handles empty lists, free variables, symbolic choices, the last value visit
+and fuel for earlier picks. The same observation equations can support
+the quantifier lane's map binders.
+
+## Receiver shadowing in map key counts, ICR #9
+
+Fixed in whole-bodies `29260370`. The scanner keeps the receiver separate
+from lexical bindings. Rerunning the graph below reports 1,000 keys and
+`bodyFuel` for both large cases. The small case counts 46 and translates.
+The table below records the original failure.
+
+At `ebd21964` (whole-bodies `3e2eb2f3`), the scanner accepts a selected
+initializer whose first and only statement runs out of translation fuel.
+This blocks `ActionLetChildren.draw`. The `Picks.Terms` bound requires
+fewer than 998 closed keys here. The scanner counts one and the
+translator enumerates 1,000.
+
+### Reproducer
+
+In model `demo`, constants `a` and `b` denote distinct atoms of `Tag`.
+The initializer draws `m` from `one_of(maps(a.keys(), {1}))` and
+returns `State { x: 1 }`. The method binds a local named `self` to `b`,
+then compares the **receiver node** `.selfValue` with `a`. The true
+branch returns the inclusive range from 0 to `hi`, the false branch
+the singleton range from 0 to 0. This is a graph input. No source
+parser is needed.
+
+I ran these cases with `lane_lean.py` using the
+[graph helpers in WholeBodyLimits](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L19).
+All three passed `Check.checkModel g "demo" true`, `roots`,
+`entryAt` on both selected actions and `stateOf`. The requests are
+`State::init` and `State::next` with no predicates or effects.
+
+| Local | hi | Scanner count | Closed keys | Scan | Selected init and whole model |
+| --- | ---: | ---: | ---: | --- | --- |
+| `self` | 999 | 1 | 1,000 | success | both out of fuel |
+| `test` | 999 | 1,000 | 1,000 | `bodyFuel` | both out of fuel |
+| `self` | 45 | 1 | 46 | success | both succeed |
+
+Renaming just the binder to `test` gives the expected diagnostic at
+unit 0, `State::init`, span `⟨11030,11038⟩`, with detail
+`closed map keys at zero remaining fuel`. The smaller range isolates the
+wrong count even when translation succeeds.
+
+<details>
+<summary>Lean fixture in namespace WholeBodyLimits</summary>
+
+```lean
+private def keyCall : Expr := .mk (.method (ref "a" 11030) (ident "keys" 11032) []) ⟨11030,11038⟩
+
+private def shadowGraph (shadow : String) (hi : Int) : Graph :=
+  let decl := Item.type ⟨ident "Tag" 10, [], .atoms, ⟨5,14⟩⟩
+  let tags := ModelEntry.atoms (ident "Tag" 403) [ident "A" 410, ident "B" 413] ⟨398,416⟩
+  let ca := Item.const ⟨ident "a" 355,ty "Tag" 358,none,⟨349,362⟩⟩
+  let va := ModelEntry.const (ident "a" 425) (ref "A" 429) ⟨419,431⟩
+  let cb := Item.const ⟨ident "b" 366,ty "Tag" 369,none,⟨363,373⟩⟩
+  let vb := ModelEntry.const (ident "b" 435) (ref "B" 439) ⟨432,441⟩
+  let local_ := Stmt.let_ (.mk (.path (path shadow 510)) ⟨510,514⟩) none (ref "b" 517) ⟨506,519⟩
+  let cond := Expr.mk (.binary .eq (.mk .selfValue ⟨525,529⟩) (ref "a" 533)) ⟨525,534⟩
+  let range (o : Nat) (h : Int) := Expr.mk (.range (.mk (.int 0) ⟨o,o+1⟩)
+    (.mk (.int h) ⟨o+4,o+7⟩) true) ⟨o,o+7⟩
+  let body := Expr.mk (.if_ cond (.mk [] (range 540 hi) ⟨538,548⟩)
+    (some (range 555 0))) ⟨521,563⟩
+  let fn : FnItem := ⟨false,.fn,ident "keys" 461,some ⟨.move,466,470⟩,[],
+    applied "Set" 475 (ty "Int" 479),.mk [local_] body ⟨500,565⟩,⟨458,565⟩,[]⟩
+  let impl := Item.impl { ty := ident "Tag" 450, typeParams := [], traitPath := none,
+                          traitArgs := [], tyArgs := [], span := ⟨445,568⟩, items := [fn] }
+  let vals := Expr.mk (.set [.mk (.int 1) ⟨11042,11043⟩]) ⟨11041,11044⟩
+  let maps := Expr.mk (.call (ref "maps" 11025) [.mk none keyCall,.mk none vals]) ⟨11025,11045⟩
+  let pick := Expr.mk (.call (ref "one_of" 11018) [.mk none maps]) ⟨11018,11046⟩
+  let draw := Stmt.let_ (.mk (.path (path "m" 11014)) ⟨11014,11015⟩) none pick ⟨11010,11047⟩
+  let tail := Expr.mk (.struct (path "State" 12000) []
+    [(ident "x" 12008, some (.mk (.int 1) ⟨12011,12012⟩))] none) ⟨12000,12014⟩
+  graph (ty "Int" 45) none [decl,ca,cb,impl] (initBody := some (.mk [draw] tail ⟨99,12016⟩))
+    (settings := [tags,va,vb])
+
+#eval show IO Unit from do
+  for (x,hi) in [("self",999), ("test",999), ("self",45)] do
+    let g := shadowGraph x hi
+    let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+    let .ok rs := roots st | throw <| IO.userError "selection failed"
+    let r := rs.initial
+    unless r.key == "State::init" && rs.next.key == "State::next" &&
+        rs.tests.isEmpty && st.effects.isEmpty do throw <| IO.userError "unexpected requests"
+    let c := Pipeline.Surface.Tr.Cx.forCall st r.unit r.key r.fn.name.text
+    let (_,ty) ← IO.ofExcept (Pipeline.Surface.Tr.stateOf st)
+    for root in [rs.initial,rs.next] do
+      let _ ← IO.ofExcept ((entryAt st root.key).mapError (·.msg))
+    let init := Pipeline.Surface.Tr.stepActOf st ty (r.fn,r.unit,r.key) (fun _ => none) false
+    match init with
+    | .ok _ => IO.println "init ok"
+    | .error msg => IO.println s!"init {msg}"
+    let .ok a := Pipeline.Surface.Tr.tr 998 .empty (fun _ => none) c keyCall
+      | throw <| IO.userError "no keys"
+    let .ok ks := Pipeline.Surface.Tr.closedElems (Φ := .empty) (Γ := fun _ => none) "maps" .int a.tm.e
+      | throw <| IO.userError "no quotes"
+    IO.println s!"actual {ks.length}"
+    IO.println s!"{x} {hi} scan {repr (scan st)}"
+    match enumeration c keyCall with
+    | .error e => IO.println e
+    | .ok (.closed n) => IO.println s!"closed {n}"
+    | .ok (.fallback msg) => IO.println s!"fallback {msg}"
+    match Pipeline.Surface.Tr.trModel st with
+    | .ok _ => IO.println "translated"
+    | .error reason => IO.println reason
+```
+
+</details>
+
+### Cause and requested change
+
+[The checker](../../formal/Surface/Surface/Check/Expr.lean#L882)
+reads `.selfValue` from the method receiver. The
+[translator](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L1091)
+keeps that receiver in `Cx.self`, separate from ordinary locals.
+[BodyLimits.observe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyValues.lean#L99)
+instead puts the receiver into the local association list under
+`"self"`. The binding prepends `("self", B)`, so the observer takes
+the false branch. [The picks scanner](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLimits.lean#L304)
+then budgets for one iteration. Starting at 1,000, `trBlockA` passes
+999 to `trOneOfMaps`, which passes 998 to
+[`trPicks`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L1302).
+The actual key list cannot fit.
+
+Please carry the receiver separately in the observer. Preserve it
+through blocks and branches, reset it at constants and receiver-free
+calls, and install the actual receiver on method entry. Read
+`.selfValue` only from that slot. Keep lexical lookup for ordinary
+paths, including a path named `self` and its receiver fallback.
+No graph restriction or translator change is needed. Recheck other
+uses of `observe`, including range bounds. Both large cases should
+report `bodyFuel`, and both scanner and translator should count 46 in
+the small case. This change belongs in the reviewed limits implementation.
+
+## Calls with no dispatch write
+
+[StmtReached.inherited](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+cuts the committed action at the let. A specialized hit must come
+from an earlier statement, a child check, a later statement or the
+tail. Each source subtree has zero occurrences of this resolution
+key. The specialized table must therefore miss. Only an ordinary
+fallback read remains in `Sites.Inherited`.
+
+[`Apart.statement`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApartStmt.lean)
+reduces both earlier and later statements to expression checks.
+[`Apart.action`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApartAction.lean)
+separates a probe's own write from checks of its receiver, type arguments
+and actual arguments. The gate follows a refutable guard, a draw and a
+bound action in one specialized state. It checks all four function
+writes and excludes resolutions at the pattern and `one_of` spans.
+
+[`Apart.tail`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApartTail.lean)
+follows the checker fuel for steps, blocks and branches. The loop for
+`else if` retains the occurrence bound on its current expression.
+The control checks both conditions, both then blocks, the domain of
+an `any` binder and both alternatives. `Sites.Change` now requires an
+actual value expression run with a missing resolution site.
+
+[`Sites.noChange`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+proves by induction on checker fuel that expressions cannot supply
+a specialized target for a disjoint resolution site.
+[`Apart.simple`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApartExpr.lean)
+rules out literals, paths, fields, indexing, projections, unary
+operations, ranges, tuples, sets, sequences, map literals, set and
+sequence comprehensions, blocks and quantifiers. The sequence control
+checks that a later call supplies the element type for an earlier
+`None`, with separate constructor and function resolutions.
+
+[`Apart.method` and `Apart.call`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApartDispatch.lean)
+also exclude method and function calls. A method can use a fallback
+receiver or a built-in. A named call can check an action inside
+`enabled` or `steps_to`. The control checks that `enabled(tick(read()))`
+records the action and argument while leaving the built-in site empty.
+
+[`Apart.fields`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApartFields.lean)
+uses membership in the checked field list for explicit values. Shorthand
+fields use the path checker. The same module covers the two paths
+through map comprehensions. [`Apart.guarded`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApartMatch.lean)
+and `plainMatch` follow indexed arms even if inference changes their
+order. Controls check the domain and value of a map, then a struct
+update with a guard, both arm bodies, a scrutinee and a base call.
+
+[`Apart.binary`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApartBinary.lean)
+carries the operand bounds through left-chain flattening and uncoerced
+pair checks. [`Apart.conditional`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApartIf.lean)
+keeps the bounds for the current expression and every collected branch.
+The gate checks an empty first set, a later chain of unions and a final
+block. The nested conditional receives a type and no function resolution.
+
+[`Sites.outside`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtSites.lean)
+reserves the callee key across the caller's entire source unit.
+It separates all signatures, impl arguments and struct fields,
+including the signature of the action itself. The gate records an
+ordinary function in an unused sibling's return-type bound. Its
+path can coexist with inferred `Some` only at a distinct resolution
+span, even when the expression spans stay distinct in both runs.
+
+[`Sites.directNeighbors`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtOrdinary.lean)
+cuts the recorded visits at the exact checker index. For a direct
+action, the charge for its tail expression rules out a second
+ordinary visit to that body in the same unit. Other direct bodies
+have no occurrence of the selected resolution. The gate checks
+both preceding and following siblings with distinct expression
+spans and an aliased callee path.
+
+[`Sites.instanceNeighbor`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtHeaders.lean)
+separates direct visits from methods classified for instantiation.
+The positive filter result survives from either registration branch
+to the final environment. A direct occurrence would need a negative
+result at the same impl, since a second owner would duplicate the
+resolution. The gate contrasts concrete, generic and built-in impls.
+
+[`Registry.Sources.visits`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRegistry.lean)
+transports a method property through the direct pass and both drains,
+given its establishment in setup and preservation by visits and lowering.
+`Sites.neighbors` uses this for the impl filter. The gate stamps a
+built-in action, checks the queue depth boundary and reads its nested
+call from the instance table after the visit.
+
+[`Log.advance_stampImplAt`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtLogStamp.lean)
+preserves the origin of each pending method, even when checking
+an earlier signature queues more work. Generic and built-in lookups
+supply the actual registered impl. Visits and model lowering now
+preserve the same property. The gate looks up the second method
+of a pair and checks that a second lookup leaves exactly the two
+original visits in declaration order.
+
+[`Sites.sources`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRegistration.lean)
+derives the initial registry from the recorded declaration pass.
+Type and constant setup preserve the empty registry. Both registration
+branches use the actual source item and positive test, and the later
+passes preserve this evidence. Thus `Sites.neighbors` requires no
+separate registry, stamping or lowering assumptions. The gate checks
+that an alias registered through the type-name table is absent from
+ordinary headers and queued only on demand.
+
+[`StmtReached.ordinaryWriter`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+uses the same committed visit for the prefix, the source reservation and
+the ordinary lookup. [`Sites.writer`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTransfer.lean)
+locates a transition that installed the target in setup, model lowering,
+the selected action or another visit. The last case carries the direct
+body exclusion above. This identifies the source checks for
+`LetLookups.valueCall`. The gate lets a model lookup write an action
+at the empty inferred-`Some` path and checks rejection only for a
+collision in the same unit.
+
+[`Sites.Installs.atVisit`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtInstall.lean)
+locates a visit's ordinary change in the checked block or an ordinary
+receiver lookup. A receiver that names an alias can run a range
+endpoint before the block. The control observes this ordinary write
+and checks that the occurrence walk rejects a collision with the
+selected action. `Sites.Installs.note` ties the actual function write
+to its unit, span, recording flags and target.
+
+[`StmtReached.localWrite`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+cuts the selected action at the checked prefix and suffix. For a skipped
+dispatch any ordinary target introduced in that block must come from
+a disjoint statement, tail, annotation, receiver or argument, or from
+instance setup during the probe. Each case retains checker progress from
+the block entry. The gate checks the ordinary writes before, inside and
+after a let and in its tail while the inferred `Some` site stays empty.
+
+[`StmtReached.ordinaryWrite`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+combines those cuts for the inherited fallback. [`Sites.Ready`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReady.lean)
+recovers the committed declaration indexes and impl sources at model
+lowering, receiver lookup and block entry, including visits popped from
+either queue. The evidence follows the actual prefix to each candidate
+write. An unselected block needs the span exclusion only when its
+recording owner is ordinary and the unit matches.
+
+[`Ordinary.step`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtOrdinaryStep.lean)
+follows the checker at arbitrary fuel. It rules out a function write at a
+reserved ordinary resolution key when the input syntax is disjoint.
+Declaration tables carry the same evidence at each declaration's home.
+This covers lookups from instance bodies that return to the ordinary
+unit. The selected action may contain the call, so the proof tracks only
+table provenance across that block and watches the key again when
+checking disjoint children. Formula registration retains the check that
+the item is not an action.
+
+[`StmtReached.noInherited`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+starts with the resolved files and carries the ordinary exclusion across
+setup, each committed visit, model lowering and both queues. At the
+selected block, `Sites.LocalWrite.excluded` checks each candidate against
+the table evidence after its actual prefix. This proves
+`LetLookups.valueCall` under root selection. The gate checks that the
+checker accepts a parameterless formula function and rejects an action
+with the same return type and body.
+
+[BodyStmtInline](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtInline.lean)
+recovers the scan for the actual receiver and arguments of a bound
+action. `StmtReached.boundLayouts` derives the result and parameter
+layouts, including the receiver. `InlineScan.checks` also rules out a
+receiver mismatch, a Nat result and an active call. The gate varies
+only the receiver type to check the missing-layout diagnostic.
+
+[BodyStmtArguments](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtArguments.lean)
+assembles `inlineA` from the receiver, destination terms and callee
+block. `Calls.probeInputs` recovers the actual receiver and argument
+checks. `StmtReached.boundArity` combines their count with the committed
+declaration, so zipping the argument terms cannot drop a parameter.
+`InlineScan.room` proves enough fuel remains for every binder.
+The gate checks that a variable receiver stays in place and a computed
+receiver gets one temporary before the explicit argument.
+
+[BodyStmtPicks](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtPicks.lean)
+assembles `one_of(maps(keys, vals))` on both translation paths.
+`StmtPath.pickFresh` excludes every pick from the caller's live names.
+Quoting the keys again after extending the environment preserves their
+count. The closed loop builds the map from its typed picks before
+resuming the suffix. Symbolic domains resume directly under a map
+binder. `Picks.Terms` still requires the two set terms, sufficient fuel
+for the actual key count and repeated value-set terms in the extended
+environments. The gate exercises zero keys, two keys and a symbolic set.
+
+[`Picks.checkedDraw`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtInputs.lean)
+derives the scope and layout of a checked choice. For `maps` the key and
+value expressions have no expected type and the second starts where the
+first ended. [The slot proof](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtDrawSlots.lean)
+follows each through its siblings, the recording wrappers and the rest
+of the committed action. The control checks a map with integer values
+at a Nat destination and rejects a named argument. Lexical restoration
+uses the expression lane's proofs from `b2618d92` with the local
+`BodyExpr.Preserves` definition.
+
+[`rhsChildren`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFamily.lean)
+uses the checker run to recover the RHS layout, scope and scan. A Nat
+destination spends two fuel units before its value visit. Only the
+value translation is needed from the child. `Destination.natLayout`
+excludes the bit-vector set shortcut in `trAt`, including through
+singleton tuples. `Destination.natReady` derives the typed visit. Scalar and
+nested conversions use the recorded want slot when present. The first
+unannotated predicate let is an existing expression root. At any suffix,
+[`rhsLeafReady`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtLeaves.lean)
+uses the surviving type slot and receiver scope for uncoerced leaves.
+The scanner excludes stopped leaves and supplies the digit check for
+`BodyExpr.parsedMagnitude` (from induct-expr at `4f902717`). The control
+checks `-1_2i8` and the checker-accepted but digitless `-__i8`.
+
+[`rhsValue`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtMeet.lean)
+proves the recorded conversion at the surviving source slot. Every suffix
+starts with an unset conversion marker. The recursive call installs the
+marker at its own span and spends one fuel unit. When the target matches
+the checker expectation, the checker trace supplies its layout. The
+receiver controls cover Int to Nat and Set Int to Set Nat in both ordinary
+and instance recordings, failing at three fuel and succeeding at four.
+
+Outside `BodyExpr.ValuePath`, `OtherRhs` supplies only `RhsWork`. Plain
+and marked leaves need no recursive translation.
+[`Paths.plain` and `Paths.generic`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtPaths.lean)
+read the resolution at the path span and the type at the enclosing span.
+`RhsSuffix.during` preserves the recorded payload through the remaining
+statements and both queues. The scanner checks the selected table for
+conflicts. The caller history excludes an instance shadow of an ordinary
+write. Locals use the lexical frame, including the receiver fallback.
+`StmtPath.noModelConst` excludes the model-constant atom branch.
+Nullary constructors use the checker index, the retained declaration and
+the registered bounds for singleton global keys. For a constant, only
+`Paths.ConstantChild` remains. It supplies the value's destination
+translation in its own unit with the constant on the stack.
+
+The gate checks a converted local in both value and action blocks. It
+needs three fuel and fails at two. A second local name at the same
+address gives `siteConflict` under either owner. The gate also checks
+a recursive constant stack, a singleton constructor at index one, and
+a generic constructor at two fuel on the initial and cached instances.
+
+[`rhsMatch`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtMatch.lean)
+uses the checked prefix and optional action probe to establish valid
+indices at the initializer. The scrutinee is checked without a hint,
+so its surviving type write gives the exact dispatch type. The
+`ValueArms.entered` proof from `54c42c15` supplies a checker window for
+each source arm, including nested recordings. The gate evaluates both
+branches when a later arm binds the scrutinee and supplies the type of
+an earlier empty set. It checks ordinary and instance recordings.
+Both the ordinary and conversion-marked paths use these child results.
+
+`MatchRhs.dispatch` derives the arm plan from the shared constructor
+table, payload layout and flat-name check. `orderedArms` follows the
+scanner through alternatives and stops at unconditional patterns.
+For the Boolean fixtures, the wildcard needs four fuel, a false test
+followed by that wildcard in an alternative needs six, and wrapping
+that alternative again needs seven. The scanner and translator both
+reject each fixture one unit below its minimum.
+`MatchRhs.Inputs` still requires the recursive scrutinee translation,
+the scoped body terms at reached ordered heads, and
+the selected flat bodies under their payload bindings.
+
+[`Probe.arm`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFlatProbe.lean)
+compares the scanner's first matching constructor probe to `ctorArm`.
+It preserves the chosen body, distinguishes exhaustion from a finished
+refusal, and follows nested alternatives. Field lookup and indexed
+binding choose the same first occurrence even with duplicate names.
+The gate checks positional indices, duplicate fields, nested shorthand
+constructors, wrong arity, missing fields, and a nested alternative
+that exhausts at one fuel and selects at two.
+
+[`flatChain`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFlatArms.lean)
+uses this agreement to derive coverage or an ordered retry. If a later
+constructor refuses, the earlier successful branches propagate the
+refusal without visiting any remaining constructors. The option control
+evaluates both Boolean inputs with a flat payload binding and with a
+nested literal that triggers a retry after the first constructor.
+
+`Probe.bound` establishes the index bound for each successful binding.
+`projections` transfers it to the payload layout and reads each field
+under all earlier bindings. This leaves only `trAt` for a selected flat
+body. The gate reads the second field before the first, binds a source
+variable named `p`, and checks that the resulting term evaluates to 42.
+
+`StmtReached.matchScope` derives freshness for both dispatch paths
+from the statement path. The ordered scrutinee uses `ms` and the flat
+chain uses `m`, `ignore` and `p`. Checking the scrutinee preserves the
+caller's scope through the arm schedule, including a conversion retry.
+
+`MatchRhs.HeadAt` restricts ordered children to a prefix of the
+translator queue. Expanding an alternative consumes a step. Passing
+a row requires its actual conditional test, read and translated body.
+`HeadAt.source` recovers the original arm and bounds the remaining
+fuel. The gate checks a wildcard followed by a negation at four fuel.
+Replacing the wildcard with a conditional test reaches the negation
+and raises the minimum to seven.
+
+`orderedHeads` selects the original checker row, restores its prefix
+and enters the arm scope. It replays the pattern and derives the
+condition read, sequential binding reads and the frame at the body's
+checker input. The remaining child supplies `trAt` there. The gate
+checks all four Boolean pairs with `(true, ms) | (ms, true)` and a
+wildcard fallback. The two alternatives read different fields through
+one source name.
+
+[`checkedRow`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtArmRow.lean)
+carries index validity through the checker order. It selects the row
+and its table suffix together. Its input type is valid at pattern
+entry, and the expected type from an earlier seed is valid after the
+pattern. Both facts use the allocation extent at that visit.
+
+`StmtPath.matchBounds` obtains the unit bound from the committed
+callable. The statement budget leaves enough checker depth for
+`Guard.orderedPrefixes` and `Prefixes.lookups` at every direct head.
+For a chain of first alternatives, `Leading.checked` follows the
+actual pattern checks. Each expansion spends one unit of fuel. The
+remaining sibling checks restore the first alternative's lexical
+state and preserve its constructor tables. The gate repeats the
+two-position `ms` control inside an outer alternative.
+
+`FlatAt` reaches a later constructor only through a translated branch
+and the actual sum layout of the remaining constructors. `UsesOrdered`
+requires missing constructor information, a non-flat pattern or a
+completed refusal on this scrutinee term. `UsesOrdered.excludesCovered`
+rules out the ordered obligation on a fully covered flat chain even
+if the ordered scan would independently succeed.
+
+[`Sibling.visits`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtArmExports.lean)
+retains the checker input and output inside each temporary scope.
+`Sibling.types` proves that every write to this scope agrees with
+the first alternative's name and type. The checker's count test
+supplies the converse. Together they give equality of lookup for
+every name, including absent names. The gate swaps two bindings and
+checks both reads, then rejects an omitted name and a type change.
+
+`Guard.Effect.postAt` proves the effect of pattern bindings with a
+chosen outer scope stack. The usual `post` keeps the original stack.
+[`Sibling.installed`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtArmScope.lean)
+uses the arm caller's stack under the sibling's own innermost scope.
+This removes the first alternative's locals from the input frame
+and transports the result to the shared body by lookup agreement.
+All checker runs and constructor lookups retain their actual states.
+
+[`Sibling.Route.checked`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtArmReplay.lean)
+derives the pattern run and lookup facts at a reached leaf. Skipping
+a row spends translation fuel. Expanding an alternative also descends
+one checker level. At each later sibling, the proof carries the
+actual index extent through the preceding checks and composes lookup
+agreement through enclosing alternatives. This discharges
+`AlternativeReplay`. The gate exercises both levels of a nested later
+sibling over all four Boolean pairs.
+
+`flatHeads` uses the expression family's `pickedArm` to select the
+source row. The frame follows from `FieldWrites.install` under the
+actual chain of sum temporaries. The remaining flat obligations are
+the correspondence between selected field indices and checker writes,
+and the recursive translation in that scope.
+
+[`flatWrites`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFlatScope.lean)
+uses the same `Route.visit` as ordered matching. Two extra checker
+steps survive each flat alternative expansion, enough to probe a
+constructor and an immediate field. Wildcards and bare constructors
+export no new bindings. The gate checks both selections of `None | _`
+and evaluates the later wildcard on `Some(false)`. The two payload forms
+continue through the constructor table.
+
+[`fieldBinding`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFlatField.lean)
+recovers the exact checker push from a successful field check and
+a constructor miss. The translator probes at the identifier span.
+`ShortTables.singleton` transports that lookup from the enclosing path
+span. The gate gives these two spans different endpoints and reads
+the bound Boolean at both values.
+
+`positionalAt` derives `FieldWrites` once the constructor fields are
+identified. It consumes the checker visits and the translator's
+indexed probes together. A wildcard advances the payload index without
+changing the scope. The gate checks that `C(_, value)` binds index 1.
+
+[`positionalChecked`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFlatInstall.lean)
+identifies the checked fields at the resolved index using the selected
+tag and distinct constructor names. `payloadExports` reinstalls those
+writes over the caller's outer scopes. The gate evaluates both
+`A(false, true)` and `B(false, true)` against `A(x, _) | B(_, x) => x`.
+[`namedChecked`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFlatNamed.lean)
+uses the same `fieldStep` for shorthand, renamed binders and wildcards.
+It recovers the declaration index at each visit in pattern order. The
+gate checks both siblings of `A{y: _, x} | B{y: x, x: _} => x`.
+This discharges `NamedWrites`. `flatHeads` now takes constructor names from the
+checked type table. Only recursive translation of the selected arm in its
+installed scope remains in `FlatChildren`.
+
+[`Tags.direct` and `Tags.specialized`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTagNames.lean)
+prove that the two constructor loops return lists with distinct names.
+The gate checks both a direct declaration and a generic instantiation,
+including the duplicate-name diagnostic.
+
+[`Tags.Valid`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTagTable.lean)
+requires distinct names in each variant row. `Valid.push` and `Valid.replace`
+preserve it at table writes. `Tags.install` uses the exact returned list
+when the loop also preserves the table invariant during field elaboration.
+
+[`Tags.defineTypes`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTagDeclarations.lean)
+proves preservation across the ordinary declaration pass given preservation
+by `Check.ty` and `Check.namedType`. It applies `Tags.install` at the
+variant write and checks struct replacement, aliases and field elaboration
+in the same invariant.
+
+[`Tags.instTysAt`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTagInstances.lean)
+handles the cached and fresh instance paths given preservation by `Check.tyAt`
+at the smaller depth. A fresh variant reserves an empty row, checks nested
+fields in declaration scope and installs the distinct list in the resulting
+table, which can contain new rows from those fields.
+
+[`Tags.Safe.resultTy`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTagQueries.lean)
+checks that the built-in `Ok` and `Err` names are distinct at allocation.
+The gate specializes `Outer<T>` with a `Wrap(Result<T, Bool>)` payload at
+`Int` and checks both rows, then verifies reuse of the nested result.
+
+[`Tags.step`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTagStep.lean)
+proves preservation simultaneously for all 45 functions in the recursive
+checker. `Tags.Safe.defineTypes` therefore has no remaining elaboration
+premise. The range case checks the state returned by `recordBound` before
+reinstalling it, including on a cache hit.
+
+[`Tags.checked`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTagModel.lean)
+derives `Valid` from a successful recorded `checkModel` run. It uses
+resolved-input stability to recover the empty initial table and tracks
+reservations, declarations, both pending drains and model lowering.
+The final effects update leaves the table unchanged.
+
+[`Braces.rhsStruct`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtBraces.lean)
+uses the recorded nominal row and the scanner's field-list budget.
+Direct construction needs no child proof for an empty declaration. The gate
+checks that scanning and translation both require two steps in that case.
+For nonempty declarations, `Written` keeps the field translation and the
+complete layout list. `writtenExplicit` derives it from explicit field
+children in declaration order. `Braces.update` uses the translated base to
+select a row. A variable stays in the caller environment. A computed
+base is bound once, and its row uses the extended environment. The gate
+checks the binding strategy, an override and an inherited field in both
+cases.
+
+[`Braces.sites`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtSpread.lean)
+uses `ValuePath.spreadSurvives` for value lets. Action lets use
+`ValueSlot.spread` and the committed statement interval. The two
+recording wrappers preserve the nominal owner. `rhsSpread` inverts
+the checker through the last written entry, rules out a variant,
+and recovers the base's actual input, layout and smaller value scan.
+Computed rows retain the source scope under a fresh temporary. The
+shared recording frame excludes earlier, nested and later destination
+writes. A nominal result also passes its own expected-type check without
+a conversion. This lets `rhsSpread` use `structBudget` at the original
+fuel. `overrides` uses `checkedPublications` for distinct declaration names
+and `RecordScan.orderedRow` for inherited, explicit and shorthand fields.
+Rows containing only unconverted Boolean overrides, including empty
+rows, need no field proof. Shorthand sources are read in the original
+scope and transported to the deeper context for computed bases. The gate
+checks a fully inherited row, a Boolean override and a local shorthand in
+both spread contexts.
+
+`directFields` reuses that row proof without a base. It recovers the
+intrinsic nominal type from the final read, carries the checked field
+list forward and requires coverage of every declared field. A named
+constructor would give a successful payload lookup, contradicting a
+struct declaration at the same index. The gate checks reordered Boolean
+fields and rejection of an incomplete row. Recursive base and field
+translations, shorthand source agreement and variant injection remain
+open.
+
+[`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
+also handles empty tuples, sequences, sets and maps. The scanner pays
+for the list terminator and distinguishes set syntax at map type.
+For nonempty tuples,
+[`rhsTuple`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtProducts.lean)
+requires translations only at the checked element positions. It derives
+the frame, scan and layout for each element. The parent marker remains
+in effect throughout the list.
+[`rhsList`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtLists.lean)
+reduces nonempty sets and sequences to expected-type translations at
+the checked positions. It uses the sibling probe from induct-expr
+`a0ae89d9` and the collection and literal schedule proofs from
+`5c6ee99f`. For `[{}, {1}]`, inference checks the second set first.
+Both inferred and declared lists still charge it at index one.
+[`rhsMap`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtMaps.lean)
+uses the key and value checks in row order at a shared index budget.
+`StmtPath.entryFresh` justifies extending the target scope for a guarded
+value. The key and value translations remain children. The distinct
+and duplicate controls evaluate the translated terms. They do not
+prove the duplicate-key semantics for all maps.
+[`rhsRange`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRanges.lean)
+gives both endpoints the same translation budget and threads the
+lower bound’s checker state into the upper check. The controls evaluate
+both inclusive and exclusive endpoints.
+[`rhsNot`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtUnary.lean)
+derives the Boolean input and result layouts from the checked operand
+and scan. For bit vectors, the operand's recorded type survives the
+parent check and contradicts the successful scan. The Boolean child
+still needs its expected-type translation.
+`rhsMinus` translates integer literals and suffixed bit-vector literals
+directly. The latter require the scanner’s digit check. Other operands
+need one expected-type translation at the same numeric layout. The
+controls exercise nested minus at two and three fuel and a signed
+suffix with and without digits.
+[`rhsComponent`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtProjection.lean)
+uses the checker’s index and the recorded base type to recover the
+component layout. The base still needs its expected-type translation.
+`rhsIndex` derives the expected key layout from the checked base and
+result. Its children are the direct base translation and the key
+translation in the base’s post-state. `RhsSlots.insideFirst` protects
+the first operand through the remaining sites of a parent expression.
+This covers the key check in indexing, the resolution write for a
+derived field and the empty remainder of a projection or unary `not`.
+The controls swap Boolean and integer keys between a map and a
+sequence and evaluate a negated component of an indexed tuple.
+[`Binary.rhsPair`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtPairs.lean)
+uses the actual order chosen by the checker for comparisons, shifts,
+XOR and single add, multiply, divide and remainder operations. Each
+operand needs recording survival and its expected-type translation.
+The controls infer a signed byte from either side and check both the
+three-fuel rejection and four-fuel translation.
+`Binary.rhsChain` follows the initial checked operand and the right
+siblings of flattened arithmetic, `and` and `or`. Implication keeps a
+checked left child. Intermediate branches still require absence of a
+conversion and, for arithmetic, absence of a bit-vector override.
+The gate checks all seven operators at six and seven fuel and evaluates
+the translated terms, including left-associated division and implication.
+`Binary.rhsEquality` uses `pairAt` in both inference orders. For a
+left-first check `Binary.innerRead` uses the actual `exprInnerAt`
+recording on the right. `Binary.dispatch` uses the surviving reads to
+select the same fixed-width or ordinary left operand as the scanner.
+The gate evaluates `==` and `!=` for a typed and an untyped integer,
+then an empty and a nonempty set, in both orders.
+`Binary.rhsOrder` recovers the pair layout after sibling coercion.
+The left set in a subset test translates under the binding for the
+right set. The two generated variable reads follow from distinct names.
+The gate checks integer, fixed-width and set ordering in both directions.
+`Binary.rhsDirect` covers subtraction, union, intersection and append
+without a repeated left operator. `initialTerms` separates collection
+expectations from inferred pairs. `typedResult` recovers the input layout
+from the checked result even when the checker normalizes sibling types.
+The gate evaluates inferred operations and annotated empty collections.
+`Binary.Fold.spine` recovers each skipped prefix of `typedChainAt`.
+`Fold.terms` consumes the right operands in order, using the accumulator
+layout before translating the prefix. A fixed-width right operand costs
+one extra step on the left. Absence of a conversion and a bit-vector
+override at skipped prefixes are still recording obligations. The gate
+checks left-associated subtraction at six and seven fuel, respectively,
+for integers and bit-vectors, plus set and sequence chains.
+Membership closes the last binary fallback in `RhsRaw`.
+`Binary.Member.rhsMember` uses the checker order in `BodyQuant.ProbeOrder`
+and the scanner order in `MemberVisit`. A nonempty fixed-width set
+visits the elements directly. A range visits the two integer endpoints
+before checking the probe. The recorded domain type must survive, as
+must the probe type for fixed-width and range dispatch. These and the
+recursive child translations remain premises. The gate evaluates all
+three checker orders and both choices of range endpoint inclusion.
+`Nested.sequence` inducts over the checked let bindings of a block
+initializer. It threads the actual name or tuple environment, uses
+the scan at its nested depth, and applies the tail hypothesis only
+after the full prefix. Reads, individual child terms, and scope after
+each binding remain hypotheses. The gate reads a tuple component
+through a subsequent named binding.
+`Conditional.fromBody` recovers the flattened rows and checker schedule
+for each value conditional. A pending row can already have a result only
+if the checker selected that block for type inference. `Prefix.past`
+relates every completed result to the original block visit. The final
+alternative can also run before any test. The gate exercises both orders,
+an explicit annotation, and rejection without a seed. The schedule keeps
+the actual sibling join for the separate layout proof.
+`Schedule.layouts` proves that each completed branch and the final
+alternative have the joined layout, including after coercion and
+integer widening. The gate evaluates both sides of a Nat and Int join.
+`Conditional.rhsIf` consumes the checked schedule in source order.
+Each nested else-if costs two translation steps and one scan depth.
+On the three-row fixture, the literal `42` needs 8 fuel bare and 9
+inside a final empty block. For `40 + 2` the minima are 10 and 12.
+The ordinary expression receives `n - 1` fuel bare and `n - 3` wrapped.
+`Conditional.closeWrites` recovers the joined type at every nested
+span, including repeated spans. The gate checks ordinary replacement,
+specialized first-write retention and rejection of both kinds of conflict.
+The committed check supplies the unit and owner. A successful scan
+rules out a conflict at the selected specialized slot. `Retained` still
+requires transport of its type and conflict flag, or agreement with the
+ordinary write when the join is ordinary. The mixed-table control shows
+why the latter is separate. A specialized slot can hide an ordinary
+conflict and return a different type. Children supply recursive terms
+and absence of conversions at skipped wrappers.
+`Fields.fieldRun` distinguishes stored and derived fields after checking
+the receiver. `storedLayout` matches the first stored field to its tuple
+position. `storedScan` uses the rejection of inherited resolutions to
+recover the receiver scan. The gate checks a stored field with a derived
+namesake, a fabricated resolution and the derived fallback.
+`StmtReached.rhsCaches` splits the committed suffix at the initializer
+result. The same split proves annotation replay and preserves the
+receiver declaration through the call exit. `Fields.rhsField` derives
+stored projection from that declaration, the surviving receiver type
+and its recursive translation. The gate projects both slots of a
+record written in reverse order, with and without a recorded conversion.
+For derived fields, `RhsSuffix` also carries the resolution history.
+`Fields.dispatch` recovers the recorded method at the member span,
+the receiver scan and the invocation scan at the same budget.
+`derivedTerm` uses the translated receiver in that application.
+`Log.declareFields` follows registration through both loops over source
+units and their declarations, then through each struct's methods.
+`Log.registeredFields` preserves those rows to the final state.
+`Fields.methodKey` uses the selected type registry to prove the translator
+reconstructs the checker's key.
+
+`StmtReached.rhsSlots` transports a nested `InsideValue` recording
+through a non-call initializer in either kind of block. The action
+probe leaves the state unchanged on this syntax. `Fields.receiver`
+preserves the receiver through the optional method resolution write
+and the field's own type writes. Both field cases now need only the
+recursive translations, including method inlining for a derived field.
+The gate checks receiver and field types after scope exit in ordinary
+and specialized recordings, and rejects a shared expression span.
+The gate registers `Box::extra` and `leaf::Box::extra` in the same run.
+It also evaluates a derived field reading `self.n` in ordinary and
+specialized contexts and rejects conflicting resolutions in both.
+`checkedRhsForm` excludes `BodyLayout.NonValue` (including an `if`
+without an `else`) and generic paths without a member. The other
+non-leaves still need their value translation. When a recorded
+target differs from the expectation and its layout disagrees, the
+translation follows by excluding that writer under
+[`Want.Outside`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtIntervals.lean).
+The preservation law now comes from `BodyQuant.wantFrame` on the
+shared `CommittedInterval`. [`Want.outside`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtAround.lean)
+constructs the intervals for both the caller key and the ordinary fallback.
+Each covers the prefix from empty tables and the suffix after the check.
+[`Want.boundary`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtBoundary.lean)
+splits the successful schedule at the selected callable using the shared
+recording rules. For a generated visit, `Want.generatedInput` uses
+`BodyExpr.Registry.schedule` to recover the stamped impl from either queue.
+`BodyExpr.Registry.entryInputs` and `BodyExpr.headerApart` separate its signature
+from direct bodies even for Temporal and Fairness spellings. The same
+signature support covers constant assignments.
+`Want.resumeAt` recovers the sources and mode at the initializer exit
+from the existing type-slot proof. The conversion itself may change
+the observed destination.
+
+[`Want.Window`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtWindow.lean)
+uses the successful statement heads to reach the annotation and any
+negative action probe. A direct miss preserves the input state. A method
+miss can check its receiver and force its implementation. A generic
+miss can instantiate the type and force the implementation, but skips
+the value arguments. The controls observe a conversion inside a receiver
+and its absence when the same expression is a skipped argument.
+For successful dispatch the control converts a receiver argument to Nat
+and checks that the action resolution leaves the destination on that
+argument alone. The suffix starts at the binding writes and continues
+through the return and scope exit. `LocalRules.head` uses the committed
+run with the shared `BlockCalls.statement` and `BlockCalls.binding` rules.
+At the selected RHS only the children are disjoint, so `LocalRules.probe`
+uses `Walks.actionCallAt` on the expression kind.
+
+`BodyQuant.wantRules` supplies the schedule for each destination owner.
+`Want.localRules` specializes `BodyExpr.Ordinary.intrinsic` to the active
+job and to each declaration unit reached during a type check.
+`Want.remaining` projects the action tail at `checkDepth - 1` with
+`BlockCalls.actionTail`, using the same pattern rule as the statement
+heads. This removes the recursive checker premises for the windows.
+The gate puts an Int initializer between two Nat
+conversions in value and action blocks under both owners. Aliasing either
+neighbor to the middle span changes its destination and fails the source
+occurrence check.
+
+Leaves and literal trees need no interior interval. For literal sets
+and maps, `LiteralTree.tables` protects the complete initializer check.
+For unary operators, fields, tuple projections, indexing and ranges with
+direct operands, `Want.separated` recovers disjoint child occurrences from
+the selected source. `Want.DirectBody.interval` applies the shared `Direct.keeps`
+frame to each operand, including a key that needs its own conversion.
+`notOperandRun` identifies the child exit with the body exit on both the
+Boolean and bit-vector paths. `Want.minusRun` also allows the signed
+literal shortcut, which skips the magnitude. The gate checks both operators
+for conversion writes and compares magnitude records with and without a
+signed expectation. It also checks that a range key converted to a set of
+Nat changes the parent's destination only in a fabricated span alias.
+
+`Want.ScopedBody.walk` covers nested blocks, quantifiers and set,
+sequence and map comprehensions. The window retains the child
+occurrences and the active recording mode after the annotation and probe.
+The shared scope and binder rules then preserve the destination up to
+the outer stamp. The control checks a nested binding's Nat conversion at
+that boundary for both owners, including the alias rejected by selection.
+
+`Want.collectionWalk` follows the checker's tuple items, map rows and
+sibling schedules. For sets and sequences, the seed runs before the
+loop and its index reuses that result. The gate checks Nat conversions
+at both children of each literal under both owners, with distinct spans
+and with the last child sharing the parent's span. `Want.FramedBody.walk`
+supplies these and the scoped intervals. It also applies
+`Want.OperandBody.carries` to arbitrary unary operands, field receivers,
+tuple projections, indices and range endpoints. Each child check carries
+the active sources to the next check. The gate tests an index whose
+sequence contains a block with a Nat conversion.
+
+`Want.conditionalWalk` uses the shared `Walks.ifExprAt` rule. The gate
+checks an inner Nat conversion and the nested branch stamp under a
+supplied type and with a later branch chosen for inference.
+`Want.membershipWalk` follows the committed `BodyQuant.ProbeOrder`.
+For literal domains, the bit-vector case stops at the intrinsic stamp
+and the integer case also checks the expected value. The gate checks
+a conversion inside the element for both literal cases, the empty set
+and a range checked before the element.
+
+`Want.comparisonWalk` follows both sibling orders for equality,
+inequality and `<=`. After the left operand runs first, the right
+operand stops at the intrinsic stamp. When the right runs first, both
+calls run the full expected-value check. The control pairs a nested
+conversion with an integer literal or an empty set on either side.
+`Want.chainWalk` uses the checked logical and arithmetic spines.
+`Want.typedWalk` follows the initial and accumulated pairs for subtraction,
+union, intersection and concatenation. The gate exercises both inferred
+and supplied collection types. It checks all three operand stamps, the
+nested conversion and the absence of a stamp at the flattened intermediate
+node. `Want.pairedWalk` covers the ten numeric pairs. The gate places a
+nested conversion in the fixed-width operand on each side of a literal.
+`Want.binaryWalk` dispatches all 21 binary operators.
+
+`Want.framed` exhausts the checker syntax and uses `checkedRhsForm`
+to exclude non-values and generic paths without a member. `Want.below`
+supplies the smaller checker calls to `pathReference` and `matchOperands`.
+The gate reads a converted local at the end of a match arm under both owners.
+For generic members, struct literals, calls and methods, the shared
+operand rules use disjointness of the children. The initializer itself
+owns the protected address. This closes the interior interval for every
+successful non-leaf, so `RhsWork` requires only translation work.
+The gate checks constructor resolution on an initial and cached generic
+instance. It places the same nested Nat conversion inside a struct field,
+a call argument and a method receiver. Each control checks both owners
+and rejects a root that shares its nested conversion span.
+[`Want.origin`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtWant.lean)
+separates a later write from a destination already visible at entry and
+one introduced during the intrinsic body check. Only non-leaves can
+have that last case. The checker-level replay control preserves a prior
+conversion across a check with the original source type.
+
+[`actionLetChildren`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtChildren.lean)
+restores the caller scope and constructs the draw from its checked
+operands. `Picks.Expressions` supplies expression results at the actual
+operand visits. [`Picks.count`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtKeys.lean)
+derives the bound from the source strategy and target evaluation.
+Quoting preserves length. Symbolic choices and empty key lists need no
+agreement. For nonempty keys the last value visit, freshness and
+`Fuel.atType` supply all earlier picks.
+
+[`Picks.observations`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtChoices.lean)
+reduces plain ranges to the two translated bounds. The upper child is
+needed only after the lower bound evaluates. For exclusive intervals,
+`Picks.exclusive` bounds the filtered set by removing the upper member,
+or uses the literal predecessor when translation folded it.
+`Picks.literalEnd` proves agreement for uncoerced Int literals, including
+a direct negation of an integer literal. Folding requires both the
+original endpoint and its predecessor to fit. The gate checks that
+both inclusivity choices at 2^63 and negation of a 2^63 operand
+preserve overflow, while negating 2^63 − 1 gives a single key.
+
+For a plain set literal, `Picks.literalTranslation` derives the count
+from the elements visited by `trListAt`. Each distinct target value
+has a witness in the scanner's deduplicated list. Plain Bool and Int
+literals and uncoerced atom reads need no expression hypothesis.
+`Picks.atomElement` uses the resolution at the path span and applies
+the reader's atom base to the recorded index. The gate checks ordinary
+and instance records for a model constant, including a missing path
+and a nonzero base. Repeated Bool keys produce one pick and distinct
+Bool keys produce two.
+
+[`Picks.constantTranslation`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtConstants.lean)
+reduces an uncoerced constant path to its initializer. The translator
+clears the locals and receiver, excludes recursion and translates the
+value at the recorded destination. The scanner reads the same value
+unit and retains its count through the declaration check. The gate
+evaluates an imported set containing two references to the same Bool
+constant and checks that the caller alone cannot resolve them.
+`Picks.initializerCount` uses the same deduplication proof one level
+deeper for Int, Bool and atom sets. In both cases `Picks.scalarKeyElement`
+follows chains of uncoerced scalar constants down to plain elements.
+Each read consumes one observation step and switches to the initializer's
+unit. The translator separately checks the whole constant stack for
+cycles. The imported-set control follows two reads of B through C to
+the same Bool and checks both the depth boundary and a blocked C.
+`Picks.KeyChildren` still needs other initializers, endpoints and
+elements, outer conversions and other key expressions.
+`statementCases` composes these proofs with the inline and tail children.
+
+[`invocations`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtChildren.lean)
+assembles the receiver, argument and block cases of a bound call.
+[`Invoke.inputs`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtInvoke.lean)
+identifies the checker state after direct, generic or method setup, the
+sequence of argument runs, their indexed scans and the callee's scan.
+[`Invoke.bind`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtBindArgs.lean)
+pairs each run with its destination layout. The caller scope survives
+both receiver paths and every parameter extension. The recursive
+children still supply the receiver expression, each argument destination
+and the callee body under the original continuation. The collision
+control checks a second argument reading `take.p` after binding `p`.
+
+[`pendingChildren`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFamily.lean)
+now follows each conditional chain from the selected empty suffix.
+[`Branches.Path`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtBranches.lean)
+keeps the checker depth fixed across siblings and consumes one visit
+and one translation step per branch. The yes block restores the caller
+scope while retaining its recording writes. A negative action probe can
+reach the value case only in a final else. The gate shadows a Boolean
+with an integer inside a then block and checks that the next guard sees
+the outer binding or reports it missing.
+
+[`Branches.negative`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTailCases.lean)
+proves that both the scanner and translator decline action dispatch
+after a negative final probe. A recorded function retains its signature
+through the enclosing action and later visits. A built-in that skips
+recording reserves the resolution span in the same source body.
+Earlier guards, blocks, the receiver and arguments cannot supply that
+target in either table. The control compares a function call with
+`pool().is_empty()` in the final else of a two-guard chain.
+
+[`Last.positive`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtPending.lean)
+follows the successful probe through the state compatibility check and
+the step dependency recorded by the checker. The scanner and translator
+select the same action. At the same source span the positive control
+checks both lookups for `take()`.
+
+[`Last.invoke`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtPending.lean)
+uses the remaining scanner depth at the final call. The action's
+declared result and the caller's expected state have the same layout
+by checker compatibility. `InlineScan.arity` and `Invoke.inputs` apply
+to both bound and final calls. Each supplies the actual probe, the
+ordered argument checks and the callee scan to the child proofs.
+The gate inlines a range result into an Int tail after two guards,
+checks the returned parameter, and rejects a Bool caller and a scan
+that runs out of depth. Remaining children cover receiver, argument
+and callee translations, conditions, nested blocks, final values and
+the `any`, `random` and match cases.
+
+[`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
+reduces a write in a let annotation to an expression check in a
+range endpoint. It follows type arguments by induction on the
+occurrence walk. Alias targets and instantiated fields run in
+declaration scope. The gate checks that `read()` in an `Option`
+range argument writes to the caller's specialized path span and
+leaves the expression span and ordinary table untouched.
+
+`Calls.Setup.ensure` excludes instance setup. A declaration checks
+its signature outside the caller's specialized recording context.
+The `Box<Int>` control forces an implementation with an imported
+range bound. Its signature records the ordinary constant resolution,
+queues the method and leaves the caller's specialized slot empty.
+
+[Calls.probeChildren and Calls.builtinChildren](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtSilent.lean)
+follow the two receiver runs separately. In the control for
+`read().to_nat()`, the negative action probe already records
+`read`. The expected-value check keeps it and leaves both member
+lookups empty.
+
+## Specialized resolution writes
+
+[Log.blockBoundary](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtLogOwner.lean)
+shows that the selected key has an empty specialized table on entry
+and keeps its exit table through the rest of checking and lowering.
+[Log.origin](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtResolution.lean)
+therefore locates a specialized target inside the committed action
+that reached this let. The other case requires a specialized miss
+and an ordinary hit. The gate checks two owners writing different
+targets at the same address and verifies that both survive.
+
+## Resolution spans of value calls
+
+[StmtReached.callSites](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+locates the source function of the committed action in the caller's unit.
+The checked prefix identifies the exact let. [Sites.separate](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtSites.lean)
+uses the selected file's occurrence walk to reserve the member or callee
+path resolution key. Earlier statements, the annotation, the receiver,
+each argument and the remaining block cannot spend it again.
+
+The gate runs `Some(read())` with the inner expression span equal to
+the outer resolution span. The two roles coexist. Giving the inner
+path that same resolution span puts `read` at the unwritten outer site
+and the occurrence check rejects the collision.
+
+This proves source separation. The remaining checker obligation is to
+trace each effective resolution back to the syntax that wrote it,
+including ordinary fallback in an instance.
+
+## Calls that return without a dispatch write
+
+[Calls.methodWrite](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtValue.lean)
+follows the pure implementation fallback even for a receiver with no
+definition key. A successful self call supplies the same signature
+and resolution evidence as a named method. The remaining method case
+carries the receiver check, the missing definition key, the argument
+checks and the method return at the same post-state as the arguments.
+
+For inferred `Some` and `Option::Some`, `Calls.directWrite` recovers a
+single positional argument checked without an expected type at four
+less fuel than the RHS. The callee returns the option of the argument
+type in exactly the argument's post-state. The controls contrast a
+user implementation on Int with a builtin on Int and test the same
+qualified option call both with and without an expected option.
+
+## Value calls in ordinary mode
+
+`StmtPath.indexes` carries the committed visit's ordinary mode through
+the checked prefix. The annotation and negative action probe preserve
+it. `Calls.ordinaryScalar` therefore rules out the static-only branch
+for both `Rational` constructors. The same spelling `Rational::from_int`
+selects a Boolean function with a recorded resolution in ordinary mode
+and the intrinsic with no resolution in static mode in the gate control.
+
+## Checkpoint 10, annotation agreement
+
+[Annotation.checked](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtSubst.lean)
+derives `Scoped` for every successful `Check.tyAt` run by strong induction
+on checker fuel. The path proof recovers the single identifier after
+import resolution. It follows substitution, generic lookup, foreign
+lookup and local builtin precedence, using successful arity checks to
+recover the children. Tuples and generic arguments use the same
+left-to-right replay proof. Each instance lookup recovers the id or
+alias result cached under the resolved key and checked argument list.
+
+[StmtReached.annotation](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+now derives the annotation equation from the selected suffix and the
+scanner's replay. This discharges `LetLookups.declaration`. The
+`genericShadowsScalar` control now proves that a hit with no substitution
+takes the generic branch. A generic `Bool` requiring one parameter
+rejects a bare use and resolves `Bool<T>` using the substituted argument.
+
+## Checkpoint 9, instance retention and Result
+
+`Log.instanceRun` and `Log.resultRun` recover the returned type at
+the exact instance key. For a struct or variant the checker reserves
+the id before checking the fields. For a generic alias the checker
+writes the key after elaborating the target. `Log.Progress.insert`
+uses the initial miss to preserve every lookup from before this call,
+even when elaboration allocates more types.
+
+`Annotation.Caches` carries both the alias and instance lookups through
+the checked suffix and into replay. The `Result` case of `Scoped.agree`
+compares both type arguments, then reuses the original allocation.
+The gate instantiates an alias to a struct and then a variant with
+different arguments. Their fields allocate two distinct `Result` types.
+The check recovers five cache entries and four nominal ids, then
+replays the alias at one fuel.
+
+## Checkpoint 8, declared types and alias cache preservation
+
+`Annotation.namedReplay` proves that a successful lookup of a declared
+type or alias repeats at any positive depth once its post-state tables
+extend to the replay state. The alias proof uses the cache entry filled
+by that very lookup. The control checks a two-link alias to the range-keyed
+map below. At depth one the cold read fails and the cached read succeeds.
+
+[StmtReached.annotationTables](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+derives that extension for each ordinary let annotation. The proof
+uses the selected invocation's exact Boolean or action signature, then
+follows the checked suffix to the block exit. An action's negative
+probe, RHS and ordered binding writes are part of that same run.
+The remaining visits and model lowering preserve filled entries.
+
+[Annotation.declaredAgree](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtSubst.lean)
+uses the result for unqualified declarations after checking substitution
+and builtin precedence. For tuples and maps the induction carries a
+component's writes through the remaining original components and
+the earlier replayed components. The gate checks a map whose key
+fills an alias also used in the nested value type.
+
+`Annotation.importedAgree` uses the resolved unit's prefix, including
+when the local unit declares the same final identifier. `traitAgree`
+recovers the selected implementation from each successful check and
+identifies its key in the shared implementation table. Both use
+`namedAgree`. When there is no declaration, a successful static scalar
+fallback determines the type by spelling alone. The gate keeps local
+`T` and imported `lib::T` distinct, rejects a missing selection and
+checks both a selected alias and a scalar implementation.
+
+`Annotation.localPathRun` reduces paths back to the caller's own unit
+to the unqualified check. The control for `lib::back::T` returns a
+substituted `Nat` at one fuel despite competing aliases in both units.
+
+## Checkpoint 7, lookup-dependent annotations
+
+[StmtPath.indexes](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+ties the selected visit to the final unit, constant, type, generic and
+implementation tables. Registration may change these tables. The
+checker induction preserves them from the committed block through
+both queues and model lowering. `StmtReached.declaration` combines
+this with the caller unit, substitution and receiver at each suffix.
+
+[Annotation.boundAgree](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtSubst.lean)
+proves range replay for arbitrary endpoints. It compares each key in
+the state that returned it and transports the environment through the
+lower check before comparing the upper key. The gate checks an imported
+constant on fresh and cached runs with an exclusive upper bound.
+
+The same induction covers fixed-width integers and the builtin
+`Set`, `Seq`, `Option` and `Map` paths when no generic declaration
+takes precedence. `Annotation.mapRun` recovers the intermediate
+checker state between key and value. The gate nests all three unary
+constructors around `u16` in a map whose key checks the imported range.
 
 ## Checkpoint 6, expression slots at committed visits (ICR #6)
+
+[StmtReached.positive](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+derives bound-action dispatch without a lookup premise. The checker
+induction in `Log.step` tracks resolution writes separately from expression
+types. A specialized table keeps its first entry. An ordinary write can
+replace an entry, but a change of target sets a permanent conflict bit.
+`Log.sameVisit` uses declaration preservation and the occurrence budget
+of the body tail to exclude a second visit under the same key.
+`Log.noShadow` then rules out a specialized entry masking an ordinary
+write. `Log.atHead` follows the actual suffix, both queues and model
+lowering to the final state. Scanner clearance applies to the table
+that supplies the read. The same history proves `fxOps` stays empty.
+The gate exercises repeated writes, a target changed and restored,
+and a conflicting instance write with ordinary fallback available.
+
+[Annotation.same](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtAnnotation.lean)
+proves that two successful checks of a tuple of any depth or a range
+with literal endpoints agree when no component needs lookup. The runs
+may have different budgets, caches and substitutions. Both fresh and
+cached writes return the requested endpoint key, including when the
+exclusive upper bound cannot be decremented in place.
+
+[Annotation.Scoped.agree](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtSubst.lean)
+extends replay to substituted names, `Self`, `Bool`, `Int`, `Nat` and
+tuples mixing these with closed annotations. `StmtPath.typeScope`
+follows the committed substitution and receiver through every checked
+prefix. `StmtReached.declaration` identifies them in the scanner's replay.
+Substitution wins even over `Self`. Scalar rules require the generic
+indexes to miss in the shared context. The remaining paths at that checkpoint
+included trait selection and declared names.
+The gate checks shadowing and replays nested ranges and a mixed tuple
+at different budgets.
+
+[StmtReached.valueWrites](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+locates the checked RHS after a negative action probe. The scan rules
+out a draw. Determinism identifies the annotation, probe and ordered
+pattern writes in the committed head. `StmtReached.valueSignature`
+then preserves a function signature from the state after the RHS
+through those writes, the suffix and later visits.
+
+[Calls.callWrite](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtValue.lean)
+recovers the earlier signature read and the actual resolution write
+for ordinary direct calls, generic members and methods with a named
+receiver type. `StmtReached.valueDispatch` transports the signature
+through argument checks and both recording wrappers. A constructor
+resolution cannot become a function target at a clean site.
+`Calls.notVeto` rules out inherited targets on `maps`, `enabled` and
+`steps_to`. `letLookups` now excludes inherited action targets
+when a write may be skipped. The affected sites are inferred `Some` or
+`Option::Some` and methods that return directly after
+checking builtin arguments. The gate checks an ordinary function write
+and an inferred `Some` with no write.
+
+[BodyStmtMode](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtMode.lean)
+derives preservation of the caller key from the checker slot induction.
+It chooses a fresh unit beyond all recorded clashes and a monomorphic
+address. The current unit differs, and each declaration home has no
+monomorphic owner. This makes the slot proof applicable to arbitrary
+syntax. Only its mode equality is used. Both action probe outcomes,
+ordinary RHS checks, draws and guards now carry the original caller
+without an owner premise from a child or lookup law.
+
+The ICR #7 controls check that a nested tuple let shadows a Boolean
+named `Wrap` with a variant. The suffix reads the new variant, and a
+guard on the same path tests constructor zero without rebinding it.
+Both ordinary and action-result translations also check empty tuple
+aliases, including the action-only `(step)` slot.
+
+The graph control checks a negative method probe that records the
+receiver before the RHS. A second let calls a pure function and binds
+its result for a guard. The control checks the signature immediately
+after the call and after the run, and follows an annotated predicate
+let through its pattern to the Boolean tail.
 
 **Why a separate proof is needed.** At `56d809b3` the shared
 [checker effects](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/CheckerEffects.lean)
@@ -616,11 +1978,8 @@ from the history and checked heads. The child proofs supply lexical scope
 and owner preservation. Checker effects carry the unit and recording
 flag. A successful pattern retains the caller's final checker state.
 
-* `LetLookups` covers declaration stability at annotated ordinary lets
-  and the remaining checker facts at calls. A value call resolving to a
-  function needs its pure signature. A bound action needs its instance
-  owner, preservation of the written resolution through later checks
-  at a conflict-free site and absence of an effect operation. Other expressions need no action lookup law.
+* `letLookups` excludes inherited value-call targets at skipped dispatches.
+  Bound actions use `StmtReached.positive` directly.
 * `RhsChildren` covers the expression. `complexBinding` inverts the
   checked pattern. `TupleLet.checked` follows the left-to-right checker
   traversal, matching raw and coerced components by compatibility.
@@ -653,8 +2012,9 @@ action children, including the separate branches of a conditional.
 
 The gate applies `familySound` to this composition in `withFamilyLayouts`.
 `checkedModes` supplies the checker flags at dispatch and through both
-kinds of statement head. Expression cases, the let children, lookup laws
-and pending step children are still hypotheses. No whole model is assumed.
+kinds of statement head. Both compositions derive `LetLookups` from
+selection. Expression cases, let children and pending step children
+are still hypotheses. No whole model is assumed.
 
 ### Refutable guards
 

@@ -1286,33 +1286,42 @@ end ChargedAction
 section GuardSchedule
 open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
 
-/-- The checked membership guard pays for its own site. Even a
-generated guard supplies neither outside interval, nor an assumption
-that the unrelated return is free of coercions. -/
+/-- Discharge the action-tail field of a statement window from its
+two other recursive inputs, at the block's actual depth. -/
+theorem windowActionTail {k : Focus}
+    (bound : ∀ i, i+3 < checkDepth → ∀ j x, Good (quiet k.key j) x →
+      Walks (wantPolicy k.key) (quiet k.key j) (Check.exprBodyAt i x (some .int)))
+    (expr : ∀ i, i ≤ checkDepth → ∀ x w, Good k x →
+      Walks (wantPolicy k.key) k (Check.exprAt i x w)) :
+    ∀ x ret, Good k x → Walks (wantPolicy k.key) k (Check.stepAt (checkDepth-1) x ret) := by
+  have ok := wantPassive k.key
+  have values := wantValues k.key
+  have calls := BlockCalls.ofExpressions (k := k) ok values bound expr
+  exact calls.actionTail ok
+    (fun i _ p t => Walks.guardPattern ok values bound i (by omega) p t none) (by decide)
+
+/-- A checked literal membership guard protects its root through
+any remaining statements and return. The suffix can record genuine
+coercions at other sites. -/
 theorem scheduledGuardPlain {g : Graph} {m : String} {b z : Check.St} {c : Cx}
     {rs : BodyLimits.RequestRoots c.st} {w : BodyHistory.History g m c.st}
     {i : Nat} {job : Visit} {q : BodyHistory.Block} {sp stmt pos : Span} {l r tail : SExpr}
+    {xs : List SStmt}
     (p : Phases w) (selected : BodyLimits.roots c.st = .ok rs)
     (atPos : w.visits[i]? = some job) (hit : blockAt job = some q)
     (unit : c.unit = home job.job) (key : c.key = q.key)
     (action : q.sig.action = true)
-    (body : q.item.body = .mk [.require (.mk (.binary .in_ l r) sp) stmt] tail pos)
+    (body : q.item.body = .mk (.require (.mk (.binary .in_ l r) sp) stmt :: xs) tail pos)
     (enter : Check.enter.run q.start = .ok ((),b))
     (loop : (BodyStmt.steps (checkDepth-1) q.sig.result
-      [.require (.mk (.binary .in_ l r) sp) stmt] tail).run b = .ok ((),z))
+      (.require (.mk (.binary .in_ l r) sp) stmt :: xs) tail).run b = .ok ((),z))
     (lhs : LiteralTree (fun _ => True) l) (rhs : LiteralTree (fun _ => True) r)
-    (shape : DirectResult tail)
-    (bodies : ∀ owner, owner = some q.key ∨ owner = none →
-      let a : Address := ⟨home job.job,owner,sp,none,none⟩
-      BodyExpr.Ordinary.Intrinsic (wantPolicy a) a)
     (fallback : Slots.generated job.job = true → FallbackInputs w (home job.job) sp) :
     c.wantAtRec c.unit sp = none := by
   obtain ⟨_,first,_⟩ := BodyStmt.stepsCons loop
   obtain ⟨_,run⟩ := BodyStmt.guardRun (d := checkDepth-2) first
-  exact guardPlain (d := checkDepth-6) lhs rhs shape loop
-    (GuardSite.ofVisit p selected atPos hit unit key action body enter loop run
-      (.here run) (fun owner own =>
-        Rules.ofIntrinsic (wantPassive _) (wantValues _) (bodies owner own)) fallback)
+  exact membershipDestination p selected atPos hit action body enter loop run
+    (.here run) unit key lhs rhs fallback
 
 end GuardSchedule
 
@@ -3042,6 +3051,42 @@ guarded branch. The duplicate must take it. -/
   IO.println "Verified quantified intrinsic recordings"
 
 #eval show IO Unit from do
+  let base := { ctx.st with
+    units := #[default], record := true, cur := 0
+    tyAt := ∅, wantAt := ∅, monoTy := ∅, monoWant := ∅, within := some "act" }
+  let site : Span := ⟨2,3⟩
+  let guard : SStmt := .require (.mk (.binary .in_ (.mk (.int 1) site)
+    (.mk (.set [.mk (.int 1) ⟨8,9⟩]) ⟨7,10⟩)) ⟨2,10⟩) ⟨0,11⟩
+  let next : SStmt := .require (.mk (.bool true) ⟨14,18⟩) ⟨12,19⟩
+  let name : Ident := ⟨"y",27,28⟩
+  let xs : SExpr := .mk (.path ⟨[⟨"xs",32,34⟩],⟨32,34⟩⟩) ⟨32,34⟩
+  let binding : SBinder := .mk (.mk (.path ⟨[name],name.span⟩) name.span) (.in_ xs) ⟨27,34⟩
+  let pred := _root_.Surface.Block.mk [] (.mk (.bool true) ⟨37,41⟩) ⟨35,43⟩
+  for (mono,synthetic) in [(false,false),(true,false),(false,true),(true,true)] do
+    let keyed := mono || synthetic
+    let (_,start) ← IO.ofExcept (((Check.bind "xs" (.set .int)).run
+      { base with inMono := mono, synthetic := synthetic }).mapError (·.msg))
+    let run := fun pos => IO.ofExcept (((BodyStmt.steps 32 .nat [guard,next]
+      (.mk (.quant .choose [binding] pred) pos)).run start).mapError (·.msg))
+    let (_,apart) ← run ⟨20,43⟩
+    let (_,overlap) ← run site
+    let slot := fun pos s => wantSlot ⟨0,if keyed then some "act" else none,pos,none,none⟩ s
+    unless slot site apart == none && slot ⟨20,43⟩ apart == some .nat &&
+        slot site overlap == some .nat && (BodyBindings.visible apart "y").isNone do
+      throw (IO.userError "a choose return must narrow only at its own span after both guards")
+    let other := fun pos s => wantSlot ⟨0,if keyed then none else some "act",pos,none,none⟩ s
+    unless other site overlap == none && other ⟨20,43⟩ apart == none do
+      throw (IO.userError "the inactive owner must remain empty even under a same-span return")
+    let switched := { apart with inMono := !keyed, synthetic := false }
+    let (_,again) ← IO.ofExcept (((BodyStmt.steps 32 .nat [guard,next]
+      (.mk (.quant .choose [binding] pred) site)).run switched).mapError (·.msg))
+    unless other site again == some .nat && slot site again == none &&
+        slot ⟨20,43⟩ again == some .nat do
+      throw (IO.userError "switching the recording owner must preserve the earlier destination")
+  IO.println "Verified inactive guard destinations"
+  IO.println "Verified guard suffix with quantified return"
+
+#eval show IO Unit from do
   let b := { ctx.st with units := #[default], cur := 0, record := true }
   let test := fun (n : Int) => _root_.Surface.Stmt.requireLet (.mk (.int n) ⟨1,4⟩)
     (.mk (.bitVec "255u8") ⟨6,11⟩) ⟨0,12⟩
@@ -3529,6 +3574,7 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.Walks.declarationType, ``BodyHistory.RecordingFrame.Rules.ofBodies,
     ``BodyHistory.RecordingFrame.Walks.rangeInput, ``BodyHistory.RecordingFrame.Walks.fairAt,
     ``BodyHistory.RecordingFrame.Rules.ofChecks,
+    ``BodyHistory.RecordingFrame.BlockCalls.actionTail, ``windowActionTail,
     ``BodyHistory.RecordingFrame.BlockCalls.stepBranch, ``BodyHistory.RecordingFrame.formulaCalls,
     ``BodyHistory.RecordingFrame.Rules.ofExpressions,
     ``BodyHistory.RecordingFrame.intrinsicBranches, ``BodyHistory.RecordingFrame.Rules.ofIntrinsic,
@@ -3551,6 +3597,10 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.Walks.withSubst, ``BodyHistory.RecordingFrame.Walks.withSelfTy,
     ``BodyHistory.RecordingFrame.Walks.inDeclaration, ``generatedDeclaration,
     ``guardLocal, ``BodyHistory.RecordingFrame.atBlockOf, ``BodyHistory.RecordingFrame.Rules.fallback,
+    ``BodyHistory.RecordingFrame.activeOfSaved, ``BodyHistory.RecordingFrame.actionStates,
+    ``BodyHistory.RecordingFrame.BlockCalls.suffix, ``BodyHistory.RecordingFrame.Walks.actionSuffix,
+    ``BodyHistory.RecordingFrame.Rules.inactive, ``inactiveObservation,
+    ``guardResume, ``guardSuffix, ``guardDestination, ``membershipDestination,
     ``GuardSite.ofVisit, ``scheduledGuardPlain,
     ``BodyHistory.RecordingFrame.actionExit, ``BodyHistory.RecordingFrame.Rules.charged,
     ``chargedActionLookups,
@@ -3569,7 +3619,7 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.Walks.bind, ``BodyHistory.RecordingFrame.Rules.gaps,
     ``BodyHistory.RecordingFrame.Rules.ordinary, ``BodyHistory.RecordingFrame.Rules.selected,
     ``ordinaryPass, ``resolvedWithoutBodies, ``BodyHistory.RecordingFrame.Entries.ofRegistry,
-    ``ordinaryTypeFrame, ``ordinaryWantFrame,
+    ``ordinaryTypeFrame, ``ordinaryWantFrame, ``wantRules, ``ordinaryRecordings,
     ``BodyHistory.RecordingFrame.Passive.change, ``BodyHistory.RecordingFrame.Sources.same,
     ``BodyHistory.RecordingFrame.Passive.pop, ``BodyHistory.RecordingFrame.Passive.output,
     ``BodyHistory.RecordingFrame.openVisit, ``BodyHistory.RecordingFrame.visits,

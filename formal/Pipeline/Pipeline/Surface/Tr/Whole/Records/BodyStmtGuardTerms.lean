@@ -43,12 +43,35 @@ theorem protectedTemp {role} (h : role = "l" ∨ role = "p") :
   change c.tempDepth + 1 ≤ i at le
   omega
 
+abbrev Ambient := Option (List (List (String × Check.Ty × Check.Opaque)))
+
+/-- A sibling is checked over a private stack. The pattern itself
+writes only to its innermost scope. Keep that scope and supply the
+caller's outer scopes when interpreting the proof of its writes. -/
+def under (outer : Ambient) (s : St) : St :=
+  { s with body := { s.body with scopes := match outer with
+    | none => s.body.scopes
+    | some tail => s.body.scopes.head?.getD [] :: tail } }
+
+theorem underPush (outer : Ambient) (s : St) (w : BodyBindings.Write) :
+    under outer (BodyBindings.push s w) = BodyBindings.push (under outer s) w := by
+  cases outer with
+  | none => rfl
+  | some tail =>
+    simp only [under,BodyBindings.push]
+    cases s.body.scopes <;> rfl
+
 structure Effect (b z : St) (c : Cx) (r : PRes Φ) : Prop where
   state : r.cx.st = c.st
   unit : r.cx.unit = c.unit
   keep : ∀ y, Protected c y → Protected r.cx y ∧ ∀ Δ, letEnv r.lets Δ y = Δ y
-  post : ∀ {Δ}, Frame b Δ c → Separate c → Spare c →
-    Frame z (letEnv r.lets Δ) r.cx ∧ Separate r.cx ∧ Spare r.cx
+  postAt : ∀ outer {Δ}, Frame (under outer b) Δ c → Separate c → Spare c →
+    Frame (under outer z) (letEnv r.lets Δ) r.cx ∧ Separate r.cx ∧ Spare r.cx
+
+theorem Effect.post (eff : Effect b z c r) {Δ} :
+    Frame b Δ c → Separate c → Spare c →
+    Frame z (letEnv r.lets Δ) r.cx ∧ Separate r.cx ∧ Spare r.cx :=
+  eff.postAt none
 
 structure Valid (x : Var) (ξ : Ty) (b z : St) (c : Cx) (r : PRes Φ) : Prop extends Effect b z c r where
   trivial : r.isTrue = true → r.cond = trueO
@@ -58,7 +81,7 @@ structure Valid (x : Var) (ξ : Ty) (b z : St) (c : Cx) (r : PRes Φ) : Prop ext
 theorem unchanged {test : Open Φ .bool} {yes : Bool} (ok : Reads x ξ test)
     (triv : yes = true → test = trueO) :
     Valid x ξ b b c ⟨test,yes,[],c⟩ :=
-  ⟨⟨rfl,rfl,fun _ h => ⟨h,fun _ => rfl⟩,fun frame sep spare => ⟨frame,sep,spare⟩⟩,
+  ⟨⟨rfl,rfl,fun _ h => ⟨h,fun _ => rfl⟩,fun _ {_} frame sep spare => ⟨frame,sep,spare⟩⟩,
     triv,ok,fun _ => True.intro⟩
 
 theorem empty : Valid x ξ b b c (Φ := Φ) ⟨trueO,true,[],c⟩ :=
@@ -70,7 +93,8 @@ theorem named {t y} (layout : Front.lay c.st Front.layDepth t = some τ) (read :
   refine ⟨⟨rfl,rfl,?_,?_⟩,fun _ => rfl,fun _ => ⟨_,rfl⟩,fun get => ⟨read get,True.intro⟩⟩
   · intro w safe
     exact ⟨safe,fun Δ => by simp [letEnv,TyEnv.extend,safe.1 y]⟩
-  · intro Δ frame sep spare
+  · intro outer Δ frame sep spare
+    rw [underPush]
     exact ⟨frame.installName sep (fun _ _ => rfl) rfl layout,sep.bind _,spare.bind _⟩
 
 theorem letsAppend (ls rs : List (PLet Φ)) (Δ : TyEnv) :
@@ -101,9 +125,9 @@ theorem Valid.joined (first : Valid x ξ b u c a) (next : Valid x ξ u z a.cx r)
     obtain ⟨h₁,keep₁⟩ := first.keep y h
     obtain ⟨h₂,keep₂⟩ := next.keep y h₁
     exact ⟨h₂,fun Δ => by simp [join,letsAppend,keep₁,keep₂]⟩
-  · intro Δ frame sep spare
-    obtain ⟨post,sep',spare'⟩ := first.post frame sep spare
-    simpa only [join,letsAppend] using next.post post sep' spare'
+  · intro outer Δ frame sep spare
+    obtain ⟨post,sep',spare'⟩ := first.postAt outer frame sep spare
+    simpa only [join,letsAppend] using next.postAt outer post sep' spare'
   · simp only [join,andAlso]
     split
     · exact next.trivial
@@ -208,15 +232,15 @@ theorem Valid.wrapped (sub : Valid (c.temp "p") τ b z c.deeper r)
     split
     · rfl
     · rw [letEnv,keep]; simp [TyEnv.extend,ne]
-  · intro Δ frame sep space
+  · intro outer Δ frame sep space
     simp only [wrap]
     split
     · rename_i nil
-      have post := sub.post (Δ := Δ) ⟨frame.unit,frame.owner,frame.active,
+      have post := sub.postAt outer (Δ := Δ) ⟨frame.unit,frame.owner,frame.active,
         frame.recording,frame.scope.receiver,frame.scope.visible⟩ sep space.deeper
       rw [List.isEmpty_iff.mp nil] at post
       exact post
-    · exact sub.post (frame.temp space (.inr rfl)) sep space.deeper
+    · exact sub.postAt outer (frame.temp space (.inr rfl)) sep space.deeper
   · simp only [wrap,andAlso,Bool.false_eq_true,↓reduceIte]
     split
     · intro yes; change r.isTrue = true at yes; simp [yes,sub.trivial yes]
