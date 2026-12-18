@@ -882,29 +882,6 @@ theorem ArmIntervals.descend {cx : Cx} {p leaf : _root_.Surface.Pattern} {level 
   · intro sp cost i lt
     exact walks sp (descentCharge descent cost) i (Nat.lt_of_lt_of_le lt (descentDepth descent))
 
-/-- Only product and constructor payloads need child lookup proofs.
-All path decisions, including those in temporary alternatives, follow
-from the committed observations at this leaf. -/
-def HasChildren : _root_.Surface.Pattern → Prop
-  | .mk (.tuple _) _ | .mk (.positional ..) _ | .mk (.named ..) _ => True
-  | _ => False
-
-theorem orderedLookups {level ip} {p : _root_.Surface.Pattern}
-    (same : q.toCx = scanCx { c with met := none })
-    (facts : ReplayAt q.toCx u p t level)
-    (run : (Check.patternAt (d+2) p t none).run u = .ok (ip,z))
-    (scrutinee : Index.Good (Index.extent u) t ∧
-      ∀ id, t = .def_ id → c.st.types[id]? = u.types[id]?)
-    (intervals : ArmIntervals q.toCx (d+2) u z p)
-    (payload : HasChildren p → Guard.Lookups q.toCx (d+2) u p t) :
-    Guard.Lookups q.toCx (d+2) u p t := by
-  obtain ⟨kind,pos⟩ := p
-  cases kind <;> try exact True.intro
-  case path =>
-    have both := intervals.path (t := t)
-    exact replayPath same facts run scrutinee both.1 both.2
-  all_goals exact payload True.intro
-
 open Guard.Observed RecordingFrame in
 theorem ArmIntervals.leaf {cx : Cx} {leaf : _root_.Surface.Pattern} {j}
     (outer : ArmIntervals cx (j+3) a m leaf) :
@@ -951,97 +928,25 @@ private theorem retainedAtLeaf {p : _root_.Surface.Pattern} {ip}
   rintro id rfl
   exact (retained id rfl).trans (rows.rows id (Index.Good.allocated good))
 
-/-- The composite-pattern obligation is local to a checked, selected
-leaf. It receives replay, the actual checker input, the scrutinee row
-and the prefix and suffix for every charged site. -/
-def PayloadLookups (cx : Cx) (d : Nat) (u z : St) (t : Check.Ty)
-    (p leaf : _root_.Surface.Pattern) : Prop :=
-  HasChildren leaf → ∀ {level j a m ip},
-    Sibling.Descent t leaf (j+2) a m d p u z → ReplayAt cx a leaf t level →
-    (Check.patternAt (j+2) leaf t none).run a = .ok (ip,m) →
-    Index.State (Index.extent a) a → Index.Good (Index.extent a) t →
-    (∀ id, t = .def_ id → cx.st.types[id]? = a.types[id]?) →
-    ArmIntervals cx (j+2) a m leaf → Guard.Lookups cx (j+2) a leaf t
-
-/-- A tuple selected inside ordered alternatives only needs the
-recursive lookup step for children at the reached tuple input. -/
-theorem PayloadLookups.tuple {cx : Cx} {p : _root_.Surface.Pattern}
-    {ps : List _root_.Surface.Pattern} {us : List Check.Ty} {pos : Span}
-    (children : ∀ {j a m ip},
-      Sibling.Descent (.tuple us) (.mk (.tuple ps) pos) (j+2) a m d p u z →
-      (Check.patternAt (j+2) (.mk (.tuple ps) pos) (.tuple us) none).run a = .ok (ip,m) →
-      Index.State (Index.extent a) a → Index.Good (Index.extent a) (Check.Ty.tuple us) →
-      Guard.Each (j+1) (ChildStep cx (j+1)) a (ps.zip us)) :
-    PayloadLookups cx d u z (.tuple us) p (.mk (.tuple ps) pos) := by
-  intro _ level j a m ip descent facts run valid good _ window
-  exact window.tupleLookups run facts (children descent run valid good)
-
-theorem PayloadLookups.positional {cx : Cx} {p : _root_.Surface.Pattern}
-    {ps : List _root_.Surface.Pattern} {path : _root_.Surface.Path} {pos : Span}
-    (children : ∀ {j a m i r v},
-      Sibling.Descent t (.mk (.positional path ps) pos) (j+2) a m d p u z →
-      Guard.Observed.PositionalVisit (j+1) a path ps pos t i r v m →
-      Index.State (Index.extent a) a → Index.Good (Index.extent a) t →
-      Guard.Each (j+1) (ChildStep cx (j+1)) r
-        (ps.zip ((Guard.Observed.selectedFields r t i).map (·.ty)))) :
-    PayloadLookups cx d u z t p (.mk (.positional path ps) pos) := by
-  intro _ level j a m ip descent facts run valid good row window
-  obtain ⟨_,_,_,site⟩ := Guard.Observed.positionalVisit run
-  rw [Guard.Lookups]
-  intro k y cs b actual rows
-  exact window.positionalLookups run facts site good row (fun _ => children descent site valid good) actual rows
-
-/-- Success of the ordered scan supplies the variant table for a
-named constructor. A struct pattern never reaches this branch. -/
-theorem PayloadLookups.named {cx : Cx} {p : _root_.Surface.Pattern}
-    {xs : Guard.Named} {path : _root_.Surface.Path} {pos : Span} {other : Bool}
-    (scan : BodyLimits.pattern cx false n t (.mk (.named path xs other) pos) = .ok ())
-    (children : ∀ {j a m i r v},
-      Sibling.Descent t (.mk (.named path xs other) pos) (j+2) a m d p u z →
-      Guard.Observed.NamedVisit (j+1) a path xs pos t i r v m →
-      Index.State (Index.extent a) a → Index.Good (Index.extent a) t →
-      Guard.Each (j+1) (ChildStep cx (j+1)) r
-        (Guard.namedSites (Guard.Observed.selectedFields r t i) xs)) :
-    PayloadLookups cx d u z t p (.mk (.named path xs other) pos) := by
-  intro _ level j a m ip descent facts run valid good row window
-  cases n with
-  | zero => rw [BodyLimits.pattern.eq_def] at scan; contradiction
-  | succ n =>
-    rw [BodyLimits.pattern.eq_def] at scan
-    cases hit : cx.lookupCtor t path with
-    | none => simp [BodyLimits.constructorFields,hit] at scan
-    | some value =>
-      obtain ⟨i,name,fs⟩ := value
-      obtain ⟨_,table,_⟩ := Guard.lookupIndex hit
-      obtain ⟨miss,variant⟩ := Guard.namedMisses good row table
-      obtain ⟨_,_,_,site⟩ := Guard.Observed.namedVisit run miss
-      exact window.namedLookups run facts miss variant site good row
-        (fun _ => children descent site valid good)
-
-/-- Follow only the route from a reached ordered head. The checker's
-spare step covers bare lookup even at the last translated head. -/
-theorem orderedRoute {level ip k} {p leaf : _root_.Surface.Pattern}
-    (same : q.toCx = scanCx { c with met := none })
-    (facts : ReplayAt q.toCx u p t level)
+/-- The selected leaf gets one more checker step than its successful
+scan requires. Its suffix within the arm transports only type rows. -/
+theorem orderedRoute {cx : Cx} {level ip k} {p leaf : _root_.Surface.Pattern}
+    (facts : ReplayAt cx u p t level)
     (route : Sibling.Route leaf k n p)
     (run : (Check.patternAt d p t none).run u = .ok (ip,z))
-    (empty : Sibling.locals u = []) (room : n+1 ≤ d)
+    (empty : Sibling.locals u = []) (room : n ≤ d)
     (state : Index.State (Index.extent u) u) (input : Index.Good (Index.extent u) t)
-    (retained : ∀ id, t = .def_ id → c.st.types[id]? = z.types[id]?)
-    (outer : ArmIntervals q.toCx d u z p)
-    (payload : PayloadLookups q.toCx d u z t p leaf) :
+    (retained : TypeRows cx z) (outer : ArmIntervals cx d u z p)
+    (scan : BodyLimits.pattern cx false k t leaf = .ok ()) :
     ∃ j a v m, Sibling.header a = Sibling.header u ∧ Sibling.locals a = [] ∧
       (Check.patternAt j leaf t none).run a = .ok (v,m) ∧
-      Guard.Lookups q.toCx j a leaf t ∧ Sibling.Agrees m z := by
+      Guard.Lookups cx j a leaf t ∧ Sibling.Agrees m z := by
   obtain ⟨j,a,v,m,depth,home,free,check,valid,good,later,agree,descent⟩ :=
-    route.visitAt empty run room state input (.refl z)
-  obtain ⟨j,rfl⟩ := Nat.exists_eq_add_of_le (show 2 ≤ j by omega)
-  rw [Nat.add_comm 2] at check descent
+    route.visitAt (extra := 0) empty run room state input (.refl z)
   obtain ⟨_,site⟩ := route.replayed facts home
-  have decl := retainedAtLeaf check later good retained
   have window := outer.descend facts descent
-  refine ⟨_,_,_,_,home,free,check,orderedLookups same site check ⟨good,decl⟩ window ?_,agree⟩
-  exact fun h => payload h descent site check valid good (by rw [same]; exact decl) window
+  exact ⟨_,_,_,_,home,free,check,
+    scannedLookup cx j check valid good (retained.before later) depth scan site window,agree⟩
 
 theorem routeWrites {level ip} {p : _root_.Surface.Pattern} {binds cs} {k : Check.Ctor}
     (same : q.toCx = scanCx { c with met := none })

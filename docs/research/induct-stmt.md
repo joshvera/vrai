@@ -949,18 +949,12 @@ The declaration comparison uses the checked suffix of this callable.
 The recursive inputs and `MatchIntervals` remain hypotheses.
 
 `ArmIntervals.descend` retains every charged role through expansion,
-including sites nested in a payload. `orderedLookups` derives path
-decisions through `ArmIntervals.path` at two or more checker steps.
-Scalar literals and wildcards have no lookup obligation. Tuple,
-positional and named patterns still require `Guard.Lookups` for the
-whole composite, including the constructor and each child.
-
-`orderedRoute` transfers that result to a reached head, carrying
-the selected checker's name agreement back to the original scope.
-`PayloadLookups` is the open composite obligation. It receives the
-actual descent, checked input, replay scan, declaration row and
-intervals at the leaf. Both routes use `retainedAtLeaf` to compare
-the scrutinee declaration inside the arm.
+including sites nested in a payload. `orderedRoute` pairs the reached
+head with its successful scan and uses `scannedLookup` to discharge
+lookup for the entire pattern. The route gives each path a spare
+checker step for bare resolution. The checked suffix carries the type
+rows for nested fields back from the end of the arm. Flat dispatch
+uses `retainedAtLeaf` for its single scrutinee declaration.
 
 `ArmIntervals.tupleChildren` uses the successful tuple length check to
 recover the full order of child visits. For each charged site inside a
@@ -969,7 +963,7 @@ later checks in its suffix. It preserves each intermediate checker
 state, including any bindings introduced by earlier children. The
 pattern walk and resolver walks are still explicit outer premises.
 
-`PayloadLookups.tuple` applies that result at the selected tuple in an
+`scannedTuple` applies that result at the selected tuple in an
 ordered alternative. The scanner's replay and occurrence bounds and the
 checker's recording flag, unit and owner are recovered for each child.
 Recursive lookup at that checked child remains the induction step.
@@ -977,10 +971,10 @@ Recursive lookup at that checked child remains the induction step.
 For positional constructors `ArmIntervals.payloadCases` includes the
 resolver in the prefix of each child and the constructor role write in
 its suffix. It also frames all child visits before the parent write.
-`PayloadLookups.positional` uses the scrutinee declaration to identify
+`scannedPositional` uses the scrutinee declaration to identify
 the payload types, with child checks starting after resolution.
 
-`PayloadLookups.named` uses a successful ordered scan to rule out the
+`scannedNamed` uses a successful ordered scan to rule out the
 struct branch. The successful field loop identifies the exact source
 order, including shorthand. At minimum occurrence depth only shorthand
 fits. Its direct charge equals a one-step path visit, and replay of that
