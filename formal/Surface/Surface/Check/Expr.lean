@@ -605,8 +605,8 @@ def boundConstAt (depth : Nat) (e : Expr) (minusOne : Bool) : M String :=
     let step := stepAt depth
     do
       let v ← withBody (freshBody (.const false)) (expr e (some .int))
-      let name ← match v.lit, minusOne with
-        | some n, true => pure (toString (n - 1))
+      let name ← match v.lit.bind boundPred?, minusOne with
+        | some pred, true => pure (toString pred)
         | _, _ => boundText e minusOne
       let s ← get
       let (key, after) ← liftM <| recordBound s (boundPayload e s.cur minusOne) name

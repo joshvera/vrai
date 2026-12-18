@@ -571,9 +571,16 @@ theorem bitLeftLimit {c : BodyLimits.ScanCx} {d : Nat} {x y : Expr} {s : Span}
   let .ok () := run start 1 (.unary .neg (.mk (.int 3) ⟨1,2⟩))
     | throw <| IO.userError "negated integer is terminal"
   let neg := fun raw => ExprKind.unary .neg (.mk (.bitVec raw) ⟨1,5⟩)
-  let .error ⟨.limit .bitDigits,_,_,⟨1,5⟩,_⟩ := run start 2 (neg "-_u8")
-    | throw <| IO.userError "width suffix must not count as literal digits"
-  let .ok () := run start 2 (neg "-1u8")
+  let byte := { start with tyAt := start.tyAt.insert (0,1,5) (.bv false 8) }
+  let direct := fun i => expected 10 { emptyContext with st := byte } 1 (.mk (.int i) ⟨1,5⟩)
+  let .ok () := direct 255
+    | throw <| IO.userError "a direct u8 should fit at one unit"
+  let .error ⟨.limit .bitDigits,_,_,⟨1,5⟩,_⟩ := direct 256
+    | throw <| IO.userError "direct u8 bypassed the width check"
+  for raw in ["-_u8", "-1u8", "1i8", "256u8", "1__2u8"] do
+    let .error ⟨.limit .bitDigits,_,_,⟨1,5⟩,_⟩ := run byte 2 (neg raw)
+      | throw <| IO.userError s!"accepted invalid u8 literal {raw}"
+  let .ok () := run byte 2 (neg "1u8")
     | throw <| IO.userError "negated bitvector literal should fit in two units"
   IO.println "Checked unary and binary operands, components, indexes and range budgets"
 
@@ -2263,7 +2270,7 @@ end Bindings
     ``CollectionLiteral.Issue.rejects, ``CollectionLiteral.Entry.passes, ``CollectionLiteral.Entry.state,
     ``secondLiteralEntry,
     ``ValueOperands.Form.run, ``ValueOperands.Edge.passes, ``ValueOperands.Edge.state,
-    ``ValueOperands.Fault.rejects, ``ValueOperands.failure, ``bitLeftLimit,
+    ``ImmediateLimit.rejects, ``immediateFailure, ``ValueOperands.Fault.rejects, ``ValueOperands.failure, ``bitLeftLimit,
     ``CollectionLiteral.Issue.excludes, ``CollectionLiteral.Entry.checked,
     ``MemberVisit.valueRun, ``MemberVisit.Edge.state, ``MemberVisit.Edge.passes,
     ``MemberVisit.Fault.rejects, ``MemberVisit.failure, ``memberItemLimit,

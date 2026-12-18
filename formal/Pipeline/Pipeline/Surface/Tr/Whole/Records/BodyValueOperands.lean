@@ -21,13 +21,9 @@ inductive Form : ExprKind → Prop where
 def input (c : ScanCx) (atType : Bool) (n : Nat) (x : Expr) : Child :=
   if atType then .expected c n x else .job c n (.value x)
 
-def hasDigit (raw : String) :=
-  let digits := if raw.startsWith "-" then raw.drop 1 else raw.toSlice
-  (digits.takeWhile (fun x => x.isDigit || x == '_')).toString.toList.any Char.isDigit
-
 inductive Plan where
   | done
-  | digits (raw : String)
+  | literal (kind : ExprKind)
   | invert (fuel : Nat) (x : Expr)
   | one (atType : Bool) (fuel : Nat) (x : Expr)
   | two (atType : Bool) (fuel : Nat) (x y : Expr)
@@ -36,14 +32,14 @@ def bits (c : ScanCx) (a b : Expr) :=
   [a,b].any fun v => (typed c v.sp >>= Front.lay c.st Front.layDepth) matches some (.bv ..)
 
 def plan (c : ScanCx) (n : Nat) : ExprKind → Plan
-  | .bitVec raw => .digits raw
+  | .bitVec raw => .literal (.bitVec raw)
   | .component x _ _ => .one true n x
   | .index x i => .two false n x i
   | .range x y _ => .two true n x y
   | .unary .not x => .invert n x
   | .unary .neg x =>
     match x.k with
-    | .int _ => .done
+    | .int _ => .literal (.unary .neg x)
     | .bitVec _ => .one false n x
     | _ => .one true n x
   | .binary op x y =>
@@ -56,9 +52,7 @@ def plan (c : ScanCx) (n : Nat) : ExprKind → Plan
 
 def Plan.run (d : Nat) (c : ScanCx) (s : Span) : Plan → Result
   | .done => pure ()
-  | .digits raw => do
-    unless hasDigit raw do
-      stop c s .bitDigits raw
+  | .literal k => BodyLimits.literalCheck c s k
   | .invert n x => do
     if (typed c x.sp).any Check.isBv then stop c s .bitNot "bit-vector not"
     expected d c n x
@@ -92,9 +86,9 @@ theorem Form.run (form : Form k) (clean : site c s = .ok ()) (room : charge c s 
   rfl
 
 
-inductive Fault (c : ScanCx) : Plan → BodyLimits.Tag → Prop where
-  | digits (none : hasDigit raw = false) : Fault c (.digits raw) .bitDigits
-  | invert {x : Expr} (bv : (typed c x.sp).any Check.isBv = true) : Fault c (.invert m x) .bitNot
+inductive Fault (c : ScanCx) (s : Span) : Plan → BodyLimits.Tag → Prop where
+  | literal {k : ExprKind} (invalid : BodyLimits.validLiteral c s k = false) : Fault c s (.literal k) .bitDigits
+  | invert {x : Expr} (bv : (typed c x.sp).any Check.isBv = true) : Fault c s (.invert m x) .bitNot
 
 inductive Edge (c : ScanCx) : Plan → Child → Prop where
   | invert {x : Expr} (plain : (typed c x.sp).any Check.isBv = false) :
@@ -126,25 +120,25 @@ theorem Edge.passes (form : Form k) (edge : Edge c (plan c (valueBudget c n s) k
   | left => rw [pairRun] at ok; exact (splitRun ok).choose_spec.1
   | right => rw [pairRun] at ok; exact (splitRun ok).choose_spec.2
 
-theorem Fault.rejects (form : Form k) (why : Fault c (plan c (valueBudget c n s) k) tag) :
+theorem Fault.rejects (form : Form k) (why : Fault c s (plan c (valueBudget c n s) k) tag) :
     visit (d+1) c n (.value (.mk k s)) ≠ .ok () := by
   intro ok
   obtain ⟨clean,room⟩ := valueSite ok
   rw [form.run (s := s) clean room] at ok
   generalize plan c (valueBudget c n s) k = a at ok why
   cases why with
-  | digits none => rw [Plan.run,none] at ok; contradiction
+  | literal invalid => rw [Plan.run,BodyLimits.literalCheck,invalid] at ok; contradiction
   | invert bv => rw [Plan.run,bv] at ok; contradiction
 
 theorem failure {a : Plan} (bad : a.run d c s = .error p) :
-    (Located c s p ∧ ∃ tag, p.kind = .limit tag ∧ Fault c a tag) ∨
+    (Located c s p ∧ ∃ tag, p.kind = .limit tag ∧ Fault c s a tag) ∨
       ∃ child, Edge c a child ∧ child.run d = .error p := by
   cases a with
   | done => contradiction
-  | digits raw =>
-    cases test : hasDigit raw <;> rw [Plan.run,test] at bad
+  | literal kind =>
+    cases test : BodyLimits.validLiteral c s kind <;> rw [Plan.run,BodyLimits.literalCheck,test] at bad
     · cases bad
-      exact .inl ⟨⟨rfl,rfl,rfl⟩,_,rfl,.digits test⟩
+      exact .inl ⟨⟨rfl,rfl,rfl⟩,_,rfl,.literal test⟩
     contradiction
   | invert n x =>
     cases test : (typed c x.sp).any Check.isBv <;> rw [Plan.run,test] at bad

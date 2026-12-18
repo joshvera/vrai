@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Expr.Scalar
 import Pipeline.Surface.Tr.Whole.Records.BodyDomains
 import Pipeline.Surface.Tr.Whole.Records.BodyVisits
 
@@ -31,10 +32,35 @@ private def callable (c : Cx) : ScanCx :=
 
 private def value (go : Visit) : ValueVisit := fun c n e => go c n (.value e)
 
+/-- Check an unsuffixed Int operand before applying its sign at the
+recorded width. Ordinary Int overflow remains a runtime failure. -/
+def fitsMagnitude (c : Cx) (s : Span) (i : Int) (neg : Bool) : Bool :=
+  match bvAt c s with
+  | none => true
+  | some (sg,w) => TypedTLA.inI64b i && TypedTLA.inBvBounds sg w (if neg then -i else i)
+
+/-- The scalar parser checks the suffix, separators and signed value.
+No target term or translation result is needed. -/
+def validLiteral (c : Cx) (s : Span) : ExprKind → Bool
+  | .int i => fitsMagnitude c s i false
+  | .unary .neg (.mk (.int i) _) => fitsMagnitude c s i true
+  | .bitVec raw =>
+    match bvAt c s with
+    | some (sg,w) => (bvLitValue sg w raw).isOk
+    | none => false
+  | _ => true
+
+def literalCheck (c : Cx) (s : Span) (k : ExprKind) : Result := do
+  unless validLiteral c s k do stop c s .bitDigits "invalid fixed-width literal"
+
+def immediateCheck (c : Cx) (e : Expr) : Result := do
+  site c e.sp
+  literalCheck c e.sp e.k
+
 private def atType (go : Visit) (c : ScanCx) (fuel : Nat) (e : Expr) : Result := do
   budget c e.sp fuel "expected type"
   match typed c e.sp, e.k with
-  | some (.bv ..), .int _ | some (.bv ..), .unary .neg (.mk (.int _) _) => site c e.sp
+  | some (.bv ..), .int _ | some (.bv ..), .unary .neg (.mk (.int _) _) => immediateCheck c e
   | _, _ => value go c (fuel-1) e
 
 -- At a known set-of-bitvectors layout, trAt sends a nonempty literal
@@ -419,11 +445,8 @@ private def expression (go : Visit) (c : ScanCx) (left : Nat) (e : Expr) : Resul
   let v := value go c n
   let expected := atType go c n
   match e.k with
-  | .int _ | .bool _ | .selfValue => pure ()
-  | .bitVec raw =>
-    let digits := if raw.startsWith "-" then raw.drop 1 else raw.toSlice
-    unless (digits.takeWhile (fun x => x.isDigit || x == '_')).toString.toList.any Char.isDigit do
-      stop c s .bitDigits raw
+  | .int _ | .bitVec _ => literalCheck c s e.k
+  | .bool _ | .selfValue => pure ()
   | .path p | .genericPath p _ _ => pathValue go c n s p
   | .tuple xs | .seq xs | .set xs =>
     let tuple := match e.k with | .tuple _ => true | _ => false
@@ -451,7 +474,7 @@ private def expression (go : Visit) (c : ScanCx) (left : Nat) (e : Expr) : Resul
     expected x
   | .unary .neg x =>
     match x.k with
-    | .int _ => pure ()
+    | .int _ => literalCheck c s e.k
     | .bitVec _ => v x
     | _ => expected x
   | .binary op a b => binary go c (n-1) op a b
@@ -1221,7 +1244,7 @@ theorem valueStart (bad : visit (d+1) c n (.value e) = .error p) :
 theorem leafRun {tag} (leaf : Leaf e.k tag) (clean : site c e.sp = .ok ())
     (room : charge c e.sp < n) :
     match tag with
-    | none => visit (d+1) c n (.value e) = .ok ()
+    | none => visit (d+1) c n (.value e) = literalCheck c e.sp e.k
     | some t => ∃ detail, visit (d+1) c n (.value e) =
         .error ⟨.limit t,c.unit,c.key,e.sp,detail⟩ := by
   have paid : budget c e.sp (n - charge c e.sp) "expression" = .ok () := by
@@ -1259,7 +1282,7 @@ theorem expectedZero : ∃ detail, expected d c 0 e =
     .error ⟨.limit .bodyFuel,c.unit,c.key,e.sp,detail⟩ := ⟨_,rfl⟩
 
 theorem expectedSucc : expected d c (n+1) e =
-    if immediate c e then site c e.sp else visit d c n (.value e) := by
+    if immediate c e then immediateCheck c e else visit d c n (.value e) := by
   have paid : budget c e.sp (n+1) "expected type" = .ok () := rfl
   unfold immediate
   simp only [expected,atType,paid,Bind.bind,Except.bind,Nat.add_sub_cancel]

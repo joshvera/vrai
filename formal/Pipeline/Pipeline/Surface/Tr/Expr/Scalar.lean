@@ -35,16 +35,25 @@ def castMethod {Φ : FnTyEnv} {Γ : TyEnv} (r : STm Φ Γ) (name : String) : Opt
       if name.startsWith "to_" then some ⟨.bv s w, Tm.bvCastBv s w t⟩ else none
   | _ => none
 
-/-- The value of a suffixed literal (`254u8`, `1_000i32`): its digits. -/
-def bvLitValue (raw : String) : Option Int :=
+/-- A leading sign on a suffixed literal belongs to the literal. Check the
+signed value at its own width before any enclosing unary operation. -/
+def bvLitValue (s : Signedness) (w : IntWidth) (raw : String) : E Int := do
   let (neg, body) := if raw.startsWith "-" then (true, raw.drop 1) else (false, raw)
-  let digits := (body.takeWhile fun c => c.isDigit || c == '_').replace "_" ""
-  digits.toNat?.map fun n => if neg then -Int.ofNat n else Int.ofNat n
+  let digits := (body.takeWhile fun c => c.isDigit || c == '_').toString
+  if digits.startsWith "_" || digits.endsWith "_" || digits.contains "__" then
+    throw s!"translator: invalid digit separator in {raw}"
+  let some n := (digits.replace "_" "").toNat? | throw s!"translator: the literal {raw}"
+  unless castTy (body.dropWhile (fun c => c.isDigit || c == '_')).toString = some (s, w) do
+    throw s!"translator: fixed-width literal type mismatch: {raw}"
+  let value := if neg then -Int.ofNat n else Int.ofNat n
+  unless inBvBounds s w value do throw s!"translator: fixed-width literal out of range: {raw}"
+  return value
 
-/-- A literal at a fixed-width type: spock's `BitVec::from_int`, which `check` has already
-held to the type's range. -/
-def bvLitAt {Φ : FnTyEnv} {Γ : TyEnv} (s : Signedness) (w : IntWidth) (n : Int) : STm Φ Γ :=
-  ⟨.bv s w, Tm.bvLit s w n⟩
+/-- An unsuffixed magnitude is an Int. Its sign is applied before checking the
+destination width, so `-128` is a valid i8 even though `128` is not. -/
+def bvLitAt {Φ Γ} (s : Signedness) (w : IntWidth) (n : Int) (neg := false) : E (STm Φ Γ) := do
+  unless inI64b n do throw s!"translator: Int literal out of range: {n}"
+  return ⟨.bv s w, ← checkedBvLit s w (if neg then -n else n)⟩
 
 /-- Count a range without building it. Compare before the checked subtraction: even
 `MAX..MIN` is empty. Never form the predecessor of an exclusive upper bound. -/

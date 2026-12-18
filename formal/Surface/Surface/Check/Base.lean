@@ -885,11 +885,17 @@ def V.negative (v : V) : Option Int :=
   | none, some n => if n < 0 then some n else none
   | none, none => none
 
+/-- An exclusive bound can share a key with its inclusive predecessor only
+when both are valid Int literals. Supplied graphs can exceed the parser's range. -/
+def boundPred? (n : Int) : Option Int :=
+  if bvFits (.bv true 64) n && bvFits (.bv true 64) (n - 1) then some (n - 1) else none
+
 /-- `bound_text`: render paths in the declaring unit, while it is still current.
 The display name is separate from the lookup key. -/
 def boundText (e : Expr) (minusOne : Bool) : M String := do
   if !minusOne then return ← text checkDepth e
-  if let .mk (.int n) _ := e then return toString (n - 1)
+  if let .mk (.int n) _ := e then
+    if let some pred := boundPred? n then return toString pred
   return s!"{side e (← text checkDepth e)} - 1"
 where
   side (e : Expr) (name : String) : String := match e with
