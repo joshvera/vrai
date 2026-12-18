@@ -11,14 +11,20 @@ open BodyHistory BodyHistory.Slots BodyLimits.Occurrence
 variable {g : Graph} {m : String} {st : St} {w : History g m st}
   {p : Phases w} {k : String} {row : Check.ConstDef} {x : Expr} {u : Nat}
 
-inductive Assignment (x : Expr) : Item → Prop where
-  | inline {c : ConstItem} (hit : c.value = some x) : Assignment x (.const c)
-  | model {a : ModelItem} {n sp} (hit : ModelEntry.const n x sp ∈ a.entries) : Assignment x (.model a)
-  | imported {a : UseItem} {n sp} (hit : Given.const n x sp ∈ a.givens) : Assignment x (.use a)
+/-- The source item determines the full key relative to the assignment
+unit. A given is keyed through the import alias, including nested uses. -/
+inductive Assignment (pre : String) (x : Expr) : Item → String → Prop where
+  | inline {c : ConstItem} (hit : c.value = some x) :
+      Assignment pre x (.const c) (pre ++ c.name.text)
+  | model {a : ModelItem} {n sp} (hit : ModelEntry.const n x sp ∈ a.entries) :
+      Assignment pre x (.model a) (pre ++ n.text)
+  | imported {a : UseItem} {n sp} (hit : Given.const n x sp ∈ a.givens) :
+      Assignment pre x (.use a) (pre ++ a.name.text ++ "::" ++ n.text)
 
 private theorem resolveOrigin {s : St} (source : resolve g m = .ok s)
-    (src : Origin (BodyLimits.Cache.source s) u x) :
-    u < s.units.size ∧ ∃ i ∈ s.units[u]!.file.items, Assignment x i := by
+    (src : Origin (BodyLimits.Cache.source s) u x k) :
+    u < s.units.size ∧ ∃ i ∈ s.units[u]!.file.items,
+      Assignment s.units[u]!.pre x i k := by
   unfold resolve at source
   split at source <;> try contradiction
   obtain ⟨_,_,a⟩ := bindResult source
@@ -28,7 +34,7 @@ private theorem resolveOrigin {s : St} (source : resolve g m = .ok s)
   obtain ⟨us,units,last⟩ := bindResult d
   cases last
   have link := linked units
-  change u < us.size ∧ ∃ i ∈ us[u]!.file.items, Assignment x i
+  change u < us.size ∧ ∃ i ∈ us[u]!.file.items, Assignment us[u]!.pre x i k
   cases src with
   | inline valid decl value =>
     obtain ⟨i,mem,eq⟩ := List.mem_filterMap.mp decl
@@ -39,19 +45,22 @@ private theorem resolveOrigin {s : St} (source : resolve g m = .ok s)
     rw [link.entry]
     exact ⟨link.head,_,mem,.model hit⟩
   | imported valid used binding =>
-    obtain ⟨lt,mem⟩ := link.origin _ valid _ _ used
+    obtain ⟨lt,mem,pre⟩ := link.origin _ valid _ _ used
+    dsimp only [BodyLimits.Cache.source]
+    rw [pre (List.ne_nil_of_mem binding)]
     exact ⟨lt,_,mem,.imported binding⟩
 
 theorem assignmentItem (p : Phases w) (found : st.consts.get? k = some row)
     (value : row.value = some x) :
-    row.valueUnit < st.units.size ∧ ∃ i ∈ st.units[row.valueUnit]!.file.items, Assignment x i := by
+    row.valueUnit < st.units.size ∧ ∃ i ∈ st.units[row.valueUnit]!.file.items,
+      Assignment st.units[row.valueUnit]!.pre x i k := by
   have source := w.input
   rw [recordingStartOfStable (w := w) (resolvedInputStability w)] at source
   exact resolveOrigin (s := BodyEntry.recordingStart st) source (origin p found value)
 
 variable {sp : Span} {i : Item}
 
-theorem Assignment.room {n : Nat} (a : Assignment x i) (h : Room sp (itemSites i) n) :
+theorem Assignment.room {pre : String} {n : Nat} (a : Assignment pre x i k) (h : Room sp (itemSites i) n) :
     Room sp (exprSites x) n := by
   cases a with
   | inline hit =>
@@ -91,7 +100,8 @@ theorem separate {α : Type} {items : List α} {i j : α} {f : α → Collect}
     exact ih (room.split (grow a) (growsList grow)).2 inTail next
 
 theorem Visit.location (v : Visit st p.declared k row x) (value : row.value = some x) :
-    row.valueUnit < st.units.size ∧ ∃ i ∈ st.units[row.valueUnit]!.file.items, Assignment x i := by
+    row.valueUnit < st.units.size ∧ ∃ i ∈ st.units[row.valueUnit]!.file.items,
+      Assignment st.units[row.valueUnit]!.pre x i k := by
   apply assignmentItem (k := k) p _ value
   rw [v.later.constants,(((Pass.step checkDepth).exprAt _ _).progress (b := true) v.run).constants]
   exact v.lookup

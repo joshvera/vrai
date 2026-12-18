@@ -41,30 +41,30 @@ private theorem mapRows {xs : List α} {ys : List β} {f : α → M β}
     obtain ⟨same,good⟩ := row _ _ _ _ one
     exact ⟨same.trans (ih more).1,List.forall_mem_cons.mpr ⟨good,(ih more).2⟩⟩
 
-/-- Record the three sources of a checked assignment. A given belongs
+/-- Record the three sources and the exact installed key of a checked assignment. A given belongs
 to the importing unit, independently of which file declares the name. -/
-inductive Origin (s : BodyLimits.Cache.Source) : Nat → Expr → Prop where
+inductive Origin (s : BodyLimits.Cache.Source) : Nat → Expr → String → Prop where
   | inline {u : Nat} {item : ConstItem} {x : Expr}
       (valid : u < s.units.size) (decl : item ∈ Check.constItems s.units[u]!.file)
-      (value : item.value = some x) : Origin s u x
+      (value : item.value = some x) : Origin s u x (s.units[u]!.pre ++ item.name.text)
   | model {n : Ident} {x : Expr} {sp} (setting : ModelEntry.const n x sp ∈ s.model.entries) :
-      Origin s 0 x
+      Origin s 0 x (s.units[0]!.pre ++ n.text)
   | imported {u i : Nat} {imp : UseItem} {n : Ident} {x : Expr} {sp}
       (valid : u < s.units.size) (link : s.units[u]!.used = some (imp,i))
-      (binding : Given.const n x sp ∈ imp.givens) : Origin s i x
+      (binding : Given.const n x sp ∈ imp.givens) : Origin s i x (s.units[u]!.pre ++ n.text)
 
 private theorem givenOrigin {name x u} (valid : u < s.units.size)
     (h : (Check.givenConst name).run {s with cur := u} = .ok (x,t)) :
-    t = {s with cur := u} ∧ Origin (BodyLimits.Cache.source s) x.2 x.1 := by
+    t = {s with cur := u} ∧ Origin (BodyLimits.Cache.source s) x.2 x.1 (s.units[u]!.pre ++ name.text) := by
   unfold Check.givenConst at h
   simp only [Check.unit,StateT.run_bind,StateT.run_get,pure_bind,StateT.run_pure] at h
   split at h
   · obtain ⟨y,b,run,last⟩ := bindRun h
     rename_i imp parent used
     have saved : b = {s with cur := u} ∧
-        ∀ r, y.1 = some r → Origin (BodyLimits.Cache.source s) r.2 r.1 := by
+        ∀ r, y.1 = some r → Origin (BodyLimits.Cache.source s) r.2 r.1 (s.units[u]!.pre ++ name.text) := by
       refine loop run (fun z a => a = {s with cur := u} ∧
-          ∀ r, z.1 = some r → Origin (BodyLimits.Cache.source s) r.2 r.1)
+          ∀ r, z.1 = some r → Origin (BodyLimits.Cache.source s) r.2 r.1 (s.units[u]!.pre ++ name.text))
         ⟨rfl,by simp⟩ ?_
       intro g mem _ a prev _ _ one
       cases prev.1
@@ -77,6 +77,7 @@ private theorem givenOrigin {name x u} (valid : u < s.units.size)
           refine ⟨rfl,?_⟩
           intro r eq
           cases eq
+          rw [← eq_of_beq (show (n.text == name.text) = true from by assumption)]
           exact .imported valid used mem
         · cases one; exact ⟨rfl,by simp⟩
     split at last
@@ -86,21 +87,25 @@ private theorem givenOrigin {name x u} (valid : u < s.units.size)
 
 private theorem lookupOrigin {src : BodyLimits.Cache.Source} {names : List (String × Expr)}
     {k : String} {x : Expr}
-    (all : ∀ p ∈ names, Origin src 0 p.2) (found : names.lookup k = some x) : Origin src 0 x := by
+    (all : ∀ p ∈ names, Origin src 0 p.2 (src.units[0]!.pre ++ p.1))
+    (found : names.lookup k = some x) : Origin src 0 x (src.units[0]!.pre ++ k) := by
   induction names with
   | nil => contradiction
   | cons a as ih =>
     rw [List.lookup_cons] at found
     split at found
-    · cases found; exact all _ (.head _)
+    · rename_i eq
+      cases found
+      have hit := all _ (.head _)
+      simpa [eq_of_beq eq] using hit
     · exact ih (fun p m => all _ (.tail _ m)) found
 
-def Sourced (s : St) (d : ConstDef) :=
-  ∃ x, d.value = some x ∧ Origin (BodyLimits.Cache.source s) d.valueUnit x
+def Sourced (s : St) (key : String) (d : ConstDef) :=
+  ∃ x, d.value = some x ∧ Origin (BodyLimits.Cache.source s) d.valueUnit x key
 
-def Sources (s a : St) := ∀ k d, a.consts.get? k = some d → Sourced s d
+def Sources (s a : St) := ∀ k d, a.consts.get? k = some d → Sourced s k d
 
-private def Filled (s : St) (defs : Array (String × ConstDef)) := ∀ p ∈ defs, Sourced s p.2
+private def Filled (s : St) (defs : Array (String × ConstDef)) := ∀ p ∈ defs, Sourced s p.1 p.2
 
 def Assigned (s : St) := ∀ k d, s.consts.get? k = some d → d.value.isSome = true
 
@@ -119,8 +124,8 @@ theorem scheduleWithOrigins (h : (Check.declareConsts false).run s = .ok ((),t))
   obtain ⟨defs,b,rows,h⟩ := bindRun h
   obtain ⟨deps,c,links,h⟩ := bindRun h
   obtain ⟨result,d,order,h⟩ := bindRun h
-  have init : a = s ∧ ∀ p ∈ given, Origin (BodyLimits.Cache.source s) 0 p.2 := by
-    refine loop inputs (fun xs u => u = s ∧ ∀ p ∈ xs, Origin (BodyLimits.Cache.source s) 0 p.2) ⟨rfl,by simp⟩ ?_
+  have init : a = s ∧ ∀ p ∈ given, Origin (BodyLimits.Cache.source s) 0 p.2 (s.units[0]!.pre ++ p.1) := by
+    refine loop inputs (fun xs u => u = s ∧ ∀ p ∈ xs, Origin (BodyLimits.Cache.source s) 0 p.2 (s.units[0]!.pre ++ p.1)) ⟨rfl,by simp⟩ ?_
     intro e mem _ a old _ _ one
     cases old.1
     dsimp only at one
@@ -287,7 +292,10 @@ theorem scheduleWithOrigins (h : (Check.declareConsts false).run s = .ok ((),t))
   · intro valid k row hit
     simp only [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert] at hit
     split at hit
-    · cases hit; exact collected.1 _ (Array.getElem_mem lt)
+    · rename_i eq
+      cases hit
+      rw [← eq_of_beq eq]
+      exact collected.1 _ (Array.getElem_mem lt)
     · exact prev.2.2.2 valid k row hit
 
 theorem schedule (h : (Check.declareConsts false).run s = .ok ((),t)) :

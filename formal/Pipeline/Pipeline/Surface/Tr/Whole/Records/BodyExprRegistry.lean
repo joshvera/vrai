@@ -1030,7 +1030,7 @@ theorem SignatureSupport.resolved (sig : SignatureSupport k st) (run : History g
     change Good (k.home j) us[j]!.used
     by_cases lt : j < us.size
     · rintro ⟨item,i⟩ hit
-      obtain ⟨_,mem⟩ := link.origin j lt item i hit
+      obtain ⟨_,mem,_⟩ := link.origin j lt item i hit
       exact (support i (.use item) mem).1
     · rw [getElem!_neg us j lt]
       exact Good.none

@@ -26,17 +26,18 @@ private theorem givens (e : Given) : Grows sp (givenSites e) := by
 private theorem noRoom {f : Collect} (h : Cost sp f 1) : ¬ Room sp f 0 :=
   fun r => Nat.not_succ_le_zero _ (r.bound h)
 
-theorem Assignment.other (src : Assignment x i) (other : Assignment y i)
-    (room : Room sp (itemSites i) 1) (cost : Cost sp (exprSites x) 1) (diff : x ≠ y) :
+theorem Assignment.other {pre name : String} (src : Assignment pre x i k)
+    (other : Assignment pre y i name)
+    (room : Room sp (itemSites i) 1) (cost : Cost sp (exprSites x) 1) (diff : k ≠ name) :
     Room sp (exprSites y) 0 := by
   cases src <;> cases other
-  case inline.inline h h' => exact False.elim (diff (Option.some.inj (h.symm.trans h')))
+  case inline.inline => contradiction
   case model.model h _ _ h' =>
     exact separate (f := entrySites) entries room h (noRoom cost) h' (by intro eq; cases eq; contradiction)
   case imported.imported h _ _ h' =>
     exact separate (f := givenSites) givens room h (noRoom cost) h' (by intro eq; cases eq; contradiction)
 
-theorem Assignment.support (src : Assignment x i)
+theorem Assignment.support {pre : String} (src : Assignment pre x i k)
     (room : Room a.key.span (itemSites i) 1) (cost : Cost a.key.span (exprSites x) 1) :
     Good a i := by
   cases src with
@@ -85,11 +86,11 @@ theorem Visit.apart (v : Visit st p.declared k row x)
     (inj : BodyLimits.SpanInjective st) (assigned : row.value = some x)
     (cost : Cost sp (exprSites x) 1) {name : String} {other : Check.ConstDef}
     (found : st.consts.get? name = some other) (value : other.value = some y)
-    (unit : other.valueUnit = row.valueUnit) (diff : x ≠ y) :
+    (unit : other.valueUnit = row.valueUnit) (diff : k ≠ name) :
     Apart sp (exprSites y) := by
   obtain ⟨lt,i,mem,src⟩ := v.location assigned
   obtain ⟨_,j,hit,other⟩ := assignmentItem p found value
-  rw [unit] at hit
+  rw [unit] at hit other
   have room := fileRoom inj lt sp
   apply Room.none _ growsVisit
   by_cases same : i = j
@@ -98,17 +99,25 @@ theorem Visit.apart (v : Visit st p.declared k row x)
   exact other.room (separate (fun _ => growsItem) room mem
     (fun z => noRoom cost (src.room z)) hit same)
 
-/-- In the assignment schedule, another unit can reuse every offset.
-Inside this unit, only a repeat of the very same RHS needs attention. -/
-def OutsideValues (st : St) (unit : Nat) (x : Expr) (ks : List String) : Prop :=
-  ∀ name ∈ ks, ∀ other, st.consts.get? name = some other →
-    other.valueUnit = unit → other.value ≠ some x
+/-- Even an interior expression identifies the key of the assignment
+that contains it. Spans are compared in the supplying unit. -/
+theorem Visit.sourceKey (v : Visit st p.declared k row x)
+    (inj : BodyLimits.SpanInjective st) (assigned : row.value = some x)
+    (cost : Cost sp (exprSites x) 1) {name : String} {other : Check.ConstDef}
+    (found : st.consts.get? name = some other) (value : other.value = some y)
+    (unit : other.valueUnit = row.valueUnit) (also : Cost sp (exprSites y) 1) :
+    k = name := by
+  by_cases diff : k = name
+  · exact diff
+  obtain ⟨a,b,run,same⟩ := v.apart inj assigned cost found value unit diff
+  have := also a b run
+  omega
 
 theorem Visit.otherValues (v : Visit st p.declared k row x)
     (inj : BodyLimits.SpanInjective st) (assigned : row.value = some x)
     (cost : Cost sp (exprSites x) 1) {s t : St} {ks : List String} {ty : Option Check.Ty}
     (visits : Visits checkValue s ks t) (same : st.consts = t.consts)
-    (others : OutsideValues st row.valueUnit x ks)
+    (others : k ∉ ks)
     (start : Rest (slot row.valueUnit sp ty) s) :
     Rest (slot row.valueUnit sp ty) t := by
   refine visits.keepValues (a := quiet (slot row.valueUnit sp ty)) ?_ start
@@ -118,7 +127,7 @@ theorem Visit.otherValues (v : Visit st p.declared k row x)
   intro live
   have unit : other.valueUnit = row.valueUnit := live.1
   exact v.apart inj assigned cost found value unit
-    (fun eq => others name mem other found unit (eq.symm ▸ value))
+    (fun eq => others (eq.symm ▸ mem))
 
 /-- A queued instance may overlap the assignment's source. The shared
 ordinary frame discharges that case by mode. The direct case spends

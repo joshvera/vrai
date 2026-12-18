@@ -13,7 +13,8 @@ structure Linked (f : File) (us : Array SrcUnit) : Prop where
   head : 0 < us.size
   entry : us[0]!.file = f
   origin : ∀ j < us.size, ∀ u i, us[j]!.used = some (u,i) →
-    i < us.size ∧ Item.use u ∈ us[i]!.file.items
+    i < us.size ∧ Item.use u ∈ us[i]!.file.items ∧
+      (u.givens ≠ [] → us[j]!.pre = us[i]!.pre ++ u.name.text ++ "::")
 
 structure Parent (f file : File) (p : Nat) (us : Array SrcUnit) : Prop extends Linked f us where
   valid : p < us.size
@@ -22,7 +23,9 @@ structure Parent (f file : File) (p : Nat) (us : Array SrcUnit) : Prop extends L
 variable {file : File}
 
 theorem Parent.append (h : Parent f file p us) {u : UseItem} (mem : Item.use u ∈ file.items)
-    (child : File) (a b : String) : Parent f file p (us.push ⟨child,a,b,some (u,p),[]⟩) := by
+    (child : File) (a b : String)
+    (prefixOf : u.givens ≠ [] → b = us[p]!.pre ++ u.name.text ++ "::") :
+    Parent f file p (us.push ⟨child,a,b,some (u,p),[]⟩) := by
   have start := h.head
   have hp := h.valid
   have he := h.entry
@@ -36,12 +39,15 @@ theorem Parent.append (h : Parent f file p us) {u : UseItem} (mem : Item.use u �
     · have old := h.origin j small v i (by simpa [getElem!_pos,Array.getElem_push,Nat.lt_succ_of_lt small,small] using eq)
       obtain ⟨lt,m⟩ := old
       refine ⟨by simp; omega,?_⟩
-      simpa [getElem!_pos,Array.getElem_push,Nat.lt_succ_of_lt lt,lt] using m
+      simpa [getElem!_pos,Array.getElem_push,Nat.lt_succ_of_lt lt,lt,
+        Nat.lt_succ_of_lt small,small] using m
     · have : j = us.size := by omega
       subst j
       simp [getElem!_pos] at eq
       obtain ⟨rfl,rfl⟩ := eq
-      exact ⟨by simp; omega,by simpa [getElem!_pos,Array.getElem_push,Nat.lt_succ_of_lt hp,hp,hs] using mem⟩
+      refine ⟨by simp; omega,?_,?_⟩
+      · simpa [getElem!_pos,Array.getElem_push,Nat.lt_succ_of_lt hp,hp,hs] using mem
+      · simpa [getElem!_pos,Array.getElem_push,Nat.lt_succ_of_lt hp,hp] using prefixOf
   · rw [getElem!_pos _ _ (by simp; omega)]
     simp [Array.getElem_push,hp,hs]
 
@@ -59,8 +65,8 @@ theorem Parent.link (h : Parent f file p us) (a : String) (b : Nat) :
     have old := h.origin j lt u i (by simp [getElem!_pos,Array.getElem_modify,lt] at eq ⊢; split at eq <;> exact eq)
     obtain ⟨l,m⟩ := old
     refine ⟨by simpa,?_⟩
-    simp [getElem!_pos,Array.getElem_modify,l] at m ⊢
-    split <;> exact m
+    simp [getElem!_pos,Array.getElem_modify,l,lt] at m ⊢
+    split <;> split <;> exact m
   · simp [getElem!_pos,Array.getElem_modify,hp,hs]
 
 
@@ -95,7 +101,8 @@ theorem linked {g} (run : Check.mkUnits f g = .ok us) : Linked f us := by
     all_goals
       simp only [ite_true, pure_bind] at one
       repeat' first | contradiction | split at one | cases one
-    all_goals first | exact h.link _ _ | exact (h.append hi _ _ _).link _ _
+    all_goals first | exact h.link _ _ | apply (h.append hi _ _ _ ?_).link
+    all_goals intro nonempty; simp_all [List.isEmpty_iff]
   exact kept.toLinked
 
 
@@ -107,7 +114,7 @@ theorem Linked.files (h : Linked f us)
   by_cases lt : j < us.size
   · refine ⟨fileOK j lt,?_⟩
     rintro ⟨u,i⟩ eq
-    obtain ⟨l,mem⟩ := h.origin j lt u i eq
+    obtain ⟨l,mem,_⟩ := h.origin j lt u i eq
     exact Good.Item_use (fileOK i l _ mem)
   · rw [getElem!_neg us j (by exact lt)]
     exact ⟨Good.nil,Good.none⟩

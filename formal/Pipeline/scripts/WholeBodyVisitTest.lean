@@ -718,6 +718,40 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
   IO.println "Checked a nested import records the assignment in its importing unit"
 
 #eval show IO Unit from do
+  -- Each use assigns the same leaf declaration in a different instance.
+  -- Its interior literal must still have a unique slot in the parent.
+  let leaf : File := ⟨[.const ⟨⟨"K",2,3⟩,natName,none,⟨0,11⟩⟩]⟩
+  let useK := fun (aliasName : String) (n site : Nat) =>
+    let inner := Expr.mk (.int 7) ⟨site,site+1⟩
+    let value := Expr.mk (.block (.mk [] inner ⟨n+18,n+24⟩)) ⟨n+17,n+25⟩
+    let arg := Given.const ⟨"K",n+15,n+16⟩ value ⟨n+12,n+26⟩
+    Item.use ⟨⟨[],⟨"leaf",n+1,n+5⟩,⟨n+1,n+5⟩⟩,some ⟨aliasName,n+6,n+11⟩,.path,
+      [arg],⟨n,n+27⟩⟩
+  for clash in [false,true] do
+    let file : File := ⟨[useK "left" 0 20,useK "right" 30 (if clash then 20 else 50)]⟩
+    let g : Graph := ⟨"root.spock","",[],[],[⟨"root.spock",none,file⟩,
+      ⟨"leaf.spock",some "leaf",leaf⟩]⟩
+    let .ok units := Check.mkUnits file g | throw <| IO.userError "failed to link use aliases"
+    let .ok (_,ready) := ConstantRows.headers.run (BodyEntry.recordingStart {emptyContext.st with units})
+      | throw <| IO.userError "failed to install aliased assignments"
+    let some l := ready.consts.get? "left::K" | throw <| IO.userError "lost left::K"
+    let some r := ready.consts.get? "right::K" | throw <| IO.userError "lost right::K"
+    unless l.unit == 1 && r.unit == 2 && l.valueUnit == 0 && r.valueUnit == 0 &&
+        (ready.consts.get? "leaf::K").isNone && BodyLimits.Declaration.check ready do
+      throw <| IO.userError "wrong declaration or assignment key for aliased imports"
+    let sites := BodyLimits.Occurrence.check (units.toList.map (·.file)) 0
+    if clash then
+      let .error (.alias 0 (.expression,20,21)) := sites
+        | throw <| IO.userError "distinct keys hid an interior assignment collision"
+    else
+      let .ok () := sites | throw <| IO.userError "separate assignment spans rejected"
+      let .ok ([],done) := Check.defineConsts.run ready
+        | throw <| IO.userError "aliased assignments did not check"
+      unless [20,50].all (fun off => (done.tyAt.get? (0,off,off+1)).isSome) do
+        throw <| IO.userError "lost a nested assignment slot in the importing unit"
+  IO.println "Checked two import aliases and a shared interior assignment span"
+
+#eval show IO Unit from do
   -- Keep the resolution key distinct from the enclosing type slot.
   let path : _root_.Surface.Path := ⟨[⟨"K",2,3⟩],⟨2,3⟩⟩
   let start := emptyContext.st
@@ -2294,7 +2328,7 @@ end Bindings
     ``ConstantRows.Visit.initial, ``ConstantRows.Visit.apart, ``ConstantRows.Visit.otherValues,
     ``ConstantRows.Visit.throughJobs, ``ConstantRows.Visit.beforeValue, ``ConstantRows.Visit.afterValue,
     ``BodyHistory.Pass.uniqueWithConstants, ``ConstantRows.Visit.orderEq,
-    ``ConstantRows.Visit.once, ``ConstantRows.Visit.outside,
+    ``ConstantRows.Visit.once, ``ConstantRows.Visit.sourceKey,
     ``ConstantRows.Visit.ordinaryStable, ``ConstantRows.Visit.survives,
     ``ConstantRows.Visit.location, ``ConstantRows.Visit.sourceRoom,
     ``ConstantRows.scheduleWithOrigins, ``ConstantRows.scheduledSources, ``ConstantRows.origin,

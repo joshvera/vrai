@@ -230,7 +230,7 @@ open BodyLayout.ConstantRows (Assignment)
 Keep the original expression premise for assignments at their source
 items, so it can be spent once at the scheduled value check. -/
 private def withAssignments (k : Focus) (item : Item) : Prop :=
-  Good k item ∧ ∀ x, Assignment x item → Good k x
+  Good k item ∧ ∀ {pre key x}, Assignment pre x item key → Good k x
 
 def EntryInputs (k : Focus) : Item → Prop
   | .impl imp => Signatures k imp
@@ -239,9 +239,9 @@ def EntryInputs (k : Focus) : Item → Prop
   | .use u => withAssignments k (.use u)
   | item => Good k item
 
-theorem EntryInputs.assignment {item : Item} {x : SExpr} (safe : EntryInputs k item)
-    (hit : Assignment x item) : Good k x := by
-  cases item <;> first | exact safe.2 _ hit | cases hit
+theorem EntryInputs.assignment {pre key} {item : Item} {x : SExpr} (safe : EntryInputs k item)
+    (hit : Assignment pre x item key) : Good k x := by
+  cases item <;> first | exact safe.2 hit | cases hit
 
 private theorem allow {w : Collect} {n : Nat} (free : Room sp w 0) : Room sp w n := by
   obtain ⟨x,y,run,bound⟩ := free
@@ -250,8 +250,8 @@ private theorem allow {w : Collect} {n : Nat} (free : Room sp w 0) : Room sp w n
 private theorem fromFree {item : Item}
     (free : k.live → Room k.key.span (itemSites item) 0) : EntryInputs k item := by
   have safe : Good k item := Paid.item (fun live => allow (free live))
-  have values : ∀ x, Assignment x item → Good k x := by
-    intro x hit
+  have values : ∀ {pre key x}, Assignment pre x item key → Good k x := by
+    intro pre key x hit
     apply child.expr (d := checkDepth)
     exact fun live => (hit.room (free live)).none growsVisit
   cases item <;> try exact safe
