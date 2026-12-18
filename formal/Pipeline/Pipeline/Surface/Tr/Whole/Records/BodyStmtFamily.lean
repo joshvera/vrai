@@ -58,7 +58,7 @@ theorem firstLetPath {d b p e s xs tail n Γ c}
 
 /-- A first unannotated predicate binding is already an expression
 root. The remaining sites use the child selected by the recorded conversion. -/
-def OtherRhs (F : Want.Frame) (rs : RequestRoots st) : Prop :=
+def OtherRhs (rs : RequestRoots st) : Prop :=
   ∀ {step d b p ann e s xs tail j Γ c w z v u σ},
     StmtReached rs step (if step then d+1 else d) b (.let_ p ann e s :: xs)
       tail (if step then j+2 else j+1) Γ c →
@@ -69,10 +69,10 @@ def OtherRhs (F : Want.Frame) (rs : RequestRoots st) : Prop :=
     Front.lay st Front.layDepth v.ty = some σ →
     (step = true ∨ ann ≠ none ∨ j < 997) →
     ¬ BodyExpr.ValuePath rs c d z e w (rhsFuel j w) →
-    RhsWork F (rhsFuel j w) Γ c d z e w v u σ
+    RhsWork (rhsFuel j w) Γ c d z e w v u σ
 
-theorem rhsChildren {F : Want.Frame} (selected : BodyLimits.roots st = .ok rs) (expr : Expressions rs)
-    (other : OtherRhs F rs) : RhsChildren rs .empty where
+theorem rhsChildren (selected : BodyLimits.roots st = .ok rs) (expr : Expressions rs)
+    (other : OtherRhs rs) : RhsChildren rs .empty where
   term := by
     intro step d b p ann e s xs tail j Γ c w z v u here start run seen
     have frame := (checkedModes.expressionFrame selected here).transport start.preserves
@@ -82,7 +82,7 @@ theorem rhsChildren {F : Want.Frame} (selected : BodyLimits.roots st = .ok rs) (
     refine ⟨σ,layout,finish ?_,(frame.transport (BodyExpr.exprPreserves run)).scope⟩
     by_cases path : BodyExpr.ValuePath rs c d z e w (rhsFuel j w)
     · exact ((expr.cases here).atVisit selected here.scan path frame run layout).1
-    refine rhsValue (F := F) ⟨here.frame.active,here.path.entryFresh⟩ here.path.unmet
+    refine rhsValue ⟨here.frame.active,here.path.entryFresh⟩ here.path.unmet
       run frame slot visit layout
       (other here start run frame slot visit layout ?_ path)
     cases step
@@ -156,8 +156,8 @@ theorem remainder (selected : BodyLimits.roots st = .ok rs)
 
 /-- Build both let obligations from the expression and call children.
 Range and set literal counts use children at their actual translation depth. -/
-theorem statementCases {F : Want.Frame} (selected : BodyLimits.roots st = .ok rs)
-    (expr : Expressions rs) (rhs : OtherRhs F rs) (choices : Picks.Expressions rs .empty)
+theorem statementCases (selected : BodyLimits.roots st = .ok rs)
+    (expr : Expressions rs) (rhs : OtherRhs rs) (choices : Picks.Expressions rs .empty)
     (observe : Picks.KeyChildren rs .empty) (calls : Invoke.Cases rs (Alg.act .empty S))
     (forks : Branches.Forks rs S) (leaves : Branches.Leaves rs S) : Remainder rs S :=
   remainder selected expr (rhsChildren selected expr rhs)

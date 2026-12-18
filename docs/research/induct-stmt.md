@@ -550,11 +550,13 @@ non-leaves still need their value translation. When a recorded
 target differs from the expectation and its layout disagrees, the
 translation follows by excluding that writer under
 [`Want.Outside`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtIntervals.lean).
-This premise remains open. It asks for the quantifier lane’s committed
-intervals at two addresses, the caller key and the ordinary fallback.
+The preservation law now comes from `BodyQuant.wantFrame` on the
+shared `CommittedInterval`. The remaining obligation is to produce
+the intervals for both the caller key and the ordinary fallback.
 Each covers the prefix from empty tables and the suffix after the check.
-Only non-leaves need the body interval before the outer stamp. There
-is no requirement that unrelated destination slots stay unchanged.
+Leaves and literal trees need no interior interval. For literal sets
+and maps, `LiteralTree.tables` protects the complete initializer check.
+Other non-leaves still need the interval before the outer stamp.
 [`Want.origin`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtWant.lean)
 separates a later write from a destination already visible at entry and
 one introduced during the intrinsic body check. Only non-leaves can
