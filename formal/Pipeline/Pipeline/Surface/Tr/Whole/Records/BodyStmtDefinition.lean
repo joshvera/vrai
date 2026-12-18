@@ -789,6 +789,92 @@ theorem NumericOperand.term {outer} (checked : NumericOperand q d e t)
     exact form.atExpected run active sites same seen value
       (fun pass => child run active sites pass value)
 
+/-- The induction hypothesis is needed at the checker depth of a
+visited leaf. Skipped prefixes have no exprAt result to give it. -/
+def LeafReady (q : ScanCx) (c : Cx) (Γ : TyEnv) (d : Nat) (x : SExpr) : Prop :=
+  ProductDefinition x ∧
+  ∀ {b z v w i k σ}, (Check.exprAt d x w).run b = .ok (v,z) → b.record = true →
+    DefinitionSites q b z x → BodyLimits.Failure.visit i q k (.value x) = .ok () →
+    lay c.st layDepth v.ty = some σ → BodyExpr.Ready k .empty Γ c x σ
+
+theorem OperandSites.term {outer z first} (operand : OperandSites q first d t b e z)
+    (same : q.toCx = scanCx { c with met := outer }) (pass : expected depth q n e = .ok ())
+    (layout : lay c.st layDepth t = some σ) (child : LeafReady q c Γ d e) :
+    (t ≠ .bool → BodyExpr.NumericRead c e.sp σ) ∧ ∃ a, trAt n .empty Γ c σ e = .ok a := by
+  obtain ⟨item,active,sites⟩ := operand
+  cases item with
+  | logic ty run =>
+    subst t
+    obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr run
+    have actual := trace.expectedLayout.trans layout
+    refine ⟨fun h => (h rfl).elim,?_⟩
+    cases n with
+    | zero => exact (Nat.lt_irrefl _ (Binary.expectedRoom pass)).elim
+    | succ n =>
+      exact child.1.atExpected run active sites same pass actual
+        (fun scan => child.2 run active sites scan actual)
+  | numeric _ run scalar =>
+    have number : NumericOperand q d e t := ⟨_,_,_,_,run,active,sites,scalar⟩
+    obtain ⟨_,ty,read,term⟩ := number.term (Γ := Γ) child.1 same pass
+      (fun h flag sub seen ly => child.2 h flag sub seen ly)
+    cases Option.some.inj (ty.symm.trans layout)
+    exact ⟨fun _ => read,term⟩
+
+private theorem combineChain {op l r}
+    (kind : Binary.Kind op t) (layout : lay c.st layDepth t = some σ)
+    (left : (t ≠ .bool → BodyExpr.NumericRead c l.sp σ ∨ bvAt c l.sp = none) ∧
+      ∃ a, trAt n .empty Γ c σ l = .ok a)
+    (right : (t ≠ .bool → BodyExpr.NumericRead c r.sp σ) ∧
+      ∃ a, trAt n .empty Γ c σ r = .ok a) :
+    ∃ v, trBinary (n+1) .empty Γ c op l r = .ok ⟨σ,v⟩ := by
+  obtain ⟨rl,_,lhs⟩ := left
+  obtain ⟨rr,_,rhs⟩ := right
+  rcases kind with ⟨logic,rfl⟩ | ⟨arith,ty⟩
+  · cases layout
+    exact Binary.logicTerms logic lhs rhs
+  have ne : t ≠ .bool := by rintro rfl; cases ty
+  exact Binary.numericTerms ty (.inr ⟨arith,ty⟩) layout layout (rl ne) (rr ne) lhs rhs
+
+open BodyLimits.Failure in
+/-- At an internal accumulator the scanner charges no conversion
+and the translator finds no bit-vector stamp. A right operand is
+always translated at its checked layout, even with the same operator. -/
+theorem ChainSites.term {outer op z} (tree : ChainSites q op d t b e z)
+    (kind : Binary.Kind op t) (same : q.toCx = scanCx { c with met := outer })
+    (pass : expected depth q n e = .ok ()) (layout : lay c.st layDepth t = some σ)
+    (child : ∀ x, Want.ChainLeaf op e x → LeafReady q c Γ d x) :
+    (t ≠ .bool → BodyExpr.NumericRead c e.sp σ ∨ bvAt c e.sp = none) ∧
+      ∃ a, trAt n .empty Γ c σ e = .ok a := by
+  induction tree generalizing depth n with
+  | first atomic operand =>
+    obtain ⟨read,term⟩ := operand.term same pass layout (child _ (.first atomic))
+    exact ⟨fun ne => .inl (read ne),term⟩
+  | @step l r a z pos flat _ operand absent ih =>
+    obtain ⟨slot,plain⟩ := absent
+    have free : charge q pos = 0 := by simp [charge,plain]
+    rw [same] at slot plain
+    change c.tyAtRec c.unit pos = none at slot
+    change c.wantAtRec c.unit pos = none at plain
+    refine ⟨fun _ => .inr (by simp [bvAt,Expr.sp,slot]),?_⟩
+    cases n with
+    | zero => exact (Nat.lt_irrefl _ (Binary.expectedRoom pass)).elim
+    | succ n =>
+      rw [expectedSucc] at pass
+      have slow : immediate q (.mk (.binary op l r) pos) = false := by
+        unfold immediate
+        split <;> first | rfl | contradiction
+      rw [slow] at pass
+      cases depth with
+      | zero => contradiction
+      | succ depth =>
+        have both : Binary.Both op := kind.elim (fun h => .inl h.1) (fun h => .inr (.inr h.1))
+        obtain ⟨room,left,right⟩ := Binary.operands (i := depth) both pass
+        rw [free,Nat.sub_zero] at room left right
+        have lhs := ih left (fun x leaf => child x (.left flat leaf))
+        have rhs := operand.term same right layout (child _ (.right flat))
+        exact (BodyExpr.readyOfValue (by simp [Expr.k])
+          (Binary.wrap (.inl plain) room (combineChain kind layout lhs rhs))).2
+
 theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
     (run : (Check.exprAt d e w).run b = .ok (v,z))
     (active : b.record = true) (sites : DefinitionSites q b z e)

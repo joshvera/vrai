@@ -1651,8 +1651,14 @@ run. The shared `ConstantRows.Visit.skipped` transports this vacancy
 through the rest of the constant pass and the callable visits.
 The empty type slot also rules out a recorded conversion. Four-term
 addition and disjunction controls check the four leaves, both skipped
-prefixes and the final result at fifteen fuel. Recursive translation
-of these chains remains open.
+prefixes and the final result at fifteen fuel.
+
+`OperandSites.term` reads the width of each checked numeric operand.
+`ChainSites.term` translates a skipped prefix without a conversion
+charge and dispatches on its checked right operand. In the control
+`(48u8 / 2) / (6u8 / 3)`, only the left quotient lacks a recording.
+The right quotient keeps its byte layout. The match returns 12 at
+twelve fuel. Flattening the right quotient as well would return 1.
 
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `emptyReady`

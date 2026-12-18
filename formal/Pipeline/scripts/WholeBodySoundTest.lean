@@ -2582,6 +2582,31 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
         throw <| IO.userError "a skipped constant prefix gained a type or conversion"
     checkTyped (matched nameN) none (if logic then .bool true else .int 10) 15 (start := back)
   IO.println "Checked absent type and conversion slots at both skipped constant prefixes"
+  -- The left division is flattened. Its right sibling has the same
+  -- operator but is visited in full. Flattening both would give 1.
+  let dividend : SExpr := .mk (.bitVec "48u8") ⟨1880,1884⟩
+  let half : SExpr := .mk (.int 2) ⟨1887,1888⟩
+  let six : SExpr := .mk (.bitVec "6u8") ⟨1892,1895⟩
+  let third : SExpr := .mk (.int 3) ⟨1898,1899⟩
+  let firstDiv : SExpr := .mk (.binary .div dividend half) ⟨1880,1888⟩
+  let lastDiv : SExpr := .mk (.binary .div six third) ⟨1892,1899⟩
+  let quotient : SExpr := .mk (.binary .div firstDiv lastDiv) ⟨1880,1900⟩
+  let byte := Check.Ty.bv false 8
+  let setup := { table with
+    consts := table.consts.insert "N" ⟨default,0,some quotient,0,false⟩
+    constTys := table.constTys.insert "N" byte
+    body := Check.freshBody (.const false), inMono := false, within := none }
+  let .ok (_,assigned) := (Check.exprAt 32 quotient (some byte)).run setup
+    | throw <| IO.userError "byte division chain failed to check"
+  let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+  let cx := Cx.forCall back 0 "test" "test"
+  unless (cx.tyAtRec 0 firstDiv.sp).isNone && (cx.wantAtRec 0 firstDiv.sp).isNone do
+    throw <| IO.userError "left quotient acquired a recording"
+  for operand in [dividend,half,six,third,lastDiv,quotient] do
+    unless cx.tyAtRec 0 operand.sp == some byte do
+      throw <| IO.userError "division lost a checked byte operand"
+  checkTyped (matched nameN) none (.bv .unsigned .w8 (BitVec.ofNat 8 12)) 12 (start := back)
+  IO.println "Checked skipped left and visited right quotients in a byte constant"
   let .ok (_,post) := (Check.exprAt 32 (matched keyExpr) none).run warm
     | throw <| IO.userError "constant scrutinee failed to check"
   let cx := Cx.forCall post 0 "test" "test"
@@ -5715,6 +5740,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.DefinitionSites.chain,
   ``BodyStmt.Paths.DefinitionSites.checked,
   ``BodyStmt.Paths.DefinitionSites.flat,
+  ``BodyStmt.Paths.OperandSites.term,
+  ``BodyStmt.Paths.ChainSites.term,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
