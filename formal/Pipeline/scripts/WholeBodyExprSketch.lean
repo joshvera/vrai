@@ -56,6 +56,9 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       by_cases boolean : ∃ val, kind = .bool val
       · obtain ⟨val,rfl⟩ := boolean
         exact reached.markedBool want room
+      by_cases suffix : ∃ raw, kind = .bitVec raw
+      · obtain ⟨raw,rfl⟩ := suffix
+        exact reached.markedSuffix budget read want room
       refine reached.markedPaths (scans c) want seen ?_
       intro remaining
       sorry -- [effectiveMeet] constant replay and remaining non-path forms under the marker

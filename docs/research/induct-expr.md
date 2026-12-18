@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 251
+# F0019 expression induction, #440 checkpoint 252
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,21 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 252, marked suffixed literals
+
+`BodyUse.markedSuffix` uses the checked width and signedness for the
+literal lookup. The same scanner bounds check used by the ordinary
+case supplies the parsed magnitude under the marker. This proves the
+conditional re-entry result without assuming that the checker writes
+a conversion for a bitvector. There are 15 open obligations.
+
+The shared frame needs a projection update after #440 `1693e3cf6`.
+`Good.takeBinder_mk` now returns pattern protection paired with domain
+support. The domain arguments in `BodyRecordingDomains` and
+`BodyRecordingComprehensions` need the second projection. This
+affects the expression audit through `BodyRecordingSetup` and does
+not require a change to the shared judgment.
 
 ### Checkpoint 251, computed getter receivers
 

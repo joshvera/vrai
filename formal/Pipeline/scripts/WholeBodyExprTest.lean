@@ -553,6 +553,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``PathForm.paid, ``PathForm.marked, ``BodyUse.markedLocal,
     ``ctorAtPath, ``BodyUse.markedCtor, ``BodyUse.markedPaths,
     ``BodyUse.pendingGetter,
+    ``BodyUse.markedSuffix,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
