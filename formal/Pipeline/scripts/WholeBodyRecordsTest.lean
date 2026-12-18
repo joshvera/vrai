@@ -388,6 +388,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``valueMatchScan, ``stepMatchScan,
     ``scanFlatNames, ``scannedValueDispatch,
     ``QueueAt.reaches, ``QueueLimit.issue,
+    ``scannedValueQueue, ``orderedPlan, ``scannedOrderedStepMatch,
     ``ValueChain.member, ``valuePayloads, ``valueChainResult,
     ``QueueAt.budget, ``OrderedInput.ordered, ``sequentialValue, ``flatValueDispatch,
     ``probeSlots, ``payloadReady, ``actionPayload,

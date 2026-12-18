@@ -113,4 +113,98 @@ theorem QueueLimit.issue {loc tag}
     rw [eq]
     exact .pattern (by rw [source]; exact scannedIssue problemAt)
 
+open _root_.Surface.Check (St V)
+open BodyHistory
+open BodyHistory.Index (extent Good)
+open BodyStmt (Ready letEnv)
+
+variable {Γ : TyEnv} {τ : Ty} {st b z u : St} {rs : BodyLimits.RequestRoots st}
+  {d depth : Nat} {e : SExpr}
+
+/-- Supply the ordered induction for a value match, including the
+retry from a flat constructor. The child starts from the actual test's
+bindings and the expected-type scan at the remaining budget. -/
+theorem scannedValueQueue {want : Option Check.Ty} {raw result : V} {after : St}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after (n+1) Γ c τ)
+    (valid : Index.State (extent b) b) (expected : Good (extent b) want)
+    (post : Pass.Tables z c.st)
+    (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
+    (layout : Front.lay c.st Front.layDepth t = some σ)
+    (same : sc.toCx = scanCx c)
+    (plan : (ArmPlan.ordered sc e.sp t n xs).run depth sc false t = .ok ())
+    (child : ∀ {k p body pos rest r},
+      QueueAt c.deeper t (fun _ => varAt (Φ := Φ) (c.temp "ms") σ)
+        n xs (k+1) (.mk p body pos :: rest) →
+      k < n → (∀ ps a, p ≠ Pattern.mk (.or ps) a) →
+      BodyLimits.Failure.expected depth sc k body = .ok () →
+      ValueBranch st d b e xs want t τ (.mk p body pos) →
+      BodyLimits.pattern c false k t p = .ok () →
+      matchPat .testing k c.deeper p t σ (fun _ => varAt (c.temp "ms") σ) = .ok (r : PRes Φ) →
+      Ready r.lets (Γ.extend (c.temp "ms") σ) →
+      ∃ a, trAt k Φ (letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx τ body = .ok a) :
+    OrderedInput Φ st d b e xs want t τ σ c n Γ := by
+  rcases valueQueue (Φ := Φ) selected here valid expected post recorded layout
+      (fun path le single => child path le single ((path.reaches same single).passes plan))
+      with inputs | ⟨_,_,why⟩
+  · exact inputs
+  exact False.elim ((why.issue same same).rejects plan)
+
+private theorem noCtors (miss : c.ctorInfo t = .error "translator: not a variant") :
+    BodyLimits.ctors c t = [] := by
+  cases t <;> simp only [Cx.ctorInfo,BodyLimits.ctors] at miss ⊢ <;> try contradiction
+  split
+  · rename_i hit
+    rw [hit] at miss
+    contradiction
+  · rfl
+
+theorem orderedPlan {step : Bool} (same : sc.toCx = scanCx c)
+    (skip : c.ctorInfo t = .error "translator: not a variant" ∨ flatNames c t xs = false) :
+    ArmPlan.plan sc s step t n xs = ArmPlan.ordered sc s t n xs := by
+  rcases skip with miss | binder
+  · have empty : BodyLimits.ctors sc.toCx t = [] := by
+      rw [same]
+      exact noCtors (c := c) miss
+    simp [ArmPlan.plan,empty]
+  · simp [ArmPlan.plan,scanFlatNames same,binder]
+
+variable {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
+
+/-- Both a direct ordered match and a retry call the action induction
+with the bindings returned by matchPat in the scrutinee environment. -/
+def OrderedStepChildren (Γ : TyEnv) (c : Cx) (alg : Alg Φ F) (out : Out Φ F)
+    (d : Nat) (t state : Check.Ty) (u : St) (xs : Arms) (σ : Ty) (n : Nat) : Prop :=
+  ∀ {sc : ScanCx}, sc.toCx = scanCx c → ∀ {k p body pos rest r},
+    QueueAt c t (fun _ => varAt (Φ := Φ) c.matchVar σ) n xs (k+1) (.mk p body pos :: rest) →
+    k < n → (∀ ps a, p ≠ Pattern.mk (.or ps) a) →
+    BodyLimits.Failure.visit 999 sc k (.action body) = .ok () →
+    Origin d t state u xs (.mk p body pos) →
+    BodyLimits.pattern c false k t p = .ok () →
+    matchPat .testing k c p t σ (fun _ => varAt c.matchVar σ) = .ok (r : PRes Φ) →
+    Ready r.lets (Γ.extend c.matchVar σ) →
+    ∃ a, trA k Φ (letEnv r.lets (Γ.extend c.matchVar σ)) r.cx F alg out body = .ok a
+
+theorem scannedOrderedStepMatch {v : V}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e xs) s) z (n+2) Γ c alg out)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (layout : Front.lay st Front.layDepth v.ty = some σ)
+    (child : ∀ a : ScanCx, a.toCx = scanCx c → BodyLimits.Failure.visit 999 a n (.value e) = .ok () →
+      ∃ x : Tm Φ Γ σ, tr n Φ Γ c e = .ok ⟨σ,x⟩)
+    (ordered : c.ctorInfo v.ty = .error "translator: not a variant" ∨
+      ∃ cs, c.ctorInfo v.ty = .ok cs ∧ flatNames c v.ty xs = false)
+    (branches : OrderedStepChildren Γ c alg out d v.ty rs.state u xs σ n) :
+    ∃ result, trA (n+2) Φ Γ c F alg out (.mk (.match_ e xs) s) = .ok result := by
+  have read := stepScrutineeRead selected here expr
+  obtain ⟨a,same,test,plan⟩ := stepMatchScan selected here.site read
+  obtain ⟨x,term⟩ := child a same test
+  rw [orderedPlan same (ordered.imp_right fun ⟨_,_,skip⟩ => skip)] at plan
+  rcases orderedStepMatch selected here expr layout term ordered
+      (fun path le single => branches same path le single ((path.reaches same single).passes plan))
+      with result | ⟨_,_,why⟩
+  · exact result
+  exact False.elim ((why.issue same same).rejects plan)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
