@@ -78,6 +78,39 @@ theorem stepOrderedHead {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
   exact ⟨origin,clear,stepQueuePlan selected here expr layout path
     (path.patternPassed same same single plan),a,same,(path.reaches same single).passes plan⟩
 
+/-- A successful flat probe preserves the source leaf and uses the
+full action budget even after earlier constructors selected bodies. -/
+theorem stepFlatHead {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
+    {rs : BodyLimits.RequestRoots st} {z u : St} {n} {v : V}
+    {cs} {ctor : Families.Matching.Constructor} {i binds}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e xs) pos) z (n+2) Γ c alg out)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (names : c.ctorInfo v.ty = .ok cs) (flat : flatNames c v.ty xs = true)
+    (path : ProbeAt (ctorProbe c n xs) cs.zipIdx (ctor,i))
+    (hit : ctorProbe c n xs (ctor,i) = .ok (binds,body)) :
+    (∃ p loc k, k ≤ n ∧ Origin d v.ty rs.state u xs (.mk p body loc) ∧
+      (∀ ps s, p ≠ Pattern.mk (.or ps) s) ∧
+      patBinds ctor.1 (ctor.2.map c.patternField) k p = some (.ok binds) ∧
+      ∃ j, j < checkDepth ∧ BodyLimits.replayPattern (ValueScan.scanCx c) (j+1) v.ty p = none) ∧
+    ∃ a : ScanCx, a.toCx = ValueScan.scanCx c ∧
+      BodyLimits.Failure.visit 999 a n (.action body) = .ok () := by
+  constructor
+  · obtain ⟨p,loc,k,le,leaf,single,bind⟩ := selectedLeaf (name := ctor.1)
+      (fields := ctor.2.map c.patternField) (fuel := n) (src := xs) hit
+    obtain ⟨_,_,checked,origin,pass⟩ := stepReplayLeaf selected here leaf
+    rw [expr] at checked
+    cases checked
+    exact ⟨p,loc,k,le,origin,single,bind,pass⟩
+  obtain ⟨a,same,_,plan⟩ := stepMatchScan selected here.site (stepScrutineeRead selected here expr)
+  have known : a.toCx.ctorInfo v.ty = .ok cs := by rw [same]; exact names
+  have direct : flatNames a.toCx v.ty xs = true := by rw [scanFlatNames same,flat]
+  have probe : ctorProbe a n xs = ctorProbe c n xs := by rw [same]; rfl
+  refine ⟨a,same,?_⟩
+  exact (ProbeAt.stepReaches (sc := a) (by rw [probe]; exact path) known direct
+    (scannedReplay plan) (by rw [probe]; exact hit)).passes plan
+
 /-- The original pattern produced the checker state for this child.
 Expansion retains the exact source index and checked expectation. -/
 structure ArmSource (st : St) (d : Nat) (b : St) (e : SExpr) (xs : Arms)

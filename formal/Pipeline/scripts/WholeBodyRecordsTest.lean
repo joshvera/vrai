@@ -3302,6 +3302,26 @@ example {Φ : TypedTLA.FnTyEnv} {F : TypedTLA.TyEnv → Type} {alg : Alg Φ F} {
     (.expand (ps := [q,.mk (.path p) loc]) (s := s) (.source (.head _)) (by simp))
   exact ⟨v,u,expr,replayPathRole (c := ValueScan.scanCx c) pass⟩
 
+-- None consumes the first flat probe. The checked Some branch has
+-- the wildcard body at the original budget, with no replay hypothesis.
+example {Φ : TypedTLA.FnTyEnv} {F : TypedTLA.TyEnv → Type}
+    {alg : Alg Φ F} {out : Out Φ F} {st b u z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {e left right : SExpr} {s pos sp last : Span} {d Γ c} {v : Check.V}
+    (selected : BodyLimits.roots st = .ok rs)
+    (reached : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e [.mk (.mk (.path ⟨[⟨"None",s⟩],s⟩) s) left pos,
+        .mk (.mk .wild last) right last]) sp) z (4+2) Γ c alg out)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u)) (typed : v.ty = .option .bool) :
+    ∃ a : BodyLimits.ScanCx, a.toCx = ValueScan.scanCx c ∧
+      BodyLimits.Failure.visit 999 a 4 (.action right) = .ok () := by
+  let cs : List Families.Matching.Constructor := [("None",[]),("Some",[⟨"0",.bool⟩])]
+  refine (stepFlatHead (cs := cs) (ctor := ("Some",[⟨"0",.bool⟩])) (i := 1) (binds := [])
+    (body := right) selected reached expr (by rw [typed]; rfl) (by rw [typed]; rfl) ?_ rfl).2
+  refine ⟨[(("None",[]),0)],[],rfl,?_⟩
+  intro pair mem
+  cases List.mem_singleton.mp mem
+  exact ⟨([],left),rfl⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4952,6 +4972,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``QueueAt.patternPassed,
     ``stepOrderedScan,
     ``stepOrderedHead,
+    ``stepFlatHead,
     ``scannedValueQueue, ``orderedPlan, ``scannedOrderedStepMatch,
     ``scannedStepMatch,
     ``scannedValueMatch,

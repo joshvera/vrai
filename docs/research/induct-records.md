@@ -3461,6 +3461,13 @@ The action body passes its own scan at the remaining budget.
 The exhaustive Boolean control derives the first test and reaches
 the second alternative without supplying either scan or the layout.
 
+## Checkpoint 351
+
+For a reached constructor probe, `stepFlatHead` gives the selected
+leaf's origin, actual payload bindings, replay and full-budget action
+scan. The Option control passes the first constructor and takes the
+second through a wildcard, with no separate replay assumption.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
