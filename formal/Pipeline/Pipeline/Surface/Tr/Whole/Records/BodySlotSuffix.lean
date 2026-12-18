@@ -125,7 +125,7 @@ theorem letSnapshot {mode : Mode} {p sp want v} {ann : BodyStmt.Ann}
   obtain ⟨before,flag⟩ := afterAnn good h read
   exact ⟨snapshot before (flag.trans active) node rhs,rest⟩
 
-private theorem afterWrites (ws : List BodyBindings.Write) (h : State k s) :
+theorem afterWrites (ws : List BodyBindings.Write) (h : State k s) :
     State k (ws.foldl BodyBindings.push s) := by
   induction ws generalizing s with
   | nil => exact h

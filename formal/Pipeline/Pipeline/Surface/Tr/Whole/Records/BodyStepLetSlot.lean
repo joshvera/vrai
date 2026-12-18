@@ -1,0 +1,118 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyLetSlot
+import Pipeline.Surface.Tr.Whole.Records.BodyProbeSurvival
+
+/-! F0019, #440. An ordinary action let checks its value after a
+negative action probe. Retain the probe's actual post-state. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.StatementSlot
+open _root_.Surface
+open _root_.Surface.Check (St)
+open BodyHistory BodyHistory.Slots
+open BodyLimits (ScanCx roots)
+open BodyLimits.Failure (draw? boundKey Eligible)
+
+variable {b a z : St} {d : Nat} {e : Expr} {p : Pattern} {ann : Option TypeExpr}
+  {sp : Span} {c : ScanCx} {rs : BodyLimits.RequestRoots c.st}
+
+/-- Only these two probe branches can check a sub-occurrence before
+the value visit. A direct call looks up the key before checking arguments. -/
+inductive Revisit : Expr → Prop where
+  | receiver : Revisit (.mk (.method recv m args) s)
+  | specialized : Revisit (.mk (.call (.mk (.genericPath path ts (some mem)) loc) args) s)
+
+theorem negative {k : Focus} (once : ¬ Revisit e) (start : State k b)
+    (probe : (Check.actionCallAt d e).run b = .ok (none,a)) : State k a := by
+  cases d with
+  | zero => rw [Check.actionCallAt] at probe; contradiction
+  | succ d =>
+    rw [Check.actionCallAt.eq_def] at probe
+    dsimp only at probe
+    split at probe
+    · rename_i shape
+      obtain ⟨_,_⟩ := e
+      cases shape
+      exact False.elim (once .receiver)
+    · obtain ⟨_,_,lookup,rest⟩ := bindRun probe
+      have prior := (Safe.qualify _ start lookup).1
+      obtain ⟨_,_,read,rest⟩ := bindRun rest
+      cases read
+      split at rest
+      · obtain ⟨_,_,_,rest⟩ := bindRun rest
+        obtain ⟨_,_,_,last⟩ := bindRun rest
+        cases last
+      cases rest
+      exact prior
+    · rename_i shape
+      obtain ⟨_,_⟩ := e
+      cases shape
+      exact False.elim (once .specialized)
+    · cases probe
+      exact start
+
+theorem Checked.stepLet (checked : Checked c true (.let_ p ann e sp))
+    (selected : roots c.st = .ok rs) (ready : Eligible c true p e)
+    (ordinary : draw? e = none ∧ boundKey c e = none) (once : ¬ Revisit e) :
+    ValueRecording c e := by
+  obtain ⟨b,t,head,valid,home,later,probed,keep⟩ := checked.head
+  cases head with
+  | step read intro post =>
+    cases intro with
+    | action probe _ _ | destruct probe _ _ _ _ =>
+      have found := probed rfl rfl read probe
+      exact False.elim (DispatchGap.impossible (c := c)
+        (found.gap selected rfl ready ordinary.1 ordinary.2) selected ordinary.1)
+    | choice draw one _ _ _ =>
+      obtain ⟨_,shape⟩ := draw
+      have none := ordinary.1
+      simp [draw?,shape,one] at none
+    | value probe expr _ =>
+      obtain ⟨before,dest⟩ := inputStart valid read
+      obtain ⟨le,prior,_⟩ := (Index.step _).actionCallAt _ (Index.Extent.refl _) before probe
+      have check := ((Pass.step _).actionCallAt _).progress (b := true) probe
+      obtain ⟨_,run⟩ := ValueRun.full expr
+      subst t
+      refine ⟨checked.registry,checked.ready,_,_,_,_,run,prior,Index.Bound.more le dest,
+        check.cur.trans ((BodyBindings.annotationPass read).cur.trans home),
+        (writesDuring _ _).trans later,?_⟩
+      intro y u site
+      apply keep
+      refine ⟨inputCost site,?_⟩
+      intro mode n last k h active room other
+      obtain ⟨first,flag,rhs⟩ := beforeInput site read h active room
+      obtain ⟨held,snap⟩ := site.protect (negative once first probe) (check.record.trans flag) rhs
+      cases other with
+      | step annRun next finish =>
+        rw [read] at annRun
+        cases annRun
+        cases next with
+        | action test | destruct test => rw [probe] at test; cases test
+        | choice draw one =>
+          obtain ⟨_,shape⟩ := draw
+          have none := ordinary.1
+          simp [draw?,shape,one] at none
+        | value test visit =>
+          rw [probe] at test
+          cases test
+          rw [expr] at visit
+          cases visit
+          exact ⟨finish.symm ▸ afterWrites _ held,snap⟩
+
+/-- The cases still requiring a separate checker interval. -/
+def Remaining (c : ScanCx) (e : Expr) : Prop :=
+  Revisit e ∨ draw? e ≠ none ∨ boundKey c e ≠ none
+
+theorem Checked.stepPath {n i j req child leaf err}
+    (checked : Checked c true (.let_ p ann e sp))
+    (selected : roots c.st = .ok rs) (ready : Eligible c true p e)
+    (how : Requirements.OperandPlan c n p w e true req) (need : req.needs child)
+    (path : ChildPath i child j leaf) (gap : Frontier err j leaf) :
+    Remaining c e ∨ ∃ fuel, ValueRecording c e ∧ ChildPath i (.job c fuel (.value e)) j leaf := by
+  cases how with
+  | plain ordinary =>
+    by_cases twice : Revisit e
+    · exact .inl (.inl twice)
+    obtain ⟨_,more⟩ := Conditions.assignmentPath need path gap
+    exact .inr ⟨_,checked.stepLet selected ready (ordinary rfl) twice,more⟩
+  | action _ hit _ => exact .inl (.inr (.inr (by rw [hit]; simp)))
+  | draw hit _ | maps hit _ => exact .inl (.inr (.inl (by rw [hit]; simp)))
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.StatementSlot
