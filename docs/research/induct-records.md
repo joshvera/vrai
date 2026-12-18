@@ -3556,6 +3556,17 @@ result. The control recovers the second pattern after a short path
 and a Boolean body without assuming that the target preserves its
 own role.
 
+## Checkpoint 364
+
+`Visit.roleIntervals` follows the inference permutation and the
+restored source row. It uses the existing `coverageState` proof (now
+public) and the shared recording step for the expected conversion.
+The remaining local premises cover only the scrutinee and other arms.
+For a singleton path match with a Boolean scrutinee and body,
+the control derives both intervals around the pattern with no role
+premises. The outer checker history still needs to reach the match
+and carry the result to the final read.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

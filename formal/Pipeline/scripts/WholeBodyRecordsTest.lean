@@ -3523,6 +3523,28 @@ example {c : Cx} {d : Nat} {t : Check.Ty} {b z : Check.St} {w rows pat v}
         exact .shortBool short apart)
   exact ⟨a,m,y,target,survives before,check,child,survives after⟩
 
+open BodyStmt.Guard.Observed in
+example {Γ : TypedTLA.TyEnv} {c : Cx} {τ : TypedTLA.Ty}
+    {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st}
+    {p : _root_.Surface.Path} {s t l pos sp : Span} {d n w} {raw result : Check.V}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ (.mk (.bool true) s)
+      [.mk (.mk (.path p) sp) (.mk (.bool false) t) l]) pos)
+      w raw mid result after n Γ c τ) :
+    ∃ ty a pat m, PatternPath rs d a (.mk (.path p) sp) ty ∧
+      slot c sp a = slot c sp b ∧
+      (Check.patternAt d (.mk (.path p) sp) ty none).run a = .ok (pat,m) ∧
+      slot c sp after = slot c sp m := by
+  obtain ⟨v,_,a,pat,m,_,_,_,_,path,before,run,child,_,later,_⟩ :=
+    here.roleIntervals (i := 0) (sp := sp) (p := .mk (.path p) sp)
+      (body := .mk (.bool false) t) (loc := l) selected rfl
+      (fun h => boolInterval h) (by
+        intro _ _ _ j ne q x u hit
+        cases j with
+        | zero => contradiction
+        | succ k => simp at hit)
+  exact ⟨v.ty,a,pat,m,path,survives before,run,survives (.seq (boolInterval child) later)⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -5175,6 +5197,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``checkedPathObservation,
     ``SiblingRole.shortBool, ``ValueRuns.roleInterval,
     ``ValueRuns.patternIntervals,
+    ``coverageState, ``Visit.roleIntervals,
     ``PatternPath.tupleReplay,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,

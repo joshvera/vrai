@@ -54,7 +54,7 @@ private theorem afterExpected (run : (Check.expectedV e r w).run m = .ok (v,z)) 
       repeat' first | cases final | split at final
     all_goals exact ⟨rfl,rfl⟩
 
-private theorem coverageState {t ps sp} (run : (Check.exhaustive t ps sp).run b = .ok ((),z)) :
+theorem coverageState {t ps sp} (run : (Check.exhaustive t ps sp).run b = .ok ((),z)) :
     z = b := by
   unfold Check.exhaustive at run
   obtain ⟨result,m,read,rest⟩ := bindRun run

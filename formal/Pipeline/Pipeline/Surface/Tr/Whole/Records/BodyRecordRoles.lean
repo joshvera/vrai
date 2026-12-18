@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBranchScan
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleFrame
 
 /-! F0019, #440. Follow the recorded pattern role across value arms in
@@ -79,5 +80,49 @@ theorem ValueRuns.patternIntervals (runs : ValueRuns d xs t b w order rows z)
     exact ⟨q,a,m,target,y,.next source enter check child leave prior,opened,
       .seq ((siblings j (.head _) ne source).scoped enter check child leave) before,
       run,expr,after⟩
+
+open TypedTLA
+open Front (lay layDepth)
+
+/-- The inference seed, coverage query, recording step and expected
+conversion contribute no extra role obligations at a selected match.
+The scrutinee and sibling hypotheses are at the smaller checker depth. -/
+theorem Visit.roleIntervals {st mid : St} {rs : BodyLimits.RequestRoots st} {e : SExpr}
+    {raw result : V} {fuel loc} {Γ : TyEnv} {τ : Ty}
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) pos) w raw mid result z fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (index : xs[i]? = some (.mk p body loc))
+    (scrutinee : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → Interval c sp b u)
+    (siblings : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) →
+      ∀ j, j ≠ i → ∀ {q x s}, xs[j]? = some (.mk q x s) → SiblingRole c sp d v.ty q x) :
+    ∃ v u a pat m target r y,
+      (Check.exprAt d e none).run b = .ok (v,u) ∧
+      PatternPath rs d a p v.ty ∧ Interval c sp b a ∧
+      (Check.patternAt d p v.ty none).run a = .ok (pat,m) ∧
+      (Check.exprAt d body target).run m = .ok (r,y) ∧
+      lay st layDepth r.ty = some τ ∧ Interval c sp y z ∧
+      ∃ j, j < checkDepth ∧
+        BodyLimits.replayPattern (ValueScan.scanCx c) (j+1) v.ty p = none := by
+  obtain ⟨v,u,start,order,rows,finish,_,_,pat,_,_,r,_,expr,picked,runs,cover,found,
+    _,_,_,_,layout⟩ := valueArmLayout here index
+  obtain ⟨_,_,read⟩ := List.mem_filterMap.mp (List.mem_of_getElem? found)
+  have mem := List.mem_of_find?_eq_some read
+  obtain ⟨q,a,m,target,y,prior,enter,before,run,child,after⟩ :=
+    runs.patternIntervals (picked.perm.nodup_iff.mpr List.nodup_range) mem index
+      (fun j _ => siblings expr j)
+  have init := scrutinee expr
+  rw [picked.state] at before
+  refine ⟨v,u,a,pat,m,target,r,y,expr,picked.patternPath here.path index expr prior enter,
+    .seq init before,run,child,layout,?_,here.replayLeaf selected expr
+      (.source (List.mem_of_getElem? index))⟩
+  obtain ⟨k,x,middle,depth,trace⟩ := BodyExpr.traceExpr here.effective
+  have eq := Nat.succ.inj (Nat.succ.inj depth)
+  subst k
+  have same := trace.body
+  rw [here.body] at same
+  cases same
+  rw [← coverageState cover] at after
+  obtain ⟨_,stamp,meet,_⟩ := trace.continuation
+  exact .seq after (.finish trace stamp meet trivial)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
