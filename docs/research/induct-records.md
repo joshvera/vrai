@@ -2429,6 +2429,10 @@ NameHead tracks one charged resolution in an action statement. The actual prefix
 
 NameHead.absent recovers the enclosing declaration and occurrence bound from the selected history. It transports the statement proof across block entry and exit, then applies recordedAbsent to the translator's lookup. The direct call control excludes action dispatch at the path span.
 
+## Checkpoint 209
+
+inferredHead splits the resolution budget across the pattern, annotation, callee and payload. The negative probe and the inferred value share the recorded intermediate state. The resulting proof follows the let's binding writes without treating the pattern as a match.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

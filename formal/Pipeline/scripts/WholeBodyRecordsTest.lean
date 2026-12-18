@@ -1598,6 +1598,23 @@ example {g model st} {rs : BodyLimits.RequestRoots st} {d b tail stmt ss n Γ c}
     calledAction c (.mk (.call (.mk (.path p) loc) args) s) = none := by
   simp only [calledAction,site.absent hc roots path]
 
+-- Unannotated let with the actual post-binding state and a nested payload.
+example {g model st} {rs : BodyLimits.RequestRoots st} {d b tail ss n Γ c}
+    {p : _root_.Surface.Path} {loc x s pat sp t a i y last z raw} {ws : List BodyBindings.Write}
+    (hc : Check.checkModel g model true = .ok st) (roots : BodyLimits.roots st = .ok rs)
+    (path : BodyStmt.StmtPath rs tail true (d+1) b
+      (.let_ pat none (.mk (.call (.mk (.path p) loc) [.mk none x]) s) sp :: ss) n Γ c)
+    (head : (Check.stepStmtAt (d+1)
+      (.let_ pat none (.mk (.call (.mk (.path p) loc) [.mk none x]) s) sp)).run b = .ok ((),t))
+    (test : (Check.actionCallAt d (.mk (.call (.mk (.path p) loc) [.mk none x]) s)).run b =
+      .ok (none,a))
+    (payload : (Check.exprAt i x none).run a = .ok (y,last))
+    (run : BodyLayout.ValueRun (i+2) a (.mk (.call (.mk (.path p) loc) [.mk none x]) s) none z)
+    (body : (Check.exprBodyAt (i+2) (.mk (.call (.mk (.path p) loc) [.mk none x]) s) none).run a =
+      .ok (raw,last))
+    (post : t = ws.foldl BodyBindings.push z) : c.resAtRec c.unit p.span = none :=
+  (inferredHead head (want := none) rfl test payload run body post).absent hc roots path
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3403,6 +3420,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``recordedAbsent,
     ``NameHead.costSuffix, ``NameHead.suffix,
     ``NameHead.absent,
+    ``inferredHead,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

@@ -141,4 +141,54 @@ theorem NameHead.absent (site : NameHead d b stmt sp)
   rw [Cx.resAtRec,state,← key,← unit,specialized]
   exact ordinary
 
+variable {p : _root_.Surface.Path} {loc s : Span} {pat : Pattern} {ann : Option TypeExpr}
+  {x : SExpr} {u t : St} {want : Option Check.Ty}
+
+private theorem nameWrites (ws : List BodyBindings.Write) (h : State k z) :
+    State k (ws.foldl BodyBindings.push z) := by
+  induction ws generalizing z with
+  | nil => exact h
+  | cons _ _ ih =>
+    exact ih (h.plain rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl)
+
+local notation "walk" => BodyLimits.Occurrence.visit
+
+/-- The callee charges its own path. Neither the optional type nor the
+single payload can use that resolution span. The binding writes are
+those of the checked let, including destructuring. -/
+theorem inferredHead {y raw last} {ws : List BodyBindings.Write}
+    (head : (Check.stepStmtAt (d+1)
+      (.let_ pat ann (.mk (.call (.mk (.path p) loc) [.mk none x]) s) sp)).run b = .ok ((),t))
+    (read : (ann.mapM (Check.tyAt d)).run b = .ok (want,u))
+    (test : (Check.actionCallAt d (.mk (.call (.mk (.path p) loc) [.mk none x]) s)).run u =
+      .ok (none,a))
+    (payload : (Check.exprAt i x none).run a = .ok (y,last))
+    (run : ValueRun (i+2) a (.mk (.call (.mk (.path p) loc) [.mk none x]) s) want z)
+    (body : (Check.exprBodyAt (i+2) (.mk (.call (.mk (.path p) loc) [.mk none x]) s) want).run a =
+      .ok (raw,last))
+    (post : t = ws.foldl BodyBindings.push z) :
+    NameHead (d+1) b (.let_ pat ann (.mk (.call (.mk (.path p) loc) [.mk none x]) s) sp)
+      p.span := by
+  constructor
+  · intro n
+    rw [statements]
+    exact ByRole.Cost.seq ByRole.growsVisit
+      (ByRole.Cost.seq (ByRole.growsOpt fun _ => ByRole.growsVisit) directCost)
+  intro k n final same h room other
+  rw [head] at other
+  cases other
+  rw [statements] at room
+  have types := ByRole.growsOpt (sp := p.span) (role := .resolution)
+    (o := ann) (f := fun te => walk n (.ty te)) fun _ => ByRole.growsVisit
+  have charge := directCost (n := n) (p := p) (loc := loc) (s := s) (args := [.mk none x])
+  obtain ⟨annotation,rhs⟩ :=
+    (room.split ByRole.growsVisit (ByRole.Cost.seq types charge)).2.split types charge
+  rw [← same] at annotation rhs types
+  have clear : Good k ann := fun _ eq => child.ty fun _ => (annotation.none types).opt _ eq
+  have start := (optMap clear (fun te ok => (Slots.step d).tyAt te ok) h read).1
+  have good := directArguments (k := k) (p := p) (args := [.mk none x])
+    (loc := loc) (s := s) (n := n) (fun _ => rhs) same
+  rw [post]
+  exact nameWrites _ (inferredPreserves test payload run body start (good (.mk none x) (by simp)))
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
