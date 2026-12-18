@@ -1,5 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtSpread
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordShortSlot
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtShort
 
 /-! F0019, #440. A brace initializer spends an expression step and
 a field-list step, including when the field list is empty. -/
@@ -135,30 +134,36 @@ open BodyRecords (CheckedSpread)
 
 variable {st b z : St} {v : V} {w : Option Check.Ty} {d : Nat} {x : SExpr}
 
-open BodyRecords (RowChecks RecordScan AllExplicit FieldValues BooleanFields ShortSources)
+open BodyRecords (RowChecks RecordScan FieldValues BooleanFields ShortSources)
 
 variable {act : Bool}
 
 /-- A predicate initializer is a records value visit at the original
 statement budget. Action probes have a different checker prefix. -/
-def PredicateSources (act : Bool) (c : Cx) (d : Nat) (b : St) (e : SExpr)
+def RowSources (c : Cx) (d : Nat) (b : St) (e : SExpr)
     (w : Option Check.Ty) : Prop :=
-  act = false → ∀ {i p args gs base s id a m mid fs k}, d = i+4 →
+  ∀ {i p args gs base s id a m mid fs k}, d = i+4 →
     e = .mk (.struct p args gs base) s →
     (Check.exprBodyAt (i+2) e w).run b = .ok ({ty := .def_ id},mid) →
     BodyRecords.FieldRoute i b p args gs w id base fs a m mid →
     RowChecks i fs a gs m → RecordScan 999 k c fs gs base → ShortSources b c fs gs
 
-theorem predicateSources {rs : BodyLimits.RequestRoots st} {pat ann sp xs tail u j} {e : SExpr}
+theorem rowSources {rs : BodyLimits.RequestRoots st} {pat ann sp xs tail u j} {e : SExpr}
     (selected : BodyLimits.roots st = .ok rs)
     (here : StmtReached rs act (if act then d+1 else d) u (.let_ pat ann e sp :: xs) tail j Γ c)
     (start : BeforeRhs (p := pat) act d u ann e w b)
     (run : (Check.exprAt d e w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c)
     (seen : Scanned 1000 (scanCx c) n (.value e))
-    (layout : lay st layDepth v.ty = some σ) : PredicateSources act c d b e w := by
-  intro mode i p args gs base s id a m mid fs k depth eq body route rows scan
-  subst act d e
+    (layout : lay st layDepth v.ty = some σ) : RowSources c d b e w := by
+  intro i p args gs base s id a m mid fs k depth eq body route rows scan
+  subst d e
+  cases act
+  case true =>
+    have reflects := (Short.actionLocals selected here).restore start.preserves.1
+    intro f x ty first found lay
+    exact Short.sources ((here.rhsTables selected start run).body run body) frame reflects
+      route rows scan first found lay
   cases j with
   | zero => exact False.elim (Nat.not_lt_zero _ here.budget)
   | succ j =>
@@ -184,16 +189,6 @@ def Overrides (Γ : TyEnv) (c : Cx) (k i : Nat) (a m : St) (fs : List Check.Fiel
     (gs : Entries) : Prop :=
   ¬ BooleanFields c gs → FieldValues i 999 k .empty Γ c a m fs gs
 
-private theorem shortSources (reads : act = false → ShortSources b c fs gs)
-    (sources : act = true → ¬ AllExplicit gs → ShortSources b c fs gs) :
-    ShortSources b c fs gs := by
-  by_cases explicit : AllExplicit gs
-  · intro _ found
-    exact (explicit _ (List.mem_of_find?_eq_some found)).elim
-  · cases act with
-    | false => exact reads rfl
-    | true => exact sources rfl explicit
-
 theorem overrides {a m mid : St} {term : Option (Tm .empty Γ (Front.tupTy ts))}
     (scan : RecordScan 999 k c fs gs base)
     (mapped : fs.mapM (c.lay ·.ty) = .ok ts)
@@ -212,7 +207,7 @@ theorem overrides {a m mid : St} {term : Option (Tm .empty Γ (Front.tupTy ts))}
 
 /-- Both rows start from the original checker scope. The base expression
 itself runs later, after all the written entries. -/
-def SpreadInputs (act : Bool) (Γ : TyEnv) (c : Cx) (k d : Nat) (b : St) (p : _root_.Surface.Path)
+def SpreadInputs (Γ : TyEnv) (c : Cx) (k d : Nat) (b : St) (p : _root_.Surface.Path)
     (args : List _root_.Surface.TypeExpr) (gs : Entries) (x : SExpr) (s : Span) (w : Option Check.Ty)
     (σ : Ty) : Prop :=
   ∀ {a m id name fs ts}, CheckedSpread d b p args gs s w m x id →
@@ -220,7 +215,7 @@ def SpreadInputs (act : Bool) (Γ : TyEnv) (c : Cx) (k d : Nat) (b : St) (p : _r
     RowChecks d fs a gs m → RecordScan 999 k c fs gs (some x) →
     c.st.types[id]? = some ⟨name,.struct fs⟩ → σ = Front.tupTy ts →
     fs.mapM (c.lay ·.ty) = .ok ts →
-    BaseChild Γ c k d m x id ∧ (act = true → ¬ AllExplicit gs → ShortSources b c fs gs) ∧
+    BaseChild Γ c k d m x id ∧
     ∀ t, trAt (k+1) .empty Γ c (Front.tupTy ts) x = .ok t →
       ((∃ v, t.e = .var v) → BodyExpr.Frame c.st b Γ c → Overrides Γ c k d a m fs gs) ∧
       ((∀ v, t.e ≠ .var v) →
@@ -235,8 +230,8 @@ theorem rhsSpread {mark}
     (sites : Sites c d b (.mk (.struct p args gs (some x)) s) w z)
     (seen : Scanned 1000 (scanCx c) n (.value (.mk (.struct p args gs (some x)) s)))
     (layout : lay st layDepth v.ty = some σ)
-    (reads : PredicateSources act c d b (.mk (.struct p args gs (some x)) s) w)
-    (work : SpreadInputs act Γ { c with met := mark } (n-charge c s-2) (d-4) b p args gs x s w σ) :
+    (reads : RowSources c d b (.mk (.struct p args gs (some x)) s) w)
+    (work : SpreadInputs Γ { c with met := mark } (n-charge c s-2) (d-4) b p args gs x s w σ) :
     ∃ a, tr (n-charge c s) .empty Γ { c with met := mark }
       (.mk (.struct p args gs (some x)) s) = .ok ⟨σ,a⟩ := by
   obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
@@ -279,10 +274,10 @@ theorem rhsSpread {mark}
           have typed : Families.Records.Layout c s id name fs ts :=
             ⟨plain,found,mappedTy,kept,mapped⟩
           obtain ⟨k,rfl,scan⟩ := BodyRecords.structBudget typed seen
-          obtain ⟨base,sources,fields⟩ := work last start decl rows scan kept rfl mapped
+          obtain ⟨base,fields⟩ := work last start decl rows scan kept rfl mapped
           have names := (published.record kept).names
-          have shorts : ShortSources b c fs gs := shortSources (fun step =>
-            reads step rfl rfl body (.record start decl (.update child)) rows scan) sources
+          have shorts : ShortSources b c fs gs :=
+            reads rfl rfl body (.record start decl (.update child)) rows scan
           have checked := caller.transport (BodyExpr.recordPreserves body ⟨y,child⟩)
           obtain ⟨t,term⟩ := baseTerm (k := k) checked child baseSlot (scan.2 _ rfl) intrinsic base
           obtain ⟨direct,bound⟩ := fields t term
@@ -369,14 +364,14 @@ theorem namedTerm {cs j}
 
 /-- A direct struct or named variant supplies a complete row. Keep the
 actual owner, prefix and checker exit for every written occurrence. -/
-def Inputs (act : Bool) (Γ : TyEnv) (c : Cx) (k d : Nat) (b : St) (p : _root_.Surface.Path)
+def Inputs (Γ : TyEnv) (c : Cx) (k d : Nat) (b : St) (p : _root_.Surface.Path)
     (args : List _root_.Surface.TypeExpr) (gs : Entries) (s : Span) (w : Option Check.Ty) : Prop :=
   ∀ {id a m mid fs ts}, fs ≠ [] →
     (Check.exprBodyAt (d+2) (.mk (.struct p args gs none) s) w).run b = .ok ({ty := .def_ id},mid) →
     BodyRecords.FieldRoute d b p args gs w id none fs a m mid →
     RowChecks d fs a gs m → BodyRecords.CompleteRow fs gs → RecordScan 999 k c fs gs none →
     (fs.map (·.name)).Nodup → fs.mapM (c.lay ·.ty) = .ok ts →
-    (act = true → ¬ AllExplicit gs → ShortSources b c fs gs) ∧ Overrides Γ c k d a m fs gs
+    Overrides Γ c k d a m fs gs
 
 theorem directFields {a m mid : St}
     (body : (Check.exprBodyAt (d+2) (.mk (.struct p args gs none) s) w).run b =
@@ -385,16 +380,16 @@ theorem directFields {a m mid : St}
     (rows : RowChecks d fs a gs m) (full : BodyRecords.CompleteRow fs gs)
     (scan : RecordScan 999 k c fs gs none)
     (scope : BodyEntry.Scope b Γ c)
-    (reads : PredicateSources act c (d+4) b (.mk (.struct p args gs none) s) w)
-    (work : Inputs act Γ c k d b p args gs s w)
+    (reads : RowSources c (d+4) b (.mk (.struct p args gs none) s) w)
+    (work : Inputs Γ c k d b p args gs s w)
     (names : (fs.map (·.name)).Nodup) (mapped : fs.mapM (c.lay ·.ty) = .ok ts) :
     Written Γ c (k+1) fs ts gs none := by
   cases fs with
   | nil => cases mapped; exact writtenEmpty
   | cons =>
-    obtain ⟨sources,children⟩ := work (by simp) body route rows full scan names mapped
+    have children := work (by simp) body route rows full scan names mapped
     exact overrides (id := id) (term := none) scan mapped rows (.whole full) rfl
-      scope names (shortSources (fun step => reads step rfl rfl body route rows scan) sources) children
+      scope names (reads rfl rfl body route rows scan) children
 
 theorem rhsStruct {mark}
     (published : BodyRecords.PublishedRows c.st.types)
@@ -404,8 +399,8 @@ theorem rhsStruct {mark}
     (sites : Sites c d b (.mk (.struct p args gs none) s) w z)
     (seen : Scanned 1000 (scanCx c) n (.value (.mk (.struct p args gs none) s)))
     (read : BodyExpr.NumericRead c s σ)
-    (reads : PredicateSources act c d b (.mk (.struct p args gs none) s) w)
-    (work : Inputs act Γ { c with met := mark } (n-charge c s-2) (d-4) b p args gs s w) :
+    (reads : RowSources c d b (.mk (.struct p args gs none) s) w)
+    (work : Inputs Γ { c with met := mark } (n-charge c s-2) (d-4) b p args gs s w) :
     ∃ a, tr (n-charge c s) .empty Γ { c with met := mark }
       (.mk (.struct p args gs none) s) = .ok ⟨σ,a⟩ := by
   obtain ⟨id,name,hit,layout,kind⟩ := shape tables.visible seen read

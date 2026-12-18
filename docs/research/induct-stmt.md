@@ -766,13 +766,15 @@ the sum. The gate checks a nullary first tag, a second tag with fields
 written in reverse order and rejection of an empty row for the second
 tag.
 
-`predicateSources` reconstructs a records `Visit` at the statement
-budget using the annotation exit and both recording wrappers. For
-predicate lets, `Visit.shortSource` then supplies each shorthand in the
-checked row, including a nullary constructor inside a named payload.
-The gate evaluates that nested injection. Action lets still need
-shorthand agreement after the negative action probe. Recursive base
-and field translations remain open.
+`rowSources` reconstructs a records `Visit` for predicate lets using
+the annotation exit and both recording wrappers. `Visit.shortSource`
+then supplies each shorthand in the checked row. For action lets,
+[`Short.sources`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtShort.lean)
+uses the state after the negative probe and the field's actual position
+in the checker run. `Short.actionLocals` excludes extra locals across
+guards and earlier bindings. The gate evaluates a nested nullary
+constructor and repeats the action let with a local shadowing that
+constructor. Recursive base and explicit field translations remain open.
 
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays

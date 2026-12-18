@@ -1533,6 +1533,30 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
   checkTyped (choice "B" [(⟨"D",2287,2288⟩,none),first]) none
     (.inr (.pair (.inr (.bool false)) (.bool false))) (start := shortChoice)
   IO.println "Checked a nullary constructor shorthand inside a named payload"
+  let rhs := choice "B" [(⟨"D",2287,2288⟩,none),first]
+  let .ok (_,shadow) := (Check.bind "D" (.def_ 1)).run shortChoice
+    | throw <| IO.userError "could not shadow the nullary tag"
+  for (input,localD) in [(shortChoice,false),(shadow,true)] do
+    let .ok (none,_) := (Check.actionCallAt 32 rhs).run input
+      | throw <| IO.userError "named payload took the action dispatch branch"
+    let .ok ((),post) := (Check.stepStmtAt 33 (.let_ (pat "result" ⟨2272,2278⟩) none rhs
+        ⟨2268,2307⟩)).run input
+      | throw <| IO.userError "action let with a shorthand failed to check"
+    let root := Cx.forCall post 0 "test" "test"
+    let cx := if localD then root.bind "D" else root
+    let env : TypedTLA.TyEnv := fun _ => none
+    let env := if localD then env.extend (cx.name "D") (Front.sumTy [.bool,.bool]) else env
+    let .ok () := BodyLimits.Failure.visit 1000
+        ⟨BodyStmt.scanCx cx,Thunk.mk fun _ => some input⟩ 16 (.value rhs)
+      | throw <| IO.userError "action shorthand failed to scan"
+    let .ok t := tr 16 .empty env cx rhs
+      | throw <| IO.userError "action shorthand failed to translate"
+    let val := fun y => if localD && y == cx.name "D" then some (TypedTLA.Val.inl (.bool false)) else none
+    let .ok (.inr (.pair tag (.bool false))) := TypedTLA.evalM elabCfg .empty val t.tm.e
+      | throw <| IO.userError "action shorthand lost its named payload"
+    unless tag == (if localD then .inl (.bool false) else .inr (.bool false)) do
+      throw <| IO.userError "action shorthand selected the wrong source"
+  IO.println "Checked an action let with a free tag and a shadowing shorthand local"
   let swap := _root_.Surface.Pattern.mk (.named ctorPath
     [(⟨"p",1803,1804⟩,none),(⟨"flag",1806,1810⟩,none)] false) ⟨1800,1811⟩
   let rows := [_root_.Surface.Arm.mk swap (read "p" ⟨1816,1817⟩) ⟨1800,1817⟩]
@@ -1780,7 +1804,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Braces.unmarked, ``BodyStmt.Braces.overrides,
   ``BodyStmt.Braces.intrinsic, ``BodyStmt.Braces.directFields,
   ``BodyStmt.Braces.namedRead, ``BodyStmt.Braces.namedTerm,
-  ``BodyStmt.Braces.predicateSources,
+  ``BodyStmt.Braces.rowSources,
+  ``BodyStmt.Braces.Short.sources, ``BodyStmt.Braces.Short.actionLocals,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

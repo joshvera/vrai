@@ -73,13 +73,13 @@ theorem rhsMeet {k : ExprKind} (fresh : c.met = none)
 /-- For a matching conversion, the only recursive translation is the
 marked child. If the recorded target has a different layout, the
 shared checker rules must exclude an incompatible writer. -/
-def RhsWork (act : Bool) (n : Nat) (Γ : TyEnv) (c : Cx) (d : Nat) (z : St) (e : SExpr)
+def RhsWork (n : Nat) (Γ : TyEnv) (c : Cx) (d : Nat) (z : St) (e : SExpr)
     (w : Option Check.Ty) (σ : Ty) : Prop :=
   match c.wantAtRec c.unit e.sp with
-  | none => ¬ RhsLeaf e → ¬ EmptyRhs e.k → RhsRaw act n Γ c c.met d z e w σ
+  | none => ¬ RhsLeaf e → ¬ EmptyRhs e.k → RhsRaw n Γ c c.met d z e w σ
   | some dst =>
     lay c.st layDepth dst = some σ → ¬ RhsLeaf e → ¬ EmptyRhs e.k →
-      RhsRaw act (n-1) Γ c (some (c.unit,e.sp.lo,e.sp.hi)) d z e w σ
+      RhsRaw (n-1) Γ c (some (c.unit,e.sp.lo,e.sp.hi)) d z e w σ
 
 theorem rhsValue {e : SExpr} {z u : St} {v w}
     {rs : RequestRoots st} {act p ann sp xs tail j}
@@ -90,7 +90,7 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
     (frame : BodyExpr.Frame st z Γ c) (slot : TypeWrite.Survives c u e.sp)
     (seen : BodyLimits.Scanned 1000 (scanCx c) n (.value e))
     (layout : lay st layDepth v.ty = some σ)
-    (budget : n ≤ j) (work : RhsWork act n Γ c d z e w σ) :
+    (budget : n ≤ j) (work : RhsWork n Γ c d z e w σ) :
     ∃ a, tr n .empty Γ c e = .ok ⟨σ,a⟩ := by
   obtain ⟨_,_,hc⟩ := here.checked
   obtain ⟨history⟩ := BodyHistory.checkedHistory hc
@@ -113,7 +113,8 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
   have published : BodyRecords.PublishedRows c.st.types := by
     rw [frame.finalState]
     exact BodyRecords.checkedPublications history
-  have reads := Braces.predicateSources selected here start run frame seen layout
+  have reads : Braces.RowSources c d z e w :=
+    Braces.rowSources selected here start run frame seen layout
   have sides := Want.outside selected here start run
   have sep := Want.separated selected here start run
   have read := rhsNumericRead run frame slot layout
