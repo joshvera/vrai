@@ -55,10 +55,17 @@ theorem unpackedGetterSelf {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {s p : Span}
     .selfValue plain
   exact GetterInline.Tail.retry (leaf.tail [(key,.int,.int)])
 
-open Surface in
-theorem nestedBindingOperand (b : Check.St) (s p q r t : Span) :
-    BindingOperand b (.mk (.block (.mk [] (.mk (.block (.mk [] (.mk .selfValue s) p)) q) r)) t) :=
+open Surface Pipeline.Surface.Tr in
+theorem nestedBindingOperand (c : Cx) (b : Check.St) (s p q r t : Span) :
+    BindingOperand c b (.mk (.block (.mk [] (.mk (.block (.mk [] (.mk .selfValue s) p)) q) r)) t) :=
   .block rfl (.block rfl (.direct .self))
+
+open Surface Pipeline.Surface.Tr in
+theorem storedBindingOperand (c : Cx) (b : Check.St) (s p q r t : Span) (f g : Ident)
+    (first : c.resAtRec c.unit f.span = none) (second : c.resAtRec c.unit g.span = none) :
+    BindingOperand c b (.mk (.field
+      (.mk (.block (.mk [] (.mk (.field (.mk .selfValue s) f) p) q)) r) g) t) :=
+  .stored (.block rfl (.stored (.direct .self) first)) second
 
 -- A singleton can retain a narrower binding. Both projections of
 -- the pair create terms at their selected types.
@@ -660,6 +667,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``GetterInline.bindingType.mismatch,
     ``GetterInline.bindingType.field,
     ``widenedGetterFields,
+    ``BindingOperand.fromExpected,
+    ``storedBindingOperand,
     ``BindingOperand.precise,
     ``nestedBindingOperand,
     ``BodyUse.getterBinding,

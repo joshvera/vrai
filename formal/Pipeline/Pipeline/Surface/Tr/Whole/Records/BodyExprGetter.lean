@@ -495,13 +495,43 @@ theorem GetterInline.bindingType.field {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty}
 
 /-- Empty blocks retain their tail term. A lexical path must be
 checked at the innermost entry, after all enclosing scope pushes. -/
-inductive BindingOperand : St → SExpr → Prop where
-  | direct {b : St} {x : SExpr} (read : BodyRecords.DirectOperand b x) : BindingOperand b x
+inductive BindingOperand (c : Cx) : St → SExpr → Prop where
+  | direct {b : St} {x : SExpr} (read : BodyRecords.DirectOperand b x) : BindingOperand c b x
   | block {b u : St} {x : SExpr} {p s : Span} (enter : Check.enter.run b = .ok ((),u))
-      (tail : BindingOperand u x) : BindingOperand b (.mk (.block (.mk [] x p)) s)
+      (tail : BindingOperand c u x) : BindingOperand c b (.mk (.block (.mk [] x p)) s)
+  | stored {b : St} {x : SExpr} {f : Ident} {s : Span}
+      (base : BindingOperand c b x) (absent : c.resAtRec c.unit f.span = none) :
+      BindingOperand c b (.mk (.field x f) s)
+
+/-- These receivers never take a literal shortcut in trAt. Success
+therefore returns exactly the term produced at the preceding fuel. -/
+theorem BindingOperand.fromExpected {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty} {recv : Tm Φ Γ ρ}
+    (shape : BindingOperand c b x) (ok : trAt (n+1) Φ Γ c ρ x = .ok recv) :
+    tr n Φ Γ c x = .ok ⟨ρ,recv⟩ := by
+  have eq : trAt (n+1) Φ Γ c ρ x =
+      (tr n Φ Γ c x >>= fun t => t.at ρ "an expression") := by
+    rw [trAt]
+    all_goals
+      cases shape with
+      | direct read => cases read <;> simp
+      | block | stored => simp
+  rw [eq] at ok
+  cases run : tr n Φ Γ c x with
+  | error => rw [run] at ok; contradiction
+  | ok term =>
+    obtain ⟨σ,u⟩ := term
+    rw [run] at ok
+    change u.at? ρ _ = _ at ok
+    unfold Tm.at? at ok
+    split at ok
+    · rename_i same
+      subst σ
+      cases ok
+      rfl
+    · contradiction
 
 theorem BindingOperand.precise {g model j} {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty} {recv : Tm Φ Γ ρ}
-    (shape : BindingOperand b x)
+    (shape : BindingOperand c b x)
     (checked : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
     (facts : VisitFacts b st c.unit)
@@ -510,7 +540,7 @@ theorem BindingOperand.precise {g model j} {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty}
     (ty : y.ty = .def_ id) (later : Pass.During a st)
     (scan : BodyLimits.Scanned j c n (.value x))
     (translated : tr n Φ Γ c x = .ok ⟨ρ,recv⟩) : GetterInline.bindingType recv = ρ := by
-  induction shape generalizing d y a j n with
+  induction shape generalizing d y a j n id ρ with
   | @direct b x read =>
     have plain := edge.nominalPlain checked selected frame run ty scan
     cases read with
@@ -534,6 +564,23 @@ theorem BindingOperand.precise {g model j} {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty}
         ((BodyRecords.bodyInterval trace).trans later) site note clean
       obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
       exact GetterInline.bindingType.localPath plain found translated
+  | @stored b x f s base absent ih =>
+    have plain := edge.nominalPlain checked selected frame run ty scan
+    obtain ⟨_,_,_,_,m,ts,idx,_,next,child,owner,post,cost,seen,_,_,_,project⟩ :=
+      edge.storedReplay .free absent checked selected frame facts run later scan
+    change c.wantAtRec c.unit s = none at plain
+    simp only [BodyLimits.Failure.charge,plain,Option.isSome_none,Bool.false_eq_true,
+      ↓reduceIte,Nat.sub_zero] at cost
+    rw [cost,project Φ c.met m (.inl plain)] at translated
+    change (trAt (m+1) Φ Γ c (Front.tupTy ts) x >>= Tm.field ts idx) = _ at translated
+    cases ok : trAt (m+1) Φ Γ c (Front.tupTy ts) x with
+    | error => rw [ok] at translated; contradiction
+    | ok term =>
+      rw [ok] at translated
+      change Tm.field ts idx term = _ at translated
+      apply GetterInline.bindingType.field translated
+      intro _
+      exact ih frame facts next child owner post seen (base.fromExpected ok)
   | @block b u x p s enter _ ih =>
     have plain := edge.nominalPlain checked selected frame run ty scan
     obtain ⟨h,r,m,rfl,trace⟩ := traceExpr run
@@ -648,7 +695,7 @@ theorem GetterSite.inlineTerm {Φ : FnTyEnv} {Γ : TyEnv} {ρ τ : Ty} {fn home 
     (path : ValuePath rs c (i+2) b e hint k) (selected : BodyLimits.roots st = .ok rs)
     (finalState : c.st = st)
     (layout : Front.lay st Front.layDepth v.ty = some τ) (recv : Tm Φ Γ ρ)
-    (binding : BindingOperand b x → GetterInline.bindingType recv = ρ)
+    (binding : BindingOperand c b x → GetterInline.bindingType recv = ρ)
     (retry : ∀ j, BodyLimits.Scanned j c (n-1) (.value x) →
       (¬ ReplayOperand b c x →
         ∃ u, tr (n-1) (Φ.extend key ρ τ) Γ c x = .ok ⟨ρ,u⟩) →
@@ -671,7 +718,7 @@ theorem GetterSite.inlineTerm {Φ : FnTyEnv} {Γ : TyEnv} {ρ τ : Ty} {fn home 
           (BodyLimits.Failure.callScope (if home != c.unit then {c with stack := [], recs := []} else c)
             key fn home) (n-2) (.block false fn.body) = .ok () →
         ¬ GetterInline.LeafBody a (GetterInline.bindingType recv) fn.body τ →
-        (GetterInline.LeafBody a ρ fn.body τ → ¬ BindingOperand b x ∧
+        (GetterInline.LeafBody a ρ fn.body τ → ¬ BindingOperand c b x ∧
           ∃ v σ, recv.e = .var v ∧ Γ v = some σ ∧ TypedTLA.Subtype σ ρ ∧ σ ≠ ρ) →
         (GetterInline.once (n-2) c a recv fn.body = .error (recErr key) ∧ done) ∨
           GetterInline.BodyTerm (n-2) a recv fn.body τ)) :
@@ -883,7 +930,7 @@ theorem BodyUse.getterBinding {Φ : FnTyEnv} {Γ : TyEnv} {result out j parent}
     (site : GetterSite c d b x f v z n id key ρ)
     (scan : BodyLimits.Scanned j c n (.value x))
     (translated : tr n Φ Γ c x = .ok ⟨ρ,recv⟩)
-    (shape : BindingOperand b x) : GetterInline.bindingType recv = ρ := by
+    (shape : BindingOperand c b x) : GetterInline.bindingType recv = ρ := by
   obtain ⟨y,a,child,ty,note⟩ := site.child
   obtain ⟨_,_,checked⟩ := here.path.checkedModel
   have post := ((Pass.Safe.noteRes _ _).progress (b := true) note).during

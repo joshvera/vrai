@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 321
+# F0019 expression induction, #440 checkpoint 322
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,21 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 322, exact getter bindings through stored reads
+
+`BindingOperand.stored` uses the same field-span absence as
+`ReplayOperand.stored`. The induction applies `Enclosed.storedReplay`
+and recovers the checked base at its own fuel. A nominal result
+excludes a conversion at this projection. `fromExpected` rules out
+literal shortcuts and inverts the successful type check on the base.
+A singleton then uses the induction hypothesis. A larger layout
+gets precision from its projection term.
+
+The control nests two stored reads around an empty block. The
+gate verifies 1,088 expression axiom reports. The 14 named
+obligations still include `derivedField` for other receivers,
+other body shapes and retries requested inside a body.
 
 ### Checkpoint 321, recover the stored projection from a visit
 
