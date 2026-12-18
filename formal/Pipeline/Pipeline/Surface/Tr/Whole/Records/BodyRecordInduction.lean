@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordOrdinary
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordPublication
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordConversion
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordExplicit
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
@@ -327,6 +327,16 @@ theorem ExplicitSite.computedVisit {f g x spread} {σ : Ty} {j k : Nat}
   exact ⟨i,u,r,q,v,z,rfl,sub.checked,sub.clear,path,sub.baseFrame τ,sub.finalState,
     scannedValueSite same ((job _ _ _).mpr scan),sub.body,sub.recorded,sub.effective,sub.layout⟩
 
+/-- The checked history supplies every final struct row, including
+Self and both inferred and explicit specializations. -/
+theorem Visit.publications
+    (here : Visit rs d b e w raw mid result after fuel Γ c τ) :
+    PublishedRows c.st.types := by
+  obtain ⟨_,_,checked⟩ := here.checked
+  obtain ⟨history⟩ := BodyHistory.checkedHistory checked
+  rw [here.finalState]
+  exact checkedPublications history
+
 /-- Once the checker and the translator agree on field declarations,
 the smaller induction supplies every written field, independent of
 the result of translating the base. -/
@@ -338,10 +348,11 @@ theorem Visit.indexedFields
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
     (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
     (decl : a.types[id]!.kind = .struct fs) (rows : RowChecks d fs a gs m)
-    (finish : RowFinish d id fs gs m base mid) (names : (fs.map (·.name)).Nodup) :
+    (finish : RowFinish d id fs gs m base mid) :
     IndexedRow d (depth-1) (n-2) id Φ Γ c τ a m mid fs gs base := by
   obtain ⟨_,_,eq,layout,_⟩ := here.structLayout selected plain ty decl rows finish
   obtain ⟨k,rfl,_⟩ := structBudget layout scan
+  have names := (here.publications layout.decl).names
   have ordinary : OtherFields d (depth-1) k Φ Γ c a m fs gs := by
     intro f g x e σ site lay
     refine here.otherFields selected ty start decl finish names rfl ?_ site lay
@@ -420,26 +431,21 @@ theorem scannedLocalSpread {spread : SExpr}
       names locals run nonvar (closeComputed here plain fits smaller ty start decl rows check
         layout.lay run nonvar (computed nonvar))
 
-/-- Explicit rows need no name hypotheses. With local abbreviations,
-distinct declarations identify the checked expectation for each
-shorthand path, independently of the presence of a spread. -/
+/-- Only supplied shorthand fields need a local path. -/
 def DirectRow (b : St) (fs : List Check.Field) (gs : Entries) : Prop :=
   AllExplicit gs ∨
-    ((fs.map (·.name)).Nodup ∧
-      ∀ {f : Check.Field} {x}, f ∈ fs →
-        gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f)
+    ∀ {f : Check.Field} {x}, f ∈ fs →
+      gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f
 
 /-- Direct rows consume smaller values. Other shorthands and named
 payloads retain the actual constructor choice and final checker state. -/
-structure StructInputs (d depth n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty)
+structure StructInputs (d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty)
     (b : St) (p : _root_.Surface.Path) (args : List TypeExpr) (gs : Entries)
     (base : Option SExpr) (s : Span) (w : Option Check.Ty) (raw : V) (mid : St) : Prop where
   record : ∀ {a id fs m}, raw = {ty := .def_ id} → RowStart d p args b a →
     a.types[id]!.kind = .struct fs → RowChecks d fs a gs m → RowFinish d id fs gs m base mid →
     (gs.map (·.1.text)).Nodup → a.body = b.body → a.within = b.within →
-    (DirectRow b fs gs →
-      IndexedRow d (depth-1) (n-2) id Φ Γ c τ a m mid fs gs base) ∧
-    (¬DirectRow b fs gs → BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ)
+    ¬DirectRow b fs gs → BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ
   variant : ∀ {a t i u cs m}, base = none → raw = {ty := t} → RowStart d p args b a →
     (Check.resolveCtorAt d p w).run a = .ok (some (t,i),u) →
     (Check.variantCtors t).run u = .ok (cs,u) → RowChecks d (cs.getD [])[i]!.fields u gs m →
@@ -453,7 +459,7 @@ theorem scannedStruct
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
     (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s)))
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
-    (inputs : StructInputs d depth n Φ Γ c τ b p args gs base s w raw mid) :
+    (inputs : StructInputs d n Φ Γ c τ b p args gs base s w raw mid) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ := by
   have run := here.body
   rw [Check.exprBodyAt.eq_def] at run
@@ -461,11 +467,10 @@ theorem scannedStruct
   obtain ⟨construction,unique⟩ := structChecks run
   cases construction with
   | @record a id fs m _ _ start decl rows finish =>
-    obtain ⟨fields,short⟩ := inputs.record rfl start decl rows finish unique start.scope.1 start.scope.2
     by_cases direct : DirectRow b fs gs
-    case neg => exact short direct
-    have supplied := fields direct
-    rcases direct with explicit | ⟨names,locals⟩
+    case neg => exact inputs.record rfl start decl rows finish unique start.scope.1 start.scope.2 direct
+    have supplied := here.indexedFields selected plain fits scan smaller rfl start decl rows finish
+    rcases direct with explicit | locals
     · refine scannedExplicit here selected plain scan rfl start decl rows finish explicit ?_
       intro _ _
       have close := closeWritten (depth := depth-1) here plain fits smaller rfl start decl finish
@@ -485,6 +490,8 @@ theorem scannedStruct
         have lay : c.lay (.def_ id) = .ok τ := by rw [eq]; exact layout.lay
         exact closeComputed here plain (by omega : n-2+2 ≤ fuel) smaller rfl start decl rows
           check lay run nonvar (computed nonvar) site fieldLayout
+    obtain ⟨_,_,_,layout,_⟩ := here.structLayout selected plain rfl decl rows finish
+    have names := (here.publications layout.decl).names
     cases finish with
     | whole full =>
       exact scannedLocalRow here selected plain fits scan smaller rfl start decl rows
@@ -531,111 +538,24 @@ theorem Visit.registeredNames {name key}
   rw [here.finalState] at row same
   exact ordinaryNames history (key := key) (by rwa [same]) row
 
-/-- Ordinary and freshly instantiated updates get distinct names from
-the checker. Only a reused row needs earlier publication evidence. -/
-theorem Visit.updateNames {spread : SExpr} {name}
-    (here : Visit rs (d+2) b (.mk (.struct p args gs (some spread)) s)
-      w raw mid result after fuel Γ c τ)
-    (selected : BodyLimits.roots st = .ok rs) (tag : raw.ty = .def_ id)
-    (row : c.st.types[id]? = some ⟨name,.struct fs⟩)
-    (reuse : ReusedRow d b p args w id c.st →
-      (∀ key, b.names.get? key ≠ some (.def_ id)) → FieldOrigin c.st id) :
-    (fs.map (·.name)).Nodup := by
-  have run := here.body
-  rw [Check.exprBodyAt.eq_def] at run
-  dsimp only [Expr.k] at run
-  rcases updateSource run tag with ⟨key,hit⟩ | fresh | old
-  · exact here.registeredNames selected hit row
-  · exact (fresh.later (here.tables selected)).names (by rw [getElem!_def,row])
-  · by_cases registered : ∃ key, b.names.get? key = some (.def_ id)
-    · exact here.registeredNames selected registered.choose_spec row
-    have finalRow : ReusedRow d b p args w id c.st := by
-      cases old with
-      | owner path self => exact .owner path self
-      | inferred head empty want hit => exact .inferred head empty want hit
-      | cached head written inst lower hit later =>
-        exact .cached head written inst lower hit (later.trans (here.tables selected))
-    exact (reuse finalRow (fun k h => registered ⟨k,h⟩)).names (by rw [getElem!_def,row])
-
-/-- The final declaration is the one used to lay out the update.
-Its publication supplies uniqueness even if the checker allocated
-additional rows while checking the overrides or the base. -/
+/-- A spread excludes the constructor branch. The only additional
+input for mixed updates is the interpretation of shorthand paths. -/
 theorem Visit.updateInputs {spread : SExpr}
     (here : Visit rs (d+2) b (.mk (.struct p args gs (some spread)) s)
       w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs)
-    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
-    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs (some spread)) s)))
-    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
-    (origin : ∀ {id}, raw.ty = .def_ id → ReusedRow d b p args w id c.st →
-      (∀ key, b.names.get? key ≠ some (.def_ id)) → FieldOrigin c.st id)
+    (plain : c.wantAtRec c.unit s = none)
     (locals : ∀ {id name fs}, raw.ty = .def_ id →
       c.st.types[id]? = some ⟨name,.struct fs⟩ → ∀ {f : Check.Field} {x}, f ∈ fs →
         gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
-    StructInputs d depth n Φ Γ c τ b p args gs (some spread) s w raw mid := by
+    StructInputs d n Φ Γ c τ b p args gs (some spread) s w raw mid := by
   constructor
-  · intro a id fs m ty start decl rows finish _ _ _
+  · intro a id fs m ty start decl rows finish _ _ _ bad
     have tag : raw.ty = .def_ id := congrArg Check.V.ty ty
     obtain ⟨_,_,_,layout,_⟩ := here.structLayout selected plain tag decl rows finish
-    have names : (fs.map (·.name)).Nodup :=
-      here.updateNames selected tag layout.decl (origin tag)
-    exact ⟨fun _ => here.indexedFields selected plain fits scan smaller tag start decl
-      rows finish names,fun bad => False.elim (bad (.inr ⟨names,locals tag layout.decl⟩))⟩
+    exact (bad (.inr (locals tag layout.decl))).elim
   · intro _ _ _ _ _ _ absent
     contradiction
-
-/-- An ordinary update can appear inside an impl or in a unit with
-generic structs. Only the spelling and scoped lookup of this head
-matter for excluding reuse. -/
-theorem Visit.ordinaryUpdateInputs {spread : SExpr}
-    (here : Visit rs (d+2) b (.mk (.struct p args gs (some spread)) s)
-      w raw mid result after fuel Γ c τ)
-    (selected : BodyLimits.roots st = .ok rs)
-    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
-    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs (some spread)) s)))
-    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
-    (named : ¬ SelfHead p) (ordinary : ∀ key, ¬ GenericHead b p key)
-    (locals : ∀ {id name fs}, raw.ty = .def_ id →
-      c.st.types[id]? = some ⟨name,.struct fs⟩ → ∀ {f : Check.Field} {x}, f ∈ fs →
-        gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
-    StructInputs d depth n Φ Γ c τ b p args gs (some spread) s w raw mid := by
-  refine here.updateInputs selected plain fits scan smaller ?_ locals
-  intro id _ reuse _
-  cases reuse with
-  | owner path _ => exact (named path).elim
-  | inferred generic _ _ _ | cached generic _ _ _ _ _ => exact (ordinary _ generic).elim
-
-/-- The only publication evidence for a named generic update is
-for an inferred origin or a hit in the actual argument cache. -/
-theorem Visit.genericUpdateInputs {spread : SExpr}
-    (here : Visit rs (d+2) b (.mk (.struct p args gs (some spread)) s)
-      w raw mid result after fuel Γ c τ)
-    (selected : BodyLimits.roots st = .ok rs)
-    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
-    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs (some spread)) s)))
-    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
-    (named : ¬ SelfHead p)
-    (inferred : ∀ {id key tys}, raw.ty = .def_ id → GenericHead b p key →
-      args.isEmpty = true → w = some (.def_ id) →
-      c.st.monoOrigin.get? id = some (key,tys) → FieldOrigin c.st id)
-    (cached : ∀ {id key tys m}, raw.ty = .def_ id → GenericHead b p key →
-      args.isEmpty = false →
-      (Check.instGenericAt d key args p.span).run b = .ok (.def_ id,m) →
-      (args.mapM (Check.tyAt (d-1))).run b = .ok (tys,m) →
-      m.monoTypes.lookup (key,tys) = some (.def_ id) → FieldOrigin m id)
-    (locals : ∀ {id name fs}, raw.ty = .def_ id →
-      c.st.types[id]? = some ⟨name,.struct fs⟩ → ∀ {f : Check.Field} {x}, f ∈ fs →
-        gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
-    StructInputs d depth n Φ Γ c τ b p args gs (some spread) s w raw mid := by
-  refine here.updateInputs selected plain fits scan smaller ?_ locals
-  intro id tag reuse _
-  cases reuse with
-  | owner path _ => exact (named path).elim
-  | inferred head empty want source =>
-    obtain ⟨_,origin⟩ := here.expectedOrigin selected want source
-    exact inferred tag head empty want origin
-  | cached head written inst lower hit later =>
-    exact (cached tag head written inst lower hit).later later
 
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
@@ -652,7 +572,7 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
     Visit rs (d+2) b (.mk (.struct p args gs base) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s)) →
     c.wantAtRec c.unit s = none → SmallerValues rs Φ Γ c (d+1) →
-    StructInputs d depth n Φ Γ c τ b p args gs base s w r m
+    StructInputs d n Φ Γ c τ b p args gs base s w r m
   derived : ∀ {Γ c d b e field s w r m v z f τ depth n id key σ},
     Visit rs (d+1) b (.mk (.field e field) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.field e field) s)) → c.wantAtRec c.unit s = none →

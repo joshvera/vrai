@@ -1137,18 +1137,15 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
       (.value (.mk (.struct p args gs none) s)))
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
-    (shorthand : ∀ x e, (x,some e) ∉ gs)
     (direct : ∀ {a id fs}, raw = {ty := .def_ id} → RowStart d p args b a →
-      a.types[id]!.kind = .struct fs → (fs.map (·.name)).Nodup ∧ ∀ f ∈ fs, LocalShort b f)
+      a.types[id]!.kind = .struct fs → ∀ f ∈ fs, LocalShort b f)
     (noCtor : ∀ {a t i u}, RowStart d p args b a →
       (Check.resolveCtorAt d p w).run a ≠ .ok (some (t,i),u)) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs none) s) τ := by
   refine scannedStruct here selected plain fits scan smaller ⟨?_,?_⟩
   · intro a id fs m ty start decl _ _ _ _ _
-    obtain ⟨names,locals⟩ := direct ty start decl
-    refine ⟨?_,fun bad => False.elim (bad (.inr ⟨names,fun mem _ => locals _ mem⟩))⟩
-    intro _ f g x e σ site
-    exact False.elim (shorthand x e (List.mem_of_find?_eq_some site.found))
+    intro bad
+    exact (bad (.inr fun mem _ => direct ty start decl _ mem)).elim
   · intro a t i u cs m _ _ start ctor
     exact False.elim (noCtor start ctor)
 
@@ -1231,68 +1228,18 @@ example {b a m mid : Check.St} {d depth k id : Nat} {c : Cx}
   obtain ⟨v,t,eq,plain⟩ := bits x y (List.mem_of_find?_eq_some site.found)
   exact False.elim (pending v t eq plain (congrArg Check.Field.ty (site.sameDeclaration names)))
 
--- A named generic update consumes the two recorded publication
--- cases along with the same value induction and shorthand checks.
-example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
-    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
-    {d depth n fuel : Nat} {raw result : Check.V} {p args s w gs spread}
-    (selected : BodyLimits.roots st = .ok rs)
-    (here : Visit rs (d+2) b (.mk (.struct p args gs (some spread)) s)
-      w raw mid result after fuel Γ c τ)
-    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
-      (.value (.mk (.struct p args gs (some spread)) s)))
-    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
-    (named : ¬ SelfHead p)
-    (inferred : ∀ {id key tys}, raw.ty = .def_ id → GenericHead b p key →
-      args.isEmpty = true → w = some (.def_ id) →
-      c.st.monoOrigin.get? id = some (key,tys) → FieldOrigin c.st id)
-    (cached : ∀ {id key tys m}, raw.ty = .def_ id → GenericHead b p key →
-      args.isEmpty = false →
-      (Check.instGenericAt d key args p.span).run b = .ok (.def_ id,m) →
-      (args.mapM (Check.tyAt (d-1))).run b = .ok (tys,m) →
-      m.monoTypes.lookup (key,tys) = some (.def_ id) → FieldOrigin m id)
-    (locals : ∀ {id name fs}, raw.ty = .def_ id →
-      c.st.types[id]? = some ⟨name,.struct fs⟩ → ∀ {f : Check.Field} {x}, f ∈ fs →
-        gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
-    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some spread)) s) τ :=
-  scannedStruct here selected plain fits scan smaller
-    (here.genericUpdateInputs selected plain fits scan smaller named inferred cached locals)
-
--- An impl can use Self for an ordinary owner. Other cache entries
--- are immaterial when its index has an ordinary registration.
+-- Self can refer to a cached specialization with no ordinary registration.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {Γ : TypedTLA.TyEnv} {τ : TypedTLA.Ty}
-    {d fuel : Nat} {raw result : Check.V} {pos s w gs spread id name fs key}
-    (selected : BodyLimits.roots st = .ok rs)
+    {d fuel : Nat} {raw result : Check.V} {pos s w gs spread id name fs}
     (here : Visit rs (d+2) b (.mk (.struct ⟨[⟨"Self",pos⟩],pos⟩ [] gs (some spread)) s)
       w raw mid result after fuel Γ c τ)
-    (registered : b.names.get? key = some (.def_ id))
-    (tag : raw.ty = .def_ id) (row : c.st.types[id]? = some ⟨name,.struct fs⟩) :
-    (fs.map (·.name)).Nodup := by
-  refine here.updateNames selected tag row ?_
-  exact fun _ absent => (absent key registered).elim
-
--- With no impl owner or generic structs, the recorded checker run
--- suffices for the final row, with no publication premise.
-example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
-    {Γ : TypedTLA.TyEnv} {τ : TypedTLA.Ty}
-    {d fuel : Nat} {raw result : Check.V} {p args s w gs spread id name fs}
-    (selected : BodyLimits.roots st = .ok rs)
-    (here : Visit rs (d+2) b (.mk (.struct p args gs (some spread)) s)
-      w raw mid result after fuel Γ c τ)
-    (outside : b.body.owner = none)
-    (ordinary : b.genericStructs = {})
-    (tag : raw.ty = .def_ id) (row : c.st.types[id]? = some ⟨name,.struct fs⟩) :
-    (fs.map (·.name)).Nodup := by
-  refine here.updateNames selected tag row ?_
-  intro reuse _
-  cases reuse with
-  | owner _ self => simp [outside] at self
-  | inferred generic _ _ _ | cached generic _ _ _ _ _ => simp [GenericHead,ordinary] at generic
+    (row : c.st.types[id]? = some ⟨name,.struct fs⟩) :
+    FieldPublication id fs :=
+  here.publications row
 
 -- Interleaved local shorthands and overrides, including nested Nat,
--- need no earlier publication evidence for an ordinary scoped head.
+-- need no registration, cache evidence or restriction on the head.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
     {d depth n fuel : Nat} {raw result : Check.V} {p args s w gs spread}
@@ -1303,13 +1250,12 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
       (.value (.mk (.struct p args gs (some spread)) s)))
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
-    (named : ¬ SelfHead p) (ordinary : ∀ key, ¬ GenericHead b p key)
     (locals : ∀ {id name fs}, raw.ty = .def_ id →
       c.st.types[id]? = some ⟨name,.struct fs⟩ → ∀ {f : Check.Field} {x}, f ∈ fs →
         gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some spread)) s) τ :=
   scannedStruct here selected plain fits scan smaller
-    (here.ordinaryUpdateInputs selected plain fits scan smaller named ordinary locals)
+    (here.updateInputs selected plain locals)
 
 -- The general struct case can never send an update to a variant
 -- obligation. The empty row needs no translation premises.
@@ -1326,14 +1272,8 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args [] (some e)) s) τ := by
   refine scannedStruct here selected plain fits scan smaller ⟨?_,?_⟩
   · intro a id fs m _ _ _ rows _ _ body within
-    cases rows
-    refine ⟨?_,fun bad => False.elim (bad (.inl (by simp [AllExplicit])))⟩
-    intro _ _ _ _ _ _
-    constructor
-    all_goals
-      intro _ f g x expr σ site
-      have hit := site.found
-      contradiction
+    intro bad
+    exact (bad (.inl (by simp [AllExplicit]))).elim
   · intro a t i u cs m impossible
     contradiction
 
@@ -1995,11 +1935,9 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``instStructOrigin, ``instGenericOrigin,
     ``Visit.updateInputs,
     ``DistinctPrefix.later, ``reservedNames, ``definedNames, ``ordinaryNames,
-    ``updateOwner, ``updateSource, ``Visit.updateNames,
-    ``Visit.ordinaryUpdateInputs,
+    ``updateOwner, ``updateSource, ``Visit.publications,
     ``Visit.registeredNames,
     ``Visit.expectedOrigin, ``cachedGenericState,
-    ``Visit.genericUpdateInputs,
     ``FieldPublication.names, ``PublishedRows.distinct, ``PublishedRows.push, ``PublishedRows.write, ``PublishedRows.generic,
     ``sequenceRows, ``loopRows, ``unitRows, ``sameRows, ``branchRows, ``readRows, ``pureRows, ``failRows, ``mapRows, ``checkedPublications,
     ``mappedFields, ``recordLayout, ``RowChecks.tables, ``RowFinish.tables,

@@ -1594,6 +1594,17 @@ the first use in a particular visit hits a previously allocated
 specialization. The control derives the head field's absence from
 the tail without a name registration or an allocation premise.
 
+## Checkpoint 98
+
+`Visit.publications` supplies field names at every final struct
+layout. `Visit.indexedFields` now discharges the explicit children of
+both construction and update without a uniqueness premise.
+`StructInputs.record` only asks for rows outside `DirectRow`.
+The single `Visit.updateInputs` covers ordinary, generic and `Self`
+heads, replacing the two specialized helpers and `Visit.updateNames`.
+The shorthand condition is still `LocalShort`, excluding `self`,
+nonlocal paths and destinations needing Nat conversion.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
