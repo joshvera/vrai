@@ -199,7 +199,18 @@ theorem atSuffix {mode : Mode} (slot : SlotInSuffix e u ret tail act d s ss)
           exact ⟨afterSuffix more rest (post.symm ▸ afterWrites _ saved.atNode),saved⟩
 
 
-theorem fromSlot (plain : q.start.structLets = false) (root : q.sig.action = true ∨ q.sig.result = .bool)
+/-- A pure nominal result uses the ordinary loop exactly when the
+body contains no propagating let. Actions always use the step loop. -/
+def OrdinaryLoop (q : Block) : Prop :=
+  ∀ id, q.sig.action = false → q.sig.result = .def_ id →
+    ∀ xs y sp, q.item.body = .mk xs y sp → Check.hasTryLet xs = false
+
+theorem ordinaryRoot (root : q.sig.action = true ∨ q.sig.result = .bool) :
+    OrdinaryLoop q := by
+  intro id pure nominal
+  simp [pure,nominal] at root
+
+theorem fromOrdinarySlot (plain : q.start.structLets = false) (ordinary : OrdinaryLoop q)
     (occurrence : SlotInBlock q e u) :
     Cost e.sp (bodySites q.item) 1 ∧ Local q e u := by
   obtain ⟨xs,tail,sp,b,_,_,_,body,entered,_,slot,_⟩ := occurrence
@@ -225,10 +236,15 @@ theorem fromSlot (plain : q.start.structLets = false) (root : q.sig.action = tru
   · rename_i value
     obtain ⟨_,_,block,last⟩ := bindRun run
     cases last
-    have result := root.resolve_left value
-    have ordinary : Check.fnBlock (.mk xs tail sp) q.sig.result =
-        Check.block (.mk xs tail sp) (some q.sig.result) := by rw [result]; rfl
-    rw [ordinary,Check.block,show checkDepth = (checkDepth-1)+1 from rfl,blockRun] at block
+    have loopEq : Check.fnBlock (.mk xs tail sp) q.sig.result =
+        Check.block (.mk xs tail sp) (some q.sig.result) := by
+      unfold Check.fnBlock
+      split
+      · rename_i id nominal
+        have off := ordinary id (Bool.eq_false_iff.mpr value) nominal xs tail sp body
+        simp only [Check.resultBlock,off,Bool.false_eq_true,↓reduceIte]
+      rfl
+    rw [loopEq,Check.block,show checkDepth = (checkDepth-1)+1 from rfl,blockRun] at block
     obtain ⟨_,_,enter,run,left⟩ := scopeRun block
     rw [entered] at enter
     cases enter
@@ -237,5 +253,10 @@ theorem fromSlot (plain : q.start.structLets = false) (root : q.sig.action = tru
     rw [Bool.eq_false_iff.mpr value] at slot
     obtain ⟨final,saved⟩ := atSuffix slot (valueSuffixes off loop) initial flag room
     exact ⟨(Safe.leave final left).1,saved⟩
+
+theorem fromSlot (plain : q.start.structLets = false) (root : q.sig.action = true ∨ q.sig.result = .bool)
+    (occurrence : SlotInBlock q e u) :
+    Cost e.sp (bodySites q.item) 1 ∧ Local q e u :=
+  fromOrdinarySlot plain (ordinaryRoot root) occurrence
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots

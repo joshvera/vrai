@@ -1,6 +1,6 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
-import Pipeline.Surface.Tr.Whole.Records.BodyGuardRecorded
+import Pipeline.Surface.Tr.Whole.Records.BodyCallRecorded
 
 /-! F0019, #440. Check the first failure in a selected root before
 assuming that the remaining body translates. -/
@@ -938,6 +938,42 @@ theorem predicateRhs {g : Graph} {model : String} {st : Check.St}
   · exact found
   contradiction
 
+/-- A pure helper can return a record without entering the Result loop.
+A destructuring let in that helper still gets its own RHS slot. -/
+theorem helperRhs {g : Graph} {model : String} {c : BodyLimits.ScanCx}
+    {rs : BodyLimits.RequestRoots c.st} {f : FnItem} {id : Nat}
+    {q ann s tail sp pos} {a b : Expr}
+    (hc : Check.checkModel g model true = .ok c.st)
+    (selected : BodyLimits.roots c.st = .ok rs)
+    (item : c.st.fnDefs.get? c.key = some (f,c.unit))
+    (sig : c.st.callables.get? c.key = some (.fn [.int,.int] (.def_ id)))
+    (body : f.body = .mk [.let_ q ann (.mk (.tuple [a,b]) pos) s] tail sp) :
+    ∃ t, BodyLimits.typed c pos = some t := by
+  have ev := recordedCall (c := c) (sig := ⟨[.int,.int],false,.def_ id⟩)
+    hc selected item (by rw [sig]; rfl) (fun _ _ _ => rfl) body
+  rcases RecordedSuffix.typedOrProbe (before := []) (after := []) ev selected body
+    (by intro h; contradiction) with found | ⟨bad,_⟩
+  · exact found
+  contradiction
+
+/-- The sole statement of this action is a match guard. It cannot be
+the site of a missing record, even when the scrutinee itself fails. -/
+theorem inlineGuard {g : Graph} {model : String} {c : BodyLimits.ScanCx}
+    {rs : BodyLimits.RequestRoots c.st} {f : FnItem} {params result}
+    {q rhs s tail sp i n} {p : BodyLimits.Problem}
+    (hc : Check.checkModel g model true = .ok c.st)
+    (selected : BodyLimits.roots c.st = .ok rs)
+    (item : c.st.fnDefs.get? c.key = some (f,c.unit))
+    (sig : c.st.callables.get? c.key = some (.action params result))
+    (body : f.body = .mk [.requireLet q rhs s] tail sp) :
+    ¬ Frontier p i (.job c n (.block true f.body)) := by
+  intro more
+  obtain ⟨before,stmt,after,y,site,eq,gap⟩ := actionFrontier hc selected item sig rfl more
+  rw [body] at eq
+  cases before with
+  | nil => cases eq; cases gap
+  | cons => simp at eq
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -953,6 +989,10 @@ end Bindings
     ``PickLimit.rejects, ``picksFailure, ``lastPick,
     ``bindingKnown, ``stepKnown, ``suffixKnown, ``RootAt.checkedSuffix, ``RootAt.knownLet,
     ``letSlot, ``RootAt.typedOrProbe, ``predicateRhs, ``ProbeAt.signature, ``ProbeAt.gap,
+    ``BodyHistory.Slots.ordinaryRoot, ``BodyHistory.Slots.fromOrdinarySlot,
+    ``RecordedSuffix.recordedGuard, ``RecordedSuffix.typedOrProbe, ``RecordedSuffix.guardRead,
+    ``RootAt.recordedSuffix, ``Requirements.StatementPlan.localGap, ``recordedCall,
+    ``actionFrontier, ``pureFrontier, ``helperRhs, ``inlineGuard,
     ``predicateTry, ``guardBoundary, ``endpointTry, ``endpointBlock,
     ``BodyLimits.Failure.CallForm.dispatch, ``BodyLimits.Failure.inlineAction,
     ``InlineIssue.rejects, ``inlineFailure, ``DispatchIssue.rejects, ``dispatchFailure,
