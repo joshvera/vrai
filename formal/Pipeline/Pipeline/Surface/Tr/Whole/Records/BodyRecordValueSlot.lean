@@ -309,7 +309,7 @@ theorem ValueSlot.firstField {owner : _root_.Surface.Path} {f : Ident}
   obtain ⟨one,rest⟩ := after.split (slot.cost n) (growsList rowGrowth)
   have good : Good (save k u) fs := by
     rintro ⟨i,value⟩ mem
-    refine ⟨trivial,?_⟩
+    refine ⟨by cases value <;> trivial,?_⟩
     rintro a rfl
     exact child.expr (d := n) (fun _ =>
       (rest.none (growsList rowGrowth)).each rowGrowth _ mem)
@@ -327,7 +327,7 @@ private theorem otherFields {fs gs} (rows : RowChecks d fs b gs z)
     cases checked with
     | explicit expr =>
       exact ((step d).exprAt _ _ (child.expr (d := n) (fun _ => head)) initial expr).1
-    | shorthand path _ => exact ((step d).pathExprAt _ _ initial path).1
+    | shorthand path _ => exact ((step d).pathExprAt (k := k) _ _ trivial initial path).1
 
 /-- The occurrence walk charges one visit for the selected expression.
 Earlier fields protect its input. Later fields and the optional spread
@@ -390,12 +390,12 @@ theorem ValueSlot.written {p args gs base key g}
   have after := otherFields later (last.none tail) h
   refine ⟨?_,saved⟩
   cases route with
-  | named _ _ _ _ note => exact (Safe.noteRes _ _ after note).1
+  | named _ _ _ _ note => exact (Safe.noteRes (k := save k u) _ _ trivial after note).1
   | record _ _ finish =>
     cases finish with
     | whole => exact after
     | update check =>
-      exact ((step d).exprAt _ _ (child.expr (d := n) (fun _ =>
+      exact ((step d).exprAt (k := save k u) _ _ (child.expr (d := n) (fun _ =>
         (baseRoom.none spread).opt _ rfl)) after check).1
 
 /-- The enclosing wrappers follow the checked base immediately.

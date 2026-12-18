@@ -70,7 +70,7 @@ private theorem matchSite {mode : Mode} {v : V} {state}
   obtain ⟨one,rest⟩ := pair.split (costRoot n e) arms
   have saved : Recorded (focus mode e.sp) e u :=
     ⟨atExpression initial ⟨rfl,rfl⟩ rfl rfl one
-      (fun r => (BodyExpr.expectedResult r).1) expr,d,none,b,v,active,expr⟩
+      (fun r => (BodyExpr.expectedResult r).1) expr,d,none,b,v,active,.inl expr⟩
   exact ⟨afterArms runs (rest.none arms) saved.atNode,saved⟩
 
 /-- The source walk counts this scrutinee in the selected declaration.
