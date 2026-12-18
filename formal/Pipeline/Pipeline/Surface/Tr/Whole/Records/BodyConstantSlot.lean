@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyConstantOrder
+import Pipeline.Surface.Tr.Whole.Records.BodyResolutionHeaders
 import Pipeline.Surface.Tr.Whole.Records.BodyNestedValue
 
 /-! F0019, #440. Carry the post-expectedV type through both sides of
@@ -119,21 +120,27 @@ theorem Visit.recordingOfDeclared {j q} (v : Visit st p.declared k row x)
     refine ⟨active,stable,?_⟩
     exact fun _ => free.earlier (v.toDeclared site)
 
-/-- For an ordinary caller the resolution table is also unshadowed,
-so recursive scanner steps can reuse the assignment's complete visit. -/
-theorem Visit.ordinaryRecording {j q job} (v : Visit st p.declared k row x)
+/-- The selected run separates every ordinary name recorded by setup
+from the final specialized table, for any caller key. -/
+theorem declaredNames {c : BodyLimits.ScanCx} (p : Phases w)
+    (selected : BodyLimits.roots st = .ok rs) (state : c.st = st) :
+    NoOverlap c p.declared := by
+  rintro ⟨u,lo,hi⟩ present
+  rw [state]
+  apply Classical.byContradiction
+  intro shadow
+  have inj := BodyLimits.roots_spanInjective selected
+  have uniq := Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+  obtain ⟨j,mem,q,hit,_,write⟩ := resolutionOrigin p inj uniq shadow
+  have line := lines p uniq mem
+  exact present (write.throughAssignments (sp := ⟨lo,hi⟩) p line hit inj
+    (write.headers (sp := ⟨lo,hi⟩) line hit inj))
+
+/-- The assignment remains ordinary under a specialized caller. -/
+theorem Visit.recording {j q} (v : Visit st p.declared k row x)
     (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
-    (caller : At w j q) (pos : w.visits[j]? = some job)
-    (plain : (localMode job.job q.key).owner = none)
-    {c : BodyLimits.ScanCx} (state : c.st = st) (owner : c.key = q.key)
-    (unit : c.unit = row.valueUnit) : ValueRecording c x := by
-  have hit := caller.position
-  rw [pos, Option.bind_some] at hit
-  have free := Slots.ordinaryVacant p (BodyLimits.roots_spanInjective selected)
-    (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) (List.mem_of_getElem? pos) hit plain
-  apply v.recordingOfDeclared selected assigned caller state owner unit
-  intro name _
-  rw [state,owner]
-  exact free name
+    (caller : At w j q) {c : BodyLimits.ScanCx} (state : c.st = st)
+    (owner : c.key = q.key) (unit : c.unit = row.valueUnit) : ValueRecording c x :=
+  v.recordingOfDeclared selected assigned caller state owner unit (declaredNames p selected state)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.ConstantRows
