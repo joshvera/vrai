@@ -501,8 +501,8 @@ field inside a sequence, a push followed by length, and range length.
 A stale entry in the body of `Cell::extra` is attributed to that
 declaration under both field and method syntax.
 
-`AfterReceivers` enumerates the remaining recursive expression forms
-for this lift. A plain or generic path can enter a constant initializer.
+`AfterReceivers` identifies the seven forms passed to the final part
+of this lift. A plain or generic path can enter a constant initializer.
 A call can visit arguments, an action probe or a callee. Set, sequence
 and map comprehensions and quantifiers can enter binder domains,
 including a different stored range. The proof retains the exact
@@ -516,6 +516,21 @@ receiver and arguments directly into the enclosing predicate. For
 `steps_to` it also lifts the target and carries the action signature
 past the target's writes. The controls inject stale resolutions in a
 nested argument and a target field, both separately and together.
+
+[ChildPath.boundNames](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointNameDescent.lean)
+covers all expression forms for a nested ordinary call in the same
+endpoint context. Either the original checker visit left the name
+unwritten and the scanner read a resolution, or the path entered a
+callee, a constant initializer or another stored bound. Each transition
+retains the path to the failure at strictly smaller depth. Ruling out
+an inherited resolution at the original writer and following the new
+writer are separate obligations.
+
+The controls cover comprehension domains, projections and filters,
+quantifier statements and tails, and a constant beside a generic
+constructor. A typed quantifier also stores its own lower bound.
+Changing the resolution of `shift` there makes the outer scan report
+the inner name span.
 
 A separate control makes a sibling call share the name span of a nested
 builtin. This leaves an ordinary entry without

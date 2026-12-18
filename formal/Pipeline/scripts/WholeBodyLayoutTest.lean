@@ -268,6 +268,56 @@ private def checkMatchNames (pathAt : String → Nat → _root_.Surface.Expr)
   IO.println "Checked unwritten match names in scrutinees and arms across inference order"
 
 open _root_.Surface in
+private def checkBinderNames (pathAt : String → Nat → _root_.Surface.Expr)
+    (named : String → Nat → _root_.Surface.TypeExpr) (project : Nat → _root_.Surface.Expr)
+    (scenario : _root_.Surface.Item → Graph) : IO Unit := do
+  let pat := _root_.Surface.Pattern.mk (.path ⟨[⟨"i",243,244⟩],⟨243,244⟩⟩) ⟨243,244⟩
+  let bind (d : _root_.Surface.Domain) := [_root_.Surface.Binder.mk pat d ⟨243,278⟩]
+  let dom := bind (.in_ (.mk (.set [project 250]) ⟨248,276⟩))
+  let seq := bind (.in_ (.mk (.seq [project 250]) ⟨248,276⟩))
+  let x := project 290
+  let filter := _root_.Surface.Expr.mk (.binary .eq (project 320) (pathAt "i" 348)) ⟨319,349⟩
+  let len (k : ExprKind) := _root_.Surface.Expr.mk
+    (.method (.mk k ⟨237,350⟩) ⟨"len",351,354⟩ []) ⟨235,356⟩
+  for k in [ExprKind.setOf x dom (some filter),.seqOf x seq (some filter)] do
+    let _ ← checkNestedNames scenario (len k) [262,302,332] [250,290,320]
+  let _ ← checkNestedNames scenario (len (.mapOf (pathAt "i" 281) x dom)) [262,302] [250,290]
+  let init := _root_.Surface.Stmt.let_ (.mk .wild ⟨283,284⟩) none x ⟨279,315⟩
+  let sum := _root_.Surface.Expr.mk (.quant .sum dom (.mk [init] (project 320) ⟨278,345⟩)) ⟨235,346⟩
+  let _ ← checkNestedNames scenario sum [262,302,332] [250,290,320]
+  let lower := _root_.Surface.Expr.mk (.call (pathAt "shift" 250)
+    [.mk none (.mk (.int 1) ⟨257,258⟩)]) ⟨250,259⟩
+  let interval := _root_.Surface.TypeExpr.mk (.range lower (.mk (.int 3) ⟨263,264⟩) true) ⟨250,264⟩
+  let nested := _root_.Surface.Expr.mk (.quant .sum (bind (.type interval))
+    (.mk [] x ⟨280,316⟩)) ⟨235,317⟩
+  let ready ← checkNestedNames scenario nested [250,302] [290]
+  let some (.range key _) := ready.constTys.get? "N" | throw <| IO.userError "missing outer range"
+  let some (outer,0,false) := ready.boundExprs.get? key | throw <| IO.userError "missing outer bound"
+  let some (.range inner _) := ready.patTy.get? (0,243,244) | throw <| IO.userError "missing binder interval"
+  let some (stored,0,false) := ready.boundExprs.get? inner | throw <| IO.userError "missing binder bound"
+  unless stored.sp == lower.sp && inner != key do throw <| IO.userError "binder reused outer bound"
+  let stale := {ready with resAt := ready.resAt.insert (0,250,255) (.fn "absent")}
+  let scan := BodyLimits.boundVisit (endpoint (BodyLimits.stateScope stale 0) key 0) 100 outer
+  let .error ⟨.missingRecord,0,"",⟨250,255⟩,"absent"⟩ := scan
+    | throw <| IO.userError s!"failed to follow binder writer: {repr scan}"
+  let tag := _root_.Surface.Item.type ⟨⟨"Tag",119,122⟩,[⟨"T",123,124⟩],
+    .variant [⟨⟨"Empty",128,133⟩,.none,⟨128,133⟩⟩,
+      ⟨⟨"Full",135,139⟩,.positional [named "T" 140],⟨135,142⟩⟩],⟨114,143⟩⟩
+  let item := _root_.Surface.Item.const ⟨⟨"K",151,152⟩,named "Int" 154,some (project 162),⟨145,188⟩⟩
+  let withPaths (decl : _root_.Surface.Item) : Graph :=
+    let graph := scenario decl
+    {graph with files := graph.files.map fun file =>
+      if file.module.isNone then {file with ast := ⟨tag :: item :: file.ast.items⟩} else file}
+  let generic := _root_.Surface.Expr.mk (.genericPath ⟨[⟨"Tag",240,243⟩],⟨240,243⟩⟩
+    [named "Int" 246] (some ⟨"Empty",252,257⟩)) ⟨240,257⟩
+  let pair := _root_.Surface.Expr.mk (.tuple [generic,pathAt "K" 261]) ⟨239,263⟩
+  let bound := _root_.Surface.Expr.mk (.component pair 1 ⟨264,265⟩) ⟨235,265⟩
+  let st ← checkNestedNames withPaths bound [174] [162]
+  let some (.ctor _ 0) := st.resAt.get? (0,240,243) | throw <| IO.userError "lost generic constructor"
+  let some (.const "K") := st.resAt.get? (0,261,262) | throw <| IO.userError "lost constant initializer"
+  IO.println "Checked unwritten names across all endpoint binder forms and both path forms"
+
+open _root_.Surface in
 private def checkRecordNames (pathAt : String → Nat → _root_.Surface.Expr)
     (named : String → Nat → _root_.Surface.TypeExpr)
     (scenario : _root_.Surface.Item → Graph) : IO Unit := do
@@ -276,6 +326,7 @@ private def checkRecordNames (pathAt : String → Nat → _root_.Surface.Expr)
   let project (i : Nat) : _root_.Surface.Expr :=
     let pair := _root_.Surface.Expr.mk (.tuple [call "Some" i,call "shift" (i+12)]) ⟨i-1,i+22⟩
     .mk (.component pair 1 ⟨i+23,i+24⟩) ⟨i-1,i+24⟩
+  checkBinderNames pathAt named project scenario
   let getter : _root_.Surface.FnItem := ⟨false,.fn,⟨"extra",148,153⟩,
     some ⟨.move,154,158⟩,[],named "Int" 159,.mk [] (project 165) ⟨163,190⟩,⟨147,190⟩,[]⟩
   let cell := _root_.Surface.Item.struct ⟨⟨"Cell",116,120⟩,[],
@@ -2691,6 +2742,8 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.fieldInput, ``receiverInput, ``ChildPath.receiverNames, ``ChildPath.boundReceiverNames,
     ``NameSource.descend, ``NameSource.input, ``NameSource.named, ``NameSource.noFallback,
     ``ProbeInput.inputs, ``NameInput.enabled, ``NameInput.stepsTo, ``NameSource.call,
+    ``NameInput.quantified, ``NameBoundary.weaken, ``PathVisit.Edge.nameBoundary,
+    ``NameInput.binder, ``NameSource.turn, ``ChildPath.endpointNames, ``ChildPath.boundNames,
     ``headerReplay, ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds,
     ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,
