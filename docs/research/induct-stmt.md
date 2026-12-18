@@ -660,8 +660,8 @@ uses the same `Route.visit` as ordered matching. Two extra checker
 steps survive each flat alternative expansion, enough to probe a
 constructor and an immediate field. Wildcards and bare constructors
 export no new bindings. The gate checks both selections of `None | _`
-and evaluates the later wildcard on `Some(false)`. Only positional
-and named patterns require `PayloadWrites`.
+and evaluates the later wildcard on `Some(false)`. The two payload forms
+continue through the constructor table.
 
 [`fieldBinding`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFlatField.lean)
 recovers the exact checker push from a successful field check and
@@ -674,6 +674,14 @@ the bound Boolean at both values.
 identified. It consumes the checker visits and the translator's
 indexed probes together. A wildcard advances the payload index without
 changing the scope. The gate checks that `C(_, value)` binds index 1.
+
+[`positionalChecked`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFlatInstall.lean)
+identifies the checked fields at the resolved index using the selected
+tag and distinct constructor names. `payloadExports` reinstalls those
+writes over the caller's outer scopes. The gate evaluates both
+`A(false, true)` and `B(false, true)` against `A(x, _) | B(_, x) => x`.
+The remaining flat premises are `ConstructorNames` for nominal rows,
+`NamedWrites` for named payloads, and recursive translation of the body.
 
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays

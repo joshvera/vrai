@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtFlatScope
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtArmReplay
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFlatProbe
 
 /-! F0019, #440. The flat constructor translator accepts a singleton

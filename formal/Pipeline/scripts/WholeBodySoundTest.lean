@@ -577,9 +577,9 @@ in a direct signature can name a type parameter in the queued method. -/
         throw <| IO.userError "ordering reversed its operands"
   IO.println "Checked integer, bit-vector and subset ordering in both directions"
 
-private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val) (boundary : Nat := 0) : IO Unit := do
-  let start : Check.St :=
-    { units := #[default], model := default, record := true, within := some "test" }
+private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
+    (boundary : Nat := 0) (start : Check.St :=
+      { units := #[default], model := default, record := true, within := some "test" }) : IO Unit := do
   let .ok (v,st) := (Check.exprAt 32 e w).run start
     | throw <| IO.userError "initializer failed to check"
   let c := Cx.forCall st 0 "test" "test"
@@ -1333,6 +1333,31 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
   let .ok ([(1,"value")],_) := ctorArm payload.name (payload.fields.map q.toCx.patternField) 1 skipRows
     | throw <| IO.userError "wildcard shifted the following positional binding"
   IO.println "Checked positional payload index after a skipped wildcard"
+  let bits : List Check.Field := [⟨"0",.bool⟩,⟨"1",.bool⟩]
+  let tags : List Check.Ctor := [⟨"A",bits⟩,⟨"B",bits⟩]
+  let pairSeed := { seed with
+    types := #[⟨"Pair",.variant tags⟩], typeUnits := #[0]
+    names := seed.names.insert "Pair" (.def_ 0)
+    ctors := (seed.ctors.insert "A" [(0,0)]).insert "B" [(0,1)] }
+  let aPat := _root_.Surface.Pattern.mk (.positional (name "A" ⟨2010,2011⟩)
+    [pat "x" ⟨2012,2013⟩,.mk .wild ⟨2015,2016⟩]) ⟨2010,2017⟩
+  let bPat := _root_.Surface.Pattern.mk (.positional (name "B" ⟨2020,2021⟩)
+    [.mk .wild ⟨2022,2023⟩,pat "x" ⟨2025,2026⟩]) ⟨2020,2027⟩
+  let shared := [_root_.Surface.Arm.mk (.mk (.or [aPat,bPat]) ⟨2010,2027⟩)
+    (read "x" ⟨2031,2032⟩) ⟨2010,2032⟩]
+  let pairCx := Cx.forCall pairSeed 0 "test" "test"
+  unless flatNames pairCx (.def_ 0) shared do
+    throw <| IO.userError "constructor siblings missed flat dispatch"
+  for (tag,index) in [("A",0),("B",1)] do
+    let .ok ([(i,"x")],_) := ctorArm tag (bits.map pairCx.patternField) 2 shared
+      | throw <| IO.userError "flat sibling did not export x"
+    unless i == index do throw <| IO.userError "flat sibling reused the other field index"
+    let pair : SExpr := .mk (.call (read tag ⟨1986,1987⟩)
+      [.mk none (.mk (.bool false) ⟨1988,1993⟩),.mk none (.mk (.bool true) ⟨1995,1999⟩)]) ⟨1986,2000⟩
+    let matched : SExpr := .mk (.match_ pair shared) ⟨1980,2034⟩
+    let .ok () := sites matched | throw <| IO.userError "flat sibling sites overlap"
+    checkTyped matched none (.bool (index == 1)) (start := pairSeed)
+  IO.println "Checked flat sibling exports at different constructor field indices"
   let swap := _root_.Surface.Pattern.mk (.named ctorPath
     [(⟨"p",1803,1804⟩,none),(⟨"flag",1806,1810⟩,none)] false) ⟨1800,1811⟩
   let rows := [_root_.Surface.Arm.mk swap (read "p" ⟨1816,1817⟩) ⟨1800,1817⟩]
@@ -1565,6 +1590,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.MatchRhs.Sibling.Route.visit, ``BodyStmt.MatchRhs.flatRoute, ``BodyStmt.MatchRhs.flatWrites,
   ``BodyStmt.Guard.ShortTables.singleton, ``BodyStmt.MatchRhs.fieldBinding,
   ``BodyStmt.MatchRhs.positionalAt,
+  ``BodyStmt.MatchRhs.payloadExports, ``BodyStmt.MatchRhs.selectedFields, ``BodyStmt.MatchRhs.positionalChecked,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtFlatField
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtFlatScope
 import Pipeline.Surface.Tr.Whole.Records.BodyArmSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyLetSlot
 
@@ -263,6 +263,20 @@ theorem orderedHeads (same : q.toCx = scanCx { c with met := none })
   exact ⟨out.scope,ok.state.trans after.finalState,out.unit,out.owner,out.recording,
     row.mode.trans start.ordinary⟩
 
+private theorem tableAgreement (same : q.toCx = scanCx { c with met := none }) :
+    match c.ctorInfo t with
+    | .ok cs => Guard.rows (BodyLimits.ctors q t) = cs
+    | .error _ => BodyLimits.ctors q t = [] := by
+  rw [same]
+  cases t <;> try rfl
+  case def_ i =>
+    simp only [Cx.ctorInfo,BodyLimits.ctors,scanCx,caller]
+    cases c.st.types[i]? with
+    | none => rfl
+    | some decl =>
+      obtain ⟨_,kind⟩ := decl
+      cases kind <;> rfl
+
 /-- The remaining flat obligations concern the selected field writes
 and the recursive body in the context installed by those writes. -/
 def FlatChildren (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (τ : Ty)
@@ -275,7 +289,7 @@ def FlatChildren (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (τ : Ty)
     ∀ {p site u z hint}, _root_.Surface.Arm.mk p e site ∈ arms →
       patBinds k.name (k.fields.map c.patternField) n p = some (.ok binds) →
       BodyExpr.RowAt d arms t target a w p e u z hint → ArmIndices c.st t u z hint →
-      PayloadWrites c t k binds p n u z ∧
+      ConstructorNames c.st t ∧ NamedWrites c t k binds p n ∧
       let role := if binds.isEmpty then "ignore" else "p"
       let pair := fieldLets (Φ := .empty) c ts (generated role) binds
       let env := letEnv pair.1 (Δ.extend (generated role) (Front.tupTy ts))
@@ -283,7 +297,8 @@ def FlatChildren (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (τ : Ty)
         (Check.exprAt d e hint).run z = .ok (y,last) → BodyExpr.LayoutEq y.ty target →
         ∃ b, trAt n .empty env pair.2 τ e = .ok b
 
-theorem flatHeads (fresh : BodyExpr.MatchScope c) (after : BodyExpr.Frame c.st a Γ c)
+theorem flatHeads {cs} (same : q.toCx = scanCx { c with met := none })
+    (table : c.ctorInfo t = .ok cs) (fresh : BodyExpr.MatchScope c) (after : BodyExpr.Frame c.st a Γ c)
     (schedule : BodyExpr.ArmSchedule d arms t s a w raw m)
     (indices : RhsIndices a w) (typed : Index.Good (Index.extent a) t)
     (later : Pass.Tables m c.st)
@@ -294,14 +309,19 @@ theorem flatHeads (fresh : BodyExpr.MatchScope c) (after : BodyExpr.Frame c.st a
   intro Δ k rest ts binds e reached fields pick scan
   obtain ⟨p,site,mem,found⟩ := BodyExpr.pickedArm pick
   obtain ⟨u,z,hint,row,valid⟩ := checkedRow schedule indices.1 typed indices.2 later mem
-  obtain ⟨payload,child⟩ := work reached fields pick scan mem found row valid
+  obtain ⟨names,payload,child⟩ := work reached fields pick scan mem found row valid
   obtain ⟨_,_,_,_,_,_,pre,_,entered⟩ := row.start
   have opened := (after.transport pre.restore).entered entered
   obtain ⟨_,run⟩ := row.pattern
   have flat : flatPattern c t p = true := List.all_eq_true.mp known _ mem
   have empty : Sibling.locals u = [] := by cases entered; rfl
+  have rows := tableAgreement (t := t) same
+  rw [table] at rows
+  have member : (k.name,k.fields) ∈ cs := by
+    rw [← show Guard.rows (BodyLimits.ctors q t) = cs from rows]
+    exact List.mem_map.mpr ⟨k,reached.source.2 _ List.mem_cons_self,rfl⟩
   obtain ⟨_,writes,exported⟩ := flatWrites flat found run depth empty valid.state valid.input
-    opened.unit valid.tables registry unit clear payload
+    opened.unit valid.tables registry unit clear names table member payload
   let role := if binds.isEmpty then "ignore" else "p"
   have kind : role = "ignore" ∨ role = "p" := by unfold role; split <;> simp
   have held := opened.held fresh (reached.source.1.keep fresh role kind (Front.tupTy ts))
@@ -379,20 +399,6 @@ private theorem flatAgreement (same : q.toCx = scanCx { c with met := none }) :
     obtain ⟨p,_,_⟩ := arm
     simp only [List.all_cons,ih]
     rw [agrees p]
-
-private theorem tableAgreement (same : q.toCx = scanCx { c with met := none }) :
-    match c.ctorInfo t with
-    | .ok cs => Guard.rows (BodyLimits.ctors q t) = cs
-    | .error _ => BodyLimits.ctors q t = [] := by
-  rw [same]
-  cases t <;> try rfl
-  case def_ i =>
-    simp only [Cx.ctorInfo,BodyLimits.ctors,scanCx,caller]
-    cases c.st.types[i]? with
-    | none => rfl
-    | some decl =>
-      obtain ⟨_,kind⟩ := decl
-      cases kind <;> rfl
 
 /-- An independently affordable ordered scan does not establish that
 translation reached it. Record the dispatch decision for this term. -/
@@ -563,7 +569,7 @@ theorem rhsMatch (fresh : c.met = none) (scope : BodyExpr.MatchScope c)
         ⟨state,Index.Bound.more le valid.2⟩ (Index.Good.val val)
         (tables.body run body).during.toTables tables.registry bounds.1 tables.visible
         (by omega) layout (work.1 use retry),
-       fun names fields known ctors scanned => flatHeads marked after schedule
+       fun names fields known ctors scanned => flatHeads scanner names marked after schedule
          ⟨state,Index.Bound.more le valid.2⟩ (Index.Good.val val)
          (tables.body run body).during.toTables tables.registry bounds.1 tables.visible
          (by omega) known (work.2 names fields known ctors scanned)⟩
