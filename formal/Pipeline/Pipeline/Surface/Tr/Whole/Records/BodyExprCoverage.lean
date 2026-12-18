@@ -395,6 +395,55 @@ theorem ListPosition.isolate {n post} (pos : ListPosition d xs b w j a t)
   intro i mem ne
   exact (cut room).2 _ (List.mem_map.mpr ⟨i,List.mem_filter.mpr ⟨mem,by simpa using ne⟩,rfl⟩)
 
+/-- A reused seed has no checker call in this loop. Only fresh indices
+need a disjointness proof. -/
+theorem Steps.preserve {k : Focus} (steps : Steps d xs pre ty b is w z)
+    (good : ∀ i ∈ is, Fresh pre i → Good k xs[i]!) (h : State k b) :
+    State k z := by
+  induction steps with
+  | nil => exact h
+  | check fresh run _ _ ih =>
+    exact ih (fun _ mem => good _ (List.mem_cons_of_mem _ mem))
+      (((Slots.step d).exprAt _ _ (good _ List.mem_cons_self fresh) h run).1)
+  | reuse _ _ ih => exact ih (fun _ mem => good _ (List.mem_cons_of_mem _ mem)) h
+
+theorem StepPosition.keep {n m post} (pos : StepPosition d xs pre b is w j a t)
+    (steps : Steps d xs pre ty b is w z) (unique : is.Nodup)
+    (slot : Nested d a xs[j]! t x post)
+    (room : Room x.sp (BodyLimits.Occurrence.visit n (.expr xs[j]!)) 1)
+    (apart : ∀ i ∈ is, i ≠ j → Slots.Apart x.sp (BodyLimits.Occurrence.visit n (.expr xs[i]!)))
+    (h : State (focus m x.sp) b) (active : b.record = true) :
+    State (save (focus m x.sp) post) z ∧ Snapshot (focus m x.sp) post := by
+  induction pos with
+  | here fresh =>
+    cases steps with
+    | reuse hit => exact (fresh _ _ hit rfl).elim
+    | check _ run _ rest =>
+      obtain ⟨saved,snap⟩ := slot.keep h active room run
+      refine ⟨rest.preserve ?_ saved,snap⟩
+      intro i mem _
+      exact child.expr (d := n) fun _ => apart i (List.mem_cons_of_mem _ mem)
+        (fun eq => (List.nodup_cons.mp unique).1 (eq ▸ mem))
+  | next fresh run pos ih =>
+    cases steps with
+    | reuse hit => exact (fresh _ _ hit rfl).elim
+    | check _ first _ rest =>
+      rw [run] at first
+      cases first
+      refine ih rest (List.nodup_cons.mp unique).2 slot room
+        (fun _ mem => apart _ (List.mem_cons_of_mem _ mem)) ?_
+        ((((Pass.step d).exprAt _ _).run (b := true) run).record.trans active)
+      refine ((Slots.step d).exprAt _ _ ?_ h run).1
+      exact child.expr (d := n) fun _ => apart _ List.mem_cons_self
+        (fun eq => (List.nodup_cons.mp unique).1 (eq.symm ▸ pos.freshAt.1))
+  | skip hit _ ih =>
+    cases steps with
+    | check fresh => exact (fresh _ _ hit rfl).elim
+    | reuse same rest =>
+      rw [hit] at same
+      cases same
+      exact ih rest (List.nodup_cons.mp unique).2 slot room (fun _ mem => apart _ (List.mem_cons_of_mem _ mem)) h active
+
 end Lists
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
