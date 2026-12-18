@@ -348,4 +348,36 @@ theorem rhsStruct {mark}
         hit layout decl mapped (child (by simp))
   · exact work.2 decl
 
+/-- A named payload reads the final path write, after every field.
+The scan excludes a resolution clash at the path's own span. -/
+theorem namedRead {m mid : St} {raw : V} {cs j}
+    (tables : RhsTables c b mid) (frame : BodyExpr.Frame st b Γ c)
+    (body : (Check.exprBodyAt d (.mk (.struct p args gs none) s) w).run b = .ok (raw,mid))
+    (note : (Check.noteRes p.span (.ctor (.def_ id) j)).run m = .ok ((),mid))
+    (hit : c.checkTy s = .ok (.def_ id))
+    (decl : c.st.types[id]? = some ⟨name,.variant cs⟩)
+    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.struct p args gs none) s))) :
+    c.resAtRec c.unit p.span = some (.ctor (.def_ id) j) := by
+  obtain ⟨q,same,job,_⟩ := BodyRecords.contextOf (scanCx c)
+  have ok := (job (999+1) _ _).mpr seen
+  have read : BodyLimits.typed q s = some (.def_ id) := by
+    rw [BodyLimits.typed,same]
+    change c.tyAtRec c.unit s = _
+    rw [Cx.checkTy] at hit
+    split at hit <;> cases hit
+    assumption
+  have other : BodyLayout.RecordVisit.direct q (.def_ id) = none := by
+    simp only [BodyLayout.RecordVisit.direct,same]
+    change (match c.st.types[id]? with
+      | some {kind := .struct fs, ..} => some fs
+      | _ => none) = none
+    rw [decl]
+  have clean : BodyLimits.Failure.resolutionClash q p.span = false :=
+    Bool.eq_false_iff.mpr fun clash =>
+      BodyLayout.RecordVisit.Issue.rejects (.lookup read (.conflict other clash)) ok
+  have effect := ((BodyHistory.Pass.step d).exprBodyAt _ _).run (b := true) body
+  rw [same] at clean
+  exact Paths.read tables.toRhsSuffix note (effect.record.trans frame.recording)
+    (effect.cur.trans frame.unit) ((exprBodyOwner body).trans frame.owner) clean
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Braces
