@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 759 named
+The `experimental-whole-batch` recipe builds it and checks all 761 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses.
@@ -498,7 +498,10 @@ uses the expression lane's proofs from `b2618d92` with the local
 
 [`rhsChildren`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFamily.lean)
 uses the checker run to recover the RHS layout, scope and scan. A Nat
-destination spends two fuel units before its value visit. Scalar and
+destination spends two fuel units before its value visit. Only the
+value translation is needed from the child. `Destination.natLayout`
+excludes the bit-vector set shortcut in `trAt`, including through
+singleton tuples. `Destination.natReady` derives the typed visit. Scalar and
 nested conversions use the recorded want slot when present. The first
 unannotated predicate let is an existing expression root. At any suffix,
 [`rhsLeafReady`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtLeaves.lean)

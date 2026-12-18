@@ -199,6 +199,12 @@ A set of Nats also needs the recorded source layout for natMeet. -/
     | throw <| IO.userError "nested Nat destination failed"
   let .error _ := trDest 16 noFns emptyΓ (ctx start) (.set .nat) (.set .int) xs
     | throw <| IO.userError "nested Nat destination lost its recorded source"
+  let tuple : SExpr := .mk (.tuple [xs]) ⟨13,18⟩
+  let dest := Check.Ty.tuple [.set .nat]
+  let .ok (_,one) := (Check.exprAt 20 tuple (some dest)).run start
+    | throw <| IO.userError "singleton tuple destination failed to check"
+  let .ok _ := trDest 20 noFns emptyΓ (ctx one) dest (.set .int) tuple
+    | throw <| IO.userError "singleton tuple lost the inner Nat set layout"
   IO.println "Checked scalar and nested Nat destinations"
 
 /- Scalar projections agree at the public boundary even when the two
@@ -2264,6 +2270,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``scannedSite, ``checkedLayout, ``Picks.operand, ``Picks.checkedMaps, ``Picks.checkedDraw,
     ``Picks.scannedCount, ``Picks.repeated,
     ``Destination.toNatTerm, ``Destination.natPartsTerm, ``Destination.natMeetTerm,
+    ``Destination.natLayout, ``Destination.natReady,
     ``Destination.requirements, ``Destination.valueScan, ``Destination.finish, ``rhsChecked,
     ``Picks.Operand.lastVisit, ``Picks.terms, ``actionLetChildren,
     ``Pipeline.Surface.Tr.Fuel.atType,

@@ -79,6 +79,72 @@ theorem valueScan (nat : mentionsNat t = true)
         exact ok
       exact ⟨k,rfl,reduce _ rfl scan⟩
 
+/-- A destination mentioning Nat cannot take the special bit-vector
+set branch of trAt. A singleton tuple inherits its element's layout. -/
+theorem natLayout {st : St} {n : Nat} (nat : mentionsNat t = true)
+    (layout : lay st n t = some σ) (sign : Signedness) (width : IntWidth) :
+    σ ≠ .bv sign width ∧ σ ≠ .set (.bv sign width) := by
+  induction n using Nat.strongRecOn generalizing t σ with
+  | ind n ih =>
+    cases n with
+    | zero => contradiction
+    | succ n =>
+      cases t <;> try contradiction
+      case nat => cases layout; exact ⟨nofun,nofun⟩
+      case set a =>
+        rw [lay] at layout
+        cases hit : lay st n a with
+        | none => rw [hit] at layout; contradiction
+        | some τ =>
+          rw [hit] at layout
+          cases layout
+          exact ⟨nofun,fun h => (ih n (by omega) (t := a) nat hit).1 (Ty.set.inj h)⟩
+      case tuple ts =>
+        cases ts with
+        | nil => contradiction
+        | cons a as =>
+          cases n with
+          | zero => contradiction
+          | succ n =>
+            rw [lay,Front.layAll] at layout
+            cases hit : lay st n a with
+            | none => rw [hit] at layout; contradiction
+            | some τ =>
+              rw [hit] at layout
+              cases as with
+              | nil =>
+                have ha : mentionsNat a = true := by
+                  simpa [mentionsNat,mentionsNatAny] using nat
+                cases n with
+                | zero => contradiction
+                | succ n =>
+                  cases layout
+                  exact ih (n+1) (by omega) ha hit
+              | cons b bs =>
+                cases n with
+                | zero => contradiction
+                | succ n =>
+                  rw [Front.layAll] at layout
+                  simp only [Bind.bind,Option.bind_eq_some_iff,Option.pure_def,Option.some.injEq] at layout
+                  obtain ⟨_,⟨_,_,_,⟨_,_,_,_,rfl⟩,rfl⟩,rfl⟩ := layout
+                  exact ⟨nofun,nofun⟩
+      all_goals
+        rw [lay] at layout
+        simp only [Bind.bind,Option.bind_eq_some_iff,Option.pure_def,Option.some.injEq] at layout
+        first | obtain ⟨_,_,rfl⟩ := layout | obtain ⟨_,_,_,_,rfl⟩ := layout
+        exact ⟨nofun,nofun⟩
+
+theorem natReady (nat : mentionsNat t = true) (layout : lay c.st layDepth t = some σ)
+    (value : ∃ a, tr j Φ Γ c e = .ok ⟨σ,a⟩) : BodyExpr.Ready j Φ Γ c e σ := by
+  refine ⟨value,?_⟩
+  obtain ⟨a,run⟩ := value
+  simp only [trAt.eq_def]
+  split
+  · simp [bvLitAt,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+  · simp [bvLitAt,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+  · exact False.elim ((natLayout nat layout _ _).2 rfl)
+  · simp [run,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+
 /-- The checker may have recorded the coercion at the expression.
 Only a missing want slot asks the let wrapper to rebuild the check. -/
 theorem finish (nat : mentionsNat t = true)
@@ -124,12 +190,12 @@ theorem rhsChecked (run : (Check.exprAt d e w).run z = .ok (v,u)) (flag : z.reco
     (slot : TypeWrite.Survives c u e.sp) (seen : RhsScan (scanCx c) j e w) :
     Scanned 1000 (scanCx c) (rhsFuel j w) (.value e) ∧
     ∃ σ, lay c.st layDepth v.ty = some σ ∧
-      (BodyExpr.Ready (rhsFuel j w) Φ Γ c e σ → RhsTerm Φ Γ c j e σ w) := by
+      ((∃ a, tr (rhsFuel j w) Φ Γ c e = .ok ⟨σ,a⟩) → RhsTerm Φ Γ c j e σ w) := by
   cases w with
   | none =>
     have scan : Scanned 1000 (scanCx c) j (.value e) := seen
     obtain ⟨σ,layout⟩ := checkedLayout run flag slot (scannedSite scan)
-    exact ⟨scan,σ,layout,fun ready => ready.1⟩
+    exact ⟨scan,σ,layout,fun value => value⟩
   | some t =>
     cases nat : mentionsNat t with
     | false =>
@@ -140,7 +206,7 @@ theorem rhsChecked (run : (Check.exprAt d e w).run z = .ok (v,u)) (flag : z.reco
       have ne : t ≠ .nat := by rintro rfl; contradiction
       simp only [rhsFuel,Option.any,nat,RhsTerm,natNested,Bool.and_false,
         beq_eq_false_iff_ne.mpr ne,Bool.false_eq_true,↓reduceIte]
-      exact ⟨scan,σ,layout,fun ready => ready.1⟩
+      exact ⟨scan,σ,layout,fun value => value⟩
     | true =>
       obtain ⟨atType,conv⟩ := Destination.requirements nat seen
       obtain ⟨k,rfl,scan⟩ := Destination.valueScan nat run flag slot atType
@@ -148,7 +214,8 @@ theorem rhsChecked (run : (Check.exprAt d e w).run z = .ok (v,u)) (flag : z.reco
       obtain ⟨raw,read,_⟩ := TypeWrite.agreement run flag slot
       obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr run
       simp only [rhsFuel,Option.any,nat,↓reduceIte,Nat.add_sub_cancel]
-      exact ⟨scan,σ,layout,Destination.finish nat (trace.expectedLayout.symm.trans layout) read
-        (fun nested plain => conv nested plain _ read)⟩
+      have target := trace.expectedLayout.symm.trans layout
+      exact ⟨scan,σ,layout,fun value => Destination.finish nat target read
+        (fun nested plain => conv nested plain _ read) (Destination.natReady nat target value)⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

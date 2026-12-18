@@ -82,10 +82,10 @@ theorem rhsChildren (selected : BodyLimits.roots st = .ok rs) (expr : Expression
     rw [here.finalState] at layout
     refine ⟨σ,layout,finish ?_,(frame.transport (BodyExpr.exprPreserves run)).scope⟩
     by_cases path : BodyExpr.ValuePath rs c d z e w (rhsFuel j w)
-    · exact (expr.cases here).atVisit selected here.scan path frame run layout
+    · exact ((expr.cases here).atVisit selected here.scan path frame run layout).1
     by_cases direct : RhsLeaf e ∧ c.wantAtRec c.unit e.sp = none
-    · exact rhsLeafReady direct.1 direct.2 run frame slot visit layout
-    refine other here start run frame slot visit layout ?_ path direct
+    · exact (rhsLeafReady direct.1 direct.2 run frame slot visit layout).1
+    refine (other here start run frame slot visit layout ?_ path direct).1
     cases step
     · by_cases annNone : ann = none
       · subst ann
