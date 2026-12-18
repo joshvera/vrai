@@ -15,6 +15,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordQueues
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordProbes
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordProbeFuel
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordProbeSelection
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordValuePlan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLets
@@ -129,6 +130,39 @@ example (s : Span) (sc : BodyLimits.ScanCx) (left right : SExpr) :
   intro pair mem
   cases List.mem_singleton.mp mem
   exact ⟨([],left),rfl⟩
+
+-- The same two probes on a value spend one unit entering the sum
+-- chain. Only the right-hand sum variable passes to the second body.
+example (s : Span) (sc : BodyLimits.ScanCx) (Γ : TypedTLA.TyEnv) (left right : SExpr) :
+    let xs : Arms := [.mk (.mk (.path ⟨[⟨"None",s⟩],s⟩) s) left s,.mk (.mk .wild s) right s]
+    BodyLayout.ArmPlan.Reaches (BodyLayout.ArmPlan.plan sc s false (.option .bool) 4 xs) 3 right := by
+  intro xs
+  let cs : List Families.Matching.Constructor := [("None",[]),("Some",[⟨"0",.bool⟩])]
+  have path : ValueChain sc 3 xs Γ (cs.zip [.bool,.bool]) (Γ.extend (generated "m") .bool)
+      [(("Some",[⟨"0",.bool⟩]),.bool)] :=
+    .next (ctor := ("None",[])) (p := .bool) (binds := []) (body := left) .start rfl
+  exact ValueChain.reaches (sc := sc) (cs := cs) (pts := [.bool,.bool]) (binds := [])
+    path rfl rfl rfl rfl
+
+-- The first constructor succeeds. The next one hits zero fuel on
+-- the inner wildcard, before the trailing arm can be selected.
+example (s inner : Span) (sc : BodyLimits.ScanCx) (Γ : TypedTLA.TyEnv) (left right : SExpr) :
+    let xs : Arms := [.mk (.mk (.path ⟨[⟨"None",s⟩],s⟩) s) left s,
+      .mk (.mk (.or [.mk .wild inner]) s) right s,.mk (.mk .wild s) left s]
+    BodyLayout.ArmPlan.Issue sc (.option .bool)
+      (BodyLayout.ArmPlan.plan sc s false (.option .bool) 2 xs) inner (.limit .bodyFuel) := by
+  intro xs
+  let cs : List Families.Matching.Constructor := [("None",[]),("Some",[⟨"0",.bool⟩])]
+  have path : ValueChain sc 1 xs Γ (cs.zip [.bool,.bool]) (Γ.extend (generated "m") .bool)
+      [(("Some",[⟨"0",.bool⟩]),.bool)] :=
+    .next (ctor := ("None",[])) (p := .bool) (binds := []) (body := left) .start rfl
+  refine ValueChain.issue (cs := cs) (pts := [.bool,.bool]) (body := right) (pos := s)
+    (leaf := .mk .wild inner) path rfl rfl rfl ?_
+  refine ⟨[.mk (.mk (.path ⟨[⟨"None",s⟩],s⟩) s) left s],.mk (.or [.mk .wild inner]) s,
+    [.mk (.mk .wild s) left s],rfl,?_,.alt (pre := []) (rest := []) (by simp) .here⟩
+  intro arm mem
+  cases List.mem_singleton.mp mem
+  rfl
 
 -- Inference visits the third arm first. Plainness still comes from
 -- index zero, even when two source arms produce equal values.
@@ -286,6 +320,8 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``probeName, ``probeMiss, ``scannedExhaustion, ``probeExhausted,
     ``selectedPattern, ``probeSelected, ``probeRetry,
     ``ProbeAt.stepReaches, ``StepSpent.issue, ``FirstRefusal.ordered,
+    ``valuePayloadCount, ``scannedCtors, ``ProbeAt.planPrefix,
+    ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueChain.member, ``valuePayloads, ``valueChainResult,
     ``QueueAt.budget, ``OrderedInput.ordered, ``sequentialValue, ``flatValueDispatch,
     ``probeSlots, ``payloadReady, ``actionPayload,

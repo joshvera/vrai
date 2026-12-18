@@ -208,10 +208,9 @@ theorem probeRetry :
 
 open Families.Matching (Constructor)
 
-private def ctorPair (a : Check.Ctor) : Constructor := (a.name,a.fields)
-
-private theorem sameCtors {c : Cx} {t : Check.Ty} {cs : List Constructor}
-    (known : c.ctorInfo t = .ok cs) : (BodyLimits.ctors c t).map ctorPair = cs := by
+theorem scannedCtors {c : Cx} {t : Check.Ty} {cs : List Constructor}
+    (known : c.ctorInfo t = .ok cs) :
+    (BodyLimits.ctors c t).map (fun a => (a.name,a.fields)) = cs := by
   cases t <;> simp only [Cx.ctorInfo,BodyLimits.ctors] at known ⊢ <;> try contradiction
   case option => cases known; rfl
   case def_ =>
@@ -219,13 +218,12 @@ private theorem sameCtors {c : Cx} {t : Check.Ty} {cs : List Constructor}
     rename_i h
     cases known
     rw [h]
-    rfl
 
 /-- All earlier selected bodies are retained in order before the
 current constructor. A retry never drops this prefix from the plan. -/
 private theorem prefixPlan {pre rest : List (Constructor × Nat)} {a : Constructor}
     {i j : Nat} {retry : ArmPlan} {cs : List Check.Ctor}
-    (split : (cs.map ctorPair).zipIdx j = pre ++ (a,i) :: rest)
+    (split : (cs.map (fun x => (x.name,x.fields))).zipIdx j = pre ++ (a,i) :: rest)
     (earlier : ∀ pair ∈ pre, ∃ v, ctorProbe sc k xs pair = .ok v) :
     ∃ bodies : List SExpr, ∃ tail,
       ArmPlan.flat sc k xs retry cs = bodies.foldr (ArmPlan.arm k)
@@ -252,24 +250,28 @@ private theorem prefixPlan {pre rest : List (Constructor × Nat)} {a : Construct
 
 variable {cs : List Constructor} {t : Check.Ty} {s : Span} {a : Constructor} {i : Nat}
 
-private theorem ProbeAt.stepPrefix (visit : ProbeAt (ctorProbe sc k xs) cs.zipIdx (a,i))
-    (known : sc.toCx.ctorInfo t = .ok cs) (flat : flatNames sc.toCx t xs = true) :
-    ∃ bodies : List SExpr, ∃ tail, ArmPlan.plan sc s true t k xs = bodies.foldr (ArmPlan.arm k)
-      (ArmPlan.flat sc k xs (ArmPlan.ordered sc s t k xs) (⟨a.1,a.2⟩ :: tail)) := by
+/-- Flat value probes run one unit below the retry budget. Step probes
+use the full budget. Both retain each earlier selected expression. -/
+theorem ProbeAt.planPrefix {step : Bool} {n : Nat}
+    (visit : ProbeAt (ctorProbe sc k xs) cs.zipIdx (a,i))
+    (known : sc.toCx.ctorInfo t = .ok cs) (flat : flatNames sc.toCx t xs = true)
+    (budget : (if step then n else n-1) = k) :
+    ∃ bodies : List SExpr, ∃ tail, ArmPlan.plan sc s step t n xs = bodies.foldr (ArmPlan.arm k)
+      (ArmPlan.flat sc k xs (ArmPlan.ordered sc s t n xs) (⟨a.1,a.2⟩ :: tail)) := by
   obtain ⟨pre,rest,split,prior⟩ := visit
-  rw [← sameCtors known] at split
+  rw [← scannedCtors known] at split
   have nonempty : (BodyLimits.ctors sc.toCx t).isEmpty = false := by
     cases h : BodyLimits.ctors sc.toCx t with
     | nil => rw [h] at split; simp at split
     | cons => rfl
-  simp only [ArmPlan.plan,flat,nonempty,Bool.not_true,Bool.or_self,Bool.false_eq_true,↓reduceIte]
+  simp only [ArmPlan.plan,flat,nonempty,Bool.not_true,Bool.or_self,Bool.false_eq_true,↓reduceIte,budget]
   exact prefixPlan split prior
 
 theorem ProbeAt.stepReaches {binds} (visit : ProbeAt (ctorProbe sc k xs) cs.zipIdx (a,i))
     (known : sc.toCx.ctorInfo t = .ok cs) (flat : flatNames sc.toCx t xs = true)
     (hit : ctorProbe sc k xs (a,i) = .ok (binds,body)) :
     ArmPlan.Reaches (ArmPlan.plan sc s true t k xs) k body := by
-  obtain ⟨bodies,tail,eq⟩ := visit.stepPrefix (s := s) known flat
+  obtain ⟨bodies,tail,eq⟩ := visit.planPrefix (step := true) (s := s) (n := k) known flat rfl
   have chosen : ArmPlan.probe sc k xs ⟨a.1,a.2⟩ = some (.selected,body) :=
     probeSelected.mpr ⟨binds,hit⟩
   rw [eq,ArmPlan.flat,chosen]
@@ -287,7 +289,8 @@ theorem StepSpent.issue {d : Nat} {state : Check.Ty} {b : Check.St} {loc : Span}
   obtain ⟨a,i,p,e,pos,visit,hit,_,rfl⟩ := spent
   have stop : ArmPlan.probe sc k xs ⟨a.1,a.2⟩ = some (.exhausted p.sp,e) :=
     scannedExhaustion.mpr ⟨p,pos,hit,rfl⟩
-  obtain ⟨bodies,tail,eq⟩ := ProbeAt.stepPrefix (sc := sc) (s := s) visit known flat
+  obtain ⟨bodies,tail,eq⟩ :=
+    ProbeAt.planPrefix (sc := sc) (step := true) (s := s) (n := k) visit known flat rfl
   rw [eq,ArmPlan.flat,stop]
   clear eq
   induction bodies with
@@ -310,7 +313,8 @@ theorem FirstRefusal.ordered {Φ : FnTyEnv} {Γ : TyEnv} {F : TyEnv → Type} {a
     rintro ⟨ctor,j⟩ mem
     obtain ⟨binds,e,_,hit,_⟩ := prior ctor j mem
     exact ⟨(binds,e),hit⟩
-  obtain ⟨bodies,tail,eq⟩ := path.stepPrefix (sc := sc) (s := s) known flat
+  obtain ⟨bodies,tail,eq⟩ :=
+    path.planPrefix (sc := sc) (step := true) (s := s) (n := k) known flat rfl
   refine ⟨bodies,?_⟩
   rw [eq,ArmPlan.flat]
   rcases (probeRetry (sc := sc) (ctor := ⟨name,fs⟩)).mpr ⟨msg,refused,paid⟩ with h | ⟨e,h⟩

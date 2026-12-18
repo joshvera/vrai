@@ -108,7 +108,7 @@ private theorem mapLength {α β : Type} {f : α → E β} {as : List α} {bs : 
     cases ok
     exact congrArg Nat.succ (ih tail)
 
-private theorem aligned {ctors : List Constructor} {pts : List Ty}
+theorem valuePayloadCount {ctors : List Constructor} {pts : List Ty}
     (names : c.ctorInfo t = .ok ctors) (types : c.payloadTys t = .ok pts) :
     ctors.length = pts.length := by
   have rows : c.ctors t = .ok (ctors.map fun ctor => ctor.2.map (·.ty)) := by
@@ -137,7 +137,7 @@ theorem valuePayloads {ctors : List Constructor} {σ : Ty}
         ctor.2.mapM (c.lay ·.ty) = .ok ts ∧ p = Front.payloadTy ts ∧
         BodyStmt.Guard.Layouts c (ctor.2.map (·.ty)) ts := by
   obtain ⟨pts,rfl,types,slots⟩ := flatLayouts clear names layout
-  have len := aligned names types
+  have len := valuePayloadCount names types
   refine ⟨pts,types,len,?_,?_⟩
   · rw [sum,List.map_snd_zip (Nat.le_of_eq len.symm)]
   intro ctor p mem
