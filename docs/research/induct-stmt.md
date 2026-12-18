@@ -690,8 +690,13 @@ This discharges `NamedWrites`. The remaining flat premises are
 [`Tags.direct` and `Tags.specialized`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTagNames.lean)
 prove that the two constructor loops return lists with distinct names.
 The gate checks both a direct declaration and a generic instantiation,
-including the duplicate-name diagnostic. Connecting these loop results
-to every variant in the final type table remains open.
+including the duplicate-name diagnostic.
+
+[`Tags.Valid`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTagTable.lean)
+requires distinct names in each variant row. `Valid.push` and `Valid.replace`
+preserve it at table writes. `Tags.install` uses the exact returned list
+when the loop also preserves the table invariant during field elaboration.
+Proving preservation throughout the checker run remains open.
 
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
