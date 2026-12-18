@@ -577,6 +577,7 @@ experimental-whole-batch:
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked receiver probe, function signature after binding, predicate RHS and tail' "$log"
     grep -Fxq 'Checked constructor shadowing and arm tests in predicates and actions' "$log"
+    grep -Fxq 'Checked explicit and shorthand struct replay with and without a leading wildcard' "$log"
     grep -Fxq 'Checked struct and guarded matches, Result continuation and incompatible error type' "$log"
     grep -Fxq 'Checked bare and qualified constructor fuel in require let' "$log"
     grep -Fxq 'Checked ordinary and static recording after an annotated binding' "$log"

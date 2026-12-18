@@ -908,12 +908,43 @@ private def tryGraph (failure := "Int") (ok := true) : Graph :=
   let pred := testPredicate (.mk [] (.mk (.match_ call [first,last]) ⟨380,422⟩) ⟨378,424⟩)
   graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩)) [.fn pass] (predicate := some pred)
 
-private def structMatchGraph : Graph :=
-  let pat := Pattern.mk (.named (path "State" 390) [(ident "x" 398,none)] false) ⟨390,401⟩
+private def structMatchGraph (wildFirst := false) (explicit := false) : Graph :=
+  let sub := if explicit then some (Pattern.mk (.path (path "y" 401)) ⟨401,402⟩) else none
+  let pat := Pattern.mk (.named (path "State" 390) [(ident "x" 398,sub)] false)
+    ⟨390,if explicit then 404 else 401⟩
+  let arm := Arm.mk pat (ref (if explicit then "y" else "x") 406) ⟨390,407⟩
+  let wild := Arm.mk (.mk .wild ⟨387,388⟩) (.mk (.bool true) ⟨388,389⟩) ⟨387,389⟩
   let e := Expr.mk (.match_ (.mk .selfValue ⟨383,387⟩)
-    [.mk pat (ref "x" 406) ⟨390,407⟩]) ⟨380,409⟩
+    (if wildFirst then [wild,arm] else [arm])) ⟨380,409⟩
   graph (ty "Bool" 45) (some (.mk (.bool true) ⟨115,119⟩))
     (predicate := some (testPredicate (.mk [] e ⟨378,424⟩)))
+
+-- A wildcard ends sequential dispatch, but replay still checks the later arm.
+private def checkStructReplay (wildFirst : Bool) : IO Unit := do
+  for explicit in [false,true] do
+    let g := structMatchGraph wildFirst explicit
+    let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+    let .ok _ := roots st | throw <| IO.userError "struct replay failed selection"
+    let child := (ident (if explicit then "y" else "x") (if explicit then 401 else 398)).span
+    let slot := (none,0,child.lo,child.hi)
+    let some (.bool,.binding) := st.patternRoles.get? slot
+      | throw <| IO.userError "missing checked struct child binding"
+    match wildFirst, scan st with
+    | true, .ok () => pure ()
+    | false, .error ⟨.limit .structPattern,0,"State::test",⟨390,hi⟩,_⟩ =>
+      unless hi == (if explicit then 404 else 401) do
+        throw <| IO.userError "wrong struct pattern end"
+    | _, _ => throw <| IO.userError "intact struct replay changed dispatch"
+    match scan {st with patternRoles := st.patternRoles.erase slot} with
+    | .error ⟨.limit .patternReplay,0,"State::test",sp,_⟩ =>
+      unless sp == child do throw <| IO.userError "replay blamed the wrong struct child"
+    | .error issue => throw <| IO.userError s!"missing struct role reported {repr issue}"
+    | .ok () => throw <| IO.userError "wildcard hid a missing struct role"
+
+#eval show IO Unit from do
+  checkStructReplay false
+  checkStructReplay true
+  IO.println "Checked explicit and shorthand struct replay with and without a leading wildcard"
 
 private def guardedGraph : Graph :=
   let pat := Pattern.mk (.path (path "p" 390)) ⟨390,391⟩
