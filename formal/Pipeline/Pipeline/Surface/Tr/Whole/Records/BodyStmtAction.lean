@@ -144,13 +144,10 @@ def branchDepth (d : Nat) (e : SExpr) : Nat := match e.k with
   | .block _ => d
   | _ => d-1
 
-private theorem elseLeaf {e : SExpr}
-    (run : (Check.stepBranchAt d e state).run b = .ok ((),z))
-    (scan : Scanned l (scanCx cx) n (.action e))
-    (accept : Handles Φ τ F alg out)
-    (child : LeafChildren Γ cx alg out state τ (branchDepth d e) l n b z e) :
-    ∃ a, trA n Φ Γ cx F alg out e = .ok a := by
-  apply actionLeaf (d := branchDepth d e) _ scan accept child
+/-- Only non-block else leaves spend a checker level before stepAt. -/
+theorem branchRun {e : SExpr}
+    (run : (Check.stepBranchAt d e state).run b = .ok ((),z)) :
+    (Check.stepAt (branchDepth d e) e state).run b = .ok ((),z) := by
   cases d with
   | zero => rw [Check.stepBranchAt.eq_1] at run; contradiction
   | succ d =>
@@ -167,6 +164,14 @@ private theorem elseLeaf {e : SExpr}
       · rename_i eq
         exact False.elim (other _ eq)
       · exact run
+
+private theorem elseLeaf {e : SExpr}
+    (run : (Check.stepBranchAt d e state).run b = .ok ((),z))
+    (scan : Scanned l (scanCx cx) n (.action e))
+    (accept : Handles Φ τ F alg out)
+    (child : LeafChildren Γ cx alg out state τ (branchDepth d e) l n b z e) :
+    ∃ a, trA n Φ Γ cx F alg out e = .ok a := by
+  exact actionLeaf (branchRun run) scan accept child
 
 /-- The child obligations are indexed by the actual loop prefix. At
 each iteration the proof for the next else starts *after* the yes

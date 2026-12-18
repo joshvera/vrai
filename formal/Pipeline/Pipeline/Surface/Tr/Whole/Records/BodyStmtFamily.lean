@@ -1,5 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoots
-import Pipeline.Surface.Tr.Whole.Records.BodyFamilySound
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtBranches
 
 /-! F0019, #440. Discharge the statement fields of the shared family
 composition at the selected roots. Use the expression induction for
@@ -135,6 +134,11 @@ def PendingChildren (rs : RequestRoots st) (S : Ty) : Prop :=
     PendingStep (checkDepth-2) b e → Front.lay st Front.layDepth rs.state = some σ →
     TailChildren Γ c (Alg.act .empty S) (Out.top S) rs.state σ (checkDepth-2) n b z e
 
+theorem pendingChildren (selected : BodyLimits.roots st = .ok rs)
+    (forks : Branches.Forks rs S) (leaves : Branches.Leaves rs S) : PendingChildren rs S := by
+  intro b e z n Γ c σ here pending layout
+  exact Branches.tail (d := checkDepth-2) checkedModes selected forks leaves here pending layout
+
 theorem remainder (selected : BodyLimits.roots st = .ok rs)
     (expr : Expressions rs) (rhs : RhsChildren rs .empty)
     (binding : ActionLetChildren rs (Alg.act .empty S))
@@ -153,8 +157,9 @@ proof relates source evaluation to closed target values. -/
 theorem statementCases (selected : BodyLimits.roots st = .ok rs)
     (expr : Expressions rs) (rhs : OtherRhs rs) (choices : Picks.Expressions rs .empty)
     (observe : Picks.KeyObservations rs .empty) (calls : Invoke.Cases rs (Alg.act .empty S))
-    (step : PendingChildren rs S) : Remainder rs S :=
+    (forks : Branches.Forks rs S) (leaves : Branches.Leaves rs S) : Remainder rs S :=
   remainder selected expr (rhsChildren selected expr rhs)
-    (actionLetChildren selected (invocations selected calls) choices observe) step
+    (actionLetChildren selected (invocations selected calls) choices observe)
+    (pendingChildren selected forks leaves)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

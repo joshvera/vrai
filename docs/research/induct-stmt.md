@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 735 named
+The `experimental-whole-batch` recipe builds it and checks all 736 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses.
@@ -524,6 +524,18 @@ both receiver paths and every parameter extension. The recursive
 children still supply the receiver expression, each argument destination
 and the callee body under the original continuation. The collision
 control checks a second argument reading `take.p` after binding `p`.
+
+[`pendingChildren`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFamily.lean)
+now follows each conditional chain from the selected empty suffix.
+[`Branches.Path`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtBranches.lean)
+keeps the checker depth fixed across siblings and consumes one visit
+and one translation step per branch. The yes block restores the caller
+scope while retaining its recording writes. A negative action probe can
+reach the value case only in a final else. The remaining children are
+the condition expression, entered block loop, final value expression,
+call resolution and inlining, and the `any`, `random` and match cases.
+The gate shadows a Boolean with an integer inside a then block and
+checks that the next guard sees the outer binding or reports it missing.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a

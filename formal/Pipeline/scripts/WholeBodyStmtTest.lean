@@ -101,6 +101,32 @@ second argument was translated if inlining reused the raw call key. -/
   unless x != "take.p" && x != y do throw <| IO.userError "parameter target collision"
   IO.println "Checked ordered action arguments across a caller name collision"
 
+/- The then block shadows x with an Int. The following guard and
+final else must read the outer Bool, with all three writes retained. -/
+#eval show IO Unit from do
+  let name (i : Nat) : _root_.Surface.Path := ⟨[⟨"x",⟨i,i+1⟩⟩],⟨i,i+1⟩⟩
+  let read (i : Nat) : SExpr := .mk (.path (name i)) ⟨i,i+1⟩
+  let localX := Stmt.let_ (.mk (.path (name 11)) ⟨11,12⟩) none
+    (.mk (.int 3) ⟨15,16⟩) ⟨7,17⟩
+  let yes : Block := .mk [localX] (.mk (.bool false) ⟨18,23⟩) ⟨6,24⟩
+  let second := _root_.Surface.Expr.mk (.if_ (read 31) (.mk [] (.mk (.bool true) ⟨34,38⟩) ⟨33,39⟩)
+    (some (read 45))) ⟨28,46⟩
+  let e := _root_.Surface.Expr.mk (.if_ (read 3) yes (some second)) ⟨0,46⟩
+  let st := { actionStart with body := { ctx := .action, scopes := [[("x",.bool,.none)]] } }
+  let .ok ((),after) := (Check.stepAt 20 e .bool).run st
+    | throw <| IO.userError "a sibling inherited the shadowing Int"
+  unless after.tyAt.get? (0,15,16) == some .int &&
+      [3,31,45].all (fun i => after.tyAt.get? (0,i,i+1) == some .bool) do
+    throw <| IO.userError "lost condition, shadow or final else recording"
+  let missing : SExpr := .mk (.if_ (.mk (.bool true) ⟨1,5⟩) yes (some second)) ⟨0,46⟩
+  let .error diag := (Check.stepAt 20 missing .bool).run actionStart
+    | throw <| IO.userError "a then-local supplied a missing outer binding"
+  unless diag.span.lo == 31 do throw <| IO.userError diag.msg
+  let .ok _ := trA 16 noFns (emptyΓ.extend "caller.x" .bool)
+      ((ctx after).bindVar "x" "caller.x") _ (Alg.act noFns .bool) (.top .bool) e
+    | throw <| IO.userError "caller binding lost translating the final else"
+  IO.println "Checked sibling scopes and recordings across an else-if chain"
+
 /- The map result narrows at the annotation. Neither operand gets
 that expectation and the value operand still records Set<Int>. -/
 #eval show IO Unit from do
@@ -2018,6 +2044,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Picks.observedEmpty, ``Picks.count, ``Picks.Operand.room,
     ``Calls.probeTrace, ``StmtPath.receiverFresh, ``Invoke.visits, ``Invoke.sequence, ``Invoke.inputs,
     ``Invoke.Prefix.caller, ``Invoke.bind, ``Invoke.inline, ``invocations,
+    ``branchRun,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,
