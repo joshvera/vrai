@@ -1173,6 +1173,17 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     let .ok () := sites init | throw <| IO.userError "alternative sites overlap"
     checkTyped init none (.bool true) fuel
   IO.println "Checked ordered initializer fuel for wildcards and nested alternatives"
+  let late : SExpr := .mk (.unary .not (.mk (.bool true) ⟨1800,1804⟩)) ⟨1799,1804⟩
+  let stop : SExpr := .mk (.match_ flag [.mk wild yes ⟨1774,1785⟩,
+    .mk (.mk (.bool true) ⟨1790,1794⟩) late ⟨1790,1804⟩]) ⟨1750,1806⟩
+  let .ok () := sites stop | throw <| IO.userError "wildcard prefix sites overlap"
+  checkTyped stop none (.bool true) 4
+  let continueMatch : SExpr := .mk (.match_ flag [
+    .mk (.mk (.bool false) ⟨1770,1775⟩) yes ⟨1770,1785⟩,
+    .mk (.mk (.bool true) ⟨1790,1794⟩) late ⟨1790,1804⟩]) ⟨1750,1806⟩
+  let .ok () := sites continueMatch | throw <| IO.userError "conditional prefix sites overlap"
+  checkTyped continueMatch none (.bool false) 7
+  IO.println "Checked that an ordered wildcard skips an unaffordable suffix"
   let q : BodyLimits.ScanCx := ⟨BodyStmt.scanCx (Cx.forCall seed 0 "test" "test"),
     Thunk.mk fun _ => some seed⟩
   let ctor : Check.Ctor := ⟨"C",[⟨"x",.bool⟩,⟨"x",.option .bool⟩,⟨"None",.option .bool⟩]⟩
@@ -1450,6 +1461,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.MatchRhs.flatChain,
   ``BodyStmt.MatchRhs.Probe.bound, ``BodyStmt.MatchRhs.projections,
   ``BodyStmt.StmtPath.matchFresh, ``BodyStmt.StmtReached.matchScope,
+  ``BodyStmt.MatchRhs.HeadAt.source,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

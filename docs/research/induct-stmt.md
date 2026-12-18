@@ -586,6 +586,14 @@ from the statement path. The ordered scrutinee uses `ms` and the flat
 chain uses `m`, `ignore` and `p`. Checking the scrutinee preserves the
 caller's scope through the arm schedule, including a conversion retry.
 
+`MatchRhs.HeadAt` restricts ordered children to a prefix of the
+translator queue. Expanding an alternative consumes a step. Passing
+a row requires its actual conditional test, read and translated body.
+`HeadAt.source` recovers the original arm and bounds the remaining
+fuel. The gate checks a wildcard followed by a negation at four fuel.
+Replacing the wildcard with a conditional test reaches the negation
+and raises the minimum to seven.
+
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.

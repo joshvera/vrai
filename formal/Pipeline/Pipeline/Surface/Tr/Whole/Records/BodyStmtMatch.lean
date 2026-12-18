@@ -140,11 +140,45 @@ open BodyLimits (splitRun)
 
 variable {q : ScanCx} {t : Check.Ty} {τ : Ty}
 
+/-- The path consumed by trArmsSeq. Expansion costs one step.
+A later row requires an actual conditional test and translated body. -/
+inductive HeadAt (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : Ty)
+    (p : _root_.Surface.Pattern) (e : SExpr) (k : Nat) :
+    Nat → List _root_.Surface.Arm → Prop where
+  | here {sp rest} : HeadAt Γ c t σ τ p e k (k+1) (.mk p e sp :: rest)
+  | expand {j ps pos x sp rest} :
+      HeadAt Γ c t σ τ p e k j (ps.map (_root_.Surface.Arm.mk · x sp) ++ rest) →
+      HeadAt Γ c t σ τ p e k (j+1) (.mk (.mk (.or ps) pos) x sp :: rest)
+  | next {j pat x sp rest} {r : PRes .empty} {b a}
+      (single : ∀ ps pos, pat ≠ _root_.Surface.Pattern.mk (.or ps) pos)
+      (test : matchPat .testing j c.deeper pat t σ (fun _ => varAt (c.temp "ms") σ) = .ok r)
+      (body : Matching.Bound (fun Δ => trAt j .empty Δ r.cx τ x) r.lets
+        (Γ.extend (c.temp "ms") σ) b)
+      (cond : r.isTrue = false) (read : r.cond (Γ.extend (c.temp "ms") σ) = .ok a) :
+      HeadAt Γ c t σ τ p e k j rest →
+      HeadAt Γ c t σ τ p e k (j+1) (.mk pat x sp :: rest)
+
+theorem HeadAt.source {p k} (atHead : HeadAt Γ c t σ τ p e k n arms) :
+    k < n ∧ BodyLayout.ArmPlan.SourceArm arms p e := by
+  induction atHead with
+  | here => exact ⟨Nat.lt_succ_self _,_,_,List.mem_cons_self,.here⟩
+  | expand _ ih =>
+    obtain ⟨lt,original,site,mem,trail⟩ := ih
+    refine ⟨Nat.lt_succ_of_lt lt,?_⟩
+    rcases List.mem_append.mp mem with hit | later
+    · obtain ⟨_,inPs,eq⟩ := List.mem_map.mp hit
+      cases eq
+      exact ⟨_,_,List.mem_cons_self,.or inPs trail⟩
+    exact ⟨_,_,.tail _ later,trail⟩
+  | next _ _ _ _ _ _ ih =>
+    obtain ⟨lt,original,site,mem,trail⟩ := ih
+    exact ⟨Nat.lt_succ_of_lt lt,_,_,.tail _ mem,trail⟩
+
 /-- The scanner runs in the caller context. Translation keeps the
 current locals, temporary depth, receiver and conversion marker. -/
 def Heads (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : Ty)
-    (arms : List _root_.Surface.Arm) : Prop :=
-  ∀ {p e k}, BodyLayout.ArmPlan.SourceArm arms p e →
+    (n : Nat) (arms : List _root_.Surface.Arm) : Prop :=
+  ∀ {p e k}, HeadAt Γ c t σ τ p e k n arms →
     (∀ ps sp, p ≠ _root_.Surface.Pattern.mk (.or ps) sp) →
     BodyLimits.pattern q false k t p = .ok () →
     BodyLimits.Failure.expected 999 q k e = .ok () →
@@ -177,7 +211,7 @@ private theorem headScan {p : _root_.Surface.Pattern} {sp}
 
 theorem orderedArms (same : q.toCx = scanCx { c with met := none })
     (ok : (ordered q s t n arms).run 999 q false t = .ok ())
-    (heads : Heads q Γ c t σ τ arms) : BodyExpr.OrderedArms .empty Γ c t σ τ n arms := by
+    (heads : Heads q Γ c t σ τ n arms) : BodyExpr.OrderedArms .empty Γ c t σ τ n arms := by
   induction n generalizing arms with
   | zero => rw [ordered,BodyLayout.ArmPlan.run] at ok; contradiction
   | succ n ih =>
@@ -189,24 +223,17 @@ theorem orderedArms (same : q.toCx = scanCx { c with met := none })
       · obtain ⟨ps,pos,rfl⟩ := alt
         rw [ordered] at ok
         refine Exists.elim (ih ok ?_) (fun _ h => ⟨_,.alternatives h⟩)
-        rintro pat x k ⟨original,site,mem,trail⟩
-        apply heads
-        rcases List.mem_append.mp mem with hit | later
-        · obtain ⟨_,inPs,eq⟩ := List.mem_map.mp hit
-          cases eq
-          exact ⟨_,_,List.mem_cons_self,.or inPs trail⟩
-        exact ⟨_,_,.tail _ later,trail⟩
+        exact fun reached => heads (.expand reached)
       have single := not_exists.mp alt
       have one := fun ps => not_exists.mp (single ps)
       obtain ⟨pat,body,later⟩ := headScan same one ok
-      obtain ⟨r,test,⟨_,read⟩,_,bound⟩ := heads ⟨_,_,List.mem_cons_self,.here⟩ one pat body
+      obtain ⟨r,test,⟨_,read⟩,_,bound⟩ := heads .here one pat body
       cases cond : r.isTrue with
       | true => exact ⟨_,.stop one test bound cond⟩
       | false =>
         have more := fun stop => Bool.false_ne_true (cond.symm.trans (BodyExpr.Stops.always stop test))
         refine Exists.elim (ih (later more) ?_) (fun _ h => ⟨_,.test one test bound cond read h⟩)
-        rintro pat x k ⟨original,site,mem,trail⟩
-        exact heads ⟨_,_,.tail _ mem,trail⟩
+        exact fun reached => heads (.next one test bound cond read reached)
 
 private theorem flatAgreement (same : q.toCx = scanCx { c with met := none }) :
     flatNames q.toCx t arms = flatNames c t arms := by
@@ -242,7 +269,7 @@ Flat arms require the bodies at the selected payload projections. -/
 def Branches (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : Ty)
     (k : Nat) (arms : List _root_.Surface.Arm) (s : Span) : Prop :=
   let retry := ordered q s t (k+1) arms
-  (retry.run 999 q false t = .ok () → Heads q Γ c t σ τ arms) ∧
+  (retry.run 999 q false t = .ok () → Heads q Γ c t σ τ (k+1) arms) ∧
   ∀ {cs pts}, c.ctorInfo t = .ok cs → BodyExpr.Payloads c cs pts →
     flatNames c t arms = true → BodyLimits.ctors q t ≠ [] →
     (BodyLayout.ArmPlan.flat q k arms retry (BodyLimits.ctors q t)).run 999 q false t = .ok () →
