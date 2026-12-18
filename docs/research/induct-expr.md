@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 226
+# F0019 expression induction, #440 checkpoint 227
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 227, local absence at statement and block boundaries
+
+`statementLocals` follows the actual suffix and uses the records
+lane's exclusion of `LocalConflict` at an action move. `Boundary.locals`
+covers predicate results, initializers, guards, require-let scrutinees
+and returned values, including a failed action probe.
+`NameVisit.locals` transports the invariant through named block
+prefixes, preserving the old scope for an initializer and adding the
+name for later visits. There are 15 open obligations.
 
 ### Checkpoint 226, declaration-order shorthand reads
 
