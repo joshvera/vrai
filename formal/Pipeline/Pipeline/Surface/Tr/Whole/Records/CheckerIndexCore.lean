@@ -125,13 +125,16 @@ theorem advance_boundConstAt {n k} (ih : Step n) a b :
   have frame : Pass.Progress true post t := by
     apply Pass.boundWrite (p := Check.boundPayload a post.cur b) (name := name) (k := key) (y := post)
     rw [write]; rfl
-  have grew : extent post ≤ extent t :=
-    ⟨(frame.tables rfl).size,fun _ prev => Pass.BoundFrame.trans prev frame.bounds⟩
-  have start := ((Pass.step (n+1)).boundConstAt a b).progress (b := true) run
   have slots : occupied t = occupied post ∧ cells t = cells post := by
     unfold Check.recordBound at write
     dsimp only at write
     repeat' first | split at write | contradiction | (cases write; exact ⟨rfl,rfl⟩)
+  have trail : TypeTrail post t :=
+    ⟨slots.1.symm ▸ KeepsSlots.refl post,slots.2.symm ▸ PreservesTypes.refl (cells post)⟩
+  have grew : extent post ≤ extent t :=
+    ⟨(frame.tables rfl).size,fun _ prev => Pass.BoundFrame.trans prev frame.bounds,
+      trail.occupied,trail.types⟩
+  have start := ((Pass.step (n+1)).boundConstAt a b).progress (b := true) run
   have entries : Entries t := by
     intro j payload hit
     cases old : post.boundExprs.get? j with
@@ -154,7 +157,7 @@ theorem advance_boundConstAt {n k} (ih : Step n) a b :
       cases Option.some.inj (hit.symm.trans (firstPayload write old))
       exact .first start.input start.flags run checked old rfl write
         ((BodyLimits.recordBound_preserves write).2.2 old) (ok.withEntries trivial) ok.entries
-        (slots.1.symm ▸ KeepsSlots.refl post) (slots.2.symm ▸ PreservesTypes.refl (cells post))
+        trail.occupied trail.types
   have prior := newer grew valid
   refine ⟨Extent.trans le grew,?_,trivial⟩
   unfold Check.recordBound at write
@@ -179,7 +182,7 @@ theorem advance_exprInnerAt {n k} (_ih : Step n) a b (_b : Good k b) :
   intro s small ok v z run
   obtain ⟨m,body⟩ := BodyExpr.innerRun run
   obtain ⟨le,valid,result⟩ := _ih.exprBodyAt a b _b small ok body
-  have agree := PreservesTypes.inner body run
+  have trail := TypeTrail.inner body run
   rw [Check.exprInnerAt,StateT.run_bind,body,okBind] at run
   cases mono : m.inMono <;> cases syn : m.synthetic
   all_goals
@@ -191,9 +194,8 @@ theorem advance_exprInnerAt {n k} (_ih : Step n) a b (_b : Good k b) :
       | split at run
       | contradiction
       | cases run
-  all_goals refine ⟨le,?_,result⟩
+  all_goals refine afterTypeWrite le result trail rfl rfl rfl ?_
   all_goals try exact valid
-  all_goals change State (extent m) _
   all_goals apply Indexed.mk
   all_goals first
     | have owner := valid.owned; simp only [Owned,mono,syn] at owner; exact owner

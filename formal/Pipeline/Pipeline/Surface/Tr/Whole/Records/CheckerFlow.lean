@@ -47,9 +47,9 @@ theorem modifyState {g : St → St}
   obtain ⟨eq,wf⟩ := post s h hs
   rw [eq]; exact ⟨h,wf,trivial⟩
 
-theorem assign {s : St} (eq : (extent s) = n) (ok : State n s) :
+theorem assign {s : St} (le : n ≤ extent s) (ok : State n s) :
     Safe n (set s) := by
-  intro _ _ _ a t e; cases e; rw [eq]; exact ⟨Extent.refl _,ok,trivial⟩
+  intro _ _ _ a t e; cases e; exact ⟨le,Bound.more (α := St) (a := s) le ok,trivial⟩
 
 theorem either {c : Prop} [Decidable c] {g : M α} (x : Safe n f) (y : Safe n g) :
     Safe n (if c then f else g) := by split <;> assumption

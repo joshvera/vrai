@@ -790,6 +790,44 @@ theorem endpointBoolChild {c : BodyLimits.ScanCx} {g m d b x w z v a}
   rw [ty] at bad
   contradiction
 
+open _root_.Surface in
+/-- Two later key visits separate the innermost collection from the
+final endpoint read. Neither key needs to share the collection's type. -/
+theorem endpointNestedIndex {c key d b z v base k₁ k₂ s sp}
+    (run : EndpointRun c key (.mk (.index (.mk (.index base k₁) s) k₂) sp) d b z v) :
+    CheckedValue c base ∧ CheckedValue c k₁ ∧ CheckedValue c k₂ := by
+  obtain ⟨inner,last⟩ := run.value.indexPair
+  obtain ⟨first,middle⟩ := inner.indexPair
+  exact ⟨first.checked,middle.checked,last.checked⟩
+
+open _root_.Surface in
+/-- The first key and first value survive the second row and the lookup. -/
+theorem endpointMapRows {c key d b z v k₁ v₁ k₂ v₂ idx s sp}
+    (run : EndpointRun c key
+      (.mk (.index (.mk (.map [(k₁,v₁),(k₂,v₂)]) s) idx) sp) d b z v) :
+    CheckedValue c k₁ ∧ CheckedValue c v₁ := by
+  have rows := run.value.indexPair.1
+  exact ⟨(rows.element .map (.head _)).checked,(rows.element .map (.tail _ (.head _))).checked⟩
+
+open _root_.Surface in
+/-- Select an element by source position even when another element
+was checked first to obtain the expected type. -/
+theorem endpointSeqHead {c key d b z v x y idx s sp}
+    (run : EndpointRun c key (.mk (.index (.mk (.seq [x,y]) s) idx) sp) d b z v) :
+    CheckedValue c x := (run.value.indexPair.1.element .seq (.head _)).checked
+
+open _root_.Surface BodyHistory in
+/-- Literal narrowing cannot broaden an already recorded Nat to Int.
+Require a conflict-free slot only for the type equality. -/
+theorem siblingNat {d b x w z o p} (run : ValueRun d b x w z)
+    (valid : Index.State (Index.extent b) b) (good : Index.Good (Index.extent b) w)
+    (old : (Index.cells b o p).1 = some .nat) (clean : (Index.cells z o p).2 = false) :
+    (Index.cells z o p).1 = some .nat := by
+  have keep := Index.Extent.trail (run.growth valid good).1
+  rcases (keep.types o p clean).2 _ old with same | narrowed
+  · exact same
+  exact narrowed.2
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -961,6 +999,12 @@ theorem endpointBoolChild {c : BodyLimits.ScanCx} {g m d b x w z v a}
     ``EndpointRegion.agreement, ``EndpointRegion.full, ``EndpointRun.value,
     ``EndpointValue.checked, ``EndpointValue.body, ``EndpointValue.single, ``EndpointValue.indexKey,
     ``endpointProjection, ``endpointIndexKey, ``endpointBoolChild,
+    ``BodyHistory.Index.Extent.trail, ``BodyHistory.Index.Extent.write,
+    ``BodyHistory.Index.afterTypeWrite, ``ValueRun.growth, ``EndpointRegion.siblings,
+    ``EndpointRegion.pair, ``EndpointValue.indexPair, ``EndpointValue.rangePair, ``EndpointValue.paired,
+    ``Operand.Order.trail, ``EndpointRegion.element, ``EndpointRegion.inferred,
+    ``EndpointValue.element, ``EndpointValue.collection, ``endpointNestedIndex,
+    ``endpointMapRows, ``endpointSeqHead, ``siblingNat,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
