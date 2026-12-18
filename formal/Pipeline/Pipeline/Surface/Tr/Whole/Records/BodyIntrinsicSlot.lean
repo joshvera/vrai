@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyValueDescent
+import Pipeline.Surface.Tr.Whole.Records.BodyLogicalSlots
 
 /-! F0019, #440. The checker skips expectedV for pairRhs and for
 the bitvector operand of membership in a literal set. Preserve that

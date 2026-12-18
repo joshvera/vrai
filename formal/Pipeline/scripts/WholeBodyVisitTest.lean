@@ -1,7 +1,7 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyConstantRows
-import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
+import Pipeline.Surface.Tr.Whole.Records.BodyValueDescent
 import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
 
 /-! F0019, #440. Check the first failure in a selected root before
@@ -1302,6 +1302,41 @@ theorem laterSeed {xs : List Arm} {b z u : Check.St} {order : List Nat}
     | throw <| IO.userError "scanner rejected ordinary integer membership"
   IO.println "Checked intrinsic bitvector recording under an Int probe"
 
+#eval show IO Unit from do
+  let name := fun text off =>
+    let pos := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨text,off,off+1⟩],pos⟩) pos
+  let x := name "x" 0
+  let y := name "y" 5
+  let check := fun (t u : Check.Ty) (op : BinaryOp) l want => do
+    let .ok (_,a) := (Check.bind "x" t).run emptyContext.st
+      | throw <| IO.userError "failed to bind x"
+    let .ok (_,start) := (Check.bind "y" u).run a
+      | throw <| IO.userError "failed to bind y"
+    let root := Expr.mk (.binary op l y) ⟨0,6⟩
+    let .ok (_,st) := (Check.exprAt 48 root want).run start
+      | throw <| IO.userError "binary operands did not check"
+    let cx := { emptyContext with st }
+    unless BodyLimits.typed cx.toCx l.sp == some t && BodyLimits.typed cx.toCx y.sp == some u &&
+        st.resAt.get? (0,5,6) == some (.local_ "y") do
+      throw <| IO.userError "lost an operand type or the right resolution"
+    let .ok () := visit 24 cx 32 (.value root)
+      | throw <| IO.userError "binary operand scan failed"
+    let broken := { cx with st := { st with resAt := st.resAt.erase (0,5,6) } }
+    let .error ⟨.missingRecord,0,_,⟨5,6⟩,_⟩ := visit 24 broken 32 (.value root)
+      | throw <| IO.userError "scanner lost the missing right operand"
+    return (start,st)
+  let (start,st) ← check (.option .int) (.option .nat) .eq x none
+  let .ok (v,replay) := (Check.exprAt 44 y (some (.option .int))).run start
+    | throw <| IO.userError "expected-type replay did not check"
+  unless st.wantAt.get? (0,5,6) == none && v.ty == .option .int &&
+      replay.wantAt.get? (0,5,6) == some (.option .int) do
+    throw <| IO.userError "pairRhs must retain the intrinsic Option Nat without replaying expectedV"
+  let _ ← check (.bv false 8) (.bv false 8) .eq (.mk (.int 0) ⟨0,1⟩) none
+  let _ ← check (.seq .bool) (.seq .bool) .eq (.mk (.seq []) ⟨0,2⟩) none
+  let _ ← check (.set .bool) (.set .bool) .union (.mk (.set []) ⟨0,2⟩) (some (.set .bool))
+  IO.println "Checked intrinsic RHS, right-first inference and expected collection operands"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -1355,6 +1390,10 @@ end Bindings
     ``Operand.wrap, ``Operand.Region.body, ``Operand.Region.split, ``Operand.Region.checked,
     ``Operand.clear, ``Operand.edgeOf, ``Operand.twoStep, ``Operand.expected, ``Operand.binaryStep, ``Operand.intervalSpine,
     ``Operand.throughSpine, ``ValueRecording.logical,
+    ``Operand.Region.reverse, ``Operand.Region.afterContext, ``Operand.Region.before,
+    ``Operand.Region.rightFirst, ``Operand.Region.sibling, ``Operand.Region.pair,
+    ``Operand.Region.kept, ``Operand.Region.defaultPair, ``Operand.Region.direct,
+    ``Operand.Direct.other, ``ValueRecording.binary,
     ``Operand.recordedPair, ``Operand.rangePair, ``Operand.indexPair,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
