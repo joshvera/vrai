@@ -1322,6 +1322,29 @@ theorem endpointStepsTo {c key d b z v p a x f y loc t pos yes no blk s}
     obtain ⟨recv,args⟩ := probe.inputs .method
     exact ⟨(recv rfl).checked,(args (.head _)).checked,target.checked⟩
 
+open _root_.Surface NamedDispatch in
+/-- Both ends of one annotation, including the later action probe.
+Use the owner from each checker visit even if the two keys differ. -/
+theorem endpointAnnotationMembers {g m c f act before after pat x loc tail bodySpan s
+    recv field lo base method args hi inc rs}
+    (evidence : RecordedSuffix g m c f act (before ++ .let_ pat (some (.mk (.range
+      (.mk (.field recv field) lo) (.mk (.method base method args) hi) inc) s)) x loc :: after) tail)
+    (hc : Check.checkModel g m true = .ok c.st) (selected : BodyLimits.roots c.st = .ok rs)
+    (body : f.body = .mk (before ++ .let_ pat (some (.mk (.range
+      (.mk (.field recv field) lo) (.mk (.method base method args) hi) inc) s)) x loc :: after)
+        tail bodySpan) :
+    ∀ e ∈ [Expr.mk (.field recv field) lo, .mk (.method base method args) hi],
+      ∃ d b z, ValueRun d b e (some .int) z ∧
+        ∀ {target : BodyLimits.ScanCx}, target.st = c.st → target.unit = c.unit →
+          target.key = (if b.inMono || b.synthetic then c.key else "") →
+          ∀ {fuel pos}, ¬ (Requirements.forValue target fuel e.sp e.k).issue pos .missingRecord := by
+  obtain ⟨lower,upper⟩ := annotationBounds evidence selected body
+  intro e which
+  simp only [List.mem_cons,List.not_mem_nil,or_false] at which
+  rcases which with rfl | rfl
+  · exact lower.noMember hc selected .field
+  exact upper.noMember hc selected .method
+
 open _root_.Surface in
 /-- A specialized function in a computed bound cannot lose its signature
 to a later header, even when the bound predates ordinary registration. -/
@@ -1657,8 +1680,12 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``ValueRun.resolvedWrite, ``Specialized.localWrite, ``NamedDispatch.classifyAt,
     ``NamedDispatch.MethodName.classify, ``NamedDispatch.methodVacant, ``NamedDispatch.fieldVacant,
     ``NamedDispatch.fieldName, ``EndpointRegion.nameRead, ``EndpointRegion.callGap,
-    ``EndpointValue.specializedGap, ``EndpointValue.namedGap, ``EndpointValue.methodGap,
-    ``EndpointValue.fieldGap, ``endpointSpecializedFunction]
+    ``EndpointValue.specializedGap, ``EndpointRegion.namedGap, ``EndpointRegion.methodGap,
+    ``EndpointRegion.fieldGap, ``endpointSpecializedFunction, ``NamedDispatch.Implicit.inferredWith,
+    ``ValueRun.methodName, ``NamedDispatch.boundVisit, ``NamedDispatch.Vacant.lower,
+    ``NamedDispatch.Vacant.upper, ``NamedDispatch.VacantType.annotation, ``NamedDispatch.annotationVisit,
+    ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds, ``NamedDispatch.ClearEndpoint.noDispatch,
+    ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do

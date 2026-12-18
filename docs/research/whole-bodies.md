@@ -296,8 +296,16 @@ written by the checker through the remaining visits. The callable history
 excludes a missing signature for named and specialized functions, methods
 and derived fields. `Index.GetterIndex` links each installed getter row to
 the signature read at registration. Constructor rows still need a separate
-preservation argument. Implicit builtins and stored fields write no name
-and need an absence proof at the corresponding site.
+preservation argument.
+
+`EndpointRegion.namedGap` reduces an unwritten named call to the exact
+visit of an inferred option. A rational call fails its type check in the
+scanner first. For a range annotation on a value or action let,
+`NamedDispatch.annotationBounds` carries an unwritten resolution through
+both ends, the right-hand side and the remaining statements.
+`ClearEndpoint.noMember` rules out missing method and field records at
+the owner of that visit. A shared key can have an earlier owner. The
+absence proof for that first writer still needs its declaration history.
 
 `Path.origin` follows the initializer result through the final rows to
 recover the range check. `Path.recorded` applies `intervalRecorded` to
