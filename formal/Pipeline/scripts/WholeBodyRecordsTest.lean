@@ -2235,6 +2235,19 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   intro v σ cs base ty item
   exact (here.directTuple (Φ := Φ) roots base ty item direct).2
 
+-- The key that translation reconstructs has the signature of the
+-- function recorded at the field-name span.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b x f s w raw mid result after fuel Γ c τ depth k id key σ}
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (site : DerivedSite c d b x f raw mid depth k id key σ) :
+    ∃ name ps, c.resAtRec c.unit f.span = some (.fn name) ∧
+      c.derivedKey (.def_ id) f.text = some name ∧
+      c.st.callables.get? name = some (.fn ps raw.ty) := by
+  obtain ⟨method,ps,sig⟩ := site.dispatch roots here
+  exact ⟨key,ps,site.resolved,method,sig⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4104,6 +4117,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.noShadow,
     ``scannedDerived,
     ``bodyInterval, ``scannedLocal, ``DerivedSite.receiver, ``DerivedSite.finish,
+    ``DerivedSite.dispatch,
     ``Visit.following, ``Visit.pathRead,
     ``Visit.finalPathWrite, ``scannedGeneric,
     ``Visit.writtenAt, ``Visit.namedRead,

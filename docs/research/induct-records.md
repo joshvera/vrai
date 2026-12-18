@@ -2806,6 +2806,16 @@ regardless of destination. For stored fields the checker supplies
 conversion absence. Tuple projections use the indexed component
 check to handle either destination branch.
 
+## Checkpoint 259
+
+The field continuation receives the exact callable signature.
+`DerivedSite.dispatch` uses the retained getter row and
+`BodyStmt.methodKeys` on the recorded history, together with the
+owner declaration already in the site. `PendingCall` now requests
+only the non-direct receiver and inlining of its actual term.
+The control ties the translated key and retained result to the
+same resolved name.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

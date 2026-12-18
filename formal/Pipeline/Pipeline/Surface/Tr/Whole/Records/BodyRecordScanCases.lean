@@ -591,11 +591,12 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
     Visit rs (d+1) b e w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value e) → c.wantAtRec c.unit e.sp = none →
     OtherValue b c e.k → SmallerValues rs Φ Γ c d → BodyExpr.Ready n Φ Γ c e τ
-  derived : ∀ {Γ c d b e field s w r m v z f τ depth n id key σ},
+  derived : ∀ {Γ c d b e field s w r m v z f τ depth n id key σ ps},
     Visit rs (d+1) b (.mk (.field e field) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.field e field) s)) → c.wantAtRec c.unit s = none →
     1 < n → DerivedSite c d b e field r m (depth-1) (n-1) id key σ →
-    SmallerValues rs Φ Γ c d → PendingCall Φ Γ c b (n-1) id e field key σ τ
+    c.st.callables.get? key = some (.fn ps r.ty) →
+    SmallerValues rs Φ Γ c d → PendingCall Φ Γ c b (n-1) e key σ τ
   arms : ∀ {Γ c d b e xs s w r m v z f τ depth n},
     Visit rs (d+1) b (.mk (.match_ e xs) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.match_ e xs) s)) → c.wantAtRec c.unit s = none →
@@ -691,7 +692,7 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
     · intro run
       refine scannedDerived selected visit test plain run ?_
       intro id key σ enough site
-      exact site.finish selected visit (laws.derived visit room test plain enough site go)
+      exact site.finish selected visit fun sig => laws.derived visit room test plain enough site sig go
     intro _ i r m v τ eq sub child
     exact go (by omega) sub (by omega) child
   case component =>

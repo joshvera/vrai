@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtFields
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordFieldScan
 
 /-! F0019, #440. Read a checked local as a direct value or as the
@@ -313,11 +314,37 @@ theorem DerivedSite.receiver {k j id : Nat} {key : String} {σ : Ty}
     have same := (resOwner note).trans ((expectedOwner meet).trans (innerOwner trace.body inner))
     exact here.midFree selected trivial ((Prod.mk.inj same).2.trans off)
 
+/-- The retained getter row determines both the reconstructed key
+and the function result recorded at this particular field visit. -/
+theorem DerivedSite.dispatch {k j id : Nat} {key : String} {σ : Ty}
+    (site : DerivedSite c d b e f raw mid j k id key σ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ) :
+    c.derivedKey (.def_ id) f.text = some key ∧
+      ∃ ps, c.st.callables.get? key = some (.fn ps raw.ty) := by
+  obtain ⟨_,_,name,_,_,_,_,_,lookup,note,decl⟩ := site.checked
+  obtain ⟨_,_,checked⟩ := here.checked
+  obtain ⟨history⟩ := BodyHistory.checkedHistory checked
+  have later := ((BodyHistory.Pass.Safe.noteRes _ _).progress (b := true) note).during.trans
+    (here.during selected)
+  have mem := later.getters.keep (BodyHistory.Pass.derivedFieldRow lookup)
+  have keys : BodyStmt.MethodKeys c.st := by
+    rw [here.finalState]
+    exact BodyStmt.methodKeys history selected
+  constructor
+  · obtain ⟨owner,slot,eq⟩ := keys _ _ _ _ mem
+    rw [decl] at slot
+    cases slot
+    have any : (c.st.derived.any fun (i,n,_) => i == id && n == f.text) = true :=
+      List.any_eq_true.mpr ⟨_,mem,by simp⟩
+    simp [Cx.derivedKey,any,decl,eq]
+  rw [here.finalState] at later ⊢
+  exact later.derivedField history (BodyLimits.roots_distinctDeclarations selected) lookup
+
 /-- Remaining obligations never request the translation of a direct
 receiver. Inlining uses the very term returned by the receiver run. -/
-structure PendingCall (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (b : St) (k id : Nat)
-    (e : SExpr) (f : Ident) (key : String) (σ τ : Ty) : Prop where
-  method : c.derivedKey (.def_ id) f.text = some key
+structure PendingCall (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (b : St) (k : Nat)
+    (e : SExpr) (key : String) (σ τ : Ty) : Prop where
   receiver : ¬ DirectReceiver b c e → ∃ base, tr k Φ Γ c e = .ok ⟨σ,base⟩
   invoke : ∀ base : Tm Φ Γ σ, tr k Φ Γ c e = .ok ⟨σ,base⟩ →
     ∃ a, inlineFn k Φ Γ c key (some ⟨σ,base⟩) (some e) [] = .ok ⟨τ,a⟩
@@ -326,13 +353,16 @@ theorem DerivedSite.finish {k j id : Nat} {key : String} {σ : Ty}
     (site : DerivedSite c d b e f raw mid j k id key σ)
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
-    (rest : PendingCall Φ Γ c b k id e f key σ τ) :
+    (pending : ∀ {ps}, c.st.callables.get? key = some (.fn ps raw.ty) →
+      PendingCall Φ Γ c b k e key σ τ) :
     DerivedCall Φ Γ c k id e f key σ τ := by
+  obtain ⟨method,ps,sig⟩ := site.dispatch selected here
+  have rest := pending sig
   have recv : ∃ base, tr k Φ Γ c e = .ok ⟨σ,base⟩ := by
     by_cases direct : DirectReceiver b c e
     · exact site.receiver selected here direct
     exact rest.receiver direct
   obtain ⟨base,term⟩ := recv
-  exact ⟨rest.method,base,term,rest.invoke base term⟩
+  exact ⟨method,base,term,rest.invoke base term⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
