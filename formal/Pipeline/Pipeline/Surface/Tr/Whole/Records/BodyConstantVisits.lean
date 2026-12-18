@@ -234,6 +234,6 @@ theorem Visit.later {g m st k row x} {w : History g m st} {p : Phases w}
     (v : Visit st p.declared k row x) : Pass.During v.after st := by
   have endChecks := (v.suffixChecks.progress valueSafe).during
   refine Pass.During.trans ?_ (endChecks.trans (Pass.intervals p).total)
-  exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl⟩
+  exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl,.same rfl⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.ConstantRows

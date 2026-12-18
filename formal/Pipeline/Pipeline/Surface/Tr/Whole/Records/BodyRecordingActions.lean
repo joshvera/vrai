@@ -101,6 +101,44 @@ private theorem actions (calls : BlockCalls policy k n) (ok : Passive policy)
     · intro e src
       exact Walks.stepBranchAt src prev.step prev.block
 
+/-- The action tail of a statement window uses the same smaller
+checks as a full block. Project just the final step, with its actual
+return type, without wrapping it in another scope or branch. -/
+theorem BlockCalls.actionTail (calls : BlockCalls policy k n) (ok : Passive policy)
+    (pat : ∀ i, i+1 < n → ∀ p t, Walks policy k (Check.patternAt i p t none)) (lt : d < n)
+    (e ret) (src : Good k e) : Walks policy k (Check.stepAt d e ret) :=
+  (actions calls ok pat lt ret).step e src
+
+/-- A lifted fairness action enters at full branch depth. Its block
+or single step uses exactly the same smaller action induction as
+a callable body, including negative receiver probes. -/
+theorem BlockCalls.stepBranch (calls : BlockCalls policy k checkDepth) (ok : Passive policy)
+    (pat : ∀ i, i+1 < checkDepth → ∀ p t, Walks policy k (Check.patternAt i p t none))
+    (e ret) (src : Good k e) : Walks policy k (Check.stepBranch e ret) := by
+  have prev := actions (d := checkDepth-1) calls ok pat (by decide) ret
+  exact Walks.stepBranchAt src prev.step prev.block
+
+/-- Resume an action inside the open block. The occurrence budget
+splits in the same order as the committed statement checks. The
+final return can itself be an action or a value. -/
+theorem BlockCalls.suffix {i : Nat} {ss : List SStmt} {tail : SExpr} {ret : Check.Ty}
+    (calls : BlockCalls policy k n) (ok : Passive policy)
+    (pat : ∀ j, j+1 < n → ∀ p t, Walks policy k (Check.patternAt j p t none)) (lt : d < n)
+    (away : Slots.Apart k.key.span (Slots.suffixSites i ss tail)) :
+    Walks policy k (BodyStmt.steps d ret ss tail) := by
+  induction ss with
+  | nil =>
+    rw [Slots.suffixNil] at away
+    simp only [BodyStmt.steps,List.forIn_nil,pure_bind]
+    exact calls.actionTail ok pat lt tail ret (Slots.child.expr fun _ => away)
+  | cons s ss ih =>
+    rw [Slots.suffixCons] at away
+    obtain ⟨first,rest⟩ := away.seq Slots.growsStmt Slots.growsSuffix
+    rintro b ⟨⟩ z run
+    obtain ⟨_,head,more⟩ := BodyStmt.stepsCons run
+    exact (calls.statement ok pat lt s (Slots.child.stmt fun _ => first) head).trans
+      (ih rest more)
+
 /-- One family of child calls gives the block rule for all jobs,
 including the full-depth Result loop and nested action dispatch. -/
 theorem Blocks.ofCalls (ok : Passive policy)
@@ -112,7 +150,7 @@ theorem Blocks.ofCalls (ok : Passive policy)
   · intro j key
     exact (calls j key).statement ok (pat j key) (by decide)
   · intro j key e ret
-    exact (actions (d := checkDepth-1) (calls j key) ok (pat j key) (by decide) ret).step e
+    exact (calls j key).actionTail ok (pat j key) (by decide) e ret
   · intro j key d depth
     exact (calls j key).binding ok (by omega)
   · intro j key d depth

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 135
+# F0019 expression induction, #440 checkpoint 151
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,175 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 151, binary recording
+
+`binaryOperands` follows the checker's flattened Boolean and arithmetic
+chains. `Below.typedChain` handles the first pair and each subsequent
+operand in a typed fold. For membership in a literal set, the separate
+integer expectation after the inner stamp leaves the protected slots
+untouched. There are 22 open obligations.
+
+### Checkpoint 150, paired operands
+
+`Below.pair` covers both evaluation orders. When the left operand
+supplies the type, `Below.right` follows the inner expression stamp
+and the sibling check. `Below.defaultBinary` also covers the path
+where a collection hint reaches both operands directly. The operator
+result uses the checked values without visiting another operand.
+There are 22 open obligations.
+
+### Checkpoint 149, method operands
+
+`methodOperands` checks the receiver, then follows direct dispatch,
+builtin argument checking and the pure impl fallback. The static
+`reachable` case checks its starting expression directly, with a set
+hint for the empty set. The singleton argument supplies its support.
+There are 22 open obligations.
+
+### Checkpoint 148, builtin impl lookup
+
+`Below.pureMethod` uses signature support for the synthesized impl
+head and for registration on a miss. It runs each candidate at its
+declaring unit. `Below.stamp` covers an empty impl with one unit of
+fuel, where no declaration is possible. `Below.selfCall` checks the
+arguments and records a resolution only after the receiver matches.
+There are 22 open obligations.
+
+### Checkpoint 147, match arm recording
+
+`matchOperands` handles guarded matches and the checker's embedding
+of plain arms with absent guards. The context probe can change which
+arm runs first. Its returned index is in range, and filtering the
+remaining indices preserves that bound. The scoped pattern, optional
+guard and body therefore use the source arm at each iteration.
+Exhaustiveness only sees unguarded patterns. There are 22 open
+obligations.
+
+### Checkpoint 146, named and generic calls
+
+`callOperands` follows the actual call dispatcher. A generic struct
+method can instantiate a type and register methods before checking
+arguments. A constructor fallback can resolve an alias. The action
+probes in `enabled` and `steps_to` use the smaller fuel for their
+receiver and arguments. The target of `steps_to` is checked against
+the probed state type. There are 22 open obligations.
+
+### Checkpoint 145, struct and named constructor operands
+
+`structOperands` uses the checker's field loop in each branch.
+Shorthand goes directly to path lookup. Explicit fields and a
+struct update's base call the expression checker. The constructor
+branch rejects a spread and records its resolved name. There are
+22 open obligations.
+
+### Checkpoint 144, path resolution
+
+`pathReference` covers locals, constants, atoms and constructors.
+The proof tracks name recording directly. A constant type miss and
+a qualified constructor alias may visit a declaration unit, so both
+use `Below.type` at that unit with reduced fuel. There are 22 open
+obligations.
+
+### Checkpoint 143, set and sequence operands
+
+`sameTypeOperands` follows the initial search for an element that
+can be checked without context. The checker can visit that element
+early, reuse its result and change the expectation for later visits.
+`setOperands` and `sequenceOperands` use this proof for nonempty
+literals and the checker's own hint branches for empty ones.
+There are 22 open obligations.
+
+### Checkpoint 142, tuple and map operands
+
+`tupleOperands` uses the source side of the checker's zip even
+when the tuple hint has the wrong arity. `mapOperands` follows the
+key and value checks in order with their separate expected types.
+These statements concern recording during successful checks. They
+make no claim about map evaluation. There are 22 open obligations.
+
+#### Coordination with induct-quant
+
+Use one induction, `BodyExpr.Ordinary.intrinsicOfStep` in
+[BodyExprRecording](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprRecording.lean).
+The expression lane will assemble the syntax dispatch and supply the
+literal cases, including tuple, sequence, set and map. The quantifier
+lane can supply the `quant`, `setOf`, `seqOf` and `mapOf` cases from
+`Below pol k.key n`, `Passive pol`, `ValueRules pol k.key` and
+`Good k e`, concluding `Walks pol k (Check.exprBodyAt (n+1) e w)`.
+`Below.expression` and `Below.type` give all smaller calls in the
+current or declaration mode. Keep these cases in the quantifier
+lane's module so the final dispatch can import both sets of cases.
+The shared `intrinsicBranches` at induct-quant 445aafe2 already
+supplies the fairness branch requested in checkpoint 138.
+
+### Checkpoint 141, projections and operands
+
+Fields and components follow the recorded base check. Only the
+derived-field path needs a name update. Indexing takes the map key
+or sequence index type from that base. Unary checking allows the
+early fixed-width negation result. Ranges check both endpoints as
+integers. These five cases use the smaller body hypothesis directly.
+There are 22 open obligations.
+
+### Checkpoint 140, intrinsic recursion and generic references
+
+`intrinsicOfStep` makes smaller body checks available at any mode.
+`Below.type` uses that decrease to frame range bounds and revisit
+aliases at their declaration units. `genericReference` applies the
+result to the constructor path, including type instantiation and
+name recording. This case needs no additional premise for an
+executable body. There are 22 open obligations.
+
+### Checkpoint 139, ordinary recording from recursive checks
+
+`BodyExprRecording` joins the temporal and fairness traversal to
+`RecordingFrame.Rules.ofChecks`. The same `Intrinsic` hypothesis covers
+integer endpoints, constant initializers, block expressions, formula
+operands and type annotations. Its fuel bound accounts for both
+outer expression checks. `FairBranches` is the full-depth action
+entry used by a lifted fairness closure.
+
+`fallbackWrites` proves `SkippedWrites` and `BooleanFallback` together
+from those two inputs under selection. Both inputs still need proofs.
+The sketch retains all 22 named obligations until the inputs are
+discharged.
+
+### Checkpoint 138, temporal calls and syntax
+
+`temporalFormula` follows the checker fuel through operators,
+closures, quantified bodies and installed formulas. `temporalCall`
+handles the nested `eventually` operand of probability properties,
+history predicates, branching and linear operators, and both
+fairness primitives. The frame follows only successful runs.
+There are 22 open obligations.
+
+For the shared recording traversal, the temporal and fairness
+arguments of `Rules.ofChecks` now follow from `FormulaCalls`. The
+remaining action call needed by a fairness closure is
+`Check.stepBranchAt checkDepth` in the model unit. A public corollary
+of the private `actions` induction in `BodyRecordingActions` would
+supply it by applying `Walks.stepBranchAt` to the step and block
+results at `checkDepth - 1`. This would reuse the same `BlockCalls` and
+pattern checks as `Blocks.ofCalls`.
+
+### Checkpoint 137, fairness entries and formulas
+
+`fairnessEntries` follows lists, quantified tails, paths and calls by
+induction on checker fuel. The argument loop carries the support of
+the action and optional changes view independently. Registered
+formulas get support from the installed row at their home unit.
+`fairFormula` consumes one more level of fuel. Both depend on the
+expression, type and step-branch runs in `FormulaCalls`. There are
+22 open obligations.
+
+### Checkpoint 136, closures and quantified names in formulas
+
+`formulaFunction` and `formulaAction` preserve the frame through
+capture lookup, supported parameter types and entry into the new
+body. The expression and step checks remain the recursive inputs.
+`formulaNames` uses the shared binder traversal at the domain check's
+actual depth, three below the entry. There are 22 open obligations.
 
 ### Checkpoint 135, recording through model lowering
 

@@ -2,6 +2,8 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExpr
 import Pipeline.Surface.Tr.Whole.Records.BodyRecords
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingNodes
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingConstants
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingPatterns
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingDomains
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutBounds
 
 /-! F0019, #440. Apply the expression and record cases at the checker
@@ -4083,6 +4085,477 @@ theorem modelLowering (ok : Passive pol)
   split
   · exact Walks.bind (modelActions ok _ _ _ _ _) io
   · exact io hidden
+end
+
+section
+variable {pol : Policy} {k : Focus}
+
+private theorem captureRead (e) : Walks pol k (Check.captures e) := by
+  apply Walks.query
+  intro b
+  unfold Check.captures
+  lexical_effect
+
+/-- A temporal predicate or changes view checks the declared parameters
+before running the expression in a fresh function body. -/
+theorem formulaFunction {ps : List Param} {e : SExpr} (ok : Passive pol)
+    (params : Good k ps) (state ret what)
+    (ty : ∀ t, Good k t → Walks pol k (Check.ty t))
+    (body : Walks pol k (Check.expr e ret)) :
+    Walks pol k (Check.liftFn ps e state ret what) := by
+  unfold Check.liftFn
+  split
+  · intro _ _ _ run; contradiction
+  apply Walks.bind (captureRead _)
+  intro caps
+  apply Walks.bind
+  · apply Walks.loop
+    rintro ⟨n,t,_⟩ mem inner
+    apply Walks.bind (ty t (params _ mem).takeParam_mk)
+    intro _
+    apply Walks.bind (Walks.expectTy _ _ _)
+    intro _; exact Walks.pure _
+  intro _
+  apply Walks.bind
+  · apply Walks.loop
+    rintro ⟨_,_⟩ _ _
+    exact Walks.pure _
+  intro _
+  apply Walks.withBody ok
+  apply Walks.bind body
+  intro _; exact Walks.pure _
+
+/-- A fairness action closure has one parameter and re-enters the
+step checker with the captured locals. -/
+theorem formulaAction {ps : List Param} {e : SExpr} (ok : Passive pol)
+    (params : Good k ps) (state)
+    (ty : ∀ t, Good k t → Walks pol k (Check.ty t))
+    (body : Walks pol k (Check.stepBranch e state)) :
+    Walks pol k (Check.liftAction ps e state) := by
+  unfold Check.liftAction
+  split
+  · apply Walks.bind (captureRead _)
+    intro caps
+    apply Walks.bind (ty _ (params _ (.head _)).takeParam_mk)
+    intro _
+    apply Walks.bind (Walks.expectTy _ _ _)
+    intro _
+    apply Walks.bind
+    · apply Walks.loop
+      rintro ⟨_,_⟩ _ _
+      exact Walks.pure _
+    intro _
+    exact Walks.withBody ok body
+  · intro _ _ _ run; contradiction
+
+/-- Fairness and temporal quantifiers both enter names at full fuel.
+The domain checks run three levels below that entry. -/
+theorem formulaNames {bs : List SBinder} (ok : Passive pol) (src : Good k bs)
+    (expr : ∀ e, Good k e → Walks pol k (Check.exprAt (checkDepth-3) e none))
+    (ty : ∀ t, Good k t → Walks pol k (Check.tyAt (checkDepth-3) t)) (whose) :
+    Walks pol k (Check.names bs whose) :=
+  Walks.namesAt (Walks.binderDomains ok src expr ty (fun p t => Walks.letPatternAt ok _ p t .none))
+end
+
+section
+variable {pol : Policy}
+
+/-- The calls out of formula recursion. Only quantifier domains
+use reduced expression and type depth. -/
+structure FormulaCalls (pol : Policy) (a : Address) : Prop where
+  expr : ∀ j d, d ≤ checkDepth → ∀ e w, Good (quiet a j) e →
+    Walks pol (quiet a j) (Check.exprAt d e w)
+  ty : ∀ j d, d ≤ checkDepth → ∀ t, Good (quiet a j) t →
+    Walks pol (quiet a j) (Check.tyAt d t)
+  branch : ∀ j e state, Good (quiet a j) e →
+    Walks pol (quiet a j) (Check.stepBranch e state)
+
+/-- Lists and quantifiers descend at the same reference depth.
+A path or a zero-argument call follows an installed formula at its
+declaring unit. Both fairness primitives select supported arguments. -/
+theorem fairnessEntries (ok : Passive pol) (calls : FormulaCalls pol a)
+    (n : Nat) (state : Check.Ty) (j e depth) (src : Good (quiet a j) e) :
+    Walks pol (quiet a j) (Check.fairnessInAt n e state depth) := by
+  induction n generalizing j e depth with
+  | zero => rw [Check.fairnessInAt.eq_def]; exact Walks.failure _
+  | succ n ih =>
+    rw [Check.fairnessInAt.eq_def]
+    dsimp only
+    split
+    · intro _ _ _ run; contradiction
+    have h := src.ofExpr
+    split
+    · rename_i items eq
+      rw [eq] at h
+      apply Walks.bind
+      · apply Walks.loop
+        intro x mem _
+        apply Walks.bind (ih j x depth (h.takeExprKind_seq _ mem))
+        intro _; exact Walks.pure _
+      intro _; exact Walks.pure _
+    · rename_i bs stmts tail pos eq
+      rw [eq] at h
+      obtain ⟨binders,body⟩ := h.takeExprKind_quant
+      split
+      · apply Walks.bind (formulaNames ok binders
+          (fun e good => calls.expr j _ (Nat.sub_le _ _) e none good)
+          (calls.ty j _ (Nat.sub_le _ _)) _)
+        intro _; exact ih j tail depth body.unwrapBlock.2
+      · intro _ _ _ run; contradiction
+    · apply Walks.bind (readPath _)
+      intro key
+      apply Walks.bind (nameRecord ok _ _)
+      intro _
+      apply Walks.read
+      intro s live
+      split
+      · rename_i item u hit
+        exact Walks.inUnit ok (ih u _ _ (Good.blockTail (live.sources.calls _ _ _ _ hit)))
+      · exact Walks.failure _
+    · rename_i p pos args eq
+      rw [eq] at h
+      have inputs := h.takeExprKind_call.2
+      split
+      case h_3 =>
+        apply Walks.read
+        intro s live
+        apply Walks.bind (readPath _)
+        intro key
+        split
+        · rename_i item u hit
+          split
+          · exact Walks.inUnit ok (ih u _ _ (Good.blockTail (live.sources.calls _ _ _ _ hit)))
+          · exact Walks.failure _
+        · exact Walks.failure _
+      all_goals
+        intro s x t run
+        obtain ⟨⟨act,view⟩,_,collect,rest⟩ := bindRun run
+        clear run
+        -- Argument collection is read-only. Retain the provenance
+        -- of both outputs across the loop, including named changes.
+        have selected := readLoop collect
+          (fun pair => Good (quiet a j) pair.1 ∧ Good (quiet a j) pair.2)
+          ⟨Good.none,Good.none⟩
+        obtain ⟨rfl,action,changes⟩ := selected (by
+          rintro ⟨name,value⟩ mem ⟨first,second⟩ y t ⟨one,two⟩ hit
+          have val := (inputs _ mem).takeArg_mk
+          dsimp only at hit
+          repeat' first | split at hit | contradiction | (cases hit; exact ⟨rfl,Good.some val,two⟩)
+                        | (cases hit; exact ⟨rfl,one,Good.some val⟩))
+        dsimp only at rest action changes
+        refine (show Walks pol (quiet a j) _ from ?_) rest
+        clear rest
+        split
+        · have valid := action.unsome.ofExpr
+          split
+          case' h_1 =>
+            apply Walks.bind (readPath _)
+            intro key
+            apply Walks.bind (nameRecord ok _ _)
+            intro _
+            apply Walks.read
+            intro s _
+            split
+            case' h_1 =>
+              split
+              case isFalse => intro _ _ _ run; contradiction
+            case h_2 => intro _ _ _ run; contradiction
+          case' h_2 ps body shape =>
+            rw [shape] at valid
+            obtain ⟨params,source⟩ := valid.takeExprKind_closure
+            apply Walks.bind (formulaAction ok params state (calls.ty j _ (Nat.le_refl _))
+              (calls.branch j body state source))
+            intro _
+          case h_3 => intro _ _ _ run; contradiction
+          all_goals
+            split
+            · split
+              · rename_i ps body shape
+                have valid := changes.unsome.ofExpr
+                rw [shape] at valid
+                obtain ⟨params,source⟩ := valid.takeExprKind_closure
+                split
+                · intro _ _ _ run; contradiction
+                · exact Walks.withBody ok (formulaFunction ok params state none _
+                    (calls.ty j _ (Nat.le_refl _)) (calls.expr j _ (Nat.le_refl _) _ _ source))
+              · exact Walks.failure _
+            · exact Walks.pure _
+        · exact Walks.failure _
+    all_goals exact Walks.failure _
+
+theorem fairFormula (ok : Passive pol) (calls : FormulaCalls pol a)
+    (n : Nat) (state : Check.Ty) (j e depth) (src : Good (quiet a j) e) :
+    Walks pol (quiet a j) (Check.fairAt n e state depth) := by
+  rw [Check.fairAt.eq_def]
+  cases n with
+  | zero => exact Walks.failure _
+  | succ n =>
+    apply Walks.bind (fairnessEntries ok calls n state j e depth src)
+    intro _; exact Walks.pure _
+end
+
+section
+variable {pol : Policy} {k : Focus}
+
+private theorem stateQuery (p pos) : Walks pol k (Check.stateFormula p pos) := by
+  apply Walks.query
+  intro start
+  unfold Check.stateFormula
+  generalize checkDepth = n
+  induction n generalizing p <;> rw [Check.stateFormulaAt.eq_def] <;>
+    dsimp only <;> lexical_effect
+
+private theorem historyQuery (p pos) : Walks pol k (Check.historyPredicate p pos) := by
+  apply Walks.query
+  intro start
+  unfold Check.historyPredicate
+  generalize checkDepth = n
+  induction n generalizing p <;> rw [Check.historyPredicateAt.eq_def] <;>
+    dsimp only <;> lexical_effect
+
+private theorem branchQuery (name changes pos) :
+    Walks pol k (Check.branchingOp name changes pos) := by
+  apply Walks.query
+  intro start
+  unfold Check.branchingOp
+  lexical_effect
+
+private theorem positionsQuery (args) : Walks pol k (Check.positional args) := by
+  apply Walks.query
+  intro start
+  unfold Check.positional
+  lexical_effect
+
+private theorem walkIf {α : Type} {p : Prop} [Decidable p] {x y : M α}
+    (yes : p → Walks pol k x) (no : ¬p → Walks pol k y) :
+    Walks pol k (if p then x else y) := by
+  split
+  · exact yes ‹_›
+  · exact no ‹_›
+
+/-- Temporal operators check their operands in the caller. A registered
+formula instead re-enters its own unit with incremented reference depth. -/
+theorem temporalCall (ok : Passive pol) (calls : FormulaCalls pol a)
+    (n : Nat) (state : Check.Ty)
+    (ih : ∀ j e depth around changes, Good (quiet a j) e →
+      Walks pol (quiet a j) (Check.temporalAt n e state depth around changes))
+    (j callee args pos depth around changes)
+    (src : Good (quiet a j) (_root_.Surface.Expr.mk (.call callee args) pos)) :
+    Walks pol (quiet a j)
+      (Check.temporalAt (n+1) (.mk (.call callee args) pos) state depth around changes) := by
+  have inputs := src.ofExpr.takeExprKind_call.2
+  have argCheck : ∀ i : Nat, Walks pol (quiet a j)
+      (Check.temporalAt n args[i]!.value state depth true changes) :=
+    fun _ => ih _ _ _ _ _ (Good.argValue (Good.bang inputs Good.hole))
+  rw [Check.temporalAt.eq_def]
+  dsimp only
+  by_cases deep : depth > 32
+  · rw [ite_eq_left deep]; intro _ _ _ run; contradiction
+  rw [ite_eq_right deep,
+    show (_root_.Surface.Expr.mk (.call callee args) pos).k = .call callee args from rfl]
+  dsimp only
+  split
+  case h_2 => exact Walks.failure _
+  apply Walks.bind (positionsQuery _)
+  intro _
+  apply Walks.read
+  intro _ _
+  apply Walks.bind (readPath _)
+  intro _
+  apply walkIf
+  · intro _
+    apply walkIf
+    · intro _ _ _ _ run; contradiction
+    intro _
+    split
+    · have outer := (inputs _ (.head _)).takeArg_mk.ofExpr
+      split
+      · rename_i ep sp eargs eq
+        rw [eq] at outer
+        have goals := outer.takeExprKind_call.2
+        apply walkIf
+        · intro _
+          split
+          · have goal := (goals _ (.head _)).takeArg_mk
+            rw [pure_bind]
+            apply Walks.bind (ih j _ depth true none goal)
+            intro _
+            split
+            · exact Walks.pure _
+            · intro _ _ _ run; contradiction
+          · intro _ _ _ run; contradiction
+        · intro _ _ _ _ run; contradiction
+      · intro _ _ _ run; contradiction
+    · intro _ _ _ run; contradiction
+  · intro _
+    split
+    · rename_i since eq
+      apply walkIf
+      · intro _ _ _ _ run; contradiction
+      intro _
+      split <;> apply walkIf
+      all_goals try (intro _ _ _ _ run; contradiction)
+      all_goals
+        intro _
+        apply Walks.bind
+        · apply Walks.loop
+          intro i _ _
+          apply Walks.bind (argCheck i)
+          intro p
+          apply Walks.bind (historyQuery p _)
+          intro _; exact Walks.pure _
+        intro _; exact Walks.pure _
+    · apply Walks.bind (branchQuery _ _ _)
+      intro branch
+      apply walkIf
+      · intro _
+        apply walkIf
+        · intro _ _ _ _ run; contradiction
+        intro _
+        apply Walks.bind (argCheck 0)
+        intro _
+        apply Walks.bind (stateQuery _ _)
+        intro _; exact Walks.pure _
+      intro _
+      split
+      · apply Walks.bind (argCheck 0)
+        intro _
+        split <;> exact Walks.pure _
+      · apply Walks.bind (argCheck 0)
+        intro _
+        split
+        · intro _ _ _ run; contradiction
+        · exact Walks.pure _
+      · apply Walks.bind (argCheck 0)
+        intro _
+        apply Walks.bind (argCheck 1)
+        intro _
+        split
+        · apply Walks.bind (stateQuery _ _)
+          intro _
+          apply Walks.bind (stateQuery _ _)
+          intro _; exact Walks.pure _
+        · split
+          · intro _ _ _ run; contradiction
+          · exact Walks.pure _
+      all_goals try first | exact Walks.failure _ | exact fairFormula ok calls n state j _ depth src
+      apply Walks.read
+      intro b active
+      apply Walks.bind (readPath _)
+      intro k
+      split
+      · rename_i item u hit
+        split
+        · exact Walks.inUnit ok (ih u _ _ around changes
+            (Good.blockTail (active.sources.calls _ _ _ _ hit)))
+        · exact Walks.failure _
+      · rename_i item u hit
+        split
+        · exact Walks.inUnit ok (fairFormula ok calls n state u _ _
+            (Good.blockTail (active.sources.calls _ _ _ _ hit)))
+        · exact Walks.failure _
+      · exact Walks.failure _
+
+/-- Temporal fuel decreases on syntax children and registered calls.
+The checker supplies the lexical scope for quantified formulas. -/
+theorem temporalFormula (ok : Passive pol) (calls : FormulaCalls pol a)
+    (n : Nat) (state : Check.Ty) (j e depth around changes) (src : Good (quiet a j) e) :
+    Walks pol (quiet a j) (Check.temporalAt n e state depth around changes) := by
+  induction n generalizing j e depth around changes with
+  | zero => rw [Check.temporalAt.eq_def]; exact Walks.failure _
+  | succ n ih =>
+    obtain ⟨kind,pos⟩ := e
+    have good := src.ofExpr
+    dsimp only [_root_.Surface.Expr.k] at good
+    cases kind
+    case call => exact temporalCall ok calls n state ih _ _ _ _ _ _ _ src
+    all_goals
+      rw [Check.temporalAt.eq_def]
+      dsimp only [_root_.Surface.Expr.k]
+      apply walkIf
+      · intro _ _ _ _ run; contradiction
+      intro _
+      try exact Walks.failure _
+    case within.no k block _ =>
+      cases block
+      dsimp only
+      apply walkIf
+      case no => intro _ _ _ _ run; contradiction
+      intro _
+      apply Walks.bind (ih j _ depth around (some k) good.takeExprKind_within.unwrapBlock.2)
+      intro p
+      apply Walks.bind (stateQuery p _)
+      intro _; exact Walks.pure _
+    case unary.no op x _ =>
+      cases op <;> dsimp only <;> try exact Walks.failure _
+      apply Walks.bind (ih j _ depth around changes good.takeExprKind_unary)
+      intro p
+      split <;> exact Walks.pure _
+    case binary.no op l r _ =>
+      split
+      · intro _ _ _ run; contradiction
+      apply Walks.bind (ih j l depth around changes good.takeExprKind_binary.1)
+      intro _
+      apply Walks.bind (ih j r depth around changes good.takeExprKind_binary.2)
+      intro _
+      split
+      · apply Walks.bind (stateQuery _ _)
+        intro _
+        apply Walks.bind (stateQuery _ _)
+        intro _; exact Walks.pure _
+      split
+      · apply Walks.bind (historyQuery _ _)
+        intro _
+        apply Walks.bind (historyQuery _ _)
+        intro _; exact Walks.pure _
+      · exact Walks.pure _
+    case quant.no q bs block _ =>
+      cases block
+      dsimp only
+      obtain ⟨binders,body⟩ := good.takeExprKind_quant
+      split
+      · intro _ _ _ run; contradiction
+      split
+      · apply Walks.scope ok
+        apply Walks.bind (formulaNames ok binders
+          (fun e good => calls.expr j _ (Nat.sub_le _ _) e none good)
+          (calls.ty j _ (Nat.sub_le _ _)) _)
+        intro _
+        apply Walks.bind (ih j _ depth around changes body.unwrapBlock.2)
+        intro _
+        split
+        · intro _ _ _ run; contradiction
+        · exact Walks.pure _
+      · intro _ _ _ run; contradiction
+    case any.no bs b _ => cases bs <;> exact Walks.failure _
+    case block.no b _ =>
+      obtain ⟨stmts,tail,sp⟩ := b
+      cases stmts
+      · exact ih j _ depth around changes good.takeExprKind_block.unwrapBlock.2
+      · exact Walks.failure _
+    case closure.no ps body _ =>
+      split
+      · intro _ _ _ run; contradiction
+      obtain ⟨params,child⟩ := good.takeExprKind_closure
+      apply Walks.bind (captureRead _)
+      intro _
+      apply Walks.bind (formulaFunction ok params state (some .bool) _
+        (calls.ty j _ (Nat.le_refl _)) (calls.expr j _ (Nat.le_refl _) body _ child))
+      intro _; exact Walks.pure _
+    case path.no p _ =>
+      apply Walks.read
+      intro s active
+      apply Walks.bind (readPath _)
+      intro name
+      split
+      · repeat' first | exact Walks.pure _ | (intro _ _ _ run; contradiction) | split
+      · rename_i item u hit
+        exact Walks.inUnit ok (ih u _ (depth+1) around changes
+          (Good.blockTail (active.sources.calls _ _ _ _ hit)))
+      · rename_i item u hit
+        exact Walks.inUnit ok (fairFormula ok calls n state u _ (depth+1)
+          (Good.blockTail (active.sources.calls _ _ _ _ hit)))
+      · exact Walks.failure _
 end
 
 end Ordinary

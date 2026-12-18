@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantCases
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordingNodes
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingIntrinsic
 
 /-! F0019, #440. Frame a single coercion destination across committed
 checker calls. A different occurrence may genuinely need a coercion. -/
@@ -268,7 +268,7 @@ theorem ordinaryWantFrame (st : St)
 
 section CommittedGuard
 open BodyHistory
-open BodyHistory.Slots (quiet home Good statements blockSites growsVisit)
+open BodyHistory.Slots (quiet home Good statements blockSites)
 
 variable {g : Graph} {model : String} {history : BodyHistory.History g model c.st}
   {rs : BodyLimits.RequestRoots c.st} {job : Visit} {q : BodyHistory.Block}
@@ -283,6 +283,154 @@ structure FallbackInputs {st : St} (history : BodyHistory.History g model st)
     Good (quiet ⟨unit,none,site,none,none⟩ j) f.body
   direct : ∀ a ∈ history.visits, ∀ block, blockAt a = some block → Slots.generated a.job = false →
     home a.job = unit → Slots.Apart site (Slots.bodySites block.item)
+
+/-- An inactive key and a direct job's inactive ordinary slot
+use the source charge of the chosen body. An instance does not pay
+for an ordinary slot, so use its three registry inputs instead. -/
+theorem inactiveObservation {site : Span} {owner : Option String} {policy : Policy}
+    (p : Phases history) (selected : BodyLimits.roots c.st = .ok rs)
+    (mem : job ∈ history.visits) (hit : blockAt job = some q)
+    (cost : Slots.Cost site (Slots.bodySites q.item) 1)
+    (which : owner = some q.key ∨ owner = none)
+    (off : (Slots.localMode job.job q.key).owner ≠ owner)
+    (rules : Rules policy ⟨home job.job,owner,site,none,none⟩)
+    (fallback : Slots.generated job.job = true → FallbackInputs history (home job.job) site) :
+    CommittedInterval policy history.source c.st := by
+  rcases which with rfl | rfl
+  · exact rules.inactive p selected mem hit cost (.inr rfl) (fun _ => rfl) off
+  by_cases gen : Slots.generated job.job = true
+  · have src := fallback gen
+    exact .seq (rules.ordinary (p := p) src.signatures src.registered src.direct)
+      (rules.passive.output p)
+  exact rules.inactive p selected mem hit cost (.inl rfl) (fun h => (gen h).elim) off
+
+/-- Resume at the output of the entire guard, even when the
+selected occurrence finished earlier inside it. The suffix has no
+remaining source charge for this span. -/
+theorem guardResume {xs : List SStmt}
+    (p : Phases history) (selected : BodyLimits.roots c.st = .ok rs)
+    (atPos : history.visits[i]? = some job) (hit : blockAt job = some q)
+    (action : q.sig.action = true)
+    (body : q.item.body = .mk (.require parent stmt :: xs) tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result (.require parent stmt :: xs) tail).run b =
+      .ok ((),z))
+    (run : (Check.exprAt (checkDepth-2) parent (some .bool)).run b = .ok (v,out))
+    (child : BodyLayout.InsideValue b out parent e u) :
+    Active (Slots.focus (Slots.localMode job.job q.key) e.sp) out ∧
+      Slots.Apart e.sp (Slots.suffixSites (checkDepth-1) xs tail) := by
+  have plain := BodyStmt.plainAt (atBlockOf atPos hit)
+  obtain ⟨cost,slot⟩ := guardLocal plain action body enter run child
+  obtain ⟨start,on,room,_⟩ := actionStates p selected atPos hit cost slot action body enter loop
+  rw [Slots.bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,blockSites] at room
+  change Slots.Room e.sp (Slots.suffixSites (checkDepth-1) (.require parent stmt :: xs) tail) 1 at room
+  rw [Slots.suffixCons,statements] at room
+  obtain ⟨first,rest⟩ := room.split (child.cost _) Slots.growsSuffix
+  exact ⟨activeOfSaved (child.protect start on first).1,rest.none Slots.growsSuffix⟩
+
+/-- The guard's live observation can continue through arbitrary
+steps. Match the first statement's exit with the complete guard
+check before applying the suffix traversal. -/
+theorem guardSuffix {xs : List SStmt} {owner : Option String}
+    (p : Phases history) (selected : BodyLimits.roots c.st = .ok rs)
+    (atPos : history.visits[i]? = some job) (hit : blockAt job = some q)
+    (action : q.sig.action = true)
+    (body : q.item.body = .mk (.require parent stmt :: xs) tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result (.require parent stmt :: xs) tail).run b =
+      .ok ((),z))
+    (run : (Check.exprAt (checkDepth-2) parent (some .bool)).run b = .ok (v,out))
+    (child : BodyLayout.InsideValue b out parent e u)
+    (live : (Slots.localMode job.job q.key).owner = owner)
+    (bodies : let a : Address := ⟨home job.job,owner,e.sp,none,none⟩
+      BodyExpr.Ordinary.Intrinsic (wantPolicy a) a) :
+    CommittedInterval (wantPolicy ⟨home job.job,owner,e.sp,none,none⟩) out z := by
+  obtain ⟨start,rest⟩ := guardResume p selected atPos hit action body enter loop run child
+  obtain ⟨_,first,last⟩ := BodyStmt.stepsCons loop
+  obtain ⟨_,test⟩ := BodyStmt.guardRun (d := checkDepth-2) first
+  rw [run] at test
+  cases test
+  unfold Slots.focus at start
+  rw [Slots.modeUnit,live] at start
+  exact (Walks.actionSuffix (wantPassive _) (wantValues _) bodies rest last start).2
+
+/-- The local guard interval is needed only at its actual owner.
+Both final lookups start empty. Selection and the committed schedule
+supply the prefix, the rest of the action and all later visits. -/
+theorem guardDestination {xs : List SStmt}
+    (p : Phases history) (selected : BodyLimits.roots c.st = .ok rs)
+    (atPos : history.visits[i]? = some job) (hit : blockAt job = some q)
+    (action : q.sig.action = true)
+    (body : q.item.body = .mk (.require parent stmt :: xs) tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result (.require parent stmt :: xs) tail).run b =
+      .ok ((),z))
+    (run : (Check.exprAt (checkDepth-2) parent (some .bool)).run b = .ok (v,out))
+    (child : BodyLayout.InsideValue b out parent e u)
+    (unit : c.unit = home job.job) (key : c.key = q.key)
+    (first : let mode := Slots.localMode job.job q.key
+      CommittedInterval (wantPolicy ⟨home job.job,mode.owner,e.sp,none,none⟩) b out)
+    (bodies : ∀ owner, owner = some q.key ∨ owner = none →
+      let a : Address := ⟨home job.job,owner,e.sp,none,none⟩
+      BodyExpr.Ordinary.Intrinsic (wantPolicy a) a)
+    (fallback : Slots.generated job.job = true → FallbackInputs history (home job.job) e.sp) :
+    c.wantAtRec c.unit e.sp = none := by
+  have plain := BodyStmt.plainAt (atBlockOf atPos hit)
+  obtain ⟨cost,slot⟩ := guardLocal plain action body enter run child
+  have observe (owner) (which : owner = some q.key ∨ owner = none) :
+      CommittedInterval (wantPolicy ⟨home job.job,owner,e.sp,none,none⟩) history.source c.st := by
+    have rules := Rules.ofIntrinsic (wantPassive _) (wantValues _) (bodies owner which)
+    by_cases live : (Slots.localMode job.job q.key).owner = owner
+    · have indexed : Slots.generated job.job = true → owner = some q.key :=
+        fun gen => live.symm.trans (Slots.monoOwner gen)
+      obtain ⟨pre,post⟩ := rules.charged p selected atPos hit cost slot which.symm indexed
+        action body enter loop
+      have rest := guardSuffix p selected atPos hit action body enter loop run child live
+        (bodies owner which)
+      subst owner
+      exact .seq pre (.seq first (.seq rest post))
+    · exact inactiveObservation p selected (List.mem_of_getElem? atPos) hit cost which live
+        rules fallback
+  have read (owner) (which : owner = some q.key ∨ owner = none) :
+      wantSlot ⟨home job.job,owner,e.sp,none,none⟩ c.st = none := by
+    rw [wantFrame (observe owner which)]
+    have initial := recordingStartOfStable (w := history) (resolvedInputStability history)
+    have ordinary : history.source.wantAt = ∅ := by rw [initial]; rfl
+    have keyed : history.source.monoWant = ∅ := by rw [initial]; rfl
+    cases owner <;> simp [wantSlot,ordinary,keyed]
+  change (wantSlot (wantAddress c e.sp (some c.key)) c.st).orElse
+    (fun _ => wantSlot (wantAddress c e.sp none) c.st) = none
+  rw [key]
+  simp only [wantAddress,unit,read _ (.inl rfl),read _ (.inr rfl)]
+  rfl
+
+/-- A literal membership test accounts for its own destination and
+those of any reached operand, including nested elements. The suffix
+can check arbitrary statements and a quantified return. -/
+theorem membershipDestination {xs : List SStmt}
+    (p : Phases history) (selected : BodyLimits.roots c.st = .ok rs)
+    (atPos : history.visits[i]? = some job) (hit : blockAt job = some q)
+    (action : q.sig.action = true)
+    (body : q.item.body = .mk (.require (.mk (.binary .in_ l r) sp) stmt :: xs) tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result
+      (.require (.mk (.binary .in_ l r) sp) stmt :: xs) tail).run b = .ok ((),z))
+    (run : (Check.exprAt (checkDepth-2) (.mk (.binary .in_ l r) sp) (some .bool)).run b = .ok (v,out))
+    (child : BodyLayout.InsideValue b out (.mk (.binary .in_ l r) sp) e u)
+    (unit : c.unit = home job.job) (key : c.key = q.key)
+    (lhs : LiteralTree (fun _ => True) l) (rhs : LiteralTree (fun _ => True) r)
+    (bodies : ∀ owner, owner = some q.key ∨ owner = none →
+      let a : Address := ⟨home job.job,owner,e.sp,none,none⟩
+      BodyExpr.Ordinary.Intrinsic (wantPolicy a) a)
+    (fallback : Slots.generated job.job = true → FallbackInputs history (home job.job) e.sp) :
+    c.wantAtRec c.unit e.sp = none := by
+  apply guardDestination p selected atPos hit action body enter loop run child
+    unit key _ bodies fallback
+  obtain ⟨_,first,_⟩ := BodyStmt.stepsCons loop
+  obtain ⟨_,test⟩ := BodyStmt.guardRun (d := checkDepth-2) first
+  rw [run] at test
+  cases test
+  exact protectedGuard (d := checkDepth-6) lhs rhs first
 
 /-- Both sides of the guard come from the committed schedule. The
 return is disjoint because this occurrence already spends the block's
@@ -305,13 +453,9 @@ theorem GuardSite.ofVisit (p : Phases history) (selected : BodyLimits.roots c.st
   have plain := BodyStmt.plainAt (atBlockOf atPos hit)
   obtain ⟨cost,slot⟩ := guardLocal plain action body enter run child
   constructor
-  · have row := Slots.lines p (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem
-    have room := Slots.sourceRoom (BodyLimits.roots_spanInjective selected) row.unit row.source e.sp
-    rw [← (row.block _ hit).2.1,Slots.bodySites,body,
-      show checkDepth = (checkDepth-1)+1 from rfl,blockSites] at room
-    change Slots.Room e.sp (Slots.suffixSites (checkDepth-1) [.require parent stmt] tail) 1 at room
-    rw [Slots.suffixCons,statements,Slots.suffixNil] at room
-    exact ⟨checkDepth-2,((room.split (child.cost _) growsVisit).2).none growsVisit⟩
+  · have rest := (guardResume p selected atPos hit action body enter loop run child).2
+    rw [Slots.suffixNil] at rest
+    exact ⟨checkDepth-2,rest⟩
   · refine ⟨history.source,?_,?_,?_⟩
     · rw [recordingStartOfStable (w := history) (resolvedInputStability history)]; rfl
     · rw [recordingStartOfStable (w := history) (resolvedInputStability history)]; rfl

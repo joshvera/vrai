@@ -48,13 +48,11 @@ private theorem growsArgs {p : Span} {m : Nat} :
 
 /-- The receiver is checked before the method arguments for both
 value calls and action probes. Keep it through the same suffix. -/
-theorem receiverOfRun {u : St} {full : Bool}
+theorem receiverRegion {u : St} {full : Bool}
     (reg : Operand.Region c b z (.mk (.method x f args) s) full)
-    (first : (Check.exprAt d x none).run b = .ok (v,u))
     (later : Pass.During u z)
     (safe : ∀ {k : Focus}, Good k args → State k u → State k z) :
-    ValueRecording c x := by
-  refine Operand.Region.checked ?_ first Index.Good.none
+    Operand.Region c b u x true := by
   refine ⟨reg.registry,reg.ready,reg.valid,reg.home,later.trans reg.tables,?_⟩
   intro y u site _
   apply reg.keep
@@ -90,6 +88,14 @@ theorem receiverOfRun {u : St} {full : Bool}
       rw [eq] at apart
       change (pin y.sp :: before).count (pin y.sp) = _ at apart
       simp at apart
+
+theorem receiverOfRun {u : St} {full : Bool}
+    (reg : Operand.Region c b z (.mk (.method x f args) s) full)
+    (first : (Check.exprAt d x none).run b = .ok (v,u))
+    (later : Pass.During u z)
+    (safe : ∀ {k : Focus}, Good k args → State k u → State k z) :
+    ValueRecording c x := by
+  exact Operand.Region.checked (receiverRegion reg later (fun good => safe good)) first Index.Good.none
 
 theorem receiver (ok : ValueRecording c (.mk (.method x f args) s)) : ValueRecording c x := by
   obtain ⟨_,_,_,_,_,run,_,reg⟩ := Operand.Region.body ok

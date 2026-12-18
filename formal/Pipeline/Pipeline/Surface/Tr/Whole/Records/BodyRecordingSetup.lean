@@ -122,19 +122,17 @@ theorem Walks.focusType {k : Slots.Focus} (ok : Passive policy) (n : Nat)
           | zero => rw [Check.instTysAt.eq_def]; exact Walks.failure _
           | succ j => exact BodyExpr.Ordinary.instanceTypes ok (home j (by omega))
 
-/-- All action probes in this job use the same checks as the ordinary
-block traversal. A cache miss checks the instance's fields at home,
-whereas written type arguments use the surrounding job's mode. -/
-theorem BlockCalls.ofChildren {k : Slots.Focus} (ok : Passive policy)
-    (values : ValueRules policy k.key)
-    (bound : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet k.key j) e →
-      Walks policy (quiet k.key j) (Check.exprBodyAt d e (some .int)))
-    (expr : ∀ d, d ≤ checkDepth → ∀ e w, Good k e → Walks policy k (Check.exprAt d e w))
-    (ty : ∀ d, d ≤ checkDepth → ∀ t, Good k t → Walks policy k (Check.tyAt d t)) :
-    BlockCalls policy k checkDepth := by
+/-- Probes under a nested block only need smaller calls. On a cache
+miss the instance's fields use the declaration unit, while written
+arguments use the surrounding mode. -/
+theorem BlockCalls.ofDepth {k : Slots.Focus} {n : Nat} (ok : Passive policy)
+    (home : ∀ i, i ≤ n → ∀ u t, Good (quiet k.key u) t →
+      Walks policy (quiet k.key u) (Check.tyAt i t))
+    (expr : ∀ d, d ≤ n → ∀ e w, Good k e → Walks policy k (Check.exprAt d e w))
+    (ty : ∀ d, d ≤ n → ∀ t, Good k t → Walks policy k (Check.tyAt d t)) :
+    BlockCalls policy k n := by
   refine ⟨expr,ty,?_⟩
   intro d lt e src
-  have home := Walks.declarationType ok values bound
   cases d with
   | zero => rw [Check.actionCallAt.eq_def]; exact Walks.failure _
   | succ d =>
@@ -153,6 +151,18 @@ theorem BlockCalls.ofChildren {k : Slots.Focus} (ok : Passive policy)
         | zero => rw [Check.instTysAt.eq_def]; exact Walks.failure _
         | succ d => exact BodyExpr.Ordinary.instanceTypes ok (home d (by omega))
     · exact Walks.ensureMonoAt ok (fun i _ => home i (by omega))
+
+/-- All action probes in this job use the same checks as the ordinary
+block traversal. A cache miss checks the instance's fields at home,
+whereas written type arguments use the surrounding job's mode. -/
+theorem BlockCalls.ofChildren {k : Slots.Focus} (ok : Passive policy)
+    (values : ValueRules policy k.key)
+    (bound : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet k.key j) e →
+      Walks policy (quiet k.key j) (Check.exprBodyAt d e (some .int)))
+    (expr : ∀ d, d ≤ checkDepth → ∀ e w, Good k e → Walks policy k (Check.exprAt d e w))
+    (ty : ∀ d, d ≤ checkDepth → ∀ t, Good k t → Walks policy k (Check.tyAt d t)) :
+    BlockCalls policy k checkDepth :=
+  BlockCalls.ofDepth ok (Walks.declarationType ok values bound) expr ty
 
 /-- Local annotation checks and action probes both follow from
 the job's recursive expression checks and the declaration bounds. -/
@@ -240,6 +250,49 @@ theorem Rules.ofChecks (ok : Passive policy) (values : ValueRules policy r)
     · intro u e state src
       exact Walks.fairAt (fairness (checkDepth-1) (.inl rfl) u e state src)
     · exact fairness checkDepth (.inr rfl)
+
+/-- Ordinary formulas check captured expressions at their home unit.
+The same expression induction gives bounds, binder types and the
+full-depth branch check of a lifted action. -/
+theorem formulaCalls (ok : Passive policy) (values : ValueRules policy r)
+    (body : ∀ j d, d+2 ≤ checkDepth → ∀ e w, Good (quiet r j) e →
+      Walks policy (quiet r j) (Check.exprBodyAt d e w)) :
+    BodyExpr.Ordinary.FormulaCalls policy r := by
+  have bound : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet r j) e →
+      Walks policy (quiet r j) (Check.exprBodyAt d e (some .int)) :=
+    fun d _ j e => body j d (by omega) e (some .int)
+  have calls : ∀ j, BlockCalls policy (quiet r j) checkDepth := by
+    intro j
+    apply BlockCalls.ofExpressions ok values bound
+    intro d le e w src s v z run
+    obtain ⟨i,_,_,rfl,_⟩ := BodyExpr.traceExpr run
+    exact Walks.exprAt values src (body j i le e w src) run
+  refine ⟨fun j => (calls j).expr,fun j => (calls j).ty,?_⟩
+  intro j e state src
+  apply (calls j).stepBranch ok _ e state src
+  intro i lt p t
+  exact Walks.guardPattern ok values bound i (by omega) p t none
+
+/-- The temporal and fairness inductions follow quantified bodies
+and registered formulas. Their calls back to the value checker run in
+ordinary declaration mode, separate from callable job modes. -/
+theorem Rules.ofExpressions (ok : Passive policy) (values : ValueRules policy r)
+    (body : ∀ j d, d+2 ≤ checkDepth → ∀ e w, Good (quiet r j) e →
+      Walks policy (quiet r j) (Check.exprBodyAt d e w))
+    (expr : ∀ j key d, d ≤ checkDepth → ∀ e w,
+      let k : Slots.Focus := ⟨r,Slots.localMode j key⟩
+      Good k e → Walks policy k (Check.exprAt d e w)) :
+    Rules policy r := by
+  have calls := formulaCalls ok values body
+  refine Rules.ofChecks ok values ?_ ?_ expr ?_ ?_
+  · intro d lt j e
+    exact body j d (by omega) e (some .int)
+  · intro j e ty
+    exact body j (checkDepth-2) (by decide) e (some ty)
+  · intro u e state
+    exact BodyExpr.Ordinary.temporalFormula ok calls checkDepth state u e 0 false none
+  · intro d _ u e state
+    exact BodyExpr.Ordinary.fairnessEntries ok calls d state u e 0
 
 /-- The ordinary pair observer supplies both expression-lane projections
 from one traversal, even in the presence of generated same-span jobs. -/

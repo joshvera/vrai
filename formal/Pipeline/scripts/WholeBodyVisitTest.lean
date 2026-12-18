@@ -1967,6 +1967,135 @@ last two reads are below the block tail, beyond both bindings. -/
           | throw <| IO.userError "derived access failed to enter its body"
   IO.println "Checked direct and derived field receiver recordings through recursive dispatch"
 
+-- Change only the name resolution between the action probe and value visit.
+-- Ordinary writes replace the old value, instance writes retain it. Both must report the clash.
+private def replayRead (probed : Check.St) (root : Expr) (name : String) (pos : Span) : IO Unit := do
+  let cx : Check.St → BodyLimits.ScanCx := fun st => {emptyContext with st, key := "caller"}
+  let some (.local_ found) := BodyLimits.resolved (cx probed) pos
+    | throw <| IO.userError "probe skipped the path resolution"
+  unless found == name do throw <| IO.userError "probe recorded the wrong local"
+  let specialized := probed.inMono || probed.synthetic
+  let stale := if specialized then
+      {probed with monoRes := probed.monoRes.insert ("caller",0,pos.lo,pos.hi) (.local_ "old")}
+    else {probed with resAt := probed.resAt.insert (0,pos.lo,pos.hi) (.local_ "old")}
+  let .ok (_,again) := (Check.exprAt 46 root none).run stale
+    | throw <| IO.userError "stale resolution stopped the second visit before the scan"
+  let some (.local_ winner) := BodyLimits.resolved (cx again) pos
+    | throw <| IO.userError "replay lost its local"
+  unless winner == (if specialized then "old" else name) do
+    throw <| IO.userError "replay selected the wrong resolution table"
+  let .error ⟨.limit .siteConflict,0,"caller",sp,_⟩ := visit 32 (cx again) 64 (.value root)
+    | throw <| IO.userError "scanner missed the resolution conflict"
+  unless sp == pos do throw <| IO.userError "scanner blamed a different name span"
+
+-- An action let checks r.rows[i].len() twice up to the method name.
+-- Exercise direct and derived collections and a non-integer key.
+#eval show IO Unit from do
+  let key := "R::more"
+  let result := Check.Ty.seq (.seq .int)
+  let seq := fun i (a : TypeExpr) => TypeExpr.mk
+    (.path ⟨[⟨"Seq",i,i+3⟩],⟨i,i+3⟩⟩ [a]) ⟨i,a.sp.hi+1⟩
+  let int := TypeExpr.mk (.path ⟨[⟨"Int",48,51⟩],⟨48,51⟩⟩ []) ⟨48,51⟩
+  let value := Expr.mk (.seq [.mk (.seq [.mk (.int 1) ⟨58,59⟩]) ⟨57,60⟩]) ⟨56,61⟩
+  let fn : FnItem := ⟨false,.fn,⟨"more",26,30⟩,some ⟨.move,31,35⟩,[],
+    seq 40 (seq 44 int),.mk [] value ⟨54,63⟩,⟨23,63⟩,[]⟩
+  let start := emptyContext.st
+  let st := {start with
+    types := #[⟨"R",.struct [⟨"rows",result⟩,⟨"keys",.map .bool (.seq .int)⟩]⟩]
+    derived := [(0,"more",key,result)]
+    fnDefs := start.fnDefs.insert key (fn,0)
+    callables := start.callables.insert key (.fn [.def_ 0] result) }
+  let .ok (_,ready) := (Check.exprAt 40 value (some result)).run {st with within := some key}
+    | throw <| IO.userError "derived sequence did not check"
+  let read := fun name off =>
+    let sp := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨name,off,off+1⟩],sp⟩) sp
+  let cx : Check.St → BodyLimits.ScanCx := fun st => {emptyContext with st, key := "caller"}
+  for name in ["rows","more","keys"] do
+    let dest := if name == "keys" then Check.Ty.bool else .int
+    let .ok (_,bound) := (do Check.bind "r" (.def_ 0); Check.bind "i" dest).run ready
+      | throw <| IO.userError "binding the receiver and key failed"
+    let field := Expr.mk (.field (read "r" 0) ⟨name,2,6⟩) ⟨0,6⟩
+    let indexed := Expr.mk (.index field (read "i" 7)) ⟨0,9⟩
+    let root := Expr.mk (.method indexed ⟨"len",10,13⟩ []) ⟨0,15⟩
+    let pat := Pattern.mk (.path ⟨[⟨"n",16,17⟩],⟨16,17⟩⟩) ⟨16,17⟩
+    let body := Block.mk [.let_ pat none root ⟨0,17⟩] (read "n" 19) ⟨0,20⟩
+    for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
+      let initial := {bound with within := some "caller", inMono, synthetic}
+      let .ok (none,probed) := (Check.actionCallAt 46 root).run initial
+        | throw <| IO.userError s!"expected a negative probe on {name}"
+      let .ok ((),done) := (Check.stepBlockAt 48 body .int).run initial
+        | throw <| IO.userError s!"indexed action let failed on {name}"
+      for state in [probed,done] do
+        unless BodyLimits.typed (cx state) ⟨7,8⟩ == some dest &&
+            BodyLimits.typed (cx state) indexed.sp == some (.seq .int) do
+          throw <| IO.userError s!"lost the key or indexed result on {name}"
+      let scan := fun st => visit 32 (cx st) 64 (.block true body)
+      let .ok () := scan done
+        | throw <| IO.userError s!"indexed receiver failed to scan on {name}"
+      replayRead probed root "r" ⟨0,1⟩
+      replayRead probed root "i" ⟨7,8⟩
+      if name == "more" then
+        let broken := {done with fnDefs := done.fnDefs.erase key}
+        let .error ⟨.missingRecord,0,"caller",⟨2,6⟩,_⟩ := scan broken
+          | throw <| IO.userError "indexed receiver skipped the derived field call"
+        let inside := {done with monoClash := done.monoClash.insert (key,0,56,61)}
+        let .error ⟨.limit .siteConflict,0,"R::more",⟨56,61⟩,_⟩ := scan inside
+          | throw <| IO.userError "indexed receiver skipped the derived body or used the caller key"
+  IO.println "Checked repeated direct and derived fields with sequence and Boolean map indices"
+
+-- A method receiver can contain a projected map key. An i8 minimum
+-- is immediate, but a suffixed bitvector still visits its operand.
+#eval show IO Unit from do
+  let read := fun name off =>
+    let sp := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨name,off,off+1⟩],sp⟩) sp
+  let part := fun i => Expr.mk (.component (read "p" 3) i ⟨5,6⟩) ⟨3,6⟩
+  let byte := Expr.mk (.bitVec "1u8") ⟨3,6⟩
+  let examples := [(Check.Ty.int, UnaryOp.neg, part 0), (.bool,.not,part 1),
+    (.bv true 8,.neg,.mk (.int 128) ⟨3,6⟩), (.bv false 8,.neg,byte), (.bv false 8,.not,byte)]
+  let cx : Check.St → BodyLimits.ScanCx := fun st => {emptyContext with st, key := "caller"}
+  for (dest,op,arg) in examples do
+    let .ok (_,bound) := (do
+      Check.bind "p" (.tuple [.int,.bool])
+      Check.bind "m" (.map dest (.seq .int))).run emptyContext.st
+      | throw <| IO.userError "binding the tuple and map failed"
+    let key := Expr.mk (.unary op arg) ⟨2,6⟩
+    let indexed := Expr.mk (.index (read "m" 0) key) ⟨0,7⟩
+    let root := Expr.mk (.method indexed ⟨"len",8,11⟩ []) ⟨0,13⟩
+    for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
+      let initial := {bound with within := some "caller", inMono, synthetic}
+      let .ok (none,probed) := (Check.actionCallAt 46 root).run initial
+        | throw <| IO.userError "unary key did not take the negative probe"
+      let .ok (_,done) := (Check.exprAt 46 root none).run probed
+        | throw <| IO.userError "unary key failed during the second receiver visit"
+      let skipped := arg.k matches .int _
+      for state in [probed,done] do
+        unless BodyLimits.typed (cx state) key.sp == some dest &&
+            BodyLimits.typed (cx state) arg.sp == (if skipped then none else some dest) do
+          throw <| IO.userError "unexpected recording for the unary key or operand"
+      let scan := fun st => visit 32 (cx st) 64 (.value root)
+      let marked := {done with monoClash := done.monoClash.insert ("caller",0,3,6)}
+      if op == .not && Check.isBv dest then
+        for st in [done,marked] do
+          let .error ⟨.limit .bitNot,0,"caller",⟨2,6⟩,_⟩ := scan st
+            | throw <| IO.userError "bitvector inversion should stop before the conflicting operand"
+        continue
+      let .ok () := scan done
+        | throw <| IO.userError "recorded unary key was refused"
+      if let .component .. := arg.k then
+        replayRead probed root "p" ⟨3,4⟩
+      if skipped then
+        let .ok () := scan marked
+          | throw <| IO.userError "the signed minimum visited the skipped magnitude"
+        let .error ⟨.limit .siteConflict,0,"caller",⟨2,6⟩,_⟩ :=
+            scan {marked with monoClash := marked.monoClash.insert ("caller",0,2,6)}
+          | throw <| IO.userError "the signed minimum skipped the unary expression itself"
+      else
+        let .error ⟨.limit .siteConflict,0,"caller",⟨3,6⟩,_⟩ := scan marked
+          | throw <| IO.userError "unary replay skipped a required operand"
+  IO.println "Checked repeated tuple projections, unary keys and skipped signed magnitudes"
+
 #eval show IO Unit from do
   let .ok (_,a) := (Check.bind "i" .int).run emptyContext.st
     | throw <| IO.userError "failed to bind range endpoint"
@@ -1990,7 +2119,46 @@ last two reads are below the block tail, beyond both bindings. -/
   check (.mk (.method (read "s" 0) ⟨"push",2,6⟩ [.mk none (read "i" 7)]) ⟨0,9⟩) (.seq .int) [0,7]
   for closed in [false,true] do
     let range := Expr.mk (.range (read "i" 1) (read "i" 5) closed) ⟨1,6⟩
-    check (.mk (.method range ⟨"len",8,11⟩ []) ⟨0,13⟩) .int [1,5]
+    let len := Expr.mk (.method range ⟨"len",8,11⟩ []) ⟨0,13⟩
+    check len .int [1,5]
+    let pat := Pattern.mk (.path ⟨[⟨"n",14,15⟩],⟨14,15⟩⟩) ⟨14,15⟩
+    let body := Block.mk [.let_ pat none len ⟨0,15⟩] (read "n" 17) ⟨0,18⟩
+    for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
+      let start := { b with within := some "caller", inMono, synthetic }
+      let cx : Check.St → BodyLimits.ScanCx := fun st => { emptyContext with st, key := "caller" }
+      let .ok (none,probed) := (Check.actionCallAt 46 len).run start
+        | throw <| IO.userError "range length did not take the negative action probe"
+      let .ok ((),done) := (Check.stepBlockAt 48 body .int).run start
+        | throw <| IO.userError "range length binding failed on the second pass"
+      let scan := fun st => visit 32 (cx st) 64 (.block true body)
+      let .ok () := scan done
+        | throw <| IO.userError "range length lost its endpoint after the second check"
+      for off in [1,5] do
+        let sp := Span.mk off (off+1)
+        unless BodyLimits.typed (cx probed) sp == some .int && BodyLimits.typed (cx done) sp == some .int do
+          throw <| IO.userError "range endpoint type missing in one of the passes"
+        replayRead probed len "i" sp
+        let key := ("caller",0,off,off+1)
+        if inMono || synthetic then
+          let stale := {probed with monoTy := probed.monoTy.insert key .bool}
+          let .ok (_,again) := (Check.exprAt 46 len none).run stale
+            | throw <| IO.userError "conflicting range endpoint failed before the scan"
+          let .error ⟨.limit .siteConflict,0,"caller",pos,_⟩ := visit 32 (cx again) 64 (.value len)
+            | throw <| IO.userError "range length missed an endpoint conflict"
+          unless pos == sp do throw <| IO.userError "range length blamed the wrong endpoint"
+        else
+          let stale := {probed with tyAt := probed.tyAt.insert (0,off,off+1) .bool}
+          let .error err := (Check.exprAt 46 len none).run stale
+            | throw <| IO.userError "ordinary endpoint replay accepted conflicting types"
+          unless err.span == sp && err.msg == "check: two expressions at this span have different types" do
+            throw <| IO.userError "ordinary endpoint replay failed away from the stale write"
+      let wrapper := {done with monoClash := done.monoClash.insert ("caller",0,1,6)}
+      let .ok () := scan wrapper
+        | throw <| IO.userError "range length scanned its skipped wrapper"
+      let both := {wrapper with monoClash := (wrapper.monoClash.insert ("caller",0,5,6)).insert ("caller",0,1,2)}
+      let .error ⟨.limit .siteConflict,0,"caller",⟨1,2⟩,_⟩ := scan both
+        | throw <| IO.userError "range length did not report its lower endpoint first"
+  IO.println "Checked repeated range endpoints in action lets and lower-first conflicts"
   IO.println "Checked method receiver, push argument and both range length endpoints"
 
 #eval show IO Unit from do
@@ -2001,7 +2169,7 @@ last two reads are below the block tail, beyond both bindings. -/
   let fn : FnItem := ⟨false,.fn,⟨"pick",30,34⟩,some ⟨.move,35,39⟩,
     [.mk ⟨"n",41,42⟩ (ty "Int" 44) ⟨41,47⟩,.mk ⟨"b",49,50⟩ (ty "Bool" 52) ⟨49,56⟩],
     ty "Bool" 61,.mk [] (.mk (.bool true) ⟨68,72⟩) ⟨66,74⟩,⟨27,74⟩,[]⟩
-  let start := emptyContext.st
+  let start := {emptyContext.st with units := #[default,default]}
   let st := { start with
     types := #[⟨"R",.struct [⟨"flag",.bool⟩]⟩]
     fnDefs := start.fnDefs.insert key (fn,0)
@@ -2020,6 +2188,75 @@ last two reads are below the block tail, beyond both bindings. -/
     | throw <| IO.userError "method with two actuals did not check"
   unless recorded.resAt.get? (0,2,6) == some (.fn key) do
     throw <| IO.userError "method key missing after argument visits"
+  let pat := Pattern.mk (.path ⟨[⟨"x",13,14⟩],⟨13,14⟩⟩) ⟨13,14⟩
+  let body := Block.mk [.let_ pat none root ⟨0,14⟩] (read "x" 16) ⟨0,17⟩
+  for (mono,synthetic) in [(false,false),(true,false),(false,true)] do
+    let initial := {b with within := some "caller", inMono := mono, synthetic}
+    let .ok (none,probed) := (Check.actionCallAt 46 root).run initial
+      | throw <| IO.userError "pure method should have a negative action probe"
+    let cx : Check.St → BodyLimits.ScanCx := fun st => {emptyContext with st, key := "caller"}
+    let some (.local_ "r") := BodyLimits.resolved (cx probed) ⟨0,1⟩
+      | throw <| IO.userError "negative method probe did not visit its receiver"
+    unless BodyLimits.typed (cx probed) ⟨0,1⟩ == some (.def_ 0) do
+      throw <| IO.userError "negative method probe lost the receiver type"
+    -- Parenthesized receiver, with a wider type slot than the name resolution.
+    let receiver := Expr.mk (.path ⟨[⟨"r",0,1⟩],⟨0,1⟩⟩) ⟨0,2⟩
+    let method := Expr.mk (.method receiver ⟨"pick",2,6⟩ args) ⟨0,12⟩
+    let .ok (none,before) := (Check.actionCallAt 46 method).run initial
+      | throw <| IO.userError "receiver with distinct spans did not take the negative probe"
+    let .ok (_,after) := (Check.exprAt 46 method none).run before
+      | throw <| IO.userError "receiver with distinct spans did not replay"
+    for state in [before,after] do
+      unless BodyLimits.typed (cx state) ⟨0,2⟩ == some (.def_ 0) &&
+          BodyLimits.resolved (cx state) ⟨0,1⟩ == some (.local_ "r") do
+        throw <| IO.userError "receiver lost the name or type at its own span"
+    let .ok () := visit 32 (cx after) 64 (.value method)
+      | throw <| IO.userError "scanner refused equal receiver resolutions"
+    replayRead before method "r" ⟨0,1⟩
+    -- Change only the first recording, then run the real second method check.
+    if mono || synthetic then
+      let stale := {probed with monoTy := probed.monoTy.insert ("caller",0,0,1) .int}
+      let .ok (_,again) := (Check.exprAt 46 root none).run stale
+        | throw <| IO.userError "instance replay rejected before recording the conflict"
+      unless again.monoClash.contains ("caller",0,0,1) do
+        throw <| IO.userError "instance replay missed a conflicting receiver type"
+      -- Reuse the offsets in another unit after leaving the caller's scope.
+      let .ok (_,later) := (Check.inDeclaration 1 []
+        (Check.exprAt 46 (.mk (.bool true) ⟨0,1⟩) none)).run again
+        | throw <| IO.userError "later declaration did not check"
+      unless later.tyAt.get? (1,0,1) == some .bool do
+        throw <| IO.userError "later declaration did not visit the same offsets in unit 1"
+      let .error ⟨.limit .siteConflict,0,"caller",⟨0,1⟩,_⟩ := visit 32 (cx later) 64 (.value root)
+        | throw <| IO.userError "conflicting receiver replay escaped its site after a later check"
+      for other in [{(cx later).toCx with unit := 1}, {(cx later).toCx with key := "other"}] do
+        let .ok () := BodyLimits.site other ⟨0,1⟩
+          | throw <| IO.userError "receiver conflict leaked to another owner or unit"
+    else
+      let stale := {probed with tyAt := probed.tyAt.insert (0,0,1) .int}
+      let .error err := (Check.exprAt 46 root none).run stale
+        | throw <| IO.userError "ordinary replay accepted a conflicting receiver type"
+      unless err.span == Span.mk 0 1 && err.msg == "check: two expressions at this span have different types" do
+        throw <| IO.userError "ordinary replay failed away from the conflicting receiver"
+    for off in [7,10] do
+      unless (BodyLimits.resolved (cx probed) ⟨off,off+1⟩).isNone do
+        throw <| IO.userError "negative method probe visited a value argument"
+    let .ok ((),done) := (Check.stepBlockAt 48 body .bool).run initial
+      | throw <| IO.userError "method let did not check after the receiver probe"
+    unless BodyLimits.typed (cx done) ⟨0,1⟩ == some (.def_ 0) &&
+        !done.monoClash.contains ("caller",0,0,1) do
+      throw <| IO.userError "equal receiver replay did not retain the recorded type"
+    let scan := fun st => visit 32 (cx st) 64 (.block true body)
+    let .ok () := scan done
+      | throw <| IO.userError "method let lost a recording after checking the receiver twice"
+    for i in [0,7,10] do
+      let erased := if mono || synthetic then
+          {done with monoRes := done.monoRes.erase ("caller",0,i,i+1)}
+        else {done with resAt := done.resAt.erase (0,i,i+1)}
+      let .error ⟨.missingRecord,0,"caller",pos,_⟩ := scan erased
+        | throw <| IO.userError "method let missed a deleted receiver or argument"
+      unless pos == Span.mk i (i+1) do throw <| IO.userError "wrong method let operand"
+  IO.println "Checked repeated path agreement and conflicts at distinct name and type spans"
+  IO.println "Checked repeated receiver and single argument visits in action lets"
   for stack in [[],["caller",key]] do
     let cx := { emptyContext with st := recorded, key := "caller", stack }
     let .ok () := visit 32 cx 64 (.value root)
@@ -2465,6 +2702,53 @@ end Bindings
     ``RecordedSuffix.interval,
     ``RecordedSuffix.statement,
     ``StatementSlot.probesAt,
+    ``StatementSlot.ProbedValue.single,
+    ``StatementSlot.ProbedValue.body,
+    ``StatementSlot.methodPrefix,
+    ``StatementSlot.genericPrefix,
+    ``StatementSlot.ProbedValue.methodArgument,
+    ``StatementSlot.ProbedValue.genericArgument,
+    ``StatementSlot.ProbedValue.root,
+    ``StatementSlot.ProbedValue.follow,
+    ``StatementSlot.negativeReceiver,
+    ``MethodVisit.receiverRegion,
+    ``StatementSlot.ProbedValue.receiver,
+    ``StatementSlot.replay,
+    ``BodyHistory.Pass.ClashFrame.same,
+    ``BodyHistory.Pass.ClashFrame.trans,
+    ``BodyHistory.Pass.Progress.mark,
+    ``StatementSlot.Clash.survives,
+    ``StatementSlot.Repeated.onPath,
+    ``StatementSlot.Repeated.root,
+    ``BodyHistory.Slots.atExpected,
+    ``StatementSlot.ReplaySlot.here,
+    ``StatementSlot.ReplaySlot.join,
+    ``StatementSlot.Repeated.region,
+    ``StatementSlot.ReplayRegion.root,
+    ``StatementSlot.ReplaySlot.wrap,
+    ``StatementSlot.ReplaySlot.left,
+    ``StatementSlot.ReplaySlot.right,
+    ``StatementSlot.ReplayRegion.split,
+    ``StatementSlot.TwiceAt.endpoints,
+    ``StatementSlot.TwiceAt.onPath,
+    ``PathVisit.Form.note,
+    ``PathVisit.Note.selected,
+    ``PathVisit.Issue.impossible,
+    ``StatementSlot.ReplayRegion.path,
+    ``StatementSlot.TwiceAt.pathRemaining,
+    ``StatementSlot.TwiceAt.pathChild,
+    ``Operand.indexExpected,
+    ``StatementSlot.checkedBody,
+    ``Operand.Single.enclose,
+    ``Operand.Single.child,
+    ``StatementSlot.TwiceAt.single,
+    ``StatementSlot.TwiceAt.singlePath,
+    ``StatementSlot.TwiceAt.index,
+    ``StatementSlot.TwiceAt.indexPath,
+    ``StatementSlot.ReplaySlot.field,
+    ``StatementSlot.TwiceAt.field,
+    ``StatementSlot.TwiceAt.fieldPath,
+    ``StatementSlot.Remaining.methodPath,
     ``StatementSlot.negative,
     ``StatementSlot.Checked.stepLet,
     ``StatementSlot.Checked.stepPath,

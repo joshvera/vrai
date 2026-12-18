@@ -3,7 +3,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprAddress
 import Pipeline.Surface.Tr.Whole.Records.BodyExprEnclosed
 import Pipeline.Surface.Tr.Whole.Records.BodyExprNested
 import Pipeline.Surface.Tr.Whole.Records.BodyExprActionSlots
-import Pipeline.Surface.Tr.Whole.Records.BodyExprCases
+import Pipeline.Surface.Tr.Whole.Records.BodyExprRecording
 import Lean.Util.CollectAxioms
 import SpockIR.Eval
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
@@ -386,6 +386,26 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Ordinary.pathCallable, ``Ordinary.modelActions,
     ``Ordinary.refinementStep,
     ``Ordinary.modelExpectation, ``Ordinary.modelLowering,
+    ``Ordinary.formulaFunction, ``Ordinary.formulaAction, ``Ordinary.formulaNames,
+    ``Ordinary.fairnessEntries, ``Ordinary.fairFormula,
+    ``Ordinary.temporalCall, ``Ordinary.temporalFormula,
+    ``Ordinary.Intrinsic.checked, ``Ordinary.Intrinsic.rules, ``Ordinary.fallbackWrites,
+    ``Ordinary.intrinsicOfStep, ``Ordinary.Below.expression, ``Ordinary.Below.type,
+    ``Ordinary.Below.genericAt, ``Ordinary.genericReference,
+    ``Ordinary.fieldReference, ``Ordinary.componentReference, ``Ordinary.indexReference,
+    ``Ordinary.unaryOperand, ``Ordinary.rangeOperands,
+    ``Ordinary.tupleOperands, ``Ordinary.mapOperands,
+    ``Ordinary.sameTypeOperands, ``Ordinary.setOperands, ``Ordinary.sequenceOperands,
+    ``Ordinary.Below.constructorAt, ``Ordinary.pathReference,
+    ``Ordinary.structOperands,
+    ``Ordinary.Below.arguments, ``Ordinary.Below.ensure, ``Ordinary.Below.probe,
+    ``Ordinary.callOperands,
+    ``Ordinary.matchOperands, ``Ordinary.plainMatchOperands, ``Ordinary.guardedMatchOperands,
+    ``Ordinary.Below.stamp, ``Ordinary.Below.pureMethod, ``Ordinary.Below.selfCall,
+    ``Ordinary.methodOperands,
+    ``Ordinary.Below.inner, ``Ordinary.Below.right, ``Ordinary.Below.pair,
+    ``Ordinary.binaryResult, ``Ordinary.Below.defaultBinary,
+    ``Ordinary.Below.typedChain, ``Ordinary.binaryOperands,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

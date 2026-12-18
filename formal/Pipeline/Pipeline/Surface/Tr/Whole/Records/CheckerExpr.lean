@@ -119,7 +119,7 @@ private theorem allocate {α : Type} {lock r} {key : String} {tys : List Check.T
   have keep := h.tables rfl
   apply pre.trans
   refine Progress.weaken ⟨⟨h.input,h.cur,h.flags,h.names,h.order,h.outside,?_⟩,h.clear,h.ledger,h.located,(fun _ =>
-    ⟨keep.units,keep.names,keep.generic,keep.globals,?_,?_,?_,keep.cache⟩),h.bounds,h.resolutions,h.plan⟩
+    ⟨keep.units,keep.names,keep.generic,keep.globals,?_,?_,?_,keep.cache⟩),h.bounds,h.resolutions,h.plan,h.clashes⟩
   · intro nd
     refine (Growth.unchanged (s := s) (t := _) ?_ ?_ ?_).trans ((h.growth nd).trans
       (Growth.unchanged rfl rfl rfl)) <;> rfl

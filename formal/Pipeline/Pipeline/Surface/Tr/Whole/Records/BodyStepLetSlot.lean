@@ -48,10 +48,30 @@ theorem negative {k : Focus} (once : ¬ Revisit e) (start : State k b)
     · cases probe
       exact start
 
+/-- Start before the negative probe, so a method receiver or type
+argument can be checked twice without assuming its slot is empty twice. -/
+def ProbedValue (c : ScanCx) (e : Expr) : Prop :=
+  ∃ d b a w v z, (Check.actionCallAt d e).run b = .ok (none,a) ∧
+    (Check.exprAt d e w).run a = .ok (v,z) ∧ Index.Good (Index.extent b) w ∧
+    Operand.Region c b z e true
+
+theorem ProbedValue.single (input : ProbedValue c e) (once : ¬ Revisit e) :
+    ValueRecording c e := by
+  obtain ⟨d,b,a,w,_,z,probe,expr,dest,reg⟩ := input
+  obtain ⟨le,prior,_⟩ := (Index.step d).actionCallAt _ (Index.Extent.refl _) reg.valid probe
+  have check := ((Pass.step d).actionCallAt _).progress (b := true) probe
+  obtain ⟨_,run⟩ := ValueRun.full expr
+  refine ⟨reg.registry,reg.ready,_,_,_,_,run,prior,Index.Bound.more le dest,
+    check.cur.trans reg.home,reg.tables,?_⟩
+  intro y u site
+  refine reg.keep ⟨site.later,site.cost,?_⟩ (by simp)
+  intro mode n k h active room
+  exact site.protect (negative once h probe) (check.record.trans active) room
+
 theorem Checked.stepLet (checked : Checked c true (.let_ p ann e sp))
     (selected : roots c.st = .ok rs) (ready : Eligible c true p e)
-    (ordinary : draw? e = none ∧ boundKey c e = none) (once : ¬ Revisit e) :
-    ValueRecording c e := by
+    (ordinary : draw? e = none ∧ boundKey c e = none) :
+    ProbedValue c e := by
   obtain ⟨b,t,head,valid,home,later,probed,keep⟩ := checked.head
   cases head with
   | step read intro post =>
@@ -66,19 +86,15 @@ theorem Checked.stepLet (checked : Checked c true (.let_ p ann e sp))
       simp [draw?,shape,one] at none
     | value probe expr _ =>
       obtain ⟨before,dest⟩ := inputStart valid read
-      obtain ⟨le,prior,_⟩ := (Index.step _).actionCallAt _ (Index.Extent.refl _) before probe
-      have check := ((Pass.step _).actionCallAt _).progress (b := true) probe
-      obtain ⟨_,run⟩ := ValueRun.full expr
       subst t
-      refine ⟨checked.registry,checked.ready,_,_,_,_,run,prior,Index.Bound.more le dest,
-        check.cur.trans ((BodyBindings.annotationPass read).cur.trans home),
-        (writesDuring _ _).trans later,?_⟩
-      intro y u site
+      refine ⟨_,_,_,_,_,_,probe,expr,dest,checked.registry,checked.ready,before,
+        (BodyBindings.annotationPass read).cur.trans home,(writesDuring _ _).trans later,?_⟩
+      intro y u site _
       apply keep
       refine ⟨inputCost site,?_⟩
       intro mode n last k h active room other
       obtain ⟨first,flag,rhs⟩ := beforeInput site read h active room
-      obtain ⟨held,snap⟩ := site.protect (negative once first probe) (check.record.trans flag) rhs
+      obtain ⟨held,snap⟩ := site.protect first flag rhs
       cases other with
       | step annRun next finish =>
         rw [read] at annRun
@@ -98,7 +114,7 @@ theorem Checked.stepLet (checked : Checked c true (.let_ p ann e sp))
 
 /-- The cases still requiring a separate checker interval. -/
 def Remaining (c : ScanCx) (e : Expr) : Prop :=
-  Revisit e ∨ draw? e ≠ none ∨ boundKey c e ≠ none
+  (Revisit e ∧ ProbedValue c e) ∨ draw? e ≠ none ∨ boundKey c e ≠ none
 
 theorem Checked.stepPath {n i j req child leaf err}
     (checked : Checked c true (.let_ p ann e sp))
@@ -108,10 +124,11 @@ theorem Checked.stepPath {n i j req child leaf err}
     Remaining c e ∨ ∃ fuel, ValueRecording c e ∧ ChildPath i (.job c fuel (.value e)) j leaf := by
   cases how with
   | plain ordinary =>
+    have input := checked.stepLet selected ready (ordinary rfl)
     by_cases twice : Revisit e
-    · exact .inl (.inl twice)
+    · exact .inl (.inl ⟨twice,input⟩)
     obtain ⟨_,more⟩ := Conditions.assignmentPath need path gap
-    exact .inr ⟨_,checked.stepLet selected ready (ordinary rfl) twice,more⟩
+    exact .inr ⟨_,input.single twice,more⟩
   | action _ hit _ => exact .inl (.inr (.inr (by rw [hit]; simp)))
   | draw hit _ | maps hit _ => exact .inl (.inr (.inl (by rw [hit]; simp)))
 
