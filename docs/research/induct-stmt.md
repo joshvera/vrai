@@ -710,7 +710,9 @@ uses `Walks.actionCallAt` on the expression kind.
 checks. The entry path fixes the block depth, and the successful initializer
 pays for both outer checks in `Want.Inputs.expr`. Open calls are expression
 bodies in jobs, declaration bounds, constant assignments, temporal and
-fairness checks, and the action tail at `checkDepth - 1`.
+fairness checks. `Want.remaining` projects the action tail at
+`checkDepth - 1` with `BlockCalls.actionTail`, using the same pattern
+rule as the statement heads. Neither input structure requires a step proof.
 The gate puts an Int initializer between two Nat
 conversions in value and action blocks under both owners. Aliasing either
 neighbor to the middle span changes its destination and fails the source

@@ -25,15 +25,13 @@ structure Inputs (r : Address) : Prop where
   body : ∀ j key d, d+2 ≤ checkDepth → ∀ e w,
     let k : Focus := ⟨r,localMode j key⟩
     Good k e → Walks (wantPolicy r) k (Check.exprBodyAt d e w)
-  step : ∀ j key e ret, let k : Focus := ⟨r,localMode j key⟩
-    Good k e → Walks (wantPolicy r) k (Check.stepAt (checkDepth-1) e ret)
   temporal : ∀ j e state, Good (Slots.quiet r j) e →
     Walks (wantPolicy r) (Slots.quiet r j) (Check.temporal e state 0 false none)
   fairness : ∀ d, d = checkDepth-1 ∨ d = checkDepth → ∀ j e state, Good (Slots.quiet r j) e →
     Walks (wantPolicy r) (Slots.quiet r j) (Check.fairnessInAt d e state 0)
 
 theorem Inputs.calls (input : Inputs r) (job key) : LocalRules ⟨r,localMode job key⟩ :=
-  ⟨input.bound,input.body job key,input.step job key⟩
+  ⟨input.bound,input.body job key⟩
 
 /-- Only the expression body is recursive here. The successful run
 pays for both the intrinsic stamp and the expected-value check. -/

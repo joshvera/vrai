@@ -27,7 +27,6 @@ structure LocalRules (k : Focus) : Prop where
     Walks (wantPolicy k.key) (quiet k.key j) (Check.exprBodyAt i x (some .int))
   body : ∀ i, i+2 ≤ checkDepth → ∀ x w, Good k x →
     Walks (wantPolicy k.key) k (Check.exprBodyAt i x w)
-  step : ∀ x ret, Good k x → Walks (wantPolicy k.key) k (Check.stepAt (checkDepth-1) x ret)
 
 /-- A literal-set membership probe may stop between the intrinsic
 stamp and the expected-value check. -/
@@ -99,6 +98,10 @@ private theorem annotation (rules : LocalRules k) (le : d ≤ checkDepth) (good 
     cases ret
     exact rules.calls.ty d le _ (good t rfl) ty
 
+private theorem LocalRules.pattern (rules : LocalRules k) (i : Nat) (lt : i+1 < checkDepth)
+    (p t) : Walks (wantPolicy k.key) k (Check.patternAt i p t none) :=
+  Walks.guardPattern (BodyQuant.wantPassive _) (BodyQuant.wantValues _) rules.bound i (by omega) p t none
+
 /-- Away from the selected RHS the whole statement is disjoint.
 Use the committed run directly for both kinds of block. -/
 theorem LocalRules.head {stmt} (rules : LocalRules k) (lt : d < checkDepth)
@@ -108,9 +111,7 @@ theorem LocalRules.head {stmt} (rules : LocalRules k) (lt : d < checkDepth)
   have ok := BodyQuant.wantPassive k.key
   cases act
   · exact rules.calls.binding ok (Nat.le_of_lt lt) stmt good run
-  exact rules.calls.statement ok
-    (fun i _ p t => Walks.guardPattern ok (BodyQuant.wantValues _) rules.bound i (by omega) p t none)
-    lt stmt good run
+  exact rules.calls.statement ok rules.pattern lt stmt good run
 
 theorem remaining (rules : LocalRules k) (depth : d = checkDepth-1)
     (trace : Suffixes d ret tail finish act out b xs)
@@ -122,7 +123,8 @@ theorem remaining (rules : LocalRules k) (depth : d = checkDepth-1)
     exact rules.expr _ (by decide) _ _ (child.expr fun _ => apart) run
   | action run =>
     rw [suffixNil] at apart
-    exact rules.step _ _ (child.expr fun _ => apart) run
+    exact rules.calls.actionTail (BodyQuant.wantPassive _) rules.pattern (by decide)
+      _ _ (child.expr fun _ => apart) run
   | cons run _ _ ih =>
     rw [suffixCons] at apart
     obtain ⟨first,rest⟩ := apart.seq growsStmt growsSuffix
