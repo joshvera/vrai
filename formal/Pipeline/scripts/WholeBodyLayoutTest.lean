@@ -247,6 +247,24 @@ theorem cycleRejects {st : _root_.Surface.Check.St} {i d}
     .inl (.field visible (by simp) row (.head _) (.option (.cycle visible (.head _))))
   exact why.missing
 
+open _root_.Surface NamedDispatch in
+/-- A call in a spread's explicit field crosses both literals, with a
+shorthand write before the spread and another after the field. -/
+theorem spreadCall {c : BodyLimits.ScanCx} {outer inner callee : _root_.Surface.Path}
+    {before field after : Ident} {a b loc sp : Span} {args : List _root_.Surface.Arg}
+    {g : Graph} {m : String} {rs : BodyLimits.RequestRoots c.st} {n i err}
+    (seen : Framed c (.mk (.struct outer [] [(before,none)] (some
+      (.mk (.struct inner [] [(field,some (.mk (.call (.mk (.path callee) sp) args) loc)),
+        (after,none)] none) b))) a))
+    (hc : Check.checkModel g m true = .ok c.st) (selected : BodyLimits.roots c.st = .ok rs)
+    (lookup : CompoundLookup c n (.call (.mk (.path callee) sp) args) loc err)
+    (gap : Frontier err i (.job c n (.value (.mk (.call (.mk (.path callee) sp) args) loc))))
+    (bad : Child.run i (.job c n (.value (.mk (.call (.mk (.path callee) sp) args) loc))) = .error err) :
+    False := by
+  refine Framed.noCall (seen.child ?_) hc selected lookup gap bad
+  exact ChildVisit.trans (ChildVisit.recordInput (name := default) (.tail _ (.head _)))
+    (ChildVisit.recordInput (name := field) (.head _))
+
 open _root_.Surface in
 /-- The second tuple child spends an extra unit. Child zero still has
 one unit at this budget, while child one fails at its own span. -/
@@ -414,6 +432,9 @@ theorem missingGuardConstructor {p : Input} {rs : BodyLimits.RequestRoots p.st}
     ``NamedDispatch.Vacant.scrutinee, ``NamedDispatch.Framed.scrutinee, ``NamedDispatch.Framed.arm,
     ``NamedDispatch.Framed.recording, ``NamedDispatch.Framed.matchPath, ``NamedDispatch.Framed.matches,
     ``NamedDispatch.tailMatches,
+    ``RecordVisit.traceAt, ``RecordVisit.Visits.safeAt, ``RecordVisit.enteredFramed,
+    ``NamedDispatch.ChildVisit.recordInput, ``NamedDispatch.Framed.recordPath,
+    ``NamedDispatch.Framed.records, ``spreadCall,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
