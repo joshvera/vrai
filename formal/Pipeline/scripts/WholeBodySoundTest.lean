@@ -748,6 +748,27 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
   checkTyped (block [first] (read "x" ⟨438,439⟩)) none (.bool true)
   checkTyped (block [first,next] (read "z" ⟨438,439⟩)) (some .bool) (.bool false)
   IO.println "Checked nested block scope through tuple and name bindings"
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  let ann : _root_.Surface.TypeExpr := .mk (.path (path "Bool" ⟨433,437⟩) []) ⟨433,437⟩
+  let rhs : SExpr := .mk (.match_ (read "y" ⟨446,447⟩)
+    [.mk (pat "a" ⟨450,451⟩) (read "a" ⟨455,456⟩) ⟨450,456⟩]) ⟨440,458⟩
+  let named : SStmt := .let_ (pat "z" ⟨430,431⟩) (some ann) rhs ⟨426,459⟩
+  let tail : SExpr := .mk (.match_ (read "z" ⟨466,467⟩)
+    [.mk (pat "b" ⟨470,471⟩) (read "x" ⟨475,476⟩) ⟨470,476⟩]) ⟨460,478⟩
+  let expr : SExpr := .mk (.block (.mk [first,named] tail ⟨400,480⟩)) ⟨400,480⟩
+  let .ok (v,post) := (Check.exprAt 40 expr (some .bool)).run start
+    | throw <| IO.userError "nested match block failed to check"
+  unless v.ty == .bool do throw <| IO.userError "block result lost its type"
+  for i in [450,470] do
+    unless post.patternRoles.get? (none,0,i,i+1) == some (.bool,.binding) do
+      throw <| IO.userError "block lost an initializer or tail binding"
+  for i in [406,408,430] do
+    unless (post.patternRoles.get? (none,0,i,i+1)).isNone do
+      throw <| IO.userError "block recorded a let name as a match binding"
+  let .error _ := (Check.exprAt 40 (read "x" ⟨483,484⟩) none).run post
+    | throw <| IO.userError "block leaked the tuple name into its caller"
+  IO.println "Checked scoped match recording across tuple and annotated lets"
 
 #eval show IO Unit from do
   let cond := fun (k : Nat) (flag : Bool) (t e : SExpr) =>
@@ -2876,6 +2897,24 @@ theorem probeBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.Pat
   all_goals simp [Intrinsic,Recursive,_root_.Surface.Expr.k]
 
 open BodyHistory.Slots BodyStmt.Guard.Observed in
+/-- The annotation uses its own type check. Both the initializer and
+the tail enter the same depth, but only the tail inherits the hint. -/
+theorem blockBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.Pattern)
+    (ann : _root_.Surface.TypeExpr) (rhs tail : SExpr) (w : Option Check.Ty)
+    (ty : SiteWalk c s k (Check.tyAt 10 ann))
+    (value : ∀ hint, Alias.Branches c s k 10 rhs hint)
+    (last : Alias.Branches c s k 10 tail w) :
+    Alias.Branches c s k 14 (.mk (.block (.mk [.let_ p (some ann) rhs s] tail s)) s) w := by
+  rw [Alias.Branches]
+  simp only [_root_.Surface.Expr.k,List.mem_singleton,_root_.Surface.Stmt.let_.injEq]
+  refine ⟨?_,last⟩
+  rintro _ _ _ _ ⟨rfl,rfl,rfl,rfl⟩
+  refine ⟨?_,value⟩
+  rintro t h
+  cases h
+  exact ty
+
+open BodyHistory.Slots BodyStmt.Guard.Observed in
 /-- Only the first pair changes depth when union has a set hint. -/
 theorem typedBranchRoles (c : Cx) (s t u : Span) (k : Focus) (p : _root_.Surface.Path)
     (w : Option Check.Ty)
@@ -3587,6 +3626,10 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Want.TypedLeaf.good,
   ``BodyStmt.Want.typedSteps,
   ``typedBranchRoles,
+  ``BodyStmt.Guard.Observed.Alias.letNames,
+  ``BodyStmt.Guard.Observed.Alias.scope,
+  ``BodyStmt.Guard.Observed.Alias.valueBlock,
+  ``blockBranchRoles,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

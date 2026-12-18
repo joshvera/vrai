@@ -14,13 +14,71 @@ variable {c : Cx} {sp loc : Span} {k : Focus} {d u : Nat} {x e : SExpr}
 
 def Remaining : _root_.Surface.ExprKind → Prop
   | .match_ .. | .tuple .. | .range .. | .component .. | .index .. | .unary .. | .field .. => False
-  | .map .. | .set .. | .seq .. | .binary .. => False
+  | .map .. | .set .. | .seq .. | .binary .. | .block (.mk ..) => False
   | _ => True
 
 def Other (c : Cx) (sp : Span) (k : Focus) (d : Nat) : Prop :=
   ∀ i, i+4 < d → ∀ u (e : SExpr) w, Good (quiet k.key u) e →
     Good ((site c sp).home u) e → Remaining e.k →
     Intrinsic c sp (quiet k.key u) i e w
+
+/-- letPatternAt installs local names directly. Even a path spelled
+like a constructor has no pattern-role observation on this route. -/
+theorem letNames (d : Nat) (p t plain) : SiteWalk c sp k (Check.letPatternAt d p t plain) := by
+  apply atSite
+  induction d generalizing p t plain with
+  | zero => rw [Check.letPatternAt.eq_def]; exact Walks.failure _
+  | succ d ih =>
+    rw [Check.letPatternAt.eq_def]
+    dsimp only
+    apply Walks.fromEmpty
+    intro b
+    let P := BodyHistory.RecordingFrame.Prefix (scopedRole c sp) k b
+    have name : ∀ n a o, BodyExpr.Lexical.Keeps P (Check.bind n a o) :=
+      fun n a o => (RolePassive.bindName rolePassive n a o).extend
+    have child : ∀ q a o, BodyExpr.Lexical.Keeps P (Check.letPatternAt d q a o) :=
+      fun q a o => (ih q a o).extend
+    have fields : ∀ a, BodyExpr.Lexical.Keeps P (Check.structFields a) :=
+      fun a => (Walks.structFields a).extend
+    have pat : ∀ id fs path xs rest loc, BodyExpr.Lexical.Keeps P
+        (Check.structPattern id fs path xs rest loc) :=
+      fun id fs path xs rest loc => (Walks.structPattern id fs path xs rest loc).extend
+    recording_pattern
+
+theorem scope {α : Type} {f : Check.M α} (body : SiteWalk c sp k f) :
+    SiteWalk c sp k (Check.scope f) := by
+  intro b x z run
+  obtain ⟨a,m,enter,inner,leave⟩ := BodyHistory.scopeRun run
+  exact (enterScope enter).trans ((body inner).trans (leaveScope leave))
+
+/-- The block checks an optional type before each initializer. Its
+let pattern cannot write a match observation. Preserve the interval
+through the final expression and both scope changes. -/
+theorem valueBlock {ss tail loc}
+    (lines : ∀ p ann rhs pos, _root_.Surface.Stmt.let_ p ann rhs pos ∈ ss →
+      (∀ t, ann = some t → SiteWalk c sp k (Check.tyAt d t)) ∧
+      ∀ hint, SiteWalk c sp k (Check.exprAt d rhs hint))
+    (last : SiteWalk c sp k (Check.exprAt d tail w)) :
+    SiteWalk c sp k (Check.blockAt (d+1) (.mk ss tail loc) w) := by
+  rw [BodyStmt.blockRun]
+  apply scope
+  apply SiteWalk.bind _ (fun _ => SiteWalk.ret _)
+  unfold BodyStmt.values
+  apply SiteWalk.bind _ (fun _ => last)
+  apply SiteWalk.loop
+  intro stmt mem _
+  apply SiteWalk.bind _ (fun _ => SiteWalk.ret _)
+  cases stmt with
+  | let_ p ann rhs pos =>
+    obtain ⟨ty,value⟩ := lines p ann rhs pos mem
+    unfold BodyStmt.binding
+    apply SiteWalk.bind
+    · cases ann with
+      | none => exact SiteWalk.ret _
+      | some t => exact (ty t rfl).bind fun _ => SiteWalk.ret _
+    intro hint
+    exact (value hint).bind fun _ => letNames d p _ _
+  | _ => exact atSite (Walks.failure _)
 
 private theorem matchSites
     (away : Good ((site c sp).home u) (_root_.Surface.Expr.mk (.match_ x arms) loc)) :
@@ -95,6 +153,10 @@ def Branches (c : Cx) (sp : Span) (k : Focus) : Nat → SExpr → Option Check.T
     | .map pairs => ∀ pair ∈ pairs, (∀ hint, Branches c sp k d pair.1 hint) ∧
         (∀ hint, Branches c sp k d pair.2 hint)
     | .set items | .seq items => ∀ item ∈ items, ∀ hint, Branches c sp k (d-1) item hint
+    | .block (.mk ss tail _) =>
+        (∀ p ann rhs pos, _root_.Surface.Stmt.let_ p ann rhs pos ∈ ss →
+          (∀ t, ann = some t → SiteWalk c sp k (Check.tyAt (d-1) t)) ∧
+          ∀ hint, Branches c sp k (d-1) rhs hint) ∧ Branches c sp k (d-1) tail w
     | .binary op l r =>
       match Want.binaryOrder op l with
       | .member _ => (∀ hint, Branches c sp k (d-1) l hint) ∧
@@ -210,6 +272,19 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
           obtain ⟨i,_,rfl,_,order⟩ := BodyExpr.seqRun run
           exact Want.siblingSteps order fun item mem =>
             element (calls item mem) (away.ofExpr.takeExprKind_seq item mem)
+      case _ ss tail pos =>
+        rw [Check.exprBodyAt.eq_def]
+        dsimp only [_root_.Surface.Expr.k]
+        cases j with
+        | zero => rw [Check.blockAt.eq_def]; exact atSite (Walks.failure _)
+        | succ i =>
+          obtain ⟨lines,last⟩ := away.ofExpr.takeExprKind_block.unwrapBlock
+          apply valueBlock
+          · intro p ann rhs loc mem
+            obtain ⟨types,values⟩ := calls.1 p ann rhs loc mem
+            exact ⟨types,fun hint => (below (Nat.le_succ i) (values hint)
+              (lines _ mem).takeStmt_let_.2).walk⟩
+          · exact (below (Nat.le_succ i) calls.2 last).walk
       case _ op l r =>
         obtain ⟨left,right⟩ := away.ofExpr.takeExprKind_binary
         split at calls
@@ -246,7 +321,8 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
             | succ n => exact fun {hint _ _ _} h => (input hint).inner h
       exact calls recurs _ rfl
 
-theorem Other.branches (calls : Other c sp k d) {i} (lt : i+4 < d)
+theorem Other.branches (calls : Other c sp k d) (support : Tables (site c sp) c.st)
+    (limit : d ≤ checkDepth) {n i} (lt : n+4 < d) (bounds : Bounds c sp k n) (le : i ≤ n)
     (src : Good (quiet k.key u) e) (away : Good ((site c sp).home u) e) :
     Branches c sp (quiet k.key u) i e w := by
   induction i using Nat.strongRecOn generalizing e w with
@@ -299,6 +375,15 @@ theorem Other.branches (calls : Other c sp k d) {i} (lt : i+4 < d)
         intro item mem hint
         exact ih (j-1) (by omega) (by omega) (src.ofExpr.takeExprKind_seq item mem)
           (away.ofExpr.takeExprKind_seq item mem)
+      case _ ss tail pos =>
+        obtain ⟨lines,last⟩ := src.ofExpr.takeExprKind_block.unwrapBlock
+        obtain ⟨sites,final⟩ := away.ofExpr.takeExprKind_block.unwrapBlock
+        refine ⟨?_,ih (j-1) (by omega) (by omega) last final⟩
+        intro p ann rhs loc mem
+        have form := (lines _ mem).takeStmt_let_
+        have place := (sites _ mem).takeStmt_let_
+        exact ⟨fun t h => bounds.type support (by omega) (by omega) (form.1 t h) (place.1 t h),
+          fun _ => ih (j-1) (by omega) (by omega) form.2 place.2⟩
       case _ op l r =>
         have form := src.ofExpr.takeExprKind_binary
         have sites := away.ofExpr.takeExprKind_binary
@@ -312,7 +397,7 @@ theorem Other.branches (calls : Other c sp k d) {i} (lt : i+4 < d)
             fun _ => ih (j-1) (by omega) (by omega) form.2 sites.2⟩
         · intro x cost leaf hint
           exact ih (j-cost) (by omega) (by omega) (leaf.good src.ofExpr) (leaf.good away.ofExpr)
-      apply calls _ lt u _ w src away
+      apply calls _ (by omega) u _ w src away
       dsimp only [_root_.Surface.Expr.k]
       unfold Remaining
       split <;> first | trivial | grind
@@ -323,7 +408,10 @@ theorem Other.intrinsic (calls : Other c sp k d) (support : Tables (site c sp) c
     Intrinsic c sp (quiet k.key u) i e w := by
   induction i using Nat.strongRecOn generalizing e w u with
   | ind i ih =>
-    refine (calls.branches lt src away).intrinsic support (by omega) ?_ away
+    have bounds : Bounds c sp k i :=
+      fun h child _ _ good disjoint => ih h (by omega) (by omega) good disjoint
+    refine (calls.branches support limit lt bounds (Nat.le_refl _) src away).intrinsic
+      support (by omega) ?_ away
     intro j smaller h child home term good disjoint
     exact ih h (by omega) (by omega) good disjoint
 

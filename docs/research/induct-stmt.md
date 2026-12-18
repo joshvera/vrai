@@ -1023,6 +1023,17 @@ Later operands use the accumulator depth in either mode.
 The gate checks all four operators with three match operands, with
 and without a hint. No binary operator remains in `Alias.Remaining`.
 
+`Alias.valueBlock` follows scope entry, each let and the tail through
+scope exit. `Alias.letNames` proves that irrefutable binding preserves
+the watched pattern slot. In a declaration bound, `Other.branches` uses
+`Bounds.type` at smaller depth for annotations, with support for both
+the declaration and the watched pattern site. For blocks in the
+initializer itself, `Branches` still asks for the annotation check in
+the caller's mode. `blockBranchRoles` checks the child depths and the
+tail hint. The gate observes two match bindings across a tuple let and
+an annotated let, checks that the let names have no match entries and
+checks that the tuple name leaves scope.
+
 For a range alias `A` with lower bound `match true { x => 0 }` and
 upper bound `1`, the checker can resolve `A::K` to no constructor and
 still record `x`. The enclosing expression span says nothing about that
