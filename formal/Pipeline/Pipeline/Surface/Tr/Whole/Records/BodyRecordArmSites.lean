@@ -19,9 +19,6 @@ variable {st b u z : St} {rs : BodyLimits.RequestRoots st}
   {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
   {d n : Nat} {state t : CTy} {tail e : SExpr} {sp : Span}
 
-private theorem growth (h : Pass.Progress true b u) : extent b ≤ extent u :=
-  ⟨(h.tables rfl).size,fun _ prev => Pass.BoundFrame.trans prev h.bounds⟩
-
 /-- Read the result at dispatch, before the owner and parameters run.
 The final model's bound would be too late for a sibling branch. -/
 theorem resultAt {g model} {w : History g model st} {i q}
@@ -60,13 +57,14 @@ private theorem source {g model step xs}
 private theorem suffix {start ss xs}
     (prev : Before d start ss b xs) (valid : Index.State (extent start) start)
     (run : (BodyStmt.steps d state ss tail).run start = .ok ((),z)) :
-    Index.State (extent b) b ∧ (BodyStmt.steps d state xs tail).run b = .ok ((),z) := by
+    extent start ≤ extent b ∧ Index.State (extent b) b ∧ (BodyStmt.steps d state xs tail).run b = .ok ((),z) := by
   induction prev with
-  | here => exact ⟨valid,run⟩
+  | here => exact ⟨Extent.refl _,valid,run⟩
   | next _ head ih =>
-    obtain ⟨_,hit,rest⟩ := BodyStmt.stepsCons ih.2
+    obtain ⟨_,hit,rest⟩ := BodyStmt.stepsCons ih.2.2
     rw [head] at hit; cases hit
-    exact ⟨((Index.step d).stepStmtAt _ (Extent.refl _) ih.1 head).2.1,rest⟩
+    obtain ⟨le,ok,_⟩ := (Index.step d).stepStmtAt _ (Extent.refl _) ih.2.1 head
+    exact ⟨Extent.trans ih.1 le,ok,rest⟩
 
 private theorem interval (selected : BodyLimits.roots st = .ok rs)
     (reached : BodyStmt.ActionReached rs (d+1) rs.state b [] tail z n Γ c alg out) :
@@ -88,7 +86,7 @@ private theorem interval (selected : BodyLimits.roots st = .ok rs)
   obtain ⟨_,endState,entry,run,exit⟩ := scopeRun block
   rw [entered] at entry; cases entry
   obtain ⟨le,ok,_⟩ := Index.Safe.enter (Extent.refl _) (Index.stateAt atQ) entered
-  obtain ⟨valid,rest⟩ := suffix prev ok run
+  obtain ⟨prefixLe,valid,rest⟩ := suffix prev ok run
   have post : Pass.Tables z finish := by
     have same : (BodyStmt.steps (checkDepth-1) rs.state [] tail).run b = .ok ((),z) := reached.run
     rw [same] at rest; cases rest
@@ -102,7 +100,7 @@ private theorem interval (selected : BodyLimits.roots st = .ok rs)
     exact here.frame.unit.symm.trans unit
   rw [here.finalState]
   exact ⟨BodyStmt.Guard.registered w selected,caller.symm ▸ Pass.unitAt atQ,Pass.noOpaque w,
-    valid,Bound.more (Extent.trans le (growth prev.progress)) good,
+    valid,Bound.more (Extent.trans le prefixLe) good,
     post.trans (last.trans after)⟩
 
 variable {arms pre rest : Arms} {p : Pattern} {body : SExpr} {s : Span} {seen : List IPat}
