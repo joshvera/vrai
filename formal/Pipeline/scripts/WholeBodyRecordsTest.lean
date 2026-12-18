@@ -2759,6 +2759,20 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   obtain ⟨y,z,run,_⟩ := row.body
   exact ⟨m,hint,y,z,run,back⟩
 
+-- A skipped constructor installs the sum suffix before either payload role.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e w fuel Γ k xs next rest binds body} {ctor : Families.Matching.Constructor} (p : Ty) {c : Cx} (ty : Ty)
+    (source : ValuePath rs Γ c d b e w fuel)
+    (pick : ctorArm ctor.1 (ctor.2.map c.patternField) k xs = .ok (binds,body)) :
+    let env := Γ.extend (generated "m") (Families.Matching.sum (next::rest))
+    BodyStmt.Preserves c Γ (env.extend (generated "p") ty) ∧
+      BodyStmt.Preserves c Γ (env.extend (generated "ignore") ty) := by
+  have skipped := ValueChain.next (ValueChain.start (Γ := Γ) (c := c) (xs := xs)
+    (cs := (ctor,p)::next::rest)) pick
+  exact ⟨skipped.keep (mark := c.met) source rfl (.inr rfl) ty,
+    skipped.keep (mark := c.met) source rfl (.inl rfl) ty⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4420,6 +4434,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``QueueAt.orderedRow,
     ``ScanCases.matchTerm,
     ``ValueChain.payloadRow,
+    ``ValueChain.keep,
     ``ScanCases.translate, ``ScanCases.atValue, ``ScanCases.atMatch,
     ``fieldRun, ``fieldValue, ``scannedField,
     ``fieldResolution,

@@ -784,6 +784,34 @@ theorem ValueChain.payloadRow {caller : Cx} {mark xs v u cs pts env ctor p rest 
       (by omega) table flat mem hit
   exact ⟨pat,pos,a,m,hint,last,member,pick,row,writes,out,back before⟩
 
+private theorem ValuePath.flatSpace (path : ValuePath rs Γ c d b e w fuel) :
+    BodyStmt.Separate c ∧ ∀ role ∈ ["m","ignore","p"], generated role ∉ c.live := by
+  induction path with
+  | predicate site | returned site _ _ | rhs site _ | guard site =>
+    exact ⟨site.path.separate,site.path.matchFresh.2⟩
+  | scrutinee _ _ ih | field _ _ _ ih | markedField _ _ _ ih
+  | getter _ _ _ ih | markedGetter _ _ _ ih | computed _ _ _ _ ih
+  | component _ _ ih | markedComponent _ _ ih | firstField _ _ _ _ _ ih
+  | written _ _ _ ih | spread _ _ _ ih | element _ _ _ _ ih => exact ih
+
+/-- Sum suffixes and the selected payload preserve all caller reads,
+even below a computed spread with its own temporary. -/
+theorem ValueChain.keep {caller : Cx} {mark xs cs env tail k} {role : String}
+    (source : ValuePath rs Γ caller d b e w fuel)
+    (context : c = {caller with met := mark})
+    (path : ValueChain c k xs Γ cs env tail)
+    (kind : role = "ignore" ∨ role = "p") (ty : Ty) :
+    BodyStmt.Preserves c Γ (env.extend (generated role) ty) := by
+  intro x live
+  have free : ∀ r ∈ ["m","ignore","p"], x ≠ generated r := by
+    intro r mem eq
+    rw [context] at live
+    exact source.flatSpace.2 r mem (eq ▸ live)
+  rw [TyEnv.extend,ite_eq_right (free role (by rcases kind with rfl | rfl <;> simp))]
+  induction path with
+  | start => rfl
+  | next _ _ ih => rw [TyEnv.extend,ite_eq_right (free "m" (by simp)),ih]
+
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where

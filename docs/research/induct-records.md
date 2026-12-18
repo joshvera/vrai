@@ -3039,6 +3039,13 @@ membership from the remaining chain, then uses `selectedFlat` to
 recover the checked row, writes, exports and reverse visibility. Its
 control reads the body under the context produced by one field let.
 
+## Checkpoint 297
+
+`ValueChain.keep` transfers the statement path's freshness for
+`m`, `p` and `ignore` through the records paths, including a computed
+spread. Only sum suffixes extend the environment before a payload.
+The control takes a second constructor and checks both payload roles.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
