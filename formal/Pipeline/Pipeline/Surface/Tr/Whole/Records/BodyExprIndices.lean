@@ -1058,6 +1058,25 @@ theorem BodyUse.writtenStruct {base fs}
       fields,tupOf,dite_eq_left types,pure,Except.pure,Tm.at?,dite_eq_left rfl]
     rfl
 
+/-- The recorded result identifies the owner on both checker routes.
+A named variant cannot take a spread. -/
+theorem BodyUse.allRows {base}
+    (here : BodyUse rs (d+1) b (.mk (.struct p args gs base) sp) w raw mid result z n Φ Γ c τ)
+    (history : TypeHistory rs c) (trace : ScanTrace rs c)
+    (plain : c.wantAtRec c.unit sp = none)
+    (free : BodyRecords.ReflectsLocals b c)
+    (go : Descent rs d Φ Γ c) (under : ∀ x, base = some x → BaseDescent rs d Φ c) :
+    ∃ term, tr n Φ Γ c (.mk (.struct p args gs base) sp) = .ok ⟨τ,term⟩ := by
+  obtain ⟨j,id,rfl,ty,read,construction⟩ := here.braceConstruction history trace
+  cases construction with
+  | record start decl rows finish =>
+    cases ty
+    exact here.writtenStruct rfl read plain decl rows finish start trace
+      (history.layouts here.selected go.budget) free go under
+  | variant start ctor ctors rows complete note =>
+    cases ty
+    exact here.braceTerm start ctor ctors rows note complete rfl history trace plain free go
+
 end NamedRow
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
