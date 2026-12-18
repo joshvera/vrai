@@ -14,7 +14,7 @@ variable {c : Cx} {sp loc : Span} {k : Focus} {d u : Nat} {x e : SExpr}
   {arms : List _root_.Surface.Arm} {w : Option Check.Ty}
 
 def Remaining : _root_.Surface.ExprKind → Prop
-  | .match_ .. | .guardedMatch .. | .tuple .. | .range .. | .component .. | .index .. | .unary .. | .field .. => False
+  | .path .. | .match_ .. | .guardedMatch .. | .tuple .. | .range .. | .component .. | .index .. | .unary .. | .field .. => False
   | .map .. | .mapOf .. | .set .. | .seq .. | .binary .. | .block .. | .if_ _ _ (some _) => False
   | .if_ _ _ none | .any .. | .random .. | .within .. | .lambda .. | .closure ..
   | .try_ _ | .genericPath _ _ none | .genericPath _ _ (some _) | .quant .. | .setOf .. | .seqOf .. => False
@@ -597,6 +597,7 @@ tree. At depth two or below no intrinsic body can succeed. -/
 def Branches (c : Cx) (sp : Span) (k : Focus) : Nat → SExpr → Option Check.Ty → Prop
   | d+3,e,w =>
     match e.k with
+    | .path _ => True
     | .genericPath _ args (some _) =>
         ∀ key, SiteWalk c sp k (Check.instGenericAt d key args e.sp)
     | .match_ x arms =>
@@ -709,6 +710,23 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
       rw [Branches] at calls
       dsimp only [_root_.Surface.Expr.k] at calls
       split at calls <;> try subst kind
+      case _ p =>
+        rw [Check.exprBodyAt.eq_def]
+        change SiteWalk c sp k (Check.pathExprAt j p w)
+        cases j with
+        | zero => rw [Check.pathExprAt.eq_def]; exact atSite (Walks.failure _)
+        | succ m =>
+          have work := bounds (m+2) (by omega)
+          apply reference SiteWalk.note
+          · intro key pos
+            cases m with
+            | zero => rw [Check.constTyAt.eq_def]; exact atSite (Walks.failure _)
+            | succ i =>
+              apply constantType support
+              exact fun _ _ good sites => work.type support (by omega) (by omega) good sites
+          · have targets := work.targets support (by omega)
+            exact atSite ((targets.intervals support (by omega)).resolve support (by omega)
+              m (by omega) p w)
       case _ p args member => exact genericMember calls
       case _ x arms =>
         obtain ⟨n,separate⟩ := matchSites away
@@ -942,6 +960,7 @@ theorem Other.branches (calls : Other c sp k d) (support : Tables (site c sp) c.
       rw [Branches]
       dsimp only [_root_.Surface.Expr.k]
       split <;> try subst kind
+      case _ p => exact True.intro
       case _ p args member =>
         intro key
         cases j with

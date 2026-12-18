@@ -973,7 +973,13 @@ remaining endpoint obligation to the forms in `Alias.Remaining`.
 `nonValueRoles` removes impossible value checks, including `try_` in
 expression position and generic paths with no member. `remainingRoleCases`
 checks the exact list still delegated to `Other` by cases on `ExprKind`.
-It includes ordinary paths, structs, calls and methods.
+Only structs, calls and methods remain.
+
+`Alias.reference` covers local and atom resolution and uses the existing
+alias intervals for constructor probes. `Alias.constantType` uses the
+constant's declaration unit on a miss. The gate distinguishes a cold
+imported range from a primed type with no recorded patterns and checks
+rejection of a cycle on a miss.
 
 `Alias.genericMember` separates instantiation from nullary member
 lookup. For alias bounds the existing argument and payload walks now
@@ -1026,7 +1032,7 @@ Tuples follow the checker's zipped expectations and ranges visit both
 integer endpoints. `BodyExpr.componentRun` and `BodyExpr.indexRun`
 supply the actual receiver and key visits. `indexedBranchRoles` checks
 that a range paired with an indexed read using a projected literal key
-leaves only the collection path to prove.
+needs no additional child premise, including for the collection path.
 
 `SiteWalk.unary` covers the fixed-width literal probe and ordinary
 operand evaluation. `BodyExpr.fieldRun` identifies the receiver visit.
@@ -1056,14 +1062,14 @@ pattern recording. `Want.pairedRun` recovers the output state after
 one arithmetic pair. `Want.chainSteps` follows `ChainLeaf` visits
 along a flattened left spine and the final right operand. Implication
 checks both operands directly. `chainBranchRoles` distinguishes a single
-addition from a repeated one by the head path's checker depth. The gate
+addition from a repeated one by the head call's checker depth. The gate
 checks three match operands for each logical and arithmetic operator.
 
 `Want.typedSteps` covers subtraction, union, intersection and
 concatenation using the checked `TypedOp.Spine`. `TypedLeaf` tracks
 the extra inference step for the first pair without a collection hint.
 Later operands use the accumulator depth in either mode.
-`typedBranchRoles` checks those depths on a union with three paths.
+`typedBranchRoles` checks those depths on a union with three calls.
 The gate checks all four operators with three match operands, with
 and without a hint. No binary operator remains in `Alias.Remaining`.
 

@@ -109,6 +109,38 @@ def AtHome (c : Cx) (sp : Span) (k : Focus) (n u : Nat) : Prop :=
   ∀ t : _root_.Surface.TypeExpr, Good (quiet k.key u) t → Good ((site c sp).home u) t →
     SiteWalk c sp (quiet k.key u) (Check.tyAt n t)
 
+/-- A cached constant leaves the slot alone. On a miss follow the
+declared type at its own unit, including any patterns in its bounds. -/
+theorem constantType {key loc} (support : Tables (site c sp) c.st)
+    (ty : ∀ u, AtHome c sp k n u) :
+    SiteWalk c sp k (Check.constTyAt (n+1) key loc) := by
+  rw [Check.constTyAt.eq_def]
+  dsimp only
+  apply SiteWalk.read
+  intro _ _
+  split
+  · exact SiteWalk.ret _
+  apply SiteWalk.read
+  intro _ _
+  split
+  · exact atSite (Walks.failure _)
+  apply SiteWalk.read
+  intro b start
+  split
+  · rename_i row hit
+    have src : Good (quiet k.key row.unit) row.item.ty := start.1.sources.consts key _ hit
+    have away : Good ((site c sp).home row.unit) row.item.ty := (start.2 sp support).consts key _ hit
+    apply SiteWalk.bind
+    · cache_step
+    intro _
+    apply SiteWalk.bind (SiteWalk.declaration (ty row.unit _ src away))
+    intro _
+    apply SiteWalk.bind
+    · cache_step
+    intro _
+    exact SiteWalk.ret _
+  · exact atSite (Walks.failure _)
+
 private theorem fields {ds : List _root_.Surface.FieldDecl} (ty : AtHome c sp k n home)
     (src : Good (quiet k.key home) ds) (away : Good ((site c sp).home home) ds) :
     SiteWalk c sp (quiet k.key home) (do

@@ -2930,10 +2930,9 @@ theorem nestedBranchRoles (c : Cx) (s t : Span) (k : Focus) (p q : _root_.Surfac
   exact ⟨leaves none,leaves⟩
 
 open BodyHistory.Slots BodyStmt.Guard.Observed in
-/-- In a tuple containing a range and an indexed read, a projected
-literal key leaves only the path to the collection to be proved. -/
+/-- Neither the collection path nor the projected literal key needs a child premise. -/
 theorem indexedBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.Path)
-    (w : Option Check.Ty) (base : Intrinsic c s k 9 (.mk (.path p) s) none) :
+    (w : Option Check.Ty) :
     let zero : SExpr := .mk (.int 0) s
     let key : SExpr := .mk (.component (.mk (.tuple [zero,zero]) s) 0 s) s
     Alias.Branches c s k 15 (.mk (.tuple [.mk (.range zero zero true) s,
@@ -2945,7 +2944,7 @@ theorem indexedBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.P
   rcases mem with rfl | rfl <;> rw [Alias.Branches]
   · simp [zero,_root_.Surface.Expr.k,Alias.Branches,Intrinsic,Recursive]
   · constructor
-    · rw [Alias.Branches]; exact base
+    · rw [Alias.Branches]; exact True.intro
     · intro t
       rw [Alias.Branches]
       simp only [key,_root_.Surface.Expr.k]
@@ -3044,16 +3043,19 @@ theorem collectionBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surfac
 open BodyHistory.Slots BodyStmt.Guard.Observed in
 /-- The membership probe stops one wrapper earlier than the ordinary
 visit. A paired comparison instead spends two further checker steps. -/
-theorem probeBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.Path)
-    (regular : ∀ hint, Intrinsic c s k 10 (.mk (.path p) s) hint)
-    (literal : Intrinsic c s k 11 (.mk (.path p) s) (some (Check.probeTy .int)))
-    (paired : ∀ hint, Intrinsic c s k 8 (.mk (.path p) s) hint) :
-    let x : SExpr := .mk (.path p) s
+theorem probeBranchRoles (c : Cx) (s : Span) (k : Focus) (x : SExpr)
+    (regular : ∀ hint, Alias.Branches c s k 10 x hint)
+    (literal : Alias.Branches c s k 11 x (some (Check.probeTy .int)))
+    (paired : ∀ hint, Alias.Branches c s k 8 x hint) :
     let zero : SExpr := .mk (.int 0) s
     Alias.Branches c s k 14 (.mk (.binary .in_ x (.mk (.set [zero]) s)) s) none ∧
     Alias.Branches c s k 14 (.mk (.binary .le x zero) s) none := by
-  simp [Alias.Branches,_root_.Surface.Expr.k,BodyStmt.Want.binaryOrder,regular,literal,paired]
-  all_goals simp [Intrinsic,Recursive,_root_.Surface.Expr.k]
+  intro zero
+  constructor <;> rw [Alias.Branches]
+  · refine ⟨regular,?_,literal⟩
+    simp [zero,Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive]
+  · refine ⟨paired,?_⟩
+    simp [zero,Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive]
 
 open BodyHistory.Slots BodyStmt.Guard.Observed in
 theorem guardedBranchRoles (c : Cx) (s : Span) (k : Focus)
@@ -3154,7 +3156,7 @@ walk, independently of its exclusion list. -/
 theorem remainingRoleCases (kind : _root_.Surface.ExprKind) :
     Alias.Remaining kind ↔
     match kind with
-    | .path .. | .struct .. | .call .. | .method .. => True
+    | .struct .. | .call .. | .method .. => True
     | _ => False := by
   cases kind <;> try rfl
   case if_ _ _ alt => cases alt <;> rfl
@@ -3222,11 +3224,11 @@ open BodyHistory.Slots BodyStmt.Guard.Observed in
 theorem typedBranchRoles (c : Cx) (s t u : Span) (k : Focus) (p : _root_.Surface.Path)
     (w : Option Check.Ty)
     (pair : ∀ pos, pos = s ∨ pos = t → ∀ hint,
-      Intrinsic c s k (11-BodyStmt.Want.firstCost w) (.mk (.path p) pos) hint)
-    (last : ∀ hint, Intrinsic c s k 9 (.mk (.path p) u) hint) :
-    let x : SExpr := .mk (.path p) s
-    let y : SExpr := .mk (.path p) t
-    let z : SExpr := .mk (.path p) u
+      Intrinsic c s k (11-BodyStmt.Want.firstCost w) (.mk (.call (.mk (.path p) p.span) []) pos) hint)
+    (last : ∀ hint, Intrinsic c s k 9 (.mk (.call (.mk (.path p) p.span) []) u) hint) :
+    let x : SExpr := .mk (.call (.mk (.path p) p.span) []) s
+    let y : SExpr := .mk (.call (.mk (.path p) p.span) []) t
+    let z : SExpr := .mk (.call (.mk (.path p) p.span) []) u
     let l : SExpr := .mk (.binary .union x y) ⟨s.lo,t.hi⟩
     Alias.Branches c s k 14 (.mk (.binary .union l z) ⟨s.lo,u.hi⟩) w := by
   intro x y z l
@@ -3253,12 +3255,12 @@ theorem typedBranchRoles (c : Cx) (s t u : Span) (k : Focus) (p : _root_.Surface
       · exact pair t (.inr rfl) hint
 
 open BodyHistory.Slots BodyStmt.Guard.Observed in
-/-- A path at the head of a flattened sum is visited at the same depth
+/-- A call at the head of a flattened sum is visited at the same depth
 as the last literal. A single addition reaches it through pairAt. -/
 theorem chainBranchRoles (c : Cx) (s t u : Span) (k : Focus) (p : _root_.Surface.Path)
-    (flat : ∀ hint, Intrinsic c s k 10 (.mk (.path p) s) hint)
-    (pair : ∀ hint, Intrinsic c s k 8 (.mk (.path p) s) hint) :
-    let x : SExpr := .mk (.path p) s
+    (flat : ∀ hint, Intrinsic c s k 10 (.mk (.call (.mk (.path p) p.span) []) s) hint)
+    (pair : ∀ hint, Intrinsic c s k 8 (.mk (.call (.mk (.path p) p.span) []) s) hint) :
+    let x : SExpr := .mk (.call (.mk (.path p) p.span) []) s
     let y : SExpr := .mk (.int 1) t
     let z : SExpr := .mk (.int 2) u
     let l : SExpr := .mk (.binary .add x y) ⟨s.lo,t.hi⟩
@@ -3434,6 +3436,27 @@ theorem excludesAliasCollision {c : Cx} {p : _root_.Surface.Pattern} {x e hi : S
     for bad in ["Data","Missing"] do
       let .error _ := (Check.exprAt 40 (member bad) none).run resolved
         | throw <| IO.userError "generic value path accepted a payload or unknown member"
+    let key : _root_.Surface.Path := ⟨[⟨"lib",4040,4043⟩,⟨"C",4045,4046⟩],4040,4046⟩
+    let read : SExpr := .mk (.path key) ⟨4040,4046⟩
+    let row : Check.ConstDef := ⟨⟨⟨"C",4050,4051⟩,other,none,4050,4058⟩,1,none,1,false⟩
+    let fresh := { state with consts := state.consts.insert "lib::C" row }
+    let .ok (v,checked) := (Check.exprAt 40 read none).run fresh
+      | throw <| IO.userError "constant with an imported range type failed"
+    let some (.const "lib::C") := checked.resAt.get? (0,4040,4046)
+      | throw <| IO.userError "imported constant did not resolve at the caller"
+    unless checked.constTys.get? "lib::C" == some v.ty && checked.constStack.isEmpty &&
+        checked.patternRoles.get? (none,1,second.lo,second.hi) == some (.bool,.binding) &&
+        (slot checked second).isNone && checked.cur == 0 do
+      throw <| IO.userError "constant type lost its declaration site or leaked the constant stack"
+    let .ok (_,primed) := (Check.exprAt 40 read none).run { fresh with record := false }
+      | throw <| IO.userError "failed to prime the constant type without recording"
+    let .ok (again,hit) := (Check.exprAt 40 read none).run { primed with record := true }
+      | throw <| IO.userError "cached constant type failed"
+    unless again.ty == v.ty && hit.patternRoles.isEmpty && hit.constStack.isEmpty do
+      throw <| IO.userError "cached constant type repeated its bound check"
+    let .error _ := (Check.exprAt 40 read none).run { fresh with constStack := ["lib::C"] }
+      | throw <| IO.userError "recursive constant type accepted on a cache miss"
+  IO.println "Checked imported constant type recording on a miss, a hit and a cycle"
   IO.println "Checked generic member argument and payload observations in distinct units"
   IO.println "Checked argument reevaluation on an instance hit and no replay on an alias hit"
   IO.println "Checked generic alias arguments and both payload forms on a miss and a hit"
@@ -3966,6 +3989,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Alias.mapSteps, ``mapBranchRoles, ``tupleMapBranchRoles,
   ``BodyStmt.Guard.Observed.Alias.guardedSteps, ``guardedBranchRoles,
   ``BodyStmt.Guard.Observed.Alias.genericMember,
+  ``BodyStmt.Guard.Observed.Alias.constantType, ``BodyStmt.Guard.Observed.Alias.reference,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

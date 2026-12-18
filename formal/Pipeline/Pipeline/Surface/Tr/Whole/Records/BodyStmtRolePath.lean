@@ -93,4 +93,28 @@ theorem path {p args loc}
   have generic := fun key => extend (b := start) (inst key)
   walk_type_path
 
+/-- Local and atom hits only note resolution. A constant may first
+check its declared type, and constructor resolution can follow an alias. -/
+theorem reference {p w}
+    (name : ∀ pos r, SiteWalk c sp k (Check.noteRes pos r))
+    (constant : ∀ key pos, SiteWalk c sp k (Check.constTyAt i key pos))
+    (resolve : SiteWalk c sp k (Check.resolveCtorAt i p w)) :
+    SiteWalk c sp k (Check.pathExprAt (i+1) p w) := by
+  intro start x z run
+  suffices keep : BodyExpr.Lexical.Keeps (Carries (policy c sp) (Ready c k) start)
+      (Check.pathExprAt (i+1) p w) by
+    exact keep (.refl _) run
+  let pre := Carries (policy c sp) (Ready c k) start
+  have qual : BodyExpr.Lexical.Keeps pre (Check.qualify p) :=
+    extend (atSite (Walks.fromEmpty fun _ => Prefix.qualify p))
+  have variants : ∀ t, BodyExpr.Lexical.Keeps pre (Check.variantCtors t) :=
+    fun t => extend (atSite (Walks.fromEmpty fun _ => Prefix.variantCtors t))
+  have note := fun pos r => extend (b := start) (name pos r)
+  have con := fun key pos => extend (b := start) (constant key pos)
+  have ctor := extend (b := start) resolve
+  rw [Check.pathExprAt.eq_def]
+  dsimp only
+  unfold Check.scopedPath Check.usedCtor Check.lookup
+  walk_type_path
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed.Alias
