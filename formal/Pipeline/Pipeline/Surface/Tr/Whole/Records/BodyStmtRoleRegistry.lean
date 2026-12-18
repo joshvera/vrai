@@ -117,4 +117,16 @@ theorem modelInterval (ph : Phases w) (selected : BodyLimits.roots c.st = .ok rs
   exact ((Walk.inUnit (j := 0) lower).steps ph.model exit.order registry
     (readyAtModel ph selected q.item)).2
 
+/-- Source charges suffice for setup. The model walk additionally
+uses the selected job to separate the watched match from every formula. -/
+theorem phaseInputs
+    (setup : ∀ {sp g m} {h : History g m c.st} (ph : Phases h), BodyCharge c.st c.unit sp →
+      Tables (site c sp) ph.declared ∧ Interval c sp h.source ph.declared)
+    (lower : ∀ {sp}, Tables (site c sp) c.st → Walk c sp 0 (Check.lowerModel false)) :
+    PhaseInputs c := by
+  intro sp g m h rs ph selected job
+  obtain ⟨decl,pre⟩ := setup ph (job.charge ph selected)
+  exact ⟨decl,pre,modelInterval ph selected (List.mem_of_getElem? job.position)
+    job.checked job.unit job.cost (lower (finalTables ph decl))⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed.Model

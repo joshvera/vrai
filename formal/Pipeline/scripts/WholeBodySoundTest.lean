@@ -3524,7 +3524,7 @@ theorem matchAssignmentApart {rs : RequestRoots st} {act d b xs tail n Γ c endS
   exact charge.assignment ph (by rw [here.finalState]; exact BodyLimits.roots_spanInjective selected)
     found hit
 
-open BodyStmt BodyStmt.Guard.Observed in
+open BodyStmt BodyStmt.Guard.Observed BodyHistory BodyHistory.Slots in
 /-- At the boundary of a selected initializer the watched arm slot
 starts empty and its post-match read survives the entire suffix. -/
 theorem matchLetReads {rs : RequestRoots st} {act d b xs tail n Γ c z u v w pat ann pos}
@@ -3534,10 +3534,15 @@ theorem matchLetReads {rs : RequestRoots st} {act d b xs tail n Γ c z u v w pat
       (.let_ pat ann (.mk (.match_ x arms) s) pos :: xs) tail n Γ c)
     (start : BeforeRhs (p := pat) act d b ann (.mk (.match_ x arms) s) w z)
     (run : (Check.exprAt d (.mk (.match_ x arms) s) w).run z = .ok (v,u))
-    (outside : PhaseInputs (scanCx c))
+    (setup : ∀ {sp g m} {h : History g m c.st} (ph : Phases h), BodyCharge c.st c.unit sp →
+      BodyHistory.Slots.Tables (BodyStmt.Guard.Observed.site (scanCx c) sp) ph.declared ∧
+      Interval (scanCx c) sp h.source ph.declared)
+    (lower : ∀ {sp}, BodyHistory.Slots.Tables (BodyStmt.Guard.Observed.site (scanCx c) sp) c.st →
+      Model.Walk (scanCx c) sp 0 (Check.lowerModel false))
     (mem : _root_.Surface.Arm.mk p e loc ∈ arms) :
     slot (scanCx c) p.sp z = none ∧ slot (scanCx c) p.sp c.st = slot (scanCx c) p.sp u := by
-  obtain ⟨_,pre,post⟩ := matchIntervals selected here start run outside mem (fun _ => patternCost p)
+  obtain ⟨_,pre,post⟩ := matchIntervals selected here start run
+    (Model.phaseInputs (c := scanCx c) setup lower) mem (fun _ => patternCost p)
   exact ⟨vacant pre,survives post⟩
 
 open BodyHistory.Slots BodyLimits.Occurrence BodyStmt.Guard.Observed in
@@ -3898,12 +3903,13 @@ open BodyHistory.Slots in
 #eval show IO Unit from do
   let seed : Check.St := { units := #[default,default], model := default, record := true }
   let name := fun (n : String) (s : Span) => _root_.Surface.Expr.mk (.path ⟨[⟨n,s⟩],s⟩) s
-  let closure := fun (i : Nat) =>
-    let arg := TypeExpr.mk (.path ⟨[⟨"Bool",i+2,i+6⟩],i+2,i+6⟩ []) ⟨i+2,i+6⟩
+  let closureOf := fun (ty : String) (i : Nat) =>
+    let arg := TypeExpr.mk (.path ⟨[⟨ty,i+2,i+6⟩],i+2,i+6⟩ []) ⟨i+2,i+6⟩
     let pat := Pattern.mk (.path ⟨[⟨"x",i+16,i+17⟩],i+16,i+17⟩) ⟨i+16,i+17⟩
     let body : SExpr := .mk (.match_ (name "s" ⟨i+13,i+14⟩)
       [.mk pat (name "x" ⟨i+21,i+22⟩) ⟨i+16,i+22⟩]) ⟨i+7,i+24⟩
     _root_.Surface.Expr.mk (.closure [.mk ⟨"s",i,i+1⟩ arg ⟨i,i+6⟩] body) ⟨i-1,i+24⟩
+  let closure := closureOf "Bool"
   let ref := name "condition" ⟨5010,5019⟩
   let ret := TypeExpr.mk (.path ⟨[⟨"Fairness",4860,4868⟩],4860,4868⟩ []) ⟨4860,4868⟩
   for op in ["weakly_fair","strongly_fair"] do
@@ -3967,6 +3973,58 @@ open BodyHistory.Slots in
         post.patternRoles.get? (none,1,5266,5267) == some (.bool,.binding) do
       throw <| IO.userError s!"{op}() checked the formula in the wrong unit"
   IO.println "Checked probability argument selection and same-name imported formula dispatch"
+
+  -- The formula is source syntax in both runs. Only lowering the fairness
+  -- setting visits its closure. The selected match belongs to init in both.
+  let stateAt := fun (i : Nat) =>
+    TypeExpr.mk (.path ⟨[⟨"Cell",i,i+4⟩],i,i+4⟩ []) ⟨i,i+4⟩
+  let bindAt := fun (x : String) (i : Nat) =>
+    Pattern.mk (.path ⟨[⟨x,i,i+1⟩],i,i+1⟩) ⟨i,i+1⟩
+  let rhs : SExpr := .mk (.match_ (.mk (.bool true) ⟨5340,5344⟩)
+    [.mk (bindAt "b" 5347) (name "b" ⟨5352,5353⟩) ⟨5347,5353⟩]) ⟨5334,5355⟩
+  let initial : _root_.Surface.FnItem := ⟨false,.action,⟨"start",5307,5312⟩,none,[],stateAt 5316,
+    .mk [.let_ (bindAt "y" 5330) none rhs ⟨5326,5356⟩]
+      (.mk (.struct ⟨[⟨"Cell",5357,5361⟩],5357,5361⟩ [] [] none) ⟨5357,5363⟩) ⟨5321,5364⟩,
+    ⟨5300,5364⟩,[]⟩
+  let step : _root_.Surface.FnItem := ⟨false,.action,⟨"step",5368,5372⟩,none,
+    [.mk ⟨"s",5373,5374⟩ (stateAt 5376) ⟨5373,5380⟩],stateAt 5385,
+    .mk [] (name "s" ⟨5392,5393⟩) ⟨5390,5395⟩,⟨5365,5395⟩,[]⟩
+  let fairBody : SExpr := .mk (.call (name "weakly_fair" ⟨4870,4881⟩)
+    [.mk none (closureOf "Cell" 4900)]) ⟨4870,4925⟩
+  let justice : _root_.Surface.FnItem := ⟨false,.fn,⟨"condition",4840,4849⟩,none,[],ret,
+    .mk [] fairBody ⟨4869,4926⟩,⟨4837,4926⟩,[]⟩
+  for enabled in [false,true] do
+    let entries : List _root_.Surface.ModelEntry :=
+      [.set ⟨"init",4970,4974⟩ (name "start" ⟨4977,4982⟩) ⟨4970,4983⟩,
+       .set ⟨"next",4984,4988⟩ (name "step" ⟨4991,4995⟩) ⟨4984,4996⟩] ++
+      (if enabled then [.set ⟨"fairness",4999,5007⟩ ref ⟨4999,5020⟩] else [])
+    let graph : Graph := ⟨"main.spock","",["M"],[("M",none)],
+      [⟨"main.spock",none,⟨[.struct ⟨⟨"Cell",4805,4809⟩,[],[],[],⟨4798,4812⟩⟩,
+        .fn justice,.model ⟨⟨"M",4965,4966⟩,none,entries,⟨4959,5022⟩⟩,
+        .fn initial,.fn step]⟩⟩]⟩
+    let st ← IO.ofExcept ((Check.checkModel graph "M" true).mapError fun d => d.msg)
+    let roots ← IO.ofExcept ((BodyLimits.roots st).mapError fun d => d.detail)
+    let .ok () := BodyLimits.scan st
+      | throw <| IO.userError "the match-let failed the body scanner"
+    let src ← IO.ofExcept ((BodyHistory.resolve graph "M").mapError fun d => d.msg)
+    let .ok ([],declared) := BodyHistory.declarations.run src
+      | throw <| IO.userError "match job declarations failed"
+    let .ok (direct,before) := (BodyHistory.ordinary (List.range declared.units.size)).run declared
+      | throw <| IO.userError "match job callable checks failed"
+    let .ok ([],defined) := (BodyHistory.queue checkDepth).run before
+      | throw <| IO.userError "unexpected instance in match job"
+    let .ok (_,lowered) := (Check.inUnit 0 (Check.lowerModel false)).run defined
+      | throw <| IO.userError "match job model lowering failed"
+    let blocks := (direct.filterMap BodyHistory.blockAt).map (·.key)
+    unless blocks == ["start","step"] && defined.patternRoles.get? (none,0,4916,4917) == none &&
+        defined.patternRoles.get? (none,0,5347,5348) == some (.bool,.binding) &&
+        lowered.patternRoles.get? (none,0,4916,4917) == st.patternRoles.get? (none,0,4916,4917) do
+      throw <| IO.userError "fairness observation crossed the wrong checker interval"
+    unless roots.initial.key == "start" &&
+        st.patternRoles.get? (none,0,5347,5348) == some (.bool,.binding) &&
+        st.patternRoles.get? (none,0,4916,4917) == (if enabled then some (roots.state,.binding) else none) do
+      throw <| IO.userError "named fairness did not separate formula and selected match visits"
+  IO.println "Checked selected match job and unrelated named fairness binding during lowering"
 
 #eval show IO Unit from do
   let s : Span := ⟨2111,2115⟩
@@ -4583,6 +4641,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Model.temporal,
   ``BodyStmt.Guard.Observed.Model.temporalCall,
   ``BodyStmt.Guard.Observed.Model.temporalAt,
+  ``BodyStmt.Guard.Observed.MatchJob.cost,
+  ``BodyStmt.Guard.Observed.MatchJob.charge,
+  ``BodyStmt.Guard.Observed.Model.phaseInputs,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

@@ -1262,10 +1262,14 @@ initializer output from its retained indexes and declaration origins.
 `MatchCut.intervals` splits the committed block at the initializer.
 `MatchCut.along` follows the reached path back to the selected root.
 `matchIntervals` combines these results to derive `MatchSteps.calls`
-from `PhaseInputs`. For a charged pattern in a source body, those inputs
-are declaration table support and the intervals for declaration setup
-and model lowering. The gate checks that the selected arm's entry slot
-is empty and the read at initializer exit survives to the final state.
+from `PhaseInputs`. The request carries a `MatchJob` recovered at the
+root of that path. It ties the initializer cut to the recorded block,
+visit index, unit and key in the same checker run. A source charge
+alone would include unvisited fairness functions. The gate checks an
+init match-let alongside a named fairness function whose closure has
+its own match. Only referencing the function in the model's fairness
+setting records that second binding. The selected arm's entry slot is
+empty and its read at initializer exit survives to the final state.
 
 `LocalChecks.behavior` follows both model action settings. A generic
 reference can check range bounds in its arguments and during method
@@ -1308,8 +1312,9 @@ recover the mode after direct visits and the first queue drain. No
 assignment or checked body can have that home. `Model.modelInterval`
 uses the registry, that mode and the duplicate-free exit order from
 the selected run. Its remaining premise is the walk for
-`Check.lowerModel false`. The interval in `PhaseInputs` stays explicit
-until that walk is proved.
+`Check.lowerModel false`. The adapter `Model.phaseInputs` uses the
+source charge for declaration setup and the committed job for the
+model interval.
 
 `Model.temporal` covers the recursive formula cases under
 `TemporalCall`. Registered references switch units. Quantifiers use
