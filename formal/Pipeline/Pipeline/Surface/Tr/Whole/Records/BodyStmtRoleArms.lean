@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleAlias
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleRange
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCoverage
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSteps
 
@@ -21,7 +21,7 @@ walks at source arms whose body does not contain that pattern site. -/
 structure ArmInputs (c : Cx) (sp : Span) (k : Focus) (d n : Nat)
     (arms : List _root_.Surface.Arm) : Prop where
   supported : Tables (site c sp) c.st
-  aliases : Alias.Targets c sp k d
+  aliases : Alias.Children c sp k d
   body : ∀ row ∈ arms, ByRole.Apart sp (visit n (.expr (armBody row))) .pattern →
     ∀ w, SiteWalk c sp k (Check.exprAt d (armBody row) w)
 
@@ -31,7 +31,7 @@ structure ArmCalls (c : Cx) (sp : Span) (k : Focus) (d n : Nat)
 
 theorem ArmCalls.resolve (calls : ArmCalls c sp k d n arms) :
     ∀ i, i < d → ∀ path w, Walks (scopedRole c sp) k (Check.resolveCtorAt i path w) :=
-  (calls.aliases.intervals calls.supported calls.limit).resolve calls.supported calls.limit
+  (calls.aliases.targets.intervals calls.supported calls.limit).resolve calls.supported calls.limit
 
 private theorem armParts {row : _root_.Surface.Arm}
     (away : ByRole.Apart sp (visit (n+1) (.arm row)) .pattern) :

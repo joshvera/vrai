@@ -937,7 +937,14 @@ bare aliases. `Alias.probe` proves that a successful bare probe has
 no state effect. For a terminal target, `Alias.declared` identifies
 the actual declaration state, and `Alias.Targets.visit` carries both
 expression and pattern support into that state. Only its successful
-`tyAt` interval remains an alias premise.
+`tyAt` interval needs a recursive type proof.
+
+`Alias.Children.type` proves tuple and range cases and rules out a
+successful function type. `Bounds.endpoint` opens the fresh constant
+body and keeps the role observations when the checker restores the
+caller and records a bound. The second endpoint starts in the first
+endpoint's output state. Path and trait dispatch and the disjoint
+endpoint expressions remain inputs.
 
 For a range alias `A` with lower bound `match true { x => 0 }` and
 upper bound `1`, the checker can resolve `A::K` to no constructor and
@@ -995,8 +1002,9 @@ and recording intervals remain inputs to this theorem.
 the annotation and action probe, before checking the initializer.
 `Inputs.translateLet` uses this state for the scrutinee and every arm.
 `MatchSteps` still requires pattern support at entry and in the final
-tables, terminal alias type intervals, disjoint expression walks and two
-outer intervals for each charged pattern site.
+tables, alias path and trait dispatch, disjoint expression walks
+(including range endpoints) and two outer intervals for each charged
+pattern site.
 
 `ArmIntervals.descend` retains every charged role through expansion,
 including sites nested in a payload. `orderedRoute` pairs the reached

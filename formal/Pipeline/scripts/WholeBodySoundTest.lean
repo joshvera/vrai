@@ -2752,6 +2752,22 @@ theorem excludesAliasCollision {c : Cx} {p : _root_.Surface.Pattern} {x e hi : S
     unless (z.aliasTys.get? "A").isSome && slot z pos == some (.bool,.binding) &&
         (slot z watched).isSome == collision do
       throw <| IO.userError "uncached alias bound recorded the wrong pattern site"
+    let link := TypeExpr.mk (.path ⟨[⟨"B",3140,3141⟩],3140,3141⟩ []) ⟨3140,3141⟩
+    let second : Span := ⟨3150,3151⟩
+    let hi : SExpr := .mk (.match_ (.mk (.bool false) ⟨3143,3148⟩)
+      [.mk (.mk (.path ⟨[⟨"y",second⟩],second⟩) second)
+        (.mk (.int 2) ⟨3155,3156⟩) ⟨3150,3156⟩]) ⟨3142,3157⟩
+    let other := TypeExpr.mk (.range (.mk (.int 0) ⟨3136,3137⟩) hi false) ⟨3136,3157⟩
+    let pair := TypeExpr.mk (.tuple [ty,other]) ⟨3099,3158⟩
+    let chain := { b with names := (b.names.insert "A" (.alias link 0)).insert "B" (.alias pair 0) }
+    let .ok (none,last) := (Check.resolveCtorAt 40 path none).run chain
+      | throw <| IO.userError "uncached chain to a tuple of ranges failed"
+    let some (.tuple [.range ..,.range ..]) := last.aliasTys.get? "B"
+      | throw <| IO.userError "terminal alias did not cache the tuple"
+    unless last.aliasTys.get? "A" == last.aliasTys.get? "B" && last.aliasStack.isEmpty &&
+        slot last pos == some (.bool,.binding) && slot last second == some (.bool,.binding) &&
+        (slot last watched).isSome == collision do
+      throw <| IO.userError "alias chain lost a bound observation or left a pending key"
   IO.println "Checked disjoint and colliding lower-bound patterns during uncached alias resolution"
 
 #eval show IO Unit from do
@@ -3216,6 +3232,10 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Alias.Targets.visit,
   ``BodyStmt.Guard.Observed.Alias.Targets.chain,
   ``BodyStmt.Guard.Observed.Alias.Targets.intervals,
+  ``BodyStmt.Guard.Observed.Alias.Bounds.endpoint,
+  ``BodyStmt.Guard.Observed.Alias.Bounds.range,
+  ``BodyStmt.Guard.Observed.Alias.Children.type,
+  ``BodyStmt.Guard.Observed.Alias.Children.targets,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
