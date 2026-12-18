@@ -1378,13 +1378,14 @@ theorem atomReady {g : Graph} {model key : String} {h : History g model st}
 /-- Both aliases and constructors need the intrinsic layout after
 the conversion charge. Replay the lookup at either conversion marker. -/
 theorem pathReady {q : BodyLimits.ScanCx} {mark} {result raw : V}
-    (trace : Trace d b (.mk (.path p) s) w raw z result a)
+    (form : PathForm p kind)
+    (trace : Trace d b (.mk kind s) w raw z result a)
     (source : ConstantSource q s result.ty) (read : RecordedLayout q s τ)
-    (scan : BodyLimits.Failure.visit (j+1) q n (.value (.mk (.path p) s)) = .ok ())
+    (scan : BodyLimits.Failure.visit (j+1) q n (.value (.mk kind s)) = .ok ())
     (lookup : ∀ k, n - charge q s = k+2 → Front.lay q.st Front.layDepth raw.ty = some τ →
       ∀ next, ∃ t, trPath (k+1) Φ Γ
         {q.toCx with met := next, locals := [], self := none} p.span s = .ok ⟨τ,t⟩) :
-    Ready n Φ Γ {q.toCx with met := mark, locals := [], self := none} (.mk (.path p) s) τ := by
+    Ready n Φ Γ {q.toCx with met := mark, locals := [], self := none} (.mk kind s) τ := by
   obtain ⟨src,stored,ok,pair⟩ := source
   have srcLayout : Front.lay q.st Front.layDepth src = some τ := by
     unfold RecordedLayout at read
@@ -1392,7 +1393,9 @@ theorem pathReady {q : BodyLimits.ScanCx} {mark} {result raw : V}
   have rawLayout := (trace.intrinsicLayout (st := q.st)).trans
     ((compatibleLayout ok).symm.trans srcLayout)
   have room : BodyLayout.valueBudget q n s ≠ 0 := fun h =>
-    (BodyLayout.PathVisit.Issue.spent h).rejects .plain scan
+    by cases form
+       · exact (BodyLayout.PathVisit.Issue.spent h).rejects .plain scan
+       · exact (BodyLayout.PathVisit.Issue.spent h).rejects .generic scan
   change n - charge q s - 1 ≠ 0 at room
   obtain ⟨k,paid⟩ : ∃ k, n - charge q s = k+2 := ⟨n - charge q s - 2,by omega⟩
   have term := lookup k paid rawLayout
@@ -1403,25 +1406,46 @@ theorem pathReady {q : BodyLimits.ScanCx} {mark} {result raw : V}
   | none =>
     simp [charge,want] at paid
     subst n
-    apply readyOfValue (by simp [_root_.Surface.Expr.k])
-    rw [tr,want]
-    exact term mark
+    apply readyOfValue (by cases form <;> simp [_root_.Surface.Expr.k])
+    cases form <;> rw [tr,want] <;> exact term mark
   | some dst =>
     simp [charge,want] at paid
     obtain rfl : n = k+3 := by omega
     have inner : ∃ t, tr (k+2) Φ Γ {cx with met := some (cx.unit,s.lo,s.hi)}
-        (.mk (.path p) s) = .ok ⟨τ,t⟩ := by
-      rw [PathForm.marked .simple want]
+        (.mk kind s) = .ok ⟨τ,t⟩ := by
+      rw [PathForm.marked form want]
       exact term _
     by_cases same : cx.met = some (cx.unit,s.lo,s.hi)
     · rw [← same] at inner
-      exact BodyRecords.Enclosing.more (by trivial) inner
+      exact BodyRecords.Enclosing.more (by cases form <;> trivial) inner
     have site := (BodyLimits.Failure.valueSite scan).1
     have dstLayout := (compatibleLayout (pair dst site want).compatible).symm.trans srcLayout
     have parts : BodyRecords.PartsAt cx 64 src dst τ :=
       BodyRecords.PartsAt.ofSite (sc := q.toCx) (c := cx) (s := s) site stored want dstLayout
-    exact readyOfValue (by simp [_root_.Surface.Expr.k])
+    exact readyOfValue (by cases form <;> simp [_root_.Surface.Expr.k])
       (parts.convert stored want dstLayout (by simpa using same) inner)
+
+/-- Ordinary and specialized constructors share the translation of
+the recorded payload slot, even when the expression was converted. -/
+theorem nullaryReady {q : BodyLimits.ScanCx} {mark idx} {cs : List Check.Ctor} {result raw : V}
+    (form : PathForm p kind)
+    (trace : Trace d b (.mk kind s) w raw z result a)
+    (source : ConstantSource q s result.ty) (read : RecordedLayout q s τ)
+    (scan : BodyLimits.Failure.visit (j+1) q n (.value (.mk kind s)) = .ok ())
+    (hit : q.resAtRec q.unit p.span = some (.ctor raw.ty idx))
+    (bound : idx < cs.length) (empty : cs[idx]!.fields.isEmpty = true)
+    (rows : DeclaredCtors q.st raw.ty cs) :
+    Ready n Φ Γ {q.toCx with met := mark, locals := [], self := none} (.mk kind s) τ := by
+  refine pathReady form trace source read scan ?_
+  intro k _ layout next
+  let cx := {q.toCx with met := next, locals := [], self := none}
+  obtain ⟨ts,payload,rfl,slot⟩ := DeclaredCtors.payload (c := cx) rows bound empty layout
+  obtain ⟨tm,ok⟩ := nullaryAt (Φ := Φ) (Γ := Γ) slot
+  change cx.resAtRec cx.unit p.span = some (.ctor raw.ty idx) at hit
+  refine ⟨tm,?_⟩
+  change trPath (k+1) Φ Γ cx _ _ = _
+  rw [trPath]
+  simp only [Cx.res,hit,Bind.bind,Except.bind,Pure.pure,Except.pure,payload,ok]
 
 /-- The checked index selects a Boolean placeholder for a nullary
 payload, including None in a converted option. -/
@@ -1445,16 +1469,7 @@ theorem ctorReady {g : Graph} {model key : String} {h : History g model st}
   obtain ⟨hit,bound,rows⟩ := ctorRead visit selected assigned caller state name unit
     trace pick decl note scan
   rw [← state] at rows
-  refine pathReady trace source read scan ?_
-  intro k _ layout next
-  let cx := {q.toCx with met := next, locals := [], self := none}
-  obtain ⟨ts,payload,rfl,slot⟩ := DeclaredCtors.payload (c := cx) rows bound empty layout
-  obtain ⟨tm,ok⟩ := nullaryAt (Φ := Φ) (Γ := Γ) slot
-  change cx.resAtRec cx.unit p.span = some (.ctor raw.ty idx) at hit
-  refine ⟨tm,?_⟩
-  change trPath (k+1) Φ Γ cx _ _ = _
-  rw [trPath]
-  simp only [Cx.res,hit,Bind.bind,Except.bind,Pure.pure,Except.pure,payload,ok]
+  exact nullaryReady .simple trace source read scan hit bound empty rows
 
 /-- Replay a direct alias in the assignment environment. The only
 remaining translation is the target's smaller destination scan. Its
@@ -1482,7 +1497,7 @@ theorem ready {g : Graph} {model key target : String} {h : History g model st}
         t τ value = .ok tm) :
     Ready n Φ Γ {q.toCx with met := mark, locals := [], self := none} (.mk (.path p) s) τ := by
   obtain ⟨hit,cached⟩ := alias visit selected assigned caller state name unit trace note lookup scan
-  refine pathReady trace source read scan ?_
+  refine pathReady .simple trace source read scan ?_
   intro k paid rawLayout next
   refine constantAtVisit scan paid hit read ?_
   intro i row value t free found body slot layout pass
@@ -1525,6 +1540,7 @@ def Remaining (st declared : St) (start : BodyLimits.ScanCx) (first : String)
     BodyLimits.Failure.immediate atValue value = false →
     ¬ ConstantBoolChain value → ¬ ConstantArithmeticChain value →
     (∀ p s, value ≠ .mk (.path p) s) →
+    (∀ p args member s, value ≠ .mk (.genericPath p args member) s) →
     ∀ k, fuel = k+2 → BodyLimits.Failure.visit j atValue k (.value value) = .ok () →
       Ready k Φ Γ (BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit) value τ
 
@@ -1550,8 +1566,31 @@ theorem replay {g model} {h : History g model st} {phase : Phases h}
     apply destination visit region pairs read layout scan
     intro atValue saved regular nonBool nonNumber k spent seen
     rcases dispatch visit with other | ⟨p,s,d,raw,z,rfl,trace,path⟩
-    · exact work visit route state owner found assigned cached scan saved pairs source read
-        regular nonBool nonNumber other k spent seen
+    · by_cases generic : ∃ p args member s, value = .mk (.genericPath p args member) s
+      case neg =>
+        exact work visit route state owner found assigned cached scan saved pairs source read
+          regular nonBool nonNumber other (fun p args m s eq => generic ⟨p,args,m,s,eq⟩) k spent seen
+      obtain ⟨p,args,member,s,rfl⟩ := generic
+      obtain ⟨d,raw,z,_,trace⟩ := traceExpr visit.run
+      have body := trace.body
+      cases d with
+      | zero => rw [Check.exprBodyAt] at body; contradiction
+      | succ d =>
+        cases member with
+        | none =>
+          rw [Check.exprBodyAt.eq_def] at body
+          dsimp only [_root_.Surface.Expr.k] at body
+          obtain ⟨_,_,_,rest⟩ := bindRun body
+          contradiction
+        | some m =>
+          cases j with
+          | zero => rw [BodyLimits.Failure.visit] at seen; contradiction
+          | succ j =>
+            obtain ⟨_,_,hit,bound,empty,rows⟩ := genericRead (q := home q key item)
+              visit selected assigned caller state (owner.trans name) rfl trace seen
+            rw [← state] at rows
+            exact nullaryReady (q := home q key item) .member trace source read seen
+              hit bound empty rows
     cases j with
     | zero => rw [BodyLimits.Failure.visit] at seen; contradiction
     | succ j =>
