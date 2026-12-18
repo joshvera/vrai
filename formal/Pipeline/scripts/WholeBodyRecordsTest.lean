@@ -35,6 +35,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordGuardLocals
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordNegative
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBuiltin
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordAbsence
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPathScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOwner
@@ -966,6 +967,17 @@ example {k : BodyHistory.Slots.FocusAt true} {p : _root_.Surface.Path} {n} {x : 
         (.expr (.mk (.call (.mk (.path p) p.span) [.mk none x]) p.span))) 1 .resolution) :
     BodyHistory.Slots.Good k x :=
   directArguments room eq (.mk none x) (.head _)
+
+-- A body may spend a resolution occurrence without ever writing it.
+-- Even then the ordinary fallback starts empty before callable visits.
+open BodyHistory BodyHistory.Slots in
+example {g model st} {w : History g model st} {rs : BodyLimits.RequestRoots st}
+    {v : BodyHistory.Visit} {q : BodyHistory.Block} {sp : Span}
+    (p : Phases w) (roots : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ w.visits) (hit : blockAt v = some q)
+    (cost : ByRole.Cost sp (bodySites q.item) 1 .resolution) :
+    p.declared.resAt.get? (home v.job,sp.lo,sp.hi) = none :=
+  (resolutionSetup p roots mem hit cost).protectedSite
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -2721,6 +2733,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``inferredAt, ``LocalConflict.inferredOnly,
     ``inferredPreserves,
     ``directCost, ``directArguments,
+    ``resolutionSetup,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

@@ -2135,6 +2135,14 @@ at its path span. A budget of one therefore makes every argument
 disjoint at that role. This includes the inferred payload even when
 both expression spans coincide with the path span.
 
+## Checkpoint 158
+
+The selected body's resolution occurrence pays for the path even
+when the value check never writes it. `resolutionSetup` uses the file
+budget and the actual assignment units to show that the ordinary
+resolution slot is empty after headers and constant assignments.
+This conclusion is about the declaration pass, before body visits.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
