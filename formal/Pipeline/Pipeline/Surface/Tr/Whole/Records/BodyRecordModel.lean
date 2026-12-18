@@ -897,4 +897,52 @@ theorem modelSpecFairness {unit} {settings : List (String × SExpr)}
         Check.withBody (Check.freshBody .formula) (Check.fairnessIn e ty 0)) :=
   (modelFairnessList src ty).inUnit
 
+/-- Qualification reads the caller's imports. The selected spec carries
+its own unit for checking every expression taken from its entries. -/
+theorem modelFindSpec {p item unit} (h : ModelInputs u sp s j)
+    (run : (Check.findSpec p).run s = .ok ((item,unit),t)) :
+    t = s ∧ Good ((ordinaryName u sp).home unit) item := by
+  rw [Check.findSpec,StateT.run_bind,StateT.run_get,pure_bind] at run
+  obtain ⟨key,_,read,rest⟩ := bindRun run
+  cases qualifyRead read
+  split at rest
+  · rename_i row found
+    cases rest
+    exact ⟨rfl,h.initial.specs key _ found⟩
+  contradiction
+
+-- Specialize induct-expr's readLoop argument to name support.
+private theorem readSettings {β : Type} [Support β] {xs : List α} {init out : β}
+    {step : α → β → M (ForInStep β)}
+    (run : (forIn xs init step).run s = .ok (out,t)) (start : Good k init)
+    (one : ∀ e ∈ xs, ∀ a y z, Good k a → (step e a).run s = .ok (y,z) →
+      z = s ∧ Good k y) : t = s ∧ Good k out := by
+  induction xs generalizing init with
+  | nil => rw [List.forIn_nil] at run; cases run; exact ⟨rfl,start⟩
+  | cons e es ih =>
+    rw [List.forIn_cons] at run
+    obtain ⟨y,z,first,rest⟩ := bindRun run
+    obtain ⟨rfl,good⟩ := one e (.head _) init y z start first
+    cases y with
+    | done => cases rest; exact ⟨rfl,good⟩
+    | yield => exact ih rest good (fun x mem => one x (.tail _ mem))
+
+theorem modelSpecSettings {item : SpecItem} {unit settings}
+    (src : Good ((ordinaryName u sp).home unit) item)
+    (run : (Check.specSettings item unit).run s = .ok (settings,t)) :
+    t = s ∧ Good ((ordinaryName u sp).home unit) settings := by
+  rw [Check.specSettings,StateT.run_bind,StateT.run_get,pure_bind] at run
+  obtain ⟨_,_,loop,last⟩ := bindRun run
+  cases last
+  refine readSettings loop Good.nil ?_
+  intro e mem acc y z good one
+  have input := src.specEntries e mem
+  cases e <;> dsimp only at one <;> try (cases one; exact ⟨rfl,good⟩)
+  split at one
+  · contradiction
+  split at one
+  · contradiction
+  cases one
+  exact ⟨rfl,Good.yielding (Good.append good (Good.cons ⟨trivial,input⟩ Good.nil))⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

@@ -2377,6 +2377,10 @@ The property loop carries each accumulated ModelInfo to the next check, includin
 
 The unit transport rule combines the checker effect under the declared unit with preservation at that unit, restoring the caller's unit afterwards. Applying it to specification fairness needs only the setting's support at the declaring unit. The control checks the restored caller and watched name together.
 
+## Checkpoint 196
+
+A successful findSpec reads the current import table and selects a supported spec from that checker state. The specSettings loop is read-only. Its accepted set entries supply the checked list at the returned unit, including when the caller is in another unit. This adapts induct-expr's readLoop argument to name support.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

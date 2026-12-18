@@ -1436,6 +1436,17 @@ example {u j unit sp ty settings} {s t : Check.St} (h : ModelInputs u sp s j)
   have out := (modelSpecFairness (j := j) src ty).preserve run nd h
   exact ⟨out.initial.cur,out.initial.protectedSite⟩
 
+-- No separate support premise is needed for an imported setting.
+open BodyHistory.Slots in
+example {u j sp p item unit settings e} {s a t : Check.St} (h : ModelInputs u sp s j)
+    (found : (Check.findSpec p).run s = .ok ((item,unit),a))
+    (read : (Check.specSettings item unit).run a = .ok (settings,t))
+    (hit : settings.lookup "fairness" = some e) :
+    t = s ∧ Good ((ordinaryName u sp).home unit) e := by
+  obtain ⟨rfl,src⟩ := modelFindSpec h found
+  obtain ⟨rfl,values⟩ := modelSpecSettings src read
+  exact ⟨rfl,Good.lookup (k := "fairness") values _ hit⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3228,6 +3239,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ModelCheck.members, ``modelFairnessList, ``refinementFairnessList,
     ``modelProperties,
     ``ModelCheck.inUnit, ``modelSpecFairness,
+    ``modelFindSpec, ``modelSpecSettings,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
