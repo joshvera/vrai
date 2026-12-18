@@ -1128,6 +1128,36 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
         (cx.wantAtRec 0 ref.sp).isNone && cx.tyAtRec 0 ref.sp == some .nat do
       throw <| IO.userError "match or path changed the nested destination"
   IO.println "Checked match initializer and local path conversion slots"
+  let first : SExpr := .mk (.set []) ⟨1724,1726⟩
+  let item : SExpr := .mk (.path (name "item" ⟨1740,1744⟩)) ⟨1740,1744⟩
+  let second : SExpr := .mk (.set [item]) ⟨1739,1745⟩
+  let branches : List _root_.Surface.Arm := [
+    .mk (.mk (.bool false) ⟨1715,1720⟩) first ⟨1715,1726⟩,
+    .mk (.mk (.path (name "item" ⟨1729,1733⟩)) ⟨1729,1733⟩) second ⟨1729,1745⟩]
+  let .ok (some 1,_) := (BodyExpr.armProbe branches).run seed
+    | throw <| IO.userError "the second arm no longer supplies the initializer type"
+  for flag in [false,true] do
+    let input : SExpr := .mk (.bool flag) ⟨1707,1712⟩
+    let init : SExpr := .mk (.match_ input branches) ⟨1700,1747⟩
+    let .ok () := sites init | throw <| IO.userError "initializer arm sites overlap"
+    for mono in [false,true] do
+      let initial := { seed with inMono := mono }
+      let .ok (_,post) := (Check.exprAt 32 init none).run initial
+        | throw <| IO.userError "inferred match initializer failed to check"
+      let cx := Cx.forCall post 0 "test" "test"
+      unless cx.tyAtRec 0 input.sp == some .bool && cx.tyAtRec 0 item.sp == some .bool &&
+          cx.tyAtRec 0 first.sp == some (.set .bool) && cx.tyAtRec 0 second.sp == some (.set .bool) do
+        throw <| IO.userError "inferred match lost scrutinee or scoped arm types"
+      let .ok () := BodyLimits.Failure.visit 1000
+          ⟨BodyStmt.scanCx cx,Thunk.mk fun _ => some initial⟩ 16 (.value init)
+        | throw <| IO.userError "inferred match failed to scan"
+      let .ok term := tr 16 .empty (fun _ => none) cx init
+        | throw <| IO.userError "inferred match failed to translate"
+      let .ok actual := TypedTLA.evalM elabCfg .empty (fun _ => none) term.tm.e
+        | throw <| IO.userError "inferred match failed to evaluate"
+      unless actual == (if flag then .set [.bool true] else .set []) do
+        throw <| IO.userError s!"match evaluated in the wrong arm or scope for {flag}: {repr actual}"
+  IO.println "Checked match initializer inference order and scoped arm evaluation"
   let genericDef : _root_.Surface.TypeItem :=
     ⟨⟨"Maybe",1580,1585⟩,[⟨"T",1586,1587⟩],.variant [
       ⟨⟨"Absent",1590,1596⟩,.none,⟨1590,1596⟩⟩,
@@ -1320,6 +1350,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Want.framed,
   ``BodyStmt.Want.below,
   ``BodyStmt.Paths.read, ``BodyStmt.Paths.scan, ``BodyStmt.Paths.generic, ``BodyStmt.Paths.plain,
+  ``BodyStmt.StmtReached.rhsIndices, ``BodyStmt.MatchRhs.visits, ``BodyStmt.MatchRhs.translate, ``BodyStmt.MatchRhs.rhsMatch,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

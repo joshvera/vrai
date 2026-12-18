@@ -1,0 +1,192 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtPaths
+import Pipeline.Surface.Tr.Whole.Records.BodyArmSlots
+import Pipeline.Surface.Tr.Whole.Records.BodyLetSlot
+
+/-! F0019, #440. A match initializer checks its scrutinee before
+choosing an arm order. Retain each arm at its own checker input. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
+open _root_.Surface TypedTLA
+open _root_.Surface.Check (St V)
+open BodyHistory
+open BodyLimits (Scanned ScanCx)
+open BodyLimits.Failure (visit charge)
+open BodyLayout (InsideValue ValueRun)
+open Front (lay layDepth)
+
+variable {st b a z u m : St} {c : Cx} {Γ : TyEnv} {n d : Nat}
+  {x y e : SExpr} {s : Span} {w : Option Check.Ty} {v raw : V} {σ : Ty}
+  {arms : List _root_.Surface.Arm} {mark : Option (Nat × Nat × Nat)}
+
+theorem StmtPath.valid {rs : BodyLimits.RequestRoots st} {tail step xs} {g model}
+    (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
+    (path : StmtPath rs tail step d b xs n Γ c) : Index.State (Index.extent b) b := by
+  induction path with
+  | root entry _ =>
+    obtain ⟨_,_,atBlock,_,_,_,enter,_⟩ := RhsSlots.selectedEntry history selected entry
+    exact (Index.Safe.enter (Index.Extent.refl _) (Index.stateAt atBlock) enter).2.1
+  | suffix _ head _ ih =>
+    have pre := BodyLayout.TailSlot.Prefix.next head .here
+    exact (pre.indices (r := .bool) ih (by checker_index)).1
+
+def RhsIndices (b : St) (w : Option Check.Ty) :=
+  Index.State (Index.extent b) b ∧ Index.Good (Index.extent b) w
+
+theorem StmtReached.rhsIndices {rs : BodyLimits.RequestRoots st} {step p ann xs tail}
+    (here : StmtReached rs step (if step then d+1 else d) b (.let_ p ann e s :: xs) tail n Γ c)
+    (selected : BodyLimits.roots st = .ok rs)
+    (start : BeforeRhs (p := p) step d b ann e w z) : RhsIndices z w := by
+  obtain ⟨_,_,hc⟩ := here.checked
+  obtain ⟨history⟩ := BodyHistory.checkedHistory hc
+  have valid := here.path.valid history selected
+  cases step with
+  | false => exact BodyLayout.StatementSlot.inputStart valid start
+  | true =>
+    obtain ⟨_,_,ann,probe⟩ := start
+    obtain ⟨pre,dest⟩ := BodyLayout.StatementSlot.inputStart valid ann
+    obtain ⟨le,post,_⟩ := (Index.step d).actionCallAt _ (Index.Extent.refl _) pre probe
+    exact ⟨post,Index.Bound.more le dest⟩
+
+namespace MatchRhs
+
+/-- Every source arm was checked, including arms visited before their
+predecessors to obtain an expected type. Keep nested recordings too. -/
+def ArmVisits (c : Cx) (b m : St) (x : SExpr) (s : Span) (arms : List _root_.Surface.Arm) : Prop :=
+  ∀ {pat y pos}, _root_.Surface.Arm.mk pat y pos ∈ arms →
+    ∃ a u i hint result,
+      BodyLayout.Conditions.Window b m (.expr (.mk (.match_ x arms) s)) a u (.expr y) ∧
+      (Check.exprAt i y hint).run a = .ok (result,u) ∧
+      RhsIndices a hint ∧ ∀ {child last}, InsideValue a u y child last →
+        TypeWrite.Survives c last child.sp
+
+theorem visits {q : ScanCx} (eq : q.toCx = scanCx c)
+    (run : (Check.exprAt (d+3) (.mk (.match_ x arms) s) w).run b = .ok (v,z))
+    (body : (Check.exprBodyAt (d+1) (.mk (.match_ x arms) s) w).run b = .ok (raw,m))
+    (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b m)
+    (valid : RhsIndices b w) (slots : RhsSlots c b z (.mk (.match_ x arms) s)) :
+    ArmVisits c b m x s arms := by
+  intro pat y pos hit
+  obtain ⟨a,u,i,hint,result,part,expr,dest⟩ := BodyLayout.ValueArms.entered (c := q)
+    body valid.1 valid.2 (by rw [eq]; exact frame.unit) (by rw [eq]; exact tables.during.toTables) hit
+  refine ⟨a,u,i,hint,result,part,expr,⟨part.valid,dest⟩,?_⟩
+  intro child last site
+  obtain ⟨inside,proper⟩ := part.inside (x := child) (t := last) ⟨site.later,site.cost,site.protect⟩
+  have full : ValueRun (d+1) b (.mk (.match_ x arms) s) w z := ⟨v,.inl run⟩
+  exact slots trivial (BodyLayout.Operand.wrap full body
+    ⟨inside.later,inside.cost,inside.protect⟩ (proper _ rfl))
+
+
+open Families
+
+/-- A recorded conversion revisits the same match with the outer
+destination disabled. Child terms and both dispatch paths use that mark. -/
+theorem translate {τ : Ty} {t : Check.Ty} {term : Tm .empty Γ σ}
+    (skip : c.wantAtRec c.unit s = none ∨ c.met = some (c.unit,s.lo,s.hi))
+    (result : c.tyAt s = .ok τ) (recorded : c.checkTy x.sp = .ok t)
+    (child : tr (n+1) .empty Γ c x = .ok ⟨σ,term⟩)
+    (plan : BodyExpr.ArmPlan .empty Γ c t τ n arms term) :
+    ∃ r, tr (n+2) .empty Γ c (.mk (.match_ x arms) s) = .ok ⟨τ,r⟩ := by
+  rcases skipMeeting skip with plain | ⟨_,eq,off⟩
+  · exact plan.translate plain result recorded child
+  cases plan with
+  | @ordered _ _ msg absent branches =>
+    obtain ⟨b,order⟩ := branches
+    have finished : msg ≠ exhausted := by
+      unfold Cx.ctorInfo at absent
+      repeat' first | split at absent | contradiction | solve | cases absent; decide
+    refine ⟨Tm.letIn (c.temp "ms") term b,?_⟩
+    rw [tr,eq]
+    simp only [off,Bool.false_eq_true,↓reduceIte,result,recorded,child,absent,Bind.bind,
+      Except.bind,tryTranslation,finished,order.sound]
+    rfl
+  | @flat _ _ term names payloads aligned known covered =>
+    obtain ⟨r,hit⟩ := Matching.flatArms known covered term
+    refine ⟨r,?_⟩
+    rw [tr,eq]
+    simp only [off,result,recorded,child,names,payloads,Bind.bind,Except.bind,aligned,
+      bne_self_eq_false,Bool.false_eq_true,↓reduceIte,STm.at,Tm.at?,Matching.sum,
+      dite_eq_left rfl,pure,Except.pure,Tm.cast]
+    erw [hit]
+    rfl
+  | @retry cs pts term names payloads aligned declined branches =>
+    obtain ⟨b,order⟩ := branches
+    have refusal : ∃ msg, msg ≠ exhausted ∧
+        trArms (n+1) .empty Γ c t τ (generated "m") (generated "p") arms (cs.zip pts) term =
+          .error msg := by
+      rcases declined with skipped | fail
+      · refine ⟨"translator: pattern requires ordered matching",by decide,?_⟩
+        rw [trArms,skipped]
+        rfl
+      exact fail
+    obtain ⟨_,finished,refused⟩ := refusal
+    refine ⟨Tm.letIn (c.temp "ms") term b,?_⟩
+    rw [tr,eq]
+    simp only [off,result,recorded,child,names,payloads,Bind.bind,Except.bind,aligned,
+      bne_self_eq_false,Bool.false_eq_true,↓reduceIte,STm.at,Tm.at?,Matching.sum,
+      dite_eq_left rfl,pure,Except.pure,Tm.cast]
+    erw [refused]
+    simp only [tryTranslation,finished,↓reduceIte]
+    erw [order.sound]
+
+
+/-- The recursive calls use the checked scrutinee's intrinsic layout.
+The arm translation can use both the actual schedule and the recorded
+windows in source order, even for a context-dependent first arm. -/
+def Inputs (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr)
+    (arms : List _root_.Surface.Arm) (s : Span) (w : Option Check.Ty) (τ : Ty) : Prop :=
+  ∀ {q : ScanCx} {y a r m σ}, BodyExpr.Frame c.st b Γ c →
+    (Check.exprAt d x none).run b = .ok (y,a) →
+    BodyExpr.ArmSchedule d arms y.ty s a w r m →
+    q.toCx = scanCx { c with met := none } →
+    visit 999 q (n-1) (.value x) = .ok () →
+    lay c.st layDepth y.ty = some σ →
+    ∃ term, tr (n-1) .empty Γ c x = .ok ⟨σ,term⟩ ∧
+      (ArmVisits c b m x s arms →
+       (BodyLayout.ArmPlan.plan q x.sp false y.ty (n-1) arms).run 999 q false y.ty = .ok () →
+       BodyExpr.ArmPlan .empty Γ c y.ty τ (n-2) arms term)
+
+theorem rhsMatch (fresh : c.met = none)
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (run : (Check.exprAt d (.mk (.match_ x arms) s) w).run b = .ok (v,z))
+    (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b z)
+    (valid : RhsIndices b w) (slots : RhsSlots c b z (.mk (.match_ x arms) s))
+    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.match_ x arms) s)))
+    (result : BodyExpr.NumericRead c s σ)
+    (children : Inputs { c with met := mark } Γ (n-charge c s) (d-3) b x arms s w σ) :
+    ∃ t, tr (n-charge c s) .empty Γ { c with met := mark }
+      (.mk (.match_ x arms) s) = .ok ⟨σ,t⟩ := by
+  obtain ⟨caller,_,q,scanner,budget,ok⟩ := operandScan mark fresh frame seen
+  have eq : q.toCx = scanCx c := by
+    have clear : ({ c with met := none } : Cx) = c := by simp [← fresh]
+    rw [scanner]; exact congrArg scanCx clear
+  have paid := BodyLimits.Failure.valueSite (d := 999) ok
+  rw [BodyLayout.ValueBranch.matching.run (s := s) paid.1 paid.2,BodyLayout.branchRun] at ok
+  obtain ⟨pass,t,typed,plan⟩ := BodyLayout.ArmPlan.passed (d := 999) ok
+  rw [budget] at pass plan
+  obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite (d := 998) pass
+  have fuel : 2 ≤ n-charge c s := by omega
+  obtain ⟨i,r,m,rfl,trace⟩ := BodyExpr.traceExpr run
+  have body := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    obtain ⟨y,a,first,schedule⟩ := BodyExpr.matchRun body
+    have full : ValueRun (i+1) b (.mk (.match_ x arms) s) w z := ⟨v,.inl run⟩
+    have keep := slots trivial (InsideValue.scrutinee full first (.here first))
+    obtain ⟨_,read,_,same⟩ := TypeWrite.agreement first frame.recording keep
+    rw [same rfl] at read
+    unfold BodyLimits.typed at typed
+    rw [eq] at typed site
+    have agree : t = y.ty := Option.some.inj (typed.symm.trans read)
+    subst t
+    obtain ⟨ρ,layout⟩ := BodyExpr.siteLayout site typed
+    have checked : c.checkTy x.sp = .ok y.ty := by rw [Cx.checkTy,read]; rfl
+    have all : ArmVisits c b m x s arms := visits eq run body frame (tables.body run body) valid slots
+    obtain ⟨term,child,branches⟩ := children caller first schedule scanner pass layout
+    have armsOk := branches all plan
+    rw [show n-charge c s-1 = n-charge c s-2+1 by omega] at child
+    rw [show n-charge c s = n-charge c s-2+2 by omega]
+    exact translate (c := { c with met := mark }) skip
+      (BodyExpr.collectionRead (cx := c) result) checked child armsOk
+
+end MatchRhs
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

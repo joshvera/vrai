@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtPaths
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtMatch
 import Pipeline.Surface.Tr.Whole.Records.BodyValueTail
 
 /-! F0019, #440. Tuple initializers outside expression roots. -/
@@ -170,6 +170,7 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
   | .unary .not x => EntryChild { c with met := mark } Γ (n-1) (d-3) b x none
   | .unary .neg x => MinusOperand { c with met := mark } Γ (n-1) (d-3) b x
   | .range lo hi _ => Endpoints { c with met := mark } Γ (n-1) (d-3) b lo hi
+  | .match_ x arms => MatchRhs.Inputs { c with met := mark } Γ n (d-3) b x arms e.sp w σ
   | .block blk => Nested.Inputs { c with met := mark } Γ (n-1) 998 (d-4) b w blk σ
   | .if_ test yes (some no) =>
     Conditional.Inputs { c with met := mark } Γ n (d-4) b w test yes no e.sp σ
@@ -181,7 +182,7 @@ theorem rhsRaw (space : EntrySpace c) (fresh : c.met = none)
     (run : (Check.exprAt d e w).run b = .ok (v,z)) (frame : BodyExpr.Frame st b Γ c)
     (seen : Scanned 1000 (scanCx c) n (.value e)) (layout : lay st layDepth v.ty = some σ)
     (read : BodyExpr.NumericRead c e.sp σ)
-    (tables : RhsTables c b z) (slots : RhsSlots c b z e)
+    (tables : RhsTables c b z) (indices : RhsIndices b w) (slots : RhsSlots c b z e)
     (work : RhsRaw (n - charge c e.sp) Γ c mark d b e w σ) :
     ∃ t, tr (n - charge c e.sp) .empty Γ { c with met := mark } e = .ok ⟨σ,t⟩ := by
   obtain ⟨k,sp⟩ := e
@@ -253,6 +254,10 @@ theorem rhsRaw (space : EntrySpace c) (fresh : c.met = none)
     change k = .range lo hi inclusive at h
     subst k
     exact rhsRange fresh skip run frame seen layout work
+  · rename_i x arms h
+    change k = .match_ x arms at h
+    subst k
+    exact MatchRhs.rhsMatch fresh skip run frame tables indices slots seen read work
   · rename_i blk h
     change k = .block blk at h
     subst k

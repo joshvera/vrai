@@ -537,6 +537,19 @@ needs three fuel and fails at two. A second local name at the same
 address gives `siteConflict` under either owner. The gate also checks
 a recursive constant stack, a singleton constructor at index one, and
 a generic constructor at two fuel on the initial and cached instances.
+
+[`rhsMatch`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtMatch.lean)
+uses the checked prefix and optional action probe to establish valid
+indices at the initializer. The scrutinee is checked without a hint,
+so its surviving type write gives the exact dispatch type. The
+`ValueArms.entered` proof from `54c42c15` supplies a checker window for
+each source arm, including nested recordings. The gate evaluates both
+branches when a later arm binds the scrutinee and supplies the type of
+an earlier empty set. It checks ordinary and instance recordings.
+`MatchRhs.Inputs` still requires the recursive scrutinee translation and
+the expression family's arm plan for the successful scanner run. Both
+the ordinary and conversion-marked paths use these child results.
+
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.
