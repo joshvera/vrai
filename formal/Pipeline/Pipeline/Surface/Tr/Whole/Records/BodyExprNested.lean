@@ -97,7 +97,7 @@ theorem Nested.field {f} (p : Nested d b e none x u) :
   | stored _ _ eq => exact ⟨eq.symm ▸ saved,recorded⟩
   | derived _ _ write => exact ⟨(Safe.noteRes _ _ saved write).1,recorded⟩
 
-private theorem unaryEnd {op} (visit : op = UnaryOp.neg → ∀ i, e.k ≠ .int i)
+theorem unaryEnd {op} (visit : op = UnaryOp.neg → ∀ i, e.k ≠ .int i)
     (body : (Check.exprBodyAt (d+1) (.mk (.unary op e) sp) w).run b = .ok (v,z)) :
     ∃ y, (Check.exprAt d e none).run b = .ok (y,z) := by
   rw [Check.exprBodyAt.eq_def] at body

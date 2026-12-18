@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 66
+# F0019 expression induction, #440 checkpoint 67
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,48 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 67 blocker for typeHistory
+
+**22 obligations remain open.** `Enclosed.exit` proves the final type
+slot survives for a completed child check connected to a statement
+boundary. `Boundary.committed` covers predicate tails, unannotated
+predicate lets, action guards, pattern guards and ordinary returns
+after a reached prefix. `RootSite.boundary` includes all four graph
+roots. The descent composes through field reads, tuple components and
+items, non-folded unary operations, both index operands and range
+endpoints. The gate exercises a component nested under Boolean negation.
+
+`TypeHistory.ofSlots` still needs `ExitSlot` for deeper visits without
+an `Enclosed` proof. Two pieces are missing.
+
+1. **Checks that stop at the inner write.** In the membership control
+   `2i8 in {-1, 2}`, `MemberOrder.bits` probes the element with
+   `some .int`, sees a bit vector and checks the set at that width.
+   [The gate](../../formal/Pipeline/scripts/WholeBodyExprTest.lean)
+   proves that a successful bit-vector inner check at this hint rules
+   out a successful full check at the same input, hint and depth plus
+   one. So `Enclosed.checked` cannot hold there. Similarly,
+   [pairRhsAt](../../formal/Surface/Surface/Check/Expr.lean#L2043)
+   calls `pairCheckedV` directly after the inner write. `joinedState`
+   handles that join, but the proof still needs the write to survive
+   the enclosing checks and the rest of the recording run.
+2. **Coverage of enclosing checks.** A general induction over
+   `VisitPath` still needs the child replay and disjoint sibling
+   arguments for conditionals, scoped blocks and sequences, calls,
+   record and collection entries, matches, pairs, membership and the
+   flattened operators. It must track intermediate prefixes separately
+   from actual value visits.
+
+The next proof needs the direct `RetainedSlot` alternative of `ExitSlot`.
+[Recorded.checked and Committed.typed](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySlotSave.lean)
+both require evidence of a full check ending at the saved state.
+For an inner write, use `innerSlot` and carry the saved address through
+the enclosing run and `BodyHistory.Slots.through`, including the absence
+of a shadowing owner entry for a plain write. This is a gap in the
+expression proof. The control does not refute `typeHistory` or require
+a change to the frozen judgment. Work on `rangeRecording`, `booleanMeet`,
+`flatArithmeticRecording` and `typedPrefixRecording` remains deferred.
 
 Checkpoint 66 proves how a completed child check keeps its write across
 a parent expression. `Nested.here` takes the actual post-`expectedV`

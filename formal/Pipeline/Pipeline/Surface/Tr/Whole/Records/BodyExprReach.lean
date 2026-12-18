@@ -665,21 +665,82 @@ private theorem statementState {tail xs n}
   | root entry _ => exact (requestedCaller entry.requested).1
   | suffix _ _ move ih => exact (congrArg Cx.st (BodyStmt.moveCaller move)).trans ih
 
+/-- These are the enclosing full checks at which a nested occurrence
+can be connected to the committed statement path. -/
+inductive Boundary (rs : BodyLimits.RequestRoots st) (c : Cx) :
+    Nat → St → SExpr → Option Check.Ty → Prop where
+  | predicate {d b x n Γ} (path : BodyStmt.StmtPath rs x false d b [] n Γ c) :
+      Boundary rs c d b x (some .bool)
+  | binding {d b x n Γ p sp xs tail}
+      (path : BodyStmt.StmtPath rs tail false d b (.let_ p none x sp :: xs) n Γ c) :
+      Boundary rs c d b x none
+  | action {d : Nat} {b x w} (site : ActionSlot rs c d b x w) : Boundary rs c d b x w
+  | matching {d b x n Γ p sp xs tail}
+      (path : BodyStmt.StmtPath rs tail true (d+1) b (.requireLet p x sp :: xs) n Γ c) :
+      Boundary rs c d b x none
+
+theorem RootSite.boundary (checked : Check.checkModel g model true = .ok st)
+    (entry : Entry rs step r b c (.graph g model))
+    (pos : RootSite rs r b step d u x w fuel) : Boundary rs c d u x w := by
+  cases pos with
+  | predicate body => exact .predicate (Γ := fun _ => none) (.root (replayEntry checked entry) body)
+  | firstLet body => exact .binding (Γ := fun _ => none) (.root (replayEntry checked entry) body)
+  | guard body => exact .action (.rootGuard checked entry body)
+  | returned body ordinary miss => exact .action (.rootReturn checked entry body ordinary miss)
+
+theorem Boundary.checked (root : Boundary rs c d b x w) :
+    ∃ v z, (Check.exprAt d x w).run b = .ok (v,z) := by
+  cases root with
+  | predicate path =>
+    obtain ⟨_,_,run⟩ := suffixRun path
+    exact ⟨_,_,run⟩
+  | @binding _ _ _ sp _ _ path =>
+    obtain ⟨_,_,run⟩ := suffixRun path
+    obtain ⟨_,head,_⟩ := BodyStmt.valuesCons run
+    obtain ⟨_,_,⟨_,_,_,ann,rhs,_⟩⟩ := BodyStmt.rhsRun (sp := sp) head
+    cases ann
+    exact ⟨_,_,rhs⟩
+  | matching path =>
+    obtain ⟨_,run⟩ := suffixRun path
+    obtain ⟨_,head,_⟩ := BodyStmt.stepsCons run
+    rw [Check.stepStmtAt] at head
+    obtain ⟨_,_,rhs,_⟩ := bindRun head
+    exact ⟨_,_,rhs⟩
+  | action site =>
+    cases site with
+    | @guard _ sp _ _ _ path =>
+      obtain ⟨_,run⟩ := suffixRun path
+      obtain ⟨_,head,_⟩ := BodyStmt.stepsCons run
+      obtain ⟨_,test⟩ := BodyStmt.guardRun (d := d) (sp := sp) head
+      exact ⟨_,_,test⟩
+    | returned path ordinary miss =>
+      obtain ⟨_,run⟩ := suffixRun path
+      simp only [BodyStmt.steps,List.forIn_nil,pure_bind] at run
+      obtain ⟨_,rhs⟩ := returnedValue ordinary miss run
+      exact ⟨_,_,rhs⟩
+
+theorem Boundary.committed {e} (h : BodyHistory.History g model st)
+    (selected : BodyLimits.roots st = .ok rs) (root : Boundary rs c d b e w)
+    (p : Nested d b e w x u) :
+    c.st = st ∧ ∃ i q, BodyHistory.At h i q ∧ BodyHistory.Slots.Committed q x u st := by
+  cases root with
+  | predicate path => exact ⟨statementState path,committedPredicate h selected path p⟩
+  | binding path => exact ⟨statementState path,committedLet h selected path p⟩
+  | matching path => exact ⟨statementState path,committedMatching h selected path p⟩
+  | action site =>
+    cases site with
+    | guard path => exact ⟨statementState path,committedGuard h selected path p⟩
+    | returned path ordinary miss =>
+      exact ⟨statementState path,committedReturn h selected path ordinary miss p⟩
+
 theorem ActionSlot.committed (h : BodyHistory.History g model st)
     (selected : BodyLimits.roots st = .ok rs) (site : ActionSlot rs c d b x w) :
     c.st = st ∧ ∃ y z, (Check.exprAt d x w).run b = .ok (y,z) ∧
       ∃ i q, BodyHistory.At h i q ∧ BodyHistory.Slots.Committed q x z st := by
-  cases site with
-  | @guard _ sp _ _ _ path =>
-    obtain ⟨_,run⟩ := suffixRun path
-    obtain ⟨_,head,_⟩ := BodyStmt.stepsCons run
-    obtain ⟨_,test⟩ := BodyStmt.guardRun (d := d) (sp := sp) head
-    exact ⟨statementState path,_,_,test,committedGuard h selected path (.here test)⟩
-  | returned path ordinary miss =>
-    obtain ⟨_,run⟩ := suffixRun path
-    simp only [BodyStmt.steps,List.forIn_nil,pure_bind] at run
-    obtain ⟨_,rhs⟩ := returnedValue ordinary miss run
-    exact ⟨statementState path,_,_,rhs,committedReturn h selected path ordinary miss (.here rhs)⟩
+  have root := Boundary.action site
+  obtain ⟨_,_,run⟩ := root.checked
+  obtain ⟨state,committed⟩ := root.committed h selected (.here run)
+  exact ⟨state,_,_,run,committed⟩
 
 /-- Use the committed visit for this exact graph. Coverage alone may
 identify a later invocation of the same key. -/

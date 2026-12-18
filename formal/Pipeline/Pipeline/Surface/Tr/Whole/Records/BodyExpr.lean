@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprEnclosed
 import Pipeline.Surface.Tr.Whole.Records.BodyExprVisitContext
 import Pipeline.Surface.Tr.Whole.Records.BodyExprVisitTables
 import Pipeline.Surface.Tr.Whole.Records.BodyExprPattern
@@ -443,36 +444,45 @@ theorem SuffixSlot.exit (selected : BodyLimits.roots st = .ok rs)
   rw [Check.exprAt,StateT.run_bind,inner,BodyHistory.okBind] at run
   exact .inr ⟨y,z,run,fun mode => (keep.1 mode).2,keep.2⟩
 
-/-- The committed action slot and the actual visit agree on unit and
+/-- The committed child slot and the actual visit agree on unit and
 owner. Align their post-state with the intrinsic write via exprAt. -/
-theorem ActionSlot.exit (selected : BodyLimits.roots st = .ok rs)
+theorem Enclosed.exit (selected : BodyLimits.roots st = .ok rs)
     (path : ValuePath rs c (d+2) b x w n)
     (inner : (Check.exprInnerAt (d+1) x w).run b = .ok (v,a))
-    (site : ActionSlot rs c (d+2) b x w) : ExitSlot c a x v w := by
+    (site : Enclosed rs c (d+2) b x w) : ExitSlot c a x v w := by
   obtain ⟨_,_,checked⟩ := path.checkedModel
   obtain ⟨h⟩ := BodyHistory.checkedHistory checked
-  obtain ⟨state,y,z,run,_,q,_,saved⟩ := site.committed h selected
+  obtain ⟨⟨y,z,run⟩,_,_,_,_,root,lift⟩ := site
+  obtain ⟨state,_,q,_,saved⟩ := root.committed h selected (lift (.here run))
   obtain ⟨_,unit,owner,_⟩ := exprPreserves run
   have key : c.key = q.key := Option.some.inj ((owner.trans path.owner).symm.trans saved.owner)
   have keep := saved.survives state (unit.trans (path.facts selected).caller).symm key
   rw [Check.exprAt,StateT.run_bind,inner,BodyHistory.okBind] at run
   exact .inr ⟨y,z,run,fun mode => (keep.1 mode).2,keep.2⟩
 
-/-- All graph roots and reached heads and tails retain their slots.
-Only nested value visits remain, at least three checker levels below
-the outer predicate check. Both exits use the same narrowing proof. -/
+theorem ActionSlot.exit (selected : BodyLimits.roots st = .ok rs)
+    (path : ValuePath rs c (d+2) b x w n)
+    (inner : (Check.exprInnerAt (d+1) x w).run b = .ok (v,a))
+    (site : ActionSlot rs c (d+2) b x w) : ExitSlot c a x v w :=
+  (Boundary.action site).enclosed.exit selected path inner
+
+/-- Use a committed slot for every covered suffix, action or enclosed
+check. The residual visits are strictly below the outer check and
+lack a full chain of enclosing checks. -/
 theorem TypeHistory.ofSlots (selected : BodyLimits.roots st = .ok rs)
     (scan : BodyLimits.scan st = .ok ())
     (other : ∀ {i b e w n raw u}, ValuePath rs c (i+2) b e w n →
       (Check.exprInnerAt (i+1) e w).run b = .ok (raw,u) →
-      i+2+3 < checkDepth →
+      i+2+3 < checkDepth → ¬ Enclosed rs c (i+2) b e w →
       ExitSlot c u e raw w) : TypeHistory rs c := by
   intro i b e w n raw u path inner
   have exit : ExitSlot c u e raw w := by
     rcases path.depth.2 rfl with covered | action | nested
     · exact covered.exit selected scan path inner
     · exact action.exit selected path inner
-    · exact other path inner nested
+    · by_cases site : Enclosed rs c (i+2) b e w
+      · exact site.exit selected path inner
+      · exact other path inner nested site
   exact exit.typeAt (path.innerRecording selected inner) (innerSlot inner)
 
 end

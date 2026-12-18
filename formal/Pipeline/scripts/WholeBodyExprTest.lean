@@ -1,4 +1,5 @@
 import Lean.CoreM
+import Pipeline.Surface.Tr.Whole.Records.BodyExprEnclosed
 import Pipeline.Surface.Tr.Whole.Records.BodyExprNested
 import Pipeline.Surface.Tr.Whole.Records.BodyExprActionSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCases
@@ -11,6 +12,26 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
 /-! Keep the proved parts of the expression induction independent of
 the local, incomplete case split. -/
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
+
+-- A nested operand at two different enclosing checks uses the same
+-- occurrence, even though the boundary can have an expected type.
+open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+example {st b : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {d i : Nat} {x : Expr} {p s t : Span} {w}
+    (root : Boundary rs c (d+3+3) b (.mk (.unary .not (.mk (.component x i p) s)) t) w) :
+    Enclosed rs c d b x none :=
+  (root.enclosed.unary (by intro h; contradiction)).component
+
+-- The bit-vector membership probe below cannot use the same descent.
+open Surface Pipeline.Surface.Tr.Fragment.Whole.Records in
+example {b a z : Check.St} {x : Expr} {d : Nat} {v y : Check.V}
+    (h : (Check.exprInnerAt d x (some .int)).run b = .ok (v,a))
+    (bits : Check.isBv v.ty = true) :
+    (Check.exprAt (d+1) x (some .int)).run b ≠ .ok (y,z) := by
+  intro full
+  rw [Check.exprAt,StateT.run_bind,h,BodyHistory.okBind] at full
+  have ok := (expectedResult full).1 .int rfl
+  cases eq : v.ty <;> rw [eq] at bits ok <;> contradiction
 
 -- A one-field tuple can hide the direct bit-vector set layout.
 open Surface Pipeline.Surface.Tr in
@@ -115,6 +136,12 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``atomTerm, ``VisitPath.noModelConst, ``variantAfter, ``innerSlot, ``siteNoClash, ``TypeAt.read, ``TypeAt.layout,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
+    ``unaryEnd, ``committedPredicate, ``committedLet,
+    ``committedMatching, ``RootSite.boundary, ``Boundary.checked,
+    ``Boundary.committed, ``Boundary.enclosed, ``Enclosed.component,
+    ``Enclosed.field, ``Enclosed.unary, ``Enclosed.indexed,
+    ``Enclosed.indexKey, ``Enclosed.endpoint, ``Enclosed.item,
+    ``Enclosed.exit,
     ``RootSite.covered, ``VisitPath.depth,
     ``returnedValue, ``committedGuard, ``committedReturn, ``ActionSlot.rootGuard,
     ``ActionSlot.rootReturn, ``ActionSlot.committed, ``ActionSlot.exit,
