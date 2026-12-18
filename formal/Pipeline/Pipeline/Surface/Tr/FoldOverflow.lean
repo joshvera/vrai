@@ -53,6 +53,11 @@ private def fixed (e : SExpr) (signed : Bool := true) (width : Nat := 8) :=
 private def bv (raw : String) : SExpr := .mk (.bitVec raw) default
 
 #guard (fixed (bv "-128i8")).isOk
+#guard (fixed (bv "1u8") false).isOk
+-- A supplied graph can disagree with the suffix even when the digits fit.
+#guard !(fixed (bv "1u8") false 16).isOk
+#guard !(fixed (bv "1u8")).isOk
+#guard !(fixed (bv "1i8junk")).isOk
 #guard !(fixed (bv "256u8") false).isOk
 #guard show Bool from Id.run do
   let .ok t := fixed (neg (bv "-128i8")) | return false
