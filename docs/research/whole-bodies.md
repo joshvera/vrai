@@ -425,9 +425,17 @@ uses the same child paths as root tails. The endpoint control follows
 a block to a rejected Result expression at its own span in the saved
 recording scope.
 
+[CollectionLiteral.failure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyCollection.lean)
+follows tuple items directly and checks sequence items, set items, map
+keys and map values at their expected types. A key and its value share
+the same index budget. The final list check still needs one unit.
+An empty sequence or set with no recorded type stays open. A recorded
+but incompatible layout gives `emptyLiteralType`. The controls include
+a map value whose second sequence item fails at its own span.
+
 `OpenVisit` keeps the failed leaf of each such path with its original
 diagnostic. The remaining leaves are nonterminal values,
-missing scrutinee, pattern or bound records and the first failing
+missing literal, scrutinee, pattern or bound records and the first failing
 statement of a nested block.
 At the selected root there is also a
 possible `DispatchGap` at the recorded path or method span. This case
