@@ -2491,6 +2491,25 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   let .error _ := (Check.exprAt 32 (.mk (.index dict deepHi) ⟨1880,1932⟩) (some .bool)).run table
     | throw <| IO.userError "indexed a Boolean-keyed map with an Int"
   IO.println "Checked map and sequence constant indexing and rejected an Int key for a Boolean map"
+  -- The unsuffixed literal borrows the width of the other operand.
+  -- Swap the values as well as the checking order to distinguish the results.
+  for inferredLeft in [true,false] do
+    let l : SExpr := .mk (if inferredLeft then .int 2 else .bitVec "3u8") ⟨1880,1883⟩
+    let r : SExpr := .mk (if inferredLeft then .bitVec "3u8" else .int 2) ⟨1886,1889⟩
+    let value : SExpr := .mk (.binary .lt l r) ⟨1880,1889⟩
+    let setup := { table with
+      consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+      constTys := table.constTys.insert "N" .bool
+      body := Check.freshBody (.const false), inMono := false, within := none }
+    let .ok (_,assigned) := (Check.exprAt 32 value (some .bool)).run setup
+      | throw <| IO.userError "byte comparison in a constant failed to check"
+    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+    let cx := Cx.forCall back 0 "test" "test"
+    for operand in [l,r] do
+      unless cx.tyAtRec 0 operand.sp == some (.bv false 8) do
+        throw <| IO.userError "comparison operand lost its inferred unsigned byte width"
+    checkTyped (matched nameN) none (.bool inferredLeft) 9 (start := back)
+  IO.println "Checked both operand orders and inferred byte widths in constant comparisons"
   let .ok (_,post) := (Check.exprAt 32 (matched keyExpr) none).run warm
     | throw <| IO.userError "constant scrutinee failed to check"
   let cx := Cx.forCall post 0 "test" "test"
@@ -5615,9 +5634,10 @@ private def audited : List Lean.Name := [
   ``BodyStmt.assembleRows,
   ``BodyStmt.Paths.mapReady,
   ``BodyStmt.checkedComponent,
-  ``BodyStmt.Paths.DefinitionSites.index,
-  ``BodyStmt.indexBase,
+  ``BodyStmt.Paths.DefinitionSites.reversed,
+  ``BodyStmt.firstOperand,
   ``BodyStmt.checkedIndex,
+  ``BodyStmt.Paths.DefinitionSites.paired,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

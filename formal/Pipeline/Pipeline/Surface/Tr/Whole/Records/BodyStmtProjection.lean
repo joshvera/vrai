@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyOperandSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtUnary
 
 /-! F0019, #440. The scanner checks the base at its recorded type.
@@ -107,18 +108,19 @@ def IndexChildren (depth : Nat) (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x ke
       ∃ t, tr n .empty Γ a x = .ok ⟨σ,t⟩) ∧
     EntryChild a Γ n d u key (some k) depth
 
-/-- The checker finishes the key before it records the indexed result.
-Protect a write anywhere in the base through both operations. -/
-theorem indexBase {key mid raw u k arg y post}
-    (run : (Check.exprAt (d+3) (.mk (.index x key) s) w).run b = .ok (v,z))
-    (body : (Check.exprBodyAt (d+1) (.mk (.index x key) s) w).run b = .ok (raw,mid))
-    (check : (Check.exprAt d key (some k)).run u = .ok (arg,mid))
-    (site : InsideValue b u x y post) : InsideValue b z (.mk (.index x key) s) y post :=
-  RhsSlots.insideFirst (rest := fun n => BodyLimits.Occurrence.visit n (.expr key)) run body
-    (fun _ => by rw [BodyLimits.Occurrence.visit.eq_def]; rfl)
+/-- An inferred sibling may carry a range type. Transport its actual
+writes without requiring the range's declaration indices here. -/
+theorem firstOperand {e r mid raw u i hint arg y post}
+    (pair : Operand.Pair x r e)
+    (run : (Check.exprAt (d+2) e w).run b = .ok (v,z))
+    (body : (Check.exprBodyAt d e w).run b = .ok (raw,mid))
+    (check : (Check.exprAt i r hint).run u = .ok (arg,mid))
+    (site : InsideValue b u x y post) : InsideValue b z e y post :=
+  RhsSlots.insideFirst (rest := fun n => BodyLimits.Occurrence.visit n (.expr r)) run body
+    (fun _ => pair.walks)
     (fun _ => BodyHistory.Slots.growsVisit)
-    (((BodyHistory.Pass.step d).exprAt _ _).progress (b := true) check).during
-    (fun apart h => ((BodyHistory.Slots.step d).exprAt _ _
+    (((BodyHistory.Pass.step i).exprAt _ _).progress (b := true) check).during
+    (fun apart h => ((BodyHistory.Slots.step i).exprAt _ _
       (BodyHistory.Slots.child.expr fun _ => apart) h check).1) site
 
 /-- Use the recorded base layout to choose sequence or map indexing.
@@ -182,7 +184,7 @@ theorem rhsIndex {key : SExpr} (fresh : c.met = none)
   | succ i =>
     obtain ⟨base,u,k,arg,child,dom,check⟩ := BodyExpr.indexRun body
     obtain ⟨baseTerm,keyTerm⟩ := children child dom
-    have slot := slots trivial (indexBase run body check (.here child))
+    have slot := slots trivial (firstOperand .index run body check (.here child))
     have site : BodyLimits.site q.toCx x.sp = .ok () := by
       cases depth with
       | zero => contradiction

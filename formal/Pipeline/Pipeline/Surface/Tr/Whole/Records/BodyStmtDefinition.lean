@@ -508,7 +508,7 @@ theorem intervalValue {z v w outer lo hi closed pos}
       have good : ∀ a : St, Index.Good (Index.extent a) (some Check.Ty.int) :=
         fun _ => Index.Good.some (Index.Nominal.scalar trivial)
       have first := Operand.interval left (good _)
-      obtain ⟨ls,rs⟩ := DefinitionSites.pair sites run body .range first (Operand.interval right (good _))
+      obtain ⟨ls,flag,rs⟩ := DefinitionSites.pair sites run body .range first right
       obtain ⟨_,_,_,_,l⟩ := BodyExpr.traceExpr left
       obtain ⟨_,_,_,_,r⟩ := BodyExpr.traceExpr right
       refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
@@ -516,7 +516,7 @@ theorem intervalValue {z v w outer lo hi closed pos}
       change n - BodyLimits.Failure.charge c pos ≤ j at enough
       let a := { c with met := m }
       obtain ⟨_,lt⟩ := lower.term (c := a) left active ls same bottom l.intLayout
-      obtain ⟨_,rt⟩ := upper.term (c := a) right (first.progress.record.trans active)
+      obtain ⟨_,rt⟩ := upper.term (c := a) right (flag.trans active)
         rs same top r.intLayout
       have bound := operandBudget (c := c) same enough
       have low := Fuel.atType bound lt
@@ -797,7 +797,8 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
       | zero => rw [Check.exprBodyAt] at body; contradiction
       | succ i =>
         obtain ⟨base,u,k,arg,child,dom,check⟩ := BodyExpr.indexRun body
-        obtain ⟨xs,flag,ks⟩ := DefinitionSites.index sites run body child check
+        obtain ⟨xs,flag,ks⟩ := DefinitionSites.pair sites run body .index
+          (BodyLayout.Operand.interval child Index.Good.none) check
         have slot := (xs (.here child)).1
         rw [same] at slot baseSite paid
         change BodyLimits.Failure.charge c pos < n at paid

@@ -1614,12 +1614,20 @@ a type hint. In the nested tuple control, the pair `(127, -128)` now
 has two Int components. Projecting each at eighteen fuel returns its
 own value. The checker rejects index two.
 
-`DefinitionSites.index` preserves observations in the base across
+`DefinitionSites.pair` preserves observations in the base across
 the key check and result write. `checkedIndex` uses the recorded
 base layout for the value visit and the corresponding domain for
 the key's expected-type visit. The controls index a Boolean map
 and a sequence with computed keys. The checker also rejects the
 sequence's Int key on the Boolean map.
+
+`DefinitionSites.paired` relates both scalar operands to the exit of
+the committed `pairAt` check. For a left-first pair, the right
+operand's intrinsic exit agrees with the full numeric check. For a
+right-first pair, `DefinitionSites.reversed` splits occurrence counts
+in source order and protects the right operand through the left
+check. The controls check both recorded widths and opposite results
+for `2 < 3u8` and `3u8 < 2`.
 
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `emptyReady`

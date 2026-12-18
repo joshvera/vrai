@@ -1,4 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtPaths
+import Pipeline.Surface.Tr.Whole.Records.BodyExprCoverage
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtWindow
 import Pipeline.Surface.Tr.Whole.Records.BodyConstantSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun
 import Pipeline.Surface.Tr.Whole.Records.BodyCollectionSlots
@@ -83,37 +85,107 @@ theorem DefinitionSites.single {z mid raw v w kind x} (form : BodyLayout.Operand
 open BodyLayout Operand in
 /-- Keep each actual operand interval, with the preceding and following
 checker states from this run. The parent's own write is outside both. -/
-theorem DefinitionSites.pair {z mid raw v w l r a}
+theorem DefinitionSites.pair {z mid raw v w l r a i hint arg}
     (sites : DefinitionSites c b z e)
     (run : (Check.exprAt (d+2) e w).run b = .ok (v,z))
     (body : (Check.exprBodyAt d e w).run b = .ok (raw,mid))
-    (shape : Pair l r e) (first : Interval b a l) (last : Interval a mid r) :
-    DefinitionSites c b a l ∧ DefinitionSites c a mid r := by
-  have checked : ValueRun d b e w z := ⟨_,.inl run⟩
-  constructor
-  · intro x u child
-    obtain ⟨whole,proper⟩ := shape.left child last
-    exact sites (wrap checked body whole proper)
-  · intro x u child
-    obtain ⟨whole,proper⟩ := shape.right first child
-    exact sites (wrap checked body whole proper)
-
-open BodyLayout Operand in
-/-- The key is checked against the domain inferred from the base.
-Its check starts at the exact exit of the base expression. -/
-theorem DefinitionSites.index {x key v w z mid raw u base arg k}
-    (sites : DefinitionSites c b z (.mk (.index x key) s))
-    (run : (Check.exprAt (d+3) (.mk (.index x key) s) w).run b = .ok (v,z))
-    (body : (Check.exprBodyAt (d+1) (.mk (.index x key) s) w).run b = .ok (raw,mid))
-    (first : (Check.exprAt d x none).run b = .ok (base,u))
-    (last : (Check.exprAt d key (some k)).run u = .ok (arg,mid)) :
-    DefinitionSites c b u x ∧ u.record = b.record ∧ DefinitionSites c u mid key := by
-  have pre := Operand.interval first Index.Good.none
-  refine ⟨fun sub => sites (indexBase run body last sub),pre.progress.record,?_⟩
-  intro y a sub
-  have pair : Pair x key (.mk (.index x key) s) := .index
-  obtain ⟨whole,proper⟩ := pair.right pre sub
+    (shape : Pair l r e) (first : Interval b a l)
+    (last : (Check.exprAt i r hint).run a = .ok (arg,mid)) :
+    DefinitionSites c b a l ∧ a.record = b.record ∧ DefinitionSites c a mid r := by
+  refine ⟨fun sub => sites (firstOperand shape run body last sub),first.progress.record,?_⟩
+  intro x u child
+  obtain ⟨whole,proper⟩ := shape.right first child
   exact sites (wrap ⟨_,.inl run⟩ body whole proper)
+
+section
+open BodyLayout BodyLayout.Operand BodyHistory.Slots
+local notation "walk" => BodyLimits.Occurrence.visit
+
+/-- A contextual left operand can be checked last. Split the source
+occurrence count in syntax order, but carry saved writes in run order. -/
+theorem DefinitionSites.reversed {z mid raw v w l r a i left right hint}
+    (sites : DefinitionSites c b z e)
+    (run : (Check.exprAt (d+2) e w).run b = .ok (v,z))
+    (body : (Check.exprBodyAt d e w).run b = .ok (raw,mid))
+    (shape : Pair l r e)
+    (rhs : (Check.exprAt i r none).run b = .ok (right,a))
+    (lhs : (Check.exprAt i l hint).run a = .ok (left,mid)) :
+    DefinitionSites c a mid l ∧ a.record = b.record ∧ DefinitionSites c b a r := by
+  have first := Operand.interval rhs Index.Good.none
+  have last := ((Pass.step i).exprAt _ _).progress (b := true) lhs
+  have checked : ValueRun d b e w z := ⟨_,.inl run⟩
+  refine ⟨?_,first.progress.record,?_⟩
+  · intro x u sub
+    have cost : ∀ n, Cost x.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
+      fun n => Cost.seq (sub.cost n) growsVisit
+    obtain ⟨whole,proper⟩ := shape.enclose (x := x) cost
+    refine sites (wrap checked body ⟨sub.later,whole,?_⟩ proper)
+    intro mode n k h active room
+    cases n with
+    | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+    | succ n =>
+      rw [shape.walks] at room
+      obtain ⟨focus,away⟩ := (room.split growsAdd (cost n)).2.split (sub.cost n) growsVisit
+      have pre := first.safe (child.expr (k := k) (d := n) fun _ => away.none growsVisit) h
+      exact sub.protect pre (first.progress.record.trans active) focus
+  · intro x u sub
+    have cost : ∀ n, Cost x.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
+      fun n => Cost.seq growsVisit (sub.cost n)
+    obtain ⟨whole,proper⟩ := shape.enclose (x := x) cost
+    refine sites (wrap checked body ⟨sub.later.trans last.during,whole,?_⟩ proper)
+    intro mode n k h active room
+    cases n with
+    | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+    | succ n =>
+      rw [shape.walks] at room
+      obtain ⟨away,focus⟩ := (room.split growsAdd (cost n)).2.split growsVisit (sub.cost n)
+      obtain ⟨held,snap⟩ := sub.protect h active focus
+      exact ⟨BodyExpr.FoldStep.full lhs (child.expr (d := n) fun _ => away.none growsVisit) held,snap⟩
+
+/-- Pair checks abstract away their final state. Recover each operand
+from the same pairAt call before descending into its assignment sites. -/
+def NumericOperand (c : Cx) (d : Nat) (x : SExpr) (t : Check.Ty) : Prop :=
+  ∃ b v w z, (Check.exprAt d x w).run b = .ok (v,z) ∧ b.record = true ∧
+    DefinitionSites c b z x ∧ BodyExpr.scalar v.ty = some t
+
+theorem DefinitionSites.paired {z mid raw v w l r op}
+    (kind : BodyExpr.Paired op l)
+    (sites : DefinitionSites c b z (.mk (.binary op l r) s))
+    (run : (Check.exprAt (d+3) (.mk (.binary op l r) s) w).run b = .ok (v,z))
+    (body : (Check.exprBodyAt (d+1) (.mk (.binary op l r) s) w).run b = .ok (raw,mid))
+    (active : b.record = true) :
+    ∃ i t, d = i+3 ∧ Binary.Result op t raw.ty ∧
+      NumericOperand c i l t ∧ NumericOperand c i r t := by
+  obtain ⟨i,t,rfl,tree,result⟩ := Binary.pairRun kind body
+  obtain ⟨j,p,h,eq,call⟩ := Want.pairedRun kind body
+  cases eq
+  have actual := BodyExpr.pairOrder call
+  refine ⟨_,_,rfl,result,?_⟩
+  cases tree with
+  | left order lhs inner rhs lt rt =>
+    obtain ⟨_,_,left,last⟩ := actual.leftRuns order
+    rw [lhs] at left
+    cases left
+    cases i with
+    | zero => rw [Check.pairRhsAt] at last; contradiction
+    | succ i =>
+      rw [Check.pairRhsAt.eq_def] at last
+      obtain ⟨_,_,hit,join⟩ := bindRun last
+      simp only [Nat.add_sub_cancel] at inner
+      rw [inner] at hit
+      cases hit
+      cases BodyExpr.joinedState join
+      have pre := Operand.interval lhs Index.Good.none
+      obtain ⟨ls,flag,rs⟩ := sites.pair run body .binary pre rhs
+      exact ⟨⟨_,_,_,_,lhs,active,ls,lt⟩,⟨_,_,_,_,rhs,flag.trans active,rs,rt⟩⟩
+  | right order rhs lhs lt rt =>
+    obtain ⟨_,left⟩ := actual.rightRun order rhs
+    rw [lhs] at left
+    cases left
+    obtain ⟨ls,flag,rs⟩ := sites.reversed run body .binary rhs lhs
+    exact ⟨⟨_,_,_,_,lhs,flag.trans active,ls,lt⟩,⟨_,_,_,_,rhs,active,rs,rt⟩⟩
+
+end
 
 section
 open BodyLayout BodyLayout.Operand
