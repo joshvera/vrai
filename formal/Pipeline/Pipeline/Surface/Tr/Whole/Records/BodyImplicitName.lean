@@ -22,7 +22,7 @@ structure Vacant (e : SExpr) (pos : Span) (b z : St) : Prop where
     ByRole.Room pos (walk n (.expr e)) 1 .resolution → State k b → State k z
 
 set_option maxHeartbeats 1400000 in
-private theorem finish {e : SExpr} {v w}
+theorem finishName {e : SExpr} {v w}
     (run : ValueRun d b e w z) (body : (Check.exprBodyAt d e w).run b = .ok (v,a))
     (h : State k a) : State k z := by
   have inner {y t} (hit : (Check.exprInnerAt (d+1) e w).run b = .ok (y,t)) : State k t := by
@@ -70,7 +70,7 @@ theorem Inferred.vacant (seen : Inferred p sp args s b z) :
       exact (tail.split (path m) (growth m)).2.none (growth m)
     have childOK : Good k x :=
       (apart.each (by rintro ⟨_,_⟩; exact ByRole.growsVisit) (.mk none x) List.mem_cons_self).expr
-    exact finish run body (((Slots.step d).exprAt _ _ childOK h payload).1)
+    exact finishName run body (((Slots.step d).exprAt _ _ childOK h payload).1)
 
 open BodyStmt (Suffixes binding)
 open BodyLimits (ScanCx roots RequestRoots)
