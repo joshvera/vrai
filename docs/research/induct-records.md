@@ -3124,6 +3124,13 @@ actual inference prefix, pattern and body. In ordinary mode the enclosing
 visit rules out a specialized resolution at every site. The payload control
 now checks this alongside the suffix interval.
 
+## Checkpoint 309
+
+Visit.armLocal reads the local using the installed pattern frame, the
+row's actual body run and its suffix interval. Its control uses a marked
+match with a named payload. It assumes a successful local lookup at the
+selected row and no conversion on the read.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

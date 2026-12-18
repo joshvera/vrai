@@ -993,6 +993,39 @@ theorem Visit.armFree {xs v u pat body a m hint y out}
   apply here.noShadow selected trivial
   exact (congrArg (fun flags => flags.2.1 || flags.2.2) same).trans off
 
+/-- The row's body runs at the installed pattern state. Recover its
+layout, suffix and recording mode without a separate path visit. -/
+theorem Visit.armLocal {xs v u pat p pos a m hint Δ cx mark} {parent : Cx} {sc : BodyLimits.ScanCx}
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ parent τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (context : c = {parent with met := mark})
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (row : BodyExpr.RowAt d xs v.ty raw.ty u w pat (.mk (.path p) pos) a m hint)
+    (frame : BodyStmt.Frame m Δ cx) (caller : BodyStmt.caller cx = BodyStmt.caller c)
+    (same : sc.toCx = scanCx c)
+    (passed : BodyLimits.Failure.expected depth sc n (.mk (.path p) pos) = .ok ())
+    (seen : LocalPath m p) (plain : cx.wantAtRec cx.unit pos = none) :
+    ArmAt Φ τ Δ cx n (.mk (.path p) pos) := by
+  obtain ⟨y,out,run,layout⟩ := row.body
+  have site : sc.toCx = scanCx cx := by
+    rw [same]
+    change scanCx c = scanCx (BodyStmt.caller cx)
+    rw [caller]
+    rfl
+  obtain ⟨k,rfl,scan⟩ := armPathScan site passed
+  rw [context] at caller
+  have state := congrArg Cx.st caller
+  change cx.st = parent.st at state
+  have key := congrArg Cx.key caller
+  change cx.key = parent.key at key
+  refine localArmValue frame seen run ?_ ?_ ?_ scan plain
+  · rw [state,here.finalState]
+    exact (layout st Front.layDepth).trans here.rawLayout
+  · rw [state]
+    exact here.armDuring selected expr row run
+  · rw [state,key]
+    exact here.armFree selected expr row run
+
 /-- An unconverted receiver in an arm reads the installed frame.
 The expected scan pays for both the wrapper and receiver read. -/
 theorem ArmTrace.receiver {a : BodyLimits.ScanCx}
