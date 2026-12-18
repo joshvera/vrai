@@ -293,5 +293,105 @@ theorem ifElseTail {test yes tail p q}
   rw [show n-3 = n-1-1-1 by omega]
   exact names (i := 0) (w := none) (b := c.st) .tailValue scan
 
+section Binary
+open BodyLayout.ValueOperands (plan bits)
+variable {l r : SExpr} {op : _root_.Surface.BinaryOp} {direct : Bool}
+
+/-- A successful expected check supplies the site even if it skips the
+value job. In that case the recorded width must also be visible to bvAt. -/
+theorem expectedSlot (ok : AtTypeScan d c n x) : BodyLimits.site c x.sp = .ok () := by
+  obtain ⟨q,same,_,expected,_⟩ := BodyRecords.contextOf c
+  rw [← same]
+  exact BodyStmt.expectedSite ((expected _ _ _).mpr ok)
+
+theorem noShortcut (ok : AtTypeScan d c n x) (miss : bvAt c x.sp = none) :
+    Failure.immediate c x = false := by
+  have off {sg width} (hit : typed c x.sp = some (.bv sg width)) : False := by
+    obtain ⟨_,layout⟩ := siteLayout (expectedSlot ok) hit
+    obtain ⟨_,_,rfl⟩ := bitsLayout layout rfl
+    unfold typed at hit
+    simp [bvAt,hit,layout] at miss
+  unfold Failure.immediate
+  split <;> first | rfl | exact False.elim (off (by assumption))
+
+private theorem regularRoom (ok : AtTypeScan d c n x) (off : Failure.immediate c x = false) :
+    1 < n := by
+  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (ScanTrace.atTypeRoom ok))
+  obtain ⟨q,same,job,child,_⟩ := BodyRecords.contextOf c
+  have pass := (child _ _ _).mpr ok
+  rw [Failure.expectedSucc,same,off] at pass
+  exact Nat.succ_lt_succ (BodyRecords.valueRoom ((job _ _ _).mp pass)).2
+
+theorem withRoom (ok : AtTypeScan d c n x) (room : 1 < n) : VisitScan c (n-1) x := by
+  cases n with
+  | zero => contradiction
+  | succ n => exact .expected ok (fun _ => Nat.lt_of_succ_lt_succ room)
+
+/-- Either operand can be the unhinted one. Its actual value walk
+pays enough fuel for the other operand even at a literal shortcut. -/
+theorem both (lhs : AtTypeScan d c n l) (rhs : AtTypeScan d c n r)
+    (off : Failure.immediate c l = false ∨ Failure.immediate c r = false) :
+    VisitScan c (n-1) l ∧ VisitScan c (n-1) r := by
+  have room := off.elim (regularRoom lhs) (regularRoom rhs)
+  exact ⟨withRoom lhs room,withRoom rhs room⟩
+
+private theorem widthTest (q : ScanCx) :
+    bits q l r = (bvAt q l.sp <|> bvAt q r.sp).isSome := by
+  have one (v : SExpr) :
+      ((typed q v.sp >>= Front.lay q.st Front.layDepth) matches some (.bv ..)) =
+        (bvAt q v.sp).isSome := by
+    unfold bvAt typed
+    cases q.tyAtRec q.unit v.sp >>= Front.lay q.st Front.layDepth with
+    | none => rfl
+    | some t => cases t <;> rfl
+  simp only [bits,List.any_cons,List.any_nil,Bool.or_false]
+  refine (congr (congrArg Bool.or (one l)) (one r)).trans ?_
+  cases bvAt q l.sp <;> rfl
+
+/-- The flag selects the direct left value walk. Only the equality
+schedule without a bit width can select it. -/
+def PairPlan (op : _root_.Surface.BinaryOp) (l r : SExpr) (c : Cx) (direct : Bool) : Prop :=
+  op ≠ .in_ ∧ (direct = true → bvAt c r.sp = none) ∧
+  ∀ (q : ScanCx), q.toCx = c → ∀ k,
+    plan q k (.binary op l r) = .two (!direct) (k-1) l r
+
+theorem pairInputs (seen : VisitScan c n (.mk (.binary op l r) s))
+    (plain : c.wantAtRec c.unit s = none) (mode : PairPlan op l r c direct) :
+    ∃ j, (if direct then Scanned j c (n-2) (.value l) else AtTypeScan j c (n-2) l) ∧
+      AtTypeScan j c (n-2) r := by
+  obtain ⟨q,same,j,ok,expected,value⟩ :=
+    operands (.binary mode.1) seen (by intro lit; cases lit) plain
+  rw [mode.2.2 q same,show n-1-1 = n-2 by omega] at ok
+  cases direct <;> simp only [BodyLayout.ValueOperands.Plan.run,Bool.not_true,
+    Bool.not_false,Bool.false_eq_true,↓reduceIte] at ok ⊢
+  · obtain ⟨_,left,right⟩ := splitRun ok
+    exact ⟨j,expected _ _ left,expected _ _ right⟩
+  · obtain ⟨_,left,right⟩ := splitRun ok
+    exact ⟨j,value _ _ left,expected _ _ right⟩
+
+theorem widthPlan (kind : EqualityOp op ∨ TypedOp op) :
+    PairPlan op l r c (bvAt c l.sp <|> bvAt c r.sp).isNone := by
+  refine ⟨?_,?_,?_⟩
+  · rcases kind with h | h <;> cases h <;> simp
+  · cases bvAt c l.sp <;> cases bvAt c r.sp <;> simp
+  intro q same k
+  have agree : bits q l r = (!(bvAt c l.sp <|> bvAt c r.sp).isNone) := by
+    rw [widthTest,same]
+    cases (bvAt c l.sp <|> bvAt c r.sp) <;> rfl
+  rcases kind with h | h <;> cases h <;> simp only [plan,agree]
+
+theorem pairVisits (seen : VisitScan c n (.mk (.binary op l r) s))
+    (plain : c.wantAtRec c.unit s = none) (mode : PairPlan op l r c direct)
+    (first : ∀ j, AtTypeScan j c (n-2) l → AtTypeScan j c (n-2) r →
+      Failure.immediate c l = false ∨ Failure.immediate c r = false) :
+    VisitScan c (if direct then n-2 else n-3) l ∧ VisitScan c (n-3) r := by
+  obtain ⟨j,left,right⟩ := pairInputs seen plain mode
+  rw [show n-3 = n-2-1 by omega]
+  cases direct with
+  | false => exact both left right (first j left right)
+  | true => exact ⟨.value left,regular right (noShortcut right (mode.2.1 rfl))⟩
+
+end Binary
+
 end VisitScan
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
