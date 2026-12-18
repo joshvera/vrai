@@ -2165,17 +2165,17 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     ∃ term, natMeet c v.ty dst ⟨σ,a⟩ = .ok ⟨σ,term⟩ :=
   PartsAt.meet (here.tupleDestination roots frames base hit).2.2 a
 
--- A tuple operand at a distinct address pays one conversion even
--- when the parent has already installed its own marker.
+-- The tuple check supplies address separation even for a singleton.
+-- The operand pays one conversion under the parent's marker.
 open TypedTLA in
 example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
-    {d b k x j pos s w raw mid result after fuel Γ c τ depth n dst v σ}
+    {d b k x j pos s w raw mid result after fuel Γ c τ depth n dst v σ cs}
     (here : Visit rs (d+1) b (.mk (.component (.mk k x) j pos) s)
       w raw mid result after fuel Γ c τ)
     (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
     (base : ProjectionBase c d b (.mk k x) v mid depth (n+1) σ)
     (hit : c.wantAtRec c.unit x = some dst)
-    (fresh : (some (c.unit,s.lo,s.hi) != some (c.unit,x.lo,x.hi)) = true)
+    (ty : v.ty = .tuple cs) (item : cs[j]? = some raw.ty)
     (inner : ∃ a, tr n Φ Γ {c with met := some (c.unit,x.lo,x.hi)} (.mk k x) = .ok ⟨σ,a⟩) :
     ∃ a, tr (n+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk k x) = .ok ⟨σ,a⟩ := by
   obtain ⟨_,layout,_⟩ := here.tupleDestination roots frames base hit
@@ -2184,7 +2184,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   have parts : PartsAt {c with met := some (c.unit,s.lo,s.hi)} 64 v.ty dst σ :=
     PartsAt.ofSite (c := {c with met := some (c.unit,s.lo,s.hi)}) (s := x)
       site base.read hit layout
-  exact parts.convert base.read hit layout fresh inner
+  exact parts.convert base.read hit layout (here.tupleFresh roots base ty item) inner
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -4030,6 +4030,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``PartsAt.ofSite, ``Visit.tupleDestination,
     ``ScanCases.component,
     ``PartsAt.convert,
+    ``Visit.tupleFresh,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

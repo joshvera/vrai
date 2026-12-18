@@ -265,6 +265,68 @@ theorem Visit.conversionParts {dst}
   obtain ⟨src,stored,pair,layout⟩ := here.destination selected kind frames hit
   exact ⟨src,stored,pair,layout,PartsAt.ofSite here.site stored hit layout⟩
 
+private theorem missingItem {cs : List Check.Ty} {t : Check.Ty}
+    (item : t ∈ cs) (missing : ∀ i < n, Front.lay st i t = none) :
+    Front.layAll st n cs = none := by
+  induction cs generalizing n with
+  | nil => contradiction
+  | cons v vs ih =>
+    cases n with
+    | zero => rfl
+    | succ n =>
+      rw [Front.layAll]
+      rcases List.mem_cons.mp item with rfl | tail
+      · rw [missing n (by omega)]; rfl
+      rw [ih tail (fun i h => missing i (by omega))]
+      cases Front.lay st n v <;> rfl
+
+/-- Even a singleton tuple spends depth before reaching its item,
+although the two final layouts can be equal. -/
+private theorem tupleDepth {cs : List Check.Ty} {t : Check.Ty}
+    (item : t ∈ cs)
+    (same : ∀ i, Front.lay st i (.tuple cs) = Front.lay st i t) :
+    Front.lay st n (.tuple cs) = none := by
+  induction n using Nat.strongRecOn with
+  | ind n ih =>
+    cases n with
+    | zero => rfl
+    | succ n =>
+      have miss : Front.layAll st n cs = none := missingItem item fun i h =>
+        (same i).symm.trans (ih i (by omega))
+      rw [Front.lay,miss]; rfl
+
+/-- The component and operand cannot share a recording address.
+Agreement there would give identical layout results at every
+depth, contradicting the successful layout of the tuple. -/
+theorem Visit.tupleFresh {x j pos v σ k cs}
+    (here : Visit rs (d+1) b (.mk (.component x j pos) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (base : ProjectionBase c d b x v mid depth k σ)
+    (ty : v.ty = .tuple cs) (item : cs[j]? = some raw.ty) :
+    (some (c.unit,s.lo,s.hi) != some (c.unit,x.sp.lo,x.sp.hi)) = true := by
+  apply bne_iff_ne.mpr
+  intro eq
+  obtain ⟨lo,hi⟩ := Prod.mk.inj (Prod.mk.inj (Option.some.inj eq)).2
+  have read : c.checkTy s = .ok (.tuple cs) := by
+    have hit := base.read.trans (congrArg some ty)
+    unfold Cx.checkTy Cx.tyAtRec
+    unfold Cx.tyAtRec at hit
+    rw [lo,hi,hit]; rfl
+  have ok := (BodyStmt.TypeWrite.read here.effective here.frame.recording
+    (here.survives selected trivial) read).1
+  obtain ⟨_,_,meet⟩ := here.recorded
+  obtain ⟨accepts,eq⟩ := BodyExpr.expectedResult meet
+  have compat : Check.compatible raw.ty result.ty = true := by
+    rw [eq]
+    cases w with
+    | none => exact BodyStmt.TypeWrite.compatibleSelf _
+    | some t => exact BodyStmt.TypeWrite.coerced (accepts t rfl)
+  have miss : Front.lay c.st Front.layDepth (.tuple cs) = none :=
+    tupleDepth (List.mem_of_getElem? item) fun _ =>
+      (BodyExpr.compatibleLayout ok).trans (BodyExpr.compatibleLayout compat).symm
+  rw [← ty,base.layout] at miss
+  contradiction
+
 /-- The tuple operand has its own conversion address. Even under
 a marked projection, its actual pair must have the operand layout. -/
 theorem Visit.tupleDestination {x j pos v σ k dst}

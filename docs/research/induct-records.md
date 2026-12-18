@@ -2744,6 +2744,15 @@ The scan supplies the conversion bound and the translation context
 supplies the layout. The control uses a tuple operand with a different
 address and the operand's own destination.
 
+## Checkpoint 252
+
+Visit.tupleFresh derives distinct addresses from recording agreement
+and the checked index. At a shared address, compatibility would
+identify the two layouts at every depth. The tuple spends depth before
+its item, so both would fail at every depth. This covers singleton
+tuples whose translated type is identical to the component's. The
+nested conversion control no longer assumes address separation.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
