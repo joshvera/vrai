@@ -493,5 +493,113 @@ theorem move {cx : Cx} (same : scanCx cx = scanCx c)
 
 end Context
 
+
+section Edges
+open BodyLimits BodyStmt
+variable {st b : Check.St} {rs : RequestRoots st} {x : SExpr}
+  {w : Option Check.Ty} {i : Nat} {Γ : TypedTLA.TyEnv}
+
+/-- Recover the actual value scan without assuming a trace for any
+other path. An expected scan can skip only a signed or unsigned digit. -/
+theorem composite (seen : VisitScan c n x) (other : ¬ ScanLiteral x.k) :
+    ∃ j, Scanned (j+1) c n (.value x) := by
+  suffices ∃ j, Scanned j c n (.value x) by
+    obtain ⟨_|j,ok⟩ := this
+    · contradiction
+    exact ⟨_,ok⟩
+  cases seen with
+  | value ok => exact ⟨_,ok⟩
+  | expected ok _ =>
+    obtain ⟨q,same,job,child,_⟩ := BodyRecords.contextOf c
+    have pass := (child _ _ _).mpr ok
+    rw [Failure.expectedSucc,same] at pass
+    split at pass
+    · rename_i imm
+      unfold Failure.immediate at imm
+      split at imm <;> first | contradiction | (apply False.elim; apply other; rw [‹x.k = _›]; constructor)
+    exact ⟨_,(job _ _ _).mp pass⟩
+
+/-- A trAt visit with no shortcut has enough fuel for the value even
+when the parent's child budget was expressed by truncated subtraction. -/
+theorem regular (ok : AtTypeScan d c n x) (ordinary : Failure.immediate c x = false) :
+    VisitScan c (n-1) x := by
+  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (ScanTrace.atTypeRoom ok))
+  obtain ⟨q,same,job,child,_⟩ := BodyRecords.contextOf c
+  have pass := (child _ _ _).mpr ok
+  rw [Failure.expectedSucc,same,ordinary] at pass
+  exact .value ((job _ _ _).mp pass)
+
+theorem returned (ordinary : Ordinary x)
+    (ok : Scanned (d+1) (scanCx c) (n+1) (.action x))
+    (miss : directValue x.k ≠ true → Failure.boundKey c x = none) :
+    VisitScan c n x := by
+  have pass := canonical.mp ok
+  by_cases plain : directValue x.k = true
+  · obtain ⟨_,_,seen⟩ := pass.stateValue plain
+    exact .value seen
+  obtain ⟨q,same,job,_,_⟩ := BodyRecords.contextOf c
+  have scan := (job _ _ _).mpr pass
+  have form : ∃ pos recv args, Failure.CallForm x pos recv args := by
+    obtain ⟨kind,s⟩ := x
+    cases kind <;> first | contradiction | exact False.elim (plain rfl) |
+      exact ⟨_,_,_,.function⟩ | exact ⟨_,_,_,.method⟩
+  obtain ⟨_,_,_,form⟩ := form
+  rcases form.dispatch (c := q) (n := n) (d := d) with ⟨_,eq⟩ | ⟨_,_,_,bad⟩
+  · rw [eq,same,miss plain] at scan
+    exact .value ((job d n _).mp scan)
+  rw [bad] at scan
+  contradiction
+
+theorem statementGuard {s ss tail}
+    (selected : roots st = .ok rs)
+    (site : StmtReached rs true (i+1) b (.require x s :: ss) tail (n+1) Γ c) :
+    VisitScan c n x := by
+  have enough := site.budget
+  rw [List.length_cons] at enough
+  exact .expected (canonicalExpected.mp (site.path.scanned selected site.scan).guard) (by omega)
+
+private theorem rootBlock {r step source ss tail sp}
+    (selected : roots st = .ok rs) (scan : BodyLimits.scan st = .ok ())
+    (entry : BodyEntry.Entry rs step r b c source) (body : r.fn.body = .mk ss tail sp) :
+    BlockScan (scanCx c) step (if step then 999 else 998) ss tail := by
+  have same (cx : Cx) : scanCx (cx.bindState r.fn) = scanCx cx := by
+    unfold Cx.bindState
+    split <;> rfl
+  have req := entry.requested
+  cases step with
+  | true =>
+    rcases req with ⟨init,_,rfl⟩ | ⟨next,_,rfl⟩
+    · exact scanBlock (step := true) selected scan (.inl init) body
+    · rw [same]
+      exact scanBlock (step := true) selected scan (.inr next) body
+  | false =>
+    obtain ⟨⟨_,p,hit,eq⟩,rfl⟩ := req
+    rw [same]
+    exact scanBlock (step := false) selected scan ⟨p,List.mem_of_getElem? hit,eq⟩ body
+
+theorem root {r step source u}
+    (selected : roots st = .ok rs) (scan : BodyLimits.scan st = .ok ())
+    (entry : BodyEntry.Entry rs step r b c source)
+    (pos : RootSite rs r b step i u x w n)
+    (miss : step = true → (∃ sp, r.fn.body = .mk [] x sp) →
+      (Check.actionCallAt i x).run b = .ok (none,u) →
+      Ordinary x → directValue x.k ≠ true → Failure.boundKey c x = none) :
+    VisitScan c n x := by
+  cases pos with
+  | predicate body =>
+    exact .value ((canonical (d := 1000)).mp (rootBlock selected scan entry body).tail)
+  | returned body ordinary probe =>
+    exact returned (d := 999) ordinary (rootBlock selected scan entry body).tail
+      (miss rfl ⟨_,body⟩ probe ordinary)
+  | guard body =>
+    exact .expected (canonicalExpected.mp (rootBlock selected scan entry body).guard) (fun _ => by decide)
+  | firstLet body =>
+    obtain ⟨_,ann,ok,_⟩ := (rootBlock selected scan entry body).ordinary (j := 997)
+      (by simp) (by simp)
+    cases ann
+    exact .value ((canonical (d := 1000)).mp ok)
+
+end Edges
+
 end VisitScan
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
