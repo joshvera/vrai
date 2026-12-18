@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 281
+# F0019 expression induction, #440 checkpoint 282
 
 ## Accepted interface change, derived field arity
 
@@ -335,6 +335,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 282, preserve earlier callable entries during registration
+
+The expression lane's registration induction now carries
+`Pass.CallFrame` through preparation, individual header checks and
+both loops. The duplicate check protects every previously present
+key across an ordinary insertion. The read guarantee uses the
+existing no-duplicates condition on the final registration log.
+`Ordinary.registrationCalls` exports the complete interval. 15 open.
 
 ### Checkpoint 281, recover the receiver owner at the getter site
 
