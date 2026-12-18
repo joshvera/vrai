@@ -543,6 +543,24 @@ in a direct signature can name a type parameter in the queued method. -/
     | .and,.ok (.bool false) | .or,.ok (.bool true) | .implies,.ok (.bool false)
     | .add,.ok (.int 17) | .mul,.ok (.int 88) | .div,.ok (.int 1) | .rem,.ok (.int 1) => pure ()
     | _,_ => throw <| IO.userError s!"wrong chain result {repr op}"
+    let wrap := fun (v : SExpr) (pos : Span) =>
+      let pat := Pattern.mk (.path ⟨[⟨"x",pos⟩],pos⟩) pos
+      _root_.Surface.Expr.mk (.match_ (.mk (.bool true) ⟨pos.lo-6,pos.lo-2⟩)
+        [.mk pat (.mk v.k ⟨pos.hi+2,pos.hi+4⟩) ⟨pos.lo,pos.hi+4⟩]) ⟨pos.lo-12,pos.hi+5⟩
+    let positions : List Span := [⟨3400,3401⟩,⟨3420,3421⟩,⟨3440,3441⟩]
+    let a := wrap x positions[0]!
+    let b := wrap y positions[1]!
+    let d := wrap z positions[2]!
+    let mid : Span := ⟨3388,3426⟩
+    let outer : SExpr := .mk (.binary op (.mk (.binary op a b) mid) d) ⟨3388,3446⟩
+    let .ok (_,post) := (Check.exprAt 40 outer none).run start
+      | throw <| IO.userError s!"chain of match operands failed to check {repr op}"
+    for pos in positions do
+      unless post.patternRoles.get? (none,0,pos.lo,pos.hi) == some (.bool,.binding) do
+        throw <| IO.userError s!"missing pattern in {repr op} at {pos.lo}"
+    unless ((Cx.forCall post 0 "test" "test").tyAtRec 0 mid).isSome == (op == .implies) do
+      throw <| IO.userError s!"wrong intermediate stamp for match operands in {repr op}"
+  IO.println "Checked pattern visits in flattened chains and nested implication"
   IO.println "Checked logical and arithmetic chains at the nested fuel boundary"
 
 #eval show IO Unit from do
@@ -2728,8 +2746,20 @@ theorem indexedBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.P
     let key : SExpr := .mk (.component (.mk (.tuple [zero,zero]) s) 0 s) s
     Alias.Branches c s k 15 (.mk (.tuple [.mk (.range zero zero true) s,
       .mk (.index (.mk (.path p) s) key) s]) s) w := by
-  simp [Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive] at base ⊢
-  exact base
+  intro zero key
+  rw [Alias.Branches]
+  simp only [_root_.Surface.Expr.k,List.mem_cons,List.not_mem_nil,or_false]
+  intro e mem hint
+  rcases mem with rfl | rfl <;> rw [Alias.Branches]
+  · simp [zero,_root_.Surface.Expr.k,Alias.Branches,Intrinsic,Recursive]
+  · constructor
+    · rw [Alias.Branches]; exact base
+    · intro t
+      rw [Alias.Branches]
+      simp only [key,_root_.Surface.Expr.k]
+      rw [Alias.Branches]
+      simp only [_root_.Surface.Expr.k,List.mem_cons,List.not_mem_nil,or_false,or_self,forall_eq]
+      simp [zero,Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive]
 
 open BodyHistory.Slots BodyStmt.Guard.Observed in
 /-- The signed minimum may skip its magnitude. The other negation
@@ -2759,7 +2789,14 @@ theorem collectionBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surfac
     Alias.Branches c s k 24 (.mk (.map [(key,row)]) s) w := by
   intro key empty full seed row
   have seeded (hint) : Alias.Branches c s k 14 seed hint := by
-    simp [seed,key,full,Alias.Branches,_root_.Surface.Expr.k,BodyExpr.armBody,Intrinsic,Recursive]
+    rw [Alias.Branches]
+    simp only [seed,_root_.Surface.Expr.k,List.mem_singleton,forall_eq,BodyExpr.armBody]
+    constructor
+    · simp [key,Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive]
+    · intro w
+      rw [Alias.Branches]
+      simp only [full,_root_.Surface.Expr.k,List.mem_singleton,forall_eq]
+      simp [Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive]
   have item (e : SExpr) (mem : e ∈ [empty,seed]) (hint) : Alias.Branches c s k 14 e hint := by
     simp only [List.mem_cons,List.not_mem_nil,or_false] at mem
     rcases mem with rfl | rfl
@@ -2815,8 +2852,39 @@ theorem probeBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.Pat
     let zero : SExpr := .mk (.int 0) s
     Alias.Branches c s k 14 (.mk (.binary .in_ x (.mk (.set [zero]) s)) s) none ∧
     Alias.Branches c s k 14 (.mk (.binary .le x zero) s) none := by
-  simp [Alias.Branches,_root_.Surface.Expr.k,regular,literal,paired]
+  simp [Alias.Branches,_root_.Surface.Expr.k,BodyStmt.Want.binaryOrder,regular,literal,paired]
   all_goals simp [Intrinsic,Recursive,_root_.Surface.Expr.k]
+
+open BodyHistory.Slots BodyStmt.Guard.Observed in
+/-- A path at the head of a flattened sum is visited at the same depth
+as the last literal. A single addition reaches it through pairAt. -/
+theorem chainBranchRoles (c : Cx) (s t u : Span) (k : Focus) (p : _root_.Surface.Path)
+    (flat : ∀ hint, Intrinsic c s k 10 (.mk (.path p) s) hint)
+    (pair : ∀ hint, Intrinsic c s k 8 (.mk (.path p) s) hint) :
+    let x : SExpr := .mk (.path p) s
+    let y : SExpr := .mk (.int 1) t
+    let z : SExpr := .mk (.int 2) u
+    let l : SExpr := .mk (.binary .add x y) ⟨s.lo,t.hi⟩
+    Alias.Branches c s k 14 (.mk (.binary .add l z) ⟨s.lo,u.hi⟩) none ∧
+      Alias.Branches c s k 14 l none := by
+  intro x y z l
+  constructor
+  · rw [Alias.Branches]
+    change (∀ e, BodyStmt.Want.ChainLeaf .add l e → ∀ hint, Alias.Branches c s k 10 e hint) ∧
+      (∀ hint, Alias.Branches c s k 10 z hint)
+    constructor
+    · intro e leaf hint
+      unfold l x at leaf
+      cases leaf with
+      | first stop => exact (stop.elim (by nofun) (fun bad => bad rfl)).elim
+      | left _ prior => cases prior; rw [Alias.Branches]; exact flat hint
+      | right => simp [y,Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive]
+    · simp [z,Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive]
+  · rw [Alias.Branches]
+    change (∀ hint, Alias.Branches c s k 8 x hint) ∧ (∀ hint, Alias.Branches c s k 8 y hint)
+    constructor
+    · intro hint; rw [Alias.Branches]; exact pair hint
+    · simp [y,Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive]
 
 open BodyHistory.Slots BodyLimits.Occurrence BodyStmt.Guard.Observed in
 /-- A lower-bound match at home cannot bind the watched pattern in a
@@ -3457,6 +3525,10 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Alias.membership,
   ``BodyStmt.Guard.Observed.Alias.comparison,
   ``probeBranchRoles,
+  ``BodyStmt.Want.ChainLeaf.good,
+  ``BodyStmt.Want.chainSteps,
+  ``BodyStmt.Want.pairedRun,
+  ``chainBranchRoles,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

@@ -1007,6 +1007,16 @@ stamp, as can a literal probe on the left of membership.
 `stampInterval` uses the actual successful suffix for those writes.
 `probeBranchRoles` checks the distinct depths and the literal hint.
 
+`Want.binaryOrder` selects the same checker schedule for conversion and
+pattern recording. `Want.pairedRun` recovers the output state after
+one arithmetic pair. `Want.chainSteps` follows `ChainLeaf` visits
+along a flattened left spine and the final right operand. Implication
+checks both operands directly. `chainBranchRoles` distinguishes a single
+addition from a repeated one by the head path's checker depth. The gate
+checks three match operands for each logical and arithmetic operator.
+Subtraction, union, intersection and concatenation still require the
+typed fold.
+
 For a range alias `A` with lower bound `match true { x => 0 }` and
 upper bound `1`, the checker can resolve `A::K` to no constructor and
 still record `x`. The enclosing expression span says nothing about that

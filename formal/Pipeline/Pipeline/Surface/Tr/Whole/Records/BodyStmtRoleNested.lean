@@ -15,7 +15,7 @@ variable {c : Cx} {sp loc : Span} {k : Focus} {d u : Nat} {x e : SExpr}
 def Remaining : _root_.Surface.ExprKind → Prop
   | .match_ .. | .tuple .. | .range .. | .component .. | .index .. | .unary .. | .field .. => False
   | .map .. | .set .. | .seq .. => False
-  | .binary .in_ .. | .binary .eq .. | .binary .ne .. | .binary .le .. => False
+  | .binary op .. => BodyExpr.TypedOp op
   | _ => True
 
 def Other (c : Cx) (sp : Span) (k : Focus) (d : Nat) : Prop :=
@@ -61,17 +61,18 @@ theorem membership {l r : SExpr}
       (fun {_ _ _} h => probe.inner h)
       (fun {_ _ _ _} h => atSite Walks.expectedInt h)
 
-theorem comparison {l r : SExpr} {op} (kind : Binary.Equality op ∨ op = .le)
+theorem comparison {l r : SExpr} {op} (kind : (Binary.Equality op ∨ op = .le) ∨ BodyExpr.Paired op l)
     (left : ∀ hint, Intrinsic c sp k (d-3) l hint)
     (right : ∀ hint, Intrinsic c sp k (d-3) r hint) :
     SiteWalk c sp k (Check.exprBodyAt (d+1) (.mk (.binary op l r) loc) w) := by
   intro b v z run
   have pair : ∃ i p q, d = i+3 ∧ (Check.pairAt (i+1) l r).run b = .ok ((p,q),z) := by
-    rcases kind with eq | rfl
+    rcases kind with (eq | rfl) | paired
     · obtain ⟨i,p,q,rfl,_,pair⟩ := Binary.equalityRun eq run
       exact ⟨i,p,q,rfl,pair⟩
     · obtain ⟨i,p,q,rfl,_,pair,_⟩ := Binary.orderRun run
       exact ⟨i,p,q,rfl,pair⟩
+    · exact Want.pairedRun paired run
   obtain ⟨i,_,_,rfl,checked⟩ := pair
   apply Want.pairSteps checked
   · exact fun {hint _ _ _} h => (left hint).walk h
@@ -95,10 +96,16 @@ def Branches (c : Cx) (sp : Span) (k : Focus) : Nat → SExpr → Option Check.T
     | .map pairs => ∀ pair ∈ pairs, (∀ hint, Branches c sp k d pair.1 hint) ∧
         (∀ hint, Branches c sp k d pair.2 hint)
     | .set items | .seq items => ∀ item ∈ items, ∀ hint, Branches c sp k (d-1) item hint
-    | .binary .in_ l r => (∀ hint, Branches c sp k (d-1) l hint) ∧
-        (∀ hint, Branches c sp k (d-1) r hint) ∧ Branches c sp k d l (some (Check.probeTy .int))
-    | .binary .eq l r | .binary .ne l r | .binary .le l r =>
-        (∀ hint, Branches c sp k (d-3) l hint) ∧ (∀ hint, Branches c sp k (d-3) r hint)
+    | .binary op l r =>
+      match Want.binaryOrder op l with
+      | .member _ => (∀ hint, Branches c sp k (d-1) l hint) ∧
+          (∀ hint, Branches c sp k (d-1) r hint) ∧ Branches c sp k d l (some (Check.probeTy .int))
+      | .comparison _ | .pair _ =>
+          (∀ hint, Branches c sp k (d-3) l hint) ∧ (∀ hint, Branches c sp k (d-3) r hint)
+      | .chain .. =>
+          (∀ x, Want.ChainLeaf op l x → ∀ hint, Branches c sp k (d-1) x hint) ∧
+          (∀ hint, Branches c sp k (d-1) r hint)
+      | .typed _ => Intrinsic c sp k (d+3) e w
     | _ => Intrinsic c sp k (d+3) e w
   | _,_,_ => True
 
@@ -203,17 +210,29 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
           obtain ⟨i,_,rfl,_,order⟩ := BodyExpr.seqRun run
           exact Want.siblingSteps order fun item mem =>
             element (calls item mem) (away.ofExpr.takeExprKind_seq item mem)
-      case _ l r =>
+      case _ op l r =>
         obtain ⟨left,right⟩ := away.ofExpr.takeExprKind_binary
-        exact membership
-          (fun hint => below (Nat.sub_le _ _) (calls.1 hint) left)
-          (fun hint => below (Nat.sub_le _ _) (calls.2.1 hint) right)
-          (child calls.2.2 left)
-      case _ l r | _ l r | _ l r =>
-        obtain ⟨left,right⟩ := away.ofExpr.takeExprKind_binary
-        exact comparison (by simp [Binary.Equality])
-          (fun hint => below (Nat.sub_le _ _) (calls.1 hint) left)
-          (fun hint => below (Nat.sub_le _ _) (calls.2 hint) right)
+        split at calls
+        case _ member _ =>
+          subst op
+          exact membership
+            (fun hint => below (Nat.sub_le _ _) (calls.1 hint) left)
+            (fun hint => below (Nat.sub_le _ _) (calls.2.1 hint) right)
+            (child calls.2.2 left)
+        case _ cmp _ =>
+          exact comparison (.inl cmp)
+            (fun hint => below (Nat.sub_le _ _) (calls.1 hint) left)
+            (fun hint => below (Nat.sub_le _ _) (calls.2 hint) right)
+        case _ pair _ =>
+          exact comparison (.inr pair)
+            (fun hint => below (Nat.sub_le _ _) (calls.1 hint) left)
+            (fun hint => below (Nat.sub_le _ _) (calls.2 hint) right)
+        case _ kind flat _ =>
+          intro _ _ _ run
+          exact Want.chainSteps kind flat run
+            (fun x leaf => element (calls.1 x leaf) (leaf.good left))
+            (element calls.2 right)
+        exact calls recurs _ rfl
       exact calls recurs _ rfl
 
 theorem Other.branches (calls : Other c sp k d) {i} (lt : i+4 < d)
@@ -269,16 +288,18 @@ theorem Other.branches (calls : Other c sp k d) {i} (lt : i+4 < d)
         intro item mem hint
         exact ih (j-1) (by omega) (by omega) (src.ofExpr.takeExprKind_seq item mem)
           (away.ofExpr.takeExprKind_seq item mem)
-      case _ l r =>
-        obtain ⟨left,right⟩ := src.ofExpr.takeExprKind_binary
-        obtain ⟨a,b⟩ := away.ofExpr.takeExprKind_binary
-        exact ⟨fun _ => ih (j-1) (by omega) (by omega) left a,
-          fun _ => ih (j-1) (by omega) (by omega) right b,child left a⟩
-      case _ l r | _ l r | _ l r =>
-        obtain ⟨left,right⟩ := src.ofExpr.takeExprKind_binary
-        obtain ⟨a,b⟩ := away.ofExpr.takeExprKind_binary
-        exact ⟨fun _ => ih (j-3) (by omega) (by omega) left a,
-          fun _ => ih (j-3) (by omega) (by omega) right b⟩
+      case _ op l r =>
+        have form := src.ofExpr.takeExprKind_binary
+        have sites := away.ofExpr.takeExprKind_binary
+        split
+        · exact ⟨fun _ => ih (j-1) (by omega) (by omega) form.1 sites.1,
+            fun _ => ih (j-1) (by omega) (by omega) form.2 sites.2,child form.1 sites.1⟩
+        case _ | _ =>
+          exact ⟨fun _ => ih (j-3) (by omega) (by omega) form.1 sites.1,
+            fun _ => ih (j-3) (by omega) (by omega) form.2 sites.2⟩
+        · exact ⟨fun x leaf _ => ih (j-1) (by omega) (by omega) (leaf.good form.1) (leaf.good sites.1),
+            fun _ => ih (j-1) (by omega) (by omega) form.2 sites.2⟩
+        exact calls _ lt u _ w src away (by assumption)
       apply calls _ lt u _ w src away
       dsimp only [_root_.Surface.Expr.k]
       unfold Remaining
