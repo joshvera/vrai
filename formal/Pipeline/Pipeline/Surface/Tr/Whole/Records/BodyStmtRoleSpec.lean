@@ -9,56 +9,51 @@ open BodyHistory BodyHistory.Slots BodyHistory.RecordingFrame
 
 variable {c : Cx} {sp : Span} {j : Nat}
 
-theorem findSpec {α : Type} {p : _root_.Surface.Path} {next : SpecItem × Nat → M α}
-    (tables : Tables (site c sp) c.st) (eff : Pass.Safe (Check.findSpec p >>= next))
-    (rest : ∀ item u, Good ((site c sp).home u) item → Walk c sp j (next (item,u))) :
-    Walk c sp j (Check.findSpec p >>= next) := by
-  refine ⟨eff,?_⟩
-  intro s x t run nd reg live
-  rw [Check.findSpec,bind_assoc,StateT.run_bind,StateT.run_get,pure_bind] at run
-  have support := (live.2 sp tables).specs
-  simp only [bind_assoc] at run
-  refine Walk.steps ?_ run nd reg live
-  apply Walk.bind (Walk.qualify p)
-  · intro key
-    split
-    · rename_i row found
-      rw [pure_bind]
-      exact rest row.1 row.2 (support key row found)
-    · exact Walk.impossible (by intro _ _ _ bad; contradiction)
+variable {s t : St}
 
-theorem Walk.collect {α β γ : Type} {xs : List α} {init : β}
-    {step : α → β → M (ForInStep β)} {next : β → M γ}
-    (eff : Pass.Safe (forIn xs init step >>= next))
+/-- The shared expression frame gives state equality. For the pattern
+slot, read the spec from the additional tables at the same active state. -/
+theorem findSpec {p : _root_.Surface.Path} {item : SpecItem} {unit}
+    (tables : Tables (site c sp) c.st) (live : Ready c (modelFocus c j) s)
+    (run : (Check.findSpec p).run s = .ok ((item,unit),t)) :
+    t = s ∧ Good ((site c sp).home unit) item := by
+  refine ⟨(BodyExpr.Ordinary.foundSpec live.1 run).1,?_⟩
+  rw [Check.findSpec,StateT.run_bind,StateT.run_get,pure_bind] at run
+  obtain ⟨key,_,_,tail⟩ := bindRun run
+  split at tail
+  · rename_i row found
+    cases tail
+    exact (live.2 sp tables).specs key _ found
+  contradiction
+
+/-- Successful setting collection can extend the accumulator, but
+never advances the checker. Keep the invariant at each reached prefix. -/
+theorem collectResult {α β : Type} {xs : List α} {init out : β}
+    {step : α → β → M (ForInStep β)}
+    (run : (forIn xs init step).run s = .ok (out,t))
     (P : β → Prop) (start : P init)
-    (one : ∀ x ∈ xs, ∀ a, P a → ∀ b y z, (step x a).run b = .ok (y,z) →
-      z = b ∧ match y with | .yield v | .done v => P v)
-    (rest : ∀ v, P v → Walk c sp j (next v)) :
-    Walk c sp j (forIn xs init step >>= next) := by
-  refine ⟨eff,?_⟩
-  clear eff
+    (one : ∀ x ∈ xs, ∀ a, P a → ∀ y z, (step x a).run s = .ok (y,z) →
+      z = s ∧ match y with | .yield v | .done v => P v) :
+    t = s ∧ P out := by
   induction xs generalizing init with
-  | nil => rw [List.forIn_nil,pure_bind]; exact (rest _ start).steps
+  | nil => rw [List.forIn_nil] at run; cases run; exact ⟨rfl,start⟩
   | cons x xs ih =>
-    rw [List.forIn_cons,bind_assoc]
-    intro b y z run nd reg
+    rw [List.forIn_cons] at run
     obtain ⟨v,m,first,tail⟩ := bindRun run
-    obtain ⟨rfl,good⟩ := one x (.head _) init start b v m first
+    obtain ⟨rfl,good⟩ := one x (.head _) init start v m first
     cases v with
-    | done v => exact (rest v good).steps tail nd reg
-    | yield v => exact ih good (fun i mem => one i (.tail _ mem)) tail nd reg
+    | done v => cases tail; exact ⟨rfl,good⟩
+    | yield v => exact ih tail good (fun i mem => one i (.tail _ mem))
 
-open BodyHistory.Pass in
-theorem specSettings {α : Type} {item : SpecItem} {unit : Nat} {next : Slots.Entries → M α}
+theorem specSettings {item : SpecItem} {unit values}
     (src : Good ((site c sp).home unit) item)
-    (safe : ∀ values, Pass.Safe (next values))
-    (rest : ∀ values, Good ((site c sp).home unit) values → Walk c sp j (next values)) :
-    Walk c sp j (Check.specSettings item unit >>= next) := by
-  simp only [Check.specSettings,bind_assoc,pure_bind]
-  apply Walk.read (by checker_effect)
-  intro s _
-  apply Walk.collect (by checker_effect) (Good ((site c sp).home unit)) Good.nil _ rest
-  intro e mem acc good b y z run
+    (run : (Check.specSettings item unit).run s = .ok (values,t)) :
+    t = s ∧ Good ((site c sp).home unit) values := by
+  rw [Check.specSettings,StateT.run_bind,StateT.run_get,pure_bind] at run
+  obtain ⟨_,_,loop,last⟩ := bindRun run
+  cases last
+  apply collectResult loop (Good ((site c sp).home unit)) Good.nil
+  intro e mem acc good y z run
   have input := src.specEntries e mem
   cases e <;> dsimp only at run <;> try (cases run; exact ⟨rfl,good⟩)
   split at run

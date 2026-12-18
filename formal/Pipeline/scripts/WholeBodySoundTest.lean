@@ -4106,6 +4106,36 @@ open BodyHistory.Slots in
     throw <| IO.userError s!"unexpected property expectation diagnostic: {missing.msg}"
   IO.println "Checked refinement registration across units and expectation after the model suffix"
 
+  let fromSpec := fun extras =>
+    (Check.lowerModel false).run { seed with
+      units := #[default,{ (default : Check.SrcUnit) with pre := "top::" }]
+      model := { seed.model with entries := .spec r.spec r.span :: extras }
+      callables := calls
+      specs := seed.specs.insert "Top" (spec,1) }
+  let .ok (_,chosen) := fromSpec []
+    | throw <| IO.userError "imported behavior did not reach its fairness clauses"
+  unless chosen.cur == 0 && chosen.stateTy == some .bool &&
+      chosen.resAt.get? (1,5487,5492) == some (.fn "top::start") &&
+      chosen.resAt.get? (1,5502,5506) == some (.fn "top::step") &&
+      [5566,5616].all (fun i => chosen.patternRoles.get? (none,1,i,i+1) == some (.bool,.binding)) do
+    throw <| IO.userError "imported actions and fairness must share their declaration unit"
+  let [initEntry,nextEntry,_] := modelEntries | throw <| IO.userError "missing behavior fixture"
+  for (key,entry) in [("init",initEntry),("next",nextEntry),("fairness",fairness)] do
+    let .error conflict := fromSpec [entry]
+      | throw <| IO.userError s!"setting {key} overrode a selected spec"
+    unless conflict.msg == s!"the model's spec, Top, gives its {key}" do
+      throw <| IO.userError s!"unexpected spec conflict: {conflict.msg}"
+  let assumptions := _root_.Surface.ModelEntry.set ⟨"assumptions",5790,5801⟩
+    (name "assume" ⟨5804,5810⟩) ⟨5790,5811⟩
+  let .ok (noState,out) := (Check.lowerModel false).run { seed with
+      model := { seed.model with entries := [assumptions] }
+      callables := seed.callables.insert "assume" (.fn [] .bool) }
+    | throw <| IO.userError "assumptions-only model failed to allocate the empty state"
+  unless noState.assumptions == ["assume"] && out.types.size == seed.types.size + 1 &&
+      out.stateTy == some (.def_ seed.types.size) && out.patternRoles.isEmpty do
+    throw <| IO.userError "stateless behavior lost its synthetic type or recorded a pattern"
+  IO.println "Checked imported behavior ownership, conflicting settings and stateless allocation"
+
 #eval show IO Unit from do
   let s : Span := ⟨2111,2115⟩
   let p := Pattern.mk (.path ⟨[⟨"None",s⟩],s⟩) s
@@ -4730,7 +4760,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Model.fairnessItems,
   ``BodyStmt.Guard.Observed.Model.fairnessList,
   ``BodyStmt.Guard.Observed.Model.findSpec,
-  ``BodyStmt.Guard.Observed.Model.Walk.collect,
+  ``BodyStmt.Guard.Observed.Model.collectResult,
   ``BodyStmt.Guard.Observed.Model.specSettings,
   ``BodyStmt.Guard.Observed.Model.countedFairness,
   ``BodyStmt.Guard.Observed.Model.fairnessLoop,
@@ -4739,6 +4769,13 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Model.refinements,
   ``BodyStmt.Guard.Observed.Model.finish,
   ``BodyStmt.Guard.Observed.Model.suffix,
+  ``BodyStmt.Guard.Observed.Model.entries,
+  ``BodyStmt.Guard.Observed.Model.selectSpec,
+  ``BodyStmt.Guard.Observed.Model.Walk.state,
+  ``BodyStmt.Guard.Observed.Model.allocate,
+  ``BodyStmt.Guard.Observed.Model.stateless,
+  ``BodyStmt.Guard.Observed.Model.behaviorChoice,
+  ``BodyStmt.Guard.Observed.Model.stateType,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

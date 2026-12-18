@@ -1350,6 +1350,13 @@ properties, model or spec fairness, refinements and the final expectation.
 The control uses distinct unit prefixes and both recording modes. Its
 property expectation fails when the refinement is removed.
 
+`Model.entries` and `Model.selectSpec` recover supported settings and
+the unchanged state from the successful checker prefix. Refinements use
+the same spec lookup and collection results. `Model.behaviorChoice`
+covers imported and local behavior and stateless allocation. The gate
+checks the selected action keys and fairness slots, all three conflicting
+settings and the synthetic state for assumptions alone.
+
 `Intrinsic.walk` uses the actual expression trace to open the body
 two checker steps below the call. `Ready.stamp` and `Ready.expected`
 preserve source support through the final type and conversion writes.

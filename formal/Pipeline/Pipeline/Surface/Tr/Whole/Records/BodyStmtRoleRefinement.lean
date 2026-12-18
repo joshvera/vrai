@@ -9,10 +9,9 @@ open BodyHistory BodyHistory.Slots BodyHistory.RecordingFrame
 
 variable {c : Cx} {sp : Span} {j : Nat}
 
--- Registration and expectation updates leave all recording and source
+-- Model metadata and type allocation leave the recording and source
 -- fields untouched. Keep the successful modification in the interval.
-local macro "metadata_step" : tactic => `(tactic| (
-  apply Walk.lift (by checker_effect)
+scoped macro "stmt_preserve_metadata" : tactic => `(tactic| (
   intro b x z run live
   refine ⟨?_,unchanged run ?_⟩
   · cases run
@@ -31,11 +30,14 @@ theorem behavior {settings : Slots.Entries} (tables : Tables (site c sp) c.st)
 open BodyHistory.Pass in
 theorem refinement (tables : Tables (site c sp) c.st) (r : _root_.Surface.Refinement) (ty) :
     Walk c sp j (Check.refinement r ty) := by
-  unfold Check.refinement
-  apply findSpec tables (by checker_effect)
-  intro item u src
-  apply specSettings src (by intro values; checker_effect)
-  intro settings values
+  refine ⟨Pass.Safe.refinement _ _,?_⟩
+  intro s x t run nd reg live
+  unfold Check.refinement at run
+  obtain ⟨⟨item,u⟩,_,find,tail⟩ := bindRun run
+  obtain ⟨rfl,src⟩ := findSpec tables live find
+  obtain ⟨settings,_,read,rest⟩ := bindRun tail
+  obtain ⟨rfl,values⟩ := specSettings src read
+  refine Walk.steps ?_ rest nd reg live
   apply Walk.bind (Walk.inUnit (behavior tables values "spec" item.name))
   rintro ⟨ik,nk,high⟩
   apply Walk.read (by checker_effect)
@@ -45,7 +47,8 @@ theorem refinement (tables : Tables (site c sp) c.st) (r : _root_.Surface.Refine
     apply Walk.bind (Walk.qualify r.map)
     intro key
     apply Walk.bind
-    · metadata_step
+    · apply Walk.lift (by checker_effect)
+      stmt_preserve_metadata
     intro _
   all_goals
     apply Walk.bind (Walk.inUnit (countedFairness tables values high))
@@ -90,7 +93,8 @@ theorem finish (tables : Tables (site c sp) c.st) (rs ty info)
       (atSite (BodyExpr.Ordinary.modelExpectation _ _ _)))
     intro x
     apply Walk.bind
-    · metadata_step
+    · apply Walk.lift (by checker_effect)
+      stmt_preserve_metadata
     intro _
     exact Walk.ret _
   · exact Walk.ret _
