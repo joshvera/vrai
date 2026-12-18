@@ -9,11 +9,11 @@ open BodyLimits.Failure (visit expected rhs ordinary operands operandsRun)
 variable {g : Graph} {m : String} {c : ScanCx} {err : Problem} {n i j d : Nat}
   {x : Expr} {s : Span} {w : Option Check.Ty} {leaf : Child}
 
-/-- A scanner visit cannot skip a site conflict and proceed to a
-missing recording, whether in the expression itself or later. -/
-theorem conflictBeforeMissing (hc : Check.checkModel g m true = .ok c.st)
-    (miss : err.kind = .missingRecord) (conflict : SiteLimit c x.sp 64 .siteConflict)
-    (run : visit d c n (.value x) = .error err ∨ visit d c n (.value x) = .ok ()) : False := by
+/-- A missing recording can only follow a successful site check. -/
+theorem cleanBeforeMissing (hc : Check.checkModel g m true = .ok c.st)
+    (miss : err.kind = .missingRecord)
+    (run : visit d c n (.value x) = .error err ∨ visit d c n (.value x) = .ok ()) :
+    BodyLimits.site c x.sp = .ok () := by
   cases d with
   | zero =>
     rw [depthZero] at run
@@ -24,8 +24,13 @@ theorem conflictBeforeMissing (hc : Check.checkModel g m true = .ok c.st)
     rcases run with bad | ok
     · rcases valueFailure hc bad with ⟨_,_,tag,_⟩ | good
       · rw [miss] at tag; contradiction
-      exact conflict.rejects good.clean
-    exact conflict.rejects (BodyLimits.Failure.valueSite ok).1
+      exact good.clean
+    exact (BodyLimits.Failure.valueSite ok).1
+
+theorem conflictBeforeMissing (hc : Check.checkModel g m true = .ok c.st)
+    (miss : err.kind = .missingRecord) (conflict : SiteLimit c x.sp 64 .siteConflict)
+    (run : visit d c n (.value x) = .error err ∨ visit d c n (.value x) = .ok ()) : False :=
+  conflict.rejects (cleanBeforeMissing hc miss run)
 
 private theorem conflictFirst (hc : Check.checkModel g m true = .ok c.st)
     (miss : err.kind = .missingRecord) (conflict : SiteLimit c x.sp 64 .siteConflict)
