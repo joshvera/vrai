@@ -201,6 +201,9 @@ private def invoke (go : Visit) (c : ScanCx) (n : Nat) (s : Span) (key : String)
     -- inlineFn, one unpack per formal (including self), unpack [] and trBlockAt.
     let body := { own with recs := (key,packed,ret) :: recs }
     return ← go body (n-3-ps.length) (.block false f.body)
+  -- A derived field supplies only its receiver, even when the checker
+  -- registered explicit parameters. Do not let zip discard a formal.
+  if !step && args.length != params.length then stop c s .callArity key
   for ((.mk _ a,t),i) in (args.zip params).zipIdx do dest go c (n-2-i) t a
   go own (n-2-args.length) (.block step f.body)
 
