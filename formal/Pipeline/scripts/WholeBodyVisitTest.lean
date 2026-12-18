@@ -650,8 +650,27 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
     let .ok (_,checked) := declared (if fromModel then none else some x)
         (if fromModel then [.const k x ⟨50,60⟩] else [])
       | throw <| IO.userError "forward constant reference did not check"
+    let .ok (_,ready) := ConstantRows.headers.run (BodyEntry.recordingStart checked)
+      | throw <| IO.userError "constant headers failed"
+    unless ready.constOrder == checked.constOrder do
+      throw <| IO.userError "header resolution reordered the constant checks"
+    let .ok ([],done) := Check.defineConsts.run ready
+      | throw <| IO.userError "constant definitions failed"
+    unless (done.tyAt.get? (0,40,41)).isSome && (done.tyAt.get? (0,2,3)).isSome do
+      throw <| IO.userError "missing assignment recording after header resolution"
+    let .ok ([],partialRun) := Check.defineConsts.run {ready with constOrder := ["K"]}
+      | throw <| IO.userError "single constant control failed"
+    unless (partialRun.tyAt.get? (0,40,41)).isSome && (partialRun.tyAt.get? (0,2,3)).isNone do
+      throw <| IO.userError "dropping N did not isolate its assignment recording"
     let some row := checked.consts.get? "K"
       | throw <| IO.userError "referenced constant is missing"
+    let wrong := { row with value := some (.mk (.bool false) ⟨40,41⟩) }
+    let .ok ([_],recovered) := Check.defineConsts.run {ready with consts := ready.consts.insert "K" wrong}
+      | throw <| IO.userError "failed assignment did not collect one diagnostic"
+    unless (recovered.tyAt.get? (0,40,41)).isNone && (recovered.tyAt.get? (0,2,3)).isSome do
+      throw <| IO.userError "constant recovery kept a failed recording or lost a successful one"
+    unless checked.constOrder.contains "K" && checked.constOrder.contains "N" do
+      throw <| IO.userError "constant assignment missing from the checking schedule"
     unless row.fromModel == fromModel && row.value.isSome &&
         ((checked.consts.get? "N").bind (·.value)).isSome do
       throw <| IO.userError "constant schedule lost a value or its owner"
@@ -2056,6 +2075,7 @@ last two reads are below the block tail, beyond both bindings. -/
   let casesToCheck : List (ExprKind × List Nat) := [
     (.setOf val [one,two] (some guard),[23,2,30]),
     (.seqOf (read "x" 2) [seq] (some guard),[2,30]),
+    (.seqOf val [seq,bind "y" 20 (.mk (.seq [read "x" 23]) ⟨22,25⟩)] (some guard),[23,2,30]),
     (.quant .all [one,two] body,[23,2]),
     (.quant .exists_ [one,two] body,[23,2]),
     (.quant .choose [one] (.mk [] guard ⟨29,32⟩),[30]),
@@ -2138,7 +2158,12 @@ end Bindings
     ``BodyHistory.Pass.ResFrame.specialized, ``BodyHistory.Pass.ResFrame.note,
     ``BodyHistory.Pass.ResFrame.Wrote.later, ``BodyHistory.callableInterval,
     ``MatchSlot.actionAfter, ``MatchSlot.valueAfter, ``expressionInterval,
-    ``ConstantRows.install, ``ConstantRows.declared, ``ConstantRows.checked, ``ConstantRows.value,
+    ``ConstantRows.schedule, ``ConstantRows.install, ``ConstantRows.declared,
+    ``ConstantRows.scheduled, ``ConstantRows.definition, ``ConstantRows.assignment, ``ConstantRows.checked, ``ConstantRows.value,
+    ``ConstantRows.passes, ``ConstantRows.Visits.cut, ``ConstantRows.Visits.progress,
+    ``ConstantRows.expression, ``ConstantRows.committed,
+    ``ConstantRows.Visits.index, ``ConstantRows.Visit.prefixIndex,
+    ``ConstantRows.Visit.indices, ``ConstantRows.Visit.later,
     ``BodyHistory.Pass.installConstants,
     ``BodyHistory.Slots.Outside.plain, ``BodyHistory.Slots.Vacant.same,
     ``BodyHistory.Slots.Vacant.note, ``BodyHistory.Slots.preserveWhen,
@@ -2223,6 +2248,8 @@ end Bindings
     ``BinderVisit.Uses.room, ``BinderVisit.Schedule.select, ``BinderVisit.Schedule.value, ``BinderVisit.Schedule.block,
     ``BinderVisit.Schedule.domains, ``BinderVisit.collection, ``BinderVisit.quantified,
     ``BinderVisit.mapOrder, ``BinderVisit.map,
+    ``Requirements.domainChildren, ``Requirements.domainRecorded,
+    ``Requirements.projectChildren, ``Requirements.mapChildren, ``Requirements.quantChildren,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,

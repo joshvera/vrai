@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyMapSlots
+import Pipeline.Surface.Tr.Whole.Records.BodyBinderChildren
 import Pipeline.Surface.Tr.Whole.Records.BodyTypedChain
 import Pipeline.Surface.Tr.Whole.Records.BodyMemberSlots
 import Pipeline.Surface.Tr.Whole.Records.BodySingleSlots
@@ -169,16 +169,12 @@ inductive Remaining (c : ScanCx) (cap j : Nat) (leaf : Child) : Prop where
   | callee {a : ScanCx} {n mode block k} (lt : k < cap)
       (target : Requirements.CallTarget c.st (.job a n (.block mode block)))
       (path : ChildPath k (.job a n (.block mode block)) j leaf) : Remaining c cap j leaf
-  | child {i : Nat} {kind sp n} (le : i ≤ cap) (ok : ValueRecording c (.mk kind sp))
-      (different : ∀ x xs, kind ≠ .match_ x xs) (other : ¬ ValueOperands.Form kind)
-      (notMember : ∀ l r, kind ≠ .binary .in_ l r)
-      (notLiteral : ∀ a : CollectionLiteral, kind ≠ a.kind)
-      (notConditional : ¬ Conditions.Form kind)
-      (notRecord : ∀ p ts rows base, kind ≠ .struct p ts rows base)
-      (notField : ∀ x f, kind ≠ .field x f)
-      (notMethod : ∀ x f args, kind ≠ .method x f args)
-      (notCall : ∀ f args, kind ≠ .call f args)
-      (edge : ChildEdge i (.job c n (.value (.mk kind sp))) k child)
+  | bound {k key u e adj fuel} (lt : k < cap)
+      (stored : c.st.boundExprs.get? key = some (e,u,adj))
+      (path : ChildPath k (.job (endpoint c key u) fuel (.value e)) j leaf) : Remaining c cap j leaf
+  | constant {k kind sp pos fuel child} (lt : k < cap)
+      (ok : ValueRecording c (.mk kind sp)) (form : PathVisit.Form kind pos)
+      (edge : PathVisit.Edge c fuel sp pos child)
       (path : ChildPath k child j leaf) : Remaining c cap j leaf
 
 theorem memberChild {cap : Nat} {x y sp k child} (ok : ValueRecording c (.mk (.binary .in_ x y) sp))
@@ -254,7 +250,7 @@ theorem descend {rs} (ok : ValueRecording c e) (hc : Check.checkModel g m true =
       exact next lt hit tail
     cases path with
     | here => exact .lookup ok rfl length predicate (ok.lookup hc gap bad)
-    | down edge rest =>
+    | @down _ _ k child _ _ edge rest =>
       by_cases branch : ∃ x xs, kind = .match_ x xs
       · obtain ⟨x,xs,rfl⟩ := branch
         obtain ⟨depth,child⟩ := MatchSlot.source (act := false) edge
@@ -319,11 +315,36 @@ theorem descend {rs} (ok : ValueRecording c e) (hc : Check.checkModel g m true =
           exact next (Nat.lt_succ_self _) (recorded arg) tail
         | value arg => exact next (Nat.lt_succ_self _) (recorded arg) rest
         | body _ target => exact .callee (Nat.lt_of_succ_le le) target rest
-      exact .child le ok (fun x xs eq => branch ⟨x,xs,eq⟩) form
-        (fun l r eq => member ⟨l,r,eq⟩) (fun a eq => literal ⟨a,eq⟩) conditional
-        (fun p ts rows base eq => record ⟨p,ts,rows,base,eq⟩)
-        (fun x f eq => field ⟨x,f,eq⟩) (fun x f args eq => method ⟨x,f,args,eq⟩)
-        (fun f args eq => call ⟨f,args,eq⟩) edge rest
+      cases edge with
+      | branch h =>
+        cases h with
+        | block => exact False.elim (conditional .block)
+        | test | yes | no => exact False.elim (conditional .branch)
+        | scrutinee | selected => exact False.elim (branch ⟨_,_,rfl⟩)
+      | entry => exact False.elim (literal ⟨_,rfl⟩)
+      | operand f => exact False.elim (form f)
+      | member => exact False.elim (member ⟨_,_,rfl⟩)
+      | record => exact False.elim (record ⟨_,_,_,_,rfl⟩)
+      | path f h => exact .constant (Nat.lt_of_succ_le le) ok f h rest
+      | compound f need =>
+        have route : Requirements.BinderChild c child := by
+          cases f with
+          | method => exact False.elim (method ⟨_,_,_,rfl⟩)
+          | call => exact False.elim (call ⟨_,_,rfl⟩)
+          | field => exact False.elim (field ⟨_,_,rfl⟩)
+          | setOf => exact Requirements.projectChildren (seq := false) ok need
+          | seqOf => exact Requirements.projectChildren (seq := true) ok need
+          | mapOf => exact Requirements.mapChildren ok need
+          | quant => exact Requirements.quantChildren ok need
+        cases route with
+        | value hit => exact next (Nat.lt_succ_self _) hit rest
+        | expected hit =>
+          obtain ⟨_,tail⟩ := Operand.expected rest gap
+          exact next (Nat.lt_succ_self _) hit tail
+        | block block =>
+          obtain ⟨_,_,_,less,hit,tail⟩ := block.descend rest gap
+          exact next (Nat.lt_trans less (Nat.lt_succ_self _)) hit tail
+        | bound stored => exact .bound (Nat.lt_of_succ_le le) stored rest
 
 end ValueRecording
 
