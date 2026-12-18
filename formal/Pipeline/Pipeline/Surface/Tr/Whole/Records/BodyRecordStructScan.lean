@@ -116,8 +116,9 @@ def RecordScan (depth k : Nat) (c : Cx) (fs : List Check.Field) (gs : Entries)
 
 /-- A successful scan spends one unit on the record and another on
 its fields, even when the list of written fields is empty. -/
-theorem structBudget {depth n : Nat} {name ts}
-    (layout : Layout c s id name fields ts)
+private theorem rowBudget {depth n : Nat}
+    (noWant : c.wantAtRec c.unit s = none) (ty : c.checkTy s = .ok (.def_ id))
+    (identify : ∀ fs, BodyLimits.fields (scanCx c) (.def_ id) p = .ok fs → fs = fields)
     (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s))) :
     ∃ k, n = k+2 ∧ RecordScan (depth-1) k c fields gs base := by
   obtain ⟨a,same,job,atType,_⟩ := contextOf (scanCx c)
@@ -127,21 +128,24 @@ theorem structBudget {depth n : Nat} {name ts}
   | succ depth =>
     have paid : valueBudget a n s ≠ 0 :=
       fun short => RecordVisit.Issue.rejects (.spent short) ok
-    have plain : a.wantAtRec a.unit s = none := by rw [same]; exact layout.plain
+    have plain : a.wantAtRec a.unit s = none := by rw [same]; exact noWant
     have left : valueBudget a n s = n-1 := by
       simp [valueBudget,BodyLimits.Failure.charge,plain]
     obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
     have read : BodyLimits.typed a s = some (.def_ id) := by
       rw [BodyLimits.typed,same]
       change c.tyAtRec c.unit s = _
-      have ty := layout.ty
       rw [Cx.checkTy] at ty
       split at ty <;> cases ty
       assumption
     have found : BodyLimits.fields a (.def_ id) p = .ok fields := by
-      rw [same]
-      have decl : (scanCx c).st.types[id]? = some ⟨name,.struct fields⟩ := layout.decl
-      simp [BodyLimits.fields,decl,pure,Except.pure]
+      cases h : BodyLimits.fields a (.def_ id) p with
+      | error err =>
+        obtain ⟨_,why⟩ := RecordVisit.lookupFailure h
+        exact (RecordVisit.Issue.rejects (.lookup read why) ok).elim
+      | ok fs =>
+        rw [same] at h
+        exact congrArg Except.ok (identify fs h)
     refine ⟨k,rfl,⟨a,same,fun _ _ _ => (job _ _ _).mp,?_⟩,?_⟩
     · intro r mem
       change RecordVisit.row depth a (k+1) fields r = .ok ()
@@ -159,6 +163,43 @@ theorem structBudget {depth n : Nat} {name ts}
       apply (atType _ _ _).mp
       rw [show k+1 = valueBudget a (k+2) s from left.symm]
       exact RecordVisit.Edge.passes .spread ok
+
+theorem structBudget {depth n : Nat} {name ts}
+    (layout : Layout c s id name fields ts)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s))) :
+    ∃ k, n = k+2 ∧ RecordScan (depth-1) k c fields gs base := by
+  refine rowBudget layout.plain layout.ty ?_ scan
+  intro fs found
+  have decl : (scanCx c).st.types[id]? = some ⟨name,.struct fields⟩ := layout.decl
+  simpa [BodyLimits.fields,decl,pure,Except.pure,eq_comm] using found
+
+/-- Named fields share the record budget. A successful lookup must
+use the recorded constructor, since its owner cannot be a struct. -/
+theorem namedBudget {depth n i : Nat}
+    (plain : c.wantAtRec c.unit s = none) (ty : c.checkTy s = .ok (.def_ id))
+    (lookup : c.literalCtor (.def_ id) (c.resAtRec c.unit p.span) = some (i,fields))
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs none) s))) :
+    ∃ k, n = k+2 ∧ RecordScan (depth-1) k c fields gs none := by
+  refine rowBudget plain ty ?_ scan
+  intro fs found
+  have noStruct : ∀ name other, c.st.types[id]? ≠ some ⟨name,.struct other⟩ := by
+    intro name other decl
+    cases res : c.resAtRec c.unit p.span with
+    | none => rw [res] at lookup; contradiction
+    | some r =>
+      rw [res] at lookup
+      cases r <;> try contradiction
+      simp [Cx.literalCtor,Cx.ctorInfo,decl] at lookup
+  change BodyLimits.fields c (.def_ id) p = .ok fs at found
+  rw [BodyLimits.fields] at found
+  split at found
+  · exact (noStruct _ _ (by assumption)).elim
+  simp only [BodyLimits.resolution] at found
+  split at found <;> split at found <;> try contradiction
+  all_goals
+    simp only [BodyLimits.resolved,lookup,Bind.bind,Except.bind,pure,Except.pure] at found
+    cases found
+    rfl
 
 variable {k depth : Nat} {f : Check.Field}
 

@@ -1665,6 +1665,14 @@ row, `namedVariant` then builds the injection at that same index.
 The control uses an empty payload at exactly two units of fuel.
 General field translation for the named branch remains open.
 
+## Checkpoint 106
+
+Both declaration paths now use one budget proof. A successful scan
+rules out lookup failure, then the direct declaration or recorded
+constructor identifies the fields. `namedBudget` gives the same
+`RecordScan` as ordinary construction. The control derives the scan
+from the constructor run and enclosing visit for arbitrary supplied rows.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

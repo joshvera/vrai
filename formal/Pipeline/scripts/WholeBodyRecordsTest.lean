@@ -310,16 +310,20 @@ example {st b a u m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c :
     (here : Visit rs (d+2) b (.mk (.struct p args gs none) s) w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs)
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.struct p args gs none) s)))
+    (plain : c.wantAtRec c.unit s = none)
     (ty : raw = {ty := t}) (start : RowStart d p args b a)
     (ctor : (Check.resolveCtorAt d p w).run a = .ok (some (t,i),u))
     (ctors : (Check.variantCtors t).run u = .ok (cs,u))
     (rows : RowChecks d (cs.getD [])[i]!.fields u gs m)
     (note : (Check.noteRes p.span (.ctor t i)).run m = .ok ((),mid)) :
     ∃ id, t = .def_ id ∧
-      c.literalCtor t (c.resAtRec c.unit p.span) = some (i,(cs.getD [])[i]!.fields) := by
+      c.literalCtor t (c.resAtRec c.unit p.span) = some (i,(cs.getD [])[i]!.fields) ∧
+      ∃ k, n = k+2 ∧ RecordScan (depth-1) k c (cs.getD [])[i]!.fields gs none := by
   have payload := here.namedPayload selected start ctor ctors rows note
   obtain ⟨id,rfl⟩ := here.namedOwner selected scan ty payload
-  exact ⟨id,rfl,(here.namedRead selected scan (by rw [ty]) start ctor ctors rows note).2⟩
+  have tag : raw.ty = .def_ id := by rw [ty]
+  have lookup := (here.namedRead selected scan tag start ctor ctors rows note).2
+  exact ⟨id,rfl,lookup,namedBudget plain (here.readDef selected trivial tag) lookup scan⟩
 
 -- An empty named payload needs no child translation, including at
 -- the two-unit boundary. The enclosing sum still comes from the visit.
@@ -1968,6 +1972,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``mappedFields, ``recordLayout, ``RowChecks.tables, ``RowFinish.tables,
     ``Visit.readDef, ``Visit.structLayout,
     ``contextOf, ``structBudget,
+    ``namedBudget,
     ``RecordScan.written, ``RecordScan.inherited,
     ``scannedUnwritten,
     ``ValuePath.spreadSurvives, ``Visit.spreadScan, ``Visit.spread,
