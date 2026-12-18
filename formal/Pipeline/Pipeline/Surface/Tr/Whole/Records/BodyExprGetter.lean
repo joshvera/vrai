@@ -85,7 +85,8 @@ theorem ScanTrace.resolvedField {name k}
     fs.find? (·.name == f.text) = none ∧
     ∀ {key}, c.resAtRec c.unit f.span = some (.fn key) →
       ∃ j, ∃ q : BodyLimits.ScanCx, q.toCx = c ∧ BodyLimits.Scanned j c k (.value x) ∧
-        BodyLimits.Failure.inlineCall j q k f.span key (some x) [] = .ok () := by
+        BodyLimits.Failure.inlineCall j q k f.span key (some x) [] = .ok () ∧
+        (BodyLimits.Failure.visit j q (k-1) (.value x) = .ok () → BodyLimits.Scanned j c (k-1) (.value x)) := by
   obtain ⟨_|j,h⟩ := scan.fieldValue path
   · contradiction
   obtain ⟨q,same,ok,close⟩ := BodyRecords.openScan h
@@ -118,7 +119,7 @@ theorem ScanTrace.resolvedField {name k}
   have left : n+1 - BodyLimits.Failure.charge q s = k+1 := by rw [same]; exact paid
   obtain ⟨_,child,call⟩ := BodyLimits.splitRun branch
   rw [← show n+1 - BodyLimits.Failure.charge q s - 1 = k by rw [left,Nat.succ_sub_one]]
-  exact ⟨j,q,same,close _ _ _ child,call⟩
+  exact ⟨j,q,same,close _ _ _ child,call,close _ _ _⟩
 
 /-- Both dispatch paths use the checker's receiver and name write.
 The inline scan retains the context that visited that same receiver. -/
@@ -131,7 +132,8 @@ structure GetterSite (c : Cx) (d : Nat) (b : St) (x : SExpr) (f : Ident) (v : V)
   method : c.derivedKey (.def_ id) f.text = some key
   signature : ∃ ps, c.st.callables.get? key = some (.fn ps v.ty)
   scanned : ∃ j, ∃ q : BodyLimits.ScanCx, q.toCx = c ∧ BodyLimits.Scanned j c k (.value x) ∧
-    BodyLimits.Failure.inlineCall j q k f.span key (some x) [] = .ok ()
+    BodyLimits.Failure.inlineCall j q k f.span key (some x) [] = .ok () ∧
+    (BodyLimits.Failure.visit j q (k-1) (.value x) = .ok () → BodyLimits.Scanned j c (k-1) (.value x))
 
 /-- A field call supplies only its receiver. Use the actual scan for
 the number of arguments and the completed visit for the number of
@@ -151,7 +153,7 @@ theorem GetterSite.declaration {ρ}
   have decl := declarationPreservation selected pos
   have same := Option.some.inj (decl.callable.symm.trans table)
   rw [same] at decl
-  obtain ⟨j,q,rfl,_,call⟩ := site.scanned
+  obtain ⟨j,q,rfl,_,call,_⟩ := site.scanned
   obtain ⟨receiver,count⟩ := BodyLayout.Requirements.invokeArity decl.item sig call
   have hasSelf : p.item.selfParam.isSome = true := receiver.symm
   have arity : ps.length = p.item.params.length + p.item.selfParam.toList.length := decl.arity
@@ -180,7 +182,7 @@ theorem GetterSite.checks {ρ fn home t}
       (home ≠ c.unit → Front.lay c.st Front.layDepth v.ty = some .int ∨
         Front.lay c.st Front.layDepth v.ty = some .bool) ∧
       GetterBodyScan c key fn home n := by
-  obtain ⟨j,q,rfl,_,call⟩ := site.scanned
+  obtain ⟨j,q,rfl,_,call,_⟩ := site.scanned
   obtain ⟨ps,sig⟩ := site.signature
   have same := decl.callable
   rw [sig] at same
@@ -308,6 +310,31 @@ theorem GetterSite.routes {ρ fn home t} {i e hint k}
   right
   simp [GetterInline.Inactive,foreign,empty,path.matchScope.active,localKey]
 
+/-- Keep the caller's source lookup for the smaller retry visit.
+The scanner installs the signature only after that visit. -/
+theorem GetterSite.retry {ρ σ τ fn home t} {i e hint k}
+    (site : GetterSite c d b x f v z n id key ρ)
+    (decl : Declaration c.st key fn home ⟨[t],false,v.ty⟩)
+    (receiver : fn.selfParam.isSome = true)
+    (path : ValuePath rs c (i+2) b e hint k)
+    (param : Front.lay c.st Front.layDepth t = some σ)
+    (layout : Front.lay c.st Front.layDepth v.ty = some τ)
+    (localUnit : home = c.unit) (same : key = c.key) :
+    (v.ty == .nat) = false ∧ (t == .nat) = false ∧ 4 < n ∧
+    ∃ j, BodyLimits.Scanned j c (n-1) (.value x) ∧
+      BodyLimits.Failure.visit j
+        {BodyLimits.Failure.callScope c key fn home with recs := [(key,σ,τ)]}
+        (n-4) (.block false fn.body) = .ok () := by
+  obtain ⟨ps,sig⟩ := site.signature
+  have one := decl.callable
+  rw [sig] at one
+  cases one
+  have active : c.active.contains key = true := by simp [path.matchScope.active,same]
+  obtain ⟨j,q,rfl,_,call,close⟩ := site.scanned
+  obtain ⟨ret,arg,replay,paid,seen⟩ :=
+    GetterInline.retryScan call decl.item sig receiver param layout localUnit path.pureCaller.1 active
+  exact ⟨ret,arg,paid,j,close replay,seen⟩
+
 /-- Reduce a visited field to the callee block and return conversion.
 An already active predicate takes the retry route immediately. An
 inactive getter can also request a retry from within its body. -/
@@ -378,14 +405,14 @@ theorem BodyUse.getterTerm {k} {mark : Option (Nat × Nat × Nat)}
   | @derived key miss lookup note =>
     obtain ⟨hit,method,ps,sig⟩ := path.getter here.selected here.finalState scan body
       child ty kind miss lookup note
-    obtain ⟨j,q,same,seen,call⟩ := dispatch hit
+    obtain ⟨j,q,same,seen,call,close⟩ := dispatch hit
     obtain ⟨j',rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (BodyRecords.valueRoom seen).1)
     obtain ⟨a,eq,ok,_⟩ := BodyRecords.openScan seen
     have site := (BodyLimits.Failure.valueSite ok).1
     rw [eq] at site
     obtain ⟨ρ,layout⟩ := siteLayout site read
     obtain ⟨recv,translated,done⟩ := invoke (id := owner) (key := key) (ρ := ρ)
-      ⟨⟨_,_,child,ty,note⟩,layout,hit,method,⟨_,sig⟩,⟨_,q,same,seen,call⟩⟩
+      ⟨⟨_,_,child,ty,note⟩,layout,hit,method,⟨_,sig⟩,⟨_,q,same,seen,call,close⟩⟩
     have visible : c.st.opaqueTys.contains owner = false := by
       rw [here.finalState,path.noOpaque]; rfl
     exact BodyStmt.Fields.derivedTerm (c := {c with met := mark}) skip read visible decl layout miss method

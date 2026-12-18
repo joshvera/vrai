@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 271
+# F0019 expression induction, #440 checkpoint 272
 
 ## Accepted interface change, derived field arity
 
@@ -335,6 +335,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 272, second receiver scan at a field visit
+
+`ScanTrace.resolvedField` retains the projection from the actual
+scanner context to the caller at the reduced receiver budget.
+`GetterSite.retry` uses it with the selected predicate's active
+stack and empty signature table. Both scans have the same source
+lookup. The block has the singleton signature and its own recording
+key. 15 obligations remain.
 
 ### Checkpoint 271, recursive getter fuel
 
