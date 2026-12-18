@@ -2560,6 +2560,29 @@ theorem boundInAssignment {g m st err key value a b} {hist : History g m st}
   obtain ⟨k,row,x,found,val,_,_,v,hit⟩ := BoundOrigin.assignment p start types write
   exact ⟨k,row,x,v,outside.assignment found val,hit⟩
 
+open _root_.Surface BodyHistory BodyHistory.Slots in
+/-- A constant type and its assigned expression can belong to different
+files. The type visit uses the file of the declaration. -/
+theorem boundInConstantType {g m st err key value a b} {hist : History g m st}
+    (p : Phases hist) (outside : OutsideDispatch hist err)
+    (values : ConstantRows.Visits ConstantRows.checkValue b a.constOrder p.declared)
+    (write : BoundOrigin.ConstantAt ConstantRows.checkType a b a.constOrder key value) :
+    ∃ k ∈ a.constOrder, ∃ row y z ty, st.consts.get? k = some row ∧
+      Good ((ordinaryName err.unit err.span).home row.unit) row.item.ty ∧
+      (Check.tyAt (checkDepth - 1) row.item.ty).run (BoundOrigin.constantStart y k row) =
+        .ok (ty,z) ∧ BoundOrigin.Inserted key value (BoundOrigin.constantStart y k row) z := by
+  obtain ⟨k,mem,row,y,z,ty,found,decl,_,_,run,hit⟩ := BoundOrigin.constantType p values write
+  exact ⟨k,mem,row,y,z,ty,found,outside.declaration decl,run,hit⟩
+
+open _root_.Surface in
+/-- Reusing a cached constant type never creates a new endpoint. -/
+theorem cachedConstantBound {s t : Check.St} {k key value d pos ty cached}
+    (found : s.constTys.get? k = some cached)
+    (run : (Check.constTyAt (d+1) k pos).run s = .ok (ty,t)) :
+    ¬ BoundOrigin.Inserted key value s t := by
+  intro hit
+  exact nomatch (hit.constTy run).1.symm.trans found
+
 open _root_.Surface in
 /-- Recover a constant assignment from a path in the receiver of a
 method. The resolution and expression can have distinct source spans. -/
@@ -2876,6 +2899,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``BoundOrigin.afterSetup, ``BoundOrigin.stored, ``BoundOrigin.assignment,
     ``BoundOrigin.late, ``BoundDispatch.source, ``lateBoundBody,
     ``sharedBoundBeforeModel, ``boundInAssignment,
+    ``BoundOrigin.Inserted.declaration, ``BoundOrigin.Inserted.constTy,
+    ``BoundOrigin.Inserted.constant, ``BoundOrigin.constantType,
+    ``boundInConstantType, ``cachedConstantBound,
     ``BodyHistory.Index.PatternSlots.refl, ``BodyHistory.Index.PatternSlots.trans,
     ``NamedDispatch.BinderPath.Present.resolve, ``NamedDispatch.BinderPath.Present.patternOnly,
     ``earlierPattern, ``EndpointValue.patternEntry, ``checkedEndpointBinders,

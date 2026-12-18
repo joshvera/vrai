@@ -763,9 +763,9 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
 #eval show IO Unit from do
   -- The entry, importer and declaring file must all be different.
   let entry : File := ⟨[.use ⟨⟨[],⟨"middle",4,10⟩,⟨4,10⟩⟩,none,.path,[],⟨0,11⟩⟩]⟩
-  let leaf : File := ⟨[.const ⟨⟨"K",2,3⟩,natName,none,⟨0,11⟩⟩]⟩
   let ref : Expr := .mk (.path ⟨[⟨"P",42,43⟩],⟨42,43⟩⟩) ⟨41,44⟩
-  let setup := fun (name : String) => do
+  let setupWith := fun (ty : TypeExpr) (name : String) => do
+    let leaf : File := ⟨[.const ⟨⟨"K",2,3⟩,ty,none,⟨0,11⟩⟩]⟩
     let binding := Given.const ⟨name,36,37⟩ ref ⟨30,45⟩
     let middle : File := ⟨[
       .const ⟨⟨"P",2,3⟩,natName,some (.mk (.int 7) ⟨14,15⟩),⟨0,16⟩⟩,
@@ -774,6 +774,25 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
       ⟨"middle.spock",some "middle",middle⟩,⟨"leaf.spock",some "leaf",leaf⟩]⟩
     let units ← Check.mkUnits entry g
     ConstantRows.headers.run (BodyEntry.recordingStart {emptyContext.st with units})
+  let interval := TypeExpr.mk (.range (.mk (.int 0) ⟨5,6⟩) (.mk (.int 9) ⟨9,10⟩) true) ⟨5,10⟩
+  let .ok (_,initial) := setupWith interval "K"
+    | throw <| IO.userError "missing imported constant with range type"
+  let caller := {initial with
+    within := some "G<Bool>::f", inMono := true, tySubst := [("T",.bool)], selfTy? := some .bool}
+  let .ok (.range lo hi,typed) :=
+      (Check.constTy "middle::leaf::K" ⟨60,75⟩).run caller
+    | throw <| IO.userError "lazy imported constant type did not resolve"
+  for (key,site) in [(lo,5),(hi,9)] do
+    let some (e,2,false) := typed.boundExprs.get? key
+      | throw <| IO.userError "endpoint not recorded in the leaf declaration unit"
+    let some ⟨_,"",[],none⟩ := typed.boundNames.get? key
+      | throw <| IO.userError "endpoint inherited the caller's specialization"
+    unless e.sp.lo == site && e.sp.hi == site+1 &&
+        (typed.tyAt.get? (2,site,site+1)).isSome &&
+        [0,1].all (fun u => (typed.tyAt.get? (u,site,site+1)).isNone) do
+      throw <| IO.userError "range endpoint recorded in the caller or assignment file"
+  IO.println "Checked lazy constant range endpoints in the declaring unit under a specialized caller"
+  let setup := setupWith natName
   let .ok (_,ready) := setup "K" | throw <| IO.userError "imported constant was not installed"
   let some row := ready.consts.get? "middle::leaf::K" | throw <| IO.userError "missing imported K"
   let .ok ([],done) := Check.defineConsts.run ready
@@ -3626,6 +3645,7 @@ end Bindings
     ``ConstantRows.Visit.location, ``ConstantRows.Visit.sourceRoom,
     ``ConstantRows.Visit.sourceRoomAt, ``ConstantRows.Assignment.roomAt, ``ConstantRows.separateAt,
     ``ConstantRows.Visit.resolutionApart, ``PathVisit.Form.resolutionCost, ``ConstantRows.Visit.pathApart,
+    ``ConstantRows.scheduleWithRows, ``ConstantRows.scheduledRows, ``ConstantRows.declarationItem,
     ``ConstantRows.scheduleWithOrigins, ``ConstantRows.scheduledSources, ``ConstantRows.origin,
     ``ConstantRows.schedule, ``ConstantRows.install, ``ConstantRows.declared,
     ``ConstantRows.scheduled, ``ConstantRows.definition, ``ConstantRows.assignment, ``ConstantRows.checked, ``ConstantRows.value,

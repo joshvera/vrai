@@ -105,7 +105,18 @@ def Sourced (s : St) (key : String) (d : ConstDef) :=
 
 def Sources (s a : St) := ∀ k d, a.consts.get? k = some d → Sourced s k d
 
-private def Filled (s : St) (defs : Array (String × ConstDef)) := ∀ p ∈ defs, Sourced s p.1 p.2
+/-- The type is always read in the declaring file, even when the
+assignment comes from a model or an importing unit. -/
+def DeclaredIn (src : BodyLimits.Cache.Source) (key : String) (d : ConstDef) :=
+  d.unit < src.units.size ∧ d.item ∈ Check.constItems src.units[d.unit]!.file ∧
+    key = src.units[d.unit]!.pre ++ d.item.name.text
+
+def InstalledRows (s a : St) := ∀ k d, a.consts.get? k = some d →
+  s.consts.get? k = some d ∨
+    Sourced s k d ∧ DeclaredIn (BodyLimits.Cache.source s) k d
+
+private def Filled (s : St) (defs : Array (String × ConstDef)) := ∀ p ∈ defs,
+  Sourced s p.1 p.2 ∧ DeclaredIn (BodyLimits.Cache.source s) p.1 p.2
 
 def Assigned (s : St) := ∀ k d, s.consts.get? k = some d → d.value.isSome = true
 
@@ -115,9 +126,9 @@ def Scheduled (s : St) := ∀ k d, s.consts.get? k = some d → k ∈ s.constOrd
 set_option maxHeartbeats 1800000 in
 /-- The assignment and dependency loops never change the table. The
 final loop inserts only indices drawn from the collected definitions. -/
-theorem scheduleWithOrigins (h : (Check.declareConsts false).run s = .ok ((),t)) :
+theorem scheduleWithRows (h : (Check.declareConsts false).run s = .ok ((),t)) :
     t = {s with consts := t.consts, constOrder := t.constOrder} ∧
-      (Assigned s → Assigned t) ∧ (Scheduled s → Scheduled t) ∧ (Sources s s → Sources s t) := by
+      (Assigned s → Assigned t) ∧ (Scheduled s → Scheduled t) ∧ InstalledRows s t := by
   unfold Check.declareConsts at h
   rw [StateT.run_bind,StateT.run_get,pure_bind] at h
   obtain ⟨given,a,inputs,h⟩ := bindRun h
@@ -187,7 +198,7 @@ theorem scheduleWithOrigins (h : (Check.declareConsts false).run s = .ok ((),t))
         intro p mem
         rcases Array.mem_push.mp mem with prev | rfl
         · exact good.2 _ prev
-        · refine ⟨_,rfl,?_⟩
+        · refine ⟨⟨_,rfl,?_⟩,valid,decl,rfl⟩
           first
           | exact Origin.inline valid decl (by assumption)
           | exact parent
@@ -264,8 +275,8 @@ theorem scheduleWithOrigins (h : (Check.declareConsts false).run s = .ok ((),t))
   refine loop inserted (fun _ state =>
     state = {s with consts := state.consts, constOrder := state.constOrder} ∧
       (Assigned s → Assigned state) ∧ (Scheduled s → Scheduled state) ∧
-      (Sources s s → Sources s state)) ?_ ?_
-  · rw [collected.2]; exact ⟨rfl,id,id,id⟩
+      InstalledRows s state) ?_ ?_
+  · rw [collected.2]; exact ⟨rfl,id,id,fun _ _ hit => .inl hit⟩
   intro i mem _ a prev y u save
   have lt := indices i (by simpa using mem)
   dsimp only at save
@@ -279,7 +290,7 @@ theorem scheduleWithOrigins (h : (Check.declareConsts false).run s = .ok ((),t))
     simp only [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert] at hit
     split at hit
     · cases hit
-      obtain ⟨x,val,_⟩ := collected.1 _ (Array.getElem_mem lt)
+      obtain ⟨x,val,_⟩ := (collected.1 _ (Array.getElem_mem lt)).1
       rw [val]; rfl
     · exact prev.2.1 valid k row hit
   · intro valid k row hit
@@ -289,14 +300,23 @@ theorem scheduleWithOrigins (h : (Check.declareConsts false).run s = .ok ((),t))
     · rename_i eq
       exact .inr (List.mem_singleton.mpr (eq_of_beq eq).symm)
     · exact .inl (prev.2.2.1 valid k row hit)
-  · intro valid k row hit
+  · intro k row hit
     simp only [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert] at hit
     split at hit
     · rename_i eq
       cases hit
+      right
       rw [← eq_of_beq eq]
       exact collected.1 _ (Array.getElem_mem lt)
-    · exact prev.2.2.2 valid k row hit
+    · exact prev.2.2.2 k row hit
+
+theorem scheduleWithOrigins (h : (Check.declareConsts false).run s = .ok ((),t)) :
+    t = {s with consts := t.consts, constOrder := t.constOrder} ∧
+      (Assigned s → Assigned t) ∧ (Scheduled s → Scheduled t) ∧ (Sources s s → Sources s t) := by
+  obtain ⟨frame,assigned,listed,rows⟩ := scheduleWithRows h
+  refine ⟨frame,assigned,listed,?_⟩
+  intro prior k d hit
+  exact (rows k d hit).elim (prior k d) And.left
 
 theorem schedule (h : (Check.declareConsts false).run s = .ok ((),t)) :
     t = {s with consts := t.consts, constOrder := t.constOrder} ∧

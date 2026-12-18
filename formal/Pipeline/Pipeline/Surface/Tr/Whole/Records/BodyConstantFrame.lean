@@ -24,8 +24,9 @@ def headers : Check.M Unit := do
 /-- The declaration loop installs each constant together with its key.
 Specializations during header resolution may extend the callable table,
 but cannot remove a constant or drop a key from the assignment loop. -/
-theorem scheduledSources {j} (run : headers.run (BodyEntry.recordingStart st) = .ok ((),j)) :
-    Assigned j ∧ Scheduled j ∧ Sources st j := by
+theorem scheduledRows {j} (run : headers.run (BodyEntry.recordingStart st) = .ok ((),j)) :
+    Assigned j ∧ Scheduled j ∧ ∀ k d, j.consts.get? k = some d →
+      Sourced st k d ∧ DeclaredIn (BodyLimits.Cache.source st) k d := by
   unfold headers at run
   obtain ⟨_,a,types,h⟩ := bindRun run
   obtain ⟨⟨⟩,b,consts,h⟩ := bindRun h
@@ -34,22 +35,31 @@ theorem scheduledSources {j} (run : headers.run (BodyEntry.recordingStart st) = 
   obtain ⟨⟨⟩,e,calls,h⟩ := bindRun h
   obtain ⟨_,f,derived,specs⟩ := bindRun h
   have init := Safe.declareTypes _ (.refl _) types
-  have before : Assigned a ∧ Scheduled a ∧ Sources a a := by
-    unfold Assigned Scheduled Sources
+  have before : Assigned a ∧ Scheduled a := by
+    unfold Assigned Scheduled
     rw [init.constants]
     simp [BodyEntry.recordingStart]
   have pre := (Safe.checkGivens.progress givens).trans (Safe.defineTypes _ (.refl _) defs)
   have post : Progress true e j :=
     (Safe.declareDerived.progress derived).trans (Safe.declareSpecs.progress specs)
   have same := ((declare calls).after post).plan.trans pre.plan
-  obtain ⟨_,assigned,listed,sourced⟩ := scheduleWithOrigins consts
-  have origins := sourced before.2.2
-  unfold Sources Sourced at origins
-  rw [show BodyLimits.Cache.source a = BodyLimits.Cache.source st from init.input] at origins
-  unfold Assigned Scheduled Sources
+  obtain ⟨_,assigned,listed,rows⟩ := scheduleWithRows consts
+  unfold Assigned Scheduled
   rw [show j.consts = b.consts from congrArg Prod.fst same,
     show j.constOrder = b.constOrder from congrArg Prod.snd same]
-  exact ⟨assigned before.1,listed before.2.1,origins⟩
+  refine ⟨assigned before.1,listed before.2,?_⟩
+  intro k d hit
+  rcases rows k d hit with old | source
+  · rw [init.constants] at old
+    simp [BodyEntry.recordingStart] at old
+  unfold Sourced at source
+  rw [show BodyLimits.Cache.source a = BodyLimits.Cache.source st from init.input] at source
+  exact source
+
+theorem scheduledSources {j} (run : headers.run (BodyEntry.recordingStart st) = .ok ((),j)) :
+    Assigned j ∧ Scheduled j ∧ Sources st j := by
+  obtain ⟨assigned,listed,rows⟩ := scheduledRows run
+  exact ⟨assigned,listed,fun k d hit => (rows k d hit).1⟩
 
 theorem scheduled {j} (run : headers.run (BodyEntry.recordingStart st) = .ok ((),j)) :
     Assigned j ∧ Scheduled j := by
@@ -67,6 +77,19 @@ theorem definition {w : History g m st} (p : Phases w) :
   rw [recordingStartOfStable (w := w) (resolvedInputStability w),split] at setup
   obtain ⟨⟨⟩,j,start,finish⟩ := bindRun setup
   exact ⟨j,start,finish,(Safe.defineConsts.progress finish).during.trans (intervals p).total⟩
+
+/-- The constant's type expression comes from the declared item,
+including for a value supplied in a different source unit. -/
+theorem declarationItem {w : History g m st} (p : Phases w) {k row}
+    (found : st.consts.get? k = some row) :
+    row.unit < st.units.size ∧ Item.const row.item ∈ st.units[row.unit]!.file.items ∧
+      k = st.units[row.unit]!.pre ++ row.item.name.text := by
+  obtain ⟨j,start,_,later⟩ := definition p
+  rw [later.constants] at found
+  obtain ⟨valid,decl,name⟩ := ((scheduledRows start).2.2 k row found).2
+  obtain ⟨i,mem,eq⟩ := List.mem_filterMap.mp decl
+  cases i <;> cases eq
+  exact ⟨valid,mem,name⟩
 
 /-- The final lookup still denotes the source value in its assignment
 unit, even after both queue drains and model lowering. -/
