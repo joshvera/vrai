@@ -1969,6 +1969,15 @@ The member or path lookup is clear at the exact resolution span.
 The remaining contradiction concerns the value checker’s writes and
 intrinsic cases for those three call forms.
 
+## Checkpoint 138
+
+`ValueDispatch.generic` follows the successful generic call through
+type instantiation and argument checking. A constructor records a
+different resolution. For a function, the actual signature read survives
+to the final table by `CallFrame.read` and the selected declaration log’s
+uniqueness. The control exercises the write at the path span with a
+separate callee span and an explicitly empty argument list.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

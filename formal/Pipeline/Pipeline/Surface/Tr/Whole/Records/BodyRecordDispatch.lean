@@ -1,0 +1,85 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordNegative
+import Pipeline.Surface.Tr.Whole.Records.BodyGenericCall
+
+/-! F0019, #440. Compare value-call resolutions after negative action
+probes with the action signature selected by the target. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
+open _root_.Surface TypedTLA
+open _root_.Surface.Check (St M V Res)
+open BodyHistory BodyHistory.Pass
+open BodyLimits (ScanCx resolved)
+open BodyLayout BodyLayout.StatementSlot BodyLayout.PathVisit
+
+namespace ValueDispatch
+
+variable {st : St} {key : String} {sp : Span}
+
+/-- Track the actual note, with the lookup that justified it transported
+to the selected table. The caller may extend the table after the note. -/
+def Writes (st : St) (key : String) (sp : Span) (f : M V) : Prop :=
+  ∀ {b v z}, f.run b = .ok (v,z) → During z st →
+    ∃ a r, Progress true b a ∧ r ≠ .fn key ∧ (Check.noteRes sp r).run a = .ok ((),z)
+
+private theorem before {α} {f : M α} {k : α → M V} (safe : Pass.Safe f)
+    (rest : ∀ x, Writes st key sp (k x)) : Writes st key sp (f >>= k) := by
+  intro b v z run later
+  obtain ⟨x,_,left,right⟩ := bindRun run
+  obtain ⟨_,_,pre,hit⟩ := rest x right later
+  exact ⟨_,_,(safe.progress left).trans pre,hit⟩
+
+private theorem found {r : Res} {v : V} (hit : r ≠ .fn key) :
+    Writes st key sp (Check.noteRes sp r >>= fun _ => pure v) := by
+  intro b v z run _
+  obtain ⟨_,_,note,done⟩ := bindRun run
+  cases done
+  exact ⟨_,_,.refl _,hit,note⟩
+
+private theorem reading {k : St → M V}
+    (rest : ∀ x, CallFrame x st → Writes st key sp (k x))
+    (safe : ∀ x, Pass.Safe (k x)) :
+    Writes st key sp (get >>= k) := by
+  intro b v z run later
+  obtain ⟨x,_,read,body⟩ := bindRun run
+  cases read
+  exact rest _ (((safe _).progress (b := true) body).during.calls.trans later.calls) body later
+
+private theorem distinct {a : St} {ps t qs u k}
+    (frame : CallFrame a st) (unique : st.callableOrder.Nodup)
+    (action : st.callables.get? key = some (.action ps t))
+    (pureCall : a.callables.get? k = some (.fn qs u)) :
+    Res.fn k ≠ .fn key := by
+  intro eq
+  cases eq
+  have preserved := frame.read unique pureCall
+  rw [action] at preserved
+  cases preserved
+
+end ValueDispatch
+
+open ValueDispatch
+variable {st : St} {key : String} {s : Span} {d : Nat}
+  {p : _root_.Surface.Path} {ts : List TypeExpr} {mem : Ident} {args : List Arg}
+
+set_option maxHeartbeats 500000 in
+theorem ValueDispatch.generic {w loc ps t}
+    (unique : st.callableOrder.Nodup)
+    (action : st.callables.get? key = some (.action ps t)) :
+    Writes st key p.span
+      (Check.callExprAt (d+1) (.mk (.genericPath p ts (some mem)) loc) args w s) := by
+  rw [Check.callExprAt.eq_def]
+  dsimp only [_root_.Surface.Expr.k,_root_.Surface.Expr.sp]
+  have _ih := Pass.step d
+  repeat' first
+    | solve | intro b v z h; contradiction
+    | with_reducible apply found
+      first | (intro eq; cases eq; done) | (apply distinct _ unique action <;> assumption)
+    | with_reducible apply reading
+      case safe => intro; checker_effect
+      intro x frame
+    | with_reducible apply before
+      · checker_effect
+      intro x
+    | split
+  done
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

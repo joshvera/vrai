@@ -33,6 +33,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordTupleScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocals
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordGuardLocals
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordNegative
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPathScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOwner
@@ -679,6 +680,19 @@ example {c : Cx} {q ts member loc args s key recv actual fn unit ps t}
   obtain ⟨_,_,site,read⟩ := boundRead called sig
   cases site
   exact read
+
+-- Even a nullary generic constructor or function must record a
+-- resolution distinct from the selected action.
+example {st b z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {key ps t d q ts mem loc w s v}
+    (selected : BodyLimits.roots st = .ok rs)
+    (action : st.callables.get? key = some (.action ps t))
+    (run : (Check.callExprAt (d+1) (.mk (.genericPath q ts (some mem)) loc) [] w s).run b =
+      .ok (v,z)) (later : BodyHistory.Pass.During z st) :
+    ∃ a r, r ≠ Check.Res.fn key ∧ (Check.noteRes q.span r).run a = .ok ((),z) := by
+  have unique := BodyHistory.Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+  obtain ⟨a,r,_,ne,note⟩ := ValueDispatch.generic unique.order action run later
+  exact ⟨a,r,ne,note⟩
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -2414,6 +2428,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``actionReceiverScan, ``negativeReceiverType,
     ``choiceLocal, ``notDrawn, ``LocalConflict.bound,
     ``boundRead, ``LocalConflict.dispatch,
+    ``ValueDispatch.generic,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
