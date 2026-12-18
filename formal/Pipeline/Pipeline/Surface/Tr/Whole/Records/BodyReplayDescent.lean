@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyActionIf
+import Pipeline.Surface.Tr.Whole.Records.BodyActionMatch
 import Pipeline.Surface.Tr.Whole.Records.BodyCalleeDescent
 
 /-! F0019, #440. Descend through any number of repeated expression
@@ -337,9 +337,8 @@ theorem ActionBlock.follow {w : History g m c.st} {idx q block}
         plan need rest gap bad)
     | tail => exact .inr ⟨_,_,_,Nat.lt_succ_self _,ok.returned,rest⟩
 
-/-- Only these three controls need further checker inversions. -/
+/-- Only these two controls need further checker inversions. -/
 inductive ActionRest : ExprKind → Prop where
-  | matching : ActionRest (.match_ x arms)
   | random : ActionRest (.random name x b)
   | choice : ActionRest (.any bs body)
 
@@ -401,7 +400,24 @@ theorem ActionFlow.descend {w : History g m c.st} {idx q}
       case if_ => exact False.elim other
       case call => exact False.elim (call ⟨_,_,_,.function⟩)
       case method => exact False.elim (call ⟨_,_,_,.method⟩)
-      case match_ => exact .inl (.control caller key slot .matching lt path)
+      case match_ =>
+        cases path with
+        | here => exact False.elim (slot.scrutinee.2 gap)
+        | down edge tail =>
+          cases edge with
+          | call dispatch =>
+            cases dispatch with
+            | value form | inline form => cases form
+          | returned plain => contradiction
+          | control child =>
+            cases child with
+            | scrutinee =>
+              exact .inr (slot.scrutinee.1.afterCalls hc selected caller rfl key
+                (Nat.le_of_succ_le (Nat.le_of_lt lt)) tail gap bad)
+            | selected _ edge =>
+              obtain ⟨_,_,hit⟩ := edge.source
+              exact ih _ (Nat.lt_succ_self _) (slot.arm hit).flow
+                (Nat.lt_trans (Nat.lt_succ_self _) lt) tail
       case random => exact .inl (.control caller key slot .random lt path)
       case any => exact .inl (.control caller key slot .choice lt path)
       case block =>

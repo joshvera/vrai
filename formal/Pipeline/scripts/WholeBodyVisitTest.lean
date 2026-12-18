@@ -1630,6 +1630,21 @@ Its two operand resolutions must survive the later empty-set check. -/
     let broken := { cx with st := { st with tyAt := st.tyAt.erase (0,19,21) } }
     let .error ⟨.missingRecord,0,_,⟨19,21⟩,_⟩ := visit 48 broken 96 (.value root)
       | throw <| IO.userError "scanner missed the deleted first arm type"
+  let .ok ((),post) := (Check.stepAt 64 root (.set .bool)).run start
+    | throw <| IO.userError "action match with a binding arm did not check"
+  let cx := { emptyContext with st := post }
+  let .ok () := visit 48 cx 96 (.action root)
+    | throw <| IO.userError "scanner rejected the recorded action match"
+  for off in [6,29,34] do
+    let broken := { cx with st := { post with resAt := post.resAt.erase (0,off,off+1) } }
+    let .error ⟨.missingRecord,0,_,pos,_⟩ := visit 48 broken 96 (.action root)
+      | throw <| IO.userError "scanner missed a deleted action match resolution"
+    unless pos == Span.mk off (off+1) do
+      throw <| IO.userError "action match lost the selected child location"
+  let broken := { cx with st := { post with tyAt := post.tyAt.erase (0,19,21) } }
+  let .error ⟨.missingRecord,0,_,⟨19,21⟩,_⟩ := visit 48 broken 96 (.action root)
+    | throw <| IO.userError "scanner missed the deleted first action arm type"
+  IO.println "Checked action match scrutinee, binding arm and earlier empty set"
   IO.println "Checked scoped match recordings through sibling inference and coverage"
 
 #eval show IO Unit from do
@@ -3720,6 +3735,12 @@ end Bindings
     ``ActionChain.flow,
     ``ActionSlot.flow,
     ``ActionFlow.descend,
+    ``ActionArms.ordered,
+    ``ActionArms.Rows.progress,
+    ``ActionArms.Rows.safe,
+    ``ActionArms.Rows.select,
+    ``ActionSlot.scrutinee,
+    ``ActionSlot.arm,
     ``Conditions.schedule, ``Conditions.countCost, ``Conditions.countPositive,
     ``Conditions.countRoom, ``Conditions.Chain.cost, ``Conditions.Visits.progress,
     ``Conditions.Visits.indices, ``Conditions.Visits.safe, ``Conditions.Visits.select,

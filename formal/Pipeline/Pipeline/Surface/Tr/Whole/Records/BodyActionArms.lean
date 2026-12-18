@@ -29,24 +29,42 @@ def Visit (c : BodyLimits.ScanCx) (d : Nat) (t state : Check.Ty) (q : Pattern) (
     Index.State (Index.extent u) u ∧ Good (Index.extent u) state ∧
     u.cur = c.unit ∧ Tables w c.st
 
-private theorem trace (run : (arms d t state xs acc).run b = .ok (out,z))
-    (safe : Index.State (Index.extent b) b)
-    (ty : Good (Index.extent b) t) (ret : Good (Index.extent b) state)
-    (unit : b.cur = c.unit) (later : Tables z c.st) :
-    Tables b c.st ∧ ∀ q e site, Arm.mk q e site ∈ xs → Visit c d t state q e := by
+/-- Unlike a value match, an action checks every row in source order.
+Keep the states on both sides of each scoped stepBranchAt. -/
+inductive Rows (d : Nat) (t state : Check.Ty) : St → List Arm → St → Prop where
+  | nil {u : St} : Rows d t state u [] u
+  | cons {a u v w h z : St} {q e sp ip rest}
+      (enter : Check.enter.run a = .ok ((),u))
+      (pat : (Check.patternAt d q t none).run u = .ok (ip,v))
+      (body : (Check.stepBranchAt d e state).run v = .ok ((),w))
+      (leave : Check.leave.run w = .ok ((),h))
+      (tail : Rows d t state h rest z) : Rows d t state a (.mk q e sp :: rest) z
+
+private theorem rows (run : (arms d t state xs acc).run b = .ok (out,z)) :
+    Rows d t state b xs z := by
   induction xs generalizing b acc with
-  | nil => cases run; exact ⟨later,by intro _ _ _ mem; contradiction⟩
-  | cons a xs ih =>
-    obtain ⟨q,e,sp⟩ := a
+  | nil => cases run; exact .nil
+  | cons row xs ih =>
+    obtain ⟨q,e,sp⟩ := row
     unfold arms at run
     rw [List.forIn_cons] at run
     obtain ⟨_,_,head,tail⟩ := bindRun run
     obtain ⟨_,_,localRun,last⟩ := bindRun head
     cases last
-    obtain ⟨first,w,en,check,ex⟩ := scopeRun localRun
-    obtain ⟨v,u,pat,rest⟩ := bindRun check
+    obtain ⟨_,_,en,check,ex⟩ := scopeRun localRun
+    obtain ⟨_,_,pat,rest⟩ := bindRun check
     obtain ⟨_,_,body,last⟩ := bindRun rest
     cases last
+    exact .cons en pat body ex (ih tail)
+
+private theorem trace (run : Rows d t state b xs z)
+    (safe : Index.State (Index.extent b) b)
+    (ty : Good (Index.extent b) t) (ret : Good (Index.extent b) state)
+    (unit : b.cur = c.unit) (later : Tables z c.st) :
+    Tables b c.st ∧ ∀ q e site, Arm.mk q e site ∈ xs → Visit c d t state q e := by
+  induction run with
+  | nil => exact ⟨later,by intro _ _ _ mem; contradiction⟩
+  | cons en pat body ex _ ih =>
     have entry := Pass.Safe.enter.progress (b := true) en
     have test := ((Pass.step d).patternAt _ _ _).progress (b := true) pat
     have branch := ((Pass.step d).stepBranchAt _ _).progress (b := true) body
@@ -60,9 +78,9 @@ private theorem trace (run : (arms d t state xs acc).run b = .ok (out,z))
     obtain ⟨l₄,s₄,_⟩ := Index.Safe.leave (Index.Extent.refl _) s₃ ex
     have home := entry.cur.trans unit
     have localUnit := test.cur.trans home
-    obtain ⟨after,more⟩ := ih tail s₄
+    obtain ⟨after,more⟩ := ih s₄
       (Bound.more l₄ (Bound.more l₃ (Bound.more l₂ field))) (Bound.more l₄ (Bound.more l₃ dest))
-      (finish.cur.trans (branch.cur.trans localUnit))
+      (finish.cur.trans (branch.cur.trans localUnit)) later
     have post := (finish.tables rfl).trans after
     have checked := (branch.tables rfl).trans post
     refine ⟨(entry.tables rfl).trans ((test.tables rfl).trans checked),?_⟩
@@ -75,19 +93,25 @@ private theorem trace (run : (arms d t state xs acc).run b = .ok (out,z))
 
 variable {x : Expr} {s : Span}
 
+theorem ordered (run : (Check.stepAt (d+1) (.mk (.match_ x xs) s) state).run b = .ok ((),z)) :
+    ∃ v u a pats, (Check.exprAt d x none).run b = .ok (v,u) ∧ Rows d v.ty state u xs a ∧
+      (Check.exhaustive v.ty pats s).run a = .ok ((),z) := by
+  rw [Check.stepAt.eq_def] at run
+  dsimp only at run
+  obtain ⟨v,u,expr,rest⟩ := bindRun run
+  obtain ⟨pats,a,loop,finish⟩ := bindRun rest
+  exact ⟨v,u,a,pats,expr,rows (acc := []) loop,finish⟩
+
 theorem checked (run : (Check.stepAt (d+1) (.mk (.match_ x xs) s) state).run b = .ok ((),z))
     (safe : Index.State (Index.extent b) b) (ret : Good (Index.extent b) state)
     (unit : b.cur = c.unit) (later : Tables z c.st) :
     ∃ v u, (Check.exprAt d x none).run b = .ok (v,u) ∧ Tables u c.st ∧
       ∀ q e site, Arm.mk q e site ∈ xs → Visit c d v.ty state q e := by
-  rw [Check.stepAt.eq_def] at run
-  dsimp only at run
-  obtain ⟨v,u,expr,rest⟩ := bindRun run
-  obtain ⟨pats,w,loop,done⟩ := bindRun rest
+  obtain ⟨v,u,_,_,expr,loop,done⟩ := ordered run
   have last := (Pass.Safe.exhaustive _ _ _).tables done
   obtain ⟨le,mid,val⟩ := (Index.step d).exprAt _ none Good.none (Index.Extent.refl _) safe expr
   have start := (((Pass.step d).exprAt _ _).progress (b := true) expr).cur.trans unit
-  exact ⟨v,u,expr,trace (xs := xs) (acc := []) loop mid (Good.val val) (Bound.more le ret)
+  exact ⟨v,u,expr,trace loop mid (Good.val val) (Bound.more le ret)
     start (last.trans later)⟩
 
 /-- After a successful action match check, any missing-record failure
