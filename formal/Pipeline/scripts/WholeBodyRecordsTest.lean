@@ -2739,6 +2739,26 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
       [.mk (.mk (.bool true) pos) left pos,.mk (.mk .wild pos) right pos]) s) τ :=
   here.converted selected trivial hit (laws.matchTerm selected here (.marked hit) rfl fits scan go)
 
+-- The flat probe chooses one payload field. Its local scope is the
+-- installed fieldLets context, including the source name.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e xs s w raw mid result after fuel Γ τ k v u cs pts env ctor p rest body name}
+    {c : Cx} (ts : List Ty) (pv : Var)
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (fits : k+2 ≤ fuel)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (table : c.ctorInfo v.ty = .ok cs) (flat : flatNames c v.ty xs = true)
+    (path : ValueChain c k xs Γ (cs.zip pts) env ((ctor,p)::rest))
+    (hit : ctorArm ctor.1 (ctor.2.map c.patternField) k xs = .ok ([(0,name)],body)) :
+    ∃ m hint y z, (Check.exprAt d body hint).run m = .ok (y,z) ∧
+      ReflectsLocals m (fieldLets (Φ := Φ) c ts pv [(0,name)]).2 := by
+  obtain ⟨_,_,_,m,hint,_,_,_,row,_,_,back⟩ :=
+    path.payloadRow (mark := c.met) selected here rfl fits expr table flat hit
+  obtain ⟨y,z,run,_⟩ := row.body
+  exact ⟨m,hint,y,z,run,back⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4399,6 +4419,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``QueueAt.route,
     ``QueueAt.orderedRow,
     ``ScanCases.matchTerm,
+    ``ValueChain.payloadRow,
     ``ScanCases.translate, ``ScanCases.atValue, ``ScanCases.atMatch,
     ``fieldRun, ``fieldValue, ``scannedField,
     ``fieldResolution,

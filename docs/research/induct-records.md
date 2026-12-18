@@ -3031,6 +3031,14 @@ context. Nonliteral arm bodies and general payload induction remain
 open in `ScanCases.arms`. The control uses a conditional first head
 and a wildcard fallback.
 
+## Checkpoint 296
+
+Ordered and flat arms now share the same scrutinee schedule and
+indices from `matchIndices`. `ValueChain.payloadRow` gets constructor
+membership from the remaining chain, then uses `selectedFlat` to
+recover the checked row, writes, exports and reverse visibility. Its
+control reads the body under the context produced by one field let.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
