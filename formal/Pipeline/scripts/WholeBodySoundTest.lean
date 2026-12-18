@@ -1557,6 +1557,13 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     unless tag == (if localD then .inl (.bool false) else .inr (.bool false)) do
       throw <| IO.userError "action shorthand selected the wrong source"
   IO.println "Checked an action let with a free tag and a shadowing shorthand local"
+  let computedFlag : SExpr := .mk (.unary .not (.mk (.bool false) ⟨2298,2303⟩)) ⟨2297,2303⟩
+  let mixed := choice "B" [(⟨"D",2287,2288⟩,none),(⟨"a",2295,2296⟩,some computedFlag)]
+  checkTyped mixed none (.inr (.pair (.inr (.bool false)) (.bool true))) (start := shortChoice)
+  let wrong := choice "B" [(⟨"D",2287,2288⟩,none),(⟨"a",2295,2296⟩,some (read "D" ⟨2297,2298⟩))]
+  let .error _ := (Check.exprAt 32 wrong none).run shortChoice
+    | throw <| IO.userError "explicit field accepted the shorthand field's type"
+  IO.println "Checked a computed explicit field after a shorthand in source order"
   let swap := _root_.Surface.Pattern.mk (.named ctorPath
     [(⟨"p",1803,1804⟩,none),(⟨"flag",1806,1810⟩,none)] false) ⟨1800,1811⟩
   let rows := [_root_.Surface.Arm.mk swap (read "p" ⟨1816,1817⟩) ⟨1800,1817⟩]
@@ -1806,6 +1813,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Braces.namedRead, ``BodyStmt.Braces.namedTerm,
   ``BodyStmt.Braces.rowSources,
   ``BodyStmt.Braces.Short.sources, ``BodyStmt.Braces.Short.actionLocals,
+  ``BodyStmt.Braces.fieldValues,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

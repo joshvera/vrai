@@ -774,7 +774,14 @@ uses the state after the negative probe and the field's actual position
 in the checker run. `Short.actionLocals` excludes extra locals across
 guards and earlier bindings. The gate evaluates a nested nullary
 constructor and repeats the action let with a local shadowing that
-constructor. Recursive base and explicit field translations remain open.
+constructor.
+
+`fieldValues` uses the published names to identify the declaration
+selected by the checker. It transports the frame through the row start
+and preceding entries, then recovers the child layout from the expected
+type. The gate checks a computed Boolean after a constructor shorthand
+and rejects a tag in the Boolean field. Recursive base and explicit
+field translations remain open.
 
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays

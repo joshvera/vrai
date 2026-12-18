@@ -183,27 +183,56 @@ theorem rowSources {rs : BodyLimits.RequestRoots st} {pat ann sp xs tail u j} {e
     intro f x ty first found lay
     exact visit.shortSource selected scan route rows first found lay
 
-/-- The checker publishes distinct field names even when the owner was
-specialized. With only Boolean overrides no recursive field proof remains. -/
+/-- The selected explicit field uses its actual checker input, including
+all earlier row entries. Both name lookups pick the same declaration. -/
 def Overrides (Γ : TyEnv) (c : Cx) (k i : Nat) (a m : St) (fs : List Check.Field)
     (gs : Entries) : Prop :=
-  ¬ BooleanFields c gs → FieldValues i 999 k .empty Γ c a m fs gs
+  ¬ BooleanFields c gs → ∀ {f x e τ pre rest u val z},
+    BodyRecords.ExplicitSite i 999 k c a m fs gs f f x e →
+    c.lay f.ty = .ok τ → gs = pre ++ (x,some e)::rest →
+    RowChecks i fs a pre u → BodyExpr.Frame c.st u Γ c →
+    (Check.exprAt i e (some f.ty)).run u = .ok (val,z) →
+    RowChecks i fs z rest m → lay c.st layDepth val.ty = some τ →
+    BodyRecords.PendingField .empty Γ c 999 k f f τ e
 
-theorem overrides {a m mid : St} {term : Option (Tm .empty Γ (Front.tupTy ts))}
+theorem fieldValues {a m mid : St}
+    (frame : BodyExpr.Frame st b Γ c)
+    (route : BodyRecords.FieldRoute d b p args gs w id base fs a m mid)
+    (names : (fs.map (·.name)).Nodup) (work : Overrides Γ c k d a m fs gs) :
+    FieldValues d 999 k .empty Γ c a m fs gs := by
+  by_cases bools : BooleanFields c gs
+  · exact bools.children names
+  rename_i f g x e τ
+  intro site layout
+  cases site.sameDeclaration names
+  obtain ⟨pre,rest,u,z,val,pos,earlier,run,later⟩ := site.checked
+  obtain ⟨scope,owner⟩ := earlier.scope (BodyRecords.fieldScopes d pre)
+  obtain ⟨before,same,caller⟩ := route.before
+  have effect := before.trans earlier.progress
+  have child : BodyExpr.Frame c.st u Γ c := by
+    rw [frame.finalState]
+    exact frame.transport ⟨scope.trans same,effect.cur,owner.trans caller,effect.record,effect.staticOnly⟩
+  obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr run
+  apply work bools site layout pos earlier child run later
+  rw [trace.expectedLayout]
+  rw [Cx.lay] at layout
+  split at layout <;> cases layout
+  assumption
+
+theorem overrides {a m mid endRow : St} {term : Option (Tm .empty Γ (Front.tupTy ts))}
     (scan : RecordScan 999 k c fs gs base)
     (mapped : fs.mapM (c.lay ·.ty) = .ok ts)
     (rows : RowChecks d fs a gs m)
     (finish : BodyRecords.RowFinish d id fs gs m base mid)
     (spread : term.isSome = base.isSome)
-    (scope : BodyEntry.Scope b Γ c) (names : (fs.map (·.name)).Nodup)
+    (frame : BodyExpr.Frame st b Γ c)
+    (route : BodyRecords.FieldRoute d b p args gs w id base fs a m endRow)
+    (names : (fs.map (·.name)).Nodup)
     (shorts : ShortSources b c fs gs)
     (work : Overrides Γ c k d a m fs gs) :
     Written Γ c (k+1) fs ts gs term := by
-  have values : FieldValues d 999 k .empty Γ c a m fs gs := by
-    by_cases bools : BooleanFields c gs
-    · exact bools.children names
-    · exact work bools
-  exact scan.orderedRow mapped scope rows finish spread values names shorts
+  exact scan.orderedRow mapped frame.scope rows finish spread
+    (fieldValues frame route names work) names shorts
 
 /-- Both rows start from the original checker scope. The base expression
 itself runs later, after all the written entries. -/
@@ -276,17 +305,18 @@ theorem rhsSpread {mark}
           obtain ⟨k,rfl,scan⟩ := BodyRecords.structBudget typed seen
           obtain ⟨base,fields⟩ := work last start decl rows scan kept rfl mapped
           have names := (published.record kept).names
-          have shorts : ShortSources b c fs gs :=
-            reads rfl rfl body (.record start decl (.update child)) rows scan
+          have route : BodyRecords.FieldRoute i b p args gs w id (some x) fs a m _ :=
+            .record start decl (.update child)
+          have shorts : ShortSources b c fs gs := reads rfl rfl body route rows scan
           have checked := caller.transport (BodyExpr.recordPreserves body ⟨y,child⟩)
           obtain ⟨t,term⟩ := baseTerm (k := k) checked child baseSlot (scan.2 _ rfl) intrinsic base
           obtain ⟨direct,bound⟩ := fields t term
           refine update (c := c) (.inl plain) found mappedTy kept mapped ⟨t,term,?_,?_⟩
-          · exact fun var => overrides scan mapped rows (.update child) rfl caller.scope names shorts
+          · exact fun var => overrides scan mapped rows (.update child) rfl caller route names shorts
               (direct var caller)
           · intro other bv _
             have ext := sites.extend (τ := Front.tupTy ts) caller
-            exact overrides (c := c.deeper) scan mapped rows (.update child) rfl ext.scope names
+            exact overrides (c := c.deeper) scan mapped rows (.update child) rfl ext route names
               (fun first hit lay => (shorts first hit lay).deeper) (bound other ext)
 
 /-- A named payload reads the final path write, after every field.
@@ -379,7 +409,7 @@ theorem directFields {a m mid : St}
     (route : BodyRecords.FieldRoute d b p args gs w id none fs a m mid)
     (rows : RowChecks d fs a gs m) (full : BodyRecords.CompleteRow fs gs)
     (scan : RecordScan 999 k c fs gs none)
-    (scope : BodyEntry.Scope b Γ c)
+    (frame : BodyExpr.Frame st b Γ c)
     (reads : RowSources c (d+4) b (.mk (.struct p args gs none) s) w)
     (work : Inputs Γ c k d b p args gs s w)
     (names : (fs.map (·.name)).Nodup) (mapped : fs.mapM (c.lay ·.ty) = .ok ts) :
@@ -389,7 +419,7 @@ theorem directFields {a m mid : St}
   | cons =>
     have children := work (by simp) body route rows full scan names mapped
     exact overrides (id := id) (term := none) scan mapped rows (.whole full) rfl
-      scope names (reads rfl rfl body route rows scan) children
+      frame route names (reads rfl rfl body route rows scan) children
 
 theorem rhsStruct {mark}
     (published : BodyRecords.PublishedRows c.st.types)
@@ -434,7 +464,7 @@ theorem rhsStruct {mark}
             obtain ⟨k,rfl,scan⟩ := BodyRecords.structBudget typed seen
             apply construct (c := c) (.inl plain) hit layout kept mapped
             exact directFields trace.body (.record start decl (.whole full)) rows full scan
-              frame.scope reads work (published.record kept).names mapped
+              frame reads work (published.record kept).names mapped
           · rw [kept] at table; cases table
       | @variant a t j u cs m _ start ctor ctors rows full note =>
         change t = .def_ id at ty
@@ -452,7 +482,7 @@ theorem rhsStruct {mark}
         obtain ⟨k,rfl,scan⟩ := BodyRecords.namedBudget plain hit lookup seen
         apply namedTerm (c := c) published tables.visible plain hit layout decl recorded lookup
         exact directFields trace.body (.named start ctor ctors full note) rows full scan
-          frame.scope reads work
+          frame reads work
 
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Braces
