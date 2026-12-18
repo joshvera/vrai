@@ -8,6 +8,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyQuantLookup
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantMethods
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantCalls
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantCases
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingFrame
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -943,6 +944,27 @@ theorem directAndEarlyLookup {g : Graph} {m : String} {st : Check.St}
   obtain ⟨first,second⟩ := directVisitTables p direct
   obtain ⟨ordinary,mono⟩ := earlyQueueTables p early
   simp only [Cx.wantAtRec,ordinary,mono,first,second]
+
+open BodyHistory.RecordingFrame in
+/-- The ordinary type lookup uses exactly the same recursive tuple
+traversal as the destination observer, without any literal certificates. -/
+theorem ordinaryTupleLookup {b z : Check.St} {d u : Nat} {sp outer inner : Span}
+    {w : Option Check.Ty} {v : Check.V}
+    (apart : Apart sp (.mk (.tuple [.mk .selfValue inner]) outer))
+    (run : (Check.exprAt d (.mk (.tuple [.mk .selfValue inner]) outer) w).run b = .ok (v,z)) :
+    ordinarySlot u sp z = ordinarySlot u sp b := by
+  have shape : Direct (fun _ => False) (.mk (.tuple [.mk .selfValue inner]) outer) := by
+    apply Direct.tuple
+    intro x h
+    cases List.mem_singleton.mp h
+    exact .receiver
+  have walk : Keeps (ordinaryPolicy u sp (fun _ _ => False))
+      (Check.exprAt d (.mk (.tuple [.mk .selfValue inner]) outer) w) := by
+    refine shape.keeps (sp := sp) (fun bad => False.elim bad) ?_ (.inr fun _ => apart)
+    intro a m e raw w ne eq
+    obtain ⟨_,lo,hi⟩ := (Prod.mk.inj eq).imp_right Prod.mk.inj
+    exact ne (congr (congrArg Span.mk lo) hi)
+  exact ordinaryFrame (walk run) (by intros; contradiction)
 
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
@@ -2422,6 +2444,13 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``BodyHistory.RecordingFrame.registeredBodies,
+    ``BodyHistory.RecordingFrame.frame,
+    ``BodyHistory.RecordingFrame.Keeps.bind,
+    ``BodyHistory.RecordingFrame.Keeps.attempt,
+    ``BodyHistory.RecordingFrame.complete,
+    ``BodyHistory.RecordingFrame.Direct.keeps,
+    ``BodyHistory.RecordingFrame.ordinaryFrame, ``ordinaryTupleLookup,
     ``directVisitTables, ``directAndEarlyLookup,
     ``literalQueueTables, ``earlyQueueTables, ``lateQueueTables, ``lateTreeReady, ``loweringDestination,
     ``skippedVisitTables, ``scheduledVisitTables, ``skippedMethodLookup,
