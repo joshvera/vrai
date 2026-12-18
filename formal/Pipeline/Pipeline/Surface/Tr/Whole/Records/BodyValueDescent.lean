@@ -1,10 +1,11 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyCollectionSlots
+import Pipeline.Surface.Tr.Whole.Records.BodyIfPath
 import Pipeline.Surface.Tr.Whole.Records.BodyTypedChain
 import Pipeline.Surface.Tr.Whole.Records.BodyMemberSlots
 import Pipeline.Surface.Tr.Whole.Records.BodySingleSlots
 
 /-! F0019, #440. Reduce missing-record paths through checked operands
-and match scrutinees. Keep the remaining path to the original error. -/
+and conditional branches, including match scrutinees. Keep the remaining
+path to the original error. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
 open _root_.Surface
 open _root_.Surface.Check (St)
@@ -125,10 +126,13 @@ inductive Remaining (c : ScanCx) (j : Nat) (leaf : Child) : Prop where
       (read : BodyLimits.typed c x.sp = some ty) (visit : ValueArms.Visit c d ty q body)
       (parent : ValueRecording c (.mk (.match_ x xs) s))
       (path : ChildPath k (.expected c n body) j leaf) : Remaining c j leaf
+  | block {b n k} (ok : Conditions.BlockRecording c b)
+      (path : ChildPath k (.job c n (.block false b)) j leaf) : Remaining c j leaf
   | child {i : Nat} {kind sp n} (ok : ValueRecording c (.mk kind sp))
       (different : ∀ x xs, kind ≠ .match_ x xs) (other : ¬ ValueOperands.Form kind)
       (notMember : ∀ l r, kind ≠ .binary .in_ l r)
       (notLiteral : ∀ a : CollectionLiteral, kind ≠ a.kind)
+      (notConditional : ¬ Conditions.Form kind)
       (edge : ChildEdge i (.job c n (.value (.mk kind sp))) k child)
       (path : ChildPath k child j leaf) : Remaining c j leaf
 
@@ -173,6 +177,11 @@ theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok 
     by_cases pair : Paired kind
     · obtain ⟨_,_,_,lt,child,rest⟩ := ok.paired pair path gap
       exact ih _ lt child rest
+    by_cases conditional : Conditions.Form kind
+    · obtain ⟨_,lt,hit⟩ := Conditions.reduce conditional ok path gap
+      cases hit with
+      | value child tail => exact ih _ lt child tail
+      | block body tail => exact .block body tail
     cases path with
     | here => exact .lookup ok rfl (ok.lookup hc gap bad)
     | down edge rest =>
@@ -204,7 +213,7 @@ theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok 
         obtain ⟨_,_,item,tail⟩ := CollectionLiteral.itemRecording ok entry rest gap
         exact ih _ (Nat.lt_succ_self _) item tail
       exact .child ok (fun x xs eq => branch ⟨x,xs,eq⟩) form
-        (fun l r eq => member ⟨l,r,eq⟩) (fun a eq => literal ⟨a,eq⟩) edge rest
+        (fun l r eq => member ⟨l,r,eq⟩) (fun a eq => literal ⟨a,eq⟩) conditional edge rest
 
 end ValueRecording
 
