@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 75
+# F0019 expression induction, #440 checkpoint 76
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,27 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 76, queued methods omitted from direct headers
+
+`omittedFallback` handles a source function whose return type is
+outside the checker's formula class and which does not occur in
+the direct headers. Its body accounts for the one allowed occurrence.
+Removing that function strictly decreases the occurrence count, so
+direct checks spend zero at the chosen span. The ordinary address
+starts empty, and the complete visit history preserves it. The proof
+uses a label outside the queue to track that address. It makes no
+assumption about the names chosen for actual instances.
+
+`QueuedOverlap` records the remaining possibilities with a witness
+from the checker history. The queued source has formula return syntax
+or also appears among the direct headers. The proof does not assume
+that the checker rules out either possibility. The four-operand
+control now covers a queued visit when neither applies.
+
+The 21 named obligations still include `flatArithmeticRecording`.
+It needs ordinary fallback exclusion in those remaining cases and
+a type for any recorded coercion.
 
 ### Checkpoint 75, ordinary fallback for synthetic declarations
 

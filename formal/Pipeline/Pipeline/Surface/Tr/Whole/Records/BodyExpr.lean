@@ -647,6 +647,8 @@ Direct declarations also rule out an ordinary fallback type. -/
 structure PrefixVacancy (c : Cx) (b : St) (sp : Span) : Prop where
   early : BodyStmt.TypeWrite.slot b c.key sp = none
   keyed : c.st.monoTy.get? (c.key,c.unit,sp.lo,sp.hi) = none
+  overlap : b.inMono = true → c.st.tyAt.get? (c.unit,sp.lo,sp.hi) ≠ none →
+    QueuedOverlap c.st c.key c.unit sp
   plain : b.inMono = false →
     c.st.tyAt.get? (c.unit,sp.lo,sp.hi) = none
 
@@ -671,16 +673,19 @@ theorem VisitSite.arithmetic {op l r}
   cases mode : (b.inMono || b.synthetic) with
   | true =>
     simp only [mode,↓reduceIte] at fresh
-    refine ⟨by simp only [BodyStmt.TypeWrite.slot,mode,↓reduceIte]; exact fresh.1,?_,?_⟩
+    refine ⟨by simp only [BodyStmt.TypeWrite.slot,mode,↓reduceIte]; exact fresh.1,?_,?_,?_⟩
     · rw [state,← unit,key,(saved.mono mode).2,← key]
       exact fresh.1
+    · rw [state,← unit,key]
+      exact saved.overlap
     · intro direct
       rw [state,← unit]
       exact saved.fallback direct mode
   | false =>
     simp only [mode,Bool.false_eq_true,↓reduceIte] at fresh
-    refine ⟨by simpa only [BodyStmt.TypeWrite.slot,mode,Bool.false_eq_true,↓reduceIte] using fresh,?_,?_⟩
+    refine ⟨by simpa only [BodyStmt.TypeWrite.slot,mode,Bool.false_eq_true,↓reduceIte] using fresh,?_,?_,?_⟩
     · rw [state,← unit,key]; exact (saved.plain mode).1
+    · intro queued; simp [queued] at mode
     · intro _
       rw [state,← unit,(saved.plain mode).2]
       exact fresh

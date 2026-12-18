@@ -54,12 +54,88 @@ theorem syntheticFallback {v : Visit} {sp : Span}
     exact ⟨(body before run).1,trivial⟩
   exact full.1
 
+private theorem shorter {sp : Span} {f : FnItem} {xs ys : List FnItem}
+    (sub : xs.Sublist ys) (pos : point sp f = 1)
+    (mem : f ∈ ys) (miss : f ∉ xs) : weight sp xs < weight sp ys := by
+  induction sub with
+  | slnil => contradiction
+  | cons a sub ih =>
+    rw [weight_cons]
+    rcases List.mem_cons.mp mem with rfl | mem
+    · have := lighter (sp := sp) sub
+      omega
+    · have := ih mem miss
+      omega
+  | cons_cons a sub ih =>
+    rw [weight_cons,weight_cons]
+    exact Nat.add_lt_add_left (ih ((List.mem_cons.mp mem).resolve_left
+      (fun e => miss (List.mem_cons.mpr (.inl e)))) (fun i => miss (.tail _ i))) _
+
+private theorem unusedLabel (xs : List String) : ∃ key, key ∉ xs := by
+  have bound : ∃ n, ∀ x ∈ xs, String.length x < n := by
+    induction xs with
+    | nil => exact ⟨0,by simp⟩
+    | cons x xs ih =>
+      obtain ⟨n,h⟩ := ih
+      exact ⟨n+x.length+1,List.forall_mem_cons.mpr
+        ⟨by omega,fun y m => by have := h y m; omega⟩⟩
+  obtain ⟨n,h⟩ := bound
+  exact ⟨String.ofList (List.replicate n 'x'),fun i => by simpa using h _ i⟩
+
+/-- No ordinary visit can spend the occurrence of a non-formula
+method that was omitted from the direct headers. -/
+theorem omittedFallback {f : FnItem} {unit : Nat} {sp : Span}
+    (p : Phases w) (inj : BodyLimits.SpanInjective st) (uniq : Pass.Unique st)
+    (lt : unit < st.units.size) (source : f ∈ sourceFns st unit)
+    (cost : Cost sp (bodySites f) 1) (regular : Pass.formulaClass f = none)
+    (omitted : f ∉ (Pass.items st unit).map (·.2.2)) :
+    st.tyAt.get? (unit,sp.lo,sp.hi) = none := by
+  have pos : point sp f = 1 := by
+    have busy : ¬ Slots.Apart sp (bodySites f) := by
+      rintro ⟨x,y,walk,len⟩
+      have := cost x y walk
+      omega
+    rw [point,ite_eq_left ⟨regular,busy⟩]
+  have gap := shorter (fromFile st unit) pos source omitted
+  have cap := sourceWeight (sp := sp) inj lt
+  obtain ⟨key,free⟩ := unusedLabel st.callableOrder
+  let a : Slots.Target := ⟨unit,key,sp,false⟩
+  let r : Address := ⟨unit,none,sp,none⟩
+  have track : Tracks a st r :=
+    ⟨rfl,rfl,.inl rfl,by simp [a],by simp [a,free]⟩
+  have zero : a.total w.visits = 0 := by
+    rw [p.visits,List.append_assoc,Slots.Target.add,directTotal p,queueTotal p]
+    simp only [a,lt,true_and,↓reduceIte,Bool.false_eq_true,Nat.add_zero]
+    omega
+  have start : Rest r w.source := by
+    apply startAt (k := quiet r) w.input rfl
+    · rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
+      exact inj
+    · rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
+      intro _
+      change 1 ≤ weight sp (sourceFns st unit)
+      omega
+  have first := ((Slots.Safe.declarations (quiet r)) start p.setup).1
+  exact ((Slots.sequence p).run track
+    (fun v mem => ⟨lines p uniq mem,w.completed v mem⟩) zero first).stored
+
+/-- A possible ordinary read from a queued visit must be explained
+by the very same source function, either a formula-shaped declaration
+or a function also included in the direct headers. -/
+def QueuedOverlap (st : St) (key : String) (unit : Nat) (sp : Span) : Prop :=
+  ∃ g model, ∃ (h : History g model st) (v : Visit) (q : BodyHistory.Block),
+    v ∈ h.visits ∧ blockAt v = some q ∧ Slots.generated v.job = true ∧
+    home v.job = unit ∧ q.key = key ∧ Cost sp (bodySites q.item) 1 ∧
+    (Pass.formulaClass q.item ≠ none ∨ q.item ∈ (Pass.items st unit).map (·.2.2))
+
 structure SavedAddress (q : BodyHistory.Block) (e : Expr) (u st : St) : Prop where
   unit : u.cur = q.start.cur
   owner : u.within = some q.key
   active : u.record = true
   fallback : u.inMono = false → (u.inMono || u.synthetic) = true →
     st.tyAt.get? (u.cur,e.sp.lo,e.sp.hi) = none
+  overlap : u.inMono = true → st.tyAt.get? (u.cur,e.sp.lo,e.sp.hi) ≠ none →
+    QueuedOverlap st q.key u.cur e.sp
   mono : (u.inMono || u.synthetic) = true →
     u.monoClash.contains (q.key,u.cur,e.sp.lo,e.sp.hi) = false ∧
     st.monoTy.get? (q.key,u.cur,e.sp.lo,e.sp.hi) =
@@ -118,12 +194,25 @@ theorem savedAddress (selected : BodyLimits.roots st = .ok rs)
     have same : Mode.ofState u = m := snap.mode
     rw [← same,Mode.owner]
     simp only [Mode.ofState,key]
-  refine ⟨unit.trans eq.symm,key,on,?_,?_,?_⟩
+  have gen : Slots.generated v.job = u.inMono :=
+    (modeGen v.job q.key).symm.trans (congrArg Mode.instance_ snap.mode.symm)
+  have homeEq : u.cur = home v.job := unit.trans (modeUnit _ _)
+  refine ⟨unit.trans eq.symm,key,on,?_,?_,?_,?_⟩
   · intro direct active
-    have gen : Slots.generated v.job = false :=
-      (modeGen v.job q.key).symm.trans ((congrArg Mode.instance_ snap.mode.symm).trans direct)
-    rw [unit,show m.cur = home v.job from modeUnit _ _]
-    exact syntheticFallback p inj uniq mem hit cost gen (show m.owner = some q.key by simp [mode,active])
+    rw [homeEq]
+    exact syntheticFallback p inj uniq mem hit cost (gen.trans direct)
+      (show m.owner = some q.key by simp [mode,active])
+  · intro queued present
+    rw [homeEq] at present ⊢
+    refine ⟨_,_,w,v,q,mem,hit,gen.trans queued,rfl,rfl,cost,?_⟩
+    by_cases regular : Pass.formulaClass q.item = none
+    · right
+      apply Classical.byContradiction
+      intro missing
+      have source : q.item ∈ sourceFns st (home v.job) := by
+        rw [(row.block _ hit).2.1]; exact row.source
+      exact present (omittedFallback p inj uniq row.unit source cost regular missing)
+    · exact .inl regular
   · intro active
     have own : m.owner = some q.key := by simp [mode,active]
     have clear := snap.clear q.key own

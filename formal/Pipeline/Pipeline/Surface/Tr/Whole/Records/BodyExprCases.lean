@@ -654,15 +654,18 @@ theorem BodyUse.recordTerm {p args gs base}
     intro a term
     exact ⟨fun _ _ _ _ _ => rfl,fun _ _ _ _ _ => rfl⟩
 
-/-- Only queued instances still need a separate fallback argument. -/
+/-- Only overlapping queued sources still need a fallback argument. -/
 theorem PrefixVacancy.untyped {sp : Span} (vacant : PrefixVacancy c b sp)
-    (fallback : b.inMono = true →
+    (fallback : b.inMono = true → QueuedOverlap c.st c.key c.unit sp →
       c.st.tyAt.get? (c.unit,sp.lo,sp.hi) = none) :
     c.tyAtRec c.unit sp = none := by
   rw [Cx.tyAtRec,vacant.keyed]
   cases mode : b.inMono with
   | false => exact vacant.plain mode
-  | true => exact fallback mode
+  | true =>
+    apply Classical.byContradiction
+    intro present
+    exact present (fallback mode (vacant.overlap mode present))
 
 /-- The active type slot and the absence of a shadowing instance
 entry follow from the enclosing visit. What remains is the ordinary
@@ -670,7 +673,8 @@ fallback in instance mode and the provenance of coercion entries. -/
 def SkippedWrites (rs : RequestRoots st) (c : Cx) : Prop :=
   ∀ {i b op l r sp w n}, VisitPath rs c false i b (.mk (.binary op l r) sp) w n →
     Arithmetic op →
-    (b.inMono = true → c.st.tyAt.get? (c.unit,sp.lo,sp.hi) = none) ∧
+    (b.inMono = true → QueuedOverlap c.st c.key c.unit sp →
+      c.st.tyAt.get? (c.unit,sp.lo,sp.hi) = none) ∧
     (c.tyAtRec c.unit sp = none → c.wantAtRec c.unit sp = none)
 
 theorem flatOfWrites (selected : BodyLimits.roots st = .ok rs)

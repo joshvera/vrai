@@ -98,7 +98,8 @@ private theorem nestedLetRange {st b : Check.St} {rs : BodyLimits.RequestRoots s
   exact VisitSite.rangeRead selected child order (.inl tail)
 
 -- Two skipped additions, ((x + y) + z) + t. The first prefix is
--- vacant for any direct declaration, including a synthetic law copy.
+-- vacant for direct declarations (including synthetic copies) and
+-- for queued instances with no overlapping source.
 open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
 private theorem doubleAddPrefix {st b : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {d n : Nat} {x y z t : Expr} {p q s : Span} {w}
@@ -107,11 +108,13 @@ private theorem doubleAddPrefix {st b : Check.St} {rs : BodyLimits.RequestRoots 
       (.mk (.binary .add (.mk (.binary .add x y) p) z) q) t) s) w n)
     (root : Boundary rs c (d+4) b (.mk (.binary .add
       (.mk (.binary .add (.mk (.binary .add x y) p) z) q) t) s) w)
-    (direct : b.inMono = false) :
+    (separated : b.inMono = false ∨ ¬ QueuedOverlap c.st c.key c.unit p) :
     BodyStmt.TypeWrite.slot b c.key p = none ∧ c.tyAtRec c.unit p = none := by
   have vacant := VisitSite.arithmetic selected path (.inl root.enclosed) .add
     (.left (.here rfl))
-  exact ⟨vacant.early,vacant.untyped (by simp [direct])⟩
+  refine ⟨vacant.early,vacant.untyped ?_⟩
+  intro queued overlap
+  exact False.elim ((separated.resolve_left (by simp [queued])) overlap)
 
 -- The bit-vector membership probe below cannot use the same descent.
 open Surface Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -275,6 +278,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``VisitSite.arithmetic, ``VisitSites.arithmetic, ``PrefixVacancy.untyped,
     ``flatOfWrites, ``doubleAddPrefix,
     ``syntheticFallback,
+    ``omittedFallback,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
