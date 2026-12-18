@@ -11,23 +11,29 @@ namespace FieldVisit
 variable {b z : St} {c : ScanCx} {x : Expr} {f : Ident} {s : Span}
     {d : Nat} {w : Option Check.Ty} {v : V}
 
-private theorem splitRun {p : M V} {g : V → M V}
+private theorem splitRun {pos : Span} {p : M V} {g : V → M V}
     (ok : (p >>= g).run b = .ok (v,z))
-    (early : ∀ a, Pass.Safe (g a)) (later : ∀ {k : Focus} a, Slots.Safe k (g a)) :
+    (early : ∀ a, Pass.Safe (g a)) (later : ∀ {names} {k : FocusAt names} a, k.named pos → Slots.Safe k (g a)) :
     ∃ a u, p.run b = .ok (a,u) ∧ Pass.During u z ∧
-      ∀ {k : Focus}, State k u → State k z := by
+      ∀ {names} {k : FocusAt names}, k.named pos → State k u → State k z := by
   obtain ⟨_,_,first,rest⟩ := bindRun ok
-  exact ⟨_,_,first,((early _).progress (b := true) rest).during,fun h => (later _ h rest).1⟩
+  exact ⟨_,_,first,((early _).progress (b := true) rest).during,fun clear h => (later _ clear h rest).1⟩
+
+theorem checkAt (ok : (Check.exprBodyAt (d+1) (.mk (.field x f) s) w).run b = .ok (v,z)) :
+    ∃ a u, (Check.exprAt d x none).run b = .ok (a,u) ∧ Pass.During u z ∧
+      ∀ {names} {k : FocusAt names}, k.named f.span → State k u → State k z := by
+  rw [Check.exprBodyAt.eq_def] at ok
+  dsimp only [_root_.Surface.Expr.k] at ok
+  refine splitRun (pos := f.span) ok ?_ ?_
+  · intro a; checker_effect
+  intro names k a clear
+  checker_slots
 
 theorem check (ok : (Check.exprBodyAt (d+1) (.mk (.field x f) s) w).run b = .ok (v,z)) :
     ∃ a u, (Check.exprAt d x none).run b = .ok (a,u) ∧ Pass.During u z ∧
       ∀ {k : Focus}, State k u → State k z := by
-  rw [Check.exprBodyAt.eq_def] at ok
-  dsimp only [_root_.Surface.Expr.k] at ok
-  refine splitRun ok ?_ ?_
-  · intro a; checker_effect
-  intro k a
-  checker_slots
+  obtain ⟨_,_,first,later,safe⟩ := checkAt ok
+  exact ⟨_,_,first,later,fun h => safe (by trivial) h⟩
 
 local notation "walk" => BodyLimits.Occurrence.visit
 
