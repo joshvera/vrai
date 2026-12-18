@@ -348,15 +348,17 @@ theorem recorded {d want result} (form : Elements kind xs)
 
 end Same
 
-theorem setItem (ok : ValueRecording c (.mk (.set xs) s)) (hit : e ∈ xs) :
-    ValueRecording c e := by
-  obtain ⟨d,b,w,_,_,body,good,reg⟩ := Region.body ok
+theorem Same.setRun {d w v} (hit : e ∈ xs)
+    (good : Index.Good (Index.extent b) w)
+    (body : (Check.exprBodyAt (d+1) (.mk (.set xs) s) w).run b = .ok (v,z)) :
+    ∃ dest out, Index.Good (Index.extent b) dest ∧
+      (Check.sameTypeAt d xs dest).run b = .ok (out,z) := by
   rw [Check.exprBodyAt.eq_def] at body
   simp only [_root_.Surface.Expr.k,List.isEmpty_eq_false_iff.mpr (List.ne_nil_of_mem hit),
     Bool.false_eq_true,↓reduceIte] at body
   obtain ⟨⟨_,_⟩,_,run,done⟩ := bindRun body
   cases done
-  refine Same.recorded .set reg ?_ run hit
+  refine ⟨_,_,?_,run⟩
   cases w with
   | none => exact Index.Good.none
   | some t =>
@@ -364,21 +366,35 @@ theorem setItem (ok : ValueRecording c (.mk (.set xs) s)) (hit : e ∈ xs) :
       | exact Index.Good.none
       | exact Index.Good.some (Index.Good.setTy (Index.Good.unsome good))
 
-theorem seqItem (ok : ValueRecording c (.mk (.seq xs) s)) (hit : e ∈ xs) :
+theorem setItem (ok : ValueRecording c (.mk (.set xs) s)) (hit : e ∈ xs) :
     ValueRecording c e := by
-  obtain ⟨d,b,w,_,_,body,good,reg⟩ := Region.body ok
+  obtain ⟨_,_,_,_,_,body,good,reg⟩ := Region.body ok
+  obtain ⟨_,_,dest,run⟩ := Same.setRun hit good body
+  exact Same.recorded .set reg dest run hit
+
+theorem Same.seqRun {d w v} (hit : e ∈ xs)
+    (good : Index.Good (Index.extent b) w)
+    (body : (Check.exprBodyAt (d+1) (.mk (.seq xs) s) w).run b = .ok (v,z)) :
+    ∃ dest out, Index.Good (Index.extent b) dest ∧
+      (Check.sameTypeAt d xs dest).run b = .ok (out,z) := by
   rw [Check.exprBodyAt.eq_def] at body
   simp only [_root_.Surface.Expr.k,List.isEmpty_eq_false_iff.mpr (List.ne_nil_of_mem hit),
     Bool.false_eq_true,↓reduceIte] at body
   obtain ⟨⟨_,_⟩,_,run,done⟩ := bindRun body
   cases done
-  refine Same.recorded .seq reg ?_ run hit
+  refine ⟨_,_,?_,run⟩
   cases w with
   | none => exact Index.Good.none
   | some t =>
     cases t <;> first
       | exact Index.Good.none
       | exact Index.Good.some (Index.Good.seqTy (Index.Good.unsome good))
+
+theorem seqItem (ok : ValueRecording c (.mk (.seq xs) s)) (hit : e ∈ xs) :
+    ValueRecording c e := by
+  obtain ⟨_,_,_,_,_,body,good,reg⟩ := Region.body ok
+  obtain ⟨_,_,dest,run⟩ := Same.seqRun hit good body
+  exact Same.recorded .seq reg dest run hit
 
 namespace Tuple
 private theorem visits {d vs} {ws : List (Option Check.Ty)}
@@ -403,14 +419,15 @@ private theorem visits {d vs} {ws : List (Option Check.Ty)}
 
 end Tuple
 
-theorem tupleItem (ok : ValueRecording c (.mk (.tuple xs) s)) (hit : e ∈ xs) :
-    ValueRecording c e := by
-  obtain ⟨d,b,w,_,_,body,good,reg⟩ := Region.body ok
+theorem Tuple.order {d w v} (valid : Index.State (Index.extent b) b)
+    (good : Index.Good (Index.extent b) w)
+    (body : (Check.exprBodyAt (d+1) (.mk (.tuple xs) s) w).run b = .ok (v,z)) :
+    Order b xs z := by
   rw [Check.exprBodyAt.eq_def] at body
   simp only [_root_.Surface.Expr.k] at body
   obtain ⟨_,_,run,done⟩ := bindRun body
   cases done
-  refine Elements.recorded .tuple reg (.refl _) (Tuple.visits run ?_ reg.valid ?_) hit
+  refine Tuple.visits run ?_ valid ?_
   · split
     · split <;> simp_all only [List.length_map,beq_iff_eq]
     · simp
@@ -421,6 +438,11 @@ theorem tupleItem (ok : ValueRecording c (.mk (.tuple xs) s)) (hit : e ∈ xs) :
         exact Index.Good.some (Index.Good.tupleTy (Index.Good.unsome good) ty mem)
       · obtain ⟨_,_,rfl⟩ := List.mem_map.mp h; exact Index.Good.none
     · obtain ⟨_,_,rfl⟩ := List.mem_map.mp h; exact Index.Good.none
+
+theorem tupleItem (ok : ValueRecording c (.mk (.tuple xs) s)) (hit : e ∈ xs) :
+    ValueRecording c e := by
+  obtain ⟨_,_,_,_,_,body,good,reg⟩ := Region.body ok
+  exact Elements.recorded .tuple reg (.refl _) (Tuple.order reg.valid good body) hit
 
 namespace Map
 private abbrev Acc := Option Check.Ty × Option Check.Ty × List (V × V)
@@ -459,13 +481,13 @@ private theorem visits {d acc out} {ps : List (Expr × Expr)}
       · exact Index.Bound.more more dest
 end Map
 
-theorem mapItem {ps} (ok : ValueRecording c (.mk (.map ps) s)) (hit : e ∈ entries ps) :
-    ValueRecording c e := by
-  obtain ⟨d,b,w,_,_,body,good,reg⟩ := Region.body ok
+theorem Map.order {d w v ps} (valid : Index.State (Index.extent b) b)
+    (good : Index.Good (Index.extent b) w)
+    (body : (Check.exprBodyAt (d+1) (.mk (.map ps) s) w).run b = .ok (v,z)) :
+    Order b (entries ps) z := by
   rw [Check.exprBodyAt.eq_def] at body
   simp only [_root_.Surface.Expr.k] at body
   obtain ⟨_,_,run,done⟩ := bindRun body
-  rename_i out endState
   let wants := match w with
     | some (.map k v) => (some k,some v)
     | _ => (none,none)
@@ -476,12 +498,17 @@ theorem mapItem {ps} (ok : ValueRecording c (.mk (.map ps) s)) (hit : e ∈ entr
       exact ⟨Index.Good.some both.1,Index.Good.some both.2⟩
     · exact ⟨Index.Good.none,Index.Good.none⟩
   have order := Map.visits (d := d) (ps := ps) (acc := (wants.1,wants.2,[]))
-    run reg.valid types.1 types.2
+    run valid types.1 types.2
   split at done
-  · cases done; exact Elements.recorded .map reg (.refl _) order hit
+  · cases done; exact order
   · split at done
-    · cases done; exact Elements.recorded .map reg (.refl _) order hit
+    · cases done; exact order
     · contradiction
+
+theorem mapItem {ps} (ok : ValueRecording c (.mk (.map ps) s)) (hit : e ∈ entries ps) :
+    ValueRecording c e := by
+  obtain ⟨_,_,_,_,_,body,good,reg⟩ := Region.body ok
+  exact Elements.recorded .map reg (.refl _) (Map.order reg.valid good body) hit
 
 end Operand
 
@@ -489,27 +516,39 @@ namespace CollectionLiteral
 variable {a : CollectionLiteral} {s : Span} {c : BodyLimits.ScanCx}
   {i k n j : Nat} {child leaf : Child} {p : BodyLimits.Problem}
 
-/-- Both ordinary literal visits and the bitvector membership shortcut
-reach these entries. Neither requires a replay of the collection. -/
-theorem itemRecording (ok : ValueRecording c (.mk a.kind s)) (entry : Entry c n a child)
+/-- Identify the actual child selected by the scanner, including which
+column of a map row was visited. Tuple entries skip the expected-type step. -/
+theorem Entry.position (entry : Entry c n a child)
     (path : ChildPath k child j leaf) (gap : Frontier p j leaf) :
-    ∃ e f, ValueRecording c e ∧ ChildPath k (.job c f (.value e)) j leaf := by
+    ∃ xs x f, Operand.Elements a.kind xs ∧ x ∈ xs ∧ ChildPath k (.job c f (.value x)) j leaf := by
   cases entry with
   | @item x idx shape xs hit =>
     have mem : x ∈ xs := (List.mem_zipIdx hit).2.2.symm ▸ List.getElem_mem _
     cases shape with
-    | tuple => exact ⟨_,_,Operand.tupleItem ok mem,path⟩
+    | tuple => exact ⟨_,_,_,.tuple,mem,path⟩
     | seq =>
       obtain ⟨_,rest⟩ := Operand.expected path gap
-      exact ⟨_,_,Operand.seqItem ok mem,rest⟩
+      exact ⟨_,_,_,.seq,mem,rest⟩
     | set =>
       obtain ⟨_,rest⟩ := Operand.expected path gap
-      exact ⟨_,_,Operand.setItem ok mem,rest⟩
+      exact ⟨_,_,_,.set,mem,rest⟩
   | key hit | value hit =>
     have mem := List.mem_of_getElem? (List.mem_zipIdx_iff_getElem?.mp hit)
     obtain ⟨_,rest⟩ := Operand.expected path gap
-    refine ⟨_,_,Operand.mapItem ok ?_,rest⟩
+    refine ⟨_,_,_,.map,?_,rest⟩
     exact List.mem_flatMap.mpr ⟨_,mem,by simp⟩
+
+theorem itemRecording (ok : ValueRecording c (.mk a.kind s)) (entry : Entry c n a child)
+    (path : ChildPath k child j leaf) (gap : Frontier p j leaf) :
+    ∃ e f, ValueRecording c e ∧ ChildPath k (.job c f (.value e)) j leaf := by
+  obtain ⟨_,_,_,shape,mem,rest⟩ := entry.position path gap
+  refine ⟨_,_,?_,rest⟩
+  generalize a.kind = kind at shape ok
+  cases shape with
+  | tuple => exact Operand.tupleItem ok mem
+  | seq => exact Operand.seqItem ok mem
+  | set => exact Operand.setItem ok mem
+  | map => exact Operand.mapItem ok mem
 
 theorem fromEdge {kind} (literal : ∃ a : CollectionLiteral, kind = a.kind)
     (edge : ChildEdge i (.job c n (.value (.mk kind s))) k child) :
