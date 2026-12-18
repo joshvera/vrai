@@ -400,6 +400,22 @@ example {c : Cx} {depth fs gs base} {x : Ident}
   · exact localHit
   · omega
 
+-- A receiver shorthand survives later overrides and a checked spread.
+example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {τ : TypedTLA.Ty} {raw result : Check.V}
+    {d depth k fuel id : Nat} {p args rest s w fs t info spread pos}
+    (here : Visit rs (d+2) b
+      (.mk (.struct p args ((⟨"self",pos⟩,none)::rest) (some spread)) s)
+      w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : RecordScan depth k c fs ((⟨"self",pos⟩,none)::rest) (some spread))
+    (start : RowStart d p args b a) (decl : a.types[id]!.kind = .struct fs)
+    (rows : RowChecks d fs a ((⟨"self",pos⟩,none)::rest) m)
+    (finish : RowFinish d id fs ((⟨"self",pos⟩,none)::rest) m (some spread) mid)
+    (seen : (b.body.scopes.findSome? fun sc => sc.lookup "self") = some (t,info)) :
+    c.resAtRec c.unit pos = some (.local_ "self") :=
+  here.shortLocal (x := ⟨"self",pos⟩) selected scan (.record start decl finish) rows (.head _) seen
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2121,6 +2137,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``localPathRun, ``FieldCheck.localShort, ``RowChecks.localShort,
     ``RecordScan.shortRoom,
     ``RecordScan.shortResolution,
+    ``Visit.shortWrite, ``Visit.shortLocal,
     ``expressionScope, ``tuplePrefixScope, ``fieldScopes, ``Construction.checkedScope, ``RowChecks.checkedLocalShort,
     ``instGenericScope, ``RowStart.scope, ``Construction.scope,
     ``suffixInterval, ``Visit.during, ``Visit.survives,

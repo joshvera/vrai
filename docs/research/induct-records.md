@@ -1766,6 +1766,16 @@ span. The control forces a local read at zero path fuel. This result
 classifies the final recording. Agreement with the checker path at
 the field position is still required.
 
+## Checkpoint 116
+
+For a shorthand at any source index, `Visit.shortWrite` follows
+the resolution across the suffix, the final spread or variant tag,
+and the enclosing visit's recording wrappers. `Visit.shortLocal`
+recovers the precise spelling from the local path check at that
+position, including `self`. The control reads `self` before later
+overrides and an arbitrary checked spread. This establishes the
+resolution used by the receiver branch, leaving its term to prove.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

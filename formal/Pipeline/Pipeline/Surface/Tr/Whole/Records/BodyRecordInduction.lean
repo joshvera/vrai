@@ -806,6 +806,73 @@ def DirectStruct (b : St) (c : Cx) (r : V) (gs : Entries) : Prop :=
   ∃ id name fs, r.ty = .def_ id ∧ c.st.types[id]? = some ⟨name,.struct fs⟩ ∧
     DirectRow b fs gs
 
+section
+open BodyLayout.PathVisit (owner resOwner innerOwner expectedOwner exprOwner inactiveOwner)
+open BodyHistory.Pass (Progress step)
+
+private theorem rowOwner (rows : RowChecks d fs a gs m) : owner m = owner a := by
+  induction rows with
+  | nil => rfl
+  | cons _ checked _ ih =>
+    cases checked with
+    | explicit expr => exact ih.trans (exprOwner expr)
+    | shorthand path _ =>
+      exact ih.trans (inactiveOwner fun {focus} _ h =>
+        (((BodyHistory.Slots.step d).pathExprAt (k := focus) _ _ trivial) h path).1)
+
+private theorem FieldRoute.afterRows (route : FieldRoute d b p args gs w id base fs a m mid) :
+    Progress true m mid ∧ owner mid = owner m := by
+  cases route with
+  | record _ _ finish =>
+    cases finish with
+    | whole => exact ⟨.refl _,rfl⟩
+    | update run => exact ⟨((step d).exprAt _ _).progress run,exprOwner run⟩
+  | named _ _ _ _ note =>
+    exact ⟨(BodyHistory.Pass.Safe.noteRes _ _).progress note,resOwner note⟩
+
+/-- Follow the write made during a shorthand path across the remaining
+entries and the spread or constructor tag, then the recording wrappers. -/
+theorem Visit.shortWrite {pre rest x u v start stop r k}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : RecordScan depth k c fs gs base)
+    (route : FieldRoute d b p args gs w id base fs a m mid)
+    (position : gs = pre ++ (x,none)::rest)
+    (earlier : RowChecks d fs a pre u) (later : RowChecks d fs v rest m)
+    (before : Progress true u start)
+    (note : (Check.noteRes x.span r).run start = .ok ((),stop))
+    (post : Progress true stop v) (mode : owner v = owner start) :
+    c.resAtRec c.unit x.span = some r := by
+  have mem : (x,none) ∈ gs := by rw [position]; simp
+  obtain ⟨tail,same⟩ := route.afterRows
+  obtain ⟨_,inner,meet⟩ := here.recorded
+  exact here.writtenAt selected trivial
+    (route.before.1.trans (earlier.progress.trans before)) note
+    ((post.trans (later.progress.trans tail)).during.trans (here.during selected))
+    ((expectedOwner meet).trans ((innerOwner here.body inner).trans
+      (same.trans ((rowOwner later).trans mode)))) (scan.shortResolution mem).1
+
+/-- A visible shorthand writes the actual local spelling. This also
+covers receiver names and fields requiring a Nat conversion. -/
+theorem Visit.shortLocal {x : Ident} {t info k}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : RecordScan depth k c fs gs base)
+    (route : FieldRoute d b p args gs w id base fs a m mid)
+    (rows : RowChecks d fs a gs m) (mem : (x,none) ∈ gs)
+    (seen : (b.body.scopes.findSome? fun sc => sc.lookup x.text) = some (t,info)) :
+    c.resAtRec c.unit x.span = some (.local_ x.text) := by
+  obtain ⟨pre,rest,rfl⟩ := List.mem_iff_append.mp mem
+  obtain ⟨u,f,v,earlier,_,checked,later⟩ := rows.atField
+  have body := (earlier.scope (fieldScopes d pre)).1.trans route.before.2.1
+  rw [← body] at seen
+  cases checked with
+  | shorthand path _ =>
+    obtain ⟨_,note⟩ := localPathRun (x := x) rfl seen path
+    exact here.shortWrite selected scan route rfl earlier later (.refl _) note (.refl _) (resOwner note)
+
+end
+
 /-- A direct payload is selected by the recorded path and raw type.
 This also excludes the ordinary record branch without a fresh lookup. -/
 def DirectPayload (b : St) (c : Cx) (r : V) (p : _root_.Surface.Path) (gs : Entries) : Prop :=
