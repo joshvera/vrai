@@ -272,10 +272,13 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     refine ⟨target,rawLayout,go.matchTerm history plain reached.toFrame reached.path checked read ?_⟩
     have descend : ScopedDescent rs depth Φ Γ c := ⟨go,fun _ _ => atScope _⟩
     intro _ _ _ _ _ _ fuel child schedule origin recorded layout translated
+    by_cases room : n+1 ≤ depth
+    · exact reached.checkedBranches descend plain (reached.path.indices reached.selected) room
+        fuel child schedule origin recorded layout translated
     by_cases nested : depth+3+3 < checkDepth
     · refine descend.matchBranches plain reached.toFrame reached.path rawLayout ?_
         fuel child schedule origin recorded layout translated
-      sorry -- [patternFacts] nested matches need checker indices and sufficient resolver depth
+      sorry -- [patternFacts] nested pattern replay when resolver fuel exceeds checker depth
     exact reached.entryBranches descend plain nested fuel child schedule origin recorded layout translated
   | floatLit _ | charLit _ | strLit _ =>
     rw [Check.exprBodyAt.eq_def] at checked

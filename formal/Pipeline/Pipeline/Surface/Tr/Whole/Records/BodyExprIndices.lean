@@ -460,6 +460,47 @@ theorem Slot.indices {sp i kind m} (pos : Slot c sp i b kind w n d a x hint m)
     obtain ⟨state,dest⟩ := (order.indices valid.1).2
     exact pos.indices ⟨state,setIndices dest⟩
 
+/-- Every visit carries its own checker state and hint. False indices
+represent skipped prefixes and can still lead to real operand checks. -/
+theorem VisitPath.indices {actual} (path : VisitPath rs c actual d b x w n)
+    (selected : BodyLimits.roots st = .ok rs) : RhsIndices b w := by
+  obtain ⟨_,_,checked⟩ := path.checkedModel
+  have start : ∀ {c i a e t}, Boundary rs c i a e t → RhsIndices a t :=
+    fun root => (root.indices checked selected).1
+  have bool : ∀ i, Good i (some Check.Ty.bool) := fun _ => Good.some (Index.Nominal.scalar trivial)
+  induction path with
+  | root ok entry pos => exact start (pos.boundary ok entry)
+  | predicate site => exact start (.predicate site.path)
+  | guardLet site => exact start (.matching site.path)
+  | guard site => exact start (.action (.guard site.path))
+  | returned site ordinary miss => exact start (.action (.returned site.path ordinary miss))
+  | seqFilter _ _ enter ih => exact ⟨(enterIndices enter ih).1,bool _⟩
+  | seqValue _ _ enter guard _ _ _ ih => exact guard.indices (enterIndices enter ih)
+  | ifGuard _ _ first _ ih => exact ⟨(first.indices ih).1,bool _⟩
+  | ifElseTail _ _ _ first pos ih => exact pos.indices first ih
+  | ifThen _ _ _ first enter pos ih => exact pos.indices (enterIndices enter (first.indices ih))
+  | blockChild _ _ enter pos ih => exact pos.indices (enterIndices enter ih)
+  | item _ _ pos ih => exact pos.indices ih.1 (tupleIndices ih.2)
+  | argument _ _ pos _ _ _ ih => exact pos.indices ih
+  | heldField _ _ _ _ _ ih | guarded _ _ _ _ _ _ ih => exact ih
+  | indexKey _ _ run domain _ _ ih => exact domain.indices ih.1 run
+  | endpoint _ _ child ih => exact endpointIndices child ih.1
+  | operand _ _ _ _ pos ih | compared _ _ _ _ pos ih
+  | subset _ _ _ pos _ _ ih | typedOrder _ _ _ _ _ _ pos ih => exact pos.indices ih.1
+  | probe _ _ order ih => exact (order.indices ih.1).1
+  | container _ _ order _ _ ih => exact (order.indices ih.1).2
+  | memberBound _ _ order pos ih => exact endpointIndices pos (order.indices ih.1).2.1
+  | typedPrefix _ _ _ _ ih => exact ih
+  | typedLeft _ _ _ _ _ ih => exact ⟨ih.1,Good.optionMap ih.2 fun _ h => Good.operand h⟩
+  | typedRight _ _ _ _ prev ih => exact TypedOp.rightIndices prev ih
+  | typedSibling _ _ _ prev ih => exact prev.indices ih
+  | arithRight _ _ _ _ tree ih | logicRight _ _ _ _ tree ih => exact tree.indices ih.1
+  | logicLeft _ _ _ _ _ ih => exact ⟨ih.1,bool _⟩
+  | arm _ _ child _ _ _ row _ _ _ _ _ ih => exact row.indices ih child
+  | stored _ _ _ ih | component _ _ ih | scrutinee _ _ ih | indexed _ _ ih
+  | negated _ _ ih | minus _ _ _ _ ih | arithLeft _ _ _ _ _ ih
+  | getterReceiver _ _ _ _ ih => exact ⟨ih.1,Good.none⟩
+
 theorem statementRoom {step tail ss Γ} (path : StmtPath rs tail step d b ss n Γ c) :
     n+4 ≤ d ∧ d < checkDepth := by
   induction path with

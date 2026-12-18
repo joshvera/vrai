@@ -568,6 +568,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Initializers.indices,
     ``spreadIndices,
     ``Slot.indices,
+    ``VisitPath.indices,
     ``statementRoom, ``VisitPath.entryRoom, ``BodyUse.checkedBranches,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,
