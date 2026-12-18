@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtSignatures
 import Pipeline.Surface.Tr.Whole.Records.BodyExprGetterOwner
 import Pipeline.Surface.Tr.Whole.Records.BodyExprInline
 import Pipeline.Surface.Tr.Whole.Records.BodyExprConversion
@@ -193,6 +194,62 @@ theorem GetterSite.declaration {ρ}
     | some => rfl
   obtain ⟨t,rfl⟩ := List.length_eq_one_iff.mp one
   exact ⟨_,_,t,decl,hasSelf,empty⟩
+
+/-- Recover the actual source declaration via the ordinary book.
+Its receiver parameter is preserved through the remainder of setup,
+both drains and model lowering. -/
+theorem GetterOwner.parameter {g model id field fn home t result}
+    (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
+    (own : GetterOwner.Owns st id field key)
+    (decl : Declaration st key fn home ⟨[t],false,result⟩)
+    (self : fn.selfParam.isSome = true) (empty : fn.params = []) :
+    t = .def_ id := by
+  obtain ⟨u,name,f,valid,hit,_,rfl⟩ := own
+  obtain ⟨ph⟩ := phases history
+  have unique := Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+  have trail := (Pass.direct ph.calls).effect.toEffect.trail.trans (Pass.logs ph).1
+  have start : Account history.source [] := by
+    rw [recordingStartOfStable (w := history) (resolvedInputStability history)]
+    exact Pass.emptyStart _
+  have book := (Pass.setupRun ph.setup).2.2.2.2 start (trail.unique unique)
+  have atSetup := trail.env.valid.mp valid
+  have mem : (u,some name,none,f) ∈ Pass.slots ph.declared (List.range ph.declared.units.size) :=
+    List.mem_flatMap.mpr ⟨u,atSetup.1,List.mem_map.mpr ⟨_,atSetup.2,rfl⟩⟩
+  rw [trail.env.keyEq] at decl
+  obtain ⟨_,p,pos,_⟩ := callableCoverage history selected decl.callable
+  obtain ⟨visit,hv,_⟩ := Option.bind_eq_some_iff.mp pos.position
+  have visited := List.mem_of_getElem? hv
+  obtain ⟨pre,post⟩ := BodyStmt.Calls.visitLinks ph visit visited
+  have link := pre.trans ((BodyStmt.Calls.Link.ofEffect
+    ((Pass.Safe.job _).run (history.completed visit visited))).trans post)
+  obtain ⟨_,present,source⟩ := book.listed _ mem
+  obtain ⟨value,read⟩ := Option.ne_none_iff_exists'.mp present
+  have same := (link.read unique.order read).trans read.symm
+  have initial := source _ (by rw [← same]; exact decl.callable)
+  have eq := Option.some.inj ((link.keep unique.order initial).item.symm.trans decl.item)
+  obtain ⟨rfl,rfl⟩ := Prod.mk.inj eq
+  have setup := ph.setup
+  unfold declarations at setup
+  obtain ⟨⟨⟩,_,_,h⟩ := bindRun setup
+  obtain ⟨⟨⟩,_,_,h⟩ := bindRun h
+  obtain ⟨⟨⟩,_,_,h⟩ := bindRun h
+  obtain ⟨⟨⟩,_,_,h⟩ := bindRun h
+  obtain ⟨⟨⟩,a,calls,h⟩ := bindRun h
+  obtain ⟨_,_,derived,h⟩ := bindRun h
+  obtain ⟨_,_,specs,finish⟩ := bindRun h
+  have later : Pass.Progress true a ph.declared :=
+    ((Pass.Safe.declareDerived.progress derived).trans
+      (Pass.Safe.declareSpecs.progress specs)).trans (Pass.Safe.defineConsts.progress finish)
+  have env := later.toEffect.env
+  rw [trail.env.names,trail.env.units,env.names,env.units] at hit
+  obtain ⟨ret,written⟩ := Ordinary.registeredReceiver calls
+    (later.order.sublist.nodup (trail.unique unique).order) (env.valid.mp atSetup) hit
+    decl.kind self empty
+  have saved := (later.toEffect.calls.trans link.toCallFrame).read unique.order written
+  have table := decl.callable
+  rw [env.keyEq,saved] at table
+  cases table
+  rfl
 
 /-- Foreign calls discard both stacks. For a local getter this is
 the ordinary branch before any recursive retry. -/
