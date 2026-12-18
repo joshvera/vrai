@@ -69,6 +69,23 @@ private theorem ofItem (hist : History g m st) (selected : BodyLimits.roots st =
     exact (here.2 f fn).none ByRole.growsVisit
   exact (ByRole.itemRoom (other found same) f fn).none ByRole.growsVisit
 
+/-- A lazy implementation need not have an ordinary registered slot.
+Its signature still spends its own occurrence in the declaring file. -/
+theorem sourceHeader {f : FnItem} (hist : History g m st) (selected : BodyLimits.roots st = .ok rs)
+    (src : HeaderName.Source st u f sp) : Separate st u sp := by
+  have inj := BodyLimits.roots_spanInjective selected
+  obtain ⟨i,mem,fn⟩ := List.mem_flatMap.mp src.listed
+  have other {v j} (found : j ∈ st.units[v]!.file.items) (empty : functions j = []) :
+      Good ((ordinaryName u sp).home v) j := by
+    apply child.noFunctions _ empty
+    intro live
+    have same : v = u := live.1
+    subst v
+    have ne : i ≠ j := by rintro rfl; rw [empty] at fn; contradiction
+    exact (separateAt (fun _ => ByRole.growsItem) (ByRole.fileRoom inj src.unit sp)
+      mem (usedItem fn src.paid) found ne).none ByRole.growsItem
+  exact ⟨resolved hist (fun h => other h rfl),fun h => other h rfl,fun h => src.bodies inj h⟩
+
 variable {te : TypeExpr}
 
 theorem constant (hist : History g m st) (selected : BodyLimits.roots st = .ok rs)
