@@ -9,6 +9,49 @@ statement composition conditional on the indicated child hypotheses.
 The selected run supplies the let lookup equations. Neither induction
 asserts whole-model soundness.
 
+## Interface change request for #440, contextual key observations
+
+At `abf252ab` (whole-bodies `676d0923`, including ICR #9), the statement
+proof needs a way to induct on the **source** observation of each key
+expression. This is a proof interface gap. The receiver fix passes and
+I found no new soundness counterexample.
+
+### Counterexample to induction on the public projection
+
+The [statement control](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean)
+compares two integer endpoints in the same context at the same span.
+`BodyLimits.enumeration` returns the same error for `0` and `9`. Placing
+each in the same inclusive range with lower endpoint `0` gives different
+results, `.closed 1` and `.closed 10`. Translation and `closedElems` return
+one and ten keys respectively. Thus equal child projections do not give
+equal parent observations. The control runs in `experimental-whole-batch`.
+
+There is also no parameter for a receiver, lexical values or remaining
+observation depth in [`enumeration`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyValues.lean#L187).
+It always starts at 1000 with empty locals and no receiver. In the ICR #9
+method below, evaluating the receiver node in isolation loses precisely
+the input supplied by the caller. Lean rejects references to the private
+`BodyLimits.observe` and `BodyLimits.checked` from the statement module.
+
+### Requested change and impact
+
+Please expose a proof interface in `BodyValues` for the existing observation
+result (integer, Boolean, atom, count, unquotable, failed or unknown),
+indexed by depth, context, local values, optional receiver and expression.
+Provide its constructor equations, including the block and call transitions,
+and the projection to `enumeration`. Publishing the existing evaluator and
+the helper equations it uses would suffice. This keeps a single evaluator.
+No changes to execution, limits, selection or the checked judgments are
+needed.
+
+[`Picks.count`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtKeys.lean)
+already proves the bound on quoted keys given agreement on the evaluated
+values. The open `Picks.KeyObservations` case needs the contextual facts
+to prove that agreement for nonempty quotable sets. The statement proof
+handles empty lists, free variables, symbolic choices, the last value visit
+and fuel for earlier picks. The same observation equations can support
+the quantifier lane's map binders.
+
 ## Receiver shadowing in map key counts, ICR #9
 
 Fixed in whole-bodies `29260370`. The scanner keeps the receiver separate
