@@ -1440,6 +1440,15 @@ through `scannedStruct` now needs only declaration uniqueness and
 local shorthand evidence in addition to the shared visit, scan and
 induction inputs. It has no restriction on explicit destinations.
 
+## Checkpoint 79
+
+The declaration loop preserves name order and excludes duplicate
+names for any type-checking depth. `fieldNames` applies this directly
+to `Check.fields`. The control rules out a repeated name separated by
+any number of declarations, even if the two type expressions differ.
+Generic instantiation and transport to the selected type table remain
+separate steps.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

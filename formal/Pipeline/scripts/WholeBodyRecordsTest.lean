@@ -34,6 +34,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPathScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOwner
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPatternScope
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordDeclarations
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordRowChecks
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordStructScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordExplicit
@@ -201,6 +202,16 @@ example {c sc : Cx} {src dst : Check.Ty} {τ : TypedTLA.Ty} {e : SExpr}
     (ready : BodyExpr.Ready k Φ Γ c e τ) :
     ∃ a, trDest (k+2) Φ Γ c dst τ e = .ok a :=
   nestedDestination nested plain read ready (PartsAt.ofScan checked layout)
+
+-- A successful declaration cannot contain a repeated field,
+-- even when the second occurrence has a different type expression.
+example {b z : Check.St} {fs : List Check.Field} {f g : _root_.Surface.FieldDecl}
+    {middle : List _root_.Surface.FieldDecl} (same : f.name.text = g.name.text) :
+    (Check.fields (f :: middle ++ [g])).run b ≠ .ok (fs,z) := by
+  intro run
+  obtain ⟨unique,names⟩ := fieldNames run
+  rw [names] at unique
+  simp [same] at unique
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -1834,6 +1845,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``patternBindings, ``ValueRuns.scope, ``AlternativeRuns.scope,
     ``valueMatchTrace,
     ``RowChecks.scope, ``RowChecks.atField, ``structChecks,
+    ``declaredNames, ``fieldNames,
     ``mappedFields, ``recordLayout, ``RowChecks.tables, ``RowFinish.tables,
     ``Visit.readDef, ``Visit.structLayout,
     ``contextOf, ``structBudget,
