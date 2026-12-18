@@ -1480,6 +1480,45 @@ theorem laterSeed {xs : List Arm} {b z u : Check.St} {order : List Nat}
       let _ ← check kind want ty [1,5,10,15]
   IO.println "Checked reordered set and sequence inference, tuple slots and both map columns"
 
+#eval show IO Unit from do
+  let x := fun off =>
+    let pos := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨"x",off,off+1⟩],pos⟩) pos
+  let .ok (_,start) := (Check.bind "x" .bool).run emptyContext.st
+    | throw <| IO.userError "failed to bind conditional input"
+  let first := Expr.mk (.set []) ⟨3,5⟩
+  let .error _ := (Check.exprAt 64 first none).run start
+    | throw <| IO.userError "the first branch must need context"
+  let last := Expr.mk (.set [x 23]) ⟨22,25⟩
+  let finalElse := Expr.mk (.block (.mk [] last ⟨20,27⟩)) ⟨19,28⟩
+  let ty := Check.Ty.set .bool
+  for seedThen in [true,false] do
+    let yes := Expr.mk (.set (if seedThen then [x 13] else [])) ⟨12,15⟩
+    let nested := Expr.mk (.if_ (x 9) (.mk [] yes ⟨11,16⟩) (some finalElse)) ⟨8,28⟩
+    let root := Expr.mk (.if_ (x 1) (.mk [] first ⟨2,6⟩) (some nested)) ⟨0,28⟩
+    for want in [none,some ty] do
+      let .ok (v,st) := (Check.exprAt 64 root want).run start
+        | throw <| IO.userError "conditional branches did not check"
+      let cx := { emptyContext with st }
+      unless v.ty == ty && BodyLimits.typed cx.toCx nested.sp == some ty &&
+          BodyLimits.typed cx.toCx finalElse.sp == none &&
+          BodyLimits.typed cx.toCx last.sp == some ty do
+        throw <| IO.userError "expected a typed nested if and a peeled final block"
+      let .ok () := visit 48 cx 96 (.value root)
+        | throw <| IO.userError "scanner rejected a recorded conditional"
+      for off in (if seedThen then [1,9,13,23] else [1,9,23]) do
+        let broken := { cx with st := { st with resAt := st.resAt.erase (0,off,off+1) } }
+        let .error ⟨.missingRecord,0,_,pos,_⟩ := visit 48 broken 96 (.value root)
+          | throw <| IO.userError "scanner missed a deleted conditional resolution"
+        unless pos == Span.mk off (off+1) do
+          throw <| IO.userError "conditional resolution failure at the wrong span"
+      for e in (if seedThen then [first] else [first,yes]) do
+        let broken := { cx with st := { st with tyAt := st.tyAt.erase (0,e.sp.lo,e.sp.hi) } }
+        let .error ⟨.missingRecord,0,_,pos,_⟩ := visit 48 broken 96 (.value root)
+          | throw <| IO.userError "scanner missed a deleted branch type"
+        unless pos == e.sp do throw <| IO.userError "branch type failure at the wrong span"
+  IO.println "Checked conditional inference from a later branch and a peeled final block"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -1546,6 +1585,12 @@ end Bindings
     ``Operand.Order.select, ``Operand.Elements.walks, ``Operand.Elements.child, ``Operand.Elements.recorded,
     ``Operand.Same.recorded, ``Operand.setItem, ``Operand.seqItem, ``Operand.tupleItem, ``Operand.mapItem,
     ``CollectionLiteral.itemRecording, ``CollectionLiteral.fromEdge,
+    ``Conditions.checked, ``Conditions.closeSafe, ``Conditions.closePass, ``Conditions.loopVisits,
+    ``Conditions.schedule, ``Conditions.countCost, ``Conditions.countPositive,
+    ``Conditions.countRoom, ``Conditions.Chain.cost, ``Conditions.Visits.progress,
+    ``Conditions.Visits.indices, ``Conditions.Visits.safe, ``Conditions.Visits.select,
+    ``Conditions.Scheduled.select, ``Conditions.Region.value, ``Conditions.Chain.covered,
+    ``Conditions.covered, ``Conditions.block, ``Conditions.Covered.follow, ``Conditions.reduce,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,
