@@ -2417,6 +2417,66 @@ modelLowering now follows Check.lowerModel false directly. It derives settings, 
 
 modelExit uses the recorded model run at unit zero and obtains callable-order distinctness from the remaining checker history and selection. ordinaryAbsent joins this to setup, model entry and the late drain. The only local preservation hypothesis concerns the selected block when it is direct. Specialized resolution remains a separate obligation.
 
+## Checkpoint 206
+
+In BodyRecordNameSite, recordedAbsent follows the job at the recorded block index to identify its source unit. A single KeepsName proof over the two concrete addresses now protects both tables. The ordinary fallback uses the same occurrence charge even for queued bodies.
+
+## Checkpoint 207
+
+NameHead tracks one charged resolution in an action statement. The actual prefix determines the selected checker input by determinism. The charge excludes competing writes in both the prefix and the remaining statements and tail. The control puts the site after another statement.
+
+## Checkpoint 208
+
+NameHead.absent recovers the enclosing declaration and occurrence bound from the selected history. It transports the statement proof across block entry and exit, then applies recordedAbsent to the translator's lookup. The direct call control excludes action dispatch at the path span.
+
+## Checkpoint 209
+
+inferredHead splits the resolution budget across the pattern, annotation, callee and payload. The negative probe and the inferred value share the recorded intermediate state. The resulting proof follows the let's binding writes without treating the pattern as a match.
+
+## Checkpoint 210
+
+implicitAgreement retains the StmtPath when classifying direct calls to Some, Option::Some and the two rational builtins. The inferred branch uses the actual annotated input, negative probe, child run and post-binding state. Both resolution tables exclude a stale action lookup.
+
+## Checkpoint 211
+
+negativeAgreement keeps the same action head across method, generic and direct dispatch. This closes LocalConflict under selection and scan. ValuePath.reflectsLocals now derives translator absence for every checker miss, including the internal step spelling, without a separate action hypothesis.
+
+## Checkpoint 212
+
+Visit.uncoveredShort applies noLocalConflict to every failed direct row. It returns an actual supplied shorthand, its visible checker binding and either the self spelling or a destination mentioning Nat. An entirely free row needs no exception for internal spellings.
+
+## Checkpoint 213
+
+RecordScan.shortParts reads the source type at the exact shorthand identifier. The successful comparison and destination layout yield PartsAt at depth 64. No equality between the field's span and the record's span is needed.
+
+## Checkpoint 214
+
+RecordScan.readVar translates a visible variable at the declared layout, including top-level Nat checks and nested Nat conversions. The control reduces an actual singleton trFields call to this read with the source identifier's span.
+
+## Checkpoint 215
+
+Visit.visibleShort recovers compatibility after the actual preceding fields and follows the saved local resolution. It gives priority to a shadowing local, then uses receiverFor on a miss. The same proof handles plain, Nat and nested Nat destinations.
+
+## Checkpoint 216
+
+Visit.shortSource classifies each supplied shorthand from the visible checker binding or the committed nullary constructor. ShortSource.deeper transports these facts across the temporary used for a computed spread. The variable read is still performed in the destination environment.
+
+## Checkpoint 217
+
+RecordScan.orderedRow proves trFields succeeds and its terms have exactly the declared types. It consumes explicit child visits, shorthand lookups and inherited projections in one traversal. orderedRead retains the full tuple index and rules out truncation by zip. The control supplies two shorthands in reverse order.
+
+## Checkpoint 218
+
+Visit.orderedRecord constructs a ready value from the checked row and the smaller value induction. Variable bases keep the caller scope. Computed bases use the fresh base binding for both shorthand and explicit overrides. No DirectRow, receiver exclusion or Nat restriction is required.
+
+## Checkpoint 219
+
+Visit.orderedVariant uses the final declaration and recorded constructor index for both the row layout and the sum injection. Its fields use orderedRow, including visible, receiver and constructor shorthands. The only recursive translation premise concerns smaller checked values.
+
+## Checkpoint 220
+
+Visit.orderedStruct follows the actual checker split and consumes the smaller value induction in the target scope selected by the spread. The lane-local ScanCases.translate now calls it directly for uncoerced struct syntax, including named payloads. The induction and its remaining callbacks moved to BodyRecordScanCases to avoid an import cycle. The frozen #440 judgments, selection and limits are unchanged. Recorded conversions still belong to meet.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
