@@ -377,7 +377,49 @@ theorem chainWalk {op l r} (kind : BodyExpr.Logical op ∨ BodyExpr.Arithmetic o
     | step _ rest item =>
       exact (chainCarries rules (by omega) left rest).trans (operandCarries rules (by omega) right item)
 
+private theorem typedCarries {op} (kind : BodyExpr.TypedOp op) (rules : LocalRules k)
+    (le : d ≤ checkDepth) (src : Good k e.k)
+    (tree : BodyExpr.TypedOp.Spine op d w b e v z) : Across k b z := by
+  induction tree with
+  | start _ pair combine =>
+    cases (BodyExpr.TypedOp.values kind combine).1
+    obtain ⟨left,right⟩ := Good.takeExprKind_binary src
+    unfold BodyExpr.TypedOp.first at pair
+    split at pair
+    · obtain ⟨_,_,lhs,more⟩ := bindRun pair
+      obtain ⟨_,_,rhs,done⟩ := bindRun more
+      cases done
+      exact (rules.expr d le _ _ left lhs).trans (rules.expr d le _ _ right rhs)
+    · exact pairWalk rules le left right pair
+  | extend rest pair combine ih =>
+    cases (BodyExpr.TypedOp.values kind combine).1
+    obtain ⟨left,right⟩ := Good.takeExprKind_binary src
+    refine (ih left.ofExpr).trans ?_
+    unfold BodyExpr.TypedOp.next at pair
+    split at pair
+    · obtain ⟨_,_,rhs,done⟩ := bindRun pair
+      cases done
+      exact rules.expr d le _ _ right rhs
+    · cases d with
+      | zero => rw [Check.pairRhsAt] at pair; contradiction
+      | succ d =>
+        rw [Check.pairRhsAt.eq_def] at pair
+        obtain ⟨_,_,rhs,done⟩ := bindRun pair
+        obtain ⟨_,rfl,_⟩ := Binary.pairCompatible done
+        exact rules.inner le right rhs
+
+theorem typedWalk {op l r} (kind : BodyExpr.TypedOp op)
+    (rules : LocalRules k) (src : Good k (ExprKind.binary op l r)) (le : d ≤ checkDepth) :
+    Walks (wantPolicy k.key) k (Check.exprBodyAt d (.mk (.binary op l r) s) w) := by
+  cases d with
+  | zero => rw [Check.exprBodyAt]; exact Walks.failure _
+  | succ d =>
+    intro b value z run
+    obtain ⟨i,rfl,tree⟩ := BodyExpr.TypedOp.recover kind run
+    exact typedCarries (e := .mk (.binary op l r) s) kind rules (by omega) src tree
+
 inductive FramedBody : SExpr → Prop where
+  | typed {op l r sp} : BodyExpr.TypedOp op → FramedBody (.mk (.binary op l r) sp)
   | chain {op l r sp} : (BodyExpr.Logical op ∨ BodyExpr.Arithmetic op) → ¬ BodyExpr.Paired op l →
       FramedBody (.mk (.binary op l r) sp)
   | comparison {op l r sp} : (Binary.Equality op ∨ op = .le) → FramedBody (.mk (.binary op l r) sp)
@@ -391,6 +433,7 @@ theorem FramedBody.walk (shape : FramedBody e) (rules : LocalRules k)
     (src : Good k e.k) (le : d ≤ checkDepth) :
     Walks (wantPolicy k.key) k (Check.exprBodyAt d e w) := by
   cases shape with
+  | typed kind => exact typedWalk kind rules src le
   | chain kind other => exact chainWalk kind other rules src le
   | comparison kind => exact comparisonWalk kind rules src le
   | membership => exact membershipWalk rules src le
