@@ -332,6 +332,165 @@ theorem normalMatching (go : Visit) (stable : (fun a => go (outer a)) = go)
   rw [← stable]
   rfl
 
+
+/-- Refer to a scanner helper in a local congruence lemma without
+exporting a new scanner API. -/
+local elab "scanner% " id:ident : term =>
+  return Lean.mkConst (Lean.mkPrivateNameCore
+    `Pipeline.Surface.Tr.Whole.Records.BodyLimits
+    (`Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits ++ id.getId))
+
+section Step
+variable {go : Visit} (stable : (fun a => go (outer a)) = go) (a : ScanCx)
+include stable
+
+private theorem normalExpected :
+    (scanner% atType) go (outer a) = (scanner% atType) go a := by
+  funext fuel e
+  scan_delta [atType]
+  simp only [immediateCheck,show (outer a).toCx = scanCx a.toCx from rfl,normalSite]
+  rw [← stable]
+  rfl
+
+private theorem normalDest :
+    (scanner% dest) go (outer a) = (scanner% dest) go a := by
+  funext fuel t e
+  scan_delta [dest]
+  simp only [normalExpected stable,show (outer a).toCx = scanCx a.toCx from rfl,normalConvert]
+  rfl
+
+private theorem normalInvoke :
+    (scanner% invoke) go (outer a) = (scanner% invoke) go a := by
+  funext fuel pos key recv args
+  scan_delta [invoke]
+  simp only [normalDest stable,normalExpected stable,
+    show (outer a).toCx = scanCx a.toCx from rfl,normalLayout]
+  rw [← stable]
+  rfl
+
+private theorem normalPath :
+    (scanner% pathValue) go (outer a) = (scanner% pathValue) go a := by
+  funext k pos p
+  scan_delta [pathValue]
+  rw [← funext (normalDest stable)]
+  rfl
+
+private theorem normalRecord :
+    (scanner% record) go (outer a) = (scanner% record) go a := by
+  funext k pos p fs base
+  scan_delta [record]
+  simp only [normalDest stable,normalExpected stable,
+    show (outer a).toCx = scanCx a.toCx from rfl,normalConvert]
+  rfl
+
+private theorem normalCall :
+    (scanner% call) go (outer a) = (scanner% call) go a := by
+  funext k e callee args
+  scan_delta [call]
+  simp only [normalExpected stable,normalInvoke stable,normalDest stable]
+  rw [← stable]
+  rfl
+
+private theorem normalBinary :
+    (scanner% binary) go (outer a) = (scanner% binary) go a := by
+  funext k op x y
+  scan_delta [binary]
+  scan_delta [atBitSet]
+  simp only [normalExpected stable,show (outer a).toCx = scanCx a.toCx from rfl,normalSite]
+  rw [← stable]
+  rfl
+
+private theorem normalPicks :
+    (scanner% picks) go (outer a) = (scanner% picks) go a := by
+  funext k x y
+  scan_delta [picks]
+  simp only [normalExpected stable,show (outer a).toCx = scanCx a.toCx from rfl,normalEnum]
+  rw [← stable]
+  rfl
+
+private theorem normalBlock :
+    (scanner% block) go (outer a) = (scanner% block) go a := by
+  funext k step b
+  scan_delta [block]
+  simp only [normalExpected stable,normalDest stable,normalPicks stable,
+    show (outer a).toCx = scanCx a.toCx from rfl,normalPattern]
+  rw [← stable]
+  rfl
+
+private theorem valuesStable :
+    (fun q => (scanner% value) go (outer q)) = (scanner% value) go := by
+  funext q k x
+  exact congrFun (congrFun (congrFun stable q) k) _
+
+private theorem normalAction :
+    (scanner% action) go (outer a) = (scanner% action) go a := by
+  funext k e
+  scan_delta [action]
+  simp only [normalExpected stable,normalInvoke stable,normalPicks stable,
+    normalMatching go stable,normalDomains _ (valuesStable stable)]
+  rw [← stable]
+  rfl
+
+private theorem normalExpr :
+    (scanner% expression) go (outer a) = (scanner% expression) go a := by
+  funext k e
+  scan_delta [expression]
+  simp only [normalExpected stable,normalInvoke stable,normalPath stable,normalRecord stable,
+    normalCall stable,normalBinary stable,normalMatching go stable,normalDomains _ (valuesStable stable),
+    show (outer a).toCx = scanCx a.toCx from rfl,normalSite]
+  rw [← stable]
+  rfl
+
+end Step
+
+theorem normalVisit (d : Nat) :
+    (fun a => Failure.visit d (outer a)) = Failure.visit d := by
+  induction d with
+  | zero =>
+    funext a n job
+    cases job <;> rfl
+  | succ d ih =>
+    funext a n job
+    cases job with
+    | value e => exact congrFun (congrFun (normalExpr ih a) n) e
+    | action e =>
+      change (budget (outer a) e.sp n "action" >>= fun _ =>
+        (scanner% action) (Failure.visit d) (outer a) (n-1) e) = _
+      rw [normalAction ih]
+      rfl
+    | block step b =>
+      obtain ⟨ss,e,s⟩ := b
+      change (budget (outer a) s n "block" >>= fun _ =>
+        (scanner% block) (Failure.visit d) (outer a) n step (.mk ss e s)) = _
+      rw [normalBlock ih]
+      rfl
+
+theorem canonical {job : Job} :
+    Scanned d (scanCx c) n job ↔ Scanned d c n job := by
+  change Failure.visit d (outer ((scanner% callable) c)) n job = .ok () ↔ _
+  rw [congrFun (normalVisit d) ((scanner% callable) c)]
+  rfl
+
+theorem canonicalExpected :
+    AtTypeScan d (scanCx c) n e ↔ AtTypeScan d c n e := by
+  change (scanner% atType) (Failure.visit d) (outer ((scanner% callable) c)) n e = .ok () ↔ _
+  rw [normalExpected (normalVisit d)]
+  rfl
+
+/-- Both scan forms transport through pattern bindings and translator
+temporaries. No equality of the local environments is required. -/
+theorem move {cx : Cx} (same : scanCx cx = scanCx c)
+    (seen : VisitScan c n e) : VisitScan cx n e := by
+  cases seen with
+  | value ok =>
+    have pass := canonical.mpr ok
+    rw [← same] at pass
+    exact .value (canonical.mp pass)
+  | expected ok lit =>
+    have pass := canonicalExpected.mpr ok
+    rw [← same] at pass
+    exact .expected (canonicalExpected.mp pass) lit
+
 end Context
 
 end VisitScan
