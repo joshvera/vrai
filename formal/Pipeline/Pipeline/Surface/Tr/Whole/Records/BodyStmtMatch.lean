@@ -726,6 +726,84 @@ theorem replayTuple {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endS
   exact Guard.Observed.tupleBindings (n := checkDepth-2) run replayed
     ⟨simple,Guard.Observed.tupleDistinct room,miss⟩ active unit owner before later
 
+/-- The outside intervals needed at an immediate flat arm. The checker
+itself fixes the resolver output and the list of child probes. -/
+def LeafIntervals (cx : Cx) (d : Nat) (u z : St) (t : Check.Ty)
+    (p : _root_.Surface.Pattern) : Prop :=
+  let window := fun r (sites : List Span) =>
+    (∀ sp ∈ sites, Guard.Observed.Interval cx sp (BodyEntry.recordingStart cx.st) r) ∧
+    (∀ sp ∈ sites, Guard.Observed.Interval cx sp z cx.st)
+  match p with
+  | .mk (.path path) pos =>
+    (∀ result r, (Guard.bare (d+2) path t).run u = .ok (result,r) →
+      Guard.Observed.Interval cx pos (BodyEntry.recordingStart cx.st) r) ∧
+    Guard.Observed.Interval cx pos z cx.st
+  | .mk (.positional path ps) pos =>
+    ∀ i r v, Guard.Observed.PositionalVisit (d+2) u path ps pos t i r v z →
+      window r (pos :: probes (ps.zip ((Guard.Observed.selectedFields r t i).map (·.ty))))
+  | .mk (.named path fields _) pos =>
+    ∀ i r v, Guard.Observed.NamedVisit (d+2) u path fields pos t i r v z →
+      window r (pos :: probes (Guard.namedSites (Guard.Observed.selectedFields r t i) fields))
+  | _ => True
+
+theorem leafWrites {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState}
+    {p : _root_.Surface.Pattern} {loc : Span} {target hint depth binds cs} {k : Check.Ctor}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs act dep b xs tail fuel Γ c)
+    (slot : SlotInSuffix (.mk (.match_ x arms) s) endState (if act then rs.state else .bool)
+      tail act dep b xs)
+    (same : q.toCx = scanCx { c with met := none })
+    (after : BodyExpr.Frame c.st a Γ c)
+    (ok : (BodyLayout.ArmPlan.plan q s false t n arms).run scanDepth q false t = .ok ())
+    (mem : _root_.Surface.Arm.mk p e loc ∈ arms)
+    (row : BodyExpr.RowAt (d+3) arms t target a w p e u z hint)
+    (scrutinee : Index.Good (Index.extent u) t ∧
+      ∀ id, t = .def_ id → c.st.types[id]? = u.types[id]?)
+    (names : ConstructorNames c.st t) (table : c.ctorInfo t = .ok cs)
+    (member : (k.name,k.fields) ∈ cs) (flat : flatPattern c t p = true)
+    (single : ∀ ps sp, p ≠ _root_.Surface.Pattern.mk (.or ps) sp)
+    (chosen : patBinds k.name (k.fields.map c.patternField) (depth+1) p = some (.ok binds))
+    (intervals : LeafIntervals q.toCx d u z t p) :
+    ∃ m, BodyExpr.FieldWrites k.fields binds u m ∧ BodyExpr.Exports m z := by
+  obtain ⟨_,run⟩ := row.pattern
+  have empty (same : Sibling.locals z = Sibling.locals u) : BodyExpr.Exports u z := by
+    have frame := Sibling.patternFrame run
+    exact Sibling.exportsOf frame.1.symm (by intro; rw [same]) frame.2.symm
+  obtain ⟨kind,pos⟩ := p
+  cases kind
+  case positional =>
+    obtain ⟨_,_,_,site⟩ := Guard.Observed.positionalVisit run
+    obtain ⟨before,later⟩ := intervals _ _ _ site
+    rw [flatPattern] at flat
+    exact (replayPositional (k := k) selected here slot same after ok mem row site
+      scrutinee names table member flat chosen rfl before later).2
+  case named =>
+    obtain ⟨miss,_⟩ := Guard.namedMisses scrutinee.1 scrutinee.2 table
+    obtain ⟨_,_,_,site⟩ := Guard.Observed.namedVisit run miss
+    obtain ⟨before,later⟩ := intervals _ _ _ site
+    rw [flatPattern] at flat
+    exact (replayNamed (k := k) selected here slot same after ok mem row site
+      scrutinee names table member flat chosen rfl before later).2
+  case or => exact False.elim (single _ _ rfl)
+  case wild =>
+    rw [patBinds] at chosen
+    cases chosen
+    rw [Check.patternAt.eq_def] at run
+    cases run
+    exact ⟨_,.nil,empty rfl⟩
+  case path path =>
+    have look := replayPath (d := d+1) selected here slot same after ok mem row
+      scrutinee intervals.1 intervals.2
+    rw [patBinds] at chosen
+    dsimp only at chosen
+    split at chosen <;> try contradiction
+    cases chosen
+    have known : q.toCx.flatCtor t path = true := by
+      rw [flatPattern] at flat
+      rw [same]; exact flat
+    exact ⟨u,.nil,empty (noBinding known run look)⟩
+  all_goals rw [patBinds.eq_def] at chosen; cases chosen
+
 theorem dispatch {term : Tm .empty Γ σ}
     (same : q.toCx = scanCx { c with met := none })
     (visible : c.st.opaqueTys = [])

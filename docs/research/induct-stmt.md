@@ -851,6 +851,13 @@ parent's index first. `pickedFields` combines that replay with the
 distinct tag names and the actual constructor selected by flat dispatch,
 so both exports use exactly the fields consumed by the translator.
 
+`MatchRhs.leafWrites` composes these results at an immediate flat arm.
+It derives the positional or named visit from the check. Path arms
+use `noBinding` with the replayed lookup, and wildcard arms export
+the original scope. `LeafIntervals` states the remaining outside
+observations only at actual checker results. Alternatives still need
+the path through the checker's temporary scopes.
+
 `Window.push` recovers the original binding state, including the role
 write, from a singleton miss and the checked probe. `Window.fieldStep`
 installs this local at the payload index or skips a wildcard. It needs
