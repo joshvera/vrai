@@ -3095,6 +3095,13 @@ Both callbacks now require translation only for the remaining arms.
 by the selected pattern. In the ordered case the final state follows
 from `patternCaller` at that same result.
 
+## Checkpoint 305
+
+`armPathScan` recovers the value scan under the installed pattern
+context from the arm's expected scan. Path resolution depends on
+the underlying context. A constant opens its own declaration source.
+The control keeps the name and expression spans distinct.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

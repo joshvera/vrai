@@ -916,6 +916,30 @@ theorem Visit.armTrace {xs input u pat body a m hint}
   have target := (lay st Front.layDepth).trans here.rawLayout
   exact ⟨i,r,z,y,out,level,trace,trace.intrinsicLayout.trans target,target⟩
 
+open BodyLimits.Failure in
+/-- A path body can use the scan at the arm's caller. Local resolution
+reads only the context, and a constant opens its own declaration source. -/
+theorem armPathScan {a : BodyLimits.ScanCx} {p : _root_.Surface.Path}
+    (same : a.toCx = scanCx c)
+    (passed : expected depth a n (.mk (.path p) s) = .ok ()) :
+    ∃ k, n = k+2 ∧ Scanned depth (scanCx c) (k+1) (.value (.mk (.path p) s)) := by
+  have regular : immediate a (.mk (.path p) s) = false := by
+    simp only [immediate,_root_.Surface.Expr.k]
+    split <;> first | contradiction | rfl
+  obtain ⟨j,k,rfl,rfl,child⟩ := expectedValueStart passed regular
+  obtain ⟨sc,base,jobs,_⟩ := contextOf (scanCx c)
+  refine ⟨k,rfl,(jobs _ _ _).mp ?_⟩
+  obtain ⟨site,room⟩ := valueSite child
+  have eq := base.trans same.symm
+  have clean : BodyLimits.site sc s = .ok () := by rw [eq]; exact site
+  have paid : charge sc s < k+1 := by rw [eq]; exact room
+  rw [BodyLayout.PathVisit.Form.plain.run (s := s) site room] at child
+  rw [BodyLayout.PathVisit.Form.plain.run (s := s) clean paid]
+  cases sc
+  cases a
+  cases eq
+  exact child
+
 /-- An unconverted receiver in an arm reads the installed frame.
 The expected scan pays for both the wrapper and receiver read. -/
 theorem ArmTrace.receiver {a : BodyLimits.ScanCx}

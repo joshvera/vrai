@@ -2861,6 +2861,18 @@ example {st b : Check.St} {d s w τ Γ c a depth n} {Φ : FnTyEnv}
     PendingArm Φ τ Γ c n (.mk .selfValue s) :=
   trace.pending frame state passed fun other => False.elim (other s rfl plain)
 
+-- The path and expression spans may differ after a pattern bind.
+example {a : BodyLimits.ScanCx} {c : Cx} {d k : Nat} {x : Ident}
+    (same : a.toCx = ValueScan.scanCx c)
+    (passed : BodyLimits.Failure.expected d a (k+3)
+      (.mk (.path ⟨[x],⟨10,11⟩⟩) ⟨9,12⟩) = .ok ()) :
+    BodyLimits.Scanned d (ValueScan.scanCx c) (k+2)
+      (.value (.mk (.path ⟨[x],⟨10,11⟩⟩) ⟨9,12⟩)) := by
+  obtain ⟨i,level,scan⟩ := armPathScan same passed
+  have eq : i = k+1 := by omega
+  subst i
+  exact scan
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4528,6 +4540,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.armTrace,
     ``ArmTrace.receiver,
     ``ArmTrace.pending,
+    ``armPathScan,
     ``Visit.payloadChildren,
     ``ScanCases.translate, ``ScanCases.atValue, ``ScanCases.atMatch,
     ``fieldRun, ``fieldValue, ``scannedField,
