@@ -546,9 +546,18 @@ so its surviving type write gives the exact dispatch type. The
 each source arm, including nested recordings. The gate evaluates both
 branches when a later arm binds the scrutinee and supplies the type of
 an earlier empty set. It checks ordinary and instance recordings.
-`MatchRhs.Inputs` still requires the recursive scrutinee translation and
-the expression family's arm plan for the successful scanner run. Both
-the ordinary and conversion-marked paths use these child results.
+Both the ordinary and conversion-marked paths use these child results.
+
+`MatchRhs.dispatch` derives the arm plan from the shared constructor
+table, payload layout and flat-name check. `orderedArms` follows the
+scanner through alternatives and stops at unconditional patterns.
+For the Boolean fixtures, the wildcard needs four fuel, a false test
+followed by that wildcard in an alternative needs six, and wrapping
+that alternative again needs seven. The scanner and translator both
+reject each fixture one unit below its minimum.
+`MatchRhs.Inputs` still requires the recursive scrutinee translation,
+the ordered pattern and scoped body results at scanned sites, and flat
+coverage or a completed refusal with a scanned ordered retry.
 
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays

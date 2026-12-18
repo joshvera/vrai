@@ -590,12 +590,17 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     | .binary _ l _ =>
       unless (c.tyAtRec 0 l.sp).isNone && (c.wantAtRec 0 l.sp).isNone do
         throw <| IO.userError "flattened prefix unexpectedly recorded"
+    | .match_ .. =>
+      let .error msg := tr (fuel-1) .empty (fun _ => none) c e
+        | throw <| IO.userError s!"match translated below its expected boundary at {fuel-1}"
+      unless msg == exhausted do
+        throw <| IO.userError s!"match refused for the wrong reason at {fuel-1}: {msg}"
     | .if_ .. =>
       let .error _ := tr (fuel-1) .empty (fun _ => none) c e
         | throw <| IO.userError s!"conditional translated below its expected boundary at {fuel-1}"
-    | _ => throw <| IO.userError "expected a binary or conditional chain"
+    | _ => throw <| IO.userError "expected a binary, conditional or match initializer"
     let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := BodyLimits.Failure.visit 1000 a (fuel-1) (.value e)
-      | throw <| IO.userError s!"undercharged initializer chain at {fuel-1}"
+      | throw <| IO.userError s!"undercharged initializer at {fuel-1}"
   let .ok () := BodyLimits.Failure.visit 1000 a fuel (.value e)
     | throw <| IO.userError s!"initializer scan failed at {fuel}"
   let .ok term := tr fuel .empty (fun _ => none) c e
@@ -1158,6 +1163,16 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
       unless actual == (if flag then .set [.bool true] else .set []) do
         throw <| IO.userError s!"match evaluated in the wrong arm or scope for {flag}: {repr actual}"
   IO.println "Checked match initializer inference order and scoped arm evaluation"
+  let flag : SExpr := .mk (.bool true) ⟨1756,1760⟩
+  let yes : SExpr := .mk (.bool true) ⟨1781,1785⟩
+  let wild := _root_.Surface.Pattern.mk .wild ⟨1774,1775⟩
+  let alt := _root_.Surface.Pattern.mk (.or [.mk (.bool false) ⟨1765,1770⟩,wild]) ⟨1764,1776⟩
+  let outer := _root_.Surface.Pattern.mk (.or [alt]) ⟨1763,1777⟩
+  for (pattern,fuel) in [(wild,4),(alt,6),(outer,7)] do
+    let init : SExpr := .mk (.match_ flag [.mk pattern yes ⟨1763,1785⟩]) ⟨1750,1787⟩
+    let .ok () := sites init | throw <| IO.userError "alternative sites overlap"
+    checkTyped init none (.bool true) fuel
+  IO.println "Checked ordered initializer fuel for wildcards and nested alternatives"
   let genericDef : _root_.Surface.TypeItem :=
     ⟨⟨"Maybe",1580,1585⟩,[⟨"T",1586,1587⟩],.variant [
       ⟨⟨"Absent",1590,1596⟩,.none,⟨1590,1596⟩⟩,
@@ -1351,6 +1366,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Want.below,
   ``BodyStmt.Paths.read, ``BodyStmt.Paths.scan, ``BodyStmt.Paths.generic, ``BodyStmt.Paths.plain,
   ``BodyStmt.StmtReached.rhsIndices, ``BodyStmt.MatchRhs.visits, ``BodyStmt.MatchRhs.translate, ``BodyStmt.MatchRhs.rhsMatch,
+  ``BodyStmt.MatchRhs.orderedArms, ``BodyStmt.MatchRhs.dispatch,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
