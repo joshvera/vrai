@@ -381,7 +381,7 @@ theorem booleanMapEntry {d l n : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {kt v
     EntryValue (n+2) c acc key (.mk (.map pairs) sp) := by
   have inner {Δ : TyEnv} {target : Cx} (same : BodyStmt.caller target = BodyStmt.caller c) :
       ChildValue (n+1) Φ Δ target vt (.mk (.map pairs) sp) := by
-    apply op.mapChild same plain keep
+    apply op.mapChild (literalSourceOfCaller same) plain keep
     intro raw after trace a t σ ξ r _ _ _ _ i x y pre rest h s k m val u eq _ _ _ _ _
     obtain ⟨⟨q,kx⟩,px,⟨j,ky⟩,py⟩ := items (x,y) (by simp [eq])
     have read (pos : Span) : target.wantAtRec target.unit pos = c.wantAtRec c.unit pos := by
@@ -532,7 +532,7 @@ theorem sumSetTranslations {st b mid z : Check.St} {rs : BodyLimits.RequestRoots
   have saved : WritesInside c b z (.mk (.set xs) sp) := fun site => setInsideAtVisit visit site
   have both (Ω : FnTyEnv) (target : Cx) (same : BodyStmt.caller target = BodyStmt.caller c) :
       DomainIH j (d+4) n Ω Γ c target b z (.in_ (.mk (.set xs) sp)) t :=
-    DomainIH.literalSet tree same here.recording saved
+    DomainIH.literalSet tree (literalSourceOfCaller same) here.recording saved
   exact ⟨both Φ c rfl σ layout _ _ rfl checked kind scan,
     both _ c.deeper rfl σ layout _ _ rfl checked kind scan⟩
 

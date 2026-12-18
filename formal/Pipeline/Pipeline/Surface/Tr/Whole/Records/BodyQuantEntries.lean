@@ -600,12 +600,12 @@ variable {cx c : Cx} {Φ : FnTyEnv} {Γ : TyEnv} {l : Nat} {w : Option Check.Ty}
 
 private abbrev TreeStep (cx : Cx) (Φ : FnTyEnv) (x : SExpr) : Prop :=
   ∀ {d : Nat} {b z : St} {v : V} {l k : Nat} {c : Cx} {w : Option Check.Ty} {τ : Ty} {Γ : TyEnv},
-    LiteralOperand d l k cx b x w v z τ → BodyStmt.caller c = BodyStmt.caller cx →
+    LiteralOperand d l k cx b x w v z τ → literalSource c = literalSource cx →
       WritesInside cx b z x → ArgumentInput l k Φ Γ cx c τ x z
 
 private theorem setTreeInputs (ih : ∀ x ∈ xs, TreeStep cx Φ x)
     (visit : BodyExpr.Trace (d+2) b (.mk (.set xs) sp) w raw mid v z)
-    (scope : BodyStmt.caller c = BodyStmt.caller cx)
+    (scope : literalSource c = literalSource cx)
     (keep : WritesInside cx b z (.mk (.set xs) sp)) :
     SetChildren st d l n Φ Γ c b mid xs w raw True cx := by
   intro vs t σ p s r kind lay run init loop done
@@ -631,7 +631,7 @@ private theorem setTreeInputs (ih : ∀ x ∈ xs, TreeStep cx Φ x)
 private theorem mapTreeInputs (leftIH : ∀ p ∈ pairs, TreeStep cx Φ p.1)
     (rightIH : ∀ p ∈ pairs, TreeStep cx Φ p.2)
     (visit : BodyExpr.Trace (d+1) b (.mk (.map pairs) sp) w raw mid v z)
-    (scope : BodyStmt.caller c = BodyStmt.caller cx)
+    (scope : literalSource c = literalSource cx)
     (keep : WritesInside cx b z (.mk (.map pairs) sp)) :
     MapChildren st d l n Φ Γ c b mid pairs w raw True cx := by
   intro a t σ ξ r kind kl vl loop i x y pre rest h s key m val u
@@ -654,15 +654,13 @@ theorem LiteralTree.input {l k : Nat} {cx c : Cx} {w : Option Check.Ty} {τ : Ty
     {Φ : FnTyEnv} {Γ : TyEnv}
     (tree : LiteralTree (fun pos => cx.wantAtRec cx.unit pos = none) x)
     (op : LiteralOperand d l k cx b x w v z τ)
-    (scope : BodyStmt.caller c = BodyStmt.caller cx)
+    (scope : literalSource c = literalSource cx)
     (keep : WritesInside cx b z x) :
     ArgumentInput l k Φ Γ cx c τ x z := by
   induction tree generalizing d l k b w v z τ Γ c with
   | atom leaf plain =>
     refine ⟨fun _ _ => keep (.here op.checked),fun _ recur => False.elim (recur leaf ?_)⟩
-    change (BodyStmt.caller c).wantAtRec (BodyStmt.caller c).unit _ = none
-    rw [scope]
-    exact plain
+    exact (literalReads scope _).2.2.trans plain
   | set plain items ih =>
     have saved := keep (.here op.checked)
     refine ⟨fun _ _ => saved,fun _ _ scan => ?_⟩
@@ -684,7 +682,7 @@ function. Its scanner and recording owner stay at the parent. -/
 theorem LiteralTree.setInputsIn (tree : LiteralTree (fun pos => cx.wantAtRec cx.unit pos = none)
       (.mk (.set xs) sp))
     (visit : BodyExpr.Trace (d+2) b (.mk (.set xs) sp) w raw mid v z)
-    (scope : BodyStmt.caller c = BodyStmt.caller cx)
+    (scope : literalSource c = literalSource cx)
     (keep : WritesInside cx b z (.mk (.set xs) sp)) :
     SetChildren st d l n Φ Γ c b mid xs w raw True cx := by
   cases tree with

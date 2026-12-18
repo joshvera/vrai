@@ -133,6 +133,29 @@ private theorem sumFromParent {st b start mid z u : St} {rs : RequestRoots st}
   exact ⟨both Φ c rfl σ layout i v depth checked kind scan,
     both _ c.deeper rfl σ layout i v depth checked kind scan⟩
 
+/-- A live outer name forces quantVar to pick a new prefix. The full
+caller changes, but nested sets and maps keep all three reads. -/
+private theorem shadowDomain {c : Cx} {x : String} {a u : St}
+    {l d k : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {items : List SExpr} {pos : Span} {t : Check.Ty}
+    (shadow : c.name x ∈ c.live)
+    (tree : LiteralTree (fun p => c.wantAtRec c.unit p = none) (.mk (.set items) pos))
+    (active : a.record = true) (keep : WritesInside c a u (.mk (.set items) pos)) :
+    let next := (c.quantVar x).bind x
+    BodyStmt.caller next ≠ BodyStmt.caller c ∧
+      DomainIH l d k Φ Γ c next a u (.in_ (.mk (.set items) pos)) t := by
+  refine ⟨?_,DomainIH.literalSet tree rfl active keep⟩
+  intro same
+  have fn := congrArg Cx.fn same
+  change (c.quantVar x).fn = c.fn at fn
+  apply c.quantVar_avoids x
+  unfold Cx.name
+  rw [fn]
+  exact shadow
+
+private theorem changedKey {c : Cx} {key : String} (other : key ≠ c.key) :
+    literalSource { c with key := key } ≠ literalSource c := by
+  exact fun same => other (congrArg (fun r => r.2.2) same)
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -144,6 +167,8 @@ private theorem sumFromParent {st b start mid z u : St} {rs : RequestRoots st}
     ``BinderPath.Path.atValue, ``singleDomainWrites, ``sumKeep,
     ``singleLiteralDomain, ``literalNamedDomain, ``literalAtPrefix, ``literalProjectionDomain,
     ``sumFromParent,
+    ``literalReads, ``literalSourceOfCaller, ``LiteralOperand.atSource, ``literalBooleanDomain,
+    ``shadowDomain, ``changedKey,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

@@ -1,5 +1,21 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 181, read literal domains after quantifier shadowing
+
+`literalSource` projects the checker state, unit and recording key.
+`literalReads` proves that the recorded type, bit width and destination
+depend only on these fields. The literal tree induction now uses this
+projection throughout, including guarded map values. The old caller
+equality still supplies it at existing call sites.
+
+`literalBooleanDomain` recovers this projection from the reached
+parent, `LocalBinders` and `QuantPrefix.unit`. `shadowDomain` proves
+the old caller equality impossible when a live name forces a fresh
+prefix, and still obtains the domain translation. `changedKey`
+rejects a different recording owner. The focused checks verified
+691 quantifier reports and 40 integration reports. Entry indices
+and destination absence are still inputs.
+
 ## Checkpoint 180, translate literal domains from the reached parent
 
 `literalNamedDomain` supplies the named-domain obligation for a

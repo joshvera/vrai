@@ -1486,7 +1486,7 @@ set type at the scanned expression and recover its actual layout. -/
 theorem DomainIH.literalSet {l : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {cx : Cx}
     {xs : List SExpr} {sp : Span} {t : Check.Ty}
     (tree : LiteralTree (fun pos => cx.wantAtRec cx.unit pos = none) (.mk (.set xs) sp))
-    (scope : BodyStmt.caller c = BodyStmt.caller cx)
+    (scope : literalSource c = literalSource cx)
     (active : b.record = true)
     (keep : WritesInside cx b z (.mk (.set xs) sp)) :
     DomainIH l d n Φ Γ cx c b z (.in_ (.mk (.set xs) sp)) t := by
@@ -1508,13 +1508,12 @@ theorem DomainIH.literalSet {l : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {cx : Cx}
       change BodyLimits.site cx sp = .ok () at site
       obtain ⟨_,layout⟩ := BodyExpr.siteLayout site hit
       obtain ⟨_,rfl,inner⟩ := setLayout layout
-      have state := congrArg Cx.st scope
+      have state := congrArg Prod.fst scope
       change c.st = cx.st at state
       rw [state,inner] at element
       rw [Option.some.inj element] at layout
       have read : c.tyAt sp = .ok (.set σ) := by
-        change (BodyStmt.caller c).tyAt sp = _
-        rw [scope]
+        rw [(literalReads scope sp).1]
         apply BodyExpr.collectionRead
         change BodyExpr.RecordedLayout cx sp (.set σ)
         unfold BodyExpr.RecordedLayout

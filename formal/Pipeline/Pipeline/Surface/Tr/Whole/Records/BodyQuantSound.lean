@@ -129,7 +129,7 @@ theorem singleLiteralDomain {Ψ : FnTyEnv}
     DomainIH l d k Ψ Δ c target start u (.in_ (.mk (.set items) pos)) t := by
   obtain ⟨_,_,depth,checked,_⟩ := domainValue domain
   obtain ⟨active,keep⟩ := singleDomainWrites here valid enter rfl depth checked
-  exact DomainIH.literalSet tree scope active keep
+  exact DomainIH.literalSet tree (literalSourceOfCaller scope) active keep
 
 theorem literalNamedDomain {x : _root_.Surface.Ident} {path name : Span} {last : St}
     (here : BodyExpr.ExprReached rs (d+2) b
@@ -143,7 +143,8 @@ theorem literalNamedDomain {x : _root_.Surface.Ident} {path name : Span} {last :
   exact ⟨singleLiteralDomain here valid enter domain tree rfl,by intro _ bad; contradiction⟩
 
 /-- Select the domain at the checked suffix, including after a
-shadowing binder. Its target caller is consumed separately. -/
+shadowing binder. Only the scanner's unit must be recovered from
+the translation prefix. The checker supplies the state and key. -/
 theorem literalAtPrefix {xs}
     (here : BodyExpr.ExprReached rs (d+2) b root w raw mid result z n Φ Γ c τ)
     (quiet : ∀ {i a u}, (Check.actionCallAt i root).run a = .ok (none,u) → u = a)
@@ -152,11 +153,13 @@ theorem literalAtPrefix {xs}
       (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest) (k+1) Φ Δ target)
     (domain : (checkDomain d (.in_ (.mk (.set items) pos))).run a = .ok (t,u))
     (tree : LiteralTree (fun p => c.wantAtRec c.unit p = none) (.mk (.set items) pos))
-    (scope : BodyStmt.caller target = BodyStmt.caller c) :
+    (unit : target.unit = c.unit) :
     DomainIH l d k Φ Δ c target a u (.in_ (.mk (.set items) pos)) t := by
   obtain ⟨prior,split,pre,_⟩ := suffix.prefixRun
   obtain ⟨active,keep⟩ := domainWrites here quiet path split pre domain
-  exact DomainIH.literalSet tree scope active keep
+  have same : literalSource target = literalSource c :=
+    Prod.ext (suffix.sameState.trans here.finalState.symm) (Prod.ext unit suffix.owner)
+  exact DomainIH.literalSet tree same active keep
 
 theorem literalProjectionDomain {value : SExpr} {g : Option SExpr}
     (here : BodyExpr.ExprReached rs (d+2) b (.mk (.setOf value bs g) sp)
@@ -172,8 +175,31 @@ theorem literalProjectionDomain {value : SExpr} {g : Option SExpr}
     DomainIH l d k Φ Δ c target a u (.in_ (.mk (.set items) pos)) t := by
   have path := BinderPath.collection (seq := false) (bs := bs) (g := g) (e := value) (s := sp)
     valid dest enter here.body
+  have unit := congrArg Cx.unit translation.caller
   exact literalAtPrefix here (by rintro (_|i) a u miss <;> cases miss <;> rfl)
-    path suffix domain tree translation.caller
+    path suffix domain tree unit
+
+/-- A later all or exists domain can follow a fresh function name
+selected by quantScope. Its type and bit-width reads still belong
+to the parent's recorded unit. -/
+theorem literalBooleanDomain (all : Bool)
+    (here : BodyExpr.ExprReached rs (d+2) b
+      (.mk (.quant (if all then .all else .exists_) bs body) sp)
+      w raw mid result z n Φ Γ c τ)
+    (valid : Index.State (Index.extent b) b)
+    (enter : Check.enter.run b = .ok ((),start))
+    (suffix : LocalBinders rs d start bs budget Δ c a acc
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest) (k+1) Φ Δ target)
+    (translation : QuantPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest))
+    (domain : (checkDomain d (.in_ (.mk (.set items) pos))).run a = .ok (t,u))
+    (tree : LiteralTree (fun p => c.wantAtRec c.unit p = none) (.mk (.set items) pos)) :
+    DomainIH l d k Φ Δ c target a u (.in_ (.mk (.set items) pos)) t := by
+  have path := BinderPath.quantified valid enter here.body
+  have mode : BinderPath.sequence (if all then .all else .exists_) = false := by cases all <;> rfl
+  rw [mode] at path
+  exact literalAtPrefix here (by rintro (_|i) a u miss <;> cases miss <;> rfl)
+    path suffix domain tree translation.unit
 
 end
 
