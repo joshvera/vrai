@@ -721,6 +721,73 @@ theorem Anchored.scrutinee
     obtain ⟨held,snap⟩ := slot.keep h active paid first
     exact ⟨BodyLayout.MatchSlot.value body first held away,snap,clear⟩
 
+variable {is js : List Nat} {t target : Check.Ty} {z : St} {hint : Option Check.Ty}
+
+/-- The seed search is deterministic for one input state and hint.
+Two runs at different inputs need not agree on this order. -/
+theorem armOrder.unique (one : armOrder arms b w is) (two : armOrder arms b w js) :
+    is = js := by
+  rcases one with ⟨rfl,none⟩ | ⟨i,rfl,hit,rfl⟩ <;>
+    rcases two with ⟨rfl,other⟩ | ⟨j,eq,pick,rfl⟩
+  · rfl
+  · rcases none with ne | miss
+    · exact (ne eq).elim
+    rw [pick] at miss
+    cases miss
+  · rcases other with ne | miss
+    · exact (ne rfl).elim
+    rw [hit] at miss
+    cases miss
+  · rw [hit] at pick
+    cases pick
+    rfl
+
+theorem Prefix.remaining {rows} (pre : Prefix d arms t b is w a hint)
+    (all : ArmSteps d arms t target b (is ++ js) w z rows) :
+    ∃ rest, ArmSteps d arms t target a js hint z rest := by
+  induction pre generalizing rows with
+  | nil => exact ⟨_,all⟩
+  | cons enter pat body leave _ ih =>
+    cases all with
+    | cons entered test checked left _ tail =>
+      rw [enter] at entered
+      cases entered
+      rw [pat] at test
+      cases test
+      rw [body] at checked
+      cases checked
+      rw [leave] at left
+      cases left
+      exact ih tail
+
+/-- Match the actual checker suffix to the translated row, even when
+the seed precedes an earlier source index. -/
+theorem RowAt.suffix {p out post}
+    (row : RowAt d arms t target b w p e a u hint)
+    (plan : ArmSchedule d arms t sp b w v z)
+    (checked : (Check.exprAt d e hint).run u = .ok (out,post)) :
+    ∃ pre i tail start site mid last rows pats,
+      armOrder arms b w (pre ++ i :: tail) ∧
+      Prefix d arms t b pre w start hint ∧ arms[i]! = .mk p e site ∧
+      Check.enter.run start = .ok ((),a) ∧ Check.leave.run post = .ok ((),mid) ∧
+      ArmSteps d arms t v.ty mid tail (some (inferred hint out)) last rows ∧
+      (Check.exhaustive t pats sp).run last = .ok ((),z) := by
+  obtain ⟨pre,i,tail,start,site,order,before,atRow,enter⟩ := row.start
+  obtain ⟨_,pat⟩ := row.pattern
+  obtain ⟨_,_,_,perm,steps,finish,_⟩ := plan
+  rw [perm.unique order] at steps
+  obtain ⟨_,rest⟩ := before.remaining steps
+  cases rest with
+  | cons entered test run leave _ later =>
+    rw [enter] at entered
+    cases entered
+    rw [atRow] at test run
+    simp only [armPattern,pat] at test
+    cases test
+    simp only [armBody,checked] at run
+    cases run
+    exact ⟨_,_,_,_,_,_,_,_,_,order,before,atRow,enter,leave,later,finish⟩
+
 end Matches
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
