@@ -830,9 +830,8 @@ fields. The tuple case takes the child shapes and final misses directly.
 They recover the recording context from the checked row and use only
 the intervals outside the sibling list. For both constructor forms,
 `observedExports` also derives the lexical writes from the same sibling
-windows. It uses the empty scope opened by the arm check, reinstalls the
-writes there, and proves `BodyExpr.Exports` against the checked pattern
-output.
+windows. It exposes the checked scope before those writes so the caller
+can reinstall them at the arm entry, even for a temporary scope.
 
 `Guard.resolvedFields` derives payload agreement at the recorded
 index from the allocated scrutinee declaration. `ArmIndices.scrutinee`
@@ -874,6 +873,12 @@ pattern, scope and resolver traversal prevents applying it directly.
 disjoint write. Given the traversal rule and the resolver hypothesis,
 `apartVisits` carries the interval across checked later alternatives,
 including entry and exit of their temporary scopes.
+
+`ReplayAt.alternative` and `Sibling.Route.replayed` descend from the
+selected arm to a leaf. Each expansion spends a level in both the
+occurrence walk and replay scan. Skipping a queue entry spends neither.
+The gate checks nested flat dispatch at three and two fuel, then erases
+the later binder's observation and checks its exact span in both modes.
 
 `Window.push` recovers the original binding state, including the role
 write, from a singleton miss and the checked probe. `Window.fieldStep`

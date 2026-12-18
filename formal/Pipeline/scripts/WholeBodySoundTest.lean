@@ -2880,6 +2880,35 @@ private def checkPayloadSpans (sites : SExpr → Except BodyLimits.Occurrence.Fa
     throw <| IO.userError "short binding failed replay"
   IO.println "Checked qualified and short constructor paths, a short binder and a changed declaration index"
 
+#eval show IO Unit from do
+  let t := Check.Ty.def_ 0
+  let left : Ident := ⟨"A",⟨2326,2327⟩⟩
+  let right : Ident := ⟨"B",⟨2336,2337⟩⟩
+  let inner : Span := ⟨2340,2341⟩
+  let bind := fun (sp : Span) => Pattern.mk (.path ⟨[⟨"x",sp⟩],sp⟩) sp
+  let a := Pattern.mk (.positional ⟨[left],left.span⟩
+    [bind ⟨2328,2329⟩,.mk .wild ⟨2330,2331⟩]) ⟨2326,2332⟩
+  let b := Pattern.mk (.positional ⟨[right],right.span⟩
+    [.mk .wild ⟨2338,2339⟩,bind inner]) ⟨2336,2342⟩
+  let p := Pattern.mk (.or [a,.mk (.or [b]) ⟨2335,2343⟩]) ⟨2326,2343⟩
+  let fields : List Check.Field := [⟨"0",.bool⟩,⟨"1",.bool⟩]
+  for mono in [false,true] do
+    let start : Check.St :=
+      { units := #[default], model := default, record := true, within := some "test", inMono := mono
+        types := #[⟨"Pair",.variant [⟨"A",fields⟩,⟨"B",fields⟩]⟩] }
+    let .ok (_,z) := (Check.patternAt 10 p t none).run start
+      | throw <| IO.userError "nested alternative rejected"
+    let scan := fun st => BodyLimits.replayPattern (Cx.forCall st 0 "test" "test") 4 t p
+    let cx := Cx.forCall z 0 "test" "test"
+    let some (.ok [(1,"x")]) := patBinds "B" (fields.map cx.patternField) 3 p
+      | throw <| IO.userError "later alternative did not select the second field"
+    let some (.error _) := patBinds "B" (fields.map cx.patternField) 2 p
+      | throw <| IO.userError "nested dispatch skipped a level"
+    let key := (if mono then some "test" else none,0,inner.lo,inner.hi)
+    unless (scan z).isNone && scan {z with patternRoles := z.patternRoles.erase key} == some inner do
+      throw <| IO.userError "temporary scope hid the missing nested observation"
+  IO.println "Checked nested alternative replay, depth and the temporary binder observation in both modes"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -3057,6 +3086,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.apartWrite,
   ``BodyStmt.Guard.Observed.apartPattern,
   ``BodyStmt.Guard.Observed.apartVisits,
+  ``BodyStmt.MatchRhs.ReplayAt.alternative, ``BodyStmt.MatchRhs.Sibling.Route.replayed,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

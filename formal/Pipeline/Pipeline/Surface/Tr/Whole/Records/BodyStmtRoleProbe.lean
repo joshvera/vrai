@@ -341,7 +341,7 @@ theorem Window.namedWrites {pats depth other}
   obtain ⟨_,out,rfl⟩ := namedResults pick
   exact (namedProjection out).writes unit checks windows replayed
 
-/-- Install the checked writes at the actual arm entry. Resolution
+/-- Recover the writes in the selected temporary scope. Resolution
 preserves its empty local scope and the parent changes only the role
 table after its last child. -/
 theorem observedExports {k : PatternKind} {u v : Check.St} {qs pats}
@@ -357,7 +357,7 @@ theorem observedExports {k : PatternKind} {u v : Check.St} {qs pats}
     (replay : read c sp = some (t,.ctor t i) → Children c (n+1) qs)
     (install : Each (d+2) (Window c (d+2)) u qs → Children c (n+1) qs →
       BodyExpr.FieldWrites fs binds (withRoles z u) (withRoles z v)) :
-    ∃ m, BodyExpr.FieldWrites fs binds b m ∧ BodyExpr.Exports m z := by
+    ∃ s, Sibling.locals s = [] ∧ BodyExpr.FieldWrites fs binds s z := by
   obtain ⟨start,windows⟩ := payloadWindows hit checks write sites apart active unit owner before after
   have seen := writtenRole run write active unit owner start (after sp (.head _))
   have blank : Sibling.locals (withRoles z u) = [] := by
@@ -365,7 +365,10 @@ theorem observedExports {k : PatternKind} {u v : Check.St} {qs pats}
     unfold Sibling.locals
     rw [(resolvedScope hit).locals]
     exact empty
-  exact payloadExports run empty blank (install windows (replay seen)) (by rw [write]; intro; rfl)
+  have writes := install windows (replay seen)
+  have finish : withRoles z v = z := by rw [write]
+  rw [finish] at writes
+  exact ⟨_,blank,writes⟩
 
 /-- Flat positional dispatch checks the entire source arity, so the
 shape of every child is already known before identifying its type. -/
