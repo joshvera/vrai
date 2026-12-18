@@ -1,5 +1,34 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 16, map entry contexts
+
+At `12ead1e7` the value child had to translate in both the caller's
+environment and the environment extended with the entry variable.
+Only one of those contexts occurs at a given pair. For a local control,
+put an integer receiver at `c.temp "entry"` and read it as the first
+value. The direct translation succeeds. The other context replaces
+that receiver with a pair. This tests the local premise independently
+of the receiver separation available at a whole-body entry.
+
+[BodyQuantValues](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantValues.lean)
+recovers the private branch test as the Boolean witness in
+`entryChoice`. Lean checks the defining equation of `trEntries`
+by reduction for every suffix. `entryStep` proves that the selected
+update gives the same accumulator before every suffix.
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+uses that accumulator after the exact same prefix as the checker.
+The value child receives only the selected context and the actual
+translated key. Direct fixed-width keys and values need no recursive
+child translation.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+include `firstEntryReceiver`, which proves the first value translates
+and the old extra obligation fails. The executable checks distinguish
+a visibly fresh second key from a duplicate with the overlapping slot,
+then translate both with a separate receiver. This establishes which
+context translates each value. Runtime rejection of a duplicate is a
+separate property. The local axiom audit covers 201 results.
+
 ## Checkpoint 15, mixed set membership
 
 [BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
@@ -542,10 +571,9 @@ pick variables have been introduced. The scanner must still account for
 the initial count. The joint visit rule for repeated reads is unchanged.
 
 Since #500, a map literal can emit a runtime duplicate-key test. The
-value child in `Entries` needs both the original frame and the frame
-extended by the generated entry variable at the same allowance. The
-translator selects one branch. The suffix has the original scope in
-either case. Success of translation says nothing about whether evaluation
+value child in `Entries` now follows the selected branch at the
+actual prefix, as described in checkpoint 16. The suffix resumes
+in the original scope. Success of translation says nothing about whether evaluation
 later rejects a duplicate key.
 
 The gate recipe `experimental-whole-batch` builds each module and runs

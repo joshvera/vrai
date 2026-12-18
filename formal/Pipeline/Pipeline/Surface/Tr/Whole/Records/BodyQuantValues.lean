@@ -86,19 +86,73 @@ theorem emptyBracesMap (plain : cx.wantAtRec cx.unit sp = none)
     simp only [read,Bind.bind,Except.bind] <;> rfl
   exact ⟨⟨_,term⟩,by simp [trAt.eq_def,term,Bind.bind,Except.bind,STm.at,Tm.at?,Tm.cast,pure,Except.pure]⟩
 
-def Entries (k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (kt vt : Ty)
-    (xs : List (SExpr × SExpr)) : Prop :=
-  ∀ i x y, xs[i]? = some (x,y) →
-    (∃ a, trAt (k-1-i) Φ Γ c kt x = .ok a) ∧
-    (∃ b, trAt (k-1-i) Φ Γ c vt y = .ok b) ∧
-    (∃ b, trAt (k-1-i) Φ (Γ.extend (c.temp "entry") (.pair (.map kt vt) kt))
-      c.deeper vt y = .ok b)
+/-- The two update forms of the translator. Freshness itself belongs to
+the translator and is inferred from its defining equation below. -/
+def entryUpdate (k : Nat) (c : Cx) (m : Tm Φ Γ (.map kt vt)) (key : Tm Φ Γ kt)
+    (y : SExpr) (rest : List (SExpr × SExpr)) (direct : Bool) : E (Tm Φ Γ (.map kt vt)) := do
+  let next ← if direct then do
+    pure (Tm.mapUpdate m key (← trAt k Φ Γ c vt y))
+  else do
+    let x := c.temp "entry"
+    let ty := Ty.pair (.map kt vt) kt
+    let p ← varAt (Φ := Φ) (Γ := Γ.extend x ty) x ty
+    let acc := Tm.fst p
+    let idx := Tm.snd p
+    let value ← trAt k Φ (Γ.extend x ty) c.deeper vt y
+    pure (Tm.letIn x (Tm.pair m key)
+      (Tm.ite (Tm.mem idx (Tm.mapDom acc)) (Tm.unreachable (.map kt vt))
+        (Tm.mapUpdate acc idx value)))
+  trEntries k Φ Γ c kt vt rest next
 
-/-- Visibly distinct keys use an update. A possible collision binds the
-partial map and key while translating the value. Both branches resume in
-the original environment, with one less unit for the remaining pairs. -/
+/-- Keep the translator's own private test as the witness. The defining
+equation must hold by reduction for every value, suffix and budget. -/
+def entryChoice (m : Tm Φ Γ (.map kt vt)) (key : Tm Φ Γ kt) :
+    { direct : Bool // ∀ k c x y rest, trAt k Φ Γ c kt x = .ok key →
+      trEntries (k+1) Φ Γ c kt vt ((x,y)::rest) m =
+        entryUpdate k c m key y rest direct } :=
+  ⟨_,by
+    intro k c x y rest hit
+    rw [trEntries,hit]
+    rfl⟩
+
+def EntryValue (k : Nat) (c : Cx) (m : Tm Φ Γ (.map kt vt)) (key : Tm Φ Γ kt)
+    (y : SExpr) : Prop :=
+  if (entryChoice m key).val then ∃ b, trAt k Φ Γ c vt y = .ok b
+  else ∃ b, trAt k Φ (Γ.extend (c.temp "entry") (.pair (.map kt vt) kt))
+    c.deeper vt y = .ok b
+
+/-- A checked head computes the same accumulator before every suffix,
+including the suffix of a shorter prefix. -/
+theorem entryStep {m : Tm Φ Γ (.map kt vt)} {key : Tm Φ Γ kt} {x y : SExpr}
+    (read : trAt k Φ Γ cx kt x = .ok key) (value : EntryValue k cx m key y) :
+    ∃ next, ∀ rest, trEntries (k+1) Φ Γ cx kt vt ((x,y)::rest) m =
+      trEntries k Φ Γ cx kt vt rest next := by
+  unfold EntryValue at value
+  split at value
+  · rename_i direct
+    obtain ⟨b,val⟩ := value
+    refine ⟨Tm.mapUpdate m key b,fun rest => ?_⟩
+    rw [(entryChoice m key).property _ _ _ _ _ read]
+    simp only [entryUpdate,direct,↓reduceIte,val] <;> rfl
+  · rename_i guarded
+    obtain ⟨b,val⟩ := value
+    obtain ⟨p,var⟩ := BodyStmt.Guard.variableRead (Φ := Φ)
+      (Γ := Γ.extend (cx.temp "entry") (.pair (.map kt vt) kt))
+      (x := cx.temp "entry") (ξ := .pair (.map kt vt) kt) (by simp [TyEnv.extend])
+    refine ⟨Tm.letIn (cx.temp "entry") (Tm.pair m key)
+      (Tm.ite (Tm.mem (Tm.snd p) (Tm.mapDom (Tm.fst p))) (Tm.unreachable (.map kt vt))
+        (Tm.mapUpdate (Tm.fst p) (Tm.snd p) b)),fun rest => ?_⟩
+    rw [(entryChoice m key).property _ _ _ _ _ read]
+    simp only [entryUpdate,guarded,var,val] <;> rfl
+
+def Entries (k : Nat) (c : Cx) (xs : List (SExpr × SExpr)) (acc : Tm Φ Γ (.map kt vt)) : Prop :=
+  ∀ pre x y rest m, xs = pre ++ (x,y)::rest → trEntries k Φ Γ c kt vt pre acc = .ok m →
+    ∃ key, trAt (k-1-pre.length) Φ Γ c kt x = .ok key ∧ EntryValue (k-1-pre.length) c m key y
+
+/-- Each value sees only the context selected for this key and the
+accumulator produced by exactly the preceding entries. -/
 theorem entries {xs : List (SExpr × SExpr)} (enough : xs.length < k)
-    (children : Entries k Φ Γ cx kt vt xs) (acc : Tm Φ Γ (.map kt vt)) :
+    {acc : Tm Φ Γ (.map kt vt)} (children : Entries k cx xs acc) :
     ∃ t, trEntries k Φ Γ cx kt vt xs acc = .ok t := by
   induction xs generalizing k acc with
   | nil =>
@@ -110,27 +164,20 @@ theorem entries {xs : List (SExpr × SExpr)} (enough : xs.length < k)
     cases k with
     | zero => contradiction
     | succ k =>
-      obtain ⟨⟨a,key⟩,⟨b,val⟩,⟨v,guarded⟩⟩ := children 0 x y rfl
-      change trAt k Φ Γ cx kt x = .ok a at key
-      change trAt k Φ Γ cx vt y = .ok b at val
-      change trAt k Φ (Γ.extend (cx.temp "entry") (.pair (.map kt vt) kt))
-        cx.deeper vt y = .ok v at guarded
-      have rest := ih (Nat.lt_of_succ_lt_succ enough) (by
-        intro i p q pos
-        rw [show k-1-i = k+1-1-(i+1) by omega]
-        exact children (i+1) p q pos)
-      obtain ⟨_,read⟩ := BodyStmt.Guard.variableRead (Φ := Φ)
-        (Γ := Γ.extend (cx.temp "entry") (.pair (.map kt vt) kt))
-        (x := cx.temp "entry") (ξ := .pair (.map kt vt) kt) (by simp [TyEnv.extend])
-      rw [trEntries,key]
-      simp only [Bind.bind,Except.bind,val,read,guarded,pure,Except.pure]
-      split <;> first | exact rest _ | (rename_i bad; split at bad <;> contradiction)
+      obtain ⟨key,read,value⟩ := children [] x y xs acc rfl (emptyMapEntries acc)
+      obtain ⟨next,step⟩ := entryStep (k := k) read value
+      rw [step]
+      apply ih (Nat.lt_of_succ_lt_succ enough)
+      intro pre p q rest m split prior
+      have visit := children ((x,y)::pre) p q rest m (by rw [split]; rfl)
+        ((step pre).trans prior)
+      rwa [List.length_cons,show k+1-1-(pre.length+1) = k-1-pre.length by omega] at visit
 
 theorem mapLiteral {xs : List (SExpr × SExpr)} (plain : cx.wantAtRec cx.unit sp = none)
     (read : cx.tyAt sp = .ok (.map kt vt)) (enough : xs.length < k)
-    (children : Entries k Φ Γ cx kt vt xs) :
+    (children : Entries k cx xs (Tm.mapEmpty (Φ := Φ) (Γ := Γ) kt vt)) :
     Ready (k+1) Φ Γ cx (.mk (.map xs) sp) (.map kt vt) := by
-  obtain ⟨t,term⟩ := entries enough children (Tm.mapEmpty kt vt)
+  obtain ⟨t,term⟩ := entries enough children
   apply readyOfValue (by rintro ⟨_,h⟩; cases h)
   refine ⟨t,?_⟩
   rw [tr,plain]

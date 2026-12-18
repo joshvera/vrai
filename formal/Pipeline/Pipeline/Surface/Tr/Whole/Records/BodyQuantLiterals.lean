@@ -94,8 +94,18 @@ variable {st : St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv} {Γ : TyEnv}
 
 open BodyLimits (Scanned AtTypeScan)
 
-/-- Map children use the checker state after exactly the preceding pairs.
-Both possible translations of the value use this key's post-state. -/
+private theorem entryArgument {k : Nat} {kt vt : Ty} {x : SExpr}
+    {acc : Tm Φ Γ (.map kt vt)} {key : Tm Φ Γ kt} (scan : AtTypeScan l cx k x)
+    (child : ¬ BodyExpr.BVLiteral vt x → EntryValue k cx acc key x) :
+    EntryValue k cx acc key x := by
+  by_cases lit : BodyExpr.BVLiteral vt x
+  · cases k with
+    | zero => contradiction
+    | succ _ => unfold EntryValue; split <;> exact lit.argument
+  · exact child lit
+
+/-- Match each checker prefix to the same translated prefix. The
+value induction sees only the branch selected by the actual key. -/
 def MapChildren (st : St) (d l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
     (before after : St) (pairs : List (SExpr × SExpr)) (w : Option Check.Ty) (raw : V) : Prop :=
   ∀ a b σ ξ r, raw.ty = .map a b →
@@ -107,10 +117,10 @@ def MapChildren (st : St) (d l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
       (Check.exprAt d y h.2.1).run m = .ok (v,u) →
       (pairLoop d rest (advancePair h k v)).run u = .ok (r,after) →
       AtTypeScan l cx (n-1-i) x → AtTypeScan l cx (n-1-i) y →
-      (∃ key, trAt (n-1-i) Φ Γ cx σ x = .ok key) ∧
-      (∃ value, trAt (n-1-i) Φ Γ cx ξ y = .ok value) ∧
-      (∃ value, trAt (n-1-i) Φ (Γ.extend (cx.temp "entry") (.pair (.map σ ξ) σ))
-        cx.deeper ξ y = .ok value)
+      (¬ BodyExpr.BVLiteral σ x → ∃ key, trAt (n-1-i) Φ Γ cx σ x = .ok key) ∧
+      ∀ acc key, trEntries n Φ Γ cx σ ξ pre (Tm.mapEmpty σ ξ) = .ok acc →
+        trAt (n-1-i) Φ Γ cx σ x = .ok key → ¬ BodyExpr.BVLiteral ξ y →
+        EntryValue (n-1-i) cx acc key y
 
 theorem scannedMapLiteral
     (here : BodyExpr.ExprReached rs (d+1) before (.mk (.map pairs) sp) w raw after v z
@@ -127,13 +137,16 @@ theorem scannedMapLiteral
   obtain ⟨σ,ξ,rfl,kl,vl⟩ := mapLayout layout
   obtain ⟨enough,each⟩ := mapVisits plain scan
   apply mapLiteral plain read enough
-  intro i x y hit
-  obtain ⟨pre,rest,eq,len⟩ := splitIndex hit
-  obtain ⟨key,value⟩ := each i x y hit
+  intro pre x y rest acc eq translated
+  have hit : pairs[pre.length]? = some (x,y) := by simp [eq]
+  obtain ⟨key,value⟩ := each pre.length x y hit
   specialize children a b σ ξ r kind kl vl loop
   rw [eq] at loop
   obtain ⟨h,s,k,m,v,u,prior,left,right,last⟩ := pairVisit pre rest loop
-  exact children i x y pre rest h s k m v u eq len prior left right last key value
+  obtain ⟨lhs,rhs⟩ := children pre.length x y pre rest h s k m v u eq rfl
+    prior left right last key value
+  obtain ⟨a,found⟩ := probeArgument key lhs
+  exact ⟨a,found,entryArgument value (rhs acc a translated found)⟩
 
 theorem nonemptySetRun (items : xs ≠ [])
     (run : (Check.exprBodyAt (d+1) (.mk (.set xs) sp) w).run before = .ok (raw,after)) :

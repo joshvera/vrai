@@ -53,6 +53,24 @@ theorem repeatedArm {b m : Check.St} {state : Check.Ty} {e : SExpr} {d : Nat}
   cases head
   rfl
 
+/-- The direct branch works even if introducing an entry variable would
+overwrite the receiver. This tests the local entry obligation only. -/
+theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
+    (key : Tm .empty Γ .int) (plain : c.wantAtRec c.unit pos = none)
+    (self : c.self = some (c.temp "entry")) (slot : Γ (c.temp "entry") = some .int) :
+    EntryValue 2 c (Tm.mapEmpty .int .int) key (.mk .selfValue pos) ∧
+    ¬ ∃ a, trAt 2 .empty (Γ.extend (c.temp "entry") (.pair (.map .int .int) .int))
+      c.deeper .int (.mk .selfValue pos) = .ok a := by
+  constructor
+  · change ∃ a, trAt 2 .empty Γ c .int (.mk .selfValue pos) = .ok a
+    exact ⟨_,BodyExpr.intAt (BodyExpr.receiver plain self slot)⟩
+  · rintro ⟨a,bad⟩
+    have read := BodyExpr.receiver (k := 0) (Φ := .empty) (cx := c.deeper) (sp := pos)
+      (Γ := Γ.extend (c.temp "entry") (.pair (.map .int .int) .int))
+      (τ := .pair (.map .int .int) .int) plain self (by simp [TyEnv.extend])
+    simp only [trAt.eq_def,read] at bad
+    contradiction
+
 namespace ScanExample
 
 private def x : _root_.Surface.Ident := ⟨"x",10,11⟩
@@ -312,6 +330,46 @@ private def memberFits (n : Nat) (bits : Bool) (kind : _root_.Surface.ExprKind) 
     let result ← IO.ofExcept (tr n .empty (fun _ => none) c e)
     unless result.ty == .bool do throw (IO.userError "wrong mixed-set probe type")
   IO.println "Verified membership element fuel"
+
+/- A deliberately overlapping receiver distinguishes the two value
+contexts. The first entry and the visibly fresh key cannot take the
+guarded branch. The duplicate must take it. -/
+#eval show IO Unit from do
+  let start := { ctx.st with
+    units := #[default], record := true
+    body := {ctx := .fn, hasSelf := true, selfTy := .int} }
+  let alias := ctx.temp "entry"
+  let Γ := TyEnv.extend (fun _ => none) alias .int
+  let value : SExpr := .mk .selfValue ⟨48,52⟩
+  let first : SExpr := .mk (.int 1) ⟨31,32⟩
+  let zero : SExpr := .mk (.int 0) ⟨35,36⟩
+  for (n,fresh) in [(2,true),(1,false)] do
+    let key : SExpr := .mk (.int n) ⟨44,45⟩
+    let e : SExpr := .mk (.map [(first,zero),(key,value)]) ⟨30,53⟩
+    let (v,z) ← IO.ofExcept (((Check.exprAt 32 e none).run start).mapError (·.msg))
+    unless v.ty == .map .int .int do throw (IO.userError "unexpected map layout")
+    let c := { ctx with st := z, self := some alias }
+    let empty := Tm.mapEmpty (Φ := .empty) (Γ := Γ) .int .int
+    let a ← IO.ofExcept (trAt 6 .empty Γ c .int key)
+    unless (entryChoice empty a).val do throw (IO.userError "guard on empty prefix")
+    let m ← IO.ofExcept (trEntries 8 .empty Γ c .int .int [(first,zero)] empty)
+    unless (entryChoice m a).val == fresh do
+      throw (IO.userError "value branch ignored the translated prefix")
+    let _ ← IO.ofExcept (trAt 6 .empty Γ c .int value)
+    let .error "translator: an expression has the wrong type" :=
+        trAt 6 .empty (Γ.extend alias (.pair (.map .int .int) .int)) c.deeper .int value
+      | throw (IO.userError "entry binding did not distinguish the two receiver contexts")
+    if fresh then
+      let _ ← IO.ofExcept (tr 9 .empty Γ c e)
+      pure ()
+    else
+      let .error "translator: an expression has the wrong type" := tr 9 .empty Γ c e
+        | throw (IO.userError "duplicate key missed the guard")
+      pure ()
+    let ordinary := { c with self := some "receiver" }
+    let _ ← IO.ofExcept (tr 9 .empty (TyEnv.extend (fun _ => none) "receiver" .int) ordinary e)
+    pure ()
+  IO.println "Verified map entry branch contexts"
 
 #eval show IO Unit from do
   let b : _root_.Surface.Block := .mk [] test ⟨19,21⟩
@@ -729,7 +787,7 @@ theorem tupleValueContexts :
     ``selfAvailable, ``noMissingSelf, ``noBoolBlockAtInt, ``noBoolResultAtInt,
     ``noBoolActionAtInt, ``extendBinder, ``LocalBinders.frame, ``anyShadowsInt,
     ``LocalBinders.advance, ``elements, ``moreValue, ``setLiteral,
-    ``emptyBracesMap, ``entries, ``mapLiteral, ``interval,
+    ``emptyBracesMap, ``firstEntryReceiver, ``entryStep, ``entries, ``mapLiteral, ``interval,
     ``bitMembership, ``setMembership, ``rangeMembership, ``containsKey,
     ``mapsValue, ``DomainChild.term, ``recordedBound, ``rangeDomain,
     ``LocalBinders.enter, ``walkBinders, ``nameBinding, ``quantNameBinding,
