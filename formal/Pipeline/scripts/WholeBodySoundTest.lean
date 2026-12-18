@@ -2012,11 +2012,11 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   let label : Span := ⟨1881,1887⟩
   let atom : SExpr := .mk (.path (name "shared" label)) ⟨1880,1888⟩
   let colors := ["shared","red"]
-  let shapes := ["square","shared"]
+  let shapes := ["square","circle","shared"]
   let model := { table with
     types := #[⟨"Color",.atoms colors⟩,⟨"Shape",.atoms shapes⟩]
     typeUnits := #[0,0], ctors := {}
-    atoms := table.atoms.insert "shared" [(0,0),(1,1)]
+    atoms := table.atoms.insert "shared" [(0,0),(1,2)]
     body := Check.freshBody (.const true), inMono := false, within := none
     consts := table.consts.insert "N" ⟨default,0,some atom,0,true⟩ }
   let .error _ := (Check.exprAt 32 atom none).run model
@@ -2024,7 +2024,7 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   let .error _ := (Check.exprAt 32 atom (some (.def_ 1))).run
       { model with body := Check.freshBody (.const false) }
     | throw <| IO.userError "spec constant accepted a model atom"
-  for (id,index,base) in [(0,0,0),(1,1,0),(1,1,6)] do
+  for (id,index,base) in [(0,0,0),(1,2,0),(1,2,6)] do
     let setup := { model with
       atomBases := if base == 0 then [] else [(shapes,base)]
       constTys := model.constTys.insert "N" (.def_ id) }

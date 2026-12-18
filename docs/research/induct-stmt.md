@@ -1552,9 +1552,9 @@ A plain path also terminates when the model assignment selects an
 atom at atom layout. `definitionMember` excludes a local read using the
 assignment's empty scopes. `definitionTerminal` carries the checked
 owner and index through recording, and `definitionAtom` adds the
-owner's base. The control gives `shared` index zero in Color and one
-in Shape. Both need seven fuel. A synthetic Shape base of six gives
-atom seven. The ambiguous unhinted read and the same read in a spec
+owner's base. The control gives `shared` index zero in Color and
+index two in Shape (owner one). Both need seven fuel. A synthetic
+Shape base of six gives atom eight. The ambiguous unhinted read and the same read in a spec
 constant both fail. This case still requires an atom read to have
 atom layout.
 
