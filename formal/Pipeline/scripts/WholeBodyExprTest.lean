@@ -3,7 +3,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprAddress
 import Pipeline.Surface.Tr.Whole.Records.BodyExprEnclosed
 import Pipeline.Surface.Tr.Whole.Records.BodyExprNested
 import Pipeline.Surface.Tr.Whole.Records.BodyExprActionSlots
-import Pipeline.Surface.Tr.Whole.Records.BodyExprRecording
+import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
 import Lean.Util.CollectAxioms
 import SpockIR.Eval
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
@@ -406,6 +406,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Ordinary.Below.inner, ``Ordinary.Below.right, ``Ordinary.Below.pair,
     ``Ordinary.binaryResult, ``Ordinary.Below.defaultBinary,
     ``Ordinary.Below.typedChain, ``Ordinary.binaryOperands,
+    ``Ordinary.conditionalOperands, ``Ordinary.intrinsic, ``Ordinary.absentFallback,
+    ``Ordinary.flatRecordings,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
