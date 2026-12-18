@@ -83,14 +83,15 @@ theorem ReplayRegion.split (reg : ReplayRegion c b u a z e) (pair : Pair l r e)
   have bridge := finish.trans reg.between
   have later := post.trans reg.tables
   constructor
-  · refine ⟨reg.registry,reg.ready,reg.valid,reg.home,reg.owner,
+  · refine ⟨reg.registry,reg.ready,reg.priorValid,reg.valid,reg.home,reg.owner,
       hi.progress.during.trans bridge,reg.sameUnit,reg.sameFlag,reg.sameOwner,
       hi'.progress.during.trans later,?_⟩
     intro x t site
     obtain ⟨both,proper⟩ := site.left pair hi hi'
     exact reg.keep (both.wrap proper first firstBody second secondBody)
   obtain ⟨within,flags⟩ := Prod.mk.inj owner
-  refine ⟨reg.registry,reg.ready,lo'.indices reg.valid,lo'.progress.cur.trans reg.home,
+  refine ⟨reg.registry,reg.ready,lo.indices reg.priorValid,lo'.indices reg.valid,
+    lo'.progress.cur.trans reg.home,
     fun on => within.trans (reg.owner (flags.symm.trans on)),bridge.trans lo'.progress.during,
     lo.progress.cur.trans (reg.sameUnit.trans lo'.progress.cur.symm),
     lo.progress.record.trans (reg.sameFlag.trans lo'.progress.record.symm),
@@ -99,24 +100,29 @@ theorem ReplayRegion.split (reg : ReplayRegion c b u a z e) (pair : Pair l r e)
   obtain ⟨both,proper⟩ := site.right pair lo lo'
   exact reg.keep (both.wrap proper first firstBody second secondBody)
 
+theorem checkedBody (run : (Check.exprAt d e w).run b = .ok (v,u)) :
+    ∃ m raw h, ValueRun (m+1) b e w u ∧
+      (Check.exprBodyAt (m+1) e w).run b = .ok (raw,h) ∧ Pass.During h u := by
+  obtain ⟨m,full⟩ := ValueRun.full run
+  obtain ⟨_,_,body,later⟩ := full.body
+  cases m with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ => exact ⟨_,_,_,full,body,later⟩
+
 private theorem rangeRun {closed} (run : (Check.exprAt d (.mk (.range l r closed) s) w).run b =
     .ok (v,u)) :
     ∃ n m h lo hi raw, ValueRun (n+1) b (.mk (.range l r closed) s) w u ∧
       (Check.exprBodyAt (n+1) (.mk (.range l r closed) s) w).run b = .ok (raw,h) ∧
       (Check.exprAt n l (some .int)).run b = .ok (lo,m) ∧
       (Check.exprAt n r (some .int)).run m = .ok (hi,h) := by
-  obtain ⟨j,value⟩ := ValueRun.full run
-  obtain ⟨_,_,body,_⟩ := value.body
-  cases j with
-  | zero => rw [Check.exprBodyAt] at body; contradiction
-  | succ n =>
-    have check := body
-    rw [Check.exprBodyAt.eq_def] at check
-    simp only [Expr.k] at check
-    obtain ⟨_,_,first,rest⟩ := bindRun check
-    obtain ⟨_,_,last,done⟩ := bindRun rest
-    cases done
-    exact ⟨_,_,_,_,_,_,value,body,first,last⟩
+  obtain ⟨_,_,_,value,body,_⟩ := checkedBody run
+  have check := body
+  rw [Check.exprBodyAt.eq_def] at check
+  simp only [Expr.k] at check
+  obtain ⟨_,_,first,rest⟩ := bindRun check
+  obtain ⟨_,_,last,done⟩ := bindRun rest
+  cases done
+  exact ⟨_,_,_,_,_,_,value,body,first,last⟩
 
 /-- Even when range length skips the range node, both endpoint checks
 run twice. The upper endpoint inherits the mode after the second lower. -/
