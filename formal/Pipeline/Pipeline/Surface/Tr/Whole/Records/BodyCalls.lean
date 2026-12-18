@@ -330,12 +330,19 @@ private theorem payloadChildren {fs : List Check.Field} :
   rintro ⟨⟨_,_⟩,_⟩ hit _
   exact Routes.bind (Routes.ask (.actual (.argument (List.of_mem_zip hit).1))) (fun _ => Routes.pure)
 
-private theorem namedChildren
-    (safe : resolutionClash c p.span = false →
-      (Check.pathText p ≠ "enabled" ∧ Check.pathText p ≠ "steps_to") ∨
-      (∃ key, resolved c p.span = some (.fn key)) ∨
-      (∃ t i, resolved c p.span = some (.ctor t i))) :
-    Routes (NamedChild c p args) (named (source c) n s x args p) := by
+/-- Without a checker premise the first argument of an action probe
+may also be visited as an action. Retain the exact conditions so
+ordinary and specialized calls can still exclude that branch. -/
+private def ActionInput (c : ScanCx) (p : _root_.Surface.Path) (args : List Arg) (child : Child) :=
+  resolutionClash c p.span = false ∧
+  (∀ key, resolved c p.span ≠ some (.fn key)) ∧
+  (∀ t i, resolved c p.span ≠ some (.ctor t i)) ∧
+  (Check.pathText p = "enabled" ∨ Check.pathText p = "steps_to") ∧
+  ∃ name e fuel, Arg.mk name e ∈ args ∧ child = .job c fuel (.action e)
+
+private theorem namedRoutes :
+    Routes (fun child => NamedChild c p args child ∨ ActionInput c p args child)
+      (named (source c) n s x args p) := by
   intro child need
   unfold named at need
   rcases need with bad | ⟨r,hit,more⟩
@@ -343,13 +350,14 @@ private theorem namedChildren
   have read := (lookupSource (child := child)).2 hit
   dsimp only at more
   split at more
-  · cases invokeChildren more with
+  · left
+    cases invokeChildren more with
     | receiver hit => contradiction
     | retry hit => exact .actual (.expected hit)
     | argument hit => exact .actual (.argument hit)
     | body owner target => exact .body (by rw [owner]; exact read) target
   · split at more
-    · exact payloadChildren more
+    · exact .inl (payloadChildren more)
     contradiction
   have clean : resolutionClash c p.span = false := by
     apply Bool.eq_false_iff.mpr
@@ -358,15 +366,48 @@ private theorem namedChildren
     simp only [clash,↓reduceIte,source,Bind.bind,next,Pure.pure,done,fault] at hit
     simp at hit
   rename_i notFn notCtor
-  rcases safe clean with ⟨enabled,steps⟩ | ⟨_,fn⟩ | ⟨_,_,ctor⟩
-  case inr.inl => exact False.elim (notFn _ (read.symm.trans fn))
-  case inr.inr => exact False.elim (notCtor _ _ (read.symm.trans ctor))
+  rw [← read] at notFn notCtor
   split at more <;> try contradiction
   · cases more
-    exact .actual (.expected List.mem_cons_self)
+    exact .inl (.actual (.expected List.mem_cons_self))
+  · cases more
+    exact .inr ⟨clean,notFn,notCtor,.inl (by assumption),_,_,_,List.mem_cons_self,rfl⟩
   · rcases more with rfl | ⟨_,_,rfl⟩
-    · exact .value List.mem_cons_self
-    · exact .value (List.mem_cons_of_mem _ List.mem_cons_self)
+    · exact .inr ⟨clean,notFn,notCtor,.inr (by assumption),_,_,_,List.mem_cons_self,rfl⟩
+    exact .inl (.value (List.mem_cons_of_mem _ List.mem_cons_self))
+  · rcases more with rfl | ⟨_,_,rfl⟩
+    · exact .inl (.value List.mem_cons_self)
+    exact .inl (.value (List.mem_cons_of_mem _ List.mem_cons_self))
+
+private theorem namedChildren
+    (safe : resolutionClash c p.span = false →
+      (Check.pathText p ≠ "enabled" ∧ Check.pathText p ≠ "steps_to") ∨
+      (∃ key, resolved c p.span = some (.fn key)) ∨
+      (∃ t i, resolved c p.span = some (.ctor t i))) :
+    Routes (NamedChild c p args) (named (source c) n s x args p) := by
+  intro child need
+  rcases namedRoutes need with route | ⟨clean,notFn,notCtor,probe,_⟩
+  · exact route
+  rcases safe clean with ⟨enabled,steps⟩ | ⟨_,fn⟩ | ⟨_,_,ctor⟩
+  · exact (probe.elim enabled steps).elim
+  · exact (notFn _ fn).elim
+  exact (notCtor _ _ ctor).elim
+
+theorem callInputs :
+    Routes (fun child => (∃ p, NamedChild c p args child) ∨
+      ∃ name e fuel, Arg.mk name e ∈ args ∧ child = .job c fuel (.action e))
+      (call (source c) n s x args) := by
+  intro child need
+  unfold call at need
+  split at need
+  case h_3 => exact False.elim (Routes.stopped (allowed := fun _ => False) need)
+  all_goals
+    rcases need with bad | ⟨_,same,need⟩
+    · contradiction
+    cases same
+    rcases namedRoutes need with route | ⟨_,_,_,_,action⟩
+    · exact .inl ⟨_,route⟩
+    exact .inr action
 
 theorem callChildren {sp} (enabled : Check.pathText p ≠ "enabled")
     (steps : Check.pathText p ≠ "steps_to") :

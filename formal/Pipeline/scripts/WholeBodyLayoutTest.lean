@@ -2484,6 +2484,42 @@ theorem residualConstantReceiver {g m st key row x f args s j err fuel}
   rw [← unit] at clear
   exact used clear
 
+/-- All body paths, including action probes, are covered when
+the recording contains no stored range endpoints. -/
+theorem withoutStoredBounds {p : Input} {rs : BodyLimits.RequestRoots p.st} {frame g m}
+    (v : Valid frame g m p) (input : BodySound.InputFor p rs)
+    (selected : BodyLimits.roots p.st = .ok rs)
+    (empty : ∀ key, p.st.boundExprs.get? key = none) :
+    (∃ S, Covered (BodySound.checkedBodies Source) { p with S }) ∨
+      ∃ problem, BodyLimits.scan p.st = .error problem ∧ Named rs problem := by
+  rcases requestBoundCases v input selected with covered | ⟨problem,bad,limit | miss⟩
+  · exact .inl covered
+  · exact .inr ⟨problem,bad,limit⟩
+  cases miss with
+  | entry _ _ _ stored => exact nomatch (empty _).symm.trans stored
+
+open _root_.Surface NamedDispatch.HeaderName in
+/-- A shared key can point to either side of a nested declaration.
+The writer's declaration is sufficient even for a different reader. -/
+theorem onlyDeclaredBounds {p : Input} {rs : BodyLimits.RequestRoots p.st} {frame g m problem}
+    (v : Valid frame g m p) (input : BodySound.InputFor p rs)
+    (selected : BodyLimits.roots p.st = .ok rs)
+    (bad : BodyLimits.scan p.st = .error problem)
+    (declared : ∀ key e u adj, p.st.boundExprs.get? key = some (e,u,adj) →
+      ∃ te lo hi inc sp, DeclarationType p.st u te ∧
+        Nested (.mk (.range lo hi inc) sp) te ∧ (e = lo ∨ e = hi)) :
+    Named rs problem := by
+  rcases requestBoundCases v input selected with ⟨_,covered⟩ | ⟨_,failed,why⟩
+  · obtain ⟨_,request,_⟩ := covered.layout
+    exact nomatch bad.symm.trans request.scan
+  cases Except.error.inj (failed.symm.trans bad)
+  rcases why with limit | miss
+  · exact limit
+  cases miss with
+  | entry _ _ write stored _ cost =>
+    obtain ⟨_,_,_,_,_,source,inside,side⟩ := declared _ _ _ _ stored
+    exact (write.notDeclaration selected source inside side cost).elim
+
 open _root_.Surface in
 /-- Recover a constant assignment from a path in the receiver of a
 method. The resolution and expression can have distinct source spans. -/
@@ -2788,6 +2824,14 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``MemberChild.next, ``EndpointValue.binderStep, ``EndpointValue.advance, ``EndpointValue.route,
     ``EndpointGap.noRoot, ``EndpointValue.localFailure, ``RecursiveSite.route,
     ``requestRoutes, ``endpointActionBoundary,
+    ``Requirements.callInputs, ``BranchChild.away, ``CollectionLiteral.Entry.away,
+    ``RecordVisit.Edge.away, ``ValueOperands.Edge.away, ``MemberVisit.Edge.away,
+    ``Requirements.StatementPlan.away, ``ControlChild.away, ``Requirements.Actual.away,
+    ``OutsideDispatch.compound, ``OutsideDispatch.actionCall, ``ChildEdge.away,
+    ``VisitStart.away, ``ChildPath.dispatch, ``RemainingSite.boundPath,
+    ``UnsignedRead.modelWrite, ``RemainingSite.modelWrite, ``RemainingSite.boundDispatch,
+    ``ModelWrite.notDeclaration, ``requestBoundCases, ``withoutStoredBounds,
+    ``onlyDeclaredBounds,
     ``BodyHistory.Index.PatternSlots.refl, ``BodyHistory.Index.PatternSlots.trans,
     ``NamedDispatch.BinderPath.Present.resolve, ``NamedDispatch.BinderPath.Present.patternOnly,
     ``earlierPattern, ``EndpointValue.patternEntry, ``checkedEndpointBinders,
