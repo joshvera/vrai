@@ -61,7 +61,9 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
         exact reached.markedSuffix budget read want room
       refine reached.markedPaths (scans c) want seen ?_
       intro remaining
-      sorry -- [effectiveMeet] constant replay and remaining non-path forms under the marker
+      obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt room)
+      refine reached.markedFields (scans c) want ?_
+      sorry -- [effectiveMeet] marked pending calls, constant replay and other remaining forms
     exact inputs.ready reached.path.unmet reached.site read want
   obtain ⟨clean,flat⟩ := Ordinary.flatRecordings reached.selected (sites c) reached.finalState
   have flatTyped : FlatTyped rs c := Ordinary.typedRecordings reached.selected (sites c) reached.finalState
@@ -127,13 +129,18 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     by_cases stored : c.resAtRec c.unit f.span = none
     · have fields : FieldRecording rs c := fieldOwner reached.selected reached.finalState (scans c)
       exact go.storedTerm history fields plain stored reached.toFrame reached.path checked
-    · refine ⟨target,rawLayout,reached.getterTerm (scans c) plain stored ?_⟩
-      intro id key ps ρ j q receiver layout hit method signature same seen call
-      refine reached.getterArguments (mark := c.met) receiver layout seen ?_
+    · refine ⟨target,rawLayout,reached.getterTerm (k := n) (mark := c.met) (scans c)
+        (by simp [BodyLimits.Failure.charge,plain]) (.inl plain) stored ?_⟩
+      intro id key ρ site
+      obtain ⟨j,q,same,seen,call⟩ := site.scanned
+      refine reached.getterArguments (mark := c.met) site.child site.layout seen ?_
       intro unconverted
-      refine reached.pendingGetter go receiver layout plain hit seen ?_
+      refine reached.pendingGetter go site.child site.layout plain site.resolved seen ?_
       intro recv translated
-      sorry -- [derivedField] inline the registered getter on this translated receiver
+      obtain ⟨fn,home,t,decl,receiver,empty⟩ :=
+        site.declaration reached.path.checkedModel reached.selected reached.finalState
+      refine site.inlineTerm decl receiver empty reached.path reached.finalState rawLayout recv ?_
+      sorry -- [derivedField] translate the scanned block and nested Nat return, or prove the active or body-triggered retry
   | component => exact go.componentTerm (history.bases reached.selected budget) plain reached.toFrame reached.path checked
   | index =>
     exact ⟨target,rawLayout,go.indexTerm recording plain reached.toFrame reached.path checked rawLayout⟩
@@ -268,10 +275,13 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     refine ⟨target,rawLayout,go.matchTerm history plain reached.toFrame reached.path checked read ?_⟩
     have descend : ScopedDescent rs depth Φ Γ c := ⟨go,fun _ _ => atScope _⟩
     intro _ _ _ _ _ _ fuel child schedule origin recorded layout translated
+    by_cases room : n+1 ≤ depth
+    · exact reached.checkedBranches descend plain (reached.path.indices reached.selected) room
+        fuel child schedule origin recorded layout translated
     by_cases nested : depth+3+3 < checkDepth
     · refine descend.matchBranches plain reached.toFrame reached.path rawLayout ?_
         fuel child schedule origin recorded layout translated
-      sorry -- [patternFacts] nested matches need checker indices and sufficient resolver depth
+      sorry -- [patternFacts] nested pattern replay when resolver fuel exceeds checker depth
     exact reached.entryBranches descend plain nested fuel child schedule origin recorded layout translated
   | floatLit _ | charLit _ | strLit _ =>
     rw [Check.exprBodyAt.eq_def] at checked
