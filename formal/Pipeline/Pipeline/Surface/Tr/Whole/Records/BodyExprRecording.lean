@@ -911,4 +911,116 @@ theorem Below.defaultBinary (ih : Below pol k.key n) (values : ValueRules pol k.
     dsimp -zeta only
     recording_pattern
 
+/-- The typed fold can use a collection hint throughout, or start
+with a pair and check later operands against the accumulator. -/
+theorem Below.typedChain (ih : Below pol k.key n) (values : ValueRules pol k.key)
+    (d : Nat) (le : d ≤ n) {lhs rhs} (left : Good k lhs) (right : Good k rhs) (op w sp) :
+    Walks pol k (Check.typedChainAt d op lhs rhs w sp) := by
+  cases d with
+  | zero => rw [Check.typedChainAt.eq_def]; exact Walks.failure _
+  | succ d =>
+    have chain := Good.chain (op := op) (s := sp) left right
+    rw [Check.typedChainAt.eq_def]
+    dsimp -zeta only
+    extract_lets expr result pair rhsPair keeps fold
+    have rest : ∀ p, Walks pol k (fold p) := by
+      intro p
+      unfold fold
+      apply Walks.bind (binaryResult _ _ _ _ _)
+      intro _
+      apply Walks.bind
+      · apply Walks.loop
+        intro x mem acc
+        have input : Good k x.1 := (Good.tail chain.2 x mem).1
+        apply Walks.fromEmpty
+        intro s
+        have combine := fun a b =>
+          (binaryResult (pol := pol) (k := k) d op a b x.2).extend (s := s)
+        have visit := fun hint =>
+          (ih.expression values k.mode d (by omega) x.1 hint input).extend (s := s)
+        have paired := (ih.right values d (by omega) input acc).extend (s := s)
+        unfold result expr rhsPair
+        recording_pattern
+      intro _; exact Walks.pure _
+    have head := Good.headBang chain.2 ⟨Good.hole,trivial⟩
+    split
+    · apply Walks.bind (ih.expression values k.mode d (by omega) _ _ chain.1)
+      intro _
+      apply Walks.bind (ih.expression values k.mode d (by omega) _ _ head.1)
+      intro _
+      apply Walks.bind (Walks.pure _)
+      exact rest
+    · exact (ih.pair values d (by omega) chain.1 head.1).bind rest
+
+theorem binaryOperands {op l r pos w}
+    (ih : Below pol k.key n) (values : ValueRules pol k.key)
+    (src : Good k (_root_.Surface.Expr.mk (.binary op l r) pos)) :
+    Walks pol k (Check.exprBodyAt (n+1) (.mk (.binary op l r) pos) w) := by
+  obtain ⟨left,right⟩ := src.ofExpr.takeExprKind_binary
+  rw [Check.exprBodyAt.eq_def]
+  dsimp only [_root_.Surface.Expr.k,_root_.Surface.Expr.sp]
+  cases n with
+  | zero => rw [Check.binaryAt.eq_def]; exact Walks.failure _
+  | succ d =>
+    rw [Check.binaryAt.eq_def]
+    dsimp -zeta only
+    extract_lets expr innerExpr fallback chainOp result same done member
+    have chain := Good.chain (op := op) (s := pos) left right
+    have visit := ih.expression values k.mode d (by omega)
+    have basic := ih.defaultBinary values d (by omega) left right op w pos
+    have typed := ih.typedChain values d (by omega) left right op w pos
+    split
+    -- Conjunction and disjunction visit every flattened operand.
+    case h_1 | h_2 =>
+      apply Walks.bind (visit _ _ chain.1)
+      intro _
+      apply Walks.bind
+      · apply Walks.loop
+        intro x mem _
+        apply Walks.bind (visit _ _ (chain.2 _ mem).1)
+        intro _; exact Walks.pure _
+      intro _; exact Walks.pure _
+    -- Arithmetic chains choose their operand type after the first check.
+    case h_3 | h_4 | h_5 | h_6 =>
+      split
+      case isFalse => exact basic
+      apply Walks.bind (visit _ _ chain.1)
+      intro _
+      extract_lets fold
+      have next : ∀ operand, Walks pol k (fold operand) := by
+        intro operand
+        unfold fold
+        apply Walks.bind
+        · apply Walks.loop
+          intro x mem _
+          apply Walks.bind (visit _ _ (chain.2 _ mem).1)
+          intro _
+          apply Walks.bind (binaryResult _ _ _ _ _)
+          intro _; exact Walks.pure _
+        intro _; exact Walks.pure _
+      split
+      · exact (Walks.pure _).bind next
+      · apply Walks.bind (Walks.expectTy _ _ _)
+        intro _; exact (Walks.pure _).bind next
+    -- Subtraction, union, intersection and concatenation.
+    case h_7 | h_8 | h_9 | h_10 => split <;> first | exact typed | exact basic
+    case h_11 => -- implication
+      apply Walks.bind (visit _ _ left)
+      intro _
+      apply Walks.bind (visit _ _ right)
+      intro _; exact Walks.pure _
+    case h_12 => -- membership, including the literal-set probe
+      apply Walks.fromEmpty
+      intro s
+      have first := fun w => (visit l w left).extend (s := s)
+      have second := fun w => (visit r w right).extend (s := s)
+      have inner := fun w => (ih.inner values d (by omega) left w).extend (s := s)
+      have probe := (Walks.needsContext (policy := pol) (k := k) (e := r)).extend (s := s)
+      have meet : ∀ v, Lexical.Keeps (RecordingFrame.Prefix pol k s)
+          (Check.expectedV l v (some (Check.probeTy .int))) :=
+        fun _ => Walks.expectedInt.extend
+      unfold member done expr innerExpr
+      recording_pattern
+    exact basic
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.Ordinary

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 150
+# F0019 expression induction, #440 checkpoint 151
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 151, binary recording
+
+`binaryOperands` follows the checker's flattened Boolean and arithmetic
+chains. `Below.typedChain` handles the first pair and each subsequent
+operand in a typed fold. For membership in a literal set, the separate
+integer expectation after the inner stamp leaves the protected slots
+untouched. There are 22 open obligations.
 
 ### Checkpoint 150, paired operands
 
