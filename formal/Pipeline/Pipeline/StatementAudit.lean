@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyLayoutSound
 import Pipeline.TrustedStatement
 import Lean.CoreM
 import Lean.Util.FoldConsts
@@ -37,45 +38,43 @@ private def walk (env : Environment) (root : Name) (seeds : List Name)
 
 /-- Visit the reviewed entry points independently of the candidate theorem.
 Reachability can only narrow the explicit module allowlist. -/
-def policy (env : Environment) : Except String (Name → Name → Bool) := do
-  let (names, owners) ← walk env `StatementAudit.entryPoints entryPoints
-    (fun m _ => library m || projectModules.contains m)
-  let unused := projectModules.filter (fun m => !owners.contains m)
+def policyFor (env : Environment) (roots modules : List Name) :
+    Except String (Name → Name → Bool) := do
+  unless modules.eraseDups == modules do throw "duplicate statement modules"
+  let (names, owners) ← walk env `StatementAudit.entryPoints roots
+    (fun m _ => library m || modules.contains m)
+  let unused := modules.filter (fun m => !owners.contains m)
   unless unused.isEmpty do throw s!"unused statement modules: {unused}"
-  return fun m n => library m || (projectModules.contains m && names.contains n)
+  return fun m n => library m || (modules.contains m && names.contains n)
+
+def policy (env : Environment) := policyFor env entryPoints projectModules
+
+def selectedPolicy (env : Environment) := policyFor env selectedEntryPoints selectedModules
+
+private def signature (env : Environment) (root : Name) (allowed : Name → Name → Bool) :
+    Except String NameSet := do
+  let some info := env.find? root | throw s!"missing theorem {root}"
+  unless info.isTheorem do throw s!"expected theorem {root}"
+  let (_, owners) ← walk env root info.type.getUsedConstants.toList allowed
+  return owners
 
 def check (env : Environment) (root : Name) (allowed : Name → Name → Bool) :
     Except String Unit := do
-  let some info := env.find? root | throw s!"missing theorem {root}"
-  unless info.isTheorem do throw s!"expected theorem {root}"
-  let _ ← walk env root info.type.getUsedConstants.toList allowed
-  return ()
+  let _ ← signature env root allowed
 
+/-- Also reject a module needed by the policy roots but no longer reached
+by the public statement. Never infer permission from the candidate. -/
 def audit (env : Environment) : Except String Unit := do
-  unless headlines.length == 3 && headlines.eraseDups == headlines do
-    throw "expected three distinct #440 headline names"
-  let allowed ← policy env
-  let errors := headlines.filterMap fun n => match check env n allowed with
-    | .error msg => some msg
-    | .ok () => none
-  unless errors.isEmpty do throw (String.intercalate "\n" errors)
+  let allowed ← selectedPolicy env
+  let owners ← signature env selectedHeadline allowed
+  let unused := selectedModules.filter (fun m => !owners.contains m)
+  unless unused.isEmpty do throw s!"unused selectedCases modules: {unused}"
 
 def run : CoreM Unit := do
   if let .error msg := audit (← getEnv) then throwError "{msg}"
-  IO.println "Verified all three #440 statement dependency closures"
+  IO.println s!"Verified #440 selectedCases across {selectedModules.length} project modules"
 
-/-- During #440 review, test the precise pre-declaration failure as a red
-control. Switch both gate callers to run when the statements land. -/
-def reviewGate : CoreM Unit := do
-  let baseline := String.intercalate "\n" [
-    "missing theorem Pipeline.Surface.Tr.Fragment.Whole.Records.checkedCases",
-    "missing theorem Pipeline.Surface.Tr.Fragment.Whole.Records.checkedSound",
-    "missing theorem Pipeline.Surface.Tr.Fragment.Whole.Records.checkedComplete"]
-  if let .error msg := audit (← getEnv) then
-    if msg == baseline then
-      IO.println s!"PENDING #440 statement audit\n{msg}"
-      return
-    throwError "{msg}"
-  IO.println "Verified all three #440 statement dependency closures"
+/-- Only selectedCases is active. Its absence is always an error. -/
+def reviewGate : CoreM Unit := run
 
 end StatementAudit

@@ -184,9 +184,9 @@ whole-model-census exporter: experimental-whole-model
     just whole-model-graphs "$dump" > "$tmp/graphs"
     lake env lean -j1 --run scripts/WholeModelTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl "$tmp/example"
 
-# F0024. The strict check fails until all three #440 statements are present.
+# F0024. Only selectedCases is active. A missing declaration fails.
 experimental-statement-audit:
-    lake build Pipeline Pipeline.Surface.Tr.Whole.Records.BodyLimits
+    lake build Pipeline.StatementAudit
     lake env lean -j1 scripts/StatementAudit.lean
 
 experimental-statement-controls:
@@ -200,7 +200,10 @@ experimental-statement-controls:
     grep -Fxq 'Checked accept_typed, safety and a proof-only helper' "$log"
     grep -Fxq 'Rejected StatementAuditFixture.alphaPremise: forbidden Pipeline.Surface.Tr.Rel from Pipeline.Surface.Tr.Alpha' "$log"
     grep -Fxq 'Checked direct, transitive, missing and non-theorem statement refusals' "$log"
-    grep -Exq 'PENDING #440 statement audit|Verified all three #440 statement dependency closures' "$log"
+    grep -Fxq 'Checked selectedCases isolation and rejected OpenVisit from the Named module' "$log"
+    grep -Fxq 'Withheld each of 55 selectedCases modules' "$log"
+    grep -Fxq 'Withheld each of 37 translation and safety modules' "$log"
+    grep -Fxq 'Verified #440 selectedCases across 55 project modules' "$log"
 
 # Exercise the original theorem and the independently selected graph units.
 experimental-whole-batch: experimental-statement-controls

@@ -1,41 +1,115 @@
-# Draft activation of the #440 statement audit
+# Statement audit for #440
 
-[The patch](activate.patch) targets [#491 at `16b1a234`](https://github.com/vrai-lang/vrai/pull/491).
-It is unapplied. At [the #440 milestone](https://github.com/vrai-lang/vrai/blob/51d272505d64de2ef70ae3cb135c53241954601d/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyFamilySound.lean#L247-L257)
-all three public theorems are still missing. `BodySound.familySound` proves
-`Sound (checkedBodies layout)` given mode, layout, expression and remaining
-statement proofs. The draft uses this conditional theorem as a rejection
-control. Its proof can contribute to a public theorem.
+The public theorem is
+`Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.selectedCases`.
+The [policy](../../formal/Pipeline/Pipeline/TrustedStatement.lean) applies
+only its five selection entry points to this statement. The original
+nine translation and safety entry points remain separate. Both
+`checkedSound` and `checkedComplete` await their own statement reviews.
 
-## Before activation
+At whole-bodies `1a2a541ed`, the signature and the five entry points
+each reach the same 6,120 declarations including the Lean libraries.
+The table lists exact project module owners. A module's presence does
+not grant permission to all its declarations.
 
-Confirm the three names in [TrustedStatement.lean](../../formal/Pipeline/Pipeline/TrustedStatement.lean#L9-L12).
-They share the prefix `Pipeline.Surface.Tr.Fragment.Whole.Records`.
+| Scope | Shared | Exclusive | Total |
+| --- | ---: | ---: | ---: |
+| Selection | 16 | 39 | 55 |
+| Translation and safety | 16 | 21 | 37 |
 
-| Name | What needs review |
-|---|---|
-| `checkedCases` | The [proposed split](https://github.com/vrai-lang/vrai/blob/51d272505d64de2ef70ae3cb135c53241954601d/docs/research/whole-bodies.md#L16-L26) mentions `BodyLimits.roots`, `InputFor` and `Covered`. These dependencies would fail the audit. |
-| `checkedSound` | The proposed conclusion itself mentions [`Records.Sound`](https://github.com/vrai-lang/vrai/blob/51d272505d64de2ef70ae3cb135c53241954601d/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Model.lean#L11-L38). Discharging every premise of `familySound` still leaves this proof-side dependency. |
-| `checkedComplete` | This admission name is provisional. The existing `complete` and `atomsComplete` require grammar evidence and remain negative controls. |
+There are 76 distinct project modules. The 42 additions to the original
+34 are the 39 selection-only modules and three split translator modules.
+`Tr.Expr.Scalar` is shared. `Tr.Expr.Actions` and `Tr.Expr.Bindings` occur
+only on the translation side.
 
-The public statements must express the promised selection, limits and
-translation guarantees using reviewed checker, translator and semantics
-definitions. Moving a forbidden dependency behind a definition still fails.
-Keep the nine entry points and 34 project modules unchanged.
+For review, run `just experimental-statement-audit` and
+`just experimental-statement-controls` in `formal/Pipeline`. Each of the
+92 withholding checks must name the withheld owner. The controls also
+reject `OpenVisit.missingRecord` from the module that defines `Named`,
+the internal `requestNamedCases` and `requestCoverage` corollaries,
+and the conditional `BodySound.familySound` theorem.
 
-## Switch
+## Shared owners
 
-The draft imports `Pipeline.Surface.Tr.Whole.Records.BodyFamilySound` in
-[`Pipeline.StatementAudit`](../../formal/Pipeline/Pipeline/StatementAudit.lean).
-That is the shared import for the control. Add the actual headline modules
-there if they are separate. The full and standalone scripts get the import
-through `Pipeline`. The fragment script imports the audit directly.
+- `Pipeline.Surface.Front`
+- `Pipeline.Surface.Limits`
+- `Pipeline.Surface.Tr.Base`
+- `Pipeline.Surface.Tr.Cx`
+- `Pipeline.Surface.Tr.Expr.Scalar`
+- `Pipeline.Surface.Tr.Model`
+- `Surface.Check.Base`
+- `Surface.Check.BoundSyntax`
+- `Surface.Check.Expr`
+- `Surface.Check.Model`
+- `Surface.Effects`
+- `Surface.Pure`
+- `Surface.Syntax`
+- `TypedTLA.Eval`
+- `TypedTLA.Mode`
+- `TypedTLA.Syntax`
 
-Both gates call `StatementAudit.run` and the fragment recipe requires its
-success line. The standalone check already calls `run`. The patch removes
-`reviewGate` and the all-missing exception.
+## Selection only
 
-At activation, run `just experimental-statement-audit` and
-`just experimental-statement-controls` in `formal/Pipeline`. Verify that
-losing one or all three declarations fails, then check the hosted
-`experimental-fragment` and `lean-full` runs on the same head.
+- `Pipeline.Surface.Tr.Whole.Records.BodyActionChild`
+- `Pipeline.Surface.Tr.Whole.Records.BodyActionControl`
+- `Pipeline.Surface.Tr.Whole.Records.BodyActionFailure`
+- `Pipeline.Surface.Tr.Whole.Records.BodyArmPlan`
+- `Pipeline.Surface.Tr.Whole.Records.BodyBinderRequirements`
+- `Pipeline.Surface.Tr.Whole.Records.BodyCalls`
+- `Pipeline.Surface.Tr.Whole.Records.BodyChoiceInput`
+- `Pipeline.Surface.Tr.Whole.Records.BodyCollection`
+- `Pipeline.Surface.Tr.Whole.Records.BodyCompound`
+- `Pipeline.Surface.Tr.Whole.Records.BodyDomainSize`
+- `Pipeline.Surface.Tr.Whole.Records.BodyDomains`
+- `Pipeline.Surface.Tr.Whole.Records.BodyHistory`
+- `Pipeline.Surface.Tr.Whole.Records.BodyInvoke`
+- `Pipeline.Surface.Tr.Whole.Records.BodyKeys`
+- `Pipeline.Surface.Tr.Whole.Records.BodyLayoutDepth`
+- `Pipeline.Surface.Tr.Whole.Records.BodyLayoutDiagnosis`
+- `Pipeline.Surface.Tr.Whole.Records.BodyLayoutPath`
+- `Pipeline.Surface.Tr.Whole.Records.BodyLimits`
+- `Pipeline.Surface.Tr.Whole.Records.BodyMembership`
+- `Pipeline.Surface.Tr.Whole.Records.BodyPathVisit`
+- `Pipeline.Surface.Tr.Whole.Records.BodyPatternFailure`
+- `Pipeline.Surface.Tr.Whole.Records.BodyRecordRow`
+- `Pipeline.Surface.Tr.Whole.Records.BodyRecordVisit`
+- `Pipeline.Surface.Tr.Whole.Records.BodyRecursive`
+- `Pipeline.Surface.Tr.Whole.Records.BodyRemaining`
+- `Pipeline.Surface.Tr.Whole.Records.BodyRequirements`
+- `Pipeline.Surface.Tr.Whole.Records.BodySetInput`
+- `Pipeline.Surface.Tr.Whole.Records.BodySiteFailure`
+- `Pipeline.Surface.Tr.Whole.Records.BodySites`
+- `Pipeline.Surface.Tr.Whole.Records.BodySpans`
+- `Pipeline.Surface.Tr.Whole.Records.BodyStatementVisit`
+- `Pipeline.Surface.Tr.Whole.Records.BodyValueBranch`
+- `Pipeline.Surface.Tr.Whole.Records.BodyValueOperands`
+- `Pipeline.Surface.Tr.Whole.Records.BodyValues`
+- `Pipeline.Surface.Tr.Whole.Records.BodyVisitCore`
+- `Pipeline.Surface.Tr.Whole.Records.BodyVisitFailure`
+- `Pipeline.Surface.Tr.Whole.Records.BodyVisits`
+- `Pipeline.Surface.Tr.Whole.Records.CacheCoherence`
+- `Pipeline.Surface.Tr.Whole.Records.CacheEquality`
+
+## Translation and safety only
+
+- `Pipeline.Fx`
+- `Pipeline.Model`
+- `Pipeline.Surface.Ast`
+- `Pipeline.Surface.Entries`
+- `Pipeline.Surface.Erase`
+- `Pipeline.Surface.Handles`
+- `Pipeline.Surface.Meaning`
+- `Pipeline.Surface.Tr.Accept`
+- `Pipeline.Surface.Tr.Expr`
+- `Pipeline.Surface.Tr.Expr.Actions`
+- `Pipeline.Surface.Tr.Expr.Bindings`
+- `Pipeline.Surface.Tr.Full`
+- `Pipeline.Surface.Tr.Fx`
+- `Pipeline.Surface.Tr.Pattern`
+- `Pipeline.Surface.Tr.Props`
+- `Pipeline.Temp`
+- `Pipeline.Typing`
+- `TypedTLA.Actions`
+- `TypedTLA.Inductive`
+- `TypedTLA.Order`
+- `TypedTLA.TypingM`
