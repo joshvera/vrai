@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 263
+# F0019 expression induction, #440 checkpoint 264
 
 ## Accepted interface change, derived field arity
 
@@ -335,6 +335,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 264, ordinary getter scans
+
+`GetterSite.checks` extracts positive inline fuel, the declared
+parameter layout and the foreign result restriction. For an ordinary
+call, `GetterBodyScan` gives the body visit at exactly two fewer fuel
+units. A foreign call clears both the active stack and recursive
+signatures. A local call enters this branch only when the key is
+absent from both. Recursive retry and body translation remain part
+of `derivedField`. All 15 obligations remain open.
 
 ### Checkpoint 263, receiver-only getter declarations
 

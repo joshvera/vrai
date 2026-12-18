@@ -139,7 +139,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       intro recv translated
       obtain ⟨fn,home,t,decl,receiver,empty⟩ :=
         site.declaration reached.path.checkedModel reached.selected reached.finalState
-      sorry -- [derivedField] inline the receiver-only declaration at the scanned body budget
+      obtain ⟨paid,⟨σ,param⟩,foreign,bodyScan⟩ := site.checks decl receiver
+      sorry -- [derivedField] translate the scanned getter block and its recursive retry
   | component => exact go.componentTerm (history.bases reached.selected budget) plain reached.toFrame reached.path checked
   | index =>
     exact ⟨target,rawLayout,go.indexTerm recording plain reached.toFrame reached.path checked rawLayout⟩
