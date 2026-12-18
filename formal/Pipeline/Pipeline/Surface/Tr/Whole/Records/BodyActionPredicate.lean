@@ -180,19 +180,23 @@ inductive Form : ExprKind → Prop where
 
 /-- Retain the enclosing occurrence too. A probe has no value slot of
 its own, and its resolution must be read under the parent's owner. -/
+def OriginFrom (parent : Expr → Prop) (x : Expr) : Prop :=
+  ∃ p sp id rest s, (Check.pathText p = "enabled" ∨ Check.pathText p = "steps_to") ∧
+    parent (.mk (.call (.mk (.path p) sp) (.mk id x :: rest)) s)
+
 def Origin (c : ScanCx) (x : Expr) : Prop :=
   ∃ p sp id rest s, (Check.pathText p = "enabled" ∨ Check.pathText p = "steps_to") ∧
     RootRecording c (.mk (.call (.mk (.path p) sp) (.mk id x :: rest)) s)
 
 /-- Select the same syntax edge for a single visit or a replay. -/
-theorem route {A P : Expr → Prop}
+theorem routeFrom {parent A P : Expr → Prop}
     (name : Check.pathText p = "enabled" ∨ Check.pathText p = "steps_to")
-    (ok : RootRecording c (.mk (.call (.mk (.path p) sp) args) s))
+    (ok : parent (.mk (.call (.mk (.path p) sp) args) s))
     (one : Check.pathText p = "enabled" → ∃ id x, args = [.mk id x] ∧ A x)
     (two : Check.pathText p = "steps_to" → ∃ id x other y, args = [.mk id x,.mk other y] ∧ A x ∧ P y)
     (path : ChildPath i (.job c n (.value (.mk (.call (.mk (.path p) sp) args) s))) j leaf)
     (gap : Frontier err j leaf) :
-    ∃ k f e, k < i ∧ ((Origin c e ∧ A e ∧ ChildPath k (.job c f (.action e)) j leaf) ∨
+    ∃ k f e, k < i ∧ ((OriginFrom parent e ∧ A e ∧ ChildPath k (.job c f (.action e)) j leaf) ∨
       (P e ∧ ChildPath k (.job c f (.value e)) j leaf)) := by
   rcases name with en | st
   · obtain ⟨id,x,rfl,act⟩ := one en
@@ -208,6 +212,17 @@ theorem route {A P : Expr → Prop}
   rcases scan.2 _ need with rfl | rfl
   · exact ⟨_,_,_,lt,.inl ⟨⟨_,_,_,_,_,.inr st,ok⟩,act,rest⟩⟩
   exact ⟨_,_,_,lt,.inr ⟨value,rest⟩⟩
+
+theorem route {A P : Expr → Prop}
+    (name : Check.pathText p = "enabled" ∨ Check.pathText p = "steps_to")
+    (ok : RootRecording c (.mk (.call (.mk (.path p) sp) args) s))
+    (one : Check.pathText p = "enabled" → ∃ id x, args = [.mk id x] ∧ A x)
+    (two : Check.pathText p = "steps_to" → ∃ id x other y, args = [.mk id x,.mk other y] ∧ A x ∧ P y)
+    (path : ChildPath i (.job c n (.value (.mk (.call (.mk (.path p) sp) args) s))) j leaf)
+    (gap : Frontier err j leaf) :
+    ∃ k f e, k < i ∧ ((Origin c e ∧ A e ∧ ChildPath k (.job c f (.action e)) j leaf) ∨
+      (P e ∧ ChildPath k (.job c f (.value e)) j leaf)) :=
+  routeFrom name ok one two path gap
 
 theorem reduce {kind}
     (form : Form kind) (ok : ValueRecording c (.mk kind s))

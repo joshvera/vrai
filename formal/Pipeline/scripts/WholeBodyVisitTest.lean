@@ -1,7 +1,7 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyConstantRows
-import Pipeline.Surface.Tr.Whole.Records.BodyCalleeDescent
+import Pipeline.Surface.Tr.Whole.Records.BodyReplayDescent
 
 /-! F0019, #440. Check the first failure in a selected root before
 assuming that the remaining body translates. -/
@@ -3242,6 +3242,48 @@ private def replayInputs (bound : Check.St) (inner : Expr) (reads : List (String
     unless loc == e.sp do throw <| IO.userError "wrong range endpoint conflict span"
   IO.println "Checked repeated callable lookups and typed range bound ownership"
 
+-- Both sides of the action boundary contain a let whose negative
+-- method probe checks the receiver before the value pass.
+#eval show IO Unit from do
+  let read := fun name off =>
+    let sp := Span.mk off (off+name.length)
+    Expr.mk (.path ⟨[⟨name,sp⟩],sp⟩) sp
+  let wrap := fun (e : Expr) =>
+    let i := e.sp.hi
+    let seq := Expr.mk (.seq [e]) ⟨e.sp.lo-1,i+1⟩
+    Expr.mk (.method seq ⟨"len",i+2,i+5⟩ []) ⟨e.sp.lo-1,i+7⟩
+  let body := fun (x tail : Expr) =>
+    let i := x.sp.lo-4
+    let pat := Pattern.mk (.path ⟨[⟨"n",i,i+1⟩],⟨i,i+1⟩⟩) ⟨i,i+1⟩
+    Block.mk [.let_ pat none (wrap x) ⟨i-4,x.sp.hi+7⟩] tail ⟨i-5,tail.sp.hi+1⟩
+  let call := Expr.mk (.call (read "go" 22) [.mk none (.mk (.bool true) ⟨25,29⟩)]) ⟨22,30⟩
+  let enabled := Expr.mk (.call (read "enabled" 14) [.mk none call]) ⟨14,31⟩
+  let outer := body enabled (read "n" 40)
+  let inner := body (read "b" 70) (read "b" 81)
+  let ty := fun i => TypeExpr.mk (.path ⟨[⟨"Bool",i,i+4⟩],⟨i,i+4⟩⟩ []) ⟨i,i+4⟩
+  let fn : FnItem := ⟨false,.action,⟨"go",43,45⟩,none,
+    [.mk ⟨"b",46,47⟩ (ty 49) ⟨46,53⟩],ty 55,inner,⟨42,83⟩,[]⟩
+  let start := {emptyContext.st with
+    units := #[default,default], fnDefs := .ofList [("go",(fn,1))]
+    callables := .ofList [("go",.action [.bool] .bool)]}
+  for mono in [false,true] do
+    let init := {start with cur := 1, within := some "go", inMono := mono}
+    let (_,ready) ← IO.ofExcept (((Check.bind "b" .bool).run init).mapError (·.msg))
+    let (_,callee) ← IO.ofExcept (((Check.stepBlockAt 64 inner .bool).run ready).mapError (·.msg))
+    let caller := {callee with cur := 0, within := some "caller", body := start.body}
+    let (_,done) ← IO.ofExcept (((Check.stepBlockAt 64 outer .int).run caller).mapError (·.msg))
+    let run := fun st => visit 64 {emptyContext with st, key := "caller"} 128 (.block true outer)
+    let .ok () := run done | throw <| IO.userError "two repeated receivers failed across enabled"
+    let erased := {done with
+      resAt := done.resAt.erase (1,70,71)
+      monoRes := done.monoRes.erase ("go",1,70,71)}
+    let .error ⟨.missingRecord,1,"go",⟨70,71⟩,_⟩ := run erased
+      | throw <| IO.userError "replay failed to follow the second receiver into go"
+    let earlier := {erased with monoClash := erased.monoClash.insert ("caller",0,14,31)}
+    let .error ⟨.limit .siteConflict,0,"caller",⟨14,31⟩,_⟩ := run earlier
+      | throw <| IO.userError "later missing argument hid the caller's first conflict"
+  IO.println "Checked repeated receivers across an enabled callee and caller-first failure"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -3594,6 +3636,24 @@ end Bindings
     ``ChildPath.boundSource,
     ``CompoundLookup.source,
     ``StatementSlot.Replayed.binderFailure,
+    ``RootRecording.resolution,
+    ``Specialized.resolvedTarget,
+    ``Specialized.resolvedEdge,
+    ``ValueRecording.resolvedName,
+    ``ActionPredicate.routeFrom,
+    ``ActionPredicate.Origin.resolution,
+    ``ActionPredicate.ResolutionOrigin.written,
+    ``ActionPredicate.ResolutionOrigin.committed,
+    ``ActionPredicate.ResolutionOrigin.noFallback,
+    ``StatementSlot.Replayed.resolution,
+    ``StatementSlot.Replayed.predicateFrom,
+    ``StatementSlot.ProbedValue.rootSlot,
+    ``ValueRecording.afterCalls,
+    ``StatementSlot.BlockTarget.follow,
+    ``StatementSlot.Replayed.descend,
+    ``StatementSlot.ProbedValue.descend,
+    ``CallRest.afterProbes,
+    ``ValueFrontier.afterProbes,
     ``Conditions.schedule, ``Conditions.countCost, ``Conditions.countPositive,
     ``Conditions.countRoom, ``Conditions.Chain.cost, ``Conditions.Visits.progress,
     ``Conditions.Visits.indices, ``Conditions.Visits.safe, ``Conditions.Visits.select,

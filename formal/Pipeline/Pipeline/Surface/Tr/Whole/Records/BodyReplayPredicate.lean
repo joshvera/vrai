@@ -2,7 +2,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyReplayCall
 
 /-! F0019, #440. Repeated enabled and steps_to calls. A successful
 action probe has no value slot. Pair its intervals directly, using
-the enclosing predicate's saved recording for final dispatch. -/
+the enclosing predicate's resolution owner for final dispatch. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.StatementSlot
 open _root_.Surface
 open _root_.Surface.Check (St)
@@ -47,18 +47,18 @@ theorem ReplayedProbe.inputs {pos recv args} (twice : ReplayedProbe c x)
   exact ⟨fun eq => pairInput reg (base eq) (base' eq),
     fun hit => pairInput reg (actual hit) (actual' hit)⟩
 
-theorem Replayed.predicate {kind} (twice : Replayed c (.mk kind s))
-    (ok : RootRecording c (.mk kind s)) (form : Form kind)
+theorem Replayed.predicateFrom {parent : Expr → Prop} {kind} (twice : Replayed c (.mk kind s))
+    (ok : parent (.mk kind s)) (form : Form kind)
     (path : ChildPath i (.job c n (.value (.mk kind s))) j leaf)
     (gap : Frontier err j leaf) :
-    ∃ k f e, k < i ∧ ((Origin c e ∧ ReplayedProbe c e ∧ ChildPath k (.job c f (.action e)) j leaf) ∨
+    ∃ k f e, k < i ∧ ((OriginFrom parent e ∧ ReplayedProbe c e ∧ ChildPath k (.job c f (.action e)) j leaf) ∨
       (Replayed c e ∧ ChildPath k (.job c f (.value e)) j leaf)) := by
   cases form with
   | predicate name =>
     obtain ⟨_,_,_,_,_,_,_,_,one,two,_,_,reg⟩ := twice
     obtain ⟨_,_,_,early,body,_⟩ := checkedBody one
     obtain ⟨_,_,_,late,body',_⟩ := checkedBody two
-    refine route name ok ?_ ?_ path gap
+    refine routeFrom name ok ?_ ?_ path gap
     · intro en
       obtain ⟨_,_,eq,left⟩ := first en reg.priorValid body
       obtain ⟨_,_,eq',right⟩ := first en reg.valid body'
@@ -71,27 +71,31 @@ theorem Replayed.predicate {kind} (twice : Replayed c (.mk kind s))
     exact ⟨_,_,_,_,eq,reg.probe early late body body' left right,
       reg.piece (dest.piece (.refl _) early body) (dest'.piece (.refl _) late body')⟩
 
+theorem Replayed.predicate {kind} (twice : Replayed c (.mk kind s))
+    (ok : RootRecording c (.mk kind s)) (form : Form kind)
+    (path : ChildPath i (.job c n (.value (.mk kind s))) j leaf)
+    (gap : Frontier err j leaf) :
+    ∃ k f e, k < i ∧ ((Origin c e ∧ ReplayedProbe c e ∧ ChildPath k (.job c f (.action e)) j leaf) ∨
+      (Replayed c e ∧ ChildPath k (.job c f (.value e)) j leaf)) :=
+  twice.predicateFrom ok form path gap
+
 /-- Only arguments, the receiver and the optional target are caller
 values. An inlined action restarts at the selected declaration. -/
 theorem Replayed.predicatePath {rs kind} (twice : Replayed c (.mk kind s))
     (selected : BodyLimits.roots c.st = .ok rs) (form : Form kind)
     (path : ChildPath i (.job c n (.value (.mk kind s))) j leaf)
     (gap : Frontier err j leaf) :
-    SiteLimit c s 64 .siteConflict ∨
       (∃ k f e, k < i ∧ Replayed c e ∧ ChildPath k (.job c f (.value e)) j leaf) ∨
       ∃ k a f block, k < i ∧ Requirements.CallTarget c.st (.job a f (.block true block)) ∧
         ChildPath k (.job a f (.block true block)) j leaf := by
-  rcases twice.rootOrConflict with clash | ok
-  · exact .inl clash
-  obtain ⟨_,_,_,lt,step⟩ := twice.predicate ok form path gap
-  apply Or.inr
+  obtain ⟨_,_,_,lt,step⟩ := twice.predicateFrom twice.resolution form path gap
   rcases step with ⟨origin,probe,tail⟩ | ⟨hit,tail⟩
   · have ⟨_,_,_,_,_,_,_,_,_,run,_⟩ := probe
     obtain ⟨_,_,_,rfl,rfl,edge,rest⟩ := dispatchOf run tail gap
     have smaller := Nat.lt_of_succ_lt lt
     rcases followInputs (P := Replayed c) (fun form => probe.inputs form) edge rest gap with
       ⟨miss,_⟩ | ⟨_,_,val,more⟩ | ⟨_,_,_,target,more⟩
-    · exact (origin.noFallback selected miss).elim
+    · exact (ResolutionOrigin.noFallback origin selected miss).elim
     · exact .inl ⟨_,_,_,smaller,val,more⟩
     exact .inr ⟨_,_,_,_,smaller,target,more⟩
   exact .inl ⟨_,_,_,lt,hit,tail⟩

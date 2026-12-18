@@ -118,13 +118,13 @@ theorem Replayed.field (twice : Replayed c (.mk (.field x f) s)) :
 theorem Replayed.fieldPath {k child} (twice : Replayed c (.mk (.field x f) s))
     (edge : ChildEdge i (.job c n (.value (.mk (.field x f) s))) k child)
     (path : ChildPath k child j leaf) (gap : Frontier err j leaf) :
-    i = k+1 ∧ (Requirements.CallTarget c.st child ∨
+    i = k+1 ∧ (BlockTarget c.st child ∨
       (TwiceAt c x none none ∧ ∃ m, ChildPath k (.job c m (.value x)) j leaf)) := by
   obtain ⟨rfl,step⟩ := FieldVisit.edgeOf edge
   refine ⟨rfl,?_⟩
   cases step with
   | direct => exact .inr ⟨twice.field,Operand.expected path gap⟩
   | receiver => exact .inr ⟨twice.field,_,path⟩
-  | body _ target => exact .inl target
+  | body _ target => exact .inl (.body target)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.StatementSlot
