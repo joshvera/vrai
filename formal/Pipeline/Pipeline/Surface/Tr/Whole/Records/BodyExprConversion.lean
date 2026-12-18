@@ -602,6 +602,35 @@ theorem Rows.surrounding {ps kt vt kw vw k} (rows : Rows d kt vt b ps kw vw z)
     rw [eq]
     rfl
 
+/-- One checked map column with its own inferred layout, saved slots
+and compatible conversions. -/
+def MapCell (q : BodyLimits.ScanCx) (d : Nat) (x : SExpr) (ty : Check.Ty) : Prop :=
+  ∃ a u t v, (Check.exprAt d x t).run a = .ok (v,u) ∧ Index.Good (Index.extent a) t ∧
+    ConstantRegion q a u x true ∧ ConstantPairs q x ∧ LayoutEq v.ty ty
+
+/-- The key must survive its own value as well as the remaining rows.
+For the value, the key belongs to the prefix instead. -/
+theorem ConstantRegion.mapRow {q : BodyLimits.ScanCx} {ps kt vt k}
+    (reg : ConstantRegion q b z (.mk (.map ps) s) false)
+    (pairs : ConstantPairs q (.mk (.map ps) s))
+    (rows : Rows d kt vt b ps (mapWants w).1 (mapWants w).2 z)
+    (hint : Index.Good (Index.extent b) w) (mem : (k,x) ∈ ps) :
+    MapCell q d k kt ∧ MapCell q d x vt := by
+  have hints := mapIndices hint
+  obtain ⟨pre,post,_,_,_,_,_,_,_,eq,before,key,kh,kl,value,vh,vl,after⟩ :=
+    rows.surrounding reg.slots.valid (Index.Good.first hints) (Index.Good.second hints) mem
+  have keyMem : k ∈ entries ps := by rw [eq]; simp
+  have valMem : x ∈ entries ps := by rw [eq]; simp
+  refine ⟨⟨_,_,_,_,key,kh,reg.element .map (by rw [eq]) before (.cons value vh after),
+    pairs.element .map keyMem,kl⟩,⟨_,_,_,_,value,vh,?_,pairs.element .map valMem,vl⟩⟩
+  have append {b a u : St} {xs ys} (pre : Order b xs a) (tail : Order a ys u) :
+      Order b (xs ++ ys) u := by
+    induction pre with
+    | nil => exact tail
+    | cons run good _ ih => exact .cons run good (ih tail)
+  exact reg.element .map (by rw [eq,List.append_assoc]; exact .refl _)
+    (append before (.cons key kh .nil)) after
+
 /-- Keep the checker states of the tuple run. A hint from the
 original list is still allocated after each previous component. -/
 theorem Items.order {xs ws vs} (items : Items d b xs ws z vs)

@@ -879,6 +879,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantRegion.collectionItem,
     ``Rows.ordered,
     ``Rows.surrounding,
+    ``ConstantRegion.mapRow,
     ``Items.order,
     ``Element.surrounding,
     ``Items.translateComponents,
