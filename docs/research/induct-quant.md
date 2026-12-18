@@ -1,5 +1,22 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 125, generated guards without fallback premises
+
+[generatedOrdinaryEmpty](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+rules out both ordinary lookups at the charged span of a generated
+method. For a regular method the stamped impl excludes direct
+registration. Formula-shaped methods use the proven ordinary frame
+through `Registry.formulaOnly`. The checker covers every ordinary
+coercion with an ordinary type at that address.
+
+`guardDestination`, `membershipDestination` and `scheduledGuardReady`
+now need no `FallbackInputs`. The gate's `guardWithFollowingStatement`
+covers both generated and direct jobs. The stronger interval result
+`inactiveObservation` and the older `GuardSite.ofVisit` still accept
+registry facts. The focused audit covers 586 declarations.
+The schedule and action entry remain explicit. The other open
+obligations from checkpoint 124 are unchanged.
+
 ## Checkpoint 124, literal membership in a scheduled guard
 
 [scheduledGuardReady](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)

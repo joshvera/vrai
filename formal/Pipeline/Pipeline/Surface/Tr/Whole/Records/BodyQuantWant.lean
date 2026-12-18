@@ -301,6 +301,43 @@ structure FallbackInputs {st : St} (history : BodyHistory.History g model st)
   direct : ∀ a ∈ history.visits, ∀ block, blockAt a = some block → Slots.generated a.job = false →
     home a.job = unit → Slots.Apart site (Slots.bodySites block.item)
 
+/-- A generated method spends its occurrence in a stamped impl.
+Regular methods are absent from the direct headers. A formula-shaped
+method uses the registry frame even if its body has the same span.
+Every ordinary coercion needs an ordinary type at the same address. -/
+theorem generatedOrdinaryEmpty {st : St} {w : BodyHistory.History g model st}
+    {roots : BodyLimits.RequestRoots st}
+    {site : Span} (p : Phases w) (selected : BodyLimits.roots st = .ok roots)
+    (mem : job ∈ w.visits) (hit : blockAt job = some q)
+    (cost : Slots.Cost site (Slots.bodySites q.item) 1) (gen : Slots.generated job.job = true) :
+    BodyExpr.ordinaryType st (home job.job) site = none ∧
+      BodyExpr.ordinaryWant st (home job.job) site = none := by
+  have inj := BodyLimits.roots_spanInjective selected
+  have uniq := Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+  have row := Slots.lines p uniq mem
+  have source : q.item ∈ Slots.sourceFns st (home job.job) := by
+    rw [(row.block _ hit).2.1]; exact row.source
+  have absent : BodyExpr.ordinaryType st (home job.job) site = none := by
+    by_cases regular : Pass.formulaClass q.item = none
+    · apply BodyExpr.omittedFallback p inj uniq row.unit source cost regular
+      intro listed
+      have origin : BodyExpr.Registry.Origin st (home job.job) q.item := by
+        rw [(row.block _ hit).2.1]
+        exact (BodyExpr.Registry.schedule p (BodyExpr.Registry.registered p)).2 _
+          (BodyExpr.generatedMember p mem gen)
+      exact origin.notDirect (BodyExpr.directSource inj row.unit cost listed)
+    have overlap : BodyExpr.QueuedOverlap st q.key (home job.job) site := by
+      refine ⟨_,_,w,job,q,mem,hit,gen,rfl,rfl,cost,BodyExpr.queuedSource p mem gen row hit,
+        .inl ⟨regular,?_⟩⟩
+      intro other block
+      exact BodyExpr.formulaDirectApart (BodyExpr.formulaWeight inj row.unit source cost regular)
+    exact (BodyExpr.Registry.formulaOnly selected overlap).absent selected (.inl rfl)
+      (ordinaryRecordings st).1
+  refine ⟨absent,?_⟩
+  have missing := mt ((BodyExpr.Coercion.checked w.checked).1 (home job.job,site.lo,site.hi))
+    (by simpa [BodyExpr.ordinaryType] using absent)
+  simp [BodyExpr.ordinaryWant,missing]
+
 /-- An inactive key and a direct job's inactive ordinary slot
 use the source charge of the chosen body. An instance does not pay
 for an ordinary slot, so use its three registry inputs instead. -/
@@ -386,31 +423,35 @@ theorem guardDestination {xs : List SStmt}
     (child : BodyLayout.InsideValue b out parent e u)
     (unit : c.unit = home job.job) (key : c.key = q.key)
     (first : let mode := Slots.localMode job.job q.key
-      CommittedInterval (wantPolicy ⟨home job.job,mode.owner,e.sp,none,none⟩) b out)
-    (fallback : Slots.generated job.job = true → FallbackInputs history (home job.job) e.sp) :
+      CommittedInterval (wantPolicy ⟨home job.job,mode.owner,e.sp,none,none⟩) b out) :
     c.wantAtRec c.unit e.sp = none := by
   have plain := BodyStmt.plainAt (atBlockOf atPos hit)
   obtain ⟨cost,slot⟩ := guardLocal plain action body enter run child
-  have observe (owner) (which : owner = some q.key ∨ owner = none) :
+  have mem := List.mem_of_getElem? atPos
+  have observe (owner) (which : owner = some q.key ∨ owner = none)
+      (indexed : Slots.generated job.job = true → owner = some q.key) :
       CommittedInterval (wantPolicy ⟨home job.job,owner,e.sp,none,none⟩) history.source c.st := by
     have rules := wantRules ⟨home job.job,owner,e.sp,none,none⟩
     by_cases live : (Slots.localMode job.job q.key).owner = owner
-    · have indexed : Slots.generated job.job = true → owner = some q.key :=
-        fun gen => live.symm.trans (Slots.monoOwner gen)
-      obtain ⟨pre,post⟩ := rules.charged p selected atPos hit cost slot which.symm indexed
+    · obtain ⟨pre,post⟩ := rules.charged p selected atPos hit cost slot which.symm indexed
         action body enter loop
       have rest := guardSuffix p selected atPos hit action body enter loop run child live
       subst owner
       exact .seq pre (.seq first (.seq rest post))
-    · exact inactiveObservation p selected (List.mem_of_getElem? atPos) hit cost which live
-        rules fallback
+    · exact rules.inactive p selected mem hit cost which.symm indexed live
   have read (owner) (which : owner = some q.key ∨ owner = none) :
       wantSlot ⟨home job.job,owner,e.sp,none,none⟩ c.st = none := by
-    rw [wantFrame (observe owner which)]
-    have initial := recordingStartOfStable (w := history) (resolvedInputStability history)
-    have ordinary : history.source.wantAt = ∅ := by rw [initial]; rfl
-    have keyed : history.source.monoWant = ∅ := by rw [initial]; rfl
-    cases owner <;> simp [wantSlot,ordinary,keyed]
+    by_cases indexed : Slots.generated job.job = true → owner = some q.key
+    · rw [wantFrame (observe owner which indexed)]
+      have initial := recordingStartOfStable (w := history) (resolvedInputStability history)
+      have ordinary : history.source.wantAt = ∅ := by rw [initial]; rfl
+      have keyed : history.source.monoWant = ∅ := by rw [initial]; rfl
+      cases owner <;> simp [wantSlot,ordinary,keyed]
+    · have gen : Slots.generated job.job = true := by
+        apply Classical.byContradiction
+        exact fun off => indexed fun yes => (off yes).elim
+      rw [which.resolve_left fun same => indexed fun _ => same]
+      exact (generatedOrdinaryEmpty p selected mem hit cost gen).2
   change (wantSlot (wantAddress c e.sp (some c.key)) c.st).orElse
     (fun _ => wantSlot (wantAddress c e.sp none) c.st) = none
   rw [key]
@@ -431,11 +472,10 @@ theorem membershipDestination {xs : List SStmt}
     (run : (Check.exprAt (checkDepth-2) (.mk (.binary .in_ l r) sp) (some .bool)).run b = .ok (v,out))
     (child : BodyLayout.InsideValue b out (.mk (.binary .in_ l r) sp) e u)
     (unit : c.unit = home job.job) (key : c.key = q.key)
-    (lhs : LiteralTree (fun _ => True) l) (rhs : LiteralTree (fun _ => True) r)
-    (fallback : Slots.generated job.job = true → FallbackInputs history (home job.job) e.sp) :
+    (lhs : LiteralTree (fun _ => True) l) (rhs : LiteralTree (fun _ => True) r) :
     c.wantAtRec c.unit e.sp = none := by
   apply guardDestination p selected atPos hit action body enter loop run child
-    unit key _ fallback
+    unit key
   obtain ⟨_,first,_⟩ := BodyStmt.stepsCons loop
   obtain ⟨_,test⟩ := BodyStmt.guardRun (d := checkDepth-2) first
   rw [run] at test
@@ -568,8 +608,8 @@ theorem framedGuardReady {st m mid : St} {rs : BodyLimits.RequestRoots st} {raw 
 open BodyHistory in
 open BodyHistory.Slots (home) in
 /-- Discharge a reached first guard using its recorded action schedule.
-Only generated guards need registry inputs. Neither operand requires
-a separate visit witness, a coercion lookup or a child translation. -/
+The checked schedule supplies the generated fallback as well as
+both operand trees' nested visits and coercion lookups. -/
 theorem scheduledGuardReady {g : Graph} {model : String} {history : BodyHistory.History g model c.st}
     {rs : BodyLimits.RequestRoots c.st} {job : BodyHistory.Visit} {q : BodyHistory.Block}
     {i : Nat} {stmt : Span} {rest : List SStmt} {mid out : St} {raw : V}
@@ -585,25 +625,20 @@ theorem scheduledGuardReady {g : Graph} {model : String} {history : BodyHistory.
     (enter : Check.enter.run q.start = .ok ((),b))
     (loop : (BodyStmt.steps (checkDepth-1) q.sig.result
       (.require (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) stmt :: rest) tail).run b = .ok ((),z))
-    (parent : Slots.generated job.job = true → FallbackInputs history (home job.job) sp)
-    (lhs : LiteralTree (fun s => Slots.generated job.job = true →
-      FallbackInputs history (home job.job) s) l)
-    (rhs : LiteralTree (fun s => Slots.generated job.job = true →
-      FallbackInputs history (home job.job) s) (.mk (.set xs) setPos)) :
+    (lhs : LiteralTree (fun _ => True) l)
+    (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos)) :
     BodyExpr.Ready (n+2) Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) .bool := by
   obtain ⟨_,_,_,run⟩ := here.continuation
   have read {e post} (child : BodyLayout.InsideValue b out
-      (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) e post)
-      (fallback : Slots.generated job.job = true → FallbackInputs history (home job.job) e.sp) :
+      (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) e post) :
       c.wantAtRec c.unit e.sp = none :=
-    membershipDestination p here.selected atPos hit action body enter loop run child unit key
-      (lhs.transport (fun _ _ => trivial)) (rhs.transport (fun _ _ => trivial)) fallback
-  apply scannedMembership here (read (.here run) parent) scan
+    membershipDestination p here.selected atPos hit action body enter loop run child unit key lhs rhs
+  apply scannedMembership here (read (.here run)) scan
   intro k eq probe
   cases Nat.succ.inj eq
   obtain ⟨_,_,_,_,_,_,_,order⟩ := probe
   obtain ⟨left,right⟩ := order.observe (q := fun site => c.wantAtRec c.unit site = none)
-    here.toTrace lhs rhs read
+    here.toTrace lhs rhs (fun child _ => read child)
   exact probeChildrenAtVisit here (plainGuardChildren left right (by unfold PendingWrite; omega))
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
