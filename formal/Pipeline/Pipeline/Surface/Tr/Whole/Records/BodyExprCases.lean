@@ -3779,6 +3779,62 @@ theorem modelCallable {e : SExpr} {what : String} (ok : Passive pol) (src : Good
     · exact Walks.failure _
 end
 
+section
+variable {pol : Policy}
+
+/-- The referenced spec supplies both the behavior and the fairness
+expressions. The refinement map is resolved in the caller's unit. -/
+theorem refinementStep (ok : Passive pol)
+    (ranges : ∀ d, d+1 < checkDepth → ∀ u x, Good (quiet a u) x →
+      Walks pol (quiet a u) (Check.exprAt d x (some .int)))
+    (fair : ∀ u e state, Good (quiet a u) e →
+      Walks pol (quiet a u) (Check.fairnessIn e state 0))
+    (r state) : Walks pol (quiet a) (Check.refinement r state) := by
+  intro s x t run live
+  unfold Check.refinement at run
+  obtain ⟨⟨sp,j⟩,_,read,readTail⟩ := bindRun run
+  obtain ⟨rfl,src⟩ := foundSpec live read
+  obtain ⟨settings,_,values,second⟩ := bindRun readTail
+  obtain ⟨rfl,good⟩ := specValues src values
+  obtain ⟨⟨ik,nk,high⟩,c,action,rest⟩ := bindRun second
+  have first : Carries pol (Active (quiet a)) _ c := Walks.inUnit (k := quiet a) ok
+    (behaviorActions (owner := "spec") (name := sp.name) good
+      (fun _ _ h => modelCallable ok h ranges)) action
+  have fs : Good (quiet a j) (((settings.lookup "fairness").map Check.listOf).getD []) :=
+    Good.getD (Good.optionMap (Good.lookup good) (fun _ e => Good.listOf e)) Good.nil
+  clear run readTail second
+  refine first.trans ?_ live
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at rest
+  split at rest
+  case' isTrue =>
+    obtain ⟨mk,_,path,tail⟩ := bindRun rest
+    cases qualifyState path
+    obtain ⟨⟨⟩,b,edit,after⟩ := bindRun tail
+    have pre : Carries pol (Active (quiet a)) c b := by
+      cases edit
+      intro h
+      exact ⟨⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩,
+        ok.change (fun s => {s with refined := s.refined.push ⟨settings,j,high,ik,nk,mk⟩})
+          (fun _ => ⟨rfl,rfl,rfl⟩) c⟩
+    refine pre.trans ?_
+    replace rest := after
+  all_goals
+    obtain ⟨nf,z,loop,tail⟩ := bindRun rest
+    refine Carries.trans (Walks.inUnit ok ?_ loop) ?_
+    · apply Walks.bind
+      · apply Walks.loop
+        intro e mem _
+        apply Walks.bind (Walks.withBody ok (fair j e high (fs _ mem)))
+        intro _; exact Walks.pure _
+      intro _; exact Walks.pure _
+    rw [StateT.run_bind,StateT.run_get,pure_bind] at tail
+    obtain ⟨_,_,path,last⟩ := bindRun tail
+    cases qualifyState path
+    dsimp only at last
+    repeat' first | split at last | (cases last; exact .refl _)
+                  | (obtain ⟨_,_,_,bad⟩ := bindRun last; contradiction)
+end
+
 end Ordinary
 
 /-- A frame for either observed table suffices at the omitted source.

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 133
+# F0019 expression induction, #440 checkpoint 134
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 134, refinement settings
+
+`Ordinary.refinementStep` follows the spec lookup and its behavior
+in the declaring unit, records the map when recording is enabled,
+and checks the spec’s fairness list there. It then follows the map
+lookup in the caller’s unit. Its remaining inputs are range evaluation
+and the fairness checks on supported expressions. There are 22 open
+obligations.
 
 ### Checkpoint 133, path-only action settings
 
