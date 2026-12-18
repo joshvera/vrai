@@ -1561,7 +1561,7 @@ theorem NameVisit.keep {i m} (pos : NameVisit d tail w c b ss n cx a e t k)
     simp only [BodyStmt.values,List.forIn_nil,pure_bind] at run
     rw [suffixNil] at room
     exact slot.keep h onChild room run
-  | @rhs _ _ _ _ _ _ ann _ _ _ _ _ _ _ read =>
+  | @rhs _ _ _ _ ann _ _ _ _ _ _ _ read =>
     obtain ⟨_,head,rest⟩ := BodyStmt.valuesCons run
     obtain ⟨_,_,⟨_,_,_,actual,expr,_,pat⟩⟩ := BodyStmt.rhsRun head
     rw [read] at actual

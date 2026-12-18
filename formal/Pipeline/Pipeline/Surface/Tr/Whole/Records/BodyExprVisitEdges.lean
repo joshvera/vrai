@@ -245,8 +245,8 @@ private theorem nameRhs {q : ScanCx} {ann w extra}
       rw [same] at pass
       exact destinationVisit nat layout read (canonicalExpected.mp pass)
 
-/-- The scanner stays at the enclosing caller while each named binding
-extends the translation context. The checker positions determine which
+/-- The scanner stays at the enclosing caller while bindings extend
+the translation context. The checker positions determine which
 suffix to project, including the two steps paid by a Nat destination. -/
 theorem names {ss tail cx t k p} (pos : NameVisit i tail w c b ss n cx a e t k)
     (scan : Scanned d c n (.block false (.mk ss tail p))) : VisitScan cx k e := by

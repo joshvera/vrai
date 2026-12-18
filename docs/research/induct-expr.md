@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 533
+# F0019 expression induction, #440 checkpoint 534
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 534, nestedBlock, visit the initializer of every let pattern
+
+NameVisit.rhs now follows a checked initializer before any pattern
+writes, including wildcard and tuple patterns. The existing slot
+retention and scanner induction apply at that input. The continuation
+still needs the pattern-specific scope. Eleven obligations remain and
+the gate verifies 1,512 expression reports.
 
 ### Checkpoint 533, nestedBlock, split the scanner at an arbitrary value binding
 

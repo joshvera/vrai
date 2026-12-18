@@ -1053,15 +1053,15 @@ inductive NamedLets : Cx → List SStmt → Prop where
       (rest : NamedLets (c.bind x.text) ss) :
       NamedLets c (.let_ (.mk (.path ⟨[x],q⟩) p) ann e s :: ss)
 
-/-- trBlock spends one unit per name. trLetValue spends another on
-the RHS, which is checked before the name enters either environment. -/
+/-- Every let initializer is checked before the pattern extends
+either environment. The annotation controls the extra trDest cost. -/
 inductive NameVisit (d : Nat) (tail : SExpr) (want : Option Check.Ty) :
     Cx → St → List SStmt → Nat → Cx → St → SExpr → Option Check.Ty → Nat → Prop where
   | tailValue {c b n} : NameVisit d tail want c b [] n c b tail want (n-1)
-  | rhs {c b n x q p ann e s ss u w extra}
+  | rhs {c b n p ann e s ss u w extra}
       (route : NameRoute c e ann extra)
       (read : (ann.mapM (Check.tyAt d)).run b = .ok (w,u)) :
-      NameVisit d tail want c b (.let_ (.mk (.path ⟨[x],q⟩) p) ann e s :: ss) n
+      NameVisit d tail want c b (.let_ p ann e s :: ss) n
         c u e w (n-2-extra)
   | later {c : Cx} {b n x q p ann e s ss m cx a y w k}
       (head : (BodyStmt.binding d (.let_ (.mk (.path ⟨[x],q⟩) p) ann e s)).run b = .ok ((),m))
