@@ -248,106 +248,6 @@ theorem rhsSpread {mark}
             exact overrides (c := c.deeper) scan mapped rows (.update child) rfl ext.scope names
               (fun first hit lay => (shorts first hit lay).deeper) (bound other ext)
 
-def Direct (Γ : TyEnv) (c : Cx) (k i : Nat) (b : St) (p : _root_.Surface.Path)
-    (args : List _root_.Surface.TypeExpr) (gs : Entries) (id : Nat) (fs : List Check.Field) : Prop :=
-  ∀ {a m}, BodyRecords.RowStart i p args b a → a.types[id]!.kind = .struct fs →
-    RowChecks i fs a gs m → BodyRecords.CompleteRow fs gs → RecordScan 999 k c fs gs none →
-    (¬ AllExplicit gs → ShortSources b c fs gs) ∧ Overrides Γ c k i a m fs gs
-
-/-- If the checker chose a named constructor, its resolved owner still
-has a variant declaration. It cannot use the struct translation. -/
-theorem directFields {mark}
-    (published : BodyRecords.PublishedRows c.st.types)
-    (marker : Unmarked c mark d b (.mk (.struct p args gs none) s) w v z)
-    (run : (Check.exprAt d (.mk (.struct p args gs none) s) w).run b = .ok (v,z))
-    (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b z) (indices : RhsIndices b w)
-    (sites : Sites c d b (.mk (.struct p args gs none) s) w z)
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.struct p args gs none) s)))
-    (cost : n-charge c s = k+2)
-    (hit : c.checkTy s = .ok (.def_ id)) (layout : c.lay (.def_ id) = .ok (Front.tupTy ts))
-    (kept : c.st.types[id]? = some ⟨name,.struct fs⟩) (mapped : fs.mapM (c.lay ·.ty) = .ok ts)
-    (work : Direct Γ { c with met := mark } k (d-4) b p args gs id fs) :
-    Written Γ { c with met := mark } (k+1) fs ts gs none := by
-  obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
-  have ty := intrinsic trace frame.recording sites.parent hit
-  obtain ⟨plain,rfl⟩ := marker rfl trace ty
-  change c.wantAtRec c.unit s = none at plain
-  simp only [charge,plain,Option.isSome_none,Bool.false_eq_true,↓reduceIte,Nat.sub_zero] at cost
-  subst n
-  have typed : Families.Records.Layout c s id name fs ts := ⟨plain,hit,layout,kept,mapped⟩
-  obtain ⟨_,eq,scan⟩ := BodyRecords.structBudget typed seen
-  cases eq
-  have check := trace.body
-  cases i with
-  | zero => rw [Check.exprBodyAt] at check; contradiction
-  | succ i =>
-    rw [Check.exprBodyAt.eq_def] at check
-    dsimp only [_root_.Surface.Expr.k] at check
-    cases i with
-    | zero => rw [Check.structExprAt] at check; contradiction
-    | succ i =>
-      have post := tables.body run trace.body
-      cases (BodyRecords.structChecks check).1 with
-      | @record a owner fields m _ _ start decl rows finish =>
-        cases ty
-        cases finish with
-        | whole full =>
-          obtain ⟨_,_,held⟩ := Fields.retained post rows.tables decl
-          rw [kept] at held
-          cases held
-          obtain ⟨sources,children⟩ := work start decl rows full scan
-          exact overrides (id := id) (term := none) scan mapped rows (.whole full) rfl
-            frame.scope (published.record kept).names (shortSources sources) children
-      | @variant a t j u cs m _ start ctor ctors rows full note =>
-        change t = .def_ id at ty
-        subst t
-        obtain ⟨le,valid⟩ := start.index indices.1
-        have later := rows.tables.trans (((BodyHistory.Pass.Safe.noteRes _ _).tables note).trans
-          post.during.toTables)
-        have payload := BodyLayout.RecordVisit.payload (c := ⟨c,Thunk.mk fun _ => some b⟩)
-          ctor ctors valid (BodyHistory.Index.Bound.more le indices.2) later tables.registry
-        simp [Cx.literalCtor,Cx.ctorInfo,kept] at payload
-
-/-- Only the selected nominal row is requested. Variant injection and
-spread evaluation are separate from direct record construction. -/
-def Inputs (Γ : TyEnv) (c : Cx) (n d : Nat) (b : St) (p : _root_.Surface.Path)
-    (args : List _root_.Surface.TypeExpr) (gs : Entries)
-    (s : Span) (σ : Ty) : Prop :=
-  ∀ {k id name}, n = k+2 → c.checkTy s = .ok (.def_ id) → c.lay (.def_ id) = .ok σ →
-    (∀ {fs ts}, c.st.types[id]? = some ⟨name,.struct fs⟩ → σ = Front.tupTy ts →
-      fs.mapM (c.lay ·.ty) = .ok ts →
-      fs ≠ [] → Direct Γ c k (d-4) b p args gs id fs) ∧
-    (∀ {cs}, c.st.types[id]? = some ⟨name,.variant cs⟩ →
-      ∃ a, tr n .empty Γ c (.mk (.struct p args gs none) s) = .ok ⟨σ,a⟩)
-
-theorem rhsStruct {mark}
-    (published : BodyRecords.PublishedRows c.st.types)
-    (marker : Unmarked c mark d b (.mk (.struct p args gs none) s) w v z)
-    (run : (Check.exprAt d (.mk (.struct p args gs none) s) w).run b = .ok (v,z))
-    (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b z) (indices : RhsIndices b w)
-    (sites : Sites c d b (.mk (.struct p args gs none) s) w z)
-    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.struct p args gs none) s)))
-    (read : BodyExpr.NumericRead c s σ)
-    (work : Inputs Γ { c with met := mark } (n-charge c s) d b p args gs s σ) :
-    ∃ a, tr (n-charge c s) .empty Γ { c with met := mark }
-      (.mk (.struct p args gs none) s) = .ok ⟨σ,a⟩ := by
-  have paid := room seen
-  obtain ⟨id,name,hit,layout,kind⟩ := shape tables.visible seen read
-  let k := n-charge c s-2
-  have cost : n-charge c s = k+2 := by unfold k; omega
-  specialize work (id := id) (name := name) cost hit layout
-  rcases kind with ⟨fs,ts,decl,rfl,mapped⟩ | ⟨cs,decl⟩
-  · have child := work.1 decl rfl mapped
-    rw [cost]
-    apply construct (c := { c with met := mark }) (id := id) skip hit layout decl mapped
-    cases fs with
-    | nil => cases mapped; exact writtenEmpty
-    | cons =>
-      exact directFields published marker run frame tables indices sites seen cost
-        hit layout decl mapped (child (by simp))
-  · exact work.2 decl
-
 /-- A named payload reads the final path write, after every field.
 The scan excludes a resolution clash at the path's own span. -/
 theorem namedRead {m mid : St} {raw : V} {cs j}
@@ -379,5 +279,136 @@ theorem namedRead {m mid : St} {raw : V} {cs j}
   rw [same] at clean
   exact Paths.read tables.toRhsSuffix note (effect.record.trans frame.recording)
     (effect.cur.trans frame.unit) ((exprBodyOwner body).trans frame.owner) clean
+
+/-- The recorded index determines both the checked row and its slot
+in the sum. In particular the payload of a nullary tag is Boolean. -/
+theorem namedTerm {cs j}
+    (published : BodyRecords.PublishedRows c.st.types)
+    (visible : c.st.opaqueTys = [])
+    (plain : c.wantAtRec c.unit s = none) (hit : c.checkTy s = .ok (.def_ id))
+    (layout : c.lay (.def_ id) = .ok σ)
+    (decl : c.st.types[id]? = some ⟨name,.variant cs⟩)
+    (recorded : c.resAtRec c.unit p.span = some (.ctor (.def_ id) j))
+    (lookup : c.literalCtor (.def_ id) (c.resAtRec c.unit p.span) = some (j,fs))
+    (fields : ∀ {ts}, (fs.map (·.name)).Nodup → fs.mapM (c.lay ·.ty) = .ok ts →
+      Written Γ c (k+1) fs ts gs none) :
+    ∃ a, tr (k+2) .empty Γ c (.mk (.struct p args gs none) s) = .ok ⟨σ,a⟩ := by
+  have atIndex : ∃ item, cs[j]? = some item ∧ item.fields = fs := by
+    rw [recorded] at lookup
+    cases index : cs[j]? with
+    | none =>
+      simp [Cx.literalCtor,Cx.ctorInfo,decl,guard,pure,Except.pure,List.getElem?_map,index] at lookup
+    | some item =>
+      refine ⟨item,rfl,?_⟩
+      simpa [Cx.literalCtor,Cx.ctorInfo,decl,guard,pure,Except.pure,List.getElem?_map,index] using lookup
+  obtain ⟨item,index,rfl⟩ := atIndex
+  have names := published.variant decl _ (List.mem_of_getElem? index)
+  have info : c.ctorInfo (.def_ id) = .ok (Guard.rows cs) := by rw [Cx.ctorInfo,decl]; rfl
+  have tag : (Guard.rows cs)[j]? = some (item.name,item.fields) := by
+    rw [Guard.rows,List.getElem?_map,index]; rfl
+  have laid : lay c.st layDepth (.def_ id) = some σ := by
+    rw [Cx.lay] at layout
+    split at layout <;> cases layout
+    assumption
+  obtain ⟨pts,rfl,types,all⟩ := BodyRecords.flatLayouts visible info laid
+  obtain ⟨ts,mapped,slot,_⟩ := all _ j (List.mk_mem_zipIdx_iff_getElem?.mpr tag)
+  obtain ⟨xs,row,ordered⟩ := fields names mapped
+  obtain ⟨value,payload⟩ := BodyRecords.rowPayload ordered
+  obtain ⟨term,inject⟩ := BodyRecords.injectAt slot value
+  refine ⟨term,?_⟩
+  rw [tr,plain]
+  simp only [hit,layout,decl,lookup,mapped,types,row,payload,inject,
+    Bind.bind,Except.bind,pure,Except.pure,Option.isSome_none,Bool.false_eq_true,↓reduceIte,
+    Tm.at?,dite_eq_left rfl,Tm.cast] <;> rfl
+
+/-- A direct struct or named variant supplies a complete row. Keep the
+actual owner, prefix and checker exit for every written occurrence. -/
+def Inputs (Γ : TyEnv) (c : Cx) (k d : Nat) (b : St) (p : _root_.Surface.Path)
+    (args : List _root_.Surface.TypeExpr) (gs : Entries) (s : Span) (w : Option Check.Ty) : Prop :=
+  ∀ {id a m mid fs ts}, fs ≠ [] →
+    (Check.exprBodyAt (d+2) (.mk (.struct p args gs none) s) w).run b = .ok ({ty := .def_ id},mid) →
+    BodyRecords.FieldRoute d b p args gs w id none fs a m mid →
+    RowChecks d fs a gs m → BodyRecords.CompleteRow fs gs → RecordScan 999 k c fs gs none →
+    (fs.map (·.name)).Nodup → fs.mapM (c.lay ·.ty) = .ok ts →
+    (¬ AllExplicit gs → ShortSources b c fs gs) ∧ Overrides Γ c k d a m fs gs
+
+theorem directFields {a m mid : St}
+    (body : (Check.exprBodyAt (d+2) (.mk (.struct p args gs none) s) w).run b =
+      .ok ({ty := .def_ id},mid))
+    (route : BodyRecords.FieldRoute d b p args gs w id none fs a m mid)
+    (rows : RowChecks d fs a gs m) (full : BodyRecords.CompleteRow fs gs)
+    (scan : RecordScan 999 k c fs gs none)
+    (scope : BodyEntry.Scope b Γ c) (work : Inputs Γ c k d b p args gs s w)
+    (names : (fs.map (·.name)).Nodup) (mapped : fs.mapM (c.lay ·.ty) = .ok ts) :
+    Written Γ c (k+1) fs ts gs none := by
+  cases fs with
+  | nil => cases mapped; exact writtenEmpty
+  | cons =>
+    obtain ⟨sources,children⟩ := work (by simp) body route rows full scan names mapped
+    exact overrides (id := id) (term := none) scan mapped rows (.whole full) rfl
+      scope names (shortSources sources) children
+
+theorem rhsStruct {mark}
+    (published : BodyRecords.PublishedRows c.st.types)
+    (marker : Unmarked c mark d b (.mk (.struct p args gs none) s) w v z)
+    (run : (Check.exprAt d (.mk (.struct p args gs none) s) w).run b = .ok (v,z))
+    (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b z) (indices : RhsIndices b w)
+    (sites : Sites c d b (.mk (.struct p args gs none) s) w z)
+    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.struct p args gs none) s)))
+    (read : BodyExpr.NumericRead c s σ)
+    (work : Inputs Γ { c with met := mark } (n-charge c s-2) (d-4) b p args gs s w) :
+    ∃ a, tr (n-charge c s) .empty Γ { c with met := mark }
+      (.mk (.struct p args gs none) s) = .ok ⟨σ,a⟩ := by
+  obtain ⟨id,name,hit,layout,kind⟩ := shape tables.visible seen read
+  obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+  have ty := intrinsic trace frame.recording sites.parent hit
+  obtain ⟨plain,rfl⟩ := marker rfl trace ty
+  change c.wantAtRec c.unit s = none at plain
+  have paid : n-charge c s = n := by simp [charge,plain]
+  rw [paid] at work ⊢
+  have check := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at check; contradiction
+  | succ i =>
+    rw [Check.exprBodyAt.eq_def] at check
+    dsimp only [_root_.Surface.Expr.k] at check
+    cases i with
+    | zero => rw [Check.structExprAt] at check; contradiction
+    | succ i =>
+      have post := tables.body run trace.body
+      cases (BodyRecords.structChecks check).1 with
+      | @record a owner fields m _ _ start decl rows finish =>
+        cases ty
+        cases finish with
+        | whole full =>
+          obtain ⟨_,actualName,kept⟩ := Fields.retained post rows.tables decl
+          rcases kind with ⟨fs,ts,table,rfl,mapped⟩ | ⟨_,table⟩
+          · rw [kept] at table
+            cases table
+            have typed : Families.Records.Layout c s id name fields ts :=
+              ⟨plain,hit,layout,kept,mapped⟩
+            obtain ⟨k,rfl,scan⟩ := BodyRecords.structBudget typed seen
+            apply construct (c := c) (.inl plain) hit layout kept mapped
+            exact directFields trace.body (.record start decl (.whole full)) rows full scan
+              frame.scope work (published.record kept).names mapped
+          · rw [kept] at table; cases table
+      | @variant a t j u cs m _ start ctor ctors rows full note =>
+        change t = .def_ id at ty
+        subst t
+        obtain ⟨le,valid⟩ := start.index indices.1
+        have later := rows.tables.trans (((BodyHistory.Pass.Safe.noteRes _ _).tables note).trans
+          post.during.toTables)
+        have payload := BodyLayout.RecordVisit.payload (c := ⟨c,Thunk.mk fun _ => some b⟩)
+          ctor ctors valid (BodyHistory.Index.Bound.more le indices.2) later tables.registry
+        rcases kind with ⟨_,_,kept,_⟩ | ⟨_,decl⟩
+        · simp [Cx.literalCtor,Cx.ctorInfo,kept] at payload
+        have recorded := namedRead post frame trace.body note hit decl seen
+        have lookup : c.literalCtor (.def_ id) (c.resAtRec c.unit p.span) =
+            some (j,(cs.getD [])[j]!.fields) := by rw [recorded]; exact payload
+        obtain ⟨k,rfl,scan⟩ := BodyRecords.namedBudget plain hit lookup seen
+        apply namedTerm (c := c) published tables.visible plain hit layout decl recorded lookup
+        exact directFields trace.body (.named start ctor ctors full note) rows full scan
+          frame.scope work
+
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Braces

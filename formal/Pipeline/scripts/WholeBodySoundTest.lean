@@ -1514,6 +1514,16 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
   let .error _ := (Check.exprAt 32 (flags [second]) (some (.def_ 0))).run bits
     | throw <| IO.userError "direct row inherited a missing field without a spread"
   IO.println "Checked reordered Boolean fields and a missing field without a spread"
+  let choices := { pairSeed with
+    types := #[⟨"Pair",.variant [⟨"A",[]⟩,⟨"B",[⟨"a",.bool⟩,⟨"b",.bool⟩]⟩]⟩] }
+  let choice := fun tag entries => _root_.Surface.Expr.mk
+    (.struct (name tag ⟨2280,2281⟩) [] entries none) ⟨2280,2306⟩
+  checkTyped (choice "A" []) none (.inl (.bool false)) (start := choices)
+  checkTyped (choice "B" [second,first]) none (.inr (.pair (.bool false) (.bool true)))
+    (start := choices)
+  let .error _ := (Check.exprAt 32 (choice "B" []) none).run choices
+    | throw <| IO.userError "the second tag accepted the first tag's empty payload"
+  IO.println "Checked nullary and reordered named payloads at distinct constructor indices"
   let swap := _root_.Surface.Pattern.mk (.named ctorPath
     [(⟨"p",1803,1804⟩,none),(⟨"flag",1806,1810⟩,none)] false) ⟨1800,1811⟩
   let rows := [_root_.Surface.Arm.mk swap (read "p" ⟨1816,1817⟩) ⟨1800,1817⟩]
@@ -1760,6 +1770,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Braces.sites, ``BodyStmt.Braces.nominalRead, ``BodyStmt.Braces.baseTerm, ``BodyStmt.Braces.rhsSpread,
   ``BodyStmt.Braces.unmarked, ``BodyStmt.Braces.overrides,
   ``BodyStmt.Braces.intrinsic, ``BodyStmt.Braces.directFields,
+  ``BodyStmt.Braces.namedRead, ``BodyStmt.Braces.namedTerm,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

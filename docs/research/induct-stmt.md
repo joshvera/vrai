@@ -757,14 +757,15 @@ scope and transported to the deeper context for computed bases. The gate
 checks a fully inherited row, a Boolean override and a local shorthand in
 both spread contexts.
 
-`directFields` reuses that row proof without a base. It recovers the
-intrinsic nominal type from the final read, carries the checked field
-list forward and requires coverage of every declared field. A named
-constructor would give a successful payload lookup, contradicting a
-struct declaration at the same index. The gate checks reordered Boolean
-fields and rejection of an incomplete row. Recursive base and field
-translations, shorthand source agreement and variant injection remain
-open.
+For a literal without a base, `rhsStruct` recovers the intrinsic nominal
+type from the final read. Both structs and named constructors use
+`directFields` for the complete row. For variants, `namedRead` recovers
+the constructor index written after the fields. `namedTerm` uses that
+same index to select the payload layout and inject the ordered row into
+the sum. The gate checks a nullary first tag, a second tag with fields
+written in reverse order and rejection of an empty row for the second
+tag. Recursive base and field translations and shorthand source
+agreement remain open.
 
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
