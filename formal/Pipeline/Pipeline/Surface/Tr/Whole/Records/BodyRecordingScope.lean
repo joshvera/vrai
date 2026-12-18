@@ -259,4 +259,97 @@ theorem Rules.fallback {site pos : Span} {xs : List SStmt} {tail : SExpr}
       (fun a => { a with body := {a.body with scopes := a.body.scopes.tail} })
       (fun _ => ⟨rfl,rfl,rfl⟩) z) (.seq last (.seq (post after) (rules.passive.output p)))⟩
 
+/-- A rejected branch restarts the handler from the original state,
+so its temporary recordings never enter the committed interval. -/
+theorem Walks.attempt {f : M α} {g : Check.Diag → M α}
+    (first : Walks policy k f) (retry : ∀ d, Walks policy k (g d)) :
+    Walks policy k (tryCatch f g) := by
+  intro b x z run
+  change tryCatch (f.run b) (fun d => (g d).run b) = _ at run
+  cases h : f.run b with
+  | error d => rw [h] at run; exact retry d run
+  | ok _ => rw [h] at run; exact first (h.trans run)
+
+private theorem Walks.restore {f : M α} {start : St → St} {reset : St → St → St}
+    (ok : Passive policy)
+    (setUp : ∀ a, Active k a → Active k (start a))
+    (finish : ∀ b a, Active k a → Active k (reset b a))
+    (pre : ∀ a, (start a).tyAt = a.tyAt ∧ (start a).wantAt = a.wantAt ∧
+      (start a).monoWant = a.monoWant)
+    (post : ∀ b a, (reset b a).tyAt = a.tyAt ∧ (reset b a).wantAt = a.wantAt ∧
+      (reset b a).monoWant = a.monoWant)
+    (inner : Walks policy k f) :
+    Walks policy k (do
+      let outer ← get
+      modify start
+      let x ← tryCatch f fun d => do modify (reset outer); throw d
+      modify (reset outer)
+      return x) := by
+  apply Walks.read
+  intro b _
+  apply Walks.bind (Walks.edit ok pre setUp)
+  intro _
+  apply Walks.bind (inner.attempt (fun d =>
+    (Walks.edit ok (post b) (finish b)).bind fun _ => Walks.failure d))
+  intro x
+  exact (Walks.edit ok (post b) (finish b)).bind fun _ => Walks.pure x
+
+theorem Walks.withBody {f : M α} {x} (ok : Passive policy) (inner : Walks policy k f) :
+    Walks policy k (Check.withBody x f) := by
+  unfold Check.withBody
+  apply Walks.restore (start := fun a => {a with body := x})
+    (reset := fun b a => {a with body := b.body}) ok _ _ _ _ inner
+  · exact fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩
+  · exact fun _ _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩
+  · exact fun _ => ⟨rfl,rfl,rfl⟩
+  · exact fun _ _ => ⟨rfl,rfl,rfl⟩
+
+theorem Walks.withSubst {f : M α} {x} (ok : Passive policy) (inner : Walks policy k f) :
+    Walks policy k (Check.withSubst x f) := by
+  unfold Check.withSubst
+  apply Walks.restore (start := fun a => {a with tySubst := x})
+    (reset := fun b a => {a with tySubst := b.tySubst}) ok _ _ _ _ inner
+  · exact fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩
+  · exact fun _ _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩
+  · exact fun _ => ⟨rfl,rfl,rfl⟩
+  · exact fun _ _ => ⟨rfl,rfl,rfl⟩
+
+theorem Walks.withSelfTy {f : M α} {x} (ok : Passive policy) (inner : Walks policy k f) :
+    Walks policy k (Check.withSelfTy x f) := by
+  unfold Check.withSelfTy
+  apply Walks.restore (start := fun a => {a with selfTy? := x})
+    (reset := fun b a => {a with selfTy? := b.selfTy?}) ok _ _ _ _ inner
+  · exact fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩
+  · exact fun _ _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩
+  · exact fun _ => ⟨rfl,rfl,rfl⟩
+  · exact fun _ _ => ⟨rfl,rfl,rfl⟩
+
+/-- A declaration may enter from a generated body whose own writes
+are keyed. It checks in its home unit with ordinary recording enabled.
+Only the surrounding mode is restored on return. -/
+theorem Walks.inDeclaration {u sub} {f : M α} (ok : Passive policy)
+    (inner : Walks policy (k.home u) f) :
+    Walks policy k (Check.inDeclaration u sub f) := by
+  intro b x t run h
+  simp only [Check.inDeclaration,StateT.run_bind,StateT.run_get,StateT.run_modify,
+    pure_bind,StateT.run_pure] at run
+  obtain ⟨⟨_,z⟩,good,last⟩ := bindResult run
+  cases last
+  let reset := fun a : St => { a with within := none, inMono := false, synthetic := false }
+  let outer := fun a : St => { a with within := b.within, inMono := b.inMono, synthetic := b.synthetic }
+  let localKey := k.home k.mode.cur
+  have start : Active localKey (reset b) :=
+    ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,by
+      change Mode.mk b.cur none false false = _
+      rw [show b.cur = k.mode.cur from congrArg Mode.cur h.mode]; rfl⟩
+  have decl := Walks.inUnit (k := localKey) (u := u) ok
+    (Walks.withSubst (x := sub) ok (Walks.withSelfTy (x := none) ok
+      (Walks.withBody (x := Check.freshBody .fn) ok inner)))
+  obtain ⟨out,walk⟩ := decl (Pass.uncatch good (fun _ => ⟨_,rfl⟩)) start
+  refine ⟨⟨out.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,?_⟩,
+    .seq (ok.change reset (fun _ => ⟨rfl,rfl,rfl⟩) b)
+      (.seq walk (ok.change outer (fun _ => ⟨rfl,rfl,rfl⟩) z))⟩
+  change {Mode.ofState b with cur := z.cur} = _
+  rw [h.mode,show z.cur = k.mode.cur from congrArg Mode.cur out.mode]
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.RecordingFrame

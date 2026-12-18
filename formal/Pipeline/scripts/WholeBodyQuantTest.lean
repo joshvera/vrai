@@ -1304,6 +1304,25 @@ theorem scheduledGuardPlain {g : Graph} {m : String} {b z : Check.St} {c : Cx}
 
 end GuardSchedule
 
+section DeclarationEntry
+open BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- A declaration lookup in a generated caller uses its ordinary
+home while checking the body, then restores the caller's mode. -/
+theorem generatedDeclaration {u j : Nat} {sp : Span} {s t : Check.St} {sub}
+    {key : String} {α : Type} {f : Check.M α} {x : α}
+    (mode : Active ⟨⟨u,none,sp,none,none⟩,j,some key,true,false⟩ s)
+    (checked : Walks (typePolicy u sp) (quiet ⟨u,none,sp,none,none⟩ u) f)
+    (run : (Check.inDeclaration u sub f).run s = .ok (x,t)) :
+    t.within = some key ∧ t.inMono = true ∧ t.cur = j ∧
+      ordinarySlot u sp t = ordinarySlot u sp s := by
+  obtain ⟨out,interval⟩ := Walks.inDeclaration
+    (k := ⟨⟨u,none,sp,none,none⟩,j,some key,true,false⟩) (typePassive u sp) checked run mode
+  exact ⟨congrArg Mode.within out.mode,congrArg Mode.instance_ out.mode,
+    congrArg Mode.cur out.mode,ordinaryFrame interval (fun call allowed => allowed call)⟩
+
+end DeclarationEntry
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -2838,6 +2857,9 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``BodyHistory.RecordingFrame.Walks.attempt, ``BodyHistory.RecordingFrame.Walks.withBody,
+    ``BodyHistory.RecordingFrame.Walks.withSubst, ``BodyHistory.RecordingFrame.Walks.withSelfTy,
+    ``BodyHistory.RecordingFrame.Walks.inDeclaration, ``generatedDeclaration,
     ``guardLocal, ``BodyHistory.RecordingFrame.atBlockOf, ``BodyHistory.RecordingFrame.Rules.fallback,
     ``GuardSite.ofVisit, ``scheduledGuardPlain,
     ``BodyHistory.RecordingFrame.actionExit, ``BodyHistory.RecordingFrame.Rules.charged,
