@@ -254,6 +254,20 @@ private theorem loopRun (bounds : ∀ i ∈ order, i < xs.length)
       rw [List.append_assoc] at check ty plain
       exact ⟨(i,pat,v)::rs,finish,.cons hit enter pattern expr leave trace,check,ty,plain⟩
 
+/-- Follow the checker even for nested matches whose containing
+expression is still being checked. -/
+theorem valueMatchTrace
+    (checked : (Check.exprBodyAt (d+1) (.mk (.match_ e xs) s) want).run b = .ok (raw,z)) :
+    ∃ v u a order rows finish, (Check.exprAt d e none).run b = .ok (v,u) ∧
+      InferenceOrder xs want u a order ∧ ValueRuns d xs v.ty a want order rows finish ∧
+      (Check.exhaustive v.ty (covered xs rows) s).run finish = .ok ((),z) ∧
+      joined want (seed want none rows) rows = some raw.ty ∧
+      raw.plain = ((sourceRows xs.length rows).head?.map (·.2.2.plain)).getD .none := by
+  obtain ⟨v,u,a,order,expr,chosen,run⟩ := orderRun checked
+  obtain ⟨rs,finish,trace,check,ty,plain⟩ :=
+    loopRun (fun _ mem => List.mem_range.mp (chosen.perm.mem_iff.mp mem)) run
+  exact ⟨v,u,a,order,rs,finish,expr,chosen,trace,check,ty,plain⟩
+
 /-- Inversion at the recorded value visit, before expectedV can coerce
 the match result. Coverage and the join use different row orders. -/
 theorem valueMatch {rs : BodyLimits.RequestRoots st} {Γ : TyEnv} {c : Cx}
@@ -263,11 +277,8 @@ theorem valueMatch {rs : BodyLimits.RequestRoots st} {Γ : TyEnv} {c : Cx}
       InferenceOrder xs want u a order ∧ ValueRuns d xs v.ty a want order rows finish ∧
       (Check.exhaustive v.ty (covered xs rows) s).run finish = .ok ((),z) ∧
       joined want (seed want none rows) rows = some raw.ty ∧
-      raw.plain = ((sourceRows xs.length rows).head?.map (·.2.2.plain)).getD .none := by
-  obtain ⟨v,u,a,order,expr,chosen,run⟩ := orderRun visit.body
-  obtain ⟨rs,finish,trace,check,ty,plain⟩ :=
-    loopRun (fun _ mem => List.mem_range.mp (chosen.perm.mem_iff.mp mem)) run
-  exact ⟨v,u,a,order,rs,finish,expr,chosen,trace,check,ty,plain⟩
+      raw.plain = ((sourceRows xs.length rows).head?.map (·.2.2.plain)).getD .none :=
+  valueMatchTrace visit.body
 
 /-- The state and expectation immediately before entering source arm i.
 The prefix follows inference order, even when its first index is nonzero. -/

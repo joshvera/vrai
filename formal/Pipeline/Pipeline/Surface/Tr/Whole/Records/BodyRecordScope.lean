@@ -1,3 +1,5 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordPatternScope
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuard
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOwner
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPathScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordFieldScan
@@ -49,6 +51,15 @@ private theorem afterExpected (run : (Check.expectedV e r w).run m = .ok (v,z)) 
       repeat' first | cases final | split at final
     all_goals exact ⟨rfl,rfl⟩
 
+private theorem coverageState {t ps sp} (run : (Check.exhaustive t ps sp).run b = .ok ((),z)) :
+    z = b := by
+  unfold Check.exhaustive at run
+  obtain ⟨result,m,read,rest⟩ := bindRun run
+  have same := BodyStmt.missingState read
+  cases result with
+  | some => contradiction
+  | none => cases rest; exact same
+
 /-- Syntax whose scope preservation follows directly from the
 checker, even under expected types and with pending name lookups. -/
 inductive ScopeValue : SExpr → Prop where
@@ -59,6 +70,9 @@ inductive ScopeValue : SExpr → Prop where
   | field {e f s} : ScopeValue e → ScopeValue (.mk (.field e f) s)
   | component {e i pos s} : ScopeValue e → ScopeValue (.mk (.component e i pos) s)
   | tuple {xs s} : (∀ e ∈ xs, ScopeValue e) → ScopeValue (.mk (.tuple xs) s)
+  | match_ {e xs s} : ScopeValue e →
+      (∀ {i : Nat} {p body pos}, xs[i]? = some (.mk p body pos) → ScopeValue body) →
+      ScopeValue (.mk (.match_ e xs) s)
 
 private theorem listScope {xs ws vs} (items : BodyExpr.Items d b xs ws z vs)
     (keep : ∀ e ∈ xs, ∀ {a t r y}, (Check.exprAt d e t).run a = .ok (r,y) → Scope a y) :
@@ -104,6 +118,11 @@ private theorem scopeRun (shape : ScopeValue e)
   case tuple ih =>
     obtain ⟨_,items,_⟩ := BodyExpr.tupleRun run
     exact listScope items (fun x mem => ih x mem)
+  case match_ scrutinee arms =>
+    obtain ⟨_,_,_,_,_,_,expr,picked,rows,cover,_⟩ := valueMatchTrace run
+    rw [coverageState cover]
+    rw [picked.state] at rows
+    exact (scrutinee expr).trans (rows.scope (fun hit _ => arms hit))
 
 /-- A checked visit ending in one of these forms preserves the
 entire body and owner, including after the expected-type write. -/

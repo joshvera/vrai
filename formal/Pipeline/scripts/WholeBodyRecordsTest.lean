@@ -409,6 +409,45 @@ example {d : Nat} {lo hi : SExpr} {s : Span} {inclusive : Bool} :
   exact ⟨(boundScope right).1.trans (boundScope left).1,
     (boundScope right).2.trans (boundScope left).2⟩
 
+-- Earlier matches may bind and shadow names. Neither the shape of
+-- their patterns nor an equality of the intermediate scopes is given.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
+    {d n depth fuel : Nat} {raw result : Check.V} {w : Option Check.Ty}
+    {xs : List SExpr} {s : Span}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.tuple xs) s) w raw mid result after fuel Γ c τ)
+    (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.tuple xs) s)))
+    (plain : c.wantAtRec c.unit s = none)
+    (items : ∀ e ∈ xs, ∃ p q arms r, e = .mk (.match_ (.mk (.path p) q) arms) r ∧
+      c.wantAtRec c.unit r = none ∧ c.wantAtRec c.unit q = none ∧ ¬PendingPath c p ∧
+      ∀ {i : Nat} {pat body pos}, arms[i]? = some (.mk pat body pos) →
+        ∃ x sp, body = .mk (.bool x) sp ∧ c.wantAtRec c.unit sp = none) :
+    BodyExpr.Ready n Φ Γ c (.mk (.tuple xs) s) τ := by
+  refine scannedTuple here fits scan plain (closePrefix ?_) ?_
+  · intro pre e t rest vs a i p m v y σ pos _ _ _ _ other
+    have mem := List.mem_of_getElem? (List.mk_mem_zipIdx_iff_getElem?.mp (tuplePosition pos))
+    obtain ⟨_,_,_,_,rfl,_,_,_,arms⟩ := items _ mem
+    apply False.elim
+    apply other
+    apply ScopeValue.match_ .path
+    intro j pat body sp hit
+    obtain ⟨_,_,rfl,_⟩ := arms hit
+    exact .bool
+  · intro i a e t p m v y σ k f mem _ _ room visit test
+    obtain ⟨_,_,_,_,rfl,free,scrutinee,paths,arms⟩ := items _ mem
+    cases i with
+    | zero => have bad := visit.body; rw [Check.exprBodyAt] at bad; contradiction
+    | succ i =>
+      refine scannedValueMatch selected visit room test free ?_
+        (booleanArms arms).1 (booleanArms arms).2
+      intro _ j x u r b' ty _ sub passed
+      cases j with
+      | zero => have bad := sub.body; rw [Check.exprBodyAt] at bad; contradiction
+      | succ j =>
+        exact (scannedPath selected sub passed scrutinee (fun _ h => False.elim (paths h))).1
+
 -- Every nonfinal element of this tuple must leave a frame for the
 -- next one. The scan supplies the budget after each earlier element.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -958,6 +997,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``genericScope,
     ``showScope, ``qualifyScope, ``resolverScope, ``scopeVariants,
     ``patternBindings, ``ValueRuns.scope, ``AlternativeRuns.scope,
+    ``valueMatchTrace,
     ``suffixInterval, ``Visit.during, ``Visit.survives,
     ``DerivedRun.committed, ``DerivedRun.read, ``DerivedRead.present,
     ``openScan, ``fieldCallScan,

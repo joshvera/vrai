@@ -904,6 +904,17 @@ order, given scope preservation for the arm bodies. Applying it to a
 whole match still requires the scrutinee, bodies and coverage check.
 The audit covers 236 results in 40 modules.
 
+## Checkpoint 33
+
+`ScopeValue.match_` now closes a match in an earlier tuple position
+when the scrutinee and arm bodies preserve scope by syntax. The proof
+uses `valueMatchTrace` at the checker's actual expression body, the
+chosen inference order, `ValueRuns.scope` and the coverage query.
+The patterns can be arbitrary. The gate translates tuples of matches
+on ordinary locals and nullary constructors with Boolean result arms,
+without a supplied lexical transition or constructor table. The audit
+covers 237 results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
