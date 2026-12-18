@@ -33,6 +33,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordTupleScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPathScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOwner
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordPatternScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordInduction
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
@@ -879,6 +880,13 @@ example {d t names b pat results z} (ps : List _root_.Surface.Pattern)
   obtain ⟨a,u,enter,fresh,check,exports⟩ := runs.present
   exact ⟨a,u,enter,fresh,replayPattern check,exports⟩
 
+-- A later alternative may be a nested constructor or tuple pattern.
+-- Leaving the temporary scope restores the first alternative's reads.
+example {d : Nat} {a z : Check.St} {t names ps results} (key : String)
+    (runs : AlternativeRuns d t names a ps results z) :
+    (z.body.scopes.findSome? (·.lookup key)) = a.body.scopes.findSome? (·.lookup key) := by
+  rw [runs.scope.1]
+
 -- Permuted bindings must preserve shadowed and inherited reads on exit.
 example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String) :
     let scopes := [("y",Check.Ty.bool,Check.Opaque.none),("x",.int,.none)] ::
@@ -948,6 +956,8 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``exprMode,
     ``boundScope,
     ``genericScope,
+    ``showScope, ``qualifyScope, ``resolverScope, ``scopeVariants,
+    ``patternBindings, ``ValueRuns.scope, ``AlternativeRuns.scope,
     ``suffixInterval, ``Visit.during, ``Visit.survives,
     ``DerivedRun.committed, ``DerivedRun.read, ``DerivedRead.present,
     ``openScan, ``fieldCallScan,

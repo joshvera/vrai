@@ -87,7 +87,7 @@ private theorem scopeGet : KeepsScope (get : M St) := by
 private theorem scopePure {x : α} : KeepsScope (pure x) := by
   intro a v z h; cases h; exact ⟨rfl,rfl⟩
 
-private theorem scopeVariants {t} : KeepsScope (Check.variantCtors t) := by
+theorem scopeVariants {t} : KeepsScope (Check.variantCtors t) := by
   intro a v z h
   cases t <;> simp only [Check.variantCtors,Check.defOf,StateT.run_bind,StateT.run_get,
     StateT.run_pure,pure_bind] at h
@@ -118,7 +118,7 @@ local macro "path_scope" : tactic => `(tactic|
     | solve | intro a v z h; contradiction)
 
 set_option maxHeartbeats 1000000 in
-private theorem resolverScope : KeepsScope (Check.resolveCtorAt d p w) := by
+theorem resolverScope : KeepsScope (Check.resolveCtorAt d p w) := by
   cases d with
   | zero => intro a v z h; rw [Check.resolveCtorAt] at h; contradiction
   | succ d =>
@@ -126,7 +126,7 @@ private theorem resolverScope : KeepsScope (Check.resolveCtorAt d p w) := by
     dsimp only
     path_scope
 
-private theorem qualifyScope : KeepsScope (Check.qualify p) := by
+theorem qualifyScope : KeepsScope (Check.qualify p) := by
   unfold Check.qualify
   path_scope
 
@@ -215,7 +215,7 @@ private theorem KeepsScope.map {f : α → M β} {xs : List α}
     intro ys
     exact scopePure
 
-private theorem showScope (t : Check.Ty) : KeepsScope (Check.showTy t) := by
+theorem showScope (t : Check.Ty) : KeepsScope (Check.showTy t) := by
   induction t using Check.showTy.induct <;> rw [Check.showTy]
   all_goals path_scope
   all_goals first

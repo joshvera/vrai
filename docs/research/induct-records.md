@@ -888,6 +888,22 @@ uses the component scans at their own budgets and requires neither
 instance cache hits nor intermediate body equalities. The audit covers
 229 results.
 
+## Checkpoint 32
+
+`patternBindings` follows a successful `patternAt` call at its actual
+result and output state. With an open scope it can prepend locals to
+the head only. This covers the constructor probe and binding fallback,
+named and positional payloads, nested tuples, and or-patterns with the
+checker's own export checks.
+
+`AlternativeRuns.scope` restores the first alternative's body and
+owner after every later alternative. The gate checks lookup equality
+for any key without assuming that the rest of the checker state is
+unchanged. `ValueRuns.scope` uses the same exit argument in inference
+order, given scope preservation for the arm bodies. Applying it to a
+whole match still requires the scrutinee, bodies and coverage check.
+The audit covers 236 results in 40 modules.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
