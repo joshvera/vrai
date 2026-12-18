@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.JointTrace
-import Pipeline.Surface.Tr.Whole.Records.BodyQuantCases
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantWant
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutSound
 
 /-! F0019, #440. Assemble the quantified action children at the
@@ -70,6 +70,26 @@ theorem actionChildren (selected : BodyLimits.roots st = .ok rs)
   · exact step
 
 open BodyStmt (StmtReached)
+
+/-- The selected model state is nominal, so the expectation at this
+depth comes from a guard. Consume the recovered membership inputs at
+the same indices as ValueInputsAt.remaining. -/
+theorem selectedGuard {p : Input} {rs : RequestRoots p.st} {i n : Nat} {c : Cx}
+    {b mid out : St} {raw v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
+    {l : SExpr} {xs : List SExpr} {sp setPos : Span}
+    (selected : BodySound.Selected p rs)
+    (here : BodyExpr.ExprReached rs (i+1) b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)
+      (some .bool) raw mid v out (n+1) Φ Γ c τ)
+    (depth : i+3 = checkDepth-2)
+    (lhs : LiteralTree (fun _ => True) l)
+    (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos)) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) τ := by
+  have state : rs.state ≠ .bool := by rw [selected.input.state]; nofun
+  obtain ⟨plain,j,scan,operands⟩ := literalGuardInputs state here depth lhs rhs
+  apply scannedMembership here plain scan
+  intro d eq run
+  subst i
+  exact probeChildrenAtVisit here (operands d rfl run)
 
 structure ExpressionInputs (rs : RequestRoots st) : Prop where
   cases : ∀ {step d b ss tail n Γ c}, StmtReached rs step d b ss tail n Γ c → ValueInputs rs c

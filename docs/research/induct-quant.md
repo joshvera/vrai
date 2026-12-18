@@ -1,5 +1,24 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 134, selected guards in the membership induction
+
+[literalGuardInputs](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+supplies the precise membership case of `ValueInputsAt.remaining`
+and the parent destination equality. It keeps operand fuel tied to
+the actual expression visit.
+[selectedGuard](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantSound.lean)
+uses `Selected.input.state` to exclude an action return and consumes
+these inputs with the same child induction as the general rule.
+The focused audits cover 611 declarations and five integration results.
+
+This covers Boolean expectations at action depth for a literal
+probe and a set literal whose elements are literal trees. Predicate
+tails, nested tests and nonliteral operands remain separate cases.
+The outstanding general obligations include `ValueInputsAt.inner`,
+nested `TypeWrite.Survives`, `NeedsChildren`, `DomainIH`, picks,
+frame preservation, general child translations and `checkedSound`.
+The stronger standalone interval lemmas still take registry facts.
+
 ## Checkpoint 133, identifying guards by their reached occurrence
 
 [guardPath](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)

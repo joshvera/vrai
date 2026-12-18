@@ -682,6 +682,57 @@ theorem framedGuardReady {st m mid : St} {rs : BodyLimits.RequestRoots st} {raw 
   cases Nat.succ.inj eq
   exact probeChildrenAtVisit here (guardChildren lhs rhs shape run shallow)
 
+private def GuardInputs (d j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx)
+    (b mid : St) (l r : SExpr) (sp : Span) : Prop :=
+  c.wantAtRec c.unit sp = none ∧
+    (ProbeRun d b l r mid → ProbeChildren d j k Φ Γ c b mid l r (PendingWrite (d+4))
+      (NeedsChildren c (d+4)))
+
+private theorem GuardInputs.ready {st mid out : St} {rs : BodyLimits.RequestRoots st} {raw : V}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.binary .in_ l r) sp)
+      (some .bool) raw mid v out (n+2) Φ Γ c .bool)
+    (scan : BodyLimits.Scanned (j+1) c (n+2) (.value (.mk (.binary .in_ l r) sp)))
+    (inputs : GuardInputs d j n Φ Γ c b mid l r sp) :
+    BodyExpr.Ready (n+2) Φ Γ c (.mk (.binary .in_ l r) sp) .bool := by
+  apply scannedMembership here inputs.1 scan
+  intro k eq probe
+  cases Nat.succ.inj eq
+  exact probeChildrenAtVisit here (inputs.2 probe)
+
+open BodyHistory in
+open BodyHistory.Slots (home) in
+/-- One traversal of the committed interval supplies both the
+parent lookup and the two operand trees in the actual probe order. -/
+private theorem scheduledGuardInputs {τ : Ty} {entry : St} {ss : List SStmt}
+    {g : Graph} {model : String} {history : BodyHistory.History g model c.st}
+    {rs : BodyLimits.RequestRoots c.st} {job : BodyHistory.Visit} {q : BodyHistory.Block}
+    {i : Nat} {stmt : Span} {rest : List SStmt} {mid out : St} {raw : V}
+    (here : BodyExpr.ExprReached rs (checkDepth-6+2) b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)
+      (some .bool) raw mid v out n Φ Γ c τ)
+    (p : Phases history) (atPos : history.visits[i]? = some job) (hit : blockAt job = some q)
+    (unit : c.unit = home job.job) (key : c.key = q.key)
+    (action : q.sig.action = true)
+    (body : q.item.body = .mk ss tail pos)
+    (enter : Check.enter.run q.start = .ok ((),entry))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result ss tail).run entry = .ok ((),z))
+    (prev : Before (checkDepth-1) entry ss b
+      (.require (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) stmt :: rest))
+    (lhs : LiteralTree (fun _ => True) l)
+    (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos)) :
+    GuardInputs (checkDepth-6) j (n-2) Φ Γ c b mid l (.mk (.set xs) setPos) sp := by
+  obtain ⟨_,_,_,run⟩ := here.continuation
+  have read {e post} (child : BodyLayout.InsideValue b out
+      (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) e post) :
+      c.wantAtRec c.unit e.sp = none :=
+    membershipDestinationAfter p here.selected atPos hit action body enter loop prev run child
+      unit key lhs rhs
+  refine ⟨read (.here run),?_⟩
+  intro probe
+  obtain ⟨_,_,_,_,_,_,_,order⟩ := probe
+  obtain ⟨left,right⟩ := order.observe (q := fun site => c.wantAtRec c.unit site = none)
+    here.toTrace lhs rhs (fun child _ => read child)
+  exact plainGuardChildren left right (by unfold PendingWrite; omega)
+
 open BodyHistory in
 open BodyHistory.Slots (home) in
 /-- Apply the committed guard intervals to every reached operand
@@ -704,20 +755,9 @@ theorem scheduledGuardReadyAfter {entry : St} {ss : List SStmt}
       (.require (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) stmt :: rest))
     (lhs : LiteralTree (fun _ => True) l)
     (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos)) :
-    BodyExpr.Ready (n+2) Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) .bool := by
-  obtain ⟨_,_,_,run⟩ := here.continuation
-  have read {e post} (child : BodyLayout.InsideValue b out
-      (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) e post) :
-      c.wantAtRec c.unit e.sp = none :=
-    membershipDestinationAfter p here.selected atPos hit action body enter loop prev run child
-      unit key lhs rhs
-  apply scannedMembership here (read (.here run)) scan
-  intro k eq probe
-  cases Nat.succ.inj eq
-  obtain ⟨_,_,_,_,_,_,_,order⟩ := probe
-  obtain ⟨left,right⟩ := order.observe (q := fun site => c.wantAtRec c.unit site = none)
-    here.toTrace lhs rhs (fun child _ => read child)
-  exact probeChildrenAtVisit here (plainGuardChildren left right (by unfold PendingWrite; omega))
+    BodyExpr.Ready (n+2) Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) .bool :=
+  GuardInputs.ready here scan
+    (scheduledGuardInputs here p atPos hit unit key action body enter loop prev lhs rhs)
 
 open BodyHistory in
 open BodyHistory.Slots (home) in
@@ -748,17 +788,15 @@ open BodyHistory in
 /-- A reached guard supplies its own visit index, caller identity,
 entry, checked prefix and complete action loop. The proof works for
 direct and generated actions and any preceding statement moves. -/
-theorem pathGuardReady {st mid out : St} {rs : BodyLimits.RequestRoots st} {raw : V}
+private theorem pathGuardInputs {τ : Ty} {st mid out : St} {rs : BodyLimits.RequestRoots st} {raw : V}
     {stmt : Span} {rest : List SStmt} {Δ : TyEnv}
     (here : BodyExpr.ExprReached rs (d+2) b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)
-      (some .bool) raw mid v out (n+2) Φ Γ c .bool)
+      (some .bool) raw mid v out n Φ Γ c τ)
     (path : BodyStmt.StmtPath rs tail true (d+5) b
-      (.require (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) stmt :: rest) (n+3) Δ c)
-    (scan : BodyLimits.Scanned (j+1) c (n+2)
-      (.value (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)))
+      (.require (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) stmt :: rest) (n+1) Δ c)
     (lhs : LiteralTree (fun _ => True) l)
     (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos)) :
-    BodyExpr.Ready (n+2) Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) .bool := by
+    GuardInputs d j (n-2) Φ Γ c b mid l (.mk (.set xs) setPos) sp := by
   have state := here.finalState
   subst st
   obtain ⟨_,_,checked⟩ := here.path.checkedModel
@@ -778,7 +816,21 @@ theorem pathGuardReady {st mid out : St} {rs : BodyLimits.RequestRoots st} {raw 
   obtain ⟨prior,_⟩ := guardResumeAfter p here.selected atPos hit action body enter loop prev run (.here run)
   have unit := here.unit.symm.trans (prior.cur.trans (Slots.modeUnit _ _))
   have key := Option.some.inj (here.owner.symm.trans (prior.within.trans (Slots.modeKey _ _)))
-  exact scheduledGuardReadyAfter here scan p atPos hit unit key action body enter loop prev lhs rhs
+  exact scheduledGuardInputs here p atPos hit unit key action body enter loop prev lhs rhs
+
+/-- Combine the recovered guard obligations with the value scan. -/
+theorem pathGuardReady {st mid out : St} {rs : BodyLimits.RequestRoots st} {raw : V}
+    {stmt : Span} {rest : List SStmt} {Δ : TyEnv}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)
+      (some .bool) raw mid v out (n+2) Φ Γ c .bool)
+    (path : BodyStmt.StmtPath rs tail true (d+5) b
+      (.require (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) stmt :: rest) (n+3) Δ c)
+    (scan : BodyLimits.Scanned (j+1) c (n+2)
+      (.value (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)))
+    (lhs : LiteralTree (fun _ => True) l)
+    (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos)) :
+    BodyExpr.Ready (n+2) Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) .bool :=
+  GuardInputs.ready here scan (pathGuardInputs here path lhs rhs)
 
 /-- At a reached statement the scanner ran under the cleared caller.
 Use the successful guard check there to discharge the remaining scan
@@ -806,5 +858,32 @@ theorem reachedGuardReady {st mid out : St} {rs : BodyLimits.RequestRoots st} {r
   obtain ⟨i,rfl⟩ : ∃ i, d = i+2 := ⟨d-2,by omega⟩
   obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
   exact pathGuardReady here path scan lhs rhs
+
+/-- The membership branch of ValueInputsAt.remaining, plus the
+absence of a parent coercion. The guard path, scan and all operand
+lookups follow from this expression occurrence at action depth. -/
+theorem literalGuardInputs {st mid out : St} {rs : BodyLimits.RequestRoots st} {raw : V}
+    {i : Nat} {τ : Ty} (state : rs.state ≠ .bool)
+    (here : BodyExpr.ExprReached rs (i+1) b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)
+      (some .bool) raw mid v out (n+1) Φ Γ c τ)
+    (depth : i+3 = checkDepth-2)
+    (lhs : LiteralTree (fun _ => True) l)
+    (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos)) :
+    c.wantAtRec c.unit sp = none ∧
+      ∃ j, BodyLimits.Scanned (j+1) c (n+1) (.value (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)) ∧
+        ∀ d, i = d+1 → ProbeRun d b l (.mk (.set xs) setPos) mid →
+          ProbeChildren d j (n-1) Φ Γ c b mid l (.mk (.set xs) setPos)
+            (PendingWrite (i+3)) (NeedsChildren c (i+3)) := by
+  obtain ⟨_,_,_,_,path⟩ := guardPath state here.path depth rfl
+  obtain ⟨_,_,checked⟩ := here.path.checkedModel
+  rw [← here.finalState] at checked
+  have scan := membershipGuardScan checked lhs rhs (path.scanned here.selected here.scan).guard
+  have idx : i = checkDepth-6+1 := Nat.succ.inj (Nat.succ.inj (Nat.succ.inj depth))
+  subst i
+  have inputs := pathGuardInputs (j := 999) here path lhs rhs
+  refine ⟨inputs.1,999,scan,?_⟩
+  intro d eq
+  cases Nat.succ.inj eq
+  exact inputs.2
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

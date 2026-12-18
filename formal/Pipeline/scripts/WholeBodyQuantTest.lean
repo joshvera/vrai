@@ -3714,6 +3714,7 @@ theorem tupleValueContexts :
     ``scheduledGuardReadyAfter, ``scheduledGuardReady, ``guardWithFollowingStatement,
     ``LiteralScan.member, ``membershipGuardScan, ``membershipRoom,
     ``pathGuardReady, ``reachedGuardReady, ``guardFromSuffix, ``guardPath, ``guardAtActionDepth,
+    ``literalGuardInputs,
     ``LiteralScan.restoreSite, ``LiteralScan.Restores.expectedAt, ``LiteralScan.restoreSet,
     ``LiteralScan.tree, ``LiteralTree.scan, ``LiteralTree.expectedScan, ``nestedMapScan,
     ``BodyHistory.RecordingFrame.actionExit, ``BodyHistory.RecordingFrame.Rules.charged,
