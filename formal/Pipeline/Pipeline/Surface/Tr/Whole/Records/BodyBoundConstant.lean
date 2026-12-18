@@ -19,10 +19,12 @@ def declarationStart (s : St) (u : Nat) (sub : List (String × Check.Ty)) : St :
 
 /-- Strip only the restorations made by inDeclaration. Keep the exact
 exit of the nested check, including any pending specializations. -/
-theorem Inserted.declaration {α : Type} {u sub} {f : Check.M α} {x}
-    (hit : Inserted key value s t) (run : (Check.inDeclaration u sub f).run s = .ok (x,t)) :
+theorem declarationExit {α : Type} {u sub} {f : Check.M α} {x}
+    (run : (Check.inDeclaration u sub f).run s = .ok (x,t)) :
     ∃ z, f.run (declarationStart s u sub) = .ok (x,z) ∧
-      Inserted key value (declarationStart s u sub) z := by
+      t = {z with
+        cur := s.cur, within := s.within, inMono := s.inMono,
+        synthetic := s.synthetic, tySubst := s.tySubst, selfTy? := s.selfTy?, body := s.body} := by
   simp only [Check.inDeclaration,StateT.run_bind,StateT.run_get,StateT.run_modify,
     pure_bind,StateT.run_pure] at run
   obtain ⟨⟨_,_⟩,good,last⟩ := bindResult run
@@ -39,6 +41,13 @@ theorem Inserted.declaration {α : Type} {u sub} {f : Check.M α} {x}
   cases restore
   obtain ⟨z,body,rfl⟩ := NamedDispatch.HeaderName.Lookup.Guard.restoreBody
     (Pass.uncatch call (fun _ => ⟨_,rfl⟩))
+  exact ⟨z,body,rfl⟩
+
+theorem Inserted.declaration {α : Type} {u sub} {f : Check.M α} {x}
+    (hit : Inserted key value s t) (run : (Check.inDeclaration u sub f).run s = .ok (x,t)) :
+    ∃ z, f.run (declarationStart s u sub) = .ok (x,z) ∧
+      Inserted key value (declarationStart s u sub) z := by
+  obtain ⟨z,body,rfl⟩ := declarationExit run
   exact ⟨z,body,hit.absent,hit.present⟩
 
 def constantStart (s : St) (k : String) (row : Check.ConstDef) : St :=

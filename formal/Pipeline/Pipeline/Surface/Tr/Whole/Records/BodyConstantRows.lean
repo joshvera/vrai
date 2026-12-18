@@ -85,6 +85,40 @@ private theorem givenOrigin {name x u} (valid : u < s.units.size)
     · contradiction
   · contradiction
 
+/-- As for an imported constant, the unit that supplies a type is
+the parent. Retain the selected argument for the alias source proof. -/
+theorem givenTypeSource {name x} (h : (Check.givenType name).run s = .ok (x,t)) :
+    t = s ∧ ∃ imp n sp, s.units[s.cur]!.used = some (imp,x.2) ∧
+      Given.type n x.1 sp ∈ imp.givens ∧ n.text = name.text := by
+  unfold Check.givenType at h
+  simp only [Check.unit,StateT.run_bind,StateT.run_get,pure_bind,StateT.run_pure] at h
+  split at h
+  · obtain ⟨y,b,run,last⟩ := bindRun h
+    rename_i imp parent used
+    let fits := fun (r : TypeExpr × Nat) =>
+      r.2 = parent ∧ ∃ n sp, Given.type n r.1 sp ∈ imp.givens ∧ n.text = name.text
+    have saved : b = s ∧ ∀ r, y.1 = some r → fits r := by
+      refine loop run (fun z a => a = s ∧ ∀ r, z.1 = some r → fits r) ⟨rfl,by simp⟩ ?_
+      intro g mem _ a prev _ _ one
+      cases prev.1
+      cases g with
+      | const => cases one; exact ⟨rfl,by simp⟩
+      | type n te sp =>
+        dsimp only at one
+        split at one
+        · cases one
+          refine ⟨rfl,?_⟩
+          intro r eq
+          cases eq
+          exact ⟨rfl,n,sp,mem,eq_of_beq (by assumption)⟩
+        · cases one; exact ⟨rfl,by simp⟩
+    split at last
+    · cases last
+      obtain ⟨eq,n,sp,mem,txt⟩ := saved.2 _ (by assumption)
+      exact ⟨saved.1,imp,n,sp,by rw [eq]; exact used,mem,txt⟩
+    · contradiction
+  · contradiction
+
 private theorem lookupOrigin {src : BodyLimits.Cache.Source} {names : List (String × Expr)}
     {k : String} {x : Expr}
     (all : ∀ p ∈ names, Origin src 0 p.2 (src.units[0]!.pre ++ p.1))
