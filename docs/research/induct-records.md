@@ -320,6 +320,12 @@ a shorthand followed by a renamed field in reverse declaration
 order and a second constructor that runs out of fuel after the
 first succeeds.
 
+[Pattern replay](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordReplay.lean)
+takes a successful check against the first alternative's exports
+and derives the ordinary check at exactly the same input, result
+and output state. The gate applies it to a later tuple alternative
+and retains the evidence that every export occurs in its fresh scope.
+
 The enclosing value visit still needs the index and table bounds,
 the recorded scrutinee type and the frame before each arm. Both
 dispatch strategies need scan and fuel evidence for the visited
@@ -327,8 +333,8 @@ prefix, including expanded alternatives, and the child induction
 under the resulting bindings. The other open checkpoint 2 cases
 remain.
 
-`experimental-whole-batch` includes sixteen records modules and
-checks the axiom reports for 103 public results.
+`experimental-whole-batch` includes seventeen records modules and
+checks the axiom reports for 104 public results.
 
 ## Enumeration from the checker
 

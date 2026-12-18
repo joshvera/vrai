@@ -7,6 +7,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordArmSites
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueArms
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOrdered
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueSites
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordReplay
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPayloads
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordProbes
@@ -115,6 +116,16 @@ example (s : Span) (left right : SExpr) (c : Cx) (Γ : TypedTLA.TyEnv) :
   refine ⟨Γ.extend (generated "m") .bool,("B",[]),.bool,[],?_,rfl⟩
   exact .next (ctor := ("A",[])) (p := .bool) (binds := []) (body := left) .start rfl
 
+-- Replaying a later tuple alternative keeps the exact scope that
+-- supplied every requested export, even when the suffix is nonempty.
+example {d t names b pat results z} (ps : List Pattern) (s : Span) (q : Pattern)
+    (runs : AlternativeRuns d t names b (.mk (.tuple ps) s :: q :: []) (pat::results) z) :
+    ∃ a u, Check.enter.run b = .ok ((),a) ∧ top a = [] ∧
+      (Check.patternAt d (.mk (.tuple ps) s) t none).run a = .ok (pat,u) ∧
+      ∀ x ∈ names, ∃ ty o, (x.1,ty,o) ∈ top u := by
+  obtain ⟨a,u,enter,fresh,check,exports⟩ := runs.present
+  exact ⟨a,u,enter,fresh,replayPattern check,exports⟩
+
 -- Permuted bindings must preserve shadowed and inherited reads on exit.
 example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String) :
     let scopes := [("y",Check.Ty.bool,Check.Opaque.none),("x",.int,.none)] ::
@@ -155,6 +166,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValueChain.member, ``valuePayloads, ``valueChainResult,
     ``QueueAt.budget, ``OrderedInput.ordered, ``sequentialValue, ``flatValueDispatch,
     ``probeSlots, ``payloadReady, ``actionPayload,
+    ``replayPattern,
     ``InferenceOrder.bounds, ``ValuePath.room, ``valueArmLookups,
     ``valueArmPlan,
     ``ArmScan.failure,
