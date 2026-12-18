@@ -115,6 +115,11 @@ theorem lookup {kind sp} (ok : ValueRecording c (.mk kind sp))
   | nonValue form => exact False.elim (ok.checkedValue.isValue form)
   | missing _ _ why => cases why <;> exact False.elim (ok.scrutinee.2 stuck)
 
+/-- Action predicates use actionCallAt for the first argument. -/
+inductive Named : ExprKind → Prop where
+  | ordinary {p : _root_.Surface.Path} (enabled : Check.pathText p ≠ "enabled")
+      (steps : Check.pathText p ≠ "steps_to") : Named (.call (.mk (.path p) sp) args)
+
 /-- Keep the actual unresolved suffix, including the child's exact
 context. The local case has no unresolved path, collection or match.
 The depth bound permits restarting descent at a checked callee. -/
@@ -134,6 +139,7 @@ inductive Remaining (c : ScanCx) (cap j : Nat) (leaf : Child) : Prop where
       (notConditional : ¬ Conditions.Form kind)
       (notField : ∀ x f, kind ≠ .field x f)
       (notMethod : ∀ x f args, kind ≠ .method x f args)
+      (notNamed : ¬ Named kind)
       (edge : ChildEdge i (.job c n (.value (.mk kind sp))) k child)
       (path : ChildPath k child j leaf) : Remaining c cap j leaf
 
@@ -249,9 +255,20 @@ theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok 
           obtain ⟨_,_,_,arg,tail⟩ := hit.value rest gap
           exact next (Nat.lt_succ_self _) (Arguments.methodArgument ok arg) tail
         | body _ target => exact .callee (Nat.lt_of_succ_le le) target rest
+      by_cases named : Named kind
+      · cases named with
+        | ordinary enabled steps =>
+          obtain ⟨rfl,step⟩ := Arguments.edgeOf enabled steps edge
+          cases step with
+          | actual hit =>
+            obtain ⟨_,_,_,arg,tail⟩ := hit.value rest gap
+            exact next (Nat.lt_succ_self _) (Arguments.namedArgument ok enabled steps arg) tail
+          | value arg =>
+            exact next (Nat.lt_succ_self _) (Arguments.namedArgument ok enabled steps arg) rest
+          | body _ target => exact .callee (Nat.lt_of_succ_le le) target rest
       exact .child le ok (fun x xs eq => branch ⟨x,xs,eq⟩) form
         (fun l r eq => member ⟨l,r,eq⟩) (fun a eq => literal ⟨a,eq⟩) conditional
-        (fun x f eq => field ⟨x,f,eq⟩) (fun x f args eq => method ⟨x,f,args,eq⟩) edge rest
+        (fun x f eq => field ⟨x,f,eq⟩) (fun x f args eq => method ⟨x,f,args,eq⟩) named edge rest
 
 end ValueRecording
 

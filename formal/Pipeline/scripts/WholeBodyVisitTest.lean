@@ -1695,6 +1695,55 @@ last two reads are below the block tail, beyond both bindings. -/
       unless sp == Span.mk off (off+1) do throw <| IO.userError "wrong method argument blamed"
   IO.println "Checked both method arguments through ordinary dispatch and recursive retry"
 
+#eval show IO Unit from do
+  let key := "pick"
+  let ty := fun name off =>
+    let sp := Span.mk off (off+name.length)
+    TypeExpr.mk (.path ⟨[⟨name,sp⟩],sp⟩ []) sp
+  let fn : FnItem := ⟨false,.fn,⟨"pick",30,34⟩,none,
+    [.mk ⟨"n",41,42⟩ (ty "Int" 44) ⟨41,47⟩,.mk ⟨"b",49,50⟩ (ty "Bool" 52) ⟨49,56⟩],
+    ty "Bool" 61,.mk [] (.mk (.bool true) ⟨68,72⟩) ⟨66,74⟩,⟨27,74⟩,[]⟩
+  let start := emptyContext.st
+  let st := { start with
+    fnDefs := start.fnDefs.insert key (fn,0)
+    callables := start.callables.insert key (.fn [.int,.bool] .bool) }
+  let .ok (_,b) := (do
+    Check.bind "s" (.set .int)
+    Check.bind "n" .int
+    Check.bind "b" .bool).run st
+    | throw <| IO.userError "failed to bind named call inputs"
+  let read := fun name off =>
+    let sp := Span.mk off (off+name.length)
+    Expr.mk (.path ⟨[⟨name,sp⟩],sp⟩) sp
+  let args := [Arg.mk none (read "n" 7),.mk none (read "b" 10)]
+  let root := Expr.mk (.call (read "pick" 0) args) ⟨0,12⟩
+  let .ok (_,recorded) := (Check.exprAt 48 root none).run b
+    | throw <| IO.userError "named call with two actuals did not check"
+  unless recorded.resAt.get? (0,0,4) == some (.fn key) do
+    throw <| IO.userError "named call key missing after argument visits"
+  for stack in [[],["caller",key]] do
+    let cx := { emptyContext with st := recorded, key := "caller", stack }
+    let .ok () := visit 32 cx 64 (.value root)
+      | throw <| IO.userError "recorded named call argument scan failed"
+    for off in [7,10] do
+      let st := { recorded with resAt := recorded.resAt.erase (0,off,off+1) }
+      let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 { cx with st } 64 (.value root)
+        | throw <| IO.userError "named call argument scan missed a deleted caller resolution"
+      unless sp == Span.mk off (off+1) do throw <| IO.userError "wrong named call argument blamed"
+  for (name,inputs) in [("Some", [("n",7)]), ("maps", [("s",7),("s",10)])] do
+    let root := Expr.mk (.call (read name 0) (inputs.map fun (x,i) => .mk none (read x i))) ⟨0,12⟩
+    let .ok (_,st) := (Check.exprAt 48 root none).run b
+      | throw <| IO.userError s!"{name} failed to check"
+    let cx := { emptyContext with st, key := "caller" }
+    let .ok () := visit 32 cx 64 (.value root)
+      | throw <| IO.userError s!"{name} scan failed"
+    for (_,off) in inputs do
+      let broken := { st with resAt := st.resAt.erase (0,off,off+1) }
+      let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 { cx with st := broken } 64 (.value root)
+        | throw <| IO.userError s!"{name} missed a deleted argument resolution"
+      unless sp == Span.mk off (off+1) do throw <| IO.userError s!"wrong {name} argument blamed"
+  IO.println "Checked named call arguments through dispatch, retry, Some and maps"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -1783,6 +1832,8 @@ end Bindings
     ``Arguments.Covers.viaSelf, ``Arguments.Covers.single, ``Arguments.Covers.stopped,
     ``Arguments.Covers.positions, ``Arguments.Covers.branch, ``Arguments.method,
     ``Arguments.walks, ``Arguments.recorded, ``Arguments.methodArgument,
+    ``Arguments.Covers.pair, ``Arguments.named, ``Requirements.callChildren,
+    ``Arguments.namedArgument, ``Arguments.edgeOf,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,
