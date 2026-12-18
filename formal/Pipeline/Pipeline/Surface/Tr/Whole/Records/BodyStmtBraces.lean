@@ -1,0 +1,126 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtMatch
+
+/-! F0019, #440. A brace initializer spends an expression step and
+a field-list step, including when the field list is empty. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Braces
+open _root_.Surface TypedTLA
+open BodyLimits (Scanned)
+open BodyLimits.Failure (charge)
+open Front (lay layDepth)
+
+variable {c : Cx} {s : Span} {n : Nat} {p : _root_.Surface.Path}
+  {args : List _root_.Surface.TypeExpr} {gs : Families.Records.Entries} {base : Option SExpr}
+  {σ : Ty}
+
+theorem room (seen : Scanned 1000 (scanCx c) n (.value (.mk (.struct p args gs base) s))) :
+    2 ≤ n - charge c s := by
+  have visit : ∃ q : BodyLimits.ScanCx, q.toCx = scanCx c ∧
+      BodyLimits.Failure.visit (999+1) q n (.value (.mk (.struct p args gs base) s)) = .ok () :=
+    ⟨_,rfl,seen⟩
+  obtain ⟨q,same,ok⟩ := visit
+  apply Classical.byContradiction
+  intro short
+  refine BodyLayout.RecordVisit.Issue.rejects (.spent ?_) ok
+  unfold BodyLayout.valueBudget
+  rw [same]
+  change n - charge c s - 1 = 0
+  omega
+
+/-- Use the recorded owner for both the lookup and the result layout. -/
+theorem shape (visible : c.st.opaqueTys = [])
+    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.struct p args gs base) s)))
+    (read : BodyExpr.NumericRead c s σ) :
+    ∃ id name, c.checkTy s = .ok (.def_ id) ∧ c.lay (.def_ id) = .ok σ ∧
+      ((∃ fs ts, c.st.types[id]? = some ⟨name,.struct fs⟩ ∧ σ = Front.tupTy ts ∧
+        fs.mapM (c.lay ·.ty) = .ok ts) ∨ ∃ cs, c.st.types[id]? = some ⟨name,.variant cs⟩) := by
+  obtain ⟨_,id,name,hit,kind⟩ := BodyExpr.ScanTrace.recordRoom (d := 999) seen
+  change c.tyAtRec c.unit s = some (.def_ id) at hit
+  unfold BodyExpr.NumericRead at read
+  rw [hit] at read
+  change lay c.st layDepth (.def_ id) = some σ at read
+  refine ⟨id,name,by rw [Cx.checkTy,hit]; rfl,by rw [Cx.lay,read]; rfl,?_⟩
+  rcases kind with ⟨fs,decl,_⟩ | variant
+  · obtain ⟨ts,layout,types⟩ := BodyExpr.recordTuple (c := c) (id := id)
+      (by simp [visible]) decl read
+    exact .inl ⟨fs,ts,decl,layout,types⟩
+  · exact .inr variant
+
+open Families.Records (Entries)
+variable {Γ : TyEnv} {k id : Nat} {name : String} {fs : List Check.Field} {ts : List Ty}
+
+/-- Keep the actual field translation at its own fuel. Checking the full
+list of layouts rules out a successful but truncated zip. -/
+def Written (Γ : TyEnv) (c : Cx) (fuel : Nat) (fs : List Check.Field) (ts : List Ty)
+    (gs : Entries) (base : Option (Tm .empty Γ (Front.tupTy ts))) : Prop :=
+  ∃ xs, trFields fuel .empty Γ c fs ts gs base = .ok xs ∧ xs.map (·.ty) = ts
+
+theorem writtenEmpty {baseTm : Option (Tm .empty Γ (Front.tupTy []))} : Written Γ c (k+1) [] [] gs baseTm := by
+  exact ⟨[],by rw [trFields]; rfl,rfl⟩
+
+theorem writtenExplicit (mapped : fs.mapM (c.lay ·.ty) = .ok ts)
+    (kids : BodyExpr.FieldChildren .empty Γ c k fs gs false) :
+    Written Γ c (k+1) fs ts gs none := by
+  obtain ⟨xs,row⟩ := BodyExpr.orderedFields
+    (base := (none : Option (Tm .empty Γ (Front.tupTy ts)))) (j := 0) mapped rfl kids
+  exact ⟨xs,Families.Records.fields row,row.types⟩
+
+theorem construct
+    (skip : c.wantAtRec c.unit s = none ∨ c.met = some (c.unit,s.lo,s.hi))
+    (read : c.checkTy s = .ok (.def_ id)) (layout : c.lay (.def_ id) = .ok (Front.tupTy ts))
+    (decl : c.st.types[id]? = some ⟨name,.struct fs⟩) (mapped : fs.mapM (c.lay ·.ty) = .ok ts)
+    (fields : Written Γ c (k+1) fs ts gs none) :
+    ∃ a, tr (k+2) .empty Γ c (.mk (.struct p args gs none) s) = .ok ⟨Front.tupTy ts,a⟩ := by
+  obtain ⟨xs,run,types⟩ := fields
+  have bypass : c.wantAtRec c.unit s = none ∨
+      ∃ dst, c.wantAtRec c.unit s = some dst ∧ (c.met != some (c.unit,s.lo,s.hi)) = false :=
+    skipMeeting skip
+  refine ⟨Tm.tup ts xs types,?_⟩
+  rw [tr]
+  rcases bypass with eq | ⟨_,eq,off⟩
+  all_goals
+    rw [eq]
+    try simp only [off,Bool.false_eq_true,↓reduceIte]
+    simp only [read,Bind.bind,Except.bind,layout,decl,mapped,run,tupOf,
+      dite_eq_left types,pure,Except.pure,Tm.at?,dite_eq_left rfl]
+    rfl
+
+/-- Only the selected nominal row is requested. Variant injection and
+spread evaluation are separate from direct record construction. -/
+def Inputs (Γ : TyEnv) (c : Cx) (n : Nat) (p : _root_.Surface.Path)
+    (args : List _root_.Surface.TypeExpr) (gs : Entries) (base : Option SExpr)
+    (s : Span) (σ : Ty) : Prop :=
+  ∀ {k id name}, n = k+2 → c.checkTy s = .ok (.def_ id) → c.lay (.def_ id) = .ok σ →
+    (∀ {fs ts}, c.st.types[id]? = some ⟨name,.struct fs⟩ → σ = Front.tupTy ts →
+      fs.mapM (c.lay ·.ty) = .ok ts →
+      match base with
+      | none => fs ≠ [] → Written Γ c (k+1) fs ts gs none
+      | some x => ∃ a, tr n .empty Γ c (.mk (.struct p args gs (some x)) s) = .ok ⟨σ,a⟩) ∧
+    (∀ {cs}, c.st.types[id]? = some ⟨name,.variant cs⟩ →
+      ∃ a, tr n .empty Γ c (.mk (.struct p args gs base) s) = .ok ⟨σ,a⟩)
+
+theorem rhsStruct {mark}
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (visible : c.st.opaqueTys = [])
+    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.struct p args gs base) s)))
+    (read : BodyExpr.NumericRead c s σ)
+    (work : Inputs Γ { c with met := mark } (n-charge c s) p args gs base s σ) :
+    ∃ a, tr (n-charge c s) .empty Γ { c with met := mark }
+      (.mk (.struct p args gs base) s) = .ok ⟨σ,a⟩ := by
+  have paid := room seen
+  obtain ⟨id,name,hit,layout,kind⟩ := shape visible seen read
+  let k := n-charge c s-2
+  have cost : n-charge c s = k+2 := by unfold k; omega
+  specialize work (id := id) (name := name) cost hit layout
+  rcases kind with ⟨fs,ts,decl,rfl,mapped⟩ | ⟨cs,decl⟩
+  · have child := work.1 decl rfl mapped
+    cases base with
+    | some => exact child
+    | none =>
+      rw [cost]
+      apply construct (c := { c with met := mark }) (id := id) skip hit layout decl mapped
+      cases fs with
+      | nil => cases mapped; exact writtenEmpty
+      | cons => exact child (by simp)
+  · exact work.2 decl
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Braces

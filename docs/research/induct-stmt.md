@@ -727,6 +727,15 @@ resolved-input stability to recover the empty initial table and tracks
 reservations, declarations, both pending drains and model lowering.
 The final effects update leaves the table unchanged.
 
+[`Braces.rhsStruct`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtBraces.lean)
+uses the recorded nominal row and the scanner's field-list budget.
+Direct construction needs no child proof for an empty declaration. The gate
+checks that scanning and translation both require two steps in that case.
+For nonempty declarations, `Written` keeps the field translation and the
+complete layout list. `writtenExplicit` derives it from explicit field
+children in declaration order. General field children, spreads and variant
+injection remain open.
+
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.

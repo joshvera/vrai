@@ -1423,6 +1423,25 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     | throw <| IO.userError "cached result lookup returned a different row"
   unless again.types.size == 2 do throw <| IO.userError "cached result allocated another row"
   IO.println "Checked nested Result allocation, payload substitution and cached reuse"
+  let emptySeed := { seed with
+    types := #[⟨"Empty",.struct []⟩], typeUnits := #[0]
+    names := seed.names.insert "Empty" (.def_ 0) }
+  let empty : SExpr := .mk (.struct (name "Empty" ⟨2200,2205⟩) [] [] none) ⟨2200,2208⟩
+  let .ok (_,recorded) := (Check.exprAt 32 empty none).run emptySeed
+    | throw <| IO.userError "empty struct literal did not check"
+  let emptyCx := Cx.forCall recorded 0 "test" "test"
+  let scanEmpty := fun fuel => BodyLimits.Failure.visit 1000
+    ⟨BodyStmt.scanCx emptyCx,Thunk.mk fun _ => some emptySeed⟩ fuel (.value empty)
+  let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := scanEmpty 1
+    | throw <| IO.userError "scanner skipped the empty field list"
+  let .error msg := tr 1 .empty (fun _ => none) emptyCx empty
+    | throw <| IO.userError "empty field translation cost no fuel"
+  unless msg == exhausted do throw <| IO.userError s!"unexpected empty struct error {msg}"
+  let .ok () := scanEmpty 2 | throw <| IO.userError "empty field scan exceeded two steps"
+  let .ok term := tr 2 .empty (fun _ => none) emptyCx empty
+    | throw <| IO.userError "empty field translation exceeded two steps"
+  unless term.ty == Front.tupTy [] do throw <| IO.userError "empty struct lost its tuple layout"
+  IO.println "Checked empty struct field-list fuel at one and two steps"
   let swap := _root_.Surface.Pattern.mk (.named ctorPath
     [(⟨"p",1803,1804⟩,none),(⟨"flag",1806,1810⟩,none)] false) ⟨1800,1811⟩
   let rows := [_root_.Surface.Arm.mk swap (read "p" ⟨1816,1817⟩) ⟨1800,1817⟩]
@@ -1664,6 +1683,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.MatchRhs.Tags.Safe.resultTy,
   ``BodyStmt.MatchRhs.Tags.step, ``BodyStmt.MatchRhs.Tags.Safe.defineTypes,
   ``BodyStmt.MatchRhs.Tags.Safe.declareTypes, ``BodyStmt.MatchRhs.Tags.Safe.run, ``BodyStmt.MatchRhs.Tags.checked,
+  ``BodyStmt.Braces.room, ``BodyStmt.Braces.shape, ``BodyStmt.Braces.writtenExplicit, ``BodyStmt.Braces.rhsStruct,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
