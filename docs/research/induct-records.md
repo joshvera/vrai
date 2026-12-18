@@ -955,6 +955,18 @@ The update control needs no type read, declaration or layout from the
 caller. It derives the same definition ID for the base expectation and
 the final table. The audit covers 249 results in 42 modules.
 
+## Checkpoint 37
+
+For an unconverted struct, `structBudget` derives `n = k+2` from
+the selected scan and layout. `RecordScan` retains every written
+field's check at `k+1`, the scanner's actual declaration context for
+reopening a child, and the spread's expected-type scan at `k+1`.
+The proof rules out row failures using the shared record issue and
+edge lemmas, including for shorthand fields.
+
+The update control now recovers the base check and scan together,
+for arbitrary overrides. The audit covers 251 results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

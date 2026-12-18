@@ -494,24 +494,28 @@ example {st b : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
       exact .field .self
 
 -- The selected update fixes both the declaration read by the
--- translator and the expected type at the actual spread check.
+-- translator and the expected type and budget at the actual spread check.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
-    {Γ : TypedTLA.TyEnv} {τ : TypedTLA.Ty} {d fuel : Nat} {raw result : Check.V}
+    {Γ : TypedTLA.TyEnv} {τ : TypedTLA.Ty} {d depth n fuel : Nat} {raw result : Check.V}
     {p args gs base s w}
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+2) b (.mk (.struct p args gs (some base)) s)
       w raw mid result after fuel Γ c τ)
-    (plain : c.wantAtRec c.unit s = none) :
-    ∃ id name fs ts m val, τ = Front.tupTy ts ∧ Families.Records.Layout c s id name fs ts ∧
-      (Check.exprAt d base (some (.def_ id))).run m = .ok (val,mid) := by
+    (plain : c.wantAtRec c.unit s = none)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+      (.value (.mk (.struct p args gs (some base)) s))) :
+    ∃ id name fs ts m val k, τ = Front.tupTy ts ∧ Families.Records.Layout c s id name fs ts ∧
+      (Check.exprAt d base (some (.def_ id))).run m = .ok (val,mid) ∧
+      n = k+2 ∧ BodyLimits.AtTypeScan (depth-1) (BodyStmt.scanCx c) (k+1) base := by
   have run := here.body
   rw [Check.exprBodyAt.eq_def] at run
   dsimp only [Expr.k] at run
   cases (structChecks run).1 with
   | record start decl rows finish =>
     obtain ⟨_,_,eq,layout,_⟩ := here.structLayout selected plain rfl decl rows finish
+    obtain ⟨k,rfl,_,spreadScan⟩ := structBudget layout scan
     cases finish with
-    | update spread => exact ⟨_,_,_,_,_,_,eq,layout,spread⟩
+    | update spread => exact ⟨_,_,_,_,_,_,k,eq,layout,spread,rfl,spreadScan _ rfl⟩
 
 -- Every nonfinal element of this tuple must leave a frame for the
 -- next one. The scan supplies the budget after each earlier element.
@@ -1066,6 +1070,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``RowChecks.scope, ``RowChecks.atField, ``structChecks,
     ``mappedFields, ``recordLayout, ``RowChecks.tables, ``RowFinish.tables,
     ``Visit.readDef, ``Visit.structLayout,
+    ``contextOf, ``structBudget,
     ``instGenericScope, ``RowStart.scope, ``Construction.scope,
     ``suffixInterval, ``Visit.during, ``Visit.survives,
     ``DerivedRun.committed, ``DerivedRun.read, ``DerivedRead.present,

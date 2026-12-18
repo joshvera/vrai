@@ -14,7 +14,7 @@ open BodyStmt (scanCx)
 variable {c : Cx} {d n : Nat} {e : SExpr} {s : Span}
 
 -- Keep the scan's declaration source when moving between public views.
-private theorem contextOf (c : Cx) :
+theorem contextOf (c : Cx) :
     ∃ a : ScanCx, a.toCx = c ∧
       (∀ j k job, visit j a k job = .ok () ↔ Scanned j c k job) ∧
       (∀ j k x, expected j a k x = .ok () ↔ AtTypeScan j c k x) ∧
