@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtAnnotation
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtResolver
 
 /-! F0019, #440. Move a successful name resolution across checker
@@ -35,19 +36,6 @@ structure Prefix (a : Cx) (d : Nat) (b : St) (p : _root_.Surface.Path) (t : CTy)
     Lexical b m ∧ variants m t = variants a.st t ∧
       ∃ z, (Check.typeNamedAt (checkDepth-1) key y).run (replay a) = .ok (t,z) ∧
         variants z t = variants a.st t
-
-theorem scopeEq (units : b.units = m.units) (u : Nat) (xs : List Ident) :
-    Check.scopedPath.go b u xs = Check.scopedPath.go m u xs := by
-  induction u, xs using Check.scopedPath.go.induct b with
-  | case1 u h a tail c hit ih =>
-    rw [Check.scopedPath.go.eq_def b, Check.scopedPath.go.eq_def m, ← units]
-    simp only [hit, ih]
-  | case2 u h a tail miss =>
-    rw [Check.scopedPath.go.eq_def b, Check.scopedPath.go.eq_def m, ← units]
-    simp only [miss]
-  | case3 u r h =>
-    rw [Check.scopedPath.go.eq_def b, Check.scopedPath.go.eq_def m]
-    split <;> first | rfl | exact False.elim (h _ _ _ rfl)
 
 /-- A successful resolution preserves lexical scope and yields the
 same valid tag in the final declaration. -/

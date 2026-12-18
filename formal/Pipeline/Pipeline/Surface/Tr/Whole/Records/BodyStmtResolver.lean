@@ -111,6 +111,16 @@ theorem ShortTables.transfer {r} (same : ShortTables a b t)
   unfold shortResult
   rw [replayVariants,same.tags,same.units,same.unit,same.globals]
 
+/-- A flat field probe rebuilds a singleton path with the identifier's
+span. The successful short lookup depends only on its segments. -/
+theorem ShortTables.singleton {r} {x : Ident} (same : ShortTables a b t)
+    (query : (bare (d+1) ⟨[x],sp⟩ t).run b = .ok (r,m)) :
+    m = b ∧ (bare checkDepth ⟨[x],x.span⟩ t).run (replay a) = .ok (r,replay a) := by
+  apply same.transfer (d := d) (by exact Nat.le_refl 1)
+  rw [shortQuery (p := ⟨[x],sp⟩) _ _ _ (Nat.le_refl 1)] at query
+  rw [shortQuery (p := ⟨[x],x.span⟩) _ _ _ (Nat.le_refl 1)]
+  exact query
+
 theorem probeThen {α β : Type} (cond : Prop) [Decidable cond]
     (f g : M α) (k : α → M β) :
     (if cond then f >>= k else g >>= k) = ((if cond then f else g) >>= k) := by

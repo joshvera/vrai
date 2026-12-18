@@ -1,5 +1,4 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprLexical
-import Pipeline.Surface.Tr.Whole.Records.BodyExprReach
 
 /-! F0019, #440. Lexical restoration on the expression checker's call graph.
 Only pattern and binder operations may extend the current scope. -/
@@ -11,6 +10,9 @@ open BodyHistory (bindRun)
 
 set_option maxHeartbeats 2000000
 set_option maxRecDepth 4096
+
+theorem Same.owner {b s t} (keep : Same b s t) : t.within = s.within :=
+  congrArg Prod.fst keep.2
 
 theorem Safe.unit : Safe (Check.unit) := by
   unfold Check.unit; lexical_effect
@@ -213,13 +215,6 @@ private theorem advance_boundConstAt {n} (ih : Step n) e dec :
     cases rest
     exact pre.trans (boundWrite hit)
 
-private theorem advance_typeNamedAt {n} (_ih : Step n) a b :
-    Safe (Check.typeNamedAt (n+1) a b) := by
-  intro b r s pre v t ok
-  have pass := BodyHistory.Pass.step n
-  obtain ⟨_,owner,body,_⟩ := BodyHistory.Pass.aliasRun pass.bareAliasStepAt pass.tyAt ok
-  exact pre.trans ⟨congrArg (view b) body,owner⟩
-
 private theorem zero : Step 0 := by
   constructor
   · intros; rw [Check.tyAt.eq_1]; lexical_effect
@@ -269,7 +264,7 @@ theorem step (n : Nat) : Step n := by
     constructor
     · intros; rw [Check.tyAt.eq_def]; dsimp -zeta only; lexical_effect
     · intros; rw [Check.namedTypeAt.eq_def]; dsimp -zeta only; lexical_effect
-    · exact advance_typeNamedAt ih
+    · intros; rw [Check.typeNamedAt.eq_def]; dsimp -zeta only; lexical_effect
     · exact advance_boundConstAt ih
     · intros; rw [Check.constTyAt.eq_def]; dsimp -zeta only; lexical_effect
     · intros; rw [Check.exprAt.eq_def]; dsimp -zeta only; lexical_effect
@@ -333,6 +328,12 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
 open _root_.Surface
 open _root_.Surface.Check (St)
 
+/-- The five fields used by Frame.transport. Other checker fields,
+including resolution caches and recording tables, may change. -/
+def Preserves (a z : St) : Prop :=
+  z.body = a.body ∧ z.cur = a.cur ∧ z.within = a.within ∧
+    z.record = a.record ∧ z.staticOnly = a.staticOnly
+
 private theorem fields {s t : St} (lex : t.body = s.body ∧ t.within = s.within)
     (eff : BodyHistory.Pass.Effect true s t) : Preserves s t :=
   ⟨lex.1,eff.cur,lex.2,eff.record,eff.staticOnly⟩
@@ -370,13 +371,13 @@ theorem armPreserves {d p ty e w s a pat u v m t}
     (leave : Check.leave.run m = .ok ((),t)) : Preserves s t := by
   cases enter
   cases leave
-  obtain ⟨outer,owner⟩ := (Lexical.step d).patternAt p ty none _ ⟨rfl,rfl⟩ pattern
+  have patKeep := (Lexical.step d).patternAt p ty none _ ⟨rfl,rfl⟩ pattern
   have eff := ((BodyHistory.Pass.step d).patternAt p ty none).run (b := true) pattern
   obtain ⟨lex,cur,own,recFlag,mode⟩ := exprPreserves body
-  refine ⟨?_,cur.trans eff.cur,own.trans owner,recFlag.trans eff.record,mode.trans eff.staticOnly⟩
+  refine ⟨?_,cur.trans eff.cur,own.trans patKeep.owner,recFlag.trans eff.record,mode.trans eff.staticOnly⟩
   change { m.body with scopes := m.body.scopes.tail } = s.body
   rw [lex]
-  exact outer
+  exact patKeep.1
 
 /-- Project the context even when the innermost scope changes. -/
 private theorem sameContext {s t} (same : Lexical.Same true s t) : t.body.ctx = s.body.ctx :=

@@ -1,0 +1,170 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprResolution
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtFields
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordFieldScan
+
+/-! F0012, #440. Reconcile the field-name recording used by the
+scanner with the qualified getter key computed by translation. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
+open _root_.Surface TypedTLA
+open _root_.Surface.Check (St V)
+open BodyHistory
+
+variable {st a b z : St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+  {d n : Nat} {x : SExpr} {w : Option Check.Ty} {y v : V} {s : Span}
+  {f : Ident} {key : String} {id : Nat} {fs : List Check.Field}
+
+/-- The lookup and its result type belong to the receiver's
+post-state. The field write and the enclosing checks preserve both
+the derived row and the registered callable in the selected model. -/
+theorem getterKey {g model ty}
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (finalState : c.st = st)
+    (later : Pass.During a st)
+    (lookup : (Check.derivedField id f.text).run a = .ok (some (key,ty),a)) :
+    c.derivedKey (.def_ id) f.text = some key ∧
+      ∃ ps, c.st.callables.get? key = some (.fn ps ty) := by
+  obtain ⟨history⟩ := checkedHistory checked
+  have mem := later.getters.keep (Pass.derivedFieldRow lookup)
+  obtain ⟨name,slot,keyEq⟩ := BodyStmt.methodKeys history selected _ _ _ _ mem
+  obtain ⟨row,decl,rfl⟩ := Option.map_eq_some_iff.mp slot
+  have any : (st.derived.any fun (i,n,_) => i == id && n == f.text) = true :=
+    List.any_eq_true.mpr ⟨_,mem,by simp⟩
+  constructor
+  · simp [Cx.derivedKey,finalState,any,decl,keyEq]
+  rw [finalState]
+  exact later.derivedField history (BodyLimits.roots_distinctDeclarations selected) lookup
+
+theorem VisitPath.getter
+    (path : ValuePath rs c (d+3) b (.mk (.field x f) s) w (n+1))
+    (selected : BodyLimits.roots st = .ok rs) (finalState : c.st = st)
+    (scan : ScanTrace rs c)
+    (run : (Check.exprBodyAt (d+1) (.mk (.field x f) s) w).run b = .ok (v,z))
+    (child : (Check.exprAt d x none).run b = .ok (y,a))
+    (ty : y.ty = .def_ id) (kind : a.types[id]!.kind = .struct fs)
+    (miss : fs.find? (·.name == f.text) = none)
+    (lookup : (Check.derivedField id f.text).run a = .ok (some (key,v.ty),a))
+    (note : (Check.noteRes f.span (.fn key)).run a = .ok ((),z)) :
+    c.resAtRec c.unit f.span = some (.fn key) ∧
+      c.derivedKey (.def_ id) f.text = some key ∧
+      ∃ ps, c.st.callables.get? key = some (.fn ps v.ty) := by
+  obtain ⟨_,_,checked⟩ := path.checkedModel
+  have record := fieldOwner selected finalState scan path run child ty kind
+  simp only [miss,Option.isSome_none,Bool.false_eq_true,↓reduceIte] at record
+  have post := ((Pass.Safe.noteRes _ _).progress (b := true) note).during
+  exact ⟨record.read (path.bodyRecording selected run) note,
+    getterKey checked selected finalState (post.trans (path.afterExit selected run)) lookup⟩
+
+/-- The receiver's type survives even before choosing the translation
+branch. Only the enclosing field needs to be a value visit. -/
+theorem VisitPath.fieldBase
+    (path : ValuePath rs c (d+3) b (.mk (.field x f) s) w (n+1))
+    (selected : BodyLimits.roots st = .ok rs)
+    (child : (Check.exprAt d x none).run b = .ok (y,a)) :
+    c.tyAtRec c.unit x.sp = some y.ty := by
+  obtain ⟨_,_,checked⟩ := path.checkedModel
+  obtain ⟨history⟩ := checkedHistory checked
+  obtain ⟨_,_,_,_,_,root,lift⟩ := path.anchored.field
+  obtain ⟨state,_,q,_,saved⟩ := root.committed history selected (lift (.here child))
+  obtain ⟨_,unit,owner,_⟩ := exprPreserves child
+  have key : c.key = q.key := Option.some.inj ((owner.trans path.owner).symm.trans saved.owner)
+  have keep := (saved.full child).survives state (unit.trans (path.facts selected).caller).symm key
+  obtain ⟨t,read,_,exactTy⟩ := BodyStmt.TypeWrite.agreement child
+    (path.facts selected).recording.1 keep
+  exact (exactTy rfl) ▸ read
+
+/-- A nonempty resolution rules out a stored hit. For a getter,
+the receiver and inline call use the same context and budget. -/
+theorem ScanTrace.resolvedField {name}
+    (scan : ScanTrace rs c)
+    (path : ValuePath rs c (d+3) b (.mk (.field x f) s) w (n+1))
+    (plain : c.wantAtRec c.unit s = none) (present : c.resAtRec c.unit f.span ≠ none)
+    (read : c.tyAtRec c.unit x.sp = some (.def_ id))
+    (decl : c.st.types[id]? = some ⟨name,.struct fs⟩) :
+    fs.find? (·.name == f.text) = none ∧
+    ∀ {key}, c.resAtRec c.unit f.span = some (.fn key) →
+      ∃ j, ∃ q : BodyLimits.ScanCx, q.toCx = c ∧ BodyLimits.Scanned j c n (.value x) ∧
+        BodyLimits.Failure.inlineCall j q n f.span key (some x) [] = .ok () := by
+  obtain ⟨_|j,h⟩ := scan.fieldValue path
+  · contradiction
+  obtain ⟨q,same,ok,close⟩ := BodyRecords.openScan h
+  obtain ⟨_,_,rest⟩ := BodyLimits.splitRun ok
+  obtain ⟨_,_,passed⟩ := BodyLimits.splitRun rest
+  obtain ⟨r,dispatch,branch⟩ := BodyLimits.splitRun passed
+  obtain ⟨p,get,ret⟩ := BodyLimits.splitRun dispatch
+  change BodyLimits.resolution q f.span = .ok p at get
+  rw [BodyLayout.PathVisit.resolutionRun] at get
+  split at get
+  · contradiction
+  cases get
+  have eq : BodyLimits.resolved q f.span = c.resAtRec c.unit f.span := by rw [same]; rfl
+  obtain ⟨res,hit⟩ := Option.ne_none_iff_exists'.mp present
+  have ty : BodyLimits.typed q x.sp = some (.def_ id) := by rw [same]; exact read
+  have row : q.st.types[id]? = some ⟨name,.struct fs⟩ := by rw [same]; exact decl
+  simp only [eq,hit,_root_.Surface.Expr.k,ty,row,Option.isSome_some,↓reduceIte] at ret
+  split at ret
+  · contradiction
+  rename_i miss
+  cases ret
+  constructor
+  · cases found : fs.find? (·.name == f.text) with
+    | none => rfl
+    | some fd =>
+      have valid := List.find?_some found
+      exact False.elim (miss (List.any_eq_true.mpr ⟨fd,List.mem_of_find?_eq_some found,valid⟩))
+  intro key resolved
+  cases Option.some.inj (hit.symm.trans resolved)
+  have free : q.wantAtRec q.unit s = none := by rw [same]; exact plain
+  simp only [_root_.Surface.Expr.sp,free,Option.isSome_none,Bool.false_eq_true,
+    ↓reduceIte,Nat.sub_zero,Nat.succ_sub_one] at branch
+  obtain ⟨_,child,call⟩ := BodyLimits.splitRun branch
+  exact ⟨j,q,same,close _ _ _ child,call⟩
+
+/-- Field translation reduces to evaluating the receiver and
+inlining the selected function at the scanner's exact budget. -/
+theorem BodyUse.getterTerm {Φ : FnTyEnv} {Γ : TyEnv} {result out} {τ : Ty}
+    (here : BodyUse rs (d+1) b (.mk (.field x f) s) w v z result out (n+1) Φ Γ c τ)
+    (scan : ScanTrace rs c)
+    (plain : c.wantAtRec c.unit s = none) (present : c.resAtRec c.unit f.span ≠ none)
+    (invoke : ∀ {id key ps ρ j} {q : BodyLimits.ScanCx},
+      (∃ base m, (Check.exprAt d x none).run b = .ok (base,m) ∧ base.ty = .def_ id) →
+      Front.lay c.st Front.layDepth (.def_ id) = some ρ →
+      c.derivedKey (.def_ id) f.text = some key →
+      c.st.callables.get? key = some (.fn ps v.ty) →
+      q.toCx = c → BodyLimits.Scanned j c n (.value x) →
+      BodyLimits.Failure.inlineCall j q n f.span key (some x) [] = .ok () →
+      ∃ recv, tr n Φ Γ c x = .ok ⟨ρ,recv⟩ ∧
+        ∃ t, inlineFn n Φ Γ c key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨τ,t⟩) :
+    ∃ t, tr (n+1) Φ Γ c (.mk (.field x f) s) = .ok ⟨τ,t⟩ := by
+  obtain rfl := here.functions
+  have path := here.path
+  have body := here.finish.body
+  obtain ⟨base,m,owner,fields,child,ty,kind,finish⟩ := fieldRun body
+  have read := path.fieldBase here.selected child
+  rw [ty] at read
+  have later : Pass.Tables m c.st := by
+    rw [here.finalState]
+    have post := (path.afterExit here.selected body).toTables
+    cases finish with
+    | stored _ _ eq => exact eq ▸ post
+    | derived _ _ note => exact ((Pass.Safe.noteRes _ _).tables note).trans post
+  obtain ⟨name,decl⟩ := (retainsTypeOfTables later (.def_ owner)).declaration kind
+    (by intro bad; contradiction)
+  obtain ⟨absent,dispatch⟩ := scan.resolvedField path plain present read decl
+  cases finish with
+  | stored hit => rw [absent] at hit; contradiction
+  | @derived key miss lookup note =>
+    obtain ⟨hit,method,ps,sig⟩ := path.getter here.selected here.finalState scan body
+      child ty kind miss lookup note
+    obtain ⟨j,q,same,seen,call⟩ := dispatch hit
+    obtain ⟨j',rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (BodyRecords.valueRoom seen).1)
+    obtain ⟨a,eq,ok,_⟩ := BodyRecords.openScan seen
+    have site := (BodyLimits.Failure.valueSite ok).1
+    rw [eq] at site
+    obtain ⟨ρ,layout⟩ := siteLayout site read
+    obtain ⟨recv,translated,done⟩ := invoke ⟨_,_,child,ty⟩ layout method sig same seen call
+    have visible : c.st.opaqueTys.contains owner = false := by
+      rw [here.finalState,path.noOpaque]; rfl
+    exact BodyStmt.Fields.derivedTerm (.inl plain) read visible decl layout miss method
+      translated done
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
