@@ -519,8 +519,11 @@ receiver controls cover Int to Nat and Set Int to Set Nat in both ordinary
 and instance recordings, failing at three fuel and succeeding at four.
 
 Outside `BodyExpr.ValuePath`, `OtherRhs` supplies only `RhsWork`. Plain
-and marked leaves need no recursive translation. Non-leaves still need
-their value translation in the appropriate context. When a recorded
+and marked leaves need no recursive translation.
+[`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
+also handles empty tuples, sequences, sets and maps. The scanner pays
+for the list terminator and distinguishes set syntax at map type.
+Other non-leaves still need their value translation. When a recorded
 target differs from the expectation and its layout disagrees, the
 translation follows by excluding that writer under
 [`Want.Outside`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtIntervals.lean).

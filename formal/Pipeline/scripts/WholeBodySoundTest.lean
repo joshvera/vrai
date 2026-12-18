@@ -130,6 +130,26 @@ destination takes two steps, then the conversion and receiver one each. -/
         throw <| IO.userError "conversion left the receiver unchecked"
   IO.println "Checked scalar and set receiver conversions at three and four fuel"
 
+#eval show IO Unit from do
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  for (k,t) in [(ExprKind.tuple [],Check.Ty.tuple []),(.seq [],.seq .bool),
+      (.set [],.set .int),(.set [],.map .int .bool),(.map [],.map .int .bool)] do
+    let e : SExpr := .mk k ⟨12,14⟩
+    let .ok (_,st) := (Check.exprAt 12 e (some t)).run start
+      | throw <| IO.userError "empty initializer failed its declared type"
+    let c := Cx.forCall st 0 "test" "test"
+    let a : BodyLimits.ScanCx := ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some start⟩
+    let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := BodyLimits.Failure.visit 1000 a 1 (.value e)
+      | throw <| IO.userError "scan skipped the list terminator"
+    let .ok () := BodyLimits.Failure.visit 1000 a 2 (.value e)
+      | throw <| IO.userError "empty literal scan needed more than two steps"
+    let .ok term := tr 2 .empty (fun _ => none) c e
+      | throw <| IO.userError "empty initializer failed to translate"
+    unless some term.ty == Front.lay st Front.layDepth t do
+      throw <| IO.userError "empty initializer used the wrong destination layout"
+  IO.println "Checked empty initializer layouts and list terminator fuel"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -140,6 +160,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.RhsLeaf.allowed, ``BodyStmt.Want.inner, ``BodyStmt.Want.expected,
   ``BodyStmt.Want.beforeExpected, ``BodyStmt.Want.leaf, ``BodyStmt.Want.origin,
   ``BodyStmt.Want.Outside.exclude,
+  ``BodyStmt.rhsEmpty,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
