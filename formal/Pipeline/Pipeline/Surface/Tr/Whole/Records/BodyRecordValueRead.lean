@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyTailSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyExprRegistry
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyExprPairs
@@ -146,6 +147,8 @@ private theorem SuffixSlot.returned (slot : ValueSlot x u d a e (some ret))
 private def Retained (c : Cx) (u : St) (sp : Span) : Prop :=
   BodyStmt.TypeWrite.Survives c u sp ∧
   ((u.inMono || u.synthetic) = false → ∀ site, c.st.monoRes.get? (c.key,site) = none) ∧
+  ((u.inMono || u.synthetic) = false → u.within = some c.key ∧
+    ∀ site, c.st.monoPat.get? (c.key,site) = none) ∧
   (c.st.monoTy.get? (c.key,c.unit,sp.lo,sp.hi) ≠ none →
     c.st.tyAt.get? (c.unit,sp.lo,sp.hi) ≠ none →
     BodyExpr.Registry.FormulaOverlap c.st c.key c.unit sp)
@@ -183,16 +186,18 @@ private theorem SuffixSlot.survives {g model}
     rw [← signature.2,← signature.1] at slot
     obtain ⟨cost,protect⟩ := fromOrdinarySuffix (BodyStmt.plainAt atQ) (ordinaryRoot ordinary)
       body entered (slot.cost _) (fun _ h flag room {_ _} run => slot.protect h flag room run)
-    have saved := committed selected atQ cost protect
+    obtain ⟨saved,empty⟩ := committedWithTables selected atQ cost protect
     have address := BodyExpr.savedAddress selected atQ cost (u := u) (by
       intro mode k input active room z run
       obtain ⟨last,recorded⟩ := protect mode input active room z run
       exact ⟨last,recorded.atNode,recorded.checked.active⟩)
     obtain ⟨state,unit,owner,_⟩ := BodySound.requestedContext entry.requested
     refine ⟨saved.survives state (unit.trans (saved.unit.trans home).symm) (owner.trans key.symm),?_⟩
-    refine ⟨?_,?_⟩
+    refine ⟨?_,?_,?_⟩
     · rw [state,owner,← key]
       exact saved.noShadow
+    · rw [state,owner,← key]
+      exact fun off => ⟨saved.owner,(empty off).patterns⟩
     rw [state,owner,← key,unit,← home,← address.unit]
     intro specific ordinary
     cases on : (u.inMono || u.synthetic) with
@@ -273,7 +278,7 @@ theorem ValuePath.slotOverlap (path : ValuePath rs Γ c d b e w n)
     (specific : c.st.monoTy.get? (c.key,c.unit,x.sp.lo,x.sp.hi) ≠ none)
     (ordinary : c.st.tyAt.get? (c.unit,x.sp.lo,x.sp.hi) ≠ none) :
     BodyExpr.Registry.FormulaOverlap c.st c.key c.unit x.sp :=
-  (throughPath selected path kind slot).2.2 specific ordinary
+  (throughPath selected path kind slot).2.2.2 specific ordinary
 
 /-- A specialized type can mask an ordinary type only in the queued
 formula case. This is the overlap relevant to a conversion lookup,
@@ -300,7 +305,21 @@ theorem Visit.target {raw result : V} {mid after : St} {τ : Ty}
   simp only [Cx.tyAt,Cx.checkTy,read,pure_bind,Cx.lay,layout]
   rfl
 
-open BodyStmt (scanCx)
+open ValueScan (scanCx)
+
+theorem Visit.saved {raw result : V} {mid after : St} {τ : Ty} {sc : BodyLimits.ScanCx}
+    (here : Visit rs d b e w raw mid result after n Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
+    (same : sc.toCx = scanCx c) : BodyLayout.Saved sc after e.sp := by
+  have kept := throughPath selected here.path kind (ValueSlot.here here.effective)
+  have active := ((BodyHistory.Pass.step (d+2)).exprAt _ _).progress (b := true) here.effective
+  refine ⟨active.record.trans here.frame.recording,?_,?_,?_⟩
+  · rw [same]; exact kept.1
+  · intro off p _; rw [same]; exact kept.2.1 off p
+  intro off
+  right
+  rw [same]
+  exact kept.2.2.1 off
 
 private theorem sameConversion : BodyLimits.conversion (scanCx c) s n =
     BodyLimits.conversion c s n := by

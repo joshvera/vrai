@@ -8,7 +8,8 @@ open _root_.Surface TypedTLA
 open BodyLimits (ScanCx)
 open BodyLimits.Failure (visit)
 open BodyLayout (ArmPlan)
-open BodyStmt (scanCx StmtReached)
+open BodyStmt (StmtReached)
+open ValueScan (scanCx)
 
 variable {c : Cx} {sc : ScanCx} {k depth pathFuel : Nat} {xs : Arms}
   {e : SExpr} {s : Span} {t : Check.Ty}
@@ -90,6 +91,7 @@ theorem stepMatchScan {st b : Check.St} {rs : BodyLimits.RequestRoots st} {d : N
       (ArmPlan.plan a e.sp true t k xs).run 999 a true t = .ok () := by
   obtain ⟨a,same,ok,_⟩ := openScan (here.scannedTail selected)
   change BodyLimits.matching (visit 999) a k true e xs = .ok () at ok
+  rw [← ValueScan.atStatement here.path] at same
   exact ⟨a,same,matchPlan same ok read⟩
 
 mutual

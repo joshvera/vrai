@@ -7,7 +7,8 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
 open _root_.Surface TypedTLA
 open _root_.Surface.Check (St V)
 open BodyLimits (Scanned)
-open BodyStmt (scanCx Frame)
+open BodyStmt (Frame)
+open ValueScan (scanCx)
 
 variable {st b a z mid after : St} {rs : BodyLimits.RequestRoots st} {Γ : TyEnv}
   {Φ : FnTyEnv} {c : Cx} {w : Option Check.Ty} {raw result : V} {τ : Ty}

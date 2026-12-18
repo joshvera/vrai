@@ -2923,6 +2923,10 @@ context. The control changes the receiver's translation marker
 while retaining the original scan. This uses the committed request
 and each actual statement transition.
 
+## Checkpoint 274
+
+Use the statement scan throughout the records induction, including when a caller conversion has marked the translation context. Visit.saved carries the ordinary pattern table vacancy from the selected committed run into the scan. The control asks for that vacancy at a field visit under a caller marker.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -53,7 +53,7 @@ theorem RecordScan.shortRoom {depth : Nat} {source} {x : Ident}
 has a conflict-free local or constructor resolution at its own span. -/
 theorem RecordScan.shortResolution {depth : Nat} {source} {x : Ident}
     (scan : RecordScan depth k c fs gs source) (mem : (x,none) ∈ gs) :
-    BodyLimits.Failure.resolutionClash (BodyStmt.scanCx c) x.span = false ∧
+    BodyLimits.Failure.resolutionClash (ValueScan.scanCx c) x.span = false ∧
     ((∃ name, c.resAtRec c.unit x.span = some (.local_ name)) ∨
       ∃ t i, c.resAtRec c.unit x.span = some (.ctor t i) ∧ 0 < k) := by
   obtain ⟨sc,same,_,all⟩ := scan.1

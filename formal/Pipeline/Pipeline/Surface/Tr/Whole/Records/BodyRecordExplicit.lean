@@ -9,12 +9,12 @@ open _root_.Surface TypedTLA
 open _root_.Surface.Check (St V)
 open BodyLimits (Scanned AtTypeScan ScanCx)
 open BodyLimits.Failure (visit immediate destination)
-open BodyStmt (scanCx)
+open ValueScan (scanCx)
 open Families.Records (Entries Layout)
 
 variable {st a b m mid after : St} {rs : BodyLimits.RequestRoots st} {Γ : TyEnv}
   {Φ : FnTyEnv} {c : Cx} {w : Option Check.Ty} {raw result : V} {τ : Ty}
-  {d fuel id n depth k : Nat} {p : _root_.Surface.Path} {args : List TypeExpr} {s : Span}
+  {d fuel id n depth k : Nat} {p : _root_.Surface.Path} {args : List _root_.Surface.TypeExpr} {s : Span}
   {gs : Entries} {fs : List Check.Field} {base : Option SExpr}
   {f g : Check.Field} {x : Ident} {e : SExpr}
 
@@ -395,7 +395,7 @@ theorem scannedExplicit
 
 /-- The direct first-field path supports Self and a resolved ordinary
 owner. Both the checker run and the path use the same declaration. -/
-def FirstEntry (b : St) (p : _root_.Surface.Path) (args : List TypeExpr)
+def FirstEntry (b : St) (p : _root_.Surface.Path) (args : List _root_.Surface.TypeExpr)
     (gs : Entries) (f : Check.Field) (e : SExpr) : Prop :=
   args = [] ∧ ∃ x rest id name fields, gs = (x,some e)::rest ∧
     b.types[id]? = some ⟨name,.struct fields⟩ ∧
@@ -527,7 +527,7 @@ checked shorthand reads and the explicit destinations. -/
 theorem RecordScan.computedUpdate {ts : List Ty} {name : String}
     {term : Tm Φ Γ (Front.tupTy ts)}
     (scan : RecordScan depth k c fs gs (some e))
-    (layout : Layout c s id name fs ts) (slots : BodyStmt.Guard.Layouts c (fs.map (·.ty)) ts)
+    (layout : Families.Records.Layout c s id name fs ts) (slots : BodyStmt.Guard.Layouts c (fs.map (·.ty)) ts)
     (scope : BodyEntry.Scope b (Γ.extend (c.temp "base") (Front.tupTy ts)) c.deeper)
     (rows : RowChecks d fs a gs m)
     (finish : RowFinish d id fs gs m (some e) mid)
@@ -539,7 +539,7 @@ theorem RecordScan.computedUpdate {ts : List Ty} {name : String}
       c.deeper a m fs gs) :
     BodyExpr.Ready (k+2) Φ Γ c (.mk (.struct p args gs (some e)) s) (Front.tupTy ts) := by
   have deeper : RecordScan depth k c.deeper fs gs (some e) := scan
-  have lay : Layout c.deeper s id name fs ts :=
+  have lay : Families.Records.Layout c.deeper s id name fs ts :=
     ⟨layout.plain,layout.ty,layout.lay,layout.decl,layout.types⟩
   obtain ⟨bound,read⟩ := freshRead (Φ := Φ) (Γ := Γ) (τ := Front.tupTy ts) (c.temp "base")
   obtain ⟨_,written⟩ := deeper.checkedRow (term := some bound)

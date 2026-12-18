@@ -14,7 +14,7 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
 open _root_.Surface TypedTLA
 open _root_.Surface.Check (St V)
 open BodyLimits (Scanned)
-open BodyStmt (scanCx)
+open ValueScan (scanCx)
 
 variable {st b mid after : St} {rs : BodyLimits.RequestRoots st} {Γ : TyEnv}
   {Φ : FnTyEnv} {c : Cx} {w : Option Check.Ty} {raw result : V} {τ : Ty}
@@ -37,18 +37,18 @@ def SmallerValues (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) (Γ : TyEnv) 
 open Families.Records (Entries)
 open BodyLimits.Failure (immediate)
 
-variable {p : _root_.Surface.Path} {args : List TypeExpr} {gs : Entries}
+variable {p : _root_.Surface.Path} {args : List _root_.Surface.TypeExpr} {gs : Entries}
   {a m : St} {fs : List Check.Field} {base : Option SExpr} {id : Nat}
 
 /-- The smaller value induction already covers a direct first entry.
 Keep the cases that bypass the value scan or need a nested conversion. -/
-def ViaFirst (b : St) (c : Cx) (p : _root_.Surface.Path) (args : List TypeExpr)
+def ViaFirst (b : St) (c : Cx) (p : _root_.Surface.Path) (args : List _root_.Surface.TypeExpr)
     (gs : Entries) (f : Check.Field) (e : SExpr) : Prop :=
   FirstEntry b p args gs f e ∧
     (immediate c e || (natNested f.ty && (c.wantAtRec c.unit e.sp).isNone)) = false
 
 def RemainingRow (d depth k id : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty)
-    (b a m mid : St) (p : _root_.Surface.Path) (args : List TypeExpr)
+    (b a m mid : St) (p : _root_.Surface.Path) (args : List _root_.Surface.TypeExpr)
     (fs : List Check.Field) (gs : Entries) : Option SExpr → Prop
   | none => ExplicitChildren d depth k c a m fs gs fun f g σ e =>
       ¬ViaFirst b c p args gs f e → PendingField Φ Γ c depth k f g σ e
@@ -650,14 +650,7 @@ theorem Visit.namedOwner {t i fields}
     | succ depth =>
       have run : BodyLayout.ValueRun (d+2) b (.mk (.struct p args gs none) s) w after :=
         ⟨result,.inl here.effective⟩
-      have active := ((BodyHistory.Pass.step (d+4)).exprAt _ _).progress (b := true) here.effective
-      have saved : BodyLayout.Saved sc after s := by
-        refine ⟨active.record.trans here.frame.recording,?_,?_⟩
-        · rw [same]; exact here.survives selected trivial
-        · intro off site _
-          rw [same]
-          exact here.noShadow selected trivial off site
-      have read := run.typedBody here.body (by rw [ty]) saved
+      have read := run.typedBody here.body (by rw [ty]) (here.saved selected trivial same)
       rw [ty] at read
       exact False.elim (BodyLayout.RecordVisit.Issue.rejects (.option read) ok)
   all_goals simp [Cx.literalCtor,Cx.ctorInfo] at payload
@@ -844,7 +837,7 @@ theorem Visit.namedReady {u i cs}
 /-- Direct rows consume smaller values. Other shorthands and named
 payloads retain the actual constructor choice and final checker state. -/
 structure StructInputs (d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty)
-    (b : St) (p : _root_.Surface.Path) (args : List TypeExpr) (gs : Entries)
+    (b : St) (p : _root_.Surface.Path) (args : List _root_.Surface.TypeExpr) (gs : Entries)
     (base : Option SExpr) (s : Span) (w : Option Check.Ty) (raw : V) (mid : St) : Prop where
   record : ∀ {a id fs m}, raw = {ty := .def_ id} → RowStart d p args b a →
     a.types[id]!.kind = .struct fs → RowChecks d fs a gs m → RowFinish d id fs gs m base mid →

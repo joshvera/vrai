@@ -346,7 +346,7 @@ theorem orderedSuffix {depth n : Nat} {step : Bool} {bodies : List SExpr}
     exact ih (BodyLimits.splitRun ok).choose_spec.2
 
 theorem FirstRefusal.scan {depth : Nat}
-    (failed : FirstRefusal Γ c alg out k xs pts cs msg) (same : sc.toCx = BodyStmt.scanCx c)
+    (failed : FirstRefusal Γ c alg out k xs pts cs msg) (same : sc.toCx = ValueScan.scanCx c)
     (paid : msg ≠ exhausted) (known : sc.toCx.ctorInfo t = .ok cs)
     (flat : flatNames sc.toCx t xs = true)
     (ok : (ArmPlan.plan sc s true t k xs).run depth sc true t = .ok ()) :
