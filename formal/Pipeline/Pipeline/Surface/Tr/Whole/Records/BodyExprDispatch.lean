@@ -50,7 +50,7 @@ theorem intrinsic (ok : Passive pol) (values : ValueRules pol a) : Intrinsic pol
   | lambda => exact impossibleValue .lambda
   | closure => exact impossibleValue .closure
   | try_ => rw [Check.exprBodyAt.eq_def]; exact Walks.failure _
-  | genericPath => exact genericReference ih ok values src
+  | genericPath => exact genericReference ih ok values src.ofExpr
   | path => exact pathReference ih ok values
   | tuple => exact tupleOperands ih values src
   | set => exact setOperands ih values src
@@ -59,9 +59,9 @@ theorem intrinsic (ok : Passive pol) (values : ValueRules pol a) : Intrinsic pol
   | setOf e bs g => exact Walks.filtered false (value := e) (bs := bs) (filter := g) ih ok values src
   | seqOf e bs g => exact Walks.filtered true (value := e) (bs := bs) (filter := g) ih ok values src
   | mapOf => exact Walks.mapBody ih ok values src
-  | struct => exact structOperands ih ok values src
-  | call => exact callOperands ih ok values src
-  | method => exact methodOperands ih ok values src
+  | struct => exact structOperands ih ok values src.ofExpr
+  | call => exact callOperands ih ok values src.ofExpr
+  | method => exact methodOperands ih ok values src.ofExpr
   | field => exact fieldReference ih ok values src
   | component => exact componentReference ih values src
   | index => exact indexReference ih values src
@@ -94,5 +94,22 @@ theorem flatRecordings {st : St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     FlatBoolean rs c ∧ FlatArithmetic rs c := by
   obtain ⟨types,coercions⟩ := absentFallback selected state
   exact ⟨booleanOfWrites selected sites state coercions,flatOfWrites selected sites types⟩
+
+/-- A typed fold skips both the effective type and coercion
+recordings of each intermediate left node. -/
+theorem typedRecordings {st : St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    (selected : BodyLimits.roots st = .ok rs) (sites : VisitSites rs c) (state : c.st = st) :
+    FlatTyped rs c := by
+  intro i b op l r sp w n v z path kind _
+  have vacant := VisitSites.typed sites selected path kind
+  have absent : c.tyAtRec c.unit sp = none := by
+    apply vacant.untyped
+    intro _ overlap
+    rw [state] at overlap ⊢
+    have frames := ordinaryFrames st fun u pos =>
+      let values := pairValues (a := ⟨u,none,pos,none,none⟩) rfl
+      RecordingFrame.Rules.ofIntrinsic passive values (intrinsic passive values)
+    exact overlap.absent selected (.inl rfl) frames.1
+  exact ⟨vacant.uncoerced absent,by rw [bvAt,absent]; rfl⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.Ordinary

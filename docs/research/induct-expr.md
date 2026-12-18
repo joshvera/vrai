@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 152
+# F0019 expression induction, #440 checkpoint 162
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,103 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 162, statement initializer interiors
+
+In `BodyExpr.Ordinary`, the four helpers `genericReference`,
+`structOperands`, `callOperands` and `methodOperands` now accept
+`Good k e.k`. They walk `Check.exprBodyAt (n+1) e w` up to the
+initializer's own stamp. In `Want.Pending`, pass `below _ depth`,
+`BodyQuant.wantPassive _`, `BodyQuant.wantValues _` and the child
+disjointness proof. The full expression induction still supplies
+`Good k e` and projects it with `src.ofExpr`. This leaves the 19
+expression obligations unchanged.
+
+### Checkpoint 161, membership bounds
+
+`MemberOrder.rangeInput` recovers the initial state as well as
+the successful container check. This lets `Anchored.memberBound`
+compose the membership and endpoint proofs even when translation
+skips the range node. `VisitGap.noDirect` now excludes this route.
+There are 19 open obligations.
+
+### Checkpoint 160, direct parent exclusions
+
+`DirectParent` groups sufficient evidence for a complete child check
+three levels below its parent. `VisitGap.noDirect` discharges this
+alternative in the sketch. It covers projections, both unary cases,
+stored field receivers, index receivers and keys, range endpoints and
+tuple items. It does not assert that every visit has such a parent.
+There are 19 open obligations, including `typeHistory` for the rest.
+
+### Checkpoint 159, fields, indexes, endpoints and tuple items
+
+The nested slot proofs for these operands now work at either checker
+exit. The full-parent theorems are specializations. The shared
+`Anchored.descend` proof lives with `Enclosed` so that child checks
+can use it without importing the visit induction. Index keys still
+require the base run and domain, upper endpoints require the lower
+run, and tuple elements use the checker order. There are 19 open
+obligations.
+
+### Checkpoint 158, first missing value visit
+
+`VisitSites.ofGaps` inducts on the distance to the checker depth
+limit. At the first missing value visit, each strictly larger parent
+depth has a successful check and one fixed caller boundary. Statement
+roots supply those facts directly. Skipped prefixes are excluded from
+the induction hypothesis.
+
+The sketch now eliminates a single-operand parent before the
+`typeHistory` admission. The audited specializations rule out
+`component`, `negated` and `minus` with the nonliteral guard. This
+proves those transitions for both exits. The stronger intermediate
+claim for the remaining parents still needs proof. There are 19 open
+obligations.
+
+### Checkpoint 157, inner operand visits
+
+`Anchored.inner` preserves the enclosing statement when a bit-vector
+membership probe or an ordinary or typed sibling stops after recording.
+The three applications reuse the existing `During` proofs. They take
+the inner run as evidence and do not claim an expected-type check
+succeeded for the operand. There are 19 open obligations.
+
+### Checkpoint 156, single operands through either exit
+
+`BodyExprCoverage` uses the shared `Operand.Single.visit` from #440.
+A tuple projection, Boolean negation or nonliteral minus checks its
+operand in full even when the parent stops at its inner write.
+`Anchored.descend` keeps the successful run and one caller boundary
+for all descendants, then returns the existing `Enclosed` proof for
+the child. The wrapper lemma in `BodyExprNested` is now public so
+the shared operand module can be used downstream without a cycle.
+There are 19 open obligations.
+
+### Checkpoint 155, typed prefix recording
+
+`Ordinary.typedRecordings` uses the ordinary frame to exclude a
+fallback type at an omitted formula-shaped method. The effective
+type slot is empty by `VisitSites.typed`, so neither a bit-vector
+read nor a recorded coercion is possible. This discharges
+`typedPrefixRecording` with the same site coverage premise as
+the other flattened expressions. There are 19 open obligations.
+
+### Checkpoint 154, typed slot preservation
+
+`ArithPrefix.typed` follows the first pair and each subsequent
+accumulator check. `During.typed` rules out a fresh first pair when
+the left branch is already a prefix of the same operator.
+`VisitSites.typed` uses the actual ancestor check to recover
+`PrefixVacancy` at the skipped span. There are 20 open obligations.
+
+### Checkpoint 153, parent of a skipped typed prefix
+
+`VisitPath.typedParent` follows skipped left links to an actual
+check of the same operator. A typed fold preserves the initial
+expectation and checker input on those links. An arithmetic or
+Boolean link cannot be a typed prefix, since the operator sets
+are disjoint. There are 20 open obligations.
 
 ### Checkpoint 152, both ordinary fallback exclusions
 

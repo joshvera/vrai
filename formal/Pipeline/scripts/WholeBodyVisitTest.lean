@@ -789,6 +789,43 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
       follow {checked with tyAt := checked.tyAt.erase (1,41,44)} 9
     | throw <| IO.userError "missing intermediate type did not stop the chain before P"
   let .error _ := setup "Other" | throw <| IO.userError "unrelated given supplied the missing K"
+  -- The key of m[a == middle::leaf::K] reaches K via pairRhsAt.
+  -- The negative action probe and the value pass both stop at exprInnerAt.
+  let localRead := fun name off =>
+    let sp := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨name,off,off+1⟩],sp⟩) sp
+  let eq := Expr.mk (.binary .eq (localRead "a" 54) read) ⟨54,76⟩
+  let recv := Expr.mk (.index (localRead "m" 52) eq) ⟨52,77⟩
+  let root := Expr.mk (.method recv ⟨"len",78,81⟩ []) ⟨52,83⟩
+  let key := "State::test"
+  let cx := fun st => {emptyContext with st, key, source := Thunk.mk fun _ => some st}
+  let scan := fun st => visit 48 (cx st) 96 (.value root)
+  let .ok (_,bound) := (do
+    Check.bind "m" (.map .bool (.seq .int))
+    Check.bind "a" .nat).run done
+    | throw <| IO.userError "could not bind the constant comparison"
+  for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
+    let initial := {bound with within := some key, inMono, synthetic}
+    let .ok (none,probed) := (Check.actionCallAt 46 root).run initial
+      | throw <| IO.userError "expected a negative action probe through K"
+    let .ok (_,again) := (Check.exprAt 46 root none).run probed
+      | throw <| IO.userError "constant replay failed"
+    for state in [probed,again] do
+      unless BodyLimits.typed (cx state) read.sp == some .nat &&
+          BodyLimits.resolved (cx state) path.span == some (.const "middle::leaf::K") do
+        throw <| IO.userError "intrinsic K lost its type or name slot"
+    let .ok () := scan again | throw <| IO.userError "replayed K did not reach P"
+    let marked := {again with monoClash := again.monoClash.insert (key,1,14,15)}
+    let .error ⟨.limit .siteConflict,1,"State::test",⟨14,15⟩,_⟩ := scan marked
+      | throw <| IO.userError "replayed K lost the caller key or P's assignment unit"
+    let stale := if inMono || synthetic then
+        {probed with monoRes := probed.monoRes.insert (key,0,60,75) (.local_ "old")}
+      else {probed with resAt := probed.resAt.insert (0,60,75) (.local_ "old")}
+    let .ok (_,conflict) := (Check.exprAt 46 root none).run stale
+      | throw <| IO.userError "stale K stopped the checker before its second visit"
+    let .error ⟨.limit .siteConflict,0,"State::test",⟨60,75⟩,_⟩ := scan conflict
+      | throw <| IO.userError "constant conflict did not stop at the qualified name"
+  IO.println "Checked replayed intrinsic constant reads across caller, assignment and declaration units"
   IO.println "Checked nested imports, two constant reads and a missing intermediate type"
 
 #eval show IO Unit from do
@@ -2096,6 +2133,242 @@ private def replayRead (probed : Check.St) (root : Expr) (name : String) (pos : 
           | throw <| IO.userError "unary replay skipped a required operand"
   IO.println "Checked repeated tuple projections, unary keys and skipped signed magnitudes"
 
+-- Each access is the intrinsic right operand of a comparison. Its
+-- child still has a full check, including the map's Boolean index.
+#eval show IO Unit from do
+  let st := {emptyContext.st with types := #[⟨"R",.struct [⟨"x",.int⟩]⟩]}
+  let .ok (_,bound) := (do
+    Check.bind "m" (.map .bool (.seq .int))
+    Check.bind "a" .int
+    Check.bind "r" (.def_ 0)
+    Check.bind "t" (.tuple [.int,.bool])
+    Check.bind "b" (.map .bool .int)
+    Check.bind "i" .bool
+    Check.bind "x" .int).run st
+    | throw <| IO.userError "could not bind access operands"
+  let read := fun name off =>
+    let sp := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨name,off,off+1⟩],sp⟩) sp
+  let cases := [("r",ExprKind.field (read "r" 7) ⟨"x",9,10⟩),
+    ("t",.component (read "t" 7) 0 ⟨9,10⟩),("b",.index (read "b" 7) (read "i" 9)),
+    ("x",.unary .neg (read "x" 7))]
+  for (name,kind) in cases do
+    let rhs := Expr.mk kind ⟨6,11⟩
+    let eq := Expr.mk (.binary .eq (read "a" 2) rhs) ⟨2,11⟩
+    let recv := Expr.mk (.index (read "m" 0) eq) ⟨0,12⟩
+    let root := Expr.mk (.method recv ⟨"len",13,16⟩ []) ⟨0,18⟩
+    for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
+      let initial := {bound with within := some "caller", inMono, synthetic}
+      let .ok (none,probed) := (Check.actionCallAt 46 root).run initial
+        | throw <| IO.userError s!"negative action probe failed on {name}"
+      let .ok (_,done) := (Check.exprAt 46 root none).run probed
+        | throw <| IO.userError s!"intrinsic access failed on {name}"
+      let cx := {emptyContext with st := done, key := "caller"}
+      let .ok () := visit 32 cx 64 (.value root)
+        | throw <| IO.userError s!"intrinsic access did not scan on {name}"
+      replayRead probed root name ⟨7,8⟩
+      if name == "b" then replayRead probed root "i" ⟨9,10⟩
+  IO.println "Checked intrinsic field, index, tuple and unary operands through both receiver visits"
+
+-- Drive both visits through a negative action probe. A map index supplies
+-- an expected type, while a direct collection receiver has none.
+#eval show IO Unit from do
+  let read := fun name off =>
+    let sp := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨name,off,off+1⟩],sp⟩) sp
+  let x := read "x" 2
+  let y := read "y" 6
+  let z := read "z" 10
+  let cx : Check.St → BodyLimits.ScanCx := fun st => {emptyContext with st, key := "caller"}
+  let check := fun (t u : Check.Ty) (op : BinaryOp) (lhs : Expr) (chain : Bool)
+      (dest : Option Check.Ty) => do
+    let .ok (_,bound) := (do
+      Check.bind "x" t
+      Check.bind "y" u
+      Check.bind "z" t
+      Check.bind "m" (.map (dest.getD .bool) (.seq .int))).run emptyContext.st
+      | throw <| IO.userError "binding the binary operands and map failed"
+    let pair := Expr.mk (.binary op lhs y) ⟨2,7⟩
+    let expr := if chain then Expr.mk (.binary op pair z) ⟨2,11⟩ else pair
+    let recv := if dest.isSome then Expr.mk (.index (read "m" 0) expr) ⟨0,12⟩ else expr
+    let root := Expr.mk (.method recv ⟨"len",13,16⟩ []) ⟨0,18⟩
+    for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
+      let initial := {bound with within := some "caller", inMono, synthetic}
+      let .ok (none,probed) := (Check.actionCallAt 46 root).run initial
+        | throw <| IO.userError s!"negative probe failed for {repr op}"
+      let .ok (_,done) := (Check.exprAt 46 root none).run probed
+        | throw <| IO.userError s!"receiver replay failed for {repr op}"
+      for state in [probed,done] do
+        unless BodyLimits.typed (cx state) lhs.sp == some t &&
+            BodyLimits.typed (cx state) y.sp == some u do
+          throw <| IO.userError s!"lost an operand recording for {repr op}"
+        if chain then
+          let middle := if op == .implies then some Check.Ty.bool else none
+          unless BodyLimits.typed (cx state) pair.sp == middle &&
+              BodyLimits.typed (cx state) z.sp == some t do
+            throw <| IO.userError s!"wrong prefix or final operand recording for {repr op}"
+        if u == .option .nat then
+          unless ((cx state).toCx.wantAtRec 0 y.sp).isNone do
+            throw <| IO.userError "intrinsic Option Nat was coerced during receiver checking"
+      let .ok () := visit 48 (cx done) 96 (.value root)
+        | throw <| IO.userError s!"scan failed after both visits for {repr op}"
+      if let .path .. := lhs.k then replayRead probed root "x" x.sp
+      replayRead probed root "y" y.sp
+      if chain then replayRead probed root "z" z.sp
+  for op in [BinaryOp.and,.or,.implies] do check .bool .bool op x true (some .bool)
+  for op in [BinaryOp.add,.mul,.div,.rem,.sub] do
+    check .int .int op x true (some .int)
+    check (.bv false 8) (.bv false 8) op x true (some (.bv false 8))
+  for (op,t) in [(.union,Check.Ty.set .bool),(.intersect,.set .bool),(.concat,.seq .bool)] do
+    check t t op x true none
+    check t t op x true (some t)
+  check (.option .int) (.option .nat) .eq x false (some .bool)
+  check (.bv false 8) (.bv false 8) .eq (.mk (.int 0) ⟨2,3⟩) false (some .bool)
+  check (.seq .bool) (.seq .bool) .eq (.mk (.seq []) ⟨2,4⟩) false (some .bool)
+  IO.println "Checked repeated binary inference, intrinsic operands and flattened left chains"
+
+-- Check the same membership key twice. Even when the domain was
+-- inferred first, scanning must report the element before the domain.
+#eval show IO Unit from do
+  let read := fun name off =>
+    let sp := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨name,off,off+1⟩],sp⟩) sp
+  let x := read "x" 2
+  let y := read "y" 8
+  let z := read "z" 12
+  let cx : Check.St → BodyLimits.ScanCx := fun st => {emptyContext with st, key := "caller"}
+  let check := fun (t u : Check.Ty) (domain : Expr) (items : List Expr) => do
+    let .ok (_,bound) := (do
+      Check.bind "m" (.map .bool (.seq .int))
+      Check.bind "x" t
+      Check.bind "y" u
+      Check.bind "z" u).run emptyContext.st
+      | throw <| IO.userError "binding the membership inputs failed"
+    let key := Expr.mk (.binary .in_ x domain) ⟨2,domain.sp.hi⟩
+    let recv := Expr.mk (.index (read "m" 0) key) ⟨0,15⟩
+    let root := Expr.mk (.method recv ⟨"len",16,19⟩ []) ⟨0,21⟩
+    for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
+      let initial := {bound with within := some "caller", inMono, synthetic}
+      let .ok (none,probed) := (Check.actionCallAt 46 root).run initial
+        | throw <| IO.userError "membership did not take the negative probe"
+      let .ok (_,done) := (Check.exprAt 46 root none).run probed
+        | throw <| IO.userError "membership did not check on replay"
+      for st in [probed,done] do
+        unless BodyLimits.typed (cx st) x.sp == some t &&
+            BodyLimits.typed (cx st) domain.sp == some (.set t) &&
+            BodyLimits.typed (cx st) key.sp == some .bool do
+          throw <| IO.userError "membership lost the element, domain or result recording"
+        for item in items do
+          unless BodyLimits.typed (cx st) item.sp == some t do
+            throw <| IO.userError "membership lost a range endpoint or set entry"
+      let scan := fun st => visit 32 (cx st) 64 (.value root)
+      let .ok () := scan done | throw <| IO.userError "recorded membership was refused"
+      replayRead probed root "x" x.sp
+      for e in domain :: items do
+        if let .path p := e.k then replayRead probed root (Check.pathText p) e.sp
+      let mark := fun (st : Check.St) (e : Expr) =>
+        {st with monoClash := st.monoClash.insert ("caller",0,e.sp.lo,e.sp.hi)}
+      let expect := fun st (pos : Span) => do
+        let .error ⟨.limit .siteConflict,0,"caller",actual,_⟩ := scan st
+          | throw <| IO.userError s!"membership missed conflict at {pos.lo}"
+        unless actual == pos do throw <| IO.userError "membership reported conflicts out of order"
+      let wrapper := mark done domain
+      if let .range .. := domain.k then
+        let .ok () := scan wrapper | throw <| IO.userError "membership scanned the range wrapper"
+      else
+        expect wrapper domain.sp
+      for item in items do expect (mark done item) item.sp
+      let all := items.foldl mark done
+      if let first :: _ := items then expect all first.sp
+      expect (mark (mark all domain) x) x.sp
+  for t in [Check.Ty.int,.bv false 8] do
+    check t (.set t) y []
+    check t t (.mk (.set []) ⟨7,9⟩) []
+    let ints := [Expr.mk (.int 3) y.sp,Expr.mk (.int 7) z.sp]
+    check t t (.mk (.set ints) ⟨7,14⟩) ints
+    check t t (.mk (.set [y,z]) ⟨7,14⟩) [y,z]
+  -- The later path supplies the empty set's type. Scanning still starts at the empty set.
+  let nested := [Expr.mk (.set []) ⟨8,10⟩,z]
+  check (.set .bool) (.set .bool) (.mk (.set nested) ⟨7,14⟩) nested
+  for closed in [false,true] do
+    check .int .int (.mk (.range y z closed) ⟨8,13⟩) [y,z]
+  IO.println "Checked repeated membership probes, range endpoints and bitvector set entries"
+
+-- Check inferred literals, expected map keys and the intrinsic RHS of
+-- equality. All three must visit every key and value on both passes.
+#eval show IO Unit from do
+  let read := fun name off =>
+    let sp := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨name,off,off+1⟩],sp⟩) sp
+  let key := read "k" 3
+  let value := read "v" 7
+  let key' := read "k" 11
+  let value' := read "v" 15
+  let empty := Expr.mk (.set []) ⟨3,5⟩
+  let seed := read "s" 8
+  let tail := read "s" 12
+  let cx : Check.St → BodyLimits.ScanCx := fun st => {emptyContext with st, key := "caller"}
+  let direct := fun (lit : Expr) =>
+    if let .tuple _ := lit.k then Expr.mk (.component lit 1 ⟨18,19⟩) ⟨2,19⟩ else lit
+  let index := fun lit => Expr.mk (.index (read "m" 0) lit) ⟨0,18⟩
+  let equal := fun lit =>
+    let eq := Expr.mk (.binary .eq (read "a" 1) lit) ⟨1,17⟩
+    Expr.mk (.index (read "b" 0) eq) ⟨0,18⟩
+  let check := fun (kind : ExprKind) (ty : Check.Ty) (items : List (Expr × Check.Ty))
+      (receiver : Expr → Expr) => do
+    let .ok (_,bound) := (do
+      Check.bind "k" .bool
+      Check.bind "v" (.seq .int)
+      Check.bind "s" (.set .bool)
+      Check.bind "a" ty
+      Check.bind "b" (.map .bool (.seq .int))
+      Check.bind "m" (.map ty (.seq .int))).run emptyContext.st
+      | throw <| IO.userError "binding the collection inputs failed"
+    let lit := Expr.mk kind ⟨2,17⟩
+    let root := Expr.mk (.method (receiver lit) ⟨"len",20,23⟩ []) ⟨0,25⟩
+    for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
+      let initial := {bound with within := some "caller", inMono, synthetic}
+      let .ok (none,probed) := (Check.actionCallAt 46 root).run initial
+        | throw <| IO.userError "collection did not take the negative action probe"
+      let .ok (_,done) := (Check.exprAt 46 root none).run probed
+        | throw <| IO.userError "collection failed on the second visit"
+      let scan := fun st => visit 32 (cx st) 64 (.value root)
+      let .ok () := scan done | throw <| IO.userError "recorded collection was refused"
+      let mark := fun (st : Check.St) (sp : Span) =>
+        {st with monoClash := st.monoClash.insert ("caller",0,sp.lo,sp.hi)}
+      let mut later := done
+      for (e,t) in ((lit,ty) :: items).reverse do
+        for st in [probed,done] do
+          unless BodyLimits.typed (cx st) e.sp == some t do
+            throw <| IO.userError s!"wrong collection recording at {e.sp.lo}"
+        if let .path p := e.k then replayRead probed root (Check.pathText p) e.sp
+        if (e.k matches .set []) || (e.k matches .seq []) then
+          let lost := {done with
+            monoTy := done.monoTy.erase ("caller",0,e.sp.lo,e.sp.hi)
+            tyAt := done.tyAt.erase (0,e.sp.lo,e.sp.hi)}
+          let .error ⟨.missingRecord,0,"caller",pos,_⟩ := scan lost
+            | throw <| IO.userError "scanner skipped a missing empty literal type"
+          unless pos == e.sp do throw <| IO.userError "wrong missing empty literal span"
+        -- Keep all later conflicts, so each column must precede the next.
+        later := mark later e.sp
+        let .error ⟨.limit .siteConflict,0,"caller",pos,_⟩ := scan later
+          | throw <| IO.userError s!"missed conflicting collection slot at {e.sp.lo}"
+        unless pos == e.sp do throw <| IO.userError "collection conflict order changed"
+  let rows := [(key,value),(key',value')]
+  let cols := [(key,Check.Ty.bool),(value,.seq .int),(key',.bool),(value',.seq .int)]
+  let nested := [empty,seed,tail]
+  let sites := nested.map fun e => (e,Check.Ty.set .bool)
+  for wrap in [direct,index,equal] do
+    check (.map rows) (.map .bool (.seq .int)) cols wrap
+    check (.tuple (cols.map Prod.fst)) (.tuple (cols.map Prod.snd)) cols wrap
+    check (.set nested) (.set (.set .bool)) sites wrap
+    check (.seq nested) (.seq (.set .bool)) sites wrap
+  for wrap in [index,equal] do
+    check (.seq []) (.seq .int) [] wrap
+    check (.set []) (.set .bool) [] wrap
+    check (.set []) (.map .bool .int) [] wrap
+  IO.println "Checked repeated collection inference, empty literals and key-before-value map order"
+
 #eval show IO Unit from do
   let .ok (_,a) := (Check.bind "i" .int).run emptyContext.st
     | throw <| IO.userError "failed to bind range endpoint"
@@ -2734,20 +3007,88 @@ end Bindings
     ``PathVisit.Form.note,
     ``PathVisit.Note.selected,
     ``PathVisit.Issue.impossible,
+    ``ValueRun.progressOwner,
+    ``StatementSlot.ReplayRegion.atValue,
     ``StatementSlot.ReplayRegion.path,
-    ``StatementSlot.TwiceAt.pathRemaining,
-    ``StatementSlot.TwiceAt.pathChild,
+    ``StatementSlot.Replayed.pathRemaining,
+    ``StatementSlot.Replayed.pathChild,
     ``Operand.indexExpected,
     ``StatementSlot.checkedBody,
     ``Operand.Single.enclose,
     ``Operand.Single.child,
-    ``StatementSlot.TwiceAt.single,
-    ``StatementSlot.TwiceAt.singlePath,
-    ``StatementSlot.TwiceAt.index,
-    ``StatementSlot.TwiceAt.indexPath,
+    ``StatementSlot.Replayed.single,
+    ``StatementSlot.Replayed.singlePath,
+    ``StatementSlot.Replayed.index,
+    ``StatementSlot.Replayed.indexPath,
     ``StatementSlot.ReplaySlot.field,
-    ``StatementSlot.TwiceAt.field,
-    ``StatementSlot.TwiceAt.fieldPath,
+    ``StatementSlot.Replayed.field,
+    ``StatementSlot.Replayed.fieldPath,
+    ``Operand.Direct.defaultRun,
+    ``Operand.wantBool,
+    ``Operand.wantScalar,
+    ``Operand.Chain.peel,
+    ``Operand.Chain.first,
+    ``Operand.Chain.checked,
+    ``StatementSlot.ReplaySlot.atValue,
+    ``StatementSlot.Clash.later,
+    ``StatementSlot.Slice.trans,
+    ``StatementSlot.Slice.before,
+    ``StatementSlot.Slice.after,
+    ``StatementSlot.Slice.finish,
+    ``StatementSlot.Slice.sibling,
+    ``StatementSlot.Slice.reverse,
+    ``StatementSlot.ReplayRegion.slice,
+    ``StatementSlot.Piece.full,
+    ``StatementSlot.Piece.inner,
+    ``StatementSlot.Piece.under,
+    ``StatementSlot.Piece.before,
+    ``StatementSlot.Piece.after,
+    ``StatementSlot.Pieces.before,
+    ``StatementSlot.Pieces.context,
+    ``StatementSlot.Pieces.reversed,
+    ``StatementSlot.Pieces.sibling,
+    ``StatementSlot.Pieces.pair,
+    ``StatementSlot.Pieces.ordinary,
+    ``StatementSlot.Position.descend,
+    ``StatementSlot.Spine.visits,
+    ``StatementSlot.Spine.logical,
+    ``StatementSlot.Spine.arithmetic,
+    ``StatementSlot.Spine.top,
+    ``StatementSlot.Spine.pieces,
+    ``StatementSlot.Pieces.peel,
+    ``StatementSlot.Position.typed,
+    ``StatementSlot.TwiceAt.replayed,
+    ``StatementSlot.Replayed.onPath,
+    ``StatementSlot.CheckedPiece.value,
+    ``StatementSlot.Replayed.child,
+    ``StatementSlot.CheckedPiece.binary,
+    ``StatementSlot.Replayed.binaryPath,
+    ``Operand.Elements.isolate,
+    ``Operand.Same.Search.indices,
+    ``Operand.Same.Search.region,
+    ``Operand.Same.ordered,
+    ``StatementSlot.Slice.item,
+    ``StatementSlot.Piece.item,
+    ``StatementSlot.searchFrame,
+    ``StatementSlot.Piece.same,
+    ``StatementSlot.CheckedPiece.setItem,
+    ``StatementSlot.Pieces.literalMember,
+    ``StatementSlot.Pieces.membership,
+    ``StatementSlot.Replayed.membership,
+    ``StatementSlot.Replayed.range,
+    ``StatementSlot.Replayed.rangePath,
+    ``StatementSlot.Replayed.memberPath,
+    ``StatementSlot.Replayed.operator,
+    ``Operand.Same.setRun,
+    ``Operand.Same.seqRun,
+    ``Operand.Tuple.order,
+    ``Operand.Map.order,
+    ``CollectionLiteral.Entry.position,
+    ``StatementSlot.Replayed.atSite,
+    ``StatementSlot.Replayed.atFrontier,
+    ``StatementSlot.CheckedPiece.item,
+    ``StatementSlot.Replayed.item,
+    ``StatementSlot.Replayed.collectionPath,
     ``StatementSlot.Remaining.methodPath,
     ``StatementSlot.negative,
     ``StatementSlot.Checked.stepLet,
@@ -2931,6 +3272,7 @@ end Bindings
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``PathVisit.Edge.constantChild, ``ValueRecording.constantDescent,
     ``Requirements.CallTarget.trace, ``Requirements.CallTarget.descend,
+    ``StatementSlot.Replayed.throughConstants,
     ``ValueRecording.throughReturns,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,

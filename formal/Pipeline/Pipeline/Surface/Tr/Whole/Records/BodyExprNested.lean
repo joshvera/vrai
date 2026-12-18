@@ -64,7 +64,7 @@ theorem Nested.here (run : (Check.exprAt d e w).run b = .ok (v,u)) :
   have snap := atExpression h ⟨rfl,rfl⟩ rfl rfl room (fun r => (expectedResult r).1) run
   exact ⟨snap,snap,(((Pass.step d).exprAt e w).run (b := true) run).record.trans active⟩
 
-private theorem encloseEither (full : Bool) {kind : ExprKind} {sites : Nat → Collect}
+theorem encloseEither (full : Bool) {kind : ExprKind} {sites : Nat → Collect}
     (quiet : ∀ {i s a}, (Check.actionCallAt i (.mk kind sp)).run s = .ok (none,a) → a = s)
     (walk : ∀ n, sitesOf (n+1) (.expr (.mk kind sp)) =
       (add .expression sp >>= fun _ => sites n))
@@ -124,9 +124,11 @@ theorem Nested.component {i isp} (p : Nested d b e none x u) :
   obtain ⟨_,_,run,_⟩ := componentRun body
   exact p.keep h active room run
 
-theorem Nested.field {f} (p : Nested d b e none x u) :
-    Nested (d+3) b (.mk (.field e f) sp) w x u := by
-  apply enclose (sites := fun n => sitesOf n (.expr e) >>= fun _ => add .resolution f.span)
+theorem During.field (full : Bool) {f} (p : Nested d b e none x u) :
+    During b (.mk (.field e f) sp)
+      (if full then Check.exprAt (d+3) (.mk (.field e f) sp) w
+       else Check.exprInnerAt (d+2) (.mk (.field e f) sp) w) x u := by
+  apply encloseEither full (sites := fun n => sitesOf n (.expr e) >>= fun _ => add .resolution f.span)
     (by noAction) (fun _ => rfl) (fun n => Cost.seq (p.cost n) growsAdd)
   intro n m y a h active room body
   obtain ⟨_,_,_,_,run,_,_,last⟩ := fieldRun body
@@ -134,6 +136,10 @@ theorem Nested.field {f} (p : Nested d b e none x u) :
   cases last with
   | stored _ _ eq => exact ⟨eq.symm ▸ saved,recorded⟩
   | derived _ _ write => exact ⟨(Safe.noteRes _ _ (by trivial) saved write).1,recorded⟩
+
+theorem Nested.field {f} (p : Nested d b e none x u) :
+    Nested (d+3) b (.mk (.field e f) sp) w x u :=
+  During.field true p
 
 theorem unaryEnd {op} (visit : op = UnaryOp.neg → ∀ i, e.k ≠ .int i)
     (body : (Check.exprBodyAt (d+1) (.mk (.unary op e) sp) w).run b = .ok (v,z)) :
@@ -520,6 +526,87 @@ theorem Nested.sibling (kind : UsesPair op l w) (order : LeftFirst b l r)
     Nested (d+8) b (.mk (.binary op l r) sp) w r u :=
   During.sibling true kind order lhs inner (.here inner)
 
+private theorem typedNext {p q} (input : Good k r) (h : State k b)
+    (run : (TypedOp.next op d w v r).run b = .ok ((p,q),a)) :
+    State k a := by
+  unfold TypedOp.next at run
+  split at run
+  · obtain ⟨_,_,right,done⟩ := bindRun run
+    cases done
+    exact ((Slots.step d).exprAt _ _ input h right).1
+  · exact ((Slots.step d).pairRhsAt _ _ input h run).1
+
+/-- The first step reads two source expressions. Later steps read
+only the right operand and combine it with the accumulator. -/
+private theorem typedChildren (tree : TypedOp.Spine op d w b e v z)
+    (good : Good k e.k) (h : State k b) : State k z := by
+  induction tree with
+  | start _ pair combine =>
+    obtain ⟨left,right⟩ := good.takeExprKind_binary
+    refine ((Slots.step d).binaryValuesAt _ _ _ _ ?_ combine).1
+    unfold TypedOp.first at pair
+    split at pair
+    · obtain ⟨_,_,first,rest⟩ := bindRun pair
+      obtain ⟨_,_,second,done⟩ := bindRun rest
+      cases done
+      exact ((Slots.step d).exprAt _ _ right ((Slots.step d).exprAt _ _ left h first).1 second).1
+    · exact ((Slots.step d).pairAt _ _ left right h pair).1
+  | extend prev pair combine ih =>
+    obtain ⟨left,right⟩ := good.takeExprKind_binary
+    exact ((Slots.step d).binaryValuesAt _ _ _ _ (typedNext right (ih left.ofExpr) pair) combine).1
+
+theorem ArithPrefix.typed {m} (p : ArithPrefix op x e)
+    (tree : TypedOp.Spine op d w b e v z)
+    (room : Room x.sp (sitesOf n (.expr e)) 1)
+    (h : State (focus m x.sp) b) : State (focus m x.sp) z := by
+  induction p generalizing n v z with
+  | here _ =>
+    obtain ⟨l,r,sp,rfl⟩ : ∃ l r sp, x = .mk (.binary op l r) sp := by
+      cases tree <;> exact ⟨_,_,_,rfl⟩
+    have kids : Good (focus m sp) l ∧ Good (focus m sp) r := children room rfl
+    exact typedChildren tree kids h
+  | @left l r sp prev ih =>
+    cases n with
+    | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+    | succ n =>
+      change Room _ (add .expression sp >>= fun _ => both l r n) 1 at room
+      have rest := (room.split growsAdd (Cost.seq (prev.cost n) growsVisit)).2
+      obtain ⟨left,right⟩ := Room.split rest (prev.cost n) growsVisit
+      cases tree with
+      | start atomic => exact False.elim (atomic prev.same)
+      | extend tree pair combine =>
+        have input : Good (focus m x.sp) r := child.expr fun _ => right.none growsVisit
+        exact ((Slots.step d).binaryValuesAt _ _ _ _
+          (typedNext input (ih tree left) pair) combine).1
+
+/-- At the actual parent, the left operand is a typed prefix, so
+the checker must extend a fold. Its last right operand can use a
+collection hint or the sibling path. Neither stamps the prefix. -/
+theorem During.typed {x} (full : Bool) (kind : TypedOp op)
+    (p : ArithPrefix op x l) :
+    During b (.mk (.binary op l r) sp)
+      (if full then Check.exprAt (d+5) (.mk (.binary op l r) sp) w
+       else Check.exprInnerAt (d+4) (.mk (.binary op l r) sp) w) x b := by
+  apply encloseEither full (sites := both l r) (by noAction)
+    (fun _ => rfl) (fun n => Cost.seq (p.cost n) growsVisit)
+  intro n m y a h active room body
+  obtain ⟨left,right⟩ := Room.split room (p.cost n) growsVisit
+  obtain ⟨i,depth,tree⟩ := TypedOp.recover kind body
+  cases depth
+  cases tree with
+  | start atomic => exact False.elim (atomic p.same)
+  | extend tree pair combine =>
+    have input : Good (focus m x.sp) r := child.expr fun _ => right.none growsVisit
+    have prior := typedNext input (p.typed tree left h) pair
+    have saved := ((Slots.step d).binaryValuesAt _ _ _ _ prior combine).1
+    have empty : (focus m x.sp).key.value b = none := by
+      have read := h.stored
+      simp only [focus,Address.stored,Address.value] at read ⊢
+      cases eq : m.owner <;> rw [eq] at read <;> first | exact read | exact read.1
+    unfold Snapshot
+    rw [save,empty]
+    exact ⟨saved,h,active⟩
+
 private theorem spineSame (tree : TypedOp.Spine op d w b l v a) : sameLeft op l = true := by
   cases tree <;> simp [sameLeft,Expr.k] <;> cases op <;> rfl
 
@@ -596,7 +683,7 @@ theorem Nested.typedSibling {i} (kind : TypedOp op)
     Nested (i+5) b (.mk (.binary op l r) sp) w r u :=
   During.typedSibling true kind prev inner (.here inner)
 
-private theorem onLeft {kind : ExprKind}
+private theorem onLeft (full : Bool) {kind : ExprKind}
     (quiet : ∀ {i s a}, (Check.actionCallAt i (.mk kind sp)).run s = .ok (none,a) → a = s)
     (walk : ∀ n, sitesOf (n+1) (.expr (.mk kind sp)) =
       (add .expression sp >>= fun _ => both l r n))
@@ -604,8 +691,10 @@ private theorem onLeft {kind : ExprKind}
     (children : ∀ {v z}, (Check.exprBodyAt (d+1) (.mk kind sp) w).run b = .ok (v,z) →
       ∃ a y q h, (Check.exprAt d l t).run b = .ok (y,a) ∧
         (Check.exprAt d r q).run a = .ok (h,z)) :
-    Nested (d+3) b (.mk kind sp) w x u := by
-  apply enclose quiet walk (fun n => Cost.seq (p.cost n) growsVisit)
+    During b (.mk kind sp)
+      (if full then Check.exprAt (d+3) (.mk kind sp) w
+       else Check.exprInnerAt (d+2) (.mk kind sp) w) x u := by
+  apply encloseEither full quiet walk (fun n => Cost.seq (p.cost n) growsVisit)
   intro n m y z h active room body
   obtain ⟨_,_,_,_,first,last⟩ := children body
   obtain ⟨left,right⟩ := Room.split room (p.cost n) growsVisit
@@ -613,7 +702,7 @@ private theorem onLeft {kind : ExprKind}
   exact ⟨((Slots.step d).exprAt _ _ (by exact child.expr (d := n) fun _ => right.none growsVisit) saved last).1,
     recorded⟩
 
-private theorem onRight {kind : ExprKind}
+private theorem onRight (full : Bool) {kind : ExprKind}
     (quiet : ∀ {i s a}, (Check.actionCallAt i (.mk kind sp)).run s = .ok (none,a) → a = s)
     (walk : ∀ n, sitesOf (n+1) (.expr (.mk kind sp)) =
       (add .expression sp >>= fun _ => both l r n))
@@ -621,8 +710,10 @@ private theorem onRight {kind : ExprKind}
     (children : ∀ {v z}, (Check.exprBodyAt (d+1) (.mk kind sp) w).run b = .ok (v,z) →
       ∃ q y h, (Check.exprAt d l q).run b = .ok (y,a) ∧
         (Check.exprAt d r t).run a = .ok (h,z)) :
-    Nested (d+3) b (.mk kind sp) w x u := by
-  apply enclose quiet walk (fun n => Cost.seq growsVisit (p.cost n))
+    During b (.mk kind sp)
+      (if full then Check.exprAt (d+3) (.mk kind sp) w
+       else Check.exprInnerAt (d+2) (.mk kind sp) w) x u := by
+  apply encloseEither full quiet walk (fun n => Cost.seq growsVisit (p.cost n))
   intro n m y z h active room body
   obtain ⟨_,_,_,first,last⟩ := children body
   obtain ⟨left,right⟩ := Room.split room growsVisit (p.cost n)
@@ -630,23 +721,36 @@ private theorem onRight {kind : ExprKind}
   have flag := (((Pass.step d).exprAt _ _).run (b := true) first).record.trans active
   exact p.keep prior flag right last
 
-theorem Nested.indexed (p : Nested d b l none x u) :
-    Nested (d+3) b (.mk (.index l r) sp) w x u := by
-  apply onLeft (r := r) (by noAction) (fun _ => rfl) p
+theorem During.indexed (full : Bool) (p : Nested d b l none x u) :
+    During b (.mk (.index l r) sp)
+      (if full then Check.exprAt (d+3) (.mk (.index l r) sp) w
+       else Check.exprInnerAt (d+2) (.mk (.index l r) sp) w) x u := by
+  apply onLeft full (r := r) (by noAction) (fun _ => rfl) p
   intro v z body
   obtain ⟨_,_,_,_,first,_,last⟩ := indexRun body
   exact ⟨_,_,_,_,first,last⟩
 
-theorem Nested.indexKey {k ty} (p : Nested d a r (some k) x u)
+theorem Nested.indexed (p : Nested d b l none x u) :
+    Nested (d+3) b (.mk (.index l r) sp) w x u :=
+  During.indexed true p
+
+theorem During.indexKey (full : Bool) {k ty} (p : Nested d a r (some k) x u)
     (base : (Check.exprAt d l none).run b = .ok (v,a)) (dom : Domain ty v.ty k) :
-    Nested (d+3) b (.mk (.index l r) sp) w x u := by
-  apply onRight (l := l) (by noAction) (fun _ => rfl) p
+    During b (.mk (.index l r) sp)
+      (if full then Check.exprAt (d+3) (.mk (.index l r) sp) w
+       else Check.exprInnerAt (d+2) (.mk (.index l r) sp) w) x u := by
+  apply onRight full (l := l) (by noAction) (fun _ => rfl) p
   intro y z body
   obtain ⟨_,_,_,_,first,domain,last⟩ := indexRun body
   rw [base] at first
   cases first
   generalize v.ty = baseTy at dom domain
   cases dom <;> cases domain <;> exact ⟨_,_,_,base,last⟩
+
+theorem Nested.indexKey {k ty} (p : Nested d a r (some k) x u)
+    (base : (Check.exprAt d l none).run b = .ok (v,a)) (dom : Domain ty v.ty k) :
+    Nested (d+3) b (.mk (.index l r) sp) w x u :=
+  During.indexKey true p base dom
 
 section
 variable {before after : St} {want : Option Check.Ty}
@@ -669,21 +773,29 @@ theorem intervalRun {lo hi : SExpr} {inclusive : Bool}
 
 end
 
-theorem Nested.endpoint {incl} (p : Nested d a e (some .int) x u)
+theorem During.endpoint (full : Bool) {incl} (p : Nested d a e (some .int) x u)
     (pos : (e = l ∧ a = b) ∨
       (e = r ∧ ∃ y, (Check.exprAt d l (some .int)).run b = .ok (y,a))) :
-    Nested (d+3) b (.mk (.range l r incl) sp) w x u := by
+    During b (.mk (.range l r incl) sp)
+      (if full then Check.exprAt (d+3) (.mk (.range l r incl) sp) w
+       else Check.exprInnerAt (d+2) (.mk (.range l r incl) sp) w) x u := by
   rcases pos with ⟨rfl,rfl⟩ | ⟨rfl,_,base⟩
-  · apply onLeft (r := r) (by noAction) (fun _ => rfl) p
+  · apply onLeft full (r := r) (by noAction) (fun _ => rfl) p
     intro v z body
     obtain ⟨_,_,_,_,first,last⟩ := intervalRun body
     exact ⟨_,_,_,_,first,last⟩
-  · apply onRight (l := l) (by noAction) (fun _ => rfl) p
+  · apply onRight full (l := l) (by noAction) (fun _ => rfl) p
     intro v z body
     obtain ⟨_,_,_,_,first,last⟩ := intervalRun body
     rw [base] at first
     cases first
     exact ⟨_,_,_,base,last⟩
+
+theorem Nested.endpoint {incl} (p : Nested d a e (some .int) x u)
+    (pos : (e = l ∧ a = b) ∨
+      (e = r ∧ ∃ y, (Check.exprAt d l (some .int)).run b = .ok (y,a))) :
+    Nested (d+3) b (.mk (.range l r incl) sp) w x u :=
+  During.endpoint true p pos
 
 private def tupleSites (n : Nat) (xs : List SExpr) : Collect :=
   xs.forM fun e => sitesOf n (.expr e)
@@ -724,12 +836,19 @@ private theorem elementKeep {xs ws i j vs m} (pos : Element d b xs ws i a e t j)
       exact ih p rest ((Slots.step d).exprAt _ _ (by exact child.expr (d := n) fun _ => one.none growsVisit) h run).1
         ((((Pass.step d).exprAt _ _).run (b := true) run).record.trans active) more
 
-theorem Nested.item {xs i j} (p : Nested d a e t x u)
+theorem During.item (full : Bool) {xs i j} (p : Nested d a e t x u)
     (pos : Element d b xs (tupleWants xs w) i a e t j) :
-    Nested (d+3) b (.mk (.tuple xs) sp) w x u := by
-  apply enclose (sites := fun n => tupleSites n xs) (by noAction) (fun _ => rfl) (elementCost pos p)
+    During b (.mk (.tuple xs) sp)
+      (if full then Check.exprAt (d+3) (.mk (.tuple xs) sp) w
+       else Check.exprInnerAt (d+2) (.mk (.tuple xs) sp) w) x u := by
+  apply encloseEither full (sites := fun n => tupleSites n xs) (by noAction) (fun _ => rfl) (elementCost pos p)
   intro n m y z h active room body
   obtain ⟨_,items,_⟩ := tupleRun body
   exact elementKeep pos p items h active room
+
+theorem Nested.item {xs i j} (p : Nested d a e t x u)
+    (pos : Element d b xs (tupleWants xs w) i a e t j) :
+    Nested (d+3) b (.mk (.tuple xs) sp) w x u :=
+  During.item true p pos
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

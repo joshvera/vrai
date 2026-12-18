@@ -4,6 +4,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprEnclosed
 import Pipeline.Surface.Tr.Whole.Records.BodyExprNested
 import Pipeline.Surface.Tr.Whole.Records.BodyExprActionSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
+import Pipeline.Surface.Tr.Whole.Records.BodyExprCoverage
 import Lean.Util.CollectAxioms
 import SpockIR.Eval
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
@@ -408,6 +409,21 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Ordinary.Below.typedChain, ``Ordinary.binaryOperands,
     ``Ordinary.conditionalOperands, ``Ordinary.intrinsic, ``Ordinary.absentFallback,
     ``Ordinary.flatRecordings,
+    ``VisitPath.typedParent,
+    ``ArithPrefix.typed, ``During.typed, ``VisitSites.typed,
+    ``Ordinary.typedRecordings,
+    ``encloseEither, ``During.single, ``Enclosed.anchored,
+    ``Anchored.site, ``Anchored.descend, ``Anchored.single,
+    ``Anchored.inner, ``Anchored.bitProbe, ``Anchored.sibling,
+    ``Anchored.typedSibling,
+    ``VisitSites.ofGaps, ``VisitGap.single, ``VisitGap.component,
+    ``VisitGap.negated, ``VisitGap.minus,
+    ``During.field, ``Anchored.field, ``During.indexed,
+    ``Anchored.indexed, ``During.indexKey, ``Anchored.indexKey,
+    ``During.endpoint, ``Anchored.endpoint, ``During.item,
+    ``Anchored.item,
+    ``VisitGap.noDirect,
+    ``MemberOrder.rangeInput, ``Anchored.memberBound,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

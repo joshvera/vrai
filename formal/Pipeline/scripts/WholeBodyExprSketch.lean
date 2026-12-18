@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
+import Pipeline.Surface.Tr.Whole.Records.BodyExprCoverage
 
 /-! Ungated expression induction sketch for F0019, #440. Each placeholder
 names a remaining obligation. The gate checks the completed rules in
@@ -36,9 +37,11 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   have rawLayout := (reached.finish.layout st Front.layDepth).symm.trans reached.layout
   have sites : ∀ scope, VisitSites rs scope := by
     intro scope
-    apply VisitSites.ofNested
-    intro i start x hint fuel path nested outside child post slot
-    sorry -- [typeHistory] lift nested inner checks through remaining parents and flattened prefixes
+    apply VisitSites.ofGaps
+    intro cx i start x hint fuel path gap
+    by_cases direct : DirectParent rs cx (i+2) start x hint
+    · exact gap.noDirect direct
+    sorry -- [typeHistory] exclude first gaps outside the direct parents, including flattened prefixes
   have histories : ∀ scope, TypeHistory rs scope := fun scope =>
     VisitSites.history (sites scope) reached.selected reached.scan
   have history : TypeHistory rs c := histories c
@@ -51,8 +54,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       sorry -- [effectiveMeet] coercion write provenance, destination layout and marked re-entry
     exact inputs.ready reached.path.unmet reached.site read want
   obtain ⟨clean,flat⟩ := Ordinary.flatRecordings reached.selected (sites c) reached.finalState
-  have flatTyped : FlatTyped rs c := by
-    sorry -- [typedPrefixRecording] no effective meet or bit-vector read at a skipped typed prefix
+  have flatTyped : FlatTyped rs c := Ordinary.typedRecordings reached.selected (sites c) reached.finalState
   have writes : PathRecording rs c := by
     sorry -- [pathRecorded] terminal slot and final read agree, with no instance conflict
   have ctors : CtorRecording rs c := by

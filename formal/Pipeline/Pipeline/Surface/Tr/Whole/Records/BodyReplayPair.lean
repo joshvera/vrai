@@ -100,14 +100,13 @@ theorem ReplayRegion.split (reg : ReplayRegion c b u a z e) (pair : Pair l r e)
   obtain ⟨both,proper⟩ := site.right pair lo lo'
   exact reg.keep (both.wrap proper first firstBody second secondBody)
 
-theorem checkedBody (run : (Check.exprAt d e w).run b = .ok (v,u)) :
+theorem checkedBody (run : ValueRun d b e w u) :
     ∃ m raw h, ValueRun (m+1) b e w u ∧
       (Check.exprBodyAt (m+1) e w).run b = .ok (raw,h) ∧ Pass.During h u := by
-  obtain ⟨m,full⟩ := ValueRun.full run
-  obtain ⟨_,_,body,later⟩ := full.body
-  cases m with
+  obtain ⟨_,_,body,later⟩ := run.body
+  cases d with
   | zero => rw [Check.exprBodyAt] at body; contradiction
-  | succ => exact ⟨_,_,_,full,body,later⟩
+  | succ => exact ⟨_,_,_,run,body,later⟩
 
 private theorem rangeRun {closed} (run : (Check.exprAt d (.mk (.range l r closed) s) w).run b =
     .ok (v,u)) :
@@ -115,7 +114,8 @@ private theorem rangeRun {closed} (run : (Check.exprAt d (.mk (.range l r closed
       (Check.exprBodyAt (n+1) (.mk (.range l r closed) s) w).run b = .ok (raw,h) ∧
       (Check.exprAt n l (some .int)).run b = .ok (lo,m) ∧
       (Check.exprAt n r (some .int)).run m = .ok (hi,h) := by
-  obtain ⟨_,_,_,value,body,_⟩ := checkedBody run
+  obtain ⟨_,full⟩ := ValueRun.full run
+  obtain ⟨_,_,_,value,body,_⟩ := checkedBody full
   have check := body
   rw [Check.exprBodyAt.eq_def] at check
   simp only [Expr.k] at check
@@ -128,7 +128,7 @@ private theorem rangeRun {closed} (run : (Check.exprAt d (.mk (.range l r closed
 run twice. The upper endpoint inherits the mode after the second lower. -/
 theorem TwiceAt.endpoints {closed} (twice : TwiceAt c (.mk (.range l r closed) s) w w') :
     TwiceAt c l (some .int) (some .int) ∧ TwiceAt c r (some .int) (some .int) := by
-  obtain ⟨_,_,_,_,_,_,_,_,one,two,reg⟩ := twice
+  obtain ⟨_,_,_,_,_,_,_,_,one,two,_,_,reg⟩ := twice
   obtain ⟨_,_,_,_,_,_,first,body,lo,hi⟩ := rangeRun one
   obtain ⟨_,_,_,_,_,_,second,body',lo',hi'⟩ := rangeRun two
   have good : ∀ a : St, Index.Good (Index.extent a) (some Check.Ty.int) :=
@@ -136,7 +136,7 @@ theorem TwiceAt.endpoints {closed} (twice : TwiceAt c (.mk (.range l r closed) s
   obtain ⟨left,right⟩ := reg.split .range first body second body'
     (interval lo (good _)) (interval hi (good _)) (interval lo' (good _)) (interval hi' (good _))
     (PathVisit.exprOwner lo) (PathVisit.exprOwner lo')
-  exact ⟨⟨_,_,_,_,_,_,_,_,lo,lo',left⟩,⟨_,_,_,_,_,_,_,_,hi,hi',right⟩⟩
+  exact ⟨⟨_,_,_,_,_,_,_,_,lo,lo',good _,good _,left⟩,⟨_,_,_,_,_,_,_,_,hi,hi',good _,good _,right⟩⟩
 
 theorem TwiceAt.onPath {source n} (twice : TwiceAt c x w w')
     (path : ChildPath i source (d+1) (.job c n (.value x))) :
@@ -144,7 +144,7 @@ theorem TwiceAt.onPath {source n} (twice : TwiceAt c x w w')
       ∃ j a v z ty, (Check.exprAt j x w').run a = .ok (v,z) ∧ a.cur = c.unit ∧
         Pass.During z c.st ∧ Saved c z x.sp ∧ BodyLimits.typed c x.sp = some ty ∧
         Check.compatible ty v.ty = true ∧ (w' = none → ty = v.ty) := by
-  obtain ⟨_,_,_,_,_,_,_,_,first,second,reg⟩ := twice
+  obtain ⟨_,_,_,_,_,_,_,_,first,second,_,_,reg⟩ := twice
   rcases reg.root first second with ⟨saved,_,hit,compatible⟩ | clash
   · exact .inr ⟨_,_,_,_,_,second,reg.home,reg.tables,saved,hit,compatible⟩
   exact .inl ⟨_,_,path,.value (.recorded (.instanceClash clash))⟩

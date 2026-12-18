@@ -10,20 +10,20 @@ open BodyLimits (ScanCx)
 open Operand
 
 variable {c : ScanCx} {b u a z h q t : St} {x y r : Expr} {s : Span} {f : Ident}
-  {w w' : Option Check.Ty} {i j n : Nat} {leaf : Child} {err : BodyLimits.Problem}
+  {i j n : Nat} {leaf : Child} {err : BodyLimits.Problem}
 
 variable {kind : ExprKind}
 
 /-- The two parent visits may use different expected types. Projection
 and unary operands are inferred without an expectation on both passes. -/
-theorem TwiceAt.single (twice : TwiceAt c (.mk kind s) w w') (form : Single kind x)
+theorem Replayed.single (twice : Replayed c (.mk kind s)) (form : Single kind x)
     (scan : ∀ a, kind ≠ .unary .neg (.mk (.int a) x.sp)) : TwiceAt c x none none := by
-  obtain ⟨_,_,_,_,_,_,_,_,one,two,reg⟩ := twice
+  obtain ⟨_,_,_,_,_,_,_,_,one,two,_,_,reg⟩ := twice
   obtain ⟨_,_,_,first,body,post⟩ := checkedBody one
   obtain ⟨_,_,_,second,body',post'⟩ := checkedBody two
   obtain ⟨_,left⟩ := form.visit scan body
   obtain ⟨_,right⟩ := form.visit scan body'
-  refine ⟨_,_,_,_,_,_,_,_,left,right,reg.registry,reg.ready,reg.priorValid,reg.valid,
+  refine ⟨_,_,_,_,_,_,_,_,left,right,Index.Good.none,Index.Good.none,reg.registry,reg.ready,reg.priorValid,reg.valid,
     reg.home,reg.owner,post.trans reg.between,reg.sameUnit,reg.sameFlag,reg.sameOwner,
     post'.trans reg.tables,?_⟩
   intro y t slot
@@ -33,15 +33,15 @@ theorem TwiceAt.single (twice : TwiceAt c (.mk kind s) w w') (form : Single kind
   intro mode m k start active room
   exact slot.protect start active (child m room)
 
-theorem TwiceAt.singlePath (twice : TwiceAt c (.mk kind s) w w') (form : Single kind x)
+theorem Replayed.singlePath (twice : Replayed c (.mk kind s)) (form : Single kind x)
     (path : ChildPath i (.job c n (.value (.mk kind s))) j leaf) (gap : Frontier err j leaf) :
     TwiceAt c x none none ∧ ∃ k fuel, i = k+1 ∧ ChildPath k (.job c fuel (.value x)) j leaf := by
   obtain ⟨scan,rest⟩ := form.child path gap
   exact ⟨twice.single form scan,rest⟩
 
-theorem TwiceAt.index (twice : TwiceAt c (.mk (.index x r) s) w w') :
+theorem Replayed.index (twice : Replayed c (.mk (.index x r) s)) :
     TwiceAt c x none none ∧ ∃ k k', TwiceAt c r (some k) (some k') := by
-  obtain ⟨_,_,_,_,_,_,_,_,one,two,reg⟩ := twice
+  obtain ⟨_,_,_,_,_,_,_,_,one,two,_,_,reg⟩ := twice
   obtain ⟨_,_,_,first,body,_⟩ := checkedBody one
   obtain ⟨_,_,_,second,body',_⟩ := checkedBody two
   obtain ⟨_,_,_,_,base,dom,key⟩ := BodyExpr.indexRun body
@@ -50,9 +50,10 @@ theorem TwiceAt.index (twice : TwiceAt c (.mk (.index x r) s) w w') :
     (interval base Index.Good.none) (interval key (indexExpected reg.priorValid base dom))
     (interval base' Index.Good.none) (interval key' (indexExpected reg.valid base' dom'))
     (PathVisit.exprOwner base) (PathVisit.exprOwner base')
-  exact ⟨⟨_,_,_,_,_,_,_,_,base,base',left⟩,_,_,_,_,_,_,_,_,_,_,key,key',right⟩
+  exact ⟨⟨_,_,_,_,_,_,_,_,base,base',Index.Good.none,Index.Good.none,left⟩,_,_,_,_,_,_,_,_,_,_,key,key',
+    indexExpected reg.priorValid base dom,indexExpected reg.valid base' dom',right⟩
 
-theorem TwiceAt.indexPath (twice : TwiceAt c (.mk (.index x r) s) w w')
+theorem Replayed.indexPath (twice : Replayed c (.mk (.index x r) s))
     (path : ChildPath i (.job c n (.value (.mk (.index x r) s))) j leaf)
     (gap : Frontier err j leaf) :
     ∃ k, i = k+1 ∧ ((TwiceAt c x none none ∧ ∃ m, ChildPath k (.job c m (.value x)) j leaf) ∨
@@ -100,21 +101,21 @@ theorem ReplaySlot.field (slot : ReplaySlot b u a z x y t)
       change (pin y.sp :: before).count (pin y.sp) = _ at apart
       simp at apart
 
-theorem TwiceAt.field (twice : TwiceAt c (.mk (.field x f) s) w w') :
+theorem Replayed.field (twice : Replayed c (.mk (.field x f) s)) :
     TwiceAt c x none none := by
-  obtain ⟨_,_,_,_,_,_,_,_,one,two,reg⟩ := twice
+  obtain ⟨_,_,_,_,_,_,_,_,one,two,_,_,reg⟩ := twice
   obtain ⟨_,_,_,first,body,post⟩ := checkedBody one
   obtain ⟨_,_,_,second,body',post'⟩ := checkedBody two
   obtain ⟨_,_,recv,after,safe⟩ := FieldVisit.check body
   obtain ⟨_,_,recv',after',safe'⟩ := FieldVisit.check body'
-  refine ⟨_,_,_,_,_,_,_,_,recv,recv',reg.registry,reg.ready,reg.priorValid,reg.valid,
+  refine ⟨_,_,_,_,_,_,_,_,recv,recv',Index.Good.none,Index.Good.none,reg.registry,reg.ready,reg.priorValid,reg.valid,
     reg.home,reg.owner,after.trans (post.trans reg.between),reg.sameUnit,reg.sameFlag,
     reg.sameOwner,after'.trans (post'.trans reg.tables),?_⟩
   intro y t slot
   obtain ⟨both,proper⟩ := slot.field (f := f) (s := s) safe safe' after'
   exact reg.keep (both.wrap proper first body second body')
 
-theorem TwiceAt.fieldPath {k child} (twice : TwiceAt c (.mk (.field x f) s) w w')
+theorem Replayed.fieldPath {k child} (twice : Replayed c (.mk (.field x f) s))
     (edge : ChildEdge i (.job c n (.value (.mk (.field x f) s))) k child)
     (path : ChildPath k child j leaf) (gap : Frontier err j leaf) :
     i = k+1 ∧ (Requirements.CallTarget c.st child ∨
