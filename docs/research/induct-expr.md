@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 116
+# F0019 expression induction, #440 checkpoint 117
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -262,6 +262,18 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 117, range endpoints
+
+`Ordinary.endpoint` uses the actual endpoint run recovered by
+`BodyLayout.endpointWrite`. After the value check, the checker restores
+the surrounding body and interns the bound. Both a fresh entry and
+reuse of an existing key preserve the recording pair.
+
+`Ordinary.supportedDefinitions` composes the declaration and type walks
+with this interval. The remaining inputs are value checks at Int hints
+and generic instantiations below the enclosing depth. There are 22
+open obligations.
 
 ### Checkpoint 116, supported type expressions
 

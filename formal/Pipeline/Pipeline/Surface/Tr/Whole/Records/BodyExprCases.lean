@@ -1,6 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
 import Pipeline.Surface.Tr.Whole.Records.BodyRecords
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingScope
+import Pipeline.Surface.Tr.Whole.Records.BodyLayoutBounds
 
 /-! F0019, #440. Apply the expression and record cases at the checker
 depth of each occurrence. The remaining laws are proof obligations.
@@ -2378,6 +2379,72 @@ theorem typeWalk {r : Address} {n u : Nat} {t : TypeExpr} (ok : Passive pol)
         cases d with
         | zero => rw [Check.typeNamedAt.eq_def]; exact Walks.failure _
         | succ d => exact typeNamed ok (smaller d (by omega))
+
+end
+section
+variable {pol : Policy} {k : Focus}
+
+private theorem internBound {b z : St} {payload name key}
+    (ok : Passive pol) (run : Check.recordBound b payload name = .ok (key,z)) :
+    Carries pol (Active k) b z := by
+  unfold Check.recordBound at run
+  dsimp only at run
+  split at run
+  · contradiction
+  split at run
+  · split at run
+    · cases run; exact .refl _
+    · contradiction
+  · cases run
+    intro pre
+    refine ⟨⟨pre.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,pre.mode⟩,?_⟩
+    exact ok.change (fun s => {s with
+      boundNames := s.boundNames.insert (Check.boundId b payload).key (s.boundInfo name)
+      boundExprs := s.boundExprs.insert (Check.boundId b payload).key payload}) (fun _ => ⟨rfl,rfl,rfl⟩) b
+
+/-- An endpoint value is checked under a fresh constant body. Restoring
+the caller and interning either a fresh or a reused key preserve the
+recording observations at the end of the child check. -/
+theorem endpoint {n : Nat} {e : SExpr} {dec : Bool} (ok : Passive pol)
+    (expr : Walks pol k (Check.exprAt n e (some .int))) :
+    Walks pol k (Check.boundConstAt (n+1) e dec) := by
+  intro b key z run
+  obtain ⟨v,t,name,body,record⟩ := BodyLayout.endpointWrite run
+  refine Carries.trans ?_ (internBound ok record)
+  suffices Walks pol k
+      (Check.withBody (Check.freshBody (.const false)) (Check.exprAt n e (some .int))) from
+    this body
+  unfold Check.withBody
+  apply Walks.read
+  intro _ _
+  apply Walks.bind
+  · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+      (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+  intro _
+  apply Walks.bind
+  · intro s x y call
+    exact expr (Pass.uncatch call (fun _ => ⟨_,rfl⟩))
+  intro _
+  apply Walks.bind
+  · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+      (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+  intro _
+  exact Walks.pure _
+
+theorem supportedDefinitions {r : Address} (ok : Passive pol)
+    (expr : ∀ d, d+1 < checkDepth → ∀ j e, Good (quiet r j) e →
+      Walks pol (quiet r j) (Check.exprAt d e (some .int)))
+    (inst : ∀ d, d < checkDepth → ∀ j key args s, Good (quiet r j) args →
+      Walks pol (quiet r j) (Check.instGenericAt d key args s)) :
+    Walks pol (quiet r) Check.defineTypes := by
+  apply definitions ok
+  intro u t good n depth
+  have le : n ≤ checkDepth := by rcases depth with rfl | rfl <;> omega
+  apply typeWalk ok _ (fun d h => inst d (Nat.lt_of_lt_of_le h le)) good
+  intro d h j e neg input
+  cases d with
+  | zero => rw [Check.boundConstAt.eq_def]; exact Walks.failure _
+  | succ d => exact endpoint ok (expr d (Nat.lt_of_lt_of_le h le) j e input)
 
 end
 end Ordinary
