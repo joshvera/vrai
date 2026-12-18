@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 395
+# F0019 expression induction, #440 checkpoint 396
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 396, finish plain path assignments
+
+`ConstantPath.pathReady` handles the conversion marker and fuel for
+both alias and constructor lookups. `ctorReady` uses the checked empty
+payload and real index, with no extra row premise. The induction now
+uses the existing `PathEnd` judgment and rules out a local in the
+fresh assignment body. `Remaining` excludes every plain path. There
+are 13 named obligations including `constReplay` for other forms.
 
 ### Checkpoint 395, nullary constructor reads at constant visits
 

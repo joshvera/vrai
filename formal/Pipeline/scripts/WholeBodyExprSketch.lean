@@ -54,8 +54,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     apply reached.constantAssignment same found assigned write look rawLayout layout pass
     intro g model h phase sc name row value budget depth mark dest visit home
     intro route state owner declared body cached destination saved pairs source recorded
-    intro regular nonBoolChain nonArithmetic terminal k spent seen
-    sorry -- [constReplay] nullary constructors and remaining non-path assignments
+    intro regular nonBoolChain nonArithmetic other k spent seen
+    sorry -- [constReplay] remaining assignments outside plain paths and proved literal/operator chains
   by_cases plain : c.wantAtRec c.unit s = none
   case neg =>
     obtain ⟨dst,want⟩ := Option.ne_none_iff_exists'.mp plain

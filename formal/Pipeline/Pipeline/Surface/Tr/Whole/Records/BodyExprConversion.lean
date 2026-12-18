@@ -1061,30 +1061,15 @@ theorem ConstantBoolChain.ready {q : BodyLimits.ScanCx} {key item mark j}
 namespace ConstantPath
 open BodyLayout.ConstantRows
 
-/-- After replaying atoms and aliases, a plain assignment path
-can require further translation only at a nullary constructor. -/
-inductive Terminal (b : St) (w : Option Check.Ty) (result : V) (out : St) : SExpr → Prop where
-  | other {x : SExpr} (different : ∀ p s, x ≠ .mk (.path p) s) : Terminal b w result out x
-  | ctor {p : _root_.Surface.Path} {s : Span} {d : Nat} {raw : V} {z a u : St} {i cs}
-      (trace : Trace (d+2) b (.mk (.path p) s) w raw z result out)
-      (pick : (Check.resolveCtorAt d p w).run b = .ok (some (raw.ty,i),a))
-      (decl : (Check.variantCtors raw.ty).run a = .ok (cs,u))
-      (empty : (cs.getD [])[i]!.fields.isEmpty = true)
-      (write : (Check.noteRes p.span (.ctor raw.ty i)).run u = .ok ((),z)) :
-      Terminal b w result out (.mk (.path p) s)
-
+/-- A plain assignment path has a complete checker trace. The fresh
+constant body has no locals, so replay uses just the three global
+branches of the same path judgment as ordinary expressions. -/
 theorem dispatch {declared key item} (visit : Visit st declared key item x) :
     let b := entering visit.before item
     let w := some (visit.before.constTys.get! key)
-    Terminal b w visit.result visit.after x ∨
-      (∃ p s d raw z label entries tid idx, x = .mk (.path p) s ∧
-        Trace (d+2) b x w raw z visit.result visit.after ∧
-        b.atoms.get? label = some entries ∧ (tid,idx) ∈ entries ∧ raw.ty = .def_ tid ∧
-        (Check.noteRes p.span (.atom tid idx)).run b = .ok ((),z)) ∨
-      ∃ p s d raw z a target pos, x = .mk (.path p) s ∧
-        Trace (d+2) b x w raw z visit.result visit.after ∧
-        (Check.noteRes p.span (.const target)).run b = .ok ((),a) ∧
-        (Check.constTyAt d target pos).run a = .ok (raw.ty,z) := by
+    (∀ p s, x ≠ .mk (.path p) s) ∨
+      ∃ p s d raw z, x = .mk (.path p) s ∧
+        Trace (d+2) b x w raw z visit.result visit.after ∧ PathEnd d p w b raw z := by
   by_cases path : ∃ p s, x = .mk (.path p) s
   · obtain ⟨p,s,rfl⟩ := path
     obtain ⟨d,raw,z,_,trace⟩ := traceExpr visit.run
@@ -1095,16 +1080,8 @@ theorem dispatch {declared key item} (visit : Visit st declared key item x) :
       rw [Check.exprBodyAt.eq_def] at body
       simp only [_root_.Surface.Expr.k,Check.pathExprAt.eq_def] at body
       contradiction
-    | d+2 =>
-      cases pathRun body with
-      | local_ _ visible _ =>
-        change (none : Option (Check.Ty × Check.Opaque)) = some _ at visible
-        contradiction
-      | const _ _ _ write look => exact .inr (.inr ⟨_,_,_,_,_,_,_,_,rfl,trace,write,look⟩)
-      | atom _ found entry ty _ write =>
-        exact .inr (.inl ⟨_,_,_,_,_,_,_,_,_,rfl,trace,found,entry,ty,write⟩)
-      | ctor pick decl empty write => exact .inl (.ctor trace pick decl empty write)
-  exact .inl (.other fun p s eq => path ⟨p,s,eq⟩)
+    | d+2 => exact .inr ⟨_,_,_,_,_,rfl,trace,pathRun body⟩
+  exact .inl fun p s eq => path ⟨p,s,eq⟩
 
 end ConstantPath
 
@@ -1364,32 +1341,16 @@ theorem atomReady {g : Graph} {model key : String} {h : History g model st}
   cases read
   exact readyOfValue (by simp [_root_.Surface.Expr.k]) ⟨_,term⟩
 
-/-- Replay a direct alias in the assignment environment. The only
-remaining translation is the target's smaller destination scan. Its
-committed type has the layout of the alias, even across a conversion. -/
-theorem ready {g : Graph} {model key target : String} {h : History g model st}
-    {phase : Phases h} {item : Check.ConstDef} {q : BodyLimits.ScanCx}
-    {i job mark depth loc} {raw : V}
-    (visit : Visit st phase.declared key item (.mk (.path p) s))
-    (selected : BodyLimits.roots st = .ok rs) (assigned : item.value = some (.mk (.path p) s))
-    (caller : At h i job) (state : q.st = st) (name : q.key = job.key)
-    (unit : q.unit = item.valueUnit)
-    (trace : Trace d (entering visit.before item) (.mk (.path p) s)
-      (some (visit.before.constTys.get! key)) raw z visit.result visit.after)
-    (note : (Check.noteRes p.span (.const target)).run (entering visit.before item) = .ok ((),a))
-    (lookup : (Check.constTyAt depth target loc).run a = .ok (raw.ty,z))
-    (source : ConstantSource q s visit.result.ty) (read : RecordedLayout q s τ)
+/-- Both aliases and constructors need the intrinsic layout after
+the conversion charge. Replay the lookup at either conversion marker. -/
+theorem pathReady {q : BodyLimits.ScanCx} {mark} {result raw : V}
+    (trace : Trace d b (.mk (.path p) s) w raw z result a)
+    (source : ConstantSource q s result.ty) (read : RecordedLayout q s τ)
     (scan : BodyLimits.Failure.visit (j+1) q n (.value (.mk (.path p) s)) = .ok ())
-    (child : ∀ {i k row value t next} (other : Visit st phase.declared target row value),
-      k < n → q.consts.contains target = false → q.st.consts.get? target = some row →
-      row.value = some value → q.tyAtRec q.unit s = some t →
-      Front.lay q.st Front.layDepth t = some τ →
-      Front.lay q.st Front.layDepth (other.before.constTys.get! target) = some τ →
-      BodyLimits.Failure.destination i (home q target row) k t value = .ok () →
-      ∃ tm, trDest k Φ Γ (BodyStmt.Picks.constantCx {q.toCx with met := next} target row.valueUnit)
-        t τ value = .ok tm) :
+    (lookup : ∀ k, n - charge q s = k+2 → Front.lay q.st Front.layDepth raw.ty = some τ →
+      ∀ next, ∃ t, trPath (k+1) Φ Γ
+        {q.toCx with met := next, locals := [], self := none} p.span s = .ok ⟨τ,t⟩) :
     Ready n Φ Γ {q.toCx with met := mark, locals := [], self := none} (.mk (.path p) s) τ := by
-  obtain ⟨hit,cached⟩ := alias visit selected assigned caller state name unit trace note lookup scan
   obtain ⟨src,stored,ok,pair⟩ := source
   have srcLayout : Front.lay q.st Front.layDepth src = some τ := by
     unfold RecordedLayout at read
@@ -1400,14 +1361,7 @@ theorem ready {g : Graph} {model key target : String} {h : History g model st}
     (BodyLayout.PathVisit.Issue.spent h).rejects .plain scan
   change n - charge q s - 1 ≠ 0 at room
   obtain ⟨k,paid⟩ : ∃ k, n - charge q s = k+2 := ⟨n - charge q s - 2,by omega⟩
-  have term (next) : ∃ t, trPath (k+1) Φ Γ
-      {q.toCx with met := next, locals := [], self := none} p.span s = .ok ⟨τ,t⟩ := by
-    refine constantAtVisit scan paid hit read ?_
-    intro i row value t free found body slot layout pass
-    have final := found
-    rw [state] at final
-    obtain ⟨other⟩ := committed phase final body
-    exact child other (by omega) free found body slot layout (by rw [cached other]; exact rawLayout) pass
+  have term := lookup k paid rawLayout
   let cx := {q.toCx with met := mark, locals := [], self := none}
   change Ready n Φ Γ cx _ _
   change n - charge cx s = k+2 at paid
@@ -1434,6 +1388,74 @@ theorem ready {g : Graph} {model key target : String} {h : History g model st}
       BodyRecords.PartsAt.ofSite (sc := q.toCx) (c := cx) (s := s) site stored want dstLayout
     exact readyOfValue (by simp [_root_.Surface.Expr.k])
       (parts.convert stored want dstLayout (by simpa using same) inner)
+
+/-- The checked index selects a Boolean placeholder for a nullary
+payload, including None in a converted option. -/
+theorem ctorReady {g : Graph} {model key : String} {h : History g model st}
+    {phase : Phases h} {item : Check.ConstDef} {q : BodyLimits.ScanCx}
+    {i job mark depth idx cs} {raw : V} {u : St}
+    (visit : Visit st phase.declared key item (.mk (.path p) s))
+    (selected : BodyLimits.roots st = .ok rs) (assigned : item.value = some (.mk (.path p) s))
+    (caller : At h i job) (state : q.st = st) (name : q.key = job.key)
+    (unit : q.unit = item.valueUnit)
+    (trace : Trace d (entering visit.before item) (.mk (.path p) s)
+      (some (visit.before.constTys.get! key)) raw z visit.result visit.after)
+    (pick : (Check.resolveCtorAt depth p (some (visit.before.constTys.get! key))).run
+      (entering visit.before item) = .ok (some (raw.ty,idx),a))
+    (decl : (Check.variantCtors raw.ty).run a = .ok (cs,u))
+    (empty : (cs.getD [])[idx]!.fields.isEmpty = true)
+    (note : (Check.noteRes p.span (.ctor raw.ty idx)).run u = .ok ((),z))
+    (source : ConstantSource q s visit.result.ty) (read : RecordedLayout q s τ)
+    (scan : BodyLimits.Failure.visit (j+1) q n (.value (.mk (.path p) s)) = .ok ()) :
+    Ready n Φ Γ {q.toCx with met := mark, locals := [], self := none} (.mk (.path p) s) τ := by
+  obtain ⟨hit,bound,rows⟩ := ctorRead visit selected assigned caller state name unit
+    trace pick decl note scan
+  rw [← state] at rows
+  refine pathReady trace source read scan ?_
+  intro k _ layout next
+  let cx := {q.toCx with met := next, locals := [], self := none}
+  obtain ⟨ts,payload,rfl,slot⟩ := DeclaredCtors.payload (c := cx) rows bound empty layout
+  obtain ⟨tm,ok⟩ := nullaryAt (Φ := Φ) (Γ := Γ) slot
+  change cx.resAtRec cx.unit p.span = some (.ctor raw.ty idx) at hit
+  refine ⟨tm,?_⟩
+  change trPath (k+1) Φ Γ cx _ _ = _
+  rw [trPath]
+  simp only [Cx.res,hit,Bind.bind,Except.bind,Pure.pure,Except.pure,payload,ok]
+
+/-- Replay a direct alias in the assignment environment. The only
+remaining translation is the target's smaller destination scan. Its
+committed type has the layout of the alias, even across a conversion. -/
+theorem ready {g : Graph} {model key target : String} {h : History g model st}
+    {phase : Phases h} {item : Check.ConstDef} {q : BodyLimits.ScanCx}
+    {i job mark depth loc} {raw : V}
+    (visit : Visit st phase.declared key item (.mk (.path p) s))
+    (selected : BodyLimits.roots st = .ok rs) (assigned : item.value = some (.mk (.path p) s))
+    (caller : At h i job) (state : q.st = st) (name : q.key = job.key)
+    (unit : q.unit = item.valueUnit)
+    (trace : Trace d (entering visit.before item) (.mk (.path p) s)
+      (some (visit.before.constTys.get! key)) raw z visit.result visit.after)
+    (note : (Check.noteRes p.span (.const target)).run (entering visit.before item) = .ok ((),a))
+    (lookup : (Check.constTyAt depth target loc).run a = .ok (raw.ty,z))
+    (source : ConstantSource q s visit.result.ty) (read : RecordedLayout q s τ)
+    (scan : BodyLimits.Failure.visit (j+1) q n (.value (.mk (.path p) s)) = .ok ())
+    (child : ∀ {i k row value t next} (other : Visit st phase.declared target row value),
+      k < n → q.consts.contains target = false → q.st.consts.get? target = some row →
+      row.value = some value → q.tyAtRec q.unit s = some t →
+      Front.lay q.st Front.layDepth t = some τ →
+      Front.lay q.st Front.layDepth (other.before.constTys.get! target) = some τ →
+      BodyLimits.Failure.destination i (home q target row) k t value = .ok () →
+      ∃ tm, trDest k Φ Γ (BodyStmt.Picks.constantCx {q.toCx with met := next} target row.valueUnit)
+        t τ value = .ok tm) :
+    Ready n Φ Γ {q.toCx with met := mark, locals := [], self := none} (.mk (.path p) s) τ := by
+  obtain ⟨hit,cached⟩ := alias visit selected assigned caller state name unit trace note lookup scan
+  refine pathReady trace source read scan ?_
+  intro k paid rawLayout next
+  refine constantAtVisit scan paid hit read ?_
+  intro i row value t free found body slot layout pass
+  have final := found
+  rw [state] at final
+  obtain ⟨other⟩ := committed phase final body
+  exact child other (by omega) free found body slot layout (by rw [cached other]; exact rawLayout) pass
 
 /-- The remaining assignment is reached from this use by checked
 constant reads. Each step changes to the supplying unit, pushes the
@@ -1468,8 +1490,7 @@ def Remaining (st declared : St) (start : BodyLimits.ScanCx) (first : String)
     ConstantSource atValue value.sp visit.result.ty → RecordedLayout atValue value.sp τ →
     BodyLimits.Failure.immediate atValue value = false →
     ¬ ConstantBoolChain value → ¬ ConstantArithmeticChain value →
-    Terminal (entering visit.before item) (some (visit.before.constTys.get! key))
-      visit.result visit.after value →
+    (∀ p s, value ≠ .mk (.path p) s) →
     ∀ k, fuel = k+2 → BodyLimits.Failure.visit j atValue k (.value value) = .ok () →
       Ready k Φ Γ (BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit) value τ
 
@@ -1494,26 +1515,33 @@ theorem replay {g model} {h : History g model st} {phase : Phases h}
     have read := record cached
     apply destination visit region pairs read layout scan
     intro atValue saved regular nonBool nonNumber k spent seen
-    rcases dispatch visit with terminal | path
+    rcases dispatch visit with other | ⟨p,s,d,raw,z,rfl,trace,path⟩
     · exact work visit route state owner found assigned cached scan saved pairs source read
-        regular nonBool nonNumber terminal k spent seen
+        regular nonBool nonNumber other k spent seen
     cases j with
     | zero => rw [BodyLimits.Failure.visit] at seen; contradiction
     | succ j =>
-      rcases path with ⟨p,s,d,raw,z,label,entries,tid,idx,rfl,trace,labels,entry,ty,note⟩ |
-        ⟨p,s,d,raw,z,a,target,loc,rfl,trace,note,lookup⟩
-      · obtain ⟨_,_,row⟩ := AtomTable.finalRow visit selected labels entry
+      cases path with
+      | local_ _ visible _ =>
+        change (none : Option (Check.Ty × Check.Opaque)) = some _ at visible
+        contradiction
+      | ctor pick decl empty note =>
+        exact ctorReady (q := home q key item) visit selected assigned caller state
+          (owner.trans name) rfl trace pick decl empty note source read seen
+      | atom _ labels entry ty _ note =>
+        obtain ⟨_,_,row⟩ := AtomTable.finalRow visit selected labels entry
         exact atomReady (q := home q key item) visit selected assigned caller state
           (owner.trans name) rfl trace ty note source read seen row
-      refine ready (q := home q key item) visit selected assigned caller state (owner.trans name) rfl
-        trace note lookup source read seen ?_
-      intro i m row x u next other less free hit body _ lay actual pass
-      have smaller : m < fuel := by omega
-      have link := Route.alias visit route found assigned trace note lookup free smaller
-      rw [← ConstantCache.atAlias visit other trace lookup] at link
-      change Front.lay q.st Front.layDepth _ = _ at actual
-      rw [state] at actual
-      exact ih m smaller other link state owner hit body actual lay pass
+      | const _ _ _ note lookup =>
+        refine ready (q := home q key item) visit selected assigned caller state (owner.trans name) rfl
+          trace note lookup source read seen ?_
+        intro i m row x u next other less free hit body _ lay actual pass
+        have smaller : m < fuel := by omega
+        have link := Route.alias visit route found assigned trace note lookup free smaller
+        rw [← ConstantCache.atAlias visit other trace lookup] at link
+        change Front.lay q.st Front.layDepth _ = _ at actual
+        rw [state] at actual
+        exact ih m smaller other link state owner hit body actual lay pass
 
 end ConstantPath
 
