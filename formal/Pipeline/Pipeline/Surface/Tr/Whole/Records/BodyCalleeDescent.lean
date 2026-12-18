@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyReceiverReplay
+import Pipeline.Surface.Tr.Whole.Records.BodyReplayPair
 import Pipeline.Surface.Tr.Whole.Records.BodyValueDescent
 import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
 

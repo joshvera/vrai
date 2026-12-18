@@ -79,7 +79,7 @@ private theorem atInner {b w v a} (h : State k s) (live : k.live)
     exfalso; grind
 
 set_option maxHeartbeats 1400000 in
-private theorem atExpected {w v a}
+theorem atExpected {w v a}
     (ok : ∀ t, w = some t → Check.compatible a.ty t = true)
     (h : State (k.expect (k.key.value s)) s)
     (run : (Check.expectedV e a w).run s = .ok (v,t)) :
