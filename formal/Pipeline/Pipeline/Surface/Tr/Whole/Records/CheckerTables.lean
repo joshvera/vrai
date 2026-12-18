@@ -79,7 +79,9 @@ theorem Interval.append (a : Interval s t xs) (b : Interval t u ys) :
   · exact ⟨(a.cut v l).1,(a.cut v l).2.trans b.total⟩
   · exact ⟨a.total.trans (b.cut v r).1,(b.cut v r).2⟩
 
-private theorem queueInterval {n} (run : (queue n).run s = .ok (xs,t))
+/-- A queue drain preserves the recorded tables across both job checks
+and the pops between them. This also gives the individual visit cuts. -/
+theorem queueInterval {n} (run : (queue n).run s = .ok (xs,t))
     (visits : ∀ v ∈ xs, Completed v) : Interval s t xs := by
   suffices Interval s t ([] ++ xs) from this
   refine (drain (xs := []) (P := Interval s) (Q := Completed) ?_

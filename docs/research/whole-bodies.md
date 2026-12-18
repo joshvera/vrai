@@ -396,8 +396,16 @@ Consequently an uncontested member name whose final signature is
 missing must have had an empty slot at the end of declarations.
 The control checks a forward call in a field bound, an attempted
 formula replacement and a constant calling an earlier function in
-both source orders. Later body visits and model lowering remain
-separate obligations.
+both source orders.
+
+Ordinary visits and both queue drains preserve function signatures.
+The late drain can inherit a formula name without a signature. The
+proof requires such a name to occupy the same slot at entry, even
+when a queued method checks a nested declaration in ordinary mode.
+An uncontested member name with a missing signature must therefore
+appear during model lowering. Excluding that overlap remains open.
+The control checks a direct function and two specializations around
+a formula lookup, then removes the callee to test both drains.
 
 A separate control makes a sibling call share the name span of a nested
 builtin. This leaves an ordinary entry without
