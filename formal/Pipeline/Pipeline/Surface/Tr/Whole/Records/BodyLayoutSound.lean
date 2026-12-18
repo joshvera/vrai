@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyResultRecorded
+import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRange
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
 
@@ -83,6 +83,13 @@ theorem requestFailure {problem} (v : Valid frame g m p) (input : InputFor p rs)
   intro limit
   obtain ⟨_,kind⟩ := named limit
   exact nomatch kind.symm.trans miss
+
+/-- On a failed scan the open case keeps the start, recording state
+and final edge into any block. No pure callee can be the local cause. -/
+theorem requestPending {problem} (v : Valid frame g m p) (input : InputFor p rs)
+    (selected : roots p.st = .ok rs) (bad : BodyLimits.scan p.st = .error problem)
+    (miss : problem.kind = .missingRecord) : Pending rs problem :=
+  ((requestFailure v input selected bad).2.1.mpr miss).pending v.checked selected
 
 theorem result (request : Selected p rs)
     (shape : Front.lay p.st Front.layDepth rs.state = some p.S)
