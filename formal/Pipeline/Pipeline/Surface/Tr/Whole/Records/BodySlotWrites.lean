@@ -29,8 +29,9 @@ theorem State.keep (h : State k s)
 
 theorem Address.same (h : State k s) (ordinary : t.tyAt = s.tyAt)
     (mono : t.monoTy = s.monoTy) (clash : t.monoClash = s.monoClash)
-    (res : t.monoRes = s.monoRes) : Protected ρ k.key t := by
-  unfold Protected Address.stored; rw [ordinary,mono,clash,res]; exact h.protectedSite
+    (res : t.monoRes = s.monoRes) (ordinaryRes : t.resAt = s.resAt) : Protected ρ k.key t := by
+  unfold Protected Address.stored Pass.resolution
+  rw [ordinary,mono,clash,res,ordinaryRes]; exact h.protectedSite
 
 private theorem addr {k : Focus} {u : Nat} {a : Option String} (clear : k.clear sp)
     (cur : u = k.mode.cur) (own : k.mode.owner = a) (same : k.key.owner = a) :
@@ -43,10 +44,11 @@ private theorem addr {k : Focus} {u : Nat} {a : Option String} (clear : k.clear 
 theorem Address.ordinary {v u} (h : State k s)
     (write : t.tyAt = s.tyAt.insert (u,sp.lo,sp.hi) v)
     (mono : t.monoTy = s.monoTy) (clash : t.monoClash = s.monoClash)
-    (res : t.monoRes = s.monoRes) (clear : k.clear sp) (cur : u = k.mode.cur) (own : k.mode.owner = none) :
+    (res : t.monoRes = s.monoRes) (ordinaryRes : t.resAt = s.resAt)
+    (clear : k.clear sp) (cur : u = k.mode.cur) (own : k.mode.owner = none) :
     Protected ρ k.key t := by
   cases ρ
-  case true => unfold Protected; rw [res]; exact h.protectedSite
+  case true => unfold Protected Pass.resolution; rw [res,ordinaryRes]; exact h.protectedSite
   change k.key.stored t
   have prior := h.stored
   unfold Address.stored at *
@@ -68,10 +70,11 @@ private theorem spec {k : Focus} {u : Nat} {a b : String} (clear : k.clear sp)
 theorem Address.mono {v u a} (h : State k s)
     (write : t.monoTy = s.monoTy.insert (a,u,sp.lo,sp.hi) v)
     (ord : t.tyAt = s.tyAt) (other : t.monoClash = s.monoClash)
-    (res : t.monoRes = s.monoRes) (clear : k.clear sp) (cur : u = k.mode.cur) (own : k.mode.owner = some a) :
+    (res : t.monoRes = s.monoRes) (ordinaryRes : t.resAt = s.resAt)
+    (clear : k.clear sp) (cur : u = k.mode.cur) (own : k.mode.owner = some a) :
     Protected ρ k.key t := by
   cases ρ
-  case true => unfold Protected; rw [res]; exact h.protectedSite
+  case true => unfold Protected Pass.resolution; rw [res,ordinaryRes]; exact h.protectedSite
   change k.key.stored t
   have prior := h.stored
   unfold Address.stored at *
@@ -86,10 +89,11 @@ theorem Address.mono {v u a} (h : State k s)
 theorem Address.new {v u a} (h : State k s)
     (write : t.monoTy = s.monoTy.insertIfNew (a,u,sp.lo,sp.hi) v)
     (ord : t.tyAt = s.tyAt) (other : t.monoClash = s.monoClash)
-    (res : t.monoRes = s.monoRes) (clear : k.clear sp) (cur : u = k.mode.cur) (own : k.mode.owner = some a) :
+    (res : t.monoRes = s.monoRes) (ordinaryRes : t.resAt = s.resAt)
+    (clear : k.clear sp) (cur : u = k.mode.cur) (own : k.mode.owner = some a) :
     Protected ρ k.key t := by
   cases ρ
-  case true => unfold Protected; rw [res]; exact h.protectedSite
+  case true => unfold Protected Pass.resolution; rw [res,ordinaryRes]; exact h.protectedSite
   change k.key.stored t
   have prior := h.stored
   unfold Address.stored at *
@@ -104,10 +108,11 @@ theorem Address.new {v u a} (h : State k s)
 theorem Address.clash {u a} (h : State k s)
     (write : t.monoClash = s.monoClash.insert (a,u,sp.lo,sp.hi))
     (ord : t.tyAt = s.tyAt) (other : t.monoTy = s.monoTy)
-    (res : t.monoRes = s.monoRes) (clear : k.clear sp) (cur : u = k.mode.cur) (own : k.mode.owner = some a) :
+    (res : t.monoRes = s.monoRes) (ordinaryRes : t.resAt = s.resAt)
+    (clear : k.clear sp) (cur : u = k.mode.cur) (own : k.mode.owner = some a) :
     Protected ρ k.key t := by
   cases ρ
-  case true => unfold Protected; rw [res]; exact h.protectedSite
+  case true => unfold Protected Pass.resolution; rw [res,ordinaryRes]; exact h.protectedSite
   change k.key.stored t
   have prior := h.stored
   unfold Address.stored at *

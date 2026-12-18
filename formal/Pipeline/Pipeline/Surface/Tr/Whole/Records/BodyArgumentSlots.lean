@@ -45,7 +45,7 @@ theorem region {full : Bool} {head : Nat → Collect} {ls rs : List Expr} {u : S
   have cut := fun m => focusItem (f := fun x => walk m (.expr x)) perm
     (fun _ => growsVisit) (site.cost m)
   apply reg.keep
-  · constructor
+  · refine ⟨site.later.trans post.during,?_,?_⟩
     · intro m
       cases m with
       | zero => intro _ _ bad; contradiction

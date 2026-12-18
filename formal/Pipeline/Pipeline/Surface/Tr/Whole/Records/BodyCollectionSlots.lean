@@ -118,7 +118,7 @@ theorem Elements.child (form : Elements kind xs) (reg : Region c b z (.mk kind s
   have cut := fun m => focusItem (f := fun x => walk m (.expr x)) order
     (fun _ => growsVisit) (site.cost m)
   apply reg.keep
-  · constructor
+  · refine ⟨site.later.trans post.progress.during,?_,?_⟩
     · intro m
       cases m with
       | zero => intro _ _ h; contradiction

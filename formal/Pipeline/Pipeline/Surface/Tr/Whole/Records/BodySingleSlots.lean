@@ -27,7 +27,7 @@ theorem Single.region (form : Single kind x) (reg : Region c b z (.mk kind sp) f
   refine ⟨reg.registry,reg.ready,reg.valid,reg.home,reg.tables,?_⟩
   intro y u site _
   apply reg.keep
-  · constructor
+  · refine ⟨site.later,?_,?_⟩
     · intro m
       cases m with
       | zero => intro _ _ h; contradiction

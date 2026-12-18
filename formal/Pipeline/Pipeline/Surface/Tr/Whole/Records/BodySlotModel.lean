@@ -28,7 +28,7 @@ theorem Safe.refinement a b : Safe (k.home u) (Check.refinement a b) := by
   unfold Check.refinement
   checker_slots
 
-theorem Safe.pushType a : Safe k (Check.pushType a) := by
+theorem Safe.pushType {ρ : Bool} {k : FocusAt ρ} a : Safe k (Check.pushType a) := by
   unfold Check.pushType
   checker_slots
 

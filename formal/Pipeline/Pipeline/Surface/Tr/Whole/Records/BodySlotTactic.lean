@@ -325,8 +325,8 @@ private def observed (g : MVarId) (d : LocalDecl) (_v : Lean.Expr) :
         unless ← isDefEq (← g0.getType) d.type do throwError "wrong owner"
         g0.assign d.toExpr
         let gs := gs.drop 1
-        for m in gs.take 4 do m.refl
-        pure (gs.drop 4)
+        for m in gs.take 5 do m.refl
+        pure (gs.drop 5)
       then return gs
   throwError "unclassified side table update"
 
@@ -426,8 +426,8 @@ private partial def proveSlots (g : MVarId) : TacticM Unit := g.withContext do
       if !d.type.isAppOf ``State then continue
       if let some remaining ← observing? do
           let goals ← matchState g ``State.register d e
-          for m in goals.take 6 do m.refl
-          pure (goals.drop 6)
+          for m in goals.take 7 do m.refl
+          pure (goals.drop 7)
         then
           for m in remaining do proveSlots m
           return

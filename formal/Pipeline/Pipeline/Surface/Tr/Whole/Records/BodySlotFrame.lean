@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.CheckerBook
+import Pipeline.Surface.Tr.Whole.Records.CheckerResolution
 import Pipeline.Surface.Tr.Whole.Records.BodySupport
 
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots
@@ -19,8 +20,13 @@ instance : Support TypeDef := ⟨fun k t => match t with
   | .variant cs => Good k cs
   | .atoms => True⟩
 instance : Support TypeItem := ⟨fun k t => Good k t.def_⟩
+/-- Formula bodies are followed by the model pass for type slots.
+The name proof ends at declarations, before formula expansion. -/
+def FormulaSupport {ρ : Bool} (k : FocusAt ρ) (b : _root_.Surface.Block) : Prop :=
+  if ρ then True else Good k b
+
 instance : Support FnItem := ⟨fun k f => Good k f.params ∧ Good k f.ret ∧
-  (Pass.formulaClass f ≠ none → Good k f.body)⟩
+  (Pass.formulaClass f ≠ none → FormulaSupport k f.body)⟩
 instance : Support StructItem := ⟨fun k t => Good k t.fields ∧ Good k t.derived⟩
 instance : Support ImplItem := ⟨fun k i => Good k i.tyArgs ∧ Good k i.items⟩
 /-- A constant RHS is visited by the scheduled value pass only. Its
@@ -33,7 +39,7 @@ instance : Support ModelEntry := ⟨fun k e => match e with
 instance : Support SpecItem := ⟨fun k t => Good k t.entries⟩
 instance : Support Check.ResolvedModel := ⟨fun k m => Good (k.home 0) m.entries⟩
 instance : Support Check.Callable := ⟨fun k c => match c with
-  | .formula f _ u => Good (k.home u) f.body
+  | .formula f _ u => FormulaSupport (k.home u) f.body
   | _ => True⟩
 instance : Support Check.TypeName := ⟨fun k t => match t with
   | .alias term u => Good (k.home u) term
@@ -152,11 +158,10 @@ theorem Vacant.note {sp r} (h : Vacant o s) (ok : Outside o m)
   intro present
   exact ok key eq (mode ▸ (noteSite run (h key eq p selected) present).1)
 
-/-- At a name site, preserve absence for just the selected owner and
-unit. A declaration entered in ordinary mode cannot write that table. -/
+/-- A name observation is absent in the selected table. An ordinary
+assignment watches resAt, and a specialization watches only its own key. -/
 def Protected (ρ : Bool) (a : Address) (s : St) : Prop :=
-  if ρ then ∀ key, a.owner = some key →
-    s.monoRes.get? (key,a.unit,a.span.lo,a.span.hi) = none
+  if ρ then Pass.resolution s a.owner (a.unit,a.span.lo,a.span.hi) = none
   else a.stored s
 
 structure State (k : FocusAt ρ) (s : St) : Prop extends Tables k s where
@@ -181,7 +186,7 @@ theorem State.restore (h : State k s) (eq : Mode.ofState t = m) (names : t.names
     (specs : t.specs = s.specs) (calls : t.callables = s.callables)
     (ordinary : t.tyAt = s.tyAt) (mono : t.monoTy = s.monoTy)
     (clash : t.monoClash = s.monoClash) (units : t.units = s.units)
-    (res : t.monoRes = s.monoRes) (allowed : Outside k.key.reserved m) :
+    (res : t.monoRes = s.monoRes) (ordinaryRes : t.resAt = s.resAt) (allowed : Outside k.key.reserved m) :
     State (⟨k.key,m⟩ : FocusAt ρ) t := by
   have ht := h.toTables.change (m := m)
   refine ⟨?_,eq,?_,allowed,h.vacant.same res⟩
@@ -196,8 +201,8 @@ theorem State.restore (h : State k s) (eq : Mode.ofState t = m) (names : t.names
       | rw [specs]; exact ht.specs
       | rw [calls]; exact ht.calls
       | rw [units]; exact ht.files
-  · unfold Protected Address.stored
-    rw [ordinary,mono,clash,res]; exact h.protectedSite
+  · unfold Protected Address.stored Pass.resolution
+    rw [ordinary,mono,clash,res,ordinaryRes]; exact h.protectedSite
 
 theorem State.plain (h : State k s) (names : t.names = s.names) (consts : t.consts = s.consts)
     (structs : t.genericStructs = s.genericStructs) (types : t.genericTypes = s.genericTypes)
@@ -205,9 +210,9 @@ theorem State.plain (h : State k s) (names : t.names = s.names) (consts : t.cons
     (model : t.model = s.model) (specs : t.specs = s.specs) (calls : t.callables = s.callables)
     (mode : Mode.ofState t = Mode.ofState s) (ordinary : t.tyAt = s.tyAt)
     (mono : t.monoTy = s.monoTy) (clash : t.monoClash = s.monoClash) (units : t.units = s.units)
-    (res : t.monoRes = s.monoRes) :
+    (res : t.monoRes = s.monoRes) (ordinaryRes : t.resAt = s.resAt) :
     State k t :=
   h.restore (mode.trans h.mode) names consts structs types impls builtin model specs calls
-    ordinary mono clash units res h.outside
+    ordinary mono clash units res ordinaryRes h.outside
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots

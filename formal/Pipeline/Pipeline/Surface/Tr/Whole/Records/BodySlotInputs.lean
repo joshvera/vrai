@@ -13,14 +13,14 @@ the input units or a recording during that installation. -/
 theorem State.register (h : State k s)
     (units : t.units = s.units) (mode : Mode.ofState t = Mode.ofState s)
     (ordinary : t.tyAt = s.tyAt) (mono : t.monoTy = s.monoTy)
-    (clash : t.monoClash = s.monoClash) (res : t.monoRes = s.monoRes)
+    (clash : t.monoClash = s.monoClash) (res : t.monoRes = s.monoRes) (ordinaryRes : t.resAt = s.resAt)
     (names : Good k t.names) (consts : Good k t.consts)
     (structs : Good k t.genericStructs) (types : Good k t.genericTypes)
     (impls : Good k t.genericImpls) (builtin : Good k t.builtinImpls)
     (model : Good k t.model) (specs : Good k t.specs) (calls : Good k t.callables) :
     State k t :=
   ⟨⟨names,consts,structs,types,impls,builtin,model,specs,calls,units.symm ▸ h.files⟩,
-    mode.trans h.mode,Address.same h ordinary mono clash res,h.outside,h.vacant.same res⟩
+    mode.trans h.mode,Address.same h ordinary mono clash res ordinaryRes,h.outside,h.vacant.same res⟩
 
 local instance aliasAt : Support (TypeExpr × Nat) := ⟨fun k p => Good (k.home p.2) p.1⟩
 local instance settingAt : Support (String × ModelEntry) := ⟨fun k p => Good (k.home 0) p.2⟩

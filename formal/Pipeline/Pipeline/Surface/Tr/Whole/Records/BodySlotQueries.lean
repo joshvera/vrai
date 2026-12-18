@@ -16,22 +16,43 @@ theorem Safe.unit : Safe k (Check.unit) := by
   rw [hs.cur] at h ⊢
   exact h
 
+/-- Recover the unit and source span of a new name in either table. -/
+theorem noteSiteAt {s t : St} {sp r owner site}
+    (run : (Check.noteRes sp r).run s = .ok ((),t))
+    (empty : Pass.resolution s owner site = none)
+    (present : Pass.resolution t owner site ≠ none) :
+    (Mode.ofState s).owner = owner ∧ site = (s.cur,sp.lo,sp.hi) := by
+  cases owner with
+  | some key =>
+    obtain ⟨mode,loc,_⟩ := noteSite (key := key) (site := site) run empty present
+    exact ⟨mode,loc⟩
+  | none =>
+    simp only [Check.noteRes,StateT.run_bind,StateT.run_get,pure_bind] at run
+    split at run
+    · cases run; contradiction
+    split at run
+    · split at run <;> cases run <;> exact (present empty).elim
+    rename_i off
+    cases run
+    refine ⟨by simp [Mode.owner,Mode.ofState,off],?_⟩
+    apply Classical.byContradiction
+    intro diff
+    apply present
+    simpa [Pass.resolution,Ne.symm diff] using empty
+
 theorem Protected.note {a b s t} (h : State k s) (clear : k.named a)
     (run : (Check.noteRes a b).run s = .ok ((),t)) : Protected ρ k.key t := by
   cases ρ
   · simp only [Check.noteRes,StateT.run_bind,StateT.run_get,pure_bind] at run
     repeat' first | split at run | solve | cases run; exact h.protectedSite
-  · simp only [Protected,↓reduceIte]
-    intro key eq
-    apply Classical.byContradiction
+  · apply Classical.byContradiction
     intro present
-    have free : ∀ key, k.key.owner = some key →
-        s.monoRes.get? (key,k.key.unit,k.key.span.lo,k.key.span.hi) = none := h.protectedSite
-    obtain ⟨owner,site,_⟩ := noteSite run (free key eq) present
+    obtain ⟨owner,site⟩ := noteSiteAt (owner := k.key.owner)
+      (site := (k.key.unit,k.key.span.lo,k.key.span.hi)) run h.protectedSite present
     obtain ⟨unit,lo,hi⟩ := (Prod.mk.inj site).imp_right Prod.mk.inj
     rw [h.mode] at owner
     have away : k.live → a ≠ k.key.span := clear
-    exact away ⟨h.cur.symm.trans unit.symm,owner.trans eq.symm⟩
+    exact away ⟨h.cur.symm.trans unit.symm,owner⟩
       (congr (congrArg Span.mk lo.symm) hi.symm)
 
 theorem Safe.noteRes a b (clear : k.named a) : Safe k (Check.noteRes a b) := by
