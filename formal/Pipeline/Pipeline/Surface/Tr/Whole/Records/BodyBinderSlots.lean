@@ -111,13 +111,21 @@ def Selected (b z : St) (root : Expr) (p : Part) : Prop :=
   ∃ a u d w v, Conditions.Window b z (.expr root) a u p ∧ (Part.run d w p).run a = .ok (v,u) ∧
     Index.Good (Index.extent a) w
 
-theorem Schedule.select (schedule : Schedule b z root xs) (hit : n ∈ xs) (use : Uses n p) :
-    Selected b z root p := by
-  obtain ⟨visits,source,extra,perm,order⟩ := schedule
-  obtain ⟨ls,rs,rfl⟩ := List.mem_iff_append.mp hit
-  obtain ⟨a,u,pre,step,post⟩ := visits.select
-  obtain ⟨d,w,v,run,valid,dest⟩ := step.extract use
-  refine ⟨a,u,d,w,v,⟨pre.progress,post.progress.during,?_,valid,?_⟩,run,dest⟩
+/-- The siblings of a selected node may include action visits. Only
+their progress and preservation away from the selected slot matter. -/
+structure Segment (b : St) (xs : List Node) (z : St) : Prop where
+  progress : Pass.Progress true b z
+  safe : ∀ {k : Focus} {m}, (∀ n ∈ xs, child k (walk m n)) → State k b → State k z
+
+theorem Visits.segment (v : Visits b xs z) : Segment b xs z :=
+  ⟨v.progress,fun away => v.safe away⟩
+
+theorem Segment.window {source extra : List Node} (pre : Segment b ls a) (post : Segment u rs z)
+    (valid : Index.State (Index.extent a) a) (use : Uses n p)
+    (perm : source.Perm ((ls ++ n :: rs) ++ extra)) (order : ∀ m,
+      walk (m+1) (.expr root) = (do add .expression root.sp; source.forM (walk m))) :
+    Conditions.Window b z (.expr root) a u p := by
+  refine ⟨pre.progress,post.progress.during,?_,valid,?_⟩
   · intro k off
     exact pre.safe (m := 0) (fun _ _ on => (off on).elim)
   intro y cost
@@ -157,6 +165,14 @@ theorem Schedule.select (schedule : Schedule b z root xs) (hit : n ∈ xs) (use 
       exact away x (List.mem_append_left _ i)
     exact ⟨pre.safe (m := m) (fun x i => other x (List.mem_append_left _ i)),
       post.safe (m := m) (fun x i => other x (List.mem_append_right _ i))⟩
+
+theorem Schedule.select (schedule : Schedule b z root xs) (hit : n ∈ xs) (use : Uses n p) :
+    Selected b z root p := by
+  obtain ⟨visits,source,extra,perm,order⟩ := schedule
+  obtain ⟨ls,rs,rfl⟩ := List.mem_iff_append.mp hit
+  obtain ⟨a,u,pre,step,post⟩ := visits.select
+  obtain ⟨d,w,v,run,valid,dest⟩ := step.extract use
+  exact ⟨a,u,d,w,v,pre.segment.window post.segment valid use perm order,run,dest⟩
 
 /-- The same source part is visited in every successful run, even
 when the destination type or remaining checker depth changes. -/
