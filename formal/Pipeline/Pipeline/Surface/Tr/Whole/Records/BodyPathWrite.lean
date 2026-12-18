@@ -249,6 +249,27 @@ theorem Visit.pathWrite (v : Visit st p.declared k row (.mk kind s))
   · rw [← unit]
     exact (ResFrame.ordinary write active off).later (post.during.trans v.later).resolutions
 
+/-- Recover the scanner's actual path lookup in a constant read from
+an ordinary block. The path span need not be the value's type span. -/
+theorem Visit.pathSelected {rs : BodyLimits.RequestRoots st} {j q}
+    (v : Visit st p.declared k row (.mk kind s))
+    (selected : BodyLimits.roots st = .ok rs) (form : PathVisit.Form kind sp)
+    (mem : j ∈ w.visits) (hit : blockAt j = some q)
+    (plain : (Slots.localMode j.job q.key).owner = none)
+    {c : BodyLimits.ScanCx} (state : c.st = st) (key : c.key = q.key)
+    (unit : c.unit = row.valueUnit) (clean : BodyLimits.Failure.resolutionClash c sp = false) :
+    ∃ r, (∀ key, r ≠ Res.fn key) ∧ PathVisit.Present st r ∧ BodyLimits.resolved c sp = some r := by
+  have inj := BodyLimits.roots_spanInjective selected
+  have uniq := Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+  obtain ⟨a,r,value,defined,record⟩ := v.pathWrite inj form
+  have free := Slots.ordinaryVacant p inj uniq mem hit plain
+  refine ⟨r,value,defined,?_⟩
+  unfold BodyLimits.resolved Cx.resAtRec
+  unfold BodyLimits.Failure.resolutionClash at clean
+  rw [state,key,unit,Std.HashMap.contains_eq_isSome_getElem?,← Std.HashMap.get?_eq_getElem?,free] at clean
+  rw [state,key,unit,free]
+  exact record.2 (.inl clean)
+
 end ConstantRows
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

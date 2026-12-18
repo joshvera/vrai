@@ -658,11 +658,12 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
   exact .constant hit found value read
 
 #eval show IO Unit from do
+  -- Keep the resolution key distinct from the enclosing type slot.
   let path : _root_.Surface.Path := ⟨[⟨"K",2,3⟩],⟨2,3⟩⟩
   let start := emptyContext.st
   let x := Expr.mk (.int 7) ⟨40,41⟩
   -- Force the declaration schedule to follow a forward dependency.
-  let dep := Item.const ⟨⟨"N",0,1⟩,natName,some (.mk (.path path) ⟨2,3⟩),⟨0,4⟩⟩
+  let dep := Item.const ⟨⟨"N",0,1⟩,natName,some (.mk (.path path) ⟨1,5⟩),⟨0,6⟩⟩
   let k : Ident := ⟨"K",10,11⟩
   let source := fun value => Item.const ⟨k,natName,value,⟨9,43⟩⟩
   let declared := fun value entries =>
@@ -678,10 +679,16 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
       throw <| IO.userError "header resolution reordered the constant checks"
     let .ok ([],done) := Check.defineConsts.run ready
       | throw <| IO.userError "constant definitions failed"
-    unless done.tyAt.get? (0,40,41) == some .nat && done.tyAt.get? (0,2,3) == some .nat &&
+    unless done.tyAt.get? (0,40,41) == some .nat && done.tyAt.get? (0,1,5) == some .nat &&
         done.record && !done.inMono && !done.synthetic && done.within.isNone &&
         done.monoTy.isEmpty && done.monoRes.isEmpty do
       throw <| IO.userError "constant assignment lost its ordinary Nat recording"
+    let ordinary := {emptyContext with st := done, key := "State::test"}
+    unless BodyLimits.typed ordinary ⟨1,5⟩ == some .nat &&
+        BodyLimits.resolved ordinary path.span == some (.const "K") &&
+        (BodyLimits.typed ordinary path.span).isNone &&
+        (BodyLimits.resolved ordinary ⟨1,5⟩).isNone do
+      throw <| IO.userError "ordinary caller confused the constant name and expression slots"
     -- A read of N in a specialization retains its caller key inside N's initializer.
     -- The recorded path to K is ordinary even though that caller table is populated.
     let owner := "G<Int>::read"
@@ -693,18 +700,19 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
     let home := PathVisit.home {emptyContext with st := both, key := owner} "N" rowN
     unless both.monoRes.get? (owner,0,72,73) == some (.const "N") &&
         both.monoRes.get? (owner,0,2,3) == none && home.key == owner &&
+        BodyLimits.typed home ⟨1,5⟩ == some .nat &&
         BodyLimits.resolved home path.span == some (.const "K") do
       throw <| IO.userError "specialized caller shadowed the ordinary constant assignment"
     let .ok ([],partialRun) := Check.defineConsts.run {ready with constOrder := ["K"]}
       | throw <| IO.userError "single constant control failed"
-    unless (partialRun.tyAt.get? (0,40,41)).isSome && (partialRun.tyAt.get? (0,2,3)).isNone do
+    unless (partialRun.tyAt.get? (0,40,41)).isSome && (partialRun.tyAt.get? (0,1,5)).isNone do
       throw <| IO.userError "dropping N did not isolate its assignment recording"
     let some row := checked.consts.get? "K"
       | throw <| IO.userError "referenced constant is missing"
     let wrong := { row with value := some (.mk (.bool false) ⟨40,41⟩) }
     let .ok ([_],recovered) := Check.defineConsts.run {ready with consts := ready.consts.insert "K" wrong}
       | throw <| IO.userError "failed assignment did not collect one diagnostic"
-    unless (recovered.tyAt.get? (0,40,41)).isNone && (recovered.tyAt.get? (0,2,3)).isSome do
+    unless (recovered.tyAt.get? (0,40,41)).isNone && (recovered.tyAt.get? (0,1,5)).isSome do
       throw <| IO.userError "constant recovery kept a failed recording or lost a successful one"
     unless checked.constOrder.contains "K" && checked.constOrder.contains "N" do
       throw <| IO.userError "constant assignment missing from the checking schedule"
@@ -2205,7 +2213,8 @@ end Bindings
     ``ConstantRows.Visits.keep, ``ConstantRows.Visit.prefixMode, ``ConstantRows.Visit.active,
     ``ConstantRows.Visit.ordinary, ``ConstantRows.Visit.saved, ``ConstantRows.Visit.typed,
     ``ConstantRows.Visit.nonhole, ``ConstantRows.Visit.noDirectBody,
-    ``ConstantRows.Visit.noOrdinaryCharge, ``ConstantRows.Visit.pathWrite,
+    ``ConstantRows.Visit.noOrdinaryCharge, ``ConstantRows.Visit.directLookup,
+    ``ConstantRows.Visit.pathWrite, ``ConstantRows.Visit.pathSelected,
     ``BodyHistory.Pass.installConstants,
     ``BodyHistory.Slots.Outside.plain, ``BodyHistory.Slots.Vacant.same,
     ``BodyHistory.Slots.Vacant.note, ``BodyHistory.Slots.preserveWhen,

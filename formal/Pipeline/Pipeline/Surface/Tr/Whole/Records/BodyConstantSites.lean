@@ -113,6 +113,29 @@ theorem Visit.noOrdinaryCharge (v : Visit st p.declared k row x)
   rw [p.visits,List.append_assoc,Target.add,directTotal p,queueTotal p]
   simp [Nat.eq_zero_of_le_zero bound]
 
+/-- For a caller outside the instance queue, including a synthetic
+law copy, looking up a constant expression in the final state can only
+select the ordinary type table. The span can be below the value root. -/
+theorem Visit.directLookup {rs : BodyLimits.RequestRoots st} (v : Visit st p.declared k row x)
+    (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
+    {sp : Span} (cost : ∀ n, Cost sp (BodyLimits.Occurrence.visit n (.expr x)) 1)
+    (key : String) (direct : key ∉ st.callableOrder) :
+    st.monoTy.get? (key,row.valueUnit,sp.lo,sp.hi) = none := by
+  have inj := BodyLimits.roots_spanInjective selected
+  have uniq := Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+  let a : Address := ⟨row.valueUnit,some key,sp,none,none⟩
+  have start : Rest a w.source := by
+    apply startAt (k := quiet a) w.input rfl
+    · rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
+      exact inj
+    · intro bad; contradiction
+  have ready := ((Slots.Safe.declarations (quiet a)) start p.setup).1
+  have tracks : Tracks ⟨row.valueUnit,key,sp,false⟩ st a :=
+    ⟨rfl,rfl,.inr rfl,fun _ => rfl,rfl,by simp [direct]⟩
+  have kept := (sequence p).run tracks (fun j h => ⟨lines p uniq h,w.completed j h⟩)
+    (v.noOrdinaryCharge inj assigned cost key) ready
+  exact kept.stored.1
+
 open BodyLimits (ScanCx)
 
 /-- The immediate snapshot uses the scanner's owner, even when the
