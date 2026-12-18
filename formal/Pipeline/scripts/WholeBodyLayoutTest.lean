@@ -265,6 +265,23 @@ theorem spreadCall {c : BodyLimits.ScanCx} {outer inner callee : _root_.Surface.
   exact ChildVisit.trans (ChildVisit.recordInput (name := default) (.tail _ (.head _)))
     (ChildVisit.recordInput (name := field) (.head _))
 
+open _root_.Surface NamedDispatch in
+/-- Follow an ordinary call inside a generic argument, itself an
+argument to the receiver of a second method. Both neighboring
+actuals and both dispatch writes must leave the inner slot alone. -/
+theorem nestedCallSlots {generic plain : _root_.Surface.Path} {ts : List _root_.Surface.TypeExpr}
+    {first last x recv : _root_.Surface.Expr} {outer inner member : Ident}
+    {a b c d e f : Span}
+    (enabled : Check.pathText plain ≠ "enabled") (steps : Check.pathText plain ≠ "steps_to") :
+    ChildVisit (.mk (.method (.mk (.method recv inner [.mk none first,
+      .mk none (.mk (.call (.mk (.genericPath generic ts (some member)) c)
+        [.mk none (.mk (.call (.mk (.path plain) e) [.mk none x]) f)]) d),
+      .mk none last]) b) outer []) a) x :=
+  ChildVisit.trans ChildVisit.receiver
+    (ChildVisit.trans (ChildVisit.methodArgument (.tail _ (.head _)))
+      (ChildVisit.trans (ChildVisit.specializedArgument (.head _))
+        (ChildVisit.namedArgument enabled steps (.head _))))
+
 open _root_.Surface in
 /-- The second tuple child spends an extra unit. Child zero still has
 one unit at this budget, while child one fails at its own span. -/
@@ -435,6 +452,13 @@ theorem missingGuardConstructor {p : Input} {rs : BodyLimits.RequestRoots p.st}
     ``RecordVisit.traceAt, ``RecordVisit.Visits.safeAt, ``RecordVisit.enteredFramed,
     ``NamedDispatch.ChildVisit.recordInput, ``NamedDispatch.Framed.recordPath,
     ``NamedDispatch.Framed.records, ``spreadCall,
+    ``Arguments.FrameAt.refl, ``Arguments.FrameAt.trans, ``Arguments.FrameAt.types,
+    ``Arguments.TraceAt.types, ``Arguments.methodAt, ``Arguments.namedAt, ``Arguments.genericAt,
+    ``NamedDispatch.orderNames, ``NamedDispatch.NamePiece.argument, ``NamedDispatch.NamePiece.receiver,
+    ``NamedDispatch.ChildVisit.receiver, ``NamedDispatch.ChildVisit.methodArgument,
+    ``NamedDispatch.ChildVisit.namedArgument, ``NamedDispatch.ChildVisit.specializedArgument,
+    ``Frontier.compoundIssue, ``NamedDispatch.methodInput, ``NamedDispatch.namedInput,
+    ``NamedDispatch.Framed.calls, ``nestedCallSlots,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
