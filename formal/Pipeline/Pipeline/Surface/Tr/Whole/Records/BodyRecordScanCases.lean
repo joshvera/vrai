@@ -652,12 +652,27 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
     Scanned depth (scanCx c) n (.value (.mk (.field e field) s)) → c.wantAtRec c.unit s = none →
     1 < n → DerivedSite c d b e field r m (depth-1) (n-1) id key σ →
     c.wantAtRec c.unit e.sp = none → c.st.callables.get? key = some (.fn ps r.ty) →
-    SmallerValues rs Φ Γ c d → PendingCall Φ Γ c b (n-1) e key σ τ
+    ∀ base : Tm Φ Γ σ, tr (n-1) Φ Γ c e = .ok ⟨σ,base⟩ →
+      ∃ a, inlineFn (n-1) Φ Γ c key (some ⟨σ,base⟩) (some e) [] = .ok ⟨τ,a⟩
   arms : ∀ {Γ c d b e xs s w r m v z f τ depth n},
     Visit rs (d+1) b (.mk (.match_ e xs) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.match_ e xs) s)) → c.wantAtRec c.unit s = none →
     ValuePayloadChildren Φ Γ c st b d e xs w τ depth n (PendingArm Φ τ) ∧
     OrderedValueChildren Φ Γ c st b d e xs w τ depth n (PendingArm Φ τ)
+
+/-- Supply the receiver side of the shared call interface locally.
+Only inlining on the very term returned by tr remains external. -/
+theorem ScanCases.pending {f id key σ ps} (laws : ScanCases rs Φ)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (fits : n ≤ fuel)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.field e f) s)))
+    (plain : c.wantAtRec c.unit s = none) (enough : 1 < n)
+    (site : DerivedSite c d b e f raw mid (depth-1) (n-1) id key σ)
+    (free : c.wantAtRec c.unit e.sp = none)
+    (sig : c.st.callables.get? key = some (.fn ps raw.ty))
+    (go : SmallerValues rs Φ Γ c d) : PendingCall Φ Γ c b (n-1) e key σ τ :=
+  ⟨fun _ => (site.receiverReady here plain (by omega) go).1,
+    laws.derived here fits scan plain enough site free sig⟩
 
 theorem ScanCases.component {x j pos dst} (laws : ScanCases rs Φ)
     (selected : BodyLimits.roots st = .ok rs)
@@ -746,7 +761,7 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
       refine scannedDerived selected visit test plain run ?_
       intro id key σ enough site
       exact site.finish selected visit fun free _ sig =>
-        laws.derived visit room test plain enough site free sig go
+        laws.pending visit room test plain enough site free sig go
     intro _ i r m v τ eq sub child
     exact go (by omega) sub (by omega) child
   case component =>

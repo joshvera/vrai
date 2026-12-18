@@ -2853,6 +2853,15 @@ at the exact receiver scan. This derives both `tr` and `trAt` with
 no restriction on receiver syntax. The control projects the computed
 receiver term when the selected path has extra fuel.
 
+## Checkpoint 265
+
+`ScanCases.derived` now requests only inlining on the exact typed
+receiver term. `ScanCases.pending` builds the shared `PendingCall` from
+the smaller checked visit and that inlining obligation. This preserves
+the interface used by the expression lane at `2171883b8`. The ordinary
+getter case uses this proof in `ScanCases.translate`. Conversion-marked
+getter calls and the inline body proof remain open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

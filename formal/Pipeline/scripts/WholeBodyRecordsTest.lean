@@ -2312,6 +2312,23 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     ∃ a, tr k Φ Γ c (.mk (.field x g) t) = .ok ⟨σ,a⟩ :=
   (site.receiverReady here plain (by omega) go).1
 
+-- An arbitrary unconverted getter needs no translation hypothesis
+-- for its receiver beyond the induction on smaller checked values.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x f s w raw mid result after Γ c τ depth n id key σ}
+    (laws : ScanCases rs Φ) (roots : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after (n+2) Γ c τ)
+    (scan : BodyLimits.Scanned (depth+1) (BodyStmt.scanCx c) (n+2)
+      (.value (.mk (.field x f) s)))
+    (plain : c.wantAtRec c.unit s = none)
+    (site : DerivedSite c d b x f raw mid depth (n+1) id key σ)
+    (go : SmallerValues rs Φ Γ c d) :
+    DerivedCall Φ Γ c (n+1) id x f key σ τ := by
+  refine site.finish roots here ?_
+  intro free ps sig
+  exact laws.pending here (by omega) scan plain (by omega) site free sig go
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4186,6 +4203,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``DirectOperand.receiver, ``DerivedSite.receiverPlain,
     ``DerivedSite.operand,
     ``DerivedSite.receiverReady,
+    ``ScanCases.pending,
     ``Visit.following, ``Visit.pathRead,
     ``Visit.finalPathWrite, ``scannedGeneric,
     ``Visit.writtenAt, ``Visit.namedRead,
