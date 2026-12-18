@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 345
+# F0019 expression induction, #440 checkpoint 346
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 346, Boolean literals under repeated negation
+
+`BodyUse.constantRecording` now applies the committed visit's
+`valueLookup` at every expression occurrence in the assignment.
+`ConstantPairs.single` restricts this conversion evidence to an operand.
+
+`constantNotChild` follows the unhinted operand check and saved slot.
+The scanner excludes bitwise negation, so the operand is Boolean
+and the expected-type scan reaches an ordinary value visit.
+`ConstantBoolChain.ready` spends two fuel units at each negation and
+reuses `constantBool` at the leaf. `constantAssignment` dispatches
+these chains before the `constReplay` callback. Arbitrary Boolean
+expressions remain open. There are 13 named obligations.
 
 ### Checkpoint 345, negated suffixed bit-vector constants
 

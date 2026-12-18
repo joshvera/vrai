@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCases
 import Pipeline.Surface.Tr.Whole.Records.BodySingleSlots
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocalScan
 
 /-! F0019, #440. Replay operands in the constant assignment unit,
 where a nested value can have either a full or an intrinsic write. -/
@@ -109,5 +110,41 @@ theorem minusSuffixValue {c : Cx} {p text sign width} {Φ : FnTyEnv} {Γ : TyEnv
   simp only [plain,bvAt,outer,digits]
   simp only [Bind.bind,Except.bind]
   split <;> exact ⟨_,rfl⟩
+
+/-- The not scan rejects bitwise negation and visits its operand at
+an expected type. A Boolean operand cannot use the bit-vector shortcut. -/
+theorem constantNotChild {j}
+    (saved : ValueRecording q (.mk (.unary .not x) s))
+    (layout : RecordedLayout q s τ)
+    (scan : visit (j+1) q n (.value (.mk (.unary .not x) s)) = .ok ()) :
+    τ = .bool ∧ ValueRecording q x ∧ BodyLimits.typed q x.sp = some .bool ∧
+      (∃ i b v u, (Check.exprAt i x none).run b = .ok (v,u) ∧ v.ty = .bool) ∧
+      ∃ m, valueBudget q n s = m+1 ∧ visit j q m (.value x) = .ok () := by
+  have guard : (BodyLimits.typed q x.sp).any Check.isBv = false := by
+    apply Bool.eq_false_iff.mpr
+    intro bits
+    exact Fault.rejects (d := j) .unary (.invert bits) scan
+  have next : BodyLimits.Failure.expected j q (valueBudget q n s) x = .ok () :=
+    Edge.passes (d := j) (child := .expected q (valueBudget q n s) x)
+      .unary (.invert guard) scan
+  obtain ⟨i,_,_,_,_,body,lay,reg⟩ := constantBody saved layout
+  have single : Single (.unary .not x) x := .unary
+  obtain ⟨_,run⟩ := single.visit (by intro _ eq; cases eq) body
+  obtain ⟨_,_,child,shape⟩ := notRun body
+  rw [run] at child
+  cases child
+  have region := single.region reg
+  have hit := MatchSlot.read run (region.keep (.here run) (by simp))
+  rcases shape with bits | ⟨arg,ty⟩
+  · rw [hit] at guard
+    exact False.elim (Bool.noConfusion (bits.symm.trans guard))
+  rw [arg] at hit
+  rw [ty] at lay
+  refine ⟨(Option.some.inj (show some Ty.bool = some τ from lay)).symm,
+    region.checked run BodyHistory.Index.Good.none,hit,⟨_,_,_,_,run,arg⟩,?_⟩
+  have regular : BodyLimits.Failure.immediate q x = false := by
+    simp [BodyLimits.Failure.immediate,hit]
+  obtain ⟨_,m,rfl,eq,passed⟩ := BodyRecords.expectedValueStart next regular
+  exact ⟨m+1,eq,passed⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

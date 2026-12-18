@@ -209,6 +209,36 @@ theorem atUse {declared item value t}
 
 end ConstantCache
 
+/-- Conversion writes are compatible at every expression slot of
+the assignment, even for a caller with a specialized key. -/
+def ConstantPairs (q : BodyLimits.ScanCx) (e : SExpr) : Prop :=
+  ∀ {y : SExpr} {src dst}, (∀ i, Cost y.sp (BodyLimits.Occurrence.visit i (.expr e)) 1) →
+    BodyLimits.site q y.sp = .ok () → q.tyAtRec q.unit y.sp = some src →
+    q.wantAtRec q.unit y.sp = some dst → BodyRecords.ConversionPair src dst
+
+theorem ConstantPairs.single {q : BodyLimits.ScanCx} {kind}
+    (pairs : ConstantPairs q (.mk kind s)) (form : BodyLayout.Operand.Single kind x) :
+    ConstantPairs q x := by
+  intro y src dst cost
+  exact pairs (y := y) (form.enclose (y := y) cost).1
+
+theorem ConstantPairs.plain {q : BodyLimits.ScanCx}
+    (pairs : ConstantPairs q x) (shape : NoMeetLayout τ)
+    (layout : RecordedLayout q x.sp τ) (site : BodyLimits.site q x.sp = .ok ()) :
+    q.wantAtRec q.unit x.sp = none := by
+  unfold RecordedLayout at layout
+  cases read : q.tyAtRec q.unit x.sp with
+  | none => simp [read] at layout
+  | some src =>
+    rw [read] at layout
+    change Front.lay q.st Front.layDepth src = some τ at layout
+    cases want : q.wantAtRec q.unit x.sp with
+    | none => rfl
+    | some dst =>
+      rcases pairs (y := x) (fun n => costRoot n x) site read want with ⟨rfl,_⟩ | ⟨need,ok⟩
+      · cases shape <;> cases layout
+      exact (shape.reject ((compatibleLayout ok).symm.trans layout) need).elim
+
 /-- A constant assignment has an ordinary source even when reached
 through a specialized caller. Keeping the source type lets a replay
 distinguish Boolean and numeric literals from singleton records. -/
@@ -227,6 +257,7 @@ theorem BodyUse.constantRecording {q : BodyLimits.ScanCx} {key item value}
     ∃ g model, ∃ (h : History g model st) (phase : Phases h)
         (visit : BodyLayout.ConstantRows.Visit st phase.declared key item value),
       BodyLayout.ValueRecording (BodyLayout.PathVisit.home q key item) value ∧
+      ConstantPairs (BodyLayout.PathVisit.home q key item) value ∧
       ConstantSource (BodyLayout.PathVisit.home q key item) value.sp visit.result.ty ∧
       (Front.lay st Front.layDepth (visit.before.constTys.get! key) = some τ →
         RecordedLayout (BodyLayout.PathVisit.home q key item) value.sp τ) := by
@@ -240,24 +271,23 @@ theorem BodyUse.constantRecording {q : BodyLimits.ScanCx} {key item value}
   have callerKey := (congrArg Cx.key same).trans owner
   let home := BodyLayout.PathVisit.home q key item
   obtain ⟨t,read,ok⟩ := visit.finalTyped (c := home) here.selected assigned caller state callerKey rfl
-  refine ⟨_,_,h,phase,visit,visit.recording here.selected assigned caller state callerKey rfl,
-    ⟨t,read,ok,?_⟩,?_⟩
-  · intro dst site want
+  have pairs : ConstantPairs home value := by
+    intro y src dst cost site readAt want
     have valid : BodyRecords.ConversionSources home.st := by
       change BodyRecords.ConversionSources q.st
       rw [state]
       exact BodyRecords.checkedSources h
-    have source : home.toCx.checkTy value.sp = .ok t := by
-      change home.tyAtRec home.unit value.sp = some t at read
-      rw [Cx.checkTy,read]; rfl
+    have source : home.toCx.checkTy y.sp = .ok src := by
+      rw [Cx.checkTy,readAt]; rfl
     apply (valid.pairOrCrossed site source want).resolve_right
     rintro ⟨shadow,_⟩
     obtain ⟨job,pos,hit⟩ := Option.bind_eq_some_iff.mp caller.position
     apply shadow
-    change q.st.monoTy.get? (q.key,item.valueUnit,value.sp.lo,value.sp.hi) = none
+    change q.st.monoTy.get? (q.key,item.valueUnit,y.sp.lo,y.sp.hi) = none
     rw [state,callerKey]
-    exact visit.valueLookup here.selected assigned (fun n => costRoot n value)
-      (List.mem_of_getElem? pos) hit
+    exact visit.valueLookup here.selected assigned cost (List.mem_of_getElem? pos) hit
+  refine ⟨_,_,h,phase,visit,visit.recording here.selected assigned caller state callerKey rfl,
+    pairs,⟨t,read,ok,fun _ site => pairs (y := value) (fun n => costRoot n value) site read⟩,?_⟩
   intro layout
   obtain ⟨_,_,_,_,trace⟩ := traceExpr visit.run
   change (BodyLimits.typed home value.sp >>= Front.lay q.st Front.layDepth) = some τ
@@ -521,6 +551,45 @@ theorem constantMinusSuffix {q : BodyLimits.ScanCx} {key item mark j text p resu
       (Nat.lt_of_le_of_lt (Nat.zero_le _) room))
     exact minusSuffixValue (source.bitsPlain layout site) layout child (minusSuffixDigits scan)
 
+/-- The Boolean literal case is closed under any number of negations. -/
+inductive ConstantBoolChain : SExpr → Prop where
+  | literal {flag sp} : ConstantBoolChain (.mk (.bool flag) sp)
+  | invert {e sp} (child : ConstantBoolChain e) : ConstantBoolChain (.mk (.unary .not e) sp)
+
+theorem ConstantBoolChain.ready {q : BodyLimits.ScanCx} {key item mark j}
+    (same : q.toCx = c) (chain : ConstantBoolChain x)
+    (checked : (Check.exprAt d x w).run a = .ok (v,z))
+    (source : ConstantSource (BodyLayout.PathVisit.home q key item) x.sp v.ty)
+    (saved : BodyLayout.ValueRecording (BodyLayout.PathVisit.home q key item) x)
+    (pairs : ConstantPairs (BodyLayout.PathVisit.home q key item) x)
+    (layout : RecordedLayout (BodyLayout.PathVisit.home q key item) x.sp τ)
+    (scan : BodyLimits.Failure.visit j (BodyLayout.PathVisit.home q key item) n
+      (.value x) = .ok ()) :
+    Ready n Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit) x τ := by
+  subst c
+  induction chain generalizing n j τ d w a v z with
+  | literal => exact constantBool rfl checked source layout scan
+  | @invert e sp _ ih =>
+    cases j with
+    | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
+    | succ j =>
+      obtain ⟨rfl,child,hit,⟨_,_,u,_,run,arg⟩,m,cost,seen⟩ := constantNotChild saved layout scan
+      have plain := pairs.plain .boolean layout (BodyLimits.Failure.valueSite scan).1
+      simp only [_root_.Surface.Expr.sp] at plain
+      have fuel : n = m+2 := by
+        simp [BodyLayout.valueBudget,BodyLimits.Failure.charge,plain] at cost
+        omega
+      subst n
+      have inner : ConstantPairs (BodyLayout.PathVisit.home q key item) e := pairs.single .unary
+      have src : ConstantSource (BodyLayout.PathVisit.home q key item) e.sp u.ty := by
+        rw [arg]
+        exact ⟨.bool,hit,rfl,fun _ site => inner (y := e) (fun i => costRoot i e) site hit⟩
+      have read : RecordedLayout (BodyLayout.PathVisit.home q key item) e.sp .bool := by
+        unfold BodyLimits.typed at hit
+        rw [RecordedLayout,hit]; rfl
+      obtain ⟨a,term⟩ := (ih run src child inner read seen).2
+      exact readyOfValue (by simp [_root_.Surface.Expr.k]) ⟨_,negation plain term⟩
+
 /-- The assignment is checked in its own declaration pass. Immediate
 literals need only the layout of that check's expected type. All other
 assignments have a smaller value visit at their own source unit. -/
@@ -538,17 +607,18 @@ theorem BodyUse.constantAssignment {q : BodyLimits.ScanCx} {key item mark t j fu
         (visit : BodyLayout.ConstantRows.Visit st phase.declared key item value),
       let home := BodyLayout.PathVisit.home q key item
       visit.before.constTys.get! key = v.ty →
-      BodyLayout.ValueRecording home value → ConstantSource home value.sp visit.result.ty →
+      BodyLayout.ValueRecording home value → ConstantPairs home value →
+      ConstantSource home value.sp visit.result.ty →
       RecordedLayout home value.sp τ →
       BodyLimits.Failure.immediate home value = false →
-      (¬ ∃ flag sp, value = .mk (.bool flag) sp) → ¬ ScanLiteral value.k →
+      ¬ ConstantBoolChain value → ¬ ScanLiteral value.k →
       (¬ ∃ text sp, value = .mk (.bitVec text) sp) →
       (¬ ∃ text p sp, value = .mk (.unary .neg (.mk (.bitVec text) p)) sp) →
       ∀ k, fuel = k+2 → BodyLimits.Failure.visit j home k (.value value) = .ok () →
         Ready k Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit) value τ) :
     ∃ tm, trDest fuel Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
       t τ value = .ok tm := by
-  obtain ⟨_,_,_,phase,visit,saved,source,recorded⟩ := here.constantRecording same found assigned
+  obtain ⟨_,_,_,phase,visit,saved,pairs,source,recorded⟩ := here.constantRecording same found assigned
   have cached := ConstantCache.atUse visit look fun ty hit =>
     (ConstantCache.step key ty i).constTyAt key pos
       (ConstantCache.Safe.noteRes _ _
@@ -561,10 +631,9 @@ theorem BodyUse.constantAssignment {q : BodyLimits.ScanCx} {key item mark t j fu
     rwa [same]
   | false =>
     apply constantOfReady same saved layout scan imm
-    by_cases flag : ∃ val sp, value = .mk (.bool val) sp
-    · obtain ⟨val,sp,rfl⟩ := flag
-      intro k _ seen
-      exact constantBool same visit.run source read seen
+    by_cases flag : ConstantBoolChain value
+    · intro k _ seen
+      exact flag.ready same visit.run source saved pairs read seen
     by_cases digits : ScanLiteral value.k
     · obtain ⟨kind,sp⟩ := value
       intro k _ seen
@@ -577,7 +646,7 @@ theorem BodyUse.constantAssignment {q : BodyLimits.ScanCx} {key item mark t j fu
     · obtain ⟨text,p,sp,rfl⟩ := minus
       intro k _ seen
       exact constantMinusSuffix same saved source read seen
-    exact work (phase := phase) visit cached saved source read imm flag digits suffix minus
+    exact work (phase := phase) visit cached saved pairs source read imm flag digits suffix minus
 
 /-- The destination shares the observed layout. After a Nat rewrite
 the final type is Nat too, but Int still witnesses the conversion. -/
