@@ -1286,6 +1286,20 @@ end ChargedAction
 section GuardSchedule
 open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
 
+/-- Discharge the action-tail field of a statement window from its
+two other recursive inputs, at the block's actual depth. -/
+theorem windowActionTail {k : Focus}
+    (bound : ∀ i, i+3 < checkDepth → ∀ j x, Good (quiet k.key j) x →
+      Walks (wantPolicy k.key) (quiet k.key j) (Check.exprBodyAt i x (some .int)))
+    (expr : ∀ i, i ≤ checkDepth → ∀ x w, Good k x →
+      Walks (wantPolicy k.key) k (Check.exprAt i x w)) :
+    ∀ x ret, Good k x → Walks (wantPolicy k.key) k (Check.stepAt (checkDepth-1) x ret) := by
+  have ok := wantPassive k.key
+  have values := wantValues k.key
+  have calls := BlockCalls.ofExpressions (k := k) ok values bound expr
+  exact calls.actionTail ok
+    (fun i _ p t => Walks.guardPattern ok values bound i (by omega) p t none) (by decide)
+
 /-- A checked literal membership guard protects its root through
 any remaining statements and return. The suffix can record genuine
 coercions at other sites. -/
@@ -3563,6 +3577,7 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.Walks.declarationType, ``BodyHistory.RecordingFrame.Rules.ofBodies,
     ``BodyHistory.RecordingFrame.Walks.rangeInput, ``BodyHistory.RecordingFrame.Walks.fairAt,
     ``BodyHistory.RecordingFrame.Rules.ofChecks,
+    ``BodyHistory.RecordingFrame.BlockCalls.actionTail, ``windowActionTail,
     ``BodyHistory.RecordingFrame.BlockCalls.stepBranch, ``BodyHistory.RecordingFrame.formulaCalls,
     ``BodyHistory.RecordingFrame.Rules.ofExpressions,
     ``BodyHistory.RecordingFrame.intrinsicBranches, ``BodyHistory.RecordingFrame.Rules.ofIntrinsic,

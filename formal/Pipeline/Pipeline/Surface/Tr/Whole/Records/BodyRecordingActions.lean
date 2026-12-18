@@ -101,6 +101,14 @@ private theorem actions (calls : BlockCalls policy k n) (ok : Passive policy)
     · intro e src
       exact Walks.stepBranchAt src prev.step prev.block
 
+/-- The action tail of a statement window uses the same smaller
+checks as a full block. Project just the final step, with its actual
+return type, without wrapping it in another scope or branch. -/
+theorem BlockCalls.actionTail (calls : BlockCalls policy k n) (ok : Passive policy)
+    (pat : ∀ i, i+1 < n → ∀ p t, Walks policy k (Check.patternAt i p t none)) (lt : d < n)
+    (e ret) (src : Good k e) : Walks policy k (Check.stepAt d e ret) :=
+  (actions calls ok pat lt ret).step e src
+
 /-- A lifted fairness action enters at full branch depth. Its block
 or single step uses exactly the same smaller action induction as
 a callable body, including negative receiver probes. -/
@@ -122,7 +130,7 @@ theorem BlockCalls.suffix {i : Nat} {ss : List SStmt} {tail : SExpr} {ret : Chec
   | nil =>
     rw [Slots.suffixNil] at away
     simp only [BodyStmt.steps,List.forIn_nil,pure_bind]
-    exact (actions calls ok pat lt ret).step tail (Slots.child.expr fun _ => away)
+    exact calls.actionTail ok pat lt tail ret (Slots.child.expr fun _ => away)
   | cons s ss ih =>
     rw [Slots.suffixCons] at away
     obtain ⟨first,rest⟩ := away.seq Slots.growsStmt Slots.growsSuffix
@@ -142,7 +150,7 @@ theorem Blocks.ofCalls (ok : Passive policy)
   · intro j key
     exact (calls j key).statement ok (pat j key) (by decide)
   · intro j key e ret
-    exact (actions (d := checkDepth-1) (calls j key) ok (pat j key) (by decide) ret).step e
+    exact (calls j key).actionTail ok (pat j key) (by decide) e ret
   · intro j key d depth
     exact (calls j key).binding ok (by omega)
   · intro j key d depth

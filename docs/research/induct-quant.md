@@ -1,5 +1,14 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 120, public action tail for statement windows
+
+[BlockCalls.actionTail](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingActions.lean)
+projects the existing action induction at any smaller depth.
+Its pattern and depth arguments match `BlockCalls.statement`.
+The suffix and full block both use this projection.
+The gate's `windowActionTail` supplies the statement window's
+`step` field at `checkDepth-1` using only `bound` and `expr`.
+
 ## Checkpoint 119, scheduled membership through arbitrary returns
 
 [BodyQuantWant](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
