@@ -2931,6 +2931,10 @@ Use the statement scan throughout the records induction, including when a caller
 
 A getter with a recorded destination descends with the caller's marker and two fewer units. ValuePath.marker tracks the recorded destination through further children. DerivedSite.markedReceiverReady supplies the computed receiver by induction, including a nested field in the control. ScanCases.convertedCall now asks only for inlining on the receiver term returned by tr.
 
+## Checkpoint 276
+
+Both stored fields and tuple components descend through conversion, projection and trAt. The control projects a component of a stored tuple field. The marked component and plain field spend five units together and reuse the original statement scan.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

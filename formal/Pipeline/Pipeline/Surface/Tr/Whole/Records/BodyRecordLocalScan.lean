@@ -403,6 +403,20 @@ theorem ValuePath.scanned (selected : BodyLimits.roots st = .ok rs)
     have paid := getterBudget scan resolved
     simp [BodyLimits.Failure.charge,hit] at paid
     exact ⟨m-1-1,by omega,paid.2.1⟩
+  | @markedField _ c _ _ e _ _ _ n _ _ hit stored ih =>
+    change LocalScan c n e
+    refine descend (cost := 3) (ih (notImmediate trivial) rfl) ?_
+    intro j m scan
+    obtain ⟨k,paid,child⟩ := fieldBudget (c := c) scan stored regular
+    simp [BodyLimits.Failure.charge,hit] at paid
+    exact ⟨k,by omega,child⟩
+  | @markedComponent _ c _ _ e _ _ _ _ n _ _ hit ih =>
+    change LocalScan c n e
+    refine descend (cost := 3) (ih (notImmediate trivial) rfl) ?_
+    intro j m scan
+    obtain ⟨k,paid,child⟩ := componentBudget (c := c) scan regular
+    simp [BodyLimits.Failure.charge,hit] at paid
+    exact ⟨k,by omega,child⟩
   | component _ plain ih =>
     exact descend (ih (notImmediate trivial) rfl) (fun scan => componentValue scan plain regular)
   | spread _ plain _ ih =>

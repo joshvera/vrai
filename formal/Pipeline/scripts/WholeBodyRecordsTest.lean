@@ -2459,6 +2459,23 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     ∃ a, tr k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.field x g) t) = .ok ⟨σ,a⟩ :=
   (site.markedReceiverReady here hit (by omega) go).1
 
+-- A marked component of a stored tuple field spends three units
+-- on the component and two on the plain field under that marker.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b x w Γ c n outer j pos} {f : Ident} {s t : Span}
+    (roots : BodyLimits.roots st = .ok rs)
+    (path : ValuePath rs Γ c (d+6) b (.mk (.component (.mk (.field x f) t) j pos) s) w (n+5))
+    (a : c.wantAtRec c.unit s = some outer) (b' : c.wantAtRec c.unit t = none)
+    (stored : c.resAtRec c.unit f.span = none)
+    (regular : BodyLimits.Failure.immediate c x = false)
+    (free : BodyLimits.Failure.boundKey c x = none) :
+    LocalScan c n x := by
+  have child : ValuePath rs Γ {c with met := some (c.unit,s.lo,s.hi)}
+      (d+3) b (.mk (.field x f) t) none (n+2) :=
+    .markedComponent path a
+  have sub := ValuePath.field (i := d) (n := n) child b' stored
+  exact sub.scanned (c := {c with met := some (c.unit,s.lo,s.hi)}) roots regular free
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=

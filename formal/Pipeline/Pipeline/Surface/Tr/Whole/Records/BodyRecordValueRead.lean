@@ -227,8 +227,9 @@ private theorem throughPath (selected : BodyLimits.roots st = .ok rs)
   | rhs site annotation => exact fromSite selected site (.rhs slot annotation)
   | guard site => exact fromSite selected site (.guard slot)
   | scrutinee _ _ ih => exact ih trivial slot.scrutinee
-  | field _ _ _ ih | getter _ _ _ ih | markedGetter _ _ _ ih => exact ih trivial slot.field
-  | component _ _ ih => exact ih trivial slot.component
+  | field _ _ _ ih | markedField _ _ _ ih
+  | getter _ _ _ ih | markedGetter _ _ _ ih => exact ih trivial slot.field
+  | component _ _ ih | markedComponent _ _ ih => exact ih trivial slot.component
   | spread _ _ last ih => exact ih trivial (slot.spread last)
   | written _ _ field ih | computed _ _ field _ ih => exact ih trivial (slot.written field)
   | firstField _ _ record resolved lookup ih =>

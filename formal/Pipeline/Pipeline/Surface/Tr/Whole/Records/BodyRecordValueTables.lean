@@ -170,7 +170,9 @@ private theorem pathEnd (path : ValuePath rs Γ c d b e want n)
   | @scrutinee _ _ i _ _ _ _ _ _ _ _ ih | @field _ _ i _ _ _ _ _ _ _ _ _ ih
   | @getter _ _ i _ _ _ _ _ _ _ _ _ _ ih
   | @markedGetter _ _ i _ _ _ _ _ _ _ _ _ _ _ ih
-  | @component _ _ i _ _ _ _ _ _ _ _ _ ih =>
+  | @markedField _ _ i _ _ _ _ _ _ _ _ _ _ ih
+  | @component _ _ i _ _ _ _ _ _ _ _ _ ih
+  | @markedComponent _ _ i _ _ _ _ _ _ _ _ _ _ ih =>
     obtain ⟨_,_,body,post⟩ := ih.body
     rw [Check.exprBodyAt.eq_def] at body
     dsimp only [Expr.k] at body

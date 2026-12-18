@@ -370,6 +370,11 @@ inductive ValuePath (rs : BodyLimits.RequestRoots st) :
       (plain : c.wantAtRec c.unit s = none)
       (stored : c.resAtRec c.unit f.span = none) :
       ValuePath rs Γ c i b e none n
+  | markedField {Γ c i b e f s w n dst}
+      (parent : ValuePath rs Γ c (i+3) b (.mk (.field e f) s) w (n+3))
+      (hit : c.wantAtRec c.unit s = some dst)
+      (stored : c.resAtRec c.unit f.span = none) :
+      ValuePath rs Γ {c with met := some (c.unit,s.lo,s.hi)} i b e none n
   | getter {Γ c i b e f s w n key}
       (parent : ValuePath rs Γ c (i+3) b (.mk (.field e f) s) w (n+1))
       (plain : c.wantAtRec c.unit s = none)
@@ -384,6 +389,10 @@ inductive ValuePath (rs : BodyLimits.RequestRoots st) :
       (parent : ValuePath rs Γ c (i+3) b (.mk (.component e j pos) s) w (n+2))
       (plain : c.wantAtRec c.unit s = none) :
       ValuePath rs Γ c i b e none n
+  | markedComponent {Γ c i b e j pos s w n dst}
+      (parent : ValuePath rs Γ c (i+3) b (.mk (.component e j pos) s) w (n+3))
+      (hit : c.wantAtRec c.unit s = some dst) :
+      ValuePath rs Γ {c with met := some (c.unit,s.lo,s.hi)} i b e none n
   | spread {Γ c i b p args gs s w n m e id}
       (parent : ValuePath rs Γ c (i+4) b (.mk (.struct p args gs (some e)) s) w (n+2))
       (plain : c.wantAtRec c.unit s = none)
