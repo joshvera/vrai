@@ -1371,6 +1371,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``VisitScan.bindingHead,
     ``Enclosed.bindingRead,
     ``Enclosed.tailRead,
+    ``Frame.nestedPattern,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,

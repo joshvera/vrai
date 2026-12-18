@@ -1258,4 +1258,37 @@ theorem Enclosed.tailRead {g model cx τ}
 
 end NestedBindings
 
+/-- A non-name initializer in a nested value block gives the same
+total pattern transition as a statement binding. Keep the exact
+temporary environment for the induction over the remaining statements. -/
+theorem Frame.nestedPattern {Γ : TyEnv} {Φ : FnTyEnv} {p : _root_.Surface.Pattern} {t raw o σ j}
+    {e : SExpr} {ann : BodyStmt.Ann} {q : Cx}
+    (frame : Frame st b Γ c) (fresh : MatchScope c) (slots : TupleTargets c)
+    (off : b.structLets = false) (pat : (Check.letPatternAt d p t o).run b = .ok ((),z))
+    (complex : ¬ Simple p) (read : c.checkTy e.sp = .ok raw)
+    (compat : Check.compatible raw t = true) (layout : Front.lay c.st Front.layDepth t = some σ)
+    (seen : pattern q true (j+2) raw p = .ok ()) :
+    ∃ r, PatternChild Φ c (j+2) p raw σ r ∧
+      let Δ := Γ.extend (c.temp "l") σ
+      BodyStmt.Ready r.lets Δ ∧ Frame st z (letEnv r.lets Δ) r.cx ∧
+      Move Γ c j z false (.let_ p ann e s) 2 (letEnv r.lets Δ) r.cx := by
+  have start : BodyStmt.Frame b Γ c := ⟨frame.unit,frame.owner,fresh.active,frame.recording,frame.scope⟩
+  have lay := (compatibleLayout compat).trans layout
+  have found : ∃ r, PatternChild Φ c (j+2) p raw σ r ∧
+      BodyStmt.Ready r.lets (Γ.extend (c.temp "l") σ) ∧
+      BodyStmt.Frame z (letEnv r.lets (Γ.extend (c.temp "l") σ)) r.cx := by
+    rcases complexBinding off pat complex with ⟨sp,rfl,rfl⟩ | ⟨ps,sp,rfl⟩
+    · obtain ⟨r,ok,resume⟩ := start.singleBinding (Φ := Φ) (j := j+1) (raw := raw)
+        (o := .none) (p := .mk .wild sp) (bound := false) (name := "_")
+        fresh.separate fresh.spare (.inl ⟨rfl,sp,rfl,rfl⟩) layout
+      exact ⟨r,ok,resume Γ (fun _ _ => rfl)⟩
+    · obtain ⟨r,ok,resume⟩ := TupleLet.binding (Φ := Φ) (bound := false) start
+        fresh.separate fresh.spare slots pat compat lay seen
+      exact ⟨r,ok,resume Γ (fun _ _ => rfl)⟩
+  obtain ⟨r,ok,ready,post⟩ := found
+  have ordinary := (((BodyHistory.Pass.step d).letPatternAt _ _ _).run (b := true) pat).staticOnly.trans frame.ordinary
+  exact ⟨r,ok,ready,⟨post.scope,(congrArg Cx.st (bindingCaller ok.matched)).trans frame.finalState,
+    post.unit,post.owner,post.recording,ordinary⟩,
+    .pattern complex (by intro h; contradiction) read lay ok.matched ok.total⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

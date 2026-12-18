@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 535
+# F0019 expression induction, #440 checkpoint 536
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 536, nestedBlock, recover the wildcard and tuple transitions
+
+`Frame.nestedPattern` uses the statement proofs for wildcard and tuple
+bindings and returns a total `BodyStmt.Move` with the pattern's actual
+temporary environment and successor frame. Connecting that transition to
+later visits and deriving the nested children remain open. The expression
+gate verifies 1,515 reports. Eleven named obligations remain.
 
 ### Checkpoint 535, nestedBlock, recover the committed initializer and tail reads
 
