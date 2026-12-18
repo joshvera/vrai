@@ -794,7 +794,10 @@ For a nested `Nat` field without a recorded conversion, `nestedField`
 recovers the source type from the surviving write. The destination
 scan supplies the conversion for that source and declaration. The gate
 checks tuple widening without a conversion marker and narrowing with
-one. `fieldReady` derives the expected-type result from the ordinary
+one. The same narrowing term accepts `(7, 11)` and evaluates to an
+error for `(-1, 11)` at the nested Nat destination.
+
+`fieldReady` derives the expected-type result from the ordinary
 field translation. For nonempty bit-vector sets, `setList` extracts the
 ordinary element translations and `moreList` preserves them with one
 extra fuel step. If an active conversion changes the context, `FieldValue`

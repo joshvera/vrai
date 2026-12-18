@@ -407,6 +407,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked explicit field slots across a later field and the named constructor write' "$log"
     grep -Fxq 'Checked signed and unsigned immediate fields at four fuel and rejected three' "$log"
     grep -Fxq 'Checked named tuple fields with and without a recorded Nat conversion' "$log"
+    grep -Fxq 'Checked negative Int rejection at the nested Nat field conversion' "$log"
     grep -Fxq 'Checked empty and nonempty set syntax at a one-field nominal spread base' "$log"
     grep -Fxq 'Checked bit-vector set fields at ordinary and expected-type list budgets' "$log"
     grep -Fxq 'Verified 254 checked body soundness axiom reports' "$log"

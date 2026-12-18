@@ -1659,11 +1659,16 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     let env : TypedTLA.TyEnv := fun _ => none
     let .ok term := tr 16 .empty (env.extend (cx.name "ns") (Front.tupTy [.int,.int])) cx row
       | throw <| IO.userError "nested Nat field failed to translate"
-    let val := fun y => if y == cx.name "ns" then some (TypedTLA.Val.pair (.int 7) (.int 11)) else none
-    let .ok (.inr (.pair (.pair (.int 7) (.int 11)) (.bool false))) :=
-        TypedTLA.evalM elabCfg .empty val term.tm.e
+    let evaluate := fun n =>
+      let val := fun y => if y == cx.name "ns" then some (TypedTLA.Val.pair (.int n) (.int 11)) else none
+      TypedTLA.evalM elabCfg .empty val term.tm.e
+    let .ok (.inr (.pair (.pair (.int 7) (.int 11)) (.bool false))) := evaluate 7
       | throw <| IO.userError "nested Nat field changed its tuple components"
+    if want.isSome then
+      let .err := evaluate (-1)
+        | throw <| IO.userError "nested Int to Nat conversion accepted a negative first component"
   IO.println "Checked named tuple fields with and without a recorded Nat conversion"
+  IO.println "Checked negative Int rejection at the nested Nat field conversion"
   let swap := _root_.Surface.Pattern.mk (.named ctorPath
     [(⟨"p",1803,1804⟩,none),(⟨"flag",1806,1810⟩,none)] false) ⟨1800,1811⟩
   let rows := [_root_.Surface.Arm.mk swap (read "p" ⟨1816,1817⟩) ⟨1800,1817⟩]
