@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtTuples
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtMatch
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordStructScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordReceiver
@@ -149,20 +150,55 @@ theorem fieldReady {k τ} (read : BodyExpr.NumericRead c e.sp τ)
 
 open BodyLimits.Failure (charge)
 
-/-- A field scan descends twice before reaching the elements. A marked
-bit-vector set has two element contexts, since the expected-type path
-reads the list without applying the outer conversion. -/
+/-- Ordinary translation runs the checked children under the parent's
+conversion marker. A conflicting recorded destination still needs a
+separate translation until recording agreement rules it out. -/
+def Parts (k : Nat) (Γ : TyEnv) (c : Cx) (e : SExpr) (τ : Ty)
+    (children : Option (Nat × Nat × Nat) → Prop) : Prop :=
+  match c.wantAtRec c.unit e.sp with
+  | none => children c.met
+  | some dst =>
+    (lay c.st layDepth dst = some τ → children (some (c.unit,e.sp.lo,e.sp.hi))) ∧
+    (lay c.st layDepth dst ≠ some τ → ∃ a, tr k .empty Γ c e = .ok ⟨τ,a⟩)
+
+theorem fromParts {k τ} {children : Option (Nat × Nat × Nat) → Prop}
+    (fresh : c.met = none) (frame : BodyExpr.Frame c.st m Γ c)
+    (run : (Check.exprAt d e w).run m = .ok (v,u))
+    (slot : TypeWrite.Survives c u e.sp)
+    (seen : Scanned 999 (scanCx c) k (.value e))
+    (work : Parts k Γ c e τ children)
+    (assemble : ∀ {mark}, (c.wantAtRec c.unit e.sp = none ∨
+        mark = some (c.unit,e.sp.lo,e.sp.hi)) → children mark →
+      ∃ a, tr (k - charge c e.sp) .empty Γ { c with met := mark } e = .ok ⟨τ,a⟩) :
+    ∃ a, tr k .empty Γ c e = .ok ⟨τ,a⟩ := by
+  obtain ⟨kind,s⟩ := e
+  unfold Parts at work
+  simp only [_root_.Surface.Expr.sp] at work assemble
+  cases want : c.wantAtRec c.unit s with
+  | none =>
+    rw [want] at work
+    simpa only [charge,want,Option.isSome_none,Bool.false_eq_true,↓reduceIte,Nat.sub_zero]
+      using assemble (.inl want) work
+  | some dst =>
+    rw [want] at work
+    obtain ⟨main,other⟩ := work
+    by_cases same : lay c.st layDepth dst = some τ
+    case neg => exact other same
+    have inner := assemble (.inr rfl) (main same)
+    obtain ⟨src,source,_⟩ := TypeWrite.agreement run frame.recording slot
+    obtain ⟨j,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (BodyRecords.valueRoom seen).2)
+    rw [show charge c s = 1 by simp [charge,want]] at inner
+    exact rhsMeet fresh (scannedSite seen) source want same inner
+
+/-- A marked bit-vector set has two element contexts, since the
+expected-type path reads the list without the outer conversion. -/
 def ListWork (k d : Nat) (Γ : TyEnv) (c : Cx) (b : St) (seq : Bool) (x : SExpr)
     (xs : List SExpr) (s : Span) (w : Option Check.Ty) (τ : Ty) : Prop :=
   let elements := fun mark => ListChildren 998 c Γ mark (d-4) b (x::xs)
     (if seq then BodyExpr.seqWant w else BodyExpr.setWant w) (k - charge c s - 1)
-  match c.wantAtRec c.unit s with
-  | none => elements c.met
-  | some dst =>
-    (lay c.st layDepth dst = some τ → elements (some (c.unit,s.lo,s.hi))) ∧
-    (lay c.st layDepth dst ≠ some τ →
-      ∃ a, tr k .empty Γ c (.mk (listShape seq (x::xs)) s) = .ok ⟨τ,a⟩) ∧
-    (seq = false → ∀ sign width, τ = .set (.bv sign width) → elements c.met)
+  Parts k Γ c (.mk (listShape seq (x::xs)) s) τ elements ∧
+    (c.wantAtRec c.unit s ≠ none → seq = false → ∀ sign width,
+      τ = .set (.bv sign width) → elements c.met)
 
 theorem listReady {k τ seq xs s}
     (fresh : c.met = none) (frame : BodyExpr.Frame c.st m Γ c)
@@ -174,46 +210,34 @@ theorem listReady {k τ seq xs s}
     BodyExpr.Ready k .empty Γ c (.mk (listShape seq (x::xs)) s) τ := by
   have read := rhsNumericRead run frame slot layout
   apply fieldReady read
-  unfold ListWork at work
-  cases want : c.wantAtRec c.unit s with
-  | none =>
-    rw [want] at work
-    refine ⟨?_,?_⟩
-    · simpa only [charge,want,Option.isSome_none,Bool.false_eq_true,↓reduceIte,Nat.sub_zero]
-        using rhsList (.inl want) run frame read seen layout work
-    · intro ys pos sign width eq _ _ marked
-      have same : s = pos := congrArg Expr.sp eq
-      exact (marked (same ▸ want)).elim
-  | some dst =>
-    rw [want] at work
-    obtain ⟨main,other,expected⟩ := work
-    have cost : charge c s = 1 := by simp [charge,want]
-    constructor
-    · by_cases same : lay c.st layDepth dst = some τ
-      case neg => exact other same
-      have inner := rhsList (.inr rfl) run frame read seen layout (main same)
-      obtain ⟨src,source,_⟩ := TypeWrite.agreement run frame.recording slot
-      obtain ⟨j,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (BodyRecords.valueRoom seen).2)
-      rw [cost] at inner
-      exact rhsMeet fresh (scannedSite seen) source want same inner
-    · intro ys pos sign width eq bits _ _ _
-      cases seq with
-      | true => cases eq
-      | false =>
-        cases eq
-        obtain ⟨σ,shape,room,ts,terms⟩ := listValues run frame seen layout (expected rfl sign width bits)
-        simp only [Bool.false_eq_true,↓reduceIte] at shape
-        cases shape.symm.trans bits
-        rw [cost] at room terms
-        have extra := moreList (moreList (c := c) terms)
-        rw [show k - 1 - 1 + 1 + 1 = k by omega] at extra
-        exact ⟨ts,extra⟩
+  refine ⟨fromParts fresh frame run slot seen work.1
+    (fun skip children => rhsList skip run frame read seen layout children),?_⟩
+  intro ys pos sign width eq bits _ marked _
+  cases seq with
+  | true => cases eq
+  | false =>
+    cases eq
+    obtain ⟨σ,shape,room,ts,terms⟩ :=
+      listValues run frame seen layout (work.2 marked rfl sign width bits)
+    simp only [Bool.false_eq_true,↓reduceIte] at shape
+    cases shape.symm.trans bits
+    have cost : charge c s = 1 := by
+      cases want : c.wantAtRec c.unit s with
+      | none => exact (marked want).elim
+      | some => simp [charge,want]
+    rw [cost] at room terms
+    have extra := moreList (moreList (c := c) terms)
+    rw [show k - 1 - 1 + 1 + 1 = k by omega] at extra
+    exact ⟨ts,extra⟩
 
-/-- Only the elements remain recursive for nonempty sets and sequences.
+/-- Nonempty collections and tuples recurse at checked element visits.
 Other field forms need their ordinary translation. -/
 def FieldWork (k d : Nat) (Γ : TyEnv) (c : Cx) (b : St) (e : SExpr)
     (w : Option Check.Ty) (τ : Ty) : Prop :=
   match e.k with
+  | .tuple (x::xs) => Parts k Γ c e τ fun mark =>
+      TupleChildren 998 c Γ mark (d-3) b (x::xs) (BodyExpr.tupleWants (x::xs) w)
+        (k - charge c e.sp - 1)
   | .set (x::xs) => ListWork k d Γ c b false x xs e.sp w τ
   | .seq (x::xs) => ListWork k d Γ c b true x xs e.sp w τ
   | _ => ∃ a, tr k .empty Γ c e = .ok ⟨τ,a⟩
@@ -230,6 +254,12 @@ theorem fieldTerm {k τ}
   unfold FieldWork at work
   split at work
   · rename_i x xs eq
+    change kind = .tuple (x::xs) at eq
+    subst kind
+    apply BodyExpr.readyOfValue (by rintro ⟨_,h⟩; cases h)
+    exact fromParts fresh frame run slot seen work
+      (fun skip children => rhsTuple skip run frame seen layout children)
+  · rename_i x xs eq
     change kind = .set (x::xs) at eq
     subst kind
     exact listReady (seq := false) (x := x) (xs := xs) fresh frame run slot seen layout work
@@ -237,7 +267,7 @@ theorem fieldTerm {k τ}
     change kind = .seq (x::xs) at eq
     subst kind
     exact listReady (seq := true) (x := x) (xs := xs) fresh frame run slot seen layout work
-  · rename_i noSet _
+  · rename_i _ noSet _
     apply fieldReady (rhsNumericRead run frame slot layout)
     refine ⟨work,?_⟩
     intro ys pos sign width eq _ ne

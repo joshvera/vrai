@@ -806,6 +806,11 @@ ordinary element translations and `moreList` preserves them with one
 extra fuel step. The gate compares both terms for a field containing
 7 and 255 at unsigned width 8.
 
+For a nonempty tuple field, `fromParts` uses the same `rhsTuple` proof
+as an initializer, with the scan depth reduced by one. It applies any
+matching outer conversion once. The control checks the second component
+of an Int and Nat pair at nine fuel and rejects eight.
+
 For nonempty sequence and set fields, `listReady` uses `listValues` to
 build the list from checked element visits at depth 998. If an outer
 conversion changes the context of a bit-vector set, `ListWork` also
@@ -831,8 +836,9 @@ For a recorded conversion with the checked layout and a fresh marker,
 `convertedReady` covers the same forms. `localValue` uses the inner
 name span at the reduced budget. The shared `rhsMeet` proof applies
 the conversion at the outer expression span. Local and receiver fields
-at a Nat destination accept zero and reject minus one. Other field expressions, composite spread bases and incompatible
-recorded destinations remain open.
+at a Nat destination accept zero and reject minus one. Other field
+expressions, composite spread bases and incompatible recorded
+destinations remain open.
 
 Explicit fields use the same proof at the earlier point where their
 expression ran. `Short.afterRow` and `Short.beforeRow` carry the
@@ -846,7 +852,7 @@ a conflicting name written by the later spread.
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.
 For nonempty tuples,
-[`rhsTuple`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtProducts.lean)
+[`rhsTuple`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTuples.lean)
 requires translations only at the checked element positions. It derives
 the frame, scan and layout for each element. The parent marker remains
 in effect throughout the list.

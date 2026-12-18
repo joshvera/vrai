@@ -936,9 +936,10 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
   IO.println "Checked recorded Nat destinations on explicit local and self fields at zero and minus one"
   let last : SExpr := .mk .selfValue ⟨2540,2544⟩
   let values : List SExpr := [.mk (.int 7) ⟨2537,2538⟩,last]
-  for (kind,ty,result) in
-      [(ExprKind.seq values,Check.Ty.seq .nat,TypedTLA.Val.seq [.int 7,.int 2]),
-       (.set values,.set .nat,.set [.int 2,.int 7])] do
+  for (kind,ty,result,fuel) in
+      [(ExprKind.seq values,Check.Ty.seq .nat,TypedTLA.Val.seq [.int 7,.int 2],10),
+       (.set values,.set .nat,.set [.int 2,.int 7],10),
+       (.tuple values,.tuple [.int,.nat],.pair (.int 7) (.int 2),9)] do
     let holder := { bucket with
       types := #[⟨"Bucket",.struct [⟨"items",ty⟩]⟩]
       body := { ctx := .fn, hasSelf := true, selfTy := .int } }
@@ -953,21 +954,21 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     unless cx.wantAtRec 0 last.sp == some .nat && (cx.wantAtRec 0 field.sp).isNone do
       throw <| IO.userError "collection field misplaced the element conversion"
     let sc : BodyLimits.ScanCx := ⟨BodyStmt.scanCx cx,Thunk.mk fun _ => some holder⟩
-    let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := BodyLimits.Failure.visit 1000 sc 9 (.value row)
+    let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := BodyLimits.Failure.visit 1000 sc (fuel-1) (.value row)
       | throw <| IO.userError "collection field skipped the last element charge"
-    let .ok () := BodyLimits.Failure.visit 1000 sc 10 (.value row)
+    let .ok () := BodyLimits.Failure.visit 1000 sc fuel (.value row)
       | throw <| IO.userError "collection field charged the last element twice"
     let env : TypedTLA.TyEnv := fun y => if y == x then some .int else none
-    let .error msg := tr 9 .empty env cx row
+    let .error msg := tr (fuel-1) .empty env cx row
       | throw <| IO.userError "collection field translated below the element budget"
     unless msg == exhausted do throw <| IO.userError s!"unexpected collection refusal {msg}"
-    let .ok term := tr 10 .empty env cx row
+    let .ok term := tr fuel .empty env cx row
       | throw <| IO.userError "collection field failed at its scan budget"
     let evalAt := fun n => TypedTLA.evalM elabCfg .empty
       (fun y => if y == x then some (.int n) else none) term.tm.e
     unless evalAt 2 == .ok result && evalAt (-1) == .err do
       throw <| IO.userError s!"collection field changed the values or accepted a negative Nat {repr (evalAt 2)}"
-  IO.println "Checked set and sequence fields at the last element conversion and fuel boundary"
+  IO.println "Checked tuple, set and sequence fields at the last element conversion and fuel boundary"
 
 #eval show IO Unit from do
   let seed : Check.St :=
@@ -2091,6 +2092,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Braces.directReady,
   ``BodyStmt.Braces.localValue, ``BodyStmt.Braces.convertedReady,
   ``BodyStmt.listValues, ``BodyStmt.Braces.listReady, ``BodyStmt.Braces.fieldTerm,
+  ``BodyStmt.Braces.fromParts,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
