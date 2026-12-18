@@ -1209,19 +1209,13 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
       (.value (.mk (.struct p args gs (some spread)) s)))
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
-    (direct : ∀ {a id fs}, raw = {ty := .def_ id} → RowStart d p args b a →
-      a.types[id]!.kind = .struct fs → (fs.map (·.name)).Nodup ∧
-        ∀ {f : Check.Field} {x}, f ∈ fs →
-          gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
-    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some spread)) s) τ := by
-  refine scannedStruct here selected plain fits scan smaller ⟨?_,?_⟩
-  · intro a id fs m ty start decl rows finish _ _ _
-    obtain ⟨names,locals⟩ := direct ty start decl
-    refine ⟨?_,fun bad => False.elim (bad (.inr ⟨names,locals⟩))⟩
-    exact fun _ => here.indexedFields selected plain fits scan smaller (congrArg Check.V.ty ty)
-      start decl rows finish names
-  · intro a t i u cs m absent
-    contradiction
+    (origin : ∀ {id}, raw.ty = .def_ id → FieldOrigin c.st id)
+    (locals : ∀ {id name fs}, raw.ty = .def_ id →
+      c.st.types[id]? = some ⟨name,.struct fs⟩ → ∀ {f : Check.Field} {x}, f ∈ fs →
+        gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some spread)) s) τ :=
+  scannedStruct here selected plain fits scan smaller
+    (here.updateInputs selected plain fits scan smaller origin locals)
 
 -- The general struct case can never send an update to a variant
 -- obligation. The empty row needs no translation premises.
@@ -1905,6 +1899,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``freshStructNames,
     ``FieldOrigin.names, ``FieldOrigin.later,
     ``instStructOrigin, ``instGenericOrigin,
+    ``Visit.updateInputs,
     ``mappedFields, ``recordLayout, ``RowChecks.tables, ``RowFinish.tables,
     ``Visit.readDef, ``Visit.structLayout,
     ``contextOf, ``structBudget,

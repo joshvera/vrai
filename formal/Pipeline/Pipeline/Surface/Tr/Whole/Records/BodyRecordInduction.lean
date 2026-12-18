@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordDeclarations
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordConversion
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordExplicit
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
@@ -493,6 +494,32 @@ theorem scannedStruct
         (.update check) names locals supplied
   | variant start ctor ctors rows complete note =>
     exact inputs.variant rfl rfl start ctor ctors rows complete unique note
+
+/-- The final declaration is the one used to lay out the update.
+Its publication supplies uniqueness even if the checker allocated
+additional rows while checking the overrides or the base. -/
+theorem Visit.updateInputs {spread : SExpr}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs (some spread)) s)
+      w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs (some spread)) s)))
+    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
+    (origin : ∀ {id}, raw.ty = .def_ id → FieldOrigin c.st id)
+    (locals : ∀ {id name fs}, raw.ty = .def_ id →
+      c.st.types[id]? = some ⟨name,.struct fs⟩ → ∀ {f : Check.Field} {x}, f ∈ fs →
+        gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
+    StructInputs d depth n Φ Γ c τ b p args gs (some spread) s w raw mid := by
+  constructor
+  · intro a id fs m ty start decl rows finish _ _ _
+    have tag : raw.ty = .def_ id := congrArg Check.V.ty ty
+    obtain ⟨_,_,_,layout,_⟩ := here.structLayout selected plain tag decl rows finish
+    have names : (fs.map (·.name)).Nodup :=
+      (origin tag).names (by rw [getElem!_def,layout.decl])
+    exact ⟨fun _ => here.indexedFields selected plain fits scan smaller tag start decl
+      rows finish names,fun bad => False.elim (bad (.inr ⟨names,locals tag layout.decl⟩))⟩
+  · intro _ _ _ _ _ _ absent
+    contradiction
 
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/

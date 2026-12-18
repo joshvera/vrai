@@ -1486,6 +1486,14 @@ the saved index at that state. The cache control uses an earlier
 successful instantiation, allowing its source span and depth to
 differ. A general account of cache origins is still needed.
 
+## Checkpoint 84
+
+`Visit.updateInputs` obtains declaration uniqueness for a checked
+update from the publication of the final row selected by its raw
+type. The control now uses that publication and local shorthand
+evidence at the final declaration. It needs neither a uniqueness
+premise nor information about the intermediate declaration table.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
