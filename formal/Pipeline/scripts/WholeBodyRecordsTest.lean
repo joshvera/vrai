@@ -232,7 +232,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ArmScan.failure,
     ``stepSlot, ``stepScrutineeRead,
     ``stepArmLookups, ``stepArmPlan, ``QueueAt.stepLookups, ``stepQueuePlan,
-    ``QueueAt.origins, ``stepQueue, ``valueQueue,
+    ``QueueAt.origins, ``stepQueue, ``orderedStepMatch, ``valueQueue,
     ``armPattern, ``orderedActions, ``sequentialStep, ``boundWrite,
     ``checkedBounds, ``scannedRange, ``predicatePlan,
     ``Short.slot, ``suppliedRow, ``flatLayouts, ``flatStep, ``flatFailure, ``retryStep,

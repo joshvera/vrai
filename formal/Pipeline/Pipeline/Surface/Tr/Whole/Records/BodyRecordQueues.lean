@@ -129,6 +129,39 @@ theorem stepQueue {v : V}
     exact go n xs .start
   exact .inr limit
 
+/-- Ordered step dispatch for nonvariants and whole-value binders.
+The selected check supplies both the recorded type and all pattern
+plans. Only the scrutinee term and smaller bodies require induction. -/
+theorem orderedStepMatch {v : V} {a : Tm Φ Γ σ}
+    (selected : BodyLimits.roots st = .ok rs)
+    (reached : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e xs) s) z (n+2) Γ c alg out)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (layout : Front.lay st Front.layDepth v.ty = some σ)
+    (term : tr n Φ Γ c e = .ok ⟨σ,a⟩)
+    (ordered : c.ctorInfo v.ty = .error "translator: not a variant" ∨
+      ∃ cs, c.ctorInfo v.ty = .ok cs ∧ flatNames c v.ty xs = false)
+    (child : ∀ {k p body pos rest r},
+      QueueAt c v.ty (fun _ => varAt (Φ := Φ) c.matchVar σ) n xs (k+1) (.mk p body pos :: rest) →
+      k < n → (∀ ps a, p ≠ Pattern.mk (.or ps) a) →
+      Origin d v.ty rs.state u xs (.mk p body pos) →
+      BodyLimits.pattern c false k v.ty p = .ok () →
+      matchPat .testing k c p v.ty σ (fun _ => varAt c.matchVar σ) = .ok (r : PRes Φ) →
+      Ready r.lets (Γ.extend c.matchVar σ) →
+      ∃ a, trA k Φ (letEnv r.lets (Γ.extend c.matchVar σ)) r.cx F alg out body = .ok a) :
+    (∃ result, trA (n+2) Φ Γ c F alg out (.mk (.match_ e xs) s) = .ok result) ∨
+    ∃ loc tag, QueueLimit c e.sp c v.ty (fun _ => varAt (Φ := Φ) c.matchVar σ) n xs loc tag := by
+  rw [← reached.site.finalState] at layout
+  rcases stepQueue selected reached expr layout
+      (fun path single => child path path.budget single) with plans | refusal
+  · have read := stepScrutineeRead selected reached expr
+    refine .inl (sequentialStep selected reached ?_ read term ordered plans)
+    intro _ _ other
+    rw [expr] at other
+    cases other
+    rfl
+  exact .inr refusal
+
 /-- The value translation uses a deeper context and the scrutinee
 temporary. The checker and the scan still use the enclosing context. -/
 theorem valueQueue {want : Option CTy} {raw result : V} {after : St}
