@@ -202,6 +202,7 @@ experimental-whole-batch:
     grep -Fxq 'Verified nested range endpoint visits' "$log"
     grep -Fxq 'Verified plain integer endpoint translations' "$log"
     grep -Fxq 'Verified folded and shared range endpoint writes' "$log"
+    grep -Fxq 'Verified computed integer endpoint fuel' "$log"
     grep -Fxq 'Verified choose and sum binder, fuel and sequence controls' "$log"
     grep -Fxq 'Verified any arm and closed map allowances' "$log"
     grep -Fxq 'Verified indexed choice draw' "$log"
@@ -218,7 +219,7 @@ experimental-whole-batch:
     grep -Fxq 'Verified literal recording positions' "$log"
     grep -Fxq 'Verified quantifier and projection dispatch' "$log"
     grep -Fxq 'Verified map projection dispatch' "$log"
-    grep -Fxq 'Verified 230 quantifier axiom reports' "$log"
+    grep -Fxq 'Verified 232 quantifier axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyQuantSoundTest.lean | tee "$log"
     grep -Fxq 'Verified 4 quantifier integration axiom reports' "$log"
     lake build Pipeline.Surface.Tr.Whole2.Plant Pipeline.Surface.Tr.Whole2.Pair Pipeline.Surface.Tr.Whole.Records.BodyLimits Pipeline.Surface.Tr.Whole.Records.JointReach Surface.Json

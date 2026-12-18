@@ -1,5 +1,22 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 26, computed endpoint children
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+recovers the exact integer check for a computed bound. Only a bare
+integer payload can result from folding. For other shapes the scanned
+expression is the one the checker ran. The child still supplies its
+value translation at the checked layout, in the saved scope and at
+the scanner's expression allowance. The parent proves the layout is
+integer and pays the extra unit for `trAt` using the positive visit
+budget.
+
+The [sum example](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+derives that child for two plain operands at eight units of domain
+fuel. With five units at `trBound` the sum fails. Six produce the
+integer seven for `3 + 4`, with exclusion still pending. The audits
+cover 232 local results and four integration results.
+
 ## Checkpoint 25, the first endpoint write
 
 [BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)

@@ -128,6 +128,31 @@ theorem sharedEndpointRange {a : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
   intro lit plain keep
   exact scannedRange rfl seen seen (w.input lit plain keep) (w.input lit plain keep)
 
+/-- A computed bound can use both literal translations under the
+saved owner, without assuming a translation of the sum. -/
+theorem sumEndpointInput {base c : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
+    {key : String} {x y : SExpr} {u d k : Nat} {pos : Span} {adj : Bool}
+    (w : EndpointWrite c key (.mk (.binary .add x y) pos) u adj)
+    (state : c.st = base.st)
+    (plain : (endpointCx c key u).wantAtRec u pos = none)
+    (left : PlainEndpoint (endpointCx c key u) x)
+    (right : PlainEndpoint (endpointCx c key u) y) :
+    EndpointInput d (k+8) Φ Γ base c key := by
+  apply w.computed state (by intro i sp h; cases h)
+  intro check _ σ layout
+  obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr check
+  cases Option.some.inj ((trace.intLayout (st := c.st)).symm.trans layout)
+  obtain ⟨a,lhs⟩ := left.term (Φ := Φ) (Γ := Γ) (k := k)
+  obtain ⟨b,rhs⟩ := right.term (Φ := Φ) (Γ := Γ) (k := k)
+  have no : (bvAt (endpointCx c key u) x.sp <|> bvAt (endpointCx c key u) y.sp) = none := by
+    rw [left.2.2,right.2.2]
+    rfl
+  change (endpointCx c key u).wantAtRec (endpointCx c key u).unit pos = none at plain
+  change ∃ v, tr (k+4) Φ Γ (endpointCx c key u) _ = .ok ⟨.int,v⟩
+  rw [tr,plain,trBinary]
+  simp only [no,lhs,rhs]
+  exact ⟨_,rfl⟩
+
 namespace ScanExample
 
 private def x : _root_.Surface.Ident := ⟨"x",10,11⟩
@@ -292,6 +317,22 @@ private def plainBound (c : Cx) (e : SExpr) : Bool :=
   let .intLit 1 := lo'.e | throw <| IO.userError "missing empty range lower endpoint"
   let .intLit 0 := hi'.e | throw <| IO.userError "minimum bound underflowed"
   IO.println "Verified folded and shared range endpoint writes"
+
+#eval show IO Unit from do
+  let input := { ctx.st with
+    units := #[default,default], record := true, cur := 1, inMono := true, within := some "Sum" }
+  let x : SExpr := .mk (.int 3) ⟨91,92⟩
+  let y : SExpr := .mk (.int 4) ⟨95,96⟩
+  let sum : SExpr := .mk (.binary .add x y) ⟨91,96⟩
+  let .ok (j,st) := (Check.boundConstAt 24 sum true).run input
+    | throw <| IO.userError "computed bound check failed"
+  let c := { ctx with st := st }
+  let run := fun n => trBound n .empty (fun _ => none) c j
+  let .error _ := run 5 | throw <| IO.userError "computed endpoint bypassed its child budget"
+  let .ok (v,true) := run 6 | throw <| IO.userError "computed endpoint lost its exclusion flag"
+  let .ok (.int 7) := TypedTLA.evalM elabCfg .empty (fun _ => none) v.e
+    | throw <| IO.userError "the sum changed before exclusion"
+  IO.println "Verified computed integer endpoint fuel"
 
 private def sumDomain (ty : Check.Ty) : Except BodyLimits.Problem Bool :=
   let st := { ctx.st with tyAt := ctx.st.tyAt.insert (0,14,15) ty }
@@ -1051,6 +1092,7 @@ theorem tupleValueContexts :
     ``scannedChildren, ``scannedBoolean, ``tupleAliasShadow, ``booleanScan,
     ``PatternTrail.refl, ``patternLookup, ``domainScans, ``scanAtPrefix,
     ``PlainEndpoint.term, ``EndpointInput.term, ``literalRangeSets,
+    ``EndpointWrite.computed, ``sumEndpointInput,
     ``endpointWrite, ``EndpointWrite.plain, ``EndpointWrite.input, ``sharedEndpointRange,
     ``powersetDomain, ``mapTypeDomain, ``scannedTypeDomain, ``mapRangeSets,
     ``sizedVisits, ``BinderScan.sizedVisits,

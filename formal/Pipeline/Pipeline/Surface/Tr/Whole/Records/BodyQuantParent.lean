@@ -387,6 +387,38 @@ theorem EndpointWrite.input {key : String} {e : SExpr} {u : Nat} {adjust : Bool}
   cases Option.some.inj (found.symm.trans visit.hit)
   exact False.elim (other (visit.plain literal plain keep))
 
+private theorem computedPayload {a b : SExpr} {i j} (payload : BodyLayout.PayloadOf a i b j)
+    (computed : ∀ x sp, b ≠ .mk (.int x) sp) : a = b := by
+  cases payload with
+  | same => rfl
+  | fold => exact False.elim (computed _ _ rfl)
+
+/-- A computed expression is checked before the key is saved. Use
+that very check and the scan at the caller's remaining allowance.
+The child supplies a value at the checked layout. The parent pays
+for the integer conversion. -/
+theorem EndpointWrite.computed {key : String} {e : SExpr} {u : Nat} {adjust : Bool}
+    (visit : EndpointWrite c key e u adjust) (state : c.st = cx.st)
+    (other : ∀ x sp, e ≠ .mk (.int x) sp)
+    (child : (Check.exprAt visit.depth e (some .int)).run
+        { visit.before with body := Check.freshBody (.const false) } =
+          .ok (visit.value,visit.after) →
+      domainWalk l (boundScope cx key u) (n-4) e = .ok () →
+      ∀ σ, Front.lay c.st Front.layDepth visit.value.ty = some σ →
+        ∃ v, tr (n-4) Φ Γ (endpointCx c key u) e = .ok ⟨σ,v⟩) :
+    EndpointInput l n Φ Γ cx c key := by
+  intro f j flag found paid _
+  cases Option.some.inj (found.symm.trans visit.hit)
+  have check := visit.check
+  rw [computedPayload visit.payload other] at check
+  obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr check
+  obtain ⟨v,value⟩ := child check paid .int trace.intLayout
+  have seen : EndpointVisit l (n-4) cx key :=
+    ⟨e,u,adjust,by rw [← state]; exact visit.hit,paid⟩
+  have room := seen.room
+  rw [show n-3 = n-4+1 by omega]
+  exact ⟨v,BodyExpr.intAt value⟩
+
 theorem EndpointInput.term {key : String} {e : SExpr} {u : Nat} {adjust : Bool}
     (other : EndpointInput l (k+5) Φ Γ cx c key)
     (hit : c.st.boundExprs.get? key = some (e,u,adjust))
