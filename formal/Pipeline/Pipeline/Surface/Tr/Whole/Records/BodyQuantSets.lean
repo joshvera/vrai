@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Fuel
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantCalls
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuardTerms
@@ -284,6 +285,36 @@ def ProbeBudget (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (t : Check.Ty)
     (typed : Bool) : Prop :=
   if typed then tyDom n Φ Γ c t ≠ .error exhausted
   else c.closedValues t = true → closedCost t ≤ n
+
+/-- The typed binder first calls typeDom, then probes tyDom with two
+more steps than the unlisted branch spent on tyDom. Listed types can
+refuse the probe immediately, allowing the symbolic union. -/
+theorem typedProbeBudget {t : Check.Ty} {term : STm Φ Γ}
+    (hit : typeDom k Φ Γ cx t = .ok term) :
+    ProbeBudget (k+1) Φ Γ cx t true := by
+  change tyDom (k+1) Φ Γ cx t ≠ fuelErr
+  cases k with
+  | zero => rw [typeDom.eq_def] at hit; contradiction
+  | succ k =>
+    have lift {u : Check.Ty} (ok : tyDom k Φ Γ cx u = .ok term) :
+        tyDom (k+2) Φ Γ cx u ≠ fuelErr := by
+      have done : tyDom k Φ Γ cx u ≠ fuelErr := by rw [ok]; exact nofun
+      rw [Fuel.domain (show k ≤ k+2 by omega) done]
+      exact done
+    have refusal {α : Type} :
+        (Except.error "translator: a binder over this type" : E α) ≠ fuelErr :=
+      fun eq => (by decide : "translator: a binder over this type" ≠ exhausted)
+        (Except.error.inj eq)
+    rw [typeDom.eq_def] at hit
+    cases t
+    case def_ i =>
+      rw [tyDom.eq_def]
+      dsimp only
+      split
+      · intro err; contradiction
+      · exact refusal
+    case option | tuple => rw [tyDom.eq_def]; exact refusal
+    all_goals apply lift; exact hit
 
 /-- The union scan starts directly at tyDom. At each powerset the
 scanner and the translator both spend a step on the type dispatcher

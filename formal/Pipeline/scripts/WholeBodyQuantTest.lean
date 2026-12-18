@@ -3766,6 +3766,29 @@ theorem raisedProbe (Γ : TyEnv) (c : Cx) (k : Nat) :
     exact fun bad => (by decide : "translator: a binder over this type" ≠ exhausted)
       (Except.error.inj bad)
 
+/-- The endpoint hypotheses pay for the original translations only.
+The outer probe uses two more steps and does not need fresh visits. -/
+theorem raisedRangeProbe {Φ : FnTyEnv} {Γ Δ : TyEnv} {c : Cx} {k : Nat}
+    {l h : String} {lower adjust : Bool}
+    (lo : ∃ a, trBound k Φ Γ c l = .ok (a,lower))
+    (hi : ∃ b, trBound k Φ Γ c h = .ok (b,adjust)) :
+    outerElems (k+3) Φ Γ c (.range l h) .int Δ ≠ .error exhausted := by
+  obtain ⟨_,hit⟩ := rangeDomain lo hi
+  exact outerProbe _ _ (typedProbeBudget hit)
+
+/-- A listed tuple takes the symbolic route even when typeDom has
+successfully listed its members. No tyDom success is assumed. -/
+theorem listedProbeFallback {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {k : Nat}
+    {ts : List Check.Ty} {σ : Ty} {v : Tm Φ Γ (.set σ)}
+    (hit : typeDom k Φ Γ c (.tuple ts) = .ok ⟨.set σ,v⟩) :
+    ProbeBudget (k+1) Φ Γ c (.tuple ts) true ∧
+    tryTranslation (outerElems (k+1) Φ Γ c (.tuple ts) σ Γ)
+      (fun _ => .error "unexpected enumeration") (fun _ => .ok ()) = .ok () := by
+  refine ⟨typedProbeBudget hit,?_⟩
+  unfold outerElems
+  rw [tyDom.eq_def]
+  rfl
+
 /-- A singleton map checks the expression domain against the map's
 key type and the value against its value type. The general binder loop
 would check the domain without this key expectation. -/
@@ -4231,6 +4254,7 @@ theorem tupleValueContexts :
     ``closedDomain, ``closedBudget, ``nestedProbeBudget, ``scannedClosedCost, ``nestedProbeScan,
     ``unionSizeAtPrefix, ``middleProbeExhausted,
     ``Fuel.domain, ``raisedProbe,
+    ``typedProbeBudget, ``raisedRangeProbe, ``listedProbeFallback,
     ``UnionPrefix.separate, ``unionBinders, ``twoBinderProjection,
     ``unionPreserves, ``unionNameBinding, ``unionSlots,
     ``outerProbe, ``outerBinder, ``outerRetryBoundary, ``outerBoolName,

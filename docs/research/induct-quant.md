@@ -1,5 +1,16 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 202, derive typed probe fuel from the original domain
+
+`typedProbeBudget` starts with a successful `typeDom`.
+For an unlisted type the inner `tyDom` has two fewer steps
+than the probe, so `Fuel.domain` applies. Options, tuples
+and nominal definitions dispatch directly at the probe.
+`raisedRangeProbe` needs only the original two endpoint
+visits. `listedProbeFallback` checks that the translator
+selects the symbolic union for a tuple. The quantifier audit
+verified 700 reports and all 53 gate markers.
+
 ## Checkpoint 201, lift completed domain probes to larger budgets
 
 `Fuel.domain` projects the existing adjacent-budget induction
