@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 89
+# F0019 expression induction, #440 checkpoint 90
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,48 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 90, why plain fallback remains open
+
+The remaining `flatArithmeticRecording` goal in `BodyExprCases.lean`
+is to prove that the final ordinary `tyAt` entry is absent for the
+skipped prefix of a queued method satisfying `Registry.FormulaOverlap`.
+The active instance slot is already empty. A missing keyed entry makes
+`Cx.tyAtRec` fall back to the ordinary table.
+
+**Reproducer.** The gated `ReceiverFixture` in `WholeBodyExprTest.lean`
+uses `Seq<Temporal>` with `Temporal` a type parameter. The method
+`total` returns `(1 + 2) + 3` at that parameter. Instantiation resolves
+it to an Int function. The model also selects a separate registered
+property `watch` returning `Temporal`, whose body refers to
+`State::test`. The control checks the two callable variants, selection,
+the scan, direct header membership and the prefix recordings. It also
+runs the `Fairness` and ordinary `T` parameter cases. The observed
+prefix at 600–605 has neither a type nor a coercion in either table.
+
+**Proof obstruction.** `BodySlotFrame.lean` requires `Good` for every
+method body with formula return syntax through the file and impl
+tables. At an ordinary address in the declaring unit, this requires
+the entire body to be disjoint from its own skipped span.
+`Registry.prefixExcludesFiles` derives a contradiction directly from
+the left operand of the outer addition. `Registry.prefixExcludesStart`
+therefore rules out the conclusion of `Slots.startAt` on this shape.
+The stronger starting invariant fails before the declaration pass.
+This is a limitation of that proof route. The control checks the
+recording outcome. It makes no claim about translation success.
+
+**What would close it.** A preservation lemma for ordinary addresses
+must separate the signatures read through files and impl registries
+from the bodies read through formula callables. Checkpoints 88–89
+derive both inputs. The missing proof must thread them through
+the declaration, job and model checks that preserve `Address.stored`,
+including any instantiation during those checks. Then the existing
+zero ordinary visit count and direct-body disjointness apply. Weakening
+only `startAt` cannot work because its result contains `Files`.
+No shared judgment, checker rule, selection premise or limit changed.
+
+The three-checkpoint budget ends with 21 named obligations.
+The next target is `booleanMeet`.
 
 ### Checkpoint 89, separating the impl signatures
 

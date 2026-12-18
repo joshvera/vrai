@@ -882,4 +882,39 @@ theorem FormulaOverlap.registries {key sp} {k : Focus} (h : FormulaOverlap st ke
   exact ⟨fun name xs hit j i mem => good j i (idx.1 name xs hit j i mem),
     fun j i mem => good j i (idx.2.1 j i mem)⟩
 
+section
+variable {sp : Span} {k : Focus}
+
+/-- For a formula-shaped method returning (x + y) + z, the shared file
+predicate rejects the ordinary address of the first addition, even
+when the checker never registers that method as a formula. -/
+theorem prefixExcludesFiles {imp : ImplItem} {f : FnItem} {x y z : Expr} {outer block : Span}
+    (source : Item.impl imp ∈ st.units[u]!.file.items)
+    (method : f ∈ imp.items) (form : Pass.formulaClass f ≠ none)
+    (body : f.body = .mk [] (.mk (.binary .add (.mk (.binary .add x y) sp) z) outer) block)
+    (unit : k.key.unit = u) (span : k.key.span = sp) (plain : k.key.owner = none) :
+    ¬ Files k st.units := by
+  intro files
+  have file := Good.file (files u)
+  have safe := Good.Item_impl (Good.fileItems file _ source)
+  have fn : Good (k.home u) f := safe.2 f method
+  have tail := fn.2.2 form
+  rw [body] at tail
+  have pair := Good.ofMk (Good.unwrapBlock tail).2
+  have left : Good (k.home u) (Expr.mk (.binary .add x y) sp) := pair.1
+  exact Good.span left (by intro eq; cases eq) ⟨unit.symm,plain.symm⟩ span.symm
+
+theorem prefixExcludesStart {imp : ImplItem} {f : FnItem} {x y z : Expr} {outer block : Span}
+    {g m} (w : History g m st)
+    (source : Item.impl imp ∈ st.units[u]!.file.items)
+    (method : f ∈ imp.items) (form : Pass.formulaClass f ≠ none)
+    (body : f.body = .mk [] (.mk (.binary .add (.mk (.binary .add x y) sp) z) outer) block)
+    (unit : k.key.unit = u) (span : k.key.span = sp) (plain : k.key.owner = none) :
+    ¬ Slots.State (k.home 0) w.source := by
+  intro state
+  rw [recordingStartOfStable (w := w) (resolvedInputStability w)] at state
+  exact prefixExcludesFiles (k := k.home 0) source method form body unit span plain state.files
+
+end
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.Registry

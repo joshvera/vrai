@@ -310,6 +310,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Registry.Formulas.write, ``Registry.Indexed.instanceWrite, ``Registry.firstDrain,
     ``Registry.FormulaOverlap.calls, ``Registry.FormulaOverlap.beforeModel,
     ``Registry.entryInputs, ``Registry.FormulaOverlap.inputs, ``Registry.FormulaOverlap.registries,
+    ``Registry.prefixExcludesFiles, ``Registry.prefixExcludesStart,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
@@ -364,7 +365,7 @@ private def ident (x : String) (i : Nat) : Ident := ⟨x,i,i+x.length⟩
 private def path (x : String) (i : Nat) : Path := ⟨[ident x i],(ident x i).span⟩
 private def ty (x : String) (i : Nat) := TypeExpr.mk (.path (path x i) []) (ident x i).span
 
-private def graph (pred : Expr) (extra : List Item := []) : Graph :=
+private def graph (pred : Expr) (extra : List Item := []) (settings : List ModelEntry := []) : Graph :=
   let method (x : String) (i : Nat) :=
     let p : Path := ⟨[ident "State" i,ident x (i+7)],⟨i,i+7+x.length⟩⟩
     Expr.mk (.path p) p.span
@@ -379,7 +380,7 @@ private def graph (pred : Expr) (extra : List Item := []) : Graph :=
     .struct ⟨ident "State" 33,[],[⟨ident "x" 41,ty "Int" 45,⟨41,48⟩⟩],[],⟨26,62⟩⟩,
     .impl { ty := ident "State" 68, typeParams := [], traitPath := none, traitArgs := [],
             tyArgs := [], span := ⟨63,410⟩, items := [init,next,test] },
-    .model ⟨ident "demo" 425,none,[.set (ident "init" 432) (method "init" 440) ⟨432,452⟩,
+    .model ⟨ident "demo" 425,none,settings ++ [.set (ident "init" 432) (method "init" 440) ⟨432,452⟩,
       .set (ident "next" 460) (method "next" 468) ⟨460,480⟩,
       .set (ident "invariants" 500) (.mk (.seq [method "test" 515]) ⟨514,527⟩) ⟨500,528⟩],
       ⟨419,530⟩⟩]
@@ -422,13 +423,25 @@ private def graph (pred : Expr) (extra : List Item := []) : Graph :=
       ty := ident "Seq" 550, typeParams := [ident name 540],
       traitPath := none, traitArgs := [], tyArgs := [ty name 554],
       span := ⟨535,613⟩, items := [total] }
-    let g := graph pred [.impl generic]
+    -- The registered property resolves State::test. The queued method
+    -- remains an Int function even when its type parameter is Temporal.
+    let ref := Expr.mk (.path (path "watch" 690)) ⟨690,695⟩
+    let body := Expr.mk (.path ⟨[ident "State" 660,ident "test" 667],⟨660,671⟩⟩) ⟨660,671⟩
+    let watch : FnItem := ⟨false,.fn,ident "watch" 630,none,[],ty "Temporal" 640,
+      .mk [] body ⟨658,673⟩,⟨626,673⟩,[]⟩
+    let g := graph pred [.impl generic,.fn watch]
+      [.set (ident "properties" 675) (.mk (.seq [ref]) ⟨689,696⟩) ⟨675,697⟩]
     let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
     let .ok _ := BodyLimits.roots st | throw <| IO.userError "queued method lost root selection"
     let .ok () := BodyLimits.scan st | throw <| IO.userError "queued method failed the selected scan"
     let [key] := st.callableOrder | throw <| IO.userError "missing queued method"
     let (direct,_) ← IO.ofExcept (Check.fnItems.run st |>.mapError (·.msg))
-    unless !(direct.any fun h => h.2.2.name.text == "total") &&
+    let .some (.fn _ .int) := st.callables.get? key |
+      throw <| IO.userError "the queued signature was not an Int function"
+    let .some (.formula item false 0) := st.callables.get? (st.units[0]!.pre ++ "watch") |
+      throw <| IO.userError "missing registered temporal property"
+    unless item.name.text == "watch" && direct.any (fun h => h.2.2.name.text == "watch") &&
+        !(direct.any fun h => h.2.2.name.text == "total") &&
         BodyHistory.Pass.formulaClass total == form &&
         st.monoTy.get? (key,0,sum.sp.lo,sum.sp.hi) == some .int &&
         BodyExpr.observations key 0 first.sp st == (none,none,none,none) do
