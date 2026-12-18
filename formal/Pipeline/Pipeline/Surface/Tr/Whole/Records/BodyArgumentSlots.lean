@@ -24,25 +24,22 @@ theorem walks {m : Nat} :
     obtain ⟨_,e⟩ := a
     exact congrArg (fun rest => walk m (.expr e) >>= fun _ => rest) ih
 
-theorem recorded {head : Nat → Collect}
+/-- Isolate an argument interval even when the checker probes it as
+an action. Only its siblings and the callee precede or follow it. -/
+theorem region {head : Nat → Collect} {ls rs : List Expr} {u : St}
     (reg : Region c b z (.mk kind s) false)
     (form : ∀ m, walk (m+1) (.expr (.mk kind s)) = (do
       BodyLimits.Occurrence.add .expression s
       head m
       (values args).forM fun e => walk m (.expr e)))
     (grow : ∀ {sp} m, Grows sp (head m))
-    (earlier : Pass.Progress true b a)
-    (keep : ∀ {k m}, child k (head m) → State k b → State k a)
-    (trace : Trace args a z) (hit : Arg.mk name e ∈ args) : ValueRecording c e := by
-  obtain ⟨_,_,start,valid,order,finish⟩ := trace
-  have member : e ∈ values args := List.mem_map.mpr ⟨_,hit,rfl⟩
-  obtain ⟨ls,rs,eq⟩ := List.mem_iff_append.mp member
-  rw [eq] at order
-  obtain ⟨_,_,_,_,_,pre,run,dest,post⟩ := order.select
-  refine Region.checked ?_ run dest
-  refine ⟨reg.registry,reg.ready,pre.indices valid,
-    (earlier.trans (start.progress.trans pre.progress)).cur.trans reg.home,
-    (post.progress.trans finish.progress).during.trans reg.tables,?_⟩
+    (eq : values args = ls ++ e :: rs)
+    (valid : Index.State (Index.extent a) a)
+    (pre : Pass.Progress true b a) (post : Pass.Progress true u z)
+    (before : ∀ {k m}, child k (head m) → Good k ls → State k b → State k a)
+    (after : ∀ {k}, Good k rs → State k u → State k z) :
+    Region c a u e true := by
+  refine ⟨reg.registry,reg.ready,valid,pre.cur.trans reg.home,post.during.trans reg.tables,?_⟩
   intro y t site _
   have perm : (values args).Perm (e :: (ls ++ rs)) := eq.symm ▸ List.perm_middle
   have cut := fun m => focusItem (f := fun x => walk m (.expr x)) perm
@@ -61,13 +58,11 @@ theorem recorded {head : Nat → Collect}
       have rest := (room.split growsAdd (Cost.seq (grow m) (cut m).1)).2
       obtain ⟨front,items⟩ := rest.split (grow m) (cut m).1
       obtain ⟨here,away⟩ := (cut m).2 items
-      have first := start.safe (keep (m := m) (fun _ => front.none (grow m)) h)
-      have before := pre.safe (fun x i => child.expr (d := m)
-        fun _ => away x (List.mem_append_left _ i)) first
-      have prefixDone := earlier.trans (start.progress.trans pre.progress)
-      obtain ⟨held,snap⟩ := site.protect before (prefixDone.record.trans active) here
-      exact ⟨finish.safe (post.safe (fun x i => child.expr (d := m)
-        fun _ => away x (List.mem_append_right _ i)) held),snap⟩
+      have prior := before (m := m) (fun _ => front.none (grow m)) (fun x i =>
+        child.expr (d := m) fun _ => away x (List.mem_append_left _ i)) h
+      obtain ⟨held,snap⟩ := site.protect prior (pre.record.trans active) here
+      exact ⟨after (fun x i => child.expr (d := m)
+        fun _ => away x (List.mem_append_right _ i)) held,snap⟩
   · intro _ m room same
     cases m with
     | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
@@ -80,6 +75,29 @@ theorem recorded {head : Nat → Collect}
       rw [same] at apart
       change (pin y.sp :: before).count (pin y.sp) = _ at apart
       simp at apart
+
+theorem recorded {head : Nat → Collect}
+    (reg : Region c b z (.mk kind s) false)
+    (form : ∀ m, walk (m+1) (.expr (.mk kind s)) = (do
+      BodyLimits.Occurrence.add .expression s
+      head m
+      (values args).forM fun e => walk m (.expr e)))
+    (grow : ∀ {sp} m, Grows sp (head m))
+    (earlier : Pass.Progress true b a)
+    (keep : ∀ {k m}, child k (head m) → State k b → State k a)
+    (trace : Trace args a z) (hit : Arg.mk name e ∈ args) : ValueRecording c e := by
+  obtain ⟨_,_,start,valid,order,finish⟩ := trace
+  have member : e ∈ values args := List.mem_map.mpr ⟨_,hit,rfl⟩
+  obtain ⟨ls,rs,eq⟩ := List.mem_iff_append.mp member
+  rw [eq] at order
+  obtain ⟨_,_,_,_,_,pre,run,dest,post⟩ := order.select
+  refine Region.checked ?_ run dest
+  refine region reg form (fun {_} => grow) eq (pre.indices valid)
+    (earlier.trans (start.progress.trans pre.progress)) (post.progress.trans finish.progress) ?_ ?_
+  · intro k m clean left h
+    exact pre.safe left (start.safe (keep clean h))
+  · intro k right h
+    exact finish.safe (post.safe right h)
 
 theorem methodArgument (ok : ValueRecording c (.mk (.method x f args) s))
     (hit : Arg.mk name e ∈ args) : ValueRecording c e := by
