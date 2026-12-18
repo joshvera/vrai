@@ -369,6 +369,7 @@ theorem missingGuardConstructor {p : Input} {rs : BodyLimits.RequestRoots p.st}
     ``DispatchTarget.excludes, ``DispatchTarget.fn, ``DispatchTarget.tag,
     ``ValueRun.dispatch, ``Specialized.dispatchWrite, ``CompoundLookup.noSpecialized,
     ``NamedDispatch.classify, ``NamedDispatch.Implicit.names, ``CompoundLookup.named,
+    ``NamedDispatch.Overlap.inferred,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
