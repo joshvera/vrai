@@ -13,6 +13,35 @@ variable {st b mid after : St} {rs : BodyLimits.RequestRoots st} {Γ : TyEnv}
   {Φ : FnTyEnv} {c : Cx} {w : Option Check.Ty} {raw result : V} {τ : Ty}
   {depth d n fuel : Nat} {e : SExpr} {s : Span}
 
+private theorem unmarkedRequest {step r} (req : BodyEntry.Requested rs step r c) :
+    c.met = none := by
+  have bound : c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn → c.met = none := by
+    rintro rfl
+    unfold Cx.bindState
+    split <;> rfl
+  cases step with
+  | false => exact bound req.2
+  | true =>
+    rcases req with ⟨_,_,rfl⟩ | ⟨_,_,ctx⟩
+    · rfl
+    exact bound ctx
+
+private theorem unmarkedStatements {tail step ss}
+    (path : BodyStmt.StmtPath rs tail step d b ss fuel Γ c) : c.met = none := by
+  induction path with
+  | root entry _ => exact unmarkedRequest entry.requested
+  | suffix _ _ move ih => exact (congrArg Cx.met (BodyStmt.moveCaller move)).trans ih
+
+/-- Ordinary descent has not yet entered the translator's marked
+recursive call. Binding a computed base changes only temporary depth. -/
+theorem ValuePath.unmarked (path : ValuePath rs Γ c d b e w fuel) : c.met = none := by
+  induction path with
+  | predicate site | returned site _ _ | rhs site _ | guard site =>
+    exact unmarkedStatements site.path
+  | scrutinee _ _ ih | field _ _ _ ih | component _ _ ih | spread _ _ _ ih
+  | written _ _ _ ih | computed _ _ _ _ ih | firstField _ _ _ _ _ ih
+  | element _ _ _ _ ih => exact ih
+
 /-- The option constructor can be resolved with braces, but the
 record scan rules it out, even when a destination is recorded. -/
 theorem Visit.scannedOwner {p args gs base}

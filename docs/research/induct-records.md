@@ -2610,6 +2610,14 @@ ends the comparison immediately. The control runs `natMeet` on a
 projected tuple with a nested Nat destination. Translation of the
 underlying projection with the marker set is still open.
 
+## Checkpoint 236
+
+The root call context has no active conversion marker.
+`ValuePath.unmarked` transports that fact through each statement
+move and every ordinary value edge, including the extra temporary
+under a computed spread. A destination hit therefore starts the
+translator's marked recursive call at the first visit.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

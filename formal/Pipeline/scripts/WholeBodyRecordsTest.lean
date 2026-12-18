@@ -1984,6 +1984,15 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   obtain ⟨term,ok⟩ := parts.meet a
   exact ⟨src,term,stored,ok⟩
 
+-- The first visit of a converted field cannot be mistaken for the
+-- recursive call that is already processing its conversion.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e field s w raw mid result after fuel Γ c τ}
+    (here : Visit rs d b (.mk (.field e field) s) w raw mid result after fuel Γ c τ) :
+    (c.met != some (c.unit,s.lo,s.hi)) = true := by
+  rw [here.path.unmarked]
+  rfl
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3814,6 +3823,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ConversionSources.pairOrCrossed,
     ``Visit.conversionPair, ``Visit.destination,
     ``Visit.conversionParts,
+    ``ValuePath.unmarked,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
