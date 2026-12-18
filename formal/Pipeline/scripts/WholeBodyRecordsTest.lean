@@ -3126,6 +3126,25 @@ example {d xs t target u w pat a m hint s}
   obtain ⟨y,out,run,_⟩ := row.body
   exact ⟨y,out,run,booleanLiteralResult run⟩
 
+-- The same exclusion holds for a Boolean path read under a match marker.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e xs s w raw mid result after fuel Γ τ v u pat p pos a m hint y out depth k}
+    {c cx : Cx} {sc : BodyLimits.ScanCx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (row : BodyExpr.RowAt d xs v.ty raw.ty u w pat (.mk (.path p) pos) a m hint)
+    (run : (Check.exprAt d (.mk (.path p) pos) hint).run m = .ok (y,out))
+    (boolean : y.ty = .bool) (record : m.record = true)
+    (caller : BodyStmt.caller cx = BodyStmt.caller {c with met := some (c.unit,s.lo,s.hi)})
+    (same : sc.toCx = ValueScan.scanCx c)
+    (passed : BodyLimits.Failure.expected depth sc k (.mk (.path p) pos) = .ok ()) :
+    cx.tyAtRec cx.unit pos = some .bool ∧ cx.wantAtRec cx.unit pos = none := by
+  apply here.armBoolean selected expr row run boolean record caller same passed
+  simp only [BodyLimits.Failure.immediate,_root_.Surface.Expr.k]
+  split <;> first | contradiction | rfl
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4800,6 +4819,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.closeArm,
     ``ArmTrace.receiver,
     ``Visit.armReceiver,
+    ``Visit.armBoolean,
     ``ArmTrace.pending,
     ``armPathScan,
     ``armSelfScan,

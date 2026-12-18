@@ -1079,6 +1079,27 @@ theorem Visit.armFree {xs v u pat body a m hint y out}
   apply here.noShadow selected trivial
   exact (congrArg (fun flags => flags.2.1 || flags.2.2) same).trans off
 
+open BodyLimits.Failure in
+/-- The arm's checked result fixes both lookups in the installed
+context. The scan may have started under the enclosing match marker. -/
+theorem Visit.armBoolean {xs v u pat body a m hint y out mark} {cx : Cx} {sc : BodyLimits.ScanCx}
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (row : BodyExpr.RowAt d xs v.ty raw.ty u w pat body a m hint)
+    (run : (Check.exprAt d body hint).run m = .ok (y,out)) (boolean : y.ty = .bool)
+    (record : m.record = true)
+    (caller : BodyStmt.caller cx = BodyStmt.caller {c with met := mark})
+    (same : sc.toCx = scanCx c)
+    (passed : expected depth sc n body = .ok ()) (regular : immediate sc body = false) :
+    cx.tyAtRec cx.unit body.sp = some .bool ∧ cx.wantAtRec cx.unit body.sp = none := by
+  obtain ⟨_,_,_,_,child⟩ := expectedValueStart passed regular
+  have site := scannedValueSite same child
+  obtain ⟨stored,plain⟩ := here.booleanSlot selected trivial (ValueSlot.arm expr row run record)
+    run record boolean site
+  exact ⟨(congrArg (fun q => q.tyAtRec q.unit body.sp) caller).trans stored,
+    (congrArg (fun q => q.wantAtRec q.unit body.sp) caller).trans plain⟩
+
 /-- Recover the recorded conversion in the installed arm context.
 Caller equality leaves the local bindings and temporary depth free. -/
 theorem Visit.armDestination {xs v u pat body a m hint Δ dst mark} {cx : Cx}

@@ -3270,6 +3270,13 @@ booleanLiteralResult follows the successful expression trace through
 the intrinsic run and expected-type check. The row control extracts
 the Boolean type with an arbitrary checker-supplied hint.
 
+## Checkpoint 328
+
+Visit.armBoolean transports both recorded lookups through the actual
+arm row and caller. It needs a successful non-immediate expected scan
+and the Boolean checker result. The path control exercises a nonliteral
+body with an enclosing marker and a distinct installed context.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
