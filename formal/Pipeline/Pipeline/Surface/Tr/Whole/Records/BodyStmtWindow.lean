@@ -418,12 +418,76 @@ theorem typedWalk {op l r} (kind : BodyExpr.TypedOp op)
     obtain ⟨i,rfl,tree⟩ := BodyExpr.TypedOp.recover kind run
     exact typedCarries (e := .mk (.binary op l r) s) kind rules (by omega) src tree
 
+private theorem pairedValues {p q op l} (kind : BodyExpr.Paired op l) :
+    Walks (wantPolicy k.key) k (Check.binaryValuesAt d op p q s) := by
+  intro b v z run
+  suffices z = b by subst z; exact .refl _
+  rcases kind with ⟨_,scalar⟩ | ⟨arith,_⟩
+  · cases d with
+    | zero => rw [Check.binaryValuesAt] at run; contradiction
+    | succ d =>
+      rw [Check.binaryValuesAt.eq_def] at run
+      cases scalar <;> dsimp only at run
+      all_goals
+        repeat' first
+          | solve | cases run; rfl
+          | solve
+            | obtain ⟨_,_,fail,_⟩ := bindRun run
+              obtain ⟨_,_,_,bad⟩ := bindRun fail
+              contradiction
+          | split at run
+  · exact (BodyExpr.arithmeticValues arith run).1
+
+theorem pairedWalk {op l r} (kind : BodyExpr.Paired op l)
+    (rules : LocalRules k) (src : Good k (ExprKind.binary op l r)) (le : d ≤ checkDepth) :
+    Walks (wantPolicy k.key) k (Check.exprBodyAt d (.mk (.binary op l r) s) w) := by
+  obtain ⟨left,right⟩ := src.takeExprKind_binary
+  cases d with
+  | zero => rw [Check.exprBodyAt]; exact Walks.failure _
+  | succ d =>
+    rw [Check.exprBodyAt.eq_def]
+    change Walks _ k (Check.binaryAt d op l r w s)
+    cases d with
+    | zero => rw [Check.binaryAt]; exact Walks.failure _
+    | succ d =>
+      have single : Walks (wantPolicy k.key) k (Check.defaultBinaryAt d op l r w s) := by
+        cases d with
+        | zero => rw [Check.defaultBinaryAt]; exact Walks.failure _
+        | succ d =>
+          have both := (pairWalk rules (d := d) (by omega) left right).bind
+            (fun pq => pairedValues kind (d := d) (op := op) (p := pq.1) (q := pq.2) (s := s))
+          rw [Check.defaultBinaryAt.eq_def]
+          rcases kind with ⟨_,scalar⟩ | ⟨arith,_⟩
+          · cases scalar <;> exact both
+          · cases arith <;> exact both
+      rw [Check.binaryAt.eq_def]
+      rcases kind with ⟨_,scalar⟩ | ⟨arith,one⟩
+      · cases scalar <;> exact single
+      · unfold BodyExpr.sameLeft at one
+        dsimp only
+        generalize l.k = lk at one ⊢
+        cases arith <;> cases lk <;> first | exact single | rw [ite_eq_right one]; exact single
+
+theorem binaryWalk {op l r} (rules : LocalRules k)
+    (src : Good k (ExprKind.binary op l r)) (le : d ≤ checkDepth) :
+    Walks (wantPolicy k.key) k (Check.exprBodyAt d (.mk (.binary op l r) s) w) := by
+  by_cases pair : BodyExpr.Paired op l
+  · exact pairedWalk pair rules src le
+  cases op with
+  | in_ => exact membershipWalk rules src le
+  | eq => exact comparisonWalk (.inl (.inl rfl)) rules src le
+  | ne => exact comparisonWalk (.inl (.inr rfl)) rules src le
+  | le => exact comparisonWalk (.inr rfl) rules src le
+  | and => exact chainWalk (.inl (.inl rfl)) pair rules src le
+  | or => exact chainWalk (.inl (.inr (.inl rfl))) pair rules src le
+  | implies => exact chainWalk (.inl (.inr (.inr rfl))) pair rules src le
+  | add | div | rem | mul => exact chainWalk (.inr (by constructor)) pair rules src le
+  | sub | union | intersect | concat => exact typedWalk (by constructor) rules src le
+  | lt | gt | ge | xor | shl | shr =>
+    exact (pair (.inl ⟨_,by constructor⟩)).elim
+
 inductive FramedBody : SExpr → Prop where
-  | typed {op l r sp} : BodyExpr.TypedOp op → FramedBody (.mk (.binary op l r) sp)
-  | chain {op l r sp} : (BodyExpr.Logical op ∨ BodyExpr.Arithmetic op) → ¬ BodyExpr.Paired op l →
-      FramedBody (.mk (.binary op l r) sp)
-  | comparison {op l r sp} : (Binary.Equality op ∨ op = .le) → FramedBody (.mk (.binary op l r) sp)
-  | membership {l r sp} : FramedBody (.mk (.binary .in_ l r) sp)
+  | binary {op l r sp} : FramedBody (.mk (.binary op l r) sp)
   | conditional {test yes other sp} : FramedBody (.mk (.if_ test yes (some other)) sp)
   | scope {e : SExpr} : ScopedBody e → FramedBody e
   | operands {e : SExpr} : OperandBody (fun _ => True) e → FramedBody e
@@ -433,10 +497,7 @@ theorem FramedBody.walk (shape : FramedBody e) (rules : LocalRules k)
     (src : Good k e.k) (le : d ≤ checkDepth) :
     Walks (wantPolicy k.key) k (Check.exprBodyAt d e w) := by
   cases shape with
-  | typed kind => exact typedWalk kind rules src le
-  | chain kind other => exact chainWalk kind other rules src le
-  | comparison kind => exact comparisonWalk kind rules src le
-  | membership => exact membershipWalk rules src le
+  | binary => exact binaryWalk rules src le
   | conditional => exact conditionalWalk rules src le
   | scope h => exact h.walk rules src le
   | operands h =>

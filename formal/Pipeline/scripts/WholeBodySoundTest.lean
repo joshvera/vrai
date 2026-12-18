@@ -1058,24 +1058,28 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
   let elem : SExpr := .mk .selfValue ⟨1342,1346⟩
   let nonempty : SExpr := .mk (.set [elem]) ⟨1341,1347⟩
   let empty : SExpr := .mk (.set []) ⟨1302,1304⟩
-  for (first,last) in [(small,elem),(empty,nonempty)] do
+  let comparisons := [_root_.Surface.BinaryOp.eq,.ne,.le]
+  let numeric := [_root_.Surface.BinaryOp.lt,.gt,.ge,.xor,.shl,.shr,.add,.mul,.div,.rem]
+  let bits : SExpr := .mk (.bitVec "1i8") ⟨1342,1345⟩
+  for (first,last,ops) in [(small,elem,comparisons),(empty,nonempty,comparisons),
+      (small,bits,numeric)] do
     let nested : SExpr := .mk (.block (.mk [typed "inner" 1310 "Nat" nestedSite]
       last ⟨1308,1350⟩)) ⟨1308,1350⟩
     for (l,r) in [(first,nested),(nested,first)] do
-      for op in [_root_.Surface.BinaryOp.eq,.ne,.le] do
+      for op in ops do
         let expr : SExpr := .mk (.binary op l r) comparison
         let .ok () := sites expr | throw <| IO.userError "comparison sites overlap"
         for mono in [false,true] do
           let initial := { seed with
             inMono := mono
             body := { ctx := .action, hasSelf := true, selfTy := .int } }
-          let .ok (_,inside) := (Check.exprBodyAt 32 expr (some .bool)).run initial
-            | throw <| IO.userError "comparison failed to check"
+          let .ok (_,inside) := (Check.exprBodyAt 32 expr none).run initial
+            | throw <| IO.userError s!"binary pair failed to check {repr op}"
           let cx := Cx.forCall inside 0 "test" "test"
           unless cx.wantAtRec 0 nestedSite == some .nat && (cx.wantAtRec 0 comparison).isNone &&
               (cx.tyAtRec 0 l.sp).isSome && (cx.tyAtRec 0 r.sp).isSome do
             throw <| IO.userError "comparison lost an operand stamp or changed the destination"
-  IO.println "Checked comparison destinations in both sibling orders"
+  IO.println "Checked comparison and numeric destinations in both sibling orders"
   let chainSite : Span := ⟨1400,1498⟩
   let intermediate : Span := ⟨1401,1464⟩
   let localSite : Span := ⟨1430,1434⟩
@@ -1180,6 +1184,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Want.pairWalk, ``BodyStmt.Want.comparisonWalk,
   ``BodyStmt.Want.chainWalk,
   ``BodyStmt.Want.typedWalk,
+  ``BodyStmt.Want.pairedWalk, ``BodyStmt.Want.binaryWalk,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

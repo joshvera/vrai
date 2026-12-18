@@ -764,9 +764,12 @@ conversion with an integer literal or an empty set on either side.
 `Want.chainWalk` uses the checked logical and arithmetic spines.
 `Want.typedWalk` follows the initial and accumulated pairs for subtraction,
 union, intersection and concatenation. The gate exercises both inferred
-and supplied collection types. It checks all three operand stamps, the nested conversion and
-the absence of a stamp at the flattened intermediate node.
-Other non-leaves still need the interval before the outer stamp.
+and supplied collection types. It checks all three operand stamps, the
+nested conversion and the absence of a stamp at the flattened intermediate
+node. `Want.pairedWalk` covers the ten numeric pairs. The gate places a
+nested conversion in the fixed-width operand on each side of a literal.
+`Want.binaryWalk` dispatches all 21 binary operators. Other non-leaves
+still need the interval before the outer stamp.
 [`Want.origin`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtWant.lean)
 separates a later write from a destination already visible at entry and
 one introduced during the intrinsic body check. Only non-leaves can
