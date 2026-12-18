@@ -491,8 +491,9 @@ experimental-whole-batch:
     grep -Fxq 'Checked endpoint action predicates through target writes in both recording modes' "$log"
     grep -Fxq 'Checked shared parameter and return bounds across ordinary headers and units' "$log"
     grep -Fxq 'Checked unwritten method names across shared header bounds in both orders' "$log"
+    grep -Fxq 'Checked ordinary parameter and return resolutions under later header reuse' "$log"
     grep -Fxq 'Checked endpoint constructor registration before and after name ambiguity' "$log"
-    grep -Fxq 'Verified 738 generated layout axiom reports' "$log"
+    grep -Fxq 'Verified 751 generated layout axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyVisitTest.lean 2>&1 | tee "$log"
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked choice name, scope and Nat refusal order' "$log"
