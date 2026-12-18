@@ -502,39 +502,65 @@ theorem VisitPath.indices {actual} (path : VisitPath rs c actual d b x w n)
   | getterReceiver _ _ _ _ ih => exact ⟨ih.1,Good.none⟩
 
 theorem statementRoom {step tail ss Γ} (path : StmtPath rs tail step d b ss n Γ c) :
-    n+4 ≤ d ∧ d < checkDepth := by
+    8 * n+4 ≤ d ∧ d < checkDepth := by
   induction path with
   | root => cases step <;> decide
   | suffix _ _ _ ih => omega
 
+private theorem NameVisit.fuel {tail ss cx u y t k}
+    (pos : NameVisit d tail w c b ss n cx u y t k) : k ≤ n := by
+  induction pos <;> omega
+
+private theorem Element.fuel {xs ws u y t k}
+    (pos : Element d b xs ws n u y t k) : k ≤ n := by
+  induction pos <;> omega
+
+private theorem slotFuel {sp i kind u t k}
+    (pos : Slot c sp i b kind w n d u x t k) :
+    8 * (n+1) ≤ i → 8 * (k-1) ≤ d := by
+  cases pos <;> intros <;> omega
+
 set_option maxHeartbeats 1000000 in
-/-- The two entry depths are fixed by the declaration and statement
-path. No bound on the fuel of an arbitrary nested arm is assumed. -/
-theorem VisitPath.entryRoom {actual} (path : VisitPath rs c actual d b x w n) :
-    d < checkDepth ∧ (actual = true → n+3 ≤ d ∨ d+3 < checkDepth) := by
-  have positive : 0 < checkDepth := by decide
-  have slot : ∀ {c : Cx} {sp i b kind w n d u x t m},
-      Slot c sp i b kind w n d u x t m → d+3 ≤ i := by
-    intro _ _ _ _ _ _ _ _ _ _ _ _ pos
-    cases pos <;> omega
+/-- Each descending edge spends at most eight checker levels per
+translation step. Truncated subtraction also covers zero fuel and
+flattened prefixes whose checker index does not move. -/
+theorem VisitPath.checkerRoom {actual} (path : VisitPath rs c actual d b x w n) :
+    8 * n ≤ d := by
   induction path with
   | root _ _ pos => cases pos <;> decide
   | predicate site | guardLet site | guard site | returned site _ _ =>
     have := statementRoom site.path
-    exact ⟨by omega,fun _ => .inl (by omega)⟩
-  | typedPrefix _ _ _ _ ih => exact ⟨ih.1,nofun⟩
-  | argument _ _ pos _ _ _ ih | heldField _ _ pos _ ih _ =>
-    have := slot pos
-    exact ⟨by omega,fun _ => .inr (by omega)⟩
-  | probe _ _ order ih =>
-    cases order <;> exact ⟨by omega,fun _ => .inr (by omega)⟩
-  | typedSibling _ _ _ prev ih =>
-    cases prev <;> exact ⟨by omega,fun _ => .inr (by omega)⟩
-  | arithLeft _ _ _ _ left ih | logicLeft _ _ _ _ left ih =>
-    cases left
-    · exact ⟨by omega,fun _ => .inr (by omega)⟩
-    · exact ⟨ih.1,by simp⟩
-  | _ => exact ⟨by omega,fun _ => .inr (by omega)⟩
+    omega
+  | ifThen _ _ _ _ _ pos ih | blockChild _ _ _ pos ih =>
+    have := pos.fuel
+    omega
+  | item _ _ pos ih =>
+    have := pos.fuel
+    omega
+  | argument _ _ pos _ _ _ ih => exact slotFuel pos ih
+  | heldField _ _ _ _ _ ih | guarded _ _ _ _ _ _ ih => exact ih
+  | arm _ _ _ _ _ _ _ _ seen _ _ _ ih => have := seen.2; omega
+  | probe _ _ order ih => cases order <;> omega
+  | typedSibling _ _ _ prev ih => cases prev <;> omega
+  | arithLeft _ _ _ _ left ih | logicLeft _ _ _ _ left ih => cases left <;> omega
+  | compared =>
+    unfold comparisonFuel
+    split
+    · split
+      · omega
+      · unfold equalityFuel; split <;> omega
+    · omega
+  | typedLeft | typedPrefix | typedOrder => unfold equalityFuel; split <;> omega
+  | container => split <;> omega
+  | minus => unfold minusCost; split <;> omega
+  | _ => omega
+
+/-- Even an entry at zero fuel retains its statement-depth margin. -/
+theorem VisitPath.entryRoom {actual} (path : VisitPath rs c actual d b x w n) :
+    d < checkDepth ∧ (actual = true → n+3 ≤ d ∨ d+3 < checkDepth) := by
+  have bound := path.checkerRoom
+  have depth : 6 < checkDepth := by decide
+  exact ⟨path.location.1,fun _ => by omega⟩
 
 /-- Recover the arm translation directly from the committed match,
 including the checker state after the arms and the final tag table.
@@ -565,7 +591,7 @@ theorem BodyUse.checkedBranches {Φ : FnTyEnv} {Γ : TyEnv} {sp result out} {τ 
   refine scan.checkedPlan schedule first.1 ty first.2 later here.path.matchScope
     (here.toFrame.transport (exprPreserves child)) registry (here.path.unitBound here.selected)
     clear names origin layout room ?_ s
-  intro p e u m hint fuel j Δ cx row scope _ scanned frame _
+  intro p e u m hint fuel j Δ cx row scope paid scanned frame _
   obtain ⟨r,last,run,lay⟩ := row.body
   have target := (lay st Front.layDepth).trans
     ((here.finish.layout st Front.layDepth).symm.trans here.layout)
@@ -576,7 +602,7 @@ theorem BodyUse.checkedBranches {Φ : FnTyEnv} {Γ : TyEnv} {sp result out} {τ 
     · exact lit.argument (descend.bounds.arm here.path plain child schedule recorded layout
         row scope scanned run target lit)
     have visit := VisitPath.arm here.path plain child schedule recorded layout row scope
-      scanned run target lit
+      ⟨scanned,Nat.lt_succ_of_le paid⟩ run target lit
     exact ((descend.arm scope visit Δ).ready (Nat.le_refl _) visit frame run
       (fun _ _ _ _ => target)).2
 

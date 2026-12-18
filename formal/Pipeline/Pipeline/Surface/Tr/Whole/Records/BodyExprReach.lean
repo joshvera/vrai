@@ -1264,6 +1264,8 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) :
       (ordinary : op = .implies → j = i) (left : Spine op i j b l a) :
       VisitPath rs c true i a r (some .bool) (n-3)
 
+  /-- Both matchers spend a step after the scrutinee. Keep the
+  selected arm's actual budget with its expected-type scan. -/
   | arm {c : Cx} {i b w n x arms s y a v z t σ original e u m hint c' j k r out τ}
       (parent : VisitPath rs c true (i+3) b (.mk (.match_ x arms) s) w (n+1))
       (plain : c.wantAtRec c.unit s = none)
@@ -1272,7 +1274,7 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) :
       (recorded : c.checkTy x.sp = .ok t) (input : Front.lay c.st Front.layDepth t = some σ)
       (row : RowAt i arms y.ty v.ty a w original e u m hint)
       (cx : ArmContext c t σ arms original e (k+1) c')
-      (scanned : BodyLimits.AtTypeScan j c (k+1) e)
+      (scanned : BodyLimits.AtTypeScan j c (k+1) e ∧ k+1 < n)
       (checked : (Check.exprAt i e hint).run m = .ok (r,out))
       (layout : Front.lay st Front.layDepth r.ty = some τ) (visit : ¬ BVLiteral τ e) :
       VisitPath rs c' true i m e hint k

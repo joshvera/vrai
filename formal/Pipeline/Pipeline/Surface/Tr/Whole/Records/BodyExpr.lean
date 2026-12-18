@@ -2351,9 +2351,9 @@ theorem ScopedDescent.matchBranches {x : SExpr} {arms : List Arm}
     · cases eq : y.ty <;> rw [eq] at narrow <;> first | contradiction | exact layout
   have body : ∀ {p e u m hint fuel j Δ c'},
       RowAt d arms y.ty v.ty a want p e u m hint →
-      ArmContext cx t σ arms p e fuel c' → BodyLimits.AtTypeScan j cx fuel e →
+      ArmContext cx t σ arms p e fuel c' → fuel ≤ k → BodyLimits.AtTypeScan j cx fuel e →
       Frame st m Δ c' → ∃ b, trAt fuel Φ Δ c' τ e = .ok b := by
-    intro p e u m hint fuel j Δ c' row scope scanned here
+    intro p e u m hint fuel j Δ c' row scope paid scanned here
     obtain ⟨r,last,run,lay⟩ := row.body
     have target := (lay st Front.layDepth).trans resultLayout
     cases fuel with
@@ -2361,16 +2361,17 @@ theorem ScopedDescent.matchBranches {x : SExpr} {arms : List Arm}
     | succ n =>
       by_cases lit : BVLiteral τ e
       · exact lit.argument (descend.bounds.arm path plain child schedule recorded layout row scope scanned run target lit)
-      have visit := VisitPath.arm path plain child schedule recorded layout row scope scanned run target lit
+      have visit := VisitPath.arm path plain child schedule recorded layout row scope
+        ⟨scanned,Nat.lt_succ_of_le paid⟩ run target lit
       exact ((descend.arm scope visit Δ).ready (Nat.le_refl _) visit here run (fun _ _ _ _ => target)).2
   refine scan.plan visible layout ?_ ?_ s
   · intro queue
-    apply queue.ordered
+    apply queue.orderedWithin
     intro q e fuel j fromArms single pat scanned
-    obtain ⟨p,asp,mem,choice⟩ := fromArms
+    obtain ⟨paid,p,asp,mem,choice⟩ := fromArms
     obtain ⟨u,m,hint,row⟩ := schedule.atArm mem
     obtain ⟨r,test,cond,lets,here⟩ := rows.prepare (Φ := Φ) path.matchScope start row choice single origin scrutinee pat
-    exact ⟨r,test,cond,boundLets lets (body row (.ordered choice test) scanned here)⟩
+    exact ⟨r,test,cond,boundLets lets (body row (.ordered choice test) (Nat.le_of_succ_le_succ paid) scanned here)⟩
   · intro cs names known Δ ctor ts binds e j env inTable fields pick scanned
     obtain ⟨p,u,m,hint,z,row,writes,exports⟩ := flat names known inTable pick
     obtain ⟨_,_,_,_,_,_,pre,_,entered⟩ := row.start
@@ -2382,7 +2383,7 @@ theorem ScopedDescent.matchBranches {x : SExpr} {arms : List Arm}
         some (Front.tupTy ts) := by simp [TyEnv.extend]
     obtain ⟨ready,installed,same⟩ := writes.install (Φ := Φ) fields held path.matchScope.separate read
     have post := exports.frame installed
-    have scopedBody := body row (.flat names inTable pick) scanned
+    have scopedBody := body row (.flat names inTable pick) (Nat.le_refl _) scanned
       ⟨post.scope,same.trans frame.finalState,post.unit,post.owner,post.recording,
         row.mode.trans opened.ordinary⟩
     refine ⟨binds,e,ts,pick,fields,?_⟩

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 326
+# F0019 expression induction, #440 checkpoint 327
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 327, checker depth through nested expression visits
+
+The local `VisitPath.arm` edge now keeps the selected arm's budget
+alongside its scan. Previously it allowed an unrelated, larger budget.
+Both constructions of the edge derive the bound from the ordered
+queue or the flat selection. The frozen `Reached` judgment, entry
+derivation, scanner and translator are unchanged.
+
+`VisitPath.checkerRoom` proves `8 * n ≤ d` by induction from the actual
+statement and expression roots. Eight covers even the membership edge
+that visits a set element. Zero remaining fuel, skipped prefixes and
+saturating subtraction are included. All 1099 expression reports pass.
+There are 14 named obligations before applying the bound.
 
 ### Checkpoint 326, match arm budgets from the queue
 
