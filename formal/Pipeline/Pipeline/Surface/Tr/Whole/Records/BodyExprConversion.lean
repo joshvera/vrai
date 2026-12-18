@@ -5002,6 +5002,53 @@ theorem SomePayload.recorded {g model st} {h : History g model st} {phase : Phas
     (after.trans (later.trans post))
     (mode.trans (owner.trans (endMode.trans (BodyLayout.PathVisit.resOwner note)))) clean
 
+/-- A successful path call checks conflicts at the name. When that
+name records Some, the scanner visits its payload at the constructor
+destination budget, including room for the expected-value step. -/
+theorem callScan {q : BodyLimits.ScanCx} {j sp args} {p : _root_.Surface.Path}
+    (seen : BodyLimits.Failure.visit (j+1) q n
+      (.value (.mk (.call (.mk (.path p) sp) args) s)) = .ok ()) :
+    BodyLimits.Failure.resolutionClash q p.span = false ∧
+    ∀ id child elem, args = [.mk id child] →
+      q.resAtRec q.unit p.span = some (.ctor (.option elem) 1) →
+      BodyLimits.Failure.destination j q (BodyLayout.valueBudget q n s - 2) elem child = .ok () ∧
+      3 < BodyLayout.valueBudget q n s := by
+  rw [BodyLayout.Requirements.callsRun .call] at seen
+  obtain ⟨_,_,rest⟩ := BodyLimits.splitRun seen
+  obtain ⟨_,_,scan⟩ := BodyLimits.splitRun rest
+  simp only [BodyLayout.Requirements.calls,BodyLayout.Requirements.call,_root_.Surface.Expr.k,pure_bind] at scan
+  obtain ⟨r,read,tail⟩ := BodyLimits.splitRun scan
+  obtain ⟨r',resolved,done⟩ := BodyLimits.splitRun read
+  change (do
+    if BodyLimits.Failure.resolutionClash q p.span then
+      (BodyLayout.Requirements.actual j q).limit p.span .siteConflict "conflicting name resolutions"
+    return BodyLimits.resolved q p.span) = Except.ok r' at resolved
+  have clean : BodyLimits.Failure.resolutionClash q p.span = false := by
+    cases hit : BodyLimits.Failure.resolutionClash q p.span
+    · rfl
+    rw [hit] at resolved
+    contradiction
+  refine ⟨clean,?_⟩
+  rintro id child elem rfl hit
+  simp only [clean, Bool.false_eq_true,↓reduceIte,BodyLimits.resolved,hit] at resolved
+  cases resolved
+  simp only [Option.isSome_some,↓reduceIte] at done
+  split at done <;> try contradiction
+  cases done
+  have arg : BodyLimits.Failure.destination j q (BodyLayout.valueBudget q n s - 2) elem child = .ok () := by
+    obtain ⟨_,loop,_⟩ := BodyLimits.splitRun tail
+    obtain ⟨_,step,_⟩ := BodyLimits.splitRun loop
+    obtain ⟨_,ask,_⟩ := BodyLimits.splitRun step
+    exact ask
+  refine ⟨arg,?_⟩
+  have exp := BodyRecords.destinationExpected arg
+  apply Classical.byContradiction
+  intro bad
+  rw [show BodyLayout.valueBudget q n s - 2 - 1 = 0 by omega] at exp
+  obtain ⟨_,stop⟩ := BodyLimits.Failure.expectedZero (d := j) (c := q) (e := child)
+  rw [stop] at exp
+  contradiction
+
 /-- A Some spelling can reach an installed function or a constructor.
 Only a cold qualified alias can supply a result whose indices have
 not already been established at entry. -/

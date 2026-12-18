@@ -1342,6 +1342,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantPath.SomePayload,
     ``ConstantPath.callNameCost,
     ``ConstantPath.SomePayload.recorded,
+    ``ConstantPath.callScan,
     ``ConstantPath.bareLookup,
     ``ConstantPath.installedCall,
     ``ConstantPath.shadowReplay,

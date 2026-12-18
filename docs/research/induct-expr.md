@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 516
+# F0019 expression induction, #440 checkpoint 517
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 517, constReplay, constructor scan and argument fuel
+
+Checkpoints 516 and 517 target constReplay. The name scan rules out
+a resolution conflict at the span used by SomePayload.recorded.
+When the recorded constructor is Some, the actual argument scan
+uses the element destination and leaves more than three units in
+the call budget. This does not yet translate the argument. The gate
+checks 1,492 expression reports. Twelve named obligations remain.
 
 ### Checkpoint 516, committed call resolution
 
