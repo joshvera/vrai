@@ -1,4 +1,5 @@
 import Lean.CoreM
+import Pipeline.Surface.Tr.Whole.Records.BodyExprAddress
 import Pipeline.Surface.Tr.Whole.Records.BodyExprEnclosed
 import Pipeline.Surface.Tr.Whole.Records.BodyExprNested
 import Pipeline.Surface.Tr.Whole.Records.BodyExprActionSlots
@@ -134,6 +135,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``retainsTypeOfTables, ``RetainsType.declaration, ``RetainsType.constructors,
     ``genericRun, ``ResolutionAt.read, ``DeclaredCtors.payload, ``nullaryAt, ``ctorTerm,
     ``atomTerm, ``VisitPath.noModelConst, ``variantAfter, ``innerSlot, ``siteNoClash, ``TypeAt.read, ``TypeAt.layout,
+    ``savedAddress, ``SavedAddress.full, ``SavedAddress.inner,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

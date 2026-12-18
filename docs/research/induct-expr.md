@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 67
+# F0019 expression induction, #440 checkpoint 68
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,21 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 68, following the saved address
+
+`savedAddress` uses the selected declaration and its occurrence cost to
+transport the saved address through `BodyHistory.Slots.through`. On an
+ordinary write, `Slots.absent` excludes an owner entry that would take
+priority over the ordinary table. On a keyed write the saved state
+provides conflict freedom and `innerSlot` proves presence, so the read
+cannot fall back to the ordinary table. `SavedAddress.inner` returns
+`RetainedSlot` directly for a saved inner write. `SavedAddress.full`
+recovers the original committed proof given the completed check.
+
+The expression path now transports the saved state and recording flag.
+It still needs to capture the inner write and follow subsequent checks
+inside its parent. All 22 named obligations remain open.
 
 ### Checkpoint 67 blocker for typeHistory
 

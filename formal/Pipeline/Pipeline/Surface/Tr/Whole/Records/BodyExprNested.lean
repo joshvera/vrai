@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodySlotCommitted
+import Pipeline.Surface.Tr.Whole.Records.BodyExprAddress
 import Pipeline.Surface.Tr.Whole.Records.BodyExprProjection
 
 /-! F0019, #440. Retain a nested type write through the checker wrappers
@@ -23,7 +23,7 @@ private theorem afterBody (h : State k a) (clear : k.clear e.sp)
   apply finish inner
   checker_slots
 
-/-- A descendant with a completed value check. The occurrence walk has
+/-- A descendant whose last type write survives a full enclosing check. The occurrence walk has
 its own depth, independent of checker recursion. -/
 structure Nested (d : Nat) (b : St) (e : SExpr) (w : Option Check.Ty)
     (x : SExpr) (u : St) : Prop where
@@ -34,7 +34,7 @@ structure Nested (d : Nat) (b : St) (e : SExpr) (w : Option Check.Ty)
   keep : ∀ {n m v z}, State (focus m x.sp) b → b.record = true →
     Room x.sp (sitesOf n (.expr e)) 1 →
     (Check.exprAt d e w).run b = .ok (v,z) →
-    State (save (focus m x.sp) u) z ∧ Recorded (focus m x.sp) x u
+    State (save (focus m x.sp) u) z ∧ Snapshot (focus m x.sp) u
 
 theorem Nested.here (run : (Check.exprAt d e w).run b = .ok (v,u)) :
     Nested d b e w e u := by
@@ -45,7 +45,7 @@ theorem Nested.here (run : (Check.exprAt d e w).run b = .ok (v,u)) :
   rw [run] at other
   cases other
   have snap := atExpression h ⟨rfl,rfl⟩ rfl rfl room (fun r => (expectedResult r).1) run
-  exact ⟨snap,snap,d,w,b,v,active,run⟩
+  exact ⟨snap,snap,(((Pass.step d).exprAt e w).run (b := true) run).record.trans active⟩
 
 private theorem enclose {kind : ExprKind} {sites : Nat → Collect}
     (quiet : ∀ {i s a}, (Check.actionCallAt i (.mk kind sp)).run s = .ok (none,a) → a = s)
@@ -55,7 +55,7 @@ private theorem enclose {kind : ExprKind} {sites : Nat → Collect}
     (keep : ∀ {n m y a}, State (focus m x.sp) b → b.record = true →
       Room x.sp (sites n) 1 →
       (Check.exprBodyAt d (.mk kind sp) w).run b = .ok (y,a) →
-      State (save (focus m x.sp) u) a ∧ Recorded (focus m x.sp) x u) :
+      State (save (focus m x.sp) u) a ∧ Snapshot (focus m x.sp) u) :
     Nested (d+2) b (.mk kind sp) w x u := by
   constructor
   · intro n m i s a _ h miss
@@ -242,7 +242,7 @@ private theorem elementKeep {xs ws i j vs m} (pos : Element d b xs ws i a e t j)
     (p : Nested d a e t x u) (items : Items d b xs ws z vs)
     (h : State (focus m x.sp) b) (active : b.record = true)
     (room : Room x.sp (tupleSites n xs) 1) :
-    State (save (focus m x.sp) u) z ∧ Recorded (focus m x.sp) x u := by
+    State (save (focus m x.sp) u) z ∧ Snapshot (focus m x.sp) u := by
   induction pos generalizing vs with
   | here =>
     cases items with

@@ -456,7 +456,7 @@ theorem Enclosed.exit (selected : BodyLimits.roots st = .ok rs)
   obtain ⟨state,_,q,_,saved⟩ := root.committed h selected (lift (.here run))
   obtain ⟨_,unit,owner,_⟩ := exprPreserves run
   have key : c.key = q.key := Option.some.inj ((owner.trans path.owner).symm.trans saved.owner)
-  have keep := saved.survives state (unit.trans (path.facts selected).caller).symm key
+  have keep := (saved.full run).survives state (unit.trans (path.facts selected).caller).symm key
   rw [Check.exprAt,StateT.run_bind,inner,BodyHistory.okBind] at run
   exact .inr ⟨y,z,run,fun mode => (keep.1 mode).2,keep.2⟩
 

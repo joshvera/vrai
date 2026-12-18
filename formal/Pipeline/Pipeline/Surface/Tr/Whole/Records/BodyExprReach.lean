@@ -722,7 +722,7 @@ theorem Boundary.checked (root : Boundary rs c d b x w) :
 theorem Boundary.committed {e} (h : BodyHistory.History g model st)
     (selected : BodyLimits.roots st = .ok rs) (root : Boundary rs c d b e w)
     (p : Nested d b e w x u) :
-    c.st = st ∧ ∃ i q, BodyHistory.At h i q ∧ BodyHistory.Slots.Committed q x u st := by
+    c.st = st ∧ ∃ i q, BodyHistory.At h i q ∧ SavedAddress q x u st := by
   cases root with
   | predicate path => exact ⟨statementState path,committedPredicate h selected path p⟩
   | binding path => exact ⟨statementState path,committedLet h selected path p⟩
@@ -739,8 +739,8 @@ theorem ActionSlot.committed (h : BodyHistory.History g model st)
       ∃ i q, BodyHistory.At h i q ∧ BodyHistory.Slots.Committed q x z st := by
   have root := Boundary.action site
   obtain ⟨_,_,run⟩ := root.checked
-  obtain ⟨state,committed⟩ := root.committed h selected (.here run)
-  exact ⟨state,_,_,run,committed⟩
+  obtain ⟨state,i,q,pos,saved⟩ := root.committed h selected (.here run)
+  exact ⟨state,_,_,run,i,q,pos,saved.full run⟩
 
 /-- Use the committed visit for this exact graph. Coverage alone may
 identify a later invocation of the same key. -/

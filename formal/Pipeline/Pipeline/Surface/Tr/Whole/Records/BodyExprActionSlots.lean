@@ -20,7 +20,7 @@ private def SavedSuffix (n d : Nat) (act : Bool) (ret : Check.Ty) (x : SExpr) (u
     Suffixes d ret tail z act out b xs →
     State (focus mode x.sp) b → b.record = true →
     Room x.sp (suffixSites n xs tail) 1 →
-    State (save (focus mode x.sp) u) z ∧ Recorded (focus mode x.sp) x u
+    State (save (focus mode x.sp) u) z ∧ Snapshot (focus mode x.sp) u
 
 private theorem saveGuard {ret e} (p : Nested d b e (some .bool) x u) :
     SavedSuffix n (d+1) true ret x u b (.require e sp :: xs) tail := by
@@ -150,7 +150,7 @@ private theorem saveBlock {q : BodyHistory.Block} {ss start site}
     (body : q.item.body = .mk ss tail site)
     (entered : Check.enter.run q.start = .ok ((),start))
     (saved : SavedSuffix (checkDepth-1) (checkDepth-1) q.sig.action q.sig.result x u start ss tail) :
-    Cost x.sp (bodySites q.item) 1 ∧ Local q x u := by
+    Cost x.sp (bodySites q.item) 1 ∧ SavedInBlock q x u := by
   constructor
   · rw [bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,blockSites]
     exact saved.1
@@ -192,7 +192,7 @@ suffix, including every prefix of a predicate or action. -/
 private theorem commitSuffix (w : History g model st) (selected : BodyLimits.roots st = .ok rs)
     {act} (path : BodyStmt.StmtPath rs tail act d b xs fuel Γ c)
     (saved : SavedSuffix (checkDepth-1) d act (if act then rs.state else .bool) x u b xs tail) :
-    ∃ i q, At w i q ∧ Committed q x u st := by
+    ∃ i q, At w i q ∧ SavedAddress q x u st := by
   induction path with
   | suffix _ head _ ih => exact ih (savePrefix head saved)
   | root entry body =>
@@ -227,39 +227,39 @@ private theorem commitSuffix (w : History g model st) (selected : BodyLimits.roo
       rw [same.1,same.2]; intro h; rw [h]; rfl
     obtain ⟨cost,localRun⟩ := saveBlock (x := x) (u := u) result (BodyStmt.plainAt visit)
       body entered (by rw [same.1,same.2]; exact saved)
-    exact ⟨i,q,visit,committed selected visit cost localRun⟩
+    exact ⟨i,q,visit,savedAddress selected visit cost localRun⟩
 
 /-- The guard is checked as a Boolean in the action selected by
 the actual statement path, including after a binding prefix. -/
 theorem committedGuard {e} (w : History g model st) (selected : BodyLimits.roots st = .ok rs)
     (path : BodyStmt.StmtPath rs tail true (d+1) b (.require e sp :: xs) fuel Γ c)
     (p : Nested d b e (some .bool) x u) :
-    ∃ i q, At w i q ∧ Committed q x u st :=
+    ∃ i q, At w i q ∧ SavedAddress q x u st :=
   commitSuffix w selected path (saveGuard p)
 
 theorem committedReturn {a e} (w : History g model st) (selected : BodyLimits.roots st = .ok rs)
     (path : BodyStmt.StmtPath rs e true (d+1) b [] fuel Γ c)
     (ordinary : Ordinary e) (miss : (Check.actionCallAt d e).run b = .ok (none,a))
     (p : Nested d a e (some rs.state) x u) :
-    ∃ i q, At w i q ∧ Committed q x u st :=
+    ∃ i q, At w i q ∧ SavedAddress q x u st :=
   commitSuffix w selected path (saveReturn ordinary miss p)
 
 theorem committedPredicate (w : History g model st) (selected : BodyLimits.roots st = .ok rs)
     (path : BodyStmt.StmtPath rs tail false d b [] fuel Γ c)
     (p : Nested d b tail (some .bool) x u) :
-    ∃ i q, At w i q ∧ Committed q x u st :=
+    ∃ i q, At w i q ∧ SavedAddress q x u st :=
   commitSuffix w selected path (savePredicate p)
 
 theorem committedLet {pat e} (w : History g model st) (selected : BodyLimits.roots st = .ok rs)
     (path : BodyStmt.StmtPath rs tail false d b (.let_ pat none e sp :: xs) fuel Γ c)
     (p : Nested d b e none x u) :
-    ∃ i q, At w i q ∧ Committed q x u st :=
+    ∃ i q, At w i q ∧ SavedAddress q x u st :=
   commitSuffix w selected path (saveLet p)
 
 theorem committedMatching {pat e} (w : History g model st) (selected : BodyLimits.roots st = .ok rs)
     (path : BodyStmt.StmtPath rs tail true (d+1) b (.requireLet pat e sp :: xs) fuel Γ c)
     (p : Nested d b e none x u) :
-    ∃ i q, At w i q ∧ Committed q x u st :=
+    ∃ i q, At w i q ∧ SavedAddress q x u st :=
   commitSuffix w selected path (saveMatching p)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
