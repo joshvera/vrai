@@ -803,68 +803,81 @@ theorem registered {g m} {h : History g m st} (p : Phases h) : Indexed st p.decl
 section
 variable {g : Graph} {m : String} {w : History g m st} {xs : List Visit}
 
-/-- Retain the registry at the input to each direct header, before
-the header can itself enqueue more work. -/
-private theorem headerInputs {hs : List Header} (prior : Indexed st s)
-    (run : (headers u hs).run s = .ok (xs,t)) :
-    ∀ v ∈ xs, Indexed st v.before := by
+/-- The same schedule carries a registry index or a cached type.
+Keep the invariant at each input as well as at the end of the pass.
+The latter is the starting point for the next pass. -/
+def Inputs (P : St → Prop) (xs : List Visit) (t : St) : Prop :=
+  P t ∧ ∀ v ∈ xs, P v.before
+
+section
+variable {P : St → Prop} (jobs : ∀ j : Job, Keeps P j.check)
+
+include jobs in
+private theorem headerInputs {hs : List Header} (prior : P s)
+    (run : (headers u hs).run s = .ok (xs,t)) : Inputs P xs t := by
   unfold headers at run
   induction hs generalizing s xs with
-  | nil => rw [List.mapM_nil] at run; cases run; simp
+  | nil => rw [List.mapM_nil] at run; cases run; exact ⟨prior,by simp⟩
   | cons h hs ih =>
     rw [List.mapM_cons] at run
     obtain ⟨v,b,one,rest⟩ := bindRun run
     obtain ⟨vs,c,more,last⟩ := bindRun rest
     cases last
-    have next := Safe.visit _ prior one
-    refine List.forall_mem_cons.mpr ⟨?_,ih next more⟩
     unfold visit at one
     rw [StateT.run_bind,StateT.run_get,pure_bind] at one
-    obtain ⟨⟨⟩,z,_,done⟩ := bindRun one
-    cases done
-    exact prior
+    obtain ⟨⟨⟩,z,done,last⟩ := bindRun one
+    cases last
+    obtain ⟨final,others⟩ := ih (jobs _ prior done) more
+    exact ⟨final,List.forall_mem_cons.mpr ⟨prior,others⟩⟩
 
-private theorem directInputs {us : List Nat} (prior : Indexed st s)
-    (run : (ordinary us).run s = .ok (xs,t)) :
-    ∀ v ∈ xs, Indexed st v.before := by
+include jobs in
+private theorem directInputs {us : List Nat} (prior : P s)
+    (run : (ordinary us).run s = .ok (xs,t)) : Inputs P xs t := by
   induction us generalizing s xs with
-  | nil => rw [ordinary] at run; cases run; simp
+  | nil => rw [ordinary] at run; cases run; exact ⟨prior,by simp⟩
   | cons u us ih =>
     rw [ordinary,StateT.run_bind,Pass.localItems,okBind] at run
     obtain ⟨vs,c,one,h⟩ := bindRun run
     obtain ⟨more,d,rest,last⟩ := bindRun h
     cases last
-    exact List.forall_mem_append.mpr
-      ⟨headerInputs prior one,ih (Safe.headers _ _ prior one) rest⟩
+    obtain ⟨next,first⟩ := headerInputs jobs prior one
+    obtain ⟨final,others⟩ := ih next rest
+    exact ⟨final,List.forall_mem_append.mpr ⟨first,others⟩⟩
 
-private theorem queueInputs (prior : Indexed st s)
+variable (pop : ∀ {s : St} {mb ms}, s.pending = mb :: ms → P s → P {s with pending := ms})
+
+include jobs pop in
+private theorem queueInputs (prior : P s)
     (run : (queue n).run s = .ok (xs,t)) (all : ∀ v ∈ xs, Completed v) :
-    ∀ v ∈ xs, Indexed st v.before := by
-  let P := fun (b : St) (prev : List Visit) => Indexed st b ∧ ∀ v ∈ prev, Indexed st v.before
-  suffices P t ([] ++ xs) from this.2
-  refine (BodyHistory.drain (P := P) (Q := Completed) ?_ run ⟨prior,by simp⟩ all).2
-  intro b prev mb ms z pop before job
-  have current := (before.1.pop pop).2
-  refine ⟨Safe.job (.instanceOf mb) current job,List.forall_mem_append.mpr ⟨before.2,?_⟩⟩
+    Inputs P xs t := by
+  suffices Inputs P ([] ++ xs) t from this
+  refine (BodyHistory.drain (P := fun b vs => Inputs P vs b) (Q := Completed)
+    ?_ run ⟨prior,by simp⟩ all).2
+  intro b prev mb ms z remove before job
+  have current := pop remove before.1
+  refine ⟨jobs (.instanceOf mb) current job,List.forall_mem_append.mpr ⟨before.2,?_⟩⟩
   intro v mem
   cases List.mem_singleton.mp mem
   exact current
 
-/-- The two queue drains share the same pre-visit invariant. Model
-lowering may install new entries between them. -/
-theorem visitIndex (p : Phases w) {v : Visit} (mem : v ∈ w.visits) :
-    Indexed st v.before := by
+include jobs pop in
+/-- Model lowering between the drains can enqueue additional instances. -/
+theorem visitInputs (p : Phases w) (start : P p.declared)
+    (lower : P p.defined → P p.lowered) : Inputs P w.visits p.drained := by
   have all := w.completed
-  rw [p.visits] at all mem
+  rw [p.visits] at all ⊢
   obtain ⟨pre,late⟩ := List.forall_mem_append.mp all
-  have start := registered p
-  rcases List.mem_append.mp mem with first | second
-  · rcases List.mem_append.mp first with direct | early
-    · exact directInputs start p.calls v direct
-    · exact queueInputs (Safe.ordinary _ start p.calls) p.first
-        (List.forall_mem_append.mp pre).2 v early
-  · have lower := Safe.inUnit (Safe.lowerModel _) (firstDrain p start).1 p.model
-    exact queueInputs lower p.second late v second
+  obtain ⟨before,direct⟩ := directInputs jobs start p.calls
+  obtain ⟨defined,early⟩ := queueInputs jobs pop before p.first (List.forall_mem_append.mp pre).2
+  obtain ⟨final,rest⟩ := queueInputs jobs pop (lower defined) p.second late
+  exact ⟨final,List.forall_mem_append.mpr ⟨List.forall_mem_append.mpr ⟨direct,early⟩,rest⟩⟩
+
+end
+
+theorem visitIndex (p : Phases w) {v : Visit} (mem : v ∈ w.visits) :
+    Indexed st v.before :=
+  (visitInputs (P := Indexed st) Safe.job (fun remove pre => (pre.pop remove).2)
+    p (registered p) (fun prior => Safe.inUnit (Safe.lowerModel _) prior p.model)).2 v mem
 
 private theorem blockEntry {v : Visit} {q : BodyHistory.Block} (hit : blockAt v = some q) :
     ∃ name a z, v.job.key.run (v.job.localState v.before) = .ok (name,z) ∧
@@ -888,25 +901,30 @@ private theorem blockEntry {v : Visit} {q : BodyHistory.Block} (hit : blockAt v 
       cases entered : enter v.job name a z <;> rw [entered] at hit <;> cases hit
       rfl
 
-/-- The callable key, owner and parameters may inspect the registry.
-Recover the actual entries at the block after these checks. -/
-theorem blockIndex (p : Phases w) {v : Visit} (mem : v ∈ w.visits)
-    {q : BodyHistory.Block} (hit : blockAt v = some q) : Indexed st q.start := by
-  obtain ⟨_,a,_,key,entered⟩ := blockEntry hit
-  have input := visitIndex p mem
-  have here : Indexed st (v.job.localState v.before) := by cases v.job <;> exact input
-  have keySafe : Keeps (Indexed st) v.job.key := by
-    cases v.job <;> unfold Job.key <;> registry_effect
+/-- Read the callable key and owner in their actual states. Parameter
+construction returns the body separately and leaves the state intact. -/
+theorem blockInput {v : Visit} {q : BodyHistory.Block} {P : St → Prop}
+    (hit : blockAt v = some q) (localInput : P (v.job.localState v.before))
+    (keySafe : Keeps P v.job.key) (ownSafe : Keeps P v.job.owner)
+    (mark : ∀ k s o b, P s → P {v.job.mark k s with selfTy? := o, body := b}) :
+    P q.start := by
+  obtain ⟨_,_,_,key,entered⟩ := blockEntry hit
   unfold enter at entered
   obtain ⟨⟨o,_⟩,owner,rest⟩ := bindResult entered
   obtain ⟨⟨_,_⟩,params,last⟩ := bindResult rest
   cases last
-  have ownSafe : Keeps (Indexed st) v.job.owner := by
-    cases v.job <;> unfold Job.owner <;> registry_effect
-  have paramSafe : Keeps (Indexed st) (parameters v.job.item a o) := by
-    unfold parameters; registry_effect
-  have out := paramSafe (ownSafe (keySafe here key) owner) params
-  cases v.job <;> exact out
+  apply mark
+  rw [parametersUnchanged params]
+  exact ownSafe (keySafe localInput key) owner
+
+theorem blockIndex (p : Phases w) {v : Visit} (mem : v ∈ w.visits)
+    {q : BodyHistory.Block} (hit : blockAt v = some q) : Indexed st q.start := by
+  have input := visitIndex p mem
+  apply blockInput (P := Indexed st) hit
+  · cases v.job <;> exact input
+  · cases v.job <;> unfold Job.key <;> registry_effect
+  · cases v.job <;> unfold Job.owner <;> registry_effect
+  · intro k s o b pre; cases v.job <;> exact pre
 
 end
 

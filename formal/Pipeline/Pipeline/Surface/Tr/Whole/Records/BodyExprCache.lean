@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyExprLexical
+import Pipeline.Surface.Tr.Whole.Records.BodyExprRegistry
 import Pipeline.Surface.Tr.Whole.Records.BodyConstantVisits
 
 /-! F0019, #440. A constant's type is cached once. A declaration can
@@ -23,6 +23,7 @@ elab "constant_cache_effect" : tactic => do
   Lexical.preserveProof ((``Has).getPrefix ++ `Safe) (fun goal => goal.assumption) g
   replaceMainGoal []
 
+section
 variable {key : String} {ty : Check.Ty}
 local notation "Retains" => Keeps (Has key ty)
 
@@ -296,5 +297,149 @@ theorem rows {check ks a z} (visits : BodyLayout.ConstantRows.Visits check a ks 
   induction visits with
   | nil => exact hit
   | cons one _ ih => exact ih (each _ _ hit one)
+
+end
+
+variable {key : String} {cachedTy : Check.Ty}
+local notation "Retains" => Keeps (Has key cachedTy)
+
+theorem Safe.pushType a : Retains (Check.pushType a) := by
+  unfold Check.pushType; constant_cache_effect
+
+theorem Safe.stepBranch a b : Retains (Check.stepBranch a b) := by
+  exact (step key cachedTy checkDepth).stepBranchAt a b
+
+theorem Safe.names a b : Retains (Check.names a b) := by
+  exact (step key cachedTy checkDepth).namesAt a b
+
+theorem Safe.binders a b : Retains (Check.binders a b) := by
+  exact (step key cachedTy checkDepth).bindersAt a b
+
+theorem Safe.ty a : Retains (Check.ty a) := by
+  exact (step key cachedTy checkDepth).tyAt a
+
+theorem Safe.namedType a : Retains (Check.namedType a) := by
+  exact (step key cachedTy checkDepth).namedTypeAt a
+
+theorem Safe.block a b : Retains (Check.block a b) := by
+  exact (step key cachedTy checkDepth).blockAt a b
+
+theorem Safe.stepBlock a b : Retains (Check.stepBlock a b) := by
+  exact (step key cachedTy checkDepth).stepBlockAt a b
+
+theorem Safe.instGeneric a b c : Retains (Check.instGeneric a b c) := by
+  exact (step key cachedTy checkDepth).instGenericAt a b c
+
+theorem Safe.ensureMono a : Retains (Check.ensureMono a) := by
+  exact (step key cachedTy checkDepth).ensureMonoAt a
+
+theorem Safe.collect {f : M Unit} (h : Retains f) : Retains (Check.collect f) := by unfold Check.collect; constant_cache_effect
+
+theorem Safe.builtinHead a : Retains (Check.builtinHead a) := by unfold Check.builtinHead; constant_cache_effect
+
+theorem Safe.monoImpl a : Retains (Check.monoImpl a) := by unfold Check.monoImpl; constant_cache_effect
+
+theorem Safe.fnItems : Retains (Check.fnItems) := by unfold Check.fnItems; constant_cache_effect
+
+theorem Safe.callableKey a b c : Retains (Check.callableKey a b c) := by unfold Check.callableKey; constant_cache_effect
+
+theorem Safe.resultParts a : Retains (Check.resultParts a) := by unfold Check.resultParts; constant_cache_effect
+
+theorem Safe.resultStmt a b : Retains (Check.resultStmt a b) := by
+  have prev := step key cachedTy checkDepth
+  unfold Check.resultStmt; constant_cache_effect
+
+theorem Safe.resultBlock a b : Retains (Check.resultBlock a b) := by unfold Check.resultBlock; constant_cache_effect
+
+theorem Safe.fnBlock a b : Retains (Check.fnBlock a b) := by unfold Check.fnBlock; constant_cache_effect
+
+theorem Safe.defineCallable a b c : Retains (Check.defineCallable a b c) := by unfold Check.defineCallable; constant_cache_effect
+
+theorem Safe.defineMono a : Retains (Check.defineMono a) := by unfold Check.defineMono; constant_cache_effect
+
+/- Temporal checks and model lowering. -/
+theorem Safe.stateFormulaAt a b c : Retains (Check.stateFormulaAt a b c) := by
+  induction a generalizing b c <;> rw [Check.stateFormulaAt.eq_def] <;> dsimp only <;> constant_cache_effect
+
+theorem Safe.stateFormula a b : Retains (Check.stateFormula a b) := by unfold Check.stateFormula; constant_cache_effect
+
+theorem Safe.historyPredicateAt a b c : Retains (Check.historyPredicateAt a b c) := by
+  induction a generalizing b c <;> rw [Check.historyPredicateAt.eq_def] <;> dsimp only <;> constant_cache_effect
+
+theorem Safe.historyPredicate a b : Retains (Check.historyPredicate a b) := by unfold Check.historyPredicate; constant_cache_effect
+
+theorem Safe.branchingOp a b c : Retains (Check.branchingOp a b c) := by unfold Check.branchingOp; constant_cache_effect
+
+theorem Safe.captures a : Retains (Check.captures a) := by unfold Check.captures; constant_cache_effect
+
+theorem Safe.liftFn a b c d e : Retains (Check.liftFn a b c d e) := by unfold Check.liftFn; constant_cache_effect
+
+theorem Safe.liftAction a b c : Retains (Check.liftAction a b c) := by unfold Check.liftAction; constant_cache_effect
+
+private theorem formulas (n : Nat) :
+    (∀ a b c, Retains (Check.fairnessInAt n a b c)) ∧
+    (∀ a b c d e, Retains (Check.temporalAt n a b c d e)) ∧
+    (∀ a b c, Retains (Check.fairAt n a b c)) := by
+  induction n with
+  | zero =>
+    refine ⟨?_,?_,?_⟩ <;> intros <;> constant_cache_step
+  | succ n ih =>
+    obtain ⟨fairness,temporal,fair⟩ := ih
+    refine ⟨?_,?_,?_⟩ <;> intros <;> constant_cache_step
+
+theorem Safe.fairnessIn a b c : Retains (Check.fairnessIn a b c) := by
+  exact (formulas checkDepth).1 a b c
+
+theorem Safe.temporal a b c d e : Retains (Check.temporal a b c d e) := by
+  exact (formulas checkDepth).2.1 a b c d e
+
+theorem Safe.fair a b c : Retains (Check.fair a b c) := by
+  exact (formulas checkDepth).2.2 a b c
+
+theorem Safe.callable a b : Retains (Check.callable a b) := by unfold Check.callable; constant_cache_effect
+
+theorem Safe.findSpec a : Retains (Check.findSpec a) := by unfold Check.findSpec; constant_cache_effect
+
+theorem Safe.specSettings a b : Retains (Check.specSettings a b) := by unfold Check.specSettings; constant_cache_effect
+
+theorem Safe.behavior a b c : Retains (Check.behavior a b c) := by unfold Check.behavior; constant_cache_effect
+
+theorem Safe.reached a : Retains (Check.reached a) := by unfold Check.reached; constant_cache_effect
+
+theorem Safe.actionsOf a b c d e : Retains (Check.actionsOf a b c d e) := by unfold Check.actionsOf; constant_cache_effect
+
+theorem Safe.expectSetting a b c : Retains (Check.expectSetting a b c) := by unfold Check.expectSetting; constant_cache_effect
+
+theorem Safe.refinement a b : Retains (Check.refinement a b) := by unfold Check.refinement; constant_cache_effect
+
+theorem Safe.noStates a b : Retains (Check.noStates a b) := by unfold Check.noStates; constant_cache_effect
+
+theorem Safe.lowerModel a : Retains (Check.lowerModel a) := by unfold Check.lowerModel; constant_cache_effect
+
+open BodyHistory in
+theorem Safe.job (j : Job) : Retains j.check := by
+  cases j with
+  | ordinary u h => obtain ⟨o,i,f⟩ := h; unfold Job.check; constant_cache_effect
+  | instanceOf mb => unfold Job.check; constant_cache_effect
+
+open BodyHistory
+
+/-- Each direct callable and each queued instance starts with the
+type table entries retained from the completed constant passes. -/
+theorem atVisit {g m st} {w : History g m st} {v : Visit}
+    (p : Phases w) (mem : v ∈ w.visits) (cached : Has key cachedTy p.declared) :
+    Has key cachedTy v.before :=
+  (Registry.visitInputs (P := Has key cachedTy) Safe.job (fun _ pre => pre)
+    p cached (fun prior => Safe.inUnit (Safe.lowerModel _) prior p.model)).2 v mem
+
+theorem atBlock {g m st} {w : History g m st} {v : Visit} {q : BodyHistory.Block}
+    (p : Phases w) (mem : v ∈ w.visits) (hit : blockAt v = some q)
+    (cached : Has key cachedTy p.declared) : Has key cachedTy q.start := by
+  have input := atVisit p mem cached
+  apply Registry.blockInput (P := Has key cachedTy) hit
+  · cases v.job <;> exact input
+  · cases v.job <;> unfold Job.key <;> constant_cache_effect
+  · cases v.job <;> unfold Job.owner <;> constant_cache_effect
+  · intro k s o b pre; cases v.job <;> exact pre
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.ConstantCache

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 338
+# F0019 expression induction, #440 checkpoint 339
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,18 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 339, cached types at committed block entry
+
+`Registry.visitInputs` carries a checker invariant across direct headers,
+both drains and intervening model lowering. `Registry.blockInput` then
+uses the actual key and owner checks and the read-only parameter pass.
+The registry index and constant cache instantiate the same proofs.
+The statements of `visitIndex` and `blockIndex` are unchanged.
+
+`ConstantCache.atBlock` reaches a committed block from the end of the
+constant passes. The path to a nested expression inside the block and
+ordinary value replay still remain under `constReplay`. The count is 13.
 
 ### Checkpoint 338, constant type preservation through checker calls
 
