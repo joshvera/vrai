@@ -229,4 +229,119 @@ theorem Boundary.followed (root : Boundary rs c d b e w)
         obtain ⟨_,expr⟩ := returnedValue ordinary miss run
         exact ⟨_,_,expr,post⟩
 
+/-- The depth index is that of the full wrapper. This statement
+also applies to probes that stop just after intrinsic typing. -/
+structure ExitInterval (st : St) (d : Nat) (b : St) (e : SExpr) (w : Option Check.Ty) : Prop where
+  after : ∀ {i v z}, d = i+2 → (Check.exprBodyAt i e w).run b = .ok (v,z) → Pass.During z st
+
+theorem ExitInterval.ofFull (run : (Check.exprAt d e w).run b = .ok (v,z))
+    (post : Pass.During z st) : ExitInterval st d b e w := by
+  constructor
+  rintro i y u rfl body
+  have exit : BodyLayout.ValueRun i b e w z := ⟨_,.inl run⟩
+  exact (exit.afterBody body).1.during.trans post
+
+theorem ExitInterval.ofInner (run : (Check.exprInnerAt (d+1) e w).run b = .ok (v,z))
+    (post : Pass.During z st) : ExitInterval st (d+2) b e w := by
+  constructor
+  intro i y u eq body
+  cases eq
+  have exit : BodyLayout.ValueRun d b e w z := ⟨_,.inr run⟩
+  exact (exit.afterBody body).1.during.trans post
+
+theorem ExitInterval.body (later : ExitInterval st (d+2) b e w)
+    (path : ValuePath rs c (d+2) b e w n) :
+    ∃ v z, (Check.exprBodyAt d e w).run b = .ok (v,z) ∧ Pass.During z st := by
+  obtain ⟨_,_,run⟩ := path.anchored.bodyRun
+  exact ⟨_,_,run,later.after rfl run⟩
+
+/-- The first interval not accounted for must be a nested visit.
+At larger checker depths the parent body and its continuation
+are both available, including under a different lexical context. -/
+structure IntervalGap (rs : BodyLimits.RequestRoots st) (d : Nat)
+    (b : St) (e : SExpr) (w : Option Check.Ty) : Prop where
+  nested : d + 3 < checkDepth
+  missing : ¬ ExitInterval st d b e w
+  parents : ∀ {cx j s p t m}, d < j → ValuePath rs cx j s p t m → ExitInterval st j s p t
+
+theorem VisitPath.intervalOfGaps (selected : BodyLimits.roots st = .ok rs)
+    (other : ∀ {cx i s p t m}, ValuePath rs cx (i+2) s p t m →
+      IntervalGap rs (i+2) s p t → False)
+    (visit : ValuePath rs c (d+2) b e w n) : ExitInterval st (d+2) b e w := by
+  have covered (k : Nat) : ∀ {cx j s p t m}, 2 ≤ j → checkDepth ≤ j+k →
+      ValuePath rs cx j s p t m → ExitInterval st j s p t := by
+    induction k with
+    | zero =>
+      intro cx j s p t m _ bound path
+      exact False.elim (Nat.not_le_of_lt path.location.1 (by simpa using bound))
+    | succ k ih =>
+      intro cx j s p t m enough bound path
+      obtain ⟨i,rfl⟩ : ∃ i, j = i + 2 := ⟨j-2,by omega⟩
+      rcases path.location.2 rfl with ⟨root,_⟩ | nested
+      · obtain ⟨_,_,checked⟩ := path.checkedModel
+        obtain ⟨_,_,run,post⟩ := root.followed checked selected
+        exact .ofFull run post
+      apply Classical.byContradiction
+      intro missing
+      apply other path
+      refine ⟨nested,missing,?_⟩
+      intro child d start x hint fuel less visit
+      exact ih (by omega) (by omega) visit
+  exact covered checkDepth (by omega) (by omega) visit
+
+variable {x l r : SExpr} {t : Option Check.Ty}
+
+theorem IntervalGap.single (gap : IntervalGap rs d b e none)
+    (parent : ValuePath rs c (d+3) b (.mk kind sp) w n)
+    (form : BodyLayout.Operand.Single kind e)
+    (scan : ∀ i, kind ≠ .unary .neg (.mk (.int i) e.sp)) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  obtain ⟨_,run⟩ := form.visit scan body
+  exact gap.missing (.ofFull run post)
+
+theorem IntervalGap.field {f} (gap : IntervalGap rs d b e none)
+    (parent : ValuePath rs c (d+3) b (.mk (.field e f) sp) w n) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  obtain ⟨_,_,_,_,run,_,_,finish⟩ := fieldRun body
+  apply gap.missing
+  cases finish with
+  | stored _ _ same => cases same; exact .ofFull run post
+  | derived _ _ note =>
+    exact .ofFull run ((intervalOf note (Pass.Safe.noteRes _ _)).trans post)
+
+theorem IntervalGap.scrutinee {arms} (gap : IntervalGap rs d b e none)
+    (parent : ValuePath rs c (d+3) b (.mk (.match_ e arms) sp) w n) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  obtain ⟨_,_,run,_⟩ := matchRun body
+  exact gap.missing (.ofFull run ((BodyLayout.MatchSlot.valueAfter body run).trans post))
+
+theorem IntervalGap.indexed (gap : IntervalGap rs d b l none)
+    (parent : ValuePath rs c (d+3) b (.mk (.index l r) sp) w n) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  obtain ⟨_,_,_,_,run,_,key⟩ := indexRun body
+  exact gap.missing (.ofFull run ((intervalOf key ((Pass.step d).exprAt _ _)).trans post))
+
+theorem IntervalGap.indexKey {k ty} (gap : IntervalGap rs d a r (some k))
+    (parent : ValuePath rs c (d+3) b (.mk (.index l r) sp) w n)
+    (base : (Check.exprAt d l none).run b = .ok (v,a)) (dom : Domain ty v.ty k) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  obtain ⟨_,_,_,_,run,domain,key⟩ := indexRun body
+  rw [base] at run
+  cases run
+  generalize v.ty = baseTy at dom domain
+  cases dom <;> cases domain <;> exact gap.missing (.ofFull key post)
+
+theorem ExitInterval.endpoint {incl}
+    (body : (Check.exprBodyAt (d+1) (.mk (.range l r incl) sp) w).run b = .ok (v,z))
+    (post : Pass.During z st)
+    (pos : (e = l ∧ a = b) ∨
+      (e = r ∧ ∃ y, (Check.exprAt d l (some .int)).run b = .ok (y,a))) :
+    ExitInterval st d a e (some .int) := by
+  obtain ⟨_,_,_,_,lo,hi⟩ := intervalRun body
+  rcases pos with ⟨rfl,rfl⟩ | ⟨rfl,_,first⟩
+  · exact .ofFull lo ((intervalOf hi ((Pass.step d).exprAt _ _)).trans post)
+  rw [first] at lo
+  cases lo
+  exact .ofFull hi post
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

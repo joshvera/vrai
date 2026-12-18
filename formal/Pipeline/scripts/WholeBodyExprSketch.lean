@@ -51,7 +51,10 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   have writes : PathRecording rs c := by
     intro p kind sp d b w n raw z form path body
     apply path.resolution reached.selected (scans c) form body
-    sorry -- [pathRecorded] carry the body exit resolution frame through the enclosing run to the final state
+    rw [reached.finalState]
+    refine ((path.intervalOfGaps reached.selected ?_).after rfl body).resolutions
+    intro outer i start e t m visit gap
+    sorry -- [pathRecorded] exclude a first missing interval at a nested expression visit
   have ctors : CtorRecording rs c := by
     sorry -- [ctorPayload] preserve unlisted constructor owner rows through substitution
   by_cases setForm : ∃ es, kind = .set es

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 211
+# F0019 expression induction, #440 checkpoint 212
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,17 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 212, nested resolution intervals
+
+`VisitPath.intervalOfGaps` rules out all statement boundaries as
+first failures, using the successful checker run and selection. The
+remaining `pathRecorded` goal in the sketch concerns a nested
+visit whose enclosing value checks already have their intervals.
+Both full and intrinsic checks supply a body interval. The direct
+lemmas cover projection, unary, index, range and scrutinee visits,
+including the resolution write after a derived-field lookup. There
+are 18 open obligations.
 
 ### Checkpoint 211, statement continuations for path reads
 
