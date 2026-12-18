@@ -2,7 +2,8 @@ import Pipeline.Surface.Tr.Whole.Records.CheckerEndpointTypes
 
 /-! F0019, #440. A successful check preserves occupied expression
 slots even in the presence of conflicts. For a clean final read,
-it also preserves each observed type up to literal narrowing. -/
+it also preserves each observed type up to literal narrowing and each
+uncontested resolution at its original owner and span. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Index
 open _root_.Surface
 open _root_.Surface.Check (St V)
@@ -53,19 +54,24 @@ theorem keepSame {κ : Type} [BEq κ] [Hashable κ] {xs : Std.HashMap κ Check.T
 structure TypeTrail (s t : St) : Prop where
   occupied : KeepsSlots s (Index.occupied t)
   types : PreservesTypes (cells s) (cells t)
+  resolutions : Pass.ResFrame s t
 
 namespace TypeTrail
 variable {s m t : St} {e : Expr} {d : Nat} {w : Option Check.Ty} {r v : V}
 
-theorem refl (s : St) : TypeTrail s s := ⟨.refl s,.refl _⟩
+theorem refl (s : St) : TypeTrail s s := ⟨.refl s,.refl _,.refl _⟩
 
 theorem trans (h : TypeTrail s m) (j : TypeTrail m t) : TypeTrail s t :=
-  ⟨fun o p hit => j.occupied o p (h.occupied o p hit),h.types.trans j.types⟩
+  ⟨fun o p hit => j.occupied o p (h.occupied o p hit),h.types.trans j.types,h.resolutions.trans j.resolutions⟩
+
+private theorem ofWrite (types : PreservesTypes (cells s) (cells t))
+    (rest : KeepsSlots s (Index.occupied t) ∧ Pass.ResFrame s t) : TypeTrail s t :=
+  ⟨rest.1,types,rest.2⟩
 
 set_option maxHeartbeats 1600000 in
 theorem inner {b} (body : (Check.exprBodyAt d e w).run b = .ok (r,s))
     (run : (Check.exprInnerAt (d+1) e w).run b = .ok (r,t)) : TypeTrail s t := by
-  refine ⟨?_,PreservesTypes.inner body run⟩
+  apply ofWrite (PreservesTypes.inner body run)
   rw [Check.exprInnerAt,StateT.run_bind,body,okBind] at run
   clear body
   repeat' first
@@ -73,13 +79,14 @@ theorem inner {b} (body : (Check.exprBodyAt d e w).run b = .ok (r,s))
         pure_bind,Check.unit] at run
     | split at run
     | cases run
+  all_goals refine ⟨?_,Pass.ResFrame.same rfl rfl rfl⟩
   all_goals apply KeepsSlots.ofTables <;> first | exact keepSame | exact KeepsSlots.insert _ _ _
 
 set_option maxHeartbeats 1600000 in
 theorem expected (run : (Check.expectedV e r w).run s = .ok (v,t)) : TypeTrail s t := by
-  refine ⟨?_,PreservesTypes.expected run⟩
+  apply ofWrite (PreservesTypes.expected run)
   cases w with
-  | none => cases run; exact KeepsSlots.refl _
+  | none => cases run; exact ⟨.refl _,.refl _⟩
   | some ty =>
     have ok := (BodyExpr.expectedResult run).1 ty rfl
     simp only [Check.expectedV,ok,Bool.not_true,Bool.false_and,Bool.false_eq_true,↓reduceIte] at run
@@ -91,6 +98,7 @@ theorem expected (run : (Check.expectedV e r w).run s = .ok (v,t)) : TypeTrail s
       cases get
       clear run
       repeat' first | cases final | split at final
+    all_goals refine ⟨?_,Pass.ResFrame.same rfl rfl rfl⟩
     all_goals apply KeepsSlots.ofTables <;> first | exact keepSame | exact KeepsSlots.insert _ _ _
 
 end TypeTrail

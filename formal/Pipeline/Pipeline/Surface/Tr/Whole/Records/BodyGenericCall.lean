@@ -93,11 +93,15 @@ namespace Specialized
 variable {s sp : Span} {p : _root_.Surface.Path}
   {ts : List TypeExpr} {mem : Ident} {args : List Arg} {c : ScanCx}
 
-theorem resolvedTarget
-    (ok : ResolutionRoot c (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
+/-- A computed bound can precede later declarations. Recover dispatch
+from the resolution history alone, without requiring a fixed registry. -/
+theorem targetAfter {w}
+    (run : ValueRun d b (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s) w z)
+    (unit : b.cur = c.unit) (later : ResFrame z c.st) (active : z.record = true)
+    (withinKey : (z.inMono || z.synthetic) = true → z.within = some c.key)
+    (free : (z.inMono || z.synthetic) = false → NoOverlap c z)
     (clean : BodyLimits.Failure.resolutionClash c p.span = false) :
     ∃ r, resolved c p.span = some r ∧ Target r := by
-  obtain ⟨d,b,w,z,run,unit,later,active,withinKey,free⟩ := ok
   obtain ⟨_,_,body,_⟩ := run.body
   obtain ⟨post,mode⟩ := run.afterBody body
   cases d with
@@ -118,9 +122,16 @@ theorem resolvedTarget
       split
       · rename_i special
         have within := ownerEq.1.symm.trans (withinKey (ownerEq.2.trans special))
-        exact (ResFrame.specialized note on special within).later (post.during.trans later).resolutions
+        exact (ResFrame.specialized note on special within).later (post.resolutions.trans later)
       · exact (ResFrame.ordinary note on (Bool.eq_false_iff.mpr (by assumption))).later
-          (post.during.trans later).resolutions
+          (post.resolutions.trans later)
+
+theorem resolvedTarget
+    (ok : ResolutionRoot c (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
+    (clean : BodyLimits.Failure.resolutionClash c p.span = false) :
+    ∃ r, resolved c p.span = some r ∧ Target r := by
+  obtain ⟨d,b,w,z,run,unit,later,active,withinKey,free⟩ := ok
+  exact targetAfter run unit later.resolutions active withinKey free clean
 
 theorem committed
     (ok : RootRecording c (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
@@ -156,8 +167,9 @@ theorem argument {name : Option Ident} {e : Expr}
   obtain ⟨_,_,_,_,_,body,_,reg⟩ := Operand.Region.body ok
   exact (entered body reg.valid hit).fromBody reg
 
-theorem resolvedEdge {i k n child}
-    (ok : ResolutionRoot c (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
+theorem targetEdge {i k n child}
+    (target : BodyLimits.Failure.resolutionClash c p.span = false →
+      ∃ r, resolved c p.span = some r ∧ Target r)
     (edge : ChildEdge i (.job c n (.value (.mk (.call (.mk (.genericPath p ts (some mem)) sp)
       args) s))) k child) : i = k+1 ∧ Requirements.NamedChild c p args child := by
   generalize eq : ExprKind.call (.mk (.genericPath p ts (some mem)) sp) args = kind at edge
@@ -167,7 +179,7 @@ theorem resolvedEdge {i k n child}
     refine ⟨rfl,Requirements.genericChildren (n := valueBudget c n s) (s := s) (sp := sp)
       (ts := ts) (mem := mem) ?_ need⟩
     intro clean
-    obtain ⟨_,hit,form⟩ := resolvedTarget ok clean
+    obtain ⟨_,hit,form⟩ := target clean
     cases form with
     | fn => exact .inl ⟨_,hit⟩
     | ctor => exact .inr ⟨_,_,hit⟩
@@ -178,6 +190,12 @@ theorem resolvedEdge {i k n child}
     | values shape => cases shape <;> contradiction
     | pairs => contradiction
   | member | record => contradiction
+
+theorem resolvedEdge {i k n child}
+    (ok : ResolutionRoot c (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
+    (edge : ChildEdge i (.job c n (.value (.mk (.call (.mk (.genericPath p ts (some mem)) sp)
+      args) s))) k child) : i = k+1 ∧ Requirements.NamedChild c p args child :=
+  targetEdge (resolvedTarget ok) edge
 
 theorem edgeOf {i k n child}
     (ok : RootRecording c (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
