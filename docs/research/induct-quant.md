@@ -1,5 +1,16 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 234, integrate nested domain proofs into projection fields
+
+Moved `ListedField` and its induction to `BodyQuantFinite` so the
+new `quotable` case can use the domain lemmas. The existing names
+and theorem signatures are unchanged. Import `BodyQuantFinite` or
+`BodyQuantSound` for this induction. `ProjectionType.inputs` now
+accepts these fields under tuples, options, records and variants.
+The controls build a domain from one scan of a collection product
+and discharge the projection premise for a variant carrying a map
+between atoms. The integration audit verified 187 reports.
+
 ## Checkpoint 233, carry quotable domains through sets and maps
 
 A `Listed.Quotable` proof uses the final atom declarations and

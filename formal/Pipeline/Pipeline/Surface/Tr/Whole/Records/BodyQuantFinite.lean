@@ -756,4 +756,54 @@ theorem Quotable.inputs {base : Cx} (shape : Quotable base.st t)
     exact ⟨keys state left,values state right,values state right⟩
 
 end Listed
+
+variable {Φ : FnTyEnv} {Γ : TyEnv} {c base : Cx} {a : ScanCx} {d n : Nat}
+  {t : Check.Ty} {τ : Ty}
+
+/-- Listed products and sums may contain closed collections and
+literal ranges. Every nominal edge uses its checked declaration. -/
+inductive ListedField (st : Check.St) : Check.Ty → Prop where
+  | quotable {u : Check.Ty} : Listed.Quotable st u → ListedField st u
+  | bool : ListedField st .bool
+  | atoms {id : Nat} {name labels} (decl : st.types[id]? = some ⟨name,.atoms labels⟩) :
+      ListedField st (.def_ id)
+  | tuple {cs : List Check.Ty} : (∀ t ∈ cs, ListedField st t) → ListedField st (.tuple cs)
+  | option {t : Check.Ty} : ListedField st t → ListedField st (.option t)
+  | record {id : Nat} {name fs} (decl : st.types[id]? = some ⟨name,.struct fs⟩)
+      (each : ∀ t ∈ fs.map (·.ty), ListedField st t) : ListedField st (.def_ id)
+  | variant {id : Nat} {name ks} (decl : st.types[id]? = some ⟨name,.variant ks⟩)
+      (each : ∀ k ∈ ks, ∀ t ∈ k.fields.map (·.ty), ListedField st t) : ListedField st (.def_ id)
+
+theorem ListedField.values (shape : ListedField c.st t)
+    (same : c.st = a.st) (clear : c.st.opaqueTys = []) :
+    ListedValues d a Φ Γ c t := by
+  induction shape with
+  | quotable closed => exact closed.values same clear
+  | bool => exact ListedValues.bool
+  | atoms decl => exact ListedValues.atoms same clear decl
+  | tuple _ ih => exact ListedValues.tuple ih
+  | option _ ih => exact ListedValues.option ih
+  | record decl _ ih => exact ListedValues.record same clear decl ih
+  | variant decl _ ih => exact ListedValues.variant same clear decl ih
+
+theorem ListedField.inputs (shape : ListedField base.st t)
+    (state : c.st = base.st) (clear : base.st.opaqueTys = [])
+    (lay : Front.lay c.st Front.layDepth t = some τ) :
+    TypedInputs d n Φ Γ base c t τ := by
+  rw [← state] at shape clear
+  have values : ∀ a : ScanCx, c.st = a.st → ListedValues d a Φ Γ c t :=
+    fun _ same => shape.values same clear
+  have structural : ∀ a : ScanCx, a.toCx = base → ListedValues d a Φ Γ c t :=
+    fun a owner => values a (state.trans (congrArg Cx.st owner.symm))
+  cases shape with
+  | quotable closed =>
+    rw [state] at closed clear
+    exact closed.inputs state clear lay
+  | bool => rw [TypedInputs]; trivial
+  | atoms decl => exact atomInputs clear decl lay
+  | tuple => exact listedInputs (.inl ⟨_,rfl⟩) lay structural
+  | option => exact listedInputs (.inr ⟨_,rfl⟩) lay structural
+  | record decl => exact nominalInputs state (.inl ⟨_,_,decl⟩) lay values
+  | variant decl => exact nominalInputs state (.inr ⟨_,_,decl⟩) lay values
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

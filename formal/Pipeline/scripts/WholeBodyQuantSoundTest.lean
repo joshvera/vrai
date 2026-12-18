@@ -1155,6 +1155,44 @@ private theorem rangeMapInputs {a : BodyLimits.ScanCx} {base c : Cx}
   rw [← state] at shape clear
   exact shape.values same clear
 
+/-- A projection over a product of closed collections is paid for by
+one successful type scan. The child translations are conclusions of
+the structural proof, including both visits to the map value type. -/
+private theorem scannedCollectionProduct {a : BodyLimits.ScanCx} {c : Cx}
+    {Φ : FnTyEnv} {Γ : TyEnv} {g : Graph} {model : String}
+    {d n count : Nat} {s : Span} {τ : Ty}
+    (hc : Check.checkModel g model true = .ok c.st) (same : c.st = a.st)
+    (lay : Front.lay c.st Front.layDepth
+      (.tuple [.option (.map .bool (.set .bool)),.set (.set .bool)]) = some τ)
+    (size : BodyLimits.sizeOfDomain (domainWalk d) a s n .typeDom
+      (.tuple [.option (.map .bool (.set .bool)),.set (.set .bool)]) = .ok count) :
+    ∃ u, typeDom n Φ Γ c (.tuple [.option (.map .bool (.set .bool)),.set (.set .bool)]) =
+      .ok ⟨.set τ,u⟩ := by
+  obtain ⟨history⟩ := BodyHistory.checkedHistory hc
+  have clear := BodyHistory.Pass.noOpaque history
+  rw [same] at clear
+  apply scannedTypeDomain size rfl same lay
+  refine ProjectionType.inputs (.field (.tuple ?_)) same clear lay
+  simp only [List.mem_cons,List.not_mem_nil,or_false]
+  rintro _ (rfl | rfl)
+  · exact .option (.quotable (.map .bool (.set .bool)))
+  · exact .quotable (.set (.set .bool))
+
+/-- A stored atom table identifies both sides of a map inside the
+variant payload. No translation is requested from the caller. -/
+private theorem nestedVariantProjection {c : Cx} {tag name : String}
+    {id atom : Nat} {labels} {p : _root_.Surface.Pattern} {te : _root_.Surface.TypeExpr}
+    (atoms : c.st.types[atom]? = some ⟨name,.atoms labels⟩)
+    (variant : c.st.types[id]? = some ⟨tag,
+      .variant [⟨"Table",[⟨"0",.map (.def_ atom) (.def_ atom)⟩]⟩]⟩)
+    (recorded : c.patTyRec c.unit p.sp = some (.def_ id)) :
+    ProjectionDomain c p (.type te) := by
+  intro t read
+  rw [Option.some.inj (read.symm.trans recorded)]
+  refine .field (.variant variant ?_)
+  simp only [List.mem_singleton,List.map_cons,List.map_nil,forall_eq]
+  exact .quotable (.map (.atoms atoms) (.atoms atoms))
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -1220,6 +1258,7 @@ private theorem rangeMapInputs {a : BodyLimits.ScanCx} {base c : Cx}
     ``Listed.Domain.atoms, ``nestedAtomMap,
     ``Listed.LiteralBound.read, ``Listed.LiteralBound.endpoint, ``Listed.LiteralBound.input, ``nestedBoundInputs,
     ``Listed.Quotable.domain, ``Listed.Quotable.values, ``Listed.Quotable.inputs, ``rangeMapInputs,
+    ``scannedCollectionProduct, ``nestedVariantProjection,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do
