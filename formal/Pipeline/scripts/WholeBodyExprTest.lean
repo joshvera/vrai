@@ -1287,6 +1287,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``PairInput.subset,
     ``ConstantPath.atDepth,
     ``ConstantPath.ValueSite.childScope,
+    ``ConstantPath.siblingLayouts,
     ``ConstantPath.replay,
     ``BodyUse.constantTerm,
     ``BodyUse.constantRead,

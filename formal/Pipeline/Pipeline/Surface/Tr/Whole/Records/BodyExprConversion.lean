@@ -3593,11 +3593,42 @@ theorem Smaller.comparison {domain t}
 def ComparisonForm (x : SExpr) : Prop :=
   ∃ op l r s, x = .mk (.binary op l r) s ∧ ComparisonOp op
 
+/-- A left-first comparison records the intrinsic right type. Read it
+at the actual exit of pairRhsAt and recover the common layout from
+the expected visit, even when expectedV would change the recording. -/
+theorem siblingLayouts {l r i op lv rv u mid}
+    (kind : ComparisonOp op) (order : LeftFirst b l r)
+    (lhs : (Check.exprAt i l none).run b = .ok (lv,u))
+    (inner : (Check.exprInnerAt (i-1) r (some (Check.siblingTy lv.ty))).run u = .ok (rv,mid))
+    (ok : Check.compatible rv.ty (Check.siblingTy lv.ty) = true)
+    (reg : ConstantRegion q b mid (.mk (.binary op l r) s) false)
+    (plain : q.wantAtRec q.unit s = none)
+    (seen : BodyLimits.Failure.visit (j+1) q k (.value (.mk (.binary op l r) s)) = .ok ()) :
+    ConstantRegion q b u l true ∧ ConstantRegion q u mid r true ∧
+    Index.Good (Index.extent u) (some (Check.siblingTy lv.ty)) ∧
+    q.tyAtRec q.unit r.sp = some rv.ty ∧
+    ∃ σ, Front.lay q.st Front.layDepth lv.ty = some σ ∧
+      Front.lay q.st Front.layDepth rv.ty = some σ ∧
+      RecordedLayout q l.sp σ ∧ RecordedLayout q r.sp σ := by
+  have good := (PairPosition.sibling order lhs).indices reg.slots.valid
+  obtain ⟨left,right⟩ := reg.split .binary (BodyLayout.Operand.interval lhs Index.Good.none)
+    (BodyLayout.Operand.intrinsicInterval inner good.2)
+  have hit := (right.slots.intrinsic inner good.2).2
+  obtain ⟨_,_,_,rs⟩ := NumericComparison.scan (.inr kind) plain seen
+  obtain ⟨σ,layout⟩ := siteLayout (BodyStmt.expectedSite rs) hit
+  have same : Front.lay q.st Front.layDepth lv.ty = some σ :=
+    ((compatibleLayout ok).trans siblingLayout).symm.trans layout
+  exact ⟨left,right,good.2,hit,σ,same,layout,left.resultLayout lhs same,by
+    unfold RecordedLayout
+    change q.tyAtRec q.unit r.sp = _ at hit
+    rw [hit]
+    exact layout⟩
+
 /-- Only a left-first comparison whose missing sibling wrapper
 would record a conversion still needs a comparison step. -/
-inductive ComparisonRest (d : Nat) (b : St) (w : Option Check.Ty) (v : V) (z : St) :
+inductive ComparisonRest (q : BodyLimits.ScanCx) (d : Nat) (b : St) (w : Option Check.Ty) (v : V) (z : St) :
     SExpr → Prop where
-  | other {x : SExpr} (outside : ¬ ComparisonForm x) : ComparisonRest d b w v z x
+  | other {x : SExpr} (outside : ¬ ComparisonForm x) : ComparisonRest q d b w v z x
   | sibling {op l r s i raw a p other mid lv rv u} (kind : ComparisonOp op)
       (levels : d = i+6) (trace : Trace (i+4) b (.mk (.binary op l r) s) w raw a v z)
       (pair : (Check.pairAt (i+1) l r).run b = .ok ((p,other),mid))
@@ -3606,8 +3637,14 @@ inductive ComparisonRest (d : Nat) (b : St) (w : Option Check.Ty) (v : V) (z : S
       (lhs : (Check.exprAt i l none).run b = .ok (lv,u))
       (inner : (Check.exprInnerAt (i-1) r (some (Check.siblingTy lv.ty))).run u = .ok (rv,mid))
       (compatible : Check.compatible rv.ty (Check.siblingTy lv.ty) = true)
-      (need : Check.needsCoerce rv.ty (Check.siblingTy lv.ty) = true) :
-      ComparisonRest d b w v z (.mk (.binary op l r) s)
+      (need : Check.needsCoerce rv.ty (Check.siblingTy lv.ty) = true)
+      (left : ConstantRegion q b u l true) (right : ConstantRegion q u mid r true)
+      (good : Index.Good (Index.extent u) (some (Check.siblingTy lv.ty)))
+      (hit : q.tyAtRec q.unit r.sp = some rv.ty)
+      (layouts : ∃ σ, Front.lay q.st Front.layDepth lv.ty = some σ ∧
+        Front.lay q.st Front.layDepth rv.ty = some σ ∧
+        RecordedLayout q l.sp σ ∧ RecordedLayout q r.sp σ) :
+      ComparisonRest q d b w v z (.mk (.binary op l r) s)
 
 theorem Smaller.nonScalar {domain}
     (ih : Smaller st declared start first initial budget Φ k)
@@ -3616,22 +3653,22 @@ theorem Smaller.nonScalar {domain}
     (seen : BodyLimits.Failure.visit j q k (.value x) = .ok ())
     (visit : ComparisonVisit d b w v z x domain)
     (other : scalar domain = none) :
-    Ready k Φ Γ c x τ ∨ ComparisonRest d b w v z x := by
+    Ready k Φ Γ c x τ ∨ ComparisonRest q d b w v z x := by
   cases j with
   | zero => rw [BodyLimits.Failure.visit] at seen; contradiction
   | succ j =>
     cases visit with
     | @checked op l r s i raw a p y mid kind levels trace out pair post =>
+      have layout := trace.intrinsicLayout.trans input.layout
+      rw [out] at layout
+      cases Option.some.inj (show some Ty.bool = some τ from layout)
+      have read := input.region.resultLayout input.run input.layout
       have finish {lv rv} (runs : PairRuns i b l r lv rv mid)
           (same : LayoutEq lv.ty rv.ty) (inferred : LayoutEq lv.ty p.ty) :
-          Ready k Φ Γ c (.mk (.binary op l r) s) τ := by
-        have layout := trace.intrinsicLayout.trans input.layout
-        rw [out] at layout
-        cases Option.some.inj (show some Ty.bool = some τ from layout)
+          Ready k Φ Γ c (.mk (.binary op l r) s) .bool := by
         have result : BinaryResult d b w v z l r i mid (.mk (.binary op l r) s) :=
           .checked levels (.inr (.inl kind)) trace pair post
         obtain ⟨one,two⟩ := runs.inputs result ((input.region.body trace).beforeBinary post)
-        have read := input.region.resultLayout input.run input.layout
         rw [site.context input]
         rcases kind with equal | rfl
         · exact PairInput.equality equal one two same read input.pairs seen
@@ -3644,7 +3681,12 @@ theorem Smaller.nonScalar {domain}
       | right order rhs lhs same inferred => exact .inl (finish (.right order rhs lhs) same inferred)
       | @left lv rv u order lhs inner ok inferred =>
         cases need : Check.needsCoerce rv.ty (Check.siblingTy lv.ty) with
-        | true => exact .inr (.sibling kind levels trace pair post other order lhs inner ok need)
+        | true =>
+          have plain := ConstantPairs.plain input.pairs .boolean read (BodyLimits.Failure.valueSite seen).1
+          obtain ⟨left,right,good,hit,layouts⟩ := siblingLayouts kind order lhs inner ok
+            ((input.region.body trace).beforeBinary post) plain seen
+          exact .inr (.sibling kind levels trace pair post other order lhs inner ok need
+            left right good hit layouts)
         | false =>
           obtain ⟨_,_,_,cost,_⟩ := traceExpr lhs
           have rhs := siblingExpected inner (by omega) ok need
@@ -3667,7 +3709,7 @@ def Remaining (st declared : St) (start : BodyLimits.ScanCx) (first : String)
     Smaller st declared start first initial budget Φ k →
     ¬ ConstantTree x → (¬ ∃ child, BodyLayout.Operand.Single x.k child) →
     ¬ AliasRead b w v z d x → ¬ OrderedForm x →
-    ComparisonRest d b w v z x → Ready k Φ Γ c x τ
+    ComparisonRest q d b w v z x → Ready k Φ Γ c x τ
 
 theorem replay {g model} {h : History g model st} {phase : Phases h}
     {start : BodyLimits.ScanCx} {first initial budget i job fuel} {result : Prop}

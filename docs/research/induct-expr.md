@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 474
+# F0019 expression induction, #440 checkpoint 475
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 475, Intrinsic sibling recording and common comparison layout
+
+`siblingLayouts` splits the checker interval at the end of the left
+operand. The intrinsic recording on the right supplies its exact type.
+The successful expected scan and sibling compatibility give both
+operand layouts. `Smaller.nonScalar` derives these facts before returning
+the residual comparison. Translating the inner-only operand is still
+open under `constReplay`. The gate checks 1,434 reports. Twelve
+obligations remain.
 
 ### Checkpoint 474, Set inclusion from the shared fuel induction
 
