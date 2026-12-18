@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtDrawSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyExprRestores
+import Pipeline.Surface.Tr.Whole.Records.BodyExprPairs
 
 /-! F0019, #440. Recover the environment, type and fuel for each
 expression visited by a choice. A maps call has two such visits. -/
@@ -43,15 +44,15 @@ theorem BeforeRhs.preserves {step p} (start : BeforeRhs (p := p) step d b ann e 
     exact ⟨(BodyExpr.probePreserves probe).1.trans (annotationPreserves ann).1,
       eff.cur,own,eff.record,eff.staticOnly⟩
 
-theorem scannedSite (seen : Scanned 1000 (scanCx c) n (.value e)) :
+theorem scannedSite {depth : Nat} (seen : Scanned (depth+1) (scanCx c) n (.value e)) :
     BodyLimits.site (scanCx c) e.sp = .ok () := by
   have scan : ∃ a : BodyLimits.ScanCx, a.toCx = scanCx c ∧
-      BodyLimits.Failure.visit (999+1) a n (.value e) = .ok () := by
+      BodyLimits.Failure.visit (depth+1) a n (.value e) = .ok () := by
     unfold Scanned at seen
     exact ⟨_,rfl,seen⟩
   obtain ⟨a,eq,ok⟩ := scan
   rw [← eq]
-  exact (BodyLimits.Failure.valueSite (d := 999) ok).1
+  exact (BodyLimits.Failure.valueSite (d := depth) ok).1
 
 theorem checkedLayout (run : (Check.exprAt d e w).run b = .ok (v,u))
     (flag : b.record = true) (slot : TypeWrite.Survives c u e.sp)

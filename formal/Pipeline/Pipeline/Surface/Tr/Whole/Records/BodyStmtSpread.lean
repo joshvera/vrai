@@ -173,6 +173,38 @@ theorem baseAt {y k τ}
       rw [ty] at setTy
       contradiction
 
+/-- The name resolution survives the row even when the enclosing
+expression spends one step on a recorded conversion. -/
+theorem localValue {k τ depth mark s} {p : _root_.Surface.Path}
+    (localPath : BodyRecords.LocalPath m p)
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (frame : BodyExpr.Frame c.st m Γ c) (post : RhsSuffix c u)
+    (run : (Check.exprAt d (.mk (.path p) s) w).run m = .ok (v,u))
+    (seen : Scanned (depth+1) (scanCx c) k (.value (.mk (.path p) s)))
+    (layout : lay c.st layDepth v.ty = some τ) :
+    ∃ a, tr (k - BodyLimits.Failure.charge c s) .empty Γ { c with met := mark }
+      (.mk (.path p) s) = .ok ⟨τ,a⟩ := by
+  obtain ⟨room,clean⟩ := Paths.scan .plain seen
+  obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+  have body := trace.body
+  have intrinsic := trace.intrinsicLayout.trans layout
+  have later := post.body run body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    obtain ⟨x,t,info,seg,visible⟩ := localPath
+    rw [Check.exprBodyAt.eq_def] at body
+    dsimp only [Expr.k] at body
+    obtain ⟨ty,note⟩ := BodyRecords.localPathRun seg visible body
+    have eff := (BodyHistory.Pass.Safe.noteRes _ _).run (b := true) note
+    have owner := congrArg Prod.fst (BodyLayout.PathVisit.resOwner note)
+    have hit := Paths.read later note (eff.record.trans frame.recording)
+      (eff.cur.trans frame.unit) (owner.trans frame.owner) clean
+    rw [ty] at intrinsic
+    obtain ⟨j,eq⟩ : ∃ j, k - BodyLimits.Failure.charge c s = j+2 := ⟨k - BodyLimits.Failure.charge c s - 2,by omega⟩
+    rw [eq,Paths.unwrapped .simple skip]
+    exact Paths.lexical frame intrinsic visible hit
+
 /-- A direct spread reads the frame after the explicit fields. The
 path resolution belongs to the name span, independently of the type
 and conversion slots on the enclosing expression. -/
@@ -183,36 +215,23 @@ theorem directBase {k τ depth}
     (seen : Scanned (depth+1) (scanCx c) k (.value x))
     (layout : lay c.st layDepth v.ty = some τ) :
     ∃ a, tr k .empty Γ c x = .ok ⟨τ,a⟩ := by
-  obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
-  have body := trace.body
-  have intrinsic := trace.intrinsicLayout.trans layout
-  have later := post.body run body
-  cases i with
-  | zero => rw [Check.exprBodyAt] at body; contradiction
-  | succ i =>
-    cases direct with
-    | self plain =>
+  cases direct with
+  | path loc plain =>
+    simpa only [BodyLimits.Failure.charge,plain,Option.isSome_none,Bool.false_eq_true,
+      ↓reduceIte,Nat.sub_zero] using localValue (mark := c.met) loc (.inl plain) frame post run seen layout
+  | self plain =>
+    obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+    have body := trace.body
+    have intrinsic := trace.intrinsicLayout.trans layout
+    cases i with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ i =>
       obtain ⟨has,ty⟩ := BodyExpr.selfRun body
       obtain ⟨_,_,read,laid,bound⟩ := frame.scope.receiver has
       rw [ty] at intrinsic
       cases intrinsic.symm.trans laid
       obtain ⟨_,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (BodyRecords.valueRoom seen).2)
       exact ⟨_,BodyExpr.receiver plain read bound⟩
-    | path localPath plain =>
-      obtain ⟨room,clean⟩ := Paths.scan .plain seen
-      obtain ⟨x,t,info,seg,visible⟩ := localPath
-      rw [Check.exprBodyAt.eq_def] at body
-      dsimp only [Expr.k] at body
-      obtain ⟨ty,note⟩ := BodyRecords.localPathRun seg visible body
-      have eff := (BodyHistory.Pass.Safe.noteRes _ _).run (b := true) note
-      have owner := congrArg Prod.fst (BodyLayout.PathVisit.resOwner note)
-      have hit := Paths.read later note (eff.record.trans frame.recording)
-        (eff.cur.trans frame.unit) (owner.trans frame.owner) clean
-      obtain ⟨j,rfl⟩ : ∃ j, k = j+2 := ⟨k-2,by omega⟩
-      obtain ⟨_,laid,term⟩ := BodyExpr.lexicalRead (Φ := .empty) (k := j) frame plain hit visible
-      rw [ty] at intrinsic
-      cases intrinsic.symm.trans laid
-      exact term
 
 /-- Both explicit fields and spread bases have their own checked
 value scan. Direct reads, leaves and empty literals use no recursive
@@ -241,6 +260,48 @@ theorem directReady {k τ depth}
     subst x
     exact (marked plain).elim
 
+/-- A matching destination can be discharged from the scan. This
+does not presume that an arbitrary recorded target has this layout. -/
+def Converted (m : St) (c : Cx) (x : SExpr) (τ : Ty) : Prop :=
+  c.met = none ∧ (∃ dst, c.wantAtRec c.unit x.sp = some dst ∧ lay c.st layDepth dst = some τ) ∧
+    (RhsLeaf x ∨ EmptyRhs x.k ∨ ∃ p, x.k = .path p ∧ BodyRecords.LocalPath m p)
+
+theorem convertedReady {k τ depth}
+    (direct : Converted m c x τ) (frame : BodyExpr.Frame c.st m Γ c)
+    (post : RhsSuffix c u) (run : (Check.exprAt d x w).run m = .ok (v,u))
+    (slot : TypeWrite.Survives c u x.sp)
+    (seen : Scanned (depth+1) (scanCx c) k (.value x))
+    (layout : lay c.st layDepth v.ty = some τ) :
+    BodyExpr.Ready k .empty Γ c x τ := by
+  obtain ⟨fresh,⟨dst,want,target⟩,form⟩ := direct
+  have read := rhsNumericRead run frame slot layout
+  apply fieldReady read
+  constructor
+  · have inner : ∃ a, tr (k-1) .empty Γ { c with met := some (c.unit,x.sp.lo,x.sp.hi) }
+        x = .ok ⟨τ,a⟩ := by
+      rcases form with leaf | empty | ⟨p,eq,loc⟩
+      · exact markedLeaf leaf want run frame slot seen layout
+      · simpa only [BodyLimits.Failure.charge,want,Option.isSome_some,↓reduceIte] using
+          rhsEmpty (m := some (c.unit,x.sp.lo,x.sp.hi)) empty (.inr rfl) run frame slot seen layout
+      · obtain ⟨kind,s⟩ := x
+        change kind = .path p at eq
+        subst kind
+        change c.wantAtRec c.unit s = some dst at want
+        simpa only [Expr.sp,BodyLimits.Failure.charge,want,Option.isSome_some,↓reduceIte] using
+          localValue (mark := some (c.unit,s.lo,s.hi)) loc (.inr rfl) frame post run seen layout
+    obtain ⟨src,source,_⟩ := TypeWrite.agreement run frame.recording slot
+    obtain ⟨j,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (BodyRecords.valueRoom seen).2)
+    obtain ⟨kind,s⟩ := x
+    exact rhsMeet fresh (scannedSite seen) source want target inner
+  · intro xs s sign width eq _ ne
+    subst x
+    rcases form with leaf | empty | ⟨_,bad,_⟩
+    · exact (leaf.notSet ⟨_,rfl⟩).elim
+    · change EmptyRhs (.set xs) at empty
+      cases empty
+      contradiction
+    · contradiction
+
 /-- Recursive translation is needed only for the remaining bases. -/
 def BaseChild (Γ : TyEnv) (c : Cx) (k i : Nat) (m : St) (x : SExpr) (id : Nat) : Prop :=
   ¬ DirectValue m c x → ∀ {y u τ}, BodyExpr.Frame c.st m Γ c →
@@ -248,7 +309,7 @@ def BaseChild (Γ : TyEnv) (c : Cx) (k i : Nat) (m : St) (x : SExpr) (id : Nat) 
     (Check.exprAt i x (some (.def_ id))).run m = .ok (y,u) →
     Scanned 999 (scanCx c) k (.value x) →
     TypeWrite.Survives c u x.sp → c.tyAtRec c.unit x.sp = some (.def_ id) →
-    lay c.st layDepth y.ty = some τ → ∃ a, tr k .empty Γ c x = .ok ⟨τ,a⟩
+    lay c.st layDepth y.ty = some τ → ¬ Converted m c x τ → ∃ a, tr k .empty Γ c x = .ok ⟨τ,a⟩
 
 theorem baseTerm {y k τ}
     (frame : BodyExpr.Frame c.st m Γ c) (post : RhsSuffix c u)
@@ -270,7 +331,9 @@ theorem baseTerm {y k τ}
   have laid := trace.expectedLayout.trans layout
   by_cases direct : DirectValue m c x
   · exact (directReady direct frame post run slot seen laid).2
-  · exact baseAt run (child direct frame post run seen slot read laid)
+  by_cases converted : Converted m c x τ
+  · exact (convertedReady converted frame post run slot seen laid).2
+  exact baseAt run (child direct frame post run seen slot read laid converted)
 
 theorem Sites.extend {τ}
     (sites : Sites c d b e w z) (frame : BodyExpr.Frame c.st b Γ c) :

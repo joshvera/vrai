@@ -818,8 +818,14 @@ the local and receiver different values, checks both recording modes
 and rejects a conflicting write at that span. `directReady` also handles
 unmarked leaves and empty literals, for both spread bases and explicit
 fields. The gate evaluates all four empty literal forms in fields,
-including set syntax at map type. The remaining bases, including those
-with a conversion marker, still need recursive translation.
+including set syntax at map type.
+
+For a recorded conversion with the checked layout and a fresh marker,
+`convertedReady` covers the same forms. `localValue` uses the inner
+name span at the reduced budget. The shared `rhsMeet` proof applies
+the conversion at the outer expression span. Local and receiver fields
+at a Nat destination accept zero and reject minus one. Other expressions
+and incompatible recorded destinations remain open.
 
 Explicit fields use the same proof at the earlier point where their
 expression ran. `Short.afterRow` and `Short.beforeRow` carry the

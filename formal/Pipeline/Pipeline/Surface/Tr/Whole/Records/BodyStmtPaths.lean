@@ -60,7 +60,7 @@ theorem read {r : Check.Res} (post : RhsSuffix c z)
     rw [((Log.Safe.noteRes _ _).run note).mode]
     simp [Log.owner,off]
 
-private theorem unwrapped (form : BodyExpr.PathForm p k)
+theorem unwrapped (form : BodyExpr.PathForm p k)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi)) :
     let a := { c with met := mark }
     tr (n+1) .empty Γ a (.mk k s) = trPath n .empty Γ a p.span s := by
@@ -69,7 +69,7 @@ private theorem unwrapped (form : BodyExpr.PathForm p k)
   · cases form <;> rw [tr,eq] <;> rfl
   · cases form <;> rw [tr,eq] <;> simp only [off,Bool.false_eq_true,↓reduceIte]
 
-private theorem lexical {x : String} {t info}
+theorem lexical {x : String} {t info}
     (frame : BodyExpr.Frame st b Γ c)
     (layout : lay st layDepth t = some σ)
     (visible : (b.body.scopes.findSome? fun sc => sc.lookup x) = some (t,info))

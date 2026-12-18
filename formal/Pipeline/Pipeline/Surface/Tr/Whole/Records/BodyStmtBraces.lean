@@ -296,7 +296,7 @@ def Overrides (Γ : TyEnv) (c : Cx) (k i : Nat) (a m : St) (fs : List Check.Fiel
     RowChecks i fs a pre u → BodyExpr.Frame c.st u Γ c →
     (Check.exprAt i e (some f.ty)).run u = .ok (val,z) →
     RowChecks i fs z rest m → RhsSuffix c z → TypeWrite.Survives c z e.sp →
-    lay c.st layDepth val.ty = some τ → ¬ DirectValue u c e →
+    lay c.st layDepth val.ty = some τ → ¬ DirectValue u c e → ¬ Converted u c e τ →
     BodyLimits.Failure.immediate c e = false → ¬ BodyRecords.DirectBits f τ e →
     ∀ j, k = j+2 → Scanned 999 (scanCx c) j (.value e) → FieldValue j Γ c e τ
 
@@ -339,8 +339,10 @@ theorem fieldValues {a m mid : St}
       intro j cost seen
       by_cases direct : DirectValue u c e
       · exact directReady direct child suffix run keep seen actual
+      by_cases converted : Converted u c e τ
+      · exact convertedReady converted child suffix run keep seen actual
       exact fieldReady (rhsNumericRead run child keep actual)
-        (work bools site layout pos earlier child run later suffix keep actual direct
+        (work bools site layout pos earlier child run later suffix keep actual direct converted
           imm pending j cost seen)
     rw [imm,Bool.false_or]
     split

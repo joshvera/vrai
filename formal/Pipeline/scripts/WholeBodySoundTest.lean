@@ -912,6 +912,28 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
       [(⟨"items",2499,2504⟩,some (.mk kind ⟨2506,2508⟩))] none) ⟨2490,2510⟩
     checkTyped row none want (start := holder)
   IO.println "Checked empty tuple, sequence, set and both map syntaxes in explicit fields"
+  let natural := { start with types := #[⟨"Box",.struct [⟨"n",.nat⟩]⟩] }
+  for field in [outer,receiver] do
+    let row : SExpr := .mk (.struct (name "Box" ⟨2392,2395⟩) []
+      [(⟨"n",2398,2399⟩,some field)] none) ⟨2392,2409⟩
+    let .ok (_,post) := (Check.exprAt 32 row none).run natural
+      | throw <| IO.userError "converted scalar field failed to check"
+    let c := Cx.forCall post 0 "test" "test"
+    let cx := { c.bind "next" with self := some (c.name "receiver") }
+    unless cx.wantAtRec 0 field.sp == some .nat do
+      throw <| IO.userError "scalar field lost its Nat marker"
+    let .ok () := BodyLimits.Failure.visit 1000
+        ⟨BodyStmt.scanCx cx,Thunk.mk fun _ => some natural⟩ 16 (.value row)
+      | throw <| IO.userError "recorded Nat field failed to scan"
+    let env : TypedTLA.TyEnv := fun x =>
+      if x == c.name "next" || x == c.name "receiver" then some .int else none
+    let .ok term := tr 16 .empty env cx row
+      | throw <| IO.userError "recorded Nat field failed to translate"
+    let evalAt := fun n => TypedTLA.evalM elabCfg .empty
+      (fun x => (env x).map (fun _ => .int n)) term.tm.e
+    unless evalAt 0 == .ok (.int 0) && evalAt (-1) == .err do
+      throw <| IO.userError "recorded Nat field changed the zero boundary"
+  IO.println "Checked recorded Nat destinations on explicit local and self fields at zero and minus one"
 
 #eval show IO Unit from do
   let seed : Check.St :=
@@ -2033,6 +2055,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.RhsSuffix.body, ``BodyStmt.Braces.directBase,
   ``BodyStmt.Braces.Short.afterRow, ``BodyStmt.Braces.Short.beforeRow,
   ``BodyStmt.Braces.directReady,
+  ``BodyStmt.Braces.localValue, ``BodyStmt.Braces.convertedReady,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
