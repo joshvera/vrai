@@ -874,6 +874,48 @@ different specialization refers to the same constant. A separate control
 checks that repeated computed ranges share one nominal instance while a
 changed operand makes the two instances incompatible.
 
+### Change request for constructor replay in computed bounds
+
+At `43946c6c6`, [defineTypes](../../formal/Surface/Surface/Check/Model.lean)
+checks field ranges while it is still filling nominal rows and appending
+global constructor candidates. A later declaration can change a pattern
+decision in either direction. The committed guard theorem applies after
+declarations. Its table hypothesis in
+[EndpointPatternGap.excludes](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointMatchPath.lean)
+does not follow for this interval.
+
+[WholeBodyLimitsTest](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
+checks nine graphs. The following failures pass recording and root selection,
+have empty effects and coercion tables, and use ordinary `State::init` and
+`State::next` with no predicates.
+
+* **Constructor becomes ambiguous.** The entry variant has a single identifier
+  spelled `leaf::A`. A range upper endpoint matches that value with the two
+  segments `leaf`, `A`. The expected type has no fieldless constructor named
+  `A`, so the checker uses the global singleton `[(0,0)]`. Defining the
+  imported variant adds `(2,0)` to that key. The positional pattern now
+  returns `missingRecord` at unit 0, span 520..529, outside the named limits.
+  The bare pattern passes scanning. Both fail in `typeOkOf` and `trModel`
+  with `pattern: unknown constructor`. Restoring only the singleton fixes
+  translation. Renaming the imported constructor to `B` or using one segment
+  in the pattern passes throughout. This tests graph identifiers directly.
+* **Binder becomes a constructor.** In one file, `K: Tag = B` precedes a state
+  field with upper endpoint `match K { A => if A == A { 2 } else { 1 } }`.
+  The declaration `Tag = A | B` comes last. The empty forward row makes
+  `A` a binder and both reads record a local. The scan passes, but the final
+  row makes `A` a constructor, so the generated invariant and model fail
+  with `no local A`. Renaming the binder to `y` passes. Moving the variant
+  before the field gives a checker error for the uncovered `B`.
+
+**Proposed ruling.** Retain the checked pattern role at the occurrence
+under its recording owner, including binding, constructor owner and index,
+and compare it with replay at the checked type and source unit. Report a
+named limit at the pattern on disagreement, before flat dispatch or payload
+descent. Include nested and shorthand decisions. Checking only for a missing
+qualified constructor misses the second graph. Keep both passing neighbors
+and change the failing expectations to the reviewed limit when implemented.
+This request leaves the frozen interface and production behavior unchanged.
+
 ### Checker write coverage
 
 Use the differential control for this milestone. A new write can bypass a
