@@ -82,4 +82,52 @@ theorem ValueDispatch.generic {w loc ps t}
     | split
   done
 
+variable {sc : ScanCx} {pos : Span} {e : SExpr}
+
+/-- Use the post-probe value recording to select a resolution at the
+member or path span. The expression's own span may be different. -/
+theorem ValueDispatch.exclude
+    (input : ProbedValue sc e) (clear : BodyStmt.Calls.Clear sc pos)
+    (writes : ∀ i w, Writes sc.st key pos (Check.exprBodyAt (i+1) e w)) :
+    sc.resAtRec sc.unit pos ≠ some (.fn key) := by
+  obtain ⟨d,b,w,z,run,unit,later,active,stable,free⟩ := input.root
+  obtain ⟨_,_,body,_⟩ := run.body
+  obtain ⟨post,mode⟩ := run.afterBody body
+  cases d with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ d =>
+    obtain ⟨a,r,pre,ne,note⟩ := writes d w body (post.during.trans later)
+    have ownerEq := Prod.mk.inj (mode.trans (resOwner note))
+    have on := ((Pass.Safe.noteRes _ _).progress (b := true) note).record.symm.trans
+      (post.record.symm.trans active)
+    have recorded : resolved sc pos = some r := by
+      refine PathVisit.selected (a := a) ?_
+        (atRecordedSite free note on post.during.resolutions ownerEq.2 (pre.cur.trans unit)) clear
+      rw [← pre.cur.trans unit]
+      split
+      · rename_i special
+        have within := ownerEq.1.symm.trans (stable.1 (ownerEq.2.trans special)).1
+        exact (ResFrame.specialized note on special within).later (post.during.trans later).resolutions
+      · exact (ResFrame.ordinary note on (Bool.eq_false_iff.mpr (by assumption))).later
+          (post.during.trans later).resolutions
+    exact fun hit => ne (Option.some.inj (recorded.symm.trans hit))
+
+theorem genericAgreement {rs : BodyLimits.RequestRoots sc.st} {loc ps t}
+    (selected : BodyLimits.roots sc.st = .ok rs)
+    (input : ProbedValue sc (.mk (.call (.mk (.genericPath p ts (some mem)) loc) args) s))
+    (clear : BodyStmt.Calls.Clear sc p.span)
+    (action : sc.st.callables.get? key = some (.action ps t)) :
+    sc.resAtRec sc.unit p.span ≠ some (.fn key) := by
+  apply ValueDispatch.exclude input clear
+  intro i w
+  rw [Check.exprBodyAt.eq_def]
+  dsimp only [_root_.Surface.Expr.k]
+  cases i with
+  | zero =>
+    intro b v z run
+    rw [Check.callExprAt] at run
+    contradiction
+  | succ i =>
+    exact ValueDispatch.generic (Pass.unique (BodyLimits.roots_distinctDeclarations selected)).order action
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

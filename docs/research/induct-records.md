@@ -1978,6 +1978,14 @@ to the final table by `CallFrame.read` and the selected declaration log’s
 uniqueness. The control exercises the write at the path span with a
 separate callee span and an explicitly empty argument list.
 
+## Checkpoint 139
+
+`ValueDispatch.exclude` lifts a value write through the saved recording
+of the probed operand. It uses the actual resolution owner and rules out
+a shadowing specialized entry for ordinary writes. `genericAgreement`
+then excludes the selected action at the generic path span, including
+calls whose type arguments were visited twice.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

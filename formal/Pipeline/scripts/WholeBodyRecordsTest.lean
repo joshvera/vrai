@@ -694,6 +694,18 @@ example {st b z : Check.St} {rs : BodyLimits.RequestRoots st}
   obtain ⟨a,r,_,ne,note⟩ := ValueDispatch.generic unique.order action run later
   exact ⟨a,r,ne,note⟩
 
+-- A repeated generic call cannot resolve to a selected action at its
+-- path span, independently of the call's type arguments.
+example {sc : BodyLimits.ScanCx} {rs : BodyLimits.RequestRoots sc.st}
+    {q ts mem loc args s key ps t}
+    (selected : BodyLimits.roots sc.st = .ok rs)
+    (input : BodyLayout.StatementSlot.ProbedValue sc
+      (.mk (.call (.mk (.genericPath q ts (some mem)) loc) args) s))
+    (clear : BodyStmt.Calls.Clear sc q.span)
+    (hit : sc.resAtRec sc.unit q.span = some (.fn key)) :
+    sc.st.callables.get? key ≠ some (.action ps t) :=
+  fun action => genericAgreement selected input clear action hit
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2429,6 +2441,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``choiceLocal, ``notDrawn, ``LocalConflict.bound,
     ``boundRead, ``LocalConflict.dispatch,
     ``ValueDispatch.generic,
+    ``ValueDispatch.exclude, ``genericAgreement,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
