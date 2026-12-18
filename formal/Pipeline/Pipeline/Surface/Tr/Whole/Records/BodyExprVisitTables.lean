@@ -10,28 +10,47 @@ section
 open BodyHistory (At History checkedAt phases blockAt enter lookup bindResult)
 open BodyHistory.Pass (Tables intervals)
 
-/-- All singleton global constructor entries have owners allocated
-at this visit. The global map itself stays fixed throughout recording. -/
+/-- Either registry can certify that the owner predates the visit.
+Even an ambiguous constructor entry certifies allocation of its owners. -/
+def ListedOwner (st : St) (id : Nat) : Prop :=
+  (∃ key, st.names.get? key = some (.def_ id)) ∨
+    ∃ key cs i, st.ctors.get? key = some cs ∧ (id,i) ∈ cs
+
 structure GlobalCtors (b st : St) : Prop where
   globals : b.ctors = st.ctors
-  allocated : ∀ key id j, b.ctors.get? key = some [(id,j)] → id < b.types.size
+  listed : ∀ id, ListedOwner st id → id < b.types.size ∧ st.types[id]? = b.types[id]?
 
-theorem GlobalCtors.later {b z : St} (ready : GlobalCtors b st) (step : Tables b z) :
+theorem GlobalCtors.later {z : St} (ready : GlobalCtors b st) (step : Tables b z) :
     GlobalCtors z st := by
   refine ⟨step.globals.trans ready.globals,?_⟩
-  intro key id j hit
-  rw [step.globals] at hit
-  exact Nat.lt_of_lt_of_le (ready.allocated _ _ _ hit) step.size
+  intro id hit
+  obtain ⟨bound,row⟩ := ready.listed id hit
+  exact ⟨Nat.lt_of_lt_of_le bound step.size,row.trans (step.rows _ bound).symm⟩
+
+/-- At the beginning of a scheduled visit the entire job and the later
+jobs preserve every allocated row. The snapshot bounds both registries. -/
+private theorem beforeVisit {g m} {h : History g m st} {v}
+    (mem : v ∈ h.visits) : GlobalCtors v.before st := by
+  obtain ⟨ph⟩ := phases h
+  have after := ((BodyHistory.Pass.Safe.job _).tables (h.completed v mem)).trans
+    (((intervals ph).cut v mem).2.toTables)
+  have snapshot := (BodyHistory.Index.snapshots h v mem).1
+  refine ⟨after.globals.symm,?_⟩
+  intro id listed
+  have bound : id < v.before.types.size := by
+    rcases listed with ⟨key,hit⟩ | ⟨key,cs,i,hit,mem⟩
+    · rw [after.names] at hit
+      exact snapshot.names key _ hit
+    · rw [after.globals] at hit
+      exact snapshot.ctors key _ hit _ mem
+  exact ⟨bound,after.rows id bound⟩
 
 /-- Use the interval before this visit, then account for lookup, owner
 and parameter computations before entering its body. -/
 theorem GlobalCtors.entry {g m i q} {h : History g m st} (visit : At h i q) :
     GlobalCtors q.start st := by
-  refine ⟨?_,fun _ _ _ hit => (BodyHistory.Index.stateAt visit).ctors _ _ hit _ (.head _)⟩
   obtain ⟨v,hv,pos⟩ := Option.bind_eq_some_iff.mp visit.position
-  obtain ⟨ph⟩ := phases h
-  have cuts := intervals ph
-  rw [cuts.total.globals,← (cuts.cut _ (List.mem_of_getElem? hv)).1.globals]
+  have ready := beforeVisit (h := h) (List.mem_of_getElem? hv)
   obtain ⟨k,sig,z,read,_⟩ := checkedAt h hv
   rw [blockAt,read] at pos
   cases sig with
@@ -56,9 +75,10 @@ theorem GlobalCtors.entry {g m i q} {h : History g m st} (visit : At h i q) :
       have three := (show BodyHistory.Pass.Safe (BodyHistory.parameters v.job.item a owner) by
         unfold BodyHistory.parameters; checker_effect).tables args
       cases last
-      have eq : b.ctors = v.before.ctors := three.globals.trans (two.globals.trans
-        (one.globals.trans (by cases v.job <;> rfl)))
-      cases v.job <;> exact eq
+      have localState : Tables v.before (v.job.localState v.before) := by
+        cases v.job <;> exact .same rfl rfl rfl rfl rfl rfl rfl
+      apply (ready.later (localState.trans (one.trans (two.trans three)))).later
+      cases v.job <;> exact .same rfl rfl rfl rfl rfl rfl rfl
 
 theorem RootSite.globalCtors {g m r b c step d u x w fuel}
     (checked : Check.checkModel g m true = .ok st) (selected : BodyLimits.roots st = .ok rs)

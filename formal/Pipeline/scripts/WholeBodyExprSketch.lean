@@ -55,7 +55,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   have writes : PathRecording rs c := by
     sorry -- [pathRecorded] terminal slot and final read agree, with no instance conflict
   have ctors : CtorRecording rs c := by
-    sorry -- [ctorPayload] preserve the resolved constructor type row through substitution
+    sorry -- [ctorPayload] preserve unlisted constructor owner rows through substitution
   by_cases setForm : ∃ es, kind = .set es
   · obtain ⟨es,rfl⟩ := setForm
     exact go.setTerm plain reached.toFrame reached.path checked rawLayout (collectionRead read)
@@ -114,8 +114,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   | field x f =>
     by_cases stored : c.resAtRec c.unit f.span = none
     · have fields : FieldRecording rs c := by
-        sorry -- [fieldOwner] stable owner row or effective resolution of the derived write
-      exact go.storedTerm history fields plain stored reached.toFrame reached.path checked
+        sorry -- [fieldOwner] unlisted owner row or effective resolution of the derived write
+      exact go.storedTerm reached.selected history fields plain stored reached.toFrame reached.path checked
     · sorry -- [derivedField] selected derived key, receiver and inline function body
   | component => exact go.componentTerm (history.bases budget) plain reached.toFrame reached.path checked
   | index =>
@@ -228,7 +228,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     have work : (Pending c r.ty (.struct p args gs base) →
         ∃ a, tr (n+1) Φ Γ c (.mk (.struct p args gs base) s) = .ok ⟨target,a⟩) ∧
         (¬ Pending c r.ty (.struct p args gs base) → RowWork z n c s r.ty target gs base) := by
-      sorry -- [recordFields] variants, shorthand, declaration origin and post-body type row stability
+      sorry -- [recordFields] variants, shorthand, declaration origin and unlisted owner rows
     refine ⟨target,rawLayout,?_⟩
     by_cases pending : Pending c r.ty (.struct p args gs base)
     · exact work.1 pending

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 54
+# F0019 expression induction, #440 checkpoint 55
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,18 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 55 derives owner row stability for any ID in the type-name
+or constructor registry. The visit snapshot bounds each listed ID.
+The job and its suffix preserve that row in the final model, and the
+prefix to the expression preserves the same row locally. This works
+even for both owners of the ambiguous `Make` control. The checker
+still rejects the ambiguous bare name.
+
+`GlobalCtors.retains` applies this result to constructor payloads,
+record construction and stored field reads. Only unlisted owners
+need the separate row premise, for example a generic instance
+allocated during the visit. There are 22 named obligations.
 
 Checkpoint 54 derives `VisitPath.globalCtors` in
 `BodyExprVisitTables.lean`. It follows the checker order through
@@ -905,8 +917,8 @@ Checkpoint 10 removes the separate `bitDigits` obligation. Both the
 literal and unary-minus cases use `PathBudget.digits`. Checkpoint 14
 recovers the exact prefix test from a successful scan of the literal.
 
-The field case splits into two obligations. `fieldOwner` needs a stable
-owner row on a hit, or agreement between the effective resolution
+The field case splits into two obligations. `fieldOwner` needs row stability
+for an unlisted owner on a hit, or agreement between the effective resolution
 and the terminal write on a miss. `derivedField`
 still needs the selected method, receiver and inline body. Given the
 recording laws, `Descent.storedTerm` derives the base translation by
@@ -962,7 +974,7 @@ that branch. This does not resolve `constReplay`.
 `ctorTerm` covers ordinary and generic paths. Both pay the extra step
 for `trPath` in the local `PathBudget` premise. `variantAfter` shows the
 constructor list can be read at the actual body exit. `ctorPayload`
-still needs a stable nominal row under substitution. Checkpoint 54
+still needs a stable row for unlisted owners under substitution. Checkpoint 54
 derives the global entry facts. Generic members get the bound directly from
 `findIdx?`. `RetainsType.constructors` uses the bound to exclude a
 missing constructor list. It recovers the declared variant or the

@@ -570,7 +570,7 @@ def RowWork (u : St) (n : Nat) (c : Cx) (s : Span) (raw : Check.Ty) (τ : Ty)
     (gs : Families.Records.Entries) (base : Option SExpr) : Prop :=
   ∀ {k id name fs ts}, n = k+1 → raw = .def_ id → τ = Front.tupTy ts →
     Families.Records.Layout c s id name fs ts → (gs ≠ [] ∨ (base = none ∧ fs ≠ [])) →
-    FieldsBuilt fs ∧ RetainsType u c.st raw
+    FieldsBuilt fs ∧ UnlistedRows u c.st raw
 
 /-- The spread check is the last action of a successful struct check.
 Use the outer and inner preservation theorems at their common endpoint. -/
@@ -620,16 +620,18 @@ theorem BodyUse.recordTerm {p args gs base}
     exact here.spreadTerm go plain
   refine RowValues.children ?_ reads full spread
   by_cases work : gs ≠ [] ∨ (base = none ∧ fs ≠ [])
-  · obtain ⟨built,stable⟩ := kids rfl ty rfl row work
+  · obtain ⟨built,rest⟩ := kids rfl ty rfl row work
+    have global := (here.path.globalCtors here.selected).body here.finish.body
+    rw [← here.finalState] at global
+    have stable := global.retains rest
     have branch : base = none → ∀ j, i = j+1 → ¬ BraceCtor (recordStart j p args gs w s) b j p w r u := by
       intro _ j _
       obtain ⟨_,_,checked⟩ := here.path.checkedModel
       obtain ⟨h⟩ := BodyHistory.checkedHistory checked
       have registry := BodyStmt.Guard.registered h here.selected
       have clear := here.path.noOpaque
-      have globals := ((here.path.globalCtors here.selected).body here.finish.body).1
-      rw [← here.finalState] at registry clear globals
-      exact BraceCtor.exclude registry clear stable globals ty decl
+      rw [← here.finalState] at registry clear
+      exact BraceCtor.exclude registry clear stable global.globals ty decl
     have recording : LayoutRecording rs c := history.layouts go.budget
     have direct := here.initializers go plain full reads recording under branch
       (.inl ⟨rfl,rfl⟩) built stable ty decl
@@ -853,7 +855,7 @@ theorem Cases.translate (casesAt : Cases rs c)
     | some => exact False.elim (pending trivial)
   | field x f =>
     have stored : c.resAtRec c.unit f.span = none := Classical.byContradiction pending
-    obtain ⟨_,lay,term⟩ := go.storedTerm laws.history laws.field plain stored here.toFrame here.path checked
+    obtain ⟨_,lay,term⟩ := go.storedTerm here.selected laws.history laws.field plain stored here.toFrame here.path checked
     rw [layout] at lay
     cases lay
     exact term

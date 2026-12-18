@@ -119,7 +119,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Initializers.cut, ``Initializers.before, ``BodyUse.initializers,
     ``GlobalCtors.statement, ``GlobalCtors.atStatement, ``NameVisit.tables,
     ``GlobalCtors.later, ``GlobalCtors.entry, ``RootSite.globalCtors, ``GlobalCtors.body,
-    ``VisitPath.globalCtors,
+    ``VisitPath.globalCtors, ``GlobalCtors.retains, ``Descent.storedTerm,
     ``VisitPath.checkedModel, ``ctorSource, ``CtorSource.bound, ``CtorSource.declared, ``BraceCtor.exclude,
     ``ordinaryRun, ``spreadRun, ``recordInitializers, ``recordPreserves, ``BodyUse.spreadTerm,
     ``ScanTrace.atTypeRoom, ``FieldValues.terms, ``RowValues.children,

@@ -502,6 +502,18 @@ row. Built-in options have no row to preserve. -/
 def RetainsType (z st : St) (t : Check.Ty) : Prop :=
   ∀ i, t = .def_ i → i < z.types.size → st.types[i]? = z.types[i]?
 
+/-- Only nominal owners absent from both registries can need a
+separate row argument, for example a fresh generic specialization. -/
+def UnlistedRows (z st : St) (t : Check.Ty) : Prop :=
+  ∀ i, t = .def_ i → ¬ ListedOwner st i → i < z.types.size → st.types[i]? = z.types[i]?
+
+theorem GlobalCtors.retains {z : St} {t} (ready : GlobalCtors z st)
+    (rest : UnlistedRows z st t) : RetainsType z st t := by
+  intro id eq bound
+  by_cases listed : ListedOwner st id
+  · exact (ready.listed _ listed).2
+  · exact rest id eq listed bound
+
 theorem retainsTypeOfTables {z : St} (tables : BodyHistory.Pass.Tables z st) (t : Check.Ty) :
     RetainsType z st t :=
   fun i _ => tables.rows i
@@ -594,18 +606,11 @@ theorem ctorSource {p t i}
         | split at hit
         | obtain ⟨⟨_,_⟩,_,hit⟩ := BodyHistory.bindResult hit
 
-/-- A global constructor entry needs an allocated owner in the body
-state and the same singleton in the final registry. Direct variant
-searches carry their own index bound. -/
-def GlobalCtor (z st : St) (t : Check.Ty) (i : Nat) : Prop :=
-  ∀ key id, t = .def_ id → z.ctors.get? key = some [(id,i)] →
-    id < z.types.size ∧ st.ctors.get? key = some [(id,i)]
-
 theorem CtorSource.bound {t i cs u}
     (source : CtorSource b t i) (table : BodyStmt.Guard.Registry st)
     (decl : (Check.variantCtors t).run b = .ok (cs,u))
     (write : (Check.noteRes sp (.ctor t i)).run u = .ok ((),z))
-    (same : RetainsType z st t) (global : GlobalCtor z st t i) :
+    (global : GlobalCtors z st) :
     i < (cs.getD []).length := by
   have finalRead := variantAfter decl write
   rw [variantRun] at decl finalRead
@@ -614,9 +619,9 @@ theorem CtorSource.bound {t i cs u}
   · rw [read]
     exact lt
   · have kept := (BodyHistory.Pass.Safe.noteRes _ _).tables write
-    obtain ⟨allocated,last⟩ := global key id rfl (by rw [kept.globals]; exact hit)
-    obtain ⟨ctors,k,read,slot⟩ := table _ _ _ last
-    have eq := same id rfl allocated
+    rw [← kept.globals,global.globals] at hit
+    obtain ⟨ctors,k,read,slot⟩ := table _ _ _ hit
+    have eq := (global.listed id (.inr ⟨key,_,i,hit,.head _⟩)).2
     have visible : variants z (.def_ id) = some ctors := by
       simpa only [variants,getElem!_def,eq] using read
     rw [visible] at finalRead
@@ -627,19 +632,17 @@ end
 
 theorem GlobalCtors.body {b z : St} {x w}
     (start : GlobalCtors b st) (run : (Check.exprBodyAt d x w).run b = .ok (v,z)) :
-    z.ctors = st.ctors ∧ ∀ i, GlobalCtor z st v.ty i := by
-  have ready := start.later (((BodyHistory.Pass.step d).exprBodyAt _ _).tables run)
-  exact ⟨ready.globals,fun i key id _ hit =>
-    ⟨ready.allocated _ _ _ hit,by rw [← ready.globals]; exact hit⟩⟩
+    GlobalCtors z st :=
+  start.later (((BodyHistory.Pass.step d).exprBodyAt _ _).tables run)
 
-/-- Only preservation of the result row remains after constructor lookup. -/
+/-- Only owners absent from both registries need a separate argument. -/
 def CtorRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
   ∀ {p kind sp d b w n raw z cs i}, PathForm p kind →
     ValuePath rs c (d+2) b (.mk kind sp) w n →
     (Check.exprBodyAt d (.mk kind sp) w).run b = .ok (raw,z) →
     c.resAtRec c.unit p.span = some (.ctor raw.ty i) →
     (Check.variantCtors raw.ty).run z = .ok (cs,z) →
-    RetainsType z c.st raw.ty
+    UnlistedRows z c.st raw.ty
 
 theorem ctorTerm {p kind a u cs j} (selected : BodyLimits.roots st = .ok rs)
     (form : PathForm p kind) (budget : PathBudget rs cx)
@@ -657,16 +660,16 @@ theorem ctorTerm {p kind a u cs j} (selected : BodyLimits.roots st = .ok rs)
   have enough := (budget path).2.2.1 p form
   have resolved := (writes form path run).read write
   have atExit := variantAfter decl write
-  have row := ctors form path run resolved atExit
+  have global := (path.globalCtors selected).body run
+  rw [← state] at global
+  have row := global.retains (ctors form path run resolved atExit)
   have bound : j < (cs.getD []).length := by
     rcases index with ⟨_,hit⟩ | found
     · obtain ⟨_,_,checked⟩ := path.checkedModel
       obtain ⟨h⟩ := BodyHistory.checkedHistory checked
       have registry := BodyStmt.Guard.registered h selected
       rw [← state] at registry
-      have global := ((path.globalCtors selected).body run).2 j
-      rw [← state] at global
-      exact (ctorSource hit).bound registry decl write row global
+      exact (ctorSource hit).bound registry decl write global
     · exact found
   have same := row.constructors (by rw [state,path.noOpaque]) atExit bound
   obtain ⟨ts,payload,rfl,hit⟩ := same.payload bound empty layout
@@ -1664,14 +1667,15 @@ def FieldRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
     (Check.exprAt i x none).run b = .ok (base,m) →
     base.ty = .def_ owner → m.types[owner]!.kind = .struct fs →
     if (fs.find? (·.name == f.text)).isSome then
-      RetainsType m c.st (.def_ owner)
+      UnlistedRows m c.st (.def_ owner)
     else ResolutionAt c f.span z
 
 /-- Recover the first declared slot and its layout from the base check
 and the field lookup. An absent effective resolution excludes a derived
 call because that branch writes the function key. -/
 theorem Descent.storedTerm {x : SExpr} {f : Ident}
-    (go : Descent rs d Φ Γ cx) (history : TypeHistory rs cx) (fields : FieldRecording rs cx)
+    (go : Descent rs d Φ Γ cx) (selected : BodyLimits.roots st = .ok rs)
+    (history : TypeHistory rs cx) (fields : FieldRecording rs cx)
     (plain : cx.wantAtRec cx.unit sp = none) (stored : cx.resAtRec cx.unit f.span = none)
     (frame : Frame st before Γ cx)
     (path : ValuePath rs cx (d+3) before (.mk (.field x f) sp) want (n+1))
@@ -1688,7 +1692,9 @@ theorem Descent.storedTerm {x : SExpr} {f : Ident}
     contradiction
   | stored hit result _ =>
     simp only [hit,Option.isSome_some,↓reduceIte] at record
-    obtain ⟨name,decl⟩ := record.declaration kind (by intro bad; contradiction)
+    have global := (path.globalCtors selected).later (((BodyHistory.Pass.step d).exprAt _ _).tables child)
+    rw [← frame.finalState] at global
+    obtain ⟨name,decl⟩ := (global.retains record).declaration kind (by intro bad; contradiction)
     have visible : cx.st.opaqueTys.contains owner = false := by rw [frame.finalState,path.noOpaque]; rfl
     have edge := VisitPath.stored path plain stored
     have read := history.unhinted go.budget edge child (by rw [ty]; intro can; contradiction)
