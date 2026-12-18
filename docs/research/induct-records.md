@@ -2405,6 +2405,10 @@ The read-only loop argument now covers both specification and model accumulators
 
 modelBehaviorChoice composes each successful behavior branch with the same continuation. The spec branch uses settings at the returned unit, the local branch uses model settings and the assumptions-only branch invokes noStates. The control passes the actual returned type to modelStateType in all three cases.
 
+## Checkpoint 203
+
+The predicate collector checks each callable in list order, using the current state type and required arity. Source support comes from the setting lookup and its actual list members. The control specializes to the two-state step constraint setting. The enclosing lowering proof will check the collector against the five checker calls.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -1530,6 +1530,16 @@ example {u j sp name rs} {settings : BodyHistory.Slots.Entries} {choice : SpecCh
     (fun x => modelStateType x.2.2)
   exact (checked.preserve run nd h).initial.protectedSite
 
+-- Both step constraints see the state type selected for the model.
+open BodyHistory.Slots in
+example {u sp a b loc ty ids} {s t : Check.St} (h : ModelInputs u sp s)
+    (src : Good ((ordinaryName u sp).home 0)
+      [("step_constraints", _root_.Surface.Expr.mk (.seq [a,b]) loc)])
+    (run : (predicateSettings [("step_constraints", .mk (.seq [a,b]) loc)]
+      ty "step_constraints" 2).run s = .ok (ids,t))
+    (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none :=
+  ((modelPredicates src ty "step_constraints" 2).preserve run nd h).initial.protectedSite
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3329,6 +3339,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``modelSelectSpec,
     ``modelEntries,
     ``modelBehaviorChoice, ``modelStateType,
+    ``modelPredicates,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

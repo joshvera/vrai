@@ -1181,4 +1181,46 @@ theorem modelStateType (ty : Check.Ty) :
     ModelCheck u sp j (modify fun s => {s with stateTy := some ty}) := by
   model_update
 
+private theorem checkCallable {e : SExpr} (src : Good ((ordinaryName u sp).home j) e)
+    (key) : ModelCheck u sp j (Check.callable e key) :=
+  modelValidation (Pass.Safe.callable _ _) (modelCallable _ src)
+
+private theorem checkActions {e : SExpr} (src : Good ((ordinaryName u sp).home j) e)
+    (key init next ty) : ModelCheck u sp j (Check.actionsOf e key init next ty) :=
+  modelValidation (Pass.Safe.actionsOf _ _ _ _ _) (modelActions _ _ _ _ src)
+
+/-- This single collector covers the five predicate settings, including
+the two-state checks for step properties and step constraints. -/
+def predicateSettings (settings : Slots.Entries) (ty : Check.Ty) (key : String)
+    (states : Nat) : M (List String) := do
+    let some v := settings.lookup key | return []
+    let mut ids : List String := []
+    for e in Check.listOf v do
+      let (name, c) ← Check.callable e key
+      let sig := if states == 1 then "fn(self) -> Bool" else "fn(self, next: State) -> Bool"
+      let msg := s!"{name} must be {sig} to be one of the {key}"
+      match c with
+      | .fn ps _ =>
+        if ps.length == states && ps.all (· == ty) then ids := ids ++ [name]
+        else Check.err e.sp msg
+      | _ => Check.err e.sp msg
+    return ids
+
+theorem modelPredicates {settings : Slots.Entries}
+    (src : Good ((ordinaryName u sp).home j) settings) (ty key states) :
+    ModelCheck u sp j (predicateSettings settings ty key states) := by
+  unfold predicateSettings
+  split
+  · rename_i v hit
+    apply ModelCheck.bind
+    · apply ModelCheck.members
+      intro e mem ids
+      have good := Good.listOf (Good.lookup src v hit) e mem
+      apply ModelCheck.bind (checkCallable good key)
+      rintro ⟨_,_⟩
+      repeat' first | exact modelPure _ | exact modelError | split
+    intro _
+    exact modelPure _
+  exact modelPure _
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
