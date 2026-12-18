@@ -229,7 +229,7 @@ theorem interval {f : FnItem} {outer}
   have tables : Pass.During endState c.st := by
     apply Pass.During.trans _ (finish.trans after)
     cases leave
-    exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl,.same rfl,.same rfl rfl⟩
+    exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl,.same rfl,.same rfl rfl,.same rfl rfl rfl⟩
   obtain ⟨start,result⟩ := Index.signatureAt visit
   obtain ⟨le,entry,_⟩ := Index.Safe.enter (Index.Extent.refl _) start enter
   have loc : b.cur = c.unit := by cases enter; exact unit

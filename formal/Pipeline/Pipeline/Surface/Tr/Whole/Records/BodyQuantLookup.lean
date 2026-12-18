@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyPatternTrail
 import Pipeline.Surface.Tr.Whole.Records.BodyLimits
 import Pipeline.Surface.Tr.Whole.Records.BodyDomainSize
 
@@ -25,17 +26,6 @@ private def stored (s : St) (owner : Option String) (k : Site) :=
 private def seen (s : St) (owner : Option String) (k : Site) (t : Check.Ty) : Prop :=
   ∃ v, stored s owner k = some v ∧
     (v = t ∨ s.typeClash.contains (.pattern,owner,k) = true)
-
-/-- The remaining history obligation concerns the interval after this
-write. Steps outside notePat may add conflicts in any table. -/
-inductive PatternTrail : St → St → Prop where
-  | other {s z : St} (plain : z.patTy = s.patTy) (mono : z.monoPat = s.monoPat)
-      (keep : ∀ k, s.typeClash.contains k = true → z.typeClash.contains k = true) :
-      PatternTrail s z
-  | note {s z : St} {p a} (run : (Check.notePat p a).run s = .ok ((),z)) : PatternTrail s z
-  | trans {s m z : St} (left : PatternTrail s m) (right : PatternTrail m z) : PatternTrail s z
-
-theorem PatternTrail.refl (s : St) : PatternTrail s s := .other rfl rfl (fun _ h => h)
 
 private theorem keepClash {p : Span} {a : Check.Ty} {o : Option String} {key}
     (h : s.typeClash.contains key = true) :
@@ -103,7 +93,7 @@ private def table (s : St) (f : String) : Option String :=
 
 private theorem noted {f : String}
     (note : (Check.notePat sp t).run s = .ok ((),m))
-    (record : m.record = true) (owner : m.within = some f) :
+    (record : m.record = true) (owner : (m.inMono || m.synthetic) = true → m.within = some f) :
     seen m (table m f) (m.cur,sp.lo,sp.hi) t := by
   unfold Check.notePat at note
   cases flag : s.record <;>
@@ -115,7 +105,7 @@ private theorem noted {f : String}
     split at note
     · rename_i key hit
       cases note
-      change s.within = some f at owner
+      have owner : s.within = some f := owner specialized
       cases hit.symm.trans owner
       simp only [seen,table,specialized,↓reduceIte,stored,St.afterType,
         Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insertIfNew,beq_iff_eq,true_and]
@@ -131,10 +121,26 @@ private theorem noted {f : String}
           exact .inl (by simpa using eq)
     · rename_i missing
       cases note
-      exact False.elim (missing _ owner)
+      exact False.elim (missing _ (owner specialized))
   · rename_i plain
     cases note
     exact ⟨t,by simp [table,plain,stored],.inl rfl⟩
+
+/-- Even a conflicting later visit cannot delete the recorded type.
+An ordinary write can be shadowed, but the selected slot is still present. -/
+theorem patternPresent (note : (Check.notePat sp t).run s = .ok ((),m))
+    (record : m.record = true) (unit : m.cur = c.unit)
+    (owner : (m.inMono || m.synthetic) = true → m.within = some c.key)
+    (flow : PatternTrail m c.st) : ∃ v, c.patTyRec c.unit sp = some v := by
+  have h := flow.retain (noted note record owner)
+  rw [unit] at h
+  obtain ⟨v,hit,_⟩ := h
+  cases mode : (m.inMono || m.synthetic) <;>
+    simp only [table,mode,Bool.false_eq_true,↓reduceIte,stored] at hit
+  · unfold Cx.patTyRec
+    rw [hit]
+    cases c.st.monoPat.get? (c.key,c.unit,sp.lo,sp.hi) <;> exact ⟨_,rfl⟩
+  exact ⟨v,by simp only [Cx.patTyRec,hit,Option.orElse]⟩
 
 /-- Only the ordinary case needs a separate absence fact. A specialized
 write supplies its own presence, even when a later visit disagrees. -/
@@ -145,7 +151,7 @@ theorem patternLookup (note : (Check.notePat sp t).run s = .ok ((),m))
       c.st.monoPat.get? (c.key,c.unit,sp.lo,sp.hi) = none)
     (scan : typeSite c sp .pattern = .ok ()) :
     c.patTyRec c.unit sp = some t := by
-  have h := flow.retain (noted note record owner)
+  have h := flow.retain (noted note record (fun _ => owner))
   rw [unit] at h
   obtain ⟨v,hit,eq⟩ := h
   have specific : (if c.st.monoPat.contains (c.key,c.unit,sp.lo,sp.hi) then some c.key
