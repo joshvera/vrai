@@ -33,19 +33,28 @@ theorem StmtPath.definitionCaller {rs : BodyLimits.RequestRoots st} {tail step x
 
 namespace Paths
 
+/-- Every protected child of the assignment retains its type slot.
+The scanner checks for conflicting conversions separately at each site. -/
+def DefinitionSites (c : Cx) (b z : St) (e : SExpr) : Prop :=
+  ∀ {x u}, BodyLayout.InsideValue b z e x u →
+    TypeWrite.Survives c u x.sp ∧
+    ∀ {σ}, BodyLimits.site c x.sp = .ok () → BodyExpr.NumericRead c x.sp σ →
+      ∀ dst, c.wantAtRec c.unit x.sp = some dst → lay c.st layDepth dst = some σ
+
 /-- The assignment is outside specialization. A clean conversion therefore
 uses a source and destination from the same table, even in a keyed caller. -/
-theorem definitionTarget {g model} {h : History g model st} {phase : Phases h}
+theorem definitionSites {g model} {h : History g model st} {phase : Phases h}
     {rs : BodyLimits.RequestRoots st} {i block key item}
     (assignment : BodyLayout.ConstantRows.Visit st phase.declared key item e)
     (selected : BodyLimits.roots st = .ok rs) (assigned : item.value = some e)
     (caller : At h i block) (state : c.st = st) (owner : c.key = block.key)
-    (unit : c.unit = item.valueUnit) (site : BodyLimits.site c e.sp = .ok ())
-    (numeric : BodyExpr.NumericRead c e.sp σ) :
-    ∀ dst, c.wantAtRec c.unit e.sp = some dst → lay c.st layDepth dst = some σ := by
-  intro dst want
+    (unit : c.unit = item.valueUnit) :
+    DefinitionSites c (BodyLayout.ConstantRows.entering assignment.before item) assignment.after e := by
+  intro x u child
+  refine ⟨(assignment.survives selected assigned child caller state owner unit).2,?_⟩
+  intro σ site numeric dst want
   obtain ⟨src,slot,layout⟩ := Option.bind_eq_some_iff.mp numeric
-  have read : c.checkTy e.sp = .ok src := by rw [Cx.checkTy,slot]; rfl
+  have read : c.checkTy x.sp = .ok src := by rw [Cx.checkTy,slot]; rfl
   have sources : BodyRecords.ConversionSources c.st := by
     rw [state]; exact BodyRecords.checkedSources h
   have pair : BodyRecords.ConversionPair src dst := by
@@ -54,9 +63,22 @@ theorem definitionTarget {g model} {h : History g model st} {phase : Phases h}
     obtain ⟨job,pos,hit⟩ := Option.bind_eq_some_iff.mp caller.position
     rw [state,owner,unit] at specific
     exact specific (assignment.valueLookup selected assigned
-      (BodyLayout.InsideValue.here assignment.run).cost (List.mem_of_getElem? pos) hit)
+      child.cost (List.mem_of_getElem? pos) hit)
   rw [← BodyExpr.compatibleLayout pair.compatible]
   exact layout
+
+/-- Unary checks do not record another child after the operand.
+Keep the whole descendant interval, including conversions below it. -/
+theorem DefinitionSites.unary {z mid raw v w op x}
+    (sites : DefinitionSites c b z (.mk (.unary op x) s))
+    (run : (Check.exprAt (d+2) (.mk (.unary op x) s) w).run b = .ok (v,z))
+    (body : (Check.exprBodyAt d (.mk (.unary op x) s) w).run b = .ok (raw,mid)) :
+    DefinitionSites c b mid x := by
+  intro y u child
+  apply sites
+  exact RhsSlots.insideFirst (rest := fun _ => pure ()) run body
+    (fun _ => by rw [bind_pure,BodyLimits.Occurrence.visit.eq_def]; rfl)
+    (fun _ => BodyHistory.Slots.growsPure) (.refl _) (fun _ => id) child
 
 /-- The definition scan uses the path's declared destination and
 the assignment's own source slot. Its at-type budget is one smaller. -/
@@ -221,6 +243,100 @@ theorem DirectDefinition.term (direct : DirectDefinition c e σ)
         simp only [Expr.sp] at bypass
         rcases bypass with eq | ⟨_,eq,off⟩ <;>
           simp only [tr, *, Bool.false_eq_true,↓reduceIte] <;> exact ⟨_,rfl⟩
+
+/-- Literal Boolean definitions closed under any number of negations.
+Each operand has its own checked recording and expected-type budget. -/
+inductive BooleanDefinition : SExpr → Prop where
+  | literal {s flag} : BooleanDefinition (.mk (.bool flag) s)
+  | invert {s x} : BooleanDefinition x → BooleanDefinition (.mk (.unary .not x) s)
+
+open BodyLayout ValueOperands in
+theorem BooleanDefinition.term {z v w outer} (form : BooleanDefinition e)
+    (run : (Check.exprAt d e w).run b = .ok (v,z))
+    (active : b.record = true) (sites : DefinitionSites q b z e)
+    (same : q.toCx = scanCx { c with met := outer })
+    (pass : expected depth q n e = .ok ())
+    (layout : lay c.st layDepth v.ty = some σ) :
+    ∃ a, trAt n .empty Γ c σ e = .ok a := by
+  induction form generalizing d n depth w v z c σ
+  all_goals
+    cases n
+    · rw [BodyLimits.Failure.expectedZero.choose_spec] at pass
+      contradiction
+  all_goals
+    have root := sites (.here run)
+    obtain ⟨src,read,ok,_⟩ := TypeWrite.agreement (c := c) run active (by
+      have keep := root.1
+      rw [same] at keep
+      exact keep)
+    have target := root.2 (σ := σ) (expectedSite pass) (by
+      rw [same]
+      exact Option.bind_eq_some_iff.mpr ⟨src,read,(BodyExpr.compatibleLayout ok).trans layout⟩)
+    rw [same] at target
+  case literal.succ s flag n _ =>
+    have direct := DirectDefinition.boolean (c := c) (s := s) (flag := flag)
+    have source := direct.source run read ok
+    have eq : σ = .bool := Option.some.inj (layout.symm.trans (resultLayout read ok source))
+    subst σ
+    exact direct.term run active (fun _ {_ _} child => by
+      have keep := (sites child).1
+      rw [same] at keep
+      exact keep) ok same read pass target
+  case invert.succ pos x form ih n _ =>
+    rw [BodyLimits.Failure.expectedSucc,show BodyLimits.Failure.immediate q
+      (.mk (.unary .not x) pos) = false by
+        simp only [BodyLimits.Failure.immediate,Expr.k]
+        split <;> first | rfl | (rename_i bad; exact nomatch bad)] at pass
+    cases depth with
+    | zero => contradiction
+    | succ depth =>
+      have room := (BodyLimits.Failure.valueSite pass).2
+      rw [same] at room
+      change BodyLimits.Failure.charge c pos < n at room
+      have plain : (BodyLimits.typed q x.sp).any Check.isBv = false := by
+        apply Bool.eq_false_iff.mpr
+        intro bv
+        exact Fault.rejects (d := depth) .unary (.invert bv) pass
+      have next : expected depth q (valueBudget q n pos) x = .ok () :=
+        Edge.passes (d := depth) (child := .expected q (valueBudget q n pos) x)
+          .unary (.invert plain) pass
+      obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+      have body := trace.body
+      have intrinsic := trace.intrinsicLayout.trans layout
+      cases i with
+      | zero => rw [Check.exprBodyAt] at body; contradiction
+      | succ i =>
+        obtain ⟨arg,u,child,kind⟩ := BodyExpr.notRun body
+        obtain rfl := notOperandRun body child
+        have sub : DefinitionSites q b u x := DefinitionSites.unary sites run body
+        rcases kind with bits | ⟨input,result⟩
+        · obtain ⟨_,slot,_,eq⟩ := TypeWrite.agreement child active (sub (.here child)).1
+          rw [eq rfl] at slot
+          unfold BodyLimits.typed at plain
+          rw [slot,Option.any_some,bits] at plain
+          contradiction
+        rw [result] at intrinsic
+        cases intrinsic
+        apply (BodyExpr.readyOfValue (by simp [Expr.k]) ?_).2
+        refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
+        intro j m enough _ skip
+        change n - BodyLimits.Failure.charge c pos ≤ j at enough
+        let a := { c with met := m }
+        obtain ⟨_,term⟩ := ih (c := a) (σ := .bool) child sub same next (by rw [input]; rfl)
+        have bound : valueBudget q n pos ≤ j-1 := by
+          unfold valueBudget
+          rw [same]
+          change n - BodyLimits.Failure.charge c pos - 1 ≤ j-1
+          omega
+        have operand := Fuel.atType bound term
+        have bypass : a.wantAtRec a.unit pos = none ∨
+            ∃ dst, a.wantAtRec a.unit pos = some dst ∧
+              (a.met != some (a.unit,pos.lo,pos.hi)) = false :=
+          skipMeeting (c := c) (s := pos) (mark := m) skip
+        change ∃ t, tr j .empty Γ a _ = .ok ⟨_,t⟩
+        rw [show j = j-1+1 by omega]
+        rcases bypass with eq | ⟨_,eq,off⟩ <;>
+          simp only [tr, *, Bool.false_eq_true,↓reduceIte,Bind.bind,Except.bind] <;> exact ⟨_,rfl⟩
 
 /-- Empty collections pay for their terminator even when their
 element type is fixed by the assignment. Empty bit-vector sets take
@@ -660,6 +776,7 @@ def DefinitionWork (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Na
     expected depth (home q key item) (k+1) value = .ok () →
     let own := Picks.constantCx { c with met := mark } key item.valueUnit
     ¬ ImmediateDefinition (home q key item) value σ →
+    ¬ BooleanDefinition value →
     ¬ DirectDefinition own value σ →
     ¬ EmptyRhs value.k →
     ¬ MemberDefinition own value σ →
@@ -702,19 +819,24 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
     intro k length pass
     have site := expectedSite pass
     rw [eq] at site
-    have target := definitionTarget (σ := σ) (c := scanCx { own with met := c.met })
-      assignment selected assigned caller state owner rfl site
+    have sites : DefinitionSites (scanCx { own with met := c.met })
+        (BodyLayout.ConstantRows.entering assignment.before item) assignment.after value :=
+      definitionSites (c := scanCx { own with met := c.met }) assignment selected assigned caller state owner rfl
+    have target := (sites (.here assignment.run)).2 (σ := σ) site
     by_cases bits : ImmediateDefinition (home q key item) value σ
     · exact bits.term pass
+    have active := ((Pass.step checkDepth).exprAt _ _).progress (b := true) assignment.run
+    have numeric := assignmentLayout (c := own) assignment state read ok cached
+    by_cases boolean : BooleanDefinition value
+    · rw [← eq] at sites
+      exact boolean.term (d := checkDepth) (c := own) assignment.run
+        (active.record.symm.trans assignment.active) sites eq pass (resultLayout read ok numeric)
     by_cases direct : DirectDefinition own value σ
-    · have active := ((Pass.step checkDepth).exprAt _ _).progress (b := true) assignment.run
-      have slots : RhsSlots own (BodyLayout.ConstantRows.entering assignment.before item)
+    · have slots : RhsSlots own (BodyLayout.ConstantRows.entering assignment.before item)
           assignment.after value :=
-        fun _ {_ _} site => (assignment.survives selected assigned site caller
-          (c := own) state owner rfl).2
+        fun _ {_ _} child => (sites child).1
       exact direct.term (d := checkDepth) assignment.run (active.record.symm.trans assignment.active)
         slots ok eq read pass (target (direct.source (d := checkDepth) assignment.run read ok))
-    have numeric := assignmentLayout (c := own) assignment state read ok cached
     by_cases empty : EmptyRhs value.k
     · exact definitionEmpty (c := own) (d := checkDepth) empty numeric assignment.run
         ok read eq pass (target numeric)
@@ -727,7 +849,7 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
       · rfl
     rw [DefinitionWork] at work
     obtain ⟨terminal,next⟩ :=
-      work same hit free found assigned slot layout length record pass bits direct empty member
+      work same hit free found assigned slot layout length record pass bits boolean direct empty member
     let base := Picks.constantCx c key item.valueUnit
     by_cases nested : ∃ path sp, value = .mk (.path path) sp ∧ ConstantLink base path sp σ
     case neg => exact terminal nested (noTerminalPath (c := base) numeric member nested)

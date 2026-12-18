@@ -1505,6 +1505,14 @@ surviving source type. `definitionDest` handles scalar and nested Nat
 checks. `DirectDefinition.source` recovers the Boolean layout from the
 assignment check. `DirectDefinition.term` handles ordinary scalar reads
 with or without a conversion marker.
+`BooleanDefinition.term` handles a literal under any number of
+Boolean negations. `DefinitionSites.unary` carries the child's
+recording through its parent. At each step the scanner excludes
+bit-vector negation and pays for the operand's expected type.
+The match controls return false for `!true` at eight fuel and true
+for `!!true` at ten. Both the scanner and translator exhaust at
+one less in each case.
+
 The gate reads 300 from unit one with a signed byte recorded
 at the same span in unit zero. The checked Int and Nat fixtures need
 six fuel each. A synthetic Nat conversion slot raises both minima to
@@ -1530,8 +1538,8 @@ and evaluated value at that budget.
 
 `definitionChild` follows a nested path by induction on the scanner
 depth. Each `ConstantLink` uses the inner name resolution and outer
-source layout. For these paths and ordinary scalar literals, `definitionTarget`
-derives any recorded destination layout from the checked conversion.
+source layout. `definitionSites` derives the conversion layout
+at every protected assignment site, including nested operands.
 The assignment has no keyed type at that site, ruling out a keyed
 source paired with an ordinary destination. The caller key stays
 fixed while the stack grows and the value unit changes. In the control,

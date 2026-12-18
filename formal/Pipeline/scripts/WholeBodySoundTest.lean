@@ -2007,6 +2007,22 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     unless post.constTys.get? "K" == some .bool && post.constTys.get? "N" == some .int &&
         post.constTys.get? "R" == some rangeTy && post.constStack.isEmpty do
       throw <| IO.userError "constant type cache lost an earlier, recursive or outer entry"
+  let flag : SExpr := .mk (.bool true) ⟨1912,1916⟩
+  let once : SExpr := .mk (.unary .not flag) ⟨1911,1916⟩
+  let twice : SExpr := .mk (.unary .not once) ⟨1910,1916⟩
+  for (value,answer,budget) in [(once,false,8),(twice,true,10)] do
+    let setup := { table with
+      body := Check.freshBody (.const false), inMono := false, within := none
+      consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+      constTys := table.constTys.insert "N" .bool }
+    let .ok (_,assigned) := (Check.exprAt 32 value (some .bool)).run setup
+      | throw <| IO.userError "Boolean constant assignment failed to check"
+    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+    let cx := Cx.forCall back 0 "test" "test"
+    unless cx.tyAtRec 0 flag.sp == some .bool && cx.tyAtRec 0 once.sp == some .bool do
+      throw <| IO.userError "Boolean constant lost a nested operand recording"
+    checkTyped (matched nameN) none (.bool answer) budget (start := back)
+  IO.println "Checked nested Boolean constant negation and both operand budgets"
   -- Both owners export shared. Only the assignment's expected type
   -- distinguishes the two indices. The second base is a synthetic offset.
   let label : Span := ⟨1881,1887⟩
@@ -5296,7 +5312,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.ImmediateDefinition.term,
   ``BodyStmt.Paths.pathScan,
   ``BodyStmt.Paths.ConstantLink.term,
-  ``BodyStmt.Paths.definitionTarget,
+  ``BodyStmt.Paths.definitionSites,
   ``BodyStmt.Paths.DirectDefinition.source,
   ``BodyStmt.Paths.definitionGlobals,
   ``BodyStmt.Paths.definitionTerminal,
@@ -5320,6 +5336,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.AtomRows.defined,
   ``BodyStmt.AtomRows.headers,
   ``BodyStmt.AtomRows.layout,
+  ``BodyStmt.Paths.DefinitionSites.unary,
+  ``BodyStmt.Paths.BooleanDefinition.term,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
