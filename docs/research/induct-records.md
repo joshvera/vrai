@@ -740,6 +740,28 @@ The gate uses `DerivedRead.present` to translate a field with an empty
 resolution slot from the smaller induction alone, without a supplied
 field table. The audit covers 208 results in 34 modules.
 
+## Checkpoint 22
+
+After merging `whole-bodies` at `371e61f9`, `Visit.noShadow` rules
+out the shadowing alternative left at checkpoint 21. The committed
+ordinary key has no instance resolutions at any span, including the
+field name. `DerivedRun.read` now returns the checker's exact key.
+
+For an unconverted derived field, `fieldCallScan` obtains the receiver
+scan and the inline call scan at the same budget of `n - 1`. A stored
+projection spends one further unit on `trAt`. The gate checks a
+derived Boolean method on a local record. Scan and translation succeed
+at five units and exhaust at four. At two the scan stops at the
+receiver before entering the method.
+
+`scannedDerived` discharges the field lookup, handler check, field
+layouts and absence of a stored index. `ScanCases.derived` now asks
+for `DerivedCall` at the smaller budget. It still needs agreement
+between the translator's `derivedKey` and the checked method, the
+receiver term and the inline result. The induction supplies the
+actual receiver check, final row and layout, resolution and both
+scans. The audit covers 212 results in 34 modules.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

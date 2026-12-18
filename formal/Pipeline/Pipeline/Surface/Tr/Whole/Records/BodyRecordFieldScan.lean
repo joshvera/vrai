@@ -159,6 +159,23 @@ def DerivedRun (d : Nat) (b : St) (e : SExpr) (f : Ident) (raw : V) (mid : St) :
     (Check.derivedField id f.text).run u = .ok (some (key,raw.ty),u) ∧
     (Check.noteRes f.span (.fn key)).run u = .ok ((),mid)
 
+private theorem recordLayout {id : Nat} {name : String} {fs : List Check.Field}
+    {σ : Ty} {x : SExpr}
+    (here : Visit rs d b x w raw mid result after fuel Γ c τ)
+    (decl : c.st.types[id]? = some ⟨name,.struct fs⟩)
+    (layout : Front.lay c.st Front.layDepth (.def_ id) = some σ) :
+    readsHandler c (.def_ id) = .ok () ∧ c.structFields (.def_ id) = .ok fs ∧
+    Front.lay c.st Front.layDepth (.tuple (fs.map (·.ty))) = some σ := by
+  have clear : c.st.opaqueTys = [] := by
+    obtain ⟨_,_,hc⟩ := here.checked
+    obtain ⟨history⟩ := BodyHistory.checkedHistory hc
+    rw [here.finalState]
+    exact BodyHistory.Pass.noOpaque history
+  refine ⟨by rw [readsHandler,clear]; rfl,by rw [Cx.structFields,decl]; rfl,?_⟩
+  rw [show Front.layDepth = (Front.layDepth-1)+1 from rfl,Front.lay.eq_def] at layout ⊢
+  simp only [clear,List.contains_nil,Bool.false_eq_true,↓reduceIte,decl] at layout
+  exact layout
+
 /-- At a stored field, the successful scan rules out a stray resolution.
 Project the first matching declaration from the actual operand layout. -/
 theorem scannedField (selected : BodyLimits.roots st = .ok rs)
@@ -180,11 +197,6 @@ theorem scannedField (selected : BodyLimits.roots st = .ok rs)
   have regular : BodyLimits.Failure.immediate c e = false := by
     simp only [BodyLimits.Failure.immediate,BodyLimits.typed,base]
   have decl := ((here.tables selected).rows id (Array.getElem?_eq_some_iff.mp row).1).trans row
-  have clear : c.st.opaqueTys = [] := by
-    obtain ⟨_,_,hc⟩ := here.checked
-    obtain ⟨history⟩ := BodyHistory.checkedHistory hc
-    rw [here.finalState]
-    exact BodyHistory.Pass.noOpaque history
   cases depth with
   | zero => contradiction
   | succ depth =>
@@ -196,18 +208,13 @@ theorem scannedField (selected : BodyLimits.roots st = .ok rs)
     obtain ⟨i,p,m,σ,dep,sub⟩ := here.operand path run (by rw [Cx.checkTy,read]; rfl) test
     have layout : Front.lay c.st Front.layDepth (.def_ id) = some σ := by
       rw [here.finalState,← ty]; exact sub.layout
-    have tuple : Front.lay c.st Front.layDepth (.tuple (fs.map (·.ty))) = some σ := by
-      rw [show Front.layDepth = (Front.layDepth-1)+1 from rfl,Front.lay.eq_def] at layout ⊢
-      simp only [clear,List.contains_nil,Bool.false_eq_true,↓reduceIte,decl] at layout
-      exact layout
+    obtain ⟨safe,fields,tuple⟩ := recordLayout here decl layout
     obtain ⟨j,index,item⟩ := storedIndex hit
     obtain ⟨ts,t,rfl,mapped,slot,field⟩ := BodyExpr.projectionLayout tuple item
     rw [eq,here.finalState,here.rawLayout] at field
     cases field
     obtain ⟨term,ok⟩ := (child (by omega) dep sub test).2
     obtain ⟨_,proj⟩ := BodyExpr.fieldAt slot term
-    have safe : readsHandler c (.def_ id) = .ok () := by rw [readsHandler,clear]; rfl
-    have fields : c.structFields (.def_ id) = .ok fs := by rw [Cx.structFields,decl]; rfl
     have checked : c.checkTy e.sp = .ok (.def_ id) := by rw [Cx.checkTy,base]; rfl
     exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
       ⟨_,storedField plain checked safe fields ((mappedFields fs).trans mapped) index ok proj⟩
@@ -292,7 +299,8 @@ theorem DerivedRun.committed
 /-- The function key read from the field name is exactly the one
 recorded by this visit, including when the write was ordinary. -/
 def DerivedRead (c : Cx) (d : Nat) (b : St) (e : SExpr) (f : Ident) (raw : V) (mid : St) : Prop :=
-  ∃ v u id key, (Check.exprAt d e none).run b = .ok (v,u) ∧ v.ty = .def_ id ∧
+  ∃ v u id name fs key, (Check.exprAt d e none).run b = .ok (v,u) ∧ v.ty = .def_ id ∧
+    u.types[id]? = some ⟨name,.struct fs⟩ ∧ fs.find? (·.name == f.text) = none ∧
     (Check.derivedField id f.text).run u = .ok (some (key,raw.ty),u) ∧
     (Check.noteRes f.span (.fn key)).run u = .ok ((),mid) ∧
     c.resAtRec c.unit f.span = some (.fn key)
@@ -303,8 +311,8 @@ theorem DerivedRun.read
     (selected : BodyLimits.roots st = .ok rs)
     (scan : Scanned depth (scanCx c) n (.value (.mk (.field e f) s))) :
     DerivedRead c d b e f raw mid := by
-  obtain ⟨v,u,id,_,_,key,expr,ty,_,_,lookup,note,wrote,free⟩ := derived.committed here selected
-  refine ⟨_,_,_,_,expr,ty,lookup,note,?_⟩
+  obtain ⟨v,u,id,name,fs,key,expr,ty,row,miss,lookup,note,wrote,free⟩ := derived.committed here selected
+  refine ⟨_,_,_,_,_,_,expr,ty,row,miss,lookup,note,?_⟩
   cases depth with
   | zero => contradiction
   | succ depth =>
@@ -317,7 +325,7 @@ theorem DerivedRun.read
 
 theorem DerivedRead.present (read : DerivedRead c d b e f raw mid) :
     c.resAtRec c.unit f.span ≠ none := by
-  obtain ⟨_,_,_,_,_,_,_,_,hit⟩ := read
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,hit⟩ := read
   rw [hit]
   exact nofun
 
@@ -334,5 +342,73 @@ theorem fieldCallScan {key : String}
     have passed := (fieldResolution scan).2.1 plain hit
     have room := (valueRoom passed.1).2
     exact ⟨by omega,passed⟩
+
+
+/-- What the selected field visit provides to the method case. The
+receiver layout and call scan have the same owner and checked key. -/
+structure DerivedSite (c : Cx) (d : Nat) (b : St) (e : SExpr) (f : Ident)
+    (raw : V) (mid : St) (depth k id : Nat) (key : String) (σ : Ty) : Prop where
+  checked : ∃ v u name fs, (Check.exprAt d e none).run b = .ok (v,u) ∧
+    v.ty = .def_ id ∧ u.types[id]? = some ⟨name,.struct fs⟩ ∧
+    fs.find? (·.name == f.text) = none ∧
+    (Check.derivedField id f.text).run u = .ok (some (key,raw.ty),u) ∧
+    (Check.noteRes f.span (.fn key)).run u = .ok ((),mid) ∧
+    c.st.types[id]? = some ⟨name,.struct fs⟩
+  base : c.checkTy e.sp = .ok (.def_ id)
+  layout : Front.lay c.st Front.layDepth (.def_ id) = some σ
+  resolved : c.resAtRec c.unit f.span = some (.fn key)
+  scan : FieldCall depth c k e f key
+
+/-- The scanner uses the resolution slot. Translation reconstructs
+the key from the declaration and passes the translated receiver. -/
+def DerivedCall (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (k id : Nat)
+    (e : SExpr) (f : Ident) (key : String) (σ τ : Ty) : Prop :=
+  c.derivedKey (.def_ id) f.text = some key ∧
+  ∃ base : Tm Φ Γ σ, tr k Φ Γ c e = .ok ⟨σ,base⟩ ∧
+    ∃ a, inlineFn k Φ Γ c key (some ⟨σ,base⟩) (some e) [] = .ok ⟨τ,a⟩
+
+private theorem noStoredIndex {fs : List Check.Field}
+    (miss : fs.find? (·.name == f.text) = none) :
+    fs.findIdx? (·.name == f.text) = none := by
+  have absent : (fs.zipIdx.map Prod.fst).find? (·.name == f.text) = none := by simpa using miss
+  rw [List.find?_map] at absent
+  rw [List.findIdx?_eq_fst_find?_zipIdx]
+  cases h : fs.zipIdx.find? (fun x => x.1.name == f.text) with
+  | none => rfl
+  | some p =>
+    change (fs.zipIdx.find? (fun x => x.1.name == f.text)).map Prod.fst = none at absent
+    rw [h] at absent
+    contradiction
+
+theorem scannedDerived
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.field e f) s)))
+    (plain : c.wantAtRec c.unit s = none)
+    (run : DerivedRun d b e f raw mid)
+    (call : ∀ {id key σ}, 1 < n →
+      DerivedSite c d b e f raw mid (depth-1) (n-1) id key σ →
+      DerivedCall Φ Γ c (n-1) id e f key σ τ) :
+    BodyExpr.Ready n Φ Γ c (.mk (.field e f) s) τ := by
+  obtain ⟨v,u,id,name,fs,key,expr,ty,row,miss,lookup,note,hit⟩ := run.read here selected scan
+  obtain ⟨room,passed⟩ := fieldCallScan scan plain hit
+  have base := here.operandRead selected trivial expr (fun slot => slot.field)
+  have read : c.checkTy e.sp = .ok (.def_ id) := by rw [Cx.checkTy,base,ty]; rfl
+  have tables := ((BodyHistory.Pass.Safe.noteRes _ _).tables note).trans (here.tables selected)
+  have decl := (tables.rows id (Array.getElem?_eq_some_iff.mp row).1).trans row
+  obtain ⟨a,same,child,_⟩ := passed.2
+  obtain ⟨_,σ,layout⟩ := scannedSiteLayout same child read
+  obtain ⟨safe,fields,tuple⟩ := recordLayout here decl layout
+  obtain ⟨ts,rfl,mapped,_⟩ := BodyStmt.Guard.tupleLayout tuple
+  obtain ⟨method,tm,translated,y,done⟩ := call (id := id) (key := key) room
+    ⟨⟨_,_,_,_,expr,ty,row,miss,lookup,note,decl⟩,read,layout,hit,passed⟩
+  refine BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction) ⟨y,?_⟩
+  cases n with
+  | zero => contradiction
+  | succ n =>
+    rw [tr,plain]
+    simp only [Nat.succ_sub_one] at translated done
+    simp only [Bind.bind,Except.bind,read,safe,fields,(mappedFields fs).trans mapped,
+      noStoredIndex miss,method,translated,done]
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
