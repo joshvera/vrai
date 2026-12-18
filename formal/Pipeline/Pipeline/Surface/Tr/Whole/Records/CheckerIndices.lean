@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.CheckerEndpointTypes
+import Pipeline.Surface.Tr.Whole.Records.CheckerTypeTrail
 import Pipeline.Surface.Tr.Whole.Records.CheckerRegistry
 
 /-! Nominal IDs in checker values refer to rows already allocated.
@@ -13,19 +13,35 @@ The latter are indexed by the earlier recordings still preserved here. -/
 structure Extent where
   rows : Nat
   retains : St → Prop
+  slots : Option String → Pass.NameSite → Prop
+  types : Cells
 
-def extent (s : St) : Extent := ⟨s.types.size, fun t => Pass.BoundFrame t s⟩
+def extent (s : St) : Extent :=
+  ⟨s.types.size, fun t => Pass.BoundFrame t s, occupied s, cells s⟩
 
-instance : LE Extent := ⟨fun a b => a.rows ≤ b.rows ∧ ∀ t, a.retains t → b.retains t⟩
+instance : LE Extent := ⟨fun a b => a.rows ≤ b.rows ∧ (∀ t, a.retains t → b.retains t) ∧
+  (∀ o p, a.slots o p → b.slots o p) ∧ PreservesTypes a.types b.types⟩
 
-theorem Extent.refl (n : Extent) : n ≤ n := ⟨Nat.le_refl _,fun _ => id⟩
+theorem Extent.refl (n : Extent) : n ≤ n :=
+  ⟨Nat.le_refl _,fun _ => id,fun _ _ => id,.refl _⟩
 
 theorem Extent.trans {n m k : Extent} (a : n ≤ m) (b : m ≤ k) : n ≤ k :=
-  ⟨Nat.le_trans a.1 b.1,fun t h => b.2 t (a.2 t h)⟩
+  ⟨Nat.le_trans a.1 b.1,fun t h => b.2.1 t (a.2.1 t h),
+   fun o p h => b.2.2.1 o p (a.2.2.1 o p h),a.2.2.2.trans b.2.2.2⟩
+
+theorem Extent.trail {s t : St} (le : extent s ≤ extent t) : TypeTrail s t :=
+  ⟨le.2.2.1,le.2.2.2⟩
+
+theorem Extent.write {s t : St} (rows : t.types = s.types)
+    (keys : t.boundExprs = s.boundExprs) (names : t.boundNames = s.boundNames)
+    (trail : TypeTrail s t) : extent s ≤ extent t :=
+  ⟨by simp [extent,rows],fun _ h => Pass.BoundFrame.trans h (.same keys names),
+    trail.occupied,trail.types⟩
 
 def Extent.push (n : Extent) : Extent := { n with rows := n.rows + 1 }
 
-theorem Extent.grow (n : Extent) : n ≤ n.push := ⟨Nat.le_succ _,fun _ => id⟩
+theorem Extent.grow (n : Extent) : n ≤ n.push :=
+  ⟨Nat.le_succ _,fun _ => id,fun _ _ => id,.refl _⟩
 
 /-- A range must come from a successful type check whose endpoint
 recordings are still available. No syntax restriction on either bound. -/
@@ -77,7 +93,7 @@ instance : Bound Check.Ty := ⟨Nominal,by
   | map _ _ x y => exact .map x y
   | range src =>
     obtain ⟨d,lo,hi,inc,sp,s,t,run,keep⟩ := src
-    exact .range ⟨d,lo,hi,inc,sp,s,t,run,h.2 t keep⟩
+    exact .range ⟨d,lo,hi,inc,sp,s,t,run,h.2.1 t keep⟩
   | scalar a => exact .scalar a
   | set _ a => exact .set a
   | option _ a => exact .option a
@@ -156,45 +172,6 @@ structure Indexed (n : Extent) (s : St) (history : Prop) : Prop where
   monoPat : Good n s.monoPat
   owned : Owned s
 
-/-- A type slot can be narrowed after its first write. Preserve the
-address in its own table, without identifying pre- and post-coercion
-types or treating an ordinary entry as a specialized one. -/
-def occupied (s : St) : Option String → Pass.NameSite → Prop
-  | none, p => s.tyAt.get? p ≠ none
-  | some key, p => s.monoTy.get? (key,p) ≠ none
-
-def KeepsSlots (s : St) (later : Option String → Pass.NameSite → Prop) : Prop :=
-  ∀ o p, occupied s o p → later o p
-
-namespace KeepsSlots
-
-variable {s t : St}
-
-theorem refl (s : St) : KeepsSlots s (occupied s) := fun _ _ => id
-
-theorem ofTables
-    (plain : ∀ p, s.tyAt.get? p ≠ none → t.tyAt.get? p ≠ none)
-    (mono : ∀ p, s.monoTy.get? p ≠ none → t.monoTy.get? p ≠ none) :
-    KeepsSlots s (occupied t) := by
-  intro o p
-  cases o with
-  | none => exact plain p
-  | some key => exact mono (key,p)
-
-variable [BEq κ] [Hashable κ] [LawfulBEq κ] (xs : Std.HashMap κ Check.Ty) (k : κ) (x : Check.Ty)
-
-theorem insert : ∀ p, xs.get? p ≠ none → (xs.insert k x).get? p ≠ none := by
-  intro p
-  simp only [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert]
-  split <;> simp
-
-theorem insertIfNew : ∀ p, xs.get? p ≠ none → (xs.insertIfNew k x).get? p ≠ none := by
-  intro p
-  simp only [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insertIfNew]
-  split <;> simp
-
-end KeepsSlots
-
 /-- Retain the actual entry snapshot, including the histories of
 endpoints already present there. Track the immutable source, checker
 modes, occupied addresses and type agreement through later writes. A later use of
@@ -226,9 +203,7 @@ theorem Entries.keep {s t : St} (h : Entries s)
     (source : BodyLimits.Cache.source t = BodyLimits.Cache.source s)
     (flags : Pass.modeBits t = Pass.modeBits s)
     (keys : t.boundExprs = s.boundExprs) (names : t.boundNames = s.boundNames)
-    (plain : ∀ p, s.tyAt.get? p ≠ none → t.tyAt.get? p ≠ none)
-    (mono : ∀ p, s.monoTy.get? p ≠ none → t.monoTy.get? p ≠ none)
-    (history : PreservesTypes (cells s) (cells t)) :
+    (trail : TypeTrail s t) :
     Entries t := by
   intro k x hit
   rw [keys] at hit
@@ -236,10 +211,7 @@ theorem Entries.keep {s t : St} (h : Entries s)
   rw [source,flags,names]
   obtain ⟨input,modes,run,checked,fresh,payload,write,context,valid,prior,saved,agree⟩ := h _ _ hit
   exact .first input modes run checked fresh payload write context valid prior
-    (fun o p a => KeepsSlots.ofTables plain mono o p (saved o p a)) (agree.trans history)
-
-theorem keepSame {κ : Type} [BEq κ] [Hashable κ] {xs : Std.HashMap κ Check.Ty} :
-    ∀ p, xs.get? p ≠ none → xs.get? p ≠ none := fun _ => id
+    (fun o p a => trail.occupied o p (saved o p a)) (agree.trans trail.types)
 
 abbrev State (n : Extent) (s : St) := Indexed n s (Entries s)
 
