@@ -1785,6 +1785,16 @@ the same alternatives without an enclosing path expression.
 prefix. The control starts after an arbitrary prefix and excludes
 the local alternative with the lookup at that position.
 
+## Checkpoint 118
+
+When a shorthand is absent from the checker scope, the path
+alternatives and the admitted scan force a nullary constructor.
+`Visit.shortConstructor` recovers the tag and fuel and transports the
+payload slot through the remaining row and final history. Its layout
+comes from compatibility with the declared destination. The control
+builds the field slot when the translator also has no local binding.
+That last lookup remains an explicit premise of the control.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

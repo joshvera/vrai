@@ -81,12 +81,12 @@ theorem registryLater {a : St} (registered : BodyStmt.Guard.Registry b)
   obtain ⟨cs,k,decl,slot⟩ := registered key id i (by rwa [later.globals] at hit)
   exact ⟨cs,k,laterVariants later decl,slot⟩
 
-private theorem nullarySlot {t : Check.Ty} {cs : List Check.Ctor} {i : Nat} {name : String}
-    (clear : c.st.opaqueTys = []) (decl : variants c.st t = some cs)
+theorem nullarySlot {a : St} {t : Check.Ty} {cs : List Check.Ctor} {i : Nat} {name : String}
+    (clear : c.st.opaqueTys = []) (later : Tables a c.st) (decl : variants a t = some cs)
     (slot : cs[i]? = some (⟨name,[]⟩ : Check.Ctor))
     (layout : Front.lay c.st Front.layDepth t = some τ) :
     ∃ pts, τ = Front.sumTy pts ∧ c.payloadTys t = .ok pts ∧ pts[i]? = some .bool := by
-  have table : c.ctorInfo t = .ok (rows cs) := by rw [BodyStmt.Guard.ctorInfo,decl]
+  have table : c.ctorInfo t = .ok (rows cs) := by rw [BodyStmt.Guard.ctorInfo,laterVariants later decl]
   obtain ⟨pts,eq,types,all⟩ := flatLayouts clear table layout
   have found : (rows cs)[i]? = some (name,[]) := by rw [rows,List.getElem?_map,slot]; rfl
   obtain ⟨ts,fields,atTag,_⟩ := all _ i (List.mk_mem_zipIdx_iff_getElem?.mpr found)
@@ -115,7 +115,7 @@ private theorem scannedNullary {kind : ExprKind}
     rw [here.finalState]
     exact BodyHistory.Pass.noOpaque history
   obtain ⟨pts,rfl,types,index⟩ := nullarySlot (τ := τ) clear
-    (laterVariants (later.trans (here.tables selected)) decl) slot
+    (later.trans (here.tables selected)) decl slot
     (by rw [here.finalState,here.rawLayout])
   obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
   obtain ⟨v,term⟩ := constructorPath (Φ := Φ) (Γ := Γ) (k := k) (sp := s) read types index

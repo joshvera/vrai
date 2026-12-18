@@ -871,6 +871,66 @@ theorem Visit.shortLocal {x : Ident} {t info k}
     obtain ⟨_,note⟩ := localPathRun (x := x) rfl seen path
     exact here.shortWrite selected scan route rfl earlier later (.refl _) note (.refl _) (resOwner note)
 
+/-- With no checker local, the two other nonconstructor writes are
+excluded by the scan. The surviving tag selects a nullary payload
+in the final layout, including after a computed spread. -/
+theorem Visit.shortConstructor {x : Ident} {f : Check.Field} {k σ}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : RecordScan depth k c fs gs base)
+    (route : FieldRoute d b p args gs w id base fs a m mid)
+    (rows : RowChecks d fs a gs m) (mem : (x,none) ∈ gs)
+    (first : fs.find? (·.name == x.text) = some f)
+    (layout : c.lay f.ty = .ok σ)
+    (absent : (b.body.scopes.findSome? fun sc => sc.lookup x.text) = none) :
+    ∃ t i pts, c.resAtRec c.unit x.span = some (.ctor t i) ∧ 0 < k ∧
+      σ = Front.sumTy pts ∧ c.payloadTys t = .ok pts ∧ pts[i]? = some .bool := by
+  have allowed := (scan.shortResolution mem).2
+  obtain ⟨pre,rest,rfl⟩ := List.mem_iff_append.mp mem
+  obtain ⟨u,g,v,earlier,decl,checked,later⟩ := rows.atField
+  rw [first] at decl
+  cases decl
+  have body := (earlier.scope (fieldScopes d pre)).1.trans route.before.2.1
+  rw [← body] at absent
+  have registered := registryLater (here.registry selected)
+    ((route.before.1.tables rfl).trans earlier.tables)
+  cases checked with
+  | @shorthand val _ path accepted =>
+    cases d with
+    | zero => rw [Check.pathExprAt] at path; contradiction
+    | succ d =>
+      rcases pathAlternatives registered path with localHit | other | ctor
+      · obtain ⟨y,_,_,seg,seen⟩ := localHit
+        cases List.cons.inj seg |>.1
+        rw [absent] at seen
+        contradiction
+      · rcases other with ⟨key,z,pos,note,run⟩ | ⟨j,i,_,note⟩
+        · have hit := here.shortWrite selected scan route rfl earlier later (.refl _) note
+            (((step d).constTyAt _ _).progress run)
+            ((BodyLayout.PathVisit.constOwner run).trans (resOwner note))
+          simp [hit] at allowed
+        have hit := here.shortWrite selected scan route rfl earlier later (.refl _) note
+          (.refl _) (resOwner note)
+        simp [hit] at allowed
+      obtain ⟨z,cs,i,name,before,row,index,note⟩ := ctor
+      have hit := here.shortWrite selected scan route rfl earlier later before note
+        (.refl _) (resOwner note)
+      have clear : c.st.opaqueTys = [] := by
+        obtain ⟨_,_,hc⟩ := here.checked
+        obtain ⟨history⟩ := BodyHistory.checkedHistory hc
+        rw [here.finalState]
+        exact BodyHistory.Pass.noOpaque history
+      have lay : Front.lay c.st Front.layDepth val.ty = some σ := by
+        rw [BodyExpr.compatibleLayout accepted]
+        rw [Cx.lay] at layout
+        split at layout <;> cases layout
+        assumption
+      have posted := (BodyHistory.Pass.Safe.noteRes _ _).progress (b := true) note
+      have tail := posted.trans (later.progress.trans route.afterRows.1)
+      obtain ⟨pts,types⟩ := nullarySlot clear ((tail.tables rfl).trans (here.tables selected))
+        row index lay
+      exact ⟨_,_,pts,hit,scan.shortRoom mem _ _ hit,types⟩
+
 end
 
 /-- A direct payload is selected by the recorded path and raw type.

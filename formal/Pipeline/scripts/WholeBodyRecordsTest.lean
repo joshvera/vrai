@@ -430,6 +430,26 @@ example {a u v : Check.St} {fs gs d t raw} {x : Ident}
   rw [absent] at seen
   contradiction
 
+-- A free shorthand supplies a constructor slot without taking a tag,
+-- a layout table or a positive fuel premise from the caller.
+example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ σ : TypedTLA.Ty} {raw result : Check.V}
+    {d depth k fuel id j : Nat} {p args gs s w fs base} {x : Ident} {f : Check.Field}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : RecordScan depth k c fs gs base)
+    (route : FieldRoute d b p args gs w id base fs a m mid)
+    (rows : RowChecks d fs a gs m)
+    (found : gs.find? (·.1.text == f.name) = some (x,none))
+    (first : fs.find? (·.name == x.text) = some f) (layout : c.lay f.ty = .ok σ)
+    (absent : (b.body.scopes.findSome? fun sc => sc.lookup x.text) = none)
+    (free : c.locals.lookup f.name = none) :
+    ∃ term, Families.Records.Slot k c gs (none : Option (Tm Φ Γ (Front.tupTy [σ]))) f σ j term := by
+  have mem := List.mem_of_find?_eq_some found
+  obtain ⟨t,i,pts,hit,_,rfl,types,index⟩ :=
+    here.shortConstructor selected scan route rows mem first layout absent
+  exact Short.slot here.frame.scope found (.constructorName free hit types index) (scan.shortRoom mem)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2152,6 +2172,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``RecordScan.shortRoom,
     ``RecordScan.shortResolution,
     ``Visit.shortWrite, ``Visit.shortLocal,
+    ``nullarySlot, ``Visit.shortConstructor,
     ``expressionScope, ``tuplePrefixScope, ``fieldScopes, ``Construction.checkedScope, ``RowChecks.checkedLocalShort,
     ``instGenericScope, ``RowStart.scope, ``Construction.scope,
     ``suffixInterval, ``Visit.during, ``Visit.survives,
