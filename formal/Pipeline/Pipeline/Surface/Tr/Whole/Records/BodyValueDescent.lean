@@ -140,9 +140,9 @@ theorem Named.children {kind sp k child} (named : Named kind)
     obtain ⟨lt,need⟩ := Specialized.edgeOf ok.rootSlot edge
     exact ⟨_,_,lt,need,fun hit => Specialized.argument ok hit⟩
 
-theorem namedOrPredicate {f args s} (ok : RootRecording c (.mk (.call f args) s))
+theorem resolvedName {f args s} (ok : ResolutionRoot c (.mk (.call f args) s))
     (plain : ¬ ActionPredicate.Form (.call f args)) : Named (.call f args) := by
-  obtain ⟨d,_,_,_,run,_⟩ := ok.visit
+  obtain ⟨d,_,_,_,run,_⟩ := ok
   obtain ⟨_,_,body,_⟩ := run.body
   cases d with
   | zero => rw [Check.exprBodyAt] at body; contradiction
@@ -165,6 +165,10 @@ theorem namedOrPredicate {f args s} (ok : RootRecording c (.mk (.call f args) s)
         cases eq
         exact .ordinary (fun h => plain (.predicate (.inl h))) (fun h => plain (.predicate (.inr h)))
       contradiction
+
+theorem namedOrPredicate {f args s} (ok : RootRecording c (.mk (.call f args) s))
+    (plain : ¬ ActionPredicate.Form (.call f args)) : Named (.call f args) :=
+  resolvedName ok.resolution plain
 
 /-- Keep the actual unresolved suffix, including the child's exact
 context. Only a compound form can still fail locally.

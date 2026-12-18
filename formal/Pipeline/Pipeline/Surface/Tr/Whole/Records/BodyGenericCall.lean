@@ -78,18 +78,28 @@ theorem ValueRun.afterBody {b a z : St} {d : Nat} {e w v}
     exact ⟨pre.trans ((Pass.Safe.expectedV _ _ _).progress last),(expectedOwner last).trans eq⟩
   exact inner raw
 
+/-- Recover dispatch from the resolution table even when the two
+type observations disagree. No type lookup is justified by this fact. -/
+def ResolutionRoot (c : ScanCx) (e : Expr) : Prop :=
+  ∃ d b w z, ValueRun d b e w z ∧ b.cur = c.unit ∧ During z c.st ∧ z.record = true ∧
+    ((z.inMono || z.synthetic) = true → z.within = some c.key) ∧
+    ((z.inMono || z.synthetic) = false → NoOverlap c z)
+
+theorem RootRecording.resolution {c e} (ok : RootRecording c e) : ResolutionRoot c e := by
+  obtain ⟨_,_,_,_,run,_,_,unit,later,active,stable,free⟩ := ok.visit
+  exact ⟨_,_,_,_,run,unit,later,active,fun special => (stable.1 special).1,free⟩
+
 namespace Specialized
 variable {s sp : Span} {p : _root_.Surface.Path}
   {ts : List TypeExpr} {mem : Ident} {args : List Arg} {c : ScanCx}
 
-theorem committed
-    (ok : RootRecording c (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
+theorem resolvedTarget
+    (ok : ResolutionRoot c (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
     (clean : BodyLimits.Failure.resolutionClash c p.span = false) :
     ∃ r, resolved c p.span = some r ∧ Target r := by
-  obtain ⟨d,b,w,z,run,_,_,unit,later,saved⟩ := ok.visit
+  obtain ⟨d,b,w,z,run,unit,later,active,withinKey,free⟩ := ok
   obtain ⟨_,_,body,_⟩ := run.body
   obtain ⟨post,mode⟩ := run.afterBody body
-  obtain ⟨active,stable,free⟩ := saved
   cases d with
   | zero => rw [Check.exprBodyAt] at body; contradiction
   | succ d =>
@@ -107,10 +117,16 @@ theorem committed
       rw [← pre.cur.trans unit]
       split
       · rename_i special
-        have within := ownerEq.1.symm.trans (stable.1 (ownerEq.2.trans special)).1
+        have within := ownerEq.1.symm.trans (withinKey (ownerEq.2.trans special))
         exact (ResFrame.specialized note on special within).later (post.during.trans later).resolutions
       · exact (ResFrame.ordinary note on (Bool.eq_false_iff.mpr (by assumption))).later
           (post.during.trans later).resolutions
+
+theorem committed
+    (ok : RootRecording c (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
+    (clean : BodyLimits.Failure.resolutionClash c p.span = false) :
+    ∃ r, resolved c p.span = some r ∧ Target r :=
+  resolvedTarget ok.resolution clean
 
 theorem entered {name : Option Ident} {e : Expr} {w v}
     (body : (Check.exprBodyAt (d+1) (.mk (.call (.mk (.genericPath p ts (some mem)) sp)
@@ -140,8 +156,8 @@ theorem argument {name : Option Ident} {e : Expr}
   obtain ⟨_,_,_,_,_,body,_,reg⟩ := Operand.Region.body ok
   exact (entered body reg.valid hit).fromBody reg
 
-theorem edgeOf {i k n child}
-    (ok : RootRecording c (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
+theorem resolvedEdge {i k n child}
+    (ok : ResolutionRoot c (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
     (edge : ChildEdge i (.job c n (.value (.mk (.call (.mk (.genericPath p ts (some mem)) sp)
       args) s))) k child) : i = k+1 ∧ Requirements.NamedChild c p args child := by
   generalize eq : ExprKind.call (.mk (.genericPath p ts (some mem)) sp) args = kind at edge
@@ -151,7 +167,7 @@ theorem edgeOf {i k n child}
     refine ⟨rfl,Requirements.genericChildren (n := valueBudget c n s) (s := s) (sp := sp)
       (ts := ts) (mem := mem) ?_ need⟩
     intro clean
-    obtain ⟨_,hit,form⟩ := committed ok clean
+    obtain ⟨_,hit,form⟩ := resolvedTarget ok clean
     cases form with
     | fn => exact .inl ⟨_,hit⟩
     | ctor => exact .inr ⟨_,_,hit⟩
@@ -162,6 +178,12 @@ theorem edgeOf {i k n child}
     | values shape => cases shape <;> contradiction
     | pairs => contradiction
   | member | record => contradiction
+
+theorem edgeOf {i k n child}
+    (ok : RootRecording c (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
+    (edge : ChildEdge i (.job c n (.value (.mk (.call (.mk (.genericPath p ts (some mem)) sp)
+      args) s))) k child) : i = k+1 ∧ Requirements.NamedChild c p args child :=
+  resolvedEdge ok.resolution edge
 
 end Specialized
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
