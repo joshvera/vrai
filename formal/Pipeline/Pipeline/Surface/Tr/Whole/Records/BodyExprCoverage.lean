@@ -202,6 +202,13 @@ inductive DirectParent (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat) :
       (pos : RowPosition d b ps (mapWants w).1 (mapWants w).2 j a e t)
       (same : BodyStmt.caller c = BodyStmt.caller outer) :
       DirectParent rs c d a e t
+  | ifThen {outer b ss tail p sp w start n a e t k test other u hint y}
+      (parent : ValuePath rs outer (d+5) start
+        (.mk (.if_ test (.mk ss tail p) (some other)) sp) w (n+1))
+      (first : IfFirst (d+1) start w test (.mk ss tail p) other u hint y)
+      (enter : Check.enter.run u = .ok ((),b))
+      (pos : NameVisit d tail hint outer b ss (n-1) c a e t k) :
+      DirectParent rs c d a e t
   | blockChild {outer b ss tail p sp w start n a e t k}
       (parent : ValuePath rs outer (d+4) start (.mk (.block (.mk ss tail p)) sp) w (n+1))
       (enter : Check.enter.run start = .ok ((),b))
@@ -1606,6 +1613,42 @@ theorem Anchored.blockChild
   simp only [_root_.Surface.Expr.k] at body
   exact pos.blockKeep enter slot h active room body
 
+/-- The first then-block has its own lexical scope. The checker can
+seed a later branch before the guard, but never this block. -/
+theorem Anchored.ifThen {test other hint y}
+    (parent : Anchored rs c (d+5) start
+      (.mk (.if_ test (.mk ss tail p) (some other)) sp) w)
+    (first : IfFirst (d+1) start w test (.mk ss tail p) other u hint y)
+    (enter : Check.enter.run u = .ok ((),b))
+    (pos : NameVisit d tail hint c b ss n cx a e t k) : Enclosed rs cx d a e t := by
+  have flag := first.preserves.2.2.2.1
+  obtain ⟨_,_,_,⟨rows,sites,last,chain,seed⟩,guard,block⟩ := first
+  obtain ⟨_,_,values,_⟩ := enteredValues enter block
+  refine Enclosed.scope (parent.descend (fun _ => pos.checked values) ?_) pos.sameCaller
+  intro full f post slot
+  apply encloseEither full (sites := fun i => do
+      BodyLimits.Occurrence.visit i (.expr test)
+      BodyLimits.Occurrence.visit i (.block (.mk ss tail p))
+      BodyLimits.Occurrence.visit i (.expr other))
+    (by rintro (_|i) s out miss <;> cases miss <;> rfl) (fun _ => rfl)
+    (fun i => Cost.seq growsVisit (Cost.seq (pos.blockCost slot i) growsVisit))
+  intro i m r endState h active room body
+  obtain ⟨_,_,_,rest,empty,_⟩ := chain.resume seed body
+  obtain ⟨testRoom,branches⟩ := room.split growsVisit (Cost.seq (pos.blockCost slot i) growsVisit)
+  obtain ⟨paid,more⟩ := branches.split (pos.blockCost slot i) growsVisit
+  have clear {q : Focus} (same : q.key.span = f.sp) :
+      Good q rows ∧ Good q sites ∧ Good q (ifElse last) := by
+    have away := more.none growsVisit
+    rw [← same] at away
+    exact chain.away away
+  obtain ⟨rowsPre,_,lastPre⟩ := clear (q := focus m f.sp) rfl
+  have ready := seed.beforeGuard rowsPre lastPre h
+  have ok : Good (focus m f.sp) test := child.expr (d := i) fun _ => testRoom.none growsVisit
+  have pre := ((Slots.step (d+1)).exprAt _ _ ok ready guard).1
+  obtain ⟨saved,snap⟩ := pos.blockKeep enter slot pre (flag.trans active) paid block
+  obtain ⟨rowsPost,stamps,lastPost⟩ := clear (q := save (focus m f.sp) post) rfl
+  exact ⟨afterThenSlot rest empty guard block saved rowsPost stamps lastPost,snap⟩
+
 end NamedBlocks
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
@@ -1629,6 +1672,8 @@ theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d
     exact gap.missing ((gap.parents (by omega) parent).memberContainer order).anchored
   | mapElement parent pos same =>
     exact gap.missing (((gap.parents (by omega) parent).mapElement pos).scope same).anchored
+  | ifThen parent first enter pos =>
+    exact gap.missing ((gap.parents (by omega) parent).ifThen first enter pos).anchored
   | blockChild parent enter pos =>
     exact gap.missing ((gap.parents (by omega) parent).blockChild enter pos).anchored
   | terminalElse parent first stop pos =>

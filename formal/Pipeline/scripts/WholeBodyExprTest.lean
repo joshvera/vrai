@@ -451,6 +451,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``NameVisit.keep,
     ``NameVisit.blockCost, ``NameVisit.blockKeep, ``Anchored.blockChild,
     ``afterThenSlot,
+    ``Anchored.ifThen,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
