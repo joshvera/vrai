@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 503
+# F0019 expression induction, #440 checkpoint 504
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 504, one option call replay rule
+
+`optionCallRun` handles a replacement option hint for either Some
+spelling and retains the bare replay rule for ordinary names. The
+function branch of `installedCall` now uses the same rule that
+preserves alias lookup and constructor argument checking.
+The expression gate checks 1,475 reports. Twelve named obligations remain.
 
 ### Checkpoint 503, qualified alias cache at lookup entry
 

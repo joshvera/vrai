@@ -3714,6 +3714,39 @@ theorem optionLookup {p : _root_.Surface.Path} {elem result}
       simp only [StateT.run_bind,StateT.run_get,pure_bind] at pick ⊢
       split at pick <;> rename_i found <;> simp only [found,↓reduceIte] <;> exact pick
 
+/-- Once bare lookup succeeds, any option hint preserves that lookup.
+A singleton None or Some would have failed bare lookup, and the
+qualified branch uses the same alias evaluation under every option. -/
+theorem optionRehint {p : _root_.Surface.Path} {result}
+    (pick : (Check.resolveCtorAt d p none).run b = .ok (result,a)) (elem : Check.Ty) :
+    (Check.resolveCtorAt d p (some (.option elem))).run b = .ok (result,a) := by
+  cases d with
+  | zero => rw [Check.resolveCtorAt] at pick; contradiction
+  | succ d =>
+    have scope : (Check.scopedPath p).run b = .ok (Check.scopedPath.go b b.cur p.segments,b) := rfl
+    rw [Check.resolveCtorAt.eq_def] at pick ⊢
+    simp only [StateT.run_bind,scope,okBind,StateT.run_get,pure_bind] at pick ⊢
+    generalize Check.scopedPath.go b b.cur p.segments = pair at pick ⊢
+    obtain ⟨unit,xs⟩ := pair
+    match xs with
+    | [] | _::_::_::_ => exact pick
+    | [x] =>
+      dsimp only at pick
+      split at pick
+      · obtain ⟨_,_,bad,_⟩ := bindRun pick; contradiction
+      rename_i miss
+      have both := miss
+      simp only [Bool.or_eq_true,beq_iff_eq,not_or] at both
+      simp only [StateT.run_bind,BodyStmt.Guard.variantRun,okBind,BodyStmt.Guard.variants]
+      have skip : ([⟨"None",[]⟩,⟨"Some",[⟨"0",elem⟩]⟩] : List Check.Ctor).findIdx?
+          (·.name == x.text) = none := by
+        simp [List.findIdx?_eq_none_iff,Ne.symm both.1,Ne.symm both.2]
+      simp only [skip,miss]
+      exact pick
+    | [_,_] =>
+      simp only [StateT.run_bind,StateT.run_get,pure_bind] at pick ⊢
+      split at pick <;> rename_i found <;> simp only [found,↓reduceIte] <;> exact pick
+
 theorem optionCtorRun {p : _root_.Surface.Path} {elem t i}
     (pick : (Check.resolveCtorAt d p (some (.option elem))).run b = .ok (some (t,i),a))
     (other : t ≠ .option elem) :
@@ -4465,18 +4498,20 @@ theorem callPending {args src t}
     cases kind <;> try exact (depends rfl).elim
     case path => exact ⟨_,rfl⟩
 
-/-- Outside the two spellings of inferred Some, removing an option
-hint only changes dispatch when the chosen constructor returns that
-option. Other hits and misses resume at the identical checker state. -/
+/-- An option hint can be replaced by another option, or dropped
+outside the two spellings of inferred Some. Unless lookup returns
+the original hint, constructor hits and misses resume at the same state. -/
 theorem optionCallRun {p : _root_.Surface.Path} {sp args elem}
     (run : (Check.callExprAt (d+1) (.mk (.path p) sp) args (some (.option elem)) s).run b =
       .ok (v,z))
     (other : v.ty ≠ .option elem)
-    (ordinary : (Check.pathText p == "Some" || Check.pathText p == "Option::Some") = false) :
-    (Check.callExprAt (d+1) (.mk (.path p) sp) args none s).run b = .ok (v,z) := by
+    (target : Option Check.Ty)
+    (ordinary : target = none →
+      (Check.pathText p == "Some" || Check.pathText p == "Option::Some") = false) :
+    (Check.callExprAt (d+1) (.mk (.path p) sp) args (target.map Check.Ty.option) s).run b = .ok (v,z) := by
   rw [Check.callExprAt.eq_def] at run ⊢
   dsimp only [_root_.Surface.Expr.k] at run ⊢
-  simp only [ordinary,Bool.false_and,Bool.false_eq_true,↓reduceIte] at run ⊢
+  simp only [Bool.not_true,Bool.and_false,Bool.false_eq_true,↓reduceIte] at run ⊢
   refine replayBind run ?_
   intro unit u rest
   refine replayBind rest ?_
@@ -4488,27 +4523,41 @@ theorem optionCallRun {p : _root_.Surface.Path} {sp args elem}
   rename_i no
   rw [ite_eq_right no]
   split at main <;> try exact main
-  refine replayBind main ?_
-  intro key a hit
-  refine replayBind hit ?_
-  intro st c body
-  split at body
-  · rename_i absent
-    rw [ite_eq_left absent]
-    obtain ⟨res,next,pick,tail⟩ := BodyHistory.bindRun body
-    have diff : ∀ i, res ≠ some (.option elem,i) := by
-      rintro i rfl
-      dsimp only at tail
-      obtain ⟨_,_,_,rows⟩ := BodyHistory.bindRun tail
-      obtain ⟨_,_,_,note⟩ := BodyHistory.bindRun rows
-      obtain ⟨_,_,_,ret⟩ := BodyHistory.bindRun note
-      cases ret
-      exact other rfl
-    rw [StateT.run_bind,optionLookup pick diff,BodyHistory.okBind]
-    exact tail
-  · rename_i found
-    rw [ite_eq_right found]
-    exact body
+  split
+  case' h_2 =>
+    rename_i miss
+    have empty : target = none := by
+      cases target with
+      | none => rfl
+      | some => exact (miss _ rfl).elim
+    rw [ordinary empty]
+  all_goals
+    simp only [Bool.not_true,Bool.and_false,Bool.false_and,Bool.false_eq_true,↓reduceIte]
+    refine replayBind main ?_
+    intro key a hit
+    refine replayBind hit ?_
+    intro st c body
+    split at body
+    · rename_i absent
+      rw [ite_eq_left absent]
+      obtain ⟨res,next,pick,tail⟩ := BodyHistory.bindRun body
+      have diff : ∀ i, res ≠ some (.option elem,i) := by
+        rintro i rfl
+        dsimp only at tail
+        obtain ⟨_,_,_,rows⟩ := BodyHistory.bindRun tail
+        obtain ⟨_,_,_,note⟩ := BodyHistory.bindRun rows
+        obtain ⟨_,_,_,ret⟩ := BodyHistory.bindRun note
+        cases ret
+        exact other rfl
+      have replay : (Check.resolveCtorAt d p (target.map Check.Ty.option)).run c = .ok (res,next) := by
+        cases target with
+        | none => exact optionLookup pick diff
+        | some y => exact optionRehint (optionLookup pick diff) y
+      rw [StateT.run_bind,replay,BodyHistory.okBind]
+      exact tail
+    · rename_i found
+      rw [ite_eq_right found]
+      exact body
 
 theorem callShadow {args t}
     (run : (Check.exprBodyAt (d+1) (.mk (.call x args) s) (some t)).run b = .ok (v,z))
@@ -4533,40 +4582,7 @@ theorem callShadow {args t}
   | succ d =>
     cases test : (Check.pathText p == "Some" || Check.pathText p == "Option::Some") with
     | true => simpa using test
-    | false => exact (depends (run.trans (optionCallRun run other test).symm)).elim
-
-/-- Once bare lookup succeeds, any option hint preserves that lookup.
-A singleton None or Some would have failed bare lookup, and the
-qualified branch uses the same alias evaluation under every option. -/
-theorem optionRehint {p : _root_.Surface.Path} {result}
-    (pick : (Check.resolveCtorAt d p none).run b = .ok (result,a)) (elem : Check.Ty) :
-    (Check.resolveCtorAt d p (some (.option elem))).run b = .ok (result,a) := by
-  cases d with
-  | zero => rw [Check.resolveCtorAt] at pick; contradiction
-  | succ d =>
-    have scope : (Check.scopedPath p).run b = .ok (Check.scopedPath.go b b.cur p.segments,b) := rfl
-    rw [Check.resolveCtorAt.eq_def] at pick ⊢
-    simp only [StateT.run_bind,scope,okBind,StateT.run_get,pure_bind] at pick ⊢
-    generalize Check.scopedPath.go b b.cur p.segments = pair at pick ⊢
-    obtain ⟨unit,xs⟩ := pair
-    match xs with
-    | [] | _::_::_::_ => exact pick
-    | [x] =>
-      dsimp only at pick
-      split at pick
-      · obtain ⟨_,_,bad,_⟩ := bindRun pick; contradiction
-      rename_i miss
-      have both := miss
-      simp only [Bool.or_eq_true,beq_iff_eq,not_or] at both
-      simp only [StateT.run_bind,BodyStmt.Guard.variantRun,okBind,BodyStmt.Guard.variants]
-      have skip : ([⟨"None",[]⟩,⟨"Some",[⟨"0",elem⟩]⟩] : List Check.Ctor).findIdx?
-          (·.name == x.text) = none := by
-        simp [List.findIdx?_eq_none_iff,Ne.symm both.1,Ne.symm both.2]
-      simp only [skip,miss]
-      exact pick
-    | [_,_] =>
-      simp only [StateT.run_bind,StateT.run_get,pure_bind] at pick ⊢
-      split at pick <;> rename_i found <;> simp only [found,↓reduceIte] <;> exact pick
+    | false => exact (depends (run.trans (optionCallRun run other none (fun _ => test)).symm)).elim
 
 /-- A bare constructor lookup can change the state only by forcing
 a qualified alias whose exact entry was absent from the cache. -/
@@ -4650,6 +4666,13 @@ theorem installedCall {p : _root_.Surface.Path} {sp args elem}
     (Index.Good (Index.extent b) v.ty ∧ ∀ elem',
       (Check.callExprAt (d+1) (.mk (.path p) sp) args (some (.option elem')) s).run b =
         .ok (v,z)) := by
+  have replay (y : Check.Ty) :
+      (Check.callExprAt (d+1) (.mk (.path p) sp) args (some (.option y)) s).run b = .ok (v,z) := by
+    have other : v.ty ≠ .option elem := by
+      intro eq
+      rw [eq,Check.needsCoerce.eq_def,beq_self_eq_true] at need
+      contradiction
+    exact optionCallRun run other (some y) (by intro h; contradiction)
   rw [Check.callExprAt.eq_def] at run
   dsimp only [_root_.Surface.Expr.k] at run
   obtain ⟨_,_,unit,rest⟩ := bindRun run
@@ -4666,7 +4689,6 @@ theorem installedCall {p : _root_.Surface.Path} {sp args elem}
     · rw [h] at used; contradiction
     · have eq := List.mem_singleton.mp h
       rw [eq] at used; contradiction
-  rename_i no
   split at main <;> try contradiction
   all_goals try (rename_i eq; rw [eq] at name; simp at name)
   simp only [Bool.not_true,Bool.and_false,Bool.false_eq_true,↓reduceIte] at main
@@ -4694,30 +4716,19 @@ theorem installedCall {p : _root_.Surface.Path} {sp args elem}
     right
     rw [found] at body
     simp only [Bool.not_true,Bool.false_eq_true,↓reduceIte] at body
-    constructor
-    · obtain ⟨_,_,read,tail⟩ := bindRun body
-      cases read
-      split at tail <;> try contradiction
-      rename_i ps ret sig
-      obtain ⟨_,_,_,refs⟩ := bindRun tail
-      obtain ⟨_,_,_,note⟩ := bindRun refs
-      obtain ⟨_,_,_,out⟩ := bindRun note
-      obtain ⟨_,_,read,done⟩ := bindRun out
-      cases read
-      cases done
-      have known : Index.Good (Index.extent b) (ps,ret) := valid.callables key _ sig
-      exact Index.Good.second known
-    · intro elem'
-      rw [Check.callExprAt.eq_def]
-      dsimp only [_root_.Surface.Expr.k]
-      have unitRead : Check.unit.run b = .ok (b.units[b.cur]!,b) := rfl
-      rw [StateT.run_bind,unitRead,okBind,StateT.run_bind,scalar,okBind]
-      rw [ite_eq_right no]
-      split
-      all_goals try (rename_i eq; rw [eq] at name; simp at name)
-      simp only [Bool.not_true,Bool.and_false,Bool.false_eq_true,↓reduceIte,
-        StateT.run_bind,qual,okBind,StateT.run_get,pure_bind,found] at body ⊢
-      exact body
+    refine ⟨?_,replay⟩
+    obtain ⟨_,_,read,tail⟩ := bindRun body
+    cases read
+    split at tail <;> try contradiction
+    rename_i ps ret sig
+    obtain ⟨_,_,_,refs⟩ := bindRun tail
+    obtain ⟨_,_,_,note⟩ := bindRun refs
+    obtain ⟨_,_,_,out⟩ := bindRun note
+    obtain ⟨_,_,read,done⟩ := bindRun out
+    cases read
+    cases done
+    have known : Index.Good (Index.extent b) (ps,ret) := valid.callables key _ sig
+    exact Index.Good.second known
 
 /-- Remaining syntax in a hint-dependent right operand that still needs a
 conversion after its intrinsic check. -/
