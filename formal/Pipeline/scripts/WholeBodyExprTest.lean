@@ -1135,6 +1135,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ComponentReplay.range,
     ``ConstantRegion.unhinted,
     ``ComponentReplay.index,
+    ``SingleChild.expected,
+    ``SingleStep.tree,
     ``ComponentReplay.component,
     ``ComponentReplay.invert,
     ``ComponentReplay.minus,

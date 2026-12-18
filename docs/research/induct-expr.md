@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 452
+# F0019 expression induction, #440 checkpoint 453
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 453, bounded operand checks
+
+The existing tuple projection, Boolean inversion and computed negation
+rules now take `SingleChild`. This asks for the actual unhinted checker
+run at the original state and a smaller translation budget. The same
+rules cover the old constant trees through `SingleStep.tree`. Both
+routes share the immediate bit-vector and ordinary expected-type
+dispatch. The gate checks 1,400 reports. 12 obligations remain.
 
 ### Checkpoint 452, one fuel induction for destinations and values
 

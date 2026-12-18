@@ -1152,16 +1152,18 @@ theorem ConstantPairs.source {q : BodyLimits.ScanCx} (pairs : ConstantPairs q x)
 
 /-- A collection element is scanned at its expected type. The
 literal shortcut may succeed without enough fuel for a value scan. -/
-theorem ComponentReplay.expected {q : BodyLimits.ScanCx} {j mark depth}
-    (child : ComponentReplay q Φ Γ x) (run : (Check.exprAt d x w).run b = .ok (v,z))
-    (good : Index.Good (Index.extent b) w) (reg : ConstantRegion q b z x true)
-    (pairs : ConstantPairs q x) (layout : Front.lay q.st Front.layDepth v.ty = some τ)
-    (scan : BodyLimits.Failure.expected j q n x = .ok ()) :
+private theorem expectedFrom {q : BodyLimits.ScanCx} {j mark depth}
+    (run : (Check.exprAt d x w).run b = .ok (v,z))
+    (reg : ConstantRegion q b z x true)
+    (layout : Front.lay q.st Front.layDepth v.ty = some τ)
+    (scan : BodyLimits.Failure.expected j q n x = .ok ())
+    (child : ∀ {m}, n = m+1 → BodyLimits.Failure.visit j q m (.value x) = .ok () →
+      Ready m Φ Γ {q.toCx with met := mark, tempDepth := depth, locals := [], self := none} x τ) :
     ∃ t, trAt n Φ Γ {q.toCx with met := mark, tempDepth := depth, locals := [], self := none} τ x = .ok t := by
   cases imm : BodyLimits.Failure.immediate q x with
   | false =>
     obtain ⟨_,_,rfl,rfl,seen⟩ := BodyRecords.expectedValueStart scan imm
-    exact (child (mark := mark) (depth := depth) run good reg pairs layout seen).2
+    exact (child rfl seen).2
   | true =>
     cases n with
     | zero =>
@@ -1171,6 +1173,16 @@ theorem ComponentReplay.expected {q : BodyLimits.ScanCx} {j mark depth}
     | succ n =>
       obtain ⟨lit,fits⟩ := immediateBits scan imm (reg.resultLayout run layout)
       exact lit.argument fits
+
+theorem ComponentReplay.expected {q : BodyLimits.ScanCx} {j mark depth}
+    (child : ComponentReplay q Φ Γ x) (run : (Check.exprAt d x w).run b = .ok (v,z))
+    (good : Index.Good (Index.extent b) w) (reg : ConstantRegion q b z x true)
+    (pairs : ConstantPairs q x) (layout : Front.lay q.st Front.layDepth v.ty = some τ)
+    (scan : BodyLimits.Failure.expected j q n x = .ok ()) :
+    ∃ t, trAt n Φ Γ {q.toCx with met := mark, tempDepth := depth, locals := [], self := none} τ x = .ok t := by
+  apply expectedFrom run reg layout scan
+  intro m _ seen
+  exact child run good reg pairs layout seen
 
 /-- The duplicate-key guard translates the value with a fresh
 temporary. Its scan, checker state and column layout do not change. -/
@@ -1578,14 +1590,53 @@ theorem ComponentReplay.index {q : BodyLimits.ScanCx} {key}
         simp only [_root_.Surface.Expr.sp,hit]
         cases kind <;> simp [off,first,last,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
 
+/-- A checked single operand has the parent's input state, no hint,
+and three fewer checker levels. Translation uses the child's own
+layout, marker and strictly smaller allowance. -/
+def SingleChild (q : BodyLimits.ScanCx) (Φ : FnTyEnv) (Γ : TyEnv)
+    (x : SExpr) (d : Nat) (b : St) (n depth : Nat) : Prop :=
+  ∀ {i v z τ j m mark}, d = i+3 → m < n →
+    (Check.exprAt i x none).run b = .ok (v,z) →
+    ConstantRegion q b z x true → ConstantPairs q x →
+    Front.lay q.st Front.layDepth v.ty = some τ →
+    BodyLimits.Failure.visit j q m (.value x) = .ok () →
+    Ready m Φ Γ {q.toCx with met := mark, tempDepth := depth, locals := [], self := none} x τ
+
+theorem SingleChild.expected {q : BodyLimits.ScanCx} {j mark depth i}
+    (child : SingleChild q Φ Γ x d b n depth) (eq : d = i+3)
+    (run : (Check.exprAt i x none).run b = .ok (v,z))
+    (reg : ConstantRegion q b z x true) (pairs : ConstantPairs q x)
+    (layout : Front.lay q.st Front.layDepth v.ty = some τ)
+    (scan : BodyLimits.Failure.expected j q (valueBudget q n s) x = .ok ()) :
+    ∃ t, trAt (valueBudget q n s) Φ Γ
+      {q.toCx with met := mark, tempDepth := depth, locals := [], self := none} τ x = .ok t := by
+  apply expectedFrom run reg layout scan
+  intro m spent seen
+  exact child eq (by unfold valueBudget at spent; omega) run reg pairs layout seen
+
+def SingleStep (q : BodyLimits.ScanCx) (Φ : FnTyEnv) (Γ : TyEnv) (x parent : SExpr) : Prop :=
+  ∀ {d b w v z τ j n mark depth}, (Check.exprAt d parent w).run b = .ok (v,z) →
+    Index.Good (Index.extent b) w → ConstantRegion q b z parent true → ConstantPairs q parent →
+    Front.lay q.st Front.layDepth v.ty = some τ →
+    BodyLimits.Failure.visit j q n (.value parent) = .ok () →
+    SingleChild q Φ Γ x d b n depth →
+    Ready n Φ Γ {q.toCx with met := mark, tempDepth := depth, locals := [], self := none} parent τ
+
+theorem SingleStep.tree {q : BodyLimits.ScanCx} {parent}
+    (step : SingleStep q Φ Γ x parent) (child : ComponentReplay q Φ Γ x) :
+    ComponentReplay q Φ Γ parent := by
+  intro d b w v z τ j n mark depth run good reg pairs layout scan
+  apply step run good reg pairs layout scan
+  intro i a u σ k m next _ _ check region inner ty seen
+  exact child check Index.Good.none region inner ty seen
+
 /-- The base has no checker hint, but translation projects from a
 product at the recorded tuple layout. Keep the source component
 index even when a singleton tuple erases to its only field. -/
-theorem ComponentReplay.component {q : BodyLimits.ScanCx} {idx pos}
-    (child : ComponentReplay q Φ Γ x) :
-    ComponentReplay q Φ Γ (.mk (.component x idx pos) s) := by
-  intro d b w v z τ j n mark depth run _ reg pairs layout scan
-  obtain ⟨i,raw,mid,_,trace⟩ := traceExpr run
+theorem ComponentReplay.component {q : BodyLimits.ScanCx} {idx pos} :
+    SingleStep q Φ Γ x (.mk (.component x idx pos) s) := by
+  intro d b w v z τ j n mark depth run _ reg pairs layout scan child
+  obtain ⟨i,raw,mid,levels,trace⟩ := traceExpr run
   have body := trace.body
   cases i with
   | zero => rw [Check.exprBodyAt] at body; contradiction
@@ -1606,7 +1657,7 @@ theorem ComponentReplay.component {q : BodyLimits.ScanCx} {idx pos}
       let cx := {q.toCx with met := next, tempDepth := depth, locals := [], self := none}
       obtain ⟨ts,σ,rfl,mapped,atIndex,field⟩ := projectionLayout (c := cx) baseLayout item
       cases Option.some.inj (field.symm.trans (trace.intrinsicLayout.trans layout))
-      obtain ⟨t,term⟩ := child.expected (mark := next) (depth := depth) check Index.Good.none region
+      obtain ⟨t,term⟩ := child.expected (mark := next) levels check region
         (pairs.single .component) (ty.symm ▸ baseLayout) seen
       have translated := Fuel.atType enough term
       change trAt k Φ Γ cx (Front.tupTy ts) x = _ at translated
@@ -1626,9 +1677,9 @@ theorem ComponentReplay.component {q : BodyLimits.ScanCx} {idx pos}
 /-- A negated Boolean may come from a projection or an index.
 Use the scanner's exclusion of bitwise negation and the actual
 unhinted check, without requiring a Boolean operator chain. -/
-theorem ComponentReplay.invert {q : BodyLimits.ScanCx} (child : ComponentReplay q Φ Γ x) :
-    ComponentReplay q Φ Γ (.mk (.unary .not x) s) := by
-  intro d b w v z τ j n mark depth run good reg pairs layout scan
+theorem ComponentReplay.invert {q : BodyLimits.ScanCx} :
+    SingleStep q Φ Γ x (.mk (.unary .not x) s) := by
+  intro d b w v z τ j n mark depth run good reg pairs layout scan child
   cases j with
   | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
   | succ j =>
@@ -1640,7 +1691,7 @@ theorem ComponentReplay.invert {q : BodyLimits.ScanCx} (child : ComponentReplay 
       simp [valueBudget,BodyLimits.Failure.charge,plain] at cost
       omega
     subst n
-    obtain ⟨i,_,_,_,trace⟩ := traceExpr run
+    obtain ⟨i,_,_,levels,trace⟩ := traceExpr run
     have body := trace.body
     cases i with
     | zero => rw [Check.exprBodyAt] at body; contradiction
@@ -1649,18 +1700,17 @@ theorem ComponentReplay.invert {q : BodyLimits.ScanCx} (child : ComponentReplay 
       obtain ⟨arg,checked⟩ := form.visit (by intro _ eq; cases eq) body
       have region := (reg.body trace).single form
       have ty := Option.some.inj ((region.unhinted checked).symm.trans hit)
-      obtain ⟨_,term⟩ := (child (mark := mark) (depth := depth) checked Index.Good.none
+      obtain ⟨_,term⟩ := (child (mark := mark) levels (by omega) checked
         region (pairs.single form) (τ := .bool) (by rw [ty]; rfl) seen).2
       exact readyOfValue (by simp [_root_.Surface.Expr.k]) ⟨_,negation plain term⟩
 
 /-- Computed negatives take the expected-type edge. The translator
 folds the two literal forms without following that edge. -/
 theorem ComponentReplay.minus {q : BodyLimits.ScanCx}
-    (ordinary : ∀ i, x.k ≠ .int i) (unsuffixed : ∀ raw, x.k ≠ .bitVec raw)
-    (child : ComponentReplay q Φ Γ x) :
-    ComponentReplay q Φ Γ (.mk (.unary .neg x) s) := by
-  intro d b w v z τ j n mark depth run _ reg pairs layout scan
-  obtain ⟨i,raw,mid,_,trace⟩ := traceExpr run
+    (ordinary : ∀ i, x.k ≠ .int i) (unsuffixed : ∀ raw, x.k ≠ .bitVec raw) :
+    SingleStep q Φ Γ x (.mk (.unary .neg x) s) := by
+  intro d b w v z τ j n mark depth run _ reg pairs layout scan child
+  obtain ⟨i,raw,mid,levels,trace⟩ := traceExpr run
   have body := trace.body
   cases i with
   | zero => rw [Check.exprBodyAt] at body; contradiction
@@ -1686,7 +1736,7 @@ theorem ComponentReplay.minus {q : BodyLimits.ScanCx}
       apply ConstantSource.value (pairs.source reg run) read scan
       intro k next enough skip
       let cx := {q.toCx with met := next, tempDepth := depth, locals := [], self := none}
-      obtain ⟨_,term⟩ := child.expected (mark := next) (depth := depth) checked Index.Good.none
+      obtain ⟨_,term⟩ := child.expected (mark := next) levels checked
         ((reg.body trace).single form) (pairs.single form) lay seen
       have translated := Fuel.atType enough term
       change trAt k Φ Γ cx τ x = _ at translated
@@ -2170,8 +2220,8 @@ theorem ConstantTree.replay {q key item} (tree : ConstantTree x) :
   induction tree generalizing Γ with
   | range _ _ left right => exact ComponentReplay.range left right
   | index _ _ base key => exact ComponentReplay.index base key
-  | component _ base => exact ComponentReplay.component base
-  | invert _ child => exact ComponentReplay.invert child
+  | component _ base => exact SingleStep.tree ComponentReplay.component base
+  | invert _ child => exact SingleStep.tree ComponentReplay.invert child
   | @minus e sp _ child =>
     by_cases literal : ∃ i, e.k = .int i
     · obtain ⟨k,p⟩ := e
@@ -2183,7 +2233,7 @@ theorem ConstantTree.replay {q key item} (tree : ConstantTree x) :
       obtain ⟨_,eq⟩ := suffix
       cases eq
       exact ComponentReplay.number .minusSuffix
-    exact ComponentReplay.minus (not_exists.mp literal) (not_exists.mp suffix) child
+    exact SingleStep.tree (ComponentReplay.minus (not_exists.mp literal) (not_exists.mp suffix)) child
   | block _ child => exact ComponentReplay.emptyBlock child
   | map _ ih => exact ComponentReplay.map (fun e mem Δ => ih e mem (Γ := Δ))
   | tuple _ ih => exact ComponentReplay.tuple (fun e mem => ih e mem)
