@@ -602,6 +602,48 @@ def NumberReplay (q : BodyLimits.ScanCx) (key : String) (item : Check.ConstDef)
     BodyLimits.Failure.visit j home n (.value e) = .ok () → n ≤ m →
     Ready m Φ Γ (BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit) e τ
 
+theorem ConstantPairs.numericConversion {q : BodyLimits.ScanCx}
+    (pairs : ConstantPairs q x) (site : BodyLimits.site q x.sp = .ok ())
+    (dispatch : q.wantAtRec q.unit x.sp = none ∨ ∃ src t, q.tyAtRec q.unit x.sp = some src ∧
+      scalar src = some t ∧ Front.lay q.st Front.layDepth t = some τ) :
+    ∀ dst, q.wantAtRec q.unit x.sp = some dst →
+      dst = .nat ∧ τ = .int ∧ ∃ src, q.tyAtRec q.unit x.sp = some src := by
+  intro dst want
+  rcases dispatch with plain | ⟨src,t,hit,ty,layout⟩
+  · cases plain.symm.trans want
+  have pair := pairs (y := x) (fun i => costRoot i _) site hit want
+  obtain rfl := scalarConversion ty pair
+  have lay := (compatibleLayout pair.compatible).symm.trans ((scalarLayout ty _).trans layout)
+  exact ⟨rfl,(Option.some.inj (show some Ty.int = some τ from lay)).symm,_,hit⟩
+
+theorem NumberReplay.sub {q key item l r}
+    (numeric : NumericChecks l) (il : NumberReplay q key item Φ Γ l)
+    (ir : NumberReplay q key item Φ Γ r) :
+    NumberReplay q key item Φ Γ (.mk (.binary .sub l r) s) := by
+  intro τ j n m mark step pairs _ scan room
+  cases j with
+  | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
+  | succ j =>
+    let home := BodyLayout.PathVisit.home q key item
+    obtain ⟨dispatch,form,left,right,read⟩ := step.subtraction numeric
+    obtain ⟨k,rfl,ls,rs⟩ := subtractionScan scan
+    obtain ⟨lp,rp⟩ := pairs.split .binary
+    refine constantArithmeticValue (k := k) room
+      (pairs.numericConversion (BodyLimits.Failure.valueSite scan).1 dispatch) ?_
+    intro next fuel le
+    let cx := BodyStmt.Picks.constantCx {q.toCx with met := next} key item.valueUnit
+    obtain ⟨_,rhs⟩ := right.argument (Φ := Φ) (Γ := Γ) (c := cx) (m := fuel) rs
+      (fun regular seen => ir right rp regular seen le)
+    refine subtractionAt (c := cx) form left.width read (comparisonWidth home l r) ?_ rhs
+    cases flag : BodyLayout.ValueOperands.bits home l r with
+    | false =>
+      rw [flag] at ls
+      exact (il (mark := next) left lp (left.regularLeft flag) ls (Nat.succ_le_succ le)).1
+    | true =>
+      rw [flag] at ls
+      exact left.argument (Φ := Φ) (Γ := Γ) (c := cx) (m := fuel) ls
+        (fun regular seen => il left lp regular seen le)
+
 theorem NumberReplay.binary {q key item op l r}
     (kind : Arithmetic op) (il : NumberReplay q key item Φ Γ l)
     (ir : NumberReplay q key item Φ Γ r) : NumberReplay q key item Φ Γ (.mk (.binary op l r) s) := by
@@ -613,14 +655,8 @@ theorem NumberReplay.binary {q key item op l r}
     obtain ⟨k,rfl,ls,rs⟩ := ConstantNumber.scan kind scan
     obtain ⟨lp,rp⟩ := pairs.split .binary
     refine constantArithmeticValue (k := k) room ?_ ?_
-    · intro dst want
-      rcases dispatch with plain | ⟨src,hit,ty⟩
-      · cases plain.symm.trans want
-      have pair := pairs (y := .mk (.binary op l r) s) (fun i => costRoot i _)
-        (BodyLimits.Failure.valueSite scan).1 hit want
-      obtain rfl := scalarConversion ty pair
-      have lay := (compatibleLayout pair.compatible).symm.trans ((scalarLayout ty _).trans layout)
-      exact ⟨rfl,(Option.some.inj (show some Ty.int = some τ from lay)).symm,_,hit⟩
+    · apply pairs.numericConversion (BodyLimits.Failure.valueSite scan).1
+      exact dispatch.imp_right fun ⟨src,hit,ty⟩ => ⟨src,t,hit,ty,layout⟩
     · intro next fuel le
       let cx := BodyStmt.Picks.constantCx {q.toCx with met := next} key item.valueUnit
       obtain ⟨_,lhs⟩ := left.argument (Φ := Φ) (Γ := Γ) (c := cx) (m := fuel) ls
@@ -676,7 +712,7 @@ theorem ConstantArithmeticChain.compare {q key item op l r j mark}
     obtain ⟨_,rt⟩ := right.argument (Φ := Φ) (Γ := Γ) (c := cx) (m := k) rs
       (fun regular seen => rhs.replay right rp regular seen (Nat.le_refl _))
     apply readyOfValue (by simp [_root_.Surface.Expr.k])
-    have width := comparisonWidth rl rr
+    have width := comparisonWidth home l r
     refine NumericComparison.term (cx := cx) kind plain source lay rl rr width ?_ rt
     cases flag : comparisonExpected op (BodyLayout.ValueOperands.bits home l r) with
     | false =>

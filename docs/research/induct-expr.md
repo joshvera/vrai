@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 362
+# F0019 expression induction, #440 checkpoint 363
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 363, subtraction budgets and translation
+
+`NumberReplay.sub` uses the inferred-left scan. An integer left
+value gets the extra unit, while a fixed-width operand can use the
+immediate expected-type path. `comparisonWidth` now proves the
+scanner and translator agree even without a slot at the left span.
+Ordinary arithmetic and subtraction share the proof of the recorded
+Nat conversion. The syntax induction still needs the subtraction case.
 
 ### Checkpoint 362, recover subtraction operands and layouts
 

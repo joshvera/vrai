@@ -572,13 +572,53 @@ theorem NumericComparison.scan (kind : NumericComparison op)
   rw [budget] at left right
   exact ⟨k,by simp [charge,plain] at budget; omega,left,right⟩
 
-theorem comparisonWidth {σ : Ty} (left : RecordedLayout q l.sp σ)
-    (right : RecordedLayout q r.sp σ) :
+/-- Subtraction infers its left operand unless either side carries
+a bit-vector width. The scan still pays the outer conversion charge. -/
+theorem subtractionScan
+    (passed : visit (j+1) q n (.value (.mk (.binary .sub l r) s)) = .ok ()) :
+    ∃ k, n = charge q s + (k+3) ∧
+      (input q (bits q l r) (k+1) l).run j = .ok () ∧ expected j q (k+1) r = .ok () := by
+  obtain ⟨pos,left,right⟩ := BodyStmt.Binary.inferredScan (.inr (.inl rfl)) passed
+  obtain ⟨k,budget⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt pos)
+  rw [budget] at left right
+  exact ⟨k,by omega,left,right⟩
+
+theorem subtractionAt {fixed : Bool} {k} {u : Tm Φ Γ τ}
+    (form : TypedOp.Form .sub τ)
+    (left : RecordedLayout c l.sp τ ∨ bvAt c l.sp = none)
+    (right : RecordedLayout c r.sp τ)
+    (width : fixed = (bvAt c l.sp <|> bvAt c r.sp).isSome)
+    (lhs : ComparisonArgument fixed (k+1) Φ Γ c l τ)
+    (rhs : trAt (k+1) Φ Γ c τ r = .ok u) :
+    ∃ a, trBinary (k+2) Φ Γ c .sub l r = .ok ⟨τ,a⟩ := by
+  subst fixed
+  have dispatch : (bvAt c l.sp <|> bvAt c r.sp) =
+      (match (generalizing := false) τ with | .bv sign width => some (sign,width) | _ => none) := by
+    unfold RecordedLayout at left right
+    rcases left with hit | skip
+    · rw [bvAt,bvAt,hit,right]; cases τ <;> rfl
+    · rw [skip,bvAt,right]; cases τ <;> rfl
+  rw [dispatch] at lhs
+  cases form
+  all_goals
+    simp only [ComparisonArgument,Option.isSome,Bool.false_eq_true,↓reduceIte] at lhs
+    obtain ⟨_,value⟩ := lhs
+    rw [trBinary]
+    simp [dispatch,value,rhs,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,Pure.pure,Except.pure]
+
+theorem comparisonWidth (q : ScanCx) (l r : SExpr) :
     bits q l r = (bvAt q l.sp <|> bvAt q r.sp).isSome := by
-  unfold RecordedLayout at left right
-  unfold bits BodyLimits.typed bvAt
-  simp only [List.any_cons,left,right]
-  cases σ <;> rfl
+  have one (x : SExpr) :
+      ((BodyLimits.typed q x.sp >>= Front.lay q.st Front.layDepth) matches some (.bv ..)) =
+        (bvAt q x.sp).isSome := by
+    unfold BodyLimits.typed bvAt
+    cases q.tyAtRec q.unit x.sp >>= Front.lay q.st Front.layDepth with
+    | none => rfl
+    | some u => cases u <;> rfl
+  simp only [bits,List.any_cons,List.any_nil,Bool.or_false]
+  rw [← show ((bvAt q l.sp).isSome || (bvAt q r.sp).isSome) =
+    (bvAt q l.sp <|> bvAt q r.sp).isSome by cases bvAt q l.sp <;> rfl,← one,← one]
+  rfl
 
 /-- A left value scan is possible only when neither operand supplies
 a bit-vector width. In particular the source is not an immediate
@@ -596,5 +636,14 @@ theorem comparisonRegular
     rw [hit] at read
     obtain ⟨_,_,rfl⟩ := bitsLayout read rfl
     contradiction
+
+theorem ConstantNumber.regularLeft (step : ConstantNumber q l τ)
+    (value : bits q l r = false) : immediate q l = false := by
+  cases step with
+  | actual _ _ _ read => exact comparisonRegular (op := .eq) read value
+  | flattened | subtracted =>
+    unfold immediate
+    simp only [_root_.Surface.Expr.k]
+    split <;> first | rfl | contradiction
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
