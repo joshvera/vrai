@@ -58,8 +58,23 @@ inductive Paired : ExprKind → Prop where
   | logic (op : BodyExpr.Logical o) : Paired (.binary o l r)
   | direct (ordinary : Operand.Direct o l) : Paired (.binary o l r)
   | chain (kind : Operand.Chain.Typed o) : Paired (.binary o l r)
+  | arithmetic (kind : BodyExpr.Arithmetic o) (same : BodyExpr.sameLeft o l = true) :
+      Paired (.binary o l r)
   | index : Paired (.index l r)
   | range : Paired (.range l r closed)
+
+theorem Paired.binary {op l r} (other : op ≠ .in_) : Paired (.binary op l r) := by
+  have arith : ∀ o, BodyExpr.Arithmetic o → Paired (.binary o l r) := by
+    intro o kind
+    by_cases same : BodyExpr.sameLeft o l = true
+    · exact .arithmetic kind same
+    · cases kind <;> exact .direct (Bool.eq_false_iff.mpr same)
+  cases op with
+  | in_ => contradiction
+  | implies | and | or => exact .logic (by simp [BodyExpr.Logical])
+  | add | mul | div | rem => exact arith _ (by constructor)
+  | sub | union | intersect | concat => exact .chain (by constructor)
+  | eq | ne | lt | le | gt | ge | xor | shl | shr => exact .direct trivial
 
 theorem paired {kind sp} (ok : ValueRecording c (.mk kind sp)) (form : Paired kind)
     (path : ChildPath i (.job c n (.value (.mk kind sp))) j leaf)
@@ -67,6 +82,7 @@ theorem paired {kind sp} (ok : ValueRecording c (.mk kind sp)) (form : Paired ki
     ∃ k f y, k < i ∧ ValueRecording c y ∧ ChildPath k (.job c f (.value y)) j leaf := by
   cases form with
   | logic logic => exact ok.logical logic path gap
+  | arithmetic kind same => exact ok.arithmetic kind same path gap
   | chain kind => exact Operand.Chain.throughChain kind ok path gap
   | direct ordinary =>
     obtain ⟨left,right⟩ := ok.binary ordinary

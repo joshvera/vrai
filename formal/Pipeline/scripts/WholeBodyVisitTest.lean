@@ -1370,10 +1370,13 @@ theorem laterSeed {xs : List Arm} {b z u : Check.St} {order : List Nat}
       unless site == span do
         throw <| IO.userError "scanner reported the wrong chain operand"
   check .int .sub none
+  for op in [BinaryOp.add,.mul,.div,.rem] do
+    check .int op none
+    check (.bv false 8) op none
   for (op,t) in [(.union,Check.Ty.set .bool),(.intersect,.set .bool),(.concat,.seq .bool)] do
     check t op none
     check t op (some t)
-  IO.println "Checked flattened typed chains and missing operand resolutions"
+  IO.println "Checked flattened typed and arithmetic chains and missing operand resolutions"
 
 end Bindings
 
@@ -1427,7 +1430,8 @@ end Bindings
     ``Operand.interval, ``Operand.Pair.chain, ``Operand.Pair.left, ``Operand.Pair.right,
     ``Operand.wrap, ``Operand.Region.body, ``Operand.Region.split, ``Operand.Region.checked,
     ``Operand.clear, ``Operand.edgeOf, ``Operand.twoStep, ``Operand.expected, ``Operand.binaryStep, ``Operand.intervalSpine,
-    ``Operand.throughSpine, ``ValueRecording.logical,
+    ``Operand.logicalVisits, ``Operand.arithmeticVisits, ``Operand.throughSpine,
+    ``ValueRecording.logical, ``ValueRecording.arithmetic, ``ValueRecording.Paired.binary,
     ``Operand.Region.reverse, ``Operand.Region.afterContext, ``Operand.Region.before,
     ``Operand.Region.rightFirst, ``Operand.Region.sibling, ``Operand.Region.pair,
     ``Operand.Region.kept, ``Operand.Region.defaultPair, ``Operand.Region.direct,
