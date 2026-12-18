@@ -1,7 +1,7 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyConstantRows
-import Pipeline.Surface.Tr.Whole.Records.BodyReplayDescent
+import Pipeline.Surface.Tr.Whole.Records.BodyRecursiveSite
 
 /-! F0019, #440. Check the first failure in a selected root before
 assuming that the remaining body translates. -/
@@ -3810,6 +3810,9 @@ end Bindings
     ``Choices.Trace.arm,
     ``Choices.Trace.pick,
     ``Choices.missing,
+    ``ValueFrontier.site,
+    ``VisitStart.descend,
+    ``Pending.localize,
     ``Conditions.schedule, ``Conditions.countCost, ``Conditions.countPositive,
     ``Conditions.countRoom, ``Conditions.Chain.cost, ``Conditions.Visits.progress,
     ``Conditions.Visits.indices, ``Conditions.Visits.safe, ``Conditions.Visits.select,
