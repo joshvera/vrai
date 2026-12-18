@@ -1626,6 +1626,14 @@ Reading that tag back at the path span is a separate obligation.
 final struct row. The construction control now consumes that row and the
 supplied local shorthands. It no longer assumes a failed constructor lookup.
 
+## Checkpoint 101
+
+`ScanCases.translate` now handles direct struct rows for any base.
+The remaining `rows` obligation rules out a final struct declaration
+whose supplied fields are all written or use the supported local reads.
+The written update rule still works without a declaration premise.
+The control checks an arbitrary optional base and mixed entries.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

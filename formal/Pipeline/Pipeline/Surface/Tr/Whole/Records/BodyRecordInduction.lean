@@ -568,12 +568,12 @@ theorem Visit.registeredNames {name key}
 /-- The final row identifies an ordinary struct, even for an inferred
 or cached instance. No negative constructor lookup is required. -/
 theorem Visit.recordInputs {name}
-    (here : Visit rs (d+2) b (.mk (.struct p args gs none) s) w raw mid result after fuel Γ c τ)
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs)
     (plain : c.wantAtRec c.unit s = none)
     (ty : raw.ty = .def_ id) (decl : c.st.types[id]? = some ⟨name,.struct fs⟩)
     (direct : DirectRow b fs gs) :
-    StructInputs d n Φ Γ c τ b p args gs none s w raw mid := by
+    StructInputs d n Φ Γ c τ b p args gs base s w raw mid := by
   constructor
   · intro a j fields m tag _ row rows finish _ _ _ bad
     rw [tag] at ty
@@ -583,7 +583,8 @@ theorem Visit.recordInputs {name}
     rw [decl] at same
     cases same
     exact (bad direct).elim
-  · intro a t i u cs m _ tag start ctor ctors rows _ _ note
+  · intro a t i u cs m noBase tag start ctor ctors rows _ _ note
+    subst base
     have lookup := here.namedPayload selected start ctor ctors rows note
     rw [tag] at ty
     cases ty
@@ -623,6 +624,12 @@ theorem Visit.explicitUpdate {spread : SExpr}
   intro _ _ _ _ _ _ x _ found
   exact (written x (List.mem_of_find?_eq_some found)).elim
 
+/-- The visit and final declaration determine whether the local and
+written field rules cover the entire row, including inherited fields. -/
+def DirectStruct (b : St) (c : Cx) (r : V) (gs : Entries) : Prop :=
+  ∃ id name fs, r.ty = .def_ id ∧ c.st.types[id]? = some ⟨name,.struct fs⟩ ∧
+    DirectRow b fs gs
+
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where
@@ -638,7 +645,8 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
     Visit rs (d+2) b (.mk (.struct p args gs base) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s)) →
     c.wantAtRec c.unit s = none → SmallerValues rs Φ Γ c (d+1) →
-    (base = none ∨ ¬ AllExplicit gs) → StructInputs d n Φ Γ c τ b p args gs base s w r m
+    ¬ DirectStruct b c r gs → (base = none ∨ ¬ AllExplicit gs) →
+    StructInputs d n Φ Γ c τ b p args gs base s w r m
   derived : ∀ {Γ c d b e field s w r m v z f τ depth n id key σ},
     Visit rs (d+1) b (.mk (.field e field) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.field e field) s)) → c.wantAtRec c.unit s = none →
@@ -679,7 +687,7 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
   case path =>
     exact scannedPath selected visit test plain fun unseen reads =>
       laws.other visit room test plain ⟨unseen,reads⟩ go
-  case struct p args gs base =>
+  case struct path args gs base =>
     cases j with
     | zero =>
       rw [Check.exprBodyAt.eq_def] at checked
@@ -687,15 +695,19 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
       rw [Check.structExprAt] at checked
       contradiction
     | succ d =>
+      by_cases direct : DirectStruct a c p gs
+      · obtain ⟨_,_,_,ty,decl,fields⟩ := direct
+        exact scannedStruct visit selected plain room test go
+          (visit.recordInputs selected plain ty decl fields)
       cases base with
       | none =>
         exact scannedStruct visit selected plain room test go
-          (laws.rows visit room test plain go (.inl rfl))
+          (laws.rows visit room test plain go direct (.inl rfl))
       | some spread =>
         by_cases written : AllExplicit gs
         · exact visit.explicitUpdate selected plain room test go written
         · exact scannedStruct visit selected plain room test go
-            (laws.rows visit room test plain go (.inr written))
+            (laws.rows visit room test plain go direct (.inr written))
   case field =>
     refine scannedField selected visit room test plain ?_ ?_
     · intro run

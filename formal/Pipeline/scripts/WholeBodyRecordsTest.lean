@@ -1126,21 +1126,21 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   exact ⟨⟨rfl,_,[],id,name,_,rfl,record,.inl ⟨_,path,self,owner⟩,by simp⟩,by rw [regular]; rfl⟩
 
 -- The final struct row excludes the named constructor fallback,
--- even when instantiation changes the checker state.
+-- for both construction and update after generic instantiation.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
-    {d depth n fuel : Nat} {raw result : Check.V} {p args s w gs id name fs}
+    {d depth n fuel : Nat} {raw result : Check.V} {p args s w gs base id name fs}
     (selected : BodyLimits.roots st = .ok rs)
-    (here : Visit rs (d+2) b (.mk (.struct p args gs none) s)
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s)
       w raw mid result after fuel Γ c τ)
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
-      (.value (.mk (.struct p args gs none) s)))
+      (.value (.mk (.struct p args gs base) s)))
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
     (ty : raw.ty = .def_ id) (decl : c.st.types[id]? = some ⟨name,.struct fs⟩)
     (locals : ∀ {f : Check.Field} {x}, f ∈ fs →
       gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
-    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs none) s) τ :=
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ :=
   scannedStruct here selected plain fits scan smaller
     (here.recordInputs selected plain ty decl (.inr locals))
 
