@@ -1,5 +1,19 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 173, remove the collection depth cutoff
+
+`mapInsideAtVisit` and `setInsideAtVisit` now use the committed
+exit at arbitrary depth. This retires the private statement-only
+descent and its three unused suffix cases. Both literal translators
+now request children only under `NeedsTranslation`. The depth
+alternative in `NeedsChildren` is gone.
+
+The gate checks a set inside a map entry and a map at either a
+prechecked or fresh set index, all without a statement restriction.
+`nestedReachedMap` uses the public map translator. A recorded
+child destination and a receiver still require translation.
+The focused audit verified 683 reports and 53 output checks.
+
 ## Checkpoint 172, prove collection exits preserve the entire checker state
 
 `setNoCoerce` and `mapNoCoerce` expose the equality established by

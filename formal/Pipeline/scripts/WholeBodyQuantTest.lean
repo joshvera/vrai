@@ -404,7 +404,6 @@ theorem setEntryElementWrite {st b mid z : Check.St} {rs : BodyLimits.RequestRoo
     {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {τ : Ty}
     (here : BodyExpr.ExprReached rs (d+5) b
       (.mk (.map (pre ++ (key,.mk (.set xs) inner)::rest)) sp) w raw mid v z n Φ Γ c τ)
-    (depth : d+7 = checkDepth-2 ∨ d+7 = checkDepth-1)
     (hit : xs[i]? = some x) :
     ∃ a target q post, (Check.exprAt d x target).run a = .ok (q,post) ∧
       BodyStmt.TypeWrite.Survives c post x.sp := by
@@ -414,8 +413,7 @@ theorem setEntryElementWrite {st b mid z : Check.St} {rs : BodyLimits.RequestRoo
   have eq : j = d+2 := by omega
   subst j
   obtain ⟨_,_,_,_,read,inside⟩ := indexedSetWrite visit hit
-  have shallow : ¬ PendingWrite (d+7) := by unfold PendingWrite; omega
-  exact ⟨_,_,_,_,read,mapInsideAtVisit here shallow
+  exact ⟨_,_,_,_,read,mapInsideAtVisit here
     (mapEntryInside false here.toTrace prior left right last inside)⟩
 
 /-- A map checked at any set index preserves each key write, even
@@ -425,7 +423,6 @@ theorem mapInSetWrite {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
     {sp inner : Span} {raw v : Check.V} {w : Option Check.Ty}
     {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {τ : Ty}
     (here : BodyExpr.ExprReached rs (d+5) b (.mk (.set xs) sp) w raw mid v z n Φ Γ c τ)
-    (depth : d+7 = checkDepth-2 ∨ d+7 = checkDepth-1)
     (hit : xs[i]? = some (.mk (.map (pre ++ (key,value)::rest)) inner)) :
     ∃ a target q post, (Check.exprAt d key target).run a = .ok (q,post) ∧
       BodyStmt.TypeWrite.Survives c post key.sp := by
@@ -440,19 +437,18 @@ theorem mapInSetWrite {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
     obtain ⟨_,_,_,_,_,_,prior,left,right,last⟩ := pairVisit pre rest loop
     exact ⟨_,_,_,_,left,mapEntryInside true visit prior left right last (.here left)⟩
   have items : xs ≠ [] := by rintro rfl; contradiction
-  have shallow : ¬ PendingWrite (d+7) := by unfold PendingWrite; omega
   obtain ⟨_,_,run,_⟩ := nonemptySetRun items here.body
   obtain ⟨_,_,_,init,loop,_⟩ := setLoopRun run
   obtain ⟨_,_,_,_,_,_,order,_,prior,check,last⟩ := elementVisit hit init loop
   cases check with
   | reused pivot skip find read =>
     obtain ⟨_,_,_,_,call,site⟩ := innerWrite read
-    exact ⟨_,_,_,_,call,setInsideAtVisit here shallow
+    exact ⟨_,_,_,_,call,setInsideAtVisit here
       (setDescendantInside here.toTrace hit init loop order prior
         (.reused pivot skip find ⟨read,site⟩) last)⟩
   | fresh diff read =>
     obtain ⟨_,_,_,_,call,site⟩ := innerWrite read
-    exact ⟨_,_,_,_,call,setInsideAtVisit here shallow
+    exact ⟨_,_,_,_,call,setInsideAtVisit here
       (setDescendantInside here.toTrace hit init loop order prior
         (.fresh diff ⟨read,site⟩) last)⟩
 
@@ -462,23 +458,20 @@ theorem nestedMapWrites {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st
     {d n : Nat} {pairs : List (SExpr × SExpr)} {sp : Span}
     {raw v : Check.V} {w : Option Check.Ty} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {τ : Ty}
     (here : BodyExpr.ExprReached rs (d+1) b (.mk (.map pairs) sp) w raw mid v z n Φ Γ c τ)
-    (depth : d+3 = checkDepth-2 ∨ d+3 = checkDepth-1)
     (tree : LiteralTree (fun _ => True) (.mk (.map pairs) sp)) :
     LiteralTree (fun site => ∃ post, BodyStmt.TypeWrite.Survives c post site) (.mk (.map pairs) sp) := by
   obtain ⟨_,_,_,run⟩ := here.continuation
-  have shallow : ¬ PendingWrite (d+3) := by unfold PendingWrite; omega
-  exact tree.observe run fun child _ => ⟨_,mapInsideAtVisit here shallow child⟩
+  exact tree.observe run fun child _ => ⟨_,mapInsideAtVisit here child⟩
 
 /-- This singleton map starts with an empty accumulator, so its only
 entry takes the direct branch. The reached map supplies the set's
 saved type and the element writes needed for integer scans. -/
-theorem nestedStatementMap {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
+theorem nestedReachedMap {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
     {d l n : Nat} {xs : List SExpr} {q : Bool} {sp key inner : Span}
     {raw v : Check.V} {w : Option Check.Ty}
     {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {τ : Ty}
     (here : BodyExpr.ExprReached rs (d+1) b
       (.mk (.map [(.mk (.bool q) key,.mk (.set xs) inner)]) sp) w raw mid v z (n+1) Φ Γ c τ)
-    (depth : d+3 = checkDepth-2 ∨ d+3 = checkDepth-1)
     (scan : BodyLimits.Scanned (l+1) c (n+1)
       (.value (.mk (.map [(.mk (.bool q) key,.mk (.set xs) inner)]) sp)))
     (outer : c.wantAtRec c.unit sp = none)
@@ -486,8 +479,11 @@ theorem nestedStatementMap {st b mid z : Check.St} {rs : BodyLimits.RequestRoots
     (right : c.wantAtRec c.unit inner = none)
     (items : ∀ x ∈ xs, (∃ i, x.k = .int i) ∧ c.wantAtRec c.unit x.sp = none) :
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.map [(.mk (.bool q) key,.mk (.set xs) inner)]) sp) τ := by
-  refine LiteralTree.collection (.map outer ?_ ?_) (by intro atom; cases atom) here
-    (by unfold PendingWrite; omega) scan
+  apply mapLiteralAtVisit here outer scan
+  intro need
+  apply False.elim
+  apply need
+  refine .map outer ?_ ?_
   · intro p mem
     obtain rfl := List.mem_singleton.mp mem
     exact .atom .boolean left
@@ -500,27 +496,20 @@ theorem nestedStatementMap {st b mid z : Check.St} {rs : BodyLimits.RequestRoots
     cases kind
     exact .atom .integer plain
 
-/-- For a singleton integer set with a plain parent, a deeper
-checker visit and a recorded child coercion each keep the fallback
-open. At statement depth an ordinary child closes it. -/
-theorem singletonChildObligation {c : Cx} {d : Nat} {outer inner : Span} {i : Int}
+/-- At any depth a plain singleton integer set needs a recursive
+translation exactly when its child has a recorded destination. -/
+theorem singletonChildObligation {c : Cx} {outer inner : Span} {i : Int}
     (plain : c.wantAtRec c.unit outer = none) :
-    NeedsChildren c d (.mk (.set [.mk (.int i) inner]) outer) ↔
-      PendingWrite d ∨ c.wantAtRec c.unit inner ≠ none := by
+    NeedsTranslation c (.mk (.set [.mk (.int i) inner]) outer) ↔
+      c.wantAtRec c.unit inner ≠ none := by
   constructor
-  · rintro (pending | missing)
-    · exact .inl pending
-    right
-    intro read
+  · intro missing read
     apply missing
     refine .set plain ?_
     intro x mem
     obtain rfl := List.mem_singleton.mp mem
     exact .atom .integer read
-  · rintro (pending | recorded)
-    · exact .inl pending
-    right
-    intro tree
+  · intro recorded tree
     cases tree with
     | atom leaf _ => cases leaf
     | set _ items =>
@@ -530,9 +519,8 @@ theorem singletonChildObligation {c : Cx} {d : Nat} {outer inner : Span} {i : In
 
 /-- A receiver is a genuine child even if the collection needs no
 coercion and no earlier write can be lost. -/
-theorem receiverChildObligation {c : Cx} {d : Nat} {outer inner : Span} :
-    NeedsChildren c d (.mk (.set [.mk .selfValue inner]) outer) := by
-  right
+theorem receiverChildObligation {c : Cx} {outer inner : Span} :
+    NeedsTranslation c (.mk (.set [.mk .selfValue inner]) outer) := by
   intro tree
   cases tree with
   | atom leaf _ => cases leaf
@@ -940,14 +928,13 @@ theorem skippedMethodLookup {g : Graph} {model : String} {st b z : Check.St}
 queue preserves the plain literal tree used by membership induction. -/
 theorem lateTreeReady {g : Graph} {m : String} {st : Check.St}
     {w : BodyHistory.History g m st} (p : BodyHistory.Phases w)
-    {c : Cx} {e : SExpr} {d : Nat}
+    {c : Cx} {e : SExpr}
     (jobs : ∀ v ∈ p.late, LiteralJob v) (finalState : c.st = st)
-    (shallow : ¬ PendingWrite d)
     (tree : LiteralTree (fun s => ({ c with st := p.lowered } : Cx).wantAtRec c.unit s = none) e) :
-    ¬ NeedsChildren c d e := by
+    ¬ NeedsTranslation c e := by
   obtain ⟨ordinary,mono⟩ := lateQueueTables p jobs
   intro need
-  apply need.resolve_left shallow
+  apply need
   simpa only [Cx.wantAtRec,finalState,ordinary,mono] using tree
 
 /-- A destination present after lowering is still visible in the final
@@ -4072,7 +4059,7 @@ theorem tupleValueContexts :
     ``pivotInBounds, ``LiteralTree.probe, ``LiteralTree.pivotState, ``deferredPivot,
     ``collectionOfScan, ``singletonChildObligation, ``receiverChildObligation,
     ``LiteralTree.observe, ``nestedMapWrites,
-    ``LiteralTree.input, ``LiteralTree.setInputs, ``LiteralTree.mapInputs, ``LiteralTree.collection, ``nestedStatementMap,
+    ``LiteralTree.input, ``LiteralTree.setInputs, ``LiteralTree.mapInputs, ``LiteralTree.collection, ``nestedReachedMap,
     ``setDescendantInside, ``setInsideAtVisit, ``mapInSetWrite,
     ``mapEntryInside, ``mapInsideAtVisit, ``setEntryElementWrite,
     ``LiteralOperand.mapChild, ``booleanMapEntry,

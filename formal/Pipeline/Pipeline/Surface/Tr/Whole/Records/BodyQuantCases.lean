@@ -726,20 +726,6 @@ private theorem SuffixWrite.next {act : Bool} {a : St} {stmt : SStmt}
       cases run
       exact slot.protect prior (flag.trans active) rest more
 
-private theorem SuffixWrite.predicate {parent : SExpr} {out : St} {v}
-    (run : (Check.exprAt d parent (some ret)).run b = .ok (v,out))
-    (child : InsideValue b out parent e z) :
-    SuffixWrite false ret d b [] parent e z where
-  cost n := by rw [suffixNil]; exact child.cost n
-  protect := by
-    intro mode n u actual k h active room trace
-    rw [suffixNil] at room
-    cases trace with
-    | value test =>
-      rw [run] at test
-      cases test
-      exact child.protect h active room
-
 private theorem SuffixWrite.guard {parent : SExpr} {out : St} {s : Span} {v}
     (run : (Check.exprAt d parent (some .bool)).run b = .ok (v,out))
     (child : InsideValue b out parent e z) :
@@ -815,53 +801,6 @@ private theorem SuffixWrite.returned {a : St} {v} (ordinary : BodyExpr.Ordinary 
         rw [← eq,run] at last
         cases last
         exact ⟨saved.atNode,saved⟩
-
-private theorem SuffixWrite.matching {parent : SExpr} {out : St} {p sp v}
-    (run : (Check.exprAt d parent none).run b = .ok (v,out))
-    (child : InsideValue b out parent e z) :
-    SuffixWrite true ret (d+1) b (.requireLet p parent sp :: xs) tail e z where
-  cost n := by
-    rw [suffixCons,statements]
-    exact Cost.seq (Cost.seq growsVisit (child.cost n)) growsSuffix
-  protect := by
-    intro mode n u actual k h active room trace
-    rw [suffixCons,statements] at room
-    obtain ⟨head,rest⟩ := room.split (Cost.seq growsVisit (child.cost n)) growsSuffix
-    obtain ⟨after,saved⟩ := child.protect h active (head.split growsVisit (child.cost n)).2
-    cases trace with
-    | cons _ hd more =>
-      cases hd with
-      | matching rhs pat missing =>
-        rw [run] at rhs
-        cases rhs
-        have bound := ((step _).patternAt _ _ _ after pat).1
-        exact ⟨afterSuffix more (rest.none growsSuffix) (Safe.missing _ _ bound missing).1,saved⟩
-
-private theorem SuffixWrite.firstLet {parent : SExpr} {out : St} {p sp v}
-    (run : (Check.exprAt d parent none).run b = .ok (v,out))
-    (child : InsideValue b out parent e z) :
-    SuffixWrite false ret d b (.let_ p none parent sp :: xs) tail e z where
-  cost n := by
-    rw [suffixCons,statements]
-    exact Cost.seq (Cost.seq growsVisit
-      (Cost.seq (growsOpt fun _ => growsVisit) (child.cost n))) growsSuffix
-  protect := by
-    intro mode n u actual k h active room trace
-    rw [suffixCons,statements] at room
-    have ann := growsOpt (sp := e.sp) (o := (none : BodyStmt.Ann))
-      (f := fun x => BodyLimits.Occurrence.visit n (.ty x)) fun _ => growsVisit
-    obtain ⟨head,rest⟩ := room.split (Cost.seq growsVisit (Cost.seq ann (child.cost n))) growsSuffix
-    have pair := (head.split growsVisit (Cost.seq ann (child.cost n))).2
-    obtain ⟨after,saved⟩ := child.protect h active (pair.split ann (child.cost n)).2
-    cases trace with
-    | cons _ hd more =>
-      cases hd with
-      | value read rhs pat _ _ =>
-        cases read
-        rw [run] at rhs
-        cases rhs
-        have bound := ((step _).letPatternAt _ _ _ after pat).1
-        exact ⟨afterSuffix more (rest.none growsSuffix) bound,saved⟩
 
 /-- A non-call action return with a state-preserving probe can
 reuse the operand history starting at the action's input. -/
@@ -1074,43 +1013,6 @@ theorem visitSurvives {v : Check.V}
     obtain ⟨history⟩ := BodyHistory.checkedHistory checked
     exact statementPath history selected site.path (.guard run (.here run))
 
-/-- At statement depth, protect a descendant through the actual
-predicate or action suffix. A return also has a call probe. -/
-private theorem childAtVisit {out : St} {parent : SExpr} {v : Check.V}
-    (selected : BodyLimits.roots st = .ok rs)
-    (path : BodyExpr.ValuePath rs c d b parent w n)
-    (run : (Check.exprAt d parent w).run b = .ok (v,out))
-    (shallow : ¬ PendingWrite d)
-    (same : ∀ a, (Check.actionCallAt d parent).run a = .ok (none,b) → a = b)
-    (child : InsideValue b out parent e z) :
-    BodyStmt.TypeWrite.Survives c z e.sp := by
-  cases ((visitPosition path).2 rfl).resolve_left shallow with
-  | root checked entry pos =>
-    cases pos with
-    | returned body ordinary probe =>
-      exact graphRoot checked selected entry body
-        (.returnedChild ordinary probe (same _ probe) run child)
-    | firstLet body => exact graphRoot checked selected entry body (.firstLet run child)
-    | predicate body => exact graphRoot checked selected entry body (.predicate run child)
-    | guard body => exact graphRoot checked selected entry body (.guard run child)
-  | returned site ordinary probe =>
-    obtain ⟨_,_,checked⟩ := site.checked
-    obtain ⟨history⟩ := BodyHistory.checkedHistory checked
-    exact statementPath history selected site.path
-      (.returnedChild ordinary probe (same _ probe) run child)
-  | predicate site =>
-    obtain ⟨_,_,checked⟩ := site.checked
-    obtain ⟨history⟩ := BodyHistory.checkedHistory checked
-    exact statementPath history selected site.path (.predicate run child)
-  | guard site =>
-    obtain ⟨_,_,checked⟩ := site.checked
-    obtain ⟨history⟩ := BodyHistory.checkedHistory checked
-    exact statementPath history selected site.path (.guard run child)
-  | guardLet site =>
-    obtain ⟨_,_,checked⟩ := site.checked
-    obtain ⟨history⟩ := BodyHistory.checkedHistory checked
-    exact statementPath history selected site.path (.matching run child)
-
 open BodyHistory.Slots in
 /-- If both wrappers finish at the same state, every protected
 recording lifts through either kind of enclosing visit. Recover the
@@ -1218,16 +1120,15 @@ private theorem completeEntry {l j : Nat} {Φ Γ kt vt} {p : Prop}
   · rw [ite_eq_right branch] at input
     exact completeArgument input committed
 
-/-- A statement map commits every protected descendant, including
-writes below a nested set or map checked at an entry. -/
+/-- The map loop fixes the target before returning. Descendant
+writes survive at every reached depth, including intrinsic probes. -/
 theorem mapInsideAtVisit {pairs : List (SExpr × SExpr)} {sp : Span} {post : St}
     {raw mid result Φ Γ τ}
     (here : ExprReached rs (d+1) b (.mk (.map pairs) sp) w raw mid result z n Φ Γ c τ)
-    (shallow : ¬ PendingWrite (d+3))
     (site : InsideValue b z (.mk (.map pairs) sp) e post) :
     BodyStmt.TypeWrite.Survives c post e.sp := by
-  obtain ⟨_,_,_,run⟩ := here.continuation
-  exact childAtVisit here.selected here.path run shallow (fun _ => mapProbe) site
+  exact writesAtExit here (unchangedExit here.toTrace (mapNoCoerce here.body))
+    (fun miss => (mapProbe miss).symm) site
 
 /-- An enclosed full operand writes at its own exit, even when the
 parent stops at its intrinsic write. Only caller identity needs to
@@ -1321,16 +1222,15 @@ private theorem setProbe {a : St} {sp xs}
     cases check
     rfl
 
-/-- A set at statement depth preserves any recording
-protected through its actual checker interval. -/
+/-- The set loop fixes the target before returning. Descendant
+writes survive at every reached depth, including intrinsic probes. -/
 theorem setInsideAtVisit {xs : List SExpr} {sp : Span} {post : St}
     {raw mid result Φ Γ τ}
     (here : ExprReached rs (d+1) b (.mk (.set xs) sp) w raw mid result z n Φ Γ c τ)
-    (shallow : ¬ PendingWrite (d+3))
     (site : InsideValue b z (.mk (.set xs) sp) e post) :
     BodyStmt.TypeWrite.Survives c post e.sp := by
-  obtain ⟨_,_,_,run⟩ := here.continuation
-  exact childAtVisit here.selected here.path run shallow (fun _ => setProbe) site
+  exact writesAtExit here (unchangedExit here.toTrace (setNoCoerce here.body))
+    (fun miss => (setProbe miss).symm) site
 
 private theorem completeSet {l : Nat} {xs : List SExpr} {sp : Span}
     {raw mid result Φ Γ} {p : Prop}
@@ -1460,12 +1360,6 @@ committed parent supplies all its recordings. -/
 def NeedsTranslation (c : Cx) (e : SExpr) : Prop :=
   ¬ LiteralTree (fun pos => c.wantAtRec c.unit pos = none) e
 
-/-- At statement depth an ordinary literal tree has no residual
-child obligation. Other syntax and recorded coercions still use
-the indexed child induction. -/
-def NeedsChildren (c : Cx) (depth : Nat) (e : SExpr) : Prop :=
-  PendingWrite depth ∨ NeedsTranslation c e
-
 private theorem completeBits {l : Nat} {Φ Γ τ v} {p : Prop}
     (keep : ¬ p → WritesInside c b z e)
     (children : BitInputs d l n Φ Γ c τ b w e v z p) :
@@ -1567,22 +1461,21 @@ theorem layoutAtUse {u : St} {r v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {τ : T
   rw [read,here.finalState]
   exact same.trans ((here.finish.layout st Front.layDepth).symm.trans here.layout)
 
-/-- At either statement depth, a collection of plain literals needs
+/-- At every reached depth, a collection of plain literals needs
 no per-child translation or recording premise. The scan still fixes
 every translation allowance, including direct bit-vector arguments. -/
 theorem LiteralTree.collection {l : Nat} {raw mid result Φ Γ τ}
     (tree : LiteralTree (fun pos => c.wantAtRec c.unit pos = none) e)
     (group : ¬ Atomic e)
     (here : ExprReached rs (d+1) b e w raw mid result z (n+1) Φ Γ c τ)
-    (shallow : ¬ PendingWrite (d+3))
     (scan : Scanned (l+1) c (n+1) (.value e)) :
     Ready (n+1) Φ Γ c e τ := by
   have saved : WritesInside c b z e := by
     intro x post site
     cases tree with
     | atom leaf _ => exact False.elim (group leaf)
-    | set => exact setInsideAtVisit here shallow site
-    | map => exact mapInsideAtVisit here shallow site
+    | set => exact setInsideAtVisit here site
+    | map => exact mapInsideAtVisit here site
   obtain ⟨_,_,_,run⟩ := here.continuation
   exact tree.ready run here.recording (by rw [here.finalState]; exact here.layout) saved scan
 
@@ -1590,13 +1483,11 @@ theorem collectionOfScan {l : Nat} {raw mid result Φ Γ τ}
     (here : ExprReached rs (d+1) b e w raw mid result z (n+1) Φ Γ c τ)
     (group : ¬ Atomic e)
     (scan : Scanned (l+1) c (n+1) (.value e))
-    (rest : NeedsChildren c (d+3) e → Ready (n+1) Φ Γ c e τ) :
+    (rest : NeedsTranslation c e → Ready (n+1) Φ Γ c e τ) :
     Ready (n+1) Φ Γ c e τ := by
-  by_cases pending : PendingWrite (d+3)
-  · exact rest (.inl pending)
   by_cases tree : LiteralTree (fun pos => c.wantAtRec c.unit pos = none) e
-  · exact tree.collection group here pending scan
-  exact rest (.inr tree)
+  · exact tree.collection group here scan
+  exact rest tree
 
 /-- Standalone set-literal translation. The expression induction
 handles set literals directly, outside its pending cases. -/
@@ -1604,7 +1495,7 @@ theorem setLiteralAtVisit {i j : Nat} {xs : List SExpr} {sp : Span} {r u v Φ Γ
     (here : ExprReached rs (i+1) b (.mk (.set xs) sp) w r u v z (n+1) Φ Γ c τ)
     (plain : c.wantAtRec c.unit sp = none)
     (scan : Scanned (j+1) c (n+1) (.value (.mk (.set xs) sp)))
-    (items : NeedsChildren c (i+3) (.mk (.set xs) sp) → ∀ d, i = d+1 → xs ≠ [] →
+    (items : NeedsTranslation c (.mk (.set xs) sp) → ∀ d, i = d+1 → xs ≠ [] →
       SetChildren st d j n Φ Γ c b u xs w r False) :
     Ready (n+1) Φ Γ c (.mk (.set xs) sp) τ := by
   apply collectionOfScan here (by intro leaf; cases leaf) scan
@@ -1620,7 +1511,7 @@ theorem mapLiteralAtVisit {i j : Nat} {pairs : List (SExpr × SExpr)} {sp : Span
     (here : ExprReached rs (i+1) b (.mk (.map pairs) sp) w r u v z (n+1) Φ Γ c τ)
     (plain : c.wantAtRec c.unit sp = none)
     (scan : Scanned (j+1) c (n+1) (.value (.mk (.map pairs) sp)))
-    (items : NeedsChildren c (i+3) (.mk (.map pairs) sp) →
+    (items : NeedsTranslation c (.mk (.map pairs) sp) →
       MapChildren st i j n Φ Γ c b u pairs w r False) :
     Ready (n+1) Φ Γ c (.mk (.map pairs) sp) τ := by
   apply collectionOfScan here (by intro leaf; cases leaf) scan
