@@ -1207,6 +1207,14 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) :
       (checked : (Check.exprAt i e hint).run m = .ok (r,out))
       (layout : Front.lay st Front.layDepth r.ty = some τ) (visit : ¬ BVLiteral τ e) :
       VisitPath rs c' true i m e hint k
+  /-- A resolved getter visits the receiver with tr directly. A stored
+  projection goes through trAt and pays one more step. -/
+  | getterReceiver {c : Cx} {i b w n x f s key j}
+      (parent : VisitPath rs c true (i+3) b (.mk (.field x f) s) w (n+1))
+      (plain : c.wantAtRec c.unit s = none)
+      (resolved : c.resAtRec c.unit f.span = some (.fn key))
+      (scan : BodyLimits.Scanned j c n (.value x)) :
+      VisitPath rs c true i b x none n
 
 /-- A flattened left intermediate has index false. The translator
 visits its syntax but only a true index can enter the checker IH. -/
