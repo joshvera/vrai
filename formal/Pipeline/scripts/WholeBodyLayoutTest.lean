@@ -2840,6 +2840,25 @@ theorem reusedBoundBeforeModel {g m st err key e adj}
     (BoundOrigin.stored p selected retained) (BoundOrigin.chargedName (err := err) cost)
   cases first.absent.symm.trans earlier
 
+open _root_.Surface BodyHistory.Slots BodyLimits.Occurrence in
+/-- The generic method reference itself may occupy the protected name.
+Only its type arguments can supply a bound during instantiation. -/
+theorem modelGenericReference {s t : Check.St} {key p ts m sp what result e adj}
+    {err : BodyLimits.Problem}
+    (entry : BoundOrigin.Flow.Inputs (ordinaryName err.unit err.span) s)
+    (args : Good ((ordinaryName err.unit err.span).home s.cur) ts)
+    (run : (Check.callable (.mk (.genericPath p ts (some m)) sp) what).run s = .ok (result,t))
+    (hit : BoundOrigin.Inserted key (e,err.unit,adj) s t)
+    (paid : ∀ i, ByRole.Cost err.span (visit i (.expr e)) 1 .resolution) : False := by
+  have guard : ∀ q us j, ExprKind.genericPath p ts (some m) = .genericPath q us (some j) →
+      Good ((ordinaryName err.unit err.span).home s.cur) us := by
+    intro q us j eq
+    cases eq
+    exact args
+  have after := (BoundOrigin.Flow.Safe.callable (.mk (.genericPath p ts (some m)) sp) what
+    guard (entry.start hit.absent) run).1
+  exact BoundOrigin.chargedName (err := err) paid (after.payload hit.present)
+
 open _root_.Surface in
 /-- Recover a constant assignment from a path in the receiver of a
 method. The resolution and expression can have distinct source spans. -/
@@ -3241,6 +3260,8 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``BoundOrigin.Flow.constantStart, ``BoundOrigin.Flow.constant, ``BoundOrigin.Flow.modelStart,
     ``BoundOrigin.Flow.definitions, ``BoundOrigin.Flow.definitionStart, ``BoundOrigin.Flow.defined,
     ``BoundOrigin.Flow.inModel, ``BoundDispatch.lowering, ``reusedBoundBeforeModel,
+    ``BoundOrigin.Flow.Safe.liftFn, ``BoundOrigin.Flow.Safe.liftAction,
+    ``BoundOrigin.Flow.Safe.callable, ``modelGenericReference,
     ``nestedBlockBound, ``queuedMethodBound, ``firstRegistrationBound,
     ``BoundOrigin.Inserted.rangeOrigin, ``BoundOrigin.RangeOrigin.endpoint,
     ``BoundOrigin.RangeOrigin.exclusion, ``BoundOrigin.chargedName,
