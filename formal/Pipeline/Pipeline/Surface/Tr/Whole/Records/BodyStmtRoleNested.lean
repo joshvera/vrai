@@ -17,7 +17,7 @@ def Remaining : _root_.Surface.ExprKind → Prop
   | .match_ .. | .guardedMatch .. | .tuple .. | .range .. | .component .. | .index .. | .unary .. | .field .. => False
   | .map .. | .mapOf .. | .set .. | .seq .. | .binary .. | .block .. | .if_ _ _ (some _) => False
   | .if_ _ _ none | .any .. | .random .. | .within .. | .lambda .. | .closure ..
-  | .try_ _ | .genericPath _ _ none | .quant .. | .setOf .. | .seqOf .. => False
+  | .try_ _ | .genericPath _ _ none | .genericPath _ _ (some _) | .quant .. | .setOf .. | .seqOf .. => False
   | kind => Recursive kind
 
 def Other (c : Cx) (sp : Span) (k : Focus) (d : Nat) : Prop :=
@@ -528,6 +528,33 @@ theorem guardedSteps {rows : List (_root_.Surface.Arm × Option SExpr)}
       · exact (List.mem_filter.mp tail).1
   · exact loop order (fun _ h => h)
 
+/-- The member lookup itself reads the instantiated variant and records
+a constructor. Only the preceding instantiation can visit a pattern. -/
+theorem genericMember {p args member}
+    (inst : ∀ key, SiteWalk c sp k (Check.instGenericAt d key args loc)) :
+    SiteWalk c sp k (Check.exprBodyAt (d+1) (.mk (.genericPath p args (some member)) loc) w) := by
+  rw [Check.exprBodyAt.eq_def]
+  dsimp only [_root_.Surface.Expr.k]
+  apply SiteWalk.bind (atSite (Walks.fromEmpty fun _ => Prefix.qualify p))
+  intro key
+  apply SiteWalk.read
+  intro _ _
+  split
+  · apply SiteWalk.bind (inst key)
+    intro t
+    apply SiteWalk.bind (atSite (Walks.fromEmpty fun _ => Prefix.variantCtors t))
+    intro _
+    split
+    · split
+      · split
+        · exact (SiteWalk.note _ _).bind fun _ => SiteWalk.ret _
+        · intro _ _ _ run
+          obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun run
+          contradiction
+      · intro _ _ _ run; contradiction
+    · intro _ _ _ run; contradiction
+  · intro _ _ _ run; contradiction
+
 theorem membership {l r : SExpr}
     (left : ∀ hint, Intrinsic c sp k (d-1) l hint)
     (right : ∀ hint, Intrinsic c sp k (d-1) r hint)
@@ -570,6 +597,8 @@ tree. At depth two or below no intrinsic body can succeed. -/
 def Branches (c : Cx) (sp : Span) (k : Focus) : Nat → SExpr → Option Check.Ty → Prop
   | d+3,e,w =>
     match e.k with
+    | .genericPath _ args (some _) =>
+        ∀ key, SiteWalk c sp k (Check.instGenericAt d key args e.sp)
     | .match_ x arms =>
       Branches c sp k d x none ∧ ∀ row ∈ arms, ∀ hint, Branches c sp k d (armBody row) hint
     | .guardedMatch x rows =>
@@ -680,6 +709,7 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
       rw [Branches] at calls
       dsimp only [_root_.Surface.Expr.k] at calls
       split at calls <;> try subst kind
+      case _ p args member => exact genericMember calls
       case _ x arms =>
         obtain ⟨n,separate⟩ := matchSites away
         obtain ⟨input,sites⟩ := away.ofExpr.takeExprKind_match_
@@ -912,6 +942,19 @@ theorem Other.branches (calls : Other c sp k d) (support : Tables (site c sp) c.
       rw [Branches]
       dsimp only [_root_.Surface.Expr.k]
       split <;> try subst kind
+      case _ p args member =>
+        intro key
+        cases j with
+        | zero => rw [Check.instGenericAt.eq_def]; exact atSite (Walks.failure _)
+        | succ m =>
+          have below (i) (small : i ≤ m) (home) : AtHome c sp k i home :=
+            fun _ good apart => bounds.type support (by omega) (by omega) good apart
+          apply genericAt (below m (Nat.le_refl _) u) _
+            src.ofExpr.takeExprKind_genericPath.2 away.ofExpr.takeExprKind_genericPath.2
+          intro tys
+          cases m with
+          | zero => rw [Check.instTysAt.eq_def]; exact atSite (Walks.failure _)
+          | succ i => exact instanceAt support (below i (Nat.le_succ _))
       case _ x arms =>
         obtain ⟨subject,rows⟩ := src.ofExpr.takeExprKind_match_
         obtain ⟨input,sites⟩ := away.ofExpr.takeExprKind_match_

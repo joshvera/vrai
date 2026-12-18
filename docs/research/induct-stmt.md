@@ -973,7 +973,14 @@ remaining endpoint obligation to the forms in `Alias.Remaining`.
 `nonValueRoles` removes impossible value checks, including `try_` in
 expression position and generic paths with no member. `remainingRoleCases`
 checks the exact list still delegated to `Other` by cases on `ExprKind`.
-It includes ordinary and generic member paths, structs, calls and methods.
+It includes ordinary paths, structs, calls and methods.
+
+`Alias.genericMember` separates instantiation from nullary member
+lookup. For alias bounds the existing argument and payload walks now
+supply the instantiation interval from both source supports. The gate
+checks an imported variant with range matches in both units, the
+constructor recorded on the path and rejection of a payload constructor
+or missing member.
 
 `Alias.binderSteps` follows the binder loop with both accumulators
 and the enclosing sequence flag. The domain check precedes the

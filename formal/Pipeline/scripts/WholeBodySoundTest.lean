@@ -3154,7 +3154,7 @@ walk, independently of its exclusion list. -/
 theorem remainingRoleCases (kind : _root_.Surface.ExprKind) :
     Alias.Remaining kind ↔
     match kind with
-    | .path .. | .genericPath _ _ (some _) | .struct .. | .call .. | .method .. => True
+    | .path .. | .struct .. | .call .. | .method .. => True
     | _ => False := by
   cases kind <;> try rfl
   case if_ _ _ alt => cases alt <;> rfl
@@ -3415,6 +3415,26 @@ theorem excludesAliasCollision {c : Cx} {p : _root_.Surface.Pattern} {x e hi : S
     unless replayed.types.size == 1 && replayed.patternRoles.size == 1 &&
         slot replayed pos == some (.bool,.binding) do
       throw <| IO.userError "an instance hit must check its argument and skip its payload"
+    let tag : _root_.Surface.TypeItem :=
+      ⟨⟨"Tag",3980,3983⟩,[⟨"T",3984,3985⟩],.variant [
+        ⟨⟨"Unit",3989,3993⟩,.none,3989,3993⟩,
+        ⟨⟨"Data",3995,3999⟩,.positional [other],3995,4002⟩],3980,4003⟩
+    let tags := { state with genericTypes := state.genericTypes.insert "lib::Tag" (tag,1) }
+    let base : _root_.Surface.Path := ⟨[⟨"lib",4010,4013⟩,⟨"Tag",4015,4018⟩],4010,4018⟩
+    let member := fun (name : String) =>
+      _root_.Surface.Expr.mk (.genericPath base [ty] (some ⟨name,4026,4030⟩)) ⟨4010,4030⟩
+    let .ok (v,resolved) := (Check.exprAt 40 (member "Unit") none).run tags
+      | throw <| IO.userError "nullary member of an imported generic variant failed"
+    let some (.ctor (.def_ 0) 0) := resolved.resAt.get? (0,4010,4018)
+      | throw <| IO.userError "generic member did not record its constructor at the path"
+    unless v.ty == .def_ 0 && slot resolved pos == some (.bool,.binding) &&
+        resolved.patternRoles.get? (none,1,second.lo,second.hi) == some (.bool,.binding) &&
+        (slot resolved second).isNone && resolved.cur == 0 && resolved.tySubst.isEmpty do
+      throw <| IO.userError "generic member lost caller or declaration pattern sites"
+    for bad in ["Data","Missing"] do
+      let .error _ := (Check.exprAt 40 (member bad) none).run resolved
+        | throw <| IO.userError "generic value path accepted a payload or unknown member"
+  IO.println "Checked generic member argument and payload observations in distinct units"
   IO.println "Checked argument reevaluation on an instance hit and no replay on an alias hit"
   IO.println "Checked generic alias arguments and both payload forms on a miss and a hit"
   IO.println "Checked local trait and imported alias dispatch inside Result arguments"
@@ -3945,6 +3965,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Alias.comprehensionSteps, ``comprehensionRoles,
   ``BodyStmt.Guard.Observed.Alias.mapSteps, ``mapBranchRoles, ``tupleMapBranchRoles,
   ``BodyStmt.Guard.Observed.Alias.guardedSteps, ``guardedBranchRoles,
+  ``BodyStmt.Guard.Observed.Alias.genericMember,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
