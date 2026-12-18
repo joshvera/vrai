@@ -1,5 +1,17 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 138, share the committed scope boundaries
+
+The checker entry and `ExitAt` pin both ends of the body to one
+completed call. `loopStates` recovers the charged observation at entry
+and the active mode at exit. `Rules.chargedLoop` splits the surrounding
+interval there, leaving the body to its own proof. Existing action
+callers discharge the exit using their step-loop run.
+
+Focused scope, intrinsic, predicate, expression dispatch and quantifier
+destination builds passed. The control verified 619 axiom reports and
+all 53 output checks. The predicate needs its own exit proof.
+
 ## Checkpoint 137, recover the committed predicate prefix
 
 At the empty value suffix, `predicateOccurrence` follows the reached

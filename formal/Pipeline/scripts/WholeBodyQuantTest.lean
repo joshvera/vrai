@@ -3732,6 +3732,7 @@ theorem tupleValueContexts :
     ``guardLocalAfter, ``guardLocal, ``BodyHistory.RecordingFrame.atBlockOf, ``BodyHistory.RecordingFrame.Rules.fallback,
     ``BodyHistory.RecordingFrame.activeOfState, ``BodyHistory.RecordingFrame.actionPrefix,
     ``BodyHistory.RecordingFrame.predicatePrefix, ``predicateAfterLet,
+    ``BodyHistory.RecordingFrame.loopStates, ``BodyHistory.RecordingFrame.Rules.chargedLoop,
     ``BodyHistory.RecordingFrame.activeOfSaved, ``BodyHistory.RecordingFrame.actionStates,
     ``BodyHistory.RecordingFrame.BlockCalls.suffix, ``BodyHistory.RecordingFrame.Walks.actionSuffix,
     ``BodyHistory.RecordingFrame.Rules.inactive, ``inactiveObservation,

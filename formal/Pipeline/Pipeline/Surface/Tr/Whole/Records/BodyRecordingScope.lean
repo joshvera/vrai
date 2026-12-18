@@ -46,6 +46,12 @@ theorem Walks.scope {f : M α} (ok : Passive policy) (inner : Walks policy k f) 
   obtain ⟨_,_,first,call,last⟩ := scopeRun run
   exact (Walks.enter ok first).trans ((inner call).trans (Walks.leave ok last))
 
+/-- The run of this very block leaves scope from `z`. The proof of this
+boundary depends on the body kind. The surrounding transfer does not. -/
+def ExitAt (q : Block) (z : St) : Prop :=
+  ∀ {t}, (checkBlock q.sig q.item).run q.start = .ok ((),t) →
+    Check.leave.run z = .ok ((),t)
+
 private theorem afterSteps {xs : List SStmt} {tail : SExpr} {pos : Span}
     (action : q.sig.action = true) (body : q.item.body = .mk xs tail pos)
     (enter : Check.enter.run q.start = .ok ((),b))
@@ -102,7 +108,42 @@ theorem Rules.inactive {rs : BodyLimits.RequestRoots st} {site : Span}
 
 /-- End the prefix after entry, and start the suffix before leave.
 This rule requires no preservation of the observation across the
-step loop. Its input and output are pinned by the checker equations. -/
+body. Its input and output are pinned by the checker equations. -/
+private theorem Rules.loop {rs : BodyLimits.RequestRoots st} {site : Span}
+    {name : Option String}
+    (rules : Rules policy r) (p : Phases w)
+    (selected : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ w.visits) (hit : blockAt v = some q)
+    (cost : Slots.Cost site (Slots.bodySites q.item) 1)
+    (addr : r = ⟨home v.job,name,site,none,none⟩)
+    (owner : name = none ∨ name = some q.key)
+    (indexed : Slots.generated v.job = true → name = some q.key)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (leave : ExitAt q z) :
+    Active ⟨r,localMode v.job q.key⟩ b ∧ CommittedInterval policy w.source b ∧
+    (((⟨r,localMode v.job q.key⟩ : Focus).live → Active ⟨r,localMode v.job q.key⟩ z) →
+      CommittedInterval policy z st) := by
+  subst r
+  have gaps := rules.chosenGaps p selected mem hit cost indexed
+  obtain ⟨start,pre,finish,call,post⟩ := gaps.block rules.passive rules.named rules.blocks
+    selected mem hit cost rfl owner indexed
+  have inactive : ¬(⟨⟨home v.job,name,site,none,none⟩,localMode v.job q.key⟩ : Focus).live →
+      Active ⟨⟨home v.job,name,site,none,none⟩,localMode v.job q.key⟩ finish := by
+    intro off
+    exact (rules.blocks (j := v.job) (q := q) start (.inl fun live => (off live).elim) call).1
+  have left := leave call
+  obtain ⟨inside,first⟩ := Walks.enter rules.passive enter start
+  refine ⟨inside,.seq pre first,fun final => ?_⟩
+  by_cases live : (⟨⟨home v.job,name,site,none,none⟩,localMode v.job q.key⟩ : Focus).live
+  · obtain ⟨done,last⟩ := Walks.leave rules.passive left (final live)
+    exact .seq last (post done)
+  · have done := inactive live
+    cases left
+    exact .seq (rules.passive.change
+      (fun a => { a with body := {a.body with scopes := a.body.scopes.tail} })
+      (fun _ => ⟨rfl,rfl,rfl⟩) z) (post done)
+
+/-- Specialize the scope cut to the checker step loop. -/
 theorem Rules.action {rs : BodyLimits.RequestRoots st} {site pos : Span}
     {xs : List SStmt} {tail : SExpr} {name : Option String}
     (rules : Rules policy r) (p : Phases w)
@@ -117,26 +158,9 @@ theorem Rules.action {rs : BodyLimits.RequestRoots st} {site pos : Span}
     (loop : (BodyStmt.steps (checkDepth-1) q.sig.result xs tail).run b = .ok ((),z)) :
     Active ⟨r,localMode v.job q.key⟩ b ∧ CommittedInterval policy w.source b ∧
     (((⟨r,localMode v.job q.key⟩ : Focus).live → Active ⟨r,localMode v.job q.key⟩ z) →
-      CommittedInterval policy z st) := by
-  subst r
-  have gaps := rules.chosenGaps p selected mem hit cost indexed
-  obtain ⟨start,pre,finish,call,post⟩ := gaps.block rules.passive rules.named rules.blocks
-    selected mem hit cost rfl owner indexed
-  have inactive : ¬(⟨⟨home v.job,name,site,none,none⟩,localMode v.job q.key⟩ : Focus).live →
-      Active ⟨⟨home v.job,name,site,none,none⟩,localMode v.job q.key⟩ finish := by
-    intro off
-    exact (rules.blocks (j := v.job) (q := q) start (.inl fun live => (off live).elim) call).1
-  have left := afterSteps action body enter loop call
-  obtain ⟨inside,first⟩ := Walks.enter rules.passive enter start
-  refine ⟨inside,.seq pre first,fun final => ?_⟩
-  by_cases live : (⟨⟨home v.job,name,site,none,none⟩,localMode v.job q.key⟩ : Focus).live
-  · obtain ⟨done,last⟩ := Walks.leave rules.passive left (final live)
-    exact .seq last (post done)
-  · have done := inactive live
-    cases left
-    exact .seq (rules.passive.change
-      (fun a => { a with body := {a.body with scopes := a.body.scopes.tail} })
-      (fun _ => ⟨rfl,rfl,rfl⟩) z) (post done)
+      CommittedInterval policy z st) :=
+  rules.loop p selected mem hit cost addr owner indexed enter
+    (fun run => afterSteps action body enter loop run)
 
 private theorem activeOfTables (a : Slots.Tables k t) (mode : Mode.ofState t = k.mode) :
     Active k t := by
@@ -177,17 +201,16 @@ theorem atBlockOf {i : Nat} (atPos : w.visits[i]? = some v) (hit : blockAt v = s
     cases same
     exact visit
 
-/-- The committed transfer supplies the slot state at action entry.
-Keep it for prefixes that need to resume at an intermediate guard.
+/-- The committed transfer supplies the slot state at block entry.
+Keep it for prefixes that need to resume at a charged expression.
 The exit still comes from the very same completed call. -/
-theorem actionStates {rs : BodyLimits.RequestRoots st} {pos : Span} {i : Nat}
-    {xs : List SStmt} {tail e : SExpr} {u : St}
+theorem loopStates {rs : BodyLimits.RequestRoots st} {i : Nat}
+    {e : SExpr} {u : St}
     (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
     (atPos : w.visits[i]? = some v) (hit : blockAt v = some q)
     (cost : Slots.Cost e.sp (Slots.bodySites q.item) 1) (localRun : Slots.Local q e u)
-    (action : q.sig.action = true) (body : q.item.body = .mk xs tail pos)
     (enter : Check.enter.run q.start = .ok ((),b))
-    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result xs tail).run b = .ok ((),z)) :
+    (leave : ExitAt q z) :
     let focus := Slots.focus (localMode v.job q.key) e.sp
     Slots.State focus b ∧ b.record = true ∧ Slots.Room e.sp (Slots.bodySites q.item) 1 ∧
       Active focus z := by
@@ -230,10 +253,25 @@ theorem actionStates {rs : BodyLimits.RequestRoots st} {pos : Span} {i : Nat}
     have on : b.record = true := by cases enter; exact congrArg Prod.fst flags
     refine ⟨saved,(Slots.Safe.enter prior enter).1,on,room,?_⟩
     have exit := activeOfSaved (k := k) saved
-    have left := afterSteps action body enter loop run
+    have left := leave run
     cases left
     exact ⟨exit.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,exit.mode⟩
   exact result.2
+
+/-- Recover both boundary states for a committed action. -/
+theorem actionStates {rs : BodyLimits.RequestRoots st} {pos : Span} {i : Nat}
+    {xs : List SStmt} {tail e : SExpr} {u : St}
+    (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (atPos : w.visits[i]? = some v) (hit : blockAt v = some q)
+    (cost : Slots.Cost e.sp (Slots.bodySites q.item) 1) (localRun : Slots.Local q e u)
+    (action : q.sig.action = true) (body : q.item.body = .mk xs tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result xs tail).run b = .ok ((),z)) :
+    let focus := Slots.focus (localMode v.job q.key) e.sp
+    Slots.State focus b ∧ b.record = true ∧ Slots.Room e.sp (Slots.bodySites q.item) 1 ∧
+      Active focus z :=
+  loopStates p selected atPos hit cost localRun enter
+    (fun run => afterSteps action body enter loop run)
 
 /-- For the one charged occurrence we have a stronger, local type
 proof. Use it only on that visit to recover the sources and mode for
@@ -249,8 +287,30 @@ theorem actionExit {rs : BodyLimits.RequestRoots st} {pos : Span} {i : Nat}
     Active (Slots.focus (localMode v.job q.key) e.sp) z :=
   (actionStates p selected atPos hit cost localRun action body enter loop).2.2.2
 
-/-- The selected action pays for the active slot via its local type
+/-- The selected block pays for the active slot via its local type
 write. An inactive observation can pass the entire block unchanged. -/
+theorem Rules.chargedLoop {rs : BodyLimits.RequestRoots st} {i : Nat}
+    {e : SExpr} {u : St} {name : Option String}
+    (rules : Rules policy ⟨home v.job,name,e.sp,none,none⟩)
+    (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (atPos : w.visits[i]? = some v) (hit : blockAt v = some q)
+    (cost : Slots.Cost e.sp (Slots.bodySites q.item) 1) (localRun : Slots.Local q e u)
+    (owner : name = none ∨ name = some q.key)
+    (indexed : Slots.generated v.job = true → name = some q.key)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (leave : ExitAt q z) :
+    CommittedInterval policy w.source b ∧ CommittedInterval policy z st := by
+  obtain ⟨_,pre,post⟩ := rules.loop p selected (List.mem_of_getElem? atPos) hit cost rfl
+    owner indexed enter leave
+  refine ⟨pre,post ?_⟩
+  intro live
+  have own : (localMode v.job q.key).owner = name := live.2
+  have exit := (loopStates p selected atPos hit cost localRun enter leave).2.2.2
+  unfold Slots.focus at exit
+  rw [Slots.modeUnit,own] at exit
+  exact exit
+
+/-- Split a charged action at its step loop. -/
 theorem Rules.charged {rs : BodyLimits.RequestRoots st} {pos : Span} {i : Nat}
     {xs : List SStmt} {tail e : SExpr} {u : St} {name : Option String}
     (rules : Rules policy ⟨home v.job,name,e.sp,none,none⟩)
@@ -262,16 +322,9 @@ theorem Rules.charged {rs : BodyLimits.RequestRoots st} {pos : Span} {i : Nat}
     (action : q.sig.action = true) (body : q.item.body = .mk xs tail pos)
     (enter : Check.enter.run q.start = .ok ((),b))
     (loop : (BodyStmt.steps (checkDepth-1) q.sig.result xs tail).run b = .ok ((),z)) :
-    CommittedInterval policy w.source b ∧ CommittedInterval policy z st := by
-  obtain ⟨_,pre,post⟩ := rules.action p selected (List.mem_of_getElem? atPos) hit cost rfl
-    owner indexed action body enter loop
-  refine ⟨pre,post ?_⟩
-  intro live
-  have own : (localMode v.job q.key).owner = name := live.2
-  have exit := actionExit p selected atPos hit cost localRun action body enter loop
-  unfold Slots.focus at exit
-  rw [Slots.modeUnit,own] at exit
-  exact exit
+    CommittedInterval policy w.source b ∧ CommittedInterval policy z st :=
+  rules.chargedLoop p selected atPos hit cost localRun owner indexed enter
+    (fun run => afterSteps action body enter loop run)
 
 /-- A generated action can share a span with an ordinary observation.
 Its fallback uses the ordinary registry inputs, with separation charged
