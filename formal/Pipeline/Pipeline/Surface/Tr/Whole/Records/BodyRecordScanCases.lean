@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordShortSlot
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun
 
 /-! F0019, #440. Induction over checked values with a local scan
 budget. The struct case uses the ordered field proof for all rows. -/
@@ -11,6 +12,43 @@ open BodyStmt (scanCx)
 variable {st b mid after : St} {rs : BodyLimits.RequestRoots st} {Γ : TyEnv}
   {Φ : FnTyEnv} {c : Cx} {w : Option Check.Ty} {raw result : V} {τ : Ty}
   {depth d n fuel : Nat} {e : SExpr} {s : Span}
+
+/-- The option constructor can be resolved with braces, but the
+record scan rules it out, even when a destination is recorded. -/
+theorem Visit.scannedOwner {p args gs base}
+    (here : Visit rs (d+1) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s))) :
+    ∃ id, raw.ty = .def_ id := by
+  have checked := here.body
+  rw [Check.exprBodyAt.eq_def] at checked
+  dsimp only [Expr.k] at checked
+  cases d with
+  | zero => rw [Check.structExprAt] at checked; contradiction
+  | succ d =>
+    obtain ⟨construction,_⟩ := structChecks checked
+    cases construction with
+    | record => exact ⟨_,rfl⟩
+    | variant start ctor ctors rows complete note =>
+      have payload := here.namedPayload selected start ctor ctors rows note
+      exact here.namedOwner selected scan rfl payload
+
+/-- A conversion at a selected struct must come from an ordinary
+fallback under a specialized type. The checker cannot have written
+that destination while checking the nominal value. -/
+theorem Visit.structConversion {p args gs base}
+    (here : Visit rs (d+1) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s)))
+    (hit : c.wantAtRec c.unit s ≠ none) :
+    BodyExpr.Registry.FormulaOverlap c.st c.key c.unit s ∧
+    c.st.monoWant.get? (c.key,c.unit,s.lo,s.hi) = none ∧
+    c.st.wantAt.get? (c.unit,s.lo,s.hi) ≠ none ∧
+    c.st.tyAt.get? (c.unit,s.lo,s.hi) ≠ none := by
+  obtain ⟨_,ty⟩ := here.scannedOwner selected scan
+  obtain ⟨specific,miss,ordinary,written⟩ := here.conversionSources.crossed here.site
+    (here.readDef selected trivial ty) nominalSource hit
+  exact ⟨here.typeOverlap selected trivial specific ordinary,miss,written,ordinary⟩
 
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/

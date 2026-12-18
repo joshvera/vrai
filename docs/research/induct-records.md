@@ -2520,6 +2520,15 @@ from the checked model. Nominal structs at direct expression spans
 therefore need no conversion assumption. A possible ordinary fallback
 under a queued method with formula return syntax remains open.
 
+## Checkpoint 226
+
+The local scan determines a nominal owner for a record literal,
+an update or a named variant. This also handles contextual option
+constructors before assuming anything about conversions. An effective
+destination would require a missing keyed conversion and both ordinary
+slots at the very same span. The control checks the computed spread
+case without supplying its owner.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

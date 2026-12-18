@@ -1851,6 +1851,19 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
   apply Classical.byContradiction
   exact fun hit => direct (here.nominalOverlap roots trivial here.conversionSources ty hit).apart
 
+-- The spread need not be a variable. Even a matching instance
+-- destination at this span cannot have supplied the conversion.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b p args gs base s w raw mid result after fuel Γ c τ depth n t}
+    (here : Visit rs (d+1) b (.mk (.struct p args gs (some base)) s)
+      w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+      (.value (.mk (.struct p args gs (some base)) s)))
+    (hit : c.st.monoWant.get? (c.key,c.unit,s.lo,s.hi) = some t) : False := by
+  have present : c.wantAtRec c.unit s ≠ none := by rw [Cx.wantAtRec,hit]; simp
+  exact Option.some_ne_none _ (hit.symm.trans (here.structConversion roots scan present).2.1)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3673,6 +3686,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ConversionSources.joinPlain, ``ConversionSources.joinKeyed, ``ConversionSources.inner,
     ``ConversionSources.typed, ``ConversionSources.expected, ``ConversionSources.trace,
     ``ConversionSources.pattern, ``checkedSources, ``Visit.conversionSources,
+    ``Visit.scannedOwner, ``Visit.structConversion,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
