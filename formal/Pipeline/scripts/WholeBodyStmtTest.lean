@@ -1836,6 +1836,8 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Sites.Flow.children, ``Sites.Flow.prefix, ``Sites.preceding,
     ``Sites.Installs.earlier, ``Sites.Installs.head, ``Sites.Installs.children, ``Sites.Installs.later,
     ``StmtReached.localWrite,
+    ``Sites.Ready.along, ``Sites.Ready.visit, ``Sites.Ready.block, ``Sites.Ready.model,
+    ``Sites.Other.apart, ``Sites.OrdinaryWrite.visit, ``StmtReached.ordinaryWrite,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,

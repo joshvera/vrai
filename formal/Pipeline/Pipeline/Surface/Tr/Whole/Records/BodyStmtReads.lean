@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtApartIf
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtSilent
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtLocalWrite
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtReady
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtValue
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtResolution
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtSubst
@@ -931,6 +931,35 @@ theorem StmtReached.localWrite {sp recv args k g model i q finish}
       ⟨((Log.step _).stepStmtAt _).run head,((Pass.step _).stepStmtAt _).progress head⟩)
     cases leave
     exact ⟨mid,change.2⟩
+
+/-- Classify an inherited fallback at the exact checker inputs that
+can supply it. No external declaration index or impl origin is assumed. -/
+theorem StmtReached.ordinaryWrite {sp recv args k g model}
+    {history : History g model st} (ph : Phases history)
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c)
+    (plain : ¬ Draw p e) (probe : Probe d b ann e w none z)
+    (site : Calls.CallSite e sp recv args) (skip : Calls.MaySkip d z w e)
+    (allowed : ¬ Calls.Veto e) (found : Sites.Inherited c sp k) :
+    Sites.OrdinaryWrite ph c.unit sp k := by
+  obtain ⟨i,placed,writer⟩ := here.ordinaryWriter ph selected site found
+  cases writer with
+  | setup change => exact .setup change
+  | model change => exact .model (.model ph) change
+  | selected pos change =>
+    apply Sites.OrdinaryWrite.visit (List.mem_of_getElem? pos) change
+    intro q t hit ready block write
+    have prior := placed
+    obtain ⟨r,_,_,_,atR,_⟩ := prior
+    have eq := atR.position
+    rw [pos] at eq
+    cases Option.some.inj (hit.symm.trans eq)
+    exact .selected ready (here.localWrite selected plain probe site skip allowed placed atR block write)
+  | other mem apart change =>
+    apply Sites.OrdinaryWrite.visit mem change
+    intro q t hit ready block write
+    have line := Slots.lines ph (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem
+    exact .other ready (apart.apart (history.completed _ mem) line hit) block write
 
 /-- The remaining lookup obligation concerns inherited dispatch. -/
 structure LetLookups (rs : RequestRoots st) : Prop where

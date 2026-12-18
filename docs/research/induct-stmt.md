@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 647 named
+The `experimental-whole-batch` recipe builds it and checks all 654 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -135,6 +135,14 @@ a disjoint statement, tail, annotation, receiver or argument, or from
 instance setup during the probe. Each case retains checker progress from
 the block entry. The gate checks the ordinary writes before, inside and
 after a let and in its tail while the inferred `Some` site stays empty.
+
+[`StmtReached.ordinaryWrite`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+combines those cuts for the inherited fallback. [`Sites.Ready`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReady.lean)
+recovers the committed declaration indexes and impl sources at model
+lowering, receiver lookup and block entry, including visits popped from
+either queue. The evidence follows the actual prefix to each candidate
+write. An unselected block needs the span exclusion only when its
+recording owner is ordinary and the unit matches.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a
