@@ -915,6 +915,20 @@ on ordinary locals and nullary constructors with Boolean result arms,
 without a supplied lexical transition or constructor table. The audit
 covers 237 results.
 
+## Checkpoint 34
+
+`structChecks` inverts successful `structExprAt` runs into the struct
+and named variant cases. It keeps the generic instantiation run when
+one occurred, the declaration or constructor read, the source-ordered
+field checks and the final spread or constructor recording. Field
+names are distinct. Without a spread every declared name is present.
+
+`RowChecks.atField` keeps both sides of an arbitrary written entry.
+`RowChecks.scope` propagates scope over explicit fields and shorthand
+lookups. The gate derives the base expression's input state and
+expected struct type from an update with arbitrary fields. The audit
+covers 240 results in 41 modules.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

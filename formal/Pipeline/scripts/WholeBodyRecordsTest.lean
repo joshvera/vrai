@@ -34,6 +34,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPathScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOwner
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPatternScope
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordRowChecks
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordInduction
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
@@ -447,6 +448,21 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
       | zero => have bad := sub.body; rw [Check.exprBodyAt] at bad; contradiction
       | succ j =>
         exact (scannedPath selected sub passed scrutinee (fun _ h => False.elim (paths h))).1
+
+-- A successful spread must be a struct. Its expected type and starting
+-- state follow from the checked entries, including any shorthand.
+example {d : Nat} {b z : Check.St} {p args gs base w sp} {v : Check.V}
+    (run : (Check.exprBodyAt (d+2) (.mk (.struct p args gs (some base)) sp) w).run b =
+      .ok (v,z)) :
+    ∃ a id fields m val, RowStart d p args b a ∧
+      a.types[id]!.kind = .struct fields ∧ RowChecks d fields a gs m ∧
+      (Check.exprAt d base (some (.def_ id))).run m = .ok (val,z) ∧ v.ty = .def_ id := by
+  rw [Check.exprBodyAt.eq_def] at run
+  dsimp only [Expr.k] at run
+  cases (structChecks run).1 with
+  | record start decl rows finish =>
+    cases finish with
+    | update spread => exact ⟨_,_,_,_,_,start,decl,rows,spread,rfl⟩
 
 -- Every nonfinal element of this tuple must leave a frame for the
 -- next one. The scan supplies the budget after each earlier element.
@@ -998,6 +1014,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``showScope, ``qualifyScope, ``resolverScope, ``scopeVariants,
     ``patternBindings, ``ValueRuns.scope, ``AlternativeRuns.scope,
     ``valueMatchTrace,
+    ``RowChecks.scope, ``RowChecks.atField, ``structChecks,
     ``suffixInterval, ``Visit.during, ``Visit.survives,
     ``DerivedRun.committed, ``DerivedRun.read, ``DerivedRead.present,
     ``openScan, ``fieldCallScan,
