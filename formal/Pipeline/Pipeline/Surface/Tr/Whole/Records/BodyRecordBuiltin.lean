@@ -249,4 +249,39 @@ theorem methodAgreement {g : Graph} {model : String}
     contradiction
   exact exclude pre ne note
 
+open BodyLimits.Failure (CallForm)
+
+/-- A first disagreement must be a direct call whose checker branch
+can return before writing the path resolution. -/
+theorem LocalConflict.directOnly {g : Graph} {model : String}
+    {rs : BodyLimits.RequestRoots st} (bad : LocalConflict rs name)
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ()) :
+    ∃ sc : ScanCx, sc.st = st ∧ ∃ n, ∃ p : _root_.Surface.Path, ∃ loc args s key ps t,
+      Check.pathText p ∈ ["Some","Option::Some","Rational::new","Rational::from_int"] ∧
+      sc.resAtRec sc.unit p.span = some (.fn key) ∧
+      sc.st.callables.get? key = some (.action ps t) ∧ Clear sc p.span ∧
+      OrdinaryProbe sc (.mk (.call (.mk (.path p) loc) args) s) ∧
+      visit 1000 sc (n+2) (.action (.mk (.call (.mk (.path p) loc) args) s)) = .ok () := by
+  obtain ⟨sc,state,n,e,pos,recv,args,key,ps,t,site,hit,sig,clear,input,scan⟩ :=
+    bad.ordinaryDispatch hc selected passed
+  subst st
+  cases site with
+  | method => exact (methodAgreement (d := 998) hc selected input clear sig scan hit).elim
+  | generic => exact (genericAgreement selected input.value clear sig hit).elim
+  | @direct p loc args s =>
+    refine ⟨sc,rfl,n,p,loc,args,s,key,ps,t,?_,hit,sig,clear,input,scan⟩
+    have form : CallForm (.mk (.call (.mk (.path p) loc) args) s) s none args := .function
+    rcases form.dispatch (c := sc) (d := 999) (n := n+1) with ⟨clean,_⟩ | ⟨_,_,_,fail⟩
+    · have read : BodyLimits.resolved sc p.span = some (.fn key) := hit
+      have veto := Bool.eq_false_iff.mpr fun veto =>
+        clean p.span ⟨rfl,.inr ⟨by rw [read]; rfl,veto⟩⟩
+      apply Classical.byContradiction
+      intro other
+      simp only [List.mem_cons,List.not_mem_nil,or_false,not_or] at other
+      exact directAgreement selected input.value clear sig veto other.1 other.2.1
+        other.2.2.1 other.2.2.2 hit
+    rw [fail] at scan
+    contradiction
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

@@ -2094,6 +2094,13 @@ scan, the receiver layout and ordinary mode force either a veto or a
 different resolution. `methodAgreement` therefore excludes the action
 read for every method, without an extra receiver type premise.
 
+## Checkpoint 153
+
+Applying `methodAgreement` to the ordinary probe eliminates the
+method case of a first shorthand conflict. `LocalConflict.directOnly`
+keeps the actual probe, scan and resolution for the four remaining
+direct names. The scanner rules out maps, enabled and steps_to.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

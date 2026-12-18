@@ -891,6 +891,17 @@ example {sc : BodyLimits.ScanCx} {rs : BodyLimits.RequestRoots sc.st}
     sc.resAtRec sc.unit f.span ≠ some (.fn key) :=
   methodAgreement (d := 998) hc selected input clear action scan
 
+-- The first discrepancy must still expose a direct path with an
+-- action resolution. A method or generic callee cannot witness it.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {name g model}
+    (bad : LocalConflict rs name) (hc : Check.checkModel g model true = .ok st)
+    (roots : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ()) :
+    ∃ sc : BodyLimits.ScanCx, sc.st = st ∧ ∃ p : _root_.Surface.Path, ∃ loc args s key,
+      OrdinaryProbe sc (.mk (.call (.mk (.path p) loc) args) s) ∧
+      sc.resAtRec sc.unit p.span = some (.fn key) := by
+  obtain ⟨sc,state,_,p,loc,args,s,key,_,_,_,hit,_,_,input,_⟩ := bad.directOnly hc roots passed
+  exact ⟨sc,state,p,loc,args,s,key,input,hit⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2640,6 +2651,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValueDispatch.viaSelf, ``Builtin.Checks.builtin, ``Builtin.Checks.read, ``Builtin.Checks.halt, ``Builtin.Checks.choose, ``Builtin.Checks.before, ``Builtin.Checks.viaSelf,
     ``builtinMethod,
     ``methodMissAt, ``methodAgreement,
+    ``LocalConflict.directOnly,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
