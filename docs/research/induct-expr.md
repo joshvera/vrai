@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 169
+# F0019 expression induction, #440 checkpoint 170
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 170, set and sequence visit coverage
+
+`VisitGap.noDirect` excludes the sequence and set cases of
+`VisitPath.argument`, including `Slot.member` when translation
+jumps to a set entry. `Anchored.memberElement` recovers the
+intermediate container from the checker order before applying the
+set element proof. There are 19 open obligations.
 
 ### Checkpoint 169, sequence and set elements
 

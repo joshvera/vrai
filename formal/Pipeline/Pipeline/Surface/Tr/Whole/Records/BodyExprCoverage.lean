@@ -186,6 +186,22 @@ inductive DirectParent (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat) :
       (parent : ValuePath rs c (d+4) b (.mk (.binary .in_ l r) sp) w n)
       (order : MemberOrder d b l r j a t u hint) :
       DirectParent rs c d u r hint
+  | seqElement {xs b sp w n j a t v z}
+      (parent : ValuePath rs c (d+4) b (.mk (.seq xs) sp) w n)
+      (pos : ListPosition d xs b (seqWant w) j a t)
+      (checked : (Check.exprAt d xs[j]! t).run a = .ok (v,z)) :
+      DirectParent rs c d a xs[j]! t
+  | setElement {xs b sp w n j a t v z}
+      (parent : ValuePath rs c (d+4) b (.mk (.set xs) sp) w n)
+      (pos : ListPosition d xs b (setWant w) j a t)
+      (checked : (Check.exprAt d xs[j]! t).run a = .ok (v,z)) :
+      DirectParent rs c d a xs[j]! t
+  | memberElement {l xs p b sp w n i s q u hint j a t v z}
+      (parent : ValuePath rs c (d+4+4) b (.mk (.binary .in_ l (.mk (.set xs) p)) sp) w n)
+      (order : MemberOrder (d+4) b l (.mk (.set xs) p) i s q u hint)
+      (pos : ListPosition d xs u (setWant hint) j a t)
+      (checked : (Check.exprAt d xs[j]! t).run a = .ok (v,z)) :
+      DirectParent rs c d a xs[j]! t
 
 section Membership
 open BodyHistory
@@ -335,23 +351,6 @@ theorem Anchored.memberContainer
     During.memberContainer full order slot
 
 end Membership
-
-theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
-  intro edge
-  cases edge with
-  | single parent form scan => exact gap.single parent form scan
-  | field parent => exact gap.missing (gap.parents (by omega) parent).field.anchored
-  | indexed parent => exact gap.missing (gap.parents (by omega) parent).indexed.anchored
-  | indexKey parent base dom =>
-    exact gap.missing ((gap.parents (by omega) parent).indexKey base dom).anchored
-  | endpoint parent pos => exact gap.missing ((gap.parents (by omega) parent).endpoint pos).anchored
-  | item parent pos => exact gap.missing ((gap.parents (by omega) parent).item pos).anchored
-  | memberBound parent order pos =>
-    exact gap.missing ((gap.parents (by omega) parent).memberBound order pos).anchored
-  | probe parent order =>
-    exact gap.missing ((gap.parents (by cases order <;> omega) parent).memberProbe order)
-  | container parent order =>
-    exact gap.missing ((gap.parents (by omega) parent).memberContainer order).anchored
 
 section Lists
 open BodyHistory BodyHistory.Slots BodyLayout.Operand
@@ -535,6 +534,39 @@ theorem Anchored.setElement
     cases eq
     exact ⟨_,plan⟩
 
+/-- A bit-vector membership translation can jump directly to a set
+entry. The checker still runs the complete set literal. -/
+theorem Anchored.memberElement {l p i s q hint}
+    (parent : Anchored rs c (d+4+4) b (.mk (.binary .in_ l (.mk (.set xs) p)) sp) w)
+    (order : MemberOrder (d+4) b l (.mk (.set xs) p) i s q u hint)
+    (pos : ListPosition d xs u (setWant hint) j a t)
+    (checked : (Check.exprAt d xs[j]! t).run a = .ok (v,z)) :
+    Enclosed rs c d a xs[j]! t :=
+  (parent.memberContainer order).anchored.setElement pos checked
+
 end Lists
+
+theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
+  intro edge
+  cases edge with
+  | single parent form scan => exact gap.single parent form scan
+  | field parent => exact gap.missing (gap.parents (by omega) parent).field.anchored
+  | indexed parent => exact gap.missing (gap.parents (by omega) parent).indexed.anchored
+  | indexKey parent base dom =>
+    exact gap.missing ((gap.parents (by omega) parent).indexKey base dom).anchored
+  | endpoint parent pos => exact gap.missing ((gap.parents (by omega) parent).endpoint pos).anchored
+  | item parent pos => exact gap.missing ((gap.parents (by omega) parent).item pos).anchored
+  | memberBound parent order pos =>
+    exact gap.missing ((gap.parents (by omega) parent).memberBound order pos).anchored
+  | probe parent order =>
+    exact gap.missing ((gap.parents (by cases order <;> omega) parent).memberProbe order)
+  | container parent order =>
+    exact gap.missing ((gap.parents (by omega) parent).memberContainer order).anchored
+  | seqElement parent pos checked =>
+    exact gap.missing ((gap.parents (by omega) parent).seqElement pos checked).anchored
+  | setElement parent pos checked =>
+    exact gap.missing ((gap.parents (by omega) parent).setElement pos checked).anchored
+  | memberElement parent order pos checked =>
+    exact gap.missing ((gap.parents (by omega) parent).memberElement order pos checked).anchored
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
