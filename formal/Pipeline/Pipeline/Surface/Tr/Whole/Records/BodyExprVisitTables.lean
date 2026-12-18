@@ -248,6 +248,7 @@ private theorem MemberOrder.progress {l r j t u w} (order : MemberOrder d b l r 
 theorem Slot.progress {sp i kind w e t m} (pos : Slot c sp i b kind w n d a e t m) :
     Progress true b a := by
   cases pos with
+  | written field => exact (writtenPrefix field).1
   | initializer _ start _ pre _ _ _ => exact (recordStartProgress start).trans pre.progress
   | spread _ start _ => exact recordEndProgress start
   | fallback first _ pos => exact pos.progress first

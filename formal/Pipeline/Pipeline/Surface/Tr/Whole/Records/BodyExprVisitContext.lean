@@ -118,6 +118,7 @@ theorem MemberOrder.lexicalStates {l r j t u w} (order : MemberOrder d b l r j a
 theorem Slot.lexicalEq {sp i kind w e t m} (pos : Slot c sp i b kind w n d a e t m) :
     lexicalState a = lexicalState b := by
   cases pos with
+  | written field => exact (writtenPrefix field).2.lexicalEq
   | initializer run _ term _ found checked rest =>
     exact ((Initializers.cons found checked rest).before (recordPreserves run term)).lexicalEq
   | spread run _ term => exact (recordPreserves run ⟨_,term⟩).lexicalEq

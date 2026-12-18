@@ -2513,7 +2513,7 @@ theorem VisitGap.argument {i kind t m y z} (gap : VisitGap rs c d a e t)
     (checked : (Check.exprAt d e t).run a = .ok (y,z)) : StructSlot rs c d a e t := by
   have original := pos
   cases pos with
-  | initializer | spread =>
+  | initializer | written | spread =>
     exact ⟨_,_,_,_,_,_,_,_,_,_,gap.parents (by omega) parent,original⟩
   | fallback first last pos => exact (gap.noDirect (.fallback parent first last pos)).elim
   | entry pos => exact (gap.noDirect (.mapElement parent pos rfl)).elim
@@ -2764,6 +2764,7 @@ theorem Anchored.written {f}
 theorem StructSlot.enclosed (slot : StructSlot rs c d a e w) : Enclosed rs c d a e w := by
   obtain ⟨_,_,_,_,_,_,_,_,_,_,parent,pos⟩ := slot
   cases pos with
+  | written field => exact parent.written field
   | initializer body start term pre _ run post =>
     exact parent.initializer body start term pre run post
   | spread body start term => exact parent.spread body start term

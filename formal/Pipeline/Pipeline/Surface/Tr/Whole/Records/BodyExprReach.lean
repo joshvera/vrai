@@ -588,6 +588,11 @@ inductive Slot (c : Cx) (parent : Span) :
       (rest : Initializers i fs u ys a) :
       Slot c parent (i+4) b (.struct p args (xs ++ (x,some e)::ys) base) w n
         i m e (some f.ty) (n-2)
+  /-- A written child of either construction route. Its prefix may
+  contain shorthand checks and its suffix may write a variant tag. -/
+  | written {i b p args gs base w n a key e f}
+      (pos : BodyRecords.WrittenField i b p args gs base parent w a key e f) :
+      Slot c parent (i+4) b (.struct p args gs base) w n i a e (some f.ty) (n-2)
   | spread {i b p args gs base w n v z a y first fs}
       (run : (Check.exprBodyAt (i+2) (.mk (.struct p args gs (some base)) parent) w).run b = .ok (v,z))
       (start : (recordStart i p args gs w parent).run b = .ok (some (fs,first),a))

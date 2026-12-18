@@ -150,7 +150,7 @@ theorem VisitPath.seqDigits {filter u}
   have site := (path.anchored.seqValue enter guard).scope (child := c) rfl
   exact lit.scanned (site.immediateLayout checked selected address.1 address.2 run layout) arg
 
-/-- The checker visits all seven slot forms, including an initializer
+/-- The checker visits every slot form, including an initializer
 whose value the translator can emit directly. -/
 theorem Slot.enclosed {i kind t m}
     (pos : Slot c sp i b kind w n d a e t m)
@@ -158,6 +158,7 @@ theorem Slot.enclosed {i kind t m}
     (run : (Check.exprAt d e t).run a = .ok (v,z)) :
     Enclosed rs c d a e t := by
   cases pos with
+  | written field => exact parent.anchored.written field
   | initializer body start term pre _ checked post =>
     exact parent.anchored.initializer body start term pre checked post
   | spread body start term => exact parent.anchored.spread body start term
@@ -274,6 +275,10 @@ theorem Slot.scanBudget {kind i t m} (pos : Slot c sp i b kind w n d a e t m)
     (seen : Scanned (j+1) c (n+1) (.value (.mk kind sp))) :
     ∃ k, AtTypeScan j c k e ∧ k ≤ m ∧ m ≤ k+1 := by
   cases pos with
+  | written field =>
+    obtain ⟨_,_,_,rfl,_,_,_,_⟩ := field
+    exact ⟨_,initializerExpected seen plain (List.mem_append_right _ List.mem_cons_self),
+      Nat.le_refl _,Nat.le_succ _⟩
   | initializer =>
     exact ⟨_,initializerExpected seen plain (List.mem_append_right _ List.mem_cons_self),
       Nat.le_refl _,Nat.le_succ _⟩

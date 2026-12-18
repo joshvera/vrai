@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 524
+# F0019 expression induction, #440 checkpoint 525
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 525, recordFields, enter the selected written child
+
+The expression-local Slot.written includes a checked WrittenField
+in either construction route. BodyUse.writtenChild obtains that
+position from the actual initializer check, using field uniqueness
+to recover its hint and layout. All slot projections cover this
+case, including cache persistence and the interval after the child.
+The frozen shared interface is unchanged.
+
+The gate verifies 1,501 expression reports. Twelve obligations
+remain. Destination translation, shorthand visibility and the
+final row dispatch still belong to recordFields.
 
 ### Checkpoint 524, recordFields, preserve the lexical frame at a written field
 

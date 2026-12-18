@@ -258,9 +258,33 @@ theorem recordInputs {i p args gs sp fs first}
       | some src => cases src <;> exact bind (by constant_cache_effect) more
   exact fun _ safe => safe hit
 
+/-- Earlier shorthand path checks and generic instantiation can
+extend the constant cache. Neither removes an existing entry. -/
+theorem written {p args gs base sp name f}
+    (pos : BodyRecords.WrittenField d b p args gs base sp w a name x f)
+    (hit : Has key ty b) : Has key ty a := by
+  obtain @⟨_,_,first,_,_,_,_,_,_,_,_,_,route,eq,pre,_,checked,_⟩ := pos
+  have start : ∀ {u}, BodyRecords.RowStart d p args b u → Has key ty u := by
+    rintro _ (rfl | ⟨_,_,_,_,_,_,inst⟩)
+    · exact hit
+    exact (step key ty d).instGenericAt _ _ _ hit inst
+  have initial : Has key ty first := by
+    cases route with
+    | record beginRow => exact start beginRow
+    | named beginRow ctor => exact (step key ty d).resolveCtorAt _ _ (start beginRow) ctor
+  clear eq checked route
+  induction pre with
+  | nil => exact initial
+  | cons _ one _ ih =>
+    apply ih
+    cases one with
+    | explicit run => exact expression run initial
+    | shorthand path _ => exact (step key ty d).pathExprAt _ _ initial path
+
 theorem slot {sp i kind m} (pos : Slot c sp i b kind w n d a x hint m)
     (hit : Has key ty b) : Has key ty a := by
   cases pos with
+  | written field => exact written field hit
   | initializer _ start _ pre _ _ _ => exact initializers pre (recordInputs start hit).1
   | spread _ start _ => exact (recordInputs start hit).2
   | fallback first _ pos => exact terminal pos first hit

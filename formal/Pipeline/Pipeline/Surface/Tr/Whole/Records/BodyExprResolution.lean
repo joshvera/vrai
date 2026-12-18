@@ -782,6 +782,16 @@ theorem IntervalGap.argument {i m} (gap : IntervalGap rs d a e t)
     (parent : ValuePath rs c i b (.mk kind sp) w (n+1))
     (pos : Slot c sp i b kind w n d a e t m) : False := by
   cases pos with
+  | written field =>
+    obtain ⟨body,_,route,_,_,_,run,rest⟩ := field
+    have post := (gap.parents (by omega) parent).after rfl body
+    refine gap.missing (.ofFull run (rest.progress.during.trans ?_))
+    cases route with
+    | named _ _ _ _ note => exact (intervalOf note (Pass.Safe.noteRes _ _)).trans post
+    | record _ _ finish =>
+      cases finish with
+      | whole => exact post
+      | update check => exact (intervalOf check ((Pass.step d).exprAt _ _)).trans post
   | initializer body _ term _ _ run rest =>
     have post := (gap.parents (by omega) parent).after rfl body
     exact gap.missing (.ofFull run (rest.progress.during.trans (term.interval.trans post)))

@@ -480,6 +480,7 @@ theorem writtenIndices {p args gs base sp key f}
 theorem Slot.indices {sp i kind m} (pos : Slot c sp i b kind w n d a x hint m)
     (valid : RhsIndices b w) : RhsIndices a hint := by
   cases pos with
+  | written field => exact writtenIndices field valid
   | initializer _ start _ pre found _ _ =>
     obtain ⟨state,fields,_⟩ := recordIndices start valid.1
     obtain ⟨after,rows⟩ := pre.indices state fields
@@ -861,6 +862,33 @@ theorem BodyUse.braceConstruction {base}
   | zero => rw [Check.structExprAt.eq_def] at run; contradiction
   | succ j =>
     exact ⟨j,id,rfl,owner,by rw [Cx.checkTy,slot]; rfl,(BodyRecords.structChecks run).1⟩
+
+/-- Reopen the precise checker call for a declared field. The
+explicit site may follow shorthand values and may belong to a named
+payload. Field uniqueness gives the declaration used by trDest. -/
+theorem BodyUse.writtenChild {base fs depth key f g e σ}
+    (here : BodyUse rs (d+2) b (.mk (.struct p args gs base) sp) w raw mid result z (k+2) Φ Γ c τ)
+    (ty : raw.ty = .def_ id)
+    (route : BodyRecords.FieldRoute d b p args gs w id base fs a m mid)
+    (names : (fs.map (·.name)).Nodup)
+    (site : BodyRecords.ExplicitSite d depth k c a m fs gs f g key e) (lay : c.lay f.ty = .ok σ) :
+    ∃ u y v, Slot c sp (d+4) b (.struct p args gs base) w (k+1) d u e (some f.ty) (k+1-2) ∧
+      Frame st u Γ c ∧ (Check.exprAt d e (some f.ty)).run u = .ok (y,v) ∧
+      Front.lay st Front.layDepth y.ty = some σ := by
+  cases site.sameDeclaration names
+  obtain ⟨pre,rest,u,v,y,pos,earlier,expr,later⟩ := site.checked
+  have found := List.find?_some site.found
+  have keyEq : key.text = f.name := eq_of_beq found
+  have field : BodyRecords.WrittenField d b p args gs base sp w u key e f :=
+    .atEntry here.finish.body ty route pos earlier (by rw [keyEq]; exact site.decl) expr later
+  refine ⟨u,y,v,.written field,here.toFrame.transport (writtenPrefix field).2,expr,?_⟩
+  obtain ⟨_,_,_,_,trace⟩ := traceExpr expr
+  refine trace.expectedLayout.trans ?_
+  rw [← here.finalState]
+  unfold Cx.lay at lay
+  split at lay <;> try contradiction
+  cases lay
+  assumption
 
 end NamedRow
 
