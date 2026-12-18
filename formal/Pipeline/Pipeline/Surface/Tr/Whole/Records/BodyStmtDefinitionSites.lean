@@ -259,6 +259,65 @@ theorem DefinitionSites.collection {xs kind w z mid raw ty hint}
   obtain ⟨_,_,_,_,_,_,_,_,pre,hit,entry,post⟩ := selectItem rows
   exact ⟨_,_,_,_,hit,layouts _ entry,checkedItem sites parent body form perm pre post⟩
 
+private theorem rowItems {kt vt xs kw vw z} (rows : BodyExpr.Rows d kt vt b xs kw vw z) :
+    ∃ ws vs, Items d b (entries xs) ws z vs := by
+  induction rows with
+  | nil => exact ⟨[],[],.nil⟩
+  | cons key value _ _ _ ih =>
+    obtain ⟨_,_,rest⟩ := ih
+    exact ⟨_,_,.cons key (.cons value rest)⟩
+
+/-- A row consumes one list step, but has two distinct checker intervals.
+For a key the value belongs to the suffix. For a value the key belongs
+to the prefix, even if the translator later guards that value. -/
+private theorem splitRow {kt vt xs kw vw z i a t v u}
+    (rows : BodyExpr.Rows d kt vt b xs kw vw z)
+    (pos : BodyExpr.RowPosition d b xs kw vw i a e t)
+    (run : (Check.exprAt d e t).run a = .ok (v,u)) :
+    ∃ ls rs lw rw lv rv, entries xs = ls ++ e :: rs ∧
+      Items d b ls lw a lv ∧ Items d u rs rw z rv := by
+  induction pos with
+  | key =>
+    cases rows with
+    | cons first second _ _ tail =>
+      rw [run] at first
+      cases first
+      obtain ⟨_,_,rest⟩ := rowItems tail
+      exact ⟨[],_,[],_,[],_,rfl,.nil,.cons second rest⟩
+  | value key =>
+    cases rows with
+    | cons first second _ _ tail =>
+      rw [key] at first
+      cases first
+      rw [run] at second
+      cases second
+      obtain ⟨_,_,rest⟩ := rowItems tail
+      exact ⟨[_],_,_,_,_,_,rfl,.cons key .nil,rest⟩
+  | @later _ k x _ _ _ _ _ _ _ _ _ _ _ key value _ ih =>
+    cases rows with
+    | cons first second _ _ tail =>
+      rw [key] at first
+      cases first
+      rw [value] at second
+      cases second
+      obtain ⟨ls,rs,_,_,_,_,order,pre,post⟩ := ih tail run
+      refine ⟨_ :: _ :: ls,rs,_,_,_,_,?_,.cons key (.cons value pre),post⟩
+      exact congrArg (fun ys => k :: x :: ys) order
+
+theorem DefinitionSites.mapEntry {xs w z v a t i arg u}
+    (sites : DefinitionSites c b z (.mk (.map xs) s))
+    (run : (Check.exprAt (d+3) (.mk (.map xs) s) w).run b = .ok (v,z))
+    (pos : BodyExpr.RowPosition d b xs (BodyExpr.mapWants w).1 (BodyExpr.mapWants w).2 i a e t)
+    (checked : (Check.exprAt d e t).run a = .ok (arg,u)) :
+    e ∈ entries xs ∧ a.record = b.record ∧ DefinitionSites c a u e := by
+  have parent : ValueRun (d+1) b (.mk (.map xs) s) w z := ⟨_,.inl run⟩
+  obtain ⟨_,_,body,_⟩ := parent.body
+  obtain ⟨_,_,_,rows⟩ := BodyExpr.mapRun body
+  obtain ⟨ls,rs,_,_,_,_,order,pre,post⟩ := splitRow rows pos checked
+  refine ⟨?_,checkedItem sites parent body .map (order ▸ .refl _) pre post⟩
+  rw [order]
+  exact List.mem_append_right _ List.mem_cons_self
+
 end
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Paths

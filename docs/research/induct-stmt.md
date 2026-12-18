@@ -1590,7 +1590,15 @@ order. A tuple containing a sequence of byte pairs and a Boolean set
 needs fifteen fuel. For a sequence containing the signed byte set
 `{127, -128}`, translation needs eleven and scanning needs twelve.
 At a known byte width, the translator can go directly to the elements.
-Nonempty map entries still need their own checker intervals.
+
+`DefinitionSites.mapEntry` splits each row into the two checker
+intervals for its key and value. A key must survive its own value
+and the rows that follow. A value inherits the key's writes before
+it starts. The three-row control reads descendants of both double
+negations in the middle row, with distinct values on either side.
+It evaluates to `{0: 3, 128: 1, 256: 8}` at twelve fuel. Changing
+the first key to 128 still translates and fails at evaluation.
+The general map translation step remains open.
 
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `emptyReady`

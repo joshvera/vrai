@@ -2399,6 +2399,35 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     .bv .signed .w8 (BitVec.ofNat 8 128)])]
   checkTyped (matched nameN) none answer 11 (start := back) (scanBoundary := some 12)
   IO.println "Checked alternating tuple, set and sequence components and direct signed byte set translation"
+  for duplicate in [false,true] do
+    let headKey : SExpr := .mk (.int (if duplicate then 128 else 0)) ⟨1858,1861⟩
+    let headVal : SExpr := .mk (.int 3) ⟨1863,1864⟩
+    let endKey : SExpr := .mk (.int 256) ⟨1934,1937⟩
+    let endVal : SExpr := .mk (.int 8) ⟨1939,1940⟩
+    let value : SExpr := .mk (.map [(headKey,headVal),(doubled,deepHi),(endKey,endVal)]) ⟨1857,1941⟩
+    let ty := Check.Ty.map .int .int
+    let setup := { table with
+      consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+      constTys := table.constTys.insert "N" ty
+      body := Check.freshBody (.const false), inMono := false, within := none }
+    let .ok (_,assigned) := (Check.exprAt 32 value (some ty)).run setup
+      | throw <| IO.userError "map constant with computed middle row failed to check"
+    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+    let cx := Cx.forCall back 0 "test" "test"
+    for x in [headKey,headVal,doubled,minimum,magnitude,deepHi,hi,endKey,endVal] do
+      unless cx.tyAtRec 0 x.sp == some .int do
+        throw <| IO.userError s!"missing checked map entry at {x.sp.lo}"
+    if duplicate then
+      let .ok (_,post) := (Check.exprAt 32 (matched nameN) none).run back
+        | throw <| IO.userError "duplicate map constant failed at check time"
+      let .ok term := tr 12 .empty (fun _ => none) (Cx.forCall post 0 "test" "test") (matched nameN)
+        | throw <| IO.userError "duplicate map key failed before evaluation"
+      unless TypedTLA.evalM elabCfg .empty (fun _ => none) term.tm.e == .err do
+        throw <| IO.userError "computed duplicate map key overwrote the first value"
+    else
+      checkTyped (matched nameN) none
+        (.map [(.int 0,.int 3),(.int 128,.int 1),(.int 256,.int 8)]) 12 (start := back)
+  IO.println "Checked key and value descendants between map siblings and rejected a computed duplicate"
   let .ok (_,post) := (Check.exprAt 32 (matched keyExpr) none).run warm
     | throw <| IO.userError "constant scrutinee failed to check"
   let cx := Cx.forCall post 0 "test" "test"
@@ -5519,6 +5548,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.ProductDefinition.ready,
   ``BodyStmt.Paths.DefinitionSites.collection,
   ``BodyStmt.Paths.collectionReady,
+  ``BodyStmt.Paths.DefinitionSites.mapEntry,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
