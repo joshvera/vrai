@@ -321,6 +321,21 @@ example {st b a u m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c :
   obtain ⟨id,rfl⟩ := here.namedOwner selected scan ty payload
   exact ⟨id,rfl,(here.namedRead selected scan (by rw [ty]) start ctor ctors rows note).2⟩
 
+-- An empty named payload needs no child translation, including at
+-- the two-unit boundary. The enclosing sum still comes from the visit.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty} {raw result : Check.V}
+    {d fuel id i : Nat} {p args s w}
+    (here : Visit rs (d+2) b (.mk (.struct p args [] none) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none) (ty : raw.ty = .def_ id)
+    (read : c.resAtRec c.unit p.span = some (.ctor (.def_ id) i))
+    (lookup : c.literalCtor (.def_ id) (c.resAtRec c.unit p.span) = some (i,[])) :
+    BodyExpr.Ready 2 Φ Γ c (.mk (.struct p args [] none) s) τ := by
+  obtain ⟨ts,fields,_,finish⟩ := here.namedLayout (Φ := Φ) selected plain ty read lookup
+  cases fields
+  exact finish (k := 0) .nil
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -1997,6 +2012,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.finalPathWrite, ``scannedGeneric,
     ``Visit.writtenAt, ``Visit.namedRead,
     ``Visit.namedOwner,
+    ``Visit.namedLayout,
     ``Visit.registry, ``Visit.resolvedIndex,
     ``Visit.constantWrite, ``scannedPath,
     ``resultAt, ``ValuePath.index,

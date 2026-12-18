@@ -538,6 +538,52 @@ theorem Visit.namedRead {i u cs}
       ((expectedOwner meet).trans ((innerOwner here.body inner).trans (resOwner note))) clean
     exact ⟨hit,by rwa [hit]⟩
 
+/-- Read the declaration at the very index selected by the named
+literal. The field row is the only translation left to supply. -/
+theorem Visit.namedLayout {i : Nat}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs none) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none)
+    (ty : raw.ty = .def_ id)
+    (recorded : c.resAtRec c.unit p.span = some (.ctor (.def_ id) i))
+    (lookup : c.literalCtor (.def_ id) (c.resAtRec c.unit p.span) = some (i,fs)) :
+    ∃ ts, fs.mapM (c.lay ·.ty) = .ok ts ∧ BodyStmt.Guard.Layouts c (fs.map (·.ty)) ts ∧
+      ∀ {k xs}, Families.Records.Row k c gs (Φ := Φ) (Δ := Γ) (ts := ts) none 0 fs ts xs →
+        BodyExpr.Ready (k+2) Φ Γ c (.mk (.struct p args gs none) s) τ := by
+  have row : ∃ owner ctors ctor, c.st.types[id]? = some ⟨owner,.variant ctors⟩ ∧
+      ctors[i]? = some ctor ∧ ctor.fields = fs := by
+    rw [recorded] at lookup
+    cases decl : c.st.types[id]? with
+    | none => simp [Cx.literalCtor,Cx.ctorInfo,decl] at lookup
+    | some item =>
+      obtain ⟨name,kind⟩ := item
+      cases kind <;> simp [Cx.literalCtor,Cx.ctorInfo,decl,guard,pure,Except.pure] at lookup
+      rename_i ctors
+      cases hit : ctors[i]? with
+      | none => simp [hit] at lookup
+      | some ctor =>
+        refine ⟨name,ctors,ctor,rfl,hit,?_⟩
+        simpa [List.getElem?_map,hit] using lookup
+  obtain ⟨name,ctors,ctor,decl,index,rfl⟩ := row
+  have table : c.ctorInfo (.def_ id) = .ok (BodyStmt.Guard.rows ctors) := by
+    rw [Cx.ctorInfo,decl]; rfl
+  have clear : c.st.opaqueTys = [] := by
+    obtain ⟨_,_,hc⟩ := here.checked
+    obtain ⟨history⟩ := BodyHistory.checkedHistory hc
+    rw [here.finalState]
+    exact BodyHistory.Pass.noOpaque history
+  have layout : Front.lay c.st Front.layDepth (.def_ id) = some τ := by
+    rw [here.finalState,← ty]; exact here.rawLayout
+  obtain ⟨pts,rfl,types,all⟩ := flatLayouts clear table layout
+  have atTag : (BodyStmt.Guard.rows ctors)[i]? = some (ctor.name,ctor.fields) := by
+    rw [BodyStmt.Guard.rows,List.getElem?_map,index]; rfl
+  obtain ⟨ts,fields,_,slots⟩ := all _ i (List.mk_mem_zipIdx_iff_getElem?.mpr atTag)
+  refine ⟨ts,fields,slots,?_⟩
+  intro k xs values
+  obtain ⟨term,hit⟩ := namedVariant (p := p) args plain (here.readDef selected trivial ty)
+    (by rw [Cx.lay,layout]; rfl) decl recorded index types fields values
+  exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction) ⟨term,hit⟩
+
 /-- Only supplied shorthand fields need a local path. -/
 def DirectRow (b : St) (fs : List Check.Field) (gs : Entries) : Prop :=
   AllExplicit gs ∨

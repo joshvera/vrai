@@ -1656,6 +1656,15 @@ Still open for named literals are the payload layout, the induction
 on field values and the final injection. The row proof also needs the
 remaining shorthand cases, including receivers and Nat conversions.
 
+## Checkpoint 105
+
+`Visit.namedLayout` reads the actual variant declaration and index
+from the payload lookup. It uses the checked raw layout to recover
+the field map and sum layout. Given the translated declaration-order
+row, `namedVariant` then builds the injection at that same index.
+The control uses an empty payload at exactly two units of fuel.
+General field translation for the named branch remains open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
