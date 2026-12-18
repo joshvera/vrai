@@ -2839,6 +2839,13 @@ function resolution at its field name. Slot, scope, table and scan
 transport follow the same checker child as a stored projection.
 The control descends through two getters with independent keys.
 
+## Checkpoint 263
+
+`DerivedSite.operand` reconstructs the checked receiver with the
+layout used by dispatch. The child ends in the state consumed by
+`noteRes`. The control uses two units of slack between the selected
+path and the local scan, as at a let destination.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

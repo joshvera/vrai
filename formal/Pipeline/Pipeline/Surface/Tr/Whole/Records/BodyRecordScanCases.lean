@@ -171,6 +171,25 @@ theorem DerivedSite.receiverPlain {f k j id key σ}
   obtain ⟨_,_,_,_,run,_⟩ := site.checked
   exact nominalReceiver here selected run site.scan.1 site.base
 
+/-- The child finishes immediately before the field writes its key.
+The path budget can exceed the local scan budget at a let binding. -/
+theorem DerivedSite.operand {f k j id key σ}
+    (site : DerivedSite c d b e f raw mid j k id key σ)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none) (fits : k+1 ≤ fuel) :
+    ∃ i p m v u, d = i+2 ∧ Visit rs i b e none p m v u (fuel-1) Γ c σ ∧
+      (Check.noteRes f.span (.fn key)).run u = .ok ((),mid) := by
+  obtain ⟨v,u,_,_,run,ty,_,_,_,note,_⟩ := site.checked
+  have path : ValuePath rs Γ c d b e none (fuel-1) := by
+    refine .getter (f := f) (s := s) (w := w) ?_ plain site.resolved
+    rw [Nat.sub_add_cancel (by omega : 1 ≤ fuel)]
+    exact here.path
+  obtain ⟨i,p,m,ρ,dep,sub⟩ := here.operand path run (by rw [ty]; exact site.base) site.scan.1
+  have layout := site.layout
+  rw [here.finalState,← ty,sub.layout] at layout
+  cases layout
+  exact ⟨_,_,_,_,_,dep,sub,note⟩
+
 theorem DerivedSite.finish {f} {k j id : Nat} {key : String} {σ : Ty}
     (site : DerivedSite c d b e f raw mid j k id key σ)
     (selected : BodyLimits.roots st = .ok rs)

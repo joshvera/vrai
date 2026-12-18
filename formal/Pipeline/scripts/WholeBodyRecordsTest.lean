@@ -2290,6 +2290,16 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
     .getter path a first
   exact ValuePath.scanned roots (.getter (i := d) child b' second) regular free
 
+-- Recover the pre-write state and keep the two units of path slack.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b x f s w raw mid result after Γ c τ depth k id key σ}
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after (k+3) Γ c τ)
+    (plain : c.wantAtRec c.unit s = none)
+    (site : DerivedSite c d b x f raw mid depth k id key σ) :
+    ∃ i p m v u, d = i+2 ∧ Visit rs i b x none p m v u (k+2) Γ c σ ∧
+      (Check.noteRes f.span (.fn key)).run u = .ok ((),mid) :=
+  site.operand here plain (by omega)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4162,6 +4172,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``bodyInterval, ``scannedLocal, ``DerivedSite.receiver, ``DerivedSite.finish,
     ``DerivedSite.dispatch,
     ``DirectOperand.receiver, ``DerivedSite.receiverPlain,
+    ``DerivedSite.operand,
     ``Visit.following, ``Visit.pathRead,
     ``Visit.finalPathWrite, ``scannedGeneric,
     ``Visit.writtenAt, ``Visit.namedRead,
