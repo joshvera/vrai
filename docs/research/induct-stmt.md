@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 737 named
+The `experimental-whole-batch` recipe builds it and checks all 738 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses.
@@ -548,9 +548,19 @@ target in either table. The control compares a function call with
 follows the successful probe through the state compatibility check and
 the step dependency recorded by the checker. The scanner and translator
 select the same action. At the same source span the positive control
-checks both lookups for `take()`. Remaining children cover translated
-conditions, nested blocks, final values, action inlining and the `any`,
-`random` and match cases.
+checks both lookups for `take()`.
+
+[`Last.invoke`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtPending.lean)
+uses the remaining scanner depth at the final call. The action's
+declared result and the caller's expected state have the same layout
+by checker compatibility. `InlineScan.arity` and `Invoke.inputs` apply
+to both bound and final calls. Each supplies the actual probe, the
+ordered argument checks and the callee scan to the child proofs.
+The gate inlines a range result into an Int tail after two guards,
+checks the returned parameter, and rejects a Bool caller and a scan
+that runs out of depth. Remaining children cover receiver, argument
+and callee translations, conditions, nested blocks, final values and
+the `any`, `random` and match cases.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a

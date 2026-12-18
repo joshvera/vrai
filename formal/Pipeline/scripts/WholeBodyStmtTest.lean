@@ -101,6 +101,43 @@ second argument was translated if inlining reused the raw call key. -/
   unless x != "take.p" && x != y do throw <| IO.userError "parameter target collision"
   IO.println "Checked ordered action arguments across a caller name collision"
 
+/- The final action returns a range to an Int caller. Two conditional
+steps consume part of the scan before the argument is bound. -/
+#eval show IO Unit from do
+  let range : Check.Ty := .range "0" "9"
+  let p : SExpr := .mk (.path ⟨[⟨"p",⟨80,81⟩⟩],⟨80,81⟩⟩) ⟨80,81⟩
+  let f := { takeFn with params := [.mk ⟨"p",⟨68,69⟩⟩ takeFn.ret ⟨68,74⟩]
+                         body := .mk [] p ⟨78,83⟩ }
+  let setup := { actionStart with
+    within := some "take"
+    body := { ctx := .action, scopes := [[("p",.int,.none)]] }
+    fnDefs := start.fnDefs.insert "take" (f,0)
+    callables := start.callables.insert "take" (.action [.int] range) }
+  let .ok ((),callee) := (Check.stepBlockAt 24 f.body range).run setup
+    | throw <| IO.userError "range result rejected in the callee"
+  let caller := { callee with within := some "test", body := { ctx := .action } }
+  let path : SExpr := .mk (.path ⟨[⟨"take",⟨42,46⟩⟩],⟨42,46⟩⟩) ⟨42,46⟩
+  let call : SExpr := .mk (.call path [.mk none (.mk (.int 7) ⟨47,48⟩)]) ⟨42,49⟩
+  let arm (i : Nat) (tail : SExpr) : SExpr := .mk (.if_ (.mk (.bool false) ⟨i,i+5⟩)
+    (.mk [] (.mk (.int 0) ⟨i+7,i+8⟩) ⟨i+6,i+9⟩) (some tail)) ⟨i-3,49⟩
+  let chain := arm 3 (arm 22 call)
+  let .ok ((),after) := (Check.stepAt 24 chain .int).run caller
+    | throw <| IO.userError "range action was rejected in an Int tail"
+  let .error _ := (Check.stepAt 24 call .bool).run caller
+    | throw <| IO.userError "range action accepted in a Bool tail"
+  let a : BodyLimits.ScanCx := { ctx after with source := Thunk.mk fun _ => none }
+  let .ok () := BodyLimits.Failure.visit 12 a 16 (.action chain)
+    | throw <| IO.userError "final action lost its remaining scan"
+  let .error { kind := .limit .bodyFuel, .. } := BodyLimits.Failure.visit 4 a 16 (.action chain)
+    | throw <| IO.userError "the final call reused the initial scan depth"
+  let .ok ⟨.letAct x (.intLit 7) (.ret (.var y)),_⟩ :=
+      trA 14 noFns emptyΓ (ctx after) _ (Alg.act noFns .int) (.top .int) call
+    | throw <| IO.userError "final action lost its parameter or Int continuation"
+  unless x == y do throw <| IO.userError "returned a different parameter"
+  let .ok _ := trA 16 noFns emptyΓ (ctx after) _ (Alg.act noFns .int) (.top .int) chain
+    | throw <| IO.userError "the final action failed inside the chain"
+  IO.println "Checked range action inlining into an Int tail after two guards"
+
 /- The then block shadows x with an Int. The following guard and
 final else must read the outer Bool, with all three writes retained. -/
 #eval show IO Unit from do
@@ -2054,7 +2091,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Ordinary.carry, ``Ordinary.selectedBlock,
     ``Sites.LocalWrite.excluded, ``StmtReached.noInherited, ``letLookups,
     ``Calls.CallSite.actuals, ``StmtReached.boundScan, ``InlineScan.checks, ``StmtReached.boundLayouts,
-    ``Calls.probeInputs, ``Calls.argumentCount, ``StmtReached.boundArity, ``InlineScan.room,
+    ``Calls.probeInputs, ``Calls.argumentCount, ``StmtReached.boundArity, ``InlineScan.arity, ``InlineScan.room,
     ``parameterLayouts, ``bindArguments, ``inlineTerms,
     ``StmtPath.pickFresh, ``Picks.closedKeys, ``Picks.preserved, ``Picks.present,
     ``Picks.updates, ``Picks.loop, ``Picks.mapsChild,

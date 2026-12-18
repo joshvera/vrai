@@ -188,7 +188,6 @@ theorem noKey (h : ¬ ∃ sp recv args, Calls.CallSite e sp recv args) :
   · rfl
   · exact False.elim (h ⟨_,_,_,.generic⟩)
 
-
 theorem Last.edge {call} (last : Last rs S Γ c d z (j+1) n l b e)
     (ordinary : BodyExpr.Ordinary e)
     (probe : (Check.actionCallAt j e).run b = .ok (some call,u)) :
@@ -241,5 +240,79 @@ theorem Last.positive {call}
   have read := keep.resolve write (clean site (last.path.scan selected)).1
   obtain ⟨key,f,home,called,item⟩ := site.bound last.path.checked selected frame.finalState read sig
   exact ⟨ok,by cases site <;> exact key,sig,sp,recv,args,f,home,site,called,item⟩
+
+/-- Earlier arms restore the scope in which the receiver is evaluated.
+Its temporary is fresh for every live variable of the suspended caller. -/
+theorem Path.caller (path : Path rs S Γ c d z n l b e) :
+    c.st = st ∧ Frame b Γ c ∧ ∀ a : Cx, a.temp "receiver" ∉ c.live := by
+  induction path with
+  | root here _ => exact ⟨here.site.finalState,here.site.frame,here.site.path.receiverFresh⟩
+  | next _ guard body ih =>
+    exact ⟨ih.1,(ih.2.1.restore (BodyExpr.exprPreserves guard)).restore (blockPreserves body),ih.2.2⟩
+
+variable {call : Check.ActionCall} {recv : Option SExpr} {args : List _root_.Surface.Arg}
+  {f : _root_.Surface.FnItem} {home : Nat} {σ : Ty}
+
+/-- Unlike a bound call, a final call may have spent scanner depth on
+earlier siblings. Invert this exact scan, including the inline budget. -/
+theorem inlineScan (site : Calls.CallSite e sp recv args)
+    (scan : Scanned l (scanCx c) n (.action e))
+    (key : boundKey (scanCx c) e = some call.key)
+    (sig : c.st.callables.get? call.key = some (.action call.params call.state))
+    (item : c.st.fnDefs.get? call.key = some (f,home)) :
+    ∃ r, n = r+2 ∧ InlineScan c (l-1) r call recv args := by
+  obtain ⟨n,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt scan.actionRoom)
+  cases l with
+  | zero => contradiction
+  | succ l =>
+    have form : ∃ pos, CallForm e pos recv args := by
+      cases site
+      · exact ⟨_,.method⟩
+      · exact ⟨_,.function⟩
+      · exact ⟨_,.function⟩
+    obtain ⟨pos,form⟩ := form
+    obtain ⟨a,ha,pass⟩ : ∃ a : BodyLimits.ScanCx, a.toCx = scanCx c ∧
+        visit (l+1) a (n+1) (.action e) = .ok () := ⟨_,rfl,scan⟩
+    rw [← ha] at key
+    rcases form.dispatch (d := l) (n := n) (c := a) with ⟨_,ok⟩ | ⟨_,_,_,bad⟩
+    · rw [ok,key] at pass
+      change BodyLimits.Failure.inlineCall l a n pos call.key recv args = .ok () at pass
+      cases n with
+      | succ r => exact ⟨r,rfl,a,pos,ha,pass⟩
+      | zero =>
+        have caller : a.st = c.st := (congrArg Cx.st ha).trans rfl
+        rw [← caller] at sig item
+        rw [BodyLimits.Failure.inlineAction item sig] at pass
+        obtain ⟨_,bad,_⟩ := BodyLimits.splitRun pass
+        contradiction
+    · rw [bad] at pass; contradiction
+
+/-- The state expected by the caller can differ from the declared
+return type. Checker compatibility gives exactly the same layout. -/
+theorem Last.invoke (selected : BodyLimits.roots st = .ok rs)
+    (children : Leaves rs S) (last : Last rs S Γ c d z (j+1) n l b e)
+    (probe : (Check.actionCallAt j e).run b = .ok (some call,u))
+    (site : Calls.CallSite e sp recv args)
+    (layout : Front.lay st Front.layDepth rs.state = some σ)
+    (ok : Check.compatible call.state rs.state = true)
+    (key : boundKey (scanCx c) e = some call.key)
+    (sig : c.st.callables.get? call.key = some (.action call.params call.state))
+    (item : c.st.fnDefs.get? call.key = some (f,home))
+    (called : calledAction c e = some (call.key,recv,args)) :
+    InlineChild .empty Γ c (n-1) (Alg.act .empty S) call.key recv args σ := by
+  obtain ⟨r,rfl,seen⟩ := inlineScan site (last.path.scan selected) key sig item
+  obtain ⟨finalState,frame,fresh⟩ := last.path.caller
+  obtain ⟨arity,count⟩ := seen.arity selected last.path.checked finalState probe called item sig
+  obtain ⟨a,first,finish,input⟩ := Invoke.inputs frame fresh probe called seen item sig count
+  have result := (BodyExpr.compatibleLayout ok).trans layout
+  have terms := children.invoke last probe called input result
+  obtain ⟨pts,mapped,len⟩ := parameterLayouts (c := c) (ps := call.params)
+    (fun t mem => (seen.checks item sig).layouts t (.tail _ mem))
+  have regular : c.st.fxOps.lookup call.key = none := by
+    obtain ⟨_,_,checked⟩ := last.path.checked
+    obtain ⟨history⟩ := checkedHistory checked
+    rw [finalState,Log.noOperations history]; rfl
+  exact inlineTerms item sig regular seen arity count (by rw [finalState]; exact result)
+    mapped len (Invoke.inline input terms mapped)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Branches

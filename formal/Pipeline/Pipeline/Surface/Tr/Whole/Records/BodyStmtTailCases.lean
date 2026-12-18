@@ -272,7 +272,7 @@ theorem ordinaryLeaf (modes : BodySound.Modes) (selected : BodyLimits.roots st =
   have scan := last.path.scan selected
   rcases BodyExpr.stepValue last.run ordinary with ⟨call,u,probe⟩ | ⟨u,v,probe,i,raw,mid,eq,trace⟩
   · obtain ⟨ok,key,sig,sp,recv,args,f,home,site,called,item⟩ := last.positive selected frame probe
-    have invoke := children.invoke last frame probe site scan layout ok key sig item called
+    have invoke := last.invoke selected children probe site layout ok key sig item called
     cases site <;> simp only [LeafChildren,BodyLimits.directValue,StepTerms,CallTerms,called] <;> exact fun _ _ => invoke
   · have after := last.after ordinary probe
     have pair : Scanned (l-1) (scanCx c) (n-1) (.value e) ∧ calledAction c e = none := by

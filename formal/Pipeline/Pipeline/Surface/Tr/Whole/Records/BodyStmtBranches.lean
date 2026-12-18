@@ -229,16 +229,13 @@ structure Leaves (rs : RequestRoots st) (S : Ty) : Prop where
     BodyExpr.Frame st u Γ c → (Check.exprAt j e (some rs.state)).run u = .ok (v,z) →
     Scanned (l-1) (scanCx c) (n-1) (.value e) →
     Front.lay st Front.layDepth v.ty = some σ → ∃ t, tr (n-1) .empty Γ c e = .ok ⟨σ,t⟩
-  invoke : ∀ {Γ c d z j n l b e call u sp recv args σ f home},
-    Last rs S Γ c d z (j+1) n l b e → BodyExpr.Frame st b Γ c →
-    (Check.actionCallAt j e).run b = .ok (some call,u) → Calls.CallSite e sp recv args →
-    Scanned l (scanCx c) n (.action e) → Front.lay st Front.layDepth rs.state = some σ →
-    Check.compatible call.state rs.state = true →
-    boundKey (scanCx c) e = some call.key →
-    c.st.callables.get? call.key = some (.action call.params call.state) →
-    c.st.fnDefs.get? call.key = some (f,home) →
+  invoke : ∀ {Γ c d z j r l b e call u recv args σ f home a first last},
+    Last rs S Γ c d z (j+1) (r+2) l b e →
+    (Check.actionCallAt j e).run b = .ok (some call,u) →
     calledAction c e = some (call.key,recv,args) →
-    InlineChild .empty Γ c (n-1) (Alg.act .empty S) call.key recv args σ
+    Invoke.Inputs Γ c (l-1) r j b e call recv args f home a first last →
+    Front.lay st Front.layDepth call.state = some σ →
+    Invoke.Children .empty (Alg.act .empty S) Γ c (l-1) r j b first last call recv args f home a σ
   choice : ∀ {Γ c d z j n l b e σ},
     Last rs S Γ c d z j n l b e → BodyExpr.Frame st b Γ c →
     (match e.k with | .any .. | .random .. | .match_ .. => True | _ => False) →
