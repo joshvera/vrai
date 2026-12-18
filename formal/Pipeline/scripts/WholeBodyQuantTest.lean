@@ -24,6 +24,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordingStatements
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingChoices
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingDomains
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingComprehensions
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSteps
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSetup
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
@@ -1507,6 +1508,24 @@ theorem patternAtValue {u : Nat} {sp : Span} {s t : Check.St} {ty : Check.Ty}
   have want := Walks.notePat (wantPassive ⟨u,owner,sp,none,none⟩) sp ty run start
   exact ⟨ordinaryFrame read.2 (fun call allowed => allowed call),wantFrame want.2⟩
 
+/-- A paid conditional can dispatch a final action branch without
+requiring the outer span to be separate from itself. -/
+theorem ifActionAtRoot {u n d : Nat} {sp : Span} {ret : Check.Ty}
+    {c : SExpr} {yes : _root_.Surface.Block} {other : SExpr} {s t : Check.St}
+    (room : Room sp (BodyLimits.Occurrence.visit n (.expr (.mk (.if_ c yes (some other)) sp))) 1)
+    (start : Active (quiet ⟨u,none,sp,none,none⟩ u) s)
+    (run : (Check.stepAt (d+1) (.mk (.if_ c yes (some other)) sp) ret).run s = .ok ((),t)) :
+    let k := quiet ⟨u,none,sp,none,none⟩ u
+    let walk := fun {α : Type} (f : Check.M α) => Walks (typePolicy u sp) k f
+    (∀ e, Good k e → walk (Check.exprAt d e (some .bool))) →
+    (∀ b, Good k b → walk (Check.stepBlockAt d b ret)) →
+    (∀ e, Good k e → walk (Check.stepBranchAt d e ret)) →
+    ordinarySlot u sp t = ordinarySlot u sp s := by
+  intro k walk expr block branch
+  have src := BodyHistory.Slots.children (k := k) room rfl
+  have out := Walks.ifStepAt src expr block branch run start
+  exact ordinaryFrame out.2 (fun call allowed => allowed call)
+
 end ChoiceWrites
 
 section ComprehensionWrites
@@ -2752,6 +2771,30 @@ guarded branch. The duplicate must take it. -/
 
 #eval show IO Unit from do
   let base := { ctx.st with units := #[default], record := true, cur := 0, patTy := ∅, resAt := ∅ }
+  let (_,start) ← IO.ofExcept (((Check.bind "x" .int).run base).mapError (·.msg))
+  let read := fun (s : Span) => _root_.Surface.Expr.mk (.path ⟨[⟨"x",s⟩],s⟩) s
+  let test : SExpr := .mk (.bool true) ⟨1,2⟩
+  let first := _root_.Surface.Block.mk [] (read ⟨4,5⟩) ⟨3,6⟩
+  let second := _root_.Surface.Block.mk [] (read ⟨10,11⟩) ⟨9,12⟩
+  let on : _root_.Surface.Arm := .mk (.mk (.bool true) ⟨17,18⟩) (read ⟨19,20⟩) ⟨17,20⟩
+  let off : _root_.Surface.Arm := .mk (.mk (.bool false) ⟨21,22⟩) (read ⟨23,24⟩) ⟨21,24⟩
+  let tail := fun arms => _root_.Surface.Expr.mk (.match_ (.mk (.bool false) ⟨15,16⟩) arms) ⟨13,25⟩
+  let action := fun other => _root_.Surface.Expr.mk (.if_ test first
+    (some (.mk (.if_ (.mk (.bool false) ⟨7,8⟩) second other) ⟨6,26⟩))) ⟨0,27⟩
+  let run := fun other => (Check.stepAt 24 (action other) .nat).run start
+  let (_,last) ← IO.ofExcept ((run (some (tail [on,off]))).mapError (·.msg))
+  for i in [4,10,19,23] do
+    unless last.tyAt.get? (0,i,i+1) == some .int && last.wantAt.get? (0,i,i+1) == some .nat do
+      throw (IO.userError "every conditional and match arm must retain its own narrowing")
+  for span in [(0,0,27),(0,6,26),(0,13,25)] do
+    unless last.tyAt.get? span == none && last.wantAt.get? span == none do
+      throw (IO.userError "an action branch must not stamp its wrapper")
+  if (run none).isOk || (run (some (tail [on]))).isOk then
+    throw (IO.userError "incomplete action branches cannot form a committed interval")
+  IO.println "Verified conditional and match action recordings"
+
+#eval show IO Unit from do
+  let base := { ctx.st with units := #[default], record := true, cur := 0, patTy := ∅, resAt := ∅ }
   let (_,start) ← IO.ofExcept (((Check.bind "x" (.set .int)).run base).mapError (·.msg))
   let read := fun (name : String) (s : Span) => _root_.Surface.Expr.mk (.path ⟨[⟨name,s⟩],s⟩) s
   let binder := fun (name : String) (pos dom : Span) =>
@@ -3243,6 +3286,8 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.Walks.quantBody, ``BodyHistory.RecordingFrame.Walks.comprehension,
     ``chooseInterval, ``filteredSetInterval,
     ``BodyHistory.RecordingFrame.Walks.mapOfAt, ``mapBeforeWrite,
+    ``BodyHistory.RecordingFrame.Walks.ifStepAt, ``BodyHistory.RecordingFrame.Walks.matchStepAt,
+    ``BodyHistory.RecordingFrame.Walks.exhaustive, ``ifActionAtRoot,
     ``BodyHistory.RecordingFrame.Walks.stepBlockAt, ``BodyHistory.RecordingFrame.Walks.blockAt,
     ``BodyHistory.RecordingFrame.Walks.bindName, ``BodyHistory.RecordingFrame.Walks.propagate,
     ``BodyHistory.RecordingFrame.Walks.resultStmt, ``BodyHistory.RecordingFrame.Walks.fnBlock,
