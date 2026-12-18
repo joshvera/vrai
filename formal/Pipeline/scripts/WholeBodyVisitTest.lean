@@ -716,6 +716,99 @@ theorem spreadLimit {c : BodyLimits.ScanCx} {d : Nat} {s z : Span} {x : Expr}
       | throw <| IO.userError "expression fuel must take precedence over non-value syntax"
   IO.println "Checked all seven non-value forms after the common fuel check"
 
+theorem emptySetOfLimit {c : BodyLimits.ScanCx} {d n : Nat} {s : Span} {x : Expr} :
+    ChildLimit (d+1) (.job c n (.value (.mk (.setOf x [] none) s))) c s .emptySetOf :=
+  ⟨_,_,.here,.compound .setOf (.inl ⟨rfl,rfl⟩)⟩
+
+theorem fieldConflict {c : BodyLimits.ScanCx} {d n : Nat} {s : Span} {x : Expr} {f : Ident}
+    (clash : resolutionClash c f.span = true) :
+    ChildLimit (d+1) (.job c n (.value (.mk (.field x f) s))) c f.span .siteConflict :=
+  ⟨_,_,.here,.compound .field (Requirements.fieldClash (n := valueBudget c n s) (x := x) clash)⟩
+
+theorem quantifiedBody {c : BodyLimits.ScanCx} {d : Nat} {s : Span} {b : Block} :
+    ChildEdge (d+1) (.job c 3 (.value (.mk (.quant .all [] b) s))) d
+      (.job c (valueBudget c 3 s - 2) (.block false b)) := by
+  refine .compound .quant ?_ rfl
+  exact .inr ⟨true,⟨(none,()),rfl,rfl⟩,rfl⟩
+
+#eval show IO Unit from do
+  let path : _root_.Surface.Path := ⟨[⟨"f",12,13⟩],⟨12,13⟩⟩
+  let call := ExprKind.call (.mk (.path path) path.span) []
+  let x := Expr.mk (.bool true) ⟨7,11⟩
+  let bad := Expr.mk (.try_ x) ⟨50,55⟩
+  let fn : FnItem := ⟨false,.fn,⟨"f",32,33⟩,none,[],
+    .mk (.path ⟨[⟨"Bool",43,47⟩],⟨43,47⟩⟩ []) ⟨43,47⟩,
+    .mk [] bad ⟨49,56⟩,⟨28,56⟩,[]⟩
+  let start := emptyContext.st
+  let st := { start with fnDefs := start.fnDefs.insert "f" (fn,0)
+                         callables := start.callables.insert "f" (.fn [] .bool)
+                         resAt := start.resAt.insert (0,12,13) (.fn "f") }
+  let run := fun st stack recs k =>
+    visit 12 { emptyContext with st, key := "caller", stack, recs } 20 (.value (.mk k ⟨7,23⟩))
+  let .error ⟨.limit .resultTry,0,"f",⟨50,55⟩,_⟩ := run st [] [] call
+    | throw <| IO.userError "ordinary pure call lost its callee"
+  let active := ["caller","f"]
+  let .error ⟨.limit .resultTry,0,"f",⟨50,55⟩,_⟩ := run st active [] call
+    | throw <| IO.userError "first recursive call skipped its body"
+  let .ok () := run st active [("f",.bool,.bool)] call
+    | throw <| IO.userError "installed recursive signature should cut off the body"
+  let .error ⟨.limit .recursiveSignature,0,"caller",⟨12,13⟩,_⟩ :=
+      run st active [("f",.bool,.int)] call
+    | throw <| IO.userError "incompatible recursive result should stop at the name"
+  let field := ExprKind.field x ⟨"f",12,13⟩
+  let .ok () := run start [] [] field
+    | throw <| IO.userError "ordinary field should require only the receiver"
+  let .error ⟨.limit .receiverForm,0,"caller",⟨12,13⟩,_⟩ := run st [] [] field
+    | throw <| IO.userError "resolved field should check receiver form"
+  let rng := Expr.mk (.range x bad true) ⟨7,55⟩
+  let .error ⟨.limit .resultTry,0,"caller",⟨50,55⟩,_⟩ :=
+      run start [] [] (.method rng ⟨"len",56,59⟩ [])
+    | throw <| IO.userError "range length skipped its upper endpoint"
+  let seq := { st with tyAt := st.tyAt.insert (0,7,11) (.seq .bool) }
+  let .error ⟨.limit .siteConflict,0,"caller",⟨12,13⟩,_⟩ :=
+      run seq [] [] (.method x ⟨"len",12,13⟩ [])
+    | throw <| IO.userError "intrinsic inherited an unrelated function"
+  IO.println "Checked field dispatch, pure recursion, installed signatures and method lookup"
+
+#eval show IO Unit from do
+  let start := emptyContext.st
+  let name : _root_.Surface.Path := ⟨[⟨"i",5,6⟩],⟨5,6⟩⟩
+  let pat := Pattern.mk (.path name) name.span
+  let key := Expr.mk (.path name) name.span
+  let bind := fun e => Binder.mk pat (.in_ e) ⟨5,18⟩
+  let x := Expr.mk (.bool true) ⟨10,14⟩
+  let bad := Expr.mk (.try_ x) ⟨22,27⟩
+  let bs := fun xs => [bind (.mk (.seq xs) ⟨9,15⟩)]
+  let st := { start with patTy := start.patTy.insert (0,5,6) .bool
+                         tyAt := start.tyAt.insert (0,9,15) (.seq .bool) }
+  let run := fun st k => visit 12 { emptyContext with st, key := "p" } 20 (.value (.mk k ⟨1,32⟩))
+  let .error ⟨.limit .emptySetOf,0,"p",⟨1,32⟩,_⟩ := run st (.setOf bad [] none)
+    | throw <| IO.userError "empty set comprehension should stop before the projection"
+  let .error ⟨.missingRecord,0,"p",⟨5,6⟩,_⟩ := run start (.setOf bad (bs []) none)
+    | throw <| IO.userError "missing binder type should remain a missing record"
+  let .ok () := run st (.seqOf bad (bs []) (some bad))
+    | throw <| IO.userError "empty sequence should skip the projection and filter"
+  let .error ⟨.limit .resultTry,0,"p",⟨22,27⟩,_⟩ := run st (.seqOf x (bs [x]) (some bad))
+    | throw <| IO.userError "nonempty sequence should reach the filter"
+  let .error ⟨.limit .mapKey,0,"p",⟨10,14⟩,_⟩ := run st (.mapOf x bad (bs [x]))
+    | throw <| IO.userError "unrelated key should stop at the key span"
+  let .error ⟨.limit .resultTry,0,"p",⟨22,27⟩,_⟩ := run st (.mapOf key bad [bind x])
+    | throw <| IO.userError "matching key should reach the map projection"
+  let body := Block.mk [] bad ⟨21,28⟩
+  let .error ⟨.limit .sequenceSum,0,"p",⟨9,15⟩,_⟩ := run st (.quant .sum (bs [x]) body)
+    | throw <| IO.userError "sequence sum should fail at its domain"
+  let .error ⟨.limit .resultTry,0,"p",⟨22,27⟩,_⟩ := run st (.quant .all [bind x] body)
+    | throw <| IO.userError "universal quantification should enter its block"
+  let inner := Pattern.mk (.path ⟨[⟨"j",17,18⟩],⟨17,18⟩⟩) ⟨17,18⟩
+  let nested := { st with patTy := (st.patTy.insert (0,5,6) (.set (.set .bool))).insert (0,17,18) .bool }
+  let union := fun n => visit 12 { emptyContext with st := nested, key := "p" } n
+    (.value (.mk (.setOf x [bind (.mk .selfValue ⟨10,14⟩),
+      .mk inner (.in_ (.mk .selfValue ⟨22,26⟩)) ⟨17,26⟩] none) ⟨1,32⟩))
+  let .error ⟨.limit .bodyFuel,0,"p",⟨5,18⟩,_⟩ := union 6
+    | throw <| IO.userError "outer union probe should exhaust at the first binder"
+  let .ok () := union 7 | throw <| IO.userError "union probe should fit one unit later"
+  IO.println "Checked domain records, sequence cutoff, comprehension keys and quantified bodies"
+
 /-- A later predicate occurrence still supplies a real refusal at its
 own tail, without requiring successful scans of earlier occurrences. -/
 theorem predicateTry {st : Check.St} {rs : BodyLimits.RequestRoots st}
@@ -836,6 +929,15 @@ end Bindings
     ``RecordVisit.Edge.state, ``RecordVisit.Edge.passes, ``RecordVisit.failure,
     ``spreadLimit,
     ``NonValue.missing, ``remainingValue,
+    ``Requirements.Accounts.bind, ``Requirements.Accounts.loop, ``Requirements.Accounts.child,
+    ``Requirements.Accounts.layout, ``Requirements.Accounts.budget,
+    ``Requirements.invokeRun, ``Requirements.invokeAccounts, ``Requirements.fieldClash,
+    ``Requirements.callsRun, ``Requirements.callsAccounts,
+    ``Requirements.slotAccounts, ``Requirements.sizeAccounts, ``Requirements.testAccounts,
+    ``Requirements.domainsRun, ``Requirements.domainsAccounts,
+    ``Requirements.projectAccounts, ``Requirements.mapAccounts, ``Requirements.quantAccounts,
+    ``Requirements.planAccounts, ``Requirements.valueAccounts, ``Requirements.passed,
+    ``emptySetOfLimit, ``fieldConflict, ``quantifiedBody,
     ``ControlRest.missingRecord, ``controlFailure, ``secondArmLimit,
     ``GuardRest.follow, ``nestedCallLimit,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
