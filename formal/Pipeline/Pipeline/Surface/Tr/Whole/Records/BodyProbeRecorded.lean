@@ -25,15 +25,15 @@ def ProbeAt (c : Cx) (e : Expr) (call : Check.ActionCall) (last : St) : Prop :=
 variable {c : Cx} {e : Expr} {call : Check.ActionCall} {last : St}
 
 open BodyHistory in
-private theorem restEffect {d state xs tail b z}
-    (run : (steps d state xs tail).run b = .ok ((),z)) : Pass.Effect true b z := by
+private theorem restDuring {d state xs tail b z}
+    (run : (steps d state xs tail).run b = .ok ((),z)) : Pass.During b z := by
   induction xs generalizing b with
   | nil =>
     simp only [steps,List.forIn_nil,pure_bind] at run
-    exact ((Pass.step d).stepAt _ _).run run
+    exact (((Pass.step d).stepAt _ _).progress (b := true) run).during
   | cons _ _ ih =>
     obtain ⟨_,head,more⟩ := stepsCons run
-    exact (((Pass.step d).stepStmtAt _).run head).trans (ih more)
+    exact (((Pass.step d).stepStmtAt _).progress (b := true) head).during.trans (ih more)
 
 /-- After a successful action probe only the step edge and the
 ordered pattern writes remain. The latter change local scopes only. -/
@@ -56,13 +56,37 @@ private theorem probeExit {d p ann s z want u} {b : St}
     cases found
     exact ⟨_,_,edge,post⟩
 
-private theorem writesEffect (ws : List BodyBindings.Write) (b : St) :
-    BodyHistory.Pass.Effect true b (ws.foldl BodyBindings.push b) := by
+private theorem writesDuring (ws : List BodyBindings.Write) (b : St) :
+    BodyHistory.Pass.During b (ws.foldl BodyBindings.push b) := by
   induction ws generalizing b with
   | nil => exact .refl _
   | cons w _ ih =>
-    refine BodyHistory.Pass.Effect.trans ?_ (ih (BodyBindings.push b w))
-    exact .same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl
+    refine BodyHistory.Pass.During.trans ?_ (ih (BodyBindings.push b w))
+    exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl⟩
+
+open BodyHistory in
+/-- The probe ends before the step edge. Follow the remaining writes,
+the suffix and all later visits in this same recording run. -/
+theorem ProbeAt.later (checked : ProbeAt c e call last) (ordinary : draw? e = none) :
+    Pass.During last c.st := by
+  obtain ⟨_,_,w,_,q,_,_,_,_,_,_,_,_,_,_,_,atBlock,_,_,act,body,entered,prev,read,probe⟩ := checked
+  obtain ⟨v,pos,hit⟩ := Option.bind_eq_some_iff.mp atBlock.position
+  have mem := List.mem_of_getElem? pos
+  obtain ⟨ph⟩ := phases w
+  have after := ((Pass.intervals ph).cut _ mem).2
+  obtain ⟨_,_,block,finish⟩ := callableInterval (w.completed _ mem) hit
+  simp only [checkBlock,act,↓reduceIte] at block
+  rw [body,Check.stepBlock,show checkDepth = (checkDepth-1)+1 from rfl,stepBlockRun] at block
+  obtain ⟨_,_,entry,run,leave⟩ := scopeRun block
+  rw [entered] at entry; cases entry
+  obtain ⟨_,head,rest⟩ := stepsCons (prev.rest run)
+  have start := (Pass.Safe.enter.run entered).trans prev.progress.toEffect
+  have plain := start.structLets.trans (BodyStmt.plainAt atBlock)
+  obtain ⟨_,ws,edge,post⟩ := probeExit (d := checkDepth-2) plain ordinary head read probe
+  have step := ((Pass.Safe.addStep _).progress (b := true) edge).during.trans (writesDuring ws _)
+  rw [← post] at step
+  have exit := (step.trans (restDuring rest)).trans (Pass.Safe.leave.progress (b := true) leave).during
+  exact exit.trans (finish.trans after)
 
 open BodyHistory in
 theorem ProbeAt.signature {rs} (selected : BodyLimits.roots c.st = .ok rs)
@@ -71,33 +95,18 @@ theorem ProbeAt.signature {rs} (selected : BodyLimits.roots c.st = .ok rs)
     last.record = true ∧ last.cur = c.unit ∧
     ∃ sp recv args m, CallSite e sp recv args ∧ keySite e = some sp ∧
       (Check.noteRes sp (.fn call.key)).run m = .ok ((),last) := by
-  obtain ⟨_,_,w,_,q,_,_,_,_,_,_,_,_,_,_,_,atBlock,_,unit,act,body,entered,prev,read,probe⟩ := checked
-  obtain ⟨finish,block,keep⟩ := blockSignature selected atBlock act
-  rw [body,Check.stepBlock,show checkDepth = (checkDepth-1)+1 from rfl,stepBlockRun] at block
-  obtain ⟨_,_,entry,run,leave⟩ := scopeRun block
-  rw [entered] at entry; cases entry
-  obtain ⟨_,head,rest⟩ := stepsCons (prev.rest run)
+  have later := checked.later ordinary
+  obtain ⟨_,_,w,_,q,_,_,_,_,_,_,_,_,_,_,_,atBlock,_,unit,_,_,entered,prev,read,probe⟩ := checked
+  obtain ⟨sp,recv,args,_,m,site,_,right,hit,note⟩ := probeWrite probe
   have start := (Pass.Safe.enter.run entered).trans prev.progress.toEffect
-  have plain := start.structLets.trans (BodyStmt.plainAt atBlock)
-  obtain ⟨_,ws,edge,post⟩ := probeExit (d := checkDepth-2) plain ordinary head read probe
-  obtain ⟨sp,recv,args,a,m,site,left,right,hit,note⟩ := probeWrite probe
   have pre := start.trans (BodyBindings.annotationPass read)
   have effect := pre.trans (((Pass.step _).actionCallAt _).run probe)
   have record := Pass.recordAt atBlock (by
     rw [recordingStartOfStable (w := w) (resolvedInputStability w)]; rfl)
-  refine ⟨?_,effect.record.trans record,effect.cur.trans unit,sp,recv,args,m,site,
+  have unique := Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+  exact ⟨(right.toCallFrame.trans later.calls).read unique.order hit,
+    effect.record.trans record,effect.cur.trans unit,sp,recv,args,m,site,
     by cases site <;> rfl,note⟩
-  have after := ((Pass.Safe.addStep _).run (b := true) edge).trans (writesEffect ws _)
-  rw [← post] at after
-  have exit := (after.trans (restEffect rest)).trans (Pass.Safe.leave.run leave)
-  have final := keep ((Link.ofEffect pre).trans left) (right.trans (.ofEffect exit))
-    (k := call.key) (sig := ⟨call.params,true,call.state⟩) (by rw [hit]; rfl)
-  cases h : c.st.callables.get? call.key with
-  | none => rw [h] at final; contradiction
-  | some item =>
-    rw [h] at final
-    cases item <;> cases final
-    rfl
 
 /-- A missing dispatch can only disagree at the actual method or
 path span. The callable and the recording mode are already fixed. -/
