@@ -218,4 +218,35 @@ theorem builtinMethod {ps t r u a}
       simp_all only [Front.layDepth,Front.lay,reduceCtorEq]
     done
 
+open BodyLimits (ScanCx)
+open BodyLimits.Failure (visit)
+open BodyStmt.Calls (Clear)
+variable {sc : ScanCx}
+
+/-- The value method following a negative probe cannot be the action
+selected at its member span. Both dispatches use the saved receiver. -/
+theorem methodAgreement {g : Graph} {model : String}
+    {rs : BodyLimits.RequestRoots sc.st} {ps t}
+    (hc : Check.checkModel g model true = .ok sc.st)
+    (selected : BodyLimits.roots sc.st = .ok rs)
+    (input : OrdinaryProbe sc (.mk (.method x f args) s))
+    (clear : Clear sc f.span)
+    (action : sc.st.callables.get? key = some (.action ps t))
+    (scan : visit (d+2) sc (n+1) (.action (.mk (.method x f args) s)) = .ok ()) :
+    sc.resAtRec sc.unit f.span ≠ some (.fn key) := by
+  intro hit
+  obtain ⟨_,_,decl,_⟩ := BodyStmt.Calls.declarationAt (k := key) (sig := ⟨ps,true,t⟩)
+    ⟨g,model,hc⟩ selected (by rw [action]; rfl)
+  obtain ⟨veto,receiver⟩ := actionReceiverVisit scan hit decl action
+  obtain ⟨_,_,_,_,_,_,test,expr,off,_,reg⟩ := input
+  obtain ⟨_,_,_,_,_,_,second,miss,_,typed,method,later,exclude⟩ :=
+    methodMissAt selected test expr reg clear action hit (BodyLimits.Failure.valueSite receiver).1
+  have layout := methodReceiverLayout hc selected hit action scan typed
+  have unique := BodyHistory.Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+  rcases builtinMethod unique.order action method second miss off later layout with
+    ok | ⟨_,_,pre,ne,note⟩
+  · rw [ok typed rfl rfl] at veto
+    contradiction
+  exact exclude pre ne note
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

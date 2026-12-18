@@ -383,17 +383,21 @@ private theorem probeRoot {b a z : St} {w v}
 
 /-- The remaining branch is indexed by the actual second receiver
 visit. Its type, rather than the probe's earlier result, is recorded. -/
-theorem methodMiss {rs : BodyLimits.RequestRoots sc.st} {ps t}
+theorem methodMissAt {rs : BodyLimits.RequestRoots sc.st} {ps t j b a w v z}
     (selected : BodyLimits.roots sc.st = .ok rs)
-    (input : ProbedValue sc (.mk (.method x f args) s))
+    (test : (Check.actionCallAt j (.mk (.method x f args) s)).run b = .ok (none,a))
+    (expr : (Check.exprAt j (.mk (.method x f args) s) w).run a = .ok (v,z))
+    (reg : Region sc b z (.mk (.method x f args) s) true)
     (clear : Clear sc f.span)
     (action : sc.st.callables.get? key = some (.action ps t))
     (hit : sc.resAtRec sc.unit f.span = some (.fn key))
     (accepted : BodyLimits.site sc x.sp = .ok ()) :
-    ∃ i a r u m, (Check.exprAt i x none).run a = .ok (r,u) ∧
-      (Check.defKey?At i r.ty).run u = .ok (none,m) ∧
-      Saved sc u x.sp ∧ BodyLimits.typed sc x.sp = some r.ty := by
-  obtain ⟨j,b,a,w,v,z,test,expr,_,reg⟩ := input
+    ∃ i r u m raw out, (Check.exprAt i x none).run a = .ok (r,u) ∧
+      (Check.defKey?At i r.ty).run u = .ok (none,m) ∧ Saved sc u x.sp ∧
+      BodyLimits.typed sc x.sp = some r.ty ∧
+      (Check.methodExprAt (i+1) x f args s).run a = .ok (raw,out) ∧ During out sc.st ∧
+      ∀ {p q}, Progress true m p → q ≠ Res.fn key →
+        (Check.noteRes f.span q).run p = .ok ((),out) → False := by
   have saved := probeRoot test expr reg
   have home := (((Pass.step j).actionCallAt _).run (b := true) test).cur.trans reg.home
   obtain ⟨i,run⟩ := ValueRun.full expr
@@ -409,7 +413,7 @@ theorem methodMiss {rs : BodyLimits.RequestRoots sc.st} {ps t}
     | succ i =>
       have unique := Pass.unique (BodyLimits.roots_distinctDeclarations selected)
       rcases ValueDispatch.primary unique.order action method (post.trans reg.tables) with
-        ⟨_,_,pre,ne,note⟩ | ⟨r,u,m,second,none⟩
+        ⟨_,_,pre,ne,note⟩ | ⟨r,u,m,second,miss⟩
       · exact (excludeNote run body home reg.tables saved clear pre ne note hit).elim
       have valid := ((Index.step j).actionCallAt _ (Index.Extent.refl _) reg.valid test).2.1
       obtain ⟨_,_,check,trace⟩ := Arguments.method method valid
@@ -431,7 +435,28 @@ theorem methodMiss {rs : BodyLimits.RequestRoots sc.st} {ps t}
       have kept := recv.keep (replay first bridge second clean) (by simp)
       have record := (((Pass.step i).exprAt _ _).run (b := true) second).record.symm.trans kept.active
       obtain ⟨_,typed,_,eq⟩ := BodyStmt.TypeWrite.agreement second record kept.stable
-      exact ⟨i,a,r,u,m,second,none,kept,by rw [← eq rfl]; exact typed⟩
+      refine ⟨i,r,u,m,raw,out,second,miss,kept,by rw [← eq rfl]; exact typed,
+        method,post.trans reg.tables,?_⟩
+      intro p q tail ne note
+      have step := Pass.step i
+      have pre := ((step.exprAt _ _).progress (b := true) second).trans
+        (((step.defKey?At _).progress miss).trans tail)
+      exact excludeNote run body home reg.tables saved clear pre ne note hit
+
+theorem methodMiss {rs : BodyLimits.RequestRoots sc.st} {ps t}
+    (selected : BodyLimits.roots sc.st = .ok rs)
+    (input : ProbedValue sc (.mk (.method x f args) s))
+    (clear : Clear sc f.span)
+    (action : sc.st.callables.get? key = some (.action ps t))
+    (hit : sc.resAtRec sc.unit f.span = some (.fn key))
+    (accepted : BodyLimits.site sc x.sp = .ok ()) :
+    ∃ i a r u m, (Check.exprAt i x none).run a = .ok (r,u) ∧
+      (Check.defKey?At i r.ty).run u = .ok (none,m) ∧
+      Saved sc u x.sp ∧ BodyLimits.typed sc x.sp = some r.ty := by
+  obtain ⟨_,_,_,_,_,_,test,expr,_,reg⟩ := input
+  obtain ⟨_,_,_,_,_,_,second,miss,kept,typed,_⟩ :=
+    methodMissAt selected test expr reg clear action hit accepted
+  exact ⟨_,_,_,_,_,second,miss,kept,typed⟩
 
 /-- A selected action scan visits its receiver. A nominal or option
 receiver always supplies a definition key on a successful checker run. -/

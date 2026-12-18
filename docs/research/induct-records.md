@@ -2086,6 +2086,14 @@ branch cannot run. The layout excludes unsupported scalar receivers.
 Set, sequence and map methods use the actual argument count, including
 the element test for min and max. The fallback retains its member write.
 
+## Checkpoint 152
+
+The recorded second receiver visit now carries the method run and
+its final write through the same value check. At a selected action
+scan, the receiver layout and ordinary mode force either a veto or a
+different resolution. `methodAgreement` therefore excludes the action
+read for every method, without an extra receiver type premise.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

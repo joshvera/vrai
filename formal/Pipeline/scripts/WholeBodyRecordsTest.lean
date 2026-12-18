@@ -878,6 +878,19 @@ example {st b a u z : Check.St} {c : Cx} {x : SExpr} {f : Ident} {args s d r v k
     contradiction
   exact ⟨_,_,ne,note⟩
 
+-- At the bound-action budget the negative probe alone supplies ordinary
+-- mode. No nominal type or definition lookup is assumed by the control.
+example {sc : BodyLimits.ScanCx} {rs : BodyLimits.RequestRoots sc.st}
+    {g model n key ps t x f args s}
+    (hc : Check.checkModel g model true = .ok sc.st)
+    (selected : BodyLimits.roots sc.st = .ok rs)
+    (input : OrdinaryProbe sc (.mk (.method x f args) s))
+    (clear : BodyStmt.Calls.Clear sc f.span)
+    (action : sc.st.callables.get? key = some (.action ps t))
+    (scan : BodyLimits.Failure.visit 1000 sc (n+2) (.action (.mk (.method x f args) s)) = .ok ()) :
+    sc.resAtRec sc.unit f.span ≠ some (.fn key) :=
+  methodAgreement (d := 998) hc selected input clear action scan
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2626,6 +2639,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``builtinArity, ``Recognized.modifier, ``Recognized.cast, ``Recognized.toInt,
     ``ValueDispatch.viaSelf, ``Builtin.Checks.builtin, ``Builtin.Checks.read, ``Builtin.Checks.halt, ``Builtin.Checks.choose, ``Builtin.Checks.before, ``Builtin.Checks.viaSelf,
     ``builtinMethod,
+    ``methodMissAt, ``methodAgreement,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
