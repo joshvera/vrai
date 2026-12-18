@@ -2344,6 +2344,101 @@ theorem VisitGap.typedRight (gap : VisitGap rs c d a r (some (Check.operandTy op
     have pre : FoldStep b a l := fun good h => typedChildren left good.ofExpr h
     exact gap.missing ((site.right pre left.progress.record).enclosed rhs).anchored
 
+/-- The join following a sibling check changes the pair of values,
+but the inner check already ended at the exit state of the pair. -/
+theorem FoldSite.sibling {p q} (site : FoldSite rs c a z r)
+    (rhs : (Check.pairRhsAt (d+2) v r).run a = .ok ((p,q),z)) :
+    Anchored rs c (d+2) a r (some (Check.siblingTy v.ty)) := by
+  rw [Check.pairRhsAt.eq_def] at rhs
+  obtain ⟨_,_,inner,join⟩ := bindRun rhs
+  cases joinedState join
+  obtain ⟨_,_,_,_,root,lift⟩ := site
+  refine ⟨false,⟨_,_,inner⟩,_,_,_,_,root,?_⟩
+  intro x u slot
+  exact lift slot.cost fun h active room => slot.keep h active room inner
+
+/-- In a right-first pair the checker runs the source intervals in
+reverse. The left slot needs the incoming state after the right check. -/
+theorem PairSite.inferred {t y} (site : PairSite rs c b z l r)
+    (rhs : (Check.exprAt d r none).run b = .ok (y,a))
+    (lhs : (Check.exprAt d l t).run a = .ok (v,z)) : Enclosed rs c d a l t := by
+  suffices FoldSite rs c a z l from this.enclosed lhs
+  obtain ⟨_,_,_,_,root,lift⟩ := site
+  refine ⟨_,_,_,_,root,?_⟩
+  intro f post cost keep
+  refine lift (fun i => Cost.seq (cost i) growsVisit) ?_
+  intro n m h active room
+  obtain ⟨paid,away⟩ := room.split (cost n) growsVisit
+  have clear : Good (focus m f.sp) r := child.expr (d := n) fun _ => away.none growsVisit
+  have flag := (((Pass.step d).exprAt _ _).run (b := true) rhs).record
+  exact keep (FoldStep.full rhs clear h) (flag.trans active) paid
+
+theorem PairSite.firstRight {t y} (site : PairSite rs c b z l r)
+    (rhs : (Check.exprAt d r none).run b = .ok (y,a))
+    (lhs : (Check.exprAt d l t).run a = .ok (v,z)) : Enclosed rs c d b r none := by
+  suffices FoldSite rs c b a r from this.enclosed rhs
+  obtain ⟨_,_,_,_,root,lift⟩ := site
+  refine ⟨_,_,_,_,root,?_⟩
+  intro f post cost keep
+  refine lift (fun i => Cost.seq growsVisit (cost i)) ?_
+  intro n m h active room
+  obtain ⟨away,paid⟩ := room.split growsVisit (cost n)
+  obtain ⟨saved,snap⟩ := keep h active paid
+  have clear : Good (save (focus m f.sp) post) l :=
+    child.expr (d := n) fun _ => away.none growsVisit
+  exact ⟨FoldStep.full lhs clear saved,snap⟩
+
+theorem PairSite.ordered {p q left t} (site : PairSite rs c b z l r)
+    (pair : PairOrder d b l r p q z) (pos : PairPosition d b l r left a e t) :
+    Anchored rs c d a e t := by
+  cases pos with
+  | lhs order =>
+    obtain ⟨_,_,lhs,rhs⟩ := pair.leftRuns order
+    have step : FoldStep _ z r := fun good h => ((Slots.step d).pairRhsAt _ _ good h rhs).1
+    exact ((site.left step).enclosed lhs).anchored
+  | sibling order lhs =>
+    obtain ⟨_,_,_,rfl,_⟩ := traceExpr lhs
+    obtain ⟨_,_,first,rhs⟩ := pair.leftRuns order
+    rw [lhs] at first
+    cases first
+    have flag := (((Pass.step _).exprAt _ _).run (b := true) lhs).record
+    exact (site.right (FoldStep.full lhs) flag).sibling rhs
+  | inferred order rhs =>
+    obtain ⟨_,lhs⟩ := pair.rightRun order rhs
+    exact (site.inferred rhs lhs).anchored
+  | rhs order rhs =>
+    obtain ⟨_,lhs⟩ := pair.rightRun order rhs
+    exact (site.firstRight rhs lhs).anchored
+
+theorem VisitGap.typedOrder {left t} (gap : VisitGap rs c d a e t)
+    (parent : VisitPath rs c actual (d+6) b (.mk (.binary op l r) sp) w n)
+    (kind : TypedOp op) (infer : (w.map Check.isSetOrSeq).getD false ≠ true)
+    (atomic : sameLeft op l ≠ true) (pos : PairPosition d b l r left a e t) : False := by
+  obtain ⟨_,_,tree,site⟩ := parent.typedPair kind (gap.parents (by omega))
+  cases tree with
+  | extend left => exact atomic (spineSame left)
+  | start _ pair combine =>
+    cases (TypedOp.values kind combine).1
+    rw [TypedOp.first,if_neg infer] at pair
+    exact gap.missing (site.ordered (pairOrder pair) pos)
+
+theorem VisitGap.typedSibling (gap : VisitGap rs c (d+2) a r (some (Check.siblingTy v.ty)))
+    (parent : VisitPath rs c actual (i+5) b (.mk (.binary op l r) sp) w n)
+    (kind : TypedOp op) (prev : TypedOp.Sibling op w b l r i (d+2) v a) : False := by
+  cases prev with
+  | head atomic infer order lhs =>
+    exact gap.typedOrder parent kind infer atomic (.sibling order lhs)
+  | later infer left =>
+    obtain ⟨_,_,tree,site⟩ := parent.typedPair kind (gap.parents (by omega))
+    cases tree with
+    | start atomic => exact atomic (spineSame left)
+    | extend other pair combine =>
+      cases (TypedOp.values kind combine).1
+      obtain ⟨rfl,rfl⟩ := left.sameExit other
+      rw [TypedOp.next,if_neg infer] at pair
+      have pre : FoldStep b a l := fun good h => typedChildren left good.ofExpr h
+      exact gap.missing ((site.right pre left.progress.record).sibling pair)
+
 end Flattened
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 204
+# F0019 expression induction, #440 checkpoint 205
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 205, inferred pairs and sibling checks
+
+`PairSite.ordered` handles all four operand positions, including a
+right-first check that supplies the left hint. `FoldSite.sibling`
+uses the actual inner check and the state preserved by the join.
+`VisitGap.typedOrder` and `VisitGap.typedSibling` apply those arguments
+at the first pair and at later accumulators, including skipped parents.
+There are 19 open obligations.
 
 ### Checkpoint 204, typed operands with a kept hint
 
