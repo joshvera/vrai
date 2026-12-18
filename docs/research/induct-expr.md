@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 80
+# F0019 expression induction, #440 checkpoint 81
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,29 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 81, formula return syntax in the queue
+
+The checker can queue a function whose return syntax looks like a
+formula. In a selected model, a method on `Seq<Temporal>` uses
+`Temporal` as its type parameter. The checker resolves that parameter
+to Int before checking the reserved spelling. The same holds for
+`Fairness`. Both controls check the keyed result of a three-operand
+sum and the absence of all four records at the skipped prefix.
+
+`formulaWeight` counts the queued occurrence in addition to the
+ordinary weight of the file. Span injectivity forces that weight to
+zero. `formulaDirectApart` then excludes the span from each direct
+job that actually enters a block in the unit. `QueuedOverlap` now
+carries this fact on the formula branch. The regular branch requires
+an actual direct header.
+
+This does not yet prove that the ordinary table is empty there.
+The shared slot proof treats every formula-shaped body as potentially
+available to model lowering. It requires disjointness even for an
+impl omitted from the direct headers. The remaining proof must
+distinguish the bodies actually registered as formulas. The count
+remains 21, including `flatArithmeticRecording`.
 
 ### Checkpoint 80, coercion coverage from a completed model check
 

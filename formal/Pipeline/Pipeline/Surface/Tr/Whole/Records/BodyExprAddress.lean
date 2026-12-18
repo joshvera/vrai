@@ -119,6 +119,76 @@ theorem omittedFallback {f : FnItem} {unit : Nat} {sp : Span}
   exact ((Slots.sequence p).run track
     (fun v mem => ⟨lines p uniq mem,w.completed v mem⟩) zero first).stored
 
+/-- One extra occurrence in a subwalk also costs one in the enclosing list. -/
+private theorem extraCost {α : Type} {sp : Span} {walk : α → Collect} {fs : α → List FnItem}
+    (base : ∀ a, Cost sp (walk a) (weight sp (fs a))) {xs : List α} {a : α}
+    (mem : a ∈ xs) (extra : Cost sp (walk a) (weight sp (fs a) + 1)) :
+    Cost sp (xs.forM walk) (weight sp (xs.flatMap fs) + 1) := by
+  induction xs with
+  | nil => contradiction
+  | cons x xs ih =>
+    rw [List.flatMap_cons,weight_append]
+    rcases List.mem_cons.mp mem with rfl | tail
+    · rw [Nat.add_right_comm]
+      exact extra.seq (Cost.list base)
+    · rw [Nat.add_assoc]
+      exact (base x).seq (ih tail)
+
+/-- A queued method may have formula return syntax after matching a
+type parameter. Its body then spends an occurrence above the weight
+assigned to regular functions in the same file. -/
+theorem formulaWeight {f : FnItem} {unit : Nat} {sp : Span}
+    (inj : BodyLimits.SpanInjective st) (lt : unit < st.units.size)
+    (source : f ∈ sourceFns st unit) (cost : Cost sp (bodySites f) 1)
+    (formula : Pass.formulaClass f ≠ none) :
+    weight sp (sourceFns st unit) = 0 := by
+  have extra : Cost sp (functionSites f) (point sp f + 1) := by
+    rw [point,ite_eq_right (fun test => formula test.1)]
+    exact Cost.seq costSignature cost
+  have many {xs : List FnItem} (mem : f ∈ xs) :
+      Cost sp (xs.forM functionSites) (weight sp xs + 1) := by
+    have eq : xs.flatMap (fun x => [x]) = xs := by
+      clear mem
+      induction xs <;> simp [*]
+    simpa only [eq] using
+      extraCost (fs := fun x => [x]) (by simpa using (fun x => costFn (sp := sp) (f := x)))
+        mem (by simpa using extra)
+  obtain ⟨x,mem,fn⟩ := List.mem_flatMap.mp source
+  have more : Cost sp (itemSites x) (weight sp (functions x) + 1) := by
+    cases x <;> simp only [functions,List.not_mem_nil] at fn <;> try contradiction
+    case fn =>
+      cases List.mem_singleton.mp fn
+      simpa [functions,itemSites] using extra
+    case struct s =>
+      simp only [functions,itemSites,typeSites]
+      rw [← Nat.zero_add (weight _ _ + 1)]
+      exact Cost.seq (by site_growth) (many fn)
+    case impl j =>
+      simp only [functions,itemSites]
+      rw [← Nat.zero_add (weight _ _ + 1),← Nat.zero_add (0 + _)]
+      exact Cost.seq (by site_growth) (Cost.seq (by site_growth) (many fn))
+  have bound := (fileRoom inj lt sp).bound (extraCost costItem mem more)
+  exact Nat.eq_zero_of_le_zero (Nat.le_of_succ_le_succ bound)
+
+/-- Every ordinary job that actually enters a block in this unit is
+disjoint from the formula-shaped method's occurrence. -/
+theorem formulaDirectApart {unit : Nat} {sp : Span} {v : Visit}
+    (zero : weight sp (sourceFns st unit) = 0) (row : Line st v)
+    (direct : Slots.generated v.job = false) (same : home v.job = unit)
+    (hit : blockAt v = some q) : Slots.Apart sp (bodySites q.item) := by
+  subst unit
+  obtain ⟨_,item,regular⟩ := row.block q hit
+  rw [item]
+  apply Classical.byContradiction
+  intro charged
+  have bound := point_le (sp := sp) row.source
+  rw [point,ite_eq_left ⟨regular direct,charged⟩,zero] at bound
+  contradiction
+
+def DirectApart (st : St) (unit : Nat) (sp : Span) : Prop :=
+  ∀ ⦃v : Visit⦄ ⦃q : BodyHistory.Block⦄, Line st v → Slots.generated v.job = false →
+    home v.job = unit → blockAt v = some q → Slots.Apart sp (bodySites q.item)
+
 /-- A possible ordinary read from a queued visit must be explained
 by the very same source function, either a formula-shaped declaration
 or a function also included in the direct headers. -/
@@ -126,7 +196,8 @@ def QueuedOverlap (st : St) (key : String) (unit : Nat) (sp : Span) : Prop :=
   ∃ g model, ∃ (h : History g model st) (v : Visit) (q : BodyHistory.Block),
     v ∈ h.visits ∧ blockAt v = some q ∧ Slots.generated v.job = true ∧
     home v.job = unit ∧ q.key = key ∧ Cost sp (bodySites q.item) 1 ∧
-    (Pass.formulaClass q.item ≠ none ∨ q.item ∈ (Pass.items st unit).map (·.2.2))
+    ((Pass.formulaClass q.item ≠ none ∧ DirectApart st unit sp) ∨
+      (Pass.formulaClass q.item = none ∧ q.item ∈ (Pass.items st unit).map (·.2.2)))
 
 structure SavedAddress (q : BodyHistory.Block) (e : Expr) (u st : St) : Prop where
   unit : u.cur = q.start.cur
@@ -207,14 +278,16 @@ theorem savedAddress (selected : BodyLimits.roots st = .ok rs)
   · intro queued present
     rw [homeEq] at present ⊢
     refine ⟨_,_,w,v,q,mem,hit,gen.trans queued,rfl,rfl,cost,?_⟩
+    have source : q.item ∈ sourceFns st (home v.job) := by
+      rw [(row.block _ hit).2.1]; exact row.source
     by_cases regular : Pass.formulaClass q.item = none
-    · right
+    · refine .inr ⟨regular,?_⟩
       apply Classical.byContradiction
       intro missing
-      have source : q.item ∈ sourceFns st (home v.job) := by
-        rw [(row.block _ hit).2.1]; exact row.source
       exact present (omittedFallback p inj uniq row.unit source cost regular missing)
-    · exact .inl regular
+    · refine .inl ⟨regular,?_⟩
+      intro other block
+      exact formulaDirectApart (formulaWeight inj row.unit source cost regular)
   · intro active
     have own : m.owner = some q.key := by simp [mode,active]
     have clear := snap.clear q.key own

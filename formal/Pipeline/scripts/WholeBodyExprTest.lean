@@ -296,6 +296,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Coercion.joinedKeyed,
     ``Coercion.start, ``Coercion.checked, ``Coercion.Safe.declarations,
     ``Coercion.Safe.defineCallables, ``Coercion.Safe.lowerModel, ``Coercion.Safe.drainPending,
+    ``formulaWeight, ``formulaDirectApart,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
@@ -343,36 +344,42 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
         throwError "{thm} depends on {ax}"
   IO.println s!"Verified {proofs.length} expression axiom reports"
 
--- State::test(self) { { let y = 1; y in 1..=2 } }
-open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
-#eval show IO Unit from do
-  let id (x : String) (i : Nat) : Ident := ⟨x,i,i+x.length⟩
-  let path (x : String) (i : Nat) : Path := ⟨[id x i],(id x i).span⟩
-  let ty (x : String) (i : Nat) := TypeExpr.mk (.path (path x i) []) (id x i).span
+namespace ReceiverFixture
+open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records
+
+private def ident (x : String) (i : Nat) : Ident := ⟨x,i,i+x.length⟩
+private def path (x : String) (i : Nat) : Path := ⟨[ident x i],(ident x i).span⟩
+private def ty (x : String) (i : Nat) := TypeExpr.mk (.path (path x i) []) (ident x i).span
+
+private def graph (pred : Expr) (extra : List Item := []) : Graph :=
   let method (x : String) (i : Nat) :=
-    let p : Path := ⟨[id "State" i,id x (i+7)],⟨i,i+7+x.length⟩⟩
+    let p : Path := ⟨[ident "State" i,ident x (i+7)],⟨i,i+7+x.length⟩⟩
     Expr.mk (.path p) p.span
-  let init : FnItem := ⟨false,.action,id "init" 80,none,[],ty "State" 90,
-    .mk [] (.mk (.struct (path "State" 101) [] [(id "x" 110,some (.mk (.int 1) ⟨115,116⟩))]
+  let init : FnItem := ⟨false,.action,ident "init" 80,none,[],ty "State" 90,
+    .mk [] (.mk (.struct (path "State" 101) [] [(ident "x" 110,some (.mk (.int 1) ⟨115,116⟩))]
       none) ⟨101,120⟩) ⟨99,122⟩,⟨75,122⟩,[]⟩
-  let next : FnItem := ⟨false,.action,id "next" 185,some ⟨.move,190,194⟩,[],ty "State" 199,
+  let next : FnItem := ⟨false,.action,ident "next" 185,some ⟨.move,190,194⟩,[],ty "State" 199,
     .mk [] (.mk .selfValue ⟨210,214⟩) ⟨208,216⟩,⟨178,216⟩,[]⟩
+  let test : FnItem := ⟨false,.fn,ident "test" 350,some ⟨.move,355,359⟩,[],ty "Bool" 373,
+    .mk [] pred ⟨378,409⟩,⟨347,409⟩,[]⟩
+  let items : List Item := [
+    .struct ⟨ident "State" 33,[],[⟨ident "x" 41,ty "Int" 45,⟨41,48⟩⟩],[],⟨26,62⟩⟩,
+    .impl { ty := ident "State" 68, typeParams := [], traitPath := none, traitArgs := [],
+            tyArgs := [], span := ⟨63,410⟩, items := [init,next,test] },
+    .model ⟨ident "demo" 425,none,[.set (ident "init" 432) (method "init" 440) ⟨432,452⟩,
+      .set (ident "next" 460) (method "next" 468) ⟨460,480⟩,
+      .set (ident "invariants" 500) (.mk (.seq [method "test" 515]) ⟨514,527⟩) ⟨500,528⟩],
+      ⟨419,530⟩⟩]
+  ⟨"nested.spock",".",["demo"],[("demo",none)],[⟨"nested.spock",some "nested",⟨items ++ extra⟩⟩]⟩
+
+-- State::test(self) { { let y = 1; y in 1..=2 } }
+#eval show IO Unit from do
   let bind := Stmt.let_ (.mk (.path (path "y" 387)) ⟨387,388⟩) none
     (.mk (.int 1) ⟨391,392⟩) ⟨383,393⟩
   let bounds := Expr.mk (.range (.mk (.int 1) ⟨400,401⟩) (.mk (.int 2) ⟨404,405⟩) true) ⟨400,405⟩
   let member := Expr.mk (.binary .in_ (.mk (.path (path "y" 395)) ⟨395,396⟩) bounds) ⟨395,405⟩
   let nested := Expr.mk (.block (.mk [bind] member ⟨381,407⟩)) ⟨381,407⟩
-  let test : FnItem := ⟨false,.fn,id "test" 350,some ⟨.move,355,359⟩,[],ty "Bool" 373,
-    .mk [] nested ⟨378,409⟩,⟨347,409⟩,[]⟩
-  let items : List Item := [
-    .struct ⟨id "State" 33,[],[⟨id "x" 41,ty "Int" 45,⟨41,48⟩⟩],[],⟨26,62⟩⟩,
-    .impl { ty := id "State" 68, typeParams := [], traitPath := none, traitArgs := [],
-            tyArgs := [], span := ⟨63,410⟩, items := [init,next,test] },
-    .model ⟨id "demo" 425,none,[.set (id "init" 432) (method "init" 440) ⟨432,452⟩,
-      .set (id "next" 460) (method "next" 468) ⟨460,480⟩,
-      .set (id "invariants" 500) (.mk (.seq [method "test" 515]) ⟨514,527⟩) ⟨500,528⟩],
-      ⟨419,530⟩⟩]
-  let g : Graph := ⟨"nested.spock",".",["demo"],[("demo",none)],[⟨"nested.spock",some "nested",⟨items⟩⟩]⟩
+  let g := graph nested
   let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
   let .ok rs := BodyLimits.roots st | throw <| IO.userError "nested range lost root selection"
   let .ok () := BodyLimits.scan st | throw <| IO.userError "nested range failed the selected scan"
@@ -386,6 +393,34 @@ open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
   unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e == .ok (.bool true) do
     throw <| IO.userError "nested range membership did not evaluate to true"
   IO.println "Checked a receiver predicate with range membership after a nested let"
+
+-- A type parameter can resolve before the reserved formula spelling.
+-- Both methods enter the queue as ordinary Int-returning functions.
+#eval show IO Unit from do
+  for (name,fair) in [("Temporal",false),("Fairness",true)] do
+    let recv := Expr.mk (.seq [.mk (.int 0) ⟨384,385⟩]) ⟨383,386⟩
+    let call := Expr.mk (.method recv (ident "total" 387) []) ⟨383,394⟩
+    let pred := Expr.mk (.binary .eq call (.mk (.int 6) ⟨398,399⟩)) ⟨383,399⟩
+    let first := Expr.mk (.binary .add (.mk (.int 1) ⟨600,601⟩) (.mk (.int 2) ⟨604,605⟩)) ⟨600,605⟩
+    let sum := Expr.mk (.binary .add first (.mk (.int 3) ⟨608,609⟩)) ⟨600,609⟩
+    let total : FnItem := ⟨false,.fn,ident "total" 570,some ⟨.move,577,581⟩,[],ty name 586,
+      .mk [] sum ⟨598,611⟩,⟨567,611⟩,[]⟩
+    let generic : ImplItem := {
+      ty := ident "Seq" 550, typeParams := [ident name 540],
+      traitPath := none, traitArgs := [], tyArgs := [ty name 554],
+      span := ⟨535,613⟩, items := [total] }
+    let g := graph pred [.impl generic]
+    let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+    let .ok _ := BodyLimits.roots st | throw <| IO.userError "queued method lost root selection"
+    let .ok () := BodyLimits.scan st | throw <| IO.userError "queued method failed the selected scan"
+    let [key] := st.callableOrder | throw <| IO.userError "missing queued method"
+    unless BodyHistory.Pass.formulaClass total == some fair &&
+        st.monoTy.get? (key,0,sum.sp.lo,sum.sp.hi) == some .int &&
+        BodyExpr.observations key 0 first.sp st == (none,none,none,none) do
+      throw <| IO.userError "formula-shaped method lost its keyed sum or recorded its skipped prefix"
+  IO.println "Checked skipped additions in queued methods with Temporal and Fairness type parameters"
+
+end ReceiverFixture
 
 namespace ScalarPairs
 open Surface Pipeline.Surface.Tr
