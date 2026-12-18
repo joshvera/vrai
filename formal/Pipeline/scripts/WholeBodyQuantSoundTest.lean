@@ -51,11 +51,16 @@ private def sample (bs : List Binder) : Graph :=
   let opt := TypeExpr.mk (.path (path "Option" 400) [ty "Bool" 407]) ⟨400,412⟩
   let typed (te : TypeExpr) : Binder :=
     .mk (.mk (.path (path "x" 396)) ⟨396,397⟩) (.type te) ⟨396,te.sp.hi⟩
-  let cases : List (String × List Binder × Check.Ty) := [
-    ("single",[binder 396],.bool), ("shadow",[binder 396,binder 426],.bool),
-    ("typed Bool",[typed (ty "Bool" 400),binder 426],.bool),
-    ("typed map",[typed maps,binder 426],.map .bool (.set .bool)),
-    ("listed option",[typed opt,binder 426],.option .bool)]
+  let mul := Expr.mk (.binary .mul (.mk (.int 2) ⟨408,409⟩) (.mk (.int 3) ⟨412,413⟩)) ⟨408,413⟩
+  let hi := Expr.mk (.binary .add (.mk (.int 1) ⟨404,405⟩) mul) ⟨404,413⟩
+  let interval := TypeExpr.mk (.range (.mk (.int 1) ⟨400,401⟩) hi true) ⟨400,413⟩
+  -- For the computed range, recover the generated bound keys from the pattern.
+  let cases : List (String × List Binder × Option Check.Ty) := [
+    ("single",[binder 396],some .bool), ("shadow",[binder 396,binder 426],some .bool),
+    ("typed Bool",[typed (ty "Bool" 400),binder 426],some .bool),
+    ("typed map",[typed maps,binder 426],some (.map .bool (.set .bool))),
+    ("listed option",[typed opt,binder 426],some (.option .bool)),
+    ("computed range",[typed interval,binder 426],none)]
   for (label,bs,expected) in cases do
     let st ← IO.ofExcept ((Check.checkModel (sample bs) "demo" true).mapError (·.msg))
     let .ok rs := BodyLimits.roots st | throw <| IO.userError "missing request roots"
@@ -72,12 +77,20 @@ private def sample (bs : List Binder) : Graph :=
       throw <| IO.userError s!"wrong first-let expectation ({label})"
     let (_,layout) ← IO.ofExcept (stateOf st)
     let c := (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn
-    unless c.patTyRec c.unit ⟨396,397⟩ == some expected do
-      throw <| IO.userError s!"wrong outer binder type ({label})"
+    let some actual := c.patTyRec c.unit ⟨396,397⟩
+      | throw <| IO.userError s!"missing outer binder type ({label})"
+    if let some t := expected then
+      unless actual == t do throw <| IO.userError s!"wrong outer binder type ({label})"
+    else
+      let .range low high := actual | throw <| IO.userError "expected range keys"
+      unless BodyLimits.boundValue c low == some 1 && BodyLimits.boundValue c high == some 7 do
+        throw <| IO.userError "expected bounds 1 and 1 + 2 * 3"
     if let .mk _ (.type _) _ :: _ :: _ := bs then
       let Γ := Pipeline.Model.selfTy layout
-      let σ ← IO.ofExcept (c.lay expected)
-      match expected, BodyQuant.outerElems 995 .empty Γ c expected σ Γ with
+      let σ ← IO.ofExcept (c.lay actual)
+      match actual, BodyQuant.outerElems 995 .empty Γ c actual σ Γ with
+      | .range .., .ok xs =>
+        unless xs.length == 7 do throw <| IO.userError s!"expected 7 integers, got {xs.length}"
       | .bool, .ok [_,_] => pure ()
       | .map .., .ok xs =>
         -- For each Boolean key, omit it or choose one of four sets.

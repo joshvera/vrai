@@ -877,6 +877,54 @@ theorem EndpointInteger.widths (seen : EndpointInteger a (.mk (.binary op x y) s
     exact ⟨left.ordinary hc (BodyStmt.expectedSite lhs),
       right.ordinary hc (BodyStmt.expectedSite rhs)⟩
 
+/-- Arithmetic checked by successive pairs. A left prefix flattened
+by the checker has no visit at its own span and belongs to the
+accumulator case instead. -/
+inductive ArithmeticTree (plain : Span → Prop) : SExpr → Prop where
+  | literal {x : SExpr} (shape : Check.untypedLiteral x = true)
+      (read : plain x.sp) : ArithmeticTree plain x
+  | pair {op : BinaryOp} {x y : SExpr} {s : Span}
+      (kind : BodyExpr.Arithmetic op) (single : BodyExpr.sameLeft op x ≠ true)
+      (read : plain s) (left : ArithmeticTree plain x) (right : ArithmeticTree plain y) :
+      ArithmeticTree plain (.mk (.binary op x y) s)
+
+theorem ArithmeticTree.value
+    (tree : ArithmeticTree (fun s => (endpointCx c key u).wantAtRec u s = none) x)
+    (hc : Check.checkModel g model true = .ok c.st) (state : c.st = base.st)
+    (seen : EndpointInteger (boundScope base key u) x)
+    (scan : domainWalk d (boundScope base key u) n x = .ok ()) :
+    ∃ t, tr n Φ Γ (endpointCx c key u) x = .ok ⟨.int,t⟩ := by
+  induction tree generalizing d n with
+  | literal shape read =>
+    have lit := seen.literal hc state shape read scan
+    cases d with
+    | zero => contradiction
+    | succ =>
+      have room := (Failure.valueSite scan).2
+      obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (Nat.zero_lt_of_lt room))
+      exact lit.value
+  | pair kind single read _ _ left right =>
+    obtain ⟨lx,ry⟩ := seen.widths (hc.trans (congrArg Except.ok state)) kind single scan
+    rw [endpointWidth state _] at lx ry
+    obtain ⟨room,first,last⟩ := endpointOperands state kind read lx ry scan
+    obtain ⟨one,two⟩ := seen.operands kind single
+    obtain ⟨p,lhs⟩ := left one first
+    obtain ⟨q,rhs⟩ := right two last
+    have value := integerArithmetic kind read lx ry
+      ⟨p,BodyExpr.intAt lhs⟩ ⟨q,BodyExpr.intAt rhs⟩
+    rwa [show n-3+3 = n by omega] at value
+
+/-- No recursive translation, slot survival or width hypotheses are
+needed for a stored pair tree. Coercion reads are separate from the
+types protected by the endpoint interval. -/
+theorem arithmeticInput (hc : Check.checkModel g model true = .ok c.st)
+    (state : c.st = base.st)
+    (hit : c.st.boundExprs.get? key = some (.mk (.binary op x y) sp,u,adjust))
+    (tree : ArithmeticTree (fun s => (endpointCx c key u).wantAtRec u s = none)
+      (.mk (.binary op x y) sp)) :
+    EndpointInput d n Φ Γ base c key :=
+  computedInput hc state hit (by intro _ _ h; cases h) (tree.value hc state)
+
 end
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

@@ -1,5 +1,17 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 208, translate computed arithmetic trees at scan fuel
+
+`ArithmeticTree.value` translates arbitrary nesting of addition,
+multiplication, division and remainder when the checker uses pairs.
+`arithmeticInput` supplies `EndpointInput` from the stored root and
+the coercion reads. The selected first-let control checks a typed
+range from 1 through 1 + 2 * 3 followed by a shadowing binder. It
+recovers both generated keys, checks the two bounds and enumerates
+seven integers. Flattened prefixes, subtraction and other computed
+expressions still have separate obligations. The audits verified
+714 quantifier reports, 53 markers and 110 integration reports.
+
 ## Checkpoint 207, keep integer evidence in pair inference order
 
 `integerPair` matches the scalar proof to the actual exit of

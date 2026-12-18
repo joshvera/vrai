@@ -2208,6 +2208,26 @@ theorem deferredOperandVisits {a : BodyLimits.ScanCx} {g : Graph} {model : Strin
   obtain ⟨left,right⟩ := seen.widths hc .add (by intro h; contradiction) scan
   exact (arithmeticVisits .add left right scan).2.2
 
+/-- A product inside a sum is translated at the budget supplied
+by the outer range scan. The upper bound needs only its hit and
+five coercion reads. -/
+theorem computedRange {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : TyEnv}
+    {g : Graph} {model lo hi : String} {d n u count : Nat} {i j k : Int}
+    {x y z sum mul s : Span} {adj : Bool}
+    (hc : Check.checkModel g model true = .ok a.st)
+    (size : BodyLimits.sizeOfDomain (domainWalk d) a s n .typeDom (.range lo hi) = .ok count)
+    (lower : EndpointInput d n Φ Γ a a lo)
+    (hit : a.st.boundExprs.get? hi = some (.mk (.binary .add (.mk (.int i) x)
+      (.mk (.binary .mul (.mk (.int j) y) (.mk (.int k) z)) mul)) sum,u,adj))
+    (plain : ∀ sp ∈ [x,y,z,sum,mul], (endpointCx a hi u).wantAtRec u sp = none) :
+    ∃ v, typeDom n Φ Γ a (.range lo hi) = .ok ⟨.set .int,v⟩ := by
+  obtain ⟨one,two⟩ := rangeVisits size
+  refine scannedRange rfl one two lower (arithmeticInput hc rfl hit ?_)
+  exact .pair .add (by intro h; contradiction) (plain sum (by simp))
+    (.literal rfl (plain x (by simp)))
+    (.pair .mul (by intro h; contradiction) (plain mul (by simp))
+      (.literal rfl (plain y (by simp))) (.literal rfl (plain z (by simp))))
+
 /-- The same endpoint key can supply both sides of a range. Select
 one writer from the checker before asking for its recording to survive. -/
 theorem sharedEndpointRange {a : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
@@ -4271,6 +4291,7 @@ theorem tupleValueContexts :
     ``EndpointInteger.ofRun, ``EndpointInteger.ordinary, ``EndpointInteger.literal,
     ``computedInput, ``storedNegative,
     ``integerPair, ``EndpointInteger.operands, ``EndpointInteger.widths, ``deferredOperandVisits,
+    ``ArithmeticTree.value, ``arithmeticInput, ``computedRange,
     ``literalArithmeticValue, ``EndpointWrite.arithmeticPair, ``rightFirstEndpoint,
     ``EndpointWrite.arithmeticChain, ``threeTermEndpoint,
     ``EndpointWrite.subtractionChain, ``threeDifferences,
