@@ -179,25 +179,8 @@ theorem ordinaryInput {p : Pattern} {ann : Option TypeExpr} {sp : Span} {w u m}
         (BodyBindings.annotationPass read).cur.trans home,(writesDuring _ _).trans later,?_⟩
       intro y a site _
       apply actionSaved hc selected path ctx
-      refine ⟨inputCost site,?_⟩
-      intro mode i last k h active room other
-      obtain ⟨first,flag,rhs⟩ := beforeInput site read h active room
-      obtain ⟨held,snap⟩ := site.protect first flag rhs
-      cases other with
-      | step annRun next finish =>
-        rw [read] at annRun
-        cases annRun
-        cases next with
-        | action test | destruct test => rw [probe] at test; cases test
-        | choice draw one =>
-          obtain ⟨_,shape⟩ := draw
-          simp [BodyLimits.Failure.draw?,shape,one] at ordinary
-        | value test visit =>
-          rw [probe] at test
-          cases test
-          rw [expr] at visit
-          cases visit
-          exact ⟨finish.symm ▸ afterWrites _ held,snap⟩
+      subst z
+      exact Inside.input site head read (afterWrites _)
 
 /-- A failed checker probe suffices. In particular, no boundKey = none
 premise is used to obtain the receiver replay. -/
