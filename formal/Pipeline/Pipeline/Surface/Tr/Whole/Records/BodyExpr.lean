@@ -435,7 +435,7 @@ check to its own endpoint, including a sibling checked without expectedV. -/
 theorem VisitPath.innerRecording (path : ValuePath rs cx (i+2) before e want n)
     (selected : BodyLimits.roots st = .ok rs)
     (inner : (Check.exprInnerAt (i+1) e want).run before = .ok (v,after)) :
-    after.record = true :=
+    after.record = true ∧ after.cur = cx.unit :=
   ((path.facts selected).advance (((BodyHistory.Pass.step _).exprInnerAt _ _).progress inner)).recording
 
 theorem TypeHistory.unhinted (history : TypeHistory rs cx)
@@ -640,9 +640,9 @@ theorem CtorSource.bound {t i cs u}
 
 end
 
-theorem VisitFacts.body {b z : St} {x w}
-    (start : VisitFacts b st) (run : (Check.exprBodyAt d x w).run b = .ok (v,z)) :
-    VisitFacts z st :=
+theorem VisitFacts.body {b z : St} {x w unit}
+    (start : VisitFacts b st unit) (run : (Check.exprBodyAt d x w).run b = .ok (v,z)) :
+    VisitFacts z st unit :=
   start.advance (((BodyHistory.Pass.step d).exprBodyAt _ _).progress run)
 
 /-- Only owners absent from both registries need a separate argument. -/

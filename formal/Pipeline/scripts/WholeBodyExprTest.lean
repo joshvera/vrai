@@ -117,6 +117,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``recordStartProgress, ``recordEndProgress,
     ``Initializers.progress, ``Initializers.declaration,
     ``Initializers.cut, ``Initializers.before, ``BodyUse.initializers,
+    ``requestedCaller, ``ArmContext.caller, ``NameVisit.caller,
     ``VisitFacts.statement, ``VisitFacts.atStatement, ``NameVisit.progress,
     ``GlobalCtors.later, ``GlobalCtors.entry, ``RootSite.facts, ``VisitFacts.body,
     ``VisitPath.innerRecording, ``VisitFacts.entry, ``VisitFacts.recording, ``VisitFacts.advance,

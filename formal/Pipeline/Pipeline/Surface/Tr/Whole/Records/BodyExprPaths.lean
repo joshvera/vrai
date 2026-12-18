@@ -174,7 +174,6 @@ private theorem sameRes {x y : Res} (h : (x == y) = true) : x = y := by
 /-- Compare the slot written by this path with the final effective read.
 An instance may keep an older entry, so it also needs conflict freedom. -/
 def ResolutionAt (c : Cx) (sp : Span) (z : St) : Prop :=
-  z.cur = c.unit ∧
   if z.inMono || z.synthetic then
     z.within = some c.key ∧
     z.resClash.contains (some c.key,c.unit,sp.lo,sp.hi) = false ∧
@@ -182,8 +181,9 @@ def ResolutionAt (c : Cx) (sp : Span) (z : St) : Prop :=
   else z.resAt.get? (c.unit,sp.lo,sp.hi) = c.resAtRec c.unit sp
 
 theorem ResolutionAt.read {c : Cx} {r : Res} (h : ResolutionAt c sp z)
-    (recording : z.record = true) (write : (Check.noteRes sp r).run b = .ok ((),z)) :
+    (recording : z.record = true ∧ z.cur = c.unit) (write : (Check.noteRes sp r).run b = .ok ((),z)) :
     c.resAtRec c.unit sp = some r := by
+  obtain ⟨recording,unit⟩ := recording
   unfold Check.noteRes at write
   obtain ⟨_,_,get₁,rest⟩ := bindRun write
   clear write
@@ -196,7 +196,7 @@ theorem ResolutionAt.read {c : Cx} {r : Res} (h : ResolutionAt c sp z)
     · cases rest
       rename_i inst _ key owner
       simp only [ResolutionAt,inst,↓reduceIte,owner] at h
-      obtain ⟨unit,eq,clean,read⟩ := h
+      obtain ⟨eq,clean,read⟩ := h
       cases eq
       rw [← read,← unit,Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insertIfNew]
       rw [← unit] at clean
@@ -214,8 +214,7 @@ theorem ResolutionAt.read {c : Cx} {r : Res} (h : ResolutionAt c sp z)
   · cases rest
     rename_i mode
     simp only [ResolutionAt,mode,Bool.false_eq_true,↓reduceIte] at h
-    obtain ⟨unit,read⟩ := h
-    rw [← read,← unit,Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert]
+    rw [← h,← unit,Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert]
     simp
 
 open TypedTLA

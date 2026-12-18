@@ -35,7 +35,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   have go := atScope c Γ
   have rawLayout := (reached.finish.layout st Front.layDepth).symm.trans reached.layout
   have histories : ∀ scope, TypeHistory rs scope := by
-    sorry -- [typeHistory] unit, instance owner, conflict persistence and slot stability through narrowing and substitution
+    sorry -- [typeHistory] instance owner, conflict persistence and slot stability through narrowing and substitution
   have history : TypeHistory rs c := histories c
   have recording : LayoutRecording rs c := history.layouts reached.selected budget
   have read : RecordedLayout c s target := reached.directRead recording rawLayout

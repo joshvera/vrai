@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyExprReach
+import Pipeline.Surface.Tr.Whole.Records.BodyExprScope
 
 /-! F0019, #440. Recording flags and constructor tables at selected expression visits. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
@@ -80,36 +80,38 @@ theorem GlobalCtors.entry {g m i q} {h : History g m st} (visit : At h i q) :
       apply (ready.later (localState.trans (one.trans (two.trans three)))).later
       cases v.job <;> exact .same rfl rfl rfl rfl rfl rfl rfl
 
-/-- A selected visit inherits the three recording flags from the start
-of the recording pass. The active instance and its key are separate. -/
-structure VisitFacts (b st : St) : Prop extends GlobalCtors b st where
+/-- A selected visit retains the caller unit and the recording flags.
+The active instance and its key are separate. -/
+structure VisitFacts (b st : St) (unit : Nat) : Prop extends GlobalCtors b st where
+  caller : b.cur = unit
   modes : BodyHistory.Pass.modeBits b = BodyHistory.Pass.modeBits (BodyEntry.recordingStart st)
 
-theorem VisitFacts.recording (h : VisitFacts b st) : b.record = true :=
-  congrArg Prod.fst h.modes
+theorem VisitFacts.recording {unit} (h : VisitFacts b st unit) : b.record = true ∧ b.cur = unit :=
+  ⟨congrArg Prod.fst h.modes,h.caller⟩
 
 theorem VisitFacts.entry {g m i q} {h : History g m st} (visit : At h i q) :
-    VisitFacts q.start st := by
+    VisitFacts q.start st q.start.cur := by
   have modes := BodyHistory.Pass.modesAt visit
   rw [BodyStmt.replayInput h] at modes
-  exact ⟨GlobalCtors.entry visit,modes⟩
+  exact ⟨GlobalCtors.entry visit,rfl,modes⟩
 
-theorem VisitFacts.advance {z : St} (h : VisitFacts b st)
-    (run : BodyHistory.Pass.Progress true b z) : VisitFacts z st :=
-  ⟨h.toGlobalCtors.later (run.tables rfl),run.flags.trans h.modes⟩
+theorem VisitFacts.advance {z : St} {unit} (h : VisitFacts b st unit)
+    (run : BodyHistory.Pass.Progress true b z) : VisitFacts z st unit :=
+  ⟨h.toGlobalCtors.later (run.tables rfl),run.cur.trans h.caller,run.flags.trans h.modes⟩
 
 theorem RootSite.facts {g m r b c step d u x w fuel}
     (checked : Check.checkModel g m true = .ok st) (selected : BodyLimits.roots st = .ok rs)
     (entry : BodyEntry.Entry rs step r b c (.graph g m))
-    (site : RootSite rs r b step d u x w fuel) : VisitFacts u st := by
+    (site : RootSite rs r b step d u x w fuel) : VisitFacts u st c.unit := by
   obtain ⟨h⟩ := BodyHistory.checkedHistory checked
-  obtain ⟨_,_,committed,_,_,_,_,entered,_⟩ := entry.block
+  obtain ⟨_,_,committed,unit,_,_,_,entered,_⟩ := entry.block
   obtain ⟨_,found,_⟩ := BodySound.requestedArity entry.requested
   obtain ⟨_,_,pos,key⟩ := BodyHistory.callableCoverage h selected found
   obtain ⟨_,_,visit,_,first,_⟩ := (BodySound.dispatch pos).2
   rw [key] at first
-  rw [BodyEntry.entryUnique committed first] at entered
+  rw [BodyEntry.entryUnique committed first] at entered unit
   have ready := (VisitFacts.entry visit).advance (BodyHistory.Pass.Safe.enter.progress entered)
+  rw [unit,← (requestedCaller entry.requested).2.1] at ready
   cases site with
   | returned _ _ probe => exact ready.advance (((BodyHistory.Pass.step _).actionCallAt _).progress probe)
   | _ => exact ready
@@ -125,7 +127,7 @@ private theorem bindingProgress {b z : St} {stmt}
 when a previous statement allocated new types. -/
 theorem VisitFacts.statement {g m b tail step xs n Γ c}
     (h : History g m st) (selected : BodyLimits.roots st = .ok rs)
-    (path : BodyStmt.StmtPath rs tail step d b xs n Γ c) : VisitFacts b st := by
+    (path : BodyStmt.StmtPath rs tail step d b xs n Γ c) : VisitFacts b st b.cur := by
   induction path with
   | root entry _ =>
     obtain ⟨_,_,committed,_,_,_,_,entered,_⟩ := entry.block
@@ -135,18 +137,22 @@ theorem VisitFacts.statement {g m b tail step xs n Γ c}
     rw [key] at hit
     obtain ⟨_,_,visit,_,first⟩ := BodyEntry.committedOfSource h (BodyStmt.replayInput h) hit
     rw [BodyEntry.entryUnique committed first] at entered
-    exact (VisitFacts.entry visit).advance (BodyHistory.Pass.Safe.enter.progress entered)
+    cases entered
+    exact (VisitFacts.entry visit).advance (BodyHistory.Pass.Safe.enter.progress rfl)
   | @suffix d b m stmt rest j cost Γ c Δ cx parent head move ih =>
-    apply ih.advance
-    cases step with
-    | true => exact ((BodyHistory.Pass.step d).stepStmtAt stmt).progress head
-    | false => exact bindingProgress head
+    have run : BodyHistory.Pass.Progress true b m := by
+      cases step with
+      | true => exact ((BodyHistory.Pass.step d).stepStmtAt stmt).progress head
+      | false => exact bindingProgress head
+    rw [run.cur]
+    exact ih.advance run
 
 theorem VisitFacts.atStatement {b tail step xs n Γ c}
     (site : BodyStmt.StmtReached rs step d b xs tail n Γ c)
-    (selected : BodyLimits.roots st = .ok rs) : VisitFacts b st := by
+    (selected : BodyLimits.roots st = .ok rs) : VisitFacts b st c.unit := by
   obtain ⟨_,_,checked⟩ := site.checked
   obtain ⟨h⟩ := BodyHistory.checkedHistory checked
+  rw [← site.frame.unit]
   exact VisitFacts.statement h selected site.path
 
 theorem NameVisit.progress {tail want c b ss fuel cx a y w k}
@@ -292,7 +298,7 @@ private theorem RowAt.progress {arms input target w p e u hint}
 Carry it to the child in checker order, even when that order differs
 from expression syntax or a seed is checked early. -/
 theorem VisitPath.facts {actual e w} (path : VisitPath rs c actual d b e w n)
-    (selected : BodyLimits.roots st = .ok rs) : VisitFacts b st := by
+    (selected : BodyLimits.roots st = .ok rs) : VisitFacts b st c.unit := by
   induction path with
   | root checked entry pos => exact pos.facts checked selected entry
   | predicate site | guard site | guardLet site => exact VisitFacts.atStatement site selected
@@ -307,8 +313,11 @@ theorem VisitPath.facts {actual e w} (path : VisitPath rs c actual d b e w n)
   | ifGuard _ _ start _ ih => exact ih.advance start.progress
   | ifElseTail _ _ _ first pos ih => exact ih.advance (pos.progress first)
   | ifThen _ _ _ first enter pos ih =>
+    rw [pos.caller.1]
     exact ((ih.advance first.progress).advance (Safe.enter.progress enter)).advance pos.progress
-  | blockChild _ _ enter pos ih => exact (ih.advance (Safe.enter.progress enter)).advance pos.progress
+  | blockChild _ _ enter pos ih =>
+    rw [pos.caller.1]
+    exact (ih.advance (Safe.enter.progress enter)).advance pos.progress
   | item _ _ pos ih => exact ih.advance pos.progress
   | argument _ _ pos _ _ _ ih => exact ih.advance pos.progress
   | heldField _ _ _ _ _ ih | guarded _ _ _ _ _ _ ih => exact ih
@@ -335,7 +344,8 @@ theorem VisitPath.facts {actual e w} (path : VisitPath rs c actual d b e w n)
     | head _ _ _ run => exact ih.advance (exprProgress run)
     | later _ tree => exact ih.advance tree.progress
   | arithRight _ _ _ _ tree ih | logicRight _ _ _ _ tree ih => exact ih.advance tree.progress
-  | arm _ _ child _ _ _ row _ _ _ _ _ ih =>
+  | arm _ _ child _ _ _ row scope _ _ _ _ ih =>
+    rw [scope.caller.1]
     exact (ih.advance (exprProgress child)).advance row.progress
   | _ => assumption
 

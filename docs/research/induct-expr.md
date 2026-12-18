@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 56
+# F0019 expression induction, #440 checkpoint 57
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,19 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 57 proves the checker unit agrees with the translator
+unit at each selected visit. Direct roots use `requestedCaller` and
+the committed entry. Statement roots use their reached frame. Checker
+progress preserves the unit across prefixes, and `NameVisit.caller`
+and `ArmContext.caller` cover changes to the translator scope.
+The pattern induction now transports any property preserved by
+binding a name and entering a deeper scope. Both the temporary-name
+proof and caller identity use it.
+
+`TypeAt` and `ResolutionAt` now take unit agreement from the visit.
+There are 22 named obligations. For instance writes, linking the
+checker's active callable to the translator key is still open.
 
 Checkpoint 56 uses `VisitPath.facts` to carry the recording flags
 alongside the constructor tables. The committed entry gives the
@@ -972,8 +985,8 @@ a member remain pending there.
 path span, which can differ from the expression span. Ordinary writes
 replace the entry. Instance and synthetic writes keep an existing
 entry, so the proof uses absence of a conflict to recover its identity.
-`pathRecorded` still requires the unit at body exit,
-the owner and conflict check for instance writes, and agreement of that
+`pathRecorded` still requires the owner and conflict check for
+instance writes, and agreement of that
 slot with the final effective read. `constReplay` still needs the write
 to survive `constTyAt`, as well as the value unit, bound owner and
 substitution-indexed cache for translating the constant.
@@ -1006,7 +1019,7 @@ type and flags `monoClash`. The new `siteNoClash` proof excludes a
 conflict at the selected key in the final state.
 
 The open `typeHistory` obligation replaces `layoutRecording`. It must
-identify the unit and keyed owner at the inner write, carry any
+identify the keyed owner at the inner write, carry any
 conflict forward, and relate the active slot to the final effective
 lookup, including under range substitution. It allows a change to Nat
 when `narrowsToNat` permits one. This is a stronger history requirement

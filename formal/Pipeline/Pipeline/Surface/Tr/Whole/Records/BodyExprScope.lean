@@ -145,10 +145,12 @@ private theorem Room.binding {p t σ bound} {r : PRes Φ} (h : Room c)
   · rw [List.forall_mem_cons]; exact ⟨alias,good⟩
   · exact good
 
-private theorem Room.pattern (Φ : FnTyEnv) (n : Nat) :
-    (∀ c p t σ v (r : PRes Φ), matchPat .testing n c p t σ v = .ok r → Room c → Room r.cx) ∧
-    (∀ c ts v ps (a r : PRes Φ), subPats .testing n c ts v ps a = .ok r → Room a.cx → Room r.cx) ∧
-    (∀ c x ts i fs ps σ v (r : PRes Φ), payload n c x ts i fs ps σ v = .ok r → Room c → Room r.cx) := by
+private theorem patternPreserves (P : Cx → Prop)
+    (deeper : ∀ {c}, P c → P c.deeper) (bind : ∀ {c}, P c → ∀ x, P (c.bind x))
+    (Φ : FnTyEnv) (n : Nat) :
+    (∀ c p t σ v (r : PRes Φ), matchPat .testing n c p t σ v = .ok r → P c → P r.cx) ∧
+    (∀ c ts v ps (a r : PRes Φ), subPats .testing n c ts v ps a = .ok r → P a.cx → P r.cx) ∧
+    (∀ c x ts i fs ps σ v (r : PRes Φ), payload n c x ts i fs ps σ v = .ok r → P c → P r.cx) := by
   induction n with
   | zero =>
     refine ⟨?_,?_,?_⟩ <;> intros <;> rename_i h _ <;>
@@ -163,7 +165,7 @@ private theorem Room.pattern (Φ : FnTyEnv) (n : Nat) :
         repeat' first
           | exact ctor _ _ _ _ _ _ _ _ _ h room
           | exact fields _ _ _ _ _ _ h room
-          | solve | cases h <;> first | exact room | exact room.bind _
+          | solve | cases h <;> first | exact room | exact bind room _
           | split at h
     · intro c ts v ps a r h room
       cases ps with
@@ -183,7 +185,7 @@ private theorem Room.pattern (Φ : FnTyEnv) (n : Nat) :
       rename_i u eq
       cases h
       apply fields _ _ _ _ _ _ eq
-      exact room.deeper
+      exact deeper room
 
 private theorem Room.state {u k fn f} : Room ((Cx.forCall st u k fn).bindState f) := by
   have state : ∀ (scope name : String), "self" ≠ scope ++ "." ++ name := by
@@ -224,19 +226,34 @@ private theorem Room.statement {tail step d b xs Γ}
     | guard => exact room
     | name | choice => exact room.bind _
     | pattern _ _ _ _ run _ | bound _ _ _ _ run _ _ => exact room.binding run
-    | matching _ _ run => exact (Room.pattern _ _).1 _ _ _ _ _ _ run room.deeper
+    | matching _ _ run => exact (patternPreserves Room Room.deeper Room.bind _ _).1 _ _ _ _ _ _ run room.deeper
 
-private theorem Room.arm {t σ arms p e k cx}
-    (h : Room c) (scope : ArmContext c t σ arms p e k cx) : Room cx := by
+private theorem ArmContext.preserves (P : Cx → Prop)
+    (deeper : ∀ {c}, P c → P c.deeper) (bind : ∀ {c}, P c → ∀ x, P (c.bind x))
+    {t σ arms p e k cx}
+    (h : P c) (scope : ArmContext c t σ arms p e k cx) : P cx := by
   cases scope with
-  | ordered _ run => exact (Room.pattern _ _).1 _ _ _ _ _ _ run h.deeper
+  | ordered _ run => exact (patternPreserves P deeper bind _ _).1 _ _ _ _ _ _ run (deeper h)
   | @flat _ _ binds _ _ _ =>
-    suffices ∀ (bs : List (Nat × String)) (a : Cx), Room a →
-        Room (bs.foldl (fun next w => next.bind w.2) a) from this binds c h
+    suffices ∀ (bs : List (Nat × String)) (a : Cx), P a →
+        P (bs.foldl (fun next w => next.bind w.2) a) from this binds c h
     intro bs
     induction bs with
     | nil => exact fun _ room => room
-    | cons b bs ih => exact fun _ room => ih _ (room.bind b.2)
+    | cons b bs ih => exact fun _ room => ih _ (bind room b.2)
+
+/-- Both ordered pattern tests and flat payload bindings retain the
+caller's unit and key, even under a temporary for a nested payload. -/
+theorem ArmContext.caller {t σ arms p e k cx} (scope : ArmContext c t σ arms p e k cx) :
+    cx.unit = c.unit ∧ cx.key = c.key :=
+  scope.preserves (fun a => a.unit = c.unit ∧ a.key = c.key)
+    (fun h => h) (fun h _ => h) ⟨rfl,rfl⟩
+
+theorem NameVisit.caller {i tail w a ss cx u y t k}
+    (pos : NameVisit i tail w c a ss n cx u y t k) : cx.unit = c.unit ∧ cx.key = c.key := by
+  induction pos with
+  | tailValue | rhs => exact ⟨rfl,rfl⟩
+  | later _ _ ih => exact ih
 
 private theorem Room.nameVisit {i tail w a ss cx u y t k}
     (pos : NameVisit i tail w c a ss n cx u y t k) (room : Room c) : Room cx := by
@@ -252,7 +269,7 @@ private theorem roomAt {actual i b e w} (path : VisitPath rs c actual i b e w n)
   | ifThen _ _ _ _ _ pos room | blockChild _ _ _ pos room => exact room.nameVisit pos
   | heldField _ _ _ _ _ room | guarded _ _ _ _ _ _ room => exact room.deeper
   | subset _ _ _ _ _ _ room => exact room.deeper
-  | arm _ _ _ _ _ _ _ scope _ _ _ _ room => exact room.arm scope
+  | arm _ _ _ _ _ _ _ scope _ _ _ _ room => exact scope.preserves Room Room.deeper Room.bind room
   | _ => assumption
 
 /-- Both kinds of roots come from a completed model check. In particular,

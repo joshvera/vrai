@@ -540,6 +540,21 @@ structure Frame (st b : St) (Γ : TyEnv) (c : Cx) : Prop where
   recording : b.record = true
   ordinary : b.staticOnly = false
 
+/-- State binding changes the local environment and keeps the caller. -/
+theorem requestedCaller (req : Requested rs step r c) :
+    c.st = st ∧ c.unit = r.unit ∧ c.key = r.key := by
+  suffices c = Cx.forCall st r.unit r.key r.fn.name.text ∨
+      c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn by
+    rcases this with rfl | rfl
+    · exact ⟨rfl,rfl,rfl⟩
+    · unfold Cx.bindState; split <;> exact ⟨rfl,rfl,rfl⟩
+  cases step with
+  | false => exact .inr req.2
+  | true =>
+    rcases req with ⟨_,_,cx⟩ | ⟨_,_,cx⟩
+    · exact .inl cx
+    · exact .inr cx
+
 /-- Use the committed visit for this exact graph. Coverage alone may
 identify a later invocation of the same key. -/
 theorem entryFrame (h : BodyHistory.History g model st)
@@ -553,19 +568,7 @@ theorem entryFrame (h : BodyHistory.History g model st)
   rw [BodyEntry.entryUnique committed first] at entered unit owner
   have flags := BodyHistory.Pass.modesAt visit
   rw [BodyStmt.replayInput h] at flags
-  have identity : c.st = st ∧ c.unit = r.unit ∧ c.key = r.key := by
-    have req := entry.requested
-    suffices c = Cx.forCall st r.unit r.key r.fn.name.text ∨
-        c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn by
-      rcases this with rfl | rfl
-      · exact ⟨rfl,rfl,rfl⟩
-      · unfold Cx.bindState; split <;> exact ⟨rfl,rfl,rfl⟩
-    cases step with
-    | false => exact .inr req.2
-    | true =>
-      rcases req with ⟨_,_,cx⟩ | ⟨_,_,cx⟩
-      · exact .inl cx
-      · exact .inr cx
+  have identity := requestedCaller entry.requested
   cases entered
   exact ⟨scope,identity.1,unit.trans identity.2.1.symm,
     owner.trans (congrArg some identity.2.2.symm),congrArg Prod.fst flags,congrArg (·.2.1) flags⟩
