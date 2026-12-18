@@ -2918,7 +2918,8 @@ private def replayRead (probed : Check.St) (root : Expr) (name : String) (pos : 
   let read := fun name i => Expr.mk (.path ⟨[⟨name,i,i+1⟩],⟨i,i+1⟩⟩) ⟨i,i+1⟩
   let rows (clash : Bool) : List RecordVisit.Row := [(⟨"a",4,5⟩,some (read "b" 7)),(⟨"b",10,11⟩,none),
     (⟨"c",13,14⟩,some (read "q" (if clash then 10 else 16)))]
-  for (name,base) in [("R",some (read "r" 21)),("A",none)] do
+  let computed := Expr.mk (.block (.mk [] (read "r" 21) ⟨19,23⟩)) ⟨19,23⟩
+  for (name,base) in [("R",some (read "r" 21)),("R",some computed),("A",none)] do
     for (mono,syn) in [(false,false),(true,false),(false,true)] do
       let start := {bound with within := some "caller", inMono := mono, synthetic := syn}
       for clash in [false,true] do
@@ -2952,6 +2953,55 @@ private def replayRead (probed : Check.St) (root : Expr) (name : String) (pos : 
               | throw <| IO.userError s!"missed erased literal input {name} at {i}"
             unless sp == Span.mk i (i+1) do
               throw <| IO.userError s!"wrong missing literal site for {name} at {i}"
+          -- A negative action probe reaches the literal inside the
+          -- sequence. Shorthand resolves a name but writes no type.
+          let recv := Expr.mk (.seq [root]) ⟨0,25⟩
+          let call := Expr.mk (.method recv ⟨"len",26,29⟩ []) ⟨0,31⟩
+          let .ok (none,probed) := (Check.actionCallAt 46 call).run start
+            | throw <| IO.userError s!"negative probe failed on {name} literal"
+          let .ok (_,done) := (Check.exprAt 46 call none).run probed
+            | throw <| IO.userError s!"second visit failed on {name} literal"
+          let ctx := fun st => {cx with st}
+          let check := fun st => visit 32 (ctx st) 64 (.value call)
+          let .ok () := check done | throw <| IO.userError s!"repeated {name} failed to scan"
+          for state in [probed,done] do
+            let some (.local_ "b") := BodyLimits.resolved (ctx state) ⟨10,11⟩
+              | throw <| IO.userError "repeated shorthand lost its local binding"
+            unless (BodyLimits.typed (ctx state) ⟨10,11⟩).isNone do
+              throw <| IO.userError "shorthand unexpectedly carried a value slot"
+            if name == "A" then
+              let some (.ctor (.def_ 1) 0) := BodyLimits.resolved (ctx state) ⟨0,1⟩
+                | throw <| IO.userError "variant replay lost its constructor owner or index"
+          for (localName,off) in [("b",7),("q",16)] ++
+              (if base.isSome then [("r",21)] else []) do
+            replayRead probed call localName ⟨off,off+1⟩
+            let .error ⟨.missingRecord,0,"caller",pos,_⟩ := check (erase done off)
+              | throw <| IO.userError s!"missed a repeated {name} child at {off}"
+            unless pos == Span.mk off (off+1) do
+              throw <| IO.userError s!"wrong repeated {name} child at {off}"
+          -- Later missing children must not mask an earlier field.
+          let last := if base.isSome then erase done 21 else done
+          for (broken,off) in [(erase (erase last 16) 10,10),(erase last 16,16)] do
+            let .error ⟨.missingRecord,0,"caller",pos,_⟩ := check broken
+              | throw <| IO.userError "replayed field deletions escaped detection"
+            unless pos == Span.mk off (off+1) do
+              throw <| IO.userError s!"repeated {name} skipped the earlier input at {off}"
+          replayRead probed call "b" ⟨10,11⟩
+          let .error ⟨.missingRecord,0,"caller",⟨10,11⟩,_⟩ := check (erase done 10)
+            | throw <| IO.userError "repeated shorthand ignored its missing resolution"
+          if name == "A" then
+            let .error ⟨.missingRecord,0,"caller",⟨0,1⟩,_⟩ := check (erase done 0)
+              | throw <| IO.userError "repeated variant ignored its missing constructor"
+          let missing := {done with
+            tyAt := done.tyAt.erase (0,0,24)
+            monoTy := done.monoTy.erase ("caller",0,0,24)}
+          let .error ⟨.missingRecord,0,"caller",⟨0,24⟩,_⟩ := check missing
+            | throw <| IO.userError "repeated literal ignored its missing type"
+          let conflict := {missing with monoClash := missing.monoClash.insert ("caller",0,0,24)}
+          let .error ⟨.limit .siteConflict,0,"caller",⟨0,24⟩,_⟩ := check conflict
+            | throw <| IO.userError "literal lookup ran before the root conflict"
+  IO.println "Checked repeated explicit fields and direct and computed spreads in source order"
+  IO.println "Checked repeated struct and variant shorthand, constructor identity and root conflicts"
   IO.println "Checked mixed literal fields and final spread recordings in checker order"
   IO.println "Checked ordinary, specialized and synthetic shorthand resolution and collisions"
 
@@ -3353,6 +3403,16 @@ end Bindings
     ``StatementSlot.ReplayRegion.scrutinee,
     ``StatementSlot.Replayed.scrutinee,
     ``StatementSlot.Replayed.matchPath,
+    ``ValueRecording.rootSlot,
+    ``ValueRun.checkedValue,
+    ``RootRecording.checkedValue,
+    ``StatementSlot.Replayed.rootAtFrontier,
+    ``StatementSlot.Replayed.noRecordGap,
+    ``Conditions.Entered.fromBody,
+    ``RecordVisit.entered,
+    ``RecordVisit.Edge.input,
+    ``StatementSlot.CheckedPiece.recordInput,
+    ``StatementSlot.Replayed.recordPath,
     ``Conditions.schedule, ``Conditions.countCost, ``Conditions.countPositive,
     ``Conditions.countRoom, ``Conditions.Chain.cost, ``Conditions.Visits.progress,
     ``Conditions.Visits.indices, ``Conditions.Visits.safe, ``Conditions.Visits.select,

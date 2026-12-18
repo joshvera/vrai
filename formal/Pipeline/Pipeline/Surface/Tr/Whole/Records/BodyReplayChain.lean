@@ -78,18 +78,25 @@ theorem Replayed.onPath {source} (twice : Replayed c x)
 
 /-- A frontier at the repeated node itself cannot have stopped at a
 conflicting slot. Such a conflict already has a named failure. -/
-theorem Replayed.atFrontier {g m} (twice : Replayed c x)
+theorem Replayed.rootAtFrontier {g m} (twice : Replayed c x)
     (hc : Check.checkModel g m true = .ok c.st)
     (gap : Frontier err i (.job c n (.value x)))
-    (bad : Child.run i (.job c n (.value x)) = .error err) : CheckedValue c x := by
-  rcases twice.atSite with clash | checked
+    (bad : Child.run i (.job c n (.value x)) = .error err) : RootRecording c x := by
+  obtain ⟨_,_,_,_,_,_,_,_,one,two,_,good,reg⟩ := twice
+  rcases reg.atValue one two with clash | ⟨saved,_⟩
   · cases i with
     | zero => cases gap
     | succ i =>
       rcases valueFailure hc (d := i) (n := n) (e := x) bad with ⟨_,_,tag,_⟩ | good
       · rw [gap.missingRecord] at tag; contradiction
       exact False.elim (clash.rejects good.clean)
-  exact checked
+  exact ⟨reg.registry,_,_,_,_,two,reg.valid,good,reg.home,reg.tables,saved⟩
+
+theorem Replayed.atFrontier {g m} (twice : Replayed c x)
+    (hc : Check.checkModel g m true = .ok c.st)
+    (gap : Frontier err i (.job c n (.value x)))
+    (bad : Child.run i (.job c n (.value x)) = .error err) : CheckedValue c x :=
+  (twice.rootAtFrontier hc gap bad).checkedValue
 
 def CheckedPiece (e x : Expr) : Prop :=
   ∀ {d b v w z}, Index.State (Index.extent b) b → Index.Good (Index.extent b) w →

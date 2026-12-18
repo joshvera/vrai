@@ -72,43 +72,34 @@ private theorem walks (m : Nat) :
   rw [append,bind_assoc]
   cases base <;> simp [rowSites]
 
-private theorem region {full : Bool} {ls rs : List Row} {u : St}
-    (reg : Region c b z (.mk (.struct p ts rows base) s) full)
+/-- Isolate a field or spread using the source position, including
+all shorthand and generic argument sites on either side. -/
+private theorem window {ls rs : List Row} {u : St}
     (eq : inputs rows base = ls ++ (name,some e) :: rs)
     (valid : Index.State (Index.extent a) a)
     (pre : Pass.Progress true b a) (post : Pass.Progress true u z)
-    (before : ∀ {k : Focus} {m}, child k (head p ts m) → Good k ls → State k b → State k a)
+    (before : ∀ {k : Focus}, Good k ts → Good k ls → State k b → State k a)
     (after : ∀ {k : Focus}, Good k rs → State k u → State k z) :
-    Region c a u e true := by
-  refine ⟨reg.registry,reg.ready,valid,pre.cur.trans reg.home,post.during.trans reg.tables,?_⟩
-  intro y t site _
+    Conditions.Window b z (.expr (.mk (.struct p ts rows base) s)) a u (.expr e) := by
+  refine ⟨pre,post.during,?_,valid,?_⟩
+  · intro k off state
+    refine before (fun _ _ => .source (fun on => (off on).elim)) ?_ state
+    rintro ⟨_,val⟩ _
+    exact ⟨by cases val <;> trivial,fun _ _ => Or.inr (fun on => (off on).elim)⟩
+  intro y cost
   have grow (m) : Grows y.sp (head p ts m) := Grows.seq growsAdd (growsList fun _ => growsVisit)
   have perm : (inputs rows base).Perm ((name,some e) :: (ls ++ rs)) := eq.symm ▸ List.perm_middle
-  have cut := fun m => focusItem (f := rowSites m) perm growsRow (site.cost m)
-  apply reg.keep
-  · refine ⟨site.later.trans post.during,?_,?_⟩
-    · intro m
-      cases m with
-      | zero => intro _ _ bad; contradiction
-      | succ m => rw [walks]; exact Cost.seq growsAdd (Cost.seq (grow m) (cut m).1)
-    intro mode m k h active room
+  have cut := fun m => focusItem (f := rowSites m) perm growsRow (cost m)
+  refine ⟨?_,?_,?_⟩
+  · intro m
     cases m with
-    | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+    | zero => intro _ _ bad; contradiction
     | succ m =>
-      rw [walks] at room
-      have rest := (room.split growsAdd (Cost.seq (grow m) (cut m).1)).2
-      obtain ⟨front,items⟩ := rest.split (grow m) (cut m).1
-      obtain ⟨here,away⟩ := (cut m).2 items
-      have clean : Good k (ls ++ rs) := by
-        rintro ⟨id,v⟩ mem
-        refine ⟨by cases v <;> trivial,?_⟩
-        rintro x rfl
-        exact child.expr (d := m) fun _ => away _ mem
-      have prior := before (k := k) (m := m) (fun _ => front.none (grow m))
-        (fun x i => clean x (List.mem_append_left _ i)) h
-      obtain ⟨held,snap⟩ := site.protect prior (pre.record.trans active) here
-      exact ⟨after (fun x i => clean x (List.mem_append_right _ i)) held,snap⟩
-  · intro _ m room same
+      simp only [Conditions.Part.node,walks]
+      exact Cost.seq growsAdd (Cost.seq (grow m) (cut m).1)
+  · intro root eq
+    cases eq
+    intro m room same
     cases m with
     | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
     | succ m =>
@@ -120,26 +111,52 @@ private theorem region {full : Bool} {ls rs : List Row} {u : St}
       rw [same] at apart
       change (pin y.sp :: before).count (pin y.sp) = _ at apart
       simp at apart
+  intro m room
+  cases m with
+  | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+  | succ m =>
+    simp only [Conditions.Part.node,walks] at room
+    have rest := (room.split growsAdd (Cost.seq (grow m) (cut m).1)).2
+    obtain ⟨front,items⟩ := rest.split (grow m) (cut m).1
+    obtain ⟨here,away⟩ := (cut m).2 items
+    refine ⟨⟨m,here⟩,?_⟩
+    intro k same
+    have clear : child k (head p ts m) := by
+      intro _; rw [same]; exact front.none (grow m)
+    have types := (clear.split growsAdd (growsList fun _ => growsVisit)).2
+    have clean : Good k (ls ++ rs) := by
+      rintro ⟨id,v⟩ mem
+      refine ⟨by cases v <;> trivial,?_⟩
+      rintro x rfl
+      apply child.expr (d := m)
+      intro _; rw [same]; exact away _ mem
+    exact ⟨before (fun t i => (types.each (fun _ => growsVisit) t i).ty)
+      (fun x i => clean x (List.mem_append_left _ i)),
+      after (fun x i => clean x (List.mem_append_right _ i))⟩
 
-theorem recorded (ok : ValueRecording c (.mk (.struct p ts rows base) s))
-    (hit : (name,some e) ∈ inputs rows base) : ValueRecording c e := by
-  obtain ⟨d,_,_,_,_,body,expect,reg⟩ := Region.body ok
+theorem entered {d w v}
+    (body : (Check.exprBodyAt (d+1) (.mk (.struct p ts rows base) s) w).run b = .ok (v,z))
+    (initial : Index.State (Index.extent b) b) (expect : Index.Good (Index.extent b) w)
+    (hit : (name,some e) ∈ inputs rows base) :
+    Conditions.Entered b z (.expr (.mk (.struct p ts rows base) s)) e := by
   rw [Check.exprBodyAt.eq_def] at body
   dsimp only [_root_.Surface.Expr.k] at body
   cases d with
   | zero => rw [Check.structExprAt] at body; contradiction
   | succ d =>
-    obtain ⟨_,_,start,keep,order,finish⟩ := trace body reg.valid expect
+    obtain ⟨_,_,start,keep,order,finish⟩ := trace body initial expect
     obtain ⟨ls,rs,eq⟩ := List.mem_iff_append.mp hit
     rw [eq] at order
     obtain ⟨_,_,_,_,_,pre,run,valid,dest,post⟩ := order.select
-    refine Region.checked ?_ run dest
-    refine region reg eq valid (start.trans pre.progress) (post.progress.trans finish.progress) ?_ ?_
-    · intro k m clean left h
-      have types := (clean.split growsAdd (growsList fun _ => growsVisit)).2
-      exact pre.safe left (keep (fun t i => (types.each (fun _ => growsVisit) t i).ty) h)
-    · intro k right h
-      exact finish.safe (post.safe right h)
+    refine ⟨_,_,_,_,_,window eq valid (start.trans pre.progress)
+      (post.progress.trans finish.progress) ?_ ?_,run,dest⟩
+    · exact fun types left h => pre.safe left (keep types h)
+    · exact fun right h => finish.safe (post.safe right h)
+
+theorem recorded (ok : ValueRecording c (.mk (.struct p ts rows base) s))
+    (hit : (name,some e) ∈ inputs rows base) : ValueRecording c e := by
+  obtain ⟨_,_,_,_,_,body,expect,reg⟩ := Region.body ok
+  exact (entered body reg.valid expect hit).fromBody reg
 
 theorem edgeOf {i k n child}
     (edge : ChildEdge i (.job c n (.value (.mk (.struct p ts rows base) s))) k child) :
@@ -155,11 +172,12 @@ theorem edgeOf {i k n child}
     | pairs => contradiction
   | member => contradiction
 
-theorem descend {i j n child leaf problem}
-    (ok : ValueRecording c (.mk (.struct p ts rows base) s))
+/-- Only explicit fields and the optional final spread have a
+recursive value edge. Shorthand issues stop at the literal. -/
+theorem Edge.input {i j n child leaf problem}
     (edge : Edge c n s p rows base child)
     (path : ChildPath i child j leaf) (gap : Frontier problem j leaf) :
-    ∃ x f, ValueRecording c x ∧ ChildPath i (.job c f (.value x)) j leaf := by
+    ∃ name x f, (name,some x) ∈ inputs rows base ∧ ChildPath i (.job c f (.value x)) j leaf := by
   cases edge with
   | field _ _ mem item =>
     cases item with
@@ -169,10 +187,18 @@ theorem descend {i j n child leaf problem}
       | down step rest =>
         cases step
         obtain ⟨_,tail⟩ := Operand.expected rest gap
-        exact ⟨_,_,recorded ok (List.mem_append_left _ mem),tail⟩
+        exact ⟨_,_,_,List.mem_append_left _ mem,tail⟩
   | spread =>
     obtain ⟨_,tail⟩ := Operand.expected path gap
-    exact ⟨_,_,recorded (name := default) ok (by simp [inputs]),tail⟩
+    exact ⟨default,_,_,by simp [inputs],tail⟩
+
+theorem descend {i j n child leaf problem}
+    (ok : ValueRecording c (.mk (.struct p ts rows base) s))
+    (edge : Edge c n s p rows base child)
+    (path : ChildPath i child j leaf) (gap : Frontier problem j leaf) :
+    ∃ x f, ValueRecording c x ∧ ChildPath i (.job c f (.value x)) j leaf := by
+  obtain ⟨_,_,_,hit,tail⟩ := edge.input path gap
+  exact ⟨_,_,recorded ok hit,tail⟩
 
 end RecordVisit
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
