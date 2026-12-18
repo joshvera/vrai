@@ -146,6 +146,35 @@ destination takes two steps, then the conversion and receiver one each. -/
           (cx.wantAtRec 0 idx.sp).isSome == aliasing do
         throw <| IO.userError "range key conversion did not follow its source address"
   IO.println "Checked interior range key conversion with distinct and aliased parent addresses"
+  for mono in [false,true] do
+    let start : Check.St :=
+      { units := #[default], model := default, record := true, within := some "test",
+        inMono := mono, body := { ctx := .action, hasSelf := true, selfTy := .map (.set .nat) .bool } }
+    let key : Span := ⟨24,28⟩
+    let arg := access key
+    let outer : Span := ⟨19,43⟩
+    let member : _root_.Surface.Ident := ⟨"missing",⟨30,37⟩⟩
+    let method : SExpr := .mk (.method arg member []) outer
+    let .ok (none,received) := (Check.actionCallAt 32 method).run start
+      | throw <| IO.userError "receiver miss failed before dispatch"
+    let caller := Cx.forCall received 0 "test" "test"
+    unless caller.wantAtRec 0 key == some (.set .nat) && (caller.wantAtRec 0 outer).isNone do
+      throw <| IO.userError "negative method probe lost or misplaced the receiver conversion"
+    let box : _root_.Surface.StructItem :=
+      ⟨⟨"Box",default⟩,[⟨"T",default⟩],[],[],default⟩
+    let initial := { start with genericStructs := start.genericStructs.insert "Box" (box,0) }
+    let path : _root_.Surface.Path := ⟨[⟨"Box",⟨1,4⟩⟩],⟨1,4⟩⟩
+    let ty : _root_.Surface.TypeExpr :=
+      .mk (.path ⟨[⟨"Int",⟨5,8⟩⟩],⟨5,8⟩⟩ []) ⟨5,8⟩
+    let fn : SExpr := .mk (.genericPath path [ty] (some ⟨"absent",⟨11,17⟩⟩)) ⟨1,17⟩
+    let generic : SExpr := .mk (.call fn [.mk none arg]) ⟨1,30⟩
+    let .ok (none,instantiated) := (Check.actionCallAt 32 generic).run initial
+      | throw <| IO.userError "generic probe failed before dispatch"
+    let cx := Cx.forCall instantiated 0 "test" "test"
+    unless instantiated.types.size == initial.types.size + 1 && (cx.tyAtRec 0 arg.sp).isNone &&
+        (cx.wantAtRec 0 key).isNone && (cx.wantAtRec 0 generic.sp).isNone do
+      throw <| IO.userError "generic miss skipped instantiation or checked a value argument"
+  IO.println "Checked conversion placement on negative method and generic action probes"
 
 #eval show IO Unit from do
   let start : Check.St :=
@@ -921,6 +950,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Want.minusRun,
   ``BodyStmt.Want.boundary, ``BodyStmt.Want.resumeAt,
   ``BodyStmt.Want.remaining, ``BodyStmt.Want.installed, ``BodyStmt.Want.Window.binding, ``BodyStmt.Want.Window.intervals, ``BodyStmt.Want.alongPath, ``BodyStmt.Want.Pending.outside,
+  ``BodyStmt.Calls.negativeGeneric, ``BodyStmt.Want.LocalRules.probe,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

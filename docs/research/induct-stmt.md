@@ -690,7 +690,12 @@ the observed destination.
 
 [`Want.Window`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtWindow.lean)
 uses the successful statement heads to reach the annotation and any
-negative action probe. The suffix starts at the binding writes and
+negative action probe. A direct miss preserves the input state. A method
+miss can check its receiver and force its implementation. A generic
+miss can instantiate the type and force the implementation, but skips
+the value arguments. The controls observe a conversion inside a receiver
+and its absence when the same expression is a skipped argument.
+The suffix starts at the binding writes and
 continues through the return and scope exit. Both intervals still depend
 on the shared checker rules (`Rules` for the schedule, `LocalRules` for
 the surrounding calls). The gate puts an Int initializer between two Nat

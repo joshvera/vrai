@@ -25,8 +25,61 @@ structure LocalRules (k : Focus) : Prop where
   expr : ∀ {d x w}, Good k x → Walks (wantPolicy k.key) k (Check.exprAt d x w)
   step : ∀ {d x ret}, Good k x → Walks (wantPolicy k.key) k (Check.stepAt d x ret)
   ty : ∀ {d t}, Good k t → Walks (wantPolicy k.key) k (Check.tyAt d t)
-  probe : ∀ {d b a} {x : SExpr}, ¬ NonCall x → Good k x.k →
-    (Check.actionCallAt d x).run b = .ok (none,a) → Across k b a
+  inst : ∀ {d base ts loc}, Good k ts →
+    Walks (wantPolicy k.key) k (Check.instGenericAt d base ts loc)
+  ensure : ∀ {d id}, Walks (wantPolicy k.key) k (Check.ensureMonoAt d id)
+
+private theorem methodCalls {recv args} (rules : LocalRules k)
+    (children : Calls.Children (some recv) args b a)
+    (good : Good k recv) (others : Good k args) : Across k b a := by
+  generalize hr : some recv = opt at children
+  induction children with
+  | refl => exact Carries.refl _
+  | receiver eq run =>
+    cases Option.some.inj (hr.trans eq)
+    exact rules.expr good run
+  | argument mem run => exact rules.expr (others _ mem) run
+  | ensure run => exact rules.ensure run
+  | trans _ _ ih jh => exact ih.trans jh
+
+/-- Direct misses are read-only. Generic misses can instantiate a type,
+and method misses can check the receiver and force its implementation. -/
+theorem LocalRules.probe (rules : LocalRules k) (good : Good k e.k)
+    (test : (Check.actionCallAt d e).run b = .ok (none,a)) : Across k b a := by
+  by_cases plain : NonCall e
+  · cases RhsSlots.noProbe plain test
+    exact Carries.refl _
+  obtain ⟨kind,outer⟩ := e
+  cases kind <;> try exact False.elim (plain trivial)
+  case method recv name args =>
+    have parts := Good.takeExprKind_method good
+    exact methodCalls rules (Calls.negativeMethod test) parts.1 parts.2
+  case call fn args =>
+    cases d with
+    | zero => contradiction
+    | succ d =>
+      obtain ⟨kind,loc⟩ := fn
+      cases kind
+      case path =>
+        cases Calls.negativeDirect test
+        exact Carries.refl _
+      case genericPath p ts member =>
+        cases member with
+        | none =>
+          rw [Check.actionCallAt.eq_def] at test
+          cases test
+          exact Carries.refl _
+        | some mem =>
+          have types := Good.takeExprKind_genericPath
+            (Good.ofMk (Good.takeExprKind_call good).1)
+          rcases Calls.negativeGeneric test with rfl | ⟨_,_,_,inst,rfl | ⟨_,_,ensure⟩⟩
+          · exact Carries.refl _
+          · exact rules.inst types inst
+          · exact (rules.inst types inst).trans (rules.ensure ensure)
+      all_goals
+        rw [Check.actionCallAt.eq_def] at test
+        cases test
+        exact Carries.refl _
 
 theorem remaining (rules : LocalRules k)
     (trace : Suffixes d ret tail finish act out b xs)
@@ -74,11 +127,7 @@ private theorem beginRhs (rules : LocalRules k) (good : Good k ann) (sep : Good 
   cases act
   · exact annotation rules good start
   obtain ⟨_,_,read,test⟩ := start
-  refine (annotation rules good read).trans ?_
-  by_cases plain : NonCall e
-  · cases RhsSlots.noProbe plain test
-    exact Carries.refl _
-  exact rules.probe plain sep test
+  exact (annotation rules good read).trans (rules.probe sep test)
 
 /-- The cut follows the same heads as the checked suffix. The two
 pieces are independent of what the expression writes in between. -/

@@ -117,7 +117,7 @@ private theorem method (ty name : String) (r : V) : Query (Check.methodKey ty na
   dsimp only
   only_reads
 
-private theorem negativeDirect {p loc outer}
+theorem negativeDirect {p loc outer}
     (probe : (Check.actionCallAt d (.mk (.call (.mk (.path p) loc) args) outer)).run s =
       .ok (none,t)) : t = s := by
   cases d with
@@ -135,7 +135,39 @@ private theorem negativeDirect {p loc outer}
       cases ret
     · cases rest; rfl
 
-private theorem negativeMethod {x y outer}
+/-- A generic probe can instantiate a type and ensure its implementation
+even when it never reaches an action. No argument checks survive a miss. -/
+theorem negativeGeneric {p ts mem loc outer}
+    (probe : (Check.actionCallAt (d+1)
+      (.mk (.call (.mk (.genericPath p ts (some mem)) loc) args) outer)).run s =
+      .ok (none,t)) :
+    t = s ∨ ∃ base ty u, (Check.instGenericAt d base ts loc).run s = .ok (ty,u) ∧
+      (t = u ∨ ∃ id, ty = .def_ id ∧ (Check.ensureMonoAt d id).run u = .ok ((),t)) := by
+  rw [Check.actionCallAt.eq_def] at probe
+  dsimp only at probe
+  obtain ⟨base,_,lookup,rest⟩ := bindRun probe
+  cases qualify p lookup
+  obtain ⟨_,_,get,rest⟩ := bindRun rest
+  cases get
+  split at rest
+  case' isFalse => cases rest; exact .inl rfl
+  obtain ⟨ty,u,inst,rest⟩ := bindRun rest
+  refine .inr ⟨base,ty,u,inst,?_⟩
+  split at rest
+  case' h_2 => cases rest; exact .inl rfl
+  obtain ⟨⟨⟩,_,ensure,rest⟩ := bindRun rest
+  obtain ⟨_,_,defn,rest⟩ := bindRun rest
+  cases defn
+  obtain ⟨_,_,get,rest⟩ := bindRun rest
+  cases get
+  split at rest
+  · obtain ⟨_,_,_,last⟩ := bindRun rest
+    obtain ⟨_,_,_,ret⟩ := bindRun last
+    cases ret
+  cases rest
+  exact .inr ⟨_,rfl,ensure⟩
+
+theorem negativeMethod {x y outer}
     (probe : (Check.actionCallAt d (.mk (.method x y args) outer)).run s = .ok (none,t)) :
     Children (some x) args s t := by
   cases d with
@@ -388,7 +420,7 @@ theorem receiverKey (d ty) : Quiet (Check.defKey?At d ty) := by
 
 theorem methodKey (ty name v) : Quiet (Check.methodKey ty name v) := by
   intro s t a h i
-  cases method ty name v h
+  cases Calls.method ty name v h
   rfl
 
 end Setup
