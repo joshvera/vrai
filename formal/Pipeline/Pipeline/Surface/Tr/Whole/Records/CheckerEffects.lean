@@ -129,6 +129,17 @@ theorem BoundFrame.trans (x : BoundFrame s t) (y : BoundFrame t u) : BoundFrame 
 together. Subsequent declarations must preserve both. -/
 def constantPlan (s : St) := (s.consts,s.constOrder)
 
+/-- Committed checks may add conflicting instance writes. The owner and
+unit in the key belong to the write, even after leaving its scope. -/
+def ClashFrame (s t : St) : Prop :=
+  ∀ p, s.monoClash.contains p = true → t.monoClash.contains p = true
+
+theorem ClashFrame.same (h : t.monoClash = s.monoClash) : ClashFrame s t :=
+  fun _ hit => h.symm ▸ hit
+
+theorem ClashFrame.trans (x : ClashFrame s t) (y : ClashFrame t u) : ClashFrame s u :=
+  fun p => y p ∘ x p
+
 /-- Keep the original effect projection available to callers which only
 need the callable log. Its fields alone do not imply table stability. -/
 structure Progress (locked : Bool) (s t : St) : Prop extends Effect locked s t where
@@ -139,16 +150,25 @@ structure Progress (locked : Bool) (s t : St) : Prop extends Effect locked s t w
   bounds : BoundFrame s t
   resolutions : ResFrame s t
   plan : constantPlan t = constantPlan s
+  clashes : ClashFrame s t
 
 theorem Progress.constants (h : Progress b s t) : t.consts = s.consts :=
   congrArg Prod.fst h.plan
 
-theorem Progress.refl (s : St) : Progress b s s := ⟨.refl _,rfl,.same rfl rfl,id,(fun _ => .refl _),.same rfl rfl,.refl _,rfl⟩
+theorem Progress.refl (s : St) : Progress b s s := ⟨.refl _,rfl,.same rfl rfl,id,(fun _ => .refl _),.same rfl rfl,.refl _,rfl,.same rfl⟩
 
 theorem Progress.trans (x : Progress b s t) (y : Progress b t u) : Progress b s u :=
   ⟨x.toEffect.trans y.toEffect,y.clear.trans x.clear,x.ledger.trans y.ledger,
     y.located ∘ x.located,(fun h => (x.tables h).trans (y.tables h)),x.bounds.trans y.bounds,
-    x.resolutions.trans y.resolutions,y.plan.trans x.plan⟩
+    x.resolutions.trans y.resolutions,y.plan.trans x.plan,x.clashes.trans y.clashes⟩
+
+theorem Progress.mark (p : String × NameSite) :
+    Progress b s {s with monoClash := s.monoClash.insert p} := by
+  refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,
+    .same rfl rfl,id,(fun _ => .same rfl rfl rfl rfl rfl rfl rfl),
+    .same rfl rfl,.same rfl rfl rfl,rfl,?_⟩
+  intro q hit
+  simp [Std.HashSet.contains_insert,hit]
 
 /-- Keeping an arbitrary earlier state allows a recording write to use
 a snapshot obtained from get, including inside a conditional. -/
@@ -284,7 +304,7 @@ theorem inUnitEffect {i} {a} (h : (Check.inUnit i f).run s = .ok (a,t)) :
 
 theorem Progress.atUnit (e : Progress b s t) (i : Nat) :
     Progress b {s with cur := i} {t with cur := i} := by
-  refine ⟨⟨e.input,rfl,e.flags,e.names,e.order,e.outside,?_⟩,e.clear,e.ledger,e.located,?_,e.bounds,e.resolutions,e.plan⟩
+  refine ⟨⟨e.input,rfl,e.flags,e.names,e.order,e.outside,?_⟩,e.clear,e.ledger,e.located,?_,e.bounds,e.resolutions,e.plan,e.clashes⟩
   · intro nd
     exact (Growth.unchanged (s := {s with cur := i}) (t := s) rfl rfl rfl).trans
       ((e.growth nd).trans (.unchanged rfl rfl rfl))

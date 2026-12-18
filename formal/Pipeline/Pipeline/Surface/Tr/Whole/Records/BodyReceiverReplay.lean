@@ -17,14 +17,14 @@ Keep its actual effect and the type-index bound on entry to the replay. -/
 def Repeated (c : ScanCx) (x : Expr) : Prop :=
   ∃ b u a z d i v r, (Check.exprAt d x none).run b = .ok (v,u) ∧ Arguments.Frame u a ∧
     (Check.exprAt i x none).run a = .ok (r,z) ∧ Index.State (Index.extent a) a ∧
-    Region c b z x true
+    ((a.inMono || a.synthetic) = true → a.within = some c.key) ∧ Region c b z x true
 
 theorem ProbedValue.receiver (input : ProbedValue c (.mk (.method x f args) s)) :
     Repeated c x := by
-  obtain ⟨_,_,_,_,_,_,_,test,body,valid,reg⟩ := input.body
+  obtain ⟨_,_,_,_,_,_,_,test,body,valid,owner,reg⟩ := input.body
   obtain ⟨_,_,_,first,bridge⟩ := negativeReceiver test
   obtain ⟨_,_,_,second,later,safe⟩ := MethodVisit.check body
-  exact ⟨_,_,_,_,_,_,_,_,first,bridge,second,valid,
+  exact ⟨_,_,_,_,_,_,_,_,first,bridge,second,valid,owner,
     MethodVisit.receiverRegion reg later (fun good => safe good)⟩
 
 /-- A conflicting instance write marks this very slot. Ordinary conflicts
@@ -67,18 +67,44 @@ theorem replay (first : (Check.exprAt d x none).run b = .ok (v,u))
   have before := (insideBody (children (k := save k u) room rfl) held body).1
   exact captureAgain (k := save k u) before clean body inner
 
+/-- Use the receiver's owner and unit at the instant of the second
+write. Later visits need not be in the same unit or callable. -/
+theorem Clash.survives (bad : Clash z x.sp)
+    (second : (Check.exprAt i x none).run a = .ok (r,z))
+    (home : a.cur = c.unit) (owner : (a.inMono || a.synthetic) = true → a.within = some c.key)
+    (later : Pass.During z c.st) :
+    c.st.monoClash.contains (c.key,c.unit,x.sp.lo,x.sp.hi) = true := by
+  obtain ⟨active,key,hit,mark⟩ := bad
+  obtain ⟨within,flags⟩ := Prod.mk.inj (PathVisit.exprOwner second)
+  have eq := Option.some.inj (hit.symm.trans (within.trans (owner (flags.symm.trans active))))
+  rw [eq,(interval second Index.Good.none).progress.cur.trans home] at mark
+  exact later.clashes _ mark
+
 theorem Repeated.root (twice : Repeated c x) :
     ∃ i a r z, (Check.exprAt i x none).run a = .ok (r,z) ∧ a.cur = c.unit ∧
-      Pass.During z c.st ∧ ((Saved c z x.sp ∧ BodyLimits.typed c x.sp = some r.ty) ∨ Clash z x.sp) := by
-  obtain ⟨_,_,_,z,_,_,_,_,first,bridge,second,_,reg⟩ := twice
+      Pass.During z c.st ∧ ((Saved c z x.sp ∧ BodyLimits.typed c x.sp = some r.ty) ∨
+        c.st.monoClash.contains (c.key,c.unit,x.sp.lo,x.sp.hi) = true) := by
+  obtain ⟨_,_,_,z,_,_,_,_,first,bridge,second,_,owner,reg⟩ := twice
   have home := bridge.progress.cur.trans ((interval first Index.Good.none).progress.cur.trans reg.home)
   refine ⟨_,_,_,_,second,home,reg.tables,?_⟩
   by_cases bad : Clash z x.sp
-  · exact .inr bad
+  · exact .inr (bad.survives second home owner reg.tables)
   have saved := reg.keep (replay first bridge second bad) (by simp)
   have record := (interval second Index.Good.none).progress.record.symm.trans saved.active
   obtain ⟨_,hit,_,same⟩ := BodyStmt.TypeWrite.agreement second record saved.stable
   exact .inl ⟨saved,by rw [same rfl] at hit; exact hit⟩
+
+/-- A structural child path by itself does not imply that the site
+scan succeeded. In the conflict case the same path supplies the named
+limit, without a scanner-success premise. -/
+theorem Repeated.onPath {source n}
+    (twice : Repeated c x) (path : ChildPath i source (d+1) (.job c n (.value x))) :
+    ChildLimit i source c x.sp .siteConflict ∨
+      ∃ j a r z, (Check.exprAt j x none).run a = .ok (r,z) ∧ a.cur = c.unit ∧
+        Pass.During z c.st ∧ Saved c z x.sp ∧ BodyLimits.typed c x.sp = some r.ty := by
+  obtain ⟨_,_,_,_,second,home,later,saved | clash⟩ := twice.root
+  · exact .inr ⟨_,_,_,_,second,home,later,saved⟩
+  exact .inl ⟨_,_,path,.value (.recorded (.instanceClash clash))⟩
 
 /-- Range length visits the two endpoints instead of translating the
 range as a value. Keep the repeated receiver for those paths too. -/

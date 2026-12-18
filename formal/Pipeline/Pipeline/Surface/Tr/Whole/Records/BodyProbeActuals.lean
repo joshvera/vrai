@@ -14,10 +14,21 @@ variable {d : Nat} {c : ScanCx} {b a : St} {k : Focus} {s sp : Span}
   {e x : Expr} {f : Ident} {args : List Arg} {name : Option Ident}
   {p : _root_.Surface.Path} {ts : List TypeExpr}
 
+private theorem afterProbe {j w v z}
+    (test : (Check.actionCallAt j e).run b = .ok (none,a))
+    (expr : (Check.exprAt d e w).run a = .ok (v,z))
+    (reg : Region c b z e true) : Saved c z e.sp := by
+  have first := ((Pass.step j).actionCallAt _).progress (b := true) test
+  refine reg.keep (x := e) ⟨.refl _,fun n => costRoot n e,?_⟩ (by simp)
+  intro mode n k h active room
+  have start := (probe (children room rfl) h test).1
+  exact (InsideValue.here expr).protect start (first.record.trans active) room
+
 theorem ProbedValue.body (input : ProbedValue c e) :
     ∃ d b a w v z j, (Check.actionCallAt j e).run b = .ok (none,a) ∧
       (Check.exprBodyAt (d+1) e w).run a = .ok (v,z) ∧
-      Index.State (Index.extent a) a ∧ Region c b z e false := by
+      Index.State (Index.extent a) a ∧
+      ((a.inMono || a.synthetic) = true → a.within = some c.key) ∧ Region c b z e false := by
   obtain ⟨j,b,a,w,_,_,probe,expr,_,reg⟩ := input
   obtain ⟨d,run⟩ := ValueRun.full expr
   obtain ⟨_,_,body,post⟩ := run.body
@@ -25,7 +36,10 @@ theorem ProbedValue.body (input : ProbedValue c e) :
   | zero => rw [Check.exprBodyAt] at body; contradiction
   | succ d =>
     have prior := ((Index.step j).actionCallAt _ (Index.Extent.refl _) reg.valid probe).2.1
-    refine ⟨_,_,_,_,_,_,_,probe,body,prior,reg.registry,reg.ready,reg.valid,reg.home,
+    have saved := afterProbe probe expr reg
+    obtain ⟨within,flags⟩ := Prod.mk.inj (PathVisit.exprOwner expr)
+    have owner := fun active => within.symm.trans (saved.stable.1 (flags.trans active)).1
+    refine ⟨_,_,_,_,_,_,_,probe,body,prior,owner,reg.registry,reg.ready,reg.valid,reg.home,
       post.trans reg.tables,?_⟩
     intro y u site proper
     refine reg.keep ⟨site.later.trans post,site.cost,?_⟩ (by simp)
@@ -104,7 +118,7 @@ local notation "walk" => BodyLimits.Occurrence.visit
 
 theorem ProbedValue.methodArgument (input : ProbedValue c (.mk (.method x f args) s))
     (hit : Arg.mk name e ∈ args) : ValueRecording c e := by
-  obtain ⟨d,_,_,_,_,_,j,probe,run,valid,reg⟩ := input.body
+  obtain ⟨d,_,_,_,_,_,j,probe,run,valid,_,reg⟩ := input.body
   rw [Check.exprBodyAt.eq_def] at run
   dsimp only [Expr.k] at run
   cases d with
@@ -129,7 +143,7 @@ theorem ProbedValue.methodArgument (input : ProbedValue c (.mk (.method x f args
 theorem ProbedValue.genericArgument
     (input : ProbedValue c (.mk (.call (.mk (.genericPath p ts (some f)) sp) args) s))
     (hit : Arg.mk name e ∈ args) : ValueRecording c e := by
-  obtain ⟨d,_,_,_,_,_,j,probe,run,valid,reg⟩ := input.body
+  obtain ⟨d,_,_,_,_,_,j,probe,run,valid,_,reg⟩ := input.body
   rw [Check.exprBodyAt.eq_def] at run
   dsimp only [Expr.k] at run
   cases d with
@@ -155,11 +169,7 @@ theorem ProbedValue.root (input : ProbedValue c e) :
   obtain ⟨j,b,a,w,_,z,test,expr,_,reg⟩ := input
   obtain ⟨_,run⟩ := ValueRun.full expr
   have first := ((Pass.step j).actionCallAt _).progress (b := true) test
-  refine ⟨_,a,w,z,run,first.cur.trans reg.home,reg.tables,?_⟩
-  refine reg.keep (x := e) ⟨.refl _,fun n => costRoot n e,?_⟩ (by simp)
-  intro mode n k h active room
-  have start := (probe (children room rfl) h test).1
-  exact (InsideValue.here expr).protect start (first.record.trans active) room
+  exact ⟨_,a,w,z,run,first.cur.trans reg.home,reg.tables,afterProbe test expr reg⟩
 
 theorem ProbedValue.follow {pos recv child i j leaf err}
     (input : ProbedValue c x) (twice : Revisit x)
