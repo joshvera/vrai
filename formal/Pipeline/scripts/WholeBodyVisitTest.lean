@@ -658,6 +658,40 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
   exact .constant hit found value read
 
 #eval show IO Unit from do
+  let k : Ident := ⟨"K",2,3⟩
+  let base : ModelItem := ⟨⟨"Base",18,22⟩,none,
+    [.const ⟨"K",28,29⟩ (.mk (.int 1) ⟨32,33⟩) ⟨23,34⟩],⟨12,35⟩⟩
+  let child : ModelItem := ⟨⟨"Child",44,49⟩,some ⟨"Base",50,54⟩,
+    [.const ⟨"K",62,63⟩ (.mk (.int 2) ⟨66,67⟩) ⟨56,68⟩],⟨38,69⟩⟩
+  for replaceValue in [false,true] do
+    let entry : File := ⟨[.const ⟨k,natName,none,⟨0,11⟩⟩,.model base,
+      .model {child with entries := if replaceValue then child.entries else []}]⟩
+    let .ok model := Check.resolveModel entry "Child"
+      | throw <| IO.userError "failed to resolve inherited assignments"
+    let unit := { (default : Check.SrcUnit) with file := entry }
+    let .ok (_,ready) := ConstantRows.headers.run
+        (BodyEntry.recordingStart {emptyContext.st with units := #[unit], model})
+      | throw <| IO.userError "failed to install inherited K"
+    let .ok ([],done) := Check.defineConsts.run ready
+      | throw <| IO.userError "failed to check inherited K"
+    let (selected,unused) := if replaceValue then (66,32) else (32,66)
+    unless done.tyAt.get? (0,selected,selected+1) == some .nat &&
+        (done.tyAt.get? (0,unused,unused+1)).isNone do
+      throw <| IO.userError "model resolution selected the wrong assignment occurrence"
+    -- The occurrence check sees every method body, even one with a formula header.
+    let withMethod := fun off =>
+      let ret := TypeExpr.mk (.path ⟨[⟨"Temporal",84,92⟩],⟨84,92⟩⟩ []) ⟨84,92⟩
+      let fn : FnItem := ⟨false,.fn,⟨"test",78,82⟩,none,[],ret,
+        .mk [] (.mk (.bool true) ⟨off,off+1⟩) ⟨94,101⟩,⟨75,101⟩,[]⟩
+      let impl : ImplItem := ⟨[⟨"T",70,71⟩],[],none,[],⟨"G",72,73⟩,[],[fn],⟨69,102⟩⟩
+      BodyLimits.Occurrence.check [⟨entry.items ++ [.impl impl]⟩] 0
+    let .ok () := withMethod 96 | throw <| IO.userError "distinct method and assignment refused"
+    let .error (.alias 0 (.expression,lo,hi)) := withMethod selected
+      | throw <| IO.userError "method reused a model assignment site"
+    unless lo == selected && hi == selected+1 do throw <| IO.userError "wrong assignment collision"
+  IO.println "Checked inherited and overridden assignments against method body slots"
+
+#eval show IO Unit from do
   -- The entry, importer and declaring file must all be different.
   let entry : File := ⟨[.use ⟨⟨[],⟨"middle",4,10⟩,⟨4,10⟩⟩,none,.path,[],⟨0,11⟩⟩]⟩
   let leaf : File := ⟨[.const ⟨⟨"K",2,3⟩,natName,none,⟨0,11⟩⟩]⟩
@@ -2237,6 +2271,9 @@ end Bindings
     ``BodyHistory.Pass.ResFrame.specialized, ``BodyHistory.Pass.ResFrame.note,
     ``BodyHistory.Pass.ResFrame.Wrote.later, ``BodyHistory.callableInterval,
     ``MatchSlot.actionAfter, ``MatchSlot.valueAfter, ``expressionInterval,
+    ``BodyHistory.Slots.modelEntry, ``BodyHistory.Slots.itemRoom, ``BodyHistory.Slots.bodyRoom,
+    ``ConstantRows.assignmentItem, ``ConstantRows.Assignment.room,
+    ``ConstantRows.Visit.location, ``ConstantRows.Visit.sourceRoom,
     ``ConstantRows.scheduleWithOrigins, ``ConstantRows.scheduledSources, ``ConstantRows.origin,
     ``ConstantRows.schedule, ``ConstantRows.install, ``ConstantRows.declared,
     ``ConstantRows.scheduled, ``ConstantRows.definition, ``ConstantRows.assignment, ``ConstantRows.checked, ``ConstantRows.value,
@@ -2248,7 +2285,7 @@ end Bindings
     ``ConstantRows.Visit.ordinary, ``ConstantRows.Visit.saved, ``ConstantRows.Visit.typed,
     ``ConstantRows.Visit.nonhole, ``ConstantRows.Visit.noDirectBody,
     ``ConstantRows.Visit.noOrdinaryCharge, ``ConstantRows.Visit.directLookup,
-    ``ConstantRows.instanceLookup, ``ConstantRows.Visit.valueLookup,
+    ``ConstantRows.instanceLookup, ``ConstantRows.Visit.valueLookup, ``ConstantRows.Visit.finalLookup,
     ``ConstantRows.Visit.pathWrite, ``ConstantRows.Visit.pathSelected,
     ``BodyHistory.Pass.installConstants,
     ``BodyHistory.Slots.Outside.plain, ``BodyHistory.Slots.Vacant.same,
