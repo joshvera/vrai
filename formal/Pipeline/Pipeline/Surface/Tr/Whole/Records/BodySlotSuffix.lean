@@ -107,7 +107,7 @@ private theorem letRoom {p ann sp} (k : Focus) (same : k.key.span = e.sp)
   rw [← same] at clear
   exact ⟨fun _ i => child.ty (fun _ => clear.opt _ i),rhs,rest.none growsSuffix⟩
 
-private theorem snapshot {mode : Mode} {want v}
+theorem snapshot {mode : Mode} {want v}
     (h : State (focus mode e.sp) s) (active : s.record = true)
     (room : Room e.sp (BodyLimits.Occurrence.visit n (.expr e)) 1)
     (run : (Check.exprAt d e want).run s = .ok (v,u)) :

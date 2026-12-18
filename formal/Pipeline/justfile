@@ -196,6 +196,10 @@ experimental-whole-batch:
     trap 'rm -f "$log"' EXIT
     lake env lean -j1 scripts/WholeBodyRecordsTest.lean | tee "$log"
     grep -Fxq 'Verified 29 records and matches axiom reports' "$log"
+    lake env lean -j1 scripts/WholeBodyObservationTest.lean 2>&1 | tee "$log"
+    if grep -q '^PANIC ' "$log"; then exit 1; fi
+    grep -Fxq 'Checked contextual endpoints and one-key and ten-key ranges' "$log"
+    grep -Fxq 'Verified 20 contextual observation axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyStmtTest.lean | tee "$log"
     grep -Fxq 'Verified tuple, bound action and constant suffix controls' "$log"
     grep -Fxq 'Checked wildcard, empty tuple, Wrap shadowing and nested struct bindings' "$log"
@@ -300,7 +304,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked domain records, sequence cutoff, comprehension keys and quantified bodies' "$log"
     grep -Fxq 'Checked nested statement prefix fuel and missing guard records' "$log"
     grep -Fxq 'Checked value match arm visits with a later inference seed and an expected type' "$log"
-    grep -Fxq 'Verified 278 body visit axiom reports' "$log"
+    grep -Fxq 'Verified 292 body visit axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean 2>&1 | tee "$log"
     grep -Fxq 'Checked receiver and shadowed local map key counts at 1000, 46 and 1' "$log"
     grep -Fxq 'Checked first failing predicate after duplicate requests' "$log"
