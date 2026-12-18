@@ -12,11 +12,11 @@ variable {s t z : St} {q : Block} {sp : Span} {k : Focus} {n : Nat}
   {e tail : SExpr} {ss before after : List SStmt} {stmt : SStmt}
   {ret failure : Check.Ty} {v : V} {pat : Pattern} {ann : BodyStmt.Ann}
 
-private def resultLoop (failure ret : Check.Ty) (ss : List SStmt) (tail : SExpr) : M V := do
+def resultLoop (failure ret : Check.Ty) (ss : List SStmt) (tail : SExpr) : M V := do
   for stmt in ss do Check.resultStmt failure stmt
   Check.expr tail (some ret)
 
-private theorem loopCons (run : (resultLoop failure ret (stmt :: ss) tail).run s = .ok (v,z)) :
+theorem loopCons (run : (resultLoop failure ret (stmt :: ss) tail).run s = .ok (v,z)) :
     ∃ a, (Check.resultStmt failure stmt).run s = .ok ((),a) ∧
       (resultLoop failure ret ss tail).run a = .ok (v,z) := by
   unfold resultLoop at *
@@ -24,17 +24,17 @@ private theorem loopCons (run : (resultLoop failure ret (stmt :: ss) tail).run s
   obtain ⟨⟨⟩,a,head,next⟩ := bindRun run
   exact ⟨a,head,by simpa only [pure_bind] using next⟩
 
-private theorem resultSafe (good : Good k stmt) : Safe k (Check.resultStmt failure stmt) := by
+theorem resultSafe (good : Good k stmt) : Safe k (Check.resultStmt failure stmt) := by
   have h := step checkDepth
   unfold Check.resultStmt
   checker_slots
 
-private theorem resultEffect : Pass.Safe (Check.resultStmt failure stmt) := by
+theorem resultEffect : Pass.Safe (Check.resultStmt failure stmt) := by
   have step := Pass.step checkDepth
   unfold Check.resultStmt
   checker_effect
 
-private theorem afterLoop (run : (resultLoop failure ret ss tail).run s = .ok (v,z))
+theorem afterLoop (run : (resultLoop failure ret ss tail).run s = .ok (v,z))
     (apart : Apart k.key.span (suffixSites n ss tail)) (h : State k s) : State k z := by
   induction ss generalizing s with
   | nil =>

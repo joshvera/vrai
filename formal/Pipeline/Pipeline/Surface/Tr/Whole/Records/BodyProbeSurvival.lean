@@ -44,16 +44,18 @@ theorem probeOwner {result}
   inactiveOwner fun {_} off h =>
     ((Slots.step d).actionCallAt _ (Or.inr (fun l => (off l).elim)) h run).1
 
-theorem ProbeAt.ownerAt (checked : ProbeAt c e call z) (selected : roots c.st = .ok rs) :
-    z.within = some c.key ∧ ((z.inMono || z.synthetic) = false →
-      ∀ p, c.st.monoRes.get? (c.key,p) = none) := by
-  obtain ⟨_,_,w,_,q,_,_,_,_,_,_,_,_,_,_,_,pos,key,_,_,_,entered,prev,read,probe⟩ := checked
-  have mode : owner z = owner q.start := by
-    cases entered
-    have prior := beforeOwner prev
-    exact (probeOwner probe).trans ((annotationOwner read).trans (prior.trans rfl))
-  obtain ⟨within,active⟩ := Prod.mk.inj mode
-  refine ⟨within.trans (pos.owner.trans (congrArg some key)),?_⟩
+/-- In ordinary mode there is no specialized resolution table
+for this committed callable. This is independent of any type write. -/
+structure ProbeScope (c : ScanCx) (b : St) : Prop where
+  active : b.record = true
+  within : b.within = some c.key
+  free : (b.inMono || b.synthetic) = false → ∀ p, c.st.monoRes.get? (c.key,p) = none
+
+theorem ProbeScope.atVisit {g m} {w : History g m c.st} {j q}
+    (pos : At w j q) (key : q.key = c.key) (selected : roots c.st = .ok rs) :
+    ProbeScope c q.start := by
+  refine ⟨Pass.recordAt pos ?_,pos.owner.trans (congrArg some key),?_⟩
+  · rw [recordingStartOfStable (w := w) (resolvedInputStability w)]; rfl
   intro off site
   rw [← key]
   apply Classical.byContradiction
@@ -64,9 +66,25 @@ theorem ProbeAt.ownerAt (checked : ProbeAt c e call z) (selected : roots c.st = 
     (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) (List.mem_of_getElem? atV) hit present
   have on := write.active
   rw [← write.mode,Mode.owner] at on
-  have plain := active.symm.trans off
-  simp only [Mode.ofState,plain,Bool.false_eq_true,↓reduceIte] at on
+  simp only [Mode.ofState,off,Bool.false_eq_true,↓reduceIte] at on
   contradiction
+
+theorem ProbeScope.move (scope : ProbeScope c b) (record : z.record = b.record)
+    (mode : owner z = owner b) : ProbeScope c z := by
+  obtain ⟨within,flags⟩ := Prod.mk.inj mode
+  exact ⟨record.trans scope.active,within.trans scope.within,fun off => scope.free (flags.symm.trans off)⟩
+
+theorem ProbeAt.ownerAt (checked : ProbeAt c e call z) (selected : roots c.st = .ok rs) :
+    z.within = some c.key ∧ ((z.inMono || z.synthetic) = false →
+      ∀ p, c.st.monoRes.get? (c.key,p) = none) := by
+  obtain ⟨_,_,w,_,q,_,_,_,_,_,_,_,_,_,_,_,pos,key,_,_,_,entered,prev,read,probe⟩ := checked
+  have mode : owner z = owner q.start := by
+    cases entered
+    have prior := beforeOwner prev
+    exact (probeOwner probe).trans ((annotationOwner read).trans (prior.trans rfl))
+  have base := ProbeScope.atVisit pos key selected
+  obtain ⟨within,flags⟩ := Prod.mk.inj mode
+  exact ⟨within.trans base.within,fun off => base.free (flags.symm.trans off)⟩
 
 /-- The scanner looks at the method or path name. Even if another
 checker visit writes at that site, a clear final slot retains this key. -/

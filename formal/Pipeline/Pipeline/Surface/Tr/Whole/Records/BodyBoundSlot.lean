@@ -7,10 +7,10 @@ without assuming that dispatch already agreed with the probe. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
 open _root_.Surface
 open BodyLimits (ScanCx Problem)
-open BodyLimits.Failure (draw? boundKey keySite Eligible Collision CallForm inherited)
+open BodyLimits.Failure (boundKey keySite Collision CallForm inherited)
 open StatementSlot
 
-variable {c : ScanCx} {e : Expr} {p : Pattern} {ann : Option TypeExpr} {sp : Span}
+variable {c : ScanCx} {e : Expr}
   {key : String} {i j n : Nat} {leaf : Child} {err : Problem}
 
 private theorem boundSite (hit : boundKey c e = some key) :
@@ -70,21 +70,25 @@ theorem StatementSlot.ProbedValue.boundInputs {pos recv args}
 
 /-- A positive probe checks each input once. After a negative probe
 the receiver is replayed, while the actual arguments are still single visits. -/
-theorem StatementSlot.Checked.boundChild (checked : Checked c true (.let_ p ann e sp))
-    (ready : Eligible c true p e) (plain : draw? e = none) (hit : boundKey c e = some key)
+theorem boundChild (probe : ActionPredicate.Probe c e ∨ ProbedValue c e)
+    (hit : boundKey c e = some key)
     (path : ChildPath i (.job c n (.action e)) j leaf) (gap : Frontier err j leaf) :
     ∃ k child, k < i ∧ ChildPath k child j leaf ∧
       (BlockTarget c.st child ∨ ∃ x f, child = .job c f (.value x) ∧
         (ValueRecording c x ∨ Replayed c x)) := by
   obtain ⟨k,fuel,child,rfl,rfl,edge,rest⟩ := boundDispatch hit path gap
+  have clean : ∀ s, ¬ Collision c e s := by
+    cases edge with
+    | value _ miss => exact miss.2
+    | inline _ found => exact found.2
   have inputs : ∀ {pos recv args}, CallForm e pos recv args →
       (∀ {x}, recv = some x → ValueRecording c x ∨ Replayed c x) ∧
       (∀ {id x}, Arg.mk id x ∈ args → ValueRecording c x ∨ Replayed c x) := by
     intro pos recv args form
-    rcases checked.probeInput plain with ⟨⟨_,_,_,_,run,reg⟩,_⟩ | input
+    rcases probe with ⟨_,_,_,_,run,reg⟩ | input
     · obtain ⟨base,actual⟩ := ActionPredicate.Probe.inputs run reg.valid form
       exact ⟨fun eq => .inl ((base eq).fromBody reg),fun mem => .inl ((actual mem).fromBody reg)⟩
-    obtain ⟨base,actual⟩ := input.boundInputs hit (ready.key rfl plain) form
+    obtain ⟨base,actual⟩ := input.boundInputs hit clean form
     exact ⟨fun eq => .inr (base eq),fun mem => .inl (actual mem)⟩
   rcases ActionPredicate.followInputs (P := fun x => ValueRecording c x ∨ Replayed c x)
       inputs edge rest gap with ⟨⟨miss,_⟩,_⟩ | ⟨_,_,ok,more⟩ | ⟨_,_,_,target,more⟩
