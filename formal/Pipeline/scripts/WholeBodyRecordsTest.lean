@@ -1790,6 +1790,18 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     ∃ term, tr n Φ Γ c (.mk (.struct p args gs base) s) = .ok ⟨τ,term⟩ :=
   (here.orderedStruct (Φ := Φ) roots plain fits scan smaller).1
 
+-- A direct body using the span rules out an ordinary type beneath
+-- a keyed struct type, regardless of whether a conversion was written.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b p args gs base s w raw mid result after fuel Γ c τ}
+    (here : Visit rs d b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (specific : c.st.monoTy.get? (c.key,c.unit,s.lo,s.hi) ≠ none)
+    (direct : ¬ BodyExpr.DirectApart c.st c.unit s) :
+    c.st.tyAt.get? (c.unit,s.lo,s.hi) = none := by
+  apply Classical.byContradiction
+  exact fun ordinary => direct (here.typeOverlap roots trivial specific ordinary).apart
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3607,6 +3619,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.orderedRecord,
     ``Visit.orderedVariant,
     ``Visit.orderedStruct,
+    ``Visit.typeOverlap,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
