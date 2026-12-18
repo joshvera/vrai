@@ -1,5 +1,21 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 46, nested recordings through map entries
+
+[BodyQuantEntries](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantEntries.lean)
+lifts a shared `InsideValue` from either operand of a map entry.
+Its endpoints must be the actual input and output of that operand.
+The occurrence cost now follows the selected descendant through
+the operand, leaving the other operand and both lists disjoint.
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+commits that descendant at a statement map.
+
+The [set-in-map proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+recovers the surviving write of any indexed set element in the
+value of any map entry, including a reused pivot. The audits cover
+299 local results and four integration results. A set surrounding
+a deeper write still needs the corresponding lifting rule.
+
 ## Checkpoint 45, nested map translations
 
 [BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)

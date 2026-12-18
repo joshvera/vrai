@@ -289,13 +289,8 @@ private theorem mapWrites {s m u last out : St} {sp : Span}
     (later : (pairLoop d rest (advancePair h v t)).run u = .ok (r,last)) :
     InsideValue b out (.mk (.map (pre ++ (x,y)::rest)) sp) x m ∧
     InsideValue b out (.mk (.map (pre ++ (x,y)::rest)) sp) y u := by
-  constructor
-  · refine ⟨fun _ => entryCost (.inl rfl),?_⟩
-    intro mode j k before active room
-    exact mapEntrySnapshot true visit prior left right later active before room
-  · refine ⟨fun _ => entryCost (.inr rfl),?_⟩
-    intro mode j k before active room
-    exact mapEntrySnapshot false visit prior left right later active before room
+  exact ⟨mapEntryInside true visit prior left right later (.here left),
+    mapEntryInside false visit prior left right later (.here right)⟩
 
 /-- For an action tail, either operand of an indexed map entry is
 read at its own post-state, even after later committed checks. -/
@@ -432,6 +427,23 @@ private theorem completeEntry {l j : Nat} {Φ Γ kt vt} {p : Prop}
   · rw [ite_eq_right branch] at input
     exact completeArgument input committed
 
+/-- A statement map commits every protected descendant, including
+writes below a nested set or map checked at an entry. -/
+theorem mapInsideAtVisit {pairs : List (SExpr × SExpr)} {sp : Span} {post : St}
+    {raw mid result Φ Γ τ}
+    (here : ExprReached rs (d+1) b (.mk (.map pairs) sp) w raw mid result z n Φ Γ c τ)
+    (shallow : ¬ PendingWrite (d+3))
+    (site : InsideValue b z (.mk (.map pairs) sp) e post) :
+    BodyStmt.TypeWrite.Survives c post e.sp := by
+  have other : w ≠ some .bool := by
+    intro same
+    have accepts := here.accepts .bool same
+    obtain ⟨_,_,_,kind,_⟩ := mapPairsRun here.body
+    rw [kind] at accepts
+    contradiction
+  obtain ⟨_,_,_,run⟩ := here.continuation
+  exact childAtVisit here.selected here.path run shallow other (fun _ => mapProbe) site
+
 /-- At a statement visit, the actual checker prefix determines
 the two operand post-states, including for inferred maps. -/
 theorem entryWritesAtVisit {s m u : St} {sp : Span} {x y : SExpr}
@@ -445,16 +457,8 @@ theorem entryWritesAtVisit {s m u : St} {sp : Span} {x y : SExpr}
     (right : (Check.exprAt d y h.2.1).run m = .ok (t,u))
     (later : (pairLoop d rest (advancePair h v t)).run u = .ok (r,mid)) :
     BodyStmt.TypeWrite.Survives c m x.sp ∧ BodyStmt.TypeWrite.Survives c u y.sp := by
-  have other : w ≠ some .bool := by
-    intro same
-    have accepts := here.accepts .bool same
-    obtain ⟨_,_,_,kind,_⟩ := mapPairsRun here.body
-    rw [kind] at accepts
-    contradiction
   obtain ⟨key,value⟩ := mapWrites here.toTrace prior left right later
-  obtain ⟨_,_,_,run⟩ := here.continuation
-  exact ⟨childAtVisit here.selected here.path run shallow other (fun _ => mapProbe) key,
-    childAtVisit here.selected here.path run shallow other (fun _ => mapProbe) value⟩
+  exact ⟨mapInsideAtVisit here shallow key,mapInsideAtVisit here shallow value⟩
 
 /-- For statement maps the committed visit determines both writes
 before the key selects the translation environment of its value.

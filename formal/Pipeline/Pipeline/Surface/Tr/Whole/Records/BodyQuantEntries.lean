@@ -55,47 +55,60 @@ private theorem goodEntries {k : Focus}
   obtain ⟨left,right⟩ := one.seq growsVisit growsVisit
   exact ⟨child.expr fun _ => left,child.expr fun _ => right⟩
 
-/-- Work at the ordered checker prefix, so equal keys do not select
-an arbitrary earlier entry. -/
-theorem entryCost {e : SExpr} (side : e = x ∨ e = y) :
-    Cost e.sp (walk n (.expr (.mk (.map (pre ++ (x,y)::rest)) sp))) 1 := by
+private theorem entryCostAt {pos : Span} (key : Bool)
+    (paid : ∀ j, Cost pos (walk j (.expr (if key then x else y))) 1) :
+    Cost pos (walk n (.expr (.mk (.map (pre ++ (x,y)::rest)) sp))) 1 := by
   cases n with
   | zero => intro a b h; contradiction
   | succ n =>
     rw [mapSites,splitEntries]
     apply Cost.seq (i := 0) (j := 1) growsAdd
     apply Cost.seq (i := 0) (j := 1) growsEntries
-    rcases side with rfl | rfl
-    · exact Cost.seq (costRoot _ _) (Grows.seq growsVisit growsEntries)
-    · exact Cost.seq growsVisit (Cost.seq (costRoot _ _) growsEntries)
+    cases key with
+    | true => exact Cost.seq (paid n) (Grows.seq growsVisit growsEntries)
+    | false => exact Cost.seq growsVisit (Cost.seq (paid n) growsEntries)
 
-theorem entryRoom {k : Focus} (key : Bool)
-    (same : k.key.span = (if key then x else y).sp)
+/-- Work at the ordered checker prefix, so equal keys do not select
+an arbitrary earlier entry. -/
+theorem entryCost {e : SExpr} (side : e = x ∨ e = y) :
+    Cost e.sp (walk n (.expr (.mk (.map (pre ++ (x,y)::rest)) sp))) 1 := by
+  rcases side with rfl | rfl
+  · exact entryCostAt true fun j => costRoot j _
+  · exact entryCostAt false fun j => costRoot j _
+
+private theorem entryRoomAt {k : Focus} (key : Bool)
+    (paid : Cost k.key.span (walk n (.expr (if key then x else y))) 1)
     (room : Room k.key.span (walk (n+1) (.expr (.mk (.map (pre ++ (x,y)::rest)) sp))) 1) :
     Good k pre ∧ Good k rest ∧ k.clear sp ∧ Good k (if key then y else x) ∧
       Room k.key.span (walk n (.expr (if key then x else y))) 1 := by
   rw [mapSites,splitEntries] at room
   have selected : Cost k.key.span (do walk n (.expr x); walk n (.expr y); rest.forM (entrySites n)) 1 := by
-    rw [same]
     cases key with
-    | true => exact Cost.seq (costRoot _ _) (Grows.seq growsVisit growsEntries)
-    | false => exact Cost.seq growsVisit (Cost.seq (costRoot _ _) growsEntries)
+    | true => exact Cost.seq paid (Grows.seq growsVisit growsEntries)
+    | false => exact Cost.seq growsVisit (Cost.seq paid growsEntries)
   obtain ⟨outer,entries⟩ := room.split growsAdd (Cost.seq growsEntries selected)
   obtain ⟨prior,items⟩ := entries.split growsEntries selected
   have front := goodEntries (prior.none growsEntries)
   have clear : k.clear sp := fun _ => (outer.none growsAdd).add
   cases key with
   | true =>
-    have cost : Cost k.key.span (walk n (.expr x)) 1 := by rw [same]; exact costRoot _ _
-    obtain ⟨node,tail⟩ := items.split cost (Grows.seq growsVisit growsEntries)
+    obtain ⟨node,tail⟩ := items.split paid (Grows.seq growsVisit growsEntries)
     obtain ⟨other,last⟩ := (tail.none (Grows.seq growsVisit growsEntries)).seq growsVisit growsEntries
     exact ⟨front,goodEntries last,clear,child.expr fun _ => other,node⟩
   | false =>
-    have cost : Cost k.key.span (walk n (.expr y)) 1 := by rw [same]; exact costRoot _ _
-    obtain ⟨other,tail⟩ := items.split growsVisit (Cost.seq cost growsEntries)
-    obtain ⟨node,last⟩ := tail.split cost growsEntries
+    obtain ⟨other,tail⟩ := items.split growsVisit (Cost.seq paid growsEntries)
+    obtain ⟨node,last⟩ := tail.split paid growsEntries
     exact ⟨front,goodEntries (last.none growsEntries),clear,
       child.expr fun _ => other.none growsVisit,node⟩
+
+theorem entryRoom {k : Focus} (key : Bool)
+    (same : k.key.span = (if key then x else y).sp)
+    (room : Room k.key.span (walk (n+1) (.expr (.mk (.map (pre ++ (x,y)::rest)) sp))) 1) :
+    Good k pre ∧ Good k rest ∧ k.clear sp ∧ Good k (if key then y else x) ∧
+      Room k.key.span (walk n (.expr (if key then x else y))) 1 := by
+  apply entryRoomAt key _ room
+  rw [same]
+  exact costRoot _ _
 
 variable {k : Focus} {b s m u z : St} {a h r : PairHistory} {v t : V}
 
@@ -117,6 +130,32 @@ private theorem afterPairs (good : Good k pairs) (start : State k b)
     have rhs := (((BodyHistory.Pass.step d).exprAt _ _).run (b := true) right).record
     exact ⟨final,flag.trans (rhs.trans lhs)⟩
 
+private theorem entrySnapshotAt {mode : Mode} {e : SExpr} {post : St} (key : Bool)
+    (prior : (pairLoop d pre a).run b = .ok (h,s))
+    (left : (Check.exprAt d x h.1).run s = .ok (v,m))
+    (right : (Check.exprAt d y h.2.1).run m = .ok (t,u))
+    (last : (pairLoop d rest (advancePair h v t)).run u = .ok (r,z))
+    (site : BodyLayout.InsideValue (if key then s else m) (if key then m else u)
+      (if key then x else y) e post)
+    (active : b.record = true) :
+    let k := focus mode e.sp
+    State k b → Room e.sp (walk (n+1) (.expr (.mk (.map (pre ++ (x,y)::rest)) sp))) 1 →
+    State (save k post) z ∧ Recorded k e post ∧ (save k post).clear sp := by
+  intro k start room
+  obtain ⟨front,_,_,earlier,_⟩ := entryRoomAt (k := k) key (site.cost n) room
+  obtain ⟨_,back,clear,other,node⟩ := entryRoomAt (k := save k post) key (site.cost n) room
+  obtain ⟨before,flag⟩ := afterPairs front start prior
+  cases key with
+  | true =>
+    obtain ⟨saved,recorded⟩ := site.protect before (flag.trans active) node
+    have checked := ((step d).exprAt _ _ other saved right).1
+    exact ⟨(afterPairs back checked last).1,recorded,clear⟩
+  | false =>
+    have checked := ((step d).exprAt _ _ earlier before left).1
+    have on := (((BodyHistory.Pass.step d).exprAt _ _).run (b := true) left).record
+    obtain ⟨saved,recorded⟩ := site.protect checked (on.trans (flag.trans active)) node
+    exact ⟨(afterPairs back saved last).1,recorded,clear⟩
+
 /-- A key is protected through the value of its own pair and through
 later pairs. A value is protected from the end of its own check.
 Both start at the actual checker prefix. -/
@@ -131,21 +170,32 @@ theorem entrySnapshot {mode : Mode} (key : Bool)
     let k := focus mode e.sp
     State k b → Room e.sp (walk (n+1) (.expr (.mk (.map (pre ++ (x,y)::rest)) sp))) 1 →
     State (save k post) z ∧ Recorded k e post ∧ (save k post).clear sp := by
-  intro e post k start room
-  have front := (entryRoom (k := k) key rfl room).1
-  obtain ⟨_,back,clear,other,node⟩ := entryRoom (k := save k post) key rfl room
-  obtain ⟨before,flag⟩ := afterPairs front start prior
   cases key with
-  | true =>
-    have recorded := snapshot before (flag.trans active) node left
-    have checked := ((step d).exprAt _ _ other recorded.atNode right).1
-    exact ⟨(afterPairs back checked last).1,recorded,clear⟩
-  | false =>
-    have earlier := (entryRoom (k := k) false rfl room).2.2.2.1
-    have checked := ((step d).exprAt _ _ earlier before left).1
-    have on := (((BodyHistory.Pass.step d).exprAt _ _).run (b := true) left).record
-    have recorded := snapshot checked (on.trans (flag.trans active)) node right
-    exact ⟨(afterPairs back recorded.atNode last).1,recorded,clear⟩
+  | true => exact entrySnapshotAt true prior left right last (.here left) active
+  | false => exact entrySnapshotAt false prior left right last (.here right) active
+
+/-- Transport an arbitrary descendant of a key or value through
+the remaining entries and the map wrappers. The inner visit starts
+and ends at the checker states of this exact operand. -/
+theorem mapEntryInside {e : SExpr} {post : St} {w : Option Check.Ty} {out : St} {raw result : V}
+    (key : Bool)
+    (visit : BodyExpr.Trace (d+1) b (.mk (.map (pre ++ (x,y)::rest)) sp) w raw z result out)
+    (prior : (pairLoop d pre (firstPair w)).run b = .ok (h,s))
+    (left : (Check.exprAt d x h.1).run s = .ok (v,m))
+    (right : (Check.exprAt d y h.2.1).run m = .ok (t,u))
+    (last : (pairLoop d rest (advancePair h v t)).run u = .ok (r,z))
+    (site : BodyLayout.InsideValue (if key then s else m) (if key then m else u)
+      (if key then x else y) e post) :
+    BodyLayout.InsideValue b out (.mk (.map (pre ++ (x,y)::rest)) sp) e post := by
+  refine ⟨fun _ => entryCostAt key site.cost,?_⟩
+  intro mode n k start active room
+  cases n with
+  | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+  | succ n =>
+    obtain ⟨saved,recorded,clear⟩ := entrySnapshotAt key prior left right last site active start room
+    obtain ⟨_,inner,meet,_⟩ := visit.continuation
+    have next := BodyLayout.MatchSlot.wrapInner inner visit.body saved clear
+    exact ⟨(Safe.expectedV _ _ _ clear next meet).1,recorded⟩
 
 /-- Carry the chosen write past the outer map's own recording and
 expected-value check. The enclosing map may itself be coerced. -/
@@ -163,13 +213,9 @@ theorem mapEntrySnapshot {mode : Mode} {w : Option Check.Ty} {out : St} {raw res
     State k b → Room e.sp (walk n (.expr (.mk (.map (pre ++ (x,y)::rest)) sp))) 1 →
     State (save k post) out ∧ Recorded k e post := by
   intro e post k start room
-  cases n with
-  | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
-  | succ n =>
-    obtain ⟨saved,recorded,clear⟩ := entrySnapshot key prior left right last active start room
-    obtain ⟨_,inner,meet,_⟩ := visit.continuation
-    have next := BodyLayout.MatchSlot.wrapInner inner visit.body saved clear
-    exact ⟨(Safe.expectedV _ _ _ clear next meet).1,recorded⟩
+  cases key with
+  | true => exact (mapEntryInside true visit prior left right last (.here left)).protect start active room
+  | false => exact (mapEntryInside false visit prior left right last (.here right)).protect start active room
 
 section SetElements
 

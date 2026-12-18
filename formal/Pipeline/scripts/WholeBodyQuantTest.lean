@@ -369,6 +369,29 @@ theorem booleanMapEntry {d l n : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {kt v
   unfold EntryInput
   split <;> exact ⟨by intro _ lit; contradiction,fun _ _ => inner rfl⟩
 
+/-- Select a set element inside the value of an arbitrary map entry.
+Its post-state comes from the actual element check, even for a reused
+pivot. No operand survival hypothesis is needed. -/
+theorem setEntryElementWrite {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d n i : Nat} {pre rest : List (SExpr × SExpr)} {key x : SExpr} {xs : List SExpr}
+    {sp inner : Span} {raw v : Check.V} {w : Option Check.Ty}
+    {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {τ : Ty}
+    (here : BodyExpr.ExprReached rs (d+5) b
+      (.mk (.map (pre ++ (key,.mk (.set xs) inner)::rest)) sp) w raw mid v z n Φ Γ c τ)
+    (depth : d+7 = checkDepth-2 ∨ d+7 = checkDepth-1)
+    (hit : xs[i]? = some x) :
+    ∃ a target q post, (Check.exprAt d x target).run a = .ok (q,post) ∧
+      BodyStmt.TypeWrite.Survives c post x.sp := by
+  obtain ⟨_,_,_,_,loop⟩ := mapPairsRun here.body
+  obtain ⟨_,_,_,_,_,_,prior,left,right,last⟩ := pairVisit pre rest loop
+  obtain ⟨j,r,u,same,visit⟩ := BodyExpr.traceExpr right
+  have eq : j = d+2 := by omega
+  subst j
+  obtain ⟨_,_,_,_,read,inside⟩ := indexedSetWrite visit hit
+  have shallow : ¬ PendingWrite (d+7) := by unfold PendingWrite; omega
+  exact ⟨_,_,_,_,read,mapInsideAtVisit here shallow
+    (mapEntryInside false here.toTrace prior left right last inside)⟩
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -1761,6 +1784,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``mapEntryInside, ``mapInsideAtVisit, ``setEntryElementWrite,
     ``LiteralOperand.mapChild, ``booleanMapEntry,
     ``LiteralOperand.read, ``ChildValue.ofReady, ``LiteralOperand.setChild, ``booleanSetEntry,
     ``mapNoDestination, ``setNoDestination, ``setTables, ``atomicMapTables, ``atomicSetTables, ``expectedMapWithoutDestination, ``setKeepsFallback,
