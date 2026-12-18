@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 170
+# F0019 expression induction, #440 checkpoint 171
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 171, key and value recording through map rows
+
+`RowPosition.run` recovers the exact key or value check from `Rows`,
+including the inferred expectations after each preceding row.
+`RowPosition.keep` carries the selected write through the rest of
+the row and the map. `RowPosition.cost` counts the two visits per
+row separately. There are 19 open obligations.
 
 ### Checkpoint 170, set and sequence visit coverage
 
