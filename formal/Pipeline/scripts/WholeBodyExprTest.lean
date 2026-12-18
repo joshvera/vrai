@@ -902,6 +902,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``AtomTable.Indexed.publish,
     ``AtomTable.Indexed.lookup,
     ``AtomTable.allocation,
+    ``GetterOwner.sameItem,
+    ``AtomTable.Row.apart,
     ``AtomTable.atHeaders,
     ``AtomTable.atVisit,
     ``AtomTable.throughTypes,

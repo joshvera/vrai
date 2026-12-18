@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 391
+# F0019 expression induction, #440 checkpoint 392
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 392, exclude competing writers at the atom id
+
+`GetterOwner.sameItem` shares the selected declaration key argument
+between getter owners and abstract types. `AtomTable.Row.apart`
+compares the owner recorded for a successful lookup with the actual
+allocation. A struct or variant item cannot own that id. No stability
+of constructor tables is assumed. There are 13 open obligations.
 
 ### Checkpoint 391, declaration provenance for every atom lookup
 

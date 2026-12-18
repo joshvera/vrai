@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCache
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPublication
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtDerived
+import Pipeline.Surface.Tr.Whole.Records.BodyExprGetterOwner
 
 /-! F0019, #440. Recover the atom table at a constant visit from
 the original declaration pass, including through earlier assignments. -/
@@ -136,9 +136,9 @@ open BodyHistory.Pass (Safe)
 
 /-- Seed the invariant at the one action that builds the label
 table. The rest of the headers may allocate generic type rows. -/
-theorem atHeaders {st t : St} (run : headers.run (BodyEntry.recordingStart st) = .ok ((),t)) :
+theorem atHeaders {st t : St} (run : BodyLayout.ConstantRows.headers.run (BodyEntry.recordingStart st) = .ok ((),t)) :
     Declared t := by
-  unfold headers at run
+  unfold BodyLayout.ConstantRows.headers at run
   obtain ⟨⟨⟩,a,types,rest⟩ := bindRun run
   have init := Safe.declareTypes _ (.refl _) types
   have pre : Declared a := ⟨a,by rw [BodyHistory.Index.sameInput init.input]; exact types,rfl⟩
@@ -176,7 +176,7 @@ theorem atVisit {st g model key item x} {h : History g model st} {p : Phases h}
 Its source item will distinguish this row from every definition
 that writes a struct or variant kind. -/
 def Row (st : St) (rows : Array Check.TypeDef) (id : Nat) : Prop :=
-  ∃ u ∈ List.range st.units.size, ∃ x : TypeItem, Item.type x ∈ st.units[u]!.file.items ∧
+  ∃ u ∈ List.range st.units.size, ∃ x : TypeItem, _root_.Surface.Item.type x ∈ st.units[u]!.file.items ∧
     x.def_ = .atoms ∧ ∃ labels, rows[id]? = some ⟨st.units[u]!.pre ++ x.name.text,.atoms labels⟩
 
 abbrev Labels := Std.HashMap String (List (Nat × Nat))
@@ -354,5 +354,25 @@ theorem allocation {s : St}
       · obtain ⟨_,_,_,tail⟩ := bindRun tail
         obtain ⟨_,_,_,tail⟩ := bindRun tail
         split at tail <;> contradiction
+
+open BodyHistory
+
+/-- The checker can fill only the row of the declaration whose key
+it looked up. The selected key of an atom row belongs to its abstract
+type item, so no struct or variant can fill it. -/
+theorem Row.apart {s : St} {u other key target}
+    (row : Row st s.types id) (owners : Pass.Owners s)
+    (distinct : BodyLimits.Declaration.Distinct st)
+    (lt : u ∈ List.range st.units.size) (mem : other ∈ st.units[u]!.file.items)
+    (item : BodyLimits.Declaration.Key.typeName key ∈ Pass.itemKeys st.units[u]!.pre other)
+    (writer : ∀ x : TypeItem, other = .type x → x.def_ ≠ .atoms)
+    (hit : s.names.get? key = some (.def_ target)) : target ≠ id := by
+  rintro rfl
+  obtain ⟨v,inside,x,src,abstractType,labels,pos⟩ := row
+  obtain ⟨_,reserved,_⟩ := owners.named _ _ hit
+  rw [pos] at reserved
+  cases reserved
+  have same := GetterOwner.sameItem distinct inside src lt mem (.head _) item
+  exact writer x same.2 abstractType
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.AtomTable

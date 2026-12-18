@@ -91,6 +91,18 @@ private theorem singleSource {α : Type} {xs : List α} {keys : α → List Key}
     · exact (apart _ hb _ (List.mem_flatMap.mpr ⟨_,tailA,ha⟩) rfl).elim
     · exact ih rest tailA tailB
 
+/-- The declaration key identifies a single source item even when
+the competing items occur in different units. -/
+theorem sameItem {v : Nat} {i j : _root_.Surface.Item} {k : Key}
+    (distinct : BodyLimits.Declaration.Distinct s)
+    (lt : u ∈ List.range s.units.size) (src : j ∈ s.units[u]!.file.items)
+    (inRange : v ∈ List.range s.units.size) (other : i ∈ s.units[v]!.file.items)
+    (self : k ∈ Pass.itemKeys s.units[u]!.pre j)
+    (hit : k ∈ Pass.itemKeys s.units[v]!.pre i) : v = u ∧ i = j := by
+  obtain ⟨rfl,localKeys⟩ := singleSource (Pass.ownerKeysUnique distinct) inRange lt
+    (List.mem_flatMap.mpr ⟨_,other,hit⟩) (List.mem_flatMap.mpr ⟨_,src,self⟩)
+  exact ⟨rfl,(singleSource localKeys other src hit self).1⟩
+
 /-- The selection key covers generic declarations too. A different
 item cannot install a concrete type under a generic struct's name. -/
 theorem soleOwner {v : Nat} {i : _root_.Surface.Item}
@@ -99,11 +111,7 @@ theorem soleOwner {v : Nat} {i : _root_.Surface.Item}
     (inRange : v ∈ List.range s.units.size) (other : i ∈ s.units[v]!.file.items)
     (hit : Key.typeName (s.units[u]!.pre ++ x.name.text) ∈ Pass.itemKeys s.units[v]!.pre i) :
     v = u ∧ i = .struct x := by
-  have self : Key.typeName (s.units[u]!.pre ++ x.name.text) ∈
-      Pass.itemKeys s.units[u]!.pre (.struct x) := .head _
-  obtain ⟨rfl,localKeys⟩ := singleSource (Pass.ownerKeysUnique distinct) inRange lt
-    (List.mem_flatMap.mpr ⟨_,other,hit⟩) (List.mem_flatMap.mpr ⟨_,src,self⟩)
-  exact ⟨rfl,(singleSource localKeys other src hit self).1⟩
+  exact sameItem distinct lt src inRange other (.head _) hit
 
 open BodyStmt.Log (forMembers)
 
