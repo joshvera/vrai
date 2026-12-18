@@ -942,7 +942,7 @@ example {b a m mid : Check.St} {d depth k id : Nat} {c : Cx}
   exact False.elim (pending v t eq plain (congrArg Check.Field.ty (site.sameDeclaration names)))
 
 -- The same post-row checker visit works for either form of the
--- translated base. No variable witness or field translation is an input.
+-- translated base. No extended scope or field translation is an input.
 example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
     {d depth n fuel id : Nat} {raw result : Check.V} {p args s w gs fs spread}
@@ -959,13 +959,12 @@ example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : C
     (names : (fs.map (·.name)).Nodup) (short : ∀ x e, (x,some e) ∉ gs)
     (locals : ∀ {f : Check.Field} {x}, f ∈ fs →
       gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f)
-    (scope : BodyEntry.Scope b (Γ.extend (c.temp "base") τ) c.deeper)
     (child : ∀ {v}, (Check.exprAt d spread (some (.def_ id))).run m = .ok (v,mid) →
       BodyLimits.AtTypeScan (depth-1) (BodyStmt.scanCx c) (n-2+1) spread →
       ∃ term, trAt (n-2+1) Φ Γ c τ spread = .ok term) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some spread)) s) τ := by
   refine scannedLocalSpread here selected plain fits scan smaller ty start decl rows finish
-    names locals scope ?_
+    names locals ?_
   intro v check passed
   obtain ⟨term,run⟩ := child check passed
   refine ⟨term,run,?_,?_⟩ <;> intro _ f g x e σ site <;>
@@ -1656,6 +1655,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``scannedLocalUpdate,
     ``RecordScan.computedUpdate,
     ``scannedLocalSpread,
+    ``ValuePath.baseSpace, ``Visit.baseFrame,
     ``scannedStruct,
     ``destinationExpected, ``DirectBits.ofImmediate, ``ExplicitSite.bits,
     ``localPathRun, ``FieldCheck.localShort, ``RowChecks.localShort,

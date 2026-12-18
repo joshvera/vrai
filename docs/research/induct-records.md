@@ -1235,6 +1235,18 @@ with only shorthand overrides requires neither field translations
 nor a prediction of which branch the base takes. Deriving the
 extended scope remains separate. The gate audits 292 results.
 
+## Checkpoint 59
+
+The dependency commit takes `BodyStmtNames` unchanged from
+`codex/induct-stmt` at `9f173fd1`. A local specialization
+`StmtPath.recordBaseFresh` applies its private `unusedRole`
+proof to the generated base. `ValuePath.baseSpace` carries this
+fact from each statement root. `Visit.baseFrame` uses it to
+preserve every visible binding, including checker aliases.
+`scannedLocalSpread` and its control now derive the extended scope.
+The gate audits 294 results, including the specialization through
+`ValuePath.baseSpace`.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

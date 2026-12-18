@@ -166,6 +166,26 @@ def IndexedRow (d depth k id : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : T
       ((∀ name, term.e ≠ .var name) →
         FieldValues d depth k Φ (Γ.extend (c.temp "base") τ) c.deeper a m fs gs)
 
+/-- The generated base slot cannot capture a local or a checker
+alias. Every value edge here retains the statement's target context. -/
+theorem ValuePath.baseSpace (path : ValuePath rs Γ c d b e w n) :
+    c.temp "base" ∉ c.live := by
+  induction path with
+  | predicate site | returned site _ _ | rhs site _ | guard site =>
+    exact site.path.recordBaseFresh
+  | _ => assumption
+
+theorem Visit.baseFrame
+    (here : Visit rs d b e w raw mid result after fuel Γ c τ) :
+    BodyStmt.Frame b (Γ.extend (c.temp "base") τ) c.deeper := by
+  have frame : BodyStmt.Frame b (Γ.extend (c.temp "base") τ) c := by
+    apply here.frame.preserve
+    intro y live
+    have ne : y ≠ c.temp "base" := fun eq => here.path.baseSpace (eq ▸ live)
+    simp [TyEnv.extend,ne]
+  exact ⟨frame.unit,frame.owner,frame.active,frame.recording,
+    ⟨frame.scope.receiver,frame.scope.visible⟩⟩
+
 /-- Dispatch on the translation of the checked base, after the full
 row. Only the computed branch uses the extended scope. -/
 theorem scannedLocalSpread {spread : SExpr}
@@ -181,7 +201,6 @@ theorem scannedLocalSpread {spread : SExpr}
     (names : (fs.map (·.name)).Nodup)
     (locals : ∀ {f : Check.Field} {x}, f ∈ fs →
       gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f)
-    (scope : BodyEntry.Scope b (Γ.extend (c.temp "base") τ) c.deeper)
     (supplied : IndexedRow d (depth-1) (n-2) id Φ Γ c τ a m mid fs gs (some spread)) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some spread)) s) τ := by
   obtain ⟨_,ts,rfl,layout,slots⟩ := here.structLayout selected plain ty decl rows finish
@@ -194,7 +213,7 @@ theorem scannedLocalSpread {spread : SExpr}
       exact scannedLocalUpdate here selected plain fits scan smaller ty start decl rows
         (.update check) names locals (fun _ _ => ⟨term,v,run,eq⟩) (simple ⟨v,eq⟩)
     have nonvar : ∀ v, term.e ≠ .var v := fun v eq => variableBase ⟨v,eq⟩
-    exact pass.computedUpdate layout slots scope start rows (.update check)
+    exact pass.computedUpdate layout slots here.baseFrame.scope start rows (.update check)
       names locals run nonvar (computed nonvar)
 
 /-- Explicit rows need no name hypotheses. For construction with
