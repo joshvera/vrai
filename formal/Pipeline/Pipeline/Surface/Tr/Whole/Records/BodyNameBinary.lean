@@ -16,17 +16,6 @@ variable {b a u z h t : St} {e x y l r : Expr} {sp s : Span} {kind : ExprKind}
 
 variable {op : BinaryOp} {v' : V}
 
-/-- Calls to needsContext, pairCheckedV and binaryValuesAt are safe
-for both roles. Other frames may write resolutions. -/
-structure Quiet (b z : St) : Prop where
-  frame : Arguments.Frame b z
-  names : ∀ {k : FocusAt true}, State k b → State k z
-
-theorem quiet {α} [Support α] {p : Check.M α} {out}
-    (progress : Pass.Safe p) (safe : ∀ {names} {k : FocusAt names}, Slots.Safe k p)
-    (run : p.run b = .ok (out,z)) : Quiet b z :=
-  ⟨Arguments.frame progress (fun {_} => safe) run,fun start => (safe start run).1⟩
-
 theorem Quiet.trans (first : Quiet b a) (last : Quiet a z) : Quiet b z :=
   ⟨first.frame.trans last.frame,fun h => last.names (first.names h)⟩
 

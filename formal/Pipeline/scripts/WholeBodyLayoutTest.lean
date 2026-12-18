@@ -332,6 +332,49 @@ theorem suppliedReceiver {c : BodyLimits.ScanCx} {callee : _root_.Surface.Path}
   exact Framed.noCall (seen.child (ChildVisit.trans ChildVisit.field ChildVisit.field))
     hc selected lookup gap bad
 
+open _root_.Surface NamedDispatch in
+/-- The same visit supplies both slots for the second domain, the
+filter and the value. The value comes first in the source walk. -/
+theorem filteredSlots {seq : Bool} {first : _root_.Surface.Binder} {pat : _root_.Surface.Pattern}
+    {dom keep value : _root_.Surface.Expr} {s loc : Span} :
+    let root := _root_.Surface.Expr.mk (BinderVisit.collect seq value
+      [first,.mk pat (.in_ dom) loc] (some keep)) s
+    ChildVisit root dom ∧ ChildVisit root keep ∧ ChildVisit root value := by
+  obtain ⟨ds,project,filter⟩ := BinderVisit.collection (seq := seq) (s := s)
+    (bs := [first,.mk pat (.in_ dom) loc]) (e := value) (g := some keep)
+  exact ⟨ChildVisit.binder (ds (.tail _ (.head _))),ChildVisit.binder (filter _ rfl),
+    ChildVisit.binder project⟩
+
+open _root_.Surface NamedDispatch in
+/-- The tuple key is checked before leaving the binder scope.
+The value is checked after installing the tuple components. -/
+theorem tupleMapSlots {bs : List _root_.Surface.Binder} {xs : List _root_.Surface.Expr}
+    {value : _root_.Surface.Expr} {s loc : Span} :
+    let key := _root_.Surface.Expr.mk (.tuple xs) loc
+    let root := _root_.Surface.Expr.mk (.mapOf key value bs) s
+    ChildVisit root key ∧ ChildVisit root value := by
+  obtain ⟨_,project,keyed⟩ := BinderVisit.map (s := s) (bs := bs) (e := value)
+    (key := .mk (.tuple xs) loc)
+  exact ⟨ChildVisit.binder (keyed xs rfl),ChildVisit.binder project⟩
+
+open _root_.Surface NamedDispatch in
+/-- Follow a sequence element in a sum domain and a membership
+operand inside the sum block. Neither child needs a new visit. -/
+theorem sumSlots {c : BodyLimits.ScanCx} {pat localPat : _root_.Surface.Pattern}
+    {x y l r result : _root_.Surface.Expr} {s loc dom b m stmt : Span}
+    (seen : Framed c (.mk (.quant .sum [.mk pat (.in_ (.mk (.seq [x,y]) dom)) loc]
+      (.mk [.let_ localPat none (.mk (.binary .in_ l r) m) stmt] result b)) s)) :
+    Framed c y ∧ Framed c l ∧ Framed c r ∧ Framed c result := by
+  obtain ⟨ds,block⟩ := BinderVisit.quantified (q := .sum) (s := s)
+    (bs := [.mk pat (.in_ (.mk (.seq [x,y]) dom)) loc])
+    (body := .mk [.let_ localPat none (.mk (.binary .in_ l r) m) stmt] result b)
+  have input := seen.child (ChildVisit.binder (ds (.head _)))
+  obtain ⟨tail,locals⟩ := seen.quantified block
+  obtain ⟨_,_,_,_,eq,_,member⟩ := locals _ (.head _)
+  cases eq
+  exact ⟨input.child (ChildVisit.item .seq (.tail _ (.head _))),
+    member.child ChildVisit.membership.1,member.child ChildVisit.membership.2,tail⟩
+
 open _root_.Surface in
 /-- The second tuple child spends an extra unit. Child zero still has
 one unit at this budget, while child one fails at its own span. -/
@@ -522,6 +565,10 @@ theorem missingGuardConstructor {p : Input} {rs : BodyLimits.RequestRoots p.st}
     ``NamedDispatch.nameStart, ``NamedDispatch.otherNames, ``NamedDispatch.declaredVacancy,
     ``NamedDispatch.constantAbsent, ``NamedDispatch.constantFrame, ``NamedDispatch.constantPath,
     ``NamedDispatch.Framed.fields, ``suppliedReceiver,
+    ``BinderVisit.Step.safeAt, ``BinderVisit.Visits.safeAt, ``BinderVisit.Uses.costAt, ``BinderVisit.Uses.roomAt,
+    ``NamedDispatch.PartSlice.binder, ``NamedDispatch.ChildVisit.binder, ``NamedDispatch.Framed.quantified,
+    ``NamedDispatch.Framed.binderPath, ``NamedDispatch.Framed.binders,
+    ``filteredSlots, ``tupleMapSlots, ``sumSlots,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,

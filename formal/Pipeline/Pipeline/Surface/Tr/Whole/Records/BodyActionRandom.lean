@@ -35,7 +35,7 @@ theorem random (valid : Index.State (Index.extent b) b) (dest : Index.Good (Inde
     obtain ⟨more,entry,_⟩ := Index.Safe.bind _ _ _ (Index.Bound.more grow good)
       (Index.Extent.refl _) start bound
     have ty := Index.Bound.more more (Index.Bound.more grow (Index.Bound.more le dest))
-    exact .skip (frame (Pass.Safe.bind _ _ _) (fun {_} => Safe.bind _ _ _) bound)
+    exact .skip (NamedDispatch.quiet (Pass.Safe.bind _ _ _) (fun {_ _} => Safe.bind _ _ _) bound)
       (.cons (.part (x := .block body) check entry (Index.Good.some ty)) .nil)
   intro m
   rw [BodyLimits.Occurrence.visit]
@@ -47,8 +47,8 @@ theorem ActionSlot.random (ok : ActionSlot c (.mk (.random name x body) s)) :
     ValueRecording c x ∧ Conditions.BlockRecording c body := by
   obtain ⟨_,_,_,_,run,_,dest,reg⟩ := ok
   have order := BinderVisit.random reg.valid dest run
-  obtain ⟨_,_,_,_,_,input,read,want⟩ := order.select List.mem_cons_self .expr
-  obtain ⟨_,_,_,_,_,out,check,ret⟩ := order.select (List.mem_cons_of_mem _ List.mem_cons_self) .block
+  obtain ⟨_,_,_,_,_,input,read,want,_⟩ := order.select List.mem_cons_self .expr
+  obtain ⟨_,_,_,_,_,out,check,ret,_⟩ := order.select (List.mem_cons_of_mem _ List.mem_cons_self) .block
   exact ⟨(input.operand reg).checked read want,_,_,_,_,_,out.region
     ⟨reg.registry,reg.ready,reg.valid,reg.home,reg.tables,
       fun site => reg.keep ⟨site.later,site.cost,site.protect⟩ (by simp)⟩,check,ret⟩
