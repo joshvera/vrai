@@ -953,6 +953,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantPath.genericRead,
     ``ConstantPath.noLeaf,
     ``ConstantPath.emptyProduct,
+    ``ComponentReplay.expected,
+    ``ConstantRegion.collectionList,
     ``ComponentReplay.tuple,
     ``componentDigits,
     ``ConstantTree.replay,

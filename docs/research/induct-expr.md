@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 407
+# F0019 expression induction, #440 checkpoint 408
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 408, translate collection elements in source order
+
+`ComponentReplay.expected` handles the fixed-width shortcut and the
+ordinary value scan. `ConstantRegion.collectionList` applies it at
+each source index with the exact element layout from the checker
+schedule. It also supplies extra list fuel for bit-vector sets.
+The gate checks 1,269 expression reports with 13 obligations remaining.
 
 ### Checkpoint 407, restore collection slots after seed search
 

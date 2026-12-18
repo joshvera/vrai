@@ -1071,6 +1071,63 @@ theorem ConstantPairs.source {q : BodyLimits.ScanCx} (pairs : ConstantPairs q x)
   obtain ⟨src,read,ok⟩ := reg.read run
   exact ⟨src,read,ok,fun _ site => pairs (y := x) (fun i => costRoot i x) site read⟩
 
+/-- A collection element is scanned at its expected type. The
+literal shortcut may succeed without enough fuel for a value scan. -/
+theorem ComponentReplay.expected {q : BodyLimits.ScanCx} {j mark}
+    (child : ComponentReplay q Φ Γ x) (run : (Check.exprAt d x w).run b = .ok (v,z))
+    (good : Index.Good (Index.extent b) w) (reg : ConstantRegion q b z x true)
+    (pairs : ConstantPairs q x) (layout : Front.lay q.st Front.layDepth v.ty = some τ)
+    (scan : BodyLimits.Failure.expected j q n x = .ok ()) :
+    ∃ t, trAt n Φ Γ {q.toCx with met := mark, locals := [], self := none} τ x = .ok t := by
+  cases imm : BodyLimits.Failure.immediate q x with
+  | false =>
+    obtain ⟨_,_,rfl,rfl,seen⟩ := BodyRecords.expectedValueStart scan imm
+    exact (child (mark := mark) run good reg pairs layout seen).2
+  | true =>
+    cases n with
+    | zero =>
+      obtain ⟨_,bad⟩ := BodyLimits.Failure.expectedZero (d := j) (c := q) (e := x)
+      rw [bad] at scan
+      contradiction
+    | succ n =>
+      obtain ⟨lit,fits⟩ := immediateBits scan imm (reg.resultLayout run layout)
+      exact lit.argument fits
+
+/-- Restore source order for translation. Only the source index
+determines fuel, even if a later component supplied the seed. A set
+of bit vectors can also replay the list with one extra step. -/
+theorem ConstantRegion.collectionList {q : BodyLimits.ScanCx} {kind xs ty j mark m}
+    (reg : ConstantRegion q b z (.mk kind s) false)
+    (pairs : ConstantPairs q (.mk kind s))
+    (shape : kind = .seq xs ∨ kind = .set xs)
+    (plan : Schedule d xs b ty z w) (hint : Index.Good (Index.extent b) w)
+    (layout : Front.lay q.st Front.layDepth ty = some τ)
+    (scan : BodyLimits.Failure.visit (j+1) q n (.value (.mk kind s)) = .ok ())
+    (children : ∀ e ∈ xs, ComponentReplay q Φ Γ e) (room : valueBudget q n s ≤ m) :
+    ∃ ts, trListAt m Φ Γ {q.toCx with met := mark, locals := [], self := none} τ xs = .ok ts := by
+  have enough : xs.length < valueBudget q n s := by
+    apply Nat.lt_of_not_ge
+    intro short
+    rcases shape with rfl | rfl
+    · exact (CollectionLiteral.Issue.spent (a := .values .seq xs) short).rejects (d := j) scan
+    · exact (CollectionLiteral.Issue.spent (a := .values .set xs) short).rejects (d := j) scan
+  apply listAtOfIndices (Nat.lt_of_lt_of_le enough room)
+  intro i index
+  have lt := List.mem_range.mp index
+  have mem : xs[i]! ∈ xs := by rw [getElem!_pos xs i lt]; exact List.getElem_mem lt
+  have row : (xs[i]!,i) ∈ xs.zipIdx := by
+    apply List.mk_mem_zipIdx_iff_getElem?.mpr
+    rw [List.getElem?_eq_getElem lt,getElem!_pos xs i lt]
+  have form : Elements kind xs := by rcases shape with rfl | rfl <;> constructor
+  have seen : BodyLimits.Failure.expected j q (valueBudget q n s - 1 - i) xs[i]! = .ok () := by
+    rcases shape with rfl | rfl
+    · exact (CollectionLiteral.Entry.item (shape := .seq) row).passes (d := j) scan
+    · exact (CollectionLiteral.Entry.item (shape := .set) row).passes (d := j) scan
+  obtain ⟨_,_,_,_,run,good,child,eq⟩ := reg.collectionItem form plan hint mem
+  obtain ⟨t,term⟩ := ComponentReplay.expected (mark := mark) (children _ mem) run good child
+    (pairs.element form mem) ((eq _ _).trans layout) seen
+  exact ⟨t,Fuel.atType (by omega) term⟩
+
 /-- A conversion on the product changes the marker inherited by
 every component. Even a singleton product must use its own recorded
 source to reconstruct that conversion. -/
