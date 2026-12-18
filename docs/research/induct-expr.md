@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 141
+# F0019 expression induction, #440 checkpoint 142
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,29 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 142, tuple and map operands
+
+`tupleOperands` uses the source side of the checker's zip even
+when the tuple hint has the wrong arity. `mapOperands` follows the
+key and value checks in order with their separate expected types.
+These statements concern recording during successful checks. They
+make no claim about map evaluation. There are 22 open obligations.
+
+#### Coordination with induct-quant
+
+Use one induction, `BodyExpr.Ordinary.intrinsicOfStep` in
+[BodyExprRecording](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprRecording.lean).
+The expression lane will assemble the syntax dispatch and supply the
+literal cases, including tuple, sequence, set and map. The quantifier
+lane can supply the `quant`, `setOf`, `seqOf` and `mapOf` cases from
+`Below pol k.key n`, `Passive pol`, `ValueRules pol k.key` and
+`Good k e`, concluding `Walks pol k (Check.exprBodyAt (n+1) e w)`.
+`Below.expression` and `Below.type` give all smaller calls in the
+current or declaration mode. Keep these cases in the quantifier
+lane's module so the final dispatch can import both sets of cases.
+The shared `intrinsicBranches` at induct-quant 445aafe2 already
+supplies the fairness branch requested in checkpoint 138.
 
 ### Checkpoint 141, projections and operands
 
