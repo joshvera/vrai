@@ -865,6 +865,16 @@ induction hypothesis. Both the existing flat proof and the replay proof
 use this installation step. The latter still needs the outside intervals
 and the recursive body translation.
 
+[`BodyStmtRoleWalk`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleWalk.lean)
+states `WalksPatternRoles` as an **open premise**. The shared
+`Passive` permits updates that replace the role table. Its use in
+pattern, scope and resolver traversal prevents applying it directly.
+`RolePassive` adds preservation of that table. For the statement policy
+`rolePassive` proves this condition and `apartWrite` covers every
+disjoint write. Given the traversal rule and the resolver hypothesis,
+`apartVisits` carries the interval across checked later alternatives,
+including entry and exit of their temporary scopes.
+
 `Window.push` recovers the original binding state, including the role
 write, from a singleton miss and the checked probe. `Window.fieldStep`
 installs this local at the payload index or skips a wildcard. It needs
