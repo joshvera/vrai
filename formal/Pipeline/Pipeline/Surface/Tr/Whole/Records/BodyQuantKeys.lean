@@ -232,7 +232,7 @@ theorem mapNameRun (matchKey : y.text = x.text)
 /-- The post-frame follows from the checked key write. The only
 pattern lookup is the observation in DomainChild at this notePat. -/
 theorem checkedMapName {st z : St} {rs : BodyLimits.RequestRoots st} {v : Check.V} {τ : Ty}
-    (here : BodyExpr.ExprReached rs (d+2) before
+    (here : BodyExpr.BodyUse rs (d+2) before
       (.mk (.mapOf (.mk (.path ⟨[y],keyPath⟩) key) value
         [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder]) sp) want raw after v z (k+2) Φ Γ cx τ)
     (plain : cx.wantAtRec cx.unit sp = none) (read : cx.tyAt sp = .ok τ)
@@ -253,8 +253,8 @@ theorem checkedMapName {st z : St} {rs : BodyLimits.RequestRoots st} {v : Check.
       ∃ r, trAt (k+1) Φ (Γ.extend (cx.name x.text) σ) (cx.bind x.text) ξ value = .ok r) :
     BodyExpr.Ready (k+2) Φ Γ cx (.mk (.mapOf (.mk (.path ⟨[y],keyPath⟩) key) value
       [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder]) sp) τ := by
-  obtain ⟨s,t,b,m,u,a,w,enter,check,note,write,body,result,leave⟩ := mapNameRun matchKey here.body
-  have layout := here.toTrace.intrinsicLayout.trans here.layout
+  obtain ⟨s,t,b,m,u,a,w,enter,check,note,write,body,result,leave⟩ := mapNameRun matchKey here.finish.body
+  have layout := (here.finish.layout st Front.layDepth).symm.trans here.layout
   rw [result] at layout
   obtain ⟨σ,ξ,rfl,keyTy,valTy⟩ := mapLayout layout
   obtain ⟨frame,term⟩ := domain s t b m σ enter check note keyTy
@@ -484,7 +484,7 @@ passes its remaining fuel directly to the key. The value spends one
 more unit on the empty trBinds suffix after all the field writes. -/
 theorem checkedTupleMap {st z : St} {rs : BodyLimits.RequestRoots st} {v : Check.V} {τ : Ty}
     {keys : List SExpr} {bs : List SBinder}
-    (here : BodyExpr.ExprReached rs (d+3) before
+    (here : BodyExpr.BodyUse rs (d+3) before
       (.mk (.mapOf (.mk (.tuple keys) key) value bs) sp)
       want raw after v z (k+bs.length+2) Φ Γ cx τ)
     (plain : cx.wantAtRec cx.unit sp = none) (read : cx.tyAt sp = .ok τ)
@@ -512,8 +512,8 @@ theorem checkedTupleMap {st z : St} {rs : BodyLimits.RequestRoots st} {v : Check
     BodyExpr.Ready (k+bs.length+2) Φ Γ cx
       (.mk (.mapOf (.mk (.tuple keys) key) value bs) sp) τ := by
   obtain ⟨s,u,r,m,a,z',w,cs,j,l,b,y,enter,inner,run,visit,shape,count,exit,slot,fields,
-    body,result,leave⟩ := tupleMapRun (d := d+1) check here.body
-  have layout := here.toTrace.intrinsicLayout.trans here.layout
+    body,result,leave⟩ := tupleMapRun (d := d+1) check here.finish.body
+  have layout := (here.finish.layout st Front.layDepth).symm.trans here.layout
   rw [result] at layout
   obtain ⟨σ,ξ,rfl,keyTy,valTy⟩ := mapLayout layout
   obtain ⟨restore,keyRead,domains,project,child⟩ := children s u r m a z' w cs j l b y σ ξ

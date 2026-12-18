@@ -984,11 +984,11 @@ structure NameMapInputs (st : St) (l d k : Nat) (Φ : FnTyEnv) (Γ : TyEnv)
 /-- A name-keyed map has one domain check with the expected key
 type and one value under the resulting binding. -/
 theorem scannedMapName {x y : _root_.Surface.Ident} {kp path binder : Span}
-    (here : BodyExpr.ExprReached rs (d+2) before
+    (here : BodyExpr.BodyUse rs (d+2) before
       (.mk (.mapOf (.mk (.path ⟨[y],kp⟩) key) value
         [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder]) sp) w raw after v z (k+2) Φ Γ cx τ)
     (plain : cx.wantAtRec cx.unit sp = none)
-    (keep : BodyStmt.TypeWrite.Survives cx z sp)
+    (read : cx.tyAt sp = .ok τ)
     (scan : BodyLimits.Scanned (l+1) cx (k+2) (.value (.mk
       (.mapOf (.mk (.path ⟨[y],kp⟩) key) value
         [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder]) sp)))
@@ -998,7 +998,7 @@ theorem scannedMapName {x y : _root_.Surface.Ident} {kp path binder : Span}
   obtain ⟨domain,body⟩ := inputs
   have sep := (visitScope Γ here.path).2.2.1
   obtain ⟨same,paid,a,base,site,child⟩ := nameMapScan plain scan
-  refine checkedMapName here plain (reachedLayout here keep) same sep ?_ ?_
+  refine checkedMapName here plain read same sep ?_ ?_
   · intro s t b m σ entry run note layout
     obtain ⟨post,hist,ih⟩ := domain s t b m σ entry run note layout
     have frame := afterNote post note
@@ -1062,11 +1062,11 @@ structure TupleMapInputs (rs : BodyLimits.RequestRoots st) (l d budget : Nat)
 scope installs the key alias and replays the projections at that
 same arity before the value can use its remaining allowance. -/
 theorem scannedTupleMap {keys : List SExpr}
-    (here : BodyExpr.ExprReached rs (d+3) before
+    (here : BodyExpr.BodyUse rs (d+3) before
       (.mk (.mapOf (.mk (.tuple keys) key) value whole) sp)
       w raw after v z (budget+2) Φ Γ cx τ)
     (plain : cx.wantAtRec cx.unit sp = none)
-    (keep : BodyStmt.TypeWrite.Survives cx z sp)
+    (read : cx.tyAt sp = .ok τ)
     (scan : BodyLimits.Scanned (l+1) cx (budget+2) (.value (.mk
       (.mapOf (.mk (.tuple keys) key) value whole) sp)))
     (inputs : TupleMapInputs rs l d budget Φ Γ cx before after whole keys key value w) :
@@ -1081,7 +1081,7 @@ theorem scannedTupleMap {keys : List SExpr}
   have project := union.project
   rw [first] at project
   rw [last] at paid
-  refine checkedTupleMap here plain (reachedLayout here keep) check active sep free (by simp [noRecs]) ?_
+  refine checkedTupleMap here plain read check active sep free (by simp [noRecs]) ?_
   intro s u r m a z' out cs j endState b y σ ξ entry inner run visit shape exit slot fields
     body leave keyTy valTy
   obtain ⟨restore,stored,inputs,ih⟩ := children s u r m a z' out cs j endState b y σ ξ
@@ -1103,6 +1103,34 @@ structure MapProjectionInputs (rs : BodyLimits.RequestRoots st) (l d n : Nat)
     BodyLimits.keyMatches (.mk (.tuple keys) key) whole = true →
     TupleMapInputs rs l j k Φ Γ cx before after whole keys key value w
 
+theorem mapProjectionAtUse {e : SExpr}
+    (here : BodyExpr.BodyUse rs (d+1) before (.mk (.mapOf e value whole) sp)
+      w raw after v z (n+1) Φ Γ cx τ)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (read : cx.tyAt sp = .ok τ)
+    (scan : BodyLimits.Scanned (l+1) cx (n+1) (.value (.mk (.mapOf e value whole) sp)))
+    (inputs : MapProjectionInputs rs l d n Φ Γ cx before after whole e value w) :
+    BodyExpr.Ready (n+1) Φ Γ cx (.mk (.mapOf e value whole) sp) τ := by
+  obtain ⟨d,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show d ≠ 0 by
+    rintro rfl
+    have check := here.finish.body
+    rw [Check.exprBodyAt.eq_def] at check
+    simp only [_root_.Surface.Expr.k,Check.mapOfAt.eq_1] at check
+    contradiction)
+  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (mapRoom plain scan))
+  cases mapShape scan with
+  | @name x y kp path key pos binder dom same =>
+    exact scannedMapName here plain read scan
+      (inputs.name d k x y kp path key pos binder dom rfl rfl rfl rfl same)
+  | @tuple keys key whole ok =>
+    obtain ⟨j,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show d ≠ 0 by
+      rintro rfl
+      obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,run,_⟩ := tupleMapRun ok here.finish.body
+      rw [Check.bindersAt] at run
+      contradiction)
+    exact scannedTupleMap here plain read scan (inputs.tuple j k keys key rfl rfl rfl ok)
+
+/-- Full visits can supply the read via type-write survival. -/
 theorem scannedMapProjection {e : SExpr}
     (here : BodyExpr.ExprReached rs (d+1) before (.mk (.mapOf e value whole) sp)
       w raw after v z (n+1) Φ Γ cx τ)
@@ -1110,25 +1138,8 @@ theorem scannedMapProjection {e : SExpr}
     (keep : BodyStmt.TypeWrite.Survives cx z sp)
     (scan : BodyLimits.Scanned (l+1) cx (n+1) (.value (.mk (.mapOf e value whole) sp)))
     (inputs : MapProjectionInputs rs l d n Φ Γ cx before after whole e value w) :
-    BodyExpr.Ready (n+1) Φ Γ cx (.mk (.mapOf e value whole) sp) τ := by
-  obtain ⟨d,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show d ≠ 0 by
-    rintro rfl
-    have check := here.body
-    rw [Check.exprBodyAt.eq_def] at check
-    simp only [_root_.Surface.Expr.k,Check.mapOfAt.eq_1] at check
-    contradiction)
-  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (mapRoom plain scan))
-  cases mapShape scan with
-  | @name x y kp path key pos binder dom same =>
-    exact scannedMapName here plain keep scan
-      (inputs.name d k x y kp path key pos binder dom rfl rfl rfl rfl same)
-  | @tuple keys key whole ok =>
-    obtain ⟨j,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show d ≠ 0 by
-      rintro rfl
-      obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,run,_⟩ := tupleMapRun ok here.body
-      rw [Check.bindersAt] at run
-      contradiction)
-    exact scannedTupleMap here plain keep scan (inputs.tuple j k keys key rfl rfl rfl ok)
+    BodyExpr.Ready (n+1) Φ Γ cx (.mk (.mapOf e value whole) sp) τ :=
+  mapProjectionAtUse here.useBody plain (reachedLayout here keep) scan inputs
 
 variable {x : _root_.Surface.Ident} {path binder bsp : Span} {ss : List SStmt} {tail : SExpr}
 

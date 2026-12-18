@@ -1711,8 +1711,7 @@ structure ValueInputsAt (rs : RequestRoots st) (c : Cx) : Prop extends BodyExpr.
         ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ ∀ d k x path pos dom binder, i = d+1 → n = k+1 →
           whole = [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] →
           SumChildren j d k Φ Γ c b u x path pos dom binder ss tail bsp
-    | .mk (.mapOf key value whole) sp =>
-        (PendingWrite (i+3) → BodyStmt.TypeWrite.Survives c z sp) ∧
+    | .mk (.mapOf key value whole) _ =>
         ∃ j, Scanned (j+1) c (n+1) (.value e) ∧
           MapProjectionInputs rs j i n Φ Γ c b u whole key value w
     | .mk (.method recv m args) _ =>
@@ -1756,8 +1755,8 @@ private theorem ValueInputsAt.rules {c : Cx} (inputs : ValueInputsAt rs c) :
       exact scannedChoose here plain scan inputs
     · obtain ⟨j,scan,inputs⟩ := children
       exact scannedSum here plain scan inputs
-    · obtain ⟨keep,j,scan,inputs⟩ := children
-      exact scannedMapProjection here plain (collectionWrite here keep) scan inputs
+    · obtain ⟨j,scan,parts⟩ := children
+      exact mapProjectionAtUse use plain (layoutAtUse use inputs.sites go.budget) scan parts
     · split at children
       · rename_i name
         obtain ⟨j,scan,operands⟩ := children

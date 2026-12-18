@@ -1,5 +1,15 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 152, derive the map projection read for both key forms
+
+The name and tuple routes now take the actual body finish and the
+parent layout. `mapProjectionAtUse` keeps the two scope transitions,
+ordered tuple fields and the original key visit. As for sets, the
+pending map projection obtains its parent read from `layoutAtUse`.
+This removes the separate parent survival premise. The tuple key
+still needs its own type read. The full `scannedMapProjection` rule
+remains available. The focused audit verified 652 reports.
+
 ## Checkpoint 151, read the set projection layout from visit sites
 
 The shared `VisitSites.history` and the descent budget already

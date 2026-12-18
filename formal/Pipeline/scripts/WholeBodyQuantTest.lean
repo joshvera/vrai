@@ -3934,7 +3934,7 @@ theorem tupleValueContexts :
     ``mapDomainValue, ``visitScope, ``reachedLayout, ``tupleRead, ``UnionScan.children,
     ``layoutAtUse, ``setAtUse, ``scannedSet, ``scannedMapName, ``scannedTupleMap,
     ``setScan, ``nameMapScan, ``tupleMapScan, ``mapShape,
-    ``mapRoom, ``scannedMapProjection, ``containsScan, ``mapsScan,
+    ``mapRoom, ``mapProjectionAtUse, ``scannedMapProjection, ``containsScan, ``mapsScan,
     ``mapsRun, ``methodReceiver, ``mapProbeRun, ``mapsNotWidth, ``scannedMaps,
     ``containsAtUse, ``scannedContains,
     ``namedRoom, ``namedScan, ``sumNotSequence,
