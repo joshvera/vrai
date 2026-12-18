@@ -1564,6 +1564,24 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
   let .error _ := (Check.exprAt 32 wrong none).run shortChoice
     | throw <| IO.userError "explicit field accepted the shorthand field's type"
   IO.println "Checked a computed explicit field after a shorthand in source order"
+  let key : Span := ⟨2290,2291⟩
+  for same in [false,true] do
+    let flag := if same then key else (⟨2297,2302⟩ : Span)
+    let e := choice "B" [(⟨"D",2287,2288⟩,some (read "D" key)),
+      (⟨"a",2295,2296⟩,some (.mk (.bool false) flag))]
+    let run := (Check.stepStmtAt 33 (.let_ (pat "result" ⟨2272,2278⟩) none e
+      ⟨2268,2307⟩)).run shortChoice
+    if same then
+      let .error err := run | throw <| IO.userError "conflicting field types shared a slot"
+      unless err.msg == "check: two expressions at this span have different types" do
+        throw <| IO.userError s!"unexpected field collision diagnostic {err.msg}"
+    else
+      let .ok ((),post) := run | throw <| IO.userError "distinct field types failed to check"
+      let cx := Cx.forCall post 0 "test" "test"
+      unless cx.tyAtRec 0 key == some (.def_ 1) && cx.tyAtRec 0 flag == some .bool do
+        throw <| IO.userError "the suffix changed a distinct field recording"
+      checkTyped e none (.inr (.pair (.inr (.bool false)) (.bool false))) (start := shortChoice)
+  IO.println "Checked explicit field slots across a later field and the named constructor write"
   let swap := _root_.Surface.Pattern.mk (.named ctorPath
     [(⟨"p",1803,1804⟩,none),(⟨"flag",1806,1810⟩,none)] false) ⟨1800,1811⟩
   let rows := [_root_.Surface.Arm.mk swap (read "p" ⟨1816,1817⟩) ⟨1800,1817⟩]
@@ -1814,6 +1832,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Braces.rowSources,
   ``BodyStmt.Braces.Short.sources, ``BodyStmt.Braces.Short.actionLocals,
   ``BodyStmt.Braces.fieldValues,
+  ``BodyStmt.Braces.fieldSlots,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

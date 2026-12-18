@@ -779,9 +779,13 @@ constructor.
 `fieldValues` uses the published names to identify the declaration
 selected by the checker. It transports the frame through the row start
 and preceding entries, then recovers the child layout from the expected
-type. The gate checks a computed Boolean after a constructor shorthand
-and rejects a tag in the Boolean field. Recursive base and explicit
-field translations remain open.
+type. `fieldSlots` uses `ValuePath.writtenSurvives` for predicate lets
+and `ValueSlot.written` with the committed interval for actions. It
+tracks the write through later fields, a spread or the final tag, and
+the outer recording wrappers. The gate checks a computed Boolean after
+a constructor shorthand, rejects a tag in the Boolean field and checks
+two distinct field slots against a conflicting same-span pair.
+Recursive base and explicit field translations remain open.
 
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays

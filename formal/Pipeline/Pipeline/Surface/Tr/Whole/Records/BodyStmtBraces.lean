@@ -138,6 +138,51 @@ open BodyRecords (RowChecks RecordScan FieldValues BooleanFields ShortSources)
 
 variable {act : Bool}
 
+/-- The selected occurrence includes both row segments. In particular,
+a second expression with the same type cannot supply this write. -/
+def FieldSlots (c : Cx) (i : Nat) (a m : St) (fs : List Check.Field) (gs : Entries) : Prop :=
+  ∀ {pre rest u z val f x e}, gs = pre ++ (x,some e)::rest →
+    RowChecks i fs a pre u → fs.find? (·.name == x.text) = some f →
+    (Check.exprAt i e (some f.ty)).run u = .ok (val,z) →
+    RowChecks i fs z rest m → TypeWrite.Survives c z e.sp
+
+theorem fieldSlots {rs : BodyLimits.RequestRoots st} {pat ann sp xs tail u j a m mid}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs act (if act then d+4+1 else d+4) u
+      (.let_ pat ann (.mk (.struct p args gs base) s) sp :: xs) tail j Γ c)
+    (start : BeforeRhs (p := pat) act (d+4) u ann (.mk (.struct p args gs base) s) w b)
+    (run : (Check.exprAt (d+4) (.mk (.struct p args gs base) s) w).run b = .ok (v,z))
+    (body : (Check.exprBodyAt (d+2) (.mk (.struct p args gs base) s) w).run b =
+      .ok ({ty := .def_ id},mid))
+    (route : BodyRecords.FieldRoute d b p args gs w id base fs a m mid) :
+    FieldSlots c d a m fs gs := by
+  intro pre rest before after val f x e pos earlier lookup expr later
+  have field : BodyRecords.WrittenField d b p args gs base s w before x e f :=
+    .atEntry body rfl route pos earlier lookup expr later
+  cases act with
+  | false =>
+    cases j with
+    | zero => exact False.elim (Nat.not_lt_zero _ here.budget)
+    | succ j =>
+      have path : BodyRecords.ValuePath rs Γ c (d+4) b (.mk (.struct p args gs base) s) w j :=
+        .rhs here start
+      exact path.writtenSurvives selected field expr
+  | true =>
+    have pin := (BodyRecords.ValueSlot.here expr).written field
+    apply here.rhsSlots selected start run trivial
+    refine ⟨later.progress.during.trans ?_,pin.cost,fun h active room => pin.protect h active room run⟩
+    obtain ⟨_,_,check,post⟩ := BodyLayout.expressionInterval run
+    rw [body] at check
+    cases check
+    cases route with
+    | record _ _ finish =>
+      cases finish with
+      | whole => exact post
+      | update child => exact (((BodyHistory.Pass.step d).exprAt _ _).progress
+          (b := true) child).during.trans post
+    | named _ _ _ _ note =>
+      exact ((BodyHistory.Pass.Safe.noteRes _ _).progress (b := true) note).during.trans post
+
 /-- A predicate initializer is a records value visit at the original
 statement budget. Action probes have a different checker prefix. -/
 def RowSources (c : Cx) (d : Nat) (b : St) (e : SExpr)
@@ -146,7 +191,8 @@ def RowSources (c : Cx) (d : Nat) (b : St) (e : SExpr)
     e = .mk (.struct p args gs base) s →
     (Check.exprBodyAt (i+2) e w).run b = .ok ({ty := .def_ id},mid) →
     BodyRecords.FieldRoute i b p args gs w id base fs a m mid →
-    RowChecks i fs a gs m → RecordScan 999 k c fs gs base → ShortSources b c fs gs
+    RowChecks i fs a gs m → RecordScan 999 k c fs gs base →
+    ShortSources b c fs gs ∧ FieldSlots c i a m fs gs
 
 theorem rowSources {rs : BodyLimits.RequestRoots st} {pat ann sp xs tail u j} {e : SExpr}
     (selected : BodyLimits.roots st = .ok rs)
@@ -158,6 +204,7 @@ theorem rowSources {rs : BodyLimits.RequestRoots st} {pat ann sp xs tail u j} {e
     (layout : lay st layDepth v.ty = some σ) : RowSources c d b e w := by
   intro i p args gs base s id a m mid fs k depth eq body route rows scan
   subst d e
+  refine ⟨?_,fieldSlots selected here start run body route⟩
   cases act
   case true =>
     have reflects := (Short.actionLocals selected here).restore start.preserves.1
@@ -192,12 +239,13 @@ def Overrides (Γ : TyEnv) (c : Cx) (k i : Nat) (a m : St) (fs : List Check.Fiel
     c.lay f.ty = .ok τ → gs = pre ++ (x,some e)::rest →
     RowChecks i fs a pre u → BodyExpr.Frame c.st u Γ c →
     (Check.exprAt i e (some f.ty)).run u = .ok (val,z) →
-    RowChecks i fs z rest m → lay c.st layDepth val.ty = some τ →
+    RowChecks i fs z rest m → TypeWrite.Survives c z e.sp → lay c.st layDepth val.ty = some τ →
     BodyRecords.PendingField .empty Γ c 999 k f f τ e
 
 theorem fieldValues {a m mid : St}
     (frame : BodyExpr.Frame st b Γ c)
     (route : BodyRecords.FieldRoute d b p args gs w id base fs a m mid)
+    (slots : FieldSlots c d a m fs gs)
     (names : (fs.map (·.name)).Nodup) (work : Overrides Γ c k d a m fs gs) :
     FieldValues d 999 k .empty Γ c a m fs gs := by
   by_cases bools : BooleanFields c gs
@@ -213,7 +261,10 @@ theorem fieldValues {a m mid : St}
     rw [frame.finalState]
     exact frame.transport ⟨scope.trans same,effect.cur,owner.trans caller,effect.record,effect.staticOnly⟩
   obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr run
-  apply work bools site layout pos earlier child run later
+  have test := List.find?_some site.found
+  have key : x.text = f.name := eq_of_beq test
+  have keep := slots pos earlier (f := f) (by rw [key]; exact site.decl) run later
+  apply work bools site layout pos earlier child run later keep
   rw [trace.expectedLayout]
   rw [Cx.lay] at layout
   split at layout <;> cases layout
@@ -228,11 +279,11 @@ theorem overrides {a m mid endRow : St} {term : Option (Tm .empty Γ (Front.tupT
     (frame : BodyExpr.Frame st b Γ c)
     (route : BodyRecords.FieldRoute d b p args gs w id base fs a m endRow)
     (names : (fs.map (·.name)).Nodup)
-    (shorts : ShortSources b c fs gs)
+    (sources : ShortSources b c fs gs ∧ FieldSlots c d a m fs gs)
     (work : Overrides Γ c k d a m fs gs) :
     Written Γ c (k+1) fs ts gs term := by
   exact scan.orderedRow mapped frame.scope rows finish spread
-    (fieldValues frame route names work) names shorts
+    (fieldValues frame route sources.2 names work) names sources.1
 
 /-- Both rows start from the original checker scope. The base expression
 itself runs later, after all the written entries. -/
@@ -307,17 +358,17 @@ theorem rhsSpread {mark}
           have names := (published.record kept).names
           have route : BodyRecords.FieldRoute i b p args gs w id (some x) fs a m _ :=
             .record start decl (.update child)
-          have shorts : ShortSources b c fs gs := reads rfl rfl body route rows scan
+          have sources := reads rfl rfl body route rows scan
           have checked := caller.transport (BodyExpr.recordPreserves body ⟨y,child⟩)
           obtain ⟨t,term⟩ := baseTerm (k := k) checked child baseSlot (scan.2 _ rfl) intrinsic base
           obtain ⟨direct,bound⟩ := fields t term
           refine update (c := c) (.inl plain) found mappedTy kept mapped ⟨t,term,?_,?_⟩
-          · exact fun var => overrides scan mapped rows (.update child) rfl caller route names shorts
+          · exact fun var => overrides scan mapped rows (.update child) rfl caller route names sources
               (direct var caller)
           · intro other bv _
             have ext := sites.extend (τ := Front.tupTy ts) caller
             exact overrides (c := c.deeper) scan mapped rows (.update child) rfl ext route names
-              (fun first hit lay => (shorts first hit lay).deeper) (bound other ext)
+              ⟨fun first hit lay => (sources.1 first hit lay).deeper,sources.2⟩ (bound other ext)
 
 /-- A named payload reads the final path write, after every field.
 The scan excludes a resolution clash at the path's own span. -/
