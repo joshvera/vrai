@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 475
+# F0019 expression induction, #440 checkpoint 476
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 476, Cache preservation through an intrinsic sibling
+
+`PairEdge.beforeInner` retains the left operand through the actual
+right-side `exprInnerAt` and the enclosing result. `PairEdge.inner`
+retains the right operand at its own exit. `siblingLayouts` constructs
+both edges, so the cache and recording owner proofs cover this checker
+order without adding an expected write. The gate checks 1,434 reports.
+Twelve obligations remain.
 
 ### Checkpoint 475, Intrinsic sibling recording and common comparison layout
 

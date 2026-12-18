@@ -1561,11 +1561,23 @@ inductive PairEdge (d : Nat) (b : St) (parent : SExpr) (w : Option Check.Ty) (v 
       (lhs : (Check.exprAt i one h).run b = .ok (lv,a))
       (rhs : (Check.exprAt i two t).run a = .ok (rv,mid)) :
       PairEdge d b parent w v z l r i a two t rv mid
+  | beforeInner {i mid lv a rv}
+      (result : BinaryResult d b w v z l r i mid parent) (order : LeftFirst b l r)
+      (lhs : (Check.exprAt i l none).run b = .ok (lv,a))
+      (inner : (Check.exprInnerAt (i-1) r (some (Check.siblingTy lv.ty))).run a = .ok (rv,mid)) :
+      PairEdge d b parent w v z l r i b l none lv a
+  | inner {i mid lv a rv}
+      (result : BinaryResult d b w v z l r i mid parent) (order : LeftFirst b l r)
+      (lhs : (Check.exprAt i l none).run b = .ok (lv,a))
+      (inner : (Check.exprInnerAt (i-1) r (some (Check.siblingTy lv.ty))).run a = .ok (rv,mid)) :
+      PairEdge d b parent w v z l r i a r (some (Check.siblingTy lv.ty)) rv mid
 
 theorem PairEdge.source {l r parent i hint u}
     (edge : PairEdge d b parent w v z l r i a x hint y u) : x = l ∨ x = r := by
   cases edge with
   | first plan _ _ | second plan _ _ => cases plan <;> simp
+  | beforeInner => exact .inl rfl
+  | inner => exact .inr rfl
 
 /-- Transport the lookup through later checker effects, but charge
 the occurrence on the original source side in either visit order. -/
@@ -1598,6 +1610,20 @@ theorem PairEdge.interval {l r parent i hint u}
     obtain ⟨shape,later,owner,keep⟩ := plan.interval
     have same := (BodyLayout.PathVisit.exprOwner rhs).trans (BodyLayout.PathVisit.exprOwner lhs)
     exact ⟨(exprPreserves lhs).1,((Pass.step i).exprAt _ _).progress lhs,
+      later,owner.trans same.symm,keep,cost shape⟩
+  | beforeInner result _ lhs inner =>
+    obtain ⟨shape,later,owner,keep⟩ := result.interval
+    have tail := ((Pass.step (i-1)).exprInnerAt _ _).progress (b := true) inner
+    refine ⟨rfl,.refl _,tail.trans later,owner.trans (BodyLayout.PathVisit.exprOwner lhs).symm,
+      ?_,cost shape⟩
+    intro name ty hit
+    exact keep ((ConstantCache.step name ty (i-1)).exprInnerAt _ _ hit inner)
+  | inner result _ lhs inner =>
+    obtain ⟨shape,later,owner,keep⟩ := result.interval
+    obtain ⟨_,_,_,rfl,_⟩ := traceExpr lhs
+    have run : BodyLayout.ValueRun _ _ _ _ _ := ⟨_,.inr inner⟩
+    have same := run.progressOwner.2.trans (BodyLayout.PathVisit.exprOwner lhs)
+    exact ⟨(exprPreserves lhs).1,((Pass.step _).exprAt _ _).progress lhs,
       later,owner.trans same.symm,keep,cost shape⟩
 
 def PairChildren (q : BodyLimits.ScanCx) (Φ : FnTyEnv) (Γ : TyEnv)
@@ -3597,6 +3623,7 @@ def ComparisonForm (x : SExpr) : Prop :=
 at the actual exit of pairRhsAt and recover the common layout from
 the expected visit, even when expectedV would change the recording. -/
 theorem siblingLayouts {l r i op lv rv u mid}
+    (result : BinaryResult d b w v z l r i mid (.mk (.binary op l r) s))
     (kind : ComparisonOp op) (order : LeftFirst b l r)
     (lhs : (Check.exprAt i l none).run b = .ok (lv,u))
     (inner : (Check.exprInnerAt (i-1) r (some (Check.siblingTy lv.ty))).run u = .ok (rv,mid))
@@ -3604,7 +3631,9 @@ theorem siblingLayouts {l r i op lv rv u mid}
     (reg : ConstantRegion q b mid (.mk (.binary op l r) s) false)
     (plain : q.wantAtRec q.unit s = none)
     (seen : BodyLimits.Failure.visit (j+1) q k (.value (.mk (.binary op l r) s)) = .ok ()) :
-    ConstantRegion q b u l true ∧ ConstantRegion q u mid r true ∧
+    PairInput q d b (.mk (.binary op l r) s) w v z l r i l lv ∧
+    PairEdge d b (.mk (.binary op l r) s) w v z l r i u r (some (Check.siblingTy lv.ty)) rv mid ∧
+    ConstantRegion q u mid r true ∧
     Index.Good (Index.extent u) (some (Check.siblingTy lv.ty)) ∧
     q.tyAtRec q.unit r.sp = some rv.ty ∧
     ∃ σ, Front.lay q.st Front.layDepth lv.ty = some σ ∧
@@ -3618,7 +3647,8 @@ theorem siblingLayouts {l r i op lv rv u mid}
   obtain ⟨σ,layout⟩ := siteLayout (BodyStmt.expectedSite rs) hit
   have same : Front.lay q.st Front.layDepth lv.ty = some σ :=
     ((compatibleLayout ok).trans siblingLayout).symm.trans layout
-  exact ⟨left,right,good.2,hit,σ,same,layout,left.resultLayout lhs same,by
+  exact ⟨⟨_,_,_,.beforeInner result order lhs inner,lhs,Index.Good.none,left⟩,
+    .inner result order lhs inner,right,good.2,hit,σ,same,layout,left.resultLayout lhs same,by
     unfold RecordedLayout
     change q.tyAtRec q.unit r.sp = _ at hit
     rw [hit]
@@ -3638,7 +3668,9 @@ inductive ComparisonRest (q : BodyLimits.ScanCx) (d : Nat) (b : St) (w : Option 
       (inner : (Check.exprInnerAt (i-1) r (some (Check.siblingTy lv.ty))).run u = .ok (rv,mid))
       (compatible : Check.compatible rv.ty (Check.siblingTy lv.ty) = true)
       (need : Check.needsCoerce rv.ty (Check.siblingTy lv.ty) = true)
-      (left : ConstantRegion q b u l true) (right : ConstantRegion q u mid r true)
+      (left : PairInput q d b (.mk (.binary op l r) s) w v z l r i l lv)
+      (edge : PairEdge d b (.mk (.binary op l r) s) w v z l r i u r (some (Check.siblingTy lv.ty)) rv mid)
+      (right : ConstantRegion q u mid r true)
       (good : Index.Good (Index.extent u) (some (Check.siblingTy lv.ty)))
       (hit : q.tyAtRec q.unit r.sp = some rv.ty)
       (layouts : ∃ σ, Front.lay q.st Front.layDepth lv.ty = some σ ∧
@@ -3663,11 +3695,11 @@ theorem Smaller.nonScalar {domain}
       rw [out] at layout
       cases Option.some.inj (show some Ty.bool = some τ from layout)
       have read := input.region.resultLayout input.run input.layout
+      have result : BinaryResult d b w v z l r i mid (.mk (.binary op l r) s) :=
+        .checked levels (.inr (.inl kind)) trace pair post
       have finish {lv rv} (runs : PairRuns i b l r lv rv mid)
           (same : LayoutEq lv.ty rv.ty) (inferred : LayoutEq lv.ty p.ty) :
           Ready k Φ Γ c (.mk (.binary op l r) s) .bool := by
-        have result : BinaryResult d b w v z l r i mid (.mk (.binary op l r) s) :=
-          .checked levels (.inr (.inl kind)) trace pair post
         obtain ⟨one,two⟩ := runs.inputs result ((input.region.body trace).beforeBinary post)
         rw [site.context input]
         rcases kind with equal | rfl
@@ -3683,10 +3715,10 @@ theorem Smaller.nonScalar {domain}
         cases need : Check.needsCoerce rv.ty (Check.siblingTy lv.ty) with
         | true =>
           have plain := ConstantPairs.plain input.pairs .boolean read (BodyLimits.Failure.valueSite seen).1
-          obtain ⟨left,right,good,hit,layouts⟩ := siblingLayouts kind order lhs inner ok
+          obtain ⟨left,edge,right,good,hit,layouts⟩ := siblingLayouts result kind order lhs inner ok
             ((input.region.body trace).beforeBinary post) plain seen
           exact .inr (.sibling kind levels trace pair post other order lhs inner ok need
-            left right good hit layouts)
+            left edge right good hit layouts)
         | false =>
           obtain ⟨_,_,_,cost,_⟩ := traceExpr lhs
           have rhs := siblingExpected inner (by omega) ok need
