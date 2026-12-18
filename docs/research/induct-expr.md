@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 422
+# F0019 expression induction, #440 checkpoint 423
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,13 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 423, ordered match scans at the actual depth
+
+`VisitScan.queue` derives `QueueScan` from the scanner's ordered
+plan at any walk depth. It follows expansions and stops at the same
+unconditional pattern as the scanner. The expression gate builds
+`BodyExprVisitScan` and checks 1,297 reports. 13 obligations remain.
 
 ### Checkpoint 422, constant empty-block replay
 

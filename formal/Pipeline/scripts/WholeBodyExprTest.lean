@@ -13,6 +13,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprGetterOwner
 import Pipeline.Surface.Tr.Whole.Records.BodyExprReplay
 import Pipeline.Surface.Tr.Whole.Records.BodyExprGetter
 import Pipeline.Surface.Tr.Whole.Records.BodyExprImmediate
+import Pipeline.Surface.Tr.Whole.Records.BodyExprVisitScan
 import Pipeline.Surface.Tr.Whole.Records.BodyExprAtoms
 import Pipeline.Surface.Tr.Whole.Records.BodyExprConversion
 import Lean.Util.CollectAxioms
@@ -1141,6 +1142,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantRegion.window,
     ``ConstantRegion.emptyBlock,
     ``ComponentReplay.emptyBlock,
+    ``VisitScan.queue,
     ``ComponentReplay.tuple,
     ``componentDigits,
     ``constantRangeList,
