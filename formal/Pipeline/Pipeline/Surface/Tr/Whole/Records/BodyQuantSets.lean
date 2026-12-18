@@ -316,6 +316,25 @@ theorem typedProbeBudget {t : Check.Ty} {term : STm Φ Γ}
     case option | tuple => rw [tyDom.eq_def]; exact refusal
     all_goals apply lift; exact hit
 
+/-- A successful type binder paid for typeDom in this exact scope.
+The probe cannot exhaust its larger allowance, and even a successful
+enumeration leaves the incoming environment unchanged. -/
+theorem typedBinderProbe {t : Check.Ty} {te : _root_.Surface.TypeExpr}
+    {σ : Ty} {term : Tm Φ Γ (.set σ)} {typed : Bool}
+    (read : binderDom (k+1) Φ Γ cx sp (.type te) = .ok (⟨.set σ,term⟩,t,typed)) :
+    ProbeBudget (k+1) Φ Γ cx t typed ∧
+      ∀ rest, unionBase (k+1) Φ Γ cx t σ typed rest = Γ := by
+  rw [binderDom] at read
+  cases hit : cx.patTyRec cx.unit sp with
+  | none => rw [hit] at read; contradiction
+  | some actual =>
+    rw [hit] at read
+    cases run : typeDom k Φ Γ cx actual <;>
+      simp only [run,Bind.bind,Except.bind,pure,Except.pure] at read
+    · contradiction
+    cases read
+    exact ⟨typedProbeBudget run,fun rest => by cases rest <;> rfl⟩
+
 /-- The union scan starts directly at tyDom. At each powerset the
 scanner and the translator both spend a step on the type dispatcher
 before the next tyDom. This lower bound uses no cardinality estimate. -/

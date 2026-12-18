@@ -1,5 +1,15 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 203, read the typed probe from binderDom
+
+`typedBinderProbe` extracts the actual `typeDom` call
+from the translated binder. Its budget suffices for the later
+probe. The union leaves the environment unchanged for every
+suffix. `typedOuterStep` runs the outer binder with only the
+ordinary extended environment at its continuation, without
+a temporary freshness or fuel premise. The quantifier audit
+verified 702 reports and all 53 gate markers.
+
 ## Checkpoint 202, derive typed probe fuel from the original domain
 
 `typedProbeBudget` starts with a successful `typeDom`.

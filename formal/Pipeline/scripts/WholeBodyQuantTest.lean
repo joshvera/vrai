@@ -3789,6 +3789,25 @@ theorem listedProbeFallback {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {k : Nat}
   rw [tyDom.eq_def]
   rfl
 
+/-- A type binder uses the ordinary extended environment even if a
+live variable occupies the mapDomain slot. The continuation supplies
+no second domain proof or budget. -/
+theorem typedOuterStep {Φ : FnTyEnv} {Γ : TyEnv} {c next : Cx} {k : Nat}
+    {t : Check.Ty} {te : _root_.Surface.TypeExpr} {σ τ : Ty} {u : Tm Φ Γ (.set σ)}
+    {pat : _root_.Surface.Pattern} {sp : Span} {typed : Bool} {x : Var} {ls : List (PLet Φ)}
+    {b : SBinder} {bs : List SBinder} {value : SExpr} {filter : Option SExpr}
+    (read : binderDom (k+1) Φ Γ c pat.sp (.type te) = .ok (⟨.set σ,u⟩,t,typed))
+    (bind : bindPat (Φ := Φ) (k+1) c pat t σ = .ok (x,ls,next))
+    (ready : BodyStmt.Ready ls (Γ.extend x σ))
+    (child : ∃ v, trUnion (k+1) Φ (BodyStmt.letEnv ls (Γ.extend x σ)) next τ
+      (b :: bs) value filter = .ok v) :
+    ∃ v, trUnion (k+2) Φ Γ c τ (.mk pat (.type te) sp :: b :: bs) value filter = .ok v := by
+  obtain ⟨paid,keep⟩ := typedBinderProbe read
+  apply outerBinder read bind paid
+  have eq : unionEnv (k+1) Φ Γ c t σ typed = Γ := keep (b :: bs)
+  rw [eq]
+  exact ⟨ready,child⟩
+
 /-- A singleton map checks the expression domain against the map's
 key type and the value against its value type. The general binder loop
 would check the domain without this key expectation. -/
@@ -4255,6 +4274,7 @@ theorem tupleValueContexts :
     ``unionSizeAtPrefix, ``middleProbeExhausted,
     ``Fuel.domain, ``raisedProbe,
     ``typedProbeBudget, ``raisedRangeProbe, ``listedProbeFallback,
+    ``typedBinderProbe, ``typedOuterStep,
     ``UnionPrefix.separate, ``unionBinders, ``twoBinderProjection,
     ``unionPreserves, ``unionNameBinding, ``unionSlots,
     ``outerProbe, ``outerBinder, ``outerRetryBoundary, ``outerBoolName,
