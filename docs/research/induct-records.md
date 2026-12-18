@@ -1810,6 +1810,18 @@ After the whole-bodies slot generalization, the records lane uses
 explicitly at shorthand and constructor writes. A scrutinee checked
 with `exprAt` uses the full-expression branch of `Write`.
 
+## Checkpoint 120
+
+The shared row dispatch accepts a mixture of written expressions,
+ordinary local shorthands and names absent from both scopes.
+`Visit.rowShorts` uses the checker path to derive the constructor
+evidence at each free name. The same proof feeds named payloads,
+construction, variable updates and computed updates. The controls
+include a spread whose shorthand overrides have no tag or layout
+premise. The earlier shorthand lemmas move before their first use.
+Local receiver and Nat conversions and agreement on absent names
+remain separate obligations.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

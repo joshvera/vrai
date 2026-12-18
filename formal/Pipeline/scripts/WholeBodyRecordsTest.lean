@@ -1267,7 +1267,7 @@ example {st b a mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     simp at mem
     rcases mem with rfl | rfl
     · simp [Ne.symm distinct] at found
-    · exact ⟨seen,ordinary,rfl,rfl⟩
+    · exact .inl ⟨seen,ordinary,rfl,rfl⟩
   intro f g key value σ site layout miss
   have mem := List.mem_of_find?_eq_some site.found
   simp at mem
@@ -1328,11 +1328,11 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
       (.value (.mk (.struct p args gs base) s)))
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
     (ty : raw.ty = .def_ id) (decl : c.st.types[id]? = some ⟨name,.struct fs⟩)
-    (locals : ∀ {f : Check.Field} {x}, f ∈ fs →
-      gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
+    (shorts : ∀ {f : Check.Field} {x}, f ∈ fs →
+      gs.find? (·.1.text == f.name) = some (x,none) → DirectShort b c f) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ :=
   scannedStruct here selected plain fits scan smaller
-    (here.recordInputs selected plain ty decl (.inr locals))
+    (here.recordInputs selected plain ty decl (.inr shorts))
 
 -- The recorded payload alone selects a mixed row of shorthand and
 -- explicit fields. No constructor loop or field checks are inputs.
@@ -1347,11 +1347,11 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
       (.value (.mk (.struct p args gs none) s)))
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
     (hit : c.literalCtor raw.ty (c.resAtRec c.unit p.span) = some (i,fs))
-    (locals : ∀ {f : Check.Field} {x}, f ∈ fs →
-      gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
+    (shorts : ∀ {f : Check.Field} {x}, f ∈ fs →
+      gs.find? (·.1.text == f.name) = some (x,none) → DirectShort b c f) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs none) s) τ :=
   scannedStruct here selected plain fits scan smaller
-    (here.payloadInputs selected plain ⟨i,fs,hit,.inr locals⟩)
+    (here.payloadInputs selected plain ⟨i,fs,hit,.inr shorts⟩)
 
 -- With only local overrides and a variable spread, the only
 -- recursive translation needed is the checked base after the row.
@@ -1376,7 +1376,7 @@ example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : C
       ∃ term name, trAt (n-2+1) Φ Γ c τ spread = .ok term ∧ term.e = .var name) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some spread)) s) τ := by
   refine scannedLocalUpdate here selected plain fits scan smaller ty start decl rows finish
-    names locals child ?_
+    names (fun mem found => .inl (locals mem found)) child ?_
   intro f g x e σ site
   exact False.elim (short x e (List.mem_of_find?_eq_some site.found))
 
@@ -1443,8 +1443,8 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     FieldPublication id fs :=
   here.publications.record row
 
--- Interleaved local shorthands and overrides, including nested Nat,
--- need no registration, cache evidence or restriction on the head.
+-- A free override on any spread needs no tag, registry or field
+-- layout from the caller. Written overrides may be interleaved.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
     {d depth n fuel : Nat} {raw result : Check.V} {p args s w gs spread}
@@ -1455,12 +1455,15 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
       (.value (.mk (.struct p args gs (some spread)) s)))
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
-    (locals : ∀ {id name fs}, raw.ty = .def_ id →
+    (free : ∀ {id name fs}, raw.ty = .def_ id →
       c.st.types[id]? = some ⟨name,.struct fs⟩ → ∀ {f : Check.Field} {x}, f ∈ fs →
-        gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
+        gs.find? (·.1.text == f.name) = some (x,none) →
+          (b.body.scopes.findSome? fun sc => sc.lookup f.name) = none ∧ c.locals.lookup f.name = none) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some spread)) s) τ :=
   scannedStruct here selected plain fits scan smaller
-    (here.updateInputs selected plain locals)
+    (here.updateInputs selected plain (by
+      intro id name fs ty decl f x mem found
+      exact .inr (free ty decl mem found)))
 
 -- No branch, declaration or uniqueness premise for fully written fields.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -2187,6 +2190,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``RecordScan.shortResolution,
     ``Visit.shortWrite, ``Visit.shortLocal,
     ``nullarySlot, ``Visit.shortConstructor,
+    ``Visit.rowShorts,
     ``expressionScope, ``tuplePrefixScope, ``fieldScopes, ``Construction.checkedScope, ``RowChecks.checkedLocalShort,
     ``instGenericScope, ``RowStart.scope, ``Construction.scope,
     ``suffixInterval, ``Visit.during, ``Visit.survives,

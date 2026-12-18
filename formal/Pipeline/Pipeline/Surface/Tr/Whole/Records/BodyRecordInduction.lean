@@ -111,7 +111,159 @@ theorem closeWritten
     site.visit here plain ty route layout (by omega) scan
   exact smaller (by omega) sub (by omega) scan
 
-/-- Local shorthand construction shares the smaller value induction
+section
+open BodyLayout.PathVisit (owner resOwner innerOwner expectedOwner exprOwner inactiveOwner)
+open BodyHistory.Pass (Progress step)
+
+private theorem rowOwner (rows : RowChecks d fs a gs m) : owner m = owner a := by
+  induction rows with
+  | nil => rfl
+  | cons _ checked _ ih =>
+    cases checked with
+    | explicit expr => exact ih.trans (exprOwner expr)
+    | shorthand path _ =>
+      exact ih.trans (inactiveOwner fun {focus} _ h =>
+        (((BodyHistory.Slots.step d).pathExprAt (k := focus) _ _ trivial) h path).1)
+
+private theorem FieldRoute.afterRows (route : FieldRoute d b p args gs w id base fs a m mid) :
+    Progress true m mid ∧ owner mid = owner m := by
+  cases route with
+  | record _ _ finish =>
+    cases finish with
+    | whole => exact ⟨.refl _,rfl⟩
+    | update run => exact ⟨((step d).exprAt _ _).progress run,exprOwner run⟩
+  | named _ _ _ _ note =>
+    exact ⟨(BodyHistory.Pass.Safe.noteRes _ _).progress note,resOwner note⟩
+
+/-- Follow the write made during a shorthand path across the remaining
+entries and the spread or constructor tag, then the recording wrappers. -/
+theorem Visit.shortWrite {pre rest x u v start stop r k}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : RecordScan depth k c fs gs base)
+    (route : FieldRoute d b p args gs w id base fs a m mid)
+    (position : gs = pre ++ (x,none)::rest)
+    (earlier : RowChecks d fs a pre u) (later : RowChecks d fs v rest m)
+    (before : Progress true u start)
+    (note : (Check.noteRes x.span r).run start = .ok ((),stop))
+    (post : Progress true stop v) (mode : owner v = owner start) :
+    c.resAtRec c.unit x.span = some r := by
+  have mem : (x,none) ∈ gs := by rw [position]; simp
+  obtain ⟨tail,same⟩ := route.afterRows
+  obtain ⟨_,inner,meet⟩ := here.recorded
+  exact here.writtenAt selected trivial
+    (route.before.1.trans (earlier.progress.trans before)) note
+    ((post.trans (later.progress.trans tail)).during.trans (here.during selected))
+    ((expectedOwner meet).trans ((innerOwner here.body inner).trans
+      (same.trans ((rowOwner later).trans mode)))) (scan.shortResolution mem).1
+
+/-- A visible shorthand writes the actual local spelling. This also
+covers receiver names and fields requiring a Nat conversion. -/
+theorem Visit.shortLocal {x : Ident} {t info k}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : RecordScan depth k c fs gs base)
+    (route : FieldRoute d b p args gs w id base fs a m mid)
+    (rows : RowChecks d fs a gs m) (mem : (x,none) ∈ gs)
+    (seen : (b.body.scopes.findSome? fun sc => sc.lookup x.text) = some (t,info)) :
+    c.resAtRec c.unit x.span = some (.local_ x.text) := by
+  obtain ⟨pre,rest,rfl⟩ := List.mem_iff_append.mp mem
+  obtain ⟨u,f,v,earlier,_,checked,later⟩ := rows.atField
+  have body := (earlier.scope (fieldScopes d pre)).1.trans route.before.2.1
+  rw [← body] at seen
+  cases checked with
+  | shorthand path _ =>
+    obtain ⟨_,note⟩ := localPathRun (x := x) rfl seen path
+    exact here.shortWrite selected scan route rfl earlier later (.refl _) note (.refl _) (resOwner note)
+
+/-- With no checker local, the two other nonconstructor writes are
+excluded by the scan. The surviving tag selects a nullary payload
+in the final layout, including after a computed spread. -/
+theorem Visit.shortConstructor {x : Ident} {f : Check.Field} {k σ}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : RecordScan depth k c fs gs base)
+    (route : FieldRoute d b p args gs w id base fs a m mid)
+    (rows : RowChecks d fs a gs m) (mem : (x,none) ∈ gs)
+    (first : fs.find? (·.name == x.text) = some f)
+    (layout : c.lay f.ty = .ok σ)
+    (absent : (b.body.scopes.findSome? fun sc => sc.lookup x.text) = none) :
+    ∃ t i pts, c.resAtRec c.unit x.span = some (.ctor t i) ∧ 0 < k ∧
+      σ = Front.sumTy pts ∧ c.payloadTys t = .ok pts ∧ pts[i]? = some .bool := by
+  have allowed := (scan.shortResolution mem).2
+  obtain ⟨pre,rest,rfl⟩ := List.mem_iff_append.mp mem
+  obtain ⟨u,g,v,earlier,decl,checked,later⟩ := rows.atField
+  rw [first] at decl
+  cases decl
+  have body := (earlier.scope (fieldScopes d pre)).1.trans route.before.2.1
+  rw [← body] at absent
+  have registered := registryLater (here.registry selected)
+    ((route.before.1.tables rfl).trans earlier.tables)
+  cases checked with
+  | @shorthand val _ path accepted =>
+    cases d with
+    | zero => rw [Check.pathExprAt] at path; contradiction
+    | succ d =>
+      rcases pathAlternatives registered path with localHit | other | ctor
+      · obtain ⟨y,_,_,seg,seen⟩ := localHit
+        cases List.cons.inj seg |>.1
+        rw [absent] at seen
+        contradiction
+      · rcases other with ⟨key,z,pos,note,run⟩ | ⟨j,i,_,note⟩
+        · have hit := here.shortWrite selected scan route rfl earlier later (.refl _) note
+            (((step d).constTyAt _ _).progress run)
+            ((BodyLayout.PathVisit.constOwner run).trans (resOwner note))
+          simp [hit] at allowed
+        have hit := here.shortWrite selected scan route rfl earlier later (.refl _) note
+          (.refl _) (resOwner note)
+        simp [hit] at allowed
+      obtain ⟨z,cs,i,name,before,row,index,note⟩ := ctor
+      have hit := here.shortWrite selected scan route rfl earlier later before note
+        (.refl _) (resOwner note)
+      have clear : c.st.opaqueTys = [] := by
+        obtain ⟨_,_,hc⟩ := here.checked
+        obtain ⟨history⟩ := BodyHistory.checkedHistory hc
+        rw [here.finalState]
+        exact BodyHistory.Pass.noOpaque history
+      have lay : Front.lay c.st Front.layDepth val.ty = some σ := by
+        rw [BodyExpr.compatibleLayout accepted]
+        rw [Cx.lay] at layout
+        split at layout <;> cases layout
+        assumption
+      have posted := (BodyHistory.Pass.Safe.noteRes _ _).progress (b := true) note
+      have tail := posted.trans (later.progress.trans route.afterRows.1)
+      obtain ⟨pts,types⟩ := nullarySlot clear ((tail.tables rfl).trans (here.tables selected))
+        row index lay
+      exact ⟨_,_,pts,hit,scan.shortRoom mem _ _ hit,types⟩
+
+end
+
+/-- The two shorthand branches supported by the row translator.
+A free name must be absent on both sides of the translation. -/
+def DirectShort (b : St) (c : Cx) (f : Check.Field) : Prop :=
+  LocalShort b f ∨
+    ((b.body.scopes.findSome? fun sc => sc.lookup f.name) = none ∧ c.locals.lookup f.name = none)
+
+theorem Visit.rowShorts {k}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : RecordScan depth k c fs gs base)
+    (route : FieldRoute d b p args gs w id base fs a m mid)
+    (rows : RowChecks d fs a gs m)
+    (direct : ∀ {f : Check.Field} {x}, f ∈ fs →
+      gs.find? (·.1.text == f.name) = some (x,none) → DirectShort b c f) :
+    RowShorts b c fs gs := by
+  intro f x σ mem first found lay
+  rcases direct mem found with localHit | ⟨absent,free⟩
+  · exact rows.localShort route.before.2.1 (fieldScopes d gs) first found lay localHit
+  have key := List.find?_some found
+  have name : x.text = f.name := eq_of_beq key
+  obtain ⟨_,_,_,hit,_,rfl,types,index⟩ := here.shortConstructor selected scan route rows
+    (List.mem_of_find?_eq_some found) (f := f) (by rw [name]; exact first) lay
+    (by rw [name]; exact absent)
+  exact .constructorName free hit types index
+
+/-- Local and constructor shorthands share the smaller value induction
 with fully explicit rows. The shorthand itself is a path check. -/
 theorem scannedLocalRow
     (here : Visit rs (d+2) b (.mk (.struct p args gs none) s) w raw mid result after fuel Γ c τ)
@@ -122,8 +274,8 @@ theorem scannedLocalRow
     (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
     (decl : a.types[id]!.kind = .struct fs) (rows : RowChecks d fs a gs mid)
     (full : CompleteRow fs gs) (names : (fs.map (·.name)).Nodup)
-    (locals : ∀ {f : Check.Field} {x}, f ∈ fs →
-      gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f)
+    (shorts : ∀ {f : Check.Field} {x}, f ∈ fs →
+      gs.find? (·.1.text == f.name) = some (x,none) → DirectShort b c f)
     (other : OtherFields d (depth-1) (n-2) Φ Γ c a mid fs gs) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs none) s) τ := by
   obtain ⟨_,ts,rfl,layout,slots⟩ := here.structLayout selected plain ty decl rows (.whole full)
@@ -131,7 +283,7 @@ theorem scannedLocalRow
   obtain ⟨_,written⟩ := pass.checkedRow (id := id) (term := (none : Option (Tm Φ Γ (Front.tupTy ts))))
     layout.types slots here.frame.scope rows (.whole full) rfl
     (closeWritten here plain fits smaller ty (.record start decl (.whole full)) other) names
-    (rows.localShorts start.scope.1 locals)
+    (here.rowShorts selected pass (.record start decl (.whole full)) rows shorts)
   exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
     ⟨_,Families.Records.construct layout written p args⟩
 
@@ -148,8 +300,8 @@ theorem scannedLocalUpdate {spread : SExpr}
     (decl : a.types[id]!.kind = .struct fs) (rows : RowChecks d fs a gs m)
     (finish : RowFinish d id fs gs m (some spread) mid)
     (names : (fs.map (·.name)).Nodup)
-    (locals : ∀ {f : Check.Field} {x}, f ∈ fs →
-      gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f)
+    (shorts : ∀ {f : Check.Field} {x}, f ∈ fs →
+      gs.find? (·.1.text == f.name) = some (x,none) → DirectShort b c f)
     (child : ∀ {v}, (Check.exprAt d spread (some (.def_ id))).run m = .ok (v,mid) →
       BodyLimits.AtTypeScan (depth-1) (scanCx c) (n-2+1) spread →
       ∃ term name, trAt (n-2+1) Φ Γ c τ spread = .ok term ∧ term.e = .var name)
@@ -163,7 +315,7 @@ theorem scannedLocalUpdate {spread : SExpr}
     obtain ⟨_,written⟩ := pass.checkedRow (id := id) (term := some term)
       layout.types slots here.frame.scope rows (.update check) rfl
       (closeWritten here plain fits smaller ty (.record start decl (.update check)) other) names
-      (rows.localShorts start.scope.1 locals)
+      (here.rowShorts selected pass (.record start decl (.update check)) rows shorts)
     exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
       ⟨_,Families.Records.update layout run isVar written p args⟩
 
@@ -423,8 +575,8 @@ theorem scannedLocalSpread {spread : SExpr}
     (decl : a.types[id]!.kind = .struct fs) (rows : RowChecks d fs a gs m)
     (finish : RowFinish d id fs gs m (some spread) mid)
     (names : (fs.map (·.name)).Nodup)
-    (locals : ∀ {f : Check.Field} {x}, f ∈ fs →
-      gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f)
+    (shorts : ∀ {f : Check.Field} {x}, f ∈ fs →
+      gs.find? (·.1.text == f.name) = some (x,none) → DirectShort b c f)
     (supplied : IndexedRow d (depth-1) (n-2) id Φ Γ c τ a m mid fs gs (some spread)) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some spread)) s) τ := by
   obtain ⟨_,ts,rfl,layout,slots⟩ := here.structLayout selected plain ty decl rows finish
@@ -437,10 +589,10 @@ theorem scannedLocalSpread {spread : SExpr}
     by_cases variableBase : ∃ v, term.e = .var v
     · obtain ⟨v,eq⟩ := variableBase
       exact scannedLocalUpdate here selected plain fits scan smaller ty start decl rows
-        (.update check) names locals (fun _ _ => ⟨term,v,run,eq⟩) (simple ⟨v,eq⟩)
+        (.update check) names shorts (fun _ _ => ⟨term,v,run,eq⟩) (simple ⟨v,eq⟩)
     have nonvar : ∀ v, term.e ≠ .var v := fun v eq => variableBase ⟨v,eq⟩
     exact pass.computedUpdate layout slots (here.baseFrame _).scope rows (.update check)
-      names (rows.localShorts start.scope.1 locals) run nonvar
+      names (here.rowShorts selected pass (.record start decl (.update check)) rows shorts) run nonvar
       (closeComputed here plain fits smaller ty start decl rows check layout.lay run nonvar (computed nonvar))
 
 open BodyHistory in
@@ -595,11 +747,11 @@ theorem Visit.namedLayout {i : Nat}
     (by rw [Cx.lay,layout]; rfl) decl recorded index types fields values
   exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction) ⟨term,hit⟩
 
-/-- Only supplied shorthand fields need a local path. -/
-def DirectRow (b : St) (fs : List Check.Field) (gs : Entries) : Prop :=
+/-- Only supplied shorthand fields need a local or free name. -/
+def DirectRow (b : St) (c : Cx) (fs : List Check.Field) (gs : Entries) : Prop :=
   AllExplicit gs ∨
     ∀ {f : Check.Field} {x}, f ∈ fs →
-      gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f
+      gs.find? (·.1.text == f.name) = some (x,none) → DirectShort b c f
 
 /-- The checked payload row is consumed in declaration order. A written
 entry uses its exact position in the source list, including when a
@@ -616,7 +768,7 @@ theorem Visit.namedReady {u i cs}
     (rows : RowChecks d (cs.getD [])[i]!.fields u gs m)
     (complete : CompleteRow (cs.getD [])[i]!.fields gs)
     (note : (Check.noteRes p.span (.ctor (.def_ id) i)).run m = .ok ((),mid))
-    (direct : DirectRow b (cs.getD [])[i]!.fields gs) :
+    (direct : DirectRow b c (cs.getD [])[i]!.fields gs) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs none) s) τ := by
   obtain ⟨read,lookup⟩ := here.namedRead selected scan ty start ctor ctors rows note
   obtain ⟨names,ts,fields,slots,finish⟩ := here.namedLayout (Φ := Φ) selected plain ty read lookup
@@ -629,11 +781,11 @@ theorem Visit.namedReady {u i cs}
     closeWritten here plain fits smaller ty route other
   obtain ⟨xs,written⟩ := pass.checkedRow (id := id) (term := (none : Option (Tm Φ Γ (Front.tupTy ts))))
     fields slots here.frame.scope rows (.whole complete) rfl children names
-      (rows.localShorts route.before.2.1 (by
+      (here.rowShorts selected pass route rows (by
         intro f x mem found
-        rcases direct with all | locals
+        rcases direct with all | shorts
         · exact (all x (List.mem_of_find?_eq_some found)).elim
-        exact locals mem found))
+        exact shorts mem found))
   exact finish written
 
 /-- Direct rows consume smaller values. Other shorthands and named
@@ -644,7 +796,7 @@ structure StructInputs (d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty
   record : ∀ {a id fs m}, raw = {ty := .def_ id} → RowStart d p args b a →
     a.types[id]!.kind = .struct fs → RowChecks d fs a gs m → RowFinish d id fs gs m base mid →
     (gs.map (·.1.text)).Nodup → a.body = b.body → a.within = b.within →
-    ¬DirectRow b fs gs → BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ
+    ¬DirectRow b c fs gs → BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ
   variant : ∀ {a id i u cs m}, base = none → raw = {ty := .def_ id} → RowStart d p args b a →
     (Check.resolveCtorAt d p w).run a = .ok (some (.def_ id,i),u) →
     (Check.variantCtors (.def_ id)).run u = .ok (cs,u) → RowChecks d (cs.getD [])[i]!.fields u gs m →
@@ -652,7 +804,7 @@ structure StructInputs (d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty
     (Check.noteRes p.span (.ctor (.def_ id) i)).run m = .ok ((),mid) →
     c.resAtRec c.unit p.span = some (.ctor (.def_ id) i) →
     c.literalCtor (.def_ id) (c.resAtRec c.unit p.span) = some (i,(cs.getD [])[i]!.fields) →
-    ¬ DirectRow b (cs.getD [])[i]!.fields gs →
+    ¬ DirectRow b c (cs.getD [])[i]!.fields gs →
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ
 
 theorem scannedStruct
@@ -669,10 +821,10 @@ theorem scannedStruct
   obtain ⟨construction,unique⟩ := structChecks run
   cases construction with
   | @record a id fs m _ _ start decl rows finish =>
-    by_cases direct : DirectRow b fs gs
+    by_cases direct : DirectRow b c fs gs
     case neg => exact inputs.record rfl start decl rows finish unique start.scope.1 start.scope.2 direct
     have supplied := here.indexedFields selected plain fits scan smaller rfl start decl rows finish
-    rcases direct with explicit | locals
+    rcases direct with explicit | shorts
     · refine scannedExplicit here selected plain scan rfl start decl rows finish explicit ?_
       intro _ _
       have close := closeWritten (depth := depth-1) here plain fits smaller rfl (.record start decl finish)
@@ -697,14 +849,14 @@ theorem scannedStruct
     cases finish with
     | whole full =>
       exact scannedLocalRow here selected plain fits scan smaller rfl start decl rows
-        full names locals supplied
+        full names shorts supplied
     | update check =>
       exact scannedLocalSpread here selected plain fits scan smaller rfl start decl rows
-        (.update check) names locals supplied
+        (.update check) names shorts supplied
   | @variant a t i u cs m _ start ctor ctors rows complete note =>
     have payload := here.namedPayload selected start ctor ctors rows note
     obtain ⟨id,rfl⟩ := here.namedOwner selected scan rfl payload
-    by_cases direct : DirectRow b (cs.getD [])[i]!.fields gs
+    by_cases direct : DirectRow b c (cs.getD [])[i]!.fields gs
     · exact here.namedReady selected plain fits scan smaller rfl start ctor ctors rows complete
         note direct
     obtain ⟨read,lookup⟩ := here.namedRead selected scan rfl start ctor ctors rows note
@@ -753,7 +905,7 @@ theorem Visit.recordInputs {name}
     (selected : BodyLimits.roots st = .ok rs)
     (plain : c.wantAtRec c.unit s = none)
     (ty : raw.ty = .def_ id) (decl : c.st.types[id]? = some ⟨name,.struct fs⟩)
-    (direct : DirectRow b fs gs) :
+    (direct : DirectRow b c fs gs) :
     StructInputs d n Φ Γ c τ b p args gs base s w raw mid := by
   constructor
   · intro a j fields m tag _ row rows finish _ _ _ bad
@@ -777,15 +929,15 @@ theorem Visit.updateInputs {spread : SExpr}
       w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs)
     (plain : c.wantAtRec c.unit s = none)
-    (locals : ∀ {id name fs}, raw.ty = .def_ id →
+    (shorts : ∀ {id name fs}, raw.ty = .def_ id →
       c.st.types[id]? = some ⟨name,.struct fs⟩ → ∀ {f : Check.Field} {x}, f ∈ fs →
-        gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
+        gs.find? (·.1.text == f.name) = some (x,none) → DirectShort b c f) :
     StructInputs d n Φ Γ c τ b p args gs (some spread) s w raw mid := by
   constructor
   · intro a id fs m ty start decl rows finish _ _ _ bad
     have tag : raw.ty = .def_ id := congrArg Check.V.ty ty
     obtain ⟨_,_,_,layout,_⟩ := here.structLayout selected plain tag decl rows finish
-    exact (bad (.inr (locals tag layout.decl))).elim
+    exact (bad (.inr (shorts tag layout.decl))).elim
   · intro _ _ _ _ _ _ absent
     contradiction
 
@@ -803,143 +955,16 @@ theorem Visit.explicitLiteral
   refine scannedStruct here selected plain fits scan smaller ?_
   constructor <;> intros <;> rename_i bad <;> exact (bad (.inl written)).elim
 
-/-- The visit and final declaration determine whether the local and
+/-- The visit and final declaration determine whether the shorthand and
 written field rules cover the entire row, including inherited fields. -/
 def DirectStruct (b : St) (c : Cx) (r : V) (gs : Entries) : Prop :=
   ∃ id name fs, r.ty = .def_ id ∧ c.st.types[id]? = some ⟨name,.struct fs⟩ ∧
-    DirectRow b fs gs
-
-section
-open BodyLayout.PathVisit (owner resOwner innerOwner expectedOwner exprOwner inactiveOwner)
-open BodyHistory.Pass (Progress step)
-
-private theorem rowOwner (rows : RowChecks d fs a gs m) : owner m = owner a := by
-  induction rows with
-  | nil => rfl
-  | cons _ checked _ ih =>
-    cases checked with
-    | explicit expr => exact ih.trans (exprOwner expr)
-    | shorthand path _ =>
-      exact ih.trans (inactiveOwner fun {focus} _ h =>
-        (((BodyHistory.Slots.step d).pathExprAt (k := focus) _ _ trivial) h path).1)
-
-private theorem FieldRoute.afterRows (route : FieldRoute d b p args gs w id base fs a m mid) :
-    Progress true m mid ∧ owner mid = owner m := by
-  cases route with
-  | record _ _ finish =>
-    cases finish with
-    | whole => exact ⟨.refl _,rfl⟩
-    | update run => exact ⟨((step d).exprAt _ _).progress run,exprOwner run⟩
-  | named _ _ _ _ note =>
-    exact ⟨(BodyHistory.Pass.Safe.noteRes _ _).progress note,resOwner note⟩
-
-/-- Follow the write made during a shorthand path across the remaining
-entries and the spread or constructor tag, then the recording wrappers. -/
-theorem Visit.shortWrite {pre rest x u v start stop r k}
-    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
-    (selected : BodyLimits.roots st = .ok rs)
-    (scan : RecordScan depth k c fs gs base)
-    (route : FieldRoute d b p args gs w id base fs a m mid)
-    (position : gs = pre ++ (x,none)::rest)
-    (earlier : RowChecks d fs a pre u) (later : RowChecks d fs v rest m)
-    (before : Progress true u start)
-    (note : (Check.noteRes x.span r).run start = .ok ((),stop))
-    (post : Progress true stop v) (mode : owner v = owner start) :
-    c.resAtRec c.unit x.span = some r := by
-  have mem : (x,none) ∈ gs := by rw [position]; simp
-  obtain ⟨tail,same⟩ := route.afterRows
-  obtain ⟨_,inner,meet⟩ := here.recorded
-  exact here.writtenAt selected trivial
-    (route.before.1.trans (earlier.progress.trans before)) note
-    ((post.trans (later.progress.trans tail)).during.trans (here.during selected))
-    ((expectedOwner meet).trans ((innerOwner here.body inner).trans
-      (same.trans ((rowOwner later).trans mode)))) (scan.shortResolution mem).1
-
-/-- A visible shorthand writes the actual local spelling. This also
-covers receiver names and fields requiring a Nat conversion. -/
-theorem Visit.shortLocal {x : Ident} {t info k}
-    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
-    (selected : BodyLimits.roots st = .ok rs)
-    (scan : RecordScan depth k c fs gs base)
-    (route : FieldRoute d b p args gs w id base fs a m mid)
-    (rows : RowChecks d fs a gs m) (mem : (x,none) ∈ gs)
-    (seen : (b.body.scopes.findSome? fun sc => sc.lookup x.text) = some (t,info)) :
-    c.resAtRec c.unit x.span = some (.local_ x.text) := by
-  obtain ⟨pre,rest,rfl⟩ := List.mem_iff_append.mp mem
-  obtain ⟨u,f,v,earlier,_,checked,later⟩ := rows.atField
-  have body := (earlier.scope (fieldScopes d pre)).1.trans route.before.2.1
-  rw [← body] at seen
-  cases checked with
-  | shorthand path _ =>
-    obtain ⟨_,note⟩ := localPathRun (x := x) rfl seen path
-    exact here.shortWrite selected scan route rfl earlier later (.refl _) note (.refl _) (resOwner note)
-
-/-- With no checker local, the two other nonconstructor writes are
-excluded by the scan. The surviving tag selects a nullary payload
-in the final layout, including after a computed spread. -/
-theorem Visit.shortConstructor {x : Ident} {f : Check.Field} {k σ}
-    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
-    (selected : BodyLimits.roots st = .ok rs)
-    (scan : RecordScan depth k c fs gs base)
-    (route : FieldRoute d b p args gs w id base fs a m mid)
-    (rows : RowChecks d fs a gs m) (mem : (x,none) ∈ gs)
-    (first : fs.find? (·.name == x.text) = some f)
-    (layout : c.lay f.ty = .ok σ)
-    (absent : (b.body.scopes.findSome? fun sc => sc.lookup x.text) = none) :
-    ∃ t i pts, c.resAtRec c.unit x.span = some (.ctor t i) ∧ 0 < k ∧
-      σ = Front.sumTy pts ∧ c.payloadTys t = .ok pts ∧ pts[i]? = some .bool := by
-  have allowed := (scan.shortResolution mem).2
-  obtain ⟨pre,rest,rfl⟩ := List.mem_iff_append.mp mem
-  obtain ⟨u,g,v,earlier,decl,checked,later⟩ := rows.atField
-  rw [first] at decl
-  cases decl
-  have body := (earlier.scope (fieldScopes d pre)).1.trans route.before.2.1
-  rw [← body] at absent
-  have registered := registryLater (here.registry selected)
-    ((route.before.1.tables rfl).trans earlier.tables)
-  cases checked with
-  | @shorthand val _ path accepted =>
-    cases d with
-    | zero => rw [Check.pathExprAt] at path; contradiction
-    | succ d =>
-      rcases pathAlternatives registered path with localHit | other | ctor
-      · obtain ⟨y,_,_,seg,seen⟩ := localHit
-        cases List.cons.inj seg |>.1
-        rw [absent] at seen
-        contradiction
-      · rcases other with ⟨key,z,pos,note,run⟩ | ⟨j,i,_,note⟩
-        · have hit := here.shortWrite selected scan route rfl earlier later (.refl _) note
-            (((step d).constTyAt _ _).progress run)
-            ((BodyLayout.PathVisit.constOwner run).trans (resOwner note))
-          simp [hit] at allowed
-        have hit := here.shortWrite selected scan route rfl earlier later (.refl _) note
-          (.refl _) (resOwner note)
-        simp [hit] at allowed
-      obtain ⟨z,cs,i,name,before,row,index,note⟩ := ctor
-      have hit := here.shortWrite selected scan route rfl earlier later before note
-        (.refl _) (resOwner note)
-      have clear : c.st.opaqueTys = [] := by
-        obtain ⟨_,_,hc⟩ := here.checked
-        obtain ⟨history⟩ := BodyHistory.checkedHistory hc
-        rw [here.finalState]
-        exact BodyHistory.Pass.noOpaque history
-      have lay : Front.lay c.st Front.layDepth val.ty = some σ := by
-        rw [BodyExpr.compatibleLayout accepted]
-        rw [Cx.lay] at layout
-        split at layout <;> cases layout
-        assumption
-      have posted := (BodyHistory.Pass.Safe.noteRes _ _).progress (b := true) note
-      have tail := posted.trans (later.progress.trans route.afterRows.1)
-      obtain ⟨pts,types⟩ := nullarySlot clear ((tail.tables rfl).trans (here.tables selected))
-        row index lay
-      exact ⟨_,_,pts,hit,scan.shortRoom mem _ _ hit,types⟩
-
-end
+    DirectRow b c fs gs
 
 /-- A direct payload is selected by the recorded path and raw type.
 This also excludes the ordinary record branch without a fresh lookup. -/
 def DirectPayload (b : St) (c : Cx) (r : V) (p : _root_.Surface.Path) (gs : Entries) : Prop :=
-  ∃ i fs, c.literalCtor r.ty (c.resAtRec c.unit p.span) = some (i,fs) ∧ DirectRow b fs gs
+  ∃ i fs, c.literalCtor r.ty (c.resAtRec c.unit p.span) = some (i,fs) ∧ DirectRow b c fs gs
 
 theorem Visit.payloadInputs
     (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
