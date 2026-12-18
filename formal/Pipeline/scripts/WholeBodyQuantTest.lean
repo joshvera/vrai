@@ -601,7 +601,7 @@ theorem plainRangeGuard {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st
   intro range
   have shallow : ¬ PendingWrite (d+4) := by unfold PendingWrite; omega
   exact ⟨fun h => False.elim (shallow h),fun h => False.elim (shallow h),
-    fun _ => lhs.term (k := n),fun _ => lower.term (k := n),fun _ => upper.term (k := n)⟩
+    fun _ _ => lhs.term (k := n),fun _ _ => lower.term (k := n),fun _ _ => upper.term (k := n)⟩
 
 /-- A scanned domain with nested literal sets or maps gets its element
 layout and value translation from the actual checker order. -/
@@ -621,8 +621,8 @@ theorem guardDomainValue {st b mid z m start u : Check.St} {rs : BodyLimits.Requ
   obtain ⟨σ,left,right⟩ := order.layouts here.recording (keep (.here order.right)) (.inl scan)
   exact ⟨σ,left,tree.ready order.right (order.rightRecord here.recording) right keep scan⟩
 
-/-- For a plain set tree the statement case has just the probe
-translation left, in either the ordinary or fixed-width branch. -/
+/-- A statement with a plain set tree needs only the residual
+translation of the probe in either scanner branch. -/
 theorem setGuardReady {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
     {d j n : Nat} {sp pos : Span} {l : SExpr} {xs : List SExpr} {raw v : Check.V}
     {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx}
@@ -635,7 +635,8 @@ theorem setGuardReady {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
       (.value (.mk (.binary .in_ l (.mk (.set xs) pos)) sp)))
     (probe : ∀ x m t start expected y u σ,
       ProbeOrder d b l (.mk (.set xs) pos) mid x m t start expected y u →
-      Front.lay c.st Front.layDepth x.ty = some σ → BodyLimits.AtTypeScan j c n l →
+      Front.lay c.st Front.layDepth x.ty = some σ → NeedsChildren c (d+4) l →
+      BodyLimits.AtTypeScan j c n l →
       ¬ BodyExpr.BVLiteral σ l → ∃ a, trAt n Φ Γ c σ l = .ok a) :
     BodyExpr.Ready (n+2) Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) pos)) sp) .bool := by
   have shallow : ¬ PendingWrite (d+4) := by unfold PendingWrite; omega
@@ -651,7 +652,7 @@ theorem setGuardReady {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
   · exact ⟨fun h => False.elim (shallow h),probe _ _ _ _ _ _ _ _ order,
       fun _ _ need => False.elim (complete need)⟩
   · intro σ layout _
-    exact ⟨fun lhs => probeArgument lhs (probe _ _ _ _ _ _ _ σ order layout lhs),
+    exact ⟨fun need lhs => probeArgument lhs (probe _ _ _ _ _ _ _ σ order layout need lhs),
       fun need => False.elim (complete need)⟩
 
 /-- A plain tree on each side needs neither operand translation
@@ -669,9 +670,36 @@ theorem literalSetGuardReady {st b mid z : Check.St} {rs : BodyLimits.RequestRoo
       (.value (.mk (.binary .in_ l (.mk (.set xs) pos)) sp))) :
     BodyExpr.Ready (n+2) Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) pos)) sp) .bool := by
   apply setGuardReady here depth plain tree scan
-  intro x m t start expected y u σ order layout lhs _
-  exact order.literalArgument here.toTrace here.recording
-    (membershipInsideAtVisit here (by unfold PendingWrite; omega)) left layout lhs
+  intro x m t start expected y u σ order layout need
+  have shallow : ¬ PendingWrite (d+4) := by unfold PendingWrite; omega
+  exact False.elim (need.elim shallow fun missing => missing left)
+
+/-- The upper endpoint can be computed. The probe and lower endpoint
+use their own visits, independently of the upper endpoint's syntax. -/
+theorem computedUpperGuard {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d j n : Nat} {sp pos : Span} {l lo hi : SExpr} {inc : Bool} {raw v : Check.V}
+    {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx}
+    (here : BodyExpr.ExprReached rs (d+2) b
+      (.mk (.binary .in_ l (.mk (.range lo hi inc) pos)) sp)
+      (some .bool) raw mid v z (n+2) Φ Γ c .bool)
+    (depth : d+4 = checkDepth-2 ∨ d+4 = checkDepth-1)
+    (plain : c.wantAtRec c.unit sp = none)
+    (lhs : LiteralTree (fun s => c.wantAtRec c.unit s = none) l)
+    (lower : LiteralTree (fun s => c.wantAtRec c.unit s = none) lo)
+    (scan : BodyLimits.Scanned (j+1) c (n+2)
+      (.value (.mk (.binary .in_ l (.mk (.range lo hi inc) pos)) sp)))
+    (upper : ∀ _ : RangeVisit d b mid l lo hi inc pos, NeedsChildren c (d+4) hi →
+      BodyLimits.AtTypeScan j c n hi → ∃ t, trAt n Φ Γ c .int hi = .ok t) :
+    BodyExpr.Ready (n+2) Φ Γ c (.mk (.binary .in_ l (.mk (.range lo hi inc) pos)) sp) .bool := by
+  have shallow : ¬ PendingWrite (d+4) := by unfold PendingWrite; omega
+  apply scannedMembership here plain scan
+  intro i eq _
+  cases Nat.succ.inj eq
+  apply probeChildrenAtVisit here
+  intro range
+  exact ⟨fun h => False.elim (shallow h),fun h => False.elim (shallow h),
+    fun h => False.elim (h.elim shallow fun missing => missing lhs),
+    fun h => False.elim (h.elim shallow fun missing => missing lower),upper range⟩
 
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
@@ -2104,6 +2132,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``RangeVisit.order, ``computedUpperGuard,
     ``ProbeOrder.literalArgument, ``literalSetGuardReady,
     ``LiteralTree.bitInputs, ``setGuardReady,
     ``mapAtTrace, ``setAtTrace, ``LiteralTree.ready, ``guardDomainValue,

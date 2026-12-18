@@ -574,21 +574,59 @@ private theorem completeBits {l : Nat} {Φ Γ τ v} {p : Prop}
       intro i raw mid depth visit
       exact completeSet visit keep (children i raw mid depth visit)
 
+private theorem completeProbe {j k : Nat} {l r : SExpr} {sp : Span} {raw mid result Φ Γ τ}
+    {x m t start expected y u σ}
+    (here : ExprReached rs (d+2) b (.mk (.binary .in_ l r) sp) w raw mid result z n Φ Γ c τ)
+    (order : ProbeOrder d b l r mid x m t start expected y u)
+    (layout : Front.lay c.st Front.layDepth x.ty = some σ)
+    (scan : BodyLimits.AtTypeScan j c k l)
+    (rest : NeedsChildren c (d+4) l → ∃ a, trAt k Φ Γ c σ l = .ok a) :
+    ∃ a, trAt k Φ Γ c σ l = .ok a := by
+  by_cases need : NeedsChildren c (d+4) l
+  · exact rest need
+  obtain ⟨shallow,tree⟩ := not_or.mp need
+  exact order.literalArgument here.toTrace here.recording (membershipInsideAtVisit here shallow)
+    (Classical.byContradiction tree) layout scan
+
+private theorem completeEndpoint {i j k : Nat} {Φ Γ v}
+    (checked : (Check.exprAt i e (some .int)).run b = .ok (v,z)) (active : b.record = true)
+    (keep : ¬ PendingWrite (d+4) → WritesInside c b z e)
+    (rest : NeedsChildren c (d+4) e → BodyLimits.AtTypeScan j c k e →
+      ∃ t, trAt k Φ Γ c .int e = .ok t)
+    (scan : BodyLimits.AtTypeScan j c k e) :
+    ∃ t, trAt k Φ Γ c .int e = .ok t := by
+  by_cases need : NeedsChildren c (d+4) e
+  · exact rest need scan
+  obtain ⟨shallow,tree⟩ := not_or.mp need
+  obtain ⟨_,_,_,_,visit⟩ := BodyExpr.traceExpr checked
+  have op : LiteralOperand i j k c b e (some .int) v z .int :=
+    ⟨checked,active,visit.intLayout,scan⟩
+  exact op.argument (.inl rfl) (by intro lit; cases lit)
+    (LiteralTree.input (Classical.byContradiction tree) op rfl (keep shallow))
+
 /-- At statement depth the selected check supplies the two operands
 and the nested element writes used by the bit-set shortcut.
-A plain literal domain also needs no translation premise. -/
+Plain literal probes, domains and range endpoints each discharge
+their own translation at the scanned allowance. -/
 theorem probeChildrenAtVisit {j k : Nat} {l r : SExpr} {sp : Span} {raw mid result Φ Γ τ}
     (here : ExprReached rs (d+2) b (.mk (.binary .in_ l r) sp) w raw mid result z n Φ Γ c τ)
     (children : ProbeChildren d j k Φ Γ c b mid l r (PendingWrite (d+4))
-      (NeedsChildren c (d+4) r)) :
+      (NeedsChildren c (d+4))) :
     ProbeChildren d j k Φ Γ c b mid l r := by
   unfold ProbeChildren at children ⊢
   split
   · intro range
-    obtain ⟨domain,probe,terms⟩ := children range
+    obtain ⟨domain,probe,lhs,lower,upper⟩ := children range
     have saved := fun h => range.writes here.toTrace (membershipInsideAtVisit here h)
+    have ends := fun h => range.endpoints (saved h).2
+    obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr range.left
+    have active := (((BodyHistory.Pass.step range.i).exprAt _ _).run
+      (b := true) range.lower).record.trans here.recording
     exact ⟨fun _ => Classical.byCases domain fun h => (saved h).2 (.here range.right),
-      fun _ => Classical.byCases probe fun h => (saved h).1,terms⟩
+      fun _ => Classical.byCases probe fun h => (saved h).1,
+      fun _ scan => completeProbe here range.order trace.intLayout scan fun need => lhs need scan,
+      fun _ => completeEndpoint range.lower here.recording (fun h => (ends h).1) lower,
+      fun _ => completeEndpoint range.upper active (fun h => (ends h).2) upper⟩
   · rename_i other
     split at children
     · exact False.elim (other _ _ _ _ rfl)
@@ -598,7 +636,9 @@ theorem probeChildrenAtVisit {j k : Nat} {l r : SExpr} {sp : Span} {raw mid resu
     refine ⟨fun _ => Classical.byCases domain fun h => (saved h).2 (.here order.right),?_⟩
     split <;> rename_i bits <;> rw [bits] at terms
     · obtain ⟨probe,left,right⟩ := terms
-      refine ⟨fun _ => Classical.byCases probe fun h => (saved h).1,left,?_⟩
+      refine ⟨fun _ => Classical.byCases probe fun h => (saved h).1,?_,?_⟩
+      · intro layout _ scan child
+        exact completeProbe here order layout scan fun need => left layout need scan child
       intro layout nonliteral _
       by_cases need : NeedsChildren c (d+4) r
       · exact completeBits (fun h => (saved h).2) (right layout nonliteral need)
@@ -607,7 +647,7 @@ theorem probeChildrenAtVisit {j k : Nat} {l r : SExpr} {sp : Span} {raw mid resu
         (order.rightRecord here.recording) layout (saved shallow).2
     · intro σ lhs rhs
       obtain ⟨probe,domain⟩ := terms σ lhs rhs
-      refine ⟨probe,?_⟩
+      refine ⟨fun _ scan => completeProbe here order lhs scan fun need => probe need scan,?_⟩
       intro _ scan
       by_cases need : NeedsChildren c (d+4) r
       · exact domain need scan
@@ -708,7 +748,7 @@ structure ValueInputs (rs : RequestRoots st) (c : Cx) : Prop extends BodyExpr.Ob
         ∃ j, Scanned (j+1) c (n+1) (.value e) ∧
           ∀ d, i = d+1 → ProbeRun d b a domain u →
             ProbeChildren d j (n-1) Φ Γ c b u a domain (PendingWrite (i+3))
-              (NeedsChildren c (i+3) domain)
+              (NeedsChildren c (i+3))
     | .mk (.method recv m args) _ =>
         if m.text = "contains" ∨ m.text = "contains_key" then
           ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ ∀ d, i = d+1 →

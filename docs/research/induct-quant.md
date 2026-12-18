@@ -1,5 +1,22 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 59, separate membership child premises
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+now checks `NeedsChildren` independently for the probe and domain.
+For range membership this also applies to the lower and upper
+endpoints separately. At statement depth the scan and actual visits
+supply each plain literal translation. The upper endpoint uses the
+recording flag after the lower check. Deeper membership visits and
+nonliteral or coerced operands retain their premises.
+
+The [mixed range control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+leaves just the upper translation open given a plain probe and lower
+endpoint. The two-tree control now uses the parent case directly.
+The audits cover 338 local results and four integration results.
+Absence of recorded coercions before and after these intervals
+remains explicit.
+
 ## Checkpoint 58, plain probes
 
 [BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)
