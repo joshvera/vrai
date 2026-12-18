@@ -443,8 +443,8 @@ theorem temporalQuantified {n ty d around changes qu bs stmts tail bsp loc resul
   have checked := ih block.unwrapBlock.2 inner inside next
   exact (checked.step leave nd Pass.Safe.leave Slots.Safe.leave).1
 
-/-- The sole remaining temporal case is a call with a path callee.
-Its recursive checks can use the preceding budget for any expression. -/
+/-- The temporal induction delegates path calls to a separate case.
+Their recursive checks can use the preceding budget for any expression. -/
 def TemporalCalls (u : Nat) (sp : Span) : Prop :=
   ∀ n, TemporalStep u sp n →
     ∀ ⦃j p pos args loc ty d around changes s result t⦄,
@@ -659,5 +659,104 @@ theorem temporalProbability {n} {args : List Arg} (ih : TemporalStep u sp n)
       · exact modelError
     · exact modelError
   · exact modelError
+
+private theorem modelPositional {args : List Arg}
+    (src : Good ((ordinaryName u sp).home j) args) :
+    ModelCheck u sp j (Check.positional args) := by
+  apply modelValidation (Pass.Safe.positional _)
+  unfold Check.positional
+  checker_slots
+
+private theorem modelGet : ModelCheck u sp j get :=
+  ⟨fun _ _ => Pass.query,by intro _ _ _ run nd h; cases run; exact h⟩
+
+private theorem modelQualify (p : Path) : ModelCheck u sp j (Check.qualify p) :=
+  ⟨Pass.Safe.qualify p,by intro _ _ _ run nd h; cases qualifyRead run; exact h⟩
+
+private theorem modelBranching (name changes pos) :
+    ModelCheck u sp j (Check.branchingOp name changes pos) := by
+  apply modelValidation (Pass.Safe.branchingOp _ _ _)
+  unfold Check.branchingOp
+  checker_slots
+
+private theorem modelFairCall {e : SExpr} (src : Good ((ordinaryName u sp).home j) e)
+    (n ty d) : ModelCheck u sp j (Check.fairAt n e ty d) :=
+  ⟨(formulaEffects n).fairAt _ _ _,fun _ _ _ run nd h => (modelFair src run nd h).2⟩
+
+private theorem modelIf {c : Prop} [Decidable c] {yes no : M α}
+    (a : ModelCheck u sp j yes) (b : ModelCheck u sp j no) :
+    ModelCheck u sp j (if c then yes else no) := by split <;> assumption
+
+set_option maxHeartbeats 2000000 in
+theorem temporalCall {n p pos args loc} (ih : TemporalStep u sp n)
+    (src : Good ((ordinaryName u sp).home j)
+      (Expr.mk (.call (.mk (.path p) pos) args) loc)) (ty d around changes) :
+    ModelCheck u sp j (Check.temporalAt (n+1) (.mk (.call (.mk (.path p) pos) args) loc)
+      ty d around changes) := by
+  have inputs := src.ofExpr.takeExprKind_call.2
+  have arg (i : Nat) := Good.argValue (Good.bang (i := i) inputs Good.hole)
+  rw [Check.temporalAt.eq_def]
+  split
+  case h_2 impossible => exact (impossible n rfl).elim
+  rename_i fuel eq
+  cases eq
+  by_cases depth : d > 32
+  · rw [ite_eq_left depth]
+    exact modelError
+  rw [ite_eq_right depth]
+  apply ModelCheck.bind (modelPositional inputs)
+  intro _
+  apply ModelCheck.bind modelGet
+  intro _
+  apply ModelCheck.bind (modelQualify p)
+  intro _
+  apply modelIf
+  · apply modelIf
+    · exact modelError
+    exact temporalProbability ih inputs ty d loc
+  split
+  · apply modelIf
+    · exact modelError
+    apply modelIf <;> apply modelIf
+    all_goals first | exact modelError | exact temporalHistoryArgs ih inputs ty d changes
+  apply ModelCheck.bind (modelBranching _ _ _)
+  intro _
+  apply modelIf
+  · apply modelIf
+    · exact modelError
+    exact temporalBranch ih (arg 0) ty d changes
+  split
+  · apply ModelCheck.bind (temporalArgument ih (arg 0) ty d changes)
+    intro _
+    split <;> exact modelPure _
+  · apply ModelCheck.bind (temporalArgument ih (arg 0) ty d changes)
+    intro _
+    split
+    · exact modelError
+    exact modelPure _
+  · apply ModelCheck.bind (temporalArgument ih (arg 0) ty d changes)
+    intro l
+    apply ModelCheck.bind (temporalArgument ih (arg 1) ty d changes)
+    intro r
+    split
+    · apply ModelCheck.bind (modelValidation (Pass.Safe.stateFormula l _) (stateFormula _ _ _))
+      intro _
+      apply ModelCheck.bind (modelValidation (Pass.Safe.stateFormula r _) (stateFormula _ _ _))
+      intro _
+      exact modelPure _
+    split
+    · exact modelError
+    exact modelPure _
+  all_goals first
+    | exact modelErr
+    | exact modelFairCall src n ty d
+    | exact temporalRegistered ih p args ty d around changes _ _
+
+/-- Temporal checking preserves the watched resolution and registered
+formula support at every budget, including recursive calls across units. -/
+theorem modelTemporal (u sp n) : TemporalStep u sp n := by
+  apply temporalInduction _ n
+  intro m ih j p pos args loc ty d around changes s result t src run
+  exact (temporalCall ih src ty d around changes).preserve run
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

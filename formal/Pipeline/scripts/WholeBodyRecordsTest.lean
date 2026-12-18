@@ -1363,6 +1363,19 @@ example {u j sp n ty d loc e} {s t : Check.St} (ih : TemporalStep u sp n)
   rw [StateT.run_bind,run]
   rfl
 
+-- An empty call with a probability operator's name can be a registered
+-- formula. No separate assumption about the selected operator is needed.
+open BodyHistory.Slots in
+example {u j sp ty d pos loc result} {s t : Check.St} (h : ModelInputs u sp s j)
+    (src : Good ((ordinaryName u sp).home j)
+      (_root_.Surface.Expr.mk (.call (.mk (.path ⟨[⟨"almost_surely",pos⟩],pos⟩) pos) []) loc))
+    (run : (Check.temporal (.mk (.call (.mk (.path ⟨[⟨"almost_surely",pos⟩],pos⟩) pos) []) loc)
+      ty d false none).run s = .ok (result,t))
+    (nd : t.callableOrder.Nodup) :
+    t.cur = j ∧ t.resAt.get? (u,sp.lo,sp.hi) = none := by
+  have out := modelTemporal u sp checkDepth src run nd h
+  exact ⟨out.initial.cur,out.initial.protectedSite⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3149,6 +3162,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``temporalHistoryArgs,
     ``temporalRegistered,
     ``temporalProbability,
+    ``temporalCall, ``modelTemporal,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

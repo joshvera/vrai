@@ -2353,6 +2353,10 @@ The fallback call branch takes its formula body and unit directly from the quali
 
 The probability branch obtains the inner predicate from the actual one-element argument lists, including the unnamed inner argument. The recursive check has no inherited bound and must return a closed state predicate. The control observes resolution after a successful eventually goal.
 
+## Checkpoint 190
+
+The path-call proof follows positional validation, qualification and the zero-argument formula test before probability, history, branching and linear operators. It covers bounded and unbounded leads_to, fairness primitives and the registered fallback. modelTemporal now discharges TemporalCalls for every checker budget. The control uses the public temporal checker with a zero-argument call named almost_surely, which can resolve to a registered formula.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
