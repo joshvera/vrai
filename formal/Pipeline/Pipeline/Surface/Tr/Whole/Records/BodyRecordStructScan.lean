@@ -283,4 +283,31 @@ theorem fieldDestination {e : SExpr} {t : Check.Ty}
     · have no : natDest t = .ok false := by simp [natDest,nat,pure,Except.pure]
       exact ⟨v,by simp [plain,no,atTy,Bind.bind,Except.bind]⟩
 
+/-- The base has a recorded nominal type, so the expected-type
+scan never takes the immediate bit-vector shortcut. -/
+theorem Visit.spreadScan {e : SExpr} {j k : Nat}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs (some e)) s)
+      w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (last : CheckedSpread d b p args gs s w m e id)
+    (passed : AtTypeScan j (scanCx c) (k+1) e) :
+    Scanned j (scanCx c) k (.value e) := by
+  have site := last
+  obtain ⟨_,_,start,_,rows,run⟩ := last
+  have active := (start.progress.trans rows.progress).record.trans here.frame.recording
+  obtain ⟨t,read,ok,_⟩ := BodyStmt.TypeWrite.agreement run active
+    (here.path.spreadSurvives selected site run)
+  obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr run
+  have rawTy := sameDef (.inr (trace.accepts _ rfl))
+  rw [trace.resultEq] at ok
+  simp [Check.coerce,rawTy,Check.needsCoerce] at ok
+  have found : BodyLimits.typed (scanCx c) e.sp = some (.def_ id) :=
+    read.trans (congrArg some (sameDef (.inr ok)))
+  obtain ⟨sc,same,job,atType,_⟩ := contextOf (scanCx c)
+  have scan := (atType _ _ _).mpr passed
+  have regular : BodyLimits.Failure.immediate sc e = false := by
+    simp only [BodyLimits.Failure.immediate,same,found]
+  rw [BodyLimits.Failure.expectedSucc,regular] at scan
+  exact (job _ _ _).mp scan
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

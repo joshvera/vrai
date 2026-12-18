@@ -603,8 +603,8 @@ example {st b a after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   intro e v k eq
   contradiction
 
--- For an update with no overrides, inversion determines the struct
--- and the scope at the base. No assumptions on inherited slots.
+-- An update with no overrides needs only the smaller induction.
+-- The checked spread supplies its frame, expected type and value scan.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
     {d depth n fuel : Nat} {raw result : Check.V} {p args s w e}
@@ -614,10 +614,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (plain : c.wantAtRec c.unit s = none)
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
       (.value (.mk (.struct p args [] (some e)) s)))
-    (child : ∀ {a : Check.St} {id v k}, n = k+2 → a.body = b.body → a.within = b.within →
-      (Check.exprAt d e (some (.def_ id))).run a = .ok (v,mid) →
-      BodyLimits.AtTypeScan (depth-1) (BodyStmt.scanCx c) (k+1) e →
-      ∃ term, trAt (k+1) Φ Γ c τ e = .ok term) :
+    (fits : n ≤ fuel) (smaller : SmallerValues rs Φ Γ c (d+1)) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args [] (some e)) s) τ := by
   have run := here.body
   rw [Check.exprBodyAt.eq_def] at run
@@ -626,9 +623,11 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   | record start decl rows finish =>
     cases rows
     refine scannedUnwritten here selected plain scan rfl start decl finish ?_
-    intro x v k eq
+    intro x v k eq cost _ _ checked passed
     cases eq
-    exact child
+    obtain ⟨i,r,q,level,sub,subScan⟩ :=
+      here.spread selected plain (cost ▸ fits) rfl start decl .nil checked passed
+    exact (smaller (by omega) sub (by omega) subScan).2
 
 -- Retain both endpoint identities from the declaration. The child
 -- consumes the selected scan at its own budget, after earlier fields.
@@ -1675,6 +1674,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``contextOf, ``structBudget,
     ``RecordScan.written, ``RecordScan.inherited,
     ``scannedUnwritten,
+    ``ValuePath.spreadSurvives, ``Visit.spreadScan, ``Visit.spread,
     ``destinationValue, ``RecordScan.explicit, ``fieldDestination,
     ``ExplicitSite.value, ``RecordScan.explicitFields,
     ``RowStart.progress, ``RowChecks.progress, ``ExplicitSite.indexed,

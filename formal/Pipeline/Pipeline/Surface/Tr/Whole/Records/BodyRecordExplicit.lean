@@ -425,4 +425,38 @@ theorem RecordScan.computedUpdate {ts : List Ty} {name : String}
   exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
     ⟨_,Families.Records.computed layout child nonvar read written p args⟩
 
+/-- Reopen the spread after all override checks. The enclosing
+nominal type supplies its layout, and the trace supplies its input,
+output and the smaller checker depth. -/
+theorem Visit.spread {v : V}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs (some e)) s)
+      w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none) (room : k+2 ≤ fuel)
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs) (rows : RowChecks d fs a gs m)
+    (run : (Check.exprAt d e (some (.def_ id))).run m = .ok (v,mid))
+    (passed : AtTypeScan depth (scanCx c) (k+1) e) :
+    ∃ i r q, d = i+2 ∧ Visit rs i m e (some (.def_ id)) r q v mid (fuel-2) Γ c τ ∧
+      Scanned depth (scanCx c) k (.value e) := by
+  have last : CheckedSpread d b p args gs s w m e id :=
+    .atEnd here.body ty start decl rows run
+  have scan := here.spreadScan selected last passed
+  have path : ValuePath rs Γ c d m e (some (.def_ id)) (fuel-2) := by
+    refine .spread ?_ plain last
+    rw [Nat.sub_add_cancel (by omega : 2 ≤ fuel)]
+    exact here.path
+  obtain ⟨body,within⟩ := rows.scope (fieldScopes d gs)
+  have stable := body.trans start.scope.1
+  have effect := start.progress.trans rows.progress
+  have lexical : BodyStmt.Guard.Lexical b m :=
+    ⟨within.trans start.scope.2,effect.cur,effect.record,by rw [stable],by rw [stable],by rw [stable]⟩
+  obtain ⟨i,r,q,rfl,trace⟩ := BodyExpr.traceExpr run
+  obtain ⟨_,inner,meet,_⟩ := trace.continuation
+  obtain ⟨sc,same,job,_⟩ := contextOf (scanCx c)
+  refine ⟨i,r,q,rfl,⟨here.checked,here.clear,path,lexical.frame here.frame,here.finalState,
+    scannedValueSite same ((job _ _ _).mpr scan),trace.body,⟨_,inner,meet⟩,run,?_⟩,scan⟩
+  rw [trace.expectedLayout,← ty]
+  exact here.rawLayout
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

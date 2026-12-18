@@ -1281,6 +1281,17 @@ inside the spread at both possible path budgets. The gate audits
 295 results. The remaining step is to use this path to derive
 the spread translation from smaller values.
 
+## Checkpoint 63
+
+`ValuePath.spreadSurvives` follows the post-row recording through
+the enclosing literal even when the base is a leaf. Compatibility
+with the selected nominal type forces that same type in its slot.
+`Visit.spreadScan` rules out the immediate bit-vector shortcut.
+`Visit.spread` derives the smaller visit with the original layout,
+its actual final state and the scan at the lower budget. The
+no-override control now uses only the smaller induction for the
+base. The gate audits 298 results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

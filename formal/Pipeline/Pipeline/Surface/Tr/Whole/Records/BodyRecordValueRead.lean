@@ -344,4 +344,14 @@ theorem Visit.scrutinee {depth k : Nat} {xs : Arms} {v raw result : V}
   rw [Nat.sub_add_cancel room]
   exact here.path
 
+/-- The enclosing struct protects the base recording even when
+the base itself has no descendants. -/
+theorem ValuePath.spreadSurvives {p args gs m id v}
+    (path : ValuePath rs Γ c (d+4) b (.mk (.struct p args gs (some e)) s) w n)
+    (selected : BodyLimits.roots st = .ok rs)
+    (last : CheckedSpread d b p args gs s w m e id)
+    (run : (Check.exprAt d e (some (.def_ id))).run m = .ok (v,u)) :
+    BodyStmt.TypeWrite.Survives c u e.sp :=
+  (throughPath selected path trivial ((ValueSlot.here run).spread last)).1
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
