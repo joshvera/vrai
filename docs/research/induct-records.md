@@ -1377,6 +1377,15 @@ the operand and signed result checks at the recorded layout.
 a literal premise. Controls accept signed 8-bit −128 and rule out
 −129, and still exercise the minimum destination budget.
 
+## Checkpoint 72
+
+For a destination with nested Nat and no recorded coercion,
+`ExplicitSite.nestedScan` recovers the original recorded type, the
+successful depth-64 conversion scan and the smaller value scan at the
+exact remaining fuel. The tuple control supplies neither the source
+type nor a separate value visit. Building the conversion term remains
+open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -186,6 +186,40 @@ theorem ExplicitSite.immediateType (site : ExplicitSite d depth k c a m fs gs f 
   rw [sameBits (.inr coerced)] at accept
   exact ⟨_,_,sameBits (.inl accept),by rw [sameBits (.inl accept),read]⟩
 
+/-- Without a recorded coercion the translator reads the original
+type and performs the nested Nat check itself. The written slot
+supplies this read even when the child is a leaf. -/
+theorem ExplicitSite.nestedScan (site : ExplicitSite d depth k c a m fs gs f g x e)
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs) (finish : RowFinish d id fs gs m base mid)
+    (nested : natNested g.ty = true) (plain : c.wantAtRec c.unit e.sp = none) :
+    ∃ src j, c.tyAtRec c.unit e.sp = some src ∧
+      BodyLimits.conversion (scanCx c) e.sp 64 src g.ty = .ok () ∧
+      k = j+2 ∧ Scanned depth (scanCx c) j (.value e) := by
+  have regular : immediate c e = false := by
+    cases imm : immediate c e with
+    | false => rfl
+    | true =>
+      obtain ⟨_,_,bits,_⟩ := site.immediateType here selected ty start decl finish imm
+      rw [bits] at nested
+      contradiction
+  obtain ⟨j,eq,scan⟩ := site.value regular
+  obtain ⟨u,val,v,field,frame,run⟩ := site.indexed here ty start decl finish
+  obtain ⟨src,read,_,_⟩ := BodyStmt.TypeWrite.agreement run frame.recording
+    (here.path.writtenSurvives selected field run)
+  refine ⟨src,j,read,?_,eq,scan⟩
+  obtain ⟨sc,same,_,passed⟩ := site.passed
+  have noWant : (sc.wantAtRec sc.unit e.sp).isNone = true := by
+    rw [same]; exact congrArg Option.isNone plain
+  have typed : BodyLimits.typed sc e.sp = some src := by rw [same]; exact read
+  simp only [BodyLimits.Failure.destinationRun,nested,noWant,typed,
+    Bool.and_self,↓reduceIte] at passed
+  obtain ⟨⟨⟩,ok,_⟩ := BodyLimits.splitRun passed
+  rw [same] at ok
+  exact ok
+
 private theorem validImmediate (site : ExplicitSite d depth k c a m fs gs f g x e)
     (imm : immediate c e = true) : BodyLimits.validLiteral c e.sp e.k = true := by
   obtain ⟨sc,same,_,dest⟩ := site.passed

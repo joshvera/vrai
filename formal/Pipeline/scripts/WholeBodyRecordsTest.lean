@@ -139,6 +139,23 @@ example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : C
       _root_.Surface.Expr.k,read])
   exact Option.some.inj (recorded.symm.trans read)
 
+-- A tuple containing Nat cannot take the immediate shortcut.
+-- Recover both the source type and the smaller value scan.
+example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {τ : TypedTLA.Ty} {d depth k id fuel : Nat}
+    {p args gs base s w raw result fs f g x e}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs) (finish : RowFinish d id fs gs m base mid)
+    (site : ExplicitSite d depth k c a m fs gs f g x e)
+    (target : g.ty = .tuple [.nat,.int]) (plain : c.wantAtRec c.unit e.sp = none) :
+    ∃ src j, c.tyAtRec c.unit e.sp = some src ∧
+      BodyLimits.conversion (BodyStmt.scanCx c) e.sp 64 src (.tuple [.nat,.int]) = .ok () ∧
+      k = j+2 ∧ BodyLimits.Scanned depth (BodyStmt.scanCx c) j (.value e) := by
+  rw [← target]
+  exact site.nestedScan here selected ty start decl finish (by rw [target]; rfl) plain
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -1781,6 +1798,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ExplicitSite.visit,
     ``ExplicitSite.computedVisit,
     ``ValuePath.writtenSurvives, ``ExplicitSite.immediateType,
+    ``ExplicitSite.nestedScan,
     ``ExplicitSite.boolean, ``ExplicitSite.sameDeclaration, ``closeExplicit, ``BooleanFields.explicit, ``BooleanFields.children,
     ``RecordScan.explicitRow, ``scannedExplicit,
     ``Visit.firstEntry, ``closeFirstEntry,
