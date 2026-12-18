@@ -1960,6 +1960,15 @@ The witness includes the two units of fuel, the negative probe, the
 successful target call and its action signature. The control checks
 that a choice cannot invent a missing step alias.
 
+## Checkpoint 137
+
+`boundRead` inverts the target’s action and signature lookups for
+method, direct and generic calls. `LocalConflict.dispatch` locates
+the value replay and successful action scan at one selected context.
+The member or path lookup is clear at the exact resolution span.
+The remaining contradiction concerns the value checker’s writes and
+intrinsic cases for those three call forms.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

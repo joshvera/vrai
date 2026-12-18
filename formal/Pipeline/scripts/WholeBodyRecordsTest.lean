@@ -669,6 +669,17 @@ example {b z : Check.St} {c : Cx} {x : Ident} {path pat ann e sp d}
   obtain ⟨before,same⟩ := choiceLocal (c := c) draw head absent
   exact same.trans (prior before)
 
+-- Generic action dispatch reads the path, even if the callee and
+-- enclosing call spans differ from it.
+example {c : Cx} {q ts member loc args s key recv actual fn unit ps t}
+    (called : calledAction c (.mk (.call (.mk (.genericPath q ts (some member)) loc) args) s) =
+      some (key,recv,actual))
+    (sig : actionOf c key = .ok (fn,unit,ps,t)) :
+    c.resAtRec c.unit q.span = some (.fn key) := by
+  obtain ⟨_,_,site,read⟩ := boundRead called sig
+  cases site
+  exact read
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2402,6 +2413,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``rootEnd, ``actionFrame, ``negativeInput,
     ``actionReceiverScan, ``negativeReceiverType,
     ``choiceLocal, ``notDrawn, ``LocalConflict.bound,
+    ``boundRead, ``LocalConflict.dispatch,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

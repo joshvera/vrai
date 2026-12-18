@@ -303,4 +303,67 @@ theorem LocalConflict.bound {name : String} (bad : LocalConflict rs name)
       exact ⟨eq,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,path,head,read,probe,
         notDrawn selected passed path plain,found,sig⟩
 
+/-- Recover the declaration and the precise resolution span used by
+the target, including the generic path case. -/
+theorem boundRead {recv}
+    (called : calledAction c e = some (key,recv,args))
+    (sig : actionOf c key = .ok (fn,unit,ps,t)) :
+    c.st.callables.get? key = some (.action ps t) ∧
+    ∃ pos, CallSite e pos recv args ∧ c.resAtRec c.unit pos = some (.fn key) := by
+  constructor
+  · unfold actionOf at sig
+    split at sig <;> try contradiction
+    split at sig <;> try contradiction
+    cases sig
+    assumption
+  have site : ∃ pos r xs, CallSite e pos r xs := by
+    apply Classical.byContradiction
+    intro miss
+    rw [(BodyStmt.Calls.noSite miss c c).2] at called
+    contradiction
+  have guardEq {a : Bool} {x y : String × Option SExpr × List SArg}
+      (h : (if a then some x else none) = some y) : x = y := by
+    cases a <;> cases h
+    rfl
+  obtain ⟨pos,r,xs,form⟩ := site
+  cases form <;> simp only [calledAction] at called
+  all_goals
+    split at called <;> try contradiction
+    cases guardEq called
+    exact ⟨_,by constructor,by assumption⟩
+
+private theorem noOneOf (ordinary : BodyLimits.Failure.draw? e = none) :
+    ∀ q loc a arg, e.k = .call (.mk (.path q) loc) [.mk a arg] →
+      Check.pathText q ≠ "one_of" := by
+  intro q loc a arg eq name
+  simp [BodyLimits.Failure.draw?,eq,name] at ordinary
+
+/-- Both sides of a putative disagreement now share one scan context,
+the same dispatch span and the same operand. -/
+theorem LocalConflict.dispatch {name : String} (bad : LocalConflict rs name)
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ()) :
+    ∃ sc : ScanCx, sc.st = st ∧ ∃ n e pos recv args key ps t,
+      CallSite e pos recv args ∧ sc.resAtRec sc.unit pos = some (.fn key) ∧
+      sc.st.callables.get? key = some (.action ps t) ∧
+      BodyStmt.Calls.Clear sc pos ∧ ProbedValue sc e ∧
+      visit 1000 sc (n+2) (.action e) = .ok () := by
+  obtain ⟨_,tail,d,b,p,ann,e,sp,ss,n,Γ,c,z,w,u,m,key,recv,args,fn,unit,ps,t,
+    path,head,read,probe,ordinary,called,sig⟩ := bad.bound hc selected passed
+  obtain ⟨table,pos,site,hit⟩ := boundRead called sig
+  have state := (actionPrefix hc selected path).2.1
+  have scanned := path.scanned selected passed
+  obtain ⟨_,found⟩ := scannedKey scanned (noOneOf ordinary)
+  obtain ⟨classified,_⟩ := site.bound ⟨g,model,hc⟩ selected state hit table
+  obtain ⟨eq,clear⟩ := keyRead site found
+  rw [eq.trans classified] at found
+  obtain ⟨sc,ctx,action,_⟩ := openScan (scanned.bound (noOneOf ordinary) found table).2.2
+  have input := negativeInput hc selected path ctx head read probe ordinary
+  refine ⟨sc,?_,n,e,pos,recv,args,key,ps,t,site,?_,?_,?_,input,action⟩
+  all_goals rw [ctx]
+  · exact state
+  · exact hit
+  · exact table
+  · exact clear
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
