@@ -2107,6 +2107,20 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   exact (here.directBase (Φ := Φ) roots base
     (.path seen (here.receiverPlain roots frames base ty))).2
 
+-- The second component gets its actual checker type, even when
+-- translation spends one step on a recorded destination.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e pos s w raw mid result after fuel Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.component e 1 pos) s)
+      w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (hit : c.wantAtRec c.unit s = some dst)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.component e 1 pos) s))) :
+    ∃ cs k, c.tyAtRec c.unit e.sp = some (.tuple cs) ∧ cs[1]? = some raw.ty ∧
+      n = k+3 ∧ BodyLimits.Scanned (depth-1) (BodyStmt.scanCx c) k (.value e) := by
+  obtain ⟨v,cs,k,_,ty,item,read,cost,test⟩ := here.componentBranch roots scan
+  simp [BodyLimits.Failure.charge,hit] at cost
+  exact ⟨cs,k,read.trans (congrArg some ty),item,by omega,test⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3945,6 +3959,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValuePath.slotOverlap, ``Visit.slotPair, ``Visit.receiverPlain,
     ``ProjectionBase.selfValue, ``Visit.convertedSelfField,
     ``Visit.localBase, ``Visit.directBase,
+    ``Visit.componentBranch,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

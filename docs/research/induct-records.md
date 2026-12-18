@@ -2696,6 +2696,14 @@ induction excludes both self and local paths from its remaining
 receiver callback. The control discharges a converted stored field
 of a local without a supplied resolution or child translation.
 
+## Checkpoint 246
+
+Both component branches use `Visit.componentBranch` to recover the
+base run, its recorded tuple type and the selected index from the
+actual checker visit. The scan accounts for the destination charge
+before the projection and its expected-layout child. The control
+checks the second component with a recorded destination.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

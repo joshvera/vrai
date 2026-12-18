@@ -341,6 +341,27 @@ theorem Visit.rawLayout (here : Visit rs d b e w raw mid result after n Γ c τ)
     ⟨here.body,accepts,⟨q,inner,meet,here.effective⟩,by cases w <;> exact eq⟩
   exact trace.intrinsicLayout.trans here.layout
 
+/-- Keep the actual tuple check and index lookup together with
+the scan of its operand, before choosing the conversion branch. -/
+theorem Visit.componentBranch {j pos}
+    (here : Visit rs (d+1) b (.mk (.component e j pos) s) w raw mid result after pathFuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.component e j pos) s))) :
+    ∃ v cs k, (Check.exprAt d e none).run b = .ok (v,mid) ∧
+      v.ty = .tuple cs ∧ cs[j]? = some raw.ty ∧ c.tyAtRec c.unit e.sp = some v.ty ∧
+      n - BodyLimits.Failure.charge c s = k+2 ∧
+      Scanned (depth-1) (scanCx c) k (.value e) := by
+  obtain ⟨v,cs,run,ty,item⟩ := BodyExpr.componentRun here.body
+  have read := here.operandRead selected trivial run (fun slot => slot.component)
+  have base := read.trans (congrArg some ty)
+  have regular : immediate c e = false := by
+    simp only [immediate,BodyLimits.typed,base]
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    obtain ⟨k,cost,test⟩ := componentBudget scan regular
+    exact ⟨v,cs,k,run,ty,item,read,cost,test⟩
+
 /-- Projection pays once for the value and once for trAt. A recorded
 tuple base cannot take the immediate bit-vector shortcut. -/
 theorem scannedComponent {j : Nat} {pos : Span}
@@ -354,26 +375,22 @@ theorem scannedComponent {j : Nat} {pos : Span}
       Scanned (depth-1) (scanCx c) (n-2) (.value e) →
       BodyExpr.Ready (n-2) Φ Γ c e σ) :
     BodyExpr.Ready n Φ Γ c (.mk (.component e j pos) s) τ := by
-  obtain ⟨v,cs,run,ty,item⟩ := BodyExpr.componentRun here.body
-  have read := here.operandRead selected trivial run (fun slot => slot.component)
+  obtain ⟨v,cs,k,run,ty,item,read,cost,test⟩ := here.componentBranch selected scan
+  simp only [BodyLimits.Failure.charge,plain,Option.isSome_none,Bool.false_eq_true,
+    ↓reduceIte,Nat.sub_zero] at cost
+  subst n
   have base := read.trans (congrArg some ty)
-  have regular : immediate c e = false := by
-    simp only [immediate,BodyLimits.typed,base]
-  cases depth with
-  | zero => contradiction
-  | succ depth =>
-    obtain ⟨k,rfl,test⟩ := componentValue scan plain regular
-    have path : ValuePath rs Γ c d b e none (pathFuel-2) :=
-      .component (j := j) (pos := pos) (s := s) (w := w)
-        (by rw [Nat.sub_add_cancel (by omega : 2 ≤ pathFuel)]; exact here.path) plain
-    obtain ⟨i,p,m,σ,eq,sub⟩ := here.operand path run (by rw [Cx.checkTy,read]; rfl) test
-    have layout : Front.lay c.st Front.layDepth (.tuple cs) = some σ := by
-      rw [here.finalState,← ty]; exact sub.layout
-    obtain ⟨ts,t,rfl,mapped,slot,field⟩ := BodyExpr.projectionLayout layout item
-    rw [here.finalState,here.rawLayout] at field
-    cases field
-    obtain ⟨_,term⟩ := (child (by omega) eq sub test).2
-    exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
-      (BodyExpr.componentValue plain base mapped slot term)
+  have path : ValuePath rs Γ c d b e none (pathFuel-2) :=
+    .component (j := j) (pos := pos) (s := s) (w := w)
+      (by rw [Nat.sub_add_cancel (by omega : 2 ≤ pathFuel)]; exact here.path) plain
+  obtain ⟨i,p,m,σ,eq,sub⟩ := here.operand path run (by rw [Cx.checkTy,read]; rfl) test
+  have layout : Front.lay c.st Front.layDepth (.tuple cs) = some σ := by
+    rw [here.finalState,← ty]; exact sub.layout
+  obtain ⟨ts,t,rfl,mapped,slot,field⟩ := BodyExpr.projectionLayout layout item
+  rw [here.finalState,here.rawLayout] at field
+  cases field
+  obtain ⟨_,term⟩ := (child (by omega) eq sub test).2
+  exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
+    (BodyExpr.componentValue plain base mapped slot term)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
