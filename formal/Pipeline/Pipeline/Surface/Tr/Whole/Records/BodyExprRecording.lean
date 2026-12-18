@@ -205,4 +205,41 @@ theorem rangeOperands {lo hi inc pos w}
   apply Walks.bind (ih.expression values k.mode n (Nat.le_refl _) hi (some .int) high)
   intro _; exact Walks.pure _
 
+/-- The checker zips the tuple with its effective expectations. The
+left projection gives support even when no tuple hint is usable. -/
+theorem tupleOperands {items pos w}
+    (ih : Below pol k.key n) (values : ValueRules pol k.key)
+    (src : Good k (_root_.Surface.Expr.mk (.tuple items) pos)) :
+    Walks pol k (Check.exprBodyAt (n+1) (.mk (.tuple items) pos) w) := by
+  rw [Check.exprBodyAt.eq_def]
+  dsimp only [_root_.Surface.Expr.k]
+  apply Walks.bind
+  · apply Walks.fromEmpty
+    intro start
+    apply Lexical.listMap
+    rintro ⟨e,t⟩ mem
+    exact (ih.expression values k.mode n (Nat.le_refl _) e t
+      (src.ofExpr.takeExprKind_tuple _ (List.of_mem_zip mem).1)).extend
+  intro _; exact Walks.pure _
+
+/-- Key and value expectations evolve separately. The checker visits
+each key before its value and threads both hints through the loop. -/
+theorem mapOperands {pairs pos w}
+    (ih : Below pol k.key n) (values : ValueRules pol k.key)
+    (src : Good k (_root_.Surface.Expr.mk (.map pairs) pos)) :
+    Walks pol k (Check.exprBodyAt (n+1) (.mk (.map pairs) pos) w) := by
+  have rows := src.ofExpr.takeExprKind_map
+  rw [Check.exprBodyAt.eq_def]
+  dsimp only [_root_.Surface.Expr.k]
+  apply Walks.bind
+  · apply Walks.loop
+    rintro ⟨key,val⟩ mem hints
+    have row := rows _ mem
+    apply Walks.bind (ih.expression values k.mode n (Nat.le_refl _) key _ row.1)
+    intro _
+    apply Walks.bind (ih.expression values k.mode n (Nat.le_refl _) val _ row.2)
+    intro _; exact Walks.pure _
+  intro _
+  repeat' first | exact Walks.pure _ | exact Walks.failure _ | split
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.Ordinary
