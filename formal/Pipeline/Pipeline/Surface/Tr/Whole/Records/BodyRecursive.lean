@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyCollection
+import Pipeline.Surface.Tr.Whole.Records.BodyMembership
 import Pipeline.Surface.Tr.Whole.Records.BodyActionControl
 
 /-! F0019, #440. Follow the failing job across action calls, argument
@@ -24,6 +24,11 @@ inductive ChildEdge : Nat → Child → Nat → Child → Prop where
       ChildEdge (d+1) (.job c n (.value (.mk k s))) d child
   | entry {a : CollectionLiteral} (edge : CollectionLiteral.Entry c (valueBudget c n s) a child) :
       ChildEdge (d+1) (.job c n (.value (.mk a.kind s))) d child
+  | operand (form : ValueOperands.Form k) (edge : ValueOperands.Edge c
+      (ValueOperands.plan c (valueBudget c n s) k) child) :
+      ChildEdge (d+1) (.job c n (.value (.mk k s))) d child
+  | member (edge : MemberVisit.Edge c (valueBudget c n s - 1) x (MemberVisit.right c x y) child) :
+      ChildEdge (d+1) (.job c n (.value (.mk (.binary .in_ x y) s))) d child
   | returned {e : Expr} (plain : directValue e.k = true) :
       ChildEdge (d+1) (.job c (n+1) (.action e)) d (.job c n (.value e))
   | tail : ChildEdge (d+1) (.job c (n+1) (.block step (.mk xs e s))) d
@@ -45,6 +50,11 @@ inductive ChildFault : Nat → Child → Cx → Span → BodyLimits.Tag → Prop
       ChildFault (d+1) (.job c n (.value (.mk k s))) c z t
   | literal {a : CollectionLiteral} (why : CollectionLiteral.Issue c s (valueBudget c n s) a (.limit t)) :
       ChildFault (d+1) (.job c n (.value (.mk a.kind s))) c s t
+  | operand (form : ValueOperands.Form k) (why : ValueOperands.Fault c
+      (ValueOperands.plan c (valueBudget c n s) k) t) :
+      ChildFault (d+1) (.job c n (.value (.mk k s))) c s t
+  | member (why : MemberVisit.Fault c (valueBudget c n s - 1) (MemberVisit.right c x y) z t) :
+      ChildFault (d+1) (.job c n (.value (.mk (.binary .in_ x y) s))) c z t
   | conversion {c : ScanCx} {e : Expr} (nested : natNested ty = true)
       (raw : (c.wantAtRec c.unit e.sp).isNone = true)
       (read : typed c e.sp = some src) (why : Comparison 64 src ty) :
@@ -68,7 +78,9 @@ inductive Frontier (err : Problem) : Nat → Child → Prop where
       (loc : Located cx s err) (why : CollectionLiteral.Issue cx s (valueBudget cx fuel s) a .missingRecord) :
       Frontier err (i+1) (.job cx fuel (.value (.mk a.kind s)))
   | value {cx : ScanCx} {x : Expr} (more : ValueRest cx fuel x) (other : ¬ ValueBranch x.k)
-      (notLiteral : ¬ ∃ a : CollectionLiteral, x.k = a.kind) :
+      (notLiteral : ¬ ∃ a : CollectionLiteral, x.k = a.kind)
+      (notOperand : ¬ ValueOperands.Form x.k)
+      (notMember : ¬ ∃ a b, x.k = .binary .in_ a b) :
       Frontier err (i+1) (.job cx fuel (.value x))
   | action (more : ControlRest cx fuel err x) :
       Frontier err (i+1) (.job cx (fuel+1) (.action x))
@@ -115,6 +127,8 @@ theorem ChildEdge.passes (edge : ChildEdge d child k next) (ok : child.run d = .
   | control edge => exact edge.passes ok
   | branch edge => exact edge.passes ok
   | entry edge => exact edge.passes ok
+  | member edge => exact edge.passes ok
+  | operand form edge => exact edge.passes form ok
   | returned plain =>
     simp only [Child.run,BodyLimits.Failure.direct plain] at ok
     exact ok
@@ -130,6 +144,8 @@ theorem ChildEdge.state (edge : ChildEdge d child k next) : next.state = child.s
   cases edge with
   | call edge => exact edge.state
   | entry edge => exact edge.state
+  | member edge => exact edge.state
+  | operand _ edge => exact edge.state
   | branch edge => cases edge <;> rfl
   | control edge =>
     cases edge <;> try rfl
@@ -149,6 +165,8 @@ theorem ChildFault.rejects (why : ChildFault d child a s tag) : child.run d ≠ 
   | control why => exact why.rejects ok
   | branch why => exact why.rejects ok
   | literal why => exact why.rejects ok
+  | member why => exact why.rejects ok
+  | operand form why => exact why.rejects form ok
   | dispatch why => exact why.rejects ok
   | value why => exact why.rejects ok
   | conversion nested raw read why =>
@@ -268,7 +286,22 @@ private theorem nextDepth {st rs} (hc : Check.checkModel g m true = .ok st)
         exact localFault loc eq (.literal why)
       have step := ChildEdge.entry (d := d) edge
       exact .up step (go _ step.state err)
-    exact .inr ⟨_,_,.here,.value more form literal,bad⟩
+    by_cases operand : ValueOperands.Form x.k
+    · obtain ⟨k,s⟩ := x
+      change ValueOperands.Form k at operand
+      have run := (operand.run (s := s) more.clean more.room).symm.trans bad
+      rcases ValueOperands.failure run with ⟨loc,t,eq,why⟩ | ⟨_,edge,err⟩
+      · exact localFault loc eq (.operand operand why)
+      exact .up (.operand operand edge) (go _ edge.state err)
+    by_cases member : ∃ a b, x.k = .binary .in_ a b
+    · obtain ⟨k,s⟩ := x
+      change ∃ a b, k = .binary .in_ a b at member
+      obtain ⟨a,b,rfl⟩ := member
+      have run := (MemberVisit.valueRun (s := s) (x := a) (y := b) more.clean more.room).symm.trans bad
+      rcases MemberVisit.failure hc run with ⟨_,_,loc,eq,why⟩ | ⟨_,edge,err⟩
+      · exact localFault loc eq (.member why)
+      exact .up (.member edge) (go _ edge.state err)
+    exact .inr ⟨_,_,.here,.value more form literal operand member,bad⟩
   | action x =>
     cases n with
     | zero =>
