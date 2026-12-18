@@ -33,7 +33,7 @@ theorem CheckedPiece.methodArgument (hit : Arg.mk name e ∈ args) :
 theorem Replayed.methodPath (twice : Replayed c (.mk (.method x f args) s))
     (edge : ChildEdge i (.job c n (.value (.mk (.method x f args) s))) k child)
     (path : ChildPath k child j leaf) (gap : Frontier err j leaf) :
-    i = k+1 ∧ (Requirements.CallTarget c.st child ∨
+    i = k+1 ∧ (BlockTarget c.st child ∨
       ∃ y fuel, Replayed c y ∧ ChildPath k (.job c fuel (.value y)) j leaf) := by
   obtain ⟨rfl,need⟩ := MethodVisit.edgeOf edge
   refine ⟨rfl,?_⟩
@@ -52,7 +52,7 @@ theorem Replayed.methodPath (twice : Replayed c (.mk (.method x f args) s))
   | actual hit =>
     obtain ⟨_,_,_,arg,tail⟩ := hit.value path gap
     exact .inr ⟨_,_,twice.child (CheckedPiece.methodArgument arg),tail⟩
-  | body _ target => exact .inl target
+  | body _ target => exact .inl (.body target)
 
 variable {p : _root_.Surface.Path}
 
@@ -70,33 +70,31 @@ theorem CheckedPiece.specializedArgument {ts mem} (hit : Arg.mk name e ∈ args)
   exact Piece.full part.slice run good
 
 /-- Generic heads named enabled or steps_to still dispatch as
-functions or constructors. Recover the actual
-target from the second visit, or report the conflicting call slot. -/
+functions or constructors. Recover dispatch from the second visit
+without assuming either result type survived. -/
 theorem Replayed.namedPath (twice : Replayed c (.mk (.call x args) s))
     (plain : ¬ ActionPredicate.Form (.call x args))
     (edge : ChildEdge i (.job c n (.value (.mk (.call x args) s))) k child)
     (path : ChildPath k child j leaf) (gap : Frontier err j leaf) :
-    SiteLimit c s 64 .siteConflict ∨
-      (i = k+1 ∧ (Requirements.CallTarget c.st child ∨
-        ∃ y fuel, Replayed c y ∧ ChildPath k (.job c fuel (.value y)) j leaf)) := by
-  rcases twice.rootOrConflict with clash | root
-  · exact .inl clash
+    i = k+1 ∧ (BlockTarget c.st child ∨
+        ∃ y fuel, Replayed c y ∧ ChildPath k (.job c fuel (.value y)) j leaf) := by
+  have root := twice.resolution
   have route : ∃ p, i = k+1 ∧ Requirements.NamedChild c p args child ∧
       ∀ {name y}, Arg.mk name y ∈ args → Replayed c y := by
-    cases ValueRecording.namedOrPredicate root plain with
+    cases ValueRecording.resolvedName root plain with
     | ordinary enabled steps =>
       obtain ⟨lt,need⟩ := Arguments.edgeOf enabled steps edge
       exact ⟨_,lt,need,fun hit => twice.child (CheckedPiece.namedArgument enabled steps hit)⟩
     | specialized =>
-      obtain ⟨lt,need⟩ := Specialized.edgeOf root edge
+      obtain ⟨lt,need⟩ := Specialized.resolvedEdge root edge
       exact ⟨_,lt,need,fun hit => twice.child (CheckedPiece.specializedArgument hit)⟩
   obtain ⟨_,lt,step,recorded⟩ := route
-  refine .inr ⟨lt,?_⟩
+  refine ⟨lt,?_⟩
   cases step with
   | actual hit =>
     obtain ⟨_,_,_,arg,tail⟩ := hit.value path gap
     exact .inr ⟨_,_,recorded arg,tail⟩
   | value arg => exact .inr ⟨_,_,recorded arg,path⟩
-  | body _ target => exact .inl target
+  | body _ target => exact .inl (.body target)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.StatementSlot
