@@ -85,13 +85,13 @@ theorem otherDirect (selected : BodyLimits.roots st = .ok rs)
   simpa only [List.mem_append,List.mem_cons] using
     ((List.mem_append.mp mem).imp_right (fun h => Or.inr (a := u = v) h))
 
-/-- Cut the recorded sequence at an action let. Every ordinary
+/-- Cut the recorded sequence at a reserved resolution. Every ordinary
 neighbor in the same unit has a disjoint body when the selected
 visit is itself ordinary. -/
-theorem directNeighbors {i pre p ann e s xs tail loc sp recv args}
+theorem directNeighbors {i sp}
     (selected : BodyLimits.roots st = .ok rs)
-    (atQ : At w i q) (site : Calls.CallSite e sp recv args)
-    (body : q.item.body = .mk (pre ++ .let_ p ann e s :: xs) tail loc) :
+    (atQ : At w i q)
+    (paid : AtLeast (resolution sp) (bodySites q.item) 1) :
     ∃ v, w.visits[i]? = some v ∧ blockAt v = some q ∧
       w.visits = w.visits.take i ++ v :: w.visits.drop (i+1) ∧
       (Slots.generated v.job = false → ∀ u ∈ w.visits.take i ++ w.visits.drop (i+1),
@@ -102,6 +102,6 @@ theorem directNeighbors {i pre p ann e s xs tail loc sp recv args}
   have cut := (List.take_append_drop i w.visits).symm
   rw [List.drop_eq_getElem_cons lt,eq] at cut
   exact ⟨v,pos,hit,cut,fun direct _ =>
-    otherDirect selected cut hit direct (reservedBody site body)⟩
+    otherDirect selected cut hit direct paid⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Sites

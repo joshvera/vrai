@@ -49,17 +49,17 @@ def Other (u : Nat) (sp : Span) (v : Visit) :=
   Slots.generated v.job = false → home v.job = u →
     AtMost (resolution sp) (bodySites v.job.item) 0
 
-theorem through {i q pre pat ann e pos xs tail loc recv args}
+theorem through {i q}
     (selected : BodyLimits.roots st = .ok rs) (p : Phases w)
-    (atQ : At w i q) (site : Calls.CallSite e sp recv args)
-    (body : q.item.body = .mk (pre ++ .let_ pat ann e pos :: xs) tail loc)
+    (atQ : At w i q)
+    (paid : AtLeast (resolution sp) (bodySites q.item) 1)
     (h : Surrounds p P) (start : P (BodyEntry.recordingStart st))
     (chosen : ∀ v, w.visits[i]? = some v → blockAt v = some q →
       Line st v → Completed v → P v.before → P v.after)
     (others : ∀ a v, w.visits[i]? = some a → blockAt a = some q →
       v ∈ w.visits → Line st v → Completed v → Other (home a.job) sp v → P v.before → P v.after) :
     P st := by
-  obtain ⟨a,pos,hit,cut,other⟩ := neighbors selected p atQ site body
+  obtain ⟨a,pos,hit,cut,other⟩ := neighbors selected p atQ paid
   refine h.run (by rwa [recordingStartOfStable (w := w) (resolvedInputStability w)]) ?_
   intro v mem
   have row := lines p (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem
@@ -96,7 +96,7 @@ theorem writer {i q pre pat ann e pos xs tail loc recv args u k}
   let miss := fun a : St => a.resAt.get? (u,sp.lo,sp.hi) ≠ some (.fn k)
   have h : Surrounds p miss := ⟨fun _ _ => id,
     fun l r => absent (.setup ⟨l,r⟩),fun l r => absent (.model ⟨l,r⟩),fun _ _ => id⟩
-  apply through selected p atQ site body h _ _ _ hit
+  apply through selected p atQ (reservedBody site body) h _ _ _ hit
   · simp [miss,BodyEntry.recordingStart]
   · intro v pos _ _ _ l r
     exact absent (.selected pos ⟨l,r⟩)

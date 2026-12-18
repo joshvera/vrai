@@ -150,16 +150,16 @@ theorem queuedSource (p : Phases w)
 
 /-- In both scheduling modes any other direct visit is disjoint.
 An instance visit can reuse the same syntax in its own table. -/
-theorem neighbors {i q pre pat ann e s xs tail loc sp recv args}
+theorem neighbors {i q sp}
     (selected : BodyLimits.roots st = .ok rs) (p : Phases w)
-    (atQ : At w i q) (site : Calls.CallSite e sp recv args)
-    (body : q.item.body = .mk (pre ++ .let_ pat ann e s :: xs) tail loc) :
+    (atQ : At w i q)
+    (paid : AtLeast (resolution sp) (bodySites q.item) 1) :
     ∃ v, w.visits[i]? = some v ∧ blockAt v = some q ∧
       w.visits = w.visits.take i ++ v :: w.visits.drop (i+1) ∧
       ∀ u ∈ w.visits.take i ++ w.visits.drop (i+1),
         Slots.generated u.job = false → home u.job = home v.job →
         AtMost (resolution sp) (bodySites u.job.item) 0 := by
-  obtain ⟨v,pos,hit,cut,ordinary⟩ := directNeighbors selected atQ site body
+  obtain ⟨v,pos,hit,cut,ordinary⟩ := directNeighbors selected atQ paid
   refine ⟨v,pos,hit,cut,?_⟩
   cases gen : Slots.generated v.job with
   | false => exact ordinary gen
@@ -169,7 +169,7 @@ theorem neighbors {i q pre pat ann e s xs tail loc sp recv args}
     have row := lines p (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem
     rw [← (row.block _ hit).2.1] at src
     intro u other plain unit
-    apply instanceNeighbor selected (reservedBody site body) src _ plain unit (w := w)
+    apply instanceNeighbor selected paid src _ plain unit (w := w)
     rw [cut]
     exact List.mem_append.mpr ((List.mem_append.mp other).imp_right fun h => .tail _ h)
 

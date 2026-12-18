@@ -977,6 +977,56 @@ structure LetLookups (rs : RequestRoots st) : Prop where
     Calls.MaySkip d z w e → ¬ Calls.Veto e → (¬ ∃ ps t, u.callables.get? k = some (.fn ps t)) →
     ∃ ps t, c.st.callables.get? k = some (.fn ps t)
 
+/-- Isolate the selected visit by its reserved resolution slot. The
+local proof handles writes in that visit, including its nested checks. -/
+theorem Sites.noOrdinary {g model} {history : History g model st} {i q unitId sp k}
+    (selected : BodyLimits.roots st = .ok rs) (ph : Phases history)
+    (atQ : At history i q) (action : q.sig.action = true) (unit : q.start.cur = unitId)
+    (paid : Sites.AtLeast (Sites.resolution sp) (Slots.bodySites q.item) 1)
+    (outside : ∀ item ∈ st.units[unitId]!.file.items,
+      Sites.Outside (Sites.resolution sp) q.item item)
+    (absent : ∀ {mode finish},
+      Ordinary.State ⟨⟨unitId,sp,k,true⟩,mode,false⟩ q.start →
+      (checkBlock q.sig q.item).run q.start = .ok ((),finish) →
+      Ordinary.Address.stored ⟨unitId,sp,k,true⟩ finish) :
+    st.resAt.get? (unitId,sp.lo,sp.hi) ≠ some (.fn k) := by
+  let r : Ordinary.Address := ⟨unitId,sp,k,true⟩
+  have kind := (declarationPreservation selected atQ).kind
+  rw [ite_eq_left action] at kind
+  have input : Ordinary.Rest r (BodyEntry.recordingStart st) := by
+    have src := history.input
+    rw [recordingStartOfStable (w := history) (resolvedInputStability history)] at src
+    apply Ordinary.start (k := Ordinary.quiet r) src
+    intro j _ x mem
+    apply Ordinary.itemOK kind
+    intro on
+    have same : j = unitId := on.2.1
+    subst j
+    exact outside x mem
+  have steps : Sites.Surrounds ph (Ordinary.Rest r) := by
+    refine ⟨?_,fun h => (Ordinary.Safe.declarations (Ordinary.quiet r) h ph.setup).1,
+      fun h => (Ordinary.Safe.model (Ordinary.quiet r) h ph.model).1,?_⟩
+    all_goals intro _ _ h; exact h.plain rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  have last : Ordinary.Rest r st := by
+    refine Sites.through selected ph atQ paid steps input ?_ ?_
+    · intro v _ hit _ done before
+      apply Ordinary.transfer before done
+      intro q' block entry finish run
+      cases Option.some.inj (block.symm.trans hit)
+      apply Ordinary.selectedBlock (q := q) entry run
+      exact absent entry run
+    · intro a v pos atA _ line done other before
+      have eq := ((Log.visitLog (history.completed a (List.mem_of_getElem? pos))).block _ atA).1
+      rw [← eq,unit] at other
+      apply Ordinary.transfer before done
+      intro q' hit entry finish run
+      apply (Ordinary.Safe.checkedBlock (q := q') _ entry run).1
+      apply Ordinary.child.block (d := checkDepth)
+      intro live
+      exact other.apart done line hit
+        ((congrArg Slots.Mode.owner entry.mode).trans live.2.2) (entry.cur.trans live.2.1)
+  exact last.stored rfl
+
 /-- An omitted dispatch cannot inherit a function through the ordinary
 table. Watch the key from resolution through both drains, including
 declarations reached while the caller records under an instance. -/
@@ -993,47 +1043,15 @@ theorem StmtReached.noInherited {sp recv args k}
   obtain ⟨i,placed⟩ := here.placed history selected site
   have copy := placed
   obtain ⟨q,pre,loc,start,atQ,action,unit,_,body,_,_,outside,_⟩ := copy
-  let r : Ordinary.Address := ⟨c.unit,sp,k,true⟩
-  have kind := (declarationPreservation selected atQ).kind
-  rw [ite_eq_left action] at kind
-  have input : Ordinary.Rest r (BodyEntry.recordingStart st) := by
-    have src := history.input
-    rw [recordingStartOfStable (w := history) (resolvedInputStability history)] at src
-    apply Ordinary.start (k := Ordinary.quiet r) src
-    intro j _ x mem
-    apply Ordinary.itemOK kind
-    intro on
-    have same : j = c.unit := on.2.1
-    subst j
-    exact outside x mem
-  have steps : Sites.Surrounds ph (Ordinary.Rest r) := by
-    refine ⟨?_,fun h => (Ordinary.Safe.declarations (Ordinary.quiet r) h ph.setup).1,
-      fun h => (Ordinary.Safe.model (Ordinary.quiet r) h ph.model).1,?_⟩
-    all_goals intro _ _ h; exact h.plain rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  have last : Ordinary.Rest r st := by
-    refine Sites.through selected ph atQ site body steps input ?_ ?_
-    · intro v _ hit _ done before
-      apply Ordinary.transfer before done
-      intro q' block entry finish run
-      cases Option.some.inj (block.symm.trans hit)
-      apply Ordinary.selectedBlock (q := q) entry run
-      intro watch target
-      have write := here.localWrite selected plain probe site skip allowed placed atQ run
-        ⟨entry.stored watch,target⟩
-      exact write.excluded entry.toTables
-    · intro a v pos atA _ line done other before
-      have eq := ((Log.visitLog (history.completed a (List.mem_of_getElem? pos))).block _ atA).1
-      rw [← eq,unit] at other
-      apply Ordinary.transfer before done
-      intro q' hit entry finish run
-      apply (Ordinary.Safe.checkedBlock (q := q') _ entry run).1
-      apply Ordinary.child.block (d := checkDepth)
-      intro live
-      exact other.apart done line hit
-        ((congrArg Slots.Mode.owner entry.mode).trans live.2.2) (entry.cur.trans live.2.1)
+  have absent : st.resAt.get? (c.unit,sp.lo,sp.hi) ≠ some (.fn k) := by
+    refine Sites.noOrdinary selected ph atQ action unit (Sites.reservedBody site body) outside ?_
+    intro mode finish entry run watch target
+    have write := here.localWrite selected plain probe site skip allowed placed atQ run
+      ⟨entry.stored watch,target⟩
+    exact write.excluded entry.toTables
   have hit := found.2
   rw [here.finalState] at hit
-  exact last.stored rfl hit
+  exact absent hit
 
 /-- Discharge dispatch lookup at every reached let in the selected run. -/
 theorem letLookups (selected : BodyLimits.roots st = .ok rs) : LetLookups rs := by
