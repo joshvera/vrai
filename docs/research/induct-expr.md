@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 107
+# F0019 expression induction, #440 checkpoint 108
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,16 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 108, completed jobs
+
+`Ordinary.visit` follows the successful job through unit and
+substitution changes, key resolution and callable dispatch. A missing
+signature returns with both observations intact. A signature leads to
+the real owner check and the marked block returned by `blockAt`.
+Parameter binding, restoring the checker environment and clearing the
+recording mode preserve the observations. The owner and block runs
+still need local interval proofs. There are 21 open obligations.
 
 ### Checkpoint 107, ordinary observations over both drains
 

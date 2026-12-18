@@ -1138,6 +1138,101 @@ theorem scheduled {g m} {w : History g m st} (p : Phases w)
   · intro v mem done support idx
     exact ⟨Registry.Safe.job v.job idx done,job v mem done idx support⟩
 
+private theorem keyState {job : Job} {key : String}
+    (run : job.key.run b = .ok (key,z)) : z = b := by
+  cases job with
+  | instanceOf => cases run; rfl
+  | ordinary u hdr =>
+    obtain ⟨o,i,f⟩ := hdr
+    cases o <;> cases i <;>
+      simp only [Job.key,Check.callableKey,Check.q,Check.unit,StateT.run_bind,
+        StateT.run_get,StateT.run_pure,pure_bind] at run
+    all_goals try solve | cases run; rfl
+    obtain ⟨⟨_,_⟩,read,last⟩ := bindResult run
+    cases last
+    exact qualifyState read
+
+private theorem locally {v : Visit} (done : Completed v) :
+    ∃ t, v.job.definition.run (v.job.localState v.before) = .ok ((),t) ∧
+      ordinaryPair j sp v.after = ordinaryPair j sp t := by
+  obtain ⟨job,s,t⟩ := v
+  cases job with
+  | ordinary u hdr =>
+    obtain ⟨o,i,f⟩ := hdr
+    obtain ⟨z,ok,rfl⟩ := Pass.inUnitEffect (i := u) (f := Check.defineCallable o i f)
+      (s := s) (t := t) (a := ()) done
+    exact ⟨z,ok,rfl⟩
+  | instanceOf mb =>
+    obtain ⟨z,eq,rfl⟩ := Pass.inUnitEffect (i := mb.unit)
+      (f := Check.withSubst mb.subst (Check.defineMono mb)) (s := s) (t := t) (a := ()) done
+    simp only [Check.withSubst,StateT.run_bind,StateT.run_get,StateT.run_modify,pure_bind,
+      StateT.run_pure] at eq
+    obtain ⟨⟨_,y⟩,good,last⟩ := bindResult eq
+    cases last
+    exact ⟨y,Pass.uncatch good (fun _ => ⟨_,rfl⟩),rfl⟩
+
+/-- A job without a callable signature returns immediately. Otherwise
+only owner resolution and the actual marked block can change a slot. -/
+theorem visit {v : Visit} (done : Completed v)
+    (owner : ∀ {key sig o y},
+      lookup v = .ok (key,some sig,v.job.localState v.before) →
+      v.job.owner.run (v.job.localState v.before) = .ok (o,y) →
+      CommittedInterval (policy j sp) (v.job.localState v.before) y)
+    (block : ∀ q, blockAt v = some q → ∀ {t},
+      (checkBlock q.sig q.item).run q.start = .ok ((),t) →
+      CommittedInterval (policy j sp) q.start t) :
+    CommittedInterval (policy j sp) v.before v.after := by
+  refine .checked (f := v.job.check) (y := ()) done ?_
+  intro x t same
+  rw [show v.job.check.run v.before = .ok ((),v.after) from done] at same
+  cases same
+  obtain ⟨z,run,out⟩ := locally (j := j) (sp := sp) done
+  rw [out,show ordinaryPair j sp v.before = ordinaryPair j sp (v.job.localState v.before)
+    from by cases v.job <;> rfl]
+  rw [dispatch_eq,dispatch] at run
+  obtain ⟨key,b,read,callRun⟩ := bindRun run
+  cases keyState read
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at callRun
+  dsimp only at callRun
+  let s := v.job.localState v.before
+  have atKey : lookup v = .ok (key,signature (s.callables.get? key),s) := by
+    rw [lookup,read,okBind]; rfl
+  cases hs : signature (s.callables.get? key) with
+  | none =>
+    rw [hs] at callRun
+    cases callRun
+    rfl
+  | some sig =>
+    rw [hs] at callRun atKey
+    unfold call at callRun
+    obtain ⟨o,y,resolve,h₁⟩ := bindRun callRun
+    obtain ⟨args,u,pars,h₂⟩ := bindRun h₁
+    cases parametersUnchanged pars
+    let q : BodyHistory.Block := ⟨key,v.job.item,sig,{v.job.mark key y with selfTy? := o,body := args}⟩
+    have hit : blockAt v = some q := by
+      rw [blockAt,atKey]
+      change (enter v.job key sig (v.job.localState v.before)).toOption = _
+      simp only [enter,resolve,okBind,pars]; rfl
+    rw [StateT.run_bind,StateT.run_modify,pure_bind] at h₂
+    obtain ⟨⟨⟩,a,inside,clear⟩ := bindRun h₂
+    simp only [Check.withSelfTy,StateT.run_bind,StateT.run_get,StateT.run_modify,
+      pure_bind,StateT.run_pure] at inside
+    obtain ⟨⟨_,b'⟩,called,reset⟩ := bindResult inside
+    cases reset
+    have nested := Pass.uncatch called (fun _ => ⟨_,rfl⟩)
+    simp only [Check.withBody,StateT.run_bind,StateT.run_get,StateT.run_modify,
+      pure_bind,StateT.run_pure] at nested
+    obtain ⟨⟨_,d⟩,ran,reset⟩ := bindResult nested
+    cases reset
+    have actual := Pass.uncatch ran (fun _ => ⟨_,rfl⟩)
+    have before := keep (owner atKey resolve)
+    have checked := keep (block q hit actual)
+    have start : ordinaryPair j sp q.start = ordinaryPair j sp y := by
+      simp only [q]; cases v.job <;> rfl
+    have finish : ordinaryPair j sp z = ordinaryPair j sp d := by
+      cases h : v.job <;> rw [h] at clear <;> cases clear <;> rfl
+    exact finish.trans (checked.trans (start.trans before))
+
 end Ordinary
 
 /-- A frame for either observed table suffices at the omitted source.
