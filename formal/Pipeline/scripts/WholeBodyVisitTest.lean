@@ -650,6 +650,18 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
     let .ok (_,checked) := declared (if fromModel then none else some x)
         (if fromModel then [.const k x ⟨50,60⟩] else [])
       | throw <| IO.userError "forward constant reference did not check"
+    let .ok (_,ready) := ConstantRows.headers.run (BodyEntry.recordingStart checked)
+      | throw <| IO.userError "constant headers failed"
+    unless ready.constOrder == checked.constOrder do
+      throw <| IO.userError "header resolution reordered the constant checks"
+    let .ok ([],done) := Check.defineConsts.run ready
+      | throw <| IO.userError "constant definitions failed"
+    unless (done.tyAt.get? (0,40,41)).isSome && (done.tyAt.get? (0,2,3)).isSome do
+      throw <| IO.userError "missing assignment recording after header resolution"
+    let .ok ([],partialRun) := Check.defineConsts.run {ready with constOrder := ["K"]}
+      | throw <| IO.userError "single constant control failed"
+    unless (partialRun.tyAt.get? (0,40,41)).isSome && (partialRun.tyAt.get? (0,2,3)).isNone do
+      throw <| IO.userError "dropping N did not isolate its assignment recording"
     let some row := checked.consts.get? "K"
       | throw <| IO.userError "referenced constant is missing"
     unless checked.constOrder.contains "K" && checked.constOrder.contains "N" do
@@ -2141,7 +2153,8 @@ end Bindings
     ``BodyHistory.Pass.ResFrame.specialized, ``BodyHistory.Pass.ResFrame.note,
     ``BodyHistory.Pass.ResFrame.Wrote.later, ``BodyHistory.callableInterval,
     ``MatchSlot.actionAfter, ``MatchSlot.valueAfter, ``expressionInterval,
-    ``ConstantRows.schedule, ``ConstantRows.install, ``ConstantRows.declared, ``ConstantRows.checked, ``ConstantRows.value,
+    ``ConstantRows.schedule, ``ConstantRows.install, ``ConstantRows.declared,
+    ``ConstantRows.scheduled, ``ConstantRows.definition, ``ConstantRows.assignment, ``ConstantRows.checked, ``ConstantRows.value,
     ``BodyHistory.Pass.installConstants,
     ``BodyHistory.Slots.Outside.plain, ``BodyHistory.Slots.Vacant.same,
     ``BodyHistory.Slots.Vacant.note, ``BodyHistory.Slots.preserveWhen,
