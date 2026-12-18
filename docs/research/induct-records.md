@@ -2555,6 +2555,16 @@ observation over the real recording interval. The expression lane's
 frame proof still needs to be connected here. The frozen statement
 and checker judgments are unchanged.
 
+## Checkpoint 230
+
+The same interval proof covers enclosing expressions via
+`Visit.convertible`. Under the ordinary frame, `Visit.conversionRead`
+gives the conversion callback the actual recorded source and its
+eligibility. A field returning a nominal value cannot take that path.
+A component with a destination now supplies its source without a
+caller lookup. The source predicate still allows a Nat rewrite and
+does not assert that the recorded destination matches this visit.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

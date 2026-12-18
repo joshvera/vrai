@@ -55,6 +55,26 @@ open BodyExpr.Registry BodyHistory.Slots
 /-- Both ordinary observations must have changed by the end of the
 second queue drain. The same history supplies the signature, formula
 and direct-body separation needed for the expression frame proof. -/
+private theorem changedSlots {g model}
+    (selected : BodyLimits.roots st = .ok rs)
+    (overlap : FormulaOverlap st c.key c.unit s)
+    (want : st.wantAt.get? (c.unit,s.lo,s.hi) ≠ none)
+    (typed : st.tyAt.get? (c.unit,s.lo,s.hi) ≠ none)
+    {h : BodyHistory.History g model st} (ph : BodyHistory.Phases h) :
+    let k := quiet ⟨c.unit,none,s,none,none⟩
+    let a := (c.unit,s.lo,s.hi)
+    SignatureSupport k st ∧ RegisteredBodySupport k st ∧ DirectWritesApart k h ∧
+      ph.drained.tyAt.get? a ≠ h.source.tyAt.get? a ∧
+      ph.drained.wantAt.get? a ≠ h.source.wantAt.get? a := by
+  have inj := BodyLimits.roots_spanInjective selected
+  have uniq := BodyHistory.Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+  refine ⟨overlap.signatureSupport inj rfl rfl,overlap.registeredBodySupport inj rfl rfl,
+    overlap.directWritesApart ph uniq rfl rfl,?_⟩
+  rw [h.output] at typed want
+  rw [← ph.finished,BodyHistory.recordingStartOfStable (w := h)
+    (BodyHistory.resolvedInputStability h)]
+  simpa [BodyEntry.recordingStart] using And.intro typed want
+
 theorem Visit.structInterval {p args gs base g model}
     (here : Visit rs (d+1) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs)
@@ -68,14 +88,7 @@ theorem Visit.structInterval {p args gs base g model}
       ph.drained.wantAt.get? a ≠ h.source.wantAt.get? a := by
   obtain ⟨overlap,_,want,typed⟩ := here.structConversion selected scan hit
   rw [here.finalState] at overlap want typed
-  have inj := BodyLimits.roots_spanInjective selected
-  have uniq := BodyHistory.Pass.unique (BodyLimits.roots_distinctDeclarations selected)
-  refine ⟨overlap.signatureSupport inj rfl rfl,overlap.registeredBodySupport inj rfl rfl,
-    overlap.directWritesApart ph uniq rfl rfl,?_⟩
-  rw [h.output] at typed want
-  rw [← ph.finished,BodyHistory.recordingStartOfStable (w := h)
-    (BodyHistory.resolvedInputStability h)]
-  simpa [BodyEntry.recordingStart] using And.intro typed want
+  exact changedSlots selected overlap want typed ph
 
 /-- The expression lane's ordinary frame, specialized to either of
 the two observations. The caller need only preserve one table on
@@ -91,6 +104,37 @@ def StructFrames (st : St) : Prop :=
   OrdinarySlotFrame st (fun z u sp => z.tyAt.get? (u,sp.lo,sp.hi)) ∨
   OrdinarySlotFrame st (fun z u sp => z.wantAt.get? (u,sp.lo,sp.hi))
 
+/-- At an enclosing visit the effective source of a recorded
+conversion is eligible, even when the lookups use different tables. -/
+theorem Visit.convertible {t}
+    (here : Visit rs d b e w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
+    (frames : StructFrames st) (hit : c.wantAtRec c.unit e.sp ≠ none)
+    (read : c.checkTy e.sp = .ok t) : ConversionSource t := by
+  apply Classical.byContradiction
+  intro no
+  obtain ⟨specific,_,ordinary,want⟩ :=
+    here.conversionSources.crossed here.site read no hit
+  have overlap := here.typeOverlap selected kind specific ordinary
+  rw [here.finalState] at overlap want ordinary
+  obtain ⟨_,_,hc⟩ := here.checked
+  obtain ⟨h⟩ := BodyHistory.checkedHistory hc
+  obtain ⟨ph⟩ := BodyHistory.phases h
+  obtain ⟨src,calls,direct,typed,wanted⟩ := changedSlots selected overlap want ordinary ph
+  rcases frames with types | destinations
+  · exact typed (types ph _ _ src calls direct)
+  · exact wanted (destinations ph _ _ src calls direct)
+
+theorem Visit.conversionRead
+    (here : Visit rs d b e w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (hit : c.wantAtRec c.unit e.sp ≠ none) (kind : Enclosing e.k) :
+    ∃ t, c.checkTy e.sp = .ok t ∧ ConversionSource t := by
+  obtain ⟨t,stored,_⟩ := BodyStmt.TypeWrite.agreement here.effective here.frame.recording
+    (here.survives selected kind)
+  have read : c.checkTy e.sp = .ok t := by rw [Cx.checkTy,stored]; rfl
+  exact ⟨t,read,here.convertible selected kind frames hit read⟩
+
 theorem Visit.structPlain {p args gs base}
     (here : Visit rs (d+1) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs)
@@ -98,13 +142,8 @@ theorem Visit.structPlain {p args gs base}
     (frames : StructFrames st) : c.wantAtRec c.unit s = none := by
   apply Classical.byContradiction
   intro hit
-  obtain ⟨_,_,hc⟩ := here.checked
-  obtain ⟨h⟩ := BodyHistory.checkedHistory hc
-  obtain ⟨ph⟩ := BodyHistory.phases h
-  obtain ⟨src,calls,direct,typed,wanted⟩ := here.structInterval selected scan hit ph
-  rcases frames with types | destinations
-  · exact typed (types ph _ _ src calls direct)
-  · exact wanted (destinations ph _ _ src calls direct)
+  obtain ⟨_,ty⟩ := here.scannedOwner selected scan
+  exact nominalSource (here.convertible selected trivial frames hit (here.readDef selected trivial ty))
 
 /-- A single ordinary frame suffices for records and variants.
 The checker supplies the owner, field order, spread and conversion
@@ -134,6 +173,7 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
     Visit rs (d+1) b e w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value e) → c.wantAtRec c.unit e.sp ≠ none →
     (¬ ∃ p args gs base, e.k = .struct p args gs base) →
+    (Enclosing e.k → ∃ t, c.checkTy e.sp = .ok t ∧ ConversionSource t) →
     SmallerValues rs Φ Γ c d → BodyExpr.Ready n Φ Γ c e τ
   other : ∀ {Γ c d b e w r m v z f τ depth n},
     Visit rs (d+1) b e w r m v z f Γ c τ → n ≤ f →
@@ -173,7 +213,8 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
   · obtain ⟨path,args,gs,base,rfl⟩ := record
     exact visit.scannedStruct selected laws.frames room test go
   by_cases plain : c.wantAtRec c.unit sp = none
-  case neg => exact laws.meet visit room test plain record go
+  case neg =>
+    exact laws.meet visit room test plain record (visit.conversionRead selected laws.frames plain) go
   cases kind <;> try exact laws.other visit room test plain trivial go
   case guardedMatch => exact False.elim (guard ⟨_,_,rfl⟩)
   case bool => exact scannedBool visit test plain

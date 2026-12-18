@@ -1908,6 +1908,27 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ :=
   laws.translate roots here fits scan
 
+-- A nominal field cannot acquire a conversion from the ordinary
+-- table when its intrinsic type comes from the instance table.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e field s w raw mid result after fuel Γ c τ id}
+    (here : Visit rs d b (.mk (.field e field) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (ty : raw.ty = .def_ id) : c.wantAtRec c.unit s = none := by
+  apply Classical.byContradiction
+  intro hit
+  exact nominalSource (here.convertible roots trivial frames hit (here.readDef roots trivial ty))
+
+-- A component may have a conversion. Recover its actual source
+-- without assuming that its type or destination is nominal.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e i atSpan s w raw mid result after fuel Γ c τ}
+    (here : Visit rs d b (.mk (.component e i atSpan) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (hit : c.wantAtRec c.unit s ≠ none) :
+    ∃ t, c.checkTy s = .ok t ∧ ConversionSource t :=
+  here.conversionRead roots frames hit trivial
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3733,6 +3754,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.scannedOwner, ``Visit.structConversion,
     ``Visit.structInterval,
     ``Visit.structPlain, ``Visit.scannedStruct,
+    ``Visit.convertible, ``Visit.conversionRead,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
