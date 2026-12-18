@@ -1208,6 +1208,32 @@ example {b a m mid : Check.St} {d depth k id : Nat} {c : Cx}
   obtain ⟨v,t,eq,plain⟩ := bits x y (List.mem_of_find?_eq_some site.found)
   exact False.elim (pending v t eq plain (congrArg Check.Field.ty (site.sameDeclaration names)))
 
+-- For a generic update, the inferred key is in the final table.
+-- An explicit hit needs publication only at the actual cache read.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {τ : TypedTLA.Ty}
+    {d fuel : Nat} {raw result : Check.V} {p args s w gs spread id name fs}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+2) b (.mk (.struct p args gs (some spread)) s)
+      w raw mid result after fuel Γ c τ)
+    (named : ¬ SelfHead p)
+    (inferred : ∀ {key tys}, GenericHead b p key →
+      c.st.monoOrigin.get? id = some (key,tys) → FieldOrigin c.st id)
+    (cached : ∀ {key tys m}, GenericHead b p key →
+      (args.mapM (Check.tyAt (d-1))).run b = .ok (tys,m) →
+      m.monoTypes.lookup (key,tys) = some (.def_ id) → FieldOrigin m id)
+    (tag : raw.ty = .def_ id) (row : c.st.types[id]? = some ⟨name,.struct fs⟩) :
+    (fs.map (·.name)).Nodup := by
+  refine here.updateNames selected tag row ?_
+  intro reuse _
+  cases reuse with
+  | owner path _ => exact (named path).elim
+  | inferred head _ want source =>
+    obtain ⟨_,origin⟩ := here.expectedOrigin selected want source
+    exact inferred head origin
+  | cached head _ _ lower hit later =>
+    exact (cached head lower hit).later later
+
 -- An impl can use Self for an ordinary owner. Other cache entries
 -- are immaterial when its index has an ordinary registration.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -1238,7 +1264,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   intro reuse _
   cases reuse with
   | owner _ self => simp [outside] at self
-  | inferred generic _ _ _ | cached generic _ _ _ _ => simp [GenericHead,ordinary] at generic
+  | inferred generic _ _ _ | cached generic _ _ _ _ _ => simp [GenericHead,ordinary] at generic
 
 -- Interleaved local shorthands and overrides, including nested Nat,
 -- need no earlier publication evidence for an ordinary scoped head.
@@ -1947,6 +1973,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``updateOwner, ``updateSource, ``Visit.updateNames,
     ``Visit.ordinaryUpdateInputs,
     ``Visit.registeredNames,
+    ``Visit.expectedOrigin, ``cachedGenericState,
     ``mappedFields, ``recordLayout, ``RowChecks.tables, ``RowFinish.tables,
     ``Visit.readDef, ``Visit.structLayout,
     ``contextOf, ``structBudget,

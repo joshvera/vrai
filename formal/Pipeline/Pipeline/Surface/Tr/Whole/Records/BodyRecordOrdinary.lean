@@ -359,30 +359,55 @@ theorem updateOwner {d p args gs base w sp v id}
       · obtain ⟨_,eq⟩ := chose rest; contradiction
   · obtain ⟨_,eq⟩ := chose rest; contradiction
 
+/-- A cache hit returns the state reached by lowering the arguments,
+even if that traversal itself allocated the requested instance. -/
+theorem cachedGenericState {d key args sp item unit id tys a m}
+    (found : b.genericStructs.get? key = some (item,unit))
+    (inst : (Check.instGenericAt (d+2) key args sp).run b = .ok (.def_ id,a))
+    (lower : (args.mapM (Check.tyAt (d+1))).run b = .ok (tys,m))
+    (hit : m.monoTypes.lookup (key,tys) = some (.def_ id)) : m = a := by
+  rw [Check.instGenericAt.eq_def] at inst
+  dsimp only at inst
+  obtain ⟨_,_,get,rest⟩ := bindRun inst
+  cases get
+  simp only [found,pure_bind] at rest
+  split at rest
+  · contradiction
+  obtain ⟨_,_,checked,last⟩ := bindRun rest
+  rw [lower] at checked
+  cases checked
+  rw [Check.instTysAt.eq_def] at last
+  dsimp only at last
+  obtain ⟨_,_,read,done⟩ := bindRun last
+  cases read
+  simp only [hit] at done
+  cases done
+  rfl
+
 /-- These branches reuse an existing type. In the explicit case
 the hit is at the cache reached after lowering the written arguments. -/
 inductive ReusedRow (d : Nat) (b : St) (p : _root_.Surface.Path)
-    (args : List TypeExpr) (w : Option Check.Ty) (id : Nat) : Prop where
+    (args : List TypeExpr) (w : Option Check.Ty) (id : Nat) (z : St) : Prop where
   | owner (path : SelfHead p) (self : b.body.owner = some (.def_ id))
   | inferred {key} (generic : GenericHead b p key)
       (implicitArgs : args.isEmpty = true) (want : w = some (.def_ id))
       (origin : (b.monoOrigin.get? id).map Prod.fst = some key)
-  | cached {key a m tys} (generic : GenericHead b p key)
+  | cached {key m tys} (generic : GenericHead b p key)
       (explicitArgs : args.isEmpty = false)
-      (inst : (Check.instGenericAt d key args p.span).run b = .ok (.def_ id,a))
+      (inst : (Check.instGenericAt d key args p.span).run b = .ok (.def_ id,m))
       (lower : (args.mapM (Check.tyAt (d-1))).run b = .ok (tys,m))
-      (hit : m.monoTypes.lookup (key,tys) = some (.def_ id))
+      (hit : m.monoTypes.lookup (key,tys) = some (.def_ id)) (later : Tables m z)
 
 theorem updateSource {d p args gs base w sp v id}
     (run : (Check.structExprAt (d+1) p args gs (some base) w sp).run b = .ok (v,z))
     (tag : v.ty = .def_ id) :
     (∃ key, b.names.get? key = some (.def_ id)) ∨ FieldOrigin z id ∨
-      ReusedRow d b p args w id := by
+      ReusedRow d b p args w id z := by
   rcases updateOwner run tag with self | named | ⟨key,generic,explicit | ⟨empty,want,origin⟩⟩
   · exact .inr (.inr (.owner self.1 self.2))
   · exact .inl named
   · right
-    by_cases old : ReusedRow d b p args w id
+    by_cases old : ReusedRow d b p args w id z
     · exact .inr old
     obtain ⟨written,a,inst,later⟩ := explicit
     have registered : b.genericStructs.contains key = true := by
@@ -411,7 +436,8 @@ theorem updateSource {d p args gs base w sp v id}
       | succ d =>
         refine .inl ((instGenericOrigin found inst ?_).later later)
         intro tys m lower hit
-        exact (old (.cached generic written inst lower hit)).elim
+        cases cachedGenericState found inst lower hit
+        exact (old (.cached generic written inst lower hit later)).elim
   · exact .inr (.inr (.inferred generic empty want origin))
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

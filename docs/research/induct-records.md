@@ -1546,6 +1546,19 @@ the final declaration row. An update referring to its owner as
 `Self` now needs no publication premise when that owner is registered
 under an ordinary name. The remaining reused rows have no such name.
 
+## Checkpoint 92
+
+`Visit.expectedOrigin` uses the checked expected type to bound the
+index before the expression runs. The inferred generic key survives
+to the final table with its actual lowered type arguments.
+
+## Checkpoint 93
+
+`cachedGenericState` proves that an explicit cache hit returns the
+state reached by lowering the arguments. `ReusedRow.cached` now
+retains the extension from that state to the end of the check.
+Publication at the cache read therefore suffices for the final row.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

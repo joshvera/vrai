@@ -495,6 +495,28 @@ theorem scannedStruct
   | variant start ctor ctors rows complete note =>
     exact inputs.variant rfl rfl start ctor ctors rows complete unique note
 
+/-- An inferred specialization has the same origin at the end of the
+checked history. The expected type at the visit supplies the bound
+for the row before any part of the expression runs. -/
+theorem Visit.expectedOrigin {key}
+    (here : Visit rs d b e w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (want : w = some (.def_ id))
+    (source : (b.monoOrigin.get? id).map Prod.fst = some key) :
+    ∃ tys, c.st.monoOrigin.get? id = some (key,tys) := by
+  have expected := (here.path.index selected).2
+  rw [want] at expected
+  have bounded : id < b.types.size := by
+    have valid : BodyHistory.Index.Nominal (BodyHistory.Index.extent b) (.def_ id) :=
+      BodyHistory.Index.Good.unsome expected
+    cases valid with
+    | single lt => exact lt
+    | scalar bad => contradiction
+  have before := ((BodyHistory.Pass.step (d+2)).exprAt _ _).tables here.effective
+  rw [(before.trans (here.following selected).toTables).origin _ bounded]
+  obtain ⟨⟨name,tys⟩,hit,rfl⟩ := Option.map_eq_some_iff.mp source
+  exact ⟨tys,hit⟩
+
 /-- An ordinary registration certifies the final row independently
 of how this expression referred to it, including through Self. -/
 theorem Visit.registeredNames {name key}
@@ -516,7 +538,7 @@ theorem Visit.updateNames {spread : SExpr} {name}
       w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs) (tag : raw.ty = .def_ id)
     (row : c.st.types[id]? = some ⟨name,.struct fs⟩)
-    (reuse : ReusedRow d b p args w id →
+    (reuse : ReusedRow d b p args w id c.st →
       (∀ key, b.names.get? key ≠ some (.def_ id)) → FieldOrigin c.st id) :
     (fs.map (·.name)).Nodup := by
   have run := here.body
@@ -527,7 +549,13 @@ theorem Visit.updateNames {spread : SExpr} {name}
   · exact (fresh.later (here.tables selected)).names (by rw [getElem!_def,row])
   · by_cases registered : ∃ key, b.names.get? key = some (.def_ id)
     · exact here.registeredNames selected registered.choose_spec row
-    exact (reuse old (fun k h => registered ⟨k,h⟩)).names (by rw [getElem!_def,row])
+    have finalRow : ReusedRow d b p args w id c.st := by
+      cases old with
+      | owner path self => exact .owner path self
+      | inferred head empty want hit => exact .inferred head empty want hit
+      | cached head written inst lower hit later =>
+        exact .cached head written inst lower hit (later.trans (here.tables selected))
+    exact (reuse finalRow (fun k h => registered ⟨k,h⟩)).names (by rw [getElem!_def,row])
 
 /-- The final declaration is the one used to lay out the update.
 Its publication supplies uniqueness even if the checker allocated
@@ -539,7 +567,7 @@ theorem Visit.updateInputs {spread : SExpr}
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
     (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs (some spread)) s)))
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
-    (origin : ∀ {id}, raw.ty = .def_ id → ReusedRow d b p args w id →
+    (origin : ∀ {id}, raw.ty = .def_ id → ReusedRow d b p args w id c.st →
       (∀ key, b.names.get? key ≠ some (.def_ id)) → FieldOrigin c.st id)
     (locals : ∀ {id name fs}, raw.ty = .def_ id →
       c.st.types[id]? = some ⟨name,.struct fs⟩ → ∀ {f : Check.Field} {x}, f ∈ fs →
@@ -575,7 +603,7 @@ theorem Visit.ordinaryUpdateInputs {spread : SExpr}
   intro id _ reuse _
   cases reuse with
   | owner path _ => exact (named path).elim
-  | inferred generic _ _ _ | cached generic _ _ _ _ => exact (ordinary _ generic).elim
+  | inferred generic _ _ _ | cached generic _ _ _ _ _ => exact (ordinary _ generic).elim
 
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
