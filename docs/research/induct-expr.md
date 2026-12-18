@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 205
+# F0019 expression induction, #440 checkpoint 206
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,24 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 206, exhaustive first-gap reduction
+
+`VisitGap.remaining` splits every `VisitPath` constructor. It eliminates
+the typed cases, including skipped parents, and all non-struct slots.
+A guarded map value reuses its row position. A held field changes the
+scope but keeps the caller and struct slot. The sketch now invokes
+this reduction before the single `typeHistory` admission.
+
+Exactly two `Slot` constructors remain in `StructSlot`.
+
+* `initializer` needs preservation past the other fields and optional
+  spread, starting at the explicit field's checker input.
+* `spread` needs the state after record preparation and the initializer
+  list, then preservation of the checked base through the parent exit.
+
+The enclosing caller and parent check are already available in both
+cases. There are 19 open obligations, including `typeHistory`.
 
 ### Checkpoint 205, inferred pairs and sibling checks
 

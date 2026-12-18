@@ -2307,7 +2307,7 @@ theorem VisitGap.typedLeft (gap : VisitGap rs c d b l (w.map (Check.operandTy op
   | extend left => exact atomic (spineSame left)
   | start _ pair combine =>
     cases (TypedOp.values kind combine).1
-    rw [TypedOp.first,if_pos keep] at pair
+    rw [TypedOp.first,ite_eq_left keep] at pair
     obtain ⟨_,_,lhs,rest⟩ := bindRun pair
     obtain ⟨_,_,rhs,done⟩ := bindRun rest
     cases done
@@ -2324,7 +2324,7 @@ theorem VisitGap.typedRight (gap : VisitGap rs c d a r (some (Check.operandTy op
   | start atomic pair combine =>
     cases (TypedOp.values kind combine).1
     rcases prev with ⟨_,lhs⟩ | left
-    · rw [TypedOp.first,if_pos keep] at pair
+    · rw [TypedOp.first,ite_eq_left keep] at pair
       obtain ⟨_,_,first,rest⟩ := bindRun pair
       rw [lhs] at first
       cases first
@@ -2338,7 +2338,7 @@ theorem VisitGap.typedRight (gap : VisitGap rs c d a r (some (Check.operandTy op
     rcases prev with ⟨atomic,_⟩ | left
     · exact atomic (spineSame other)
     obtain ⟨rfl,rfl⟩ := left.sameExit other
-    rw [TypedOp.next,if_pos keep] at pair
+    rw [TypedOp.next,ite_eq_left keep] at pair
     obtain ⟨_,_,rhs,done⟩ := bindRun pair
     cases done
     have pre : FoldStep b a l := fun good h => typedChildren left good.ofExpr h
@@ -2419,7 +2419,7 @@ theorem VisitGap.typedOrder {left t} (gap : VisitGap rs c d a e t)
   | extend left => exact atomic (spineSame left)
   | start _ pair combine =>
     cases (TypedOp.values kind combine).1
-    rw [TypedOp.first,if_neg infer] at pair
+    rw [TypedOp.first,ite_eq_right infer] at pair
     exact gap.missing (site.ordered (pairOrder pair) pos)
 
 theorem VisitGap.typedSibling (gap : VisitGap rs c (d+2) a r (some (Check.siblingTy v.ty)))
@@ -2435,7 +2435,7 @@ theorem VisitGap.typedSibling (gap : VisitGap rs c (d+2) a r (some (Check.siblin
     | extend other pair combine =>
       cases (TypedOp.values kind combine).1
       obtain ⟨rfl,rfl⟩ := left.sameExit other
-      rw [TypedOp.next,if_neg infer] at pair
+      rw [TypedOp.next,ite_eq_right infer] at pair
       have pre : FoldStep b a l := fun good h => typedChildren left good.ofExpr h
       exact gap.missing ((site.right pre left.progress.record).sibling pair)
 
@@ -2488,5 +2488,91 @@ theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d
     exact gap.missing ((gap.parents (by omega) parent).setElement pos checked).anchored
   | memberElement parent order pos checked =>
     exact gap.missing ((gap.parents (by omega) parent).memberElement order pos checked).anchored
+
+/-- A struct argument is either an explicit initializer or the spread
+base. A held field uses the same checker input under a temporary. -/
+def StructSlot (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat)
+    (a : St) (e : SExpr) (t : Option Check.Ty) : Prop :=
+  ∃ outer sp b p args gs base w n m,
+    Anchored rs c (d+4) b (.mk (.struct p args gs base) sp) w ∧
+    Slot outer sp (d+4) b (.struct p args gs base) w n d a e t m
+
+theorem VisitGap.argument {i kind t m y z} (gap : VisitGap rs c d a e t)
+    (parent : ValuePath rs c i b (.mk kind sp) w (n+1))
+    (pos : Slot c sp i b kind w n d a e t m)
+    (checked : (Check.exprAt d e t).run a = .ok (y,z)) : StructSlot rs c d a e t := by
+  have original := pos
+  cases pos with
+  | initializer | spread =>
+    exact ⟨_,_,_,_,_,_,_,_,_,_,gap.parents (by omega) parent,original⟩
+  | fallback first last pos => exact (gap.noDirect (.fallback parent first last pos)).elim
+  | entry pos => exact (gap.noDirect (.mapElement parent pos rfl)).elim
+  | seq pos => exact (gap.noDirect (.seqElement parent pos checked)).elim
+  | set pos _ => exact (gap.noDirect (.setElement parent pos checked)).elim
+  | member order _ pos => exact (gap.noDirect (.memberElement parent order pos checked)).elim
+
+theorem Slot.structDepth {i p args gs base t m}
+    (pos : Slot c sp i b (.struct p args gs base) w n d a e t m) : i = d+4 := by
+  cases pos <;> rfl
+
+set_option maxHeartbeats 1600000 in
+/-- Exhaust the checker visits. Only the two struct positions can still
+account for a first missing boundary. -/
+theorem VisitGap.remaining (gap : VisitGap rs c (d+2) b e w)
+    (path : ValuePath rs c (d+2) b e w n) : StructSlot rs c (d+2) b e w := by
+  unfold ValuePath at path
+  generalize actual : true = use at path
+  cases path with
+  | root checked entry pos => exact (gap.missing (pos.boundary checked entry).enclosed.anchored).elim
+  | predicate site => exact (gap.missing (Boundary.predicate site.path).enclosed.anchored).elim
+  | guard site => exact (gap.missing (Boundary.action (.guard site.path)).enclosed.anchored).elim
+  | guardLet site => exact (gap.missing (Boundary.matching site.path).enclosed.anchored).elim
+  | returned site ordinary miss =>
+    exact (gap.missing (Boundary.action (.returned site.path ordinary miss)).enclosed.anchored).elim
+  | seqFilter parent _ enter => exact (gap.noDirect (.seqFilter parent enter rfl)).elim
+  | seqValue parent _ enter guard => exact (gap.noDirect (.seqValue parent enter guard rfl)).elim
+  | ifGuard parent _ start check => exact (gap.noDirect (.ifGuard parent start check)).elim
+  | ifElseTail parent _ _ first pos => exact (gap.noDirect (.ifElseTail parent first pos)).elim
+  | ifThen parent _ depth first enter pos =>
+    cases depth
+    exact (gap.noDirect (.ifThen parent first enter pos)).elim
+  | blockChild parent _ enter pos => exact (gap.noDirect (.blockChild parent enter pos)).elim
+  | stored parent => exact (gap.noDirect (.field parent)).elim
+  | item parent _ pos => exact (gap.noDirect (.item parent pos)).elim
+  | argument parent _ pos checked => exact gap.argument parent pos checked
+  | @heldField cx i _ _ _ _ _ _ _ _ _ _ _ _ parent _ pos =>
+    have depth := pos.structDepth
+    subst i
+    exact ⟨_,_,_,_,_,_,_,_,_,_,(gap.parents (by omega) parent).scope (child := cx.deeper) rfl,pos⟩
+  | guarded parent _ pos => exact (gap.noDirect (.mapElement parent pos rfl)).elim
+  | component parent => exact (gap.component parent).elim
+  | scrutinee parent => exact (gap.noDirect (.scrutinee parent)).elim
+  | indexed parent => exact (gap.noDirect (.indexed parent)).elim
+  | indexKey parent _ check dom => exact (gap.noDirect (.indexKey parent check dom)).elim
+  | endpoint parent _ pos => exact (gap.noDirect (.endpoint parent pos)).elim
+  | negated parent => exact (gap.negated parent).elim
+  | minus parent _ _ nonliteral => exact (gap.minus parent nonliteral).elim
+  | operand parent kind _ _ pos => exact (gap.noDirect (.operand parent kind pos)).elim
+  | compared parent kind _ _ pos => exact (gap.noDirect (.compared parent kind pos)).elim
+  | subset parent _ _ pos => exact (gap.noDirect (.subset parent pos)).elim
+  | probe parent _ order => exact (gap.noDirect (.probe parent order)).elim
+  | container parent _ order => exact (gap.noDirect (.container parent order)).elim
+  | memberBound parent _ order pos => exact (gap.noDirect (.memberBound parent order pos)).elim
+  | typedPrefix => contradiction
+  | typedLeft parent kind _ keep atomic => exact (gap.typedLeft parent kind keep atomic).elim
+  | typedRight parent kind _ keep prev => exact (gap.typedRight parent kind keep prev).elim
+  | typedOrder parent kind _ infer atomic _ pos => exact (gap.typedOrder parent kind infer atomic pos).elim
+  | typedSibling parent kind _ prev => exact (gap.typedSibling parent kind prev).elim
+  | arithLeft parent kind chain _ left =>
+    simp at actual
+    cases actual
+    exact (gap.arithLeft parent kind chain left).elim
+  | arithRight parent kind chain _ left => exact (gap.arithRight parent kind chain left).elim
+  | logicLeft parent kind _ _ left =>
+    simp at actual
+    cases actual
+    exact (gap.logicLeft parent kind left).elim
+  | logicRight parent kind _ ordinary left => exact (gap.logicRight parent kind ordinary left).elim
+  | arm parent _ first _ _ _ row scope => exact (gap.noDirect (.arm parent first row scope)).elim
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

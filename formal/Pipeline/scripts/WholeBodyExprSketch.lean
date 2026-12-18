@@ -39,9 +39,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     intro scope
     apply VisitSites.ofGaps
     intro cx i start x hint fuel path gap
-    by_cases direct : DirectParent rs cx (i+2) start x hint
-    · exact gap.noDirect direct
-    sorry -- [typeHistory] exclude first gaps outside the direct parents, including flattened prefixes
+    have row := gap.remaining path
+    sorry -- [typeHistory] retain explicit initializer and spread-base writes through the struct check
   have histories : ∀ scope, TypeHistory rs scope := fun scope =>
     VisitSites.history (sites scope) reached.selected reached.scan
   have history : TypeHistory rs c := histories c
