@@ -2310,6 +2310,23 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
     checkTyped (matched nameN) none answer budget (start := back)
   IO.println "Checked recursive tuple assignments with empty and singleton components"
+  for closed in [false,true] do
+    let interval : SExpr := .mk (.range lo deepHi closed) ⟨1920,1932⟩
+    let row : SExpr := .mk (.tuple [once,interval,last]) ⟨1910,1948⟩
+    let value : SExpr := .mk (.tuple [row]) ⟨1909,1949⟩
+    let ty := Check.Ty.tuple [.tuple [.bool,.set .int,.bv false 8]]
+    let elements : List TypedTLA.Val := [.int (-1),.int 0] ++ (if closed then [.int 1] else [])
+    let answer := TypedTLA.Val.pair (.bool false)
+      (.pair (.set elements) (.bv .unsigned .w8 (BitVec.ofNat 8 7)))
+    let setup := { table with
+      consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+      constTys := table.constTys.insert "N" ty
+      body := Check.freshBody (.const false), inMono := false, within := none }
+    let .ok (_,assigned) := (Check.exprAt 32 value (some ty)).run setup
+      | throw <| IO.userError "range component of tuple constant failed to check"
+    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+    checkTyped (matched nameN) none answer 15 (start := back)
+  IO.println "Checked inclusive and exclusive range components in nested tuple constants"
   let .ok (_,post) := (Check.exprAt 32 (matched keyExpr) none).run warm
     | throw <| IO.userError "constant scrutinee failed to check"
   let cx := Cx.forCall post 0 "test" "test"
@@ -5421,7 +5438,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.minusScan,
   ``BodyStmt.Paths.DefinitionSites.root,
   ``BodyStmt.Paths.DefinitionSites.pair,
-  ``BodyStmt.Paths.RangeDefinition.term,
+  ``BodyStmt.Paths.intervalValue,
   ``BodyStmt.Paths.DefinitionSites.tuple,
   ``BodyStmt.tupleVisit,
   ``BodyStmt.tupleValue,

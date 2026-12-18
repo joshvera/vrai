@@ -1541,7 +1541,7 @@ byte 5 at eight fuel. The scanner needs nine and still rejects `__i8`
 at the inner digit span. These checks concern translation and the
 listed evaluations. They make no claim about overflow equivalence.
 
-`RangeDefinition.term` translates range constants with scalar
+`intervalValue` translates range constants with scalar
 endpoints. `DefinitionSites.pair` uses the two actual checker intervals
 to protect each endpoint's descendants across its sibling and the
 range's result write. Both operands receive the same fuel. In the
@@ -1568,7 +1568,10 @@ negative literal records the sign's type and skips the positive
 magnitude. The singleton around `((), !true)` needs thirteen fuel.
 Placing that inner tuple between the byte pair and `7u8` needs fourteen.
 Both controls check the evaluated layout and reject one less fuel.
-Components other than scalars and tuples remain open.
+A range can also occur inside any tuple component. With a singleton
+wrapper, `(!true, -1..-(-1), 7u8)` needs fifteen fuel for either
+boundary convention. The result distinguishes the two sets by the
+presence of 1. Other collection literals in tuples remain open.
 
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `definitionEmpty`
