@@ -14,17 +14,44 @@ variable {g : Graph} {model : String} {st b z u : St} {h : History g model st}
   {d i n : Nat} {w : Option Check.Ty} {x : V} {s : Span} {r : Address}
   {q : BodyHistory.Block} {v : Visit} {c : Cx} {Γ : TyEnv}
 
-/-- Checker rules do not refer to the value of
-either lookup or to the two intervals being constructed. -/
+/-- Share the bounded recursive calls between the recording pass and
+the selected block. The action tail runs immediately under the block. -/
 structure Inputs (r : Address) : Prop where
-  schedule : Rules (wantPolicy r) r
-  calls : ∀ job key, LocalRules ⟨r,localMode job key⟩
+  bound : ∀ d, d+3 < checkDepth → ∀ j e, Good (Slots.quiet r j) e →
+    Walks (wantPolicy r) (Slots.quiet r j) (Check.exprBodyAt d e (some .int))
+  assign : ∀ j e ty, Good (Slots.quiet r j) e →
+    Walks (wantPolicy r) (Slots.quiet r j) (Check.exprBodyAt (checkDepth-2) e (some ty))
+  body : ∀ j key d, d+2 ≤ checkDepth → ∀ e w,
+    let k : Focus := ⟨r,localMode j key⟩
+    Good k e → Walks (wantPolicy r) k (Check.exprBodyAt d e w)
+  step : ∀ j key e ret, let k : Focus := ⟨r,localMode j key⟩
+    Good k e → Walks (wantPolicy r) k (Check.stepAt (checkDepth-1) e ret)
+  temporal : ∀ j e state, Good (Slots.quiet r j) e →
+    Walks (wantPolicy r) (Slots.quiet r j) (Check.temporal e state 0 false none)
+  fairness : ∀ d, d = checkDepth-1 ∨ d = checkDepth → ∀ j e state, Good (Slots.quiet r j) e →
+    Walks (wantPolicy r) (Slots.quiet r j) (Check.fairnessInAt d e state 0)
+
+/-- Only the expression body is recursive here. The successful run
+pays for both the intrinsic stamp and the expected-value check. -/
+theorem Inputs.expr (input : Inputs r) (j key d) (le : d ≤ checkDepth) (e w) :
+    let k : Focus := ⟨r,localMode j key⟩
+    Good k e → Walks (wantPolicy r) k (Check.exprAt d e w) := by
+  intro k src start value finish run
+  obtain ⟨i,_,_,rfl,_⟩ := BodyExpr.traceExpr run
+  exact Walks.exprAt (BodyQuant.wantValues r) src (input.body j key i le e w src) run
+
+theorem Inputs.schedule (input : Inputs r) : Rules (wantPolicy r) r :=
+  .ofChecks (BodyQuant.wantPassive r) (BodyQuant.wantValues r) input.bound input.assign
+    input.expr input.temporal input.fairness
+
+theorem Inputs.calls (input : Inputs r) (job key) : LocalRules ⟨r,localMode job key⟩ :=
+  ⟨input.bound,input.expr job key,input.step job key⟩
 
 theorem Window.intervals (ph : Phases h) (selected : BodyLimits.roots st = .ok rs)
     (visit : At h i q) (pos : h.visits[i]? = some v) (hit : blockAt v = some q)
     (root : q.sig.action = true ∨ q.sig.result = .bool)
     (body : q.item.body = .mk xs tail s) (enter : Check.enter.run q.start = .ok ((),b))
-    (site : Window q.sig.action (checkDepth-1) b xs tail e z u)
+    (le : d ≤ checkDepth-1) (site : Window q.sig.action (checkDepth-1) b xs tail e z u)
     (run : (Check.exprAt d e w).run z = .ok (x,u))
     (addr : r = ⟨home v.job,r.owner,e.sp,none,none⟩)
     (owner : r.owner = none ∨ r.owner = some q.key) (input : Inputs r) :
@@ -45,7 +72,7 @@ theorem Window.intervals (ph : Phases h) (selected : BodyLimits.roots st = .ok r
     Slots.blockSites] at room
   let k : Focus := ⟨r,localMode v.job q.key⟩
   have rules := input.calls v.job q.key
-  obtain ⟨prior,later⟩ := site.sides (n := checkDepth-1) rules span room trace
+  obtain ⟨prior,later⟩ := site.sides (n := checkDepth-1) rules rfl span room trace
   obtain ⟨inside,first⟩ := Walks.enter input.schedule.passive enter start
   obtain ⟨ready,before⟩ := prior inside
   have resume : Active k u := by
@@ -55,14 +82,14 @@ theorem Window.intervals (ph : Phases h) (selected : BodyLimits.roots st = .ok r
       unfold Slots.focus at active
       rw [Slots.modeUnit,own,← addr] at active
       exact active
-    exact (rules.expr (.inr fun on => (live on).elim) run ready).1
+    exact (rules.expr d (Nat.le_trans le (by decide)) e w (.inr fun on => (live on).elim) run ready).1
   obtain ⟨endScope,after⟩ := later resume
   obtain ⟨done,last⟩ := Walks.leave input.schedule.passive leave endScope
   exact ⟨.seq pre (.seq first before),.seq after (.seq last (post done))⟩
 
 theorem alongPath (witness : History g model st) (selected : BodyLimits.roots st = .ok rs)
     {depth : Nat} (path : StmtPath rs tail act depth b xs n Γ c)
-    (site : Window act depth b xs tail e z u)
+    (le : d ≤ depth) (site : Window act depth b xs tail e z u)
     (run : (Check.exprAt d e w).run z = .ok (x,u))
     (addr : r = ⟨c.unit,r.owner,e.sp,none,none⟩)
     (owner : r.owner = none ∨ r.owner = some c.key) (input : Inputs r) :
@@ -77,7 +104,7 @@ theorem alongPath (witness : History g model st) (selected : BodyLimits.roots st
     rw [state]
     rw [unit] at addr
     rw [key] at owner
-    exact ih (site.before head) addr owner
+    exact ih le (site.before head) addr owner
   | root entry body =>
     obtain ⟨_,q,visit,item,action,root,enter,state,unit,key⟩ :=
       RhsSlots.selectedEntry witness selected entry
@@ -88,7 +115,7 @@ theorem alongPath (witness : History g model st) (selected : BodyLimits.roots st
     rw [unit,loc] at addr
     rw [key] at owner
     rw [state]
-    exact Window.intervals ph selected visit pos hit root body enter (by rw [action]; exact site)
+    exact Window.intervals ph selected visit pos hit root body enter le (by rw [action]; exact site)
       run addr owner input
 
 /-- A non-direct interior remains a separate expression obligation.
@@ -119,7 +146,7 @@ theorem Pending.outside {p : _root_.Surface.Pattern} {ann : Ann}
   · rw [recordingStartOfStable (w := witness) (resolvedInputStability witness)]; rfl
   intro owner own
   obtain ⟨input,inner⟩ := pending owner own
-  have pair := alongPath (r := wantAddress c e.sp owner) witness selected here.path site
+  have pair := alongPath (r := wantAddress c e.sp owner) witness selected here.path (by split <;> omega) site
     run rfl own.symm input
   exact ⟨pair.1,pair.2,inner⟩
 

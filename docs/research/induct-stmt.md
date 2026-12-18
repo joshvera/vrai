@@ -698,17 +698,20 @@ miss can check its receiver and force its implementation. A generic
 miss can instantiate the type and force the implementation, but skips
 the value arguments. The controls observe a conversion inside a receiver
 and its absence when the same expression is a skipped argument.
-For successful dispatch, `LocalRules.action` follows the committed
-setup and argument checks. The control converts a receiver argument
-to Nat and checks that the action resolution leaves the destination
-on that argument alone.
-The suffix starts at the binding writes and continues through the return
-and scope exit. `LocalRules.head` discharges each checked statement from
-its calls. It handles the separate argument of a draw, restores the
-exhaustiveness check's input after matching and accounts for both
-reference and step edges on a bound action. Both intervals still depend
-on the shared checker rules (`Rules` for the schedule, `LocalRules` for
-expression, action, pattern and type checks). The gate puts an Int initializer between two Nat
+For successful dispatch the control converts a receiver argument to Nat
+and checks that the action resolution leaves the destination on that
+argument alone. The suffix starts at the binding writes and continues
+through the return and scope exit. `LocalRules.head` uses the committed
+run with the shared `BlockCalls.statement` and `BlockCalls.binding` rules.
+At the selected RHS only the children are disjoint, so `LocalRules.probe`
+uses `Walks.actionCallAt` on the expression kind.
+
+`Want.Inputs.schedule` and `Want.Inputs.calls` share bounded expression
+checks. The entry path fixes the block depth, and the successful initializer
+pays for both outer checks in `Want.Inputs.expr`. Open calls are expression
+bodies in jobs, declaration bounds, constant assignments, temporal and
+fairness checks, and the action tail at `checkDepth - 1`.
+The gate puts an Int initializer between two Nat
 conversions in value and action blocks under both owners. Aliasing either
 neighbor to the middle span changes its destination and fails the source
 occurrence check.
