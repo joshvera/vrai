@@ -26,7 +26,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordingDomains
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingComprehensions
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSteps
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingActions
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSetup
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingIntrinsic
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -1302,16 +1302,17 @@ theorem scheduledGuardPlain {g : Graph} {m : String} {b z : Check.St} {c : Cx}
       [.require (.mk (.binary .in_ l r) sp) stmt] tail).run b = .ok ((),z))
     (lhs : LiteralTree (fun _ => True) l) (rhs : LiteralTree (fun _ => True) r)
     (shape : DirectResult tail)
-    (rules : ∀ owner, owner = some q.key ∨ owner = none →
+    (bodies : ∀ owner, owner = some q.key ∨ owner = none →
       let a : Address := ⟨home job.job,owner,sp,none,none⟩
-      Rules (wantPolicy a) a)
+      BodyExpr.Ordinary.Intrinsic (wantPolicy a) a)
     (fallback : Slots.generated job.job = true → FallbackInputs w (home job.job) sp) :
     c.wantAtRec c.unit sp = none := by
   obtain ⟨_,first,_⟩ := BodyStmt.stepsCons loop
   obtain ⟨_,run⟩ := BodyStmt.guardRun (d := checkDepth-2) first
   exact guardPlain (d := checkDepth-6) lhs rhs shape loop
     (GuardSite.ofVisit p selected atPos hit unit key action body enter loop run
-      (.here run) rules fallback)
+      (.here run) (fun owner own =>
+        Rules.ofIntrinsic (wantPassive _) (wantValues _) (bodies owner own)) fallback)
 
 end GuardSchedule
 
@@ -1394,28 +1395,31 @@ theorem drawWrapper {k : Focus} {x one : Ident} {path pat fn pos arg sp}
 /-- Run both observations from the same recursive goals. There is
 no separate premise for local types, probes, registration or alias misses. -/
 theorem ordinaryFromBodies (st : Check.St)
-    (bounds : ∀ u sp d, d+3 < checkDepth → ∀ j e,
+    (body : ∀ u sp j d, d+2 ≤ checkDepth → ∀ e w,
       let k := quiet ⟨u,none,sp,none,none⟩ j
-      Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.exprBodyAt d e (some .int)))
-    (assign : ∀ u sp j e ty,
-      let k := quiet ⟨u,none,sp,none,none⟩ j
-      Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.exprBodyAt (checkDepth-2) e (some ty)))
+      Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.exprBodyAt d e w))
     (expr : ∀ u sp j key d, d ≤ checkDepth → ∀ e w,
       let k : Focus := ⟨⟨u,none,sp,none,none⟩,localMode j key⟩
-      Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.exprAt d e w))
-    (temporal : ∀ u sp j e state,
-      let k := quiet ⟨u,none,sp,none,none⟩ j
-      Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.temporal e state 0 false none))
-    (fairness : ∀ u sp d, d = checkDepth-1 ∨ d = checkDepth → ∀ j e state,
-      let k := quiet ⟨u,none,sp,none,none⟩ j
-      Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.fairnessInAt d e state 0)) :
+      Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.exprAt d e w)) :
     BodyExpr.OrdinaryFrame BodyExpr.ordinaryType st ∧
       BodyExpr.OrdinaryFrame BodyExpr.ordinaryWant st := by
   apply ordinaryFrames
   intro u sp
   have values := BodyExpr.Ordinary.pairValues (a := ⟨u,none,sp,none,none⟩) rfl
-  exact Rules.ofChecks BodyExpr.Ordinary.passive values (bounds u sp) (assign u sp)
-    (expr u sp) (temporal u sp) (fairness u sp)
+  exact Rules.ofExpressions BodyExpr.Ordinary.passive values (body u sp) (expr u sp)
+
+/-- One intrinsic traversal per ordinary address suffices for both
+expression fallbacks. In particular, no separate branch induction is
+a premise of this consumer. -/
+theorem fallbackFromIntrinsic {st : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    (selected : BodyLimits.roots st = .ok rs) (state : c.st = st)
+    (bodies : ∀ u sp, BodyExpr.Ordinary.Intrinsic (BodyExpr.Ordinary.policy u sp)
+      ⟨u,none,sp,none,none⟩) :
+    BodyExpr.SkippedWrites rs c ∧ BodyExpr.BooleanFallback rs c := by
+  apply BodyExpr.Ordinary.fallbackWrites selected state bodies
+  intro u sp
+  exact intrinsicBranches BodyExpr.Ordinary.passive
+    (BodyExpr.Ordinary.pairValues (a := ⟨u,none,sp,none,none⟩) rfl) (bodies u sp)
 
 /-- The constant value at the protected ordinary address itself must
 rule out the signature premise, even if its type is disjoint. -/
@@ -2882,6 +2886,39 @@ guarded branch. The duplicate must take it. -/
   IO.println "Verified direct and wrapped fairness entry depths"
 
 #eval show IO Unit from do
+  let base := { ctx.st with units := #[default], cur := 0, record := true, patTy := ∅ }
+  let (_,start) ← IO.ofExcept (((Check.bind "xs" (.set .int)).run base).mapError (·.msg))
+  let read := fun (n : String) (s : Span) => _root_.Surface.Expr.mk (.path ⟨[⟨n,s⟩],s⟩) s
+  let bind : SBinder := .mk (.mk (.path ⟨[⟨"x",4,5⟩],⟨4,5⟩⟩) ⟨4,5⟩)
+    (.in_ (read "xs" ⟨9,11⟩)) ⟨4,11⟩
+  let nat := TypeExpr.mk (.path ⟨[⟨"Nat",31,34⟩],⟨31,34⟩⟩ []) ⟨31,34⟩
+  let action : SExpr := .mk (.closure [.mk ⟨"s",28,29⟩ nat ⟨28,34⟩] (read "x" ⟨36,37⟩)) ⟨27,37⟩
+  let call : SExpr := .mk (.call (read "weakly_fair" ⟨15,26⟩) [.mk none action]) ⟨15,38⟩
+  let root : SExpr := .mk (.quant .all [bind] (.mk [] call ⟨13,40⟩)) ⟨0,40⟩
+  let run := fun e => (Check.fairnessInAt 2 e .nat 0).run start
+  if (run call).isOk then
+    throw (IO.userError "the action must not resolve x without the quantifier")
+  let .ok ((),last) := run root
+    | throw (IO.userError "the lifted action must capture the quantified name")
+  unless last.tyAt.get? (0,9,11) == some (.set .int) &&
+      last.tyAt.get? (0,36,37) == some .int && last.wantAt.get? (0,36,37) == some .nat &&
+      last.tyAt.get? (0,0,40) == none && last.wantAt.get? (0,0,40) == none do
+    throw (IO.userError "the captured action read must narrow without a formula stamp")
+  IO.println "Verified quantified fairness action capture"
+  let temporal := fun q => (Check.temporalAt 4
+    (.mk (.quant q [bind] (.mk [] call ⟨13,40⟩)) ⟨0,40⟩) .nat 0 false none).run start
+  let .ok (.all .fair,allOut) := temporal .all
+    | throw (IO.userError "expected a universal temporal fairness formula")
+  let .ok (.any .fair,exOut) := temporal .exists_
+    | throw (IO.userError "expected an existential temporal fairness formula")
+  for out in [allOut,exOut] do
+    unless (BodyBindings.visible out "x").isNone &&
+        (BodyBindings.visible out "xs").map Prod.fst == some (.set .int) &&
+        out.wantAt.get? (0,36,37) == some .nat && out.tyAt.get? (0,0,40) == none do
+      throw (IO.userError "temporal scope exit must retain the captured check but release its binder")
+  IO.println "Verified temporal quantifier scope exit"
+
+#eval show IO Unit from do
   let site : Span := ⟨1,9⟩
   let base := { ctx.st with
     units := #[default], record := true, cur := 0, patTy := ∅
@@ -3432,6 +3469,10 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.Walks.declarationType, ``BodyHistory.RecordingFrame.Rules.ofBodies,
     ``BodyHistory.RecordingFrame.Walks.rangeInput, ``BodyHistory.RecordingFrame.Walks.fairAt,
     ``BodyHistory.RecordingFrame.Rules.ofChecks,
+    ``BodyHistory.RecordingFrame.BlockCalls.stepBranch, ``BodyHistory.RecordingFrame.formulaCalls,
+    ``BodyHistory.RecordingFrame.Rules.ofExpressions,
+    ``BodyHistory.RecordingFrame.intrinsicBranches, ``BodyHistory.RecordingFrame.Rules.ofIntrinsic,
+    ``fallbackFromIntrinsic,
     ``BodyHistory.RecordingFrame.ordinaryFrames, ``ordinaryFromBodies,
     ``BodyHistory.RecordingFrame.AssignmentSources.ofRegistry,
     ``BodyHistory.RecordingFrame.AssignmentSources.ofCharge,

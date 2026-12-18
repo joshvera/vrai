@@ -241,6 +241,49 @@ theorem Rules.ofChecks (ok : Passive policy) (values : ValueRules policy r)
       exact Walks.fairAt (fairness (checkDepth-1) (.inl rfl) u e state src)
     · exact fairness checkDepth (.inr rfl)
 
+/-- Ordinary formulas check captured expressions at their home unit.
+The same expression induction gives bounds, binder types and the
+full-depth branch check of a lifted action. -/
+theorem formulaCalls (ok : Passive policy) (values : ValueRules policy r)
+    (body : ∀ j d, d+2 ≤ checkDepth → ∀ e w, Good (quiet r j) e →
+      Walks policy (quiet r j) (Check.exprBodyAt d e w)) :
+    BodyExpr.Ordinary.FormulaCalls policy r := by
+  have bound : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet r j) e →
+      Walks policy (quiet r j) (Check.exprBodyAt d e (some .int)) :=
+    fun d _ j e => body j d (by omega) e (some .int)
+  have calls : ∀ j, BlockCalls policy (quiet r j) checkDepth := by
+    intro j
+    apply BlockCalls.ofExpressions ok values bound
+    intro d le e w src s v z run
+    obtain ⟨i,_,_,rfl,_⟩ := BodyExpr.traceExpr run
+    exact Walks.exprAt values src (body j i le e w src) run
+  refine ⟨fun j => (calls j).expr,fun j => (calls j).ty,?_⟩
+  intro j e state src
+  apply (calls j).stepBranch ok _ e state src
+  intro i lt p t
+  exact Walks.guardPattern ok values bound i (by omega) p t none
+
+/-- The temporal and fairness inductions follow quantified bodies
+and registered formulas. Their calls back to the value checker run in
+ordinary declaration mode, separate from callable job modes. -/
+theorem Rules.ofExpressions (ok : Passive policy) (values : ValueRules policy r)
+    (body : ∀ j d, d+2 ≤ checkDepth → ∀ e w, Good (quiet r j) e →
+      Walks policy (quiet r j) (Check.exprBodyAt d e w))
+    (expr : ∀ j key d, d ≤ checkDepth → ∀ e w,
+      let k : Slots.Focus := ⟨r,Slots.localMode j key⟩
+      Good k e → Walks policy k (Check.exprAt d e w)) :
+    Rules policy r := by
+  have calls := formulaCalls ok values body
+  refine Rules.ofChecks ok values ?_ ?_ expr ?_ ?_
+  · intro d lt j e
+    exact body j d (by omega) e (some .int)
+  · intro j e ty
+    exact body j (checkDepth-2) (by decide) e (some ty)
+  · intro u e state
+    exact BodyExpr.Ordinary.temporalFormula ok calls checkDepth state u e 0 false none
+  · intro d _ u e state
+    exact BodyExpr.Ordinary.fairnessEntries ok calls d state u e 0
+
 /-- The ordinary pair observer supplies both expression-lane projections
 from one traversal, even in the presence of generated same-span jobs. -/
 theorem ordinaryFrames (st : St)

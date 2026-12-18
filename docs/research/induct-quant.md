@@ -1,5 +1,51 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 112, the shared intrinsic induction
+
+[BodyRecordingIntrinsic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingIntrinsic.lean)
+derives `FairBranches` from `BodyExpr.Ordinary.Intrinsic` for the
+same policy and protected address. `Rules.ofIntrinsic` supplies the
+result to the expression lane's adapter. The ordinary fallback
+control now needs just the intrinsic induction to prove both
+`SkippedWrites` and `BooleanFallback` under selection.
+
+For `scheduledGuardPlain`, each of the two addresses uses that same
+induction with its own `wantPolicy`. The enclosing membership run
+supplies `InsideValue.here`. Generated `FallbackInputs` remain
+explicit. The 557 audited declarations include both consumers.
+`Intrinsic` itself remains open. It covers supported expression
+bodies in every mode, including instance jobs. The translation
+obligations listed under checkpoints 105 to 109 are unchanged.
+
+## Checkpoint 111, temporal quantifiers
+
+`Rules.ofExpressions` now supplies `Ordinary.temporalFormula` with the
+same derived `FormulaCalls` as the fairness traversal. The control
+checks both temporal quantifier tags. On exit the domain remains
+visible, the binder disappears and the action's destination survives.
+Only the ordinary `body` and callable `expr` inputs remain in
+`ordinaryFromBodies`. Both still require the expression induction.
+
+## Checkpoint 110, quantified fairness
+
+[Recording setup](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingSetup.lean)
+now supplies the expression lane's `FormulaCalls`. An action closure
+starts at full branch depth, so the [action induction](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingActions.lean)
+enters its block or step one level down. The control checks that a
+lifted action can read the quantified name, narrow its integer to
+`Nat`, and leave the formula unstamped. Removing the binder makes
+the same action fail.
+
+`Rules.ofExpressions` retains the more specific `Rules.ofChecks`
+and uses `Ordinary.fairnessEntries` to derive its fairness input.
+The shared ordinary expression premise `body` covers all supported
+expressions at the declaration unit, including range endpoints and
+constant initializers. It is broader than the two previous inputs
+for those sites because a lifted closure can check an arbitrary body.
+The other inputs are `expr` for callable jobs and `temporal` with
+the derived `FormulaCalls`. The guard and translation obligations
+below remain open. The focused quantifier audit covers 554 reports.
+
 ## Checkpoints 105 to 109, action probes and model lowering
 
 [Probes](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingProbes.lean)
