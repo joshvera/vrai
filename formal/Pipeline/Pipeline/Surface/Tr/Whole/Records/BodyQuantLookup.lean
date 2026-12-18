@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyLimits
+import Pipeline.Surface.Tr.Whole.Records.BodyDomainSize
 
 /-! F0019, #440. A pattern read uses the table selected at the final
 visit. Ordinary writes overwrite, specialized writes keep the first
@@ -327,21 +328,19 @@ endpoint. Its action on the binder's own context is insufficient. -/
 def domainWalk (d : Nat) : ValueVisit :=
   fun a n e => Failure.visit d a n (.value e)
 
-/-- Range bounds are visited under the stored type scope and unit.
-Only the record owner changes to the one saved for this key. -/
+/-- Restore this key's saved unit, record owner and annotation scope. -/
 def boundScope (base : Cx) (key : String) (u : Nat) : ScanCx :=
   { base with
     unit := u
     key := base.st.boundOwner key
     source := Thunk.mk fun _ => some (base.st.boundContext key) }
 
-/-- `n` is the allowance on entry to typeDom. The typeDom, tyDom,
-trBound and trAt dispatches precede the value visit. -/
+/-- The allowance here belongs to the visited expression. -/
 def EndpointVisit (d n : Nat) (base : Cx) (key : String) : Prop :=
   ∃ e u adjust, base.st.boundExprs.get? key = some (e,u,adjust) ∧
-    domainWalk d (boundScope base key u) (n-4) e = .ok ()
+    domainWalk d (boundScope base key u) n e = .ok ()
 
-theorem EndpointVisit.room {key : String} (ok : EndpointVisit d n c key) : 4 < n := by
+theorem EndpointVisit.room {key : String} (ok : EndpointVisit d n c key) : 0 < n := by
   obtain ⟨e,u,_,_,run⟩ := ok
   cases d with
   | zero => contradiction
@@ -350,36 +349,158 @@ theorem EndpointVisit.room {key : String} (ok : EndpointVisit d n c key) : 4 < n
     obtain ⟨_,paid,_⟩ := bindSuccess next
     apply Decidable.byContradiction
     intro low
-    rw [show n-4 = 0 by omega] at paid
+    rw [show n = 0 by omega] at paid
     simp [budget,stop] at paid
 
+section
+open BodyLayout (Sizing)
+open BodyLayout.Sizing
+
+/-- A successful count requires the bound record for every listed
+target, even for a product whose first component has size zero. -/
+private def RecordedTargets (a : ScanCx) (x : Sizing) : Prop :=
+  ∀ {m}, x.result = .ok m → ∀ {key fuel}, (key,fuel) ∈ x.targets →
+    (a.st.boundExprs.get? key).isSome = true
+
+private theorem noTargets {x : Sizing} (empty : x.targets = []) : RecordedTargets a x := by
+  intro _ _ _ _ mem
+  rw [empty] at mem
+  contradiction
+
+private theorem RecordedTargets.next {x : Sizing} {f : Nat → Sizing}
+    (left : RecordedTargets a x) (right : ∀ m, RecordedTargets a (f m)) :
+    RecordedTargets a (x.next f) := by
+  intro n ok key fuel mem
+  unfold Sizing.next at ok mem
+  cases hit : x.result with
+  | error err =>
+    rw [hit] at ok
+    change x.result = .ok n at ok
+    rw [hit] at ok
+    contradiction
+  | ok m =>
+    rw [hit] at ok mem
+    rcases List.mem_append.mp mem with part | part
+    · exact left hit part
+    · exact right m ok part
+
+private theorem foldTargets {α : Type} {f : α → Sizing}
+    (each : ∀ i, RecordedTargets a (f i)) (op : Nat → Nat → Nat) (xs : List α) (start : Nat) :
+    RecordedTargets a (Sizing.fold f op xs start) := by
+  induction xs generalizing start with
+  | nil => exact noTargets rfl
+  | cons i _ ih => exact RecordedTargets.next (each i) fun m => ih (op start m)
+
+private theorem productTargets {f : Check.Ty → Sizing}
+    (each : ∀ t, RecordedTargets a (f t)) (ts : List Check.Ty) :
+    RecordedTargets a (Sizing.product f ts) := by
+  apply RecordedTargets.next (foldTargets each _ ts 1)
+  intro m
+  split <;> exact noTargets rfl
+
+private theorem boundTargets (key : String) (n : Nat) :
+    RecordedTargets a (Sizing.bound a n key) := by
+  intro m ok k fuel mem
+  obtain ⟨rfl,rfl⟩ : k = key ∧ fuel = n-2 := by simpa [Sizing.bound] using mem
+  simp only [Sizing.bound] at ok
+  split at ok
+  · assumption
+  · contradiction
+
+private theorem intervalTargets (lo hi : String) (n : Nat) :
+    RecordedTargets a (Sizing.interval a n lo hi) := by
+  apply RecordedTargets.next (boundTargets lo n)
+  intro _
+  apply RecordedTargets.next (boundTargets hi n)
+  intro _
+  split <;> exact noTargets rfl
+
+private theorem sizedRecords (n : Nat) (step : DomainStep) (t : Check.Ty) :
+    RecordedTargets a (ofType a n step t) := by
+  induction n generalizing step t with
+  | zero => exact noTargets rfl
+  | succ n ih =>
+    cases step with
+    | typeDom => exact ih _ _
+    | tyDom =>
+      cases t <;> try first | exact noTargets rfl | exact intervalTargets _ _ _
+      case set u => exact RecordedTargets.next (ih .typeDom u) fun _ => noTargets rfl
+      case map k v =>
+        exact RecordedTargets.next (ih .typeDom k) fun _ =>
+          RecordedTargets.next (ih .typeDom v) fun _ => noTargets rfl
+      case def_ i =>
+        unfold ofType
+        dsimp only
+        cases a.st.types[i]? with
+        | none => exact noTargets rfl
+        | some decl =>
+          obtain ⟨_,kind⟩ := decl
+          cases kind <;> exact noTargets rfl
+    | tyVals =>
+      cases t <;> try first | exact ih _ _ | exact productTargets (ih .tyVals) _
+      case def_ i =>
+        unfold ofType
+        dsimp only
+        cases a.st.types[i]? with
+        | none => exact ih _ _
+        | some decl =>
+          obtain ⟨_,kind⟩ := decl
+          cases kind <;> first | exact ih _ _ | exact productTargets (ih .tyVals) _
+    | variantVals =>
+      exact foldTargets (fun (k : Check.Ctor) => productTargets (ih .tyVals) (k.fields.map (·.ty))) _ _ _
+
+/-- Fuel is indexed by occurrence. Repeated keys can occur at
+different depths of the same type. -/
+structure SizedVisits (d n : Nat) (a : ScanCx) (t : Check.Ty) : Prop where
+  counted : ∃ m, (ofType a n .typeDom t).result = .ok m
+  endpoint : ∀ {key fuel}, (key,fuel) ∈ (ofType a n .typeDom t).targets →
+    EndpointVisit d fuel a key
+
+theorem sizedVisits {count : Nat}
+    (size : sizeOfDomain (domainWalk d) a sp n .typeDom t = .ok count) :
+    SizedVisits d n a t := by
+  obtain ⟨ok,paid⟩ := (accounts _ _ _ _ _ _).ok size
+  refine ⟨⟨_,ok⟩,?_⟩
+  intro key fuel target
+  obtain ⟨⟨e,u,adjust⟩,record⟩ := Option.isSome_iff_exists.mp
+    (sizedRecords n .typeDom t ok target)
+  exact ⟨e,u,adjust,record,paid target record⟩
+
+private theorem intervalKeys {lo hi : String} {count : Nat}
+    (ok : (Sizing.interval a n lo hi).result = .ok count) :
+    (Sizing.interval a n lo hi).targets = [(lo,n-2),(hi,n-2)] := by
+  by_cases hl : lo ∈ a.st.boundExprs <;> by_cases hh : hi ∈ a.st.boundExprs <;>
+    simp [Sizing.interval,Sizing.next,Sizing.bound,hl,hh] at ok ⊢
+  cases boundValue a lo <;> cases boundValue a hi <;> rfl
+
+/-- The typeDom, tyDom, trBound and trAt dispatches precede both
+value visits in a direct range. -/
 theorem rangeVisits {lo hi : String} {count : Nat}
     (size : sizeOfDomain (domainWalk d) a sp n .typeDom (.range lo hi) = .ok count) :
-    EndpointVisit d n a lo ∧ EndpointVisit d n a hi := by
+    EndpointVisit d (n-4) a lo ∧ EndpointVisit d (n-4) a hi := by
   match n with
   | 0 | 1 => contradiction
   | k+2 =>
-    change sizeOfDomain (domainWalk d) a sp (k+1) .tyDom (.range lo hi) = .ok count at size
-    rw [sizeOfDomain] at size
-    obtain ⟨_,both,_⟩ := bindSuccess size
-    unfold rangeBounds at both
-    obtain ⟨_,loop,_⟩ := bindSuccess both
-    obtain ⟨_,each⟩ := loopSuccess loop (EndpointVisit d (k+2) a) (by
-      intro key y head
-      split at head
-      · rename_i e unit adjust read
-        obtain ⟨_,visit,done⟩ := bindSuccess head
-        cases done
-        refine ⟨⟨e,unit,adjust,read,?_⟩,rfl⟩
-        rw [show k+2-4 = k-2 by omega]
-        exact visit
-      · contradiction)
-    exact ⟨each lo (.head _),each hi (.tail _ (.head _))⟩
+    obtain ⟨⟨m,ok⟩,each⟩ := sizedVisits size
+    change (Sizing.interval a k lo hi).result = .ok m at ok
+    change ∀ {key fuel}, (key,fuel) ∈ (Sizing.interval a k lo hi).targets → _ at each
+    rw [intervalKeys ok] at each
+    rw [show k+2-4 = k-2 by omega]
+    exact ⟨each (.head _),each (.tail _ (.head _))⟩
+
+end
+
+theorem BinderScan.sizedVisits {p : Pattern} {te : TypeExpr}
+    (site : BinderScan a (domainWalk d) (n+2) (.mk p (.type te) sp))
+    (read : a.patTyRec a.unit p.sp = some t) :
+    SizedVisits d n a t := by
+  obtain ⟨_,size⟩ := (site.2.2.2.2 te rfl).2 _ read
+  exact BodyQuant.sizedVisits size
 
 theorem BinderScan.rangeVisits {p : Pattern} {te : TypeExpr} {lo hi : String}
     (site : BinderScan a (domainWalk d) (n+2) (.mk p (.type te) sp))
     (read : a.patTyRec a.unit p.sp = some (.range lo hi)) :
-    EndpointVisit d n a lo ∧ EndpointVisit d n a hi := by
+    EndpointVisit d (n-4) a lo ∧ EndpointVisit d (n-4) a hi := by
   obtain ⟨_,size⟩ := (site.2.2.2.2 te rfl).2 _ read
   exact BodyQuant.rangeVisits size
 

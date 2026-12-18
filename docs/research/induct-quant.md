@@ -1,5 +1,27 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 22, nested range visits
+
+[BodyQuantLookup](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLookup.lean)
+uses the shared [domain size calculation](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyDomainSize.lean)
+to handle ranges inside collections, products and variants.
+A successful count implies that every listed endpoint has a record.
+`Sizing.accounts` then supplies the visit at each listed fuel value.
+`EndpointVisit` now takes the expression budget directly, so the
+same key can appear with different allowances.
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+passes the count and these visits to the remaining typed domain
+translation obligations. For a direct range, the two integer
+translations are still explicit children. This step proves no
+general theorem that finite types translate from a count alone.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+reuse a range both directly and inside a set in a tuple and a map.
+The two occurrences receive three and one units. Removing one unit
+exhausts the second occurrence, even when an earlier factor is empty.
+The audits cover 219 local results and four integration results.
+
 ## Checkpoint 21, typed range endpoints
 
 [BodyQuantLookup](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLookup.lean)

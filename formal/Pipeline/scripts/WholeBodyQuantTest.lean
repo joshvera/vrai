@@ -152,6 +152,28 @@ supply different owners and units, even under the same parent. -/
     | throw <| IO.userError "exclusive upper bound was not decremented once"
   IO.println "Verified typed range endpoint visits"
 
+  -- The first range has three units. The second occurrence of
+  -- each key is two dispatches deeper, inside a set.
+  let a : BodyLimits.ScanCx := { ctx with st, source := Thunk.mk fun _ => some st }
+  for t in [Check.Ty.tuple [ty,.set ty],.map ty (.set ty)] do
+    let targets := (BodyLayout.Sizing.ofType a 9 .typeDom t).targets
+    unless targets == [("lo",3),("hi",3),("lo",1),("hi",1)] do
+      throw <| IO.userError "a nested range lost its occurrence budget"
+    let size := fun n => BodyLimits.sizeOfDomain (domainWalk 6) a y.span n .typeDom t
+    let .error ⟨.limit .bodyFuel,1,"L",⟨30,31⟩,_⟩ := size 8
+      | throw <| IO.userError "the first visit masked the deeper lower bound"
+    let .ok _ := size 9 | throw <| IO.userError "nested endpoints did not fit at nine"
+    let .ok _ := typeDom 9 .empty (fun _ => none) a t
+      | throw <| IO.userError "nested domain translation failed at the scanned allowance"
+  -- Even a zero product must visit the remaining components.
+  let empty := Check.Ty.range "hi" "lo"
+  let product := Check.Ty.tuple [empty,.set ty]
+  let size := fun n => BodyLimits.sizeOfDomain (domainWalk 6) a y.span n .typeDom product
+  let .error ⟨.limit .bodyFuel,1,"L",⟨30,31⟩,_⟩ := size 8
+    | throw <| IO.userError "an empty factor skipped the second range"
+  let .ok 0 := size 9 | throw <| IO.userError "empty product has a nonzero size"
+  IO.println "Verified nested range endpoint visits"
+
 private def sumDomain (ty : Check.Ty) : Except BodyLimits.Problem Bool :=
   let st := { ctx.st with tyAt := ctx.st.tyAt.insert (0,14,15) ty }
   let c : BodyLimits.ScanCx := { ctx with st, source := Thunk.mk fun _ => some st }
@@ -909,6 +931,7 @@ theorem tupleValueContexts :
     ``tupleBinding, ``binderWrite, ``QuantPrefix.unit, ``domainValue,
     ``scannedChildren, ``scannedBoolean, ``tupleAliasShadow, ``booleanScan,
     ``PatternTrail.refl, ``patternLookup, ``domainScans, ``scanAtPrefix,
+    ``sizedVisits, ``BinderScan.sizedVisits,
     ``scannedRange, ``EndpointVisit.room, ``rangeVisits, ``BinderScan.rangeVisits,
     ``BinderScan.checked, ``patternRestored,
     ``binderBudget, ``boolDomain, ``rangeValue,

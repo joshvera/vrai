@@ -263,13 +263,15 @@ def EndpointInput (l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (base c : Cx) (key : S
       unit := u, key := c.st.boundOwner key, locals := [], self := none } .int e = .ok v
 
 /-- Bool has no children. For a range both bound expressions must
-translate, with their visits supplied by the domain scan. -/
+translate. Other types receive the count and visits of any nested
+ranges from the same successful domain scan. -/
 def TypedInputs (l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (base c : Cx)
     (t : Check.Ty) (σ : Ty) : Prop :=
   match t with
   | .bool => True
   | .range lo hi => EndpointInput l n Φ Γ base c lo ∧ EndpointInput l n Φ Γ base c hi
-  | _ => ∃ a, typeDom n Φ Γ c t = .ok ⟨.set σ,a⟩
+  | _ => (∃ a : BodyLimits.ScanCx, a.toCx = base ∧ SizedVisits l n a t) →
+      ∃ u, typeDom n Φ Γ c t = .ok ⟨.set σ,u⟩
 
 /-- Domain translation is requested only for the checked operand.
 Bool is supplied directly using the two domain dispatches paid by the scan. -/
@@ -305,7 +307,7 @@ variable {a : BodyLimits.ScanCx}
 determines whether translation adjusts the end of the range. -/
 theorem scannedRange {lo hi : String}
     (state : c.st = cx.st)
-    (low : EndpointVisit l n cx lo) (high : EndpointVisit l n cx hi)
+    (low : EndpointVisit l (n-4) cx lo) (high : EndpointVisit l (n-4) cx hi)
     (left : EndpointInput l n Φ Γ cx c lo) (right : EndpointInput l n Φ Γ cx c hi) :
     ∃ a, typeDom n Φ Γ c (.range lo hi) = .ok ⟨.set .int,a⟩ := by
   have room := low.room
@@ -325,6 +327,8 @@ private theorem typedChild {σ : Ty} {te : _root_.Surface.TypeExpr}
     (layout : Front.lay c.st Front.layDepth t = some σ)
     (other : TypedInputs l n Φ Γ cx c t σ) :
     ∃ a, typeDom n Φ Γ c t = .ok ⟨.set σ,a⟩ := by
+  unfold Cx.patTyRec at read
+  rw [state,home,key] at read
   unfold TypedInputs at other
   split at other
   · change some Ty.bool = some σ at layout
@@ -334,12 +338,10 @@ private theorem typedChild {σ : Ty} {te : _root_.Surface.TypeExpr}
     exact ⟨_,boolDomain⟩
   · change some Ty.int = some σ at layout
     cases layout
-    unfold Cx.patTyRec at read
-    rw [state,home,key] at read
     obtain ⟨low,high⟩ := site.rangeVisits read
     rw [same] at low high
     exact scannedRange (state.trans (congrArg Cx.st same)) low high other.1 other.2
-  · exact other
+  · exact other ⟨a,same,site.sizedVisits read⟩
 
 /-- The scanner reads the fixed parent context. The child term must
 use the current locals. Only the three components of the pattern key
