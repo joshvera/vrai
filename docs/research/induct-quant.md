@@ -1,5 +1,15 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 127, local state at a reached guard
+
+[guardLocalAfter](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+lifts a nested guard occurrence through the exact checked prefix.
+[guardResumeAfter](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+recovers its local state, the prefix interval, the active observation
+after the guard and separation from all later statements. The original
+first-guard proofs specialize these results at the empty prefix.
+The focused audit covers 590 declarations.
+
 ## Checkpoint 126, framing the actual action prefix
 
 [actionPrefix](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingIntrinsic.lean)

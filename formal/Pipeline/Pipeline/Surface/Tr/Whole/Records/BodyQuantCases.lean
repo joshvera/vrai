@@ -708,6 +708,30 @@ private theorem SuffixWrite.guard {parent : SExpr} {out : St} {s : Span} {v}
         cases test
         exact ⟨afterSuffix more (rest.none growsSuffix) held,saved⟩
 
+private theorem SuffixWrite.before {start : St} {ss : List SStmt}
+    (prev : Before d start ss b xs) (slot : SuffixWrite true ret d b xs tail e z) :
+    SuffixWrite true ret d start ss tail e z := by
+  induction prev with
+  | here => exact slot
+  | next _ head ih => exact ih (slot.next head)
+
+/-- Lift a guard occurrence through exactly the statements that the
+checker ran before reaching it, including their lexical changes. -/
+theorem guardLocalAfter {start : St} {ss : List SStmt} {q : BodyHistory.Block} {p s : Span} {parent : SExpr} {out : St} {v}
+    (plain : q.start.structLets = false) (action : q.sig.action = true)
+    (body : q.item.body = .mk ss tail p)
+    (enter : Check.enter.run q.start = .ok ((),start))
+    (prev : Before (checkDepth-1) start ss b (.require parent s :: xs))
+    (run : (Check.exprAt (checkDepth-2) parent (some .bool)).run b = .ok (v,out))
+    (child : InsideValue b out parent e z) :
+    Cost e.sp (bodySites q.item) 1 ∧ Local q e z := by
+  have slot := SuffixWrite.before prev
+    (SuffixWrite.guard (ret := q.sig.result) (s := s) (tail := tail) run child)
+  apply fromOrdinarySuffix plain (ordinaryRoot (.inl action)) body enter (slot.cost _)
+  intro mode k h active room a value trace
+  rw [action] at trace
+  exact slot.protect h active room trace
+
 /-- Lift a checked occurrence in the first guard, including any
 nested set element or map entry, to its local type-slot proof. -/
 theorem guardLocal {q : BodyHistory.Block} {p s : Span} {parent : SExpr} {out : St} {v}
@@ -716,12 +740,8 @@ theorem guardLocal {q : BodyHistory.Block} {p s : Span} {parent : SExpr} {out : 
     (enter : Check.enter.run q.start = .ok ((),b))
     (run : (Check.exprAt (checkDepth-2) parent (some .bool)).run b = .ok (v,out))
     (child : InsideValue b out parent e z) :
-    Cost e.sp (bodySites q.item) 1 ∧ Local q e z := by
-  have slot := SuffixWrite.guard (ret := q.sig.result) (s := s) (xs := xs) (tail := tail) run child
-  apply fromOrdinarySuffix plain (ordinaryRoot (.inl action)) body enter (slot.cost _)
-  intro mode k h active room a value trace
-  rw [action] at trace
-  exact slot.protect h active room trace
+    Cost e.sp (bodySites q.item) 1 ∧ Local q e z :=
+  guardLocalAfter plain action body enter .here run child
 
 private theorem SuffixWrite.returned {a : St} {v} (ordinary : BodyExpr.Ordinary e)
     (check : (Check.actionCallAt d e).run b = .ok (none,a))

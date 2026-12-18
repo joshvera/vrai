@@ -358,6 +358,42 @@ theorem inactiveObservation {site : Span} {owner : Option String} {policy : Poli
       (rules.passive.output p)
   exact rules.inactive p selected mem hit cost (.inl rfl) (fun h => (gen h).elim) off
 
+/-- Recover the checked context just before a guard and resume after
+its full expression. The same prefix preserves the destination slot
+even when intervening statements have changed the bindings. -/
+theorem guardResumeAfter {entry : St} {ss xs : List SStmt}
+    (p : Phases history) (selected : BodyLimits.roots c.st = .ok rs)
+    (atPos : history.visits[i]? = some job) (hit : blockAt job = some q)
+    (action : q.sig.action = true)
+    (body : q.item.body = .mk ss tail pos)
+    (enter : Check.enter.run q.start = .ok ((),entry))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result ss tail).run entry = .ok ((),z))
+    (prev : Before (checkDepth-1) entry ss b (.require parent stmt :: xs))
+    (run : (Check.exprAt (checkDepth-2) parent (some .bool)).run b = .ok (v,out))
+    (child : BodyLayout.InsideValue b out parent e u) :
+    let k := Slots.focus (Slots.localMode job.job q.key) e.sp
+    Slots.State k b ∧ CommittedInterval (wantPolicy k.key) entry b ∧ Active k out ∧
+      Slots.Apart e.sp (Slots.suffixSites (checkDepth-1) xs tail) := by
+  have plain := BodyStmt.plainAt (atBlockOf atPos hit)
+  obtain ⟨cost,slot⟩ := guardLocalAfter plain action body enter prev run child
+  obtain ⟨start,on,room,_⟩ := actionStates p selected atPos hit cost slot action body enter loop
+  rw [Slots.bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,blockSites] at room
+  change Slots.Room e.sp (Slots.suffixSites (checkDepth-1) ss tail) 1 at room
+  let k := Slots.focus (Slots.localMode job.job q.key) e.sp
+  have costHere : Slots.Cost e.sp (Slots.suffixSites (checkDepth-1)
+      (.require parent stmt :: xs) tail) 1 := by
+    rw [Slots.suffixCons,statements]
+    exact Slots.Cost.seq (child.cost _) Slots.growsSuffix
+  have ok := wantPassive k.key
+  have values := wantValues k.key
+  obtain ⟨prior,available,pre⟩ := actionPrefix (k := k) ok values
+    (BodyExpr.Ordinary.intrinsic ok values) prev costHere room start
+  change Slots.Room e.sp (Slots.suffixSites (checkDepth-1) (.require parent stmt :: xs) tail) 1 at available
+  rw [Slots.suffixCons,statements] at available
+  obtain ⟨first,rest⟩ := available.split (child.cost _) Slots.growsSuffix
+  exact ⟨prior,pre,activeOfSaved (child.protect prior (prev.progress.record.trans on) first).1,
+    rest.none Slots.growsSuffix⟩
+
 /-- Resume at the output of the entire guard, even when the
 selected occurrence finished earlier inside it. The suffix has no
 remaining source charge for this span. -/
@@ -372,15 +408,8 @@ theorem guardResume {xs : List SStmt}
     (run : (Check.exprAt (checkDepth-2) parent (some .bool)).run b = .ok (v,out))
     (child : BodyLayout.InsideValue b out parent e u) :
     Active (Slots.focus (Slots.localMode job.job q.key) e.sp) out ∧
-      Slots.Apart e.sp (Slots.suffixSites (checkDepth-1) xs tail) := by
-  have plain := BodyStmt.plainAt (atBlockOf atPos hit)
-  obtain ⟨cost,slot⟩ := guardLocal plain action body enter run child
-  obtain ⟨start,on,room,_⟩ := actionStates p selected atPos hit cost slot action body enter loop
-  rw [Slots.bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,blockSites] at room
-  change Slots.Room e.sp (Slots.suffixSites (checkDepth-1) (.require parent stmt :: xs) tail) 1 at room
-  rw [Slots.suffixCons,statements] at room
-  obtain ⟨first,rest⟩ := room.split (child.cost _) Slots.growsSuffix
-  exact ⟨activeOfSaved (child.protect start on first).1,rest.none Slots.growsSuffix⟩
+      Slots.Apart e.sp (Slots.suffixSites (checkDepth-1) xs tail) :=
+  (guardResumeAfter p selected atPos hit action body enter loop .here run child).2.2
 
 /-- The guard's live observation can continue through arbitrary
 steps. Match the first statement's exit with the complete guard
