@@ -164,8 +164,8 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
     else Binary.Member.Inputs { c with met := mark } Γ (n-2) (d-4) b l r
   | .index x key => IndexChildren { c with met := mark } Γ (n-1) (d-3) b x key
   | .field x f => Fields.Inputs { c with met := mark } Γ n (d-3) b x f σ
-  | .component x _ _ => ComponentBase { c with met := mark } Γ (n-1) (d-3) b x
-  | .unary .not x => NotOperand { c with met := mark } Γ (n-1) (d-3) b x
+  | .component x _ _ => EntryChild { c with met := mark } Γ (n-1) (d-3) b x none
+  | .unary .not x => EntryChild { c with met := mark } Γ (n-1) (d-3) b x none
   | .unary .neg x => MinusOperand { c with met := mark } Γ (n-1) (d-3) b x
   | .range lo hi _ => Endpoints { c with met := mark } Γ (n-1) (d-3) b lo hi
   | .block blk => Nested.Inputs { c with met := mark } Γ (n-1) 998 (d-4) b w blk σ
@@ -222,7 +222,7 @@ theorem rhsRaw (space : EntrySpace c) (fresh : c.met = none)
   · rename_i x key h
     change k = .index x key at h
     subst k
-    exact rhsIndex fresh skip run frame seen layout work
+    exact rhsIndex fresh skip run frame slots seen layout work
   · rename_i x f h
     change k = .field x f at h
     subst k
@@ -230,11 +230,11 @@ theorem rhsRaw (space : EntrySpace c) (fresh : c.met = none)
   · rename_i x j js h
     change k = .component x j js at h
     subst k
-    exact rhsComponent fresh skip run frame seen layout work
+    exact rhsComponent fresh skip run frame slots seen layout work
   · rename_i x h
     change k = .unary .not x at h
     subst k
-    exact rhsNot fresh skip run frame seen layout work
+    exact rhsNot fresh skip run frame slots seen layout work
   · rename_i x h
     change k = .unary .neg x at h
     subst k

@@ -214,31 +214,17 @@ open BodyHistory.Slots BodyLimits.Occurrence in
 /-- Preserve a receiver recording across either the stored lookup or
 the derived resolution write, then through the field's type wrappers. -/
 theorem receiver {m mid raw owner fs} {y : SExpr} {post}
-  (run : (Check.exprAt (d+3) (.mk (.field x f) s) w).run b = .ok (v,z))
-  (body : (Check.exprBodyAt (d+1) (.mk (.field x f) s) w).run b = .ok (raw,mid))
-  (kind : Selection m owner fs f raw mid)
-  (child : BodyLayout.InsideValue b m x y post) :
-  BodyLayout.InsideValue b z (.mk (.field x f) s) y post := by
-  refine ⟨?_,?_⟩
-  · intro n
-    cases n with
-    | zero => intro _ _ h; contradiction
-    | succ n =>
-      rw [BodyLimits.Occurrence.visit.eq_def]
-      exact Cost.seq growsAdd (Cost.seq (child.cost n) growsAdd)
-  intro mode n k h active room
-  cases n with
-  | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
-  | succ n =>
-    rw [BodyLimits.Occurrence.visit.eq_def] at room
-    have tail := Cost.seq (child.cost n) (growsAdd (r := .resolution) (t := f.span))
-    obtain ⟨pin,rest⟩ := room.split growsAdd tail
-    obtain ⟨saved,recorded⟩ := child.protect h active ((rest.split (child.cost n) growsAdd).1)
-    have checked : BodyLayout.ValueRun (d+1) b (.mk (.field x f) s) w z := ⟨v,.inl run⟩
-    refine ⟨checked.finish body ?_ (fun _ => (pin.none growsAdd).add),recorded⟩
-    cases kind with
-    | stored _ _ same => exact same.symm ▸ saved
-    | derived _ _ note => exact (Slots.Safe.noteRes _ _ saved note).1
+    (run : (Check.exprAt (d+3) (.mk (.field x f) s) w).run b = .ok (v,z))
+    (body : (Check.exprBodyAt (d+1) (.mk (.field x f) s) w).run b = .ok (raw,mid))
+    (kind : Selection m owner fs f raw mid)
+    (child : BodyLayout.InsideValue b m x y post) :
+    BodyLayout.InsideValue b z (.mk (.field x f) s) y post := by
+  refine RhsSlots.insideFirst (rest := fun _ => add .resolution f.span) run body
+    (fun _ => by rw [BodyLimits.Occurrence.visit.eq_def]; rfl) (fun _ => growsAdd) ?_ child
+  intro _ _ _ saved
+  cases kind with
+  | stored _ _ same => exact same.symm ▸ saved
+  | derived _ _ note => exact (Slots.Safe.noteRes _ _ saved note).1
 
 theorem rhsField (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))

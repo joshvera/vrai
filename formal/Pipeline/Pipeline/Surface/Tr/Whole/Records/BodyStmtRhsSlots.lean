@@ -174,4 +174,45 @@ theorem StmtReached.rhsSlots
   obtain ⟨history⟩ := checkedHistory hc
   intro plain x u child
   exact RhsSlots.Capture.survives history selected here.path (.binding plain start run child)
+
+/-- A first operand keeps its slot when the rest of the parent
+check respects slots disjoint from the remaining source sites. -/
+theorem RhsSlots.insideFirst {m mid raw} {y : SExpr} {rest : Nat → Collect}
+    (run : (Check.exprAt (d+2) e w).run b = .ok (v,z))
+    (body : (Check.exprBodyAt d e w).run b = .ok (raw,mid))
+    (walk : ∀ n, BodyLimits.Occurrence.visit (n+1) (.expr e) =
+      (add .expression e.sp >>= fun _ =>
+       BodyLimits.Occurrence.visit n (.expr x) >>= fun _ => rest n))
+    (grows : ∀ n, Grows y.sp (rest n))
+    (later : ∀ {n} {k : Focus}, Apart k.key.span (rest n) → Slots.State k m → Slots.State k mid)
+    (child : InsideValue b m x y u) : InsideValue b z e y u := by
+  refine ⟨?_,?_⟩
+  · intro n
+    cases n with
+    | zero => intro _ _ h; contradiction
+    | succ n =>
+      rw [walk]
+      exact Cost.seq growsAdd (Cost.seq (child.cost n) (grows n))
+  intro mode n k h active room
+  cases n with
+  | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+  | succ n =>
+    rw [walk] at room
+    obtain ⟨pin,pair⟩ := room.split growsAdd (Cost.seq (child.cost n) (grows n))
+    obtain ⟨operand,tail⟩ := pair.split (child.cost n) (grows n)
+    obtain ⟨held,recorded⟩ := child.protect h active operand
+    have checked : BodyLayout.ValueRun d b e w z := ⟨v,.inl run⟩
+    exact ⟨checked.finish body (later (tail.none (grows n)) held) (fun _ => (pin.none growsAdd).add),
+      recorded⟩
+
+theorem RhsSlots.onlyChild {mid raw}
+    (slots : RhsSlots c b z e) (plain : NonCall e)
+    (run : (Check.exprAt (d+2) e w).run b = .ok (v,z))
+    (body : (Check.exprBodyAt d e w).run b = .ok (raw,mid))
+    (walk : ∀ n, BodyLimits.Occurrence.visit (n+1) (.expr e) =
+      (add .expression e.sp >>= fun _ => BodyLimits.Occurrence.visit n (.expr x)))
+    (child : InsideValue b mid x x mid) : TypeWrite.Survives c mid x.sp :=
+  slots plain (insideFirst (rest := fun _ => pure ()) run body
+    (fun n => by rw [walk,bind_pure]) (fun _ => growsPure) (fun _ => id) child)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

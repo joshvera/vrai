@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRanges
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRhsSlots
 
 /-! F0019, #440. Unary initializer checks use an unannotated operand.
 Only a bit-vector operand of not needs recording survival to rule out
@@ -15,18 +16,14 @@ variable {st b z : St} {Γ : TyEnv} {c : Cx} {d n : Nat} {x : SExpr}
   {v : V} {σ : Ty} {w : Option Check.Ty} {s : Span}
   {mark : Option (Nat × Nat × Nat)}
 
-def NotOperand (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr) : Prop :=
-  EntryChild a Γ n d b x none ∧
-    ∀ {v u}, (Check.exprAt d x none).run b = .ok (v,u) → Check.isBv v.ty = true →
-      TypeWrite.Survives a u x.sp
-
 theorem rhsNot (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.unary .not x) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c)
+    (slots : RhsSlots c b z (.mk (.unary .not x) s))
     (seen : Scanned 1000 (scanCx c) n (.value (.mk (.unary .not x) s)))
     (layout : lay st layDepth v.ty = some σ)
-    (children : NotOperand { c with met := mark } Γ (n - charge c s - 1) (d-3) b x) :
+    (children : EntryChild { c with met := mark } Γ (n - charge c s - 1) (d-3) b x none) :
     ∃ t, tr (n - charge c s) .empty Γ { c with met := mark }
       (.mk (.unary .not x) s) = .ok ⟨σ,t⟩ := by
   let a := { c with met := mark }
@@ -46,15 +43,28 @@ theorem rhsNot (fresh : c.met = none)
   | zero => rw [Check.exprBodyAt] at body; contradiction
   | succ i =>
     obtain ⟨arg,u,child,bits | ⟨input,result⟩⟩ := BodyExpr.notRun body
-    · obtain ⟨t,read,_,eq⟩ := TypeWrite.agreement child frame.recording (children.2 child bits)
+    · have same : u = mid := by
+        rw [Check.exprBodyAt.eq_def] at body
+        simp only [_root_.Surface.Expr.k,show (UnaryOp.not == .neg) = false from rfl,
+          Bool.false_eq_true,Bool.false_and,Bool.or_false,↓reduceIte] at body
+        obtain ⟨_,_,argRun,last⟩ := BodyHistory.bindRun body
+        rw [child] at argRun
+        cases argRun
+        rw [ite_eq_left bits] at last
+        cases last
+        rfl
+      subst u
+      have slot := slots.onlyChild trivial run body
+        (fun _ => by rw [BodyLimits.Occurrence.visit.eq_def]; rfl) (.here child)
+      obtain ⟨t,read,_,eq⟩ := TypeWrite.agreement child frame.recording slot
       rw [eq rfl] at read
       rw [scanner] at plain
-      change (a.tyAtRec a.unit x.sp).any Check.isBv = false at plain
+      change (c.tyAtRec c.unit x.sp).any Check.isBv = false at plain
       rw [read,Option.any_some,bits] at plain
       contradiction
     rw [result] at intrinsic
     cases intrinsic
-    obtain ⟨_,term⟩ := children.1 (σ := .bool) caller child scanner visitChild (by rw [input]; rfl)
+    obtain ⟨_,term⟩ := children (σ := .bool) caller child scanner visitChild (by rw [input]; rfl)
     change trAt _ .empty Γ a .bool x = .ok _ at term
     change ∃ t, tr _ .empty Γ a _ = .ok ⟨_,t⟩
     have bypass : a.wantAtRec a.unit s = none ∨

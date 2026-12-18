@@ -29,17 +29,14 @@ theorem expectedSite {q : ScanCx} {i : Nat} (ok : expected i q n x = .ok ()) :
       | zero => contradiction
       | succ => exact (valueSite ok).1
 
-def ComponentBase (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr) : Prop :=
-  EntryChild a Γ n d b x none ∧
-    ∀ {v u}, (Check.exprAt d x none).run b = .ok (v,u) → TypeWrite.Survives a u x.sp
-
 theorem rhsComponent (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.component x j js) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c)
+    (slots : RhsSlots c b z (.mk (.component x j js) s))
     (seen : Scanned 1000 (scanCx c) n (.value (.mk (.component x j js) s)))
     (layout : lay st layDepth v.ty = some σ)
-    (children : ComponentBase { c with met := mark } Γ (n - charge c s - 1) (d-3) b x) :
+    (children : EntryChild { c with met := mark } Γ (n - charge c s - 1) (d-3) b x none) :
     ∃ t, tr (n - charge c s) .empty Γ { c with met := mark }
       (.mk (.component x j js) s) = .ok ⟨σ,t⟩ := by
   let a := { c with met := mark }
@@ -54,7 +51,9 @@ theorem rhsComponent (fresh : c.met = none)
   | zero => rw [Check.exprBodyAt] at body; contradiction
   | succ i =>
     obtain ⟨base,cs,child,ty,item⟩ := BodyExpr.componentRun body
-    obtain ⟨_,read,_,exactType⟩ := TypeWrite.agreement child frame.recording (children.2 child)
+    have slot := slots.onlyChild trivial run body
+      (fun _ => by rw [BodyLimits.Occurrence.visit.eq_def]; rfl) (.here child)
+    obtain ⟨_,read,_,exactType⟩ := TypeWrite.agreement child frame.recording slot
     rw [exactType rfl,ty] at read
     have site := expectedSite checked
     rw [scanner] at site
@@ -64,7 +63,7 @@ theorem rhsComponent (fresh : c.met = none)
       BodyExpr.projectionLayout (c := a) baseLayout item
     rw [← frame.finalState] at intrinsic
     cases Option.some.inj (field.symm.trans intrinsic)
-    obtain ⟨t,term⟩ := children.1 caller child scanner checked (ty.symm ▸ baseLayout)
+    obtain ⟨t,term⟩ := children caller child scanner checked (ty.symm ▸ baseLayout)
     change trAt _ .empty Γ a (Front.tupTy ts) x = .ok t at term
     change a.tyAtRec a.unit x.sp = some (.tuple cs) at read
     change ∃ u, tr _ .empty Γ a _ = .ok ⟨_,u⟩
@@ -84,7 +83,6 @@ check, and that check starts in the state returned by the base. -/
 def IndexChildren (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x key : SExpr) : Prop :=
   ∀ {base u result k}, (Check.exprAt d x none).run b = .ok (base,u) →
     BodyExpr.Domain result base.ty k →
-    TypeWrite.Survives a u x.sp ∧
     (∀ {σ q}, BodyExpr.Frame a.st b Γ a → ScanCx.toCx q = scanCx { a with met := none } →
       visit 999 q n (.value x) = .ok () → lay a.st layDepth base.ty = some σ →
       ∃ t, tr n .empty Γ a x = .ok ⟨σ,t⟩) ∧
@@ -94,6 +92,7 @@ theorem rhsIndex {key : SExpr} (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.index x key) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c)
+    (slots : RhsSlots c b z (.mk (.index x key) s))
     (seen : Scanned 1000 (scanCx c) n (.value (.mk (.index x key) s)))
     (layout : lay st layDepth v.ty = some σ)
     (children : IndexChildren { c with met := mark } Γ (n - charge c s - 1) (d-3) b x key) :
@@ -114,7 +113,13 @@ theorem rhsIndex {key : SExpr} (fresh : c.met = none)
   | zero => rw [Check.exprBodyAt] at body; contradiction
   | succ i =>
     obtain ⟨base,u,k,arg,child,dom,check⟩ := BodyExpr.indexRun body
-    obtain ⟨slot,baseTerm,keyTerm⟩ := children child dom
+    obtain ⟨baseTerm,keyTerm⟩ := children child dom
+    have slot := slots trivial (RhsSlots.insideFirst
+      (rest := fun n => BodyLimits.Occurrence.visit n (.expr key)) run body
+      (fun _ => by rw [BodyLimits.Occurrence.visit.eq_def]; rfl)
+      (fun _ => BodyHistory.Slots.growsVisit)
+      (fun apart h => ((BodyHistory.Slots.step i).exprAt _ _
+        (BodyHistory.Slots.child.expr fun _ => apart) h check).1) (.here child))
     obtain ⟨_,read,_,eq⟩ := TypeWrite.agreement child frame.recording slot
     rw [eq rfl] at read
     have site := (valueSite (d := 998) left).1

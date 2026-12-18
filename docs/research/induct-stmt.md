@@ -546,9 +546,9 @@ lower bound’s checker state into the upper check. The controls evaluate
 both inclusive and exclusive endpoints.
 [`rhsNot`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtUnary.lean)
 derives the Boolean input and result layouts from the checked operand
-and scan. A bit-vector operand requires survival of its recorded type
-to contradict the successful scan. The Boolean child still needs its
-expected-type translation.
+and scan. For bit vectors, the operand's recorded type survives the
+parent check and contradicts the successful scan. The Boolean child
+still needs its expected-type translation.
 `rhsMinus` translates integer literals and suffixed bit-vector literals
 directly. The latter require the scanner’s digit check. Other operands
 need one expected-type translation at the same numeric layout. The
@@ -556,13 +556,15 @@ controls exercise nested minus at two and three fuel and a signed
 suffix with and without digits.
 [`rhsComponent`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtProjection.lean)
 uses the checker’s index and the recorded base type to recover the
-component layout. The base still needs recording survival and its
-expected-type translation. This case shares the caller frame and
-scan budget proof with ranges and unary operators.
+component layout. The base still needs its expected-type translation.
 `rhsIndex` derives the expected key layout from the checked base and
-result. Its children are the direct base translation, its recording
-survival, and the key translation in the base’s post-state. The controls
-swap Boolean and integer keys between a map and a sequence.
+result. Its children are the direct base translation and the key
+translation in the base’s post-state. `RhsSlots.insideFirst` protects
+the first operand through the remaining sites of a parent expression.
+This covers the key check in indexing, the resolution write for a
+derived field and the empty remainder of a projection or unary `not`.
+The controls swap Boolean and integer keys between a map and a
+sequence and evaluate a negated component of an indexed tuple.
 [`Binary.rhsPair`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtPairs.lean)
 uses the actual order chosen by the checker for comparisons, shifts,
 XOR and single add, multiply, divide and remainder operations. Each

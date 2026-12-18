@@ -794,6 +794,26 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
         unless cx.tyAtRec 0 box.sp == some (.def_ 0) && cx.tyAtRec 0 rhs.sp == some .int do
           throw <| IO.userError "field initializer lost the receiver or field type in the suffix"
   IO.println "Checked receiver slots through annotated value and action lets and rejected span aliases"
+  let pair : SExpr := .mk (.tuple [.mk (.bool true) ⟨804,808⟩,.mk (.bool false) ⟨809,814⟩]) ⟨803,815⟩
+  let seq : SExpr := .mk (.seq [pair]) ⟨802,816⟩
+  let idx : SExpr := .mk (.index seq (.mk (.int 0) ⟨817,818⟩)) ⟨802,819⟩
+  let member : SExpr := .mk (.component idx 0 ⟨820,821⟩) ⟨802,821⟩
+  let invert : SExpr := .mk (.unary .not member) ⟨801,821⟩
+  let body := _root_.Surface.Block.mk
+    [.let_ (pat "value" ⟨788,793⟩) none invert ⟨784,822⟩] (read "value" ⟨823,828⟩) ⟨783,829⟩
+  let tupleTy := Check.Ty.tuple [.bool,.bool]
+  for mono in [false,true] do
+    let .ok (_,post) := (Check.blockAt 32 body (some .bool)).run { seed with inMono := mono }
+      | throw <| IO.userError "nested projection initializer failed"
+    let cx := Cx.forCall post 0 "test" "test"
+    unless cx.tyAtRec 0 seq.sp == some (.seq tupleTy) && cx.tyAtRec 0 idx.sp == some tupleTy &&
+        cx.tyAtRec 0 member.sp == some .bool do
+      throw <| IO.userError "nested projection lost a base or operand recording"
+    let .ok term := tr 32 .empty (fun _ => none) cx invert
+      | throw <| IO.userError "nested projection failed to translate"
+    let .ok (.bool false) := TypedTLA.evalM elabCfg .empty (fun _ => none) term.tm.e
+      | throw <| IO.userError "wrong negated projection"
+  IO.println "Checked nested index, component and negation operand slots"
 
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
@@ -832,6 +852,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.RhsSuffix.before, ``BodyStmt.RhsTables.body, ``BodyStmt.Fields.derivedLayout, ``BodyStmt.Fields.derivedScan, ``BodyStmt.Fields.dispatch, ``BodyStmt.Fields.derivedTerm,
   ``BodyStmt.Log.declareFields, ``BodyStmt.Log.declarationLog, ``BodyStmt.Log.registeredFields, ``BodyStmt.methodKeys, ``BodyStmt.Fields.methodKey,
   ``BodyStmt.StmtReached.rhsSlots, ``BodyStmt.Fields.receiver,
+  ``BodyStmt.RhsSlots.insideFirst, ``BodyStmt.RhsSlots.onlyChild,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
