@@ -386,9 +386,19 @@ the second binder exhausts at its ten keys. At fifteen the last pick
 exhausts at its value set. Both diagnostics name the second binder's
 own subexpressions. Twenty units cover the whole choice.
 
+[setFailed](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySetInput.lean)
+splits an ordinary choice binder at its own span, the effective
+pattern slot, the layout of that type and the binding pattern. A missing
+slot or nested constructor stays a missing record. An expression domain
+becomes a value child at the indexed budget minus two. The wildcard
+control distinguishes exhaustion at the binder, the pattern and the set.
+A specialization with a clean pattern slot ignores a clash at the
+ordinary slot, as the checker lookup does.
+
 `OpenVisit` keeps the failed leaf of each such path with its original
 diagnostic. The remaining leaves are nonterminal values, action matches,
-ordinary set domains and the first failing statement of a nested block.
+type-domain probes, missing pattern records and the first failing
+statement of a nested block.
 At the selected root there is also a
 possible `DispatchGap` at the recorded path or method span. This case
 requires a conflict-free final lookup that disagrees with the checker's
