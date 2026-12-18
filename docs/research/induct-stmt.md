@@ -605,6 +605,12 @@ before checking the probe. The recorded domain type must survive, as
 must the probe type for fixed-width and range dispatch. These and the
 recursive child translations remain premises. The gate evaluates all
 three checker orders and both choices of range endpoint inclusion.
+`Nested.sequence` inducts over the checked let bindings of a block
+initializer. It threads the actual name or tuple environment, uses
+the scan at its nested depth, and applies the tail hypothesis only
+after the full prefix. Reads, individual child terms, and scope after
+each binding remain hypotheses. The gate reads a tuple component
+through a subsequent named binding.
 `checkedRhsForm` excludes `BodyLayout.NonValue` (including an `if`
 without an `else`) and generic paths without a member. The other
 non-leaves still need their value translation. When a recorded

@@ -561,6 +561,21 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
   checkTyped (member five (.range lo hi false)) none (.bool false)
   IO.println "Checked membership orders and range endpoints"
 
+#eval show IO Unit from do
+  let path := fun (name : String) (s : Span) => _root_.Surface.Path.mk [⟨name,s⟩] s
+  let pat := fun name s => Pattern.mk (.path (path name s)) s
+  let read := fun name s => _root_.Surface.Expr.mk (.path (path name s)) s
+  let pair := Pattern.mk (.tuple [pat "x" ⟨406,407⟩,pat "y" ⟨408,409⟩]) ⟨405,410⟩
+  let values : SExpr := .mk (.tuple [.mk (.bool true) ⟨413,417⟩,
+    .mk (.bool false) ⟨418,423⟩]) ⟨412,424⟩
+  let first : SStmt := .let_ pair none values ⟨401,425⟩
+  let next : SStmt := .let_ (pat "z" ⟨430,431⟩) none (read "y" ⟨434,435⟩) ⟨426,436⟩
+  let block := fun xs t => _root_.Surface.Expr.mk (.block (.mk xs t ⟨400,441⟩)) ⟨400,441⟩
+  checkTyped (block [] (.mk (.bool true) ⟨438,439⟩)) none (.bool true)
+  checkTyped (block [first] (read "x" ⟨438,439⟩)) none (.bool true)
+  checkTyped (block [first,next] (read "z" ⟨438,439⟩)) (some .bool) (.bool false)
+  IO.println "Checked nested block scope through tuple and name bindings"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -588,6 +603,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Binary.typedResult, ``BodyStmt.Binary.typedTerms, ``BodyStmt.Binary.initialTerms, ``BodyStmt.Binary.rhsDirect,
   ``BodyStmt.Binary.Fold.spine, ``BodyStmt.Binary.Fold.nextTerm, ``BodyStmt.Binary.Fold.terms, ``BodyStmt.Binary.Fold.rhsTyped,
   ``BodyStmt.Binary.Member.bitTerm, ``BodyStmt.Binary.Member.memberLayouts, ``BodyStmt.Binary.Member.rhsMember,
+  ``BodyStmt.Nested.sequence, ``BodyStmt.Nested.block, ``BodyStmt.Nested.rhsBlock,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
