@@ -25,10 +25,10 @@ variable {pos : Span} {k : ExprKind}
 
 /-- The scanner charges the inner name and checks the selected table
 even when the enclosing expression has a different span. -/
-theorem scan (form : Form k pos)
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk k s))) :
+theorem scan {depth : Nat} (form : Form k pos)
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk k s))) :
     1 < n - charge c s ∧ resolutionClash c pos = false := by
-  have step {q : ScanCx} (ok : visit (999+1) q n (.value (.mk k s)) = .ok ()) :
+  have step {q : ScanCx} (ok : visit (depth+1) q n (.value (.mk k s)) = .ok ()) :
       1 < n - charge q s ∧ resolutionClash q pos = false := by
     have room : BodyLayout.valueBudget q n s ≠ 0 := fun h =>
       (BodyLayout.PathVisit.Issue.spent h).rejects form ok

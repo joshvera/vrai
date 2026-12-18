@@ -806,6 +806,47 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
   checkTyped full none (.set [.bv .unsigned .w8 (BitVec.ofNat 8 7),
     .bv .unsigned .w8 (BitVec.ofNat 8 255)]) (start := bucket)
   IO.println "Checked bit-vector set fields at ordinary and expected-type list budgets"
+  let slot : Span := ⟨2382,2385⟩
+  let old : SExpr := .mk (.path (name "old" slot)) ⟨2381,2386⟩
+  let self : SExpr := .mk .selfValue ⟨2381,2385⟩
+  let record := { seed with
+    types := #[⟨"Box",.struct [⟨"n",.int⟩,⟨"flag",.bool⟩]⟩]
+    typeUnits := #[0]
+    names := seed.names.insert "Box" (.def_ 0)
+    body := { ctx := .fn, hasSelf := true, selfTy := .def_ 0 } }
+  for mono in [false,true] do
+    let .ok (_,input) := (Check.bind "old" (.def_ 0)).run { record with inMono := mono }
+      | throw <| IO.userError "could not bind the spread base"
+    for (base,n) in [(old,19),(self,23)] do
+      let update : SExpr := .mk (.struct (name "Box" ⟨2360,2363⟩) []
+        [(⟨"flag",2366,2370⟩,some (.mk (.bool true) ⟨2372,2376⟩))] (some base)) ⟨2360,2388⟩
+      let .ok (_,post) := (Check.exprAt 32 update none).run input
+        | throw <| IO.userError "direct spread base failed to check"
+      let c := Cx.forCall post 0 "test" "test"
+      let a := c.name "previous"
+      let b := c.name "receiver"
+      let cx := { c.bindVar "old" a with self := some b }
+      let scan := fun (cx : Cx) => BodyLimits.Failure.visit 1000
+        ⟨BodyStmt.scanCx cx,Thunk.mk fun _ => some input⟩ 16 (.value update)
+      let .ok () := scan cx | throw <| IO.userError "direct spread base failed to scan"
+      unless cx.tyAtRec 0 base.sp == some (.def_ 0) && (cx.wantAtRec 0 base.sp).isNone do
+        throw <| IO.userError "direct spread lost its nominal type"
+      let env : TypedTLA.TyEnv := fun x =>
+        if x == a || x == b then some (Front.tupTy [.int,.bool]) else none
+      let .ok term := tr 16 .empty env cx update
+        | throw <| IO.userError "direct spread failed to translate"
+      let vals := fun x => if x == a then some (TypedTLA.Val.pair (.int 19) (.bool false))
+        else if x == b then some (.pair (.int 23) (.bool false)) else none
+      unless TypedTLA.evalM elabCfg .empty vals term.tm.e == .ok (.pair (.int n) (.bool true)) do
+        throw <| IO.userError "spread confused the source bindings or dropped its override"
+      if let .path _ := base.k then
+        unless cx.resAtRec 0 slot == some (.local_ "old") && (cx.resAtRec 0 base.sp).isNone do
+          throw <| IO.userError "spread read the outer expression as the name span"
+        let .ok (_,conflict) := (Check.noteRes slot (.local_ "other")).run post
+          | throw <| IO.userError "could not record a conflicting spread name"
+        let .error ⟨.limit .siteConflict,0,"test",⟨2382,2385⟩,_⟩ := scan { cx with st := conflict }
+          | throw <| IO.userError "spread scanner missed a conflict on the inner path"
+  IO.println "Checked local and self spread bases after overrides and rejected conflicting path writes"
 
 #eval show IO Unit from do
   let seed : Check.St :=
@@ -1924,6 +1965,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Braces.nestedField,
   ``BodyStmt.Braces.baseAt,
   ``BodyStmt.Braces.moreList, ``BodyStmt.Braces.setList, ``BodyStmt.Braces.fieldReady,
+  ``BodyStmt.RhsSuffix.body, ``BodyStmt.Braces.directBase,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

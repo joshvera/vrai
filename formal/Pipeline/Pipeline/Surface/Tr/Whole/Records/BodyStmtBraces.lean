@@ -419,7 +419,8 @@ theorem rhsSpread {mark}
             change c.checkTy s = _
             rw [Cx.checkTy,read]; rfl
           have tail := rows.tables.trans (((BodyHistory.Pass.step i).exprAt _ _).tables child)
-          obtain ⟨visible,name,kept⟩ := Fields.retained (tables.body run body) tail decl
+          have post := tables.body run body
+          obtain ⟨visible,name,kept⟩ := Fields.retained post tail decl
           have intrinsic : lay c.st layDepth (.def_ id) = some σ := by
             rw [frame.finalState]
             exact trace.intrinsicLayout.trans layout
@@ -436,7 +437,8 @@ theorem rhsSpread {mark}
             .record start decl (.update child)
           have sources := reads rfl rfl body route rows scan
           have checked := caller.transport (BodyExpr.recordPreserves body ⟨y,child⟩)
-          obtain ⟨t,term⟩ := baseTerm (k := k) checked child baseSlot (scan.2 _ rfl) intrinsic base
+          obtain ⟨t,term⟩ := baseTerm (k := k) checked post.toRhsSuffix child
+            baseSlot (scan.2 _ rfl) intrinsic base
           obtain ⟨direct,bound⟩ := fields t term
           refine update (c := c) (.inl plain) found mappedTy kept mapped ⟨t,term,?_,?_⟩
           · exact fun var => overrides scan mapped rows (.update child) rfl caller route names sources

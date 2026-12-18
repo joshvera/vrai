@@ -808,7 +808,12 @@ compares both terms for a field containing 7 and 255 at unsigned width 8.
 its ordinary translation. A nonempty set cannot check against a nominal
 owner. An empty set can, and uses ordinary translation even if a single
 field gives the record a set-of-bits layout. The gate checks both cases.
-The ordinary translation of the smaller base remains recursive.
+For an unmarked local or `self`, `directBase` uses the frame after all
+overrides. `RhsSuffix.body` removes the recording wrappers so the final
+resolution can be recovered at the inner name span. The control gives
+the local and receiver different values, checks both recording modes
+and rejects a conflicting write at that span. Other bases, including
+those with a conversion marker, still need recursive translation.
 
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays

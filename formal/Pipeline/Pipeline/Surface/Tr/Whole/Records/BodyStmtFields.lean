@@ -77,11 +77,13 @@ theorem StmtReached.rhsTables {rs : BodyLimits.RequestRoots st} {step p ann xs t
     by rw [here.finalState]; exact Guard.registered history selected,
     by rw [start.preserves.1]; exact here.path.noModelConst⟩
 
-theorem RhsTables.body {raw m}
-    (h : RhsTables c b z)
+/-- Peel the two recording wrappers without requiring the caller's
+declaration tables at the start of a nested expression. -/
+theorem RhsSuffix.body {raw m}
+    (h : RhsSuffix c z)
     (run : (Check.exprAt (d+2) e w).run b = .ok (v,z))
     (body : (Check.exprBodyAt d e w).run b = .ok (raw,m)) :
-    RhsTables c b m := by
+    RhsSuffix c m := by
   obtain ⟨_,_,check,later⟩ := BodyLayout.expressionInterval run
   rw [body] at check
   cases check
@@ -89,7 +91,14 @@ theorem RhsTables.body {raw m}
   obtain rfl : d = i := by omega
   rw [body] at check
   cases check
-  exact ⟨h.before later hist,h.visible,h.methods,h.globals,h.registry,h.ordinary⟩
+  exact h.before later hist
+
+theorem RhsTables.body {raw m}
+    (h : RhsTables c b z)
+    (run : (Check.exprAt (d+2) e w).run b = .ok (v,z))
+    (body : (Check.exprBodyAt d e w).run b = .ok (raw,m)) :
+    RhsTables c b m :=
+  ⟨h.toRhsSuffix.body run body,h.visible,h.methods,h.globals,h.registry,h.ordinary⟩
 
 namespace Fields
 

@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtMatch
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordStructScan
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordReceiver
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtIntervals
 
 /-! F0019, #440. A spread is checked after the explicit entries.
@@ -116,7 +117,7 @@ theorem setList {s : Span} {k : Nat} {sign width xs}
   | succ k =>
     have typed : c.tyAt s = .ok (.set (.bv sign width)) := markedRead (mark := c.met) read
     rcases skipMeeting (mark := c.met) skip with plain | ⟨_,plain,off⟩ <;>
-      simp only [tr, *, typed,Bind.bind,Except.bind] at run
+      simp only [tr, *, Bind.bind,Except.bind] at run
     all_goals
       cases list : trListAt k .empty Γ c (.bv sign width) xs with
       | error => rw [list] at run; contradiction
@@ -172,17 +173,59 @@ theorem baseAt {y k τ}
       rw [ty] at setTy
       contradiction
 
-/-- Only the recursive translation remains for the base. In particular,
-the caller must supply the successful value scan at the smaller fuel. -/
+/-- A direct spread reads the frame after the explicit fields. The
+path resolution belongs to the name span, independently of the type
+and conversion slots on the enclosing expression. -/
+theorem directBase {k τ depth}
+    (direct : BodyRecords.DirectReceiver m c x)
+    (frame : BodyExpr.Frame c.st m Γ c) (post : RhsSuffix c u)
+    (run : (Check.exprAt d x w).run m = .ok (v,u))
+    (seen : Scanned (depth+1) (scanCx c) k (.value x))
+    (layout : lay c.st layDepth v.ty = some τ) :
+    ∃ a, tr k .empty Γ c x = .ok ⟨τ,a⟩ := by
+  obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+  have body := trace.body
+  have intrinsic := trace.intrinsicLayout.trans layout
+  have later := post.body run body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    cases direct with
+    | self plain =>
+      obtain ⟨has,ty⟩ := BodyExpr.selfRun body
+      obtain ⟨_,_,read,laid,bound⟩ := frame.scope.receiver has
+      rw [ty] at intrinsic
+      cases intrinsic.symm.trans laid
+      obtain ⟨_,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (BodyRecords.valueRoom seen).2)
+      exact ⟨_,BodyExpr.receiver plain read bound⟩
+    | path localPath plain =>
+      obtain ⟨room,clean⟩ := Paths.scan .plain seen
+      obtain ⟨x,t,info,seg,visible⟩ := localPath
+      rw [Check.exprBodyAt.eq_def] at body
+      dsimp only [Expr.k] at body
+      obtain ⟨ty,note⟩ := BodyRecords.localPathRun seg visible body
+      have eff := (BodyHistory.Pass.Safe.noteRes _ _).run (b := true) note
+      have owner := congrArg Prod.fst (BodyLayout.PathVisit.resOwner note)
+      have hit := Paths.read later note (eff.record.trans frame.recording)
+        (eff.cur.trans frame.unit) (owner.trans frame.owner) clean
+      obtain ⟨j,rfl⟩ : ∃ j, k = j+2 := ⟨k-2,by omega⟩
+      obtain ⟨_,laid,term⟩ := BodyExpr.lexicalRead (Φ := .empty) (k := j) frame plain hit visible
+      rw [ty] at intrinsic
+      cases intrinsic.symm.trans laid
+      exact term
+
+/-- Recursive translation is needed only for bases other than
+unmarked receivers and lexical paths. -/
 def BaseChild (Γ : TyEnv) (c : Cx) (k i : Nat) (m : St) (x : SExpr) (id : Nat) : Prop :=
-  ∀ {y u τ}, BodyExpr.Frame c.st m Γ c →
+  ¬ BodyRecords.DirectReceiver m c x → ∀ {y u τ}, BodyExpr.Frame c.st m Γ c →
+    RhsSuffix c u →
     (Check.exprAt i x (some (.def_ id))).run m = .ok (y,u) →
     Scanned 999 (scanCx c) k (.value x) →
     TypeWrite.Survives c u x.sp → c.tyAtRec c.unit x.sp = some (.def_ id) →
     lay c.st layDepth y.ty = some τ → ∃ a, tr k .empty Γ c x = .ok ⟨τ,a⟩
 
 theorem baseTerm {y k τ}
-    (frame : BodyExpr.Frame c.st m Γ c)
+    (frame : BodyExpr.Frame c.st m Γ c) (post : RhsSuffix c u)
     (run : (Check.exprAt d x (some (.def_ id))).run m = .ok (y,u))
     (slot : TypeWrite.Survives c u x.sp)
     (scan : AtTypeScan 999 (scanCx c) (k+1) x)
@@ -197,8 +240,12 @@ theorem baseTerm {y k τ}
   have regular : BodyLimits.Failure.immediate q x = false := by
     simp only [BodyLimits.Failure.immediate,caller,found]
   rw [BodyLimits.Failure.expectedSucc,regular] at passed
-  exact baseAt run (child frame run ((job _ _ _).mp passed) slot read
-    (trace.expectedLayout.trans layout))
+  have seen := (job _ _ _).mp passed
+  have laid := trace.expectedLayout.trans layout
+  apply baseAt run
+  by_cases direct : BodyRecords.DirectReceiver m c x
+  · exact directBase direct frame post run seen laid
+  · exact child direct frame post run seen slot read laid
 
 theorem Sites.extend {τ}
     (sites : Sites c d b e w z) (frame : BodyExpr.Frame c.st b Γ c) :
