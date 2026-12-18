@@ -951,6 +951,13 @@ probe. `scheduleSize` keeps the scrutinee's allocated index in bounds.
 The declaration comparison uses the checked suffix of this callable.
 The recursive inputs and `MatchIntervals` remain hypotheses.
 
+`Inputs.translateLet` applies dispatch and gives the translation
+equation for the initializer in both statement modes. It derives the
+checked scrutinee type, layout and arm plan from the selected scan.
+The result read follows from slot survival and the supplied layout.
+The conversion marker, caller frame, fuel bound, recursive translations
+and recording intervals remain inputs to this theorem.
+
 `ArmIntervals.descend` retains every charged role through expansion,
 including sites nested in a payload. `orderedRoute` pairs the reached
 head with its successful scan and uses `scannedLookup` to discharge

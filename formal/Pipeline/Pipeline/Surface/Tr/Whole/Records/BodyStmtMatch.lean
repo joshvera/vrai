@@ -1305,6 +1305,77 @@ theorem Inputs.replayLet {rs : BodyLimits.RequestRoots st} {act p ann xs tail fu
     ⟨⟨frame.scope.receiver,frame.scope.visible⟩,rfl,frame.unit,frame.owner,frame.recording,frame.ordinary⟩
     first schedule same subject layout all plan rows (by split at depth <;> omega) intervals
 
+/-- Match the scanner's scrutinee slot to the checked operand before
+selecting either translation proof. The arm plan uses the operand span. -/
+private theorem scannedSubject {y : V} (mark : Option (Nat × Nat × Nat))
+    (fresh : c.met = none) (frame : BodyExpr.Frame st b Γ c)
+    (seen : Scanned (scanDepth+2) (scanCx c) n (.value (.mk (.match_ x arms) s)))
+    (run : (Check.exprAt (d+3) (.mk (.match_ x arms) s) w).run b = .ok (v,z))
+    (first : (Check.exprAt d x none).run b = .ok (y,a))
+    (slots : RhsSlots c b z (.mk (.match_ x arms) s)) :
+    BodyExpr.Frame c.st b Γ { c with met := mark } ∧
+    ∃ (q : ScanCx) (ρ : Ty), q.toCx = scanCx { c with met := none } ∧ q.toCx = scanCx c ∧
+      2 ≤ n-charge c s ∧ c.checkTy x.sp = .ok y.ty ∧ lay c.st layDepth y.ty = some ρ ∧
+      visit (scanDepth+1) q (n-charge c s-1) (.value x) = .ok () ∧
+      (BodyLayout.ArmPlan.plan q x.sp false y.ty (n-charge c s-1) arms).run
+        (scanDepth+1) q false y.ty = .ok () := by
+  obtain ⟨caller,_,q,scanner,budget,ok⟩ := operandScan mark fresh frame seen
+  have eq : q.toCx = scanCx c := by
+    have clear : ({ c with met := none } : Cx) = c := by simp [← fresh]
+    rw [scanner]; exact congrArg scanCx clear
+  have paid := BodyLimits.Failure.valueSite (d := scanDepth+1) ok
+  rw [BodyLayout.ValueBranch.matching.run (s := s) paid.1 paid.2,BodyLayout.branchRun] at ok
+  obtain ⟨pass,t,typed,plan⟩ := BodyLayout.ArmPlan.passed (d := scanDepth+1) ok
+  rw [budget] at pass plan
+  obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite (d := scanDepth) pass
+  have fuel : 2 ≤ n-charge c s := by omega
+  have full : ValueRun (d+1) b (.mk (.match_ x arms) s) w z := ⟨v,.inl run⟩
+  have keep := slots trivial (InsideValue.scrutinee full first (.here first))
+  obtain ⟨_,read,_,same⟩ := TypeWrite.agreement first frame.recording keep
+  rw [same rfl] at read
+  unfold BodyLimits.typed at typed
+  rw [eq] at typed site
+  have agree : t = y.ty := Option.some.inj (typed.symm.trans read)
+  subst t
+  obtain ⟨ρ,layout⟩ := BodyExpr.siteLayout site typed
+  have checked : c.checkTy x.sp = .ok y.ty := by rw [Cx.checkTy,read]; rfl
+  exact ⟨caller,q,ρ,scanner,eq,fuel,checked,layout,pass,plan⟩
+
+/-- Selected match initializers in both block modes. Derive the
+subject scan, dispatch plan and matching scope from the reached let. -/
+theorem Inputs.translateLet {rs : BodyLimits.RequestRoots st} {act p ann xs tail fuel pos}
+    {start : St}
+    (children : Inputs (scanDepth+1) { c with met := mark } Γ (n-charge c s) d start x arms s w τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs act (if act then (d+3)+1 else d+3) b
+      (.let_ p ann (.mk (.match_ x arms) s) pos :: xs) tail fuel Γ c)
+    (beginRhs : BeforeRhs (p := p) act (d+3) b ann (.mk (.match_ x arms) s) w start)
+    (run : (Check.exprAt (d+3) (.mk (.match_ x arms) s) w).run start = .ok (v,z))
+    (frame : BodyExpr.Frame st start Γ c)
+    (seen : Scanned (scanDepth+2) (scanCx c) n (.value (.mk (.match_ x arms) s)))
+    (budget : n-charge c s ≤ fuel)
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (output : lay st layDepth v.ty = some τ)
+    (intervals : MatchIntervals (scanCx c) d start z x arms) :
+    ∃ term, tr (n-charge c s) .empty Γ { c with met := mark }
+      (.mk (.match_ x arms) s) = .ok ⟨τ,term⟩ := by
+  obtain ⟨i,r,m,depth,trace⟩ := BodyExpr.traceExpr run
+  have eq : i = d+1 := by omega
+  subst i
+  obtain ⟨y,a,first,schedule⟩ := BodyExpr.matchRun trace.body
+  have fresh := BodyRecords.ValueScan.unmarkedStatements here.path
+  obtain ⟨_,q,ρ,scanner,same,paid,checked,layout,subject,plan⟩ :=
+    scannedSubject mark fresh frame seen run first (here.rhsSlots selected beginRhs run)
+  rw [show n-charge c s-1 = n-charge c s-2+1 by omega] at subject plan
+  rw [show n-charge c s = n-charge c s-2+2 by omega] at children ⊢
+  obtain ⟨term,child,branches⟩ := children.replayLet selected here beginRhs trace frame first
+    schedule scanner subject layout plan (by omega) (by rw [same]; exact intervals)
+  have result := rhsNumericRead run frame (here.rhsSlot selected beginRhs run) output
+  have clear := (here.rhsTables selected beginRhs run).visible
+  have armsOk := dispatch (c := { c with met := mark }) (term := term) scanner clear layout plan branches
+  exact translate (c := { c with met := mark }) skip
+    (BodyExpr.collectionRead (cx := c) result) checked child armsOk
+
 theorem rhsMatch (tags : Tags.Valid c.st) (fresh : c.met = none) (scope : BodyExpr.MatchScope c)
     (bounds : c.unit < c.st.units.size ∧ n+3 ≤ d)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
@@ -1316,32 +1387,14 @@ theorem rhsMatch (tags : Tags.Valid c.st) (fresh : c.met = none) (scope : BodyEx
     (children : Inputs (scanDepth+1) { c with met := mark } Γ (n-charge c s) (d-3) b x arms s w σ) :
     ∃ t, tr (n-charge c s) .empty Γ { c with met := mark }
       (.mk (.match_ x arms) s) = .ok ⟨σ,t⟩ := by
-  obtain ⟨caller,_,q,scanner,budget,ok⟩ := operandScan mark fresh frame seen
-  have eq : q.toCx = scanCx c := by
-    have clear : ({ c with met := none } : Cx) = c := by simp [← fresh]
-    rw [scanner]; exact congrArg scanCx clear
-  have paid := BodyLimits.Failure.valueSite (d := scanDepth+1) ok
-  rw [BodyLayout.ValueBranch.matching.run (s := s) paid.1 paid.2,BodyLayout.branchRun] at ok
-  obtain ⟨pass,t,typed,plan⟩ := BodyLayout.ArmPlan.passed (d := scanDepth+1) ok
-  rw [budget] at pass plan
-  obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite (d := scanDepth) pass
-  have fuel : 2 ≤ n-charge c s := by omega
   obtain ⟨i,r,m,rfl,trace⟩ := BodyExpr.traceExpr run
   have body := trace.body
   cases i with
   | zero => rw [Check.exprBodyAt] at body; contradiction
   | succ i =>
     obtain ⟨y,a,first,schedule⟩ := BodyExpr.matchRun body
-    have full : ValueRun (i+1) b (.mk (.match_ x arms) s) w z := ⟨v,.inl run⟩
-    have keep := slots trivial (InsideValue.scrutinee full first (.here first))
-    obtain ⟨_,read,_,same⟩ := TypeWrite.agreement first frame.recording keep
-    rw [same rfl] at read
-    unfold BodyLimits.typed at typed
-    rw [eq] at typed site
-    have agree : t = y.ty := Option.some.inj (typed.symm.trans read)
-    subst t
-    obtain ⟨ρ,layout⟩ := BodyExpr.siteLayout site typed
-    have checked : c.checkTy x.sp = .ok y.ty := by rw [Cx.checkTy,read]; rfl
+    obtain ⟨caller,q,ρ,scanner,eq,fuel,checked,layout,pass,plan⟩ :=
+      scannedSubject mark fresh frame seen run first slots
     have all : ArmVisits c b m x s arms := visits eq run body frame (tables.body run body) valid slots
     have marked : BodyExpr.MatchScope { c with met := mark } :=
       ⟨scope.active,scope.separate,scope.spare,scope.self,scope.locals,scope.flat⟩
@@ -1351,8 +1404,8 @@ theorem rhsMatch (tags : Tags.Valid c.st) (fresh : c.met = none) (scope : BodyEx
     rw [show n-charge c s-1 = n-charge c s-2+1 by omega] at child plan
     obtain ⟨le,state,val⟩ :=
       (Index.step i).exprAt _ none Index.Good.none (Index.Extent.refl _) valid.1 first
-    have armsOk := dispatch (term := term) scanner tables.visible layout plan
-      ⟨fun use retry => orderedHeads scanner marked after schedule
+    have armsOk := dispatch (c := { c with met := mark }) (term := term) scanner tables.visible layout plan
+      ⟨fun use retry => orderedHeads (c := { c with met := mark }) scanner marked after schedule
         ⟨state,Index.Bound.more le valid.2⟩ (Index.Good.val val)
         (tables.body run body).during.toTables tables.registry bounds.1 tables.visible
         (by omega) layout (work.1 use retry),
