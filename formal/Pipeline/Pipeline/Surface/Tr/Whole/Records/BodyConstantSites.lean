@@ -64,6 +64,55 @@ theorem Visit.ordinary (v : Visit st p.declared k row x)
     contradiction
   exact (Slots.Safe.expr _ _ good start v.run).1
 
+/-- A committed assignment cannot have a placeholder for its value. -/
+theorem Visit.nonhole (v : Visit st p.declared k row x) : x.k ≠ .hole := by
+  intro bad
+  obtain ⟨i,_,_,_,trace⟩ := BodyExpr.traceExpr v.run
+  have run := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at run; contradiction
+  | succ i => rw [Check.exprBodyAt.eq_def] at run; dsimp only at run; rw [bad] at run; contradiction
+
+/-- If an ordinary callable could consume a constant site, the file's
+single occurrence budget would leave no room for the assigned value in
+the declaration table. The argument works for any nested expression. -/
+theorem Visit.noDirectBody (v : Visit st p.declared k row x)
+    (inj : BodyLimits.SpanInjective st) (assigned : row.value = some x)
+    {sp : Span} (cost : ∀ n, Cost sp (BodyLimits.Occurrence.visit n (.expr x)) 1) :
+    weight sp (sourceFns st row.valueUnit) = 0 := by
+  apply Classical.byContradiction
+  intro spent
+  let a : Address := ⟨row.valueUnit,none,sp,none,none⟩
+  have start : Rest a w.source := by
+    apply startAt (k := quiet a) w.input rfl
+    · rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
+      exact inj
+    · intro _
+      rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
+      exact Nat.one_le_iff_ne_zero.mpr spent
+  have setup := ((Slots.Safe.declarations (quiet a)) start p.setup).1
+  have found : p.declared.consts.get? k = some row := by
+    rw [(v.suffixChecks.progress valueSafe).constants]
+    exact ((congrArg (·.get? k) (((Pass.step checkDepth).exprAt _ _).progress
+      (b := true) v.run).constants)).trans v.lookup
+  have good : Good (quiet a row.valueUnit) x := (setup.consts k row found).2 x assigned
+  obtain ⟨n,l,r,hit,equal⟩ := (good.resolve_left v.nonhole) ⟨rfl,rfl⟩
+  have used := cost (n+1) l r hit
+  change r.count (pin sp) = l.count (pin sp) at equal
+  omega
+
+/-- No later direct check or queue drain spends an ordinary slot at
+this span. A generated body records under its own instance key. -/
+theorem Visit.noOrdinaryCharge (v : Visit st p.declared k row x)
+    (inj : BodyLimits.SpanInjective st) (assigned : row.value = some x)
+    {sp : Span} (cost : ∀ n, Cost sp (BodyLimits.Occurrence.visit n (.expr x)) 1)
+    (key : String) :
+    Target.total ⟨row.valueUnit,key,sp,false⟩ w.visits = 0 := by
+  have bound := lighter (sp := sp) (fromFile st row.valueUnit)
+  rw [v.noDirectBody inj assigned cost] at bound
+  rw [p.visits,List.append_assoc,Target.add,directTotal p,queueTotal p]
+  simp [Nat.eq_zero_of_le_zero bound]
+
 open BodyLimits (ScanCx)
 
 /-- The immediate snapshot uses the scanner's owner, even when the
