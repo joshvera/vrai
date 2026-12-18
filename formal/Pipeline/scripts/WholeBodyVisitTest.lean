@@ -2029,11 +2029,31 @@ last two reads are below the block tail, beyond both bindings. -/
     let cx : Check.St → BodyLimits.ScanCx := fun st => {emptyContext with st, key := "caller"}
     let some (.local_ "r") := BodyLimits.resolved (cx probed) ⟨0,1⟩
       | throw <| IO.userError "negative method probe did not visit its receiver"
+    unless BodyLimits.typed (cx probed) ⟨0,1⟩ == some (.def_ 0) do
+      throw <| IO.userError "negative method probe lost the receiver type"
+    -- Change only the first recording, then run the real second method check.
+    if mono || synthetic then
+      let stale := {probed with monoTy := probed.monoTy.insert ("caller",0,0,1) .int}
+      let .ok (_,again) := (Check.exprAt 46 root none).run stale
+        | throw <| IO.userError "instance replay rejected before recording the conflict"
+      unless again.monoClash.contains ("caller",0,0,1) do
+        throw <| IO.userError "instance replay missed a conflicting receiver type"
+      let .error ⟨.limit .siteConflict,0,"caller",⟨0,1⟩,_⟩ := visit 32 (cx again) 64 (.value root)
+        | throw <| IO.userError "conflicting receiver replay escaped its site"
+    else
+      let stale := {probed with tyAt := probed.tyAt.insert (0,0,1) .int}
+      let .error err := (Check.exprAt 46 root none).run stale
+        | throw <| IO.userError "ordinary replay accepted a conflicting receiver type"
+      unless err.span == Span.mk 0 1 && err.msg == "check: two expressions at this span have different types" do
+        throw <| IO.userError "ordinary replay failed away from the conflicting receiver"
     for off in [7,10] do
       unless (BodyLimits.resolved (cx probed) ⟨off,off+1⟩).isNone do
         throw <| IO.userError "negative method probe visited a value argument"
     let .ok ((),done) := (Check.stepBlockAt 48 body .bool).run initial
       | throw <| IO.userError "method let did not check after the receiver probe"
+    unless BodyLimits.typed (cx done) ⟨0,1⟩ == some (.def_ 0) &&
+        !done.monoClash.contains ("caller",0,0,1) do
+      throw <| IO.userError "equal receiver replay did not retain the recorded type"
     let scan := fun st => visit 32 (cx st) 64 (.block true body)
     let .ok () := scan done
       | throw <| IO.userError "method let lost a recording after checking the receiver twice"
@@ -2498,6 +2518,12 @@ end Bindings
     ``StatementSlot.ProbedValue.genericArgument,
     ``StatementSlot.ProbedValue.root,
     ``StatementSlot.ProbedValue.follow,
+    ``StatementSlot.negativeReceiver,
+    ``MethodVisit.receiverRegion,
+    ``StatementSlot.ProbedValue.receiver,
+    ``StatementSlot.replay,
+    ``StatementSlot.Repeated.root,
+    ``StatementSlot.Remaining.methodPath,
     ``StatementSlot.negative,
     ``StatementSlot.Checked.stepLet,
     ``StatementSlot.Checked.stepPath,

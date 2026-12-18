@@ -33,9 +33,9 @@ theorem ProbedValue.body (input : ProbedValue c e) :
     obtain ⟨held,snap⟩ := site.protect start active room
     exact ⟨run.finish body held (fun _ => proper rfl n room),snap⟩
 
-theorem methodPrefix (good : Good k x) (h : State k b)
+theorem negativeReceiver
     (probe : (Check.actionCallAt d (.mk (.method x f args) s)).run b = .ok (none,a)) :
-    State k a := by
+    ∃ i v u, (Check.exprAt i x none).run b = .ok (v,u) ∧ Arguments.Frame u a := by
   cases d with
   | zero => rw [Check.actionCallAt] at probe; contradiction
   | succ d =>
@@ -43,17 +43,20 @@ theorem methodPrefix (good : Good k x) (h : State k b)
     dsimp only [Expr.k] at probe
     obtain ⟨_,_,recv,probe⟩ := bindRun probe
     obtain ⟨dn,_,key,probe⟩ := bindRun probe
-    have prior := ((step d).exprAt _ _ good h recv).1
-    replace prior := ((step d).defKey?At _ prior key).1
+    refine ⟨d,_,_,recv,?_⟩
+    have prior := Arguments.frame ((Pass.step d).defKey?At _)
+      (fun {_} => (Slots.step d).defKey?At _) key
     cases dn <;> try solve | cases probe; exact prior
     dsimp only at probe
     split at probe
     case' h_1 =>
       obtain ⟨_,_,ensure,probe⟩ := bindRun probe
-      replace prior := ((step d).ensureMonoAt _ prior ensure).1
+      replace prior := prior.trans (Arguments.frame ((Pass.step d).ensureMonoAt _)
+        (fun {_} => (Slots.step d).ensureMonoAt _) ensure)
     all_goals
       obtain ⟨_,_,lookup,probe⟩ := bindRun probe
-      replace prior := (Safe.methodKey _ _ _ prior lookup).1
+      replace prior := prior.trans (Arguments.frame (Pass.Safe.methodKey _ _ _)
+        (fun {_} => Slots.Safe.methodKey _ _ _) lookup)
       obtain ⟨_,_,read,probe⟩ := bindRun probe
       cases read
       split at probe <;> try solve | cases probe; exact prior
@@ -63,6 +66,12 @@ theorem methodPrefix (good : Good k x) (h : State k b)
       obtain ⟨_,_,_,probe⟩ := bindRun probe
       obtain ⟨_,_,_,last⟩ := bindRun probe
       cases last
+
+theorem methodPrefix (good : Good k x) (h : State k b)
+    (probe : (Check.actionCallAt d (.mk (.method x f args) s)).run b = .ok (none,a)) :
+    State k a := by
+  obtain ⟨i,_,_,recv,frame⟩ := negativeReceiver probe
+  exact frame.safe ((step i).exprAt _ _ good h recv).1
 
 theorem genericPrefix (good : Good k ts) (h : State k b)
     (probe : (Check.actionCallAt d (.mk (.call (.mk (.genericPath p ts (some f)) sp) args) s)).run b =
