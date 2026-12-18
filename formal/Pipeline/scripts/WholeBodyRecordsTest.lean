@@ -860,6 +860,24 @@ example {st : Check.St} {key : String} {f : Ident} {args d s b w}
   rw [name]
   exact Recognized.toInt
 
+-- A successful value check with no intrinsic veto must have written
+-- a distinct resolution after the receiver's definition lookup.
+example {st b a u z : Check.St} {c : Cx} {x : SExpr} {f : Ident} {args s d r v key ps t}
+    (unique : st.callableOrder.Nodup)
+    (action : st.callables.get? key = some (.action ps t))
+    (run : (Check.methodExprAt (d+1) x f args s).run b = .ok (v,z))
+    (recv : (Check.exprAt d x none).run b = .ok (r,u))
+    (miss : (Check.defKey?At d r.ty).run u = .ok (none,a))
+    (off : b.staticOnly = false) (later : BodyHistory.Pass.During z st)
+    (layout : ∃ σ, Front.lay st Front.layDepth r.ty = some σ)
+    (typed : BodyLimits.typed c x.sp = some r.ty)
+    (veto : BodyLimits.Failure.inherited c (.mk (.method x f args) s) = false) :
+    ∃ p q, q ≠ Check.Res.fn key ∧ (Check.noteRes f.span q).run p = .ok ((),z) := by
+  rcases builtinMethod unique action run recv miss off later layout with ok | ⟨_,_,_,ne,note⟩
+  · rw [ok typed rfl rfl] at veto
+    contradiction
+  exact ⟨_,_,ne,note⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2607,6 +2625,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``OrdinaryProbe.value, ``ordinaryInput, ``LocalConflict.ordinaryDispatch,
     ``builtinArity, ``Recognized.modifier, ``Recognized.cast, ``Recognized.toInt,
     ``ValueDispatch.viaSelf, ``Builtin.Checks.builtin, ``Builtin.Checks.read, ``Builtin.Checks.halt, ``Builtin.Checks.choose, ``Builtin.Checks.before, ``Builtin.Checks.viaSelf,
+    ``builtinMethod,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

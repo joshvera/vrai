@@ -2078,6 +2078,14 @@ a recognized builtin from a final non-action write. The fallback reuses
 the earlier self-call proof. The control adds a bitvector method after
 the static-only test without proving a separate prefix or suffix result.
 
+## Checkpoint 151
+
+`builtinMethod` inverts the ordinary checker after a definition-key
+miss. It handles numeric casts and modifiers first. The static-only
+branch cannot run. The layout excludes unsupported scalar receivers.
+Set, sequence and map methods use the actual argument count, including
+the element test for min and max. The fallback retains its member write.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

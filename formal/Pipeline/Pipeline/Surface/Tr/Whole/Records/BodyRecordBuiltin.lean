@@ -126,4 +126,96 @@ theorem Builtin.Checks.viaSelf {r : V} {k : String} {ps t} {next : Option V → 
   intro b v z _ run later _
   exact .inr (ValueDispatch.viaSelf unique action missing found run later)
 
+private theorem checkTail {g : M V}
+    (run : g.run b = .ok (v,z)) (off : b.staticOnly = false)
+    (later : During z st) (layout : ∃ σ, Front.lay st Front.layDepth ty = some σ)
+    (checks : Checks st key ty f args g) : Outcome key ty f args b z :=
+  checks off run later layout
+
+set_option maxRecDepth 4096 in
+set_option maxHeartbeats 750000 in
+theorem builtinMethod {ps t r u a}
+    (unique : st.callableOrder.Nodup)
+    (action : st.callables.get? key = some (.action ps t))
+    (run : (Check.methodExprAt (d+1) x f args s).run b = .ok (v,z))
+    (recv : (Check.exprAt d x none).run b = .ok (r,u))
+    (miss : (Check.defKey?At d r.ty).run u = .ok (none,a))
+    (off : b.staticOnly = false) (later : During z st)
+    (layout : ∃ σ, Front.lay st Front.layDepth r.ty = some σ) :
+    Outcome key r.ty f args a z := by
+  have _ih := BodyHistory.Pass.step d
+  have mode := ((_ih.defKey?At _).run (b := true) miss).staticOnly.trans
+    (((_ih.exprAt _ _).run (b := true) recv).staticOnly.trans off)
+  rw [Check.methodExprAt.eq_def] at run
+  dsimp only at run
+  obtain ⟨_,_,first,rest⟩ := bindRun run
+  rw [recv] at first
+  cases first
+  obtain ⟨_,_,lookup,tail⟩ := bindRun rest
+  rw [miss] at lookup
+  cases lookup
+  dsimp only at tail
+  refine checkTail tail mode later layout ?_
+  clear run rest tail
+  with_reducible apply Checks.choose
+  case' left =>
+    intro numeric
+    generalize cast : (if f.text.startsWith "to_" then
+        Check.bvType? (f.text.drop 3).toString else none) = result
+    cases result
+    case some t =>
+      apply Checks.builtin
+      apply Recognized.cast numeric
+      split at cast
+      · rename_i yes
+        rw [yes,cast]; rfl
+      contradiction
+    case' none =>
+      apply Checks.choose
+      · intro cond
+        obtain ⟨fixed,method⟩ := Bool.and_eq_true_iff.mp cond
+        apply Checks.builtin
+        rw [eq_of_beq method]
+        cases ht : r.ty <;> rw [ht] at fixed <;> try contradiction
+        exact Recognized.toInt
+      intro _
+      apply Checks.choose
+      · intro cond
+        obtain ⟨fixed,method⟩ := Bool.and_eq_true_iff.mp cond
+        apply Checks.builtin
+        cases ht : r.ty <;> rw [ht] at fixed <;> try contradiction
+        exact Recognized.modifier method
+      intro _
+      apply Checks.choose
+      · intro _
+        apply Checks.before (BodyHistory.Pass.Safe.showQ _)
+        intro _
+        apply Checks.halt
+      intro _
+  case' right => intro _
+  all_goals
+    apply Checks.read
+    intro state flag
+    simp only [flag,Bool.false_eq_true,↓reduceIte]
+    split
+  all_goals
+    repeat' first
+      | solve | intro _ _ _ _ bad; contradiction
+      | with_reducible apply Checks.builtin
+        simp_all only [List.length_nil,List.length_cons]
+        intro c e m xs p typed method arity
+        simp only [inherited,_root_.Surface.Expr.k,typed,Option.any_some,method,arity]
+        first | rfl | assumption
+      | with_reducible apply Checks.viaSelf unique action
+        · intro b z v h; dsimp only at h; obtain ⟨_,_,_,bad⟩ := bindRun h; contradiction
+        · intro; rfl
+      | with_reducible apply Checks.before
+        · checker_effect
+        intro _
+      | split
+    all_goals
+      obtain ⟨σ,lay⟩ := layout
+      simp_all only [Front.layDepth,Front.lay,reduceCtorEq]
+    done
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
