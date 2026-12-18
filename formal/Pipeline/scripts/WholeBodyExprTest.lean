@@ -457,6 +457,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Anchored.pairSibling,
     ``Anchored.pairLeft,
     ``Anchored.pairRight, ``Anchored.paired,
+    ``Anchored.scope, ``DirectParent.operand, ``DirectParent.compared,
+    ``DirectParent.subset, ``DirectParent.typedOrder,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

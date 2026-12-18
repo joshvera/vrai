@@ -180,6 +180,11 @@ inductive DirectParent (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat) :
       (parent : ValuePath rs c (d+3) b (.mk (.range l r incl) sp) w n)
       (pos : (x = l ∧ a = b) ∨ (x = r ∧ ∃ y, (Check.exprAt d l (some .int)).run b = .ok (y,a))) :
       DirectParent rs c d a x (some .int)
+  | paired {outer b op l r sp w n left a e t}
+      (parent : ValuePath rs outer (d+6) b (.mk (.binary op l r) sp) w n)
+      (kind : UsesPair op l w) (pos : PairPosition d b l r left a e t)
+      (same : BodyStmt.caller c = BodyStmt.caller outer) :
+      DirectParent rs c d a e t
   | item {xs sp w n b i a x t j}
       (parent : ValuePath rs c (d+3) b (.mk (.tuple xs) sp) w n)
       (pos : Element d b xs (tupleWants xs w) i a x t j) :
@@ -1826,6 +1831,35 @@ theorem Anchored.paired {left t}
     obtain ⟨_,_,_,rfl,_⟩ := traceExpr lhs
     exact parent.pairSibling kind order lhs
 
+theorem Anchored.scope {child : Cx} (site : Anchored rs c d b e w)
+    (same : BodyStmt.caller child = BodyStmt.caller c) : Anchored rs child d b e w := by
+  obtain ⟨full,checked,_,_,_,_,root,lift⟩ := site
+  exact ⟨full,checked,_,_,_,_,root.scope same,lift⟩
+
+theorem DirectParent.operand {left t}
+    (parent : ValuePath rs c (d+6) b (.mk (.binary op l r) sp) w n)
+    (kind : Paired op l) (pos : PairPosition d b l r left a e t) :
+    DirectParent rs c d a e t := .paired parent (.inl kind) pos rfl
+
+theorem DirectParent.compared {left t}
+    (parent : ValuePath rs c (d+6) b (.mk (.binary op l r) sp) w n)
+    (kind : ComparisonOp op) (pos : PairPosition d b l r left a e t) :
+    DirectParent rs c d a e t := .paired parent (.inr (.inl kind)) pos rfl
+
+/-- Subset translation adds a temporary, leaving the committed
+caller unchanged. The checker still runs the ordinary pair. -/
+theorem DirectParent.subset {t}
+    (parent : ValuePath rs c (d+6) b (.mk (.binary .le l r) sp) w n)
+    (pos : PairPosition d b l r true a l t) :
+    DirectParent rs c.deeper d a l t := .paired parent (.inr (.inl (.inr rfl))) pos rfl
+
+theorem DirectParent.typedOrder {left t}
+    (parent : ValuePath rs c (d+6) b (.mk (.binary op l r) sp) w n)
+    (kind : TypedOp op) (infer : (w.map Check.isSetOrSeq).getD false ≠ true)
+    (atomic : sameLeft op l ≠ true) (pos : PairPosition d b l r left a e t) :
+    DirectParent rs c d a e t :=
+  .paired parent (.inr (.inr ⟨kind,atomic,infer⟩)) pos rfl
+
 end BinaryPairs
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
@@ -1840,6 +1874,8 @@ theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d
   | indexKey parent base dom =>
     exact gap.missing ((gap.parents (by omega) parent).indexKey base dom).anchored
   | endpoint parent pos => exact gap.missing ((gap.parents (by omega) parent).endpoint pos).anchored
+  | paired parent kind pos same =>
+    exact gap.missing (((gap.parents (by omega) parent).paired kind pos).scope same)
   | item parent pos => exact gap.missing ((gap.parents (by omega) parent).item pos).anchored
   | memberBound parent order pos =>
     exact gap.missing ((gap.parents (by omega) parent).memberBound order pos).anchored
