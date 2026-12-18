@@ -2460,6 +2460,42 @@ theorem stableNatEndpoint {c key e d b z v}
 
 open _root_.Surface in
 #eval show IO Unit from do
+  let x := _root_.Surface.Expr.mk (.int 1) ⟨18,19⟩
+  let y := _root_.Surface.Expr.mk (.int 2) ⟨22,23⟩
+  let z := _root_.Surface.Expr.mk (.int 3) ⟨26,27⟩
+  let left := _root_.Surface.Expr.mk (.binary .add x y) ⟨18,23⟩
+  let sum := _root_.Surface.Expr.mk (.binary .add left z) ⟨18,27⟩
+  let slot (s : Check.St) (e : _root_.Surface.Expr) := s.tyAt.get? (0,e.sp.lo,e.sp.hi)
+  let start : Check.St := { units := #[default,default], model := default, record := true }
+  let (_,body) ← IO.ofExcept ((Check.exprBodyAt 30 sum (some .int)).run start |>.mapError (·.msg))
+  let (_,inner) ← IO.ofExcept ((Check.exprInnerAt 31 sum (some .int)).run start |>.mapError (·.msg))
+  let (_,full) ← IO.ofExcept ((Check.exprAt 32 sum (some .int)).run start |>.mapError (·.msg))
+  for s in [body,inner,full] do
+    unless [x,y,z].all (fun e => slot s e == some .int) && (slot s left).isNone do
+      throw <| IO.userError "operand check wrote a flattened prefix or missed a leaf"
+  unless (slot body sum).isNone && slot inner sum == some .int && slot full sum == some .int do
+    throw <| IO.userError "failed to isolate the root write after the arithmetic body"
+  -- A literal starts as Int. Only the expected-type pass records Nat.
+  let owner := "G<Int>::measure"
+  for (mono,syn) in [(false,false),(true,false),(false,true)] do
+    let st := {start with inMono := mono, synthetic := syn, within := some owner}
+    let cell (s : Check.St) := if mono || syn then s.monoTy.get? (owner,0,18,19) else slot s x
+    let (_,raw) ← IO.ofExcept ((Check.exprBodyAt 10 x (some .nat)).run st |>.mapError (·.msg))
+    let (_,probe) ← IO.ofExcept ((Check.exprInnerAt 11 x (some .nat)).run st |>.mapError (·.msg))
+    let (_,done) ← IO.ofExcept ((Check.exprAt 12 x (some .nat)).run st |>.mapError (·.msg))
+    unless (cell raw).isNone && cell probe == some .int && cell done == some .nat do
+      throw <| IO.userError "expected an intrinsic Int recording before narrowing to Nat"
+    if mono || syn then
+      unless (slot probe x).isNone && (slot done x).isNone do
+        throw <| IO.userError "private recording populated the ordinary slot"
+  let (_,other) ← IO.ofExcept ((Check.exprAt 12 x (some .nat)).run {start with cur := 1}
+    |>.mapError (·.msg))
+  unless (slot other x).isNone && other.tyAt.get? (1,18,19) == some .nat do
+    throw <| IO.userError "narrowing leaked into another source unit"
+  IO.println "Checked first writes in expression bodies and intrinsic probes before narrowing"
+
+open _root_.Surface in
+#eval show IO Unit from do
   let x := _root_.Surface.Expr.mk (.int 7) ⟨18,19⟩
   for owner in ([none,some "G<Int>::make"] : List (Option String)) do
     let st : Check.St := { units := #[default], model := default, record := true,
@@ -3648,6 +3684,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Early.Passes.constantTypeWriter, ``Early.Passes.beforeValues,
     ``Early.Written.checkValue, ``Early.Passes.constantValueWriter, ``Early.AssignmentWrite.notSkippedChild,
     ``Early.declarationWrites, ``Early.expressionWriter,
+    ``Early.Written.stamp, ``Early.Written.notExpected, ``Early.Written.inner,
+    ``Early.Written.beforeExpected, ``Early.Written.value, ``Early.Written.below,
+    ``Early.declarationExpression,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,
