@@ -1748,6 +1748,49 @@ theorem Anchored.pairSibling
   obtain ⟨_,_,inner,_⟩ := bindRun rhs
   exact parent.sibling kind order lhs inner
 
+open BodyLayout.Operand
+local notation "walk" => BodyLimits.Occurrence.visit
+
+/-- Split the source occurrences left to right, even when the right
+operand supplies the hint and runs before the protected left slot. -/
+theorem Anchored.pairLeft {t}
+    (parent : Anchored rs c (d+6) b (.mk (.binary op l r) sp) w)
+    (kind : UsesPair op l w) (pos : PairPosition d b l r true a l t) :
+    Enclosed rs c d a l t := by
+  refine parent.descend ?_ ?_
+  · intro v z body
+    obtain ⟨_,_,_,pair,_⟩ := kind.body body
+    cases pos with
+    | lhs order =>
+      obtain ⟨_,_,lhs,_⟩ := (pairOrder pair).leftRuns order
+      exact ⟨_,_,lhs⟩
+    | inferred order rhs =>
+      obtain ⟨_,lhs⟩ := (pairOrder pair).rightRun order rhs
+      exact ⟨_,_,lhs⟩
+  intro full f post slot
+  have form : Pair l r (.mk (.binary op l r) sp) := .binary
+  apply encloseEither full (sites := fun i => walk i (.expr l) >>= fun _ => walk i (.expr r))
+    (by rintro (_|i) s out miss <;> cases miss <;> rfl) (fun _ => form.walks)
+    (fun i => Cost.seq (slot.cost i) growsVisit)
+  intro i m v z h active room body
+  obtain ⟨left,right⟩ := room.split (slot.cost i) growsVisit
+  obtain ⟨_,_,_,pair,finish⟩ := kind.body body
+  have away {k : Focus} (eq : k.key.span = f.sp) : Good k r :=
+    child.expr (d := i) fun _ => by rw [eq]; exact right.none growsVisit
+  have close := BodyLayout.Arguments.frame ((Pass.step (d+1)).binaryValuesAt _ _ _ _)
+    (fun {_} => (Slots.step (d+1)).binaryValuesAt _ _ _ _) finish
+  cases pos with
+  | lhs order =>
+    obtain ⟨_,_,lhs,rhs⟩ := (pairOrder pair).leftRuns order
+    obtain ⟨saved,snap⟩ := slot.keep h active left lhs
+    exact ⟨close.safe ((Slots.step d).pairRhsAt _ _ (away rfl) saved rhs).1,snap⟩
+  | inferred order rhs =>
+    obtain ⟨_,lhs⟩ := (pairOrder pair).rightRun order rhs
+    have pre := BodyLayout.Operand.interval rhs Index.Good.none
+    obtain ⟨saved,snap⟩ := slot.keep (pre.safe (away rfl) h)
+      (pre.progress.record.trans active) left lhs
+    exact ⟨close.safe saved,snap⟩
+
 end BinaryPairs
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
