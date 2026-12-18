@@ -31,8 +31,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     sorry -- [scanVisits] project the selected walk to each visit (including #440 round 13) and align flat probes and ordered retries
   have budgets : ∀ scope, PathBudget rs scope := fun scope => (scans scope).budgetAt
   have budget : PathBudget rs c := budgets c
-  have bounds : ∀ scope, DirectLiteralBounds rs scope := by
-    sorry -- [bitDigits] recover the target width and signed bounds at immediate trAt slots
+  have bounds : ∀ scope, DirectLiteralBounds rs scope :=
+    fun scope => directLiteralBounds reached.selected reached.scan (scans scope)
   have atScope : ∀ cx Δ, Descent rs depth Φ Δ cx := fun cx Δ =>
     ⟨reached.selected,reached.scan,reached.functions,budgets cx,bounds cx,
       fun i le b x w v m y z n τ h => ih i le b x w v m h.finish.body y z n Φ Δ cx τ h⟩
@@ -142,7 +142,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
         site.declaration reached.path.checkedModel reached.selected reached.finalState
       refine site.inlineTerm decl receiver empty reached.path reached.selected reached.finalState rawLayout recv
         (fun _ second computed => reached.replayComputed (mark := c.met) site second computed) ?_
-      sorry -- [derivedField] replay operands outside self/local projection chains and translate scanned bodies, nested Nat return or body-triggered retry
+      sorry -- [derivedField] replay operands outside self/local projection chains and translate scanned bodies or establish a body-triggered retry
   | component => exact go.componentTerm (history.bases reached.selected budget) plain reached.toFrame reached.path checked
   | index =>
     exact ⟨target,rawLayout,go.indexTerm recording plain reached.toFrame reached.path checked rawLayout⟩

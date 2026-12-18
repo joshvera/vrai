@@ -2,6 +2,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyStmtSignatures
 import Pipeline.Surface.Tr.Whole.Records.BodyExprGetterOwner
 import Pipeline.Surface.Tr.Whole.Records.BodyExprReplay
 import Pipeline.Surface.Tr.Whole.Records.BodyExprInline
+import Pipeline.Surface.Tr.Whole.Records.BodyInvoke
 import Pipeline.Surface.Tr.Whole.Records.BodyExprConversion
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFields
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScanCases
@@ -253,12 +254,14 @@ theorem GetterOwner.parameter {g model id field fn home t result}
   rfl
 
 /-- Foreign calls discard both stacks. For a local getter this is
-the ordinary branch before any recursive retry. -/
-def GetterBodyScan (c : Cx) (key : String) (fn : _root_.Surface.FnItem) (home n : Nat) : Prop :=
+the ordinary branch before any recursive retry. Both the body and
+the unmarked result conversion are checked in the callee scope. -/
+def GetterBodyScan (c : Cx) (key : String) (fn : _root_.Surface.FnItem) (home n : Nat)
+    (result : Check.Ty) : Prop :=
   let caller := if home != c.unit then {c with stack := [], recs := []} else c
   ((caller.recs.lookup key).isSome || caller.active.contains key) = false →
     ∃ j, BodyLimits.Failure.visit j (BodyLimits.Failure.callScope caller key fn home)
-      (n-2) (.block false fn.body) = .ok ()
+      (n-2) (.block false fn.body) = .ok () ∧ GetterInline.ReturnScan c key home result fn.body
 
 theorem GetterSite.checks {ρ fn home t}
     (site : GetterSite c d b x f v z n id key ρ)
@@ -266,12 +269,15 @@ theorem GetterSite.checks {ρ fn home t}
     0 < n ∧ (∃ σ, Front.lay c.st Front.layDepth t = some σ) ∧
       (home ≠ c.unit → Front.lay c.st Front.layDepth v.ty = some .int ∨
         Front.lay c.st Front.layDepth v.ty = some .bool) ∧
-      GetterBodyScan c key fn home n := by
+      GetterBodyScan c key fn home n v.ty := by
   obtain ⟨j,q,rfl,_,call,_⟩ := site.scanned
   obtain ⟨ps,sig⟩ := site.signature
   have same := decl.callable
   rw [sig] at same
   cases same
+  have ordinary : GetterBodyScan q.toCx key fn home n v.ty := by
+    intro off
+    exact ⟨j,BodyLayout.Requirements.invokeReturn decl.item sig call off⟩
   obtain ⟨_,paid,rest⟩ := BodyLimits.splitRun call
   have paidEnough : 0 < n := by
     cases n with
@@ -290,36 +296,18 @@ theorem GetterSite.checks {ρ fn home t}
   simp only [decl.item,sig,pure_bind,Option.isSome_some,receiver,bne_self_eq_false,
     Bool.not_false,Bool.true_and,Bool.false_and,Bool.false_eq_true,↓reduceIte,
     List.isEmpty_nil,Bool.not_true] at rest
-  have count : (0 != ([t].drop fn.selfParam.toList.length).length) = false := by
-    cases eq : fn.selfParam with
-    | none => rw [eq] at receiver; contradiction
-    | some => rfl
   by_cases foreign : (home != q.unit) = true
   · rw [ite_eq_left foreign] at rest
     split at rest
     all_goals try contradiction
     all_goals
-      obtain ⟨_,layouts,body⟩ := BodyLimits.splitRun rest
-      refine ⟨param (BodyLimits.eachScan layouts _ (by simp)),
-        fun _ => by first | left; assumption | right; assumption,?_⟩
-      unfold GetterBodyScan
-      simp only [foreign,↓reduceIte]
-      intro inactive
-      refine ⟨j,?_⟩
-      have skip : ((([] : List (String × Ty × Ty)).lookup key).isSome ||
-          ([] : List String).contains key) = false := rfl
-      simp only [foreign,↓reduceIte,skip,Bool.false_eq_true,List.length_nil,count] at body
-      exact body
+      obtain ⟨_,layouts,_⟩ := BodyLimits.splitRun rest
+      exact ⟨param (BodyLimits.eachScan layouts _ (by simp)),
+        fun _ => by first | left; assumption | right; assumption,ordinary⟩
   · rw [ite_eq_right foreign] at rest
-    obtain ⟨_,layouts,body⟩ := BodyLimits.splitRun rest
-    refine ⟨param (BodyLimits.eachScan layouts _ (by simp)),
-      fun bad => False.elim (foreign (bne_iff_ne.mpr bad)),?_⟩
-    unfold GetterBodyScan
-    simp only [foreign,Bool.false_eq_true,↓reduceIte]
-    intro inactive
-    refine ⟨j,?_⟩
-    simp only [foreign,↓reduceIte,inactive,Bool.false_eq_true,List.length_nil,count] at body
-    exact body
+    obtain ⟨_,layouts,_⟩ := BodyLimits.splitRun rest
+    exact ⟨param (BodyLimits.eachScan layouts _ (by simp)),
+      fun bad => False.elim (foreign (bne_iff_ne.mpr bad)),ordinary⟩
 
 /-- Lexical extensions keep the caller's identity. At an expression
 visit there is no installed recursive signature, and a pure caller
@@ -369,18 +357,19 @@ theorem GetterSite.routes {ρ fn home t} {i e hint k}
     (site : GetterSite c d b x f v z n id key ρ)
     (decl : Declaration c.st key fn home ⟨[t],false,v.ty⟩)
     (path : ValuePath rs c (i+2) b e hint k) (finalState : c.st = st)
-    (body : GetterBodyScan c key fn home n) :
+    (body : GetterBodyScan c key fn home n v.ty) :
     (home = c.unit ∧ key = c.key ∧ t = rs.state ∧ v.ty = .bool) ∨
       GetterInline.Inactive c key home ∧ 2 < n ∧
       ∃ j, BodyLimits.Failure.visit j
         (BodyLimits.Failure.callScope (if home != c.unit then {c with stack := [], recs := []} else c)
-          key fn home) (n-2) (.block false fn.body) = .ok () := by
+          key fn home) (n-2) (.block false fn.body) = .ok () ∧
+        GetterInline.ReturnScan c key home v.ty fn.body := by
   suffices (home = c.unit ∧ key = c.key ∧ t = rs.state ∧ v.ty = .bool) ∨
       GetterInline.Inactive c key home by
     rcases this with recCall | off
     · exact .inl recCall
-    obtain ⟨j,seen⟩ := body off
-    exact .inr ⟨off,GetterInline.room seen,j,seen⟩
+    obtain ⟨j,seen,scan⟩ := body off
+    exact .inr ⟨off,GetterInline.room seen,j,seen,scan⟩
   obtain ⟨empty,pure⟩ := path.pureCaller
   by_cases foreign : (home != c.unit) = true
   · exact .inr (by unfold GetterInline.Inactive; rw [ite_eq_left foreign]; rfl)
@@ -467,8 +456,7 @@ theorem GetterSite.inlineTerm {Φ : FnTyEnv} {Γ : TyEnv} {ρ τ : Ty} {fn home 
           (BodyLimits.Failure.callScope (if home != c.unit then {c with stack := [], recs := []} else c)
             key fn home) (n-2) (.block false fn.body) = .ok () →
         (GetterInline.once (n-2) c a recv fn.body = .error (recErr key) ∧ done) ∨
-          (GetterInline.ReturnScan c key home v.ty fn.body ∧
-            GetterInline.BodyTerm (n-2) a recv fn.body τ))) :
+          GetterInline.BodyTerm (n-2) a recv fn.body τ)) :
     ∃ b, inlineFn n Φ Γ c key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨τ,b⟩ := by
   obtain ⟨_,_,foreign,bodyScan⟩ := site.checks decl receiver
   have param := (site.parameterLayout path.checkedModel selected finalState decl receiver empty).2
@@ -478,7 +466,7 @@ theorem GetterSite.inlineTerm {Φ : FnTyEnv} {Γ : TyEnv} {ρ τ : Ty} {fn home 
   cases one
   rw [← finalState] at layout
   rcases site.routes decl path finalState bodyScan with
-    ⟨localUnit,same,state,boolean⟩ | ⟨off,room,j,seen⟩
+    ⟨localUnit,same,state,boolean⟩ | ⟨off,room,j,seen,scan⟩
   · obtain ⟨ret,arg,room,j,second,block⟩ := site.retry decl receiver path param layout localUnit same
     obtain ⟨computed,term⟩ := rest.1 localUnit same state boolean j room second block
     have replay := retry j second computed
@@ -487,7 +475,7 @@ theorem GetterSite.inlineTerm {Φ : FnTyEnv} {Γ : TyEnv} {ρ τ : Ty} {fn home 
     rw [← Nat.sub_add_cancel (Nat.le_of_lt room)]
     exact GetterInline.retry decl.item sig decl.kind receiver empty param layout localUnit
       path.pureCaller.1 (by simp [path.matchScope.active,same]) ret arg replay term
-  rcases rest.2 j off room seen with ⟨_,done⟩ | ⟨scan,body⟩
+  rcases rest.2 j off room seen with ⟨_,done⟩ | body
   · exact done
   have allowed (other : home ≠ c.unit) : τ = .int ∨ τ = .bool := by
     simpa only [layout,Option.some.injEq] using foreign other
