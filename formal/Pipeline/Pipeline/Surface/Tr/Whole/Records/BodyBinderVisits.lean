@@ -19,8 +19,8 @@ theorem inScope {α : Type} {f : M α} {out} {xs : List Node}
       f.run a = .ok (out,u) → Visits a xs u) : Visits b xs z := by
   obtain ⟨a,u,enter,hit,leave⟩ := scopeRun run
   obtain ⟨le,ok,_⟩ := Index.Safe.enter (Index.Extent.refl _) valid enter
-  exact .skip (frame Pass.Safe.enter (fun {_} => Safe.enter) enter)
-    ((inside a u le ok hit).finish (frame Pass.Safe.leave (fun {_} => Safe.leave) leave))
+  exact .skip (NamedDispatch.quiet Pass.Safe.enter (fun {_ _} => Safe.enter) enter)
+    ((inside a u le ok hit).finish (NamedDispatch.quiet Pass.Safe.leave (fun {_ _} => Safe.leave) leave))
 
 theorem withBinders {α : Type} {f : List Check.Ty × List String → M α} {out} {xs : List Node}
     (valid : Index.State (Index.extent b) b)
