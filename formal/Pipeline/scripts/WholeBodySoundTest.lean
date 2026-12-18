@@ -2702,6 +2702,14 @@ private def checkPayloadSpans (sites : SExpr → Except BodyLimits.Occurrence.Fa
       | throw <| IO.userError "wrong negated projection"
   IO.println "Checked nested index, component and negation operand slots"
 
+open BodyHistory.Slots BodyStmt.Guard.Observed in
+/-- At the same span as the pattern, a literal may stamp a type and
+convert to Nat. A successful receiver read may stamp its type too. -/
+theorem sameSpanRoles (c : Cx) (s : Span) (k : Focus) (d : Nat) :
+    SiteWalk c s k (Check.exprAt d (.mk (.int 1) s) (some .nat)) ∧
+    SiteWalk c s k (Check.exprAt d (.mk .selfValue s) none) := by
+  constructor <;> apply Intrinsic.walk <;> intro impossible <;> exact False.elim impossible
+
 open BodyHistory.Slots BodyLimits.Occurrence BodyStmt.Guard.Observed in
 /-- A lower-bound match at home cannot bind the watched pattern in a
 supported alias, regardless of the spans of the surrounding expressions. -/
@@ -3293,6 +3301,11 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.SiteWalk.declaration,
   ``BodyStmt.Guard.Observed.Alias.instanceAt,
   ``BodyStmt.Guard.Observed.Alias.genericAt,
+  ``BodyStmt.Guard.Observed.Ready.stamp,
+  ``BodyStmt.Guard.Observed.Ready.expected,
+  ``BodyStmt.Guard.Observed.baseBody,
+  ``BodyStmt.Guard.Observed.Intrinsic.walk,
+  ``sameSpanRoles,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

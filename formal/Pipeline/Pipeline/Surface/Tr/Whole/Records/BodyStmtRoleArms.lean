@@ -23,7 +23,7 @@ structure ArmInputs (c : Cx) (sp : Span) (k : Focus) (d n : Nat)
   supported : Tables (site c sp) c.st
   bounds : Alias.Bounds c sp k d
   body : ∀ row ∈ arms, ByRole.Apart sp (visit n (.expr (armBody row))) .pattern →
-    ∀ w, SiteWalk c sp k (Check.exprAt d (armBody row) w)
+    ∀ w, Intrinsic c sp k d (armBody row) w
 
 structure ArmCalls (c : Cx) (sp : Span) (k : Focus) (d n : Nat)
     (arms : List _root_.Surface.Arm) : Prop extends ArmInputs c sp k d n arms where
@@ -56,7 +56,7 @@ theorem ArmCalls.sibling {row : _root_.Surface.Arm} {ip y}
   have checked : Carries (policy c sp) (Ready c k) a u :=
     apartPattern calls.resolve left pat
   exact (enterScope enter).trans (checked.trans
-    ((calls.body row mem right w body).trans (leaveScope leave)))
+    (((calls.body row mem right w).walk body).trans (leaveScope leave)))
 
 theorem ArmCalls.earlier (calls : ArmCalls c sp k d n arms)
     (checks : BodyExpr.Prefix d arms t b is w z hint)
@@ -86,7 +86,7 @@ at this row's body and ends after exhaustiveness. -/
 theorem ArmCalls.around {y v : V}
     (calls : ArmCalls c sp k d n arms)
     (subject : ByRole.Apart sp (visit (n+1) (.expr x)) .pattern →
-      SiteWalk c sp k (Check.exprAt d x none))
+      Intrinsic c sp k d x none)
     (first : (Check.exprAt d x none).run b = .ok (y,a))
     (plan : BodyExpr.ArmSchedule d arms y.ty loc a w v z)
     (row : BodyExpr.RowAt d arms y.ty target a w p e u m hint)
@@ -107,8 +107,8 @@ theorem ArmCalls.around {y v : V}
     ⟨source j (List.mem_append_right _ (.tail _ h)),sides j (List.mem_append_right _ h)⟩)
   have member := source i (List.mem_append_right _ (.head _))
   rw [hit] at member
-  have own := calls.body _ member body hint checked
-  exact ⟨(subject scrut first).trans (before.trans (enterScope enter)),
+  have own := (calls.body _ member body hint).walk checked
+  exact ⟨((subject scrut).walk first).trans (before.trans (enterScope enter)),
     own.trans ((leaveScope leave).trans (after.trans (atSite (Walks.exhaustive _ _ _) finish)))⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed

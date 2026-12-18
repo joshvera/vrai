@@ -873,7 +873,7 @@ theorem ArmIntervals.ofSchedule {cx : Cx} {f : Slots.Focus} {p : _root_.Surface.
     (start : Guard.Observed.Ready cx f b)
     (children : ∀ sp, Charged sp p → ArmCalls cx sp f d level arms ∧
       (Slots.ByRole.Apart sp (BodyLimits.Occurrence.visit (level+1) (.expr x)) .pattern →
-        SiteWalk cx sp f (Check.exprAt d x none)))
+        Intrinsic cx sp f d x none))
     (outside : ∀ sp, Charged sp p →
       Interval cx sp (BodyEntry.recordingStart cx.st) b ∧ Interval cx sp m cx.st) :
     ArmIntervals cx d u z p := by
@@ -1053,7 +1053,7 @@ structure MatchSteps (cx : Cx) (d : Nat) (b m : St) (x : SExpr)
     ∀ sp, Charged sp p →
       ArmInputs cx sp f d (checkDepth-3) arms ∧
       (Slots.ByRole.Apart sp (BodyLimits.Occurrence.visit ((checkDepth-3)+1) (.expr x)) .pattern →
-        SiteWalk cx sp f (Check.exprAt d x none)) ∧
+        Intrinsic cx sp f d x none) ∧
       Interval cx sp (BodyEntry.recordingStart cx.st) b ∧ Interval cx sp m cx.st
 
 def MatchIntervals (cx : Cx) (d : Nat) (b m : St) (x : SExpr)

@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleGeneric
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleIntrinsic
 
 /-! F0019, #440. A declaration range evaluates each endpoint in a
 temporary constant body. Only the expression can record a pattern. -/
@@ -35,7 +35,7 @@ private theorem record {p name key} (run : Check.recordBound b p name = .ok (key
 
 def Bounds (c : Cx) (sp : Span) (k : Focus) (d : Nat) :=
   ∀ i, i+4 < d → ∀ u (e : SExpr), Good (quiet k.key u) e → Good ((site c sp).home u) e →
-    SiteWalk c sp (quiet k.key u) (Check.exprAt i e (some .int))
+    Intrinsic c sp (quiet k.key u) i e (some .int)
 
 theorem Bounds.endpoint {i dec} {e : SExpr} (calls : Bounds c sp k d) (lt : i+3 < d)
     (src : Good (quiet k.key home) e) (away : Good ((site c sp).home home) e) :
@@ -49,7 +49,8 @@ theorem Bounds.endpoint {i dec} {e : SExpr} (calls : Bounds c sp k d) (lt : i+3 
       pure_bind,StateT.run_pure] at body
     obtain ⟨⟨_,m⟩,good,last⟩ := bindResult body
     cases last
-    have eval := calls i (by omega) home e src away (BodyHistory.Pass.uncatch good (fun _ => ⟨_,rfl⟩))
+    have eval := (calls i (by omega) home e src away).walk
+      (BodyHistory.Pass.uncatch good (fun _ => ⟨_,rfl⟩))
     exact (replaceBody _).trans (eval.trans ((replaceBody b.body).trans (record write)))
 
 theorem Bounds.range {i lo hi closed loc} (calls : Bounds c sp k d) (lt : i+2 < d)

@@ -929,8 +929,8 @@ The pattern walk follows from `patternRoles`. `AliasIntervals.resolve`
 uses the actual checker depth and the shared declaration traversal to
 preserve active sources. `namedRoleMiss` rules out a role change on a
 scalar fallback, a direct type definition or an alias cache hit. Only
-successful uncached alias visits that fill their key still need a
-role interval. Disjoint expression walks also remain open.
+successful uncached alias visits that fill their key can change the
+role table. The recursive type proof below handles these visits.
 
 `Alias.Targets.chain` follows the checker loop through consecutive
 bare aliases. `Alias.probe` proves that a successful bare probe has
@@ -1017,9 +1017,15 @@ and recording intervals remain inputs to this theorem.
 the annotation and action probe, before checking the initializer.
 `Inputs.translateLet` uses this state for the scrutinee and every arm.
 `MatchSteps` still requires pattern support at entry and in the final
-tables, disjoint expression walks
-(including range endpoints) and two outer intervals for each charged
-pattern site.
+tables, disjoint recursive expression bodies (including range
+endpoints) and two outer intervals for each charged pattern site.
+
+`Intrinsic.walk` uses the actual expression trace to open the body
+two checker steps below the call. `Ready.stamp` and `Ready.expected`
+preserve source support through the final type and conversion writes.
+`baseBody` handles literals, holes and successful receiver reads
+without a recursive premise. The same-span control applies this to
+an integer checked against Nat and to a receiver read.
 
 `ArmIntervals.descend` retains every charged role through expansion,
 including sites nested in a payload. `orderedRoute` pairs the reached
