@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 60
+# F0019 expression induction, #440 checkpoint 61
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,19 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 61 extends the slot proof to let statements after a checked
+prefix. `valueLetHistory` derives the annotation run and the value check
+from the reached suffix. For an action let outside the `one_of` draw
+case, `actionLetHistory` distinguishes a bound action from an ordinary
+value. A negative probe supplies the exact input of the value check.
+
+In both value cases, `RhsHistory` gives a statement slot and the
+intrinsic type history before `expectedV`. Both the inner check and the
+expected-value transition start from the states identified by the
+checker run. The shared statement proof applies before the pattern
+binds any names. Slot retention for nested operands remains open.
+The sketch still has 22 named obligations.
 
 Checkpoint 60 covers both direct predicate positions with
 `RootSite.suffixSlot`. The successful model check identifies the graph

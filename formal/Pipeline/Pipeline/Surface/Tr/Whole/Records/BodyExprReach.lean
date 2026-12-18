@@ -6,7 +6,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoots
 import Pipeline.Surface.Tr.Whole.Records.BodyExprElements
 import Pipeline.Surface.Tr.Whole.Records.BodyExprOperands
 import Pipeline.Surface.Tr.Whole.Records.BodyExprWrites
-import Pipeline.Surface.Tr.Whole.Records.BodySlot
+import Pipeline.Surface.Tr.Whole.Records.BodySlotCommitted
 
 /-! F0019, #440. Selected expression positions and their target scopes. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
@@ -672,6 +672,75 @@ theorem annotationPreserves {n s t w} {ann : Option TypeExpr}
       cases ret
       exact ((Lexical.step n).tyAt te).run ty
   exact ⟨lex.1,pass.cur,lex.2,pass.record,pass.staticOnly⟩
+
+section
+variable {p : Pattern} {ann : BodyStmt.Ann} {s : Span} {xs : List SStmt} {tail : SExpr} {n : Nat}
+
+/-- A checked value RHS has both a statement slot after expectedV and
+an intrinsic type observation before it. The two states can differ. -/
+def RhsHistory (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat)
+    (b : St) (x : SExpr) (w : Option Check.Ty) : Prop :=
+  SuffixSlot rs c d b x w ∧
+  ∃ i raw a y z, d = i+2 ∧
+    (Check.exprInnerAt (i+1) x w).run b = .ok (raw,a) ∧
+    (Check.expectedV x raw w).run a = .ok (y,z) ∧ TypeAt c x.sp a
+
+private theorem rhsHistory {act i ss y z} {a : St}
+    (selected : BodyLimits.roots st = .ok rs)
+    (site : BodyStmt.StmtReached rs act i b ss tail n Γ c)
+    (record : a.record = true) (unit : a.cur = c.unit) (owner : a.within = some c.key)
+    (rhs : (Check.exprAt d x w).run a = .ok (y,z))
+    (slot : BodyStmt.SlotInSuffix x z (if act then rs.state else .bool) tail act i b ss) :
+    RhsHistory rs c d a x w := by
+  refine ⟨⟨_,_,rhs,_,_,_,_,_,_,_,site.path,slot⟩,?_⟩
+  have keep := site.survives selected slot
+  obtain ⟨j,raw,_,rfl,trace⟩ := traceExpr rhs
+  obtain ⟨m,inner,meet,_⟩ := trace.continuation
+  have exit : ExitSlot c m x raw w := .inr ⟨y,z,meet,fun on => (keep.1 on).2,keep.2⟩
+  obtain ⟨_,cur,key,active,_⟩ := innerPreserves inner
+  exact ⟨j,raw,m,y,z,rfl,inner,meet,exit.typeAt
+    ⟨⟨active.trans record,cur.trans unit⟩,key.trans owner⟩ (innerSlot inner)⟩
+
+/-- The RHS starts after its actual annotation, even when the annotation
+has populated a cache. Recover the binding from the reached suffix. -/
+theorem valueLetHistory (selected : BodyLimits.roots st = .ok rs)
+    (site : BodyStmt.StmtReached rs false d b (.let_ p ann x s :: xs) tail n Γ c) :
+    ∃ w u, (ann.mapM (Check.tyAt d)).run b = .ok (w,u) ∧ RhsHistory rs c d u x w := by
+  obtain ⟨_,_,run⟩ := suffixRun site.path
+  obtain ⟨_,head,_⟩ := BodyStmt.valuesCons run
+  obtain ⟨_,_,⟨_,_,_,read,rhs,_⟩⟩ := BodyStmt.rhsRun (sp := s) head
+  obtain ⟨_,cur,key,active,_⟩ := annotationPreserves read
+  exact ⟨_,_,read,rhsHistory selected site (active.trans site.frame.recording)
+    (cur.trans site.frame.unit) (key.trans site.frame.owner) rhs (.value read rhs)⟩
+
+/-- A non-draw action let can bind a call instead of a value. Only a
+negative probe supplies the starting state of the expression check. -/
+theorem actionLetHistory (selected : BodyLimits.roots st = .ok rs)
+    (site : BodyStmt.StmtReached rs true (d+1) b (.let_ p ann x s :: xs) tail n Γ c)
+    (ordinary : ∀ path fn name arg, x.k = .call (.mk (.path path) fn) [.mk name arg] →
+      Check.pathText path ≠ "one_of") :
+    ∃ w u, (ann.mapM (Check.tyAt d)).run b = .ok (w,u) ∧
+      ((∃ call z, (Check.actionCallAt d x).run u = .ok (some call,z)) ∨
+       ∃ a, (Check.actionCallAt d x).run u = .ok (none,a) ∧ RhsHistory rs c d a x w) := by
+  obtain ⟨_,run⟩ := suffixRun site.path
+  obtain ⟨_,head,_⟩ := BodyStmt.stepsCons run
+  cases BodyStmt.actionHead (site.plain selected) head with
+  | step read intro =>
+    refine ⟨_,_,read,?_⟩
+    cases intro with
+    | choice draw one =>
+      obtain ⟨_,eq⟩ := draw
+      exact False.elim (ordinary _ _ _ _ eq one)
+    | action probe | destruct probe => exact .inl ⟨_,_,probe⟩
+    | value probe rhs =>
+      obtain ⟨_,cur,key,active,_⟩ := annotationPreserves read
+      obtain ⟨_,cur',key',active',_⟩ := probePreserves probe
+      exact .inr ⟨_,probe,rhsHistory selected site
+        (active'.trans (active.trans site.frame.recording))
+        (cur'.trans (cur.trans site.frame.unit)) (key'.trans (key.trans site.frame.owner))
+        rhs (.step ordinary read probe rhs)⟩
+
+end
 
 def minusCost (x : SExpr) : Nat :=
   match x.k with | .bitVec _ => 1 | _ => 2
