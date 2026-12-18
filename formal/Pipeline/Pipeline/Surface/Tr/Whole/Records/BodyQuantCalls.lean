@@ -109,6 +109,25 @@ def MapsChildren (st : St) (d j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
     Scanned j cx k (.value l) → Scanned j cx k (.value r) →
     (∃ t, tr k Φ Γ cx l = .ok ⟨.set σ,t⟩) ∧ (∃ t, tr k Φ Γ cx r = .ok ⟨.set ξ,t⟩)
 
+/-- The scan fixes the two-argument route. Its checker result is a set,
+so a width probe cannot use this call as its fixed-width operand. -/
+theorem mapsNotWidth
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (scan : Scanned (j+1) cx (k+1)
+      (.value (.mk (.call (.mk (.path ⟨[⟨"maps",id⟩],path⟩) call) args) sp)))
+    (run : (Check.exprBodyAt (d+1)
+      (.mk (.call (.mk (.path ⟨[⟨"maps",id⟩],path⟩) call) args) sp) want).run before =
+        .ok (raw,after)) : Check.isBv raw.ty ≠ true := by
+  obtain ⟨_,_,a,l,b,r,rfl,_⟩ := mapsScan plain scan
+  rw [Check.exprBodyAt.eq_def] at run
+  simp only [_root_.Surface.Expr.k] at run
+  cases d with
+  | zero => rw [Check.callExprAt.eq_1] at run; contradiction
+  | succ i =>
+    obtain ⟨_,_,_,_,_,_,_,_,_,_,_,result⟩ := mapsRun run
+    rw [result]
+    simp [Check.isBv]
+
 theorem scannedMaps
     (here : BodyExpr.ExprReached rs (d+1) before
       (.mk (.call (.mk (.path ⟨[⟨"maps",id⟩],path⟩) call) args) sp)
@@ -221,8 +240,9 @@ def ContainsChildren (st : St) (d j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : C
         (BodyExpr.BVLiteral kt key → BodyStmt.TypeWrite.Survives cx after key.sp) ∧
         (¬ BodyExpr.BVLiteral kt key → ∃ b, trAt k Φ Γ cx kt key = .ok b)
 
-theorem scannedContains
-    (here : BodyExpr.ExprReached rs (d+1) before (.mk (.method r method args) sp)
+/-- Dispatch on the recorded receiver at the actual checker finish. -/
+theorem containsAtUse
+    (here : BodyExpr.BodyUse rs (d+1) before (.mk (.method r method args) sp)
       want raw after v z (k+1) Φ Γ cx τ)
     (plain : cx.wantAtRec cx.unit sp = none)
     (name : method.text = "contains" ∨ method.text = "contains_key")
@@ -231,7 +251,7 @@ theorem scannedContains
       ContainsChildren st i j (k-1) Φ Γ cx before after r method args τ) :
     Ready (k+1) Φ Γ cx (.mk (.method r method args) sp) τ := by
   obtain ⟨room,visit,route⟩ := containsScan name plain scan
-  have check := here.body
+  have check := here.finish.body
   rw [Check.exprBodyAt.eq_def] at check
   simp only [_root_.Surface.Expr.k] at check
   obtain ⟨i,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show d ≠ 0 by
@@ -257,7 +277,7 @@ theorem scannedContains
     change text = "contains_key" at eq
     subst text
     obtain ⟨rfl,boolean,q,w,depth,checked⟩ := mapProbeRun check recv shape
-    have result := here.toTrace.intrinsicLayout.trans here.layout
+    have result := (here.finish.layout st Front.layDepth).symm.trans here.layout
     rw [boolean] at result
     change some Ty.bool = some τ at result
     cases result
@@ -271,5 +291,17 @@ theorem scannedContains
     obtain ⟨_,hit,ok,_⟩ := BodyStmt.TypeWrite.agreement checked record (keepKey lit)
     unfold BodyExpr.NumericRead
     simp only [here.finalState,hit,Bind.bind,Option.bind,(BodyExpr.compatibleLayout ok).trans target]
+
+/-- Specialize the body translation to a full checker visit. -/
+theorem scannedContains
+    (here : BodyExpr.ExprReached rs (d+1) before (.mk (.method r method args) sp)
+      want raw after v z (k+1) Φ Γ cx τ)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (name : method.text = "contains" ∨ method.text = "contains_key")
+    (scan : Scanned (j+1) cx (k+1) (.value (.mk (.method r method args) sp)))
+    (children : ∀ i, d = i+1 →
+      ContainsChildren st i j (k-1) Φ Γ cx before after r method args τ) :
+    Ready (k+1) Φ Γ cx (.mk (.method r method args) sp) τ :=
+  containsAtUse here.useBody plain name scan children
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

@@ -1,5 +1,15 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 148, collection calls under a width probe
+
+A method named `contains` or `contains_key` can dispatch to a
+declaration. `containsAtUse` takes the actual finish and preserves
+the receiver write, resolved call and built-in key obligations.
+It does not assume every such method returns Bool. For `maps`,
+`mapsNotWidth` uses the scanned arity and checker dispatch to
+exclude a bit-vector result before asking for child translations.
+The quantifier audit verified 643 reports and 53 output checks.
+
 ## Checkpoint 147, choice at an intrinsic visit
 
 The choice proof now uses `chooseAtUse` with the actual checker
