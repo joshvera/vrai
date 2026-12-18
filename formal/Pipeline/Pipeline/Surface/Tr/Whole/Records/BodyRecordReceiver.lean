@@ -112,10 +112,9 @@ private theorem Visit.pathWrite {kind : ExprKind} {pos : Span} {a u : St} {r : C
     (pre : BodyHistory.Pass.Progress true b a)
     (note : (Check.noteRes pos r).run a = .ok ((),u))
     (later : During u c.st) (mode : owner after = owner a) :
-    1 < n ∧ c.resAtRec c.unit pos = some r := by
+    1 < n - BodyLimits.Failure.charge c s ∧ c.resAtRec c.unit pos = some r := by
   have enc : Enclosing kind := by cases form <;> trivial
-  obtain ⟨paid,hit⟩ := pathResolution form (here.writtenAt selected enc pre note later mode) scan
-  exact ⟨by omega,hit⟩
+  exact pathResolution form (here.writtenAt selected enc pre note later mode) scan
 
 /-- Specialize to a path whose last checker action writes its resolution. -/
 theorem Visit.finalPathWrite {kind : ExprKind} {pos : Span} {a : St} {r : Check.Res}
@@ -124,7 +123,7 @@ theorem Visit.finalPathWrite {kind : ExprKind} {pos : Span} {a : St} {r : Check.
     (scan : Scanned depth (scanCx c) n (.value (.mk kind s)))
     (pre : BodyHistory.Pass.Progress true b a)
     (note : (Check.noteRes pos r).run a = .ok ((),mid)) :
-    1 < n ∧ c.resAtRec c.unit pos = some r := by
+    1 < n - BodyLimits.Failure.charge c s ∧ c.resAtRec c.unit pos = some r := by
   obtain ⟨_,inner,meet⟩ := here.recorded
   exact here.pathWrite selected form scan pre note (here.during selected)
     ((expectedOwner meet).trans ((innerOwner here.body inner).trans (resOwner note)))
@@ -141,9 +140,10 @@ theorem Visit.constantWrite {key : String} {u : St} {j : Nat} {pos : Span}
   obtain ⟨_,inner,meet⟩ := here.recorded
   have mode := (expectedOwner meet).trans (innerOwner here.body inner)
   have later := ((BodyHistory.Pass.step j).constTyAt _ _).progress (b := true) checked
-  exact here.pathWrite selected .plain scan (.refl _) note
+  obtain ⟨paid,hit⟩ := here.pathWrite selected .plain scan (.refl _) note
     (later.during.trans (here.during selected))
     (mode.trans ((BodyLayout.PathVisit.constOwner checked).trans (resOwner note)))
+  exact ⟨by omega,hit⟩
 
 /-- A selected path reads the resolution written during this check,
 including any work before the write and the expected-value check after it. -/
@@ -157,7 +157,7 @@ theorem Visit.pathRead {kind : ExprKind} {pos : Span}
   obtain ⟨a,r,u,pre,val,defined,note,post,mode⟩ := form.writes here.effective
   have later := post.during.trans (here.following selected)
   obtain ⟨room,hit⟩ := here.pathWrite selected form scan pre note later mode
-  refine ⟨room,a,r,u,pre,val,?_,note,post,hit⟩
+  refine ⟨by omega,a,r,u,pre,val,?_,note,post,hit⟩
   unfold BodyLayout.PathVisit.Present
   rw [later.constants,((BodyHistory.Pass.Safe.noteRes _ _).progress (b := true) note).constants]
   exact defined

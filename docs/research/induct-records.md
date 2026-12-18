@@ -3315,6 +3315,13 @@ The local path, generic path, stored receiver field and nested tuple
 controls no longer assume unconverted literal bodies. The Boolean
 scrutinee proof uses this same rule.
 
+## Checkpoint 334
+
+Visit.finalPathWrite now retains the strict budget after conversion.
+scannedNullary uses the same resolution and payload index for a plain
+or marked constructor at that smaller budget. Its path control keeps
+the source name and expression spans separate.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

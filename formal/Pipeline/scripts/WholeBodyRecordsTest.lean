@@ -3158,6 +3158,20 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   apply here.closeArm selected context expr row frame caller same passed
   exact fun _ _ skip => False.elim (skip true pos rfl)
 
+-- The resolution uses the name span, the marker uses the whole expression.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b w raw mid result after fuel Γ τ depth n fee mark} {c : Cx} {x : Ident}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs d b (.mk (.path ⟨[x],⟨12,17⟩⟩) ⟨11,18⟩)
+      w raw mid result after fuel Γ c τ)
+    (ctor : NullaryRun b mid ⟨12,17⟩ raw.ty)
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+fee)
+      (.value (.mk (.path ⟨[x],⟨12,17⟩⟩) ⟨11,18⟩)))
+    (entry : ValueEntry c ⟨11,18⟩ mark fee) :
+    BodyExpr.Ready n Φ Γ {c with met := mark} (.mk (.path ⟨[x],⟨12,17⟩⟩) ⟨11,18⟩) τ :=
+  scannedNullary selected here (.path _) ctor scan entry
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -5077,6 +5091,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ScanCases.markedGetter,
     ``Visit.following, ``Visit.pathRead,
     ``Visit.finalPathWrite, ``scannedGeneric,
+    ``scannedNullary,
     ``Visit.writtenAt, ``Visit.namedRead,
     ``Visit.namedOwner,
     ``Visit.namedLayout,
