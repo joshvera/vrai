@@ -92,18 +92,12 @@ theorem separate (room : ByRole.Room sp (alternatives n (pre ++ p::post)) 1 .pat
     (cost : ByRole.Cost sp (visit n (.pat p)) 1 .pattern) :
     (∀ q ∈ pre, ByRole.Apart sp (visit n (.pat q)) .pattern) ∧
     (∀ q ∈ post, ByRole.Apart sp (visit n (.pat q)) .pattern) := by
-  induction pre with
-  | nil =>
-    change ByRole.Room sp (visit n (.pat p) >>= fun _ => alternatives n post) 1 .pattern at room
-    have tail := (room.split cost (ByRole.growsList (fun _ => ByRole.growsVisit))).2
-    exact ⟨by simp, fun q mem =>
-      (tail.each (fun _ => ByRole.growsVisit) q mem).none ByRole.growsVisit⟩
-  | cons q qs ih =>
-    change ByRole.Room sp
-      (visit n (.pat q) >>= fun _ => alternatives n (qs ++ p::post)) 1 .pattern at room
-    have sides := room.split ByRole.growsVisit (charged (by simp) cost)
-    have next := ih sides.2
-    exact ⟨List.forall_mem_cons.mpr ⟨sides.1.none ByRole.growsVisit,next.1⟩,next.2⟩
+  have cut := BodyLayout.Operand.focusByRole
+    (f := fun q => visit n (.pat q)) (List.perm_middle (l₁ := pre) (l₂ := post))
+    (fun _ => ByRole.growsVisit) cost
+  have away := (cut.2 room).2
+  exact ⟨fun q mem => away q (List.mem_append_left _ mem),
+    fun q mem => away q (List.mem_append_right _ mem)⟩
 
 /-- Project only the active state through the selected check. Its
 own writes are allowed to affect the observation. -/

@@ -905,6 +905,12 @@ traversal rule, an active focus with resolver walks, and the intervals
 before and after the entire pattern for each charged site. No caller
 has to supply an interval inside a selected alternative.
 
+`armSeparation` uses `armOrder.perm` and `Operand.focusByRole` to
+exclude writes to the selected role from the scrutinee, the chosen
+body and all other arms in checker order. This is a fact about the
+source walk. Applying it to the earlier and later checker calls still
+requires traversal rules for their expressions.
+
 `Window.push` recovers the original binding state, including the role
 write, from a singleton miss and the checked probe. `Window.fieldStep`
 installs this local at the payload index or skips a wildcard. It needs

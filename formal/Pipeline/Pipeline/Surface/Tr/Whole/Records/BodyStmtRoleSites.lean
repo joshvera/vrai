@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleProbe
+import Pipeline.Surface.Tr.Whole.Records.BodyCollectionSlots
 import Pipeline.Surface.Tr.Whole.Records.BodySlotFile
 import Pipeline.Surface.Tr.Whole.Records.BodyLetSlot
 
@@ -37,13 +38,8 @@ theorem chargeAt {x : α} (mem : x ∈ items)
     (grow : ∀ y, ByRole.Grows sp (walk y) .pattern)
     (cost : ByRole.Cost sp (walk x) 1 .pattern) :
     ByRole.Cost sp (items.forM walk) 1 .pattern := by
-  induction items with
-  | nil => contradiction
-  | cons y ys ih =>
-    change ByRole.Cost sp (walk y >>= fun _ => ys.forM walk) 1 .pattern
-    rcases List.mem_cons.mp mem with rfl | later
-    · exact ByRole.Cost.seq (i:=1) (j:=0) cost (ByRole.growsList grow)
-    · exact ByRole.Cost.seq (i:=0) (j:=1) (grow y) (ih later)
+  obtain ⟨pre,post,rfl⟩ := List.mem_iff_append.mp mem
+  exact (BodyLayout.Operand.focusByRole List.perm_middle grow cost).1
 
 private theorem absent (cost : ∀ x, ByRole.Cost (site x) (walk x) 1 .pattern)
     (grow : ∀ s x, ByRole.Grows s (walk x) .pattern)
@@ -209,6 +205,43 @@ theorem armRoom {x body : SExpr} {arms : List _root_.Surface.Arm} {loc : Span}
   have atArm := ((rest.split ByRole.growsVisit rows).2.each (fun _ => ByRole.growsVisit) _ mem)
   rw [visit.eq_def] at atArm
   exact (atArm.split ByRole.growsVisit ByRole.growsVisit).1
+
+/-- The checker may choose a contextual arm before its predecessors.
+The source budget separates the selected pattern from the scrutinee,
+the selected body and both sides in the actual visitation order. -/
+theorem armSeparation {arms : List _root_.Surface.Arm} {pre post : List Nat}
+    {i : Nat} {b : Check.St} {w : Option Check.Ty} {q : _root_.Surface.Pattern}
+    {body x : SExpr} {s loc : Span}
+    (order : BodyExpr.armOrder arms b w (pre ++ i :: post))
+    (atRow : arms[i]! = .mk q body loc)
+    (cost : Charged sp q)
+    (room : ByRole.Room sp (visit (d+2) (.expr (.mk (.match_ x arms) s))) 1 .pattern) :
+    ByRole.Apart sp (visit (d+1) (.expr x)) .pattern ∧
+    ByRole.Apart sp (visit d (.expr body)) .pattern ∧
+    ∀ j ∈ pre ++ post, ByRole.Apart sp (visit (d+1) (.arm arms[j]!)) .pattern := by
+  have perm := order.perm.symm.map fun j => arms[j]!
+  have source : ((List.range arms.length).map fun j => arms[j]!) = arms := by
+    apply List.ext_getElem (by simp)
+    intro j _ lt
+    simp [List.getElem?_eq_getElem lt]
+  rw [source,List.map_append,List.map_cons,atRow] at perm
+  have selected : ByRole.Cost sp (visit (d+1) (.arm (.mk q body loc))) 1 .pattern := by
+    rw [visit.eq_def]
+    exact ByRole.Cost.seq (i:=1) (j:=0) (cost d) ByRole.growsVisit
+  have cut := BodyLayout.Operand.focusByRole (f := fun a => visit (d+1) (.arm a))
+    (perm.trans List.perm_middle) (fun _ => ByRole.growsVisit) selected
+  rw [visit.eq_def] at room
+  dsimp only at room
+  have rest := (room.split ByRole.growsAdd (ByRole.Cost.seq ByRole.growsVisit cut.1)).2
+  obtain ⟨scrut,rows⟩ := rest.split ByRole.growsVisit cut.1
+  obtain ⟨here,away⟩ := cut.2 rows
+  rw [visit.eq_def] at here
+  refine ⟨scrut.none ByRole.growsVisit,
+    ((here.split (cost d) ByRole.growsVisit).2.none ByRole.growsVisit),?_⟩
+  intro j mem
+  apply away
+  rw [← List.map_append]
+  exact List.mem_map_of_mem mem
 
 private theorem suffixGrowth {ss tail} :
     ByRole.Grows sp (suffixSites d ss tail) .pattern :=
