@@ -3534,14 +3534,14 @@ theorem matchLetReads {rs : RequestRoots st} {act d b xs tail n Γ c z u v w pat
       (.let_ pat ann (.mk (.match_ x arms) s) pos :: xs) tail n Γ c)
     (start : BeforeRhs (p := pat) act d b ann (.mk (.match_ x arms) s) w z)
     (run : (Check.exprAt d (.mk (.match_ x arms) s) w).run z = .ok (v,u))
-    (checks : Registration.Checks (scanCx c))
+    (checks : Registration.HeaderChecks (scanCx c))
     (mem : _root_.Surface.Arm.mk p e loc ∈ arms) :
     slot (scanCx c) p.sp z = none ∧ slot (scanCx c) p.sp c.st = slot (scanCx c) p.sp u := by
   obtain ⟨_,pre,post⟩ := matchIntervals selected here start run
-    (Model.phaseInputsOfSetup (Registration.setup (by
+    (Registration.phases (by
       change BodyLimits.SpanInjective c.st
       rw [here.finalState]
-      exact BodyLimits.roots_spanInjective selected) checks)) mem (fun _ => patternCost p)
+      exact BodyLimits.roots_spanInjective selected) checks) mem (fun _ => patternCost p)
   exact ⟨vacant pre,survives post⟩
 
 open BodyHistory.Slots BodyLimits.Occurrence BodyStmt.Guard.Observed in
@@ -3726,6 +3726,17 @@ theorem excludesAliasCollision {c : Cx} {p : _root_.Surface.Pattern} {x e hi : S
       throw <| IO.userError "cached constant type repeated its bound check"
     let .error _ := (Check.exprAt 40 read none).run { fresh with constStack := ["lib::C"] }
       | throw <| IO.userError "recursive constant type accepted on a cache miss"
+    let givenRow := { row with value := some lo, valueUnit := 0 }
+    let supplied := { fresh with consts := fresh.consts.insert "lib::C" givenRow
+                                 constOrder := ["lib::C"] }
+    let .ok ([],both) := Check.defineConsts.run supplied
+      | throw <| IO.userError "imported range and supplied constant value failed"
+    unless both.patternRoles.get? (none,1,second.lo,second.hi) == some (.bool,.binding) &&
+        (slot both second).isNone && slot both pos == some (.bool,.binding) &&
+        (both.patternRoles.get? (none,1,pos.lo,pos.hi)).isNone &&
+        (slot both watched).isSome == collision && both.cur == 0 do
+      throw <| IO.userError "constant type and value recorded at the wrong units"
+  IO.println "Checked declaration and assignment units across both constant loops"
   IO.println "Checked imported constant type recording on a miss, a hit and a cycle"
   IO.println "Checked generic member argument and payload observations in distinct units"
   IO.println "Checked argument reevaluation on an instance hit and no replay on an alias hit"
@@ -4866,6 +4877,11 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Registration.sourceState,
   ``BodyStmt.Guard.Observed.Registration.Runs.tables,
   ``BodyStmt.Guard.Observed.Registration.setup,
+  ``BodyStmt.Guard.Observed.Registration.Runs.ready,
+  ``BodyStmt.Guard.Observed.Registration.typeLoop,
+  ``BodyStmt.Guard.Observed.Registration.valueLoop,
+  ``BodyStmt.Guard.Observed.Registration.Runs.constantInterval,
+  ``BodyStmt.Guard.Observed.Registration.phases,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

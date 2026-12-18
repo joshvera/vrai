@@ -86,16 +86,21 @@ theorem sourceState (w : History g m c.st) (charge : BodyCharge c.st c.unit sp)
   · intro _ h; contradiction
   · intro _ h; contradiction
 
-theorem Runs.tables (ph : Phases w) (r : Runs w.source ph.declared)
+theorem Runs.headerState {ph : Phases w} (r : Runs w.source ph.declared)
     (init : State ((site c sp).home 0) w.source) :
-    Tables (site c sp) ph.declared := by
+    State ((site c sp).home 0) r.installed := by
   have a := (typeHeaders init r.names).1
   have b := (constHeaders a r.constants).1
   have d := (givenHeaders b r.givens).1
   have e := (typeBodies d r.types).1
   have f := (callHeaders e r.calls).1
   have i := (derivedHeaders f r.fields).1
-  have j := (specHeaders i r.specs).1
+  exact (specHeaders i r.specs).1
+
+theorem Runs.tables (ph : Phases w) (r : Runs w.source ph.declared)
+    (init : State ((site c sp).home 0) w.source) :
+    Tables (site c sp) ph.declared := by
+  have j := r.headerState init
   have located : Pass.Located w.source := by
     rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
     simp [Pass.Located,BodyEntry.recordingStart]

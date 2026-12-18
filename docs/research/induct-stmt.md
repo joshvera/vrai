@@ -1243,7 +1243,7 @@ equation for the initializer in both statement modes. It derives the
 checked scrutinee type, layout and arm plan from the selected scan.
 The result read follows from slot survival and the supplied layout.
 The conversion marker, caller frame, fuel bound, recursive translations
-and three setup intervals (`Registration.Checks`) remain inputs.
+and two setup intervals (`Registration.HeaderChecks`) remain inputs.
 
 `Want.activeAt` recovers the active recording state immediately after
 the annotation and action probe, before checking the initializer.
@@ -1373,9 +1373,12 @@ once in an alias and once in a parameter type.
 `Registration.schedule` cuts the committed run at all eight declaration
 passes. `Registration.Runs.tables` propagates source support through
 the header tables and transfers it across constant definition. Five
-passes preserve the full pattern table. `Inputs.translateLet` and
-`matchLetReads` still require intervals for type definitions, callable
-signatures and constant checks. The gate checks a constant match that
+passes preserve the full pattern table. `Runs.constantInterval` follows
+the two committed constant loops, using the declaration unit for the
+type and the assignment unit for the value. A control checks both
+units with matches in the type bound and the supplied value.
+`Inputs.translateLet` and `matchLetReads` still require intervals for
+type definitions and callable signatures. The gate checks a constant match that
 binds during setup, leaving the selected site empty until init runs.
 Moving only the constant binder to the init site fails selection.
 
