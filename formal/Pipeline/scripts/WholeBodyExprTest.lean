@@ -372,7 +372,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Ordinary.pairValues, ``Ordinary.definitionBodies, ``Ordinary.setupActive,
     ``Ordinary.preliminaryTypes,
     ``Ordinary.preliminaryConsts,
-    ``Ordinary.valueVisits, ``Ordinary.constType, ``Ordinary.declarationVisits,
+    ``Ordinary.constType, ``Ordinary.declarationVisits,
     ``Ordinary.headerChecks,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,

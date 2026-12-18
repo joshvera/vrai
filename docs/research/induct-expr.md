@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 123
+# F0019 expression induction, #440 checkpoint 124
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 124, shared assignment traversal
+
+After merging induct-quant `94f342fa`, the expression proof uses
+`RecordingFrame.definedConstants` for both passes. The expression
+registry supplies `AssignmentSources.ofRegistry` for the actual
+assignment rows and `Entries.ofRegistry` for registration. The local
+`valueVisits` and file projection proofs are removed. The expression
+audit retains `Ordinary.declarationVisits`, which now checks the
+shared traversal with the expression lane's constant type proof.
+The quantifier audit also checks the shared proofs directly.
+
+There are 22 open obligations.
 
 ### Checkpoint 123, callable header checks
 

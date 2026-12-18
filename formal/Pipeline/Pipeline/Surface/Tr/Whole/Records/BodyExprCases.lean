@@ -1,6 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
 import Pipeline.Surface.Tr.Whole.Records.BodyRecords
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingNodes
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingConstants
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutBounds
 
 /-! F0019, #440. Apply the expression and record cases at the checker
@@ -910,12 +911,6 @@ theorem direct {leaf : SExpr → Prop} (shape : Direct leaf e)
     ordinaryPair j sp z = ordinaryPair j sp b :=
   keep (shape.keeps base (fun apart => Or.symm (OrdinarySite.other apart)) source run)
 
-private theorem entriesOf {k : Focus} (sig : Registry.SignatureSupport k st) :
-    Entries k st := by
-  intro u item mem
-  have input := sig u item mem
-  cases item <;> first | exact input | exact input.1
-
 /-- Exercise the shared registration and committed-block rules at
 an omitted method's ordinary address. Selection supplies injective
 spans and declaration uniqueness for the three registry facts. -/
@@ -933,7 +928,7 @@ theorem overlapSources {g m key} {w : History g m st} (p : Phases w)
   have sig := overlap.signatureSupport (k := k) inj rfl rfl
   have bodies := overlap.registeredBodySupport (k := k) inj rfl rfl
   have apart := overlap.directWritesApart (k := k) p uniq rfl rfl
-  obtain ⟨start,blocks⟩ := ordinarySources p (k := k) rfl (entriesOf sig) bodies apart
+  obtain ⟨start,blocks⟩ := ordinarySources p (k := k) rfl (Entries.ofRegistry sig) bodies apart
   refine ⟨start,?_⟩
   intro v mem q hit
   exact ⟨registeredBodies (bodies.table (Registry.blockIndex p mem hit).2.2.2),
@@ -1129,7 +1124,7 @@ theorem scheduled {g m} {w : History g m st} (p : Phases w)
       ordinaryPair k.key.unit k.key.span w.source := by
   apply keep
   refine ordinarySchedule (p := p) (ready := Registry.Indexed st) plain
-    (entriesOf sig) bodies apart ?_ ?_
+    (Entries.ofRegistry sig) bodies apart ?_ ?_
   · intro atReg
     refine ⟨⟨Registry.registered p,setup atReg⟩,fun _ _ _ head => pop head,?_⟩
     intro idx
@@ -1323,7 +1318,7 @@ theorem shared {g m} {w : History g m st} (p : Phases w)
     (blocks : Blocks (policy a.unit a.span) a) :
     ordinaryPair a.unit a.span p.drained = ordinaryPair a.unit a.span w.source := by
   apply keep
-  exact ordinarySchedule (p := p) (k := quiet a) plain (entriesOf sig) bodies apart
+  exact ordinarySchedule (p := p) (k := quiet a) plain (Entries.ofRegistry sig) bodies apart
     (fun reg => ⟨setup reg,fun b _ ms _ => passive.pop b ms,model⟩)
     (RecordingFrame.visits passive owners blocks)
 
@@ -2912,43 +2907,7 @@ theorem preliminaryConsts (ok : Passive pol) :
 end
 
 section
-open BodyLayout.ConstantRows (checkValue checkType valueSafe assignmentItem passes)
 variable {pol : Policy} {g : Graph} {m : String} {w : History g m st}
-
-/-- The actual row determines where its value is checked. In particular
-an imported assignment uses the importing file's prefix and unit. -/
-theorem valueVisits (p : Phases w) (ok : Passive pol)
-    (sig : Registry.SignatureSupport (quiet a) st)
-    (expr : ∀ j e ty, Good (quiet a j) e →
-      Walks pol (quiet a j) (Check.expr e (some ty)))
-    {ks} (visits : BodyLayout.ConstantRows.Visits checkValue b ks p.declared) :
-    Carries pol (Active (quiet a)) b p.declared := by
-  generalize stop : p.declared = t at visits ⊢
-  induction visits with
-  | nil => exact .refl _
-  | @cons s key u ks t one rest ih =>
-    refine Carries.trans ?_ (ih stop)
-    have same := ((valueSafe s key).progress (b := true) one).trans (rest.progress valueSafe)
-    have walk : Walks pol (quiet a) (checkValue s key) := by
-      unfold checkValue
-      rw [Std.HashMap.get!_eq_getElem!,Std.HashMap.getElem!_eq_get!_getElem?,
-        ← Std.HashMap.get?_eq_getElem?]
-      cases found : s.consts.get? key with
-      | none => exact Walks.pure _
-      | some row =>
-        dsimp only [Option.get!_some]
-        cases eq : row.value with
-        | none => exact Walks.pure _
-        | some x =>
-          have hit : st.consts.get? key = some row := by
-            rw [(Pass.intervals p).total.constants,stop,same.constants]
-            exact found
-          obtain ⟨_,item,mem,source⟩ := assignmentItem p hit eq
-          have good := (sig _ item mem).assignment source
-          apply Walks.inUnit ok
-          apply Walks.bind (Walks.withBody ok (expr _ _ _ good))
-          intro _; exact Walks.pure _
-    exact walk one
 
 theorem constType {key : String} {name : Span} {d : Nat} {k : Focus} (ok : Passive pol)
     (ty : ∀ u t, Good (quiet k.key u) t → Walks pol (quiet k.key u) (Check.tyAt d t)) :
@@ -2987,21 +2946,9 @@ theorem declarationVisits (p : Phases w) (ok : Passive pol)
       Walks pol (quiet a j) (Check.expr e (some ty)))
     (run : Check.defineConsts.run b = .ok ([],p.declared)) :
     Carries pol (Active (quiet a)) b p.declared := by
-  obtain ⟨mid,types,values⟩ := passes run
-  refine Carries.trans ?_ (valueVisits p ok sig expr values)
-  clear values run
-  generalize b.constOrder = keys at types
-  induction types with
-  | nil => exact .refl _
-  | @cons s key u ks t one rest ih =>
-    have walk : Walks pol (quiet a) (checkType s key) := by
-      unfold checkType Check.constTy
-      rw [show checkDepth = (checkDepth-1)+1 from rfl]
-      apply Walks.bind
-      · apply Walks.inUnit ok
-        exact constType ok ty
-      intro _; exact Walks.pure _
-    exact (walk one).trans ih
+  apply definedConstants ok _ expr (AssignmentSources.ofRegistry p sig) run
+  intro j key sp
+  exact constType (d := checkDepth-1) ok ty
 
 end
 
@@ -3168,7 +3115,7 @@ theorem setupActive {g m} {w : History g m st} (p : Phases w)
   · intro key xs hit
     simp [BodyEntry.recordingStart,Std.HashMap.get?_eq_getElem?] at hit
   · intro item mem; cases mem
-  · exact entriesOf sig
+  · exact Entries.ofRegistry sig
 end Ordinary
 
 /-- A frame for either observed table suffices at the omitted source.
