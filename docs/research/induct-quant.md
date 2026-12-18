@@ -1,5 +1,20 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 44, nested set translations
+
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+derives `ChildValue` for a set operand from its checked trace,
+surviving type, coercion read and element obligations. The scan
+uses the original caller. Translation uses the current environment
+including any entry temporary. For nonempty bit-vector sets,
+`ChildValue.ofReady` recovers the list at the argument allowance.
+
+The [Boolean set entry](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+exercises both actual key branches without an element translation
+or element survival premise. The audits cover 294 local results
+and four integration results. Nested collection writes, coercion
+reads outside the visit and general computed children remain open.
+
 ## Checkpoint 43, coercion tables across literal checks
 
 [BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)

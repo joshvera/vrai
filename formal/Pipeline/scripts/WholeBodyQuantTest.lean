@@ -107,9 +107,9 @@ theorem mapWithoutDestination {c : Cx} {d : Nat} {sp : Span} {before mid z : Che
 /-- Every Boolean element can use its actual allowance, including the
 prechecked pivot. No type survival or recursive translation is needed. -/
 theorem booleanSetChildren {d l n : Nat} {st b z : Check.St} {Φ : FnTyEnv} {Γ : TyEnv}
-    {c : Cx} {xs : List SExpr} {w : Option Check.Ty} {raw : Check.V}
+    {c scanCx : Cx} {xs : List SExpr} {w : Option Check.Ty} {raw : Check.V}
     (items : ∀ x ∈ xs, (∃ q, x.k = .bool q) ∧ c.wantAtRec c.unit x.sp = none) :
-    SetChildren st d l n Φ Γ c b z xs w raw := by
+    SetChildren st d l n Φ Γ c b z xs w raw True scanCx := by
   intro vs t σ p s r _ _ _ _ _ _ i x pre rest h a v u hit _ _ _ _ _ _
   obtain ⟨⟨q,kind⟩,plain⟩ := items x (List.mem_of_getElem? hit)
   cases x
@@ -312,6 +312,25 @@ theorem setKeepsFallback {c : Cx} {d : Nat} {sp pos : Span}
   change (z.monoWant.get? _).orElse (fun _ => z.wantAt.get? _) = some t
   rw [ordinary,mono,miss,fallback]
   rfl
+
+/-- A Boolean set used as a map value needs only its own saved
+type and ordinary reads. The argument is paid for by the parent
+scan, even when the actual key selects a guarded update. -/
+theorem booleanSetEntry {d l n : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {kt vt : Ty}
+    {b z : Check.St} {v : Check.V} {w : Option Check.Ty} {xs : List SExpr} {sp : Span}
+    (acc : Tm Φ Γ (.map kt vt)) (key : Tm Φ Γ kt)
+    (op : LiteralOperand (d+3) (l+1) (n+2) c b (.mk (.set xs) sp) w v z vt)
+    (plain : c.wantAtRec c.unit sp = none) (keep : BodyStmt.TypeWrite.Survives c z sp)
+    (items : ∀ x ∈ xs, (∃ q, x.k = .bool q) ∧ c.wantAtRec c.unit x.sp = none) :
+    EntryValue (n+2) c acc key (.mk (.set xs) sp) := by
+  apply op.entry
+  intro _
+  unfold EntryInput
+  split
+  · refine ⟨by intro _ lit; contradiction,fun _ _ => ?_⟩
+    exact op.setChild rfl plain keep fun _ _ _ _ _ _ => booleanSetChildren items
+  · refine ⟨by intro _ lit; contradiction,fun _ _ => ?_⟩
+    exact op.setChild rfl plain keep fun _ _ _ _ _ _ => booleanSetChildren (c := c.deeper) items
 
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
@@ -1705,6 +1724,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``LiteralOperand.read, ``ChildValue.ofReady, ``LiteralOperand.setChild, ``booleanSetEntry,
     ``mapNoDestination, ``setNoDestination, ``setTables, ``atomicMapTables, ``atomicSetTables, ``expectedMapWithoutDestination, ``setKeepsFallback,
     ``setChildrenAtVisit, ``atomicStatementSet,
     ``setCons, ``pivotSafe, ``elementCost, ``elementRoom, ``elementSnapshot, ``setElementInside, ``sharedElementSpan, ``indexedSetWrite,

@@ -356,6 +356,20 @@ structure LiteralOperand (d l k : Nat) (cx : Cx) (before : St) (x : SExpr)
   layout : Front.lay cx.st Front.layDepth v.ty = some τ
   scan : AtTypeScan l cx k x
 
+/-- A collection operand has a recorded layout independently of
+the translation environment. Entry temporaries leave the recording
+caller unchanged. -/
+theorem LiteralOperand.read {k : Nat} {x : SExpr} {c : Cx}
+    (op : LiteralOperand d l k cx before x w v after τ)
+    (scope : BodyStmt.caller c = BodyStmt.caller cx)
+    (keep : BodyStmt.TypeWrite.Survives cx after x.sp) : c.tyAt x.sp = .ok τ := by
+  obtain ⟨t,hit,ok,_⟩ := BodyStmt.TypeWrite.agreement op.checked op.recording keep
+  have layout := (BodyExpr.compatibleLayout ok).trans op.layout
+  change (BodyStmt.caller c).tyAt x.sp = .ok τ
+  rw [scope]
+  change cx.tyAt x.sp = .ok τ
+  simp only [Cx.tyAt,Cx.checkTy,hit,pure,Except.pure,Bind.bind,Except.bind,Cx.lay,layout]
+
 /-- The scanner only skips a value visit for a recorded bit-vector
 integer. Other syntax needs no post-state lookup law. -/
 theorem LiteralOperand.value {k : Nat} {x : SExpr}
@@ -392,6 +406,21 @@ def ChildValue (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty) (x : SEx
   | .set (.bv s w), .mk (.set (e::es)) _ =>
     ∃ ts, trListAt n Φ Γ c (.bv s w) (e::es) = .ok ts
   | _, _ => ∃ t, tr n Φ Γ c x = .ok ⟨τ,t⟩
+
+/-- For a nonempty fixed-width set, recover the list translation
+from the argument half of readiness at precisely this allowance. -/
+theorem ChildValue.ofReady {x : SExpr} (ready : BodyExpr.Ready n Φ Γ cx x τ) :
+    ChildValue n Φ Γ cx τ x := by
+  unfold ChildValue
+  split
+  · rename_i s w a xs sp
+    obtain ⟨t,run⟩ := ready.2
+    cases terms : trListAt n Φ Γ cx (.bv s w) (a::xs) with
+    | ok ts => exact ⟨ts,rfl⟩
+    | error err =>
+      simp only [trAt.eq_def,terms,Bind.bind,Except.bind] at run
+      contradiction
+  · exact ready.1
 
 theorem ChildValue.term {x : SExpr} (value : ChildValue n Φ Γ cx τ x) :
     ∃ a, trAt (n+1) Φ Γ cx τ x = .ok a := by
@@ -434,7 +463,7 @@ def ArgumentInput (l k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (scanCx c : Cx)
 
 private theorem LiteralOperand.leaf {k : Nat} {x : SExpr} {c : Cx}
     (op : LiteralOperand d l k cx before x w v after τ)
-    (scope : c = cx ∨ c = cx.deeper) (child : ¬ BodyExpr.BVLiteral τ x)
+    (scope : BodyStmt.caller c = BodyStmt.caller cx) (child : ¬ BodyExpr.BVLiteral τ x)
     (keep : Check.untypedLiteral x = true → BodyStmt.TypeWrite.Survives cx after x.sp)
     (leaf : Atomic x) (plain : c.wantAtRec c.unit x.sp = none) :
     ∃ t, trAt (n+2) Φ Γ c τ x = .ok t := by
@@ -460,15 +489,16 @@ private theorem LiteralOperand.leaf {k : Nat} {x : SExpr} {c : Cx}
         apply PlainEndpoint.term
         refine ⟨rfl,plain,?_⟩
         have same (pos : Span) : bvAt c pos = bvAt cx pos := by
-          rcases scope with rfl | rfl <;> rfl
+          change bvAt (BodyStmt.caller c) pos = bvAt (BodyStmt.caller cx) pos
+          rw [scope]
         rw [same]
         simp only [bvAt,read,Bind.bind,Option.bind,actual]
       · obtain ⟨_,_,rfl⟩ := BodyExpr.bitsLayout layout bits
         exact False.elim (child .pos)
 
-theorem LiteralOperand.argument {k : Nat} {x : SExpr} {c : Cx}
+private theorem LiteralOperand.inCaller {k : Nat} {x : SExpr} {c : Cx}
     (op : LiteralOperand d l k cx before x w v after τ)
-    (scope : c = cx ∨ c = cx.deeper) (child : ¬ BodyExpr.BVLiteral τ x)
+    (scope : BodyStmt.caller c = BodyStmt.caller cx) (child : ¬ BodyExpr.BVLiteral τ x)
     (input : ArgumentInput l k Φ Γ cx c τ x after) :
     ∃ t, trAt k Φ Γ c τ x = .ok t := by
   have keep := input.1 trivial
@@ -480,6 +510,24 @@ theorem LiteralOperand.argument {k : Nat} {x : SExpr} {c : Cx}
     exact op.leaf scope child keep bare.1 bare.2
   · have term := (input.2 (fun a h => bare ⟨a,h⟩) scan).term
     rwa [show k-1+1 = k by omega] at term
+
+theorem LiteralOperand.argument {k : Nat} {x : SExpr} {c : Cx}
+    (op : LiteralOperand d l k cx before x w v after τ)
+    (scope : c = cx ∨ c = cx.deeper) (child : ¬ BodyExpr.BVLiteral τ x)
+    (input : ArgumentInput l k Φ Γ cx c τ x after) :
+    ∃ t, trAt k Φ Γ c τ x = .ok t := by
+  exact op.inCaller (by rcases scope with rfl | rfl <;> rfl) child input
+
+private theorem LiteralOperand.atCaller {k : Nat} {x : SExpr} {c : Cx}
+    (op : LiteralOperand d l k cx before x w v after τ)
+    (scope : BodyStmt.caller c = BodyStmt.caller cx)
+    (input : ¬ BodyExpr.BVLiteral τ x → ArgumentInput l k Φ Γ cx c τ x after) :
+    ∃ t, trAt k Φ Γ c τ x = .ok t := by
+  by_cases lit : BodyExpr.BVLiteral τ x
+  · cases k with
+    | zero => have := op.scan; contradiction
+    | succ _ => exact lit.argument
+  · exact op.inCaller scope lit (input lit)
 
 private theorem pairsSafe (d : Nat) (pairs : List (SExpr × SExpr)) (a : PairHistory) :
     BodyHistory.Pass.Safe (pairLoop d pairs a) := by
@@ -850,7 +898,7 @@ theorem ElementCheck.atPost {x : SExpr} {s b u : St} {i k : Nat} {p : Pivot}
 
 def SetChildren (st : St) (d l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
     (before after : St) (xs : List SExpr) (w : Option Check.Ty) (raw : V)
-    (pending : Prop := True) : Prop :=
+    (pending : Prop := True) (scanCx : Cx := cx) : Prop :=
   ∀ vs t σ p s r, raw.ty = .set t → Front.lay st Front.layDepth t = some σ →
     (Check.sameTypeAt (d+1) xs (elementWant w)).run before = .ok ((vs,t),after) →
     SetStart d xs before (elementWant w) p s →
@@ -859,10 +907,30 @@ def SetChildren (st : St) (d l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
     ∀ i x pre rest h b v u, xs[i]? = some x → List.range xs.length = pre ++ i::rest →
       pre.length = i → (setLoop d xs p pre (setSeed (elementWant w) p)).run s = .ok (h,b) →
       ElementCheck d xs before s p i x b h.1 v u
-        (fun a t z => LiteralOperand d l (n-1-i) cx a x t v z σ) →
+        (fun a t z => LiteralOperand d l (n-1-i) scanCx a x t v z σ) →
       (setLoop d xs p rest (advanceSet h v)).run u = .ok (r,after) →
       ¬ BodyExpr.BVLiteral σ x →
-      ArgumentInput l (n-1-i) Φ Γ cx cx σ x (elementPost p i s u) pending
+      ArgumentInput l (n-1-i) Φ Γ scanCx cx σ x (elementPost p i s u) pending
+
+private theorem elementsInCaller {c : Cx} {t : Check.Ty} {vs : List V}
+    (scope : BodyStmt.caller c = BodyStmt.caller cx)
+    (active : before.record = true) (finalState : cx.st = st)
+    (run : (Check.sameTypeAt (d+1) xs (elementWant w)).run before = .ok ((vs,t),after))
+    (kind : raw.ty = .set t) (layout : Front.lay st Front.layDepth t = some τ)
+    (each : ∀ i x, xs[i]? = some x → AtTypeScan l cx (n-1-i) x)
+    (children : SetChildren st d l n Φ Γ c before after xs w raw True cx) :
+    Elements n Φ Γ c τ xs := by
+  obtain ⟨p,s,r,init,loop,done⟩ := setLoopRun run
+  intro i x hit
+  obtain ⟨pre,rest,h,b,v,u,eq,len,prior,check,last⟩ := elementVisit hit init loop
+  have scan := each i x hit
+  have childLayout := (check.layout prior last done st Front.layDepth).trans layout
+  have op := check.operand active init prior (by rw [finalState]; exact childLayout) scan
+  obtain ⟨_,_,operand⟩ := op.atPost
+  apply operand.atCaller scope
+  intro child
+  exact children vs t τ p s r kind layout run init loop done
+    i x pre rest h b v u hit eq len prior op last child
 
 /-- A set used by membership can bypass translation of the outer set.
 It still uses the same checked prefix, element and suffix as a value
@@ -874,17 +942,43 @@ theorem setElementTerms {t : Check.Ty} {vs : List V}
     (each : ∀ i x, xs[i]? = some x → AtTypeScan l cx (n-1-i) x)
     (children : SetChildren st d l n Φ Γ cx before after xs w raw) :
     Elements n Φ Γ cx τ xs := by
-  obtain ⟨p,s,r,init,loop,done⟩ := setLoopRun run
-  intro i x hit
-  obtain ⟨pre,rest,h,b,v,u,eq,len,prior,check,last⟩ := elementVisit hit init loop
-  have scan := each i x hit
-  have childLayout := (check.layout prior last done st Front.layDepth).trans layout
-  have op := check.operand active init prior (by rw [finalState]; exact childLayout) scan
-  obtain ⟨_,_,operand⟩ := op.atPost
-  apply probeArgument scan
-  intro child
-  exact operand.argument (.inl rfl) child (children vs t τ p s r kind layout run init loop done
-    i x pre rest h b v u hit eq len prior op last child)
+  exact elementsInCaller rfl active finalState run kind layout each children
+
+private theorem setAtTrace {c : Cx}
+    (scope : BodyStmt.caller c = BodyStmt.caller cx)
+    (visit : BodyExpr.Trace (d+1) before (.mk (.set xs) sp) w raw after v z)
+    (active : before.record = true) (finalState : cx.st = st)
+    (target : Front.lay st Front.layDepth v.ty = some τ)
+    (plain : cx.wantAtRec cx.unit sp = none) (read : c.tyAt sp = .ok τ)
+    (scan : Scanned (l+1) cx (n+1) (.value (.mk (.set xs) sp)))
+    (children : ∀ j, d = j+1 → xs ≠ [] → SetChildren st j l n Φ Γ c before after xs w raw True cx) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.set xs) sp) τ := by
+  have clear : c.wantAtRec c.unit sp = none := by
+    change (BodyStmt.caller c).wantAtRec (BodyStmt.caller c).unit sp = none
+    rw [scope]
+    exact plain
+  obtain ⟨enough,each,empty⟩ := setVisits plain scan
+  by_cases nil : xs = []
+  · subst xs
+    have same : c.tyAt sp = cx.tyAt sp := by
+      change (BodyStmt.caller c).tyAt sp = (BodyStmt.caller cx).tyAt sp
+      rw [scope]
+    rcases empty rfl with ⟨σ,hit⟩ | ⟨k,v,hit⟩
+    · rw [← same,read] at hit
+      cases hit
+      exact setLiteral clear read enough (by simp [Elements])
+    · rw [← same,read] at hit
+      cases hit
+      exact emptyBracesMap clear read
+  obtain ⟨vs,t,run,kind⟩ := nonemptySetRun nil visit.body
+  have layout := visit.intrinsicLayout.trans target
+  rw [kind] at layout
+  obtain ⟨σ,rfl,lay⟩ := setLayout layout
+  cases d with
+  | zero => rw [Check.sameTypeAt] at run; contradiction
+  | succ j =>
+    exact setLiteral clear read enough
+      (elementsInCaller scope active finalState run kind lay each (children j rfl nil))
 
 /-- Empty braces use the recorded layout directly. Only a nonempty
 literal enters sameTypeAt and can reuse a preliminary element check. -/
@@ -896,26 +990,26 @@ theorem scannedSetLiteral
     (scan : Scanned (l+1) cx (n+1) (.value (.mk (.set xs) sp)))
     (children : ∀ j, d = j+1 → xs ≠ [] → SetChildren st j l n Φ Γ cx before after xs w raw) :
     BodyExpr.Ready (n+1) Φ Γ cx (.mk (.set xs) sp) τ := by
-  have read : cx.tyAt sp = .ok τ := reachedLayout here keep
-  obtain ⟨enough,each,empty⟩ := setVisits plain scan
-  by_cases nil : xs = []
-  · subst xs
-    rcases empty rfl with ⟨σ,hit⟩ | ⟨k,v,hit⟩
-    · rw [hit] at read
-      cases read
-      exact setLiteral plain hit enough (by simp [Elements])
-    · rw [hit] at read
-      cases read
-      exact emptyBracesMap plain hit
-  obtain ⟨vs,t,run,kind⟩ := nonemptySetRun nil here.body
-  have layout := here.toTrace.intrinsicLayout.trans here.layout
-  rw [kind] at layout
-  obtain ⟨σ,rfl,lay⟩ := setLayout layout
-  cases d with
-  | zero => rw [Check.sameTypeAt] at run; contradiction
-  | succ j =>
-    exact setLiteral plain read enough
-      (setElementTerms here.recording here.finalState run kind lay each (children j rfl nil))
+  exact setAtTrace rfl here.toTrace here.recording here.finalState here.layout plain
+    (reachedLayout here keep) scan children
+
+/-- A set inside another literal uses its operand trace and indexed
+allowance. In a guarded entry the scan stays in the original caller,
+while each element translates under the actual entry temporary. -/
+theorem LiteralOperand.setChild {c : Cx}
+    (op : LiteralOperand (d+3) (l+1) (n+2) cx before (.mk (.set xs) sp) w v z τ)
+    (scope : BodyStmt.caller c = BodyStmt.caller cx)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (keep : BodyStmt.TypeWrite.Survives cx z sp)
+    (children : ∀ raw after, BodyExpr.Trace (d+1) before (.mk (.set xs) sp) w raw after v z →
+      ∀ j, d = j+1 → xs ≠ [] → SetChildren cx.st j l n Φ Γ c before after xs w raw True cx) :
+    ChildValue (n+1) Φ Γ c τ (.mk (.set xs) sp) := by
+  obtain ⟨i,r,m,depth,visit⟩ := BodyExpr.traceExpr op.checked
+  have same : i = d+1 := by omega
+  subst i
+  have scan := op.value (by intro direct; cases direct) (fun _ => keep)
+  exact ChildValue.ofReady (setAtTrace scope visit op.recording rfl op.layout plain
+    (op.read scope keep) scan (children r m visit))
 
 private theorem sameDestination (t : Check.Ty) : Check.needsCoerce t t = false := by
   rw [Check.needsCoerce.eq_def,ite_eq_left (beq_self_eq_true _)]
