@@ -153,11 +153,15 @@ theorem noOperations (w : BodyHistory.History g m st) : st.fxOps = [] := by
   exact ((sequence p).history w.completed).ops.trans (initial p).1.ops
 
 theorem afterBlock {i} (visit : At w i q) :
-    ∃ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) ∧ History true z st ∧ Pass.Tables z st := by
+    ∃ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) ∧ History true z st ∧ Pass.During z st := by
   obtain ⟨v,pos,hit⟩ := Option.bind_eq_some_iff.mp visit.position
-  obtain ⟨_,_,z,run,after,tables,_⟩ := (visitLog (w.completed v (List.mem_of_getElem? pos))).block q hit
+  have mem := List.mem_of_getElem? pos
+  obtain ⟨_,_,z,run,after,_⟩ := (visitLog (w.completed v mem)).block q hit
+  obtain ⟨_,_,block,tables⟩ := callableInterval (w.completed v mem) hit
+  rw [run] at block
+  cases block
   obtain ⟨p⟩ := phases w
-  have later := ((Pass.intervals p).cut v (List.mem_of_getElem? pos)).2.toTables
+  have later := ((Pass.intervals p).cut v mem).2
   have all := w.completed
   have chain := sequence p
   obtain ⟨xs,ys,eq⟩ := List.append_of_mem (List.mem_of_getElem? pos)

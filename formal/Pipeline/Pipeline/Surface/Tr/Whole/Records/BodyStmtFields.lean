@@ -48,7 +48,7 @@ theorem RhsTables.body {raw m}
     (run : (Check.exprAt (d+2) e w).run b = .ok (v,z))
     (body : (Check.exprBodyAt d e w).run b = .ok (raw,m)) :
     RhsTables c m := by
-  obtain ⟨_,_,check,later⟩ := BodyLayout.expressionTables run
+  obtain ⟨_,_,check,later⟩ := BodyLayout.expressionInterval run
   rw [body] at check
   cases check
   obtain ⟨i,_,_,depth,check,_,hist⟩ := Calls.valueBody run
@@ -115,7 +115,7 @@ theorem retained {owner : Nat} {fs : List Field}
   refine ⟨by simp [tables.visible],?_⟩
   by_cases lt : owner < b.types.size
   · rw [getElem!_pos b.types owner lt] at decl
-    have row := (later.trans tables.tables).slot (Array.getElem?_eq_getElem lt)
+    have row := (later.trans tables.during.toTables).slot (Array.getElem?_eq_getElem lt)
     generalize b.types[owner] = defn at decl row
     obtain ⟨name,k⟩ := defn
     cases decl
@@ -291,4 +291,50 @@ theorem rhsField (fresh : c.met = none)
       exact storedTerm (c := a) skip read visible record first intrinsic baseLayout term
 
 end Fields
+
+namespace Paths
+open BodyHistory.Pass (ResFrame)
+open BodyLayout.PathVisit (Form)
+open BodyLimits.Failure (resolutionClash)
+
+variable {pos : Span} {k : ExprKind}
+
+/-- The scanner charges the inner name and checks the selected table
+even when the enclosing expression has a different span. -/
+theorem scan (form : Form k pos)
+    (seen : Scanned 1000 (scanCx c) n (.value (.mk k s))) :
+    1 < n - charge c s ∧ resolutionClash c pos = false := by
+  have step {q : ScanCx} (ok : visit (999+1) q n (.value (.mk k s)) = .ok ()) :
+      1 < n - charge q s ∧ resolutionClash q pos = false := by
+    have room : BodyLayout.valueBudget q n s ≠ 0 := fun h =>
+      (BodyLayout.PathVisit.Issue.spent h).rejects form ok
+    change n - charge q s - 1 ≠ 0 at room
+    exact ⟨by omega,Bool.eq_false_iff.mpr fun h =>
+      (BodyLayout.PathVisit.Issue.conflict h).rejects form ok⟩
+  exact step seen
+
+/-- A clean effective read keeps the exact tag and payload, including
+the local name. In ordinary mode the committed caller rules out an
+instance-specific shadow of the same name span. -/
+theorem read {r : Check.Res} (post : RhsSuffix c z)
+    (note : (Check.noteRes pos r).run u = .ok ((),z))
+    (record : z.record = true) (unit : z.cur = c.unit)
+    (owner : z.within = some c.key) (clean : resolutionClash c pos = false) :
+    c.resAtRec c.unit pos = some r := by
+  have keep := (Pass.Safe.noteRes _ _).run (b := true) note
+  have active := keep.record.symm.trans record
+  have home := keep.cur.symm.trans unit
+  have within := (congrArg Prod.fst (BodyLayout.PathVisit.resOwner note)).symm.trans owner
+  refine BodyLayout.PathVisit.selected (c := ⟨c,Thunk.mk fun _ => none⟩) (a := u) ?_ ?_ clean
+  · rw [← home]
+    split
+    · exact (ResFrame.specialized note active (by assumption) within).later post.during.resolutions
+    · exact (ResFrame.ordinary note active (Bool.eq_false_iff.mpr (by assumption))).later
+        post.during.resolutions
+  · intro off
+    apply post.retained.fallback
+    rw [((Log.Safe.noteRes _ _).run note).mode]
+    simp [Log.owner,off]
+
+end Paths
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

@@ -10,6 +10,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyStmtOccurrence
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtCalls
 import Pipeline.Surface.Tr.Whole.Records.BodySlotCommitted
 import Pipeline.Surface.Tr.Whole.Records.BodyExprProjection
+import Pipeline.Surface.Tr.Whole.Records.BodyProbeRecorded
 
 /-! F0019, #440. Read the annotation compared by the round 11 scan.
 Keep the check at declaration scope separate from the raw RHS type,
@@ -374,24 +375,24 @@ theorem StmtPath.typeScope (path : StmtPath rs tail step d b xs n Γ c) :
 /-- The committed part of a caller after a given state. Preserve type
 declarations and the selected resolution history across the same suffix. -/
 structure RhsSuffix (c : Cx) (u : St) : Prop where
-  tables : Pass.Tables u c.st
+  during : Pass.During u c.st
   retained : Log.Retained c u
 
 theorem RhsSuffix.before {a u : St} (post : RhsSuffix c u)
-    (tables : Pass.Tables a u) (log : Log.Progress true a u) : RhsSuffix c a :=
-  ⟨tables.trans post.tables,post.retained.before log⟩
+    (tables : Pass.During a u) (log : Log.Progress true a u) : RhsSuffix c a :=
+  ⟨tables.trans post.during,post.retained.before log⟩
 
 private theorem RhsSuffix.checked {α} {f : Check.M α} {a u : St} {y}
     (post : RhsSuffix c u) (tables : Pass.Safe f) (log : Log.Safe f)
     (run : f.run a = .ok (y,u)) : RhsSuffix c a :=
-  post.before (tables.tables run) (log.run run)
+  post.before (tables.progress (b := true) run).during (log.run run)
 
 private theorem RhsSuffix.callerEq {other : Cx} {u} (post : RhsSuffix c u)
     (eq : caller other = caller c) : RhsSuffix other u := by
   have stEq := congrArg Cx.st eq
   have keyEq := congrArg Cx.key eq
   simp only [caller] at stEq keyEq
-  refine ⟨by rw [stEq]; exact post.tables,⟨by rw [stEq]; exact post.retained.toHistory,?_⟩⟩
+  refine ⟨by rw [stEq]; exact post.during,⟨by rw [stEq]; exact post.retained.toHistory,?_⟩⟩
   rw [stEq,keyEq]
   exact post.retained.fallback
 
@@ -506,9 +507,9 @@ private theorem suffixTables {finish state}
       | require | requireLet => contradiction
       | let_ =>
         obtain ⟨_,_,⟨_,_,_,read,expr,_,pat⟩⟩ := rhsRun head
-        have ann := (Pass.optMap (fun x => h.tyAt x true b) (.refl b) read).tables rfl
-        have check := (h.exprAt _ _).tables expr
-        have bind := (h.letPatternAt _ _ _).tables pat
+        have ann := (Pass.optMap (fun x => h.tyAt x true b) (.refl b) read).during
+        have check := ((h.exprAt _ _).progress (b := true) expr).during
+        have bind := ((h.letPatternAt _ _ _).progress (b := true) pat).during
         exact (ih rest).before (ann.trans (check.trans bind)) progress
 
 /-- Cut the committed suffix immediately after the initializer check.
@@ -542,14 +543,7 @@ theorem StmtReached.rhsCaches
     rw [eq] at rest
     have suffix := suffixTables (step := true) (state := rs.state) (d := d+1)
       (b := _) (xs := xs) (tail := tail) (finish := finish) rest post
-    have writes (ws : List BodyBindings.Write) (u : St) :
-        Pass.Tables u (ws.foldl BodyBindings.push u) := by
-      induction ws generalizing u with
-      | nil => exact .refl _
-      | cons x _ ih =>
-        exact Pass.Tables.trans (t := BodyBindings.push u x)
-          (.same rfl rfl rfl rfl rfl rfl rfl) (ih (BodyBindings.push u x))
-    exact ⟨_,_,expr,suffix.before (writes _ u) (Log.writes _ u)⟩
+    exact ⟨_,_,expr,suffix.before (BodyLayout.writesDuring _ u) (Log.writes _ u)⟩
 
 /-- Follow the actual RHS, pattern bindings, remaining statements and
 callable exit. The action probe can itself fill a cache before the RHS. -/
@@ -559,7 +553,7 @@ theorem StmtReached.annotationTables {a}
     (start : BeforeRhs (p := p) step d b ann e w z)
     (read : (ann.mapM (Check.tyAt d)).run b = .ok (w,a)) : Annotation.Caches a st := by
   obtain ⟨_,_,expr,post⟩ := here.rhsCaches selected start
-  have after : Annotation.Caches _ c.st := ⟨post.tables,post.retained.instances⟩
+  have after : Annotation.Caches _ c.st := ⟨post.during.toTables,post.retained.instances⟩
   rw [here.finalState] at after
   have rhs := (Annotation.Caches.checked ((Pass.step d).exprAt _ _)
     ((Log.step d).exprAt _ _) expr).trans after
