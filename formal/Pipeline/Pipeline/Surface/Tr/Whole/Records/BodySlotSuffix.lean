@@ -115,6 +115,16 @@ private theorem snapshot {mode : Mode} {want v}
   ⟨atExpression h ⟨rfl,rfl⟩ rfl rfl room
     (fun r => (BodyExpr.expectedResult r).1) run, d,want,s,v,active,run⟩
 
+theorem letSnapshot {mode : Mode} {p sp want v} {ann : BodyStmt.Ann}
+    (h : State (focus mode e.sp) s) (active : s.record = true)
+    (room : Room e.sp (suffixSites n (.let_ p ann e sp :: ss) tail) 1)
+    (read : (ann.mapM (Check.tyAt d)).run s = .ok (want,t))
+    (rhs : (Check.exprAt d e want).run t = .ok (v,u)) :
+    Recorded (focus mode e.sp) e u ∧ Apart e.sp (suffixSites n ss tail) := by
+  obtain ⟨good,node,rest⟩ := letRoom (focus mode e.sp) rfl room
+  obtain ⟨before,flag⟩ := afterAnn good h read
+  exact ⟨snapshot before (flag.trans active) node rhs,rest⟩
+
 private theorem afterWrites (ws : List BodyBindings.Write) (h : State k s) :
     State k (ws.foldl BodyBindings.push s) := by
   induction ws generalizing s with
@@ -162,9 +172,7 @@ theorem atSuffix {mode : Mode} (slot : SlotInSuffix e u ret tail act d s ss)
         have after := ((step _).patternAt _ _ _ saved.atNode pat).1
         exact ⟨afterSuffix more (rest.none growsSuffix) (Safe.missing _ _ after missing).1,saved⟩
   | value ann rhs =>
-    obtain ⟨good,node,rest⟩ := letRoom (focus mode e.sp) rfl room
-    obtain ⟨before,flag⟩ := afterAnn good h ann
-    have saved := snapshot before (flag.trans active) node rhs
+    obtain ⟨saved,rest⟩ := letSnapshot h active room ann rhs
     cases trace with
     | cons _ hd more =>
       cases hd with

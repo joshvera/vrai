@@ -512,8 +512,15 @@ even when the callee takes several parameters. For a missing record
 local to a statement in that block, `actionFrontier` requires an action
 probe whose final lookup disagrees with its write. In a pure function,
 `pureFrontier` requires a nominal result and a propagating let, the
-case where the checker runs its separate Result loop. Failures within
-operands and nested blocks still require their own checker visits.
+case where the checker runs its separate Result loop.
+
+[noPureFrontier](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyResultRecorded.lean)
+rules out that last local failure in a pure callable. The Result loop
+checks the inner operand of a propagating let, which always binds a
+single name. A destructuring let therefore checks its full RHS. The
+recording survives the remaining statements and scope exit, even if
+another let propagates. Failures within operands and nested blocks still
+require their own checker visits.
 
 `experimental-whole-batch` audits [the composition proofs](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
 and evaluates a guarded record update at fields 1, 2 and 3. Switching the

@@ -10,7 +10,7 @@ variable {c : ScanCx} {step : Bool} {n : Nat} {x : Stmt} {req : Requirements Uni
 
 namespace Requirements
 
-private theorem unpackMissing {q : Pattern} {rhs : Expr} {want}
+theorem unpackMissing {q : Pattern} {rhs : Expr} {want}
     (known : BindingKnown q)
     (issue : (assign c n q want rhs).issue s .missingRecord) :
     (BodyLimits.simple q).isNone = true ∧ BodyLimits.typed c rhs.sp = none ∧ s = rhs.sp := by

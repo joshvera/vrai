@@ -1,6 +1,6 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
-import Pipeline.Surface.Tr.Whole.Records.BodyCallRecorded
+import Pipeline.Surface.Tr.Whole.Records.BodyResultRecorded
 
 /-! F0019, #440. Check the first failure in a selected root before
 assuming that the remaining body translates. -/
@@ -974,6 +974,26 @@ theorem inlineGuard {g : Graph} {model : String} {c : BodyLimits.ScanCx}
   | nil => cases eq; cases gap
   | cons => simp at eq
 
+/-- Destructuring after a propagation needs the tuple's own slot. The
+preceding binding reads only its inner expression. -/
+theorem resultTuple {g : Graph} {model : String} {c : BodyLimits.ScanCx}
+    {rs : BodyLimits.RequestRoots c.st} {f : FnItem} {id : Nat}
+    {params tail sp} {inner a b : Expr}
+    (hc : Check.checkModel g model true = .ok c.st)
+    (selected : BodyLimits.roots c.st = .ok rs)
+    (item : c.st.fnDefs.get? c.key = some (f,c.unit))
+    (sig : c.st.callables.get? c.key = some (.fn params (.def_ id)))
+    (body : f.body = .mk [
+      .let_ drawName none (.mk (.try_ inner) ⟨9,13⟩) ⟨1,14⟩,
+      .let_ (.mk (.tuple [.mk .wild ⟨20,21⟩,.mk .wild ⟨23,24⟩]) ⟨19,25⟩)
+        none (.mk (.tuple [a,b]) ⟨28,34⟩) ⟨15,35⟩] tail sp) :
+    ∃ t, BodyLimits.typed c ⟨28,34⟩ = some t := by
+  obtain ⟨_,_,_,_,eq,_,read⟩ := resultRead
+    (before := [.let_ drawName none (.mk (.try_ inner) ⟨9,13⟩) ⟨1,14⟩])
+    (after := []) hc selected item sig body rfl
+  cases eq
+  exact read rfl
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -993,6 +1013,8 @@ end Bindings
     ``RecordedSuffix.recordedGuard, ``RecordedSuffix.typedOrProbe, ``RecordedSuffix.guardRead,
     ``RootAt.recordedSuffix, ``Requirements.StatementPlan.localGap, ``recordedCall,
     ``actionFrontier, ``pureFrontier, ``helperRhs, ``inlineGuard,
+    ``BodyHistory.Slots.letSnapshot, ``BodyHistory.Slots.fromResultStmt,
+    ``Requirements.unpackMissing, ``resultRead, ``noPureFrontier, ``resultTuple,
     ``predicateTry, ``guardBoundary, ``endpointTry, ``endpointBlock,
     ``BodyLimits.Failure.CallForm.dispatch, ``BodyLimits.Failure.inlineAction,
     ``InlineIssue.rejects, ``inlineFailure, ``DispatchIssue.rejects, ``dispatchFailure,
