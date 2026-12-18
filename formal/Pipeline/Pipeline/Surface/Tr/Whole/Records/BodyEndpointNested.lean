@@ -19,16 +19,42 @@ def Children (s t : St) (args : List TypeExpr) : Prop :=
 
 namespace Children
 
-theorem tuple (run : (Check.tyAt (d+1) (.mk (.tuple args) loc)).run s = .ok (ty,t)) :
-    Children s t args := by
+/-- After the explicit arguments, a builtin can allocate Result
+and a generic can visit its declaration. The latter can write a bound
+whose source is outside the arguments. -/
+inductive Finish (z : St) (n : Nat) (tys : List Check.Ty) : St → Prop where
+  | done : Finish z n tys z
+  | result {u v ty : Check.Ty} {t : St} (run : (Check.resultTy u v).run z = .ok (ty,t)) : Finish z n tys t
+  | inst {key : String} {loc : Span} {ty : Check.Ty} {t : St} (run : (Check.instTysAt n key tys loc).run z = .ok (ty,t)) :
+      Finish z n tys t
+
+def Ordered (s t : St) (d : Nat) (args : List TypeExpr) : Prop :=
+  ∃ n ≤ d, ∃ tys z, (args.mapM (Check.tyAt n)).run s = .ok (tys,z) ∧ Finish z n tys t
+
+theorem Ordered.children (h : Ordered s t d args) : Children s t args := by
+  obtain ⟨n,_,tys,z,all,last⟩ := h
+  refine ⟨n,tys,z,all,?_⟩
+  cases last with
+  | done => exact ⟨.refl _,fun h => h⟩
+  | result run => exact ⟨((Pass.Safe.resultTy _ _).progress (b := true) run).during,
+      fun h => (Slots.Safe.resultTy _ _ h run).1⟩
+  | inst run => exact ⟨(((Pass.step n).instTysAt _ _ _).progress (b := true) run).during,
+      fun h => ((Slots.step n).instTysAt _ _ _ h run).1⟩
+
+theorem orderedTuple (run : (Check.tyAt (d+1) (.mk (.tuple args) loc)).run s = .ok (ty,t)) :
+    Ordered s t d args := by
   rw [Check.tyAt.eq_def] at run
   dsimp only at run
   obtain ⟨_,_,all,last⟩ := bindRun run
   cases last
-  exact ⟨_,_,_,all,.refl _,fun h => h⟩
+  exact ⟨d,Nat.le_refl _,_,_,all,.done⟩
 
-theorem generic {key}
-    (run : (Check.instGenericAt d key args loc).run s = .ok (ty,t)) : Children s t args := by
+theorem tuple (run : (Check.tyAt (d+1) (.mk (.tuple args) loc)).run s = .ok (ty,t)) :
+    Children s t args :=
+  (orderedTuple run).children
+
+theorem orderedGeneric {key}
+    (run : (Check.instGenericAt d key args loc).run s = .ok (ty,t)) : Ordered s t d args := by
   cases d with
   | zero => rw [Check.instGenericAt] at run; contradiction
   | succ d =>
@@ -39,11 +65,14 @@ theorem generic {key}
       split at run
       · contradiction
       obtain ⟨⟨tys,z⟩,all,last⟩ := bindResult run
-      exact ⟨d,tys,z,all,(((Pass.step d).instTysAt _ _ _).progress (b := true) last).during,
-        fun h => ((Slots.step d).instTysAt _ _ _ h last).1⟩
+      exact ⟨d,Nat.le_succ _,tys,z,all,.inst last⟩
 
-private theorem unary (one : (Check.tyAt d x).run s = .ok (u,t)) : Children s t [x] := by
-  refine ⟨d,[u],t,?_,.refl _,fun h => h⟩
+theorem generic {key}
+    (run : (Check.instGenericAt d key args loc).run s = .ok (ty,t)) : Children s t args :=
+  (orderedGeneric run).children
+
+private theorem unary (one : (Check.tyAt d x).run s = .ok (u,t)) : Ordered s t d [x] := by
+  refine ⟨d,Nat.le_refl _,[u],t,?_,.done⟩
   simp only [List.mapM_cons,List.mapM_nil,StateT.run_bind,one,okBind,StateT.run_pure,pure_bind]
   rfl
 
@@ -53,9 +82,9 @@ private theorem pair (left : (Check.tyAt d x).run s = .ok (u,a))
   simp only [List.mapM_cons,List.mapM_nil,StateT.run_bind,left,right,okBind,StateT.run_pure,pure_bind]
   rfl
 
-theorem path {p : _root_.Surface.Path}
+theorem orderedPath {p : _root_.Surface.Path}
     (run : (Check.tyAt (d+1) (.mk (.path p (x :: args)) loc)).run s = .ok (ty,t)) :
-    Children s t (x :: args) := by
+    Ordered s t d (x :: args) := by
   have scope : (Check.scopedPath p).run s = .ok (Check.scopedPath.go s s.cur p.segments,s) := rfl
   rw [Check.tyAt.eq_def] at run
   simp only [StateT.run_bind,scope,okBind,List.isEmpty_cons,
@@ -67,7 +96,7 @@ theorem path {p : _root_.Surface.Path}
   · contradiction
   simp only [StateT.run_bind,StateT.run_get,pure_bind] at run
   split at run
-  · exact generic run
+  · exact orderedGeneric run
   simp only [StateT.run_bind,StateT.run_get,pure_bind] at run
   split at run
   · contradiction
@@ -92,9 +121,13 @@ theorem path {p : _root_.Surface.Path}
       obtain ⟨⟨v,z⟩,right,last⟩ := bindResult rest
       have both := pair (x := x) (y := y) left right
       first
-      | cases last; exact ⟨_,_,_,both,.refl _,fun h => h⟩
-      | exact ⟨_,_,_,both,((Pass.Safe.resultTy u v).progress (b := true) last).during,
-          fun h => (Slots.Safe.resultTy u v h last).1⟩
+      | cases last; exact ⟨d,Nat.le_refl _,_,_,both,.done⟩
+      | exact ⟨d,Nat.le_refl _,_,_,both,.result last⟩
+
+theorem path {p : _root_.Surface.Path}
+    (run : (Check.tyAt (d+1) (.mk (.path p (x :: args)) loc)).run s = .ok (ty,t)) :
+    Children s t (x :: args) :=
+  (orderedPath run).children
 
 end Children
 

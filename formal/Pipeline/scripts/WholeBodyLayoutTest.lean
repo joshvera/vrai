@@ -507,6 +507,35 @@ private def checkRecordNames (pathAt : String → Nat → _root_.Surface.Expr)
   IO.println "Checked nested endpoint call arguments and both action probes across target writes"
 
 open _root_.Surface in
+private def checkNestedWriters (seed : Check.St) (intrinsic : Nat → _root_.Surface.TypeExpr)
+    (app : String → List _root_.Surface.TypeExpr → _root_.Surface.TypeExpr)
+    (wrap : _root_.Surface.TypeItem) (int : _root_.Surface.TypeExpr) : IO Unit := do
+  -- Result allocates after checking the pair. The second argument
+  -- reuses the lower key, including when the first is nested in Option.
+  for reverseOrder in [false,true] do
+    let first := if reverseOrder then 160 else 120
+    let other := if reverseOrder then 120 else 160
+    let pair := app "Result" [app "Option" [intrinsic first],intrinsic other]
+    let (ty,out) ← IO.ofExcept ((Check.ty pair).run seed |>.mapError (·.msg))
+    let .def_ id := ty | throw <| IO.userError "missing Result allocation"
+    let some ("$Result",[.option (.range k _),.range j _]) := out.monoOrigin.get? id
+      | throw <| IO.userError "missing Result argument types"
+    let some (.mk (.method _ m _) _,0,false) := out.boundExprs.get? k
+      | throw <| IO.userError "missing nested lower endpoint"
+    unless k == j && m.span == Span.mk (first+7) (first+10) do
+      throw <| IO.userError "later Result argument displaced the first endpoint"
+  let fixed := {wrap with def_ := .alias (intrinsic 260)}
+  let src := {seed with units := #[{ (default : Check.SrcUnit) with file := ⟨[.type fixed]⟩ }]}
+  let (_,decl) ← IO.ofExcept (Check.declareTypes.run src |>.mapError (·.msg))
+  let (.range key _,inst) ← IO.ofExcept ((Check.ty (app "Wrap" [int])).run decl |>.mapError (·.msg))
+    | throw <| IO.userError "generic alias failed to resolve the declared range"
+  let some (.mk (.method _ m _) _,0,false) := inst.boundExprs.get? key
+    | throw <| IO.userError "missing endpoint written after the argument"
+  unless m.span == Span.mk 267 270 && (decl.boundExprs.get? key).isNone do
+    throw <| IO.userError "expected a fresh endpoint in the generic target"
+  IO.println "Checked first nested Result argument in both orders and a later generic target write"
+
+open _root_.Surface in
 private def checkAliasTargets (bounds : _root_.Surface.TypeExpr) : IO Unit := do
   let leaf : Ident := ⟨"leaf",4,8⟩
   let band : Ident := ⟨"Band",284,288⟩
@@ -988,6 +1017,7 @@ open _root_.Surface in
     .mk (.path ⟨[⟨name,100,105⟩],⟨100,105⟩⟩ ts) ⟨100,179⟩
   let wrap : _root_.Surface.TypeItem :=
     ⟨⟨"Wrap",190,194⟩,[⟨"T",195,196⟩],.alias (named "T" 200),⟨185,201⟩⟩
+  checkNestedWriters (headers []) intrinsic app wrap int
   let nested (first : _root_.Surface.TypeExpr) :=
     app "Map" [first,app "Wrap" [.mk (.tuple [app "Option" [intrinsic 120],second]) ⟨110,178⟩]]
   let source (first : _root_.Surface.TypeExpr) :=
@@ -2634,6 +2664,21 @@ theorem cachedAliasBound {s t : Check.St} {k key value d name ty target u cached
   intro hit
   exact nomatch hit.absent.symm.trans hit.present
 
+open _root_.Surface BodyHistory BodyHistory.Slots in
+/-- Follow a type supplied at a use site or declared in its own file
+down to the first writing child, with the source name exclusion. -/
+theorem nestedAliasWriter {g m st err s key value d ty} {hist : History g m st}
+    (p : Phases hist) (outside : OutsideDispatch hist err)
+    (same : st.names = s.names) (hit : BoundOrigin.AliasWrite s d key value ty) :
+    ∃ u te x n b z v, DeclarationType st u te ∧ NamedDispatch.HeaderName.Nested x te ∧
+      Good ((ordinaryName err.unit err.span).home u) x ∧ n ≤ d ∧ b.cur = u ∧
+      (Check.tyAt n x).run b = .ok (v,z) ∧ BoundOrigin.Inserted key value b z ∧
+      BoundOrigin.Terminal key value b z n x := by
+  obtain ⟨_,te,u,_,_,_,decl,_,run,write⟩ := hit.source p same
+  obtain ⟨x,n,b,z,v,path,depth,pre,check,new,stop,_⟩ := write.nested run
+  exact ⟨u,te,x,n,b,z,v,decl,path,BoundOrigin.nestedGood path (outside.declaration decl),
+    depth,pre.cur,check,new,stop⟩
+
 open _root_.Surface in
 /-- Recover a constant assignment from a path in the receiver of a
 method. The resolution and expression can have distinct source spans. -/
@@ -3024,6 +3069,11 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.HeaderName.Segment.parameters, ``NamedDispatch.HeaderName.Segment.header,
     ``NamedDispatch.HeaderName.Segment.walk, ``NamedDispatch.HeaderName.Segment.register,
     ``NamedDispatch.HeaderName.Segment.origin, ``NamedDispatch.HeaderName.Source.preserve,
+    ``NamedDispatch.HeaderName.Children.Ordered.children, ``NamedDispatch.HeaderName.Children.orderedTuple,
+    ``NamedDispatch.HeaderName.Children.orderedGeneric, ``NamedDispatch.HeaderName.Children.orderedPath,
+    ``BoundOrigin.Inserted.nested, ``BoundOrigin.Inserted.record, ``BoundOrigin.Inserted.endpoint,
+    ``BoundOrigin.Inserted.range, ``BoundOrigin.nestedGood, ``BoundOrigin.endpointGood,
+    ``OutsideDispatch.nestedRange, ``nestedAliasWriter,
     ``NamedDispatch.HeaderName.Children.tuple, ``NamedDispatch.HeaderName.Children.generic,
     ``NamedDispatch.HeaderName.Children.path, ``NamedDispatch.HeaderName.Wrapper.sites,
     ``NamedDispatch.HeaderName.Wrapper.children, ``NamedDispatch.HeaderName.Wrapper.focus,
