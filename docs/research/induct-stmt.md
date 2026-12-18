@@ -597,6 +597,14 @@ one extra step on the left. Absence of a conversion and a bit-vector
 override at skipped prefixes are still recording obligations. The gate
 checks left-associated subtraction at six and seven fuel, respectively,
 for integers and bit-vectors, plus set and sequence chains.
+Membership closes the last binary fallback in `RhsRaw`.
+`Binary.Member.rhsMember` uses the checker order in `BodyQuant.ProbeOrder`
+and the scanner order in `MemberVisit`. A nonempty fixed-width set
+visits the elements directly. A range visits the two integer endpoints
+before checking the probe. The recorded domain type must survive, as
+must the probe type for fixed-width and range dispatch. These and the
+recursive child translations remain premises. The gate evaluates all
+three checker orders and both choices of range endpoint inclusion.
 `checkedRhsForm` excludes `BodyLayout.NonValue` (including an `if`
 without an `else`) and generic paths without a member. The other
 non-leaves still need their value translation. When a recorded

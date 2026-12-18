@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtTypedTerms
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtMembership
 import Pipeline.Surface.Tr.Whole.Records.BodyValueTail
 
 /-! F0019, #440. Tuple initializers outside expression roots. -/
@@ -161,7 +161,7 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
       Binary.OrderChildren { c with met := mark } Γ (n-2) (d-6) b l r
     else if BodyLayout.Operand.Chain.Typed op then
       Binary.Fold.TypedChildren { c with met := mark } Γ n (d-5) op w b l r e.sp
-    else ∃ a, tr n .empty Γ { c with met := mark } e = .ok ⟨σ,a⟩
+    else Binary.Member.Inputs { c with met := mark } Γ (n-2) (d-4) b l r
   | .index x key => IndexChildren { c with met := mark } Γ (n-1) (d-3) b x key
   | .component x _ _ => ComponentBase { c with met := mark } Γ (n-1) (d-3) b x
   | .unary .not x => NotOperand { c with met := mark } Γ (n-1) (d-3) b x
@@ -210,7 +210,10 @@ theorem rhsRaw (space : EntrySpace c) (fresh : c.met = none)
             exact Binary.rhsOrder fresh skip run frame seen layout work
           · split at work
             · exact Binary.Fold.rhsTyped (by assumption) fresh skip run frame seen layout work
-            · exact work
+            · have member : op = .in_ := Binary.Member.onlyRemaining (l := l)
+                (by assumption) (by assumption) (by assumption) (by assumption) (by assumption)
+              subst op
+              exact Binary.Member.rhsMember fresh skip run frame seen layout work
   · rename_i x key h
     change k = .index x key at h
     subst k

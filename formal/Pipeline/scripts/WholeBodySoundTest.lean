@@ -546,6 +546,21 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
   checkTyped (chain .concat (.mk (.seq []) x.sp) y z) (some (.seq .int)) (.seq [.int 3,.int 2])
   IO.println "Checked typed chains and the fixed-width prefix budget"
 
+#eval show IO Unit from do
+  let five : SExpr := .mk (.int 5) ⟨301,302⟩
+  let narrow : SExpr := .mk (.bitVec "5i8") ⟨301,304⟩
+  let lo : SExpr := .mk (.int 3) ⟨308,309⟩
+  let hi : SExpr := .mk (.int 5) ⟨312,313⟩
+  let fixed : SExpr := .mk (.bitVec "5i8") ⟨312,315⟩
+  let member := fun l k => _root_.Surface.Expr.mk (.binary .in_ l (.mk k ⟨307,316⟩)) ⟨300,317⟩
+  checkTyped (member five (.set [lo,hi])) none (.bool true)
+  checkTyped (member narrow (.set [lo,hi])) none (.bool true)
+  checkTyped (member five (.set [fixed])) none (.bool true)
+  checkTyped (member five (.set [])) none (.bool false)
+  checkTyped (member five (.range lo hi true)) none (.bool true)
+  checkTyped (member five (.range lo hi false)) none (.bool false)
+  IO.println "Checked membership orders and range endpoints"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -572,6 +587,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Binary.orderRun, ``BodyStmt.Binary.orderTerms, ``BodyStmt.Binary.rhsOrder,
   ``BodyStmt.Binary.typedResult, ``BodyStmt.Binary.typedTerms, ``BodyStmt.Binary.initialTerms, ``BodyStmt.Binary.rhsDirect,
   ``BodyStmt.Binary.Fold.spine, ``BodyStmt.Binary.Fold.nextTerm, ``BodyStmt.Binary.Fold.terms, ``BodyStmt.Binary.Fold.rhsTyped,
+  ``BodyStmt.Binary.Member.bitTerm, ``BodyStmt.Binary.Member.memberLayouts, ``BodyStmt.Binary.Member.rhsMember,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
