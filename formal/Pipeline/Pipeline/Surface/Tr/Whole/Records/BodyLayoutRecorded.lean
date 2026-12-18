@@ -183,7 +183,7 @@ theorem endpointSnapshot {e u adjust key}
       BodyHistory.Index.PreservesTypes (BodyHistory.Index.cells z) (BodyHistory.Index.cells st) ∧
       BodyHistory.Pass.ResFrame z st ∧ BodyHistory.Index.KeepsConstants s.consts st.consts ∧
       (∀ {rs}, roots st = .ok rs → BodyHistory.Pass.CallFrame z st) ∧
-      BodyHistory.Pass.Published z.ctors st.ctors ∧ BodyHistory.Index.VariantRows st.units z.types st.types ∧
+      BodyHistory.Pass.Published z.ctors st.ctors ∧ BodyHistory.Index.PopulatedRows st.units z.types st.types ∧
       BodyHistory.Index.PatternSlots z st ∧
       BodyHistory.Stable s st ∧ BodyHistory.Pass.modeBits st = BodyHistory.Pass.modeBits s ∧
       (Check.boundConstAt (d+1) original dec).run s = .ok (key,out) ∧

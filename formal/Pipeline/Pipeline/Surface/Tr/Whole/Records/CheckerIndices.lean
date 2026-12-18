@@ -283,42 +283,42 @@ theorem GetterIndex.append {s : St} {owner name key ty ps}
   cases List.mem_singleton.mp added
   exact ⟨ps,sig⟩
 
-/-- A readable variant row cannot be the empty reservation of
-a later declaration, even when that declaration is still pending. -/
-def VariantRows (units : Array Check.SrcUnit) (a b : Array Check.TypeDef) : Prop :=
-  Pass.OrderedTypes units → ∀ {id : Nat} {name head tail},
-    a[id]? = some ⟨name,.variant (head :: tail)⟩ →
-    b[id]? = some ⟨name,.variant (head :: tail)⟩
+/-- Once a constructor or field can be read, its row is no longer a
+reservation. Empty rows can still change during declaration checking. -/
+def PopulatedRows (units : Array Check.SrcUnit) (a b : Array Check.TypeDef) : Prop :=
+  Pass.OrderedTypes units → ∀ {id : Nat} {name kind},
+    a[id]? = some ⟨name,kind⟩ → Pass.Unfilled kind = false →
+    b[id]? = some ⟨name,kind⟩
 
-namespace VariantRows
+namespace PopulatedRows
 variable {units : Array Check.SrcUnit} {a b c : Array Check.TypeDef}
 
-theorem refl : VariantRows units a a := fun _ _ _ _ _ hit => hit
+theorem refl : PopulatedRows units a a := fun _ _ _ _ hit _ => hit
 
-theorem trans (first : VariantRows units a b) (last : VariantRows units b c) :
-    VariantRows units a c := fun ok _ _ _ _ hit => last ok (first ok hit)
+theorem trans (first : PopulatedRows units a b) (last : PopulatedRows units b c) :
+    PopulatedRows units a c := fun ok _ _ _ hit full => last ok (first ok hit full) full
 
-theorem push {row} : VariantRows units a (a.push row) := by
-  intro _ i name head tail hit
+theorem push {row} : PopulatedRows units a (a.push row) := by
+  intro _ i name kind hit _
   have lt := (Array.getElem?_eq_some_iff.mp hit).choose
   rw [Array.getElem?_push_lt lt,← Array.getElem?_eq_getElem lt]
   exact hit
 
 theorem fill {id name f} (blank : Pass.OrderedTypes units → Pass.Reserved a id name) :
-    VariantRows units a (a.modify id f) := by
-  intro ok j k head tail hit
+    PopulatedRows units a (a.modify id f) := by
+  intro ok j k kind hit full
   have ne : id ≠ j := by
     rintro rfl
-    obtain ⟨kind,slot,empty⟩ := blank ok
+    obtain ⟨_,slot,empty⟩ := blank ok
     rw [hit] at slot
     cases slot
-    contradiction
+    exact Bool.noConfusion (full.symm.trans empty)
   rw [Array.getElem?_modify,ite_eq_right ne]
   exact hit
 
-theorem later {s t} (step : Pass.Tables s t) : VariantRows t.units s.types t.types :=
-  fun _ _ _ _ _ hit => step.slot hit
-end VariantRows
+theorem later {s t} (step : Pass.Tables s t) : PopulatedRows t.units s.types t.types :=
+  fun _ _ _ _ hit _ => step.slot hit
+end PopulatedRows
 
 /-- Membership suffices to exclude a missing binder slot. A later
 ordinary visit can overwrite its type, and a specialized visit may
@@ -336,7 +336,7 @@ theorem PatternSlots.trans {s t u : St} (left : PatternSlots s t) (right : Patte
 /-- Registration may continue after the bound has been evaluated.
 The global constructor list grows independently of the callable log. -/
 def ExitTrail (s t : St) := CallTrail s t ∧ Pass.Published s.ctors t.ctors ∧
-  VariantRows t.units s.types t.types ∧ PatternSlots s t
+  PopulatedRows t.units s.types t.types ∧ PatternSlots s t
 
 def callHistory (s : St) := fun prior => ExitTrail prior s
 
@@ -377,7 +377,7 @@ theorem Entries.keep {s t : St} (h : Entries s)
     (flags : Pass.modeBits t = Pass.modeBits s)
     (keys : t.boundExprs = s.boundExprs) (names : t.boundNames = s.boundNames)
     (trail : TypeTrail s t) (keep : KeepsConstants s.consts t.consts) (step : CallTrail s t)
-    (published : Pass.Published s.ctors t.ctors) (rows : VariantRows t.units s.types t.types)
+    (published : Pass.Published s.ctors t.ctors) (rows : PopulatedRows t.units s.types t.types)
     (patterns : PatternSlots s t) : Entries t := by
   intro k x hit
   rw [keys] at hit
@@ -393,7 +393,7 @@ theorem Entries.keep {s t : St} (h : Entries s)
       exact calls.2.2.1.trans rows, calls.2.2.2.trans patterns⟩
 
 theorem Entries.rows {s : St} {a : Array Check.TypeDef} (known : Entries s)
-    (later : VariantRows s.units s.types a) : Entries {s with types := a} :=
+    (later : PopulatedRows s.units s.types a) : Entries {s with types := a} :=
   known.keep rfl rfl rfl rfl ⟨.refl s,.refl _,.same rfl rfl rfl⟩ .refl (.same rfl rfl) .refl later (.refl _)
 
 abbrev State (n : Extent) (s : St) := Indexed n s (Entries s)

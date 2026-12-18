@@ -69,6 +69,23 @@ theorem EndpointRegion.localRow {id i : Nat} {rows row}
   cases decl
   rfl
 
+/-- An empty forward declaration can acquire fields, but once a supplied
+field was found the checker cannot replace its declaration again. -/
+theorem EndpointRegion.suppliedField {id : Nat} {name fs r}
+    (reg : EndpointRegion c c.st b z) (later : Pass.Tables a z)
+    (selected : roots c.st = .ok rs)
+    (slot : a.types[id]? = some ⟨name,.struct fs⟩) (hit : RecordVisit.Has fs r) :
+    RecordVisit.direct c (.def_ id) = some fs := by
+  obtain ⟨_,_,_,_,_,_,writer,suffix⟩ := reg.exit
+  have ordered := Pass.ownerKeysUnique (BodyLimits.roots_distinctDeclarations selected)
+  have saved := (later.trans suffix.toTables).slot slot
+  cases fs with
+  | nil =>
+    obtain ⟨_,eq⟩ := hit
+    contradiction
+  | cons =>
+    rw [RecordVisit.direct,writer.populated ordered saved rfl]
+
 /-- Unlike global constructors, generic variants and Result have no
 registry entry. Selection protects every populated slot across both
 ordinary declaration fills and lazy instantiation. -/
@@ -80,7 +97,7 @@ theorem EndpointRun.localConstructor {id i : Nat} {key name rows row}
   | nil => simp at pos
   | cons =>
     have ordered := Pass.ownerKeysUnique (BodyLimits.roots_distinctDeclarations selected)
-    rw [BodyLimits.ctors,writer.variants ordered slot]
+    rw [BodyLimits.ctors,writer.populated ordered slot rfl]
     exact pos
 
 /-- A nested name needs only the resolution and declaration histories

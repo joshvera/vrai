@@ -9,9 +9,9 @@ open _root_.Surface.Check (St M Diag)
 open BodyHistory (bindRun)
 
 /-- A reserved declaration can be filled without invalidating a
-constructor that was already readable from the row. -/
+field or constructor already readable from the row. -/
 def Unfilled : Check.DefKind → Bool
-  | .variant (_ :: _) => false
+  | .variant (_ :: _) | .struct (_ :: _) => false
   | _ => true
 
 def Reserved (rows : Array Check.TypeDef) (i : Nat) (k : String) : Prop :=
