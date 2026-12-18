@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 654 named
+The `experimental-whole-batch` recipe builds it and checks all 668 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -143,6 +143,16 @@ lowering, receiver lookup and block entry, including visits popped from
 either queue. The evidence follows the actual prefix to each candidate
 write. An unselected block needs the span exclusion only when its
 recording owner is ordinary and the unit matches.
+
+[`Ordinary.step`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtOrdinaryStep.lean)
+follows the checker at arbitrary fuel. It rules out a function write at a
+reserved ordinary resolution key when the input syntax is disjoint.
+Declaration tables carry the same evidence at each declaration's home.
+This covers lookups from instance bodies that return to the ordinary
+unit. The selected action may contain the call, so the proof tracks only
+table provenance across that block and watches the key again when
+checking disjoint children. Formula registration retains the check that
+the item is not an action.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a

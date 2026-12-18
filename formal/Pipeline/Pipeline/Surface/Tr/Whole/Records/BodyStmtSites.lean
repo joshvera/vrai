@@ -42,10 +42,10 @@ theorem AtMost.split (h : AtMost k (a >>= fun _ => b) n)
 
 abbrev Grows (k : Key) (f : Collect) := AtLeast k f 0
 
-private theorem seq (p : Grows k a) (q : Grows k b) :
+theorem seq (p : Grows k a) (q : Grows k b) :
     Grows k (a >>= fun _ => b) := p.seq q
 
-private theorem pureStep : Grows k (pure ()) := by
+theorem pureStep : Grows k (pure ()) := by
   intro x y h; cases h; exact Nat.le_refl _
 
 theorem mark {role sp} : Grows k (add role sp) := by
@@ -60,10 +60,10 @@ theorem many {xs : List α} {f : α → Collect} (p : ∀ x, Grows k (f x)) :
 theorem optional {x : Option α} {f : α → Collect} (p : ∀ x, Grows k (f x)) :
     Grows k (x.forM f) := by cases x; exact pureStep; exact p _
 
-private def Yield (k : Key) (f : Walk (ForInStep Unit)) :=
+def Yield (k : Key) (f : Walk (ForInStep Unit)) :=
   ∀ x y v, f.run x = some (v,y) → v = .yield () ∧ x.count k ≤ y.count k
 
-private theorem loop {xs : List α} {f : α → Unit → Walk (ForInStep Unit)}
+theorem loop {xs : List α} {f : α → Unit → Walk (ForInStep Unit)}
     (p : ∀ x, Yield k (f x ())) : Grows k (forIn xs () f) := by
   induction xs with
   | nil => exact pureStep
@@ -78,7 +78,7 @@ private theorem loop {xs : List α} {f : α → Unit → Walk (ForInStep Unit)}
       rw [e] at h
       exact Nat.le_trans le (ih m r h)
 
-private theorem next {f : Walk (ForInStep Unit)} (p : Grows k a) (q : Yield k f) :
+theorem next {f : Walk (ForInStep Unit)} (p : Grows k a) (q : Yield k f) :
     Yield k (a >>= fun _ => f) := by
   intro x y v h
   rw [StateT.run_bind] at h
@@ -90,7 +90,7 @@ private theorem next {f : Walk (ForInStep Unit)} (p : Grows k a) (q : Yield k f)
     obtain ⟨rfl,le⟩ := q m y v h
     exact ⟨rfl,Nat.le_trans (p _ _ e) le⟩
 
-private theorem yielded : Yield k (pure (.yield ())) := by
+theorem yielded : Yield k (pure (.yield ())) := by
   intro x y v h; cases h; exact ⟨rfl,Nat.le_refl _⟩
 
 local macro "count_keys" : tactic => `(tactic|
