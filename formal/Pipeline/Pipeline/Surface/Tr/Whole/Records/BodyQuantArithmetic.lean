@@ -175,6 +175,24 @@ private theorem integerSubtraction {k : Nat} (plain : c.wantAtRec c.unit sp = no
   simp only [no,l,BodyExpr.intAt r]
   exact ⟨_,rfl⟩
 
+private theorem subtractionValue
+    (state : c.st = base.st)
+    (plain : (endpointCx c key u).wantAtRec u sp = none)
+    (left : bvAt (endpointCx c key u) x.sp = none)
+    (right : bvAt (endpointCx c key u) y.sp = none)
+    (lhs : OperandValue (d-1) (n-2) Φ Γ (boundScope base key u) (endpointCx c key u) x)
+    (rhs : OperandValue (d-1) (n-3) Φ Γ (boundScope base key u) (endpointCx c key u) y)
+    (scan : domainWalk d (boundScope base key u) n (.mk (.binary .sub x y) sp) = .ok ()) :
+    ∃ t, tr n Φ Γ (endpointCx c key u) (.mk (.binary .sub x y) sp) = .ok ⟨.int,t⟩ := by
+  have visits := subtractionVisits ((endpointWidth state _).trans left)
+    ((endpointWidth state _).trans right) scan
+  simp only [endpointCharge state plain,Nat.sub_zero] at visits
+  obtain ⟨_,room,one,two⟩ := visits
+  have l := lhs.term (by omega) one
+  rw [show n-2 = n-3+1 by omega] at l
+  have term := integerSubtraction plain left right l (rhs.term (by omega) two)
+  rwa [show n-3+3 = n by omega] at term
+
 /-- The left integer value excludes set difference. The right value
 is checked against Int by the translator at one unit less. -/
 theorem EndpointWrite.subtraction
@@ -190,14 +208,7 @@ theorem EndpointWrite.subtraction
   intro check scan σ layout
   obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr check
   cases Option.some.inj ((trace.intLayout (st := c.st)).symm.trans layout)
-  have visits := subtractionVisits ((endpointWidth state _).trans left)
-    ((endpointWidth state _).trans right) scan
-  simp only [endpointCharge state plain,Nat.sub_zero] at visits
-  obtain ⟨_,room,one,two⟩ := visits
-  have l := lhs.term (by omega) one
-  rw [show n-6 = n-7+1 by omega] at l
-  have term := integerSubtraction plain left right l (rhs.term (by omega) two)
-  rwa [show n-7+3 = n-4 by omega] at term
+  exact subtractionValue state plain left right lhs rhs scan
 
 open _root_.Surface.Check (St V)
 open BodyExpr (CheckedPair PairPosition scalar ArithSpine)
@@ -427,10 +438,13 @@ private theorem subtractionInt {p q : V}
           contradiction
       | split at run
 
-private theorem checkedSubtraction
-    (single : BodyExpr.sameLeft .sub x ≠ true)
+private theorem subtractionBody
     (check : (Check.exprAt j (.mk (.binary .sub x y) sp) (some .int)).run b = .ok (v,z)) :
-    ∃ i, j = i+6 ∧ CheckedPair i b x y .int := by
+    ∃ k raw m, j = k+4 ∧
+      BodyExpr.Trace (k+2) b (.mk (.binary .sub x y) sp) (some .int) raw m v z ∧
+      scalar raw.ty = some .int ∧
+      (if BodyExpr.sameLeft .sub x then Check.typedChainAt k .sub x y (some .int) sp
+        else Check.defaultBinaryAt k .sub x y (some .int) sp).run b = .ok (raw,m) := by
   obtain ⟨k,raw,m,depth,trace⟩ := BodyExpr.traceExpr check
   have int : scalar raw.ty = some .int := trace.scalarEq.symm.trans trace.scalarExpected
   have body := trace.body
@@ -442,23 +456,28 @@ private theorem checkedSubtraction
     cases k with
     | zero => rw [Check.binaryAt] at body; contradiction
     | succ k =>
-      have run : (if BodyExpr.sameLeft .sub x then Check.typedChainAt k .sub x y (some .int) sp
-          else Check.defaultBinaryAt k .sub x y (some .int) sp).run b = .ok (raw,m) := by
-        rw [Check.binaryAt.eq_def] at body
-        exact body
-      rw [ite_eq_right single] at run
-      cases k with
-      | zero => rw [Check.defaultBinaryAt] at run; contradiction
-      | succ k =>
-        have pair : (Check.pairAt k x y >>= fun pq =>
-            Check.binaryValuesAt k .sub pq.1 pq.2 sp).run b = .ok (raw,m) := by
-          rw [Check.defaultBinaryAt.eq_def] at run
-          exact run
-        obtain ⟨⟨p,q⟩,a,first,next⟩ := BodyHistory.bindRun pair
-        cases k with
-        | zero => rw [Check.pairAt] at first; contradiction
-        | succ i =>
-          exact ⟨i,depth,BodyExpr.pairRun first (subtractionInt next int)⟩
+      refine ⟨k,raw,m,depth,trace,int,?_⟩
+      rw [Check.binaryAt.eq_def] at body
+      exact body
+
+private theorem checkedSubtraction
+    (single : BodyExpr.sameLeft .sub x ≠ true)
+    (check : (Check.exprAt j (.mk (.binary .sub x y) sp) (some .int)).run b = .ok (v,z)) :
+    ∃ i, j = i+6 ∧ CheckedPair i b x y .int := by
+  obtain ⟨k,raw,m,depth,_,int,run⟩ := subtractionBody check
+  rw [ite_eq_right single] at run
+  cases k with
+  | zero => rw [Check.defaultBinaryAt] at run; contradiction
+  | succ k =>
+    have pair : (Check.pairAt k x y >>= fun pq =>
+        Check.binaryValuesAt k .sub pq.1 pq.2 sp).run b = .ok (raw,m) := by
+      rw [Check.defaultBinaryAt.eq_def] at run
+      exact run
+    obtain ⟨⟨p,q⟩,a,first,next⟩ := BodyHistory.bindRun pair
+    cases k with
+    | zero => rw [Check.pairAt] at first; contradiction
+    | succ i =>
+      exact ⟨i,depth,BodyExpr.pairRun first (subtractionInt next int)⟩
 
 /-- Keep the two post-states in syntax order. The checker can visit the
 right first, whereas the translator always gives the left the larger
@@ -475,6 +494,18 @@ def SubtractionInputs (i d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (a : ScanCx) (c 
     (Check.exprAt i y none).run b = .ok (q,r) →
     (Check.exprAt i x want).run r = .ok (p,l) →
     scalar p.ty = some .int → scalar q.ty = some .int → inputs l r)
+
+private theorem subtractionOperands (on : b.record = true) (pair : CheckedPair i b x y .int)
+    (children : SubtractionInputs i d n Φ Γ a c b x y) :
+    bvAt c x.sp = none ∧ bvAt c y.sp = none ∧
+    OperandValue d (n-2) Φ Γ a c x ∧ OperandValue d (n-3) Φ Γ a c y := by
+  cases pair with
+  | left order lhs _ rhs lt rt =>
+    obtain ⟨l,r⟩ := children.1 order lhs rhs lt rt
+    exact ⟨l.ordinary lhs on lt,r.ordinary rhs (operandRecord lhs on) rt,l.2,r.2⟩
+  | right order rhs lhs lt rt =>
+    obtain ⟨l,r⟩ := children.2 order rhs lhs lt rt
+    exact ⟨l.ordinary lhs (operandRecord rhs on) lt,r.ordinary rhs on rt,l.2,r.2⟩
 
 private theorem binaryOriginal {e : SExpr} {exclusive : Bool}
     (payload : BodyLayout.PayloadOf e exclusive (.mk (.binary op x y) sp) adjust) :
@@ -496,14 +527,200 @@ theorem EndpointWrite.subtractionPair
   rw [depth] at children
   have on : ({ visit.before with body := Check.freshBody (.const false) } : St).record = true :=
     visit.record
-  cases pair with
-  | left order lhs _ rhs lt rt =>
-    obtain ⟨l,r⟩ := children.1 order lhs rhs lt rt
-    exact visit.subtraction state plain (l.ordinary lhs on lt)
-      (r.ordinary rhs (operandRecord lhs on) rt) l.2 r.2
-  | right order rhs lhs lt rt =>
-    obtain ⟨l,r⟩ := children.2 order rhs lhs lt rt
-    exact visit.subtraction state plain (l.ordinary lhs (operandRecord rhs on) lt)
-      (r.ordinary rhs on rt) l.2 r.2
+  obtain ⟨left,right,l,r⟩ := subtractionOperands on pair children
+  exact visit.subtraction state plain left right l r
+
+open BodyHistory (bindRun)
+open _root_.Surface.Check (St V)
+variable {p : V}
+
+private def differenceTail (i : Nat) (p : V) (xs : List (SExpr × Span)) : Check.M V := do
+  let mut acc := p
+  for (e,s) in xs do
+    let (l,r) ← Check.pairRhsAt i acc e
+    acc ← Check.binaryValuesAt i .sub l r s
+  return acc
+
+private theorem nextDifference {xs}
+    (h : (differenceTail i p ((x,sp)::xs)).run b = .ok (v,z)) :
+    ∃ l r a q m, (Check.pairRhsAt i p x).run b = .ok ((l,r),a) ∧
+      (Check.binaryValuesAt i .sub l r sp).run a = .ok (q,m) ∧
+      (differenceTail i q xs).run m = .ok (v,z) := by
+  unfold differenceTail at *
+  simp only [List.forIn_cons,bind_assoc,pure_bind] at h
+  obtain ⟨⟨l,r⟩,a,run,rest⟩ := bindRun h
+  obtain ⟨q,m,next,tail⟩ := bindRun rest
+  exact ⟨l,r,a,q,m,run,next,tail⟩
+
+private def differenceStart (i : Nat) (args : SExpr × List (SExpr × Span)) : Check.M V := do
+  let (e,xs) := args
+  let (f,s) := xs.head!
+  let (l,r) ← Check.pairAt i e f
+  let acc ← Check.binaryValuesAt i .sub l r s
+  differenceTail i acc xs.tail
+
+private theorem differenceRun
+    (h : (Check.typedChainAt (i+1) .sub x y (some .int) sp).run b = .ok (v,z)) :
+    (differenceStart i (Check.chain .sub x y sp)).run b = .ok (v,z) := by
+  rw [Check.typedChainAt.eq_def] at h
+  exact h
+
+private theorem firstDifference {xs}
+    (h : (differenceStart i (x,(y,sp)::xs)).run b = .ok (v,z)) :
+    ∃ l r a q m, (Check.pairAt i x y).run b = .ok ((l,r),a) ∧
+      (Check.binaryValuesAt i .sub l r sp).run a = .ok (q,m) ∧
+      (differenceTail i q xs).run m = .ok (v,z) := by
+  unfold differenceStart at h
+  obtain ⟨⟨l,r⟩,a,run,rest⟩ := bindRun h
+  obtain ⟨q,m,next,tail⟩ := bindRun rest
+  exact ⟨l,r,a,q,m,run,next,tail⟩
+
+/-- The first difference checks a pair. Every subsequent step takes
+the actual accumulator from the preceding subtraction. -/
+inductive DifferenceRun (i : Nat) (b : St) : SExpr → V → St → Prop where
+  | first {x y s l r a q m}
+      (atomic : BodyExpr.sameLeft .sub x ≠ true)
+      (pair : (Check.pairAt i x y).run b = .ok ((l,r),a))
+      (combine : (Check.binaryValuesAt i .sub l r s).run a = .ok (q,m)) :
+      DifferenceRun i b (.mk (.binary .sub x y) s) q m
+  | next {x y s p z l r a q m}
+      (prior : DifferenceRun i b x p z)
+      (pair : (Check.pairRhsAt i p y).run z = .ok ((l,r),a))
+      (combine : (Check.binaryValuesAt i .sub l r s).run a = .ok (q,m)) :
+      DifferenceRun i b (.mk (.binary .sub x y) s) q m
+
+private theorem differencePrefix (e : SExpr) (xs : List (SExpr × Span))
+    (run : (differenceStart i (Check.chain.go .sub e xs)).run b = .ok (v,z)) :
+    if BodyExpr.sameLeft .sub e then
+      ∃ p a, DifferenceRun i b e p a ∧ (differenceTail i p xs).run a = .ok (v,z)
+    else (differenceStart i (e,xs)).run b = .ok (v,z) := by
+  induction e,xs using Check.chain.go.induct .sub with
+  | case1 tail op l r s same ih =>
+    rw [Check.chain.go.eq_def] at run
+    simp only [same,↓reduceIte] at run
+    have eq : op = .sub := by cases op <;> first | rfl | contradiction
+    subst op
+    rw [ite_eq_left (by rfl)]
+    have prefixRun := ih run
+    split at prefixRun
+    · obtain ⟨p,a,prev,rest⟩ := prefixRun
+      obtain ⟨_,_,_,_,_,pair,combine,more⟩ := nextDifference rest
+      exact ⟨_,_,.next prev pair combine,more⟩
+    · obtain ⟨_,_,_,_,_,pair,combine,more⟩ := firstDifference prefixRun
+      exact ⟨_,_,.first (by assumption) pair combine,more⟩
+  | case2 tail op l r s other =>
+    rw [Check.chain.go.eq_def] at run
+    simp only [other] at run
+    rwa [ite_eq_right (show BodyExpr.sameLeft .sub (.mk (.binary op l r) s) ≠ true from other)]
+  | case3 e tail other =>
+    rw [Check.chain.go.eq_def] at run
+    split at run
+    · exact False.elim (other _ _ _ _ rfl)
+    have no : BodyExpr.sameLeft .sub e ≠ true := by
+      cases e with
+      | mk k s =>
+        intro yes
+        cases k <;> try contradiction
+        exact False.elim (other _ _ _ _ rfl)
+    rwa [ite_eq_right no]
+
+private theorem differenceTree
+    (run : (Check.typedChainAt (i+1) .sub x y (some .int) sp).run b = .ok (v,z)) :
+    DifferenceRun i b (.mk (.binary .sub x y) sp) v z := by
+  have tree := differencePrefix (i := i) (b := b) (v := v) (z := z)
+    (.mk (.binary .sub x y) sp) [] (by
+      rw [Check.chain.go.eq_def]
+      exact differenceRun run)
+  rw [ite_eq_left (by rfl)] at tree
+  obtain ⟨_,_,t,done⟩ := tree
+  unfold differenceTail at done
+  simp only [List.forIn_nil,pure_bind] at done
+  cases done
+  exact t
+
+/-- Every prefix is visited by the scanner, including those for which
+the checker skips the expression wrapper. Only such an intermediate
+requires a separate width read. The initial pair runs one checker step
+below the later operands. -/
+def DifferenceInputs (i : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (a : ScanCx) (c : Cx)
+    (b : St) (d n : Nat) (e : SExpr) (v : V) (z : St) : Prop :=
+  match e with
+  | .mk (.binary .sub x y) s =>
+    c.wantAtRec c.unit s = none ∧
+    if BodyExpr.sameLeft .sub x then
+      bvAt c x.sp = none ∧
+      ∀ p m l r h q t, DifferenceRun i b x p m →
+        (Check.pairRhsAt i p y).run m = .ok ((l,r),h) →
+        (Check.binaryValuesAt i .sub l r s).run h = .ok (v,z) →
+        scalar p.ty = some .int →
+        (Check.exprAt i y (some (Check.siblingTy p.ty))).run m = .ok (q,t) →
+        scalar q.ty = some .int →
+        DifferenceInputs i Φ Γ a c b (d-1) (n-2) x p m ∧
+        OperandInput (d-1) (n-3) Φ Γ a c y t
+    else SubtractionInputs (i-1) (d-1) n Φ Γ a c b x y
+  | _ => False
+termination_by structural e
+
+private theorem DifferenceRun.record (tree : DifferenceRun i b x v z)
+    (on : b.record = true) : z.record = true := by
+  have step := BodyHistory.Pass.step i
+  induction tree with
+  | first _ pair combine =>
+    have one := ((step.pairAt _ _).run (b := true) pair).record
+    exact ((step.binaryValuesAt _ _ _ _).run (b := true) combine).record.trans (one.trans on)
+  | next _ pair combine ih =>
+    have one := ((step.pairRhsAt _ _).run (b := true) pair).record
+    exact ((step.binaryValuesAt _ _ _ _).run (b := true) combine).record.trans (one.trans ih)
+
+private theorem differenceTerms (state : c.st = base.st)
+    (on : b.record = true) (tree : DifferenceRun i b x v z) (int : scalar v.ty = some .int)
+    (children : DifferenceInputs i Φ Γ (boundScope base key u) (endpointCx c key u)
+      b d n x v z)
+    (scan : domainWalk d (boundScope base key u) n x = .ok ()) :
+    ∃ t, tr n Φ Γ (endpointCx c key u) x = .ok ⟨.int,t⟩ := by
+  induction tree generalizing d n with
+  | first atomic pair combine =>
+    rw [DifferenceInputs.eq_1,ite_eq_right atomic] at children
+    cases i with
+    | zero => rw [Check.pairAt] at pair; contradiction
+    | succ i =>
+      have checked := BodyExpr.pairRun pair (subtractionInt combine int)
+      obtain ⟨left,right,l,r⟩ := subtractionOperands on checked children.2
+      exact subtractionValue state children.1 left right l r scan
+  | @next x y s p m l r a v z prior pair combine ih =>
+    have chain : BodyExpr.sameLeft .sub x = true := by cases prior <;> rfl
+    rw [DifferenceInputs.eq_1,ite_eq_left chain] at children
+    obtain ⟨plain,width,more⟩ := children
+    obtain ⟨pt,q,t,_,rhs,ty⟩ := BodyExpr.scalarRhs pair (subtractionInt combine int)
+    obtain ⟨left,right⟩ := more p m l r a q t prior pair combine pt rhs ty
+    have ordinary := right.ordinary rhs (prior.record on) ty
+    exact subtractionValue state plain width ordinary (fun paid _ => ih pt left paid) right.2 scan
+
+/-- A typed subtraction chain checks its first pair at depth minus
+six and the remaining right operands at depth minus five. Recover
+the checks from this endpoint's writer before requesting children. -/
+theorem EndpointWrite.subtractionChain
+    (visit : EndpointWrite c key (.mk (.binary .sub x y) sp) u adjust)
+    (state : c.st = base.st) (chain : BodyExpr.sameLeft .sub x = true)
+    (children : ∀ i raw m, visit.depth = i+5 →
+      BodyExpr.Trace (i+3) { visit.before with body := Check.freshBody (.const false) }
+        (.mk (.binary .sub x y) sp) (some .int) raw m visit.value visit.after →
+      DifferenceRun i { visit.before with body := Check.freshBody (.const false) }
+        (.mk (.binary .sub x y) sp) raw m →
+      DifferenceInputs i Φ Γ (boundScope base key u) (endpointCx c key u)
+        { visit.before with body := Check.freshBody (.const false) }
+        d (n-4) (.mk (.binary .sub x y) sp) raw m) :
+    EndpointInput d n Φ Γ base c key := by
+  apply visit.computed state (by intro i s h; cases h)
+  intro check scan σ layout
+  obtain ⟨k,raw,m,depth,trace,int,run⟩ := subtractionBody check
+  cases Option.some.inj ((trace.intLayout (st := c.st)).symm.trans layout)
+  rw [ite_eq_left chain] at run
+  cases k with
+  | zero => rw [Check.typedChainAt] at run; contradiction
+  | succ i =>
+    have tree := differenceTree run
+    exact differenceTerms state (b := { visit.before with body := Check.freshBody (.const false) })
+      visit.record tree int (children i raw m depth trace tree) scan
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

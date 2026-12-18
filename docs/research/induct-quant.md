@@ -1,5 +1,27 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 32, flattened subtraction
+
+[BodyQuantArithmetic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantArithmetic.lean)
+reconstructs `DifferenceRun` from `typedChainAt`. The first pair uses
+`pairAt` and each subsequent sibling uses `pairRhsAt` with the actual
+accumulator. An integer result propagates back through the chain.
+The first pair's expressions run six checker steps below the bound,
+later right operands five. The scanner follows the original syntax,
+giving each left value two fewer units and each right value three fewer.
+
+The [three-term proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+uses the writes at the leaves and the width and coercion reads at
+the skipped prefix. For `9 - 5 - 3`, five scan units fail at `5`,
+six cover the visit and eight at `trBound` produce `1`. The audits
+cover 247 local results and four integration results.
+
+`DifferenceInputs` still requires `BodyStmt.TypeWrite.Survives`
+at the checked writes, absent coercions at the subtraction spans,
+absent widths at skipped prefixes and `OperandValue` for non-plain
+leaves. The broader `TypedInputs` and `DomainIH` obligations remain
+for other computed endpoints, listed types and value domains.
+
 ## Checkpoint 31, checked subtraction operands
 
 [BodyQuantArithmetic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantArithmetic.lean)

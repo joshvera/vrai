@@ -233,6 +233,43 @@ theorem productDifferenceEndpoint {base c : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
   · exact fun scan _ => literalArithmeticValue state .mul product first second scan
   · exact fun _ other => False.elim (other third)
 
+/-- Three ordinary literals need survival at the two pair checks and
+the final sibling check, with no expression check at the prefix. -/
+theorem threeDifferences {base c : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
+    {key : String} {x y z : SExpr} {u d n : Nat} {part root : Span} {adj : Bool}
+    (w : EndpointWrite c key (.mk (.binary .sub
+      (.mk (.binary .sub x y) part) z) root) u adj)
+    (state : c.st = base.st) (single : BodyExpr.sameLeft .sub x ≠ true)
+    (plain : (endpointCx c key u).wantAtRec u root = none)
+    (skip : (endpointCx c key u).wantAtRec u part = none ∧ bvAt (endpointCx c key u) part = none)
+    (one : PlainEndpoint (endpointCx c key u) x)
+    (two : PlainEndpoint (endpointCx c key u) y)
+    (three : PlainEndpoint (endpointCx c key u) z)
+    (writes : ∀ {s e want v a}, BodyExpr.PairPosition (w.depth-6)
+      { w.before with body := Check.freshBody (.const false) } x y s e want →
+      (Check.exprAt (w.depth-6) e want).run s = .ok (v,a) →
+      BodyStmt.TypeWrite.Survives (endpointCx c key u) a e.sp)
+    (last : ∀ p m q t, DifferenceRun (w.depth-5)
+      { w.before with body := Check.freshBody (.const false) } (.mk (.binary .sub x y) part) p m →
+      (Check.exprAt (w.depth-5) z (some (Check.siblingTy p.ty))).run m = .ok (q,t) →
+      BodyStmt.TypeWrite.Survives (endpointCx c key u) t z.sp) :
+    EndpointInput d n Φ Γ base c key := by
+  apply w.subtractionChain state rfl
+  intro i raw m depth _ _
+  rw [depth] at writes last
+  rw [DifferenceInputs.eq_1,ite_eq_left (by rfl)]
+  refine ⟨plain,skip.2,?_⟩
+  intro p a l r h q t prefixRun _ _ _ third _
+  refine ⟨?_,last p a q t prefixRun third,fun _ other => False.elim (other three)⟩
+  rw [DifferenceInputs.eq_1,ite_eq_right single]
+  refine ⟨skip.1,?_,?_⟩
+  · intro _ _ _ _ order lhs rhs _ _
+    exact ⟨⟨writes (.lhs order) lhs,fun _ other => False.elim (other one)⟩,
+      ⟨writes (.sibling order lhs) rhs,fun _ other => False.elim (other two)⟩⟩
+  · intro _ _ _ _ _ order rhs lhs _ _
+    exact ⟨⟨writes (.inferred order rhs) lhs,fun _ other => False.elim (other one)⟩,
+      ⟨writes (.rhs order rhs) rhs,fun _ other => False.elim (other two)⟩⟩
+
 /-- The checker visits three leaves in order and skips the prefix sum.
 The width and coercion of that prefix are reads, never invented writes. -/
 theorem threeTermEndpoint {base c : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
@@ -598,6 +635,32 @@ private def plainBound (c : Cx) (e : SExpr) : Bool :=
   let ⟨120,131⟩ := err.span
     | throw <| IO.userError "expected the integer mismatch at the whole set difference"
   IO.println "Verified subtraction endpoint operand types"
+
+#eval show IO Unit from do
+  let input := { ctx.st with
+    units := #[default,default], record := true, cur := 1, inMono := true, within := some "Minus" }
+  let x : SExpr := .mk (.int 9) ⟨131,132⟩
+  let y : SExpr := .mk (.int 5) ⟨135,136⟩
+  let z : SExpr := .mk (.int 3) ⟨139,140⟩
+  let pair : SExpr := .mk (.binary .sub x y) ⟨131,136⟩
+  let diff : SExpr := .mk (.binary .sub pair z) ⟨131,140⟩
+  let .ok (j,st) := (Check.boundConstAt 32 diff false).run input
+    | throw <| IO.userError "subtraction chain check failed"
+  let c := { ctx with st := st }
+  let owner := endpointCx c j 1
+  let none := owner.tyAtRec 1 pair.sp
+    | throw <| IO.userError "the initial subtraction unexpectedly has its own write"
+  let walk := fun n => domainWalk 3 (boundScope c j 1) n diff
+  let .error ⟨.limit .bodyFuel,1,"Minus",⟨135,136⟩,_⟩ := walk 5
+    | throw <| IO.userError "short chain did not stop at the first right operand"
+  let .ok () := walk 6 | throw <| IO.userError "subtraction chain lost left value fuel"
+  let .error _ := trBound 7 .empty (fun _ => none) c j
+    | throw <| IO.userError "short subtraction chain translated"
+  let .ok (a,false) := trBound 8 .empty (fun _ => none) c j
+    | throw <| IO.userError "subtraction chain exceeded its visit"
+  let .ok (.int 1) := TypedTLA.evalM elabCfg .empty (fun _ => none) a.e
+    | throw <| IO.userError "subtraction chain changed associativity"
+  IO.println "Verified flattened subtraction visits"
 
 private def sumDomain (ty : Check.Ty) : Except BodyLimits.Problem Bool :=
   let st := { ctx.st with tyAt := ctx.st.tyAt.insert (0,14,15) ty }
@@ -1359,6 +1422,7 @@ theorem tupleValueContexts :
     ``PlainEndpoint.value, ``PlainEndpoint.term, ``EndpointInput.term, ``literalRangeSets,
     ``literalArithmeticValue, ``EndpointWrite.arithmeticPair, ``rightFirstEndpoint,
     ``EndpointWrite.arithmeticChain, ``threeTermEndpoint,
+    ``EndpointWrite.subtractionChain, ``threeDifferences,
     ``EndpointWrite.subtractionPair, ``rightFirstDifference,
     ``subtractionVisits, ``EndpointWrite.subtraction, ``productDifferenceEndpoint,
     ``arithmeticVisits, ``EndpointWrite.literalArithmetic,
