@@ -1304,6 +1304,50 @@ theorem IfPrefix.finish {r y m}
     obtain ⟨early,late⟩ := terminalLoop (e := e) (yes := yes) rest empty guard block
     exact ⟨fun ne => early (mt (pending rfl).mp ne),fun eq => late ((pending rfl).mpr eq)⟩
 
+private theorem terminalClose (endCheck : Closing #[] b z)
+    (h : State k b) : State k z := by
+  obtain ⟨_,_,_,_,close⟩ := endCheck
+  exact (closeSafe (by intro _ mem; contradiction) h close).1
+
+/-- A seed must survive the guard and then-block. A pending alternative
+instead receives the state left by those two checks. -/
+theorem ElsePosition.keep {y t result post mode i}
+    (pos : ElsePosition d b w yes other u hint y a t result)
+    (first : IfFirst d b w e yes other u hint y) (stop : FinalElse other)
+    (slot : Nested d a (ifElse other) t x post)
+    (h : State (focus mode x.sp) b) (active : b.record = true)
+    (test : Slots.Apart x.sp (walk n (.expr e)))
+    (head : Slots.Apart x.sp (walk n (.block yes)))
+    (paid : Room x.sp (walk i (.expr (ifElse other))) 1)
+    (body : (Check.exprBodyAt (d+2) (.mk (.if_ e yes (some other)) sp) w).run b = .ok (v,z)) :
+    State (save (focus mode x.sp) post) z ∧ Snapshot (focus mode x.sp) post := by
+  have onEntry := (pos.preserves first).2.2.2.1.trans active
+  obtain ⟨_,_,_,start,guard,block⟩ := first
+  have input := pos.guardInput start stop
+  have finish := start.finish stop guard block body
+  cases pos with
+  | early infer seed _ =>
+    rcases input with ⟨_,run⟩ | ⟨bad,_⟩
+    · obtain ⟨saved,snap⟩ := slot.keep h active paid run
+      have mid := ((Slots.step d).exprAt _ _
+        (by exact child.expr (d := n) fun _ => test) saved guard).1
+      have kept := ((Slots.step d).blockAt _ _
+        (by exact child.block (d := n) fun _ => head) mid block).1
+      exact ⟨terminalClose (finish.1 (by rw [infer,seed]; simp)) kept,snap⟩
+    · cases bad
+  | later order checked _ =>
+    rcases input with ⟨bad,_⟩ | ⟨_,rfl⟩
+    · cases bad
+    rw [checked] at block
+    cases block
+    have mid := ((Slots.step d).exprAt _ _
+      (by exact child.expr (d := n) fun _ => test) h guard).1
+    have ready := ((Slots.step d).blockAt _ _
+      (by exact child.block (d := n) fun _ => head) mid checked).1
+    obtain ⟨_,_,run,close⟩ := finish.2 order
+    obtain ⟨saved,snap⟩ := slot.keep ready onEntry paid run
+    exact ⟨terminalClose close saved,snap⟩
+
 end Conditionals
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
