@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyReplayDescent
+import Pipeline.Surface.Tr.Whole.Records.BodyRecursiveSite
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRange
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
 
@@ -90,6 +90,18 @@ theorem requestPending {problem} (v : Valid frame g m p) (input : InputFor p rs)
     (selected : roots p.st = .ok rs) (bad : BodyLimits.scan p.st = .error problem)
     (miss : problem.kind = .missingRecord) : Pending rs problem :=
   ((requestFailure v input selected bad).2.1.mpr miss).pending v.checked selected
+
+/-- Localize a missing record to a committed compound expression, an
+action binder, or a checked range writer. All statement, control and
+callee edges from the first failing request have been discharged. -/
+theorem requestLocalized {problem} (v : Valid frame g m p) (input : InputFor p rs)
+    (selected : roots p.st = .ok rs) (bad : BodyLimits.scan p.st = .error problem)
+    (miss : problem.kind = .missingRecord) : Localized g m rs problem := by
+  have init : p.st.callables.get? rs.initial.key = some (.action [] rs.state) := by
+    rw [input.initial]; exact input.initSig
+  have next : p.st.callables.get? rs.next.key = some (.action [rs.state] rs.state) := by
+    rw [input.next]; exact input.nextSig
+  exact (requestPending v input selected bad miss).localize init next v.checked selected
 
 theorem result (request : Selected p rs)
     (shape : Front.lay p.st Front.layDepth rs.state = some p.S)

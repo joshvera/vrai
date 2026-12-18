@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyActionIf
+import Pipeline.Surface.Tr.Whole.Records.BodyActionChoice
 import Pipeline.Surface.Tr.Whole.Records.BodyCalleeDescent
 
 /-! F0019, #440. Descend through any number of repeated expression
@@ -21,6 +21,12 @@ inductive ValueEnd (g : Graph) (m : String) (st : Check.St) (pending : ScanCx �
       (caller : At w idx q) (state : a.st = st) (key : a.key = q.key)
       (same : leaf = .job a n (.value (.mk kind sp)))
       (recording : CompoundLookup a n kind sp err) : ValueEnd g m st pending cap j leaf err
+  | choice {w : History g m st} {idx q bs body sp n} {a : ScanCx}
+      (caller : At w idx q) (state : a.st = st) (key : a.key = q.key)
+      (same : leaf = .job a n (.action (.mk (.any bs body) sp)))
+      (trace : Choices.Trace a bs body sp)
+      (missing : ∃ loc, Located a loc err ∧ Requirements.BinderGap a bs loc) :
+      ValueEnd g m st pending cap j leaf err
   | callee {a : ScanCx} {k} (lt : k < cap) (state : a.st = st)
       (rest : pending a k) : ValueEnd g m st pending cap j leaf err
   | bound {w : History g m st} {idx q} {a : ScanCx} {k code u x adj fuel}
@@ -337,19 +343,6 @@ theorem ActionBlock.follow {w : History g m c.st} {idx q block}
         plan need rest gap bad)
     | tail => exact .inr ⟨_,_,_,Nat.lt_succ_self _,ok.returned,rest⟩
 
-/-- Only these three controls need further checker inversions. -/
-inductive ActionRest : ExprKind → Prop where
-  | matching : ActionRest (.match_ x arms)
-  | random : ActionRest (.random name x b)
-  | choice : ActionRest (.any bs body)
-
-inductive OpenBlock (g : Graph) (m : String) (c : ScanCx) (i j : Nat) (leaf : Child) : Prop where
-  | control {w : History g m c.st} {idx q tail n k}
-      (caller : At w idx q) (key : c.key = q.key)
-      (slot : ActionSlot c tail) (other : ActionRest tail.k)
-      (lt : k < i) (path : ChildPath k (.job c n (.action tail)) j leaf) :
-      OpenBlock g m c i j leaf
-
 /-- The scanner descends on every edge, even when the checker processes
 an entire else-if chain at a single depth. Block tails can restart a chain. -/
 theorem ActionFlow.descend {w : History g m c.st} {idx q}
@@ -358,15 +351,15 @@ theorem ActionFlow.descend {w : History g m c.st} {idx q}
     (caller : At w idx q) (key : c.key = q.key)
     (lt : i < cap) (path : ChildPath i (.job c n (.action e)) j leaf)
     (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
-    OpenBlock g m c cap j leaf ∨ ValueFrontier g m c.st cap j leaf err := by
+    ValueFrontier g m c.st cap j leaf err := by
   induction i using Nat.strongRecOn generalizing e n with
   | ind i ih =>
     have blockStep {b f k} (block : ActionBlock c b) (down : k < i)
         (tail : ChildPath k (.job c f (.block true b)) j leaf) :
-        OpenBlock g m c cap j leaf ∨ ValueFrontier g m c.st cap j leaf err := by
+        ValueFrontier g m c.st cap j leaf err := by
       rcases block.follow hc selected caller key (Nat.lt_trans down lt) tail gap bad with
         done | ⟨_,_,_,smaller,slot,more⟩
-      · exact .inr done
+      · exact done
       have next := Nat.lt_trans smaller down
       exact ih _ next slot.flow (Nat.lt_trans next lt) more
     cases flow with
@@ -383,8 +376,8 @@ theorem ActionFlow.descend {w : History g m c.st} {idx q}
           cases child with
           | condition =>
             obtain ⟨_,more⟩ := Operand.expected tail gap
-            exact .inr (test.afterCalls hc selected caller rfl key (Nat.le_of_succ_le (Nat.le_of_lt lt))
-              more gap bad)
+            exact test.afterCalls hc selected caller rfl key (Nat.le_of_succ_le (Nat.le_of_lt lt))
+              more gap bad
           | yes => exact blockStep yes (Nat.lt_succ_self _) tail
           | no => exact ih _ (Nat.lt_succ_self _) rest (Nat.lt_trans (Nat.lt_succ_self _) lt) tail
     | last other slot =>
@@ -392,18 +385,75 @@ theorem ActionFlow.descend {w : History g m c.st} {idx q}
       · obtain ⟨_,_,_,_,run,_,dest,reg⟩ := slot
         obtain ⟨_,read⟩ := BodyStmt.directRun direct run
         obtain ⟨_,_,rfl,_,more⟩ := ChildPath.directResult direct path gap
-        exact .inr ((reg.checked read (BodyHistory.Index.Good.some dest)).afterCalls hc selected
-          caller rfl key (Nat.le_of_succ_le (Nat.le_of_lt lt)) more gap bad)
+        exact (reg.checked read (BodyHistory.Index.Good.some dest)).afterCalls hc selected
+          caller rfl key (Nat.le_of_succ_le (Nat.le_of_lt lt)) more gap bad
       by_cases call : IsCall e
-      · exact .inr (slot.dispatch call hc selected caller key lt path gap bad)
+      · exact slot.dispatch call hc selected caller key lt path gap bad
       obtain ⟨kind,sp⟩ := e
       cases kind <;> try exact False.elim (direct rfl)
       case if_ => exact False.elim other
       case call => exact False.elim (call ⟨_,_,_,.function⟩)
       case method => exact False.elim (call ⟨_,_,_,.method⟩)
-      case match_ => exact .inl (.control caller key slot .matching lt path)
-      case random => exact .inl (.control caller key slot .random lt path)
-      case any => exact .inl (.control caller key slot .choice lt path)
+      case match_ =>
+        cases path with
+        | here => exact False.elim (slot.scrutinee.2 gap)
+        | down edge tail =>
+          cases edge with
+          | call dispatch =>
+            cases dispatch with
+            | value form | inline form => cases form
+          | returned plain => contradiction
+          | control child =>
+            cases child with
+            | scrutinee =>
+              exact slot.scrutinee.1.afterCalls hc selected caller rfl key
+                (Nat.le_of_succ_le (Nat.le_of_lt lt)) tail gap bad
+            | selected _ edge =>
+              obtain ⟨_,_,hit⟩ := edge.source
+              exact ih _ (Nat.lt_succ_self _) (slot.arm hit).flow
+                (Nat.lt_trans (Nat.lt_succ_self _) lt) tail
+      case random =>
+        cases path with
+        | here => cases gap with | action more => cases more
+        | down edge tail =>
+          cases edge with
+          | call dispatch =>
+            cases dispatch with
+            | value form | inline form => cases form
+          | returned plain => contradiction
+          | control child =>
+            have le := Nat.le_of_succ_le (Nat.le_of_lt lt)
+            cases child with
+            | domain =>
+              exact slot.random.1.afterCalls hc selected caller rfl key le tail gap bad
+            | outcome =>
+              obtain ⟨_,_,_,down,hit,more⟩ := slot.random.2.descend tail gap
+              exact hit.afterCalls hc selected caller rfl key
+                (Nat.le_trans (Nat.le_of_lt down) le) more gap bad
+      case any =>
+        have trace := Choices.trace slot
+        cases path with
+        | here => exact .choice caller rfl key rfl trace (Choices.missing gap)
+        | down edge tail =>
+          cases edge with
+          | call dispatch =>
+            cases dispatch with
+            | value form | inline form => cases form
+          | returned plain => contradiction
+          | control child =>
+            have le := Nat.le_of_succ_le (Nat.le_of_lt lt)
+            have down := Nat.lt_trans (Nat.lt_succ_self _) lt
+            cases child with
+            | pick item shape step =>
+              obtain ⟨_,_,input,more⟩ := trace.pick item shape step tail gap
+              exact input.afterCalls hc selected caller rfl key le more gap bad
+            | domainValue item _ =>
+              have mem := List.mem_of_getElem? (List.mem_zipIdx_iff_getElem?.mp item)
+              exact (trace.domain mem).afterCalls hc selected caller rfl key le tail gap bad
+            | rangeValue _ _ _ stored =>
+              exact .bound caller down rfl key stored (tail.boundSource hc stored gap) tail
+            | choice => exact blockStep trace.outcome (Nat.lt_succ_self _) tail
+            | arm mem => exact ih _ (Nat.lt_succ_self _) (trace.arm mem).flow down tail
       case block =>
         cases path with
         | here => cases gap with | action more => cases more
@@ -420,7 +470,7 @@ theorem ActionFlow.descend {w : History g m c.st} {idx q}
 theorem CallRest.afterProbes (stop : CallRest g m c i j leaf)
     (hc : Check.checkModel g m true = .ok st) (selected : roots st = .ok rs)
     (state : c.st = st) (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
-    OpenBlock g m c i j leaf ∨ ValueFrontier g m st i j leaf err := by
+    ValueFrontier g m st i j leaf err := by
   subst st
   cases stop with
   | @action xs tail site n k f shape seen _ lt path =>
@@ -430,27 +480,26 @@ theorem CallRest.afterProbes (stop : CallRest g m c i j leaf)
   | statement shape seen _ lt plan need path =>
     have checked := seen.statement selected shape
     obtain ⟨_,_,_,_,_,_,_,caller,key,_⟩ := seen
-    exact .inr (checked.follow hc selected caller key.symm lt plan need path gap bad)
+    exact checked.follow hc selected caller key.symm lt plan need path gap bad
 
 /-- Alternate ordinary descent and replay at any number of nested
 negative probes. Restarting at a callee strictly lowers the depth. -/
 theorem ValueFrontier.afterProbes (result : ValueFrontier g m st cap j leaf err)
     (hc : Check.checkModel g m true = .ok st) (selected : roots st = .ok rs)
     (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
-    ValueEnd g m st (fun a k => OpenBlock g m a k j leaf) cap j leaf err := by
+    ValueEnd g m st (fun _ _ => False) cap j leaf err := by
   suffices ∀ bound, cap ≤ bound →
-      ValueEnd g m st (fun a k => OpenBlock g m a k j leaf) bound j leaf err from
+      ValueEnd g m st (fun _ _ => False) bound j leaf err from
     this cap (Nat.le_refl _)
   intro bound le
   induction cap using Nat.strongRecOn with
   | ind cap ih =>
     cases result with
     | lookup caller state key same hit => exact .lookup caller state key same hit
+    | choice caller state key same trace miss => exact .choice caller state key same trace miss
     | bound caller lt state key stored writer path =>
       exact .bound caller (Nat.lt_of_lt_of_le lt le) state key stored writer path
     | callee lt home stop =>
-      rcases stop.afterProbes hc selected home gap bad with rest | next
-      · exact .callee (Nat.lt_of_lt_of_le lt le) home rest
-      exact ih _ lt next (Nat.le_trans (Nat.le_of_lt lt) le)
+      exact ih _ lt (stop.afterProbes hc selected home gap bad) (Nat.le_trans (Nat.le_of_lt lt) le)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
