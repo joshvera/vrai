@@ -883,6 +883,30 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
   IO.println "Checked nested literal domains after a Boolean binder and conflicting element slots"
 
 #eval show IO Unit from do
+  let pos : Span := ⟨4,5⟩
+  let bind := fun (x : String) (e : SExpr) (s : Span) =>
+    _root_.Surface.Binder.mk (.mk (.path ⟨[⟨x,pos⟩],pos⟩) pos) (.in_ (.mk (.set [e]) s)) s
+  let first := bind "x" (.mk (.bool false) ⟨10,15⟩) ⟨9,16⟩
+  let make := fun item => _root_.Surface.Expr.mk
+    (.quant .all [first,bind "y" item ⟨23,29⟩]
+      (.mk [] (.mk (.path ⟨[⟨"x",32,33⟩],⟨32,33⟩⟩) ⟨32,33⟩) ⟨31,34⟩)) ⟨0,34⟩
+  for mono in [false,true] do
+    let seed : Check.St :=
+      { units := #[default], model := default, record := true, within := some "test", inMono := mono }
+    checkTyped (make (.mk (.bool true) ⟨24,28⟩)) none (.bool false) (start := seed)
+    let clash := make (.mk (.int 1) ⟨24,25⟩)
+    let .ok (_,st) := (Check.exprAt 32 clash none).run seed
+      | throw <| IO.userError "pattern conflict did not reach the scanner"
+    let c := Cx.forCall st 0 "test" "test"
+    unless c.patTyRec 0 pos == some (if mono then .bool else .int) do
+      throw <| IO.userError "unexpected surviving binder pattern type"
+    let scan : BodyLimits.ScanCx := ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some seed⟩
+    let .error ⟨.limit .siteConflict,_,_,_,_⟩ :=
+        BodyLimits.Failure.visit 1000 scan 16 (.value clash)
+      | throw <| IO.userError "conflicting binder pattern escaped the site check"
+  IO.println "Checked repeated Boolean binder pattern slots and conflicting ordinary and instance writes"
+
+#eval show IO Unit from do
   let seed : Check.St :=
     { units := #[default], model := default, record := true, within := some "test" }
   let name := fun (s : Span) => _root_.Surface.Path.mk [⟨"Box",s⟩] s
@@ -2438,6 +2462,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.MatchSpace.deeper, ``BodyStmt.Braces.rowIndices, ``BodyStmt.Braces.RowIndices.after,
   ``BodyStmt.Quantified.scans, ``BodyStmt.Quantified.rhsBoolean,
   ``BodyStmt.Quantified.checkedDomains,
+  ``BodyStmt.StmtPath.patterns, ``BodyStmt.BeforeRhs.logMode, ``BodyStmt.Braces.Short.beforeFields, ``BodyStmt.Braces.Short.rowLog,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

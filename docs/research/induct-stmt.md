@@ -553,8 +553,15 @@ its nested recordings, which `BodyQuant.DomainIH.literalSet` uses for
 the actual translation environment. The gate checks an integer set of
 sets after a Boolean binder in ordinary and instance modes, and rejects
 an integer element reusing the first binder's Boolean element span.
-The remaining inputs are pattern history, other domain terms, tuple
-slot freshness and the scoped Boolean block. The one-binder fixture needs eight fuel.
+The statement path and preceding record fields preserve the caller's
+recording mode. For an ordinary owner, `Slots.tablesAt` excludes
+specialized pattern entries. `BinderPath.Loop.afterDomain` then
+locates the exact write, so the binder no longer assumes pattern
+history. The gate accepts matching writes at a shared pattern span.
+Conflicting writes retain the last ordinary or the first specialized
+type and the scanner reports `siteConflict` in both cases.
+Other domain terms, tuple slot freshness and the scoped Boolean
+block remain child obligations. The one-binder fixture needs eight fuel.
 The second fixture adds a binder whose domain reads the first and
 needs nine. Both reject one less in the scanner and translator.
 The checker also rejects the second binder alone and a non-Boolean

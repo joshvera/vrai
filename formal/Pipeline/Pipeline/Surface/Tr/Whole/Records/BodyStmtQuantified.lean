@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtMatch
-import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinderPath
+import Pipeline.Surface.Tr.Whole.Records.BodyPatternHistory
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantCases
 
 /-! F0019, #440. Boolean quantifiers in statement initializers. Keep
@@ -78,7 +78,6 @@ def Domains (rs : RequestRoots c.st) (depth d : Nat) (start : St)
     (BodyQuant.bindersFrom d false acc [.mk p dom loc]).run a = .ok (result,m) →
     ∀ t b u, (BodyQuant.checkDomain d dom).run a = .ok (t,b) →
       (Check.notePat p.sp t).run b = .ok ((),u) → BodyQuant.BinderWrite d t u m p →
-      BodyQuant.PatternHistory u target p.sp ∧
       (¬ DirectDomain c dom t → BodyQuant.DomainIH depth d k .empty Δ (scanCx {c with met := none})
         target a b dom t) ∧
       (∀ ps sp, p = .mk (.tuple ps) sp → TupleTargets (target.quantScope p) ∧
@@ -89,6 +88,8 @@ binder syntax and spans retain their distinct fuel budgets. -/
 theorem checkedDomains {rs : RequestRoots c.st} {start : St} {block : SBlock}
     {mid : St} {root : SExpr}
     (path : BinderPath.Path d false bs b mid root start [.block block])
+    (loop : BinderPath.Loop ⟨c,Thunk.mk fun _ => none⟩ d false bs start)
+    (owner : start.within = some c.key)
     (keep : ∀ {a u e}, NameSlice b mid root a u e →
       BodyQuant.WritesInside (scanCx {c with met := none}) a u e)
     (scan : BooleanScan (scanCx {c with met := none}) (n+2) depth bs block)
@@ -96,10 +97,18 @@ theorem checkedDomains {rs : RequestRoots c.st} {start : St} {block : SBlock}
     BinderChildren rs d start bs n Γ c .empty := by
   intro a m acc result p dom loc rest k Δ target suffix translated head
   obtain ⟨t,b,u,checked,note,write⟩ := BodyQuant.binderWrite head
-  obtain ⟨history,domain,slots⟩ := work _ _ _ _ _ _ _ _ _ _ _ suffix translated head
+  obtain ⟨domain,slots⟩ := work _ _ _ _ _ _ _ _ _ _ _ suffix translated head
     t b u checked note write
   obtain ⟨q,done,same,entries,child⟩ := scan.entries
   obtain ⟨prior,split,pre,cost⟩ := suffix.prefixRun
+  have history : BodyQuant.PatternHistory u target p.sp := by
+    have checkedAt : (BinderPath.domainAt d false dom).run a = .ok (t,b) := by
+      cases dom <;> exact checked
+    obtain ⟨_,saved,record,within,later⟩ := loop.afterDomain split pre checkedAt
+    rw [note] at saved
+    cases saved
+    exact record.history later (within.trans owner)
+      (Prod.ext suffix.sameState (Prod.ext translated.unit suffix.owner))
   have operand : BodyQuant.DomainIH depth d k .empty Δ (scanCx {c with met := none})
       target a b dom t := by
     by_cases direct : DirectDomain c dom t
@@ -181,7 +190,7 @@ theorem rhsBoolean (all : Bool) (support : Support c) (fresh : c.met = none)
     (run : (Check.exprAt d (.mk (.quant (if all then .all else .exists_) bs
       (.mk xs tail pos)) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c) (indices : RhsIndices b w)
-    (slots : RhsSlots c b z (.mk (.quant (if all then .all else .exists_) bs (.mk xs tail pos)) s))
+    (tables : RhsTables c b z) (slots : RhsSlots c b z (.mk (.quant (if all then .all else .exists_) bs (.mk xs tail pos)) s))
     (seen : Scanned (depth+1) (scanCx c) n (.value (.mk
       (.quant (if all then .all else .exists_) bs (.mk xs tail pos)) s)))
     (layout : lay st layDepth v.ty = some σ)
@@ -220,7 +229,13 @@ theorem rhsBoolean (all : Bool) (support : Support c) (fresh : c.met = none)
     ⟨frame.unit,frame.owner,support.active,frame.recording,⟨frame.scope.receiver,frame.scope.visible⟩⟩
   have initial := LocalBinders.enter (d := i) (whole := bs) (budget := k) (Φ := .empty)
     selected support.scan caller rfl (by simp [cx,support.recs]) (by omega) enter
-  have domains := checkedDomains (c := cx) path (by
+  have known : BinderPath.Recording ⟨cx,Thunk.mk fun _ => none⟩ b := by
+    refine ⟨frame.recording,frame.unit,fun _ => frame.owner,?_⟩
+    intro off
+    exact .inr ⟨frame.owner,tables.patterns (by simp [Log.owner,off])⟩
+  have loop := path.loop known (tables.body run trace.body).during
+  have owner : start.within = some cx.key := by cases enter; exact frame.owner
+  have domains := checkedDomains (c := cx) path loop owner (by
     intro a u e slice y post child
     exact slots trivial ((slice.finish ⟨v,.inl run⟩ trace.body).inside child)) visit children
   obtain ⟨t,term⟩ := BodyQuant.quantify (ss := xs) (tail := tail) all binders initial domains

@@ -380,7 +380,9 @@ theorem fieldValues {a m mid : St} (space : EntrySpace c) (fresh : c.met = none)
     have suffix := Short.beforeRow post.toRhsSuffix later
     have tables : RhsTables c u z :=
       ⟨suffix,post.visible,post.methods,post.globals.later (effect.tables rfl),post.registry,
-        by rw [scope,same]; exact post.ordinary⟩
+        by rw [scope,same]; exact post.ordinary,
+        fun off => post.patterns (((Short.rowLog earlier).mode.trans
+          (Short.beforeFields route)).symm.trans off)⟩
     have ready : ∀ j, k = j+2 → Scanned 999 (BodyRecords.ValueScan.scanCx c) j (.value e) →
         BodyExpr.Ready j .empty Γ c e τ := by
       intro j cost seen
@@ -508,7 +510,9 @@ theorem rhsSpread {mark} (space : EntrySpace c) (fresh : c.met = none)
           have baseTables : RhsTables c m mid :=
             ⟨post.toRhsSuffix,post.visible,post.methods,
               post.globals.later ((before.trans rows.progress).tables rfl),post.registry,
-              by rw [(rows.scope (BodyRecords.fieldScopes i gs)).1,same]; exact post.ordinary⟩
+              by rw [(rows.scope (BodyRecords.fieldScopes i gs)).1,same]; exact post.ordinary,
+              fun off => post.patterns (((Short.rowLog rows).mode.trans
+                (Short.beforeFields route)).symm.trans off)⟩
           have valid := rowIndices route indices
           have finish := valid.after rows
           have room : k+3 ≤ i := by omega
@@ -524,7 +528,7 @@ theorem rhsSpread {mark} (space : EntrySpace c) (fresh : c.met = none)
             have tail := sources.2.2
             have saved : RhsTables c.deeper b m :=
               ⟨⟨tail.during,⟨tail.retained.toHistory,tail.retained.fallback⟩⟩,
-                tail.visible,tail.methods,tail.globals,tail.registry,tail.ordinary⟩
+                tail.visible,tail.methods,tail.globals,tail.registry,tail.ordinary,tail.patterns⟩
             exact overrides (c := c.deeper) space.deeper fresh ms.deeper support.deeper room valid scan mapped
               rows (.update child) rfl ext route names
               ⟨fun first hit lay => (sources.1 first hit lay).deeper,sources.2.1,saved⟩ (bound other ext)
