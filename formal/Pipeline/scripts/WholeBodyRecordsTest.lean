@@ -813,6 +813,21 @@ example {g : Graph} {model : String} {st : Check.St} {rs : BodyLimits.RequestRoo
   · exact .inl ⟨_,_,_,_,_,names,input⟩
   exact .inr ⟨_,_,_,_,_,_,input,typed,rest⟩
 
+-- A string receiver is refused at its own type site, even for
+-- a method dispatched to a declared action.
+example {g : Graph} {model : String} {sc : BodyLimits.ScanCx}
+    {rs : BodyLimits.RequestRoots sc.st} {x f args s ps t key n}
+    (hc : Check.checkModel g model true = .ok sc.st)
+    (selected : BodyLimits.roots sc.st = .ok rs)
+    (hit : sc.resAtRec sc.unit f.span = some (.fn key))
+    (action : sc.st.callables.get? key = some (.action ps t))
+    (scan : BodyLimits.Failure.visit 1000 sc (n+2) (.action (.mk (.method x f args) s)) = .ok ()) :
+    BodyLimits.typed sc x.sp ≠ some .str := by
+  intro typed
+  obtain ⟨σ,layout⟩ := methodReceiverLayout (d := 998) hc selected hit action scan typed
+  change none = some σ at layout
+  cases layout
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2556,6 +2571,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``methodMiss,
     ``actionReceiverVisit, ``primaryAgreement,
     ``LocalConflict.special,
+    ``methodReceiverLayout,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

@@ -500,4 +500,20 @@ theorem LocalConflict.special {name : String} {g : Graph} {model : String}
     intro inner eq
     exact absent (.inr ⟨inner,by rw [typed,eq]⟩) hit
 
+/-- The action branch scans a receiver even when it never scans the
+method as a value. Recover layout at the receiver's own span. -/
+theorem methodReceiverLayout {g : Graph} {model : String}
+    {rs : BodyLimits.RequestRoots sc.st} {ps t n ty}
+    (hc : Check.checkModel g model true = .ok sc.st)
+    (selected : BodyLimits.roots sc.st = .ok rs)
+    (hit : sc.resAtRec sc.unit f.span = some (.fn key))
+    (action : sc.st.callables.get? key = some (.action ps t))
+    (scan : visit (d+2) sc (n+1) (.action (.mk (.method x f args) s)) = .ok ())
+    (typed : BodyLimits.typed sc x.sp = some ty) :
+    ∃ σ, Front.lay sc.st Front.layDepth ty = some σ := by
+  obtain ⟨_,_,decl,_⟩ := BodyStmt.Calls.declarationAt (k := key) (sig := ⟨ps,true,t⟩)
+    ⟨g,model,hc⟩ selected (by rw [action]; rfl)
+  have receiver := (actionReceiverVisit scan hit decl action).2
+  exact BodyExpr.siteLayout (BodyLimits.Failure.valueSite receiver).1 typed
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

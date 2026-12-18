@@ -2046,6 +2046,14 @@ four exceptional spellings. The method branch retains a recorded type
 and eliminates definitions and options. Both still retain the original
 action scan, the value replay and the declaration read.
 
+## Checkpoint 147
+
+`methodReceiverLayout` applies the shared expression lemma
+`BodyExpr.siteLayout` at the receiver visited by the action scan.
+This excludes rational, float, character and string receivers even
+when the enclosing call is never scanned as a value. The control
+checks the string case.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
