@@ -441,6 +441,17 @@ assignments from settings in the same model. The controls check the
 first writer in a constant type and in an annotation inside a model
 assignment, then reject aliases in both kinds of shared item.
 
+[ChildPath.memberBound](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointMember.lean)
+follows the original endpoint writer into a field or method. If the
+path stops at the member, the checker left the name unwritten and
+the site cannot be separate from model lowering. For a member on
+either side of a range in a struct field or callable header, the
+occurrence count rules this out through tuple and type arguments.
+The remaining path starts at a checked operand or a callee block and
+has strictly smaller depth. The nested field controls distinguish
+an untyped receiver at intrinsic dispatch from a conflicting record
+at an element of the receiver.
+
 A separate control makes a sibling call share the name span of a nested
 builtin. This leaves an ordinary entry without
 a clash, and the occurrence check rejects the shared span.
