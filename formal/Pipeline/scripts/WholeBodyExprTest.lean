@@ -955,6 +955,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantPath.emptyProduct,
     ``ComponentReplay.expected,
     ``ConstantRegion.collectionList,
+    ``ConstantSource.value,
+    ``ComponentReplay.collection,
     ``ComponentReplay.tuple,
     ``componentDigits,
     ``ConstantTree.replay,

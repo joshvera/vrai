@@ -1128,6 +1128,100 @@ theorem ConstantRegion.collectionList {q : BodyLimits.ScanCx} {kind xs ty j mark
     (pairs.element form mem) ((eq _ _).trans layout) seen
   exact ⟨t,Fuel.atType (by omega) term⟩
 
+/-- A value scan pays for a possible conversion. A caller that
+already installed the marker has one additional step available.
+Use the actual recorded source for the fresh conversion. -/
+theorem ConstantSource.value {q : BodyLimits.ScanCx} {kind j mark result}
+    (source : ConstantSource q s result) (read : RecordedLayout q s τ)
+    (scan : BodyLimits.Failure.visit (j+1) q n (.value (.mk kind s)) = .ok ())
+    (raw : ∀ k next, valueBudget q n s ≤ k →
+      (q.wantAtRec q.unit s = none ∨ next = some (q.unit,s.lo,s.hi)) →
+      ∃ t, tr (k+1) Φ Γ {q.toCx with met := next, locals := [], self := none}
+        (.mk kind s) = .ok ⟨τ,t⟩) :
+    ∃ t, tr n Φ Γ {q.toCx with met := mark, locals := [], self := none}
+      (.mk kind s) = .ok ⟨τ,t⟩ := by
+  obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite scan
+  change BodyLimits.Failure.charge q s < n at room
+  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : n ≠ 0)
+  cases want : q.wantAtRec q.unit s with
+  | none => exact raw k mark (by unfold valueBudget; omega) (.inl want)
+  | some dst =>
+    by_cases same : mark = some (q.unit,s.lo,s.hi)
+    · exact raw k mark (by unfold valueBudget; omega) (.inr same)
+    obtain ⟨m,rfl⟩ := Nat.exists_eq_succ_of_ne_zero
+      (show k ≠ 0 by simp [BodyLimits.Failure.charge,want] at room; omega)
+    have inner := raw m _ (by simp [valueBudget,BodyLimits.Failure.charge,want]) (.inr rfl)
+    obtain ⟨src,stored,ok,pair⟩ := source
+    unfold RecordedLayout at read
+    rw [stored] at read
+    have dest := (compatibleLayout (pair dst site want).compatible).symm.trans read
+    let cx := {q.toCx with met := mark, locals := [], self := none}
+    have parts : BodyRecords.PartsAt cx 64 src dst τ :=
+      BodyRecords.PartsAt.ofSite (sc := q.toCx) (c := cx) (s := s) site stored want dest
+    exact parts.convert stored want dest (by simpa [cx] using same) inner
+
+/-- Nonempty sequences and sets both use the inferred element layout.
+Only a set of bit vectors also needs the direct list path in trAt. -/
+theorem ComponentReplay.collection {q : BodyLimits.ScanCx} {kind x xs}
+    (shape : kind = .seq (x :: xs) ∨ kind = .set (x :: xs))
+    (children : ∀ e ∈ x :: xs, ComponentReplay q Φ Γ e) :
+    ComponentReplay q Φ Γ (.mk kind s) := by
+  intro d b w v z τ j n mark run good reg pairs layout scan
+  obtain ⟨i,raw,mid,_,trace⟩ := traceExpr run
+  have body := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    cases j with
+    | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
+    | succ j =>
+      have intrinsic := trace.intrinsicLayout.trans layout
+      have plan : ∃ k ty hint σ, Schedule k (x :: xs) b ty mid hint ∧
+          Index.Good (Index.extent b) hint ∧ Front.lay q.st Front.layDepth ty = some σ ∧
+          ((kind = .seq (x :: xs) ∧ τ = .seq σ) ∨ (kind = .set (x :: xs) ∧ τ = .set σ)) := by
+        rcases shape with rfl | rfl
+        · obtain ⟨_,_,_,ty,steps⟩ := seqRun body
+          rw [ty] at intrinsic
+          obtain ⟨_,rfl,elem⟩ := seqLayout intrinsic
+          exact ⟨_,_,_,_,steps,seqIndices good,elem,.inl ⟨rfl,rfl⟩⟩
+        · obtain ⟨_,_,_,ty,steps⟩ := setRun body
+          rw [ty] at intrinsic
+          obtain ⟨_,rfl,elem⟩ := setLayout intrinsic
+          exact ⟨_,_,_,_,steps,setIndices good,elem,.inr ⟨rfl,rfl⟩⟩
+      obtain ⟨_,_,_,σ,steps,hint,elem,forms⟩ := plan
+      have lists := fun next m => (reg.body trace).collectionList (mark := next) (m := m)
+        pairs shape steps hint elem scan children
+      have read := reg.resultLayout run layout
+      have value : ∃ t, tr n Φ Γ {q.toCx with met := mark, locals := [], self := none}
+          (.mk kind s) = .ok ⟨τ,t⟩ := by
+        apply ConstantSource.value (pairs.source reg run) read scan
+        intro k next enough skip
+        let cx := {q.toCx with met := next, locals := [], self := none}
+        have hit : cx.tyAt s = .ok τ := collectionRead (cx := cx) read
+        obtain ⟨_,translated⟩ := lists next k enough
+        change trListAt k Φ Γ cx σ _ = _ at translated
+        change ∃ t, tr (k+1) Φ Γ cx _ = .ok ⟨τ,t⟩
+        rw [tr.eq_def]
+        simp only [_root_.Surface.Expr.sp]
+        cases want : cx.wantAtRec cx.unit s with
+        | none =>
+          rcases forms with ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ <;>
+            simp only [hit,Bind.bind,Except.bind,Pure.pure,Except.pure,translated] <;> exact ⟨_,rfl⟩
+        | some dst =>
+          have off : (cx.met != some (cx.unit,s.lo,s.hi)) = false := by
+            change cx.wantAtRec cx.unit s = none ∨ next = some (cx.unit,s.lo,s.hi) at skip
+            rw [show cx.met = _ from skip.resolve_left (by simp [want])]
+            simp
+          rcases forms with ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ <;>
+            simp only [off,Bool.false_eq_true,↓reduceIte,hit,Bind.bind,Except.bind,Pure.pure,
+              Except.pure,translated] <;> exact ⟨_,rfl⟩
+      rcases forms with ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩
+      · exact readyOfValue (by simp [_root_.Surface.Expr.k]) value
+      apply setReady value
+      intro sign width eq _
+      cases eq
+      exact lists mark n (by unfold valueBudget; omega)
+
 /-- A conversion on the product changes the marker inherited by
 every component. Even a singleton product must use its own recorded
 source to reconstruct that conversion. -/
