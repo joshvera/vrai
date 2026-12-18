@@ -290,6 +290,51 @@ theorem named {p : _root_.Surface.Path} {sp w}
   repeat' first | argument_step | contradiction
   done
 
+/-- Instantiation visits the callee's type arguments before the value
+arguments. Preserve a slot when it lies outside those type arguments. -/
+def Prepared (ts : List TypeExpr) (args : List Arg) (b z : St) : Prop :=
+  ∃ a, Pass.Progress true b a ∧ (∀ {k}, Good k ts → State k b → State k a) ∧ Trace args a z
+
+private theorem instantiate {key : String} {ts : List TypeExpr} {sp : Span}
+    {g : Check.Ty → M V} {u : St} {v}
+    (start : Frame b u) (valid : Index.State (Index.extent u) u)
+    (run : (Check.instGenericAt d key ts sp >>= g).run u = .ok (v,z))
+    (rest : ∀ t n, Index.Good n t → Covers n args (g t)) : Prepared ts args b z := by
+  obtain ⟨t,_,first,last⟩ := bindRun run
+  obtain ⟨_,ok,good⟩ := (Index.step d).instGenericAt _ _ _ (Index.Extent.refl _) valid first
+  refine ⟨_,start.progress.trans (((Pass.step d).instGenericAt _ _ _).progress first),?_,
+    rest t _ good (Index.Extent.refl _) ok last⟩
+  intro k clean state
+  exact ((Slots.step d).instGenericAt _ _ _ clean (start.safe state) first).1
+
+set_option maxHeartbeats 1500000 in
+set_option maxRecDepth 4096 in
+theorem generic {p : _root_.Surface.Path} {ts mem sp w v}
+    (run : (Check.callExprAt (d+1) (.mk (.genericPath p ts (some mem)) sp) args w s).run b =
+      .ok (v,z)) (valid : Index.State (Index.extent b) b) : Prepared ts args b z := by
+  rw [Check.callExprAt.eq_def] at run
+  dsimp only [_root_.Surface.Expr.k, _root_.Surface.Expr.sp] at run
+  obtain ⟨key,_,first,rest⟩ := bindRun run
+  have start := frame (Pass.Safe.qualify p) (fun {_} => Slots.Safe.qualify p) first
+  have ok := ((Index.Safe.qualify p) (Index.Extent.refl _) valid first).2.1
+  have _ih := Index.step d
+  have _eff := Pass.step d
+  have _slots := Slots.step d
+  obtain ⟨_,_,read,more⟩ := bindRun rest
+  cases read
+  split at more
+  case' isFalse =>
+    obtain ⟨_,_,read,last⟩ := bindRun more
+    cases read
+    split at last
+    case isFalse => contradiction
+    refine instantiate start ok last ?_
+  case' isTrue => refine instantiate start ok more ?_
+  all_goals
+    intro t m good
+    repeat' argument_step
+    done
+
 end Arguments
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

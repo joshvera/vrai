@@ -1696,7 +1696,6 @@ last two reads are below the block tail, beyond both bindings. -/
   IO.println "Checked both method arguments through ordinary dispatch and recursive retry"
 
 #eval show IO Unit from do
-  let key := "pick"
   let ty := fun name off =>
     let sp := Span.mk off (off+name.length)
     TypeExpr.mk (.path ⟨[⟨name,sp⟩],sp⟩ []) sp
@@ -1705,8 +1704,12 @@ last two reads are below the block tail, beyond both bindings. -/
     ty "Bool" 61,.mk [] (.mk (.bool true) ⟨68,72⟩) ⟨66,74⟩,⟨27,74⟩,[]⟩
   let start := emptyContext.st
   let st := { start with
-    fnDefs := start.fnDefs.insert key (fn,0)
-    callables := start.callables.insert key (.fn [.int,.bool] .bool) }
+    types := #[⟨"G<Int>",.struct []⟩]
+    typeUnits := #[0]
+    genericStructs := .ofList [("G",(⟨⟨"G",80,81⟩,[⟨"T",82,83⟩],[],[],⟨80,85⟩⟩,0))]
+    monoTypes := [(("G",[.int]),.def_ 0)]
+    fnDefs := .ofList [("pick",(fn,0)),("G<Int>::pick",(fn,0))]
+    callables := .ofList [("pick",.fn [.int,.bool] .bool),("G<Int>::pick",.fn [.int,.bool] .bool)] }
   let .ok (_,b) := (do
     Check.bind "s" (.set .int)
     Check.bind "n" .int
@@ -1715,21 +1718,24 @@ last two reads are below the block tail, beyond both bindings. -/
   let read := fun name off =>
     let sp := Span.mk off (off+name.length)
     Expr.mk (.path ⟨[⟨name,sp⟩],sp⟩) sp
-  let args := [Arg.mk none (read "n" 7),.mk none (read "b" 10)]
-  let root := Expr.mk (.call (read "pick" 0) args) ⟨0,12⟩
-  let .ok (_,recorded) := (Check.exprAt 48 root none).run b
-    | throw <| IO.userError "named call with two actuals did not check"
-  unless recorded.resAt.get? (0,0,4) == some (.fn key) do
-    throw <| IO.userError "named call key missing after argument visits"
-  for stack in [[],["caller",key]] do
-    let cx := { emptyContext with st := recorded, key := "caller", stack }
-    let .ok () := visit 32 cx 64 (.value root)
-      | throw <| IO.userError "recorded named call argument scan failed"
-    for off in [7,10] do
-      let st := { recorded with resAt := recorded.resAt.erase (0,off,off+1) }
-      let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 { cx with st } 64 (.value root)
-        | throw <| IO.userError "named call argument scan missed a deleted caller resolution"
-      unless sp == Span.mk off (off+1) do throw <| IO.userError "wrong named call argument blamed"
+  let args := [Arg.mk none (read "n" 15),.mk none (read "b" 18)]
+  let specialized := Expr.mk (.genericPath ⟨[⟨"G",0,1⟩],⟨0,1⟩⟩ [ty "Int" 4]
+    (some ⟨"pick",10,14⟩)) ⟨0,14⟩
+  for (key,callee,hi) in [("pick",read "pick" 0,4),("G<Int>::pick",specialized,1)] do
+    let root := Expr.mk (.call callee args) ⟨0,20⟩
+    let .ok (_,recorded) := (Check.exprAt 48 root none).run b
+      | throw <| IO.userError "named call with two actuals did not check"
+    unless recorded.resAt.get? (0,0,hi) == some (.fn key) do
+      throw <| IO.userError "named call key missing after argument visits"
+    for stack in [[],["caller",key]] do
+      let cx := { emptyContext with st := recorded, key := "caller", stack }
+      let .ok () := visit 32 cx 64 (.value root)
+        | throw <| IO.userError "recorded named call argument scan failed"
+      for off in [15,18] do
+        let st := { recorded with resAt := recorded.resAt.erase (0,off,off+1) }
+        let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 { cx with st } 64 (.value root)
+          | throw <| IO.userError "named call argument scan missed a deleted caller resolution"
+        unless sp == Span.mk off (off+1) do throw <| IO.userError "wrong named call argument blamed"
   for (name,inputs) in [("Some", [("n",7)]), ("maps", [("s",7),("s",10)])] do
     let root := Expr.mk (.call (read name 0) (inputs.map fun (x,i) => .mk none (read x i))) ⟨0,12⟩
     let .ok (_,st) := (Check.exprAt 48 root none).run b
@@ -1743,6 +1749,36 @@ last two reads are below the block tail, beyond both bindings. -/
         | throw <| IO.userError s!"{name} missed a deleted argument resolution"
       unless sp == Span.mk off (off+1) do throw <| IO.userError s!"wrong {name} argument blamed"
   IO.println "Checked named call arguments through dispatch, retry, Some and maps"
+
+#eval show IO Unit from do
+  let path := fun name off =>
+    let span := Span.mk off (off+name.length)
+    _root_.Surface.Path.mk [⟨name,span⟩] span
+  let t := TypeExpr.mk (.path (path "Int" 11) []) ⟨11,14⟩
+  for name in ["enabled","steps_to"] do
+    let p := path name 0
+    let callee := Expr.mk (.genericPath p [t] (some ⟨"Box",17,20⟩)) ⟨0,20⟩
+    let x := Expr.mk (.path (path "x" 21)) ⟨21,22⟩
+    let root := Expr.mk (.call callee [.mk none x]) ⟨0,23⟩
+    let st := { emptyContext.st with
+      types := #[⟨name ++ "<Int>",.variant [⟨"Box",[⟨"value",.int⟩]⟩]⟩]
+      typeUnits := #[0]
+      genericTypes := .ofList [(name,(⟨⟨name,p.span⟩,[⟨"T",30,31⟩],.variant [],p.span⟩,0))]
+      monoTypes := [((name,[.int]),.def_ 0)] }
+    let .ok (_,b) := (Check.bind "x" .int).run st
+      | throw <| IO.userError "could not bind specialized call input"
+    let .ok (_,recorded) := (Check.exprAt 48 root none).run b
+      | throw <| IO.userError s!"{name} constructor did not check"
+    unless recorded.resAt.get? (0,0,p.span.hi) == some (.ctor (.def_ 0) 0) do
+      throw <| IO.userError s!"{name} lost the specialized constructor"
+    let cx := { emptyContext with st := recorded, key := "caller" }
+    let .ok () := visit 32 cx 64 (.value root)
+      | throw <| IO.userError s!"{name} took the action predicate path"
+    let broken := { recorded with resAt := recorded.resAt.erase (0,21,22) }
+    let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 { cx with st := broken } 64 (.value root)
+      | throw <| IO.userError s!"{name} skipped the constructor input"
+    unless sp == x.sp do throw <| IO.userError "wrong specialized argument blamed"
+  IO.println "Checked specialized constructor arguments under action predicate names"
 
 end Bindings
 
@@ -1834,6 +1870,9 @@ end Bindings
     ``Arguments.walks, ``Arguments.recorded, ``Arguments.methodArgument,
     ``Arguments.Covers.pair, ``Arguments.named, ``Requirements.callChildren,
     ``Arguments.namedArgument, ``Arguments.edgeOf,
+    ``Arguments.generic, ``Requirements.genericChildren, ``Specialized.writes,
+    ``Specialized.committed, ``Specialized.argument, ``Specialized.edgeOf,
+    ``ValueRecording.Named.children,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,
