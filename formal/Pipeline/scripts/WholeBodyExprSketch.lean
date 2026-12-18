@@ -55,7 +55,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   have writes : PathRecording rs c := by
     sorry -- [pathRecorded] terminal slot and final read agree, with no instance conflict
   have ctors : CtorRecording rs c := by
-    sorry -- [ctorPayload] allocated global owner, singleton correspondence and row stability through substitution
+    sorry -- [ctorPayload] preserve the resolved constructor type row through substitution
   by_cases setForm : ∃ es, kind = .set es
   · obtain ⟨es,rfl⟩ := setForm
     exact go.setTerm plain reached.toFrame reached.path checked rawLayout (collectionRead read)
@@ -228,7 +228,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     have work : (Pending c r.ty (.struct p args gs base) →
         ∃ a, tr (n+1) Φ Γ c (.mk (.struct p args gs base) s) = .ok ⟨target,a⟩) ∧
         (¬ Pending c r.ty (.struct p args gs base) → RowWork z n c s r.ty target gs base) := by
-      sorry -- [recordFields] variants, shorthand, declaration origin and post-body type and constructor table stability
+      sorry -- [recordFields] variants, shorthand, declaration origin and post-body type row stability
     refine ⟨target,rawLayout,?_⟩
     by_cases pending : Pending c r.ty (.struct p args gs base)
     · exact work.1 pending

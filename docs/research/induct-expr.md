@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 53
+# F0019 expression induction, #440 checkpoint 54
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,17 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 54 derives `VisitPath.globalCtors` in
+`BodyExprVisitTables.lean`. It follows the checker order through
+collection elements, operand spines, branch probes, match prefixes,
+record initializers and nested scopes. Both the allocation bound and
+the unchanged constructor table reach the body exit. `ctorTerm` now
+uses these facts for a global hit, and `BodyUse.recordTerm` uses them
+to exclude a constructor at an ordinary record. The two remaining
+premises no longer ask for these facts. Row stability for nominal
+types is still open, including types allocated during specialization.
+There are 22 named obligations.
 
 Checkpoint 53 proves `recordStartTables` from the successful checker
 prefix. It relates the state at the record expression to the saved
@@ -951,8 +962,8 @@ that branch. This does not resolve `constReplay`.
 `ctorTerm` covers ordinary and generic paths. Both pay the extra step
 for `trPath` in the local `PathBudget` premise. `variantAfter` shows the
 constructor list can be read at the actual body exit. `ctorPayload`
-still needs a stable nominal row under substitution and the global
-entry facts described at checkpoint 50. Generic members get the bound directly from
+still needs a stable nominal row under substitution. Checkpoint 54
+derives the global entry facts. Generic members get the bound directly from
 `findIdx?`. `RetainsType.constructors` uses the bound to exclude a
 missing constructor list. It recovers the declared variant or the
 built-in option constructors. `DeclaredCtors.payload`

@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprVisitContext
+import Pipeline.Surface.Tr.Whole.Records.BodyExprVisitTables
 import Pipeline.Surface.Tr.Whole.Records.BodyExprPattern
 import Pipeline.Surface.Tr.Whole.Records.BodyExprScan
 import Pipeline.Surface.Tr.Whole.Records.BodyExprNat
@@ -624,121 +625,6 @@ theorem CtorSource.bound {t i cs u}
 
 end
 
-section
-open BodyHistory (At History checkedAt phases blockAt enter lookup bindResult)
-open BodyHistory.Pass (Tables intervals)
-
-/-- All singleton global constructor entries have owners allocated
-at this visit. The global map itself stays fixed throughout recording. -/
-structure GlobalCtors (b st : St) : Prop where
-  globals : b.ctors = st.ctors
-  allocated : ∀ key id j, b.ctors.get? key = some [(id,j)] → id < b.types.size
-
-theorem GlobalCtors.later {b z : St} (ready : GlobalCtors b st) (step : Tables b z) :
-    GlobalCtors z st := by
-  refine ⟨step.globals.trans ready.globals,?_⟩
-  intro key id j hit
-  rw [step.globals] at hit
-  exact Nat.lt_of_lt_of_le (ready.allocated _ _ _ hit) step.size
-
-/-- Use the interval before this visit, then account for lookup, owner
-and parameter computations before entering its body. -/
-theorem GlobalCtors.entry {g m i q} {h : History g m st} (visit : At h i q) :
-    GlobalCtors q.start st := by
-  refine ⟨?_,fun _ _ _ hit => (BodyHistory.Index.stateAt visit).ctors _ _ hit _ (.head _)⟩
-  obtain ⟨v,hv,pos⟩ := Option.bind_eq_some_iff.mp visit.position
-  obtain ⟨ph⟩ := phases h
-  have cuts := intervals ph
-  rw [cuts.total.globals,← (cuts.cut _ (List.mem_of_getElem? hv)).1.globals]
-  obtain ⟨k,sig,z,read,_⟩ := checkedAt h hv
-  rw [blockAt,read] at pos
-  cases sig with
-  | none => contradiction
-  | some a =>
-    change (enter v.job k a z).toOption = some q at pos
-    cases result : enter v.job k a z with
-    | error _ => rw [result] at pos; contradiction
-    | ok p =>
-      rw [result] at pos; cases pos
-      unfold lookup at read
-      obtain ⟨⟨_,u⟩,key,last⟩ := bindResult read
-      have state := (Prod.mk.inj (Prod.mk.inj (Except.ok.inj last)).2).2
-      subst z
-      unfold enter at result
-      obtain ⟨⟨owner,y⟩,own,rest⟩ := bindResult result
-      obtain ⟨⟨body,b⟩,args,last⟩ := bindResult rest
-      have one := (show BodyHistory.Pass.Safe v.job.key by
-        cases v.job <;> unfold BodyHistory.Job.key <;> checker_effect).tables key
-      have two := (show BodyHistory.Pass.Safe v.job.owner by
-        cases v.job <;> unfold BodyHistory.Job.owner <;> checker_effect).tables own
-      have three := (show BodyHistory.Pass.Safe (BodyHistory.parameters v.job.item a owner) by
-        unfold BodyHistory.parameters; checker_effect).tables args
-      cases last
-      have eq : b.ctors = v.before.ctors := three.globals.trans (two.globals.trans
-        (one.globals.trans (by cases v.job <;> rfl)))
-      cases v.job <;> exact eq
-
-theorem RootSite.globalCtors {g m r b c step d u x w fuel}
-    (checked : Check.checkModel g m true = .ok st) (selected : BodyLimits.roots st = .ok rs)
-    (entry : BodyEntry.Entry rs step r b c (.graph g m))
-    (site : RootSite rs r b step d u x w fuel) : GlobalCtors u st := by
-  obtain ⟨h⟩ := BodyHistory.checkedHistory checked
-  obtain ⟨_,_,committed,_,_,_,_,entered,_⟩ := entry.block
-  obtain ⟨_,found,_⟩ := BodySound.requestedArity entry.requested
-  obtain ⟨_,_,pos,key⟩ := BodyHistory.callableCoverage h selected found
-  obtain ⟨_,_,visit,_,first,_⟩ := (BodySound.dispatch pos).2
-  rw [key] at first
-  rw [BodyEntry.entryUnique committed first] at entered
-  have ready := (GlobalCtors.entry visit).later (BodyHistory.Pass.Safe.enter.tables entered)
-  cases site with
-  | returned _ _ probe => exact ready.later (((BodyHistory.Pass.step _).actionCallAt _).tables probe)
-  | _ => exact ready
-
-private theorem bindingTables {b z : St} {stmt}
-    (head : (BodyStmt.binding d stmt).run b = .ok ((),z)) : BodyHistory.Pass.Tables b z := by
-  have safe : BodyHistory.Pass.Safe (BodyStmt.binding d stmt) := by
-    have _ih := BodyHistory.Pass.step d
-    cases stmt <;> unfold BodyStmt.binding <;> checker_effect
-  exact safe.tables head
-
-/-- Predicate bindings and action steps preserve the registry, including
-when a previous statement allocated new types. -/
-theorem GlobalCtors.statement {g m b tail step xs n Γ c}
-    (h : History g m st) (selected : BodyLimits.roots st = .ok rs)
-    (path : BodyStmt.StmtPath rs tail step d b xs n Γ c) : GlobalCtors b st := by
-  induction path with
-  | root entry _ =>
-    obtain ⟨_,_,committed,_,_,_,_,entered,_⟩ := entry.block
-    obtain ⟨_,found,_⟩ := BodySound.requestedArity entry.requested
-    obtain ⟨_,_,pos,key⟩ := BodyHistory.callableCoverage h selected found
-    have hit := (BodySound.dispatch pos).1
-    rw [key] at hit
-    obtain ⟨_,_,visit,_,first⟩ := BodyEntry.committedOfSource h (BodyStmt.replayInput h) hit
-    rw [BodyEntry.entryUnique committed first] at entered
-    exact (GlobalCtors.entry visit).later (BodyHistory.Pass.Safe.enter.tables entered)
-  | @suffix d b m stmt rest j cost Γ c Δ cx parent head move ih =>
-    apply ih.later
-    cases step with
-    | true => exact ((BodyHistory.Pass.step d).stepStmtAt stmt).tables head
-    | false => exact bindingTables head
-
-theorem GlobalCtors.atStatement {b tail step xs n Γ c}
-    (site : BodyStmt.StmtReached rs step d b xs tail n Γ c)
-    (selected : BodyLimits.roots st = .ok rs) : GlobalCtors b st := by
-  obtain ⟨_,_,checked⟩ := site.checked
-  obtain ⟨h⟩ := BodyHistory.checkedHistory checked
-  exact GlobalCtors.statement h selected site.path
-
-theorem NameVisit.tables {tail want c b ss fuel cx a y w k}
-    (visit : NameVisit d tail want c b ss fuel cx a y w k) : BodyHistory.Pass.Tables b a := by
-  induction visit with
-  | tailValue => exact .refl _
-  | rhs _ read =>
-    have _ih := BodyHistory.Pass.step d
-    refine BodyHistory.Pass.Safe.tables ?_ read
-    checker_effect
-  | later head _ ih => exact (bindingTables head).trans ih
-
 theorem GlobalCtors.body {b z : St} {x w}
     (start : GlobalCtors b st) (run : (Check.exprBodyAt d x w).run b = .ok (v,z)) :
     z.ctors = st.ctors ∧ ∀ i, GlobalCtor z st v.ty i := by
@@ -746,17 +632,14 @@ theorem GlobalCtors.body {b z : St} {x w}
   exact ⟨ready.globals,fun i key id _ hit =>
     ⟨ready.allocated _ _ _ hit,by rw [← ready.globals]; exact hit⟩⟩
 
-end
-
-/-- Preserve the result row. An unqualified global hit additionally
-needs its owner and the singleton correspondence. -/
+/-- Only preservation of the result row remains after constructor lookup. -/
 def CtorRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
   ∀ {p kind sp d b w n raw z cs i}, PathForm p kind →
     ValuePath rs c (d+2) b (.mk kind sp) w n →
     (Check.exprBodyAt d (.mk kind sp) w).run b = .ok (raw,z) →
     c.resAtRec c.unit p.span = some (.ctor raw.ty i) →
     (Check.variantCtors raw.ty).run z = .ok (cs,z) →
-    RetainsType z c.st raw.ty ∧ (kind = .path p → GlobalCtor z c.st raw.ty i)
+    RetainsType z c.st raw.ty
 
 theorem ctorTerm {p kind a u cs j} (selected : BodyLimits.roots st = .ok rs)
     (form : PathForm p kind) (budget : PathBudget rs cx)
@@ -774,14 +657,16 @@ theorem ctorTerm {p kind a u cs j} (selected : BodyLimits.roots st = .ok rs)
   have enough := (budget path).2.2.1 p form
   have resolved := (writes form path run).read write
   have atExit := variantAfter decl write
-  obtain ⟨row,fromTable⟩ := ctors form path run resolved atExit
+  have row := ctors form path run resolved atExit
   have bound : j < (cs.getD []).length := by
-    rcases index with ⟨bare,hit⟩ | found
+    rcases index with ⟨_,hit⟩ | found
     · obtain ⟨_,_,checked⟩ := path.checkedModel
       obtain ⟨h⟩ := BodyHistory.checkedHistory checked
       have registry := BodyStmt.Guard.registered h selected
       rw [← state] at registry
-      exact (ctorSource hit).bound registry decl write row (fromTable bare)
+      have global := ((path.globalCtors selected).body run).2 j
+      rw [← state] at global
+      exact (ctorSource hit).bound registry decl write row global
     · exact found
   have same := row.constructors (by rw [state,path.noOpaque]) atExit bound
   obtain ⟨ts,payload,rfl,hit⟩ := same.payload bound empty layout

@@ -565,12 +565,12 @@ theorem BraceCtor.exclude {pre j p id name fs}
 end
 
 /-- The remaining facts concern declaration origin and preservation
-of the type row and global constructor table after the body. -/
+of the type row after the body. -/
 def RowWork (u : St) (n : Nat) (c : Cx) (s : Span) (raw : Check.Ty) (τ : Ty)
     (gs : Families.Records.Entries) (base : Option SExpr) : Prop :=
   ∀ {k id name fs ts}, n = k+1 → raw = .def_ id → τ = Front.tupTy ts →
     Families.Records.Layout c s id name fs ts → (gs ≠ [] ∨ (base = none ∧ fs ≠ [])) →
-    FieldsBuilt fs ∧ RetainsType u c.st raw ∧ (base = none → u.ctors = c.st.ctors)
+    FieldsBuilt fs ∧ RetainsType u c.st raw
 
 /-- The spread check is the last action of a successful struct check.
 Use the outer and inner preservation theorems at their common endpoint. -/
@@ -620,15 +620,16 @@ theorem BodyUse.recordTerm {p args gs base}
     exact here.spreadTerm go plain
   refine RowValues.children ?_ reads full spread
   by_cases work : gs ≠ [] ∨ (base = none ∧ fs ≠ [])
-  · obtain ⟨built,stable,globals⟩ := kids rfl ty rfl row work
+  · obtain ⟨built,stable⟩ := kids rfl ty rfl row work
     have branch : base = none → ∀ j, i = j+1 → ¬ BraceCtor (recordStart j p args gs w s) b j p w r u := by
-      intro eq j _
+      intro _ j _
       obtain ⟨_,_,checked⟩ := here.path.checkedModel
       obtain ⟨h⟩ := BodyHistory.checkedHistory checked
       have registry := BodyStmt.Guard.registered h here.selected
       have clear := here.path.noOpaque
-      rw [← here.finalState] at registry clear
-      exact BraceCtor.exclude registry clear stable (globals eq) ty decl
+      have globals := ((here.path.globalCtors here.selected).body here.finish.body).1
+      rw [← here.finalState] at registry clear globals
+      exact BraceCtor.exclude registry clear stable globals ty decl
     have recording : LayoutRecording rs c := history.layouts go.budget
     have direct := here.initializers go plain full reads recording under branch
       (.inl ⟨rfl,rfl⟩) built stable ty decl
