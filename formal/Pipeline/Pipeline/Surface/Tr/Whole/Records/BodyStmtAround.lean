@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtWindow
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtProducts
 
 /-! F0019, #440. Combine the callable and lexical cuts for both the
 specialized and ordinary destination lookup of a let initializer. -/
@@ -7,7 +8,7 @@ open _root_.Surface TypedTLA
 open _root_.Surface.Check (St V)
 open BodyHistory BodyHistory.RecordingFrame
 open BodyHistory.Slots (Address Focus Good localMode home)
-open BodyQuant (wantPolicy wantAddress LiteralTree)
+open BodyQuant (wantPolicy wantAddress)
 
 variable {g : Graph} {model : String} {st b z u : St} {h : History g model st}
   {rs : BodyLimits.RequestRoots st} {e tail : SExpr} {act : Bool} {xs : List SStmt}
@@ -124,6 +125,48 @@ theorem alongPath (witness : History g model st) (selected : BodyLimits.roots st
     exact Window.intervals ph selected visit pos hit root body enter le (by rw [action]; exact site)
       run addr owner input
 
+/-- Successful non-leaf initializers still needing an interior interval. -/
+inductive Unframed : ExprKind → Prop where
+  | path {p} : Unframed (.path p)
+  | generic {p ts name} : Unframed (.genericPath p ts (some name))
+  | struct {p ts fs base} : Unframed (.struct p ts fs base)
+  | call {fn args} : Unframed (.call fn args)
+  | method {recv name args} : Unframed (.method recv name args)
+  | match_ {subj arms} : Unframed (.match_ subj arms)
+
+theorem unframed (run : (Check.exprAt d e w).run z = .ok (x,u))
+    (nonleaf : ¬ RhsLeaf e) (other : ¬ FramedBody e) : Unframed e.k := by
+  obtain ⟨value,member⟩ := checkedRhsForm run
+  obtain ⟨kind,sp⟩ := e
+  cases kind with
+  | bool _ => exact (nonleaf (.inl ⟨_,.boolean⟩)).elim
+  | int _ => exact (nonleaf (.inl ⟨_,.integer⟩)).elim
+  | selfValue => exact (nonleaf (.inl ⟨_,.receiver⟩)).elim
+  | floatLit _ => exact (nonleaf (.inl ⟨_,.floating⟩)).elim
+  | charLit _ => exact (nonleaf (.inl ⟨_,.char⟩)).elim
+  | strLit _ => exact (nonleaf (.inl ⟨_,.string⟩)).elim
+  | bitVec _ => exact (nonleaf (.inr ⟨_,rfl⟩)).elim
+  | guardedMatch => exact (nonleaf (.inl ⟨_,.guarded⟩)).elim
+  | try_ => exact (nonleaf (.inl ⟨_,.result⟩)).elim
+  | hole | any | within | closure | lambda | random => exact (value (by constructor)).elim
+  | if_ _ _ alt =>
+    cases alt with
+    | none => exact (value .if_).elim
+    | some => exact (other .conditional).elim
+  | genericPath _ _ name =>
+    cases name with
+    | none => exact (member ⟨_,_,rfl⟩).elim
+    | some => exact .generic
+  | tuple xs => exact (other (.collection (.values .tuple xs))).elim
+  | set xs => exact (other (.collection (.values .set xs))).elim
+  | seq xs => exact (other (.collection (.values .seq xs))).elim
+  | map rows => exact (other (.collection (.pairs rows))).elim
+  | quant | block | setOf | seqOf | mapOf => exact (other (.scope (by constructor))).elim
+  | unary | range | field | component | index =>
+    exact (other (.operands (by constructor <;> trivial))).elim
+  | binary => exact (other .binary).elim
+  | path | struct | call | method | match_ => constructor
+
 /-- An interior outside the framed cases remains a separate expression obligation.
 The caller supplies shared checker rules, never a prefix or suffix. -/
 def Pending (c : Cx) (d : Nat) (z : St) (e : SExpr)
@@ -131,7 +174,7 @@ def Pending (c : Cx) (d : Nat) (z : St) (e : SExpr)
   ∀ owner, owner = some c.key ∨ owner = none →
     let r := wantAddress c e.sp owner
     Inputs r ∧
-    (¬ RhsLeaf e → ¬ LiteralTree (fun _ => True) e → ¬ FramedBody e →
+    (Unframed e.k →
       ∀ {i v m}, d = i+2 → BodyExpr.Trace i z e w v m x u → Interval r z m)
 
 theorem Pending.outside {p : _root_.Surface.Pattern} {ann : Ann}
@@ -155,9 +198,9 @@ theorem Pending.outside {p : _root_.Surface.Pattern} {ann : Ann}
   have pair := alongPath (r := wantAddress c e.sp owner) witness selected here.path (by split <;> omega) site
     run rfl own.symm input
   refine ⟨pair.1,pair.2.1,?_⟩
-  intro leaf tree _ i v m depth trace
+  intro leaf _ _ i v m depth trace
   by_cases shape : FramedBody e
   · exact pair.2.2 shape depth trace.body
-  exact inner leaf tree shape depth trace
+  exact inner (unframed run leaf shape) depth trace
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Want

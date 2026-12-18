@@ -342,11 +342,13 @@ in a direct signature can name a type parameter in the queued method. -/
   let x : SExpr := .mk (.bool true) pos
   let .ok _ := (Check.exprAt 20 (.mk (.if_ x (.mk [] x pos) (some x)) pos) none).run start
     | throw <| IO.userError "complete conditional did not check"
-  for k in [ExprKind.hole, .if_ x (.mk [] x pos) none,
-      .genericPath ⟨[⟨"G",pos⟩],pos⟩ [] none] do
+  let blk := _root_.Surface.Block.mk [] x pos
+  for k in [ExprKind.hole, .if_ x blk none, .genericPath ⟨[⟨"G",pos⟩],pos⟩ [] none,
+      .any [] (.arms [x]), .random ⟨"pick",pos⟩ x blk, .within 1 blk,
+      .closure [] x, .lambda .fn [] none x] do
     let .error _ := (Check.exprAt 20 (.mk k pos) none).run start
-      | throw <| IO.userError "an incomplete initializer checked as a value"
-  IO.println "Checked incomplete initializer exclusions"
+      | throw <| IO.userError "an incomplete or non-value initializer checked as a value"
+  IO.println "Checked incomplete and non-value initializer exclusions"
 
 #eval show IO Unit from do
   let start : Check.St :=
@@ -1185,6 +1187,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Want.chainWalk,
   ``BodyStmt.Want.typedWalk,
   ``BodyStmt.Want.pairedWalk, ``BodyStmt.Want.binaryWalk,
+  ``BodyStmt.Want.unframed,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

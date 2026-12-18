@@ -768,8 +768,14 @@ and supplied collection types. It checks all three operand stamps, the
 nested conversion and the absence of a stamp at the flattened intermediate
 node. `Want.pairedWalk` covers the ten numeric pairs. The gate places a
 nested conversion in the fixed-width operand on each side of a literal.
-`Want.binaryWalk` dispatches all 21 binary operators. Other non-leaves
-still need the interval before the outer stamp.
+`Want.binaryWalk` dispatches all 21 binary operators.
+
+`Want.unframed` exhausts the checker syntax and uses `checkedRhsForm`
+to exclude non-values and generic paths without a member. The remaining
+interior intervals in `Want.Pending` are paths, generic members,
+struct literals, calls, methods and unguarded matches. This enumeration
+concerns only the interval before the outer stamp. The shared recording
+rules in `Want.Inputs` remain hypotheses.
 [`Want.origin`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtWant.lean)
 separates a later write from a destination already visible at entry and
 one introduced during the intrinsic body check. Only non-leaves can
