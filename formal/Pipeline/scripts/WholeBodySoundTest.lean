@@ -5712,7 +5712,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.DefinitionSites.paired,
   ``BodyStmt.Paths.NumericOperand.term,
   ``BodyStmt.Paths.DefinitionSites.logical,
-  ``BodyStmt.Paths.AssignmentSite.finalRead,
+  ``BodyStmt.Paths.DefinitionSites.chain,
   ``BodyStmt.Paths.DefinitionSites.checked,
   ``BodyStmt.Paths.DefinitionSites.flat,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,

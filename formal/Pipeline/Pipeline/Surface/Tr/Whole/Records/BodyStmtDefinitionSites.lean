@@ -1,7 +1,7 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyEndpointEarly
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtPaths
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCoverage
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtWindow
-import Pipeline.Surface.Tr.Whole.Records.BodyConstantSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun
 import Pipeline.Surface.Tr.Whole.Records.BodyCollectionSlots
 import Pipeline.Surface.Tr.Whole.Records.BodySingleSlots
@@ -19,58 +19,17 @@ variable {st b : St} {d n : Nat} {c : Cx} {σ : Ty}
   {q : ScanCx} {e : SExpr} {s : Span}
 
 section
-open BodyHistory.Slots BodyLayout BodyLayout.ConstantRows BodyLimits.Occurrence
+open BodyHistory.Slots BodyLayout BodyLayout.Operand BodyLimits.Occurrence
+local notation "walk" => BodyLimits.Occurrence.visit
 
-/-- A constant is checked in its declaration unit outside specialization.
-An operand saves its ordinary type. A skipped prefix preserves the
-initially empty slot. Both use the same sibling intervals. -/
-structure AssignmentSite (unit : Nat) (b z : St) (e x : SExpr)
-    (ty : Option Check.Ty) (fact : Prop) : Prop where
-  cost : ∀ n, Cost x.sp (BodyLimits.Occurrence.visit n (.expr e)) 1
-  protect : ∀ {n}, let k := focus ⟨unit,none,false,false⟩ x.sp
-    State k b → b.record = true → Room x.sp (BodyLimits.Occurrence.visit n (.expr e)) 1 →
-    State (k.expect ty) z ∧ fact
-
-/-- Follow a saved or absent slot out of the assignment and through
-the remaining declaration and callable visits. -/
-theorem AssignmentSite.finalRead {g model} {h : History g model st} {phase : Phases h}
-    {rs : BodyLimits.RequestRoots st} {key item x ty fact}
-    (assignment : ConstantRows.Visit st phase.declared key item e)
-    (selected : BodyLimits.roots st = .ok rs) (assigned : item.value = some e)
-    (state : c.st = st) (unit : c.unit = item.valueUnit)
-    (site : AssignmentSite c.unit (entering assignment.before item) assignment.after e x ty fact) :
-    fact ∧ c.tyAtRec c.unit x.sp = ty := by
-  rw [unit] at site ⊢
-  let a := focus ⟨item.valueUnit,none,false,false⟩ x.sp
-  have inj := BodyLimits.roots_spanInjective selected
-  have pre := assignment.beforeValue selected assigned (site.cost checkDepth)
-  have start := pre.atUnit item.valueUnit
-  have init : State a (entering assignment.before item) :=
-    start.keep (t := entering assignment.before item) rfl rfl rfl rfl rfl rfl rfl rfl start.calls rfl start.stored rfl rfl
-  have flag := ((Pass.step checkDepth).exprAt _ _).progress (b := true) assignment.run
-  obtain ⟨last,proof⟩ := site.protect (n := checkDepth) init
-    (flag.record.symm.trans assignment.active) (assignment.sourceRoom inj assigned x.sp).1
-  refine ⟨proof,?_⟩
-  rw [assignment.finalLookup selected assigned state site.cost]
-  apply assignment.throughJobs selected assigned (site.cost checkDepth)
-  apply assignment.otherValues inj assigned (site.cost checkDepth) assignment.suffixChecks
-    (Pass.intervals phase).total.constants (assignment.once selected).2
-  refine last.restore (t := {assignment.after with cur := assignment.before.cur, body := assignment.before.body})
-    (m := ⟨0,none,false,false⟩) ?_ rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl .free
-  change Mode.mk assignment.before.cur assignment.after.within assignment.after.inMono
-    assignment.after.synthetic = _
-  rw [pre.cur,last.within,last.instance_,last.synthetic]
-  rfl
-
-end
-
-/-- Every protected child of the assignment retains its type slot.
-The scanner checks for conflicting conversions separately at each site. -/
-def DefinitionSites (c : Cx) (b z : St) (e : SExpr) : Prop :=
-  ∀ {x ty fact}, AssignmentSite c.unit b z e x ty fact →
-    fact ∧ c.tyAtRec c.unit x.sp = ty ∧ (ty = none → c.wantAtRec c.unit x.sp = none) ∧
+/-- The checker visits operands but skips the roots of flattened
+prefixes. Both observations follow the committed constant assignment. -/
+structure DefinitionSites (c : Cx) (b z : St) (e : SExpr) : Prop where
+  checked : ∀ {x u}, InsideValue b z e x u → TypeWrite.Survives c u x.sp ∧
     ∀ {σ}, BodyLimits.site c x.sp = .ok () → BodyExpr.NumericRead c x.sp σ →
       ∀ dst, c.wantAtRec c.unit x.sp = some dst → lay c.st layDepth dst = some σ
+  skipped : ∀ {t}, Skipped e t b z →
+    c.tyAtRec c.unit t = none ∧ c.wantAtRec c.unit t = none
 
 /-- The assignment is outside specialization. A clean conversion therefore
 uses a source and destination from the same table, even in a keyed caller. -/
@@ -81,78 +40,71 @@ theorem definitionSites {g model} {h : History g model st} {phase : Phases h}
     (caller : At h i block) (state : c.st = st) (owner : c.key = block.key)
     (unit : c.unit = item.valueUnit) :
     DefinitionSites c (BodyLayout.ConstantRows.entering assignment.before item) assignment.after e := by
-  intro x ty fact child
-  obtain ⟨proof,read⟩ := child.finalRead assignment selected assigned state unit
   have checked : BodyRecords.ConversionSources c.st := by rw [state]; exact BodyRecords.checkedSources h
-  refine ⟨proof,read,fun empty => checked.typed.absent (read.trans empty),?_⟩
-  intro σ site numeric dst want
-  obtain ⟨src,slot,layout⟩ := Option.bind_eq_some_iff.mp numeric
-  have read : c.checkTy x.sp = .ok src := by rw [Cx.checkTy,slot]; rfl
-  have pair : BodyRecords.ConversionPair src dst := by
-    apply (checked.pairOrCrossed site read want).resolve_right
-    rintro ⟨specific,_⟩
-    obtain ⟨job,pos,hit⟩ := Option.bind_eq_some_iff.mp caller.position
-    rw [state,owner,unit] at specific
-    exact specific (assignment.valueLookup selected assigned
-      child.cost (List.mem_of_getElem? pos) hit)
-  rw [← BodyExpr.compatibleLayout pair.compatible]
-  exact layout
+  constructor
+  · intro x u child
+    refine ⟨(assignment.survives selected assigned child state unit).2,?_⟩
+    intro σ site numeric dst want
+    obtain ⟨src,slot,layout⟩ := Option.bind_eq_some_iff.mp numeric
+    have read : c.checkTy x.sp = .ok src := by rw [Cx.checkTy,slot]; rfl
+    have pair : BodyRecords.ConversionPair src dst := by
+      apply (checked.pairOrCrossed site read want).resolve_right
+      rintro ⟨specific,_⟩
+      obtain ⟨job,pos,hit⟩ := Option.bind_eq_some_iff.mp caller.position
+      rw [state,owner,unit] at specific
+      exact specific (assignment.valueLookup selected assigned
+        child.cost (List.mem_of_getElem? pos) hit)
+    rw [← BodyExpr.compatibleLayout pair.compatible]
+    exact layout
+  · intro t skip
+    have vacant : c.tyAtRec c.unit t = none := by
+      rw [unit,assignment.finalLookup selected assigned state skip.cost]
+      exact (assignment.skipped selected assigned skip).2
+    exact ⟨vacant,checked.typed.absent vacant⟩
 
-theorem DefinitionSites.checked {z x u} (sites : DefinitionSites c b z e)
-    (child : BodyLayout.InsideValue b z e x u) :
-    TypeWrite.Survives c u x.sp ∧
-    ∀ {σ}, BodyLimits.site c x.sp = .ok () → BodyExpr.NumericRead c x.sp σ →
-      ∀ dst, c.wantAtRec c.unit x.sp = some dst → lay c.st layDepth dst = some σ := by
-  let k := BodyHistory.Slots.focus ⟨c.unit,none,false,false⟩ x.sp
-  have saved : AssignmentSite c.unit b z e x (k.key.value u) (Slots.Recorded k x u) := by
-    exact ⟨child.cost,fun h active room => child.protect (mode := ⟨c.unit,none,false,false⟩) h active room⟩
-  obtain ⟨node,read,_,target⟩ := sites saved
-  have off : (u.inMono || u.synthetic) = false := by
-    rw [node.atNode.instance_,node.atNode.synthetic]; rfl
-  refine ⟨⟨fun on => by rw [off] at on; contradiction,?_⟩,target⟩
-  rw [TypeWrite.slot,off,ite_eq_right (by decide),show u.cur = c.unit from node.atNode.cur]
-  exact read
+/-- A full expression may record its root after the body. An interior
+accumulator has no such write. Both preserve every proper child. -/
+structure Finish (e : SExpr) (mid z : St) : Prop where
+  later : Pass.During mid z
+  keep : ∀ {k : Focus}, k.clear e.sp → State k mid → State k z
 
-open BodyHistory.Slots in
-/-- A flattened operator is never passed through exprAt. Its snapshot
-is the entry state, so the initial vacancy itself survives. -/
-theorem DefinitionSites.skipped {z w x v}
-    (sites : DefinitionSites c b z e)
-    (run : (Check.exprAt d e w).run b = .ok (v,z))
-    (skip : BodyExpr.Nested d b e w x b) :
-    c.tyAtRec c.unit x.sp = none ∧ c.wantAtRec c.unit x.sp = none := by
-  have site : AssignmentSite c.unit b z e x none True := by
-    refine ⟨skip.cost,?_⟩
-    intro n k h active room
-    have held := (skip.keep h active room run).1
-    have empty : k.key.value b = none := h.stored
-    rw [save,empty] at held
-    exact ⟨held,trivial⟩
-  obtain ⟨_,ty,clear,_⟩ := sites site
-  exact ⟨ty,clear rfl⟩
+theorem Finish.full {z a w raw} (run : ValueRun d b e w z)
+    (body : (Check.exprBodyAt d e w).run b = .ok (raw,a)) : Finish e a z := by
+  obtain ⟨_,_,checked,post⟩ := run.body
+  rw [body] at checked
+  cases checked
+  exact ⟨post,fun clear held => run.finish body held clear⟩
 
-/-- Apply the expression family's prefix traversal at the checker
-depth of the containing binary expression. -/
-theorem DefinitionSites.flat {z w x v op l r}
-    (sites : DefinitionSites c b z (.mk (.binary op l r) s))
-    (run : (Check.exprAt (d+4) (.mk (.binary op l r) s) w).run b = .ok (v,z))
-    (kind : (op = .and ∨ op = .or) ∨ BodyExpr.Arithmetic op)
-    (pos : BodyExpr.ArithPrefix op x l) :
-    c.tyAtRec c.unit x.sp = none ∧ c.wantAtRec c.unit x.sp = none := by
-  rcases kind with logic | num
-  · exact sites.skipped run (BodyExpr.During.boolean true logic pos)
-  · exact sites.skipped run (BodyExpr.During.arithmetic true num pos)
+/-- Transfer either observation through the same two sibling intervals.
+No index assumptions on a collection's contextual element types are needed. -/
+private theorem DefinitionSites.under {mid z a u x} (sites : DefinitionSites c b z e)
+    (exit : Finish e mid z) (flag : a.record = b.record) (later : Pass.During u mid)
+    (lift : ∀ {y : SExpr}, (∀ n, Cost y.sp (walk n (.expr x)) 1) →
+      (∀ n, Cost y.sp (walk n (.expr e)) 1) ∧ Proper e y ∧
+      ∀ n, Room y.sp (walk n (.expr e)) 1 →
+        (∃ j, Room y.sp (walk j (.expr x)) 1) ∧
+        ∀ {k : Focus}, k.key.span = y.sp → (State k b → State k a) ∧ (State k u → State k mid)) :
+    DefinitionSites c a u x := by
+  constructor
+  · intro y v child
+    obtain ⟨cost,proper,cut⟩ := lift (y := y) child.cost
+    apply sites.checked
+    refine ⟨child.later.trans (later.trans exit.later),cost,?_⟩
+    intro mode n k start active room
+    obtain ⟨⟨_,inner⟩,frame⟩ := cut n room
+    obtain ⟨saved,snap⟩ := child.protect ((frame (k := k) rfl).1 start) (flag.trans active) inner
+    exact ⟨exit.keep (fun _ => proper n room) ((frame rfl).2 saved),snap⟩
+  · intro t skip
+    obtain ⟨cost,proper,cut⟩ := lift (y := .mk .hole t) skip.cost
+    apply sites.skipped
+    refine ⟨cost,?_⟩
+    intro k n eq room start
+    obtain ⟨⟨_,inner⟩,frame⟩ := cut n room
+    obtain ⟨pre,post⟩ := frame (k := k) eq
+    exact exit.keep (fun _ clash => proper n room (clash.trans eq))
+      (post (skip.keep eq inner (pre start)))
 
-open BodyLayout in
-theorem AssignmentSite.wrap {z a w raw x ty fact}
-    (run : ValueRun d b e w z)
-    (body : (Check.exprBodyAt d e w).run b = .ok (raw,a))
-    (site : AssignmentSite c.unit b a e x ty fact) (proper : Operand.Proper e x) :
-    AssignmentSite c.unit b z e x ty fact := by
-  refine ⟨site.cost,?_⟩
-  intro n k h active room
-  obtain ⟨held,proof⟩ := site.protect h active room
-  exact ⟨run.finish body held (fun _ => proper n room),proof⟩
+end
 
 /-- Read the protected root of any assignment subtree. The slot
 can contain a more precise type than the checker result. -/
@@ -177,19 +129,48 @@ theorem DefinitionSites.single {z mid raw v w kind x} (form : BodyLayout.Operand
     (run : (Check.exprAt (d+2) (.mk kind s) w).run b = .ok (v,z))
     (body : (Check.exprBodyAt d (.mk kind s) w).run b = .ok (raw,mid)) :
     DefinitionSites c b mid x := by
-  intro y ty fact child
-  apply sites
-  obtain ⟨cost,room,proper⟩ := form.enclose (sp := s) (y := y) child.cost
-  refine AssignmentSite.wrap ⟨_,.inl run⟩ body ⟨cost,?_⟩ proper
-  intro n k h active whole
-  exact child.protect h active (room n whole)
+  apply sites.under (.full ⟨_,.inl run⟩ body) rfl (.refl _)
+  intro y cost
+  obtain ⟨whole,room,proper⟩ := form.enclose (sp := s) (y := y) cost
+  exact ⟨whole,proper,fun n paid => ⟨⟨_,room n paid⟩,fun _ => ⟨id,id⟩⟩⟩
 
 section
 open BodyLayout BodyLayout.Operand BodyHistory.Slots
 local notation "walk" => BodyLimits.Occurrence.visit
 
-/-- Keep each actual operand interval, with the preceding and following
-checker states from this run. The parent's own write is outside both. -/
+/-- Split the checker at its actual left exit, including when the left
+side is itself a flattened accumulator. -/
+theorem DefinitionSites.forward {z mid l r a i hint arg}
+    (sites : DefinitionSites c b z e) (exit : Finish e mid z)
+    (shape : Pair l r e) (first : Interval b a l)
+    (last : (Check.exprAt i r hint).run a = .ok (arg,mid)) :
+    DefinitionSites c b a l ∧ a.record = b.record ∧ DefinitionSites c a mid r := by
+  refine ⟨?_,first.progress.record,?_⟩
+  · apply sites.under exit rfl (((Pass.step i).exprAt _ _).progress (b := true) last).during
+    intro x sub
+    have cost : ∀ n, Cost x.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
+      fun n => Cost.seq (sub n) growsVisit
+    obtain ⟨whole,proper⟩ := shape.enclose (x := x) cost
+    refine ⟨whole,proper,?_⟩
+    rintro (_|n) room
+    · obtain ⟨_,_,bad,_⟩ := room; contradiction
+    rw [shape.walks] at room
+    obtain ⟨focus,away⟩ := (room.split growsAdd (cost n)).2.split (sub n) growsVisit
+    exact ⟨⟨_,focus⟩,fun eq => ⟨id,BodyExpr.FoldStep.full last
+      (child.expr (d := n) fun _ => by rw [eq]; exact away.none growsVisit)⟩⟩
+  · apply sites.under exit first.progress.record (.refl _)
+    intro x sub
+    have cost : ∀ n, Cost x.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
+      fun n => Cost.seq growsVisit (sub n)
+    obtain ⟨whole,proper⟩ := shape.enclose (x := x) cost
+    refine ⟨whole,proper,?_⟩
+    rintro (_|n) room
+    · obtain ⟨_,_,bad,_⟩ := room; contradiction
+    rw [shape.walks] at room
+    obtain ⟨away,focus⟩ := (room.split growsAdd (cost n)).2.split growsVisit (sub n)
+    exact ⟨⟨_,focus⟩,fun eq => ⟨first.safe
+      (child.expr (d := n) fun _ => by rw [eq]; exact away.none growsVisit),id⟩⟩
+
 theorem DefinitionSites.pair {z mid raw v w l r a i hint arg}
     (sites : DefinitionSites c b z e)
     (run : (Check.exprAt (d+2) e w).run b = .ok (v,z))
@@ -197,34 +178,7 @@ theorem DefinitionSites.pair {z mid raw v w l r a i hint arg}
     (shape : Pair l r e) (first : Interval b a l)
     (last : (Check.exprAt i r hint).run a = .ok (arg,mid)) :
     DefinitionSites c b a l ∧ a.record = b.record ∧ DefinitionSites c a mid r := by
-  have checked : ValueRun d b e w z := ⟨_,.inl run⟩
-  refine ⟨?_,first.progress.record,?_⟩
-  · intro x ty fact sub
-    have cost : ∀ n, Cost x.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
-      fun n => Cost.seq (sub.cost n) growsVisit
-    obtain ⟨whole,proper⟩ := shape.enclose (x := x) cost
-    refine sites (AssignmentSite.wrap checked body ⟨whole,?_⟩ proper)
-    intro n k h active room
-    cases n with
-    | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
-    | succ n =>
-      rw [shape.walks] at room
-      obtain ⟨focus,away⟩ := (room.split growsAdd (cost n)).2.split (sub.cost n) growsVisit
-      obtain ⟨held,snap⟩ := sub.protect h active focus
-      exact ⟨BodyExpr.FoldStep.full last (child.expr (d := n) fun _ => away.none growsVisit) held,snap⟩
-  · intro x ty fact sub
-    have cost : ∀ n, Cost x.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
-      fun n => Cost.seq growsVisit (sub.cost n)
-    obtain ⟨whole,proper⟩ := shape.enclose (x := x) cost
-    refine sites (AssignmentSite.wrap checked body ⟨whole,?_⟩ proper)
-    intro n k h active room
-    cases n with
-    | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
-    | succ n =>
-      rw [shape.walks] at room
-      obtain ⟨away,focus⟩ := (room.split growsAdd (cost n)).2.split growsVisit (sub.cost n)
-      have pre := first.safe (child.expr (k := k) (d := n) fun _ => away.none growsVisit) h
-      exact sub.protect pre (first.progress.record.trans active) focus
+  exact sites.forward (.full ⟨_,.inl run⟩ body) shape first last
 
 /-- A contextual left operand can be checked last. Split the source
 occurrence count in syntax order, but carry saved writes in run order. -/
@@ -237,34 +191,107 @@ theorem DefinitionSites.reversed {z mid raw v w l r a i left right hint}
     (lhs : (Check.exprAt i l hint).run a = .ok (left,mid)) :
     DefinitionSites c a mid l ∧ a.record = b.record ∧ DefinitionSites c b a r := by
   have first := Operand.interval rhs Index.Good.none
-  have checked : ValueRun d b e w z := ⟨_,.inl run⟩
+  have exit := Finish.full (d := d) (z := z) ⟨_,.inl run⟩ body
   refine ⟨?_,first.progress.record,?_⟩
-  · intro x ty fact sub
+  · apply sites.under exit first.progress.record (.refl _)
+    intro x sub
     have cost : ∀ n, Cost x.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
-      fun n => Cost.seq (sub.cost n) growsVisit
+      fun n => Cost.seq (sub n) growsVisit
     obtain ⟨whole,proper⟩ := shape.enclose (x := x) cost
-    refine sites (AssignmentSite.wrap checked body ⟨whole,?_⟩ proper)
-    intro n k h active room
-    cases n with
-    | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
-    | succ n =>
-      rw [shape.walks] at room
-      obtain ⟨focus,away⟩ := (room.split growsAdd (cost n)).2.split (sub.cost n) growsVisit
-      have pre := first.safe (child.expr (k := k) (d := n) fun _ => away.none growsVisit) h
-      exact sub.protect pre (first.progress.record.trans active) focus
-  · intro x ty fact sub
+    refine ⟨whole,proper,?_⟩
+    rintro (_|n) room
+    · obtain ⟨_,_,bad,_⟩ := room; contradiction
+    rw [shape.walks] at room
+    obtain ⟨focus,away⟩ := (room.split growsAdd (cost n)).2.split (sub n) growsVisit
+    exact ⟨⟨_,focus⟩,fun eq => ⟨first.safe
+      (child.expr (d := n) fun _ => by rw [eq]; exact away.none growsVisit),id⟩⟩
+  · apply sites.under exit rfl (((Pass.step i).exprAt _ _).progress (b := true) lhs).during
+    intro x sub
     have cost : ∀ n, Cost x.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
-      fun n => Cost.seq growsVisit (sub.cost n)
+      fun n => Cost.seq growsVisit (sub n)
     obtain ⟨whole,proper⟩ := shape.enclose (x := x) cost
-    refine sites (AssignmentSite.wrap checked body ⟨whole,?_⟩ proper)
-    intro n k h active room
-    cases n with
-    | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
-    | succ n =>
-      rw [shape.walks] at room
-      obtain ⟨away,focus⟩ := (room.split growsAdd (cost n)).2.split growsVisit (sub.cost n)
-      obtain ⟨held,snap⟩ := sub.protect h active focus
-      exact ⟨BodyExpr.FoldStep.full lhs (child.expr (d := n) fun _ => away.none growsVisit) held,snap⟩
+    refine ⟨whole,proper,?_⟩
+    rintro (_|n) room
+    · obtain ⟨_,_,bad,_⟩ := room; contradiction
+    rw [shape.walks] at room
+    obtain ⟨away,focus⟩ := (room.split growsAdd (cost n)).2.split growsVisit (sub n)
+    exact ⟨⟨_,focus⟩,fun eq => ⟨id,BodyExpr.FoldStep.full lhs
+      (child.expr (d := n) fun _ => by rw [eq]; exact away.none growsVisit)⟩⟩
+
+/-- One recorded operand, with the expectation chosen by the checker. -/
+structure OperandSites (c : Cx) (first : Bool) (d : Nat) (t : Check.Ty)
+    (b : St) (e : SExpr) (z : St) : Prop where
+  item : Binary.Operand first d t b e z
+  active : b.record = true
+  sites : DefinitionSites c b z e
+
+/-- Only the left input of the outer operation can be an accumulator.
+Each internal step carries the vacancy of its own span. -/
+inductive ChainSites (c : Cx) (op : _root_.Surface.BinaryOp) (d : Nat) (t : Check.Ty) (b : St) :
+    SExpr → St → Prop where
+  | first {x z} (atomic : op = .implies ∨ BodyExpr.sameLeft op x ≠ true)
+      (item : OperandSites c true d t b x z) : ChainSites c op d t b x z
+  | step {l r a z s} (flat : op ≠ .implies)
+      (left : ChainSites c op d t b l a) (right : OperandSites c false d t a r z)
+      (absent : c.tyAtRec c.unit s = none ∧ c.wantAtRec c.unit s = none) :
+      ChainSites c op d t b (.mk (.binary op l r) s) z
+
+private theorem operandInterval {z first t} (item : Binary.Operand first d t b e z) :
+    Interval b z e := by
+  cases item with
+  | logic _ run => exact interval run (wantBool _)
+  | numeric want run ty =>
+    subst_vars
+    apply interval run
+    split
+    · exact Index.Good.none
+    · exact wantScalar _ ty
+
+private theorem DefinitionSites.splitChain {z mid op l r a t}
+    (sites : DefinitionSites c b z (.mk (.binary op l r) s))
+    (exit : Finish (.mk (.binary op l r) s) mid z) (active : b.record = true)
+    (first : Interval b a l) (right : Binary.Operand false d t a r mid) :
+    DefinitionSites c b a l ∧ OperandSites c false d t a r mid := by
+  have pair : DefinitionSites c b a l ∧ a.record = b.record ∧ DefinitionSites c a mid r := by
+    cases right with
+    | logic _ run | numeric _ run _ => exact sites.forward exit .binary first run
+  exact ⟨pair.1,right,pair.2.1.trans active,pair.2.2⟩
+
+/-- Build the prefix interval along with the observations it transports.
+At an interior node only its two children run. The shared skipped-slot
+lemma handles the rest of the constant pass and all later visits. -/
+theorem DefinitionSites.flat {op t j z} (tree : Binary.Chain op d t b j e z) :
+    Interval b z e ∧ (b.record = true → DefinitionSites c b z e →
+      (op = .implies → j = d) → ChainSites c op d t b e z) := by
+  induction tree with
+  | first atomic item =>
+    exact ⟨operandInterval item,fun active sites _ => .first atomic ⟨item,active,sites⟩⟩
+  | @step j l r a z pos rest _ right ih =>
+    have last := operandInterval right
+    refine ⟨Pair.binary.chain ih.1 last,?_⟩
+    intro active sites ordinary
+    obtain ⟨ls,rs⟩ := sites.splitChain ⟨.refl _,fun _ h => h⟩ active ih.1 right
+    refine .step (fun eq => by specialize ordinary eq; omega) (ih.2 active ls rest) rs ?_
+    apply sites.skipped
+    refine ⟨fun n => costRoot n (.mk (.binary op l r) pos),?_⟩
+    intro k n eq room start
+    have kids : Good k l ∧ Good k r := Slots.children (e := .mk (.binary op l r) pos) room eq
+    exact last.safe kids.2 (ih.1.safe kids.1 start)
+
+/-- Separate the full outer write from its flattened left input and
+the last checked operand. Implication keeps its left input intact. -/
+theorem DefinitionSites.chain {z mid op l r t raw w i v}
+    (sites : DefinitionSites c b z (.mk (.binary op l r) s))
+    (run : (Check.exprAt (i+2) (.mk (.binary op l r) s) w).run b = .ok (v,z))
+    (body : (Check.exprBodyAt i (.mk (.binary op l r) s) w).run b = .ok (raw,mid))
+    (active : b.record = true)
+    (tree : Binary.Chain op d t b (d+4) (.mk (.binary op l r) s) mid) :
+    ∃ a, ChainSites c op d t b l a ∧ OperandSites c false d t a r mid := by
+  cases tree with
+  | step ordinary left right =>
+    obtain ⟨first,recorded⟩ := DefinitionSites.flat (c := c) left
+    obtain ⟨ls,rs⟩ := sites.splitChain (.full ⟨_,.inl run⟩ body) active first right
+    exact ⟨_,recorded active ls ordinary,rs⟩
 
 /-- Pair checks abstract away their final state. Recover each operand
 from the same pairAt call before descending into its assignment sites. -/
@@ -388,15 +415,13 @@ private theorem checkedItem {xs kind w z a u mid ls rs lw rw lv rv raw i}
     a.record = b.record ∧ DefinitionSites c a u e := by
   have flag := (itemsProgress pre).record
   refine ⟨flag,?_⟩
-  intro y ty fact child
-  obtain ⟨cost,proper,cut⟩ := form.isolate (s := s) (y := y) perm child.cost
-  apply sites
-  refine AssignmentSite.wrap parent body ⟨cost,?_⟩ proper
-  intro j k h active room
-  obtain ⟨⟨_,here⟩,away⟩ := cut j room
-  have start := itemsSafe pre (away (k := k) rfl).1 h
-  obtain ⟨held,snapshot⟩ := child.protect start (flag.trans active) here
-  exact ⟨itemsSafe post (away rfl).2 held,snapshot⟩
+  apply sites.under (.full parent body) flag (itemsProgress post).during
+  intro y sub
+  obtain ⟨cost,proper,cut⟩ := form.isolate (s := s) (y := y) perm sub
+  refine ⟨cost,proper,?_⟩
+  intro j room
+  obtain ⟨here,away⟩ := cut j room
+  exact ⟨here,fun eq => ⟨itemsSafe pre (away eq).1,itemsSafe post (away eq).2⟩⟩
 
 /-- Pass the constant's recording to a checked tuple component.
 The element may itself contain arbitrarily deep operands. -/
