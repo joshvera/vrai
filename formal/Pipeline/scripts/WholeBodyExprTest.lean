@@ -1321,6 +1321,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantPath.structExit,
     ``ConstantPath.callHint,
     ``ConstantPath.callPending,
+    ``ConstantPath.optionLookup,
     ``ConstantPath.replay,
     ``BodyUse.constantTerm,
     ``BodyUse.constantRead,

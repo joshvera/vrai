@@ -3690,11 +3690,11 @@ theorem constHint {p : _root_.Surface.Path} {unit : Nat} {name : Ident}
 
 /-- A constructor selected using an option hint either has the
 hinted type itself or is selected at the identical exit without it.
-Qualified aliases use the same lookup in the second case. -/
-theorem optionCtorRun {p : _root_.Surface.Path} {elem t i}
-    (pick : (Check.resolveCtorAt d p (some (.option elem))).run b = .ok (some (t,i),a))
-    (other : t ≠ .option elem) :
-    (Check.resolveCtorAt d p none).run b = .ok (some (t,i),a) := by
+A miss also replays, including qualified alias lookup. -/
+theorem optionLookup {p : _root_.Surface.Path} {elem result}
+    (pick : (Check.resolveCtorAt d p (some (.option elem))).run b = .ok (result,a))
+    (other : ∀ i, result ≠ some (.option elem,i)) :
+    (Check.resolveCtorAt d p none).run b = .ok (result,a) := by
   cases d with
   | zero => rw [Check.resolveCtorAt] at pick; contradiction
   | succ d =>
@@ -3708,11 +3708,20 @@ theorem optionCtorRun {p : _root_.Surface.Path} {elem t i}
     | [x] =>
       simp only [StateT.run_bind,BodyStmt.Guard.variantRun,okBind,BodyStmt.Guard.variants] at pick
       split at pick
-      · cases pick; exact (other rfl).elim
+      · cases pick; exact (other _ rfl).elim
       · exact pick
     | [_,_] =>
       simp only [StateT.run_bind,StateT.run_get,pure_bind] at pick ⊢
       split at pick <;> rename_i found <;> simp only [found,↓reduceIte] <;> exact pick
+
+theorem optionCtorRun {p : _root_.Surface.Path} {elem t i}
+    (pick : (Check.resolveCtorAt d p (some (.option elem))).run b = .ok (some (t,i),a))
+    (other : t ≠ .option elem) :
+    (Check.resolveCtorAt d p none).run b = .ok (some (t,i),a) := by
+  apply optionLookup pick
+  intro j eq
+  cases eq
+  exact other rfl
 
 /-- An option hint leaves local, constant and atom lookup unchanged.
 If the constructor returns a different type, its lookup also agrees,
