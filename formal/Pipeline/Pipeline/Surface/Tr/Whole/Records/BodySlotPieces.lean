@@ -4,17 +4,22 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots
 open _root_.Surface
 open BodyLimits.Occurrence
 open _root_.Surface.Check (St M)
-variable {n : Focus}
+variable {ρ : Bool}
+variable {n : FocusAt ρ}
 
 theorem sameState {s : St} (h : Good n s) : State n s := h
 theorem goodState {s : St} (h : State n s) : Good n s := h
 
 namespace Good
 
+theorem fieldShort {i : Ident} (h : Good n (i,(Option.none : Option Expr))) :
+    n.named i.span := h.1
+theorem fieldRow {i : Ident} {v : Option Expr} (h : Good n (i,v)) : Good n v := h.2
 theorem ofMk {kind sp} (h : Good n (Expr.mk kind sp)) :
     Good n kind := h.ofExpr
+theorem takeExprKind_path {p} (h : Good n (ExprKind.path p)) : n.named p.span := h
 theorem takeExprKind_genericPath {p ts mem} (h : Good n (ExprKind.genericPath p ts mem)) :
-    Good n ts := h
+    n.named p.span ∧ Good n ts := h
 theorem takeExprKind_tuple {es} (h : Good n (ExprKind.tuple es)) :
     Good n es := h
 theorem takeExprKind_set {es} (h : Good n (ExprKind.set es)) :
@@ -30,13 +35,13 @@ theorem takeExprKind_seq {es} (h : Good n (ExprKind.seq es)) :
 theorem takeExprKind_seqOf {x bs o} (h : Good n (ExprKind.seqOf x bs o)) :
     Good n x ∧ Good n bs ∧ Good n o := h
 theorem takeExprKind_struct {p ts fs b} (h : Good n (ExprKind.struct p ts fs b)) :
-    Good n ts ∧ Good n fs ∧ Good n b := h
+    n.named p.span ∧ Good n ts ∧ Good n fs ∧ Good n b := h
 theorem takeExprKind_call {f args} (h : Good n (ExprKind.call f args)) :
     Good n f ∧ Good n args := h
 theorem takeExprKind_method {r i as} (h : Good n (ExprKind.method r i as)) :
-    Good n r ∧ Good n as := h
+    Good n r ∧ n.named i.span ∧ Good n as := h
 theorem takeExprKind_field {r i} (h : Good n (ExprKind.field r i)) :
-    Good n r := h
+    Good n r ∧ n.named i.span := h
 theorem takeExprKind_component {e idx s} (h : Good n (ExprKind.component e idx s)) :
     Good n e := h
 theorem takeExprKind_index {a b} (h : Good n (ExprKind.index a b)) :

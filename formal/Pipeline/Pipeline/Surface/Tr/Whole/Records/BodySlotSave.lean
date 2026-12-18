@@ -53,7 +53,7 @@ theorem absent (p : Phases w) (inj : BodyLimits.SpanInjective st) (uniq : Pass.U
         have bad : (localMode v.job q.key).owner = some q.key := on.2
         rw [ordinary] at bad
         contradiction
-    have quiet : Safe ⟨addr,localMode v.job q.key⟩ (checkBlock q.sig q.item) := by
+    have quiet : Safe (ρ := false) ⟨addr,localMode v.job q.key⟩ (checkBlock q.sig q.item) := by
       unfold checkBlock
       split
       · exact Safe.stepBlock _ _ off

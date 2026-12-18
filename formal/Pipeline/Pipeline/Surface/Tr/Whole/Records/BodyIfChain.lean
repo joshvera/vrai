@@ -166,7 +166,7 @@ open BodyHistory.Slots
 variable {sites : Array Span} {first : Option Check.Ty} {vs : Array (Option V)} {last : V}
 
 set_option maxHeartbeats 900000 in
-theorem closeSafe {k} (good : Good k sites) : Slots.Safe k (close sites first vs last) := by
+theorem closeSafe {k : Focus} (good : Good k sites) : Slots.Safe k (close sites first vs last) := by
   unfold close
   checker_slots
 

@@ -6,16 +6,17 @@ open _root_.Surface
 open BodyLimits.Occurrence
 
 open _root_.Surface.Check (St M)
-variable {k : Focus} {s t : St} {α : Type} [Support α]
+variable {ρ : Bool}
+variable {k : FocusAt ρ} {s t : St} {α : Type} [Support α]
 
 theorem State.atUnit (h : State k s) (u : Nat) :
-    State {k with mode.cur := u} {s with cur := u} :=
+    State ({k with mode.cur := u} : FocusAt ρ) {s with cur := u} :=
   h.restore (by
     change {Mode.ofState s with cur := u} = _
     rw [h.mode]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl h.outside
 
-theorem Safe.inUnit {u} {f : M α} (out : ∀ a : α, Good {k with mode.cur := u} a → Good k a)
-    (body : Safe {k with mode.cur := u} f) : Safe k (Check.inUnit u f) := by
+theorem Safe.inUnit {u} {f : M α} (out : ∀ a : α, Good ({k with mode.cur := u} : FocusAt ρ) a → Good k a)
+    (body : Safe ({k with mode.cur := u} : FocusAt ρ) f) : Safe k (Check.inUnit u f) := by
   intro b hs x z run
   obtain ⟨v,c,rfl⟩ := Pass.inUnitEffect run
   obtain ⟨h,value⟩ := body (hs.atUnit u) c

@@ -8,49 +8,50 @@ open _root_.Surface.Check (St M)
 set_option maxHeartbeats 2200000
 set_option maxRecDepth 4096
 
-theorem advance_instGenericAt {n k} (_ih : Step n) a b c (_b : Good k b) :
+theorem advance_instGenericAt {n} {ρ : Bool} {k : FocusAt ρ} (_ih : Step n) a b c (_b : Good k b) :
     Safe k (Check.instGenericAt (n+1) a b c) := by
   rw [Check.instGenericAt.eq_def]
   try dsimp -zeta only
   checker_slots
 
-theorem advance_instTysAt {n k} (_ih : Step n) a b c :
+theorem advance_instTysAt {n} {ρ : Bool} {k : FocusAt ρ} (_ih : Step n) a b c :
     Safe k (Check.instTysAt (n+1) a b c) := by
   rw [Check.instTysAt.eq_def]
   try dsimp -zeta only
   checker_slots
 
-theorem advance_matchPatAt {n k} (_ih : Step n) a b c d e (_c : Good (k.home a) c) :
+theorem advance_matchPatAt {n} {ρ : Bool} {k : FocusAt ρ} (_ih : Step n) a b c d e (_c : Good (k.home a) c) :
     Safe k (Check.matchPatAt (n+1) a b c d e) := by
   rw [Check.matchPatAt.eq_def]
   try dsimp -zeta only
   checker_slots
 
-theorem advance_declareMonoAt {n k} (_ih : Step n) a b c (_c : Good k c) :
+theorem advance_declareMonoAt {n} {ρ : Bool} {k : FocusAt ρ} (_ih : Step n) a b c (_c : Good k c) :
     Safe k (Check.declareMonoAt (n+1) a b c) := by
   rw [Check.declareMonoAt.eq_def]
   try dsimp -zeta only
   checker_slots
 
-theorem advance_stampImplAt {n k} (_ih : Step n) a b c d (_b : Good (k.home a) b) :
+theorem advance_stampImplAt {n} {ρ : Bool} {k : FocusAt ρ} (_ih : Step n) a b c d (_b : Good (k.home a) b) :
     Safe k (Check.stampImplAt (n+1) a b c d) := by
   rw [Check.stampImplAt.eq_def]
   try dsimp -zeta only
   checker_slots
 
-theorem advance_ensureMonoAt {n k} (_ih : Step n) a :
+theorem advance_ensureMonoAt {n} {ρ : Bool} {k : FocusAt ρ} (_ih : Step n) a :
     Safe k (Check.ensureMonoAt (n+1) a) := by
   rw [Check.ensureMonoAt.eq_def]
   try dsimp -zeta only
   checker_slots
 
-theorem advance_pureMethodAt {n k} (_ih : Step n) a b :
+theorem advance_pureMethodAt {n} {ρ : Bool} {k : FocusAt ρ} (_ih : Step n) a b :
     Safe k (Check.pureMethodAt (n+1) a b) := by
   rw [Check.pureMethodAt.eq_def]
   try dsimp -zeta only
   checker_slots
 
-theorem advance_selfCallAt {n k} (_ih : Step n) a b c d e (_d : Good k d) :
+theorem advance_selfCallAt {n} {ρ : Bool} {k : FocusAt ρ} (_ih : Step n) a b c d e (_d : Good k d)
+    (_name : k.named (Ident.span b)) :
     Safe k (Check.selfCallAt (n+1) a b c d e) := by
   rw [Check.selfCallAt.eq_def]
   try dsimp -zeta only
