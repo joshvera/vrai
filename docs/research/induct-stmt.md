@@ -704,6 +704,12 @@ by `Check.ty` and `Check.namedType`. It applies `Tags.install` at the
 variant write and checks struct replacement, aliases and field elaboration
 in the same invariant.
 
+[`Tags.instTysAt`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTagInstances.lean)
+handles the cached and fresh instance paths given preservation by `Check.tyAt`
+at the smaller depth. A fresh variant reserves an empty row, checks nested
+fields in declaration scope and installs the distinct list in the resulting
+table, which can contain new rows from those fields.
+
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.
