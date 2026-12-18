@@ -122,16 +122,28 @@ def Intrinsic (c : Cx) (sp : Span) (k : Focus) (d : Nat) (e : SExpr)
     (w : Option Check.Ty) : Prop :=
   Recursive e.k → ∀ i, d = i+2 → SiteWalk c sp k (Check.exprBodyAt i e w)
 
+theorem Intrinsic.body {i} (calls : Intrinsic c sp k d e w) (eq : d = i+2) :
+    SiteWalk c sp k (Check.exprBodyAt i e w) := by
+  by_cases next : Recursive e.k
+  · exact calls next i eq
+  · exact baseBody next
+
+theorem Intrinsic.inner (calls : Intrinsic c sp k (d+1) e w) :
+    SiteWalk c sp k (Check.exprInnerAt d e w) := by
+  intro b y z run start
+  cases d with
+  | zero => rw [Check.exprInnerAt] at run; contradiction
+  | succ d =>
+    obtain ⟨a,body⟩ := BodyExpr.innerRun run
+    obtain ⟨src,pre⟩ := calls.body rfl body start
+    exact ⟨src.stamp body run,.seq pre (stampInterval body run)⟩
+
 theorem Intrinsic.walk (calls : Intrinsic c sp k d e w) :
     SiteWalk c sp k (Check.exprAt d e w) := by
   intro b v z run start
   obtain ⟨i,raw,a,eq,trace⟩ := BodyExpr.traceExpr run
   obtain ⟨m,inner,meet,_⟩ := trace.continuation
-  have walk : SiteWalk c sp k (Check.exprBodyAt i e w) := by
-    by_cases next : Recursive e.k
-    · exact calls next i eq
-    · exact baseBody next
-  obtain ⟨src,pre⟩ := walk trace.body start
+  obtain ⟨src,pre⟩ := calls.body eq trace.body start
   exact ⟨(src.stamp trace.body inner).expected meet,.seq pre (.finish trace inner meet trivial)⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed

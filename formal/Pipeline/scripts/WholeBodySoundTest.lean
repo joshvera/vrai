@@ -2757,7 +2757,23 @@ theorem collectionBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surfac
     let seed : SExpr := .mk (.match_ key [.mk p full s]) s
     let row : SExpr := .mk (.tuple [.mk (.seq [empty,seed]) s,.mk (.set [empty,seed]) s]) s
     Alias.Branches c s k 24 (.mk (.map [(key,row)]) s) w := by
-  simp [Alias.Branches,_root_.Surface.Expr.k,BodyExpr.armBody,Intrinsic,Recursive]
+  intro key empty full seed row
+  have seeded (hint) : Alias.Branches c s k 14 seed hint := by
+    simp [seed,key,full,Alias.Branches,_root_.Surface.Expr.k,BodyExpr.armBody,Intrinsic,Recursive]
+  have item (e : SExpr) (mem : e ∈ [empty,seed]) (hint) : Alias.Branches c s k 14 e hint := by
+    simp only [List.mem_cons,List.not_mem_nil,or_false] at mem
+    rcases mem with rfl | rfl
+    · simp [empty,Alias.Branches,_root_.Surface.Expr.k]
+    · exact seeded hint
+  have values (hint) : Alias.Branches c s k 21 row hint := by
+    rw [Alias.Branches]
+    simp only [row,_root_.Surface.Expr.k]
+    intro e mem w
+    simp only [List.mem_cons,List.not_mem_nil,or_false] at mem
+    rcases mem with rfl | rfl <;> rw [Alias.Branches] <;> exact item
+  rw [Alias.Branches]
+  simp only [_root_.Surface.Expr.k,List.mem_singleton,forall_eq]
+  exact ⟨by simp [key,Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive],values⟩
 
 #eval show IO Unit from do
   -- Deliberately collide pattern spans so the first recorded type reveals
@@ -2787,6 +2803,20 @@ theorem collectionBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surfac
   unless observed z == some (.int,.binding) do
     throw <| IO.userError "map recorded its value before its key"
   IO.println "Checked pattern recording for direct and seeded collection visits and map key order"
+
+open BodyHistory.Slots BodyStmt.Guard.Observed in
+/-- The membership probe stops one wrapper earlier than the ordinary
+visit. A paired comparison instead spends two further checker steps. -/
+theorem probeBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.Path)
+    (regular : ∀ hint, Intrinsic c s k 10 (.mk (.path p) s) hint)
+    (literal : Intrinsic c s k 11 (.mk (.path p) s) (some (Check.probeTy .int)))
+    (paired : ∀ hint, Intrinsic c s k 8 (.mk (.path p) s) hint) :
+    let x : SExpr := .mk (.path p) s
+    let zero : SExpr := .mk (.int 0) s
+    Alias.Branches c s k 14 (.mk (.binary .in_ x (.mk (.set [zero]) s)) s) none ∧
+    Alias.Branches c s k 14 (.mk (.binary .le x zero) s) none := by
+  simp [Alias.Branches,_root_.Surface.Expr.k,regular,literal,paired]
+  all_goals simp [Intrinsic,Recursive,_root_.Surface.Expr.k]
 
 open BodyHistory.Slots BodyLimits.Occurrence BodyStmt.Guard.Observed in
 /-- A lower-bound match at home cannot bind the watched pattern in a
@@ -3419,6 +3449,14 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.SiteWalk.note, ``BodyStmt.Guard.Observed.SiteWalk.unary,
   ``unaryFieldRoles,
   ``BodyStmt.Want.mapSteps, ``BodyStmt.Want.siblingSteps, ``collectionBranchRoles,
+  ``BodyStmt.Want.membershipSteps,
+  ``BodyStmt.Want.pairSteps,
+  ``BodyStmt.Guard.Observed.stampInterval,
+  ``BodyStmt.Guard.Observed.Intrinsic.body,
+  ``BodyStmt.Guard.Observed.Intrinsic.inner,
+  ``BodyStmt.Guard.Observed.Alias.membership,
+  ``BodyStmt.Guard.Observed.Alias.comparison,
+  ``probeBranchRoles,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

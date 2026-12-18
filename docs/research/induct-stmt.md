@@ -1000,6 +1000,13 @@ The later seed records Bool with no hint. A declared element type puts
 the Int pattern first, as does the map key. This collision is outside
 the selected inputs.
 
+`Want.membershipSteps` follows the literal probe and the two context
+orders. `Want.pairSteps` handles both sibling orders for equality,
+inequality and `<=`. The right operand can stop after its intrinsic
+stamp, as can a literal probe on the left of membership.
+`stampInterval` uses the actual successful suffix for those writes.
+`probeBranchRoles` checks the distinct depths and the literal hint.
+
 For a range alias `A` with lower bound `match true { x => 0 }` and
 upper bound `1`, the checker can resolve `A::K` to no constructor and
 still record `x`. The enclosing expression span says nothing about that

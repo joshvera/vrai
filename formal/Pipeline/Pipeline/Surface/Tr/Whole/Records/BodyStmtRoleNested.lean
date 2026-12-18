@@ -15,6 +15,7 @@ variable {c : Cx} {sp loc : Span} {k : Focus} {d u : Nat} {x e : SExpr}
 def Remaining : _root_.Surface.ExprKind → Prop
   | .match_ .. | .tuple .. | .range .. | .component .. | .index .. | .unary .. | .field .. => False
   | .map .. | .set .. | .seq .. => False
+  | .binary .in_ .. | .binary .eq .. | .binary .ne .. | .binary .le .. => False
   | _ => True
 
 def Other (c : Cx) (sp : Span) (k : Focus) (d : Nat) : Prop :=
@@ -43,6 +44,42 @@ private theorem matchSites
     | succ n => exact ⟨n,fun _ => sep⟩
   · exact ⟨0,fun eq => (unit eq).elim⟩
 
+theorem membership {l r : SExpr}
+    (left : ∀ hint, Intrinsic c sp k (d-1) l hint)
+    (right : ∀ hint, Intrinsic c sp k (d-1) r hint)
+    (probe : Intrinsic c sp k d l (some (Check.probeTy .int))) :
+    SiteWalk c sp k (Check.exprBodyAt (d+1) (.mk (.binary .in_ l r) loc) w) := by
+  rw [Check.exprBodyAt.eq_def]
+  change SiteWalk c sp k (Check.binaryAt d .in_ l r w loc)
+  cases d with
+  | zero => rw [Check.binaryAt]; exact atSite (Walks.failure _)
+  | succ i =>
+    intro b v z run
+    exact Want.membershipSteps run
+      (fun {hint _ _ _} h => (left hint).walk h)
+      (fun {hint _ _ _} h => (right hint).walk h)
+      (fun {_ _ _} h => probe.inner h)
+      (fun {_ _ _ _} h => atSite Walks.expectedInt h)
+
+theorem comparison {l r : SExpr} {op} (kind : Binary.Equality op ∨ op = .le)
+    (left : ∀ hint, Intrinsic c sp k (d-3) l hint)
+    (right : ∀ hint, Intrinsic c sp k (d-3) r hint) :
+    SiteWalk c sp k (Check.exprBodyAt (d+1) (.mk (.binary op l r) loc) w) := by
+  intro b v z run
+  have pair : ∃ i p q, d = i+3 ∧ (Check.pairAt (i+1) l r).run b = .ok ((p,q),z) := by
+    rcases kind with eq | rfl
+    · obtain ⟨i,p,q,rfl,_,pair⟩ := Binary.equalityRun eq run
+      exact ⟨i,p,q,rfl,pair⟩
+    · obtain ⟨i,p,q,rfl,_,pair,_⟩ := Binary.orderRun run
+      exact ⟨i,p,q,rfl,pair⟩
+  obtain ⟨i,_,_,rfl,checked⟩ := pair
+  apply Want.pairSteps checked
+  · exact fun {hint _ _ _} h => (left hint).walk h
+  · exact fun {hint _ _ _} h => (right hint).walk h
+  · cases i with
+    | zero => intro _ _ _ _ h; rw [Check.exprInnerAt] at h; contradiction
+    | succ i => exact fun {hint _ _ _} h => (right hint).inner h
+
 /-- Only ask the caller about recursive expressions outside the match
 tree. At depth two or below no intrinsic body can succeed. -/
 def Branches (c : Cx) (sp : Span) (k : Focus) : Nat → SExpr → Option Check.Ty → Prop
@@ -58,6 +95,10 @@ def Branches (c : Cx) (sp : Span) (k : Focus) : Nat → SExpr → Option Check.T
     | .map pairs => ∀ pair ∈ pairs, (∀ hint, Branches c sp k d pair.1 hint) ∧
         (∀ hint, Branches c sp k d pair.2 hint)
     | .set items | .seq items => ∀ item ∈ items, ∀ hint, Branches c sp k (d-1) item hint
+    | .binary .in_ l r => (∀ hint, Branches c sp k (d-1) l hint) ∧
+        (∀ hint, Branches c sp k (d-1) r hint) ∧ Branches c sp k d l (some (Check.probeTy .int))
+    | .binary .eq l r | .binary .ne l r | .binary .le l r =>
+        (∀ hint, Branches c sp k (d-3) l hint) ∧ (∀ hint, Branches c sp k (d-3) r hint)
     | _ => Intrinsic c sp k (d+3) e w
   | _,_,_ => True
 
@@ -72,16 +113,17 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
     | zero => intro _ _ _ run; rw [Check.exprBodyAt.eq_def] at run; contradiction
     | succ j =>
       subst d
-      have smaller : ∀ i, i < j → Bounds c sp k i := fun i lt => bounds i (by omega)
+      have below {i item hint} (le : i ≤ j) (work : Branches c sp k i item hint)
+          (good : Good ((site c sp).home k.mode.cur) item) : Intrinsic c sp k i item hint :=
+        ih i (by omega) work (by omega) (fun n lt => bounds n (by omega)) good
       have child {item hint} (work : Branches c sp k j item hint)
           (good : Good ((site c sp).home k.mode.cur) item) : Intrinsic c sp k j item hint :=
-        ih j (by omega) work (by omega) smaller good
+        below (Nat.le_refl j) work good
       have element {item} (work : ∀ hint, Branches c sp k (j-1) item hint)
           (good : Good ((site c sp).home k.mode.cur) item) :
           Want.ElementWalk (policy c sp) (Ready c k) (j-1) item := by
         intro hint b y z run
-        exact (ih (j-1) (by omega) (work hint) (by omega)
-          (fun i lt => bounds i (by omega)) good).walk run
+        exact (below (Nat.sub_le _ _) (work hint) good).walk run
       obtain ⟨kind,loc⟩ := e
       rw [Branches] at calls
       dsimp only [_root_.Surface.Expr.k] at calls
@@ -161,6 +203,17 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
           obtain ⟨i,_,rfl,_,order⟩ := BodyExpr.seqRun run
           exact Want.siblingSteps order fun item mem =>
             element (calls item mem) (away.ofExpr.takeExprKind_seq item mem)
+      case _ l r =>
+        obtain ⟨left,right⟩ := away.ofExpr.takeExprKind_binary
+        exact membership
+          (fun hint => below (Nat.sub_le _ _) (calls.1 hint) left)
+          (fun hint => below (Nat.sub_le _ _) (calls.2.1 hint) right)
+          (child calls.2.2 left)
+      case _ l r | _ l r | _ l r =>
+        obtain ⟨left,right⟩ := away.ofExpr.takeExprKind_binary
+        exact comparison (by simp [Binary.Equality])
+          (fun hint => below (Nat.sub_le _ _) (calls.1 hint) left)
+          (fun hint => below (Nat.sub_le _ _) (calls.2 hint) right)
       exact calls recurs _ rfl
 
 theorem Other.branches (calls : Other c sp k d) {i} (lt : i+4 < d)
@@ -216,6 +269,16 @@ theorem Other.branches (calls : Other c sp k d) {i} (lt : i+4 < d)
         intro item mem hint
         exact ih (j-1) (by omega) (by omega) (src.ofExpr.takeExprKind_seq item mem)
           (away.ofExpr.takeExprKind_seq item mem)
+      case _ l r =>
+        obtain ⟨left,right⟩ := src.ofExpr.takeExprKind_binary
+        obtain ⟨a,b⟩ := away.ofExpr.takeExprKind_binary
+        exact ⟨fun _ => ih (j-1) (by omega) (by omega) left a,
+          fun _ => ih (j-1) (by omega) (by omega) right b,child left a⟩
+      case _ l r | _ l r | _ l r =>
+        obtain ⟨left,right⟩ := src.ofExpr.takeExprKind_binary
+        obtain ⟨a,b⟩ := away.ofExpr.takeExprKind_binary
+        exact ⟨fun _ => ih (j-3) (by omega) (by omega) left a,
+          fun _ => ih (j-3) (by omega) (by omega) right b⟩
       apply calls _ lt u _ w src away
       dsimp only [_root_.Surface.Expr.k]
       unfold Remaining

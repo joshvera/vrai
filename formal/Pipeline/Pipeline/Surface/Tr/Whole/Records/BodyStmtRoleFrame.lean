@@ -125,6 +125,15 @@ theorem unchanged {α : Type} {f : Check.M α} {y : α}
   obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Except.ok.inj (h.symm.trans run))
   exact .inl same
 
+/-- Pair and membership checks can return immediately after the stamp.
+Use the successful suffix itself as the committed interval. -/
+theorem stampInterval (body : (Check.exprBodyAt d x w).run b = .ok (v,m))
+    (run : (Check.exprInnerAt (d+1) x w).run b = .ok (v,a)) :
+    Interval c sp m a := by
+  have same := innerRoles body run
+  rw [Check.exprInnerAt,StateT.run_bind,body,okBind] at run
+  exact unchanged run same
+
 theorem valueInterval (visit : BodyExpr.Trace d b x w v a y z)
     (body : Interval c sp b a) : Interval c sp b z :=
   RecordingFrame.complete visit body (fun _ _ => trivial)

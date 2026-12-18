@@ -298,6 +298,30 @@ theorem conditionalWalk {test yes other} (rules : LocalRules k)
       exact Walks.ifExprAt (rules.expr d (by omega))
         (rules.calls.value (BodyQuant.wantPassive _) (by omega)) (BodyQuant.wantValues _) src
 
+def InnerWalk (pol : Policy) (ready : St → Prop) (d : Nat) (e : SExpr) : Prop :=
+  ∀ ⦃hint b v z⦄, (Check.exprInnerAt d e hint).run b = .ok (v,z) → Carries pol ready b z
+
+theorem membershipSteps {l r : SExpr}
+    (run : (Check.binaryAt (d+1) .in_ l r w s).run b = .ok (v,z))
+    (left : ElementWalk pol ready d l) (right : ElementWalk pol ready d r)
+    (probe : ∀ ⦃a x m⦄, (Check.exprInnerAt d l (some (Check.probeTy .int))).run a = .ok (x,m) →
+      Carries pol ready a m)
+    (expected : ∀ ⦃a x y m⦄, (Check.expectedV l x (some (Check.probeTy .int))).run a = .ok (y,m) →
+      Carries pol ready a m) : Carries pol ready b z := by
+  obtain ⟨_,_,_,_,_,_,_,_,order⟩ := BodyQuant.probeRun run
+  cases order with
+  | literal _ lhs width rhs =>
+    refine (probe lhs).trans (Carries.trans ?_ (right rhs))
+    rcases BodyQuant.literalProbe width with ⟨_,_,rfl⟩ | ⟨_,_,_,meet⟩
+    · exact Carries.refl _
+    · exact expected meet
+  | infer _ test lhs rhs =>
+    cases BodyExpr.contextProbe test
+    exact (left lhs).trans (right rhs)
+  | known _ test rhs _ lhs =>
+    cases BodyExpr.contextProbe test
+    exact (right rhs).trans (left lhs)
+
 theorem membershipWalk {l r : SExpr} (rules : LocalRules k)
     (src : Good k (ExprKind.binary .in_ l r)) (le : d ≤ checkDepth) :
     Walks (wantPolicy k.key) k (Check.exprBodyAt d (.mk (.binary .in_ l r) s) w) := by
@@ -312,23 +336,22 @@ theorem membershipWalk {l r : SExpr} (rules : LocalRules k)
     intro b value z run
     rw [Check.exprBodyAt.eq_def] at run
     change (Check.binaryAt (i+1) .in_ l r w s).run b = .ok (value,z) at run
-    obtain ⟨_,_,_,_,_,_,_,_,order⟩ := BodyQuant.probeRun run
-    have check := rules.expr i (by omega)
-    cases order with
-    | literal _ lhs width rhs =>
-      refine (rules.inner (by omega) left lhs).trans (Carries.trans ?_ (check r _ right rhs))
-      rcases BodyQuant.literalProbe width with ⟨_,_,rfl⟩ | ⟨_,_,_,meet⟩
-      · exact Carries.refl _
-      · exact Walks.expectedInt meet
-    | infer _ test lhs rhs =>
-      cases BodyExpr.contextProbe test
-      exact (check l _ left lhs).trans (check r _ right rhs)
-    | known _ test rhs _ lhs =>
-      cases BodyExpr.contextProbe test
-      exact (check r _ right rhs).trans (check l _ left lhs)
+    exact membershipSteps run
+      (fun {_ _ _ _} h => rules.expr i (by omega) l _ left h)
+      (fun {_ _ _ _} h => rules.expr i (by omega) r _ right h)
+      (fun {_ _ _} h => rules.inner (by omega) left h)
+      (fun {_ _ _ _} h => Walks.expectedInt h)
 
 /-- The sibling checker may infer the right side first. In the other
 order its last call stops before the expected-value check. -/
+theorem pairSteps {l r : SExpr} {p q : V}
+    (run : (Check.pairAt (d+1) l r).run b = .ok ((p,q),z))
+    (left : ElementWalk pol ready d l) (right : ElementWalk pol ready d r)
+    (probe : InnerWalk pol ready (d-1) r) : Carries pol ready b z := by
+  cases Binary.siblings run with
+  | left _ lhs rhs _ _ => exact (left lhs).trans (probe rhs)
+  | right _ rhs lhs _ _ => exact (right rhs).trans (left lhs)
+
 theorem pairWalk {l r : SExpr} (rules : LocalRules k) (le : d ≤ checkDepth)
     (left : Good k l) (right : Good k r) :
     Walks (wantPolicy k.key) k (Check.pairAt d l r) := by
@@ -336,12 +359,10 @@ theorem pairWalk {l r : SExpr} (rules : LocalRules k) (le : d ≤ checkDepth)
   | zero => rw [Check.pairAt]; exact Walks.failure _
   | succ d =>
     rintro b ⟨p,h⟩ z run
-    have check := rules.expr d (by omega)
-    cases Binary.siblings run with
-    | left _ lhs rhs _ _ =>
-      exact (check l _ left lhs).trans (rules.inner (by omega) right rhs)
-    | right _ rhs lhs _ _ =>
-      exact (check r _ right rhs).trans (check l _ left lhs)
+    exact pairSteps run
+      (fun {_ _ _ _} h => rules.expr d (by omega) l _ left h)
+      (fun {_ _ _ _} h => rules.expr d (by omega) r _ right h)
+      (fun {_ _ _ _} h => rules.inner (by omega) right h)
 
 theorem comparisonWalk {op l r} (kind : Binary.Equality op ∨ op = .le)
     (rules : LocalRules k) (src : Good k (ExprKind.binary op l r)) (le : d ≤ checkDepth) :
