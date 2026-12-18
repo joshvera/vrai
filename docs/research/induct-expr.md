@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 230
+# F0019 expression induction, #440 checkpoint 231
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 231, selected alternative payloads
+
+`RowAt.flatLocals` discharges the sibling agreement and write
+premises for a successful flat probe on a checked row. It uses
+`flatRoute` and `Sibling.Route.visit` from the statement lane,
+including the checker depth left after nested alternatives.
+`positionalChecked` and `namedChecked` supply the actual field
+writes. An empty binding list needs only `RowAt.absentBefore`.
+
+The row has to be selected by this probe, with the checker indices,
+depth, constructor table and registry facts in scope. There are
+15 open obligations.
 
 ### Checkpoint 230, reverse visibility across siblings
 
