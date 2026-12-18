@@ -62,6 +62,42 @@ theorem Ready.expected (src : Ready c k m)
       repeat' first | cases last | split at last
     all_goals exact src.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
 
+/-- Name resolution can set a clash flag and update ordinary or
+specialized name tables. It cannot change a binding observation. -/
+theorem SiteWalk.note (pos r) : SiteWalk c sp k (Check.noteRes pos r) := by
+  intro b x z run src
+  let save := { b with resAt := z.resAt, monoRes := z.monoRes, resClash := z.resClash }
+  have same : save = z := by
+    simp only [Check.noteRes,StateT.run_bind,StateT.run_get,pure_bind] at run
+    repeat' first | split at run | (cases run; rfl)
+  refine ⟨?_,unchanged run (by rw [← same])⟩
+  rw [← same]
+  exact src.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+
+/-- A negative fixed-width literal can finish at the width probe.
+All other successful unary operations visit the operand once. -/
+theorem SiteWalk.unary {op loc} (operand : SiteWalk c sp k (Check.exprAt d e none)) :
+    SiteWalk c sp k (Check.exprBodyAt (d+1) (.mk (.unary op e) loc) w) := by
+  rw [Check.exprBodyAt.eq_def]
+  dsimp only [_root_.Surface.Expr.k]
+  split
+  split
+  apply SiteWalk.bind
+  · apply atSite
+    apply Walks.fromEmpty
+    intro start
+    exact Prefix.bvWant _ _ _
+  intro opt
+  cases opt
+  case some => exact SiteWalk.ret _
+  all_goals
+    apply SiteWalk.bind operand
+    intro _
+    apply atSite
+    apply Walks.fromEmpty
+    intro start
+    recording_pattern
+
 /-- These forms inspect their context without entering a new expression,
 pattern or declaration. Successful self reads still require the receiver. -/
 def Recursive (kind : _root_.Surface.ExprKind) : Prop :=

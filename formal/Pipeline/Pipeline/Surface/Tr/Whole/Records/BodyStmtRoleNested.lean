@@ -13,7 +13,7 @@ variable {c : Cx} {sp loc : Span} {k : Focus} {d u : Nat} {x e : SExpr}
   {arms : List _root_.Surface.Arm} {w : Option Check.Ty}
 
 def Remaining : _root_.Surface.ExprKind → Prop
-  | .match_ .. | .tuple .. | .range .. | .component .. | .index .. => False
+  | .match_ .. | .tuple .. | .range .. | .component .. | .index .. | .unary .. | .field .. => False
   | _ => True
 
 def Other (c : Cx) (sp : Span) (k : Focus) (d : Nat) : Prop :=
@@ -53,6 +53,7 @@ def Branches (c : Cx) (sp : Span) (k : Focus) : Nat → SExpr → Option Check.T
     | .range lo hi _ => Branches c sp k d lo (some .int) ∧ Branches c sp k d hi (some .int)
     | .component base .. => Branches c sp k d base none
     | .index base key => Branches c sp k d base none ∧ ∀ t, Branches c sp k d key (some t)
+    | .unary _ arg | .field arg _ => Branches c sp k d arg none
     | _ => Intrinsic c sp k (d+3) e w
   | _,_,_ => True
 
@@ -111,6 +112,15 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
         intro _ _ _ run
         obtain ⟨_,_,ty,_,first,_,second⟩ := BodyExpr.indexRun run
         exact ((child calls.1 receiver).walk first).trans ((child (calls.2 ty) index).walk second)
+      case _ op arg =>
+        exact (child calls away.ofExpr.takeExprKind_unary).walk.unary
+      case _ arg field =>
+        intro _ _ _ run
+        obtain ⟨_,_,_,_,first,_,_,finish⟩ := BodyExpr.fieldRun run
+        have receiver := (child calls away.ofExpr.takeExprKind_field.1).walk first
+        cases finish with
+        | stored _ _ last => subst_vars; exact receiver
+        | derived _ _ write => exact receiver.trans (SiteWalk.note _ _ write)
       exact calls recurs _ rfl
 
 theorem Other.branches (calls : Other c sp k d) {i} (lt : i+4 < d)
@@ -149,6 +159,10 @@ theorem Other.branches (calls : Other c sp k d) {i} (lt : i+4 < d)
         obtain ⟨first,second⟩ := away.ofExpr.takeExprKind_index
         exact ⟨child receiver first,
           fun _ => child index second⟩
+      case _ op arg =>
+        exact child src.ofExpr.takeExprKind_unary away.ofExpr.takeExprKind_unary
+      case _ arg field =>
+        exact child src.ofExpr.takeExprKind_field.1 away.ofExpr.takeExprKind_field.1
       apply calls _ lt u _ w src away
       dsimp only [_root_.Surface.Expr.k]
       unfold Remaining

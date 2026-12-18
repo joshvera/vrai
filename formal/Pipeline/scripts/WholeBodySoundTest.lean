@@ -2731,6 +2731,23 @@ theorem indexedBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.P
   simp [Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive] at base ⊢
   exact base
 
+open BodyHistory.Slots BodyStmt.Guard.Observed in
+/-- The signed minimum may skip its magnitude. The other negation
+visits the receiver and can record a derived field at the same span. -/
+theorem unaryFieldRoles (c : Cx) (s : Span) (k : Focus) (f : _root_.Surface.Ident) :
+    SiteWalk c s k (Check.exprAt 12 (.mk (.unary .neg (.mk (.int 128) s)) s) (some (.bv true 8))) ∧
+    Alias.Branches c s k 12 (.mk (.unary .not (.mk (.field (.mk .selfValue s) f) s)) s) none := by
+  constructor
+  · apply Intrinsic.walk
+    intro _ j eq
+    have : j = 10 := by omega
+    subst j
+    apply SiteWalk.unary
+    apply Intrinsic.walk
+    intro impossible
+    exact False.elim impossible
+  · simp [Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive]
+
 open BodyHistory.Slots BodyLimits.Occurrence BodyStmt.Guard.Observed in
 /-- A lower-bound match at home cannot bind the watched pattern in a
 supported alias, regardless of the spans of the surrounding expressions. -/
@@ -3341,6 +3358,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Alias.Other.branches,
   ``BodyStmt.Guard.Observed.Alias.Sources.calls,
   ``indexedBranchRoles,
+  ``BodyStmt.Guard.Observed.SiteWalk.note, ``BodyStmt.Guard.Observed.SiteWalk.unary,
+  ``unaryFieldRoles,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

@@ -982,6 +982,12 @@ supply the actual receiver and key visits. `indexedBranchRoles` checks
 that a range paired with an indexed read using a projected literal key
 leaves only the collection path to prove.
 
+`SiteWalk.unary` covers the fixed-width literal probe and ordinary
+operand evaluation. `BodyExpr.fieldRun` identifies the receiver visit.
+Stored fields stop there. For derived fields, `SiteWalk.note` preserves
+the pattern table through the function resolution write.
+`unaryFieldRoles` checks signed `-128i8` and a negated receiver field.
+
 For a range alias `A` with lower bound `match true { x => 0 }` and
 upper bound `1`, the checker can resolve `A::K` to no constructor and
 still record `x`. The enclosing expression span says nothing about that
