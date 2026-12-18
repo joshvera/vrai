@@ -593,13 +593,13 @@ theorem UnionScan.probeAt {origin : Cx} {value : SExpr} {dom : _root_.Surface.Do
 
 /-- Use the checked type after substitution. Listed fields have their
 own enumeration, while outer sets and maps recurse through typeDom. -/
-inductive BooleanCollection (st : St) : Check.Ty → Prop where
-  | field {t : Check.Ty} : BooleanField st t → BooleanCollection st t
-  | set {u : Check.Ty} : BooleanCollection st u → BooleanCollection st (.set u)
-  | map {u v : Check.Ty} : BooleanCollection st u → BooleanCollection st v →
-      BooleanCollection st (.map u v)
+inductive ProjectionType (st : St) : Check.Ty → Prop where
+  | field {t : Check.Ty} : ListedField st t → ProjectionType st t
+  | set {u : Check.Ty} : ProjectionType st u → ProjectionType st (.set u)
+  | map {u v : Check.Ty} : ProjectionType st u → ProjectionType st v →
+      ProjectionType st (.map u v)
 
-theorem BooleanCollection.inputs {base : Cx} (shape : BooleanCollection base.st t)
+theorem ProjectionType.inputs {base : Cx} (shape : ProjectionType base.st t)
     (state : c.st = base.st) (clear : base.st.opaqueTys = [])
     (layout : Front.lay c.st Front.layDepth t = some τ) :
     TypedInputs l k Φ Γ base c t τ := by
@@ -623,7 +623,7 @@ the pattern slot retained by the selected checker run. -/
 def ProjectionDomain (c : Cx) (p : _root_.Surface.Pattern) : _root_.Surface.Domain → Prop
   | .in_ e => ∃ items pos, e = .mk (.set items) pos ∧
       LiteralTree (fun _ => True) (.mk (.set items) pos)
-  | .type _ => ∀ t, c.patTyRec c.unit p.sp = some t → BooleanCollection c.st t
+  | .type _ => ∀ t, c.patTyRec c.unit p.sp = some t → ProjectionType c.st t
 
 /-- Supply the full union induction for mixed named domains.
 Only a nonfinal expression binder can require the root slot.

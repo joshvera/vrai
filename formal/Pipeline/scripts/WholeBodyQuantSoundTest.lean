@@ -821,7 +821,7 @@ private theorem nominalProjectionDomain {c : Cx}
   · contradiction
   · simp at mem
     cases mem
-    apply BooleanField.record row
+    apply ListedField.record row
     simp only [List.map_cons,List.map_nil,List.mem_cons,List.not_mem_nil,or_false]
     rintro _ (rfl | rfl)
     · exact .bool
@@ -841,11 +841,8 @@ private theorem scannedAtomMap {a : BodyLimits.ScanCx} {c : Cx}
   obtain ⟨history⟩ := BodyHistory.checkedHistory hc
   have clear := BodyHistory.Pass.noOpaque history
   apply scannedTypeDomain size rfl same lay
-  obtain ⟨κ,ν,rfl,key,value⟩ := mapLayout lay
-  rw [TypedInputs.eq_def]
-  rintro _ _ eq
-  cases eq
-  exact ⟨atomInputs clear decl key,atomInputs clear decl value,atomInputs clear decl value⟩
+  rw [same] at clear decl
+  exact ProjectionType.inputs (.map (.field (.atoms decl)) (.field (.atoms decl))) same clear lay
 
 /-- Exercise both dispatches at the minimum fuel. The result uses
 the declaration's base and preserves the order of its two labels. -/
@@ -883,6 +880,22 @@ private theorem atomValuesShort {a : BodyLimits.ScanCx} {id : Nat} {name labels}
     simp only [decl]
     rw [tyDom.eq_def]
     rfl
+
+/-- The very same atom declaration can occur under a listed option
+and a tuple. Only the checked pattern type determines this shape. -/
+private theorem atomProjectionDomain {c : Cx}
+    {p : _root_.Surface.Pattern} {te : _root_.Surface.TypeExpr}
+    {id : Nat} {name labels}
+    (decl : c.st.types[id]? = some ⟨name,.atoms labels⟩)
+    (recorded : c.patTyRec c.unit p.sp = some (.option (.tuple [.bool,.def_ id]))) :
+    ProjectionDomain c p (.type te) := by
+  intro t read
+  rw [Option.some.inj (read.symm.trans recorded)]
+  refine .field (.option (.tuple ?_))
+  simp only [List.mem_cons,List.not_mem_nil,or_false]
+  rintro _ (rfl | rfl)
+  · exact .bool
+  exact .atoms decl
 
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
@@ -922,18 +935,19 @@ private theorem atomValuesShort {a : BodyLimits.ScanCx} {id : Nat} {name labels}
     ``UnionPrefix.namedSpace, ``middleUnionSpace,
     ``namedProjectionInputs, ``shadowingUnionChildren,
     ``UnionScan.probeAt, ``refusedUnionProbe,
-    ``BinderScan.recorded, ``BooleanCollection.inputs, ``mixedUnionChildren,
+    ``BinderScan.recorded, ``ProjectionType.inputs, ``mixedUnionChildren,
     ``Counted.next, ``ListedValues.bool, ``Listed.capProduct, ``Listed.rows,
     ``Listed.records, ``ListedValues.tuple, ``listedInputs, ``listedTupleDomain,
-    ``Listed.branchValues, ``ListedValues.option, ``BooleanField.values, ``listedUnionChildren,
+    ``Listed.branchValues, ``ListedValues.option, ``ListedField.values, ``listedUnionChildren,
     ``ListedValues.record, ``listedRecordValues,
     ``Listed.branches, ``variantSuffix,
     ``ListedValues.variant, ``listedVariantValues,
     ``nominalInputs, ``scannedNominalVariant,
-    ``BooleanField.inputs, ``nominalProjectionDomain,
+    ``ListedField.inputs, ``nominalProjectionDomain,
     ``atomInputs, ``scannedAtomMap,
     ``Listed.closedAtoms, ``twoAtomValues,
     ``ListedValues.atoms, ``listedAtomPair, ``atomValuesShort,
+    ``atomProjectionDomain,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

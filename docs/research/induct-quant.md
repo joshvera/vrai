@@ -1,5 +1,15 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 219, supply projection inputs from recorded atom types
+
+The local shape judgments now cover Boolean and atom leaves. They
+are named `ListedField` and `ProjectionType` (formerly `BooleanField`
+and `BooleanCollection`). The same declaration supplies `atomInputs`
+at a direct leaf and `ListedValues.atoms` under a product or sum.
+The map control now derives its key and both value inputs from the
+shape proof. A second control reads the pattern type of an optional
+Boolean and atom pair. The integration audit verified 142 reports.
+
 ## Checkpoint 218, count nested atom fields at their scanned allowance
 
 `ListedValues.atoms` joins the final atom declaration to the scanner's

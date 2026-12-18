@@ -563,29 +563,32 @@ theorem ListedValues.atoms {id : Nat} {name labels}
     simp only [decl,Bind.bind,Except.bind,pure,Except.pure]
     exact Listed.closedAtoms _ base labels.length
 
-/-- Boolean leaves may be nested through tuple, option, record and
-variant fields. Each nominal edge is indexed by the exact checked
+/-- Boolean and atom leaves may be nested through tuples, options,
+records and variants. Each nominal edge is indexed by the exact checked
 declaration. No constructor name lookup is performed. -/
-inductive BooleanField (st : Check.St) : Check.Ty → Prop where
-  | bool : BooleanField st .bool
-  | tuple {cs : List Check.Ty} : (∀ t ∈ cs, BooleanField st t) → BooleanField st (.tuple cs)
-  | option {t : Check.Ty} : BooleanField st t → BooleanField st (.option t)
+inductive ListedField (st : Check.St) : Check.Ty → Prop where
+  | bool : ListedField st .bool
+  | atoms {id : Nat} {name labels} (decl : st.types[id]? = some ⟨name,.atoms labels⟩) :
+      ListedField st (.def_ id)
+  | tuple {cs : List Check.Ty} : (∀ t ∈ cs, ListedField st t) → ListedField st (.tuple cs)
+  | option {t : Check.Ty} : ListedField st t → ListedField st (.option t)
   | record {id : Nat} {name fs} (decl : st.types[id]? = some ⟨name,.struct fs⟩)
-      (each : ∀ t ∈ fs.map (·.ty), BooleanField st t) : BooleanField st (.def_ id)
+      (each : ∀ t ∈ fs.map (·.ty), ListedField st t) : ListedField st (.def_ id)
   | variant {id : Nat} {name ks} (decl : st.types[id]? = some ⟨name,.variant ks⟩)
-      (each : ∀ k ∈ ks, ∀ t ∈ k.fields.map (·.ty), BooleanField st t) : BooleanField st (.def_ id)
+      (each : ∀ k ∈ ks, ∀ t ∈ k.fields.map (·.ty), ListedField st t) : ListedField st (.def_ id)
 
-theorem BooleanField.values (shape : BooleanField c.st t)
+theorem ListedField.values (shape : ListedField c.st t)
     (same : c.st = a.st) (clear : c.st.opaqueTys = []) :
     ListedValues d a Φ Γ c t := by
   induction shape with
   | bool => exact ListedValues.bool
+  | atoms decl => exact ListedValues.atoms same clear decl
   | tuple _ ih => exact ListedValues.tuple ih
   | option _ ih => exact ListedValues.option ih
   | record decl _ ih => exact ListedValues.record same clear decl ih
   | variant decl _ ih => exact ListedValues.variant same clear decl ih
 
-theorem BooleanField.inputs (shape : BooleanField base.st t)
+theorem ListedField.inputs (shape : ListedField base.st t)
     (state : c.st = base.st) (clear : base.st.opaqueTys = [])
     (lay : Front.lay c.st Front.layDepth t = some τ) :
     TypedInputs d n Φ Γ base c t τ := by
@@ -596,6 +599,7 @@ theorem BooleanField.inputs (shape : BooleanField base.st t)
     fun a owner => values a (state.trans (congrArg Cx.st owner.symm))
   cases shape with
   | bool => rw [TypedInputs]; trivial
+  | atoms decl => exact atomInputs clear decl lay
   | tuple => exact listedInputs (.inl ⟨_,rfl⟩) lay structural
   | option => exact listedInputs (.inr ⟨_,rfl⟩) lay structural
   | record decl => exact nominalInputs state (.inl ⟨_,_,decl⟩) lay values
