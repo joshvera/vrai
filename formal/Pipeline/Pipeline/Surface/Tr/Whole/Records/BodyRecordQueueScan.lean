@@ -193,15 +193,13 @@ theorem scannedOrderedStepMatch {v : V}
       (.mk (.match_ e xs) s) z (n+2) Γ c alg out)
     (expr : (Check.exprAt d e none).run b = .ok (v,u))
     (layout : Front.lay st Front.layDepth v.ty = some σ)
-    (child : ∀ a : ScanCx, a.toCx = scanCx c → BodyLimits.Failure.visit 999 a n (.value e) = .ok () →
-      ∃ x : Tm Φ Γ σ, tr n Φ Γ c e = .ok ⟨σ,x⟩)
+    {a : ScanCx} (same : a.toCx = scanCx c)
+    (plan : (ArmPlan.plan a e.sp true v.ty n xs).run 999 a true v.ty = .ok ())
+    {x : Tm Φ Γ σ} (term : tr n Φ Γ c e = .ok ⟨σ,x⟩)
     (ordered : c.ctorInfo v.ty = .error "translator: not a variant" ∨
       ∃ cs, c.ctorInfo v.ty = .ok cs ∧ flatNames c v.ty xs = false)
     (branches : OrderedStepChildren Γ c alg out d v.ty rs.state u xs σ n) :
     ∃ result, trA (n+2) Φ Γ c F alg out (.mk (.match_ e xs) s) = .ok result := by
-  have read := stepScrutineeRead selected here expr
-  obtain ⟨a,same,test,plan⟩ := stepMatchScan selected here.site read
-  obtain ⟨x,term⟩ := child a same test
   rw [orderedPlan same (ordered.imp_right fun ⟨_,_,skip⟩ => skip)] at plan
   rcases orderedStepMatch selected here expr layout term ordered
       (fun path le single => branches same path le single ((path.reaches same single).passes plan))
@@ -229,10 +227,12 @@ theorem scannedStepMatch {v : V}
     (here : BodyStmt.ActionReached rs (d+1) rs.state b []
       (.mk (.match_ e xs) s) z (n+2) Γ c alg out)
     (expr : (Check.exprAt d e none).run b = .ok (v,u))
-    (layout : Front.lay st Front.layDepth v.ty = some σ)
-    (child : ∀ a : ScanCx, a.toCx = scanCx c → BodyLimits.Failure.visit 999 a n (.value e) = .ok () →
+    (child : ∀ {σ}, Front.lay st Front.layDepth v.ty = some σ →
+      BodyLimits.site c e.sp = .ok () → ∀ {a : ScanCx}, a.toCx = scanCx c →
+      BodyLimits.Failure.visit 999 a n (.value e) = .ok () →
       ∃ x : Tm Φ Γ σ, tr n Φ Γ c e = .ok ⟨σ,x⟩)
-    (payload : ∀ {a : ScanCx}, a.toCx = scanCx c →
+    (payload : ∀ {σ}, Front.lay st Front.layDepth v.ty = some σ →
+      ∀ {a : ScanCx}, a.toCx = scanCx c →
       ∀ {cs}, c.ctorInfo v.ty = .ok cs → flatNames c v.ty xs = true →
       ∀ {ctor : Constructor} {i ts binds body p pos fuel},
       ProbeAt (ctorProbe c n xs) cs.zipIdx (ctor,i) →
@@ -248,27 +248,32 @@ theorem scannedStepMatch {v : V}
         let pair := fieldLets (Φ := Φ) c ts (generated "p") binds
         let branch := env.extend (generated "p") (Front.payloadTy ts)
         ∃ r, trA n Φ (letEnv pair.1 branch) pair.2 F alg out body = .ok r)
-    (branches : OrderedStepChildren Γ c alg out d v.ty rs.state u xs σ n) :
+    (branches : ∀ {σ}, Front.lay st Front.layDepth v.ty = some σ →
+      OrderedStepChildren Γ c alg out d v.ty rs.state u xs σ n) :
     ∃ result, trA (n+2) Φ Γ c F alg out (.mk (.match_ e xs) s) = .ok result := by
+  have read := stepScrutineeRead selected here expr
+  obtain ⟨a,same,test,plan⟩ := stepMatchScan selected here.site read
+  obtain ⟨site,σ,layout⟩ := scannedSiteLayout same test read
+  rw [here.site.finalState] at layout
+  obtain ⟨x,term⟩ := child layout site same test
   cases names : c.ctorInfo v.ty with
   | error msg =>
-    exact scannedOrderedStepMatch selected here expr layout child (.inl (notVariant names)) branches
+    exact scannedOrderedStepMatch selected here expr layout same plan term
+      (.inl (notVariant names)) (branches layout)
   | ok cs =>
     cases flat : flatNames c v.ty xs with
     | false =>
-      exact scannedOrderedStepMatch selected here expr layout child (.inr ⟨cs,names,flat⟩) branches
+      exact scannedOrderedStepMatch selected here expr layout same plan term
+        (.inr ⟨cs,names,flat⟩) (branches layout)
     | true =>
-      have read := stepScrutineeRead selected here expr
-      obtain ⟨a,same,test,plan⟩ := stepMatchScan selected here.site read
-      obtain ⟨x,term⟩ := child a same test
       have known : a.toCx.ctorInfo v.ty = .ok cs := by rw [same]; exact names
       have direct : flatNames a.toCx v.ty xs = true := by rw [scanFlatNames same,flat]
       have probe : ctorProbe a n xs = ctorProbe c n xs := by rw [same]; rfl
       rcases flatStepMatch selected here expr layout term names flat
-          (fun path hit => payload same names flat path hit
+          (fun path hit => payload layout same names flat path hit
             ((ProbeAt.stepReaches (sc := a) (by rw [probe]; exact path)
               known direct (by rw [probe]; exact hit)).passes plan))
-          (fun _ failure paid => fun path le single => branches same path le single
+          (fun _ failure paid => fun path le single => branches layout same path le single
             ((path.reaches same single).passes (failure.scan same paid known direct plan)))
           with result | ⟨_,_,_,failure,why⟩
       · exact result

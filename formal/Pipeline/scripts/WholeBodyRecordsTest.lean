@@ -402,6 +402,36 @@ example {Φ : TypedTLA.FnTyEnv} {F : TypedTLA.TyEnv → Type} {alg : Alg Φ F} {
   split at read <;> cases read
   assumption
 
+-- A Boolean action match goes straight to the ordered children.
+-- The selected step supplies the expression check, its site and layout.
+example {Φ : TypedTLA.FnTyEnv} {F : TypedTLA.TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
+    {st b z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {xs : Arms} {s pos : Span} {k d Γ c}
+    (selected : BodyLimits.roots st = .ok rs)
+    (reached : BodyStmt.ActionReached rs (d+3+1) rs.state b []
+      (.mk (.match_ (.mk (.bool true) pos) xs) s) z (k+2+2) Γ c alg out)
+    (plain : c.wantAtRec c.unit pos = none)
+    (branches : ∀ {v u}, (Check.exprAt (d+3) (.mk (.bool true) pos) none).run b = .ok (v,u) →
+      OrderedStepChildren Γ c alg out (d+3) .bool rs.state u xs .bool (k+2)) :
+    ∃ r, trA (k+2+2) Φ Γ c F alg out (.mk (.match_ (.mk (.bool true) pos) xs) s) = .ok r := by
+  obtain ⟨v,u,expr,_⟩ := stepMatch selected reached
+  have typed : v.ty = .bool := by
+    obtain ⟨_,_,_,run,_,meet⟩ := BodyExpr.expectedRun (d := d+1) expr
+    cases meet
+    exact (BodyExpr.checkedBool (Φ := Φ) (Γ := Γ) (k := 2) run plain).2.1
+  refine scannedStepMatch selected reached expr ?_ ?_ ?_
+  · intro σ layout _ _ _ _
+    rw [typed] at layout
+    cases layout
+    exact ⟨_,BodyExpr.boolValue (k := k+1) true plain⟩
+  · intro σ layout a same cs names
+    rw [typed] at names
+    contradiction
+  · intro σ layout
+    rw [typed] at layout ⊢
+    cases layout
+    exact branches expr
+
 -- The next alternative has spent one step on expansion and one
 -- on the conditional test. Its own check supplies the constructor reads.
 example {Φ : TypedTLA.FnTyEnv} {σ : TypedTLA.Ty} {F : TypedTLA.TyEnv → Type}
