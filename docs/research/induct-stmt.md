@@ -710,6 +710,11 @@ at the smaller depth. A fresh variant reserves an empty row, checks nested
 fields in declaration scope and installs the distinct list in the resulting
 table, which can contain new rows from those fields.
 
+[`Tags.Safe.resultTy`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTagQueries.lean)
+checks that the built-in `Ok` and `Err` names are distinct at allocation.
+The gate specializes `Outer<T>` with a `Wrap(Result<T, Bool>)` payload at
+`Int` and checks both rows, then verifies reuse of the nested result.
+
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.

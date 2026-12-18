@@ -1407,6 +1407,22 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
           throw <| IO.userError s!"unexpected duplicate diagnostic {diag.msg}"
       | _,_ => throw <| IO.userError "constructor check disagreed with declaration names"
   IO.println "Checked distinct and duplicate tags in direct and instantiated variants"
+  let param : _root_.Surface.TypeExpr := .mk (.path (name "T" ⟨2170,2171⟩) []) ⟨2170,2171⟩
+  let errTy : _root_.Surface.TypeExpr := .mk (.path (name "Bool" ⟨2172,2176⟩) []) ⟨2172,2176⟩
+  let nested : _root_.Surface.TypeExpr :=
+    .mk (.path (name "Result" ⟨2163,2169⟩) [param,errTy]) ⟨2163,2177⟩
+  let wrapped : _root_.Surface.TypeItem := ⟨⟨"Outer",2150,2155⟩,[⟨"T",2156,2157⟩],
+    .variant [⟨⟨"Wrap",2158,2162⟩,.positional [nested],⟨2158,2178⟩⟩],⟨2145,2179⟩⟩
+  let genericSeed := { seed with genericTypes := seed.genericTypes.insert "Outer" (wrapped,0) }
+  let .ok (.def_ 0,post) := (Check.instTysAt 32 "Outer" [.int] ⟨2180,2190⟩).run genericSeed
+    | throw <| IO.userError "outer specialization lost its reserved row"
+  let #[⟨_,.variant [⟨"Wrap",[⟨"0",.def_ 1⟩]⟩]⟩,
+        ⟨_,.variant [⟨"Ok",[⟨"0",.int⟩]⟩,⟨"Err",[⟨"0",.bool⟩]⟩]⟩] := post.types
+    | throw <| IO.userError "outer type overwrote the nested result or lost its substitution"
+  let .ok (.def_ 1,again) := (Check.resultTy .int .bool).run post
+    | throw <| IO.userError "cached result lookup returned a different row"
+  unless again.types.size == 2 do throw <| IO.userError "cached result allocated another row"
+  IO.println "Checked nested Result allocation, payload substitution and cached reuse"
   let swap := _root_.Surface.Pattern.mk (.named ctorPath
     [(⟨"p",1803,1804⟩,none),(⟨"flag",1806,1810⟩,none)] false) ⟨1800,1811⟩
   let rows := [_root_.Surface.Arm.mk swap (read "p" ⟨1816,1817⟩) ⟨1800,1817⟩]
@@ -1645,6 +1661,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.MatchRhs.Tags.Valid.names, ``BodyStmt.MatchRhs.Tags.Valid.push, ``BodyStmt.MatchRhs.Tags.install,
   ``BodyStmt.MatchRhs.Tags.defineTypes,
   ``BodyStmt.MatchRhs.Tags.instTysAt,
+  ``BodyStmt.MatchRhs.Tags.Safe.resultTy,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

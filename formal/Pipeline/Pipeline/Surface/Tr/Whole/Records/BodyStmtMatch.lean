@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFlatScope
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtTagInstances
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtTagQueries
 import Pipeline.Surface.Tr.Whole.Records.BodyArmSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyLetSlot
 
