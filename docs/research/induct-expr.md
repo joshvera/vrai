@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 165
+# F0019 expression induction, #440 checkpoint 167
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,24 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 167, collection loop preservation
+
+`StepPosition.keep` aligns the selected visit with the committed
+loop. Earlier checks preserve the input and recording flag, and
+later checks preserve the saved address. `Steps.preserve` requires
+disjointness only for fresh indices. The cached seed has no second
+checker call. There are 19 open obligations.
+
+### Checkpoint 166, collection occurrence isolation
+
+`ListPosition.index` recovers a valid index for both the ordinary
+loop and its inference seed. `ListPosition.isolate` uses #440's
+`Operand.focusItem` with a permutation of indices. The remaining
+occurrences must be disjoint even if another element has the same
+syntax. This is the occurrence part of the set and sequence proof.
+The checker schedule still needs to carry the slot through each
+other element. There are 19 open obligations.
 
 ### Checkpoint 165, membership containers and integration
 

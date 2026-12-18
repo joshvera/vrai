@@ -1,6 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
 import Pipeline.Surface.Tr.Whole.Records.BodySingleSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
+import Pipeline.Surface.Tr.Whole.Records.BodyCollectionSlots
 
 /-! F0019, #440. Lift expression visits through either checker exit
 while retaining one enclosing statement for all descendants. -/
@@ -351,5 +352,98 @@ theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d
     exact gap.missing ((gap.parents (by cases order <;> omega) parent).memberProbe order)
   | container parent order =>
     exact gap.missing ((gap.parents (by omega) parent).memberContainer order).anchored
+
+section Lists
+open BodyHistory BodyHistory.Slots BodyLayout.Operand
+variable {xs : List SExpr} {pre : Option (Nat × V)} {is : List Nat} {i j : Nat}
+  {ty : Check.Ty} {z : St} {t : Option Check.Ty}
+
+theorem StepPosition.freshAt (pos : StepPosition d xs pre b is w j a t) :
+    j ∈ is ∧ Fresh pre j := by
+  induction pos with
+  | here fresh => exact ⟨List.mem_cons_self,fresh⟩
+  | next _ _ _ ih | skip _ _ ih => exact ⟨List.mem_cons_of_mem _ ih.1,ih.2⟩
+
+theorem ListPosition.index (pos : ListPosition d xs b w j a t) : j ∈ List.range xs.length := by
+  cases pos with
+  | direct _ atPos | later _ _ atPos => exact atPos.freshAt.1
+  | first pick => exact (seedIndexRun pick).2 _ rfl
+
+/-- Isolate a source index before moving a seed out of order. Equal
+element syntax at another index stays in the disjointness check. -/
+theorem ListPosition.isolate {n post} (pos : ListPosition d xs b w j a t)
+    (slot : Nested d a xs[j]! t x post) :
+    let sites := fun e : SExpr => BodyLimits.Occurrence.visit n (.expr e)
+    Cost x.sp (xs.forM sites) 1 ∧
+      (Room x.sp (xs.forM sites) 1 → Room x.sp (sites xs[j]!) 1 ∧
+        ∀ i ∈ List.range xs.length, i ≠ j → Slots.Apart x.sp (sites xs[i]!)) := by
+  have hit := pos.index
+  have perm : (List.range xs.length).Perm (j :: (List.range xs.length).filter (· != j)) := by
+    apply (List.perm_ext_iff_of_nodup List.nodup_range
+      (List.nodup_cons.mpr ⟨by simp,List.nodup_range.filter _⟩)).mpr
+    intro k
+    by_cases eq : k = j <;> simp [eq,hit]
+  have elements : ((List.range xs.length).map fun i => xs[i]!) = xs := by
+    apply List.ext_getElem (by simp)
+    intro i h lt
+    simp [List.getElem?_eq_getElem lt]
+  have order := perm.map fun i => xs[i]!
+  rw [elements,List.map_cons] at order
+  obtain ⟨cost,cut⟩ := focusItem (f := fun e : SExpr => BodyLimits.Occurrence.visit n (.expr e))
+    order (fun _ => growsVisit) (slot.cost n)
+  refine ⟨cost,fun room => ⟨(cut room).1,?_⟩⟩
+  intro i mem ne
+  exact (cut room).2 _ (List.mem_map.mpr ⟨i,List.mem_filter.mpr ⟨mem,by simpa using ne⟩,rfl⟩)
+
+/-- A reused seed has no checker call in this loop. Only fresh indices
+need a disjointness proof. -/
+theorem Steps.preserve {k : Focus} (steps : Steps d xs pre ty b is w z)
+    (good : ∀ i ∈ is, Fresh pre i → Good k xs[i]!) (h : State k b) :
+    State k z := by
+  induction steps with
+  | nil => exact h
+  | check fresh run _ _ ih =>
+    exact ih (fun _ mem => good _ (List.mem_cons_of_mem _ mem))
+      (((Slots.step d).exprAt _ _ (good _ List.mem_cons_self fresh) h run).1)
+  | reuse _ _ ih => exact ih (fun _ mem => good _ (List.mem_cons_of_mem _ mem)) h
+
+theorem StepPosition.keep {n m post} (pos : StepPosition d xs pre b is w j a t)
+    (steps : Steps d xs pre ty b is w z) (unique : is.Nodup)
+    (slot : Nested d a xs[j]! t x post)
+    (room : Room x.sp (BodyLimits.Occurrence.visit n (.expr xs[j]!)) 1)
+    (apart : ∀ i ∈ is, i ≠ j → Slots.Apart x.sp (BodyLimits.Occurrence.visit n (.expr xs[i]!)))
+    (h : State (focus m x.sp) b) (active : b.record = true) :
+    State (save (focus m x.sp) post) z ∧ Snapshot (focus m x.sp) post := by
+  induction pos with
+  | here fresh =>
+    cases steps with
+    | reuse hit => exact (fresh _ _ hit rfl).elim
+    | check _ run _ rest =>
+      obtain ⟨saved,snap⟩ := slot.keep h active room run
+      refine ⟨rest.preserve ?_ saved,snap⟩
+      intro i mem _
+      exact child.expr (d := n) fun _ => apart i (List.mem_cons_of_mem _ mem)
+        (fun eq => (List.nodup_cons.mp unique).1 (eq ▸ mem))
+  | next fresh run pos ih =>
+    cases steps with
+    | reuse hit => exact (fresh _ _ hit rfl).elim
+    | check _ first _ rest =>
+      rw [run] at first
+      cases first
+      refine ih rest (List.nodup_cons.mp unique).2 slot room
+        (fun _ mem => apart _ (List.mem_cons_of_mem _ mem)) ?_
+        ((((Pass.step d).exprAt _ _).run (b := true) run).record.trans active)
+      refine ((Slots.step d).exprAt _ _ ?_ h run).1
+      exact child.expr (d := n) fun _ => apart _ List.mem_cons_self
+        (fun eq => (List.nodup_cons.mp unique).1 (eq.symm ▸ pos.freshAt.1))
+  | skip hit _ ih =>
+    cases steps with
+    | check fresh => exact (fresh _ _ hit rfl).elim
+    | reuse same rest =>
+      rw [hit] at same
+      cases same
+      exact ih rest (List.nodup_cons.mp unique).2 slot room (fun _ mem => apart _ (List.mem_cons_of_mem _ mem)) h active
+
+end Lists
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
