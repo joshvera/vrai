@@ -873,5 +873,32 @@ theorem pathClean {actual i b w kind p} (trace : ScanTrace rs c)
     simp only [resolution,clash,↓reduceIte] at read
     contradiction
 
+/-- Field dispatch tests the identifier span even if the field turns
+out to be stored. The expected-type literal shortcut cannot apply. -/
+theorem fieldClean {actual i b w x f} (trace : ScanTrace rs c)
+    (reach : VisitPath rs c actual i b (.mk (.field x f) s) w n) :
+    CleanName c f.span := by
+  have scanned : ∃ j, Scanned j c n (.value (.mk (.field x f) s)) := by
+    cases trace.visits reach with
+    | value ok => exact ⟨_,ok⟩
+    | expected ok _ =>
+      rcases typedVisit ok with value | ⟨_,lit,_⟩
+      · exact ⟨_,value⟩
+      change ScanLiteral (.field x f) at lit
+      cases lit
+  obtain ⟨_|j,h⟩ := scanned
+  · contradiction
+  change (site c s >>= fun _ => budget c s (left c s n) "expression" >>= fun _ =>
+    (resolution c f.span >>= _) >>= _) = .ok () at h
+  obtain ⟨_,_,h⟩ := splitOK h
+  obtain ⟨_,_,h⟩ := splitOK h
+  obtain ⟨_,dispatch,_⟩ := splitOK h
+  obtain ⟨_,read,_⟩ := splitOK dispatch
+  unfold CleanName
+  apply Bool.eq_false_iff.mpr
+  intro clash
+  simp only [resolution,clash,↓reduceIte] at read
+  contradiction
+
 end ScanTrace
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

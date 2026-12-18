@@ -1168,4 +1168,39 @@ theorem ctorPayload (selected : BodyLimits.roots st = .ok rs)
   rw [state]
   exact (path.afterExit selected body).toTables.rows id bound
 
+/-- Stored fields end in the base state. A derived lookup instead
+writes the selected function at the field name, in the base mode. -/
+theorem fieldOwner (selected : BodyLimits.roots st = .ok rs)
+    (state : c.st = st) (scan : ScanTrace rs c) : FieldRecording rs c := by
+  intro i b x f s hint n raw z base m owner fs path run child ty kind
+  obtain ⟨_,_,_,_,checked,decl,row,finish⟩ := fieldRun run
+  rw [child] at checked
+  cases checked
+  rw [ty] at decl
+  cases decl
+  rw [kind] at row
+  cases row
+  have later := path.afterExit selected run
+  cases finish with
+  | stored hit _ last =>
+    simp only [hit,Option.isSome_some,↓reduceIte]
+    subst z
+    intro id _ _ bound
+    rw [state]
+    exact later.toTables.rows id bound
+  | @derived key miss _ note =>
+    simp only [miss,Option.isSome_none,Bool.false_eq_true,↓reduceIte]
+    have pre := ((Pass.step i).exprAt _ _).run (b := true) child
+    have active := pre.record.trans (path.facts selected).recording.1
+    have unit := pre.cur.trans (path.facts selected).caller
+    have same := ((Lexical.step i).exprAt _ _).run child
+    have own := same.2.trans path.owner
+    refine ResolutionAt.ofWrite (a := m) (r := .fn key) ?_
+      (by rw [state]; exact later.resolutions)
+      (fun plain => path.anchored.noShadow path selected run plain _) (scan.fieldClean path)
+    rw [(Prod.mk.inj (resOwner note)).2,← unit]
+    split
+    · exact ResFrame.specialized note active (by assumption) own
+    · exact ResFrame.ordinary note active (Bool.eq_false_iff.mpr (by assumption))
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
