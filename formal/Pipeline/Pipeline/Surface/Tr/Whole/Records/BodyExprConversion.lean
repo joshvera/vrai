@@ -2712,6 +2712,41 @@ theorem emptyProduct {declared key item j mark} {q : BodyLimits.ScanCx}
         (BodyRecords.emptyTuple (k := k) (Φ := Φ) (Γ := Γ)
           (cx := {q.toCx with met := mark, locals := [], self := none}) body plain).2.2
 
+/-- Evidence for replaying one checked assignment expression. Keep
+the checker interval and hint indexed by this occurrence. A nested
+scope may change the locals, marker, depth and translation environment. -/
+structure ValueInput (q : BodyLimits.ScanCx) (Γ : TyEnv) (c : Cx)
+    (d : Nat) (b : St) (x : SExpr) (w : Option Check.Ty) (v : V) (z : St) (τ : Ty) : Prop where
+  run : (Check.exprAt d x w).run b = .ok (v,z)
+  good : Index.Good (Index.extent b) w
+  region : ConstantRegion q b z x true
+  pairs : ConstantPairs q x
+  scope : BodyEntry.Scope b Γ c
+  context : c = {q.toCx with locals := c.locals, self := none, met := c.met, tempDepth := c.tempDepth}
+  layout : Front.lay q.st Front.layDepth v.ty = some τ
+
+/-- An assignment starts with a fresh checker body, even when its
+caller has locals or a receiver. Recover the result layout from the
+retained slot rather than assuming the cache and result types agree. -/
+theorem assignmentInput {declared key item mark} {q : BodyLimits.ScanCx}
+    (visit : Visit st declared key item x)
+    (region : ConstantRegion (home q key item) (entering visit.before item) visit.after x true)
+    (pairs : ConstantPairs (home q key item) x)
+    (read : RecordedLayout (home q key item) x.sp τ) :
+    ValueInput (home q key item) Γ
+      (BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit)
+      checkDepth (entering visit.before item) x (some (visit.before.constTys.get! key))
+      visit.result visit.after τ := by
+  obtain ⟨_,stored,ok⟩ := region.read visit.run
+  unfold RecordedLayout at read
+  rw [stored] at read
+  refine ⟨visit.run,visit.indices.2,region,pairs,?_,rfl,(compatibleLayout ok).symm.trans read⟩
+  constructor
+  · intro bad
+    contradiction
+  · intro name t info bad
+    contradiction
+
 /-- Paths, scanner leaves and constant trees with aggregates, reads,
 ranges and covered operators are discharged before reaching this continuation. -/
 def Remaining (st declared : St) (start : BodyLimits.ScanCx) (first : String)
@@ -2723,8 +2758,10 @@ def Remaining (st declared : St) (start : BodyLimits.ScanCx) (first : String)
     q.st = st → q.key = start.key → q.st.consts.get? key = some item → item.value = some value →
     Front.lay st Front.layDepth (visit.before.constTys.get! key) = some τ →
     BodyLimits.Failure.destination j atValue fuel t value = .ok () →
-    BodyLayout.ValueRecording atValue value → ConstantPairs atValue value →
-    ConstantSource atValue value.sp visit.result.ty → RecordedLayout atValue value.sp τ →
+    BodyLayout.ValueRecording atValue value →
+    ValueInput atValue Γ (BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit)
+      checkDepth (entering visit.before item) value (some (visit.before.constTys.get! key))
+      visit.result visit.after τ →
     BodyLimits.Failure.immediate atValue value = false →
     ¬ ConstantTree value →
     (∀ p s, value ≠ .mk (.path p) s) →
@@ -2762,13 +2799,11 @@ theorem replay {g model} {h : History g model st} {phase : Phases h}
           cases j with
           | zero => rw [BodyLimits.Failure.visit] at seen; contradiction
           | succ j => exact emptyProduct (q := home q key item) visit pairs source read seen
+        have input := assignmentInput (Γ := Γ) (mark := mark) visit region pairs read
         by_cases tree : ConstantTree value
-        · obtain ⟨_,stored,ok⟩ := region.read visit.run
-          unfold RecordedLayout at read
-          rw [stored] at read
-          exact tree.replay (q := q) (key := key) (item := item) (mark := mark) (depth := q.tempDepth)
-            visit.run visit.indices.2 region pairs ((compatibleLayout ok).symm.trans read) seen
-        exact work visit route state owner found assigned cached scan saved pairs source read
+        · exact tree.replay (q := q) (key := key) (item := item) (mark := mark) (depth := q.tempDepth)
+            input.run input.good input.region input.pairs input.layout seen
+        exact work visit route state owner found assigned cached scan saved input
           regular tree other (fun p args m s eq => generic ⟨p,args,m,s,eq⟩)
           (fun _ => noLeaf visit seen nonBool nonNumber) k spent seen
       obtain ⟨p,args,member,s,rfl⟩ := generic

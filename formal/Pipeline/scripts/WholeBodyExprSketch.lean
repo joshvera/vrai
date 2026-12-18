@@ -53,9 +53,9 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     intro q j item x t same free found assigned slot layout pass
     apply reached.constantAssignment same found assigned write look rawLayout layout pass
     intro g model h phase sc name row value budget depth mark dest visit home
-    intro route state owner declared body cached destination saved pairs source recorded
+    intro route state owner declared body cached destination saved input
     intro regular nonTree other nonGeneric nonLeaf k spent seen
-    sorry -- [constReplay] remaining assignments outside paths, leaves and ConstantTree (including ranges, reads and unary operators)
+    sorry -- [constReplay] replay scoped children outside paths, leaves and ConstantTree using the assignment interval
   by_cases plain : c.wantAtRec c.unit s = none
   case neg =>
     obtain ⟨dst,want⟩ := Option.ne_none_iff_exists'.mp plain

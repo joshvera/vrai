@@ -1251,6 +1251,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``constantBlockSet,
     ``ConstantTree.replay,
     ``constantNestedTuple,
+    ``ConstantPath.assignmentInput,
     ``ConstantPath.replay,
     ``BodyUse.constantTerm,
     ``BodyUse.constantRead,

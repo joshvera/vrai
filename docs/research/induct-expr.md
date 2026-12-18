@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 450
+# F0019 expression induction, #440 checkpoint 451
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 451, retain scoped assignment inputs
+
+`ConstantPath.assignmentInput` derives `ValueInput` from the committed
+check, the retained interval and the slot layout. The checker starts
+with a fresh body. The translator clears the receiver and locals and
+keeps the caller's conversion marker. Both the existing tree proof and
+the remaining assignment case now receive this evidence. The alias
+fuel decrease is unchanged. The gate checks 1,398 reports. The 12
+open obligations still include `constReplay`.
 
 ### Checkpoint 450, close scanVisits
 
