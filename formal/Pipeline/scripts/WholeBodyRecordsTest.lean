@@ -1372,19 +1372,19 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   scannedStruct here selected plain fits scan smaller
     (here.updateInputs selected plain locals)
 
--- Written overrides on any spread need only the smaller value induction.
+-- No branch, declaration or uniqueness premise for fully written fields.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
-    {d depth n fuel : Nat} {raw result : Check.V} {p args s w e gs}
+    {d depth n fuel : Nat} {raw result : Check.V} {p args s w base gs}
     (selected : BodyLimits.roots st = .ok rs)
-    (here : Visit rs (d+2) b (.mk (.struct p args gs (some e)) s)
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s)
       w raw mid result after fuel Γ c τ)
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
-      (.value (.mk (.struct p args gs (some e)) s)))
+      (.value (.mk (.struct p args gs base) s)))
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1)) (written : AllExplicit gs) :
-    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some e)) s) τ :=
-  here.explicitUpdate selected plain fits scan smaller written
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ :=
+  here.explicitLiteral selected plain fits scan smaller written
 
 -- At exactly two destination units a negated bitvector literal
 -- gets one expected-type unit and no recursive value visit.
@@ -2046,7 +2046,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``FieldOrigin.names, ``FieldOrigin.later,
     ``instStructOrigin, ``instGenericOrigin,
     ``Visit.updateInputs,
-    ``Visit.explicitUpdate,
+    ``Visit.explicitLiteral,
     ``Visit.namedPayload, ``Visit.recordInputs,
     ``DistinctPrefix.later, ``reservedNames, ``definedNames, ``ordinaryNames,
     ``updateOwner, ``updateSource, ``Visit.publications,

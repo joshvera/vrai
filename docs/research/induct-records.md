@@ -1738,6 +1738,15 @@ recording pass. `Visit.namedReady` and the written-payload control
 no longer take a distinctness assumption. The variant branch of
 `StructInputs` now only needs cases outside `DirectRow`.
 
+## Checkpoint 113
+
+The shared scan induction now closes every plain, fully written
+literal before asking for `ScanCases.rows`. The control quantifies
+over the optional spread and uses no constructor or table premises.
+For a record, an update or a named payload, `Visit.explicitLiteral`
+discharges both fallback branches with the written-field fact.
+The remaining row obligations require at least one shorthand.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
