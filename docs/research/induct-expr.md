@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 50
+# F0019 expression induction, #440 checkpoint 51
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,17 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 51 derives the global constructor facts at every direct
+`RootSite`. The committed visit supplies both the allocation bound
+and an interval from the shared declaration table. Lookup, owner and
+parameter setup preserve the table. The returned action case also
+accounts for the probe before its value check. `GlobalCtors.body`
+carries these facts to the end of the expression body.
+
+Statement prefixes and nested visits still need this transport.
+The result does not settle row stability for types allocated inside
+a visit. There are 22 named obligations.
 
 Checkpoint 50 shares `ctorSource` with nullary paths.
 `CtorSource.bound` gets the index from the actual resolution. A

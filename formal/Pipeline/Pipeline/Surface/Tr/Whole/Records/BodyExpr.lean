@@ -624,6 +624,85 @@ theorem CtorSource.bound {t i cs u}
 
 end
 
+section
+open BodyHistory (At History checkedAt phases blockAt enter lookup bindResult)
+open BodyHistory.Pass (Tables intervals)
+
+/-- All singleton global constructor entries have owners allocated
+at this visit. The global map itself stays fixed throughout recording. -/
+structure GlobalCtors (b st : St) : Prop where
+  globals : b.ctors = st.ctors
+  allocated : ∀ key id j, b.ctors.get? key = some [(id,j)] → id < b.types.size
+
+theorem GlobalCtors.later {b z : St} (ready : GlobalCtors b st) (step : Tables b z) :
+    GlobalCtors z st := by
+  refine ⟨step.globals.trans ready.globals,?_⟩
+  intro key id j hit
+  rw [step.globals] at hit
+  exact Nat.lt_of_lt_of_le (ready.allocated _ _ _ hit) step.size
+
+/-- Use the interval before this visit, then account for lookup, owner
+and parameter computations before entering its body. -/
+theorem GlobalCtors.entry {g m i q} {h : History g m st} (visit : At h i q) :
+    GlobalCtors q.start st := by
+  refine ⟨?_,fun _ _ _ hit => (BodyHistory.Index.stateAt visit).ctors _ _ hit _ (.head _)⟩
+  obtain ⟨v,hv,pos⟩ := Option.bind_eq_some_iff.mp visit.position
+  obtain ⟨ph⟩ := phases h
+  have cuts := intervals ph
+  rw [cuts.total.globals,← (cuts.cut _ (List.mem_of_getElem? hv)).1.globals]
+  obtain ⟨k,sig,z,read,_⟩ := checkedAt h hv
+  rw [blockAt,read] at pos
+  cases sig with
+  | none => contradiction
+  | some a =>
+    change (enter v.job k a z).toOption = some q at pos
+    cases result : enter v.job k a z with
+    | error _ => rw [result] at pos; contradiction
+    | ok p =>
+      rw [result] at pos; cases pos
+      unfold lookup at read
+      obtain ⟨⟨_,u⟩,key,last⟩ := bindResult read
+      have state := (Prod.mk.inj (Prod.mk.inj (Except.ok.inj last)).2).2
+      subst z
+      unfold enter at result
+      obtain ⟨⟨owner,y⟩,own,rest⟩ := bindResult result
+      obtain ⟨⟨body,b⟩,args,last⟩ := bindResult rest
+      have one := (show BodyHistory.Pass.Safe v.job.key by
+        cases v.job <;> unfold BodyHistory.Job.key <;> checker_effect).tables key
+      have two := (show BodyHistory.Pass.Safe v.job.owner by
+        cases v.job <;> unfold BodyHistory.Job.owner <;> checker_effect).tables own
+      have three := (show BodyHistory.Pass.Safe (BodyHistory.parameters v.job.item a owner) by
+        unfold BodyHistory.parameters; checker_effect).tables args
+      cases last
+      have eq : b.ctors = v.before.ctors := three.globals.trans (two.globals.trans
+        (one.globals.trans (by cases v.job <;> rfl)))
+      cases v.job <;> exact eq
+
+theorem RootSite.globalCtors {g m r b c step d u x w fuel}
+    (checked : Check.checkModel g m true = .ok st) (selected : BodyLimits.roots st = .ok rs)
+    (entry : BodyEntry.Entry rs step r b c (.graph g m))
+    (site : RootSite rs r b step d u x w fuel) : GlobalCtors u st := by
+  obtain ⟨h⟩ := BodyHistory.checkedHistory checked
+  obtain ⟨_,_,committed,_,_,_,_,entered,_⟩ := entry.block
+  obtain ⟨_,found,_⟩ := BodySound.requestedArity entry.requested
+  obtain ⟨_,_,pos,key⟩ := BodyHistory.callableCoverage h selected found
+  obtain ⟨_,_,visit,_,first,_⟩ := (BodySound.dispatch pos).2
+  rw [key] at first
+  rw [BodyEntry.entryUnique committed first] at entered
+  have ready := (GlobalCtors.entry visit).later (BodyHistory.Pass.Safe.enter.tables entered)
+  cases site with
+  | returned _ _ probe => exact ready.later (((BodyHistory.Pass.step _).actionCallAt _).tables probe)
+  | _ => exact ready
+
+theorem GlobalCtors.body {b z : St} {x w}
+    (start : GlobalCtors b st) (run : (Check.exprBodyAt d x w).run b = .ok (v,z)) :
+    z.ctors = st.ctors ∧ ∀ i, GlobalCtor z st v.ty i := by
+  have ready := start.later (((BodyHistory.Pass.step d).exprBodyAt _ _).tables run)
+  exact ⟨ready.globals,fun i key id _ hit =>
+    ⟨ready.allocated _ _ _ hit,by rw [← ready.globals]; exact hit⟩⟩
+
+end
+
 /-- Preserve the result row. An unqualified global hit additionally
 needs its owner and the singleton correspondence. -/
 def CtorRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
