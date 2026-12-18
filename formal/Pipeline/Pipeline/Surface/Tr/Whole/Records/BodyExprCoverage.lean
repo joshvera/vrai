@@ -202,6 +202,11 @@ inductive DirectParent (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat) :
       (pos : RowPosition d b ps (mapWants w).1 (mapWants w).2 j a e t)
       (same : BodyStmt.caller c = BodyStmt.caller outer) :
       DirectParent rs c d a e t
+  | blockChild {outer b ss tail p sp w start n a e t k}
+      (parent : ValuePath rs outer (d+4) start (.mk (.block (.mk ss tail p)) sp) w (n+1))
+      (enter : Check.enter.run start = .ok ((),b))
+      (pos : NameVisit d tail w outer b ss n c a e t k) :
+      DirectParent rs c d a e t
   | terminalElse {e yes other sp w n b u hint y a t result}
       (parent : ValuePath rs c (d+4) b (.mk (.if_ e yes (some other)) sp) w n)
       (first : IfFirst d b w e yes other u hint y) (stop : FinalElse other)
@@ -1497,6 +1502,60 @@ theorem NameVisit.keep {i m} (pos : NameVisit d tail w c b ss n cx a e t k)
     obtain ⟨front,back⟩ := room.split growsStmt (pos.cost slot i)
     exact ih slot (afterBinding head (front.none growsStmt) h) back rest onChild
 
+variable {start : St} {p : Span}
+
+private theorem enteredValues (enter : Check.enter.run start = .ok ((),b))
+    (run : (Check.blockAt (d+1) (.mk ss tail p) w).run start = .ok (v,z)) :
+    ∃ y s, (BodyStmt.values d w ss tail).run b = .ok (y,s) ∧
+      Check.leave.run s = .ok ((),z) := by
+  rw [BodyStmt.blockRun] at run
+  obtain ⟨_,_,entered,loop,exit⟩ := scopeRun run
+  rw [enter] at entered
+  cases entered
+  obtain ⟨_,_,values,last⟩ := bindRun loop
+  cases last
+  exact ⟨_,_,values,exit⟩
+
+theorem NameVisit.blockCost (pos : NameVisit d tail w c b ss n cx a e t k)
+    (slot : Nested d a e t x u) (i : Nat) :
+    Cost x.sp (BodyLimits.Occurrence.visit i (.block (.mk ss tail p))) 1 := by
+  cases i with
+  | zero => intro _ _ bad; contradiction
+  | succ i => rw [blockSites]; exact pos.cost slot i
+
+theorem NameVisit.blockKeep {i m} (pos : NameVisit d tail w c b ss n cx a e t k)
+    (enter : Check.enter.run start = .ok ((),b)) (slot : Nested d a e t x u)
+    (h : State (focus m x.sp) start) (active : start.record = true)
+    (room : Room x.sp (BodyLimits.Occurrence.visit i (.block (.mk ss tail p))) 1)
+    (run : (Check.blockAt (d+1) (.mk ss tail p) w).run start = .ok (v,z)) :
+    State (save (focus m x.sp) u) z ∧ Snapshot (focus m x.sp) u := by
+  obtain ⟨_,_,values,exit⟩ := enteredValues enter run
+  cases i with
+  | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+  | succ i =>
+    rw [blockSites] at room
+    have flag := (Pass.Safe.enter.progress (b := true) enter).record.trans active
+    obtain ⟨saved,snap⟩ := pos.keep (i := i) slot (Safe.enter h enter).1 flag room values
+    exact ⟨(Safe.leave saved exit).1,snap⟩
+
+theorem Anchored.blockChild
+    (parent : Anchored rs c (d+4) start (.mk (.block (.mk ss tail p)) sp) w)
+    (enter : Check.enter.run start = .ok ((),b))
+    (pos : NameVisit d tail w c b ss n cx a e t k) : Enclosed rs cx d a e t := by
+  refine Enclosed.scope (parent.descend ?_ ?_) pos.sameCaller
+  · intro _ _ body
+    rw [Check.exprBodyAt.eq_def] at body
+    simp only [_root_.Surface.Expr.k] at body
+    obtain ⟨_,_,values,_⟩ := enteredValues enter body
+    exact pos.checked values
+  intro full f post slot
+  apply encloseEither full (sites := fun i => BodyLimits.Occurrence.visit i (.block (.mk ss tail p)))
+    (by rintro (_|i) s out miss <;> cases miss <;> rfl) (fun _ => rfl) (pos.blockCost slot)
+  intro i m y out h active room body
+  rw [Check.exprBodyAt.eq_def] at body
+  simp only [_root_.Surface.Expr.k] at body
+  exact pos.blockKeep enter slot h active room body
+
 end NamedBlocks
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
@@ -1520,6 +1579,8 @@ theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d
     exact gap.missing ((gap.parents (by omega) parent).memberContainer order).anchored
   | mapElement parent pos same =>
     exact gap.missing (((gap.parents (by omega) parent).mapElement pos).scope same).anchored
+  | blockChild parent enter pos =>
+    exact gap.missing ((gap.parents (by omega) parent).blockChild enter pos).anchored
   | terminalElse parent first stop pos =>
     exact gap.missing ((gap.parents (by omega) parent).terminalElse first stop pos).anchored
   | ifGuard parent start guard =>

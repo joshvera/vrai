@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 187
+# F0019 expression induction, #440 checkpoint 188
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,13 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 188, nested value blocks
+
+`NameVisit.blockKeep` carries the saved address through scope exit.
+`Anchored.blockChild` and `VisitGap.noDirect` now cover initializers
+and tails in value blocks under either parent exit. The child keeps
+its extended lexical context. There are 19 open obligations.
 
 ### Checkpoint 187, slot survival through value statements
 
