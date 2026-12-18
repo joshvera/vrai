@@ -2329,6 +2329,10 @@ Negation and statement-free blocks preserve the inner check's model inputs for e
 
 Both operands of a temporal binary expression run in order before the checker selects state, history or Boolean validation. Distinctness at the final state supplies both intermediate order checks. The implication control keeps an arbitrary pair of operands and their actual final registration table.
 
+## Checkpoint 184
+
+Temporal universal and existential binders use the enter, names, recursive tail and leave runs recovered from the successful scope. The registration bound propagates back through those runs. The existential control starts at an arbitrary enclosing unit and checks the watched name after scope exit.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

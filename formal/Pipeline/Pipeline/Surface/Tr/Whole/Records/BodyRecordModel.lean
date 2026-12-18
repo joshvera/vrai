@@ -411,4 +411,36 @@ theorem temporalBinary {n ty d around changes op l r loc result} (ih : TemporalS
   generalize Check.historyPredicate = history at past ⊢
   checker_slots
 
+theorem temporalQuantified {n ty d around changes qu bs stmts tail bsp loc result}
+    (ih : TemporalStep u sp n)
+    (src : Good ((ordinaryName u sp).home j)
+      (Expr.mk (.quant qu bs (.mk stmts tail bsp)) loc))
+    (run : (Check.temporalAt (n+1) (.mk (.quant qu bs (.mk stmts tail bsp)) loc)
+      ty d around changes).run s = .ok (result,t))
+    (nd : t.callableOrder.Nodup) (h : ModelInputs u sp s j) : ModelInputs u sp t j := by
+  rw [Check.temporalAt.eq_def] at run
+  simp only [Expr.k] at run
+  split at run
+  · contradiction
+  split at run
+  · contradiction
+  split at run
+  case isFalse =>
+    obtain ⟨_,_,bad,_⟩ := bindRun run
+    contradiction
+  obtain ⟨_,_,enter,body,leave⟩ := BodyHistory.scopeRun run
+  obtain ⟨_,_,names,rest⟩ := bindRun body
+  obtain ⟨_,_,inner,last⟩ := bindRun rest
+  split at last
+  · contradiction
+  cases last
+  obtain ⟨args,block⟩ := src.ofExpr.takeExprKind_quant
+  have inside := suffixOrder leave nd Pass.Safe.leave
+  have bound := suffixOrder inner inside ((formulaEffects n).temporalAt _ _ _ _ _)
+  have start := suffixOrder names bound (Pass.Safe.names _ _)
+  have entered := (h.step enter start Pass.Safe.enter Slots.Safe.enter).1
+  have next := (entered.step names bound (Pass.Safe.names _ _) (Slots.Safe.names _ _ args)).1
+  have checked := ih block.unwrapBlock.2 inner inside next
+  exact (checked.step leave nd Pass.Safe.leave Slots.Safe.leave).1
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
