@@ -2373,6 +2373,19 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     ∃ a, tr k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x = .ok ⟨σ,a⟩ :=
   site.receiver roots here (direct.receiver (site.receiverPlain roots here))
 
+-- The getter branch produces the marked term consumed by conversion.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x f s w raw mid result after fuel Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (laws : ScanCases rs Φ)
+    (fits : n+1 ≤ fuel) (hit : c.wantAtRec c.unit s = some dst)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1) (.value (.mk (.field x f) s)))
+    (run : DerivedRun d b x f raw mid) (go : SmallerValues rs Φ Γ c d) :
+    ∃ a, trAt (n+2) Φ Γ c τ (.mk (.field x f) s) = .ok a := by
+  have inner := laws.markedGetter roots here fits scan hit go run
+  exact (here.converted (Φ := Φ) roots trivial hit inner).2
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4251,6 +4264,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``DerivedSite.operand,
     ``DerivedSite.receiverReady,
     ``ScanCases.pending,
+    ``ScanCases.markedGetter,
     ``Visit.following, ``Visit.pathRead,
     ``Visit.finalPathWrite, ``scannedGeneric,
     ``Visit.writtenAt, ``Visit.namedRead,

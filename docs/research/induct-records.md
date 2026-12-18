@@ -2890,6 +2890,15 @@ marker to vary while keeping dispatch in the original checked context.
 A marked direct operand still needs only the inline body. The shared
 `PendingCall` has the same parameters as before.
 
+## Checkpoint 270
+
+`ScanCases.translate` handles every field before the general marked
+case. A derived read uses the recovered site, callable registration,
+receiver conversion absence and direct operand proof. The remaining
+`convertedCall` obligation covers computed receivers under the field
+marker and inlining on the translated term. The control consumes the
+marked result through the enclosing conversion.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
