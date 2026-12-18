@@ -907,6 +907,21 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
   IO.println "Checked repeated Boolean binder pattern slots and conflicting ordinary and instance writes"
 
 #eval show IO Unit from do
+  let named := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
+  let bind := fun (k : Nat) (x y : String) flag =>
+    let pat := Pattern.mk (.tuple [named x ⟨k+1,k+2⟩,named y ⟨k+3,k+4⟩]) ⟨k,k+5⟩
+    let pair : SExpr := .mk (.tuple [.mk (.bool flag) ⟨k+10,k+15⟩,
+      .mk (.bool (!flag)) ⟨k+16,k+21⟩]) ⟨k+9,k+22⟩
+    _root_.Surface.Binder.mk pat (.in_ (.mk (.set [pair]) ⟨k+8,k+23⟩)) ⟨k,k+23⟩
+  let read := fun (x : String) (s : Span) => _root_.Surface.Expr.mk (.path ⟨[⟨x,s⟩],s⟩) s
+  let body : SExpr := .mk (.binary .eq (read "x" ⟨58,59⟩) (read "z" ⟨63,64⟩)) ⟨58,64⟩
+  for flag in [true,false] do
+    let binders := [bind 4 "x" "y" true,bind 30 "z" "w" flag]
+    let root : SExpr := .mk (.quant .all binders (.mk [] body ⟨57,65⟩)) ⟨0,65⟩
+    checkTyped root none (.bool flag)
+  IO.println "Checked successive tuple binders across renamed scopes"
+
+#eval show IO Unit from do
   let seed : Check.St :=
     { units := #[default], model := default, record := true, within := some "test" }
   let name := fun (s : Span) => _root_.Surface.Path.mk [⟨"Box",s⟩] s

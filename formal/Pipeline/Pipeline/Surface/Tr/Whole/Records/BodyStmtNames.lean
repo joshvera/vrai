@@ -200,7 +200,7 @@ theorem Spare.binding {p t σ bound} {r : PRes Φ}
     (fun eq => by have := slotRoles hr (.inr (.inr rfl)) (j := c.deeper.tempDepth) eq
                   rcases hr with rfl | rfl <;> contradiction)
     (fun _ eq => by have same := slotRoles hr (.inl rfl) (j := c.tempDepth) eq
-                    subst role; have := slotDepth (j := c.tempDepth) eq; omega)
+                    subst role; have := slotDepth (other := c) (j := c.tempDepth) eq; omega)
     (fun x v mem eq => locals x (eq.symm ▸ mem)) run
   have id : slot r.cx role j = slot c role j := by simp [slot,fn]
   rw [self,id]
