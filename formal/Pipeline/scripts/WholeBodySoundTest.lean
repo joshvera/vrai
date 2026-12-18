@@ -3721,6 +3721,27 @@ theorem excludesAliasCollision {c : Cx} {p : _root_.Surface.Pattern} {x e hi : S
   IO.println "Checked spec origin after registration and rejected a duplicate key"
 
 #eval show IO Unit from do
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "f"
+      monoOrigin := ({} : Std.HashMap Nat (String × List Check.Ty)).insert 0 ("$Result",[.bool,.bool]) }
+  let .ok ((),input) := (Check.bind "r" (.def_ 0)).run start
+    | throw <| IO.userError "could not bind Result argument"
+  let read := fun (s : Span) => _root_.Surface.Expr.mk (.path ⟨[⟨"r",s⟩],s⟩) s
+  let x := Pattern.mk (.path ⟨[⟨"x",4305,4306⟩],4305,4306⟩) ⟨4305,4306⟩
+  let p := Pattern.mk (.path ⟨[⟨"p",4321,4322⟩],4321,4322⟩) ⟨4321,4322⟩
+  let inner : SExpr := .mk (.match_ (.mk (.bool true) ⟨4314,4318⟩)
+    [.mk p (read ⟨4326,4327⟩) ⟨4321,4327⟩]) ⟨4309,4329⟩
+  for propagate in [false,true] do
+    let rhs := if propagate then _root_.Surface.Expr.mk (.try_ inner) ⟨4309,4330⟩ else inner
+    let body := _root_.Surface.Block.mk [.let_ x none rhs ⟨4301,4331⟩] (read ⟨4332,4333⟩) ⟨4300,4334⟩
+    let .ok (v,post) := (Check.fnBlock body (.def_ 0)).run input
+      | throw <| IO.userError s!"function operand rejected, propagation={propagate}"
+    unless v.ty == .def_ 0 && post.patternRoles.get? (none,0,4321,4322) == some (.bool,.binding) &&
+        (post.patternRoles.get? (none,0,4305,4306)).isNone && (post.body.scopes.map (·.map fun (n,t,_) => (n,t))) == [[("r",.def_ 0)]] do
+      throw <| IO.userError s!"wrong pattern slot or scope after function, propagation={propagate}"
+  IO.println "Checked ordinary and propagating function operands and scoped pattern writes"
+
+#eval show IO Unit from do
   let s : Span := ⟨2111,2115⟩
   let p := Pattern.mk (.path ⟨[⟨"None",s⟩],s⟩) s
   let q := Pattern.mk (.path ⟨[⟨"other",⟨2116,2121⟩⟩],⟨2116,2121⟩⟩) ⟨2116,2121⟩
@@ -4285,6 +4306,10 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.typeInterval,
   ``BodyStmt.Guard.Observed.annotationInterval,
   ``BodyStmt.Guard.Observed.expressionInterval,
+  ``BodyStmt.Guard.Observed.LocalChecks.resultLine,
+  ``BodyStmt.Guard.Observed.LocalChecks.function,
+  ``BodyStmt.Guard.Observed.Neighbor.ordinary,
+  ``BodyStmt.Guard.Observed.ordinaryFunction,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

@@ -1169,6 +1169,12 @@ actual pattern-site support and the checked call. The extra three steps in `Boun
 the enclosing calls in the proof. The checker and scanner limits are
 unchanged.
 
+`ordinaryFunction` uses disjoint body sites for a neighboring ordinary
+function. `LocalChecks.function` handles both an ordinary value block
+and a propagating Result block. In the latter, the checker visits the
+operand of `?` at full depth and binds the success value directly.
+The control checks a match in that operand with and without propagation.
+
 `ArmCalls.around` cuts the schedule at the selected pattern. The
 scrutinee and earlier rows precede entry. The body, exit, later rows
 and exhaustiveness check follow the pattern. `ArmIntervals.ofSchedule`
@@ -1218,9 +1224,11 @@ charges a pattern site to the source function of the committed visit.
 `matchAssignmentApart` uses that charge to separate a constant value
 from the arm, including values supplied by a model or an import.
 
-`MatchSteps` still requires pattern support at entry and in the final
-tables and two outer intervals for each charged pattern site. The
-scrutinee and arm walks, including annotation endpoints, are derived.
+For each charged pattern site, `MatchSteps.calls` requires support in the
+final tables and two recording intervals, one from recording start to
+match entry and one from match exit to the final state. `backedAtRhs`
+derives entry support. The scrutinee and arm walks, including annotation
+endpoints, are derived.
 
 `Intrinsic.walk` uses the actual expression trace to open the body
 two checker steps below the call. `Ready.stamp` and `Ready.expected`
