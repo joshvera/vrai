@@ -1598,7 +1598,14 @@ it starts. The three-row control reads descendants of both double
 negations in the middle row, with distinct values on either side.
 It evaluates to `{0: 3, 128: 1, 256: 8}` at twelve fuel. Changing
 the first key to 128 still translates and fails at evaluation.
-The general map translation step remains open.
+
+`assembleRows` builds the direct update or the guarded update from
+the key and value translations. Statement initializers supply the
+lexical frame at each row position. For constants, `mapReady` uses
+`DefinitionSites.mapEntry` and the recursive proof in both target
+environments. The source fuel is shared within the row. A map of
+maps with a computed second key at each level puts the inner value
+under two guard bindings. Its match control needs sixteen fuel.
 
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `emptyReady`

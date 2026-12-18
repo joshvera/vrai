@@ -644,8 +644,79 @@ theorem collectionReady {seq xs w z mid raw ty hint τ outer}
     cases shape.symm.trans bits
     exact terms (m := c.met) (by omega)
 
-/-- A tuple component can itself be a tuple. Each recursive step follows
-a value visit at the component's own position in the list. -/
+open BodyLayout BodyLimits.Failure in
+/-- The checker visits both sides before proceeding to the next row.
+A duplicate-key guard can change the value's target environment but
+uses the same recorded slots and source budget. -/
+theorem mapReady {xs w z v outer}
+    (run : (Check.exprAt (d+3) (.mk (.map xs) s) w).run b = .ok (v,z))
+    (active : b.record = true) (sites : DefinitionSites q b z (.mk (.map xs) s))
+    (same : q.toCx = scanCx { c with met := outer })
+    (pass : visit (depth+1) q n (.value (.mk (.map xs) s)) = .ok ())
+    (layout : lay c.st layDepth v.ty = some σ)
+    (child : ∀ {x a t arg u k τ} {env : TyEnv} {cx : Cx},
+      x ∈ Operand.entries xs → (Check.exprAt d x t).run a = .ok (arg,u) →
+      a.record = true → DefinitionSites q a u x → q.toCx = scanCx { cx with met := outer } →
+      expected depth q (k+1) x = .ok () → lay cx.st layDepth arg.ty = some τ →
+      ∃ r, trAt (k+1) .empty env cx τ x = .ok r) :
+    BodyExpr.Ready n .empty Γ c (.mk (.map xs) s) σ := by
+  have site := (valueSite pass).1
+  obtain ⟨_,slot,_,numeric,target⟩ :=
+    DefinitionSites.root (c := c) sites run active same site layout
+  obtain ⟨_,raw,mid,eq,trace⟩ := BodyExpr.traceExpr run
+  cases eq
+  obtain ⟨_,_,ty,rows⟩ := BodyExpr.mapRun trace.body
+  have intrinsic := trace.intrinsicLayout.trans layout
+  rw [ty] at intrinsic
+  obtain ⟨κ,υ,rfl,keys,values⟩ := BodyExpr.mapLayout intrinsic
+  have enough : xs.length < valueBudget q n s := Nat.lt_of_not_ge fun h =>
+    (CollectionLiteral.Issue.spent (a := .pairs xs) h).rejects (d := depth) (s := s) pass
+  have seen {i key x} (hit : xs[i]? = some (key,x)) :
+      expected depth q (valueBudget q n s - 1 - i) key = .ok () ∧
+      expected depth q (valueBudget q n s - 1 - i) x = .ok () := by
+    have mem : ((key,x),i) ∈ xs.zipIdx := List.mem_zipIdx_iff_getElem?.mpr hit
+    exact ⟨CollectionLiteral.Entry.passes (s := s) (.key mem) pass,
+      CollectionLiteral.Entry.passes (s := s) (.value mem) pass⟩
+  apply BodyExpr.readyOfValue (by simp [Expr.k])
+  refine visitedValue (c := { c with met := outer }) (m := c.met) same pass slot target ?_
+  intro j m room _ skip
+  let a := { c with met := m }
+  have terms : ∃ r, trEntries (valueBudget q n s) .empty Γ a κ υ xs (Tm.mapEmpty κ υ) = .ok r := by
+    refine assembleRows (c := a) (Γ := Γ) rows enough seen keys values ?_ (Tm.mapEmpty κ υ)
+    intro i u e hint arg after τ pos hit scan ty
+    obtain ⟨mem,flag,sub⟩ := DefinitionSites.mapEntry sites run pos hit
+    cases h : valueBudget q n s - 1 - i with
+    | zero =>
+      rw [h] at scan
+      obtain ⟨_,err⟩ := expectedZero (d := depth) (c := q) (e := e)
+      rw [err] at scan
+      contradiction
+    | succ k =>
+      rw [h] at scan
+      exact ⟨child mem hit (flag.trans active) sub same scan ty,
+        fun _ => child mem hit (flag.trans active) sub same scan ty⟩
+  obtain ⟨_,entries⟩ := terms
+  have typed : a.tyAt s = .ok (.map κ υ) := markedRead numeric
+  have bypass : a.wantAtRec a.unit s = none ∨
+      ∃ dst, a.wantAtRec a.unit s = some dst ∧ (a.met != some (a.unit,s.lo,s.hi)) = false :=
+    skipMeeting (c := c) (s := s) (mark := m) skip
+  have bare : ∃ r, tr (valueBudget q n s + 1) .empty Γ a (.mk (.map xs) s) =
+      .ok ⟨.map κ υ,r⟩ := by
+    rcases bypass with eq | ⟨_,eq,off⟩ <;>
+      simp only [tr, *, Bool.false_eq_true,↓reduceIte,Bind.bind,Except.bind] <;> exact ⟨_,rfl⟩
+  have le : valueBudget q n s + 1 ≤ j := by
+    change n - charge c s ≤ j at room
+    unfold valueBudget at enough ⊢
+    rw [same] at enough ⊢
+    change xs.length < n - charge c s - 1 at enough
+    change n - charge c s - 1 + 1 ≤ j
+    omega
+  obtain ⟨_,term⟩ := (BodyExpr.readyOfValue (by simp [Expr.k]) bare).2
+  exact valueFromTerm (by intro h; cases h) (by simp [Expr.k])
+    (Fuel.atType (Nat.succ_le_succ le) term)
+
+/-- Tuple components use value visits. Collection elements and both
+sides of a map row use expected-type visits at their source positions. -/
 inductive ProductDefinition : SExpr → Prop where
   | scalar {x} : ScalarDefinition x → ProductDefinition x
   | empty {kind pos} : EmptyRhs kind → ProductDefinition (.mk kind pos)
@@ -653,6 +724,8 @@ inductive ProductDefinition : SExpr → Prop where
       ProductDefinition (.mk (.range lo hi closed) pos)
   | tuple {xs pos} : (∀ x ∈ xs, ProductDefinition x) →
       ProductDefinition (.mk (.tuple xs) pos)
+  | map {xs pos} : (∀ y ∈ BodyLayout.Operand.entries xs, ProductDefinition y) →
+      ProductDefinition (.mk (.map xs) pos)
   | values {seq x xs pos} : (∀ y ∈ x::xs, ProductDefinition y) →
       ProductDefinition (.mk (listShape seq (x::xs)) pos)
 
@@ -676,7 +749,7 @@ private theorem ProductDefinition.atExpected {z v w outer} (form : ProductDefini
     | @values seq x xs pos items =>
       cases seq <;> simp only [listShape,↓reduceIte,Bool.false_eq_true,BodyLimits.Failure.immediate,Expr.k] <;>
         split <;> first | rfl | (rename_i bad; exact nomatch bad)
-    | tuple | interval =>
+    | tuple | interval | map =>
       simp only [BodyLimits.Failure.immediate,Expr.k]
       split <;> first | rfl | (rename_i bad; exact nomatch bad)
   rw [BodyLimits.Failure.expectedSucc,regular] at pass
@@ -689,7 +762,7 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
     (pass : BodyLimits.Failure.visit depth q n (.value e) = .ok ())
     (layout : lay c.st layDepth v.ty = some σ) :
     BodyExpr.Ready n .empty Γ c e σ := by
-  induction form generalizing d n depth b z v w c σ with
+  induction form generalizing d n depth b z v w c Γ σ with
   | scalar leaf =>
     exact BodyExpr.readyOfValue (by cases leaf <;> simp [Expr.k])
       (leaf.value run active sites same pass layout)
@@ -697,6 +770,19 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
   | interval lower upper =>
     exact BodyExpr.readyOfValue (by simp [Expr.k])
       (intervalValue lower upper run active sites same pass layout)
+  | @map xs pos children ih =>
+    cases depth with
+    | zero => contradiction
+    | succ depth =>
+      obtain ⟨i,_,_,rfl,trace⟩ := BodyExpr.traceExpr run
+      cases i with
+      | zero => have body := trace.body; rw [Check.exprBodyAt] at body; contradiction
+      | succ i =>
+        refine mapReady run active sites same pass layout ?_
+        intro x a t arg u k τ env cx mem hit flag sub eq scan ty
+        refine (children x mem).atExpected hit flag sub eq scan ty ?_
+        intro seen
+        exact ih x mem hit flag sub eq seen ty
   | @values seq x xs pos children ih =>
     cases depth with
     | zero => contradiction

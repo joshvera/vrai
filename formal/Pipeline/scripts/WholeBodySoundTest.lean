@@ -2428,6 +2428,26 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
       checkTyped (matched nameN) none
         (.map [(.int 0,.int 3),(.int 128,.int 1),(.int 256,.int 8)]) 12 (start := back)
   IO.println "Checked key and value descendants between map siblings and rejected a computed duplicate"
+  -- Both computed keys follow an existing entry. The inner value
+  -- therefore translates beneath two distinct entry binders.
+  let zeroKey : SExpr := .mk (.int 0) ⟨1858,1859⟩
+  let emptyMap : SExpr := .mk (.map []) ⟨1861,1863⟩
+  let innerKey : SExpr := .mk (.int 0) ⟨1878,1879⟩
+  let payload : SExpr := .mk (.unary .not (.mk (.bool true) ⟨1934,1938⟩)) ⟨1933,1938⟩
+  let innerMap : SExpr := .mk (.map [(innerKey,first),(deepHi,payload)]) ⟨1877,1939⟩
+  let outerMap : SExpr := .mk (.map [(zeroKey,emptyMap),(doubled,innerMap)]) ⟨1857,1940⟩
+  let ty := Check.Ty.map .int (.map .int .bool)
+  let setup := { table with
+    consts := table.consts.insert "N" ⟨default,0,some outerMap,0,false⟩
+    constTys := table.constTys.insert "N" ty
+    body := Check.freshBody (.const false), inMono := false, within := none }
+  let .ok (_,assigned) := (Check.exprAt 32 outerMap (some ty)).run setup
+    | throw <| IO.userError "nested map constant failed to check"
+  let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+  checkTyped (matched nameN) none
+    (.map [(.int 0,.map []),(.int 128,.map [(.int 0,.bool true),(.int 1,.bool false)])])
+    16 (start := back)
+  IO.println "Checked nested map constants under two duplicate-key guards"
   let .ok (_,post) := (Check.exprAt 32 (matched keyExpr) none).run warm
     | throw <| IO.userError "constant scrutinee failed to check"
   let cx := Cx.forCall post 0 "test" "test"
@@ -5549,6 +5569,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.DefinitionSites.collection,
   ``BodyStmt.Paths.collectionReady,
   ``BodyStmt.Paths.DefinitionSites.mapEntry,
+  ``BodyStmt.assembleRows,
+  ``BodyStmt.Paths.mapReady,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
