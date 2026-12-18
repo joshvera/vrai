@@ -137,7 +137,11 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       intro unconverted
       refine reached.pendingGetter go site.child site.layout plain site.resolved seen ?_
       intro recv translated
-      sorry -- [derivedField] inline the registered getter on this translated receiver
+      obtain ⟨fn,home,t,decl,receiver,empty⟩ :=
+        site.declaration reached.path.checkedModel reached.selected reached.finalState
+      obtain ⟨paid,⟨σ,param⟩,foreign,bodyScan⟩ := site.checks decl receiver
+      have route := site.routes decl reached.path reached.finalState bodyScan
+      sorry -- [derivedField] inline the ordinary body or retry the selected recursive predicate
   | component => exact go.componentTerm (history.bases reached.selected budget) plain reached.toFrame reached.path checked
   | index =>
     exact ⟨target,rawLayout,go.indexTerm recording plain reached.toFrame reached.path checked rawLayout⟩

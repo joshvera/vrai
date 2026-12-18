@@ -132,6 +132,176 @@ structure GetterSite (c : Cx) (d : Nat) (b : St) (x : SExpr) (f : Ident) (v : V)
   scanned : ∃ j, ∃ q : BodyLimits.ScanCx, q.toCx = c ∧ BodyLimits.Scanned j c k (.value x) ∧
     BodyLimits.Failure.inlineCall j q k f.span key (some x) [] = .ok ()
 
+/-- A field call supplies only its receiver. Use the actual scan for
+the number of arguments and the completed visit for the number of
+source binders. This also covers a getter reached after conversion. -/
+theorem GetterSite.declaration {ρ}
+    (site : GetterSite c d b x f v z n id key ρ)
+    (checked : ∃ g m, Check.checkModel g m true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (finalState : c.st = st) :
+    ∃ fn home t, Declaration c.st key fn home ⟨[t],false,v.ty⟩ ∧
+      fn.selfParam.isSome = true ∧ fn.params = [] := by
+  subst st
+  obtain ⟨_,_,ok⟩ := checked
+  obtain ⟨history⟩ := checkedHistory ok
+  obtain ⟨ps,sig⟩ := site.signature
+  have table : BodyHistory.signature (c.st.callables.get? key) = some ⟨ps,false,v.ty⟩ := by rw [sig]; rfl
+  obtain ⟨_,p,pos,rfl⟩ := callableCoverage history selected table
+  have decl := declarationPreservation selected pos
+  have same := Option.some.inj (decl.callable.symm.trans table)
+  rw [same] at decl
+  obtain ⟨j,q,rfl,_,call⟩ := site.scanned
+  obtain ⟨receiver,count⟩ := BodyLayout.Requirements.invokeArity decl.item sig call
+  have hasSelf : p.item.selfParam.isSome = true := receiver.symm
+  have arity : ps.length = p.item.params.length + p.item.selfParam.toList.length := decl.arity
+  rw [List.length_drop,arity,Nat.add_sub_cancel] at count
+  have empty : p.item.params = [] := List.length_eq_zero_iff.mp count.symm
+  have one : ps.length = 1 := by
+    rw [arity,empty]
+    cases h : p.item.selfParam with
+    | none => rw [h] at hasSelf; contradiction
+    | some => rfl
+  obtain ⟨t,rfl⟩ := List.length_eq_one_iff.mp one
+  exact ⟨_,_,t,decl,hasSelf,empty⟩
+
+/-- Foreign calls discard both stacks. For a local getter this is
+the ordinary branch before any recursive retry. -/
+def GetterBodyScan (c : Cx) (key : String) (fn : _root_.Surface.FnItem) (home n : Nat) : Prop :=
+  let caller := if home != c.unit then {c with stack := [], recs := []} else c
+  ((caller.recs.lookup key).isSome || caller.active.contains key) = false →
+    ∃ j, BodyLimits.Failure.visit j (BodyLimits.Failure.callScope caller key fn home)
+      (n-2) (.block false fn.body) = .ok ()
+
+theorem GetterSite.checks {ρ fn home t}
+    (site : GetterSite c d b x f v z n id key ρ)
+    (decl : Declaration c.st key fn home ⟨[t],false,v.ty⟩) (receiver : fn.selfParam.isSome = true) :
+    0 < n ∧ (∃ σ, Front.lay c.st Front.layDepth t = some σ) ∧
+      (home ≠ c.unit → Front.lay c.st Front.layDepth v.ty = some .int ∨
+        Front.lay c.st Front.layDepth v.ty = some .bool) ∧
+      GetterBodyScan c key fn home n := by
+  obtain ⟨j,q,rfl,_,call⟩ := site.scanned
+  obtain ⟨ps,sig⟩ := site.signature
+  have same := decl.callable
+  rw [sig] at same
+  cases same
+  obtain ⟨_,paid,rest⟩ := BodyLimits.splitRun call
+  have paidEnough : 0 < n := by
+    cases n with
+    | zero => contradiction
+    | succ => exact Nat.succ_pos _
+  refine ⟨paidEnough,?_⟩
+  have param : BodyLimits.layout q.toCx f.span t = .ok () →
+      ∃ σ, Front.lay q.st Front.layDepth t = some σ := by
+    intro checked
+    cases h : Front.lay q.st Front.layDepth t with
+    | some σ => exact ⟨σ,rfl⟩
+    | none =>
+      simp only [BodyLimits.layout,h,Option.isNone_none,↓reduceIte] at checked
+      obtain ⟨_,_,bad⟩ := BodyLimits.splitRun checked
+      contradiction
+  simp only [decl.item,sig,pure_bind,Option.isSome_some,receiver,bne_self_eq_false,
+    Bool.not_false,Bool.true_and,Bool.false_and,Bool.false_eq_true,↓reduceIte,
+    List.isEmpty_nil,Bool.not_true] at rest
+  have count : (0 != ([t].drop fn.selfParam.toList.length).length) = false := by
+    cases eq : fn.selfParam with
+    | none => rw [eq] at receiver; contradiction
+    | some => rfl
+  by_cases foreign : (home != q.unit) = true
+  · rw [ite_eq_left foreign] at rest
+    split at rest
+    all_goals try contradiction
+    all_goals
+      obtain ⟨_,layouts,body⟩ := BodyLimits.splitRun rest
+      refine ⟨param (BodyLimits.eachScan layouts _ (by simp)),
+        fun _ => by first | left; assumption | right; assumption,?_⟩
+      unfold GetterBodyScan
+      simp only [foreign,↓reduceIte]
+      intro inactive
+      refine ⟨j,?_⟩
+      have skip : ((([] : List (String × Ty × Ty)).lookup key).isSome ||
+          ([] : List String).contains key) = false := rfl
+      simp only [foreign,↓reduceIte,skip,Bool.false_eq_true,List.length_nil,count] at body
+      exact body
+  · rw [ite_eq_right foreign] at rest
+    obtain ⟨_,layouts,body⟩ := BodyLimits.splitRun rest
+    refine ⟨param (BodyLimits.eachScan layouts _ (by simp)),
+      fun bad => False.elim (foreign (bne_iff_ne.mpr bad)),?_⟩
+    unfold GetterBodyScan
+    simp only [foreign,Bool.false_eq_true,↓reduceIte]
+    intro inactive
+    refine ⟨j,?_⟩
+    simp only [foreign,↓reduceIte,inactive,Bool.false_eq_true,List.length_nil,count] at body
+    exact body
+
+/-- Lexical extensions keep the caller's identity. At an expression
+visit there is no installed recursive signature, and a pure caller
+must be one of the selected predicate declarations. -/
+theorem VisitPath.pureCaller (path : ValuePath rs c (d+2) b x w n) :
+    c.recs = [] ∧ ∀ ps r, st.callables.get? c.key = some (.fn ps r) →
+      ps = [rs.state] ∧ r = .bool := by
+  have root : ∀ {tail step i a xs k Γ cx}, BodyStmt.StmtPath rs tail step i a xs k Γ cx →
+      cx.recs = [] ∧ ∀ ps r, st.callables.get? cx.key = some (.fn ps r) →
+        ps = [rs.state] ∧ r = .bool := by
+    intro tail step i a xs k Γ cx pos
+    induction pos with
+    | root entry _ =>
+      have req := entry.requested
+      have keyEq := (requestedCaller req).2.2
+      rw [keyEq]
+      unfold BodyEntry.Requested at req
+      split at req
+      · rcases req with ⟨_,hit,rfl⟩ | ⟨_,hit,rfl⟩
+        · exact ⟨rfl,by rw [hit]; intro _ _ eq; cases eq⟩
+        · exact ⟨by unfold Cx.bindState; split <;> rfl,by rw [hit]; intro _ _ eq; cases eq⟩
+      · obtain ⟨⟨_,test,_,rfl⟩,rfl⟩ := req
+        refine ⟨by unfold Cx.bindState; split <;> rfl,?_⟩
+        have hit := test.property
+        unfold BodyLimits.BooleanAt at hit
+        rw [hit]
+        intro ps r eq
+        cases eq
+        exact ⟨rfl,rfl⟩
+    | suffix _ _ move ih =>
+      have same := BodyStmt.moveCaller move
+      exact ⟨(congrArg Cx.recs same).trans ih.1,
+        fun ps r lookup => ih.2 ps r
+          ((congrArg (fun c => st.callables.get? c.key) same.symm).trans lookup)⟩
+  obtain ⟨_,_,_,_,_,_,⟨outer,same,boundary⟩,_⟩ := path.anchored
+  change (BodyStmt.caller c).recs = [] ∧ ∀ ps r,
+    st.callables.get? (BodyStmt.caller c).key = some (.fn ps r) → _
+  rw [same]
+  change outer.recs = [] ∧ ∀ ps r, st.callables.get? outer.key = some (.fn ps r) → _
+  cases boundary with
+  | predicate pos | binding pos | matching pos => exact root pos
+  | action site =>
+    cases site with
+    | returned pos _ _ | guard pos => exact root pos
+
+theorem GetterSite.routes {ρ fn home t} {i e hint k}
+    (site : GetterSite c d b x f v z n id key ρ)
+    (decl : Declaration c.st key fn home ⟨[t],false,v.ty⟩)
+    (path : ValuePath rs c (i+2) b e hint k) (finalState : c.st = st)
+    (body : GetterBodyScan c key fn home n) :
+    (home = c.unit ∧ key = c.key ∧ t = rs.state ∧ v.ty = .bool) ∨
+      ∃ j, BodyLimits.Failure.visit j
+        (BodyLimits.Failure.callScope (if home != c.unit then {c with stack := [], recs := []} else c)
+          key fn home) (n-2) (.block false fn.body) = .ok () := by
+  obtain ⟨empty,pure⟩ := path.pureCaller
+  by_cases foreign : (home != c.unit) = true
+  · exact .inr (body (by rw [ite_eq_left foreign]; rfl))
+  by_cases localKey : key = c.key
+  · obtain ⟨ps,sig⟩ := site.signature
+    have same := decl.callable
+    rw [sig] at same
+    cases same
+    rw [finalState,localKey] at sig
+    obtain ⟨params,ret⟩ := pure _ _ sig
+    exact .inl ⟨by simpa using foreign,localKey,(List.cons.inj params).1,ret⟩
+  right
+  apply body
+  rw [ite_eq_right foreign,empty,path.matchScope.active]
+  simp [localKey]
+
 /-- Field translation reduces to evaluating the receiver and
 inlining the selected function at the scanner's exact budget. -/
 theorem BodyUse.getterTerm {k} {mark : Option (Nat × Nat × Nat)}
