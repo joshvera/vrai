@@ -655,12 +655,14 @@ in a direct signature can name a type parameter in the queued method. -/
 
 private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     (boundary : Nat := 0) (start : Check.St :=
-      { units := #[default], model := default, record := true, within := some "test" }) : IO Unit := do
+      { units := #[default], model := default, record := true, within := some "test" })
+    (scanBoundary : Option Nat := none) : IO Unit := do
   let .ok (v,st) := (Check.exprAt 32 e w).run start
     | throw <| IO.userError "initializer failed to check"
   let c := Cx.forCall st 0 "test" "test"
   let a : BodyLimits.ScanCx := ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some start⟩
   let fuel := if boundary == 0 then 16 else boundary
+  let scanFuel := scanBoundary.getD fuel
   if boundary != 0 then
     match e.k with
     | .binary _ l _ =>
@@ -675,10 +677,10 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
       let .error _ := tr (fuel-1) .empty (fun _ => none) c e
         | throw <| IO.userError s!"conditional translated below its expected boundary at {fuel-1}"
     | _ => throw <| IO.userError "unexpected initializer for a fuel boundary check"
-    let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := BodyLimits.Failure.visit 1000 a (fuel-1) (.value e)
-      | throw <| IO.userError s!"undercharged initializer at {fuel-1}"
-  let .ok () := BodyLimits.Failure.visit 1000 a fuel (.value e)
-    | throw <| IO.userError s!"initializer scan failed at {fuel}"
+    let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := BodyLimits.Failure.visit 1000 a (scanFuel-1) (.value e)
+      | throw <| IO.userError s!"undercharged initializer at {scanFuel-1}"
+  let .ok () := BodyLimits.Failure.visit 1000 a scanFuel (.value e)
+    | throw <| IO.userError s!"initializer scan failed at {scanFuel}"
   let .ok term := tr fuel .empty (fun _ => none) c e
     | throw <| IO.userError "initializer failed to translate"
   unless some term.ty == Front.lay st Front.layDepth v.ty do
@@ -2366,26 +2368,37 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
   -- Empty braces at a map type translate directly, while the scanner
   -- still charges for the list terminator of the final component.
-  let subject := matched nameN
-  let .ok (_,post) := (Check.exprAt 32 subject none).run back
-    | throw <| IO.userError "match on empty collections failed to check"
-  let cx := Cx.forCall post 0 "test" "test"
-  let scan := fun n => BodyLimits.Failure.visit 1000
-    ⟨BodyStmt.scanCx cx,Thunk.mk fun _ => some back⟩ n (.value subject)
-  let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := scan 10
-    | throw <| IO.userError "scanner skipped the final empty collection terminator"
-  let .ok () := scan 11 | throw <| IO.userError "empty tuple components needed more than eleven fuel"
-  let .error msg := tr 9 .empty (fun _ => none) cx subject
-    | throw <| IO.userError "empty tuple components translated below ten fuel"
-  unless msg == exhausted do throw <| IO.userError msg
-  let .ok term := tr 10 .empty (fun _ => none) cx subject
-    | throw <| IO.userError "empty braces took the explicit map entries path"
-  let .ok result := TypedTLA.evalM elabCfg .empty (fun _ => none) term.tm.e
-    | throw <| IO.userError "empty collection tuple failed to evaluate"
-  unless result == .pair (.seq []) (.pair (.set []) (.map [])) &&
-      some term.ty == Front.lay post Front.layDepth ty do
-    throw <| IO.userError "empty tuple components lost the declared collection layouts"
+  checkTyped (matched nameN) none (.pair (.seq []) (.pair (.set []) (.map []))) 10
+    (start := back) (scanBoundary := some 11)
   IO.println "Checked tuple components with empty sequence, byte set and map layouts"
+  let pairSeq : SExpr := .mk (.seq [bytePair]) ⟨1863,1876⟩
+  let flags : SExpr := .mk (.set [first,once]) ⟨1903,1917⟩
+  let grouped : SExpr := .mk (.tuple [pairSeq,flags]) ⟨1862,1918⟩
+  let ty := Check.Ty.tuple [.seq byteTy,.set .bool]
+  let setup := { table with
+    consts := table.consts.insert "N" ⟨default,0,some grouped,0,false⟩
+    constTys := table.constTys.insert "N" ty
+    body := Check.freshBody (.const false), inMono := false, within := none }
+  let .ok (_,assigned) := (Check.exprAt 32 grouped (some ty)).run setup
+    | throw <| IO.userError "mixed collection components failed to check"
+  let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+  checkTyped (matched nameN) none (.pair (.seq [bytes])
+    (.set (TypedTLA.canonSet [.bool true,.bool false]))) 15 (start := back)
+  let byteSet : SExpr := .mk (.set [.mk (.int 127) ⟨1865,1868⟩,minimum]) ⟨1864,1875⟩
+  let series : SExpr := .mk (.seq [byteSet]) ⟨1863,1876⟩
+  let ty := Check.Ty.seq (.set (.bv true 8))
+  let setup := { table with
+    consts := table.consts.insert "N" ⟨default,0,some series,0,false⟩
+    constTys := table.constTys.insert "N" ty
+    body := Check.freshBody (.const false), inMono := false, within := none }
+  let .ok (_,assigned) := (Check.exprAt 32 series (some ty)).run setup
+    | throw <| IO.userError "nested set of signed bytes failed to check"
+  let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+  -- At the known byte width, trAt can go straight to the elements.
+  let answer := TypedTLA.Val.seq [.set (TypedTLA.canonSet [.bv .signed .w8 (BitVec.ofNat 8 127),
+    .bv .signed .w8 (BitVec.ofNat 8 128)])]
+  checkTyped (matched nameN) none answer 11 (start := back) (scanBoundary := some 12)
+  IO.println "Checked alternating tuple, set and sequence components and direct signed byte set translation"
   let .ok (_,post) := (Check.exprAt 32 (matched keyExpr) none).run warm
     | throw <| IO.userError "constant scrutinee failed to check"
   let cx := Cx.forCall post 0 "test" "test"
@@ -5505,6 +5518,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.ProductDefinition.term,
   ``BodyStmt.Paths.ProductDefinition.ready,
   ``BodyStmt.Paths.DefinitionSites.collection,
+  ``BodyStmt.Paths.collectionReady,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

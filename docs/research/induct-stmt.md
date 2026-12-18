@@ -1571,7 +1571,7 @@ Both controls check the evaluated layout and reject one less fuel.
 A range can also occur inside any tuple component. With a singleton
 wrapper, `(!true, -1..-(-1), 7u8)` needs fifteen fuel for either
 boundary convention. The result distinguishes the two sets by the
-presence of 1. Nonempty set and sequence literals in tuples remain open.
+presence of 1.
 
 `DefinitionSites.collection` recovers an element check at the shared
 layout from a set or sequence schedule. It moves the inference seed
@@ -1580,8 +1580,17 @@ occurrences when checking for conflicting writes. The translation
 budget still follows source order. The declared Boolean controls
 check both neighbors and the operand of `!true` at twelve fuel.
 A separate check without a declared type uses the second sequence
-to infer the type of the first, empty sequence. These tests exercise
-recording and evaluation. The general translation step remains open.
+to infer the type of the first, empty sequence.
+
+`collectionReady` supplies both translations for nonempty sets and
+sequences. `ProductDefinition.ready` applies it recursively, so the
+element can itself be a tuple, range or collection. The list budget
+comes from the source position even if inference ran in a different
+order. A tuple containing a sequence of byte pairs and a Boolean set
+needs fifteen fuel. For a sequence containing the signed byte set
+`{127, -128}`, translation needs eleven and scanning needs twelve.
+At a known byte width, the translator can go directly to the elements.
+Nonempty map entries still need their own checker intervals.
 
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `emptyReady`
