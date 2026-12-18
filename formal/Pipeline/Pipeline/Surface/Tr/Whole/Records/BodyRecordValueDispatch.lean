@@ -176,8 +176,8 @@ def PayloadChildren (Φ : FnTyEnv) (st : St) (d : Nat) (b : St) (e : SExpr) (xs 
 
 /-- A successful probe runs the branch in the context returned by
 fieldLets. A refusal never visits a later constructor. -/
-theorem valueChainResult (a : Tm Φ Γ (sum cs))
-    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
+theorem valueChainResult {caller : Cx} (a : Tm Φ Γ (sum cs))
+    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ caller τ)
     (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
     (slots : ∀ ctor p, (ctor,p) ∈ cs → ∃ ts,
       ctor.2.mapM (c.lay ·.ty) = .ok ts ∧ p = Front.payloadTy ts ∧
@@ -286,10 +286,11 @@ theorem sequentialValue {a : Tm Φ Γ σ} {caller : Cx} {mark fee}
 /-- The scrutinee is evaluated before either strategy. Flat success
 uses one less unit of fuel for every payload. Only a completed refusal
 can restart the original queue at the larger budget. -/
-theorem flatValueDispatch {ctors : List Constructor}
-    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
+theorem flatValueDispatch {ctors : List Constructor} {caller : Cx} {mark fee}
+    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ caller τ)
     (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
-    (plain : c.wantAtRec c.unit s = none) (target : c.tyAt s = .ok τ)
+    (entry : ValueEntry caller s mark fee) (context : c = {caller with met := mark})
+    (target : c.tyAt s = .ok τ)
     (read : c.checkTy e.sp = .ok t) (layout : Front.lay c.st Front.layDepth t = some σ)
     (child : ∃ a : Tm Φ Γ σ, tr (k+1) Φ Γ c e = .ok ⟨σ,a⟩)
     (names : c.ctorInfo t = .ok ctors)
@@ -304,21 +305,45 @@ theorem flatValueDispatch {ctors : List Constructor}
   obtain ⟨history⟩ := BodyHistory.checkedHistory hc
   have clear := BodyHistory.Pass.noOpaque history
   rw [← visit.finalState] at clear
+  have state : c.st = caller.st := by rw [context]
+  rw [← state] at clear
+  have skip : ∀ dst, c.wantAtRec c.unit s = some dst →
+      (c.met != some (c.unit,s.lo,s.hi)) = false := by
+    intro dst hit
+    cases entry with
+    | plain absent =>
+      rw [context] at hit
+      change caller.wantAtRec caller.unit s = some dst at hit
+      rw [absent] at hit
+      contradiction
+    | marked => simp [context]
   obtain ⟨pts,types,len,rfl,slots⟩ := valuePayloads clear names layout
   obtain ⟨a,term⟩ := child
   rcases valueChainResult a visit recorded slots (branches pts types) with
     ⟨v,hit⟩ | ⟨msg,reason,failed⟩
   · refine ⟨v,?_⟩
-    rw [tr,plain]
-    simp only [target,read,term,names,types,Bind.bind,Except.bind,len,bne_self_eq_false,
-      Bool.false_eq_true,↓reduceIte,STm.at,Tm.at?,sum,dite_eq_left rfl,pure,Except.pure,Tm.cast]
-    erw [hit]
-    rfl
+    rw [tr]
+    split
+    case' h_1 dst found => simp only [skip dst found,Bool.false_eq_true,↓reduceIte]
+    all_goals
+      simp only [target,read,term,names,types,Bind.bind,Except.bind,len,bne_self_eq_false,
+        Bool.false_eq_true,↓reduceIte,STm.at,Tm.at?,sum,dite_eq_left rfl,pure,Except.pure,Tm.cast]
+      erw [hit]
+      rfl
   have finished : msg ≠ exhausted := by
     cases reason with
     | binder | empty => decide
     | declined known refusal => exact paid pts types known _ refusal
   obtain ⟨v,ordered⟩ := (retry pts types msg reason).ordered visit recorded
-  exact ⟨_,Families.Matching.retry plain target read names types len term failed finished ordered⟩
+  cases found : c.wantAtRec c.unit s with
+  | none => exact ⟨_,Families.Matching.retry found target read names types len term failed finished ordered⟩
+  | some dst =>
+    refine ⟨Tm.letIn (c.temp "ms") a v,?_⟩
+    rw [tr,found]
+    simp only [skip dst found,target,read,term,names,types,Bind.bind,Except.bind,len,bne_self_eq_false,
+      Bool.false_eq_true,↓reduceIte,STm.at,Tm.at?,sum,dite_eq_left rfl,pure,Except.pure,Tm.cast]
+    erw [failed]
+    simp only [tryTranslation,finished,↓reduceIte]
+    erw [ordered.sound]
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

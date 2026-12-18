@@ -183,7 +183,7 @@ theorem scannedValueDispatch {st b z after : St} {rs : BodyLimits.RequestRoots s
   have payload : ∀ {pts}, c.payloadTys t = .ok pts → a.toCx.payloadTys t = .ok pts := by
     rw [same]
     exact fun h => h
-  refine flatValueDispatch here recorded plain target read layout (child a same test) names ?_ ?_ ?_
+  refine flatValueDispatch here recorded (.plain plain) rfl target read layout (child a same test) names ?_ ?_ ?_
   · intro pts types flat env ctor p rest binds body pat pos fuel ts path hit
     refine branches a same pts types flat env ctor p rest binds body pat pos fuel ts path hit ?_
     have edge : ArmPlan.Reaches (ArmPlan.plan a e.sp false t (k+1) xs) k body := by

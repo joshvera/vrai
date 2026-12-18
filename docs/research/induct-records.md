@@ -2983,6 +2983,10 @@ Use the same entry evidence in the scrutinee path, scan and checked visit. The c
 
 The ordered result is derived from the original checked visit and the actual target queue. sequentialValue now ties the translation context to the recorded entry. The Boolean control uses the translator's constructor refusal and does not assume a constructor table.
 
+## Checkpoint 289
+
+The constructor chain now runs at the translation context fixed by ValueEntry. The original visit still supplies each selected checker branch. On a completed refusal, retry uses the original queue budget under the same marker. A control forces an ordered Option match and supplies no payload translations.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
