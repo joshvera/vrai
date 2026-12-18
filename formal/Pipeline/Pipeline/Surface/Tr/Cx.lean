@@ -264,11 +264,22 @@ def seqLit {Φ Γ} (τ : Ty) : List (Tm Φ Γ τ) → Tm Φ Γ (.seq τ)
   | [] => Tm.seqEmpty τ
   | x :: xs => Tm.seqAppend (Tm.seqSingle x) (seqLit τ xs)
 
-/-- `Elab.rangeExcl`: `lo..<hi`. -/
+/-- Keep failed negations strict, even when another fold could bring the result
+back into range. The operand itself can be out of range in a supplied graph. -/
+def negIntLit {Φ Γ} (n : Int) : Tm Φ Γ .int :=
+  if inI64b n && inI64b (-n) then Tm.intLit (-n)
+  else Tm.sub (Tm.intLit 0) (Tm.intLit n)
+
+/-- A contextual literal must fit before BitVec.ofInt can truncate it. -/
+def checkedBvLit {Φ Γ} (s : Signedness) (w : IntWidth) (n : Int) : E (Tm Φ Γ (.bv s w)) := do
+  unless inBvBounds s w n do throw s!"translator: fixed-width literal out of range: {n}"
+  return Tm.bvLit s w n
+
+/-- An exclusive bound must itself be valid before replacing it by its predecessor. -/
 def rangeExcl {Φ Γ} (lo hi : Tm Φ Γ .int) : Tm Φ Γ (.set .int) :=
   match hi.e with
   | .intLit n =>
-    if TypedTLA.inI64b (n - 1) then Tm.rangeSet lo (Tm.intLit (n - 1))
+    if inI64b n && inI64b (n - 1) then Tm.rangeSet lo (Tm.intLit (n - 1))
     else Tm.setDiff (Tm.rangeSet lo hi) (setLit .int [hi])
   | _ => Tm.setDiff (Tm.rangeSet lo hi) (setLit .int [hi])
 
@@ -308,12 +319,19 @@ def closedElems {Φ Γ} (what : String) (τ : Ty) (d : TypedTLA.Expr) : E (List 
 
 /-- `Elab.exclBounds`: the inclusive bounds of `lo..<hi`. -/
 def exclBounds {Φ Γ} (lo hi : Tm Φ Γ .int) : Tm Φ Γ .int × Tm Φ Γ .int :=
-  let decr (h : Tm Φ Γ .int) : Tm Φ Γ .int := match h with
-    | ⟨.intLit n, _⟩ => Tm.intLit (n - 1)
-    | h => Tm.sub h (Tm.intLit 1)
+  let sub := Tm.sub hi (Tm.intLit 1)
   match TypedTLA.evalM elabCfg .empty (fun _ => none) hi.e with
-  | .ok (.int n) => if TypedTLA.inI64b (n - 1) then (lo, decr hi) else (Tm.intLit 1, Tm.intLit 0)
-  | _ => (lo, decr hi)
+  | .ok (.int n) =>
+    if !inI64b n then (lo, sub)
+    else if !inI64b (n - 1) then
+      -- Every range ending before MIN is empty, but its lower bound can still fail.
+      match TypedTLA.evalM elabCfg .empty (fun _ => none) lo.e with
+      | .ok (.int _) => (Tm.intLit 1, Tm.intLit 0)
+      | _ => (Tm.letIn "_" lo (Tm.intLit 1), Tm.intLit 0)
+    else match hi.e with
+      | .intLit _ => (lo, Tm.intLit (n - 1))
+      | _ => (lo, sub)
+  | _ => (lo, sub)
 
 /-- The terms of `xs` typed `ts`, as one record (`Layout.tup`). -/
 def tupOf {Φ Γ} (ts : List Ty) (xs : List (STm Φ Γ)) : E (Tm Φ Γ (Front.tupTy ts)) :=

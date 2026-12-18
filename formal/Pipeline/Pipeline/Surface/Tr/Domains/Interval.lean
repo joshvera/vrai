@@ -18,6 +18,16 @@ def Endpoint.num : Endpoint → Int
   | .lit n _ => n
   | .minus n _ _ => -n
 
+/-- A graph may supply an out-of-range operand whose negation would fit. -/
+def Endpoint.fits : Endpoint → Bool
+  | .lit n _ => inI64b n
+  | .minus n _ _ => inI64b n && inI64b (-n)
+
+theorem Endpoint.fits_num {a : Endpoint} (h : a.fits = true) : inI64b a.num = true := by
+  cases a with
+  | lit => exact h
+  | minus => exact (Bool.and_eq_true_iff.mp h).2
+
 def Endpoint.expr : Endpoint → SExpr
   | .lit n sp => .mk (.int n) sp
   | .minus n inner outer => .mk (.unary .neg (.mk (.int n) inner)) outer
@@ -58,8 +68,8 @@ structure Reads (cx : Cx) (b : Interval) : Prop where
   pattern : cx.patTyRec cx.unit b.patSpan = some .int
   lower : bvAt cx b.lo.expr.sp = none
   upper : bvAt cx b.hi.expr.sp = none
-  lo : inI64b b.lo.num = true
-  hi : inI64b b.hi.num = true
+  lo : b.lo.fits = true
+  hi : b.hi.fits = true
 
 variable {s : Schema} {id k : Nat} {cx : Cx} {key : String} {b : Interval} {Δ : TyEnv}
 
@@ -74,17 +84,19 @@ theorem okOfWp {α : Type} {p : Except String α} {x : α}
     exact False.elim (h trivial)
 
 private theorem endpoint (layout : Layout s id cx key) (a : Endpoint)
-    (plain : bvAt cx a.expr.sp = none) (Q : PostCond (Tm .empty Δ .int) (.except String .pure)) :
+    (plain : bvAt cx a.expr.sp = none) (fit : a.fits = true)
+    (Q : PostCond (Tm .empty Δ .int) (.except String .pure)) :
     Triple (trAt (k+2) .empty Δ cx .int a.expr) (Q.1 (Tm.intLit a.num)) Q := by
-  cases a <;> simp only [Endpoint.expr, _root_.Surface.Expr.sp] at plain ⊢ <;>
-    rw [trAt.eq_def] <;> simp only [tr, layout.target.plain.want, plain] <;> exact fun hp => hp
+  cases a <;> simp only [Endpoint.expr, Endpoint.fits, _root_.Surface.Expr.sp] at plain fit ⊢ <;>
+    rw [trAt.eq_def] <;>
+    simp only [tr, layout.target.plain.want, plain, negIntLit, fit, ite_true] <;> exact fun hp => hp
 
 private theorem domain (layout : Layout s id cx key) (r : Reads cx b)
     (Q : PostCond (STm .empty Δ × Front.CTy × Bool) (.except String .pure)) :
     Triple (binderDom (k+4) .empty Δ cx b.pat.sp b.domain)
       (Q.1 (⟨.set .int, b.term Δ⟩, .int, false)) Q := by
-  have l := endpoint (Δ := Δ) (k := k) layout b.lo r.lower
-  have h := endpoint (Δ := Δ) (k := k) layout b.hi r.upper
+  have l := endpoint (Δ := Δ) (k := k) layout b.lo r.lower r.lo
+  have h := endpoint (Δ := Δ) (k := k) layout b.hi r.upper r.hi
   rw [binderDom.eq_def]
   simp only [Interval.pat, _root_.Surface.Pattern.sp, r.pattern, Interval.domain,
     tr, layout.target.plain.want]
@@ -92,13 +104,13 @@ private theorem domain (layout : Layout s id cx key) (r : Reads cx b)
 
 private theorem evaluated (r : Reads cx b) (η : ValEnv) :
     evalM elabCfg .empty η (b.term Δ).e = .ok (.set (makeRangeSet b.lo.num b.last)) := by
-  have lo := IntMode.chk_of elabCfg.ints (inI64b_iff.mp r.lo)
-  have hi := IntMode.chk_of elabCfg.ints (inI64b_iff.mp r.hi)
+  have lo := IntMode.chk_of elabCfg.ints (inI64b_iff.mp (Endpoint.fits_num r.lo))
+  have hi := IntMode.chk_of elabCfg.ints (inI64b_iff.mp (Endpoint.fits_num r.hi))
   unfold Interval.term Interval.last
   split
   · simp only [Tm.rangeSet, Tm.intLit, evalM_rangeSet, evalM_intLit, lo, hi, intR]
   · unfold rangeExcl
-    simp only [Tm.intLit]
+    simp only [Tm.intLit, Endpoint.fits_num r.hi, Bool.true_and]
     split
     · next fit =>
       have last := IntMode.chk_of elabCfg.ints (inI64b_iff.mp fit)
