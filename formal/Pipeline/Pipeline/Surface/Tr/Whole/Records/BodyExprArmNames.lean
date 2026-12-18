@@ -361,4 +361,51 @@ theorem QueueScan.checkedOrdered {st : St} {Γ : TyEnv} {sp result t} {τ : Ty}
   exact ⟨r,matched,test,boundLets ready
     (child row (.ordered (routeAlternative route) matched) scanned here (back prev))⟩
 
+/-- Both dispatches now pass the child translation the selected
+row and its local-absence invariant. This also covers ordered retry
+after the flat scan stops. -/
+theorem ArmScan.checkedPlan {st : St} {Γ : TyEnv} {sp result t} {τ : Ty}
+    (scan : ArmScan c t k arms) (schedule : ArmSchedule d arms input sp b w result z)
+    (state : Index.State (Index.extent b) b) (typed : Index.Good (Index.extent b) input)
+    (dest : Index.Good (Index.extent b) w) (later : Pass.Tables z c.st)
+    (fresh : MatchScope c) (frame : Frame st b Γ c) (prev : ReflectsLocals b c)
+    (registry : Guard.Registry c.st) (unit : c.unit < c.st.units.size) (clear : c.st.opaqueTys = [])
+    (names : ConstructorNames c.st input)
+    (origin : t = input ∨ (Check.narrowsToNat input .nat = true ∧ t = .nat))
+    (layout : Front.lay c.st Front.layDepth t = some σ) (room : k+2 ≤ d)
+    (child : ∀ {p e a u hint n j Δ cx},
+      RowAt d arms input result.ty b w p e a u hint →
+      ArmContext c t σ arms p e n cx → BodyLimits.AtTypeScan j c n e →
+      Frame st u Δ cx → ReflectsLocals u cx → ∃ term, trAt n Φ Δ cx τ e = .ok term)
+    (term : Tm Φ Γ σ) : ArmPlan Φ Γ c t τ k arms term := by
+  have original : Front.lay c.st Front.layDepth input = some σ := by
+    rcases origin with rfl | ⟨narrow,rfl⟩
+    · exact layout
+    cases eq : input <;> rw [eq] at narrow <;> first | contradiction | exact layout
+  refine scan.plan (by intro i _; rw [clear]; rfl) layout ?_ ?_ term
+  · exact fun queue => queue.checkedOrdered schedule state typed dest later fresh frame prev
+      registry unit clear origin original (by omega) child
+  intro cs table flat Δ ctor ts binds e j env member fields pick scanned
+  rcases origin with rfl | ⟨_,rfl⟩
+  case inr => contradiction
+  obtain ⟨p,_,a,u,hint,m,_,_,row,writes,out,back⟩ := schedule.selectedFlat state typed dest
+    later frame.unit registry unit clear names room table flat member pick
+  obtain ⟨_,_,_,_,_,_,pre,_,entered⟩ := row.start
+  have opened := (frame.transport pre.restore).entered entered
+  let role := if binds.isEmpty then "ignore" else "p"
+  have kind : role = "ignore" ∨ role = "p" := by unfold role; split <;> simp
+  have held := opened.held fresh (env.keep fresh role kind (Front.tupTy ts))
+  have read : Δ.extend (generated role) (Front.tupTy ts) (generated role) =
+      some (Front.tupTy ts) := by simp [TyEnv.extend]
+  obtain ⟨ready,installed,same⟩ := writes.install (Φ := Φ) fields held fresh.separate read
+  have post := out.frame installed
+  have body := child row (.flat table member pick) scanned
+    ⟨post.scope,same.trans frame.finalState,post.unit,post.owner,post.recording,
+      row.mode.trans opened.ordinary⟩ (back prev)
+  refine ⟨binds,e,ts,pick,fields,?_⟩
+  dsimp only
+  rw [show (if binds.isEmpty then generated "ignore" else generated "p") = generated role by
+    unfold role; split <;> rfl]
+  exact boundLets ready body
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

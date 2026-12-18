@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 236
+# F0019 expression induction, #440 checkpoint 237
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 237, shared arm continuation
+
+`ArmScan.checkedPlan` supplies both the forward frame and reverse
+visibility to one child continuation. It uses the queue proof on
+an ordered dispatch or retry, and `ArmSchedule.selectedFlat` on
+a constructor hit. Neither case takes an abstract pattern history
+or assumes that an arbitrary `ArmContext` identifies its row.
+
+This proves the arm plan given the checker indices, table suffix,
+registry, caller scope, type and fuel facts in its signature.
+Supplying them from the committed visit and carrying local absence
+to shorthand reads are still open. There are 15 open obligations.
 
 ### Checkpoint 236, route costs from the queue
 
