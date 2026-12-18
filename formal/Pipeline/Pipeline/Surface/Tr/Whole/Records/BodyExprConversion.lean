@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordReceiver
 import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyExprResolution
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun
@@ -196,4 +197,137 @@ theorem BodyUse.markedLiteral {kind}
   · exact ⟨_,rfl⟩
   · simp only [BodyLimits.validLiteral,BodyLimits.fitsMagnitude,bvAt,read,Bool.and_eq_true,↓reduceIte] at valid
     simp [bvLitAt,checkedBvLit,valid.1,valid.2,Bind.bind,Except.bind,pure,Except.pure]
+
+private theorem boundTerm {x : Var} (bound : Γ x = some τ) :
+    ∃ a, Tm.var (Φ := Φ) (Γ := Γ) x = .ok ⟨τ,a⟩ := by
+  unfold Tm.var
+  split
+  · rename_i σ h
+    cases bound.symm.trans h
+    exact ⟨_,rfl⟩
+  · rename_i h
+    rw [bound] at h
+    contradiction
+
+/-- The conversion marker leaves the receiver environment untouched. -/
+theorem BodyUse.markedSelf
+    (here : BodyUse rs (d+1) b (.mk .selfValue s) w v z result out (n+1) Φ Γ c τ)
+    (want : c.wantAtRec c.unit s = some dst) (room : 0 < n) :
+    ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk .selfValue s) = .ok ⟨τ,a⟩ := by
+  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt room)
+  obtain ⟨x,σ,name,layout,bound⟩ :=
+    here.toFrame.selfPresent (Δ := Γ) here.finish.body (fun _ _ bound => bound)
+  rw [(here.finish.layout st Front.layDepth).symm.trans here.layout] at layout
+  cases layout
+  let marked := {c with met := some (c.unit,s.lo,s.hi)}
+  have hit : marked.wantAtRec marked.unit s = some dst := want
+  have same : (marked.met != some (marked.unit,s.lo,s.hi)) = false := by simp [marked]
+  have receiver : marked.self = some x := name
+  change ∃ a, tr (k+1) Φ Γ marked (.mk .selfValue s) = .ok ⟨_,a⟩
+  rw [tr.eq_def]
+  simp only [hit,same,Bool.false_eq_true,↓reduceIte,receiver]
+  exact boundTerm bound
+
+theorem BodyUse.markedBool {val}
+    (here : BodyUse rs (d+1) b (.mk (.bool val) s) w v z result out (n+1) Φ Γ c τ)
+    (want : c.wantAtRec c.unit s = some dst) (room : 0 < n) :
+    ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.bool val) s) = .ok ⟨τ,a⟩ := by
+  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt room)
+  have layout := (here.finish.layout st Front.layDepth).symm.trans here.layout
+  have run := here.finish.body
+  rw [Check.exprBodyAt.eq_def] at run
+  simp only [_root_.Surface.Expr.k] at run
+  change Except.ok (ε := Check.Diag) (({ ty := .bool } : V),b) = .ok (v,z) at run
+  cases run
+  have eq := Option.some.inj (show some Ty.bool = some τ from layout)
+  subst τ
+  let marked := {c with met := some (c.unit,s.lo,s.hi)}
+  have hit : marked.wantAtRec marked.unit s = some dst := want
+  have same : (marked.met != some (marked.unit,s.lo,s.hi)) = false := by simp [marked]
+  change ∃ a, tr (k+1) Φ Γ marked (.mk (.bool val) s) = .ok ⟨.bool,a⟩
+  rw [tr.eq_def]
+  simp only [hit,same,Bool.false_eq_true,↓reduceIte]
+  exact ⟨_,rfl⟩
+
+variable {p : _root_.Surface.Path} {j : Nat} {kind : ExprKind}
+
+/-- The path lookup still has fuel after the conversion charge.
+Conflicts are checked at the name span, not the expression span. -/
+theorem PathForm.paid (path : PathForm p kind)
+    (scan : BodyLimits.Scanned j c n (.value (.mk kind s))) :
+    1 < n - BodyLimits.Failure.charge c s ∧
+      BodyLimits.Failure.resolutionClash c p.span = false := by
+  obtain ⟨q,same,ok,_⟩ := BodyRecords.openScan scan
+  cases j with
+  | zero => contradiction
+  | succ j =>
+    obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite ok
+    have form : BodyLayout.PathVisit.Form kind p.span := by
+      cases path
+      · exact .plain
+      · exact .generic
+    rw [form.run (s := s) site room,BodyLayout.PathVisit.run,BodyLayout.PathVisit.resolutionRun] at ok
+    obtain ⟨_,paid,rest⟩ := BodyLimits.splitRun ok
+    obtain ⟨_,read,_⟩ := BodyLimits.splitRun rest
+    split at read
+    · contradiction
+    rename_i clean
+    refine ⟨?_,by rw [← same]; exact Bool.eq_false_iff.mpr clean⟩
+    apply Nat.lt_of_not_ge
+    intro short
+    have empty : BodyLayout.valueBudget q n s = 0 := by
+      unfold BodyLayout.valueBudget
+      rw [same]
+      omega
+    rw [empty] at paid
+    contradiction
+
+theorem PathForm.marked {k} (form : PathForm p kind)
+    (want : c.wantAtRec c.unit s = some dst) :
+    tr (k+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk kind s) =
+      trPath k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} p.span s := by
+  let marked := {c with met := some (c.unit,s.lo,s.hi)}
+  have hit : marked.wantAtRec marked.unit s = some dst := want
+  have same : (marked.met != some (marked.unit,s.lo,s.hi)) = false := by simp [marked]
+  change tr (k+1) Φ Γ marked _ = trPath k Φ Γ marked _ _
+  cases form <;> rw [tr] <;> simp only [hit,same,Bool.false_eq_true,↓reduceIte]
+
+/-- Resolve the local at its path span, preserving local shadowing of
+self when the enclosing expression has a conversion marker. -/
+theorem BodyUse.markedLocal
+    (here : BodyUse rs (d+1) b (.mk (.path p) s) w v z result out (n+1) Φ Γ c τ)
+    (trace : ScanTrace rs c) (want : c.wantAtRec c.unit s = some dst)
+    (scan : BodyLimits.Scanned j c (n+1) (.value (.mk (.path p) s)))
+    (localPath : BodyRecords.LocalPath b p) :
+    ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.path p) s) = .ok ⟨τ,a⟩ := by
+  obtain ⟨x,t,info,seg,visible⟩ := localPath
+  have checked := here.finish.body
+  have raw := checked
+  rw [Check.exprBodyAt.eq_def] at raw
+  simp only [_root_.Surface.Expr.k] at raw
+  obtain ⟨ty,note⟩ := BodyRecords.localPathRun seg visible raw
+  have writes : PathRecording rs c := pathRecorded here.selected here.finalState trace
+  have res := (writes (.simple (p := p)) here.path checked).read
+    (here.path.bodyRecording here.selected checked) note
+  obtain ⟨name,σ,read,layout,bound⟩ := here.scope.visible _ _ _ visible
+  rw [here.finalState,← ty,(here.finish.layout st Front.layDepth).symm.trans here.layout] at layout
+  cases layout
+  have room := (PathForm.paid .simple scan).1
+  simp [BodyLimits.Failure.charge,want] at room
+  obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
+  rw [PathForm.marked .simple want]
+  let marked := {c with met := some (c.unit,s.lo,s.hi)}
+  change marked.resAtRec marked.unit p.span = some (.local_ x.text) at res
+  change ∃ a, trPath (k+1) Φ Γ marked p.span s = .ok ⟨_,a⟩
+  rw [trPath]
+  simp only [Cx.res,res,Bind.bind,Except.bind,Pure.pure,Except.pure]
+  rcases read with found | ⟨miss,eq,self⟩
+  · change marked.locals.lookup x.text = some name at found
+    rw [found]
+    exact boundTerm bound
+  change marked.locals.lookup x.text = none at miss
+  change marked.self = some name at self
+  rw [miss]
+  simp only [Cx.receiverFor,eq,beq_self_eq_true,↓reduceIte,self]
+  exact boundTerm bound
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

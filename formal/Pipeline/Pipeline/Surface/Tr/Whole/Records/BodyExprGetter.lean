@@ -176,26 +176,8 @@ the full field expression have different source positions. -/
 theorem cleanReceiverPath {p : _root_.Surface.Path} {j}
     (scan : BodyLimits.Scanned j c n (.value (.mk (.path p) s))) :
     1 < n ∧ BodyLimits.Failure.resolutionClash c p.span = false := by
-  obtain ⟨q,same,ok,_⟩ := BodyRecords.openScan scan
-  cases j with
-  | zero => contradiction
-  | succ j =>
-    obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite ok
-    have form : BodyLayout.PathVisit.Form (.path p) p.span := .plain
-    rw [form.run (s := s) site room,BodyLayout.PathVisit.run,BodyLayout.PathVisit.resolutionRun] at ok
-    obtain ⟨_,paid,rest⟩ := BodyLimits.splitRun ok
-    obtain ⟨_,read,_⟩ := BodyLimits.splitRun rest
-    split at read
-    · contradiction
-    rename_i clean
-    refine ⟨?_,by rw [← same]; exact Bool.eq_false_iff.mpr clean⟩
-    apply Nat.lt_of_not_ge
-    intro short
-    have empty : BodyLayout.valueBudget q n s = 0 := by
-      unfold BodyLayout.valueBudget
-      omega
-    rw [empty] at paid
-    contradiction
+  obtain ⟨room,clean⟩ := PathForm.paid .simple scan
+  exact ⟨by omega,clean⟩
 
 /-- Carry the receiver's lookup through the receiver wrappers and
 the getter's subsequent resolution write at the field name. -/
