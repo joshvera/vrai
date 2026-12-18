@@ -148,7 +148,7 @@ theorem literalBinders {p : Span → Prop}
       cases d with
       | zero => rw [Check.valueDomainAt.eq_def]; exact Walks.failure _
       | succ d => exact Walks.valueDomainAt tree.walks
-    · exact calls.domain (by omega) _ _ _ away.takeBinder_mk.takeDomain_in_
+    · exact calls.domain (by omega) _ _ _ away.takeBinder_mk.2.takeDomain_in_
   · intro q ty pos mem
     rcases casesOf _ mem with eq | away
     · cases eq
@@ -156,7 +156,7 @@ theorem literalBinders {p : Span → Prop}
     | zero => rw [Check.domainWantAt.eq_def]; exact Walks.failure _
     | succ d =>
       exact Walks.domainWantAt (dom := .type ty)
-        (calls.ty d (by omega) ty away.takeBinder_mk.takeDomain_type)
+        (calls.ty d (by omega) ty away.takeBinder_mk.2.takeDomain_type)
 
 variable {q : Quant} {body : SBlock}
 

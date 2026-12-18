@@ -129,8 +129,8 @@ theorem Walks.bindersAt (ok : Passive policy) (src : Good k bs)
     (tuple : ∀ p t, Walks policy k (Check.letPatternAt d p t .none)) :
     Walks policy k (Check.bindersAt (d+1) bs seq) :=
   Walks.bindersAtBy ok
-    (fun _ e _ mem => value e (src _ mem).takeBinder_mk.takeDomain_in_)
-    (fun _ t _ mem => listed t (src _ mem).takeBinder_mk.takeDomain_type)
+    (fun _ e _ mem => value e (src _ mem).takeBinder_mk.2.takeDomain_in_)
+    (fun _ t _ mem => listed t (src _ mem).takeBinder_mk.2.takeDomain_type)
     tuple
 
 theorem Walks.namesAt {whose : String}

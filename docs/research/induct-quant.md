@@ -9,6 +9,11 @@ when the translator revisits a sum domain in a deeper scope.
 `expectedNamedDomain` instantiates the named choice and sum input.
 `guardedChoiceDomain` uses a singleton Boolean set.
 
+After the slot-role update, `takeBinder_mk` returns a pattern
+reservation together with domain evidence. The frame traversal
+projects the latter for each expression or listed domain, including
+the first binder of a map. The checker and selection are unchanged.
+
 The focused checks verified 691 quantifier and 79 integration
 reports and both collection dispatch controls. Nested expressions
 and unhinted bindings still need destination proofs. Other open
