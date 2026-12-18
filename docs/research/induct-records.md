@@ -2798,6 +2798,14 @@ operand scan and reads the receiver slot under the chosen marker.
 The control translates a converted component of self without a
 destination premise for the operand or a recursive translation.
 
+## Checkpoint 258
+
+The scan induction selects `DirectOperand` by the checked scope
+alone. Both projection callbacks exclude local and self operands
+regardless of destination. For stored fields the checker supplies
+conversion absence. Tuple projections use the indexed component
+check to handle either destination branch.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

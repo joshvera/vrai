@@ -2220,6 +2220,21 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   intro v σ cs base ty item
   exact (here.tupleSelf (Φ := Φ) roots base ty item).2
 
+-- Either kind of direct operand completes the component without
+-- any scan induction callbacks or a condition on the operand span.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x j pos s w raw mid result after fuel Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.component x j pos) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1) (.value (.mk (.component x j pos) s)))
+    (hit : c.wantAtRec c.unit s = some dst) (direct : DirectOperand b x) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.component x j pos) s) τ := by
+  apply here.converted roots trivial hit
+  refine here.markedComponent roots scan hit ?_
+  intro v σ cs base ty item
+  exact (here.directTuple (Φ := Φ) roots base ty item direct).2
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=

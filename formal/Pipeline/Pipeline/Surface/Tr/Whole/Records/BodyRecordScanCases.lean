@@ -225,20 +225,6 @@ theorem Visit.directBase {x f v σ k}
     simpa [BodyLimits.Failure.charge,plain] using
       here.localBase (Φ := Φ) (mark := some (c.unit,s.lo,s.hi)) selected (.inl ⟨_,rfl⟩) base seen (.inl plain)
 
-/-- Direct tuple operands use the same checked scope and path
-recording as direct field receivers. The operand's own destination
-must be absent for this direct read. -/
-theorem Visit.directTuple {x j pos v σ k}
-    (here : Visit rs (d+1) b (.mk (.component x j pos) s) w raw mid result after fuel Γ c τ)
-    (selected : BodyLimits.roots st = .ok rs)
-    (base : ProjectionBase c d b x v mid depth k σ) (direct : DirectReceiver b c x) :
-    BodyExpr.Ready k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x σ := by
-  cases direct with
-  | self plain => exact base.selfValue here.frame.scope plain
-  | path seen plain =>
-    simpa [BodyLimits.Failure.charge,plain] using
-      here.localBase (Φ := Φ) (mark := some (c.unit,s.lo,s.hi)) selected (.inr ⟨_,_,rfl⟩) base seen (.inl plain)
-
 /-- Translation needs the destination's layout at this visit. The
 checker permits distinct source and destination types at that layout. -/
 theorem Visit.destination {dst}
@@ -471,6 +457,23 @@ theorem Visit.tupleSelf {x j pos v σ k cs}
   right
   simp [Option.isSome_iff_ne_none,plain]
 
+/-- A local or self operand is identified by the checker scope.
+A destination at this address does not change the binding. -/
+inductive DirectOperand (b : St) : SExpr → Prop where
+  | self {s : Span} : DirectOperand b (.mk .selfValue s)
+  | path {p : _root_.Surface.Path} {s : Span} (seen : LocalPath b p) :
+      DirectOperand b (.mk (.path p) s)
+
+theorem Visit.directTuple {x j pos v σ k cs}
+    (here : Visit rs (d+1) b (.mk (.component x j pos) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (base : ProjectionBase c d b x v mid depth k σ)
+    (ty : v.ty = .tuple cs) (item : cs[j]? = some raw.ty) (direct : DirectOperand b x) :
+    BodyExpr.Ready k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x σ := by
+  cases direct with
+  | self => exact here.tupleSelf selected base ty item
+  | path seen => exact here.tupleLocal selected base ty item seen
+
 /-- Reassemble the translator's conversion wrapper from its marked
 recursive call. Scalar Nat and nested conversions share the same
 destination proof and consume a single translation step. -/
@@ -558,14 +561,14 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
   receiver : ∀ {Γ c d b x field s w r m v z f τ depth n dst y σ id},
     Visit rs (d+1) b (.mk (.field x field) s) w r m v z f Γ c τ → n+1 ≤ f →
     Scanned depth (scanCx c) (n+1) (.value (.mk (.field x field) s)) →
-    c.wantAtRec c.unit s = some dst → ¬ DirectReceiver b c x →
+    c.wantAtRec c.unit s = some dst → ¬ DirectOperand b x →
     ProjectionBase c d b x y m (depth-1) (n-2) σ → y.ty = .def_ id →
     c.wantAtRec c.unit x.sp = none → SmallerValues rs Φ Γ c d →
     ∃ term, tr (n-2) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x = .ok ⟨σ,term⟩
   tupleBase : ∀ {Γ c d b x j pos s w r m v z f τ depth n dst y σ cs},
     Visit rs (d+1) b (.mk (.component x j pos) s) w r m v z f Γ c τ → n+1 ≤ f →
     Scanned depth (scanCx c) (n+1) (.value (.mk (.component x j pos) s)) →
-    c.wantAtRec c.unit s = some dst → ¬ DirectReceiver b c x →
+    c.wantAtRec c.unit s = some dst → ¬ DirectOperand b x →
     ProjectionBase c d b x y m (depth-1) (n-2) σ → y.ty = .tuple cs → cs[j]? = some r.ty →
     SmallerValues rs Φ Γ c d →
     let sp := if (c.wantAtRec c.unit x.sp).isSome then x.sp else s
@@ -609,8 +612,8 @@ theorem ScanCases.component {x j pos dst} (laws : ScanCases rs Φ)
       .ok ⟨τ,a⟩ := by
   refine here.markedComponent selected scan hit ?_
   intro v σ cs base ty item
-  by_cases direct : DirectReceiver b c x
-  · exact (here.directTuple (Φ := Φ) selected base direct).2
+  by_cases direct : DirectOperand b x
+  · exact (here.directTuple (Φ := Φ) selected base ty item direct).2
   exact (here.tupleArgument (Φ := Φ) selected base ty item
     (laws.tupleBase here fits scan hit direct base ty item go)).2
 
@@ -627,9 +630,12 @@ theorem ScanCases.field {x f dst} (laws : ScanCases rs Φ)
         .ok ⟨τ,a⟩ := by
   refine here.markedField selected scan hit ?_
   intro v σ id base ty
-  by_cases direct : DirectReceiver b c x
-  · exact (here.directBase (Φ := Φ) selected base direct).2
   have free := here.receiverPlain selected base ty
+  by_cases direct : DirectOperand b x
+  · apply (here.directBase (Φ := Φ) selected base ?_).2
+    cases direct with
+    | self => exact .self free
+    | path seen => exact .path seen free
   exact (base.ready (fun t => by rw [ty]; intro h; contradiction)
     (laws.receiver here fits scan hit direct base ty free go)).2
 
