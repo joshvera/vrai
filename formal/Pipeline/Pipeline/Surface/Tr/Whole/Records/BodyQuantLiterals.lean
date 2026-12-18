@@ -849,7 +849,8 @@ theorem ElementCheck.atPost {x : SExpr} {s b u : St} {i k : Nat} {p : Pivot}
     exact ⟨_,_,op⟩
 
 def SetChildren (st : St) (d l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
-    (before after : St) (xs : List SExpr) (w : Option Check.Ty) (raw : V) : Prop :=
+    (before after : St) (xs : List SExpr) (w : Option Check.Ty) (raw : V)
+    (pending : Prop := True) : Prop :=
   ∀ vs t σ p s r, raw.ty = .set t → Front.lay st Front.layDepth t = some σ →
     (Check.sameTypeAt (d+1) xs (elementWant w)).run before = .ok ((vs,t),after) →
     SetStart d xs before (elementWant w) p s →
@@ -861,7 +862,7 @@ def SetChildren (st : St) (d l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
         (fun a t z => LiteralOperand d l (n-1-i) cx a x t v z σ) →
       (setLoop d xs p rest (advanceSet h v)).run u = .ok (r,after) →
       ¬ BodyExpr.BVLiteral σ x →
-      ArgumentInput l (n-1-i) Φ Γ cx cx σ x (elementPost p i s u)
+      ArgumentInput l (n-1-i) Φ Γ cx cx σ x (elementPost p i s u) pending
 
 /-- A set used by membership can bypass translation of the outer set.
 It still uses the same checked prefix, element and suffix as a value

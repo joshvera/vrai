@@ -476,6 +476,41 @@ theorem mapChildrenAtVisit {l : Nat} {pairs : List (SExpr × SExpr)} {sp : Span}
   · intro acc key translated found child
     exact completeEntry (rhs acc key translated found child) fun p => (committed p).2
 
+private theorem setProbe {a : St} {sp xs}
+    (check : (Check.actionCallAt d (.mk (.set xs) sp)).run b = .ok (none,a)) :
+    b = a := by
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    rw [Check.actionCallAt.eq_def] at check
+    simp only [_root_.Surface.Expr.k] at check
+    cases check
+    rfl
+
+/-- Use the committed write at the checker-selected occurrence,
+including an element checked before the loop and reused later. -/
+theorem setChildrenAtVisit {l : Nat} {xs : List SExpr} {sp : Span}
+    {raw mid result Φ Γ τ}
+    (here : ExprReached rs (d+2) b (.mk (.set xs) sp) w raw mid result z (n+1) Φ Γ c τ)
+    (children : SetChildren st d l n Φ Γ c b mid xs w raw (PendingWrite (d+4))) :
+    SetChildren st d l n Φ Γ c b mid xs w raw := by
+  intro vs t σ p s r kind lay run init loop done i x pre rest h a v u hit order len prior op last child
+  apply completeArgument (children vs t σ p s r kind lay run init loop done
+    i x pre rest h a v u hit order len prior op last child)
+  intro shallow
+  have other : w ≠ some .bool := by
+    intro same
+    have accepts := here.accepts .bool same
+    rw [kind] at accepts
+    contradiction
+  have checked : ElementCheck d xs b s p i x a h.1 v u := by
+    cases op with
+    | reused found skip find read => exact .reused found skip find read.checked
+    | fresh diff read => exact .fresh diff read.checked
+  obtain ⟨_,_,_,actual⟩ := here.continuation
+  exact childAtVisit here.selected here.path actual shallow other (fun _ => setProbe)
+    (setElementInside here.toTrace hit init loop order prior checked last)
+
 private theorem collectionWrite {raw mid v n Φ Γ τ}
     (here : ExprReached rs d b e w raw mid v z n Φ Γ c τ)
     (other : PendingWrite (d+2) → BodyStmt.TypeWrite.Survives c z e.sp) :
@@ -527,7 +562,7 @@ structure ValueInputs (rs : RequestRoots st) (c : Cx) : Prop extends BodyExpr.Ob
     | .mk (.set xs) sp =>
         (PendingWrite (i+3) → BodyStmt.TypeWrite.Survives c z sp) ∧
         ∃ j, Scanned (j+1) c (n+1) (.value e) ∧
-          ∀ d, i = d+1 → xs ≠ [] → SetChildren st d j n Φ Γ c b u xs w r
+          ∀ d, i = d+1 → xs ≠ [] → SetChildren st d j n Φ Γ c b u xs w r (PendingWrite (i+3))
     | .mk (.map pairs) sp =>
         (PendingWrite (i+3) → BodyStmt.TypeWrite.Survives c z sp) ∧
         ∃ j, Scanned (j+1) c (n+1) (.value e) ∧
@@ -566,7 +601,10 @@ theorem ValueInputs.cases {c : Cx} (inputs : ValueInputs rs c) : BodyExpr.Cases 
     · obtain ⟨keep,j,scan,inputs⟩ := children
       exact scannedMapProjection here plain (collectionWrite here keep) scan inputs
     · obtain ⟨keep,j,scan,items⟩ := children
-      exact scannedSetLiteral here plain (collectionWrite here keep) scan items
+      apply scannedSetLiteral here plain (collectionWrite here keep) scan
+      intro d eq nonempty
+      subst i
+      exact setChildrenAtVisit here (items d rfl nonempty)
     · obtain ⟨keep,j,scan,pairs⟩ := children
       exact scannedMapLiteral here plain (collectionWrite here keep) scan (mapChildrenAtVisit here pairs)
     · obtain ⟨j,scan,operands⟩ := children

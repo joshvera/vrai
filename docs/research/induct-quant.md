@@ -1,5 +1,20 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 42, specialize set children
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+uses `setChildrenAtVisit` in the parent induction. It extracts the
+checker run from the literal operand, carries the selected write
+through the set and its caller, and supplies the recording at
+`elementPost`. Only nested sets still need an element recording
+premise on this path. Membership probes have a separate path.
+
+The [statement-set proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+derives readiness of plain Boolean and integer elements from the
+parent visit and scan, with no survival or translation premise. It
+still uses absence of recorded coercions. The audits cover 283 local
+results and four integration results.
+
 ## Checkpoint 41, set elements in checker order
 
 [BodyQuantEntries](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantEntries.lean)

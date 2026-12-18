@@ -263,6 +263,29 @@ theorem indexedSetWrite {d i : Nat} {xs : List SExpr} {x : SExpr} {sp : Span}
     rw [elementPost,ite_eq_right (neq _ diff)] at inside
     exact ⟨_,_,_,_,read,inside⟩
 
+/-- Plain integer and Boolean elements require no child translation
+or survival hypothesis at either statement depth. The checker is free
+to infer a pivot or use an expected element type. -/
+theorem atomicStatementSet {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d l n : Nat} {xs : List SExpr} {sp : Span} {raw v : Check.V} {w : Option Check.Ty}
+    {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {τ : Ty}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.set xs) sp) w raw mid v z (n+1) Φ Γ c τ)
+    (depth : d+4 = checkDepth-2 ∨ d+4 = checkDepth-1)
+    (plain : c.wantAtRec c.unit sp = none)
+    (scan : BodyLimits.Scanned (l+1) c (n+1) (.value (.mk (.set xs) sp)))
+    (items : ∀ x ∈ xs, Atomic x ∧ c.wantAtRec c.unit x.sp = none) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.set xs) sp) τ := by
+  obtain ⟨_,_,_,run⟩ := here.continuation
+  have top : ¬ PendingWrite (d+4) := by unfold PendingWrite; omega
+  have keep := visitSurvives here.selected here.scan here.path run fun low => False.elim (top low)
+  apply scannedSetLiteral here plain keep scan
+  intro j eq _
+  cases Nat.succ.inj eq
+  apply setChildrenAtVisit here
+  intro vs t σ p s r _ _ _ _ _ _ i x pre rest h a val u hit _ _ _ _ _ _
+  obtain ⟨leaf,fresh⟩ := items x (List.mem_of_getElem? hit)
+  exact ⟨fun p => False.elim (top p),fun recur => False.elim (recur leaf fresh)⟩
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -1655,6 +1678,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``setChildrenAtVisit, ``atomicStatementSet,
     ``setCons, ``pivotSafe, ``elementCost, ``elementRoom, ``elementSnapshot, ``setElementInside, ``sharedElementSpan, ``indexedSetWrite,
     ``entryWritesAtVisit, ``inferredMapEntries,
     ``mapChildrenAtVisit, ``atomicReturnedMap,
