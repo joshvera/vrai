@@ -2170,6 +2170,108 @@ private def replayRead (probed : Check.St) (root : Expr) (name : String) (pos : 
       if name == "b" then replayRead probed root "i" ⟨9,10⟩
   IO.println "Checked intrinsic field, index, tuple and unary operands through both receiver visits"
 
+-- Infer a sequence receiver from a later then-block or a peeled else.
+-- Also visit the same let sequence as a standalone block expression.
+#eval show IO Unit from do
+  let path := fun name off => _root_.Surface.Path.mk [⟨name,off,off+1⟩] ⟨off,off+1⟩
+  let read := fun name off => Expr.mk (.path (path name off)) ⟨off,off+1⟩
+  let bind := fun name off => Pattern.mk (.path (path name off)) ⟨off,off+1⟩
+  let .ok (_,bound) := (Check.bind "x" .bool).run emptyContext.st
+    | throw <| IO.userError "failed to bind the repeated branch input"
+  let ann := TypeExpr.mk (.path ⟨[⟨"Bool",20,24⟩],⟨20,24⟩⟩ []) ⟨20,24⟩
+  let outer := Stmt.let_ (bind "y" 17) (some ann) (read "x" 27) ⟨13,29⟩
+  let pair := Expr.mk (.tuple [read "y" 43,read "x" 46]) ⟨42,48⟩
+  let pat := Pattern.mk (.tuple [bind "x" 35,bind "z" 38]) ⟨34,40⟩
+  let inner := Stmt.let_ pat none pair ⟨30,49⟩
+  let first := Expr.mk (.seq []) ⟨3,5⟩
+  let last := Expr.mk (.seq [read "x" 64]) ⟨63,66⟩
+  let finalElse := Expr.mk (.block (.mk [] last ⟨61,68⟩)) ⟨60,69⟩
+  for (branch,seedThen) in [(false,true),(true,true),(true,false)] do
+    let tail := Expr.mk (.seq (if seedThen then [read "x" 51,read "z" 54] else [])) ⟨50,56⟩
+    let body := Block.mk [outer,inner] tail ⟨12,58⟩
+    let nested := Expr.mk (.if_ (read "x" 10) body (some finalElse)) ⟨9,69⟩
+    let recv := if branch then
+        Expr.mk (.if_ (read "x" 1) (.mk [] first ⟨2,6⟩) (some nested)) ⟨0,69⟩
+      else Expr.mk (.block body) ⟨11,59⟩
+    let root := Expr.mk (.method recv ⟨"len",70,73⟩ []) ⟨0,75⟩
+    for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
+      let initial := {bound with within := some "caller", inMono, synthetic}
+      let .ok (none,probed) := (Check.actionCallAt 46 root).run initial
+        | throw <| IO.userError "expected a negative probe through the value block"
+      let .ok (_,done) := (Check.exprAt 46 root none).run probed
+        | throw <| IO.userError "repeated branch check failed"
+      let cx := fun st => {emptyContext with st, key := "caller"}
+      let scan := fun st => visit 32 (cx st) 64 (.value root)
+      let .ok () := scan done | throw <| IO.userError "repeated branch scan failed"
+      for st in [probed,done] do
+        unless BodyLimits.typed (cx st) pair.sp == some (.tuple [.bool,.bool]) &&
+            BodyLimits.typed (cx st) tail.sp == some (.seq .bool) do
+          throw <| IO.userError "scope changes lost the unpack input or inferred branch type"
+        if branch then
+          unless BodyLimits.typed (cx st) nested.sp == some (.seq .bool) &&
+              (BodyLimits.typed (cx st) finalElse.sp).isNone &&
+              BodyLimits.typed (cx st) last.sp == some (.seq .bool) do
+            throw <| IO.userError "nested if stamp or peeled tail did not survive"
+      for (name,off) in [("x",27),("y",43),("x",46)] ++
+          (if branch then [("x",1),("x",10),("x",64)] else []) ++
+          (if seedThen then [("x",51),("z",54)] else []) do
+        replayRead probed root name ⟨off,off+1⟩
+      let missing := {done with
+        tyAt := done.tyAt.erase (0,42,48)
+        monoTy := done.monoTy.erase ("caller",0,42,48)}
+      let .error ⟨.missingRecord,0,"caller",⟨42,48⟩,_⟩ := scan missing
+        | throw <| IO.userError "unpacking ignored a missing pair type"
+      let conflict := {missing with monoClash := missing.monoClash.insert ("caller",0,42,48)}
+      let .error ⟨.limit .siteConflict,0,"caller",⟨42,48⟩,_⟩ := scan conflict
+        | throw <| IO.userError "unpack lookup ran before the conflicting RHS"
+  IO.println "Checked repeated conditional inference, peeled tails and conflicts before unpacking"
+
+-- A direct receiver infers from the binding arm. A map key instead
+-- supplies the type before either arm. The source order stays fixed.
+#eval show IO Unit from do
+  let path := fun name off => _root_.Surface.Path.mk [⟨name,off,off+1⟩] ⟨off,off+1⟩
+  let read := fun name off => Expr.mk (.path (path name off)) ⟨off,off+1⟩
+  let .ok (_,bound) := (do
+    Check.bind "x" .bool
+    Check.bind "m" (.map (.seq .bool) (.seq .int))).run emptyContext.st
+    | throw <| IO.userError "failed to bind the match input and map"
+  let empty := Arm.mk (.mk (.bool false) ⟨12,17⟩) (.mk (.seq []) ⟨21,23⟩) ⟨12,23⟩
+  let seed := Arm.mk (.mk (.path (path "y" 25)) ⟨25,26⟩)
+    (.mk (.seq [read "y" 31,read "x" 34]) ⟨30,36⟩) ⟨25,36⟩
+  let choice := Expr.mk (.match_ (read "x" 8) [empty,seed]) ⟨2,38⟩
+  let .ok (some 1,_) := ((List.range 2).findM?
+      (ValueArms.infer (ValueArms.plain [empty,seed]))).run bound
+    | throw <| IO.userError "the repeated match no longer needs its second arm for inference"
+  for recv in [choice,Expr.mk (.index (read "m" 0) choice) ⟨0,39⟩] do
+    let root := Expr.mk (.method recv ⟨"len",40,43⟩ []) ⟨0,45⟩
+    for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
+      let initial := {bound with within := some "caller", inMono, synthetic}
+      let .ok (none,probed) := (Check.actionCallAt 46 root).run initial
+        | throw <| IO.userError "negative action probe failed on a match receiver"
+      let .ok (_,done) := (Check.exprAt 46 root none).run probed
+        | throw <| IO.userError "second visit to the match receiver failed"
+      let cx := fun st => {emptyContext with st, key := "caller"}
+      let scan := fun st => visit 32 (cx st) 64 (.value root)
+      let .ok () := scan done | throw <| IO.userError "repeated match failed to scan"
+      for st in [probed,done] do
+        let .ok (none,_) := (Check.lookup "y").run st
+          | throw <| IO.userError "match binding escaped its arm"
+        unless BodyLimits.typed (cx st) ⟨8,9⟩ == some .bool &&
+            BodyLimits.typed (cx st) ⟨21,23⟩ == some (.seq .bool) &&
+            BodyLimits.typed (cx st) ⟨30,36⟩ == some (.seq .bool) do
+          throw <| IO.userError "a match visit lost its scrutinee or an arm type"
+      for (name,off) in [("x",8),("y",31),("x",34)] do
+        replayRead probed root name ⟨off,off+1⟩
+      let missing := {done with
+        tyAt := done.tyAt.erase (0,8,9)
+        monoTy := done.monoTy.erase ("caller",0,8,9)}
+      let .error ⟨.missingRecord,0,"caller",⟨8,9⟩,_⟩ := scan missing
+        | throw <| IO.userError "match ignored its missing scrutinee type"
+      let clash := {missing with monoClash := missing.monoClash.insert ("caller",0,8,9)}
+      let .error ⟨.limit .siteConflict,0,"caller",⟨8,9⟩,_⟩ := scan clash
+        | throw <| IO.userError "match consulted the type before scanning the scrutinee"
+  IO.println "Checked repeated match scrutinees, scoped arm seeds and conflicts before type lookup"
+
 -- Drive both visits through a negative action probe. A map index supplies
 -- an expected type, while a direct collection receiver has none.
 #eval show IO Unit from do
@@ -3212,6 +3314,45 @@ end Bindings
     ``Operand.Same.recorded, ``Operand.setItem, ``Operand.seqItem, ``Operand.tupleItem, ``Operand.mapItem,
     ``CollectionLiteral.itemRecording, ``CollectionLiteral.fromEdge,
     ``Conditions.checked, ``Conditions.closeSafe, ``Conditions.closePass, ``Conditions.loopVisits,
+    ``Conditions.Probes.valid,
+    ``Conditions.Probes.region,
+    ``Conditions.arrange,
+    ``Conditions.Visits.inactive,
+    ``Conditions.Window.trans,
+    ``Conditions.Window.inside,
+    ``Conditions.Window.region,
+    ``Conditions.selectVisit,
+    ``Conditions.blockWindow,
+    ``Conditions.Entered.under,
+    ``Conditions.Inputs.under,
+    ``Conditions.sequenceInputs,
+    ``Conditions.blockInputs,
+    ``Conditions.Entered.value,
+    ``Conditions.Inputs.recorded,
+    ``Conditions.Form.follow,
+    ``Conditions.Chain.coverage,
+    ``Conditions.Probes.frame,
+    ``Conditions.Window.slice,
+    ``Conditions.Entered.piece,
+    ``Conditions.Chain.unique,
+    ``Conditions.Window.contents,
+    ``Conditions.branchContents,
+    ``Conditions.blockContents,
+    ``StatementSlot.ReplayRegion.piece,
+    ``StatementSlot.ReplayRegion.contents,
+    ``StatementSlot.Replayed.conditional,
+    ``StatementSlot.Replayed.block,
+    ``StatementSlot.Replayed.noUnpackGap,
+    ``StatementSlot.ReplayedBlock.descend,
+    ``StatementSlot.Replayed.branchPath,
+    ``ValueArms.Schedule.interval,
+    ``ValueArms.entered,
+    ``StatementSlot.conflictBeforeMissing,
+    ``StatementSlot.Replayed.arm,
+    ``StatementSlot.ReplaySlot.scrutinee,
+    ``StatementSlot.ReplayRegion.scrutinee,
+    ``StatementSlot.Replayed.scrutinee,
+    ``StatementSlot.Replayed.matchPath,
     ``Conditions.schedule, ``Conditions.countCost, ``Conditions.countPositive,
     ``Conditions.countRoom, ``Conditions.Chain.cost, ``Conditions.Visits.progress,
     ``Conditions.Visits.indices, ``Conditions.Visits.safe, ``Conditions.Visits.select,
