@@ -75,7 +75,7 @@ theorem RecordedSuffix.checkedValue {g m} {c : ScanCx} {f : FnItem}
     (plain : act = true → directValue e.k = true) : CheckedValue c e := by
   obtain ⟨_,_,_,_,trace,_,_,_,_,_,_,keep⟩ := evidence.returned selected body
   obtain ⟨site,depth,val,run⟩ := TailSlot.result (d := checkDepth-2) plain trace
-  obtain ⟨record,stable⟩ := keep site
+  obtain ⟨record,stable,_⟩ := keep site
   have active := (((Pass.step depth).exprAt _ _).run (b := true) run).record.symm.trans record
   obtain ⟨_,hit,_⟩ := BodyStmt.TypeWrite.agreement run active stable
   exact ⟨⟨_,_,_,_,_,run⟩,_,hit⟩

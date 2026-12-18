@@ -11,6 +11,7 @@ structure Address where
   owner : Option String
   span : Span
   expected : Option Check.Ty
+  reserved : Option String := none
 
 structure Mode where
   cur : Nat

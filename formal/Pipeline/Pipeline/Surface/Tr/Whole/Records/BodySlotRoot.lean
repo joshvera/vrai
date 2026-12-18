@@ -31,9 +31,10 @@ theorem State.capture (h : State k s)
     (structs : t.genericStructs = s.genericStructs) (types : t.genericTypes = s.genericTypes)
     (impls : t.genericImpls = s.genericImpls) (builtin : t.builtinImpls = s.builtinImpls)
     (model : t.model = s.model) (specs : t.specs = s.specs) (calls : t.callables = s.callables)
-    (units : t.units = s.units) (clash : t.monoClash = s.monoClash) :
+    (units : t.units = s.units) (clash : t.monoClash = s.monoClash)
+    (res : t.monoRes = s.monoRes) :
     State (k.expect (k.key.value t)) t := by
-  refine ⟨Tables.expect (k := k) ?_,mode.trans h.mode,?_⟩
+  refine ⟨Tables.expect (k := k) ?_,mode.trans h.mode,?_,h.outside,h.vacant.same res⟩
   · exact ⟨names.symm ▸ h.names,consts.symm ▸ h.consts,structs.symm ▸ h.structs,
       types.symm ▸ h.types,impls.symm ▸ h.impls,builtin.symm ▸ h.builtin,
       model.symm ▸ h.model,specs.symm ▸ h.specs,calls.symm ▸ h.calls,units.symm ▸ h.files⟩
@@ -55,7 +56,7 @@ private theorem freshMono {o} (h : State k s) (live : k.live)
 
 
 local macro "snapshot" h:ident : tactic =>
-  `(tactic| exact State.capture $h rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl)
+  `(tactic| exact State.capture $h rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl)
 
 set_option maxHeartbeats 1200000 in
 private theorem atInner {b w v a} (h : State k s) (live : k.live)
@@ -97,7 +98,7 @@ private theorem atExpected {w v a}
       repeat' first | cases final | split at final
     all_goals
       exact State.capture (k := k.expect (k.key.value s)) h
-        rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+        rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
 
 /-- Snapshot the actual table after expectedV. The intrinsic recording
 can be Int even when the stored type at this boundary is Nat. -/

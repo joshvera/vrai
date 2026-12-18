@@ -12,7 +12,7 @@ theorem State.atUnit (h : State k s) (u : Nat) :
     State {k with mode.cur := u} {s with cur := u} :=
   h.restore (by
     change {Mode.ofState s with cur := u} = _
-    rw [h.mode]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    rw [h.mode]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl h.outside
 
 theorem Safe.inUnit {u} {f : M α} (out : ∀ a : α, Good {k with mode.cur := u} a → Good k a)
     (body : Safe {k with mode.cur := u} f) : Safe k (Check.inUnit u f) := by
@@ -21,7 +21,7 @@ theorem Safe.inUnit {u} {f : M α} (out : ∀ a : α, Good {k with mode.cur := u
   obtain ⟨h,value⟩ := body (hs.atUnit u) c
   exact ⟨h.restore (by
     change {Mode.ofState v with cur := b.cur} = _
-    rw [h.mode,hs.cur]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,out x value⟩
+    rw [h.mode,hs.cur]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hs.outside,out x value⟩
 
 theorem Safe.inDeclaration {u x} {f : M α}
     (out : ∀ a : α, Good k a) (body : Safe (k.home u) f) :
@@ -33,10 +33,10 @@ theorem Safe.inDeclaration {u x} {f : M α}
   cases last
   obtain ⟨y,inside,rfl⟩ := Pass.inUnitEffect (Pass.uncatch good (fun _ => ⟨_,rfl⟩))
   have enter : State (k.home u) {b with cur := u, within := none, inMono := false, synthetic := false} :=
-    hs.restore rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    hs.restore rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (.plain rfl)
   have active := Safe.withSubst (x := x) (Safe.withSelfTy (x := none)
     (Safe.withBody (x := Check.freshBody .fn) body))
   have h := (active enter inside).1
-  exact ⟨h.restore hs.mode rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,out _⟩
+  exact ⟨h.restore hs.mode rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hs.outside,out _⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots

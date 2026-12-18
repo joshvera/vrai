@@ -654,6 +654,18 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
       instanceResult.monoRes.get? ("g",0,2,3) == some (.local_ "K") &&
       instanceResult.resAt.get? (0,2,3) == none do
     throw <| IO.userError "path resolution used the wrong name, span or recording owner"
+  -- Repeat the ordinary name span in a generic and a synthetic owner.
+  -- Changing only the lookup key must switch which table supplies the name.
+  for generated in [false,true] do
+    let sibling := if generated then "helper" else "G<Int>::read"
+    let other := { global with within := some sibling, inMono := !generated, synthetic := generated }
+    let .ok (_,both) := (Check.noteRes path.span (.fn sibling)).run other
+      | throw <| IO.userError "sibling resolution did not check"
+    let cx := { emptyContext with st := both, key := "read" }
+    unless both.monoRes.get? ("read",0,2,3) == none &&
+        BodyLimits.resolved cx path.span == some (.const "K") &&
+        BodyLimits.resolved {cx with key := sibling} path.span == some (.fn sibling) do
+      throw <| IO.userError s!"same-span write by {sibling} crossed callable keys"
   -- The ordinary table keeps the last write, the instance table the first.
   -- Returning to the initial value must leave the conflict visible in both.
   for mono in [false,true] do
@@ -1206,6 +1218,7 @@ end Bindings
     ``PickLimit.rejects, ``picksFailure, ``lastPick,
     ``bindingKnown, ``stepKnown, ``suffixKnown, ``RootAt.checkedSuffix, ``RootAt.knownLet,
     ``letSlot, ``RootAt.typedOrProbe, ``predicateRhs, ``ProbeAt.signature, ``ProbeAt.gap,
+    ``BodyHistory.Slots.visitKeys, ``BodyHistory.Slots.sameVisit, ``BodyHistory.Slots.ordinaryExcludes,
     ``BodyHistory.Slots.ordinaryRoot, ``BodyHistory.Slots.fromOrdinarySlot,
     ``RecordedSuffix.recordedGuard, ``RecordedSuffix.typedOrProbe, ``RecordedSuffix.guardRead,
     ``RootAt.recordedSuffix, ``Requirements.StatementPlan.localGap, ``recordedCall,
@@ -1227,6 +1240,9 @@ end Bindings
     ``BodyHistory.Pass.ResFrame.specialized, ``BodyHistory.Pass.ResFrame.note,
     ``BodyHistory.Pass.ResFrame.Wrote.later, ``BodyHistory.callableInterval,
     ``MatchSlot.actionAfter, ``MatchSlot.valueAfter, ``expressionInterval,
+    ``BodyHistory.Slots.visitKeys, ``BodyHistory.Slots.ordinaryExcludes,
+    ``BodyHistory.Slots.Vacant.note, ``BodyHistory.Slots.preserveWhen,
+    ``BodyHistory.Slots.Chain.vacant, ``BodyHistory.Slots.ordinaryVacant,
     ``PathVisit.resOwner, ``PathVisit.inDecl, ``PathVisit.constOwner,
     ``PathVisit.innerOwner, ``PathVisit.expectedOwner, ``PathVisit.returns,
     ``PathVisit.afterConst, ``PathVisit.Form.committed, ``PathVisit.selected,
