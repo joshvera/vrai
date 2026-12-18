@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyActionBlock
+import Pipeline.Surface.Tr.Whole.Records.BodyActionIf
 import Pipeline.Surface.Tr.Whole.Records.BodyCalleeDescent
 
 /-! F0019, #440. Descend through any number of repeated expression
@@ -337,14 +337,85 @@ theorem ActionBlock.follow {w : History g m c.st} {idx q block}
         plan need rest gap bad)
     | tail => exact .inr ⟨_,_,_,Nat.lt_succ_self _,ok.returned,rest⟩
 
-/-- The remaining tail is a control expression. Its committed scope
-and protected interval are available before choosing a branch. -/
+/-- Only these three controls need further checker inversions. -/
+inductive ActionRest : ExprKind → Prop where
+  | matching : ActionRest (.match_ x arms)
+  | random : ActionRest (.random name x b)
+  | choice : ActionRest (.any bs body)
+
 inductive OpenBlock (g : Graph) (m : String) (c : ScanCx) (i j : Nat) (leaf : Child) : Prop where
   | control {w : History g m c.st} {idx q tail n k}
       (caller : At w idx q) (key : c.key = q.key)
-      (slot : ActionSlot c tail) (other : BodyLimits.directValue tail.k = false)
-      (control : ¬ IsCall tail) (lt : k < i) (path : ChildPath k (.job c n (.action tail)) j leaf) :
+      (slot : ActionSlot c tail) (other : ActionRest tail.k)
+      (lt : k < i) (path : ChildPath k (.job c n (.action tail)) j leaf) :
       OpenBlock g m c i j leaf
+
+/-- The scanner descends on every edge, even when the checker processes
+an entire else-if chain at a single depth. Block tails can restart a chain. -/
+theorem ActionFlow.descend {w : History g m c.st} {idx q}
+    (flow : ActionFlow c e) (hc : Check.checkModel g m true = .ok c.st)
+    {rootsAt : BodyLimits.RequestRoots c.st} (selected : roots c.st = .ok rootsAt)
+    (caller : At w idx q) (key : c.key = q.key)
+    (lt : i < cap) (path : ChildPath i (.job c n (.action e)) j leaf)
+    (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
+    OpenBlock g m c cap j leaf ∨ ValueFrontier g m c.st cap j leaf err := by
+  induction i using Nat.strongRecOn generalizing e n with
+  | ind i ih =>
+    have blockStep {b f k} (block : ActionBlock c b) (down : k < i)
+        (tail : ChildPath k (.job c f (.block true b)) j leaf) :
+        OpenBlock g m c cap j leaf ∨ ValueFrontier g m c.st cap j leaf err := by
+      rcases block.follow hc selected caller key (Nat.lt_trans down lt) tail gap bad with
+        done | ⟨_,_,_,smaller,slot,more⟩
+      · exact .inr done
+      have next := Nat.lt_trans smaller down
+      exact ih _ next slot.flow (Nat.lt_trans next lt) more
+    cases flow with
+    | branch test yes rest =>
+      cases path with
+      | here => cases gap with | action more => cases more
+      | down edge tail =>
+        cases edge with
+        | call dispatch =>
+          cases dispatch with
+          | value form | inline form => cases form
+        | returned plain => contradiction
+        | control child =>
+          cases child with
+          | condition =>
+            obtain ⟨_,more⟩ := Operand.expected tail gap
+            exact .inr (test.afterCalls hc selected caller rfl key (Nat.le_of_succ_le (Nat.le_of_lt lt))
+              more gap bad)
+          | yes => exact blockStep yes (Nat.lt_succ_self _) tail
+          | no => exact ih _ (Nat.lt_succ_self _) rest (Nat.lt_trans (Nat.lt_succ_self _) lt) tail
+    | last other slot =>
+      by_cases direct : BodyLimits.directValue e.k = true
+      · obtain ⟨_,_,_,_,run,_,dest,reg⟩ := slot
+        obtain ⟨_,read⟩ := BodyStmt.directRun direct run
+        obtain ⟨_,_,rfl,_,more⟩ := ChildPath.directResult direct path gap
+        exact .inr ((reg.checked read (BodyHistory.Index.Good.some dest)).afterCalls hc selected
+          caller rfl key (Nat.le_of_succ_le (Nat.le_of_lt lt)) more gap bad)
+      by_cases call : IsCall e
+      · exact .inr (slot.dispatch call hc selected caller key lt path gap bad)
+      obtain ⟨kind,sp⟩ := e
+      cases kind <;> try exact False.elim (direct rfl)
+      case if_ => exact False.elim other
+      case call => exact False.elim (call ⟨_,_,_,.function⟩)
+      case method => exact False.elim (call ⟨_,_,_,.method⟩)
+      case match_ => exact .inl (.control caller key slot .matching lt path)
+      case random => exact .inl (.control caller key slot .random lt path)
+      case any => exact .inl (.control caller key slot .choice lt path)
+      case block =>
+        cases path with
+        | here => cases gap with | action more => cases more
+        | down edge tail =>
+          cases edge with
+          | call dispatch =>
+            cases dispatch with
+            | value form | inline form => cases form
+          | returned plain => contradiction
+          | control child =>
+            cases child
+            exact blockStep slot.nested (Nat.lt_succ_self _) tail
 
 theorem CallRest.afterProbes (stop : CallRest g m c i j leaf)
     (hc : Check.checkModel g m true = .ok st) (selected : roots st = .ok rs)
@@ -352,12 +423,10 @@ theorem CallRest.afterProbes (stop : CallRest g m c i j leaf)
     OpenBlock g m c i j leaf ∨ ValueFrontier g m st i j leaf err := by
   subst st
   cases stop with
-  | @action xs tail site n k f shape seen other lt path =>
+  | @action xs tail site n k f shape seen _ lt path =>
     have slot := seen.actionSlot selected shape
     obtain ⟨_,_,_,_,_,_,_,caller,key,_⟩ := seen
-    by_cases call : IsCall tail
-    · exact .inr (slot.dispatch call hc selected caller key.symm lt path gap bad)
-    exact .inl (.control caller key.symm slot other call lt path)
+    exact slot.flow.descend hc selected caller key.symm lt path gap bad
   | statement shape seen _ lt plan need path =>
     have checked := seen.statement selected shape
     obtain ⟨_,_,_,_,_,_,_,caller,key,_⟩ := seen
