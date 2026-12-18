@@ -1077,20 +1077,23 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
   for mono in [false,true] do
     let start : Check.St :=
       { units := #[default], model := default, record := true, within := some "test", inMono := mono }
-    for hit in [true,false] do
-      let n : SExpr := .mk (.int (if hit then 7 else 8)) ⟨37,38⟩
-      let tail : SExpr := .mk (.binary .in_ n (read "y" ⟨42,43⟩)) ⟨37,43⟩
-      let .ok (_,post) := (Check.blockAt 32 (.mk ss tail ⟨0,44⟩) (some .bool)).run start
-        | throw <| IO.userError "projection let did not check through the second binding"
-      let cx := Cx.forCall post 0 "test" "test"
-      unless cx.tyAtRec 0 ⟨11,12⟩ == some .int && cx.tyAtRec 0 ⟨34,35⟩ == some (.set .int) do
-        throw <| IO.userError "the projected element and the bound set lost their distinct types"
-      let .ok term := trBlock 999 .empty (fun _ => none) cx ss tail
-        | throw <| IO.userError "projected set unavailable in the let suffix"
-      let .ok (.bool result) := TypedTLA.evalM elabCfg .empty (fun _ => none) term.tm.e
-        | throw <| IO.userError "projection suffix did not evaluate to a Boolean"
-      unless result == hit do throw <| IO.userError "membership used the wrong set after rebinding"
+    for (stmts,target) in [(ss.take 1,"x"),(ss,"y")] do
+      for hit in [true,false] do
+        let n : SExpr := .mk (.int (if hit then 7 else 8)) ⟨37,38⟩
+        let tail : SExpr := .mk (.binary .in_ n (read target ⟨42,43⟩)) ⟨37,43⟩
+        let .ok (_,post) := (Check.blockAt 32 (.mk stmts tail ⟨0,44⟩) (some .bool)).run start
+          | throw <| IO.userError s!"projection let did not check before reading {target}"
+        let cx := Cx.forCall post 0 "test" "test"
+        unless cx.tyAtRec 0 ⟨11,12⟩ == some .int && cx.tyAtRec 0 ⟨42,43⟩ == some (.set .int) &&
+            cx.tyAtRec 0 ⟨34,35⟩ == (if target == "y" then some (.set .int) else none) do
+          throw <| IO.userError "the projected element and the bound set lost their distinct types"
+        let .ok term := trBlock 999 .empty (fun _ => none) cx stmts tail
+          | throw <| IO.userError "projected set unavailable in the let suffix"
+        let .ok (.bool result) := TypedTLA.evalM elabCfg .empty (fun _ => none) term.tm.e
+          | throw <| IO.userError "projection suffix did not evaluate to a Boolean"
+        unless result == hit do throw <| IO.userError "membership used the wrong set after rebinding"
   IO.println "Checked projected set lets through same-name rebinding and a second statement"
+  IO.println "Checked direct predicate returns from projected sets in both recording modes"
 
 #eval show IO Unit from do
   let named := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
@@ -2792,6 +2795,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Quantified.LiteralBinders.inputs, ``BodyStmt.Quantified.projectionPlain,
   ``BodyStmt.Quantified.readyNameSuffix, ``BodyStmt.Quantified.checkedProjectionSuffix,
   ``BodyStmt.MatchRhs.replayClear, ``BodyStmt.MatchRhs.replayMember,
+  ``BodyStmt.Quantified.checkedProjectionBlock, ``BodyStmt.Quantified.checkedProjectionReturn,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

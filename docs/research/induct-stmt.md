@@ -671,6 +671,13 @@ and see the bound set. The gate binds the result to the projection
 variable's own name, copies that set in a second let and checks
 both successful and unsuccessful membership in both recording modes.
 
+`checkedProjectionBlock` combines this let with the recursive translation
+of its reached suffix to obtain a Boolean block at 999 fuel.
+`checkedProjectionReturn` handles the empty statement suffix using
+`BodyExpr.Cases` in the context after binding the set. The same membership
+control runs with a direct read of the bound set and checks that the
+absent second let has no type recording.
+
 [`rhsMatch`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtMatch.lean)
 uses the checked prefix and optional action probe to establish valid
 indices at the initializer. The scrutinee is checked without a hint,

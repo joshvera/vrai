@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtProjectionWant
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
 
 /-! F0019, #440. Translate a local read at every terminal
 prefix that the union translator can actually reach. -/
@@ -163,5 +164,52 @@ theorem checkedProjectionSuffix
     (BodySound.selectedTables selected) request Γ state body
   obtain ⟨m,t,head,term,rest⟩ := readyNameSuffix (j := 997) selected here read ready
   exact ⟨b,m,v,z,τ,t,here,head,term,rest⟩
+
+/-- Only the reached suffix needs a recursive block translation.
+The translated let stores the set in the environment used by that suffix. -/
+theorem checkedProjectionBlock
+    {graph : Graph} {model : String} {r : BodyLimits.Root}
+    {x : _root_.Surface.Ident} {path name loc pos : Span} {ss : List SStmt} {tail : SExpr}
+    (hc : Check.checkModel graph model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (scanned : BodyLimits.scan st = .ok ())
+    (request : BodyEntry.Requested rs false r c) (state : StateBinding rs r c Γ)
+    (body : r.fn.body = .mk (.let_ (.mk (.path ⟨[x],path⟩) name) none
+      (.mk (.setOf (.mk (.path ⟨[y],atRead⟩) value) bs none) sp) loc :: ss) tail pos)
+    (each : LiteralBinders bs) (source : some y.text ∈ bs.map projectionName)
+    (suffix : ∀ {m v z τ}, ValueReached rs (checkDepth-1) (some .bool) m ss tail v z 997
+        (Γ.extend (c.name x.text) τ) (c.bind x.text) .bool →
+      ∃ t, trBlock 998 .empty (Γ.extend (c.name x.text) τ) (c.bind x.text) ss tail =
+        .ok ⟨.bool,t⟩) :
+    ∃ t, trBlock 999 .empty Γ c (.let_ (.mk (.path ⟨[x],path⟩) name) none
+      (.mk (.setOf (.mk (.path ⟨[y],atRead⟩) value) bs none) sp) loc :: ss) tail =
+        .ok ⟨.bool,t⟩ := by
+  obtain ⟨_,_,_,_,_,_,_,_,term,rest⟩ :=
+    checkedProjectionSuffix hc selected scanned request state body each source
+  obtain ⟨t,ok⟩ := suffix rest
+  exact ⟨_,valueName (x := x) path name loc term ok⟩
+
+/-- With no intervening statements the only expression case needed
+is the predicate tail under the extended context. -/
+theorem checkedProjectionReturn
+    {graph : Graph} {model : String} {r : BodyLimits.Root}
+    {x : _root_.Surface.Ident} {path name loc pos : Span} {tail : SExpr}
+    (hc : Check.checkModel graph model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (scanned : BodyLimits.scan st = .ok ())
+    (request : BodyEntry.Requested rs false r c) (state : StateBinding rs r c Γ)
+    (body : r.fn.body = .mk (.let_ (.mk (.path ⟨[x],path⟩) name) none
+      (.mk (.setOf (.mk (.path ⟨[y],atRead⟩) value) bs none) sp) loc :: []) tail pos)
+    (each : LiteralBinders bs) (source : some y.text ∈ bs.map projectionName)
+    (cases : BodyExpr.Cases rs (c.bind x.text)) :
+    ∃ t, trBlock 999 .empty Γ c (.let_ (.mk (.path ⟨[x],path⟩) name) none
+      (.mk (.setOf (.mk (.path ⟨[y],atRead⟩) value) bs none) sp) loc :: []) tail =
+        .ok ⟨.bool,t⟩ := by
+  apply checkedProjectionBlock hc selected scanned request state body each source
+  intro m v z τ rest
+  have frame := BodySound.checkedModes.expressionFrame selected rest.site
+  have checked : (Check.exprAt (checkDepth-1) tail (some .bool)).run m = .ok (v,z) := by
+    simpa only [values,List.forIn_nil,pure_bind] using rest.run
+  obtain ⟨t,term⟩ := (cases.atVisit selected rest.site.scan (.predicate rest.site)
+    frame checked rest.result).1
+  exact ⟨_,valueNil term⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Quantified
