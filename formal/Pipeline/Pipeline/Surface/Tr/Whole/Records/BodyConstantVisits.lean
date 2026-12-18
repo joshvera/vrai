@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyConstantFrame
-import Pipeline.Surface.Tr.Whole.Records.CheckerIndexVisits
+import Pipeline.Surface.Tr.Whole.Records.CheckerIndexModel
 
 /-! F0019, #440. Both passes in defineConsts collect errors and keep
 going. An empty diagnostic list forces every type check to commit
