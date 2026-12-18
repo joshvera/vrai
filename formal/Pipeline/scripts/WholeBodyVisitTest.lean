@@ -125,6 +125,69 @@ theorem lastPick {c : BodyLimits.ScanCx} {keys vals : Expr}
     | throw <| IO.userError "unknown map cardinality must stop at the domain"
   IO.println "Checked closed, empty, fallback and unknown map draws"
 
+/- A nested let checks a constructor-named local as a binding. A
+positional constructor at the same child cannot pass the checker. -/
+#eval show IO Unit from do
+  let name : _root_.Surface.Path := ⟨[⟨"None",8,12⟩],⟨8,12⟩⟩
+  let nest := fun (pat : Pattern) => Pattern.mk (.tuple [drawName,
+    .mk (.tuple [pat,.mk .wild ⟨14,15⟩]) ⟨7,16⟩]) ⟨4,17⟩
+  let checked := fun p => (Check.letPatternAt 3 (nest p)
+    (.tuple [.bool,.tuple [.bool,.bool]]) .none).run emptyContext.st
+  let .ok _ := checked (.mk (.path name) ⟨8,12⟩)
+    | throw <| IO.userError "nested None must bind a local"
+  let .error _ := checked (.mk (.positional name []) ⟨8,12⟩)
+    | throw <| IO.userError "a positional constructor escaped let checking"
+  IO.println "Checked nested name and positional constructor in let patterns"
+
+#eval show IO Unit from do
+  let p := Pattern.mk (.tuple [drawName,.mk .wild ⟨8,9⟩]) ⟨4,10⟩
+  let rhs := Expr.mk (.tuple [.mk (.bool true) ⟨13,17⟩,.mk (.bool false) ⟨18,23⟩]) ⟨12,24⟩
+  let stmt := Stmt.let_ p none rhs ⟨0,25⟩
+  let .ok ((),st) := (Check.stepStmtAt 20 stmt).run emptyContext.st
+    | throw <| IO.userError "tuple value failed the action checker"
+  let some (.tuple [.bool,.bool]) := BodyLimits.typed {emptyContext.toCx with st} rhs.sp
+    | throw <| IO.userError "negative action probe lost the tuple RHS type"
+  IO.println "Checked tuple RHS recording after a negative action probe"
+
+#eval show IO Unit from do
+  let pair := Check.Ty.tuple [.bool,.bool]
+  let path : _root_.Surface.Path := ⟨[⟨"pair",12,16⟩],⟨12,16⟩⟩
+  let rhs := Expr.mk (.call (.mk (.path path) path.span) []) ⟨12,18⟩
+  let pat := Pattern.mk (.tuple [drawName,.mk .wild ⟨8,9⟩]) ⟨4,10⟩
+  for mono in [false,true] do
+    let start := { emptyContext.st with
+      within := some "run", inMono := mono
+      callables := emptyContext.st.callables.insert "pair" (.action [] pair) }
+    let .ok ((),st) := (Check.stepStmtAt 20 (.let_ pat none rhs ⟨0,19⟩)).run start
+      | throw <| IO.userError "tuple action failed the step checker"
+    let cx := { emptyContext.toCx with st, key := "run" }
+    let none := BodyLimits.typed cx rhs.sp
+      | throw <| IO.userError "positive action probe unexpectedly checked a value"
+    let some "pair" := boundKey cx rhs
+      | throw <| IO.userError "lost action dispatch at the path span"
+    if mono then
+      let none := boundKey { cx with key := "other" } rhs
+        | throw <| IO.userError "another owner inherited the specialized action"
+    let pureOnly := { st with callables := st.callables.insert "pair" (.fn [] pair) }
+    let none := boundKey { cx with st := pureOnly } rhs
+      | throw <| IO.userError "a value signature dispatched as an action"
+  IO.println "Checked ordinary and specialized tuple action dispatch"
+
+/-- Predicate lets must record their RHS even if the scan later fails. -/
+theorem predicateRhs {g : Graph} {model : String} {st : Check.St}
+    {rs : BodyLimits.RequestRoots st} {r : BodyLimits.Root} {i : Nat}
+    {xs ys : List Stmt} {q ann s tail sp} {rhs : Expr}
+    (init : st.callables.get? rs.initial.key = some (.action [] rs.state))
+    (next : st.callables.get? rs.next.key = some (.action [rs.state] rs.state))
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (member : RootAt rs i false r)
+    (body : r.fn.body = .mk (xs ++ .let_ q ann rhs s :: ys) tail sp) :
+    ∃ t, BodyLimits.typed (rootCx st r) rhs.sp = some t := by
+  rcases member.typedOrProbe init next hc selected body (by intro h; contradiction) with
+    found | ⟨bad,_⟩
+  · exact found
+  contradiction
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -138,6 +201,8 @@ end Bindings
     ``drawOperand, ``boundPattern, ``predicateBinding, ``natBinding,
     ``BodyLimits.Failure.Maps.run, ``BodyLimits.Failure.picksRun,
     ``PickLimit.rejects, ``picksFailure, ``lastPick,
+    ``bindingKnown, ``stepKnown, ``suffixKnown, ``RootAt.checkedSuffix, ``RootAt.knownLet,
+    ``letSlot, ``RootAt.typedOrProbe, ``predicateRhs, ``ProbeAt.signature, ``ProbeAt.gap,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
   for name in names do
     for ax in ← Lean.collectAxioms name do
