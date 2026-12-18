@@ -636,6 +636,14 @@ remains open. The projection alone succeeds at three fuel and fails
 at two. The gate also rejects a later projection recording a
 different name at the same inner span.
 
+`projectionInterior` recovers the projection occurrence and uses
+the shared recording frame through every literal domain, the local
+read and both enclosing recording steps. An unhinted visit preserves
+any old destination. The gate checks an empty slot and a prior Nat
+destination separately. Its replay uses distinct outer spans because
+the two sets have different types. Connecting this interval to the
+selected run still requires the first-let prefix and suffix.
+
 [`rhsMatch`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtMatch.lean)
 uses the checked prefix and optional action probe to establish valid
 indices at the initializer. The scrutinee is checked without a hint,

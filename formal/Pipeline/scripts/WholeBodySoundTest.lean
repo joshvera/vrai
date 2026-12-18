@@ -1,7 +1,7 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtProjectionRead
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtProjectionWant
 import Pipeline.Surface.Tr.Whole.Records.Layout
 
 /-! F0019, #440. Exercise the existing layout family and check the
@@ -997,6 +997,28 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
       | throw <| IO.userError "conflicting projection resolutions passed the scan"
     unless atName == slot do throw <| IO.userError "projection conflict lost its path span"
   IO.println "Checked local projection fuel at three and two and conflicting later reads"
+
+#eval show IO Unit from do
+  let path : _root_.Surface.Path := ⟨[⟨"x",2,3⟩],⟨2,3⟩⟩
+  let value : SExpr := .mk (.path path) ⟨1,4⟩
+  let pat := Pattern.mk (.path ⟨[⟨"x",9,10⟩],⟨9,10⟩⟩) ⟨9,10⟩
+  let dom : SExpr := .mk (.set [.mk (.int 2) ⟨15,16⟩]) ⟨14,17⟩
+  let e : SExpr := .mk (.setOf value [.mk pat (.in_ dom) ⟨9,17⟩] none) ⟨0,18⟩
+  for mono in [true,false] do
+    let start : Check.St :=
+      { units := #[default], model := default, record := true, within := some "test", inMono := mono }
+    let read := fun (st : Check.St) => (Cx.forCall st 0 "test" "test").wantAtRec 0 value.sp
+    let .ok (_,plain) := (Check.exprAt 32 e none).run start
+      | throw <| IO.userError "unhinted projection failed"
+    unless (read plain).isNone do throw <| IO.userError "unhinted projection added a destination"
+    let .ok (_,hinted) := (Check.exprAt 32 e (some (.set .nat))).run start
+      | throw <| IO.userError "Nat projection failed"
+    unless read hinted == some .nat do throw <| IO.userError "projection lost the Nat hint"
+    let replay : SExpr := .mk e.k ⟨0,19⟩
+    let (_,again) ← IO.ofExcept (((Check.exprAt 32 replay none).run hinted).mapError
+      (fun err => s!"unhinted projection replay failed (mono={mono}) {err.msg}"))
+    unless read again == some .nat do throw <| IO.userError "replay erased an earlier destination"
+  IO.println "Checked unhinted and Nat-hinted projections and preservation of a previous destination"
 
 #eval show IO Unit from do
   let named := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
@@ -2672,6 +2694,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Quantified.singletonChildren,
   ``BodyStmt.Quantified.lastLocal, ``BodyStmt.Quantified.lastTranslated, ``BodyStmt.Quantified.projectionLookup, ``BodyStmt.Quantified.checkedLocalProjection,
   ``BodyStmt.Quantified.projectionScan, ``BodyStmt.Quantified.projectionResolution, ``BodyStmt.Quantified.projectionVisit, ``BodyStmt.Quantified.projectionTerm, ``BodyStmt.Quantified.checkedProjectionRead,
+  ``BodyStmt.Quantified.projectionBinders, ``BodyStmt.Quantified.projectionWalk, ``BodyStmt.Quantified.projectionInterior,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
