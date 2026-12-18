@@ -836,6 +836,21 @@ theorem SiblingSite.term {outer right atType}
         (fun seen => ready.2 check active sites seen actual)
 
 open BodyLayout.ValueOperands in
+theorem SiblingSite.inferred {outer l r}
+    (ls : SiblingSite q d false l t) (rs : SiblingSite q d true r t)
+    (same : q.toCx = scanCx { c with met := outer })
+    (left : (input q (bits q l r) n l).run depth = .ok ())
+    (right : expected depth q n r = .ok ())
+    (lf : LeafReady q c Γ d l) (rf : LeafReady q c Γ d r) :
+    ∃ σ, lay c.st layDepth t = some σ ∧ BodyExpr.NumericRead c l.sp σ ∧
+      BodyExpr.NumericRead c r.sp σ ∧ Binary.OperandTerm (bits q l r) c Γ n l σ ∧
+      ∃ a, trAt n .empty Γ c σ r = .ok a := by
+  obtain ⟨_,ly,rl,lhs⟩ := ls.term same left lf
+  obtain ⟨_,ry,rr,rhs⟩ := rs.term (atType := true) (depth := depth) (n := n) same right rf
+  cases Option.some.inj (ly.symm.trans ry)
+  exact ⟨_,ly,rl,rr,lhs,rhs⟩
+
+open BodyLayout.ValueOperands in
 theorem SiblingSite.equality {outer op l r} (kind : Binary.Equality op)
     (ls : SiblingSite q d false l t) (rs : SiblingSite q d true r t)
     (same : q.toCx = scanCx { c with met := outer })
@@ -843,9 +858,7 @@ theorem SiblingSite.equality {outer op l r} (kind : Binary.Equality op)
     (right : expected depth q n r = .ok ())
     (lf : LeafReady q c Γ d l) (rf : LeafReady q c Γ d r) :
     ∃ v, trBinary (n+1) .empty Γ c op l r = .ok ⟨.bool,v⟩ := by
-  obtain ⟨_,ly,rl,lhs⟩ := ls.term same left lf
-  obtain ⟨_,ry,rr,rhs⟩ := rs.term (atType := true) (depth := depth) (n := n) same right rf
-  cases Option.some.inj (ly.symm.trans ry)
+  obtain ⟨_,_,rl,rr,lhs,rhs⟩ := ls.inferred rs same left right lf rf
   have scanner : ({ q with met := none } : ScanCx).toCx = scanCx { c with met := none } := by
     change { q.toCx with met := none } = _
     rw [same]
@@ -990,7 +1003,7 @@ theorem comparisonValue {outer z v w op l r}
       obtain ⟨_,_,ty,tree,mode⟩ := data
       rw [ty] at intrinsic
       cases intrinsic
-      obtain ⟨ls,rs⟩ := DefinitionSites.siblings sites run body active tree
+      obtain ⟨ls,rs⟩ := DefinitionSites.siblings sites (.full ⟨_,.inl run⟩ body) active tree
       refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
       intro j m enough _ skip
       let a := { c with met := m }

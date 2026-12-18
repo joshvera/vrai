@@ -185,14 +185,14 @@ local notation "walk" => BodyLimits.Occurrence.visit
 side is itself a flattened accumulator. -/
 theorem DefinitionSites.forward {z mid l r a i hint arg}
     (sites : DefinitionSites c b z e) (exit : Finish e mid z)
-    (shape : Pair l r e) (first : Interval b a l)
+    (shape : Pair l r e) (flag : a.record = b.record) (first : BodyExpr.FoldStep b a l)
     (last : Binary.CheckChild i a r hint arg mid) :
     DefinitionSites c b a l ∧ a.record = b.record ∧ DefinitionSites c a mid r := by
   have finish : BodyExpr.FoldStep a mid r := by
     cases last with
     | full check => exact BodyExpr.FoldStep.full check
     | inner check => exact fun good h => ((Slots.step i).exprInnerAt _ _ good h check).1
-  refine ⟨?_,first.progress.record,?_⟩
+  refine ⟨?_,flag,?_⟩
   · apply sites.under exit rfl
     intro x sub
     have cost : ∀ n, Cost x.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
@@ -205,7 +205,7 @@ theorem DefinitionSites.forward {z mid l r a i hint arg}
     obtain ⟨focus,away⟩ := (room.split growsAdd (cost n)).2.split (sub n) growsVisit
     exact ⟨⟨_,focus⟩,fun eq => ⟨id,finish
       (child.expr (d := n) fun _ => by rw [eq]; exact away.none growsVisit)⟩⟩
-  · apply sites.under exit first.progress.record
+  · apply sites.under exit flag
     intro x sub
     have cost : ∀ n, Cost x.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
       fun n => Cost.seq growsVisit (sub n)
@@ -215,7 +215,7 @@ theorem DefinitionSites.forward {z mid l r a i hint arg}
     · obtain ⟨_,_,bad,_⟩ := room; contradiction
     rw [shape.walks] at room
     obtain ⟨away,focus⟩ := (room.split growsAdd (cost n)).2.split growsVisit (sub n)
-    exact ⟨⟨_,focus⟩,fun eq => ⟨first.safe
+    exact ⟨⟨_,focus⟩,fun eq => ⟨first
       (child.expr (d := n) fun _ => by rw [eq]; exact away.none growsVisit),id⟩⟩
 
 theorem DefinitionSites.pair {z mid raw v w l r a i hint arg}
@@ -225,20 +225,18 @@ theorem DefinitionSites.pair {z mid raw v w l r a i hint arg}
     (shape : Pair l r e) (first : Interval b a l)
     (last : (Check.exprAt i r hint).run a = .ok (arg,mid)) :
     DefinitionSites c b a l ∧ a.record = b.record ∧ DefinitionSites c a mid r := by
-  exact sites.forward (.full ⟨_,.inl run⟩ body) shape first (.full last)
+  exact sites.forward (.full ⟨_,.inl run⟩ body) shape first.progress.record first.safe (.full last)
 
 /-- A contextual left operand can be checked last. Split the source
 occurrence count in syntax order, but carry saved writes in run order. -/
-theorem DefinitionSites.reversed {z mid raw v w l r a i left right hint}
+theorem DefinitionSites.reversed {z mid l r a i left right hint}
     (sites : DefinitionSites c b z e)
-    (run : (Check.exprAt (d+2) e w).run b = .ok (v,z))
-    (body : (Check.exprBodyAt d e w).run b = .ok (raw,mid))
+    (exit : Finish e mid z)
     (shape : Pair l r e)
     (rhs : (Check.exprAt i r none).run b = .ok (right,a))
     (lhs : (Check.exprAt i l hint).run a = .ok (left,mid)) :
     DefinitionSites c a mid l ∧ a.record = b.record ∧ DefinitionSites c b a r := by
   have first := Operand.interval rhs Index.Good.none
-  have exit := Finish.full (d := d) (z := z) ⟨_,.inl run⟩ body
   refine ⟨?_,first.progress.record,?_⟩
   · apply sites.under exit first.progress.record
     intro x sub
@@ -273,23 +271,51 @@ def SiblingSite (c : Cx) (d : Nat) (right : Bool) (x : SExpr) (t : Check.Ty) : P
         ∃ prior, w = some (Check.siblingTy prior) ∧ Check.compatible v.ty (Check.siblingTy prior) = true)) ∧
     b.record = true ∧ DefinitionSites c b z x ∧ ∀ st n, lay st n v.ty = lay st n t
 
-theorem DefinitionSites.siblings {z mid raw v w l r op i t}
+theorem DefinitionSites.siblings {z mid l r op i t}
     (sites : DefinitionSites c b z (.mk (.binary op l r) s))
-    (run : (Check.exprAt (d+2) (.mk (.binary op l r) s) w).run b = .ok (v,z))
-    (body : (Check.exprBodyAt d (.mk (.binary op l r) s) w).run b = .ok (raw,mid))
+    (exit : Finish (.mk (.binary op l r) s) mid z)
     (active : b.record = true) (tree : Binary.Siblings i b l r mid t) :
     SiblingSite c i false l t ∧ SiblingSite c i true r t := by
   cases tree with
   | left _ lhs rhs compatible inferred =>
-    obtain ⟨ls,flag,rs⟩ := sites.forward (.full ⟨_,.inl run⟩ body) .binary
-      (interval lhs Index.Good.none) (.inner rhs)
+    obtain ⟨ls,flag,rs⟩ := sites.forward exit .binary
+      (interval lhs Index.Good.none).progress.record (BodyExpr.FoldStep.full lhs) (.inner rhs)
     refine ⟨⟨_,_,_,_,.inl lhs,active,ls,inferred⟩,⟨_,_,_,_,.inr ⟨rfl,rhs,_,rfl,compatible⟩,flag.trans active,rs,?_⟩⟩
     intro st n
     rw [BodyExpr.compatibleLayout compatible,BodyExpr.siblingLayout,inferred]
   | right _ rhs lhs same inferred =>
-    obtain ⟨ls,flag,rs⟩ := sites.reversed run body .binary rhs lhs
+    obtain ⟨ls,flag,rs⟩ := sites.reversed exit .binary rhs lhs
     exact ⟨⟨_,_,_,_,.inl lhs,flag.trans active,ls,inferred⟩,
       ⟨_,_,_,_,.inl rhs,active,rs,fun st n => (same st n).symm.trans (inferred st n)⟩⟩
+
+/-- The first typed pair either gets an explicit collection expectation
+or follows the same inference schedule as equality. Keep the checker
+depth of the actual operands in either case. -/
+theorem DefinitionSites.initial {z mid w l r op p h}
+    (sites : DefinitionSites c b z (.mk (.binary op l r) s))
+    (exit : Finish (.mk (.binary op l r) s) mid z)
+    (active : b.record = true)
+    (run : (Binary.initial d op w l r).run b = .ok ((p,h),mid)) :
+    ∃ i, SiblingSite c i false l p.ty ∧ SiblingSite c i true r p.ty := by
+  unfold Binary.initial at run
+  cases keep : Binary.keeps w with
+  | false =>
+    rw [ite_eq_right (by simp [keep])] at run
+    cases d with
+    | zero => rw [Check.pairAt] at run; contradiction
+    | succ d => exact ⟨_,sites.siblings exit active (Binary.siblings run)⟩
+  | true =>
+    rw [ite_eq_left keep] at run
+    obtain ⟨_,_,lhs,more⟩ := bindRun run
+    obtain ⟨_,_,rhs,done⟩ := bindRun more
+    cases done
+    obtain ⟨ls,flag,rs⟩ := sites.forward exit .binary
+      (((Pass.step d).exprAt _ _).progress (b := true) lhs).record
+      (BodyExpr.FoldStep.full lhs) (.full rhs)
+    obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr rhs
+    exact ⟨d,⟨_,_,_,_,.inl lhs,active,ls,fun _ _ => rfl⟩,
+      ⟨_,_,_,_,.inl rhs,flag.trans active,rs,fun st n =>
+        trace.expectedLayout.trans (BodyExpr.TypedOp.operandLayout op _ st n)⟩⟩
 
 /-- An intrinsic sibling has no expectedV write. Read its own type
 directly and use the same layout equation as for a full operand. -/
@@ -401,7 +427,7 @@ private theorem DefinitionSites.splitChain {z mid op l r a t}
     DefinitionSites c b a l ∧ OperandSites c false d t a r mid := by
   have pair : DefinitionSites c b a l ∧ a.record = b.record ∧ DefinitionSites c a mid r := by
     cases right with
-    | logic _ run | numeric _ run _ => exact sites.forward exit .binary first (.full run)
+    | logic _ run | numeric _ run _ => exact sites.forward exit .binary first.progress.record first.safe (.full run)
   exact ⟨pair.1,right,pair.2.1.trans active,pair.2.2⟩
 
 /-- Build the prefix interval along with the observations it transports.
@@ -480,7 +506,7 @@ theorem DefinitionSites.paired {z mid raw v w l r op}
     obtain ⟨_,left⟩ := actual.rightRun order rhs
     rw [lhs] at left
     cases left
-    obtain ⟨ls,flag,rs⟩ := sites.reversed run body .binary rhs lhs
+    obtain ⟨ls,flag,rs⟩ := sites.reversed (.full ⟨_,.inl run⟩ body) .binary rhs lhs
     exact ⟨⟨_,_,_,_,lhs,flag.trans active,ls,lt⟩,⟨_,_,_,_,rhs,active,rs,rt⟩⟩
 
 /-- Implication always checks its left operand. For conjunction and
