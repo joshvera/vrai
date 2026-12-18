@@ -1477,14 +1477,78 @@ theorem ComponentReplay.map {q : BodyLimits.ScanCx} {ps}
         simp only [off,Bool.false_eq_true,↓reduceIte,hit,Bind.bind,Except.bind,translated]
         exact ⟨_,rfl⟩
 
+/-- Checker order fixes both hints. For indexing the domain comes from
+the checked container and the intrinsic result, before any conversion. -/
+inductive OrderedHints (l r : SExpr) (out base : Check.Ty) :
+    SExpr → Option Check.Ty → Option Check.Ty → Prop where
+  | range {s closed} : OrderedHints l r out base (.mk (.range l r closed) s) (some .int) (some .int)
+  | index {s key} (dom : Domain out base key) :
+      OrderedHints l r out base (.mk (.index l r) s) none (some key)
+
+structure PairChecks (d : Nat) (b : St) (parent : SExpr) (w : Option Check.Ty) (v : V) (z : St)
+    (l r : SExpr) (i : Nat) (wl wr : Option Check.Ty) (lv : V) (a : St) (rv : V) (mid : St) : Prop where
+  levels : d = i+3
+  body : ∃ raw, Trace (i+1) b parent w raw mid v z ∧ OrderedHints l r raw.ty lv.ty parent wl wr
+  left : (Check.exprAt i l wl).run b = .ok (lv,a)
+  right : (Check.exprAt i r wr).run a = .ok (rv,mid)
+
+/-- The state between operands is shared by the two checks. -/
+inductive PairEdge (d : Nat) (b : St) (parent : SExpr) (w : Option Check.Ty) (v : V) (z : St)
+    (l r : SExpr) : Nat → St → SExpr → Option Check.Ty → V → St → Prop where
+  | left {i wl wr lv a rv mid} (checks : PairChecks d b parent w v z l r i wl wr lv a rv mid) :
+      PairEdge d b parent w v z l r i b l wl lv a
+  | right {i wl wr lv a rv mid} (checks : PairChecks d b parent w v z l r i wl wr lv a rv mid) :
+      PairEdge d b parent w v z l r i a r wr rv mid
+
+def PairChildren (q : BodyLimits.ScanCx) (Φ : FnTyEnv) (Γ : TyEnv)
+    (d : Nat) (b : St) (parent : SExpr) (w : Option Check.Ty) (v : V) (z : St)
+    (l r : SExpr) (n depth : Nat) : Prop :=
+  ∀ {i a x hint y u σ j m mark}, PairEdge d b parent w v z l r i a x hint y u → m < n →
+    (Check.exprAt i x hint).run a = .ok (y,u) →
+    Index.Good (Index.extent a) hint → ConstantRegion q a u x true → ConstantPairs q x →
+    Front.lay q.st Front.layDepth y.ty = some σ →
+    BodyLimits.Failure.visit j q m (.value x) = .ok () →
+    Ready m Φ Γ {q.toCx with met := mark, tempDepth := depth, locals := [], self := none} x σ
+
+theorem PairChildren.expected {q : BodyLimits.ScanCx} {l r parent j mark depth i hint u}
+    (child : PairChildren q Φ Γ d b parent w v z l r n depth)
+    (edge : PairEdge d b parent w v z l r i a x hint y u)
+    (run : (Check.exprAt i x hint).run a = .ok (y,u))
+    (good : Index.Good (Index.extent a) hint)
+    (reg : ConstantRegion q a u x true) (pairs : ConstantPairs q x)
+    (layout : Front.lay q.st Front.layDepth y.ty = some τ)
+    (scan : BodyLimits.Failure.expected j q (valueBudget q n s) x = .ok ()) :
+    ∃ t, trAt (valueBudget q n s) Φ Γ
+      {q.toCx with met := mark, tempDepth := depth, locals := [], self := none} τ x = .ok t := by
+  apply expectedFrom run reg layout scan
+  intro m spent seen
+  exact child edge (by unfold valueBudget at spent; omega) run good reg pairs layout seen
+
+def PairStep (q : BodyLimits.ScanCx) (Φ : FnTyEnv) (Γ : TyEnv) (l r parent : SExpr) : Prop :=
+  ∀ {d b w v z τ j n mark depth}, (Check.exprAt d parent w).run b = .ok (v,z) →
+    Index.Good (Index.extent b) w → ConstantRegion q b z parent true → ConstantPairs q parent →
+    Front.lay q.st Front.layDepth v.ty = some τ →
+    BodyLimits.Failure.visit j q n (.value parent) = .ok () →
+    PairChildren q Φ Γ d b parent w v z l r n depth →
+    Ready n Φ Γ {q.toCx with met := mark, tempDepth := depth, locals := [], self := none} parent τ
+
+theorem PairStep.tree {q : BodyLimits.ScanCx} {l r parent}
+    (step : PairStep q Φ Γ l r parent) (lhs : ComponentReplay q Φ Γ l)
+    (rhs : ComponentReplay q Φ Γ r) : ComponentReplay q Φ Γ parent := by
+  intro d b w v z τ j n mark depth run good reg pairs layout scan
+  apply step run good reg pairs layout scan
+  intro i a x hint y u σ k m next edge _ check ok region inner ty seen
+  cases edge with
+  | left => exact lhs check ok region inner ty seen
+  | right => exact rhs check ok region inner ty seen
+
 /-- Both endpoints have an integer hint. The parent conversion may
 consume one step, so replay at the budget left by the scanner before
 lifting each endpoint to the actual translation fuel. -/
-theorem ComponentReplay.range {q : BodyLimits.ScanCx} {lo hi closed}
-    (lhs : ComponentReplay q Φ Γ lo) (rhs : ComponentReplay q Φ Γ hi) :
-    ComponentReplay q Φ Γ (.mk (.range lo hi closed) s) := by
-  intro d b w v z τ j n mark depth run _ reg pairs layout scan
-  obtain ⟨i,raw,mid,_,trace⟩ := traceExpr run
+theorem ComponentReplay.range {q : BodyLimits.ScanCx} {lo hi closed} :
+    PairStep q Φ Γ lo hi (.mk (.range lo hi closed) s) := by
+  intro d b w v z τ j n mark depth run _ reg pairs layout scan child
+  obtain ⟨i,raw,mid,levels,trace⟩ := traceExpr run
   have body := trace.body
   cases i with
   | zero => rw [Check.exprBodyAt] at body; contradiction
@@ -1492,7 +1556,9 @@ theorem ComponentReplay.range {q : BodyLimits.ScanCx} {lo hi closed}
     cases j with
     | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
     | succ j =>
-      obtain ⟨ty,_,_,_,left,right⟩ := intervalRun body
+      obtain ⟨ty,base,a,arg,left,right⟩ := intervalRun body
+      have checks : PairChecks d b (.mk (.range lo hi closed) s) w v z lo hi i
+          (some .int) (some .int) base a arg mid := ⟨levels,⟨raw,trace,.range⟩,left,right⟩
       have intrinsic := trace.intrinsicLayout.trans layout
       rw [ty] at intrinsic
       obtain rfl := Option.some.inj (show some (Ty.set .int) = some τ from intrinsic)
@@ -1510,8 +1576,8 @@ theorem ComponentReplay.range {q : BodyLimits.ScanCx} {lo hi closed}
       apply readyOfValue (by simp [_root_.Surface.Expr.k])
       apply ConstantSource.value (pairs.source reg run) (reg.resultLayout run layout) scan
       intro k next enough skip
-      obtain ⟨_,l⟩ := lhs.expected (mark := next) (depth := depth) left (hint _) lr lp lt.intLayout ls
-      obtain ⟨_,r⟩ := rhs.expected (mark := next) (depth := depth) right (hint _) rr rp rt.intLayout rs
+      obtain ⟨_,l⟩ := child.expected (mark := next) (.left checks) left (hint _) lr lp lt.intLayout ls
+      obtain ⟨_,r⟩ := child.expected (mark := next) (.right checks) right (hint _) rr rp rt.intLayout rs
       let cx := {q.toCx with met := next, tempDepth := depth, locals := [], self := none}
       change ∃ t, tr (k+1) Φ Γ cx _ = .ok ⟨.set .int,t⟩
       rcases skip with plain | same
@@ -1541,11 +1607,10 @@ theorem ConstantRegion.unhinted {q : BodyLimits.ScanCx}
 
 /-- Indexing visits the container directly and the key at its expected
 type. Recover the domain from the container's own recorded layout. -/
-theorem ComponentReplay.index {q : BodyLimits.ScanCx} {key}
-    (lhs : ComponentReplay q Φ Γ x) (rhs : ComponentReplay q Φ Γ key) :
-    ComponentReplay q Φ Γ (.mk (.index x key) s) := by
-  intro d b w v z τ j n mark depth run _ reg pairs layout scan
-  obtain ⟨i,raw,mid,_,trace⟩ := traceExpr run
+theorem ComponentReplay.index {q : BodyLimits.ScanCx} {key} :
+    PairStep q Φ Γ x key (.mk (.index x key) s) := by
+  intro d b w v z τ j n mark depth run _ reg pairs layout scan child
+  obtain ⟨i,raw,mid,levels,trace⟩ := traceExpr run
   have body := trace.body
   cases i with
   | zero => rw [Check.exprBodyAt] at body; contradiction
@@ -1553,7 +1618,9 @@ theorem ComponentReplay.index {q : BodyLimits.ScanCx} {key}
     cases j with
     | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
     | succ j =>
-      obtain ⟨base,_,_,_,left,dom,right⟩ := indexRun body
+      obtain ⟨base,a,t,arg,left,dom,right⟩ := indexRun body
+      have checks : PairChecks d b (.mk (.index x key) s) w v z x key i none (some t) base a arg mid :=
+        ⟨levels,⟨raw,trace,.index dom⟩,left,right⟩
       have hint := BodyLayout.Operand.indexExpected reg.slots.valid left dom
       obtain ⟨lr,rr⟩ := (reg.body trace).split .index
         (BodyLayout.Operand.interval left Index.Good.none) (BodyLayout.Operand.interval right hint)
@@ -1572,8 +1639,12 @@ theorem ComponentReplay.index {q : BodyLimits.ScanCx} {key}
         apply readyOfValue (by simp [_root_.Surface.Expr.k])
         apply ConstantSource.value (pairs.source reg run) (reg.resultLayout run layout) scan
         intro k next enough skip
-        obtain ⟨_,baseTerm⟩ := (lhs (mark := next) (depth := depth) left Index.Good.none lr lp lay ls).1
-        obtain ⟨_,keyTerm⟩ := rhs.expected (mark := next) (depth := depth) right hint rr rp
+        have smaller : valueBudget q n s < n := by
+          have room := (BodyLimits.Failure.valueSite ls).2
+          unfold valueBudget at *
+          omega
+        obtain ⟨_,baseTerm⟩ := (child (mark := next) (.left checks) smaller left Index.Good.none lr lp lay ls).1
+        obtain ⟨_,keyTerm⟩ := child.expected (mark := next) (.right checks) right hint rr rp
           (arg.expectedLayout.trans keyLayout) rs
         let cx := {q.toCx with met := next, tempDepth := depth, locals := [], self := none}
         have first := BodyQuant.moreValue enough baseTerm
@@ -2218,8 +2289,8 @@ inductive ConstantTree : SExpr → Prop where
 theorem ConstantTree.replay {q key item} (tree : ConstantTree x) :
     ComponentReplay (BodyLayout.PathVisit.home q key item) Φ Γ x := by
   induction tree generalizing Γ with
-  | range _ _ left right => exact ComponentReplay.range left right
-  | index _ _ base key => exact ComponentReplay.index base key
+  | range _ _ left right => exact PairStep.tree ComponentReplay.range left right
+  | index _ _ base key => exact PairStep.tree ComponentReplay.index base key
   | component _ base => exact SingleStep.tree ComponentReplay.component base
   | invert _ child => exact SingleStep.tree ComponentReplay.invert child
   | @minus e sp _ child =>

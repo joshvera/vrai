@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 456
+# F0019 expression induction, #440 checkpoint 457
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 457, Paired operands share a bounded continuation
+
+`PairChecks` relates the parent trace to the two ordered checker runs.
+The first result state starts the second check. Range hints are both
+integer, and indexing recovers the key hint from the container.
+`PairStep.tree` supplies the existing component proofs through the
+same continuation. Both child budgets are strictly smaller. The gate
+checks 1,408 reports. 12 obligations remain.
 
 ### Checkpoint 456, nested aliases re-enter the shared induction
 
