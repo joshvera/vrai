@@ -57,7 +57,8 @@ private def enter (op : Ops c M) (n : Nat) (s : Span) (key : String)
   else
     if !step && args.length != params.length then op.limit s .callArity key
     for ((.mk _ a,t),i) in (args.zip params).zipIdx do op.ask (.argument c (n-2-i) t a) rfl
-    op.ask (.job own (n-2-args.length) (.block step f.body)) rfl
+    if step then return ← op.ask (.job own (n-2-args.length) (.block true f.body)) rfl
+    op.returned own (n-2-args.length) f.body r
 
 private def signature (op : Ops c M) (n : Nat) (s : Span) (key : String)
     (recv : Option Expr) (args : List Arg) (f : FnItem) (u : Nat)
@@ -135,6 +136,75 @@ theorem invokeArity
     all_goals first | contradiction | split at ok <;> first | contradiction | exact ⟨_,ok⟩
   exact ⟨_,ok⟩
 
+private theorem returnPassed {a b : Cx} {body : Block}
+    (ok : BodyLimits.checkReturn a r body = .ok ())
+    (same : a.st = b.st) (owner : a.key = b.key) :
+    let .mk _ tail _ := body
+    b.wantAtRec a.unit tail.sp = none → natNested r = true →
+      ∃ src, b.tyAtRec a.unit tail.sp = some src ∧
+        BodyLimits.conversion b tail.sp 64 src r = .ok () := by
+  cases body with
+  | mk ss tail sp =>
+    intro raw nested
+    have want : a.wantAtRec a.unit tail.sp = none := by
+      simpa only [Cx.wantAtRec,same,owner] using raw
+    simp only [BodyLimits.checkReturn,want,Option.isSome_none,Bool.false_eq_true,
+      ↓reduceIte,nested] at ok
+    split at ok
+    · rename_i src read
+      refine ⟨src,by simpa only [Cx.tyAtRec,same,owner] using read,?_⟩
+      cases cmp : BodyLimits.conversion b tail.sp 64 src r with
+      | ok => rfl
+      | error => exact False.elim ((conversionFailure cmp).2.2.rejects ok)
+    contradiction
+
+/-- In the ordinary branch, both the block and inlineFn.result were
+checked. The second conjunct unfolds to GetterInline.ReturnScan. -/
+theorem invokeReturn
+    (item : c.st.fnDefs.get? key = some (f,u))
+    (sig : c.st.callables.get? key = some (.fn ps r))
+    (ok : inlineCall d c n s key recv args = .ok ()) :
+    let caller := if recv.isSome && u != c.unit then
+      {c.toCx with stack := [], recs := []} else c.toCx
+    ((caller.recs.lookup key).isSome || caller.active.contains key) = false →
+    visit d (BodyLimits.Failure.callScope caller key f u)
+      (n-2-args.length) (.block false f.body) = .ok () ∧
+    (let .mk _ tail _ := f.body
+     let a := {c.toCx with key}
+     a.wantAtRec u tail.sp = none → natNested r = true →
+       ∃ src, a.tyAtRec u tail.sp = some src ∧ BodyLimits.conversion a tail.sp 64 src r = .ok ()) := by
+  rw [invokeRun] at ok
+  simp only [invoke,item,sig,pure_bind] at ok
+  obtain ⟨_,_,ok⟩ := BodyLimits.splitRun ok
+  cases same : (recv.isSome != f.selfParam.isSome)
+  case true => simp only [checkCall,same,↓reduceIte] at ok; contradiction
+  simp only [checkCall,same,Bool.false_eq_true,↓reduceIte,Bool.not_false,Bool.true_and] at ok
+  have scan : signature (actual d c) n s key recv args f u false ps r
+      (recv.isSome && u != c.unit) = .ok () := by
+    split at ok
+    · split at ok <;> first | contradiction | split at ok <;> first | contradiction | exact ok
+    exact ok
+  simp only [signature,Bool.false_and,Bool.false_eq_true,↓reduceIte] at scan
+  obtain ⟨_,_,body⟩ := BodyLimits.splitRun scan
+  dsimp only
+  intro inactive
+  unfold enter at body
+  cases foreign : (recv.isSome && u != c.unit) <;>
+    simp only [foreign,Bool.false_eq_true,↓reduceIte] at body inactive ⊢
+  all_goals
+    first
+    | rw [inactive,ite_eq_right (by decide : ¬ false = true)] at body
+    | rw [ite_eq_right (by intro h; contradiction : ¬ ((([] : List (String × Ty × Ty)).lookup key).isSome ||
+        ([] : List String).contains key) = true)] at body
+    split at body
+    · contradiction
+    obtain ⟨_,_,post⟩ := BodyLimits.splitRun body
+    obtain ⟨_,block,finish⟩ := BodyLimits.splitRun post
+    refine ⟨block,?_⟩
+    cases h : f.body
+    rw [h] at finish
+    exact returnPassed (b := {c.toCx with key}) finish rfl rfl
+
 private theorem checkedShapes (c : ScanCx) (s : Span) (ts : List Check.Ty) :
     (forIn ts PUnit.unit fun t _ => do
       (source c).check s t
@@ -186,7 +256,50 @@ private theorem retryAccounts :
     | none => exact Accounts.ask
     | some sig => exact branch stopped (Accounts.pure _)
 
-private theorem enterAccounts :
+private theorem returnedAccounts {a : ScanCx}
+    (same : a.st = c.st) (item : c.st.fnDefs.get? a.key = some (f,a.unit))
+    (sig : c.st.callables.get? a.key = some (.fn ps r)) :
+    Accounts d c ((source c).returned a n f.body r) ((actual d c).returned a n f.body r) := by
+  generalize body : f.body = b
+  cases b with
+  | mk ss e sp =>
+    constructor
+    · rintro ⟨⟩ pass
+      obtain ⟨_,block,ok⟩ := BodyLimits.splitRun pass
+      refine ⟨trivial,?_,?_⟩
+      · rintro _ _ ⟨_,_,raw,nested,src,read,path⟩
+        unfold typed at read
+        simp only [BodyLimits.checkReturn,raw,Option.isSome_none,Bool.false_eq_true,
+          ↓reduceIte,nested,read] at ok
+        exact path.rejects ok
+      intro child edge
+      change child = .job a n (.block false (.mk ss e sp)) at edge
+      subst child
+      exact block
+    · exact fun _ _ => Subsingleton.elim _ _
+    · intro p fail
+      rcases failedBind fail with bad | ⟨_,_,bad⟩
+      · exact .inr (.inl ⟨.job a n (.block false (.mk ss e sp)),rfl,same,bad⟩)
+      cases raw : a.wantAtRec a.unit e.sp <;> cases nested : natNested r <;>
+        simp only [BodyLimits.checkReturn,raw,Option.isSome_none,Option.isSome_some,
+          Bool.false_eq_true,↓reduceIte,nested] at bad <;> try contradiction
+      have edge : ((source c).returned a n (.mk ss e sp) r).needs
+          (.job a n (.block false f.body)) := by rw [body]; exact rfl
+      cases read : a.tyAtRec a.unit e.sp with
+      | none =>
+        rw [read] at bad
+        cases bad
+        exact .inr (.inr (.tail same item sig body edge raw nested
+          ⟨rfl,rfl,rfl⟩ (.inl ⟨read,rfl⟩)))
+      | some src =>
+        rw [read] at bad
+        obtain ⟨loc,eq,path⟩ := conversionFailure bad
+        exact .inr (.inr (.tail same item sig body edge raw nested loc
+          (.inr ⟨src,read,path,⟨rfl,rfl,raw,nested,src,read,path⟩,eq⟩)))
+
+private theorem enterAccounts
+    (item : c.st.fnDefs.get? key = some (f,u))
+    (sig : c.st.callables.get? key = some (if step then .action ps r else .fn ps r)) :
     Accounts d c (enter (source c) n s key recv args f u step ps r foreign)
       (enter (actual d c) n s key recv args f u step ps r foreign) := by
   unfold enter
@@ -197,9 +310,14 @@ private theorem enterAccounts :
     · apply Accounts.loop
       rintro ⟨⟨⟨_,_⟩,_⟩,_⟩ _
       exact Accounts.bind Accounts.ask (fun _ => Accounts.pure _)
-    exact fun _ => Accounts.ask
+    intro _
+    cases step
+    · exact returnedAccounts rfl item sig
+    exact Accounts.ask
 
-private theorem signatureAccounts :
+private theorem signatureAccounts
+    (item : c.st.fnDefs.get? key = some (f,u))
+    (sig : c.st.callables.get? key = some (if step then .action ps r else .fn ps r)) :
     Accounts d c (signature (source c) n s key recv args f u step ps r foreign)
       (signature (actual d c) n s key recv args f u step ps r foreign) := by
   unfold signature
@@ -210,18 +328,20 @@ private theorem signatureAccounts :
   intro _
   apply branch
   · cases recv
-    · exact enterAccounts
-    exact Accounts.bind Accounts.ask (fun _ => enterAccounts)
-  exact enterAccounts
+    · exact enterAccounts item sig
+    exact Accounts.bind Accounts.ask (fun _ => enterAccounts item sig)
+  exact enterAccounts item sig
 
-private theorem checkAccounts :
+private theorem checkAccounts
+    (item : c.st.fnDefs.get? key = some (f,u))
+    (sig : c.st.callables.get? key = some (if step then .action ps r else .fn ps r)) :
     Accounts d c (checkCall (source c) n s key recv args f u step ps r)
       (checkCall (actual d c) n s key recv args f u step ps r) := by
   unfold checkCall
   apply branch stopped
   apply branch
-  · split <;> first | exact stopped | exact branch stopped signatureAccounts
-  exact signatureAccounts
+  · split <;> first | exact stopped | exact branch stopped (signatureAccounts item sig)
+  exact signatureAccounts item sig
 
 theorem invokeAccounts :
     Accounts d c (invoke (source c) n s key recv args) (invoke (actual d c) n s key recv args) := by
@@ -233,9 +353,8 @@ theorem invokeAccounts :
   split
   case h_3 => exact noRecord
   all_goals
-    apply Accounts.bind (Accounts.pure _)
-    rintro ⟨_,_,_⟩
-    exact checkAccounts
+    apply Accounts.afterPure
+    exact checkAccounts (by assumption) (by assumption)
 
 /-- A call may also request its receiver or an argument. Only a block
 child enters a callable. Recover its declaration at the child's own
@@ -390,6 +509,13 @@ private theorem enterTargets
       refine Routes.bind (Routes.ask ?_) (fun _ => Routes.pure)
       exact .argument (List.of_mem_zip (List.mem_of_getElem? (List.mem_zipIdx_iff_getElem?.mp hit))).1
     intro _
+    cases step
+    · generalize eq : f.body = b
+      cases b
+      intro child edge
+      change child = .job _ _ (.block false _) at edge
+      subst child
+      exact .body rfl ⟨rfl,f,ps,r,item,sig,eq⟩
     exact Routes.ask (.body rfl ⟨rfl,f,ps,r,item,sig,rfl⟩)
 
 private theorem signatureTargets
@@ -484,6 +610,9 @@ private theorem enterGap {allowed : Span → Prop} :
       rintro ⟨⟨⟨_,_⟩,_⟩,_⟩ _ _
       exact Gaps.bind Gaps.ask (fun _ => Gaps.pure)
     intro _
+    cases step
+    · cases f.body
+      exact fun _ bad => nomatch bad.2.1
     exact Gaps.ask
 
 private theorem signatureGap

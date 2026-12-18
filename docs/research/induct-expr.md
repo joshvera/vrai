@@ -1,6 +1,11 @@
-# F0019 expression induction, #440 checkpoint 301
+# F0019 expression induction, #440 checkpoint 302
 
-## Interface change request, unmarked nested Nat returns
+## Accepted interface change, unmarked nested Nat returns
+
+Whole-bodies `7efd5f379` added the return conversion check to ordinary
+invocation. Checkpoint 302 uses its proof for getters. The reproducer
+below describes the earlier scanner. The executable controls now live in
+[WholeBodyLimitsTest](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L754).
 
 At `7b1a7170c` with whole-bodies `c3ddfc892`, a getter can pass
 `BodyLimits.scan` and then exhaust the translator's return conversion
@@ -430,6 +435,22 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 302, ordinary getter return conversions
+
+`GetterSite.checks` uses `Requirements.invokeReturn` for both local
+and foreign ordinary calls. The same invocation supplies the block
+visit and `GetterInline.ReturnScan`. The inactive branch of
+`GetterSite.routes` carries both to `GetterSite.inlineTerm`, which
+now handles the result conversion without a premise from its caller.
+
+The depth controls pass at 2 and 62 sets and for equal types at 63.
+Widening at 63 sets reaches `natDepth` at the getter tail. A caller
+marker cannot mask the return check. The expression, layout and visit
+gates verified 1,033, 618 and 1,039 axiom reports respectively.
+There are 14 named obligations. `derivedField` still needs replay
+outside self and local projection chains, callee block translation,
+and the retry triggered within an inactive getter body.
 
 ### Checkpoint 301, direct literal bounds from checked visits
 

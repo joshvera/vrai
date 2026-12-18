@@ -31,6 +31,21 @@ open NamedDispatch (Quiet)
 variable {b a z : St} {bs : List Binder} {p : Pattern} {s : Span} {e : Expr}
   {w : Option Check.Ty} {d : Nat} {t : Check.Ty} {seq : Bool} {dom : Domain}
 
+/-- Scope and pattern operations occur between value visits. Preserve
+the actual recording tables as well as the two protected source slots. -/
+structure Passage (b z : St) : Prop extends Quiet b z where
+  trail : Index.TypeTrail b z
+
+theorem Passage.enter (run : Check.enter.run b = .ok ((),a)) : Passage b a := by
+  refine ⟨NamedDispatch.quiet Pass.Safe.enter (fun {_ _} => Safe.enter) run,?_⟩
+  cases run
+  exact Index.Extent.trail (Index.Extent.refl (Index.extent b))
+
+theorem Passage.leave (run : Check.leave.run b = .ok ((),a)) : Passage b a := by
+  refine ⟨NamedDispatch.quiet Pass.Safe.leave (fun {_ _} => Safe.leave) run,?_⟩
+  cases run
+  exact Index.Extent.trail (Index.Extent.refl (Index.extent b))
+
 inductive Step : St → Node → St → Prop where
   | part {b a d w x v} (run : (Part.run d w x).run b = .ok (v,a))
       (valid : Index.State (Index.extent b) b) (dest : Index.Good (Index.extent b) w) :
@@ -38,12 +53,13 @@ inductive Step : St → Node → St → Prop where
   | value {b a d w e v p s} (run : (Check.exprAt d e w).run b = .ok (v,a))
       (valid : Index.State (Index.extent b) b) (dest : Index.Good (Index.extent b) w) :
       Step b (.binder (.mk p (.in_ e) s)) a
-  | type {b a d w t te p s} (run : (Check.domainWantAt d (.type te) w).run b = .ok (t,a)) :
+  | type {b a d w t te p s} (run : (Check.domainWantAt d (.type te) w).run b = .ok (t,a))
+      (trail : Index.TypeTrail b a) :
       Step b (.binder (.mk p (.type te) s)) a
 
 inductive Visits : St → List Node → St → Prop where
   | nil {b : St} : Visits b [] b
-  | skip {b a z xs} (frame : Quiet b a) (rest : Visits a xs z) : Visits b xs z
+  | skip {b a z xs} (frame : Passage b a) (rest : Visits a xs z) : Visits b xs z
   | cons {b a z x xs} (first : Step b x a) (rest : Visits a xs z) : Visits b (x :: xs) z
 
 theorem Visits.append {xs ys} (left : Visits b xs a) (right : Visits a ys z) :
@@ -53,7 +69,7 @@ theorem Visits.append {xs ys} (left : Visits b xs a) (right : Visits a ys z) :
   | skip h _ ih => exact .skip h (ih right)
   | cons h _ ih => exact .cons h (ih right)
 
-theorem Visits.finish {xs} (left : Visits b xs a) (right : Quiet a z) : Visits b xs z := by
+theorem Visits.finish {xs} (left : Visits b xs a) (right : Passage a z) : Visits b xs z := by
   simpa using left.append (.skip right .nil)
 
 def inputs (bs : List Binder) := bs.map Node.binder
@@ -82,7 +98,9 @@ theorem domainWant (valid : Index.State (Index.extent b) b)
     (run : (Check.domainWantAt d dom w).run b = .ok (t,a)) :
     Step b (.binder (.mk p dom s)) a := by
   cases dom with
-  | type => exact .type run
+  | type =>
+    have grow := (Index.step d).domainWantAt _ _ dest (Index.Extent.refl _) valid run
+    exact .type run (Index.Extent.trail grow.1)
   | in_ e =>
     cases d with
     | zero => rw [Check.domainWantAt] at run; contradiction
@@ -110,7 +128,7 @@ private theorem many {out acc : Acc} {f : Binder → Acc → M (ForInStep Acc)}
 private def Finish (acc : Acc) (t : Check.Ty) (f : M (ForInStep Acc)) :=
   ∀ ⦃b⦄, Index.State (Index.extent b) b → Index.Good (Index.extent b) acc → Index.Good (Index.extent b) t →
     ∀ ⦃out a⦄, f.run b = .ok (out,a) →
-      (∃ next, out = .yield next ∧ Index.Good (Index.extent a) next) ∧ Index.State (Index.extent a) a ∧ Quiet b a
+      (∃ next, out = .yield next ∧ Index.Good (Index.extent a) next) ∧ Index.State (Index.extent a) a ∧ Passage b a
 
 private theorem finishStep {acc : Acc} {f : M (ForInStep Acc)}
     (index : ∀ {n}, Index.Good n acc → Index.Good n t → Index.Safe n f)
@@ -118,9 +136,9 @@ private theorem finishStep {acc : Acc} {f : M (ForInStep Acc)}
     (yielded : ∀ b a result, f.run b = .ok (result,a) → ∃ acc, result = .yield acc) :
     Finish acc t f := by
   intro b valid init good out a run
-  obtain ⟨_,ready,hit⟩ := index init good (Index.Extent.refl _) valid run
+  obtain ⟨le,ready,hit⟩ := index init good (Index.Extent.refl _) valid run
   obtain ⟨_,rfl⟩ := yielded _ _ _ run
-  exact ⟨⟨_,rfl,hit⟩,ready,NamedDispatch.quiet eff (@slots) run⟩
+  exact ⟨⟨_,rfl,hit⟩,ready,NamedDispatch.quiet eff (@slots) run,Index.Extent.trail le⟩
 
 private theorem oneValue {acc : Acc} {g : Check.Ty → M (ForInStep Acc)}
     (next : ∀ t, Finish acc t (g t)) :
@@ -140,7 +158,7 @@ private theorem oneType {acc : Acc} {g : Check.Ty → M (ForInStep Acc)} {te}
   have dest : Index.Good (Index.extent b) (none : Option Check.Ty) := by checker_index
   obtain ⟨le,ready,good⟩ := (Index.step d).domainWantAt _ _ dest (Index.Extent.refl _) valid first
   obtain ⟨eq,final,post⟩ := next t ready (Index.Bound.more le init) good last
-  exact ⟨eq,final,.cons (.type first) (.skip post .nil)⟩
+  exact ⟨eq,final,.cons (.type first (Index.Extent.trail le)) (.skip post .nil)⟩
 
 set_option maxHeartbeats 2500000 in
 theorem binders {out} (valid : Index.State (Index.extent b) b)

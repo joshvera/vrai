@@ -22,7 +22,7 @@ private theorem after {α} [Index.Bound α] [Support α] {f : M α} {g : α → 
       (g x).run a = .ok (v,z) → Visits a xs z) : Visits b xs z := by
   obtain ⟨x,a,hit,rest⟩ := bindRun run
   obtain ⟨le,ok,_⟩ := index (Index.Extent.refl _) valid hit
-  exact .skip (NamedDispatch.quiet eff (@slots) hit) (tail x a le ok rest)
+  exact .skip ⟨NamedDispatch.quiet eff (@slots) hit,Index.Extent.trail le⟩ (tail x a le ok rest)
 
 private theorem mapValue {t : Check.Ty} (valid : Index.State (Index.extent b) b)
     (dest : Index.Good (Index.extent b) vw)
