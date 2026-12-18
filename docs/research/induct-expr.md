@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 414
+# F0019 expression induction, #440 checkpoint 415
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,18 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 415, replay explicit map literals in constant trees
+
+`ConstantRegion.mapEntries` obtains the two expected-type scans at
+the source row index. It uses `BodyQuant.entries` to follow the actual
+choice between direct and guarded updates. `ConstantTree.replay`
+supplies the extended environment for guarded values, including nested
+collections. The `constantGuardedMap` control uses repeated integer
+keys and sequence values. It proves translation success only, with no
+claim of successful evaluation on duplicates. The 1,280 expression
+reports pass. There are still 13 named obligations, including
+`constReplay` outside the covered trees.
 
 ### Checkpoint 414, carry temporary depth through collection replay
 

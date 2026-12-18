@@ -4,6 +4,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprShort
 import Pipeline.Surface.Tr.Whole.Records.BodyExprImmediate
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCachePath
 import Pipeline.Surface.Tr.Whole.Records.BodyExprAtoms
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyExprConstantArithmetic
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
@@ -1382,6 +1383,88 @@ theorem ComponentReplay.collection {q : BodyLimits.ScanCx} {kind x xs}
       cases eq
       exact lists mark n (by unfold valueBudget; omega)
 
+/-- Scan each column at the row's source index. The translator
+chooses whether to guard a value from the actual partial map. -/
+theorem ConstantRegion.mapEntries {q : BodyLimits.ScanCx} {ps kt vt κ υ j mark depth m}
+    (reg : ConstantRegion q b z (.mk (.map ps) s) false)
+    (pairs : ConstantPairs q (.mk (.map ps) s))
+    (rows : Rows d kt vt b ps (mapWants w).1 (mapWants w).2 z)
+    (hint : Index.Good (Index.extent b) w)
+    (keys : Front.lay q.st Front.layDepth kt = some κ)
+    (vals : Front.lay q.st Front.layDepth vt = some υ)
+    (scan : BodyLimits.Failure.visit (j+1) q n (.value (.mk (.map ps) s)) = .ok ())
+    (children : ∀ e ∈ entries ps, ∀ Δ, ComponentReplay q Φ Δ e)
+    (room : valueBudget q n s ≤ m) :
+    ∃ t, trEntries m Φ Γ {q.toCx with met := mark, tempDepth := depth, locals := [], self := none}
+      κ υ ps (Tm.mapEmpty κ υ) = .ok t := by
+  have enough : ps.length < valueBudget q n s := Nat.lt_of_not_ge fun short =>
+    (CollectionLiteral.Issue.spent (a := .pairs ps) short).rejects (d := j) scan
+  apply BodyQuant.entries (Nat.lt_of_lt_of_le enough room)
+  intro pre k y rest acc split _
+  have mem : (k,y) ∈ ps := by rw [split]; simp
+  have row : ((k,y),pre.length) ∈ ps.zipIdx := by
+    apply List.mk_mem_zipIdx_iff_getElem?.mpr
+    rw [split]
+    simp
+  have left : k ∈ entries ps := List.mem_flatMap.mpr ⟨_,mem,by simp⟩
+  have right : y ∈ entries ps := List.mem_flatMap.mpr ⟨_,mem,by simp⟩
+  obtain ⟨key,value⟩ := reg.mapRow pairs rows hint mem
+  obtain ⟨term,hit⟩ := key.expected (mark := mark) (depth := depth) (children _ left Γ)
+    keys ((CollectionLiteral.Entry.key row).passes (d := j) scan)
+  have le : valueBudget q n s - 1 - pre.length ≤ m - 1 - pre.length := by omega
+  refine ⟨term,Fuel.atType le hit,?_⟩
+  have rhs (Δ : TyEnv) (level : Nat) := value.expected (mark := mark) (depth := level)
+    (children _ right Δ) vals ((CollectionLiteral.Entry.value row).passes (d := j) scan)
+  unfold BodyQuant.EntryValue
+  split
+  · obtain ⟨_,out⟩ := rhs Γ depth
+    exact ⟨_,Fuel.atType le out⟩
+  · let cx := {q.toCx with met := mark, tempDepth := depth, locals := [], self := none}
+    obtain ⟨_,out⟩ := rhs (Γ.extend (cx.temp "entry") (.pair (.map κ υ) κ)) (depth+1)
+    exact ⟨_,Fuel.atType le out⟩
+
+/-- Replay of explicit map syntax proves translation success only.
+It does not assert that evaluation succeeds on duplicate keys. -/
+theorem ComponentReplay.map {q : BodyLimits.ScanCx} {ps}
+    (children : ∀ e ∈ entries ps, ∀ Δ, ComponentReplay q Φ Δ e) :
+    ComponentReplay q Φ Γ (.mk (.map ps) s) := by
+  intro d b w v z τ j n mark depth run good reg pairs layout scan
+  obtain ⟨i,raw,mid,_,trace⟩ := traceExpr run
+  have body := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    cases j with
+    | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
+    | succ j =>
+      have intrinsic := trace.intrinsicLayout.trans layout
+      obtain ⟨_,_,ty,rows⟩ := mapRun body
+      rw [ty] at intrinsic
+      obtain ⟨κ,υ,rfl,keys,vals⟩ := mapLayout intrinsic
+      have read := reg.resultLayout run layout
+      apply readyOfValue (by simp [_root_.Surface.Expr.k])
+      apply ConstantSource.value (pairs.source reg run) read scan
+      intro k next enough skip
+      let cx := {q.toCx with met := next, tempDepth := depth, locals := [], self := none}
+      have hit : cx.tyAt s = .ok (.map κ υ) := collectionRead (cx := cx) read
+      obtain ⟨_,translated⟩ := (reg.body trace).mapEntries (Γ := Γ) (mark := next)
+        (depth := depth) pairs rows good keys vals scan children enough
+      change trEntries k Φ Γ cx κ υ ps _ = _ at translated
+      change ∃ t, tr (k+1) Φ Γ cx _ = .ok ⟨.map κ υ,t⟩
+      rw [tr.eq_def]
+      simp only [_root_.Surface.Expr.sp]
+      cases want : cx.wantAtRec cx.unit s with
+      | none =>
+        simp only [hit,Bind.bind,Except.bind,translated]
+        exact ⟨_,rfl⟩
+      | some dst =>
+        have off : (cx.met != some (cx.unit,s.lo,s.hi)) = false := by
+          change cx.wantAtRec cx.unit s = none ∨ next = some (cx.unit,s.lo,s.hi) at skip
+          rw [show cx.met = _ from skip.resolve_left (by simp [want])]
+          simp
+        simp only [off,Bool.false_eq_true,↓reduceIte,hit,Bind.bind,Except.bind,translated]
+        exact ⟨_,rfl⟩
+
 /-- A conversion on the product changes the marker inherited by
 every component. Even a singleton product must use its own recorded
 source to reconstruct that conversion. -/
@@ -1741,26 +1824,28 @@ theorem componentDigits {q : BodyLimits.ScanCx} {j mark depth}
       simp only [plain,bvAt,read]
       simp [bvLitAt,checkedBvLit,fits.1,fits.2,Bind.bind,Except.bind,pure,Except.pure]
 
-/-- Tuples, sequences and sets can mix both classes of operator trees. -/
+/-- Tuples, sequences, sets and maps can mix both classes of operator trees. -/
 inductive ConstantTree : SExpr → Prop where
   | boolean {e} : ConstantBoolChain e → ConstantTree e
   | number {e} : ConstantArithmeticChain e → ConstantTree e
   | tuple {xs s} : (∀ e ∈ xs, ConstantTree e) → ConstantTree (.mk (.tuple xs) s)
   | seq {xs s} : (∀ e ∈ xs, ConstantTree e) → ConstantTree (.mk (.seq xs) s)
   | set {xs s} : (∀ e ∈ xs, ConstantTree e) → ConstantTree (.mk (.set xs) s)
+  | map {ps s} : (∀ e ∈ entries ps, ConstantTree e) → ConstantTree (.mk (.map ps) s)
 
 theorem ConstantTree.replay {q key item} (tree : ConstantTree x) :
     ComponentReplay (BodyLayout.PathVisit.home q key item) Φ Γ x := by
-  induction tree with
-  | tuple _ ih => exact ComponentReplay.tuple ih
+  induction tree generalizing Γ with
+  | map _ ih => exact ComponentReplay.map (fun e mem Δ => ih e mem (Γ := Δ))
+  | tuple _ ih => exact ComponentReplay.tuple (fun e mem => ih e mem)
   | @seq xs _ _ ih =>
     cases xs with
     | nil => exact ComponentReplay.emptyCollection (.inl rfl)
-    | cons => exact ComponentReplay.collection (.inl rfl) ih
+    | cons => exact ComponentReplay.collection (.inl rfl) (fun e mem => ih e mem)
   | @set xs _ _ ih =>
     cases xs with
     | nil => exact ComponentReplay.emptyCollection (.inr rfl)
-    | cons => exact ComponentReplay.collection (.inr rfl) ih
+    | cons => exact ComponentReplay.collection (.inr rfl) (fun e mem => ih e mem)
   | boolean chain =>
     intro d b w v z τ j n mark depth run good reg pairs lay scan
     exact chain.ready (q := q) (key := key) (item := item) (depth := depth) (mark := mark) rfl
@@ -2285,7 +2370,7 @@ theorem emptyProduct {declared key item j mark} {q : BodyLimits.ScanCx}
         (BodyRecords.emptyTuple (k := k) (Φ := Φ) (Γ := Γ)
           (cx := {q.toCx with met := mark, locals := [], self := none}) body plain).2.2
 
-/-- Paths, scanner leaves and trees of tuples, sequences, sets and
+/-- Paths, scanner leaves and trees of tuples, sequences, sets, maps and
 covered operators are discharged before reaching this continuation. -/
 def Remaining (st declared : St) (start : BodyLimits.ScanCx) (first : String)
     (initial : Check.Ty) (budget : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (τ : Ty) : Prop :=

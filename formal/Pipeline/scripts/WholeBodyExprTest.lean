@@ -25,6 +25,33 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
 the local, incomplete case split. -/
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
 
+-- A repeated key forces the second value under the guard. Replay
+-- supplies translation even though evaluating this map must fail.
+open Surface Pipeline.Surface.Tr TypedTLA Pipeline.Surface.Tr.Fragment.Whole.Records in
+theorem constantGuardedMap {q key item} {Φ : FnTyEnv} {Γ : TyEnv}
+    {a b c d e f g : Span} :
+    let first := (Expr.mk (.int 1) a, Expr.mk (.seq [.mk (.bool true) b]) c)
+    let second := (Expr.mk (.int 1) d, Expr.mk (.seq [.mk (.bool false) e]) f)
+    ComponentReplay (BodyLayout.PathVisit.home q key item) Φ Γ
+      (.mk (.map [first,second]) g) := by
+  intro first second
+  apply ConstantTree.replay
+  apply ConstantTree.map
+  intro x mem
+  simp only [BodyLayout.Operand.entries,first,second,List.flatMap_cons,List.flatMap_nil,
+    List.cons_append,List.nil_append,List.mem_cons,List.not_mem_nil,or_false] at mem
+  rcases mem with rfl | rfl | rfl | rfl
+  · exact .number (.digits .pos)
+  · apply ConstantTree.seq
+    intro y member
+    obtain rfl := List.mem_singleton.mp member
+    exact .boolean .literal
+  · exact .number (.digits .pos)
+  · apply ConstantTree.seq
+    intro y member
+    obtain rfl := List.mem_singleton.mp member
+    exact .boolean .literal
+
 -- An empty set needs its sibling's type. The probe selects index one
 -- before the list translator starts at index zero.
 open Surface Pipeline.Surface.Tr TypedTLA Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -988,6 +1015,9 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ComponentReplay.emptyCollection,
     ``constantLaterSeed,
     ``ComponentReplay.collection,
+    ``ConstantRegion.mapEntries,
+    ``constantGuardedMap,
+    ``ComponentReplay.map,
     ``ComponentReplay.tuple,
     ``componentDigits,
     ``ConstantTree.replay,
