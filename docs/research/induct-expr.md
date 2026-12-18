@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 441
+# F0019 expression induction, #440 checkpoint 442
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 442, pair order and comparison visits
+
+`VisitScan.sourceWidth` uses type history and the site supplied by the
+expected scan itself. `firstFree` excludes the shortcut for the first
+unhinted operand in either checker order. This gives `operand`,
+`compared` and `typedOrder` at the recorded child budgets, including a
+typed operation reached as a skipped prefix. The expression audit checks
+1,377 reports. The named count stays at 13.
 
 ### Checkpoint 441, binary scan schedules
 

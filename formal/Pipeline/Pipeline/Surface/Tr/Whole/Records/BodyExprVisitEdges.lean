@@ -393,5 +393,102 @@ theorem pairVisits (seen : VisitScan c n (.mk (.binary op l r) s))
 
 end Binary
 
+section Ordered
+variable {l r : SExpr} {op : _root_.Surface.BinaryOp} {actual left direct : Bool}
+  {t : Option Check.Ty}
+
+/-- Use the site's own successful expected scan to read the retained
+slot. This avoids assuming a PathBudget before deriving scanVisits. -/
+theorem sourceWidth (selected : roots st = .ok rs) (history : TypeHistory rs c)
+    (path : ValuePath rs c (i+2) b x w m)
+    (inner : (Check.exprInnerAt (i+1) x w).run b = .ok (y,z))
+    (ok : AtTypeScan d c n x) {sg width} (hit : typed c x.sp = some (.bv sg width)) :
+    y.ty = .bv sg width := by
+  rcases (history path inner).read (path.innerRecording selected inner) (expectedSlot ok)
+      (innerSlot inner) with saved | ⟨_,saved⟩
+  · exact Option.some.inj (saved.symm.trans hit)
+  exact nomatch saved.symm.trans hit
+
+theorem firstFree (selected : roots st = .ok rs) (history : TypeHistory rs c)
+    (path : ValuePath rs c i b x none m)
+    (run : (Check.exprAt i x none).run b = .ok (y,z)) (ok : AtTypeScan d c n x) :
+    Failure.immediate c x = false := by
+  obtain ⟨_,_,_,rfl,trace⟩ := traceExpr run
+  obtain ⟨_,inner,_⟩ := trace.continuation
+  have exclude (ty : y.ty = .int) {sg width} (hit : typed c x.sp = some (.bv sg width)) : False := by
+    rw [trace.resultEq] at ty
+    exact nomatch ty.symm.trans (sourceWidth selected history path inner ok hit)
+  obtain ⟨kind,sp⟩ := x
+  unfold Failure.immediate
+  simp only [_root_.Surface.Expr.k]
+  split
+  · exact False.elim (exclude (ReplayOperand.intSource .free run) (by assumption))
+  · exact False.elim (exclude (ReplayOperand.negSource .free run) (by assumption))
+  · rfl
+
+private theorem fromOrder {p q}
+    (selected : roots st = .ok rs) (history : TypeHistory rs c)
+    (order : PairOrder i b l r p q a)
+    (path : ∀ {side u e t}, PairPosition i b l r side u e t →
+      ∃ k, ValuePath rs c i u e t k)
+    (lhs : AtTypeScan d c n l) (rhs : AtTypeScan d c n r) :
+    Failure.immediate c l = false ∨ Failure.immediate c r = false := by
+  cases order with
+  | left first run _ =>
+    exact .inl (firstFree selected history (path (.lhs first)).choose_spec run lhs)
+  | inferred first run _ | literal first run _ _ =>
+    exact .inr (firstFree selected history (path (.rhs first run)).choose_spec run rhs)
+
+private theorem position
+    (pos : PairPosition i b l r left a e t)
+    (pair : VisitScan c (if direct then n-2 else n-3) l ∧ VisitScan c (n-3) r) :
+    VisitScan c (if left && direct then n-2 else n-3) e := by
+  cases pos <;> simp only [Bool.true_and,Bool.false_and,Bool.false_eq_true,↓reduceIte] <;>
+    first | exact pair.1 | exact pair.2
+
+theorem operand {ty} (selected : roots st = .ok rs) (history : TypeHistory rs c)
+    (parent : ValuePath rs c (i+6) b (.mk (.binary op l r) s) w n)
+    (seen : VisitScan c n (.mk (.binary op l r) s)) (kind : Paired op l)
+    (plain : c.wantAtRec c.unit s = none) (checked : CheckedPair i b l r ty)
+    (pos : PairPosition i b l r left a e t) : VisitScan c (n-3) e := by
+  have mode : PairPlan op l r c false := by
+    rcases kind with ⟨_,h⟩ | ⟨h,_⟩ <;> cases h <;> exact ⟨by decide,by simp,fun _ _ _ => rfl⟩
+  have pair := pairVisits seen plain mode (by
+    intro j lhs rhs
+    have all : ∀ {side u x hint}, PairPosition i b l r side u x hint → ValuePath rs c i u x hint (n-3) :=
+      fun whereAt => .operand parent kind plain checked whereAt
+    cases checked with
+    | left order run _ _ _ _ =>
+      exact .inl (firstFree selected history (all (.lhs order)) run lhs)
+    | right order run _ _ _ =>
+      exact .inr (firstFree selected history (all (.rhs order run)) run rhs))
+  cases pos <;> first | exact pair.1 | exact pair.2
+
+theorem compared {p q u} (selected : roots st = .ok rs) (history : TypeHistory rs c)
+    (parent : ValuePath rs c (i+6) b (.mk (.binary op l r) s) w n)
+    (seen : VisitScan c n (.mk (.binary op l r) s)) (kind : ComparisonOp op)
+    (plain : c.wantAtRec c.unit s = none) (order : PairOrder i b l r p q u)
+    (pos : PairPosition i b l r left a e t) : VisitScan c (comparisonFuel op c l r n left) e := by
+  have first := fun j => fromOrder (d := j) (n := n-2) selected history order
+    (fun pos => ⟨_,.compared parent kind plain order pos⟩)
+  rcases kind with equality | rfl
+  · have result := position pos (pairVisits seen plain (widthPlan (.inl equality)) first)
+    cases equality <;> cases left <;> exact result
+  have mode : PairPlan .le l r c false := ⟨by decide,by simp,fun _ _ _ => rfl⟩
+  have result := position pos (pairVisits seen plain mode first)
+  cases left <;> exact result
+
+theorem typedOrder {p q u} (selected : roots st = .ok rs) (history : TypeHistory rs c)
+    (parent : VisitPath rs c actual (i+6) b (.mk (.binary op l r) s) w n)
+    (seen : VisitScan c n (.mk (.binary op l r) s)) (kind : TypedOp op)
+    (plain : c.wantAtRec c.unit s = none)
+    (infer : (w.map Check.isSetOrSeq).getD false ≠ true) (atomic : sameLeft op l ≠ true)
+    (order : PairOrder i b l r p q u) (pos : PairPosition i b l r left a e t) :
+    VisitScan c (equalityFuel c l r n left) e :=
+  position pos (pairVisits seen plain (widthPlan (.inr kind)) fun _ =>
+    fromOrder selected history order (fun pos => ⟨_,.typedOrder parent kind plain infer atomic order pos⟩))
+
+end Ordered
+
 end VisitScan
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
