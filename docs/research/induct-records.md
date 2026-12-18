@@ -1304,6 +1304,18 @@ Both close without supplying any child translations. The audit
 covers 299 results. Ordinary non-leaf overrides under a computed
 base still need the value induction in that extended environment.
 
+## Checkpoint 65
+
+`ValuePath` now indexes the translation environment and context.
+`ValuePath.computed` uses the same checked field position as
+`written` and a `ComputedBase` with the post-row visit, nominal
+layout, fuel bound and actual non-variable translation. Only the
+override goes under the new binding. The records specialization
+of `StmtPath.unusedRole` covers deeper base slots, so nested
+updates retain access to checker aliases. A control follows the
+scrutinee of a match override after a shorthand in the extended
+environment. The 299-result audit includes the path inductions.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

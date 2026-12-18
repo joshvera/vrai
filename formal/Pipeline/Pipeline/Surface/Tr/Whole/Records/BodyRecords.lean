@@ -295,49 +295,67 @@ def componentChecks (xs : List SExpr) (w : Option CTy) : List (SExpr × Option C
     | _ => xs.map fun _ => none
   xs.zip wants
 
+/-- Only an actual non-variable translation of the post-row spread
+introduces a temporary. The caller's path bounds the translation budget. -/
+inductive ComputedBase (Γ : TyEnv) (c : Cx) (d : Nat) (b : St) (p : _root_.Surface.Path)
+    (args : List TypeExpr) (gs : Families.Records.Entries) (s : Span) (w : Option CTy)
+    (spread : SExpr) (τ : Ty) (fuel : Nat) : Prop where
+  | checked {m id k Φ} {term : Tm Φ Γ τ}
+      (last : CheckedSpread d b p args gs s w m spread id)
+      (layout : c.lay (.def_ id) = .ok τ) (fits : k+2 ≤ fuel)
+      (run : trAt (k+1) Φ Γ c τ spread = .ok term)
+      (nonvar : ∀ v, term.e ≠ .var v) :
+      ComputedBase Γ c d b p args gs s w spread τ fuel
+
 /-- Expression edges from reached statement suffixes. Depth counts
 exprAt, including the two recording wrappers. -/
-inductive ValuePath (rs : BodyLimits.RequestRoots st) (Γ : TyEnv) (c : Cx) :
-    Nat → St → SExpr → Option CTy → Nat → Prop where
-  | predicate {i b e n} (site : StmtReached rs false i b [] e n Γ c) :
+inductive ValuePath (rs : BodyLimits.RequestRoots st) :
+    TyEnv → Cx → Nat → St → SExpr → Option CTy → Nat → Prop where
+  | predicate {Γ c i b e n} (site : StmtReached rs false i b [] e n Γ c) :
       ValuePath rs Γ c i b e (some .bool) n
-  | returned {i b z n} {e : SExpr} (site : StmtReached rs true (i+1) b [] e (n+1) Γ c)
+  | returned {Γ c i b z n} {e : SExpr} (site : StmtReached rs true (i+1) b [] e (n+1) Γ c)
       (ordinary : match e.k with
         | .any .. | .block .. | .if_ .. | .match_ .. | .random .. => False
         | _ => True)
       (probe : (Check.actionCallAt i e).run b = .ok (none,z)) :
       ValuePath rs Γ c i z e (some rs.state) n
-  | rhs {i b p ann e s ss tail n w u}
+  | rhs {Γ c i b p ann e s ss tail n w u}
       (site : StmtReached rs false i b (.let_ p ann e s :: ss) tail (n+1) Γ c)
       (annotation : (ann.mapM (Check.tyAt i)).run b = .ok (w,u)) :
       ValuePath rs Γ c i u e w n
-  | guard {i b e s ss tail n}
+  | guard {Γ c i b e s ss tail n}
       (site : StmtReached rs true (i+1) b (.require e s :: ss) tail (n+1) Γ c) :
       ValuePath rs Γ c i b e (some .bool) n
-  | scrutinee {i b e as_ s w n}
+  | scrutinee {Γ c i b e as_ s w n}
       (parent : ValuePath rs Γ c (i+3) b (.mk (.match_ e as_) s) w (n+1))
       (plain : c.wantAtRec c.unit s = none) :
       ValuePath rs Γ c i b e none n
-  | field {i b e f s w n}
+  | field {Γ c i b e f s w n}
       (parent : ValuePath rs Γ c (i+3) b (.mk (.field e f) s) w (n+2))
       (plain : c.wantAtRec c.unit s = none)
       (stored : c.resAtRec c.unit f.span = none) :
       ValuePath rs Γ c i b e none n
-  | component {i b e j pos s w n}
+  | component {Γ c i b e j pos s w n}
       (parent : ValuePath rs Γ c (i+3) b (.mk (.component e j pos) s) w (n+2))
       (plain : c.wantAtRec c.unit s = none) :
       ValuePath rs Γ c i b e none n
-  | spread {i b p args gs s w n m e id}
+  | spread {Γ c i b p args gs s w n m e id}
       (parent : ValuePath rs Γ c (i+4) b (.mk (.struct p args gs (some e)) s) w (n+2))
       (plain : c.wantAtRec c.unit s = none)
       (last : CheckedSpread i b p args gs s w m e id) :
       ValuePath rs Γ c i m e (some (.def_ id)) n
-  | written {i b p args gs base s w n u x e g}
+  | written {Γ c i b p args gs base s w n u x e g}
       (parent : ValuePath rs Γ c (i+4) b (.mk (.struct p args gs base) s) w (n+4))
       (plain : c.wantAtRec c.unit s = none)
       (field : WrittenField i b p args gs base s w u x e g) :
       ValuePath rs Γ c i u e (some g.ty) n
-  | firstField {i b e f fs s w n owner} {id : Nat} {name : String}
+  | computed {Γ c i b p args gs spread s w n u x e g τ}
+      (parent : ValuePath rs Γ c (i+4) b (.mk (.struct p args gs (some spread)) s) w (n+4))
+      (plain : c.wantAtRec c.unit s = none)
+      (field : WrittenField i b p args gs (some spread) s w u x e g)
+      (held : ComputedBase Γ c i b p args gs s w spread τ (n+4)) :
+      ValuePath rs (Γ.extend (c.temp "base") τ) c.deeper i u e (some g.ty) n
+  | firstField {Γ c i b e f fs s w n owner} {id : Nat} {name : String}
       {decls : List Check.Field} {field : Check.Field}
       (parent : ValuePath rs Γ c (i+4) b
         (.mk (.struct owner [] ((f,some e)::fs) none) s) w (n+4))
@@ -350,7 +368,7 @@ inductive ValuePath (rs : BodyLimits.RequestRoots st) (Γ : TyEnv) (c : Cx) :
           b.names.get? (b.units[u]!.pre ++ x.text) = some (.def_ id)))
       (slot : decls.find? (·.name == f.text) = some field) :
       ValuePath rs Γ c i b e (some field.ty) n
-  | element {i b xs s w n e a z vs} {pre rest : List (SExpr × Option CTy)}
+  | element {Γ c i b xs s w n e a z vs} {pre rest : List (SExpr × Option CTy)}
       (parent : ValuePath rs Γ c (i+3) b (.mk (.tuple xs) s) w (n+2+pre.length))
       (plain : c.wantAtRec c.unit s = none)
       (position : componentChecks xs w = pre ++ (e,a)::rest)

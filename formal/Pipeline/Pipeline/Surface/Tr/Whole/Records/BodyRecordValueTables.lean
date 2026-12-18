@@ -115,6 +115,19 @@ private theorem Ends.body (done : Ends st (d+2) b e want) :
   subst j
   exact ⟨_,_,trace.body,(bodyInterval trace).trans post⟩
 
+private theorem Ends.written {p args gs base u x g}
+    (done : Ends st (d+4) b (.mk (.struct p args gs base) s) want)
+    (field : WrittenField d b p args gs base s want u x e g) :
+    Ends st d u e (some g.ty) := by
+  obtain ⟨_,_,body,post⟩ := Ends.body (d := d+2) done
+  obtain ⟨run,_,_,_,_,_,_,expr,later,finish⟩ := field
+  rw [run] at body
+  cases body
+  refine ⟨_,_,expr,later.progress.during.trans ?_⟩
+  cases finish with
+  | whole => exact post
+  | update run => exact (tailInterval run ((Pass.step d).exprAt _ _)).trans post
+
 private theorem pathEnd (path : ValuePath rs Γ c d b e want n)
     (selected : BodyLimits.roots st = .ok rs) : Ends st d b e want := by
   induction path with
@@ -135,7 +148,7 @@ private theorem pathEnd (path : ValuePath rs Γ c d b e want n)
       obtain ⟨_,_,expr,done⟩ := bindRun rest
       cases done
       exact ⟨_,_,expr,post⟩
-  | @rhs i _ _ _ _ _ _ _ _ _ _ site annotation =>
+  | @rhs _ _ i _ _ _ _ _ _ _ _ _ _ site annotation =>
     obtain ⟨_,_,trace,post⟩ := suffixInterval selected site
     cases trace with
     | cons _ head rest =>
@@ -151,8 +164,8 @@ private theorem pathEnd (path : ValuePath rs Γ c d b e want n)
     | cons _ head rest =>
       cases head with
       | guard expr => exact ⟨_,_,expr,(suffixFinish rest).trans post⟩
-  | @scrutinee i _ _ _ _ _ _ _ _ ih | @field i _ _ _ _ _ _ _ _ _ ih
-  | @component i _ _ _ _ _ _ _ _ _ ih =>
+  | @scrutinee _ _ i _ _ _ _ _ _ _ _ ih | @field _ _ i _ _ _ _ _ _ _ _ _ ih
+  | @component _ _ i _ _ _ _ _ _ _ _ _ ih =>
     obtain ⟨_,_,body,post⟩ := ih.body
     rw [Check.exprBodyAt.eq_def] at body
     dsimp only [Expr.k] at body
@@ -165,20 +178,12 @@ private theorem pathEnd (path : ValuePath rs Γ c d b e want n)
     rw [run] at body
     cases body
     exact ⟨_,_,expr,post⟩
-  | @written i _ _ _ _ _ _ _ _ _ _ _ _ _ _ field ih =>
-    obtain ⟨_,_,body,post⟩ := ih.body
-    obtain ⟨run,_,_,_,_,_,_,expr,later,finish⟩ := field
-    rw [run] at body
-    cases body
-    refine ⟨_,_,expr,later.progress.during.trans ?_⟩
-    cases finish with
-    | whole => exact post
-    | update base => exact (tailInterval base ((Pass.step i).exprAt _ _)).trans post
+  | written _ _ field ih | computed _ _ field _ ih => exact ih.written field
   | firstField _ _ record resolved lookup ih =>
     obtain ⟨_,_,body,post⟩ := ih.body
     obtain ⟨_,_,_,expr,tail,safe,_⟩ := firstFieldRun record resolved lookup body
     exact ⟨_,_,expr,(tailInterval tail safe).trans post⟩
-  | @element i b xs s w n e a z vs pre rest _ _ position earlier ih =>
+  | @element _ _ i b xs s w n e a z vs pre rest _ _ position earlier ih =>
     obtain ⟨_,_,body,post⟩ := ih.body
     obtain ⟨_,_,_,expr,tail⟩ := tupleElementRun position earlier body
     have safe : Pass.Safe (rest.mapM fun p => Check.exprAt i p.1 p.2) :=

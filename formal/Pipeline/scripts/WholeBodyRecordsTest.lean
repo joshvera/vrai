@@ -99,6 +99,30 @@ example {st b m : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx} {Γ : Typ
   obtain ⟨j,k,cost,_,child,passed⟩ := (path.spread plain last).matchScan selected inner
   exact ⟨child,j,k,cost,passed⟩
 
+-- A match override after a shorthand keeps the checked field input
+-- and pays its own budget in the computed base's extended environment.
+example {st b u m : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
+    {d n id k : Nat} {p args w s t} {x spread : SExpr} {xs : Arms} {a key : Ident}
+    {g : Check.Field} {term : Tm Φ Γ τ}
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : ValuePath rs Γ c (d+7) b (.mk (.struct p args
+      [(a,none),(key,some (.mk (.match_ x xs) s))] (some spread)) t) w (n+4))
+    (plain : c.wantAtRec c.unit t = none) (inner : c.wantAtRec c.unit s = none)
+    (field : WrittenField (d+3) b p args [(a,none),(key,some (.mk (.match_ x xs) s))]
+      (some spread) t w u key (.mk (.match_ x xs) s) g)
+    (last : CheckedSpread (d+3) b p args [(a,none),(key,some (.mk (.match_ x xs) s))]
+      t w m spread id)
+    (layout : c.lay (.def_ id) = .ok τ) (fits : k+2 ≤ n+4)
+    (run : trAt (k+1) Φ Γ c τ spread = .ok term) (nonvar : ∀ y, term.e ≠ .var y) :
+    ValuePath rs (Γ.extend (c.temp "base") τ) c.deeper d u x none (n-1) ∧
+      c.deeper.temp "base" ∉ c.deeper.live ∧
+      ∃ j q, (n = q+2 ∨ n = q+4) ∧
+        BodyLimits.Scanned j (BodyStmt.scanCx c.deeper) (q+1) (.value x) := by
+  have sub := path.computed plain field (.checked last layout fits run nonvar)
+  obtain ⟨j,q,cost,_,child,passed⟩ := sub.matchScan selected inner
+  exact ⟨child,child.baseSpace,j,q,cost,passed⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=

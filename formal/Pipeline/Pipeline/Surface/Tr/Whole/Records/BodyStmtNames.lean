@@ -484,9 +484,9 @@ private theorem StmtPath.unusedRole {st : St} {rs : BodyLimits.RequestRoots st} 
       exact (matchInvariant (Avoids (generated role suffix)) (fun _ a => a)
         (fun _ x a => a.bind x (generated_ne_source _ _ _ x)) _ _).1 _ _ _ _ _ _ run h
 
-/-- A computed record update suspends the caller under its base. -/
+/-- Nested record updates may choose any deeper base slot. -/
 theorem StmtPath.recordBaseFresh {st : St} {rs : BodyLimits.RequestRoots st} {e step d xs}
-    (path : StmtPath rs e step d b xs n Γ c) : c.temp "base" ∉ c.live := by
+    (path : StmtPath rs e step d b xs n Γ c) (a : Cx) : a.temp "base" ∉ c.live := by
   apply path.unusedRole
   all_goals
     intro post eq

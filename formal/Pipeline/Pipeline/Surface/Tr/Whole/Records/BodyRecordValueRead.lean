@@ -208,7 +208,7 @@ private theorem throughPath (selected : BodyLimits.roots st = .ok rs)
   | field _ _ _ ih => exact ih trivial slot.field
   | component _ _ ih => exact ih trivial slot.component
   | spread _ _ last ih => exact ih trivial (slot.spread last)
-  | written _ _ field ih => exact ih trivial (slot.written field)
+  | written _ _ field ih | computed _ _ field _ ih => exact ih trivial (slot.written field)
   | firstField _ _ record resolved lookup ih =>
     exact ih trivial (slot.firstField record resolved lookup)
   | element _ _ position earlier ih => exact ih trivial (slot.element position earlier)

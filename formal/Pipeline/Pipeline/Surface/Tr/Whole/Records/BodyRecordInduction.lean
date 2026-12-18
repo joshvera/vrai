@@ -183,12 +183,14 @@ theorem spreadTerm {v : V} {k : Nat}
   exact (smaller (by omega) sub (by omega) scan).2
 
 /-- The generated base slot cannot capture a local or a checker
-alias. Every value edge here retains the statement's target context. -/
+alias. Computed updates increase the depth but retain the live names. -/
 theorem ValuePath.baseSpace (path : ValuePath rs Γ c d b e w n) :
     c.temp "base" ∉ c.live := by
+  suffices ∀ a : Cx, a.temp "base" ∉ c.live from this c
   induction path with
   | predicate site | returned site _ _ | rhs site _ | guard site =>
     exact site.path.recordBaseFresh
+  | computed _ _ _ _ ih => exact ih
   | _ => assumption
 
 theorem Visit.baseFrame

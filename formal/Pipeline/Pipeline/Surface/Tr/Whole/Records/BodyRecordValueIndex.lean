@@ -110,11 +110,11 @@ theorem ValuePath.index (path : ValuePath rs Γ c d b e want n)
   induction path with
   | predicate site | guard site =>
     exact ⟨(atStatement selected site).1,Good.some (by checker_index)⟩
-  | @returned i b z _ e site _ probe =>
+  | @returned _ _ i b z _ e site _ probe =>
     obtain ⟨valid,ret⟩ := atStatement selected site
     obtain ⟨le,after,_⟩ := (step i).actionCallAt e (Extent.refl _) valid probe
     exact ⟨after,Good.some (Bound.more le (ret rfl))⟩
-  | @rhs i b _ ann _ _ _ _ _ _ _ site annotation =>
+  | @rhs _ _ i b _ ann _ _ _ _ _ _ _ site annotation =>
     have ok : BodyHistory.Index.Safe (extent b) (ann.mapM (Check.tyAt i)) :=
       optMap (fun _ _ => trivial) fun _ _ => (step i).tyAt _
     exact (ok (Extent.refl _) (atStatement selected site).1 annotation).2
@@ -123,12 +123,12 @@ theorem ValuePath.index (path : ValuePath rs Γ c d b e want n)
     obtain ⟨_,_,start,decl,rows,_⟩ := last
     obtain ⟨after,_,owner⟩ := rowIndex start decl rows ih.1
     exact ⟨after,Good.some owner⟩
-  | written _ _ field ih => exact writtenIndex field ih.1
+  | written _ _ field ih | computed _ _ field _ ih => exact writtenIndex field ih.1
   | firstField _ _ record _ lookup ih =>
     have row := ih.1.types _ (Array.mem_toList_iff.mpr (Array.mem_of_getElem? record))
     have fields := Good.records (Good.kind row)
     exact ⟨ih.1,Good.some (Good.field (fields _ (List.mem_of_find?_eq_some lookup)))⟩
-  | @element i b xs s w n e a z vs pre rest _ _ position earlier ih =>
+  | @element _ _ i b xs s w n e a z vs pre rest _ _ position earlier ih =>
     have all := tupleIndex (xs := xs) ih.2
     rw [position] at all
     have before : Good (extent b) pre := fun _ mem => all _ (List.mem_append_left _ mem)

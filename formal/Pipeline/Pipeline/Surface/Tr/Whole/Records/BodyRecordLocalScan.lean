@@ -271,7 +271,7 @@ theorem ValuePath.scanned (selected : BodyLimits.roots st = .ok rs)
   | predicate site => exact ⟨1000,_,.inl rfl,site.scannedTail selected⟩
   | returned site ordinary _ =>
     exact ⟨999,_,.inl rfl,returnedValue (site.scannedTail selected) ordinary unbound⟩
-  | @rhs _ _ _ _ _ _ _ _ m _ _ site _ =>
+  | @rhs _ _ _ _ _ _ _ _ _ _ m _ _ site _ =>
     have root := site.path.scanned selected site.scan
     obtain ⟨_,_,scan,_⟩ := root.ordinary (step := false) (j := m) (by simp) (by simp)
     exact ⟨1000,rhsValue scan regular⟩
@@ -289,7 +289,7 @@ theorem ValuePath.scanned (selected : BodyLimits.roots st = .ok rs)
     exact descend (ih (notImmediate trivial) rfl) (fun scan => componentValue scan plain regular)
   | spread _ plain _ ih =>
     exact descend (ih (notImmediate trivial) rfl) (fun scan => spreadValue scan plain regular)
-  | written _ plain field ih =>
+  | written _ plain field ih | computed _ plain field _ ih =>
     obtain ⟨_,_,_,_,rfl,_,_,_,_,_⟩ := field
     exact descend (ih (notImmediate trivial) rfl)
       (fun scan => writtenValue scan plain (List.mem_append_right _ (.head _)) regular)
