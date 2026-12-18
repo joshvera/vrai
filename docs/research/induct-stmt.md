@@ -1343,6 +1343,13 @@ collection. `Model.countedFairness` follows the loop used by refinements.
 The control checks two numbered fairness obligations in the spec unit
 and rejects a duplicate fairness setting.
 
+`Model.refinement` checks behavior and counted fairness in the spec
+unit and qualifies the refinement map in the caller's unit. The
+registration write preserves the watched slot. `Model.suffix` composes
+properties, model or spec fairness, refinements and the final expectation.
+The control uses distinct unit prefixes and both recording modes. Its
+property expectation fails when the refinement is removed.
+
 `Intrinsic.walk` uses the actual expression trace to open the body
 two checker steps below the call. `Ready.stamp` and `Ready.expected`
 preserve source support through the final type and conversion writes.

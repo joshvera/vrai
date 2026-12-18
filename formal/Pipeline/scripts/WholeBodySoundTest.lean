@@ -4076,6 +4076,36 @@ open BodyHistory.Slots in
     throw <| IO.userError s!"unexpected duplicate spec setting diagnostic: {diag.msg}"
   IO.println "Checked registered spec selection and counted fairness in the spec unit"
 
+  let calls := (calls.insert "top::start" (.action [] .bool)).insert "top::step" (.action [.bool] .bool)
+  let modelEntries : List _root_.Surface.ModelEntry :=
+    [.set ⟨"init",5700,5704⟩ (name "start" ⟨5707,5712⟩) ⟨5700,5713⟩,
+     .set ⟨"next",5714,5718⟩ (name "step" ⟨5721,5725⟩) ⟨5714,5726⟩,
+     .set ⟨"expect",5730,5736⟩ (name "property" ⟨5739,5747⟩) ⟨5730,5748⟩]
+  let runModel := fun refs record =>
+    (Check.lowerModel false).run { seed with
+      units := #[default,{ (default : Check.SrcUnit) with pre := "top::" }]
+      model := { seed.model with entries := modelEntries ++ [.refines refs ⟨5632,5653⟩] }
+      record
+      callables := calls.insert "view" (.fn [.bool] .bool)
+      specs := seed.specs.insert "Top" (spec,1) }
+  for record in [true,false] do
+    let .ok (out,post) := runModel [r] record
+      | throw <| IO.userError "refinement failed before the property expectation"
+    unless post.expect == "property" && out.properties == props && out.stepProperties == [label] &&
+        post.cur == 0 && post.refined.size == (if record then 1 else 0) do
+      throw <| IO.userError "registration changed the caller or lost the refinement properties"
+    if record then
+      let some saved := post.refined[0]? | throw <| IO.userError "missing refinement"
+      unless saved.unit == 1 && saved.init == "top::start" && saved.next == "top::step" &&
+          saved.map == "view" && saved.state == .bool &&
+          [5566,5616].all (fun i => post.patternRoles.get? (none,1,i,i+1) == some (.bool,.binding)) do
+        throw <| IO.userError "registered behavior, map or fairness closure checked in the wrong unit"
+  let .error missing := runModel [] true
+    | throw <| IO.userError "property expectation accepted without its refinement"
+  unless missing.msg == "the model has no properties" do
+    throw <| IO.userError s!"unexpected property expectation diagnostic: {missing.msg}"
+  IO.println "Checked refinement registration across units and expectation after the model suffix"
+
 #eval show IO Unit from do
   let s : Span := ⟨2111,2115⟩
   let p := Pattern.mk (.path ⟨[⟨"None",s⟩],s⟩) s
@@ -4703,6 +4733,12 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Model.Walk.collect,
   ``BodyStmt.Guard.Observed.Model.specSettings,
   ``BodyStmt.Guard.Observed.Model.countedFairness,
+  ``BodyStmt.Guard.Observed.Model.fairnessLoop,
+  ``BodyStmt.Guard.Observed.Model.behavior,
+  ``BodyStmt.Guard.Observed.Model.refinement,
+  ``BodyStmt.Guard.Observed.Model.refinements,
+  ``BodyStmt.Guard.Observed.Model.finish,
+  ``BodyStmt.Guard.Observed.Model.suffix,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

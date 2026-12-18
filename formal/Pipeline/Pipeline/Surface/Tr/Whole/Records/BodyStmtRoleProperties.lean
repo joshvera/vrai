@@ -67,16 +67,23 @@ theorem fairnessItems {settings : Slots.Entries}
     Good ((site c sp).home j) (((settings.lookup "fairness").map Check.listOf).getD []) :=
   Good.getD (Good.optionMap (Good.lookup src) (fun _ good => Good.listOf good)) Good.nil
 
+theorem fairnessLoop {settings : Slots.Entries} (tables : Tables (site c sp) c.st)
+    (src : Good ((site c sp).home j) settings) (ty) :
+    Walk c sp j (forIn (((settings.lookup "fairness").map Check.listOf).getD [])
+      PUnit.unit fun e _ => do
+        Check.withBody (Check.freshBody .formula) (Check.fairnessIn e ty 0)
+        pure (.yield PUnit.unit)) := by
+  apply Walk.loop
+  intro e mem _
+  apply Walk.bind (Walk.withBody (fairness tables checkDepth ty j e 0 (fairnessItems src e mem)))
+  intro _; exact Walk.ret _
+
 theorem fairnessList {settings : Slots.Entries} (tables : Tables (site c sp) c.st)
     (src : Good ((site c sp).home j) settings) (ty) :
     Walk c sp j (do
       for e in ((settings.lookup "fairness").map Check.listOf).getD [] do
         Check.withBody (Check.freshBody .formula) (Check.fairnessIn e ty 0)) := by
-  apply Walk.bind
-  · apply Walk.loop
-    intro e mem _
-    apply Walk.bind (Walk.withBody (fairness tables checkDepth ty j e 0 (fairnessItems src e mem)))
-    intro _; exact Walk.ret _
+  apply Walk.bind (fairnessLoop tables src ty)
   intro _; exact Walk.ret _
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed.Model
