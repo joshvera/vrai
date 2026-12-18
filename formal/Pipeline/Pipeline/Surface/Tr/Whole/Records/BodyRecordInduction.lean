@@ -20,7 +20,7 @@ variable {st b mid after : St} {rs : BodyLimits.RequestRoots st} {Γ : TyEnv}
 their own obligation, and guarded matches fail the scan outright. -/
 def OtherValue (b : St) (c : Cx) : ExprKind → Prop
   | .path p => ¬ LocalPath b p ∧ PendingPath c p
-  | .genericPath .. => False
+  | .genericPath .. | .struct .. => False
   | .bool .. | .selfValue | .field .. | .component .. | .tuple .. | .match_ .. | .guardedMatch .. => False
   | _ => True
 
@@ -69,6 +69,47 @@ theorem closeFirstEntry
     obtain ⟨i,r,u,v,z,eq,sub⟩ := here.firstEntry plain first.1 layout (by omega) scan
     exact smaller (by omega) sub (by omega) scan
 
+/-- Separate ordinary rows from shorthand and named payloads.
+The latter branches retain the actual constructor choice and the
+exact state after the last checker write. -/
+structure StructInputs (d depth n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty)
+    (b : St) (p : _root_.Surface.Path) (args : List TypeExpr) (gs : Entries)
+    (base : Option SExpr) (s : Span) (w : Option Check.Ty) (raw : V) (mid : St) : Prop where
+  record : ∀ {a id fs m}, raw = {ty := .def_ id} → RowStart d p args b a →
+    a.types[id]!.kind = .struct fs → RowChecks d fs a gs m → RowFinish d id fs gs m base mid →
+    (gs.map (·.1.text)).Nodup → a.body = b.body → a.within = b.within →
+    (AllExplicit gs →
+      RemainingRow d (depth-1) (n-2) id Φ Γ c τ b a m mid p args fs gs base) ∧
+    (¬AllExplicit gs → BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ)
+  variant : ∀ {a t i u cs m}, base = none → raw = {ty := t} → RowStart d p args b a →
+    (Check.resolveCtorAt d p w).run a = .ok (some (t,i),u) →
+    (Check.variantCtors t).run u = .ok (cs,u) → RowChecks d (cs.getD [])[i]!.fields u gs m →
+    CompleteRow (cs.getD [])[i]!.fields gs → (gs.map (·.1.text)).Nodup →
+    (Check.noteRes p.span (.ctor t i)).run m = .ok ((),mid) →
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ
+
+theorem scannedStruct
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s)))
+    (smaller : SmallerValues rs Φ Γ c (d+1))
+    (inputs : StructInputs d depth n Φ Γ c τ b p args gs base s w raw mid) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ := by
+  have run := here.body
+  rw [Check.exprBodyAt.eq_def] at run
+  dsimp only [Expr.k] at run
+  obtain ⟨construction,unique⟩ := structChecks run
+  cases construction with
+  | record start decl rows finish =>
+    obtain ⟨fields,short⟩ := inputs.record rfl start decl rows finish unique start.scope.1 start.scope.2
+    by_cases explicit : AllExplicit gs
+    · refine scannedExplicit here selected plain scan rfl start decl rows finish explicit ?_
+      exact fun _ _ => closeFirstEntry here plain fits smaller (fields explicit)
+    exact short explicit
+  | variant start ctor ctors rows complete note =>
+    exact inputs.variant rfl rfl start ctor ctors rows complete unique note
+
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) :
@@ -81,6 +122,11 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) (Γ : TyEnv
     Visit rs (d+1) b e w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value e) → c.wantAtRec c.unit e.sp = none →
     OtherValue b c e.k → SmallerValues rs Φ Γ c d → BodyExpr.Ready n Φ Γ c e τ
+  rows : ∀ {d b p args gs base s w r m v z f τ depth n},
+    Visit rs (d+2) b (.mk (.struct p args gs base) s) w r m v z f Γ c τ → n ≤ f →
+    Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s)) →
+    c.wantAtRec c.unit s = none → SmallerValues rs Φ Γ c (d+1) →
+    StructInputs d depth n Φ Γ c τ b p args gs base s w r m
   derived : ∀ {d b e field s w r m v z f τ depth n id key σ},
     Visit rs (d+1) b (.mk (.field e field) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.field e field) s)) → c.wantAtRec c.unit s = none →
@@ -122,6 +168,15 @@ theorem ScanCases.translate (laws : ScanCases rs Φ Γ c)
   case path =>
     exact scannedPath selected visit test plain fun unseen reads =>
       laws.other visit room test plain ⟨unseen,reads⟩ go
+  case struct =>
+    cases j with
+    | zero =>
+      rw [Check.exprBodyAt.eq_def] at checked
+      dsimp only [Expr.k] at checked
+      rw [Check.structExprAt] at checked
+      contradiction
+    | succ d =>
+      exact scannedStruct visit selected plain room test go (laws.rows visit room test plain go)
   case field =>
     refine scannedField selected visit room test plain ?_ ?_
     · intro run

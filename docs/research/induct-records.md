@@ -1065,6 +1065,24 @@ expression in its sole range field. Both endpoints are retained.
 The only child proof supplied is the smaller induction hypothesis.
 The audit covers 268 results.
 
+## Checkpoint 45
+
+`ScanCases.translate` now excludes struct syntax from `OtherValue`
+and uses `scannedStruct`. At the recorded visit, `structChecks`
+selects the record or named constructor branch and recovers source
+name uniqueness. The explicit record case uses the checked row
+proofs and the first-field induction. A control rules out the
+constructor branch on an update and uses only the base child for
+an empty override list. The audit covers 269 results in 43 modules.
+
+This remains a conditional induction. The lane-local `StructInputs`
+still requires translation for rows containing shorthand and for
+named variants. The explicit branch requires later and generic
+children, spread translations and overrides, immediate bitvectors,
+and nested Nat conversions without a recording, except where the
+Boolean proof applies. None of these obligations is a new selection
+premise or a change to the shared judgments.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

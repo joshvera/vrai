@@ -725,6 +725,37 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   apply missing
   exact ⟨⟨rfl,_,[],id,name,_,rfl,record,.inl ⟨_,path,self,owner⟩,by simp⟩,by rw [regular]; rfl⟩
 
+-- The general struct case can never send an update to a variant
+-- obligation. With an empty row only the smaller base term remains.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
+    {d depth n fuel : Nat} {raw result : Check.V} {p args s w e}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+2) b (.mk (.struct p args [] (some e)) s)
+      w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+      (.value (.mk (.struct p args [] (some e)) s)))
+    (smaller : SmallerValues rs Φ Γ c (d+1))
+    (child : ∀ {a : Check.St} {id v}, a.body = b.body → a.within = b.within →
+      (Check.exprAt d e (some (.def_ id))).run a = .ok (v,mid) →
+      BodyLimits.AtTypeScan (depth-1) (BodyStmt.scanCx c) (n-2+1) e →
+      ∃ term, trAt (n-2+1) Φ Γ c τ e = .ok term) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args [] (some e)) s) τ := by
+  refine scannedStruct here selected plain fits scan smaller ⟨?_,?_⟩
+  · intro a id fs m _ _ _ rows _ _ body within
+    cases rows
+    refine ⟨?_,fun bad => False.elim (bad (by simp [AllExplicit]))⟩
+    intro _ v check passed
+    obtain ⟨term,base⟩ := child body within check passed
+    refine ⟨term,base,?_,?_⟩
+    all_goals
+      intro _ f g x expr σ site
+      have hit := site.found
+      contradiction
+  · intro a t i u cs m impossible
+    contradiction
+
 -- Every nonfinal element of this tuple must leave a frame for the
 -- next one. The scan supplies the budget after each earlier element.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -1286,6 +1317,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ExplicitSite.boolean, ``ExplicitSite.sameDeclaration, ``closeExplicit, ``BooleanFields.explicit, ``BooleanFields.children,
     ``RecordScan.explicitRow, ``scannedExplicit,
     ``Visit.firstEntry, ``closeFirstEntry,
+    ``scannedStruct,
     ``instGenericScope, ``RowStart.scope, ``Construction.scope,
     ``suffixInterval, ``Visit.during, ``Visit.survives,
     ``DerivedRun.committed, ``DerivedRun.read, ``DerivedRead.present,
