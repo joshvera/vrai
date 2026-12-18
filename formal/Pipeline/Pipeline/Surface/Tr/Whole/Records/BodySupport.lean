@@ -41,7 +41,7 @@ structure FocusFor (ρ : SlotRole) where
 
 def role (names : Bool) : Role := if names then .resolution else .expression
 abbrev FocusAt (names : Bool) := FocusFor (role names)
-abbrev Focus := FocusAt false
+abbrev Focus := FocusFor (role false)
 
 variable {ρ : SlotRole}
 
@@ -54,6 +54,12 @@ def FocusFor.named (k : FocusFor ρ) (sp : Span) : Prop :=
 
 def FocusFor.marked (k : FocusFor ρ) (sp : Span) : Prop :=
   if ρ = .pattern then k.live → sp ≠ k.key.span else True
+
+-- Keep the qualified rewrite names used by the recording and
+-- quantifier proofs while sharing a single definition for all roles.
+namespace FocusAt
+export FocusFor (live)
+end FocusAt
 
 class Support (α : Type) where
   holds : {ρ : SlotRole} → FocusFor ρ → α → Prop
