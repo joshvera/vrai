@@ -2448,6 +2448,27 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     (.map [(.int 0,.map []),(.int 128,.map [(.int 0,.bool true),(.int 1,.bool false)])])
     16 (start := back)
   IO.println "Checked nested map constants under two duplicate-key guards"
+  -- Projecting the tuple checks the base without a type hint. The
+  -- same unsuffixed limits used in bytePair now have Int layout.
+  let pairAtZero : SExpr := .mk (.component nested 0 ⟨1950,1951⟩) ⟨1863,1951⟩
+  let component := fun i => _root_.Surface.Expr.mk (.component pairAtZero i ⟨1952,1953⟩) ⟨1863,1953⟩
+  for (i,answer) in [(0,127),(1,(-128 : Int))] do
+    let value := component i
+    let setup := { table with
+      consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+      constTys := table.constTys.insert "N" .int
+      body := Check.freshBody (.const false), inMono := false, within := none }
+    let .ok (_,assigned) := (Check.exprAt 32 value (some .int)).run setup
+      | throw <| IO.userError "nested tuple projection failed to check"
+    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+    let cx := Cx.forCall back 0 "test" "test"
+    unless cx.tyAtRec 0 pairAtZero.sp == some (.tuple [.int,.int]) &&
+        cx.tyAtRec 0 magnitude.sp == some .int do
+      throw <| IO.userError "nested projection inherited the byte hint of a separate assignment"
+    checkTyped (matched nameN) none (.int answer) 18 (start := back)
+  let .error _ := (Check.exprAt 32 (component 2) (some .int)).run table
+    | throw <| IO.userError "projected past the end of the inner pair"
+  IO.println "Checked both equal-layout tuple projections in a constant and rejected the missing component"
   let .ok (_,post) := (Check.exprAt 32 (matched keyExpr) none).run warm
     | throw <| IO.userError "constant scrutinee failed to check"
   let cx := Cx.forCall post 0 "test" "test"
@@ -5552,7 +5573,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.AtomRows.defined,
   ``BodyStmt.AtomRows.headers,
   ``BodyStmt.AtomRows.layout,
-  ``BodyStmt.Paths.DefinitionSites.unary,
+  ``BodyStmt.Paths.DefinitionSites.single,
   ``BodyStmt.Paths.ScalarDefinition.term,
   ``BodyStmt.minusOperandRun,
   ``BodyStmt.computedMinus,
@@ -5571,6 +5592,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.DefinitionSites.mapEntry,
   ``BodyStmt.assembleRows,
   ``BodyStmt.Paths.mapReady,
+  ``BodyStmt.checkedComponent,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

@@ -1507,9 +1507,9 @@ assignment check. `DirectDefinition.term` handles ordinary scalar reads
 with or without a conversion marker.
 
 `ScalarDefinition.term` handles checked chains of unary operators
-over Boolean, integer and suffixed bit-vector literals. This leaves
-a single syntax exclusion in `DefinitionWork`. `DefinitionSites.unary`
-carries each checked operand's recording through its parent. For
+over Boolean, integer and suffixed bit-vector literals.
+`DefinitionSites.single` carries each checked operand's recording
+through a unary operator or tuple projection. For
 logical negation the scanner rules out the bit-vector case and pays
 for the operand's expected type.
 The match controls return false for `!true` at eight fuel and true
@@ -1606,6 +1606,13 @@ lexical frame at each row position. For constants, `mapReady` uses
 environments. The source fuel is shared within the row. A map of
 maps with a computed second key at each level puts the inner value
 under two guard bindings. Its match control needs sixteen fuel.
+
+`checkedComponent` translates a projection from the recorded tuple
+layout and the index selected by the checker. It applies both to a
+let initializer and to a constant definition. The base checks without
+a type hint. In the nested tuple control, the pair `(127, -128)` now
+has two Int components. Projecting each at eighteen fuel returns its
+own value. The checker rejects index two.
 
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `emptyReady`

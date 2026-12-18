@@ -2,6 +2,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyStmtPaths
 import Pipeline.Surface.Tr.Whole.Records.BodyConstantSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun
 import Pipeline.Surface.Tr.Whole.Records.BodyCollectionSlots
+import Pipeline.Surface.Tr.Whole.Records.BodySingleSlots
 
 /-! F0019, #440. Transfer the committed constant assignment's
 recordings to its checked operands. -/
@@ -65,18 +66,19 @@ theorem DefinitionSites.root {z v w outer} (sites : DefinitionSites q b z e)
     Option.bind_eq_some_iff.mpr ⟨src,read,(BodyExpr.compatibleLayout ok).trans layout⟩
   exact ⟨src,read,ok,numeric,target site numeric⟩
 
-/-- Unary checks do not record another child after the operand.
+/-- A unary operator or tuple projection checks a single operand.
 Keep the whole descendant interval, including conversions below it. -/
-theorem DefinitionSites.unary {z mid raw v w op x}
-    (sites : DefinitionSites c b z (.mk (.unary op x) s))
-    (run : (Check.exprAt (d+2) (.mk (.unary op x) s) w).run b = .ok (v,z))
-    (body : (Check.exprBodyAt d (.mk (.unary op x) s) w).run b = .ok (raw,mid)) :
+theorem DefinitionSites.single {z mid raw v w kind x} (form : BodyLayout.Operand.Single kind x)
+    (sites : DefinitionSites c b z (.mk kind s))
+    (run : (Check.exprAt (d+2) (.mk kind s) w).run b = .ok (v,z))
+    (body : (Check.exprBodyAt d (.mk kind s) w).run b = .ok (raw,mid)) :
     DefinitionSites c b mid x := by
   intro y u child
   apply sites
-  exact RhsSlots.insideFirst (rest := fun _ => pure ()) run body
-    (fun _ => by rw [bind_pure,BodyLimits.Occurrence.visit.eq_def]; rfl)
-    (fun _ => BodyHistory.Slots.growsPure) (.refl _) (fun _ => id) child
+  obtain ⟨cost,room,proper⟩ := form.enclose (sp := s) (y := y) child.cost
+  refine BodyLayout.Operand.wrap ⟨_,.inl run⟩ body ⟨child.later,cost,?_⟩ proper
+  intro mode n k h active whole
+  exact child.protect h active (room n whole)
 
 open BodyLayout Operand in
 /-- Keep each actual operand interval, with the preceding and following

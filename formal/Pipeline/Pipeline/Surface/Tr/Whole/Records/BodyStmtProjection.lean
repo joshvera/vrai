@@ -31,6 +31,39 @@ theorem expectedSite {q : ScanCx} {i : Nat} (ok : expected i q n x = .ok ()) :
       | zero => contradiction
       | succ => exact (valueSite ok).1
 
+/-- Projection needs the base's exact tuple type, including the
+component index. It never inspects the caller's lexical scope. -/
+theorem checkedComponent {base cs t}
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (child : (Check.exprAt d x none).run b = .ok (base,z))
+    (ty : base.ty = .tuple cs) (item : cs[j]? = some t)
+    (active : b.record = true) (slot : TypeWrite.Survives c z x.sp)
+    (site : BodyLimits.site (scanCx c) x.sp = .ok ())
+    (layout : lay c.st layDepth t = some σ)
+    (term : ∀ {ρ}, lay c.st layDepth base.ty = some ρ →
+      ∃ a, trAt n .empty Γ { c with met := mark } ρ x = .ok a) :
+    ∃ r, tr (n+1) .empty Γ { c with met := mark } (.mk (.component x j js) s) = .ok ⟨σ,r⟩ := by
+  let a := { c with met := mark }
+  obtain ⟨_,read,_,exactType⟩ := TypeWrite.agreement child active slot
+  rw [exactType rfl,ty] at read
+  obtain ⟨ρ,baseLayout⟩ := BodyExpr.siteLayout (c := scanCx c) site read
+  change lay a.st layDepth (.tuple cs) = some ρ at baseLayout
+  obtain ⟨ts,τ,rfl,mapped,atIndex,field⟩ := BodyExpr.projectionLayout (c := a) baseLayout item
+  cases Option.some.inj (field.symm.trans layout)
+  obtain ⟨u,term⟩ := term (ty.symm ▸ baseLayout)
+  change trAt _ .empty Γ a (Front.tupTy ts) x = .ok u at term
+  change a.tyAtRec a.unit x.sp = some (.tuple cs) at read
+  change ∃ r, tr _ .empty Γ a _ = .ok ⟨_,r⟩
+  have bypass : a.wantAtRec a.unit s = none ∨
+      ∃ dst, a.wantAtRec a.unit s = some dst ∧ (a.met != some (a.unit,s.lo,s.hi)) = false :=
+    skipMeeting skip
+  rcases bypass with eq | ⟨_,eq,off⟩
+  · exact BodyExpr.componentValue eq read mapped atIndex term
+  · rw [tr,eq]
+    simp only [off,Bool.false_eq_true,↓reduceIte,Cx.checkTy,read,Bind.bind,Except.bind,
+      Pure.pure,Except.pure,mapped,term]
+    exact BodyExpr.fieldAt atIndex u
+
 theorem rhsComponent (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.component x j js) s) w).run b = .ok (v,z))
@@ -55,30 +88,14 @@ theorem rhsComponent (fresh : c.met = none)
     obtain ⟨base,cs,child,ty,item⟩ := BodyExpr.componentRun body
     have slot := slots.onlyChild trivial run body
       (fun _ => by rw [BodyLimits.Occurrence.visit.eq_def]; rfl) (.here child)
-    obtain ⟨_,read,_,exactType⟩ := TypeWrite.agreement child frame.recording slot
-    rw [exactType rfl,ty] at read
     have site := expectedSite checked
     rw [scanner] at site
-    obtain ⟨ρ,baseLayout⟩ := BodyExpr.siteLayout (c := scanCx { a with met := none }) site read
-    change lay a.st layDepth (.tuple cs) = some ρ at baseLayout
-    obtain ⟨ts,τ,rfl,mapped,atIndex,field⟩ :=
-      BodyExpr.projectionLayout (c := a) baseLayout item
+    change BodyLimits.site (scanCx { c with met := none }) x.sp = .ok () at site
+    rw [← fresh] at site
     rw [← frame.finalState] at intrinsic
-    cases Option.some.inj (field.symm.trans intrinsic)
-    obtain ⟨t,term⟩ := children caller child scanner checked (ty.symm ▸ baseLayout)
-    change trAt _ .empty Γ a (Front.tupTy ts) x = .ok t at term
-    change a.tyAtRec a.unit x.sp = some (.tuple cs) at read
-    change ∃ u, tr _ .empty Γ a _ = .ok ⟨_,u⟩
     rw [show n - charge c s = (n - charge c s - 1)+1 by omega]
-    have bypass : a.wantAtRec a.unit s = none ∨
-        ∃ dst, a.wantAtRec a.unit s = some dst ∧ (a.met != some (a.unit,s.lo,s.hi)) = false :=
-      skipMeeting skip
-    rcases bypass with eq | ⟨_,eq,off⟩
-    · exact BodyExpr.componentValue eq read mapped atIndex term
-    · rw [tr,eq]
-      simp only [off,Bool.false_eq_true,↓reduceIte,Cx.checkTy,read,Bind.bind,Except.bind,
-        Pure.pure,Except.pure,mapped,term]
-      exact BodyExpr.fieldAt atIndex t
+    exact checkedComponent skip child ty item frame.recording slot site intrinsic
+      (fun baseLayout => children caller child scanner checked baseLayout)
 
 /-- The base is translated directly. The domain determines the key
 check, and that check starts in the state returned by the base. -/

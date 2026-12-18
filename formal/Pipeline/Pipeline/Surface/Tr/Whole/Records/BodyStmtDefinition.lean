@@ -316,7 +316,7 @@ theorem ScalarDefinition.term {z v w outer} (form : ScalarDefinition e)
         exact (DirectDefinition.minusSuffix numeric).term run active slots ok same read pass target
       have unsuffixed := not_exists.mp fixed
       obtain rfl := minusOperandRun ordinary body child
-      have sub : DefinitionSites q b u x := DefinitionSites.unary sites run body
+      have sub : DefinitionSites q b u x := DefinitionSites.single .unary sites run body
       have regular : BodyLimits.Failure.immediate q (.mk (.unary .neg x) pos) = false := by
         obtain ⟨k,p⟩ := x
         simp only [BodyLimits.Failure.immediate,Expr.k]
@@ -364,7 +364,7 @@ theorem ScalarDefinition.term {z v w outer} (form : ScalarDefinition e)
       | succ i =>
         obtain ⟨arg,u,child,kind⟩ := BodyExpr.notRun body
         obtain rfl := notOperandRun body child
-        have sub : DefinitionSites q b u x := DefinitionSites.unary sites run body
+        have sub : DefinitionSites q b u x := DefinitionSites.single .unary sites run body
         rcases kind with bits | ⟨input,result⟩
         · obtain ⟨_,slot,_,eq⟩ := TypeWrite.agreement child active (sub (.here child)).1
           rw [eq rfl] at slot
@@ -724,6 +724,7 @@ inductive ProductDefinition : SExpr → Prop where
       ProductDefinition (.mk (.range lo hi closed) pos)
   | tuple {xs pos} : (∀ x ∈ xs, ProductDefinition x) →
       ProductDefinition (.mk (.tuple xs) pos)
+  | component {x j js pos} : ProductDefinition x → ProductDefinition (.mk (.component x j js) pos)
   | map {xs pos} : (∀ y ∈ BodyLayout.Operand.entries xs, ProductDefinition y) →
       ProductDefinition (.mk (.map xs) pos)
   | values {seq x xs pos} : (∀ y ∈ x::xs, ProductDefinition y) →
@@ -749,7 +750,7 @@ private theorem ProductDefinition.atExpected {z v w outer} (form : ProductDefini
     | @values seq x xs pos items =>
       cases seq <;> simp only [listShape,↓reduceIte,Bool.false_eq_true,BodyLimits.Failure.immediate,Expr.k] <;>
         split <;> first | rfl | (rename_i bad; exact nomatch bad)
-    | tuple | interval | map =>
+    | tuple | interval | map | component =>
       simp only [BodyLimits.Failure.immediate,Expr.k]
       split <;> first | rfl | (rename_i bad; exact nomatch bad)
   rw [BodyLimits.Failure.expectedSucc,regular] at pass
@@ -770,6 +771,52 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
   | interval lower upper =>
     exact BodyExpr.readyOfValue (by simp [Expr.k])
       (intervalValue lower upper run active sites same pass layout)
+  | @component x j js pos baseForm ih =>
+    apply BodyExpr.readyOfValue (by simp [Expr.k])
+    cases depth with
+    | zero => contradiction
+    | succ depth =>
+      obtain ⟨site,paid⟩ := BodyLimits.Failure.valueSite pass
+      have seen : expected depth q (BodyLayout.valueBudget q n pos) x = .ok () :=
+        BodyLayout.ValueOperands.Edge.passes (d := depth) .projection (.one (atType := true)) pass
+      have baseSite := expectedSite seen
+      obtain ⟨_,read,_,_,target⟩ :=
+        DefinitionSites.root (c := c) sites run active same site layout
+      obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+      have body := trace.body
+      cases i with
+      | zero => rw [Check.exprBodyAt] at body; contradiction
+      | succ i =>
+        obtain ⟨base,cs,child,ty,item⟩ := BodyExpr.componentRun body
+        have sub : DefinitionSites q b mid x := DefinitionSites.single .component sites run body
+        have slot := (sub (.here child)).1
+        rw [same] at slot baseSite paid
+        change BodyLimits.Failure.charge c pos < n at paid
+        let caller := { c with met := outer }
+        refine visitedValue (c := caller) (m := c.met) same pass read target ?_
+        intro k m room _ skip
+        change n - BodyLimits.Failure.charge c pos ≤ k at room
+        rw [show k = (k-1)+1 by omega]
+        refine checkedComponent (c := caller) (mark := m) skip child ty item active slot baseSite
+          (trace.intrinsicLayout.trans layout) ?_
+        intro ρ ly
+        have cost : BodyLayout.valueBudget q n pos ≤ k-1 := by
+          unfold BodyLayout.valueBudget
+          rw [same]
+          exact Nat.sub_le_sub_right room 1
+        cases h : BodyLayout.valueBudget q n pos with
+        | zero =>
+          rw [h] at seen
+          obtain ⟨_,err⟩ := BodyLimits.Failure.expectedZero (d := depth) (c := q) (e := x)
+          rw [err] at seen
+          contradiction
+        | succ l =>
+          rw [h] at seen cost
+          have applied := ProductDefinition.atExpected (c := { c with met := m }) (Γ := Γ)
+            baseForm child active sub same seen ly
+            (fun ok => ih child active sub same ok ly)
+          obtain ⟨_,term⟩ := applied
+          exact ⟨_,Fuel.atType cost term⟩
   | @map xs pos children ih =>
     cases depth with
     | zero => contradiction
