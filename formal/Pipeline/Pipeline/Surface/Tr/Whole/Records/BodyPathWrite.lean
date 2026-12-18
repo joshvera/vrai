@@ -125,32 +125,52 @@ theorem Form.writes {kind s} (form : Form kind sp) :
 
 variable {c : BodyLimits.ScanCx} {kind : ExprKind} {s : Span}
 
-theorem Form.recorded (form : Form kind sp) (ok : ValueRecording c (.mk kind s)) :
-    ∃ a r u, a.cur = c.unit ∧ a.record = true ∧ (∀ key, r ≠ Res.fn key) ∧
-      Present c.st r ∧ (Check.noteRes sp r).run a = .ok ((),u) ∧ Pass.During u c.st ∧
-      ((a.inMono || a.synthetic) = true → a.within = some c.key) ∧
-      ((a.inMono || a.synthetic) = false →
-        c.st.monoRes.get? (c.key,c.unit,sp.lo,sp.hi) = none) := by
-  obtain ⟨_,b,w,z,⟨_,run⟩,_,_,unit,later,keep⟩ := ok.visit
+/-- A resolution write between the entry and exit of one value check.
+The name span can differ from the type slot used to recover its owner. -/
+def Note (c : BodyLimits.ScanCx) (sp : Span) (b z : Check.St) (r : Res) : Prop :=
+  ∃ a u, Progress true b a ∧ a.cur = c.unit ∧ a.record = true ∧
+    (Check.noteRes sp r).run a = .ok ((),u) ∧ Progress true u z ∧
+    ((a.inMono || a.synthetic) = true → a.within = some c.key) ∧
+    ((a.inMono || a.synthetic) = false → c.st.monoRes.get? (c.key,c.unit,sp.lo,sp.hi) = none)
+
+theorem Form.note {b z} (form : Form kind sp) (visit : ValueRun d b (.mk kind s) want z)
+    (unit : b.cur = c.unit) (later : During z c.st) (active : z.record = true)
+    (within : (z.inMono || z.synthetic) = true → z.within = some c.key)
+    (free : (z.inMono || z.synthetic) = false → NoOverlap c z) :
+    ∃ r, (∀ key, r ≠ Res.fn key) ∧ Present c.st r ∧ Note c sp b z r := by
+  obtain ⟨_,run⟩ := visit
   have written : ∃ a r u, Progress true b a ∧ (∀ key, r ≠ Res.fn key) ∧ Present a r ∧
       (Check.noteRes sp r).run a = .ok ((),u) ∧ Progress true u z ∧ owner z = owner a := by
     rcases run with full | inner
     · exact form.writes full
     · exact form.innerWrites inner
   obtain ⟨a,r,u,pre,value,defined,write,post,mode⟩ := written
-  obtain ⟨active,stable,free⟩ := keep (y := .mk kind s) (u := z)
-    (run.elim (fun h => .here h) (fun h => .intrinsic h))
   have wrote := (Pass.Safe.noteRes _ _).progress (b := true) write
-  refine ⟨a,r,u,pre.cur.trans unit,wrote.record.symm.trans (post.record.symm.trans active),value,?_,write,
-    post.during.trans later,?_,?_⟩
+  refine ⟨r,value,?_,a,u,pre,pre.cur.trans unit,wrote.record.symm.trans (post.record.symm.trans active),
+    write,post,?_,?_⟩
   · unfold Present
     rw [later.constants,post.constants,wrote.constants]
     exact defined
   · intro mono
     have h := Prod.mk.inj mode
-    exact h.1.symm.trans (stable.1 (h.2.trans mono)).1
+    exact h.1.symm.trans (within (h.2.trans mono))
   · exact atRecordedSite free write (wrote.record.symm.trans (post.record.symm.trans active))
       post.during.resolutions (Prod.mk.inj mode).2 (pre.cur.trans unit)
+
+theorem Form.recorded (form : Form kind sp) (ok : ValueRecording c (.mk kind s)) :
+    ∃ a r u, a.cur = c.unit ∧ a.record = true ∧ (∀ key, r ≠ Res.fn key) ∧
+      Present c.st r ∧ (Check.noteRes sp r).run a = .ok ((),u) ∧ Pass.During u c.st ∧
+      ((a.inMono || a.synthetic) = true → a.within = some c.key) ∧
+      ((a.inMono || a.synthetic) = false →
+        c.st.monoRes.get? (c.key,c.unit,sp.lo,sp.hi) = none) := by
+  obtain ⟨_,_,_,z,visit,_,_,unit,later,keep⟩ := ok.visit
+  have saved : Saved c z s := by
+    obtain ⟨_,run | run⟩ := visit
+    · exact keep (.here run)
+    exact keep (.intrinsic run)
+  obtain ⟨r,val,decl,a,u,_,home,on,write,post,within,free⟩ :=
+    form.note visit unit later saved.active (fun h => (saved.stable.1 h).1) saved.noShadow
+  exact ⟨a,r,u,home,on,val,decl,write,post.during.trans later,within,free⟩
 
 /-- The table selected for the write, before the scanner's fallback. -/
 theorem Form.committed (form : Form kind sp) (ok : ValueRecording c (.mk kind s)) :
@@ -209,16 +229,11 @@ theorem Form.noClash {g m n i p} (form : Form kind sp)
   cases rest
   contradiction
 
-/-- A committed path has no missing-record case. A constant lookup
-is checked before noteRes, and its assigned value survives the pass. -/
-theorem Form.remaining {g m n i p z} (form : Form kind sp) (ok : ValueRecording c (.mk kind s))
+theorem Issue.impossible {g m n z r} (bad : Issue c n s sp z .missingRecord)
     (hc : Check.checkModel g m true = .ok c.st)
-    (failed : visit (i+1) c n (.value (.mk kind s)) = .error p)
-    (missing : p.kind = .missingRecord)
-    (bad : Issue c (valueBudget c n s) s sp z .missingRecord) :
+    (value : ∀ key, r ≠ Res.fn key) (defined : Present c.st r)
+    (read : BodyLimits.resolved c sp = some r) (typed : ∃ t, BodyLimits.typed c s = some t) :
     False := by
-  obtain ⟨a,r,value,defined,w,free⟩ := form.committed ok
-  have read := selected w free (form.noClash hc failed missing)
   have constant : ∀ k, BodyLimits.resolved c sp = some (.const k) →
       ∃ row x, c.st.consts.get? k = some row ∧ row.value = some x :=
     fun k eq => ConstantRows.value hc (defined k (Option.some.inj (read.symm.trans eq)))
@@ -233,10 +248,21 @@ theorem Form.remaining {g m n i p z} (form : Form kind sp) (ok : ValueRecording 
     cases Option.some.inj (row.symm.trans hit)
     exact nomatch someVal.symm.trans miss
   | untyped _ miss =>
-    obtain ⟨_,ty⟩ := ok.checkedValue.recorded
-    change BodyLimits.typed c s = _ at ty
+    obtain ⟨_,ty⟩ := typed
     rw [miss] at ty
     contradiction
+
+/-- A committed path has no missing-record case. A constant lookup
+is checked before noteRes, and its assigned value survives the pass. -/
+theorem Form.remaining {g m n i p z} (form : Form kind sp) (ok : ValueRecording c (.mk kind s))
+    (hc : Check.checkModel g m true = .ok c.st)
+    (failed : visit (i+1) c n (.value (.mk kind s)) = .error p)
+    (missing : p.kind = .missingRecord)
+    (bad : Issue c (valueBudget c n s) s sp z .missingRecord) :
+    False := by
+  obtain ⟨a,r,value,defined,w,free⟩ := form.committed ok
+  have read := selected w free (form.noClash hc failed missing)
+  exact bad.impossible hc value defined read ok.checkedValue.recorded
 
 end PathVisit
 
