@@ -189,6 +189,7 @@ theorem rhsRaw (tags : MatchRhs.Tags.Valid c.st) (space : EntrySpace c)
     (read : BodyExpr.NumericRead c e.sp σ)
     (tables : RhsTables c b z) (indices : RhsIndices b w) (slots : RhsSlots c b z e)
     (sites : Braces.Sites c d b e w z)
+    (published : BodyRecords.PublishedRows c.st.types)
     (marker : Braces.Unmarked c mark d b e w v z)
     (work : RhsRaw (n - charge c e.sp) Γ c mark d b e w σ) :
     ∃ t, tr (n - charge c e.sp) .empty Γ { c with met := mark } e = .ok ⟨σ,t⟩ := by
@@ -210,7 +211,7 @@ theorem rhsRaw (tags : MatchRhs.Tags.Valid c.st) (space : EntrySpace c)
   · rename_i p args gs x h
     change k = .struct p args gs (some x) at h
     subst k
-    exact Braces.rhsSpread marker run frame tables sites seen layout work
+    exact Braces.rhsSpread published marker run frame tables sites seen layout work
   · rename_i xs h
     change k = .tuple xs at h
     subst k

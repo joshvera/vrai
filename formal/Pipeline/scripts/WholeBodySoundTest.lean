@@ -1479,6 +1479,29 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
   let overrideFlag := inheritBox [(⟨"flag",2235,2239⟩,some (.mk (.bool false) ⟨2240,2245⟩))]
   checkTyped overrideFlag none (.pair (.int 7) (.bool false)) (start := start)
   IO.println "Checked fully inherited and Boolean override rows at nominal type"
+  let .ok (_,shortBox) := (Check.bind "n" .int).run localBox
+    | throw <| IO.userError "could not bind shorthand n"
+  for (x,flag) in [(read "b" ⟨2270,2271⟩,false),(box,true)] do
+    let e : SExpr := .mk (.struct (name "Box" ⟨2260,2263⟩) []
+      [(⟨"n",2265,2266⟩,none)] (some x)) ⟨2260,2272⟩
+    let .ok (_,post) := (Check.exprAt 32 e none).run shortBox
+      | throw <| IO.userError "spread with shorthand did not check"
+    let cx := ((Cx.forCall post 0 "test" "test").bind "b").bind "n"
+    let some (.local_ "n") := cx.resAtRec 0 ⟨2265,2266⟩
+      | throw <| IO.userError "shorthand lost its resolution"
+    let .ok () := BodyLimits.Failure.visit 1000
+        ⟨BodyStmt.scanCx cx,Thunk.mk fun _ => some shortBox⟩ 16 (.value e)
+      | throw <| IO.userError "spread with shorthand did not scan"
+    let env : TypedTLA.TyEnv := fun _ => none
+    let types := (env.extend (cx.name "b") (Front.tupTy [.int,.bool])).extend (cx.name "n") .int
+    let .ok t := tr 16 .empty types cx e
+      | throw <| IO.userError "spread with shorthand failed to translate"
+    let val := fun y => if y == cx.name "b" then some (TypedTLA.Val.pair (.int 0) (.bool false))
+      else if y == cx.name "n" then some (.int 53) else none
+    let .ok (.pair (.int 53) (.bool got)) := TypedTLA.evalM elabCfg .empty val t.tm.e
+      | throw <| IO.userError "spread shadowed a local shorthand"
+    unless got == flag do throw <| IO.userError "shorthand changed the inherited field"
+  IO.println "Checked local shorthand under direct and computed struct spreads"
   let swap := _root_.Surface.Pattern.mk (.named ctorPath
     [(⟨"p",1803,1804⟩,none),(⟨"flag",1806,1810⟩,none)] false) ⟨1800,1811⟩
   let rows := [_root_.Surface.Arm.mk swap (read "p" ⟨1816,1817⟩) ⟨1800,1817⟩]

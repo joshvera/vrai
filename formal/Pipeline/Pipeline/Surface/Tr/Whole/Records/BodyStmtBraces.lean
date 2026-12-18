@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtSpread
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordExplicit
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordShortSlot
 
 /-! F0019, #440. A brace initializer spends an expression step and
 a field-list step, including when the field list is empty. -/
@@ -135,36 +135,28 @@ open BodyRecords (CheckedSpread)
 
 variable {st b z : St} {v : V} {w : Option Check.Ty} {d : Nat} {x : SExpr}
 
-open BodyRecords (RowChecks RecordScan AllExplicit FieldValues)
+open BodyRecords (RowChecks RecordScan AllExplicit FieldValues BooleanFields ShortSources)
 
-open scoped Classical in
-/-- A spread with no overrides needs no field hypotheses. With explicit
-overrides the records induction supplies every inherited projection. -/
+/-- The checker publishes distinct field names even when the owner was
+specialized. With only Boolean overrides no recursive field proof remains. -/
 def Overrides (Γ : TyEnv) (c : Cx) (k i : Nat) (a m : St) (fs : List Check.Field)
-    (ts : List Ty) (gs : Entries) (term : Tm .empty Γ (Front.tupTy ts)) : Prop :=
-  if AllExplicit gs then gs ≠ [] → FieldValues i 999 k .empty Γ c a m fs gs
-  else Written Γ c (k+1) fs ts gs (some term)
+    (gs : Entries) : Prop :=
+  ¬ BooleanFields c gs → FieldValues i 999 k .empty Γ c a m fs gs
 
 theorem overrides {a m mid : St} {y : V} {term : Tm .empty Γ (Front.tupTy ts)}
     (scan : RecordScan 999 k c fs gs (some x))
     (mapped : fs.mapM (c.lay ·.ty) = .ok ts)
     (rows : RowChecks d fs a gs m)
     (child : (Check.exprAt d x (some (.def_ id))).run m = .ok (y,mid))
-    (work : Overrides Γ c k d a m fs ts gs term) :
+    (scope : BodyEntry.Scope b Γ c) (names : (fs.map (·.name)).Nodup)
+    (shorts : ShortSources b c fs gs)
+    (work : Overrides Γ c k d a m fs gs) :
     Written Γ c (k+1) fs ts gs (some term) := by
-  unfold Overrides at work
-  split at work
-  · rename_i explicit
-    have values : FieldValues d 999 k .empty Γ c a m fs gs := by
-      by_cases empty : gs = []
-      · subst gs
-        intro site
-        exact (List.not_mem_nil (List.mem_of_find?_eq_some site.found)).elim
-      · exact work empty
-    have kids := scan.explicitFields rows (.update child) explicit (BodyRecords.closeExplicit values)
-    obtain ⟨_,row⟩ := BodyExpr.orderedFields (base := some term) (j := 0) mapped rfl kids
-    exact ⟨_,Families.Records.fields row,row.types⟩
-  · exact work
+  have values : FieldValues d 999 k .empty Γ c a m fs gs := by
+    by_cases bools : BooleanFields c gs
+    · exact bools.children names
+    · exact work bools
+  exact scan.orderedRow mapped scope rows (.update child) rfl values names shorts
 
 /-- Both rows start from the original checker scope. The base expression
 itself runs later, after all the written entries. -/
@@ -172,17 +164,19 @@ def SpreadInputs (Γ : TyEnv) (c : Cx) (k d : Nat) (b : St) (p : _root_.Surface.
     (args : List _root_.Surface.TypeExpr) (gs : Entries) (x : SExpr) (s : Span) (w : Option Check.Ty)
     (σ : Ty) : Prop :=
   ∀ {a m id name fs ts}, CheckedSpread d b p args gs s w m x id →
-    RowChecks d fs a gs m → c.st.types[id]? = some ⟨name,.struct fs⟩ → σ = Front.tupTy ts →
+    BodyRecords.RowStart d p args b a → a.types[id]!.kind = .struct fs →
+    RowChecks d fs a gs m → RecordScan 999 k c fs gs (some x) →
+    c.st.types[id]? = some ⟨name,.struct fs⟩ → σ = Front.tupTy ts →
     fs.mapM (c.lay ·.ty) = .ok ts →
-    BaseChild Γ c k d m x id ∧
+    BaseChild Γ c k d m x id ∧ (¬ AllExplicit gs → ShortSources b c fs gs) ∧
     ∀ t, trAt (k+1) .empty Γ c (Front.tupTy ts) x = .ok t →
-      ((∃ v, t.e = .var v) → BodyExpr.Frame c.st b Γ c → Overrides Γ c k d a m fs ts gs t) ∧
+      ((∃ v, t.e = .var v) → BodyExpr.Frame c.st b Γ c → Overrides Γ c k d a m fs gs) ∧
       ((∀ v, t.e ≠ .var v) →
         BodyExpr.Frame c.st b (Γ.extend (c.temp "base") (Front.tupTy ts)) c.deeper →
-        ∀ bv, varAt (c.temp "base") (Front.tupTy ts) = .ok bv →
-        Overrides (Γ.extend (c.temp "base") (Front.tupTy ts)) c.deeper k d a m fs ts gs bv)
+        Overrides (Γ.extend (c.temp "base") (Front.tupTy ts)) c.deeper k d a m fs gs)
 
 theorem rhsSpread {mark}
+    (published : BodyRecords.PublishedRows c.st.types)
     (marker : Unmarked c mark d b (.mk (.struct p args gs (some x)) s) w v z)
     (run : (Check.exprAt d (.mk (.struct p args gs (some x)) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b z)
@@ -232,15 +226,23 @@ theorem rhsSpread {mark}
           have typed : Families.Records.Layout c s id name fs ts :=
             ⟨plain,found,mappedTy,kept,mapped⟩
           obtain ⟨k,rfl,scan⟩ := BodyRecords.structBudget typed seen
-          obtain ⟨base,fields⟩ := work last rows kept rfl mapped
+          obtain ⟨base,sources,fields⟩ := work last start decl rows scan kept rfl mapped
+          have names := (published.record kept).names
+          have shorts : ShortSources b c fs gs := by
+            by_cases explicit : AllExplicit gs
+            · intro _ found
+              exact (explicit _ (List.mem_of_find?_eq_some found)).elim
+            · exact sources explicit
           have checked := caller.transport (BodyExpr.recordPreserves body ⟨y,child⟩)
           obtain ⟨t,term⟩ := baseTerm (k := k) checked child baseSlot (scan.2 _ rfl) intrinsic base
           obtain ⟨direct,bound⟩ := fields t term
           refine update (c := c) (.inl plain) found mappedTy kept mapped ⟨t,term,?_,?_⟩
-          · exact fun var => overrides scan mapped rows child (direct var caller)
-          · intro other bv read
-            exact overrides (c := c.deeper) scan mapped rows child
-              (bound other (sites.extend caller) bv read)
+          · exact fun var => overrides scan mapped rows child caller.scope names shorts
+              (direct var caller)
+          · intro other bv _
+            have ext := sites.extend (τ := Front.tupTy ts) caller
+            exact overrides (c := c.deeper) scan mapped rows child ext.scope names
+              (fun first hit lay => (shorts first hit lay).deeper) (bound other ext)
 
 /-- Only the selected nominal row is requested. Variant injection and
 spread evaluation are separate from direct record construction. -/

@@ -110,6 +110,9 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
       have pos := (BodyLimits.Failure.valueSite (d := 999) seen).2
       omega
     | succ => exact Braces.sites here selected start run slot
+  have published : BodyRecords.PublishedRows c.st.types := by
+    rw [frame.finalState]
+    exact BodyRecords.checkedPublications history
   have sides := Want.outside selected here start run
   have sep := Want.separated selected here start run
   have read := rhsNumericRead run frame slot layout
@@ -124,7 +127,7 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
         ↓reduceIte,Nat.sub_zero] using rhsEmpty (m := c.met) empty (.inl want) run frame slot seen layout
     have paid : n - BodyLimits.Failure.charge c e.sp = n := by simp [BodyLimits.Failure.charge,want]
     have raw := rhsRaw (mark := c.met) tags space here.matchScope fresh bounds (.inl want)
-      run frame seen layout read tables indices slots sites
+      run frame seen layout read tables indices slots sites published
       (Braces.unmarked sides sep leaf (fun _ => rfl)) (by rw [paid]; exact work leaf empty)
     rw [paid] at raw
     exact raw
@@ -147,7 +150,7 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
           rhsEmpty (m := some (c.unit,e.sp.lo,e.sp.hi)) empty (.inr rfl) run frame slot seen layout
       have paid : n - BodyLimits.Failure.charge c e.sp = n-1 := by simp [BodyLimits.Failure.charge,want]
       have raw := rhsRaw tags space here.matchScope fresh bounds (.inr rfl)
-        run frame seen layout read tables indices slots sites
+        run frame seen layout read tables indices slots sites published
         (Braces.unmarked sides sep leaf (by intro eq; rw [want] at eq; contradiction))
         (by rw [paid]; exact work target leaf empty)
       rw [paid] at raw

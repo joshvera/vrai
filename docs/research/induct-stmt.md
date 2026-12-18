@@ -749,11 +749,14 @@ Computed rows retain the source scope under a fresh temporary. The
 shared recording frame excludes earlier, nested and later destination
 writes. A nominal result also passes its own expected-type check without
 a conversion. This lets `rhsSpread` use `structBudget` at the original
-fuel. For an all-explicit row, `overrides` derives inherited projections
-and consumes the records lane's `FieldValues` only for written entries.
-The gate checks a fully inherited row and a Boolean override. Recursive
-base and field translations, shorthand rows and direct variant injection
-remain open.
+fuel. `overrides` uses `checkedPublications` for distinct declaration names
+and `RecordScan.orderedRow` for inherited, explicit and shorthand fields.
+Rows containing only unconverted Boolean overrides, including empty
+rows, need no field proof. Shorthand sources are read in the original
+scope and transported to the deeper context for computed bases. The gate
+checks a fully inherited row, a Boolean override and a local shorthand in
+both spread contexts. Recursive base and field translations, shorthand
+source agreement, direct nonempty rows and variant injection remain open.
 
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
