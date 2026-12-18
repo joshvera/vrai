@@ -54,6 +54,7 @@ def irTest : Except Int Bool → SpockIR.M SpockIR.Val
 private theorem scalar_no_recs {id cx key Δ flags ty d k e t} (num : ScalarAt id key cx Δ flags ty d k e t) :
     recsE t.e = [] := by
   induction num with
+  | negative => unfold negIntLit; split <;> rfl
   | op _ add _ _ _ _ l r =>
     cases add <;> simp [Tm.add,Tm.sub,recsE,l,r]
   | group _ _ _ ih => exact ih

@@ -1366,6 +1366,17 @@ forms of immediate literal alongside arbitrary ordinary overrides.
 It uses the smaller induction with no assumption that all written
 expressions reach the value scan.
 
+## Checkpoint 71
+
+Merged whole-bodies at `dce6cb2b` (ICR 12). The retired open
+obligation script stays deleted. The fixed-width pattern proof uses
+the upstream bounds check. For immediate fields, `DirectBits` now
+includes `FitsLiteral`. The scan's `immediateCheck` supplies both
+the operand and signed result checks at the recorded layout.
+`Visit.flatRow` derives that layout correspondence without adding
+a literal premise. Controls accept signed 8-bit −128 and rule out
+−129, and still exercise the minimum destination budget.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

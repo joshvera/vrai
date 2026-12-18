@@ -186,28 +186,58 @@ theorem ExplicitSite.immediateType (site : ExplicitSite d depth k c a m fs gs f 
   rw [sameBits (.inr coerced)] at accept
   exact ⟨_,_,sameBits (.inl accept),by rw [sameBits (.inl accept),read]⟩
 
+private theorem validImmediate (site : ExplicitSite d depth k c a m fs gs f g x e)
+    (imm : immediate c e = true) : BodyLimits.validLiteral c e.sp e.k = true := by
+  obtain ⟨sc,same,_,dest⟩ := site.passed
+  have pass := destinationExpected dest
+  cases cost : k-1 with
+  | zero =>
+    obtain ⟨_,spent⟩ := BodyLimits.Failure.expectedZero (d := depth) (c := sc) (e := e)
+    rw [cost,spent] at pass
+    contradiction
+  | succ j =>
+    have hit : immediate sc e = true := by rw [same]; exact imm
+    rw [cost,BodyLimits.Failure.expectedSucc,ite_eq_left hit] at pass
+    obtain ⟨_,_,lit⟩ := BodyLimits.splitRun pass
+    change BodyLimits.literalCheck sc e.sp e.k = .ok () at lit
+    rw [same] at lit
+    change BodyLimits.literalCheck c e.sp e.k = .ok () at lit
+    cases valid : BodyLimits.validLiteral c e.sp e.k
+    · rw [BodyLimits.literalCheck,valid] at lit
+      contradiction
+    · rfl
+
 def DirectBits (f : Check.Field) (τ : Ty) (e : SExpr) : Prop :=
-  (∃ sign width, f.ty = .bv sign width) ∧ BodyExpr.BVLiteral τ e
+  (∃ sign width, f.ty = .bv sign width) ∧ BodyExpr.BVLiteral τ e ∧ BodyExpr.FitsLiteral τ e
 
 theorem DirectBits.ofImmediate {sign width}
+    (site : ExplicitSite d depth k c a m fs gs f g x e)
     (ty : f.ty = .bv sign width) (layout : c.lay f.ty = .ok τ)
+    (read : c.tyAtRec c.unit e.sp = some f.ty)
     (imm : immediate c e = true) : DirectBits f τ e := by
   have lay : Front.lay c.st Front.layDepth f.ty = some τ := by
     rw [Cx.lay] at layout
     split at layout <;> cases layout
     assumption
+  have numeric : (c.tyAtRec c.unit e.sp >>= Front.lay c.st Front.layDepth) = some τ := by
+    rw [read]; exact lay
   obtain ⟨_,_,rfl⟩ := BodyExpr.bitsLayout lay ty
+  have valid := validImmediate site imm
   refine ⟨⟨_,_,ty⟩,?_⟩
   cases e with
   | mk kind sp =>
     simp only [immediate,_root_.Surface.Expr.k] at imm
-    split at imm <;> first | contradiction | exact .pos | exact .neg
+    split at imm <;> first | contradiction | refine ⟨.pos,?_⟩ | refine ⟨.neg,?_⟩
+    all_goals
+      simp only [BodyLimits.validLiteral,BodyLimits.fitsMagnitude,bvAt,
+        _root_.Surface.Expr.k,numeric,Bool.and_eq_true,Bool.false_eq_true,↓reduceIte] at valid
+      exact valid
 
 /-- With a bitvector destination the expected-type translator can
 build either literal form even when no value budget remains. -/
 theorem ExplicitSite.bits (site : ExplicitSite d depth k c a m fs gs f g x e)
     (bits : DirectBits f τ e) : Destination Φ Γ c k f g τ e := by
-  obtain ⟨⟨sign,width,ty⟩,literal⟩ := bits
+  obtain ⟨⟨sign,width,ty⟩,literal,fits⟩ := bits
   obtain ⟨sc,_,_,dest⟩ := site.passed
   have pass := destinationExpected dest
   have room : k-1 ≠ 0 := by
@@ -216,7 +246,7 @@ theorem ExplicitSite.bits (site : ExplicitSite d depth k c a m fs gs f g x e)
     rw [short,spent] at pass
     contradiction
   obtain ⟨j,rfl⟩ : ∃ j, k = j+2 := ⟨k-2,by omega⟩
-  obtain ⟨term,run⟩ := literal.argument (n := j) (Φ := Φ) (Γ := Γ) (cx := c)
+  obtain ⟨term,run⟩ := literal.argument (n := j) (Φ := Φ) (Γ := Γ) (cx := c) fits
   unfold Destination
   refine ⟨term,?_⟩
   rw [trDest,ty]

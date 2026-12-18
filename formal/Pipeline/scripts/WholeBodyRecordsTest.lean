@@ -1122,19 +1122,33 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
 example {a m : Check.St} {c : Cx} {Φ : TypedTLA.FnTyEnv} {Γ : TypedTLA.TyEnv}
     {d depth fs gs f g x i s t}
     (site : ExplicitSite d depth 2 c a m fs gs f g x (.mk (.unary .neg (.mk (.int i) t)) s))
-    (ty : f.ty = .bv true 8) :
+    (ty : f.ty = .bv true 8) (read : c.tyAtRec c.unit s = some f.ty)
+    (layout : c.lay f.ty = .ok (.bv .signed .w8)) :
     Destination Φ Γ c 2 f g (.bv .signed .w8) (.mk (.unary .neg (.mk (.int i) t)) s) :=
-  site.bits ⟨⟨_,_,ty⟩,.neg⟩
+  site.bits (DirectBits.ofImmediate site ty layout read (by
+    simp only [BodyLimits.Failure.immediate,BodyLimits.typed,_root_.Surface.Expr.sp,
+      _root_.Surface.Expr.k,read,ty]))
 
--- No value translation or literal digits are needed for either
--- immediate form at any successfully laid-out bitvector width.
+-- The sign applies before the width check. The negative endpoint
+-- fits and the adjacent out-of-range value cannot take this path.
+example {s t} : DirectBits ⟨"x",.bv true 8⟩ (.bv .signed .w8)
+    (.mk (.unary .neg (.mk (.int 128) t)) s) :=
+  ⟨⟨_,_,rfl⟩,.neg,by rw [BodyExpr.FitsLiteral]; decide⟩
+
+example {s t} : ¬ DirectBits ⟨"x",.bv true 8⟩ (.bv .signed .w8)
+    (.mk (.unary .neg (.mk (.int 129) t)) s) := by
+  rintro ⟨_,_,fits⟩
+  exact absurd fits (by rw [BodyExpr.FitsLiteral]; decide)
+
+-- The actual scan and the recorded width supply both bounds checks.
 example {a m : Check.St} {c : Cx} {Φ : TypedTLA.FnTyEnv} {Γ : TypedTLA.TyEnv}
     {d depth k fs gs f g x e τ sign width}
     (site : ExplicitSite d depth k c a m fs gs f g x e)
     (ty : f.ty = .bv sign width) (layout : c.lay f.ty = .ok τ)
+    (read : c.tyAtRec c.unit e.sp = some f.ty)
     (immediate : BodyLimits.Failure.immediate c e = true) :
     Destination Φ Γ c k f g τ e :=
-  site.bits (DirectBits.ofImmediate ty layout immediate)
+  site.bits (DirectBits.ofImmediate site ty layout read immediate)
 
 -- A local at a range shorthand can have a different source type.
 -- Compatibility comes from the actual path check, even after a prefix.

@@ -61,7 +61,7 @@ inductive ChildFault : Nat → Child → Cx → Span → BodyLimits.Tag → Prop
       ChildFault (d+1) (.job c n (.value (.mk k s))) c z t
   | literal {a : CollectionLiteral} (why : CollectionLiteral.Issue c s (valueBudget c n s) a (.limit t)) :
       ChildFault (d+1) (.job c n (.value (.mk a.kind s))) c s t
-  | operand (form : ValueOperands.Form k) (why : ValueOperands.Fault c
+  | operand (form : ValueOperands.Form k) (why : ValueOperands.Fault c s
       (ValueOperands.plan c (valueBudget c n s) k) t) :
       ChildFault (d+1) (.job c n (.value (.mk k s))) c s t
   | member (why : MemberVisit.Fault c (valueBudget c n s - 1) (MemberVisit.right c x y) z t) :
@@ -83,7 +83,7 @@ inductive ChildFault : Nat → Child → Cx → Span → BodyLimits.Tag → Prop
       ChildFault d (.argument c n ty e) c e.sp .natDepth
   | spent : ChildFault d (.expected c 0 e) c e.sp .bodyFuel
   | direct {c : ScanCx} {e : Expr} (fast : immediate c e = true)
-      (why : SiteLimit c e.sp 64 t) :
+      (why : ImmediateLimit c e t) :
       ChildFault d (.expected c (n+1) e) c e.sp t
 
 inductive ChildPath : Nat → Child → Nat → Child → Prop where
@@ -271,7 +271,7 @@ private theorem atExpected (hc : Check.checkModel g m true = .ok c.st)
     rw [BodyLimits.Failure.expectedSucc] at bad
     split at bad
     · rename_i fast
-      obtain ⟨loc,_,eq,why⟩ := siteFailure hc bad
+      obtain ⟨loc,_,eq,why⟩ := immediateFailure hc bad
       exact localFault loc eq (.direct fast why)
     rename_i slow
     exact .up (.expected (Bool.eq_false_iff.mpr slow)) (go k bad)

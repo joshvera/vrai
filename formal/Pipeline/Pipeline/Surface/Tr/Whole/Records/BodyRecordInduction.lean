@@ -196,8 +196,9 @@ theorem Visit.flatRow {k : Nat}
     cases imm : immediate c e with
     | false => rfl
     | true =>
-      obtain ⟨_,_,bits,_⟩ := site.immediateType here selected ty start decl finish imm
-      exact False.elim (pending (DirectBits.ofImmediate (same.symm ▸ bits) layout imm))
+      obtain ⟨_,_,bits,read⟩ := site.immediateType here selected ty start decl finish imm
+      rw [← same] at bits read
+      exact False.elim (pending (DirectBits.ofImmediate site bits layout read imm))
   cases base with
   | none =>
     intro f g x e σ site layout miss _ pending
