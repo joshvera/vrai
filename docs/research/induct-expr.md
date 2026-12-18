@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 112
+# F0019 expression induction, #440 checkpoint 113
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -262,6 +262,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 113, setup intervals
+
+`Ordinary.registrationStart` proves the interval through type and
+constant declarations and the givens check. `Ordinary.setup` cuts the
+actual declaration run at registration, carries the shared header
+evidence and proves the derived-field and spec intervals without
+an additional source invariant. The proofs use `Lexical.Keeps` on the
+pair of ordinary observations.
+
+The remaining setup checks are type definitions, callable declarations
+and constant definitions. Each receives its actual input and output.
+Lowering and marked blocks still need intervals. There are 22 open
+obligations.
 
 ### Checkpoint 112, owner lookup across registration and visits
 

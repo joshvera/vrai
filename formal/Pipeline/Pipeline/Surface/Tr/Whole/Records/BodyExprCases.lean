@@ -1785,6 +1785,144 @@ theorem jobInterval (p : Phases w) (uniq : Pass.Unique st) (hv : v ∈ w.visits)
   exact .empty
 
 end
+section
+set_option maxHeartbeats 2000000
+set_option maxRecDepth 4096
+open Lexical (Keeps)
+variable {base : St}
+
+open Lean Elab Tactic in
+elab "ordinary_unchanged" : tactic => do
+  let g ← getMainGoal
+  Lexical.preserveProof ((``policy).getPrefix ++ `Unchanged) (fun goal => goal.assumption) g
+  replaceMainGoal []
+
+local notation "Unwritten" => Keeps (fun t => ordinaryPair j sp t = ordinaryPair j sp base)
+
+theorem Unchanged.inUnit {α : Type} {unit : Nat} {f : M α}
+    (work : Unwritten f) : Unwritten (Check.inUnit unit f) := by
+  unfold Check.inUnit
+  ordinary_unchanged
+
+theorem Unchanged.unit : Unwritten (Check.unit) := by
+  unfold Check.unit
+  ordinary_unchanged
+
+theorem Unchanged.q a : Unwritten (Check.q a) := by
+  unfold Check.q
+  ordinary_unchanged
+
+theorem Unchanged.scopedPath a : Unwritten (Check.scopedPath a) := by
+  unfold Check.scopedPath
+  ordinary_unchanged
+
+theorem Unchanged.qualify a : Unwritten (Check.qualify a) := by
+  unfold Check.qualify
+  ordinary_unchanged
+
+theorem Unchanged.modelHasInductive : Unwritten (Check.modelHasInductive) := by
+  unfold Check.modelHasInductive
+  ordinary_unchanged
+
+theorem Unchanged.declareTypeName a b : Unwritten (Check.declareTypeName a b) := by
+  unfold Check.declareTypeName
+  ordinary_unchanged
+
+theorem Unchanged.pushType a : Unwritten (Check.pushType a) := by
+  unfold Check.pushType
+  ordinary_unchanged
+
+theorem Unchanged.givenType a : Unwritten (Check.givenType a) := by
+  unfold Check.givenType
+  ordinary_unchanged
+
+theorem Unchanged.givenConst a : Unwritten (Check.givenConst a) := by
+  unfold Check.givenConst
+  ordinary_unchanged
+
+theorem Unchanged.declareGeneric a b : Unwritten (Check.declareGeneric a b) := by
+  unfold Check.declareGeneric
+  ordinary_unchanged
+
+theorem Unchanged.declareTypes : Unwritten (Check.declareTypes) := by
+  unfold Check.declareTypes
+  ordinary_unchanged
+
+theorem Unchanged.declareConsts a : Unwritten (Check.declareConsts a) := by
+  unfold Check.declareConsts
+  ordinary_unchanged
+
+theorem Unchanged.checkGivens : Unwritten (Check.checkGivens) := by
+  unfold Check.checkGivens
+  ordinary_unchanged
+
+theorem Unchanged.callableKey a f i : Unwritten (Check.callableKey a f i) := by
+  unfold Check.callableKey
+  ordinary_unchanged
+
+theorem Unchanged.declareDerived : Unwritten Check.declareDerived := by
+  unfold Check.declareDerived
+  ordinary_unchanged
+
+theorem Unchanged.declareSpecs : Unwritten Check.declareSpecs := by
+  unfold Check.declareSpecs
+  ordinary_unchanged
+
+private theorem unchanged {α : Type} {f : M α} (h : ∀ base,
+    Keeps (fun t => ordinaryPair j sp t = ordinaryPair j sp base) f) {x : α}
+    (run : f.run b = .ok (x,z)) : CommittedInterval (policy j sp) b z :=
+  .checked run (fun _ _ same => h b rfl same)
+
+/-- The prefix through the check of supplied bindings is entirely
+administrative. The type definition pass can evaluate bounds. -/
+theorem registrationStart (run : registrationInput.run b = .ok ((),z)) :
+    ∃ a t s, Check.declareTypes.run b = .ok ((),a) ∧
+      (Check.declareConsts false).run a = .ok ((),t) ∧ Check.checkGivens.run t = .ok ((),s) ∧
+      CommittedInterval (policy j sp) b s ∧ Check.defineTypes.run s = .ok ((),z) := by
+  unfold registrationInput at run
+  obtain ⟨⟨⟩,_,types,h⟩ := bindRun run
+  obtain ⟨⟨⟩,_,consts,h⟩ := bindRun h
+  obtain ⟨⟨⟩,_,givens,body⟩ := bindRun h
+  refine ⟨_,_,_,types,consts,givens,?_,body⟩
+  exact .seq (unchanged (fun _ => Unchanged.declareTypes) types)
+    (.seq (unchanged (fun _ => Unchanged.declareConsts false) consts)
+      (unchanged (fun _ => Unchanged.checkGivens) givens))
+
+/-- Cut setup at the actual three checks that can evaluate source
+expressions. Both intervening declaration intervals preserve the
+ordinary pair without requiring support for unregistered bodies. -/
+theorem setup {g m} {w : History g m st} {k : Focus} (p : Phases w)
+    (registration : AtRegistration k w.source st)
+    (remaining : ∀ {a t s r h u v},
+      Check.declareTypes.run w.source = .ok ((),a) →
+      (Check.declareConsts false).run a = .ok ((),t) →
+      Check.checkGivens.run t = .ok ((),s) →
+      Check.defineTypes.run s = .ok ((),r) →
+      Pass.Env r st → Headers k r → Check.declareCallables.run r = .ok ((),h) →
+      Check.declareDerived.run h = .ok ((),u) → Check.declareSpecs.run u = .ok ((),v) →
+      (∃ errors, Check.defineConsts.run v = .ok (errors,p.declared)) →
+      CommittedInterval (policy j sp) s r ∧ CommittedInterval (policy j sp) r h ∧
+      CommittedInterval (policy j sp) v p.declared) :
+    CommittedInterval (policy j sp) w.source p.declared := by
+  obtain ⟨r,h,pre,reg,env,headers⟩ := registration
+  have run := p.setup
+  have phasesEq : declarations = (do
+      registrationInput
+      Check.declareCallables
+      Check.declareDerived
+      Check.declareSpecs
+      Check.defineConsts) := by simp only [declarations,registrationInput,bind_assoc]
+  rw [phasesEq,StateT.run_bind,pre,okBind,StateT.run_bind,reg,okBind] at run
+  obtain ⟨⟨⟩,_,fields,tail⟩ := bindRun run
+  obtain ⟨⟨⟩,_,specs,last⟩ := bindRun tail
+  obtain ⟨_,_,_,types,consts,givens,first,defs⟩ := registrationStart (j := j) (sp := sp) pre
+  obtain ⟨middle,calls,finish⟩ :=
+    remaining types consts givens defs env headers reg fields specs ⟨_,last⟩
+  exact first.seq (middle.seq (calls.seq
+    ((unchanged (fun _ => Unchanged.declareDerived) fields).seq
+      ((unchanged (fun _ => Unchanged.declareSpecs) specs).seq finish))))
+
+end
 end Ordinary
 
 /-- A frame for either observed table suffices at the omitted source.
