@@ -1327,6 +1327,12 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     checkTyped shiftedExpr none (.bool flag)
   IO.println "Checked flat field binding with distinct path and identifier spans"
   let payload : Check.Ctor := ⟨"C",[⟨"flag",.bool⟩,⟨"p",.int⟩]⟩
+  let skipField := _root_.Surface.Pattern.mk (.positional ctorPath
+    [.mk .wild ⟨1803,1804⟩,pat "value" ⟨1806,1811⟩]) ⟨1800,1812⟩
+  let skipRows := [_root_.Surface.Arm.mk skipField (read "value" ⟨1816,1821⟩) ⟨1800,1821⟩]
+  let .ok ([(1,"value")],_) := ctorArm payload.name (payload.fields.map q.toCx.patternField) 1 skipRows
+    | throw <| IO.userError "wildcard shifted the following positional binding"
+  IO.println "Checked positional payload index after a skipped wildcard"
   let swap := _root_.Surface.Pattern.mk (.named ctorPath
     [(⟨"p",1803,1804⟩,none),(⟨"flag",1806,1810⟩,none)] false) ⟨1800,1811⟩
   let rows := [_root_.Surface.Arm.mk swap (read "p" ⟨1816,1817⟩) ⟨1800,1817⟩]
@@ -1558,6 +1564,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.MatchRhs.flatHeads,
   ``BodyStmt.MatchRhs.Sibling.Route.visit, ``BodyStmt.MatchRhs.flatRoute, ``BodyStmt.MatchRhs.flatWrites,
   ``BodyStmt.Guard.ShortTables.singleton, ``BodyStmt.MatchRhs.fieldBinding,
+  ``BodyStmt.MatchRhs.positionalAt,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

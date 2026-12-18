@@ -670,6 +670,11 @@ a constructor miss. The translator probes at the identifier span.
 span. The gate gives these two spans different endpoints and reads
 the bound Boolean at both values.
 
+`positionalAt` derives `FieldWrites` once the constructor fields are
+identified. It consumes the checker visits and the translator's
+indexed probes together. A wildcard advances the payload index without
+changing the scope. The gate checks that `C(_, value)` binds index 1.
+
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.

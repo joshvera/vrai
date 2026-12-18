@@ -37,7 +37,7 @@ private def child (test : Path → Bool) : Pattern → Bool
   | .mk (.path ⟨[x],_⟩) _ => !test ⟨[x],x.span⟩
   | _ => false
 
-private def bindField (i : Nat) (test : Path → Bool) (x : Ident) :
+def bindField (i : Nat) (test : Path → Bool) (x : Ident) :
     E (Option (Nat × String)) := do
   if test ⟨[x],x.span⟩ then throw "translator: nested constructor pattern"
   pure (some (i,x.text))
@@ -49,7 +49,7 @@ private theorem field (i : Nat) (test : Path → Bool) (x : Ident) :
   · exact .yes
   · exact .no (by decide)
 
-private def positional : ((Pattern × PatternField) × Nat) → E (Option (Nat × String))
+def positional : ((Pattern × PatternField) × Nat) → E (Option (Nat × String))
   | ((.mk .wild _, _), _) => pure none
   | ((.mk (.path ⟨[v], _⟩) _, (_, test)), i) => bindField i test v
   | _ => throw "translator: not yet a nested pattern"
