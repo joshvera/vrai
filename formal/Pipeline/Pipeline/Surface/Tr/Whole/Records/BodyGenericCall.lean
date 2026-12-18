@@ -49,8 +49,11 @@ theorem writes {w} :
     | split
   done
 
+end Specialized
 
-private theorem finish {e w v}
+/-- After the body, both the intrinsic and the full value check retain
+the resolution owner through the final type and coercion writes. -/
+theorem ValueRun.afterBody {b a z : St} {d : Nat} {e w v}
     (run : ValueRun d b e w z)
     (body : (Check.exprBodyAt d e w).run b = .ok (v,a)) :
     Progress true a z ∧ owner z = owner a := by
@@ -75,13 +78,17 @@ private theorem finish {e w v}
     exact ⟨pre.trans ((Pass.Safe.expectedV _ _ _).progress last),(expectedOwner last).trans eq⟩
   exact inner raw
 
+namespace Specialized
+variable {s sp : Span} {p : _root_.Surface.Path}
+  {ts : List TypeExpr} {mem : Ident} {args : List Arg} {c : ScanCx}
+
 theorem committed
     (ok : ValueRecording c (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
     (clean : BodyLimits.Failure.resolutionClash c p.span = false) :
     ∃ r, resolved c p.span = some r ∧ Target r := by
   obtain ⟨d,b,w,z,run,_,_,unit,later,keep⟩ := ok.visit
   obtain ⟨_,_,body,_⟩ := run.body
-  obtain ⟨post,mode⟩ := finish run body
+  obtain ⟨post,mode⟩ := run.afterBody body
   obtain ⟨active,stable,free⟩ := keep (u := z)
     (run.choose_spec.elim (fun h => .here h) (fun h => .intrinsic h))
   cases d with
