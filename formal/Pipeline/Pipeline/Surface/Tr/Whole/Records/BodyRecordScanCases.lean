@@ -1475,6 +1475,28 @@ theorem Visit.markedPath {p dst}
   exact False.elim (nominalSource (here.convertible selected trivial
     (by change c.wantAtRec c.unit s ≠ none; simp [hit]) (here.readDef selected trivial ty)))
 
+/-- Translate a local or constructor read at the caller's full budget.
+A local needs no premise about the final name table. -/
+theorem Visit.pathReady {p}
+    (here : Visit rs d b (.mk (.path p) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.path p) s)))
+    (source : LocalPath b p ∨ ¬ PendingPath c p) :
+    BodyExpr.Ready n Φ Γ c (.mk (.path p) s) τ := by
+  cases d with
+  | zero => have bad := here.body; rw [Check.exprBodyAt] at bad; contradiction
+  | succ d =>
+    have closed : ¬ LocalPath b p → PendingPath c p → False :=
+      fun miss other => source.elim miss (fun free => free other)
+    cases hit : c.wantAtRec c.unit s with
+    | none =>
+      exact scannedPath selected here scan (.plain hit) fun miss other => False.elim (closed miss other)
+    | some dst =>
+      obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom scan).2)
+      apply here.converted selected trivial hit
+      exact here.markedPath selected scan hit fun _ miss _ _ res =>
+        False.elim (closed miss (.inl ⟨_,res⟩))
+
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanBranches (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where

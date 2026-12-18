@@ -3360,6 +3360,14 @@ The only remaining `ScanBranches.markedConstant` case has the actual
 resolution write, definition check, and matching final resolution.
 The control needs only exclusion of a constant at the path span.
 
+## Checkpoint 338
+
+`Visit.pathReady` gives readiness at the original scan budget, including
+any conversion. It takes either the checked local lookup or exclusion
+of pending constant and atom reads. The ordinary constructor control
+no longer supplies a value entry. The local match control no longer
+assumes an unmarked scrutinee.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
