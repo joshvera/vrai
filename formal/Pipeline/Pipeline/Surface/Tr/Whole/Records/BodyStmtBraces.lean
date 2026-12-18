@@ -161,13 +161,7 @@ theorem fieldSlots {rs : BodyLimits.RequestRoots st} {pat ann sp xs tail u j a m
   have field : BodyRecords.WrittenField d b p args gs base s w before x e f :=
     .atEntry body rfl route pos earlier lookup expr later
   intro y t nested
-  have slot : BodyRecords.ValueSlot y t d before e (some f.ty) := by
-    refine ⟨nested.cost,?_⟩
-    intro mode n value finish k h active room actual
-    rw [expr] at actual
-    cases actual
-    exact nested.protect h active room
-  have pin := slot.written field
+  have pin := (nestedSlot expr nested).written field
   apply here.rhsSlots selected start run trivial
   refine ⟨nested.later.trans (later.progress.during.trans ?_),pin.cost,
     fun h active room => pin.protect h active room run⟩
@@ -425,7 +419,8 @@ theorem rhsSpread {mark} (space : EntrySpace c) (fresh : c.met = none)
           have body := trace.body
           have last : CheckedSpread i b p args gs s w m x id :=
             .atEnd body rfl start decl rows child
-          have baseSlot := sites.spread rfl rfl last child
+          have baseSlot := sites.spread rfl rfl last child (.here child)
+          have baseSlots : RhsSlots c m mid x := fun _ => sites.spread rfl rfl last child
           have read := nominalRead trace frame.recording sites.parent rfl
           have found : c.checkTy s = .ok (.def_ id) := by
             change c.tyAtRec c.unit s = _ at read
@@ -450,8 +445,13 @@ theorem rhsSpread {mark} (space : EntrySpace c) (fresh : c.met = none)
             .record start decl (.update child)
           have sources := reads rfl rfl body route rows scan
           have checked := caller.transport (BodyExpr.recordPreserves body ⟨y,child⟩)
-          obtain ⟨t,term⟩ := baseTerm (k := k) checked post.toRhsSuffix child
-            baseSlot (scan.2 _ rfl) intrinsic base
+          obtain ⟨before,same,_⟩ := route.before
+          have baseTables : RhsTables c m mid :=
+            ⟨post.toRhsSuffix,post.visible,post.methods,
+              post.globals.later ((before.trans rows.progress).tables rfl),post.registry,
+              by rw [(rows.scope (BodyRecords.fieldScopes i gs)).1,same]; exact post.ordinary⟩
+          obtain ⟨t,term⟩ := baseTerm (k := k) space fresh checked baseTables child
+            baseSlot (scan.2 _ rfl) intrinsic baseSlots base
           obtain ⟨direct,bound⟩ := fields t term
           refine update (c := c) (.inl plain) found mappedTy kept mapped ⟨t,term,?_,?_⟩
           · exact fun var => overrides space fresh scan mapped rows (.update child) rfl caller route names sources

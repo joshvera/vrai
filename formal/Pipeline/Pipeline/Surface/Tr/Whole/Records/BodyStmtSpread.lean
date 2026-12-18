@@ -10,7 +10,7 @@ Its exit is the exit of the struct body, before the two outer writes. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Braces
 open _root_.Surface TypedTLA
 open _root_.Surface.Check (St V)
-open BodyRecords (CheckedSpread ValueSlot ValuePath)
+open BodyRecords (CheckedSpread ValueSlot)
 
 variable {c : Cx} {Γ : TyEnv} {d n id : Nat} {b z u m st : St} {e x : SExpr}
   {w : Option Check.Ty} {v : V}
@@ -23,7 +23,18 @@ structure Sites (c : Cx) (d : Nat) (b : St) (e : SExpr) (w : Option Check.Ty) (z
   parent : TypeWrite.Survives c z e.sp
   spread : ∀ {i p args gs x s m id y u}, d = i+4 → e = .mk (.struct p args gs (some x)) s →
     CheckedSpread i b p args gs s w m x id →
-    (Check.exprAt i x (some (.def_ id))).run m = .ok (y,u) → TypeWrite.Survives c u x.sp
+    (Check.exprAt i x (some (.def_ id))).run m = .ok (y,u) →
+    ∀ {e t}, BodyLayout.InsideValue m u x e t → TypeWrite.Survives c t e.sp
+
+/-- A nested recording inside the actual child interval also satisfies
+the records traversal's slot condition for this checker run. -/
+theorem nestedSlot (run : (Check.exprAt d e w).run b = .ok (v,z))
+    (nested : BodyLayout.InsideValue b z e x u) : ValueSlot x u d b e w := by
+  refine ⟨nested.cost,?_⟩
+  intro mode n value finish k h active room actual
+  rw [run] at actual
+  cases actual
+  exact nested.protect h active room
 
 theorem sites {rs : BodyLimits.RequestRoots st} {act pat ann sp xs tail a}
     (here : StmtReached rs act (if act then d+1 else d) a (.let_ pat ann e sp :: xs) tail (n+1) Γ c)
@@ -34,22 +45,17 @@ theorem sites {rs : BodyLimits.RequestRoots st} {act pat ann sp xs tail a}
   refine ⟨here.frame.active,here.path.recordBaseFresh c,slot,?_⟩
   intro i p args gs x s m id y u depth eq last child
   subst d e
-  cases act with
-  | false =>
-    have path : ValuePath rs Γ c (i+4) b (.mk (.struct p args gs (some x)) s) w n :=
-      .rhs here start
-    exact path.spreadSurvives selected last child
-  | true =>
-    have pin := (ValueSlot.here child).spread last
-    apply here.rhsSlots selected start run trivial
-    refine ⟨?_,pin.cost,fun h active room => pin.protect h active room run⟩
-    obtain ⟨_,_,body,post⟩ := BodyLayout.expressionInterval run
-    obtain ⟨actual,_,_,_,_,base⟩ := last
-    rw [actual] at body
-    cases body
-    rw [child] at base
-    cases base
-    exact post
+  intro y' t nested
+  have pin := (nestedSlot child nested).spread last
+  apply here.rhsSlots selected start run trivial
+  refine ⟨nested.later.trans ?_,pin.cost,fun h active room => pin.protect h active room run⟩
+  obtain ⟨_,_,body,post⟩ := BodyLayout.expressionInterval run
+  obtain ⟨actual,_,_,_,_,base⟩ := last
+  rw [actual] at body
+  cases body
+  rw [child] at base
+  cases base
+  exact post
 
 private theorem nominal {t : Check.Ty} (h : Check.compatible t (.def_ id) = true) :
     t = .def_ id := by
@@ -535,22 +541,23 @@ theorem convertedReady {k τ depth}
       contradiction
     · contradiction
 
-/-- Recursive translation is needed only for the remaining bases. -/
+/-- The scanner visits a computed base at the same depth as an explicit field. -/
 def BaseChild (Γ : TyEnv) (c : Cx) (k i : Nat) (m : St) (x : SExpr) (id : Nat) : Prop :=
   ¬ DirectValue m c x → ∀ {y u τ}, BodyExpr.Frame c.st m Γ c →
     RhsSuffix c u →
     (Check.exprAt i x (some (.def_ id))).run m = .ok (y,u) →
     Scanned 999 (scanCx c) k (.value x) →
     TypeWrite.Survives c u x.sp → c.tyAtRec c.unit x.sp = some (.def_ id) →
-    lay c.st layDepth y.ty = some τ → ¬ Converted m c x τ → ∃ a, tr k .empty Γ c x = .ok ⟨τ,a⟩
+    lay c.st layDepth y.ty = some τ → ¬ Converted m c x τ →
+    FieldWork k i Γ c m x (some (.def_ id)) τ
 
-theorem baseTerm {y k τ}
-    (frame : BodyExpr.Frame c.st m Γ c) (post : RhsSuffix c u)
+theorem baseTerm {y k τ} (space : EntrySpace c) (fresh : c.met = none)
+    (frame : BodyExpr.Frame c.st m Γ c) (tables : RhsTables c m u)
     (run : (Check.exprAt d x (some (.def_ id))).run m = .ok (y,u))
     (slot : TypeWrite.Survives c u x.sp)
     (scan : AtTypeScan 999 (scanCx c) (k+1) x)
     (layout : lay c.st layDepth (.def_ id) = some τ)
-    (child : BaseChild Γ c k d m x id) :
+    (slots : RhsSlots c m u x) (child : BaseChild Γ c k d m x id) :
     ∃ a, trAt (k+1) .empty Γ c τ x = .ok a := by
   obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr run
   have read := nominalRead trace frame.recording slot (nominal (trace.accepts _ rfl))
@@ -562,11 +569,13 @@ theorem baseTerm {y k τ}
   rw [BodyLimits.Failure.expectedSucc,regular] at passed
   have seen := (job _ _ _).mp passed
   have laid := trace.expectedLayout.trans layout
+  have post := tables.toRhsSuffix
   by_cases direct : DirectValue m c x
   · exact (directReady direct frame post run slot seen laid).2
   by_cases converted : Converted m c x τ
   · exact (convertedReady converted frame post run slot seen laid).2
-  exact baseAt run (child direct frame post run seen slot read laid converted)
+  have work := child direct frame post run seen slot read laid converted
+  exact baseAt run (fieldTerm space fresh frame run slot seen laid tables slots work).1
 
 theorem Sites.extend {τ}
     (sites : Sites c d b e w z) (frame : BodyExpr.Frame c.st b Γ c) :

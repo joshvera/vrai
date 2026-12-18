@@ -740,9 +740,10 @@ checks the binding strategy, an override and an inherited field in both
 cases.
 
 [`Braces.sites`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtSpread.lean)
-uses `ValuePath.spreadSurvives` for value lets. Action lets use
-`ValueSlot.spread` and the committed statement interval. The two
-recording wrappers preserve the nominal owner. `rhsSpread` inverts
+uses `ValueSlot.spread` and the committed statement interval for both
+value and action lets. `nestedSlot` transports each recording in the
+actual base or explicit field to its enclosing row. The two recording
+wrappers preserve the nominal owner. `rhsSpread` inverts
 the checker through the last written entry, rules out a variant,
 and recovers the base's actual input, layout and smaller value scan.
 Computed rows retain the source scope under a fresh temporary. The
@@ -884,8 +885,15 @@ For a recorded conversion with the checked layout and a fresh marker,
 `convertedReady` covers the same forms. `localValue` uses the inner
 name span at the reduced budget. The shared `rhsMeet` proof applies
 the conversion at the outer expression span. Local and receiver fields
-at a Nat destination accept zero and reject minus one. Other field
-expressions, composite spread bases and incompatible recorded
+at a Nat destination accept zero and reject minus one.
+
+Computed bases use `fieldTerm` at the same scan depth as explicit
+fields. `rhsSpread` carries constructor agreement and the caller context
+through every override to the base's checker input. The gate indexes a
+sequence of records, replaces one field and inherits the other in both
+recording modes. Reusing the override's integer span for the sequence
+fails the checker. Forms outside `FieldWork`'s supported cases still
+need ordinary translation. Recursive children and incompatible recorded
 destinations remain open.
 
 Explicit fields use the same proof at the earlier point where their

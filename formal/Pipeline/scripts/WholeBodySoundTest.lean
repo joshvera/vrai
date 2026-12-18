@@ -776,6 +776,32 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
 #eval show IO Unit from do
   let seed : Check.St :=
     { units := #[default], model := default, record := true, within := some "test" }
+  let name := fun (s : Span) => _root_.Surface.Path.mk [⟨"Box",s⟩] s
+  let box := { seed with
+    types := #[⟨"Box",.struct [⟨"n",.int⟩,⟨"flag",.bool⟩]⟩]
+    typeUnits := #[0]
+    names := seed.names.insert "Box" (.def_ 0) }
+  let item : SExpr := .mk (.struct (name ⟨2951,2954⟩) []
+    [(⟨"n",2956,2957⟩,some (.mk (.int 11) ⟨2959,2961⟩)),
+     (⟨"flag",2963,2967⟩,some (.mk (.bool true) ⟨2969,2973⟩))] none) ⟨2951,2974⟩
+  let write : SExpr := .mk (.int 42) ⟨2943,2945⟩
+  let update := fun pos =>
+    let arr : SExpr := .mk (.seq [item]) pos
+    let base : SExpr := .mk (.index arr (.mk (.int 0) ⟨2976,2977⟩)) ⟨2950,2978⟩
+    _root_.Surface.Expr.mk (.struct (name ⟨2935,2938⟩) []
+      [(⟨"n",2940,2941⟩,some write)] (some base)) ⟨2935,2979⟩
+  for mono in [false,true] do
+    checkTyped (update ⟨2950,2975⟩) none (.pair (.int 42) (.bool true))
+      (start := { box with inMono := mono })
+  let .error err := (Check.exprAt 32 (update write.sp) none).run box
+    | throw <| IO.userError "spread sequence reused the override's integer slot"
+  unless err.msg == "check: two expressions at this span have different types" do
+    throw <| IO.userError s!"unexpected spread conflict diagnostic {err.msg}"
+  IO.println "Checked indexed spread bases after overrides and rejected nested slot conflicts"
+
+#eval show IO Unit from do
+  let seed : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
   let name := fun (text : String) (s : Span) => _root_.Surface.Path.mk [⟨text,s⟩] s
   let bucket := { seed with
     types := #[⟨"Bucket",.struct [⟨"items",.set (.bv false 8)⟩]⟩]
@@ -2297,6 +2323,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Braces.fromParts,
   ``BodyStmt.EntrySpace.deeper,
   ``BodyStmt.Binary.rhsBinary,
+  ``BodyStmt.Braces.nestedSlot,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
