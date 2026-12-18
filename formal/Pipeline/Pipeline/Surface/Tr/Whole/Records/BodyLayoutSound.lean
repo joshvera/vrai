@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyDispatchPath
+import Pipeline.Surface.Tr.Whole.Records.BodyBoundOrigin
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRange
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
 
