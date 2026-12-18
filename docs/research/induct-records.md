@@ -1931,6 +1931,16 @@ child through this precise prefix and the remaining checker run. It needs
 no agreement on whether the target calls an action. The control projects
 ordinary resolution protection for a child of an action let.
 
+## Checkpoint 134
+
+`actionFrame` uses the existing records lemma `rootEnd` (now exported)
+and the actual checker prefix to locate the head and its surviving tables.
+`negativeInput` recovers `ProbedValue` after a negative probe outside the
+choice syntax. The scan need not have classified the operand as a value.
+A method control applies #440’s `ProbedValue.receiver` and `Repeated.root`
+to the second receiver check, retaining both the saved type and clash
+branches. Excluding a clash still requires the scan.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

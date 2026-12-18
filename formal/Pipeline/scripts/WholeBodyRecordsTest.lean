@@ -620,6 +620,23 @@ example {g : Graph} {model : String} {st b u : Check.St} {rs : BodyLimits.Reques
     BodyLayout.NoOverlap sc u :=
   (actionSaved hc selected path ctx site).noShadow off
 
+-- The second method receiver visit is recoverable even if boundKey succeeded.
+example {g : Graph} {model : String} {st b z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {tail d ss n Γ c} {sc : BodyLimits.ScanCx} {x : SExpr} {f args s}
+    {p ann sp w u m}
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : BodyStmt.StmtPath rs tail true (d+1) b (.let_ p ann (.mk (.method x f args) s) sp :: ss) n Γ c)
+    (ctx : sc.toCx = BodyStmt.scanCx c)
+    (head : (Check.stepStmtAt (d+1) (.let_ p ann (.mk (.method x f args) s) sp)).run b = .ok ((),z))
+    (read : (ann.mapM (Check.tyAt d)).run b = .ok (w,u))
+    (probe : (Check.actionCallAt d (.mk (.method x f args) s)).run u = .ok (none,m)) :
+    ∃ i a r t, (Check.exprAt i x none).run a = .ok (r,t) ∧ a.cur = sc.unit ∧
+      BodyHistory.Pass.During t sc.st ∧
+      ((BodyLayout.Saved sc t x.sp ∧ BodyLimits.typed sc x.sp = some r.ty) ∨
+        sc.st.monoClash.contains (sc.key,sc.unit,x.sp.lo,x.sp.hi) = true) :=
+  (negativeInput hc selected path ctx head read probe rfl).receiver.root
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2350,6 +2367,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``nullarySlot, ``Visit.shortConstructor,
     ``Visit.rowShorts,
     ``actionPrefix, ``actionSaved,
+    ``rootEnd, ``actionFrame, ``negativeInput,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

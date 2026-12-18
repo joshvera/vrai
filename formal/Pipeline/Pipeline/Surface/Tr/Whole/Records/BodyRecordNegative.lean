@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordGuardLocals
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueTables
 import Pipeline.Surface.Tr.Whole.Records.BodyReceiverReplay
 
 /-! F0019, #440. Action classification before a free shorthand.
@@ -78,5 +79,99 @@ theorem actionSaved {stmt x u}
   intro off p _
   rw [← owner,state']
   exact keep.noShadow off p
+
+private theorem afterPrefix {start prior ret out}
+    (pre : TailSlot.Prefix d true b start prior)
+    (loop : BodyStmt.Suffixes d ret tail z true out start (prior ++ ss)) :
+    BodyStmt.Suffixes d ret tail z true out b ss := by
+  induction pre with
+  | here => exact loop
+  | next first _ ih =>
+    cases loop with
+    | cons run _ more =>
+      rw [first] at run
+      cases run
+      exact ih more
+
+/-- The checker head, type indices and surviving tables all refer to the
+same statement occurrence. In particular the head starts at b. -/
+theorem actionFrame {stmt}
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : StmtPath rs tail true d b (stmt :: ss) n Γ c)
+    (ctx : sc.toCx = scanCx c)
+    (head : (Check.stepStmtAt d stmt).run b = .ok ((),z)) :
+    BodyStmt.Head b z true d stmt ∧ Index.State (Index.extent b) b ∧ b.cur = sc.unit ∧
+    Pass.During z sc.st ∧ BodyStmt.Guard.Registry sc.st ∧
+    (sc.unit < sc.st.units.size ∧ sc.st.opaqueTys = []) := by
+  obtain ⟨depth,state,w,_,q,start,_,_,visit,_,home,act,body,enter,pre⟩ :=
+    actionPrefix hc selected path
+  subst d
+  obtain ⟨_,_,loop,tables⟩ := rootEnd visit body enter (.inl act)
+  rw [act] at loop
+  obtain ⟨ok,result⟩ := Index.signatureAt visit
+  obtain ⟨le,entry,_⟩ := Index.Safe.enter (Index.Extent.refl _) ok enter
+  obtain ⟨valid,_,localUnit⟩ := pre.indices entry (Index.Bound.more le result)
+  have unit := home.trans (congrArg Cx.unit ctx).symm
+  have loc : start.cur = sc.unit := by cases enter; exact unit
+  have state' : sc.st = st := (congrArg Cx.st ctx).trans state
+  rw [state']
+  cases afterPrefix pre loop with
+  | cons run checked more =>
+    simp only [↓reduceIte,head] at run
+    cases run
+    exact ⟨checked,valid,localUnit.trans loc,(StatementSlot.during more).trans tables,
+      BodyStmt.Guard.registered w selected,unit ▸ Pass.unitAt visit,Pass.noOpaque w⟩
+
+/-- A failed checker probe suffices. In particular, no boundKey = none
+premise is used to obtain the receiver replay. -/
+theorem negativeInput {p : Pattern} {ann : Option TypeExpr} {sp : Span} {w u m}
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : StmtPath rs tail true (d+1) b (.let_ p ann e sp :: ss) n Γ c)
+    (ctx : sc.toCx = scanCx c)
+    (head : (Check.stepStmtAt (d+1) (.let_ p ann e sp)).run b = .ok ((),z))
+    (read : (ann.mapM (Check.tyAt d)).run b = .ok (w,u))
+    (probe : (Check.actionCallAt d e).run u = .ok (none,m))
+    (ordinary : BodyLimits.Failure.draw? e = none) :
+    ProbedValue sc e := by
+  obtain ⟨checked,valid,home,later,registry,ready⟩ := actionFrame hc selected path ctx head
+  cases checked with
+  | step annotation intro post =>
+    rw [read] at annotation
+    cases annotation
+    cases intro with
+    | action test | destruct test => rw [probe] at test; cases test
+    | choice draw one =>
+      obtain ⟨_,shape⟩ := draw
+      simp [BodyLimits.Failure.draw?,shape,one] at ordinary
+    | value test expr =>
+      rw [probe] at test
+      cases test
+      obtain ⟨before,dest⟩ := inputStart valid read
+      rw [post] at later
+      refine ⟨_,_,_,_,_,_,probe,expr,dest,registry,ready,before,
+        (BodyBindings.annotationPass read).cur.trans home,(writesDuring _ _).trans later,?_⟩
+      intro y a site _
+      apply actionSaved hc selected path ctx
+      refine ⟨inputCost site,?_⟩
+      intro mode i last k h active room other
+      obtain ⟨first,flag,rhs⟩ := beforeInput site read h active room
+      obtain ⟨held,snap⟩ := site.protect first flag rhs
+      cases other with
+      | step annRun next finish =>
+        rw [read] at annRun
+        cases annRun
+        cases next with
+        | action test | destruct test => rw [probe] at test; cases test
+        | choice draw one =>
+          obtain ⟨_,shape⟩ := draw
+          simp [BodyLimits.Failure.draw?,shape,one] at ordinary
+        | value test visit =>
+          rw [probe] at test
+          cases test
+          rw [expr] at visit
+          cases visit
+          exact ⟨finish.symm ▸ afterWrites _ held,snap⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

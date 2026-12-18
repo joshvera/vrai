@@ -14,7 +14,7 @@ variable {st b z : St} {rs : BodyLimits.RequestRoots st} {act : Bool}
   {Γ : TyEnv} {c : Cx} {d n : Nat} {e tail : SExpr} {ss : List SStmt}
   {want : Option Check.Ty} {q : BodyHistory.Block} {s : Span}
 
-private theorem rootEnd {g model i} {w : History g model st}
+theorem rootEnd {g model i} {w : History g model st}
     (atQ : At w i q) (body : q.item.body = .mk ss tail s)
     (entered : Check.enter.run q.start = .ok ((),b))
     (ordinary : q.sig.action = true ∨ q.sig.result = .bool) :
