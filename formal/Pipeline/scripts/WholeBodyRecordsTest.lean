@@ -164,6 +164,30 @@ example (s inner : Span) (sc : BodyLimits.ScanCx) (Γ : TypedTLA.TyEnv) (left ri
   cases List.mem_singleton.mp mem
   rfl
 
+-- None succeeds before Some(None) forces an ordered retry. Resuming
+-- at three instead of four would leave only one unit for the second body.
+example (s : Span) (sc : BodyLimits.ScanCx) (Γ : TypedTLA.TyEnv) (left right other : SExpr) :
+    let n := _root_.Surface.Pattern.mk (.path ⟨[⟨"None",s⟩],s⟩) s
+    let p := _root_.Surface.Pattern.mk (.positional ⟨[⟨"Some",s⟩],s⟩ [n]) s
+    let xs : Arms := [.mk n left s,.mk p right s,.mk (.mk .wild s) other s]
+    BodyLayout.ArmPlan.Reaches
+      (BodyLayout.ArmPlan.plan sc s false (.option (.option .bool)) 4 xs) 2 right := by
+  intro n p xs
+  let cs : List Families.Matching.Constructor := [("None",[]),("Some",[⟨"0",.option .bool⟩])]
+  let pts : List TypedTLA.Ty := [.bool,.sum .bool .bool]
+  have retry : ValueRetry sc 3 xs Γ (cs.zip pts) (.option (.option .bool))
+      "translator: nested constructor pattern" := by
+    refine .declined rfl ⟨Γ.extend (generated "m") (.sum .bool .bool),
+      ("Some",[⟨"0",.option .bool⟩]),.sum .bool .bool,[],?_,rfl⟩
+    exact .next (ctor := ("None",[])) (p := .bool) (binds := []) (body := left) .start rfl
+  obtain ⟨bodies,plan⟩ := ValueRetry.ordered (sc := sc) (s := s) (cs := cs) (pts := pts)
+    retry (by decide) rfl rfl
+  rw [plan]
+  clear plan
+  induction bodies with
+  | nil => exact .test (.arm (.test .here))
+  | cons _ _ ih => exact .arm ih
+
 -- Inference visits the third arm first. Plainness still comes from
 -- index zero, even when two source arms produce equal values.
 example :
@@ -322,6 +346,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ProbeAt.stepReaches, ``StepSpent.issue, ``FirstRefusal.ordered,
     ``valuePayloadCount, ``scannedCtors, ``ProbeAt.planPrefix,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
+    ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,
     ``ValueChain.member, ``valuePayloads, ``valueChainResult,
     ``QueueAt.budget, ``OrderedInput.ordered, ``sequentialValue, ``flatValueDispatch,
     ``probeSlots, ``payloadReady, ``actionPayload,

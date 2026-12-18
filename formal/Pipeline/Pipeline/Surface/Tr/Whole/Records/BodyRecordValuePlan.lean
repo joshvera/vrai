@@ -81,4 +81,60 @@ theorem ValueChain.issue {leaf : Pattern} {pos : Span}
   | nil => exact .spent
   | cons _ _ ih => exact .arm ih
 
+variable {msg : String} {depth : Nat}
+
+/-- A binder or empty sum starts in the ordered matcher. A payload
+refusal keeps the earlier flat bodies and restarts the entire ordered
+queue. The queue recovers the unit spent entering the sum chain. -/
+theorem ValueRetry.ordered (retry : ValueRetry sc k xs Γ (cs.zip pts) t msg)
+    (paid : msg ≠ exhausted) (known : sc.toCx.ctorInfo t = .ok cs)
+    (types : sc.toCx.payloadTys t = .ok pts) :
+    ∃ bodies : List SExpr, ArmPlan.plan sc s false t (k+1) xs =
+      bodies.foldr (ArmPlan.arm k) (ArmPlan.ordered sc s t (k+1) xs) := by
+  cases retry with
+  | binder skip =>
+    exact ⟨[],by simp [ArmPlan.plan,skip]⟩
+  | empty _ empty =>
+    have eq := List.map_fst_zip (Nat.le_of_eq (valuePayloadCount known types))
+    rw [empty,List.map_nil] at eq
+    have none := scannedCtors known
+    rw [← eq,List.map_eq_nil_iff] at none
+    exact ⟨[],by simp [ArmPlan.plan,none]⟩
+  | declined flat failure =>
+    obtain ⟨env,ctor,p,tail,path,stop⟩ := failure
+    obtain ⟨bodies,rest,eq⟩ := path.planPrefix (sc := sc) (s := s) known types flat
+    refine ⟨bodies,?_⟩
+    rw [eq,ArmPlan.flat]
+    rcases (probeRetry (sc := sc) (ctor := ⟨ctor.1,ctor.2⟩)).mpr ⟨msg,stop,paid⟩ with h | ⟨e,h⟩
+    all_goals rw [h]
+
+/-- A successful scan rules out the precise exhausted alternative
+before permitting the ordered retry. -/
+theorem ValueRetry.paid (retry : ValueRetry sc k xs Γ (cs.zip pts) t msg)
+    (known : sc.toCx.ctorInfo t = .ok cs) (types : sc.toCx.payloadTys t = .ok pts)
+    (ok : (ArmPlan.plan sc s false t (k+1) xs).run depth sc false t = .ok ()) :
+    msg ≠ exhausted := by
+  cases retry with
+  | binder | empty => decide
+  | declined flat failure =>
+    intro eq
+    subst msg
+    obtain ⟨env,ctor,p,rest,path,stop⟩ := failure
+    obtain ⟨leaf,e,pos,spent⟩ := spentArm.mp stop
+    exact (path.issue (sc := sc) (s := s) known types flat spent).rejects ok
+
+theorem ValueRetry.scan (retry : ValueRetry sc k xs Γ (cs.zip pts) t msg)
+    (known : sc.toCx.ctorInfo t = .ok cs) (types : sc.toCx.payloadTys t = .ok pts)
+    (ok : (ArmPlan.plan sc s false t (k+1) xs).run depth sc false t = .ok ()) :
+    (ArmPlan.ordered sc s t (k+1) xs).run depth sc false t = .ok () := by
+  have paid := retry.paid known types ok
+  obtain ⟨bodies,eq⟩ := retry.ordered (sc := sc) (s := s) paid known types
+  rw [eq] at ok
+  clear eq
+  induction bodies with
+  | nil => exact ok
+  | cons e es ih =>
+    rw [List.foldr_cons,ArmPlan.run] at ok
+    exact ih (BodyLimits.splitRun ok).choose_spec.2
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
