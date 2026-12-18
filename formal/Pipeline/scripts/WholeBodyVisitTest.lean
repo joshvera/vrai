@@ -1969,10 +1969,20 @@ last two reads are below the block tail, beyond both bindings. -/
           let some (.local_ "b") := BodyLimits.resolved cx ⟨10,11⟩
             | throw <| IO.userError s!"lost {name} shorthand after later visits"
           let .ok () := scan | throw <| IO.userError s!"failed to scan {name} literal"
+          let erase (st : Check.St) i := {st with
+            resAt := st.resAt.erase (0,i,i+1)
+            monoRes := st.monoRes.erase ("caller",0,i,i+1)}
+          -- Keep spans fixed and reverse the rows. The first failing
+          -- field follows visitation order, even at the larger offset.
+          let both := {cx with st := erase (erase z 16) 7}
+          let rev := Expr.mk (.struct ⟨[⟨name,0,1⟩],⟨0,1⟩⟩ [] (rows false).reverse base) ⟨0,24⟩
+          for (lit,first) in [(root,7),(rev,16)] do
+            let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 both 64 (.value lit)
+              | throw <| IO.userError s!"missed simultaneous {name} field deletions"
+            unless sp == Span.mk first (first+1) do
+              throw <| IO.userError s!"wrong first failing {name} field, expected offset {first}"
           for i in [7,10,16] ++ (if base.isSome then [21] else []) do
-            let erased := {z with
-              resAt := z.resAt.erase (0,i,i+1)
-              monoRes := z.monoRes.erase ("caller",0,i,i+1)}
+            let erased := erase z i
             let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 {cx with st := erased} 64 (.value root)
               | throw <| IO.userError s!"missed erased literal input {name} at {i}"
             unless sp == Span.mk i (i+1) do
