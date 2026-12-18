@@ -1,5 +1,20 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 146, identify a width probe by its missing continuation
+
+[widthAtUse](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+excludes both sibling finishes at an Int expectation. Their missing
+trace would require coercion to Int, which the checker never records.
+The remaining probe supplies the actual parent path, three units of
+fuel spent from that parent, the fixed-width layout, the inner result
+and the right operand check starting at that exact state.
+
+The `widthProbeDomain` control uses the incompatible Int expectation
+to recover the literal domain's typed check from the body use alone
+and a bit-vector result. The focused gate verified 640 quantifier
+axiom reports and all 53 output checks. Translation of a pending
+width-setting operand still needs its own syntax proof.
+
 ## Checkpoint 145, distinguish direct expression cases from pending cases
 
 Correction to the integration notes for checkpoints 134, 140 and 144.

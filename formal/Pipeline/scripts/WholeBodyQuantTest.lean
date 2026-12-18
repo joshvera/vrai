@@ -1501,6 +1501,19 @@ theorem directCollectionCases (c : Cx) (t : Check.Ty) (l r : SExpr)
     ¬ BodyExpr.Pending c t (.set xs) ∧ ¬ BodyExpr.Pending c t (.map pairs) := by
   exact ⟨id,id,id⟩
 
+/-- A fixed-width probe checked with Int determines the domain
+expectation, even without a full check of that left operand. -/
+theorem widthProbeDomain {st b mid out : Check.St} {c : Cx} {rs : BodyLimits.RequestRoots st}
+    {d n : Nat} {τ : Ty} {Φ : FnTyEnv} {Γ : TyEnv} {raw v : Check.V} {e : SExpr}
+    (here : BodyExpr.BodyUse rs d b e (some .int) raw mid v out n Φ Γ c τ)
+    (width : Check.isBv raw.ty = true) :
+    (∃ sign size, τ = .bv sign size) ∧
+    ∃ domain y z, Check.literalSet domain = true ∧
+      (Check.exprAt (d+1) domain (some (.set raw.ty))).run out = .ok (y,z) := by
+  obtain ⟨_,layout,_,_,_,domain,_,_,y,z,_,_,_,literal,rhs⟩ :=
+    widthAtUse here (widthProbeNoTrace width) rfl
+  exact ⟨layout,domain,y,z,literal,rhs⟩
+
 end GuardSchedule
 
 section DeclarationEntry
@@ -3883,6 +3896,7 @@ theorem tupleValueContexts :
     ``visitSurvives, ``matchingCollectionLayout, ``returnedCollectionWrite, ``pendingCollectionWrites,
     ``directCollectionCases, ``setLiteralAtVisit, ``mapLiteralAtVisit,
     ``membershipReached, ``membershipAtUse, ``memberProbeAndExit,
+    ``widthAtUse, ``widthProbeDomain,
     ``innerCause, ``noBooleanInner, ``booleanReached, ``widthProbeNoTrace,
     ``scannedMembership, ``innerDepth, ``statementReached, ``ValueInputs.cases,
     ``mapVisits, ``setVisits, ``mapPairsRun, ``pairVisit, ``scannedMapLiteral,

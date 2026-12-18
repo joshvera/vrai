@@ -1454,7 +1454,8 @@ private theorem joinCause {l r p q : Check.V} {b u z a : St} {d : Nat} {e : SExp
     (inner : (Check.exprInnerAt (d+1) e (some (Check.siblingTy l.ty))).run b = .ok (r,z))
     (join : (Check.pairCheckedV l r e.sp).run z = .ok ((p,q),a))
     (missing : ¬ BodyExpr.Trace d b e (some (Check.siblingTy l.ty)) r u r z) :
-    InnerCause r.ty (some (Check.siblingTy l.ty)) := by
+    Check.compatible r.ty (Check.siblingTy l.ty) = true ∧
+      Check.needsCoerce r.ty (Check.siblingTy l.ty) = true := by
   unfold Check.pairCheckedV at join
   obtain ⟨_,_,expect,_⟩ := BodyHistory.bindRun join
   have accepts : Check.compatible r.ty (Check.siblingTy l.ty) = true := by
@@ -1464,7 +1465,7 @@ private theorem joinCause {l r p q : Check.V} {b u z a : St} {d : Nat} {e : SExp
     · obtain ⟨_,_,_,next⟩ := BodyHistory.bindRun expect
       obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun next
       contradiction
-  refine .join accepts ?_
+  refine ⟨accepts,?_⟩
   apply Classical.byContradiction
   intro need
   have off := Bool.eq_false_iff.mpr need
@@ -1493,8 +1494,39 @@ theorem innerCause {r v : Check.V} {u : St}
   cases finish with
   | full trace => exact (missing trace).elim
   | sibling _ _ _ _ _ _ body inner join | typed _ _ _ _ _ body inner join =>
-    exact joinCause body inner join missing
+    obtain ⟨accepts,need⟩ := joinCause body inner join missing
+    exact .join accepts need
   | probe _ _ _ _ _ _ width _ => exact .width width
+
+private theorem noCoerceInt (t : Check.Ty) : Check.needsCoerce t .int = false := by
+  rw [Check.needsCoerce.eq_def]
+  split
+  · rfl
+  cases t <;> rfl
+
+/-- An Int hint with no full continuation singles out the width
+probe. The parent fixes the budget, domain and actual post-state
+used to start the right operand. -/
+theorem widthAtUse {u : St} {r v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
+    (here : BodyUse rs d b e w r u v z n Φ Γ c τ)
+    (missing : ¬ BodyExpr.Trace d b e w r u v z) (hint : w = some .int) :
+    Check.isBv r.ty = true ∧ (∃ sign width, τ = .bv sign width) ∧ v = r ∧
+    (Check.exprInnerAt (d+1) e (some .int)).run b = .ok (r,z) ∧
+    ∃ m domain sp want y post,
+      BodyExpr.ValuePath rs c (d+5) b (.mk (.binary .in_ e domain) sp) want m ∧
+      c.wantAtRec c.unit sp = none ∧ n = m-3 ∧ Check.literalSet domain = true ∧
+      (Check.exprAt (d+1) domain (some (.set r.ty))).run z = .ok (y,post) := by
+  have layout := here.layout
+  cases here.finish with
+  | full trace => exact (missing trace).elim
+  | sibling _ _ _ _ _ _ body inner join | typed _ _ _ _ _ body inner join =>
+    have need := (joinCause body inner join missing).2
+    rw [Option.some.inj hint,noCoerceInt] at need
+    contradiction
+  | probe parent plain paid literal _ inner width rhs =>
+    refine ⟨width,?_,rfl,inner,_,_,_,_,_,_,parent,plain,paid,literal,rhs⟩
+    cases ty : r.ty <;> rw [ty] at width <;> try contradiction
+    exact BodyExpr.bitsLayout layout ty
 
 /-- A Boolean result neither fixes a bit width nor coerces to a
 sibling type, including when an enclosing comparison checks it last. -/
