@@ -444,6 +444,15 @@ private theorem replayDigits {kind} (lit : ScanLiteral kind)
       dsimp only [m] at raw
       exact ⟨b,by simp [raw,converted,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]⟩
 
+/-- At a scalar assignment slot, only an integer can have a
+conversion, and its destination is Nat. -/
+theorem scalarConversion {t} (ty : scalar src = some t)
+    (pair : BodyRecords.ConversionPair src dst) : dst = .nat := by
+  rcases pair with ⟨_,rfl⟩ | ⟨need,_⟩
+  · rfl
+  cases src <;> cases ty <;> rw [Check.needsCoerce.eq_def] at need <;>
+    split at need <;> first | contradiction | (cases dst <;> first | rfl | contradiction)
+
 /-- The scalar source prevents a singleton record from masquerading
 as an integer. The expected-type shortcut already handled all digits
 whose recorded type is a bit-vector. -/
@@ -489,12 +498,7 @@ theorem constantDigits {q : BodyLimits.ScanCx} {key item mark j kind}
     obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite scan
     refine replayDigits lit (src := src) read noBits room ?_
     intro dst want
-    have hit := pair dst site want
-    cases src <;> try contradiction
-    all_goals try exact hit.narrow (w := .nat) rfl
-    rcases hit with ⟨_,rfl⟩ | ⟨need,_⟩
-    · rfl
-    cases dst <;> first | rfl | contradiction
+    exact scalarConversion ty (pair dst site want)
 
 /-- A bit-vector result cannot be a Nat conversion destination,
 even if the caller supplied a conversion marker. -/
@@ -620,6 +624,43 @@ theorem ConstantBoolChain.ready {q : BodyLimits.ScanCx} {key item mark j}
       obtain ⟨_,lt⟩ := (il childL lp ls).2
       obtain ⟨_,rt⟩ := (ir childR rp rs).2
       exact readyOfValue (by simp [_root_.Surface.Expr.k]) (logicTerm logic plain lt rt)
+
+/-- Operand translation must allow the extra unit left when a caller
+already marked the parent conversion. -/
+def NumberReplay (q : BodyLimits.ScanCx) (key : String) (item : Check.ConstDef)
+    (Φ : FnTyEnv) (Γ : TyEnv) (e : SExpr) : Prop :=
+  let home := BodyLayout.PathVisit.home q key item
+  ∀ {τ j n m mark}, ConstantNumber home e τ → ConstantPairs home e →
+    BodyLimits.Failure.immediate home e = false →
+    BodyLimits.Failure.visit j home n (.value e) = .ok () → n ≤ m →
+    Ready m Φ Γ (BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit) e τ
+
+theorem NumberReplay.binary {q key item op l r}
+    (kind : Arithmetic op) (il : NumberReplay q key item Φ Γ l)
+    (ir : NumberReplay q key item Φ Γ r) : NumberReplay q key item Φ Γ (.mk (.binary op l r) s) := by
+  intro τ j n m mark step pairs _ scan room
+  cases j with
+  | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
+  | succ j =>
+    obtain ⟨t,source,layout,dispatch,left,right,read⟩ := step.binary kind
+    obtain ⟨k,rfl,ls,rs⟩ := ConstantNumber.scan kind scan
+    obtain ⟨lp,rp⟩ := pairs.split .binary
+    refine constantArithmeticValue (k := k) room ?_ ?_
+    · intro dst want
+      rcases dispatch with plain | ⟨src,hit,ty⟩
+      · cases plain.symm.trans want
+      have pair := pairs (y := .mk (.binary op l r) s) (fun i => costRoot i _)
+        (BodyLimits.Failure.valueSite scan).1 hit want
+      obtain rfl := scalarConversion ty pair
+      have lay := (compatibleLayout pair.compatible).symm.trans ((scalarLayout ty _).trans layout)
+      exact ⟨rfl,(Option.some.inj (show some Ty.int = some τ from lay)).symm,_,hit⟩
+    · intro next fuel le
+      let cx := BodyStmt.Picks.constantCx {q.toCx with met := next} key item.valueUnit
+      obtain ⟨_,lhs⟩ := left.argument (Φ := Φ) (Γ := Γ) (c := cx) (m := fuel) ls
+        (fun regular seen => il left lp regular seen le)
+      obtain ⟨_,rhs⟩ := right.argument (Φ := Φ) (Γ := Γ) (c := cx) (m := fuel) rs
+        (fun regular seen => ir right rp regular seen le)
+      exact arithmeticAt (cx := cx) kind source layout left.width read lhs rhs
 
 /-- The assignment is checked in its own declaration pass. Immediate
 literals need only the layout of that check's expected type. All other

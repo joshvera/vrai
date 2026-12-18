@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 352
+# F0019 expression induction, #440 checkpoint 353
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 353, Nat conversion at arithmetic nodes
+
+`scalarConversion` derives Nat as the only possible conversion
+destination from the scalar source and conversion pair.
+`constantArithmeticValue` uses the scanner charge to handle a plain
+operator, a fresh Nat conversion or a suppressed conversion. In the
+last case translation supplies one extra fuel unit to the operands.
+
+`NumberReplay.binary` composes both operand hypotheses at that
+actual budget and marker. It works for single checks and skipped
+prefixes. Applying it recursively to constants still belongs to
+`constReplay`, one of 13 named obligations.
 
 ### Checkpoint 352, expected-type arithmetic operands
 

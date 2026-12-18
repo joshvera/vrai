@@ -218,4 +218,45 @@ theorem ConstantNumber.argument (step : ConstantNumber q x τ)
       simp only [_root_.Surface.Expr.k] at imm
       split at imm <;> contradiction
 
+/-- The scan pays for a recorded conversion even when the inherited
+marker suppresses it. In that case the operator gets one extra unit.
+Pass the exact budget to its operands in either translation context. -/
+theorem constantArithmeticValue {k}
+    (room : charge c s + (k+3) ≤ n)
+    (convert : ∀ dst, c.wantAtRec c.unit s = some dst →
+      dst = .nat ∧ τ = .int ∧ ∃ src, c.tyAtRec c.unit s = some src)
+    (terms : ∀ mark m, k ≤ m →
+      ∃ a, trBinary (m+2) Φ Γ {c with met := mark} op l r = .ok ⟨τ,a⟩) :
+    Ready n Φ Γ c (.mk (.binary op l r) s) τ := by
+  apply readyOfValue (by simp [_root_.Surface.Expr.k])
+  cases want : c.wantAtRec c.unit s with
+  | none =>
+    obtain ⟨m,rfl⟩ : ∃ m, n = m+3 := ⟨n-3,by omega⟩
+    rw [tr, want]
+    exact terms c.met m (by omega)
+  | some dst =>
+    obtain ⟨rfl,rfl,src,hit⟩ := convert dst want
+    simp [charge,want] at room
+    obtain ⟨m,rfl⟩ : ∃ m, n = m+4 := ⟨n-4,by omega⟩
+    cases mark : c.met != some (c.unit,s.lo,s.hi) with
+    | false =>
+      rw [tr.eq_def]
+      simp only [want,mark,Bool.false_eq_true,↓reduceIte]
+      exact terms c.met (m+1) (by omega)
+    | true =>
+      let here := some (c.unit,s.lo,s.hi)
+      let marked := {c with met := here}
+      have raw : ∃ a, tr (m+3) Φ Γ marked (.mk (.binary op l r) s) = .ok ⟨.int,a⟩ := by
+        have saved : marked.wantAtRec marked.unit s = some .nat := want
+        have met : (marked.met != some (marked.unit,s.lo,s.hi)) = false := by simp [marked,here]
+        rw [tr.eq_def]
+        simp only [saved,met,Bool.false_eq_true,↓reduceIte]
+        exact terms here m (by omega)
+      obtain ⟨a,raw⟩ := raw
+      obtain ⟨b,converted⟩ := toNatTerm (c.temp "n") a
+      rw [tr.eq_def]
+      simp only [want,mark,hit,↓reduceIte]
+      dsimp only [marked,here] at raw
+      exact ⟨b,by simp [raw,converted,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
