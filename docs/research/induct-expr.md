@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 480
+# F0019 expression induction, #440 checkpoint 481
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 481, Option constructor selection without a hint
+
+`optionCtorRun` proves that an option hint can change a successful
+constructor selection only when the checker returns the hinted type
+itself. The proof preserves the exit state through qualified type
+aliases. Lifting this result through the enclosing path check remains.
+The gate checks 1,439 reports. Twelve obligations remain.
 
 ### Checkpoint 480, Contextual sibling paths
 

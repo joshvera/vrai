@@ -3684,6 +3684,32 @@ theorem constHint {p : _root_.Surface.Path} {unit : Nat} {name : Ident}
       · simp only [StateT.run_bind,home,BodyHistory.okBind,StateT.run_get,pure_bind,found,↓reduceIte]
     · simp only [StateT.run_bind,home,BodyHistory.okBind,StateT.run_get,pure_bind,found,↓reduceIte]
 
+/-- A constructor selected using an option hint either has the
+hinted type itself or is selected at the identical exit without it.
+Qualified aliases use the same lookup in the second case. -/
+theorem optionCtorRun {p : _root_.Surface.Path} {elem t i}
+    (pick : (Check.resolveCtorAt d p (some (.option elem))).run b = .ok (some (t,i),a))
+    (other : t ≠ .option elem) :
+    (Check.resolveCtorAt d p none).run b = .ok (some (t,i),a) := by
+  cases d with
+  | zero => rw [Check.resolveCtorAt] at pick; contradiction
+  | succ d =>
+    have scope : (Check.scopedPath p).run b = .ok (Check.scopedPath.go b b.cur p.segments,b) := rfl
+    rw [Check.resolveCtorAt.eq_def] at pick ⊢
+    simp only [StateT.run_bind,scope,okBind,StateT.run_get,pure_bind] at pick ⊢
+    generalize Check.scopedPath.go b b.cur p.segments = pair at pick ⊢
+    obtain ⟨unit,xs⟩ := pair
+    match xs with
+    | [] | _::_::_::_ => exact pick
+    | [x] =>
+      simp only [StateT.run_bind,BodyStmt.Guard.variantRun,okBind,BodyStmt.Guard.variants] at pick
+      split at pick
+      · cases pick; exact (other rfl).elim
+      · exact pick
+    | [_,_] =>
+      simp only [StateT.run_bind,StateT.run_get,pure_bind] at pick ⊢
+      split at pick <;> rename_i found <;> simp only [found,↓reduceIte] <;> exact pick
+
 /-- For a converting intrinsic sibling whose body really depends on
 the hint, a path can only name an option constructor. Constants use
 the unchanged-body route, and nominal tags need no conversion. -/
