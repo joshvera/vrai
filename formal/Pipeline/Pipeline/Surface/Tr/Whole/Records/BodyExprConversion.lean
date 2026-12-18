@@ -4899,6 +4899,14 @@ theorem oneArgument {args elem label vs}
     cases done
     exact ⟨_,_,_,_,rfl,rfl,rfl,checked⟩
 
+/-- The selected constructor, its single checked child and the exact
+resolution write. The argument starts *after* the alias lookup. -/
+def SomePayload (p : _root_.Surface.Path) (args : List SArg) (d : Nat) (a : St)
+    (hit : Option (Check.Ty × Nat)) (v : V) (z : St) : Prop :=
+  ∃ elem n id x y m, v.ty = .option elem ∧ hit = some (v.ty,1) ∧
+    d = n+1 ∧ args = [.mk id x] ∧ (Check.exprAt n x (some elem)).run a = .ok (y,m) ∧
+    (Check.noteRes p.span (.ctor v.ty 1)).run m = .ok ((),z)
+
 /-- A Some spelling can reach an installed function or a constructor.
 Only a cold qualified alias can supply a result whose indices have
 not already been established at entry. -/
@@ -4912,6 +4920,7 @@ theorem installedCall {p : _root_.Surface.Path} {sp args elem}
         ColdAlias b p ∧ ¬ Index.Good (Index.extent b) v.ty ∧
         (∃ hit next, (Check.resolveCtorAt d p none).run b = .ok (hit,next) ∧
           Index.Good (Index.extent next) v.ty ∧
+          (hit ≠ none → SomePayload p args d next hit v z) ∧
           ((next.callables.contains key = true → hit = none) → ∀ y,
             (Check.callExprAt (d+1) (.mk (.path p) sp) args (some (.option y)) s).run next =
               .ok (v,z))) ∧
@@ -4968,7 +4977,8 @@ theorem installedCall {p : _root_.Surface.Path} {sp args elem}
     have bare := optionLookup pick diff
     by_cases good : Index.Good (Index.extent b) v.ty
     · exact .inr ⟨good,replay⟩
-    have indexed : Index.Good (Index.extent next) v.ty := by
+    have data : Index.Good (Index.extent next) v.ty ∧
+        (hit ≠ none → SomePayload p args d next hit v z) := by
       cases hit with
       | none =>
         have state := ((Index.step d).resolveCtorAt _ _ Index.Good.none
@@ -4984,18 +4994,30 @@ theorem installedCall {p : _root_.Surface.Path} {sp args elem}
         cases read
         cases done
         have known : Index.Good (Index.extent next) (ps,ret) := state.callables key _ sig
-        exact Index.Good.second known
+        exact ⟨Index.Good.second known,fun h => (h rfl).elim⟩
       | some pair =>
         obtain ⟨ty,i⟩ := pair
         dsimp only at tail
-        obtain ⟨_,_,_,rows⟩ := bindRun tail
-        obtain ⟨_,_,_,note⟩ := bindRun rows
-        obtain ⟨_,_,_,ret⟩ := bindRun note
+        rw [StateT.run_bind,BodyStmt.Guard.variantRun,okBind] at tail
+        obtain ⟨_,_,params,note⟩ := bindRun tail
+        obtain ⟨_,_,wrote,ret⟩ := bindRun note
         cases ret
-        exact lookupIndex valid bare
+        have indexed := lookupIndex valid bare
+        refine ⟨indexed,fun _ => ?_⟩
+        have option : ∃ inner, ty = .option inner := by
+          change Check.needsCoerce ty _ = true at need
+          cases ty <;> try contradiction
+          exact ⟨_,rfl⟩
+        obtain ⟨inner,rfl⟩ := option
+        have changed : next ≠ b := by rintro rfl; exact good indexed
+        cases someIndex (lookupChange bare changed) name bare
+        obtain ⟨n,id,x,y,depth,only,_,checked⟩ :=
+          oneArgument (elem := inner) params
+        exact ⟨inner,n,id,x,y,_,rfl,rfl,depth,only,checked,wrote⟩
+    obtain ⟨indexed,payload⟩ := data
     have changed : next ≠ b := by rintro rfl; exact good indexed
     have cold := lookupChange bare changed
-    exact .inl ⟨_,qual,found,cold,good,⟨_,_,bare,indexed,callAfter original name qual found cold bare⟩,
+    exact .inl ⟨_,qual,found,cold,good,⟨_,_,bare,indexed,payload,callAfter original name qual found cold bare⟩,
       fun _ _ scope name => bareLookup bare scope name⟩
   | true =>
     right
@@ -5076,6 +5098,8 @@ theorem shadowReplay {t}
         ColdAlias b p ∧ ¬ Index.Good (Index.extent b) v.ty ∧
         (∃ hit next, (Check.resolveCtorAt (d-4) p none).run b = .ok (hit,next) ∧
           Index.Good (Index.extent next) v.ty ∧
+          (hit ≠ none → ∃ exit, (Check.exprBodyAt (d-2) x (some t)).run b = .ok (v,exit) ∧
+            SomePayload p args (d-4) next hit v exit) ∧
           ((next.callables.contains key = true → hit = none) →
             (Check.exprAt d x (some v.ty)).run next = .ok (v,z))) ∧
         ∀ i xid, Check.scopedPath.go b b.cur p.segments = (i,[xid]) → xid.text ≠ "Some") ∨
@@ -5096,6 +5120,7 @@ theorem shadowReplay {t}
     cases d with
     | zero => rw [Check.exprBodyAt] at body; contradiction
     | succ d =>
+      have original := body
       rw [Check.exprBodyAt.eq_def] at body
       dsimp only [_root_.Surface.Expr.k] at body
       cases d with
@@ -5127,9 +5152,9 @@ theorem shadowReplay {t}
             Bool.false_eq_true,↓reduceIte,StateT.run_bind,StateT.run_get,pure_bind]
           repeat' first | rfl | split
         obtain miss | ⟨good,again⟩ := installedCall body name need valid
-        · obtain ⟨key,qual,found,cold,bad,⟨hit,next,pick,indexed,again⟩,scope⟩ := miss
+        · obtain ⟨key,qual,found,cold,bad,⟨hit,next,pick,indexed,payload,again⟩,scope⟩ := miss
           exact ⟨key,qual,found,cold,bad,⟨hit,next,pick,indexed,
-            fun clear => complete next (again clear)⟩,scope⟩
+            fun hit => ⟨_,original,payload hit⟩,fun clear => complete next (again clear)⟩,scope⟩
         exact (no ⟨good,complete b again⟩).elim
 
 /-- A left-first comparison records the intrinsic right type. Read it
@@ -5297,7 +5322,9 @@ inductive ComparisonRest (q : BodyLimits.ScanCx) (d : Nat) (b : St) (w : Option 
             Index.Origin (Index.extent mid) lo hi) ∧
           (∃ hit next, (Check.resolveCtorAt (i-4) p none).run u = .ok (hit,next) ∧
             Index.Good (Index.extent next) rv.ty ∧
-            next.callables.contains key = true ∧ hit ≠ none) ∧
+            next.callables.contains key = true ∧ hit ≠ none ∧
+            ∃ exit, (Check.exprBodyAt (i-2) r (some (Check.siblingTy lv.ty))).run u =
+              .ok (rv,exit) ∧ SomePayload p args (i-4) next hit rv exit) ∧
           ∀ i xid, Check.scopedPath.go u u.cur p.segments = (i,[xid]) → xid.text ≠ "Some")
       (left : PairInput q d b (.mk (.binary op l r) s) w v z l r i l lv)
       (edge : PairEdge d b (.mk (.binary op l r) s) w v z l r i u r (some (Check.siblingTy lv.ty)) rv mid)
@@ -5377,14 +5404,15 @@ theorem Smaller.nonScalar {domain}
               bare pending ?_ left edge right good hit layouts)
             intro path sp args pos eq
             obtain ⟨key,qual,absent,cold,bad,shift,scope⟩ := missing path sp args pos eq
-            obtain ⟨choice,next,pick,indexed,replay⟩ := shift
+            obtain ⟨choice,next,pick,indexed,payload,replay⟩ := shift
             have clash : ¬ (next.callables.contains key = true → choice = none) := by
               intro clear
               have rhs := replay clear
               exact ready ⟨_,_,_,.afterAlias result order lhs inner eq pick rhs,
                 rhs,Index.Good.some indexed,afterLookup right pick⟩
+            have chosen : choice ≠ none := fun miss => clash (fun _ => miss)
             refine ⟨key,qual,absent,cold,bad,newRangeAt inner right.slots.valid good ok bad,
-              ⟨choice,next,pick,indexed,?_,fun miss => clash (fun _ => miss)⟩,scope⟩
+              ⟨choice,next,pick,indexed,?_,chosen,payload chosen⟩,scope⟩
             exact Classical.byContradiction fun absent => clash fun found => (absent found).elim
           · exact .inl (finish left ⟨_,_,_,.inner result order lhs inner (.inr ⟨.inr rfl,rhs⟩),
               rhs,Index.Good.some valid,right⟩ same inferred)

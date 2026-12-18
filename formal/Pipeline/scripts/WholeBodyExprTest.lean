@@ -1337,6 +1337,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantPath.someSuffix,
     ``ConstantPath.someIndex,
     ``ConstantPath.oneArgument,
+    ``ConstantPath.SomePayload,
     ``ConstantPath.bareLookup,
     ``ConstantPath.installedCall,
     ``ConstantPath.shadowReplay,
