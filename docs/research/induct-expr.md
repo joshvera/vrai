@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 399
+# F0019 expression induction, #440 checkpoint 400
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 400, empty tuple assignments
+
+`ConstantPath.emptyProduct` recovers the Boolean layout from the
+checked tuple, excludes a conversion and uses the list budget even
+for zero components. Replay now calls the records empty-tuple proof
+in the assignment context. The gate checks 1,253 expression reports.
+All 13 obligations remain, including `constReplay` for nonempty tuples
+and other composite expressions.
 
 ### Checkpoint 399, exclude scanner leaves from residual assignments
 

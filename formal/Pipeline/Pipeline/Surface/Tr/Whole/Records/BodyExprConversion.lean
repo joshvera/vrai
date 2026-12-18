@@ -1560,6 +1560,49 @@ theorem noLeaf {declared key item j tag} {q : BodyLimits.ScanCx}
           cases read
           contradiction
 
+/-- Empty tuples have Boolean layout. They still pay for the
+translator's list traversal after the expression step. -/
+theorem emptyProduct {declared key item j mark} {q : BodyLimits.ScanCx}
+    (visit : Visit st declared key item (.mk (.tuple []) s))
+    (pairs : ConstantPairs q (.mk (.tuple []) s))
+    (source : ConstantSource q s visit.result.ty) (read : RecordedLayout q s τ)
+    (scan : BodyLimits.Failure.visit (j+1) q n (.value (.mk (.tuple []) s)) = .ok ()) :
+    Ready n Φ Γ {q.toCx with met := mark, locals := [], self := none} (.mk (.tuple []) s) τ := by
+  obtain ⟨d,_,_,_,trace⟩ := traceExpr visit.run
+  have body := trace.body
+  cases d with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ d =>
+    obtain ⟨_,items,ty⟩ := tupleRun body
+    generalize tupleWants [] _ = hints at items
+    cases items
+    obtain ⟨src,stored,ok,_⟩ := source
+    have exactLayout : Front.lay q.st Front.layDepth src = some .bool := by
+      rw [compatibleLayout ok,← trace.intrinsicLayout,ty]
+      rfl
+    have eq : τ = Ty.bool := by
+      unfold RecordedLayout at read
+      rw [stored] at read
+      exact Option.some.inj (read.symm.trans exactLayout)
+    subst τ
+    obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite scan
+    have plain := pairs.plain .boolean read site
+    simp only [_root_.Surface.Expr.sp] at plain
+    obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : n ≠ 0)
+    cases k with
+    | zero =>
+      change (BodyLimits.site q s >>= fun _ =>
+        BodyLimits.budget q s (1 - charge q s) "expression" >>= fun _ =>
+        BodyLimits.budget q s (1 - charge q s - 1) "literal list") = .ok () at scan
+      obtain ⟨_,_,rest⟩ := BodyLimits.splitRun scan
+      obtain ⟨_,_,last⟩ := BodyLimits.splitRun rest
+      simp [charge,plain] at last
+      contradiction
+    | succ k =>
+      exact readyOfValue (by simp [_root_.Surface.Expr.k])
+        (BodyRecords.emptyTuple (k := k) (Φ := Φ) (Γ := Γ)
+          (cx := {q.toCx with met := mark, locals := [], self := none}) body plain).2.2
+
 /-- Only terminal assignments outside the literal and operator
 inductions still need a value proof. -/
 def Remaining (st declared : St) (start : BodyLimits.ScanCx) (first : String)
@@ -1578,6 +1621,7 @@ def Remaining (st declared : St) (start : BodyLimits.ScanCx) (first : String)
     (∀ p s, value ≠ .mk (.path p) s) →
     (∀ p args member s, value ≠ .mk (.genericPath p args member) s) →
     (∀ tag, ¬ BodyLimits.Failure.Leaf value.k tag) →
+    (∀ s, value ≠ .mk (.tuple []) s) →
     ∀ k, fuel = k+2 → BodyLimits.Failure.visit j atValue k (.value value) = .ok () →
       Ready k Φ Γ (BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit) value τ
 
@@ -1605,9 +1649,14 @@ theorem replay {g model} {h : History g model st} {phase : Phases h}
     rcases dispatch visit with other | ⟨p,s,d,raw,z,rfl,trace,path⟩
     · by_cases generic : ∃ p args member s, value = .mk (.genericPath p args member) s
       case neg =>
+        by_cases product : ∃ s, value = .mk (.tuple []) s
+        · obtain ⟨s,rfl⟩ := product
+          cases j with
+          | zero => rw [BodyLimits.Failure.visit] at seen; contradiction
+          | succ j => exact emptyProduct (q := home q key item) visit pairs source read seen
         exact work visit route state owner found assigned cached scan saved pairs source read
           regular nonBool nonNumber other (fun p args m s eq => generic ⟨p,args,m,s,eq⟩)
-          (fun _ => noLeaf visit seen nonBool nonNumber) k spent seen
+          (fun _ => noLeaf visit seen nonBool nonNumber) (fun s eq => product ⟨s,eq⟩) k spent seen
       obtain ⟨p,args,member,s,rfl⟩ := generic
       obtain ⟨d,raw,z,_,trace⟩ := traceExpr visit.run
       have body := trace.body
