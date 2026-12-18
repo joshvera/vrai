@@ -2,6 +2,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyStmtBoundary
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRhsSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSetup
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingComprehensions
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingIf
 
 /-! F0019, #440. Apply shared recording rules to the checked heads on
 either side of an initializer, keeping the expression call out of both. -/
@@ -249,7 +250,25 @@ theorem collectionWalk (lit : BodyLayout.CollectionLiteral) (rules : LocalRules 
           obtain ⟨i,_,rfl,_,order⟩ := BodyExpr.seqRun run
           exact siblings rules (by omega) order src
 
+/-- At the outer if, the chain stamps only the nested branch sites.
+The shared conditional rule includes a possible early inference call. -/
+theorem conditionalWalk {test yes other} (rules : LocalRules k)
+    (src : Good k (ExprKind.if_ test yes (some other))) (le : d ≤ checkDepth) :
+    Walks (wantPolicy k.key) k
+      (Check.exprBodyAt d (.mk (.if_ test yes (some other)) s) w) := by
+  cases d with
+  | zero => rw [Check.exprBodyAt]; exact Walks.failure _
+  | succ d =>
+    rw [Check.exprBodyAt.eq_def]
+    change Walks _ k (Check.ifExprAt d (.mk (.if_ test yes (some other)) s) w)
+    cases d with
+    | zero => rw [Check.ifExprAt]; exact Walks.failure _
+    | succ d =>
+      exact Walks.ifExprAt (rules.expr d (by omega))
+        (rules.calls.value (BodyQuant.wantPassive _) (by omega)) (BodyQuant.wantValues _) src
+
 inductive FramedBody : SExpr → Prop where
+  | conditional {test yes other sp} : FramedBody (.mk (.if_ test yes (some other)) sp)
   | scope {e : SExpr} : ScopedBody e → FramedBody e
   | operands {e : SExpr} : OperandBody (fun _ => True) e → FramedBody e
   | collection {s : Span} (lit : BodyLayout.CollectionLiteral) : FramedBody (.mk lit.kind s)
@@ -258,6 +277,7 @@ theorem FramedBody.walk (shape : FramedBody e) (rules : LocalRules k)
     (src : Good k e.k) (le : d ≤ checkDepth) :
     Walks (wantPolicy k.key) k (Check.exprBodyAt d e w) := by
   cases shape with
+  | conditional => exact conditionalWalk rules src le
   | scope h => exact h.walk rules src le
   | operands h =>
     intro start value finish run

@@ -999,6 +999,34 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
           (cx.wantAtRec 0 base.sp).isNone && (cx.wantAtRec 0 nested.sp).isNone do
         throw <| IO.userError "an inner conversion reached the wrong operand site"
   IO.println "Checked conversion inside a block in an indexed sequence"
+  let ifSite : Span := ⟨1140,1220⟩
+  let branch : Span := ⟨1160,1220⟩
+  let condition := fun (pos : Nat) => _root_.Surface.Expr.mk (.bool false) ⟨pos,pos+5⟩
+  for aliasing in [false,true] do
+    let loc : Span := if aliasing then ifSite else ⟨1188,1192⟩
+    let later := _root_.Surface.Block.mk [typed "inner" 1172 "Nat" loc]
+      (.mk (.set [.mk .selfValue ⟨1195,1199⟩]) ⟨1194,1200⟩) ⟨1170,1202⟩
+    let alternative : SExpr := .mk (.if_ (condition 1163) later
+      (some (.mk (.set []) ⟨1214,1216⟩))) branch
+    let rhs : SExpr := .mk (.if_ (condition 1143)
+      (.mk [] (.mk (.set []) ⟨1150,1152⟩) ⟨1149,1153⟩) (some alternative)) ifSite
+    if aliasing then
+      let .error (.alias 0 (.expression,1140,1220)) := sites rhs
+        | throw <| IO.userError "a branch conversion shared the conditional slot"
+    else
+      let .ok () := sites rhs | throw <| IO.userError "distinct conditional slots rejected"
+    for mono in [false,true] do
+      let initial : Check.St :=
+        { units := #[default], model := default, record := true, within := some "test",
+          inMono := mono, body := { ctx := .action, hasSelf := true, selfTy := .int } }
+      for hint in [none,some (Check.Ty.set .int)] do
+        let .ok (_,inside) := (Check.exprBodyAt 32 rhs hint).run initial
+          | throw <| IO.userError "conditional conversion check failed"
+        let cx := Cx.forCall inside 0 "test" "test"
+        unless cx.wantAtRec 0 loc == some .nat && (cx.wantAtRec 0 ifSite).isSome == aliasing &&
+            cx.tyAtRec 0 branch == some (.set .int) && (cx.wantAtRec 0 branch).isNone do
+          throw <| IO.userError "the branch stamp changed a conditional destination"
+  IO.println "Checked conditional conversion slots with direct and later branch inference"
   let pair : SExpr := .mk (.tuple [.mk (.bool true) ⟨804,808⟩,.mk (.bool false) ⟨809,814⟩]) ⟨803,815⟩
   let seq : SExpr := .mk (.seq [pair]) ⟨802,816⟩
   let idx : SExpr := .mk (.index seq (.mk (.int 0) ⟨817,818⟩)) ⟨802,819⟩
@@ -1071,6 +1099,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Want.ScopedBody.walk,
   ``BodyStmt.Want.collectionWalk, ``BodyStmt.Want.FramedBody.walk,
   ``BodyStmt.Want.OperandBody.carries,
+  ``BodyStmt.Want.conditionalWalk,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
