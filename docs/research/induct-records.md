@@ -2876,6 +2876,13 @@ scan jobs at the post-conversion budget. The ordinary field proof
 uses the same extraction as the marked control, including the exact
 resolution write following the receiver.
 
+## Checkpoint 268
+
+`DerivedSite.project` consumes one call with the caller's marker
+shared by the receiver and the inlined body. The ordinary proof
+selects the existing marker. The marked control sets it to the field
+span, so dispatch does not charge the conversion twice.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

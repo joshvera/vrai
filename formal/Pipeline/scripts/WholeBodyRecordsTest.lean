@@ -2351,6 +2351,17 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
     1 < n ∧ ∃ id key σ, DerivedSite c d b x f raw mid (depth-1) (n-1) id key σ := by
   simpa [BodyLimits.Failure.charge,hit] using run.site here roots scan
 
+-- Mark the field span, keeping the receiver and call in that context.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x f s w raw mid result after fuel Γ c τ depth n id key σ}
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
+    (site : DerivedSite c d b x f raw mid depth n id key σ)
+    (call : DerivedCall Φ Γ {c with met := some (c.unit,s.lo,s.hi)} n id x f key σ τ) :
+    ∃ a, tr (n+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)}
+      (.mk (.field x f) s) = .ok ⟨τ,a⟩ :=
+  site.project here (.inr rfl) call
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4009,6 +4020,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``fieldResolution,
     ``getterBudget,
     ``DerivedRun.site,
+    ``DerivedSite.project,
     ``ValueBranch.sourceRun, ``ValueBranch.atExpected, ``closePayloadArms, ``closeOrderedArms,
     ``booleanArms,
     ``valueRoom, ``scannedSelf,
