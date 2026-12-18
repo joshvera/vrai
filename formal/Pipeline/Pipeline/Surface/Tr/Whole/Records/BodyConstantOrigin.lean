@@ -60,44 +60,58 @@ theorem assignmentItem (p : Phases w) (found : st.consts.get? k = some row)
 
 variable {sp : Span} {i : Item}
 
-theorem Assignment.room {pre : String} {n : Nat} (a : Assignment pre x i k) (h : Room sp (itemSites i) n) :
-    Room sp (exprSites x) n := by
+variable {role : Role}
+
+theorem Assignment.roomAt {pre : String} {n : Nat} (a : Assignment pre x i k)
+    (h : ByRole.Room sp (itemSites i) n role) :
+    ByRole.Room sp (exprSites x) n role := by
   cases a with
   | inline hit =>
     rw [itemSites,hit] at h
-    exact (h.split growsVisit (show Grows sp (exprSites x) from growsVisit)).2
+    exact (h.split ByRole.growsVisit (show ByRole.Grows sp (exprSites x) role from ByRole.growsVisit)).2
   | model hit =>
     rw [itemSites] at h
     refine h.each ?_ _ hit
     intro e
-    cases e <;> simp only [entrySites,exprSites,typeSites] <;> site_growth
+    cases e <;> simp only [entrySites,exprSites,typeSites] <;> grow_keys
   | imported hit =>
     rw [itemSites] at h
     refine h.each ?_ _ hit
     intro e
-    cases e <;> exact growsVisit
+    cases e <;> exact ByRole.growsVisit
 
-private theorem used {a : Collect} (pos : ¬ Room sp a 0) : Cost sp a 1 := by
+private theorem used {a : Collect} (pos : ¬ ByRole.Room sp a 0 role) : ByRole.Cost sp a 1 role := by
   intro l r h
   exact Nat.lt_of_not_ge fun le => pos ⟨l,r,h,le⟩
+
+theorem separateAt {α : Type} {items : List α} {i j : α} {f : α → Collect}
+    (grow : ∀ a, ByRole.Grows sp (f a) role)
+    (room : ByRole.Room sp (items.forM f) 1 role) (mem : i ∈ items)
+    (paid : ¬ ByRole.Room sp (f i) 0 role) (other : j ∈ items) (diff : i ≠ j) :
+    ByRole.Room sp (f j) 0 role := by
+  induction items with
+  | nil => contradiction
+  | cons a rest ih =>
+    change ByRole.Room sp (f a >>= fun _ => rest.forM f) 1 role at room
+    rcases List.mem_cons.mp mem with rfl | inTail
+    · have tail := (room.split (used paid) (ByRole.growsList grow)).2
+      exact tail.each grow j ((List.mem_cons.mp other).resolve_left (Ne.symm diff))
+    rcases List.mem_cons.mp other with rfl | next
+    · have spent : ¬ ByRole.Room sp (rest.forM f) 0 role :=
+        fun h => paid (h.each grow i inTail)
+      exact (room.split (grow _) (used spent)).1
+    exact ih (room.split (grow a) (ByRole.growsList grow)).2 inTail next
+
+theorem Assignment.room {pre : String} {n : Nat} (a : Assignment pre x i k) (h : Room sp (itemSites i) n) :
+    Room sp (exprSites x) n :=
+  a.roomAt (role := .expression) h
 
 theorem separate {α : Type} {items : List α} {i j : α} {f : α → Collect}
     (grow : ∀ a, Grows sp (f a))
     (room : Room sp (items.forM f) 1) (mem : i ∈ items)
     (paid : ¬ Room sp (f i) 0) (other : j ∈ items) (diff : i ≠ j) :
-    Room sp (f j) 0 := by
-  induction items with
-  | nil => contradiction
-  | cons a rest ih =>
-    change Room sp (f a >>= fun _ => rest.forM f) 1 at room
-    rcases List.mem_cons.mp mem with rfl | inTail
-    · have tail := (room.split (used paid) (growsList grow)).2
-      exact tail.each grow j ((List.mem_cons.mp other).resolve_left (Ne.symm diff))
-    rcases List.mem_cons.mp other with rfl | next
-    · have spent : ¬ Room sp (rest.forM f) 0 :=
-        fun h => paid (h.each grow i inTail)
-      exact (room.split (grow _) (used spent)).1
-    exact ih (room.split (grow a) (growsList grow)).2 inTail next
+    Room sp (f j) 0 :=
+  separateAt (role := .expression) grow room mem paid other diff
 
 theorem Visit.location (v : Visit st p.declared k row x) (value : row.value = some x) :
     row.valueUnit < st.units.size ∧ ∃ i ∈ st.units[row.valueUnit]!.file.items,
@@ -107,25 +121,33 @@ theorem Visit.location (v : Visit st p.declared k row x) (value : row.value = so
   exact v.lookup
 
 /-- Every nested occurrence is charged to the importing, declaring or
-model file. A method cannot occupy the same expression slot, regardless
+model file. A method cannot occupy the same slot, regardless
 of its return type or whether the checker queues it for specialization. -/
-theorem Visit.sourceRoom (v : Visit st p.declared k row x)
-    (inj : BodyLimits.SpanInjective st) (value : row.value = some x) (sp : Span) :
-    Room sp (exprSites x) 1 ∧
-      (Cost sp (exprSites x) 1 →
-       ∀ f ∈ sourceFns st row.valueUnit, Apart sp (bodySites f)) := by
+theorem Visit.sourceRoomAt (v : Visit st p.declared k row x)
+    (inj : BodyLimits.SpanInjective st) (value : row.value = some x) (sp : Span) (role : Role) :
+    ByRole.Room sp (exprSites x) 1 role ∧
+      (ByRole.Cost sp (exprSites x) 1 role →
+       ∀ f ∈ sourceFns st row.valueUnit, ByRole.Apart sp (bodySites f) role) := by
   obtain ⟨valid,i,mem,whereAt⟩ := v.location value
-  have room := fileRoom inj valid sp
-  refine ⟨whereAt.room (room.each (fun _ => growsItem) i mem),?_⟩
+  have room := ByRole.fileRoom (role := role) inj valid sp
+  refine ⟨whereAt.roomAt (room.each (fun _ => ByRole.growsItem) i mem),?_⟩
   intro cost f fn
   obtain ⟨j,other,decl⟩ := List.mem_flatMap.mp fn
   have diff : i ≠ j := by
     intro eq
     subst j
     cases whereAt <;> contradiction
-  have paid : ¬ Room sp (itemSites i) 0 := fun zero => by
-    have bad := (whereAt.room zero).bound cost
+  have paid : ¬ ByRole.Room sp (itemSites i) 0 role := fun zero => by
+    have bad := (whereAt.roomAt zero).bound cost
     contradiction
-  exact (itemRoom (separate (fun _ => growsItem) room mem paid other diff) f decl).none growsVisit
+  have away := separateAt (fun _ => ByRole.growsItem) room mem paid other diff
+  exact (ByRole.itemRoom away f decl).none ByRole.growsVisit
+
+theorem Visit.sourceRoom (v : Visit st p.declared k row x)
+    (inj : BodyLimits.SpanInjective st) (value : row.value = some x) (sp : Span) :
+    Room sp (exprSites x) 1 ∧
+      (Cost sp (exprSites x) 1 →
+       ∀ f ∈ sourceFns st row.valueUnit, Apart sp (bodySites f)) :=
+  v.sourceRoomAt inj value sp .expression
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.ConstantRows

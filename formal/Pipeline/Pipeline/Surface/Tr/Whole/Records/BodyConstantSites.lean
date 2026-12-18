@@ -148,6 +148,21 @@ theorem instanceLookup {rs : BodyLimits.RequestRoots st} {j q} (p : Phases w)
   rw [← modeUnit j.job q.key]
   exact live.1
 
+/-- In the assignment unit, a committed body cannot use a resolution
+key already spent in the constant. This covers both queue drains,
+including specializations with a formula-shaped return type. -/
+theorem Visit.resolutionApart {rs : BodyLimits.RequestRoots st} {j q}
+    (v : Visit st p.declared k row x)
+    (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
+    {sp : Span} (cost : ByRole.Cost sp (BodyLimits.Occurrence.exprSites x) 1 .resolution)
+    (mem : j ∈ w.visits) (hit : blockAt j = some q) (same : home j.job = row.valueUnit) :
+    ByRole.Apart sp (bodySites q.item) .resolution := by
+  have line := lines p (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem
+  have src := line.source
+  rw [same,← (line.block _ hit).2.1] at src
+  exact (v.sourceRoomAt (BodyLimits.roots_spanInjective selected) assigned sp .resolution).2
+    cost q.item src
+
 /-- A value lookup under any committed caller falls back to the
 ordinary type table, including generated methods and law copies. -/
 theorem Visit.valueLookup {rs : BodyLimits.RequestRoots st} {j q}
