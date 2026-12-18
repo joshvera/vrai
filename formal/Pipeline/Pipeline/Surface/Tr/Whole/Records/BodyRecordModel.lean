@@ -249,4 +249,20 @@ theorem modelFairness (u sp n) : FairnessStep u sp n := by
       cases eq
       exact fairnessCall ih src run nd h
 
+/-- Fairness as a temporal subformula invokes the same checker at one
+smaller budget. The returned tag is forced by its successful run. -/
+theorem modelFair {n e ty d result}
+    (src : Good ((ordinaryName u sp).home j) e)
+    (run : (Check.fairAt n e ty d).run s = .ok (result,t))
+    (nd : t.callableOrder.Nodup) (h : ModelInputs u sp s j) :
+    result = .fair ∧ ModelInputs u sp t j := by
+  cases n with
+  | zero => rw [Check.fairAt.eq_def] at run; contradiction
+  | succ n =>
+    rw [Check.fairAt.eq_def] at run
+    dsimp only at run
+    obtain ⟨⟨⟩,_,check,last⟩ := bindRun run
+    cases last
+    exact ⟨rfl,modelFairness u sp n src check nd h⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

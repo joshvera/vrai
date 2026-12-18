@@ -2313,6 +2313,10 @@ Both fairness primitives preserve model inputs through the argument scan, lifted
 
 The successful checker split leaves exactly sequences, universal quantifiers, paths and path calls. The unit and formula continuations now pass along equality of the inner and outer registration orders, so both path forms use the same smaller-budget proof. The nested list control needs no recursive premise.
 
+## Checkpoint 180
+
+A successful fairAt returns the fairness tag and preserves the model inputs for subsequent temporal checking. Its only recursive operation is the completed fairnessInAt proof at the preceding budget. The control observes both the returned tag and the protected resolution at checkDepth.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

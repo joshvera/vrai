@@ -1246,6 +1246,15 @@ example {u j sp ty d e loc p pos} {s t : Check.St}
     (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none :=
   (modelFairness u sp checkDepth src run nd h).initial.protectedSite
 
+-- Observe the temporal tag as well as the protected resolution.
+open BodyHistory.Slots in
+example {u j sp ty d e result} {s t : Check.St}
+    (h : ModelInputs u sp s j) (src : Good ((ordinaryName u sp).home j) e)
+    (run : (Check.fair e ty d).run s = .ok (result,t)) (nd : t.callableOrder.Nodup) :
+    result = .fair ∧ t.resAt.get? (u,sp.lo,sp.hi) = none := by
+  obtain ⟨tag,next⟩ := modelFair (n := checkDepth) src run nd h
+  exact ⟨tag,next.initial.protectedSite⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3022,6 +3031,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``fairnessQuantified,
     ``fairnessCall,
     ``modelFairness,
+    ``modelFair,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
