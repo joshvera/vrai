@@ -53,6 +53,7 @@ private def sample (bs : List Binder) : Graph :=
   let typed (te : TypeExpr) : Binder :=
     .mk (.mk (.path (path "x" 396)) ⟨396,397⟩) (.type te) ⟨396,te.sp.hi⟩
   let inner := TypeExpr.mk (.tuple [ty "Bool" 408,ty "Bool" 413]) ⟨407,418⟩
+  let somePair := TypeExpr.mk (.path (path "Option" 400) [inner]) ⟨400,419⟩
   let tuple := TypeExpr.mk (.tuple [ty "Bool" 401,inner]) ⟨400,419⟩
   let mul := Expr.mk (.binary .mul (.mk (.int 2) ⟨408,409⟩) (.mk (.int 3) ⟨412,413⟩)) ⟨408,413⟩
   let hi := Expr.mk (.binary .add (.mk (.int 1) ⟨404,405⟩) mul) ⟨404,413⟩
@@ -63,6 +64,7 @@ private def sample (bs : List Binder) : Graph :=
     ("typed Bool",[typed (ty "Bool" 400),binder 426],some .bool),
     ("typed map",[typed maps,binder 426],some (.map .bool (.set .bool))),
     ("listed option",[typed opt,binder 426],some (.option .bool)),
+    ("option pair",[typed somePair,binder 426],some (.option (.tuple [.bool,.bool]))),
     ("nested tuple",[typed tuple,binder 426],some (.tuple [.bool,.tuple [.bool,.bool]])),
     ("computed range",[typed interval,binder 426],none)]
   for (label,bs,expected) in cases do
@@ -99,10 +101,15 @@ private def sample (bs : List Binder) : Graph :=
       | .map .., .ok xs =>
         -- For each Boolean key, omit it or choose one of four sets.
         unless xs.length == 25 do throw <| IO.userError s!"expected 25 maps, got {xs.length}"
-      | .tuple .., .error msg =>
-        if msg == exhausted then throw <| IO.userError "listed tuple probe exhausted"
-      | .option .., .error msg =>
-        if msg == exhausted then throw <| IO.userError "listed option probe exhausted"
+      | .tuple .., .error msg | .option .., .error msg =>
+        if msg == exhausted then throw <| IO.userError s!"listed probe exhausted ({label})"
+        let xs ← IO.ofExcept (tyVals 994 .empty Γ c actual σ)
+        let count := match actual with
+          | .option (.tuple _) => 5
+          | .option _ => 3
+          | _ => 8
+        unless xs.length == count do
+          throw <| IO.userError s!"expected {count} listed values, got {xs.length} ({label})"
       | _, _ => throw <| IO.userError s!"unexpected probe branch ({label})"
     let .ok ⟨.set .bool,_⟩ := tr 997 .empty (Pipeline.Model.selfTy layout) c rhs
       | throw <| IO.userError s!"initializer did not translate ({label})"
@@ -667,6 +674,35 @@ private theorem listedTupleDomain {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : T
   simp only [List.mem_cons,List.not_mem_nil,or_false,or_self,forall_eq]
   exact ListedValues.bool
 
+/-- The first typed binder is listed. Its probe refuses direct
+enumeration, but typeDom can construct the option and tuple values.
+The literal binder then shadows the same name. -/
+private theorem listedUnionChildren {p : Input} {rs : RequestRoots p.st} {r : Whole2.Ref}
+    {pat : _root_.Surface.Pattern} {ss : List SStmt} {tail : SExpr} {te : _root_.Surface.TypeExpr}
+    {sp loc pos value p₁ b₁ p₂ e₂ s₂ b₂ : Span}
+    (selected : BodySound.Selected p rs) (mem : r ∈ p.predicates)
+    (lay : Front.lay p.st Front.layDepth rs.state = some p.S)
+    (recorded : let c := (Cx.forCall p.st r.unit r.key r.decl.name.text).bindState r.decl
+      c.patTyRec c.unit p₁ = some (.option (.tuple [.bool,.bool])))
+    (body : r.decl.body = .mk (.let_ pat none (.mk (.setOf (.mk (.path ⟨[⟨"x",value⟩],value⟩) value)
+      [.mk (.mk (.path ⟨[⟨"x",p₁⟩],p₁⟩) p₁) (.type te) b₁,
+       boolBinder ⟨"x",p₂⟩ p₂ p₂ e₂ s₂ b₂] none) sp) loc :: ss) tail pos) :
+    CheckedUnion p rs r [.mk (.mk (.path ⟨[⟨"x",p₁⟩],p₁⟩) p₁) (.type te) b₁,
+      boolBinder ⟨"x",p₂⟩ p₂ p₂ e₂ s₂ b₂] := by
+  apply selectedProjection selected mem lay body
+  intro q dom site member
+  simp only [List.mem_cons,List.not_mem_nil,or_false,boolBinder] at member
+  rcases member with eq | eq <;> cases eq
+  · refine ⟨_,_,_,rfl,?_⟩
+    intro t read
+    rw [Option.some.inj (read.symm.trans recorded)]
+    refine .option (.tuple ?_)
+    simp only [List.mem_cons,List.not_mem_nil,or_false,or_self,forall_eq]
+    exact .bool
+  · refine ⟨_,_,_,rfl,_,_,rfl,.set trivial ?_⟩
+    simp only [List.mem_singleton,forall_eq]
+    exact .atom .boolean trivial
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -707,6 +743,7 @@ private theorem listedTupleDomain {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : T
     ``BinderScan.recorded, ``BooleanCollection.inputs, ``mixedUnionChildren,
     ``Counted.next, ``ListedValues.bool, ``Listed.capProduct, ``Listed.rows,
     ``Listed.records, ``ListedValues.tuple, ``listedInputs, ``listedTupleDomain,
+    ``Listed.branchValues, ``ListedValues.option, ``BooleanField.values, ``listedUnionChildren,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

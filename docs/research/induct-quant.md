@@ -1,5 +1,25 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 210, translate option payloads in selected projections
+
+`Listed.branchValues` reuses the record lane's payload and injection
+proofs at a constructor index. `ListedValues.option` accounts for both
+the empty constructor and its singleton-field sibling. `BooleanField`
+allows arbitrary nesting of Boolean, tuple and option fields. The
+checked layout now flows into `BooleanCollection.inputs` for these
+fields, including the nested value under a map key temporary.
+
+`listedUnionChildren` uses an option of Boolean pairs and a shadowing
+literal binder. The selected predicate controls checked 3 values for
+an option of Booleans, 5 for an option of pairs and 8 for a nested
+tuple. All three translated after direct probe refusal. The integration
+audit verified 122 reports.
+
+Still open are nominal struct and variant enumeration, closed
+enumeration of other field types, `EndpointInput` beyond the paired
+trees (including coercion reads), and the general body translation
+in `ProjectionInputs.body`.
+
 ## Checkpoint 209, translate listed tuples from counted fields
 
 `Counted.next` splits successful sizing and endpoint visits for

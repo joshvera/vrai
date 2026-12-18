@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantParent
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutTerms
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordConstructors
 
 /-! F0019, #440. Translate listed domains at the cardinality and
 endpoint allowances of the scan. -/
@@ -210,6 +211,89 @@ theorem ListedValues.tuple (each : ∀ t ∈ cs, ListedValues d a Φ Γ c t) :
     simp only [layout,Bind.bind,Except.bind,run,small,↓reduceIte]
     exact terms
 
+namespace Listed
+
+def variantRow (ts pts : List Ty) (i : Nat) (τ : Ty) (r : List (STm Φ Γ)) :
+    E (Tm Φ Γ τ) := do
+  (← Tm.inject pts i (← payloadOf ts r)).at? τ "a variant's values"
+
+def branch (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (pts : List Ty) (τ : Ty)
+    (entry : List Check.Ty × Nat) : E (List (Tm Φ Γ τ)) := do
+  let ts ← entry.1.mapM c.lay
+  let cols ← (entry.1.zip ts).mapM (column n Φ Γ c)
+  if cols.foldl (fun x col => x * col.length) 1 > maxTyVals then
+    throw "translator: a binder over a type with too many values"
+  (product cols).mapM (variantRow ts pts entry.2 τ)
+
+/-- Every constructor uses the same product calculation as a tuple.
+Inject each payload at its actual constructor index. -/
+theorem branchValues {pts : List Ty} {i : Nat}
+    (layout : cs.mapM c.lay = .ok ts) (slot : pts[i]? = some (Front.payloadTy ts))
+    (each : ∀ t ∈ cs, ListedValues d a Φ Γ c t)
+    (scan : Counted d a (Sizing.product (Sizing.ofType a n .tyVals) cs) m) :
+    ∃ xs, branch n Φ Γ c pts (Front.sumTy pts) (cs,i) = .ok xs ∧ xs.length = m := by
+  obtain ⟨cols,run,cells,small,count⟩ := rows layout each scan
+  have step : ∀ (j : Nat) r, (product cols)[j]? = some r →
+      ∃ x, variantRow ts pts i (Front.sumTy pts) r = .ok x ∧ True := by
+    intro j r hit
+    obtain ⟨p,payload⟩ := BodyRecords.rowPayload (cells r (List.mem_of_getElem? hit))
+    obtain ⟨u,term⟩ := BodyRecords.injectAt slot p
+    refine ⟨u,?_,trivial⟩
+    simp only [variantRow,payload,Bind.bind,Except.bind,term,Tm.at?]
+    rfl
+  obtain ⟨xs,terms,len,_⟩ := BodyLayout.batch (P := fun _ _ => True) step
+  refine ⟨xs,?_,len.trans count⟩
+  simp only [branch,layout,Bind.bind,Except.bind,run,small,↓reduceIte]
+  exact terms
+
+end Listed
+
+theorem ListedValues.option (child : ListedValues d a Φ Γ c t) :
+    ListedValues d a Φ Γ c (.option t) := by
+  intro n τ m lay scan
+  rw [show Front.layDepth = (Front.layDepth-1)+1 from rfl,Front.lay] at lay
+  obtain ⟨σ,h,out⟩ := Option.bind_eq_some_iff.mp lay
+  cases out
+  have field : c.lay t = .ok σ := by
+    rw [Cx.lay,BodyExpr.layoutMore (Nat.sub_le ..) h]; rfl
+  match n with
+  | 0 | 1 => have := scan.size; contradiction
+  | k+2 =>
+    let fields := Sizing.product (Sizing.ofType a k .tyVals)
+    change Counted d a ((fields []).next fun i => (fields [t]).next fun j =>
+      Sizing.count (cap (cap (0+i)+j))) m at scan
+    obtain ⟨i,noneScan,rest⟩ := scan.next
+    obtain ⟨j,someScan,total⟩ := rest.next
+    let pts := [Ty.bool,σ]
+    obtain ⟨xs,first,lx⟩ := Listed.branchValues (pts := pts) (i := 0) (ts := [])
+      (Φ := Φ) (Γ := Γ) (c := c) (cs := []) rfl rfl (by simp) noneScan
+    have layout : [t].mapM c.lay = .ok [σ] := by rw [List.mapM_cons,field]; rfl
+    obtain ⟨ys,second,ly⟩ := Listed.branchValues (pts := pts) (i := 1)
+      (Φ := Φ) (Γ := Γ) layout rfl (by intro x mem; cases List.mem_singleton.mp mem; exact child) someScan
+    have count := total.size
+    change Except.ok (cap (cap (0+i)+j)) = _ at count
+    cases count
+    change ∃ vs, tyVals (k+2) Φ Γ c (.option t) (Front.sumTy pts) = .ok vs ∧ _
+    refine ⟨xs ++ ys,?_,?_⟩
+    · rw [tyVals.eq_def]
+      change variantVals (k+1) Φ Γ c (.option t) (Front.sumTy pts) = _
+      rw [variantVals.eq_def]
+      have payload : c.payloadTys (.option t) = .ok pts := by
+        simp only [Cx.payloadTys,Cx.ctors,pure,Except.pure,Bind.bind,Except.bind,
+          List.mapM_cons,List.mapM_nil,field]
+        rfl
+      simp only [payload]
+      change (do
+        let per ← [(([] : List Check.Ty),0),([t],1)].mapM
+          (Listed.branch k Φ Γ c pts (Front.sumTy pts))
+        return per.flatten) = _
+      rw [List.mapM_cons,List.mapM_cons,first,second]
+      simp [Bind.bind,Except.bind,pure,Except.pure]
+    · change cap (xs ++ ys).length = _
+      rw [List.length_append,lx,ly]
+      unfold cap
+      omega
+
 /-- Listed structural types dispatch to tyVals after one step.
 No equality of caller environments is required. -/
 theorem listedInputs (shape : (∃ cs, t = .tuple cs) ∨ (∃ u, t = .option u))
@@ -229,5 +313,19 @@ theorem listedInputs (shape : (∃ cs, t = .tuple cs) ∨ (∃ u, t = .option u)
       rw [typeDom.eq_def]
       simp only [↓reduceIte,layout,Bind.bind,Except.bind,run]
       rfl
+
+/-- Fields whose enumerations are closed under the product and
+constructor operations. Sets and maps use a different dispatch when
+they occur inside a listed field. -/
+inductive BooleanField : Check.Ty → Prop where
+  | bool : BooleanField .bool
+  | tuple {cs : List Check.Ty} : (∀ t ∈ cs, BooleanField t) → BooleanField (.tuple cs)
+  | option {t : Check.Ty} : BooleanField t → BooleanField (.option t)
+
+theorem BooleanField.values (shape : BooleanField t) : ListedValues d a Φ Γ c t := by
+  induction shape with
+  | bool => exact ListedValues.bool
+  | tuple _ ih => exact ListedValues.tuple ih
+  | option _ ih => exact ListedValues.option ih
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

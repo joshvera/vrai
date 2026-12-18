@@ -591,23 +591,36 @@ theorem UnionScan.probeAt {origin : Cx} {value : SExpr} {dom : _root_.Surface.Do
     rw [base]
     exact ⟨fun _ => paid,fun _ _ => rfl⟩
 
-/-- These type domains have no endpoint or listed-value translations.
-Use the checked type, since a type name can be substituted. -/
+/-- Use the checked type after substitution. Listed fields have their
+own enumeration, while outer sets and maps recurse through typeDom. -/
 inductive BooleanCollection : Check.Ty → Prop where
   | bool : BooleanCollection .bool
+  | tuple {cs : List Check.Ty} : (∀ t ∈ cs, BooleanField t) → BooleanCollection (.tuple cs)
+  | option {u : Check.Ty} : BooleanField u → BooleanCollection (.option u)
   | set {u : Check.Ty} : BooleanCollection u → BooleanCollection (.set u)
   | map {u v : Check.Ty} : BooleanCollection u → BooleanCollection v → BooleanCollection (.map u v)
 
-theorem BooleanCollection.inputs {base : Cx} (shape : BooleanCollection t) :
+theorem BooleanCollection.inputs {base : Cx} (shape : BooleanCollection t)
+    (layout : Front.lay c.st Front.layDepth t = some τ) :
     TypedInputs l k Φ Γ base c t τ := by
   induction shape generalizing k Γ c τ with
   | bool => rw [TypedInputs]; trivial
+  | tuple fields =>
+    exact listedInputs (.inl ⟨_,rfl⟩) layout fun _ _ => (BooleanField.tuple fields).values
+  | option field =>
+    exact listedInputs (.inr ⟨_,rfl⟩) layout fun _ _ => (BooleanField.option field).values
   | set _ ih =>
+    obtain ⟨σ,rfl,child⟩ := setLayout layout
     rw [TypedInputs]
-    exact fun _ _ => ih
+    rintro _ eq
+    cases eq
+    exact ih child
   | map _ _ key val =>
+    obtain ⟨κ,ν,rfl,left,right⟩ := mapLayout layout
     rw [TypedInputs]
-    exact fun _ _ _ => ⟨key,val,val⟩
+    rintro _ _ eq
+    cases eq
+    exact ⟨key left,val right,val right⟩
 
 /-- Expression domains are literal sets. Classify type domains at
 the pattern slot retained by the selected checker run. -/
@@ -651,7 +664,7 @@ theorem namedProjectionInputs {value : SExpr} {g : Option SExpr}
       have site := scanAtPrefix (mode := .union) rfl entries cost
       have saved := site.recorded same (suffix.sameState.trans here.finalState.symm)
         unit suffix.owner suffix.frame domain note hist
-      exact ⟨hist,fun _ _ => (shape t saved).inputs,by intro _ _ eq; cases eq⟩
+      exact ⟨hist,fun _ layout => (shape t saved).inputs layout,by intro _ _ eq; cases eq⟩
   · intro t σ typed term read
     apply scan.probeAt suffix translation read
     intro e eq later _ _ _
@@ -696,7 +709,7 @@ theorem firstLetUnionChildren {value : SExpr} {g : Option SExpr}
     | type te =>
       have saved := checked.recorded same (suffix.sameState.trans here.finalState.symm)
         unit suffix.owner suffix.frame domain note history
-      exact fun _ _ => (shape t saved).inputs
+      exact fun _ layout => (shape t saved).inputs layout
   obtain ⟨t,σ,term,bind⟩ := checked.separated same
     (suffix.sameState.trans here.finalState.symm) unit
     suffix.owner child translation.separate suffix.frame head cleared
