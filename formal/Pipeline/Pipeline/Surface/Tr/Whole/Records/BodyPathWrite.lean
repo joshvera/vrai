@@ -224,5 +224,31 @@ theorem Form.remaining {g m n i p z} (form : Form kind sp) (ok : ValueRecording 
 
 end PathVisit
 
+namespace ConstantRows
+variable {g : Graph} {m : String} {st : Check.St} {w : History g m st}
+  {p : Phases w} {k : String} {row : Check.ConstDef} {kind : ExprKind} {s sp : Span}
+
+/-- A path used as a constant's value writes the ordinary table, even
+when a specialized caller later reads the constant. Carry that write
+through the remaining assignments, callable checks and model lowering. -/
+theorem Visit.pathWrite (v : Visit st p.declared k row (.mk kind s))
+    (inj : BodyLimits.SpanInjective st) (form : PathVisit.Form kind sp) :
+    ∃ a r, (∀ key, r ≠ Res.fn key) ∧ PathVisit.Present st r ∧
+      ResFrame.Wrote a st none (row.valueUnit,sp.lo,sp.hi) r := by
+  obtain ⟨a,r,u,pre,value,defined,write,post,mode⟩ := form.writes v.run
+  have wrote := (Pass.Safe.noteRes _ _).progress (b := true) write
+  have active := wrote.record.symm.trans (post.record.symm.trans v.active)
+  have h := v.ordinary inj k
+  have off : (a.inMono || a.synthetic) = false := by
+    rw [← (Prod.mk.inj mode).2,h.instance_,h.synthetic]; rfl
+  have unit : a.cur = row.valueUnit := pre.cur
+  refine ⟨a,r,value,?_,?_⟩
+  · unfold PathVisit.Present
+    rw [v.later.constants,post.constants,wrote.constants]
+    exact defined
+  · rw [← unit]
+    exact (ResFrame.ordinary write active off).later (post.during.trans v.later).resolutions
+
+end ConstantRows
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
