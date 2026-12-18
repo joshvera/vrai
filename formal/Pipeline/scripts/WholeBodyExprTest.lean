@@ -691,6 +691,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``predicateMatchOfCore,
     ``ScanTrace.pathValue,
     ``constantAtPath,
+    ``BodyUse.committedAddress,
+    ``BodyUse.constantRecording,
     ``BodyUse.constantRead,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,

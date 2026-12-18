@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 331
+# F0019 expression induction, #440 checkpoint 332
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,18 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 332, recover the committed constant value check
+
+`BodyUse.committedAddress` extracts the actual caller and its saved
+address for both finishing rules. Conversion uses the address, while
+`BodyUse.constantRecording` applies #440’s `ConstantRows.committed`
+and `Visit.recording` to the same caller. The assignment has its own
+unit even when the use was a cache hit in a specialized body.
+
+The sketch now has the value recording at the remaining destination
+step. This does not prove translation of the definition. All 1110
+expression and 723 generated layout reports pass, with **13** open.
 
 ### Checkpoint 331, follow the constant assignment edge
 

@@ -113,6 +113,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
         rw [tr,plain]
         apply constantAtPath (mark := c.met) seen (by simp [BodyLimits.Failure.charge,plain]) hit read
         intro q j item x t same free found assigned slot layout pass
+        have saved := reached.constantRecording same found assigned
         sorry -- [constReplay] translate the assigned value at its scanned destination in the caller environment
       | atom _ _ _ _ ctx _ =>
         rw [reached.path.noModelConst] at ctx

@@ -85,13 +85,11 @@ variable {Φ : FnTyEnv} {Γ : TyEnv} {result : V} {out : St} {τ : Ty}
 
 /-- Both finishing rules have a committed address, including an inner
 visit that skips the outer expected-value check. -/
-theorem BodyUse.conversion
+theorem BodyUse.committedAddress {g model}
     (here : BodyUse rs d b x w v z result out n Φ Γ c τ)
-    (read : c.checkTy x.sp = .ok src) (want : c.wantAtRec c.unit x.sp = some dst) :
-    BodyRecords.ConversionPair src dst := by
+    (h : History g model st) :
+    ∃ i q post, At h i q ∧ SavedAddress q x post st ∧ post.cur = c.unit ∧ c.key = q.key := by
   have path := here.path
-  obtain ⟨_,_,checked⟩ := path.checkedModel
-  obtain ⟨h⟩ := checkedHistory checked
   obtain ⟨full,⟨y,post,run⟩,_,_,_,_,root,lift⟩ := path.anchored
   have value : BodyLayout.ValueRun d b x w post := by
     cases full
@@ -102,12 +100,38 @@ theorem BodyUse.conversion
     cases full
     · exact InnerNested.here run
     · exact Nested.here run
-  obtain ⟨state,_,q,_,saved⟩ := root.committed h here.selected (lift nested)
+  obtain ⟨state,_,q,caller,saved⟩ := root.committed h here.selected (lift nested)
   obtain ⟨effect,same⟩ := value.afterBody here.finish.body
   obtain ⟨⟨_,unit⟩,owner⟩ := path.bodyRecording here.selected here.finish.body
   have key : c.key = q.key := Option.some.inj
     (((Prod.mk.inj same).1.trans owner).symm.trans saved.owner)
-  exact saved.conversion h here.selected state (effect.cur.trans unit) key here.site read want
+  exact ⟨_,_,_,caller,saved,effect.cur.trans unit,key⟩
+
+theorem BodyUse.conversion
+    (here : BodyUse rs d b x w v z result out n Φ Γ c τ)
+    (read : c.checkTy x.sp = .ok src) (want : c.wantAtRec c.unit x.sp = some dst) :
+    BodyRecords.ConversionPair src dst := by
+  obtain ⟨_,_,checked⟩ := here.path.checkedModel
+  obtain ⟨h⟩ := checkedHistory checked
+  obtain ⟨_,_,_,_,saved,unit,key⟩ := here.committedAddress h
+  exact saved.conversion h here.selected here.finalState unit key here.site read want
+
+/-- A constant read uses the committed assignment, even on a cache
+hit. Its recording was made in the value unit and is visible under
+this particular caller key, including for a specialized caller. -/
+theorem BodyUse.constantRecording {q : BodyLimits.ScanCx} {key item value}
+    (here : BodyUse rs d b x w v z result out n Φ Γ c τ)
+    (same : q.toCx = c) (found : c.st.consts.get? key = some item)
+    (assigned : item.value = some value) :
+    BodyLayout.ValueRecording (BodyLayout.PathVisit.home q key item) value := by
+  obtain ⟨_,_,checked⟩ := here.path.checkedModel
+  obtain ⟨h⟩ := checkedHistory checked
+  obtain ⟨_,_,_,caller,_,_,owner⟩ := here.committedAddress h
+  obtain ⟨phase⟩ := phases h
+  rw [here.finalState] at found
+  obtain ⟨visit⟩ := BodyLayout.ConstantRows.committed phase found assigned
+  exact visit.recording here.selected assigned caller
+    ((congrArg Cx.st same).trans here.finalState) ((congrArg Cx.key same).trans owner) rfl
 
 /-- The destination shares the observed layout. After a Nat rewrite
 the final type is Nat too, but Int still witnesses the conversion. -/
