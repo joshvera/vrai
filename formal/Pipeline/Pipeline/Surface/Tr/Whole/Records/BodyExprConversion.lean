@@ -133,6 +133,52 @@ theorem BodyUse.constantRecording {q : BodyLimits.ScanCx} {key item value}
   exact visit.recording here.selected assigned caller
     ((congrArg Cx.st same).trans here.finalState) ((congrArg Cx.key same).trans owner) rfl
 
+/-- A non-immediate assignment reaches the ordinary value scan.
+The destination itself may still require a nested Nat conversion.
+Use the assignment's recorded source, even when it differs from the
+type at the caller's path span. -/
+theorem constantOfReady {q : BodyLimits.ScanCx} {key item mark t j fuel}
+    (same : q.toCx = c)
+    (saved : BodyLayout.ValueRecording (BodyLayout.PathVisit.home q key item) x)
+    (layout : Front.lay c.st Front.layDepth t = some τ)
+    (scan : BodyLimits.Failure.destination j (BodyLayout.PathVisit.home q key item)
+      fuel t x = .ok ())
+    (regular : BodyLimits.Failure.immediate (BodyLayout.PathVisit.home q key item) x = false)
+    (child : ∀ k, fuel = k+2 →
+      BodyLimits.Failure.visit j (BodyLayout.PathVisit.home q key item) k (.value x) = .ok () →
+      Ready k Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit) x τ) :
+    ∃ tm, trDest fuel Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
+      t τ x = .ok tm := by
+  obtain ⟨k,rfl,passed⟩ := BodyRecords.destinationValue scan regular
+  have ready := child k rfl passed
+  subst c
+  let own := BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit
+  let home := BodyLayout.PathVisit.home q key item
+  have lay : own.lay t = .ok τ := by
+    rw [Cx.lay,show Front.lay own.st Front.layDepth t = some τ from layout]; rfl
+  by_cases direct : own.wantAtRec own.unit x.sp ≠ none ∨ natNested t = false
+  · exact BodyRecords.fieldDestination lay direct ready
+  have plain : own.wantAtRec own.unit x.sp = none :=
+    Classical.byContradiction fun no => direct (.inl no)
+  have nested : natNested t = true := by
+    cases eq : natNested t with
+    | true => rfl
+    | false => exact (direct (.inr eq)).elim
+  obtain ⟨src,stored⟩ := saved.rootSlot.checkedValue.recorded
+  have ok : BodyLimits.conversion home x.sp 64 src t = .ok () := by
+    rw [BodyLimits.Failure.destinationRun] at scan
+    change home.wantAtRec home.unit x.sp = none at plain
+    change BodyLimits.typed home x.sp = some src at stored
+    change (do
+      if natNested t && (home.wantAtRec home.unit x.sp).isNone then
+        if let some a := BodyLimits.typed home x.sp then BodyLimits.conversion home x.sp 64 a t
+      BodyLimits.Failure.expected j home (k+2-1) x) = .ok () at scan
+    simp only [nested,plain,Option.isNone_none,Bool.and_true,↓reduceIte,stored] at scan
+    exact (BodyLimits.splitRun scan).choose_spec.1
+  have parts : BodyRecords.PartsAt own 64 src t τ :=
+    BodyRecords.PartsAt.ofScan (c := own) ok layout
+  exact BodyRecords.nestedDestination (c := own) nested plain stored ready parts
+
 /-- The destination shares the observed layout. After a Nat rewrite
 the final type is Nat too, but Int still witnesses the conversion. -/
 theorem BodyUse.meetInputs

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 333
+# F0019 expression induction, #440 checkpoint 334
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 334, destination checks for ordinary assignment visits
+
+`constantOfReady` reduces a non-immediate assignment to the smaller
+value visit after the two destination steps. It uses the records
+family’s field and nested destination proofs. For a nested Nat
+conversion, the assignment supplies the recorded source type and the
+scanner supplies the conversion check. Neither has to match the
+caller’s path type by identity.
+
+All 1112 expression reports pass. **13** obligations remain. Wiring
+this into `constReplay` still needs the immediate bit-vector route
+and the ordinary value translation at the assignment layout.
 
 ### Checkpoint 333, one destination goal for both constant routes
 
