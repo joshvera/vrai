@@ -47,4 +47,47 @@ theorem Walks.comprehension (seq : Bool) {value : SExpr} {filter : Option SExpr}
     | exact project.bind fun _ => Walks.pure _
     | exact (guard _ rfl).bind fun _ => project.bind fun _ => Walks.pure _
 
+/-- A singleton map checks the domain against the expected key type.
+The tuple route instead checks the key under the original binders and
+installs the projections in a fresh scope before checking the value. -/
+theorem Walks.mapOfAt {key value : SExpr}
+    (ok : Passive policy) (src : Good k (ExprKind.mapOf key value bs))
+    (domain : ∀ dom w, Good k dom → Walks policy k (Check.domainWantAt d dom w))
+    (bindings : ∀ xs, Good k xs → Walks policy k (Check.bindersAt d xs false))
+    (expr : ∀ e w, Good k e → Walks policy k (Check.exprAt d e w)) :
+    Walks policy k (Check.mapOfAt (d+1) key value bs want sp) := by
+  obtain ⟨a,b,groups⟩ := src.takeExprKind_mapOf
+  rw [Check.mapOfAt.eq_def]
+  dsimp only
+  split
+  case' h_1 =>
+    split
+    case' h_1 =>
+      split
+      · apply Walks.scope ok
+        apply Walks.bind (domain _ _ (groups _ (.head _)).takeBinder_mk)
+        intro t
+        apply Walks.bind (Walks.notePat ok _ t)
+        intro _
+        apply Walks.bind (Walks.bindName ok _ t _)
+        intro _
+        exact (expr value _ b).bind fun _ => Walks.pure _
+  all_goals
+    split
+    · apply Walks.scope ok
+      apply Walks.bind (Walks.scope ok ((bindings _ groups).bind fun _ =>
+        (expr key none a).bind fun v => Walks.pure v.ty))
+      intro kt
+      split
+      · apply Walks.bind (Walks.bindName ok _ kt _)
+        intro _
+        apply Walks.bind
+        · apply Walks.loop
+          rintro ⟨name,t⟩ _ _
+          exact (Walks.bindName ok name t .none).bind fun _ => Walks.pure _
+        · intro _
+          exact (expr value _ b).bind fun _ => Walks.pure _
+      · intro _ _ _ run; cases run
+    · intro _ _ _ run; cases run
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.RecordingFrame

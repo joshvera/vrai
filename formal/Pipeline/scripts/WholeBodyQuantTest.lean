@@ -1545,6 +1545,26 @@ theorem filteredSetInterval {k : Focus} {d : Nat} {sp : Span} {bs : List SBinder
   cases eq
   exact test
 
+/-- Only descendants can write during the map body. The singleton
+route consumes the domain hint while the tuple key is checked unhinted. -/
+theorem mapBeforeWrite {u n d : Nat} {sp : Span} {bs : List SBinder}
+    {key value : SExpr} {w : Option Check.Ty} {s t : Check.St} {v : Check.V}
+    (room : Room sp (BodyLimits.Occurrence.visit n (.expr (.mk (.mapOf key value bs) sp))) 1)
+    (start : Active (quiet ⟨u,none,sp,none,none⟩ u) s)
+    (run : (Check.exprBodyAt (d+2) (.mk (.mapOf key value bs) sp) w).run s = .ok (v,t)) :
+    let k := quiet ⟨u,none,sp,none,none⟩ u
+    let walk := fun {α : Type} (f : Check.M α) => Walks (typePolicy u sp) k f
+    (∀ dom hint, Good k dom → walk (Check.domainWantAt d dom hint)) →
+    (∀ xs, Good k xs → walk (Check.bindersAt d xs false)) →
+    (∀ e hint, Good k e → walk (Check.exprAt d e hint)) →
+    ordinarySlot u sp t = ordinarySlot u sp s := by
+  intro k walk domain bindings expr
+  have src := BodyHistory.Slots.children (k := k) room rfl
+  rw [Check.exprBodyAt.eq_def] at run
+  have out := Walks.mapOfAt (sp := sp) (want := w) (typePassive u sp) src
+    domain bindings expr run start
+  exact ordinaryFrame out.2 (fun call allowed => allowed call)
+
 end ComprehensionWrites
 
 section ConditionalWrites
@@ -2731,6 +2751,36 @@ guarded branch. The duplicate must take it. -/
   IO.println "Verified any and random recording intervals"
 
 #eval show IO Unit from do
+  let base := { ctx.st with units := #[default], record := true, cur := 0, patTy := ∅, resAt := ∅ }
+  let (_,start) ← IO.ofExcept (((Check.bind "x" (.set .int)).run base).mapError (·.msg))
+  let read := fun (name : String) (s : Span) => _root_.Surface.Expr.mk (.path ⟨[⟨name,s⟩],s⟩) s
+  let binder := fun (name : String) (pos dom : Span) =>
+    _root_.Surface.Binder.mk (.mk (.path ⟨[⟨name,pos⟩],pos⟩) pos)
+      (.in_ (read "x" dom)) ⟨pos.lo,dom.hi⟩
+  let first := binder "i" ⟨16,17⟩ ⟨19,20⟩
+  let second := binder "j" ⟨22,23⟩ ⟨25,26⟩
+  let i := read "i" ⟨2,3⟩
+  let pair : SExpr := .mk (.tuple [i,read "j" ⟨4,5⟩]) ⟨1,6⟩
+  let value := read "i" ⟨9,10⟩
+  let run := fun (kind : _root_.Surface.ExprKind) (want : Check.Ty) =>
+    IO.ofExcept (((Check.exprAt 32 (.mk kind ⟨0,27⟩) (some want)).run start).mapError (·.msg))
+  let (_,single) ← run (.mapOf i value [first]) (.map .int .nat)
+  let (_,both) ← run (.mapOf pair value [first,second]) (.map (.tuple [.int,.int]) .nat)
+  let cond : SExpr := .mk (.bool true) ⟨24,26⟩
+  let (_,filtered) ← run (.setOf value [first] (some cond)) (.set .nat)
+  let (_,ordered) ← run (.seqOf value [first] (some cond)) (.seq .nat)
+  for last in [single,both,filtered,ordered] do
+    unless last.tyAt.get? (0,9,10) == some .int && last.wantAt.get? (0,9,10) == some .nat &&
+        last.tyAt.get? (0,19,20) == some (.set .int) &&
+        (BodyBindings.visible last "i").isNone && (BodyBindings.visible last "j").isNone do
+      throw (IO.userError "the scoped projection must narrow i and restore both names")
+  unless single.tyAt.get? (0,2,3) == none && both.tyAt.get? (0,2,3) == some .int &&
+      both.tyAt.get? (0,1,6) == some (.tuple [.int,.int]) &&
+      filtered.tyAt.get? (0,24,26) == some .bool && ordered.tyAt.get? (0,24,26) == some .bool do
+    throw (IO.userError "only tuple maps check the key, and both filters must be recorded")
+  IO.println "Verified scoped comprehension recordings"
+
+#eval show IO Unit from do
   let b := { ctx.st with units := #[default], cur := 0, record := true }
   let test := fun (n : Int) => _root_.Surface.Stmt.requireLet (.mk (.int n) ⟨1,4⟩)
     (.mk (.bitVec "255u8") ⟨6,11⟩) ⟨0,12⟩
@@ -3192,6 +3242,7 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.Walks.binderDomains, ``anyArmsFromDomains, ``patternAtValue,
     ``BodyHistory.RecordingFrame.Walks.quantBody, ``BodyHistory.RecordingFrame.Walks.comprehension,
     ``chooseInterval, ``filteredSetInterval,
+    ``BodyHistory.RecordingFrame.Walks.mapOfAt, ``mapBeforeWrite,
     ``BodyHistory.RecordingFrame.Walks.stepBlockAt, ``BodyHistory.RecordingFrame.Walks.blockAt,
     ``BodyHistory.RecordingFrame.Walks.bindName, ``BodyHistory.RecordingFrame.Walks.propagate,
     ``BodyHistory.RecordingFrame.Walks.resultStmt, ``BodyHistory.RecordingFrame.Walks.fnBlock,
