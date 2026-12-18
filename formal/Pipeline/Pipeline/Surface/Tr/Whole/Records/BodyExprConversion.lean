@@ -3684,6 +3684,53 @@ theorem constHint {p : _root_.Surface.Path} {unit : Nat} {name : Ident}
       · simp only [StateT.run_bind,home,BodyHistory.okBind,StateT.run_get,pure_bind,found,↓reduceIte]
     · simp only [StateT.run_bind,home,BodyHistory.okBind,StateT.run_get,pure_bind,found,↓reduceIte]
 
+/-- For a converting intrinsic sibling whose body really depends on
+the hint, a path can only name an option constructor. Constants use
+the unchanged-body route, and nominal tags need no conversion. -/
+theorem siblingPath {t : Check.Ty} {p : _root_.Surface.Path}
+    (scope : BodyEntry.Scope b Γ {c with locals := [], self := none})
+    (inner : (Check.exprInnerAt (d-1) (.mk (.path p) s) (some t)).run b = .ok (v,z))
+    (need : Check.needsCoerce v.ty t = true)
+    (depends : (Check.exprBodyAt (d-2) (.mk (.path p) s) (some t)).run b ≠
+      (Check.exprBodyAt (d-2) (.mk (.path p) s) none).run b) :
+    ∃ elem, v.ty = .option elem := by
+  have nominal : ∀ id, v.ty ≠ .def_ id := by
+    intro id eq
+    rw [eq,Check.needsCoerce.eq_def] at need
+    cases t <;> simp [Check.narrowsToNat] at need
+  match d with
+  | 0 | 1 => rw [show _ - 1 = 0 from rfl,Check.exprInnerAt] at inner; contradiction
+  | d+2 =>
+    change (Check.exprInnerAt (d+1) _ _).run b = _ at inner
+    obtain ⟨_,body⟩ := innerRun inner
+    match d with
+    | 0 => rw [Check.exprBodyAt] at body; contradiction
+    | 1 =>
+      rw [Check.exprBodyAt.eq_def] at body
+      simp only [_root_.Surface.Expr.k,Check.pathExprAt.eq_def] at body
+      contradiction
+    | d+2 =>
+      cases pathRun body with
+      | local_ _ visible _ =>
+        obtain ⟨_,_,names,_⟩ := scope.visible _ _ _ visible
+        rcases names with name | ⟨_,_,receiver⟩ <;> contradiction
+      | const home name found _ _ =>
+        rw [name] at found
+        exact (depends (constHint home found)).elim
+      | atom _ _ _ ty _ _ => exact (nominal _ ty).elim
+      | ctor pick _ _ _ =>
+        cases d with
+        | zero => rw [Check.resolveCtorAt] at pick; contradiction
+        | succ d =>
+          have tag := BodyLayout.RecordVisit.tag pick
+          generalize v.ty = ty at tag nominal ⊢
+          cases tag with
+          | globalIndex => exact (nominal _ rfl).elim
+          | localIndex decl _ =>
+            cases ty <;> try contradiction
+            case def_ => exact (nominal _ rfl).elim
+            case option => exact ⟨_,rfl⟩
+
 /-- A left-first comparison records the intrinsic right type. Read it
 at the actual exit of pairRhsAt and recover the common layout from
 the expected visit, even when expectedV would change the recording. -/
@@ -3736,6 +3783,7 @@ inductive ComparisonRest (q : BodyLimits.ScanCx) (d : Nat) (b : St) (w : Option 
       (depends : (Check.exprBodyAt (i-2) r (some (Check.siblingTy lv.ty))).run u ≠
         (Check.exprBodyAt (i-2) r none).run u)
       (contextual : ¬ IgnoresHint r)
+      (path : ∀ p pos, r = .mk (.path p) pos → ∃ elem, rv.ty = .option elem)
       (left : PairInput q d b (.mk (.binary op l r) s) w v z l r i l lv)
       (edge : PairEdge d b (.mk (.binary op l r) s) w v z l r i u r (some (Check.siblingTy lv.ty)) rv mid)
       (right : ConstantRegion q u mid r true)
@@ -3796,8 +3844,13 @@ theorem Smaller.nonScalar {domain}
             exact .inl (finish left ⟨_,_,_,.inner result order lhs inner (.inr ⟨rfl,rhs⟩),
               rhs,Index.Good.none,right⟩ same inferred)
           have contextual : ¬ IgnoresHint r := fun h => bare (by rw [ignoresHint h])
+          have path : ∀ p pos, r = .mk (.path p) pos → ∃ elem, rv.ty = .option elem := by
+            rintro p pos rfl
+            exact siblingPath (Γ := Γ) (c := q.toCx)
+              (site.childScope (mark := q.met) (depth := q.tempDepth) input edge.interval.1)
+              inner need bare
           exact .inr (.sibling kind levels trace pair post other order lhs inner ok need
-            bare contextual left edge right good hit layouts)
+            bare contextual path left edge right good hit layouts)
         | false =>
           obtain ⟨_,_,_,cost,_⟩ := traceExpr lhs
           have rhs := siblingExpected inner (by omega) ok need

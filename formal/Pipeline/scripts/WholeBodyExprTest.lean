@@ -1291,6 +1291,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantPath.intrinsicUnhinted,
     ``ConstantPath.ignoresHint,
     ``ConstantPath.constHint,
+    ``ConstantPath.siblingPath,
     ``ConstantPath.replay,
     ``BodyUse.constantTerm,
     ``BodyUse.constantRead,
