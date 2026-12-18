@@ -106,7 +106,7 @@ theorem RecordedSuffix.statement {g m} {c : ScanCx} {f : FnItem}
     (evidence : RecordedSuffix g m c f act (before ++ stmt :: after) tail)
     (selected : roots c.st = .ok rs) (body : f.body = .mk (before ++ stmt :: after) tail sp) :
     StatementSlot.Checked c act stmt := by
-  obtain ⟨_,_,_,_,loop,entry,result,loc,tables,reg,ready,probes,save⟩ := evidence.interval selected body
+  obtain ⟨_,_,_,_,loop,entry,result,loc,tables,reg,ready,_,probes,save⟩ := evidence.interval selected body
   obtain ⟨a,t,pre,head,actual,more⟩ := StatementSlot.splitAt loop
   obtain ⟨valid,_,home⟩ := pre.indices entry result
   refine ⟨reg,ready,a,t,head,actual,valid,home.trans loc,(StatementSlot.during more).trans tables,?_,?_⟩
