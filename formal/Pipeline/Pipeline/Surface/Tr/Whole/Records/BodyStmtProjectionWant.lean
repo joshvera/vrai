@@ -83,4 +83,21 @@ theorem projectionInterior {st b mid z : Check.St} {rs : BodyLimits.RequestRoots
     projectionWalk (k := k) each (Nat.le_of_lt here.path.depth.1) run⟩
   exact hit.elim (fun checked => .here checked) (fun checked => .intrinsic checked)
 
+/-- Resume the shared recording walk after the projection, including
+the let pattern and all later statements in the same predicate. -/
+theorem projectionPlain {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {raw v : Check.V} {n Φ Γ c τ}
+    (here : BodyExpr.ExprReached rs (checkDepth-5+2) b
+      (.mk (.setOf (.mk (.path p) value) bs none) sp) none raw mid v z n Φ Γ c τ)
+    (each : LiteralBinders bs) :
+    c.wantAtRec c.unit value = none := by
+  obtain ⟨_,inside,keep⟩ := projectionInterior here (by
+    intro q dom site mem
+    obtain ⟨_,_,_,_,_,_,rfl,tree⟩ := each mem
+    exact ⟨_,rfl,tree⟩)
+  have reads : BodyQuant.ResumingReads c b z _ := BodyQuant.firstLetReads here rfl
+  apply reads inside
+  intro mode key _
+  exact keep key
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Quantified

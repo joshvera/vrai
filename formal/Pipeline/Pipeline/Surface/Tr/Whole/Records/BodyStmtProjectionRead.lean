@@ -188,10 +188,7 @@ theorem checkedProjectionRead {prior : List SBinder} {x : _root_.Surface.Ident}
     (request : BodyEntry.Requested rs false r c) (binding : StateBinding rs r c Γ)
     (body : r.fn.body = .mk (.let_ pat none (.mk (.setOf
       (.mk (.path ⟨[y],atRead⟩) value) bs none) sp) loc :: ss) tail pos)
-    (each : ∀ ⦃p dom site⦄, _root_.Surface.Binder.mk p dom site ∈ bs →
-      ∃ x path name values atSet, p = .mk (.path ⟨[x],path⟩) name ∧
-        dom = .in_ (.mk (.set values) atSet) ∧
-        BodyQuant.LiteralTree (fun _ => True) (.mk (.set values) atSet))
+    (each : LiteralBinders bs)
     (same : y.text = x.text)
     (last : bs = prior ++ [.mk (.mk (.path ⟨[x],path⟩) name) dom site]) :
     ∃ b start, BodyEntry.Entry rs false r b c (.graph graph model) ∧

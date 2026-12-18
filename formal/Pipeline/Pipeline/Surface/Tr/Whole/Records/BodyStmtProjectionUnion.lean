@@ -65,8 +65,8 @@ theorem localProjectionReady {raw v out τ}
     cases filter
     exact projectionAtPrefix named source plain loop scope steps scan project layout leave post
 
-/-- Selected first lets with named literal domains and an unmarked
-read of any binder in the list. -/
+/-- The committed first let determines both conversion reads and
+the translation of the whole set, for any projected binder. -/
 theorem checkedProjectionUnion
     {graph : Graph} {model : String} {r : BodyLimits.Root}
     {pat : _root_.Surface.Pattern} {ss : List SStmt} {tail : SExpr}
@@ -76,12 +76,8 @@ theorem checkedProjectionUnion
     (request : BodyEntry.Requested rs false r c) (binding : StateBinding rs r c Γ)
     (body : r.fn.body = .mk (.let_ pat none (.mk (.setOf
       (.mk (.path ⟨[y],atRead⟩) value) bs none) sp) loc :: ss) tail pos)
-    (each : ∀ ⦃p dom site⦄, _root_.Surface.Binder.mk p dom site ∈ bs →
-      ∃ x path name values atSet, p = .mk (.path ⟨[x],path⟩) name ∧
-        dom = .in_ (.mk (.set values) atSet) ∧
-        BodyQuant.LiteralTree (fun _ => True) (.mk (.set values) atSet))
-    (source : some y.text ∈ bs.map projectionName)
-    (plain : c.wantAtRec c.unit value = none) :
+    (each : LiteralBinders bs)
+    (source : some y.text ∈ bs.map projectionName) :
     ∃ b raw mid v out τ, BodyEntry.Entry rs false r b c (.graph graph model) ∧
       BodyExpr.ExprReached rs (checkDepth-5+2) b
         (.mk (.setOf (.mk (.path ⟨[y],atRead⟩) value) bs none) sp)
@@ -89,7 +85,7 @@ theorem checkedProjectionUnion
       BodyExpr.Ready 997 .empty Γ c
         (.mk (.setOf (.mk (.path ⟨[y],atRead⟩) value) bs none) sp) τ := by
   obtain ⟨b,start,entry,enter,_,children,_⟩ :=
-    BodyQuant.checkedProjectionInputs hc selected scanned request binding body each
+    BodyQuant.checkedProjectionInputs hc selected scanned request binding body (each.inputs c)
   obtain ⟨raw,mid,v,out,τ,here,read,scan,post⟩ :=
     projectionRoot hc selected scanned entry binding body
   have named : NamedBinders bs := by
@@ -98,6 +94,6 @@ theorem checkedProjectionUnion
     exact ⟨x,path,name,eq⟩
   exact ⟨b,raw,mid,v,out,τ,entry,here,localProjectionReady (depth := 998) (budget := 995)
     (d := checkDepth-5) here read scan post enter children
-    (BodyQuant.firstLetSetPlain here rfl) plain named source⟩
+    (BodyQuant.firstLetSetPlain here rfl) (projectionPlain here each) named source⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Quantified

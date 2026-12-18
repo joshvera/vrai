@@ -631,9 +631,8 @@ fuel. After spending one step, the value scan still covers the
 conversion charge and two steps for a local read. The resolution
 at the inner path span agrees with the final binder. With an empty
 conversion slot at the outer expression span, `projectionTerm`
-also proves the expected-type translation. Deriving that empty slot
-remains open. The projection alone succeeds at three fuel and fails
-at two. The gate also rejects a later projection recording a
+also proves the expected-type translation. The projection alone
+succeeds at three fuel and fails at two. The gate also rejects a later projection recording a
 different name at the same inner span.
 
 `projectionInterior` recovers the projection occurrence and uses
@@ -641,11 +640,13 @@ the shared recording frame through every literal domain, the local
 read and both enclosing recording steps. An unhinted visit preserves
 any old destination. The gate checks an empty slot and a prior Nat
 destination separately. Its replay uses distinct outer spans because
-the two sets have different types. Connecting this interval to the
-selected run still requires the first-let prefix and suffix.
+the two sets have different types. `projectionPlain` uses the shared
+`BodyQuant.firstLetReads` to resume the walk across the remaining
+pattern and statements. A later Nat conversion keeps its own slot
+without marking the set or its projection in either recording mode.
 
-`checkedProjectionUnion` proves translation of the whole initializer
-given the empty destination at the read. The proof uses
+`checkedProjectionUnion` derives both empty destinations and proves
+translation of the whole initializer. The proof uses
 `BodyQuant.setComprehension` and supplies `projectionAtPrefix` for every
 terminal prefix reached by the binder loop. The checked local fixes
 the result layout even if it shadows a binder of a different type.

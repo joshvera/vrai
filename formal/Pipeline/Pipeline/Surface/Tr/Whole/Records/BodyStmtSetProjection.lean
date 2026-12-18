@@ -150,6 +150,20 @@ theorem projectionLookup {y : _root_.Surface.Ident} {atRead : Span}
   obtain ⟨σ,layout,typed⟩ := projectionLayout scope hit found
   exact ⟨⟨y,_,_,rfl,hit⟩,t,v,σ,hit,found,layout,typed⟩
 
+/-- Literal set domains supply both the shared domain classification
+and the recording argument for a local projection. -/
+def LiteralBinders (bs : List SBinder) : Prop :=
+  ∀ ⦃p dom site⦄, _root_.Surface.Binder.mk p dom site ∈ bs →
+    ∃ x path name values atSet, p = .mk (.path ⟨[x],path⟩) name ∧
+      dom = .in_ (.mk (.set values) atSet) ∧
+      BodyQuant.LiteralTree (fun _ => True) (.mk (.set values) atSet)
+
+theorem LiteralBinders.inputs (each : LiteralBinders bs) (c : Cx)
+    ⦃p dom site⦄ (mem : _root_.Surface.Binder.mk p dom site ∈ bs) :
+    ∃ x path name, p = .mk (.path ⟨[x],path⟩) name ∧ BodyQuant.ProjectionDomain c p dom := by
+  obtain ⟨x,path,name,values,atSet,eq,rfl,tree⟩ := each mem
+  exact ⟨x,path,name,eq,values,atSet,rfl,tree⟩
+
 /-- Start from the selected predicate's first let. The binder list
 may be a singleton or have an arbitrary named literal prefix. -/
 theorem checkedLocalProjection {graph : Graph} {model : String} {r : BodyLimits.Root}
@@ -160,10 +174,7 @@ theorem checkedLocalProjection {graph : Graph} {model : String} {r : BodyLimits.
     (request : BodyEntry.Requested rs false r c) (binding : StateBinding rs r c Γ)
     (body : r.fn.body = .mk (.let_ pat none (.mk (.setOf
       (.mk (.path ⟨[y],atRead⟩) value) bs none) sp) loc :: ss) tail pos)
-    (each : ∀ ⦃p dom site⦄, _root_.Surface.Binder.mk p dom site ∈ bs →
-      ∃ x path name values atSet, p = .mk (.path ⟨[x],path⟩) name ∧
-        dom = .in_ (.mk (.set values) atSet) ∧
-        BodyQuant.LiteralTree (fun _ => True) (.mk (.set values) atSet))
+    (each : LiteralBinders bs)
     (same : y.text = x.text)
     (last : bs = prior ++ [.mk (.mk (.path ⟨[x],path⟩) name) dom site]) :
     ∃ b start, BodyEntry.Entry rs false r b c (.graph graph model) ∧
@@ -177,7 +188,7 @@ theorem checkedLocalProjection {graph : Graph} {model : String} {r : BodyLimits.
           target.locals.lookup y.text = some v ∧ lay target.st layDepth t = some σ ∧
           Δ v = some σ := by
   obtain ⟨b,start,entry,enter,_,children,acc,m,j,Δ,target,run,scope,steps⟩ :=
-    BodyQuant.checkedProjectionInputs hc selected scanned request binding body each
+    BodyQuant.checkedProjectionInputs hc selected scanned request binding body (each.inputs c)
   exact ⟨b,start,entry,enter,children,acc,m,j,Δ,target,run,scope,steps,
     projectionLookup same last run scope steps⟩
 

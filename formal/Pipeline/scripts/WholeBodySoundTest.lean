@@ -1018,6 +1018,20 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
     let (_,again) ← IO.ofExcept (((Check.exprAt 32 replay none).run hinted).mapError
       (fun err => s!"unhinted projection replay failed (mono={mono}) {err.msg}"))
     unless read again == some .nat do throw <| IO.userError "replay erased an earlier destination"
+    let nat : _root_.Surface.TypeExpr := .mk (.path ⟨[⟨"Nat",35,38⟩],⟨35,38⟩⟩ []) ⟨35,38⟩
+    let later : SExpr := .mk (.path ⟨[⟨"i",41,42⟩],⟨41,42⟩⟩) ⟨41,42⟩
+    let block := _root_.Surface.Block.mk
+      [.let_ (.mk (.path ⟨[⟨"set",21,24⟩],⟨21,24⟩⟩) ⟨21,24⟩) none e ⟨0,25⟩,
+       .let_ (.mk (.path ⟨[⟨"i",25,26⟩],⟨25,26⟩⟩) ⟨25,26⟩) none (.mk (.int 4) ⟨27,28⟩) ⟨25,28⟩,
+       .let_ (.mk (.path ⟨[⟨"n",32,33⟩],⟨32,33⟩⟩) ⟨32,33⟩) (some nat) later ⟨28,43⟩]
+      (.mk (.bool true) ⟨44,48⟩) ⟨0,49⟩
+    let .ok (_,post) := (Check.blockAt 32 block (some .bool)).run start
+      | throw <| IO.userError "predicate with a later Nat conversion failed"
+    let cx := Cx.forCall post 0 "test" "test"
+    unless (read post).isNone && (cx.wantAtRec 0 e.sp).isNone &&
+        cx.wantAtRec 0 later.sp == some .nat do
+      throw <| IO.userError s!"wrong projection or later Nat conversion slot (mono={mono})"
+  IO.println "Checked empty projection slots across a later Nat conversion in both recording modes"
   IO.println "Checked unhinted and Nat-hinted projections and preservation of a previous destination"
 
 #eval show IO Unit from do
@@ -2728,6 +2742,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Quantified.projectionBinders, ``BodyStmt.Quantified.projectionWalk, ``BodyStmt.Quantified.projectionInterior,
   ``BodyStmt.Quantified.projectionRoot, ``BodyStmt.Quantified.projectionAtPrefix, ``BodyStmt.Quantified.localProjectionReady, ``BodyStmt.Quantified.checkedProjectionUnion,
   ``BodyStmt.Quantified.namedLocal, ``BodyStmt.Quantified.namedTranslated, ``BodyStmt.Quantified.projectionLayout,
+  ``BodyStmt.Quantified.LiteralBinders.inputs, ``BodyStmt.Quantified.projectionPlain,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
