@@ -532,6 +532,16 @@ and leaves only a destructuring probe in action callees. The selected
 root can also stop at its own probe. `requestPending` gives this
 classification for the exact missing-record diagnostic.
 
+[ArmPlan.traced](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyArmSource.lean)
+locates an expression selected by either match strategy in the source
+arm list. A missing pattern record belongs to a possibly nested
+alternative of a source arm. [MatchGap.checked](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyArmRecorded.lean)
+rules it out given the scrutinee recording and each arm's checker visit.
+Later alternatives run in temporary scopes. Replaying a successful
+alternative without its extra name test preserves the entire checker
+state. This lets each child use the constructor tables at its own visit.
+Recovering these visits from the enclosing match remains open.
+
 `experimental-whole-batch` audits [the composition proofs](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
 and evaluates a guarded record update at fields 1, 2 and 3. Switching the
 Boolean pattern switches the enabled input from 1 to 2. The outer guard

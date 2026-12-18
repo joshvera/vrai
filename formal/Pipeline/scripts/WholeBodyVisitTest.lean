@@ -1,7 +1,6 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyPatternReplay
 import Lean.CoreM
 import Lean.Util.CollectAxioms
-import Pipeline.Surface.Tr.Whole.Records.BodyArmSource
+import Pipeline.Surface.Tr.Whole.Records.BodyArmRecorded
 import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
 
 /-! F0019, #440. Check the first failure in a selected root before
@@ -1065,6 +1064,23 @@ theorem replayPayload {d : Nat} {b z : Check.St} {t : Check.Ty} {ip}
       (.option t) none).run b = .ok (ip,z) :=
   PatternReplay.erase run
 
+/-- Even when the tested constructor is in the second branch of
+an inner or-pattern, its lookups come from its own checker scope. -/
+theorem laterConstructor {c : BodyLimits.ScanCx} {d : Nat}
+    {b z : Check.St} {ip : Check.IPat} {t : Check.Ty} {first second last : Pattern}
+    (reg : BodyStmt.Guard.Registry c.st)
+    (state : BodyHistory.Index.State (BodyHistory.Index.extent b) b)
+    (valid : BodyHistory.Index.Good (BodyHistory.Index.extent b) t)
+    (run : (Check.patternAt d (.mk (.or [first,
+      .mk (.or [second,last]) ⟨12,27⟩]) ⟨4,27⟩) t none).run b = .ok (ip,z))
+    (unit : b.cur = c.unit) (later : BodyHistory.Pass.Tables z c.st)
+    (ready : c.unit < c.st.units.size ∧ c.st.opaqueTys = []) :
+    PatternKnown c last t := by
+  have fact := PatternReplay.alternatives (cx := c) reg state valid run unit later ready
+  intro n loc kind why
+  exact fact last (.or (List.mem_cons_of_mem _ List.mem_cons_self)
+    (.or (List.mem_cons_of_mem _ List.mem_cons_self) .here)) why
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -1085,6 +1101,7 @@ end Bindings
     ``RootAt.recordedSuffix, ``Requirements.StatementPlan.localGap, ``recordedCall,
     ``actionFrontier, ``pureFrontier, ``helperRhs, ``inlineGuard,
     ``BodyHistory.Slots.letSnapshot, ``BodyHistory.Slots.fromResultStmt,
+    ``PatternReplay.alternatives, ``MatchGap.checked, ``laterConstructor,
     ``PatternReplay.erase, ``PatternReplay.known, ``replayPayload,
     ``ArmPlan.Alternative.trans, ``ArmPlan.traced, ``ArmPlan.Reaches.source, ``ArmPlan.Issue.source,
     ``ArmPlan.AlternativesKnown.or, ``Frontier.actionMatch, ``Frontier.valueMatch,
