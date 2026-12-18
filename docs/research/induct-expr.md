@@ -1,5 +1,100 @@
 # F0019 expression induction, #440 checkpoint 296
 
+## Interface change request, unmarked nested Nat returns
+
+At `7b1a7170c` with whole-bodies `c3ddfc892`, a getter can pass
+`BodyLimits.scan` and then exhaust the translator's return conversion
+fuel. This blocks [derivedField](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprGetter.lean#L470).
+The 15 named obligations and the frozen interface are unchanged.
+
+### Reproducer and controls
+
+Use the [ReceiverFixture helpers](../../formal/Pipeline/scripts/WholeBodyExprTest.lean#L679)
+inside that namespace. The invariant `State::test` binds the result
+of `R { data: {} }.extra` and returns true. The receiver has a stored
+field of type `Set^n<(Nat, Nat)>`. Its getter returns `self.data`
+at declared type `Set^n<(Nat, leaf)>`.
+
+```lean
+private def deep (n : Nat) (leaf : String) (i : Nat) : TypeExpr :=
+  let base := TypeExpr.mk (.tuple [ty "Nat" (i+320),ty leaf (i+325)]) ⟨i+319,i+329⟩
+  (List.range n).foldl (fun t j => .mk (.path (path "Set" (i+315-5*j)) [t])
+    ⟨i+315-5*j,i+330+j⟩) base
+
+private def returnGraph (n : Nat) (leaf : String) : Graph :=
+  let tail := Expr.mk (.field (.mk .selfValue ⟨1462,1466⟩) (ident "data" 1467)) ⟨1462,1471⟩
+  let fn : FnItem := ⟨false,.fn,ident "extra" 1005,some ⟨.move,1011,1015⟩,[],deep n leaf 1050,
+    .mk [] tail ⟨1460,1473⟩,⟨1002,1473⟩,[]⟩
+  let decl := Item.struct ⟨ident "R" 560,[],[⟨ident "data" 565,deep n "Nat" 580,⟨565,980⟩⟩],
+    [fn],⟨553,1474⟩⟩
+  let recv := Expr.mk (.struct (path "R" 386) []
+    [(ident "data" 388,some (.mk (.set []) ⟨393,395⟩))] none) ⟨386,396⟩
+  let access := Expr.mk (.field recv (ident "extra" 397)) ⟨386,402⟩
+  let bind := Stmt.let_ (.mk (.path (path "y" 384)) ⟨384,385⟩) none access ⟨380,403⟩
+  graph (.mk (.block (.mk [bind] (.mk (.bool true) ⟨403,407⟩) ⟨379,408⟩)) ⟨379,408⟩) [decl]
+```
+
+I evaluated these Surface graphs with Lean through `lane_lean.py`.
+All four pass `Check.checkModel g "demo" true`, `BodyLimits.roots`
+and `BodyLimits.scan`. Effects are empty. State is `.def_ 0`.
+The initial action takes no arguments, the successor takes the state
+and both return it. The only test takes the state and returns Bool.
+`stateOf`, `typeOkOf` and both `stepActOf` calls succeed.
+
+| n | leaf | Explicit depth check | Getter finish, selected test and whole model |
+|---|---|---|---|
+| 2 | Int | Pass | All translate |
+| 62 | Int | Pass | All translate |
+| 63 | Int | `.natDepth` | All fail with `translator: out of fuel` |
+| 63 | Nat | Pass | All translate |
+
+For the selected test `r`, take `c` from
+`(Cx.forCall st r.unit r.key r.fn.name.text).checkedState r.fn`.
+The resolution at `(0,397,402)` is `.fn "R::extra"`. This key is
+inactive and has no installed recursive signature. Let `a` be
+`{c with key := "R::extra"}`, `s := ⟨1462,1471⟩` and `dst` the
+registered return type. In every case `a.tyAtRec 0 s` holds the field
+type `src`, `Check.compatible src dst` is true, `Check.needsCoerce src dst`
+is false, `a.wantAtRec 0 s` is empty and `natNested dst` is true.
+The explicit check is `BodyLimits.conversion a s 64 src dst`.
+
+To isolate the failure I translated the receiver with `tr 990` in
+the empty function environment and `Pipeline.Model.selfTy S`.
+For `(fn,0)` from `st.fnDefs` at the getter key `k`,
+`GetterInline.once 988 c (GetterInline.scope c k 0) v.tm fn.body`
+succeeds on the translated receiver `v` in every case. Applying
+`GetterInline.finish c k 0 dst fn.body` to that result gives the
+same success or error as `statePredFn` on the selected root and
+`trModel st`. These are executable observations.
+
+### Proposed change and impact
+
+[site](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean#L352)
+checks recorded conversions. The ordinary branch of
+[invoke](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLimits.lean#L208)
+scans the body without comparing its tail to the declared result.
+[inlineFn.result](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L1050)
+still runs `natMeet` for an unmarked nested Nat return. Widening the
+second component to Int makes the types unequal while the first
+component keeps Nat in the destination. After 63 sets and the tuple,
+[natParts](../../formal/Pipeline/Pipeline/Surface/Tr/Cx.lean#L511)
+reaches zero before checking equality at the first component.
+
+Please check the return on the ordinary pure inline path, using the
+callee key and home unit for both tail lookups. When the tail has no
+recorded destination and `natNested dst` holds, require a recorded
+source and run `BodyLimits.conversion` with fuel 64. Report a missing
+source through the existing lookup failure path. For the failing
+control expect `.natDepth` at unit 0, key `R::extra`, span
+`⟨1462,1471⟩`. Keep both neighboring controls accepted.
+
+Mirror the check in [BodyInvoke](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyInvoke.lean#L83)
+and expose the successful comparison for the ordinary call route.
+This would supply [ReturnScan](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprInline.lean#L82)
+for getters and cover the same result path for other pure calls.
+The request leaves action calls, recursive dispatch, checker, translator,
+selection and theorem signatures unchanged.
+
 ## Accepted interface change, derived field arity
 
 Whole-bodies `cd01b3672` added the caller's `callArity` limit. The
