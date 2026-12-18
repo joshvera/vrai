@@ -885,6 +885,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Want.separated, ``BodyStmt.Want.DirectBody.interval,
   ``BodyStmt.notOperandRun,
   ``BodyStmt.Want.minusRun,
+  ``BodyStmt.Want.boundary, ``BodyStmt.Want.resumeAt,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

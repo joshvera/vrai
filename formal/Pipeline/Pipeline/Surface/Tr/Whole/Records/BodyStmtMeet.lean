@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtIntervals
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtBoundary
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtProducts
 
 /-! F0019, #440. A recorded conversion spends one expression step,

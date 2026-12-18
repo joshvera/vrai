@@ -680,6 +680,13 @@ The preservation law now comes from `BodyQuant.wantFrame` on the
 shared `CommittedInterval`. The remaining obligation is to produce
 the intervals for both the caller key and the ordinary fallback.
 Each covers the prefix from empty tables and the suffix after the check.
+[`Want.boundary`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtBoundary.lean)
+splits the successful schedule at the selected callable using the shared
+recording rules. At generated visits the ordinary fallback still needs
+signature, registration and direct-body support (`Want.OrdinaryInput`).
+`Want.resumeAt` recovers the sources and mode at the initializer exit
+from the existing type-slot proof. The conversion itself may change
+the observed destination.
 Leaves and literal trees need no interior interval. For literal sets
 and maps, `LiteralTree.tables` protects the complete initializer check.
 For unary operators, fields, tuple projections, indexing and ranges with
