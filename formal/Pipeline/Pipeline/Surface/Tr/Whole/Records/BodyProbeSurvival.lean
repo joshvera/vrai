@@ -8,7 +8,7 @@ open _root_.Surface
 open _root_.Surface.Check (St)
 open BodyHistory BodyHistory.Slots PathVisit
 open BodyLimits (ScanCx roots)
-open BodyLimits.Failure (draw? keySite resolutionClash)
+open BodyLimits.Failure (draw? keySite resolutionClash boundKey Collision)
 
 variable {b a z : St} {d : Nat} {e : Expr} {sp : Span}
   {c : ScanCx} {call : Check.ActionCall} {rs : BodyLimits.RequestRoots c.st}
@@ -47,6 +47,7 @@ theorem probeOwner {result}
 /-- In ordinary mode there is no specialized resolution table
 for this committed callable. This is independent of any type write. -/
 structure ProbeScope (c : ScanCx) (b : St) : Prop where
+  plain : b.structLets = false
   active : b.record = true
   within : b.within = some c.key
   free : (b.inMono || b.synthetic) = false → ∀ p, c.st.monoRes.get? (c.key,p) = none
@@ -54,7 +55,7 @@ structure ProbeScope (c : ScanCx) (b : St) : Prop where
 theorem ProbeScope.atVisit {g m} {w : History g m c.st} {j q}
     (pos : At w j q) (key : q.key = c.key) (selected : roots c.st = .ok rs) :
     ProbeScope c q.start := by
-  refine ⟨Pass.recordAt pos ?_,pos.owner.trans (congrArg some key),?_⟩
+  refine ⟨BodyStmt.plainAt pos,Pass.recordAt pos ?_,pos.owner.trans (congrArg some key),?_⟩
   · rw [recordingStartOfStable (w := w) (resolvedInputStability w)]; rfl
   intro off site
   rw [← key]
@@ -69,10 +70,42 @@ theorem ProbeScope.atVisit {g m} {w : History g m c.st} {j q}
   simp only [Mode.ofState,off,Bool.false_eq_true,↓reduceIte] at on
   contradiction
 
-theorem ProbeScope.move (scope : ProbeScope c b) (record : z.record = b.record)
+theorem ProbeScope.move (scope : ProbeScope c b) (effect : Pass.Effect true b z)
     (mode : owner z = owner b) : ProbeScope c z := by
   obtain ⟨within,flags⟩ := Prod.mk.inj mode
-  exact ⟨record.trans scope.active,within.trans scope.within,fun off => scope.free (flags.symm.trans off)⟩
+  exact ⟨effect.structLets.trans scope.plain,effect.record.trans scope.active,
+    within.trans scope.within,fun off => scope.free (flags.symm.trans off)⟩
+
+theorem EnteredAt.scope {g m} (base : EnteredAt g m c b) (selected : roots c.st = .ok rs) :
+    ProbeScope c b := by
+  obtain ⟨_,_,_,visit,key,enter⟩ := base
+  exact (ProbeScope.atVisit visit key selected).move (Pass.Safe.enter.run enter) (by cases enter; rfl)
+
+theorem ProbeScope.noFallback (scope : ProbeScope c b) (selected : roots c.st = .ok rs)
+    (run : (Check.actionCallAt d e).run b = .ok (some call,a))
+    (unit : b.cur = c.unit) (later : Pass.During a c.st)
+    (clean : ∀ s, ¬ Collision c e s) : boundKey c e ≠ none := by
+  obtain ⟨pos,recv,args,t,u,site,_,link,sig,note⟩ := BodyStmt.Calls.probeWrite run
+  have name : keySite e = some pos := by cases site <;> rfl
+  have final := (link.toCallFrame.trans later.calls).read
+    (Pass.unique (BodyLimits.roots_distinctDeclarations selected)).order sig
+  have effect := ((Pass.step d).actionCallAt _).progress (b := true) run
+  have wrote := (Pass.Safe.noteRes _ _).progress (b := true) note
+  have last := scope.move effect.toEffect (probeOwner run)
+  have active := wrote.record.symm.trans last.active
+  have home := wrote.cur.symm.trans (effect.cur.trans unit)
+  obtain ⟨within,flags⟩ := Prod.mk.inj (PathVisit.resOwner note)
+  have read : BodyLimits.resolved c pos = some (.fn call.key) := by
+    refine PathVisit.selected (c := c) (a := u) ?_ (fun off => last.free (flags.trans off) _)
+      (Bool.eq_false_iff.mpr fun clash => clean pos ⟨name,.inl clash⟩)
+    rw [← home]
+    split
+    · exact (Pass.ResFrame.specialized note active (by assumption)
+        (within.symm.trans last.within)).later later.resolutions
+    exact (Pass.ResFrame.ordinary note active (Bool.eq_false_iff.mpr (by assumption))).later later.resolutions
+  simp only [boundKey,name,Option.bind_eq_bind,Option.bind,read,final]
+  intro miss
+  contradiction
 
 theorem ProbeAt.ownerAt (checked : ProbeAt c e call z) (selected : roots c.st = .ok rs) :
     z.within = some c.key ∧ ((z.inMono || z.synthetic) = false →
