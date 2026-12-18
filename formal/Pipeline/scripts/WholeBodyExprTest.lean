@@ -611,6 +611,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ReplayOperand.storedScan,
     ``ReplayOperand.directReady,
     ``ReplayOperand.componentReady,
+    ``ReplayOperand.storedReady,
     ``GetterSite.declaration, ``BodyUse.getterTerm,
     ``cleanReceiverPath, ``VisitPath.receiverName,
     ``getterSelfScan, ``BodyUse.directGetter, ``BodyUse.getterArguments, ``BodyUse.markedFields,
