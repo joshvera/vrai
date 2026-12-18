@@ -170,6 +170,39 @@ positional constructor at the same child cannot pass the checker. -/
   IO.println "Checked tuple RHS recording after a negative action probe"
 
 #eval show IO Unit from do
+  let path := fun name i => _root_.Surface.Path.mk [⟨name,i,i+1⟩] ⟨i,i+1⟩
+  let read := fun name i => Expr.mk (.path (path name i)) ⟨i,i+1⟩
+  let bind := fun name i => Pattern.mk (.path (path name i)) ⟨i,i+1⟩
+  let ty := TypeExpr.mk (.path ⟨[⟨"Bool",15,19⟩],⟨15,19⟩⟩ []) ⟨15,19⟩
+  let rhs := Expr.mk (.binary .and (read "x" 22) (read "x" 27)) ⟨22,28⟩
+  let body := Block.mk [
+    .let_ drawName none (.mk (.bool true) ⟨7,11⟩) ⟨0,12⟩,
+    .let_ (bind "y" 13) (some ty) rhs ⟨13,29⟩,
+    .let_ (bind "x" 31) none (.mk (.int 1) ⟨35,36⟩) ⟨30,37⟩]
+    (read "y" 38) ⟨0,40⟩
+  for action in [false,true] do
+    for (mono,synthetic) in [(false,false),(true,false),(false,true)] do
+      let start := { emptyContext.st with within := some "run", inMono := mono, synthetic }
+      let check := if action then Check.stepBlockAt 32 body .bool else
+        (Check.blockAt 32 body (some .bool)) >>= fun _ => pure ()
+      let .ok ((),st) := check.run start
+        | throw <| IO.userError "annotated let between two bindings did not check"
+      let run := fun st => visit 32 { emptyContext with st, key := "run" } 64 (.block action body)
+      let .ok () := run st
+        | throw <| IO.userError "a later shadow displaced the earlier Bool input"
+      for i in [22,27] do
+        let cx : BodyLimits.ScanCx := { emptyContext with st, key := "run" }
+        let some .bool := BodyLimits.typed cx ⟨i,i+1⟩
+          | throw <| IO.userError "wrong type under an annotated let"
+        let erased := if mono || synthetic then
+            {st with monoRes := st.monoRes.erase ("run",0,i,i+1)}
+          else {st with resAt := st.resAt.erase (0,i,i+1)}
+        let .error ⟨.missingRecord,0,"run",pos,_⟩ := run erased
+          | throw <| IO.userError "erased nested let operand did not stop the scan"
+        unless pos == ⟨i,i+1⟩ do throw <| IO.userError "wrong nested let operand"
+  IO.println "Checked annotated let operands before a later shadow"
+
+#eval show IO Unit from do
   let pair := Check.Ty.tuple [.bool,.bool]
   let path : _root_.Surface.Path := ⟨[⟨"pair",12,16⟩],⟨12,16⟩⟩
   let rhs := Expr.mk (.call (.mk (.path path) path.span) []) ⟨12,18⟩
@@ -2418,6 +2451,10 @@ end Bindings
     ``StatementSlot.during,
     ``StatementSlot.Inside.costSuffix,
     ``StatementSlot.Inside.keep,
+    ``StatementSlot.inputStart,
+    ``StatementSlot.inputCost,
+    ``StatementSlot.beforeInput,
+    ``StatementSlot.Checked.valueLet,
     ``StatementSlot.Checked.guard,
     ``StatementSlot.Checked.matching,
     ``StatementSlot.Checked.descend,
