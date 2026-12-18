@@ -31,6 +31,21 @@ V1 pairs passed in both orders. M2 rejected 9,3 twice and matched 3,9.
 These are public regression results only. The [scoring draft](SCORING-DRAFT.md)
 has no effect on the registration.
 
+### PR #526 review regressions
+
+Budget before the two runs was approximately 25,812 seconds. The baseline
+reserved 420 seconds (1 + 4 + 2 minutes) and reused public clean evidence
+from 50215512577. The full rerun reserved 1,740 seconds (1 + 26 + 2 minutes).
+
+| Run | Revision | Registration + checks + scan (s) | Total (s) | Result |
+|---|---|---:|---:|---|
+| [50218204469](https://github.com/vrai-lang/vrai/actions/runs/50218204469) | `05ae412c` | 8 + 18 + 6 | 32 | Unchanged `b6dca9c3` implementation accepted an orphan check and four inconsistent sessions. All five assertions failed as expected. |
+| [50218557813](https://github.com/vrai-lang/vrai/actions/runs/50218557813) | `ad30939a` | 6 + 977 + 4 | 987 | Both findings fixed. The Seen orphan reproduced as `prior.orphan` at step 4. All 30 raw and 15 projected mutations, 84 schedules, 12 obligations and 256 clean seeds passed. |
+
+These two runs used **1,019 seconds (16m59s)**, leaving approximately
+**24,793 seconds (413m13s)**. The public projection work has used 2,220
+seconds in total.
+
 ## V2 clean checkpoint
 
 Josh approved 30 additional hosted Linux runner-minutes for V2 on
