@@ -955,6 +955,13 @@ Scalar literals and wildcards have no lookup obligation. Tuple,
 positional and named patterns still require `Guard.Lookups` for the
 whole composite, including the constructor and each child.
 
+`orderedRoute` transfers that result to a reached head, carrying
+the selected checker's name agreement back to the original scope.
+`PayloadLookups` is the open composite obligation. It receives the
+actual descent, checked input, replay scan, declaration row and
+intervals at the leaf. Both routes use `retainedAtLeaf` to compare
+the scrutinee declaration inside the arm.
+
 `Window.push` recovers the original binding state, including the role
 write, from a singleton miss and the checked probe. `Window.fieldStep`
 installs this local at the payload index or skips a wildcard. It needs

@@ -978,6 +978,52 @@ theorem ArmIntervals.route {cx : Cx} {p : _root_.Surface.Pattern} {level k binds
   intro leaf j a v fuel descent _single _pick
   exact (outer.descend facts descent).leaf
 
+private theorem retainedAtLeaf {p : _root_.Surface.Pattern} {ip}
+    (run : (Check.patternAt d p t none).run a = .ok (ip,m))
+    (later : Pass.Tables m z) (good : Index.Good (Index.extent a) t)
+    (retained : ∀ id, t = .def_ id → st.types[id]? = z.types[id]?) :
+    ∀ id, t = .def_ id → st.types[id]? = a.types[id]? := by
+  have rows := (((Pass.step d).patternAt _ _ _).tables run).trans later
+  rintro id rfl
+  exact (retained id rfl).trans (rows.rows id (Index.Good.allocated good))
+
+/-- The composite-pattern obligation is local to a checked, selected
+leaf. It receives replay, the actual checker input, the scrutinee row
+and the prefix and suffix for every charged site. -/
+def PayloadLookups (cx : Cx) (d : Nat) (u z : St) (t : Check.Ty)
+    (p leaf : _root_.Surface.Pattern) : Prop :=
+  HasChildren leaf → ∀ {level j a m ip},
+    Sibling.Descent t leaf (j+2) a m d p u z → ReplayAt cx a leaf t level →
+    (Check.patternAt (j+2) leaf t none).run a = .ok (ip,m) →
+    Index.State (Index.extent a) a → Index.Good (Index.extent a) t →
+    (∀ id, t = .def_ id → cx.st.types[id]? = a.types[id]?) →
+    ArmIntervals cx (j+2) a m leaf → Guard.Lookups cx (j+2) a leaf t
+
+/-- Follow only the route from a reached ordered head. The checker's
+spare step covers bare lookup even at the last translated head. -/
+theorem orderedRoute {level ip k} {p leaf : _root_.Surface.Pattern}
+    (same : q.toCx = scanCx { c with met := none })
+    (facts : ReplayAt q.toCx u p t level)
+    (route : Sibling.Route leaf k n p)
+    (run : (Check.patternAt d p t none).run u = .ok (ip,z))
+    (empty : Sibling.locals u = []) (room : n+1 ≤ d)
+    (state : Index.State (Index.extent u) u) (input : Index.Good (Index.extent u) t)
+    (retained : ∀ id, t = .def_ id → c.st.types[id]? = z.types[id]?)
+    (outer : ArmIntervals q.toCx d u z p)
+    (payload : PayloadLookups q.toCx d u z t p leaf) :
+    ∃ j a v m, Sibling.header a = Sibling.header u ∧ Sibling.locals a = [] ∧
+      (Check.patternAt j leaf t none).run a = .ok (v,m) ∧
+      Guard.Lookups q.toCx j a leaf t ∧ Sibling.Agrees m z := by
+  obtain ⟨j,a,v,m,depth,home,free,check,valid,good,later,agree,descent⟩ :=
+    route.visitAt empty run room state input (.refl z)
+  obtain ⟨j,rfl⟩ := Nat.exists_eq_add_of_le (show 2 ≤ j by omega)
+  rw [Nat.add_comm 2] at check descent
+  obtain ⟨_,site⟩ := route.replayed facts home
+  have decl := retainedAtLeaf check later good retained
+  have window := outer.descend facts descent
+  refine ⟨_,_,_,_,home,free,check,orderedLookups same site check ⟨good,decl⟩ window ?_,agree⟩
+  exact fun h => payload h descent site check valid good (by rw [same]; exact decl) window
+
 theorem routeWrites {level ip} {p : _root_.Surface.Pattern} {binds cs} {k : Check.Ctor}
     (same : q.toCx = scanCx { c with met := none })
     (facts : ReplayAt q.toCx u p t level)
@@ -998,10 +1044,7 @@ theorem routeWrites {level ip} {p : _root_.Surface.Pattern} {binds cs} {k : Chec
   obtain ⟨_,site⟩ := route.replayed facts start
   have chosen : patBinds k.name (k.fields.map q.toCx.patternField) (i+1) leaf =
       some (.ok binds) := by rw [same]; exact pick
-  have decl : ∀ id, t = .def_ id → c.st.types[id]? = a.types[id]? := by
-    have localRows := (((Pass.step (j+3)).patternAt _ _ _).tables check).trans later
-    rintro id rfl
-    exact (retained id rfl).trans (localRows.rows id (Index.Good.allocated good))
+  have decl := retainedAtLeaf check later good retained
   obtain ⟨_,blank,writes⟩ := leafWrites (k := k) same site check free ⟨good,decl⟩
     names table member known single pick (intervals atLeaf single chosen)
   exact payloadExports run empty blank writes agree
