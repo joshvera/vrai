@@ -113,6 +113,93 @@ theorem Visit.noOrdinaryCharge (v : Visit st p.declared k row x)
   rw [p.visits,List.append_assoc,Target.add,directTotal p,queueTotal p]
   simp [Nat.eq_zero_of_le_zero bound]
 
+/-- For a caller outside the instance queue, including a synthetic
+law copy, looking up a constant expression in the final state can only
+select the ordinary type table. The span can be below the value root. -/
+theorem Visit.directLookup {rs : BodyLimits.RequestRoots st} (v : Visit st p.declared k row x)
+    (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
+    {sp : Span} (cost : ∀ n, Cost sp (BodyLimits.Occurrence.visit n (.expr x)) 1)
+    (key : String) (direct : key ∉ st.callableOrder) :
+    st.monoTy.get? (key,row.valueUnit,sp.lo,sp.hi) = none := by
+  have inj := BodyLimits.roots_spanInjective selected
+  have uniq := Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+  let a : Address := ⟨row.valueUnit,some key,sp,none,none⟩
+  have start : Rest a w.source := by
+    apply startAt (k := quiet a) w.input rfl
+    · rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
+      exact inj
+    · intro bad; contradiction
+  have ready := ((Slots.Safe.declarations (quiet a)) start p.setup).1
+  have tracks : Tracks ⟨row.valueUnit,key,sp,false⟩ st a :=
+    ⟨rfl,rfl,.inr rfl,fun _ => rfl,rfl,by simp [direct]⟩
+  have kept := (sequence p).run tracks (fun j h => ⟨lines p uniq h,w.completed j h⟩)
+    (v.noOrdinaryCharge inj assigned cost key) ready
+  exact kept.stored.1
+
+/-- A queue entry can only shadow the constant at the same unit and
+span. The charge for this owner selects its unique committed visit. -/
+theorem instanceLookup {rs : BodyLimits.RequestRoots st} {j q} (p : Phases w)
+    (selected : BodyLimits.roots st = .ok rs) (mem : j ∈ w.visits)
+    (hit : blockAt j = some q) (gen : Slots.generated j.job = true)
+    {unit : Nat} {sp : Span} (away : home j.job = unit → Apart sp (bodySites q.item)) :
+    st.monoTy.get? (q.key,unit,sp.lo,sp.hi) = none := by
+  have inj := BodyLimits.roots_spanInjective selected
+  have uniq := Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+  have line := lines p uniq mem
+  have eq := (line.block _ hit).1
+  let a : Address := ⟨unit,some q.key,sp,none,none⟩
+  let target : Target := ⟨unit,q.key,sp,true⟩
+  have tracks : Tracks target st a := by
+    refine ⟨rfl,rfl,.inr rfl,fun _ => rfl,rfl,?_⟩
+    change true = true ↔ q.key ∈ st.callableOrder
+    rw [eq,← line.category,gen]
+  have one : target.charge j.job = 1 := by
+    unfold target
+    rw [eq]
+    unfold keyOf
+    cases e : j.job <;> rw [e] at gen <;> first | contradiction | simp [Target.charge,label]
+  suffices a.stored st ∧ True from this.1.1
+  apply through p inj uniq mem one tracks tracks rfl (fun bad => by contradiction)
+  intro input
+  refine ⟨preserveWhen (w.completed _ mem) input (fun _ _ => .free) ?_,trivial⟩
+  intro other body
+  cases Option.some.inj (hit.symm.trans body)
+  left
+  intro live
+  refine ⟨checkDepth - 1,away ?_⟩
+  rw [← modeUnit j.job q.key]
+  exact live.1
+
+/-- For a value method in the same file the assignment has already
+spent the occurrence budget. A method in another file cannot write
+this unit at all. Only same-unit formula headers need separate care. -/
+theorem Visit.valueLookup {rs : BodyLimits.RequestRoots st} {j q}
+    (v : Visit st p.declared k row x)
+    (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
+    {sp : Span} (cost : ∀ n, Cost sp (BodyLimits.Occurrence.visit n (.expr x)) 1)
+    (mem : j ∈ w.visits) (hit : blockAt j = some q)
+    (regular : home j.job = row.valueUnit → Slots.generated j.job = true → Pass.formulaClass q.item = none) :
+    st.monoTy.get? (q.key,row.valueUnit,sp.lo,sp.hi) = none := by
+  have line := lines p (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem
+  obtain ⟨name,eq,_⟩ := line.block _ hit
+  cases gen : Slots.generated j.job with
+  | false =>
+    apply v.directLookup selected assigned cost
+    rw [name,← line.category,gen]
+    decide
+  | true =>
+    apply instanceLookup p selected mem hit gen
+    intro same
+    have ordinary := regular same gen
+    have src := line.source
+    rw [same,← eq] at src
+    have bound := point_le (sp := sp) src
+    rw [v.noDirectBody (BodyLimits.roots_spanInjective selected) assigned cost] at bound
+    apply Classical.byContradiction
+    intro bad
+    rw [point,ite_eq_left ⟨ordinary,bad⟩] at bound
+    contradiction
+
 open BodyLimits (ScanCx)
 
 /-- The immediate snapshot uses the scanner's owner, even when the
