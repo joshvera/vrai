@@ -918,12 +918,12 @@ theorem modelFindSpec {p item unit} (h : ModelInputs u sp s j)
     exact ⟨rfl,h.initial.specs key _ found⟩
   contradiction
 
--- Specialize induct-expr's readLoop argument to name support.
-private theorem readSettings {β : Type} [Support β] {xs : List α} {init out : β}
+-- Adapt induct-expr's readLoop to both setting accumulators.
+private theorem readSettings {β : Type} {xs : List α} {init out : β}
     {step : α → β → M (ForInStep β)}
-    (run : (forIn xs init step).run s = .ok (out,t)) (start : Good k init)
-    (one : ∀ e ∈ xs, ∀ a y z, Good k a → (step e a).run s = .ok (y,z) →
-      z = s ∧ Good k y) : t = s ∧ Good k out := by
+    (run : (forIn xs init step).run s = .ok (out,t)) (P : β → Prop) (start : P init)
+    (one : ∀ e ∈ xs, ∀ a y z, P a → (step e a).run s = .ok (y,z) →
+      z = s ∧ (match y with | .done v | .yield v => P v)) : t = s ∧ P out := by
   induction xs generalizing init with
   | nil => rw [List.forIn_nil] at run; cases run; exact ⟨rfl,start⟩
   | cons e es ih =>
@@ -941,7 +941,7 @@ theorem modelSpecSettings {item : SpecItem} {unit settings}
   rw [Check.specSettings,StateT.run_bind,StateT.run_get,pure_bind] at run
   obtain ⟨_,_,loop,last⟩ := bindRun run
   cases last
-  refine readSettings loop Good.nil ?_
+  refine readSettings loop (Good ((ordinaryName u sp).home unit)) Good.nil ?_
   intro e mem acc y z good one
   have input := src.specEntries e mem
   cases e <;> dsimp only at one <;> try (cases one; exact ⟨rfl,good⟩)
@@ -950,7 +950,7 @@ theorem modelSpecSettings {item : SpecItem} {unit settings}
   split at one
   · contradiction
   cases one
-  exact ⟨rfl,Good.yielding (Good.append good (Good.cons ⟨trivial,input⟩ Good.nil))⟩
+  exact ⟨rfl,Good.append good (Good.cons ⟨trivial,input⟩ Good.nil)⟩
 
 private theorem checkContinuation (run : work.run s = .ok (x,t))
     (h : ModelInputs u sp s j) (nd : t.callableOrder.Nodup)
@@ -1103,7 +1103,7 @@ theorem modelSelectSpec {settings : Slots.Entries} {spec : Option Path}
     ∃ choice, Good ((ordinaryName u sp).home j) choice ∧ (next choice).run s = .ok (x,t) := by
   split at run
   · obtain ⟨⟨⟩,_,loop,tail⟩ := bindRun run
-    obtain ⟨rfl,_⟩ := readSettings (k := ordinaryName u sp) loop trivial (by
+    obtain ⟨rfl,_⟩ := readSettings loop (fun _ => True) trivial (by
       intro key _ _ _ _ _ one
       split at one
       · contradiction
@@ -1117,5 +1117,44 @@ theorem modelSelectSpec {settings : Slots.Entries} {spec : Option Path}
     exact ⟨some (ss,unit,item),Good.some ⟨values,src⟩,last⟩
   · rw [pure_bind] at run
     exact ⟨none,Good.none,run⟩
+
+abbrev ModelEntries := Check.ModelInfo × Slots.Entries × Option Path × List Refinement
+
+open Check (err settingKeys) in
+def modelEntryLoop (resolver : SExpr → M (List Check.Contract)) (entries : List ModelEntry) :
+    M ModelEntries :=
+  forIn entries (({} : Check.ModelInfo), [], none, []) fun e acc => do
+    let (info,settings,spec,refinements) := acc
+    match e with
+    | .set k v _ =>
+      if k.text == "contracts" then
+        unless false do err k.span "`contracts` requires --contract-feasibility"
+        let info := { info with contracts := ← resolver v }
+        return .yield (info,settings,spec,refinements)
+      if !settingKeys.contains k.text then
+        err k.span s!"a model has no setting {k.text}; it has {", ".intercalate settingKeys}, spec and refines"
+      if (settings.lookup k.text).isSome then err k.span s!"{k.text} is set twice"
+      return .yield (info,settings ++ [(k.text,v)],spec,refinements)
+    | .spec p sp =>
+      if spec.isSome then err sp "spec is set twice"
+      return .yield (info,settings,some p,refinements)
+    | .refines rs sp =>
+      if !refinements.isEmpty then err sp "refines is set twice"
+      return .yield (info,settings,spec,rs)
+    | _ => return .yield acc
+
+/-- With experimental checks disabled, the loop rejects contracts before
+the private resolver runs. All accepted settings come from the model. -/
+theorem modelEntries {resolver out} (h : ModelInputs u sp s)
+    (run : (modelEntryLoop resolver s.model.entries).run s = .ok (out,t)) :
+    t = s ∧ Good ((ordinaryName u sp).home 0) out.2.1 := by
+  unfold modelEntryLoop at run
+  refine readSettings run (fun acc => Good ((ordinaryName u sp).home 0) acc.2.1) Good.nil ?_
+  intro e mem acc y z good one
+  have entry := h.initial.model.settings e mem
+  cases e <;> dsimp only at one
+  all_goals repeat' first | split at one | contradiction
+  all_goals cases one
+  all_goals first | exact ⟨rfl,good⟩ | exact ⟨rfl,Good.append good (Good.cons ⟨trivial,entry⟩ Good.nil)⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

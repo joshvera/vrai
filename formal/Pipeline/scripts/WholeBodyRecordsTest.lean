@@ -1504,6 +1504,15 @@ example {u j sp rs ty noSt info out} {settings : BodyHistory.Slots.Entries}
     (next := fun c => modelSuffix settings c rs ty noSt info) h run
   exact ((modelChecks src selected rs ty noSt info).preserve rest nd h).initial.protectedSite
 
+-- A properties expression must come from the checked model's entries.
+open BodyHistory.Slots in
+example {u sp resolver info settings spec rs e} {s t : Check.St} (h : ModelInputs u sp s)
+    (run : (modelEntryLoop resolver s.model.entries).run s = .ok ((info,settings,spec,rs),t))
+    (lookup : settings.lookup "properties" = some e) :
+    t = s ∧ Good ((ordinaryName u sp).home 0) e := by
+  obtain ⟨same,values⟩ := modelEntries h run
+  exact ⟨same,Good.lookup (k := "properties") values _ lookup⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3301,6 +3310,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``modelRefinements, ``modelFinish,
     ``modelChecks,
     ``modelSelectSpec,
+    ``modelEntries,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

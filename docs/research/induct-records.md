@@ -2397,6 +2397,10 @@ modelChecks connects the property list to both fairness sources and then the ref
 
 The checker rejects conflicting inline init, next or fairness settings when a spec is selected. A successful choice passes the spec's supported entries to the continuation at the unchanged input state. The no-spec branch carries none. The control uses either choice to supply the model suffix without any separate support premise on the choice.
 
+## Checkpoint 201
+
+The read-only loop argument now covers both specification and model accumulators. The model proof follows lowerModel false, which rejects a contracts setting before the private resolver runs. It derives support at unit zero for the actual accumulated entries. The control obtains the properties expression by lookup in those entries.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
