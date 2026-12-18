@@ -3547,6 +3547,23 @@ example {Γ : TypedTLA.TyEnv} {c : Cx} {τ : TypedTLA.Ty}
   exact ⟨v.ty,a,pat,m,path,frame.recording,frame.unit,frame.owner,survives before,
     run,survives (.seq (boolInterval child) later)⟩
 
+open BodyStmt.Guard.Observed in
+example {c : Cx} {Γ : TypedTLA.TyEnv} {a m : Check.St} {t : Check.Ty}
+    {sp : Span} {p : _root_.Surface.Path} {d n i : Nat}
+    (short : p.segments.length ≤ 1) (frame : BodyStmt.Frame a Γ c)
+    (run : (Check.patternAt (d+2) (.mk (.path p) sp) t none).run a = .ok (.ctor i [],m))
+    (before : Interval c sp (BodyEntry.recordingStart c.st) a) (after : Interval c sp m c.st)
+    (ok : BodyLimits.replayPattern (ValueScan.scanCx c) (n+1) t (.mk (.path p) sp) = none) :
+    ∃ name fields, c.lookupCtor t p = some (i,name,fields) := by
+  have agree := shortRoleResult short frame run before after ok
+  cases hit : c.lookupCtor t p with
+  | none => rw [hit] at agree; contradiction
+  | some item =>
+    obtain ⟨j,name,fields⟩ := item
+    rw [hit] at agree
+    cases agree
+    exact ⟨name,fields,rfl⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -5201,6 +5218,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValueRuns.patternIntervals,
     ``coverageState, ``Visit.roleIntervals,
     ``BeforeRow.frame, ``InferenceOrder.patternFrame,
+    ``shortRoleResult,
     ``PatternPath.tupleReplay,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,

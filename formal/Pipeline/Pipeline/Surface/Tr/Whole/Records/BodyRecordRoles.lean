@@ -147,4 +147,32 @@ theorem Visit.roleIntervals {st mid : St} {rs : BodyLimits.RequestRoots st} {e :
   obtain ⟨_,stamp,meet,_⟩ := trace.continuation
   exact .seq after (.finish trace stamp meet trivial)
 
+open BodyStmt.Guard.Observed (shortWrite slot survives vacant)
+
+/-- A recorded short pattern determines the checker result from the
+replayed lookup, without equating the initial and final registries. -/
+theorem shortRoleResult {path : _root_.Surface.Path} {Γ : TyEnv} {n}
+    (short : path.segments.length ≤ 1)
+    (frame : BodyStmt.Frame a Γ c)
+    (run : (Check.patternAt (d+2) (.mk (.path path) sp) t none).run a = .ok (pat,m))
+    (before : Interval c sp (BodyEntry.recordingStart c.st) a)
+    (after : Interval c sp m c.st)
+    (ok : BodyLimits.replayPattern (ValueScan.scanCx c) (n+1) t (.mk (.path path) sp) = none) :
+    pat = (match c.lookupCtor t path with
+      | none => .bind
+      | some (i,_,_) => .ctor i []) := by
+  obtain ⟨role,_,written,kind⟩ := shortWrite short run
+  have seen : BodyStmt.Guard.Observed.read (ValueScan.scanCx c) sp = some (t,role) := by
+    change slot c sp c.st = _
+    rw [survives after]
+    simpa only [slot,BodyStmt.Guard.Observed.read,written] using BodyStmt.Guard.Observed.first
+      (a := c) (t := t) (role := role) frame.recording frame.unit frame.owner (vacant before)
+  have eq := Option.some.inj ((BodyStmt.Guard.Observed.path ok).symm.trans seen)
+  have same := (Prod.mk.inj eq).2
+  rw [kind,← same]
+  change (match (match c.lookupCtor t path with
+    | some (i,_,_) => Check.PatternRole.ctor t i
+    | none => .binding) with | .binding => IPat.bind | .ctor _ i => .ctor i []) = _
+  cases c.lookupCtor t path <;> rfl
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

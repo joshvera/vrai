@@ -3575,6 +3575,14 @@ scrutinee, seed probes and scope entry. `Visit.roleIntervals` now
 returns the frame at the exact pattern input. The path control checks
 the recording flag, unit and callable owner at that state.
 
+## Checkpoint 366
+
+`shortRoleResult` combines the first write and surviving read from
+`BodyStmtRoleFrame` with the scanner's replay. The actual checker
+result agrees with the final lookup for a short name. The constructor
+control recovers the index without assuming equality of constructor
+tables. Payload fields and the two outer intervals remain separate.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
