@@ -1317,6 +1317,19 @@ example {u j sp n ty d changes e result} {s t : Check.St}
     (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none :=
   ((temporalBranch ih src ty d changes).preserve run nd h).initial.protectedSite
 
+-- The two history predicates of since are evaluated in source order.
+open BodyHistory.Slots in
+example {u j sp n ty d} {a b : _root_.Surface.Arg} {s t : Check.St}
+    (ih : TemporalStep u sp n) (h : ModelInputs u sp s j)
+    (src : Good ((ordinaryName u sp).home j) [a,b])
+    (run : (do
+      for i in List.range [a,b].length do
+        Check.historyPredicate (← Check.temporalAt n [a,b][i]!.value ty d true none)
+          [a,b][i]!.value.sp
+      pure Check.T.past : Check.M Check.T).run s = .ok (.past,t))
+    (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none :=
+  ((temporalHistoryArgs ih src ty d none).preserve run nd h).initial.protectedSite
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3100,6 +3113,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``temporalQuantified,
     ``temporalInduction,
     ``ModelCheck.bind, ``temporalArgument, ``temporalHistory, ``temporalBranch,
+    ``temporalHistoryArgs,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

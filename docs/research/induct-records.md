@@ -2341,6 +2341,10 @@ Splitting the successful temporal checker run rules out invalid forms and non-pa
 
 ModelCheck combines registration effects with resolution preservation. Its bind rule recovers the first run's order bound from the continuation. Applying it to a history argument and a branching argument needs only the smaller temporal check and each validator. The control observes the final name after a branching check.
 
+## Checkpoint 187
+
+The history loop traverses the checker's range of argument indices in order. Each iteration obtains support from the argument list and uses temporalHistory for the expression and its validator. The two-argument control models the since operator and checks the final resolution slot.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

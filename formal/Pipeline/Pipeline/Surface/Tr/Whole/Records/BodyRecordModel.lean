@@ -554,4 +554,35 @@ theorem temporalBranch {n e} (ih : TemporalStep u sp n)
   intro _
   exact modelPure _
 
+private theorem modelLoop {β : Type} {xs : List α} {init : β}
+    {step : α → β → M (ForInStep β)} (body : ∀ i a, ModelCheck u sp j (step i a)) :
+    ModelCheck u sp j (forIn xs init step) := by
+  induction xs generalizing init with
+  | nil => rw [List.forIn_nil]; exact modelPure _
+  | cons x xs ih =>
+    rw [List.forIn_cons]
+    apply ModelCheck.bind (body x init)
+    intro next
+    cases next
+    · exact modelPure _
+    · exact ih
+
+theorem temporalHistoryArgs {n} {args : List Arg} (ih : TemporalStep u sp n)
+    (src : Good ((ordinaryName u sp).home j) args) (ty d changes) :
+    ModelCheck u sp j (do
+      for i in List.range args.length do
+        Check.historyPredicate (← Check.temporalAt n args[i]!.value ty d true changes)
+          args[i]!.value.sp
+      pure Check.T.past) := by
+  apply ModelCheck.bind
+  · apply modelLoop
+    intro i _
+    have arg := Good.argValue (Good.bang (i := i) src Good.hole)
+    rw [← bind_assoc]
+    apply ModelCheck.bind (temporalHistory ih arg ty d changes)
+    intro _
+    exact modelPure _
+  intro _
+  exact modelPure _
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
