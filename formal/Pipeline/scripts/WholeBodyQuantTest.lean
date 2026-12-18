@@ -26,7 +26,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordingDomains
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingComprehensions
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSteps
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingActions
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSetup
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingIntrinsic
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -1302,16 +1302,17 @@ theorem scheduledGuardPlain {g : Graph} {m : String} {b z : Check.St} {c : Cx}
       [.require (.mk (.binary .in_ l r) sp) stmt] tail).run b = .ok ((),z))
     (lhs : LiteralTree (fun _ => True) l) (rhs : LiteralTree (fun _ => True) r)
     (shape : DirectResult tail)
-    (rules : ∀ owner, owner = some q.key ∨ owner = none →
+    (bodies : ∀ owner, owner = some q.key ∨ owner = none →
       let a : Address := ⟨home job.job,owner,sp,none,none⟩
-      Rules (wantPolicy a) a)
+      BodyExpr.Ordinary.Intrinsic (wantPolicy a) a)
     (fallback : Slots.generated job.job = true → FallbackInputs w (home job.job) sp) :
     c.wantAtRec c.unit sp = none := by
   obtain ⟨_,first,_⟩ := BodyStmt.stepsCons loop
   obtain ⟨_,run⟩ := BodyStmt.guardRun (d := checkDepth-2) first
   exact guardPlain (d := checkDepth-6) lhs rhs shape loop
     (GuardSite.ofVisit p selected atPos hit unit key action body enter loop run
-      (.here run) rules fallback)
+      (.here run) (fun owner own =>
+        Rules.ofIntrinsic (wantPassive _) (wantValues _) (bodies owner own)) fallback)
 
 end GuardSchedule
 
@@ -1406,6 +1407,19 @@ theorem ordinaryFromBodies (st : Check.St)
   intro u sp
   have values := BodyExpr.Ordinary.pairValues (a := ⟨u,none,sp,none,none⟩) rfl
   exact Rules.ofExpressions BodyExpr.Ordinary.passive values (body u sp) (expr u sp)
+
+/-- One intrinsic traversal per ordinary address suffices for both
+expression fallbacks. In particular, no separate branch induction is
+a premise of this consumer. -/
+theorem fallbackFromIntrinsic {st : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    (selected : BodyLimits.roots st = .ok rs) (state : c.st = st)
+    (bodies : ∀ u sp, BodyExpr.Ordinary.Intrinsic (BodyExpr.Ordinary.policy u sp)
+      ⟨u,none,sp,none,none⟩) :
+    BodyExpr.SkippedWrites rs c ∧ BodyExpr.BooleanFallback rs c := by
+  apply BodyExpr.Ordinary.fallbackWrites selected state bodies
+  intro u sp
+  exact intrinsicBranches BodyExpr.Ordinary.passive
+    (BodyExpr.Ordinary.pairValues (a := ⟨u,none,sp,none,none⟩) rfl) (bodies u sp)
 
 /-- The constant value at the protected ordinary address itself must
 rule out the signature premise, even if its type is disjoint. -/
@@ -3457,6 +3471,8 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.Rules.ofChecks,
     ``BodyHistory.RecordingFrame.BlockCalls.stepBranch, ``BodyHistory.RecordingFrame.formulaCalls,
     ``BodyHistory.RecordingFrame.Rules.ofExpressions,
+    ``BodyHistory.RecordingFrame.intrinsicBranches, ``BodyHistory.RecordingFrame.Rules.ofIntrinsic,
+    ``fallbackFromIntrinsic,
     ``BodyHistory.RecordingFrame.ordinaryFrames, ``ordinaryFromBodies,
     ``BodyHistory.RecordingFrame.AssignmentSources.ofRegistry,
     ``BodyHistory.RecordingFrame.AssignmentSources.ofCharge,

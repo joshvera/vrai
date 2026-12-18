@@ -1,5 +1,22 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 112, the shared intrinsic induction
+
+[BodyRecordingIntrinsic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingIntrinsic.lean)
+derives `FairBranches` from `BodyExpr.Ordinary.Intrinsic` for the
+same policy and protected address. `Rules.ofIntrinsic` supplies the
+result to the expression lane's adapter. The ordinary fallback
+control now needs just the intrinsic induction to prove both
+`SkippedWrites` and `BooleanFallback` under selection.
+
+For `scheduledGuardPlain`, each of the two addresses uses that same
+induction with its own `wantPolicy`. The enclosing membership run
+supplies `InsideValue.here`. Generated `FallbackInputs` remain
+explicit. The 557 audited declarations include both consumers.
+`Intrinsic` itself remains open. It covers supported expression
+bodies in every mode, including instance jobs. The translation
+obligations listed under checkpoints 105 to 109 are unchanged.
+
 ## Checkpoint 111, temporal quantifiers
 
 `Rules.ofExpressions` now supplies `Ordinary.temporalFormula` with the
