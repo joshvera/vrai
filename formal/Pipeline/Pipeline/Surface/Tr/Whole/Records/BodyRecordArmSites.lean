@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordReplay
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordStorage
 
 /-! F0019, #440. Locate each source arm in the selected action. Earlier
 branches can allocate types, and later branches can extend the tables
@@ -81,26 +82,28 @@ private theorem source {g model step xs}
     (selected : BodyLimits.roots st = .ok rs)
     (path : BodyStmt.StmtPath rs tail step d b xs n Γ c) (action : step = true) :
     d = checkDepth-1 ∧ ∃ w : History g model st, ∃ i q ss s start, At w i q ∧
-      q.sig.action = true ∧ q.sig.result = rs.state ∧ q.item.body = .mk ss tail s ∧
+      c.key = q.key ∧ q.sig.action = true ∧ q.sig.result = rs.state ∧ q.item.body = .mk ss tail s ∧
       Check.enter.run q.start = .ok ((),start) ∧ Before (checkDepth-1) start ss b xs := by
   revert action
   induction path with
   | root entry body =>
     rintro rfl
     obtain ⟨sig,hit,_⟩ := BodySound.requestedArity entry.requested
-    obtain ⟨w,i,q,atQ,_,item,_,same,_,_,entered⟩ := committedVisit hc selected entry hit
+    obtain ⟨w,i,q,atQ,key,item,_,same,_,_,entered⟩ := committedVisit hc selected entry hit
     rw [← item] at body
-    refine ⟨rfl,w,i,q,_,_,_,atQ,?_,?_,body,entered,.here⟩
+    have owner := (BodySound.requestedContext entry.requested).2.2.1.trans key.symm
+    refine ⟨rfl,w,i,q,_,_,_,atQ,owner,?_,?_,body,entered,.here⟩
     all_goals
       rw [same]
       rcases entry.requested with ⟨_,init,_⟩ | ⟨_,next,_⟩
       · rw [init] at hit; cases hit; rfl
       · rw [next] at hit; cases hit; rfl
-  | suffix _ head _ ih =>
+  | suffix _ head move ih =>
     intro action
-    obtain ⟨depth,w,i,q,ss,s,start,visit,act,result,body,entered,before⟩ := ih action
+    obtain ⟨depth,w,i,q,ss,s,start,visit,owner,act,result,body,entered,before⟩ := ih action
     rw [action,depth] at head
-    exact ⟨depth,w,i,q,ss,s,start,visit,act,result,body,entered,.next before head⟩
+    have key := congrArg Cx.key (BodyStmt.moveCaller move)
+    exact ⟨depth,w,i,q,ss,s,start,visit,key.trans owner,act,result,body,entered,.next before head⟩
 
 private theorem suffix {start ss xs}
     (prev : Before d start ss b xs) (valid : Index.State (extent start) start)
@@ -119,7 +122,7 @@ private theorem interval (selected : BodyLimits.roots st = .ok rs)
     Index.State (extent b) b ∧ Good (extent b) rs.state ∧ Pass.Tables z c.st := by
   have here := reached.site
   obtain ⟨g,model,hc⟩ := here.checked
-  obtain ⟨depth,w,i,q,ss,s,start,atQ,act,result,body,entered,prev⟩ :=
+  obtain ⟨depth,w,i,q,ss,s,start,atQ,_,act,result,body,entered,prev⟩ :=
     source hc selected here.path rfl
   have eq : d = checkDepth-2 := Nat.succ.inj depth
   subst d
@@ -151,6 +154,31 @@ private theorem interval (selected : BodyLimits.roots st = .ok rs)
     post.trans (last.trans after)⟩
 
 variable {arms pre rest : Arms} {p : Pattern} {body : SExpr} {s : Span} {seen : List IPat}
+
+/-- The scrutinee has no expected type. Its recorded slot therefore
+gives exactly the type used by the checker for the entire arm loop. -/
+theorem stepScrutineeRead {v : V}
+    (selected : BodyLimits.roots st = .ok rs)
+    (reached : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e arms) sp) z n Γ c alg out)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u)) :
+    c.checkTy e.sp = .ok v.ty := by
+  obtain ⟨_,_,check,runs⟩ := stepMatch selected reached
+  rw [expr] at check
+  cases check
+  obtain ⟨g,model,hc⟩ := reached.site.checked
+  obtain ⟨depth,w,i,q,ss,pos,start,atQ,owner,act,result,item,entered,prev⟩ :=
+    source hc selected reached.site.path rfl
+  have eq : d = checkDepth-2 := Nat.succ.inj depth
+  subst d
+  rw [← result] at runs
+  obtain ⟨cost,protect⟩ := stepSlot act item entered prev expr runs (by rw [result]; exact reached.run)
+  have saved := Slots.committed selected atQ cost protect
+  have unit := (((Pass.step _).exprAt _ _).run (b := true) expr).cur.trans reached.site.frame.unit
+  have keep := saved.survives reached.site.finalState unit.symm owner
+  obtain ⟨_,read,_,same⟩ := BodyStmt.TypeWrite.agreement expr reached.site.frame.recording keep
+  rw [Cx.checkTy,read,same rfl]
+  rfl
 
 private theorem armTables (runs : ArmRuns d t state sp b seen arms z) : Pass.Tables b z := by
   induction runs with

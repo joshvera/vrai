@@ -4,6 +4,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordConstructors
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordGuards
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordActions
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordArmSites
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordStorage
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueArms
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOrdered
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueSites
@@ -89,6 +90,22 @@ example {Φ : TypedTLA.FnTyEnv} {σ : TypedTLA.Ty} (input : Open Φ σ)
     (n := k+2) (xs := .mk (.mk (.or [.mk (.or [.mk .wild s]) s]) s) body s :: rest))
   change QueueAt c t input (k+2) _ (k+1) (.mk (.mk (.or [.mk .wild s]) s) body s :: rest) at first
   exact QueueAt.expand first
+
+-- The scanner and translator agree on the uncoerced scrutinee.
+-- Neither lookup is assumed present in the final model.
+example {Φ : TypedTLA.FnTyEnv} {F : TypedTLA.TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
+    {st b u z : Check.St} {rs : BodyLimits.RequestRoots st} {v : Check.V}
+    {e : SExpr} {xs : Arms} {s : Span} {n d Γ c}
+    (selected : BodyLimits.roots st = .ok rs)
+    (reached : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e xs) s) z n Γ c alg out)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u)) :
+    BodyLimits.typed c e.sp = some v.ty := by
+  have read := stepScrutineeRead selected reached expr
+  unfold BodyLimits.typed
+  rw [Cx.checkTy] at read
+  split at read <;> cases read
+  assumption
 
 -- The next alternative has spent one step on expansion and one
 -- on the conditional test. Its own check supplies the constructor reads.
@@ -213,6 +230,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``InferenceOrder.bounds, ``ValuePath.room, ``valueArmLookups,
     ``valueArmPlan,
     ``ArmScan.failure,
+    ``stepSlot, ``stepScrutineeRead,
     ``stepArmLookups, ``stepArmPlan, ``QueueAt.stepLookups, ``stepQueuePlan,
     ``QueueAt.origins, ``stepQueue, ``valueQueue,
     ``armPattern, ``orderedActions, ``sequentialStep, ``boundWrite,
