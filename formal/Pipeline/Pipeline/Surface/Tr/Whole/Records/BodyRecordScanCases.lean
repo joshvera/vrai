@@ -958,6 +958,41 @@ theorem Visit.armDuring {xs v u pat body a m hint y out}
     (later.interval.trans (((BodyHistory.Pass.Safe.exhaustive _ _ _).progress (b := true) finish).during.trans
       (here.during selected)))
 
+open BodyExpr.Lexical in
+private theorem prefixRecording {xs t is q hint}
+    (pre : BodyExpr.Prefix d xs t b is w q hint) : recording q = recording b := by
+  induction pre with
+  | nil => rfl
+  | cons enter pattern body leave _ ih =>
+    have pat := ((BodyExpr.Lexical.step d).patternAt _ _ _ _ ⟨rfl,rfl⟩ pattern).2
+    have child := ((BodyExpr.Lexical.step d).exprAt _ _ false _ ⟨rfl,rfl⟩ body).2
+    cases enter
+    cases leave
+    exact ih.trans (child.trans pat)
+
+open BodyExpr.Lexical in
+/-- The recording mode at the arm exit is the mode of the enclosing
+match, including after an inference prefix and a scope entry. -/
+theorem Visit.armFree {xs v u pat body a m hint y out}
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (row : BodyExpr.RowAt d xs v.ty raw.ty u w pat body a m hint)
+    (run : (Check.exprAt d body hint).run m = .ok (y,out))
+    (off : (out.inMono || out.synthetic) = false) :
+    ∀ site, c.st.monoRes.get? (c.key,site) = none := by
+  obtain ⟨_,_,_,_,_,_,pre,_,entered⟩ := row.start
+  obtain ⟨_,pattern⟩ := row.pattern
+  have first := ((BodyExpr.Lexical.step d).exprAt _ _ false _ ⟨rfl,rfl⟩ expr).2
+  have pat := ((BodyExpr.Lexical.step d).patternAt _ _ _ _ ⟨rfl,rfl⟩ pattern).2
+  have child := ((BodyExpr.Lexical.step d).exprAt _ _ false _ ⟨rfl,rfl⟩ run).2
+  have parent := ((BodyExpr.Lexical.step (d+3)).exprAt _ _ false _ ⟨rfl,rfl⟩ here.effective).2
+  have same : recording after = recording out := by
+    cases entered
+    exact parent.trans (child.trans (pat.trans ((prefixRecording pre).trans first))).symm
+  apply here.noShadow selected trivial
+  exact (congrArg (fun flags => flags.2.1 || flags.2.2) same).trans off
+
 /-- An unconverted receiver in an arm reads the installed frame.
 The expected scan pays for both the wrapper and receiver read. -/
 theorem ArmTrace.receiver {a : BodyLimits.ScanCx}

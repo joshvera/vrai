@@ -2791,11 +2791,13 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     let pair := fieldLets (Φ := Φ) c ts (generated "p") [(1,"y"),(0,"x")]
     ∃ m hint y z, (Check.exprAt d body hint).run m = .ok (y,z) ∧
       BodyStmt.Frame m (BodyStmt.letEnv pair.1 (env.extend (generated "p") p)) pair.2 ∧
-      ReflectsLocals m pair.2 ∧ BodyHistory.Pass.During z c.st := by
+      ReflectsLocals m pair.2 ∧ BodyHistory.Pass.During z c.st ∧
+      ((z.inMono || z.synthetic) = false → ∀ site, c.st.monoRes.get? (c.key,site) = none) := by
   obtain ⟨_,_,m,hint,row,_,frame,back,_⟩ := path.payloadFrame (Φ := Φ)
     (mark := c.met) selected here rfl fits expr table flat hit fields slot
   obtain ⟨y,z,run,_⟩ := row.body
-  exact ⟨m,hint,y,z,run,frame,back,here.armDuring selected expr row run⟩
+  exact ⟨m,hint,y,z,run,frame,back,here.armDuring selected expr row run,
+    here.armFree selected expr row run⟩
 
 -- One conversion and two dispatch steps leave exactly k for
 -- payload bodies. The checked path can have additional slack.
@@ -4556,6 +4558,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValueChain.payloadFrame,
     ``Visit.armTrace,
     ``Visit.armDuring,
+    ``Visit.armFree,
     ``ArmTrace.receiver,
     ``ArmTrace.pending,
     ``armPathScan,

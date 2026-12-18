@@ -3117,6 +3117,13 @@ from expression induction. The successful body fixes the state
 before leaving scope. The reverse-field-order control connects
 that exit to the final tables.
 
+## Checkpoint 308
+
+Visit.armFree transports the recording mode through the scrutinee, the
+actual inference prefix, pattern and body. In ordinary mode the enclosing
+visit rules out a specialized resolution at every site. The payload control
+now checks this alongside the suffix interval.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
