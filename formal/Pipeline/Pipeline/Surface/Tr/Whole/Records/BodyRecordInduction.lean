@@ -41,7 +41,7 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) (Γ : TyEnv
   derived : ∀ {d b e field s w r m v z f τ depth n},
     Visit rs (d+1) b (.mk (.field e field) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.field e field) s)) → c.wantAtRec c.unit s = none →
-    DerivedRun d b e field r m → SmallerValues rs Φ Γ c d →
+    DerivedRun d b e field r m → DerivedRead c d b e field r m → SmallerValues rs Φ Γ c d →
     BodyExpr.Ready n Φ Γ c (.mk (.field e field) s) τ
   earlier : ∀ {d b xs s w r m v z f τ depth n},
     Visit rs (d+1) b (.mk (.tuple xs) s) w r m v z f Γ c τ → n ≤ f →
@@ -77,7 +77,7 @@ theorem ScanCases.translate (laws : ScanCases rs Φ Γ c)
   case selfValue => exact scannedSelf visit test plain
   case field =>
     refine scannedField selected visit room test plain (fun run =>
-      laws.derived visit room test plain run go) ?_
+      laws.derived visit room test plain run (run.read visit selected test) go) ?_
     intro _ i r m v τ eq sub child
     exact go (by omega) sub (by omega) child
   case component =>

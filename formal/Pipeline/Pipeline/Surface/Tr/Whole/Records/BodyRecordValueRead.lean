@@ -225,13 +225,19 @@ theorem valueScrutineeRead {xs : Arms} {v raw result : V} {mid after : St} {τ :
   rw [Cx.checkTy,here.operandRead selected trivial expr (fun slot => slot.scrutinee)]
   rfl
 
+theorem Visit.survives {raw result : V} {mid after : St} {τ : Ty}
+    (here : Visit rs d b e w raw mid result after n Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k) :
+    BodyStmt.TypeWrite.Survives c after e.sp :=
+  throughPath selected here.path kind (ValueSlot.here here.effective)
+
 /-- Expected-value conversion can change the type slot. Compatibility
 keeps its layout equal to the checked result at the selected node. -/
 theorem Visit.target {raw result : V} {mid after : St} {τ : Ty}
     (here : Visit rs d b e w raw mid result after n Γ c τ)
     (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k) :
     c.tyAt e.sp = .ok τ := by
-  have keep := throughPath selected here.path kind (ValueSlot.here here.effective)
+  have keep := here.survives selected kind
   obtain ⟨t,read,compatible,_⟩ :=
     BodyStmt.TypeWrite.agreement here.effective here.frame.recording keep
   have layout : Front.lay c.st Front.layDepth t = some τ := by

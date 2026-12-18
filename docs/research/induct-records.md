@@ -721,6 +721,25 @@ for arbitrary tuples of unconverted Boolean literals at the scan
 budget without a separate scope assumption. The audit covers 202
 results in 34 modules after merging `whole-bodies` at `f7fce1bb`.
 
+## Checkpoint 21
+
+The selected visit now supplies the interval from the end of the
+expression body through recording, coercion, the remaining statements
+and later visits. `Visit.during` keeps the resolution history as well
+as the declaration tables. `Visit.survives` supplies the instance
+owner after the expression.
+
+`DerivedRun.committed` follows the checker's function write at the
+field name span. `DerivedRun.read` uses the scan's clash check there.
+A specialized write reads back the checked key. An ordinary write
+either reads back that key or has an instance entry taking precedence.
+The induction supplies this disjunction to the derived call case.
+Call translation and agreement in the shadowing case remain open.
+
+The gate uses `DerivedRead.present` to translate a field with an empty
+resolution slot from the smaller induction alone, without a supplied
+field table. The audit covers 208 results in 34 modules.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

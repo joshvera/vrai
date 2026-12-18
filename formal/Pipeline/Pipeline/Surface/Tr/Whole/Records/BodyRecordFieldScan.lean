@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyPathWrite
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocalScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueTables
 
@@ -89,15 +90,13 @@ private theorem mappedFields (fs : List Check.Field) :
   | nil => rfl
   | cons _ _ ih => simp only [List.map_cons,List.mapM_cons,ih]
 
-private theorem noResolution {id : Nat} {name : String} {fs : List Check.Field} {fd : Check.Field}
-    (scan : Scanned (depth+1) (scanCx c) n (.value (.mk (.field e f) s)))
-    (base : c.tyAtRec c.unit e.sp = some (.def_ id))
-    (decl : c.st.types[id]? = some ⟨name,.struct fs⟩)
-    (hit : fs.find? (·.name == f.text) = some fd) :
-    c.resAtRec c.unit f.span = none := by
-  have valid := List.find?_some hit
-  have any : fs.any (·.name == f.text) = true :=
-    List.any_eq_true.mpr ⟨_,List.mem_of_find?_eq_some hit,valid⟩
+private theorem fieldResolution
+    (scan : Scanned (depth+1) (scanCx c) n (.value (.mk (.field e f) s))) :
+    (∃ a : BodyLimits.ScanCx, a.toCx = scanCx c ∧ BodyLimits.Failure.resolutionClash a f.span = false) ∧
+    ∀ {id : Nat} {name : String} {fs : List Check.Field} {fd : Check.Field},
+      c.tyAtRec c.unit e.sp = some (.def_ id) →
+      c.st.types[id]? = some ⟨name,.struct fs⟩ →
+      fs.find? (·.name == f.text) = some fd → c.resAtRec c.unit f.span = none := by
   have opened : ∃ sc : BodyLimits.ScanCx, sc.toCx = scanCx c ∧
       BodyLimits.Failure.visit (depth+1) sc n (.value (.mk (.field e f) s)) = .ok () :=
     ⟨_,rfl,scan⟩
@@ -107,13 +106,22 @@ private theorem noResolution {id : Nat} {name : String} {fs : List Check.Field} 
   obtain ⟨r,dispatch,_⟩ := BodyLimits.splitRun passed
   obtain ⟨q,read,ret⟩ := BodyLimits.splitRun dispatch
   change BodyLimits.resolution a f.span = .ok q at read
-  have eq : q = c.resAtRec c.unit f.span := by
-    simp only [BodyLimits.resolution,BodyLimits.resolved,same,Bind.bind,Except.bind,pure,Except.pure] at read
-    repeat' first | contradiction | split at read | (cases read; rfl)
+  rw [BodyLayout.PathVisit.resolutionRun] at read
+  split at read
+  · contradiction
+  rename_i clean
+  cases read
+  refine ⟨⟨a,same,Bool.eq_false_iff.mpr clean⟩,?_⟩
+  intro id name fs fd base decl hit
+  have valid := List.find?_some hit
+  have any : fs.any (·.name == f.text) = true :=
+    List.any_eq_true.mpr ⟨_,List.mem_of_find?_eq_some hit,valid⟩
+  have eq : BodyLimits.resolved a f.span = c.resAtRec c.unit f.span := by rw [same]; rfl
   rw [← eq]
-  cases q with
+  cases q : BodyLimits.resolved a f.span with
   | none => rfl
   | some r =>
+    rw [q] at ret
     have ty : BodyLimits.typed a e.sp = some (.def_ id) := by rw [same]; exact base
     have row : a.st.types[id]? = some ⟨name,.struct fs⟩ := by rw [same]; exact decl
     simp only [_root_.Surface.Expr.k,ty,row,any] at ret
@@ -157,7 +165,7 @@ theorem scannedField (selected : BodyLimits.roots st = .ok rs)
   cases depth with
   | zero => contradiction
   | succ depth =>
-    have empty := noResolution scan base decl hit
+    have empty := (fieldResolution scan).2 base decl hit
     obtain ⟨k,rfl,test⟩ := fieldValue scan plain empty regular
     have path : ValuePath rs Γ c d b e none (fuel-2) :=
       .field (f := f) (s := s) (w := w)
@@ -222,5 +230,71 @@ theorem DerivedRun.notStoredSelf {id : Nat} {name : String} {fs : List Check.Fie
     cases record
     rw [stored] at miss
     contradiction
+
+open BodyHistory.Pass (ResFrame)
+open BodyLayout.PathVisit (owner expectedOwner innerOwner resOwner)
+
+/-- Carry the function key through the continuation of this visit and
+through later visits. Use the field's name span for the resolution. -/
+theorem DerivedRun.committed
+    (derived : DerivedRun d b e f raw mid)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) :
+    ∃ v u id name fs key, (Check.exprAt d e none).run b = .ok (v,u) ∧
+      v.ty = .def_ id ∧ u.types[id]? = some ⟨name,.struct fs⟩ ∧
+      fs.find? (·.name == f.text) = none ∧
+      (Check.derivedField id f.text).run u = .ok (some (key,raw.ty),u) ∧
+      (Check.noteRes f.span (.fn key)).run u = .ok ((),mid) ∧
+      ResFrame.Wrote u c.st (if u.inMono || u.synthetic then some c.key else none)
+        (c.unit,f.span.lo,f.span.hi) (.fn key) := by
+  obtain ⟨v,u,id,name,fs,key,expr,ty,row,miss,lookup,note⟩ := derived
+  refine ⟨_,_,_,_,_,_,expr,ty,row,miss,lookup,note,?_⟩
+  have effect := ((BodyHistory.Pass.step d).exprAt _ _).run (b := true) expr
+  have active := effect.record.trans here.frame.recording
+  have unit := effect.cur.trans here.frame.unit
+  have later := (here.during selected).resolutions
+  rw [← unit]
+  split
+  · rename_i mono
+    obtain ⟨_,inner,meet⟩ := here.recorded
+    have stable : owner after = owner u :=
+      (expectedOwner meet).trans ((innerOwner here.body inner).trans (resOwner note))
+    have same := Prod.mk.inj stable
+    have within := same.1.symm.trans ((here.survives selected trivial).1 (same.2.trans mono)).1
+    exact (ResFrame.specialized note active mono within).later later
+  · exact (ResFrame.ordinary note active (Bool.eq_false_iff.mpr (by assumption))).later later
+
+/-- The read follows the checked write unless an instance entry
+shadows an ordinary one. Both alternatives imply a populated slot. -/
+def DerivedRead (c : Cx) (d : Nat) (b : St) (e : SExpr) (f : Ident) (raw : V) (mid : St) : Prop :=
+  ∃ v u id key, (Check.exprAt d e none).run b = .ok (v,u) ∧ v.ty = .def_ id ∧
+    (Check.derivedField id f.text).run u = .ok (some (key,raw.ty),u) ∧
+    (Check.noteRes f.span (.fn key)).run u = .ok ((),mid) ∧
+    (c.resAtRec c.unit f.span = some (.fn key) ∨
+      ((u.inMono || u.synthetic) = false ∧
+       ∃ other, c.st.monoRes.get? (c.key,c.unit,f.span.lo,f.span.hi) = some other))
+
+theorem DerivedRun.read
+    (derived : DerivedRun d b e f raw mid)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.field e f) s))) :
+    DerivedRead c d b e f raw mid := by
+  obtain ⟨v,u,id,_,_,key,expr,ty,_,_,lookup,note,wrote⟩ := derived.committed here selected
+  refine ⟨_,_,_,_,expr,ty,lookup,note,?_⟩
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    obtain ⟨a,same,clean⟩ := (fieldResolution scan).1
+    have actual := BodyLayout.PathVisit.selected (c := a) (sp := f.span)
+      (a := u) (r := .fn key) (by rw [same]; exact wrote) clean
+    rw [same] at actual
+    exact actual
+
+theorem DerivedRead.present (read : DerivedRead c d b e f raw mid) :
+    c.resAtRec c.unit f.span ≠ none := by
+  obtain ⟨_,_,_,_,_,_,_,_,hit|⟨_,other,hit⟩⟩ := read
+  · rw [hit]; exact nofun
+  · rw [Cx.resAtRec,hit]; exact nofun
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

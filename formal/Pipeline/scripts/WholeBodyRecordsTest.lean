@@ -437,6 +437,25 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     cases mem
     exact ⟨_,_,rfl,py⟩
 
+-- A missing resolution at the field name leaves only the stored case,
+-- even without a declaration table or restrictions on the base syntax.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
+    {d n fuel depth : Nat} {raw result : Check.V} {w : Option Check.Ty}
+    {e : SExpr} {f : Ident} {s : Span}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.field e f) s)))
+    (plain : c.wantAtRec c.unit s = none)
+    (empty : c.resAtRec c.unit f.span = none)
+    (child : SmallerValues rs Φ Γ c d) :
+    BodyExpr.Ready n Φ Γ c (.mk (.field e f) s) τ := by
+  refine scannedField selected here fits scan plain ?_ ?_
+  · exact fun run => False.elim ((run.read here selected scan).present empty)
+  · intro _ i r m v σ eq sub test
+    exact child (by omega) sub (by omega) test
+
 -- Match a stored receiver field. A source declaration and unconverted
 -- literals suffice, with no receiver variable, field index, layout,
 -- local scan or translation supplied for any of the subexpressions.
@@ -749,6 +768,8 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``valueRoom, ``scannedSelf,
     ``DerivedRun.notStoredSelf,
     ``ScopeValue.preserves, ``closePrefix,
+    ``suffixInterval, ``Visit.during, ``Visit.survives,
+    ``DerivedRun.committed, ``DerivedRun.read, ``DerivedRead.present,
     ``resultAt, ``ValuePath.index,
     ``suffixTables, ``Visit.tables,
     ``ValuePath.scanned, ``ValuePath.matchScan,
