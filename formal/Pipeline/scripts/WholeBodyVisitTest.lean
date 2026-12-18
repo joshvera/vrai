@@ -311,6 +311,43 @@ theorem secondArmLimit {c : BodyLimits.ScanCx} {d : Nat} {test first : Expr}
     | throw <| IO.userError "random outcome should fit after the domain"
   IO.println "Checked conditional tests, both branches, choice arms and random domains"
 
+/-- The outer step spends one unit and a complex binding spends
+another before reaching its pattern. -/
+theorem wildcardBudget {c : BodyLimits.ScanCx} {d : Nat} {x : Expr} {s pos outer : Span}
+    (read : c.patTyRec c.unit s = some .bool) :
+    ChildLimit (d+1) (.job c 2 (.action (.mk (.any
+      [.mk (.mk .wild s) (.in_ x) pos] (.arms [])) outer))) c s .bodyFuel := by
+  refine ⟨_,_,.here,.choice (.binder (i := 0) (.head _) ?_ (.pattern read rfl .spent))⟩
+  rintro ⟨_,_,shape⟩
+  cases shape with
+  | draw name _ => contradiction
+
+#eval show IO Unit from do
+  let start := emptyContext.st
+  let present := { start with patTy := start.patTy.insert (0,5,6) .bool }
+  let clash := { present with typeClash := present.typeClash.insert (.pattern,none,0,5,6) }
+  let specific := { clash with monoPat := clash.monoPat.insert ("choose",0,5,6) .bool }
+  let badLayout := { present with patTy := present.patTy.insert (0,5,6) .str }
+  let dom := Expr.mk (.set [.mk (.bool true) ⟨12,16⟩]) ⟨11,17⟩
+  let run := fun st n => visit 10 { emptyContext with st, key := "choose" } n (.action
+    (.mk (.any [.mk (.mk .wild ⟨5,6⟩) (.in_ dom) ⟨5,17⟩] (.arms [])) ⟨1,22⟩))
+  let .error ⟨.limit .bodyFuel,_,_,⟨5,17⟩,_⟩ := run start 1
+    | throw <| IO.userError "the binder budget should precede the pattern lookup"
+  let .error ⟨.missingRecord,_,_,⟨5,6⟩,_⟩ := run start 2
+    | throw <| IO.userError "an absent pattern type is not a named limit"
+  let .error ⟨.limit .siteConflict,_,_,⟨5,6⟩,_⟩ := run clash 2
+    | throw <| IO.userError "the effective pattern slot should be checked for conflicts"
+  let .error ⟨.limit .staticScalar,_,_,⟨5,6⟩,_⟩ := run badLayout 2
+    | throw <| IO.userError "layout should precede the pattern budget"
+  let .error ⟨.limit .bodyFuel,_,_,⟨5,6⟩,_⟩ := run present 2
+    | throw <| IO.userError "a wildcard still visits the binding pattern"
+  let .error ⟨.limit .bodyFuel,_,_,⟨11,17⟩,_⟩ := run present 3
+    | throw <| IO.userError "domain value should inherit the remaining budget"
+  for st in [present,specific] do
+    let .ok () := run st 7
+      | throw <| IO.userError "an ordinary or specialized clean slot should cover the choice"
+  IO.println "Checked choice binder budgets, layout, recording owner and domain visit"
+
 /-- Predicate lets must record their RHS even if the scan later fails. -/
 theorem predicateRhs {g : Graph} {model : String} {st : Check.St}
     {rs : BodyLimits.RequestRoots st} {r : BodyLimits.Root} {i : Nat}
@@ -350,6 +387,8 @@ end Bindings
     ``BodyLimits.Failure.choiceInputsRun, ``BodyLimits.Failure.ChoiceMap.run,
     ``BodyLimits.Failure.choiceOrdinary, ``PickChild.passes, ``PickFault.rejects,
     ``pickCases, ``inputPass, ``inputFailure, ``ChoiceFault.rejects,
+    ``BodyLimits.Failure.singletonRun, ``setRun, ``SetIssue.kinds, ``setPassed, ``setFailed,
+    ``typeFailure, ``TypeConflict.excluded, ``wildcardBudget,
     ``controlFailure, ``secondArmLimit,
     ``GuardRest.follow, ``nestedCallLimit,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
