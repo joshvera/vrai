@@ -2969,6 +2969,21 @@ theorem modelGenericHead {s t : Check.St} {key ts m sp what result e adj depth}
     exact (Direct.arguments (err := err) (.generic rfl head) room).atKind rfl
   exact Operand.other (x := .genericPath p ts (some m)) same
 
+open _root_.Surface BodyHistory.Slots BodyLimits.Occurrence BoundOrigin.Flow.Lower in
+/-- A quantified fairness binder and a named fairness in its tail
+cannot both consume the same ordinary resolution slot. -/
+theorem fairnessTailApart {bs loc pos bsp depth} {err : BodyLimits.Problem}
+    {p : _root_.Surface.Path}
+    (used : ¬ Good ((ordinaryName err.unit err.span).home err.unit)
+      (bs : List _root_.Surface.Binder))
+    (room : ByRole.Room err.span (visit depth (.expr
+      (.mk (.quant .all bs (.mk [] (.mk (.path p) pos) bsp)) loc))) 1 .resolution) :
+    p.span ≠ err.span := by
+  intro same
+  apply Spent.noReference (err := err) _ room
+  · exact ⟨_,.next (.quant rfl) .here,.path rfl same⟩
+  exact ⟨_,.here,used⟩
+
 open _root_.Surface in
 /-- Recover a constant assignment from a path in the receiver of a
 method. The resolution and expression can have distinct source spans. -/
@@ -3384,6 +3399,8 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``BoundOrigin.Flow.Lower.behavior,
     ``BoundOrigin.Flow.Lower.lowering,
     ``BoundOrigin.Flow.Lower.origin,
+    ``BoundOrigin.Flow.Lower.Child.clean, ``BoundOrigin.Flow.Lower.Reference.clean,
+    ``BoundOrigin.Flow.Lower.Spent.noReference, ``fairnessTailApart,
     ``BoundDispatch.operand, ``BoundOrigin.Flow.Lower.Direct.arguments,
     ``BoundOrigin.Flow.Lower.Reference.used, ``BoundOrigin.Flow.Lower.Spent.used,
     ``BoundOrigin.Flow.Lower.charged, ``modelGenericHead,
