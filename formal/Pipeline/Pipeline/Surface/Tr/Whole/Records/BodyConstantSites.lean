@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyConstantOrigin
+import Pipeline.Surface.Tr.Whole.Records.BodyResolutionOrigin
 import Pipeline.Surface.Tr.Whole.Records.BodyTailSlot
 
 /-! F0019, #440. The checker assigns a constant outside the caller's
@@ -163,6 +164,22 @@ theorem Visit.resolutionApart {rs : BodyLimits.RequestRoots st} {j q}
   exact (v.sourceRoomAt (BodyLimits.roots_spanInjective selected) assigned sp .resolution).2
     cost q.item src
 
+/-- Any shadow of an assignment name would have to be introduced by
+the selected block itself. At the assignment unit the source walk of
+that exact block has no resolution occurrence left at this span. -/
+theorem Visit.shadowOrigin {rs : BodyLimits.RequestRoots st} {j q}
+    (v : Visit st p.declared k row x)
+    (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
+    {sp : Span} (cost : ByRole.Cost sp (BodyLimits.Occurrence.exprSites x) 1 .resolution)
+    (mem : j ∈ w.visits) (hit : blockAt j = some q)
+    (shadow : st.monoRes.get? (q.key,row.valueUnit,sp.lo,sp.hi) ≠ none) :
+    ResolutionWrite j q (row.valueUnit,sp.lo,sp.hi) ∧
+      (q.start.cur = row.valueUnit → ByRole.Apart sp (bodySites q.item) .resolution) := by
+  have write := resolutionAt p (BodyLimits.roots_spanInjective selected)
+    (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem hit shadow
+  refine ⟨write,fun same => v.resolutionApart selected assigned cost mem hit ?_⟩
+  exact ((congrArg Mode.cur write.mode).trans (modeUnit _ _)).symm.trans same
+
 /-- A value lookup under any committed caller falls back to the
 ordinary type table, including generated methods and law copies. -/
 theorem Visit.valueLookup {rs : BodyLimits.RequestRoots st} {j q}
@@ -212,7 +229,7 @@ theorem Visit.saved (v : Visit st p.declared k row x)
   have miss : v.after.monoTy.get? (c.key,row.valueUnit,x.sp.lo,x.sp.hi) = none := h.stored.1
   have unit : v.after.cur = row.valueUnit := h.cur
   refine ⟨v.active,⟨fun on => by rw [off] at on; contradiction,?_⟩,
-    fun _ site _ => h.vacant c.key rfl site⟩
+    fun _ site _ => h.vacant.owner site⟩
   simp only [Cx.tyAtRec,BodyStmt.TypeWrite.slot,off,miss,unit,Bool.false_eq_true,↓reduceIte]
   rfl
 
