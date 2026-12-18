@@ -1005,6 +1005,59 @@ theorem BodyUse.writtenLayout {base fs}
   rw [normal] at scan
   exact ⟨name,ts,rfl,shape,(published.record kept).names,depth,BodyRecords.structBudget shape scan⟩
 
+/-- A spread selects the field environment only after its own
+translation. In the computed branch, read the base once and descend
+through the same initializer checks under the fresh temporary. -/
+theorem BodyUse.writtenStruct {base fs}
+    (here : BodyUse rs (d+2) b (.mk (.struct p args gs base) sp) w raw mid result z n Φ Γ c τ)
+    (ty : raw.ty = .def_ id) (read : c.checkTy sp = .ok (.def_ id))
+    (plain : c.wantAtRec c.unit sp = none)
+    (decl : a.types[id]!.kind = .struct fs)
+    (rows : BodyRecords.RowChecks d fs a gs m)
+    (finish : BodyRecords.RowFinish d id fs gs m base mid)
+    (start : BodyRecords.RowStart d p args b a)
+    (trace : ScanTrace rs c) (recording : LayoutRecording rs c)
+    (free : BodyRecords.ReflectsLocals b c)
+    (go : Descent rs (d+1) Φ Γ c) (under : ∀ x, base = some x → BaseDescent rs (d+1) Φ c) :
+    ∃ term, tr n Φ Γ c (.mk (.struct p args gs base) sp) = .ok ⟨τ,term⟩ := by
+  obtain ⟨name,ts,rfl,layout,names,depth,k,rfl,pass⟩ :=
+    here.writtenLayout ty read plain decl rows finish trace
+  have route : BodyRecords.FieldRoute d b p args gs w id base fs a m mid :=
+    .record start decl finish
+  have current : BodyRecords.FieldValues d depth k Φ Γ c a m fs gs :=
+    here.writtenValues plain ty route names (.inl ⟨rfl,rfl⟩)
+      go under recording
+  cases finish with
+  | whole full =>
+    obtain ⟨xs,run,types⟩ := here.orderedFields (term := none) pass route rows free
+      (.inl ⟨rfl,rfl⟩) layout.types names rfl current
+    refine ⟨Tm.tup ts xs types,?_⟩
+    rw [tr,plain]
+    simp only [layout.ty,Bind.bind,Except.bind,layout.lay,layout.decl,layout.types,run,
+      tupOf,dite_eq_left types,pure,Except.pure,Tm.at?,dite_eq_left rfl]
+    rfl
+  | update check =>
+    obtain ⟨term,run⟩ := here.spreadTerm go plain
+    by_cases variableBase : ∃ v, term.e = .var v
+    · obtain ⟨xs,fields,types⟩ := here.orderedFields (term := some term) pass route rows free
+        (.inl ⟨rfl,rfl⟩) layout.types names rfl current
+      obtain ⟨v,eq⟩ := variableBase
+      refine ⟨Tm.tup ts xs types,?_⟩
+      rw [tr,plain]
+      simp only [layout.ty,Bind.bind,Except.bind,layout.lay,layout.decl,layout.types,run,eq,
+        fields,tupOf,dite_eq_left types,pure,Except.pure,Tm.at?,dite_eq_left rfl]
+      rfl
+    have nonvar : ∀ v, term.e ≠ .var v := fun v eq => variableBase ⟨v,eq⟩
+    obtain ⟨bv,bound⟩ := BodyRecords.freshRead (Φ := Φ) (Γ := Γ) (τ := Front.tupTy ts) (c.temp "base")
+    obtain ⟨xs,fields,types⟩ := here.orderedFields (term := some bv) pass route rows free
+      (.inr ⟨_,rfl,rfl,rfl⟩) layout.types names rfl
+      (here.writtenValues plain ty route names (.inr ⟨_,rfl,rfl,rfl⟩) go under recording)
+    refine ⟨Tm.letIn (c.temp "base") term (Tm.tup ts xs types),?_⟩
+    rw [tr,plain]
+    simp only [layout.ty,Bind.bind,Except.bind,layout.lay,layout.decl,layout.types,run,bound,
+      fields,tupOf,dite_eq_left types,pure,Except.pure,Tm.at?,dite_eq_left rfl]
+    rfl
+
 end NamedRow
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
