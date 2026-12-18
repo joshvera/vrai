@@ -2465,6 +2465,10 @@ Visit.shortSource classifies each supplied shorthand from the visible checker bi
 
 RecordScan.orderedRow proves trFields succeeds and its terms have exactly the declared types. It consumes explicit child visits, shorthand lookups and inherited projections in one traversal. orderedRead retains the full tuple index and rules out truncation by zip. The control supplies two shorthands in reverse order.
 
+## Checkpoint 218
+
+Visit.orderedRecord constructs a ready value from the checked row and the smaller value induction. Variable bases keep the caller scope. Computed bases use the fresh base binding for both shorthand and explicit overrides. No DirectRow, receiver exclusion or Nat restriction is required.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

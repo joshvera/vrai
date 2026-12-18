@@ -1740,6 +1740,23 @@ example {Φ : FnTyEnv} {Γ : TyEnv} {d depth k id c b a m mid} {x y : Ident}
     simp at mem
   · simp [← left,← right,diff]
 
+-- Neither the spread form nor the override kind is supplied by the caller.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b p args gs e s w raw mid result after fuel Γ c τ depth n fs id a m v}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs (some e)) s)
+      w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+      (.value (.mk (.struct p args gs (some e)) s)))
+    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs) (rows : RowChecks d fs a gs m)
+    (check : (Check.exprAt d e (some (.def_ id))).run m = .ok (v,mid)) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some e)) s) τ :=
+  here.orderedRecord roots plain fits scan smaller ty start decl rows (.update check)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3554,6 +3571,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.visibleShort,
     ``Visit.shortSource, ``ShortSource.deeper,
     ``RecordScan.orderedRow,
+    ``Visit.orderedRecord,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

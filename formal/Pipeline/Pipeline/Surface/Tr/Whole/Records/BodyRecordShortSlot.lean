@@ -321,4 +321,66 @@ theorem RecordScan.orderedRow {term : Option (Tm Φ Γ (Front.tupTy ts))}
         ⟨mem,found,decl,⟨pre,rest,u,v,_,pos,earlier,run,last⟩,sc,same,child,dest⟩ layout
       exact ⟨value,by simp only [read]; rfl⟩
 
+open BodyLimits (Scanned)
+open BodyStmt (scanCx)
+
+set_option maxHeartbeats 2000000 in
+/-- The base translation chooses the environment in which the same
+ordered row is checked. Only a computed base binds a fresh variable. -/
+theorem Visit.orderedRecord
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s)))
+    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs) (rows : RowChecks d fs a gs m)
+    (finish : RowFinish d id fs gs m base mid) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ := by
+  obtain ⟨_,ts,rfl,layout,_⟩ := here.structLayout selected plain ty decl rows finish
+  obtain ⟨k,rfl,pass⟩ := structBudget layout scan
+  have names := (here.publications.record layout.decl).names
+  have route : FieldRoute d b p args gs w id base fs a m mid := .record start decl finish
+  have shorts : ShortSources b c fs gs :=
+    fun first found lay => here.shortSource selected pass route rows first found lay
+  have supplied := here.indexedFields selected plain fits scan smaller ty start decl rows finish
+  apply BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
+  have ordinary := closeWritten (depth := depth-1) (Φ := Φ) here plain fits smaller ty route
+  cases finish with
+  | whole full =>
+    obtain ⟨xs,run,types⟩ := pass.orderedRow (id := id) (term := none)
+      layout.types here.frame.scope rows (.whole full) rfl (ordinary supplied) names shorts
+    refine ⟨Tm.tup ts xs types,?_⟩
+    rw [tr,plain]
+    simp only [layout.ty,Bind.bind,Except.bind,layout.lay,layout.decl,layout.types,run,
+      tupOf,dite_eq_left types,pure,Except.pure,Tm.at?,dite_eq_left rfl]
+    rfl
+  | update check =>
+    have passed := pass.2 _ rfl
+    obtain ⟨term,run⟩ := spreadTerm here selected plain fits smaller ty start decl rows check passed
+    obtain ⟨simple,computed⟩ := supplied check passed run
+    by_cases variableBase : ∃ v, term.e = .var v
+    · obtain ⟨xs,fields,types⟩ := pass.orderedRow (term := some term) layout.types
+        here.frame.scope rows (.update check) rfl (ordinary (simple variableBase)) names shorts
+      obtain ⟨v,eq⟩ := variableBase
+      refine ⟨Tm.tup ts xs types,?_⟩
+      rw [tr,plain]
+      simp only [layout.ty,Bind.bind,Except.bind,layout.lay,layout.decl,layout.types,run,eq,
+        fields,tupOf,dite_eq_left types,pure,Except.pure,Tm.at?,dite_eq_left rfl]
+      rfl
+    have nonvar : ∀ v, term.e ≠ .var v := fun v eq => variableBase ⟨v,eq⟩
+    obtain ⟨bv,bound⟩ := freshRead (Φ := Φ) (Γ := Γ) (τ := Front.tupTy ts) (c.temp "base")
+    have deeper : RecordScan (depth-1) k c.deeper fs gs _ := pass
+    have children : FieldValues d (depth-1) k Φ (Γ.extend (c.temp "base") (Front.tupTy ts))
+        c.deeper a m fs gs := closeComputed here plain fits smaller ty start decl rows check
+      layout.lay run nonvar (computed nonvar)
+    obtain ⟨xs,fields,types⟩ := deeper.orderedRow (term := some bv) layout.types
+      (here.baseFrame _).scope rows (.update check) rfl children names
+      (fun first found lay => (shorts first found lay).deeper)
+    refine ⟨Tm.letIn (c.temp "base") term (Tm.tup ts xs types),?_⟩
+    rw [tr,plain]
+    simp only [layout.ty,Bind.bind,Except.bind,layout.lay,layout.decl,layout.types,run,bound,
+      fields,tupOf,dite_eq_left types,pure,Except.pure,Tm.at?,dite_eq_left rfl]
+    rfl
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
