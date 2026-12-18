@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyTypedChain
 import Pipeline.Surface.Tr.Whole.Records.BodyMemberSlots
-import Pipeline.Surface.Tr.Whole.Records.BodyExprProjection
+import Pipeline.Surface.Tr.Whole.Records.BodySingleSlots
 
 /-! F0019, #440. Reduce missing-record paths through checked operands
 and match scrutinees. Keep the remaining path to the original error. -/
@@ -128,8 +128,8 @@ inductive Remaining (c : ScanCx) (j : Nat) (leaf : Child) : Prop where
       (item : CollectionLiteral.Entry c n (.values .set (x :: xs)) child)
       (path : ChildPath k child j leaf) : Remaining c j leaf
   | child {i : Nat} {kind sp n} (ok : ValueRecording c (.mk kind sp))
-      (different : ∀ x xs, kind ≠ .match_ x xs) (other : ¬ Paired kind)
-      (nonbinary : ∀ op l r, kind ≠ .binary op l r)
+      (different : ∀ x xs, kind ≠ .match_ x xs) (other : ¬ ValueOperands.Form kind)
+      (notMember : ∀ l r, kind ≠ .binary .in_ l r)
       (edge : ChildEdge i (.job c n (.value (.mk kind sp))) k child)
       (path : ChildPath k child j leaf) : Remaining c j leaf
 
@@ -181,14 +181,23 @@ theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok 
         · exact ih _ (Nat.lt_succ_self _) ok.scrutinee.1 rest
         obtain ⟨_,_,read,visit⟩ := ok.arm hit
         exact .arm hit read visit ok rest
-      by_cases binary : ∃ op l r, kind = .binary op l r
-      · obtain ⟨op,l,r,rfl⟩ := binary
-        have same : op = .in_ :=
-          Classical.byContradiction fun other => pair (.binary other)
-        subst op
+      by_cases form : ValueOperands.Form kind
+      · cases form with
+        | digits =>
+          obtain ⟨_,h⟩ := Operand.edgeOf .digits edge
+          cases h
+        | index => exact False.elim (pair .index)
+        | range => exact False.elim (pair .range)
+        | binary other => exact False.elim (pair (.binary other))
+        | projection | unary =>
+          obtain ⟨_,_,lt,hit,tail⟩ :=
+            Operand.Single.step (by constructor) ok (.down edge rest) gap
+          exact ih _ lt hit tail
+      by_cases member : ∃ l r, kind = .binary .in_ l r
+      · obtain ⟨l,r,rfl⟩ := member
         exact memberChild ok edge rest gap fun lt hit tail => ih _ lt hit tail
-      exact .child ok (fun x xs eq => branch ⟨x,xs,eq⟩) pair
-        (fun op l r eq => binary ⟨op,l,r,eq⟩) edge rest
+      exact .child ok (fun x xs eq => branch ⟨x,xs,eq⟩) form
+        (fun l r eq => member ⟨l,r,eq⟩) edge rest
 
 end ValueRecording
 

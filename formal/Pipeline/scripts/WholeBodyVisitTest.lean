@@ -1409,6 +1409,34 @@ theorem laterSeed {xs : List Arm} {b z u : Check.St} {order : List Nat}
   check (.bv false 8) (.bv false 8) (.mk (.set [name "y" 6, name "y" 9]) ⟨5,11⟩) [6,9]
   IO.println "Checked membership through context, domain, range and bitvector set visits"
 
+#eval show IO Unit from do
+  let x := Expr.mk (.path ⟨[⟨"x",1,2⟩],⟨1,2⟩⟩) ⟨1,2⟩
+  let check := fun (t : Check.Ty) (kind : ExprKind) => do
+    let .ok (_,start) := (Check.bind "x" t).run emptyContext.st
+      | throw <| IO.userError "failed to bind the operand"
+    let root := Expr.mk kind ⟨0,4⟩
+    let .ok (_,st) := (Check.exprAt 48 root none).run start
+      | throw <| IO.userError "projection or unary operand did not check"
+    let cx := { emptyContext with st }
+    let .ok () := visit 24 cx 32 (.value root)
+      | throw <| IO.userError "scanner rejected the recorded operand"
+    let broken := { cx with st := { st with resAt := st.resAt.erase (0,1,2) } }
+    let .error ⟨.missingRecord,0,_,⟨1,2⟩,_⟩ := visit 24 broken 32 (.value root)
+      | throw <| IO.userError "scanner missed the operand resolution"
+  check (.tuple [.int,.bool]) (.component x 0 ⟨3,4⟩)
+  check .int (.unary .neg x)
+  check .bool (.unary .not x)
+  let arg := Expr.mk (.int 128) ⟨1,4⟩
+  let root := Expr.mk (.unary .neg arg) ⟨0,4⟩
+  let .ok (_,st) := (Check.exprAt 48 root (some (.bv true 8))).run emptyContext.st
+    | throw <| IO.userError "the signed minimum did not check"
+  let cx := { emptyContext with st }
+  unless BodyLimits.typed cx.toCx arg.sp == none do
+    throw <| IO.userError "the signed minimum no longer skips the positive operand"
+  let .ok () := visit 24 cx 32 (.value root)
+    | throw <| IO.userError "scanner demanded the skipped positive operand"
+  IO.println "Checked projection and unary visits including the signed minimum"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -1470,6 +1498,7 @@ end Bindings
     ``Operand.Direct.other, ``ValueRecording.binary,
     ``Operand.recordedPair, ``Operand.rangePair, ``Operand.indexPair,
     ``ValueRecording.membership, ``MemberVisit.source, ``MemberVisit.edgeOf, ``ValueRecording.memberChild,
+    ``Operand.Single.region, ``Operand.Single.visit, ``Operand.Single.form, ``Operand.Single.step,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,

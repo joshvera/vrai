@@ -1,0 +1,120 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyLogicalSlots
+import Pipeline.Surface.Tr.Whole.Records.BodyExprProjection
+
+/-! F0019, #440. A projection and an ordinary unary operation
+check one operand. A negated integer literal has no scanner edge. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
+open _root_.Surface
+open _root_.Surface.Check (St)
+open BodyHistory BodyHistory.Slots
+open BodyLimits (ScanCx Problem)
+local notation "walk" => BodyLimits.Occurrence.visit
+
+namespace Operand
+variable {b z : St} {x : Expr} {sp : Span} {c : ScanCx} {kind : ExprKind}
+  {d i n j : Nat} {p : Problem} {leaf : Child}
+
+inductive Single : ExprKind → Expr → Prop where
+  | component {x i pos} : Single (.component x i pos) x
+  | unary {op x} : Single (.unary op x) x
+
+theorem Single.region (form : Single kind x) (reg : Region c b z (.mk kind sp) false) :
+    Region c b z x true := by
+  have walks : ∀ m, walk (m+1) (.expr (.mk kind sp)) =
+      (do BodyLimits.Occurrence.add .expression sp; walk m (.expr x)) := by
+    intro m
+    cases form <;> rw [BodyLimits.Occurrence.visit] <;> rfl
+  refine ⟨reg.registry,reg.ready,reg.valid,reg.home,reg.tables,?_⟩
+  intro y u site _
+  apply reg.keep
+  · constructor
+    · intro m
+      cases m with
+      | zero => intro _ _ h; contradiction
+      | succ m => rw [walks]; exact Cost.seq growsAdd (site.cost m)
+    · intro mode m k h active room
+      cases m with
+      | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+      | succ m =>
+        rw [walks] at room
+        exact site.protect h active (room.split growsAdd (site.cost m)).2
+  · intro _ m room eq
+    cases m with
+    | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+    | succ m =>
+      rw [walks] at room
+      obtain ⟨before,_,hit,apart⟩ := (room.split growsAdd (site.cost m)).1.none growsAdd
+      cases hit
+      change sp = y.sp at eq
+      rw [eq] at apart
+      change (pin y.sp :: before).count (pin y.sp) = _ at apart
+      simp at apart
+
+theorem Single.visit {w v} (form : Single kind x)
+    (scan : ∀ n, kind ≠ .unary .neg (.mk (.int n) x.sp))
+    (body : (Check.exprBodyAt (d+1) (.mk kind sp) w).run b = .ok (v,z)) :
+    ∃ a, (Check.exprAt d x none).run b = .ok (a,z) := by
+  cases form with
+  | component =>
+    obtain ⟨_,_,run,_⟩ := BodyExpr.componentRun body
+    exact ⟨_,run⟩
+  | @unary op x =>
+    rw [Check.exprBodyAt.eq_def] at body
+    cases op
+    all_goals simp only [_root_.Surface.Expr.k,show (UnaryOp.neg == .neg) = true from rfl,
+      show (UnaryOp.not == .neg) = false from rfl,Bool.false_eq_true,↓reduceIte] at body
+    case' neg =>
+      split at body
+      · rename_i n eq
+        obtain ⟨k,pos⟩ := x
+        change k = .int n at eq
+        subst k
+        exact False.elim (scan n rfl)
+    all_goals
+      obtain ⟨a,u,run,rest⟩ := bindRun body
+      split at rest
+      · cases rest; exact ⟨_,run⟩
+      obtain ⟨_,_,meet,done⟩ := bindRun rest
+      unfold Check.expectTy at meet
+      split at meet
+      · cases meet; cases done; exact ⟨_,run⟩
+      · obtain ⟨_,_,_,rest⟩ := bindRun meet
+        obtain ⟨_,_,_,bad⟩ := bindRun rest
+        contradiction
+
+theorem Single.form (h : Single kind x) : ValueOperands.Form kind := by
+  cases h <;> constructor
+
+theorem Single.step (form : Single kind x) (ok : ValueRecording c (.mk kind sp))
+    (path : ChildPath i (.job c n (.value (.mk kind sp))) j leaf) (gap : Frontier p j leaf) :
+    ∃ k f, k < i ∧ ValueRecording c x ∧ ChildPath k (.job c f (.value x)) j leaf := by
+  cases path with
+  | here => exact False.elim (clear form.form gap)
+  | down edge rest =>
+    rename_i m child
+    obtain ⟨rfl,h⟩ := edgeOf form.form edge
+    have scan : ∀ n, kind ≠ .unary .neg (.mk (.int n) x.sp) := by
+      intro n eq
+      subst kind
+      cases h
+    obtain ⟨_,_,_,_,_,body,_,reg⟩ := Region.body ok
+    obtain ⟨_,run⟩ := form.visit scan body
+    have hit := (form.region reg).checked run Index.Good.none
+    suffices ∃ f, ChildPath m (.job c f (.value x)) j leaf by
+      obtain ⟨_,tail⟩ := this
+      exact ⟨_,_,Nat.lt_succ_self _,hit,tail⟩
+    cases form with
+    | component => cases h; exact expected rest gap
+    | @unary op x =>
+      cases op with
+      | not => cases h; exact expected rest gap
+      | neg =>
+        simp only [ValueOperands.plan] at h
+        split at h
+        · cases h
+        · cases h; exact ⟨_,rest⟩
+        · cases h; exact expected rest gap
+
+end Operand
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
