@@ -941,6 +941,13 @@ by dispatch. The ordered fallback still takes `OrderedChildren`.
 This composition is separate from the older `rhsMatch` entry point
 while the ordered replay proof is pending.
 
+For a value or action let, `Inputs.replayLet` derives the slot, depth,
+scope, checked arm visits and scrutinee declaration agreement. It
+uses the actual annotation and, for actions, the negative dispatch
+probe. `scheduleSize` keeps the scrutinee's allocated index in bounds.
+The declaration comparison uses the checked suffix of this callable.
+The recursive inputs and `MatchIntervals` remain hypotheses.
+
 `Window.push` recovers the original binding state, including the role
 write, from a singleton miss and the checked probe. `Window.fieldStep`
 installs this local at the payload index or skips a wildcard. It needs

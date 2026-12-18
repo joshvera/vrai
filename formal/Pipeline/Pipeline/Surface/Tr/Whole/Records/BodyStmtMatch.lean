@@ -1160,6 +1160,61 @@ theorem Inputs.replay {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel}
     trace plan ⟨state,Index.Bound.more le valid.2⟩ (Index.Good.val val) declaration depth
     known intervals (work.2 table fields known ctors scanned)
 
+/-- At a let initializer the selected slot fixes the end of the
+expression trace. In an action it also fixes the negative action probe.
+The declaration row used by replay comes from this same checker run. -/
+theorem Inputs.replayLet {rs : BodyLimits.RequestRoots st} {act p ann xs tail fuel pos}
+    {y : V} {start : St}
+    (children : Inputs scanDepth { c with met := mark } Γ (n+2) d start x arms s w τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs act (if act then (d+3)+1 else d+3) b
+      (.let_ p ann (.mk (.match_ x arms) s) pos :: xs) tail fuel Γ c)
+    (beginRhs : BeforeRhs (p := p) act (d+3) b ann (.mk (.match_ x arms) s) w start)
+    (trace : BodyExpr.Trace (d+1) start (.mk (.match_ x arms) s) w raw m v z)
+    (frame : BodyExpr.Frame st start Γ c)
+    (first : (Check.exprAt d x none).run start = .ok (y,a))
+    (schedule : BodyExpr.ArmSchedule d arms y.ty s a w raw m)
+    (same : q.toCx = scanCx { c with met := none })
+    (subject : visit scanDepth q (n+1) (.value x) = .ok ())
+    (layout : lay c.st layDepth y.ty = some σ)
+    (plan : (BodyLayout.ArmPlan.plan q x.sp false y.ty (n+1) arms).run scanDepth q false y.ty = .ok ())
+    (budget : n+2 ≤ fuel) (intervals : MatchIntervals q.toCx d start z x arms) :
+    let marked := { c with met := mark }
+    ∃ term, tr (n+1) .empty Γ marked x = .ok ⟨σ,term⟩ ∧
+      Branches scanDepth q Γ marked y.ty τ n arms x.sp term
+        (OrderedChildren scanDepth q Γ marked y.ty σ τ (n+1) arms d a w raw.ty)
+        (FlatBodies scanDepth q Γ marked τ n arms (BodyLimits.ctors q y.ty)) := by
+  obtain ⟨_,_,_,run⟩ := trace.continuation
+  have slot : SlotInSuffix (.mk (.match_ x arms) s) z (if act then rs.state else .bool)
+      tail act (if act then (d+3)+1 else d+3) b (.let_ p ann (.mk (.match_ x arms) s) pos :: xs) := by
+    cases act with
+    | false => exact .value beginRhs run
+    | true =>
+      obtain ⟨_,_,read,probe⟩ := beginRhs
+      exact .step (by intros; contradiction) read probe run
+  obtain ⟨_,_,hc⟩ := here.checked
+  obtain ⟨history⟩ := checkedHistory hc
+  obtain ⟨unit,depth⟩ := here.path.matchBounds history selected
+  have tags : Tags.Valid c.st := by rw [here.finalState]; exact Tags.checked hc
+  have scope := (here.matchScope tags unit).scope
+  have eq : q.toCx = scanCx c := by
+    rw [same,← BodyRecords.ValueScan.unmarkedStatements here.path]
+  have valid := here.rhsIndices selected beginRhs
+  have slots := here.rhsSlots selected beginRhs run
+  have tables := (here.rhsTables selected beginRhs run).body run trace.body
+  have all : ArmVisits c start m x s arms := visits eq run trace.body frame tables valid slots
+  have declaration : ∀ id, y.ty = .def_ id → c.st.types[id]? = m.types[id]? := by
+    obtain ⟨_,_,val⟩ :=
+      (Index.step d).exprAt _ none Index.Good.none (Index.Extent.refl _) valid.1 first
+    intro id hit
+    have good := Index.Good.val val
+    rw [hit] at good
+    exact tables.during.rows id (Nat.lt_of_lt_of_le (Index.Good.allocated good) (scheduleSize schedule))
+  exact children.replay selected here ⟨rfl,rfl⟩ slot trace valid slots tags
+    ⟨scope.active,scope.separate,scope.spare,scope.self,scope.locals,scope.flat⟩
+    ⟨⟨frame.scope.receiver,frame.scope.visible⟩,rfl,frame.unit,frame.owner,frame.recording,frame.ordinary⟩
+    first schedule same subject layout all plan declaration (by split at depth <;> omega) intervals
+
 theorem rhsMatch (tags : Tags.Valid c.st) (fresh : c.met = none) (scope : BodyExpr.MatchScope c)
     (bounds : c.unit < c.st.units.size ∧ n+3 ≤ d)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))

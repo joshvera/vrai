@@ -22,6 +22,14 @@ private theorem progress (steps : ArmSteps d arms t target b indices w z rows) :
         ((((Pass.step d).exprAt _ _).progress body).trans
           ((Pass.Safe.leave.progress leave).trans ih)))
 
+/-- A scrutinee type allocated at arm entry still has a row after
+all sibling visits and the final coverage check. -/
+theorem scheduleSize {sp result} (plan : BodyExpr.ArmSchedule d arms t sp b w result z) :
+    b.types.size ≤ z.types.size := by
+  obtain ⟨_,_,_,_,steps,finish,_⟩ := plan
+  exact Nat.le_trans ((progress steps).tables rfl).size
+    ((Pass.Safe.exhaustive _ _ _).tables finish).size
+
 structure ArmIndices (st : St) (t : Check.Ty) (u m : St) (hint : Option Check.Ty) : Prop where
   state : Index.State (Index.extent u) u
   input : Index.Good (Index.extent u) t
