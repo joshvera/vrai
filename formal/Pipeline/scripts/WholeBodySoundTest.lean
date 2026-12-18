@@ -487,7 +487,9 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     | .binary _ l _ =>
       unless (c.tyAtRec 0 l.sp).isNone && (c.wantAtRec 0 l.sp).isNone do
         throw <| IO.userError "flattened prefix unexpectedly recorded"
-    | .if_ .. => pure ()
+    | .if_ .. =>
+      let .error _ := tr (fuel-1) .empty (fun _ => none) c e
+        | throw <| IO.userError s!"conditional translated below its expected boundary at {fuel-1}"
     | _ => throw <| IO.userError "expected a binary or conditional chain"
     let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := BodyLimits.Failure.visit 1000 a (fuel-1) (.value e)
       | throw <| IO.userError s!"undercharged initializer chain at {fuel-1}"
@@ -618,7 +620,11 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
   let last : SExpr := .mk (.int 42) ⟨773,775⟩
   checkTyped (chain last) none (.int 42) 8
   checkTyped (chain (.mk (.block (.mk [] last ⟨771,777⟩)) ⟨771,777⟩)) none (.int 42) 9
-  IO.println "Checked conditional chains at both final wrapper budgets"
+  let sum : SExpr := .mk (.binary .add (.mk (.int 40) ⟨770,772⟩)
+    (.mk (.int 2) ⟨775,776⟩)) ⟨770,776⟩
+  checkTyped (chain sum) none (.int 42) 10
+  checkTyped (chain (.mk (.block (.mk [] sum ⟨768,778⟩)) ⟨768,778⟩)) none (.int 42) 12
+  IO.println "Checked bare and wrapped conditional tails for 42 and 40 + 2"
 
 #eval show IO Unit from do
   let s : Span := ⟨712,760⟩

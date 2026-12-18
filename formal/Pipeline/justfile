@@ -293,7 +293,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked nested block scope through tuple and name bindings' "$log"
     grep -Fxq 'Checked conditional inference from later blocks and the final alternative' "$log"
     grep -Fxq 'Checked both alternatives of a Nat and Int sibling join' "$log"
-    grep -Fxq 'Checked conditional chains at both final wrapper budgets' "$log"
+    grep -Fxq 'Checked bare and wrapped conditional tails for 42 and 40 + 2' "$log"
     grep -Fxq 'Checked nested conditional type writes and conflicting sites' "$log"
     grep -Fxq 'Checked stored fields, inherited resolution rejection and derived fallback' "$log"
     grep -Fxq 'Verified 113 checked body soundness axiom reports' "$log"

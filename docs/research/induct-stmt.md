@@ -623,8 +623,9 @@ alternative have the joined layout, including after coercion and
 integer widening. The gate evaluates both sides of a Nat and Int join.
 `Conditional.rhsIf` consumes the checked schedule in source order.
 Each nested else-if costs two translation steps and one scan depth.
-The final empty block costs one more translation step than its bare
-tail. The gate checks both boundaries on a three-row chain.
+On the three-row fixture, the literal `42` needs 8 fuel bare and 9
+inside a final empty block. For `40 + 2` the minima are 10 and 12.
+The ordinary expression receives `n - 1` fuel bare and `n - 3` wrapped.
 `Conditional.closeWrites` recovers the joined type at every nested
 span, including repeated spans. The gate checks ordinary replacement,
 specialized first-write retention and rejection of both kinds of conflict.
