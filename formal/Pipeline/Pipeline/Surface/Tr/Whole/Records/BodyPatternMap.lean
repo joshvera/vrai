@@ -40,7 +40,7 @@ private theorem single {q : _root_.Surface.Path} {dom pos name}
   have before := (Pass.Safe.enter.progress (b := true) enter).trans
     (step.progress.trans ((Pass.Safe.notePat _ _).progress note))
   have mode := PathVisit.inactiveOwner (b := b) (z := _) fun {_} off h =>
-    (Safe.notePat _ _ (step.safe (m := 0) (fun on => (off on).elim)
+    (Safe.notePatOther _ _ (step.safe (m := 0) (fun on => (off on).elim)
       (Safe.enter h enter).1) note).1
   have _eff := Pass.step d
   have finish := Pass.Safe.progress (b := true) (by checker_effect) last
