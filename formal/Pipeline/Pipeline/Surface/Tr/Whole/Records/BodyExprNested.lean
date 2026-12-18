@@ -292,7 +292,7 @@ def UsesPair (op : BinaryOp) (l : SExpr) (w : Option Check.Ty) : Prop :=
   Paired op l ∨ ComparisonOp op ∨
     (TypedOp op ∧ sameLeft op l ≠ true ∧ (w.map Check.isSetOrSeq).getD false ≠ true)
 
-/-- A skipped arithmetic node and the same-operator left branches
+/-- A skipped binary node and the same-operator left branches
 between it and the first actual visit. -/
 inductive ArithPrefix (op : BinaryOp) (x : SExpr) : SExpr → Prop where
   | here (branch : sameLeft op x = true) : ArithPrefix op x x
@@ -350,8 +350,12 @@ theorem ArithPrefix.preserve {j ty m} (p : ArithPrefix op x e)
         exact ((Slots.step d).exprAt _ _ (child.expr fun _ => right.none growsVisit)
           (ih tree left) run).1
 
-theorem During.arithmetic {x} (full : Bool) (kind : Arithmetic op)
-    (p : ArithPrefix op x l) :
+private theorem retainPrefix {x} (full : Bool) (p : ArithPrefix op x l)
+    (preserve : ∀ {n m y a}, State (focus m x.sp) b →
+      Room x.sp (sitesOf n (.expr l)) 1 →
+      (Check.exprBodyAt (d+2) (.mk (.binary op l r) sp) w).run b = .ok (y,a) →
+      ∃ z hint v, State (focus m x.sp) z ∧
+        (Check.exprAt d r hint).run z = .ok (v,a)) :
     During b (.mk (.binary op l r) sp)
       (if full then Check.exprAt (d+4) (.mk (.binary op l r) sp) w
        else Check.exprInnerAt (d+3) (.mk (.binary op l r) sp) w) x b := by
@@ -359,20 +363,89 @@ theorem During.arithmetic {x} (full : Bool) (kind : Arithmetic op)
     (fun _ => rfl) (fun n => Cost.seq (p.cost n) growsVisit)
   intro n m y a h active room body
   obtain ⟨left,right⟩ := Room.split room (p.cost n) growsVisit
+  obtain ⟨z,hint,v,prev,run⟩ := preserve h left body
+  have saved := ((Slots.step d).exprAt _ _ (child.expr fun _ => right.none growsVisit) prev run).1
+  have empty : (focus m x.sp).key.value b = none := by
+    have read := h.stored
+    simp only [focus,Address.stored,Address.value] at read ⊢
+    cases eq : m.owner <;> rw [eq] at read <;> first | exact read | exact read.1
+  unfold Snapshot
+  rw [save,empty]
+  exact ⟨saved,h,active⟩
+
+theorem During.arithmetic {x} (full : Bool) (kind : Arithmetic op)
+    (p : ArithPrefix op x l) :
+    During b (.mk (.binary op l r) sp)
+      (if full then Check.exprAt (d+4) (.mk (.binary op l r) sp) w
+       else Check.exprInnerAt (d+3) (.mk (.binary op l r) sp) w) x b := by
+  apply retainPrefix full p
+  intro n m y a h left body
   obtain ⟨_,_,pair | ⟨_,_,depth,tree⟩⟩ := arithmeticRun kind body
   · exact False.elim (pair.1 p.same)
   cases depth
   cases tree with
   | branch prev run =>
-    have saved := ((Slots.step d).exprAt _ _ (child.expr fun _ => right.none growsVisit)
-      (p.preserve prev left h) run).1
-    have empty : (focus m x.sp).key.value b = none := by
-      have read := h.stored
-      simp only [focus,Address.stored,Address.value] at read ⊢
-      cases eq : m.owner <;> rw [eq] at read <;> first | exact read | exact read.1
-    unfold Snapshot
-    rw [save,empty]
-    exact ⟨saved,h,active⟩
+    exact ⟨_,_,_,p.preserve prev left h,run⟩
+
+private theorem Spine.away {j} (tree : Spine op d j b e z)
+    (good : Good k e) (h : State k b) : State k z := by
+  induction tree with
+  | leaf _ run => exact ((Slots.step d).exprAt _ _ good h run).1
+  | @branch _ _ l _ r _ _ _ _ _ run ih =>
+    have kids : Good k l ∧ Good k r := good.ofExpr
+    exact ((Slots.step d).exprAt _ _ kids.2 (ih kids.1 h) run).1
+
+private theorem notBoolLeaf {e : SExpr} (flat : op = .and ∨ op = .or)
+    (same : sameLeft op e = true)
+    (atomic : op = .implies ∨ ∀ l r sp, e ≠ _root_.Surface.Expr.mk (.binary op l r) sp) :
+    False := by
+  rcases atomic with bad | atom
+  · rcases flat with rfl | rfl <;> contradiction
+  obtain ⟨kind,sp⟩ := e
+  cases kind <;> simp [sameLeft,Expr.k] at same
+  case binary other l r =>
+    rcases flat with rfl | rfl <;> cases other <;> try contradiction
+    all_goals exact atom l r sp rfl
+
+/-- The Boolean accumulator checks the first operand and then the
+right siblings. A skipped and/or prefix receives no wrapper write. -/
+theorem ArithPrefix.boolean {j m} (p : ArithPrefix op x e)
+    (flat : op = .and ∨ op = .or) (tree : Spine op d j b e z)
+    (room : Room x.sp (sitesOf n (.expr e)) 1)
+    (h : State (focus m x.sp) b) : State (focus m x.sp) z := by
+  induction p generalizing n j z with
+  | here branch =>
+    cases tree with
+    | leaf atomic => exact False.elim (notBoolLeaf flat branch atomic)
+    | @branch _ _ l _ r _ _ sp _ left run =>
+      have kids : Good (focus m sp) l ∧ Good (focus m sp) r := children room rfl
+      exact ((Slots.step d).exprAt _ _ kids.2 (left.away kids.1 h) run).1
+  | @left l r sp prev ih =>
+    cases n with
+    | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+    | succ n =>
+      change Room _ (add .expression sp >>= fun _ => both l r n) 1 at room
+      have rest := (room.split growsAdd (Cost.seq (prev.cost n) growsVisit)).2
+      obtain ⟨left,right⟩ := Room.split rest (prev.cost n) growsVisit
+      cases tree with
+      | leaf atomic => exact False.elim (notBoolLeaf flat (ArithPrefix.left prev).same atomic)
+      | branch _ tree run =>
+        exact ((Slots.step d).exprAt _ _ (child.expr fun _ => right.none growsVisit)
+          (ih tree left) run).1
+
+theorem During.boolean {x} (full : Bool) (flat : op = .and ∨ op = .or)
+    (p : ArithPrefix op x l) :
+    During b (.mk (.binary op l r) sp)
+      (if full then Check.exprAt (d+4) (.mk (.binary op l r) sp) w
+       else Check.exprInnerAt (d+3) (.mk (.binary op l r) sp) w) x b := by
+  apply retainPrefix full p
+  intro n m y a h left body
+  have log : Logical op := flat.imp_right Or.inl
+  obtain ⟨_,depth,_,tree⟩ := logicRun log body
+  cases depth
+  cases tree with
+  | branch _ prev run =>
+    exact ⟨_,_,_,p.boolean flat prev left h,run⟩
 
 private theorem pairBody (kind : UsesPair op l w)
     (run : (Check.exprBodyAt (d+4) (.mk (.binary op l r) sp) w).run b = .ok (y,z)) :

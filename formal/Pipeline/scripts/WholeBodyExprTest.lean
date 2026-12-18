@@ -311,6 +311,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Registry.FormulaOverlap.calls, ``Registry.FormulaOverlap.beforeModel,
     ``Registry.entryInputs, ``Registry.FormulaOverlap.inputs, ``Registry.FormulaOverlap.registries,
     ``Registry.prefixExcludesFiles, ``Registry.prefixExcludesStart,
+    ``ArithPrefix.boolean, ``During.boolean,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

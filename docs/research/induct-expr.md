@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 90
+# F0019 expression induction, #440 checkpoint 91
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,19 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 91, preserving a skipped Boolean prefix
+
+`ArithPrefix` records only the same-operator left path. The new
+`ArithPrefix.boolean` uses it with the Boolean checker spine. Each
+checked operand is disjoint from the skipped span. A same-operator
+prefix cannot be an atomic operand for either `and` or `or`.
+
+`During.boolean` retains the empty active type slot through a full
+or inner parent check. It shares the final right-operand and wrapper
+proof with arithmetic. The link to an actual enclosing visit and the
+final coercion lookup remain open under `booleanMeet`. There are
+21 named obligations.
 
 ### Checkpoint 90, why plain fallback remains open
 
