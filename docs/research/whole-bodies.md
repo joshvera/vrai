@@ -376,6 +376,12 @@ The control reads an alias twice from the importing unit and checks
 that a later direct spelling in the defining unit keeps the first
 occurrence.
 
+The declaration trace separates the three passes that can evaluate a
+bound. Type definitions start with empty name and bound tables.
+Callable registration can populate them, and constant definitions see
+the same tables that registration left. The control follows a written
+return call and an unwritten parameter builtin through these cuts.
+
 A separate control makes a sibling call share the name span of a nested
 builtin. This leaves an ordinary entry without
 a clash, and the occurrence check rejects the shared span.

@@ -295,8 +295,16 @@ open _root_.Surface in
   IO.println "Checked unwritten method names across shared header bounds in both orders"
   let mixed := {row with params := [.mk ⟨"count",115,120⟩ (intrinsic 120) ⟨115,136⟩]}
   let upper := {lo with name := ⟨"hi",180,182⟩}
-  let (_,out) ← IO.ofExcept (Check.declareCallables.run (headers [.fn lo,.fn mixed,.fn two,.fn upper])
-    |>.mapError (·.msg))
+  let src := headers [.fn lo,.fn mixed,.fn two,.fn upper]
+  let (_,types) ← IO.ofExcept (Check.declareTypes.run src |>.mapError (·.msg))
+  let (_,consts) ← IO.ofExcept ((Check.declareConsts false).run types |>.mapError (·.msg))
+  let (_,givens) ← IO.ofExcept (Check.checkGivens.run consts |>.mapError (·.msg))
+  let (_,defs) ← IO.ofExcept (Check.defineTypes.run givens |>.mapError (·.msg))
+  for state in [types,consts,givens,defs] do
+    unless state.resAt.isEmpty && state.monoRes.isEmpty && state.resClash.isEmpty &&
+        state.boundExprs.isEmpty && state.boundNames.isEmpty do
+      throw <| IO.userError "an ordinary signature recorded a bound or name before registration"
+  let (_,out) ← IO.ofExcept (Check.declareCallables.run defs |>.mapError (·.msg))
   let some (.fn [.range arg _] (.range ret _)) := out.callables.get? "row"
     | throw <| IO.userError "missing mixed parameter and return signature"
   let some (.fn [] (.range reuse _)) := out.callables.get? "again"
@@ -307,6 +315,17 @@ open _root_.Surface in
       (out.resAt.get? (0,167,170)).isNone do
     throw <| IO.userError "a return call displaced a builtin or changed the shared bound"
   IO.println "Checked ordinary parameter and return resolutions under later header reuse"
+  let (_,derived) ← IO.ofExcept (Check.declareDerived.run out |>.mapError (·.msg))
+  let (_,specs) ← IO.ofExcept (Check.declareSpecs.run derived |>.mapError (·.msg))
+  for state in [derived,specs] do
+    let some (.fn "lo") := state.resAt.get? (0,32,34)
+      | throw <| IO.userError "metadata pass lost the ordinary return call"
+    let some (.mk (.method _ method _) _,0,false) := state.boundExprs.get? arg
+      | throw <| IO.userError "metadata pass lost the shared parameter bound"
+    unless method.span == Span.mk 127 130 && (state.resAt.get? (0,127,130)).isNone &&
+        state.monoRes.isEmpty && state.resClash.isEmpty do
+      throw <| IO.userError "metadata pass replaced the builtin or its first occurrence"
+  IO.println "Checked written and unwritten endpoint names through intermediate declaration states"
   let (_,param) ← IO.ofExcept ((Check.withSelfTy none (Check.ty (intrinsic 120))).run out
     |>.mapError (·.msg))
   let (_,replay) ← IO.ofExcept ((Check.withSelfTy none (Check.ty bounds)).run param
@@ -2086,6 +2105,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.HeaderName.sides, ``NamedDispatch.HeaderName.writer,
     ``NamedDispatch.HeaderName.committed, ``NamedDispatch.HeaderName.Registered.interval,
     ``BodyHistory.Index.registrationInput, ``NamedDispatch.HeaderName.registrationCases,
+    ``NamedDispatch.HeaderName.Prefix.early, ``NamedDispatch.HeaderName.Prefix.before,
+    ``NamedDispatch.HeaderName.Prefix.after, ``NamedDispatch.HeaderName.Prefix.sameResolution,
+    ``NamedDispatch.HeaderName.Prefix.intervals,
     ``headerReplay, ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds,
     ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,
