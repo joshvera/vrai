@@ -57,16 +57,7 @@ theorem ReplayRegion.atValue (reg : ReplayRegion c b u a z x)
   · obtain ⟨progress,owner⟩ := second.progressOwner
     exact .inl (.instanceClash (clash.later progress.cur owner reg.home reg.owner reg.tables))
   have saved := reg.keep (.atValue first second clash)
-  refine .inr ⟨saved,?_⟩
-  obtain ⟨record,stable,_⟩ := saved
-  obtain ⟨_,_,body,_⟩ := second.body
-  refine ⟨⟨_,_,_,_,_,body⟩,?_⟩
-  obtain ⟨_,run|run⟩ := second
-  · have active := (((Pass.step _).exprAt _ _).run (b := true) run).record.symm.trans record
-    obtain ⟨_,hit,_⟩ := BodyStmt.TypeWrite.agreement run active stable
-    exact ⟨_,hit⟩
-  obtain ⟨_,checked⟩ := BodyExpr.innerRun run
-  exact ⟨_,stable.2.trans (BodyStmt.TypeWrite.inner checked run _ record stable.1)⟩
+  exact .inr ⟨saved,second.checkedValue saved⟩
 
 /-- In ordinary mode, a resolution present after the first pass is
 still present after the second. Thus the final no-shadow evidence
