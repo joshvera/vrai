@@ -637,7 +637,7 @@ theorem ConstantArithmeticChain.replay {q key item} (chain : ConstantArithmeticC
     cases step with
     | actual run _ reg read =>
       exact constantDigits rfl lit run (pairs.source reg run) read regular scan room
-    | flattened => cases lit
+    | flattened | subtracted => cases lit
   | suffix =>
     intro τ j n m mark step pairs _ scan room
     cases step with

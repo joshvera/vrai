@@ -81,11 +81,19 @@ inductive ConstantNumber (q : ScanCx) : SExpr → Ty → Prop where
   | actual {d e w b z v τ} (run : (Check.exprAt d e w).run b = .ok (v,z))
       (good : Index.Good (Index.extent b) w) (reg : ConstantRegion q b z e true)
       (layout : RecordedLayout q e.sp τ) : ConstantNumber q e τ
-  | flattened {op d t b l r sp v z τ}
+  | flattened {op d t b l r sp v z τ} (kind : Arithmetic op)
       (tree : ArithSpine op d t (d+4) b (.mk (.binary op l r) sp) v z)
       (reg : ConstantRegion q b z (.mk (.binary op l r) sp) true)
       (layout : Front.lay q.st Front.layDepth t = some τ) :
       ConstantNumber q (.mk (.binary op l r) sp) τ
+
+  | subtracted {d w b l r sp v z τ}
+      (tree : TypedOp.Spine .sub d w b (.mk (.binary .sub l r) sp) v z)
+      (good : Index.Good (Index.extent b) w)
+      (infer : (w.map Check.isSetOrSeq).getD false ≠ true)
+      (reg : ConstantRegion q b z (.mk (.binary .sub l r) sp) true)
+      (layout : Front.lay q.st Front.layDepth v.ty = some τ) :
+      ConstantNumber q (.mk (.binary .sub l r) sp) τ
 
 theorem ConstantRegion.resultLayout (reg : ConstantRegion q b z x true)
     (run : (Check.exprAt d x w).run b = .ok (v,z))
@@ -95,7 +103,7 @@ theorem ConstantRegion.resultLayout (reg : ConstantRegion q b z x true)
   rw [hit]
   exact (compatibleLayout ok).trans lay
 
-theorem ConstantNumber.spine {full}
+theorem ConstantNumber.spine {full} (kind : Arithmetic op)
     (tree : ArithSpine op d t (d+4) b (.mk (.binary op l r) s) v z)
     (reg : ConstantRegion q b z (.mk (.binary op l r) s) full)
     (layout : Front.lay q.st Front.layDepth t = some τ) :
@@ -112,7 +120,7 @@ theorem ConstantNumber.spine {full}
     | leaf _ run lt =>
       exact .actual run Index.Good.none lhs (lhs.resultLayout run ((scalarLayout lt _).trans layout))
     | branch prev run lt combine =>
-      exact .flattened (.branch prev run lt combine) lhs layout
+      exact .flattened kind (.branch prev run lt combine) lhs layout
 
 /-- A typed subtraction may also denote set difference. Require a
 scalar left operand before following the numeric result. -/
@@ -311,7 +319,8 @@ theorem ConstantNumber.width (step : ConstantNumber q x τ) :
     RecordedLayout q x.sp τ ∨ bvAt q x.sp = none := by
   cases step with
   | actual _ _ _ hit => exact .inl hit
-  | flattened tree reg _ => exact .inr (reg.arithmeticSkip tree).2
+  | flattened _ tree reg _ => exact .inr (reg.arithmeticSkip tree).2
+  | subtracted tree _ _ reg _ => exact .inr (reg.typedSkip tree).2
 
 /-- A checked node has a scalar source for any conversion. The
 flattened alternative pays no conversion charge at its own span. -/
@@ -321,8 +330,9 @@ theorem ConstantNumber.binary (step : ConstantNumber q (.mk (.binary op l r) s) 
       (q.wantAtRec q.unit s = none ∨ ∃ src, q.tyAtRec q.unit s = some src ∧ scalar src = some t) ∧
       ConstantNumber q l τ ∧ ConstantNumber q r τ ∧ RecordedLayout q r.sp τ := by
   cases step with
-  | flattened tree reg layout =>
-    obtain ⟨source,both⟩ := spine tree reg layout
+  | subtracted => cases kind
+  | flattened _ tree reg layout =>
+    obtain ⟨source,both⟩ := spine kind tree reg layout
     exact ⟨_,source,layout,.inl (reg.arithmeticSkip tree).1,both⟩
   | actual run _ reg read =>
     obtain ⟨i,raw,_,_,trace⟩ := traceExpr run
@@ -343,7 +353,73 @@ theorem ConstantNumber.binary (step : ConstantNumber q (.mk (.binary op l r) s) 
         cases (arithmeticValues kind post).1
         obtain ⟨lhs,rhs⟩ := paired (pairOrder both) pair (reg.body trace)
         exact ⟨(lhs.number layout).1,rhs.number layout⟩
-      · exact (spine tree (reg.body trace) layout).2
+      · exact (spine kind tree (reg.body trace) layout).2
+
+/-- Recover the actual first pair or the previous typed accumulator.
+Only the right operand must have a recording in both cases. -/
+theorem ConstantNumber.subSpine {full}
+    (tree : TypedOp.Spine .sub d w b (.mk (.binary .sub l r) s) v z)
+    (good : Index.Good (Index.extent b) w)
+    (infer : (w.map Check.isSetOrSeq).getD false ≠ true)
+    (reg : ConstantRegion q b z (.mk (.binary .sub l r) s) full)
+    (layout : Front.lay q.st Front.layDepth v.ty = some τ)
+    (left : NumericChecks l) :
+    TypedOp.Form .sub τ ∧ ConstantNumber q l τ ∧ ConstantNumber q r τ ∧ RecordedLayout q r.sp τ := by
+  cases tree with
+  | start _ pair combine =>
+    obtain ⟨rfl,same,form⟩ := TypedOp.values .sub combine
+    rw [same] at layout
+    obtain ⟨_,t,ty⟩ := left.first pair
+    simp only [TypedOp.first,infer] at pair
+    cases d with
+    | zero => rw [Check.pairAt] at pair; contradiction
+    | succ d =>
+      obtain ⟨lhs,rhs⟩ := paired (pairOrder pair) (pairRun pair ty) reg
+      have lay := (scalarLayout ty _).symm.trans layout
+      exact ⟨form _ _ layout,(lhs.number lay).1,rhs.number lay⟩
+  | extend prev pair combine =>
+    obtain ⟨rfl,same,form⟩ := TypedOp.values .sub combine
+    rw [same] at layout
+    obtain ⟨t,val⟩ := left (.inr prev)
+    have rhs := pair
+    simp only [TypedOp.next,infer] at rhs
+    have ty := (pairRhsScalar rhs).symm.trans val
+    obtain ⟨_,one,two⟩ := reg.subNext prev good infer pair ty
+    have lay := (scalarLayout ty _).symm.trans layout
+    refine ⟨form _ _ layout,?_,two.number lay⟩
+    obtain ⟨l',r',s',rfl⟩ : ∃ l' r' s', l = .mk (.binary .sub l' r') s' := by
+      cases prev <;> exact ⟨_,_,_,rfl⟩
+    exact .subtracted prev good infer one ((scalarLayout val _).trans lay)
+
+theorem ConstantNumber.subtraction
+    (step : ConstantNumber q (.mk (.binary .sub l r) s) τ) (left : NumericChecks l) :
+    (q.wantAtRec q.unit s = none ∨ ∃ src t, q.tyAtRec q.unit s = some src ∧
+      scalar src = some t ∧ Front.lay q.st Front.layDepth t = some τ) ∧
+    TypedOp.Form .sub τ ∧ ConstantNumber q l τ ∧ ConstantNumber q r τ ∧ RecordedLayout q r.sp τ := by
+  cases step with
+  | flattened kind => cases kind
+  | subtracted tree good infer reg layout =>
+    exact ⟨.inl (reg.typedSkip tree).1,subSpine tree good infer reg layout left⟩
+  | @actual _ _ w _ _ _ _ run good reg read =>
+    obtain ⟨i,raw,_,_,trace⟩ := traceExpr run
+    have body := trace.body
+    cases i with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ i =>
+      obtain ⟨_,_,tree⟩ := TypedOp.recover .sub body
+      obtain ⟨t,ty⟩ := left.spine tree
+      obtain ⟨src,hit,ok⟩ := reg.read run
+      have source := (trace.scalarSource ok).trans ty
+      unfold RecordedLayout at read
+      rw [hit] at read
+      have layout := (scalarLayout source _).symm.trans read
+      refine ⟨.inr ⟨_,_,hit,source,layout⟩,
+        subSpine tree good ?_ (reg.body trace) ((scalarLayout ty _).trans layout) left⟩
+      cases w with
+      | none => decide
+      | some u =>
+        have scalarU := trace.scalarExpected.symm.trans (trace.scalarEq.trans ty)
+        cases u <;> intro h <;> contradiction
 
 open BodyLimits.Failure (visit expected immediate valueSite charge)
 open ValueOperands
@@ -386,7 +462,7 @@ theorem ConstantNumber.argument (step : ConstantNumber q x τ)
     | actual _ _ _ read =>
       obtain ⟨lit,fits⟩ := immediateBits passed imm read
       exact lit.argument fits
-    | flattened =>
+    | flattened | subtracted =>
       unfold immediate at imm
       simp only [_root_.Surface.Expr.k] at imm
       split at imm <;> contradiction
