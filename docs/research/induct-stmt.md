@@ -1551,8 +1551,14 @@ atom seven. The ambiguous unhinted read and the same read in a spec
 constant both fail. This case still requires the recorded source
 layout to agree with the caller and an atom read to have atom layout.
 
-`DefinitionWork` retains the expected-type translation of other
-definitions, including paths without matching recorded layouts.
+`assignmentRead` proves that the surviving expression slot has the
+layout of the type used at the scheduled value check. In the Nat
+chain the source stays Int even though the expected type is Nat.
+`DefinitionWork` retains the expected-type translation for other
+expressions. For plain paths and generic members, `pathGap` restricts
+that obligation to a disagreement between the scheduled type layout
+and the caller layout, or an atom at a non-atom layout. Excluding
+those discrepancies generally remains open.
 `MatchRhs.Inputs`
 also needs other nonleaf, nonpath subjects at selected lets, all nested
 field scrutinees, scoped body terms at reached ordered heads and the

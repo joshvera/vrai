@@ -2077,6 +2077,13 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
         cx.resAtRec 0 ⟨1861,1862⟩ == some (.const "N") &&
         cx.wantAtRec 0 nameN.sp == (if ty == .nat then some .nat else none) do
       throw <| IO.userError "nested constant lost its resolution or conversion"
+    -- The expected type comes from the value pass. The operand keeps
+    -- its Int source when B checks it against Nat.
+    unless n.constTys.get? "B" == some ty && cx.tyAtRec 0 nameN.sp == some .int &&
+        cx.tyAtRec 2 nameB.sp == some ty &&
+        (cx.tyAtRec 0 nameN.sp >>= Front.lay post Front.layDepth) ==
+          (n.constTys.get? "B" >>= Front.lay post Front.layDepth) do
+      throw <| IO.userError "constant assignment and caller disagree on the layout"
     checkTyped (matched nameA) none (.int 300) (if ty == .nat then 15 else 14) (start := back)
     let busy := { cx with consts := ["N"] }
     let .error "translator: the constant N needs itself" :=
@@ -5207,6 +5214,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.definitionAtom,
   ``BodyStmt.minusSuffixTerm,
   ``BodyStmt.Paths.resultLayout,
+  ``BodyStmt.Paths.assignmentRead,
+  ``BodyStmt.Paths.pathGap,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

@@ -470,6 +470,53 @@ theorem ConstantLink.term (link : ConstantLink c p s σ)
   obtain ⟨key,hit⟩ := link.hit
   exact constantVisit hit same seen (by omega) link.source child
 
+/-- The expected type is taken at the value pass, before checking the
+definition. No stability of the constant-type cache is needed here. -/
+theorem assignmentRead {declared key item}
+    (v : BodyLayout.ConstantRows.Visit st declared key item e)
+    (read : c.tyAtRec c.unit e.sp = some src) (ok : Check.compatible src v.result.ty = true) :
+    (c.tyAtRec c.unit e.sp >>= lay c.st layDepth) =
+      lay c.st layDepth (v.before.constTys.get! key) := by
+  obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr (d := checkDepth) v.run
+  rw [read]
+  exact (BodyExpr.compatibleLayout ok).trans trace.expectedLayout
+
+/-- A residual path translation needs a discrepancy at the scheduled
+assignment or an atom resolved at a non-atom layout. Other expressions
+are unrestricted here. -/
+def PathGap (c : Cx) (key : String) (item : Check.ConstDef) (e : SExpr) (σ : Ty) : Prop :=
+  ∀ p, BodyExpr.PathForm p e.k →
+    (∃ g model, ∃ h : History g model c.st, ∃ phase : Phases h,
+      ∃ v : BodyLayout.ConstantRows.Visit c.st phase.declared key item e,
+      lay c.st layDepth (v.before.constTys.get! key) ≠ some σ) ∨
+    (e.k = .path p ∧ ∃ tid i, c.resAtRec c.unit p.span = some (.atom tid i) ∧ σ ≠ .atom)
+
+theorem pathGap {g model} {h : History g model st} {phase : Phases h} {key item}
+    (v : BodyLayout.ConstantRows.Visit st phase.declared key item e)
+    (state : c.st = st)
+    (read : c.tyAtRec c.unit e.sp = some src) (ok : Check.compatible src v.result.ty = true)
+    (member : ¬ MemberDefinition c e σ)
+    (nested : ¬ ∃ path sp, e = .mk (.path path) sp ∧ ConstantLink c path sp σ) :
+    PathGap c key item e σ := by
+  intro p form
+  by_cases layout : lay c.st layDepth (v.before.constTys.get! key) = some σ
+  case neg =>
+    subst st
+    exact .inl ⟨_,_,h,phase,v,layout⟩
+  have numeric : BodyExpr.NumericRead c e.sp σ := (assignmentRead v read ok).trans layout
+  right
+  apply Classical.byContradiction
+  intro noAtom
+  apply member
+  refine ⟨numeric,p,form,fun plain => ⟨?_,?_⟩⟩
+  · intro key hit
+    apply nested
+    obtain ⟨kind,s⟩ := e
+    cases plain
+    exact ⟨p,s,rfl,⟨⟨key,hit⟩,numeric⟩⟩
+  · intro tid i hit
+    exact Classical.byContradiction fun wrong => noAtom ⟨plain,tid,i,hit,wrong⟩
+
 /-- Follow each recorded constant edge at the smaller scan depth.
 Only a terminal expression outside the literal, constructor and atom cases needs an
 expected-type translation. Keep the actual assignment recording
@@ -488,6 +535,7 @@ def DefinitionWork (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Na
     ¬ MemberDefinition own value σ →
     let base := Picks.constantCx c key item.valueUnit
     ((¬ ∃ path sp, value = .mk (.path path) sp ∧ ConstantLink base path sp σ) →
+      PathGap own key item value σ →
       ∃ a, trAt (k+1) .empty Γ own σ value = .ok a) ∧
     ∀ path sp, value = .mk (.path path) sp → ConstantLink base path sp σ →
       match depth with
@@ -548,7 +596,7 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
       work same hit free found assigned slot layout length record pass bits direct member
     let base := Picks.constantCx c key item.valueUnit
     by_cases nested : ∃ path sp, value = .mk (.path path) sp ∧ ConstantLink base path sp σ
-    case neg => exact terminal nested
+    case neg => exact terminal nested (pathGap (c := base) assignment state read ok member nested)
     obtain ⟨path,sp,rfl,link⟩ := nested
     specialize next path sp rfl link
     cases depth with
