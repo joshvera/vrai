@@ -552,5 +552,46 @@ theorem logic {j} (selected : roots st = .ok rs) (history : TypeHistory rs c)
 
 end Chains
 
+/-- The recovered typed spine includes the first pair at the original
+checker depth, even when this visit skipped its enclosing accumulator. -/
+theorem typedChain {l r : SExpr} {op : _root_.Surface.BinaryOp} {actual}
+    (selected : roots st = .ok rs) (history : TypeHistory rs c)
+    (parent : VisitPath rs c actual (i+5) b (.mk (.binary op l r) s) w n)
+    (seen : VisitScan c n (.mk (.binary op l r) s)) (kind : TypedOp op)
+    (plain : c.wantAtRec c.unit s = none) :
+    VisitScan c (equalityFuel c l r n true) l ∧ VisitScan c (n-3) r := by
+  obtain ⟨_,_,tree,_⟩ := parent.typedPair kind (fun path => path.anchored)
+  unfold equalityFuel
+  rw [Bool.true_and]
+  refine pairVisits seen plain (widthPlan (.inr kind)) ?_
+  intro j lhs rhs
+  cases tree with
+  | extend prev =>
+    left
+    cases prev <;> exact binaryOff
+  | start atomic pair _ =>
+    unfold TypedOp.first at pair
+    split at pair
+    · rename_i keep
+      obtain ⟨_,_,run,_⟩ := BodyHistory.bindRun pair
+      have path := VisitPath.typedLeft parent kind plain keep atomic
+      left
+      cases w with
+      | none => contradiction
+      | some ty =>
+        refine firstHint selected history path run lhs ?_
+        intro sg width accept
+        cases ty <;> first | contradiction | skip
+        all_goals
+          cases kind <;> simp only [Check.operandTy, Check.probeTy] at accept
+          all_goals first | contradiction | (split at accept <;> contradiction)
+    · rename_i infer
+      cases i with
+      | zero => rw [Check.pairAt.eq_def] at pair; contradiction
+      | succ i =>
+        have order := pairOrder pair
+        exact fromOrder selected history order
+          (fun pos => ⟨_,.typedOrder parent kind plain infer atomic order pos⟩) lhs rhs
+
 end VisitScan
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

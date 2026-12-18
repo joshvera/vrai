@@ -1224,6 +1224,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``VisitScan.firstHint,
     ``VisitScan.arith,
     ``VisitScan.logic,
+    ``VisitScan.typedChain,
     ``ComponentReplay.tuple,
     ``componentDigits,
     ``constantRangeList,
