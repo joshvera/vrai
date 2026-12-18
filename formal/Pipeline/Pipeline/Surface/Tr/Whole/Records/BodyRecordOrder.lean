@@ -14,10 +14,11 @@ def inputs (rows : List Row) (base : Option Expr) : List Row :=
 
 /-- Shorthand takes the identifier's own span, with no enclosing exprAt. -/
 def ShortRun (name : Ident) (b a : St) :=
-  ∃ d ty v, (Check.pathExprAt d ⟨[name],name.span⟩ (some ty)).run b = .ok (v,a)
+  (∃ d ty v, (Check.pathExprAt d ⟨[name],name.span⟩ (some ty)).run b = .ok (v,a)) ∧
+    Index.TypeTrail b a
 
 theorem ShortRun.frame {name b a} (run : ShortRun name b a) : Frame b a := by
-  obtain ⟨d,_,_,hit⟩ := run
+  obtain ⟨d,_,_,hit⟩ := run.1
   exact Arguments.frame ((Pass.step d).pathExprAt _ _) (fun {k} => (Slots.step d).pathExprAt (k := k) _ _ trivial) hit
 
 inductive Visits : St → List Row → St → Prop where
@@ -36,6 +37,7 @@ def Trace (ts : List TypeExpr) (rows : List Row) (base : Option Expr) (b z : St)
 structure Finish (loc : Span) (b z : St) : Prop where
   progress : Pass.Progress true b z
   safeAt : ∀ {names} {k : FocusAt names}, k.named loc → State k b → State k z
+  trail : Index.TypeTrail b z
 
 def TraceAt (loc : Span) (ts : List TypeExpr) (rows : List Row) (base : Option Expr) (b z : St) :=
   ∃ a u, Pass.Progress true b a ∧
@@ -80,7 +82,9 @@ private theorem one {r : Row} {ty : Check.Ty} {names : List String}
       contradiction
     cases check
     obtain ⟨big,ready,_⟩ := (Index.step d).pathExprAt _ _ (Index.Good.some good) le valid path
-    exact ⟨⟨_,rfl⟩,big,ready,fun more => .short ⟨_,_,_,path⟩ more⟩
+    have grow := (Index.step d).pathExprAt _ _ dest (Index.Extent.refl _) valid path
+    exact ⟨⟨_,rfl⟩,big,ready,fun more =>
+      .short ⟨⟨_,_,_,path⟩,Index.Extent.trail grow.1⟩ more⟩
   · simp only [checkField] at first
     obtain ⟨big,ready,_⟩ := (Index.step d).exprAt _ _ (Index.Good.some good) le valid first
     exact ⟨⟨_,rfl⟩,big,ready,fun more => .value first valid dest more⟩
@@ -116,12 +120,14 @@ private theorem spread {v : V} {ty : Check.Ty} (good : Index.Good n ty) :
   intro b le valid _ z run
   obtain ⟨_,_,expr,last⟩ := bindRun run
   cases last
-  exact ⟨_,.value expr valid (Index.Good.some (Index.Bound.more le good)) .nil, .refl _, fun _ h => h⟩
+  exact ⟨_,.value expr valid (Index.Good.some (Index.Bound.more le good)) .nil, .refl _, fun _ h => h, .refl _⟩
 
-private theorem done {f : M V} (eff : Pass.Safe f) (safe : ∀ {names} {k : FocusAt names}, k.named loc → Slots.Safe k f) :
+private theorem done {f : M V} (eff : Pass.Safe f) (safe : ∀ {names} {k : FocusAt names}, k.named loc → Slots.Safe k f)
+    (index : ∀ m, n ≤ m → Index.Safe m (f >>= fun _ => pure ())) :
     Tail loc n none f := by
   intro b le valid _ z run
-  exact ⟨_,.nil,eff.progress run,fun clean h => (safe clean h run).1⟩
+  have frame : FrameAt loc b z := ⟨eff.progress run,fun clean h => (safe clean h run).1⟩
+  exact ⟨_,.nil,frame.progress,frame.safe,(finishAt frame valid run (index _ le)).trail⟩
 
 private theorem fields {f : Row → List String → M (ForInStep (List String))}
     {g : List String → M V} (step : ∀ r names, One n r (f r names))
@@ -216,9 +222,11 @@ local elab "literal_step" : tactic => withMainContext do
        · intro names
          try dsimp only
          cases ‹Option _root_.Surface.Expr›
-         · refine RecordVisit.done ?_ ?_
+         · refine RecordVisit.done ?_ ?_ ?_
            · checker_effect
            · intro _ _ clear; checker_slots
+           · intro m later; try simp only [bind_assoc,pure_bind]
+             checker_index
          · first | contradiction | (refine spread ?_; solve_by_elim))))
   | _ => evalTactic (← `(tactic|
       (refine RecordVisit.before ?_ ?_ ?_ ?_

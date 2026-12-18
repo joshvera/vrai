@@ -1106,6 +1106,21 @@ theorem endpointReceiverConstant {g m c key d b z v p a f xs s k}
   obtain ⟨_,_,decl,saved⟩ := run.value.method.pathRead .plain hc clean
   exact ConstantRows.value hc (decl k (Option.some.inj (saved.symm.trans read)))
 
+open _root_.Surface in
+/-- A shorthand between an explicit input and a spread has its own
+resolution. The two value children retain their separate type slots. -/
+theorem endpointRecordInputs {g m c key d b z v p ts left x mid base s f loc}
+    (run : EndpointRun c key (.mk (.field (.mk (.struct p ts
+      [(left,some x),(mid,none)] (some base)) s) f) loc) d b z v)
+    (hc : Check.checkModel g m true = .ok c.st)
+    (clean : BodyLimits.Failure.resolutionClash c mid.span = false) :
+    CheckedValue c x ∧ CheckedValue c base ∧
+      ∃ r, BodyLimits.resolved c mid.span = some r ∧ ∀ k, r ≠ Check.Res.fn k := by
+  have seen := run.value.field
+  exact ⟨(seen.recordInput (name := left) (.head _)).checked,
+    (seen.recordInput (name := default) (.tail _ (.tail _ (.head _)))).checked,
+    seen.shorthand hc (.tail _ (.head _)) clean⟩
+
 /-- Scanning a range length skips the range node itself. The checker still
 records the receiver range and both integer operands. -/
 theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
@@ -1315,7 +1330,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``EndpointProbe.inputs, ``EndpointProbe.resolved, ``endpointStepsTo,
     ``BodyHistory.Index.KeepsConstants.refl, ``BodyHistory.Index.KeepsConstants.insert,
     ``EndpointValue.freeAt, ``EndpointValue.pathRead, ``EndpointValue.pathComplete,
-    ``endpointReceiverConstant,
+    ``endpointReceiverConstant, ``RecordVisit.Visits.trail, ``EndpointValue.recordInput,
+    ``EndpointValue.shorthand, ``EndpointValue.recordGap, ``EndpointValue.recordPath,
+    ``endpointRecordInputs,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,

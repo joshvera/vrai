@@ -31,7 +31,7 @@ theorem Visits.shorthand (order : Visits b rows z) (hit : (name,none) ∈ rows) 
   | short step rest ih =>
     rcases List.mem_cons.mp hit with eq | later
     · cases eq
-      obtain ⟨d,_,_,path⟩ := step
+      obtain ⟨d,_,_,path⟩ := step.1
       cases d with
       | zero => rw [Check.pathExprAt] at path; contradiction
       | succ =>
@@ -45,13 +45,16 @@ theorem Visits.shorthand (order : Visits b rows z) (hit : (name,none) ∈ rows) 
     obtain ⟨_,_,_,pre,more⟩ := ih later
     exact ⟨_,_,_,(Operand.interval run dest).progress.trans pre,more⟩
 
-theorem committedShorthand (ok : RootRecording c (.mk (.struct p ts rows base) s))
+theorem shorthandAfter {d b w z}
+    (run : ValueRun d b (.mk (.struct p ts rows base) s) w z)
+    (valid : Index.State (Index.extent b) b) (expect : Index.Good (Index.extent b) w)
+    (unit : b.cur = c.unit) (later : ResFrame z c.st) (active : z.record = true)
+    (withinKey : (z.inMono || z.synthetic) = true → z.within = some c.key)
+    (free : (z.inMono || z.synthetic) = false → NoOverlap c z)
     (hit : (name,none) ∈ rows) (clean : resolutionClash c name.span = false) :
     ∃ r, resolved c name.span = some r ∧ ∀ key, r ≠ Res.fn key := by
-  obtain ⟨d,b,w,z,run,valid,expect,unit,later,saved⟩ := ok.visit
   obtain ⟨_,_,body,_⟩ := run.body
   obtain ⟨post,mode⟩ := run.afterBody body
-  obtain ⟨active,stable,free,_⟩ := saved
   cases d with
   | zero => rw [Check.exprBodyAt] at body; contradiction
   | succ d =>
@@ -63,7 +66,7 @@ theorem committedShorthand (ok : RootRecording c (.mk (.struct p ts rows base) s
       obtain ⟨_,_,start,_,order,finish⟩ := trace body valid expect
       obtain ⟨a,r,u,pre,val,note,rest,same⟩ := order.shorthand (List.mem_append_left _ hit)
       have tail := rest.trans (finish.progress.trans post)
-      have tables := tail.during.trans later
+      have tables := tail.resolutions.trans later
       have eq := Prod.mk.inj (mode.trans ((inactiveOwner fun _ => finish.safe).trans same))
       have wrote := (Pass.Safe.noteRes _ _).progress (b := true) note
       have on := wrote.record.symm.trans (tail.record.symm.trans active)
@@ -73,19 +76,32 @@ theorem committedShorthand (ok : RootRecording c (.mk (.struct p ts rows base) s
       rw [← home]
       split
       · rename_i special
-        have within := eq.1.symm.trans (stable.1 (eq.2.trans special)).1
-        exact (ResFrame.specialized note on special within).later tables.resolutions
-      · exact (ResFrame.ordinary note on (Bool.eq_false_iff.mpr (by assumption))).later tables.resolutions
+        have within := eq.1.symm.trans (withinKey (eq.2.trans special))
+        exact (ResFrame.specialized note on special within).later tables
+      · exact (ResFrame.ordinary note on (Bool.eq_false_iff.mpr (by assumption))).later tables
 
-theorem noMissingShorthand {n t} (ok : RootRecording c (.mk (.struct p ts rows base) s))
-    (hit : (name,none) ∈ rows) (why : ShortIssue c n name t .missingRecord) : False := by
+theorem committedShorthand (ok : RootRecording c (.mk (.struct p ts rows base) s))
+    (hit : (name,none) ∈ rows) (clean : resolutionClash c name.span = false) :
+    ∃ r, resolved c name.span = some r ∧ ∀ key, r ≠ Res.fn key := by
+  obtain ⟨d,b,w,z,run,valid,expect,unit,later,saved⟩ := ok.visit
+  exact shorthandAfter run valid expect unit later.resolutions saved.active
+    (fun on => (saved.stable.1 on).1) saved.noShadow hit clean
+
+theorem ShortIssue.excludes {n t}
+    (read : resolutionClash c name.span = false →
+      ∃ r, resolved c name.span = some r ∧ ∀ key, r ≠ Res.fn key)
+    (why : ShortIssue c n name t .missingRecord) : False := by
   cases why with
   | unresolved clean miss =>
-    obtain ⟨_,read,_⟩ := committedShorthand ok hit clean
-    exact nomatch read.symm.trans miss
+    obtain ⟨_,found,_⟩ := read clean
+    exact nomatch found.symm.trans miss
   | function clean found =>
-    obtain ⟨_,read,val⟩ := committedShorthand ok hit clean
-    exact val _ (Option.some.inj (read.symm.trans found))
+    obtain ⟨_,hit,val⟩ := read clean
+    exact val _ (Option.some.inj (hit.symm.trans found))
+
+theorem noMissingShorthand {n t} (ok : RootRecording c (.mk (.struct p ts rows base) s))
+    (hit : (name,none) ∈ rows) (why : ShortIssue c n name t .missingRecord) : False :=
+  why.excludes (committedShorthand ok hit)
 
 /-- The literal type and every shorthand resolution have been recorded.
 Only a missing constructor or a field absent from the selected declaration
@@ -99,18 +115,24 @@ inductive DeclarationGap (cx : ScanCx) (sp : Span) : ExprKind → Prop where
       (miss : decl.find? (·.name == id.text) = none) :
       DeclarationGap cx sp (.struct path args rs spreadBase)
 
-theorem remaining {n pos} (ok : RootRecording c (.mk (.struct p ts rows base) s))
+theorem remainingWith {n pos} (ok : CheckedValue c (.mk (.struct p ts rows base) s))
+    (short : ∀ {id : Ident}, (id,none) ∈ rows → resolutionClash c id.span = false →
+      ∃ r, resolved c id.span = some r ∧ ∀ key, r ≠ Res.fn key)
     (why : Issue c n s p rows pos .missingRecord) : DeclarationGap c s (.struct p ts rows base) := by
   cases why with
   | absent miss =>
-    obtain ⟨_,hit⟩ := ok.checkedValue.recorded
+    obtain ⟨_,hit⟩ := ok.recorded
     change typed c s = _ at hit
     exact nomatch hit.symm.trans miss
   | lookup read miss => exact .lookup read miss
   | field read found mem issue =>
     cases issue with
     | absent miss => exact .field read found mem miss
-    | shorthand _ bad => exact (noMissingShorthand ok mem bad).elim
+    | shorthand _ bad => exact (bad.excludes (short mem)).elim
+
+theorem remaining {n pos} (ok : RootRecording c (.mk (.struct p ts rows base) s))
+    (why : Issue c n s p rows pos .missingRecord) : DeclarationGap c s (.struct p ts rows base) :=
+  remainingWith ok.checkedValue (fun hit => committedShorthand ok hit) why
 
 end RecordVisit
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
