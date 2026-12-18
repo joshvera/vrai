@@ -114,7 +114,7 @@ theorem booleanSetChildren {d l n : Nat} {st b z : Check.St} {Φ : FnTyEnv} {Γ 
   obtain ⟨⟨q,kind⟩,plain⟩ := items x (List.mem_of_getElem? hit)
   cases x
   cases kind
-  exact ⟨by intro lit; contradiction,fun recur => False.elim (recur .boolean plain)⟩
+  exact ⟨by intro _ lit; contradiction,fun recur => False.elim (recur .boolean plain)⟩
 
 /-- With the checker post-state as the recording source, both entry
 branches use absence from before the leaf. The integer write still
@@ -133,7 +133,7 @@ theorem atomicEntry {d l k : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {kt vt : 
   apply op.entry
   intro _
   unfold EntryInput
-  split <;> exact ⟨keep,fun recur => False.elim (recur leaf plain)⟩
+  split <;> exact ⟨fun _ => keep,fun recur => False.elim (recur leaf plain)⟩
 
 open BodyHistory.Slots in
 /-- Even when the checker sees the same integer twice, a map key
@@ -173,6 +173,34 @@ theorem lastReturnedEntry {st b a z out : Check.St} {rs : BodyLimits.RequestRoot
   have both := returnedEntryWrite selected site.path site.checked probe visit prior left right last
   cases last
   exact ⟨h,s,k,m,t,prior,left,right,both⟩
+
+/-- At a returned map, the plain scalar entries need no recording
+hypothesis or recursive translation. -/
+theorem atomicReturnedMap {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d l n : Nat} {pairs : List (SExpr × SExpr)} {sp : Span} {raw v : Check.V}
+    {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {τ : Ty}
+    (here : BodyExpr.ExprReached rs (d+1) b (.mk (.map pairs) sp) (some rs.state)
+      raw mid v z (n+1) Φ Γ c τ)
+    (depth : d+3 = checkDepth-2)
+    (plain : c.wantAtRec c.unit sp = none)
+    (scan : BodyLimits.Scanned (l+1) c (n+1) (.value (.mk (.map pairs) sp)))
+    (items : ∀ p ∈ pairs, Atomic p.1 ∧ c.wantAtRec c.unit p.1.sp = none ∧
+      Atomic p.2 ∧ c.wantAtRec c.unit p.2.sp = none) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.map pairs) sp) τ := by
+  obtain ⟨_,_,_,run⟩ := here.continuation
+  have top : ¬ PendingWrite (d+3) := by unfold PendingWrite; omega
+  have keep := visitSurvives here.selected here.scan here.path run fun low => False.elim (top low)
+  apply scannedMapLiteral here plain keep scan
+  apply mapChildrenAtVisit here
+  intro a t σ ξ r _ _ _ _ i x y pre rest h s k m val u eq _ _ _ _ _
+  obtain ⟨kx,px,ky,py⟩ := items (x,y) (by simp [eq])
+  have no : ¬ (PendingWrite (d+3) ∨ some rs.state = none) := by simp [top]
+  constructor
+  · intro _
+    exact ⟨fun p => False.elim (no p),fun recur => False.elim (recur kx px)⟩
+  · intro acc key _ _ _
+    unfold EntryInput
+    split <;> exact ⟨fun p => False.elim (no p),fun recur => False.elim (recur ky py)⟩
 
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
@@ -1566,6 +1594,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``mapChildrenAtVisit, ``atomicReturnedMap,
     ``returnedEntryWrite, ``lastReturnedEntry,
     ``entryCost, ``entryRoom, ``entrySnapshot, ``mapEntrySnapshot, ``sharedEntrySpan,
     ``ChildValue.term, ``LiteralOperand.argument, ``LiteralOperand.entry, ``ElementCheck.atPost, ``booleanSetChildren, ``atomicEntry,

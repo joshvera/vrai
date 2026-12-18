@@ -297,6 +297,92 @@ theorem visitSurvives {v : Check.V}
     have depth := visitDepth parent
     exact other (by unfold PendingWrite; omega)
 
+/-- A shallow actual visit with a non-Boolean expectation can
+only be an ordinary return. Keep its probe, input and caller. -/
+private theorem actionReturn
+    (path : BodyExpr.ValuePath rs c d b e w n)
+    (shallow : ¬ PendingWrite d) (expected : w ≠ none) (other : w ≠ some .bool) :
+    w = some rs.state ∧ (∃ g model, Check.checkModel g model true = .ok st) ∧
+      ∃ a j Γ, BodyStmt.StmtPath rs e true (d+1) a [] j Γ c ∧
+        (Check.actionCallAt d e).run a = .ok (none,b) := by
+  unfold PendingWrite at shallow
+  unfold BodyExpr.ValuePath at path
+  generalize actualEq : true = actual at path
+  cases path with
+  | root checked entry pos =>
+    cases pos with
+    | returned body _ probe =>
+      obtain ⟨history⟩ := BodyHistory.checkedHistory checked
+      have replay := BodyStmt.stateEntry history
+        (BodyHistory.recordingStartOfStable (w := history) (BodyHistory.resolvedInputStability history)) entry
+      exact ⟨rfl,⟨_,_,checked⟩,_,_,(fun _ => none),.root replay body,probe⟩
+    | firstLet => exact False.elim (expected rfl)
+    | predicate | guard => exact False.elim (other rfl)
+  | returned site _ probe => exact ⟨rfl,site.checked,_,_,_,site.path,probe⟩
+  | predicate | guard => exact False.elim (other rfl)
+  | guardLet => exact False.elim (expected rfl)
+  | arithLeft parent _ _ _ _ | logicLeft parent _ _ _ _ =>
+    have depth := visitDepth parent
+    have eq := eq_of_beq actualEq.symm
+    omega
+  | stored parent _ _ | item parent _ _ | component parent _ | indexed parent _
+  | indexKey parent _ _ _ _ _ | endpoint parent _ _ | negated parent _
+  | minus parent _ _ _ | operand parent _ _ _ _ | arithRight parent _ _ _ _
+  | logicRight parent _ _ _ _ =>
+    have depth := visitDepth parent
+    omega
+
+private theorem completeArgument {l j : Nat} {Φ Γ τ} {p : Prop} {target : Cx}
+    (input : ArgumentInput l j Φ Γ c target τ e z p)
+    (committed : ¬ p → BodyStmt.TypeWrite.Survives c z e.sp) :
+    ArgumentInput l j Φ Γ c target τ e z := by
+  refine ⟨fun _ lit => ?_,input.2⟩
+  by_cases h : p
+  · exact input.1 h lit
+  · exact committed h
+
+private theorem completeEntry {l j : Nat} {Φ Γ kt vt} {p : Prop}
+    {acc : Tm Φ Γ (.map kt vt)} {key : Tm Φ Γ kt}
+    (input : EntryInput l j c acc key e z p)
+    (committed : ¬ p → BodyStmt.TypeWrite.Survives c z e.sp) :
+    EntryInput l j c acc key e z := by
+  unfold EntryInput at input ⊢
+  split <;> rename_i branch
+  · rw [ite_eq_left branch] at input
+    exact completeArgument input committed
+  · rw [ite_eq_right branch] at input
+    exact completeArgument input committed
+
+/-- The child proof only supplies a missing write for a nested or
+inferred map. On a returned map the parent determines both writes
+before the key selects the translation environment of its value. -/
+theorem mapChildrenAtVisit {l : Nat} {pairs : List (SExpr × SExpr)} {sp : Span}
+    {raw mid result Φ Γ τ}
+    (here : ExprReached rs (d+1) b (.mk (.map pairs) sp) w raw mid result z (n+1) Φ Γ c τ)
+    (children : MapChildren st d l n Φ Γ c b mid pairs w raw (PendingWrite (d+3) ∨ w = none)) :
+    MapChildren st d l n Φ Γ c b mid pairs w raw := by
+  intro a t σ ξ r kind kl vl loop i x y pre rest h s k m v u eq len prior left right last
+  obtain ⟨lhs,rhs⟩ := children a t σ ξ r kind kl vl loop i x y pre rest h s k m v u
+    eq len prior left right last
+  have committed : ¬ (PendingWrite (d+3) ∨ w = none) →
+      BodyStmt.TypeWrite.Survives c m x.sp ∧ BodyStmt.TypeWrite.Survives c u y.sp := by
+    intro no
+    have other : w ≠ some .bool := by
+      intro same
+      have accepts := here.accepts .bool same
+      rw [kind] at accepts
+      contradiction
+    obtain ⟨rfl,checked,_,_,_,path,probe⟩ := actionReturn here.path
+      (fun low => no (.inl low)) (fun none => no (.inr none)) other
+    subst pairs
+    exact returnedEntryWrite here.selected path checked probe here.toTrace prior
+      left.checked right.checked last
+  constructor
+  · intro child
+    exact completeArgument (lhs child) fun p => (committed p).1
+  · intro acc key translated found child
+    exact completeEntry (rhs acc key translated found child) fun p => (committed p).2
+
 private theorem collectionWrite {raw mid v n Φ Γ τ}
     (here : ExprReached rs d b e w raw mid v z n Φ Γ c τ)
     (other : PendingWrite (d+2) → BodyStmt.TypeWrite.Survives c z e.sp) :
@@ -351,7 +437,8 @@ structure ValueInputs (rs : RequestRoots st) (c : Cx) : Prop extends BodyExpr.Ob
           ∀ d, i = d+1 → xs ≠ [] → SetChildren st d j n Φ Γ c b u xs w r
     | .mk (.map pairs) sp =>
         (PendingWrite (i+3) → BodyStmt.TypeWrite.Survives c z sp) ∧
-        ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ MapChildren st i j n Φ Γ c b u pairs w r
+        ∃ j, Scanned (j+1) c (n+1) (.value e) ∧
+          MapChildren st i j n Φ Γ c b u pairs w r (PendingWrite (i+3) ∨ w = none)
     | .mk (.binary .in_ a domain) _ =>
         ∃ j, Scanned (j+1) c (n+1) (.value e) ∧
           ∀ d, i = d+1 → ProbeRun d b a domain u → ProbeChildren d j (n-1) Φ Γ c b u a domain
@@ -388,7 +475,7 @@ theorem ValueInputs.cases {c : Cx} (inputs : ValueInputs rs c) : BodyExpr.Cases 
     · obtain ⟨keep,j,scan,items⟩ := children
       exact scannedSetLiteral here plain (collectionWrite here keep) scan items
     · obtain ⟨keep,j,scan,pairs⟩ := children
-      exact scannedMapLiteral here plain (collectionWrite here keep) scan pairs
+      exact scannedMapLiteral here plain (collectionWrite here keep) scan (mapChildrenAtVisit here pairs)
     · obtain ⟨j,scan,operands⟩ := children
       exact scannedMembership here plain scan operands
     · split at children

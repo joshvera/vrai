@@ -427,8 +427,8 @@ the translation context and environment, but leaves the recordings
 alone. The remaining child induction only sees non-leaves or an
 actual coercion at the leaf. -/
 def ArgumentInput (l k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (scanCx c : Cx)
-    (τ : Ty) (x : SExpr) (z : St) : Prop :=
-  (Check.untypedLiteral x = true → BodyStmt.TypeWrite.Survives scanCx z x.sp) ∧
+    (τ : Ty) (x : SExpr) (z : St) (pending : Prop := True) : Prop :=
+  (pending → Check.untypedLiteral x = true → BodyStmt.TypeWrite.Survives scanCx z x.sp) ∧
   ((Atomic x → c.wantAtRec c.unit x.sp ≠ none) →
     Scanned l scanCx (k-1) (.value x) → ChildValue (k-1) Φ Γ c τ x)
 
@@ -471,12 +471,13 @@ theorem LiteralOperand.argument {k : Nat} {x : SExpr} {c : Cx}
     (scope : c = cx ∨ c = cx.deeper) (child : ¬ BodyExpr.BVLiteral τ x)
     (input : ArgumentInput l k Φ Γ cx c τ x after) :
     ∃ t, trAt k Φ Γ c τ x = .ok t := by
-  have scan := op.value child input.1
+  have keep := input.1 trivial
+  have scan := op.value child keep
   have room := valueRoom scan
   obtain ⟨i,eq⟩ : ∃ i, k = i+2 := ⟨k-2,by omega⟩
   by_cases bare : Atomic x ∧ c.wantAtRec c.unit x.sp = none
   · rw [eq]
-    exact op.leaf scope child input.1 bare.1 bare.2
+    exact op.leaf scope child keep bare.1 bare.2
   · have term := (input.2 (fun a h => bare ⟨a,h⟩) scan).term
     rwa [show k-1+1 = k by omega] at term
 
@@ -493,9 +494,9 @@ private theorem pairsSafe (d : Nat) (pairs : List (SExpr × SExpr)) (a : PairHis
   exact BodyHistory.Pass.ret
 
 def EntryInput {kt vt : Ty} (l k : Nat) (c : Cx) (acc : Tm Φ Γ (.map kt vt))
-    (key : Tm Φ Γ kt) (x : SExpr) (z : St) : Prop :=
-  if (entryChoice acc key).val then ArgumentInput l k Φ Γ c c vt x z
-  else ArgumentInput l k Φ (Γ.extend (c.temp "entry") (.pair (.map kt vt) kt)) c c.deeper vt x z
+    (key : Tm Φ Γ kt) (x : SExpr) (z : St) (pending : Prop := True) : Prop :=
+  if (entryChoice acc key).val then ArgumentInput l k Φ Γ c c vt x z pending
+  else ArgumentInput l k Φ (Γ.extend (c.temp "entry") (.pair (.map kt vt) kt)) c c.deeper vt x z pending
 
 theorem LiteralOperand.entry {k : Nat} {kt vt : Ty} {x : SExpr}
     {acc : Tm Φ Γ (.map kt vt)} {key : Tm Φ Γ kt}
@@ -516,9 +517,12 @@ theorem LiteralOperand.entry {k : Nat} {kt vt : Ty} {x : SExpr}
       exact op.argument (.inr rfl) lit child
 
 /-- Match each checker prefix to the same translated prefix. The
-value induction sees only the branch selected by the actual key. -/
+value induction sees only the branch selected by the actual key.
+A committed parent discharges the operand writes when the remaining
+history condition is false. -/
 def MapChildren (st : St) (d l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
-    (before after : St) (pairs : List (SExpr × SExpr)) (w : Option Check.Ty) (raw : V) : Prop :=
+    (before after : St) (pairs : List (SExpr × SExpr)) (w : Option Check.Ty) (raw : V)
+    (pending : Prop := True) : Prop :=
   ∀ a b σ ξ r, raw.ty = .map a b →
     Front.lay st Front.layDepth a = some σ → Front.lay st Front.layDepth b = some ξ →
     (pairLoop d pairs (firstPair w)).run before = .ok (r,after) →
@@ -527,10 +531,10 @@ def MapChildren (st : St) (d l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
       LiteralOperand d l (n-1-i) cx s x h.1 k m σ →
       LiteralOperand d l (n-1-i) cx m y h.2.1 v u ξ →
       (pairLoop d rest (advancePair h k v)).run u = .ok (r,after) →
-      (¬ BodyExpr.BVLiteral σ x → ArgumentInput l (n-1-i) Φ Γ cx cx σ x m) ∧
+      (¬ BodyExpr.BVLiteral σ x → ArgumentInput l (n-1-i) Φ Γ cx cx σ x m pending) ∧
       ∀ acc key, trEntries n Φ Γ cx σ ξ pre (Tm.mapEmpty σ ξ) = .ok acc →
         trAt (n-1-i) Φ Γ cx σ x = .ok key → ¬ BodyExpr.BVLiteral ξ y →
-        EntryInput l (n-1-i) cx acc key y u
+        EntryInput l (n-1-i) cx acc key y u pending
 
 theorem scannedMapLiteral
     (here : BodyExpr.ExprReached rs (d+1) before (.mk (.map pairs) sp) w raw after v z

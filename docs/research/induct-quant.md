@@ -1,5 +1,22 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 39, specialize returned map children
+
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+makes the recording premise in `ArgumentInput` conditional. Both
+value branches keep the context selected by the translated prefix
+and key. In [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean),
+`mapChildrenAtVisit` supplies both operand writes from the committed
+return. A shallow map cannot satisfy a Boolean expectation. Inferred
+and nested maps still require their recording history.
+
+The [returned-map proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+derives readiness for all plain scalar entries from the parent visit,
+scan and absence of coercions. It takes no survival or recursive
+translation premise. The audits cover 271 local results and four
+integration results. Earlier and later coercion reads and general
+child translations remain open.
+
 ## Checkpoint 38, committed writes for returned maps
 
 [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
