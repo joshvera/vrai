@@ -967,6 +967,21 @@ edge lemmas, including for shorthand fields.
 The update control now recovers the base check and scan together,
 for arbitrary overrides. The audit covers 251 results.
 
+## Checkpoint 38
+
+`RecordScan.written` connects a declaration-order search to its
+source-order prefix, actual field check, suffix and matching scan.
+Explicit fields recover a destination scan and shorthand fields
+recover the identifier scan. The field returned by the checker's
+name lookup stays explicit. Identifying it with every declaration
+of that name would require a separate uniqueness argument.
+
+`RecordScan.inherited` recovers a checked, scanned spread for any
+missing declaration. The controls extract the explicit child after
+an arbitrary prefix and exclude omitted fields without a spread.
+The audit covers 253 results in 42 modules. Building the row term
+and integrating construction into the value induction remain open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

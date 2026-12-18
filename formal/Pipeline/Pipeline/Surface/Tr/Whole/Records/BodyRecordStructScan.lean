@@ -160,4 +160,45 @@ theorem structBudget {depth n : Nat} {name ts}
       rw [show k+1 = valueBudget a (k+2) s from left.symm]
       exact RecordVisit.Edge.passes .spread ok
 
+variable {k depth : Nat} {f : Check.Field}
+
+/-- The translator searches in declaration order. Recover the source
+occurrence, its actual checker state and the scan at that occurrence.
+The checker searches the declarations by name, so keep its result
+separate until uniqueness of the declared names is available. -/
+theorem RecordScan.written {x : Ident} {rhs : Option SExpr}
+    (scan : RecordScan depth k c fields gs base) (rows : RowChecks d fields a gs m)
+    (found : gs.find? (·.1.text == f.name) = some (x,rhs)) :
+    ∃ pre rest u v g, ∃ sc : ScanCx, gs = pre ++ (x,rhs)::rest ∧
+      RowChecks d fields a pre u ∧ fields.find? (·.name == f.name) = some g ∧
+      FieldCheck d u x g.ty rhs v ∧ RowChecks d fields v rest m ∧
+      sc.toCx = scanCx c ∧
+      (∀ j n job, visit j sc n job = .ok () → Scanned j (scanCx c) n job) ∧
+      match rhs with
+      | some e => BodyLimits.Failure.destination depth sc k g.ty e = .ok ()
+      | none => RecordVisit.shorthand sc (k+1) x g.ty = .ok () := by
+  obtain ⟨⟨sc,same,child,all⟩,_⟩ := scan
+  have mem := List.mem_of_find?_eq_some found
+  have passed := all _ mem
+  have key := List.find?_some found
+  have name : x.text = f.name := eq_of_beq key
+  obtain ⟨pre,rest,rfl⟩ := List.mem_iff_append.mp mem
+  obtain ⟨u,g,v,first,decl,check,last⟩ := rows.atField
+  refine ⟨pre,rest,u,v,g,sc,rfl,first,by rw [← name]; exact decl,check,last,same,child,?_⟩
+  cases rhs <;> simp only [RecordVisit.row,decl] at passed <;> exact passed
+
+/-- A declaration with no written value must have an actual spread
+check and the corresponding expected-type scan. -/
+theorem RecordScan.inherited
+    (scan : RecordScan depth k c fields gs base)
+    (finish : RowFinish d id fields gs m base mid)
+    (mem : f ∈ fields) (missing : gs.find? (·.1.text == f.name) = none) :
+    ∃ e v, base = some e ∧ (Check.exprAt d e (some (.def_ id))).run m = .ok (v,mid) ∧
+      AtTypeScan depth (scanCx c) (k+1) e := by
+  cases finish with
+  | whole complete =>
+    obtain ⟨r,entry,eq⟩ := List.mem_map.mp (complete _ mem)
+    exact False.elim ((List.find?_eq_none.mp missing r entry) (beq_iff_eq.mpr eq))
+  | update expr => exact ⟨_,_,rfl,expr,scan.2 _ rfl⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

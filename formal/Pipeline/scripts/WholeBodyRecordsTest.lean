@@ -517,6 +517,33 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     cases finish with
     | update spread => exact ⟨_,_,_,_,_,_,k,eq,layout,spread,rfl,spreadScan _ rfl⟩
 
+-- Reordering the fields still locates the check and the destination
+-- scan at the same source occurrence, with its actual prefix state.
+example {d depth k : Nat} {a m : Check.St} {c : Cx} {fields gs base}
+    {f : Check.Field} {x : Ident} {e : SExpr}
+    (rows : RowChecks d fields a gs m) (scan : RecordScan depth k c fields gs base)
+    (found : gs.find? (·.1.text == f.name) = some (x,some e)) :
+    ∃ pre rest u v g val, ∃ sc : BodyLimits.ScanCx,
+      gs = pre ++ (x,some e)::rest ∧ RowChecks d fields a pre u ∧
+      fields.find? (·.name == f.name) = some g ∧
+      (Check.exprAt d e (some g.ty)).run u = .ok (val,v) ∧
+      RowChecks d fields v rest m ∧ sc.toCx = BodyStmt.scanCx c ∧
+      BodyLimits.Failure.destination depth sc k g.ty e = .ok () := by
+  obtain ⟨_,_,_,_,_,_,pos,pre,decl,check,rest,same,_,passed⟩ :=
+    scan.written (f := f) rows found
+  cases check with
+  | explicit expr => exact ⟨_,_,_,_,_,_,_,pos,pre,decl,expr,rest,same,passed⟩
+
+-- No omitted declaration can be supplied without a spread.
+example {d depth k id : Nat} {m z : Check.St} {c : Cx} {fields gs}
+    {f : Check.Field} (mem : f ∈ fields)
+    (scan : RecordScan depth k c fields gs none)
+    (finish : RowFinish d id fields gs m none z) :
+    gs.find? (·.1.text == f.name) ≠ none := by
+  intro miss
+  obtain ⟨_,_,bad,_⟩ := scan.inherited finish mem miss
+  contradiction
+
 -- Every nonfinal element of this tuple must leave a frame for the
 -- next one. The scan supplies the budget after each earlier element.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -1071,6 +1098,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``mappedFields, ``recordLayout, ``RowChecks.tables, ``RowFinish.tables,
     ``Visit.readDef, ``Visit.structLayout,
     ``contextOf, ``structBudget,
+    ``RecordScan.written, ``RecordScan.inherited,
     ``instGenericScope, ``RowStart.scope, ``Construction.scope,
     ``suffixInterval, ``Visit.during, ``Visit.survives,
     ``DerivedRun.committed, ``DerivedRun.read, ``DerivedRead.present,
