@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyLetSlot
+import Pipeline.Surface.Tr.Whole.Records.BodyStepLetSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyValueDescent
 import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
 
@@ -50,11 +50,12 @@ theorem Requirements.CallTarget.trace
 
 /-- Guard and pure let paths continue in the recorded operand. Only
 an action let can lead to a draw or a bound action dispatch. -/
-theorem StatementSlot.Checked.descend {stmt req child}
+theorem StatementSlot.Checked.descend {stmt req child} {selectedRoots : BodyLimits.RequestRoots c.st}
     (checked : StatementSlot.Checked c mode stmt)
+    (selected : roots c.st = .ok selectedRoots)
     (plan : Requirements.StatementPlan c n mode stmt req) (need : req.needs child)
     (path : ChildPath i child j leaf) (gap : Frontier err j leaf) :
-    (mode = true ∧ ∃ p ann x sp, stmt = .let_ p ann x sp) ∨
+    (mode = true ∧ ∃ p ann x sp, stmt = .let_ p ann x sp ∧ StatementSlot.Remaining c x) ∨
       ∃ x fuel, ValueRecording c x ∧ ChildPath i (.job c fuel (.value x)) j leaf := by
   cases plan with
   | guard =>
@@ -71,7 +72,10 @@ theorem StatementSlot.Checked.descend {stmt req child}
   | let_ ready fit how =>
     cases mode with
     | false => exact .inr (checked.valueLet.follow (.let_ ready fit how) need path gap)
-    | true => exact .inl ⟨rfl,_,_,_,_,rfl⟩
+    | true =>
+      rcases checked.stepPath selected ready how need path gap with pending | ⟨_,hit,more⟩
+      · exact .inl ⟨rfl,_,_,_,_,rfl,pending⟩
+      exact .inr ⟨_,_,hit,more⟩
 
 /-- The recursive block either enters a recorded value under the new
 key or needs one of the non-value checker rules below. -/
@@ -83,6 +87,7 @@ inductive CallRest (g : Graph) (m : String) (c : ScanCx) (i j : Nat)
   | statement {before p ann x sp after tail site n req k child} {f : FnItem}
       (shape : f.body = Block.mk (before ++ .let_ p ann x sp :: after) tail site)
       (seen : RecordedSuffix g m c f true (before ++ .let_ p ann x sp :: after) tail)
+      (pending : StatementSlot.Remaining c x)
       (lt : k < i) (plan : Requirements.StatementPlan c n true (.let_ p ann x sp) req)
       (need : req.needs child) (path : ChildPath k child j leaf) : CallRest g m c i j leaf
   | action {xs tail site n k} {f : FnItem} (shape : f.body = Block.mk xs tail site)
@@ -106,9 +111,9 @@ theorem Requirements.CallTarget.descend {b : Block}
     | down edge rest =>
       cases edge with
       | statement plan need _ =>
-        rcases (seen.statement selected body).descend plan need rest gap with
-          ⟨rfl,_,_,_,_,rfl⟩ | ⟨_,_,val,more⟩
-        · exact .inl (.statement body seen (Nat.lt_succ_self _) plan need rest)
+        rcases (seen.statement selected body).descend selected plan need rest gap with
+          ⟨rfl,_,_,_,_,rfl,pending⟩ | ⟨_,_,val,more⟩
+        · exact .inl (.statement body seen pending (Nat.lt_succ_self _) plan need rest)
         obtain ⟨w,idx,q,_,_,_,_,atQ,key,_⟩ := seen
         exact .inr ⟨w,idx,q,_,_,_,atQ,key,Nat.lt_succ_self _,val,more⟩
       | tail =>

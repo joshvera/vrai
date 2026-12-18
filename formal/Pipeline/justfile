@@ -288,7 +288,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked erased constructor, conflicting resolution and missing payload field' "$log"
     grep -Fxq 'Checked dependent domains, projection before filter and all four quantifier blocks' "$log"
     grep -Fxq 'Checked single binder map key omission and tuple key inner scope' "$log"
-    grep -Fxq 'Verified 712 body visit axiom reports' "$log"
+    grep -Fxq 'Verified 720 body visit axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean 2>&1 | tee "$log"
     grep -Fxq 'Checked folded exclusive keys, checked overflow and unused receivers' "$log"
     grep -Fxq 'Checked u64 negation of MIN, map size 1' "$log"

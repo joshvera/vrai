@@ -45,7 +45,7 @@ theorem beforeInput {s : St} {mode n} (site : InsideValue s z e y u)
 a value function's leading statements, pattern and remaining suffix. -/
 theorem Checked.valueLet (checked : Checked c false (.let_ p ann e sp)) :
     Conditions.LetRecording c (.let_ p ann e sp) := by
-  obtain ⟨b,t,head,valid,home,later,keep⟩ := checked.head
+  obtain ⟨b,t,head,valid,home,later,_,keep⟩ := checked.head
   cases head with
   | value read expr pat _ _ =>
     obtain ⟨before,dest⟩ := inputStart valid read

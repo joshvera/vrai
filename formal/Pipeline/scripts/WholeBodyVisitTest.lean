@@ -2063,6 +2063,23 @@ last two reads are below the block tail, beyond both bindings. -/
       | throw <| IO.userError "named call with two actuals did not check"
     unless recorded.resAt.get? (0,0,hi) == some (.fn key) do
       throw <| IO.userError "named call key missing after argument visits"
+    let pat := Pattern.mk (.path ⟨[⟨"x",21,22⟩],⟨21,22⟩⟩) ⟨21,22⟩
+    let body := Block.mk [.let_ pat none root ⟨0,22⟩] (read "x" 24) ⟨0,25⟩
+    let .ok (none,probed) := (Check.actionCallAt 46 root).run b
+      | throw <| IO.userError "pure named call should have a negative action probe"
+    for off in [15,18] do
+      unless (probed.resAt.get? (0,off,off+1)).isNone do
+        throw <| IO.userError "negative probe checked a value argument too early"
+    let .ok ((),done) := (Check.stepBlockAt 48 body .bool).run b
+      | throw <| IO.userError "ordinary named call in an action let failed"
+    let run := fun st => visit 32 {emptyContext with st, key := "caller"} 64 (.block true body)
+    let .ok () := run done
+      | throw <| IO.userError "negative action probe lost a named call argument"
+    for off in [15,18] do
+      let .error ⟨.missingRecord,0,"caller",pos,_⟩ :=
+          run {done with resAt := done.resAt.erase (0,off,off+1)}
+        | throw <| IO.userError "action let skipped a named argument"
+      unless pos == Span.mk off (off+1) do throw <| IO.userError "wrong action let argument"
     for stack in [[],["caller",key]] do
       let cx := { emptyContext with st := recorded, key := "caller", stack }
       let .ok () := visit 32 cx 64 (.value root)
@@ -2447,6 +2464,14 @@ end Bindings
     ``bindingKnown, ``stepKnown, ``suffixKnown, ``RootAt.checkedSuffix, ``RootAt.knownLet,
     ``RecordedSuffix.interval,
     ``RecordedSuffix.statement,
+    ``StatementSlot.probesAt,
+    ``StatementSlot.negative,
+    ``StatementSlot.Checked.stepLet,
+    ``StatementSlot.Checked.stepPath,
+    ``Conditions.assignmentPath,
+    ``BodyHistory.Slots.afterWrites,
+    ``writesDuring,
+    ``DispatchGap.impossible,
     ``StatementSlot.splitAt,
     ``StatementSlot.during,
     ``StatementSlot.Inside.costSuffix,
