@@ -704,6 +704,18 @@ theorem spreadLimit {c : BodyLimits.ScanCx} {d : Nat} {s z : Span} {x : Expr}
     | throw <| IO.userError "conflicting variant resolution must stop at the constructor"
   IO.println "Checked record destinations, spread, shorthand and variant field lookup"
 
+#eval show IO Unit from do
+  let x := Expr.mk (.bool true) ⟨2,6⟩
+  let b := Block.mk [] x ⟨1,7⟩
+  let run := fun n k => visit 10 emptyContext n (.value (.mk k ⟨0,9⟩))
+  for k in [ExprKind.if_ x b none,.any [] (.arms []),.random ⟨"v",1,2⟩ x b,
+      .within 1 b,.lambda .pipe [] none x,.closure [] x,.hole] do
+    let .error ⟨.missingRecord,_,_,⟨0,9⟩,_⟩ := run 1 k
+      | throw <| IO.userError "non-value syntax should keep the missing-record diagnostic"
+    let .error ⟨.limit .bodyFuel,_,_,⟨0,9⟩,_⟩ := run 0 k
+      | throw <| IO.userError "expression fuel must take precedence over non-value syntax"
+  IO.println "Checked all seven non-value forms after the common fuel check"
+
 /-- A later predicate occurrence still supplies a real refusal at its
 own tail, without requiring successful scans of earlier occurrences. -/
 theorem predicateTry {st : Check.St} {rs : BodyLimits.RequestRoots st}
@@ -823,6 +835,7 @@ end Bindings
     ``RecordVisit.valueRun, ``RecordVisit.Issue.kinds, ``RecordVisit.Issue.rejects,
     ``RecordVisit.Edge.state, ``RecordVisit.Edge.passes, ``RecordVisit.failure,
     ``spreadLimit,
+    ``NonValue.missing, ``remainingValue,
     ``ControlRest.missingRecord, ``controlFailure, ``secondArmLimit,
     ``GuardRest.follow, ``nestedCallLimit,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
