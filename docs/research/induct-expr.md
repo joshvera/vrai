@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 498
+# F0019 expression induction, #440 checkpoint 499
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 499, Some shadowing
+
+`installedCall` separates a missing qualified key from an installed
+function. In the latter case its return type is already valid at entry
+and every option hint preserves the call result and state. The checker
+control exercises both Some spellings in equality. Bare inference
+produces Option Int and drops the function resolution. An Option Nat
+hint keeps the function and its result. The expression gate checks
+1,471 reports. Twelve named obligations remain.
 
 ### Checkpoint 498, option-hinted call dispatch
 

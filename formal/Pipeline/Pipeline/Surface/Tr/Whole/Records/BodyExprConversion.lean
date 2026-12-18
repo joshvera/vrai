@@ -4535,6 +4535,73 @@ theorem callShadow {args t}
     | true => simpa using test
     | false => exact (depends (run.trans (optionCallRun run other test).symm)).elim
 
+/-- Qualification for a Some spelling can reach an installed function.
+Both option hints skip inference and go straight to the same signature. -/
+theorem installedCall {p : _root_.Surface.Path} {sp args elem}
+    (run : (Check.callExprAt (d+1) (.mk (.path p) sp) args (some (.option elem)) s).run b =
+      .ok (v,z))
+    (name : Check.pathText p ∈ ["Some","Option::Some"])
+    (valid : Index.State (Index.extent b) b) :
+    (∃ key, (Check.qualify p).run b = .ok (key,b) ∧ b.callables.contains key = false) ∨
+    (Index.Good (Index.extent b) v.ty ∧ ∀ elem',
+      (Check.callExprAt (d+1) (.mk (.path p) sp) args (some (.option elem')) s).run b =
+        .ok (v,z)) := by
+  rw [Check.callExprAt.eq_def] at run
+  dsimp only [_root_.Surface.Expr.k] at run
+  obtain ⟨_,_,unit,rest⟩ := bindRun run
+  cases unit
+  obtain ⟨_,m,scalar,main⟩ := bindRun rest
+  have read : m = b := by
+    simp only [Check.scalarType?,Check.q,Check.unit,StateT.run_bind,StateT.run_get,
+      StateT.run_pure,pure_bind] at scalar
+    split at scalar <;> cases scalar <;> rfl
+  subst m
+  split at main
+  · rename_i used
+    rcases List.mem_cons.mp name with h | h
+    · rw [h] at used; contradiction
+    · have eq := List.mem_singleton.mp h
+      rw [eq] at used; contradiction
+  rename_i no
+  split at main <;> try contradiction
+  all_goals try (rename_i eq; rw [eq] at name; simp at name)
+  simp only [Bool.not_true,Bool.and_false,Bool.false_eq_true,↓reduceIte] at main
+  obtain ⟨key,m,qual,part⟩ := bindRun main
+  have read := BodyRecords.qualifyRead qual
+  subst m
+  obtain ⟨_,_,read,body⟩ := bindRun part
+  cases read
+  cases found : b.callables.contains key with
+  | false => exact .inl ⟨_,qual,found⟩
+  | true =>
+    right
+    rw [found] at body
+    simp only [Bool.not_true,Bool.false_eq_true,↓reduceIte] at body
+    constructor
+    · obtain ⟨_,_,read,tail⟩ := bindRun body
+      cases read
+      split at tail <;> try contradiction
+      rename_i ps ret sig
+      obtain ⟨_,_,_,refs⟩ := bindRun tail
+      obtain ⟨_,_,_,note⟩ := bindRun refs
+      obtain ⟨_,_,_,out⟩ := bindRun note
+      obtain ⟨_,_,read,done⟩ := bindRun out
+      cases read
+      cases done
+      have known : Index.Good (Index.extent b) (ps,ret) := valid.callables key _ sig
+      exact Index.Good.second known
+    · intro elem'
+      rw [Check.callExprAt.eq_def]
+      dsimp only [_root_.Surface.Expr.k]
+      have unitRead : Check.unit.run b = .ok (b.units[b.cur]!,b) := rfl
+      rw [StateT.run_bind,unitRead,okBind,StateT.run_bind,scalar,okBind]
+      rw [ite_eq_right no]
+      split
+      all_goals try (rename_i eq; rw [eq] at name; simp at name)
+      simp only [Bool.not_true,Bool.and_false,Bool.false_eq_true,↓reduceIte,
+        StateT.run_bind,qual,okBind,StateT.run_get,pure_bind,found] at body ⊢
+      exact body
+
 /-- Remaining syntax in a hint-dependent right operand that still needs a
 conversion after its intrinsic check. -/
 def PendingSibling (t : Check.Ty) : _root_.Surface.ExprKind → Prop

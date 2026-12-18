@@ -1324,6 +1324,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantPath.optionLookup,
     ``ConstantPath.optionCallRun,
     ``ConstantPath.callShadow,
+    ``ConstantPath.installedCall,
     ``ConstantPath.replay,
     ``BodyUse.constantTerm,
     ``BodyUse.constantRead,
@@ -1754,6 +1755,30 @@ namespace ScalarPairs
 open Surface Pipeline.Surface.Tr
 
 private def start : Check.St := { units := #[default], model := default, record := true }
+
+-- A sibling hint bypasses inferred Some. Rechecking bare would silently
+-- drop a real function resolution, even though equality accepts both types.
+#eval show IO Unit from do
+  for qualified in [false,true] do
+    let ids : List Ident := if qualified then [⟨"Option",⟨12,18⟩⟩,⟨"Some",⟨20,24⟩⟩]
+      else [⟨"Some",⟨20,24⟩⟩]
+    let p : _root_.Surface.Path := ⟨ids,⟨if qualified then 12 else 20,24⟩⟩
+    let key := Check.pathText p
+    let b := { start with callables := start.callables.insert key (.fn [.int] (.option .nat)) }
+    let l := Expr.mk (.call (.mk (.path ⟨[⟨"Some",⟨1,5⟩⟩],⟨1,5⟩⟩) ⟨1,5⟩)
+      [.mk none (.mk (.int 0) ⟨6,7⟩)]) ⟨1,8⟩
+    let r := Expr.mk (.call (.mk (.path p) p.span)
+      [.mk none (.mk (.int 1) ⟨25,26⟩)]) ⟨p.span.lo,27⟩
+    let e := Expr.mk (.binary .eq l r) ⟨1,27⟩
+    let (v,st) ← IO.ofExcept (((Check.expr e none).run b).mapError (·.msg))
+    let (bare,unhinted) ← IO.ofExcept (((Check.expr r none).run b).mapError (·.msg))
+    let (own,replayed) ← IO.ofExcept (((Check.expr r (some (.option .nat))).run b).mapError (·.msg))
+    let cx : Cx := { st, unit := 0, fn := "shadow" }
+    unless v.ty == .bool && cx.tyAtRec 0 r.sp == some (.option .nat) &&
+        cx.resAtRec 0 p.span == some (.fn key) && (cx.wantAtRec 0 r.sp).isNone &&
+        bare.ty == .option .int && ({ cx with st := unhinted }.resAtRec 0 p.span).isNone &&
+        own.ty == .option .nat && { cx with st := replayed }.resAtRec 0 p.span == some (.fn key) do
+      throw <| IO.userError s!"lost option-hinted function dispatch for {key}"
 
 private def pair (op : BinaryOp) (left right : ExprKind) : Expr :=
   .mk (.binary op (.mk left ⟨1,4⟩) (.mk right ⟨7,10⟩)) ⟨1,10⟩
