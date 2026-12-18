@@ -1317,11 +1317,11 @@ private theorem sameFlatOp {op other : BinaryOp} (kind : Arithmetic op ∨ op = 
 
 /-- Both loops skip left branches without changing the input state.
 Follow these links up to the first actual check of the same operator. -/
-private theorem VisitPath.flatParent {actual i e}
+theorem VisitPath.flatParent {actual i e}
     (path : VisitPath rs c actual i b e w fuel) (skip : actual = false)
     {op : BinaryOp} {target : SExpr} (kind : Arithmetic op ∨ op = .and ∨ op = .or)
     (pos : ArithPrefix op target e) :
-    ∃ j l r sp hint n, ValuePath rs c (j+4) b (.mk (.binary op l r) sp) hint n ∧
+    ∃ j l r sp hint n, i = j+4 ∧ ValuePath rs c (j+4) b (.mk (.binary op l r) sp) hint n ∧
       ArithPrefix op target l := by
   induction path generalizing op target <;> try contradiction
   case typedPrefix =>
@@ -1343,7 +1343,7 @@ private theorem VisitPath.flatParent {actual i e}
       have eq := sameFlatOp kind same
       subst op
       cases actual with
-      | true => exact ⟨_,_,_,_,_,_,parent,pos⟩
+      | true => exact ⟨_,_,_,_,_,_,rfl,parent,pos⟩
       | false => exact ih rfl kind (.left pos)
 
 /-- A skipped arithmetic prefix has the same checker input as the
@@ -1352,8 +1352,9 @@ theorem VisitPath.arithmeticParent {actual i e}
     (path : VisitPath rs c actual i b e w fuel) (skip : actual = false)
     {op : BinaryOp} {target : SExpr} (kind : Arithmetic op) (pos : ArithPrefix op target e) :
     ∃ j l r sp hint n, ValuePath rs c (j+4) b (.mk (.binary op l r) sp) hint n ∧
-      ArithPrefix op target l :=
-  path.flatParent skip (.inl kind) pos
+      ArithPrefix op target l := by
+  obtain ⟨_,_,_,_,_,_,_,parent,inside⟩ := path.flatParent skip (.inl kind) pos
+  exact ⟨_,_,_,_,_,_,parent,inside⟩
 
 /-- A skipped and/or prefix belongs to the left subtree of a checked
 parent in the same context and with the same checker input. -/
@@ -1362,8 +1363,9 @@ theorem VisitPath.booleanParent {actual i e}
     {op : BinaryOp} {target : SExpr} (flat : op = .and ∨ op = .or)
     (pos : ArithPrefix op target e) :
     ∃ j l r sp hint n, ValuePath rs c (j+4) b (.mk (.binary op l r) sp) hint n ∧
-      ArithPrefix op target l :=
-  path.flatParent skip (.inr flat) pos
+      ArithPrefix op target l := by
+  obtain ⟨_,_,_,_,_,_,_,parent,inside⟩ := path.flatParent skip (.inr flat) pos
+  exact ⟨_,_,_,_,_,_,parent,inside⟩
 
 private theorem sameTypedOp {op other : BinaryOp} (kind : TypedOp op)
     (eq : (other == op) = true) : other = op := by
@@ -1372,10 +1374,10 @@ private theorem sameTypedOp {op other : BinaryOp} (kind : TypedOp op)
 /-- A skipped typed fold has no independent expression check. Its
 first actual ancestor has the same input state and expectation, and
 the same operator all the way down to the target. -/
-theorem VisitPath.typedParent {actual i e}
+theorem VisitPath.typedAncestor {actual i e}
     (path : VisitPath rs c actual i b e w fuel) (skip : actual = false)
     {op : BinaryOp} {target : SExpr} (kind : TypedOp op) (pos : ArithPrefix op target e) :
-    ∃ j l r sp n, ValuePath rs c (j+5) b (.mk (.binary op l r) sp) w n ∧
+    ∃ j l r sp n, i = j+5 ∧ ValuePath rs c (j+5) b (.mk (.binary op l r) sp) w n ∧
       ArithPrefix op target l := by
   induction path generalizing op target <;> try contradiction
   case typedPrefix actual _ _ _ _ other _ _ _ _ _ parent _ _ prev ih =>
@@ -1384,7 +1386,7 @@ theorem VisitPath.typedParent {actual i e}
       cases prev <;> simp [sameLeft,Expr.k] at same <;> exact sameTypedOp kind same
     subst op
     cases actual with
-    | true => exact ⟨_,_,_,_,_,parent,pos⟩
+    | true => exact ⟨_,_,_,_,_,rfl,parent,pos⟩
     | false => exact ih rfl kind (.left pos)
   case arithLeft _ arith _ _ left _ =>
     cases left with
@@ -1402,6 +1404,14 @@ theorem VisitPath.typedParent {actual i e}
       simp [sameLeft,Expr.k] at same
       cases sameTypedOp kind same
       cases kind <;> simp [Logical] at logical
+
+theorem VisitPath.typedParent {actual i e}
+    (path : VisitPath rs c actual i b e w fuel) (skip : actual = false)
+    {op : BinaryOp} {target : SExpr} (kind : TypedOp op) (pos : ArithPrefix op target e) :
+    ∃ j l r sp n, ValuePath rs c (j+5) b (.mk (.binary op l r) sp) w n ∧
+      ArithPrefix op target l := by
+  obtain ⟨_,_,_,_,_,_,parent,inside⟩ := path.typedAncestor skip kind pos
+  exact ⟨_,_,_,_,_,parent,inside⟩
 
 /-- A skipped arithmetic position comes from the accumulator at
 that precise subtree, with its own checker input and output states. -/

@@ -2079,6 +2079,73 @@ theorem FoldSite.arithmeticPrefix {t} (site : FoldSite rs c b z e)
     | leaf atomic => exact (atomic (by cases op <;> rfl)).elim
     | branch prev right => exact ih (site.left right) prev
 
+/-- The ancestor has the same checker depth as the skipped node.
+Recover its checked left prefix at that depth, not at translation fuel. -/
+theorem VisitPath.logicalSite {hint}
+    (path : VisitPath rs c false (d+4) b (.mk (.binary op l r) sp) hint n)
+    (kind : Logical op) (parents : ∀ {e t m}, ValuePath rs c (d+4) b e t m →
+      Anchored rs c (d+4) b e t) :
+    ∃ z, Spine op d (d+4) b (.mk (.binary op l r) sp) z ∧
+      FoldSite rs c b z (.mk (.binary op l r) sp) := by
+  have flat : op = .and ∨ op = .or := by
+    rcases kind with h | h | h
+    · exact .inl h
+    · exact .inr h
+    subst op
+    generalize eq : false = actual at path
+    cases path <;> try contradiction
+    case typedPrefix =>
+      rename_i prev _
+      cases prev <;> cases (by assumption : TypedOp .implies)
+    case arithLeft =>
+      rename_i left
+      cases left with
+      | leaf => simp at eq
+      | branch => cases (by assumption : Arithmetic .implies)
+    case logicLeft =>
+      rename_i left
+      cases left with
+      | leaf => simp at eq
+      | branch =>
+        have bad : BinaryOp.implies = .implies → d + 4 = d := by assumption
+        have := bad rfl
+        omega
+  obtain ⟨_,_,_,_,_,_,depth,parent,pos⟩ := path.flatParent rfl (.inr flat)
+    (ArithPrefix.here (by cases op <;> rfl))
+  cases depth
+  have root := parents parent
+  obtain ⟨_,_,body⟩ := root.bodyRun
+  obtain ⟨_,same,_,tree⟩ := logicRun kind body
+  cases same
+  cases tree with
+  | branch _ prev right =>
+    have ne : op ≠ .implies := by rcases flat with rfl | rfl <;> decide
+    obtain ⟨_,_,target,site⟩ := (root.foldLeft body right).logicalPrefix prev ne pos
+    cases target with
+    | leaf atomic => exact ((atomic.resolve_left ne) _ _ _ rfl).elim
+    | branch rule left last => exact ⟨_,.branch rule left last,site⟩
+
+theorem VisitPath.arithmeticSite {hint}
+    (path : VisitPath rs c false (d+4) b (.mk (.binary op l r) sp) hint n)
+    (kind : Arithmetic op) (parents : ∀ {e t m}, ValuePath rs c (d+4) b e t m →
+      Anchored rs c (d+4) b e t) :
+    ∃ t y z, ArithSpine op d t (d+4) b (.mk (.binary op l r) sp) y z ∧
+      FoldSite rs c b z (.mk (.binary op l r) sp) := by
+  obtain ⟨_,_,_,_,_,_,depth,parent,pos⟩ := path.flatParent rfl (.inl kind)
+    (ArithPrefix.here (by cases op <;> rfl))
+  cases depth
+  have root := parents parent
+  obtain ⟨_,_,body⟩ := root.bodyRun
+  obtain ⟨_,_,pair | ⟨_,_,same,tree⟩⟩ := arithmeticRun kind body
+  · exact (pair.1 pos.same).elim
+  cases same
+  cases tree with
+  | branch prev right =>
+    obtain ⟨_,_,_,target,site⟩ := (root.foldLeft body right).arithmeticPrefix prev pos
+    cases target with
+    | leaf atomic => exact (atomic (by cases op <;> rfl)).elim
+    | branch left last ty join => exact ⟨_,_,_,.branch left last ty join,site⟩
+
 end Flattened
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
