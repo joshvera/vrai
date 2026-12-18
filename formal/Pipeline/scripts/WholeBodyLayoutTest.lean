@@ -575,6 +575,36 @@ theorem assignedMapShadow {g : Graph} {model : String} {st : Check.St}
     (pat := .mk (.path p) sp) (dom := dom) (loc := pos) (bs := [.mk (.mk (.path p) sp) dom pos]) (.head _)
   exact nomatch shadow.symm.trans (visit.patternAbsent selected assigned site.cost (List.mem_of_getElem? mem) hit)
 
+open _root_.Surface NamedDispatch in
+/-- For a one-name choice, even a local layout or size failure cannot
+be a missing record. No premise about the selected pattern type. -/
+theorem choiceNameGap {c : BodyLimits.ScanCx} {s sp loc pos : Span}
+    {p : _root_.Surface.Path} {dom : _root_.Surface.Domain} {body : _root_.Surface.AnyBody} {g m}
+    (hc : Check.checkModel g m true = .ok c.st)
+    (slot : ActionSlot c (.mk (.any [.mk (.mk (.path p) sp) dom pos] body) s))
+    (gap : Requirements.BinderGap c [.mk (.mk (.path p) sp) dom pos] loc) : False := by
+  obtain ⟨history⟩ := BodyHistory.checkedHistory hc
+  apply (BinderPath.actionPatterns slot).patternOnly (BodyHistory.Index.recorded history) gap
+  intro pat domain atSite t depth hit _ _ why
+  cases List.mem_singleton.mp hit
+  cases why with
+  | child fs _ _ => cases fs
+
+open _root_.Surface in
+/-- The first constructor has no fields. The second reaches a range
+through the option payload, with two units left for its lower bound. -/
+theorem optionLowerKey {c : BodyLimits.ScanCx} {sp : Span} {lo hi : String} {g m}
+    (hc : Check.checkModel g m true = .ok c.st)
+    (read : c.patTyRec c.unit sp = some (.option (.range lo hi)))
+    (missing : c.st.boundExprs.get? lo = none) : False := by
+  obtain ⟨history⟩ := BodyHistory.checkedHistory hc
+  have inv := BodyHistory.Index.recorded history
+  apply Sizing.retained (c := c) inv.types 9 .typeDom _ (recordedPattern inv read)
+    (key := lo) (fuel := 2) _ missing
+  have absent : lo ∉ c.st.boundExprs := by simpa using missing
+  simp [Sizing.ofType, BodyLimits.ctors, Sizing.fold, Sizing.product, Sizing.next,
+    Sizing.interval, Sizing.bound, Sizing.count, absent, BodyLimits.cap, maxTyVals]
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -710,6 +740,8 @@ theorem assignedMapShadow {g : Graph} {model : String} {st : Check.St}
     ``NamedDispatch.PatternSite.quantifier, ``NamedDispatch.PatternSite.map,
     ``NamedDispatch.PatternSite.absent, ``NamedDispatch.PatternSite.read,
     ``NamedDispatch.constantCollectionRead, ``assignedSecondPattern, ``assignedMapShadow,
+    ``recordedPattern, ``Sizing.constructors, ``Sizing.retained,
+    ``NamedDispatch.BinderPath.Recorded.patternOnly, ``choiceNameGap, ``optionLowerKey,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,

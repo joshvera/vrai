@@ -153,6 +153,8 @@ structure State (n : Extent) (s : St) : Prop where
   entries : Entries s
   tyAt : Good n s.tyAt
   monoTy : Good n s.monoTy
+  patTy : Good n s.patTy
+  monoPat : Good n s.monoPat
 
 instance : Bound St := ⟨State, by
   intro n m a h p
