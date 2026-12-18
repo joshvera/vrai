@@ -369,9 +369,18 @@ up this path without assuming a failed scan. Two nested calls need six
 levels and ten fuel units in the control. One less of either reports
 the inner tail in its own scope.
 
+[controlFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyActionControl.lean)
+extends the path through action blocks, both branches of a conditional,
+the domain and value block of a random draw, and each choice arm.
+The scanner visits both branches regardless of the condition. In the
+conditional control, two, three and four fuel units fail respectively
+at the test, the positive branch and the alternative's first arm.
+Five cover all three. An empty choice still needs one unit after its
+binders, even when there is no child to visit.
+
 `OpenVisit` keeps the failed leaf of each such path with its original
-diagnostic. The remaining leaves are nonterminal values, non-call
-action forms and the first failing statement of a nested block.
+diagnostic. The remaining leaves are nonterminal values, action matches,
+choice inputs and the first failing statement of a nested block.
 At the selected root there is also a
 possible `DispatchGap` at the recorded path or method span. This case
 requires a conflict-free final lookup that disagrees with the checker's

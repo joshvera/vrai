@@ -263,6 +263,35 @@ theorem nestedCallLimit {caller outer inner : BodyLimits.ScanCx}
     | throw <| IO.userError "two inlined calls should fit at depth six and fuel ten"
   IO.println "Checked nested action owners at the depth and fuel boundaries"
 
+/-- A limit in the second arm alone rules out coverage. The proof
+needs no hypothesis about the first arm or the conditional test. -/
+theorem secondArmLimit {c : BodyLimits.ScanCx} {d : Nat} {test first : Expr}
+    {yes : Block} {s t u : Span} :
+    ChildLimit (d+3) (.job c 4 (.action (.mk (.if_ test yes
+      (some (.mk (.any [] (.arms [first,.mk (.any [] (.arms [])) u])) t))) s))) c u .bodyFuel :=
+  ⟨_,_,.down (.control .no) (.down (.control (.arm (.tail _ (.head _)))) .here),
+    .emptyChoice (.spent (Nat.le_refl 0))⟩
+
+#eval show IO Unit from do
+  let test := Expr.mk (.bool true) ⟨4,8⟩
+  let yes := Block.mk [] (.mk (.bool true) ⟨11,15⟩) ⟨10,16⟩
+  let first := Expr.mk (.bool false) ⟨27,32⟩
+  let no := Expr.mk (.any [] (.arms [first])) ⟨22,33⟩
+  let run := fun n x => visit 10 emptyContext n (.action x)
+  let branch := Expr.mk (.if_ test yes (some no)) ⟨1,33⟩
+  for (n,lo) in [(2,4),(3,11),(4,27)] do
+    let .error ⟨.limit .bodyFuel,_,_,s,_⟩ := run n branch
+      | throw <| IO.userError s!"unexpected conditional result at fuel {n}"
+    unless s.lo == lo do throw <| IO.userError s!"wrong failing branch at fuel {n}"
+  let .ok () := run 5 branch
+    | throw <| IO.userError "guard and both branches should fit at five"
+  let draw := Expr.mk (.random ⟨"x",34,35⟩ (.mk (.set [first]) ⟨26,33⟩) yes) ⟨10,35⟩
+  let .error ⟨.limit .bodyFuel,_,_,⟨27,32⟩,_⟩ := run 4 draw
+    | throw <| IO.userError "random domain should fail before the outcome"
+  let .ok () := run 5 draw
+    | throw <| IO.userError "random outcome should fit after the domain"
+  IO.println "Checked conditional tests, both branches, choice arms and random domains"
+
 /-- Predicate lets must record their RHS even if the scan later fails. -/
 theorem predicateRhs {g : Graph} {model : String} {st : Check.St}
     {rs : BodyLimits.RequestRoots st} {r : BodyLimits.Root} {i : Nat}
@@ -298,6 +327,8 @@ end Bindings
     ``InlineRest.child, ``InlineChild.passes, ``DispatchRest.child, ``DispatchChild.passes, ``DispatchChild.state,
     ``depthZero, ``blockZero, ``blockSucc, ``ChildEdge.passes, ``ChildEdge.state,
     ``ChildFault.rejects, ``ChildPath.passes, ``ChildLimit.rejects, ``childFailure,
+    ``BodyLimits.Failure.choiceRun, ``ControlChild.passes, ``EmptyChoice.rejects,
+    ``controlFailure, ``secondArmLimit,
     ``GuardRest.follow, ``nestedCallLimit,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
   for name in names do

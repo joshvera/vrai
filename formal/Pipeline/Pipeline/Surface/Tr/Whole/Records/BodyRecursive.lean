@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyVisitCore
+import Pipeline.Surface.Tr.Whole.Records.BodyActionControl
 
 /-! F0019, #440. Follow the failing job across action calls, argument
 conversions and block tails. Separate evidence for rejection from the
@@ -17,6 +17,8 @@ a call changes the recording owner but preserves the checked state. -/
 inductive ChildEdge : Nat → Child → Nat → Child → Prop where
   | call (edge : DispatchChild c n e child) :
       ChildEdge (d+1) (.job c (n+1) (.action e)) d child
+  | control (edge : ControlChild c n e child) :
+      ChildEdge (d+1) (.job c (n+1) (.action e)) d child
   | returned {e : Expr} (plain : directValue e.k = true) :
       ChildEdge (d+1) (.job c (n+1) (.action e)) d (.job c n (.value e))
   | tail : ChildEdge (d+1) (.job c (n+1) (.block step (.mk xs e s))) d
@@ -29,6 +31,7 @@ inductive ChildFault : Nat → Child → Cx → Span → BodyLimits.Tag → Prop
   | depth : ChildFault 0 (.job c n j) c (jobSpan j) .bodyFuel
   | block : ChildFault (d+1) (.job c 0 (.block step (.mk xs e s))) c s .bodyFuel
   | action : ChildFault (d+1) (.job c 0 (.action e)) c e.sp .bodyFuel
+  | emptyChoice (why : EmptyChoice n e) : ChildFault (d+1) (.job c (n+1) (.action e)) c e.sp .bodyFuel
   | dispatch {c : ScanCx} (why : DispatchIssue c n e s t) :
       ChildFault (d+1) (.job c (n+1) (.action e)) c s t
   | value {c : ScanCx} (why : ValueLimit c n e t) : ChildFault (d+1) (.job c n (.value e)) c e.sp t
@@ -50,7 +53,7 @@ another call, a block tail, or an unchecked argument destination. -/
 inductive Frontier (err : Problem) : Nat → Child → Prop where
   | value {cx : ScanCx} (more : ValueRest cx fuel x) :
       Frontier err (i+1) (.job cx fuel (.value x))
-  | action {x : Expr} (other : directValue x.k = false) (plain : ¬ IsCall x) :
+  | action (more : ControlRest i cx fuel err x) :
       Frontier err (i+1) (.job cx (fuel+1) (.action x))
   | statement (prior : Cleared i cx (fuel+1) mode before)
       (stop : Stops i cx (fuel+1 - (before.map (stmtCost mode)).sum) mode x err) :
@@ -92,6 +95,7 @@ theorem ChildEdge.passes (edge : ChildEdge d child k next) (ok : child.run d = .
     next.run k = .ok () := by
   cases edge with
   | call edge => exact edge.passes ok
+  | control edge => exact edge.passes ok
   | returned plain =>
     simp only [Child.run,BodyLimits.Failure.direct plain] at ok
     exact ok
@@ -107,6 +111,7 @@ theorem ChildEdge.passes (edge : ChildEdge d child k next) (ok : child.run d = .
 theorem ChildEdge.state (edge : ChildEdge d child k next) : next.state = child.state := by
   cases edge with
   | call edge => exact edge.state
+  | control edge => cases edge <;> rfl
   | _ => rfl
 
 theorem ChildFault.rejects (why : ChildFault d child a s tag) : child.run d ≠ .ok () := by
@@ -119,6 +124,7 @@ theorem ChildFault.rejects (why : ChildFault d child a s tag) : child.run d ≠ 
   | action =>
     simp only [Child.run] at ok
     exact nomatch (ok.symm.trans BodyLimits.Failure.actionZero.choose_spec)
+  | emptyChoice why => exact why.rejects ok
   | dispatch why => exact why.rejects ok
   | value why => exact why.rejects ok
   | conversion nested raw read why =>
@@ -229,7 +235,11 @@ private theorem nextDepth {st rs} (hc : Check.checkModel g m true = .ok st)
           · exact localFault loc eq (.dispatch why)
           obtain ⟨_,edge,fail⟩ := more.child form
           exact .up (.call edge) (go _ edge.state fail)
-        exact .inr ⟨_,_,.here,.action plain call,bad⟩
+        rcases controlFailure plain call bad with ⟨loc,eq,why⟩ | ⟨_,edge,fail⟩ | more
+        · exact localFault loc eq (.emptyChoice why)
+        · have control := ChildEdge.control (d := d) edge
+          exact .up control (go _ control.state fail)
+        exact .inr ⟨_,_,.here,.action more,bad⟩
   | block b blk =>
     obtain ⟨ys,y,sp⟩ := blk
     cases n with

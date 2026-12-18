@@ -1800,6 +1800,34 @@ theorem inlineAction {key f u ps t pos recv args}
     Bool.false_eq_true,↓reduceIte,Bool.true_and]
   cases recv <;> rfl
 
+/-- A choice visits its domains in order, then each arm or the block
+with one further unit spent. The empty arm list still pays that unit. -/
+def choiceInputs (d : Nat) (c : ScanCx) (n : Nat) (bs : List Binder) : Result := do
+  for (b,i) in bs.zipIdx do
+    let .mk pat dom _ := b
+    if (simple pat).isSome then
+      if let .in_ x := dom then
+        if let some (keys,vals) := mapsArgs x then
+          mapPicks d c (n-i-1) keys vals
+          continue
+    let _ ← domains (value (walk d)) c (n-i) .set [b]
+
+def choiceBody (d : Nat) (c : ScanCx) (n : Nat) (s : Span) : AnyBody → Result
+  | .arms [] => budget c s n "any"
+  | .arms xs => do for x in xs do visit d c (n-1) (.action x)
+  | .block b => visit d c (n-1) (.block true b)
+
+theorem choiceRun {bs body s} :
+    visit (d+1) c (n+1) (.action (.mk (.any bs body) s)) = (do
+      choiceInputs d c n bs
+      choiceBody d c (n-bs.length) s body) := by
+  have paid : budget c s (n+1) "action" = .ok () := rfl
+  simp only [visit,walk,action,Expr.k,Expr.sp,paid,Nat.add_sub_cancel,choiceInputs,mapPicks,
+    bind_assoc,pure_bind]
+  cases body with
+  | block => rfl
+  | arms xs => cases xs <;> rfl
+
 end Failure
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits
