@@ -103,4 +103,58 @@ theorem fairnessPath {n ty d p loc} (h : ModelInputs u sp s j)
       (fun e good => ih unit e good _)
   contradiction
 
+open BodyHistory.Pass in
+private theorem formulaEffects (n : Nat) : Pass.Formula n := by
+  induction n with
+  | zero => constructor <;> intros <;> first
+      | (rw [Check.fairnessInAt.eq_def]; dsimp only; checker_effect)
+      | (rw [Check.temporalAt.eq_def]; dsimp only; checker_effect)
+      | (rw [Check.fairAt.eq_def]; dsimp only; checker_effect)
+  | succ n ih =>
+    constructor
+    · intros; rw [Check.fairnessInAt.eq_def]; dsimp only; checker_effect
+    · intros; rw [Check.temporalAt.eq_def]; dsimp only; checker_effect
+    · intros; rw [Check.fairAt.eq_def]; dsimp only; checker_effect
+
+def FairnessStep (u : Nat) (sp : Span) (n : Nat) : Prop :=
+  ∀ ⦃j e ty d s t⦄, Good ((ordinaryName u sp).home j) e →
+    (Check.fairnessInAt n e ty d).run s = .ok ((),t) →
+    t.callableOrder.Nodup → ModelInputs u sp s j → ModelInputs u sp t j
+
+private def fairnessItems (n : Nat) (items : List SExpr) (ty : Check.Ty) (d : Nat) : M PUnit :=
+  forIn items PUnit.unit fun e _ => do
+    Check.fairnessInAt n e ty d
+    pure (.yield PUnit.unit)
+
+private theorem fairnessLoop {n ty d items} (ih : FairnessStep u sp n)
+    (src : Good ((ordinaryName u sp).home j) items)
+    (run : (fairnessItems n items ty d).run s = .ok (PUnit.unit,t))
+    (nd : t.callableOrder.Nodup) (h : ModelInputs u sp s j) : ModelInputs u sp t j := by
+  unfold fairnessItems at run
+  induction items generalizing s with
+  | nil => rw [List.forIn_nil] at run; cases run; exact h
+  | cons e es next =>
+    rw [List.forIn_cons] at run
+    obtain ⟨v,a,first,rest⟩ := bindRun run
+    obtain ⟨⟨⟩,b,check,done⟩ := bindRun first
+    cases done
+    have order : Pass.Safe (fairnessItems n es ty d) := by
+      have step := formulaEffects n
+      unfold fairnessItems
+      checker_effect
+    have before := (order.run (b := true) rest).order.sublist.nodup nd
+    exact next (fun x m => src x (.tail _ m)) rest (ih (src e (.head _)) check before h)
+
+theorem fairnessSequence {n ty d items loc} (ih : FairnessStep u sp n)
+    (src : Good ((ordinaryName u sp).home j) (Expr.mk (.seq items) loc))
+    (run : (Check.fairnessInAt (n+1) (.mk (.seq items) loc) ty d).run s = .ok ((),t))
+    (nd : t.callableOrder.Nodup) (h : ModelInputs u sp s j) : ModelInputs u sp t j := by
+  rw [Check.fairnessInAt.eq_def] at run
+  dsimp only at run
+  split at run
+  · contradiction
+  obtain ⟨⟨⟩,_,loop,last⟩ := bindRun run
+  cases last
+  exact fairnessLoop (ty := ty) (d := d) ih (Good.takeExprKind_seq src.ofExpr) loop nd h
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

@@ -2293,6 +2293,14 @@ formula registry through this write. The path case recurses on the
 registered tail with one less fuel and increased formula depth.
 The control observes the ordinary slot after returning to the caller.
 
+## Checkpoint 176
+
+The fairness list induction follows the successful calls in order.
+For each intermediate state, the remaining calls extend the checker
+registration log. Its final uniqueness therefore suffices at each
+earlier item. The control covers a two-item sequence with no premise
+about the intermediate table or the scopes at the second check.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

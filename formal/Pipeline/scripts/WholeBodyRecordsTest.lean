@@ -1201,6 +1201,17 @@ example {u j sp n ty d p loc} {s t : Check.St} (h : ModelInputs u sp s j)
     t.resAt.get? (u,sp.lo,sp.hi) = none :=
   (fairnessPath h src run ih).initial.protectedSite
 
+-- The second item can use a registration from the first. Only the
+-- final order is assumed distinct.
+open BodyHistory.Slots in
+example {u j sp n ty d a b loc} {s t : Check.St}
+    (ih : FairnessStep u sp n) (h : ModelInputs u sp s j)
+    (src : Good ((ordinaryName u sp).home j) (_root_.Surface.Expr.mk (.seq [a,b]) loc))
+    (run : (Check.fairnessInAt (n+1) (.mk (.seq [a,b]) loc) ty d).run s = .ok ((),t))
+    (nd : t.callableOrder.Nodup) :
+    t.resAt.get? (u,sp.lo,sp.hi) = none :=
+  (fairnessSequence ih src run nd h).initial.protectedSite
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2973,6 +2984,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``formulaFunction, ``formulaAction,
     ``ModelInputs.switch, ``ModelInputs.inUnit, ``ModelInputs.formula,
     ``ModelInputs.note, ``fairnessPath,
+    ``fairnessSequence,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
