@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 268
+# F0019 expression induction, #440 checkpoint 269
 
 ## Accepted interface change, derived field arity
 
@@ -335,6 +335,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 269, ordinary getter inlining
+
+`GetterInline.ordinary` proves the actual `inlineFn (n+2)` equation
+from a translated block at `n` and the return scan. It clears the
+foreign-method guard using the result layout, checks both stacks,
+and uses the exact receiver to choose the environment. It assumes
+neither that an inactive call cannot recurse inside its body nor
+that its first translation always succeeds. Records can use this
+theorem with the marked or unmarked caller. 15 obligations remain.
 
 ### Checkpoint 268, getter return conversion
 
