@@ -4786,7 +4786,8 @@ example {Φ : TypedTLA.FnTyEnv} {σ : TypedTLA.Ty} {F : TypedTLA.TyEnv → Type}
     (lay : Front.lay c.st Front.layDepth v.ty = some σ)
     (single : ∀ ps a, p ≠ Pattern.mk (.or ps) a)
     (first : matchPat .testing (k+1) c p v.ty σ (fun _ => varAt c.matchVar σ) = .ok r)
-    (test : r.isTrue = false) (scan : BodyLimits.pattern c false k v.ty q = .ok ()) :
+    (test : r.isTrue = false) (typed : v.ty = .bool)
+    (last : ∀ ps a, q ≠ Pattern.mk (.or ps) a) :
     Matched (Γ.extend c.matchVar σ) c k q v.ty (fun _ => varAt (Φ := Φ) c.matchVar σ) := by
   have initial := QueueAt.start (c := c) (t := v.ty)
     (input := fun _ => varAt (Φ := Φ) c.matchVar σ) (n := k+3)
@@ -4794,7 +4795,12 @@ example {Φ : TypedTLA.FnTyEnv} {σ : TypedTLA.Ty} {F : TypedTLA.TyEnv → Type}
   have expanded : QueueAt c v.ty (fun _ => varAt (Φ := Φ) c.matchVar σ) (k+3)
       (.mk (.mk (.or [p,q]) s) body pos :: rest) (k+2)
       (.mk p body pos :: .mk q body pos :: rest) := .expand initial
-  exact stepQueuePlan selected reached expr lay (.next expanded single first test) scan
+  have later := QueueAt.next expanded single first test
+  obtain ⟨a,same,plan⟩ := stepOrderedScan selected reached expr (by
+    intro cs known
+    rw [typed] at known
+    contradiction)
+  exact stepQueuePlan selected reached expr lay later (later.patternPassed same same last plan)
 
 -- Expansion and the first test leave a queue with one unit.
 -- The second pattern itself has zero fuel, so its span gets the limit.
@@ -4941,6 +4947,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``scanFlatNames, ``scannedValueDispatch,
     ``QueueAt.reaches, ``QueueLimit.issue,
     ``QueueAt.patternPassed,
+    ``stepOrderedScan,
     ``scannedValueQueue, ``orderedPlan, ``scannedOrderedStepMatch,
     ``scannedStepMatch,
     ``scannedValueMatch,

@@ -3445,6 +3445,10 @@ pattern issue, including its location and kind, at the original plan.
 The control passes a nullary constructor before testing a binder in
 the value translator's deeper scope.
 
+## Checkpoint 349
+
+`stepOrderedScan` recovers the ordered suffix from a selected action. Only flat variants require evidence of a first refusal at the actual payload layout. The checked arms and the successful replay plan rule out exhaustion. The later Boolean alternative control now obtains its own pattern scan.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

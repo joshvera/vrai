@@ -243,6 +243,38 @@ private theorem notVariant {msg : String} (miss : c.ctorInfo t = .error msg) :
     contradiction
   · rfl
 
+/-- Only a flat variant needs evidence of a refused probe. The checked
+arm run and successful scanner together rule out probe exhaustion. -/
+theorem stepOrderedScan {v : V}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e xs) s) z (n+2) Γ c alg out)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (retry : ∀ {cs}, c.ctorInfo v.ty = .ok cs → flatNames c v.ty xs = true →
+      ∃ pts msg, c.payloadTys v.ty = .ok pts ∧
+        FirstRefusal (Γ.extend c.matchVar (Front.sumTy pts)) c alg out n xs pts cs msg) :
+    ∃ a : ScanCx, a.toCx = scanCx c ∧
+      (ArmPlan.ordered a e.sp v.ty n xs).run 999 a true v.ty = .ok () := by
+  obtain ⟨a,same,_,plan⟩ := stepMatchScan selected here.site (stepScrutineeRead selected here expr)
+  refine ⟨a,same,?_⟩
+  cases names : c.ctorInfo v.ty with
+  | error _ => rwa [orderedPlan same (scannedReplay plan) (.inl (notVariant names))] at plan
+  | ok cs =>
+    cases flat : flatNames c v.ty xs with
+    | false => rwa [orderedPlan same (scannedReplay plan) (.inr flat)] at plan
+    | true =>
+      obtain ⟨pts,msg,_,failed⟩ := retry names flat
+      have known : a.toCx.ctorInfo v.ty = .ok cs := by rw [same]; exact names
+      have direct : flatNames a.toCx v.ty xs = true := by rw [scanFlatNames same,flat]
+      refine failed.scan same ?_ known direct plan
+      rintro rfl
+      obtain ⟨_,_,checked,runs⟩ := stepMatch selected here
+      rw [expr] at checked
+      cases checked
+      obtain ⟨loc,spent⟩ := failed.spent runs
+      have stop : StepSpent a n xs cs d v.ty rs.state u loc := by rw [same]; exact spent
+      exact (stop.issue known direct (scannedReplay plan)).rejects plan
+
 /-- The selected statement tail supplies the scrutinee and every
 visited action scan. A spent probe or ordered queue would contradict
 that same run, even if an earlier action has already translated. -/
