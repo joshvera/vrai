@@ -1459,6 +1459,332 @@ theorem derived (ok : Passive pol) : Walks pol k Check.declareDerived := by
 
 end
 
+section
+open BodyHistory.Pass (Tables Env)
+
+/-- An actual owner read during registration, with the following table evolution. -/
+private def PriorOwner (s : St) (slot : Pass.Slot) : Prop :=
+  ∀ name, slot.2.1 = some name → Pass.formulaClass slot.2.2.2 = none →
+    ∃ (a t : St) (x : Check.Ty), a.cur = slot.1 ∧ (Check.namedType name).run a = .ok (x,t) ∧ Tables t s
+
+private structure Registered (s t : St) (slots : List Pass.Slot) : Prop where
+  env : Env s t
+  cur : t.cur = s.cur
+  tables : Tables s t
+  prior : ∀ h ∈ slots, PriorOwner t h
+
+private theorem priorLater {h : Pass.Slot} (read : PriorOwner b h) (later : Tables b z) :
+    PriorOwner z h := by
+  intro name eq cls
+  obtain ⟨a,t,x,u,run,post⟩ := read name eq cls
+  exact ⟨a,t,x,u,run,post.trans later⟩
+
+private theorem registrationLoop {α : Type} {xs : List α}
+    {step : α → PUnit → M (ForInStep PUnit)} (rows : St → α → List Pass.Slot)
+    (fixed : ∀ {s t}, Env s t → t.cur = s.cur → ∀ x, rows t x = rows s x)
+    (run : (forIn xs PUnit.unit step).run b = .ok (PUnit.unit,z))
+    (one : ∀ x s t r, (step x PUnit.unit).run s = .ok (r,t) →
+      r = .yield PUnit.unit ∧ Registered s t (rows s x)) :
+    Registered b z (xs.flatMap (rows b)) := by
+  induction xs generalizing b with
+  | nil =>
+    rw [List.forIn_nil] at run
+    cases run
+    exact ⟨.refl _,rfl,.refl _,by simp⟩
+  | cons x xs ih =>
+    rw [List.forIn_cons] at run
+    obtain ⟨r,m,a,rest⟩ := bindRun run
+    obtain ⟨rfl,head⟩ := one x b m r a
+    have tail := ih rest
+    rw [funext (fixed head.env head.cur)] at tail
+    refine ⟨head.env.trans tail.env,tail.cur.trans head.cur,head.tables.trans tail.tables,?_⟩
+    intro slot mem
+    rw [List.flatMap_cons] at mem
+    exact (List.mem_append.mp mem).elim
+      (fun pos => priorLater (head.prior _ pos) tail.tables) (tail.prior _)
+
+private theorem prepStep {f : M Bool} (safe : Pass.Safe f) (s : St) :
+    Lexical.Keeps (fun t => Env s t ∧ t.cur = s.cur ∧ Tables s t) f := by
+  intro t pre v y run
+  have h := safe.progress (b := true) run
+  exact ⟨pre.1.trans h.toEffect.env,h.cur.trans pre.2.1,pre.2.2.trans (h.tables rfl)⟩
+
+private theorem pick {α : Type} {p : Prop} [Decidable p] {left right : M α} {r}
+    (run : (if p then left else right).run b = .ok (r,z)) :
+    (p ∧ left.run b = .ok (r,z)) ∨ (¬p ∧ right.run b = .ok (r,z)) := by
+  split at run <;> simp_all
+
+/- The checker continuation after choosing the key. The registration proof
+uses definitional equality with the successful checker loop below. -/
+open Check (err namedType withSelfTy ty structFields) in
+private def commitHeader (u : Nat) (owner : Option Ident) (f : FnItem) (k : String)
+    (formula : Option Bool) : M (ForInStep PUnit) := do
+  modify fun s => { s with fnDefs := s.fnDefs.insert k (f,u) }
+  if let some fair := formula then
+    if f.kind == .action || f.selfParam.isSome || !f.params.isEmpty then
+      err f.name.span s!"{f.name.text} returns a formula, so it is a `fn` without parameters"
+    let cur := (← get).cur
+    modify fun s => { s with callables := s.callables.insert k (.formula f fair cur) }
+    return .yield ()
+  let ownerTy ← owner.mapM namedType
+  let mut params : List Check.Ty := []
+  if let some sp := f.selfParam then
+    let some o := ownerTy | err sp.span "`self` is a parameter of a method, in an `impl`"
+    params := [o]
+  for p in f.params do
+    let .mk _ pt _ := p
+    params := params ++ [← withSelfTy ownerTy (ty pt)]
+  let ret ← withSelfTy ownerTy (ty f.ret)
+  match f.kind with
+  | .fn => modify fun s => { s with callables := s.callables.insert k (.fn params ret) }
+  | .action =>
+    let state := match ret with | .tuple [a, _] => a | t => t
+    let read := f.selfParam.any (·.mode == .borrow)
+    if !read && !(← get).plainReturns.contains k && (← structFields state).isNone then
+      err f.ret.sp s!"action {f.name.text} must return a state, a struct, or a state and a result: `-> (S, T)`"
+    modify fun s => { s with callables := s.callables.insert k (.action params ret) }
+  return .yield ()
+
+private theorem regStep {s t : St} {u o i f k formula r}
+    (eq : Pass.formulaClass f = formula)
+    (run : (commitHeader u o f k formula).run s = .ok (r,t)) :
+    r = .yield PUnit.unit ∧ Registered s t [(s.cur,o,i,f)] := by
+  unfold commitHeader at run
+  obtain ⟨⟨⟩,m,put,work⟩ := bindRun run
+  have em : Env s m := by cases put; exact ⟨rfl,rfl,rfl⟩
+  have tm : Tables s m := by cases put; exact .same rfl rfl rfl rfl rfl rfl rfl
+  have cm : m.cur = s.cur := by cases put; rfl
+  clear run put
+  cases formula with
+  | some =>
+    rcases pick work with ⟨_,bad⟩ | ⟨_,good⟩
+    · contradiction
+    cases good
+    refine ⟨rfl,em.trans ⟨rfl,rfl,rfl⟩,cm,tm.trans (.same rfl rfl rfl rfl rfl rfl rfl),?_⟩
+    intro h mem
+    cases List.mem_singleton.mp mem
+    intro name yes cls
+    change Pass.formulaClass f = none at cls
+    rw [cls] at eq
+    contradiction
+  | none =>
+    obtain ⟨owner,x,own,rest⟩ := bindRun work
+    have eff : Pass.Progress true m x := by
+      refine Pass.Safe.progress ?_ own
+      checker_effect
+    have read : PriorOwner x (s.cur,o,i,f) := by
+      intro name named _
+      change o = some name at named
+      subst o
+      rw [Option.mapM_some,← bind_pure_comp] at own
+      obtain ⟨ty,_,run,done⟩ := bindRun own
+      cases done
+      exact ⟨m,x,ty,cm,run,.refl _⟩
+    suffices r = .yield PUnit.unit ∧ Env x t ∧ t.cur = x.cur ∧ Tables x t by
+      obtain ⟨out,env,cur,tables⟩ := this
+      refine ⟨out,em.trans (eff.toEffect.env.trans env),cur.trans (eff.cur.trans cm),
+        tm.trans ((eff.tables rfl).trans tables),?_⟩
+      intro h mem
+      cases List.mem_singleton.mp mem
+      exact priorLater read tables
+    clear own work
+    have types : ∀ o pt, Pass.Safe (Check.withSelfTy o (Check.ty pt)) := by
+      intros; checker_effect
+    cases self : f.selfParam <;> simp only [self] at rest
+    case' some sp =>
+      cases owner
+      case none => contradiction
+    all_goals
+      obtain ⟨ps,y,par,ret⟩ := bindRun rest
+      have hp : Pass.Progress true x y := by
+        first | exact (Pass.params (xs := f.params) (init := []) (types _) par).1
+              | exact (Pass.params (xs := f.params) (init := [_]) (types _) par).1
+      obtain ⟨rt,w,rtRun,write⟩ := bindRun ret
+      have pre := hp.trans ((types _ _).progress rtRun)
+      cases kind : f.kind <;> simp only [kind] at write
+      case fn =>
+        cases write
+        exact ⟨rfl,pre.toEffect.env.trans ⟨rfl,rfl,rfl⟩,pre.cur,
+          (pre.tables rfl).trans (.same rfl rfl rfl rfl rfl rfl rfl)⟩
+      case action =>
+        rw [StateT.run_bind,StateT.run_get,pure_bind] at write
+        obtain ⟨fields,last,query,check⟩ := bindRun write
+        rcases pick check with ⟨_,bad⟩ | ⟨_,done⟩
+        · contradiction
+        cases done
+        have final := pre.trans ((Pass.Safe.structFields _).progress query)
+        exact ⟨rfl,final.toEffect.env.trans ⟨rfl,rfl,rfl⟩,final.cur,
+          (final.tables rfl).trans (.same rfl rfl rfl rfl rfl rfl rfl)⟩
+
+set_option maxHeartbeats 1600000 in
+private theorem registered (run : Check.declareCallables.run b = .ok ((),z)) :
+    Registered b z (Pass.slots b (List.range b.units.size)) := by
+  unfold Check.declareCallables at run
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+  obtain ⟨⟨⟩,_,loop,last⟩ := bindRun run
+  cases last
+  refine registrationLoop (fun s u => (Pass.items s u).map (u,·))
+    (fun env _ u => by rw [env.itemsEq]) loop ?_
+  intro u a t r ok
+  clear loop run
+  obtain ⟨⟨⟩,_,inside,done⟩ := bindRun ok
+  cases done
+  obtain ⟨c,body,rfl⟩ := Pass.inUnitEffect inside
+  obtain ⟨file,x,unit,rest⟩ := bindRun body
+  obtain ⟨returns,y,prep,checking⟩ := bindRun rest
+  cases unit
+  clear ok inside body rest
+  let start := {a with cur := u}
+  have before : Env start y ∧ y.cur = start.cur ∧ Tables start y := by
+    refine (show Lexical.Keeps (fun t => Env start t ∧ t.cur = start.cur ∧ Tables start t) _
+      from ?_) (s := start) ⟨.refl _,rfl,.refl _⟩ prep
+    apply Lexical.loop
+    intro item acc
+    cases item <;> dsimp only <;> try exact Lexical.ret
+    case trait =>
+      split
+      · apply Lexical.seq
+        · apply Lexical.loop; intros; exact Lexical.ret
+        · intros; exact Lexical.ret
+      · exact Lexical.ret
+    case impl i =>
+      apply Lexical.seq (prepStep (Pass.Safe.builtinHead _) _)
+      intro builtin
+      split
+      · intro s pre v t run
+        cases run
+        exact ⟨pre.1.trans ⟨rfl,rfl,rfl⟩,pre.2.1,pre.2.2.trans (.same rfl rfl rfl rfl rfl rfl rfl)⟩
+      · apply Lexical.seq (prepStep (Pass.Safe.monoImpl _) _)
+        intro mono
+        split
+        · intro s pre v t run
+          obtain ⟨_,_,read,put⟩ := bindRun run
+          cases read; cases put
+          exact ⟨pre.1.trans ⟨rfl,rfl,rfl⟩,pre.2.1,pre.2.2.trans (.same rfl rfl rfl rfl rfl rfl rfl)⟩
+        · exact Lexical.ret
+  rw [StateT.run_bind,Pass.itemsRun,okBind] at checking
+  obtain ⟨⟨⟩,_,steps,last⟩ := bindRun checking
+  cases last
+  have stage : Registered y c ((Pass.items y y.cur).flatMap (fun h => [(y.cur,h)])) := by
+    refine registrationLoop (fun s h => [(s.cur,h)]) (fun _ cur _ => by rw [cur]) steps ?_
+    rintro ⟨o,i,f⟩ a b r each
+    clear checking prep steps
+    clear before start
+    rcases pick each with ⟨_,chosen⟩ | ⟨_,bad⟩
+    case inr => contradiction
+    obtain ⟨_,_,query,rest⟩ := bindRun chosen
+    rw [Pass.keyRun a (o,i,f)] at query
+    cases query
+    obtain ⟨_,_,read,check⟩ := bindRun rest
+    cases read
+    rcases pick check with ⟨_,bad⟩ | ⟨_,record⟩
+    · contradiction
+    clear each rest chosen check
+    let form : Option Bool := match f.ret with
+      | .mk (.path p []) _ => match p.segments with
+        | [n] => if n.text == "Temporal" then some false else if n.text == "Fairness" then some true else none
+        | _ => none
+      | _ => none
+    dsimp only at record
+    split at record
+    · split at record
+      · split at record
+        · exact regStep (formula := form) rfl record
+        · obtain ⟨⟨⟩,m,plain,work⟩ := bindRun record
+          have env : Env a m := by cases plain; exact ⟨rfl,rfl,rfl⟩
+          have keep : Tables a m := by cases plain; exact .same rfl rfl rfl rfl rfl rfl rfl
+          have cur : m.cur = a.cur := by cases plain; rfl
+          rw [← cur]
+          suffices r = .yield PUnit.unit ∧ Registered m b _ by
+            exact ⟨this.1,env.trans this.2.env,this.2.cur.trans cur,
+              keep.trans this.2.tables,this.2.prior⟩
+          exact regStep (formula := form) rfl work
+      · exact regStep (formula := form) rfl record
+    · exact regStep (formula := form) rfl record
+  have env := before.1.trans stage.env
+  have tables := before.2.2.trans stage.tables
+  refine ⟨rfl,⟨env.input,env.names,env.generic⟩,rfl,?_,?_⟩
+  · exact ⟨tables.units,tables.names,tables.generic,tables.globals,tables.size,tables.rows,tables.origin,tables.cache⟩
+  · intro slot pos
+    obtain ⟨h,mem,rfl⟩ := List.mem_map.mp pos
+    have hit : h ∈ Pass.items y y.cur := by rw [before.2.1,before.1.itemsEq]; exact mem
+    have he := stage.prior (y.cur,h) (List.mem_flatMap.mpr ⟨h,hit,.head _⟩)
+    rw [before.2.1] at he
+    exact priorLater he (.same rfl rfl rfl rfl rfl rfl rfl)
+
+
+variable {g : Graph} {model : String} {w : History g model st} {v : Visit}
+
+private theorem earlier (p : Phases w) {slot : Pass.Slot}
+    (mem : slot ∈ Pass.slots p.declared (List.range p.declared.units.size)) :
+    PriorOwner p.declared slot := by
+  have setup := p.setup
+  unfold declarations at setup
+  obtain ⟨⟨⟩,_,_,h⟩ := bindRun setup
+  obtain ⟨⟨⟩,_,_,h⟩ := bindRun h
+  obtain ⟨⟨⟩,_,_,h⟩ := bindRun h
+  obtain ⟨⟨⟩,_,_,h⟩ := bindRun h
+  obtain ⟨⟨⟩,b,calls,h⟩ := bindRun h
+  obtain ⟨_,_,derived,h⟩ := bindRun h
+  obtain ⟨_,_,specs,last⟩ := bindRun h
+  have post : Pass.Progress true b p.declared :=
+    ((Pass.Safe.declareDerived.progress derived).trans
+      (Pass.Safe.declareSpecs.progress specs)).trans (Pass.Safe.defineConsts.progress last)
+  have saved := registered calls
+  have env := saved.env.trans post.toEffect.env
+  rw [env.units,env.slotsEq] at mem
+  exact priorLater (saved.prior slot mem) (post.tables rfl)
+
+private theorem ownerUnchanged (p : Phases w) (uniq : Pass.Unique st) (hv : v ∈ w.visits)
+    {key sig o y} (hit : lookup v = .ok (key,some sig,v.job.localState v.before))
+    (run : v.job.owner.run (v.job.localState v.before) = .ok (o,y)) :
+    y = v.job.localState v.before := by
+  have done := w.completed v hv
+  rw [p.visits,List.append_assoc] at hv
+  rcases List.mem_append.mp hv with direct | queued
+  · have jobs := Pass.direct p.calls
+    have empty : Account w.source [] := by
+      rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
+      exact Pass.emptyStart _
+    have after := (Pass.logs p).1.unique uniq
+    have book := (Pass.setupRun p.setup).2.2.2.2 empty (jobs.effect.toEffect.trail.unique after)
+    have pos := List.mem_map_of_mem (f := Visit.job) direct
+    rw [jobs.jobs] at pos
+    obtain ⟨⟨u,opt,i,f⟩,hj,job⟩ := List.mem_map.mp pos
+    have prior := (((Pass.Safe.job _).run done).trans (jobs.steps _ direct).2.toEffect).trail.unique after
+    have pre := (jobs.steps _ direct).1.toEffect
+    have read := Pass.ordinaryLookup pre prior (book.listed _ hj).1 job.symm
+    rw [read] at hit
+    have regular := book.regular _ hj sig (by exact congrArg (fun x => x.2.1) (Except.ok.inj hit))
+    rw [← job] at run ⊢
+    cases opt with
+    | none => cases run; rfl
+    | some name =>
+      obtain ⟨a,t,x,cur,old,tables⟩ := earlier p hj name rfl regular
+      rw [Job.owner,Option.mapM_some,← bind_pure_comp] at run
+      obtain ⟨ty,mid,again,last⟩ := bindRun run
+      cases last
+      exact ownerReplay old ((tables.trans ((jobs.steps _ direct).1.tables rfl)).trans
+        (.same rfl rfl rfl rfl rfl rfl rfl)) cur.symm again
+  · have gen := ((queueOrder p).methods v queued).1
+    obtain ⟨job,b,t⟩ := v
+    cases job with
+    | ordinary => contradiction
+    | instanceOf => cases run; rfl
+
+/-- Registration already resolved each ordinary receiver at its declaring unit.
+Queued instances carry their owner. Only the marked block remains to frame. -/
+theorem jobInterval (p : Phases w) (uniq : Pass.Unique st) (hv : v ∈ w.visits)
+    (block : ∀ q, blockAt v = some q → ∀ {t},
+      (checkBlock q.sig q.item).run q.start = .ok ((),t) →
+      CommittedInterval (policy j sp) q.start t) :
+    CommittedInterval (policy j sp) v.before v.after := by
+  apply visit (w.completed v hv) _ block
+  intro key sig o y hit run
+  rw [ownerUnchanged p uniq hv hit run]
+  exact .empty
+
+end
 end Ordinary
 
 /-- A frame for either observed table suffices at the omitted source.

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 111
+# F0019 expression induction, #440 checkpoint 112
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -262,6 +262,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 112, owner lookup across registration and visits
+
+`Ordinary.jobInterval` reduces a committed job to its marked block.
+It recovers the actual earlier receiver lookup from the two registration
+loops. A later signature hit rules out a formula-only declaration.
+The table history then reaches the direct visit at the declaring unit,
+so `ownerReplay` proves the second lookup leaves the state unchanged.
+A queued job carries its owner directly.
+
+The proof uses the existing unique-key premise for the direct lookup.
+It does not postulate a lookup or cache law. Setup, lowering and block
+intervals remain. There are 22 open obligations after ICR 12.
 
 ### Checkpoint 111, derived fields and specs
 
