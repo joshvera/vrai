@@ -1278,6 +1278,41 @@ classifies the limit and `ArmPlan.replaySource` locates the source arm.
 The checker still accepts the same graphs. Translation and the frozen
 judgments are unchanged.
 
+### Change request for missing literal fields in computed bounds
+
+At `abdedf62a`, the Lean graph with `State.x: 0..=(Later {}, 2).1`
+before `struct Later { y: Int }` passes recording, root selection, both
+action scans and the full scan. Both `typeOkOf` and `trModel` fail with
+`translator: no value for the field y`. The projection selects 2, but
+translation visits both tuple elements.
+
+`Check.declareTypes` reserves an empty struct row. While checking the
+bound, `Check.structExprAt` sees that row and accepts the empty literal.
+`Check.defineTypes` then fills the row. The scanner checks each supplied
+field against the final declaration. With no supplied fields that check
+is vacuous. `trFields` visits every declared field and needs a value for
+`y`. This blocks deriving `BodyLayout.Remaining` from successful scanning.
+It is distinct from a missing recording for a supplied field.
+
+**Requested ruling.** Add a scanner limit `LiteralFields` for struct and
+named constructor literals without a spread. After the existing supplied
+field checks, find the first field in declaration order with no matching
+identifier text, counting explicit and shorthand entries alike. Report
+that field at the literal span (here `y`, unit 0, empty owner, 510..524).
+Keep existing lookup, option, budget and child diagnostics in order.
+A spread still goes through its existing check. Extend the closed inventory
+and record source witness, and derive field coverage from scan success.
+Keep the checker, translator, fuel, `Reached`, `checkedReached` and the
+headline statements unchanged.
+
+[WholeBodyLimitsTest](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
+pins the discrepancy in `checkEndpointLiteral` pending review. Moving
+`Later` first makes the checker reject the omission. Supplying `y` on the
+completed row, leaving the final row empty, or spreading a complete
+constant into the forward literal each passes scanning and translation.
+On acceptance, change only the forward omission's expected scan result
+and retain its translation failure as an independent control.
+
 ### Checker write coverage
 
 Use the differential control for this milestone. A new write can bypass a
