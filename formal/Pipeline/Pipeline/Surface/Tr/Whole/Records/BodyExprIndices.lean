@@ -118,6 +118,302 @@ theorem RowAt.indices {pat m}
     (Extent.refl _) s₁ pat
   exact ⟨s₂,Bound.more l₂ (Bound.more l₁ before.2)⟩
 
+/-- Both directions of contextual inference use the table *after*
+checking the operand that supplied the hint. -/
+theorem PairPosition.indices {l r left}
+    (pos : PairPosition d b l r left a x hint) (valid : Index.State (extent b) b) :
+    RhsIndices a hint := by
+  cases pos with
+  | lhs | rhs => exact ⟨valid,Good.none⟩
+  | sibling _ run =>
+    obtain ⟨_,state,val⟩ := (Index.step d).exprAt _ _ Good.none (Extent.refl _) valid run
+    exact ⟨state,Good.some (Good.siblingTy (Good.val val))⟩
+  | inferred order run =>
+    obtain ⟨_,state,val⟩ := (Index.step d).exprAt _ _ Good.none (Extent.refl _) valid run
+    refine ⟨state,?_⟩
+    cases order with
+    | literal _ _ eq =>
+      rw [eq]
+      split
+      · exact Good.some (Good.val val)
+      · exact Good.none
+    | context => exact Good.some (Good.val val)
+
+/-- The bit-vector probe runs only the inner check. In the reverse
+order, the container supplies the element type for the probe. -/
+theorem MemberOrder.indices {l r j}
+    (order : MemberOrder d b l r j a w u hint) (valid : Index.State (extent b) b) :
+    RhsIndices a w ∧ RhsIndices u hint := by
+  have int : Good (extent b) (some Check.Ty.int) := Good.some (Index.Nominal.scalar trivial)
+  cases order with
+  | bits _ lhs _ _ =>
+    obtain ⟨_,state,val⟩ := (Index.step d).exprInnerAt _ _ int (Extent.refl _) valid lhs
+    exact ⟨⟨valid,int⟩,state,Good.some (Index.Nominal.set (Good.val val))⟩
+  | ints _ lhs _ =>
+    obtain ⟨_,state,_⟩ := (Index.step (d+1)).exprAt _ _ int (Extent.refl _) valid lhs
+    exact ⟨⟨valid,int⟩,state,Good.some (Index.Nominal.set (Index.Nominal.scalar trivial))⟩
+  | context _ _ lhs _ =>
+    obtain ⟨_,state,val⟩ := (Index.step d).exprAt _ _ Good.none (Extent.refl _) valid lhs
+    exact ⟨⟨valid,Good.none⟩,state,Good.some (Index.Nominal.set (Good.val val))⟩
+  | container _ _ rhs ty _ =>
+    obtain ⟨_,state,val⟩ := (Index.step d).exprAt _ _ Good.none (Extent.refl _) valid rhs
+    have set := Good.val val
+    rw [ty] at set
+    exact ⟨⟨state,Good.some (Good.probe (Good.setTy set))⟩,valid,Good.none⟩
+
+theorem Domain.indices (domain : Domain target y.ty input)
+    (valid : Index.State (extent b) b) (base : (Check.exprAt d x none).run b = .ok (y,a)) :
+    RhsIndices a (some input) := by
+  obtain ⟨_,state,val⟩ := (Index.step d).exprAt _ _ Good.none (Extent.refl _) valid base
+  refine ⟨state,Good.some ?_⟩
+  have ty := Good.val val
+  generalize y.ty = t at domain ty
+  cases domain with
+  | seq => exact Index.Nominal.scalar trivial
+  | map => exact (Good.mapTy ty).1
+
+theorem endpointIndices {lo hi : SExpr}
+    (pos : (x = lo ∧ u = b) ∨ (x = hi ∧ ∃ v, (Check.exprAt d lo (some .int)).run b = .ok (v,u)))
+    (valid : Index.State (extent b) b) : RhsIndices u (some .int) := by
+  refine ⟨?_,Good.some (Index.Nominal.scalar trivial)⟩
+  rcases pos with ⟨_,rfl⟩ | ⟨_,v,run⟩
+  · exact valid
+  exact ((Index.step d).exprAt _ (some .int) (Good.some (Index.Nominal.scalar trivial))
+    (Extent.refl _) valid run).2.1
+
+/-- Each flattened operation checks its right operand after all the
+leaves of the left prefix, including any unrecorded intermediates. -/
+theorem Spine.indices {op j} (path : Spine op d j b x a)
+    (valid : Index.State (extent b) b) : RhsIndices a (some .bool) := by
+  have bool : ∀ i, Good i (some Check.Ty.bool) := fun _ => Good.some (Index.Nominal.scalar trivial)
+  induction path with
+  | leaf _ run =>
+    exact ⟨((Index.step d).exprAt _ _ (bool _) (Extent.refl _) valid run).2.1,bool _⟩
+  | branch _ _ run ih =>
+    obtain ⟨state,hint⟩ := ih valid
+    exact ⟨((Index.step d).exprAt _ _ hint (Extent.refl _) state run).2.1,bool _⟩
+
+theorem ArithSpine.indices {op j} (path : ArithSpine op d target j b x y a)
+    (valid : Index.State (extent b) b) : RhsIndices a (some target) := by
+  induction path with
+  | leaf _ run ty =>
+    refine ⟨((Index.step d).exprAt _ _ Good.none (Extent.refl _) valid run).2.1,?_⟩
+    generalize Check.V.ty _ = t at ty
+    cases t <;> simp only [scalar,Option.some.injEq] at ty <;>
+      first | contradiction | subst target; exact Good.some (Index.Nominal.scalar trivial)
+  | branch _ right _ _ ih =>
+    obtain ⟨state,hint⟩ := ih valid
+    obtain ⟨le,after,_⟩ := (Index.step d).exprAt _ _ hint (Extent.refl _) state right
+    exact ⟨after,Bound.more le hint⟩
+
+namespace TypedOp
+
+theorem firstIndices {i : Extent} (op : _root_.Surface.BinaryOp) (d : Nat) (l r : SExpr)
+    (hint : Good i w) : Index.Safe i (first op d w l r) := by
+  unfold first
+  split
+  · apply Index.seq ((Index.step d).exprAt _ _ (Good.optionMap hint fun _ h => Good.operand h))
+    intro p _ _ hp
+    apply Index.seq ((Index.step d).exprAt _ _ (Good.some (Good.operand (Good.val hp))))
+    intro q _ le hq
+    exact Index.ret (Good.makePair (Bound.more le hp) hq)
+  exact (Index.step d).pairAt _ _
+
+theorem nextIndices {i : Extent} (op : _root_.Surface.BinaryOp) (d : Nat) (r : SExpr)
+    (val : Good i y) : Index.Safe i (next op d w y r) := by
+  unfold next
+  split
+  · apply Index.seq ((Index.step d).exprAt _ _ (Good.some (Good.operand (Good.val val))))
+    intro q _ le hq
+    exact Index.ret (Good.makePair (Bound.more le val) hq)
+  exact (Index.step d).pairRhsAt _ _ val
+
+/-- Recompute the accumulator type at every join. The state after
+binaryValuesAt can have allocated more rows than either operand. -/
+theorem Spine.indices {op} (path : Spine op d w b x y a) (valid : RhsIndices b w) :
+    Index.State (extent a) a ∧ Good (extent a) y := by
+  induction path with
+  | start _ pair combine =>
+    obtain ⟨_,state,values⟩ := firstIndices op d _ _ valid.2 (Extent.refl _) valid.1 pair
+    obtain ⟨hp,hq⟩ := Good.prod values
+    exact ((Index.step d).binaryValuesAt _ _ _ _ hp hq (Extent.refl _) state combine).2
+  | extend _ pair combine ih =>
+    obtain ⟨before,val⟩ := ih
+    obtain ⟨_,state,values⟩ := nextIndices (w := w) op d _ val (Extent.refl _) before pair
+    obtain ⟨hp,hq⟩ := Good.prod values
+    exact ((Index.step d).binaryValuesAt _ _ _ _ hp hq (Extent.refl _) state combine).2
+
+theorem Sibling.indices {op l r j} (pos : Sibling op w b l r d j y a)
+    (valid : RhsIndices b w) : RhsIndices a (some (Check.siblingTy y.ty)) := by
+  cases pos with
+  | head _ _ _ lhs =>
+    obtain ⟨_,state,val⟩ := (Index.step j).exprAt _ _ Good.none (Extent.refl _) valid.1 lhs
+    exact ⟨state,Good.some (Good.siblingTy (Good.val val))⟩
+  | later _ prev =>
+    obtain ⟨state,val⟩ := prev.indices valid
+    exact ⟨state,Good.some (Good.siblingTy (Good.val val))⟩
+
+theorem rightIndices {op l}
+    (prev : (sameLeft op l ≠ true ∧
+      (Check.exprAt d l (w.map (Check.operandTy op))).run b = .ok (y,a)) ∨
+      Spine op d w b l y a) (valid : RhsIndices b w) :
+    RhsIndices a (some (Check.operandTy op y.ty)) := by
+  have after : Index.State (extent a) a ∧ Good (extent a) y := by
+    rcases prev with ⟨_,run⟩ | path
+    · exact ((Index.step d).exprAt _ _ (Good.optionMap valid.2 fun _ h => Good.operand h)
+        (Extent.refl _) valid.1 run).2
+    exact path.indices valid
+  exact ⟨after.1,Good.some (Good.operand (Good.val after.2))⟩
+
+end TypedOp
+
+theorem tupleIndices {xs} {i : Extent} (good : Good i w) : Good i (tupleWants xs w) := by
+  unfold tupleWants
+  split
+  · split
+    · exact Good.listMap (Good.tupleTy (Good.unsome good)) fun _ h => Good.some h
+    · exact Good.listMap (fun _ _ => trivial) fun _ _ => Good.none
+  · exact Good.listMap (fun _ _ => trivial) fun _ _ => Good.none
+
+theorem Element.indices {xs ws m} (pos : Element d b xs ws n a x hint m)
+    (valid : Index.State (extent b) b) (hints : Good (extent b) ws) : RhsIndices a hint := by
+  induction pos with
+  | here => exact ⟨valid,(Good.uncons hints).1⟩
+  | later run _ ih =>
+    obtain ⟨first,rest⟩ := Good.uncons hints
+    obtain ⟨le,state,_⟩ := (Index.step d).exprAt _ _ first (Extent.refl _) valid run
+    exact ih state (Bound.more le rest)
+
+theorem seqIndices {i : Extent} (good : Good i w) : Good i (seqWant w) := by
+  unfold seqWant
+  split
+  · exact Good.some (Good.seqTy (Good.unsome good))
+  exact Good.none
+
+theorem FilterRun.indices {filter} (path : FilterRun d b filter a) (valid : RhsIndices b w) :
+    RhsIndices a (seqWant w) := by
+  cases path with
+  | absent => exact ⟨valid.1,seqIndices valid.2⟩
+  | present run =>
+    obtain ⟨le,state,_⟩ := (Index.step d).exprAt _ (some .bool)
+      (Good.some (Index.Nominal.scalar trivial)) (Extent.refl _) valid.1 run
+    exact ⟨state,seqIndices (Bound.more le valid.2)⟩
+
+theorem enterIndices (enter : Check.enter.run b = .ok ((),a))
+    (valid : RhsIndices b w) : RhsIndices a w := by
+  obtain ⟨le,state,_⟩ := Index.Safe.enter (Extent.refl _) valid.1 enter
+  exact ⟨state,Bound.more le valid.2⟩
+
+/-- At a let RHS the annotation supplies a fresh hint. Passing the
+whole binding preserves the enclosing block's result hint instead. -/
+theorem NameVisit.indices {tail ss cx m} (pos : NameVisit d tail w c b ss n cx a x hint m)
+    (valid : RhsIndices b w) : RhsIndices a hint := by
+  induction pos with
+  | tailValue => exact valid
+  | rhs _ read => exact BodyLayout.StatementSlot.inputStart valid.1 read
+  | later head _ ih =>
+    have safe : ∀ i stmt, Index.Safe i (BodyStmt.binding d stmt) := by
+      have _ih := Index.step d
+      intro i stmt
+      cases stmt <;> unfold BodyStmt.binding <;> checker_index
+    obtain ⟨le,state,_⟩ := safe _ _ (Extent.refl _) valid.1 head
+    exact ih ⟨state,Bound.more le valid.2⟩
+
+/-- Inference may check a later branch, or even the terminal else,
+before the first condition. Its type is available at the guard. -/
+theorem IfPrefix.indices {test yes other} (start : IfPrefix d b w test yes other a hint)
+    (valid : RhsIndices b w) : RhsIndices a hint := by
+  obtain ⟨_,_,_,_,seed⟩ := start
+  cases seed with
+  | direct => exact valid
+  | @search pick _ _ _ _ _ first =>
+    cases pick with
+    | some i =>
+      obtain ⟨_,_,block,rfl⟩ := first
+      obtain ⟨_,state,val⟩ := (Index.step d).blockAt _ _ Good.none (Extent.refl _) valid.1 block
+      exact ⟨state,Good.some (Good.siblingTy (Good.val val))⟩
+    | none =>
+      obtain ⟨flag,_,fallback⟩ := first
+      cases flag with
+      | true =>
+        obtain ⟨rfl,rfl⟩ := fallback
+        exact ⟨valid.1,Good.none⟩
+      | false =>
+        obtain ⟨_,run,rfl⟩ := fallback
+        obtain ⟨_,state,val⟩ := (Index.step d).exprAt _ _ Good.none (Extent.refl _) valid.1 run
+        exact ⟨state,Good.some (Good.siblingTy (Good.val val))⟩
+
+theorem IfFirst.indices {test yes other} (first : IfFirst d b w test yes other u hint y)
+    (valid : RhsIndices b w) : RhsIndices u hint := by
+  obtain ⟨_,_,_,start,guard,_⟩ := first
+  obtain ⟨state,dest⟩ := start.indices valid
+  obtain ⟨le,after,_⟩ := (Index.step d).exprAt _ (some .bool)
+    (Good.some (Index.Nominal.scalar trivial)) (Extent.refl _) state guard
+  exact ⟨after,Bound.more le dest⟩
+
+theorem ElsePosition.indices {test yes other t v}
+    (pos : ElsePosition d b w yes other u hint y a t v)
+    (first : IfFirst d b w test yes other u hint y) (valid : RhsIndices b w) :
+    RhsIndices a t := by
+  cases pos with
+  | early => exact ⟨valid.1,Good.none⟩
+  | later _ block _ =>
+    obtain ⟨state,dest⟩ := first.indices valid
+    obtain ⟨le,after,val⟩ := (Index.step d).blockAt _ _ dest (Extent.refl _) state block
+    exact ⟨after,inferredIndex (Bound.more le dest) val⟩
+
+theorem setIndices {i : Extent} (good : Good i w) : Good i (setWant w) := by
+  unfold setWant
+  split
+  · exact Good.some (Good.setTy (Good.unsome good))
+  exact Good.none
+
+/-- Skipping a previously checked seed must still supply an allocated
+type to the next element. Keep the seed valid across all earlier rows. -/
+theorem StepPosition.indices {xs pre is j} (pos : StepPosition d xs pre b is w j a hint)
+    (valid : RhsIndices b w) (seed : Good (extent b) pre) : RhsIndices a hint := by
+  induction pos with
+  | here => exact valid
+  | next _ run _ ih =>
+    obtain ⟨le,state,val⟩ := (Index.step d).exprAt _ _ valid.2 (Extent.refl _) valid.1 run
+    exact ih ⟨state,Good.some (Good.getD (Bound.more le valid.2) (Good.val val))⟩ (Bound.more le seed)
+  | skip hit _ ih =>
+    subst pre
+    have val := Good.second (Good.unsome seed)
+    exact ih ⟨valid.1,Good.some (Good.getD valid.2 (Good.val val))⟩ seed
+
+theorem ListPosition.indices {xs j} (pos : ListPosition d xs b w j a hint)
+    (valid : RhsIndices b w) : RhsIndices a hint := by
+  cases pos with
+  | first => exact valid
+  | direct _ path => exact path.indices valid Good.none
+  | later _ run path =>
+    obtain ⟨_,state,val⟩ := (Index.step d).exprAt _ _ Good.none (Extent.refl _) valid.1 run
+    exact path.indices ⟨state,Good.some (Good.siblingTy (Good.val val))⟩
+      (Good.some (Good.makePair trivial val))
+
+theorem mapIndices {i : Extent} (good : Good i w) : Good i (mapWants w) := by
+  unfold mapWants
+  split
+  · obtain ⟨key,val⟩ := Good.mapTy (Good.unsome good)
+    exact Good.makePair (Good.some key) (Good.some val)
+  exact Good.makePair Good.none Good.none
+
+theorem RowPosition.indices {xs kw vw j} (pos : RowPosition d b xs kw vw j a x hint)
+    (valid : Index.State (extent b) b) (key : Good (extent b) kw) (val : Good (extent b) vw) :
+    RhsIndices a hint := by
+  induction pos with
+  | key => exact ⟨valid,key⟩
+  | value run =>
+    obtain ⟨le,state,_⟩ := (Index.step d).exprAt _ _ key (Extent.refl _) valid run
+    exact ⟨state,Bound.more le val⟩
+  | later k v _ ih =>
+    obtain ⟨le,mid,kv⟩ := (Index.step d).exprAt _ _ key (Extent.refl _) valid k
+    have value := Bound.more le val
+    obtain ⟨more,state,vv⟩ := (Index.step d).exprAt _ _ value (Extent.refl _) mid v
+    exact ih state (Bound.more more (inferredIndex (Bound.more le key) kv))
+      (inferredIndex (Bound.more more value) vv)
+
 theorem statementRoom {step tail ss Γ} (path : StmtPath rs tail step d b ss n Γ c) :
     n+4 ≤ d ∧ d < checkDepth := by
   induction path with

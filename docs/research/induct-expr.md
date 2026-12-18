@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 255
+# F0019 expression induction, #440 checkpoint 260
 
 ## Interface change request, derived field arity
 
@@ -331,6 +331,54 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 260, collection indices
+
+A list seed can be checked before the visit to the first element.
+`StepPosition.indices` preserves that seed through earlier checks and
+uses its result at the skipped position. `RowPosition.indices` carries
+the value hint through a key check and both inferred hints to the next
+row. The remaining work for nested `patternFacts` includes record
+initializer and spread visits, the path induction and resolver depth.
+All 15 obligations remain open.
+
+### Checkpoint 259, conditional indices
+
+`IfPrefix.indices` follows the seed search through the whole branch
+array and the fallback else. The first guard can therefore start
+after an allocating branch. `IfFirst.indices` transports the hint
+through that guard. `ElsePosition.indices` distinguishes an early
+else at the original input from one checked after the then block.
+These steps leave 15 obligations open.
+
+### Checkpoint 258, tuple, comprehension and block indices
+
+`Element.indices` moves the remaining tuple hints through the actual
+prefix of checked elements. In a comprehension `FilterRun.indices`
+accounts for allocations by the filter before checking the value.
+`NameVisit.indices` uses the annotation result at a binding and carries
+the block result hint past each completed binding. There are 15 named
+obligations open.
+
+### Checkpoint 257, indices after flattened prefixes
+
+Boolean and arithmetic chains advance through every checked leaf.
+The arithmetic hint comes from the first scalar and survives each
+later check. Typed chains preserve the checker result of each join,
+including any type allocated in `binaryValuesAt`. Both the contextual
+and inferred right operand use that result at its actual extent.
+These proofs cover skipped prefixes in the nested match index
+induction. The count remains 15.
+
+### Checkpoint 256, indices for nested operand visits
+
+`PairPosition.indices` uses the state after the first operand in
+either checker order. `MemberOrder.indices` covers the inner-only
+bit-vector probe and the reverse order where the container supplies
+the element type. `Domain.indices` extracts a map key or the sequence
+index type. `endpointIndices` handles both standalone ranges and
+membership bounds. These are steps toward `patternFacts` for nested
+matches. Resolver depth remains separate. All 15 obligations remain.
 
 ### Checkpoints 254 and 255, converted getter scans
 
