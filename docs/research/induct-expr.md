@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 214
+# F0019 expression induction, #440 checkpoint 215
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 215, seeded collection resolution intervals
+
+`ListPosition.exitInterval` locates a sequence or set element
+in the actual inferred order. A selected seed must survive the
+entire loop. A later element needs its own suffix, with no new
+check at the reused seed. The set result also covers direct
+membership descent through a literal set. There are 18 open
+obligations.
 
 ### Checkpoint 214, tuple and map resolution intervals
 

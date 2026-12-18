@@ -464,4 +464,100 @@ theorem IntervalGap.mapElement (gap : IntervalGap rs d a e t)
 
 end Maps
 
+section Lists
+variable {xs : List SExpr} {pre : Option (Nat × V)} {is : List Nat} {ty : Check.Ty}
+
+theorem Steps.interval (steps : Steps d xs pre ty b is w z) : Pass.During b z := by
+  induction steps with
+  | nil => exact .refl _
+  | check _ run _ _ ih => exact (intervalOf run ((Pass.step d).exprAt _ _)).trans ih
+  | reuse _ _ ih => exact ih
+
+theorem StepPosition.exitInterval (pos : StepPosition d xs pre b is w j a t)
+    (steps : Steps d xs pre ty b is w z) (post : Pass.During z st) :
+    ExitInterval st d a xs[j]! t := by
+  induction pos with
+  | here fresh =>
+    cases steps with
+    | reuse hit => exact (fresh _ _ hit rfl).elim
+    | check _ run _ rest => exact .ofFull run (rest.interval.trans post)
+  | next fresh run _ ih =>
+    cases steps with
+    | reuse hit => exact (fresh _ _ hit rfl).elim
+    | check _ first _ rest =>
+      rw [run] at first
+      cases first
+      exact ih rest
+  | skip hit _ ih =>
+    cases steps with
+    | check fresh => exact (fresh _ _ hit rfl).elim
+    | reuse same rest =>
+      rw [hit] at same
+      cases same
+      exact ih rest
+
+/-- A seed precedes the entire loop, including its own reuse. Other
+positions inherit only the suffix after their own check. -/
+theorem ListPosition.exitInterval (pos : ListPosition d xs b w j a t)
+    (plan : Schedule d xs b ty z w) (post : Pass.During z st) :
+    ExitInterval st d a xs[j]! t := by
+  cases pos with
+  | direct order loop =>
+    cases plan with
+    | seed pick => simp [NoSeed,pick] at order
+    | direct _ steps => exact loop.exitInterval steps post
+  | first pick =>
+    cases plan with
+    | direct order => simp [NoSeed,pick] at order
+    | seed other seed _ steps =>
+      rw [pick] at other
+      cases other
+      exact .ofFull seed (steps.interval.trans post)
+  | later pick seed loop =>
+    cases plan with
+    | direct order => simp [NoSeed,pick] at order
+    | seed other first _ steps =>
+      rw [pick] at other
+      cases other
+      rw [seed] at first
+      cases first
+      exact loop.exitInterval steps post
+
+theorem IntervalGap.seqElement (gap : IntervalGap rs d a xs[j]! t)
+    (parent : ValuePath rs c (d+4) b (.mk (.seq xs) sp) w n)
+    (pos : ListPosition d xs b (seqWant w) j a t) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  cases xs with
+  | nil => have := pos.index; simp at this
+  | cons _ _ =>
+    obtain ⟨_,_,eq,_,plan⟩ := seqRun body
+    cases eq
+    exact gap.missing (pos.exitInterval plan post)
+
+theorem ListPosition.setInterval (pos : ListPosition d xs b (setWant w) j a t)
+    (body : (Check.exprBodyAt (d+2) (.mk (.set xs) sp) w).run b = .ok (v,z))
+    (post : Pass.During z st) : ExitInterval st d a xs[j]! t := by
+  cases xs with
+  | nil => have := pos.index; simp at this
+  | cons _ _ =>
+    obtain ⟨_,_,eq,_,plan⟩ := setRun body
+    cases eq
+    exact pos.exitInterval plan post
+
+theorem IntervalGap.setElement (gap : IntervalGap rs d a xs[j]! t)
+    (parent : ValuePath rs c (d+4) b (.mk (.set xs) sp) w n)
+    (pos : ListPosition d xs b (setWant w) j a t) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  exact gap.missing (pos.setInterval body post)
+
+theorem IntervalGap.memberElement {p i s q} (gap : IntervalGap rs d a xs[j]! t)
+    (parent : ValuePath rs c (d+4+4) b (.mk (.binary .in_ l (.mk (.set xs) p)) sp) w n)
+    (order : MemberOrder (d+4) b l (.mk (.set xs) p) i s q u hint)
+    (pos : ListPosition d xs u (setWant hint) j a t) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  obtain ⟨_,_,set,after⟩ := (order.intervals body post).2.body
+  exact gap.missing (pos.setInterval set after)
+
+end Lists
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
