@@ -188,14 +188,45 @@ private theorem lookupTargets {b : Bool} :
   intro _
   exact Targets.branch (Targets.branch Targets.stopped Targets.pure) Targets.pure
 
+private theorem lookupSource {b : Bool} {child : Child} {r : Option Check.Res} :
+    ¬ (lookup (source c) s b).needs child ∧
+    ((lookup (source c) s b).yields r → resolved c s = r) := by
+  unfold lookup resolve
+  simp only [source,Bind.bind,next,Pure.pure,done,fault]
+  split <;> simp
+  cases b <;> split <;> simp [eq_comm]
+
+/-- A field has no explicit arguments. Only an invocation of its
+recorded derived function can leave the receiver's context. -/
+inductive FieldChild (c : ScanCx) (x : Expr) (f : Ident) : Child → Prop where
+  | direct : FieldChild c x f (.expected c fuel x)
+  | receiver : FieldChild c x f (.job c fuel (.value x))
+  | body {a : ScanCx} (read : resolved c f.span = some (.fn a.key))
+      (target : CallTarget c.st (.job a fuel (.block mode block))) :
+      FieldChild c x f (.job a fuel (.block mode block))
+
+theorem fieldChildren : Routes (FieldChild c x f) (field (source c) n x f) := by
+  intro child need
+  unfold field at need
+  rcases need with bad | ⟨r,hit,more⟩
+  · exact False.elim ((lookupSource (r := none)).1 bad)
+  have same := (lookupSource (child := child)).2 hit
+  dsimp only at more
+  split at more
+  · rcases more with rfl | ⟨_,_,inv⟩
+    · exact .receiver
+    cases invokeChildren inv with
+    | receiver hit => cases hit; exact .receiver
+    | argument hit | retry hit => contradiction
+    | body owner target => exact .body (by rw [owner]; exact same) target
+  cases more
+  exact .direct
+
 private theorem fieldTargets : Targets c (field (source c) n x f) := by
-  unfold field
-  apply Targets.bind lookupTargets
-  intro _
-  split
-  · refine Targets.bind (Targets.ask ?_) (fun _ => invokeTargets)
-    trivial
-  exact Targets.ask trivial
+  intro child need
+  cases fieldChildren need with
+  | direct | receiver => trivial
+  | body _ target => exact target
 
 private theorem namedTargets : Targets c (named (source c) n s x args p) := by
   unfold named
