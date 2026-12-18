@@ -1003,6 +1003,29 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
   unless evalAt 1 == .err && evalAt (-1) == .err do
     throw <| IO.userError "map override admitted a duplicate key or negative Nat value"
   IO.println "Checked map fields under a computed base and duplicate-key guard"
+  let limits := { bucket with types := #[⟨"Bucket",.struct [⟨"items",.set .int⟩]⟩] }
+  for closed in [false,true] do
+    let span : SExpr := .mk (.range (.mk (.int 3) ⟨2646,2647⟩)
+      (.mk (.int 4) ⟨2650,2651⟩) closed) ⟨2646,2651⟩
+    let row : SExpr := .mk (.struct (name "Bucket" ⟨2630,2636⟩) []
+      [(⟨"items",2639,2644⟩,some span)] none) ⟨2630,2653⟩
+    let .ok (_,post) := (Check.exprAt 32 row none).run limits
+      | throw <| IO.userError "range field failed to check at Set<Int>"
+    let c := Cx.forCall post 0 "test" "test"
+    let sc : BodyLimits.ScanCx := ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some limits⟩
+    let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := BodyLimits.Failure.visit 1000 sc 6 (.value row)
+      | throw <| IO.userError "range field skipped the endpoint charge"
+    let .ok () := BodyLimits.Failure.visit 1000 sc 7 (.value row)
+      | throw <| IO.userError "range field charged both operands cumulatively"
+    let .error msg := tr 6 .empty (fun _ => none) c row
+      | throw <| IO.userError "range field bypassed its endpoint budget"
+    unless msg == exhausted do throw <| IO.userError s!"unexpected range field refusal {msg}"
+    let .ok term := tr 7 .empty (fun _ => none) c row
+      | throw <| IO.userError "range field failed at its scan budget"
+    let want := if closed then [TypedTLA.Val.int 3,.int 4] else [.int 3]
+    unless TypedTLA.evalM elabCfg .empty (fun _ => none) term.tm.e == .ok (.set want) do
+      throw <| IO.userError "range field changed its upper bound"
+  IO.println "Checked both range field endpoints at the shared operand budget"
 
 #eval show IO Unit from do
   let seed : Check.St :=

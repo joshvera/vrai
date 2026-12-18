@@ -230,11 +230,13 @@ theorem listReady {k τ seq xs s}
     rw [show k - 1 - 1 + 1 + 1 = k by omega] at extra
     exact ⟨ts,extra⟩
 
-/-- Nonempty collections and tuples recurse at checked element visits.
+/-- Ranges, nonempty collections and tuples recurse at checked visits.
 Other field forms need their ordinary translation. -/
 def FieldWork (k d : Nat) (Γ : TyEnv) (c : Cx) (b : St) (e : SExpr)
     (w : Option Check.Ty) (τ : Ty) : Prop :=
   match e.k with
+  | .range lo hi _ => Parts k Γ c e τ fun mark =>
+      Endpoints 998 { c with met := mark } Γ (k - charge c e.sp - 1) (d-3) b lo hi
   | .map (x::xs) => Parts k Γ c e τ fun mark =>
       ∀ {κ υ}, τ = .map κ υ →
         RowChildren 998 { c with met := mark } Γ (k - charge c e.sp - 1) (d-3) b (x::xs)
@@ -257,6 +259,12 @@ theorem fieldTerm {k τ} (space : EntrySpace c)
   obtain ⟨kind,s⟩ := e
   unfold FieldWork at work
   split at work
+  · rename_i lo hi closed eq
+    change kind = .range lo hi closed at eq
+    subst kind
+    apply BodyExpr.readyOfValue (by rintro ⟨_,h⟩; cases h)
+    exact fromParts fresh frame run slot seen work
+      (fun skip children => rhsRange fresh skip run frame seen layout children)
   · rename_i x xs eq
     change kind = .map (x::xs) at eq
     subst kind
@@ -278,7 +286,7 @@ theorem fieldTerm {k τ} (space : EntrySpace c)
     change kind = .seq (x::xs) at eq
     subst kind
     exact listReady (seq := true) (x := x) (xs := xs) fresh frame run slot seen layout work
-  · rename_i _ _ noSet _
+  · rename_i _ _ _ noSet _
     apply fieldReady (rhsNumericRead run frame slot layout)
     refine ⟨work,?_⟩
     intro ys pos sign width eq _ ne

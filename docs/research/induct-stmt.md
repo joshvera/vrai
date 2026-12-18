@@ -819,6 +819,10 @@ asks for those visits in the original context. Two applications of
 collection forms with a final Int receiver at a Nat destination. Both
 need ten fuel, preserve the values for 2 and reject −1.
 
+For range fields, `rhsRange` checks both endpoints at the same budget.
+In the fixture, both inclusive and exclusive ranges need seven fuel.
+The upper endpoint appears only for the inclusive range.
+
 For nonempty map fields, `rhsMap` consumes the checked row positions at
 depth 998. `StmtPath.entryFresh` excludes the generated entry name at
 any temporary depth, so `EntrySpace.deeper` carries freshness through a
