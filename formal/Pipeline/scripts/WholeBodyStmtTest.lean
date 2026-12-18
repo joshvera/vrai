@@ -95,6 +95,25 @@ that expectation and the value operand still records Set<Int>. -/
     | throw <| IO.userError "maps accepted a named operand"
   IO.println "Checked annotated maps operands and rejected a named argument"
 
+/- A scalar Nat consumes trDest and trAt before the ordinary visit.
+A set of Nats also needs the recorded source layout for natMeet. -/
+#eval show IO Unit from do
+  let x : SExpr := .mk (.int 7) ⟨15,16⟩
+  let xs : SExpr := .mk (.set [x]) ⟨14,17⟩
+  let .ok (_,scalar) := (Check.exprAt 16 x (some .nat)).run start
+    | throw <| IO.userError "scalar Nat check failed"
+  let .error "translator: out of fuel" := trDest 2 noFns emptyΓ (ctx scalar) .nat .int x
+    | throw <| IO.userError "scalar destination skipped its value visit"
+  let .ok _ := trDest 3 noFns emptyΓ (ctx scalar) .nat .int x
+    | throw <| IO.userError "scalar Nat destination refused a literal"
+  let .ok (_,nested) := (Check.exprAt 16 xs (some (.set .nat))).run start
+    | throw <| IO.userError "nested Nat check failed"
+  let .ok _ := trDest 16 noFns emptyΓ (ctx nested) (.set .nat) (.set .int) xs
+    | throw <| IO.userError "nested Nat destination failed"
+  let .error _ := trDest 16 noFns emptyΓ (ctx start) (.set .nat) (.set .int) xs
+    | throw <| IO.userError "nested Nat destination lost its recorded source"
+  IO.println "Checked scalar and nested Nat destinations"
+
 /- Closed maps allocate one pick per key. A symbolic domain uses a
 single map-valued choice. All three continuations read the bound map. -/
 #eval show IO Unit from do
@@ -1944,6 +1963,10 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``BodyHistory.Slots.Domain.root, ``BodyHistory.Slots.Domain.operands, ``BodyHistory.Slots.Domain.survives,
     ``scannedSite, ``checkedLayout, ``Picks.operand, ``Picks.checkedMaps, ``Picks.checkedDraw,
     ``Picks.scannedCount, ``Picks.repeated,
+    ``Destination.toNatTerm, ``Destination.natPartsTerm, ``Destination.natMeetTerm,
+    ``Destination.requirements, ``Destination.valueScan, ``Destination.finish, ``rhsChecked,
+    ``Picks.Operand.lastVisit, ``Picks.terms, ``actionLetChildren,
+    ``Pipeline.Surface.Tr.Fuel.atType,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,

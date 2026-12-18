@@ -5,7 +5,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyStmtNames
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtArguments
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuardCheck
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtTuple
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtInputs
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtChoices
 
 /-! F0019, #440. Supply the two statement inductions with children of
 the actual checker calls. Each child gets the scan at its own fuel.
@@ -266,6 +266,47 @@ structure ActionLetChildren (rs : RequestRoots st) (alg : Alg Φ F) : Prop where
         ∃ t, tr n Φ Γ c arg = .ok ⟨.set σ,t⟩) ∧
       (∀ keys vals, Maps arg keys vals → PicksScan (scanCx c) n keys vals →
         Picks.Terms Φ Γ c n keys vals σ)
+
+/-- The recursive call child needs only the argument and body translations.
+The caller's environment is restored by the action probe itself. -/
+def Invocations (rs : RequestRoots st) (alg : Alg Φ F) : Prop :=
+  ∀ {d b p ann e s xs tail j Γ c w call z recv args},
+    StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail (j+2) Γ c →
+    ¬ Draw p e → Probe d b ann e w (some call) z →
+    calledAction c e = some (call.key,recv,args) →
+    InlineScan c j call recv args →
+    ∀ {σ f home pts}, Front.lay st Front.layDepth call.state = some σ →
+    c.st.fnDefs.get? call.key = some (f,home) → call.params.mapM c.lay = .ok pts →
+    InlineTerms Γ c j alg σ call recv args f home pts
+
+private theorem sameOperands {l r k t : SExpr} (a : Maps e l r) (b : Maps e k t) :
+    l = k ∧ r = t := by
+  obtain ⟨_,_,_,_,_,_,rfl⟩ := a
+  obtain ⟨_,_,_,_,_,_,eq⟩ := b
+  cases eq
+  exact ⟨rfl,rfl⟩
+
+theorem actionLetChildren (selected : BodyLimits.roots st = .ok rs)
+    (calls : Invocations rs alg) (expr : Picks.Expressions rs Φ) (counts : Picks.Counts rs Φ) :
+    ActionLetChildren rs alg where
+  invoke := by
+    intro d b p ann e s xs tail j Γ c w call z recv args here plain probe found seen σ f home pts
+      layout defn params
+    refine ⟨?_,calls here plain probe found seen layout defn params⟩
+    obtain ⟨a,read,run⟩ := probe
+    exact ((here.frame.restore (annotationPreserves read)).restore (BodyExpr.probePreserves run)).scope
+  draw := by
+    intro d b ann s xs tail n Γ c w z v u t x one path pat pos fn arg sp here name read run set
+    have source := Picks.DrawRun.checked here name read run set
+    obtain ⟨frame,σ,layout,inputs⟩ := Picks.checkedDraw selected here name read run set
+    refine ⟨σ,layout,frame.scope,?_⟩
+    rcases inputs with ⟨plain,operand⟩ | ⟨keys,vals,i,p,m,q,a,κ,υ,shape,seen,rfl,rfl,left,right⟩
+    · exact ⟨fun _ _ => (expr (.plain source plain) operand).1,
+        fun k r pair _ => False.elim (plain ⟨k,r,pair⟩)⟩
+    · refine ⟨fun plain => False.elim (plain ⟨keys,vals,shape⟩),?_⟩
+      intro k r pair _
+      obtain ⟨rfl,rfl⟩ := sameOperands pair shape
+      exact Picks.terms expr counts source pair seen left right
 
 theorem actionLet (selected : BodyLimits.roots st = .ok rs)
     (rhs : RhsChildren rs Φ) (ih : ActionLetChildren rs alg)

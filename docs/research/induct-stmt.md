@@ -2,14 +2,19 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 708 named
+The `experimental-whole-batch` recipe builds it and checks all 719 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses.
 The selected run supplies the let lookup equations. Neither induction
 asserts whole-model soundness.
 
-## Interface change request for #440, receiver shadowing in map key counts
+## Receiver shadowing in map key counts, ICR #9
+
+Fixed in whole-bodies `29260370`. The scanner keeps the receiver separate
+from lexical bindings. Rerunning the graph below reports 1,000 keys and
+`bodyFuel` for both large cases. The small case counts 46 and translates.
+The table below records the original failure.
 
 At `ebd21964` (whole-bodies `3e2eb2f3`), the scanner accepts a selected
 initializer whose first and only statement runs out of translation fuel.
@@ -324,6 +329,24 @@ of the committed action. The control checks a map with integer values
 at a Nat destination and rejects a named argument. Lexical restoration
 uses the expression lane's proofs from `b2618d92` with the local
 `BodyExpr.Preserves` definition.
+
+[`rhsChildren`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFamily.lean)
+uses the checker run to recover the RHS layout, scope and scan. A Nat
+destination spends two fuel units before its value visit. Scalar and
+nested conversions use the recorded want slot when present. The first
+unannotated predicate let is an existing expression root. `OtherRhs`
+is the remaining expression induction hypothesis, restricted to sites
+outside `BodyExpr.ValuePath`.
+
+[`actionLetChildren`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtChildren.lean)
+restores the caller scope and constructs the draw from its checked
+operands. `Picks.Expressions` supplies expression results at the actual
+operand visits. `Picks.Counts` asks for the source count to bound the
+length of a successful closed key enumeration. A symbolic choice or
+an empty list needs no repeated reads. Otherwise the last value visit,
+freshness and `Fuel.atType` supply all earlier picks. The count agreement
+is a semantic obligation, separate from scanner fuel accounting.
+`statementCases` composes these proofs with the inline and tail children.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a
