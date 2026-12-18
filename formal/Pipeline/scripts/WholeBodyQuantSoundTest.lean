@@ -382,6 +382,23 @@ private theorem projectedBinder {st : St} {rs : RequestRoots st}
     exact .atom .boolean trivial
   · intro _ _ eq; cases eq
 
+/-- A closed Boolean domain is eligible for enumeration only on
+nonfinal steps. The scan suffices for the entire binder list here. -/
+private theorem singleUnionChildren {st : St} {rs : RequestRoots st}
+    {b start mid z : St} {n budget l : Nat} {c : Cx} {raw result Φ Γ τ}
+    {sp loc path name item pos : Span} {x : _root_.Surface.Ident} {e f : SExpr}
+    (here : BodyExpr.ExprReached rs (checkDepth-6+2) b
+      (.mk (.setOf e [boolBinder x path name item pos loc] (some f)) sp)
+      (some rs.state) raw mid result z n Φ Γ c τ)
+    (enter : Check.enter.run b = .ok ((),start))
+    (scan : UnionScan c (budget+1) l [boolBinder x path name item pos loc] e) :
+    UnionChildren rs (checkDepth-6) start [boolBinder x path name item pos loc] budget Φ Γ c := by
+  apply scan.children here.finalState
+  apply singleProjectionInputs here (by unfold PendingWrite; decide) (by simp) enter
+  refine .set trivial ?_
+  simp only [List.mem_singleton,forall_eq]
+  exact .atom .boolean trivial
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -412,6 +429,7 @@ private theorem projectedBinder {st : St} {rs : RequestRoots st}
     ``literalBinderInputs, ``namedLiteralChildren, ``twoNamedChildren,
     ``binderDomainPlain, ``collectionWant, ``collectionDomainPlain, ``filteredDomain,
     ``projectionBinderInputs, ``projectedBinder,
+    ``singleProjectionInputs, ``singleUnionChildren,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

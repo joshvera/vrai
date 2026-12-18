@@ -1,5 +1,15 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 195, discharge the final named union step
+
+`singleProjectionInputs` recovers the selected suffix from the
+singleton binder list. The tail is empty, so `unionBase` keeps
+the incoming environment and there is no enumeration charge.
+`singleUnionChildren` passes this proof to `UnionScan.children`
+for a filtered projection over a Boolean set. The integration
+audit verified 93 reports. Nonfinal steps still need the probe
+budget and preservation of live names when installing mapDomain.
+
 ## Checkpoint 194, recover both records at a union prefix
 
 `projectionBinderInputs` derives `PatternHistory` and `DomainIH`

@@ -465,6 +465,31 @@ theorem projectionBinderInputs {value : SExpr} {g : Option SExpr} {last : St}
     literalAtPrefix here (by rintro (_|i) a u miss <;> cases miss <;> rfl)
       path suffix domain plain unit,slots⟩
 
+/-- The only binder is final. No enumeration, probe budget or
+mapDomain temporary is needed, even for a closed element type. -/
+theorem singleProjectionInputs {value : SExpr} {g : Option SExpr}
+    {x : _root_.Surface.Ident} {path name : Span}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.setOf value
+      [.mk (.mk (.path ⟨[x],path⟩) name) (.in_ (.mk (.set items) pos)) loc] g) sp)
+      w raw mid result z n Φ Γ c τ)
+    (shallow : ¬ PendingWrite (d+4)) (want : w ≠ none)
+    (enter : Check.enter.run b = .ok ((),start))
+    (tree : LiteralTree (fun _ => True) (.mk (.set items) pos)) :
+    UnionInputs rs l d start
+      [.mk (.mk (.path ⟨[x],path⟩) name) (.in_ (.mk (.set items) pos)) loc] budget Φ Γ c := by
+  intro a last h r p dom site rest k Δ target suffix translation _
+  obtain ⟨prior,split,_,_⟩ := suffix.prefixRun
+  have len := congrArg List.length split
+  simp only [List.length_cons,List.length_nil,List.length_append] at len
+  have empty : prior = [] := List.length_eq_zero_iff.mp (by omega)
+  subst prior
+  rw [List.nil_append] at split
+  cases split
+  refine ⟨projectionBinderInputs here shallow want enter suffix translation tree
+    (by intro _ _ eq; cases eq),?_⟩
+  intro _ _ _ _ _
+  exact ⟨fun ne => False.elim (ne rfl),fun _ _ => rfl⟩
+
 end
 
 /-- A domain in the pending queue has no single-visit certificate.
