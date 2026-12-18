@@ -21,12 +21,20 @@ theorem Visits.progress (order : Visits b xs z) : Pass.Progress true b z := by
   | short step _ ih => exact step.frame.progress.trans ih
   | value run _ dest _ ih => exact (interval run dest).progress.trans ih
 
-theorem Visits.safe {k : Focus} (order : Visits b xs z) (ok : Good k xs) : State k b → State k z := by
+theorem Visits.safeAt {names} {k : FocusAt names} (order : Visits b xs z) (ok : Good k xs) :
+    State k b → State k z := by
   induction order with
   | nil => exact id
-  | short step _ ih => exact ih (fun _ mem => ok _ (.tail _ mem)) ∘ step.frame.safe
-  | value run _ dest _ ih =>
-    exact ih (fun _ mem => ok _ (.tail _ mem)) ∘ (interval run dest).safe ((ok _ (.head _)).2 _ rfl)
+  | short step _ ih =>
+    obtain ⟨d,_,_,run⟩ := step
+    exact fun h => ih (fun _ mem => ok _ (.tail _ mem))
+      ((Slots.step d).pathExprAt _ _ (ok _ (.head _)).1 h run).1
+  | value run _ _ _ ih =>
+    exact fun h => ih (fun _ mem => ok _ (.tail _ mem))
+      ((Slots.step _).exprAt _ _ ((ok _ (.head _)).2 _ rfl) h run).1
+
+theorem Visits.safe {k : Focus} (order : Visits b xs z) (ok : Good k xs) : State k b → State k z :=
+  order.safeAt ok
 
 theorem Visits.select (order : Visits b (xs ++ (name,some e) :: ys) z) :
     ∃ a u d w v, Visits b xs a ∧ (Check.exprAt d e w).run a = .ok (v,u) ∧
@@ -48,10 +56,10 @@ private def rowSites (m : Nat) : Row → Collect
   | (_,some e) => walk m (.expr e)
   | (id,none) => do add .resolution id.span; add .expression id.span
 
-private theorem growsRow {sp m} (r : Row) : Grows sp (rowSites m r) := by
+private theorem growsRow {sp m role} (r : Row) : ByRole.Grows sp (rowSites m r) role := by
   obtain ⟨_,_|_⟩ := r
-  · exact Grows.seq growsAdd growsAdd
-  exact growsVisit
+  · exact ByRole.Grows.seq ByRole.growsAdd ByRole.growsAdd
+  exact ByRole.growsVisit
 
 private def head (p : _root_.Surface.Path) (ts : List TypeExpr) (m : Nat) : Collect := do
   add .resolution p.span
@@ -74,84 +82,94 @@ private theorem walks (m : Nat) :
 
 /-- Isolate a field or spread using the source position, including
 all shorthand and generic argument sites on either side. -/
-private theorem window {ls rs : List Row} {u : St}
+private theorem protect {ls rs : List Row} {u : St} {names}
     (eq : inputs rows base = ls ++ (name,some e) :: rs)
-    (valid : Index.State (Index.extent a) a)
-    (pre : Pass.Progress true b a) (post : Pass.Progress true u z)
-    (before : ∀ {k : Focus}, Good k ts → Good k ls → State k b → State k a)
-    (after : ∀ {k : Focus}, Good k rs → State k u → State k z) :
-    Conditions.Window b z (.expr (.mk (.struct p ts rows base) s)) a u (.expr e) := by
-  refine ⟨pre,post.during,?_,valid,?_⟩
-  · intro k off state
-    refine before (fun _ _ => .source (fun on => (off on).elim)) ?_ state
-    rintro ⟨_,val⟩ _
-    exact ⟨by cases val <;> trivial,fun _ _ => Or.inr (fun on => (off on).elim)⟩
-  intro y cost
-  have grow (m) : Grows y.sp (head p ts m) := Grows.seq growsAdd (growsList fun _ => growsVisit)
+    (before : ∀ {k : FocusAt names}, Good k ts → Good k ls → State k b → State k a)
+    (after : ∀ {k : FocusAt names}, k.named p.span → Good k rs → State k u → State k z) :
+    Conditions.PartFrame names b z (.mk (.struct p ts rows base) s) a u (.expr e) := by
+  intro pos cost
+  have grow (m) : ByRole.Grows pos (head p ts m) (role names) :=
+    ByRole.Grows.seq ByRole.growsAdd (ByRole.growsList fun _ => ByRole.growsVisit)
   have perm : (inputs rows base).Perm ((name,some e) :: (ls ++ rs)) := eq.symm ▸ List.perm_middle
-  have cut := fun m => focusItem (f := rowSites m) perm growsRow (cost m)
-  refine ⟨?_,?_,?_⟩
+  have cut := fun m => focusByRole (role := role names) (f := rowSites m) perm growsRow (cost m)
+  constructor
   · intro m
     cases m with
     | zero => intro _ _ bad; contradiction
     | succ m =>
-      simp only [Conditions.Part.node,walks]
-      exact Cost.seq growsAdd (Cost.seq (grow m) (cut m).1)
-  · intro root eq
-    cases eq
-    intro m room same
-    cases m with
-    | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
-    | succ m =>
-      rw [walks] at room
-      obtain ⟨before,_,hit,apart⟩ :=
-        (room.split growsAdd (Cost.seq (grow m) (cut m).1)).1.none growsAdd
-      cases hit
-      change s = y.sp at same
-      rw [same] at apart
-      change (pin y.sp :: before).count (pin y.sp) = _ at apart
-      simp at apart
+      rw [walks]
+      exact ByRole.Cost.seq ByRole.growsAdd (ByRole.Cost.seq (grow m) (cut m).1)
   intro m room
   cases m with
   | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
   | succ m =>
-    simp only [Conditions.Part.node,walks] at room
-    have rest := (room.split growsAdd (Cost.seq (grow m) (cut m).1)).2
+    rw [walks] at room
+    obtain ⟨parent,rest⟩ := room.split ByRole.growsAdd (ByRole.Cost.seq (grow m) (cut m).1)
     obtain ⟨front,items⟩ := rest.split (grow m) (cut m).1
     obtain ⟨here,away⟩ := (cut m).2 items
-    refine ⟨⟨m,here⟩,?_⟩
+    refine ⟨?_,⟨m,here⟩,?_⟩
+    · rintro rfl same
+      obtain ⟨prior,_,hit,apart⟩ := parent.none ByRole.growsAdd
+      cases hit
+      change s = pos at same
+      rw [same] at apart
+      change (pin pos :: prior).count (pin pos) = prior.count (pin pos) at apart
+      simp at apart
     intro k same
     have clear : child k (head p ts m) := by
       intro _; rw [same]; exact front.none (grow m)
-    have types := (clear.split growsAdd (growsList fun _ => growsVisit)).2
+    obtain ⟨path,types⟩ := clear.split ByRole.growsAdd (ByRole.growsList fun _ => ByRole.growsVisit)
     have clean : Good k (ls ++ rs) := by
-      rintro ⟨id,v⟩ mem
-      refine ⟨by cases v <;> trivial,?_⟩
-      rintro x rfl
-      apply child.expr (d := m)
-      intro _; rw [same]; exact away _ mem
-    exact ⟨before (fun t i => (types.each (fun _ => growsVisit) t i).ty)
+      rintro ⟨id,val⟩ mem
+      have one : child k (rowSites m (id,val)) := by
+        intro _; rw [same]; exact away _ mem
+      cases val with
+      | none => exact ⟨(one.split ByRole.growsAdd ByRole.growsAdd).1.name,by intro _ bad; contradiction⟩
+      | some x => exact ⟨trivial,by intro y hit; cases Option.some.inj hit; exact one.expr⟩
+    exact ⟨before (fun t i => (types.each (fun _ => ByRole.growsVisit) t i).ty)
       (fun x i => clean x (List.mem_append_left _ i)),
-      after (fun x i => clean x (List.mem_append_right _ i))⟩
+      after path.name (fun x i => clean x (List.mem_append_right _ i))⟩
+
+theorem enteredFramed {d w v}
+    (body : (Check.exprBodyAt (d+1) (.mk (.struct p ts rows base) s) w).run b = .ok (v,z))
+    (initial : Index.State (Index.extent b) b) (expect : Index.Good (Index.extent b) w)
+    (hit : (name,some e) ∈ inputs rows base) :
+    ∃ a u d w v, Conditions.Window b z (.expr (.mk (.struct p ts rows base) s)) a u (.expr e) ∧
+      (Check.exprAt d e w).run a = .ok (v,u) ∧ Index.Good (Index.extent a) w ∧
+      Conditions.PartFrame true b z (.mk (.struct p ts rows base) s) a u (.expr e) := by
+  rw [Check.exprBodyAt.eq_def] at body
+  dsimp only [_root_.Surface.Expr.k] at body
+  cases d with
+  | zero => rw [Check.structExprAt] at body; contradiction
+  | succ d =>
+    obtain ⟨_,_,start,keep,order,finish⟩ := traceAt body initial expect
+    obtain ⟨ls,rs,eq⟩ := List.mem_iff_append.mp hit
+    rw [eq] at order
+    obtain ⟨a,u,_,_,_,pre,run,valid,dest,post⟩ := order.select
+    have frame : ∀ names, Conditions.PartFrame names b z (.mk (.struct p ts rows base) s)
+        a u (.expr e) :=
+      fun _ => protect eq (fun types left h => pre.safeAt left (keep types h))
+        (fun path right h => finish.safeAt path (post.safeAt right h))
+    refine ⟨_,_,_,_,_,⟨start.trans pre.progress,(post.progress.trans finish.progress).during,
+      ?_,valid,?_⟩,run,dest,frame true⟩
+    · intro k off state
+      refine pre.safe ?_ (keep (fun _ _ => .source (fun on => (off on).elim)) state)
+      rintro ⟨_,val⟩ _
+      exact ⟨by cases val <;> trivial,fun _ _ => Or.inr (fun on => (off on).elim)⟩
+    intro y cost
+    obtain ⟨whole,cut⟩ := frame false (pos := y.sp) cost
+    refine ⟨whole,?_,fun n room => (cut n room).2⟩
+    intro parent eq
+    cases eq
+    exact fun n room => (cut n room).1 rfl
 
 theorem entered {d w v}
     (body : (Check.exprBodyAt (d+1) (.mk (.struct p ts rows base) s) w).run b = .ok (v,z))
     (initial : Index.State (Index.extent b) b) (expect : Index.Good (Index.extent b) w)
     (hit : (name,some e) ∈ inputs rows base) :
     Conditions.Entered b z (.expr (.mk (.struct p ts rows base) s)) e := by
-  rw [Check.exprBodyAt.eq_def] at body
-  dsimp only [_root_.Surface.Expr.k] at body
-  cases d with
-  | zero => rw [Check.structExprAt] at body; contradiction
-  | succ d =>
-    obtain ⟨_,_,start,keep,order,finish⟩ := trace body initial expect
-    obtain ⟨ls,rs,eq⟩ := List.mem_iff_append.mp hit
-    rw [eq] at order
-    obtain ⟨_,_,_,_,_,pre,run,valid,dest,post⟩ := order.select
-    refine ⟨_,_,_,_,_,window eq valid (start.trans pre.progress)
-      (post.progress.trans finish.progress) ?_ ?_,run,dest⟩
-    · exact fun types left h => pre.safe left (keep types h)
-    · exact fun right h => finish.safe (post.safe right h)
+  obtain ⟨_,_,_,_,_,window,run,good,_⟩ := enteredFramed body initial expect hit
+  exact ⟨_,_,_,_,_,window,run,good⟩
 
 theorem recorded (ok : ValueRecording c (.mk (.struct p ts rows base) s))
     (hit : (name,some e) ∈ inputs rows base) : ValueRecording c e := by
