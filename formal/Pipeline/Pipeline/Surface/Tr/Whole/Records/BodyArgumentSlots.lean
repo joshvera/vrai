@@ -103,6 +103,45 @@ theorem methodArgument (ok : ValueRecording c (.mk (.method x f args) s))
     · intro k m away
       exact recv.safe (away.split growsVisit growsAdd).1.expr
 
+variable {p : _root_.Surface.Path} {sp : Span}
+
+theorem namedArgument (ok : ValueRecording c (.mk (.call (.mk (.path p) sp) args) s))
+    (enabled : Check.pathText p ≠ "enabled") (steps : Check.pathText p ≠ "steps_to")
+    (hit : Arg.mk name e ∈ args) : ValueRecording c e := by
+  obtain ⟨d,_,_,_,_,body,good,reg⟩ := Region.body ok
+  rw [Check.exprBodyAt.eq_def] at body
+  dsimp only [_root_.Surface.Expr.k] at body
+  cases d with
+  | zero => rw [Check.callExprAt] at body; contradiction
+  | succ d =>
+    have trace := named (d := d) (args := args) (sp := sp) (s := s) enabled steps good
+      (Index.Extent.refl _) reg.valid body
+    refine recorded (head := fun m => walk m (.expr (.mk (.path p) sp))) reg ?_
+      (fun _ => growsVisit) (.refl _) (fun _ h => h) trace hit
+    intro m
+    rw [BodyLimits.Occurrence.visit]
+    dsimp only
+    rw [← walks]
+    rfl
+
+theorem edgeOf {i k n child}
+    (enabled : Check.pathText p ≠ "enabled") (steps : Check.pathText p ≠ "steps_to")
+    (edge : ChildEdge i (.job c n (.value (.mk (.call (.mk (.path p) sp) args) s))) k child) :
+    i = k+1 ∧ Requirements.NamedChild c p args child := by
+  generalize eq : ExprKind.call (.mk (.path p) sp) args = kind at edge
+  cases edge with
+  | compound _ need _ =>
+    cases eq
+    exact ⟨rfl,Requirements.callChildren
+       (n := valueBudget c n s) (s := s) (sp := sp) enabled steps need⟩
+  | branch other | operand other | path other => cases other <;> contradiction
+  | entry =>
+    rename_i lit _
+    cases lit with
+    | values shape => cases shape <;> contradiction
+    | pairs => contradiction
+  | member | record => contradiction
+
 end Arguments
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

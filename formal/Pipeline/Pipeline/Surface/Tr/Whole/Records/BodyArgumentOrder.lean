@@ -176,6 +176,20 @@ theorem branch {q : Prop} [Decidable q] {p' : M α}
     (yes : Covers n args p) (no : Covers n args p') :
     Covers n args (if q then p else p') := by split <;> assumption
 
+/-- The maps intrinsic checks its two set arguments directly, in order. -/
+theorem pair {x y : Expr} {i j} {f : V → V → M V}
+    (early : ∀ a b, Pass.Safe (f a b))
+    (later : ∀ {k} a b, Slots.Safe k (f a b)) :
+    Covers n [.mk i x,.mk j y] (do
+      let a ← Check.exprAt d x none
+      let b ← Check.exprAt d y none
+      f a b) := by
+  intro b _ valid v z run
+  obtain ⟨a,_,first,rest⟩ := bindRun run
+  obtain ⟨u,_,second,last⟩ := bindRun rest
+  exact ⟨_,_,.refl _,valid,.cons first Index.Good.none (.cons second Index.Good.none .nil),
+    frame (early a u) (fun {k} => @later k a u) last⟩
+
 end Covers
 
 private theorem start {x : Expr} {g : V → M V} {v}
@@ -213,10 +227,19 @@ local elab "argument_step" : tactic => withMainContext do
        · intro _ _; checker_slots)))
   | ``Check.exprAt => evalTactic (← `(tactic|
       (subst_vars
-       refine Covers.after (Covers.single ?_) ?_ ?_
-       · checker_index
-       · intro _; checker_effect
-       · intro _ _; checker_slots)))
+       first
+       | refine Covers.after (Covers.single ?_) ?_ ?_
+         · checker_index
+         · intro _; checker_effect
+         · intro _ _; checker_slots
+       | refine Covers.pair ?_ ?_
+         · intro _ _; split <;> checker_effect
+         · intro _ _ _
+           split
+           · checker_slots
+           · intro _ _ _ _ run
+             obtain ⟨_,_,bad,_⟩ := bindRun run
+             contradiction)))
   | ``Check.selfCallAt => evalTactic (← `(tactic|
       (refine Covers.viaSelf ?_ ?_ ?_
        · intro _ _ _ h
@@ -251,6 +274,20 @@ theorem method {x : Expr} {f : Ident} {v}
   have _eff := Pass.step d
   have _slots := Slots.step d
   repeat' argument_step
+  done
+
+set_option maxHeartbeats 1500000 in
+set_option maxRecDepth 4096 in
+theorem named {p : _root_.Surface.Path} {sp w}
+    (enabled : Check.pathText p ≠ "enabled") (steps : Check.pathText p ≠ "steps_to")
+    (expect : Index.Good n w) :
+    Covers n args (Check.callExprAt (d+1) (.mk (.path p) sp) args w s) := by
+  rw [Check.callExprAt.eq_def]
+  dsimp only [_root_.Surface.Expr.k]
+  have _ih := Index.step d
+  have _eff := Pass.step d
+  have _slots := Slots.step d
+  repeat' first | argument_step | contradiction
   done
 
 end Arguments
