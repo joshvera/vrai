@@ -54,14 +54,14 @@ private theorem drawVisit (hit : draw? e = some dom)
 
 theorem Checked.draw (checked : Checked c true (.let_ p ann e sp))
     (hit : draw? e = some dom) : ValueRecording c dom := by
-  obtain ⟨b,t,_,actual,valid,home,later,_,keep⟩ := checked.head
-  obtain ⟨w,a,v,z,ws,read,expr,rfl⟩ := drawVisit (d := checkDepth-2) hit actual
+  obtain ⟨depth,b,t,_,actual,valid,home,later,_,keep⟩ := checked.head
+  obtain ⟨w,a,v,z,ws,read,expr,rfl⟩ := drawVisit (d := depth) hit actual
   obtain ⟨before,dest⟩ := inputStart valid read
   have reg : Operand.Region c a z e true := by
     refine ⟨checked.registry,checked.ready,before,(BodyBindings.annotationPass read).cur.trans home,
       (writesDuring _ _).trans later,?_⟩
     intro y u site _
-    exact keep (Inside.input site actual read (afterWrites _))
+    exact keep (Inside.input site actual read (afterWrites _)) (site.later.trans (writesDuring _ _))
   have part : Conditions.Window a z (.expr e) a z (.expr dom) := by
     obtain ⟨path,fn,name,s,rfl,_⟩ := shapeOfDraw hit
     refine Arguments.window (args := [.mk name dom]) (ls := []) (rs := [])

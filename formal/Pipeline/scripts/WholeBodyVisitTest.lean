@@ -1929,6 +1929,32 @@ Its two operand resolutions must survive the later empty-set check. -/
         unless pos == e.sp do throw <| IO.userError "branch type failure at the wrong span"
   IO.println "Checked conditional inference from a later branch and a peeled final block"
 
+-- A final else block re-enters stepAt. Its guard and its inner
+-- conditional have separate recordings under the same action owner.
+#eval show IO Unit from do
+  let x := fun off =>
+    let pos := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨"x",off,off+1⟩],pos⟩) pos
+  let .ok (_,start) := (Check.bind "x" .bool).run emptyContext.st
+    | throw <| IO.userError "failed to bind action input"
+  let inner := Expr.mk (.if_ (x 22) (.mk [] (x 25) ⟨24,27⟩) (some (x 30))) ⟨21,31⟩
+  let body := Block.mk [.require (x 17) ⟨16,19⟩] inner ⟨15,32⟩
+  let finalElse := Expr.mk (.block body) ⟨14,33⟩
+  let nested := Expr.mk (.if_ (x 8) (.mk [] (x 11) ⟨10,13⟩) (some finalElse)) ⟨7,33⟩
+  let root := Expr.mk (.if_ (x 1) (.mk [] (x 4) ⟨3,6⟩) (some nested)) ⟨0,33⟩
+  let .ok ((),st) := (Check.stepAt 64 root .bool).run start
+    | throw <| IO.userError "nested conditional action did not check"
+  let cx := { emptyContext with st }
+  let .ok () := visit 48 cx 96 (.action root)
+    | throw <| IO.userError "scanner rejected a recorded action chain"
+  for off in [1,4,8,11,17,22,25,30] do
+    let broken := { cx with st := { st with resAt := st.resAt.erase (0,off,off+1) } }
+    let .error ⟨.missingRecord,0,_,pos,_⟩ := visit 48 broken 96 (.action root)
+      | throw <| IO.userError s!"missed a deleted action recording at {off}"
+    unless pos == Span.mk off (off+1) do
+      throw <| IO.userError s!"reported a different branch for deletion at {off}"
+  IO.println "Checked action chains, final block guards and nested conditional tails"
+
 /- A nested block shadows the input after reading it on the RHS. The
 last two reads are below the block tail, beyond both bindings. -/
 #eval show IO Unit from do
@@ -3677,6 +3703,23 @@ end Bindings
     ``ActionSlot.probed,
     ``followBound,
     ``ActionSlot.dispatch,
+    ``Conditions.pastScope,
+    ``StatementSlot.Checked.matchingFacts,
+    ``EnteredAt.scope,
+    ``ActionSlot.nested,
+    ``ActionBlock.interval,
+    ``ActionBlock.statement,
+    ``ActionBlock.returned,
+    ``StatementSlot.Checked.noIssue,
+    ``StatementSlot.Checked.follow,
+    ``ActionBlock.follow,
+    ``ActionChain.progress,
+    ``ActionChain.safe,
+    ``ActionSlot.ofBranch,
+    ``ActionChain.parts,
+    ``ActionChain.flow,
+    ``ActionSlot.flow,
+    ``ActionFlow.descend,
     ``Conditions.schedule, ``Conditions.countCost, ``Conditions.countPositive,
     ``Conditions.countRoom, ``Conditions.Chain.cost, ``Conditions.Visits.progress,
     ``Conditions.Visits.indices, ``Conditions.Visits.safe, ``Conditions.Visits.select,

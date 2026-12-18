@@ -16,7 +16,7 @@ local notation "walk" => BodyLimits.Occurrence.visit
 variable {b a u z : St} {c : ScanCx} {d : Nat} {ss : List Stmt} {t : Expr}
     {w : Option Check.Ty} {v : V} {s : Span} {x : Stmt}
 
-private theorem pastScope (initial : Index.State (Index.extent b) b)
+theorem pastScope (initial : Index.State (Index.extent b) b)
     (enter : Check.enter.run b = .ok ((),a)) (leave : Check.leave.run u = .ok ((),z))
     (dest : Index.Good (Index.extent b) w) (t : _root_.Surface.Block) :
     Window b z (.block t) a u (.block t) ∧ Index.Good (Index.extent a) w := by
