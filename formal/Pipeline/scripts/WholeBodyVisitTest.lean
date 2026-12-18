@@ -1206,6 +1206,7 @@ end Bindings
     ``PickLimit.rejects, ``picksFailure, ``lastPick,
     ``bindingKnown, ``stepKnown, ``suffixKnown, ``RootAt.checkedSuffix, ``RootAt.knownLet,
     ``letSlot, ``RootAt.typedOrProbe, ``predicateRhs, ``ProbeAt.signature, ``ProbeAt.gap,
+    ``BodyHistory.Slots.visitKeys, ``BodyHistory.Slots.sameVisit, ``BodyHistory.Slots.ordinaryExcludes,
     ``BodyHistory.Slots.ordinaryRoot, ``BodyHistory.Slots.fromOrdinarySlot,
     ``RecordedSuffix.recordedGuard, ``RecordedSuffix.typedOrProbe, ``RecordedSuffix.guardRead,
     ``RootAt.recordedSuffix, ``Requirements.StatementPlan.localGap, ``recordedCall,

@@ -118,6 +118,22 @@ theorem forcedKey {j key o} (h : (localMode j key).owner = some o) : key = o := 
 theorem monoOwner {j key} (gen : generated j = true) :
     (localMode j key).owner = some key := by simp [Mode.owner,gen]
 
+/-- No committed callable can enter specialized recording under
+the key of an ordinary block, even at a different source span. -/
+theorem ordinaryExcludes {v' : Visit} {q' : Block} (p : Phases w) (uniq : Pass.Unique st)
+    (mem : v ∈ w.visits) (hit : blockAt v = some q)
+    (plain : (localMode v.job q.key).owner = none)
+    (other : v' ∈ w.visits) (body : blockAt v' = some q') :
+    (localMode v'.job q'.key).owner ≠ some q.key := by
+  intro active
+  have key := forcedKey active
+  have first := ((lines p uniq mem).block _ hit).1
+  have second := ((lines p uniq other).block _ body).1
+  have eq := sameVisit p uniq other mem (second.symm.trans (key.trans first))
+  subst v'
+  rw [key,plain] at active
+  contradiction
+
 def chosen (v : Visit) (q : Block) (sp : Span) : Target :=
   ⟨home v.job,q.key,sp,generated v.job⟩
 
