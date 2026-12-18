@@ -1230,6 +1230,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``VisitScan.container,
     ``VisitScan.positive,
     ``VisitScan.probe,
+    ``replayEntry,
+    ``VisitScan.ofDispatch,
     ``ComponentReplay.tuple,
     ``componentDigits,
     ``constantRangeList,

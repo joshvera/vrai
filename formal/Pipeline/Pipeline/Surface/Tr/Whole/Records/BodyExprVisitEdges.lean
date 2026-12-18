@@ -752,5 +752,97 @@ theorem probe {u} (selected : roots st = .ok rs) (history : TypeHistory rs c)
 
 end Membership
 
+/-- Exactly the negative probe at a committed return, with its original
+checker depth. Neither expression budgets nor child scans are inputs. -/
+def ReturnDispatch (rs : RequestRoots st) : Prop :=
+  ∀ {c : Cx} {i b u n Γ x}, (∃ g model, Check.checkModel g model true = .ok st) →
+    StmtPath rs x true (i+1) b [] (n+1) Γ c → Ordinary x →
+    (Check.actionCallAt i x).run b = .ok (none,u) →
+    directValue x.k ≠ true → Failure.boundKey c x = none
+
+private theorem rootVisit {g model step r u}
+    (selected : roots st = .ok rs) (scan : BodyLimits.scan st = .ok ())
+    (negative : ReturnDispatch rs) (checked : Check.checkModel g model true = .ok st)
+    (entry : BodyEntry.Entry rs step r b c (.graph g model))
+    (pos : RootSite rs r b step i u x w n) : VisitScan c n x := by
+  apply root selected scan entry pos
+  intro action body probe ordinary other
+  subst step
+  cases pos with
+  | returned shape =>
+    exact negative (i := checkDepth-2) (n := 998) (Γ := fun _ => none)
+      ⟨_,_,checked⟩ (.root (replayEntry checked entry) shape) ordinary probe other
+  | guard shape =>
+    obtain ⟨_,empty⟩ := body
+    rw [shape] at empty
+    cases empty
+
+private theorem deeper (seen : VisitScan c n x) : VisitScan c.deeper n x :=
+  move (c := c) rfl seen
+
+set_option maxHeartbeats 1600000 in
+/-- Project the selected walk by induction on the visit, with a single
+return-dispatch proof shared by graph roots and statement suffixes. -/
+theorem ofDispatch {actual} (selected : roots st = .ok rs) (scan : BodyLimits.scan st = .ok ())
+    (negative : ReturnDispatch rs) (path : VisitPath rs c actual i b x w n) :
+    VisitScan c n x := by
+  have history := typeHistory selected scan
+  induction path with
+  | root checked entry pos => exact rootVisit selected scan negative checked entry pos
+  | predicate site => exact .value ((canonical (d := 1000)).mp (site.path.scanned selected scan).tail)
+  | returned site ordinary miss =>
+    exact returned (d := 999) ordinary (site.path.scanned selected scan).tail
+      (negative site.checked site.path ordinary miss)
+  | guard site => exact statementGuard selected site
+  | guardLet site =>
+    exact .value ((canonical (d := 1000)).mp (site.path.scanned selected scan).matchGuard.1)
+  | seqFilter parent plain enter ih => exact seqFilter selected parent ih plain enter
+  | seqValue parent plain enter guard run layout visit ih =>
+    exact seqValue selected parent ih plain enter guard run layout visit
+  | ifGuard parent plain start run ih => exact ifGuard selected parent ih plain start run
+  | ifElseTail _ plain wrapper _ _ ih => exact ifElseTail ih plain wrapper
+  | ifThen _ plain _ _ _ pos ih => exact ifThen ih plain pos
+  | blockChild _ plain _ pos ih => exact blockChild ih plain pos
+  | stored parent plain field ih => exact stored selected parent ih plain field
+  | item _ plain pos ih => exact item ih plain pos
+  | argument parent plain pos run layout visit ih =>
+    exact argument selected parent ih plain pos run layout visit
+  | heldField _ _ _ _ _ direct | guarded _ _ _ _ _ _ direct => exact deeper direct
+  | component parent plain ih => exact component selected parent ih plain
+  | scrutinee _ plain ih => exact scrutinee ih plain
+  | indexed _ plain ih => exact (indexed ih plain).1
+  | indexKey parent plain base dom layout visit ih =>
+    exact indexKey selected parent ih plain base dom layout visit
+  | endpoint parent plain child ih => exact endpoint selected parent ih plain child
+  | negated parent plain ih => exact negated selected parent ih plain
+  | minus parent plain run other ih => exact minus selected parent ih plain run other
+  | operand parent kind plain checked pos ih =>
+    exact operand selected (history _) parent ih kind plain checked pos
+  | compared parent kind plain order pos ih =>
+    exact compared selected (history _) parent ih kind plain order pos
+  | subset parent plain order pos _ _ ih =>
+    exact deeper (compared selected (history _) parent ih (.inr rfl) plain order pos)
+  | probe parent plain order ih => exact probe selected (history _) parent ih plain order
+  | container parent plain order interval list ih =>
+    exact container selected (history _) parent ih plain order interval list
+  | memberBound parent plain order pos ih => exact memberBound selected parent ih plain order pos
+  | typedPrefix parent kind plain _ ih | typedLeft parent kind plain _ _ ih =>
+    exact (typedChain selected (history _) parent ih kind plain).1
+  | typedRight parent kind plain _ _ ih | typedSibling parent kind plain _ ih =>
+    exact (typedChain selected (history _) parent ih kind plain).2
+  | typedOrder parent kind plain infer atomic order pos ih =>
+    exact typedOrder selected (history _) parent ih kind plain infer atomic order pos
+  | arithLeft parent kind chain plain left ih =>
+    exact (arith selected (history _) parent ih kind chain plain left).1
+  | arithRight parent kind chain plain left ih =>
+    exact (arith selected (history _) parent ih kind chain plain left).2
+  | logicLeft parent kind plain ordinary left ih =>
+    exact (logic selected (history _) parent ih kind plain ordinary left).1
+  | logicRight parent kind plain ordinary left ih =>
+    exact (logic selected (history _) parent ih kind plain ordinary left).2
+  | arm parent plain child schedule read input row scope seen run layout visit _ =>
+    exact arm selected parent plain child schedule read input row scope seen run layout visit
+  | getterReceiver _ _ _ seen _ => exact .value seen
+
 end VisitScan
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

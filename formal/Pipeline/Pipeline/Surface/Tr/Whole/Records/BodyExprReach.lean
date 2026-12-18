@@ -712,7 +712,7 @@ theorem rootTrace (entry : Entry rs step r b c (.graph g model))
 
 /-- Use the recording input of the checked graph, retaining
 the entire checker state at entry, including its substitutions. -/
-private theorem replayEntry (checked : Check.checkModel g model true = .ok st)
+theorem replayEntry (checked : Check.checkModel g model true = .ok st)
     (entry : Entry rs step r b c (.graph g model)) : Entry rs step r b c := by
   obtain ⟨h⟩ := BodyHistory.checkedHistory checked
   have same : BodyEntry.Recording.input st .fromState =

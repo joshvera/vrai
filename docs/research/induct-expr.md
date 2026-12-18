@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 445
+# F0019 expression induction, #440 checkpoint 446
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,18 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 446, visit induction up to negative action dispatch
+
+`VisitScan.ofDispatch` handles all 40 constructors of `VisitPath`.
+Both action roots and returned statement suffixes use the same
+`ReturnDispatch` hypothesis. The graph case uses the existing
+`replayEntry` proof, now exported, to recover the committed statement
+path. Proving that a missed action probe cannot leave a bound action
+key at an ordinary return is still required before removing
+`scanVisits`. The pending-step rule alone excludes this case by
+definition. No sketch premise changed. The expression audit checks
+1,388 reports and 13 obligations remain.
 
 ### Checkpoint 445, membership scans
 
