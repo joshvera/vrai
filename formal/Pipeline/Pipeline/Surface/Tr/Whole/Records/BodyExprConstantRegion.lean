@@ -67,22 +67,26 @@ theorem assignment {g model st key row} {h : History g model st} {p : Phases h}
     (visit.otherValues inj assigned (cost checkDepth) visit.suffixChecks
       (Pass.intervals p).total.constants (visit.once selected).2 restored)
 
-/-- The two writes after the intrinsic body can only touch the
-parent span. A proper child is disjoint from both writes. -/
-theorem body {raw u} (reg : ConstantRegion q b z x true)
-    (trace : Trace d b x w raw u v z) : ConstantRegion q b u x false := by
-  have run : ValueRun d b x w z := ⟨_,.inl trace.continuation.choose_spec.2.2⟩
+/-- After either an intrinsic or a full run, the remaining writes
+touch only the parent span. Proper children keep their slots. -/
+theorem atBody {raw u} (reg : ConstantRegion q b z x true)
+    (run : ValueRun d b x w z)
+    (body : (Check.exprBodyAt d x w).run b = .ok (raw,u)) : ConstantRegion q b u x false := by
   obtain ⟨_,_,checked,post⟩ := run.body
-  rw [trace.body] at checked
+  rw [body] at checked
   cases checked
   refine ⟨⟨reg.slots.registry,reg.slots.ready,reg.slots.valid,reg.slots.home,
     post.trans reg.slots.tables,?_⟩,?_⟩
   · intro y a site proper
-    exact reg.slots.keep (wrap run trace.body site (proper rfl)) (by simp)
+    exact reg.slots.keep (wrap run body site (proper rfl)) (by simp)
   intro y cost proper keep
   apply reg.vacant (y := y) cost (by simp)
   intro m n start room
-  exact run.finish trace.body (keep start room) (fun _ => proper rfl n room)
+  exact run.finish body (keep start room) (fun _ => proper rfl n room)
+
+theorem body {raw u} (reg : ConstantRegion q b z x true)
+    (trace : Trace d b x w raw u v z) : ConstantRegion q b u x false :=
+  reg.atBody ⟨_,.inl trace.continuation.choose_spec.2.2⟩ trace.body
 
 /-- Split at the actual checker state between the two operands.
 The other operand's source walk has no occurrence of the protected slot. -/

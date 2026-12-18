@@ -4907,6 +4907,52 @@ def SomePayload (p : _root_.Surface.Path) (args : List SArg) (d : Nat) (a : St)
     d = n+1 ∧ args = [.mk id x] ∧ (Check.exprAt n x (some elem)).run a = .ok (y,m) ∧
     (Check.noteRes p.span (.ctor v.ty 1)).run m = .ok ((),z)
 
+/-- A constructor payload keeps the argument's recording and vacancy
+evidence even if the alias lookup changed the callable table. -/
+theorem SomePayload.region {p : _root_.Surface.Path} {q : BodyLimits.ScanCx}
+    {sp args hit exit w}
+    (payload : SomePayload p args (d-4) a hit v exit)
+    (pick : (Check.resolveCtorAt (d-4) p none).run b = .ok (hit,a))
+    (reg : ConstantRegion q b z (.mk (.call (.mk (.path p) sp) args) s) true)
+    (pairs : ConstantPairs q (.mk (.call (.mk (.path p) sp) args) s))
+    (inner : (Check.exprInnerAt (d-1) (.mk (.call (.mk (.path p) sp) args) s) w).run b =
+      .ok (v,z))
+    (body : (Check.exprBodyAt (d-2) (.mk (.call (.mk (.path p) sp) args) s) w).run b =
+      .ok (v,exit)) :
+    ∃ elem n id child y m, v.ty = .option elem ∧ d = n+5 ∧ args = [.mk id child] ∧
+      (Check.exprAt n child (some elem)).run a = .ok (y,m) ∧
+      Index.Good (Index.extent a) (some elem) ∧ ConstantRegion q a m child true ∧
+      ConstantPairs q child ∧ (Check.noteRes p.span (.ctor v.ty 1)).run m = .ok ((),exit) := by
+  obtain ⟨elem,n,id,child,y,m,ty,rfl,level,rfl,checked,note⟩ := payload
+  have indexed := lookupIndex reg.slots.valid pick
+  rw [ty] at indexed
+  have good : Index.Good (Index.extent a) elem := by
+    change Index.Nominal _ (.option elem) at indexed
+    cases indexed with
+    | option valid => exact valid
+    | scalar impossible => contradiction
+  refine ⟨_,_,_,_,_,_,ty,by omega,rfl,checked,Index.Good.some good,?_⟩
+  rw [show d-1 = d-2+1 by omega] at inner
+  have region := reg.atBody ⟨_,.inr inner⟩ body
+  have valid := ((Index.step _).resolveCtorAt _ _ Index.Good.none
+    (Index.Extent.refl _) reg.slots.valid pick).2.1
+  have pre := ((Pass.step _).resolveCtorAt _ _).progress (b := true) pick
+  have post := (Pass.Safe.noteRes _ _).progress (b := true) note
+  have both := region.window (x := child) (a := a) (u := m) pairs (by
+    refine BodyLayout.Arguments.window (args := [.mk id child]) (ls := []) (rs := [])
+      (head := fun j => BodyLimits.Occurrence.visit j (.expr (.mk (.path p) sp)))
+      ?_ (fun _ => Slots.growsVisit) rfl valid pre post ?_ ?_
+    · intro j
+      rw [BodyLimits.Occurrence.visit]
+      dsimp only
+      rw [← BodyLayout.Arguments.walks]
+      rfl
+    · intro k j _ _ start
+      exact ((Slots.step _).resolveCtorAt _ _ start pick).1
+    · intro k _ start
+      exact (Slots.Safe.noteRes (k := k) _ _ trivial start note).1)
+  exact ⟨both.1,@both.2,note⟩
+
 /-- A Some spelling can reach an installed function or a constructor.
 Only a cold qualified alias can supply a result whose indices have
 not already been established at entry. -/

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 514
+# F0019 expression induction, #440 checkpoint 515
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,12 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 515, argument slots across the constructor write
+
+`ConstantRegion.atBody` now covers intrinsic visits as well as full checks. `SomePayload.region` uses the shared argument interval to derive the child's indexed hint, recording and vacancy evidence, and conversion pairs. The call still needs its recorded resolution, scanner budget and translation from that child.
+
+Merged whole-bodies through `1e899f857`. The focused gates check 1,489 expression and 1,316 layout reports. Twelve named obligations remain.
 
 ### Checkpoint 514, constructor selected before callable registration
 
