@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 350
+# F0019 expression induction, #440 checkpoint 351
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 351, single arithmetic checks in constant assignments
+
+`ConstantNumber.paired` matches `CheckedPair` to the actual
+`PairOrder` and its exit. The left-first case identifies the
+reconstructed scalar RHS exit with the inner check using
+`joinedState`. The right-first case follows the actual inferred
+hint or literal check. Both use `PairPosition.indices`.
+
+`ConstantNumber.binary` now returns both operands for the paired
+and flattened paths, the scalar layout and evidence for the
+conversion slot. Translating the operands and any Nat conversion
+is still part of `constReplay`. There are 13 named obligations.
 
 ### Checkpoint 350, arithmetic constant operand slots
 

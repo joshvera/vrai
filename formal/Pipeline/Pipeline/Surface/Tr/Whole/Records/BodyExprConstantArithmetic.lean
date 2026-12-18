@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprConstantRegion
 import Pipeline.Surface.Tr.Whole.Records.BodyExprImmediate
+import Pipeline.Surface.Tr.Whole.Records.BodyExprIndices
 
 /-! F0019, #440. Arithmetic constant operands use their actual checker
 intervals, even when the first source operand was checked last. -/
@@ -11,7 +12,7 @@ open BodyLayout BodyLayout.Operand
 open BodyLimits (ScanCx)
 
 variable {q : ScanCx} {a b z : St} {d : Nat} {x l r : SExpr}
-  {w : Option Check.Ty} {v : V} {s : Span} {op : BinaryOp} {τ : Ty} {t : Check.Ty}
+  {w : Option Check.Ty} {v : V} {s : Span} {op : _root_.Surface.BinaryOp} {τ : Ty} {t : Check.Ty}
 
 local notation "walk" => BodyLimits.Occurrence.visit
 
@@ -94,5 +95,81 @@ theorem ConstantNumber.spine {full}
       exact .actual run Index.Good.none lhs (lhs.resultLayout run ((scalarLayout lt _).trans layout))
     | branch prev run lt combine =>
       exact .flattened (.branch prev run lt combine) lhs layout
+
+/-- Reconcile the scalar operand checks with the real exit state.
+On the left-first path the inner RHS check has no additional writes
+from the reconstructed expected-value wrapper or the pair join. -/
+theorem ConstantNumber.paired {p y}
+    (order : PairOrder d b l r p y z) (check : CheckedPair d b l r t)
+    (reg : ConstantRegion q b z (.mk (.binary op l r) s) false)
+    (layout : Front.lay q.st Front.layDepth t = some τ) :
+    ConstantNumber q l τ ∧ ConstantNumber q r τ ∧ RecordedLayout q r.sp τ := by
+  cases check with
+  | left first lhs inner rhs lt rt =>
+    obtain ⟨_,_,left,tail⟩ := order.leftRuns first
+    rw [lhs] at left
+    cases left
+    have good := (PairPosition.sibling first lhs).indices reg.slots.valid
+    cases d with
+    | zero => rw [Check.pairRhsAt] at tail; contradiction
+    | succ d =>
+      rw [Check.pairRhsAt.eq_def] at tail
+      obtain ⟨_,_,run,post⟩ := bindRun tail
+      rw [show d+1-1 = d from rfl] at inner
+      rw [inner] at run
+      cases run
+      cases joinedState post
+      obtain ⟨one,two⟩ := reg.split .binary (BodyLayout.Operand.interval lhs Index.Good.none)
+        (BodyLayout.Operand.interval rhs good.2)
+      have hit := two.resultLayout rhs ((scalarLayout rt _).trans layout)
+      exact ⟨.actual lhs Index.Good.none one (one.resultLayout lhs ((scalarLayout lt _).trans layout)),
+        .actual rhs good.2 two hit,hit⟩
+  | right first rhs lhs lt rt =>
+    obtain ⟨_,left⟩ := order.rightRun first rhs
+    rw [lhs] at left
+    cases left
+    have good := (PairPosition.inferred first rhs).indices reg.slots.valid
+    obtain ⟨one,two⟩ := reg.reverse .binary (BodyLayout.Operand.interval rhs Index.Good.none)
+      (BodyLayout.Operand.interval lhs good.2)
+    have hit := two.resultLayout rhs ((scalarLayout rt _).trans layout)
+    exact ⟨.actual lhs good.2 one (one.resultLayout lhs ((scalarLayout lt _).trans layout)),
+      .actual rhs Index.Good.none two hit,hit⟩
+
+theorem ConstantNumber.width (step : ConstantNumber q x τ) :
+    RecordedLayout q x.sp τ ∨ bvAt q x.sp = none := by
+  cases step with
+  | actual _ _ _ hit => exact .inl hit
+  | flattened tree reg _ => exact .inr (reg.arithmeticSkip tree).2
+
+/-- A checked node has a scalar source for any conversion. The
+flattened alternative pays no conversion charge at its own span. -/
+theorem ConstantNumber.binary (step : ConstantNumber q (.mk (.binary op l r) s) τ)
+    (kind : Arithmetic op) :
+    ∃ t, (∃ u, scalar u = some t) ∧ Front.lay q.st Front.layDepth t = some τ ∧
+      (q.wantAtRec q.unit s = none ∨ ∃ src, q.tyAtRec q.unit s = some src ∧ scalar src = some t) ∧
+      ConstantNumber q l τ ∧ ConstantNumber q r τ ∧ RecordedLayout q r.sp τ := by
+  cases step with
+  | flattened tree reg layout =>
+    obtain ⟨source,both⟩ := spine tree reg layout
+    exact ⟨_,source,layout,.inl (reg.arithmeticSkip tree).1,both⟩
+  | actual run _ reg read =>
+    obtain ⟨i,raw,_,_,trace⟩ := traceExpr run
+    have body := trace.body
+    cases i with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ i =>
+      obtain ⟨t,ty,checks⟩ := arithmeticRun kind body
+      obtain ⟨src,hit,ok⟩ := reg.read run
+      have scalarSrc := (trace.scalarSource ok).trans ty
+      have layout : Front.lay q.st Front.layDepth t = some τ := by
+        unfold RecordedLayout at read
+        rw [hit] at read
+        exact (scalarLayout scalarSrc _).symm.trans read
+      refine ⟨_,⟨_,ty⟩,layout,.inr ⟨_,hit,scalarSrc⟩,?_⟩
+      rcases checks with ⟨single,j,rfl,pair⟩ | ⟨_,_,_,tree⟩
+      · obtain ⟨_,_,_,both,post⟩ := UsesPair.body (.inl (.inr ⟨kind,single⟩)) body
+        cases (arithmeticValues kind post).1
+        exact paired (pairOrder both) pair (reg.body trace) layout
+      · exact (spine tree (reg.body trace) layout).2
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
