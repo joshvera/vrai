@@ -1404,15 +1404,15 @@ theorem guardWithFollowingStatement {g : Graph} {model : String} {c : Cx} {b mid
 /-- The guard branch of VisitPath carries a reached suffix. Recover
 the entire schedule without an entry, owner, visit index or expression scan. -/
 theorem guardFromSuffix {st b mid out : Check.St} {c : Cx} {rs : BodyLimits.RequestRoots st}
-    {d n : Nat} {Φ : FnTyEnv} {Γ Δ : TyEnv} {raw v : Check.V}
+    {d n : Nat} {τ : Ty} {Φ : FnTyEnv} {Γ Δ : TyEnv} {raw v : Check.V}
     {l tail : SExpr} {xs : List SExpr} {sp setPos stmt : Span} {rest : List SStmt}
-    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)
-      (some .bool) raw mid v out (n+2) Φ Γ c .bool)
-    (site : BodyStmt.StmtReached rs true (d+5) b
-      (.require (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) stmt :: rest) tail (n+3) Δ c)
+    (here : BodyExpr.ExprReached rs d b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)
+      (some .bool) raw mid v out n Φ Γ c τ)
+    (site : BodyStmt.StmtReached rs true (d+3) b
+      (.require (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) stmt :: rest) tail (n+1) Δ c)
     (lhs : LiteralTree (fun _ => True) l)
     (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos)) :
-    BodyExpr.Ready (n+2) Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) .bool :=
+    BodyExpr.Ready n Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) τ :=
   reachedGuardReady here site.path lhs rhs
 
 end GuardSchedule
@@ -3698,7 +3698,7 @@ theorem tupleValueContexts :
     ``guardAfterLet,
     ``GuardSite.ofVisit, ``generatedOrdinaryEmpty, ``scheduledGuardPlain,
     ``scheduledGuardReadyAfter, ``scheduledGuardReady, ``guardWithFollowingStatement,
-    ``LiteralScan.member, ``membershipGuardScan,
+    ``LiteralScan.member, ``membershipGuardScan, ``membershipRoom,
     ``pathGuardReady, ``reachedGuardReady, ``guardFromSuffix,
     ``LiteralScan.restoreSite, ``LiteralScan.Restores.expectedAt, ``LiteralScan.restoreSet,
     ``LiteralScan.tree, ``LiteralTree.scan, ``LiteralTree.expectedScan, ``nestedMapScan,

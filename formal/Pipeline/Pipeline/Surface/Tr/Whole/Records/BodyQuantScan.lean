@@ -225,4 +225,20 @@ theorem membershipGuardScan {g : Graph} {m : String} {p : Span → Prop}
   · exact hc
   · exact lower ok
 
+/-- The scanner pays for the membership node, binary dispatch and
+the expected left operand even before considering the right side. -/
+theorem membershipRoom {c : Cx} {l r : SExpr} {sp : Span} {d n : Nat}
+    (ok : Scanned (d+1) c n (.value (.mk (.binary .in_ l r) sp))) : 2 < n := by
+  have budget {a : ScanCx}
+      (passed : visit (d+1) a n (.value (.mk (.binary .in_ l r) sp)) = .ok ()) : 2 < n := by
+    obtain ⟨clean,room⟩ := valueSite passed
+    rw [BodyLayout.MemberVisit.valueRun (s := sp) clean room,BodyLayout.MemberVisit.run] at passed
+    obtain ⟨_,left,_⟩ := BodyLimits.splitRun passed
+    apply Nat.lt_of_not_ge
+    intro short
+    have spent : valueBudget a n sp - 1 = 0 := by unfold valueBudget; omega
+    rw [spent] at left
+    contradiction
+  exact budget ok
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

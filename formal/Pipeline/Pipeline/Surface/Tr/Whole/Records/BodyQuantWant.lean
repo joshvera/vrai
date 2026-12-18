@@ -783,18 +783,28 @@ theorem pathGuardReady {st mid out : St} {rs : BodyLimits.RequestRoots st} {raw 
 /-- At a reached statement the scanner ran under the cleared caller.
 Use the successful guard check there to discharge the remaining scan
 in the expression's translation context. -/
-theorem reachedGuardReady {st mid out : St} {rs : BodyLimits.RequestRoots st} {raw : V}
+theorem reachedGuardReady {st mid out : St} {rs : BodyLimits.RequestRoots st} {raw : V} {τ : Ty}
     {stmt : Span} {rest : List SStmt} {Δ : TyEnv}
-    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)
-      (some .bool) raw mid v out (n+2) Φ Γ c .bool)
-    (path : BodyStmt.StmtPath rs tail true (d+5) b
-      (.require (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) stmt :: rest) (n+3) Δ c)
+    (here : BodyExpr.ExprReached rs d b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)
+      (some .bool) raw mid v out n Φ Γ c τ)
+    (path : BodyStmt.StmtPath rs tail true (d+3) b
+      (.require (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) stmt :: rest) (n+1) Δ c)
     (lhs : LiteralTree (fun _ => True) l)
     (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos)) :
-    BodyExpr.Ready (n+2) Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) .bool := by
+    BodyExpr.Ready n Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) τ := by
   obtain ⟨_,_,checked⟩ := here.path.checkedModel
   rw [← here.finalState] at checked
   have guard := (path.scanned here.selected here.scan).guard
-  exact pathGuardReady here path (membershipGuardScan checked lhs rhs guard) lhs rhs
+  have scan := membershipGuardScan checked lhs rhs guard
+  have room := membershipRoom scan
+  have depth := path.guardDepth
+  obtain ⟨_,_,_,run⟩ := here.continuation
+  have layout := here.layout
+  rw [BodyStmt.guardBoolean run] at layout
+  have result : τ = .bool := (Option.some.inj (show some Ty.bool = some τ from layout)).symm
+  subst τ
+  obtain ⟨i,rfl⟩ : ∃ i, d = i+2 := ⟨d-2,by omega⟩
+  obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
+  exact pathGuardReady here path scan lhs rhs
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

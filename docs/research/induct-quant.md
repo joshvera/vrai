@@ -1,5 +1,15 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 132, fuel and result at the original guard indices
+
+[membershipRoom](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantScan.lean)
+uses the expected left operand to rule out translator fuel at or
+below two. The statement depth bound then gives room for the
+checker steps. `reachedGuardReady` recovers the result layout
+from the actual Boolean expectation. The `guardFromSuffix` control
+now quantifies over arbitrary depth, fuel and target type.
+The focused audit covers 608 declarations.
+
 ## Checkpoint 131, guard scans from reached paths
 
 [membershipGuardScan](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantScan.lean)
