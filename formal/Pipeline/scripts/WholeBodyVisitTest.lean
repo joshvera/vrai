@@ -1594,7 +1594,7 @@ last two reads are below the block tail, beyond both bindings. -/
       | throw <| IO.userError "tuple unpacking missed the deleted input type"
   IO.println "Checked nested block inputs, tuple unpacking and tail reads across shadowing"
 
--- Check the field access itself. A scanner sentinel in the derived body
+-- Check the field or method access itself. A scanner sentinel in the derived body
 -- distinguishes arrival at the callee from a failure at its receiver.
 #eval show IO Unit from do
   let input := Expr.mk (.path ⟨[⟨"r",0,1⟩],⟨0,1⟩⟩) ⟨0,1⟩
@@ -1611,11 +1611,13 @@ last two reads are below the block tail, beyond both bindings. -/
     callables := start.callables.insert key (.fn [.def_ 0] .bool) }
   let .ok (_,bound) := (Check.bind "r" (.def_ 0)).run st
     | throw <| IO.userError "failed to bind the field receiver"
-  for name in ["flag","extra"] do
-    let root := Expr.mk (.field input ⟨name,2,2+name.length⟩) ⟨0,2+name.length⟩
+  for (name,method) in [("flag",false),("extra",false),("extra",true)] do
+    let ident := Ident.mk name ⟨2,2+name.length⟩
+    let access := if method then ExprKind.method input ident [] else ExprKind.field input ident
+    let root := Expr.mk access ⟨0,2+name.length+(if method then 2 else 0)⟩
     let .ok (v,recorded) := (Check.exprAt 40 root none).run bound
-      | throw <| IO.userError s!"failed to check field {name}"
-    unless v.ty == .bool do throw <| IO.userError "unexpected field type"
+      | throw <| IO.userError s!"failed to check access {name}"
+    unless v.ty == .bool do throw <| IO.userError "unexpected access type"
     for stack in [[],["caller",key]] do
       let cx := { emptyContext with st := recorded, key := "caller", stack }
       let erased := {cx with st := {recorded with resAt := recorded.resAt.erase (0,0,1)}}
@@ -1626,8 +1628,34 @@ last two reads are below the block tail, beyond both bindings. -/
           | throw <| IO.userError "direct field failed after receiver check"
       else
         let .error ⟨.limit .resultTry,0,"R::extra",⟨50,55⟩,_⟩ := visit 32 cx 64 (.value root)
-          | throw <| IO.userError "derived field failed to enter its body"
+          | throw <| IO.userError "derived access failed to enter its body"
   IO.println "Checked direct and derived field receiver recordings through recursive dispatch"
+
+#eval show IO Unit from do
+  let .ok (_,a) := (Check.bind "i" .int).run emptyContext.st
+    | throw <| IO.userError "failed to bind range endpoint"
+  let .ok (_,b) := (Check.bind "s" (.seq .int)).run a
+    | throw <| IO.userError "failed to bind method receiver"
+  let read := fun name off =>
+    let sp := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨name,off,off+1⟩],sp⟩) sp
+  let check := fun root ty offsets => do
+    let .ok (v,st) := (Check.exprAt 48 root none).run b
+      | throw <| IO.userError "method expression did not check"
+    unless v.ty == ty do throw <| IO.userError "wrong method result type"
+    let cx := { emptyContext with st, key := "caller" }
+    let .ok () := visit 32 cx 64 (.value root)
+      | throw <| IO.userError "recorded method expression failed"
+    for off in (offsets : List Nat) do
+      let broken := { cx with st := { st with resAt := st.resAt.erase (0,off,off+1) } }
+      let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 broken 64 (.value root)
+        | throw <| IO.userError s!"method skipped deleted read at {off}"
+      unless sp == Span.mk off (off+1) do throw <| IO.userError "method blamed the wrong read"
+  check (.mk (.method (read "s" 0) ⟨"push",2,6⟩ [.mk none (read "i" 7)]) ⟨0,9⟩) (.seq .int) [0,7]
+  for closed in [false,true] do
+    let range := Expr.mk (.range (read "i" 1) (read "i" 5) closed) ⟨1,6⟩
+    check (.mk (.method range ⟨"len",8,11⟩ []) ⟨0,13⟩) .int [1,5]
+  IO.println "Checked method receiver, push argument and both range length endpoints"
 
 end Bindings
 
@@ -1709,6 +1737,8 @@ end Bindings
     ``Requirements.Routes.fault, ``Requirements.Routes.stopped, ``Requirements.Routes.branch,
     ``Requirements.invokeChildren, ``Requirements.fieldChildren,
     ``FieldVisit.check, ``FieldVisit.receiver, ``FieldVisit.edgeOf,
+    ``Requirements.methodChildren, ``Requirements.rangeLength, ``Requirements.Actual.value,
+    ``MethodVisit.check, ``MethodVisit.receiver, ``MethodVisit.edgeOf, ``MethodVisit.lengthPath,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,
