@@ -175,4 +175,17 @@ theorem throughReturns {w : History g m st} {idx q}
 
 end ValueRecording
 
+/-- A path checked twice can leave its receiver only by following a
+constant. Resume ordinary descent in the assignment's own source unit. -/
+theorem StatementSlot.Replayed.throughConstants {w : History g m st} {idx q kind pos}
+    (twice : StatementSlot.Replayed c (.mk kind sp)) (form : PathVisit.Form kind pos)
+    (hc : Check.checkModel g m true = .ok st) (selected : roots st = .ok rs)
+    (caller : At w idx q) (state : c.st = st) (key : c.key = q.key)
+    (path : ChildPath i (.job c n (.value (.mk kind sp))) j leaf)
+    (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
+    ∃ k, k < i ∧ ValueRecording.AfterReturns g m st k j leaf := by
+  subst st
+  obtain ⟨_,k,_,_,home,owner,lt,ok,tail⟩ := twice.pathChild form hc selected caller key path gap bad
+  exact ⟨k,lt,ok.throughReturns hc selected caller home owner tail gap bad⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

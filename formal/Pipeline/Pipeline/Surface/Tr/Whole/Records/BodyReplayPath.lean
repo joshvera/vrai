@@ -5,13 +5,13 @@ import Pipeline.Surface.Tr.Whole.Records.BodyValueDescent
 scanner's selected name slot, even when the type is stored elsewhere. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
 open _root_.Surface
-open _root_.Surface.Check (St V Res)
+open _root_.Surface.Check (St Res)
 open BodyHistory BodyHistory.Pass
 open BodyLimits (ScanCx typed resolved)
 open BodyLimits.Failure (resolutionClash visit)
 
 variable {c : ScanCx} {sp pos : Span} {kind : ExprKind} {i j n : Nat}
-  {b u a z : St} {w w' : Option Check.Ty} {v r : V} {err : BodyLimits.Problem}
+  {b u a z : St} {w w' : Option Check.Ty} {err : BodyLimits.Problem}
   {g : Graph} {m : String} {leaf : Child}
 
 theorem PathVisit.Note.selected {name : Res} (note : PathVisit.Note c pos b z name)
@@ -26,54 +26,90 @@ theorem PathVisit.Note.selected {name : Res} (note : PathVisit.Note c pos b z na
   exact (ResFrame.ordinary write active (Bool.eq_false_iff.mpr (by assumption))).later
     (post.during.trans later).resolutions
 
+theorem ValueRun.progressOwner {x : Expr} (run : ValueRun i b x w z) :
+    Progress true b z ∧ PathVisit.owner z = PathVisit.owner b := by
+  obtain ⟨_,run|run⟩ := run
+  · exact ⟨((Pass.step _).exprAt _ _).progress (b := true) run,PathVisit.exprOwner run⟩
+  exact ⟨((Pass.step _).exprInnerAt _ _).progress (b := true) run,
+    PathVisit.inactiveOwner fun {_} off h =>
+      ((Slots.step _).exprInnerAt _ _ (Or.inr (fun on => (off on).elim)) h run).1⟩
+
 namespace StatementSlot
+
+variable {x : Expr}
+
+/-- Keep the original endpoints. A right operand can finish at
+exprInnerAt, so it need not have a post-coercion exprAt result. -/
+def Replayed (c : ScanCx) (x : Expr) : Prop :=
+  ∃ b u a z d i w w', ValueRun d b x w u ∧ ValueRun i a x w' z ∧
+    Index.Good (Index.extent b) w ∧ Index.Good (Index.extent a) w' ∧ ReplayRegion c b u a z x
+
+theorem TwiceAt.replayed (twice : TwiceAt c x w w') : Replayed c x := by
+  obtain ⟨_,_,_,_,_,_,_,_,one,two,g,g',reg⟩ := twice
+  obtain ⟨_,first⟩ := ValueRun.full one
+  obtain ⟨_,second⟩ := ValueRun.full two
+  exact ⟨_,_,_,_,_,_,_,_,first,second,g,g',reg⟩
+
+theorem ReplayRegion.atValue (reg : ReplayRegion c b u a z x)
+    (first : ValueRun i b x w u) (second : ValueRun j a x w' z) :
+    SiteLimit c x.sp 64 .siteConflict ∨ (Saved c z x.sp ∧ CheckedValue c x) := by
+  by_cases clash : Clash z x.sp
+  · obtain ⟨progress,owner⟩ := second.progressOwner
+    exact .inl (.instanceClash (clash.later progress.cur owner reg.home reg.owner reg.tables))
+  have saved := reg.keep (.atValue first second clash)
+  refine .inr ⟨saved,?_⟩
+  obtain ⟨record,stable,_⟩ := saved
+  obtain ⟨_,_,body,_⟩ := second.body
+  refine ⟨⟨_,_,_,_,_,body⟩,?_⟩
+  obtain ⟨_,run|run⟩ := second
+  · have active := (((Pass.step _).exprAt _ _).run (b := true) run).record.symm.trans record
+    obtain ⟨_,hit,_⟩ := BodyStmt.TypeWrite.agreement run active stable
+    exact ⟨_,hit⟩
+  obtain ⟨_,checked⟩ := BodyExpr.innerRun run
+  exact ⟨_,stable.2.trans (BodyStmt.TypeWrite.inner checked run _ record stable.1)⟩
 
 /-- In ordinary mode, a resolution present after the first pass is
 still present after the second. Thus the final no-shadow evidence
 applies separately to both writes. -/
 theorem ReplayRegion.path (reg : ReplayRegion c b u a z (.mk kind sp))
     (form : PathVisit.Form kind pos)
-    (first : (Check.exprAt i (.mk kind sp) w).run b = .ok (v,u))
-    (second : (Check.exprAt j (.mk kind sp) w').run a = .ok (r,z))
+    (first : ValueRun i b (.mk kind sp) w u) (second : ValueRun j a (.mk kind sp) w' z)
     (saved : Saved c z sp) (clear : resolutionClash c pos = false) :
     ∃ name, (∀ k, name ≠ Res.fn k) ∧ PathVisit.Present c.st name ∧
       PathVisit.Note c pos b u name ∧ PathVisit.Note c pos a z name ∧
       resolved c pos = some name := by
-  have one := ((Pass.step i).exprAt _ _).progress (b := true) first
-  have two := ((Pass.step j).exprAt _ _).progress (b := true) second
+  obtain ⟨one,oneOwner⟩ := first.progressOwner
+  obtain ⟨two,twoOwner⟩ := second.progressOwner
   have middle := reg.between.trans two.during
   have later := middle.trans reg.tables
   have active := one.record.trans (reg.sameFlag.trans (two.record.symm.trans saved.active))
-  obtain ⟨within,flags⟩ := Prod.mk.inj ((PathVisit.exprOwner first).trans
-    (reg.sameOwner.trans (PathVisit.exprOwner second).symm))
-  obtain ⟨_,left⟩ := ValueRun.full first
-  obtain ⟨_,right⟩ := ValueRun.full second
-  obtain ⟨_,_,_,prior⟩ := form.note left (reg.sameUnit.trans reg.home) later active
+  obtain ⟨within,flags⟩ := Prod.mk.inj (oneOwner.trans (reg.sameOwner.trans twoOwner.symm))
+  obtain ⟨_,_,_,prior⟩ := form.note first (reg.sameUnit.trans reg.home) later active
     (fun on => within.trans (saved.stable.1 (flags.symm.trans on)).1)
     (fun off => (saved.noShadow (flags.symm.trans off)).earlier middle.resolutions)
-  obtain ⟨_,value,present,last⟩ := form.note right reg.home reg.tables saved.active
+  obtain ⟨_,value,present,last⟩ := form.note second reg.home reg.tables saved.active
     (fun on => (saved.stable.1 on).1) saved.noShadow
   have hit := last.selected reg.tables clear
   cases Option.some.inj ((prior.selected later clear).symm.trans hit)
   exact ⟨_,value,present,prior,last,hit⟩
 
-theorem TwiceAt.pathRemaining {loc} (twice : TwiceAt c (.mk kind sp) w w')
+theorem Replayed.pathRemaining {loc} (twice : Replayed c (.mk kind sp))
     (form : PathVisit.Form kind pos) (hc : Check.checkModel g m true = .ok c.st)
     (failed : visit (i+1) c n (.value (.mk kind sp)) = .error err)
     (missing : err.kind = .missingRecord)
     (bad : PathVisit.Issue c (valueBudget c n sp) sp pos loc .missingRecord) : False := by
   obtain ⟨_,_,_,_,_,_,_,_,first,second,_,_,reg⟩ := twice
-  rcases reg.root first second with ⟨saved,_,ty,_⟩ | clash
-  · obtain ⟨_,value,present,_,_,read⟩ := reg.path form first second saved (form.noClash hc failed missing)
-    exact bad.impossible hc value present read ⟨_,ty⟩
-  rcases valueFailure hc failed with ⟨_,_,tag,_⟩ | good
-  · rw [missing] at tag; contradiction
-  exact (SiteLimit.instanceClash (a := c) (sp := sp) clash).rejects good.clean
+  rcases reg.atValue first second with clash | ⟨saved,checked⟩
+  · rcases valueFailure hc failed with ⟨_,_,tag,_⟩ | good
+    · rw [missing] at tag; contradiction
+    exact clash.rejects good.clean
+  obtain ⟨_,value,present,_,_,read⟩ := reg.path form first second saved (form.noClash hc failed missing)
+  exact bad.impossible hc value present read checked.recorded
 
 /-- A missing recording cannot end at a path. Its only recursive child
-is a constant assignment in the declaring unit with the caller's key. -/
-theorem TwiceAt.pathChild {idx q} {hist : History g m c.st} {rs : BodyLimits.RequestRoots c.st}
-    (twice : TwiceAt c (.mk kind sp) w w') (form : PathVisit.Form kind pos)
+is a constant assignment in its value unit with the caller's key. -/
+theorem Replayed.pathChild {idx q} {hist : History g m c.st} {rs : BodyLimits.RequestRoots c.st}
+    (twice : Replayed c (.mk kind sp)) (form : PathVisit.Form kind pos)
     (hc : Check.checkModel g m true = .ok c.st) (selected : BodyLimits.roots c.st = .ok rs)
     (caller : At hist idx q) (key : c.key = q.key)
     (path : ChildPath i (.job c n (.value (.mk kind sp))) j leaf)

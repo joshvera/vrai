@@ -66,38 +66,10 @@ theorem Position.typed (pos : Position True op l r e) (kind : Operand.Chain.Type
     obtain ⟨_,_,_,pre,part⟩ := Pieces.peel valid good run
     exact (ih pre).under part
 
-/-- Keep the original endpoints. A right operand can finish at
-exprInnerAt, so it need not have a post-coercion exprAt result. -/
-def Replayed (c : ScanCx) (x : Expr) : Prop :=
-  ∃ b u a z d i w w', ValueRun d b x w u ∧ ValueRun i a x w' z ∧
-    Index.Good (Index.extent b) w ∧ Index.Good (Index.extent a) w' ∧ ReplayRegion c b u a z x
-
-theorem TwiceAt.replayed (twice : TwiceAt c x w w') : Replayed c x := by
-  obtain ⟨_,_,_,_,_,_,_,_,one,two,g,g',reg⟩ := twice
-  obtain ⟨_,first⟩ := ValueRun.full one
-  obtain ⟨_,second⟩ := ValueRun.full two
-  exact ⟨_,_,_,_,_,_,_,_,first,second,g,g',reg⟩
-
 theorem Replayed.atSite (twice : Replayed c x) :
     SiteLimit c x.sp 64 .siteConflict ∨ CheckedValue c x := by
-  obtain ⟨_,_,a,z,_,j,_,_,first,second,_,_,reg⟩ := twice
-  by_cases clash : Clash z x.sp
-  · have mode : z.cur = a.cur ∧ PathVisit.owner z = PathVisit.owner a := by
-      obtain ⟨_,run|run⟩ := second
-      · exact ⟨(((Pass.step _).exprAt _ _).run (b := true) run).cur,PathVisit.exprOwner run⟩
-      exact ⟨(((Pass.step _).exprInnerAt _ _).run (b := true) run).cur,
-        PathVisit.inactiveOwner fun {_} off h =>
-          ((Slots.step _).exprInnerAt _ _ (Or.inr (fun on => (off on).elim)) h run).1⟩
-    exact .inl (.instanceClash (clash.later mode.1 mode.2 reg.home reg.owner reg.tables))
-  obtain ⟨record,stable,_⟩ := reg.keep (.atValue first second clash)
-  obtain ⟨_,_,body,_⟩ := second.body
-  refine .inr ⟨⟨_,_,_,_,_,body⟩,?_⟩
-  obtain ⟨_,run|run⟩ := second
-  · have active := (((Pass.step _).exprAt _ _).run (b := true) run).record.symm.trans record
-    obtain ⟨_,hit,_⟩ := BodyStmt.TypeWrite.agreement run active stable
-    exact ⟨_,hit⟩
-  obtain ⟨_,checked⟩ := BodyExpr.innerRun run
-  exact ⟨_,stable.2.trans (BodyStmt.TypeWrite.inner checked run _ record stable.1)⟩
+  obtain ⟨_,_,_,_,_,_,_,_,first,second,_,_,reg⟩ := twice
+  exact (reg.atValue first second).imp_right And.right
 
 theorem Replayed.onPath {source} (twice : Replayed c x)
     (path : ChildPath i source (d+1) (.job c n (.value x))) :

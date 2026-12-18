@@ -789,6 +789,43 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
       follow {checked with tyAt := checked.tyAt.erase (1,41,44)} 9
     | throw <| IO.userError "missing intermediate type did not stop the chain before P"
   let .error _ := setup "Other" | throw <| IO.userError "unrelated given supplied the missing K"
+  -- The key of m[a == middle::leaf::K] reaches K via pairRhsAt.
+  -- The negative action probe and the value pass both stop at exprInnerAt.
+  let localRead := fun name off =>
+    let sp := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨name,off,off+1⟩],sp⟩) sp
+  let eq := Expr.mk (.binary .eq (localRead "a" 54) read) ⟨54,76⟩
+  let recv := Expr.mk (.index (localRead "m" 52) eq) ⟨52,77⟩
+  let root := Expr.mk (.method recv ⟨"len",78,81⟩ []) ⟨52,83⟩
+  let key := "State::test"
+  let cx := fun st => {emptyContext with st, key, source := Thunk.mk fun _ => some st}
+  let scan := fun st => visit 48 (cx st) 96 (.value root)
+  let .ok (_,bound) := (do
+    Check.bind "m" (.map .bool (.seq .int))
+    Check.bind "a" .nat).run done
+    | throw <| IO.userError "could not bind the constant comparison"
+  for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
+    let initial := {bound with within := some key, inMono, synthetic}
+    let .ok (none,probed) := (Check.actionCallAt 46 root).run initial
+      | throw <| IO.userError "expected a negative action probe through K"
+    let .ok (_,again) := (Check.exprAt 46 root none).run probed
+      | throw <| IO.userError "constant replay failed"
+    for state in [probed,again] do
+      unless BodyLimits.typed (cx state) read.sp == some .nat &&
+          BodyLimits.resolved (cx state) path.span == some (.const "middle::leaf::K") do
+        throw <| IO.userError "intrinsic K lost its type or name slot"
+    let .ok () := scan again | throw <| IO.userError "replayed K did not reach P"
+    let marked := {again with monoClash := again.monoClash.insert (key,1,14,15)}
+    let .error ⟨.limit .siteConflict,1,"State::test",⟨14,15⟩,_⟩ := scan marked
+      | throw <| IO.userError "replayed K lost the caller key or P's assignment unit"
+    let stale := if inMono || synthetic then
+        {probed with monoRes := probed.monoRes.insert (key,0,60,75) (.local_ "old")}
+      else {probed with resAt := probed.resAt.insert (0,60,75) (.local_ "old")}
+    let .ok (_,conflict) := (Check.exprAt 46 root none).run stale
+      | throw <| IO.userError "stale K stopped the checker before its second visit"
+    let .error ⟨.limit .siteConflict,0,"State::test",⟨60,75⟩,_⟩ := scan conflict
+      | throw <| IO.userError "constant conflict did not stop at the qualified name"
+  IO.println "Checked replayed intrinsic constant reads across caller, assignment and declaration units"
   IO.println "Checked nested imports, two constant reads and a missing intermediate type"
 
 #eval show IO Unit from do
@@ -2096,6 +2133,43 @@ private def replayRead (probed : Check.St) (root : Expr) (name : String) (pos : 
           | throw <| IO.userError "unary replay skipped a required operand"
   IO.println "Checked repeated tuple projections, unary keys and skipped signed magnitudes"
 
+-- Each access is the intrinsic right operand of a comparison. Its
+-- child still has a full check, including the map's Boolean index.
+#eval show IO Unit from do
+  let st := {emptyContext.st with types := #[⟨"R",.struct [⟨"x",.int⟩]⟩]}
+  let .ok (_,bound) := (do
+    Check.bind "m" (.map .bool (.seq .int))
+    Check.bind "a" .int
+    Check.bind "r" (.def_ 0)
+    Check.bind "t" (.tuple [.int,.bool])
+    Check.bind "b" (.map .bool .int)
+    Check.bind "i" .bool
+    Check.bind "x" .int).run st
+    | throw <| IO.userError "could not bind access operands"
+  let read := fun name off =>
+    let sp := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨name,off,off+1⟩],sp⟩) sp
+  let cases := [("r",ExprKind.field (read "r" 7) ⟨"x",9,10⟩),
+    ("t",.component (read "t" 7) 0 ⟨9,10⟩),("b",.index (read "b" 7) (read "i" 9)),
+    ("x",.unary .neg (read "x" 7))]
+  for (name,kind) in cases do
+    let rhs := Expr.mk kind ⟨6,11⟩
+    let eq := Expr.mk (.binary .eq (read "a" 2) rhs) ⟨2,11⟩
+    let recv := Expr.mk (.index (read "m" 0) eq) ⟨0,12⟩
+    let root := Expr.mk (.method recv ⟨"len",13,16⟩ []) ⟨0,18⟩
+    for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
+      let initial := {bound with within := some "caller", inMono, synthetic}
+      let .ok (none,probed) := (Check.actionCallAt 46 root).run initial
+        | throw <| IO.userError s!"negative action probe failed on {name}"
+      let .ok (_,done) := (Check.exprAt 46 root none).run probed
+        | throw <| IO.userError s!"intrinsic access failed on {name}"
+      let cx := {emptyContext with st := done, key := "caller"}
+      let .ok () := visit 32 cx 64 (.value root)
+        | throw <| IO.userError s!"intrinsic access did not scan on {name}"
+      replayRead probed root name ⟨7,8⟩
+      if name == "b" then replayRead probed root "i" ⟨9,10⟩
+  IO.println "Checked intrinsic field, index, tuple and unary operands through both receiver visits"
+
 -- Drive both visits through a negative action probe. A map index supplies
 -- an expected type, while a direct collection receiver has none.
 #eval show IO Unit from do
@@ -2933,20 +3007,22 @@ end Bindings
     ``PathVisit.Form.note,
     ``PathVisit.Note.selected,
     ``PathVisit.Issue.impossible,
+    ``ValueRun.progressOwner,
+    ``StatementSlot.ReplayRegion.atValue,
     ``StatementSlot.ReplayRegion.path,
-    ``StatementSlot.TwiceAt.pathRemaining,
-    ``StatementSlot.TwiceAt.pathChild,
+    ``StatementSlot.Replayed.pathRemaining,
+    ``StatementSlot.Replayed.pathChild,
     ``Operand.indexExpected,
     ``StatementSlot.checkedBody,
     ``Operand.Single.enclose,
     ``Operand.Single.child,
-    ``StatementSlot.TwiceAt.single,
-    ``StatementSlot.TwiceAt.singlePath,
-    ``StatementSlot.TwiceAt.index,
-    ``StatementSlot.TwiceAt.indexPath,
+    ``StatementSlot.Replayed.single,
+    ``StatementSlot.Replayed.singlePath,
+    ``StatementSlot.Replayed.index,
+    ``StatementSlot.Replayed.indexPath,
     ``StatementSlot.ReplaySlot.field,
-    ``StatementSlot.TwiceAt.field,
-    ``StatementSlot.TwiceAt.fieldPath,
+    ``StatementSlot.Replayed.field,
+    ``StatementSlot.Replayed.fieldPath,
     ``Operand.Direct.defaultRun,
     ``Operand.wantBool,
     ``Operand.wantScalar,
@@ -3196,6 +3272,7 @@ end Bindings
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``PathVisit.Edge.constantChild, ``ValueRecording.constantDescent,
     ``Requirements.CallTarget.trace, ``Requirements.CallTarget.descend,
+    ``StatementSlot.Replayed.throughConstants,
     ``ValueRecording.throughReturns,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,
