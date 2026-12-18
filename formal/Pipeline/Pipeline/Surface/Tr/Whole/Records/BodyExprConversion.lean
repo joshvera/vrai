@@ -553,6 +553,55 @@ theorem ConstantRegion.collectionItem {q : BodyLimits.ScanCx} {kind xs ty}
     visits.select x (perm.mem_iff.mp mem)
   exact ⟨_,_,_,_,run,good,reg.element form perm first last,shape⟩
 
+open BodyLayout.Operand (entries)
+
+/-- Flatten in checker order. The key can allocate type rows before
+the value is checked, and the value before the next key is checked. -/
+theorem Rows.ordered {ps kt vt kw vw} (rows : Rows d kt vt b ps kw vw z)
+    (valid : Index.State (Index.extent b) b)
+    (key : Index.Good (Index.extent b) kw) (val : Index.Good (Index.extent b) vw) :
+    Order b (entries ps) z := by
+  induction rows with
+  | nil => exact .nil
+  | cons k v _ _ _ ih =>
+    obtain ⟨le,mid,kv⟩ := (Index.step d).exprAt _ _ key (Index.Extent.refl _) valid k
+    have value := Index.Bound.more le val
+    obtain ⟨more,state,vv⟩ := (Index.step d).exprAt _ _ value (Index.Extent.refl _) mid v
+    exact .cons k key (.cons v value (ih state
+      (Index.Bound.more more (inferredIndex (Index.Bound.more le key) kv))
+      (inferredIndex (Index.Bound.more more value) vv)))
+
+/-- Keep each row together, so the value starts in the actual state
+left by its key. The two columns need different layout witnesses. -/
+theorem Rows.surrounding {ps kt vt kw vw k} (rows : Rows d kt vt b ps kw vw z)
+    (valid : Index.State (Index.extent b) b)
+    (key : Index.Good (Index.extent b) kw) (val : Index.Good (Index.extent b) vw)
+    (mem : (k,x) ∈ ps) :
+    ∃ pre post a u m t w kv xv, entries ps = pre ++ k :: x :: post ∧
+      Order b pre a ∧ (Check.exprAt d k t).run a = .ok (kv,u) ∧
+      Index.Good (Index.extent a) t ∧ LayoutEq kv.ty kt ∧
+      (Check.exprAt d x w).run u = .ok (xv,m) ∧
+      Index.Good (Index.extent u) w ∧ LayoutEq xv.ty vt ∧ Order m post z := by
+  induction rows with
+  | nil => contradiction
+  | @cons b a u z f y xs kw vw kv xv first second left right rest ih =>
+    obtain ⟨le,mid,ktype⟩ := (Index.step d).exprAt _ _ key (Index.Extent.refl _) valid first
+    have value := Index.Bound.more le val
+    obtain ⟨more,state,vtype⟩ := (Index.step d).exprAt _ _ value (Index.Extent.refl _) mid second
+    have nextK := Index.Bound.more more (inferredIndex (Index.Bound.more le key) ktype)
+    have nextV := inferredIndex (Index.Bound.more more value) vtype
+    rcases List.mem_cons.mp mem with head | later
+    · cases head
+      exact ⟨[],entries xs,_,_,_,_,_,_,_,rfl,.nil,first,key,left,second,value,right,
+        rest.ordered state nextK nextV⟩
+    obtain ⟨pre,post,_,_,_,_,_,_,_,eq,before,run,hint,ty,check,want,layout,last⟩ :=
+      ih state nextK nextV later
+    refine ⟨f :: y :: pre,post,_,_,_,_,_,_,_,?_,.cons first key (.cons second value before),
+      run,hint,ty,check,want,layout,last⟩
+    change f :: y :: entries xs = _
+    rw [eq]
+    rfl
+
 /-- Keep the checker states of the tuple run. A hint from the
 original list is still allocated after each previous component. -/
 theorem Items.order {xs ws vs} (items : Items d b xs ws z vs)

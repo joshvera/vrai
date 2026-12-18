@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 410
+# F0019 expression induction, #440 checkpoint 411
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 411, preserve the checker intervals around map rows
+
+`Rows.ordered` follows key and value checks in order and carries
+both inferred hints across type allocation. `Rows.surrounding` selects
+a row together with its prefix, suffix, two layouts and the state shared
+by its key and value. The gate checks 1,275 expression reports with 13
+obligations remaining.
 
 ### Checkpoint 410, replay nested sequence and set trees
 

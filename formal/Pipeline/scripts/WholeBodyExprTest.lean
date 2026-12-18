@@ -877,6 +877,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Steps.seedChecks,
     ``Schedule.seedChecks,
     ``ConstantRegion.collectionItem,
+    ``Rows.ordered,
+    ``Rows.surrounding,
     ``Items.order,
     ``Element.surrounding,
     ``Items.translateComponents,
