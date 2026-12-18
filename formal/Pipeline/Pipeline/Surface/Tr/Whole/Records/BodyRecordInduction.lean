@@ -99,6 +99,29 @@ theorem closeWritten
     site.visit here plain ty start decl finish direct.1 (by omega) scan
   exact smaller (by omega) sub (by omega) scan
 
+/-- Local shorthand construction shares the smaller value induction
+with fully explicit rows. The shorthand itself is a path check. -/
+theorem scannedLocalRow
+    (here : Visit rs (d+2) b (.mk (.struct p args gs none) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs none) s)))
+    (smaller : SmallerValues rs Φ Γ c (d+1))
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs) (rows : RowChecks d fs a gs mid)
+    (full : CompleteRow fs gs) (names : (fs.map (·.name)).Nodup)
+    (locals : ∀ {f : Check.Field} {x}, f ∈ fs →
+      gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f)
+    (other : OtherFields d (depth-1) (n-2) Φ Γ c a mid fs gs) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs none) s) τ := by
+  obtain ⟨_,ts,rfl,layout,slots⟩ := here.structLayout selected plain ty decl rows (.whole full)
+  obtain ⟨k,rfl,pass⟩ := structBudget layout scan
+  obtain ⟨_,written⟩ := pass.checkedRow (term := (none : Option (Tm Φ Γ (Front.tupTy ts))))
+    layout slots here.frame.scope start rows (.whole full) rfl
+    (closeWritten here plain fits smaller ty start decl (.whole full) other) names locals
+  exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
+    ⟨_,Families.Records.construct layout written p args⟩
+
 /-- A variable spread keeps the parent environment. A computed
 spread translates the overrides under a fresh temporary, where
 the parent induction hypothesis cannot be used directly. -/

@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyLayoutTerms
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordStructScan
 
@@ -353,5 +354,48 @@ theorem ExplicitSite.visit {σ : Ty} {j : Nat}
   rw [Cx.lay] at layout
   split at layout <;> cases layout
   assumption
+
+/-- Merge explicit destinations and local shorthands in declaration
+order. Only missing entries need an inherited projection. -/
+theorem RecordScan.checkedRow {ts : List Ty} {name : String}
+    {term : Option (Tm Φ Γ (Front.tupTy ts))}
+    (scan : RecordScan depth k c fs gs base)
+    (layout : Layout c s id name fs ts) (slots : BodyStmt.Guard.Layouts c (fs.map (·.ty)) ts)
+    (scope : BodyEntry.Scope b Γ c) (start : RowStart d p args b a)
+    (rows : RowChecks d fs a gs m) (finish : RowFinish d id fs gs m base mid)
+    (spread : term.isSome = base.isSome)
+    (children : FieldValues d depth k Φ Γ c a m fs gs)
+    (names : (fs.map (·.name)).Nodup)
+    (locals : ∀ {f : Check.Field} {x}, f ∈ fs →
+      gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
+    ∃ xs, Families.Records.Row k c gs term 0 fs ts xs := by
+  have types : ∀ (i : Nat) (f : Check.Field), fs[i]? = some f → ∃ σ, c.lay f.ty = .ok σ ∧ ts[i]? = some σ := by
+    intro i f field
+    obtain ⟨σ,hit,lay⟩ := slots i f.ty (by simp [field])
+    exact ⟨σ,by rw [Cx.lay,lay]; rfl,hit⟩
+  obtain ⟨us,mapped,length,_⟩ := BodyLayout.batch
+    (f := fun f : Check.Field => c.lay f.ty) (P := fun i σ => ts[i]? = some σ) types
+  rw [layout.types] at mapped
+  cases mapped
+  refine suppliedRow scope length.symm ?_
+  intro i f σ field ty
+  obtain ⟨_,lay,same⟩ := types i f field
+  cases Option.some.inj (same.symm.trans ty)
+  have mem := List.mem_of_getElem? field
+  unfold Supplied
+  cases found : gs.find? (·.1.text == f.name) with
+  | none =>
+    obtain ⟨_,_,eq,_⟩ := scan.inherited finish mem found
+    rw [spread,eq]; rfl
+  | some entry =>
+    obtain ⟨x,_ | e⟩ := entry
+    · exact ⟨rows.checkedLocalShort start (firstDeclaration names mem) found lay (locals mem found),
+        scan.shortRoom (List.mem_of_find?_eq_some found)⟩
+    obtain ⟨pre,rest,u,v,g,sc,pos,first,decl,check,last,same,child,dest⟩ :=
+      scan.written (f := f) rows found
+    cases check with
+    | explicit run =>
+      exact closeExplicit children (f := f) (g := g) (x := x) (e := e)
+        ⟨mem,found,decl,⟨pre,rest,u,v,_,pos,first,run,last⟩,sc,same,child,dest⟩ lay
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

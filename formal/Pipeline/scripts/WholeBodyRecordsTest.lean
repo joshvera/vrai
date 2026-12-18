@@ -788,6 +788,46 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     flat _ hit.member]
   exact ⟨lay,rfl⟩
 
+-- The local Boolean is written first but declared last. The range
+-- expression is checked after it and translated into the first slot.
+example {st b a mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
+    {d depth n fuel id : Nat} {raw result : Check.V} {p args s w}
+    {x y : Ident} {e : SExpr} {lo hi : String}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+2) b (.mk (.struct p args [(y,none),(x,some e)] none) s)
+      w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+      (.value (.mk (.struct p args [(y,none),(x,some e)] none) s)))
+    (smaller : SmallerValues rs Φ Γ c (d+1))
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct [⟨x.text,.range lo hi⟩,⟨y.text,.bool⟩])
+    (rows : RowChecks d [⟨x.text,.range lo hi⟩,⟨y.text,.bool⟩] a [(y,none),(x,some e)] mid)
+    (distinct : x.text ≠ y.text) (regular : BodyLimits.Failure.immediate c e = false)
+    (seen : ∃ t info, (b.body.scopes.findSome? fun sc => sc.lookup y.text) = some (t,info))
+    (ordinary : y.text ≠ "self") :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args [(y,none),(x,some e)] none) s) τ := by
+  have names : ([⟨x.text,.range lo hi⟩,⟨y.text,.bool⟩] : List Check.Field).map
+      (·.name) |>.Nodup := by simp [distinct]
+  refine scannedLocalRow here selected plain fits scan smaller ty start decl rows
+    (by simp [CompleteRow]) names ?_ ?_
+  · intro f key mem found
+    simp at mem
+    rcases mem with rfl | rfl
+    · simp [Ne.symm distinct] at found
+    · exact ⟨seen,ordinary,rfl,rfl⟩
+  intro f g key value σ site layout miss
+  have mem := List.mem_of_find?_eq_some site.found
+  simp at mem
+  obtain ⟨_,rfl⟩ := mem
+  apply False.elim
+  apply miss
+  rw [← site.sameDeclaration names,regular]
+  have declared := site.member
+  simp at declared
+  rcases declared with rfl | rfl <;> exact ⟨layout,rfl⟩
+
 -- A first range field of Self uses the induction at its own
 -- expectation. The value need not be a literal or a path.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -1505,6 +1545,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``RecordScan.explicitRow, ``scannedExplicit,
     ``Visit.firstEntry, ``closeFirstEntry,
     ``closeWritten,
+    ``RecordScan.checkedRow, ``scannedLocalRow,
     ``scannedStruct,
     ``destinationExpected, ``DirectBits.ofImmediate, ``ExplicitSite.bits,
     ``localPathRun, ``FieldCheck.localShort, ``RowChecks.localShort,

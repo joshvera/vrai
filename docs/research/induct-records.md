@@ -1184,6 +1184,17 @@ spreads still require the field proof under the fresh base temporary.
 Mixed shorthand rows and named payloads remain separate obligations.
 The audit covers 287 results in 43 modules.
 
+## Checkpoint 54
+
+`RecordScan.checkedRow` combines indexed explicit visits and
+checked local shorthands in declaration order. `scannedLocalRow`
+uses that row for construction when the declared names are distinct
+and all abbreviations are ordinary locals. The control reverses the
+write order of a local Boolean and an explicit range expression.
+Neither the shorthand slot nor the range term is assumed. The
+audit covers 289 results. This supplies the local construction
+case for the remaining shorthand branch of `StructInputs`.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
