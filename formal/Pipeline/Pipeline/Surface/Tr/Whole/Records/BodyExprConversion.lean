@@ -329,6 +329,52 @@ theorem atomRead {p : _root_.Surface.Path} {raw : V} {tid idx j}
     (Bool.eq_false_iff.mpr fun clash =>
       (BodyLayout.PathVisit.Issue.conflict clash).rejects .plain scan)
 
+/-- At a committed assignment the checker starts with bounded
+registries, and the entire continuation preserves allocated rows.
+The constructor index can therefore use the same bound as a body path. -/
+theorem ctorRead {p : _root_.Surface.Path} {raw : V} {idx j cs depth} {u : St}
+    (visit : Visit st phase.declared key item (.mk (.path p) s))
+    (selected : BodyLimits.roots st = .ok rs) (assigned : item.value = some (.mk (.path p) s))
+    (caller : At h i job) (state : q.st = st) (name : q.key = job.key)
+    (unit : q.unit = item.valueUnit)
+    (trace : Trace d (entering visit.before item) (.mk (.path p) s)
+      (some (visit.before.constTys.get! key)) raw z visit.result visit.after)
+    (pick : (Check.resolveCtorAt depth p (some (visit.before.constTys.get! key))).run
+      (entering visit.before item) = .ok (some (raw.ty,idx),a))
+    (decl : (Check.variantCtors raw.ty).run a = .ok (cs,u))
+    (note : (Check.noteRes p.span (.ctor raw.ty idx)).run u = .ok ((),z))
+    (scan : BodyLimits.Failure.visit (j+1) q n (.value (.mk (.path p) s)) = .ok ()) :
+    q.resAtRec q.unit p.span = some (.ctor raw.ty idx) ∧
+      idx < (cs.getD []).length ∧ DeclaredCtors st raw.ty (cs.getD []) := by
+  obtain ⟨_,_,_,full⟩ := trace.continuation
+  have run : BodyLayout.ValueRun d (entering visit.before item) (.mk (.path p) s)
+      (some (visit.before.constTys.get! key)) visit.after := ⟨_,.inl full⟩
+  obtain ⟨post,mode⟩ := run.afterBody trace.body
+  have pre := (((Pass.step depth).resolveCtorAt _ _).progress (b := true) pick).trans
+    ((Pass.Safe.variantCtors _).progress decl)
+  refine ⟨recorded visit selected assigned caller state name unit
+    (BodyLayout.PathVisit.Form.plain.resolutionCost checkDepth)
+    pre note post (mode.trans (BodyLayout.PathVisit.resOwner note))
+    (Bool.eq_false_iff.mpr fun clash =>
+      (BodyLayout.PathVisit.Issue.conflict clash).rejects .plain scan),?_⟩
+  have later := (post.tables rfl).trans visit.later.toTables
+  have checked := ((Pass.step d).exprBodyAt _ _).tables trace.body
+  have all := checked.trans later
+  have global : GlobalCtors (entering visit.before item) st := by
+    refine ⟨all.globals.symm,?_⟩
+    intro id listed
+    have bound : id < (entering visit.before item).types.size := by
+      rcases listed with ⟨key,hit⟩ | ⟨key,cs,i,hit,mem⟩
+      · rw [all.names] at hit
+        exact visit.indices.1.names key _ hit
+      · rw [all.globals] at hit
+        exact visit.indices.1.ctors key _ hit _ mem
+    exact ⟨bound,all.rows id bound⟩
+  have bound := (ctorSource pick).bound (BodyStmt.Guard.registered h selected) decl note
+    (global.later checked)
+  exact ⟨bound,(retainsTypeOfTables later _).constructors (Pass.noOpaque h)
+    (variantAfter decl note) bound⟩
+
 end ConstantPath
 
 /-- Conversion writes are compatible at every expression slot of
