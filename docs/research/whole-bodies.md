@@ -566,8 +566,16 @@ bound, [ChildPath.dispatchFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Who
 traces a dispatch in the writer's scope to a smaller path across a
 source boundary or to an inherited name. The latter requires a vacant
 slot at the writer and cannot arise in a separated declaration.
-The remaining proof must follow the changes of scope and exclude
-inherited names for the other sources.
+
+[requestRoutes](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutSound.lean)
+follows the same diagnostic even when the final job is an action in
+another scope. [RecursiveSite.route](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointRoute.lean)
+recurs at a smaller depth through callee blocks, nested range writers
+and constant assignments with a committed caller. Four cases remain
+for a missing record. A committed call can lack a signature, a range
+writer can inherit a name, a nested record or binder in a bound can
+lack a lookup, or a constant can be read without a committed caller
+at the writer's key.
 
 A separate control makes a sibling call share the name span of a nested
 builtin. This leaves an ordinary entry without
