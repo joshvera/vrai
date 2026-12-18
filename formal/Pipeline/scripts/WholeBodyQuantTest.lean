@@ -17,6 +17,8 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordingPass
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingLoop
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingNodes
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingIf
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingConstants
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -1160,7 +1162,7 @@ theorem ordinaryPass {st : Check.St} {g : Graph} {m : String}
     {w : BodyHistory.History g m st} (p : Phases w) (u : Nat) (sp : Span)
     (rules : Rules (typePolicy u sp) ⟨u,none,sp,none,none⟩) :
     let k := quiet ⟨u,none,sp,none,none⟩
-    RecordingFrame.Entries k st →
+    BodyExpr.Registry.SignatureSupport k st →
     (∀ j f, f ∈ (Pass.items st j).map (·.2.2) → Good (k.home j) f.body) →
     (∀ v ∈ w.visits, ∀ q, blockAt v = some q → Slots.generated v.job = false →
       home v.job = k.key.unit → Slots.Apart k.key.span (bodySites q.item)) →
@@ -1350,6 +1352,101 @@ theorem generatedBool {u : Nat} {sp : Span} {s t : Check.St} {key : String}
   exact ⟨ordinaryFrame ty.2 (fun call allowed => allowed call),wantFrame dest.2⟩
 
 end GeneratedStamp
+
+section AssignmentWrites
+open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- The constant value at the protected ordinary address itself must
+rule out the signature premise, even if its type is disjoint. -/
+theorem assignedSlotExcluded {st : Check.St} {g : Graph} {m key : String}
+    {w : BodyHistory.History g m st} (p : Phases w) {row : Check.ConstDef} {x : SExpr}
+    (found : st.consts.get? key = some row) (assigned : row.value = some x)
+    (real : x.k ≠ .hole) :
+    ¬ BodyExpr.Registry.SignatureSupport (quiet ⟨row.valueUnit,none,x.sp,none,none⟩) st := by
+  intro sig
+  rw [(Pass.intervals p).total.constants] at found
+  have good := AssignmentSources.ofRegistry p sig key row x found assigned
+  exact good.span real ⟨rfl,rfl⟩ rfl
+
+/-- At an instance key the assignment's ordinary recording is harmless.
+No method weight or source separation is required for this route. -/
+theorem keyedConstantPass {st s : Check.St} {g : Graph} {m key : String}
+    {w : BodyHistory.History g m st} (p : Phases w) (u : Nat) (sp : Span)
+    (inj : BodyLimits.SpanInjective st)
+    (run : Check.defineConsts.run s = .ok ([],p.declared)) :
+    let r : Address := ⟨u,some key,sp,none,none⟩
+    (∀ j name pos, Walks (wantPolicy r) (quiet r j) (Check.constTy name pos)) →
+    (∀ j x ty, Good (quiet r j) x →
+      Walks (wantPolicy r) (quiet r j) (Check.expr x (some ty))) →
+    Active (quiet r) s → wantSlot r p.declared = wantSlot r s := by
+  intro r types expr start
+  have support : AssignmentSources r p.declared :=
+    .ofCharge p inj (fun bad => by contradiction)
+  exact wantFrame (definedConstants (wantPassive r) types expr support run start).2
+
+end AssignmentWrites
+
+section ConditionalWrites
+open BodyHistory.RecordingFrame BodyHistory.Slots BodyLayout.Conditions
+
+/-- A generated chain may stamp the protected span itself. Its checks
+write to the instance table, preserving both ordinary lookups. -/
+theorem generatedConditional {u : Nat} {sp : Span} {s t : Check.St} {key : String}
+    {first vs last v}
+    (start : Active ⟨⟨u,none,sp,none,none⟩,u,some key,true,false⟩ s)
+    (run : (close #[sp] first vs last).run s = .ok (v,t)) :
+    ordinarySlot u sp t = ordinarySlot u sp s ∧
+      wantSlot ⟨u,none,sp,none,none⟩ t = wantSlot ⟨u,none,sp,none,none⟩ s := by
+  let r : Address := ⟨u,none,sp,none,none⟩
+  let k : Focus := ⟨r,u,some key,true,false⟩
+  have src : Good k #[sp] := by
+    intro _ _ live
+    have collision : some key = none := live.2
+    contradiction
+  have ty := Walks.conditionalClose (typeValues (r := r) rfl) src run start
+  have dest := Walks.conditionalClose (wantValues r) src run start
+  exact ⟨ordinaryFrame ty.2 (fun call allowed => allowed call),wantFrame dest.2⟩
+
+/-- The same nested span really is written in an ordinary Boolean chain.
+Dropping separation from the stamp rule would lose this distinction. -/
+theorem ordinaryConditionalCollision {sp : Span} {s t : Check.St} {v : Check.V}
+    (record : s.record = true) (mono : s.inMono = false) (syn : s.synthetic = false)
+    (run : (close #[sp] none #[some {ty := .bool}, some {ty := .bool}]
+      {ty := .bool}).run s = .ok (v,t)) :
+    ordinarySlot s.cur sp t = some .bool := by
+  unfold close at run
+  obtain ⟨ty,m,join,writes⟩ := BodyHistory.bindRun run
+  change Except.ok (Check.Ty.bool,s) = _ at join
+  cases join
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at writes
+  simp only [record,↓reduceIte] at writes
+  obtain ⟨_,_,stamp,done⟩ := BodyHistory.bindRun writes
+  rw [← Array.forIn_toList] at stamp
+  simp only [List.forIn_cons,List.forIn_nil,StateT.run_bind,StateT.run_get,
+    StateT.run_pure,StateT.run_set,pure_bind,mono,syn,Bool.false_or,Bool.false_eq_true,↓reduceIte] at stamp
+  cases stamp
+  cases done
+  simp [ordinarySlot]
+
+/-- Target the outer conditional's own slot. There is room for that
+occurrence once, so only the nested stamps need disjointness. -/
+theorem conditionalBeforeStamp {u n d : Nat} {sp : Span} {w : Option Check.Ty}
+    {c : SExpr} {yes : _root_.Surface.Block} {other : SExpr} {s t : Check.St} {v : Check.V}
+    (room : Room sp (BodyLimits.Occurrence.visit n (.expr (.mk (.if_ c yes (some other)) sp))) 1)
+    (start : Active (quiet ⟨u,none,sp,none,none⟩ u) s)
+    (expr : ∀ e hint, Good (quiet ⟨u,none,sp,none,none⟩ u) e →
+      Walks (typePolicy u sp) (quiet ⟨u,none,sp,none,none⟩ u) (Check.exprAt d e hint))
+    (block : ∀ b hint, Good (quiet ⟨u,none,sp,none,none⟩ u) b →
+      Walks (typePolicy u sp) (quiet ⟨u,none,sp,none,none⟩ u) (Check.blockAt d b hint))
+    (run : (Check.exprBodyAt (d+2) (.mk (.if_ c yes (some other)) sp) w).run s = .ok (v,t)) :
+    ordinarySlot u sp t = ordinarySlot u sp s := by
+  rw [Check.exprBodyAt.eq_def] at run
+  have src := BodyHistory.Slots.children (k := quiet ⟨u,none,sp,none,none⟩ u) room rfl
+  have rules := typeValues (r := ⟨u,none,sp,none,none⟩) rfl
+  have out := Walks.ifExprAt expr block rules src run start
+  exact ordinaryFrame out.2 (fun call allowed => allowed call)
+
+end ConditionalWrites
 
 open BodyHistory.RecordingFrame in
 /-- After the intrinsic probe, a fixed width skips the expected call.
@@ -2895,6 +2992,14 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``BodyHistory.RecordingFrame.AssignmentSources.ofRegistry,
+    ``BodyHistory.RecordingFrame.AssignmentSources.ofCharge,
+    ``BodyHistory.RecordingFrame.definedConstants, ``wantPassive, ``assignedSlotExcluded,
+    ``keyedConstantPass,
+    ``BodyHistory.RecordingFrame.Walks.needsContext, ``BodyHistory.RecordingFrame.Walks.ifExprAt,
+    ``conditionalBeforeStamp,
+    ``BodyHistory.RecordingFrame.conditionalSources, ``BodyHistory.RecordingFrame.Walks.conditionalClose,
+    ``generatedConditional, ``ordinaryConditionalCollision,
     ``BodyHistory.RecordingFrame.Walks.expectedInt, ``literalProbeInterval,
     ``BodyHistory.RecordingFrame.typeValues, ``BodyHistory.RecordingFrame.Walks.exprInnerAt,
     ``BodyHistory.RecordingFrame.Walks.exprAt, ``wantValues, ``generatedBool,
@@ -2919,7 +3024,8 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.start, ``BodyHistory.RecordingFrame.selectedEntries,
     ``BodyHistory.RecordingFrame.Walks.bind, ``BodyHistory.RecordingFrame.Rules.gaps,
     ``BodyHistory.RecordingFrame.Rules.ordinary, ``BodyHistory.RecordingFrame.Rules.selected,
-    ``ordinaryPass, ``resolvedWithoutBodies,
+    ``ordinaryPass, ``resolvedWithoutBodies, ``BodyHistory.RecordingFrame.Entries.ofRegistry,
+    ``ordinaryTypeFrame, ``ordinaryWantFrame,
     ``BodyHistory.RecordingFrame.Passive.change, ``BodyHistory.RecordingFrame.Sources.same,
     ``BodyHistory.RecordingFrame.Passive.pop, ``BodyHistory.RecordingFrame.Passive.output,
     ``BodyHistory.RecordingFrame.openVisit, ``BodyHistory.RecordingFrame.visits,

@@ -224,7 +224,7 @@ intervals at the two ends of the step loop. -/
 theorem Rules.fallback {site pos : Span} {xs : List SStmt} {tail : SExpr}
     (rules : Rules policy ⟨home v.job,none,site,none,none⟩) (p : Phases w)
     (mem : v ∈ w.visits) (hit : blockAt v = some q) (gen : Slots.generated v.job = true)
-    (sig : Entries (quiet ⟨home v.job,none,site,none,none⟩) st)
+    (sig : BodyExpr.Registry.SignatureSupport (quiet ⟨home v.job,none,site,none,none⟩) st)
     (registered : ∀ j f, f ∈ (Pass.items st j).map (·.2.2) →
       Good (quiet ⟨home v.job,none,site,none,none⟩ j) f.body)
     (direct : ∀ a ∈ w.visits, ∀ block, blockAt a = some block → Slots.generated a.job = false →
@@ -234,8 +234,8 @@ theorem Rules.fallback {site pos : Span} {xs : List SStmt} {tail : SExpr}
     (loop : (BodyStmt.steps (checkDepth-1) q.sig.result xs tail).run b = .ok ((),z)) :
     CommittedInterval policy w.source b ∧ CommittedInterval policy z st := by
   let r : Address := ⟨home v.job,none,site,none,none⟩
-  obtain ⟨setup,bodies⟩ := ordinarySources (k := quiet r) p rfl sig registered direct
-  have gaps := rules.gaps p sig setup
+  obtain ⟨setup,bodies⟩ := ordinarySources (k := quiet r) p rfl (.ofRegistry sig) registered direct
+  have gaps := rules.gaps p (.ofRegistry sig) (.ofRegistry p sig) setup
   obtain ⟨xs,ys,order⟩ := List.append_of_mem mem
   have rest : ∀ a ∈ xs ++ ys, Carries policy (Active (quiet r)) a.before a.after := by
     intro a ha

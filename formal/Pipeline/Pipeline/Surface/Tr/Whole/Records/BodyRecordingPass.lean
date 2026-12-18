@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingVisit
+import Pipeline.Surface.Tr.Whole.Records.BodyConstantOrigin
 
 /-! F0019, #440. The two consumers share one set of checker rules.
 Recover the source and declaration inputs without asking that every
@@ -54,7 +55,7 @@ private theorem resolved (src : resolve g m = .ok s) (sig : Entries k s) :
     change Good (k.home j) us[j]!.used
     by_cases lt : j < us.size
     · rintro ⟨item,i⟩ hit
-      obtain ⟨_,mem⟩ := link.origin j lt item i hit
+      obtain ⟨_,mem,_⟩ := link.origin j lt item i hit
       exact sig i (.use item) mem
     · rw [getElem!_neg us j lt]
       exact Good.none
@@ -102,8 +103,62 @@ theorem Walks.bind {f : M α} {next : α → M β} (a : Walks policy k f)
   obtain ⟨y,_,pre,post⟩ := bindRun run
   exact (a pre).trans (b y post)
 
-/-- Checker induction goals shared by both consumers. Only the
-callable declaration rule receives the additional header evidence.
+/-- File support feeds the registration traversal. Keep the assignment
+proof available separately for the scheduled value pass. -/
+theorem Entries.ofRegistry (sig : BodyExpr.Registry.SignatureSupport k st) :
+    Entries k st := by
+  intro u item mem
+  have input := sig u item mem
+  cases item <;> first | exact input | exact input.1
+
+open BodyLayout.ConstantRows (assignmentItem)
+
+/-- Only the values actually found in the committed table are checked. -/
+def AssignmentSources (r : Address) (st : St) : Prop :=
+  ∀ key row x, st.consts.get? key = some row → row.value = some x →
+    Good (quiet r row.valueUnit) x
+
+/-- Signature support already carries an assignment at its supplying
+site. Project it only when the constant pass needs that expression. -/
+theorem AssignmentSources.ofRegistry (p : Phases w)
+    (sig : BodyExpr.Registry.SignatureSupport (quiet r) st) :
+    AssignmentSources r p.declared := by
+  intro key row x found assigned
+  rw [← (Pass.intervals p).total.constants] at found
+  obtain ⟨_,item,mem,src⟩ := assignmentItem p found assigned
+  exact (sig _ _ mem).assignment src
+
+open Slots (child Paid weight sourceFns functions costItem sourceWeight fileRoom weight_nil Room)
+open BodyLimits.Occurrence (itemSites)
+
+/-- If a method pays for the unique occurrence, each assignment
+has a zero budget at that span. A keyed observation is inactive in
+the ordinary assignment pass. -/
+theorem AssignmentSources.ofCharge (p : Phases w) (inj : BodyLimits.SpanInjective st)
+    (spent : r.owner = none → 1 ≤ weight r.span (sourceFns st r.unit)) :
+    AssignmentSources r p.declared := by
+  intro key row x found assigned
+  rw [← (Pass.intervals p).total.constants] at found
+  obtain ⟨lt,item,mem,src⟩ := assignmentItem p found assigned
+  apply child.expr (d := checkDepth)
+  intro live
+  have unit : row.valueUnit = r.unit := live.1
+  have full : weight r.span (sourceFns st row.valueUnit) = 1 := by
+    apply Nat.le_antisymm (sourceWeight inj lt)
+    rw [unit]
+    exact spent live.2.symm
+  have paid : Paid (quiet r row.valueUnit) (itemSites item) (weight r.span (functions item)) := by
+    refine Paid.each costItem ?_ _ mem
+    intro _
+    change Room r.span _ (weight r.span (sourceFns st row.valueUnit))
+    rw [full]
+    exact fileRoom inj lt _
+  have zero := paid live
+  rw [show functions item = [] by cases src <;> rfl,weight_nil] at zero
+  exact (src.room zero).none Slots.growsVisit
+
+/-- Checker induction goals shared by both consumers. Use headers
+at registration and committed assignment sources at definition.
 These rules are independent of the history and of the selected job. -/
 structure Rules (policy : Policy) (r : Address) : Prop where
   passive : Passive policy
@@ -112,21 +167,18 @@ structure Rules (policy : Policy) (r : Address) : Prop where
     Carries policy (Active (quiet r)) s t
   derived : Walks policy (quiet r) Check.declareDerived
   specs : Walks policy (quiet r) Check.declareSpecs
-  define : Walks policy (quiet r) Check.defineConsts
+  define : ∀ {s t}, AssignmentSources r t → Check.defineConsts.run s = .ok ([],t) →
+    Carries policy (Active (quiet r)) s t
   named : Named policy r
   blocks : Blocks policy r
   lower : Walks policy (quiet r) (Check.inUnit 0 (Check.lowerModel false))
 
 theorem Rules.gaps (rules : Rules policy r) (p : Phases w) (sig : Entries (quiet r) st)
+    (values : AssignmentSources r p.declared)
     (entries : AtRegistration (quiet r) w.source st) :
     Gaps policy (Active (quiet r)) p := by
   refine ⟨?_,fun b _ ms _ => rules.passive.pop b ms,rules.lower p.model⟩
   obtain ⟨a,b,pre,reg,_,headers⟩ := entries
-  have post : Walks policy (quiet r) (do
-      Check.declareDerived
-      Check.declareSpecs
-      Check.defineConsts) :=
-    rules.derived.bind fun _ => rules.specs.bind fun _ => rules.define
   have setup := p.setup
   have phasesEq : declarations = (do
       registrationInput
@@ -135,21 +187,24 @@ theorem Rules.gaps (rules : Rules policy r) (p : Phases w) (sig : Entries (quiet
       Check.declareSpecs
       Check.defineConsts) := by simp only [declarations,registrationInput,bind_assoc]
   rw [phasesEq,StateT.run_bind,pre,okBind,StateT.run_bind,reg,okBind] at setup
-  exact ((rules.initial pre).trans ((rules.register headers reg).trans
-    (post setup))) (start w sig)
+  obtain ⟨_,_,derived,rest⟩ := bindRun setup
+  obtain ⟨_,_,specs,done⟩ := bindRun rest
+  have post := (rules.derived derived).trans ((rules.specs specs).trans (rules.define values done))
+  exact ((rules.initial pre).trans ((rules.register headers reg).trans post)) (start w sig)
 
 /-- Compose the three registry inputs. In particular no source input
 about a generated body's spans is used at any point in the schedule. -/
 theorem Rules.ordinary {u sp} {p : Phases w}
     (rules : Rules policy ⟨u,none,sp,none,none⟩)
-    (sig : Entries (quiet ⟨u,none,sp,none,none⟩) st)
+    (sig : BodyExpr.Registry.SignatureSupport (quiet ⟨u,none,sp,none,none⟩) st)
     (registered : ∀ j f, f ∈ (Pass.items st j).map (·.2.2) →
       Good (quiet ⟨u,none,sp,none,none⟩ j) f.body)
     (direct : ∀ v ∈ w.visits, ∀ q, blockAt v = some q → Slots.generated v.job = false →
       Slots.home v.job = u → Slots.Apart sp (Slots.bodySites q.item)) :
     CommittedInterval policy w.source p.drained :=
-  ordinarySchedule (k := quiet ⟨u,none,sp,none,none⟩) rfl sig registered direct
-    (rules.gaps p sig) (visits rules.passive rules.named rules.blocks)
+  ordinarySchedule (k := quiet ⟨u,none,sp,none,none⟩) rfl (.ofRegistry sig) registered direct
+    (rules.gaps p (.ofRegistry sig) (.ofRegistry p sig))
+    (visits rules.passive rules.named rules.blocks)
 
 /-- On the charged route, selection supplies both declaration inputs.
 It suffices to pay for an ordinary slot with one body occurrence. -/
@@ -159,6 +214,7 @@ theorem Rules.selected {rs : BodyLimits.RequestRoots st} (rules : Rules policy r
     (spent : r.owner = none → 1 ≤ Slots.weight r.span (Slots.sourceFns st r.unit)) :
     Gaps policy (Active (quiet r)) p :=
   rules.gaps p (selectedEntries w selected fresh spent)
+    (.ofCharge p (BodyLimits.roots_spanInjective selected) spent)
     (selectedHeaders (k := quiet r) p selected fresh spent)
 
 /-- An intrinsic stamp without an expected check, or a nested if
@@ -178,7 +234,7 @@ theorem typePassive (u : Nat) (sp : Span) : Passive (typePolicy u sp) := by
 requires exactly signature, registration and direct-write support. -/
 theorem Rules.typeSlot {u sp} (rules : Rules (typePolicy u sp) ⟨u,none,sp,none,none⟩)
     (p : Phases w)
-    (sig : Entries (quiet ⟨u,none,sp,none,none⟩) st)
+    (sig : BodyExpr.Registry.SignatureSupport (quiet ⟨u,none,sp,none,none⟩) st)
     (registered : ∀ j f, f ∈ (Pass.items st j).map (·.2.2) →
       Good (quiet ⟨u,none,sp,none,none⟩ j) f.body)
     (direct : ∀ v ∈ w.visits, ∀ q, blockAt v = some q → Slots.generated v.job = false →
