@@ -231,4 +231,56 @@ theorem scannedUnwritten {n : Nat}
     obtain ⟨term,child⟩ := spread rfl rfl start.scope.1 start.scope.2 check (pass.2 _ rfl)
     exact ⟨term,child,fun _ _ _ _ _ => rfl,fun _ _ _ _ _ => rfl⟩
 
+/-- Any ordinary explicit value has a smaller value scan, including
+entries after a shorthand and overrides before a computed spread. -/
+theorem RecordScan.explicit {x : Ident} {e : SExpr}
+    (scan : RecordScan depth k c fields gs base) (rows : RowChecks d fields a gs m)
+    (found : gs.find? (·.1.text == f.name) = some (x,some e))
+    (regular : BodyLimits.Failure.immediate c e = false) :
+    ∃ pre rest u v g val j, gs = pre ++ (x,some e)::rest ∧
+      RowChecks d fields a pre u ∧ fields.find? (·.name == f.name) = some g ∧
+      (Check.exprAt d e (some g.ty)).run u = .ok (val,v) ∧ RowChecks d fields v rest m ∧
+      k = j+2 ∧ Scanned depth (scanCx c) j (.value e) := by
+  obtain ⟨pre,rest,u,v,g,sc,pos,first,decl,check,last,same,child,dest⟩ :=
+    scan.written (f := f) rows found
+  obtain ⟨j,eq,passed⟩ := destinationValue (a := sc) (d := depth) (t := g.ty) (e := e) (n := k)
+    dest (by rw [same]; exact regular)
+  cases check with
+  | explicit run =>
+    exact ⟨pre,rest,u,v,g,_,j,pos,first,decl,run,last,eq,child _ _ _ passed⟩
+
+private theorem natField (x : Var) (value : Tm Φ Γ .int) :
+    ∃ a, toNat x value = .ok a := by
+  obtain ⟨v,read⟩ := freshRead (Φ := Φ) (Γ := Γ) (τ := .int) x
+  unfold toNat
+  split
+  · split
+    · exact ⟨_,rfl⟩
+    · rw [read]; exact ⟨_,rfl⟩
+  · rw [read]; exact ⟨_,rfl⟩
+
+/-- Use the smaller expected-layout translation at an explicit
+destination. This covers ranges, a top-level Nat check, and any
+conversion already recorded at the value. -/
+theorem fieldDestination {e : SExpr} {t : Check.Ty}
+    (layout : c.lay t = .ok τ)
+    (direct : c.wantAtRec c.unit e.sp ≠ none ∨ natNested t = false)
+    (ready : BodyExpr.Ready k Φ Γ c e τ) :
+    ∃ a, trDest (k+2) Φ Γ c t τ e = .ok a := by
+  obtain ⟨v,atTy⟩ := ready.2
+  rw [trDest]
+  cases want : c.wantAtRec c.unit e.sp with
+  | some _ => simp [atTy]
+  | none =>
+    have plain := direct.resolve_left (fun bad => bad want)
+    by_cases nat : t = .nat
+    · subst t
+      change Except.ok (ε := String) Ty.int = .ok τ at layout
+      cases layout
+      obtain ⟨a,checked⟩ := natField (c.temp "n") v
+      exact ⟨a,by simp [plain,natDest,atTy,checked,Bind.bind,Except.bind,pure,
+        Except.pure,Tm.at?,Tm.cast]⟩
+    · have no : natDest t = .ok false := by simp [natDest,nat,pure,Except.pure]
+      exact ⟨v,by simp [plain,no,atTy,Bind.bind,Except.bind]⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

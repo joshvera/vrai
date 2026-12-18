@@ -56,7 +56,7 @@ theorem expectedValueStart {a : ScanCx} (passed : expected d a n e = .ok ())
     obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : m ≠ 0)
     exact ⟨j,k,rfl,by omega,scan⟩
 
-private theorem destinationValue {a : ScanCx} {t : Check.Ty}
+theorem destinationValue {a : ScanCx} {t : Check.Ty}
     (scan : BodyLimits.Failure.destination d a n t e = .ok ())
     (regular : immediate a e = false) :
     ∃ k, n = k+2 ∧ visit d a k (.value e) = .ok () := by

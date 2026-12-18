@@ -995,6 +995,21 @@ The controls exercise an empty declaration after owner resolution
 and invert an arbitrary override-free update. The latter still needs
 the smaller spread translation. The audit covers 254 results.
 
+## Checkpoint 40
+
+`RecordScan.explicit` turns an ordinary field's destination scan
+into a value scan two units smaller. The check, prefix, suffix
+and the declaration found by the checker stay attached to that
+occurrence. `fieldDestination` lifts a smaller `Ready` proof to
+`trDest` when the conversion is recorded or the destination has
+no nested Nat. This includes the top-level Nat conversion.
+
+The range control takes arbitrary lower and upper identities from
+a single declaration and supplies them unchanged to the child
+check and the destination. The second control covers a Nat with
+an arbitrary child term. This leaves immediate expressions and
+unrecorded nested Nat conversions open. The audit covers 257 results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

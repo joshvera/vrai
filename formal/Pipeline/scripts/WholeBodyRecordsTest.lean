@@ -589,6 +589,34 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     cases eq
     exact child
 
+-- Retain both endpoint identities from the declaration. The child
+-- consumes the selected scan at its own budget, after earlier fields.
+example {d depth k : Nat} {a m : Check.St} {c : Cx} {gs base}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {name lo hi : String}
+    {x : Ident} {e : SExpr}
+    (rows : RowChecks d [⟨name,.range lo hi⟩] a gs m)
+    (scan : RecordScan depth k c [⟨name,.range lo hi⟩] gs base)
+    (found : gs.find? (·.1.text == name) = some (x,some e))
+    (regular : BodyLimits.Failure.immediate c e = false)
+    (child : ∀ {pre rest u v val j}, gs = pre ++ (x,some e)::rest →
+      RowChecks d [⟨name,.range lo hi⟩] a pre u →
+      (Check.exprAt d e (some (.range lo hi))).run u = .ok (val,v) →
+      RowChecks d [⟨name,.range lo hi⟩] v rest m →
+      BodyLimits.Scanned depth (BodyStmt.scanCx c) j (.value e) →
+      BodyExpr.Ready j Φ Γ c e .int) :
+    ∃ term, trDest k Φ Γ c (.range lo hi) .int e = .ok term := by
+  obtain ⟨_,_,_,_,g,_,j,pos,first,hit,run,last,rfl,passed⟩ :=
+    scan.explicit (f := ⟨name,.range lo hi⟩) rows found regular
+  simp at hit
+  subst g
+  exact fieldDestination rfl (.inr rfl) (child pos first run last passed)
+
+-- The same budget covers the top-level Nat check on a nonliteral.
+example {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {c : Cx} {e k}
+    (ready : BodyExpr.Ready k Φ Γ c e .int) :
+    ∃ term, trDest (k+2) Φ Γ c .nat .int e = .ok term :=
+  fieldDestination rfl (.inr rfl) ready
+
 -- Every nonfinal element of this tuple must leave a frame for the
 -- next one. The scan supplies the budget after each earlier element.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -1145,6 +1173,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``contextOf, ``structBudget,
     ``RecordScan.written, ``RecordScan.inherited,
     ``scannedUnwritten,
+    ``destinationValue, ``RecordScan.explicit, ``fieldDestination,
     ``instGenericScope, ``RowStart.scope, ``Construction.scope,
     ``suffixInterval, ``Visit.during, ``Visit.survives,
     ``DerivedRun.committed, ``DerivedRun.read, ``DerivedRead.present,
