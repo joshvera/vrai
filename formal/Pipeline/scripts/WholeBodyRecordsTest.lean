@@ -3080,6 +3080,15 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   here.convertedArm (mark := c.met) selected expr row frame caller scan hit
     (by rintro ⟨_,bad⟩; contradiction) read
 
+-- Two units cannot cover all three operations on a marked receiver.
+example {a : BodyLimits.ScanCx} {c : Cx} {s : Span} {depth dst}
+    (same : a.toCx = ValueScan.scanCx c) (hit : c.wantAtRec c.unit s = some dst) :
+    BodyLimits.Failure.expected depth a 2 (.mk .selfValue s) ≠ .ok () := by
+  intro passed
+  obtain ⟨k,eq,paid,_⟩ := armSelfScan same passed
+  simp only [BodyLimits.Failure.charge,hit,Option.isSome_some,↓reduceIte] at paid
+  omega
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4754,6 +4763,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ArmTrace.receiver,
     ``ArmTrace.pending,
     ``armPathScan,
+    ``armSelfScan,
     ``localArmValue,
     ``localArmReady,
     ``Visit.payloadChildren,

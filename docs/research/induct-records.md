@@ -3228,6 +3228,13 @@ and handles an inherited marker by lifting the expected result alone.
 Local reads use it directly. The field control is conditional on the
 smaller translation. Set literals still require their own handling.
 
+## Checkpoint 322
+
+armSelfScan transfers the expected receiver scan to the installed
+arm's caller and retains the strict conversion charge. Its control
+checks that two units cannot pay for the expected wrapper, a recorded
+conversion and the receiver read together.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

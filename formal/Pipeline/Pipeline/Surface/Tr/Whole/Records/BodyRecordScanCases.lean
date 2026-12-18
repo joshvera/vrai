@@ -954,6 +954,26 @@ theorem armPathScan {a : BodyLimits.ScanCx} {p : _root_.Surface.Path}
   cases eq
   exact child
 
+open BodyLimits.Failure in
+/-- A checked receiver body uses only the caller's tables. The
+expected wrapper and conversion charge leave positive read fuel. -/
+theorem armSelfScan {a : BodyLimits.ScanCx}
+    (same : a.toCx = scanCx c)
+    (passed : expected depth a n (.mk .selfValue s) = .ok ()) :
+    ∃ k, n = k+2 ∧ charge c s < k+1 ∧
+      Scanned depth (scanCx c) (k+1) (.value (.mk .selfValue s)) := by
+  have regular : immediate a (.mk .selfValue s) = false := by
+    simp only [immediate,_root_.Surface.Expr.k]
+    split <;> first | contradiction | rfl
+  obtain ⟨j,k,rfl,rfl,child⟩ := expectedValueStart passed regular
+  have paid := (valueSite child).2
+  rw [same] at paid
+  refine ⟨k,rfl,paid,?_⟩
+  change (BodyLimits.site a.toCx s >>= fun _ => BodyLimits.budget a.toCx s
+    (k+1 - charge a.toCx s) "expression" >>= fun _ => Except.ok ()) = .ok () at child
+  rw [same] at child
+  exact child
+
 open BodyHistory.Pass in
 /-- Follow the checker's actual inference order from a body exit
 through the remaining arms, exhaustiveness and the enclosing visit. -/
