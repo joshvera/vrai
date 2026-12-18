@@ -97,6 +97,79 @@ theorem ConstantNumber.spine {full}
     | branch prev run lt combine =>
       exact .flattened (.branch prev run lt combine) lhs layout
 
+/-- A typed subtraction may also denote set difference. Require a
+scalar left operand before following the numeric result. -/
+theorem subtractionScalar {p y : V}
+    (run : (Check.binaryValuesAt d .sub p y s).run b = .ok (v,z))
+    (left : scalar p.ty = some t) : scalar v.ty = some t := by
+  cases d with
+  | zero => rw [Check.binaryValuesAt] at run; contradiction
+  | succ d =>
+    rw [Check.binaryValuesAt.eq_def] at run
+    dsimp only at run
+    cases ty : p.ty <;> rw [ty] at left <;> try contradiction
+    all_goals
+      simp only [ty,Check.isBv,Check.bvBinary,Check.isDecimal,Check.isInt,
+        Bool.false_eq_true,↓reduceIte,pure_bind] at run
+      cases run
+      first | exact left | cases left; rfl
+
+/-- A subtraction child may be visited in full or may be the
+accumulator of the enclosing subtraction. -/
+def NumericChecks (x : SExpr) : Prop :=
+  ∀ {d w b v z}, (Check.exprAt d x w).run b = .ok (v,z) ∨ TypedOp.Spine .sub d w b x v z →
+    ∃ t, scalar v.ty = some t
+
+theorem NumericChecks.first {p y : V} (left : NumericChecks l)
+    (pair : (TypedOp.first .sub d w l r).run b = .ok ((p,y),z)) :
+    (w.map Check.isSetOrSeq).getD false ≠ true ∧ ∃ t, scalar p.ty = some t := by
+  unfold TypedOp.first at pair
+  split at pair
+  · rename_i keep
+    obtain ⟨_,_,lhs,_⟩ := bindRun pair
+    obtain ⟨t,ty⟩ := left (.inl lhs)
+    obtain ⟨_,_,_,_,trace⟩ := traceExpr lhs
+    cases w with
+    | none => contradiction
+    | some u =>
+      rw [trace.scalarExpected] at ty
+      cases u <;> try contradiction
+      rename_i elem
+      cases elem <;> contradiction
+  · refine ⟨by assumption,?_⟩
+    cases d with
+    | zero => rw [Check.pairAt] at pair; contradiction
+    | succ d => exact (pairOrder pair).scalarLeft fun h => left (.inl h)
+
+theorem NumericChecks.spine (left : NumericChecks l)
+    (tree : TypedOp.Spine .sub d w b (.mk (.binary .sub l r) s) v z) :
+    ∃ t, scalar v.ty = some t := by
+  cases tree with
+  | start _ pair combine =>
+    obtain ⟨_,t,ty⟩ := left.first pair
+    exact ⟨_,subtractionScalar combine ty⟩
+  | extend prev pair combine =>
+    obtain ⟨t,ty⟩ := left (.inr prev)
+    unfold TypedOp.next at pair
+    split at pair
+    · obtain ⟨_,_,_,done⟩ := bindRun pair
+      cases done
+      exact ⟨_,subtractionScalar combine ty⟩
+    · exact ⟨_,subtractionScalar combine ((pairRhsScalar pair).symm.trans ty)⟩
+
+theorem NumericChecks.sub (left : NumericChecks l) :
+    NumericChecks (.mk (.binary .sub l r) s) := by
+  rintro d w b v z (run | tree)
+  · obtain ⟨i,_,_,_,trace⟩ := traceExpr run
+    rw [trace.scalarEq]
+    have body := trace.body
+    cases i with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ i =>
+      obtain ⟨_,_,tree⟩ := TypedOp.recover .sub body
+      exact left.spine tree
+  · exact left.spine tree
+
 /-- Numeric leaves and the operators checked by arithmeticRun.
 Subtraction has a separate typed-operator check. -/
 inductive ConstantArithmeticChain : SExpr → Prop where

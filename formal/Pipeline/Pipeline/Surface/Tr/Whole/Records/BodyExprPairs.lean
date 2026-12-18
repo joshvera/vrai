@@ -177,6 +177,16 @@ private theorem sameExpected {w} (compat : Check.compatible v.ty w = true)
   split <;> simp only [StateT.run_bind,StateT.run_get,pure_bind]
   repeat' first | rfl | split
 
+theorem pairRhsScalar {p q}
+    (run : (Check.pairRhsAt d v x).run s = .ok ((p,q),z)) :
+    scalar v.ty = scalar p.ty := by
+  cases d with
+  | zero => rw [Check.pairRhsAt] at run; contradiction
+  | succ d =>
+    rw [Check.pairRhsAt.eq_def] at run
+    obtain ⟨_,_,_,join⟩ := bindRun run
+    exact (checkedPair join).2.1
+
 /-- On a scalar RHS, pairRhsAt checks the inner expression and applies
 pairCheckedV. The missing expectedV wrapper is an identity here. -/
 theorem scalarRhs {p q t}
@@ -510,13 +520,8 @@ theorem PairOrder.scalarLeft (order : PairOrder d s l r p q z)
     rw [← (checkedPair join).2.1]
     exact numeric lhs
   | left _ lhs rest =>
-    cases d with
-    | zero => rw [Check.pairRhsAt] at rest; contradiction
-    | succ i =>
-      rw [Check.pairRhsAt.eq_def] at rest
-      obtain ⟨_,_,_,join⟩ := bindRun rest
-      rw [← (checkedPair join).2.1]
-      exact numeric lhs
+    rw [← pairRhsScalar rest]
+    exact numeric lhs
 
 /-- Only the branch selected by the context probes can supply a path.
 The Boolean marks the left operand in source order. The second

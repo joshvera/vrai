@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 359
+# F0019 expression induction, #440 checkpoint 360
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 360, scalar subtraction through typed checks
+
+`NumericChecks.sub` applies `TypedOp.recover` to a checked subtraction
+or follows a skipped accumulator directly. A scalar left operand rules
+out the collection hint on the first pair. `pairRhsScalar` carries
+that scalar through later joins. The result proof uses the checker
+operation with that evidence, so it makes no claim about set difference.
+This is a checker lemma only. Translation remains under `constReplay`.
 
 ### Checkpoint 359, numeric comparisons inside Boolean constants
 
