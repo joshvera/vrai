@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
 import Pipeline.Surface.Tr.Whole.Records.BodyRecords
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordingPass
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingScope
 
 /-! F0019, #440. Apply the expression and record cases at the checker
 depth of each occurrence. The remaining laws are proof obligations.
@@ -1921,6 +1921,146 @@ theorem setup {g m} {w : History g m st} {k : Focus} (p : Phases w)
   exact first.seq (middle.seq (calls.seq
     ((unchanged (fun _ => Unchanged.declareDerived) fields).seq
       ((unchanged (fun _ => Unchanged.declareSpecs) specs).seq finish))))
+
+end
+section
+variable {pol : Policy} {k : Focus} {α β : Type}
+
+private theorem positions {xs : List α} {step : α → M β}
+    (all : ∀ a ∈ xs, Walks pol k (step a)) : Walks pol k (xs.mapM step) := by
+  induction xs with
+  | nil => rw [List.mapM_nil]; exact Walks.pure _
+  | cons a xs ih =>
+    rw [List.mapM_cons]
+    apply Walks.bind (all a (.head _))
+    intro _
+    apply Walks.bind (ih (fun b mem => all b (.tail _ mem)))
+    intro _
+    exact Walks.pure _
+
+private theorem fieldTypes {fs : List FieldDecl}
+    (ty : ∀ t : TypeExpr, Good k t → Walks pol k (Check.ty t))
+    (good : Good k fs) : Walks pol k (Check.fields fs) := by
+  unfold Check.fields
+  apply Walks.bind
+  · apply Walks.loop
+    intro f mem fields
+    dsimp only
+    split
+    · apply Walks.failure
+    apply Walks.bind (ty f.ty (good f mem))
+    intro _
+    exact Walks.pure _
+  · intro _
+    exact Walks.pure _
+
+private theorem kindUpdate (ok : Passive pol) (id : Nat) (kind : Check.DefKind) :
+    Walks pol k (Check.setKind id kind) := by
+  unfold Check.setKind
+  exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+    (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+
+set_option maxHeartbeats 1800000 in
+/-- A type definition only evaluates the field and payload types of
+a supported declaration, or resolves its own alias. -/
+theorem defineTypes {r : Address} (ok : Passive pol)
+    (ty : ∀ u (t : TypeExpr), Good (quiet r u) t → Walks pol (quiet r u) (Check.ty t))
+    (named : Named pol r) : Walks pol (quiet r) Check.defineTypes := by
+  unfold Check.defineTypes
+  apply Walks.read
+  intro _ _
+  apply Walks.bind
+  · apply Walks.loop
+    intro u _ x
+    apply Walks.bind
+    · apply Walks.inUnit ok
+      unfold Check.unit
+      apply Walks.read
+      intro b active
+      have cur : b.cur = u := congrArg Mode.cur active.mode
+      apply Walks.bind
+      · apply Walks.loop
+        intro item mem y
+        have good := active.sources.files b.cur item mem
+        rw [cur] at good
+        cases item <;> try exact Walks.pure _
+        case struct =>
+          dsimp only
+          apply Walks.read
+          intro _ _
+          unfold Check.q Check.unit
+          apply Walks.read
+          intro _ _
+          split
+          · apply Walks.bind (fieldTypes (ty u) good.1)
+            intro _
+            apply Walks.bind (kindUpdate ok _ _)
+            intro _
+            split
+            · apply Walks.bind
+              · apply Walks.loop
+                intro f _ _
+                split
+                · apply Walks.bind
+                  · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+                      (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+                  · intro _; exact Walks.pure _
+                · exact Walks.pure _
+              · intro _; exact Walks.pure _
+            · exact Walks.pure _
+          · exact Walks.pure _
+        case type d =>
+          dsimp only
+          split
+          · exact Walks.pure _
+          change Good (quiet r u) d.def_ at good
+          cases h : d.def_ with
+          | atoms => exact Walks.pure _
+          | alias =>
+            apply Walks.bind
+            · intro s x t run input
+              exact named input run
+            intro _; exact Walks.pure _
+          | variant ds =>
+            rw [h] at good
+            apply Walks.read
+            intro _ _
+            unfold Check.q Check.unit
+            apply Walks.read
+            intro _ _
+            split
+            · apply Walks.bind
+              · apply Walks.loop
+                intro entry pos _
+                obtain ⟨ctor,i⟩ := entry
+                have payload : Good (quiet r u) ctor.payload :=
+                  good ctor (List.of_mem_zip pos).1
+                dsimp only
+                split
+                · apply Walks.failure
+                cases p : ctor.payload <;> rw [p] at payload <;> apply Walks.bind
+                case none.a => exact Walks.pure _
+                case named.a => exact fieldTypes (ty u) payload
+                case positional.a =>
+                  apply positions
+                  rintro ⟨t,j⟩ ht
+                  apply Walks.bind (ty u t (payload t (List.of_mem_zip ht).1))
+                  intro _; exact Walks.pure _
+                all_goals
+                  intro _
+                  apply Walks.read
+                  intro _ _
+                  apply Walks.bind
+                  · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+                      (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+                  · intro _; exact Walks.pure _
+              intro _
+              apply Walks.bind (kindUpdate ok _ _)
+              intro _; exact Walks.pure _
+            · exact Walks.pure _
+      · intro _; exact Walks.pure _
+    · intro _; exact Walks.pure _
+  · intro _; exact Walks.pure _
 
 end
 end Ordinary
