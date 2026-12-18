@@ -559,6 +559,10 @@ uses the checker’s index and the recorded base type to recover the
 component layout. The base still needs recording survival and its
 expected-type translation. This case shares the caller frame and
 scan budget proof with ranges and unary operators.
+`rhsIndex` derives the expected key layout from the checked base and
+result. Its children are the direct base translation, its recording
+survival, and the key translation in the base’s post-state. The controls
+swap Boolean and integer keys between a map and a sequence.
 `checkedRhsForm` excludes `BodyLayout.NonValue` (including an `if`
 without an `else`) and generic paths without a member. The other
 non-leaves still need their value translation. When a recorded

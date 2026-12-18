@@ -340,6 +340,31 @@ destination takes two steps, then the conversion and receiver one each. -/
       | _,_,_ => throw <| IO.userError "projection changed the selected component"
   IO.println "Checked mixed tuple projections and a missing component"
 
+#eval show IO Unit from do
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  let flag : SExpr := .mk (.bool true) ⟨121,125⟩
+  let elt : SExpr := .mk (.int 9) ⟨127,128⟩
+  for keyed in [false,true] do
+    let x : SExpr := .mk (if keyed then .map [(flag,elt)] else .seq [elt]) ⟨120,129⟩
+    for valid in [false,true] do
+      let key : SExpr := .mk (if keyed == valid then .bool true else .int 0) ⟨130,134⟩
+      let e : SExpr := .mk (.index x key) ⟨120,135⟩
+      let run := (Check.exprAt 24 e none).run start
+      if valid then
+        let .ok (_,st) := run | throw <| IO.userError "well-typed index rejected"
+        let c := Cx.forCall st 0 "test" "test"
+        let a : BodyLimits.ScanCx := ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some start⟩
+        let .ok () := BodyLimits.Failure.visit 1000 a 5 (.value e)
+          | throw <| IO.userError "one-element index scan failed at five fuel"
+        let .ok ⟨.int,term⟩ := tr 5 .empty (fun _ => none) c e
+          | throw <| IO.userError "index did not return an integer"
+        let .ok (.int 9) := TypedTLA.evalM elabCfg .empty (fun _ => none) term.e
+          | throw <| IO.userError "wrong indexed value"
+      else
+        let .error _ := run | throw <| IO.userError "index with the wrong key type checked"
+  IO.println "Checked map and sequence index domains"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -359,6 +384,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.rhsNot,
   ``BodyStmt.rhsMinus,
   ``BodyStmt.operandScan, ``BodyStmt.rhsComponent,
+  ``BodyStmt.rhsIndex,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

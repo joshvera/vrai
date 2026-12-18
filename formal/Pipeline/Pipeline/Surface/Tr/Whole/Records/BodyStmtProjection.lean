@@ -77,4 +77,64 @@ theorem rhsComponent (fresh : c.met = none)
         Pure.pure,Except.pure,mapped,term]
       exact BodyExpr.fieldAt atIndex t
 
+/-- The base is translated directly. The domain determines the key
+check, and that check starts in the state returned by the base. -/
+def IndexChildren (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x key : SExpr) : Prop :=
+  ∀ {base u result k}, (Check.exprAt d x none).run b = .ok (base,u) →
+    BodyExpr.Domain result base.ty k →
+    TypeWrite.Survives a u x.sp ∧
+    (∀ {σ q}, BodyExpr.Frame a.st b Γ a → ScanCx.toCx q = scanCx { a with met := none } →
+      visit 999 q n (.value x) = .ok () → lay a.st layDepth base.ty = some σ →
+      ∃ t, tr n .empty Γ a x = .ok ⟨σ,t⟩) ∧
+    EntryChild a Γ n d u key (some k)
+
+theorem rhsIndex {key : SExpr} (fresh : c.met = none)
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (run : (Check.exprAt d (.mk (.index x key) s) w).run b = .ok (v,z))
+    (frame : BodyExpr.Frame st b Γ c)
+    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.index x key) s)))
+    (layout : lay st layDepth v.ty = some σ)
+    (children : IndexChildren { c with met := mark } Γ (n - charge c s - 1) (d-3) b x key) :
+    ∃ t, tr (n - charge c s) .empty Γ { c with met := mark }
+      (.mk (.index x key) s) = .ok ⟨σ,t⟩ := by
+  let a := { c with met := mark }
+  obtain ⟨caller,room,q,scanner,budget,ok⟩ := operandScan mark fresh frame seen
+  have left : visit 999 q (valueBudget q n s) (.value x) = .ok () :=
+    Edge.passes (d := 999) (child := .job q (valueBudget q n s) (.value x))
+      .index (.left (atType := false)) ok
+  have right : expected 999 q (valueBudget q n s) key = .ok () :=
+    Edge.passes (d := 999) .index (.right (atType := false)) ok
+  rw [budget] at left right
+  obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+  have body := trace.body
+  have intrinsic := trace.intrinsicLayout.trans layout
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    obtain ⟨base,u,k,arg,child,dom,check⟩ := BodyExpr.indexRun body
+    obtain ⟨slot,baseTerm,keyTerm⟩ := children child dom
+    obtain ⟨_,read,_,eq⟩ := TypeWrite.agreement child frame.recording slot
+    rw [eq rfl] at read
+    have site := (valueSite (d := 998) left).1
+    rw [scanner] at site
+    obtain ⟨ρ,baseLayout⟩ := BodyExpr.siteLayout (c := scanCx { a with met := none }) site read
+    change lay a.st layDepth base.ty = some ρ at baseLayout
+    rw [← frame.finalState] at intrinsic
+    obtain ⟨κ,keyLayout,kind⟩ := dom.layout baseLayout intrinsic
+    obtain ⟨t,first⟩ := baseTerm caller scanner left baseLayout
+    obtain ⟨_,_,_,_,argTrace⟩ := BodyExpr.traceExpr check
+    obtain ⟨l,last⟩ := keyTerm (caller.transport (BodyExpr.exprPreserves child)) check scanner
+      right (argTrace.expectedLayout.trans keyLayout)
+    change tr _ .empty Γ a x = .ok ⟨ρ,t⟩ at first
+    change trAt _ .empty Γ a κ key = .ok l at last
+    change ∃ u, tr _ .empty Γ a _ = .ok ⟨_,u⟩
+    rw [show n - charge c s = (n - charge c s - 1)+1 by omega]
+    have bypass : a.wantAtRec a.unit s = none ∨
+        ∃ dst, a.wantAtRec a.unit s = some dst ∧ (a.met != some (a.unit,s.lo,s.hi)) = false :=
+      skipMeeting skip
+    rcases bypass with plain | ⟨_,hit,off⟩
+    · exact BodyExpr.indexValue plain kind first last
+    · rw [tr,hit]
+      cases kind <;> simp [off,first,last,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
