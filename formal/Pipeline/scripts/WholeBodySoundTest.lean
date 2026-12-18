@@ -3742,6 +3742,25 @@ theorem excludesAliasCollision {c : Cx} {p : _root_.Surface.Pattern} {x e hi : S
   IO.println "Checked ordinary and propagating function operands and scoped pattern writes"
 
 #eval show IO Unit from do
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "act" }
+  let .ok ((),input) := (Check.bind "r" (.option .bool)).run start
+    | throw <| IO.userError "could not bind Option argument"
+  let p := Pattern.mk (.path ⟨[⟨"None",4410,4414⟩],4410,4414⟩) ⟨4410,4414⟩
+  let rhs : SExpr := .mk (.path ⟨[⟨"r",4417,4418⟩],4417,4418⟩) ⟨4417,4418⟩
+  for guard in [true,false] do
+    let loc : Span := ⟨4400,4419⟩
+    let line : SStmt := if guard then .requireLet p rhs loc else .let_ p none rhs loc
+    let body := _root_.Surface.Block.mk [line] (.mk (.bool true) ⟨4420,4424⟩) ⟨4399,4425⟩
+    let .ok ((),post) := (Check.stepBlock body .bool).run input
+      | throw <| IO.userError s!"action line failed, guard={guard}"
+    let ty := Check.Ty.option .bool
+    unless post.patternRoles.get? (none,0,4410,4414) ==
+        (if guard then some (ty,.ctor ty 0) else none) && post.patternRoles.size == (if guard then 1 else 0) do
+      throw <| IO.userError s!"wrong None role after action line, guard={guard}"
+  IO.println "Checked that require-let observes None and an action let only binds the name"
+
+#eval show IO Unit from do
   let s : Span := ⟨2111,2115⟩
   let p := Pattern.mk (.path ⟨[⟨"None",s⟩],s⟩) s
   let q := Pattern.mk (.path ⟨[⟨"other",⟨2116,2121⟩⟩],⟨2116,2121⟩⟩) ⟨2116,2121⟩
@@ -4310,6 +4329,10 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.LocalChecks.function,
   ``BodyStmt.Guard.Observed.Neighbor.ordinary,
   ``BodyStmt.Guard.Observed.ordinaryFunction,
+  ``BodyStmt.Guard.Observed.LocalChecks.pattern,
+  ``BodyStmt.Guard.Observed.LocalChecks.probe,
+  ``BodyStmt.Guard.Observed.LocalChecks.actionLine,
+  ``BodyStmt.Guard.Observed.LocalChecks.actionBlock,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
