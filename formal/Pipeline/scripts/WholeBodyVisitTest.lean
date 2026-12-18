@@ -718,6 +718,47 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
   IO.println "Checked a nested import records the assignment in its importing unit"
 
 #eval show IO Unit from do
+  -- Each use assigns the same leaf declaration in a different instance.
+  -- Its interior literal must still have a unique slot in the parent.
+  let leaf : File := ⟨[.const ⟨⟨"K",2,3⟩,natName,none,⟨0,11⟩⟩]⟩
+  let useK := fun (aliasName : String) (n site : Nat) =>
+    let inner := Expr.mk (.int 7) ⟨site,site+1⟩
+    let value := Expr.mk (.block (.mk [] inner ⟨n+18,n+24⟩)) ⟨n+17,n+25⟩
+    let arg := Given.const ⟨"K",n+15,n+16⟩ value ⟨n+12,n+26⟩
+    Item.use ⟨⟨[],⟨"leaf",n+1,n+5⟩,⟨n+1,n+5⟩⟩,some ⟨aliasName,n+6,n+11⟩,.path,
+      [arg],⟨n,n+27⟩⟩
+  for clash in [false,true] do
+    let file : File := ⟨[useK "left" 0 20,useK "right" 30 (if clash then 20 else 50)]⟩
+    let g : Graph := ⟨"root.spock","",[],[],[⟨"root.spock",none,file⟩,
+      ⟨"leaf.spock",some "leaf",leaf⟩]⟩
+    let .ok units := Check.mkUnits file g | throw <| IO.userError "failed to link use aliases"
+    let .ok (_,ready) := ConstantRows.headers.run (BodyEntry.recordingStart {emptyContext.st with units})
+      | throw <| IO.userError "failed to install aliased assignments"
+    let some l := ready.consts.get? "left::K" | throw <| IO.userError "lost left::K"
+    let some r := ready.consts.get? "right::K" | throw <| IO.userError "lost right::K"
+    unless l.unit == 1 && r.unit == 2 && l.valueUnit == 0 && r.valueUnit == 0 &&
+        (ready.consts.get? "leaf::K").isNone && BodyLimits.Declaration.check ready do
+      throw <| IO.userError "wrong declaration or assignment key for aliased imports"
+    let sites := BodyLimits.Occurrence.check (units.toList.map (·.file)) 0
+    if clash then
+      let .error (.alias 0 (.expression,20,21)) := sites
+        | throw <| IO.userError "distinct keys hid an interior assignment collision"
+    else
+      let .ok () := sites | throw <| IO.userError "separate assignment spans rejected"
+      let .ok ([],done) := Check.defineConsts.run ready
+        | throw <| IO.userError "aliased assignments did not check"
+      let .ok ([],first) := Check.defineConsts.run {ready with constOrder := ["left::K"]}
+        | throw <| IO.userError "single imported assignment did not check"
+      let saved := fun st off => BodyHistory.RecordingFrame.ordinarySlot 0 ⟨off,off+1⟩ st
+      let reader := {emptyContext with st := done, key := "State::test"}
+      unless saved first 20 == some .nat && (saved first 50).isNone &&
+          BodyLimits.typed reader ⟨20,21⟩ == saved first 20 &&
+          BodyLimits.typed reader ⟨50,51⟩ == some .nat &&
+          (done.tyAt.get? (1,20,21)).isNone && (done.tyAt.get? (2,50,51)).isNone do
+        throw <| IO.userError "later assignments lost or misplaced a nested post-coercion slot"
+  IO.println "Checked two import aliases and a shared interior assignment span"
+
+#eval show IO Unit from do
   -- Keep the resolution key distinct from the enclosing type slot.
   let path : _root_.Surface.Path := ⟨[⟨"K",2,3⟩],⟨2,3⟩⟩
   let start := emptyContext.st
@@ -737,6 +778,9 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
       | throw <| IO.userError "constant headers failed"
     unless ready.constOrder == checked.constOrder do
       throw <| IO.userError "header resolution reordered the constant checks"
+    unless BodyLimits.Declaration.check ready &&
+        !(BodyLimits.Declaration.check {ready with constOrder := ready.constOrder ++ ["K"]}) do
+      throw <| IO.userError "declaration selection failed to distinguish a repeated K visit"
     let .ok ([],done) := Check.defineConsts.run ready
       | throw <| IO.userError "constant definitions failed"
     unless done.tyAt.get? (0,40,41) == some .nat && done.tyAt.get? (0,1,5) == some .nat &&
@@ -772,8 +816,21 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
       throw <| IO.userError "specialized caller shadowed the ordinary constant assignment"
     let .ok ([],partialRun) := Check.defineConsts.run {ready with constOrder := ["K"]}
       | throw <| IO.userError "single constant control failed"
-    unless (partialRun.tyAt.get? (0,40,41)).isSome && (partialRun.tyAt.get? (0,1,5)).isNone do
-      throw <| IO.userError "dropping N did not isolate its assignment recording"
+    let .ok (_,intrinsic) := (Check.exprInnerAt checkDepth x (some .nat)).run ready
+      | throw <| IO.userError "failed to observe the intrinsic constant type"
+    let saved := fun st => BodyHistory.RecordingFrame.ordinarySlot 0 x.sp st
+    unless saved intrinsic == some .int && saved partialRun == some .nat &&
+        saved done == saved partialRun && saved both == saved partialRun &&
+        (partialRun.tyAt.get? (0,1,5)).isNone do
+      throw <| IO.userError "later checks lost K's post-expectedV Nat slot"
+    let overlap := { reader with body := .mk [] (.mk (.bool true) x.sp) ⟨70,75⟩ }
+    let .ok ([],generated) := Check.drainPending.run {queued with
+        callables := done.callables.insert owner (.fn [] .bool)
+        pending := [⟨0,.def_ 0,owner,overlap,[("T",.int)]⟩]}
+      | throw <| IO.userError "generated same-span write did not check"
+    unless generated.monoTy.get? (owner,0,40,41) == some .bool &&
+        saved generated == some .nat do
+      throw <| IO.userError "generated Bool overwrote the ordinary Nat slot"
     let some row := checked.consts.get? "K"
       | throw <| IO.userError "referenced constant is missing"
     let wrong := { row with value := some (.mk (.bool false) ⟨40,41⟩) }
@@ -2273,6 +2330,14 @@ end Bindings
     ``MatchSlot.actionAfter, ``MatchSlot.valueAfter, ``expressionInterval,
     ``BodyHistory.Slots.modelEntry, ``BodyHistory.Slots.itemRoom, ``BodyHistory.Slots.bodyRoom,
     ``ConstantRows.assignmentItem, ``ConstantRows.Assignment.room,
+    ``BodyHistory.RecordingFrame.ordinaryBody, ``BodyHistory.RecordingFrame.ordinaryFrame,
+    ``ConstantRows.separate, ``ConstantRows.Assignment.other, ``ConstantRows.Assignment.support,
+    ``ConstantRows.Visit.initial, ``ConstantRows.Visit.apart, ``ConstantRows.Visit.otherValues,
+    ``ConstantRows.Visit.throughJobs, ``ConstantRows.Visit.beforeValue, ``ConstantRows.Visit.afterValue,
+    ``BodyHistory.Pass.uniqueWithConstants, ``ConstantRows.Visit.orderEq,
+    ``ConstantRows.Visit.once, ``ConstantRows.Visit.sourceKey,
+    ``ConstantRows.Visit.ordinaryStable, ``ConstantRows.Visit.survives,
+    ``ConstantRows.Visit.finalTyped, ``ConstantRows.Visit.ordinaryRecording,
     ``ConstantRows.Visit.location, ``ConstantRows.Visit.sourceRoom,
     ``ConstantRows.scheduleWithOrigins, ``ConstantRows.scheduledSources, ``ConstantRows.origin,
     ``ConstantRows.schedule, ``ConstantRows.install, ``ConstantRows.declared,
@@ -2281,6 +2346,7 @@ end Bindings
     ``ConstantRows.expression, ``ConstantRows.committed,
     ``ConstantRows.Visits.index, ``ConstantRows.Visit.prefixIndex,
     ``ConstantRows.Visit.indices, ``ConstantRows.Visit.later,
+    ``ConstantRows.Visits.keepValues, ``ConstantRows.setupSlots,
     ``ConstantRows.Visits.keep, ``ConstantRows.Visit.prefixMode, ``ConstantRows.Visit.active,
     ``ConstantRows.Visit.ordinary, ``ConstantRows.Visit.saved, ``ConstantRows.Visit.typed,
     ``ConstantRows.Visit.nonhole, ``ConstantRows.Visit.noDirectBody,

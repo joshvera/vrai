@@ -72,7 +72,7 @@ theorem definition {w : History g m st} (p : Phases w) :
 unit, even after both queue drains and model lowering. -/
 theorem origin {w : History g m st} (p : Phases w) {k row x}
     (found : st.consts.get? k = some row) (value : row.value = some x) :
-    Origin (BodyLimits.Cache.source st) row.valueUnit x := by
+    Origin (BodyLimits.Cache.source st) row.valueUnit x k := by
   obtain ⟨j,start,_,later⟩ := definition p
   rw [later.constants] at found
   obtain ⟨y,hit,src⟩ := (scheduledSources start).2.2 k row found

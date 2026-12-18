@@ -82,7 +82,7 @@ elab "unfold_unit_keys" : tactic =>
   liftMetaTactic1 fun g => g.deltaTarget fun n =>
     privateToUserName? n == some `Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits.Declaration.unitKeys
 
-theorem unique (h : Distinct s) : Unique s := by
+theorem uniqueWithConstants (h : Distinct s) : s.constOrder.Nodup ∧ Unique s := by
   obtain ⟨ks,run,nd,_⟩ := h
   unfold keys at run
   obtain ⟨a,h₁,run⟩ := Option.bind_eq_some_iff.mp run
@@ -119,10 +119,15 @@ theorem unique (h : Distinct s) : Unique s := by
     cases done
     have inc := (prepended (s := z) (t := stop) (xs := xs) (hs := items z z.cur) (init := init) loop).2
     simpa only [eff.cur,eff.env.itemsEq,eff.env.keyEq] using inc
+  have both := (p.trans (q.trans r)).sublist.nodup complete.1
+  have constants := (List.nodup_append.mp both).1
+  refine ⟨List.Pairwise.of_map _ (fun _ _ h e => h (congrArg _ e)) constants,?_⟩
   refine ⟨List.Pairwise.of_map _ (fun _ _ h e => h (congrArg _ e))
     (log.sublist.nodup complete.1),?_⟩
   intro i hi h mem hit
   exact complete.2 i hi h mem (log.subset (List.mem_map.mpr ⟨_,hit,rfl⟩))
+
+theorem unique (h : Distinct s) : Unique s := (uniqueWithConstants h).2
 
 end Pass
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory
