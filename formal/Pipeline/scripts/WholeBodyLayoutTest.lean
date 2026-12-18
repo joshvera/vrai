@@ -270,7 +270,7 @@ theorem guardBoundary {st : Check.St} {rs : BodyLimits.RequestRoots st}
     intro y mem
     obtain ⟨_,_,rfl⟩ := guards y mem
     rfl
-  refine RequestLimit.rejects (tag := .bodyFuel) (.tail .next body ?_) selected
+  refine RequestLimit.rejects (s := s) (tag := .bodyFuel) (.tail .next body ?_) selected
   rw [afterPrefix,cost,List.sum_replicate_nat,Nat.mul_one]
   exact .returned (k := 0) rfl (.spent (Nat.zero_le _))
 
