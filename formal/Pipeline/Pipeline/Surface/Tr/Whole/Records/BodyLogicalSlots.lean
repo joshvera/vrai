@@ -13,18 +13,17 @@ namespace Operand
 variable {b z : St} {l r e : Expr} {sp : Span} {op : BinaryOp}
   {d n i j k : Nat} {c : ScanCx} {p : Problem} {leaf : Child}
 
-theorem binaryClear (gap : Frontier p i (.job c n (.value (.mk (.binary op l r) sp)))) :
-    False := by
-  generalize eq : ExprKind.binary op l r = kind at gap
+theorem clear {kind} (form : ValueOperands.Form kind)
+    (gap : Frontier p i (.job c n (.value (.mk kind sp)))) : False := by
   cases gap with
-  | missing _ _ why => subst kind; cases why
+  | missing _ _ why => cases why <;> cases form
   | emptyType =>
     rename_i lit _ _ _
     cases lit with
-    | values shape => cases shape <;> contradiction
-    | pairs => contradiction
-  | path form | compound form | nonValue form => subst kind; cases form
-  | record => contradiction
+    | values shape => cases shape <;> cases form
+    | pairs => cases form
+  | path other | compound other | nonValue other => cases other <;> cases form
+  | record => cases form
 
 theorem expected (path : ChildPath i (.expected c n e) j leaf) (gap : Frontier p j leaf) :
     ∃ m, ChildPath i (.job c m (.value e)) j leaf := by
@@ -32,37 +31,47 @@ theorem expected (path : ChildPath i (.expected c n e) j leaf) (gap : Frontier p
   | here => cases gap
   | down edge rest => cases edge; exact ⟨_,rest⟩
 
+theorem edgeOf {kind mid child} (form : ValueOperands.Form kind)
+    (edge : ChildEdge i (.job c n (.value (.mk kind sp))) mid child) :
+    i = mid+1 ∧ ValueOperands.Edge c (ValueOperands.plan c (valueBudget c n sp) kind) child := by
+  cases edge with
+  | branch h => cases h <;> cases form
+  | compound other | path other => cases other <;> cases form
+  | entry =>
+    rename_i lit _
+    cases lit with
+    | values shape => cases shape <;> cases form
+    | pairs => cases form
+  | member => cases form; contradiction
+  | record => cases form
+  | operand _ h => exact ⟨rfl,h⟩
+
+theorem twoStep {kind} (form : ValueOperands.Form kind)
+    (shape : ∃ flag fuel, ValueOperands.plan c (valueBudget c n sp) kind = .two flag fuel l r)
+    (path : ChildPath i (.job c n (.value (.mk kind sp))) j leaf)
+    (gap : Frontier p j leaf) :
+    ∃ m, i = m+1 ∧ ((∃ f, ChildPath m (.job c f (.value l)) j leaf) ∨
+      (∃ f, ChildPath m (.job c f (.value r)) j leaf)) := by
+  cases path with
+  | here => exact False.elim (clear form gap)
+  | down edge rest =>
+    obtain ⟨eq,h⟩ := edgeOf form edge
+    obtain ⟨flag,_,plan⟩ := shape
+    refine ⟨_,eq,?_⟩
+    rw [plan] at h
+    cases h with
+    | left =>
+      cases flag
+      · exact .inl ⟨_,rest⟩
+      · exact .inl (expected rest gap)
+    | right => exact .inr (expected rest gap)
+
 theorem binaryStep (other : op ≠ .in_)
     (path : ChildPath i (.job c n (.value (.mk (.binary op l r) sp))) j leaf)
     (gap : Frontier p j leaf) :
     ∃ m, i = m+1 ∧ ((∃ f, ChildPath m (.job c f (.value l)) j leaf) ∨
       (∃ f, ChildPath m (.job c f (.value r)) j leaf)) := by
-  cases path with
-  | here => exact False.elim (binaryClear gap)
-  | down edge rest =>
-    generalize eq : ExprKind.binary op l r = kind at edge
-    cases edge with
-    | branch h => subst kind; cases h
-    | compound form | path form => subst kind; cases form
-    | entry =>
-      rename_i lit _
-      cases lit with
-      | values shape => cases shape <;> contradiction
-      | pairs => contradiction
-    | member => cases eq; contradiction
-    | record => contradiction
-    | operand form h =>
-      subst kind
-      refine ⟨_,rfl,?_⟩
-      obtain ⟨flag,plan⟩ : ∃ flag, ValueOperands.plan c (valueBudget c n sp) (.binary op l r) =
-          .two flag (valueBudget c n sp - 1) l r := by cases op <;> exact ⟨_,rfl⟩
-      rw [plan] at h
-      cases h with
-      | left =>
-        cases flag
-        · exact .inl ⟨_,rest⟩
-        · exact .inl (expected rest gap)
-      | right => exact .inr (expected rest gap)
+  exact twoStep (.binary other) (by cases op <;> exact ⟨_,_,rfl⟩) path gap
 
 private theorem wantBool (s : St) : Index.Good (Index.extent s) (some Check.Ty.bool) :=
   Index.Good.some (Index.Nominal.scalar (by trivial))
