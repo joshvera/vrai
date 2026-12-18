@@ -119,6 +119,39 @@ private def fits (n : Nat) (kind : _root_.Surface.ExprKind) : Bool :=
     throw <| IO.userError "unexpected tuple-map value allowance"
   IO.println "Verified set filter and map key fuel boundaries"
 
+/- The second binder loses one unit. The lower and upper records
+supply different owners and units, even under the same parent. -/
+#eval show IO Unit from do
+  let lo : SExpr := .mk (.int 2) ⟨30,31⟩
+  let hi : SExpr := .mk (.int 6) ⟨34,35⟩
+  let ty := Check.Ty.range "lo" "hi"
+  let binder : SBinder := .mk (.mk (.path ⟨[y],y.span⟩) y.span)
+    (.type (.mk (.range lo hi false) ⟨30,35⟩)) ⟨12,35⟩
+  let start := { ctx.st with
+    patTy := ctx.st.patTy.insert (0,12,13) ty
+    boundNames := Std.HashMap.ofList [("lo",{ ctx.st.boundInfo "lo" with owner := "L" }),
+      ("hi",{ ctx.st.boundInfo "hi" with owner := "H" })]
+    boundExprs := ctx.st.boundExprs.insert "lo" (lo,1,false) }
+  let st := { start with boundExprs := start.boundExprs.insert "hi" (hi,0,true) }
+  let run := fun (s : Check.St) n =>
+    let c : BodyLimits.ScanCx := { ctx with st := s, source := Thunk.mk fun _ => some s }
+    BodyLimits.domains (domainWalk 6) c n .set [first,binder]
+  let .error ⟨.limit .bodyFuel,1,"L",⟨30,31⟩,_⟩ := run st 7
+    | throw <| IO.userError "range fuel did not reach the recorded lower site"
+  let .error ⟨.missingRecord,0,"f",⟨12,35⟩,_⟩ := run start 8
+    | throw <| IO.userError "a missing upper record did not stop at the binder"
+  let clash := { st with monoClash := st.monoClash.insert ("H",0,34,35) }
+  let .error ⟨.limit .siteConflict,0,"H",⟨34,35⟩,_⟩ := run clash 8
+    | throw <| IO.userError "the upper visit missed its own record owner"
+  let .ok true := run st 8
+    | throw <| IO.userError "the endpoints should share the residual fuel"
+  let translate := fun n => typeDom n .empty (fun _ => none) { ctx with st } ty
+  let .error _ := translate 4 | throw <| IO.userError "range translated without endpoint fuel"
+  let .ok result := translate 5 | throw <| IO.userError "range failed with endpoint fuel"
+  let .rangeSet (.intLit 2) (.intLit 5) := result.tm.e
+    | throw <| IO.userError "exclusive upper bound was not decremented once"
+  IO.println "Verified typed range endpoint visits"
+
 private def sumDomain (ty : Check.Ty) : Except BodyLimits.Problem Bool :=
   let st := { ctx.st with tyAt := ctx.st.tyAt.insert (0,14,15) ty }
   let c : BodyLimits.ScanCx := { ctx with st, source := Thunk.mk fun _ => some st }
@@ -876,6 +909,7 @@ theorem tupleValueContexts :
     ``tupleBinding, ``binderWrite, ``QuantPrefix.unit, ``domainValue,
     ``scannedChildren, ``scannedBoolean, ``tupleAliasShadow, ``booleanScan,
     ``PatternTrail.refl, ``patternLookup, ``domainScans, ``scanAtPrefix,
+    ``scannedRange, ``EndpointVisit.room, ``rangeVisits, ``BinderScan.rangeVisits,
     ``BinderScan.checked, ``patternRestored,
     ``binderBudget, ``boolDomain, ``rangeValue,
     ``quantNil, ``anyBlock, ``anyEmpty, ``noUnion,

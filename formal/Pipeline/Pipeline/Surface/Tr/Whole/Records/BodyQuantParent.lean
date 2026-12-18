@@ -253,6 +253,24 @@ private theorem tupleSeparate (c : Cx) :
 
 variable {whole : List SBinder} {budget l : Nat} {block : _root_.Surface.Block}
 
+/-- Only the recorded integer expression in its actual visit is a
+child obligation. Translation resets the locals and receiver while
+the scan uses the saved type context of this bound. -/
+def EndpointInput (l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (base c : Cx) (key : String) : Prop :=
+  ∀ e u adjust, c.st.boundExprs.get? key = some (e,u,adjust) →
+    domainWalk l (boundScope base key u) (n-4) e = .ok () →
+    ∃ v, trAt (n-3) Φ Γ { c with
+      unit := u, key := c.st.boundOwner key, locals := [], self := none } .int e = .ok v
+
+/-- Bool has no children. For a range both bound expressions must
+translate, with their visits supplied by the domain scan. -/
+def TypedInputs (l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (base c : Cx)
+    (t : Check.Ty) (σ : Ty) : Prop :=
+  match t with
+  | .bool => True
+  | .range lo hi => EndpointInput l n Φ Γ base c lo ∧ EndpointInput l n Φ Γ base c hi
+  | _ => ∃ a, typeDom n Φ Γ c t = .ok ⟨.set σ,a⟩
+
 /-- Domain translation is requested only for the checked operand.
 Bool is supplied directly using the two domain dispatches paid by the scan. -/
 def DomainIH (l d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx c : Cx) (s b : St)
@@ -262,7 +280,7 @@ def DomainIH (l d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx c : Cx) (s b : St)
     | .in_ e => ∀ i v, d = i+1 → (Check.exprAt i e none).run s = .ok (v,b) →
         v.ty = .set t → BodyLimits.Scanned l cx n (.value e) →
         ∃ a, tr n Φ Γ c e = .ok ⟨.set σ,a⟩
-    | .type _ => t ≠ .bool → ∃ a, typeDom n Φ Γ c t = .ok ⟨.set σ,a⟩
+    | .type _ => TypedInputs l n Φ Γ cx c t σ
 
 def BinderInputs (l d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx c target : Cx) (s m : St)
     (p : _root_.Surface.Pattern) (dom : _root_.Surface.Domain) : Prop :=
@@ -281,28 +299,55 @@ def QuantChildren (rs : BodyLimits.RequestRoots st) (l d : Nat) (start : St)
     (bindersFrom d false a [.mk p dom pos]).run s = .ok (r,m) →
     BinderInputs l d n Φ Δ cx c (c.quantScope p) s m p dom
 
-variable {a : BodyLimits.ScanCx} {visit : BodyLimits.ValueVisit}
+variable {a : BodyLimits.ScanCx}
 
-private theorem typedChild {σ : Ty}
-    (layout : Front.lay c.st Front.layDepth t = some σ) (room : 4 ≤ n+2)
-    (other : t ≠ .bool → ∃ a, typeDom n Φ Γ c t = .ok ⟨.set σ,a⟩) :
+/-- Use the two saved records independently. Only the upper flag
+determines whether translation adjusts the end of the range. -/
+theorem scannedRange {lo hi : String}
+    (state : c.st = cx.st)
+    (low : EndpointVisit l n cx lo) (high : EndpointVisit l n cx hi)
+    (left : EndpointInput l n Φ Γ cx c lo) (right : EndpointInput l n Φ Γ cx c hi) :
+    ∃ a, typeDom n Φ Γ c (.range lo hi) = .ok ⟨.set .int,a⟩ := by
+  have room := low.room
+  obtain ⟨k,rfl⟩ : ∃ k, n = k+5 := ⟨n-5,by omega⟩
+  obtain ⟨e,u,δ,hit,paid⟩ := low
+  obtain ⟨f,v,ε,found,visited⟩ := high
+  rw [← state] at hit found
+  exact rangeDomain (k := k+3)
+    (recordedBound (k := k+2) hit (left e u δ hit paid))
+    (recordedBound (k := k+2) found (right f v ε found visited))
+
+private theorem typedChild {σ : Ty} {te : _root_.Surface.TypeExpr}
+    (site : BinderScan a (domainWalk l) (n+2) (.mk p (.type te) pos))
+    (same : a.toCx = cx)
+    (state : c.st = a.st) (home : c.unit = a.unit) (key : c.key = a.key)
+    (read : c.patTyRec c.unit p.sp = some t)
+    (layout : Front.lay c.st Front.layDepth t = some σ)
+    (other : TypedInputs l n Φ Γ cx c t σ) :
     ∃ a, typeDom n Φ Γ c t = .ok ⟨.set σ,a⟩ := by
-  by_cases typed : t = .bool
-  · subst t
-    change some Ty.bool = some σ at layout
+  unfold TypedInputs at other
+  split at other
+  · change some Ty.bool = some σ at layout
     cases layout
-    obtain ⟨j,h⟩ : ∃ j, n = j+2 := ⟨n-2,by omega⟩
-    subst n
+    have room := (site.2.2.2.2 te rfl).1
+    obtain ⟨j,rfl⟩ : ∃ j, n = j+2 := ⟨n-2,by omega⟩
     exact ⟨_,boolDomain⟩
-  · exact other typed
+  · change some Ty.int = some σ at layout
+    cases layout
+    unfold Cx.patTyRec at read
+    rw [state,home,key] at read
+    obtain ⟨low,high⟩ := site.rangeVisits read
+    rw [same] at low high
+    exact scannedRange (state.trans (congrArg Cx.st same)) low high other.1 other.2
+  · exact other
 
 /-- The scanner reads the fixed parent context. The child term must
 use the current locals. Only the three components of the pattern key
 and the final checker state cross that boundary. -/
 theorem BinderScan.domain
-    (site : BinderScan a visit (n+2) (.mk p dom pos))
-    (state : c.st = a.st) (home : c.unit = a.unit) (key : c.key = a.key)
-    (child : ∀ j e, visit a j e = .ok () → BodyLimits.Scanned l cx j (.value e))
+    (site : BinderScan a (domainWalk l) (n+2) (.mk p dom pos))
+    (same : a.toCx = cx) (state : c.st = a.st) (home : c.unit = a.unit) (key : c.key = a.key)
+    (child : ∀ j e, domainWalk l a j e = .ok () → BodyLimits.Scanned l cx j (.value e))
     (checked : (checkDomain d dom).run s = .ok (t,b))
     (note : (Check.notePat p.sp t).run b = .ok ((),m))
     (frame : BodyStmt.Frame m Γ c) (hist : PatternHistory m c p.sp)
@@ -317,7 +362,7 @@ theorem BinderScan.domain
   | in_ e =>
     obtain ⟨i,v,depth,expr,set⟩ := domainValue checked
     exact domain i v depth expr set (child n e (site.2.2.2.1 e rfl))
-  | type te => exact typedChild layout (site.2.2.2.2 te rfl) domain
+  | type te => exact typedChild site same state home key read layout domain
 
 theorem scannedChildren
     (parent : cx.st = st) (scan : BooleanScan cx (budget+2) l whole block)
@@ -328,7 +373,7 @@ theorem scannedChildren
   obtain ⟨post,hist,domain,slots⟩ := children _ _ _ _ _ _ _ _ _ _ _ here path head
     t b u checked note write
   have frame := afterNote post note
-  obtain ⟨a,visit,done,same,entries,child⟩ := scan.entries
+  obtain ⟨a,done,same,entries,child⟩ := scan.entries
   obtain ⟨prior,eq,_,cost⟩ := here.prefixRun
   rw [eq] at entries
   have site := scanAtPrefix (mode := .set) (fuel := budget) rfl entries cost
@@ -336,7 +381,7 @@ theorem scannedChildren
   have home : c.unit = a.unit := path.unit.trans (congrArg Cx.unit same.symm)
   have key : c.key = a.key := here.owner.trans (congrArg Cx.key same.symm)
   obtain ⟨σ,value,layout,pattern⟩ :=
-    site.domain state home key child checked note frame hist domain
+    site.domain same state home key child checked note frame hist domain
   refine ⟨t,σ,value,?_⟩
   cases write with
   | name write => exact quantNameBinding frame write layout
@@ -446,9 +491,9 @@ theorem scannedBoolean {before after : St} {w : Option Check.Ty} {raw v : V}
 /-- The same checker step serves ordinary any and union. The union
 probe may install a temporary between the domain and the write. -/
 theorem BinderScan.separated
-    (site : BinderScan a visit (n+2) (.mk p dom pos))
+    (site : BinderScan a (domainWalk l) (n+2) (.mk p dom pos))
     (same : a.toCx = cx) (state : c.st = cx.st) (home : c.unit = cx.unit) (key : c.key = cx.key)
-    (child : ∀ j e, visit a j e = .ok () → BodyLimits.Scanned l cx j (.value e))
+    (child : ∀ j e, domainWalk l a j e = .ok () → BodyLimits.Scanned l cx j (.value e))
     (sep : Separate c)
     (head : (bindersFrom d false acc [.mk p dom pos]).run s = .ok (result,z))
     (inputs : BinderInputs l d n Φ Γ cx c c s z p dom) :
@@ -457,7 +502,7 @@ theorem BinderScan.separated
   obtain ⟨t,b,u,checked,note,write⟩ := binderWrite head
   obtain ⟨post,hist,domain,slots⟩ := inputs t b u checked note write
   have frame := afterNote post note
-  obtain ⟨σ,value,layout,pattern⟩ := site.domain (state.trans (congrArg Cx.st same.symm))
+  obtain ⟨σ,value,layout,pattern⟩ := site.domain same (state.trans (congrArg Cx.st same.symm))
     (home.trans (congrArg Cx.unit same.symm)) (key.trans (congrArg Cx.key same.symm))
     child checked note frame hist domain
   refine ⟨t,σ,value,?_⟩
@@ -484,8 +529,8 @@ theorem scannedAnyOrdinary {start : St} {Δ : TyEnv} {rest} {done : Bool}
     (path : AnyPrefix Φ Γ cx whole budget (n+1) Δ c (.mk p dom pos :: rest))
     (head : (bindersFrom d false acc [.mk p dom pos]).run s = .ok (result,z))
     (same : a.toCx = BodyStmt.scanCx cx)
-    (run : BodyLimits.domains visit a (n+2) .set [.mk p dom pos] = .ok done)
-    (child : ∀ j e, visit a j e = .ok () → BodyLimits.Scanned l (BodyStmt.scanCx cx) j (.value e))
+    (run : BodyLimits.domains (domainWalk l) a (n+2) .set [.mk p dom pos] = .ok done)
+    (child : ∀ j e, domainWalk l a j e = .ok () → BodyLimits.Scanned l (BodyStmt.scanCx cx) j (.value e))
     (inputs : BinderInputs l d n Φ Δ (BodyStmt.scanCx cx) c c s z p dom) :
     ∃ t σ, DomainChild n Φ Δ c p.sp dom t σ ∧ SeparatedBinding (n+1) Φ Δ c p t σ z := by
   have site := scanAtPrefix (mode := .set) (left := []) (n := n+1) (bs := [])
@@ -519,8 +564,8 @@ probe. The checked domain and ordered writes follow from the same
 indexed scan as the Boolean case, including the final binder. -/
 theorem scannedUnionChildren {done : Bool}
     (parent : cx.st = st) (same : a.toCx = cx)
-    (entries : BodyLimits.domains visit a (budget+1) .union whole = .ok done)
-    (child : ∀ j e, visit a j e = .ok () → BodyLimits.Scanned l cx j (.value e))
+    (entries : BodyLimits.domains (domainWalk l) a (budget+1) .union whole = .ok done)
+    (child : ∀ j e, domainWalk l a j e = .ok () → BodyLimits.Scanned l cx j (.value e))
     (children : UnionInputs rs l d s whole budget Φ Γ cx) :
     UnionChildren rs d s whole budget Φ Γ cx := by
   intro start finish h r p dom pos rest n Δ c here path head
@@ -554,7 +599,7 @@ theorem UnionScan.children
     (parent : cx.st = st)
     (inputs : UnionInputs rs l d s whole budget Φ Γ cx) :
     UnionChildren rs d s whole budget Φ Γ cx := by
-  obtain ⟨a,visit,same,run,child⟩ := scan.entries
+  obtain ⟨a,same,run,child⟩ := scan.entries
   exact scannedUnionChildren parent same run child inputs
 
 structure ProjectionInputs (rs : BodyLimits.RequestRoots st) (l d budget : Nat)
@@ -624,7 +669,7 @@ structure NameMapInputs (st : St) (l d k : Nat) (Φ : FnTyEnv) (Γ : TyEnv)
           (Check.exprAt i e ((mapWants w).1.map .set)).run s = .ok (a,b) →
           a.ty = .set t → BodyLimits.Scanned l cx k (.value e) →
           ∃ u, tr k Φ Γ cx e = .ok ⟨.set σ,u⟩
-      | .type _ => t ≠ .bool → ∃ u, typeDom k Φ Γ cx t = .ok ⟨.set σ,u⟩
+      | .type _ => TypedInputs l k Φ Γ cx cx t σ
   body : ∀ s t b m u a y σ ξ, Check.enter.run before = .ok ((),s) →
       (Check.domainWantAt d dom (mapWants w).1).run s = .ok (t,b) →
       (Check.notePat pos t).run b = .ok ((),m) → (Check.bind x.text t).run m = .ok ((),u) →
@@ -651,7 +696,7 @@ theorem scannedMapName {x y : _root_.Surface.Ident} {kp path binder : Span}
       [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder]) sp) τ := by
   obtain ⟨domain,body⟩ := inputs
   have sep := (visitScope Γ here.path).2.2.1
-  obtain ⟨same,paid,a,visit,base,site,child⟩ := nameMapScan plain scan
+  obtain ⟨same,paid,a,base,site,child⟩ := nameMapScan plain scan
   refine checkedMapName here plain (reachedLayout here keep) same sep ?_ ?_
   · intro s t b m σ entry run note layout
     obtain ⟨post,hist,ih⟩ := domain s t b m σ entry run note layout
@@ -665,7 +710,8 @@ theorem scannedMapName {x y : _root_.Surface.Ident} {kp path binder : Span}
       exact ih i u depth expr set (child k e (site.2.2.2.1 e rfl))
     | type te =>
       rw [← here.finalState] at layout
-      exact typedChild layout (site.2.2.2.2 te rfl) ih
+      exact typedChild site base (congrArg Cx.st base.symm) (congrArg Cx.unit base.symm)
+        (congrArg Cx.key base.symm) read layout ih
   · intro s t b m u a y σ ξ entry run note write check leave keyTy valTy post separate
     exact body s t b m u a y σ ξ entry run note write check leave keyTy valTy post separate paid
 
@@ -805,9 +851,9 @@ private theorem namedBinding {mode : BodyLimits.Mode} {u : St}
       BodyStmt.Frame u (Γ.extend ((cx.quantVar x.text).name x.text) σ) ((cx.quantVar x.text).bind x.text) := by
   obtain ⟨post,hist,domain,_⟩ := inputs t b m run note (.name write)
   have frame := afterNote post note
-  obtain ⟨a,visit,same,entries,child⟩ := scan.entry
+  obtain ⟨a,same,entries,child⟩ := scan.entry
   have site := scanAtPrefix (left := []) (n := k+1) other entries rfl
-  obtain ⟨σ,value,layout,_⟩ := site.domain (congrArg Cx.st same.symm)
+  obtain ⟨σ,value,layout,_⟩ := site.domain same (congrArg Cx.st same.symm)
     (congrArg Cx.unit same.symm) (congrArg Cx.key same.symm) child run note frame hist domain
   obtain ⟨_,_,_,hit,_,scope,_⟩ :=
     quantNameBinding (Φ := Φ) (k := k) (pos := path) (sp := pos) frame write layout
@@ -1036,7 +1082,7 @@ theorem scannedSum
     leave layout scope recScope (namedSeparate (visitScope Γ here.path).2.2.1 x.text) visits.body
   apply sum plain value
   refine ⟨simple,step,value.1,?_⟩
-  obtain ⟨ctx,visit,base,entries,child⟩ := visits.entry
+  obtain ⟨ctx,base,entries,child⟩ := visits.entry
   have site := scanAtPrefix (mode := .sum) (left := []) (n := k+1) rfl entries rfl
   specialize second σ layout
   cases dom with
@@ -1044,7 +1090,8 @@ theorem scannedSum
     obtain ⟨i,p,depth,expr,set⟩ := domainValue run
     exact second i p depth expr set (child k e (site.2.2.2.1 e rfl))
   | type te =>
-    exact typedChild (c := cx.deeper) layout (site.2.2.2.2 te rfl) second
+    exact typedChild (c := cx.deeper) site base (congrArg Cx.st base).symm
+      (congrArg Cx.unit base).symm (congrArg Cx.key base).symm value.1 layout second
 
 variable {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
   {state : Check.Ty} {set : SExpr}
@@ -1313,7 +1360,7 @@ theorem scannedAnyChildren {start : St}
   cases hit : mapsBinder (.mk p dom pos) with
   | none =>
     rw [hit] at children
-    obtain ⟨_,_,_,same,run,child⟩ := entry.2 (by
+    obtain ⟨_,_,same,run,child⟩ := entry.2 (by
       rintro ⟨keys,vals,shape⟩
       obtain ⟨_,yes⟩ := choiceDispatch.mp shape
       rw [hit] at yes

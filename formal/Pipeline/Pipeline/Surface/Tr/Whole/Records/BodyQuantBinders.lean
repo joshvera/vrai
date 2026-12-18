@@ -48,8 +48,9 @@ theorem recordedBound {key : String} {e : SExpr} {unit : Nat} {adjust : Bool}
   rw [trBound,owner]
   simp only [hit] <;> rfl
 
-theorem rangeDomain {l h : String} {adjust : Bool}
-    (lo : ∃ a, trBound k Φ Γ cx l = .ok (a,false))
+/-- tyDom reads both records and only inspects the upper adjustment. -/
+theorem rangeDomain {l h : String} {lower adjust : Bool}
+    (lo : ∃ a, trBound k Φ Γ cx l = .ok (a,lower))
     (hi : ∃ b, trBound k Φ Γ cx h = .ok (b,adjust)) :
     ∃ a, typeDom (k+2) Φ Γ cx (.range l h) = .ok ⟨.set .int,a⟩ := by
   obtain ⟨a,left⟩ := lo

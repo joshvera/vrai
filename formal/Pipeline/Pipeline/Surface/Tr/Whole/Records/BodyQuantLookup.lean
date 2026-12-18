@@ -194,12 +194,14 @@ private theorem loopSuccess {α β : Type} {xs : List α} {start final : β}
 non-sequence domain there is no successful early exit from the loop. -/
 def BinderScan (a : ScanCx) (visit : ValueVisit) (n : Nat) (b : Binder) : Prop :=
   match b with
-  | .mk p dom _ =>
+  | .mk p dom pos =>
     0 < n ∧ typeSite a p.sp .pattern = .ok () ∧
     (∃ t, a.patTyRec a.unit p.sp = some t ∧ layout a p.sp t = .ok () ∧
       (simple p = none → pattern a true (n-1) t p = .ok ())) ∧
     (∀ e, dom = .in_ e → visit a (n-2) e = .ok ()) ∧
-    ∀ te, dom = .type te → 4 ≤ n
+    ∀ te, dom = .type te → 4 ≤ n ∧
+      ∀ t, a.patTyRec a.unit p.sp = some t →
+        ∃ count, sizeOfDomain visit a pos (n-2) .typeDom t = .ok count
 
 set_option maxHeartbeats 1400000 in
 private theorem scanLoop {done : Bool} (other : (mode == .sequence) = false)
@@ -227,7 +229,9 @@ private theorem scanLoop {done : Bool} (other : (mode == .sequence) = false)
     have result : ∀ (h : simple p = none → pattern a true (fuel-j-1) t p = .ok ()),
         BinderScan a visit (fuel-j) (.mk p d s) ↔
           (∀ e, d = .in_ e → visit a (fuel-j-2) e = .ok ()) ∧
-          ∀ te, d = .type te → 4 ≤ fuel-j := by
+          ∀ te, d = .type te → 4 ≤ fuel-j ∧
+            ∀ u, a.patTyRec a.unit p.sp = some u →
+              ∃ count, sizeOfDomain visit a s (fuel-j-2) .typeDom u = .ok count := by
       intro h
       exact ⟨fun q => q.2.2.2,fun v => ⟨paid,site,⟨_,hit,lay,h⟩,v⟩⟩
     clear scan loop head
@@ -238,14 +242,22 @@ private theorem scanLoop {done : Bool} (other : (mode == .sequence) = false)
           rw [result (fun _ => pat)]
         | rename_i named
           rw [result (by intro e; rw [e] at named; contradiction)]
-      have typed : ∀ te, d = .type te → 4 ≤ fuel-j := by
+      have typed : ∀ te, d = .type te → 4 ≤ fuel-j ∧
+          ∀ u, a.patTyRec a.unit p.sp = some u →
+            ∃ count, sizeOfDomain visit a s (fuel-j-2) .typeDom u = .ok count := by
         intro te eq
         subst d
-        have h := more
-        generalize fuel-j = q at h ⊢
-        match q with
-        | 0 | 1 | 2 | 3 => contradiction
-        | _+4 => omega
+        constructor
+        · have h := more
+          generalize fuel-j = q at h ⊢
+          match q with
+          | 0 | 1 | 2 | 3 => contradiction
+          | _+4 => omega
+        · intro u read
+          rw [hit] at read
+          cases read
+          obtain ⟨_,size,_⟩ := bindSuccess more
+          exact ⟨_,size⟩
       cases d <;> simp only [Bind.bind,Except.bind,pure,Except.pure] at more
       all_goals repeat' first | contradiction | split at more
       all_goals
@@ -310,25 +322,86 @@ theorem BinderScan.checked {p : Pattern} {dom : Domain} {pos : Span} {n : Nat}
 
 variable {n d : Nat} {b : Block}
 
+/-- The walk must also be valid in the saved scope of a range
+endpoint. Its action on the binder's own context is insufficient. -/
+def domainWalk (d : Nat) : ValueVisit :=
+  fun a n e => Failure.visit d a n (.value e)
+
+/-- Range bounds are visited under the stored type scope and unit.
+Only the record owner changes to the one saved for this key. -/
+def boundScope (base : Cx) (key : String) (u : Nat) : ScanCx :=
+  { base with
+    unit := u
+    key := base.st.boundOwner key
+    source := Thunk.mk fun _ => some (base.st.boundContext key) }
+
+/-- `n` is the allowance on entry to typeDom. The typeDom, tyDom,
+trBound and trAt dispatches precede the value visit. -/
+def EndpointVisit (d n : Nat) (base : Cx) (key : String) : Prop :=
+  ∃ e u adjust, base.st.boundExprs.get? key = some (e,u,adjust) ∧
+    domainWalk d (boundScope base key u) (n-4) e = .ok ()
+
+theorem EndpointVisit.room {key : String} (ok : EndpointVisit d n c key) : 4 < n := by
+  obtain ⟨e,u,_,_,run⟩ := ok
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    obtain ⟨_,_,next⟩ := bindSuccess run
+    obtain ⟨_,paid,_⟩ := bindSuccess next
+    apply Decidable.byContradiction
+    intro low
+    rw [show n-4 = 0 by omega] at paid
+    simp [budget,stop] at paid
+
+theorem rangeVisits {lo hi : String} {count : Nat}
+    (size : sizeOfDomain (domainWalk d) a sp n .typeDom (.range lo hi) = .ok count) :
+    EndpointVisit d n a lo ∧ EndpointVisit d n a hi := by
+  match n with
+  | 0 | 1 => contradiction
+  | k+2 =>
+    change sizeOfDomain (domainWalk d) a sp (k+1) .tyDom (.range lo hi) = .ok count at size
+    rw [sizeOfDomain] at size
+    obtain ⟨_,both,_⟩ := bindSuccess size
+    unfold rangeBounds at both
+    obtain ⟨_,loop,_⟩ := bindSuccess both
+    obtain ⟨_,each⟩ := loopSuccess loop (EndpointVisit d (k+2) a) (by
+      intro key y head
+      split at head
+      · rename_i e unit adjust read
+        obtain ⟨_,visit,done⟩ := bindSuccess head
+        cases done
+        refine ⟨⟨e,unit,adjust,read,?_⟩,rfl⟩
+        rw [show k+2-4 = k-2 by omega]
+        exact visit
+      · contradiction)
+    exact ⟨each lo (.head _),each hi (.tail _ (.head _))⟩
+
+theorem BinderScan.rangeVisits {p : Pattern} {te : TypeExpr} {lo hi : String}
+    (site : BinderScan a (domainWalk d) (n+2) (.mk p (.type te) sp))
+    (read : a.patTyRec a.unit p.sp = some (.range lo hi)) :
+    EndpointVisit d n a lo ∧ EndpointVisit d n a hi := by
+  obtain ⟨_,size⟩ := (site.2.2.2.2 te rfl).2 _ read
+  exact BodyQuant.rangeVisits size
+
 /-- The residual block is visited even when the binder list is empty.
 Its positive budget pays for the last quantifier dispatch. -/
 structure BooleanScan (c : Cx) (n d : Nat) (bs : List Binder) (b : Block) : Prop where
   room : bs.length < n-2
   body : Scanned d c (n-1-bs.length-2) (.block false b)
-  entries : ∃ (a : ScanCx) (v : ValueVisit) (done : Bool), a.toCx = c ∧
-    domains v a (n-1) .set bs = .ok done ∧
-    ∀ j e, v a j e = .ok () → Scanned d c j (.value e)
+  entries : ∃ (a : ScanCx) (done : Bool), a.toCx = c ∧
+    domains (domainWalk d) a (n-1) .set bs = .ok done ∧
+    ∀ j e, domainWalk d a j e = .ok () → Scanned d c j (.value e)
 
 private theorem scanResult {done : Bool}
     (plain : c.wantAtRec c.unit sp = none)
-    (run : domains visit a ((n - if (c.wantAtRec c.unit sp).isSome then 1 else 0)-1)
+    (run : domains (domainWalk d) a ((n - if (c.wantAtRec c.unit sp).isSome then 1 else 0)-1)
       .set bs = .ok done)
     (same : a.toCx = c)
-    (child : ∀ j e, visit a j e = .ok () → Scanned d c j (.value e))
+    (child : ∀ j e, domainWalk d a j e = .ok () → Scanned d c j (.value e))
     (tail : Scanned d c ((n - if (c.wantAtRec c.unit sp).isSome then 1 else 0)-1-bs.length-2)
       (.block false b)) : BooleanScan c n d bs b := by
   simp only [plain,Option.isSome_none,Bool.false_eq_true,↓reduceIte,Nat.sub_zero] at run tail
-  refine ⟨?_,tail,_,_,_,same,run,child⟩
+  refine ⟨?_,tail,_,_,same,run,child⟩
   have positive : 0 < n-1-bs.length-2 := by
     cases d with
     | zero => contradiction
@@ -360,22 +433,22 @@ can exit early and are excluded from this rule. -/
 structure UnionScan (c : Cx) (n d : Nat) (bs : List Binder) (value : Expr) : Prop where
   room : bs.length < n
   project : AtTypeScan d c (n-bs.length) value
-  entries : ∃ (a : ScanCx) (v : ValueVisit), a.toCx = c ∧
-    domains v a n .union bs = .ok true ∧
-    ∀ j e, v a j e = .ok () → Scanned d c j (.value e)
+  entries : ∃ (a : ScanCx), a.toCx = c ∧
+    domains (domainWalk d) a n .union bs = .ok true ∧
+    ∀ j e, domainWalk d a j e = .ok () → Scanned d c j (.value e)
 
 private theorem unionResult {done : Bool}
     (plain : c.wantAtRec c.unit sp = none)
-    (run : domains visit a ((n - if (c.wantAtRec c.unit sp).isSome then 1 else 0)-1)
+    (run : domains (domainWalk d) a ((n - if (c.wantAtRec c.unit sp).isSome then 1 else 0)-1)
       .union bs = .ok done)
     (same : a.toCx = c)
-    (child : ∀ j e, visit a j e = .ok () → Scanned d c j (.value e))
+    (child : ∀ j e, domainWalk d a j e = .ok () → Scanned d c j (.value e))
     (project : AtTypeScan d c ((n - if (c.wantAtRec c.unit sp).isSome then 1 else 0)-1-bs.length)
       value) : UnionScan c (n-1) d bs value := by
   simp only [plain,Option.isSome_none,Bool.false_eq_true,↓reduceIte,Nat.sub_zero] at run project
   have reached := (scanLoop (mode := .union) rfl run).1
   subst done
-  refine ⟨?_,project,_,_,same,run,child⟩
+  refine ⟨?_,project,_,same,run,child⟩
   have pos : n-1-bs.length ≠ 0 := by
     intro low
     rw [low] at project
@@ -427,16 +500,16 @@ theorem tupleMapScan {keys : List Expr} {key : Span}
 
 private theorem singleResult {item : Binder} {done : Bool}
     (plain : c.wantAtRec c.unit sp = none)
-    (run : domains visit a ((n+2 - if (c.wantAtRec c.unit sp).isSome then 1 else 0)-1+1)
+    (run : domains (domainWalk d) a ((n+2 - if (c.wantAtRec c.unit sp).isSome then 1 else 0)-1+1)
       .set [item] = .ok done)
     (same : a.toCx = c)
-    (child : ∀ j e, visit a j e = .ok () → Scanned d c j (.value e))
+    (child : ∀ j e, domainWalk d a j e = .ok () → Scanned d c j (.value e))
     (tail : AtTypeScan d c ((n+2 - if (c.wantAtRec c.unit sp).isSome then 1 else 0)-1) value) :
     AtTypeScan d c (n+1) value ∧
-    ∃ (a : ScanCx) (v : ValueVisit), a.toCx = c ∧ BinderScan a v (n+2) item ∧
-      ∀ j e, v a j e = .ok () → Scanned d c j (.value e) := by
+    ∃ (a : ScanCx), a.toCx = c ∧ BinderScan a (domainWalk d) (n+2) item ∧
+      ∀ j e, domainWalk d a j e = .ok () → Scanned d c j (.value e) := by
   simp only [plain,Option.isSome_none,Bool.false_eq_true,↓reduceIte,Nat.sub_zero] at run tail
-  exact ⟨tail,a,visit,same,domainScans (mode := .set) rfl run (item,0)
+  exact ⟨tail,a,same,domainScans (mode := .set) rfl run (item,0)
     (by rw [List.zipIdx_cons]; exact .head _),child⟩
 
 /-- A single-name key is checked against the binder name. Its domain
@@ -447,9 +520,9 @@ theorem nameMapScan {x y : Ident} {path kp key pos binder : Span} {dom : Domain}
       (.mapOf (.mk (.path ⟨[y],kp⟩) key) value
         [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder]) sp))) :
     y.text = x.text ∧ AtTypeScan d c (n+1) value ∧
-    ∃ (a : ScanCx) (v : ValueVisit), a.toCx = c ∧
-      BinderScan a v (n+2) (.mk (.mk (.path ⟨[x],path⟩) pos) dom binder) ∧
-      ∀ j e, v a j e = .ok () → Scanned d c j (.value e) := by
+    ∃ (a : ScanCx), a.toCx = c ∧
+      BinderScan a (domainWalk d) (n+2) (.mk (.mk (.path ⟨[x],path⟩) pos) dom binder) ∧
+      ∀ j e, domainWalk d a j e = .ok () → Scanned d c j (.value e) := by
   unfold Scanned at scan
   obtain ⟨_,_,more⟩ := bindSuccess scan
   obtain ⟨_,_,more⟩ := bindSuccess more
@@ -532,23 +605,23 @@ at the same allowance as the checked expression inside binderDom. -/
 structure NamedScan (mode : BodyLimits.Mode) (c : Cx) (n d : Nat) (bs : List Binder) (b : Block) : Prop where
   form : ∃ x path sp dom pos, bs = [.mk (.mk (.path ⟨[x],path⟩) sp) dom pos]
   body : Scanned d c n (.block false b)
-  entry : ∃ (a : ScanCx) (v : ValueVisit), a.toCx = c ∧
-    domains v a (n+2) mode bs = .ok true ∧
-    ∀ j e, v a j e = .ok () → Scanned d c j (.value e)
+  entry : ∃ (a : ScanCx), a.toCx = c ∧
+    domains (domainWalk d) a (n+2) mode bs = .ok true ∧
+    ∀ j e, domainWalk d a j e = .ok () → Scanned d c j (.value e)
 
 private theorem namedResult {done : Bool}
     (plain : c.wantAtRec c.unit sp = none) (other : (mode == .sequence) = false)
     (one : (bs.length == 1 && bs.all fun (.mk p _ _) => (simple p).isSome) = true)
-    (run : domains visit a ((n+2 - if (c.wantAtRec c.unit sp).isSome then 1 else 0)-1+1)
+    (run : domains (domainWalk d) a ((n+2 - if (c.wantAtRec c.unit sp).isSome then 1 else 0)-1+1)
       mode bs = .ok done)
     (same : a.toCx = c)
-    (child : ∀ j e, visit a j e = .ok () → Scanned d c j (.value e))
+    (child : ∀ j e, domainWalk d a j e = .ok () → Scanned d c j (.value e))
     (tail : Scanned d c ((n+2 - if (c.wantAtRec c.unit sp).isSome then 1 else 0)-1-1)
       (.block false b)) : NamedScan mode c n d bs b := by
   simp only [plain,Option.isSome_none,Bool.false_eq_true,↓reduceIte,Nat.sub_zero] at run tail
   obtain ⟨len,names⟩ := Bool.and_eq_true_iff.mp one
   obtain ⟨⟨p,dom,pos⟩,rfl⟩ := List.length_eq_one_iff.mp (eq_of_beq len)
-  refine ⟨?_,tail,a,visit,same,?_,child⟩
+  refine ⟨?_,tail,a,same,?_,child⟩
   · simp only [List.all_cons,Bool.and_eq_true,List.all_nil,and_true] at names
     unfold simple at names
     split at names
@@ -577,7 +650,7 @@ theorem sumNotSequence {x : Ident} {path pos : Span} {e : Expr} {u : Check.Ty}
     (scan : NamedScan .sum c n d [.mk (.mk (.path ⟨[x],path⟩) sp) (.in_ e) pos] b) :
     c.tyAtRec c.unit e.sp ≠ some (.seq u) := by
   intro seq
-  obtain ⟨ctx,v,rfl,run,_⟩ := scan.entry
+  obtain ⟨ctx,rfl,run,_⟩ := scan.entry
   unfold domains at run
   simp only [List.zipIdx_cons,List.zipIdx_nil,List.forIn_cons,List.forIn_nil,
     simple,typed,seq] at run
@@ -678,9 +751,9 @@ an ordinary domain. Both branches use the indexed allowance. -/
 def AnyEntry (d : Nat) (c : Cx) (n : Nat) (item : Binder) : Prop :=
   (∀ keys vals, Failure.ChoiceMap item keys vals → PickVisits d c (n-1) keys vals) ∧
   ((¬ ∃ keys vals, Failure.ChoiceMap item keys vals) →
-    ∃ (a : ScanCx) (v : ValueVisit) (done : Bool), a.toCx = c ∧
-      domains v a n .set [item] = .ok done ∧
-      ∀ j e, v a j e = .ok () → Scanned d c j (.value e))
+    ∃ (a : ScanCx) (done : Bool), a.toCx = c ∧
+      domains (domainWalk d) a n .set [item] = .ok done ∧
+      ∀ j e, domainWalk d a j e = .ok () → Scanned d c j (.value e))
 
 theorem anyEntries {body : AnyBody}
     (scan : Scanned (d+1) c (n+1) (.action (.mk (.any bs body) sp))) :
@@ -702,7 +775,7 @@ theorem anyEntries {body : AnyBody}
   · intro plain
     rw [Failure.choiceOrdinary plain] at entry
     obtain ⟨_,domain,_⟩ := bindSuccess entry
-    exact ⟨_,_,_,rfl,domain,fun _ _ h => h⟩
+    exact ⟨_,_,rfl,domain,fun _ _ h => h⟩
 
 /-- The statement scanner supplies the entire remaining allowance. -/
 theorem drawVisits {keys vals : Expr} (scan : PicksScan c n keys vals) :

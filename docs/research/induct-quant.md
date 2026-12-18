@@ -1,5 +1,29 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 21, typed range endpoints
+
+[BodyQuantLookup](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLookup.lean)
+retains the successful `sizeOfDomain` run at each typed binder.
+`BinderScan.rangeVisits` uses that run to recover both recorded
+expressions with their own unit, owner and saved type scope. The
+binder index and two dispatches determine the allowance at `typeDom`.
+Both endpoints then use that allowance minus four. Each successful
+visit proves that at least one unit remains.
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+uses these visits in the ordinary, named map and recursive sum paths.
+For a range, `TypedInputs` now asks for the two integer translations
+under the actual bound records. `scannedRange` derives the set term
+from those children. Translation clears locals and the receiver.
+Only the upper flag affects the resulting bounds.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+use a range in second position. Seven units exhaust fuel at the
+lower site. Eight reach the upper site and distinguish a missing
+record from an owner-specific conflict. Translation at the resulting
+five units decrements the exclusive upper bound once. The local
+audit covers 217 results.
+
 ## Checkpoint 20, checked draw operands
 
 [BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
