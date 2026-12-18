@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 341
+# F0019 expression induction, #440 checkpoint 342
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,17 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 342, Boolean constant assignments
+
+`constantRecording` now keeps the source type and conversion-pair
+evidence from the committed assignment. The selected caller cannot
+shadow the ordinary type with a specialized recording there.
+`constantBool` uses the assignment checker run and source compatibility
+to exclude a Boolean conversion. `constantAssignment` handles the
+Boolean literal before asking for ordinary replay. The remaining
+`constReplay` callback excludes Boolean literals and immediate
+bit-vector literals. There are still 13 named obligations.
 
 ### Checkpoint 341, immediate constant replay at nested uses
 
