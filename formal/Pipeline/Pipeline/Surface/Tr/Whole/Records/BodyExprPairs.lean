@@ -58,6 +58,10 @@ private theorem readsContext (n : Nat) (x : SExpr) : Reads (Check.needsContextAt
                   | apply readsBind (readsCtor _); intro flag
                   | split
 
+/-- Expose the unchanged state for consumers of the ordered pair trace. -/
+theorem contextState {test} (probe : (Check.needsContext x).run s = .ok (test,z)) : z = s :=
+  readsContext _ _ probe
+
 /-- The only nontrivial scalar layout identification is that Nat and
 ranges erase to Int. Retain signedness, width and static decimal types. -/
 def scalar : Check.Ty → Option Check.Ty
