@@ -2035,10 +2035,23 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   let .ok (_,caller) := (Check.exprAt 32 (.mk (.int 3) shared) (some (.bv true 8))).run warm
     | throw <| IO.userError "constant caller byte failed to check"
   for ty in [Check.Ty.int,.nat] do
-    let home := { caller with
+    let label := if ty == .nat then "Nat" else "Int"
+    let ann : _root_.Surface.TypeExpr := .mk (.path (name label ⟨1844,1847⟩) []) ⟨1844,1847⟩
+    let item : _root_.Surface.ConstItem := ⟨⟨"N",1841,1842⟩,ann,some number,⟨1841,1853⟩⟩
+    let cold := { caller with
       units := #[default,default], cur := 1, inMono := false, within := none
-      consts := caller.consts.insert "N" ⟨default,0,some number,1,false⟩
-      constTys := caller.constTys.insert "N" ty }
+      consts := caller.consts.insert "N" ⟨item,0,some number,1,false⟩
+      constTys := {} }
+    let lookup := Check.constTyAt 1 "N" item.name.span
+    let .error _ := lookup.run cold
+      | throw <| IO.userError "cold constant type skipped its annotation"
+    let .ok (first,ready) := (Check.constTyAt 32 "N" item.name.span).run cold
+      | throw <| IO.userError "constant type did not elaborate"
+    let .ok (again,home) := lookup.run ready
+      | throw <| IO.userError "cached constant type repeated its annotation"
+    unless first == ty && again == ty && ready.constTys.get? "N" == some ty
+        && home.constTys.get? "N" == some ty do
+      throw <| IO.userError "constant type pass lost its cache entry"
     let .ok (_,assigned) := (Check.exprAt 32 number (some ty)).run home
       | throw <| IO.userError "constant assignment failed to check"
     let back := { assigned with cur := 0, inMono := warm.inMono, within := warm.within }
@@ -5245,6 +5258,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.pathGap,
   ``BodyStmt.visitedEmpty,
   ``BodyStmt.Paths.definitionEmpty,
+  ``BodyStmt.Paths.constTypeResult,
+  ``BodyStmt.Paths.assignmentCache,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

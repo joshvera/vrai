@@ -1558,6 +1558,13 @@ atom seven. The ambiguous unhinted read and the same read in a spec
 constant both fail. This case still requires the recorded source
 layout to agree with the caller and an atom read to have atom layout.
 
+`assignmentCache` splits the type pass at the assignment's position
+in the constant order. `constTypeResult` proves that either a fresh
+lookup or a cache hit leaves the returned type at the requested key.
+The two-unit control elaborates both Int and Nat from an empty cache.
+One unit of checker depth suffices only on the second lookup.
+Preservation from there to the assignment is a separate step.
+
 `assignmentRead` proves that the surviving expression slot has the
 layout of the type used at the scheduled value check. In the Nat
 chain the source stays Int even though the expected type is Nat.

@@ -513,6 +513,66 @@ theorem assignmentRead {declared key item}
   rw [read]
   exact (BodyExpr.compatibleLayout ok).trans trace.expectedLayout
 
+/-- Both a cache hit and a fresh declaration leave the returned
+type at the requested key. This says nothing about later visits. -/
+theorem constTypeResult {key z}
+    (run : (Check.constTyAt d key s).run b = .ok (t,z)) :
+    z.constTys.get? key = some t := by
+  cases d with
+  | zero => rw [Check.constTyAt] at run; contradiction
+  | succ d =>
+    rw [Check.constTyAt.eq_def] at run
+    simp only [StateT.run_bind,StateT.run_get,pure_bind] at run
+    split at run
+    · cases run; assumption
+    rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+    split at run
+    · obtain ⟨_,_,bad,_⟩ := bindRun run; contradiction
+    rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+    split at run
+    · rw [StateT.run_bind,StateT.run_modify,pure_bind] at run
+      obtain ⟨_,_,_,rest⟩ := bindRun run
+      cases rest
+      simp
+    contradiction
+
+section
+open BodyLayout.ConstantRows (checkType Visit)
+
+/-- Split the type pass at the same list position as the assignment.
+No uniqueness assumption on the list of keys is needed. -/
+private theorem typePosition {key z left right}
+    (pass : BodyLayout.ConstantRows.Visits checkType b (left ++ key :: right) z) :
+    ∃ a u ty, BodyLayout.ConstantRows.Visits checkType b left a ∧
+      (checkType a key).run a = .ok ((),u) ∧ u.constTys.get? key = some ty ∧
+      BodyLayout.ConstantRows.Visits checkType u right z := by
+  induction left generalizing b with
+  | nil =>
+    cases pass with
+    | cons one rest =>
+      have checked := one
+      unfold checkType at one
+      obtain ⟨ty,_,inside,done⟩ := bindRun one
+      cases done
+      obtain ⟨_,run,rfl⟩ := Pass.inUnitEffect inside
+      unfold Check.constTy at run
+      have hit := constTypeResult run
+      exact ⟨_,_,ty,.nil,checked,hit,rest⟩
+  | cons k ks ih =>
+    cases pass with
+    | cons one rest =>
+      obtain ⟨a,u,ty,pre,run,hit,post⟩ := ih rest
+      exact ⟨a,u,ty,.cons one pre,run,hit,post⟩
+
+theorem assignmentCache {declared key item}
+    (v : Visit st declared key item e) :
+    ∃ a u ty, BodyLayout.ConstantRows.Visits checkType v.start v.left a ∧
+      (checkType a key).run a = .ok ((),u) ∧ u.constTys.get? key = some ty ∧
+      BodyLayout.ConstantRows.Visits checkType u v.right v.middle :=
+  typePosition (v.order ▸ v.types)
+
+end
+
 /-- A residual path translation needs a discrepancy at the scheduled
 assignment or an atom resolved at a non-atom layout. Other expressions
 are unrestricted here. -/
