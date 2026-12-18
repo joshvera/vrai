@@ -286,6 +286,8 @@ destination takes two steps, then the conversion and receiver one each. -/
       | throw <| IO.userError "not failed before scanning"
     let c := Cx.forCall st 0 "test" "test"
     let a : BodyLimits.ScanCx := ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some start⟩
+    unless (c.wantAtRec 0 e.sp).isNone && (c.wantAtRec 0 x.sp).isNone do
+      throw <| IO.userError "not wrote an unexpected conversion on the parent or operand"
     let scan := BodyLimits.Failure.visit 1000 a 3 (.value e)
     if bits then
       let .error ⟨.limit .bitNot,_,_,_,_⟩ := scan
@@ -301,7 +303,17 @@ destination takes two steps, then the conversion and receiver one each. -/
 #eval show IO Unit from do
   let start : Check.St :=
     { units := #[default], model := default, record := true, within := some "test" }
-  let inner : SExpr := .mk (.unary .neg (.mk (.int 2) ⟨83,84⟩)) ⟨81,85⟩
+  let magnitude : SExpr := .mk (.int 2) ⟨83,84⟩
+  let inner : SExpr := .mk (.unary .neg magnitude) ⟨81,85⟩
+  for signed in [false,true] do
+    let want := if signed then some (Check.Ty.bv true 8) else none
+    let .ok (_,after) := (Check.exprAt 12 inner want).run start
+      | throw <| IO.userError "negative integer literal did not check"
+    let ctx := Cx.forCall after 0 "test" "test"
+    unless (ctx.tyAtRec 0 magnitude.sp).isNone == signed &&
+        ctx.tyAtRec 0 inner.sp == some (want.getD .int) &&
+        (ctx.wantAtRec 0 inner.sp).isNone && (ctx.wantAtRec 0 magnitude.sp).isNone do
+      throw <| IO.userError "minus lost its signed shortcut or recorded a spurious conversion"
   let nested : SExpr := .mk (.unary .neg inner) ⟨80,86⟩
   let .ok (_,st) := (Check.exprAt 16 nested none).run start
     | throw <| IO.userError "nested minus did not check"
@@ -871,6 +883,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.StmtReached.rhsSlots, ``BodyStmt.Fields.receiver,
   ``BodyStmt.RhsSlots.insideFirst, ``BodyStmt.RhsSlots.onlyChild,
   ``BodyStmt.Want.separated, ``BodyStmt.Want.DirectBody.interval,
+  ``BodyStmt.notOperandRun,
+  ``BodyStmt.Want.minusRun,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

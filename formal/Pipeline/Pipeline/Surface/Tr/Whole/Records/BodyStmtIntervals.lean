@@ -67,6 +67,7 @@ theorem separated {st : St} {rs : BodyLimits.RequestRoots st} {e b z d w v u p a
 /-- These operations evaluate direct children, with at most a
 resolution write after the last child. -/
 inductive DirectBody : SExpr → Prop where
+  | unary {op x s} : DirectResult x → DirectBody (.mk (.unary op x) s)
   | field {x f s} : DirectResult x → DirectBody (.mk (.field x f) s)
   | component {x i p s} : DirectResult x → DirectBody (.mk (.component x i p) s)
   | index {x y s} : DirectResult x → DirectResult y → DirectBody (.mk (.index x y) s)
@@ -99,6 +100,17 @@ theorem DirectBody.interval {c : Cx} {owner d x w b m v}
   | zero => rw [Check.exprBodyAt] at run; contradiction
   | succ d =>
     cases shape with
+    | @unary op _ _ x =>
+      have sep := Good.takeExprKind_unary sep
+      cases op with
+      | not =>
+        obtain ⟨_,_,hit,_⟩ := BodyExpr.notRun run
+        cases notOperandRun run hit
+        exact operand x sep hit
+      | neg =>
+        rcases minusRun run with rfl | ⟨_,hit⟩
+        · exact .empty
+        exact operand x sep hit
     | field x =>
       have sep := Good.takeExprKind_field sep
       obtain ⟨_,_,_,_,hit,_,_,kind⟩ := Fields.fieldRun run

@@ -16,6 +16,27 @@ variable {st b z : St} {Γ : TyEnv} {c : Cx} {d n : Nat} {x : SExpr}
   {v : V} {σ : Ty} {w : Option Check.Ty} {s : Span}
   {mark : Option (Nat × Nat × Nat)}
 
+/-- Neither a bit-vector result nor the Boolean operand check changes
+the state after the child has been checked. -/
+theorem notOperandRun {arg : V} {u : St}
+    (body : (Check.exprBodyAt (d+1) (.mk (.unary .not x) s) w).run b = .ok (v,z))
+    (child : (Check.exprAt d x none).run b = .ok (arg,u)) : u = z := by
+  rw [Check.exprBodyAt.eq_def] at body
+  simp only [_root_.Surface.Expr.k,show (UnaryOp.not == .neg) = false from rfl,
+    Bool.false_eq_true,Bool.false_and,Bool.or_false,↓reduceIte] at body
+  obtain ⟨_,_,argRun,last⟩ := BodyHistory.bindRun body
+  rw [child] at argRun
+  cases argRun
+  split at last
+  · cases last; rfl
+  obtain ⟨_,_,ok,done⟩ := BodyHistory.bindRun last
+  unfold Check.expectTy at ok
+  split at ok
+  · cases ok; cases done; rfl
+  · obtain ⟨_,_,_,rest⟩ := BodyHistory.bindRun ok
+    obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun rest
+    contradiction
+
 theorem rhsNot (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.unary .not x) s) w).run b = .ok (v,z))
@@ -43,16 +64,7 @@ theorem rhsNot (fresh : c.met = none)
   | zero => rw [Check.exprBodyAt] at body; contradiction
   | succ i =>
     obtain ⟨arg,u,child,bits | ⟨input,result⟩⟩ := BodyExpr.notRun body
-    · have same : u = mid := by
-        rw [Check.exprBodyAt.eq_def] at body
-        simp only [_root_.Surface.Expr.k,show (UnaryOp.not == .neg) = false from rfl,
-          Bool.false_eq_true,Bool.false_and,Bool.or_false,↓reduceIte] at body
-        obtain ⟨_,_,argRun,last⟩ := BodyHistory.bindRun body
-        rw [child] at argRun
-        cases argRun
-        rw [ite_eq_left bits] at last
-        cases last
-        rfl
+    · have same := notOperandRun body child
       subst u
       have slot := slots.onlyChild trivial run body
         (fun _ => by rw [BodyLimits.Occurrence.visit.eq_def]; rfl) (.here child)

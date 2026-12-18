@@ -83,18 +83,21 @@ private theorem integer {i p}
     obtain ⟨opt,_,hit,rest⟩ := bindRun run
     cases opt <;> cases rest <;> exact probe hit
 
-private theorem negative {i p}
-    (run : (Check.exprBodyAt (d+1) (.mk (.unary .neg (.mk (.int i) p)) sp) w).run b = .ok (v,m))
-    (hit : atState c sp m = some dst) : atState c sp b = some dst := by
+/-- The signed literal shortcut skips the operand. All other successful
+minus checks end at the state returned by the operand. -/
+theorem minusRun
+    (run : (Check.exprBodyAt (d+1) (.mk (.unary .neg x) sp) w).run b = .ok (v,m)) :
+    b = m ∨ ∃ arg, (Check.exprAt d x none).run b = .ok (arg,m) := by
   rw [Check.exprBodyAt.eq_def] at run
   simp only [_root_.Surface.Expr.k,show (UnaryOp.neg == .neg) = true from rfl,
     Bool.true_and,↓reduceIte] at run
-  obtain ⟨opt,_,test,rest⟩ := bindRun run
+  split at run
+  obtain ⟨opt,_,test,run⟩ := bindRun run
   cases probe test
-  cases opt with
-  | some => cases rest; exact hit
-  | none =>
-    obtain ⟨_,u,child,ret⟩ := bindRun rest
+  cases opt
+  case some => cases run; exact .inl rfl
+  all_goals
+    obtain ⟨_,u,child,ret⟩ := bindRun run
     have same : u = m := by
       split at ret
       · cases ret; rfl
@@ -106,7 +109,14 @@ private theorem negative {i p}
         obtain ⟨_,_,_,bad⟩ := bindRun rest
         contradiction
     subst m
-    obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr child
+    exact .inr ⟨_,child⟩
+
+private theorem negative {i p}
+    (run : (Check.exprBodyAt (d+1) (.mk (.unary .neg (.mk (.int i) p)) sp) w).run b = .ok (v,m))
+    (hit : atState c sp m = some dst) : atState c sp b = some dst := by
+  rcases minusRun run with rfl | ⟨_,child⟩
+  · exact hit
+  · obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr child
     rw [integer trace.body]
     exact beforeExpected trace (by simp) hit
 

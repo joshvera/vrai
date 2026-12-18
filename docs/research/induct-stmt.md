@@ -682,12 +682,16 @@ the intervals for both the caller key and the ordinary fallback.
 Each covers the prefix from empty tables and the suffix after the check.
 Leaves and literal trees need no interior interval. For literal sets
 and maps, `LiteralTree.tables` protects the complete initializer check.
-For fields, tuple projections, indexing and ranges with direct operands,
-`Want.separated` recovers disjoint child occurrences from the selected
-source. `Want.DirectBody.interval` applies the shared `Direct.keeps`
+For unary operators, fields, tuple projections, indexing and ranges with
+direct operands, `Want.separated` recovers disjoint child occurrences from
+the selected source. `Want.DirectBody.interval` applies the shared `Direct.keeps`
 frame to each operand, including a key that needs its own conversion.
-The gate checks that a range key converted to a set of Nat changes
-the parent's destination only in a fabricated span alias. Other
+`notOperandRun` identifies the child exit with the body exit on both the
+Boolean and bit-vector paths. `Want.minusRun` also allows the signed
+literal shortcut, which skips the magnitude. The gate checks both operators
+for conversion writes and compares magnitude records with and without a
+signed expectation. It also checks that a range key converted to a set of
+Nat changes the parent's destination only in a fabricated span alias. Other
 non-leaves still need the interval before the outer stamp.
 [`Want.origin`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtWant.lean)
 separates a later write from a destination already visible at entry and
