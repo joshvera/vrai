@@ -1157,6 +1157,35 @@ theorem endpointActionSurvives {g m st rs s t d lo hi incl sp l h v a k ps r js}
   exact (calls.trans (headerCalls p suffix distinct)).committed w selected hit rfl
 
 open _root_.Surface in
+#eval show IO Unit from do
+  let call (name : String) (pos : Span) (args : List _root_.Surface.Arg) (whole : Span) :=
+    _root_.Surface.Expr.mk (.call (.mk (.path ⟨[⟨name,pos.lo,pos.hi⟩],pos⟩) pos) args) whole
+  let move := call "move" ⟨20,24⟩ [] ⟨20,26⟩
+  let target := call "dest" ⟨28,32⟩ [] ⟨28,34⟩
+  for owner in ([none,some "G<Int>::make"] : List (Option String)) do
+    let start : Check.St := {
+      units := #[default], model := default, record := true, inMono := owner.isSome, within := owner
+      callables := (∅ : Std.HashMap String Check.Callable).insert "move" (.action [] .int)
+        |>.insert "dest" (.fn [] .int) }
+    for name in ["enabled","steps_to"] do
+      let more := if name == "steps_to" then [_root_.Surface.Arg.mk none target] else []
+      let test := call name ⟨10,18⟩ (.mk none move :: more) ⟨10,35⟩
+      let yes := _root_.Surface.Block.mk [] (.mk (.int 1) ⟨38,39⟩) ⟨36,41⟩
+      let bound := _root_.Surface.Expr.mk (.if_ test yes (some (.mk (.int 2) ⟨47,48⟩))) ⟨7,48⟩
+      let (key,st) ← IO.ofExcept (((Check.boundConstAt checkDepth bound false).run start).mapError (·.msg))
+      let cx := endpoint (BodyLimits.stateScope st 0) key 0
+      unless cx.key == owner.getD "" && BodyLimits.Failure.boundKey cx move == some "move" do
+        throw <| IO.userError s!"{name} lost the original probe signature"
+      if name == "steps_to" then
+        let some (.fn "dest") := BodyLimits.resolved cx ⟨28,32⟩
+          | throw <| IO.userError "steps_to lost the later target resolution"
+      let wrong := {st with callables := st.callables.insert "move" (.fn [] .int)}
+      let bad := endpoint (BodyLimits.stateScope wrong 0) key 0
+      unless (BodyLimits.Failure.boundKey bad move).isNone do
+        throw <| IO.userError s!"{name} dispatched a pure function as an action"
+  IO.println "Checked endpoint action predicates through target writes in both recording modes"
+
+open _root_.Surface in
 /-- The action is a probe, while its two inputs and the later target
 are all checked values in this conditional bound. -/
 theorem endpointStepsTo {c key d b z v p a x f y loc t pos yes no blk s}
@@ -1434,6 +1463,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``endpointCallInputs, ``EndpointValue.specializedTarget, ``EndpointValue.namedPath,
     ``endpointNestedDispatch, ``EndpointValue.enabled, ``EndpointValue.stepsTo,
     ``EndpointProbe.inputs, ``EndpointProbe.resolved, ``endpointStepsTo,
+    ``ActionPredicate.probeRead, ``ActionPredicate.noFallbackOfAction,
+    ``EndpointRegion.callValue, ``predicateSignature, ``endpointAction,
+    ``EndpointValue.predicatePath, ``Conditions.firstGuard, ``guardSignature,
     ``BodyHistory.Index.KeepsConstants.refl, ``BodyHistory.Index.KeepsConstants.insert,
     ``EndpointValue.freeAt, ``EndpointValue.pathRead, ``EndpointValue.pathComplete,
     ``endpointReceiverConstant, ``RecordVisit.Visits.trail, ``EndpointValue.recordInput,

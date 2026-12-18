@@ -249,8 +249,17 @@ the later interval. `endpointCallSnapshot` and `ChildPath.endpointCalls`
 expose these facts at the same expression exit for a failing scan.
 The layout test checks that `lo()..=4` fails if `lo` is declared later
 and that a specialized use of `lo()..=5` retains the first call site,
-owner, resolution and signature. Descent through nested endpoint
-action probes remains open.
+owner, resolution and signature.
+
+For an action probe inside a computed bound, `ActionPredicate.probeRead`
+connects the signature read before argument checking to the resolution
+written afterward. Both survive the target visit of `steps_to` and
+the predicate's own conversion. `guardSignature` recovers the committed
+action declaration for an `enabled` or `steps_to` first guard from
+checking, selection and the stored endpoint. `EndpointValue.predicatePath`
+uses the callable history at a predicate to rule out value fallback
+and follow its inputs or the action body. Carrying that history and
+the type slots together to arbitrary nested predicates remains open.
 
 `Path.origin` follows the initializer result through the final rows to
 recover the range check. `Path.recorded` applies `intervalRecorded` to
