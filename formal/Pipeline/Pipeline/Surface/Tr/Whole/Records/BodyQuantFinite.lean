@@ -117,5 +117,114 @@ theorem Domain.bool : Domain d a Φ Γ c .bool := by
     · simp only [List.mem_cons,List.not_mem_nil,or_false]
       rintro _ (rfl | rfl) Φ Γ <;> exact ⟨Tm.boolLit _,by rw [quoteAt],fun _ => rfl⟩
 
+open Pipeline.Surface (subsets)
+
+private theorem memberSubsets {α : Type} {ys zs : List α} :
+    ys ∈ subsets zs ↔ ys.Sublist zs := by
+  induction zs generalizing ys with
+  | nil => simp [subsets]
+  | cons z zs ih =>
+    rw [subsets,List.mem_append,List.mem_map]
+    constructor
+    · rintro (h | ⟨ts,h,rfl⟩)
+      · exact (ih.mp h).cons z
+      · exact (ih.mp h).cons_cons z
+    · intro h
+      cases h with
+      | cons _ h => exact .inl (ih.mpr h)
+      | cons_cons _ h => exact .inr ⟨_,ih.mpr h,rfl⟩
+
+private theorem subsetsUnique {α : Type} {zs : List α} (h : zs.Nodup) :
+    (subsets zs).Nodup := by
+  induction zs with
+  | nil => simp [subsets]
+  | cons z zs ih =>
+    obtain ⟨fresh,more⟩ := List.nodup_cons.mp h
+    have tail := ih more
+    refine List.nodup_append.mpr ⟨tail,?_,?_⟩
+    · rw [List.nodup_iff_pairwise_ne,List.pairwise_map]
+      exact tail.imp fun ne eq => ne (List.cons.inj eq).2
+    · intro row member same prepended eq
+      obtain ⟨ys,_,rfl⟩ := List.mem_map.mp prepended
+      subst row
+      exact fresh ((memberSubsets.mp member).subset List.mem_cons_self)
+
+theorem canonicalSubsets (xs : List Val) :
+    canonSet ((subsets xs).map Val.set) = powersetVals xs := by
+  apply IR.canonSet_eq_of
+  · exact IR.inc_canonSet _
+  intro v
+  simp only [mem_powersetVals,List.mem_map,memberSubsets]
+  constructor
+  · rintro ⟨ys,rfl,h⟩
+    exact ⟨ys,h,rfl⟩
+  · rintro ⟨ys,h,rfl⟩
+    exact ⟨ys,rfl,h⟩
+
+theorem powerCount (ordered : IR.Inc xs) : (powersetVals xs).length = 2 ^ xs.length := by
+  have unique : ((subsets xs).map Val.set).Nodup := by
+    rw [List.nodup_iff_pairwise_ne,List.pairwise_map]
+    exact (subsetsUnique ordered.ne).imp fun ne eq => ne (Val.set.inj eq)
+  have perm := (List.perm_ext_iff_of_nodup (IR.inc_canonSet _).ne unique).mpr
+    (fun _ => mem_canonSet)
+  rw [← canonicalSubsets xs,perm.length_eq,List.length_map]
+  clear perm unique ordered
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    rw [subsets,List.length_append,List.length_map,ih,List.length_cons,Nat.pow_succ,Nat.mul_two]
+
+theorem Enumerates.quoteSubset {dom : Tm Φ Γ (.set τ)} (h : Enumerates dom xs) :
+    ∀ s ∈ powersetVals xs, Literal (.set τ) s := by
+  intro s mem
+  obtain ⟨ys,rfl,sub⟩ := mem_powersetVals.mp mem
+  exact Literal.set (h.ordered.sublist sub) fun x hit => h.each x (sub.subset hit)
+
+private theorem sublistsMap {α β : Type} (f : α → β) (ts : List α) :
+    (subsets ts).map (List.map f) = subsets (ts.map f) := by
+  induction ts with
+  | nil => rfl
+  | cons x xs ih =>
+    rw [subsets,List.map_append,ih,List.map_cons,subsets,← ih]
+    simp only [List.map_map,Function.comp_def,List.map_cons]
+
+private theorem alignRows {α β γ δ : Type} {f : α → γ} {g : β → γ}
+    {lhs : α → δ} {rhs : β → δ} {ts : List α} {vs : List β}
+    (same : ts.map f = vs.map g) (rows : ∀ t ∈ ts, ∀ v ∈ vs, f t = g v → lhs t = rhs v) :
+    ts.map lhs = vs.map rhs := by
+  induction ts generalizing vs with
+  | nil => cases vs <;> first | contradiction | rfl
+  | cons t ts ih =>
+    cases vs with
+    | nil => contradiction
+    | cons v vs =>
+      obtain ⟨head,tail⟩ := List.cons.inj same
+      rw [List.map_cons,List.map_cons,rows t (.head _) v (.head _) head,
+        ih tail (fun u h w k => rows u (.tail _ h) w (.tail _ k))]
+
+/-- Both literal and symbolic powersets have the same ordered result,
+including when one branch materializes the empty set. -/
+theorem Enumerates.literalPower {dom : Tm Φ Γ (.set τ)} {terms : List (Tm Φ Γ τ)}
+    (h : Enumerates dom xs)
+    (runs : ∀ ρ, terms.map (evalTerm ρ) = xs.map EvalRes.ok) :
+    Enumerates (setLit (.set τ) ((subsets terms).map (setLit τ))) (powersetVals xs) := by
+  refine ⟨fun ρ => ?_,IR.inc_canonSet _,h.quoteSubset⟩
+  rw [← canonicalSubsets xs]
+  apply evalSet
+  rw [List.map_map,List.map_map]
+  have same : (subsets terms).map (List.map (evalTerm ρ)) =
+      (subsets xs).map (List.map EvalRes.ok) := by
+    rw [sublistsMap,sublistsMap,runs]
+  apply alignRows same
+  intro ts _ vs mem run
+  change evalM _ _ _ (setLit τ ts).e = .ok (.set vs)
+  rw [evalSet run,IR.canonSet_inc (h.ordered.sublist (memberSubsets.mp mem))]
+
+theorem Enumerates.symbolicPower {dom : Tm Φ Γ (.set τ)} (h : Enumerates dom xs) :
+    Enumerates (Tm.powerset dom) (powersetVals xs) := by
+  refine ⟨fun ρ => ?_,IR.inc_canonSet _,h.quoteSubset⟩
+  rw [Tm.powerset,evalM,h.run]
+  simp only [IR.canonSet_inc h.ordered]
+
 end Listed
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

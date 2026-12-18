@@ -971,6 +971,20 @@ private theorem quotedBooleanSet {Φ : FnTyEnv} {Γ : TyEnv} {x : Var} (ρ : Val
   obtain ⟨t,hit,run⟩ := lit (Φ := Φ) (Γ := Γ.extend x .int)
   exact ⟨t,hit,run ρ⟩
 
+/-- Crossing from emitted subsets to a symbolic powerset under
+a second set constructor still counts every set of sets. -/
+private theorem twiceListed {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty} {xs : List Val}
+    {dom : Tm Φ Γ (.set τ)} (h : Listed.Enumerates dom xs) :
+    ∃ ts : List (Tm Φ Γ τ), ∃ ys : List (Tm Φ Γ (.set (.set τ))),
+      closedElems "a binder over sets" τ dom.e = .ok ts ∧
+      closedElems "a binder over a type" (.set (.set τ))
+        (Tm.powerset (setLit (.set τ) ((Pipeline.Surface.subsets ts).map (setLit τ)))).e = .ok ys ∧
+      ys.length = 2 ^ (2 ^ xs.length) := by
+  obtain ⟨ts,read,_,run⟩ := h.closed "a binder over sets"
+  have inner := h.literalPower run
+  obtain ⟨ys,hit,len,_⟩ := inner.symbolicPower.closed "a binder over a type"
+  exact ⟨ts,ys,read,hit,by rw [len,Listed.powerCount inner.ordered,Listed.powerCount h.ordered]⟩
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -1025,6 +1039,7 @@ private theorem quotedBooleanSet {Φ : FnTyEnv} {Γ : TyEnv} {x : Var} (ρ : Val
     ``atomOuterCount, ``emptyAtomProbe,
     ``Listed.capPower, ``subsetCount, ``partialMapCount,
     ``Listed.Enumerates.closed, ``Listed.Domain.listed, ``Listed.Domain.bool, ``quotedBooleanSet,
+    ``Listed.powerCount, ``Listed.Enumerates.literalPower, ``Listed.Enumerates.symbolicPower, ``twiceListed,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

@@ -1,5 +1,14 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 223, equate literal and symbolic powerset evaluation
+
+The translator materializes sublists in a different order from the
+evaluator. `Listed.canonicalSubsets` relates them by membership and
+`Listed.powerCount` uses uniqueness to obtain the exact count.
+Both strategies now preserve evaluation and quotation of every subset.
+`twiceListed` composes them and counts the quoted sets of sets.
+The integration audit verified 155 reports against the cached checker.
+
 ## Checkpoint 222, reuse closed domain evaluation inside listed fields
 
 The new `BodyQuantFinite` module tracks ordered values, the result of
