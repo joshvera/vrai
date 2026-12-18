@@ -50,7 +50,7 @@ theorem Visit.afterValue (v : Visit st p.declared k row x)
     init (flag.record.symm.trans v.active) (v.sourceRoom inj assigned y.sp).1
   refine ⟨?_,node⟩
   refine last.restore (t := {v.after with cur := v.before.cur, body := v.before.body})
-    (m := ⟨0,none,false,false⟩) ?_ rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl .free
+    (m := ⟨0,none,false,false⟩) ?_ rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl .free
   change Mode.mk v.before.cur v.after.within v.after.inMono v.after.synthetic = _
   rw [beginPass.cur,last.within,last.instance_,last.synthetic]
   rfl

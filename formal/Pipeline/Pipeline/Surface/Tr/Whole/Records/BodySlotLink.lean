@@ -106,7 +106,7 @@ theorem linked {g} (run : Check.mkUnits f g = .ok us) : Linked f us := by
   exact kept.toLinked
 
 
-variable {k : Focus}
+variable {ρ : Bool} {k : FocusAt ρ}
 
 theorem Linked.files (h : Linked f us)
     (fileOK : ∀ j < us.size, Good (k.home j) us[j]!.file) : Files k us := by
@@ -135,6 +135,10 @@ theorem start {g m s} (src : resolve g m = .ok s)
   have entry : Good (k.home 0) f := link.entry ▸ fileOK 0 link.head
   refine ⟨⟨Good.emptyTable, Good.emptyTable, Good.emptyTable, Good.emptyTable, Good.emptyTable, Good.nil,
     Good.resolveModel entry model, Good.emptyTable,Good.emptyTable,link.files fileOK⟩,rfl,?_,.plain rfl,by intro key _ p _; simp⟩
+  cases ρ
+  case true =>
+    simp only [Protected,Pass.resolution,↓reduceIte]
+    cases (k.home 0).key.owner <;> simp
   change k.key.stored _
   unfold Address.stored
   rw [fresh]

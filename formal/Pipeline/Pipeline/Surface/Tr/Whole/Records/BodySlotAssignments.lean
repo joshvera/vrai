@@ -11,7 +11,7 @@ open _root_.Surface.Check (St)
 open BodyHistory BodyHistory.Slots BodyLimits.Occurrence
 
 theorem Visits.keep {s t : St} {ks f} (visits : Visits f s ks t)
-    {a : Focus} (safe : ∀ b key, State (a.home 0) b → Slots.Safe (a.home 0) (f b key))
+    {ρ : Bool} {a : FocusAt ρ} (safe : ∀ b key, State (a.home 0) b → Slots.Safe (a.home 0) (f b key))
     (start : State (a.home 0) s) : State (a.home 0) t := by
   induction visits with
   | nil => exact start
@@ -19,7 +19,7 @@ theorem Visits.keep {s t : St} {ks f} (visits : Visits f s ks t)
 
 variable {s t st : St} {ks : List String} {a : Focus}
 
-theorem Visits.keepValues (visits : Visits checkValue s ks t)
+theorem Visits.keepValues {ρ : Bool} {a : FocusAt ρ} (visits : Visits checkValue s ks t)
     (away : ∀ k ∈ ks, ∀ row x, t.consts.get? k = some row → row.value = some x →
       Good (a.home row.valueUnit) x)
     (start : State (a.home 0) s) : State (a.home 0) t := by
@@ -46,11 +46,12 @@ theorem Visits.keepValues (visits : Visits checkValue s ks t)
 
 variable {g : Graph} {m : String} {w : History g m st}
 
-/-- A slot charged to a method is outside every assignment in its
-file. For a specialized owner all assignment checks are ordinary. -/
-theorem setupSlots (p : Phases w) (inj : BodyLimits.SpanInjective st)
-    (spent : a.key.owner = none → 1 ≤ weight a.key.span (sourceFns st a.key.unit))
-    (source : State (a.home 0) w.source) : State (a.home 0) p.declared := by
+/-- Header and assignment checks preserve a type or name site when
+each scheduled RHS is disjoint at its own unit. -/
+theorem setupAway {ρ : Bool} {a : FocusAt ρ} (p : Phases w)
+    (source : State (a.home 0) w.source)
+    (away : ∀ name row x, st.consts.get? name = some row → row.value = some x →
+      Good (a.home row.valueUnit) x) : State (a.home 0) p.declared := by
   obtain ⟨j,setup,finish,_⟩ := definition p
   obtain ⟨mid,types,values⟩ := passes finish
   rw [recordingStartOfStable (w := w) (resolvedInputStability w)] at source
@@ -65,6 +66,15 @@ theorem setupSlots (p : Phases w) (inj : BodyLimits.SpanInjective st)
   refine values.keepValues ?_ typed
   intro k _ row x found value
   rw [← (Pass.intervals p).total.constants] at found
+  exact away k row x found value
+
+/-- A slot charged to a method is outside every assignment in its
+file. For a specialized owner all assignment checks are ordinary. -/
+theorem setupSlots (p : Phases w) (inj : BodyLimits.SpanInjective st)
+    (spent : a.key.owner = none → 1 ≤ weight a.key.span (sourceFns st a.key.unit))
+    (source : State (a.home 0) w.source) : State (a.home 0) p.declared := by
+  refine setupAway p source ?_
+  intro k row x found value
   obtain ⟨lt,i,mem,src⟩ := assignmentItem p found value
   apply child.expr (d := checkDepth)
   intro live

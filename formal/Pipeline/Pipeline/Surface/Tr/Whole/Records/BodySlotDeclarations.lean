@@ -7,7 +7,7 @@ open BodyHistory (bindRun)
 set_option maxHeartbeats 3000000
 set_option maxRecDepth 4096
 
-variable {k : Focus} {u : Nat}
+variable {ρ : Bool} {k : FocusAt ρ} {u : Nat}
 
 theorem Safe.modelHasInductive : Safe k (Check.modelHasInductive) := by
   unfold Check.modelHasInductive
