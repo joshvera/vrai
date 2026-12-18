@@ -1222,6 +1222,43 @@ theorem laterSeed {xs : List Arm} {b z u : Check.St} {order : List Nat}
     throw <| IO.userError "action arms overwrote the scrutinee or lost the last branch"
   IO.println "Checked value match arm visits with a later inference seed and an expected type"
 
+/- The second arm both supplies the inferred type and binds a local.
+Its two operand resolutions must survive the later empty-set check. -/
+#eval show IO Unit from do
+  let path := fun name off =>
+    _root_.Surface.Path.mk [⟨name,off,off+1⟩] ⟨off,off+1⟩
+  let read := fun name off => Expr.mk (.path (path name off)) ⟨off,off+1⟩
+  let .ok (_,start) := (Check.bind "b" .bool).run emptyContext.st
+    | throw <| IO.userError "failed to bind the match scrutinee"
+  let first := Arm.mk (.mk (.bool false) ⟨10,15⟩) (.mk (.set []) ⟨19,21⟩) ⟨10,21⟩
+  let both := Expr.mk (.binary .and (read "a" 29) (read "b" 34)) ⟨29,35⟩
+  let seed := Arm.mk (.mk (.path (path "a" 23)) ⟨23,24⟩)
+    (.mk (.set [both]) ⟨28,36⟩) ⟨23,36⟩
+  let root := Expr.mk (.match_ (read "b" 6) [first,seed]) ⟨0,38⟩
+  let .ok (some 1,_) := ((List.range 2).findM?
+      (ValueArms.infer (ValueArms.plain [first,seed]))).run start
+    | throw <| IO.userError "expected the binding arm to supply the set type"
+  for want in [none,some (Check.Ty.set .bool)] do
+    let .ok (v,st) := (Check.exprAt 64 root want).run start
+      | throw <| IO.userError "match with inferred arm binding did not check"
+    let .ok (none,_) := (Check.lookup "a").run st
+      | throw <| IO.userError "pattern binding leaked out of the arm"
+    let cx := { emptyContext with st }
+    unless v.ty == .set .bool && BodyLimits.typed cx.toCx both.sp == some .bool do
+      throw <| IO.userError "match lost the inferred result or its descendant type"
+    let .ok () := visit 48 cx 96 (.value root)
+      | throw <| IO.userError "scanner rejected the checked match"
+    for off in [6,29,34] do
+      let broken := { cx with st := { st with resAt := st.resAt.erase (0,off,off+1) } }
+      let .error ⟨.missingRecord,0,_,pos,_⟩ := visit 48 broken 96 (.value root)
+        | throw <| IO.userError "scanner missed a deleted match resolution"
+      unless pos == Span.mk off (off+1) do
+        throw <| IO.userError "match resolution failure at the wrong span"
+    let broken := { cx with st := { st with tyAt := st.tyAt.erase (0,19,21) } }
+    let .error ⟨.missingRecord,0,_,⟨19,21⟩,_⟩ := visit 48 broken 96 (.value root)
+      | throw <| IO.userError "scanner missed the deleted first arm type"
+  IO.println "Checked scoped match recordings through sibling inference and coverage"
+
 #eval show IO Unit from do
   let .ok (_,start) := (Check.bind "x" .bool).run emptyContext.st
     | throw <| IO.userError "failed to bind the middle operand"
@@ -1643,6 +1680,8 @@ end Bindings
     ``ValueRecording.checkedValue, ``ValueRecording.scrutinee, ``ValueRecording.arm,
     ``ValueRecording.localGap, ``ValueRecording.progress, ``nestedLiteral,
     ``ValueArms.Schedule.valid, ``ValueArms.Schedule.seeded, ``ValueArms.checked,
+    ``ValueArms.ordered, ``ValueArms.Schedule.keeps, ``ValueArms.Steps.progress,
+    ``ValueArms.Steps.safe, ``ValueArms.Steps.select, ``ValueArms.separate, ``ValueArms.recorded,
     ``ValueArms.scrutineeGap, ``ValueArms.selected, ``laterSeed,
     ``ActionArms.checked, ``ActionArms.scrutineeGap, ``ActionArms.selected,
     ``PatternReplay.alternatives, ``MatchGap.checked, ``laterConstructor,

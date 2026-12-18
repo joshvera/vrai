@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyBlockSlots
+import Pipeline.Surface.Tr.Whole.Records.BodyArmSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyTypedChain
 import Pipeline.Surface.Tr.Whole.Records.BodyMemberSlots
 import Pipeline.Surface.Tr.Whole.Records.BodySingleSlots
@@ -122,10 +122,6 @@ inductive Remaining (c : ScanCx) (j : Nat) (leaf : Child) : Prop where
       (same : leaf = .job c n (.value (.mk kind sp)))
       (form : (∃ path args fields base, kind = .struct path args fields base) ∨ CompoundForm kind) :
       Remaining c j leaf
-  | arm {x : Expr} {xs : List Arm} {s d n} (hit : Arm.mk q body site ∈ xs)
-      (read : BodyLimits.typed c x.sp = some ty) (visit : ValueArms.Visit c d ty q body)
-      (parent : ValueRecording c (.mk (.match_ x xs) s))
-      (path : ChildPath k (.expected c n body) j leaf) : Remaining c j leaf
   | child {i : Nat} {kind sp n} (ok : ValueRecording c (.mk kind sp))
       (different : ∀ x xs, kind ≠ .match_ x xs) (other : ¬ ValueOperands.Form kind)
       (notMember : ∀ l r, kind ≠ .binary .in_ l r)
@@ -191,8 +187,8 @@ theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok 
         cases depth
         rcases child with ⟨_,rfl⟩ | ⟨_,_,_,_,hit,rfl⟩
         · exact ih _ (Nat.lt_succ_self _) ok.scrutinee.1 rest
-        obtain ⟨_,_,read,visit⟩ := ok.arm hit
-        exact .arm hit read visit ok rest
+        obtain ⟨_,tail⟩ := Operand.expected rest gap
+        exact ih _ (Nat.lt_succ_self _) (ValueArms.recorded ok hit) tail
       by_cases form : ValueOperands.Form kind
       · cases form with
         | digits =>
