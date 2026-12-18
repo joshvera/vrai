@@ -178,6 +178,26 @@ theorem Visit.receiverPlain {x : SExpr} {f v id σ k}
     have pair := here.slotPair selected trivial frames (ValueSlot.here base.run).field site hit read
     exact (nominalSource pair.source).elim
 
+/-- The checker obtains self from the receiver slot, independent
+of the conversion marker at the enclosing projection. -/
+theorem ProjectionBase.selfValue {v σ mark}
+    (base : ProjectionBase c d b (.mk .selfValue s) v mid depth n σ)
+    (scope : BodyEntry.Scope b Γ c) (plain : c.wantAtRec c.unit s = none) :
+    BodyExpr.Ready n Φ Γ {c with met := mark} (.mk .selfValue s) σ := by
+  obtain ⟨j,r,m,_,trace⟩ := BodyExpr.traceExpr base.run
+  have checked := trace.body
+  cases j with
+  | zero => rw [Check.exprBodyAt] at checked; contradiction
+  | succ j =>
+    obtain ⟨has,ty⟩ := BodyExpr.selfRun checked
+    have result : v = r := trace.resultEq
+    obtain ⟨x,t,name,layout,bound⟩ := scope.receiver has
+    rw [← ty,← result,base.layout] at layout
+    cases layout
+    obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom base.scan).2)
+    exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
+      ⟨_,BodyExpr.receiver (cx := {c with met := mark}) plain name bound⟩
+
 /-- Translation needs the destination's layout at this visit. The
 checker permits distinct source and destination types at that layout. -/
 theorem Visit.destination {dst}
@@ -245,6 +265,23 @@ theorem Visit.converted {k dst}
     exact ⟨z,by simp [run,ok,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]⟩
   obtain ⟨z,ok⟩ := parts.meet a
   exact ⟨z,by simp only [run,scalar,Bool.false_eq_true,↓reduceIte,ok,Bind.bind,Except.bind]⟩
+
+/-- A stored self projection needs no recursive translation
+hypothesis, even if the projected field has a destination. -/
+theorem Visit.convertedSelfField {x f dst}
+    (here : Visit rs (d+1) b (.mk (.field (.mk .selfValue x) f) s)
+      w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.field (.mk .selfValue x) f) s)))
+    (hit : c.wantAtRec c.unit s = some dst) :
+    DerivedRun d b (.mk .selfValue x) f raw mid ∨
+      BodyExpr.Ready n Φ Γ c (.mk (.field (.mk .selfValue x) f) s) τ := by
+  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom scan).2)
+  refine (here.markedField (Φ := Φ) selected scan hit ?_).imp_right
+    (here.converted selected trivial frames hit)
+  intro v σ id base ty
+  exact (base.selfValue (Φ := Φ) (mark := some (c.unit,s.lo,s.hi)) here.frame.scope
+    (here.receiverPlain selected frames base ty)).2
 
 /-- At an enclosing visit the effective source of a recorded
 conversion is eligible, even when the lookups use different tables. -/

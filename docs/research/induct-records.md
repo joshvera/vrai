@@ -2670,6 +2670,14 @@ projection. It uses the enclosing visit without manufacturing a
 plain `ValuePath` for the receiver. The ordinary frame remains
 the shared prerequisite.
 
+## Checkpoint 243
+
+A converted field of `self` now gets its receiver translation from
+the actual checker trace and receiver scope. The marker does not
+affect the variable lookup. A stored declaration rules out the
+derived branch, leaving no child translation obligation. The
+control exercises the Nat destination on a declared stored field.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
