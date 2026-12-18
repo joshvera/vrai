@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 426
+# F0019 expression induction, #440 checkpoint 427
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 427, domain and match scan contexts
+
+`VisitScan.normalDomains` and `normalMatching` preserve scan results
+when child visits ignore lexical bindings. The latter reuses
+`BodyRecords.scanFlatNames` for constructor decisions. A local tactic
+unfolds private scanner definitions without changing the scanner.
+The gate checks 1,310 expression reports. 13 obligations remain.
 
 ### Checkpoint 426, Scanner reads before lexical binding
 

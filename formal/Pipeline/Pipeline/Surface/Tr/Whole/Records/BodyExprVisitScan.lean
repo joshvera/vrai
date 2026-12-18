@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprImmediate
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFlatProbe
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
 
 /-! F0019, #440. Project a successful scanner run to expression visits. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
@@ -241,6 +242,94 @@ private theorem normalBound (c : Cx) : boundValue (scanCx c) = boundValue c := b
   funext k
   unfold boundValue
   rw [← normalObserve 1000]
+  rfl
+
+
+/-- Normalization commutes with a change of recording owner or unit.
+The annotation source stays the one chosen by the scanner. -/
+def outer (a : ScanCx) : ScanCx := { a with toCx := scanCx a.toCx }
+
+private theorem normalBounds (v : ValueVisit) (stable : (fun a => v (outer a)) = v) (a : ScanCx) :
+    rangeBounds v (outer a) s n = rangeBounds v a s n := by
+  funext lo hi
+  unfold rangeBounds
+  rw [← stable]
+  rfl
+
+theorem normalSize (v : ValueVisit) (stable : (fun a => v (outer a)) = v) (a : ScanCx) :
+    sizeOfDomain v (outer a) s n = sizeOfDomain v a s n := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    funext step ty
+    simp only [sizeOfDomain.eq_def v _ _ (n+1),ih,normalBounds v stable,
+      show (outer a).toCx = scanCx a.toCx from rfl,normalBound]
+    rfl
+
+private theorem normalClosed (c : Cx) : (scanCx c).closedValues = c.closedValues := by
+  funext t
+  induction t using Cx.closedValues.induct c <;> try rfl
+  · assumption
+  · rename_i t _ _ h
+    cases t <;> first | rfl | exact False.elim (h _ rfl)
+
+theorem normalDomains (v : ValueVisit) (stable : (fun a => v (outer a)) = v) (a : ScanCx) :
+    domains v (outer a) n = domains v a n := by
+  funext mode bs
+  unfold domains
+  simp only [normalSize v stable,show (outer a).toCx = scanCx a.toCx from rfl,
+    normalLayout,normalPattern,normalEnum,normalClosed,congrFun stable a]
+  rfl
+
+private theorem normalReplay (c : Cx) :
+    replayPattern (scanCx c) n = replayPattern c n := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    funext ty p
+    cases p
+    simp only [replayPattern.eq_def _ (n+1),ih]
+    rfl
+
+/-- Unfold only the private scanner helpers named in the proof. The
+result is a definitional reduction, checked by the kernel. -/
+local elab "scan_delta " "[" ids:ident+ "]" : tactic => do
+  let names := ids.map fun id => Lean.mkPrivateNameCore
+    `Pipeline.Surface.Tr.Whole.Records.BodyLimits
+    (`Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits ++ id.getId)
+  Lean.Elab.Tactic.deltaTarget names
+
+theorem normalSequential (go : Visit) (stable : (fun a => go (outer a)) = go)
+    (a : ScanCx) (step : Bool) (t : Check.Ty) :
+    sequential go (outer a) s step t n = sequential go a s step t n := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    funext rows
+    cases rows with
+    | nil => rfl
+    | cons row rest =>
+      obtain ⟨⟨k,_⟩,_,_⟩ := row
+      cases k <;> simp only [sequential,ih,show (outer a).toCx = scanCx a.toCx from rfl,normalPattern]
+      all_goals
+        scan_delta [atType]
+        simp only [show (outer a).toCx = scanCx a.toCx from rfl,immediateCheck,normalSite]
+        rw [← stable]
+        rfl
+
+theorem normalMatching (go : Visit) (stable : (fun a => go (outer a)) = go)
+    (a : ScanCx) (step : Bool) :
+    matching go (outer a) n step = matching go a n step := by
+  funext x arms
+  let root : ScanCx := { a with toCx := BodyRecords.ValueScan.scanCx a }
+  have names (t : Check.Ty) : flatNames (scanCx a) t arms = flatNames a t arms :=
+    (BodyRecords.scanFlatNames (sc := root) (c := scanCx a) rfl).symm.trans
+      (BodyRecords.scanFlatNames (sc := root) rfl)
+  unfold matching replaySite
+  scan_delta [atType]
+  simp only [normalSequential go stable,show (outer a).toCx = scanCx a.toCx from rfl,
+    immediateCheck,normalSite,normalReplay,names]
+  rw [← stable]
   rfl
 
 end Context
