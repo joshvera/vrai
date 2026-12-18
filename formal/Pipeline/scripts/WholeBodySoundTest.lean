@@ -1177,7 +1177,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Want.LocalRules.head,
   ``BodyStmt.Want.LocalRules.calls,
   ``BodyStmt.Want.generatedInput,
-  ``BodyStmt.Want.Inputs.expr, ``BodyStmt.Want.Inputs.schedule, ``BodyStmt.Want.Inputs.calls,
+  ``BodyExpr.Ordinary.intrinsic, ``BodyQuant.wantRules, ``BodyStmt.Want.localRules,
   ``BodyStmt.Want.ScopedBody.walk,
   ``BodyStmt.Want.collectionWalk, ``BodyStmt.Want.FramedBody.walk,
   ``BodyStmt.Want.OperandBody.carries,

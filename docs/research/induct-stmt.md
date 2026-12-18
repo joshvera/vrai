@@ -706,13 +706,12 @@ run with the shared `BlockCalls.statement` and `BlockCalls.binding` rules.
 At the selected RHS only the children are disjoint, so `LocalRules.probe`
 uses `Walks.actionCallAt` on the expression kind.
 
-`Want.Inputs.schedule` and `Want.Inputs.calls` share bounded expression
-checks. The entry path fixes the block depth, and the successful initializer
-pays for both outer checks in `Want.Inputs.expr`. Open calls are expression
-bodies in jobs, declaration bounds, constant assignments, temporal and
-fairness checks. `Want.remaining` projects the action tail at
-`checkDepth - 1` with `BlockCalls.actionTail`, using the same pattern
-rule as the statement heads. Neither input structure requires a step proof.
+`BodyQuant.wantRules` supplies the schedule for each destination owner.
+`Want.localRules` specializes `BodyExpr.Ordinary.intrinsic` to the active
+job and to each declaration unit reached during a type check.
+`Want.remaining` projects the action tail at `checkDepth - 1` with
+`BlockCalls.actionTail`, using the same pattern rule as the statement
+heads. This removes the recursive checker premises for the windows.
 The gate puts an Int initializer between two Nat
 conversions in value and action blocks under both owners. Aliasing either
 neighbor to the middle span changes its destination and fails the source
@@ -776,8 +775,8 @@ nested conversion in the fixed-width operand on each side of a literal.
 to exclude non-values and generic paths without a member. The remaining
 interior intervals in `Want.Pending` are paths, generic members,
 struct literals, calls, methods and unguarded matches. This enumeration
-concerns only the interval before the outer stamp. The shared recording
-rules in `Want.Inputs` remain hypotheses.
+concerns only the interval before the outer stamp. Only the initializer's children are disjoint from the protected address.
+The whole-expression induction needs disjointness of the root as well.
 [`Want.origin`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtWant.lean)
 separates a later write from a destination already visible at entry and
 one introduced during the intrinsic body check. Only non-leaves can
