@@ -1081,8 +1081,10 @@ open _root_.Surface in
   let band : _root_.Surface.TypeItem := ⟨⟨"Band",280,284⟩,[],.alias (intrinsic 300),⟨275,316⟩⟩
   let imported (i : Nat) : _root_.Surface.TypeExpr :=
     .mk (.path ⟨[⟨"leaf",i,i+4⟩,⟨"Band",i+6,i+10⟩],⟨i,i+10⟩⟩ []) ⟨i,i+10⟩
-  let entry : Check.SrcUnit := ⟨⟨[.fn {one with ret := imported 320},.fn {twin with ret := imported 340}]⟩,
-    "main.spock","",none,[("leaf",1)]⟩
+  let relay : _root_.Surface.TypeItem :=
+    ⟨⟨"Relay",250,255⟩,[],.alias (imported 260),⟨245,270⟩⟩
+  let entry : Check.SrcUnit := ⟨⟨[.type relay,.fn {one with ret := named "Relay" 320},
+    .fn {twin with ret := imported 340}]⟩,"main.spock","",none,[("leaf",1)]⟩
   let leaf : Check.SrcUnit := ⟨⟨[.type band,.fn two]⟩,"leaf.spock","leaf::",none,[]⟩
   let src := {headers [] with units := #[entry,leaf]}
   let .ok () := BodyLimits.checkSpans src
@@ -1091,6 +1093,9 @@ open _root_.Surface in
   let (_,out) ← IO.ofExcept (Check.declareCallables.run decl |>.mapError (·.msg))
   let some (.range shared _) := out.aliasTys.get? "leaf::Band"
     | throw <| IO.userError "alias not cached under its declaration key"
+  let some (.range forwarded _) := out.aliasTys.get? "Relay"
+    | throw <| IO.userError "bare alias chain did not cache its entry key"
+  unless forwarded == shared do throw <| IO.userError "bare alias displaced the imported bound"
   for name in ["row","again","leaf::again"] do
     let some (.fn [] (.range low _)) := out.callables.get? name
       | throw <| IO.userError s!"missing shared range in {name}"
@@ -2584,6 +2589,18 @@ theorem cachedConstantBound {s t : Check.St} {k key value d pos ty cached}
   exact nomatch (hit.constTy run).1.symm.trans found
 
 open _root_.Surface in
+/-- A hit at the entry key cannot claim a write by any other alias. -/
+theorem cachedAliasBound {s t : Check.St} {k key value d name ty target u cached}
+    (decl : s.names.get? k = some (.alias target u))
+    (found : s.aliasTys.get? k = some cached)
+    (run : (Check.typeNamedAt (d+1) k name).run s = .ok (ty,t)) :
+    ¬ BoundOrigin.Inserted key value s t := by
+  rw [BodyHistory.Pass.aliasCached decl found name d] at run
+  cases run
+  intro hit
+  exact nomatch hit.absent.symm.trans hit.present
+
+open _root_.Surface in
 /-- Recover a constant assignment from a path in the receiver of a
 method. The resolution and expression can have distinct source spans. -/
 theorem endpointReceiverConstant {g m c key d b z v p a f xs s k}
@@ -2902,6 +2919,8 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``BoundOrigin.Inserted.declaration, ``BoundOrigin.Inserted.constTy,
     ``BoundOrigin.Inserted.constant, ``BoundOrigin.constantType,
     ``boundInConstantType, ``cachedConstantBound,
+    ``BoundOrigin.declarationExit, ``BoundOrigin.Inserted.typeNamed, ``BoundOrigin.Inserted.named,
+    ``BoundOrigin.JobSource.resolve, ``cachedAliasBound,
     ``BodyHistory.Index.PatternSlots.refl, ``BodyHistory.Index.PatternSlots.trans,
     ``NamedDispatch.BinderPath.Present.resolve, ``NamedDispatch.BinderPath.Present.patternOnly,
     ``earlierPattern, ``EndpointValue.patternEntry, ``checkedEndpointBinders,
