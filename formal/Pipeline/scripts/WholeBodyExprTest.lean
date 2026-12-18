@@ -320,6 +320,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Registry.FormulaOverlap.absent, ``skippedWritesOfFrame, ``booleanFallbackOfFrame,
     ``booleanFallbackOfTypeFrame,
     ``Registry.SignatureSupport.resolved,
+    ``Registry.SignatureSupport.source, ``Registry.SignatureSupport.header, ``Registry.SignatureSupport.fnItems,
+    ``Registry.SignatureSupport.direct,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

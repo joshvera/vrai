@@ -934,6 +934,63 @@ theorem SignatureSupport.registries (sig : SignatureSupport k st) (idx : Indexed
   exact ⟨fun name xs hit j i mem => good j i (idx.1 name xs hit j i mem),
     fun j i mem => good j i (idx.2.1 j i mem)⟩
 
+/-- The source inventory includes free functions, derived methods
+and impl methods. Only their parameter and result types are needed
+to check signatures, even for a formula-shaped impl method. -/
+theorem SignatureSupport.source (sig : SignatureSupport k st) (mem : f ∈ sourceFns st u) :
+    Good (k.home u) f.params ∧ Good (k.home u) f.ret := by
+  obtain ⟨x,item,fn⟩ := List.mem_flatMap.mp mem
+  have input := sig u x item
+  cases x <;> simp only [functions,List.mem_singleton,List.not_mem_nil] at fn
+  case fn =>
+    subst f
+    have h := Good.Item_fn input
+    exact ⟨h.1,h.2.1⟩
+  case struct =>
+    have h := Good.derived (Good.Item_struct input) f fn
+    exact ⟨h.1,h.2.1⟩
+  case impl i =>
+    have h : Signatures (k.home u) i := input
+    exact h.2 f fn
+
+/-- A direct header can also supply an executable formula body.
+Membership in the source inventory alone would not suffice. -/
+theorem SignatureSupport.header (sig : SignatureSupport k st)
+    (bodies : RegisteredBodySupport k st) (listed : Listed st u f) :
+    Good (k.home u) f := by
+  have parts := sig.source ((fromFile st u).subset listed)
+  exact ⟨parts.1,parts.2,fun _ => bodies u f listed⟩
+
+/-- The declaration loop reads headers before the complete callable
+table exists. The source, names and generic structs already agree. -/
+theorem SignatureSupport.fnItems {hs : List Header}
+    (sig : SignatureSupport k st) (bodies : RegisteredBodySupport k st)
+    (env : Pass.Env s st) (run : Check.fnItems.run s = .ok (hs,t)) :
+    t = s ∧ Good (k.home s.cur) hs := by
+  rw [Pass.itemsRun] at run
+  cases run
+  refine ⟨rfl,?_⟩
+  intro h mem
+  have listed : Listed st s.cur h.2.2 := by
+    rw [Listed,env.itemsEq]
+    exact List.mem_map_of_mem (f := fun x : Header => x.2.2) mem
+  exact ⟨fun _ _ => trivial,fun _ _ => trivial,sig.header bodies listed⟩
+
+/-- Project the header proof to the actual direct schedule. No
+formula-shaped pending method can enter via this projection. -/
+theorem SignatureSupport.direct (sig : SignatureSupport k st)
+    (bodies : RegisteredBodySupport k st) (p : Phases w) {v : Visit} (mem : v ∈ p.direct) :
+    Good (k.home (home v.job)) v.job.item := by
+  have jobs := Pass.direct p.calls
+  have env := jobs.effect.toEffect.env.trans (Pass.logs p).1.env
+  have pos := List.mem_map_of_mem (f := Visit.job) mem
+  rw [jobs.jobs,← env.slotsEq] at pos
+  obtain ⟨_,slot,job⟩ := List.mem_map.mp pos
+  obtain ⟨u,_,found⟩ := List.mem_flatMap.mp slot
+  obtain ⟨h,listed,rfl⟩ := List.mem_map.mp found
+  rw [← job]
+  exact sig.header bodies (List.mem_map_of_mem (f := fun x : Header => x.2.2) listed)
+
 theorem SignatureSupport.method (sig : SignatureSupport k st) (src : Origin st u f) :
     Good (k.home u) f.params ∧ Good (k.home u) f.ret := by
   obtain ⟨i,⟨⟨_,item⟩,_⟩,mem⟩ := src

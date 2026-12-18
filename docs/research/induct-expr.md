@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 96
+# F0019 expression induction, #440 checkpoint 97
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,29 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 97, direct header signatures
+
+`Registry.SignatureSupport.source` projects parameter and result
+support from the source inventory for free functions, derived
+methods and impl methods. For `header`, membership in the direct
+header list also supplies the body through `RegisteredBodySupport`.
+The omitted impl case still only gets its signature.
+
+`SignatureSupport.fnItems` uses the checker's actual header read
+and `Pass.Env`. It applies before the callable table is complete.
+`SignatureSupport.direct` recovers support on each scheduled direct
+job by transporting the declared slots to the final environment.
+Neither result assumes declaration names alone identify the body.
+
+For induct-quant, the impl predicate `Registry.Signatures` has the
+shape of `RecordingFrame.SignatureSupport` at a single impl.
+`Registry.RegisteredBodySupport.table` supplies the callable table
+input to `RecordingFrame.registeredBodies` via the registry invariant.
+The ordinary type observation is `ordinaryType s u sp`, with the
+state argument last in `RecordingFrame.ordinarySlot u sp s`.
+The per-call preservation and construction of a committed interval
+are still needed for the full schedule. There are 21 open obligations.
 
 ### Checkpoint 96, resolved settings and imported givens
 
