@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 119
+# F0019 expression induction, #440 checkpoint 121
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -241,19 +241,15 @@ The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
 
-### Quantifier integration through `cbf9ed23`
+### Quantifier integration through `14a2d6e6`
 
-`BodyQuantParent.visitScope` compiles here after `08b74023`, including
-temporary slots, name bindings and match arms. The later statement
-classification at `cbf9ed23` also handles nested visits in
-`BodyQuantCases`. Two interfaces still differ at that revision.
-
-* `BodyQuantArithmetic.PairInputs` and the subtraction-chain control in
-  `WholeBodyQuantTest` need to quantify the side index of `PairPosition`
-  before the initial state.
-* `BodyQuantCases` supplies the old meet conclusion at `inputs.meet`.
-  The expression consumer takes `BodyUse`, the descent and the actual
-  destination equality and returns `MeetInputs` for that destination.
+`BodyQuantParent.visitScope` covers temporary slots, name bindings and
+match arms. The statement classification handles nested visits in
+`BodyQuantCases`. The arithmetic proof and its subtraction-chain control
+quantify the side of `PairPosition`, and the expression adapter now uses
+`BodyUse` and the actual recorded destination to produce `MeetInputs`.
+The focused quantifier gate passed all 38 output checks, including
+466 axiom reports, against this lane's expression definitions.
 
 ### ICR 12, checked fixed-width literals
 
@@ -267,6 +263,38 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 121, preliminary constant declarations
+
+`Ordinary.preliminaryConsts` establishes support for the declared
+type of every installed constant row. It follows successful imports,
+dependency calculation, sorting and insertion. `Ordinary.setupActive`
+now supplies both preliminary declaration walks.
+
+The shared table invariant at `a5348cb6` defers values to scheduled
+assignment checks. The expression registry retains its prior coverage
+of inline values, model assignments and imported givens at the source
+item. `Registry.EntryInputs.assignment` projects this fact for use at
+the scheduled visit. The skipped occurrence lies in an impl, so the
+one-occurrence argument gives each assignment item a disjoint span.
+The ordinary frame still takes the same three registry inputs.
+
+Intrinsic range checks, callable registration and constant definitions
+remain as inputs. There are 22 open obligations.
+
+### Checkpoint 120, preliminary type declarations
+
+`Ordinary.preliminaryTypes` proves the declaration walk for every
+passive policy. Generic structs and types retain their file unit.
+A local alias records its current unit, while an abstract type bound
+through a use clause records the importing unit. The import search
+preserves the checker state and returns a supported binding even
+when the matching given ends the search early.
+
+`Ordinary.setupActive` now supplies this walk directly. Preliminary
+constant declarations, intrinsic checks of range bounds, callable
+registration and constant definitions still need proofs in setup.
+There are 22 open obligations.
 
 ### Checkpoint 119, recording through the type pass
 
