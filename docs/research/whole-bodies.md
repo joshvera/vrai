@@ -481,10 +481,17 @@ comprehensions and quantifiers share the binder traversal. Its type
 probes retain range endpoint owners. An empty sequence stops the
 fold before the next binder, projection or filter.
 
+[stopAccounts](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStatementVisit.lean)
+isolates the first failed statement in a nested block at any recursion
+depth. The prefix determines the budget. A guard uses its expected
+type, while a pattern guard reads the scrutinee before testing the
+pattern. An ordinary binding, a draw and a bound action select
+different children. `ChildRest.missingRecord` proves that the only
+remaining recursive failures are missing records.
+
 `OpenVisit` keeps the failed leaf of each such path with its original
-diagnostic. The remaining leaves are missing records and the first
-failing statement of a nested block.
-At the selected root there is also a
+diagnostic. At a selected root, a failing statement can still
+require a recursive visit of its guard or operand. There is also a
 possible `DispatchGap` at the recorded path or method span. This case
 requires a conflict-free final lookup that disagrees with the checker's
 resolution write despite the surviving action signature.

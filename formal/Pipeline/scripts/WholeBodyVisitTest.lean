@@ -809,6 +809,27 @@ theorem quantifiedBody {c : BodyLimits.ScanCx} {d : Nat} {s : Span} {b : Block} 
   let .ok () := union 7 | throw <| IO.userError "union probe should fit one unit later"
   IO.println "Checked domain records, sequence cutoff, comprehension keys and quantified bodies"
 
+theorem secondGuardLimit {c : BodyLimits.ScanCx} {d : Nat} {x y tail : Expr} {s a b : Span}
+    (slow : immediate c y = false) :
+    ChildLimit (d+2) (.job c 3 (.block false
+      (.mk [.require x a,.require y b] tail s))) c y.sp .bodyFuel := by
+  refine ⟨_,_,.down (.statement (before := [.require x a]) (after := [])
+    (n := 2) .guard rfl rfl) (.down (.expected slow) .here),.value (.spent (Nat.zero_le _))⟩
+
+#eval show IO Unit from do
+  let x := Expr.mk (.bool true) ⟨3,7⟩
+  let y := Expr.mk (.bool false) ⟨10,15⟩
+  let run := fun n second => visit 5 { emptyContext with key := "nested" } n
+    (.block false (.mk [.require x ⟨1,7⟩,second] (.mk (.bool true) ⟨16,20⟩) ⟨0,21⟩))
+  let guard := Stmt.require y ⟨8,15⟩
+  let .error ⟨.limit .bodyFuel,0,"nested",⟨10,15⟩,_⟩ := run 3 guard
+    | throw <| IO.userError "the second guard should pay for the first statement"
+  let .ok () := run 4 guard | throw <| IO.userError "both guards and tail should fit at four"
+  let .error ⟨.missingRecord,0,"nested",⟨10,15⟩,_⟩ :=
+      run 4 (.requireLet (.mk .wild ⟨8,9⟩) y ⟨8,15⟩)
+    | throw <| IO.userError "absent scrutinee type should remain a missing record"
+  IO.println "Checked nested statement prefix fuel and missing guard records"
+
 /-- A later predicate occurrence still supplies a real refusal at its
 own tail, without requiring successful scans of earlier occurrences. -/
 theorem predicateTry {st : Check.St} {rs : BodyLimits.RequestRoots st}
@@ -938,6 +959,11 @@ end Bindings
     ``Requirements.projectAccounts, ``Requirements.mapAccounts, ``Requirements.quantAccounts,
     ``Requirements.planAccounts, ``Requirements.valueAccounts, ``Requirements.passed,
     ``emptySetOfLimit, ``fieldConflict, ``quantifiedBody,
+    ``Stops.failed, ``Requirements.patternAccounts, ``Requirements.guardAccounts,
+    ``Requirements.picksAccounts, ``Requirements.inputAccounts, ``Requirements.assignAccounts,
+    ``Requirements.operandPlan, ``Requirements.OperandPlan.accounts,
+    ``Requirements.StatementPlan.passed, ``Requirements.stopAccounts,
+    ``Frontier.missingRecord, ``ChildRest.missingRecord, ``secondGuardLimit,
     ``ControlRest.missingRecord, ``controlFailure, ``secondArmLimit,
     ``GuardRest.follow, ``nestedCallLimit,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]

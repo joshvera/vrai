@@ -133,35 +133,6 @@ theorem RootAt.tail (member : RootAt rs i step r) (selected : roots st = .ok rs)
   rw [rootRun body] at pass
   exact suffixTail pass
 
-/-- A statement that stops every continuation cannot have passed even
-when all actual tails run out of fuel. Use a fresh diagnostic span. -/
-theorem Stops.notCleared (hc : Check.checkModel g m true = .ok c.st)
-    (stop : Stops (d+2) c n step x p) : ¬ Cleared (d+2) c n step [x] := by
-  intro pass
-  let s : Span := ⟨p.span.lo+1,p.span.lo+1⟩
-  let y : Expr := .mk (.bool true) s
-  have fail := stop [] y
-  change suffix (d+2) c n step ([x] ++ []) y = .error p at fail
-  rw [pass,BodyLimits.Failure.empty] at fail
-  generalize n - _ - 1 = k at fail
-  have literal {j k} (bad : visit (j+1) c k (.value y) = .error p) : False := by
-    rcases valueFailure hc bad with ⟨loc,_⟩ | rest
-    · have eq : p.span.lo = p.span.lo+1 := congrArg Span.lo loc.site
-      omega
-    exact rest.more _ .boolean
-  cases step with
-  | false => exact literal (j := d+1) fail
-  | true =>
-    cases k with
-    | zero =>
-      obtain ⟨_,bad⟩ := BodyLimits.Failure.actionZero (c := c) (d := d+1) (e := y)
-      have eq : p.span.lo = p.span.lo+1 :=
-        congrArg (fun a => a.span.lo) (Except.error.inj (fail.symm.trans bad))
-      omega
-    | succ k =>
-      rw [ite_eq_left rfl,BodyLimits.Failure.direct (e := y) rfl] at fail
-      exact literal fail
-
 theorem ValueRest.nonliteral {a : Cx} (more : ValueRest a n e) :
     ∀ i sp, e ≠ .mk (.int i) sp := by
   rintro i sp rfl
@@ -526,34 +497,6 @@ theorem OperandLimit.stops {ann sp ys tail} (ok : Eligible c step q e)
   exact why.rejects run
 
 end Operands
-
-private theorem Stops.failed {x : Stmt} {op : BodyLimits.Result}
-    (hc : Check.checkModel g m true = .ok c.st)
-    (stop : Stops (d+2) c n step x p)
-    (run : ∀ ys tail, suffix (d+2) c n step (x :: ys) tail =
-      (op >>= fun _ => suffix (d+2) c (n - stmtCost step x) step ys tail)) :
-    op = .error p := by
-  cases h : op with
-  | ok =>
-    apply False.elim
-    apply stop.notCleared hc
-    intro ys tail
-    rw [List.singleton_append,run,h]
-    rfl
-  | error q =>
-    have out := stop [] (.mk (.bool true) default)
-    rw [run,h] at out
-    exact out
-
-theorem Stops.guard (hc : Check.checkModel g m true = .ok c.st)
-    (stop : Stops (d+2) c n step (.require e s) p) :
-    expected (d+2) c (n-1) e = .error p :=
-  stop.failed hc fun _ _ => BodyLimits.Failure.guardRun
-
-theorem Stops.matchGuard (hc : Check.checkModel g m true = .ok c.st)
-    (stop : Stops (d+2) c n step (.requireLet pat e s) p) :
-    tested (d+2) c (n-1) pat e = .error p :=
-  stop.failed hc fun _ _ => BodyLimits.Failure.matchRun
 
 inductive GuardLimit (a : Cx) (fuel : Nat) : Stmt → Span → BodyLimits.Tag → Prop where
   | expected {x : Expr} (why : ExpectedLimit a x (fuel-1) t) :
