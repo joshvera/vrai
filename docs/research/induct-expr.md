@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 241
+# F0019 expression induction, #440 checkpoint 242
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,23 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 242, dispatch a resolved field
+
+`VisitPath.fieldBase` reads the unhinted receiver from the enclosing
+field's committed slot before choosing the stored or derived branch.
+`ScanTrace.resolvedField` rules out an inherited resolution on a
+stored field. For a function it recovers both scans at the same
+budget in the original expression context.
+
+The sketch uses `BodyUse.getterTerm` with the committed signature
+from checkpoint 241 and the statement family's `Fields.derivedTerm`.
+The remaining `derivedField` goal needs the receiver term and
+`inlineFn` applied to that exact term. The stored-field visit consumes
+a different amount of fuel and requires an absent resolution, so it
+cannot serve as the getter's receiver visit.
+
+There are 15 open obligations.
 
 ### Checkpoint 241, committed getter signature and key
 
