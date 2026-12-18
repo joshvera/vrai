@@ -111,6 +111,32 @@ theorem stepFlatHead {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
   exact (ProbeAt.stepReaches (sc := a) (by rw [probe]; exact path) known direct
     (scannedReplay plan) (by rw [probe]; exact hit)).passes plan
 
+/-- The induction starts at the original checked pattern. Replay
+covers that whole pattern even when dispatch selected a nested leaf. -/
+theorem ArmLeaf.stepSource {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
+    {rs : BodyLimits.RequestRoots st} {z : St} {n loc}
+    (leaf : ArmLeaf xs (.mk p body loc))
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e xs) pos) z (n+2) Γ c alg out) :
+    ∃ v u orig a pat m y, (Check.exprAt d e none).run b = .ok (v,u) ∧
+      ArmLeaf [.mk orig body loc] (.mk p body loc) ∧
+      PatternPath rs d a orig v.ty ∧
+      (Check.patternAt d orig v.ty none).run a = .ok (pat,m) ∧
+      (Check.stepBranchAt d body rs.state).run m = .ok ((),y) ∧
+      BodyLimits.replayPattern (ValueScan.scanCx c) checkDepth v.ty orig = none := by
+  obtain ⟨v,u,expr,runs⟩ := stepMatch selected here
+  obtain ⟨pre,orig,rest,q,a,pat,m,y,split,child,prior,enter,run,branch⟩ :=
+    (leaf.origin runs).sourceRun
+  subst xs
+  refine ⟨v,u,orig,a,pat,m,y,expr,child,.step here.site expr prior enter,run,branch,?_⟩
+  obtain ⟨sc,same,_,plan⟩ := stepMatchScan selected here.site (stepScrutineeRead selected here expr)
+  have clear := scannedReplay plan
+  unfold BodyLimits.replaySite at clear
+  rw [← same]
+  exact List.findSome?_eq_none_iff.mp clear (.mk orig body loc)
+    (List.mem_append_right pre (.head _))
+
 /-- The original pattern produced the checker state for this child.
 Expansion retains the exact source index and checked expectation. -/
 structure ArmSource (st : St) (d : Nat) (b : St) (e : SExpr) (xs : Arms)

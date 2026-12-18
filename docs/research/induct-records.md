@@ -3482,6 +3482,13 @@ an action head. After expansion the original pattern supplies the
 state passed to the body. The later path control now recovers the
 whole alternative check alongside the replayed path role.
 
+## Checkpoint 354
+
+`ArmLeaf.stepSource` supplies the original `PatternPath`, full replay
+and exact checker result for a selected action. An ordered queue control
+recovers these inputs after arbitrary earlier tests. It takes the layout
+only as the index of its queue, without a separate lookup premise.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

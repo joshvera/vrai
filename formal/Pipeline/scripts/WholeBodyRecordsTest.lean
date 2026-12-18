@@ -3343,6 +3343,29 @@ example {c : Cx} {k i : Nat} {t u : Check.Ty} {s : Span}
   rw [hit] at agrees
   rcases roleRecording agrees with seen | ⟨seen,_⟩ <;> rw [recorded] at seen <;> cases seen
 
+-- The queue can already have expanded a disjunction. Pattern induction
+-- still starts at the checked source and its actual result state.
+example {Φ : TypedTLA.FnTyEnv} {F : TypedTLA.TyEnv → Type} {σ : TypedTLA.Ty}
+    {alg : Alg Φ F} {out : Out Φ F} {st b u z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {e body : SExpr} {p : _root_.Surface.Pattern} {pos sp : Span} {xs rest : Arms}
+    {n k d Γ c} {v : Check.V}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e xs) sp) z (n+2) Γ c alg out)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (path : QueueAt c v.ty (fun _ => varAt (Φ := Φ) c.matchVar σ)
+      n xs (k+1) (.mk p body pos :: rest)) :
+    ∃ orig a pat m y, ArmLeaf [.mk orig body pos] (.mk p body pos) ∧
+      PatternPath rs d a orig v.ty ∧
+      (Check.patternAt d orig v.ty none).run a = .ok (pat,m) ∧
+      (Check.stepBranchAt d body rs.state).run m = .ok ((),y) ∧
+      BodyLimits.replayPattern (ValueScan.scanCx c) checkDepth v.ty orig = none := by
+  obtain ⟨_,_,orig,a,pat,m,y,check,source⟩ :=
+    (path.leaf _ (.head _)).stepSource selected here
+  rw [expr] at check
+  cases check
+  exact ⟨orig,a,pat,m,y,source⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4986,6 +5009,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``scannedEntry, ``Visit.replayLeaf,
     ``stepReplayLeaf,
     ``Origin.sourceRun,
+    ``ArmLeaf.stepSource,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,
     ``ValueEntry.matchScan, ``stepMatchScan,
