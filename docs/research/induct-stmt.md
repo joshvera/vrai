@@ -737,8 +737,17 @@ children in declaration order. `Braces.update` uses the translated base to
 select a row. A variable stays in the caller environment. A computed
 base is bound once, and its row uses the extended environment. The gate
 checks the binding strategy, an override and an inherited field in both
-cases. The base translation, general field children and variant injection
-remain open.
+cases.
+
+[`Braces.sites`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtSpread.lean)
+uses `ValuePath.spreadSurvives` for value lets. Action lets use
+`ValueSlot.spread` and the committed statement interval. The two
+recording wrappers preserve the nominal owner. `rhsSpread` inverts
+the checker through the last written entry, rules out a variant,
+and recovers the base's actual input, layout and smaller value scan.
+Computed rows retain the source scope under a fresh temporary. The
+remaining inputs are the recursive base translation at that scan and
+the selected field row. Direct variant injection remains open.
 
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays

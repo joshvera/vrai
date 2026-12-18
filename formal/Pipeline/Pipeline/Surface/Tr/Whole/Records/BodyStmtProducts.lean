@@ -147,7 +147,9 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
   match e.k with
   | .path p => Paths.ConstantChild c Γ mark (n-2) p e.sp σ
   | .genericPath _ _ (some _) => True
-  | .struct p args gs base => Braces.Inputs Γ { c with met := mark } n p args gs base e.sp σ
+  | .struct p args gs none => Braces.Inputs Γ { c with met := mark } n p args gs e.sp σ
+  | .struct p args gs (some x) =>
+    Braces.SpreadInputs Γ { c with met := mark } (n-2) (d-4) b p args gs x e.sp w σ
   | .tuple xs => TupleChildren c Γ mark (d-3) b xs (tupleWants xs w) (n-1)
   | .set (x::xs) => ListChildren c Γ mark (d-4) b (x::xs) (BodyExpr.setWant w) (n-1)
   | .seq (x::xs) => ListChildren c Γ mark (d-4) b (x::xs) (BodyExpr.seqWant w) (n-1)
@@ -186,6 +188,7 @@ theorem rhsRaw (tags : MatchRhs.Tags.Valid c.st) (space : EntrySpace c)
     (seen : Scanned 1000 (scanCx c) n (.value e)) (layout : lay st layDepth v.ty = some σ)
     (read : BodyExpr.NumericRead c e.sp σ)
     (tables : RhsTables c b z) (indices : RhsIndices b w) (slots : RhsSlots c b z e)
+    (sites : Braces.Sites c d b e w z)
     (work : RhsRaw (n - charge c e.sp) Γ c mark d b e w σ) :
     ∃ t, tr (n - charge c e.sp) .empty Γ { c with met := mark } e = .ok ⟨σ,t⟩ := by
   obtain ⟨k,sp⟩ := e
@@ -199,10 +202,14 @@ theorem rhsRaw (tags : MatchRhs.Tags.Valid c.st) (space : EntrySpace c)
     change k = .genericPath p ts (some name) at h
     subst k
     exact Paths.generic skip run frame tables seen layout
-  · rename_i p args gs base h
-    change k = .struct p args gs base at h
+  · rename_i p args gs h
+    change k = .struct p args gs none at h
     subst k
     exact Braces.rhsStruct skip tables.visible seen read work
+  · rename_i p args gs x h
+    change k = .struct p args gs (some x) at h
+    subst k
+    exact Braces.rhsSpread fresh skip run frame tables sites seen layout work
   · rename_i xs h
     change k = .tuple xs at h
     subst k

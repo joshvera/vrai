@@ -1710,6 +1710,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.MatchRhs.Tags.Safe.declareTypes, ``BodyStmt.MatchRhs.Tags.Safe.run, ``BodyStmt.MatchRhs.Tags.checked,
   ``BodyStmt.Braces.room, ``BodyStmt.Braces.shape, ``BodyStmt.Braces.writtenExplicit, ``BodyStmt.Braces.rhsStruct,
   ``BodyStmt.Braces.update,
+  ``BodyStmt.Braces.sites, ``BodyStmt.Braces.nominalRead, ``BodyStmt.Braces.baseTerm, ``BodyStmt.Braces.rhsSpread,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

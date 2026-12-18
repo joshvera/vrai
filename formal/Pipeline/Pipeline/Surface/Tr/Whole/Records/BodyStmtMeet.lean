@@ -104,6 +104,12 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
   have tables := here.rhsTables selected start run
   have indices := here.rhsIndices selected start
   have slots := here.rhsSlots selected start run
+  have sites : Braces.Sites c d z e w u := by
+    cases j with
+    | zero =>
+      have pos := (BodyLimits.Failure.valueSite (d := 999) seen).2
+      omega
+    | succ => exact Braces.sites here selected start run slot
   have read := rhsNumericRead run frame slot layout
   unfold RhsWork at work
   cases want : c.wantAtRec c.unit e.sp with
@@ -116,7 +122,7 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
         ↓reduceIte,Nat.sub_zero] using rhsEmpty (m := c.met) empty (.inl want) run frame slot seen layout
     have paid : n - BodyLimits.Failure.charge c e.sp = n := by simp [BodyLimits.Failure.charge,want]
     have raw := rhsRaw (mark := c.met) tags space here.matchScope fresh bounds (.inl want)
-      run frame seen layout read tables indices slots (by rw [paid]; exact work leaf empty)
+      run frame seen layout read tables indices slots sites (by rw [paid]; exact work leaf empty)
     rw [paid] at raw
     exact raw
   | some dst =>
@@ -139,7 +145,7 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
           rhsEmpty (m := some (c.unit,e.sp.lo,e.sp.hi)) empty (.inr rfl) run frame slot seen layout
       have paid : n - BodyLimits.Failure.charge c e.sp = n-1 := by simp [BodyLimits.Failure.charge,want]
       have raw := rhsRaw tags space here.matchScope fresh bounds (.inr rfl)
-        run frame seen layout read tables indices slots (by rw [paid]; exact work target leaf empty)
+        run frame seen layout read tables indices slots sites (by rw [paid]; exact work target leaf empty)
       rw [paid] at raw
       exact raw
     obtain ⟨k,sp⟩ := e

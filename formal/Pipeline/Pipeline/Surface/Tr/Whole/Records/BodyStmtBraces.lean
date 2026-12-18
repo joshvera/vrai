@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtMatch
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtSpread
 
 /-! F0019, #440. A brace initializer spends an expression step and
 a field-list step, including when the field list is empty. -/
@@ -129,28 +129,109 @@ theorem update {x : SExpr}
         exact (h ⟨v,eq⟩).elim
       · rfl
 
+open _root_.Surface.Check (St V)
+open BodyRecords (CheckedSpread)
+
+variable {st b z : St} {v : V} {w : Option Check.Ty} {d : Nat} {x : SExpr}
+
+/-- Both rows start from the original checker scope. The base expression
+itself runs later, after all the written entries. -/
+def SpreadInputs (Γ : TyEnv) (c : Cx) (k d : Nat) (b : St) (p : _root_.Surface.Path)
+    (args : List _root_.Surface.TypeExpr) (gs : Entries) (x : SExpr) (s : Span) (w : Option Check.Ty)
+    (σ : Ty) : Prop :=
+  ∀ {m id name fs ts}, CheckedSpread d b p args gs s w m x id →
+    c.st.types[id]? = some ⟨name,.struct fs⟩ → σ = Front.tupTy ts →
+    fs.mapM (c.lay ·.ty) = .ok ts →
+    BaseChild Γ c k d m x id ∧
+    ∀ a, trAt (k+1) .empty Γ c (Front.tupTy ts) x = .ok a →
+      ((∃ v, a.e = .var v) → BodyExpr.Frame c.st b Γ c → Written Γ c (k+1) fs ts gs (some a)) ∧
+      ((∀ v, a.e ≠ .var v) →
+        BodyExpr.Frame c.st b (Γ.extend (c.temp "base") (Front.tupTy ts)) c.deeper →
+        ∀ bv, varAt (c.temp "base") (Front.tupTy ts) = .ok bv →
+        Written (Γ.extend (c.temp "base") (Front.tupTy ts)) c.deeper (k+1) fs ts gs (some bv))
+
+theorem rhsSpread {mark}
+    (fresh : c.met = none)
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (run : (Check.exprAt d (.mk (.struct p args gs (some x)) s) w).run b = .ok (v,z))
+    (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b z)
+    (sites : Sites c d b (.mk (.struct p args gs (some x)) s) w z)
+    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.struct p args gs (some x)) s)))
+    (layout : lay st layDepth v.ty = some σ)
+    (work : SpreadInputs Γ { c with met := mark } (n-charge c s-2) (d-4) b p args gs x s w σ) :
+    ∃ a, tr (n-charge c s) .empty Γ { c with met := mark }
+      (.mk (.struct p args gs (some x)) s) = .ok ⟨σ,a⟩ := by
+  let cx := { c with met := mark }
+  let k := n-charge c s-2
+  have paid := room seen
+  have cost : n-charge c s = k+2 := by unfold k; omega
+  obtain ⟨caller,_,q,scanner,budget,ok⟩ := operandScan mark fresh frame seen
+  obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+  have check := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at check; contradiction
+  | succ i =>
+    rw [Check.exprBodyAt.eq_def] at check
+    dsimp only [_root_.Surface.Expr.k] at check
+    cases i with
+    | zero => rw [Check.structExprAt] at check; contradiction
+    | succ i =>
+      cases (BodyRecords.structChecks check).1 with
+      | @record a id fs m _ _ start decl rows finish =>
+        cases finish with
+        | @update _ y _ child =>
+          have body := trace.body
+          have last : CheckedSpread i b p args gs s w m x id :=
+            .atEnd body rfl start decl rows child
+          have baseSlot := sites.spread rfl rfl last child
+          have read := nominalRead trace frame.recording sites.parent rfl
+          have found : cx.checkTy s = .ok (.def_ id) := by
+            change c.tyAtRec c.unit s = _ at read
+            change c.checkTy s = _
+            rw [Cx.checkTy,read]; rfl
+          have tail := rows.tables.trans (((BodyHistory.Pass.step i).exprAt _ _).tables child)
+          obtain ⟨visible,name,kept⟩ := Fields.retained (tables.body run body) tail decl
+          have intrinsic : lay c.st layDepth (.def_ id) = some σ := by
+            rw [frame.finalState]
+            exact trace.intrinsicLayout.trans layout
+          obtain ⟨ts,rfl,mapped⟩ := BodyExpr.recordTuple (c := c) visible kept intrinsic
+          have mappedTy : cx.lay (.def_ id) = .ok (Front.tupTy ts) := by
+            change c.lay _ = _
+            rw [Cx.lay,intrinsic]; rfl
+          obtain ⟨base,fields⟩ := work last kept rfl mapped
+          have checked := caller.transport (BodyExpr.recordPreserves body ⟨y,child⟩)
+          have passed : BodyLimits.Failure.expected 999 q (BodyLayout.valueBudget q n s) x = .ok () :=
+            BodyLayout.RecordVisit.Edge.passes .spread ok
+          rw [budget,cost] at passed
+          obtain ⟨t,term⟩ := baseTerm (k := k) checked child baseSlot scanner passed intrinsic base
+          obtain ⟨plain,bound⟩ := fields t term
+          rw [cost]
+          refine update (c := cx) skip found mappedTy kept mapped ⟨t,term,?_,?_⟩
+          · exact fun var => plain var caller
+          · have marked : Sites cx (i+4) b (.mk (.struct p args gs (some x)) s) w z :=
+              ⟨sites.active,sites.fresh,sites.parent,sites.spread⟩
+            exact fun other => bound other (marked.extend caller)
+
 /-- Only the selected nominal row is requested. Variant injection and
 spread evaluation are separate from direct record construction. -/
 def Inputs (Γ : TyEnv) (c : Cx) (n : Nat) (p : _root_.Surface.Path)
-    (args : List _root_.Surface.TypeExpr) (gs : Entries) (base : Option SExpr)
+    (args : List _root_.Surface.TypeExpr) (gs : Entries)
     (s : Span) (σ : Ty) : Prop :=
   ∀ {k id name}, n = k+2 → c.checkTy s = .ok (.def_ id) → c.lay (.def_ id) = .ok σ →
     (∀ {fs ts}, c.st.types[id]? = some ⟨name,.struct fs⟩ → σ = Front.tupTy ts →
       fs.mapM (c.lay ·.ty) = .ok ts →
-      match base with
-      | none => fs ≠ [] → Written Γ c (k+1) fs ts gs none
-      | some x => Spread Γ c k fs ts gs x) ∧
+      fs ≠ [] → Written Γ c (k+1) fs ts gs none) ∧
     (∀ {cs}, c.st.types[id]? = some ⟨name,.variant cs⟩ →
-      ∃ a, tr n .empty Γ c (.mk (.struct p args gs base) s) = .ok ⟨σ,a⟩)
+      ∃ a, tr n .empty Γ c (.mk (.struct p args gs none) s) = .ok ⟨σ,a⟩)
 
 theorem rhsStruct {mark}
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (visible : c.st.opaqueTys = [])
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.struct p args gs base) s)))
+    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.struct p args gs none) s)))
     (read : BodyExpr.NumericRead c s σ)
-    (work : Inputs Γ { c with met := mark } (n-charge c s) p args gs base s σ) :
+    (work : Inputs Γ { c with met := mark } (n-charge c s) p args gs s σ) :
     ∃ a, tr (n-charge c s) .empty Γ { c with met := mark }
-      (.mk (.struct p args gs base) s) = .ok ⟨σ,a⟩ := by
+      (.mk (.struct p args gs none) s) = .ok ⟨σ,a⟩ := by
   have paid := room seen
   obtain ⟨id,name,hit,layout,kind⟩ := shape visible seen read
   let k := n-charge c s-2
@@ -158,16 +239,11 @@ theorem rhsStruct {mark}
   specialize work (id := id) (name := name) cost hit layout
   rcases kind with ⟨fs,ts,decl,rfl,mapped⟩ | ⟨cs,decl⟩
   · have child := work.1 decl rfl mapped
-    cases base with
-    | some =>
-      rw [cost]
-      exact update (c := { c with met := mark }) (id := id) skip hit layout decl mapped child
-    | none =>
-      rw [cost]
-      apply construct (c := { c with met := mark }) (id := id) skip hit layout decl mapped
-      cases fs with
-      | nil => cases mapped; exact writtenEmpty
-      | cons => exact child (by simp)
+    rw [cost]
+    apply construct (c := { c with met := mark }) (id := id) skip hit layout decl mapped
+    cases fs with
+    | nil => cases mapped; exact writtenEmpty
+    | cons => exact child (by simp)
   · exact work.2 decl
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Braces

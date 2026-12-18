@@ -397,7 +397,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked nested Result allocation, payload substitution and cached reuse' "$log"
     grep -Fxq 'Checked empty struct field-list fuel at one and two steps' "$log"
     grep -Fxq 'Checked variable and computed struct spreads with inherited and overridden fields' "$log"
-    grep -Fxq 'Verified 233 checked body soundness axiom reports' "$log"
+    grep -Fxq 'Verified 237 checked body soundness axiom reports' "$log"
     lake env lean -j1 scripts/Whole2Test.lean | tee "$log"
     grep -Fxq 'Verified 21 batch axiom reports' "$log"
     grep -Fxq 'Checked two imported specs and mixed initializers' "$log"
