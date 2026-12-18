@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 249
+# F0019 expression induction, #440 checkpoint 250
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 250, marked nullary constructors
+
+`ctorAtPath` uses the recorded declaration, index and payload
+for any conversion marker. The plain `ctorTerm` and the marked
+`BodyUse.markedCtor` share this proof. The latter pays for the
+conversion before the lookup.
+
+`BodyUse.markedPaths` handles both simple paths and generic members.
+It uses the local path rule, excludes model atoms and applies the
+constructor rule. Of these path forms, only a constant can reach
+the remaining obligation. The proof passes on its name write and
+subsequent type lookup. There are 15 open obligations.
 
 ### Checkpoint 249, marked local paths
 

@@ -330,4 +330,65 @@ theorem BodyUse.markedLocal
   rw [miss]
   simp only [Cx.receiverFor,eq,beq_self_eq_true,↓reduceIte,self]
   exact boundTerm bound
+
+/-- Re-enter a nullary constructor at the remaining path budget.
+Ordinary and generic members use the same payload lookup. -/
+theorem BodyUse.markedCtor {a u cs i}
+    (here : BodyUse rs d b (.mk kind s) w v z result out (n+1) Φ Γ c τ)
+    (trace : ScanTrace rs c) (want : c.wantAtRec c.unit s = some dst)
+    (scan : BodyLimits.Scanned j c (n+1) (.value (.mk kind s))) (form : PathForm p kind)
+    (decl : (Check.variantCtors v.ty).run a = .ok (cs,u))
+    (index : (kind = .path p ∧
+      (Check.resolveCtorAt (d-2) p w).run b = .ok (some (v.ty,i),a)) ∨ i < (cs.getD []).length)
+    (empty : (cs.getD [])[i]!.fields.isEmpty = true)
+    (write : (Check.noteRes p.span (.ctor v.ty i)).run u = .ok ((),z)) :
+    ∃ t, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk kind s) = .ok ⟨τ,t⟩ := by
+  have room := (form.paid scan).1
+  simp [BodyLimits.Failure.charge,want] at room
+  obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
+  have layout := (here.finish.layout st Front.layDepth).symm.trans here.layout
+  rw [← here.finalState] at layout
+  rw [form.marked want]
+  exact ctorAtPath _ here.selected form (pathRecorded here.selected here.finalState trace)
+    (ctorPayload here.selected here.finalState) here.finalState here.path here.finish.body
+    layout decl index empty write
+
+/-- Only a checked constant continues past its name resolution.
+Keep its actual type lookup separate from the non-path cases. -/
+theorem BodyUse.markedPaths
+    (here : BodyUse rs (d+1) b (.mk kind s) w v z result out (n+1) Φ Γ c τ)
+    (trace : ScanTrace rs c) (want : c.wantAtRec c.unit s = some dst)
+    (scan : BodyLimits.Scanned j c (n+1) (.value (.mk kind s)))
+    (rest : ((∀ p, ¬ PathForm p kind) ∨
+      ∃ p key a pos, kind = .path p ∧
+        (Check.noteRes p.span (.const key)).run b = .ok ((),a) ∧
+        (Check.constTyAt (d-1) key pos).run a = .ok (v.ty,z)) →
+      ∃ t, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk kind s) = .ok ⟨τ,t⟩) :
+    ∃ t, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk kind s) = .ok ⟨τ,t⟩ := by
+  by_cases path : ∃ p, PathForm p kind
+  · obtain ⟨p,form⟩ := path
+    have checked := here.finish.body
+    cases form with
+    | simple =>
+      cases d with
+      | zero =>
+        rw [Check.exprBodyAt.eq_def] at checked
+        simp only [_root_.Surface.Expr.k,Check.pathExprAt.eq_def] at checked
+        contradiction
+      | succ d =>
+        cases pathRun checked with
+        | local_ single visible _ =>
+          exact here.markedLocal trace want scan ⟨_,_,_,single,visible⟩
+        | const _ _ _ write look =>
+          exact rest (.inr ⟨p,_,_,_,rfl,write,look⟩)
+        | atom _ _ _ _ ctx _ =>
+          rw [here.path.noModelConst] at ctx
+          contradiction
+        | ctor pick decl empty write =>
+          exact here.markedCtor trace want scan .simple decl (.inl ⟨rfl,pick⟩) empty write
+    | member =>
+      obtain ⟨_,_,_,_,_,_,_,_,decl,hit,empty,write⟩ := genericRun checked
+      have bound := (List.findIdx?_eq_some_iff_findIdx_eq.mp hit).1
+      exact here.markedCtor trace want scan .member decl (.inr bound) empty write
+  exact rest (.inl (fun p form => path ⟨p,form⟩))
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
