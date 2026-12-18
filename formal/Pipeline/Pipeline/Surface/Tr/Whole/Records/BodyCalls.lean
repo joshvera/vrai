@@ -272,15 +272,13 @@ private theorem payloadChildren {fs : List Check.Field} :
   rintro ⟨⟨_,_⟩,_⟩ hit _
   exact Routes.bind (Routes.ask (.actual (.argument (List.of_mem_zip hit).1))) (fun _ => Routes.pure)
 
-theorem callChildren {sp} (enabled : Check.pathText p ≠ "enabled")
-    (steps : Check.pathText p ≠ "steps_to") :
-    Routes (NamedChild c p args) (call (source c) n s (.mk (.path p) sp) args) := by
+private theorem namedChildren
+    (safe : resolutionClash c p.span = false →
+      (Check.pathText p ≠ "enabled" ∧ Check.pathText p ≠ "steps_to") ∨
+      (∃ key, resolved c p.span = some (.fn key)) ∨
+      (∃ t i, resolved c p.span = some (.ctor t i))) :
+    Routes (NamedChild c p args) (named (source c) n s x args p) := by
   intro child need
-  unfold call at need
-  dsimp only [_root_.Surface.Expr.k] at need
-  rcases need with bad | ⟨_,same,need⟩
-  · contradiction
-  cases same
   unfold named at need
   rcases need with bad | ⟨r,hit,more⟩
   · exact False.elim ((lookupSource (r := none)).1 bad)
@@ -295,12 +293,46 @@ theorem callChildren {sp} (enabled : Check.pathText p ≠ "enabled")
   · split at more
     · exact payloadChildren more
     contradiction
+  have clean : resolutionClash c p.span = false := by
+    apply Bool.eq_false_iff.mpr
+    intro clash
+    unfold lookup resolve at hit
+    simp only [clash,↓reduceIte,source,Bind.bind,next,Pure.pure,done,fault] at hit
+    simp at hit
+  rename_i notFn notCtor
+  rcases safe clean with ⟨enabled,steps⟩ | ⟨_,fn⟩ | ⟨_,_,ctor⟩
+  case inr.inl => exact False.elim (notFn _ (read.symm.trans fn))
+  case inr.inr => exact False.elim (notCtor _ _ (read.symm.trans ctor))
   split at more <;> try contradiction
   · cases more
     exact .actual (.expected List.mem_cons_self)
   · rcases more with rfl | ⟨_,_,rfl⟩
     · exact .value List.mem_cons_self
     · exact .value (List.mem_cons_of_mem _ List.mem_cons_self)
+
+theorem callChildren {sp} (enabled : Check.pathText p ≠ "enabled")
+    (steps : Check.pathText p ≠ "steps_to") :
+    Routes (NamedChild c p args) (call (source c) n s (.mk (.path p) sp) args) := by
+  intro child need
+  unfold call at need
+  dsimp only [_root_.Surface.Expr.k] at need
+  rcases need with bad | ⟨_,same,need⟩
+  · contradiction
+  cases same
+  exact namedChildren (fun _ => .inl ⟨enabled,steps⟩) need
+
+theorem genericChildren {sp ts mem}
+    (safe : resolutionClash c p.span = false →
+      (∃ key, resolved c p.span = some (.fn key)) ∨
+      (∃ t i, resolved c p.span = some (.ctor t i))) :
+    Routes (NamedChild c p args) (call (source c) n s (.mk (.genericPath p ts (some mem)) sp) args) := by
+  intro child need
+  unfold call at need
+  dsimp only [_root_.Surface.Expr.k] at need
+  rcases need with bad | ⟨_,same,need⟩
+  · contradiction
+  cases same
+  exact namedChildren (fun clean => .inr (safe clean)) need
 
 /-- Range length asks for the two endpoints instead of the receiver.
 For other methods the receiver and all actuals remain in the caller. -/

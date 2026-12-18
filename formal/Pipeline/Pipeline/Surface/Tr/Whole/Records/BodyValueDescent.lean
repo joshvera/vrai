@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyArgumentSlots
+import Pipeline.Surface.Tr.Whole.Records.BodyGenericCall
 import Pipeline.Surface.Tr.Whole.Records.BodyTypedChain
 import Pipeline.Surface.Tr.Whole.Records.BodyMemberSlots
 import Pipeline.Surface.Tr.Whole.Records.BodySingleSlots
@@ -119,6 +119,20 @@ theorem lookup {kind sp} (ok : ValueRecording c (.mk kind sp))
 inductive Named : ExprKind → Prop where
   | ordinary {p : _root_.Surface.Path} (enabled : Check.pathText p ≠ "enabled")
       (steps : Check.pathText p ≠ "steps_to") : Named (.call (.mk (.path p) sp) args)
+  | specialized {p : _root_.Surface.Path} : Named (.call (.mk (.genericPath p ts (some mem)) sp) args)
+
+theorem Named.children {kind sp k child} (named : Named kind)
+    (ok : ValueRecording c (.mk kind sp))
+    (edge : ChildEdge i (.job c n (.value (.mk kind sp))) k child) :
+    ∃ p args, i = k+1 ∧ Requirements.NamedChild c p args child ∧
+      ∀ {name x}, Arg.mk name x ∈ args → ValueRecording c x := by
+  cases named with
+  | ordinary enabled steps =>
+    obtain ⟨lt,need⟩ := Arguments.edgeOf enabled steps edge
+    exact ⟨_,_,lt,need,fun hit => Arguments.namedArgument ok enabled steps hit⟩
+  | specialized =>
+    obtain ⟨lt,need⟩ := Specialized.edgeOf ok edge
+    exact ⟨_,_,lt,need,fun hit => Specialized.argument ok hit⟩
 
 /-- Keep the actual unresolved suffix, including the child's exact
 context. The local case has no unresolved path, collection or match.
@@ -256,16 +270,13 @@ theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok 
           exact next (Nat.lt_succ_self _) (Arguments.methodArgument ok arg) tail
         | body _ target => exact .callee (Nat.lt_of_succ_le le) target rest
       by_cases named : Named kind
-      · cases named with
-        | ordinary enabled steps =>
-          obtain ⟨rfl,step⟩ := Arguments.edgeOf enabled steps edge
-          cases step with
-          | actual hit =>
-            obtain ⟨_,_,_,arg,tail⟩ := hit.value rest gap
-            exact next (Nat.lt_succ_self _) (Arguments.namedArgument ok enabled steps arg) tail
-          | value arg =>
-            exact next (Nat.lt_succ_self _) (Arguments.namedArgument ok enabled steps arg) rest
-          | body _ target => exact .callee (Nat.lt_of_succ_le le) target rest
+      · obtain ⟨_,_,rfl,step,recorded⟩ := named.children ok edge
+        cases step with
+        | actual hit =>
+          obtain ⟨_,_,_,arg,tail⟩ := hit.value rest gap
+          exact next (Nat.lt_succ_self _) (recorded arg) tail
+        | value arg => exact next (Nat.lt_succ_self _) (recorded arg) rest
+        | body _ target => exact .callee (Nat.lt_of_succ_le le) target rest
       exact .child le ok (fun x xs eq => branch ⟨x,xs,eq⟩) form
         (fun l r eq => member ⟨l,r,eq⟩) (fun a eq => literal ⟨a,eq⟩) conditional
         (fun x f eq => field ⟨x,f,eq⟩) (fun x f args eq => method ⟨x,f,args,eq⟩) named edge rest
