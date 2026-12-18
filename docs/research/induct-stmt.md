@@ -1497,11 +1497,14 @@ constant returns true with an empty stack and fails on the active stack.
 
 `Paths.constantVisit` uses the actual scanner visit and the paid
 definition translation. `destinationMore` lifts the latter when a
-matching conversion marker leaves extra fuel. The definition translation
-itself remains a child obligation.
+matching conversion marker leaves extra fuel. At selected lets, `subjectTerm`
+discharges the constant path under the exact inherited or installed
+marker. `SubjectWork` asks only for the definition translation in the
+value unit on the extended stack.
 
-`MatchRhs.Inputs` still needs scrutinees outside `SubjectLeaf` at selected
-lets, all scrutinees for nested field matches, the scoped body terms at
+`MatchRhs.Inputs` still needs the definition child and other nonleaf,
+nonpath subjects at selected lets, all nested field scrutinees, and
+the scoped body terms at
 reached ordered heads and the selected flat bodies under their payload
 bindings.
 

@@ -215,6 +215,10 @@ private theorem leafValue {k : ExprKind} {m : Option (Nat × Nat × Nat)}
       rcases bypass with eq | ⟨_,eq,off⟩ <;>
         simp only [tr, *, bvAt,Bool.false_eq_true,↓reduceIte] <;> exact ⟨_,rfl⟩
 
+/-- Without a conversion the operand keeps its caller's marker. -/
+def valueMarker (c : Cx) (s : Span) (m : Option (Nat × Nat × Nat)) :=
+  if (c.wantAtRec c.unit s).isSome then some (c.unit,s.lo,s.hi) else m
+
 /-- A scanner child can inherit an enclosing conversion marker. It
 suppresses a second conversion only at the very same address. -/
 theorem visitedValue {q : BodyLimits.ScanCx} {depth : Nat} {m : Option (Nat × Nat × Nat)}
@@ -223,6 +227,7 @@ theorem visitedValue {q : BodyLimits.ScanCx} {depth : Nat} {m : Option (Nat × N
     (frame : BodyExpr.Frame st z Γ c) (slot : TypeWrite.Survives c u e.sp)
     (target : ∀ dst, c.wantAtRec c.unit e.sp = some dst → lay c.st layDepth dst = some σ)
     (raw : ∀ {j mark}, n - charge c e.sp ≤ j →
+      mark = valueMarker c e.sp m →
       (c.wantAtRec c.unit e.sp = none ∨ mark = some (c.unit,e.sp.lo,e.sp.hi)) →
       ∃ t, tr j .empty Γ { c with met := mark } e = .ok ⟨σ,t⟩) :
     ∃ t, tr n .empty Γ { c with met := m } e = .ok ⟨σ,t⟩ := by
@@ -231,10 +236,10 @@ theorem visitedValue {q : BodyLimits.ScanCx} {depth : Nat} {m : Option (Nat × N
   | succ depth =>
     obtain ⟨k,sp⟩ := e
     cases want : c.wantAtRec c.unit sp with
-    | none => exact raw (Nat.sub_le ..) (.inl want)
+    | none => exact raw (Nat.sub_le ..) (by simp [valueMarker,Expr.sp,want]) (.inl want)
     | some dst =>
       by_cases marked : m = some (c.unit,sp.lo,sp.hi)
-      · exact raw (Nat.sub_le ..) (.inr marked)
+      · exact raw (Nat.sub_le ..) (by simp [valueMarker,Expr.sp,want,marked]) (.inr marked)
       obtain ⟨site,paid⟩ := valueSite seen
       rw [same] at site paid
       cases n with
@@ -242,7 +247,7 @@ theorem visitedValue {q : BodyLimits.ScanCx} {depth : Nat} {m : Option (Nat × N
       | succ n =>
         obtain ⟨_,read,_⟩ := TypeWrite.agreement run frame.recording slot
         apply meetAt marked site read want (target dst want)
-        exact raw (by simp [Expr.sp,charge,want]) (.inr rfl)
+        exact raw (by simp [Expr.sp,charge,want]) (by simp [valueMarker,Expr.sp,want]) (.inr rfl)
 
 theorem RhsLeaf.visitedTerm {q : BodyLimits.ScanCx} {depth : Nat}
     {m : Option (Nat × Nat × Nat)} (leaf : RhsLeaf e)
@@ -258,7 +263,7 @@ theorem RhsLeaf.visitedTerm {q : BodyLimits.ScanCx} {depth : Nat}
     obtain ⟨k,sp⟩ := e
     obtain ⟨room,valid⟩ := leaf.visited same seen
     refine visitedValue same seen run frame slot target ?_
-    intro j mark enough skip
+    intro j mark enough _ skip
     have pos : 0 < n - charge c sp := by omega
     change n - charge c sp ≤ j at enough
     cases j with

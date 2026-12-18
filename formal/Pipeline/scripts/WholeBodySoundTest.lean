@@ -5015,7 +5015,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.StmtReached.rhsAddress,
   ``BodyStmt.RhsLeaf.visited,
   ``BodyStmt.RhsLeaf.visitedTerm,
-  ``BodyStmt.MatchRhs.subjectLeaf,
+  ``BodyStmt.MatchRhs.subjectTerm,
   ``BodyStmt.visitedValue,
   ``BodyStmt.Paths.visited,
   ``BodyStmt.Paths.localTerm,
