@@ -386,6 +386,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked ordered initializer fuel for wildcards and nested alternatives' "$log"
     grep -Fxq 'Checked flat match field order, skipped constructors, retries and exhaustion' "$log"
     grep -Fxq 'Checked flat payload binding and ordered retry after a successful constructor' "$log"
+    grep -Fxq 'Checked flat and retried matches over a computed match base in both recording modes' "$log"
     grep -Fxq 'Checked reordered flat projections under a source binder named p' "$log"
     grep -Fxq 'Checked that an ordered wildcard skips an unaffordable suffix' "$log"
     grep -Fxq 'Checked ordered alternatives binding ms from different tuple positions' "$log"

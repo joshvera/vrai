@@ -820,6 +820,17 @@ asks for those visits in the original context. Two applications of
 collection forms with a final Int receiver at a Nat destination. Both
 need ten fuel, preserve the values for 2 and reject −1.
 
+For matches, `MatchRhs.Inputs` uses scan depth 999 for initializer
+children and 998 for children inside fields and spread bases. The
+same depth follows flat probes, ordered retries and arm bodies.
+`RowIndices.after` tracks the owner and declared fields through each
+explicit or shorthand check. `MatchSpace.deeper` keeps the match slot
+fresh when the translator binds a computed base. The checker depth
+bound follows from the callable entry and every suffix transition.
+The gate pairs a flat or retried override with an ordered match base,
+reuses the binder name with different types, and checks that aliasing
+the two scrutinee spans fails. Recursive children remain as above.
+
 For ordinary and generic paths, `Paths.plain` and `Paths.generic`
 use the field's checker state and scan. Only the constant definition's
 value recurses. The gate checks a constant, a nullary constructor and

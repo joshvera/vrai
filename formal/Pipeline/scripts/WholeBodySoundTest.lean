@@ -773,6 +773,31 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     | throw <| IO.userError "unselected ordinary type clash rejected a specialized read"
   IO.println "Checked nested conditional type writes and conflicting sites"
 
+private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Unit := do
+  let seed : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  let name := fun (x : String) (s : Span) => _root_.Surface.Path.mk [⟨x,s⟩] s
+  let box := { seed with
+    types := #[⟨"Box",.struct [⟨"n",.int⟩,⟨"flag",.bool⟩]⟩]
+    typeUnits := #[0]
+    names := seed.names.insert "Box" (.def_ 0) }
+  let payload : SExpr := .mk (.struct (name "Box" ⟨3020,3023⟩) []
+    [(⟨"n",3025,3026⟩,some (.mk (.path (name "v" ⟨3028,3029⟩)) ⟨3028,3029⟩)),
+     (⟨"flag",3031,3035⟩,some (.mk (.bool (!value)) ⟨3037,3042⟩))] none) ⟨3020,3043⟩
+  let binder := Pattern.mk (.path (name "v" ⟨3015,3016⟩)) ⟨3015,3016⟩
+  let row := fun pos =>
+    let base : SExpr := .mk (.match_ (.mk (.int 37) pos)
+      [.mk binder payload ⟨3015,3043⟩]) ⟨3000,3045⟩
+    _root_.Surface.Expr.mk (.struct (name "Box" ⟨1811,1814⟩) []
+      [(⟨"flag",1816,1820⟩,some flag)] (some base)) ⟨1811,3046⟩
+  for mono in [false,true] do
+    checkTyped (row ⟨3006,3008⟩) none (.pair (.int 37) (.bool value))
+      (start := { box with inMono := mono })
+  let .error conflict := (Check.exprAt 32 (row source) none).run box
+    | throw <| IO.userError "the base match overwrote the field scrutinee"
+  unless conflict.msg == "check: two expressions at this span have different types" do
+    throw <| IO.userError s!"unexpected field match conflict {conflict.msg}"
+
 #eval show IO Unit from do
   let seed : Check.St :=
     { units := #[default], model := default, record := true, within := some "test" }
@@ -1716,7 +1741,9 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
       let expr : SExpr := .mk (.match_ opt rows) ⟨1830,1898⟩
       let .ok () := sites expr | throw <| IO.userError "option match sites overlap"
       checkTyped expr none (.bool value)
+      checkMatchRow expr value opt.sp
   IO.println "Checked flat payload binding and ordered retry after a successful constructor"
+  IO.println "Checked flat and retried matches over a computed match base in both recording modes"
   let alternatives := _root_.Surface.Pattern.mk
     (.or [pat "None" ⟨1850,1854⟩,.mk .wild ⟨1857,1858⟩]) ⟨1850,1858⟩
   let zeroRows := [_root_.Surface.Arm.mk alternatives
