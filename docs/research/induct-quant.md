@@ -1,5 +1,13 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 154, translate a maps call before a sibling join
+
+`mapsAtUse` obtains both set layouts from the intrinsic call
+result. The second operand still starts at the exit of the first.
+This makes the same argument available when a sibling check paired
+the result directly. The full `scannedMaps` theorem specializes it.
+The focused audit verified 655 reports.
+
 ## Checkpoint 153, recover the full trace of a sum
 
 A sum computes Nat or Int. A width probe requires a bit vector.

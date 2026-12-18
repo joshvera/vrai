@@ -128,8 +128,10 @@ theorem mapsNotWidth
     rw [result]
     simp [Check.isBv]
 
-theorem scannedMaps
-    (here : BodyExpr.ExprReached rs (d+1) before
+/-- Use the intrinsic result layout to translate both sets at the
+actual states threaded through the maps call. -/
+theorem mapsAtUse
+    (here : BodyExpr.BodyUse rs (d+1) before
       (.mk (.call (.mk (.path ⟨[⟨"maps",id⟩],path⟩) call) args) sp)
       want raw after v z (k+1) Φ Γ cx τ)
     (plain : cx.wantAtRec cx.unit sp = none)
@@ -138,7 +140,7 @@ theorem scannedMaps
     (children : ∀ i, d = i+1 → MapsChildren st i j (k-1) Φ Γ cx before after args) :
     Ready (k+1) Φ Γ cx (.mk (.call (.mk (.path ⟨[⟨"maps",id⟩],path⟩) call) args) sp) τ := by
   obtain ⟨room,absent,a,l,b,r,rfl,ls,rs'⟩ := mapsScan plain scan
-  have check := here.body
+  have check := here.finish.body
   rw [Check.exprBodyAt.eq_def] at check
   simp only [_root_.Surface.Expr.k] at check
   obtain ⟨i,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show d ≠ 0 by
@@ -147,13 +149,25 @@ theorem scannedMaps
     contradiction)
   obtain ⟨n,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show k ≠ 0 by omega)
   obtain ⟨rfl,rfl,u,mid,w,x,y,left,right,keys,vals,result⟩ := mapsRun check
-  have layout := here.toTrace.intrinsicLayout.trans here.layout
+  have layout := (here.finish.layout st Front.layDepth).symm.trans here.layout
   rw [result] at layout
   obtain ⟨_,rfl,inner⟩ := setLayout layout
   obtain ⟨σ,ξ,rfl,keyTy,valTy⟩ := mapLayout inner
   obtain ⟨first,last⟩ := children i rfl l r u mid w x y σ ξ rfl left right keys vals
     keyTy valTy ls rs'
   exact mapsValue plain absent first last
+
+/-- Specialize the body translation to a full checker visit. -/
+theorem scannedMaps
+    (here : BodyExpr.ExprReached rs (d+1) before
+      (.mk (.call (.mk (.path ⟨[⟨"maps",id⟩],path⟩) call) args) sp)
+      want raw after v z (k+1) Φ Γ cx τ)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (scan : Scanned (j+1) cx (k+1)
+      (.value (.mk (.call (.mk (.path ⟨[⟨"maps",id⟩],path⟩) call) args) sp)))
+    (children : ∀ i, d = i+1 → MapsChildren st i j (k-1) Φ Γ cx before after args) :
+    Ready (k+1) Φ Γ cx (.mk (.call (.mk (.path ⟨[⟨"maps",id⟩],path⟩) call) args) sp) τ :=
+  mapsAtUse here.useBody plain scan children
 
 /-- The value scan paid for the site check before dispatch. A surviving
 type write therefore supplies a layout for the receiver. -/

@@ -3936,7 +3936,7 @@ theorem tupleValueContexts :
     ``layoutAtUse, ``setAtUse, ``scannedSet, ``scannedMapName, ``scannedTupleMap,
     ``setScan, ``nameMapScan, ``tupleMapScan, ``mapShape,
     ``mapRoom, ``mapProjectionAtUse, ``scannedMapProjection, ``containsScan, ``mapsScan,
-    ``mapsRun, ``methodReceiver, ``mapProbeRun, ``mapsNotWidth, ``scannedMaps,
+    ``mapsRun, ``methodReceiver, ``mapProbeRun, ``mapsNotWidth, ``mapsAtUse, ``scannedMaps,
     ``containsAtUse, ``scannedContains,
     ``namedRoom, ``namedScan, ``sumNotSequence,
     ``booleanResult, ``sumResult, ``mapProjectionResult, ``chooseAtUse, ``scannedChoose, ``scannedSum,
