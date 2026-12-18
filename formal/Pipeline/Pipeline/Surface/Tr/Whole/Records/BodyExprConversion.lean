@@ -3977,11 +3977,74 @@ theorem collectExit (seq : Bool) {bs g t}
     · rfl
     · exact plain
 
+/-- Singleton and tuple binders can infer their key types differently.
+Both check the projected value against the same value hint. -/
+theorem mapProjection {key bs t}
+    (run : (Check.mapOfAt d key x bs (some t) s).run b = .ok (v,z)) :
+    ∃ kt a y u, (Check.exprAt (d-1) x
+      (match t with | .map _ vt => some vt | _ => none)).run a = .ok (y,u) ∧
+      v.ty = .map kt y.ty := by
+  cases d with
+  | zero => rw [Check.mapOfAt] at run; contradiction
+  | succ d =>
+    rw [Check.mapOfAt.eq_def] at run
+    dsimp only at run
+    have finish : ∀ (kt : Check.Ty) (a u : St),
+        (do
+          let y ← Check.exprAt d x
+            (match some t with | some (.map k vt) => (some k,some vt) | _ => (none,none)).2
+          pure ({ty := .map kt y.ty} : V) : Check.M V).run a = .ok (v,u) →
+        ∃ kt a y u, (Check.exprAt d x
+          (match t with | .map _ vt => some vt | _ => none)).run a = .ok (y,u) ∧
+          v.ty = .map kt y.ty := by
+      intro kt a u tail
+      obtain ⟨y,_,item,ret⟩ := BodyHistory.bindRun tail
+      cases ret
+      refine ⟨kt,a,y,u,?_,rfl⟩
+      cases t <;> exact item
+    split at run
+    case' h_1 =>
+      split at run
+      case' h_1 =>
+        split at run
+        · obtain ⟨_,_,_,inside,_⟩ := BodyHistory.scopeRun run
+          obtain ⟨kt,_,_,more⟩ := BodyHistory.bindRun inside
+          obtain ⟨⟨⟩,_,_,rest⟩ := BodyHistory.bindRun more
+          obtain ⟨⟨⟩,_,_,tail⟩ := BodyHistory.bindRun rest
+          exact finish kt _ _ tail
+    all_goals
+      split at run
+      · obtain ⟨_,_,_,inside,_⟩ := BodyHistory.scopeRun run
+        obtain ⟨kt,_,_,more⟩ := BodyHistory.bindRun inside
+        split at more
+        · obtain ⟨⟨⟩,_,_,rest⟩ := BodyHistory.bindRun more
+          obtain ⟨⟨⟩,_,_,tail⟩ := BodyHistory.bindRun rest
+          exact finish kt _ _ tail
+        · contradiction
+      · contradiction
+
+theorem mapOfExit {key bs t}
+    (run : (Check.mapOfAt d key x bs (some t) s).run b = .ok (v,z))
+    (ok : Check.compatible v.ty t = true) : Check.needsCoerce v.ty t = false := by
+  obtain ⟨kt,a,y,u,item,ty⟩ := mapProjection run
+  rw [ty] at ok ⊢
+  cases t <;> try rfl
+  rename_i k vt
+  rw [Check.needsCoerce.eq_def]
+  split
+  · rfl
+  · rename_i diff
+    rw [Check.compatible.eq_def,ite_eq_right diff] at ok
+    change (Check.compatible kt k && !Check.needsCoerce kt k && Check.compatible y.ty vt) = true at ok
+    have keyOk := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1).2
+    change (Check.needsCoerce kt k || Check.needsCoerce y.ty vt) = false
+    simpa [checkedExit item] using keyOk
+
 /-- Remaining syntax in a hint-dependent right operand that still needs a
 conversion after its intrinsic check. -/
 def PendingSibling : _root_.Surface.ExprKind → Prop
   | .int .. | .floatLit .. | .unary .. | .binary ..
-  | .mapOf .. | .struct .. | .call ..
+  | .struct .. | .call ..
   | .if_ .. | .match_ .. | .guardedMatch .. => True
   | _ => False
 
@@ -4008,6 +4071,9 @@ theorem pendingSibling {t}
         | refine False.elim (Bool.noConfusion (show true = false from need.symm.trans ?_))
       case setOf => exact collectExit false body
       case seqOf => exact collectExit true body
+      case mapOf =>
+        rw [Check.exprBodyAt.eq_def] at body
+        exact mapOfExit body ok
       case block =>
         rw [Check.exprBodyAt.eq_def] at body
         exact checkedBlockExit body

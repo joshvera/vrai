@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 487
+# F0019 expression induction, #440 checkpoint 488
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 488, Map comprehension results
+
+`mapProjection` recovers the full projection check for the single-name
+and tuple-key routes of `mapOfAt`. The latter can infer the key without
+a hint. `mapOfExit` uses map compatibility to exclude a key conversion
+and the projection check to exclude a value conversion. No comprehension
+remains in `PendingSibling`. The expression gate checks 1,449 reports.
+Twelve named obligations remain.
 
 ### Checkpoint 487, Set and sequence comprehension projections
 
