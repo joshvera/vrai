@@ -52,7 +52,8 @@ private theorem register {mb : Check.Pending} {c : Check.Callable} {a : Signatur
     (impl : t.genericImpls = z.genericImpls) (builtin : t.builtinImpls = z.builtinImpls)
     (values : t.boundExprs = z.boundExprs) (owners : t.boundNames = z.boundNames)
     (resolutions : ResFrame z t) (plan : constantPlan t = constantPlan z)
-    (marks : t.monoClash = z.monoClash) (rows : t.derived = z.derived) :
+    (marks : t.monoClash = z.monoClash) (rows : t.derived = z.derived)
+    (patterns : BodyQuant.PatternTrail z t) :
     Progress b r t := by
   have growth (nd : t.callableOrder.Nodup) : Growth z t := by
     rw [order] at nd
@@ -65,7 +66,7 @@ private theorem register {mb : Check.Pending} {c : Check.Callable} {a : Signatur
     all.bounds.trans (.same values owners),all.resolutions.trans resolutions,plan.trans all.plan,
     all.clashes.trans (.same marks),all.getters.trans
       ⟨by rw [rows]; exact List.Subset.refl _,fun nd h => h.transfer rows (growth nd).read⟩
-      (by rw [order]; exact List.suffix_cons _ _)⟩
+      (by rw [order]; exact List.suffix_cons _ _),all.patterns.trans patterns⟩
   · intro k hk
     have ne : mb.key ≠ k := by intro e; apply hk; rw [order,e]; exact .head _
     rw [calls,items,Std.HashMap.get?_insert,Std.HashMap.get?_insert,
@@ -109,7 +110,7 @@ private theorem install {n} (safe : ∀ a, Safe (Check.tyAt n a)) {u o k f sub}
     refine register (mb := mb) (a := ⟨ps,f.kind == .action,ret⟩)
       (c := match f.kind with | .fn => .fn ps ret | .action => .action ps ret)
       base valid miss pre ?_ ?_ h.2 ?_ rfl rfl rfl rfl rfl rfl rfl rfl rfl (.same rfl rfl rfl rfl rfl rfl rfl) rfl rfl rfl rfl
-      (.same rfl rfl rfl) rfl rfl rfl
+      (.same rfl rfl rfl) rfl rfl rfl (.same rfl rfl rfl)
     · cases f.kind <;> rfl
     · dsimp only [mb]; cases f.kind <;> rfl
     · dsimp only [mb] at *

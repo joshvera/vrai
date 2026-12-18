@@ -257,6 +257,21 @@ theorem bindersCons {b : SBinder}
     rw [h] at run
     exact ⟨next,mid,rfl,run⟩
 
+/-- Split at a specified source position, preserving the accumulated
+types and tuple names as well as the exact checker state. -/
+theorem bindersAppend {prior : List SBinder}
+    (run : (bindersFrom d seq acc (prior ++ bs)).run before = .ok (result,after)) :
+    ∃ next mid, (bindersFrom d seq acc prior).run before = .ok (next,mid) ∧
+      (bindersFrom d seq next bs).run mid = .ok (result,after) := by
+  induction prior generalizing before acc with
+  | nil => exact ⟨acc,before,rfl,run⟩
+  | cons x xs ih =>
+    obtain ⟨_,_,head,rest⟩ := bindersCons run
+    obtain ⟨next,mid,first,last⟩ := ih rest
+    refine ⟨next,mid,?_,last⟩
+    rw [splitLoop,StateT.run_bind,head,bindOk]
+    exact first
+
 /-- Induction on a successful binder check. The suffix hypothesis can be
 instantiated at fresh variable and function environments, and at a smaller
 translation budget. Both source domain constructors are required. -/
