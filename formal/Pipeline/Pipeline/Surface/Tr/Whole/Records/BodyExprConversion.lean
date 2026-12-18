@@ -4568,6 +4568,57 @@ theorem optionRehint {p : _root_.Surface.Path} {result}
       simp only [StateT.run_bind,StateT.run_get,pure_bind] at pick ⊢
       split at pick <;> rename_i found <;> simp only [found,↓reduceIte] <;> exact pick
 
+/-- A bare constructor lookup can change the state only by forcing
+a qualified alias whose exact entry was absent from the cache. -/
+def ColdAlias (b : St) (p : _root_.Surface.Path) : Prop :=
+  ∃ u tn name target home,
+    Check.scopedPath.go b b.cur p.segments = (u,[tn,name]) ∧
+    let key := b.units[u]!.pre ++ tn.text
+    b.names.get? key = some (.alias target home) ∧ b.aliasTys.get? key = none
+
+theorem lookupChange {p : _root_.Surface.Path} {result}
+    (pick : (Check.resolveCtorAt d p none).run b = .ok (result,a))
+    (changed : a ≠ b) : ColdAlias b p := by
+  cases d with
+  | zero => rw [Check.resolveCtorAt] at pick; contradiction
+  | succ d =>
+    have scope : (Check.scopedPath p).run b = .ok (Check.scopedPath.go b b.cur p.segments,b) := rfl
+    rw [Check.resolveCtorAt.eq_def] at pick
+    simp only [StateT.run_bind,scope,okBind,StateT.run_get,pure_bind] at pick
+    generalize path : Check.scopedPath.go b b.cur p.segments = pair at pick
+    obtain ⟨unit,xs⟩ := pair
+    match xs with
+    | [] | _::_::_::_ => cases pick; contradiction
+    | [_] =>
+      dsimp only at pick
+      repeat' first
+        | contradiction
+        | (obtain ⟨_,_,bad,_⟩ := bindRun pick; contradiction)
+        | split at pick
+        | simp only [StateT.run_bind,StateT.run_get,pure_bind] at pick
+        | (cases pick; contradiction)
+    | [tn,name] =>
+      simp only [StateT.run_bind,StateT.run_get,pure_bind] at pick
+      split at pick <;> simp only [StateT.run_bind,StateT.run_get,pure_bind] at pick
+      all_goals
+        split at pick
+        case' h_2 =>
+          rename_i target home found
+          cases cached : b.aliasTys.get? (b.units[unit]!.pre ++ tn.text) with
+          | none => exact ⟨_,_,_,_,_,path,found,cached⟩
+          | some t =>
+            cases d with
+            | zero =>
+              rw [StateT.run_bind,Check.typeNamedAt] at pick
+              contradiction
+            | succ d =>
+              rw [StateT.run_bind,Pass.aliasCached found cached tn d,okBind,
+                StateT.run_bind,BodyStmt.Guard.variantRun,okBind] at pick
+              repeat' first | contradiction | split at pick | (cases pick; contradiction)
+      all_goals
+        try rw [StateT.run_bind,BodyStmt.Guard.variantRun,okBind] at pick
+        repeat' first | contradiction | split at pick | (cases pick; contradiction)
+
 /-- In the absence of a callable, a converting result requires a
 successful constructor lookup even with no option hint. This rules
 out a scoped singleton Some, including names reached via an import. -/
