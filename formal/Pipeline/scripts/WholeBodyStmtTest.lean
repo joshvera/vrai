@@ -974,9 +974,18 @@ theorem leafTable (p : _root_.Surface.Path) (shape : p = joinedA ∨ p = scopedA
     (cs := [⟨"A",[]⟩,⟨"B",[]⟩]) (u := leafState) rfl (by decide) rfl
     (leafResolution (checkDepth-1) p shape) rfl
 
+private def observed (st : St) (sp : Span) (t : Check.Ty) (r : Check.PatternRole) : St :=
+  { st with patternRoles := st.observePattern sp t r }
+
+private def observedSome (t : Check.Ty) (st : St) : St :=
+  observed st ⟨0,10⟩ (.option t) (.ctor (.option t) 1)
+
+private def emptyBound :=
+  BodyBindings.push (observed start emptyPath.span .bool .binding) ⟨.source "",.bool,.none⟩
+
 theorem leafGuard (p : _root_.Surface.Path) (shape : p = joinedA ∨ p = scopedA) :
     Guard.Translates (ctx leafState) leafState (.mk (.positional p []) ⟨518,527⟩)
-      (.def_ 1) leafState := by
+      (.def_ 1) (observed leafState ⟨518,527⟩ (.def_ 1) (.ctor (.def_ 1) 0)) := by
   have resolve := leafResolution 8 p shape
   have sites : Guard.Lookups (ctx leafState) 10 leafState
       (.mk (.positional p []) ⟨518,527⟩) (.def_ 1) := by
@@ -1008,7 +1017,7 @@ private theorem emptyLookups :
     Guard.Lookups (ctx start) 10 start (someGuard emptyPath) (.option .bool) := by
   apply someLookups
   refine Guard.ShortTables.lookups (d := 7) (pat := .bind)
-    (z := BodyBindings.push start ⟨.source "",.bool,.none⟩)
+    (z := emptyBound)
     ⟨rfl,rfl,rfl,rfl⟩ (by decide) rfl (by decide) ?_
   rw [Check.patternAt.eq_def]
   rfl
@@ -1019,7 +1028,8 @@ private def laterState : St :=
 
 theorem laterAllocation :
     Guard.Lookups (ctx laterState) 10 leafState (.mk (.path joinedA) joinedA.span) (.def_ 1) := by
-  refine Guard.ShortTables.lookups (d := 8) (pat := .ctor 0 []) (z := leafState)
+  refine Guard.ShortTables.lookups (d := 8) (pat := .ctor 0 [])
+    (z := observed leafState joinedA.span (.def_ 1) (.ctor (.def_ 1) 0))
     ⟨rfl,rfl,rfl,rfl⟩ (by decide) rfl (by decide) ?_
   rw [Check.patternAt.eq_def,StateT.run_bind,Guard.variantRun,BodyHistory.okBind]
   dsimp only
@@ -1110,7 +1120,8 @@ theorem changedGlobal : ¬ BodyHistory.Pass.Tables noGlobal leafState := by
 theorem effectAlone :
     BodyHistory.Pass.Effect true noGlobal leafState ∧
     (Check.patternAt 10 (someGuard joinedA) (.option (.def_ 1)) none).run noGlobal =
-      .ok (.ctor 1 [.bind],BodyBindings.push noGlobal ⟨.source "leaf::A",.def_ 1,.none⟩) ∧
+      .ok (.ctor 1 [.bind],observedSome (.def_ 1) (BodyBindings.push
+        (observed noGlobal joinedA.span (.def_ 1) .binding) ⟨.source "leaf::A",.def_ 1,.none⟩)) ∧
     ¬ Guard.Lookups (ctx leafState) 10 noGlobal (someGuard joinedA) (.option (.def_ 1)) := by
   have someHit : (Check.resolveCtorAt 9 ⟨[⟨"Some",⟨0,4⟩⟩],⟨0,4⟩⟩
       (some (.option (.def_ 1)))).run noGlobal = .ok (some (.option (.def_ 1),1),noGlobal) :=
@@ -1126,6 +1137,7 @@ theorem effectAlone :
     change (do
       let children ← [()].mapM fun _ =>
         Check.patternAt 9 (.mk (.path joinedA) joinedA.span) (.def_ 1) none
+      modify (observedSome (.def_ 1))
       return Check.IPat.ctor 1 children).run noGlobal = _
     simp only [List.mapM_cons,StateT.run_bind]
     rw [Check.patternAt.eq_def,StateT.run_bind,Guard.variantRun,BodyHistory.okBind]
@@ -1150,7 +1162,7 @@ theorem effectAlone :
 
 theorem someEmptyBinding :
     Guard.Translates (ctx start) start (someGuard emptyPath) (.option .bool)
-      (BodyBindings.push start ⟨.source "",.bool,.none⟩) := by
+      (observedSome .bool emptyBound) := by
   refine Guard.checked (ctx start) 10 (pat := .ctor 1 [.bind]) ?_ @emptyLookups
   unfold someGuard
   rw [Check.patternAt.eq_def]
@@ -1158,10 +1170,14 @@ theorem someEmptyBinding :
   rfl
 
 theorem someBareConstructor :
-    Guard.Translates (ctx start) start (someGuard nonePath) (.option (.option .bool)) start := by
+    Guard.Translates (ctx start) start (someGuard nonePath) (.option (.option .bool))
+      (observedSome (.option .bool)
+        (observed start nonePath.span (.option .bool) (.ctor (.option .bool) 0))) := by
   refine Guard.checked (ctx start) 10 (pat := .ctor 1 [.ctor 0 []]) ?_ @nestedLookups
   have sub : Check.patternAt 9 (.mk (.path nonePath) nonePath.span) (.option .bool) none =
-      pure (.ctor 0 []) := by
+      (do
+        modify fun st => observed st nonePath.span (.option .bool) (.ctor (.option .bool) 0)
+        return .ctor 0 []) := by
     unfold nonePath
     rw [Check.patternAt.eq_def]
     simp only [Check.resolveCtorAt.eq_def (depth := 8), singleGuardPath]
@@ -1172,6 +1188,7 @@ theorem someBareConstructor :
   change (do
     let children ← [()].mapM fun _ =>
       Check.patternAt 9 (.mk (.path nonePath) nonePath.span) (.option .bool) none
+    modify (observedSome (.option .bool))
     return Check.IPat.ctor 1 children).run start = _
   rw [sub]
   rfl

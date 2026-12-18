@@ -23,7 +23,7 @@ inductive Tag where
   | receiverForm | foreignMethod | unclassifiedIntrinsic | choiceName | annotationScope
   | constantCycle | actionCycle | recursiveSignature
   | natChoice | natActionResult | natRecursion
-  | callArity
+  | callArity | patternReplay
   deriving Repr, BEq
 
 inductive Kind where
