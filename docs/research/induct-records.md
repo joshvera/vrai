@@ -1923,6 +1923,14 @@ checker absence for every spelling except `(step)`. `directRow`
 uses it across both declaration kinds. It leaves the local branch
 and the specific free action alias case open.
 
+## Checkpoint 133
+
+`actionPrefix` reconstructs the committed callable and statement prefix
+ending at the state in the action path. `actionSaved` transports a protected
+child through this precise prefix and the remaining checker run. It needs
+no agreement on whether the target calls an action. The control projects
+ordinary resolution protection for a child of an action let.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

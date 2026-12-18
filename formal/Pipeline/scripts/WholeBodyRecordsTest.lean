@@ -32,6 +32,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordBranchScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordTupleScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocals
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordGuardLocals
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordNegative
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPathScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOwner
@@ -605,6 +606,19 @@ example {st b : Check.St} {rs : BodyLimits.RequestRoots st}
     (absent : BodyBindings.visible b f.name = none) (name : f.name = "(tuple)") :
     DirectShort b c f :=
   here.freeShort selected absent (by rw [name]; decide)
+
+-- A protected input of an action let retains ordinary name resolutions
+-- without knowing how the target classified the call.
+example {g : Graph} {model : String} {st b u : Check.St} {rs : BodyLimits.RequestRoots st}
+    {tail d p ann e sp ss n Γ c x} {sc : BodyLimits.ScanCx}
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : BodyStmt.StmtPath rs tail true d b (.let_ p ann e sp :: ss) n Γ c)
+    (ctx : sc.toCx = BodyStmt.scanCx c)
+    (site : BodyLayout.StatementSlot.Inside d true b (.let_ p ann e sp) x u)
+    (off : (u.inMono || u.synthetic) = false) :
+    BodyLayout.NoOverlap sc u :=
+  (actionSaved hc selected path ctx site).noShadow off
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -2335,6 +2349,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.shortWrite, ``Visit.shortLocal,
     ``nullarySlot, ``Visit.shortConstructor,
     ``Visit.rowShorts,
+    ``actionPrefix, ``actionSaved,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
