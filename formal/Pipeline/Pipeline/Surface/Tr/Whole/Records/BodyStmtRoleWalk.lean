@@ -63,7 +63,7 @@ theorem rolePassive {watch} : RolePassive (scopedRole c sp watch) := by
     exact ⟨q.names,q.consts,q.structs,q.types,q.impls,q.builtin,q.model,q.specs,q.calls,q.files⟩
   · rw [same b]
 
-theorem roleWrite {watch} (diff : watch = true → pos ≠ sp) (role : Check.PatternRole) :
+theorem roleWrite {watch} (diff : watch = true → k.mode.cur = c.unit → pos ≠ sp) (role : Check.PatternRole) :
     Walks (scopedRole c sp watch) k
       (modify (fun b => { b with patternRoles := b.observePattern pos t role }) : M Unit) := by
   intro b x z run active
@@ -78,21 +78,36 @@ theorem roleWrite {watch} (diff : watch = true → pos ≠ sp) (role : Check.Pat
       exact ⟨q.names,q.consts,q.structs,q.types,q.impls,q.builtin,q.model,q.specs,q.calls,q.files⟩
     · intro v m check
       cases check
-      exact .inr ⟨pos,t,role,Safe.apart (.inr (diff h)),rfl⟩
+      have unit : b.cur = k.mode.cur := congrArg Mode.cur active.mode
+      have safe : b.cur ≠ c.unit ∨ pos ≠ sp := by
+        rw [unit]
+        by_cases same : k.mode.cur = c.unit
+        · exact .inr (diff h same)
+        · exact .inl same
+      exact .inr ⟨pos,t,role,Safe.apart safe,rfl⟩
 
 theorem apartWrite (diff : pos ≠ sp) (role : Check.PatternRole) :
     Walks (scopedRole c sp) k
       (modify (fun b => { b with patternRoles := b.observePattern pos t role }) : M Unit) :=
-  roleWrite (fun _ => diff) role
+  roleWrite (fun _ _ => diff) role
+
+/-- Spans from an imported bound can coincide byte for byte with the
+watched site. Only the matching unit requires source separation. -/
+theorem unitPattern {p : _root_.Surface.Pattern} {b z : St} {ip bound}
+    (resolve : ∀ i, i < d → ∀ path w, Walks (scopedRole c sp) k (Check.resolveCtorAt i path w))
+    (away : k.mode.cur = c.unit → ByRole.Apart sp (visit n (.pat p)) .pattern)
+    (run : (Check.patternAt d p t bound).run b = .ok (ip,z)) (start : Ready c k b) :
+    Ready c k z ∧ Interval c sp b z := by
+  refine atSite (patternRoles (p := p) (n := n) rolePassive resolve ?_ t bound) run start
+  intro s ty r charged
+  exact roleWrite (by rintro _ same rfl; exact charged (away same)) r
 
 theorem apartPattern {p : _root_.Surface.Pattern} {b z : St} {ip bound}
     (resolve : ∀ i, i < d → ∀ path w, Walks (scopedRole c sp) k (Check.resolveCtorAt i path w))
     (away : ByRole.Apart sp (visit n (.pat p)) .pattern)
     (run : (Check.patternAt d p t bound).run b = .ok (ip,z)) (start : Ready c k b) :
     Ready c k z ∧ Interval c sp b z := by
-  refine atSite (patternRoles (p := p) (n := n) rolePassive resolve ?_ t bound) run start
-  intro s ty r charged
-  exact apartWrite (by rintro rfl; exact charged away) r
+  exact unitPattern resolve (fun _ => away) run start
 
 theorem enterScope : SiteWalk c sp k Check.enter := by
   intro b x a run active

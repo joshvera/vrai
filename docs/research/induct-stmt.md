@@ -961,6 +961,14 @@ and positional payloads use the recursive type proof. The only
 expression inputs left inside alias resolution are the disjoint
 integer bounds.
 
+`Alias.Other.intrinsic` handles nested matches in those bounds by
+induction on checker depth. `ArmCalls.whole` visits the scrutinee and
+all arms in inference order. `unitPattern` permits coincident pattern
+spans in another unit while tracking resolver calls back into the
+watched unit. The gate checks that the second unit records the binding
+and leaves the caller's slot empty. `Alias.Other.bounds` reduces the
+remaining endpoint obligation to non-match bodies.
+
 For a range alias `A` with lower bound `match true { x => 0 }` and
 upper bound `1`, the checker can resolve `A::K` to no constructor and
 still record `x`. The enclosing expression span says nothing about that

@@ -2760,6 +2760,12 @@ theorem excludesAliasCollision {c : Cx} {p : _root_.Surface.Pattern} {x e hi : S
     unless (z.aliasTys.get? "A").isSome && slot z pos == some (.bool,.binding) &&
         (slot z watched).isSome == collision do
       throw <| IO.userError "uncached alias bound recorded the wrong pattern site"
+    let otherUnit := { b with units := #[default,default], names := b.names.insert "A" (.alias ty 1) }
+    let .ok (none,remote) := (Check.resolveCtorAt 40 path none).run otherUnit
+      | throw <| IO.userError "uncached alias in a second unit failed"
+    unless (slot remote watched).isNone &&
+        remote.patternRoles.get? (none,1,pos.lo,pos.hi) == some (.bool,.binding) do
+      throw <| IO.userError "alias bound did not isolate the pattern by unit"
     let link := TypeExpr.mk (.path ⟨[⟨"B",3140,3141⟩],3140,3141⟩ []) ⟨3140,3141⟩
     let second : Span := ⟨3150,3151⟩
     let hi : SExpr := .mk (.match_ (.mk (.bool false) ⟨3143,3148⟩)
@@ -3306,6 +3312,10 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.baseBody,
   ``BodyStmt.Guard.Observed.Intrinsic.walk,
   ``sameSpanRoles,
+  ``BodyStmt.Guard.Observed.unitPattern,
+  ``BodyStmt.Guard.Observed.ArmCalls.whole,
+  ``BodyStmt.Guard.Observed.Alias.Other.intrinsic,
+  ``BodyStmt.Guard.Observed.Alias.Other.bounds,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
