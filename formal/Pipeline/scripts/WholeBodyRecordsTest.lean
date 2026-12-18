@@ -30,6 +30,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordResolution
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordNullary
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBranchScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordTupleScan
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocals
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPathScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOwner
@@ -461,6 +462,17 @@ example {b : Check.St} {c : Cx} {fs gs} {f : Check.Field} {x : Ident} {σ : Type
   cases shorts.deeper mem first found layout with
   | localName visible => rw [absent] at visible; contradiction
   | constructorName _ hit => exact ⟨_,_,hit⟩
+
+-- The state argument may be a receiver or an explicit parameter.
+-- Even under a deeper binder, no absent source name can select a local.
+example {g : Graph} {model : String} {st b : Check.St} {rs : BodyLimits.RequestRoots st}
+    {act root} {c : Cx} {name : String}
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (entry : BodyEntry.Entry rs act root b c)
+    (absent : (b.body.scopes.findSome? fun sc => sc.lookup name) = none) :
+    c.deeper.locals.lookup name = none :=
+  ReflectsLocals.root hc selected entry name absent
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -2191,6 +2203,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.shortWrite, ``Visit.shortLocal,
     ``nullarySlot, ``Visit.shortConstructor,
     ``Visit.rowShorts,
+    ``ReflectsLocals.root, ``ReflectsLocals.restore, ``ReflectsLocals.sameRead,
     ``expressionScope, ``tuplePrefixScope, ``fieldScopes, ``Construction.checkedScope, ``RowChecks.checkedLocalShort,
     ``instGenericScope, ``RowStart.scope, ``Construction.scope,
     ``suffixInterval, ``Visit.during, ``Visit.survives,

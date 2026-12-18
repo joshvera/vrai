@@ -1822,6 +1822,14 @@ premise. The earlier shorthand lemmas move before their first use.
 Local receiver and Nat conversions and agreement on absent names
 remain separate obligations.
 
+## Checkpoint 121
+
+A missing checker name must also be missing from translator locals
+before a free shorthand can select a constructor. `ReflectsLocals.root`
+uses the committed parameter installation for all three request kinds.
+Only a named state argument adds a local. `sameRead` carries absence
+across the shared ordered-write result, including shadowing.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
