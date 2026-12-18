@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 148
+# F0019 expression induction, #440 checkpoint 149
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 149, method operands
+
+`methodOperands` checks the receiver, then follows direct dispatch,
+builtin argument checking and the pure impl fallback. The static
+`reachable` case checks its starting expression directly, with a set
+hint for the empty set. The singleton argument supplies its support.
+There are 22 open obligations.
 
 ### Checkpoint 148, builtin impl lookup
 

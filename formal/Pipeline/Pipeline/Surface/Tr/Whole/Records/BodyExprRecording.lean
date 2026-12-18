@@ -809,4 +809,44 @@ theorem Below.selfCall (ih : Below pol k.key n) (ok : Passive pol) (values : Val
     apply Walks.bind (nameRecord ok _ _)
     intro _; exact Walks.pure _
 
+/-- Check the receiver first, then follow named lookup, builtin
+dispatch or an impl fallback. Only `reachable` checks its starting
+node directly after decomposing the singleton argument list. -/
+theorem methodOperands {recv m args pos w}
+    (ih : Below pol k.key n) (ok : Passive pol) (values : ValueRules pol k.key)
+    (src : Good k (_root_.Surface.Expr.mk (.method recv m args) pos)) :
+    Walks pol k (Check.exprBodyAt (n+1) (.mk (.method recv m args) pos) w) := by
+  obtain ⟨base,_,inputs⟩ := src.ofExpr.takeExprKind_method
+  rw [Check.exprBodyAt.eq_def]
+  dsimp only [_root_.Surface.Expr.k,_root_.Surface.Expr.sp]
+  cases n with
+  | zero => rw [Check.methodExprAt.eq_def]; exact Walks.failure _
+  | succ d =>
+    rw [Check.methodExprAt.eq_def]
+    dsimp -zeta only
+    apply Walks.bind (ih.expression values k.mode d (by omega) _ _ base)
+    intro r
+    apply Walks.fromEmpty
+    intro s
+    have ref := fun key => (reference (k := k) ok key).extend (s := s)
+    have note := fun sp res => (nameRecord (k := k) ok sp res).extend (s := s)
+    have mono := fun i => (Below.ensure (k := k) ih ok values d (by omega) i).extend (s := s)
+    have lookup := fun ty name =>
+      (Below.pureMethod (k := k) ih ok values d (by omega) ty name).extend (s := s)
+    have call := fun key =>
+      (Below.selfCall (k := k) ih ok values d (by omega) inputs r m key pos).extend (s := s)
+    have check := fun ps label =>
+      (Below.arguments (k := k) ih values d (by omega) inputs ps label pos).extend (s := s)
+    have positional : Lexical.Keeps (RecordingFrame.Prefix pol k s) (Check.positional args) := by
+      unfold Check.positional
+      recording_pattern
+    -- Keep the label projection so the singleton's support is definitionally the input premise.
+    let label := args.head?.bind (fun | .mk a _ => a)
+    have reachable : ∀ e hint, Good k [Arg.mk label e] →
+        Lexical.Keeps (RecordingFrame.Prefix pol k s) (Check.exprAt d e hint) := by
+      intro e hint one
+      exact (ih.expression values k.mode d (by omega) e hint
+        (one _ (.head _)).takeArg_mk).extend
+    recording_pattern
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.Ordinary
