@@ -152,14 +152,13 @@ theorem remainder (selected : BodyLimits.roots st = .ok rs)
     exact here.translateTail (d := checkDepth-2) selected (fun _ layout => step here pending layout)
 
 /-- Build both let obligations from the expression and call children.
-Keep the count agreement explicit until the expression observation
-proof relates source evaluation to closed target values. -/
+Plain range counts use the endpoint children at the actual translation depth. -/
 theorem statementCases (selected : BodyLimits.roots st = .ok rs)
     (expr : Expressions rs) (rhs : OtherRhs rs) (choices : Picks.Expressions rs .empty)
-    (observe : Picks.KeyObservations rs .empty) (calls : Invoke.Cases rs (Alg.act .empty S))
+    (observe : Picks.KeyChildren rs .empty) (calls : Invoke.Cases rs (Alg.act .empty S))
     (forks : Branches.Forks rs S) (leaves : Branches.Leaves rs S) : Remainder rs S :=
   remainder selected expr (rhsChildren selected expr rhs)
-    (actionLetChildren selected (invocations selected calls) choices observe)
+    (actionLetChildren selected (invocations selected calls) choices (Picks.observations observe))
     (pendingChildren selected forks leaves)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

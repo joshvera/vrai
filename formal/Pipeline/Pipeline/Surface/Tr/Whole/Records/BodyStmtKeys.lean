@@ -84,6 +84,256 @@ theorem observedRange {lo hi : Tm Φ Γ .int} {x y : Int}
   cases run
   exact intervalSize x y
 
+/-- Successful evaluation of an exclusive interval exposes either the
+original upper value or a folded literal with a representable predecessor.
+The latter also covers an exclusive upper bound of 2^63. -/
+def UpperValue (hi : Tm Φ Γ .int) (y : Int) : Prop :=
+  evalM elabCfg .empty (fun _ => none) hi.e = .ok (.int y) ∨
+    hi.e = .intLit y ∧ inI64b (y-1) = true
+
+private theorem differenceSize (x y : Int) :
+    (canonSet ((makeRangeSet x y).filter fun z => decide (¬ z ∈ [Val.int y]))).length ≤
+      (y-x).toNat := by
+  apply Nat.le_trans (uniqueSize _)
+  rw [sortedSize]
+  by_cases lt : y < x
+  · simp [makeRangeSet,lt]
+  have mem : Val.int y ∈ makeRangeSet x y := by
+    simp only [makeRangeSet,lt,↓reduceIte,mem_canonSet,List.mem_map,List.mem_range]
+    exact ⟨(y-x).toNat, by omega, congrArg Val.int (by omega)⟩
+  have sub := List.filter_sublist (p := fun z => decide (¬ z ∈ [Val.int y]))
+    (l := makeRangeSet x y)
+  have strict := sub.length_le
+  have size := intervalSize x y
+  apply Classical.byContradiction
+  intro tooMany
+  have same := sub.eq_of_length (by omega)
+  have keep := List.filter_eq_self.mp same _ mem
+  simp at keep
+
+private theorem difference {lo hi : Tm Φ Γ .int} {xs : List Val}
+    (run : evalM elabCfg .empty (fun _ => none)
+      (Tm.setDiff (Tm.rangeSet lo hi) (setLit .int [hi])).e = .ok (.set xs)) :
+    ∃ x y, evalM elabCfg .empty (fun _ => none) lo.e = .ok (.int x) ∧
+      UpperValue hi y ∧ xs.length ≤ (y-x).toNat := by
+  simp only [Tm.setDiff,Tm.rangeSet,setLit,Tm.setInsert,Tm.setEmpty,evalM] at run
+  cases left : evalM elabCfg .empty (fun _ => none) lo.e with
+  | err => rw [left] at run; contradiction
+  | ok l =>
+    rw [left] at run
+    cases l <;> try contradiction
+    cases right : evalM elabCfg .empty (fun _ => none) hi.e with
+    | err => rw [right] at run; contradiction
+    | ok r =>
+      rw [right] at run
+      cases r <;> try contradiction
+      rename_i x y
+      have hs : canonSet [Val.int y] = [Val.int y] := rfl
+      simp only [hs] at run
+      cases run
+      exact ⟨x,y,rfl,.inl right,differenceSize x y⟩
+
+theorem exclusive {lo hi : Tm Φ Γ .int} {xs : List Val}
+    (run : evalM elabCfg .empty (fun _ => none) (rangeExcl lo hi).e = .ok (.set xs)) :
+    ∃ x y, evalM elabCfg .empty (fun _ => none) lo.e = .ok (.int x) ∧
+      UpperValue hi y ∧ xs.length ≤ (y-x).toNat := by
+  unfold rangeExcl at run
+  split at run
+  · rename_i y lit
+    split at run
+    · rename_i fit
+      have endValue := IntMode.chk_of elabCfg.ints (inI64b_iff.mp fit)
+      simp only [Tm.rangeSet,Tm.intLit,evalM,endValue] at run
+      cases left : evalM elabCfg .empty (fun _ => none) lo.e with
+      | err => rw [left] at run; contradiction
+      | ok l =>
+        rw [left] at run
+        cases l <;> try contradiction
+        cases run
+        rename_i x
+        exact ⟨x,y,rfl,.inr ⟨lit,fit⟩,Nat.le_trans (intervalSize x (y-1)) (by omega)⟩
+    · exact difference run
+  · exact difference run
+
+open BodyLimits (observe typed)
+
+private theorem setSlot {d b v u n} (input : Operand c Γ d b e none v u n κ) :
+    (typed (scanCx c) e.sp).any Check.isBv = false := by
+  obtain ⟨raw,read,_,eq⟩ := TypeWrite.agreement input.run input.frame.recording input.slot
+  have hit : typed (scanCx c) e.sp = some raw := read
+  rw [hit]
+  have lay := input.layout
+  rw [← eq rfl] at lay
+  cases raw <;> try rfl
+  rw [show Front.layDepth = 999+1 from rfl] at lay
+  simp [Front.lay] at lay
+  split at lay <;> cases lay
+
+private theorem finishCount {a : Cx} {s : Span} {n : Nat}
+    (ordinary : (typed a s).any Check.isBv = false) :
+    BodyLimits.Observation.finish a s (.count n) = .ok (.count n) ∨
+    BodyLimits.Observation.finish a s (.count n) = .error .unknown := by
+  simp only [BodyLimits.Observation.finish,ordinary,Bool.false_eq_true,↓reduceIte]
+  split
+  · split
+    · simp only [BodyLimits.Observation.convert]
+      split
+      · exact .inr rfl
+      · split <;> first | exact .inl rfl | exact .inr rfl
+    · exact .inr rfl
+  · exact .inl rfl
+
+/-- A count at a checked set site cannot be reclassified as unquotable
+by a bit-vector slot. Unknown observations cannot pass enumeration. -/
+theorem rangeCount {l h : SExpr} {incl : Bool} {s : Span} {d b v u n x y answer}
+    (input : Operand c Γ d b (.mk (.range l h incl) s) none v u n κ)
+    (left : observe 999 (scanCx c) [] none l = .ok (.int x))
+    (right : BodyLimits.Observation.upper 999 (scanCx c) h incl (observe 999 (scanCx c) [] none h) = .ok (.int y))
+    (ok : enumeration (scanCx c) (.mk (.range l h incl) s) = .ok answer) :
+    answer = .closed (y-x+(if incl then 1 else 0)).toNat := by
+  rw [BodyLimits.enumeration_eq,BodyLimits.observe_mk,BodyLimits.Observation.step] at ok
+  simp only [left,right,Bind.bind,Except.bind,pure,Except.pure] at ok
+  rcases finishCount (s := s) (n := (y-x+(if incl then 1 else 0)).toNat) (setSlot input) with hit | fail
+  · rw [hit] at ok; cases ok; rfl
+  · rw [fail] at ok; contradiction
+
+def Endpoint (c : Cx) (e : SExpr) (incl : Bool) (a : Tm Φ Γ .int) : Prop :=
+  ∀ y, (if incl then evalM elabCfg .empty (fun _ => none) a.e = .ok (.int y)
+        else UpperValue a y) →
+    BodyLimits.Observation.upper 999 (scanCx c) e incl
+      (observe 999 (scanCx c) [] none e) = .ok (.int y)
+
+private theorem checkedInt {i y : Int} (ok : elabCfg.ints.chk i = .ok (.int y)) :
+    y = i ∧ inI64b i = true := by
+  simp only [elabCfg,IntMode.chk] at ok
+  split at ok <;> cases ok
+  exact ⟨rfl,by assumption⟩
+
+private theorem integerEnd {i y : Int} {incl : Bool}
+    (hit : if incl then evalM elabCfg .empty (fun _ => none) (.intLit i) = .ok (.int y)
+      else UpperValue (Tm.intLit (Φ := Φ) (Γ := Γ) i) y) :
+    y = i ∧ (inI64b i = true ∨ incl = false ∧ inI64b (i-1) = true) := by
+  cases incl <;> simp only [Bool.false_eq_true,↓reduceIte,UpperValue,Tm.intLit,evalM] at hit
+  · rcases hit with ev | ⟨eq,fit⟩
+    · obtain ⟨rfl,fit⟩ := checkedInt ev
+      exact ⟨rfl,.inl fit⟩
+    · cases eq
+      exact ⟨rfl,.inr ⟨rfl,fit⟩⟩
+  · obtain ⟨rfl,fit⟩ := checkedInt hit
+    exact ⟨rfl,.inl fit⟩
+
+/-- A plain integer endpoint agrees even if only its predecessor fits. -/
+theorem literalEnd {s : Span} {i : Int} {incl : Bool} {a : Tm Φ Γ .int} {n}
+    (plain : c.wantAtRec c.unit s = none) (read : c.tyAtRec c.unit s = some .int)
+    (term : trAt n Φ Γ c .int (.mk (.int i) s) = .ok a) :
+    Endpoint c (.mk (.int i) s) incl a := by
+  cases n with
+  | zero => rw [trAt] at term; contradiction
+  | succ n =>
+    cases n with
+    | zero => simp only [trAt] at term; rw [tr] at term; contradiction
+    | succ n =>
+      have noBv : bvAt c s = none := by unfold bvAt; rw [read]; rfl
+      simp only [trAt] at term
+      rw [tr,plain,noBv] at term
+      change Except.ok (Tm.intLit i) = _ at term
+      cases term
+      intro y hit
+      obtain ⟨rfl,fit⟩ := integerEnd (Φ := Φ) (Γ := Γ) (incl := incl) (i := i) hit
+      have raw : (scanCx c).wantAtRec (scanCx c).unit s = none := plain
+      have ty : typed (scanCx c) s = some .int := read
+      rw [BodyLimits.observe_mk,BodyLimits.Observation.step]
+      by_cases ok : inI64b y = true
+      · simp only [BodyLimits.checked,ok,↓reduceIte,Bind.bind,Except.bind,
+          BodyLimits.Observation.finish,raw,ty]
+        cases incl <;> rfl
+      · obtain ⟨rfl,pred⟩ := fit.resolve_left ok
+        simp only [BodyLimits.checked,ok,Bind.bind,Except.bind,
+          BodyLimits.Observation.upper,BodyLimits.Observation.head,
+          BodyLimits.Observation.variableAt,Expr.k,Expr.sp,raw]
+        simp [ok,pred]
+
+/-- It suffices to compare the two endpoints. Exclusive intervals can
+evaluate even when the unfolded upper endpoint would overflow. -/
+theorem observedInterval {l h : SExpr} {incl : Bool} {s : Span} {d b v u n}
+    {lo hi : Tm Φ Γ .int}
+    (input : Operand c Γ d b (.mk (.range l h incl) s) none v u n .int)
+    (left : ∀ x, evalM elabCfg .empty (fun _ => none) lo.e = .ok (.int x) →
+      observe 999 (scanCx c) [] none l = .ok (.int x))
+    (right : ∀ x, evalM elabCfg .empty (fun _ => none) lo.e = .ok (.int x) →
+      ∀ y, (if incl then evalM elabCfg .empty (fun _ => none) hi.e = .ok (.int y)
+        else UpperValue hi y) →
+      BodyLimits.Observation.upper 999 (scanCx c) h incl
+        (observe 999 (scanCx c) [] none h) = .ok (.int y)) :
+    Observed c (.mk (.range l h incl) s) (if incl then Tm.rangeSet lo hi else rangeExcl lo hi) := by
+  intro xs run _ _ strategy ok
+  cases incl with
+  | false =>
+    obtain ⟨x,y,lx,hy,size⟩ := exclusive (lo := lo) (hi := hi) run
+    cases rangeCount input (left x lx) (right x lx y hy) ok
+    simpa using size
+  | true =>
+    change evalM _ _ _ (.rangeSet lo.e hi.e) = _ at run
+    rw [evalM] at run
+    cases lx : evalM elabCfg .empty (fun _ => none) lo.e with
+    | err => rw [lx] at run; contradiction
+    | ok a =>
+      rw [lx] at run
+      cases a <;> try contradiction
+      cases hy : evalM elabCfg .empty (fun _ => none) hi.e with
+      | err => rw [hy] at run; contradiction
+      | ok z =>
+        rw [hy] at run
+        cases z <;> try contradiction
+        rename_i x y
+        cases run
+        cases rangeCount input (left x lx) (right x lx y hy) ok
+        exact intervalSize x y
+
+def PlainInt (c : Cx) (e : SExpr) : Prop :=
+  ∃ i s, e = .mk (.int i) s ∧ c.wantAtRec c.unit s = none ∧ c.tyAtRec c.unit s = some .int
+
+private theorem endpointOf {n} {a : Tm Φ Γ .int} {incl : Bool}
+    (term : trAt n Φ Γ c .int e = .ok a)
+    (other : ¬ PlainInt c e → Endpoint c e incl a) : Endpoint c e incl a := by
+  by_cases simple : PlainInt c e
+  · obtain ⟨i,s,rfl,plain,read⟩ := simple
+    exact literalEnd plain read term
+  exact other simple
+
+/-- Require agreement only for the two actual translations, and only
+for the upper endpoint when the lower endpoint evaluates. -/
+def Bounds (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (n : Nat) (l h : SExpr) (incl : Bool) : Prop :=
+  ∀ lo hi : Tm Φ Γ .int, trAt n Φ Γ c .int l = .ok lo → trAt n Φ Γ c .int h = .ok hi →
+    (¬ PlainInt c l → Endpoint c l true lo) ∧
+    (∀ x, evalM elabCfg .empty (fun _ => none) lo.e = .ok (.int x) →
+      ¬ PlainInt c h → Endpoint c h incl hi)
+
+theorem rangeTranslation {l h : SExpr} {incl : Bool} {s : Span} {d b v u n}
+    (input : Operand c Γ d b (.mk (.range l h incl) s) none v u n κ)
+    (plain : c.wantAtRec c.unit s = none)
+    (term : tr n Φ Γ c (.mk (.range l h incl) s) = .ok ⟨.set κ,dom⟩)
+    (bounds : Bounds Φ Γ c (n-1) l h incl) :
+    Observed c (.mk (.range l h incl) s) dom := by
+  cases n with
+  | zero => rw [tr] at term; contradiction
+  | succ n =>
+    rw [tr,plain] at term
+    cases left : trAt n Φ Γ c .int l with
+    | error => rw [left] at term; contradiction
+    | ok lo =>
+      rw [left] at term
+      cases right : trAt n Φ Γ c .int h with
+      | error => rw [right] at term; contradiction
+      | ok hi =>
+        rw [right] at term
+        change Except.ok (⟨.set .int,if incl then Tm.rangeSet lo hi else rangeExcl lo hi⟩ : STm Φ Γ) = _ at term
+        cases term
+        obtain ⟨lower,upper⟩ := bounds lo hi left right
+        apply observedInterval (lo := lo) (hi := hi) input
+        · exact endpointOf left lower
+        · intro x hit
+          exact endpointOf right (upper x hit)
 
 theorem observedEmpty (empty : dom.e = .setEmpty) : Observed c e dom := by
   intro xs run many

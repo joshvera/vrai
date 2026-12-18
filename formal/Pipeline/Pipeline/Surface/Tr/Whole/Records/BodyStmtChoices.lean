@@ -72,6 +72,29 @@ def KeyObservations (rs : RequestRoots st) (Φ : FnTyEnv) : Prop :=
     ∀ dom : Tm Φ Γ (.set κ), tr (n-1) Φ Γ c keys = .ok ⟨.set κ,dom⟩ →
     dom.e ≠ .setEmpty → (∀ x, dom.e ≠ .var x) → Observed c keys dom
 
+def PlainRange (c : Cx) (keys : SExpr) : Prop :=
+  ∃ l h incl s, keys = .mk (.range l h incl) s ∧ c.wantAtRec c.unit s = none
+
+/-- For a plain range only the two endpoint observations remain.
+Keep the committed visit and the scanner result available in both cases. -/
+structure KeyChildren (rs : RequestRoots st) (Φ : FnTyEnv) : Prop where
+  bounds : ∀ {Γ c n d z e w l h incl s vals p m κ},
+    DrawRun rs Γ c n (d+4) z e w → Maps e (.mk (.range l h incl) s) vals →
+    PicksScan (scanCx c) n (.mk (.range l h incl) s) vals →
+    Operand c Γ d z (.mk (.range l h incl) s) none p m (n-1) κ →
+    c.wantAtRec c.unit s = none → Bounds Φ Γ c (n-1-1) l h incl
+  other : ∀ {Γ c n d z e w keys vals p m κ}, DrawRun rs Γ c n (d+4) z e w → Maps e keys vals →
+    PicksScan (scanCx c) n keys vals → Operand c Γ d z keys none p m (n-1) κ →
+    ¬ PlainRange c keys → ∀ dom : Tm Φ Γ (.set κ), tr (n-1) Φ Γ c keys = .ok ⟨.set κ,dom⟩ →
+    dom.e ≠ .setEmpty → (∀ x, dom.e ≠ .var x) → Observed c keys dom
+
+theorem observations (children : KeyChildren rs Φ) : KeyObservations rs Φ := by
+  intro Γ c n d z e w keys vals p m κ source shape seen input dom term nonempty closed
+  by_cases range : PlainRange c keys
+  · obtain ⟨l,h,incl,s,rfl,plain⟩ := range
+    exact rangeTranslation input plain term (children.bounds source shape seen input plain)
+  exact children.other source shape seen input range dom term nonempty closed
+
 theorem terms {p m q a} (expr : Expressions rs Φ) (observe : KeyObservations rs Φ)
     (source : DrawRun rs Γ c n (d+4) z e w) (shape : Maps e keys vals)
     (seen : PicksScan (scanCx c) n keys vals)

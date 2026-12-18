@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 738 named
+The `experimental-whole-batch` recipe builds it and checks all 744 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses.
@@ -10,6 +10,8 @@ The selected run supplies the let lookup equations. Neither induction
 asserts whole-model soundness.
 
 ## Interface change request for #440, folded exclusive map keys
+
+ICR #11 was accepted and applied in `f7fce1bb`. The reproducer below describes the earlier scanner.
 
 At `9233bea9` (whole-bodies `4e7e9f1b`, ICR #10), `Picks.KeyObservations`
 is false. The scanner accepts a selected initializer whose map draw
@@ -509,8 +511,18 @@ operand visits. [`Picks.count`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/
 derives the bound from the source strategy and target evaluation.
 Quoting preserves length. Symbolic choices and empty key lists need no
 agreement. For nonempty keys the last value visit, freshness and
-`Fuel.atType` supply all earlier picks. `Picks.KeyObservations` remains
-open for the expression semantics of the key set.
+`Fuel.atType` supply all earlier picks.
+
+[`Picks.observations`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtChoices.lean)
+reduces plain ranges to the two translated bounds. The upper child is
+needed only after the lower bound evaluates. For exclusive intervals,
+`Picks.exclusive` bounds the filtered set by removing the upper member,
+or uses the literal predecessor when translation folded it.
+`Picks.literalEnd` proves agreement for uncoerced Int literals, including
+the exclusive endpoint at 2^63. The gate checks that the sole key is
+2^63 − 1 and that the inclusive form falls back. The remaining
+`Picks.KeyChildren` obligations cover other endpoints and key expressions,
+including outer conversions.
 `statementCases` composes these proofs with the inline and tail children.
 
 [`invocations`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtChildren.lean)

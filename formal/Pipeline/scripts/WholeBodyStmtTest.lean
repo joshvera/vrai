@@ -224,6 +224,39 @@ private def keyRange (i : Int) : SExpr :=
     unless count == n && ks.length == n do throw <| IO.userError "range count mismatch"
   IO.println "Checked scalar projections and one-key and ten-key ranges"
 
+private def limitCx := ctx { start with
+  tyAt := (start.tyAt.insert (0,61,62) .int).insert (0,65,66) .int }
+
+example : Picks.Endpoint limitCx (keyEndpoint 9223372036854775808) false
+    (Tm.intLit (Φ := noFns) (Γ := emptyΓ) 9223372036854775808) := by
+  let s : Span := ⟨65,66⟩
+  have raw : limitCx.wantAtRec limitCx.unit s = none := by
+    simp [Cx.wantAtRec,limitCx,ctx,Cx.forCall,start,s]
+  have ty : limitCx.tyAtRec limitCx.unit s = some .int := by
+    simp [Cx.tyAtRec,limitCx,ctx,Cx.forCall,start,s]
+  have bv : bvAt limitCx s = none := by unfold bvAt; rw [ty]; rfl
+  apply Picks.literalEnd (n := 4) (i := 9223372036854775808) raw ty
+  simp only [trAt]
+  rw [tr,raw,bv]
+  rfl
+
+#eval show IO Unit from do
+  let lo : SExpr := .mk (.int 9223372036854775807) ⟨61,62⟩
+  let hi := keyEndpoint 9223372036854775808
+  for incl in [false,true] do
+    let keys : SExpr := .mk (.range lo hi incl) ⟨61,66⟩
+    let .ok ⟨.set .int,dom⟩ := tr 12 noFns emptyΓ limitCx keys
+      | throw <| IO.userError "endpoint translation failed"
+    let source := BodyLimits.enumeration (scanCx limitCx) keys
+    let target := closedElems (Φ := noFns) (Γ := emptyΓ) "maps" .int dom.e
+    match incl, source, target with
+    | false, .ok (.closed 1), .ok [key] =>
+      unless key.e == .intLit 9223372036854775807 do
+        throw <| IO.userError "wrong sole key at the exclusive upper limit"
+    | true, .ok (.fallback _), .error _ => pure ()
+    | _, _, _ => throw <| IO.userError "inclusive and exclusive upper limits disagreed"
+  IO.println "Checked folded and inclusive map endpoints at 2^63"
+
 /- Closed maps allocate one pick per key. A symbolic domain uses a
 single map-valued choice. All three continuations read the bound map. -/
 #eval show IO Unit from do
@@ -2105,6 +2138,8 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Picks.Operand.lastVisit, ``Picks.terms, ``actionLetChildren,
     ``Pipeline.Surface.Tr.Fuel.atType,
     ``Picks.evaluated, ``Picks.intervalSize, ``Picks.observedRange, ``Picks.observedVariable,
+    ``Picks.exclusive, ``Picks.rangeCount, ``Picks.literalEnd, ``Picks.observedInterval,
+    ``Picks.rangeTranslation, ``Picks.observations,
     ``Picks.observedEmpty, ``Picks.count, ``Picks.Operand.room,
     ``Calls.probeTrace, ``StmtPath.receiverFresh, ``Invoke.visits, ``Invoke.sequence, ``Invoke.inputs,
     ``Invoke.Prefix.caller, ``Invoke.bind, ``Invoke.inline, ``invocations,
