@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 265
+# F0019 expression induction, #440 checkpoint 266
 
 ## Accepted interface change, derived field arity
 
@@ -335,6 +335,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 266, fuel for an ordinary getter body
+
+`GetterSite.routes` retains the inactive stack test and the strict
+bound `2 < n` from the successful block scan. The remaining block
+budget is positive even for a body with no statements. The same-key
+predicate route has no such scan and remains separate.
+
+For induct-records at `ff436e96f`, `ScanCases.inlineGetter` already
+supplies the translated receiver. Import `BodyExprInline` directly
+for shared inlining lemmas with the actual caller (including its
+marker) and `n = remaining - 1`. The expression lane owns this
+reduction. Records can supply its own `DerivedSite` evidence without
+importing the expression visit induction. 15 obligations remain.
 
 ### Checkpoint 265, getter dispatch at a selected caller
 

@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprInline
 import Pipeline.Surface.Tr.Whole.Records.BodyExprConversion
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFields
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScanCases
@@ -283,12 +284,19 @@ theorem GetterSite.routes {ρ fn home t} {i e hint k}
     (path : ValuePath rs c (i+2) b e hint k) (finalState : c.st = st)
     (body : GetterBodyScan c key fn home n) :
     (home = c.unit ∧ key = c.key ∧ t = rs.state ∧ v.ty = .bool) ∨
+      GetterInline.Inactive c key home ∧ 2 < n ∧
       ∃ j, BodyLimits.Failure.visit j
         (BodyLimits.Failure.callScope (if home != c.unit then {c with stack := [], recs := []} else c)
           key fn home) (n-2) (.block false fn.body) = .ok () := by
+  suffices (home = c.unit ∧ key = c.key ∧ t = rs.state ∧ v.ty = .bool) ∨
+      GetterInline.Inactive c key home by
+    rcases this with recCall | off
+    · exact .inl recCall
+    obtain ⟨j,seen⟩ := body off
+    exact .inr ⟨off,GetterInline.room seen,j,seen⟩
   obtain ⟨empty,pure⟩ := path.pureCaller
   by_cases foreign : (home != c.unit) = true
-  · exact .inr (body (by rw [ite_eq_left foreign]; rfl))
+  · exact .inr (by unfold GetterInline.Inactive; rw [ite_eq_left foreign]; rfl)
   by_cases localKey : key = c.key
   · obtain ⟨ps,sig⟩ := site.signature
     have same := decl.callable
@@ -298,9 +306,7 @@ theorem GetterSite.routes {ρ fn home t} {i e hint k}
     obtain ⟨params,ret⟩ := pure _ _ sig
     exact .inl ⟨by simpa using foreign,localKey,(List.cons.inj params).1,ret⟩
   right
-  apply body
-  rw [ite_eq_right foreign,empty,path.matchScope.active]
-  simp [localKey]
+  simp [GetterInline.Inactive,foreign,empty,path.matchScope.active,localKey]
 
 /-- Field translation reduces to evaluating the receiver and
 inlining the selected function at the scanner's exact budget. -/
