@@ -315,6 +315,47 @@ def FlatChildren (scanDepth : Nat) (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check
         (Check.exprAt d e hint).run z = .ok (y,last) → BodyExpr.LayoutEq y.ty target →
         ∃ b, trAt n .empty env pair.2 τ e = .ok b
 
+theorem FlatAt.member {Δ k rest cs}
+    (reached : FlatAt Γ c τ n arms (BodyLimits.ctors q t) Δ (k::rest))
+    (same : q.toCx = scanCx { c with met := none }) (table : c.ctorInfo t = .ok cs) :
+    (k.name,k.fields) ∈ cs := by
+  have rows := tableAgreement (t := t) same
+  rw [table] at rows
+  rw [← show Guard.rows (BodyLimits.ctors q t) = cs from rows]
+  exact List.mem_map.mpr ⟨k,reached.source.2 _ List.mem_cons_self,rfl⟩
+
+theorem FlatChildren.install {Δ k rest ts binds p loc hint target}
+    (work : FlatChildren scanDepth q Γ c t τ n arms d a w target)
+    (fresh : BodyExpr.MatchScope c) (after : BodyExpr.Frame c.st a Γ c)
+    (reached : FlatAt Γ c τ n arms (BodyLimits.ctors q t) Δ (k::rest))
+    (fields : k.fields.mapM (c.lay ·.ty) = .ok ts)
+    (pick : ctorArm k.name (k.fields.map c.patternField) n arms = .ok (binds,e))
+    (scan : BodyLimits.Failure.expected scanDepth q n e = .ok ())
+    (mem : _root_.Surface.Arm.mk p e loc ∈ arms)
+    (found : patBinds k.name (k.fields.map c.patternField) n p = some (.ok binds))
+    (row : BodyExpr.RowAt d arms t target a w p e u z hint)
+    (valid : ArmIndices c.st t u z hint)
+    (writes : BodyExpr.FieldWrites k.fields binds u m) (exported : BodyExpr.Exports m z) :
+    let x := if binds.isEmpty then generated "ignore" else generated "p"
+    let pair := fieldLets (Φ := .empty) c ts x binds
+    ∃ b, trAt n .empty (letEnv pair.1 (Δ.extend x (Front.tupTy ts))) pair.2 τ e = .ok b := by
+  obtain ⟨_,_,_,_,_,_,pre,_,entered⟩ := row.start
+  have opened := (after.transport pre.restore).entered entered
+  let role := if binds.isEmpty then "ignore" else "p"
+  have kind : role = "ignore" ∨ role = "p" := by unfold role; split <;> simp
+  have held := opened.held fresh (reached.source.1.keep fresh role kind (Front.tupTy ts))
+  have read : Δ.extend (generated role) (Front.tupTy ts) (generated role) =
+      some (Front.tupTy ts) := by simp [TyEnv.extend]
+  obtain ⟨_,installed,same⟩ := writes.install (Φ := .empty) fields held fresh.separate read
+  have post := exported.frame installed
+  obtain ⟨_,_,run,layout⟩ := row.body
+  dsimp only
+  rw [show (if binds.isEmpty then generated "ignore" else generated "p") = generated role by
+    unfold role; split <;> rfl]
+  exact work reached fields pick scan mem found row valid
+    ⟨post.scope,same,post.unit,post.owner,post.recording,
+      row.mode.trans opened.ordinary⟩ run layout
+
 theorem flatHeads {cs} (tags : Tags.Valid c.st) (same : q.toCx = scanCx { c with met := none })
     (table : c.ctorInfo t = .ok cs) (fresh : BodyExpr.MatchScope c) (after : BodyExpr.Frame c.st a Γ c)
     (schedule : BodyExpr.ArmSchedule d arms t s a w raw m)
@@ -332,27 +373,10 @@ theorem flatHeads {cs} (tags : Tags.Valid c.st) (same : q.toCx = scanCx { c with
   obtain ⟨_,run⟩ := row.pattern
   have flat : flatPattern c t p = true := List.all_eq_true.mp known _ mem
   have empty : Sibling.locals u = [] := by cases entered; rfl
-  have rows := tableAgreement (t := t) same
-  rw [table] at rows
-  have member : (k.name,k.fields) ∈ cs := by
-    rw [← show Guard.rows (BodyLimits.ctors q t) = cs from rows]
-    exact List.mem_map.mpr ⟨k,reached.source.2 _ List.mem_cons_self,rfl⟩
+  have member := reached.member same table
   obtain ⟨_,writes,exported⟩ := flatWrites flat found run depth empty valid.state valid.input
     opened.unit valid.tables registry unit clear (tags.names t) table member
-  let role := if binds.isEmpty then "ignore" else "p"
-  have kind : role = "ignore" ∨ role = "p" := by unfold role; split <;> simp
-  have held := opened.held fresh (reached.source.1.keep fresh role kind (Front.tupTy ts))
-  have read : Δ.extend (generated role) (Front.tupTy ts) (generated role) =
-      some (Front.tupTy ts) := by simp [TyEnv.extend]
-  obtain ⟨_,installed,same⟩ := writes.install (Φ := .empty) fields held fresh.separate read
-  have post := exported.frame installed
-  obtain ⟨_,_,run,layout⟩ := row.body
-  dsimp only
-  rw [show (if binds.isEmpty then generated "ignore" else generated "p") = generated role by
-    unfold role; split <;> rfl]
-  exact work reached fields pick scan mem found row valid
-    ⟨post.scope,same,post.unit,post.owner,post.recording,
-      row.mode.trans opened.ordinary⟩ run layout
+  exact work.install fresh after reached fields pick scan mem found row valid writes exported
 
 private theorem headScan {p : _root_.Surface.Pattern} {sp}
     (same : q.toCx = scanCx { c with met := none })
@@ -803,6 +827,41 @@ theorem leafWrites {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endSt
       rw [same]; exact flat
     exact ⟨u,.nil,empty (noBinding known run look)⟩
   all_goals rw [patBinds.eq_def] at chosen; cases chosen
+
+/-- Translate a reached flat leaf under the bindings from role
+replay. The body induction hypothesis is used only after installation. -/
+theorem leafBody {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState}
+    {Δ k rest ts binds p loc hint target cs}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs act dep b xs tail fuel Γ c)
+    (slot : SlotInSuffix (.mk (.match_ x arms) s) endState (if act then rs.state else .bool)
+      tail act dep b xs)
+    (tags : Tags.Valid c.st) (same : q.toCx = scanCx { c with met := none })
+    (table : c.ctorInfo t = .ok cs) (fresh : BodyExpr.MatchScope c) (after : BodyExpr.Frame c.st a Γ c)
+    (ok : (BodyLayout.ArmPlan.plan q s false t (n+1) arms).run scanDepth q false t = .ok ())
+    (known : flatNames c t arms = true)
+    (work : FlatChildren scanDepth q Γ c t τ n arms (d+3) a w target)
+    (reached : FlatAt Γ c τ n arms (BodyLimits.ctors q t) Δ (k::rest))
+    (fields : k.fields.mapM (c.lay ·.ty) = .ok ts)
+    (pick : ctorArm k.name (k.fields.map c.patternField) n arms = .ok (binds,e))
+    (scan : BodyLimits.Failure.expected scanDepth q n e = .ok ())
+    (mem : _root_.Surface.Arm.mk p e loc ∈ arms)
+    (found : patBinds k.name (k.fields.map c.patternField) n p = some (.ok binds))
+    (row : BodyExpr.RowAt (d+3) arms t target a w p e u z hint)
+    (valid : ArmIndices c.st t u z hint)
+    (single : ∀ ps sp, p ≠ _root_.Surface.Pattern.mk (.or ps) sp)
+    (intervals : LeafIntervals q.toCx d u z t p) :
+    let x := if binds.isEmpty then generated "ignore" else generated "p"
+    let pair := fieldLets (Φ := .empty) c ts x binds
+    ∃ b, trAt n .empty (letEnv pair.1 (Δ.extend x (Front.tupTy ts))) pair.2 τ e = .ok b := by
+  have flat : flatPattern c t p = true := List.all_eq_true.mp known _ mem
+  have member := reached.member same table
+  cases n with
+  | zero => rw [patBinds] at found; cases found
+  | succ n =>
+    obtain ⟨_,writes,exported⟩ := leafWrites (k := k) selected here slot same after ok mem row
+      (valid.scrutinee row) (tags.names t) table member flat single found intervals
+    exact work.install fresh after reached fields pick scan mem found row valid writes exported
 
 theorem dispatch {term : Tm .empty Γ σ}
     (same : q.toCx = scanCx { c with met := none })

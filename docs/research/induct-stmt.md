@@ -858,6 +858,13 @@ the original scope. `LeafIntervals` states the remaining outside
 observations only at actual checker results. Alternatives still need
 the path through the checker's temporary scopes.
 
+`leafBody` follows a reached flat constructor through its actual arm
+pick and checked row. `FlatAt.member` recovers the corresponding table
+entry and `FlatChildren.install` supplies the exported frame to the body
+induction hypothesis. Both the existing flat proof and the replay proof
+use this installation step. The latter still needs the outside intervals
+and the recursive body translation.
+
 `Window.push` recovers the original binding state, including the role
 write, from a singleton miss and the checked probe. `Window.fieldStep`
 installs this local at the payload index or skips a wildcard. It needs
