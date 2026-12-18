@@ -448,6 +448,32 @@ destination takes two steps, then the conversion and receiver one each. -/
           throw <| IO.userError "wrong equality result"
   IO.println "Checked equality in both operand orders on sets and fixed-width integers"
 
+#eval show IO Unit from do
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  let one : SExpr := .mk (.int 1) ⟨181,182⟩
+  let two : SExpr := .mk (.int 2) ⟨188,189⟩
+  let narrow : SExpr := .mk (.bitVec "1i8") ⟨181,184⟩
+  let small : SExpr := .mk (.set [one]) ⟨180,183⟩
+  let large : SExpr := .mk (.set [.mk (.int 1) ⟨186,187⟩,two]) ⟨185,190⟩
+  for (x,y) in [(one,two),(narrow,two),(small,large)] do
+    for reverse in [false,true] do
+      let (l,r) := if reverse then (y,x) else (x,y)
+      let e : SExpr := .mk (.binary .le l r) ⟨179,191⟩
+      let .ok (_,st) := (Check.exprAt 32 e none).run start
+        | throw <| IO.userError "ordering failed to check"
+      let c := Cx.forCall st 0 "test" "test"
+      let a : BodyLimits.ScanCx := ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some start⟩
+      let .ok () := BodyLimits.Failure.visit 1000 a 9 (.value e)
+        | throw <| IO.userError "ordering scan failed"
+      let .ok ⟨.bool,term⟩ := tr 9 .empty (fun _ => none) c e
+        | throw <| IO.userError "ordering failed to translate"
+      let .ok (.bool result) := TypedTLA.evalM elabCfg .empty (fun _ => none) term.e
+        | throw <| IO.userError "ordering failed to evaluate"
+      unless result != reverse do
+        throw <| IO.userError "ordering reversed its operands"
+  IO.println "Checked integer, bit-vector and subset ordering in both directions"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -471,6 +497,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Binary.operands, ``BodyStmt.Binary.number, ``BodyStmt.Binary.numericTerms, ``BodyStmt.Binary.rhsPair,
   ``BodyStmt.Binary.logicalChain, ``BodyStmt.Binary.arithmeticChain, ``BodyStmt.Binary.rhsChain,
   ``BodyStmt.Binary.siblings, ``BodyStmt.Binary.innerRead, ``BodyStmt.Binary.siblingTerms, ``BodyStmt.Binary.rhsEquality,
+  ``BodyStmt.Binary.orderRun, ``BodyStmt.Binary.orderTerms, ``BodyStmt.Binary.rhsOrder,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

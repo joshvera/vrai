@@ -581,6 +581,10 @@ recording on the right. `Binary.dispatch` uses the surviving reads to
 select the same fixed-width or ordinary left operand as the scanner.
 The gate evaluates `==` and `!=` for a typed and an untyped integer,
 then an empty and a nonempty set, in both orders.
+`Binary.rhsOrder` recovers the pair layout after sibling coercion.
+The left set in a subset test translates under the binding for the
+right set. The two generated variable reads follow from distinct names.
+The gate checks integer, fixed-width and set ordering in both directions.
 `checkedRhsForm` excludes `BodyLayout.NonValue` (including an `if`
 without an `else`) and generic paths without a member. The other
 non-leaves still need their value translation. When a recorded

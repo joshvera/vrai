@@ -101,7 +101,7 @@ theorem equalityTerms (kind : Equality op) (scanner : q.toCx = scanCx { c with m
 
 def EqualityChildren (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (l r : SExpr) : Prop :=
   ∀ {z p h}, (Check.pairAt (d+1) l r).run b = .ok ((p,h),z) →
-    SiblingChildren a Γ 999 n d b l r z
+    SiblingChildren (.inferred r) a Γ 999 n d b l r z
 
 theorem rhsEquality (kind : Equality op) (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
@@ -127,7 +127,7 @@ theorem rhsEquality (kind : Equality op) (fresh : c.met = none)
     obtain ⟨j,p,h,rfl,ty,pair⟩ := equalityRun kind body
     rw [ty] at intrinsic
     cases intrinsic
-    obtain ⟨_,rl,rr,lhs,rhs⟩ := siblingTerms (siblings pair) caller scanner left right (children pair)
+    obtain ⟨_,_,rl,rr,lhs,rhs⟩ := siblingTerms (side := .inferred r) (siblings pair) caller scanner left right (children pair)
     exact equalityTerms kind scanner rl rr lhs rhs
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Binary

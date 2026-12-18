@@ -26,36 +26,49 @@ private theorem probe {test} (run : (Check.needsContext x).run b = .ok (test,z))
     cases test <;> rfl
   exact (BodyExpr.seedIndexRun one).1
 
+private theorem erased (v : V) (st : St) (n : Nat) :
+    lay st n (Check.coerce v (Check.erase v.ty)).ty = lay st n v.ty := by
+  have eq := BodyExpr.eraseLayout (st := st) (n := n) (t := v.ty)
+  have no : Check.narrowsToNat v.ty (Check.erase v.ty) = false := by
+    cases v.ty <;> simp only [Check.erase] <;> rfl
+  simp only [Check.coerce,no,Bool.false_eq_true,↓reduceIte,Check.coerceTy]
+  repeat' first | rfl | exact eq | split
+
 private theorem compatible (run : (Check.pairCheckedV v y s).run b = .ok ((p,h),z)) :
-    Check.compatible y.ty (Check.siblingTy v.ty) = true ∧ z = b := by
+    Check.compatible y.ty (Check.siblingTy v.ty) = true ∧ z = b ∧
+      ∀ st n, lay st n v.ty = lay st n p.ty := by
   unfold Check.pairCheckedV at run
   obtain ⟨⟨⟩,_,ok,done⟩ := bindRun run
   unfold Check.expectTy at ok
   split at ok
   · cases ok
-    split at done <;> cases done <;> exact ⟨by assumption,rfl⟩
+    split at done <;> cases done
+    · exact ⟨by assumption,rfl,fun st n => (erased v st n).symm⟩
+    · exact ⟨by assumption,rfl,fun _ _ => rfl⟩
   · obtain ⟨_,_,_,rest⟩ := bindRun ok
     obtain ⟨_,_,_,bad⟩ := bindRun rest
     contradiction
 
-inductive Siblings (d : Nat) (b : St) (l r : SExpr) (z : St) : Prop where
+inductive Siblings (d : Nat) (b : St) (l r : SExpr) (z : St) (t : Check.Ty) : Prop where
   | left {v y : V} {u : St} (order : BodyExpr.LeftFirst b l r)
       (lhs : (Check.exprAt d l none).run b = .ok (v,u))
       (rhs : (Check.exprInnerAt (d-1) r (some (Check.siblingTy v.ty))).run u = .ok (y,z))
       (same : Check.compatible y.ty (Check.siblingTy v.ty) = true)
+      (inferred : ∀ st n, lay st n v.ty = lay st n t)
   | right {v y : V} {u : St} {w} (order : BodyExpr.RightFirst b l r y w)
       (rhs : (Check.exprAt d r none).run b = .ok (y,u))
       (lhs : (Check.exprAt d l w).run u = .ok (v,z))
       (same : ∀ st n, lay st n v.ty = lay st n y.ty)
+      (inferred : ∀ st n, lay st n v.ty = lay st n t)
 
 private theorem hinted (order : BodyExpr.RightFirst b l r y (some y.ty))
     (rhs : (Check.exprAt d r none).run b = .ok (y,u))
-    (lhs : (Check.exprAt d l (some y.ty)).run u = .ok (v,z)) : Siblings d b l r z := by
+    (lhs : (Check.exprAt d l (some y.ty)).run u = .ok (v,z)) : Siblings d b l r z v.ty := by
   obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr lhs
-  exact .right order rhs lhs (fun _ _ => trace.expectedLayout)
+  exact .right order rhs lhs (fun _ _ => trace.expectedLayout) (fun _ _ => rfl)
 
 theorem siblings (run : (Check.pairAt (d+1) l r).run b = .ok ((p,h),z)) :
-    Siblings d b l r z := by
+    Siblings d b l r z p.ty := by
   rw [Check.pairAt.eq_def] at run
   dsimp only at run
   obtain ⟨_,_,first,more⟩ := bindRun run
@@ -70,9 +83,9 @@ theorem siblings (run : (Check.pairAt (d+1) l r).run b = .ok ((p,h),z)) :
       exact hinted (.literal first lit (by rw [ite_eq_left has])) rhs lhs
     · rename_i no
       obtain ⟨_,_,lhs,done⟩ := bindRun more
-      obtain ⟨ok,rfl⟩ := compatible done
+      obtain ⟨ok,rfl,layout⟩ := compatible done
       exact .right (.literal first lit (by rw [ite_eq_right no])) rhs lhs
-        (fun _ _ => ((BodyExpr.compatibleLayout ok).trans BodyExpr.siblingLayout).symm)
+        (fun _ _ => ((BodyExpr.compatibleLayout ok).trans BodyExpr.siblingLayout).symm) layout
   · rename_i other
     obtain ⟨_,_,a,more⟩ := bindRun more
     cases probe a
@@ -93,8 +106,8 @@ theorem siblings (run : (Check.pairAt (d+1) l r).run b = .ok ((p,h),z)) :
       | succ d =>
         rw [Check.pairRhsAt.eq_def] at more
         obtain ⟨_,_,rhs,done⟩ := bindRun more
-        obtain ⟨ok,rfl⟩ := compatible done
-        exact .left ⟨_,_,a,first,other,no⟩ lhs rhs ok
+        obtain ⟨ok,rfl,layout⟩ := compatible done
+        exact .left ⟨_,_,a,first,other,no⟩ lhs rhs ok layout
 
 theorem innerRead (run : (Check.exprInnerAt d x w).run b = .ok (v,z))
     (active : b.record = true) (slot : TypeWrite.Survives c z x.sp) :
@@ -112,25 +125,43 @@ def OperandTerm (atType : Bool) (c : Cx) (Γ : TyEnv) (n : Nat) (x : SExpr) (σ 
   if atType then ∃ a, trAt n .empty Γ c σ x = .ok a
   else ∃ a, tr n .empty Γ c x = .ok ⟨σ,a⟩
 
+/-- The subset translation suspends the left set under a let binding
+for the right set. All other left operands stay in the caller scope. -/
+inductive Side where
+  | inferred (r : SExpr)
+  | ordered
+  | right
+
+def Side.scan (side : Side) (q : ScanCx) (x : SExpr) : Bool :=
+  match side with
+  | .inferred r => bits q x r
+  | _ => true
+
+def Side.term (side : Side) (q : ScanCx) (c : Cx) (Γ : TyEnv) (n : Nat) (x : SExpr) (σ : Ty) : Prop :=
+  match side, σ with
+  | .ordered, .set t =>
+    ∃ a, trAt n .empty (Γ.extend (c.temp "subsetS") (.set t)) c.deeper (.set t) x = .ok a
+  | _, _ => OperandTerm (side.scan q x) c Γ n x σ
+
 inductive CheckChild (d : Nat) (b : St) (x : SExpr) (w : Option Check.Ty) (v : V) (z : St) : Prop where
   | full (run : (Check.exprAt d x w).run b = .ok (v,z))
   | inner (run : (Check.exprInnerAt d x w).run b = .ok (v,z))
 
 def OperandChild (c : Cx) (Γ : TyEnv) (i n d : Nat) (b : St) (x : SExpr)
-    (w : Option Check.Ty) (v : V) (z : St) (atType : ScanCx → Bool) : Prop :=
+    (w : Option Check.Ty) (v : V) (z : St) (side : Side) : Prop :=
   ∀ {q}, BodyExpr.Frame c.st b Γ c → CheckChild d b x w v z →
-    ScanCx.toCx q = scanCx { c with met := none } → (input q (atType q) n x).run i = .ok () →
+    ScanCx.toCx q = scanCx { c with met := none } → (input q (side.scan q x) n x).run i = .ok () →
     TypeWrite.Survives c z x.sp ∧
-    ∀ {σ}, lay c.st layDepth v.ty = some σ → OperandTerm (atType q) c Γ n x σ
+    ∀ {σ}, lay c.st layDepth v.ty = some σ → side.term q c Γ n x σ
 
-theorem operandTerm {atType} (frame : BodyExpr.Frame c.st b Γ c) (check : CheckChild d b x w v z)
+theorem operandTerm {side : Side} (frame : BodyExpr.Frame c.st b Γ c) (check : CheckChild d b x w v z)
     (scanner : q.toCx = scanCx { c with met := none })
-    (scan : (input q (atType q) n x).run i = .ok ())
-    (child : OperandChild c Γ i n d b x w v z atType) :
-    ∃ σ, lay c.st layDepth v.ty = some σ ∧ NumericRead c x.sp σ ∧ OperandTerm (atType q) c Γ n x σ := by
+    (scan : (input q (side.scan q x) n x).run i = .ok ())
+    (child : OperandChild c Γ i n d b x w v z side) :
+    ∃ σ, lay c.st layDepth v.ty = some σ ∧ NumericRead c x.sp σ ∧ side.term q c Γ n x σ := by
   obtain ⟨slot,terms⟩ := child frame check scanner scan
   have site : BodyLimits.site q x.sp = .ok () := by
-    cases bit : atType q <;> rw [bit] at scan
+    cases bit : side.scan q x <;> rw [bit] at scan
     · cases i with
       | zero => contradiction
       | succ i => exact (valueSite (d := i) (n := n) scan).1
@@ -151,42 +182,42 @@ theorem operandTerm {atType} (frame : BodyExpr.Frame c.st b Γ c) (check : Check
   rw [look]
   exact seen
 
-def SiblingChildren (c : Cx) (Γ : TyEnv) (i n d : Nat) (b : St) (l r : SExpr) (z : St) : Prop :=
+def SiblingChildren (side : Side) (c : Cx) (Γ : TyEnv) (i n d : Nat) (b : St) (l r : SExpr) (z : St) : Prop :=
   (∀ {v y u}, BodyExpr.LeftFirst b l r →
     (Check.exprAt d l none).run b = .ok (v,u) →
     (Check.exprInnerAt (d-1) r (some (Check.siblingTy v.ty))).run u = .ok (y,z) →
-    OperandChild c Γ i n d b l none v u (fun q => bits q l r) ∧
-    OperandChild c Γ i n (d-1) u r (some (Check.siblingTy v.ty)) y z (fun _ => true)) ∧
+    OperandChild c Γ i n d b l none v u side ∧
+    OperandChild c Γ i n (d-1) u r (some (Check.siblingTy v.ty)) y z .right) ∧
   (∀ {v y u w}, BodyExpr.RightFirst b l r y w →
     (Check.exprAt d r none).run b = .ok (y,u) →
     (Check.exprAt d l w).run u = .ok (v,z) →
-    OperandChild c Γ i n d b r none y u (fun _ => true) ∧
-    OperandChild c Γ i n d u l w v z (fun q => bits q l r))
+    OperandChild c Γ i n d b r none y u .right ∧
+    OperandChild c Γ i n d u l w v z side)
 
-theorem siblingTerms (tree : Siblings d b l r z) (frame : BodyExpr.Frame c.st b Γ c)
+theorem siblingTerms {t} {side : Side} (tree : Siblings d b l r z t) (frame : BodyExpr.Frame c.st b Γ c)
     (scanner : q.toCx = scanCx { c with met := none })
-    (left : (input q (bits q l r) n l).run i = .ok ()) (right : expected i q n r = .ok ())
-    (children : SiblingChildren c Γ i n d b l r z) :
-    ∃ σ, NumericRead c l.sp σ ∧ NumericRead c r.sp σ ∧
-      OperandTerm (bits q l r) c Γ n l σ ∧ ∃ a, trAt n .empty Γ c σ r = .ok a := by
+    (left : (input q (side.scan q l) n l).run i = .ok ()) (right : expected i q n r = .ok ())
+    (children : SiblingChildren side c Γ i n d b l r z) :
+    ∃ σ, lay c.st layDepth t = some σ ∧ NumericRead c l.sp σ ∧ NumericRead c r.sp σ ∧
+      side.term q c Γ n l σ ∧ ∃ a, trAt n .empty Γ c σ r = .ok a := by
   cases tree with
-  | left order lhs rhs same =>
+  | left order lhs rhs same inferred =>
     obtain ⟨a,h⟩ := children.1 order lhs rhs
     obtain ⟨σ,lt,rl,tl⟩ := operandTerm frame (.full lhs) scanner left a
-    obtain ⟨τ,rt,rr,tr⟩ := operandTerm (atType := fun _ => true) (i := i) (n := n)
+    obtain ⟨τ,rt,rr,tr⟩ := operandTerm (side := .right) (i := i) (n := n)
       (frame.transport (BodyExpr.exprPreserves lhs))
       (.inner rhs) scanner right h
     rw [BodyExpr.compatibleLayout same,BodyExpr.siblingLayout,lt] at rt
     cases rt
-    exact ⟨_,rl,rr,tl,tr⟩
-  | right order rhs lhs same =>
+    exact ⟨_,(inferred _ _).symm.trans lt,rl,rr,tl,tr⟩
+  | right order rhs lhs same inferred =>
     obtain ⟨h,a⟩ := children.2 order rhs lhs
-    obtain ⟨τ,rt,rr,tr⟩ := operandTerm (atType := fun _ => true) (i := i) (n := n)
+    obtain ⟨τ,rt,rr,tr⟩ := operandTerm (side := .right) (i := i) (n := n)
       frame (.full rhs) scanner right h
     obtain ⟨σ,lt,rl,tl⟩ := operandTerm (frame.transport (BodyExpr.exprPreserves rhs))
       (.full lhs) scanner left a
-    rw [same,rt] at lt
-    cases lt
-    exact ⟨_,rl,rr,tl,tr⟩
+    have eq := lt.symm.trans ((same _ _).trans rt)
+    cases eq
+    exact ⟨_,(inferred _ _).symm.trans lt,rl,rr,tl,tr⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Binary
