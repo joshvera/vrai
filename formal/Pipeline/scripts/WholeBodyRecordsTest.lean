@@ -812,6 +812,36 @@ example {c : Cx} {depth fs gs base} {x : Ident} {t i}
   intro scan
   exact Nat.lt_irrefl _ (scan.shortRoom mem _ _ ctor)
 
+-- No restriction on earlier tuple elements or their expected types.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
+    {d n depth fuel : Nat} {raw result : Check.V} {w : Option Check.Ty}
+    {xs : List SExpr} {s : Span}
+    (here : Visit rs (d+1) b (.mk (.tuple xs) s) w raw mid result after fuel Γ c τ)
+    (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.tuple xs) s)))
+    (plain : c.wantAtRec c.unit s = none) (smaller : SmallerValues rs Φ Γ c d) :
+    BodyExpr.Ready n Φ Γ c (.mk (.tuple xs) s) τ := by
+  refine scannedTuple here fits scan plain tuplePrefixScope ?_
+  intro i a e t p m v y σ k f _ eq _ room visit test
+  exact (smaller (by omega) visit room test).1
+
+-- Even an arbitrary computed spread and arbitrary explicit values
+-- leave the original caller and lexical body.
+example {d : Nat} {b z : Check.St} {p args gs base w sp} {v : Check.V}
+    (run : (Check.structExprAt (d+1) p args gs (some base) w sp).run b = .ok (v,z)) :
+    z.body = b.body ∧ z.within = b.within :=
+  (structChecks run).1.checkedScope
+
+-- The prefix before this local shorthand is arbitrary.
+example {a b m : Check.St} {d : Nat} {c : Cx} {x : Ident} {gs fs lo hi p args}
+    (start : RowStart d p args b a)
+    (rows : RowChecks d (⟨x.text,.range lo hi⟩::fs) a gs m)
+    (found : gs.find? (·.1.text == x.text) = some (x,none))
+    (direct : LocalShort b ⟨x.text,.range lo hi⟩) :
+    Short b c x ⟨x.text,.range lo hi⟩ .int :=
+  rows.checkedLocalShort start (by simp) found rfl direct
+
 -- Every nonfinal element of this tuple must leave a frame for the
 -- next one. The scan supplies the budget after each earlier element.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -1377,6 +1407,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``destinationExpected, ``DirectBits.ofImmediate, ``ExplicitSite.bits,
     ``localPathRun, ``FieldCheck.localShort, ``RowChecks.localShort,
     ``RecordScan.shortRoom,
+    ``expressionScope, ``tuplePrefixScope, ``fieldScopes, ``Construction.checkedScope, ``RowChecks.checkedLocalShort,
     ``instGenericScope, ``RowStart.scope, ``Construction.scope,
     ``suffixInterval, ``Visit.during, ``Visit.survives,
     ``DerivedRun.committed, ``DerivedRun.read, ``DerivedRead.present,

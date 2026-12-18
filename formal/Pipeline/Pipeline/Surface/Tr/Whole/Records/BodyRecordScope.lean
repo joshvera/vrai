@@ -1,3 +1,5 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprRestores
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordRows
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordRowChecks
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPatternScope
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuard
@@ -156,5 +158,35 @@ theorem closePrefix {st : St} {rs : BodyLimits.RequestRoots st} {Γ : TyEnv}
   · exact form.preserves visit
   · exact ⟨other pos next checked dep visit form,
       congrArg BodyHistory.Slots.Mode.within (exprMode visit.effective)⟩
+
+/-- The shared checker effect restores both lexical components at
+every successful expression, including probes and conversions. -/
+theorem expressionScope (d : Nat) (e : SExpr) (w : Option Check.Ty) :
+    KeepsScope (Check.exprAt d e w) := by
+  intro a val y run
+  have effect := BodyExpr.exprPreserves run
+  exact ⟨effect.1,effect.2.2.1⟩
+
+theorem tuplePrefixScope {st : St} {rs : BodyLimits.RequestRoots st}
+    {Γ : TyEnv} {c : Cx} {xs : List SExpr} {fuel : Nat} :
+    PreservesTuplePrefix rs Γ c d b xs w fuel := by
+  intro pre x t rest vs a i p u val y σ _ _ _ _ visit
+  exact expressionScope _ _ _ visit.effective
+
+theorem fieldScopes (d : Nat) (gs : Families.Records.Entries) : FieldScopes d gs :=
+  fun _ _ => expressionScope _ _ _
+
+theorem Construction.checkedScope {p args gs base}
+    (run : Construction d b p args gs w base v z) :
+    z.body = b.body ∧ z.within = b.within :=
+  run.scope (fieldScopes d gs) (fun _ _ => expressionScope _ _ _)
+
+theorem RowChecks.checkedLocalShort {p args a fs gs x} {f : Check.Field} {c : Cx} {τ : Ty}
+    (rows : RowChecks d fs a gs m) (start : RowStart d p args b a)
+    (first : fs.find? (·.name == f.name) = some f)
+    (found : gs.find? (·.1.text == f.name) = some (x,none))
+    (layout : c.lay f.ty = .ok τ) (direct : LocalShort b f) :
+    Short b c x f τ :=
+  rows.localShort start.scope.1 (fieldScopes d gs) first found layout direct
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

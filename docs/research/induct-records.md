@@ -1120,6 +1120,23 @@ The controls translate a local Boolean shorthand at one unit of
 `trFields` and exclude a constructor shorthand at the same budget.
 The audit covers 276 results.
 
+## Checkpoint 49
+
+`expressionScope` projects body and owner restoration from
+`BodyExpr.exprPreserves`. The dependency commit imports
+`BodyExprLexical` and `BodyExprRestores` unchanged from the
+statements lane at `4859701b`, which has the same `BodyExprReach`.
+The record adapter adds no lexical induction.
+
+`ScanCases.translate` no longer assumes `ScanCases.earlier`.
+`fieldScopes`, `Construction.checkedScope` and
+`RowChecks.checkedLocalShort` discharge the old field, spread and
+shorthand scope obligations using the existing proofs. The controls
+allow arbitrary tuple elements, explicit fields and spread expressions,
+including an unrestricted prefix before a shorthand. The audit covers
+281 results in 43 records modules. Indexed field visits and recording
+survival are separate from lexical restoration.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

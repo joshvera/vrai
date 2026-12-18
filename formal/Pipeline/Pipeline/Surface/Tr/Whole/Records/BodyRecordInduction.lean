@@ -132,10 +132,6 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) (Γ : TyEnv
     Scanned depth (scanCx c) n (.value (.mk (.field e field) s)) → c.wantAtRec c.unit s = none →
     1 < n → DerivedSite c d b e field r m (depth-1) (n-1) id key σ →
     SmallerValues rs Φ Γ c d → PendingCall Φ Γ c b (n-1) id e field key σ τ
-  earlier : ∀ {d b xs s w r m v z f τ depth n},
-    Visit rs (d+1) b (.mk (.tuple xs) s) w r m v z f Γ c τ → n ≤ f →
-    Scanned depth (scanCx c) n (.value (.mk (.tuple xs) s)) → c.wantAtRec c.unit s = none →
-    PreservesTuplePrefix rs Γ c d b xs w f PendingScope
   arms : ∀ {d b e xs s w r m v z f τ depth n},
     Visit rs (d+1) b (.mk (.match_ e xs) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.match_ e xs) s)) → c.wantAtRec c.unit s = none →
@@ -190,7 +186,7 @@ theorem ScanCases.translate (laws : ScanCases rs Φ Γ c)
     intro _ i r m v τ eq sub child
     exact go (by omega) sub (by omega) child
   case tuple =>
-    refine scannedTuple visit room test plain (closePrefix (laws.earlier visit room test plain)) ?_
+    refine scannedTuple visit room test plain tuplePrefixScope ?_
     intro i b e w r m v last τ k pathFuel _ eq _ fits sub child
     exact (go (by omega) sub fits child).1
   case match_ =>
