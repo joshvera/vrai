@@ -72,11 +72,10 @@ theorem genericWrites {ts member s} :
   intro b
   path_writes
 
-theorem Form.writes {kind s} (form : Form kind sp) :
-    Writes sp (Check.exprAt d (.mk kind s) want) := by
-  intro b v z run
-  obtain ⟨i,raw,mid,_,trace⟩ := BodyExpr.traceExpr run
-  have body := trace.body
+theorem Form.innerWrites {kind s i} (form : Form kind sp) :
+    Writes sp (Check.exprInnerAt (i+1) (.mk kind s) want) := by
+  intro b v z inner
+  obtain ⟨_,body⟩ := BodyExpr.innerRun inner
   have writes : Writes sp (Check.exprBodyAt i (.mk kind s) want) := by
     cases i with
     | zero => rw [Check.exprBodyAt] at body; contradiction
@@ -90,16 +89,23 @@ theorem Form.writes {kind s} (form : Form kind sp) :
         | zero => rw [Check.pathExprAt]; intro b v z h; contradiction
         | succ i => exact plainWrites
   obtain ⟨a,r,u,pre,val,defined,write,post,mode⟩ := writes body
-  obtain ⟨_,inner,last,_⟩ := trace.continuation
-  have kept := (expectedOwner last).trans ((innerOwner body inner).trans mode)
+  have kept := (innerOwner body inner).trans mode
   rw [Check.exprInnerAt.eq_def] at inner
   dsimp -zeta only at inner
   obtain ⟨_,_,hit,after⟩ := bindRun inner
   rw [body] at hit
   cases hit
-  refine ⟨a,r,u,pre,val,defined,write,post.trans (Progress.trans ?_
-    ((Pass.Safe.expectedV _ _ _).progress last)),kept⟩
+  refine ⟨a,r,u,pre,val,defined,write,post.trans ?_,kept⟩
   exact Pass.Safe.progress (by checker_effect) after
+
+theorem Form.writes {kind s} (form : Form kind sp) :
+    Writes sp (Check.exprAt d (.mk kind s) want) := by
+  intro b v z run
+  obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr run
+  obtain ⟨_,inner,last,_⟩ := trace.continuation
+  obtain ⟨a,r,u,pre,val,defined,write,post,mode⟩ := form.innerWrites inner
+  exact ⟨a,r,u,pre,val,defined,write,post.trans ((Pass.Safe.expectedV _ _ _).progress last),
+    (expectedOwner last).trans mode⟩
 
 variable {c : BodyLimits.ScanCx} {kind : ExprKind} {s : Span}
 
@@ -108,9 +114,15 @@ theorem Form.recorded (form : Form kind sp) (ok : ValueRecording c (.mk kind s))
       Present c.st r ∧ (Check.noteRes sp r).run a = .ok ((),u) ∧ Pass.During u c.st ∧
       ((a.inMono || a.synthetic) = true → a.within = some c.key) ∧
       ((a.inMono || a.synthetic) = false → ∀ site, c.st.monoRes.get? (c.key,site) = none) := by
-  obtain ⟨_,_,_,_,_,run,_,_,unit,later,keep⟩ := ok.visit
-  obtain ⟨a,r,u,pre,value,defined,write,post,mode⟩ := form.writes run
-  obtain ⟨active,stable,free⟩ := keep (.here run)
+  obtain ⟨_,b,w,z,⟨_,run⟩,_,_,unit,later,keep⟩ := ok.visit
+  have written : ∃ a r u, Progress true b a ∧ (∀ key, r ≠ Res.fn key) ∧ Present a r ∧
+      (Check.noteRes sp r).run a = .ok ((),u) ∧ Progress true u z ∧ owner z = owner a := by
+    rcases run with full | inner
+    · exact form.writes full
+    · exact form.innerWrites inner
+  obtain ⟨a,r,u,pre,value,defined,write,post,mode⟩ := written
+  obtain ⟨active,stable,free⟩ := keep (y := .mk kind s) (u := z)
+    (run.elim (fun h => .here h) (fun h => .intrinsic h))
   have wrote := (Pass.Safe.noteRes _ _).progress (b := true) write
   refine ⟨a,r,u,pre.cur.trans unit,wrote.record.symm.trans (post.record.symm.trans active),value,?_,write,
     post.during.trans later,?_,?_⟩

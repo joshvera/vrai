@@ -20,6 +20,46 @@ structure InsideValue (b z : St) (e y : Expr) (u : St) : Prop where
     State k b → b.record = true → Room y.sp (walk n (.expr e)) 1 →
     State (save k u) z ∧ Recorded k y u
 
+/-- The body depth is shared. A sibling probe ends at the intrinsic
+write, while a full visit also applies expectedV. -/
+def ValueRun (d : Nat) (b : St) (e : Expr) (want : Option Check.Ty) (z : St) : Prop :=
+  ∃ v, (Check.exprAt (d+2) e want).run b = .ok (v,z) ∨
+    (Check.exprInnerAt (d+1) e want).run b = .ok (v,z)
+
+namespace ValueRun
+
+theorem full (run : (Check.exprAt d e want).run b = .ok (v,z)) :
+    ∃ i, ValueRun i b e want z := by
+  obtain ⟨_,_,_,rfl,_⟩ := BodyExpr.traceExpr run
+  exact ⟨_,_,.inl run⟩
+
+theorem body (run : ValueRun d b e want z) :
+    ∃ raw a, (Check.exprBodyAt d e want).run b = .ok (raw,a) ∧ Pass.During a z := by
+  obtain ⟨v,run | run⟩ := run
+  · exact expressionInterval run
+  · rw [Check.exprInnerAt.eq_def] at run
+    dsimp -zeta only at run
+    obtain ⟨_,_,hit,rest⟩ := bindRun run
+    exact ⟨_,_,hit,(Pass.Safe.progress (b := true) (by checker_effect) rest).during⟩
+
+theorem finish {k} (run : ValueRun d b e want z)
+    (body : (Check.exprBodyAt d e want).run b = .ok (v,a))
+    (h : State k a) (clear : k.clear e.sp) : State k z := by
+  obtain ⟨_,run | run⟩ := run
+  · rw [Check.exprAt] at run
+    obtain ⟨_,_,inner,last⟩ := bindRun run
+    exact (Slots.Safe.expectedV _ _ _ clear (MatchSlot.wrapInner inner body h clear) last).1
+  · exact MatchSlot.wrapInner run body h clear
+
+end ValueRun
+
+theorem InsideValue.intrinsic (run : (Check.exprInnerAt d e want).run b = .ok (v,z)) :
+    InsideValue b z e e z := by
+  refine ⟨fun n => costRoot n e,?_⟩
+  intro mode n k h active room
+  have node : State (save k z) z := atIntrinsic h ⟨rfl,rfl⟩ rfl rfl room run
+  exact ⟨node,node,d,want,b,v,active,.inr run⟩
+
 namespace InsideValue
 
 theorem here (run : (Check.exprAt d e want).run b = .ok (v,z)) :
@@ -29,7 +69,7 @@ theorem here (run : (Check.exprAt d e want).run b = .ok (v,z)) :
   have node := snapshot h active room run
   exact ⟨node.atNode,node⟩
 
-theorem scrutinee (run : (Check.exprAt (d+3) (.mk (.match_ x xs) s) want).run b = .ok (v,z))
+theorem scrutinee (run : ValueRun (d+1) b (.mk (.match_ x xs) s) want z)
     (first : (Check.exprAt d x none).run b = .ok (sv,a))
     (site : InsideValue b a x y u) : InsideValue b z (.mk (.match_ x xs) s) y u := by
   refine ⟨fun _ => MatchSlot.costOf site.cost,?_⟩
@@ -39,13 +79,8 @@ theorem scrutinee (run : (Check.exprAt (d+3) (.mk (.match_ x xs) s) want).run b 
   | succ n =>
     obtain ⟨localRoom,arms,clear⟩ := MatchSlot.separate (k := save k u) rfl site.cost room
     obtain ⟨saved,node⟩ := site.protect h active localRoom
-    rw [Check.exprAt] at run
-    obtain ⟨_,_,inner,last⟩ := bindRun run
-    have body := inner
-    rw [Check.exprInnerAt] at body
-    obtain ⟨_,_,checked,_⟩ := bindRun body
-    have post := MatchSlot.wrapInner inner checked (MatchSlot.value checked first saved arms) clear
-    exact ⟨(Slots.Safe.expectedV _ _ _ clear post last).1,node⟩
+    obtain ⟨_,_,checked,_⟩ := run.body
+    exact ⟨run.finish checked (MatchSlot.value checked first saved arms) clear,node⟩
 
 theorem actionScrutinee {state}
     (first : (Check.exprAt d x none).run b = .ok (sv,a))
@@ -81,7 +116,7 @@ committed check, including the budget for any later choice of span. -/
 structure ValueRecording (c : ScanCx) (e : Expr) : Prop where
   registry : BodyStmt.Guard.Registry c.st
   ready : c.unit < c.st.units.size ∧ c.st.opaqueTys = []
-  visit : ∃ d b w v z, (Check.exprAt d e w).run b = .ok (v,z) ∧
+  visit : ∃ d b w z, ValueRun d b e w z ∧
     Index.State (Index.extent b) b ∧ Index.Good (Index.extent b) w ∧ b.cur = c.unit ∧
     Pass.During z c.st ∧
     ∀ {y u}, InsideValue b z e y u → Saved c u y.sp
@@ -92,7 +127,8 @@ theorem RecordedSuffix.valueRecording {g m} {f : FnItem} {rs : RequestRoots c.st
     (plain : act = true → directValue e.k = true) : ValueRecording c e := by
   obtain ⟨_,_,_,_,trace,valid,ret,home,tables,reg,ready,keep⟩ := evidence.returned selected body
   obtain ⟨_,depth,val,run⟩ := TailSlot.result (d := checkDepth-2) plain trace
-  exact ⟨reg,ready,_,_,_,_,_,run,valid,Index.Good.some ret,home,tables,
+  obtain ⟨_,hit⟩ := ValueRun.full run
+  exact ⟨reg,ready,_,_,_,_,hit,valid,Index.Good.some ret,home,tables,
     fun site => keep (site.returned trace)⟩
 
 theorem RecordedSuffix.actionScrutinee {g m} {f : FnItem} {rs : RequestRoots c.st} {ss sp}
@@ -104,29 +140,36 @@ theorem RecordedSuffix.actionScrutinee {g m} {f : FnItem} {rs : RequestRoots c.s
   | action run =>
     obtain ⟨_,_,first,_,_⟩ := ActionArms.checked (d := checkDepth-2) run valid ret home tables.toTables
     have after := (MatchSlot.actionAfter run first).trans tables
-    exact ⟨reg,ready,_,_,_,_,_,first,valid,Index.Good.none,home,after,
+    obtain ⟨_,hit⟩ := ValueRun.full first
+    exact ⟨reg,ready,_,_,_,_,hit,valid,Index.Good.none,home,after,
       fun site => keep (site.actionScrutinee first)⟩
 
 namespace ValueRecording
 theorem checkedValue (ok : ValueRecording c e) : CheckedValue c e := by
-  obtain ⟨d,_,_,_,_,run,_,_,_,_,keep⟩ := ok.visit
-  obtain ⟨record,stable,_⟩ := keep (.here run)
-  have active := (((Pass.step d).exprAt _ _).run (b := true) run).record.symm.trans record
-  obtain ⟨_,hit,_⟩ := BodyStmt.TypeWrite.agreement run active stable
-  exact ⟨⟨_,_,_,_,_,run⟩,_,hit⟩
+  obtain ⟨d,_,_,_,run,_,_,_,_,keep⟩ := ok.visit
+  obtain ⟨_,_,body,_⟩ := run.body
+  refine ⟨⟨_,_,_,_,_,body⟩,?_⟩
+  obtain ⟨_,run | run⟩ := run
+  · obtain ⟨record,stable,_⟩ := keep (.here run)
+    have active := (((Pass.step _).exprAt _ _).run (b := true) run).record.symm.trans record
+    obtain ⟨_,hit,_⟩ := BodyStmt.TypeWrite.agreement run active stable
+    exact ⟨_,hit⟩
+  · obtain ⟨record,stable,_⟩ := keep (.intrinsic run)
+    obtain ⟨_,checked⟩ := BodyExpr.innerRun run
+    exact ⟨_,stable.2.trans (BodyStmt.TypeWrite.inner checked run _ record stable.1)⟩
 
 theorem scrutinee (ok : ValueRecording c (.mk (.match_ x xs) s)) :
     ValueRecording c x ∧ ∀ {p i n}, ¬ Frontier p i (.job c n (.value (.mk (.match_ x xs) s))) := by
-  obtain ⟨_,_,_,_,_,run,valid,dest,home,tables,keep⟩ := ok.visit
-  obtain ⟨d,_,_,rfl,t⟩ := BodyExpr.traceExpr run
+  obtain ⟨d,_,_,_,run,valid,dest,home,tables,keep⟩ := ok.visit
+  obtain ⟨_,_,expr,post⟩ := run.body
   cases d with
-  | zero => have bad := t.body; rw [Check.exprBodyAt] at bad; contradiction
+  | zero => rw [Check.exprBodyAt] at expr; contradiction
   | succ d =>
-    obtain ⟨_,_,expr,post⟩ := expressionInterval run
     constructor
     · obtain ⟨_,_,_,_,first,_,_⟩ := ValueArms.checked expr valid dest home (post.trans tables).toTables
       have after := (MatchSlot.valueAfter expr first).trans (post.trans tables)
-      exact ⟨ok.registry,ok.ready,_,_,_,_,_,first,valid,Index.Good.none,home,after,
+      obtain ⟨_,hit⟩ := ValueRun.full first
+      exact ⟨ok.registry,ok.ready,_,_,_,_,hit,valid,Index.Good.none,home,after,
         fun site => keep (site.scrutinee run first)⟩
     intro p i n bad
     obtain ⟨_,_,first,_,gap⟩ := ValueArms.scrutineeGap
@@ -138,12 +181,11 @@ variable {p : BodyLimits.Problem} {i j n : Nat} {leaf : Child}
 theorem arm {q body site} (ok : ValueRecording c (.mk (.match_ x xs) s))
     (hit : Arm.mk q body site ∈ xs) : ∃ d ty, BodyLimits.typed c x.sp = some ty ∧
       ValueArms.Visit c d ty q body := by
-  obtain ⟨_,_,_,_,_,run,valid,dest,home,tables,keep⟩ := ok.visit
-  obtain ⟨d,_,_,rfl,t⟩ := BodyExpr.traceExpr run
+  obtain ⟨d,_,_,_,run,valid,dest,home,tables,keep⟩ := ok.visit
+  obtain ⟨_,_,expr,post⟩ := run.body
   cases d with
-  | zero => have bad := t.body; rw [Check.exprBodyAt] at bad; contradiction
+  | zero => rw [Check.exprBodyAt] at expr; contradiction
   | succ d =>
-    obtain ⟨_,_,expr,post⟩ := expressionInterval run
     obtain ⟨_,_,_,_,first,_,_,_,_,visits⟩ := ValueArms.checked expr valid dest home (post.trans tables).toTables
     obtain ⟨idx,row⟩ := List.mem_iff_getElem?.mp hit
     exact ⟨_,_,MatchSlot.read first (keep ((InsideValue.here first).scrutinee run first)),
