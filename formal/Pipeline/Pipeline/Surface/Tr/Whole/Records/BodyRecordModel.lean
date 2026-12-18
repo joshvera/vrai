@@ -785,4 +785,40 @@ theorem modelFairnessBody {e : SExpr} (src : Good ((ordinaryName u sp).home j) e
   ModelCheck.withBody _ ⟨(formulaEffects checkDepth).fairnessInAt _ _ _,
     by rintro _ ⟨⟩ _ run nd h; exact modelFairness u sp checkDepth src run nd h⟩
 
+/-- A named property must resolve to a formula. Other properties are
+checked inline using the model's current property count for the label. -/
+theorem modelProperty {e : SExpr} (src : Good ((ordinaryName u sp).home j) e)
+    (ty) (count : Nat) :
+    ModelCheck u sp j (Check.withBody (Check.freshBody .formula) do
+      match e.k with
+      | .path p => match (← get).callables.get? (← Check.qualify p) with
+        | some (.formula item fairness unit) =>
+          let f ← Check.inUnit unit (if fairness then Check.fair (Check.blockTail item.body) ty 0
+            else Check.temporal (Check.blockTail item.body) ty 0 false none)
+          pure (Check.pathText p, f)
+        | some (.fn ..) => Check.err e.sp s!"{Check.pathText p} is a predicate; a property is a fn to `Temporal` or `Fairness`"
+        | _ => Check.err e.sp s!"{Check.pathText p} isn't a function to `Temporal` or `Fairness`"
+      | _ => pure (s!"property {count + 1}", ← Check.temporal e ty 0 false none)) := by
+  apply ModelCheck.withBody
+  split
+  · constructor
+    · checker_effect
+    intro s x t run nd h
+    rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+    obtain ⟨_,_,read,rest⟩ := bindRun run
+    cases qualifyRead read
+    split at rest <;> try contradiction
+    rename_i item fairness unit found
+    obtain ⟨_,_,inside,last⟩ := bindRun rest
+    cases last
+    cases fairness
+    · exact h.formula (check := fun a => Check.temporal a ty 0 false none) found inside
+        (fun _ good _ body eq => modelTemporal u sp checkDepth good body (eq.symm ▸ nd))
+    exact h.formula (check := fun a => Check.fair a ty 0) found inside
+      (fun _ good _ body eq start => (modelFair (n := checkDepth) good body (eq.symm ▸ nd) start).2)
+  · apply ModelCheck.bind (work := Check.temporal e ty 0 false none)
+    · exact ⟨Pass.Safe.temporal _ _ _ _ _,fun _ _ _ run => modelTemporal u sp checkDepth src run⟩
+    intro _
+    exact modelPure _
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

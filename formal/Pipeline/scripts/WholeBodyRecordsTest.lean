@@ -1388,6 +1388,16 @@ example {u j sp e ty key item b unit} {s t : Check.St} (h : ModelInputs u sp s j
   have out := (modelFairnessBody src ty).preserve run nd h
   exact ⟨out.initial.protectedSite,Good.blockTail (out.formulas _ _ _ _ found)⟩
 
+-- A non-path first property uses the generated label in the fresh body.
+open BodyHistory.Slots in
+example {u j sp ty ps body loc f} {s t : Check.St} (h : ModelInputs u sp s j)
+    (src : Good ((ordinaryName u sp).home j) (_root_.Surface.Expr.mk (.closure ps body) loc))
+    (run : (Check.withBody (Check.freshBody .formula) do
+      pure ("property 1", ← Check.temporal (.mk (.closure ps body) loc) ty 0 false none)).run s =
+        .ok (("property 1",f),t))
+    (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none :=
+  ((modelProperty src ty 0).preserve run nd h).initial.protectedSite
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3176,6 +3186,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``temporalProbability,
     ``temporalCall, ``modelTemporal,
     ``ModelCheck.withBody, ``modelFairnessBody,
+    ``modelProperty,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

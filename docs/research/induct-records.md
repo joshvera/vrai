@@ -2361,6 +2361,10 @@ The path-call proof follows positional validation, qualification and the zero-ar
 
 ModelCheck.withBody follows the successful inner run and the checker's actual body restoration. The caller keeps the resulting registration log and watched name. A fairness setting uses the fresh formula body at depth zero. The control checks that the resulting table still supports registered formula tails.
 
+## Checkpoint 192
+
+Property checking uses the fresh formula body. A path selects the formula kind and home unit from the checker lookup. An inline property runs the completed temporal induction with no bound. The control checks the first generated property label for an inline predicate closure.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
