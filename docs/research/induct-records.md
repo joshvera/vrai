@@ -2546,6 +2546,15 @@ fallback, then translates the actual declaration-ordered fields. This
 is conditional on the frame proof. The control uses only the type
 observation. No per-site conversion, lookup or owner fact is required.
 
+## Checkpoint 229
+
+The lane-local `ScanCases.translate` now dispatches structs before
+the generic conversion case. Its `meet` callback excludes all structs.
+The remaining ordinary frame obligation uses the type or destination
+observation over the real recording interval. The expression lane's
+frame proof still needs to be connected here. The frozen statement
+and checker judgments are unchanged.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

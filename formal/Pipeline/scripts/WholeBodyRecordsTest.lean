@@ -1896,6 +1896,18 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     ∃ term, tr n Φ Γ c (.mk (.struct p args gs base) s) = .ok ⟨τ,term⟩ :=
   (here.scannedStruct (Φ := Φ) roots (.inl types) fits scan smaller).1
 
+-- At the induction boundary the caller supplies neither a proof
+-- of conversion absence nor translations of any field or spread.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b p args gs base s w raw mid result after fuel Γ c τ depth n}
+    (here : Visit rs (d+1) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (laws : ScanCases rs Φ)
+    (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.struct p args gs base) s))) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ :=
+  laws.translate roots here fits scan
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=

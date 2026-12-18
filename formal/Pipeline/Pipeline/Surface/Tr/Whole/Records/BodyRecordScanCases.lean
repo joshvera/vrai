@@ -129,9 +129,11 @@ theorem Visit.scannedStruct {p args gs base}
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where
+  frames : StructFrames st
   meet : ∀ {Γ c d b e w r m v z f τ depth n},
     Visit rs (d+1) b e w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value e) → c.wantAtRec c.unit e.sp ≠ none →
+    (¬ ∃ p args gs base, e.k = .struct p args gs base) →
     SmallerValues rs Φ Γ c d → BodyExpr.Ready n Φ Γ c e τ
   other : ∀ {Γ c d b e w r m v z f τ depth n},
     Visit rs (d+1) b e w r m v z f Γ c τ → n ≤ f →
@@ -167,8 +169,11 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
   by_cases guard : ∃ a xs, kind = .guardedMatch a xs
   · obtain ⟨a,xs,rfl⟩ := guard
     exact False.elim test.notGuarded
+  by_cases record : ∃ path args gs base, kind = .struct path args gs base
+  · obtain ⟨path,args,gs,base,rfl⟩ := record
+    exact visit.scannedStruct selected laws.frames room test go
   by_cases plain : c.wantAtRec c.unit sp = none
-  case neg => exact laws.meet visit room test plain go
+  case neg => exact laws.meet visit room test plain record go
   cases kind <;> try exact laws.other visit room test plain trivial go
   case guardedMatch => exact False.elim (guard ⟨_,_,rfl⟩)
   case bool => exact scannedBool visit test plain
@@ -177,15 +182,7 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
   case path =>
     exact scannedPath selected visit test plain fun unseen reads =>
       laws.other visit room test plain ⟨unseen,reads⟩ go
-  case struct path args gs base =>
-    cases j with
-    | zero =>
-      rw [Check.exprBodyAt.eq_def] at checked
-      dsimp only [Expr.k] at checked
-      rw [Check.structExprAt] at checked
-      contradiction
-    | succ d =>
-      exact visit.orderedStruct selected plain room test go
+  case struct => exact False.elim (record ⟨_,_,_,_,rfl⟩)
   case field =>
     refine scannedField selected visit room test plain ?_ ?_
     · intro run
