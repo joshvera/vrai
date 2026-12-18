@@ -2592,6 +2592,15 @@ The earlier source-only exclusion now follows from this result.
 A control checks that even in a specialized context the ordinary
 type alone suffices when the specialized type is absent.
 
+## Checkpoint 234
+
+Under the same ordinary frame, `Visit.conversionPair` excludes
+independent fallback using the actual checker history.
+`Visit.destination` recovers the effective source and proves
+that the recorded destination has the layout of the checked result.
+The checker types may differ. This applies
+to projections with no expected type as well as explicit fields.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

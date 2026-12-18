@@ -104,17 +104,15 @@ def StructFrames (st : St) : Prop :=
   OrdinarySlotFrame st (fun z u sp => z.tyAt.get? (u,sp.lo,sp.hi)) ∨
   OrdinarySlotFrame st (fun z u sp => z.wantAt.get? (u,sp.lo,sp.hi))
 
-/-- At an enclosing visit the effective source of a recorded
-conversion is eligible, even when the lookups use different tables. -/
-theorem Visit.convertible {t}
+/-- The effective type and destination form a checked conversion
+pair. The only possible mismatch would change both ordinary slots. -/
+theorem Visit.conversionPair {t dst}
     (here : Visit rs d b e w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
-    (frames : StructFrames st) (hit : c.wantAtRec c.unit e.sp ≠ none)
-    (read : c.checkTy e.sp = .ok t) : ConversionSource t := by
-  apply Classical.byContradiction
-  intro no
-  obtain ⟨specific,_,ordinary,want⟩ :=
-    here.conversionSources.crossed here.site read no hit
+    (frames : StructFrames st) (hit : c.wantAtRec c.unit e.sp = some dst)
+    (read : c.checkTy e.sp = .ok t) : ConversionPair t dst := by
+  apply (here.conversionSources.pairOrCrossed here.site read hit).resolve_right
+  rintro ⟨specific,_,ordinary,want⟩
   have overlap := here.typeOverlap selected kind specific ordinary
   rw [here.finalState] at overlap want ordinary
   obtain ⟨_,_,hc⟩ := here.checked
@@ -125,15 +123,40 @@ theorem Visit.convertible {t}
   · exact typed (types ph _ _ src calls direct)
   · exact wanted (destinations ph _ _ src calls direct)
 
+/-- Translation needs the destination's layout at this visit. The
+checker permits distinct source and destination types at that layout. -/
+theorem Visit.destination {dst}
+    (here : Visit rs d b e w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
+    (frames : StructFrames st) (hit : c.wantAtRec c.unit e.sp = some dst) :
+    ∃ src, c.tyAtRec c.unit e.sp = some src ∧ ConversionPair src dst ∧
+      Front.lay c.st Front.layDepth dst = some τ := by
+  obtain ⟨src,stored,ok,_⟩ := BodyStmt.TypeWrite.agreement here.effective here.frame.recording
+    (here.survives selected kind)
+  have read : c.checkTy e.sp = .ok src := by rw [Cx.checkTy,stored]; rfl
+  have pair := here.conversionPair selected kind frames hit read
+  refine ⟨src,stored,pair,?_⟩
+  rw [here.finalState,← BodyExpr.compatibleLayout pair.compatible,
+    BodyExpr.compatibleLayout ok,here.layout]
+
+/-- At an enclosing visit the effective source of a recorded
+conversion is eligible, even when the lookups use different tables. -/
+theorem Visit.convertible {t}
+    (here : Visit rs d b e w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
+    (frames : StructFrames st) (hit : c.wantAtRec c.unit e.sp ≠ none)
+    (read : c.checkTy e.sp = .ok t) : ConversionSource t := by
+  obtain ⟨_,eq⟩ := Option.ne_none_iff_exists'.mp hit
+  exact (here.conversionPair selected kind frames eq read).source
+
 theorem Visit.conversionRead
     (here : Visit rs d b e w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
     (hit : c.wantAtRec c.unit e.sp ≠ none) (kind : Enclosing e.k) :
     ∃ t, c.checkTy e.sp = .ok t ∧ ConversionSource t := by
-  obtain ⟨t,stored,_⟩ := BodyStmt.TypeWrite.agreement here.effective here.frame.recording
-    (here.survives selected kind)
-  have read : c.checkTy e.sp = .ok t := by rw [Cx.checkTy,stored]; rfl
-  exact ⟨t,read,here.convertible selected kind frames hit read⟩
+  obtain ⟨_,eq⟩ := Option.ne_none_iff_exists'.mp hit
+  obtain ⟨_,stored,pair,_⟩ := here.destination selected kind frames eq
+  exact ⟨_,by rw [Cx.checkTy,stored]; rfl,pair.source⟩
 
 theorem Visit.structPlain {p args gs base}
     (here : Visit rs (d+1) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)

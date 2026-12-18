@@ -1959,6 +1959,17 @@ example {c : Cx} {s : Span} {src dst}
     Check.compatible src dst = true :=
   ((valid.pairOrCrossed site read hit).resolve_right fun cross => cross.1 ordinary).compatible
 
+-- No expected type or destination layout is supplied by the
+-- caller, even for a projection used as an operand.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e field s raw mid result after fuel Γ c τ dst}
+    (here : Visit rs d b (.mk (.field e field) s) none raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (hit : c.wantAtRec c.unit s = some dst) :
+    Front.lay c.st Front.layDepth dst = some τ := by
+  obtain ⟨_,_,_,layout⟩ := here.destination roots trivial frames hit
+  exact layout
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3787,6 +3798,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.convertible, ``Visit.conversionRead,
     ``ConversionPair.source, ``ConversionPair.compatible, ``ConversionPair.narrow,
     ``ConversionSources.pairOrCrossed,
+    ``Visit.conversionPair, ``Visit.destination,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
