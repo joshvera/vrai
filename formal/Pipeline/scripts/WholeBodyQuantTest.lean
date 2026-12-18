@@ -19,6 +19,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordingScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingNodes
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingIf
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingConstants
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingBlocks
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSetup
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
@@ -1356,6 +1357,17 @@ end GeneratedStamp
 
 section AssignmentWrites
 open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- Even when the try wrapper has the protected span, the Result loop
+only visits its operand. No separation of the wrapper is needed. -/
+theorem propagatingOperand {k : Focus} {x : Ident} {path pat inner loc failure}
+    {s t : Check.St} (start : Active k s)
+    (child : Walks (wantPolicy k.key) k (Check.expr inner none))
+    (run : (Check.resultStmt failure
+      (.let_ (.mk (.path ⟨[x],path⟩) pat) none (.mk (.try_ inner) k.key.span) loc)).run s =
+      .ok ((),t)) :
+    wantSlot k.key t = wantSlot k.key s :=
+  wantFrame (Walks.propagate (wantPassive k.key) child run start).2
 
 /-- Run both observations from the same recursive goals. There is
 no separate premise for declarations, spec registration or alias misses. -/
@@ -3016,6 +3028,10 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``BodyHistory.RecordingFrame.Walks.stepBlockAt, ``BodyHistory.RecordingFrame.Walks.blockAt,
+    ``BodyHistory.RecordingFrame.Walks.bindName, ``BodyHistory.RecordingFrame.Walks.propagate,
+    ``BodyHistory.RecordingFrame.Walks.resultStmt, ``BodyHistory.RecordingFrame.Walks.fnBlock,
+    ``BodyHistory.RecordingFrame.Blocks.ofStatements, ``propagatingOperand,
     ``BodyHistory.RecordingFrame.Walks.declarationType, ``BodyHistory.RecordingFrame.Rules.ofBodies,
     ``BodyHistory.RecordingFrame.ordinaryFrames, ``ordinaryFromBodies,
     ``BodyHistory.RecordingFrame.AssignmentSources.ofRegistry,
