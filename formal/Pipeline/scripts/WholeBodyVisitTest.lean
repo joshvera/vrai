@@ -678,8 +678,10 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
       throw <| IO.userError "header resolution reordered the constant checks"
     let .ok ([],done) := Check.defineConsts.run ready
       | throw <| IO.userError "constant definitions failed"
-    unless (done.tyAt.get? (0,40,41)).isSome && (done.tyAt.get? (0,2,3)).isSome do
-      throw <| IO.userError "missing assignment recording after header resolution"
+    unless done.tyAt.get? (0,40,41) == some .nat && done.tyAt.get? (0,2,3) == some .nat &&
+        done.record && !done.inMono && !done.synthetic && done.within.isNone &&
+        done.monoTy.isEmpty && done.monoRes.isEmpty do
+      throw <| IO.userError "constant assignment lost its ordinary Nat recording"
     -- A read of N in a specialization retains its caller key inside N's initializer.
     -- The recorded path to K is ordinary even though that caller table is populated.
     let owner := "G<Int>::read"
@@ -2200,6 +2202,8 @@ end Bindings
     ``ConstantRows.expression, ``ConstantRows.committed,
     ``ConstantRows.Visits.index, ``ConstantRows.Visit.prefixIndex,
     ``ConstantRows.Visit.indices, ``ConstantRows.Visit.later,
+    ``ConstantRows.Visits.keep, ``ConstantRows.Visit.prefixMode, ``ConstantRows.Visit.active,
+    ``ConstantRows.Visit.ordinary, ``ConstantRows.Visit.saved, ``ConstantRows.Visit.typed,
     ``BodyHistory.Pass.installConstants,
     ``BodyHistory.Slots.Outside.plain, ``BodyHistory.Slots.Vacant.same,
     ``BodyHistory.Slots.Vacant.note, ``BodyHistory.Slots.preserveWhen,
