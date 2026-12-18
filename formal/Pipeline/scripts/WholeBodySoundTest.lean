@@ -950,6 +950,31 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
       unless cx.wantAtRec 0 loc == some .nat && (cx.wantAtRec 0 outer).isSome == aliasing do
         throw <| IO.userError "wrong conversion destination at the nested block exit"
   IO.println "Checked nested binding conversions before the initializer stamp"
+  let container : Span := ⟨1070,1085⟩
+  let first : SExpr := .mk .selfValue ⟨1071,1075⟩
+  for aliasing in [false,true] do
+    let last : SExpr := .mk .selfValue (if aliasing then container else ⟨1080,1084⟩)
+    let items := [first,last]
+    for (kind,want) in [(ExprKind.tuple items,Check.Ty.tuple [.nat,.nat]),
+        (.seq items,.seq .nat),(.set items,.set .nat),(.map [(first,last)],.map .nat .nat)] do
+      let rhs : SExpr := .mk kind container
+      if aliasing then
+        let .error (.alias 0 (.expression,1070,1085)) := sites rhs
+          | throw <| IO.userError "a collection child shared the parent slot"
+      else
+        let .ok () := sites rhs
+          | throw <| IO.userError "disjoint collection children rejected"
+      for mono in [false,true] do
+        let initial : Check.St :=
+          { units := #[default], model := default, record := true, within := some "test",
+            inMono := mono, body := { ctx := .action, hasSelf := true, selfTy := .int } }
+        let .ok (_,inside) := (Check.exprBodyAt 32 rhs (some want)).run initial
+          | throw <| IO.userError "collection child check failed before the parent stamp"
+        let cx := Cx.forCall inside 0 "test" "test"
+        unless cx.wantAtRec 0 first.sp == some .nat && cx.wantAtRec 0 last.sp == some .nat &&
+            (cx.wantAtRec 0 container).isSome == aliasing do
+          throw <| IO.userError "a collection conversion reached the wrong destination"
+  IO.println "Checked tuple, sequence, set and map conversions before the parent stamp"
   let pair : SExpr := .mk (.tuple [.mk (.bool true) ⟨804,808⟩,.mk (.bool false) ⟨809,814⟩]) ⟨803,815⟩
   let seq : SExpr := .mk (.seq [pair]) ⟨802,816⟩
   let idx : SExpr := .mk (.index seq (.mk (.int 0) ⟨817,818⟩)) ⟨802,819⟩
@@ -1020,6 +1045,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Want.generatedInput,
   ``BodyStmt.Want.Inputs.expr, ``BodyStmt.Want.Inputs.schedule, ``BodyStmt.Want.Inputs.calls,
   ``BodyStmt.Want.ScopedBody.walk,
+  ``BodyStmt.Want.collectionWalk, ``BodyStmt.Want.FramedBody.walk,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

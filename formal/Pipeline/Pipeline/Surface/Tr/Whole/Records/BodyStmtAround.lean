@@ -48,8 +48,8 @@ theorem Inputs.calls (input : Inputs r) (job key) : LocalRules ⟨r,localMode jo
   ⟨input.bound,input.expr job key,input.step job key⟩
 
 /-- Run the interior only up to the initializer's own stamp. -/
-def ScopedInterval (r : Address) (d : Nat) (z : St) (e : SExpr) (w : Option Check.Ty) : Prop :=
-  ScopedBody e → ∀ {i v m}, d = i+2 →
+def BodyInterval (r : Address) (d : Nat) (z : St) (e : SExpr) (w : Option Check.Ty) : Prop :=
+  FramedBody e → ∀ {i v m}, d = i+2 →
     (Check.exprBodyAt i e w).run z = .ok (v,m) → Interval r z m
 
 theorem Window.intervals (ph : Phases h) (selected : BodyLimits.roots st = .ok rs)
@@ -60,7 +60,7 @@ theorem Window.intervals (ph : Phases h) (selected : BodyLimits.roots st = .ok r
     (run : (Check.exprAt d e w).run z = .ok (x,u))
     (addr : r = ⟨home v.job,r.owner,e.sp,none,none⟩)
     (owner : r.owner = none ∨ r.owner = some q.key) (input : Inputs r) :
-    Interval r h.source z ∧ Interval r u st ∧ ScopedInterval r d z e w := by
+    Interval r h.source z ∧ Interval r u st ∧ BodyInterval r d z e w := by
   have mem := List.mem_of_getElem? pos
   have plain := plainAt visit
   have occurrence := slotInBlock h visit root body enter (site.slot q.sig.result)
@@ -101,7 +101,7 @@ theorem alongPath (witness : History g model st) (selected : BodyLimits.roots st
     (run : (Check.exprAt d e w).run z = .ok (x,u))
     (addr : r = ⟨c.unit,r.owner,e.sp,none,none⟩)
     (owner : r.owner = none ∨ r.owner = some c.key) (input : Inputs r) :
-    Interval r witness.source z ∧ Interval r u c.st ∧ ScopedInterval r d z e w := by
+    Interval r witness.source z ∧ Interval r u c.st ∧ BodyInterval r d z e w := by
   induction path with
   | suffix _ head move ih =>
     have same := moveCaller move
@@ -126,14 +126,14 @@ theorem alongPath (witness : History g model st) (selected : BodyLimits.roots st
     exact Window.intervals ph selected visit pos hit root body enter le (by rw [action]; exact site)
       run addr owner input
 
-/-- An interior outside the direct and scoped cases remains a separate expression obligation.
+/-- An interior outside the direct, scoped and collection cases remains a separate expression obligation.
 The caller supplies shared checker rules, never a prefix or suffix. -/
 def Pending (c : Cx) (d : Nat) (z : St) (e : SExpr)
     (w : Option Check.Ty) (x : V) (u : St) : Prop :=
   ∀ owner, owner = some c.key ∨ owner = none →
     let r := wantAddress c e.sp owner
     Inputs r ∧
-    (¬ RhsLeaf e → ¬ LiteralTree (fun _ => True) e → ¬ DirectBody e → ¬ ScopedBody e →
+    (¬ RhsLeaf e → ¬ LiteralTree (fun _ => True) e → ¬ DirectBody e → ¬ FramedBody e →
       ∀ {i v m}, d = i+2 → BodyExpr.Trace i z e w v m x u → Interval r z m)
 
 theorem Pending.outside {p : _root_.Surface.Pattern} {ann : Ann}
@@ -158,7 +158,7 @@ theorem Pending.outside {p : _root_.Surface.Pattern} {ann : Ann}
     run rfl own.symm input
   refine ⟨pair.1,pair.2.1,?_⟩
   intro leaf tree direct i v m depth trace
-  by_cases shape : ScopedBody e
+  by_cases shape : FramedBody e
   · exact pair.2.2 shape depth trace.body
   exact inner leaf tree direct shape depth trace
 

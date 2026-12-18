@@ -175,6 +175,91 @@ theorem ScopedBody.walk (shape : ScopedBody e) (rules : LocalRules k)
           | in_ e => exact calls.domain (by omega) e _ false good
           | type t => exact calls.ty _ (by omega) t good
 
+private theorem tupleSteps {es ws vs} (rules : LocalRules k) (le : d ≤ checkDepth)
+    (checked : BodyExpr.Items d b es ws z vs) (src : Good k es) : Across k b z := by
+  induction checked with
+  | nil => exact Carries.refl _
+  | cons run _ ih =>
+    exact (rules.expr d le _ _ (src _ (.head _)) run).trans
+      (ih (fun x mem => src x (List.mem_cons_of_mem _ mem)))
+
+private theorem mapSteps {es kt vt kw vw} (rules : LocalRules k) (le : d ≤ checkDepth)
+    (rows : BodyExpr.Rows d kt vt b es kw vw z) (src : Good k es) : Across k b z := by
+  induction rows with
+  | nil => exact Carries.refl _
+  | cons key value _ _ _ ih =>
+    have pair := src _ (.head _)
+    exact (rules.expr d le _ _ pair.1 key).trans
+      ((rules.expr d le _ _ pair.2 value).trans
+        (ih (fun x mem => src x (List.mem_cons_of_mem _ mem))))
+
+/-- The seed, when present, is checked before the loop and is only
+reused at its source position. All other indices pay one child check. -/
+private theorem siblings {es t} (rules : LocalRules k) (le : d ≤ checkDepth)
+    (order : BodyExpr.Schedule d es b t z w) (src : Good k es) : Across k b z := by
+  have item (i) (mem : i ∈ List.range es.length) : Good k es[i]! := by
+    rw [getElem!_pos es i (List.mem_range.mp mem)]
+    exact src _ (List.getElem_mem _)
+  have rest {pre a indices expected z} (steps : BodyExpr.Steps d es pre t a indices expected z)
+      (subset : indices ⊆ List.range es.length) : Across k a z := by
+    induction steps with
+    | nil => exact Carries.refl _
+    | check _ run _ _ ih =>
+      exact (rules.expr d le _ _ (item _ (subset (.head _))) run).trans
+        (ih (fun _ mem => subset (List.mem_cons_of_mem _ mem)))
+    | reuse _ _ ih => exact ih (fun _ mem => subset (List.mem_cons_of_mem _ mem))
+  cases order with
+  | direct _ steps => exact rest steps (fun _ h => h)
+  | seed pick checked _ steps =>
+    have mem := (BodyExpr.seedIndexRun pick).2 _ rfl
+    exact (rules.expr d le _ _ (item _ mem) checked).trans (rest steps (fun _ h => h))
+
+theorem collectionWalk (lit : BodyLayout.CollectionLiteral) (rules : LocalRules k)
+    (src : Good k lit.kind) (le : d ≤ checkDepth) :
+    Walks (wantPolicy k.key) k (Check.exprBodyAt d (.mk lit.kind s) w) := by
+  intro start val finish run
+  cases d with
+  | zero => rw [Check.exprBodyAt] at run; contradiction
+  | succ d =>
+    cases lit with
+    | pairs =>
+      obtain ⟨_,_,_,rows⟩ := BodyExpr.mapRun run
+      exact mapSteps rules (Nat.le_of_succ_le le) rows src
+    | values shape es =>
+      cases shape with
+      | tuple =>
+        obtain ⟨_,items,_⟩ := BodyExpr.tupleRun run
+        exact tupleSteps rules (Nat.le_of_succ_le le) items src
+      | set =>
+        cases es with
+        | nil =>
+          rw [Check.exprBodyAt.eq_def] at run
+          simp only [BodyLayout.CollectionLiteral.kind,_root_.Surface.Expr.k,List.isEmpty_nil,↓reduceIte] at run
+          split at run <;> cases run <;> exact Carries.refl _
+        | cons =>
+          obtain ⟨i,_,rfl,_,order⟩ := BodyExpr.setRun run
+          exact siblings rules (by omega) order src
+      | seq =>
+        cases es with
+        | nil =>
+          rw [Check.exprBodyAt.eq_def] at run
+          simp only [BodyLayout.CollectionLiteral.kind,_root_.Surface.Expr.k,List.isEmpty_nil,↓reduceIte] at run
+          split at run <;> cases run <;> exact Carries.refl _
+        | cons =>
+          obtain ⟨i,_,rfl,_,order⟩ := BodyExpr.seqRun run
+          exact siblings rules (by omega) order src
+
+inductive FramedBody : SExpr → Prop where
+  | scope {e : SExpr} : ScopedBody e → FramedBody e
+  | collection {s : Span} (lit : BodyLayout.CollectionLiteral) : FramedBody (.mk lit.kind s)
+
+theorem FramedBody.walk (shape : FramedBody e) (rules : LocalRules k)
+    (src : Good k e.k) (le : d ≤ checkDepth) :
+    Walks (wantPolicy k.key) k (Check.exprBodyAt d e w) := by
+  cases shape with
+  | scope h => exact h.walk rules src le
+  | collection lit => exact collectionWalk lit rules src le
+
 /-- The cut follows the same heads as the checked suffix. The two
 pieces are independent of what the expression writes in between. -/
 structure Window (act : Bool) (d : Nat) (b : St) (xs : List SStmt) (tail e : SExpr)

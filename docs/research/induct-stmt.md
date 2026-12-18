@@ -735,7 +735,14 @@ occurrences and the active recording mode after the annotation and probe.
 The shared scope and binder rules then preserve the destination up to
 the outer stamp. The control checks a nested binding's Nat conversion at
 that boundary for both owners, including the alias rejected by selection.
-Other non-leaves still need the interval before the outer stamp.
+
+`Want.collectionWalk` follows the checker's tuple items, map rows and
+sibling schedules. For sets and sequences, the seed runs before the
+loop and its index reuses that result. The gate checks Nat conversions
+at both children of each literal under both owners, with distinct spans
+and with the last child sharing the parent's span. `Want.FramedBody.walk`
+supplies these and the scoped intervals. Other non-leaves still need
+the interval before the outer stamp.
 [`Want.origin`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtWant.lean)
 separates a later write from a destination already visible at entry and
 one introduced during the intrinsic body check. Only non-leaves can
