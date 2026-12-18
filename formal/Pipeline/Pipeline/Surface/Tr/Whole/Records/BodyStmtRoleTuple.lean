@@ -200,4 +200,108 @@ theorem ArmIntervals.tupleLookups
   intro r mem sp
   exact (facts.tupleRoom sp).each (fun _ => ByRole.growsVisit) r.1 (List.of_mem_zip mem).1
 
+variable {p : _root_.Surface.Pattern} {t : Check.Ty} {path : _root_.Surface.Path}
+  {i : Nat} {u v : St}
+
+/-- A constructor is resolved before the payload checks and observed
+afterwards. Each child sees the resolver in its prefix and the parent
+write in its suffix. The parent sees all children in its prefix. -/
+theorem ArmIntervals.payloadCases
+    (outer : ArmIntervals cx (d+1) b z p)
+    (facts : ReplayAt cx b p t level)
+    (root : Charged pos p)
+    (hit : (Check.resolveCtorAt d path (some t)).run b = .ok (some (t,i),u))
+    (checks : (Guard.checkList d qs).run u = .ok (pats,v))
+    (write : z = { v with patternRoles := v.observePattern pos t (.ctor t i) })
+    (room : ∀ sp, ByRole.Room sp
+      (add .pattern pos >>= fun _ => alternatives level (qs.map Prod.fst)) 1 .pattern)
+    (lift : ∀ r ∈ qs, ∀ sp, Charged sp r.1 → Charged sp p)
+    (step : Guard.Each d (ChildStep cx d) u qs) :
+    Interval cx pos (BodyEntry.recordingStart cx.st) v ∧ Interval cx pos z cx.st ∧
+    Guard.Each d (ChildCase cx d (level+3)) u qs := by
+  obtain ⟨f,start,resolve⟩ := outer.active
+  have fields (sp : Span) : ByRole.Room sp (alternatives level (qs.map Prod.fst)) 1 .pattern :=
+    ((room sp).split ByRole.growsAdd (ByRole.growsList (fun _ => ByRole.growsVisit))).2
+  have cost : ByRole.Cost pos (add .pattern pos) 1 .pattern := by
+    have paid := Guard.Observed.patternCost (d := 1) (.mk .wild pos)
+    rw [BodyLimits.Occurrence.visit.eq_def] at paid
+    rw [← show (add .pattern pos >>= fun _ => pure ()) = add .pattern pos from bind_pure _]
+    exact paid
+  have free := ((room pos).split cost (ByRole.growsList (fun _ => ByRole.growsVisit))).2
+  have away (r) (mem : r ∈ qs) :
+      ByRole.Apart pos (visit level (.pat r.1)) .pattern :=
+    (free.each (fun _ => ByRole.growsVisit) r.1 (List.mem_map_of_mem mem)).none ByRole.growsVisit
+  obtain ⟨active,first⟩ := resolve pos root d (Nat.lt_succ_self _) path _ hit start
+  have checked := apartChecks outer.walk
+    (fun j lt => resolve pos root j (Nat.lt_succ_of_lt lt)) away checks active
+  have lex := resolvedScope hit
+  refine ⟨.seq (outer.outside pos root).1 (.seq first checked),(outer.outside pos root).2,
+    childCases facts.valid facts.clear (lex.record.trans facts.active)
+      (lex.unit.trans facts.unit) (lex.owner.trans facts.owner) ?_ ?_ step⟩
+  · exact fun r mem sp => (fields sp).each (fun _ => ByRole.growsVisit) r.1
+      (List.mem_map_of_mem mem)
+  · refine childIntervals outer.walk checks fields active ?_ ?_
+    · exact fun r mem sp charge j lt => resolve sp (lift r mem sp charge) j (Nat.lt_succ_of_lt lt)
+    · intro r mem sp charge
+      have parent := lift r mem sp charge
+      have diff : pos ≠ sp := by
+        rintro rfl
+        exact Nat.not_succ_le_zero 0 (free.bound (charged (ps := qs.map Prod.fst)
+          (List.mem_map_of_mem mem) (charge level)))
+      have before := (resolve sp parent d (Nat.lt_succ_self _) path _ hit start).2
+      obtain ⟨left,right⟩ := outer.outside sp parent
+      exact ⟨.seq left before,throughParent write diff .empty right⟩
+
+private theorem zipPrefix (ps : List _root_.Surface.Pattern) (us : List Check.Ty) :
+    ∃ more, ps = (ps.zip us).map Prod.fst ++ more := by
+  induction ps generalizing us with
+  | nil => exact ⟨[],rfl⟩
+  | cons q ps ih =>
+    cases us with
+    | nil => exact ⟨q::ps,rfl⟩
+    | cons t us =>
+      obtain ⟨more,eq⟩ := ih us
+      exact ⟨more,congrArg (q :: ·) eq⟩
+
+private theorem positionalRoom
+    (facts : ReplayAt cx b (.mk (.positional path ps) pos) t level)
+    (sp : Span) : ByRole.Room sp
+      (add .pattern pos >>= fun _ => alternatives level ((ps.zip us).map Prod.fst)) 1 .pattern := by
+  have h := facts.room sp
+  rw [BodyLimits.Occurrence.visit.eq_def] at h
+  change ByRole.Room sp (add .pattern pos >>= fun _ => alternatives level ps) 1 .pattern at h
+  obtain ⟨more,eq⟩ := zipPrefix ps us
+  have append (xs : List _root_.Surface.Pattern) : alternatives level (xs ++ more) =
+      (alternatives level xs >>= fun _ => alternatives level more) := List.forM_append
+  rw [eq,append,← bind_assoc] at h
+  exact (h.split (ByRole.Grows.seq ByRole.growsAdd
+    (ByRole.growsList (fun _ => ByRole.growsVisit))) (ByRole.growsList (fun _ => ByRole.growsVisit))).1
+
+theorem ArmIntervals.positionalLookups
+    (outer : ArmIntervals cx (d+1) b z (.mk (.positional path ps) pos))
+    (run : (Check.patternAt (d+1) (.mk (.positional path ps) pos) t none).run b = .ok (pat,z))
+    (facts : ReplayAt cx b (.mk (.positional path ps) pos) t level)
+    (site : PositionalVisit d b path ps pos t i u v z)
+    (good : Index.Good (Index.extent b) t)
+    (row : ∀ id, t = .def_ id → cx.st.types[id]? = b.types[id]?)
+    (step : Guard.Each d (ChildStep cx d) u (ps.zip ((Guard.Observed.selectedFields u t i).map (·.ty)))) :
+    Guard.Lookups cx (d+1) b (.mk (.positional path ps) pos) t := by
+  obtain ⟨_,checks⟩ := site.checks
+  have lift : ∀ r ∈ ps.zip ((Guard.Observed.selectedFields u t i).map (·.ty)), ∀ sp, Charged sp r.1 →
+      Charged sp (.mk (.positional path ps) pos) := by
+    intro r mem sp cost n
+    cases n with
+    | zero => intro x y bad; rw [BodyLimits.Occurrence.visit] at bad; contradiction
+    | succ n =>
+      rw [BodyLimits.Occurrence.visit.eq_def]
+      exact ByRole.Cost.seq (i := 0) (j := 1) ByRole.growsAdd
+        (charged (List.of_mem_zip mem).1 (cost n))
+  obtain ⟨before,after,children⟩ := outer.payloadCases facts
+    (fun _ => Guard.Observed.patternCost _) site.hit checks site.write
+    (positionalRoom facts) lift step
+  rw [Guard.Lookups]
+  intro j m cs a actual rows
+  exact positionalOfIntervals run site facts.active facts.unit facts.owner before after facts.replayed
+    facts.clear (fun _ _ found => Guard.resolvedFields good row site.hit found) children actual rows
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.MatchRhs

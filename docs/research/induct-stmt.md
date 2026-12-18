@@ -974,6 +974,12 @@ ordered alternative. The scanner's replay and occurrence bounds and the
 checker's recording flag, unit and owner are recovered for each child.
 Recursive lookup at that checked child remains the induction step.
 
+For positional constructors `ArmIntervals.payloadCases` includes the
+resolver in the prefix of each child and the constructor role write in
+its suffix. It also frames all child visits before the parent write.
+`PayloadLookups.positional` uses the scrutinee declaration to identify
+the payload types, with child checks starting after resolution.
+
 `Window.push` recovers the original binding state, including the role
 write, from a singleton miss and the checked probe. `Window.fieldStep`
 installs this local at the payload index or skips a wildcard. It needs

@@ -989,6 +989,21 @@ theorem PayloadLookups.tuple {cx : Cx} {p : _root_.Surface.Pattern}
   intro _ level j a m ip descent facts run valid good _ window
   exact window.tupleLookups run facts (children descent run valid good)
 
+theorem PayloadLookups.positional {cx : Cx} {p : _root_.Surface.Pattern}
+    {ps : List _root_.Surface.Pattern} {path : _root_.Surface.Path} {pos : Span}
+    (children : ∀ {j a m i r v},
+      Sibling.Descent t (.mk (.positional path ps) pos) (j+2) a m d p u z →
+      Guard.Observed.PositionalVisit (j+1) a path ps pos t i r v m →
+      Index.State (Index.extent a) a → Index.Good (Index.extent a) t →
+      Guard.Each (j+1) (ChildStep cx (j+1)) r
+        (ps.zip ((Guard.Observed.selectedFields r t i).map (·.ty)))) :
+    PayloadLookups cx d u z t p (.mk (.positional path ps) pos) := by
+  intro _ level j a m ip descent facts run valid good row window
+  obtain ⟨_,_,_,site⟩ := Guard.Observed.positionalVisit run
+  rw [Guard.Lookups]
+  intro k y cs b actual rows
+  exact window.positionalLookups run facts site good row (children descent site valid good) actual rows
+
 /-- Follow only the route from a reached ordered head. The checker's
 spare step covers bare lookup even at the last translated head. -/
 theorem orderedRoute {level ip k} {p leaf : _root_.Surface.Pattern}
