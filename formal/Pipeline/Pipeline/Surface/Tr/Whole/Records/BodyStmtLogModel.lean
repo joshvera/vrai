@@ -110,7 +110,7 @@ theorem Safe.declareSpecs : Safe Check.declareSpecs := by
     obtain ⟨_,_,put,last⟩ := bindRun next
     cases put
     cases last
-    refine ⟨pre.1.trans (sameFields ?_ rfl rfl rfl rfl rfl rfl rfl rfl rfl),pre.2⟩
+    refine ⟨pre.1.trans (sameFields ?_ rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl),pre.2⟩
     have src : _root_.Surface.Item.spec decl ∈ b.units[u]!.file.items := by
       rw [pre.2]; exact mem
     simp only [indexes,insertSpec src miss]
@@ -253,7 +253,7 @@ theorem declarationLog {s a b c d e f y t : St} {out}
   · rw [post.derived]
     have middle : Progress false {s with derived := f.derived} f := by
       conv => rhs; rw [eq]
-      exact ⟨⟨rfl,pre.ops,pre.clean,pre.mono,pre.instances,pre.ordinary⟩,
+      exact ⟨⟨rfl,pre.ops,pre.clean,pre.mono,pre.instances,pre.constants,pre.ordinary⟩,
         pre.mode,pre.subst,pre.self,pre.other,by simp⟩
     exact Safe.defineConsts false _ (Safe.declareSpecs false _ middle specs) finish
   · apply Registry.Keep.trans _ (post.origins rfl)

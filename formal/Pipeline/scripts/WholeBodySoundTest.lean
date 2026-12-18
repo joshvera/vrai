@@ -1982,6 +1982,31 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   let shared : Span := ⟨1850,1853⟩
   let number : SExpr := .mk (.int 300) shared
   let nameN : SExpr := .mk (.path (name "N" ⟨1861,1862⟩)) ⟨1860,1863⟩
+  -- R elaborates N before N's own turn. Inserting R must retain
+  -- both the earlier K and the recursively computed N.
+  let zero : SExpr := .mk (.int 0) ⟨1893,1894⟩
+  let intAnn : _root_.Surface.TypeExpr := .mk (.path (name "Int" ⟨1844,1847⟩) []) ⟨1844,1847⟩
+  let nItem : _root_.Surface.ConstItem := ⟨⟨"N",1841,1842⟩,intAnn,some number,⟨1841,1853⟩⟩
+  let rItem : _root_.Surface.ConstItem := ⟨⟨"R",1890,1891⟩,
+    .mk (.range zero nameN true) ⟨1893,1899⟩,none,⟨1890,1899⟩⟩
+  let kItem : _root_.Surface.ConstItem := ⟨⟨"K",1900,1901⟩,
+    .mk (.path (name "Bool" ⟨1903,1907⟩) []) ⟨1903,1907⟩,none,⟨1900,1907⟩⟩
+  let start := { table with
+    inMono := false, within := none, constTys := {}
+    consts := ((table.consts.insert "K" ⟨kItem,0,none,0,false⟩).insert "R"
+      ⟨rItem,0,none,0,false⟩).insert "N" ⟨nItem,0,some number,0,false⟩
+    constOrder := ["K","R","N"] }
+  let .ok (.bool,first) := (Check.constTyAt 32 "K" kItem.name.span).run start
+    | throw <| IO.userError "initial constant type did not check"
+  let .ok (rangeTy,second) := (Check.constTyAt 32 "R" rItem.name.span).run first
+    | throw <| IO.userError "constant range bound did not elaborate N"
+  let .range .. := rangeTy | throw <| IO.userError "expected a range constant type"
+  let .ok ([],both) := Check.defineConsts.run start
+    | throw <| IO.userError "nested declaration order failed in defineConsts"
+  for post in [second,both] do
+    unless post.constTys.get? "K" == some .bool && post.constTys.get? "N" == some .int &&
+        post.constTys.get? "R" == some rangeTy && post.constStack.isEmpty do
+      throw <| IO.userError "constant type cache lost an earlier, recursive or outer entry"
   -- Both owners export shared. Only the assignment's expected type
   -- distinguishes the two indices. The second base is a synthetic offset.
   let label : Span := ⟨1881,1887⟩
@@ -5260,6 +5285,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.definitionEmpty,
   ``BodyStmt.Paths.constTypeResult,
   ``BodyStmt.Paths.assignmentCache,
+  ``BodyStmt.Log.Progress.insertConst,
+  ``BodyStmt.Paths.scheduledType,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

@@ -571,16 +571,43 @@ theorem assignmentCache {declared key item}
       BodyLayout.ConstantRows.Visits checkType u v.right v.middle :=
   typePosition (v.order ▸ v.types)
 
+private theorem visitHistory {f keys z}
+    (safe : ∀ a k, Log.Safe (f a k))
+    (visits : BodyLayout.ConstantRows.Visits f b keys z) : Log.Progress true b z := by
+  induction visits with
+  | nil => exact .refl _
+  | cons one _ ih => exact ((safe _ _).run one).trans ih
+
+/-- The value pass reads a real entry from the type pass. Its type
+survives the remaining assignments, generated jobs and model lowering. -/
+theorem scheduledType {g model} {h : History g model st} {phase : Phases h} {key item}
+    (v : Visit st phase.declared key item e) :
+    v.before.constTys.get? key = some (v.before.constTys.get! key) ∧
+    st.constTys.get? key = some (v.before.constTys.get! key) := by
+  have values : ∀ a k, Log.Safe (BodyLayout.ConstantRows.checkValue a k) := by
+    intro a k
+    unfold BodyLayout.ConstantRows.checkValue
+    check_log
+  obtain ⟨_,_,ty,_,_,cached,rest⟩ := assignmentCache v
+  have middle := (visitHistory (by intros; unfold checkType; check_log) rest).constants key ty cached
+  have before := (visitHistory values v.prefixChecks).constants key ty middle
+  have get : v.before.constTys.get! key = ty := by
+    rw [Std.HashMap.get!_eq_getElem!,Std.HashMap.getElem!_eq_get!_getElem?,
+      ← Std.HashMap.get?_eq_getElem?,before]
+    rfl
+  rw [get]
+  have after := ((Log.Safe.expr _ _).run v.run).constants key ty before
+  have suffixLog := visitHistory values v.suffixChecks
+  have declared := suffixLog.constants key ty after
+  exact ⟨before,((Log.sequence phase).history h.completed).constants key ty declared⟩
+
 end
 
-/-- A residual path translation needs a discrepancy at the scheduled
-assignment or an atom resolved at a non-atom layout. Other expressions
-are unrestricted here. -/
-def PathGap (c : Cx) (key : String) (item : Check.ConstDef) (e : SExpr) (σ : Ty) : Prop :=
+/-- Only a disagreement with the final cached type or a non-atom
+layout for an atom can leave a path to the residual translation. -/
+def PathGap (c : Cx) (key : String) (e : SExpr) (σ : Ty) : Prop :=
   ∀ p, BodyExpr.PathForm p e.k →
-    (∃ g model, ∃ h : History g model c.st, ∃ phase : Phases h,
-      ∃ v : BodyLayout.ConstantRows.Visit c.st phase.declared key item e,
-      lay c.st layDepth (v.before.constTys.get! key) ≠ some σ) ∨
+    (∃ ty, c.st.constTys.get? key = some ty ∧ lay c.st layDepth ty ≠ some σ) ∨
     (e.k = .path p ∧ ∃ tid i, c.resAtRec c.unit p.span = some (.atom tid i) ∧ σ ≠ .atom)
 
 theorem pathGap {g model} {h : History g model st} {phase : Phases h} {key item}
@@ -589,12 +616,12 @@ theorem pathGap {g model} {h : History g model st} {phase : Phases h} {key item}
     (read : c.tyAtRec c.unit e.sp = some src) (ok : Check.compatible src v.result.ty = true)
     (member : ¬ MemberDefinition c e σ)
     (nested : ¬ ∃ path sp, e = .mk (.path path) sp ∧ ConstantLink c path sp σ) :
-    PathGap c key item e σ := by
+    PathGap c key e σ := by
   intro p form
   by_cases layout : lay c.st layDepth (v.before.constTys.get! key) = some σ
   case neg =>
     subst st
-    exact .inl ⟨_,_,h,phase,v,layout⟩
+    exact .inl ⟨_,(scheduledType v).2,layout⟩
   have numeric : BodyExpr.NumericRead c e.sp σ := (assignmentRead v read ok).trans layout
   right
   apply Classical.byContradiction
@@ -628,7 +655,7 @@ def DefinitionWork (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Na
     ¬ MemberDefinition own value σ →
     let base := Picks.constantCx c key item.valueUnit
     ((¬ ∃ path sp, value = .mk (.path path) sp ∧ ConstantLink base path sp σ) →
-      PathGap own key item value σ →
+      PathGap own key value σ →
       ∃ a, trAt (k+1) .empty Γ own σ value = .ok a) ∧
     ∀ path sp, value = .mk (.path path) sp → ConstantLink base path sp σ →
       match depth with

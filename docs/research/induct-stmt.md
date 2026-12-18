@@ -1563,14 +1563,22 @@ in the constant order. `constTypeResult` proves that either a fresh
 lookup or a cache hit leaves the returned type at the requested key.
 The two-unit control elaborates both Int and Nat from an empty cache.
 One unit of checker depth suffices only on the second lookup.
-Preservation from there to the assignment is a separate step.
+
+`Log.History.constants` carries existing entries through the checker.
+On a miss, `Progress.insertConst` uses the state before elaborating
+the annotation, which can recursively fill other entries.
+`scheduledType` follows the remaining type visits, the value pass
+and the committed jobs through lowering. It proves that the value
+pass reads a present entry and the final table retains that type.
+In the control, checking R's range computes N before N's turn. Both
+the immediate result and the completed passes retain K, R and N.
 
 `assignmentRead` proves that the surviving expression slot has the
 layout of the type used at the scheduled value check. In the Nat
 chain the source stays Int even though the expected type is Nat.
 `DefinitionWork` retains the expected-type translation for other
 expressions. For plain paths and generic members, `pathGap` restricts
-that obligation to a disagreement between the scheduled type layout
+that obligation to a disagreement between the final cached layout
 and the caller layout, or an atom at a non-atom layout. Excluding
 those discrepancies generally remains open.
 `MatchRhs.Inputs`

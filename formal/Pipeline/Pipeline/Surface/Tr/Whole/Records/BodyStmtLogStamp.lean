@@ -61,13 +61,13 @@ private theorem stampScope {sub ty} {f : M α} (reg : Registered locked r u i)
     cur := u, within := none, inMono := false, synthetic := false
     tySubst := sub, selfTy? := ty, body := Check.freshBody .fn}
   have before : Progress locked (snapshot r a) a :=
-    ⟨⟨rfl,rfl,fun _ => id,fun _ _ => id,fun _ _ => id,fun _ _ h _ => ⟨_,h,rfl⟩⟩,
+    ⟨⟨rfl,rfl,fun _ => id,fun _ _ => id,fun _ _ => id,fun _ _ => id,fun _ _ h _ => ⟨_,h,rfl⟩⟩,
       rfl,rfl,rfl,(fun _ _ _ => rfl),
       fun e => frame (pre.origins e) (.same rfl rfl rfl) (.same rfl rfl rfl)⟩
   have valid : Registered locked (snapshot r a) u i :=
     fun e P src => reg e P (Registry.Keep.same (s := snapshot r a) (t := r) rfl rfl rfl P src)
   have p := inner _ valid before (Pass.uncatch four (fun _ => ⟨_,rfl⟩))
-  exact ⟨pre.toHistory.trans ⟨p.tables,p.ops,p.clean,p.mono,p.instances,p.ordinary⟩,
+  exact ⟨pre.toHistory.trans ⟨p.tables,p.ops,p.clean,p.mono,p.instances,p.constants,p.ordinary⟩,
     pre.mode,pre.subst,pre.self,
     (fun k off j => (p.other k (by simp [snapshot,a,owner]) j).trans (pre.other k off j)),
     fun e => frame (p.origins e) (.same rfl rfl rfl) (.same rfl rfl rfl)⟩
@@ -75,7 +75,7 @@ private theorem stampScope {sub ty} {f : M α} (reg : Registered locked r u i)
 private theorem push {mb : Check.Pending} (prior : Progress locked r s)
     (valid : locked = true → ∀ P, Registry.Sources P r → P mb.unit mb.item) :
     Progress locked r {s with pending := s.pending ++ [mb]} :=
-  ⟨⟨prior.tables,prior.ops,prior.clean,prior.mono,prior.instances,prior.ordinary⟩,
+  ⟨⟨prior.tables,prior.ops,prior.clean,prior.mono,prior.instances,prior.constants,prior.ordinary⟩,
     prior.mode,prior.subst,prior.self,prior.other,fun h P src =>
       (prior.origins h P src).push (valid h P src)⟩
 
