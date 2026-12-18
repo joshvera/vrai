@@ -2268,6 +2268,14 @@ checker progress to retain formula support even across that change.
 The control enters the next model continuation after both action
 settings, using the result state's table.
 
+## Checkpoint 173
+
+The name observer follows both closure routes at the formula unit.
+`formulaFunction` checks parameter types and the value in the fresh
+body. `formulaAction` uses the step branch, including its probes.
+The control extracts both inputs from one supported closure occurrence
+and reads the slot after the actual action run.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

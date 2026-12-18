@@ -36,6 +36,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordNegative
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBuiltin
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAbsence
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordModel
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPathScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOwner
@@ -1161,6 +1162,17 @@ example {u sp settings owner name result} {s t : Check.St}
       Good ((ordinaryName u sp).home j) (Check.blockTail f.body) := by
   have next := (h.step checked nd (Pass.Safe.behavior _ _ _) (modelBehavior _ _ src)).1
   exact ⟨next.initial.protectedSite,Good.blockTail (next.formulas _ _ _ _ found)⟩
+
+-- The closure occurrence itself pays for both the parameter and
+-- the action body. No separate support premise for the body is needed.
+open BodyHistory.Slots in
+example {u sp ps body loc state} {s t : Check.St}
+    (src : Good (ordinaryName u sp) (_root_.Surface.Expr.mk (.closure ps body) loc))
+    (start : State (ordinaryName u sp) s)
+    (checked : (Check.liftAction ps body state).run s = .ok ((),t)) :
+    t.resAt.get? (u,sp.lo,sp.hi) = none := by
+  obtain ⟨args,action⟩ := Good.takeExprKind_closure src.ofExpr
+  exact ((formulaAction state args action) start checked).1.protectedSite
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -2931,6 +2943,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``FormulaLog.progress, ``formulaLogAtModel,
     ``directFormulas, ``modelInputs,
     ``ModelInputs.progress, ``ModelInputs.step, ``modelCallable, ``modelBehavior, ``modelActions, ``modelExpectation, ``modelNoStates,
+    ``formulaFunction, ``formulaAction,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

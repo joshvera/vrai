@@ -215,6 +215,7 @@ experimental-whole-batch:
       Pipeline.Surface.Tr.Whole.Records.BodyRecordDispatch \
       Pipeline.Surface.Tr.Whole.Records.BodyRecordBuiltin \
       Pipeline.Surface.Tr.Whole.Records.BodyRecordAbsence \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordModel \
       Pipeline.Surface.Tr.Whole.Records.BodyRecordInduction \
       Pipeline.Surface.Tr.Whole.Records.BodyRecordFieldScan \
       Pipeline.Surface.Tr.Whole.Records.BodyRecordBranchScan \
@@ -236,7 +237,7 @@ experimental-whole-batch:
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
     lake env lean -j1 scripts/WholeBodyRecordsTest.lean | tee "$log"
-    grep -Fxq 'Verified 484 records and matches axiom reports' "$log"
+    grep -Fxq 'Verified 486 records and matches axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyObservationTest.lean 2>&1 | tee "$log"
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked contextual endpoints and one-key and ten-key ranges' "$log"
