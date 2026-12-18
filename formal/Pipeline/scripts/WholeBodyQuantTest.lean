@@ -4039,7 +4039,7 @@ theorem tupleValueContexts :
     ``outerProbe, ``outerBinder, ``outerRetryBoundary, ``outerBoolName,
     ``mapNameRun, ``mapLayout, ``checkedMapName, ``expectedMapDomain,
     ``tupleNames, ``keyArity, ``tupleMapRun, ``tupleMap, ``tupleOrder, ``tupleWritesBoth,
-    ``tupleBudget, ``checkedTupleMap, ``tupleValueBoundary,
+    ``tupleBudget, ``keyScope, ``checkedTupleMap, ``tupleValueBoundary,
     ``keyFrame, ``keyBody, ``literalProbe, ``probeRun,
     ``membership, ``declaredContains]
   for name in names do

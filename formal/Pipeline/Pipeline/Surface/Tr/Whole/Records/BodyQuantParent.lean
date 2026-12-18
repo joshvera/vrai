@@ -1084,7 +1084,7 @@ structure TupleMapInputs (rs : BodyLimits.RequestRoots st) (l d budget : Nat)
       Check.leave.run y = .ok ((),after) →
       Front.lay st Front.layDepth (.tuple cs) = some σ →
       Front.lay st Front.layDepth b.ty = some ξ →
-      BodyStmt.Guard.Lexical s out ∧ BodyStmt.TypeWrite.Survives cx z' key ∧
+      BodyStmt.TypeWrite.Survives cx z' key ∧
       UnionInputs rs l d u whole budget Φ Γ cx ∧
       (∀ k, budget = k + whole.length → 0 < k →
         BodyLimits.AtTypeScan l cx (k+1) (.mk (.tuple keys) key) →
@@ -1120,10 +1120,10 @@ theorem scannedTupleMap {keys : List SExpr}
   refine checkedTupleMap here plain read check active sep free (by simp [noRecs]) ?_
   intro s u r m a z' out cs j endState b y σ ξ entry inner run visit shape exit slot fields
     body leave keyTy valTy
-  obtain ⟨restore,stored,inputs,ih⟩ := children s u r m a z' out cs j endState b y σ ξ
+  obtain ⟨stored,inputs,ih⟩ := children s u r m a z' out cs j endState b y σ ξ
     entry inner run visit shape exit slot fields body leave keyTy valTy
   have record : u.record = true := by cases entry; cases inner; exact here.recording
-  exact ⟨restore,tupleRead record run visit shape stored,union.children here.finalState inputs,
+  exact ⟨tupleRead record run visit shape stored,union.children here.finalState inputs,
     ih k rfl pos project paid⟩
 
 /-- The key and binders are the original syntax. The scanner chooses

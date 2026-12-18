@@ -1,5 +1,15 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 159, restore the outer frame after a tuple key
+
+`keyScope` composes the binding view of `bindersAt` with
+lexical preservation of the key expression and the exact scope
+exit. `checkedTupleMap` derives the frame that receives the key
+alias, so `TupleMapInputs.children` drops its restoration premise.
+The union and the value translations still use their own ordered
+prefixes. The separate tuple type recording remains explicit.
+The focused audit verified 662 reports.
+
 ## Checkpoint 158, carry action frames through map draws and random domains
 
 A map draw in `AnyInputs` now keeps the frame from the actual

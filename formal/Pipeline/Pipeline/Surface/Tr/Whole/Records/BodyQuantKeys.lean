@@ -479,6 +479,28 @@ theorem tupleBudget {n : Nat} (bs : List SBinder)
     cases scan
   exact ⟨n-bs.length-1,by omega,by omega,by omega,rfl⟩
 
+/-- The tuple projection sees the binder locals. Leaving that scope
+restores exactly the lexical frame that receives the key alias.
+The projection's recording tables may have changed. -/
+theorem keyScope {s u m z out : St} {r : History} {a : Check.V} {bs : List SBinder}
+    {e : SExpr} {w : Option Check.Ty}
+    (entry : Check.enter.run s = .ok ((),u))
+    (binders : (Check.bindersAt d bs false).run u = .ok (r,m))
+    (value : (Check.exprAt d e w).run m = .ok (a,z))
+    (leave : Check.leave.run z = .ok ((),out)) :
+    BodyStmt.Guard.Lexical s out := by
+  cases entry
+  cases leave
+  have lex := (BodyExpr.Lexical.step d).bindersAt bs false _ ⟨rfl,rfl⟩ binders
+  have eff := ((BodyHistory.Pass.step d).bindersAt bs false).run (b := true) binders
+  obtain ⟨body,unit,owner,record,_⟩ := BodyExpr.exprPreserves value
+  have outer : { z.body with scopes := z.body.scopes.tail } = s.body := by
+    rw [body]
+    exact lex.1
+  exact ⟨owner.trans lex.owner,unit.trans eff.cur,record.trans eff.record,
+    congrArg Check.Body.hasSelf outer,congrArg Check.Body.selfTy outer,
+    congrArg Check.Body.scopes outer⟩
+
 /-- Both scopes come from one reached map. The last union binder
 passes its remaining fuel directly to the key. The value spends one
 more unit on the empty trBinds suffix after all the field writes. -/
@@ -503,7 +525,7 @@ theorem checkedTupleMap {st z : St} {rs : BodyLimits.RequestRoots st} {v : Check
       Check.leave.run y = .ok ((),after) →
       Front.lay st Front.layDepth (.tuple cs) = some σ →
       Front.lay st Front.layDepth b.ty = some ξ →
-      BodyStmt.Guard.Lexical s w ∧ cx.checkTy key = .ok (.tuple cs) ∧
+      cx.checkTy key = .ok (.tuple cs) ∧
       UnionChildren rs d u bs (k+bs.length) Φ Γ cx ∧
       (∀ Δ c, LocalBinders rs d u bs (k+bs.length) Δ cx m r [] k Φ Δ c →
         UnionPrefix Φ Γ cx bs (k+bs.length) k Δ c [] →
@@ -516,7 +538,8 @@ theorem checkedTupleMap {st z : St} {rs : BodyLimits.RequestRoots st} {v : Check
   have layout := (here.finish.layout st Front.layDepth).symm.trans here.layout
   rw [result] at layout
   obtain ⟨σ,ξ,rfl,keyTy,valTy⟩ := mapLayout layout
-  obtain ⟨restore,keyRead,domains,project,child⟩ := children s u r m a z' w cs j l b y σ ξ
+  have restore := keyScope inner run visit exit
+  obtain ⟨keyRead,domains,project,child⟩ := children s u r m a z' w cs j l b y σ ξ
     enter inner run visit shape exit slot fields body leave keyTy valTy
   have outer : BodyStmt.Frame s Γ cx := by
     cases enter
