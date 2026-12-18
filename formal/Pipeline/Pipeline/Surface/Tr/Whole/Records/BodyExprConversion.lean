@@ -3619,6 +3619,44 @@ theorem Smaller.comparison {domain t}
 def ComparisonForm (x : SExpr) : Prop :=
   ∃ op l r s, x = .mk (.binary op l r) s ∧ ComparisonOp op
 
+/-- The intrinsic check has the same recording tail at either hint.
+When its body is unchanged, the unhinted expected check is an identity
+at exactly the sibling exit. No conversion is added. -/
+theorem intrinsicUnhinted
+    (inner : (Check.exprInnerAt (d-1) x w).run b = .ok (v,z))
+    (same : (Check.exprBodyAt (d-2) x w).run b = (Check.exprBodyAt (d-2) x none).run b) :
+    (Check.exprAt d x none).run b = .ok (v,z) := by
+  match d with
+  | 0 | 1 => rw [show _ - 1 = 0 from rfl,Check.exprInnerAt] at inner; contradiction
+  | d+2 =>
+    change (Check.exprInnerAt (d+1) x w).run b = _ at inner
+    change (Check.exprBodyAt d x w).run b = (Check.exprBodyAt d x none).run b at same
+    have bare : (Check.exprInnerAt (d+1) x none).run b = .ok (v,z) := by
+      rw [Check.exprInnerAt,StateT.run_bind] at inner ⊢
+      rw [same] at inner
+      exact inner
+    rw [Check.exprAt,StateT.run_bind,bare,BodyHistory.okBind]
+    rfl
+
+/-- These forms never inspect the outer expected type. Their nested
+checks still use precisely the hints chosen by the checker. -/
+def IgnoresHint (x : SExpr) : Prop :=
+  match x.k with
+  | .component .. | .field .. | .index .. | .method .. | .genericPath ..
+  | .range .. | .quant .. => True
+  | _ => False
+
+theorem ignoresHint (form : IgnoresHint x) :
+    Check.exprBodyAt d x w = Check.exprBodyAt d x none := by
+  cases d with
+  | zero => rw [Check.exprBodyAt,Check.exprBodyAt]
+  | succ d =>
+    obtain ⟨kind,s⟩ := x
+    cases kind <;> try exact False.elim form
+    all_goals try (rw [Check.exprBodyAt.eq_def,Check.exprBodyAt.eq_def]; rfl)
+    rename_i quant _ _
+    cases quant <;> rw [Check.exprBodyAt.eq_def,Check.exprBodyAt.eq_def] <;> rfl
+
 /-- A left-first comparison records the intrinsic right type. Read it
 at the actual exit of pairRhsAt and recover the common layout from
 the expected visit, even when expectedV would change the recording. -/

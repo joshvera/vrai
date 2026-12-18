@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 476
+# F0019 expression induction, #440 checkpoint 477
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 477, Recover full checks without an added conversion
+
+`intrinsicUnhinted` reconstructs a full expression check at precisely
+the intrinsic sibling exit when removing the hint leaves the checked
+body unchanged. `ignoresHint` proves that condition for projections,
+indexing, method calls, generic paths, ranges and quantifiers. The
+gate checks 1,436 reports. Twelve obligations remain.
 
 ### Checkpoint 476, Cache preservation through an intrinsic sibling
 

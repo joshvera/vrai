@@ -1288,6 +1288,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantPath.atDepth,
     ``ConstantPath.ValueSite.childScope,
     ``ConstantPath.siblingLayouts,
+    ``ConstantPath.intrinsicUnhinted,
+    ``ConstantPath.ignoresHint,
     ``ConstantPath.replay,
     ``BodyUse.constantTerm,
     ``BodyUse.constantRead,
