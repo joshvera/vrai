@@ -2,6 +2,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExpr
 import Pipeline.Surface.Tr.Whole.Records.BodySingleSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyCollectionSlots
+import Pipeline.Surface.Tr.Whole.Records.BodyArmSlots
 
 /-! F0019, #440. Lift expression visits through either checker exit
 while retaining one enclosing statement for all descendants. -/
@@ -157,6 +158,12 @@ inductive DirectParent (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat) :
       (form : BodyLayout.Operand.Single kind x)
       (scan : ∀ j, kind ≠ .unary .neg (.mk (.int j) x.sp)) :
       DirectParent rs c d b x none
+  | arm {outer x arms sp b w n y m target p e a u hint t σ k}
+      (parent : ValuePath rs outer (d+3) b (.mk (.match_ x arms) sp) w n)
+      (first : (Check.exprAt d x none).run b = .ok (y,m))
+      (row : RowAt d arms y.ty target m w p e a u hint)
+      (scope : ArmContext outer t σ arms p e k c) :
+      DirectParent rs c d u e hint
   | scrutinee {arms sp b x w n}
       (parent : ValuePath rs c (d+3) b (.mk (.match_ x arms) sp) w n) :
       DirectParent rs c d b x none
@@ -788,12 +795,84 @@ theorem RowAt.suffix {p out post}
     cases run
     exact ⟨_,_,_,_,_,_,_,_,_,order,before,atRow,enter,leave,later,finish⟩
 
+/-- Both sides of the selected row close their scopes. Forget the
+layout results of the suffix to use the same slot proof twice. -/
+private theorem ArmSteps.prefix {rows}
+    (steps : ArmSteps d arms t target b is w z rows) :
+    ∃ last, Prefix d arms t b is w z last := by
+  induction steps with
+  | nil => exact ⟨_,.nil⟩
+  | cons enter pat body leave _ _ ih =>
+    obtain ⟨_,tail⟩ := ih
+    exact ⟨_,.cons enter pat body leave tail⟩
+
+private theorem Prefix.safe {k : Focus} (pre : Prefix d arms t b is w a hint)
+    (good : Good k (is.map fun i => arms[i]!)) (h : State k b) : State k a := by
+  induction pre with
+  | nil => exact h
+  | @cons b a u m n i is w p y s hint enter pat body leave _ ih =>
+    have start := (Safe.enter h enter).1
+    have ready := ((Slots.step d).patternAt _ _ _ start pat).1
+    have one : Good k (armBody arms[i]!) := by
+      have ok : Good k arms[i]! := good _ List.mem_cons_self
+      cases eq : arms[i]! with
+      | mk q e site => rw [eq] at ok; exact ok
+    have held := ((Slots.step d).exprAt _ _ one ready body).1
+    exact ih (fun _ hit => good _ (List.mem_cons_of_mem _ hit)) (Safe.leave held leave).1
+
+private theorem armOrder.rows {pre i tail p site}
+    (order : armOrder arms b w (pre ++ i :: tail)) (atRow : arms[i]! = .mk p e site) :
+    arms.Perm ((pre.map fun j => arms[j]!) ++ Arm.mk p e site :: (tail.map fun j => arms[j]!)) := by
+  have perm := order.perm.symm.map fun j => arms[j]!
+  have source : ((List.range arms.length).map fun j => arms[j]!) = arms := by
+    apply List.ext_getElem (by simp)
+    intro j h lt
+    simp [List.getElem?_eq_getElem lt]
+  rwa [source,List.map_append,List.map_cons,atRow] at perm
+
+/-- Split the source walk in checker order, then pass the selected
+snapshot through scope exit, later arms and exhaustiveness. -/
+theorem Anchored.arm {p y m}
+    (parent : Anchored rs c (d+3) b (.mk (.match_ x arms) sp) w)
+    (first : (Check.exprAt d x none).run b = .ok (y,m))
+    (row : RowAt d arms y.ty target m w p e a u hint) :
+    Enclosed rs c d u e hint := by
+  obtain ⟨out,post,checked,_⟩ := row.body
+  refine parent.descend (fun _ => ⟨_,_,checked⟩) ?_
+  intro full f last slot
+  have cost (n : Nat) : Cost f.sp (walk n (.expr (.mk (.match_ x arms) sp))) 1 := by
+    obtain ⟨_,_,_,_,_,order,_,hit,_⟩ := row.start
+    exact (BodyLayout.ValueArms.separate (order.rows hit) slot.cost).1
+  apply During.viaValueRun full (by rintro (_|i) s a miss <;> cases miss <;> rfl) cost
+  intro n mode v z h active room body
+  obtain ⟨_,_,scrut,plan⟩ := matchRun body
+  rw [first] at scrut
+  cases scrut
+  obtain ⟨_,_,_,_,_,_,_,_,_,order,pre,hit,enter,leave,after,finish⟩ := row.suffix plan checked
+  obtain ⟨_,pat⟩ := row.pattern
+  obtain ⟨clear,⟨_,paid⟩,away⟩ :=
+    (BodyLayout.ValueArms.separate (order.rows hit) slot.cost).2 room
+  obtain ⟨subject,before,_⟩ := away (k := focus mode f.sp) rfl
+  obtain ⟨_,_,later⟩ := away (k := save (focus mode f.sp) last) rfl
+  have mid := pre.safe before ((Slots.step d).exprAt _ _ subject h first).1
+  have ready := ((Slots.step d).patternAt _ _ _ (Safe.enter mid enter).1 pat).1
+  have onStart := pre.restore.2.2.2.1.trans
+    ((((Pass.step d).exprAt _ _).run (b := true) first).record.trans active)
+  have onPat := (((Pass.step d).patternAt _ _ _).run (b := true) pat).record.trans
+    ((Pass.Safe.enter.progress (b := true) enter).record.trans onStart)
+  obtain ⟨held,snap⟩ := slot.keep ready onPat paid checked
+  obtain ⟨_,tail⟩ := after.prefix
+  have closed := tail.safe later (Safe.leave held leave).1
+  exact ⟨(Safe.exhaustive _ _ _ closed finish).1,snap,fun _ => clear⟩
+
 end Matches
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
   intro edge
   cases edge with
   | single parent form scan => exact gap.single parent form scan
+  | arm parent first row scope =>
+    exact gap.missing (((gap.parents (by omega) parent).arm first row).scope scope.sameCaller).anchored
   | scrutinee parent => exact gap.missing (gap.parents (by omega) parent).scrutinee.anchored
   | field parent => exact gap.missing (gap.parents (by omega) parent).field.anchored
   | indexed parent => exact gap.missing (gap.parents (by omega) parent).indexed.anchored
