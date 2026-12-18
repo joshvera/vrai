@@ -1815,6 +1815,55 @@ last two reads are below the block tail, beyond both bindings. -/
       unless sp == Span.mk off (off+1) do throw <| IO.userError s!"{name} blamed the wrong child"
   IO.println "Checked enabled and steps_to probes, action inputs and target recordings"
 
+#eval show IO Unit from do
+  let boolTy := fun i => TypeExpr.mk (.path ⟨[⟨"Bool",i,i+4⟩],⟨i,i+4⟩⟩ []) ⟨i,i+4⟩
+  let fn : FnItem := ⟨false,.action,⟨"go",32,34⟩,none,
+    [.mk ⟨"x",41,42⟩ (boolTy 44) ⟨41,48⟩],
+    boolTy 55,.mk [] (.mk (.bool true) ⟨62,66⟩) ⟨61,67⟩,⟨25,67⟩,[]⟩
+  let start := emptyContext.st
+  let read := fun name off =>
+    let sp := Span.mk off (off+name.length)
+    Expr.mk (.path ⟨[⟨name,sp⟩],sp⟩) sp
+  let t := TypeExpr.mk (.path ⟨[⟨"Int",13,16⟩],⟨13,16⟩⟩ []) ⟨13,16⟩
+  let callee := Expr.mk (.genericPath ⟨[⟨"G",9,10⟩],⟨9,10⟩⟩ [t]
+    (some ⟨"go",19,21⟩)) ⟨9,21⟩
+  let arg := Arg.mk none (read "x" 22)
+  let key := "G<Int>::go"
+  for method in [false,true] do
+    let action := if method then { fn with selfParam := some ⟨.move,35,39⟩ } else fn
+    let params : List Check.Ty := if method then [.def_ 0,.bool] else [.bool]
+    let st := { start with
+      types := #[⟨"G<Int>",.struct [⟨"flag",.bool⟩]⟩]
+      typeUnits := #[0]
+      genericStructs := .ofList [("G",(⟨⟨"G",80,81⟩,[⟨"T",82,83⟩],[],[],⟨80,85⟩⟩,0))]
+      monoTypes := [(("G",[.int]),.def_ 0)]
+      fnDefs := start.fnDefs.insert key (action,0)
+      callables := start.callables.insert key (.action params .bool) }
+    let .ok (_,b) := (do
+      Check.bind "r" (.def_ 0)
+      Check.bind "x" .bool
+      Check.bind "y" .bool).run st
+      | throw <| IO.userError "failed to bind generic action inputs"
+    let kind := if method then ExprKind.method (read "r" 9) ⟨"go",19,21⟩ [arg]
+      else ExprKind.call callee [arg]
+    let act := Expr.mk kind ⟨9,24⟩
+    let site := if method then (0,19,21) else (0,9,10)
+    let args := [Arg.mk none act,.mk none (read "y" 26)]
+    let root := Expr.mk (.call (read "steps_to" 0) args) ⟨0,28⟩
+    let .ok (_,recorded) := (Check.exprAt 48 root none).run b
+      | throw <| IO.userError s!"steps_to failed to check (method={method})"
+    unless recorded.resAt.get? site == some (.fn key) do
+      throw <| IO.userError s!"wrong action key (method={method})"
+    let cx := { emptyContext with st := recorded, key := "caller" }
+    let .ok () := visit 32 cx 64 (.value root)
+      | throw <| IO.userError s!"steps_to failed to scan (method={method})"
+    for off in (if method then [9,22,26] else [22,26]) do
+      let broken := { recorded with resAt := recorded.resAt.erase (0,off,off+1) }
+      let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 { cx with st := broken } 64 (.value root)
+        | throw <| IO.userError s!"missed erased resolution at {off} (method={method})"
+      unless sp == Span.mk off (off+1) do throw <| IO.userError s!"wrong child for offset {off}"
+  IO.println "Checked specialized action inputs and method receiver through steps_to"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -1912,6 +1961,9 @@ end Bindings
     ``Requirements.stepsTo, ``ActionPredicate.enabled, ``ActionPredicate.steps,
     ``ActionPredicate.first, ``ActionPredicate.both, ``ActionPredicate.reduce,
     ``ActionPredicate.Probe.dispatch, ``ValueRecording.namedOrPredicate,
+    ``MethodVisit.receiverOfRun, ``Arguments.fromMethod,
+    ``ActionPredicate.direct, ``ActionPredicate.specialized, ``ActionPredicate.method,
+    ``ActionPredicate.Probe.inputs, ``ActionPredicate.Probe.follow,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,
