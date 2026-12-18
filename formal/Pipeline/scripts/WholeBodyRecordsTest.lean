@@ -722,6 +722,20 @@ example {g : Graph} {model : String} {st : Check.St} {rs : BodyLimits.RequestRoo
   rintro ⟨_,_,_,_,_,_,rfl⟩
   rcases shape with ⟨_,_,_,eq,_⟩ | ⟨_,_,_,eq,_⟩ <;> cases eq
 
+-- An ordinary name needs no extra lookup or write premise.
+example {sc : BodyLimits.ScanCx} {rs : BodyLimits.RequestRoots sc.st}
+    {q loc args s key ps t}
+    (selected : BodyLimits.roots sc.st = .ok rs)
+    (input : BodyLayout.StatementSlot.ProbedValue sc (.mk (.call (.mk (.path q) loc) args) s))
+    (clear : BodyStmt.Calls.Clear sc q.span)
+    (action : sc.st.callables.get? key = some (.action ps t))
+    (name : Check.pathText q = "lookup") :
+    sc.resAtRec sc.unit q.span ≠ some (.fn key) := by
+  apply directAgreement selected input clear action
+  · change ["maps","enabled","steps_to"].contains (Check.pathText q) = false
+    rw [name]; rfl
+  all_goals rw [name]; decide
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2459,6 +2473,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValueDispatch.generic,
     ``ValueDispatch.exclude, ``genericAgreement,
     ``LocalConflict.remaining,
+    ``ValueDispatch.direct, ``directAgreement,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

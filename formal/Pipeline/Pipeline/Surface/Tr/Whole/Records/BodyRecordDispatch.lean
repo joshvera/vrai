@@ -162,4 +162,75 @@ theorem LocalConflict.remaining {name : String} {g : Graph} {model : String}
   rw [fail] at scan
   contradiction
 
+namespace ValueDispatch
+private theorem noted {r : Res} {v : St → V} (hit : r ≠ .fn key) :
+    Writes st key pos (Check.noteRes pos r >>= fun _ => get >>= fun a => pure (v a)) := by
+  intro b val z run _
+  obtain ⟨_,_,note,last⟩ := bindRun run
+  obtain ⟨_,_,read,done⟩ := bindRun last
+  cases done
+  cases read
+  exact ⟨_,_,.refl _,hit,note⟩
+end ValueDispatch
+
+set_option maxHeartbeats 650000 in
+set_option maxRecDepth 4096 in
+theorem ValueDispatch.direct {w loc ps t}
+    (unique : st.callableOrder.Nodup)
+    (action : st.callables.get? key = some (.action ps t))
+    (maps : Check.pathText p ≠ "maps")
+    (enabled : Check.pathText p ≠ "enabled")
+    (steps : Check.pathText p ≠ "steps_to")
+    (someName : Check.pathText p ≠ "Some") (option : Check.pathText p ≠ "Option::Some")
+    (rational : Check.pathText p ≠ "Rational::new")
+    (fromInt : Check.pathText p ≠ "Rational::from_int") :
+    Writes st key p.span (Check.callExprAt (d+1) (.mk (.path p) loc) args w s) := by
+  rw [Check.callExprAt.eq_def]
+  simp only [_root_.Surface.Expr.k,beq_eq_false_iff_ne.mpr rational,
+    beq_eq_false_iff_ne.mpr fromInt,beq_eq_false_iff_ne.mpr someName,
+    beq_eq_false_iff_ne.mpr option,Bool.false_or,Bool.false_and,Bool.false_eq_true,↓reduceIte]
+  have _ih := Pass.step d
+  repeat' first
+    | contradiction
+    | solve | intro b v z h; contradiction
+    | with_reducible apply found
+      intro eq; cases eq
+    | with_reducible apply noted
+      apply distinct _ unique action <;> assumption
+    | with_reducible apply reading
+      case safe => intro; checker_effect
+      intro x frame
+    | with_reducible apply before
+      · checker_effect
+      intro x
+    | split
+  done
+
+theorem directAgreement {rs : BodyLimits.RequestRoots sc.st} {loc ps t}
+    (selected : BodyLimits.roots sc.st = .ok rs)
+    (input : ProbedValue sc (.mk (.call (.mk (.path p) loc) args) s))
+    (clear : Clear sc p.span)
+    (action : sc.st.callables.get? key = some (.action ps t))
+    (veto : inherited sc (.mk (.call (.mk (.path p) loc) args) s) = false)
+    (someName : Check.pathText p ≠ "Some") (option : Check.pathText p ≠ "Option::Some")
+    (rational : Check.pathText p ≠ "Rational::new")
+    (fromInt : Check.pathText p ≠ "Rational::from_int") :
+    sc.resAtRec sc.unit p.span ≠ some (.fn key) := by
+  change ["maps","enabled","steps_to"].contains (Check.pathText p) = false at veto
+  have maps : Check.pathText p ≠ "maps" := by intro eq; rw [eq] at veto; contradiction
+  have enabled : Check.pathText p ≠ "enabled" := by intro eq; rw [eq] at veto; contradiction
+  have steps : Check.pathText p ≠ "steps_to" := by intro eq; rw [eq] at veto; contradiction
+  apply ValueDispatch.exclude input clear
+  intro i w
+  rw [Check.exprBodyAt.eq_def]
+  dsimp only [_root_.Surface.Expr.k]
+  cases i with
+  | zero =>
+    intro b v z run
+    rw [Check.callExprAt] at run
+    contradiction
+  | succ i =>
+    exact ValueDispatch.direct (Pass.unique (BodyLimits.roots_distinctDeclarations selected)).order
+      action maps enabled steps someName option rational fromInt
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

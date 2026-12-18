@@ -1994,6 +1994,15 @@ forms from the action scan. The control keeps the resolution span in
 each branch. Ordinary path calls and methods still need value-dispatch
 agreement, including branches without a resolution write.
 
+## Checkpoint 141
+
+`ValueDispatch.direct` accounts for ordinary constructor and function
+writes, including the post-write read of plain returns. `directAgreement`
+uses the action scanner’s intrinsic veto to exclude maps, enabled and
+steps_to. It leaves Some, Option::Some and both Rational constructors
+open because the value checker can return without a resolution write
+at those spellings. The method case is separate.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
