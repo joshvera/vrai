@@ -27,6 +27,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordingComprehensions
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSteps
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingActions
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSetup
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingProbes
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -2818,6 +2819,30 @@ guarded branch. The duplicate must take it. -/
   IO.println "Verified action call and value fallback recordings"
 
 #eval show IO Unit from do
+  let key := "Box<Int>::put"
+  let base := { ctx.st with
+    units := #[default], cur := 0, record := true, within := some "caller"
+    genericStructs := .ofList [("Box",(⟨⟨"Box",60,63⟩,[⟨"T",64,65⟩],[],[],⟨60,68⟩⟩,0))] }
+  let (_,start) ← IO.ofExcept (((Check.bind "x" .int).run base).mapError (·.msg))
+  let arg : SExpr := .mk (.path ⟨[⟨"x",17,18⟩],⟨17,18⟩⟩) ⟨17,18⟩
+  let int := TypeExpr.mk (.path ⟨[⟨"Int",5,8⟩],⟨5,8⟩⟩ []) ⟨5,8⟩
+  let callee : SExpr := .mk (.genericPath ⟨[⟨"Box",0,3⟩],⟨0,3⟩⟩ [int] (some ⟨"put",12,15⟩)) ⟨0,15⟩
+  let probe := Check.actionCallAt 24 (.mk (.call callee [.mk none arg]) ⟨0,19⟩)
+  let .ok (none,miss) := probe.run start
+    | throw (IO.userError "a missing generic action must return none")
+  unless miss.monoDone.contains start.types.size && miss.tyAt.get? (0,17,18) == none &&
+      miss.resAt.get? (0,0,3) == none do
+    throw (IO.userError "a missed action must retain the instance and skip arguments and resolution")
+  let .ok (some call,hit) := probe.run { miss with
+      callables := miss.callables.insert key (.action [.nat] .bool) }
+    | throw (IO.userError "expected a cached instance action")
+  unless call.key == key && hit.types.size == miss.types.size &&
+      hit.wantAt.get? (0,17,18) == some .nat && hit.resAt.get? (0,0,3) == some (.fn key) &&
+      hit.tyAt.get? (0,0,19) == none do
+    throw (IO.userError "a hit must narrow the argument and resolve the base path only")
+  IO.println "Verified generic action probe miss and cached hit"
+
+#eval show IO Unit from do
   let site : Span := ⟨1,9⟩
   let base := { ctx.st with
     units := #[default], record := true, cur := 0, patTy := ∅
@@ -3355,6 +3380,7 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.Walks.exhaustive, ``ifActionAtRoot,
     ``BodyHistory.RecordingFrame.Walks.expectTy, ``BodyHistory.RecordingFrame.Walks.actionReturn,
     ``BodyHistory.RecordingFrame.Walks.stepAt,
+    ``BodyHistory.RecordingFrame.Walks.callArgsAt, ``BodyHistory.RecordingFrame.Walks.actionCallAt,
     ``BodyHistory.RecordingFrame.Walks.stepBlockAt, ``BodyHistory.RecordingFrame.Walks.blockAt,
     ``BodyHistory.RecordingFrame.Walks.bindName, ``BodyHistory.RecordingFrame.Walks.propagate,
     ``BodyHistory.RecordingFrame.Walks.resultStmt, ``BodyHistory.RecordingFrame.Walks.fnBlock,
