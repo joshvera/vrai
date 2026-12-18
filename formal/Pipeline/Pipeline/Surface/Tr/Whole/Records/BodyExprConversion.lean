@@ -2,6 +2,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordReceiver
 import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyExprShort
 import Pipeline.Surface.Tr.Whole.Records.BodyExprImmediate
+import Pipeline.Surface.Tr.Whole.Records.BodyExprCache
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
 
@@ -171,6 +172,40 @@ theorem agree {key t} {before : St}
     ← Std.HashMap.get?_eq_getElem?,hit]
   exact Option.some.inj ((fromValue ty hit).symm.trans (fromUse t (lookup run).1))
 
+/-- All types are checked before the first value. Follow the cached
+type through the remaining type rows and the preceding assignments. -/
+theorem atAssignment {st declared item value}
+    (visit : BodyLayout.ConstantRows.Visit st declared key item value) :
+    ∃ t, visit.before.constTys.get? key = some t := by
+  have mem : key ∈ visit.start.constOrder := by rw [visit.order]; simp
+  obtain ⟨_,_,_,_,_,_,one,rest⟩ := visit.types.cut mem
+  obtain ⟨t,hit⟩ := populated one
+  have typed : Has key t visit.middle := rows rest typeRow hit
+  exact ⟨t,rows visit.prefixChecks valueRow typed⟩
+
+/-- The assignment itself and all remaining value checks keep that
+same entry, including any later reads of this constant. -/
+theorem afterValues {st declared item value}
+    (visit : BodyLayout.ConstantRows.Visit st declared key item value)
+    (hit : Has key ty visit.before) : Has key ty declared := by
+  have checked : Has key ty visit.after := by
+    apply Safe.expr value (some (visit.before.constTys.get! key))
+      (s := BodyLayout.ConstantRows.entering visit.before item) (v := visit.result)
+    · exact hit
+    · exact visit.run
+  exact rows visit.suffixChecks valueRow checked
+
+/-- It suffices to transport the cached type from the end of the
+constant passes to the checked path. The assignment is always typed
+against that same entry. -/
+theorem atUse {declared item value t}
+    (visit : BodyLayout.ConstantRows.Visit st declared key item value)
+    (run : (Check.constTyAt d key s).run a = .ok (t,z))
+    (later : ∀ ty, Has key ty declared → Has key ty z) :
+    visit.before.constTys.get! key = t :=
+  agree (st := z) run (atAssignment visit)
+    (fun ty hit => later ty (afterValues visit hit)) (fun _ hit => hit)
+
 end ConstantCache
 
 /-- A constant read uses the committed assignment, even on a cache
@@ -251,19 +286,22 @@ theorem constantOfReady {q : BodyLimits.ScanCx} {key item mark t j fuel}
 /-- The assignment is checked in its own declaration pass. Immediate
 literals need only the layout of that check's expected type. All other
 assignments have a smaller value visit at their own source unit. -/
-theorem BodyUse.constantAssignment {q : BodyLimits.ScanCx} {key item mark t j fuel value}
+theorem BodyUse.constantAssignment {q : BodyLimits.ScanCx} {key item mark t j fuel value pos i pathSpan}
     (here : BodyUse rs d b x w v z result out n Φ Γ c τ)
     (same : q.toCx = c) (found : c.st.consts.get? key = some item)
     (assigned : item.value = some value)
+    (write : (Check.noteRes pathSpan (.const key)).run b = .ok ((),a))
+    (look : (Check.constTyAt i key pos).run a = .ok (v.ty,z))
+    (raw : Front.lay st Front.layDepth v.ty = some τ)
     (layout : Front.lay c.st Front.layDepth t = some τ)
     (scan : BodyLimits.Failure.destination j (BodyLayout.PathVisit.home q key item)
       fuel t value = .ok ())
     (work : ∀ {g model} {h : History g model st} {phase : Phases h}
-        (visit : BodyLayout.ConstantRows.Visit st phase.declared key item value),
+        (_visit : BodyLayout.ConstantRows.Visit st phase.declared key item value),
       let home := BodyLayout.PathVisit.home q key item
       BodyLayout.ValueRecording home value →
       if BodyLimits.Failure.immediate home value then
-        Front.lay st Front.layDepth (visit.before.constTys.get! key) = some τ
+        ∀ ty, ConstantCache.Has key ty phase.declared → ConstantCache.Has key ty b
       else
         ∀ k, fuel = k+2 → BodyLimits.Failure.visit j home k (.value value) = .ok () →
           Ready k Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit) value τ) :
@@ -272,7 +310,10 @@ theorem BodyUse.constantAssignment {q : BodyLimits.ScanCx} {key item mark t j fu
   obtain ⟨_,_,_,phase,visit,saved,recorded⟩ := here.constantRecording same found assigned
   have todo := work (phase := phase) visit saved
   split at todo
-  · refine immediateDestination scan (by assumption) (recorded todo) ?_
+  · have cached := ConstantCache.atUse visit look fun ty hit =>
+      (ConstantCache.step key ty i).constTyAt key pos
+        (ConstantCache.Safe.noteRes _ _ (todo ty hit) write) look
+    refine immediateDestination scan (by assumption) (recorded (cached.symm ▸ raw)) ?_
     change Front.lay q.st Front.layDepth t = some τ
     rwa [same]
   · exact constantOfReady same saved layout scan (Bool.eq_false_iff.mpr (by assumption)) todo

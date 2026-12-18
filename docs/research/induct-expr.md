@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 337
+# F0019 expression induction, #440 checkpoint 338
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,23 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 338, constant type preservation through checker calls
+
+[BodyExprCache](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprCache.lean)
+uses the lexical traversal to retain a populated type entry through
+the mutual checker. At a lazy insertion the initial miss proves the
+inserted key differs from the protected key. The range-bound ledger
+also preserves it when reinstalling its saved state.
+
+For an assignment, cut the type pass at the actual row, follow its
+entry through the remaining type checks and all value checks, then
+compare with the successful path lookup. The immediate branch of
+`constantAssignment` now derives layout agreement from preservation
+between completed declarations and the expression's entry state.
+It handles the resolution write and lookup itself. The intervening
+path to the expression and the smaller ordinary value replay remain
+open under `constReplay`. There are still 13 named obligations.
 
 ### Checkpoint 337, constant type cache hits and misses
 
