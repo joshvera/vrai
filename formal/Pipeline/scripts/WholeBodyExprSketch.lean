@@ -107,7 +107,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
         have recorded := reached.path.bodyRecording reached.selected checked
         exact lexicalRead reached.toFrame plain (resolved.read recorded write) visible
       | const home name declared write look =>
-        sorry -- [constReplay] constTy preserves the write, value unit, bound owner and substitution-indexed const cache
+        have hit := reached.constantRead (scans c) write look
+        sorry -- [constReplay] replay the assigned value in its unit with the caller key and recorded destination
       | atom _ _ _ _ ctx _ =>
         rw [reached.path.noModelConst] at ctx
         contradiction

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 329
+# F0019 expression induction, #440 checkpoint 330
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 330, constant resolution through a lazy type lookup
+
+`BodyUse.constantRead` applies the same committed write proof as
+shorthand fields. The path writes its key before `constTyAt`, so
+the proof transports that write through the actual lookup, including
+any declaration check. It uses the clash check at the path span.
+The assignment and its destination translation remain part of
+`constReplay`. All 1106 expression reports pass, with **13** open.
 
 ### Checkpoint 329, compose the checked match rule
 

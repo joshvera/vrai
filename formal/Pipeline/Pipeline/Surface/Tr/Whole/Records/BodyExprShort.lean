@@ -42,6 +42,18 @@ theorem BodyUse.nameWrite {e : SExpr} {pos : Span} {r : Res}
   · exact (ResFrame.specialized note active (by assumption) key).later rest
   · exact (ResFrame.ordinary note active (Bool.eq_false_iff.mpr (by assumption))).later rest
 
+/-- Constant paths write their resolution before the possibly lazy
+declaration check. Carry the write through that lookup using its
+actual mode and the clash check at the name span. -/
+theorem BodyUse.constantRead {pos : Span} {key : String}
+    (here : BodyUse rs d b (.mk (.path p) s) w raw mid result z n Φ Γ c τ)
+    (scan : ScanTrace rs c)
+    (note : (Check.noteRes p.span (.const key)).run b = .ok ((),a))
+    (lookup : (Check.constTyAt depth key pos).run a = .ok (raw.ty,mid)) :
+    c.resAtRec c.unit p.span = some (.const key) :=
+  here.nameWrite (.refl _) note (((step depth).constTyAt _ _).progress lookup)
+    ((constOwner lookup).trans (resOwner note)) (scan.pathClean .simple here.path)
+
 /-- Only the suffix following the shorthand and the optional spread
 or constructor tag must preserve its owner. -/
 theorem rowSuffix {rest : Entries}
