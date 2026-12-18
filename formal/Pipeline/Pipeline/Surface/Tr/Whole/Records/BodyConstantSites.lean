@@ -180,6 +180,20 @@ theorem Visit.shadowOrigin {rs : BodyLimits.RequestRoots st} {j q}
   refine ⟨write,fun same => v.resolutionApart selected assigned cost mem hit ?_⟩
   exact ((congrArg Mode.cur write.mode).trans (modeUnit _ _)).symm.trans same
 
+/-- A specialized caller cannot shadow a resolution in the constant
+assignment. The resolution role is independent of expression spans. -/
+theorem Visit.resolutionAbsent {rs : BodyLimits.RequestRoots st} {j q}
+    (v : Visit st p.declared k row x)
+    (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
+    {sp : Span} (cost : ByRole.Cost sp (BodyLimits.Occurrence.exprSites x) 1 .resolution)
+    (mem : j ∈ w.visits) (hit : blockAt j = some q) :
+    st.monoRes.get? (q.key,row.valueUnit,sp.lo,sp.hi) = none := by
+  apply Classical.byContradiction
+  intro shadow
+  obtain ⟨write,apart⟩ := v.shadowOrigin selected assigned cost mem hit shadow
+  obtain ⟨unit,used⟩ := write.occurrence (sp := sp)
+  exact used (apart unit)
+
 /-- A value lookup under any committed caller falls back to the
 ordinary type table, including generated methods and law copies. -/
 theorem Visit.valueLookup {rs : BodyLimits.RequestRoots st} {j q}
