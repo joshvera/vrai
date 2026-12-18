@@ -2193,6 +2193,21 @@ theorem storedNegative {a c : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
   rw [eq]
   exact lit.value
 
+/-- The left literal can be deferred until after the product. Both
+value scans are recovered without width or slot survival premises. -/
+theorem deferredOperandVisits {a : BodyLimits.ScanCx} {g : Graph} {model : String}
+    {d n : Nat} {i : Int} {s pos mul : Span} {y z : SExpr}
+    (hc : Check.checkModel g model true = .ok a.st)
+    (seen : EndpointInteger a (.mk (.binary .add (.mk (.int i) s)
+      (.mk (.binary .mul y z) mul)) pos))
+    (scan : domainWalk d a n (.mk (.binary .add (.mk (.int i) s)
+      (.mk (.binary .mul y z) mul)) pos) = .ok ()) :
+    let k := n - BodyLimits.Failure.charge a pos - 3
+    domainWalk (d-1) a k (.mk (.int i) s) = .ok () ∧
+    domainWalk (d-1) a k (.mk (.binary .mul y z) mul) = .ok () := by
+  obtain ⟨left,right⟩ := seen.widths hc .add (by intro h; contradiction) scan
+  exact (arithmeticVisits .add left right scan).2.2
+
 /-- The same endpoint key can supply both sides of a range. Select
 one writer from the checker before asking for its recording to survive. -/
 theorem sharedEndpointRange {a : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
@@ -4255,6 +4270,7 @@ theorem tupleValueContexts :
     ``PlainEndpoint.value, ``PlainEndpoint.term, ``EndpointInput.term, ``literalRangeSets,
     ``EndpointInteger.ofRun, ``EndpointInteger.ordinary, ``EndpointInteger.literal,
     ``computedInput, ``storedNegative,
+    ``integerPair, ``EndpointInteger.operands, ``EndpointInteger.widths, ``deferredOperandVisits,
     ``literalArithmeticValue, ``EndpointWrite.arithmeticPair, ``rightFirstEndpoint,
     ``EndpointWrite.arithmeticChain, ``threeTermEndpoint,
     ``EndpointWrite.subtractionChain, ``threeDifferences,

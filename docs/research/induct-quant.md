@@ -1,5 +1,15 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 207, keep integer evidence in pair inference order
+
+`integerPair` matches the scalar proof to the actual exit of
+`pairAt`. The second operand inherits the first operand's indices
+and the first operand retains the second operand's type trail.
+`EndpointInteger.widths` uses the two expected-site checks before
+recovering the value scans. `deferredOperandVisits` exercises a
+literal on the left and a product on the right. The quantifier
+audit verified 711 reports and 53 markers.
+
 ## Checkpoint 206, read computed integer endpoints from the saved interval
 
 `computedInput` uses #440's `endpointRun` to match the stored
