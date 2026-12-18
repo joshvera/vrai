@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 130
+# F0019 expression induction, #440 checkpoint 131
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 131, impl type patterns
+
+`Ordinary.matchMethodType` frames one level of the checker’s
+`matchPatAt`. A type variable reads or extends the substitution.
+For a structured match, each recursive check uses support from the
+corresponding type argument. Generic struct names are qualified in
+the impl unit. The fallback lowers the pattern under the bindings
+already accumulated there. There are 22 open obligations.
 
 ### Checkpoint 130, specialized method signatures
 

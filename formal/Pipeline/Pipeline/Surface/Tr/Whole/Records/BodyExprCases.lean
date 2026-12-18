@@ -3545,6 +3545,59 @@ theorem stampMethods {imp : ImplItem} {owner sub} (ok : Passive pol)
 end
 
 section
+variable {pol : Policy} {k : Focus} {n : Nat}
+
+/-- A structured pattern recurses over just the paired arguments.
+The fallback checks the pattern in its declaration under the partial
+substitution accumulated by the earlier arguments. -/
+theorem matchMethodType {u : Nat} {params p t sub} (ok : Passive pol)
+    (src : Good (k.home u) p)
+    (ty : ∀ p, Good (k.home u) p → Walks pol (k.home u) (Check.tyAt n p))
+    (prev : ∀ p t sub, Good (k.home u) p → Walks pol k (Check.matchPatAt n u params p t sub)) :
+    Walks pol k (Check.matchPatAt (n+1) u params p t sub) := by
+  rw [Check.matchPatAt.eq_def]
+  dsimp only
+  have fallback := Walks.inDeclaration (sub := sub) (k := k) ok (ty p src)
+  split
+  · rename_i path args sp
+    split
+    · split
+      · split <;> exact Walks.pure _
+      split
+      · split
+        case' h_5 =>
+          apply Walks.read
+          intro _ _
+          split
+          case' h_1 =>
+            apply Walks.bind
+            · apply Walks.inUnit ok
+              unfold Check.q Check.unit
+              apply Walks.bind
+              · apply Walks.read; intro _ _; exact Walks.pure _
+              intro _; exact Walks.pure _
+            intro _
+        all_goals
+          apply Walks.bind (Walks.pure _)
+          intro parts
+          split
+          · split
+            · exact Walks.pure _
+            apply Walks.bind
+            · apply Walks.loop
+              rintro ⟨pat,part⟩ pos acc
+              apply Walks.bind (prev pat part _ (src.tpath _ (List.of_mem_zip pos).1))
+              intro out
+              split <;> exact Walks.pure _
+            intro _
+            split <;> exact Walks.pure _
+          · exact Walks.pure _
+      · exact Walks.bind fallback (fun _ => Walks.pure _)
+    · exact Walks.bind fallback (fun _ => Walks.pure _)
+  · exact Walks.bind fallback (fun _ => Walks.pure _)
+end
+
+section
 variable {pol : Policy} {k : Focus}
 
 /-- Resolution updates can affect the ordinary or specialized name
