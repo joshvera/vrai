@@ -230,11 +230,15 @@ theorem listReady {k τ seq xs s}
     rw [show k - 1 - 1 + 1 + 1 = k by omega] at extra
     exact ⟨ts,extra⟩
 
-/-- Projections, blocks, branches, ranges and nonempty literals recurse at checked visits.
-Other field forms need their ordinary translation. -/
+/-- Reduce supported field forms to their checked children. The fallback
+still requires the ordinary translation of the whole field. -/
 def FieldWork (k d : Nat) (Γ : TyEnv) (c : Cx) (b : St) (e : SExpr)
     (w : Option Check.Ty) (τ : Ty) : Prop :=
   match e.k with
+  | .unary .not x => Parts k Γ c e τ fun mark =>
+      EntryChild { c with met := mark } Γ (k - charge c e.sp - 1) (d-3) b x none 998
+  | .unary .neg x => Parts k Γ c e τ fun mark =>
+      MinusOperand 998 { c with met := mark } Γ (k - charge c e.sp - 1) (d-3) b x
   | .component x _ _ => Parts k Γ c e τ fun mark =>
       EntryChild { c with met := mark } Γ (k - charge c e.sp - 1) (d-3) b x none 998
   | .index x key => Parts k Γ c e τ fun mark =>
@@ -268,6 +272,19 @@ theorem fieldTerm {k τ} (space : EntrySpace c)
   obtain ⟨kind,s⟩ := e
   unfold FieldWork at work
   split at work
+  · rename_i x eq
+    change kind = .unary .not x at eq
+    subst kind
+    apply BodyExpr.readyOfValue (by rintro ⟨_,h⟩; cases h)
+    exact fromParts fresh frame run slot seen work
+      (fun skip children => rhsNot fresh skip run frame slots seen layout children)
+  · rename_i x eq
+    change kind = .unary .neg x at eq
+    subst kind
+    apply BodyExpr.readyOfValue (by rintro ⟨_,h⟩; cases h)
+    exact fromParts fresh frame run slot seen work
+      (fun skip children => rhsMinus fresh skip run frame slots
+        (rhsNumericRead run frame slot layout) seen layout children)
   · rename_i x j js eq
     change kind = .component x j js at eq
     subst kind
@@ -320,7 +337,7 @@ theorem fieldTerm {k τ} (space : EntrySpace c)
     change kind = .seq (x::xs) at eq
     subst kind
     exact listReady (seq := true) (x := x) (xs := xs) fresh frame run slot seen layout work
-  · rename_i _ _ _ _ _ _ _ noSet _
+  · rename_i noSet _
     apply fieldReady (rhsNumericRead run frame slot layout)
     refine ⟨work,?_⟩
     intro ys pos sign width eq _ ne

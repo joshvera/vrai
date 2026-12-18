@@ -1061,6 +1061,36 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
       else
         checkTyped row none (.pair (.int 31) (.int 23)) (start := branches)
   IO.println "Checked nested projection and index slots across later fields and conflicting spans"
+  let unaryRow := fun op arg => _root_.Surface.Expr.mk
+    (.struct (name "Bucket" ⟨2810,2816⟩) []
+      [(⟨"items",2819,2824⟩,some (.mk (.unary op (.mk arg ⟨2827,2833⟩)) ⟨2826,2833⟩))] none)
+    ⟨2810,2835⟩
+  let unaryState := fun ty => { bucket with types := #[⟨"Bucket",.struct [⟨"items",ty⟩]⟩] }
+  checkTyped (unaryRow .not (.bool false)) none (.bool true) (start := unaryState .bool)
+  checkTyped (unaryRow .neg (.unary .neg (.mk (.int 5) ⟨2828,2829⟩)))
+    none (.int 5) (start := unaryState .int)
+  let signed := unaryState (.bv true 8)
+  checkTyped (unaryRow .neg (.bitVec "127i8")) none
+    (.bv .signed .w8 (BitVec.ofNat 8 129)) (start := signed)
+  checkTyped (unaryRow .neg (.int 128)) none
+    (.bv .signed .w8 (BitVec.ofNat 8 128)) (start := signed)
+  let .error tooSmall := (Check.exprAt 32 (unaryRow .neg (.int 129)) none).run signed
+    | throw <| IO.userError "signed field admitted -129 at width eight"
+  unless tooSmall.msg == "integer -129 does not fit in i8" do
+    throw <| IO.userError s!"unexpected signed field diagnostic {tooSmall.msg}"
+  for (op,arg) in [(_root_.Surface.UnaryOp.not,ExprKind.bitVec "1i8"),(.neg,.bitVec "__i8")] do
+    let row := unaryRow op arg
+    let post ← match (Check.exprAt 32 row none).run signed with
+      | .ok (_,post) => pure post
+      | .error err => throw <| IO.userError s!"unary field failed before scanning {err.msg}"
+    let c := Cx.forCall post 0 "test" "test"
+    let scan := BodyLimits.Failure.visit 1000
+      ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some signed⟩ 16 (.value row)
+    match op,scan with
+    | .not,.error ⟨.limit .bitNot,0,"test",⟨2826,2833⟩,_⟩
+    | .neg,.error ⟨.limit .bitDigits,0,"test",⟨2827,2833⟩,_⟩ => pure ()
+    | _,_ => throw <| IO.userError s!"unexpected unary field limit {repr scan}"
+  IO.println "Checked unary fields, signed magnitudes and the bit-vector not limit"
 
 #eval show IO Unit from do
   let seed : Check.St :=

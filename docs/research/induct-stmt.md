@@ -819,6 +819,12 @@ asks for those visits in the original context. Two applications of
 collection forms with a final Int receiver at a Nat destination. Both
 need ten fuel, preserve the values for 2 and reject −1.
 
+For unary fields, `rhsNot` and `rhsMinus` use the nested operand slot
+at the field scan depth. The gate checks Boolean negation, double
+negation and signed eight-bit values. The checker rejects −129 and
+accepts −128. The scanner reports `bitNot` on the operator expression
+and `bitDigits` on the malformed operand of minus.
+
 For projection and index fields, `fieldTerm` uses the nested slot to
 recover the layout of the selected tuple, sequence or map. The gate
 checks a projection followed by each index kind. Giving the operands
