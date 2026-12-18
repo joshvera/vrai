@@ -106,6 +106,22 @@ theorem constantNotIndex {q key item} {Φ : FnTyEnv} {Γ : TyEnv}
   obtain rfl := List.mem_singleton.mp mem
   exact .boolean .literal
 
+-- The projection forces the computed path even though its source
+-- is a literal and the singleton product erases to that literal.
+open Surface Pipeline.Surface.Tr TypedTLA Pipeline.Surface.Tr.Fragment.Whole.Records in
+theorem constantMinusProjection {q key item} {Φ : FnTyEnv} {Γ : TyEnv}
+    {a b c d e : Span} :
+    let values := Expr.mk (.tuple [.mk (.int 4) a]) b
+    let selected := Expr.mk (.component values 0 c) d
+    ComponentReplay (BodyLayout.PathVisit.home q key item) Φ Γ
+      (.mk (.unary .neg selected) e) := by
+  intro values selected
+  apply ConstantTree.replay
+  refine .minus (.component (.tuple ?_))
+  intro x mem
+  obtain rfl := List.mem_singleton.mp mem
+  exact .number (.digits .pos)
+
 -- A repeated key forces the second value under the guard. Replay
 -- supplies translation even though evaluating this map must fail.
 open Surface Pipeline.Surface.Tr TypedTLA Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -1104,12 +1120,15 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ComponentReplay.index,
     ``ComponentReplay.component,
     ``ComponentReplay.invert,
+    ``ComponentReplay.minus,
+    ``ComponentReplay.number,
     ``ComponentReplay.tuple,
     ``componentDigits,
     ``constantRangeList,
     ``constantNestedIndex,
     ``constantNestedProjection,
     ``constantNotIndex,
+    ``constantMinusProjection,
     ``ConstantTree.replay,
     ``constantNestedTuple,
     ``ConstantPath.replay,

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 419
+# F0019 expression induction, #440 checkpoint 420
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 420, computed unary minus
+
+`ConstantTree.minus` covers every operand already in the tree.
+Integer and suffixed literals reuse `ComponentReplay.number`.
+`ComponentReplay.minus` uses the checker layout and expected-type
+scan for other operands. `constantMinusProjection` exercises this
+path on an erased singleton projection. The gate checks 1,292
+expression axiom reports. All 13 named obligations remain open.
 
 ### Checkpoint 419, Boolean negation over computed operands
 

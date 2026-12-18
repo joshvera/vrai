@@ -1653,6 +1653,57 @@ theorem ComponentReplay.invert {q : BodyLimits.ScanCx} (child : ComponentReplay 
         region (pairs.single form) (τ := .bool) (by rw [ty]; rfl) seen).2
       exact readyOfValue (by simp [_root_.Surface.Expr.k]) ⟨_,negation plain term⟩
 
+/-- Computed negatives take the expected-type edge. The translator
+folds the two literal forms without following that edge. -/
+theorem ComponentReplay.minus {q : BodyLimits.ScanCx}
+    (ordinary : ∀ i, x.k ≠ .int i) (unsuffixed : ∀ raw, x.k ≠ .bitVec raw)
+    (child : ComponentReplay q Φ Γ x) :
+    ComponentReplay q Φ Γ (.mk (.unary .neg x) s) := by
+  intro d b w v z τ j n mark depth run _ reg pairs layout scan
+  obtain ⟨i,raw,mid,_,trace⟩ := traceExpr run
+  have body := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    cases j with
+    | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
+    | succ j =>
+      obtain ⟨shape,arg⟩ := negativeLayout (negativeRun body) (trace.intrinsicLayout.trans layout)
+      obtain ⟨_,_,check,lay⟩ := arg ordinary
+      have form : BodyLayout.Operand.Single (.unary .neg x) x := .unary
+      obtain ⟨_,checked⟩ := form.visit (by
+        intro n eq
+        cases x with | mk k p => cases eq; exact ordinary n rfl) body
+      rw [checked] at check
+      cases check
+      have seen : BodyLimits.Failure.expected j q (valueBudget q n s) x = .ok () := by
+        apply BodyLayout.ValueOperands.Edge.passes (d := j)
+          (child := .expected q (valueBudget q n s) x) .unary _ scan
+        simp only [BodyLayout.ValueOperands.plan]
+        exact .one (atType := true)
+      have read := reg.resultLayout run layout
+      apply readyOfValue (by simp [_root_.Surface.Expr.k])
+      apply ConstantSource.value (pairs.source reg run) read scan
+      intro k next enough skip
+      let cx := {q.toCx with met := next, tempDepth := depth, locals := [], self := none}
+      obtain ⟨_,term⟩ := child.expected (mark := next) (depth := depth) checked Index.Good.none
+        ((reg.body trace).single form) (pairs.single form) lay seen
+      have translated := Fuel.atType enough term
+      change trAt k Φ Γ cx τ x = _ at translated
+      change (cx.tyAtRec cx.unit s >>= Front.lay cx.st Front.layDepth) = some τ at read
+      change ∃ t, tr (k+1) Φ Γ cx _ = .ok ⟨τ,t⟩
+      have bypass : cx.wantAtRec cx.unit s = none ∨
+          ∃ dst, cx.wantAtRec cx.unit s = some dst ∧ (cx.met != some (cx.unit,s.lo,s.hi)) = false :=
+        BodyStmt.skipMeeting (c := q.toCx) (s := s) (mark := next) skip
+      rcases shape with rfl | ⟨_,_,rfl⟩ <;>
+        rcases bypass with eq | ⟨_,eq,off⟩ <;>
+        rw [tr.eq_def] <;> simp only [show (_root_.Surface.Expr.mk (.unary .neg x) s).sp = s from rfl,
+          *,bvAt,Bool.false_eq_true,↓reduceIte] <;> split
+      all_goals first
+        | exact (ordinary _ rfl).elim
+        | exact (unsuffixed _ rfl).elim
+        | exact ⟨_,rfl⟩
+
 /-- A conversion on the product changes the marker inherited by
 every component. Even a singleton product must use its own recorded
 source to reconstruct that conversion. -/
@@ -2012,7 +2063,17 @@ theorem componentDigits {q : BodyLimits.ScanCx} {j mark depth}
       simp only [plain,bvAt,read]
       simp [bvLitAt,checkedBvLit,fits.1,fits.2,Bind.bind,Except.bind,pure,Except.pure]
 
-/-- Tuples, sequences, sets and maps can mix both classes of operator trees. -/
+theorem ComponentReplay.number {q key item} (chain : ConstantArithmeticChain e) :
+    ComponentReplay (BodyLayout.PathVisit.home q key item) Φ Γ e := by
+  intro d b w v z τ j n mark depth run good reg pairs lay scan
+  have read := reg.resultLayout run lay
+  cases imm : BodyLimits.Failure.immediate (BodyLayout.PathVisit.home q key item) e with
+  | true => exact componentDigits (mark := mark) pairs read imm scan
+  | false =>
+    exact chain.replay (q := q) (key := key) (item := item) (depth := depth) (mark := mark)
+      (.actual run good reg read) pairs imm scan (Nat.le_refl _)
+
+/-- Constant aggregates, reads and unary operators can mix both classes of operator trees. -/
 inductive ConstantTree : SExpr → Prop where
   | boolean {e} : ConstantBoolChain e → ConstantTree e
   | number {e} : ConstantArithmeticChain e → ConstantTree e
@@ -2024,6 +2085,7 @@ inductive ConstantTree : SExpr → Prop where
   | index {x key s} : ConstantTree x → ConstantTree key → ConstantTree (.mk (.index x key) s)
   | component {x i p s} : ConstantTree x → ConstantTree (.mk (.component x i p) s)
   | invert {e sp} : ConstantTree e → ConstantTree (.mk (.unary .not e) sp)
+  | minus {e sp} : ConstantTree e → ConstantTree (.mk (.unary .neg e) sp)
   | map {ps s} : (∀ e ∈ entries ps, ConstantTree e) → ConstantTree (.mk (.map ps) s)
 
 theorem ConstantTree.replay {q key item} (tree : ConstantTree x) :
@@ -2033,6 +2095,18 @@ theorem ConstantTree.replay {q key item} (tree : ConstantTree x) :
   | index _ _ base key => exact ComponentReplay.index base key
   | component _ base => exact ComponentReplay.component base
   | invert _ child => exact ComponentReplay.invert child
+  | @minus e sp _ child =>
+    by_cases literal : ∃ i, e.k = .int i
+    · obtain ⟨k,p⟩ := e
+      obtain ⟨_,eq⟩ := literal
+      cases eq
+      exact ComponentReplay.number (.digits .neg)
+    by_cases suffix : ∃ text, e.k = .bitVec text
+    · obtain ⟨k,p⟩ := e
+      obtain ⟨_,eq⟩ := suffix
+      cases eq
+      exact ComponentReplay.number .minusSuffix
+    exact ComponentReplay.minus (not_exists.mp literal) (not_exists.mp suffix) child
   | map _ ih => exact ComponentReplay.map (fun e mem Δ => ih e mem (Γ := Δ))
   | tuple _ ih => exact ComponentReplay.tuple (fun e mem => ih e mem)
   | @seq xs _ _ ih =>
@@ -2047,14 +2121,7 @@ theorem ConstantTree.replay {q key item} (tree : ConstantTree x) :
     intro d b w v z τ j n mark depth run good reg pairs lay scan
     exact chain.ready (q := q) (key := key) (item := item) (depth := depth) (mark := mark) rfl
       (.actual run good reg (reg.resultLayout run lay)) pairs scan
-  | @number e chain =>
-    intro d b w v z τ j n mark depth run good reg pairs lay scan
-    have read := reg.resultLayout run lay
-    cases imm : BodyLimits.Failure.immediate (BodyLayout.PathVisit.home q key item) e with
-    | true => exact componentDigits (mark := mark) pairs read imm scan
-    | false =>
-      exact chain.replay (q := q) (key := key) (item := item) (depth := depth) (mark := mark)
-        (.actual run good reg read) pairs imm scan (Nat.le_refl _)
+  | number chain => exact ComponentReplay.number chain
 
 namespace ConstantPath
 open BodyLayout.ConstantRows
@@ -2567,8 +2634,8 @@ theorem emptyProduct {declared key item j mark} {q : BodyLimits.ScanCx}
         (BodyRecords.emptyTuple (k := k) (Φ := Φ) (Γ := Γ)
           (cx := {q.toCx with met := mark, locals := [], self := none}) body plain).2.2
 
-/-- Paths, scanner leaves and trees of tuples, sequences, sets, maps, ranges and
-covered operators are discharged before reaching this continuation. -/
+/-- Paths, scanner leaves and constant trees with aggregates, reads,
+ranges and covered operators are discharged before reaching this continuation. -/
 def Remaining (st declared : St) (start : BodyLimits.ScanCx) (first : String)
     (initial : Check.Ty) (budget : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (τ : Ty) : Prop :=
   ∀ {q : BodyLimits.ScanCx} {key item value fuel j mark t}
