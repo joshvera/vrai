@@ -50,6 +50,33 @@ theorem Visit.structConversion {p args gs base}
     (here.readDef selected trivial ty) nominalSource hit
   exact ⟨here.typeOverlap selected trivial specific ordinary,miss,written,ordinary⟩
 
+open BodyExpr.Registry BodyHistory.Slots
+
+/-- Both ordinary observations must have changed by the end of the
+second queue drain. The same history supplies the signature, formula
+and direct-body separation needed for the expression frame proof. -/
+theorem Visit.structInterval {p args gs base g model}
+    (here : Visit rs (d+1) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s)))
+    (hit : c.wantAtRec c.unit s ≠ none)
+    {h : BodyHistory.History g model st} (ph : BodyHistory.Phases h) :
+    let k := quiet ⟨c.unit,none,s,none,none⟩
+    let a := (c.unit,s.lo,s.hi)
+    SignatureSupport k st ∧ RegisteredBodySupport k st ∧ DirectWritesApart k h ∧
+      ph.drained.tyAt.get? a ≠ h.source.tyAt.get? a ∧
+      ph.drained.wantAt.get? a ≠ h.source.wantAt.get? a := by
+  obtain ⟨overlap,_,want,typed⟩ := here.structConversion selected scan hit
+  rw [here.finalState] at overlap want typed
+  have inj := BodyLimits.roots_spanInjective selected
+  have uniq := BodyHistory.Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+  refine ⟨overlap.signatureSupport inj rfl rfl,overlap.registeredBodySupport inj rfl rfl,
+    overlap.directWritesApart ph uniq rfl rfl,?_⟩
+  rw [h.output] at typed want
+  rw [← ph.finished,BodyHistory.recordingStartOfStable (w := h)
+    (BodyHistory.resolvedInputStability h)]
+  simpa [BodyEntry.recordingStart] using And.intro typed want
+
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where

@@ -2529,6 +2529,14 @@ destination would require a missing keyed conversion and both ordinary
 slots at the very same span. The control checks the computed spread
 case without supplying its owner.
 
+## Checkpoint 227
+
+At a scanned struct with a conversion, both ordinary observations
+would have changed between resolution and the second drain. The
+interval proof supplies the expression lane's signature, registered
+formula and direct-write separation facts for that exact history.
+Either ordinary frame suffices to rule out the remaining fallback.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -1864,6 +1864,24 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
   have present : c.wantAtRec c.unit s ≠ none := by rw [Cx.wantAtRec,hit]; simp
   exact Option.some_ne_none _ (hit.symm.trans (here.structConversion roots scan present).2.1)
 
+-- Preservation of just one ordinary observation at this visit is
+-- sufficient, even for a named payload with no spread.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b p args gs s w raw mid result after fuel Γ c τ depth n g model}
+    (here : Visit rs (d+1) b (.mk (.struct p args gs none) s)
+      w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+      (.value (.mk (.struct p args gs none) s)))
+    {h : BodyHistory.History g model st} (ph : BodyHistory.Phases h)
+    (same : ph.drained.tyAt.get? (c.unit,s.lo,s.hi) = h.source.tyAt.get? (c.unit,s.lo,s.hi) ∨
+      ph.drained.wantAt.get? (c.unit,s.lo,s.hi) = h.source.wantAt.get? (c.unit,s.lo,s.hi)) :
+    c.wantAtRec c.unit s = none := by
+  apply Classical.byContradiction
+  intro hit
+  obtain ⟨_,_,_,changed,also⟩ := here.structInterval roots scan hit ph
+  exact same.elim changed also
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3687,6 +3705,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ConversionSources.typed, ``ConversionSources.expected, ``ConversionSources.trace,
     ``ConversionSources.pattern, ``checkedSources, ``Visit.conversionSources,
     ``Visit.scannedOwner, ``Visit.structConversion,
+    ``Visit.structInterval,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
