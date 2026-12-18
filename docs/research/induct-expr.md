@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 507
+# F0019 expression induction, #440 checkpoint 508
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,10 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 508, repeated qualified alias lookup
+
+`lookupAgain` uses the checker’s alias cache write and read laws to repeat a first lookup from its exit. The run chooses the same constructor or misses again, with no further state change. The expression gate checks 1,481 reports. Twelve named obligations remain.
 
 ### Checkpoint 507, operand interval after constructor lookup
 

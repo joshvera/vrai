@@ -4685,6 +4685,44 @@ theorem lookupIndex {p ty i}
     (Index.Extent.refl _) valid pick).2.2
   exact Index.Good.first (Index.Good.unsome hit)
 
+/-- Repeating a qualified lookup uses the alias entry installed by the
+first run. Neither the constructor choice nor the exit changes. -/
+theorem lookupAgain {p hit}
+    (cold : ColdAlias b p)
+    (pick : (Check.resolveCtorAt d p none).run b = .ok (hit,a)) :
+    (Check.resolveCtorAt d p none).run a = .ok (hit,a) := by
+  obtain ⟨u,tn,name,target,home,path,decl,_⟩ := cold
+  cases d with
+  | zero => rw [Check.resolveCtorAt] at pick; contradiction
+  | succ d =>
+    have pr := ((Pass.step (d+1)).resolveCtorAt _ _).progress (b := true) pick
+    have tab := pr.tables rfl
+    have scope : (Check.scopedPath p).run b = .ok ((u,[tn,name]),b) := by rw [← path]; rfl
+    have read : (Check.scopedPath p).run a = .ok ((u,[tn,name]),a) := by
+      rw [← path,← BodyStmt.Guard.scopeEq tab.units,← pr.cur]
+      rfl
+    rw [Check.resolveCtorAt.eq_def] at pick ⊢
+    simp only [StateT.run_bind,scope,read,okBind,StateT.run_get,pure_bind,
+      tab.units,tab.generic] at pick ⊢
+    split at pick <;> rename_i flag
+    all_goals
+      simp only [flag,Bool.false_eq_true,↓reduceIte,StateT.run_bind,StateT.run_get,pure_bind,tab.names,decl] at pick ⊢
+      cases alias : (Check.typeNamedAt d (b.units[u]!.pre ++ tn.text) tn).run b
+      · rw [alias] at pick; contradiction
+      rename_i pair
+      obtain ⟨ty,m⟩ := pair
+      rw [alias,okBind,BodyStmt.Guard.variantRun,okBind] at pick
+      have same : m = a := by repeat' first | contradiction | split at pick | (cases pick; rfl)
+      subst m
+      cases d with
+      | zero => rw [Check.typeNamedAt] at alias; contradiction
+      | succ n =>
+        obtain ⟨_,_,_,cached⟩ := Pass.aliasRun (Pass.step n).bareAliasStepAt (Pass.step n).tyAt alias
+        have again := Pass.aliasCached (s := a) (by rw [tab.names]; exact decl)
+          (cached _ _ decl) tn n
+        rw [again,okBind,BodyStmt.Guard.variantRun,okBind]
+        exact pick
+
 /-- A Some spelling can reach an installed function or a constructor.
 Only a cold qualified alias can supply a result whose indices have
 not already been established at entry. -/
