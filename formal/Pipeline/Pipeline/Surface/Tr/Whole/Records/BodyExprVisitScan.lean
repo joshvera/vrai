@@ -802,6 +802,81 @@ theorem binaryFuel {op x} (child : Jobs d) (le : n ≤ m) :
     | (apply child.expected; omega)
     | grow_step
 
+/-- A block scan threads residual fuel through its statements. Only
+the residual is allowed to grow, not the selected child or its scope. -/
+private def Advances (a b : Except Problem (ForInStep Nat)) : Prop :=
+  ∀ {x}, a = .ok x → ∃ i j, x = .yield i ∧ b = .ok (.yield j) ∧ i ≤ j
+
+private theorem advanceBind {α : Type} {a b : Except Problem α}
+    {f g : α → Except Problem (ForInStep Nat)}
+    (first : Preserves a b) (next : ∀ v, Advances (f v) (g v)) :
+    Advances (a >>= f) (b >>= g) := by
+  intro v ok
+  obtain ⟨x,run,done⟩ := splitRun ok
+  rw [first run]
+  exact next x done
+
+private theorem advanceBranch {p : Prop} [Decidable p] {a b x y}
+    (yes : Advances a b) (no : Advances x y) :
+    Advances (if p then a else x) (if p then b else y) := by
+  split <;> assumption
+
+private theorem advanceStop {α : Type} {tag msg} {f : α → Except Problem (ForInStep Nat)} {b} :
+    Advances (stop c s tag msg >>= f) b := by
+  intro v h; contradiction
+
+private theorem advanceYield (le : n ≤ m) :
+    Advances (pure (.yield n)) (pure (.yield m)) := by
+  intro x h
+  cases h
+  exact ⟨_,_,rfl,rfl,le⟩
+
+private theorem advanceLoop {xs : List Stmt} {f : Stmt → Nat → Except Problem (ForInStep Nat)}
+    {finish : Nat → Result} (le : n ≤ m)
+    (next : ∀ x i j, i ≤ j → Advances (f x i) (f x j))
+    (last : ∀ i j, i ≤ j → Preserves (finish i) (finish j)) :
+    Preserves (forIn xs n f >>= finish) (forIn xs m f >>= finish) := by
+  induction xs generalizing n m with
+  | nil => exact last _ _ le
+  | cons x xs ih =>
+    rw [List.forIn_cons,List.forIn_cons]
+    intro v ok
+    obtain ⟨_,loop,done⟩ := splitRun ok
+    obtain ⟨_,head,tail⟩ := splitRun loop
+    obtain ⟨i,j,rfl,more,lt⟩ := next x n m le head
+    rw [more]
+    apply ih lt
+    change forIn xs i f = .ok _ at tail
+    rw [tail]
+    exact done
+
+theorem blockFuel {b} (child : Jobs d) (le : n ≤ m) :
+    Preserves ((scanner% block) (Failure.visit d) q n step b)
+      ((scanner% block) (Failure.visit d) q m step b) := by
+  cases b
+  scan_delta [block]
+  scan_delta [value]
+  simp only [destEq,expectedEq]
+  apply advanceLoop le
+  · intro x i j lt
+    cases x <;> cases step <;> simp only [Bool.false_eq_true,↓reduceIte]
+    all_goals repeat' first
+      | with_reducible apply advanceStop
+      | with_reducible apply advanceBranch
+      | with_reducible apply advanceBind
+      | (apply advanceYield; omega)
+      | with_reducible apply stopped
+      | with_reducible apply branch
+      | (apply child; omega)
+      | (apply child.expected; omega)
+      | (apply destFuel child; omega)
+      | (apply picksFuel child; omega)
+      | (apply patternFuel; omega)
+      | grow_step
+  · intro i j lt
+    apply child
+    omega
+
 end Growth
 
 end Context

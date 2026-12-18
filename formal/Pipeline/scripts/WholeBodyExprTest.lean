@@ -1191,6 +1191,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``VisitScan.Growth.callFuel,
     ``VisitScan.Growth.picksFuel,
     ``VisitScan.Growth.binaryFuel,
+    ``VisitScan.Growth.blockFuel,
     ``ComponentReplay.tuple,
     ``componentDigits,
     ``constantRangeList,
