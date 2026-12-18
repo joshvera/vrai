@@ -3082,6 +3082,101 @@ theorem headerChecks {hs : List Header} {declaredReturns : Std.HashMap (String �
   · exact headerVisit ok good ty
 end
 
+section
+variable {pol : Policy} {k : Focus}
+
+private theorem builtinRead (i : ImplItem) : Walks pol k (Check.builtinHead i) := by
+  unfold Check.builtinHead
+  split
+  · exact Walks.pure _
+  split
+  · exact Walks.pure _
+  intro s x t run
+  unfold Check.q Check.unit at run
+  simp only [StateT.run_bind,StateT.run_pure,StateT.run_get,pure_bind] at run
+  split at run <;> cases run <;> exact .refl _
+
+private theorem monoRead (i : ImplItem) : Walks pol k (Check.monoImpl i) := by
+  unfold Check.monoImpl
+  apply Walks.bind (builtinRead i)
+  intro _ s v z run
+  cases run
+  exact .refl _
+
+open Check (builtinHead monoImpl q) in
+/-- Trait return types are accumulated locally. For the impl tables,
+only the signatures from the current unit are needed. -/
+theorem prepareHeaders {xs : List Item} (ok : Passive pol)
+    (src : ∀ x ∈ xs, EntryInputs (quiet a j) x) :
+    Walks pol (quiet a j) (forIn xs ({} : Std.HashMap (String × String) TypeExpr)
+      fun item declaredReturns => do
+        let mut declaredReturns := declaredReturns
+        if let .trait t := item then
+          if j == 0 && t.keyword == .trait && t.typeParams.isEmpty then
+            for method in t.items do
+              declaredReturns := declaredReturns.insert (t.name.text, method.name.text) method.ret
+        let .impl i := item | return .yield declaredReturns
+        if ← builtinHead i then
+          modify fun s => { s with builtinImpls := s.builtinImpls ++ [(j, i)] }
+        else if i.traitPath.isNone && (← monoImpl i) then
+          let key ← q i.ty.text
+          modify fun s => { s with genericImpls := s.genericImpls.insert key ((s.genericImpls.getD key []) ++ [(j, i)]) }
+        return .yield declaredReturns : M (Std.HashMap (String × String) TypeExpr)) := by
+  apply Walks.loop
+  intro item mem acc
+  have source := src item mem
+  cases item <;> dsimp only <;> try exact Walks.pure _
+  case trait =>
+    split
+    · apply Walks.bind
+      · apply Walks.loop; intros; exact Walks.pure _
+      · intro _; exact Walks.pure _
+    · exact Walks.pure _
+  case impl i =>
+    have sig : SignatureSupport (quiet a j) i := source
+    apply Walks.bind (builtinRead i)
+    intro builtin
+    split
+    · apply Walks.bind
+      · apply Walks.edit ok
+        · exact fun _ => ⟨rfl,rfl,rfl⟩
+        intro s h
+        have hs := h.sources
+        refine ⟨⟨hs.names,hs.consts,hs.structs,hs.types,hs.impls,?_,hs.model,hs.specs,
+          hs.calls,hs.files,hs.used⟩,h.mode⟩
+        intro p pos
+        rcases List.mem_append.mp pos with old | added
+        · exact hs.builtin _ old
+        · cases List.mem_singleton.mp added; exact sig
+      intro _; exact Walks.pure _
+    · apply Walks.bind (monoRead i)
+      intro mono
+      split
+      · apply Walks.bind
+        · intro s v t run; cases run; exact .refl _
+        intro key
+        apply Walks.bind
+        · apply Walks.edit ok
+          · exact fun _ => ⟨rfl,rfl,rfl⟩
+          intro s h
+          have hs := h.sources
+          refine ⟨⟨hs.names,hs.consts,hs.structs,hs.types,?_,hs.builtin,hs.model,hs.specs,
+            hs.calls,hs.files,hs.used⟩,h.mode⟩
+          intro k rows hit p pos
+          simp only [Std.HashMap.get?_insert] at hit
+          split at hit
+          · cases hit
+            rcases List.mem_append.mp pos with old | added
+            · rw [Std.HashMap.getD_eq_getD_getElem?] at old
+              cases decl : s.genericImpls[key]? <;> rw [decl] at old
+              · contradiction
+              · exact hs.impls key _ decl _ old
+            · cases List.mem_singleton.mp added; exact sig
+          · exact hs.impls _ _ hit _ pos
+        intro _; exact Walks.pure _
+      · exact Walks.pure _
+end
+
 /-- Replay the committed declaration stages at their actual inputs.
 The callables pass receives headers only after type definitions. -/
 theorem setupActive {g m} {w : History g m st} (p : Phases w)

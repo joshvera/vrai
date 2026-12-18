@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 124
+# F0019 expression induction, #440 checkpoint 125
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,17 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 125, trait and impl preparation
+
+`Ordinary.prepareHeaders` follows the per-unit preparation loop.
+Trait methods accumulate declared return types locally. Built-in and
+generic impls extend the corresponding signature tables. The generic
+case keeps prior entries under the same name and leaves other keys
+unchanged. Neither insertion requires support for method bodies.
+
+The next step connects this loop and the header checks to the actual
+registration run. There are 22 open obligations.
 
 ### Checkpoint 124, shared assignment traversal
 
