@@ -201,18 +201,19 @@ theorem DerivedSite.receiverReady {f k j id key σ}
   exact go (by omega) sub (by omega) site.scan.1
 
 theorem DerivedSite.finish {f} {k j id : Nat} {key : String} {σ : Ty}
+    {mark : Option (Nat × Nat × Nat)}
     (site : DerivedSite c d b e f raw mid j k id key σ)
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
     (pending : c.wantAtRec c.unit e.sp = none → ∀ {ps}, c.st.callables.get? key = some (.fn ps raw.ty) →
-      PendingCall Φ Γ c b k e key σ τ) :
-    DerivedCall Φ Γ c k id e f key σ τ := by
+      PendingCall Φ Γ {c with met := mark} b k e key σ τ) :
+    DerivedCall Φ Γ {c with met := mark} k id e f key σ τ := by
   obtain ⟨method,ps,sig⟩ := site.dispatch selected here
   have free := site.receiverPlain selected here
   have rest := pending free sig
-  have recv : ∃ base, tr k Φ Γ c e = .ok ⟨σ,base⟩ := by
+  have recv : ∃ base, tr k Φ Γ {c with met := mark} e = .ok ⟨σ,base⟩ := by
     by_cases direct : DirectOperand b e
-    · exact site.receiver selected here (direct.receiver free)
+    · exact site.receiver (mark := mark) selected here (direct.receiver free)
     exact rest.receiver direct
   obtain ⟨base,term⟩ := recv
   exact ⟨method,base,term,rest.invoke base term⟩
@@ -630,12 +631,20 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
     let sp := if (c.wantAtRec c.unit x.sp).isSome then x.sp else s
     ∃ term, tr (n-2 - BodyLimits.Failure.charge c x.sp) Φ Γ
       {c with met := some (c.unit,sp.lo,sp.hi)} x = .ok ⟨σ,term⟩
+  convertedCall : ∀ {Γ c d b e field s w r m v z f τ depth n dst id key σ ps},
+    Visit rs (d+1) b (.mk (.field e field) s) w r m v z f Γ c τ → n+1 ≤ f →
+    Scanned depth (scanCx c) (n+1) (.value (.mk (.field e field) s)) →
+    c.wantAtRec c.unit s = some dst → 1 < n →
+    DerivedSite c d b e field r m (depth-1) (n-1) id key σ →
+    c.wantAtRec c.unit e.sp = none → c.st.callables.get? key = some (.fn ps r.ty) →
+    SmallerValues rs Φ Γ c d →
+    PendingCall Φ Γ {c with met := some (c.unit,s.lo,s.hi)} b (n-1) e key σ τ
   marked : ∀ {Γ c d b e w r m v z f τ depth n dst},
     Visit rs (d+1) b e w r m v z f Γ c τ → n+1 ≤ f →
     Scanned depth (scanCx c) (n+1) (.value e) → c.wantAtRec c.unit e.sp = some dst →
     Enclosing e.k → (¬ ∃ p args gs base, e.k = .struct p args gs base) →
     (¬ ∃ x j pos, e.k = .component x j pos) →
-    (∀ x field, e.k = .field x field → DerivedRun d b x field r m) →
+    (¬ ∃ x field, e.k = .field x field) →
     SmallerValues rs Φ Γ c d →
     ∃ a, tr n Φ Γ {c with met := some (c.unit,e.sp.lo,e.sp.hi)} e = .ok ⟨τ,a⟩
   meet : ∀ {Γ c d b e w r m v z f τ depth n},
@@ -708,6 +717,26 @@ theorem ScanCases.field {x f dst} (laws : ScanCases rs Φ)
   exact (base.ready (fun t => by rw [ty]; intro h; contradiction)
     (laws.receiver here fits scan hit direct base ty free go)).2
 
+/-- A marked getter leaves only computed receiver translation and
+inlining in the context carrying this field's conversion marker. -/
+theorem ScanCases.markedGetter {x f dst} (laws : ScanCases rs Φ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
+    (fits : n+1 ≤ fuel)
+    (scan : Scanned depth (scanCx c) (n+1) (.value (.mk (.field x f) s)))
+    (hit : c.wantAtRec c.unit s = some dst) (go : SmallerValues rs Φ Γ c d)
+    (run : DerivedRun d b x f raw mid) :
+    ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.field x f) s) =
+      .ok ⟨τ,a⟩ := by
+  have paid := run.site here selected scan
+  simp [BodyLimits.Failure.charge,hit] at paid
+  obtain ⟨room,id,key,σ,site⟩ := paid
+  have call := site.finish (Φ := Φ) (mark := some (c.unit,s.lo,s.hi)) selected here
+    (fun free _ sig => laws.convertedCall here fits scan hit room site free sig go)
+  have projected := site.project here (.inr rfl) call
+  rw [Nat.sub_add_cancel (by omega : 1 ≤ n)] at projected
+  exact projected
+
 /-- Quantify the target environment inside the checker-depth induction.
 A computed spread can now use the same induction hypothesis at a
 smaller visit under its base binding. -/
@@ -741,10 +770,9 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
         exact laws.component selected visit room test hit go
       by_cases field : ∃ x f, kind = .field x f
       · obtain ⟨x,f,rfl⟩ := field
-        refine (laws.field selected visit room test hit go).elim (fun call => ?_) id
-        exact laws.marked visit room test hit form record component (by rintro _ _ eq; cases eq; exact call) go
-      exact laws.marked visit room test hit form record component
-        (fun x f eq => (field ⟨x,f,eq⟩).elim) go
+        exact (laws.field selected visit room test hit go).elim
+          (laws.markedGetter selected visit room test hit go) id
+      exact laws.marked visit room test hit form record component field go
     exact laws.meet visit room test plain form go
   cases kind <;> try exact laws.other visit room test plain trivial go
   case guardedMatch => exact False.elim (guard ⟨_,_,rfl⟩)
@@ -760,7 +788,7 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
     · intro run
       refine scannedDerived selected visit test plain run ?_
       intro id key σ enough site
-      exact site.finish selected visit fun free _ sig =>
+      exact site.finish (mark := c.met) selected visit fun free _ sig =>
         laws.pending visit room test plain enough site free sig go
     intro _ i r m v τ eq sub child
     exact go (by omega) sub (by omega) child
