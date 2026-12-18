@@ -54,5 +54,83 @@ theorem queue (same : q.toCx = c)
       obtain ⟨pat,body,tail⟩ := head same single ok
       exact .visit single pat (child _ _ body) fun more => ih (tail more)
 
+
+/-- A successful flat prefix may stop on a refusal. Use the ordered
+queue only when the actual probe returned a completed refusal. -/
+theorem flatRows {k : Nat} {ks : List Check.Ctor} (same : q.toCx = c)
+    (child : ∀ m x, BodyLimits.Failure.expected d q m x = .ok () → AtTypeScan d c m x)
+    (nonempty : ks ≠ [])
+    (ok : (flat q k arms (ordered q s t (k+1) arms) ks).run d q false t = .ok ()) :
+    FlatScan c t k arms (ks.map fun row => (row.name,row.fields)) := by
+  induction ks with
+  | nil => exact False.elim (nonempty rfl)
+  | cons row rest ih =>
+    have agree := BodyStmt.MatchRhs.Probe.arm (q := q) (n := k) (arms := arms) (k := row)
+    rw [same] at agree
+    rw [flat] at ok
+    cases found : probe q k arms row with
+    | none =>
+      rw [found] at agree ok
+      obtain ⟨_,done,failed⟩ := agree
+      exact .refuse failed done (queue same child ok)
+    | some pair =>
+      obtain ⟨tag,e⟩ := pair
+      cases tag <;> rw [found] at agree ok
+      case exhausted => contradiction
+      case retry =>
+        obtain ⟨_,done,failed⟩ := agree
+        exact .refuse failed done (queue same child ok)
+      case selected =>
+        obtain ⟨_,pick⟩ := agree
+        obtain ⟨_,seen,tail⟩ := splitRun ok
+        cases rest with
+        | nil => exact .last pick (child _ _ seen)
+        | cons => exact .more pick (child _ _ seen) (ih (by simp) tail)
+
+private theorem table :
+    match c.ctorInfo t with
+    | .ok cs => (BodyLimits.ctors c t).map (fun row => (row.name,row.fields)) = cs
+    | .error _ => BodyLimits.ctors c t = [] := by
+  cases t <;> try rfl
+  case def_ i =>
+    simp only [Cx.ctorInfo,BodyLimits.ctors]
+    cases c.st.types[i]? with
+    | none => rfl
+    | some decl =>
+      obtain ⟨_,kind⟩ := decl
+      cases kind <;> rfl
+
+theorem armsOfPlan {k : Nat} (same : q.toCx = c)
+    (child : ∀ m x, BodyLimits.Failure.expected d q m x = .ok () → AtTypeScan d c m x)
+    (ok : (BodyLayout.ArmPlan.plan q s false t (k+1) arms).run d q false t = .ok ()) :
+    ArmScan c t k arms := by
+  have rows := table (c := c) (t := t)
+  unfold BodyLayout.ArmPlan.plan at ok
+  rw [same] at ok
+  cases replay : BodyLimits.replaySite c t arms <;> rw [replay] at ok
+  case some => contradiction
+  unfold ArmScan
+  cases names : c.ctorInfo t with
+  | error msg =>
+    rw [names] at rows
+    have empty : BodyLimits.ctors c t = [] := rows
+    simp only [empty,List.isEmpty_nil,Bool.true_or,↓reduceIte] at ok
+    exact queue same child ok
+  | ok cs =>
+    rw [names] at rows
+    have eq : (BodyLimits.ctors c t).map (fun row => (row.name,row.fields)) = cs := rows
+    subst cs
+    cases known : flatNames c t arms with
+    | false =>
+      simp only [known,Bool.not_false,Bool.or_true,Bool.false_eq_true,↓reduceIte] at ok ⊢
+      exact queue same child ok
+    | true =>
+      by_cases empty : BodyLimits.ctors c t = []
+      · simp only [empty,List.isEmpty_nil,Bool.true_or,List.map_nil,↓reduceIte] at ok ⊢
+        exact .empty (queue same child ok)
+      have nonempty : (BodyLimits.ctors c t).isEmpty = false := by simpa using empty
+      simp only [nonempty,known,Bool.not_true,Bool.false_or,Bool.false_eq_true,↓reduceIte] at ok ⊢
+      exact flatRows same child empty ok
+
 end VisitScan
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
