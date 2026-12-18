@@ -461,6 +461,32 @@ private theorem shadowingUnionChildren {st : St} {rs : RequestRoots st}
     simp only [List.mem_singleton,forall_eq]
     exact .atom .boolean trivial
 
+/-- At a failed enumeration no slot is installed. Even with no
+freshness evidence, the committed probe cannot have exhausted fuel. -/
+private theorem refusedUnionProbe {st : St} {rs : RequestRoots st}
+    {start a : St} {d budget l k : Nat} {c target : Cx} {Γ Δ : TyEnv}
+    {Φ : FnTyEnv} {pat : _root_.Surface.Pattern} {acc t} {loc : Span}
+    {bs rest : List SBinder} {next : SBinder} {e value : SExpr}
+    {σ : Ty} {term : Tm Φ Δ (.set σ)} {msg : String}
+    (scan : UnionScan c (budget+1) l bs value)
+    (suffix : LocalBinders rs d start bs budget Δ c a acc
+      (.mk pat (.in_ e) loc :: next :: rest) (k+1) Φ Δ target)
+    (translation : UnionPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.in_ e) loc :: next :: rest))
+    (read : binderDom (k+1) Φ Δ target pat.sp (.in_ e) = .ok (⟨.set σ,term⟩,t,false))
+    (closed : target.closedValues t = true)
+    (refused : outerElems (k+1) Φ Δ target t σ
+      (Δ.extend (target.temp "mapDomain") (.set σ)) = .error msg) :
+    msg ≠ exhausted ∧ BodyStmt.Preserves target Δ
+      (unionBase (k+1) Φ Δ target t σ false (next :: rest)) := by
+  obtain ⟨paid,keep⟩ := scan.probeAt suffix translation read (by
+    rintro _ _ _ _ _ ⟨xs,ok⟩
+    rw [refused] at ok
+    contradiction)
+  refine ⟨?_,keep⟩
+  rintro rfl
+  exact outerProbe _ _ ((closedBudget closed).2 (paid (by simp) closed)) refused
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -495,6 +521,7 @@ private theorem shadowingUnionChildren {st : St} {rs : RequestRoots st}
     ``UnionScan.expressionProbe, ``paidUnionStep,
     ``UnionPrefix.namedSpace, ``middleUnionSpace,
     ``namedProjectionInputs, ``shadowingUnionChildren,
+    ``UnionScan.probeAt, ``refusedUnionProbe,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

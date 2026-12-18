@@ -1,5 +1,14 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 204, combine both probe paths at a union prefix
+
+`UnionScan.probeAt` fills the budget and preservation part
+of `UnionInputs`. It requests a free mapDomain slot only after
+a nonfinal expression binder successfully enumerates its closed
+element type. `refusedUnionProbe` uses a failed enumeration to
+discharge this condition and proves that the failure was not
+exhaustion. The integration audit verified 101 reports.
+
 ## Checkpoint 203, read the typed probe from binderDom
 
 `typedBinderProbe` extracts the actual `typeDom` call

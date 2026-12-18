@@ -583,6 +583,30 @@ theorem namedProjectionInputs {value : SExpr} {g : Option SExpr}
     have : rest.length ≠ 0 := fun eq => later (List.length_eq_zero_iff.mp eq)
     omega
 
+/-- Both domain forms pay for the actual probe at this union step.
+Freshness matters only for a nonfinal expression domain whose closed
+enumeration succeeds and installs the temporary. -/
+theorem UnionScan.probeAt {value : SExpr} {dom : _root_.Surface.Domain}
+    {typed : Bool} {σ : Ty} {term : Tm Φ Δ (.set σ)}
+    (scan : UnionScan c (budget+1) l bs value)
+    (suffix : LocalBinders rs d start bs budget Δ c a acc
+      (.mk pat dom loc :: rest) (k+1) Φ Δ target)
+    (translation : UnionPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat dom loc :: rest))
+    (read : binderDom (k+1) Φ Δ target pat.sp dom = .ok (⟨.set σ,term⟩,t,typed))
+    (fresh : ∀ e, dom = .in_ e → rest ≠ [] → typed = false → target.closedValues t = true →
+      (∃ xs, outerElems (k+1) Φ Δ target t σ
+        (Δ.extend (target.temp "mapDomain") (.set σ)) = .ok xs) →
+      target.temp "mapDomain" ∉ target.live) :
+    (rest ≠ [] → ProbeBudget (k+1) Φ Δ target t typed) ∧
+      BodyStmt.Preserves target Δ (unionBase (k+1) Φ Δ target t σ typed rest) := by
+  cases dom with
+  | in_ e => exact ⟨scan.expressionProbe suffix translation read,unionPreserves (fresh e rfl)⟩
+  | type te =>
+    obtain ⟨paid,base⟩ := typedBinderProbe read
+    rw [base]
+    exact ⟨fun _ => paid,fun _ _ => rfl⟩
+
 end
 
 /-- A domain in the pending queue has no single-visit certificate.
