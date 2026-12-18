@@ -764,8 +764,15 @@ the constructor index written after the fields. `namedTerm` uses that
 same index to select the payload layout and inject the ordered row into
 the sum. The gate checks a nullary first tag, a second tag with fields
 written in reverse order and rejection of an empty row for the second
-tag. Recursive base and field translations and shorthand source
-agreement remain open.
+tag.
+
+`predicateSources` reconstructs a records `Visit` at the statement
+budget using the annotation exit and both recording wrappers. For
+predicate lets, `Visit.shortSource` then supplies each shorthand in the
+checked row, including a nullary constructor inside a named payload.
+The gate evaluates that nested injection. Action lets still need
+shorthand agreement after the negative action probe. Recursive base
+and field translations remain open.
 
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays

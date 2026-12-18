@@ -142,14 +142,14 @@ theorem checkedRhsForm (run : (Check.exprAt d e w).run b = .ok (v,z)) :
 open scoped Classical in
 /-- Collections, ranges and unary operations pass the budget after the
 conversion and one expression step to their children. -/
-def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
+def RhsRaw (act : Bool) (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
     (d : Nat) (b : St) (e : SExpr) (w : Option Check.Ty) (σ : Ty) : Prop :=
   match e.k with
   | .path p => Paths.ConstantChild c Γ mark (n-2) p e.sp σ
   | .genericPath _ _ (some _) => True
-  | .struct p args gs none => Braces.Inputs Γ { c with met := mark } (n-2) (d-4) b p args gs e.sp w
+  | .struct p args gs none => Braces.Inputs act Γ { c with met := mark } (n-2) (d-4) b p args gs e.sp w
   | .struct p args gs (some x) =>
-    Braces.SpreadInputs Γ { c with met := mark } (n-2) (d-4) b p args gs x e.sp w σ
+    Braces.SpreadInputs act Γ { c with met := mark } (n-2) (d-4) b p args gs x e.sp w σ
   | .tuple xs => TupleChildren c Γ mark (d-3) b xs (tupleWants xs w) (n-1)
   | .set (x::xs) => ListChildren c Γ mark (d-4) b (x::xs) (BodyExpr.setWant w) (n-1)
   | .seq (x::xs) => ListChildren c Γ mark (d-4) b (x::xs) (BodyExpr.seqWant w) (n-1)
@@ -180,7 +180,7 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
   | _ => ¬ BodyLayout.NonValue e.k → (¬ ∃ p ts, e.k = .genericPath p ts none) →
       ∃ a, tr n .empty Γ { c with met := mark } e = .ok ⟨σ,a⟩
 
-theorem rhsRaw (tags : MatchRhs.Tags.Valid c.st) (space : EntrySpace c)
+theorem rhsRaw {act : Bool} (tags : MatchRhs.Tags.Valid c.st) (space : EntrySpace c)
     (scope : BodyExpr.MatchScope c) (fresh : c.met = none)
     (bounds : c.unit < c.st.units.size ∧ n+3 ≤ d)
     (skip : c.wantAtRec c.unit e.sp = none ∨ mark = some (c.unit,e.sp.lo,e.sp.hi))
@@ -191,7 +191,8 @@ theorem rhsRaw (tags : MatchRhs.Tags.Valid c.st) (space : EntrySpace c)
     (sites : Braces.Sites c d b e w z)
     (published : BodyRecords.PublishedRows c.st.types)
     (marker : Braces.Unmarked c mark d b e w v z)
-    (work : RhsRaw (n - charge c e.sp) Γ c mark d b e w σ) :
+    (reads : Braces.PredicateSources act c d b e w)
+    (work : RhsRaw act (n - charge c e.sp) Γ c mark d b e w σ) :
     ∃ t, tr (n - charge c e.sp) .empty Γ { c with met := mark } e = .ok ⟨σ,t⟩ := by
   obtain ⟨k,sp⟩ := e
   unfold RhsRaw at work
@@ -207,11 +208,11 @@ theorem rhsRaw (tags : MatchRhs.Tags.Valid c.st) (space : EntrySpace c)
   · rename_i p args gs h
     change k = .struct p args gs none at h
     subst k
-    exact Braces.rhsStruct published marker run frame tables indices sites seen read work
+    exact Braces.rhsStruct published marker run frame tables indices sites seen read reads work
   · rename_i p args gs x h
     change k = .struct p args gs (some x) at h
     subst k
-    exact Braces.rhsSpread published marker run frame tables sites seen layout work
+    exact Braces.rhsSpread published marker run frame tables sites seen layout reads work
   · rename_i xs h
     change k = .tuple xs at h
     subst k

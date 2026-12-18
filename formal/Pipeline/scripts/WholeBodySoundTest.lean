@@ -1524,6 +1524,15 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
   let .error _ := (Check.exprAt 32 (choice "B" []) none).run choices
     | throw <| IO.userError "the second tag accepted the first tag's empty payload"
   IO.println "Checked nullary and reordered named payloads at distinct constructor indices"
+  let shortChoice := { pairSeed with
+    types := #[⟨"Pair",.variant [⟨"A",[]⟩,⟨"B",[⟨"D",.def_ 1⟩,⟨"a",.bool⟩]⟩]⟩,
+      ⟨"Tag",.variant [⟨"C",[]⟩,⟨"D",[]⟩]⟩]
+    typeUnits := #[0,0]
+    names := pairSeed.names.insert "Tag" (.def_ 1)
+    ctors := (pairSeed.ctors.insert "C" [(1,0)]).insert "D" [(1,1)] }
+  checkTyped (choice "B" [(⟨"D",2287,2288⟩,none),first]) none
+    (.inr (.pair (.inr (.bool false)) (.bool false))) (start := shortChoice)
+  IO.println "Checked a nullary constructor shorthand inside a named payload"
   let swap := _root_.Surface.Pattern.mk (.named ctorPath
     [(⟨"p",1803,1804⟩,none),(⟨"flag",1806,1810⟩,none)] false) ⟨1800,1811⟩
   let rows := [_root_.Surface.Arm.mk swap (read "p" ⟨1816,1817⟩) ⟨1800,1817⟩]
@@ -1771,6 +1780,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Braces.unmarked, ``BodyStmt.Braces.overrides,
   ``BodyStmt.Braces.intrinsic, ``BodyStmt.Braces.directFields,
   ``BodyStmt.Braces.namedRead, ``BodyStmt.Braces.namedTerm,
+  ``BodyStmt.Braces.predicateSources,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
