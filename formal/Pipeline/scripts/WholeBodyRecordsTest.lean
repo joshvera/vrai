@@ -9,6 +9,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordStorage
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueRead
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueIndex
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueTables
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueArms
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOrdered
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueSites
@@ -286,7 +287,6 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {d n : Nat} {raw result : Check.V}
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+3+1) b boolWildcard none raw mid result after n Γ c .bool)
-    (post : BodyHistory.Pass.Tables mid c.st)
     (plain : c.wantAtRec c.unit ⟨0,25⟩ = none)
     (px : c.wantAtRec c.unit ⟨6,10⟩ = none)
     (py : c.wantAtRec c.unit ⟨18,23⟩ = none) :
@@ -302,7 +302,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   unfold boolWildcard at here ⊢
   obtain ⟨j,m,cost,scan,_⟩ := here.path.matchScan selected plain
   refine ⟨j+1,m+2,cost,scan,?_⟩
-  refine scannedValueMatch selected here (by omega) scan post plain ?_ ?_ ?_
+  refine scannedValueMatch selected here (by omega) scan plain ?_ ?_ ?_
   · intro _ i p z v u σ depth sub _
     have expr := sub.effective
     rw [← depth] at expr
@@ -587,6 +587,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.target,
     ``scannedSiteLayout, ``Visit.scrutinee,
     ``resultAt, ``ValuePath.index,
+    ``suffixTables, ``Visit.tables,
     ``ValuePath.scanned, ``ValuePath.matchScan,
     ``expectedValueStart,
     ``tupleElementRun, ``firstFieldRun,

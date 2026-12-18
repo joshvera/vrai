@@ -589,6 +589,20 @@ The shared value induction now derives both input bounds. The gate
 covers 173 results in 28 modules. The next table obligation is to
 preserve the tables after the match body through the final state.
 
+## Checkpoint 13
+
+`suffixTables` follows the selected definition through the checked
+statement suffix, scope exit, restoration of the unit and any
+substitution, and later visits. `Visit.tables` follows each of the
+four statement roots and five expression edges to the state just
+after the selected body. The tuple and struct cases share the same
+checker runs as the slot proof.
+
+`scannedValueMatch` and its Boolean wildcard control now derive table
+preservation from the selected visit. The audit covers 177 results
+in 29 modules. The translation still needs the appropriate expected
+type path and translations of the children at their smaller budgets.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -1,7 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordQueues
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueRead
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueIndex
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueTables
 
 /-! F0019, #440. The ordered scan can stop after a wildcard or
 a whole-value binder. The translator can only advance on an actual
@@ -292,7 +292,6 @@ theorem scannedValueMatch {want : Option Check.Ty} {raw result : V} {after : St}
     (here : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
     (fits : n ≤ pathFuel)
     (scan : BodyLimits.Scanned depth (scanCx c) n (.value (.mk (.match_ e xs) s)))
-    (post : Pass.Tables z c.st)
     (plain : c.wantAtRec c.unit s = none)
     (child : n-1 < n → ∀ {i p m v u σ}, d = i+2 →
       Visit rs i b e none p m v u (pathFuel-1) Γ c σ →
@@ -329,6 +328,7 @@ theorem scannedValueMatch {want : Option Check.Ty} {raw result : V} {after : St}
   obtain ⟨j,k,rfl,rfl,test⟩ := valueMatchStart scan plain
   obtain ⟨v,u,_,_,_,_,expr,_⟩ := valueMatch here
   obtain ⟨valid,expected⟩ := here.path.index selected
+  have post := here.tables selected
   have target : c.tyAt s = .ok τ := here.target selected trivial
   obtain ⟨read,i,p,m,σ,depth,sub⟩ := here.scrutinee selected (by omega) plain expr test
   have layout : Front.lay c.st Front.layDepth v.ty = some σ := by
