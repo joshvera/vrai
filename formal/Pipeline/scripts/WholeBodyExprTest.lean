@@ -526,6 +526,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``FieldWrites.reflects,
     ``Exports.absent, ``FieldWrites.under, ``RowAt.siblingLocals,
     ``RowAt.flatLocals,
+    ``ArmSchedule.selectedFlat, ``ArmSchedule.flatHistory,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

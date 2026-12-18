@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 231
+# F0019 expression induction, #440 checkpoint 232
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,21 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 232, one checked row for both directions
+
+`ArmSchedule.selectedFlat` follows `pickedArm` to its pattern hit,
+then uses the statement lane's `checkedRow` to obtain that row's
+indices. It returns `FieldWrites`, forward `Exports` and preservation
+of local absence for the same checker input and arm body. This
+avoids identifying an arm by its body when expressions repeat.
+
+`ArmSchedule.flatHistory` projects the existing flat-history goal,
+including the narrowing case. These results require the checker
+index, registry, table suffix, constructor-name and depth facts.
+They do not exclude arbitrary crossed rows in `ArmContext.flat`.
+Ordered arms and integration into shorthand reads still remain.
+There are 15 open obligations.
 
 ### Checkpoint 231, selected alternative payloads
 

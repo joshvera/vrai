@@ -89,4 +89,48 @@ theorem RowAt.flatLocals {ctor : Check.Ctor} {cs}
       split at pick <;> cases pick
     all_goals rw [patBinds.eq_def] at pick; cases pick
 
+/-- Select once, even if several source arms contain the same body.
+The forward frame and reverse local check refer to this exact row. -/
+theorem ArmSchedule.selectedFlat {sp result cs} {ctor : String × List Check.Field}
+    (schedule : ArmSchedule d arms input sp b w result z)
+    (state : Index.State (Index.extent b) b) (typed : Index.Good (Index.extent b) input)
+    (dest : Index.Good (Index.extent b) w) (later : Pass.Tables z c.st)
+    (home : b.cur = c.unit) (registry : Guard.Registry c.st) (unit : c.unit < c.st.units.size)
+    (clear : c.st.opaqueTys = []) (names : ConstructorNames c.st input) (room : n+2 ≤ d)
+    (table : c.ctorInfo input = .ok cs) (flat : flatNames c input arms = true)
+    (member : ctor ∈ cs) (pick : ctorArm ctor.1 (ctor.2.map c.patternField) n arms = .ok (binds,e)) :
+    ∃ p site a u hint m, _root_.Surface.Arm.mk p e site ∈ arms ∧
+      patBinds ctor.1 (ctor.2.map c.patternField) n p = some (.ok binds) ∧
+      RowAt d arms input result.ty b w p e a u hint ∧
+      FieldWrites ctor.2 binds a m ∧ Exports m u ∧
+      (ReflectsLocals b c →
+        ReflectsLocals u (binds.foldl (fun scope item => scope.bind item.2) c)) := by
+  obtain ⟨p,site,mem,hit⟩ := pickedArm pick
+  obtain ⟨a,u,hint,row,valid⟩ := checkedRow schedule state typed dest later mem
+  have known : flatPattern c input p = true := List.all_eq_true.mp flat _ mem
+  obtain ⟨_,_,_,_,_,_,pre,_,entered⟩ := row.start
+  have empty : locals a = [] := by cases entered; rfl
+  have caller : a.cur = c.unit := by cases entered; exact pre.restore.2.1.trans home
+  obtain ⟨_,run⟩ := row.pattern
+  let k : Check.Ctor := ⟨ctor.1,ctor.2⟩
+  obtain ⟨m,writes,out⟩ := flatWrites (k := k) known hit run room empty valid.state valid.input
+    caller valid.tables registry unit clear names table member
+  exact ⟨p,site,a,u,hint,m,mem,hit,row,writes,out,fun prev =>
+    row.flatLocals (ctor := k) prev known hit room valid caller registry unit clear names table member⟩
+
+theorem ArmSchedule.flatHistory {sp result t}
+    (schedule : ArmSchedule d arms input sp b w result z)
+    (origin : t = input ∨ (Check.narrowsToNat input .nat = true ∧ t = .nat))
+    (state : Index.State (Index.extent b) b) (typed : Index.Good (Index.extent b) input)
+    (dest : Index.Good (Index.extent b) w) (later : Pass.Tables z c.st)
+    (home : b.cur = c.unit) (registry : Guard.Registry c.st) (unit : c.unit < c.st.units.size)
+    (clear : c.st.opaqueTys = []) (names : ConstructorNames c.st input) (room : n+2 ≤ d) :
+    FlatHistory c d arms input result.ty b w t n := by
+  intro cs ctor binds e table flat member pick
+  rcases origin with rfl | ⟨_,rfl⟩
+  case inr => contradiction
+  obtain ⟨p,_,a,u,hint,m,_,_,row,writes,out,_⟩ := schedule.selectedFlat
+    state typed dest later home registry unit clear names room table flat member pick
+  exact ⟨p,a,u,hint,m,row,writes,out⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
