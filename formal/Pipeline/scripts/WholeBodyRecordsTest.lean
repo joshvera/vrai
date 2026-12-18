@@ -1540,6 +1540,14 @@ example {u sp a b loc ty ids} {s t : Check.St} (h : ModelInputs u sp s)
     (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none :=
   ((modelPredicates src ty "step_constraints" 2).preserve run nd h).initial.protectedSite
 
+-- The full ordinary checker provides every setting and behavior choice.
+example {u sp info} {s t : Check.St} (h : ModelInputs u sp s)
+    (run : (Check.lowerModel false).run s = .ok (info,t))
+    (nd : t.callableOrder.Nodup) :
+    t.cur = 0 ∧ t.resAt.get? (u,sp.lo,sp.hi) = none := by
+  have out := (modelLowering u sp).preserve run nd h
+  exact ⟨out.initial.cur,out.initial.protectedSite⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3340,6 +3348,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``modelEntries,
     ``modelBehaviorChoice, ``modelStateType,
     ``modelPredicates,
+    ``modelLowering,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

@@ -1223,4 +1223,138 @@ theorem modelPredicates {settings : Slots.Entries}
     exact modelPure _
   exact modelPure _
 
+set_option maxHeartbeats 4000000 in
+set_option maxRecDepth 4096 in
+/-- Follow the same checker continuations as induct-expr's modelLowering,
+retaining the watched resolution along with the formula registration log. -/
+theorem modelLowering (u sp) : ModelCheck u sp 0 (Check.lowerModel false) := by
+  refine ⟨Pass.Safe.lowerModel false,?_⟩
+  intro s info t run nd h
+  unfold Check.lowerModel at run
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+  obtain ⟨result,_,loop,rest⟩ := bindRun run
+  clear run
+  obtain ⟨rfl,model⟩ := modelEntries h loop
+  obtain ⟨choice,spec,after⟩ := modelSelectSpec h rest
+  clear rest loop
+  apply checkContinuation after h nd
+  clear after
+  apply modelBehaviorChoice model spec
+  rintro ⟨init,next,ty⟩
+  apply ModelCheck.bind (modelStateType ty)
+  intro _
+  extract_lets hidden inputs predicates fairness terminal checks assumptions shape log enabled actions
+  have properties : ∀ i, ModelCheck u sp 0 (terminal () i) := by
+    intro i
+    unfold terminal
+    extract_lets props
+    have saved : ∀ x, ModelCheck u sp 0 (props x) := by
+      intro x
+      unfold props fairness
+      exact modelChecks model spec _ ty _ _
+    split
+    · rename_i v hit
+      dsimp only
+      apply modelIf
+      · exact modelError
+      apply ModelCheck.bind (checkCallable (Good.lookup model v hit) "terminal")
+      rintro ⟨_,_⟩
+      repeat' first | exact saved () | exact modelError | split
+    exact saved ()
+  have pred : ∀ key n, ModelCheck u sp 0 (predicates key n) := by
+    intro key n
+    exact modelPredicates model ty key n
+  have collect : ∀ i, ModelCheck u sp 0 (checks () i) := by
+    intro i
+    unfold checks
+    iterate 5
+      apply ModelCheck.bind (pred _ _)
+      intro _
+    extract_lets deadlock symmetry
+    have flag : ModelCheck u sp 0 (deadlock ()) := by
+      unfold deadlock
+      repeat' first | exact properties _ | exact modelError | split
+    have atoms : ModelCheck u sp 0 (symmetry ()) := by
+      unfold symmetry
+      split
+      · apply ModelCheck.bind
+        · apply ModelCheck.members
+          intro e _ _
+          split
+          · apply ModelCheck.bind modelGet
+            intro _
+            apply ModelCheck.bind (modelQualify _)
+            intro _
+            split
+            · apply ModelCheck.bind
+              · unfold Check.defOf
+                apply ModelCheck.bind modelGet
+                intro _
+                exact modelPure _
+              intro _
+              split
+              · exact modelPure _
+              exact modelError
+            exact modelError
+          exact modelError
+        intro _
+        exact flag
+      exact flag
+    split
+    · rename_i v hit
+      apply ModelCheck.bind (checkCallable (Good.lookup model v hit) "view")
+      rintro ⟨_,_⟩
+      repeat' first | exact atoms | exact modelError | split
+    exact atoms
+  have assume : ModelCheck u sp 0 (assumptions ()) := by
+    unfold assumptions
+    split
+    · rename_i v hit
+      apply ModelCheck.bind _ collect
+      apply ModelCheck.members
+      intro e mem _
+      apply ModelCheck.bind (checkCallable (Good.listOf (Good.lookup model v hit) e mem) _)
+      rintro ⟨_,_⟩
+      repeat' first | exact modelPure _ | exact modelError | split
+    exact collect _
+  have logs : ModelCheck u sp 0 (log ()) := by
+    unfold log
+    split
+    · rename_i v hit
+      split
+      · apply ModelCheck.bind (checkCallable (Good.lookup model v hit) "log")
+        rintro ⟨_,_⟩
+        repeat' first | exact assume | exact modelError | split
+      exact modelError
+    exact assume
+  have io : ∀ xs, ModelCheck u sp 0 (actions () xs) := by
+    intro xs
+    unfold actions
+    extract_lets env
+    have environment : ∀ flag, ModelCheck u sp 0 (env () flag) := by
+      intro flag
+      unfold env
+      split
+      · rename_i v hit
+        apply modelIf
+        · exact modelError
+        apply ModelCheck.bind (checkActions (Good.lookup model v hit) _ _ _ _)
+        intro _
+        split
+        · exact modelError
+        exact logs
+      exact logs
+    split
+    · rename_i v hit
+      apply ModelCheck.bind (checkActions (Good.lookup model v hit) _ _ _ _)
+      intro _
+      split
+      · exact modelError
+      exact environment enabled
+    exact environment inputs
+  split
+  · rename_i v hit
+    exact ModelCheck.bind (checkActions (Good.lookup model v hit) _ _ _ _) io
+  exact io hidden
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

@@ -2409,6 +2409,10 @@ modelBehaviorChoice composes each successful behavior branch with the same conti
 
 The predicate collector checks each callable in list order, using the current state type and required arity. Source support comes from the setting lookup and its actual list members. The control specializes to the two-state step constraint setting. The enclosing lowering proof will check the collector against the five checker calls.
 
+## Checkpoint 204
+
+modelLowering now follows Check.lowerModel false directly. It derives settings, spec and behavior from the successful run and uses modelChecks for the property through expectation suffix. All action and predicate checks carry their actual states, including across imported specs. Only ModelInputs on entry and distinctness of the final callable order are needed. This completes the name-resolution counterpart of induct-expr's model lowering result.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
