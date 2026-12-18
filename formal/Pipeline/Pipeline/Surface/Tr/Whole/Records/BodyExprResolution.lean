@@ -344,4 +344,55 @@ theorem ExitInterval.endpoint {incl}
   cases lo
   exact .ofFull hi post
 
+variable {j : Nat} {u : St} {hint : Option Check.Ty}
+
+/-- The inferred domain can run before the probe. With a literal set
+the probe runs first, and a bit-vector result skips expectedV. Keep
+the full domain check for descent to a range or set element. -/
+theorem MemberOrder.intervals (order : MemberOrder d b l r j a t u hint)
+    (body : (Check.exprBodyAt (d+2) (.mk (.binary .in_ l r) sp) w).run b = .ok (v,z))
+    (post : Pass.During z st) :
+    ExitInterval st j a l t ∧ Followed st d u r hint := by
+  obtain ⟨_,_,rhs,steps⟩ := order.stages
+  rcases steps with ⟨rfl,finish,first⟩ | ⟨rfl,rfl,_,_,lhs,finish⟩
+  · rw [finish body] at post
+    refine ⟨?_,_,_,rhs,post⟩
+    have after := (intervalOf rhs ((Pass.step d).exprAt _ _)).trans post
+    rcases first with ⟨_,lhs⟩ | ⟨rfl,rfl,_,_,inner,_⟩
+    · exact .ofFull lhs after
+    cases d with
+    | zero => rw [Check.exprInnerAt] at inner; contradiction
+    | succ _ => exact .ofInner inner after
+  · rw [finish body] at post
+    exact ⟨.ofFull lhs post,_,_,rhs,(intervalOf lhs ((Pass.step j).exprAt _ _)).trans post⟩
+
+theorem Followed.body (site : Followed st (d+2) b e w) :
+    ∃ v z, (Check.exprBodyAt d e w).run b = .ok (v,z) ∧ Pass.During z st := by
+  obtain ⟨_,_,run,post⟩ := site
+  obtain ⟨_,_,body,tail⟩ := BodyLayout.expressionInterval run
+  exact ⟨_,_,body,tail.trans post⟩
+
+theorem IntervalGap.probe (gap : IntervalGap rs j a l t)
+    (parent : ValuePath rs c (d+4) b (.mk (.binary .in_ l r) sp) w n)
+    (order : MemberOrder d b l r j a t u hint) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by cases order <;> omega) parent).body parent
+  exact gap.missing (order.intervals body post).1
+
+theorem IntervalGap.container (gap : IntervalGap rs d u r hint)
+    (parent : ValuePath rs c (d+4) b (.mk (.binary .in_ l r) sp) w n)
+    (order : MemberOrder d b l r j a t u hint) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  obtain ⟨_,_,run,after⟩ := (order.intervals body post).2
+  exact gap.missing (.ofFull run after)
+
+theorem IntervalGap.memberBound {lo hi incl p m} (gap : IntervalGap rs d m e (some .int))
+    (parent : ValuePath rs c (d+3+4) b
+      (.mk (.binary .in_ l (.mk (.range lo hi incl) p)) sp) w n)
+    (order : MemberOrder (d+3) b l (.mk (.range lo hi incl) p) j a t u hint)
+    (pos : (e = lo ∧ m = u) ∨
+      (e = hi ∧ ∃ y, (Check.exprAt d lo (some .int)).run u = .ok (y,m))) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  obtain ⟨_,_,bounds,after⟩ := (order.intervals body post).2.body
+  exact gap.missing (.endpoint bounds after pos)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

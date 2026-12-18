@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 212
+# F0019 expression induction, #440 checkpoint 213
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 213, membership resolution intervals
+
+`MemberOrder.intervals` gives the probe's body interval and the
+full container check in both evaluation orders. For a bit-vector
+probe it uses the actual intrinsic exit. A range bound can use
+the container's continuation even if translation jumps straight
+to the bound. These cases still need the final nested-visit split
+for `pathRecorded`. There are 18 open obligations.
 
 ### Checkpoint 212, nested resolution intervals
 
