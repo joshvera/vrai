@@ -1314,6 +1314,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantPath.checkedSet,
     ``ConstantPath.setSpine,
     ``ConstantPath.binaryExit,
+    ``ConstantPath.replayBind,
+    ``ConstantPath.optionStructRun,
     ``ConstantPath.replay,
     ``BodyUse.constantTerm,
     ``BodyUse.constantRead,

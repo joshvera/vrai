@@ -4305,6 +4305,79 @@ theorem binaryExit {op l r left}
     obtain ⟨_,_,spine⟩ := TypedOp.recover kind run
     exact need.symm.trans (setSpine kind spine).2
 
+/-- Skip an identical prefix of two checker runs, keeping the actual
+value and state supplied to both continuations. -/
+theorem replayBind {α : Type} {f : Check.M α} {g h : α → Check.M V}
+    (run : (f >>= g).run b = .ok (v,z))
+    (next : ∀ x a, (g x).run a = .ok (v,z) → (h x).run a = .ok (v,z)) :
+    (f >>= h).run b = .ok (v,z) := by
+  obtain ⟨x,a,hit,rest⟩ := BodyHistory.bindRun run
+  rw [StateT.run_bind,hit,BodyHistory.okBind]
+  exact next x a rest
+
+/-- An option hint cannot select a generic struct owner. On the variant
+fallback it either supplies the result type or leaves constructor lookup
+unchanged. In the latter case the fields run from exactly the same state. -/
+theorem optionStructRun {p args gs base elem}
+    (run : (Check.structExprAt (d+1) p args gs base (some (.option elem)) s).run b = .ok (v,z))
+    (other : v.ty ≠ .option elem) :
+    (Check.structExprAt (d+1) p args gs base none s).run b = .ok (v,z) := by
+  rw [Check.structExprAt.eq_def] at run ⊢
+  dsimp -zeta only at run ⊢
+  extract_lets -underBinder +onlyGivenNames expr path resolve valueOf selfName go at run
+  extract_lets -underBinder +onlyGivenNames go'
+  have cont : ∀ this a, (go this).run a = .ok (v,z) → (go' this).run a = .ok (v,z) := by
+    intro this a hit
+    dsimp -zeta only [go,go'] at hit ⊢
+    extract_lets -underBinder +onlyGivenNames build at hit
+    extract_lets -underBinder +onlyGivenNames build'
+    have finish : ∀ named u, (build named).run u = .ok (v,z) → (build' named).run u = .ok (v,z) := by
+      intro named u body
+      dsimp -zeta only [build,build'] at body ⊢
+      extract_lets -underBinder +onlyGivenNames variant at body
+      extract_lets -underBinder +onlyGivenNames variant'
+      have fallback {u} : (variant ()).run u = .ok (v,z) → (variant' ()).run u = .ok (v,z) := by
+        intro checked
+        dsimp only [variant,variant',resolve] at checked ⊢
+        obtain ⟨_,mid,pick,tail⟩ := BodyHistory.bindRun checked
+        split at tail
+        · rename_i t i
+          have afterPick := tail
+          split at tail
+          · obtain ⟨_,_,bad,_⟩ := BodyHistory.bindRun tail; contradiction
+          obtain ⟨_,_,_,rows⟩ := BodyHistory.bindRun tail
+          obtain ⟨_,_,_,last⟩ := BodyHistory.bindRun rows
+          split at last
+          · obtain ⟨_,_,bad,_⟩ := BodyHistory.bindRun last; contradiction
+          obtain ⟨⟨⟩,_,_,ret⟩ := BodyHistory.bindRun last
+          cases ret
+          rw [StateT.run_bind,optionCtorRun pick other,BodyHistory.okBind]
+          exact afterPick
+        · contradiction
+      clear_value variant variant'
+      cases named with
+      | none => exact fallback body
+      | some pair =>
+        obtain ⟨id,name⟩ := pair
+        dsimp only at body ⊢
+        refine replayBind body ?_
+        intro info m rest
+        split at rest <;> first | exact rest | exact fallback rest
+    clear_value build build'
+    cases empty : args.isEmpty <;>
+      simp only [empty,Bool.not_true,Bool.not_false,Bool.false_eq_true,↓reduceIte,pure_bind] at hit ⊢
+    repeat' first
+      | exact finish _ _ hit
+      | (split at hit <;> try (rename_i h; first | rw [ite_eq_left h] | rw [ite_eq_right h]))
+      | (refine replayBind hit ?_; intro y next hit)
+  clear_value go go' selfName
+  cases selfName <;> dsimp only at run ⊢
+  · exact replayBind run cont
+  · refine replayBind run ?_
+    intro st u body
+    split at body <;> exact replayBind body cont
+
+
 /-- Remaining syntax in a hint-dependent right operand that still needs a
 conversion after its intrinsic check. -/
 def PendingSibling : _root_.Surface.ExprKind → Prop
