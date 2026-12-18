@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyTypedChain
+import Pipeline.Surface.Tr.Whole.Records.BodyMemberSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyExprProjection
 
 /-! F0019, #440. Reduce missing-record paths through checked operands
@@ -123,10 +124,41 @@ inductive Remaining (c : ScanCx) (j : Nat) (leaf : Child) : Prop where
       (read : BodyLimits.typed c x.sp = some ty) (visit : ValueArms.Visit c d ty q body)
       (parent : ValueRecording c (.mk (.match_ x xs) s))
       (path : ChildPath k (.expected c n body) j leaf) : Remaining c j leaf
+  | setItem {n k pos x xs child} (ok : ValueRecording c (.mk (.set (x :: xs)) pos))
+      (item : CollectionLiteral.Entry c n (.values .set (x :: xs)) child)
+      (path : ChildPath k child j leaf) : Remaining c j leaf
   | child {i : Nat} {kind sp n} (ok : ValueRecording c (.mk kind sp))
       (different : ∀ x xs, kind ≠ .match_ x xs) (other : ¬ Paired kind)
+      (nonbinary : ∀ op l r, kind ≠ .binary op l r)
       (edge : ChildEdge i (.job c n (.value (.mk kind sp))) k child)
       (path : ChildPath k child j leaf) : Remaining c j leaf
+
+theorem memberChild {x y sp k child} (ok : ValueRecording c (.mk (.binary .in_ x y) sp))
+    (edge : ChildEdge i (.job c n (.value (.mk (.binary .in_ x y) sp))) k child)
+    (path : ChildPath k child j leaf) (gap : Frontier p j leaf)
+    (ih : ∀ {f e}, k < i → ValueRecording c e →
+      ChildPath k (.job c f (.value e)) j leaf → Remaining c j leaf) : Remaining c j leaf := by
+  obtain ⟨rfl,step⟩ := MemberVisit.edgeOf edge
+  obtain ⟨lhs,rhs⟩ := ok.membership
+  have source := MemberVisit.source (x := x) rhs
+  clear edge
+  generalize MemberVisit.right c x y = plan at step source
+  have next : ∀ {e f}, ValueRecording c e → ChildPath k (.expected c f e) j leaf →
+      Remaining c j leaf := by
+    intro e f hit tail
+    obtain ⟨_,rest⟩ := Operand.expected tail gap
+    exact ih (Nat.lt_succ_self _) hit rest
+  cases step with
+  | left => exact next lhs path
+  | lower => cases source with | range hit => exact next (Operand.rangePair hit).1 path
+  | upper => cases source with | range hit => exact next (Operand.rangePair hit).2 path
+  | @operand flag _ =>
+    cases source with
+    | operand hit =>
+      cases flag
+      · exact ih (Nat.lt_succ_self _) hit path
+      · exact next hit path
+  | entry row => cases source with | literal hit => exact .setItem hit row path
 
 theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok c.st)
     (path : ChildPath i (.job c n (.value e)) j leaf)
@@ -149,7 +181,14 @@ theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok 
         · exact ih _ (Nat.lt_succ_self _) ok.scrutinee.1 rest
         obtain ⟨_,_,read,visit⟩ := ok.arm hit
         exact .arm hit read visit ok rest
-      exact .child ok (fun x xs eq => branch ⟨x,xs,eq⟩) pair edge rest
+      by_cases binary : ∃ op l r, kind = .binary op l r
+      · obtain ⟨op,l,r,rfl⟩ := binary
+        have same : op = .in_ :=
+          Classical.byContradiction fun other => pair (.binary other)
+        subst op
+        exact memberChild ok edge rest gap fun lt hit tail => ih _ lt hit tail
+      exact .child ok (fun x xs eq => branch ⟨x,xs,eq⟩) pair
+        (fun op l r eq => binary ⟨op,l,r,eq⟩) edge rest
 
 end ValueRecording
 
