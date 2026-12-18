@@ -393,6 +393,50 @@ theorem historyAtPrefix {xs} {dom : _root_.Surface.Domain} {post : St}
   exact record.history finish (same.trans owner)
     (Prod.ext (suffix.sameState.trans here.finalState.symm) (Prod.ext unit suffix.owner))
 
+/-- Supply the two recording inputs at the same binder. Tuple
+freshness concerns the actual translation scope at this prefix. -/
+theorem literalBinderInputs (all : Bool) {last : St}
+    (here : BodyExpr.ExprReached rs (d+2) b
+      (.mk (.quant (if all then .all else .exists_) bs body) sp)
+      (some .bool) raw mid result z n Φ Γ c τ)
+    (shallow : ¬ PendingWrite (d+4))
+    (enter : Check.enter.run b = .ok ((),start))
+    (suffix : LocalBinders rs d start bs budget Δ c a acc
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest) (k+1) Φ Δ target)
+    (translation : QuantPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest))
+    (tree : LiteralTree (fun _ => True) (.mk (.set items) pos))
+    (slots : ∀ ps site, pat = .mk (.tuple ps) site →
+      BodyStmt.TupleTargets (target.quantScope pat) ∧
+        (target.quantScope pat).temp "b" ∉ (target.quantScope pat).live) :
+    BinderInputs l d k Φ Δ c target (target.quantScope pat) a last pat
+      (.in_ (.mk (.set items) pos)) := by
+  have path := BinderPath.quantified (statementIndices here shallow).1 enter here.body
+  have mode : BinderPath.sequence (if all then .all else .exists_) = false := by cases all <;> rfl
+  rw [mode] at path
+  intro t u post domain note _
+  exact ⟨historyAtPrefix here path suffix domain note translation.unit,
+    statementLiteralDomain all here shallow enter suffix translation domain tree,slots⟩
+
+/-- Discharge every named binder in an all or exists with literal
+sets. Match by the checked list prefix, including after shadowing. -/
+theorem namedLiteralChildren (all : Bool)
+    (here : BodyExpr.ExprReached rs (d+2) b
+      (.mk (.quant (if all then .all else .exists_) bs body) sp)
+      (some .bool) raw mid result z n Φ Γ c τ)
+    (shallow : ¬ PendingWrite (d+4))
+    (enter : Check.enter.run b = .ok ((),start))
+    (each : ∀ ⦃p dom site⦄, _root_.Surface.Binder.mk p dom site ∈ bs →
+      ∃ x path name values atSet, p = .mk (.path ⟨[x],path⟩) name ∧
+        dom = .in_ (.mk (.set values) atSet) ∧
+        LiteralTree (fun _ => True) (.mk (.set values) atSet)) :
+    QuantChildren rs l d start bs budget Γ c Φ := by
+  intro s m a r p dom site rest k Δ target suffix translation _
+  obtain ⟨prior,split,_⟩ := suffix.prefixRun
+  have mem : _root_.Surface.Binder.mk p dom site ∈ bs := split.symm ▸ List.mem_append_right _ (.head _)
+  obtain ⟨_,_,_,_,_,rfl,rfl,tree⟩ := each mem
+  exact literalBinderInputs all here shallow enter suffix translation tree (by intro _ _ eq; cases eq)
+
 end
 
 /-- A domain in the pending queue has no single-visit certificate.

@@ -315,6 +315,33 @@ private theorem listedAtPrefix {st : St} {rs : RequestRoots st}
   exact historyAtPrefix here (BinderPath.quantified valid enter here.body)
     suffix domain note translation.unit
 
+private def boolBinder (x : _root_.Surface.Ident) (path name item pos loc : Span) : SBinder :=
+  .mk (.mk (.path ⟨[x],path⟩) name) (.in_ (.mk (.set [.mk (.bool true) item]) pos)) loc
+
+/-- The second domain starts in the scope produced by the first
+binder. The caller supplies the scan, with no per-binder premises. -/
+private theorem twoNamedChildren {st : St} {rs : RequestRoots st}
+    {b start mid z : St} {n l budget : Nat} {c : Cx} {raw result Φ Γ τ}
+    {sp s₁ s₂ p₁ p₂ a₁ a₂ e₁ e₂ b₁ b₂ : Span}
+    {x y : _root_.Surface.Ident} {body : SBlock}
+    (here : BodyExpr.ExprReached rs (checkDepth-5+2) b (.mk (.quant .all
+      [boolBinder x p₁ a₁ e₁ s₁ b₁,boolBinder y p₂ a₂ e₂ s₂ b₂] body) sp)
+      (some .bool) raw mid result z n Φ Γ c τ)
+    (enter : Check.enter.run b = .ok ((),start))
+    (scan : BooleanScan c (budget+2) l
+      [boolBinder x p₁ a₁ e₁ s₁ b₁,boolBinder y p₂ a₂ e₂ s₂ b₂] body) :
+    BinderChildren rs (checkDepth-5) start
+      [boolBinder x p₁ a₁ e₁ s₁ b₁,boolBinder y p₂ a₂ e₂ s₂ b₂] budget Γ c Φ := by
+  apply scannedChildren here.finalState scan
+  apply namedLiteralChildren true here (by unfold PendingWrite; decide) enter
+  intro p dom loc mem
+  simp only [List.mem_cons,List.not_mem_nil,or_false,boolBinder] at mem
+  rcases mem with eq | eq <;> cases eq
+  all_goals
+    refine ⟨_,_,_,_,_,rfl,rfl,.set trivial ?_⟩
+    simp only [List.mem_singleton,forall_eq]
+    exact .atom .boolean trivial
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -342,6 +369,7 @@ private theorem listedAtPrefix {st : St} {rs : RequestRoots st}
     ``returnOccurrence, ``returnDestinationAt, ``returnPlainAt, ``statementReads, ``choiceReturnReads,
     ``expectedSingleDomain, ``expectedNamedDomain, ``guardedChoiceDomain,
     ``binderRecording, ``historyAtPrefix, ``listedAtPrefix,
+    ``literalBinderInputs, ``namedLiteralChildren, ``twoNamedChildren,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

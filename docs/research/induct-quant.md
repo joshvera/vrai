@@ -1,5 +1,19 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 192, supply named literal children to the parent induction
+
+`literalBinderInputs` obtains `PatternHistory` and `DomainIH`
+at the same checked prefix. For a tuple it still asks for target
+separation and freshness of the binder temporary at that prefix.
+
+`namedLiteralChildren` proves `QuantChildren` for all and exists
+with named binders over literal sets at Boolean statement sites.
+The caller only classifies the binders by syntax. `twoNamedChildren`
+passes two Boolean-set binders through `scannedChildren` to obtain
+the parent induction's `BinderChildren` input, including the second
+binder after the first scope change. The integration audit verified
+85 reports.
+
 ## Checkpoint 191, recover pattern history at a checked binder prefix
 
 `binderRecording` uses the expression lane's `VisitPath.anchored`
