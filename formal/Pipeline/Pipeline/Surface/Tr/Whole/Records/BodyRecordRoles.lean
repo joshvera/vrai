@@ -235,4 +235,19 @@ theorem orRoleInterval {ps : List Pattern} {bound}
   intro q mem a m result gap
   exact items q (.tail _ mem) (.seq first gap)
 
+/-- Once the specialized entry is occupied, a repeated short name
+cannot displace it, even if the recheck uses an ordinary key. -/
+theorem occupiedShortInterval {path : _root_.Surface.Path}
+    (hit : (some c.key,c.unit,sp.lo,sp.hi) ∈ b.patternRoles)
+    (gap : Interval c sp b a)
+    (short : path.segments.length ≤ 1)
+    (run : (Check.patternAt (d+2) (.mk (.path path) pos) t none).run a = .ok (pat,m)) :
+    Interval c sp a m := by
+  apply shortInterval short run
+  apply BodyStmt.Guard.Observed.Safe.specialized
+  rw [Std.HashMap.mem_iff_isSome_getElem?,← Std.HashMap.get?_eq_getElem?] at hit ⊢
+  change (BodyStmt.Guard.Observed.specific c sp a).isSome = true
+  rw [BodyStmt.Guard.Observed.specificSurvives gap]
+  exact hit
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

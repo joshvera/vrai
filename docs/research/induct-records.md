@@ -3599,6 +3599,13 @@ replay, supplying the accumulated interval to every child. The
 control checks two short paths at distinct spans against a separate
 watched role without assuming a state for the second alternative.
 
+## Checkpoint 369
+
+`occupiedShortInterval` transports an existing specialized entry
+along the committed prefix. A repeated same-span pair of alternatives
+cannot displace that entry. This argument uses specialized occupancy
+only. An ordinary hit alone cannot rule out a later specialized write.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
