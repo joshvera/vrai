@@ -763,7 +763,7 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
     Scanned depth (scanCx c) (n+1) (.value e) → c.wantAtRec c.unit e.sp = some dst →
     Enclosing e.k → (¬ ∃ p args gs base, e.k = .struct p args gs base) →
     (¬ ∃ xs, e.k = .tuple xs) → (¬ ∃ x j pos, e.k = .component x j pos) →
-    (¬ ∃ x field, e.k = .field x field) →
+    (¬ ∃ x field, e.k = .field x field) → (¬ ∃ x xs, e.k = .match_ x xs) →
     SmallerValues rs Φ Γ c d →
     ∃ a, tr n Φ Γ {c with met := some (c.unit,e.sp.lo,e.sp.hi)} e = .ok ⟨τ,a⟩
   meet : ∀ {Γ c d b e w r m v z f τ depth n},
@@ -775,11 +775,44 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
     Visit rs (d+1) b e w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value e) → c.wantAtRec c.unit e.sp = none →
     OtherValue b c e.k → SmallerValues rs Φ Γ c d → BodyExpr.Ready n Φ Γ c e τ
-  arms : ∀ {Γ c d b e xs s w r m v z f τ depth n},
-    Visit rs (d+1) b (.mk (.match_ e xs) s) w r m v z f Γ c τ → n ≤ f →
-    Scanned depth (scanCx c) n (.value (.mk (.match_ e xs) s)) → c.wantAtRec c.unit s = none →
+  arms : ∀ {Γ caller c d b e xs s w raw mid result after f τ depth n mark fee},
+    Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after f Γ caller τ →
+    ValueEntry caller s mark fee → c = {caller with met := mark} → n+fee ≤ f →
+    Scanned depth (scanCx caller) (n+fee) (.value (.mk (.match_ e xs) s)) →
     ValuePayloadChildren Φ Γ c st b d e xs w τ depth n (PendingArm Φ τ) ∧
-    OrderedValueChildren Φ Γ c st b d e xs w τ depth n (PendingArm Φ τ)
+    ∀ {v u σ}, (Check.exprAt d e none).run b = .ok (v,u) →
+      Front.lay c.st Front.layDepth v.ty = some σ →
+      ∀ {a : BodyLimits.ScanCx}, a.toCx = scanCx c → ∀ {k p body pos rest r orig start m hint},
+      QueueAt c.deeper v.ty (fun _ => varAt (Φ := Φ) (c.temp "ms") σ)
+        (n-1) xs (k+1) (.mk p body pos :: rest) →
+      k < n-1 → (∀ ps z, p ≠ _root_.Surface.Pattern.mk (.or ps) z) →
+      BodyLimits.Failure.expected (depth-1) a k body = .ok () →
+      _root_.Surface.Arm.mk orig body pos ∈ xs → Route p k (n-1) orig →
+      BodyExpr.RowAt d xs v.ty raw.ty u w orig body start m hint →
+      BodyLimits.pattern c false k v.ty p = .ok () →
+      matchPat .testing k c.deeper p v.ty σ (fun _ => varAt (c.temp "ms") σ) = .ok (r : PRes Φ) →
+      BodyStmt.Ready r.lets (Γ.extend (c.temp "ms") σ) → ReflectsLocals m r.cx →
+      PendingArm Φ τ (BodyStmt.letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx k body
+
+/-- The same arm induction applies after paying for a destination.
+Replay supplies the ordered body's checker row and reverse visibility. -/
+theorem ScanCases.matchTerm {caller : Cx} {mark fee xs} (laws : ScanCases rs Φ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ caller τ)
+    (entry : ValueEntry caller s mark fee) (context : c = {caller with met := mark})
+    (fits : n+fee ≤ fuel)
+    (scan : Scanned depth (scanCx caller) (n+fee) (.value (.mk (.match_ e xs) s)))
+    (go : SmallerValues rs Φ Γ c d) :
+    ∃ term, tr n Φ Γ c (.mk (.match_ e xs) s) = .ok ⟨τ,term⟩ := by
+  obtain ⟨payload,ordered⟩ := laws.arms here entry context fits scan
+  refine scannedValueMatch selected here entry context fits scan ?_ (closePayloadArms payload) ?_
+  · intro _ i r m v last τ eq sub child
+    exact (go (by omega) sub (by omega) child).1
+  intro v u σ expr layout a same k p body pos rest r path le single passed branch test hit ready
+  obtain ⟨orig,start,m,hint,mem,route,row,back⟩ :=
+    path.orderedRow selected here context (by omega) expr layout test hit
+  exact branch.atExpected passed (ordered expr layout same path le single passed mem route row
+    test hit ready back)
 
 /-- Supply the receiver side of the shared call interface locally.
 Only inlining on the very term returned by tr remains external. -/
@@ -898,7 +931,10 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
       · obtain ⟨x,f,rfl⟩ := field
         exact (Visit.storedProjection selected visit room test hit go).elim
           (laws.markedGetter selected visit room test hit go) id
-      exact laws.marked visit room test hit form record pair component field go
+      by_cases arms : ∃ x xs, kind = .match_ x xs
+      · obtain ⟨x,xs,rfl⟩ := arms
+        exact laws.matchTerm selected visit (.marked hit) rfl room test go
+      exact laws.marked visit room test hit form record pair component field arms go
     exact laws.meet visit room test plain form go
   cases kind <;> try exact laws.other visit room test plain trivial go
   case guardedMatch => exact False.elim (guard ⟨_,_,rfl⟩)
@@ -924,12 +960,8 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
     exact go (by omega) sub (by omega) child
   case tuple => exact False.elim (pair ⟨_,rfl⟩)
   case match_ =>
-    obtain ⟨payload,ordered⟩ := laws.arms visit room test plain
     apply BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
-    refine scannedValueMatch selected visit (.plain plain) rfl room test ?_
-      (closePayloadArms payload) (closeOrderedArms ordered)
-    intro _ i r m v last τ eq sub child
-    exact (go (by omega) sub (by omega) child).1
+    exact laws.matchTerm selected visit (.plain plain) rfl room test go
 
 /-- Start at a selected site, without a local scan or fuel equality
 from the caller. An annotated let can spend two units before tr. -/

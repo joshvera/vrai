@@ -3021,6 +3021,16 @@ checked row. `RowAt.orderedLocals` then transfers absence to the exact
 `matchPat` result, even for a later alternative. The control extracts
 the checked body and reverse visibility together after a skipped test.
 
+## Checkpoint 295
+
+`ScanCases.translate` excludes matches from the generic marked
+callback. `ScanCases.matchTerm` applies the smaller scrutinee hypothesis
+under the paid marker and hands each ordered branch its original
+checked row, route and reverse visibility at the returned pattern
+context. Nonliteral arm bodies and general payload induction remain
+open in `ScanCases.arms`. The control uses a conditional first head
+and a wildcard fallback.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

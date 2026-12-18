@@ -2722,6 +2722,23 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   obtain ⟨y,z,run,_⟩ := row.body
   exact ⟨m,hint,y,z,run,back⟩
 
+-- The same marked child hypothesis suffices before a conditional
+-- first test and a wildcard fallback with different source bodies.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e left right pos s w raw mid result after fuel Γ τ depth n dst} {c : Cx}
+    (laws : ScanCases rs Φ) (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e
+      [.mk (.mk (.bool true) pos) left pos,.mk (.mk .wild pos) right pos]) s)
+      w raw mid result after fuel Γ c τ)
+    (fits : n+1 ≤ fuel) (hit : c.wantAtRec c.unit s = some dst)
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1) (.value (.mk (.match_ e
+      [.mk (.mk (.bool true) pos) left pos,.mk (.mk .wild pos) right pos]) s)))
+    (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.match_ e
+      [.mk (.mk (.bool true) pos) left pos,.mk (.mk .wild pos) right pos]) s) τ :=
+  here.converted selected trivial hit (laws.matchTerm selected here (.marked hit) rfl fits scan go)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4381,6 +4398,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.tupleReady,
     ``QueueAt.route,
     ``QueueAt.orderedRow,
+    ``ScanCases.matchTerm,
     ``ScanCases.translate, ``ScanCases.atValue, ``ScanCases.atMatch,
     ``fieldRun, ``fieldValue, ``scannedField,
     ``fieldResolution,
