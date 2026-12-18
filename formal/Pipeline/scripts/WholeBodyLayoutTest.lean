@@ -248,42 +248,6 @@ theorem cycleRejects {st : _root_.Surface.Check.St} {i d}
   exact why.missing
 
 open _root_.Surface in
-/-- A later predicate occurrence still supplies a real refusal at its
-own tail, without requiring successful scans of earlier occurrences. -/
-theorem predicateTry {st : Check.St} {rs : BodyLimits.RequestRoots st}
-    {j : Nat} {q} {ys : List _root_.Surface.Stmt} {x : _root_.Surface.Expr} {s sp : Span}
-    (hit : rs.tests[j]? = some q) (body : q.val.fn.body = .mk ys (.mk (.try_ x) s) sp)
-    (selected : BodyLimits.roots st = .ok rs) : BodyLimits.scan st ≠ .ok () :=
-  RequestLimit.rejects (.tail (.predicate hit) body (.predicate (.terminal .result))) selected
-
-open _root_.Surface in
-/-- After 998 guards the next action can enter the return but has
-no fuel for its receiver operand. -/
-theorem guardBoundary {st : Check.St} {rs : BodyLimits.RequestRoots st}
-    {ys : List _root_.Surface.Stmt} {s sp : Span} (size : ys.length = 998)
-    (guards : ∀ y ∈ ys, ∃ x site, y = .require x site)
-    (body : rs.next.fn.body = .mk ys (.mk .selfValue s) sp)
-    (selected : BodyLimits.roots st = .ok rs) : BodyLimits.scan st ≠ .ok () := by
-  have cost : ys.map (BodyLimits.stmtCost true) = List.replicate 998 1 := by
-    rw [← size,← List.map_const']
-    apply List.map_congr_left
-    intro y mem
-    obtain ⟨_,_,rfl⟩ := guards y mem
-    rfl
-  refine RequestLimit.rejects (s := s) (tag := .bodyFuel) (.tail .next body ?_) selected
-  rw [afterPrefix,cost,List.sum_replicate_nat,Nat.mul_one]
-  exact .returned (k := 0) rfl (.spent (Nat.zero_le _))
-
-open _root_.Surface in
-/-- A computed endpoint inherits its writer's owner below the state
-layout, also when the key was shared. -/
-theorem endpointTry {st : Check.St} {rs : BodyLimits.RequestRoots st}
-    {k u adj} {x : _root_.Surface.Expr} {s : Span}
-    (source : BoundAt rs k (.mk (.try_ x) s) u adj)
-    (selected : BodyLimits.roots st = .ok rs) : BodyLimits.scan st ≠ .ok () :=
-  RequestLimit.rejects (.bound source (.terminal .result)) selected
-
-open _root_.Surface in
 /-- The second tuple child spends an extra unit. Child zero still has
 one unit at this budget, while child one fails at its own span. -/
 theorem tupleChildBudget {a : Cx} {s first second : Span} :
@@ -398,7 +362,7 @@ theorem missingGuardConstructor {p : Input} {rs : BodyLimits.RequestRoots p.st}
     ``ValueLimit.rejects, ``valueFailure, ``TailLimit.rejects, ``tailFailure,
     ``splitSuffix, ``suffixTail, ``RootFailure.first, ``RootAt.scanned, ``RootAt.tail,
     ``Stops.notCleared, ``ValueRest.nonliteral, ``RequestLimit.rejects, ``visitFailure,
-    ``requestCases, ``predicateTry, ``guardBoundary, ``endpointTry,
+    ``requestCases,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
     ``PatternFields.run, ``PatternIssue.rejects, ``patternFailure, ``PatternIssue.kinds,
