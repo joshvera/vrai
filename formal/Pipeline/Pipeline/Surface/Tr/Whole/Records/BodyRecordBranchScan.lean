@@ -14,6 +14,22 @@ variable {st b : St} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {d depth k : Nat}
   {e body : SExpr} {xs : Arms} {want : Option Check.Ty} {t : Check.Ty}
   {τ : Ty} {p : Pattern} {pos : Span} {a : ScanCx}
 
+/-- The selected value visit supplies the replay result even if a
+destination consumed a scan step or a flat probe skipped the leaf. -/
+theorem Visit.replayLeaf {raw result v : V} {mid after u : St} {fuel}
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) pos) want raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    {loc} (leaf : ArmLeaf xs (.mk p body loc)) :
+    ∃ j, j < checkDepth ∧ BodyLimits.replayPattern (ValueScan.scanCx c) (j+1) v.ty p = none := by
+  obtain ⟨depth,n,_,scan⟩ := here.path.scanned selected
+    (by simp only [immediate,_root_.Surface.Expr.k]; split <;> first | contradiction | rfl) rfl
+  obtain ⟨k,fee,mark,rfl,entry⟩ := scannedEntry scan
+  obtain ⟨j,m,rfl,rfl,_⟩ := entry.matchStart scan
+  obtain ⟨a,same,_,plan⟩ := entry.matchScan scan (valueScrutineeRead selected here expr)
+  rw [← same]
+  exact leaf.replayed plan
+
 /-- The original pattern produced the checker state for this child.
 Expansion retains the exact source index and checked expectation. -/
 structure ArmSource (st : St) (d : Nat) (b : St) (e : SExpr) (xs : Arms)

@@ -3422,6 +3422,13 @@ regardless of translation cost or declaration index. The control
 reaches a constructor in the second tuple slot under an arbitrary
 payload field. Struct shorthand remains covered by `replayNamed`.
 
+## Checkpoint 346
+
+`Visit.replayLeaf` reconstructs the enclosing scan and the scrutinee
+type from the selected value visit and its checker run. The caller
+supplies neither a successful arm plan nor a final constructor table.
+`scannedEntry` handles the destination charge here and in path matches.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

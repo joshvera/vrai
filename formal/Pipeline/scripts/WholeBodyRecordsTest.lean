@@ -3264,6 +3264,25 @@ example {c : Cx} {k i fee : Nat} {t u v : Check.Ty} {s inner loc : Span}
     .tuple pair (.tail _ (.head _))
   simpa only [hit] using replayPathRole child
 
+-- The ordered value queue needs no plan, budget equality, or type
+-- recording premise to recover the comparison for a path binder.
+example {st b mid after u : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {τ σ : TypedTLA.Ty} {Φ : TypedTLA.FnTyEnv} {input : Open Φ σ}
+    {d fuel n k : Nat} {raw result v : Check.V} {w : Option Check.Ty}
+    {p : _root_.Surface.Path} {s loc pos : Span} {e body : SExpr} {xs rest : Arms}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (queue : QueueAt c.deeper v.ty input n xs (k+1) (.mk (.mk (.path p) loc) body pos :: rest))
+    (miss : c.lookupCtor v.ty p = none) :
+    BodyLimits.roleAgrees c loc v.ty .binding = true := by
+  obtain ⟨_,_,pass⟩ := here.replayLeaf selected expr (queue.leaf _ (.head _))
+  have clear := replayPathRole pass
+  change BodyLimits.roleAgrees c loc v.ty (match c.lookupCtor v.ty p with
+    | some (i,_,_) => .ctor v.ty i
+    | none => .binding) = true at clear
+  simpa only [miss] using clear
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4891,6 +4910,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``replayNamed, ``replayPathRole,
     ``replayPositional,
     ``replayField,
+    ``scannedEntry, ``Visit.replayLeaf,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,
     ``ValueEntry.matchScan, ``stepMatchScan,

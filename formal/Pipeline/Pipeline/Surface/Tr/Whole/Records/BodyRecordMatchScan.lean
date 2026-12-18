@@ -64,6 +64,16 @@ theorem valueRoom (scan : BodyLimits.Scanned depth c k (.value e)) :
   | succ d =>
     exact ⟨Nat.succ_pos _,Nat.lt_of_le_of_lt (Nat.zero_le _) (BodyLimits.Failure.valueSite ok).2⟩
 
+/-- Recover both the caller mark and the remaining budget at a value scan. -/
+theorem scannedEntry {kind : ExprKind}
+    (scan : BodyLimits.Scanned depth (scanCx c) k (.value (.mk kind s))) :
+    ∃ n fee mark, k = n+fee ∧ ValueEntry c s mark fee := by
+  cases hit : c.wantAtRec c.unit s with
+  | none => exact ⟨k,0,_,rfl,.plain hit⟩
+  | some dst =>
+    obtain ⟨n,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom scan).2)
+    exact ⟨n,1,_,rfl,.marked hit⟩
+
 /-- The scrutinee pays an expression budget of its own, even when
 there are no arms. Its induction uses the original callable scan. -/
 theorem ValueEntry.matchStart {mark fee} (entry : ValueEntry c s mark fee)

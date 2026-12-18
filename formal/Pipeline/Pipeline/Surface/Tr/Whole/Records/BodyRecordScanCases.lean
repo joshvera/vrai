@@ -1511,12 +1511,7 @@ theorem Visit.pathMatch {p q xs}
     (all : ∀ {i : Nat} {pat body pos}, xs[i]? = some (.mk pat body pos) →
       ∃ y sp, body = .mk (.bool y) sp) :
     BodyExpr.Ready n Φ Γ c (.mk (.match_ (.mk (.path p) q) xs) s) τ := by
-  obtain ⟨k,fee,mark,rfl,entry⟩ : ∃ k fee mark, n = k+fee ∧ ValueEntry c s mark fee := by
-    cases hit : c.wantAtRec c.unit s with
-    | none => exact ⟨n,0,_,rfl,.plain hit⟩
-    | some dst =>
-      obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom scan).2)
-      exact ⟨k,1,_,rfl,.marked hit⟩
+  obtain ⟨k,fee,mark,rfl,entry⟩ := scannedEntry scan
   refine here.literalMatch selected entry fits scan all ?_
   intro _ i a m v u σ _ sub child
   exact (sub.pathReady selected child source).1
