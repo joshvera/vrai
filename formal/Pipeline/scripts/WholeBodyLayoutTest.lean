@@ -460,6 +460,38 @@ theorem missingGuardConstructor {p : Input} {rs : BodyLimits.RequestRoots p.st}
   cases Option.some.inj (hit.symm.trans read)
   exact known bad rfl
 
+open _root_.Surface NamedDispatch in
+/-- The second binder is followed by both a filter and a projection.
+Deleting its pattern slot contradicts the committed visit, without any
+assumption that the type-site scan succeeded. -/
+theorem missingFilteredPattern {seq : Bool} {first : _root_.Surface.Binder}
+    {pat : _root_.Surface.Pattern} {dom keep value : _root_.Surface.Expr}
+    {s loc : Span} {c : BodyLimits.ScanCx}
+    (seen : Framed c (.mk (BinderVisit.collect seq value
+      [first,.mk pat (.in_ dom) loc] (some keep)) s))
+    (miss : c.patTyRec c.unit pat.sp = none) : False := by
+  obtain ⟨_,read⟩ := (seen.collectionPatterns (.tail _ (.head _))).present
+  exact nomatch (read.symm.trans miss)
+
+open _root_.Surface NamedDispatch in
+/-- A single named key is not evaluated as an expression. Its binding
+still carries a pattern type after the value and scope exit. -/
+theorem missingMapPattern {c : BodyLimits.ScanCx} {p : _root_.Surface.Path}
+    {dom : _root_.Surface.Domain} {pos sp key s : Span} {value : _root_.Surface.Expr}
+    (seen : Framed c (.mk (.mapOf (.mk (.path p) key) value
+      [.mk (.mk (.path p) sp) dom pos]) s))
+    (miss : c.patTyRec c.unit sp = none) : False := by
+  obtain ⟨_,read⟩ := (seen.mapPatterns (.head _)).present
+  exact nomatch (read.symm.trans miss)
+
+open _root_.Surface NamedDispatch in
+theorem missingChoicePattern {c : BodyLimits.ScanCx} {s pos : Span}
+    {pat : _root_.Surface.Pattern} {dom : _root_.Surface.Domain} {body : _root_.Surface.AnyBody}
+    (slot : ActionSlot c (.mk (.any [.mk pat dom pos] body) s))
+    (miss : c.patTyRec c.unit pat.sp = none) : False := by
+  obtain ⟨_,read⟩ := (BinderPath.actionPatterns slot (.head _)).present
+  exact nomatch (read.symm.trans miss)
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -572,6 +604,16 @@ theorem missingGuardConstructor {p : Input} {rs : BodyLimits.RequestRoots p.st}
     ``NamedDispatch.Framed.noMethod, ``NamedDispatch.Framed.fieldGetter,
     ``NamedDispatch.Framed.noField, ``BodyHistory.Pass.registeredGetters,
     ``BodyHistory.Pass.During.getter, ``BodyHistory.Pass.During.derivedField,
+    ``BodyQuant.patternPresent, ``BodyQuant.patternLookup, ``BodyQuant.BinderScan.checked,
+    ``NamedDispatch.BinderPath.Path.loop, ``NamedDispatch.BinderPath.Path.valueWrite,
+    ``NamedDispatch.BinderPath.Loop.write, ``NamedDispatch.BinderPath.Loop.recorded,
+    ``NamedDispatch.BinderPath.Loop.sites, ``NamedDispatch.BinderPath.Noted.present,
+    ``NamedDispatch.BinderPath.choice, ``NamedDispatch.BinderPath.actionPatterns,
+    ``NamedDispatch.Framed.patternEntry, ``NamedDispatch.Framed.comprehensionPath,
+    ``NamedDispatch.Framed.quantifierPath, ``NamedDispatch.Framed.mapPatterns,
+    ``NamedDispatch.Framed.collectionPatterns, ``NamedDispatch.Framed.quantifierPatterns,
+    ``NamedDispatch.BinderPath.Recorded.resolve,
+    ``missingFilteredPattern, ``missingMapPattern, ``missingChoicePattern,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
