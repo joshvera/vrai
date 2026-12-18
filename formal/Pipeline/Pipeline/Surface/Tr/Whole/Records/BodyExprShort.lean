@@ -69,6 +69,57 @@ def ConstantDestination (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (s : Span)
     ∃ term, trDest k Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
       t τ x = .ok term
 
+/-- A path inside an assignment keeps the scanner's source context
+but translates with cleared bindings. A suppressed conversion can
+leave the translator more fuel than the scan allocated to the child. -/
+theorem constantAtVisit {j key mark locals self fuel} {q : BodyLimits.ScanCx}
+    (scan : BodyLimits.Failure.visit j q n (.value (.mk (.path p) s)) = .ok ())
+    (paid : n - BodyLimits.Failure.charge q s = k+2)
+    (hit : q.resAtRec q.unit p.span = some (.const key))
+    (read : RecordedLayout q s τ)
+    (child : ∀ {i item x t}, q.consts.contains key = false → q.st.consts.get? key = some item →
+      item.value = some x → q.tyAtRec q.unit s = some t →
+      Front.lay q.st Front.layDepth t = some τ →
+      BodyLimits.Failure.destination i (home q key item) k t x = .ok () →
+      ∃ term, trDest fuel Φ Γ (BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit)
+        t τ x = .ok term) :
+    ∃ term, trPath (fuel+1) Φ Γ {q.toCx with met := mark, locals, self} p.span s = .ok ⟨τ,term⟩ := by
+  cases j with
+  | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
+  | succ j =>
+    have found : BodyLimits.resolved q p.span = some (.const key) := hit
+    have free : q.consts.contains key = false :=
+      Bool.eq_false_iff.mpr fun h => (Issue.cycle found h).rejects .plain scan
+    cases defn : q.st.consts.get? key with
+    | none => exact ((Issue.absent found defn).rejects .plain scan).elim
+    | some item =>
+      cases body : item.value with
+      | none => exact ((Issue.unassigned found defn body).rejects .plain scan).elim
+      | some x =>
+        obtain ⟨t,slot,layout⟩ := Option.bind_eq_some_iff.mp read
+        have ty : BodyLimits.typed q s = some t := slot
+        have pass := (Edge.constant found defn body ty).passes .plain scan
+        change BodyLimits.Failure.destination j (home q key item)
+          (n - BodyLimits.Failure.charge q s - 1 - 1) t x = .ok () at pass
+        have budget : n - BodyLimits.Failure.charge q s - 1 - 1 = k := by rw [paid]; omega
+        rw [budget] at pass
+        obtain ⟨tm,dest⟩ := child free defn body slot layout pass
+        let a := {q.toCx with met := mark, locals, self}
+        have res : a.res p.span = .ok (.const key) := by
+          change q.toCx.res p.span = _
+          rw [Cx.res,hit]; rfl
+        have check : a.checkTy s = .ok t := by
+          change q.toCx.checkTy s = _
+          rw [Cx.checkTy,slot]; rfl
+        have final : a.tyAt s = .ok τ := collectionRead read
+        refine ⟨tm,?_⟩
+        rw [trPath,res]
+        unfold a at check final
+        unfold BodyStmt.Picks.constantCx at dest
+        simp only [Bind.bind,Except.bind,Pure.pure,Except.pure,defn,body,free,
+          Bool.false_eq_true,↓reduceIte,final,check,dest]
+        <;> rfl
+
 /-- Both marked and ordinary reads spend one step on the expression
 and one on the path after paying the outer conversion charge. -/
 theorem constantAtPath {j key mark}
@@ -79,42 +130,9 @@ theorem constantAtPath {j key mark}
     (child : ConstantDestination Φ Γ c s key τ k mark) :
     ∃ term, trPath (k+1) Φ Γ {c with met := mark} p.span s = .ok ⟨τ,term⟩ := by
   obtain ⟨q,eq,ok,_⟩ := BodyRecords.openScan scan
-  cases j with
-  | zero => contradiction
-  | succ j =>
-    have found : BodyLimits.resolved q p.span = some (.const key) := by rw [eq]; exact hit
-    have free : q.consts.contains key = false :=
-      Bool.eq_false_iff.mpr fun h => (Issue.cycle found h).rejects .plain ok
-    cases defn : q.st.consts.get? key with
-    | none => exact ((Issue.absent found defn).rejects .plain ok).elim
-    | some item =>
-      cases body : item.value with
-      | none => exact ((Issue.unassigned found defn body).rejects .plain ok).elim
-      | some x =>
-        obtain ⟨t,slot,layout⟩ := Option.bind_eq_some_iff.mp read
-        have ty : BodyLimits.typed q s = some t := by rw [eq]; exact slot
-        have pass := (Edge.constant found defn body ty).passes .plain ok
-        change BodyLimits.Failure.destination j (home q key item)
-          (n - BodyLimits.Failure.charge q s - 1 - 1) t x = .ok () at pass
-        have budget : n - BodyLimits.Failure.charge q s - 1 - 1 = k := by rw [eq,paid]; omega
-        rw [budget] at pass
-        rw [eq] at free defn
-        obtain ⟨tm,dest⟩ := child eq free defn body slot layout pass
-        let a := {c with met := mark}
-        have res : a.res p.span = .ok (.const key) := by
-          change c.res p.span = _
-          rw [Cx.res,hit]; rfl
-        have check : a.checkTy s = .ok t := by
-          change c.checkTy s = _
-          rw [Cx.checkTy,slot]; rfl
-        have final : a.tyAt s = .ok τ := collectionRead read
-        refine ⟨tm,?_⟩
-        rw [trPath,res]
-        unfold a at check final
-        unfold BodyStmt.Picks.constantCx at dest
-        simp only [Bind.bind,Except.bind,Pure.pure,Except.pure,defn,body,free,
-          Bool.false_eq_true,↓reduceIte,final,check,dest]
-        <;> rfl
+  subst c
+  exact constantAtVisit (mark := mark) (locals := q.locals) (self := q.self)
+    ok paid hit read (fun free defn body slot layout pass => child rfl free defn body slot layout pass)
 
 /-- Only the suffix following the shorthand and the optional spread
 or constructor tag must preserve its owner. -/

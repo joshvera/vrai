@@ -775,6 +775,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``expressionsOfCore,
     ``predicateMatchOfCore,
     ``ScanTrace.pathValue,
+    ``constantAtVisit,
     ``constantAtPath,
     ``BodyUse.committedAddress,
     ``ConstantCache.lookup,

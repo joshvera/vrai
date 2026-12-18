@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 377
+# F0019 expression induction, #440 checkpoint 378
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 378, Path translation in the assignment context
+
+`constantAtVisit` keeps the actual scan source and allows the
+translator to clear locals and the receiver on entry. It takes a
+separate destination budget for the recursive translation.
+`constantAtPath` is its equal-budget specialization for body visits.
+The audit checks 1224 reports and 13 obligations remain.
 
 ### Checkpoint 377, Direct alias lookup
 
