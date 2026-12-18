@@ -416,6 +416,20 @@ example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : C
     c.resAtRec c.unit pos = some (.local_ "self") :=
   here.shortLocal (x := ⟨"self",pos⟩) selected scan (.record start decl finish) rows (.head _) seen
 
+-- A shorthand after an arbitrary prefix uses the registry available
+-- before the row. It has a path run and no expression visit of its own.
+example {a u v : Check.St} {fs gs d t raw} {x : Ident}
+    (registered : BodyStmt.Guard.Registry a)
+    (earlier : RowChecks (d+1) fs a gs u)
+    (path : (Check.pathExprAt (d+1) ⟨[x],x.span⟩ (some t)).run u = .ok (raw,v))
+    (absent : (u.body.scopes.findSome? fun sc => sc.lookup x.text) = none) :
+    OtherRun d u ⟨[x],x.span⟩ raw v ∨ NullaryRun u v x.span raw.ty := by
+  apply (pathAlternatives (registryLater registered earlier.tables) path).resolve_left
+  rintro ⟨y,_,_,seg,seen⟩
+  cases List.cons.inj seg |>.1
+  rw [absent] at seen
+  contradiction
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2152,6 +2166,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.namedOwner,
     ``Visit.namedLayout,
     ``Visit.registry, ``Visit.resolvedIndex,
+    ``registryIndex, ``registryLater, ``pathAlternatives,
     ``Visit.constantWrite, ``scannedPath,
     ``resultAt, ``ValuePath.index,
     ``suffixTables, ``Visit.tables,

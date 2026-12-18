@@ -1776,6 +1776,15 @@ position, including `self`. The control reads `self` before later
 overrides and an arbitrary checked spread. This establishes the
 resolution used by the receiver branch, leaving its term to prove.
 
+## Checkpoint 117
+
+The ordinary path proof now consumes the successful `pathExprAt`
+run and the constructor registry. This lets a shorthand use exactly
+the same alternatives without an enclosing path expression.
+`registryLater` transfers each registered index across the checked
+prefix. The control starts after an arbitrary prefix and excludes
+the local alternative with the lookup at that position.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

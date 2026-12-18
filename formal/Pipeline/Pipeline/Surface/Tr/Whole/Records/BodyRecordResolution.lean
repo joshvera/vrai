@@ -107,15 +107,20 @@ private theorem resolveRow (registered : Registry b)
           · contradiction
         · cases hit
 
+theorem registryIndex {j : Nat} {a : St} (registered : Registry b)
+    (hit : (Check.resolveCtorAt j p w).run b = .ok (some (t,i),a)) :
+    ∃ cs k, variants a t = some cs ∧ cs[i]? = some k := by
+  cases j with
+  | zero => rw [Check.resolveCtorAt.eq_def] at hit; contradiction
+  | succ j => exact resolveRow registered hit
+
 /-- Resolution can fill an alias cache or specialize a type. Read the
 row from the state returned by resolution, before the field check. -/
 theorem Visit.resolvedIndex {j : Nat} {a : St}
     (here : Visit rs d b e w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs)
     (hit : (Check.resolveCtorAt j p w).run b = .ok (some (t,i),a)) :
-    ∃ cs k, variants a t = some cs ∧ cs[i]? = some k := by
-  cases j with
-  | zero => rw [Check.resolveCtorAt.eq_def] at hit; contradiction
-  | succ j => exact resolveRow (here.registry selected) hit
+    ∃ cs k, variants a t = some cs ∧ cs[i]? = some k :=
+  registryIndex (here.registry selected) hit
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

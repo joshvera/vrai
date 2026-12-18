@@ -19,7 +19,7 @@ variable {st b mid after : St} {rs : BodyLimits.RequestRoots st} {Γ : TyEnv}
   {depth d n fuel : Nat} {p : _root_.Surface.Path} {s : Span}
   {args : List TypeExpr} {member : Option Ident}
 
-private def NullaryRun (b mid : St) (pos : Span) (t : Check.Ty) : Prop :=
+def NullaryRun (b mid : St) (pos : Span) (t : Check.Ty) : Prop :=
   ∃ a cs i name, Progress true b a ∧ variants a t = some cs ∧
     cs[i]? = some (⟨name,[]⟩ : Check.Ctor) ∧
     (Check.noteRes pos (.ctor t i)).run a = .ok ((),mid)
@@ -72,6 +72,14 @@ private theorem laterVariants {a z : St} {t : Check.Ty} {cs : List Check.Ctor}
       exact decl
     rw [getElem!_neg a.types id h] at decl
     contradiction
+
+/-- Earlier field expressions may allocate types. The registered
+constructors still point to the same declarations and indices. -/
+theorem registryLater {a : St} (registered : BodyStmt.Guard.Registry b)
+    (later : Tables b a) : BodyStmt.Guard.Registry a := by
+  intro key id i hit
+  obtain ⟨cs,k,decl,slot⟩ := registered key id i (by rwa [later.globals] at hit)
+  exact ⟨cs,k,laterVariants later decl,slot⟩
 
 private theorem nullarySlot {t : Check.Ty} {cs : List Check.Ctor} {i : Nat} {name : String}
     (clear : c.st.opaqueTys = []) (decl : variants c.st t = some cs)
@@ -127,19 +135,15 @@ theorem scannedGeneric
 
 /-- Nonlocal reads left for the constant and atom cases. Both record
 a name in the input state. Only a constant checks a definition next. -/
-private def OtherRun (d : Nat) (b : St) (p : _root_.Surface.Path) (raw : V) (mid : St) : Prop :=
+def OtherRun (d : Nat) (b : St) (p : _root_.Surface.Path) (raw : V) (mid : St) : Prop :=
   (∃ key u pos, (Check.noteRes p.span (.const key)).run b = .ok ((),u) ∧
     (Check.constTyAt d key pos).run u = .ok (raw.ty,mid)) ∨
   (∃ id i, raw.ty = .def_ id ∧ (Check.noteRes p.span (.atom id i)).run b = .ok ((),mid))
 
 set_option maxHeartbeats 2500000 in
-private theorem ordinaryRun
-    (selected : BodyLimits.roots st = .ok rs)
-    (here : Visit rs (d+2) b (.mk (.path p) s) w raw mid result after fuel Γ c τ) :
+theorem pathAlternatives (registered : BodyStmt.Guard.Registry b)
+    (h : (Check.pathExprAt (d+1) p w).run b = .ok (raw,mid)) :
     LocalPath b p ∨ OtherRun d b p raw mid ∨ NullaryRun b mid p.span raw.ty := by
-  have h := here.body
-  rw [Check.exprBodyAt.eq_def] at h
-  dsimp only [Expr.k] at h
   rw [Check.pathExprAt.eq_def] at h
   dsimp only at h
   split at h
@@ -181,7 +185,7 @@ private theorem ordinaryRun
         clear h
         split at tail
         · rename_i vt i
-          obtain ⟨cs,k,decl,slot⟩ := here.resolvedIndex selected lookup
+          obtain ⟨cs,k,decl,slot⟩ := registryIndex registered lookup
           rw [StateT.run_bind,variantRun,BodyHistory.okBind,decl] at tail
           split at tail <;> try contradiction
           rename_i empty
@@ -222,7 +226,10 @@ theorem scannedPath
     rw [Check.pathExprAt] at run
     contradiction
   | succ d =>
-    rcases ordinaryRun selected here with seen | reads | ctor
+    have run := here.body
+    rw [Check.exprBodyAt.eq_def] at run
+    dsimp only [Expr.k] at run
+    rcases pathAlternatives (here.registry selected) run with seen | reads | ctor
     · exact False.elim (localHit seen)
     · apply other localHit
       rcases reads with ⟨key,u,pos,note,checked⟩ | ⟨id,i,_,note⟩
