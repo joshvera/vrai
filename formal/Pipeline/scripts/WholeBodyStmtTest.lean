@@ -1117,6 +1117,25 @@ theorem changedGlobal : ¬ BodyHistory.Pass.Tables noGlobal leafState := by
   rw [same.globals] at h
   simp [noGlobal,Std.HashMap.get?_eq_getElem?] at h
 
+#eval show IO Unit from do
+  let ty := Check.Ty.def_ 1
+  let p := Pattern.mk (.path joinedA) joinedA.span
+  let replay := fun st => BodyLimits.replayPattern (ctx st) 9 ty p
+  for mono in [false,true] do
+    let .ok (.bind,bound) := (Check.patternAt 9 p ty none).run { noGlobal with inMono := mono }
+      | throw <| IO.userError "missing global did not bind the source path"
+    let .ok (.ctor 0 [],found) := (Check.patternAt 9 p ty none).run { leafState with inMono := mono }
+      | throw <| IO.userError "declared global did not select the first constructor"
+    unless (replay bound).isNone && (replay found).isNone do
+      throw <| IO.userError "unchanged path role failed replay"
+    unless replay { bound with ctors := leafState.ctors } == some joinedA.span &&
+        replay { found with ctors := noGlobal.ctors } == some joinedA.span do
+      throw <| IO.userError "binding and constructor traded roles without a replay failure"
+    let moved := { found with ctors := found.ctors.insert "leaf::A" [(1,1)] }
+    unless replay moved == some joinedA.span do
+      throw <| IO.userError "replay missed a changed constructor index"
+  IO.println "Checked recorded path roles under changed global constructors in both recording modes"
+
 theorem effectAlone :
     BodyHistory.Pass.Effect true noGlobal leafState ∧
     (Check.patternAt 10 (someGuard joinedA) (.option (.def_ 1)) none).run noGlobal =
@@ -2203,6 +2222,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Guard.lookupIndex, ``Guard.payloads, ``Guard.tableOfLookup, ``Guard.variantRun,
     ``Guard.ctorInfo, ``Guard.preferred, ``Guard.replayVariants, ``Guard.lookupAgreement,
     ``Guard.tableOfResolution, ``Guard.preferredTable,
+    ``Guard.Observed.roleAt, ``Guard.Observed.path, ``Guard.Observed.binding, ``Guard.Observed.constructor,
     ``Guard.bareHit, ``Guard.bareMiss, ``Guard.ShortTables.transfer, ``Guard.probeThen,
     ``Guard.ShortTables.lookups, ``laterAllocation,
     ``Guard.scopeEq, ``Guard.foundIndex, ``Guard.Prefix.resolve, ``Guard.Prefix.table,

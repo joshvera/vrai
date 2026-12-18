@@ -696,6 +696,14 @@ constructor tables across declarations. The control changes a later
 binding to a constructor in the recording and checks for
 `patternReplay` at that span in both recording modes.
 
+`Guard.Observed.path` identifies the selected role at a replayed path.
+A recorded binding gives a constructor miss. A recorded constructor
+gives the same index and the translator's payload table at that index.
+These implications use the recorded role as a premise. Connecting that
+read to the original write still requires recording survival. The tests
+check `leaf::A` with and without a global key, then add or remove the key
+or change its index. Each changed decision fails replay at the path span.
+
 The positional and named field proofs keep the actual checker runs
 and their successive role observations. The lexical `FieldWrites`
 derivation uses the final role table at both ends, so its end state

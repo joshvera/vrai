@@ -253,4 +253,57 @@ theorem preferredTable {x : Ident} {sp : Span} {k : Check.Ctor}
   tableOfResolution clear unit decl
     (preferred ((replayVariants a t).trans decl) first (checkDepth-1)) slot
 
+namespace Observed
+
+variable {s : Span} {role : Check.PatternRole} {d : Nat}
+
+private theorem tyBEq (x y : Check.Ty) : Check.instBEqTy.beq x y = true ↔ x = y :=
+  Check.Ty.beq_iff_eq x y
+
+local instance : LawfulBEq Check.PatternRole where
+  rfl := by intro x; cases x <;> simp [BEq.beq,Check.instBEqPatternRole.beq,tyBEq] <;> grind
+  eq_of_beq := by
+    intro x y
+    cases x <;> cases y <;> simp [BEq.beq,Check.instBEqPatternRole.beq,tyBEq] <;> grind
+
+/-- The scanner selects a specialized observation before falling
+back to the ordinary one, independently of the other recordings. -/
+def read (a : Cx) (s : Span) :=
+  (a.st.patternRoles.get? (some a.key,a.unit,s.lo,s.hi)).orElse fun _ =>
+    a.st.patternRoles.get? (none,a.unit,s.lo,s.hi)
+
+theorem roleAt (ok : BodyLimits.roleAgrees a s t role = true) :
+    read a s = some (t,role) := eq_of_beq ok
+
+theorem path (ok : BodyLimits.replayPattern a (d+1) t (.mk (.path p) s) = none) :
+    read a s = some (t,match a.lookupCtor t p with
+      | some (i,_,_) => .ctor t i
+      | none => .binding) := by
+  rw [BodyLimits.replayPattern] at ok
+  apply roleAt
+  dsimp only at ok
+  split at ok <;> rename_i h <;> rw [h] <;> split at ok <;> first | assumption | contradiction
+
+theorem binding (ok : BodyLimits.replayPattern a (d+1) t (.mk (.path p) s) = none)
+    (seen : read a s = some (t,.binding)) :
+    a.lookupCtor t p = none ∧ ctorOf a t p = .ok none := by
+  have same := (path ok).symm.trans seen
+  cases hit : a.lookupCtor t p with
+  | none => exact ⟨rfl,by rw [ctorOf,hit]; rfl⟩
+  | some row => simp [hit] at same
+
+theorem constructor (ok : BodyLimits.replayPattern a (d+1) t (.mk (.path p) s) = none)
+    (seen : read a s = some (t,.ctor t i)) (clear : a.st.opaqueTys = []) :
+    ∃ name fs, a.lookupCtor t p = some (i,name,fs) ∧ Table a t p i fs := by
+  have same := (path ok).symm.trans seen
+  cases hit : a.lookupCtor t p with
+  | none => simp [hit] at same
+  | some row =>
+    obtain ⟨j,name,fs⟩ := row
+    simp [hit] at same
+    subst j
+    exact ⟨name,fs,rfl,tableOfLookup clear hit⟩
+
+end Observed
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard
