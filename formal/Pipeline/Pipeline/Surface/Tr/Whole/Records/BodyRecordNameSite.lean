@@ -100,4 +100,45 @@ theorem NameHead.suffix (site : NameHead d a stmt k.key.span)
       cases check
       exact ih saved rest more
 
+private theorem resolutionRoom (selected : BodyLimits.roots st = .ok rs) (pos : At w i q) :
+    ByRole.Room sp (bodySites q.item) 1 .resolution := by
+  obtain ⟨v,idx,hit⟩ := Option.bind_eq_some_iff.mp pos.position
+  obtain ⟨p⟩ := phases w
+  have row := lines p (Pass.unique (BodyLimits.roots_distinctDeclarations selected))
+    (List.mem_of_getElem? idx)
+  rw [(row.block _ hit).2.1]
+  obtain ⟨item,mem,src⟩ := List.mem_flatMap.mp row.source
+  have file := ByRole.fileRoom (role := .resolution)
+    (BodyLimits.roots_spanInjective selected) row.unit sp
+  exact ByRole.itemRoom (file.each (fun _ => ByRole.growsItem) item mem) _ src
+
+variable {Γ : TypedTLA.TyEnv} {c : Cx}
+
+/-- The statement path fixes the scope, job, unit and checker depth.
+Selection supplies the occurrence bound for the actual declaration. -/
+theorem NameHead.absent (site : NameHead d b stmt sp)
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : BodyStmt.StmtPath rs tail true d b (stmt :: ss) n Γ c) :
+    c.resAtRec c.unit sp = none := by
+  obtain ⟨depth,state,_,_,q,_,prior,_,pos,key,unit,act,body,enter,pre⟩ :=
+    actionPrefix hc selected path
+  subst d
+  have cost : ByRole.Cost sp (bodySites q.item) 1 .resolution := by
+    rw [bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,blockSites]
+    exact site.costSuffix
+  have keep : KeepsName q sp := by
+    intro k address z run h
+    have same : k.key.span = sp := by rcases address with eq|eq <;> rw [eq] <;> rfl
+    have room := resolutionRoom (sp := sp) selected pos
+    rw [bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,blockSites] at room
+    obtain ⟨_,_,loop,leave⟩ := ordinarySuffixRun (BodyStmt.plainAt pos)
+      (ordinaryRoot (.inl act)) body enter run
+    rw [act] at loop
+    rw [← same] at site room
+    exact (Slots.Safe.leave (site.suffix pre (Slots.Safe.enter h enter).1 room loop) leave).1
+  obtain ⟨specialized,ordinary⟩ := recordedAbsent selected pos cost keep
+  rw [Cx.resAtRec,state,← key,← unit,specialized]
+  exact ordinary
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

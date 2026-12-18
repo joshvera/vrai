@@ -2425,6 +2425,10 @@ In BodyRecordNameSite, recordedAbsent follows the job at the recorded block inde
 
 NameHead tracks one charged resolution in an action statement. The actual prefix determines the selected checker input by determinism. The charge excludes competing writes in both the prefix and the remaining statements and tail. The control puts the site after another statement.
 
+## Checkpoint 208
+
+NameHead.absent recovers the enclosing declaration and occurrence bound from the selected history. It transports the statement proof across block entry and exit, then applies recordedAbsent to the translator's lookup. The direct call control excludes action dispatch at the path span.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

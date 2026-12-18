@@ -1589,6 +1589,15 @@ example {d n : Nat} {b a z : Check.St} {first stmt : SStmt} {ss : List SStmt}
     State k z :=
   site.suffix (prior := [first]) (ss := ss) (.next prior .here) h room trace
 
+-- The callee expression and the whole call may have distinct spans.
+example {g model st} {rs : BodyLimits.RequestRoots st} {d b tail stmt ss n Γ c}
+    {p : _root_.Surface.Path} {loc args s}
+    (hc : Check.checkModel g model true = .ok st) (roots : BodyLimits.roots st = .ok rs)
+    (path : BodyStmt.StmtPath rs tail true d b (stmt :: ss) n Γ c)
+    (site : NameHead d b stmt p.span) :
+    calledAction c (.mk (.call (.mk (.path p) loc) args) s) = none := by
+  simp only [calledAction,site.absent hc roots path]
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3393,6 +3402,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``modelExit, ``ordinaryAbsent,
     ``recordedAbsent,
     ``NameHead.costSuffix, ``NameHead.suffix,
+    ``NameHead.absent,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
