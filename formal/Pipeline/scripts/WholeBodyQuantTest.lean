@@ -621,6 +621,39 @@ theorem guardDomainValue {st b mid z m start u : Check.St} {rs : BodyLimits.Requ
   obtain ⟨σ,left,right⟩ := order.layouts here.recording (keep (.here order.right)) (.inl scan)
   exact ⟨σ,left,tree.ready order.right (order.rightRecord here.recording) right keep scan⟩
 
+/-- For a plain set tree the statement case has just the probe
+translation left, in either the ordinary or fixed-width branch. -/
+theorem setGuardReady {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d j n : Nat} {sp pos : Span} {l : SExpr} {xs : List SExpr} {raw v : Check.V}
+    {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.binary .in_ l (.mk (.set xs) pos)) sp)
+      (some .bool) raw mid v z (n+2) Φ Γ c .bool)
+    (depth : d+4 = checkDepth-2 ∨ d+4 = checkDepth-1)
+    (plain : c.wantAtRec c.unit sp = none)
+    (tree : LiteralTree (fun s => c.wantAtRec c.unit s = none) (.mk (.set xs) pos))
+    (scan : BodyLimits.Scanned (j+1) c (n+2)
+      (.value (.mk (.binary .in_ l (.mk (.set xs) pos)) sp)))
+    (probe : ∀ x m t start expected y u σ,
+      ProbeOrder d b l (.mk (.set xs) pos) mid x m t start expected y u →
+      Front.lay c.st Front.layDepth x.ty = some σ → BodyLimits.AtTypeScan j c n l →
+      ¬ BodyExpr.BVLiteral σ l → ∃ a, trAt n Φ Γ c σ l = .ok a) :
+    BodyExpr.Ready (n+2) Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) pos)) sp) .bool := by
+  have shallow : ¬ PendingWrite (d+4) := by unfold PendingWrite; omega
+  have complete : ¬ NeedsChildren c (d+4) (.mk (.set xs) pos) :=
+    fun h => h.elim shallow fun missing => missing tree
+  apply scannedMembership here plain scan
+  intro i eq _
+  cases Nat.succ.inj eq
+  apply probeChildrenAtVisit here
+  intro x m t start expected y u order
+  refine ⟨fun h => False.elim (shallow h),?_⟩
+  split
+  · exact ⟨fun h => False.elim (shallow h),probe _ _ _ _ _ _ _ _ order,
+      fun _ _ need => False.elim (complete need)⟩
+  · intro σ layout _
+    exact ⟨fun lhs => probeArgument lhs (probe _ _ _ _ _ _ _ σ order layout lhs),
+      fun need => False.elim (complete need)⟩
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -2052,6 +2085,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``LiteralTree.bitInputs, ``setGuardReady,
     ``mapAtTrace, ``setAtTrace, ``LiteralTree.ready, ``guardDomainValue,
     ``probeChildrenAtVisit, ``plainRangeGuard,
     ``ProbeOrder.writes, ``RangeVisit.writes, ``RangeVisit.endpoints, ``rangeGuardRecordings,

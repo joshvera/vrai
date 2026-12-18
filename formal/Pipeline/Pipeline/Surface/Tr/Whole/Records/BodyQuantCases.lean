@@ -555,6 +555,12 @@ theorem setChildrenAtVisit {l : Nat} {xs : List SExpr} {sp : Span}
     SetChildren st d l n Φ Γ c b mid xs w raw := by
   exact completeSet here.toTrace (fun shallow {_ _} => setInsideAtVisit here shallow) children
 
+/-- At statement depth an ordinary literal tree has no residual
+child obligation. Other syntax and recorded coercions still use
+the indexed child induction. -/
+def NeedsChildren (c : Cx) (depth : Nat) (e : SExpr) : Prop :=
+  PendingWrite depth ∨ ¬ LiteralTree (fun pos => c.wantAtRec c.unit pos = none) e
+
 private theorem completeBits {l : Nat} {Φ Γ τ v} {p : Prop}
     (keep : ¬ p → WritesInside c b z e)
     (children : BitInputs d l n Φ Γ c τ b w e v z p) :
@@ -569,10 +575,12 @@ private theorem completeBits {l : Nat} {Φ Γ τ v} {p : Prop}
       exact completeSet visit keep (children i raw mid depth visit)
 
 /-- At statement depth the selected check supplies the two operands
-and the nested element writes used by the bit-set shortcut. -/
+and the nested element writes used by the bit-set shortcut.
+A plain literal domain also needs no translation premise. -/
 theorem probeChildrenAtVisit {j k : Nat} {l r : SExpr} {sp : Span} {raw mid result Φ Γ τ}
     (here : ExprReached rs (d+2) b (.mk (.binary .in_ l r) sp) w raw mid result z n Φ Γ c τ)
-    (children : ProbeChildren d j k Φ Γ c b mid l r (PendingWrite (d+4))) :
+    (children : ProbeChildren d j k Φ Γ c b mid l r (PendingWrite (d+4))
+      (NeedsChildren c (d+4) r)) :
     ProbeChildren d j k Φ Γ c b mid l r := by
   unfold ProbeChildren at children ⊢
   split
@@ -590,9 +598,22 @@ theorem probeChildrenAtVisit {j k : Nat} {l r : SExpr} {sp : Span} {raw mid resu
     refine ⟨fun _ => Classical.byCases domain fun h => (saved h).2 (.here order.right),?_⟩
     split <;> rename_i bits <;> rw [bits] at terms
     · obtain ⟨probe,left,right⟩ := terms
-      exact ⟨fun _ => Classical.byCases probe fun h => (saved h).1,left,
-        fun layout other => completeBits (fun h => (saved h).2) (right layout other)⟩
-    · exact terms
+      refine ⟨fun _ => Classical.byCases probe fun h => (saved h).1,left,?_⟩
+      intro layout nonliteral _
+      by_cases need : NeedsChildren c (d+4) r
+      · exact completeBits (fun h => (saved h).2) (right layout nonliteral need)
+      obtain ⟨shallow,tree⟩ := not_or.mp need
+      exact (Classical.byContradiction tree).bitInputs order.right
+        (order.rightRecord here.recording) layout (saved shallow).2
+    · intro σ lhs rhs
+      obtain ⟨probe,domain⟩ := terms σ lhs rhs
+      refine ⟨probe,?_⟩
+      intro _ scan
+      by_cases need : NeedsChildren c (d+4) r
+      · exact domain need scan
+      obtain ⟨shallow,tree⟩ := not_or.mp need
+      exact (LiteralTree.ready (Classical.byContradiction tree) order.right
+        (order.rightRecord here.recording) rhs (saved shallow).2 scan).1
 
 private theorem collectionWrite {raw mid v n Φ Γ τ}
     (here : ExprReached rs d b e w raw mid v z n Φ Γ c τ)
@@ -619,12 +640,6 @@ theorem LiteralTree.collection {l : Nat} {raw mid result Φ Γ τ}
     | map => exact mapInsideAtVisit here shallow site
   obtain ⟨_,_,_,run⟩ := here.continuation
   exact tree.ready run here.recording (by rw [here.finalState]; exact here.layout) saved scan
-
-/-- At statement depth an ordinary literal tree has no residual
-child obligation. Other syntax and recorded coercions still use
-the indexed child induction. -/
-def NeedsChildren (c : Cx) (depth : Nat) (e : SExpr) : Prop :=
-  PendingWrite depth ∨ ¬ LiteralTree (fun pos => c.wantAtRec c.unit pos = none) e
 
 theorem collectionOfScan {l : Nat} {raw mid result Φ Γ τ}
     (here : ExprReached rs (d+1) b e w raw mid result z (n+1) Φ Γ c τ)
@@ -693,6 +708,7 @@ structure ValueInputs (rs : RequestRoots st) (c : Cx) : Prop extends BodyExpr.Ob
         ∃ j, Scanned (j+1) c (n+1) (.value e) ∧
           ∀ d, i = d+1 → ProbeRun d b a domain u →
             ProbeChildren d j (n-1) Φ Γ c b u a domain (PendingWrite (i+3))
+              (NeedsChildren c (i+3) domain)
     | .mk (.method recv m args) _ =>
         if m.text = "contains" ∨ m.text = "contains_key" then
           ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ ∀ d, i = d+1 →

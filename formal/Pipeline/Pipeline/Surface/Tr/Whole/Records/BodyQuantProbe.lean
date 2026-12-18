@@ -535,6 +535,29 @@ def BitInputs (d j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (τ : Ty)
       SetChildren cx.st i j (k-1) Φ Γ cx start z (a::xs) expected raw pending
   | _ => BodyLimits.AtTypeScan j cx k r → ∃ b, trAt k Φ Γ cx (.set τ) r = .ok b
 
+/-- A nonempty bit set needs its element translations at the
+scanner's list budget. Other domain shapes use the full argument. -/
+theorem LiteralTree.bitInputs {j : Nat}
+    (tree : LiteralTree (fun pos => cx.wantAtRec cx.unit pos = none) r)
+    (right : (Check.exprAt d r expected).run start = .ok (y,u))
+    (record : start.record = true)
+    (layout : Front.lay cx.st Front.layDepth y.ty = some (.set τ))
+    (keep : WritesInside cx start u r) :
+    BitInputs d j k Φ Γ cx τ start expected r y u := by
+  have regular : BodyLimits.AtTypeScan j cx k r → ∃ b, trAt k Φ Γ cx (.set τ) r = .ok b := by
+    intro scan
+    have op : LiteralOperand d j k cx start r expected y u (.set τ) :=
+      ⟨right,record,layout,scan⟩
+    exact op.argument (.inl rfl) (by intro lit; cases lit) (tree.input op rfl keep)
+  obtain ⟨kind,pos⟩ := r
+  cases kind <;> try exact regular
+  case set xs =>
+    cases xs with
+    | nil => exact regular
+    | cons a xs =>
+      intro i raw mid _ visit
+      exact tree.setInputs visit keep
+
 theorem checkedBitChildren {j : Nat}
     (active : start.record = true)
     (right : (Check.exprAt d r expected).run start = .ok (y,u))
@@ -673,7 +696,7 @@ theorem RangeVisit.noBits (visit : RangeVisit d before after l lo hi inc pos)
 parent supplies writes at statement depth. Nested checks retain
 their recording obligations, including those of bit-set elements. -/
 def ProbeChildren (d j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
-    (before after : St) (l r : SExpr) (pending : Prop := True) : Prop :=
+    (before after : St) (l r : SExpr) (pending : Prop := True) (needDomain : Prop := True) : Prop :=
   match r with
   | .mk (.range lo hi inc) pos =>
       ∀ visit : RangeVisit d before after l lo hi inc pos,
@@ -690,11 +713,12 @@ def ProbeChildren (d j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
           BodyLimits.AtTypeScan j cx k l → ¬ BodyExpr.BVLiteral (.bv s w) l →
           ∃ a, trAt k Φ Γ cx (.bv s w) l = .ok a) ∧
         (Front.lay cx.st Front.layDepth y.ty = some (.set (.bv s w)) →
-          Check.literalSet r ≠ true → BitInputs d j k Φ Γ cx (.bv s w) start expected r y u pending)
+          Check.literalSet r ≠ true → needDomain →
+          BitInputs d j k Φ Γ cx (.bv s w) start expected r y u pending)
     | none => ∀ σ, Front.lay cx.st Front.layDepth x.ty = some σ →
         Front.lay cx.st Front.layDepth y.ty = some (.set σ) →
         (BodyLimits.AtTypeScan j cx k l → ∃ a, trAt k Φ Γ cx σ l = .ok a) ∧
-        (BodyLimits.Scanned j cx k (.value r) → ∃ b, tr k Φ Γ cx r = .ok ⟨.set σ,b⟩)
+        (needDomain → BodyLimits.Scanned j cx k (.value r) → ∃ b, tr k Φ Γ cx r = .ok ⟨.set σ,b⟩)
 
 theorem probeChildren {j} (scan : ProbeScans j cx k l r)
     (record : before.record = true) (run : ProbeRun d before l r after)
@@ -726,7 +750,7 @@ theorem probeChildren {j} (scan : ProbeScans j cx k l r)
         refine ⟨probeArgument left (lhs lt left),bitSetTerm right ?_⟩
         by_cases literal : Check.literalSet r = true
         · exact literalChildren literal
-        · exact checkedBitChildren (order.rightRecord record) order.right rt right (rhs rt literal)
+        · exact checkedBitChildren (order.rightRecord record) order.right rt right (rhs rt literal trivial)
       | none =>
         rw [hit] at terms right
         change BodyLimits.Scanned j cx k (.value r) at right
@@ -736,7 +760,7 @@ theorem probeChildren {j} (scan : ProbeScans j cx k l r)
         unfold PlainProbe
         split
         · exact False.elim (ordinary _ _ _ _ rfl)
-        · exact ⟨σ,lhs left,rhs right⟩
+        · exact ⟨σ,lhs left,rhs trivial right⟩
 
 /-- Invert the binary dispatch and its fuel charges before selecting the
 operands of the actual probe order. -/

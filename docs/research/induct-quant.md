@@ -1,5 +1,21 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 57, literal membership domains
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+applies `NeedsChildren` to the domain in the membership induction.
+At statement depth an ordinary value scan now uses the protected
+domain trace directly. When a bit-set scan visits only elements,
+[BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)
+uses `LiteralTree.bitInputs` at the list budget. A nested membership,
+a nonliteral domain or a recorded coercion still requires child inputs.
+
+The [set guard proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+supplies only the probe translation at the layout and allowance of
+the actual visit. The audits cover 334 local results and four
+integration results. The probe itself still needs a translation
+when it is not a direct fixed-width argument.
+
 ## Checkpoint 56, value scans of nested literals
 
 [BodyQuantEntries](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantEntries.lean)
