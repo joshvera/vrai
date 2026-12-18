@@ -3110,6 +3110,13 @@ the scan at expected type and checks the projected budget. Supplying
 the suffix and ruling out specialization shadowing at arm exits are
 still open.
 
+## Checkpoint 307
+
+`Visit.armDuring` uses `RowAt.suffix` and `ArmSteps.interval`
+from expression induction. The successful body fixes the state
+before leaving scope. The reverse-field-order control connects
+that exit to the final tables.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

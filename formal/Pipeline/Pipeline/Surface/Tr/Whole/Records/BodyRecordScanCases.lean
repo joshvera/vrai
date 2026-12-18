@@ -940,6 +940,24 @@ theorem armPathScan {a : BodyLimits.ScanCx} {p : _root_.Surface.Path}
   cases eq
   exact child
 
+open BodyHistory.Pass in
+/-- Follow the checker's actual inference order from a body exit
+through the remaining arms, exhaustiveness and the enclosing visit. -/
+theorem Visit.armDuring {xs v u pat body a m hint y out}
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (row : BodyExpr.RowAt d xs v.ty raw.ty u w pat body a m hint)
+    (run : (Check.exprAt d body hint).run m = .ok (y,out)) :
+    During out c.st := by
+  obtain ⟨_,_,test,schedule⟩ := BodyExpr.matchRun here.body
+  rw [expr] at test
+  cases test
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,leave,later,finish⟩ := row.suffix schedule run
+  exact (BodyHistory.Pass.Safe.leave.progress (b := true) leave).during.trans
+    (later.interval.trans (((BodyHistory.Pass.Safe.exhaustive _ _ _).progress (b := true) finish).during.trans
+      (here.during selected)))
+
 /-- An unconverted receiver in an arm reads the installed frame.
 The expected scan pays for both the wrapper and receiver read. -/
 theorem ArmTrace.receiver {a : BodyLimits.ScanCx}
