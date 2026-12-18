@@ -11,6 +11,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyQuantCases
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingFrame
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantWant
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSupport
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSchedule
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -1094,6 +1095,27 @@ theorem keyedRegistration {st : Check.St} {rs : BodyLimits.RequestRoots st}
   selectedHeaders (k := quiet (wantAddress c sp (some c.key))) p selected rfl (by intro h; contradiction)
 
 end RegistrationFrame
+
+section ScheduledFrame
+open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- A queued visit can itself change the observed destination.
+Only the two intervals outside that visit must preserve the lookup. -/
+theorem queuedDestination {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {g : Graph} {m : String} {w : BodyHistory.History g m st} {v : BodyHistory.Visit}
+    {q : BodyHistory.Block} {sp : Span} {ready : Check.St → Prop}
+    (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ w.visits) (hit : blockAt v = some q)
+    (cost : Cost sp (bodySites q.item) 1)
+    (gaps : Gaps (wantPolicy ⟨home v.job,some q.key,sp,none,none⟩) ready p)
+    (jobs : Jobs (wantPolicy ⟨home v.job,some q.key,sp,none,none⟩) ready
+      ⟨home v.job,some q.key,sp,none,none⟩ w) (exitReady : ready v.after) :
+    let slot := wantSlot ⟨home v.job,some q.key,sp,none,none⟩
+    slot v.before = slot w.source ∧ slot p.drained = slot v.after := by
+  obtain ⟨⟨_,pre⟩,post⟩ := gaps.chosen jobs selected mem hit cost (.inr rfl) (fun _ => rfl)
+  exact ⟨wantFrame pre,wantFrame (post exitReady)⟩
+
+end ScheduledFrame
 
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
@@ -2621,6 +2643,10 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``BodyHistory.RecordingFrame.Carries.refl, ``BodyHistory.RecordingFrame.Carries.trans,
+    ``BodyHistory.RecordingFrame.Gaps.whole, ``BodyHistory.RecordingFrame.Gaps.outside,
+    ``BodyHistory.RecordingFrame.ordinarySchedule, ``BodyHistory.RecordingFrame.Gaps.around,
+    ``BodyHistory.RecordingFrame.Gaps.chosen, ``queuedDestination,
     ``BodyHistory.RecordingFrame.headers, ``BodyHistory.RecordingFrame.Headers.before,
     ``BodyHistory.RecordingFrame.Headers.read, ``BodyHistory.RecordingFrame.Headers.after,
     ``BodyHistory.RecordingFrame.registration, ``BodyHistory.RecordingFrame.ordinarySources,
