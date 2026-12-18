@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFlatScope
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleTuple
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleLookup
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtTagModel
 import Pipeline.Surface.Tr.Whole.Records.BodyArmSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyLetSlot
@@ -882,19 +882,6 @@ theorem ArmIntervals.descend {cx : Cx} {p leaf : _root_.Surface.Pattern} {level 
   · intro sp cost i lt
     exact walks sp (descentCharge descent cost) i (Nat.lt_of_lt_of_le lt (descentDepth descent))
 
-open Guard.Observed in
-/-- Ordered path tests may bind a name or select a constructor. The
-resolver result, including rollback, determines the end of the prefix. -/
-theorem ArmIntervals.path {cx : Cx} {path : _root_.Surface.Path} {pos : Span}
-    (outer : ArmIntervals cx (d+1) a m (.mk (.path path) pos)) :
-    (∀ result r, (Guard.bare d path t).run a = .ok (result,r) →
-      Interval cx pos (BodyEntry.recordingStart cx.st) r) ∧ Interval cx pos m cx.st := by
-  have cost : Charged pos (.mk (.path path) pos) := fun _ => Guard.Observed.patternCost _
-  obtain ⟨before,later⟩ := outer.outside pos cost
-  obtain ⟨_,active,walks⟩ := outer.active
-  have resolve := walks pos cost d (Nat.lt_succ_self _) path (some t)
-  exact ⟨fun _ _ run => .seq before (bareInterval resolve run active),later⟩
-
 /-- Only product and constructor payloads need child lookup proofs.
 All path decisions, including those in temporary alternatives, follow
 from the committed observations at this leaf. -/
@@ -1002,7 +989,7 @@ theorem PayloadLookups.positional {cx : Cx} {p : _root_.Surface.Pattern}
   obtain ⟨_,_,_,site⟩ := Guard.Observed.positionalVisit run
   rw [Guard.Lookups]
   intro k y cs b actual rows
-  exact window.positionalLookups run facts site good row (children descent site valid good) actual rows
+  exact window.positionalLookups run facts site good row (fun _ => children descent site valid good) actual rows
 
 /-- Success of the ordered scan supplies the variant table for a
 named constructor. A struct pattern never reaches this branch. -/
@@ -1029,7 +1016,7 @@ theorem PayloadLookups.named {cx : Cx} {p : _root_.Surface.Pattern}
       obtain ⟨miss,variant⟩ := Guard.namedMisses good row table
       obtain ⟨_,_,_,site⟩ := Guard.Observed.namedVisit run miss
       exact window.namedLookups run facts miss variant site good row
-        (children descent site valid good)
+        (fun _ => children descent site valid good)
 
 /-- Follow only the route from a reached ordered head. The checker's
 spare step covers bare lookup even at the last translated head. -/

@@ -987,6 +987,13 @@ fits. Its direct charge equals a one-step path visit, and replay of that
 path agrees at both depths. This lets named constructors reuse the
 positional interval argument without a spare-depth assumption.
 
+`scannedLookup` proves the recursive child step by induction on checker
+depth. Each child gets its actual start state, a successful scan at the
+remaining field budget and the type rows retained after its check.
+The parent role first identifies the field list used by the scanner.
+This avoids assuming a successful child scan at an unrelated type or
+requiring the constructor registry to be unchanged across declarations.
+
 `Window.push` recovers the original binding state, including the role
 write, from a singleton miss and the checked probe. `Window.fieldStep`
 installs this local at the payload index or skips a wildcard. It needs

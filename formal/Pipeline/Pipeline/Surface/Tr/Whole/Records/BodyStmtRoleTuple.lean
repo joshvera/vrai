@@ -215,10 +215,9 @@ theorem ArmIntervals.payloadCases
     (write : z = { v with patternRoles := v.observePattern pos t (.ctor t i) })
     (room : ∀ sp, ByRole.Room sp
       (add .pattern pos >>= fun _ => alternatives level (qs.map Prod.fst)) 1 .pattern)
-    (lift : ∀ r ∈ qs, ∀ sp, Charged sp r.1 → Charged sp p)
-    (step : Guard.Each d (ChildStep cx d) u qs) :
+    (lift : ∀ r ∈ qs, ∀ sp, Charged sp r.1 → Charged sp p) :
     Interval cx pos (BodyEntry.recordingStart cx.st) v ∧ Interval cx pos z cx.st ∧
-    Guard.Each d (ChildCase cx d (level+3)) u qs := by
+    (Guard.Each d (ChildStep cx d) u qs → Guard.Each d (ChildCase cx d (level+3)) u qs) := by
   obtain ⟨f,start,resolve⟩ := outer.active
   have fields (sp : Span) : ByRole.Room sp (alternatives level (qs.map Prod.fst)) 1 .pattern :=
     ((room sp).split ByRole.growsAdd (ByRole.growsList (fun _ => ByRole.growsVisit))).2
@@ -236,7 +235,7 @@ theorem ArmIntervals.payloadCases
     (fun j lt => resolve pos root j (Nat.lt_succ_of_lt lt)) away checks active
   have lex := resolvedScope hit
   refine ⟨.seq (outer.outside pos root).1 (.seq first checked),(outer.outside pos root).2,
-    childCases facts.valid facts.clear (lex.record.trans facts.active)
+    fun step => childCases facts.valid facts.clear (lex.record.trans facts.active)
       (lex.unit.trans facts.unit) (lex.owner.trans facts.owner) ?_ ?_ step⟩
   · exact fun r mem sp => (fields sp).each (fun _ => ByRole.growsVisit) r.1
       (List.mem_map_of_mem mem)
@@ -284,7 +283,8 @@ theorem ArmIntervals.positionalLookups
     (site : PositionalVisit d b path ps pos t i u v z)
     (good : Index.Good (Index.extent b) t)
     (row : ∀ id, t = .def_ id → cx.st.types[id]? = b.types[id]?)
-    (step : Guard.Each d (ChildStep cx d) u (ps.zip ((Guard.Observed.selectedFields u t i).map (·.ty)))) :
+    (step : BodyLimits.constructorFields cx t path = some (Guard.Observed.selectedFields u t i) →
+      Guard.Each d (ChildStep cx d) u (ps.zip ((Guard.Observed.selectedFields u t i).map (·.ty)))) :
     Guard.Lookups cx (d+1) b (.mk (.positional path ps) pos) t := by
   obtain ⟨_,checks⟩ := site.checks
   have lift : ∀ r ∈ ps.zip ((Guard.Observed.selectedFields u t i).map (·.ty)), ∀ sp, Charged sp r.1 →
@@ -298,11 +298,14 @@ theorem ArmIntervals.positionalLookups
         (charged (List.of_mem_zip mem).1 (cost n))
   obtain ⟨before,after,children⟩ := outer.payloadCases facts
     (fun _ => Guard.Observed.patternCost _) site.hit checks site.write
-    (positionalRoom facts) lift step
+    (positionalRoom facts) lift
+  have seen := writtenRole run site.write facts.active facts.unit facts.owner before after
+  obtain ⟨_,_,hit,table,_⟩ := Guard.Observed.positional facts.replayed seen facts.clear
+  have inputs := step (table.1.trans (congrArg some (Guard.resolvedFields good row site.hit hit)))
   rw [Guard.Lookups]
   intro j m cs a actual rows
   exact positionalOfIntervals run site facts.active facts.unit facts.owner before after facts.replayed
-    facts.clear (fun _ _ found => Guard.resolvedFields good row site.hit found) children actual rows
+    facts.clear (fun _ _ found => Guard.resolvedFields good row site.hit found) (children inputs) actual rows
 
 variable {xs : Guard.Named} {other : Bool}
 
@@ -356,7 +359,8 @@ theorem ArmIntervals.namedLookups
     (site : NamedVisit d b path xs pos t i u v z)
     (good : Index.Good (Index.extent b) t)
     (row : ∀ id, t = .def_ id → cx.st.types[id]? = b.types[id]?)
-    (step : Guard.Each d (ChildStep cx d) u (Guard.namedSites (Guard.Observed.selectedFields u t i) xs)) :
+    (step : BodyLimits.constructorFields cx t path = some (Guard.Observed.selectedFields u t i) →
+      Guard.Each d (ChildStep cx d) u (Guard.namedSites (Guard.Observed.selectedFields u t i) xs)) :
     Guard.Lookups cx (d+1) b (.mk (.named path xs other) pos) t := by
   obtain ⟨n,raised⟩ := facts.namedDepth
   obtain ⟨_,checks⟩ := site.checks
@@ -370,9 +374,12 @@ theorem ArmIntervals.namedLookups
     rw [← order]
     exact List.mem_map_of_mem mem
   obtain ⟨before,after,children⟩ := outer.payloadCases raised
-    (fun _ => Guard.Observed.patternCost _) site.hit checks site.write room lift step
+    (fun _ => Guard.Observed.patternCost _) site.hit checks site.write room lift
+  have seen := writtenRole run site.write raised.active raised.unit raised.owner before after
+  obtain ⟨_,_,hit,table,_⟩ := Guard.Observed.named raised.replayed seen raised.clear variant
+  have inputs := step (table.1.trans (congrArg some (Guard.resolvedFields good row site.hit hit)))
   exact namedOfIntervals run miss site raised.active raised.unit raised.owner before after
     raised.replayed raised.clear variant
-    (fun _ _ found => Guard.resolvedFields good row site.hit found) children
+    (fun _ _ found => Guard.resolvedFields good row site.hit found) (children inputs)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.MatchRhs
