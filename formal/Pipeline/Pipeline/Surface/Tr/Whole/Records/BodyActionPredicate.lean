@@ -83,37 +83,58 @@ private theorem walkArgs {m} :
   rw [← Arguments.walks]
   rfl
 
-theorem first {id}
-    (reg : Region c b z (.mk (.call (.mk (.path p) sp) [.mk id x]) s) false)
-    (probe : (Check.actionCallAt d x).run b = .ok (some call,a))
-    (last : (Check.addRef call.key).run a = .ok ((),z)) : Probe c x := by
+/-- A probe has a checker interval but no value-type write. -/
+def Probed (b z : St) (root x : Expr) : Prop :=
+  ∃ d a call, (Check.actionCallAt d x).run b = .ok (some call,a) ∧
+    Conditions.Window b z (.expr root) b a (.expr x)
+
+theorem Probed.recorded {root} (hit : Probed b z root x) (reg : Region c b z root false) :
+    Probe c x := by
+  obtain ⟨_,_,_,run,part⟩ := hit
+  exact ⟨_,_,_,_,run,part.operand reg⟩
+
+private theorem callBody
+    (body : (Check.exprBodyAt (d+1) (.mk (.call (.mk (.path p) sp) args) s) w).run b = .ok (v,z)) :
+    ∃ m, (Check.callExprAt (m+1) (.mk (.path p) sp) args w s).run b = .ok (v,z) := by
+  rw [Check.exprBodyAt.eq_def] at body
+  dsimp only [Expr.k] at body
+  cases d with
+  | zero => rw [Check.callExprAt] at body; contradiction
+  | succ => exact ⟨_,body⟩
+
+theorem first (name : Check.pathText p = "enabled") (valid : Index.State (Index.extent b) b)
+    (body : (Check.exprBodyAt (d+1) (.mk (.call (.mk (.path p) sp) args) s) w).run b = .ok (v,z)) :
+    ∃ id x, args = [.mk id x] ∧ Probed b z (.mk (.call (.mk (.path p) sp) args) s) x := by
+  obtain ⟨_,run⟩ := callBody body
+  obtain ⟨id,x,_,_,rfl,probe,last⟩ := enabled name run
   have fin := Arguments.frame (Pass.Safe.addRef _) (fun {_} => Slots.Safe.addRef _) last
-  refine ⟨_,_,_,_,probe, Arguments.region (ls := []) (rs := [])
-    (head := fun m => walk m (.expr (.mk (.path p) sp))) reg
-    (fun _ => walkArgs) (fun _ => growsVisit) rfl reg.valid (.refl _) fin.progress
+  exact ⟨_,_,rfl,_,_,_,probe, Arguments.window (ls := []) (rs := [])
+    (head := fun m => walk m (.expr (.mk (.path p) sp)))
+    (fun _ => walkArgs) (fun _ => growsVisit) rfl valid (.refl _) fin.progress
     (fun _ _ h => h) (fun _ => fin.safe)⟩
 
-theorem both {id other tv}
-    (reg : Region c b z (.mk (.call (.mk (.path p) sp) [.mk id x,.mk other y]) s) false)
-    (probe : (Check.actionCallAt d x).run b = .ok (some call,a))
-    (target : (Check.exprAt d y (some call.state)).run a = .ok (tv,u))
-    (last : (Check.addRef call.key).run u = .ok ((),z)) :
-    Probe c x ∧ ValueRecording c y := by
+theorem both (name : Check.pathText p = "steps_to") (initial : Index.State (Index.extent b) b)
+    (body : (Check.exprBodyAt (d+1) (.mk (.call (.mk (.path p) sp) args) s) w).run b = .ok (v,z)) :
+    ∃ id x other y, args = [.mk id x,.mk other y] ∧
+      Probed b z (.mk (.call (.mk (.path p) sp) args) s) x ∧
+      Conditions.Entered b z (.expr (.mk (.call (.mk (.path p) sp) args) s)) y := by
+  obtain ⟨d,run⟩ := callBody body
+  obtain ⟨id,x,other,y,_,_,_,_,rfl,probe,target,last⟩ := steps name run
   have fin := Arguments.frame (Pass.Safe.addRef _) (fun {_} => Slots.Safe.addRef _) last
   have pre := ((Pass.step d).actionCallAt _).progress (b := true) probe
-  obtain ⟨_,valid,good⟩ := (Index.step d).actionCallAt _ (Index.Extent.refl _) reg.valid probe
+  obtain ⟨_,valid,good⟩ := (Index.step d).actionCallAt _ (Index.Extent.refl _) initial probe
   have dest := Index.Good.some (Index.Good.result (Index.Good.unsome good))
   have post := interval target dest
-  constructor
-  · refine ⟨_,_,_,_,probe, Arguments.region (ls := []) (rs := [y])
-      (head := fun m => walk m (.expr (.mk (.path p) sp))) reg
-      (fun _ => walkArgs) (fun _ => growsVisit) rfl reg.valid (.refl _)
+  refine ⟨_,_,_,_,rfl,?_,?_⟩
+  · refine ⟨_,_,_,probe, Arguments.window (ls := []) (rs := [y])
+      (head := fun m => walk m (.expr (.mk (.path p) sp)))
+      (fun _ => walkArgs) (fun _ => growsVisit) rfl initial (.refl _)
       (post.progress.trans fin.progress) (fun _ _ h => h) ?_⟩
     intro k clean h
     exact fin.safe (post.safe (clean y List.mem_cons_self) h)
-  refine Region.checked ?_ target dest
-  refine Arguments.region (ls := [x]) (rs := [])
-    (head := fun m => walk m (.expr (.mk (.path p) sp))) reg
+  refine ⟨_,_,_,_,_,?_,target,dest⟩
+  refine Arguments.window (ls := [x]) (rs := [])
+    (head := fun m => walk m (.expr (.mk (.path p) sp)))
     (fun _ => walkArgs) (fun _ => growsVisit) rfl valid pre fin.progress ?_ (fun _ => fin.safe)
   intro k m _ clean h
   exact ((Slots.step d).actionCallAt x (clean x List.mem_cons_self) h probe).1
@@ -161,7 +182,32 @@ inductive Form : ExprKind → Prop where
 its own, and its resolution must be read under the parent's owner. -/
 def Origin (c : ScanCx) (x : Expr) : Prop :=
   ∃ p sp id rest s, (Check.pathText p = "enabled" ∨ Check.pathText p = "steps_to") ∧
-    ValueRecording c (.mk (.call (.mk (.path p) sp) (.mk id x :: rest)) s)
+    RootRecording c (.mk (.call (.mk (.path p) sp) (.mk id x :: rest)) s)
+
+/-- Select the same syntax edge for a single visit or a replay. -/
+theorem route {A P : Expr → Prop}
+    (name : Check.pathText p = "enabled" ∨ Check.pathText p = "steps_to")
+    (ok : RootRecording c (.mk (.call (.mk (.path p) sp) args) s))
+    (one : Check.pathText p = "enabled" → ∃ id x, args = [.mk id x] ∧ A x)
+    (two : Check.pathText p = "steps_to" → ∃ id x other y, args = [.mk id x,.mk other y] ∧ A x ∧ P y)
+    (path : ChildPath i (.job c n (.value (.mk (.call (.mk (.path p) sp) args) s))) j leaf)
+    (gap : Frontier err j leaf) :
+    ∃ k f e, k < i ∧ ((Origin c e ∧ A e ∧ ChildPath k (.job c f (.action e)) j leaf) ∨
+      (P e ∧ ChildPath k (.job c f (.value e)) j leaf)) := by
+  rcases name with en | st
+  · obtain ⟨id,x,rfl,act⟩ := one en
+    have scan := Requirements.enabled (c := c) (n := valueBudget c n s) (s := s)
+      (sp := sp) (id := id) (x := x) en
+    obtain ⟨_,_,lt,need,rest⟩ := follow path gap scan.1
+    cases scan.2 _ need
+    exact ⟨_,_,_,lt,.inl ⟨⟨_,_,_,_,_,.inl en,ok⟩,act,rest⟩⟩
+  obtain ⟨id,x,other,y,rfl,act,value⟩ := two st
+  have scan := Requirements.stepsTo (c := c) (n := valueBudget c n s) (s := s)
+    (sp := sp) (id := id) (x := x) (other := other) (y := y) st
+  obtain ⟨_,_,lt,need,rest⟩ := follow path gap scan.1
+  rcases scan.2 _ need with rfl | rfl
+  · exact ⟨_,_,_,lt,.inl ⟨⟨_,_,_,_,_,.inr st,ok⟩,act,rest⟩⟩
+  exact ⟨_,_,_,lt,.inr ⟨value,rest⟩⟩
 
 theorem reduce {kind}
     (form : Form kind) (ok : ValueRecording c (.mk kind s))
@@ -172,34 +218,20 @@ theorem reduce {kind}
   cases form with
   | @predicate p sp args name =>
     obtain ⟨d,_,_,_,_,body,_,reg⟩ := Region.body ok
-    rw [Check.exprBodyAt.eq_def] at body
-    dsimp only [Expr.k] at body
-    cases d with
-    | zero => rw [Check.callExprAt] at body; contradiction
-    | succ d =>
-      rcases name with en | st
-      · obtain ⟨id,x,_,_,rfl,probe,last⟩ := enabled en body
-        have scan := Requirements.enabled (c := c) (n := valueBudget c n s) (s := s)
-          (sp := sp) (id := id) (x := x) en
-        obtain ⟨_,_,lt,need,rest⟩ := follow path gap scan.1
-        cases scan.2 _ need
-        exact ⟨_,_,_,lt,.inl ⟨⟨_,_,_,_,_,.inl en,ok⟩,first reg probe last,rest⟩⟩
-      obtain ⟨id,x,other,y,_,_,_,_,rfl,probe,target,last⟩ := steps st body
-      have scan := Requirements.stepsTo (c := c) (n := valueBudget c n s) (s := s)
-        (sp := sp) (id := id) (x := x) (other := other) (y := y) st
-      obtain ⟨_,_,lt,need,rest⟩ := follow path gap scan.1
-      obtain ⟨act,value⟩ := both reg probe target last
-      rcases scan.2 _ need with rfl | rfl
-      · exact ⟨_,_,_,lt,.inl ⟨⟨_,_,_,_,_,.inr st,ok⟩,act,rest⟩⟩
-      exact ⟨_,_,_,lt,.inr ⟨value,rest⟩⟩
+    refine route name ok.rootSlot ?_ ?_ path gap
+    · intro en
+      obtain ⟨_,_,eq,act⟩ := first en reg.valid body
+      exact ⟨_,_,eq,act.recorded reg⟩
+    intro st
+    obtain ⟨_,_,_,_,eq,act,value⟩ := both st reg.valid body
+    exact ⟨_,_,_,_,eq,act.recorded reg,value.fromBody reg⟩
 
 /-- A successful probe is necessarily a callable. A missing-record
 path cannot stop at its action node or take a control-flow edge. -/
-theorem Probe.dispatch (probe : Probe c x)
+theorem dispatchOf (run : (Check.actionCallAt d x).run b = .ok (some call,z))
     (path : ChildPath i (.job c n (.action x)) j leaf) (gap : Frontier err j leaf) :
     ∃ k fuel child, i = k+1 ∧ n = fuel+1 ∧
       DispatchChild c fuel x child ∧ ChildPath k child j leaf := by
-  obtain ⟨_,_,_,_,run,_⟩ := probe
   obtain ⟨_,_,_,_,_,site,_⟩ := BodyStmt.Calls.probeWrite run
   cases path with
   | here => cases gap with | action more => cases site <;> cases more
@@ -208,6 +240,13 @@ theorem Probe.dispatch (probe : Probe c x)
     | call step => exact ⟨_,_,_,rfl,rfl,step,rest⟩
     | control other => cases site <;> cases other
     | returned plain => cases site <;> contradiction
+
+theorem Probe.dispatch (probe : Probe c x)
+    (path : ChildPath i (.job c n (.action x)) j leaf) (gap : Frontier err j leaf) :
+    ∃ k fuel child, i = k+1 ∧ n = fuel+1 ∧
+      DispatchChild c fuel x child ∧ ChildPath k child j leaf := by
+  obtain ⟨_,_,_,_,run,_⟩ := probe
+  exact dispatchOf run path gap
 
 end ActionPredicate
 
