@@ -72,7 +72,7 @@ theorem chainQueue {n} (run : (queue n).run s = .ok (xs,t)) : Chain s t xs := by
   intro b prev mb ms z _ pre _
   refine pre.append (.next ?_ (.stop (.refl _)))
   intro r h
-  exact h.restore h.mode rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl h.outside
+  exact h.restore h.mode rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl h.outside
 
 theorem sequence (p : Phases w) : Chain p.declared st w.visits := by
   have model : Link p.defined p.lowered := fun r h => (Safe.model (quiet r) h p.model).1
@@ -81,7 +81,7 @@ theorem sequence (p : Phases w) : Chain p.declared st w.visits := by
     rw [p.finished] at eq
     apply (show ∀ a : St, a = {p.drained with effects := st.effects} → Link p.drained a from ?_) st eq
     rintro a rfl r h
-    exact h.restore h.mode rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl h.outside
+    exact h.restore h.mode rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl h.outside
   rw [p.visits]
   exact ((chainDirect p.calls).append (chainQueue p.first)).append
     (.prepend model (by simpa using (chainQueue p.second).append (.stop last)))

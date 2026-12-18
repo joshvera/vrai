@@ -26,7 +26,7 @@ private theorem pastScope (reg : Region c b z (.block (.mk ss t s)))
   · exact (Pass.Safe.leave.progress (b := true) leave).during.trans reg.tables
   intro y i site
   apply reg.keep
-  refine ⟨site.cost,?_⟩
+  refine ⟨site.later.trans (Pass.Safe.leave.progress (b := true) leave).during,site.cost,?_⟩
   intro mode n k h active room
   have flag := (Pass.Safe.enter.progress (b := true) enter).record
   obtain ⟨held,hit⟩ := site.protect (Safe.enter h enter).1 (flag.trans active) room
@@ -47,7 +47,7 @@ private theorem nextRegion (reg : Region c b z (.block (.mk (x :: ss) t s)))
     simp only [Part.node,blockSites] at h
     exact h
   apply reg.keep
-  constructor
+  refine ⟨site.later,?_,?_⟩
   · intro n
     cases n with
     | zero => intro _ _ h; contradiction
@@ -76,7 +76,7 @@ private theorem finalRegion (reg : Region c b z (.block (.mk [] t s))) :
   refine ⟨reg.registry,reg.ready,reg.valid,reg.home,reg.tables,?_⟩
   intro y i site
   apply reg.keep
-  constructor
+  refine ⟨site.later,?_,?_⟩
   · intro n
     cases n with
     | zero => intro _ _ h; contradiction
@@ -136,7 +136,7 @@ private theorem inputRegion {before after : St} {r : V} {want}
   have grows (n : Nat) := growsOpt (sp := y.sp) (o := ann) (f := fun x => walk n (.ty x))
     fun _ => growsVisit
   apply reg.keep
-  constructor
+  refine ⟨site.later.trans (post.during.trans (later rest)),?_,?_⟩
   · intro n
     cases n with
     | zero => intro _ _ bad; contradiction

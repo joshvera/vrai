@@ -44,14 +44,12 @@ theorem ResolutionWrite.occurrence {u : Nat} {sp : Span}
   let k : FocusAt true := ⟨a,localMode v.job q.key⟩
   have initial : State k q.start := by
     refine ⟨Tables.inactive _ (fun _ h => nomatch h.2),write.mode,?_,.free,fun _ h => nomatch h⟩
-    intro key eq
-    cases Option.some.inj (show some q.key = some key from eq)
     exact write.empty
   obtain ⟨z,run,created⟩ := write.created
   have needed : ¬ Good k q.item.body := by
     intro away
     have saved := (Safe.checkBlock away initial run).1.protectedSite
-    exact created (saved q.key rfl)
+    exact created saved
   constructor
   · apply Classical.byContradiction
     intro bad
@@ -66,6 +64,57 @@ theorem ResolutionWrite.source (write : ResolutionWrite v q site)
   change q.start.cur = home v.job at unit
   rw [unit,(line.block q hit).2.1]
   exact ⟨line.unit,line.source⟩
+
+/-- Watch the ordinary name table at the same unit and span as a
+specialized write. Entering another file changes only the active unit. -/
+def ordinaryName (u : Nat) (sp : Span) : FocusAt true :=
+  ⟨⟨u,none,sp,none,none⟩,⟨0,none,false,false⟩⟩
+
+open BodyLimits.Occurrence
+open BodyLayout.ConstantRows
+
+/-- The source item that paid for the specialized write leaves no
+resolution occurrence in any other item of the same file. -/
+theorem ResolutionWrite.otherItem {u : Nat} {sp : Span} {i : Item}
+    (write : ResolutionWrite v q (u,sp.lo,sp.hi)) (line : Line st v)
+    (hit : blockAt v = some q) (inj : BodyLimits.SpanInjective st)
+    (mem : i ∈ st.units[u]!.file.items) (away : q.item ∉ functions i) :
+    ByRole.Room sp (itemSites i) 0 .resolution := by
+  obtain ⟨same,used⟩ := write.occurrence (sp := sp)
+  obtain ⟨lt,source⟩ := write.source line hit
+  rw [same] at lt source
+  obtain ⟨j,decl,owns⟩ := List.mem_flatMap.mp source
+  refine separateAt (fun _ => ByRole.growsItem) (ByRole.fileRoom inj lt sp)
+    decl ?_ mem (fun eq => away (eq ▸ owns))
+  exact fun zero => used ((ByRole.itemRoom zero _ owns).none ByRole.growsVisit)
+
+/-- This applies to the whole assignment pass, including assignments
+earlier than the selected constant and imports from other units. -/
+theorem ResolutionWrite.assignment {u : Nat} {sp : Span} {name : String}
+    {row : Check.ConstDef} {x : Expr} (write : ResolutionWrite v q (u,sp.lo,sp.hi))
+    (p : Phases w) (line : Line st v) (hit : blockAt v = some q)
+    (inj : BodyLimits.SpanInjective st) (found : st.consts.get? name = some row)
+    (value : row.value = some x) :
+    Good ((ordinaryName u sp).home row.valueUnit) x := by
+  obtain ⟨_,i,mem,src⟩ := assignmentItem p found value
+  apply child.expr (d := checkDepth)
+  intro live
+  have same : row.valueUnit = u := live.1
+  subst u
+  have room := write.otherItem (sp := sp) line hit inj mem (by cases src <;> simp [functions])
+  exact (src.roomAt room).none ByRole.growsVisit
+
+/-- A resolution written by this body stays absent from the ordinary
+table throughout the declaration pass when the headers are disjoint. -/
+theorem ResolutionWrite.throughAssignments {u : Nat} {sp : Span}
+    (write : ResolutionWrite v q (u,sp.lo,sp.hi))
+    (p : Phases w) (line : Line st v) (hit : blockAt v = some q)
+    (inj : BodyLimits.SpanInjective st)
+    (start : State ((ordinaryName u sp).home 0) w.source) :
+    p.declared.resAt.get? (u,sp.lo,sp.hi) = none := by
+  have held := setupAway p start (fun _ _ _ found value =>
+    write.assignment (sp := sp) p line hit inj found value)
+  exact held.protectedSite
 
 private theorem keepVisitSite (line : Line st v) (run : Completed v)
     (away : ∀ b, blockAt v = some b → b.key = key → ¬ ResolutionWrite v b site)

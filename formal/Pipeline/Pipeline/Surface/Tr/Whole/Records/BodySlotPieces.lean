@@ -105,7 +105,7 @@ theorem takeModelEntry_set {i e s} (h : Good n (ModelEntry.set i e s)) :
     Good n e := h
 theorem alias {t u} (h : Good n (Check.TypeName.alias t u)) : Good (n.home u) t := h
 
-theorem formula {f b u} (h : Good n (Check.Callable.formula f b u)) :
+theorem formula {n : Focus} {f b u} (h : Good n (Check.Callable.formula f b u)) :
     Good (n.home u) f.body := h
 
 theorem constType {c : Check.ConstDef} (h : Good n c) :

@@ -86,7 +86,7 @@ private theorem region {full : Bool} {ls rs : List Row} {u : St}
   have perm : (inputs rows base).Perm ((name,some e) :: (ls ++ rs)) := eq.symm ▸ List.perm_middle
   have cut := fun m => focusItem (f := rowSites m) perm growsRow (site.cost m)
   apply reg.keep
-  · constructor
+  · refine ⟨site.later.trans post.during,?_,?_⟩
     · intro m
       cases m with
       | zero => intro _ _ bad; contradiction
