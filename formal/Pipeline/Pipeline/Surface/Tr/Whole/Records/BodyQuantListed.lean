@@ -508,29 +508,40 @@ variable {id : Nat} {name : String} {fs : List Check.Field}
 /-- The two dispatchers use the same ordered field types as a tuple.
 The saved declaration is read in the scanner and the translator,
 while only the layout consults the final opaque-type list. -/
+theorem Listed.recordAsTuple
+    (same : c.st = a.st) (clear : c.st.opaqueTys = [])
+    (decl : c.st.types[id]? = some ⟨name,.struct fs⟩) :
+    let row := Check.Ty.tuple (fs.map (·.ty))
+    Front.lay c.st Front.layDepth (.def_ id) = Front.lay c.st Front.layDepth row ∧
+    Sizing.ofType a n .tyVals (.def_ id) = Sizing.ofType a n .tyVals row ∧
+    tyVals n Φ Γ c (.def_ id) τ = tyVals n Φ Γ c row τ := by
+  dsimp only
+  constructor
+  · rw [show Front.layDepth = (Front.layDepth-1)+1 from rfl]
+    simp only [Front.lay.eq_def,clear,List.contains_nil,Bool.false_eq_true,↓reduceIte,decl]
+    rfl
+  have saved : a.st.types[id]? = some ⟨name,.struct fs⟩ := by rw [← same]; exact decl
+  cases n with
+  | zero => exact ⟨rfl,by rw [tyVals.eq_def,tyVals.eq_def]⟩
+  | succ k =>
+    constructor
+    · simp only [Sizing.ofType,saved]
+    · conv => lhs; rw [tyVals.eq_def]
+      conv => rhs; rw [tyVals.eq_def]
+      simp only [decl]
+
 theorem ListedValues.record
     (same : c.st = a.st) (clear : c.st.opaqueTys = [])
     (decl : c.st.types[id]? = some ⟨name,.struct fs⟩)
     (each : ∀ t ∈ fs.map (·.ty), ListedValues d a Φ Γ c t) :
     ListedValues d a Φ Γ c (.def_ id) := by
   intro n τ m layout scan
-  have tuple : Front.lay c.st Front.layDepth (.tuple (fs.map (·.ty))) = some τ := by
-    rw [show Front.layDepth = (Front.layDepth-1)+1 from rfl,Front.lay.eq_def] at layout ⊢
-    simp only [clear,List.contains_nil,Bool.false_eq_true,↓reduceIte,decl] at layout
-    exact layout
-  have saved : a.st.types[id]? = some ⟨name,.struct fs⟩ := by rw [← same]; exact decl
-  cases n with
-  | zero => have := scan.size; contradiction
-  | succ k =>
-    have cost : Sizing.ofType a (k+1) .tyVals (.def_ id) =
-        Sizing.ofType a (k+1) .tyVals (.tuple (fs.map (·.ty))) := by
-      simp only [Sizing.ofType,saved]
-    rw [cost] at scan
-    obtain ⟨xs,run,count⟩ := ListedValues.tuple each tuple scan
-    refine ⟨xs,?_,count⟩
-    rw [tyVals.eq_def] at run ⊢
-    simp only [decl]
-    exact run
+  obtain ⟨lay,cost,terms⟩ := Listed.recordAsTuple (Φ := Φ) (Γ := Γ) (τ := τ) (n := n)
+    same clear decl
+  rw [lay] at layout
+  rw [cost] at scan
+  rw [terms]
+  exact ListedValues.tuple each layout scan
 
 end
 

@@ -1504,6 +1504,40 @@ private theorem tupleSetChildren {p : Input} {rs : RequestRoots p.st} {r : Whole
   · exact .bool
   · exact .atoms decl
 
+/-- Record arity zero uses the unit tuple. The optional Boolean row
+keeps both its declared field order and the six tuple alternatives. -/
+private theorem nominalColumns {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : TyEnv}
+    {i j : Nat} {unit row : String} (clear : a.st.opaqueTys = [])
+    (empty : a.st.types[i]? = some ⟨unit,.struct []⟩)
+    (decl : a.st.types[j]? = some ⟨row,.struct [⟨"a",.bool⟩,⟨"b",.option .bool⟩]⟩) :
+    tyVals 1 Φ Γ a.toCx (.def_ i) .bool = .ok [Tm.boolLit true] ∧
+    ∃ ts xs, tyVals 5 Φ Γ a.toCx (.def_ j) (.pair .bool (.sum .bool .bool)) = .ok ts ∧
+      Listed.Enumerates (setLit _ ts) xs ∧ xs.length = 6 := by
+  constructor
+  · rw [(Listed.recordAsTuple (c := a.toCx) (a := a) rfl clear empty).2.2]
+    exact unitTupleTerms
+  have entries : Listed.Values 0 a Φ Γ a.toCx (.def_ j) := by
+    refine Listed.Values.record rfl clear decl ?_
+    have boolean : Listed.Values 0 a Φ Γ a.toCx .bool :=
+      Listed.Domain.values Listed.Domain.bool .bool
+    intro u mem
+    change u ∈ [Check.Ty.bool,.option .bool] at mem
+    simp only [List.mem_cons,List.not_mem_nil,or_false] at mem
+    rcases mem with rfl | rfl
+    · exact boolean
+    · exact Listed.Values.option boolean
+  obtain ⟨lay,cost,_⟩ := Listed.recordAsTuple (Φ := Φ) (Γ := Γ) (τ := .pair .bool (.sum .bool .bool))
+    (n := 5) (c := a.toCx) (a := a) rfl clear decl
+  have paid : Counted 0 a (BodyLayout.Sizing.ofType a 5 .tyVals (.def_ j)) 6 := by
+    rw [cost]
+    exact ⟨rfl,by change ∀ {key fuel}, (key,fuel) ∈ ([] : List (String × Nat)) → _; simp⟩
+  obtain ⟨ts,xs,run,col,count⟩ := entries (τ := .pair .bool (.sum .bool .bool)) (by rw [lay]; rfl) paid
+  obtain ⟨dom,len⟩ := col.domain
+  refine ⟨_,_,run,dom,?_⟩
+  rw [len]
+  unfold BodyLimits.cap maxTyVals at count
+  omega
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -1582,6 +1616,7 @@ private theorem tupleSetChildren {p : Input} {rs : RequestRoots p.st} {r : Whole
     ``Listed.tupleTerms, ``Listed.ProductColumns.ofScan, ``Listed.Values.tuple, ``tupleColumnCount,
     ``unitTupleTerms, ``singleFieldTerms,
     ``Listed.Values.structuralDomain, ``tupleSetChildren,
+    ``Listed.recordAsTuple, ``Listed.Values.record, ``nominalColumns,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

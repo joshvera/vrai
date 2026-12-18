@@ -1,5 +1,15 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 246, reuse the tuple column for a nominal record
+
+`Listed.recordAsTuple` establishes the shared layout, scan and
+translation at the declaration in the final state. The existing
+count proof and `Listed.Values.record` both use this equality. The
+controls check the unit record and all six alternatives of a Boolean
+and optional Boolean record. The integration audit verified 226
+reports. Incorporating records as closed collection elements remains
+open.
+
 ## Checkpoint 245, use tuple domains inside closed collections
 
 `Listed.Values.structuralDomain` handles both tuple and option

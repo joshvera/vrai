@@ -435,6 +435,21 @@ theorem Values.tuple {cs : List Check.Ty} (each : ∀ u ∈ cs, Values d a Φ Γ
     cases out
     exact ⟨terms,ys,tupleTerms layout run small hit,col,by rw [← col.length,len,count]⟩
 
+/-- A nominal record produces the same ordered column as the
+tuple of its declared fields, including the empty record. -/
+theorem Values.record {id : Nat} {name : String} {fs : List Check.Field}
+    (same : c.st = a.st) (clear : c.st.opaqueTys = [])
+    (decl : c.st.types[id]? = some ⟨name,.struct fs⟩)
+    (each : ∀ u ∈ fs.map (·.ty), Values d a Φ Γ c u) :
+    Values d a Φ Γ c (.def_ id) := by
+  intro n τ m layout scan
+  obtain ⟨lay,cost,terms⟩ := recordAsTuple (Φ := Φ) (Γ := Γ) (τ := τ) (n := n)
+    same clear decl
+  rw [lay] at layout
+  rw [cost] at scan
+  rw [terms]
+  exact Values.tuple each layout scan
+
 /-- Both literal and symbolic powersets have the same ordered result,
 including when one branch materializes the empty set. -/
 theorem Enumerates.literalPower {dom : Tm Φ Γ (.set τ)} {terms : List (Tm Φ Γ τ)}
