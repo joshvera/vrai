@@ -3,7 +3,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordPublication
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordConversion
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordExplicit
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocals
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordGuardLocals
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordNullary
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBranchScan
 
@@ -244,6 +244,18 @@ A free name must be absent on both sides of the translation. -/
 def DirectShort (b : St) (c : Cx) (f : Check.Field) : Prop :=
   LocalShort b f ∨
     ((b.body.scopes.findSome? fun sc => sc.lookup f.name) = none ∧ c.locals.lookup f.name = none)
+
+/-- The only remaining possible target-only binding has the spelling
+of the internal action alias. Ordinary free shorthands need no second
+lookup assumption, even beneath matching guards. -/
+theorem Visit.freeShort {f : Check.Field}
+    (here : Visit rs d b e w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (absent : BodyBindings.visible b f.name = none) (ordinary : f.name ≠ "(step)") :
+    DirectShort b c f := by
+  obtain ⟨_,_,hc⟩ := here.checked
+  refine .inr ⟨absent,Classical.byContradiction fun hit => ?_⟩
+  exact ordinary ((here.path.localConflict selected absent hit).step hc selected here.clear).1
 
 theorem Visit.rowShorts {k}
     (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
@@ -773,6 +785,26 @@ theorem Visit.rowObstruction
     exact no ⟨f,mem,x,found,.inl ⟨absent,here.path.localConflict selected absent hit⟩⟩
   left
   exact Classical.byContradiction fun bad => no ⟨f,mem,x,found,.inr ⟨absent,bad⟩⟩
+
+/-- Classify a row using facts only at supplied shorthands. The
+fallback lookup is needed just for a free internal action spelling. -/
+theorem Visit.directRow
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (locals : ∀ {f : Check.Field} {x}, f ∈ fs →
+      gs.find? (·.1.text == f.name) = some (x,none) →
+      BodyBindings.visible b f.name ≠ none → LocalShort b f)
+    (step : ∀ {f : Check.Field} {x}, f ∈ fs →
+      gs.find? (·.1.text == f.name) = some (x,none) →
+      BodyBindings.visible b f.name = none → f.name = "(step)" → c.locals.lookup f.name = none) :
+    DirectRow b c fs gs := by
+  right
+  intro f x mem found
+  by_cases absent : BodyBindings.visible b f.name = none
+  · by_cases alias : f.name = "(step)"
+    · exact .inr ⟨absent,step mem found absent alias⟩
+    exact here.freeShort selected absent alias
+  exact .inl (locals mem found absent)
 
 /-- The checked payload row is consumed in declaration order. A written
 entry uses its exact position in the source list, including when a

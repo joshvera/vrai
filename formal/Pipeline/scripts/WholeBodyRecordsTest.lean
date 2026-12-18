@@ -596,6 +596,16 @@ example {g : Graph} {model : String} {st : Check.St} {rs : BodyLimits.RequestRoo
   have eq := (bad.step hc selected scan).1
   contradiction
 
+-- A declared field with the internal tuple spelling can also resolve
+-- a free constructor. No prior translator lookup is needed.
+example {st b : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d e w raw mid result after fuel Γ c τ} {f : Check.Field}
+    (here : Visit rs d b e w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (absent : BodyBindings.visible b f.name = none) (name : f.name = "(tuple)") :
+    DirectShort b c f :=
+  here.freeShort selected absent (by rw [name]; decide)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2325,6 +2335,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.shortWrite, ``Visit.shortLocal,
     ``nullarySlot, ``Visit.shortConstructor,
     ``Visit.rowShorts,
+    ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
     ``guardPayloadLocals, ``guardPositionalLocals,

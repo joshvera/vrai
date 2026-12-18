@@ -1916,6 +1916,13 @@ The only remaining free-name obstruction is a translator action
 versus a negative checker probe at an action let spelling `(step)`.
 `LocalConflict.step` retains the original prefix and both runs.
 
+## Checkpoint 132
+
+At a checked visit, `freeShort` proves the translator lookup from
+checker absence for every spelling except `(step)`. `directRow`
+uses it across both declaration kinds. It leaves the local branch
+and the specific free action alias case open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
