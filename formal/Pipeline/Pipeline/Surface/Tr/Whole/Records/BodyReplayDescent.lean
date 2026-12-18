@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyBoundSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyCalleeDescent
 
 /-! F0019, #440. Descend through any number of repeated expression
@@ -233,22 +234,12 @@ theorem StatementSlot.ProbedValue.descend {w : History g m st} {idx q}
         | body _ target => exact (BlockTarget.body target).follow hc selected le rest gap bad
   exact (input.single repeatVisit).afterCalls hc selected caller rfl key le path gap bad
 
-/-- The action let has already passed the checker and been selected
-by the scanner. Only draws and bound actions still need their own
-input rules. The callee may also use the Result loop or an action tail. -/
+/-- Only the separate Result checker loop and non-direct action
+tails remain after descending through all the ordinary statements. -/
 inductive OpenBlock (g : Graph) (m : String) (c : ScanCx) (i j : Nat) (leaf : Child) : Prop where
   | result {b fuel k child} (seen : RecordedResult g m c b)
       (edge : ChildEdge i (.job c fuel (.block false b)) k child)
       (path : ChildPath k child j leaf) : OpenBlock g m c i j leaf
-  | statement {w : History g m c.st} {idx q p ann x sp n want req k child}
-      (caller : At w idx q) (key : c.key = q.key)
-      (checked : StatementSlot.Checked c true (.let_ p ann x sp))
-      (ready : BodyLimits.Failure.Eligible c true p x)
-      (fit : BodyLimits.Failure.Accepted c x (BodyLimits.Failure.restricted c true x) ann want)
-      (plan : Requirements.OperandPlan c n p want x true req)
-      (special : BodyLimits.Failure.draw? x ≠ none ∨ BodyLimits.Failure.boundKey c x ≠ none)
-      (lt : k < i) (need : req.needs child) (path : ChildPath k child j leaf) :
-      OpenBlock g m c i j leaf
   | action {xs tail site n k} {f : FnItem} (shape : f.body = Block.mk xs tail site)
       (seen : RecordedSuffix g m c f true xs tail) (other : BodyLimits.directValue tail.k = false)
       (lt : k < i) (path : ChildPath k (.job c n (.action tail)) j leaf) :
@@ -267,22 +258,31 @@ theorem CallRest.afterProbes (stop : CallRest g m c i j leaf)
     obtain ⟨_,_,_,_,_,_,_,caller,key,_⟩ := seen
     cases plan with
     | rejected => exact False.elim need
-    | let_ ready fit how =>
+    | let_ ready _ how =>
       cases how with
       | plain plain =>
         obtain ⟨_,tail⟩ := Conditions.assignmentPath need path gap
         have input := checked.stepLet selected ready (plain rfl)
         exact .inr (input.descend (plain rfl).2 hc selected caller rfl key.symm
           (Nat.le_of_lt lt) tail gap bad)
-      | action noDraw hit sig =>
-        exact .inl (.statement caller key.symm checked ready fit (.action noDraw hit sig)
-          (.inr (by rw [hit]; simp)) lt need path)
-      | draw hit single =>
-        exact .inl (.statement caller key.symm checked ready fit (.draw hit single)
-          (.inl (by rw [hit]; simp)) lt need path)
+      | action noDraw hit _ =>
+        rcases need with impossible | ⟨_,_,same⟩
+        · exact False.elim impossible
+        cases same
+        obtain ⟨_,_,down,tail,target | ⟨_,_,rfl,input⟩⟩ :=
+          checked.boundChild ready noDraw hit path gap
+        · exact .inr (target.follow hc selected (Nat.lt_trans down lt) tail gap bad)
+        have le := Nat.le_of_lt (Nat.lt_trans down lt)
+        rcases input with once | twice
+        · exact .inr (once.afterCalls hc selected caller rfl key.symm le tail gap bad)
+        exact .inr (twice.descend hc selected caller rfl key.symm le tail gap bad)
+      | draw hit _ =>
+        cases need
+        exact .inr ((checked.draw hit).afterCalls hc selected caller rfl key.symm
+          (Nat.le_of_lt lt) path gap bad)
       | maps hit shape =>
-        exact .inl (.statement caller key.symm checked ready fit (.maps hit shape)
-          (.inl (by rw [hit]; simp)) lt need path)
+        obtain ⟨_,_,input,tail⟩ := checked.pick hit shape need path gap
+        exact .inr (input.afterCalls hc selected caller rfl key.symm (Nat.le_of_lt lt) tail gap bad)
 
 /-- Alternate ordinary descent and replay at any number of nested
 negative probes. Restarting at a callee strictly lowers the depth. -/

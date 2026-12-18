@@ -1,7 +1,7 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyConstantRows
-import Pipeline.Surface.Tr.Whole.Records.BodyDrawSlot
+import Pipeline.Surface.Tr.Whole.Records.BodyReplayDescent
 
 /-! F0019, #440. Check the first failure in a selected root before
 assuming that the remaining body translates. -/
@@ -3658,6 +3658,10 @@ end Bindings
     ``StatementSlot.Checked.draw,
     ``StatementSlot.Checked.maps,
     ``StatementSlot.Checked.pick,
+    ``StatementSlot.Checked.probeInput,
+    ``boundDispatch,
+    ``StatementSlot.ProbedValue.boundInputs,
+    ``StatementSlot.Checked.boundChild,
     ``Conditions.schedule, ``Conditions.countCost, ``Conditions.countPositive,
     ``Conditions.countRoom, ``Conditions.Chain.cost, ``Conditions.Visits.progress,
     ``Conditions.Visits.indices, ``Conditions.Visits.safe, ``Conditions.Visits.select,

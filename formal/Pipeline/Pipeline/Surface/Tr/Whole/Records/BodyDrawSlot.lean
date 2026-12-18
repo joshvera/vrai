@@ -1,4 +1,5 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyReplayDescent
+import Pipeline.Surface.Tr.Whole.Records.BodyStepLetSlot
+import Pipeline.Surface.Tr.Whole.Records.BodyLogicalSlots
 
 /-! F0019, #440. A draw checks the domain directly. Its enclosing
 one_of call has no value recording of its own. -/

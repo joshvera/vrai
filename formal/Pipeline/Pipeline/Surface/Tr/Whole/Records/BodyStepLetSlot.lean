@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyActionPredicate
 import Pipeline.Surface.Tr.Whole.Records.BodyLetSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyProbeSurvival
 
@@ -68,29 +69,38 @@ theorem ProbedValue.single (input : ProbedValue c e) (once : ¬ Revisit e) :
   intro mode n k h active room
   exact site.protect (negative once h probe) (check.record.trans active) room
 
+theorem Checked.probeInput (checked : Checked c true (.let_ p ann e sp))
+    (plain : draw? e = none) : (ActionPredicate.Probe c e ∧ ∃ call z, ProbeAt c e call z) ∨ ProbedValue c e := by
+  obtain ⟨b,t,head,actual,valid,home,later,probed,keep⟩ := checked.head
+  cases head with
+  | step read intro post =>
+    obtain ⟨before,dest⟩ := inputStart valid read
+    have unit := (BodyBindings.annotationPass read).cur.trans home
+    subst t
+    cases intro with
+    | choice draw one =>
+      obtain ⟨_,shape⟩ := draw
+      simp [draw?,shape,one] at plain
+    | value probe expr =>
+      refine .inr ⟨_,_,_,_,_,_,probe,expr,dest,checked.registry,checked.ready,before,unit,
+        (writesDuring _ _).trans later,?_⟩
+      intro y u site _
+      exact keep (Inside.input site actual read (afterWrites _))
+    | action probe edge _ | destruct probe edge _ _ _ =>
+      have more := ((Pass.Safe.addStep _).progress (b := true) edge).during
+      refine .inl ⟨⟨_,_,_,_,probe,checked.registry,checked.ready,before,unit,
+        more.trans ((writesDuring _ _).trans later),?_⟩,_,_,probed rfl rfl read probe⟩
+      intro y u site _
+      exact keep (Inside.input site actual read fun h => afterWrites _ (Safe.addStep _ h edge).1)
+
 theorem Checked.stepLet (checked : Checked c true (.let_ p ann e sp))
     (selected : roots c.st = .ok rs) (ready : Eligible c true p e)
     (ordinary : draw? e = none ∧ boundKey c e = none) :
     ProbedValue c e := by
-  obtain ⟨b,t,head,actual,valid,home,later,probed,keep⟩ := checked.head
-  cases head with
-  | step read intro post =>
-    cases intro with
-    | action probe _ _ | destruct probe _ _ _ _ =>
-      have found := probed rfl rfl read probe
-      exact False.elim (DispatchGap.impossible (c := c)
-        (found.gap selected rfl ready ordinary.1 ordinary.2) selected ordinary.1)
-    | choice draw one _ _ _ =>
-      obtain ⟨_,shape⟩ := draw
-      have none := ordinary.1
-      simp [draw?,shape,one] at none
-    | value probe expr _ =>
-      obtain ⟨before,dest⟩ := inputStart valid read
-      subst t
-      refine ⟨_,_,_,_,_,_,probe,expr,dest,checked.registry,checked.ready,before,
-        (BodyBindings.annotationPass read).cur.trans home,(writesDuring _ _).trans later,?_⟩
-      intro y u site _
-      exact keep (Inside.input site actual read (afterWrites _))
+  rcases checked.probeInput ordinary.1 with ⟨_,_,_,found⟩ | input
+  · exact False.elim (DispatchGap.impossible (c := c)
+      (found.gap selected rfl ready ordinary.1 ordinary.2) selected ordinary.1)
+  exact input
 
 /-- The cases still requiring a separate checker interval. -/
 def Remaining (c : ScanCx) (e : Expr) : Prop :=
