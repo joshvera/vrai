@@ -663,6 +663,13 @@ export no new bindings. The gate checks both selections of `None | _`
 and evaluates the later wildcard on `Some(false)`. Only positional
 and named patterns require `PayloadWrites`.
 
+[`fieldBinding`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFlatField.lean)
+recovers the exact checker push from a successful field check and
+a constructor miss. The translator probes at the identifier span.
+`ShortTables.singleton` transports that lookup from the enclosing path
+span. The gate gives these two spans different endpoints and reads
+the bound Boolean at both values.
+
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.

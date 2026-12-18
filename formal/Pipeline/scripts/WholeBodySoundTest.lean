@@ -1311,6 +1311,21 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
   let .ok () := sites zeroExpr | throw <| IO.userError "zero-write match sites overlap"
   checkTyped zeroExpr none (.bool true)
   IO.println "Checked zero writes for a flat None head and its later wildcard"
+  let shifted := _root_.Surface.Pattern.mk
+    (.path ⟨[⟨"v",1872,1873⟩],⟨1871,1874⟩⟩) ⟨1871,1874⟩
+  let shiftedRow := _root_.Surface.Arm.mk
+    (.mk (.positional somePath [shifted]) ⟨1866,1875⟩)
+    (read "v" ⟨1879,1880⟩) ⟨1866,1880⟩
+  let shiftedRows := [emptyCase,shiftedRow]
+  let some (.selected,_) := BodyLayout.ArmPlan.probe q 14 shiftedRows ⟨"Some",[⟨"0",.bool⟩]⟩
+    | throw <| IO.userError "field with distinct identifier span retried"
+  for flag in [false,true] do
+    let option : SExpr := .mk (.call (read "Some" ⟨1836,1840⟩)
+      [.mk none (.mk (.bool flag) ⟨1841,1846⟩)]) ⟨1836,1847⟩
+    let shiftedExpr : SExpr := .mk (.match_ option shiftedRows) ⟨1830,1882⟩
+    let .ok () := sites shiftedExpr | throw <| IO.userError "field binding sites overlap"
+    checkTyped shiftedExpr none (.bool flag)
+  IO.println "Checked flat field binding with distinct path and identifier spans"
   let payload : Check.Ctor := ⟨"C",[⟨"flag",.bool⟩,⟨"p",.int⟩]⟩
   let swap := _root_.Surface.Pattern.mk (.named ctorPath
     [(⟨"p",1803,1804⟩,none),(⟨"flag",1806,1810⟩,none)] false) ⟨1800,1811⟩
@@ -1542,6 +1557,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.MatchRhs.Sibling.Visits.select,
   ``BodyStmt.MatchRhs.flatHeads,
   ``BodyStmt.MatchRhs.Sibling.Route.visit, ``BodyStmt.MatchRhs.flatRoute, ``BodyStmt.MatchRhs.flatWrites,
+  ``BodyStmt.Guard.ShortTables.singleton, ``BodyStmt.MatchRhs.fieldBinding,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
