@@ -84,7 +84,7 @@ private theorem storedIndex {fs : List Check.Field} {fd : Check.Field}
   rw [List.findIdx?_eq_fst_find?_zipIdx]
   exact Option.map_eq_some_iff.mpr ⟨(fd,j),hit,rfl⟩
 
-private theorem mappedFields (fs : List Check.Field) :
+theorem mappedFields (fs : List Check.Field) :
     fs.mapM (c.lay ·.ty) = (fs.map (·.ty)).mapM c.lay := by
   induction fs with
   | nil => rfl
@@ -159,7 +159,7 @@ def DerivedRun (d : Nat) (b : St) (e : SExpr) (f : Ident) (raw : V) (mid : St) :
     (Check.derivedField id f.text).run u = .ok (some (key,raw.ty),u) ∧
     (Check.noteRes f.span (.fn key)).run u = .ok ((),mid)
 
-private theorem recordLayout {id : Nat} {name : String} {fs : List Check.Field}
+theorem recordLayout {id : Nat} {name : String} {fs : List Check.Field}
     {σ : Ty} {x : SExpr}
     (here : Visit rs d b x w raw mid result after fuel Γ c τ)
     (decl : c.st.types[id]? = some ⟨name,.struct fs⟩)

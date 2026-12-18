@@ -943,6 +943,18 @@ an explicit path and a computed spread. Its second element is arbitrary.
 This establishes lexical preservation, with row translation still a
 separate obligation. The audit covers 243 results.
 
+## Checkpoint 36
+
+`Visit.readDef` recovers the definition ID at the selected recording,
+including under an expectation. `Visit.structLayout` transports the
+struct row through actual field and spread checks and the suffix of the
+recorded run. It gives the translator's layout and an indexed layout
+for each declaration, including an empty tuple.
+
+The update control needs no type read, declaration or layout from the
+caller. It derives the same definition ID for the base expectation and
+the final table. The audit covers 249 results in 42 modules.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

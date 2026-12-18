@@ -35,6 +35,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordPathScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOwner
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPatternScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordRowChecks
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordStructScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordInduction
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
@@ -491,6 +492,26 @@ example {st b : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     · intro base eq
       cases eq
       exact .field .self
+
+-- The selected update fixes both the declaration read by the
+-- translator and the expected type at the actual spread check.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {τ : TypedTLA.Ty} {d fuel : Nat} {raw result : Check.V}
+    {p args gs base s w}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+2) b (.mk (.struct p args gs (some base)) s)
+      w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none) :
+    ∃ id name fs ts m val, τ = Front.tupTy ts ∧ Families.Records.Layout c s id name fs ts ∧
+      (Check.exprAt d base (some (.def_ id))).run m = .ok (val,mid) := by
+  have run := here.body
+  rw [Check.exprBodyAt.eq_def] at run
+  dsimp only [Expr.k] at run
+  cases (structChecks run).1 with
+  | record start decl rows finish =>
+    obtain ⟨_,_,eq,layout,_⟩ := here.structLayout selected plain rfl decl rows finish
+    cases finish with
+    | update spread => exact ⟨_,_,_,_,_,_,eq,layout,spread⟩
 
 -- Every nonfinal element of this tuple must leave a frame for the
 -- next one. The scan supplies the budget after each earlier element.
@@ -1043,6 +1064,8 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``patternBindings, ``ValueRuns.scope, ``AlternativeRuns.scope,
     ``valueMatchTrace,
     ``RowChecks.scope, ``RowChecks.atField, ``structChecks,
+    ``mappedFields, ``recordLayout, ``RowChecks.tables, ``RowFinish.tables,
+    ``Visit.readDef, ``Visit.structLayout,
     ``instGenericScope, ``RowStart.scope, ``Construction.scope,
     ``suffixInterval, ``Visit.during, ``Visit.survives,
     ``DerivedRun.committed, ``DerivedRun.read, ``DerivedRead.present,
