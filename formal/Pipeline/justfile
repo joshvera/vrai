@@ -228,12 +228,13 @@ experimental-whole-batch:
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked layout depths, cycles, siblings, abstract types, widths and missing declarations' "$log"
     grep -Fxq 'Checked distinct, shared and exclusive endpoint recordings' "$log"
+    grep -Fxq 'Checked endpoint calls through ordered header registration' "$log"
     grep -Fxq 'Checked nested endpoint writes and retained specialization scopes' "$log"
     grep -Fxq 'Checked clean narrowing and stale predecessor conflicts in both endpoint tables' "$log"
     grep -Fxq 'Checked right-first inference and flattened operands in both endpoint tables' "$log"
     grep -Fxq 'Checked branch inference and scoped bindings in both endpoint tables' "$log"
     grep -Fxq 'Checked ordered match inference and scrutinee deletion in both endpoint tables' "$log"
-    grep -Fxq 'Verified 624 generated layout axiom reports' "$log"
+    grep -Fxq 'Verified 629 generated layout axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyVisitTest.lean 2>&1 | tee "$log"
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked choice name, scope and Nat refusal order' "$log"

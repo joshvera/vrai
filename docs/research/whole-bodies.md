@@ -236,6 +236,15 @@ does the same from any completed visit. The executable control checks
 a range annotation inside the upper expression, then reuses its keys
 in another unit with a different substitution and receiver type.
 
+A range in a callable signature can refer to an earlier header.
+`intervalCalls` preserves the callable table entries from either
+endpoint through the end of that range check. `headerCalls` uses
+the registration order and the separation of ordinary and specialized
+keys to carry those entries from a header suffix through both drains.
+The layout test checks that `lo()..=4` retains the declaration of
+`lo` and fails if that declaration comes later. Connecting every
+first writer to its exact checker suffix remains open.
+
 `Path.origin` follows the initializer result through the final rows to
 recover the range check. `Path.recorded` applies `intervalRecorded` to
 either key, including equal keys. The audit excludes a dangling nominal
