@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 360
+# F0019 expression induction, #440 checkpoint 361
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 361, slots through subtraction accumulators
+
+`TypedOp.Spine.interval` reuses the typed traversal for progress,
+index bounds and slot preservation. `ConstantRegion.typedSkip`
+excludes a conversion or width at the skipped span. For later
+numeric operands, `ConstantRegion.subNext` recovers the right check
+at the real exit and separates its recording interval from the
+left accumulator. The first pair can now use `ConstantNumber.paired`
+inside either a full region or an expression body.
 
 ### Checkpoint 360, scalar subtraction through typed checks
 

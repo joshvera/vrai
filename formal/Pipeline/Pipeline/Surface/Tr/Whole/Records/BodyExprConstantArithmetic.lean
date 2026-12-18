@@ -58,6 +58,23 @@ theorem ConstantRegion.arithmeticSkip (reg : ConstantRegion q b z (.mk (.binary 
   simp only [_root_.Surface.Expr.sp] at hit
   exact ⟨plain,by rw [bvAt,hit]; rfl⟩
 
+/-- The prefix interval uses the same expected type at each join.
+It preserves any unrelated slot through both operand checks. -/
+theorem TypedOp.Spine.interval (tree : TypedOp.Spine op d w b x v z)
+    (good : Index.Good (Index.extent b) w) : Interval b z x :=
+  ⟨tree.progress,fun state => (tree.indices ⟨state,good⟩).1,
+    fun child => typedChildren tree child.ofExpr⟩
+
+theorem ConstantRegion.typedSkip (reg : ConstantRegion q b z (.mk (.binary op l r) s) true)
+    (tree : TypedOp.Spine op d w b (.mk (.binary op l r) s) v z) :
+    q.wantAtRec q.unit s = none ∧ bvAt q s = none := by
+  have pos : ArithPrefix op (.mk (.binary op l r) s) (.mk (.binary op l r) s) :=
+    .here (by cases op <;> rfl)
+  obtain ⟨hit,plain⟩ := reg.vacant (y := .mk (.binary op l r) s) pos.cost (by simp)
+    (fun h room => pos.typed tree room h)
+  simp only [_root_.Surface.Expr.sp] at hit
+  exact ⟨plain,by rw [bvAt,hit]; rfl⟩
+
 /-- A real visit has a layout even inside a flattened chain. In
 contrast, a skipped prefix inherits its layout from the first leaf. -/
 inductive ConstantNumber (q : ScanCx) : SExpr → Ty → Prop where
@@ -222,9 +239,9 @@ theorem ScalarOperand.number (operand : ScalarOperand q x t)
 /-- Reconcile the scalar operand checks with the real exit state.
 On the left-first path the inner RHS check has no additional writes
 from the reconstructed expected-value wrapper or the pair join. -/
-theorem ConstantNumber.paired {p y}
+theorem ConstantNumber.paired {p y full}
     (order : PairOrder d b l r p y z) (check : CheckedPair d b l r t)
-    (reg : ConstantRegion q b z (.mk (.binary op l r) s) false) :
+    (reg : ConstantRegion q b z (.mk (.binary op l r) s) full) :
     ScalarOperand q l t ∧ ScalarOperand q r t := by
   cases check with
   | left first lhs inner rhs lt rt =>
@@ -252,6 +269,43 @@ theorem ConstantNumber.paired {p y}
     obtain ⟨one,two⟩ := reg.reverse .binary (BodyLayout.Operand.interval rhs Index.Good.none)
       (BodyLayout.Operand.interval lhs good.2)
     exact ⟨⟨_,_,_,_,_,lhs,good.2,one,lt⟩,⟨_,_,_,_,_,rhs,Index.Good.none,two,rt⟩⟩
+
+/-- A numeric sibling join leaves the state of its inner check.
+The reconstructed expected-value check therefore has the same exit. -/
+theorem scalarRhsExit {p y : V}
+    (run : (Check.pairRhsAt d v x).run b = .ok ((p,y),z))
+    (ty : scalar p.ty = some t) :
+    scalar v.ty = some t ∧ ∃ u,
+      (Check.exprAt d x (some (Check.siblingTy v.ty))).run b = .ok (u,z) ∧
+      scalar u.ty = some t := by
+  obtain ⟨left,_,_,inner,rhs,right⟩ := scalarRhs run ty
+  cases d with
+  | zero => rw [Check.pairRhsAt] at run; contradiction
+  | succ d =>
+    rw [Check.pairRhsAt.eq_def] at run
+    obtain ⟨_,_,checked,post⟩ := bindRun run
+    rw [show d+1-1 = d from rfl] at inner
+    rw [inner] at checked
+    cases checked
+    cases joinedState post
+    exact ⟨left,_,rhs,right⟩
+
+/-- Split a longer subtraction at its final right operand. The
+accumulator has a typed check but no expression wrapper of its own. -/
+theorem ConstantRegion.subNext {p y : V} {full}
+    (reg : ConstantRegion q b z (.mk (.binary .sub l r) s) full)
+    (tree : TypedOp.Spine .sub d w b l v a)
+    (good : Index.Good (Index.extent b) w)
+    (infer : (w.map Check.isSetOrSeq).getD false ≠ true)
+    (pair : (TypedOp.next .sub d w v r).run a = .ok ((p,y),z))
+    (ty : scalar p.ty = some t) :
+    scalar v.ty = some t ∧ ConstantRegion q b a l true ∧ ScalarOperand q r t := by
+  simp only [TypedOp.next,infer] at pair
+  obtain ⟨left,_,rhs,right⟩ := scalarRhsExit pair ty
+  have hint := (TypedOp.Sibling.later (r := r) infer tree).indices ⟨reg.slots.valid,good⟩
+  obtain ⟨one,two⟩ := reg.split .binary (tree.interval good)
+    (BodyLayout.Operand.interval rhs hint.2)
+  exact ⟨left,one,_,_,_,_,_,rhs,hint.2,two,right⟩
 
 theorem ConstantNumber.width (step : ConstantNumber q x τ) :
     RecordedLayout q x.sp τ ∨ bvAt q x.sp = none := by
