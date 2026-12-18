@@ -2006,6 +2006,22 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.field e field) s) τ :=
   here.converted roots trivial frames hit inner
 
+-- A component needs only the marked value translation. The scan
+-- induction recovers the outer conversion and the trAt result.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e i pos s w raw mid result after fuel Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.component e i pos) s)
+      w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (laws : ScanCases rs Φ)
+    (fits : n+1 ≤ fuel) (hit : c.wantAtRec c.unit s = some dst)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1)
+      (.value (.mk (.component e i pos) s)))
+    (go : SmallerValues rs Φ Γ c d) :
+    ∃ a, trAt (n+2) Φ Γ c τ (.mk (.component e i pos) s) = .ok a := by
+  have inner := laws.marked here fits scan hit trivial (by rintro ⟨_,_,_,_,eq⟩; contradiction) go
+  exact (here.converted (Φ := Φ) roots trivial laws.frames hit inner).2
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=

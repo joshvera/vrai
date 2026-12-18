@@ -273,13 +273,16 @@ theorem Visit.scannedStruct {p args gs base}
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where
   frames : StructFrames st
+  marked : ∀ {Γ c d b e w r m v z f τ depth n dst},
+    Visit rs (d+1) b e w r m v z f Γ c τ → n+1 ≤ f →
+    Scanned depth (scanCx c) (n+1) (.value e) → c.wantAtRec c.unit e.sp = some dst →
+    Enclosing e.k → (¬ ∃ p args gs base, e.k = .struct p args gs base) →
+    SmallerValues rs Φ Γ c d →
+    ∃ a, tr n Φ Γ {c with met := some (c.unit,e.sp.lo,e.sp.hi)} e = .ok ⟨τ,a⟩
   meet : ∀ {Γ c d b e w r m v z f τ depth n},
     Visit rs (d+1) b e w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value e) → c.wantAtRec c.unit e.sp ≠ none →
-    (¬ ∃ p args gs base, e.k = .struct p args gs base) →
-    (Enclosing e.k → ∀ {dst}, c.wantAtRec c.unit e.sp = some dst →
-      ∃ src, c.tyAtRec c.unit e.sp = some src ∧ ConversionPair src dst ∧
-        Front.lay c.st Front.layDepth dst = some τ ∧ PartsAt c 64 src dst τ) →
+    ¬ Enclosing e.k →
     SmallerValues rs Φ Γ c d → BodyExpr.Ready n Φ Γ c e τ
   other : ∀ {Γ c d b e w r m v z f τ depth n},
     Visit rs (d+1) b e w r m v z f Γ c τ → n ≤ f →
@@ -320,8 +323,12 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
     exact visit.scannedStruct selected laws.frames room test go
   by_cases plain : c.wantAtRec c.unit sp = none
   case neg =>
-    exact laws.meet visit room test plain record
-      (fun form _ hit => visit.conversionParts selected form laws.frames hit) go
+    by_cases form : Enclosing kind
+    · obtain ⟨dst,hit⟩ := Option.ne_none_iff_exists'.mp plain
+      obtain ⟨n,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom test).2)
+      exact visit.converted selected form laws.frames hit
+        (laws.marked visit room test hit form record go)
+    exact laws.meet visit room test plain form go
   cases kind <;> try exact laws.other visit room test plain trivial go
   case guardedMatch => exact False.elim (guard ⟨_,_,rfl⟩)
   case bool => exact scannedBool visit test plain

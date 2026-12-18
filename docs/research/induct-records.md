@@ -2627,6 +2627,15 @@ It uses the recorded pair for nested `natMeet` and the same
 The latter now share the proof instead of unfolding `toNat` twice.
 The marked recursive translation is still an open obligation.
 
+## Checkpoint 238
+
+The local scan induction now calls `Visit.converted` on enclosing
+expressions. `ScanCases.marked` requests just the inner translation
+at one less fuel with the same address set in the context.
+`ScanCases.meet` excludes all enclosing expressions. Structs
+still discharge before this split. The marked translation remains
+to be proved from the children.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
