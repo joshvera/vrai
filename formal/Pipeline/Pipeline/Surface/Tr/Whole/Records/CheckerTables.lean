@@ -172,9 +172,8 @@ private theorem localEnd {v : Visit} (h : Completed v) :
 
 /-- Both the state before the block and its actual result lie between
 the visit endpoints. The checker restores body, Self and substitution. -/
-theorem blockTables {v : Visit} {p : Block} (h : Completed v) (pos : blockAt v = some p)
-    (action : p.sig.action = true) :
-    Tables v.before p.start ∧ ∃ z, (Check.stepBlock p.item.body p.sig.result).run p.start =
+theorem callableTables {v : Visit} {p : Block} (h : Completed v) (pos : blockAt v = some p) :
+    Tables v.before p.start ∧ ∃ z, (checkBlock p.sig p.item).run p.start =
       .ok ((),z) ∧ Tables z v.after := by
   obtain ⟨z,run,out⟩ := localEnd h
   rw [dispatch_eq,dispatch] at run
@@ -215,10 +214,14 @@ theorem blockTables {v : Visit} {p : Block} (h : Completed v) (pos : blockAt v =
     obtain ⟨⟨_,d⟩,done,reset⟩ := bindResult nested
     cases reset
     have actual := uncatch done (fun _ => ⟨_,rfl⟩)
-    change sig.action = true at action
-    rw [checkBlock,ite_eq_left action] at actual
     refine ⟨d,actual,?_⟩
     apply Tables.trans _ (cleanup.trans out)
     exact .same rfl rfl rfl rfl rfl rfl rfl
+
+theorem blockTables {v : Visit} {p : Block} (h : Completed v) (pos : blockAt v = some p)
+    (action : p.sig.action = true) :
+    Tables v.before p.start ∧ ∃ z, (Check.stepBlock p.item.body p.sig.result).run p.start =
+      .ok ((),z) ∧ Tables z v.after := by
+  simpa only [checkBlock,ite_eq_left action] using callableTables h pos
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory

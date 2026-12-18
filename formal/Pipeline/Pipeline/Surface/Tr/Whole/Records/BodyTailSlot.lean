@@ -1,0 +1,120 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyGuardRecorded
+
+/-! F0019, #440. Lift a recording inside the return expression past
+the statement prefix and scope exit, then across committed calls. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
+open _root_.Surface
+open _root_.Surface.Check (St V)
+open BodyHistory BodyHistory.Slots
+open BodyStmt (Suffixes binding)
+open BodyLimits (ScanCx RequestRoots roots)
+
+namespace TailSlot
+variable {d n : Nat} {b a u z : St} {x tail : Expr} {ss : List SStmt}
+  {r : Check.Ty} {act : Bool} {out : Option V} {mode : Mode}
+
+inductive Prefix (d : Nat) (act : Bool) (a : St) : St → List SStmt → Prop where
+  | here : Prefix d act a a []
+  | next {b : St} {ss : List SStmt} (head : (if act then Check.stepStmtAt d stmt else binding d stmt).run b = .ok ((),t))
+      (more : Prefix d act a t ss) : Prefix d act a b (stmt :: ss)
+
+theorem prefixOf (run : Suffixes d r tail z act out b ss) :
+    ∃ a, Prefix d act a b ss ∧ Suffixes d r tail z act out a [] := by
+  induction run with
+  | value run => exact ⟨_,.here,.value run⟩
+  | action run => exact ⟨_,.here,.action run⟩
+  | cons head _ _ ih =>
+    obtain ⟨_,prev,last⟩ := ih
+    exact ⟨_,.next head prev,last⟩
+
+local notation "walk" => BodyLimits.Occurrence.visit
+
+structure Inside (d : Nat) (r : Check.Ty) (act : Bool) (a : St) (tail x : Expr) (u : St) : Prop where
+  cost : ∀ n, Cost x.sp (walk n (.expr tail)) 1
+  protect : ∀ {mode n z out}, let k := focus mode x.sp
+    State k a → a.record = true → Room x.sp (walk n (.expr tail)) 1 →
+    Suffixes d r tail z act out a [] → State (save k u) z ∧ Recorded k x u
+
+theorem Inside.costSuffix (site : Inside d r act a tail x u) :
+    Cost x.sp (suffixSites n ss tail) 1 :=
+  Cost.seq (growsList fun _ => growsStmt) (site.cost n)
+
+theorem Prefix.keep (pre : Prefix d act a b ss) (site : Inside d r act a tail x u)
+    (h : State (focus mode x.sp) b) (active : b.record = true)
+    (room : Room x.sp (suffixSites n ss tail) 1) (trace : Suffixes d r tail z act out b ss) :
+    State (save (focus mode x.sp) u) z ∧ Recorded (focus mode x.sp) x u := by
+  induction pre with
+  | here =>
+    rw [suffixNil] at room
+    exact site.protect h active room trace
+  | next head _ ih =>
+    rw [suffixCons] at room
+    obtain ⟨front,rest⟩ := room.split growsStmt site.costSuffix
+    obtain ⟨prior,flag⟩ := afterHead (child.stmt fun _ => front.none growsStmt) h head
+    cases trace with
+    | cons run _ more =>
+      rw [head] at run
+      cases run
+      exact ih prior (flag.trans active) rest more
+
+theorem Prefix.indices (pre : Prefix d act a b ss)
+    (ok : Index.State (Index.extent b) b) (good : Index.Good (Index.extent b) r) :
+    Index.State (Index.extent a) a ∧ Index.Good (Index.extent a) r ∧ a.cur = b.cur := by
+  induction pre with
+  | here => exact ⟨ok,good,rfl⟩
+  | @next stmt t b _ head _ ih =>
+    have _ih := Index.step d
+    have safe : Index.Safe (Index.extent b)
+        (if act then Check.stepStmtAt d stmt else binding d stmt) := by
+      cases act
+      · cases stmt <;> simp only [Bool.false_eq_true,↓reduceIte,binding] <;> checker_index
+      exact _ih.stepStmtAt _
+    obtain ⟨le,mid,_⟩ := safe (Index.Extent.refl _) ok head
+    obtain ⟨last,valid,eq⟩ := ih mid (Index.Bound.more le good)
+    exact ⟨last,valid,eq.trans (BodyStmt.headEffect head).cur⟩
+
+end TailSlot
+
+/-- The return state and all protected children come from the same
+committed visit. A child may be the scrutinee of a match. -/
+theorem RecordedSuffix.returned {g m} {c : ScanCx} {f : FnItem}
+    {rs : RequestRoots c.st} {act ss tail sp}
+    (evidence : RecordedSuffix g m c f act ss tail)
+    (selected : roots c.st = .ok rs) (body : f.body = .mk ss tail sp) :
+    ∃ a r z out, Suffixes (checkDepth-1) r tail z act out a [] ∧
+      Index.State (Index.extent a) a ∧ Index.Good (Index.extent a) r ∧ a.cur = c.unit ∧
+      Pass.Tables z c.st ∧ BodyStmt.Guard.Registry c.st ∧
+      (c.unit < c.st.units.size ∧ c.st.opaqueTys = []) ∧
+      ∀ {x u}, TailSlot.Inside (checkDepth-1) r act a tail x u →
+        u.record = true ∧ BodyStmt.TypeWrite.Survives c.toCx u x.sp := by
+  obtain ⟨w,j,q,b,_,_,_,visit,key,item,unit,action,ordinary,enter,_,_⟩ := evidence
+  subst act
+  have eq := (congrArg (·.body) item).trans body
+  obtain ⟨row,hit,pos⟩ := Option.bind_eq_some_iff.mp visit.position
+  have mem := List.mem_of_getElem? hit
+  obtain ⟨ph⟩ := phases w
+  have after := ((Pass.intervals ph).cut _ mem).2.toTables
+  obtain ⟨_,_,block,finish⟩ := callableTables (w.completed _ mem) pos
+  obtain ⟨endState,_,loop,leave⟩ :=
+    ordinarySuffixRun (BodyStmt.plainAt visit) ordinary eq enter block
+  have tables : Pass.Tables endState c.st := by
+    apply Pass.Tables.trans _ (finish.trans after)
+    cases leave
+    exact .same rfl rfl rfl rfl rfl rfl rfl
+  obtain ⟨a,pre,returned⟩ := TailSlot.prefixOf loop
+  obtain ⟨start,result⟩ := Index.signatureAt visit
+  obtain ⟨le,entry,_⟩ := Index.Safe.enter (Index.Extent.refl _) start enter
+  obtain ⟨valid,ret,home⟩ := pre.indices entry (Index.Bound.more le result)
+  have loc : b.cur = c.unit := by cases enter; exact unit
+  refine ⟨a,_,_,_,returned,valid,ret,home.trans loc,tables,BodyStmt.Guard.registered w selected,
+    ⟨unit ▸ Pass.unitAt visit,Pass.noOpaque w⟩,?_⟩
+  intro x u site
+  obtain ⟨cost,localRun⟩ := fromOrdinarySuffix (u := u) (e := x) (BodyStmt.plainAt visit)
+    ordinary eq enter site.costSuffix (fun _ h active room {_ _} trace =>
+      pre.keep site h active room trace)
+  have keep := committed selected visit cost localRun
+  obtain ⟨depth,_,_,_,active,check⟩ := keep.typed
+  exact ⟨(((Pass.step depth).exprAt _ _).run (b := true) check).record.trans active,
+    keep.survives rfl (keep.unit.trans unit).symm key.symm⟩
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
