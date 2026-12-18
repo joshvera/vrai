@@ -23,6 +23,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordingBlocks
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingStatements
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingChoices
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingDomains
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingComprehensions
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSetup
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
@@ -1507,6 +1508,44 @@ theorem patternAtValue {u : Nat} {sp : Span} {s t : Check.St} {ty : Check.Ty}
   exact ⟨ordinaryFrame read.2 (fun call allowed => allowed call),wantFrame want.2⟩
 
 end ChoiceWrites
+
+section ComprehensionWrites
+open BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- The choose predicate receives Bool even when the enclosing expression
+is expected to return Nat. Both value stamps are accounted for. -/
+theorem chooseInterval {k : Focus} {d : Nat} {sp : Span} {bs : List SBinder}
+    {body : _root_.Surface.Block} {s t : Check.St} {v : Check.V}
+    (start : Active k s)
+    (src : Good k (_root_.Surface.Expr.mk (.quant .choose bs body) sp))
+    (expr : ∀ e, Good k e → Walks (wantPolicy k.key) k (Check.exprAt d e none))
+    (ty : ∀ a, Good k a → Walks (wantPolicy k.key) k (Check.tyAt d a))
+    (tuple : ∀ p a, Walks (wantPolicy k.key) k (Check.letPatternAt (d+1) p a .none))
+    (predicate : Good k body →
+      Walks (wantPolicy k.key) k (Check.blockAt (d+2) body (some .bool)))
+    (run : (Check.exprAt (d+5) (.mk (.quant .choose bs body) sp) (some .nat)).run s = .ok (v,t)) :
+    wantSlot k.key t = wantSlot k.key s := by
+  have parts : Good k bs ∧ Good k body := src.ofMk
+  have binders := Walks.binderDomains (seq := false) (wantPassive k.key) parts.1 expr ty tuple
+  have check := Walks.quantBody (q := .choose) (sp := sp) (want := some .nat)
+    (wantPassive k.key) binders (predicate parts.2)
+  exact wantFrame (Walks.exprAt (wantValues k.key) src check run start).2
+
+/-- The filter and projection may both record. Only the latter
+inherits an expected element type from the enclosing set. -/
+theorem filteredSetInterval {k : Focus} {d : Nat} {sp : Span} {bs : List SBinder}
+    {project guard : SExpr} {w : Option Check.Ty}
+    (binders : Walks (wantPolicy k.key) k (Check.bindersAt d bs false))
+    (test : Walks (wantPolicy k.key) k (Check.exprAt d guard (some .bool)))
+    (value : Walks (wantPolicy k.key) k (Check.exprAt d project (elementWant w))) :
+    Walks (wantPolicy k.key) k (Check.exprBodyAt (d+1)
+      (.mk (.setOf project bs (some guard)) sp) w) := by
+  apply Walks.comprehension false (wantPassive k.key) binders _ value
+  intro f eq
+  cases eq
+  exact test
+
+end ComprehensionWrites
 
 section ConditionalWrites
 open BodyHistory.RecordingFrame BodyHistory.Slots BodyLayout.Conditions
@@ -3151,6 +3190,8 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.Walks.notePat, ``BodyHistory.RecordingFrame.Walks.domainWantAt,
     ``BodyHistory.RecordingFrame.Walks.bindersAt, ``BodyHistory.RecordingFrame.Walks.namesAt,
     ``BodyHistory.RecordingFrame.Walks.binderDomains, ``anyArmsFromDomains, ``patternAtValue,
+    ``BodyHistory.RecordingFrame.Walks.quantBody, ``BodyHistory.RecordingFrame.Walks.comprehension,
+    ``chooseInterval, ``filteredSetInterval,
     ``BodyHistory.RecordingFrame.Walks.stepBlockAt, ``BodyHistory.RecordingFrame.Walks.blockAt,
     ``BodyHistory.RecordingFrame.Walks.bindName, ``BodyHistory.RecordingFrame.Walks.propagate,
     ``BodyHistory.RecordingFrame.Walks.resultStmt, ``BodyHistory.RecordingFrame.Walks.fnBlock,
