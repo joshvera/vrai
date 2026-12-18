@@ -530,6 +530,43 @@ theorem secondLiteralEntry {c : BodyLimits.ScanCx} {d : Nat} {x y : Expr} {s : S
       | throw <| IO.userError "empty literal should fit its recorded layout"
   IO.println "Checked literal entry budgets, nested map values and empty layouts"
 
+/-- At three units, equality can still visit the raw left value.
+If either operand has bitvector layout the expected-type visit spends
+the last unit before that value. -/
+theorem bitLeftLimit {c : BodyLimits.ScanCx} {d : Nat} {x y : Expr} {s : Span}
+    (plain : charge c s = 0) (bits : ValueOperands.bits c x y = true)
+    (slow : immediate c x = false) :
+    ChildLimit (d+2) (.job c 3 (.value (.mk (.binary .eq x y) s))) c x.sp .bodyFuel := by
+  refine ⟨_,_,.down (.operand (.binary (by decide)) (child := .expected c 1 x) ?_)
+    (.down (.expected slow) .here),.value (.spent (Nat.zero_le _))⟩
+  rw [valueBudget,plain,ValueOperands.plan,bits]
+  exact .left (atType := true)
+
+#eval show IO Unit from do
+  let x := Expr.mk (.bool true) ⟨1,5⟩
+  let y := Expr.mk (.bool false) ⟨9,14⟩
+  let start := emptyContext.st
+  let run := fun st n k => visit 10 { emptyContext with st } n (.value (.mk k ⟨0,15⟩))
+  let bits := { start with tyAt := start.tyAt.insert (0,9,14) (.bv false 8) }
+  for (ctx,k,n,lo) in [(start,ExprKind.component x 0 ⟨6,7⟩,2,1),
+      (start,.index x y,2,9),(start,.range x y true,2,1),(start,.unary .not x,2,1),
+      (start,.binary .add x y,3,1),(start,.binary .eq x y,3,9),(bits,.binary .eq x y,3,1)] do
+    let .error ⟨.limit .bodyFuel,_,_,sp,_⟩ := run ctx n k
+      | throw <| IO.userError "operand should exhaust at its boundary"
+    unless sp.lo == lo do throw <| IO.userError "operand visited at the wrong budget"
+    let .ok () := run ctx (n+1) k
+      | throw <| IO.userError "operand should fit one unit above its boundary"
+  let .error ⟨.limit .bitNot,_,_,⟨0,15⟩,_⟩ := run bits 1 (.unary .not y)
+    | throw <| IO.userError "bitvector not must stop before visiting the operand"
+  let .ok () := run start 1 (.unary .neg (.mk (.int 3) ⟨1,2⟩))
+    | throw <| IO.userError "negated integer is terminal"
+  let neg := fun raw => ExprKind.unary .neg (.mk (.bitVec raw) ⟨1,5⟩)
+  let .error ⟨.limit .bitDigits,_,_,⟨1,5⟩,_⟩ := run start 2 (neg "-_u8")
+    | throw <| IO.userError "width suffix must not count as literal digits"
+  let .ok () := run start 2 (neg "-1u8")
+    | throw <| IO.userError "negated bitvector literal should fit in two units"
+  IO.println "Checked unary and binary operands, components, indexes and range budgets"
+
 /-- A later predicate occurrence still supplies a real refusal at its
 own tail, without requiring successful scans of earlier occurrences. -/
 theorem predicateTry {st : Check.St} {rs : BodyLimits.RequestRoots st}
@@ -636,6 +673,8 @@ end Bindings
     ``CollectionLiteral.valueRun, ``CollectionLiteral.failure, ``CollectionLiteral.Issue.kinds,
     ``CollectionLiteral.Issue.rejects, ``CollectionLiteral.Entry.passes, ``CollectionLiteral.Entry.state,
     ``secondLiteralEntry,
+    ``ValueOperands.Form.run, ``ValueOperands.Edge.passes, ``ValueOperands.Edge.state,
+    ``ValueOperands.Fault.rejects, ``ValueOperands.failure, ``bitLeftLimit,
     ``ControlRest.missingRecord, ``controlFailure, ``secondArmLimit,
     ``GuardRest.follow, ``nestedCallLimit,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
