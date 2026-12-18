@@ -1541,6 +1541,15 @@ byte 5 at eight fuel. The scanner needs nine and still rejects `__i8`
 at the inner digit span. These checks concern translation and the
 listed evaluations. They make no claim about overflow equivalence.
 
+`RangeDefinition.term` translates range constants with scalar
+endpoints. `DefinitionSites.pair` uses the two actual checker intervals
+to protect each endpoint's descendants across its sibling and the
+range's result write. Both operands receive the same fuel. In the
+match controls, `-1` to `1` needs eight fuel. Replacing the upper
+endpoint with `-(-1)` raises the minimum to ten. Keeping the upper
+endpoint at `1` and using `-(-(-1))` below raises it to twelve.
+All three cases check both inclusive and exclusive results.
+
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `definitionEmpty`
 then translates at the assigned type. The match controls need seven

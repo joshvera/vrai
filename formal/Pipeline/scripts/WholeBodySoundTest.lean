@@ -2238,6 +2238,23 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
       let marked := { back with wantAt := back.wantAt.insert (0,value.sp.lo,value.sp.hi) .nat }
       checkTyped (matched nameN) none (.int 0) 7 (start := marked)
   IO.println "Checked nested minus on Int and i8 constants including invalid inner digits"
+  let lo : SExpr := .mk (.unary .neg (.mk (.int 1) ⟨1924,1925⟩)) ⟨1923,1925⟩
+  let deepLo : SExpr := .mk (.unary .neg (.mk (.unary .neg lo) ⟨1922,1925⟩)) ⟨1921,1925⟩
+  let hi : SExpr := .mk (.int 1) ⟨1930,1931⟩
+  let deepHi : SExpr := .mk (.unary .neg (.mk (.unary .neg hi) ⟨1929,1931⟩)) ⟨1928,1931⟩
+  for (lower,upper,budget) in [(lo,hi,8),(lo,deepHi,10),(deepLo,hi,12)] do
+    for closed in [false,true] do
+      let value : SExpr := .mk (.range lower upper closed) ⟨1920,1932⟩
+      let setup := { table with
+        consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+        constTys := table.constTys.insert "N" (.set .int)
+        body := Check.freshBody (.const false), inMono := false, within := none }
+      let .ok (_,assigned) := (Check.exprAt 32 value (some (.set .int))).run setup
+        | throw <| IO.userError "range constant assignment failed to check"
+      let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+      let answer : List TypedTLA.Val := [.int (-1),.int 0] ++ (if closed then [.int 1] else [])
+      checkTyped (matched nameN) none (.set answer) budget (start := back)
+  IO.println "Checked range constants with a deeper lower or upper endpoint and both boundaries"
   let .ok (_,post) := (Check.exprAt 32 (matched keyExpr) none).run warm
     | throw <| IO.userError "constant scrutinee failed to check"
   let cx := Cx.forCall post 0 "test" "test"
@@ -5347,6 +5364,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.minusOperandRun,
   ``BodyStmt.computedMinus,
   ``BodyStmt.minusScan,
+  ``BodyStmt.Paths.DefinitionSites.root,
+  ``BodyStmt.Paths.DefinitionSites.pair,
+  ``BodyStmt.Paths.RangeDefinition.term,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
