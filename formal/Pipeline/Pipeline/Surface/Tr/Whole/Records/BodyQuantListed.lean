@@ -328,4 +328,36 @@ theorem BooleanField.values (shape : BooleanField t) : ListedValues d a Φ Γ c 
   | tuple _ ih => exact ListedValues.tuple ih
   | option _ ih => exact ListedValues.option ih
 
+section
+variable {id : Nat} {name : String} {fs : List Check.Field}
+
+/-- The two dispatchers use the same ordered field types as a tuple.
+The saved declaration is read in the scanner and the translator,
+while only the layout consults the final opaque-type list. -/
+theorem ListedValues.record
+    (same : c.st = a.st) (clear : c.st.opaqueTys = [])
+    (decl : c.st.types[id]? = some ⟨name,.struct fs⟩)
+    (each : ∀ t ∈ fs.map (·.ty), ListedValues d a Φ Γ c t) :
+    ListedValues d a Φ Γ c (.def_ id) := by
+  intro n τ m layout scan
+  have tuple : Front.lay c.st Front.layDepth (.tuple (fs.map (·.ty))) = some τ := by
+    rw [show Front.layDepth = (Front.layDepth-1)+1 from rfl,Front.lay.eq_def] at layout ⊢
+    simp only [clear,List.contains_nil,Bool.false_eq_true,↓reduceIte,decl] at layout
+    exact layout
+  have saved : a.st.types[id]? = some ⟨name,.struct fs⟩ := by rw [← same]; exact decl
+  cases n with
+  | zero => have := scan.size; contradiction
+  | succ k =>
+    have cost : Sizing.ofType a (k+1) .tyVals (.def_ id) =
+        Sizing.ofType a (k+1) .tyVals (.tuple (fs.map (·.ty))) := by
+      simp only [Sizing.ofType,saved]
+    rw [cost] at scan
+    obtain ⟨xs,run,count⟩ := ListedValues.tuple each tuple scan
+    refine ⟨xs,?_,count⟩
+    rw [tyVals.eq_def] at run ⊢
+    simp only [decl]
+    exact run
+
+end
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

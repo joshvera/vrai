@@ -703,6 +703,20 @@ private theorem listedUnionChildren {p : Input} {rs : RequestRoots p.st} {r : Wh
     simp only [List.mem_singleton,forall_eq]
     exact .atom .boolean trivial
 
+/-- The same nominal declaration is read through distinct scanner
+and translator contexts. The model run discharges opacity. -/
+private theorem listedRecordValues {a : BodyLimits.ScanCx} {c : Cx}
+    {Φ : FnTyEnv} {Γ : TyEnv} {g : Graph} {model name : String} {d id : Nat}
+    (hc : Check.checkModel g model true = .ok c.st) (same : c.st = a.st)
+    (decl : c.st.types[id]? = some ⟨name,.struct [⟨"a",.bool⟩,⟨"b",.option .bool⟩]⟩) :
+    ListedValues d a Φ Γ c (.def_ id) := by
+  obtain ⟨history⟩ := BodyHistory.checkedHistory hc
+  apply ListedValues.record same (BodyHistory.Pass.noOpaque history) decl
+  simp only [List.map_cons,List.map_nil,List.mem_cons,List.not_mem_nil,or_false]
+  rintro _ (rfl | rfl)
+  · exact ListedValues.bool
+  exact ListedValues.option ListedValues.bool
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -744,6 +758,7 @@ private theorem listedUnionChildren {p : Input} {rs : RequestRoots p.st} {r : Wh
     ``Counted.next, ``ListedValues.bool, ``Listed.capProduct, ``Listed.rows,
     ``Listed.records, ``ListedValues.tuple, ``listedInputs, ``listedTupleDomain,
     ``Listed.branchValues, ``ListedValues.option, ``BooleanField.values, ``listedUnionChildren,
+    ``ListedValues.record, ``listedRecordValues,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

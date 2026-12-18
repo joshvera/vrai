@@ -1,5 +1,15 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 211, reuse tuple enumeration for nominal records
+
+`ListedValues.record` reads one struct declaration in the shared
+checker state. Both the scan and the translator use its field types
+in declaration order. The proof reduces their computations to the
+tuple case and keeps every nested endpoint allowance. The control
+uses a Boolean field followed by an optional Boolean field and
+derives the absence of opaque types from the model check. The
+integration audit verified 124 reports.
+
 ## Checkpoint 210, translate option payloads in selected projections
 
 `Listed.branchValues` reuses the record lane's payload and injection
