@@ -24,6 +24,18 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
 the local, incomplete case split. -/
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
 
+-- The outer addition skips its left wrapper, while the remainder
+-- still checks a literal against the width supplied by its right side.
+open Surface Pipeline.Surface.Tr TypedTLA in
+theorem constantMixedArithmetic {q key item} {Φ : FnTyEnv} {Γ : TyEnv}
+    {a b c d e f g : Span} {text : String} :
+    let first := Expr.mk (.binary .add (.mk (.bitVec text) a) (.mk (.int 1) b)) c
+    let last := Expr.mk (.binary .rem (.mk (.int 2) d) (.mk (.bitVec text) e)) f
+    NumberReplay q key item Φ Γ (.mk (.binary .add first last) g) := by
+  intro first last
+  apply ConstantArithmeticChain.replay
+  exact .binary .add (.binary .add .suffix (.digits .pos)) (.binary .rem (.digits .pos) .suffix)
+
 -- A checked match can be the predicate tail. Neither the family
 -- inputs nor the lexical extensions carry separate pattern facts.
 open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -751,6 +763,9 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``constantArithmeticValue,
     ``scalarConversion,
     ``NumberReplay.binary,
+    ``ConstantPairs.source,
+    ``ConstantArithmeticChain.replay,
+    ``constantMixedArithmetic,
     ``ConstantBoolChain.ready,
     ``BodyUse.constantAssignment,
     ``BodyUse.constantTerm,

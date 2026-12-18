@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 353
+# F0019 expression induction, #440 checkpoint 354
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,25 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 354, replay arithmetic constant assignments
+
+`ConstantArithmeticChain.replay` handles addition, multiplication,
+division and remainder over numeric literals, including syntactic
+minus and bit-vector suffixes. It follows both checking orders and
+flattened left operands. The literal cases work at any translation
+fuel at least as large as the scanned fuel, so a suppressed Nat
+conversion does not require a general fuel monotonicity assumption.
+
+`BodyUse.constantAssignment` applies the induction to the committed
+assignment before invoking the remaining callback. The audited
+`constantMixedArithmetic` control combines a flattened addition
+with a right-hand remainder whose left literal takes its width
+from the other operand.
+
+There are 13 named obligations. `constReplay` still covers paths,
+comparisons, subtraction (a separate typed operator) and other
+assignments outside the two proved syntax families.
 
 ### Checkpoint 353, Nat conversion at arithmetic nodes
 

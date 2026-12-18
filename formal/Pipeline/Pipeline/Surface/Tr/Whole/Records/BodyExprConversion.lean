@@ -456,15 +456,15 @@ theorem scalarConversion {t} (ty : scalar src = some t)
 /-- The scalar source prevents a singleton record from masquerading
 as an integer. The expected-type shortcut already handled all digits
 whose recorded type is a bit-vector. -/
-theorem constantDigits {q : BodyLimits.ScanCx} {key item mark j kind}
+theorem constantDigits {q : BodyLimits.ScanCx} {key item mark j m kind}
     (same : q.toCx = c) (lit : ScanLiteral kind)
     (checked : (Check.exprAt d (.mk kind s) w).run a = .ok (v,z))
     (source : ConstantSource (BodyLayout.PathVisit.home q key item) s v.ty)
     (layout : RecordedLayout (BodyLayout.PathVisit.home q key item) s τ)
     (regular : BodyLimits.Failure.immediate (BodyLayout.PathVisit.home q key item) (.mk kind s) = false)
     (scan : BodyLimits.Failure.visit j (BodyLayout.PathVisit.home q key item) n
-      (.value (.mk kind s)) = .ok ()) :
-    Ready n Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
+      (.value (.mk kind s)) = .ok ()) (le : n ≤ m) :
+    Ready m Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
       (.mk kind s) τ := by
   subst c
   let home := BodyLayout.PathVisit.home q key item
@@ -496,7 +496,7 @@ theorem constantDigits {q : BodyLimits.ScanCx} {key item mark j kind}
   | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
   | succ j =>
     obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite scan
-    refine replayDigits lit (src := src) read noBits room ?_
+    refine replayDigits lit (src := src) read noBits (Nat.lt_of_lt_of_le room le) ?_
     intro dst want
     exact scalarConversion ty (pair dst site want)
 
@@ -518,14 +518,14 @@ theorem ConstantSource.bitsPlain {c : Cx} {result sign width}
 
 /-- A suffix gets its width from the checked literal and its parsed
 magnitude from the scanner in the assignment unit. -/
-theorem constantSuffix {q : BodyLimits.ScanCx} {key item mark j text}
+theorem constantSuffix {q : BodyLimits.ScanCx} {key item mark j m text}
     (same : q.toCx = c)
     (checked : (Check.exprAt d (.mk (.bitVec text) s) w).run a = .ok (v,z))
     (source : ConstantSource (BodyLayout.PathVisit.home q key item) s v.ty)
     (layout : RecordedLayout (BodyLayout.PathVisit.home q key item) s τ)
     (scan : BodyLimits.Failure.visit j (BodyLayout.PathVisit.home q key item) n
-      (.value (.mk (.bitVec text) s)) = .ok ()) :
-    Ready n Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
+      (.value (.mk (.bitVec text) s)) = .ok ()) (le : n ≤ m) :
+    Ready m Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
       (.mk (.bitVec text) s) τ := by
   subst c
   obtain ⟨i,raw,_,_,trace⟩ := traceExpr checked
@@ -545,19 +545,19 @@ theorem constantSuffix {q : BodyLimits.ScanCx} {key item mark j text}
     | succ j =>
       obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite scan
       obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt
-        (Nat.lt_of_le_of_lt (Nat.zero_le _) room))
+        (Nat.lt_of_le_of_lt (Nat.zero_le _) (Nat.lt_of_lt_of_le room le)))
       apply readyOfValue (by simp [_root_.Surface.Expr.k])
       exact suffixTerm body lay layout (source.bitsPlain layout site) (suffixDigits scan)
 
-theorem constantMinusSuffix {q : BodyLimits.ScanCx} {key item mark j text p result}
+theorem constantMinusSuffix {q : BodyLimits.ScanCx} {key item mark j m text p result}
     (same : q.toCx = c)
     (saved : BodyLayout.ValueRecording (BodyLayout.PathVisit.home q key item)
       (.mk (.unary .neg (.mk (.bitVec text) p)) s))
     (source : ConstantSource (BodyLayout.PathVisit.home q key item) s result)
     (layout : RecordedLayout (BodyLayout.PathVisit.home q key item) s τ)
     (scan : BodyLimits.Failure.visit j (BodyLayout.PathVisit.home q key item) n
-      (.value (.mk (.unary .neg (.mk (.bitVec text) p)) s)) = .ok ()) :
-    Ready n Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
+      (.value (.mk (.unary .neg (.mk (.bitVec text) p)) s)) = .ok ()) (le : n ≤ m) :
+    Ready m Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
       (.mk (.unary .neg (.mk (.bitVec text) p)) s) τ := by
   subst c
   obtain ⟨⟨_,_,rfl⟩,child⟩ := constantMinusRead saved layout
@@ -566,8 +566,14 @@ theorem constantMinusSuffix {q : BodyLimits.ScanCx} {key item mark j text p resu
   | succ j =>
     obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite scan
     obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt
-      (Nat.lt_of_le_of_lt (Nat.zero_le _) room))
+      (Nat.lt_of_le_of_lt (Nat.zero_le _) (Nat.lt_of_lt_of_le room le)))
     exact minusSuffixValue (source.bitsPlain layout site) layout child (minusSuffixDigits scan)
+
+theorem ConstantPairs.source {q : BodyLimits.ScanCx} (pairs : ConstantPairs q x)
+    (reg : ConstantRegion q b z x true) (run : (Check.exprAt d x w).run b = .ok (v,z)) :
+    ConstantSource q x.sp v.ty := by
+  obtain ⟨src,read,ok⟩ := reg.read run
+  exact ⟨src,read,ok,fun _ site => pairs (y := x) (fun i => costRoot i x) site read⟩
 
 /-- Boolean constants built from literals, negation and logical binaries.
 The checker can flatten consecutive left operands of the same operator. -/
@@ -593,12 +599,9 @@ theorem ConstantBoolChain.ready {q : BodyLimits.ScanCx} {key item mark j}
     Ready n Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit) x τ := by
   subst c
   induction chain generalizing n j τ with
-  | @literal flag sp =>
+  | literal =>
     cases step with
-    | actual run _ reg layout =>
-      obtain ⟨src,read,ok⟩ := reg.read run
-      exact constantBool rfl run ⟨src,read,ok,fun _ site =>
-        pairs (y := .mk (.bool flag) sp) (fun i => costRoot i _) site read⟩ layout scan
+    | actual run _ reg layout => exact constantBool rfl run (pairs.source reg run) layout scan
   | @invert e sp _ ih =>
     cases j with
     | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
@@ -662,6 +665,37 @@ theorem NumberReplay.binary {q key item op l r}
         (fun regular seen => ir right rp regular seen le)
       exact arithmeticAt (cx := cx) kind source layout left.width read lhs rhs
 
+/-- Numeric leaves and the operators checked by arithmeticRun.
+Subtraction has a separate typed-operator check. -/
+inductive ConstantArithmeticChain : SExpr → Prop where
+  | digits {kind sp} (lit : ScanLiteral kind) : ConstantArithmeticChain (.mk kind sp)
+  | suffix {text sp} : ConstantArithmeticChain (.mk (.bitVec text) sp)
+  | minusSuffix {text p sp} :
+      ConstantArithmeticChain (.mk (.unary .neg (.mk (.bitVec text) p)) sp)
+  | binary {op l r sp} (kind : Arithmetic op) (left : ConstantArithmeticChain l)
+      (right : ConstantArithmeticChain r) : ConstantArithmeticChain (.mk (.binary op l r) sp)
+
+theorem ConstantArithmeticChain.replay {q key item} (chain : ConstantArithmeticChain x) :
+    NumberReplay q key item Φ Γ x := by
+  induction chain with
+  | digits lit =>
+    intro τ j n m mark step pairs regular scan room
+    cases step with
+    | actual run _ reg read =>
+      exact constantDigits rfl lit run (pairs.source reg run) read regular scan room
+    | flattened => cases lit
+  | suffix =>
+    intro τ j n m mark step pairs _ scan room
+    cases step with
+    | actual run _ reg read =>
+      exact constantSuffix rfl run (pairs.source reg run) read scan room
+  | minusSuffix =>
+    intro τ j n m mark step pairs _ scan room
+    cases step with
+    | actual run good reg read =>
+      exact constantMinusSuffix rfl (reg.slots.checked run good) (pairs.source reg run) read scan room
+  | binary kind _ _ left right => exact NumberReplay.binary kind left right
+
 /-- The assignment is checked in its own declaration pass. Immediate
 literals need only the layout of that check's expected type. All other
 assignments have a smaller value visit at their own source unit. -/
@@ -683,9 +717,7 @@ theorem BodyUse.constantAssignment {q : BodyLimits.ScanCx} {key item mark t j fu
       ConstantSource home value.sp visit.result.ty →
       RecordedLayout home value.sp τ →
       BodyLimits.Failure.immediate home value = false →
-      ¬ ConstantBoolChain value → ¬ ScanLiteral value.k →
-      (¬ ∃ text sp, value = .mk (.bitVec text) sp) →
-      (¬ ∃ text p sp, value = .mk (.unary .neg (.mk (.bitVec text) p)) sp) →
+      ¬ ConstantBoolChain value → ¬ ConstantArithmeticChain value →
       ∀ k, fuel = k+2 → BodyLimits.Failure.visit j home k (.value value) = .ok () →
         Ready k Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit) value τ) :
     ∃ tm, trDest fuel Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
@@ -707,19 +739,12 @@ theorem BodyUse.constantAssignment {q : BodyLimits.ScanCx} {key item mark t j fu
     by_cases flag : ConstantBoolChain value
     · intro k _ seen
       exact flag.ready same (.actual visit.run visit.indices.2 region read) pairs seen
-    by_cases digits : ScanLiteral value.k
-    · obtain ⟨kind,sp⟩ := value
-      intro k _ seen
-      exact constantDigits same digits visit.run source read imm seen
-    by_cases suffix : ∃ text sp, value = .mk (.bitVec text) sp
-    · obtain ⟨text,sp,rfl⟩ := suffix
-      intro k _ seen
-      exact constantSuffix same visit.run source read seen
-    by_cases minus : ∃ text p sp, value = .mk (.unary .neg (.mk (.bitVec text) p)) sp
-    · obtain ⟨text,p,sp,rfl⟩ := minus
-      intro k _ seen
-      exact constantMinusSuffix same saved source read seen
-    exact work (phase := phase) visit cached saved pairs source read imm flag digits suffix minus
+    by_cases numeric : ConstantArithmeticChain value
+    · intro k _ seen
+      subst c
+      exact numeric.replay (q := q) (key := key) (item := item)
+        (.actual visit.run visit.indices.2 region read) pairs imm seen (Nat.le_refl k)
+    exact work (phase := phase) visit cached saved pairs source read imm flag numeric
 
 /-- The destination shares the observed layout. After a Nat rewrite
 the final type is Nat too, but Int still witnesses the conversion. -/
