@@ -219,6 +219,50 @@ theorem inferredMapEntries {st b mid z : Check.St} {rs : BodyLimits.RequestRoots
   have top : ¬ PendingWrite (d+3) := by unfold PendingWrite; omega
   exact ⟨_,_,_,_,_,_,prior,left,right,entryWritesAtVisit here top prior left right last⟩
 
+open BodyHistory.Slots in
+/-- The pivot may be checked first but cannot borrow a different
+element's occurrence. Equal integers still require disjoint spans. -/
+theorem sharedElementSpan {rest : List SExpr} {inner outer : Span}
+    (mode : Mode) (n : Nat) (i : Int) :
+    ¬ Room inner (BodyLimits.Occurrence.visit (n+1) (.expr (.mk (.set
+      (.mk (.int i) inner :: .mk (.int i) inner :: rest)) outer))) 1 := by
+  intro room
+  have other := (elementRoom (k := focus mode inner) (i := 1)
+    (x := .mk (.int i) inner) rfl rfl room).2.2 0 (by simp) (by decide)
+  change Good (focus mode inner) (_root_.Surface.Expr.mk (.int i) inner) at other
+  rcases other with hole | disjoint
+  · contradiction
+  obtain ⟨d,a,b,hit,eq⟩ := disjoint ⟨rfl,rfl⟩
+  have paid := costRoot (d+1) (.mk (.int i) inner) a b hit
+  change a.count (pin inner) + 1 ≤ b.count (pin inner) at paid
+  change b.count (pin inner) = a.count (pin inner) at eq
+  omega
+
+/-- The actual element check and its inside-value certificate
+refer to the same post-state, whichever visit supplied the value. -/
+theorem indexedSetWrite {d i : Nat} {xs : List SExpr} {x : SExpr} {sp : Span}
+    {b mid z : Check.St} {w : Option Check.Ty} {raw v : Check.V}
+    (visit : BodyExpr.Trace (d+2) b (.mk (.set xs) sp) w raw mid v z)
+    (hit : xs[i]? = some x) :
+    ∃ a t q post, (Check.exprAt d x t).run a = .ok (q,post) ∧
+      BodyLayout.InsideValue b z (.mk (.set xs) sp) x post := by
+  have items : xs ≠ [] := by rintro rfl; contradiction
+  obtain ⟨_,_,run,_⟩ := nonemptySetRun items visit.body
+  obtain ⟨_,_,_,init,loop,_⟩ := setLoopRun run
+  obtain ⟨_,_,_,_,_,_,order,_,prior,check,last⟩ := elementVisit hit init loop
+  have inside := setElementInside visit hit init loop order prior check last
+  cases check with
+  | reused pivot _ _ read =>
+    simp only [elementPost,pivot,Option.map_some,↓reduceIte] at inside
+    exact ⟨_,_,_,_,read,inside⟩
+  | fresh diff read =>
+    have neq : ∀ p : Pivot, (∀ j a, p = some (j,a) → j ≠ i) → p.map Prod.fst ≠ some i := by
+      rintro p ne h
+      obtain ⟨⟨j,y⟩,found,rfl⟩ := Option.map_eq_some_iff.mp h
+      exact ne j y found rfl
+    rw [elementPost,ite_eq_right (neq _ diff)] at inside
+    exact ⟨_,_,_,_,read,inside⟩
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -1611,6 +1655,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``setCons, ``pivotSafe, ``elementCost, ``elementRoom, ``elementSnapshot, ``setElementInside, ``sharedElementSpan, ``indexedSetWrite,
     ``entryWritesAtVisit, ``inferredMapEntries,
     ``mapChildrenAtVisit, ``atomicReturnedMap,
     ``returnedEntryWrite, ``lastReturnedEntry,

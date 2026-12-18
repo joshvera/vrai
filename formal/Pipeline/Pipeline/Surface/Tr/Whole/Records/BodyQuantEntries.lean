@@ -1,7 +1,8 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantLiterals
+import Pipeline.Surface.Tr.Whole.Records.BodyNestedValue
 
-/-! F0019, #440. Isolate the key and value writes at the entry
-selected by a map literal's checked prefix. -/
+/-! F0019, #440. Isolate literal operands at their checked
+positions, including the preliminary visit of a set pivot. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
 open _root_.Surface
 open _root_.Surface.Check (St V)
@@ -146,24 +147,6 @@ theorem entrySnapshot {mode : Mode} (key : Bool)
     have recorded := snapshot checked (on.trans (flag.trans active)) node right
     exact ⟨(afterPairs back recorded.atNode last).1,recorded,clear⟩
 
-private theorem afterBody {α} [Support α] {f : Check.M V} {g : V → Check.M α} {i}
-    (run : (f >>= g).run b = .ok (i,z)) (first : f.run b = .ok (v,u))
-    (saved : State k u) (later : BodyHistory.Slots.Safe k (g v)) : State k z := by
-  obtain ⟨_,_,hit,last⟩ := BodyHistory.bindRun run
-  rw [first] at hit
-  cases hit
-  exact (later saved last).1
-
-set_option maxHeartbeats 1800000 in
-private theorem afterInner {e : SExpr} {w : Option Check.Ty}
-    (run : (Check.exprInnerAt (d+1) e w).run b = .ok (v,z))
-    (body : (Check.exprBodyAt d e w).run b = .ok (v,u))
-    (saved : State k u) (clear : k.clear e.sp) : State k z := by
-  have _ih := step d
-  rw [Check.exprInnerAt.eq_def] at run
-  refine afterBody run body saved ?_
-  checker_slots
-
 /-- Carry the chosen write past the outer map's own recording and
 expected-value check. The enclosing map may itself be coerced. -/
 theorem mapEntrySnapshot {mode : Mode} {w : Option Check.Ty} {out : St} {raw result : V}
@@ -185,7 +168,240 @@ theorem mapEntrySnapshot {mode : Mode} {w : Option Check.Ty} {out : St} {raw res
   | succ n =>
     obtain ⟨saved,recorded,clear⟩ := entrySnapshot key prior left right last active start room
     obtain ⟨_,inner,meet,_⟩ := visit.continuation
-    have next := afterInner inner visit.body saved clear
+    have next := BodyLayout.MatchSlot.wrapInner inner visit.body saved clear
     exact ⟨(Safe.expectedV _ _ _ clear next meet).1,recorded⟩
+
+section SetElements
+
+variable {xs : List SExpr} {i : Nat}
+
+private def elementSites (n : Nat) (x : SExpr) : Collect := walk n (.expr x)
+
+private theorem setSites :
+    walk (n+1) (.expr (.mk (.set xs) sp)) = (do add .expression sp; xs.forM (elementSites n)) := by
+  rw [BodyLimits.Occurrence.visit]
+  rfl
+
+private theorem indexCost (hit : xs[i]? = some x) :
+    Cost x.sp (xs.forM (elementSites n)) 1 := by
+  induction xs generalizing i with
+  | nil => contradiction
+  | cons y ys ih =>
+    change Cost x.sp (walk n (.expr y) >>= fun _ => ys.forM (elementSites n)) 1
+    cases i with
+    | zero =>
+      cases hit
+      exact Cost.seq (costRoot _ _) (growsList fun _ => growsVisit)
+    | succ i => exact Cost.seq growsVisit (ih hit)
+
+theorem elementCost (hit : xs[i]? = some x) :
+    Cost x.sp (walk n (.expr (.mk (.set xs) sp))) 1 := by
+  cases n with
+  | zero => intro a b h; contradiction
+  | succ n =>
+    rw [setSites]
+    exact Cost.seq growsAdd (indexCost hit)
+
+private theorem otherElements (hit : xs[i]? = some x) (same : k.key.span = x.sp)
+    (room : Room k.key.span (xs.forM (elementSites n)) 1) :
+    ∀ j, j < xs.length → j ≠ i → Good k xs[j]! := by
+  induction xs generalizing i with
+  | nil => contradiction
+  | cons y ys ih =>
+    change Room k.key.span (walk n (.expr y) >>= fun _ => ys.forM (elementSites n)) 1 at room
+    have grows : Grows k.key.span (ys.forM (elementSites n)) := growsList fun _ => growsVisit
+    cases i with
+    | zero =>
+      cases hit
+      have cost : Cost k.key.span (walk n (.expr x)) 1 := by rw [same]; exact costRoot _ _
+      have clear := (room.split cost grows).2.none grows
+      intro j lt ne
+      cases j with
+      | zero => contradiction
+      | succ j =>
+        rw [getElem!_pos (x :: ys) (j+1) lt,List.getElem_cons_succ]
+        exact child.expr fun _ => clear.each (fun _ => growsVisit) _ (List.getElem_mem _)
+    | succ i =>
+      have cost : Cost k.key.span (ys.forM (elementSites n)) 1 := by
+        rw [same]
+        exact indexCost (i := i) (xs := ys) hit
+      obtain ⟨head,rest⟩ := room.split growsVisit cost
+      intro j lt ne
+      cases j with
+      | zero =>
+        rw [getElem!_pos (y :: ys) 0 lt,List.getElem_cons_zero]
+        exact child.expr fun _ => head.none growsVisit
+      | succ j =>
+        have small : j < ys.length := Nat.lt_of_succ_lt_succ lt
+        have good := ih (i := i) hit rest j small (by omega)
+        simpa only [getElem!_pos (y :: ys) (j+1) lt,List.getElem_cons_succ,getElem!_pos ys j small] using good
+
+/-- A set occurrence pays for the selected index once. Every
+different index is disjoint even if the checker visits it first. -/
+theorem elementRoom (hit : xs[i]? = some x) (same : k.key.span = x.sp)
+    (room : Room k.key.span (walk (n+1) (.expr (.mk (.set xs) sp))) 1) :
+    k.clear sp ∧ Room k.key.span (walk n (.expr x)) 1 ∧
+      ∀ j, j < xs.length → j ≠ i → Good k xs[j]! := by
+  rw [setSites] at room
+  have cost : Cost k.key.span (xs.forM (elementSites n)) 1 := by rw [same]; exact indexCost hit
+  obtain ⟨outer,items⟩ := room.split growsAdd cost
+  exact ⟨fun _ => (outer.none growsAdd).add,
+    items.each (fun _ => growsVisit) _ (List.mem_of_getElem? hit),
+    otherElements hit same items⟩
+
+variable {p : Pivot} {is_ : List Nat} {seed final : SetHistory}
+
+private theorem pivotInBounds
+    (run : (findPivot xs).run b = .ok (some i,s)) : i < xs.length := by
+  suffices ∀ is_ : List Nat, ∀ a : St,
+      (is_.findM? fun j => do return !(← Check.needsContext xs[j]!)).run a = .ok (some i,s) →
+      i ∈ is_ from List.mem_range.mp (this _ _ run)
+  intro indices
+  induction indices with
+  | nil => intro a check; rw [List.findM?] at check; cases check
+  | cons j js ih =>
+    intro a check
+    rw [List.findM?] at check
+    obtain ⟨r,u,_,rest⟩ := BodyHistory.bindRun check
+    cases r with
+    | false => exact List.mem_cons_of_mem _ (ih u rest)
+    | true =>
+      cases rest
+      simp
+
+private theorem afterFind {found}
+    (start : State k b) (run : (findPivot xs).run b = .ok (found,s)) :
+    State k s ∧ s.record = b.record := by
+  constructor
+  · have safe : BodyHistory.Slots.Safe k (findPivot xs) := by
+      apply findM (by intro _ _; trivial)
+      intro j _
+      apply seq (Safe.needsContext _)
+      intro _ _
+      exact ret trivial
+    exact (safe start run).1
+  · exact ((pivotSafe _).run (b := true) run).record
+
+private theorem afterRead {want}
+    (good : (∀ t, p ≠ some (i,t)) → Good k xs[i]!)
+    (start : State k b) (read : (readElement d xs p i want).run b = .ok (v,s)) :
+    State k s ∧ s.record = b.record := by
+  have fresh (ok : Good k xs[i]!) (check : (Check.exprAt d xs[i]! want).run b = .ok (v,s)) :
+      State k s ∧ s.record = b.record :=
+    ⟨((step d).exprAt _ _ ok start check).1,
+      (((BodyHistory.Pass.step d).exprAt _ _).run (b := true) check).record⟩
+  rcases p with _ | ⟨j,q⟩
+  · exact fresh (good (by simp)) read
+  · by_cases eq : j = i
+    · simp only [readElement,eq,beq_self_eq_true,↓reduceIte] at read
+      cases read
+      exact ⟨start,rfl⟩
+    · exact fresh (good (by simp [eq])) (by simpa [readElement,eq] using read)
+
+private theorem afterElements
+    (good : ∀ j ∈ is_, (∀ t, p ≠ some (j,t)) → Good k xs[j]!)
+    (start : State k b) (loop : (setLoop d xs p is_ seed).run b = .ok (final,z)) :
+    State k z ∧ z.record = b.record := by
+  induction is_ generalizing b seed with
+  | nil => cases loop; exact ⟨start,rfl⟩
+  | cons j js ih =>
+    obtain ⟨v,u,read,rest⟩ := setCons.mp loop
+    obtain ⟨mid,flag⟩ := afterRead (good j (by simp)) start read
+    obtain ⟨saved,on⟩ := ih (fun t mem => good t (List.mem_cons_of_mem _ mem)) mid rest
+    exact ⟨saved,on.trans flag⟩
+
+private theorem afterSetStart {w : Option Check.Ty}
+    (init : SetStart d xs b w p s)
+    (other : ∀ j a, p = some (j,a) → j ≠ i)
+    (good : ∀ j, j < xs.length → j ≠ i → Good k xs[j]!)
+    (start : State k b) : State k s ∧ s.record = b.record := by
+  cases init with
+  | expected => exact ⟨start,rfl⟩
+  | absent find => exact afterFind start find
+  | found find check =>
+    obtain ⟨before,flag⟩ := afterFind start find
+    have safe := good _ (pivotInBounds find) (other _ _ rfl)
+    exact ⟨((step d).exprAt _ _ safe before check).1,
+      ((((BodyHistory.Pass.step d).exprAt _ _).run (b := true) check).record).trans flag⟩
+
+/-- Protect the actual recording from the set checker. A pivot is
+recorded by the preliminary check, before even the first iteration.
+A fresh element uses the state following its own list prefix. -/
+theorem elementSnapshot {mode : Mode} {w : Option Check.Ty} {a : St}
+    {front back : List Nat} {pos : SetHistory}
+    (hit : xs[i]? = some x)
+    (init : SetStart d xs b w p s)
+    (loop : (setLoop d xs p (List.range xs.length) (setSeed w p)).run s = .ok (final,z))
+    (order : List.range xs.length = front ++ i::back)
+    (prior : (setLoop d xs p front (setSeed w p)).run s = .ok (pos,a))
+    (check : ElementCheck d xs b s p i x a pos.1 v u)
+    (last : (setLoop d xs p back (advanceSet pos v)).run u = .ok (final,z))
+    (active : b.record = true) :
+    let post := elementPost p i s u
+    let k := focus mode x.sp
+    State k b → Room x.sp (walk (n+1) (.expr (.mk (.set xs) sp))) 1 →
+    State (save k post) z ∧ Recorded k x post ∧ (save k post).clear sp := by
+  intro post k start room
+  obtain ⟨_,node,early⟩ := elementRoom (k := k) hit rfl room
+  obtain ⟨clear,_,other⟩ := elementRoom (k := save k post) hit rfl room
+  rw [← and_assoc]
+  refine ⟨?_,clear⟩
+  cases check with
+  | reused pivot _ find read =>
+    have eq : post = s := by simp [post,elementPost,pivot]
+    rw [eq] at other ⊢
+    obtain ⟨before,on⟩ := afterFind start find
+    have recorded := snapshot before (on.trans active) node read
+    refine ⟨(afterElements ?_ recorded.atNode loop).1,recorded⟩
+    intro j mem fresh
+    exact other j (List.mem_range.mp mem) (by rintro rfl; exact fresh v pivot)
+  | fresh diff read =>
+    have eq : post = u := by
+      have ne : p.map Prod.fst ≠ some i := by
+        intro same
+        obtain ⟨⟨j,y⟩,found,rfl⟩ := Option.map_eq_some_iff.mp same
+        exact diff j y found rfl
+      exact ite_eq_right ne
+    rw [eq] at other ⊢
+    obtain ⟨before,on⟩ := afterSetStart init diff early start
+    have distinct := List.nodup_range (n := xs.length)
+    rw [order,List.nodup_append,List.nodup_cons] at distinct
+    have pre : ∀ j ∈ front, (∀ t, p ≠ some (j,t)) → Good k xs[j]! := by
+      intro j mem _
+      exact early j (List.mem_range.mp (by rw [order]; simp [mem]))
+        (distinct.2.2 j mem i (by simp))
+    obtain ⟨atIndex,flag⟩ := afterElements pre before prior
+    have recorded := snapshot atIndex (flag.trans (on.trans active)) node read
+    refine ⟨(afterElements ?_ recorded.atNode last).1,recorded⟩
+    intro j mem _
+    exact other j (List.mem_range.mp (by rw [order]; simp [mem]))
+      (by rintro rfl; exact distinct.2.1.1 mem)
+
+/-- The same inner-visit certificate used for a match scrutinee
+also protects either sort of set element through the outer check. -/
+theorem setElementInside {w : Option Check.Ty} {a out : St} {raw result : V}
+    {front back : List Nat} {pos : SetHistory}
+    (visit : BodyExpr.Trace (d+2) b (.mk (.set xs) sp) w raw z result out)
+    (hit : xs[i]? = some x)
+    (init : SetStart d xs b (elementWant w) p s)
+    (loop : (setLoop d xs p (List.range xs.length) (setSeed (elementWant w) p)).run s =
+      .ok (final,z))
+    (order : List.range xs.length = front ++ i::back)
+    (prior : (setLoop d xs p front (setSeed (elementWant w) p)).run s = .ok (pos,a))
+    (check : ElementCheck d xs b s p i x a pos.1 v u)
+    (last : (setLoop d xs p back (advanceSet pos v)).run u = .ok (final,z)) :
+    BodyLayout.InsideValue b out (.mk (.set xs) sp) x (elementPost p i s u) := by
+  refine ⟨fun _ => elementCost hit,?_⟩
+  intro mode n k start active room
+  cases n with
+  | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+  | succ n =>
+    obtain ⟨saved,recorded,clear⟩ :=
+      elementSnapshot hit init loop order prior check last active start room
+    obtain ⟨_,inner,meet,_⟩ := visit.continuation
+    have next := BodyLayout.MatchSlot.wrapInner inner visit.body saved clear
+    exact ⟨(Safe.expectedV _ _ _ clear next meet).1,recorded⟩
+
+end SetElements
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

@@ -1,5 +1,22 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 41, set elements in checker order
+
+[BodyQuantEntries](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantEntries.lean)
+uses the index in the occurrence walk to isolate an element from
+every other position. `elementSnapshot` protects a reused pivot from
+its preliminary check through the entire loop. For a fresh element
+it accounts for any different pivot, the exact prefix and the
+suffix. `setElementInside` carries the write through the outer set.
+
+After merging whole-bodies through `f7fce1bb`, both sets and maps
+use the shared `BodyLayout.InsideValue` and `MatchSlot.wrapInner`.
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+exclude two identical elements sharing one occurrence and extract
+the same post-state for an indexed check and its recording. The
+audits cover 281 local results and four integration results.
+Committed set writes still need to reach `SetChildren`.
+
 ## Checkpoint 40, inferred map entries
 
 [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)

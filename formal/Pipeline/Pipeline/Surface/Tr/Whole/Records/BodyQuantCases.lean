@@ -14,6 +14,7 @@ variable {st : St} {rs : RequestRoots st}
 open BodyExpr (ExprReached Descent Pending Ready)
 
 section Recording
+open BodyLayout (InsideValue)
 variable {c : Cx} {e : SExpr} {b z : St} {d n : Nat} {w : Option Check.Ty}
 
 private theorem statementDepth {tail step xs Γ}
@@ -121,18 +122,9 @@ private theorem SuffixWrite.returned {a : St} {v} (ordinary : BodyExpr.Ordinary 
         cases last
         exact ⟨saved.atNode,saved⟩
 
-/-- An operand recording protected through its enclosing check.
-Both the suffix and the expression use the same occurrence budget. -/
-private structure ChildWrite (b : St) (parent : SExpr) (out : St) (e : SExpr) (z : St) : Prop where
-  cost : ∀ n, Cost e.sp (BodyLimits.Occurrence.visit n (.expr parent)) 1
-  protect : ∀ {mode n}, let k := focus mode e.sp
-    State k b → b.record = true →
-    Room e.sp (BodyLimits.Occurrence.visit n (.expr parent)) 1 →
-    State (save k z) out ∧ Recorded k e z
-
 private theorem SuffixWrite.matching {parent : SExpr} {out : St} {p sp v}
     (run : (Check.exprAt d parent none).run b = .ok (v,out))
-    (child : ChildWrite b parent out e z) :
+    (child : InsideValue b out parent e z) :
     SuffixWrite true ret (d+1) b (.requireLet p parent sp :: xs) tail e z where
   cost n := by
     rw [suffixCons,statements]
@@ -153,7 +145,7 @@ private theorem SuffixWrite.matching {parent : SExpr} {out : St} {p sp v}
 
 private theorem SuffixWrite.firstLet {parent : SExpr} {out : St} {p sp v}
     (run : (Check.exprAt d parent none).run b = .ok (v,out))
-    (child : ChildWrite b parent out e z) :
+    (child : InsideValue b out parent e z) :
     SuffixWrite false ret d b (.let_ p none parent sp :: xs) tail e z where
   cost n := by
     rw [suffixCons,statements]
@@ -184,7 +176,7 @@ private theorem SuffixWrite.returnedChild {a out : St} {v parent}
     (check : (Check.actionCallAt d parent).run b = .ok (none,a))
     (same : b = a)
     (run : (Check.exprAt d parent (some ret)).run a = .ok (v,out))
-    (child : ChildWrite a parent out e z) :
+    (child : InsideValue a out parent e z) :
     SuffixWrite true ret (d+1) b [] parent e z where
   cost n := by rw [suffixNil]; exact child.cost n
   protect := by
@@ -295,8 +287,8 @@ private theorem mapWrites {s m u last out : St} {sp : Span}
     (left : (Check.exprAt d x h.1).run s = .ok (v,m))
     (right : (Check.exprAt d y h.2.1).run m = .ok (t,u))
     (later : (pairLoop d rest (advancePair h v t)).run u = .ok (r,last)) :
-    ChildWrite b (.mk (.map (pre ++ (x,y)::rest)) sp) out x m ∧
-    ChildWrite b (.mk (.map (pre ++ (x,y)::rest)) sp) out y u := by
+    InsideValue b out (.mk (.map (pre ++ (x,y)::rest)) sp) x m ∧
+    InsideValue b out (.mk (.map (pre ++ (x,y)::rest)) sp) y u := by
   constructor
   · refine ⟨fun _ => entryCost (.inl rfl),?_⟩
     intro mode j k before active room
@@ -385,7 +377,7 @@ private theorem childAtVisit {out : St} {parent : SExpr} {v : Check.V}
     (run : (Check.exprAt d parent w).run b = .ok (v,out))
     (shallow : ¬ PendingWrite d) (other : w ≠ some .bool)
     (same : ∀ a, (Check.actionCallAt d parent).run a = .ok (none,b) → a = b)
-    (child : ChildWrite b parent out e z) :
+    (child : InsideValue b out parent e z) :
     BodyStmt.TypeWrite.Survives c z e.sp := by
   unfold PendingWrite at shallow
   unfold BodyExpr.ValuePath at path

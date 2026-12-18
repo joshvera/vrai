@@ -660,7 +660,7 @@ theorem setLoopRun {vs : List V} {t : Check.Ty}
       cases last
       exact ⟨some (i,v),u,h,.found find check,loop,rfl⟩
 
-private theorem setCons {i : Nat} {is_ : List Nat} {a r : SetHistory} {p : Pivot} :
+theorem setCons {i : Nat} {is_ : List Nat} {a r : SetHistory} {p : Pivot} :
     (setLoop d xs p (i::is_) a).run before = .ok (r,after) ↔
     ∃ v u, (readElement d xs p i a.1).run before = .ok (v,u) ∧
       (setLoop d xs p is_ (advanceSet a v)).run u = .ok (r,after) := by
@@ -772,7 +772,7 @@ theorem ElementCheck.layout {x : SExpr} {s b u : St} {i : Nat} {p : Pivot}
       rw [target] at trace
       exact trace.expectedLayout.trans (((siblingLayouts st n).1 _).trans (joinLayout ..).symm)
 
-private theorem pivotSafe (xs : List SExpr) : BodyHistory.Pass.Safe (findPivot xs) := by
+theorem pivotSafe (xs : List SExpr) : BodyHistory.Pass.Safe (findPivot xs) := by
   intro b r
   unfold findPivot
   apply BodyHistory.Pass.findM
