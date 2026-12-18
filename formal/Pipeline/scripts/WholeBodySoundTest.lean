@@ -2835,6 +2835,27 @@ private def checkPayloadSpans (sites : SExpr → Except BodyLimits.Occurrence.Fa
     | throw <| IO.userError "missing wildcard field silently disappeared"
   IO.println "Checked source-ordered payload writes across wildcards, reordering and a missing named field"
 
+#eval show IO Unit from do
+  let path : _root_.Surface.Path := ⟨[⟨"B",⟨2302,2303⟩⟩],⟨2302,2303⟩⟩
+  let f : Ident := ⟨"flag",⟨2305,2309⟩⟩
+  let p := Pattern.mk (.named path [(f,none)] false) ⟨2302,2310⟩
+  let t := Check.Ty.def_ 0
+  let tags := fun ty => Check.DefKind.variant [⟨"A",[]⟩,⟨"B",[⟨"flag",ty⟩]⟩]
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test"
+      types := #[⟨"Pair",tags .bool⟩], typeUnits := #[0] }
+  let .ok (.ctor 1 [.bind],z) := (Check.patternAt 9 p t none).run start
+    | throw <| IO.userError "nonzero constructor payload check failed"
+  let grown := fun ty => Cx.forCall { z with
+    types := #[⟨"Pair",tags ty⟩,⟨"Other",.variant [⟨"C",[]⟩]⟩], typeUnits := #[0,0]
+    ctors := z.ctors.insert "C" [(1,0)] } 0 "test" "test"
+  let some (1,"B",[⟨"flag",.bool⟩]) := (grown .bool).lookupCtor t path
+    | throw <| IO.userError "registry growth changed the selected payload"
+  unless (BodyLimits.replayPattern (grown .bool) 9 t p).isNone &&
+      BodyLimits.replayPattern (grown .int) 9 t p == some f.span do
+    throw <| IO.userError "replay did not distinguish a changed shorthand field type"
+  IO.println "Checked retained payload rows through registry growth and rejected a changed field type"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -3000,6 +3021,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Window.positionalWrites, ``BodyStmt.Guard.Observed.Window.namedWrites,
   ``BodyStmt.Guard.Observed.payloadWindows,
   ``BodyStmt.Guard.Observed.observedExports,
+  ``BodyStmt.Guard.resolvedFields, ``BodyStmt.Guard.namedMisses, ``BodyStmt.MatchRhs.ArmIndices.scrutinee,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

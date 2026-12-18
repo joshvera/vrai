@@ -515,16 +515,31 @@ private theorem rowFacts {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel
     (∀ sp, BodyHistory.Slots.ByRole.Room sp
       (BodyLimits.Occurrence.visit ((checkDepth-4)+1) (.pat p)) 1 .pattern) ∧
     BodyLimits.replayPattern q.toCx checkDepth t p = none ∧
-    q.toCx.unit < q.toCx.st.units.size ∧ u.record = true ∧ u.cur = q.toCx.unit ∧
+    q.toCx.unit < q.toCx.st.units.size ∧ q.toCx.st.opaqueTys = [] ∧
+    u.record = true ∧ u.cur = q.toCx.unit ∧
     u.within = some q.toCx.key := by
   obtain ⟨_,_,hc⟩ := here.checked
   obtain ⟨history⟩ := checkedHistory hc
   have bound := (here.path.matchBounds history selected).1
   obtain ⟨_,_,_,_,_,_,pre,_,enter⟩ := row.start
   have opened := (after.transport pre.restore).entered enter
+  have clear : c.st.opaqueTys = [] := by rw [here.finalState]; exact Pass.noOpaque history
   exact ⟨Guard.Observed.selectedArmRoom selected here slot mem,replayMember ok mem,
-    by rw [same]; exact bound,opened.recording,by rw [same]; exact opened.unit,
+    by rw [same]; exact bound,by rw [same]; exact clear,opened.recording,by rw [same]; exact opened.unit,
     by rw [same]; exact opened.owner⟩
+
+/-- At a committed arm only the scrutinee declaration is needed.
+The table suffix starts after the checked pattern. -/
+theorem ArmIndices.scrutinee {hint} {p : _root_.Surface.Pattern} {target}
+    (valid : ArmIndices c.st t u z hint)
+    (row : BodyExpr.RowAt d arms t target a w p e u z hint) :
+    Index.Good (Index.extent u) t ∧
+    ∀ id, t = .def_ id → c.st.types[id]? = u.types[id]? := by
+  refine ⟨valid.input,?_⟩
+  obtain ⟨_,run⟩ := row.pattern
+  have tables := (((Pass.step d).patternAt _ _ _).tables run).trans valid.tables
+  rintro id rfl
+  exact tables.rows id (Index.Good.allocated valid.input)
 
 theorem replayPositional {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState}
     {path : _root_.Surface.Path} {ps : List _root_.Surface.Pattern} {pos loc : Span}
@@ -539,9 +554,8 @@ theorem replayPositional {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel
     (mem : _root_.Surface.Arm.mk (.mk (.positional path ps) pos) e loc ∈ arms)
     (row : BodyExpr.RowAt (d+3) arms t target a w (.mk (.positional path ps) pos) e u z hint)
     (site : Guard.Observed.PositionalVisit (d+2) u path ps pos t i r v z)
-    (clear : c.st.opaqueTys = [])
-    (payload : ∀ label fs, q.toCx.lookupCtor t path = some (i,label,fs) →
-      fs = Guard.Observed.selectedFields r t i)
+    (scrutinee : Index.Good (Index.extent u) t ∧
+      ∀ id, t = .def_ id → c.st.types[id]? = u.types[id]?)
     (pick : patBinds name ((Guard.Observed.selectedFields r t i).map q.toCx.patternField)
       (depth+1) (.mk (.positional path ps) pos) = some (.ok binds))
     (order : ps.zip ((Guard.Observed.selectedFields r t i).map (·.ty)) = qs)
@@ -551,13 +565,16 @@ theorem replayPositional {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel
     Guard.Lookups q.toCx (d+3) u (.mk (.positional path ps) pos) t ∧
     ∃ m, BodyExpr.FieldWrites (Guard.Observed.selectedFields r t i) binds u m ∧
       BodyExpr.Exports m z := by
-  obtain ⟨room,replayed,valid,active,unit,owner⟩ := rowFacts selected here slot same after ok mem row
+  obtain ⟨room,replayed,valid,opaqueFree,active,unit,owner⟩ := rowFacts selected here slot same after ok mem row
   obtain ⟨_,run⟩ := row.pattern
   subst qs
   obtain ⟨apart,distinct⟩ := List.nodup_cons.mp
     (Guard.Observed.positionalDistinct (us := (Guard.Observed.selectedFields r t i).map (·.ty)) room)
   have sites := Guard.Observed.positionalPick valid distinct pick
-  have opaqueFree : q.toCx.st.opaqueTys = [] := by rw [same]; exact clear
+  have decl : ∀ id, t = .def_ id → q.toCx.st.types[id]? = u.types[id]? := by
+    rw [same]; exact scrutinee.2
+  have payload := fun label fs => Guard.resolvedFields (name := label) (fs := fs)
+    scrutinee.1 decl site.hit
   refine ⟨Guard.Observed.positionalBindings (n := checkDepth-2) run site replayed
     opaqueFree payload active unit owner rfl sites apart before later,?_⟩
   obtain ⟨_,_,_,_,_,_,_,_,enter⟩ := row.start
@@ -586,11 +603,9 @@ theorem replayNamed {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endS
     (mem : _root_.Surface.Arm.mk (.mk (.named path fields rest) pos) e loc ∈ arms)
     (row : BodyExpr.RowAt (d+3) arms t target a w (.mk (.named path fields rest) pos) e u z hint)
     (site : Guard.Observed.NamedVisit (d+2) u path fields pos t i r v z)
-    (clear : c.st.opaqueTys = [])
-    (miss : (Check.structFields t).run u = .ok (none,u))
-    (variant : (q.toCx.structFields t).isOk = false)
-    (payload : ∀ label fs, q.toCx.lookupCtor t path = some (i,label,fs) →
-      fs = Guard.Observed.selectedFields r t i)
+    (scrutinee : Index.Good (Index.extent u) t ∧
+      ∀ id, t = .def_ id → c.st.types[id]? = u.types[id]?)
+    {cs} (table : c.ctorInfo t = .ok cs)
     (pick : patBinds name ((Guard.Observed.selectedFields r t i).map q.toCx.patternField)
       (depth+1) (.mk (.named path fields rest) pos) = some (.ok binds))
     (order : Guard.namedSites (Guard.Observed.selectedFields r t i) fields = qs)
@@ -600,13 +615,18 @@ theorem replayNamed {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endS
     Guard.Lookups q.toCx (d+3) u (.mk (.named path fields rest) pos) t ∧
     ∃ m, BodyExpr.FieldWrites (Guard.Observed.selectedFields r t i) binds u m ∧
       BodyExpr.Exports m z := by
-  obtain ⟨room,replayed,valid,active,unit,owner⟩ := rowFacts selected here slot same after ok mem row
+  obtain ⟨room,replayed,valid,opaqueFree,active,unit,owner⟩ := rowFacts selected here slot same after ok mem row
   obtain ⟨_,run⟩ := row.pattern
   subst qs
   obtain ⟨apart,distinct⟩ := List.nodup_cons.mp
     (Guard.Observed.namedDistinct (fs := Guard.Observed.selectedFields r t i) room)
   have sites := Guard.Observed.namedPick valid distinct pick
-  have opaqueFree : q.toCx.st.opaqueTys = [] := by rw [same]; exact clear
+  have decl : ∀ id, t = .def_ id → q.toCx.st.types[id]? = u.types[id]? := by
+    rw [same]; exact scrutinee.2
+  have payload := fun label fs => Guard.resolvedFields (name := label) (fs := fs)
+    scrutinee.1 decl site.hit
+  have scanTable : q.toCx.ctorInfo t = .ok cs := by rw [same]; exact table
+  obtain ⟨miss,variant⟩ := Guard.namedMisses scrutinee.1 decl scanTable
   refine ⟨Guard.Observed.namedBindings (n := checkDepth-2) run miss site replayed
     opaqueFree variant payload active unit owner rfl sites apart before later,?_⟩
   obtain ⟨_,_,_,_,_,_,_,_,enter⟩ := row.start
@@ -641,7 +661,7 @@ theorem replayTuple {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endS
       Guard.Observed.Interval q.toCx sp (BodyEntry.recordingStart q.toCx.st) u)
     (later : ∀ sp ∈ probes (ps.zip us), Guard.Observed.Interval q.toCx sp z q.toCx.st) :
     Guard.Lookups q.toCx (d+3) u (.mk (.tuple ps) pos) (.tuple us) := by
-  obtain ⟨room,replayed,_,active,unit,owner⟩ := rowFacts selected here slot same after ok mem row
+  obtain ⟨room,replayed,_,_,active,unit,owner⟩ := rowFacts selected here slot same after ok mem row
   obtain ⟨_,run⟩ := row.pattern
   exact Guard.Observed.tupleBindings (n := checkDepth-2) run replayed
     ⟨simple,Guard.Observed.tupleDistinct room,miss⟩ active unit owner before later

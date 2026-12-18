@@ -825,7 +825,17 @@ the intervals outside the sibling list. For both constructor forms,
 `observedExports` also derives the lexical writes from the same sibling
 windows. It uses the empty scope opened by the arm check, reinstalls the
 writes there, and proves `BodyExpr.Exports` against the checked pattern
-output. This still requires agreement on the selected payload fields.
+output.
+
+`Guard.resolvedFields` derives payload agreement at the recorded
+index from the allocated scrutinee declaration. `ArmIndices.scrutinee`
+projects this declaration from the checked row. The proof allows
+the constructor registry to grow. For a named pattern, a successful
+constructor table read also rules out both struct branches via
+`Guard.namedMisses`. The control appends another variant and registers
+its constructor, then changes the original payload type and checks that
+replay rejects the shorthand field. The successful flat pick at the
+checked fields remains an input.
 
 `Window.push` recovers the original binding state, including the role
 write, from a singleton miss and the checked probe. `Window.fieldStep`
