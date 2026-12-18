@@ -122,6 +122,22 @@ theorem constantMinusProjection {q key item} {Φ : FnTyEnv} {Γ : TyEnv}
   obtain rfl := List.mem_singleton.mp mem
   exact .number (.digits .pos)
 
+-- The outer block returns a set, so the inner block must replay
+-- its value before the parent selects the expected-type path.
+open Surface Pipeline.Surface.Tr TypedTLA Pipeline.Surface.Tr.Fragment.Whole.Records in
+theorem constantBlockSet {q key item} {Φ : FnTyEnv} {Γ : TyEnv}
+    {a b c d e f : Span} :
+    let values := Expr.mk (.set [.mk (.int 1) a]) b
+    let inner := Expr.mk (.block (.mk [] values c)) d
+    ComponentReplay (BodyLayout.PathVisit.home q key item) Φ Γ
+      (.mk (.block (.mk [] inner e)) f) := by
+  intro values inner
+  apply ConstantTree.replay
+  refine .block (.block (.set ?_))
+  intro x mem
+  obtain rfl := List.mem_singleton.mp mem
+  exact .number (.digits .pos)
+
 -- A repeated key forces the second value under the guard. Replay
 -- supplies translation even though evaluating this map must fail.
 open Surface Pipeline.Surface.Tr TypedTLA Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -1124,6 +1140,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ComponentReplay.number,
     ``ConstantRegion.window,
     ``ConstantRegion.emptyBlock,
+    ``ComponentReplay.emptyBlock,
     ``ComponentReplay.tuple,
     ``componentDigits,
     ``constantRangeList,
@@ -1131,6 +1148,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``constantNestedProjection,
     ``constantNotIndex,
     ``constantMinusProjection,
+    ``constantBlockSet,
     ``ConstantTree.replay,
     ``constantNestedTuple,
     ``ConstantPath.replay,

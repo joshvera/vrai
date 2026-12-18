@@ -1740,6 +1740,46 @@ theorem ConstantRegion.emptyBlock {q : BodyLimits.ScanCx} {p u}
   cases pos
   exact ⟨dest,reg.window pairs ((blockWindow reg.slots.valid).trans (scope.trans tail))⟩
 
+/-- Empty blocks spend a step on the wrapper and another on the
+block. Use the tail's own recording even for a marked wrapper. -/
+theorem ComponentReplay.emptyBlock {q : BodyLimits.ScanCx} {p} (child : ComponentReplay q Φ Γ x) :
+    ComponentReplay q Φ Γ (.mk (.block (.mk [] x p)) s) := by
+  intro d b w v z τ j n mark depth run good reg pairs layout scan
+  obtain ⟨i,_,_,_,trace⟩ := traceExpr run
+  have body := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    obtain ⟨_,_,_,_,enter,tail,leave⟩ := emptyBlockRun body
+    obtain ⟨dest,region,inner⟩ := (reg.body trace).emptyBlock pairs good enter tail leave
+    cases j with
+    | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
+    | succ j =>
+      apply readyOfValue (by simp [_root_.Surface.Expr.k])
+      apply ConstantSource.value (pairs.source reg run) (reg.resultLayout run layout) scan
+      intro k next enough skip
+      obtain ⟨_,_,rest⟩ := BodyLimits.splitRun scan
+      obtain ⟨_,_,passed⟩ := BodyLimits.splitRun rest
+      change BodyLimits.Failure.visit j q (valueBudget q n s)
+        (.block false (.mk [] x p)) = .ok () at passed
+      cases j with
+      | zero => contradiction
+      | succ j =>
+        obtain ⟨m,paid⟩ := Nat.exists_eq_succ_of_ne_zero
+          (show valueBudget q n s ≠ 0 by intro h; rw [h] at passed; contradiction)
+        change valueBudget q n s ≤ k at enough
+        rw [paid] at passed enough
+        obtain ⟨t,ok⟩ := (child (j := j) (n := m) (depth := depth) (mark := next)
+          tail dest region inner (trace.intrinsicLayout.trans layout) passed).1
+        have block := trBlock_mono enough (BodyStmt.valueNil ok)
+        refine ⟨t,?_⟩
+        rcases skip with plain | rfl
+        · exact BodyStmt.valueBlock p s plain block
+        have marked : (some (q.unit,s.lo,s.hi) != some (q.unit,s.lo,s.hi)) = false := by simp
+        rw [tr.eq_def]
+        simp only [_root_.Surface.Expr.sp,marked,Bool.false_eq_true,↓reduceIte]
+        split <;> exact block
+
 /-- A conversion on the product changes the marker inherited by
 every component. Even a singleton product must use its own recorded
 source to reconstruct that conversion. -/
@@ -2122,6 +2162,7 @@ inductive ConstantTree : SExpr → Prop where
   | component {x i p s} : ConstantTree x → ConstantTree (.mk (.component x i p) s)
   | invert {e sp} : ConstantTree e → ConstantTree (.mk (.unary .not e) sp)
   | minus {e sp} : ConstantTree e → ConstantTree (.mk (.unary .neg e) sp)
+  | block {e p sp} : ConstantTree e → ConstantTree (.mk (.block (.mk [] e p)) sp)
   | map {ps s} : (∀ e ∈ entries ps, ConstantTree e) → ConstantTree (.mk (.map ps) s)
 
 theorem ConstantTree.replay {q key item} (tree : ConstantTree x) :
@@ -2143,6 +2184,7 @@ theorem ConstantTree.replay {q key item} (tree : ConstantTree x) :
       cases eq
       exact ComponentReplay.number .minusSuffix
     exact ComponentReplay.minus (not_exists.mp literal) (not_exists.mp suffix) child
+  | block _ child => exact ComponentReplay.emptyBlock child
   | map _ ih => exact ComponentReplay.map (fun e mem Δ => ih e mem (Γ := Δ))
   | tuple _ ih => exact ComponentReplay.tuple (fun e mem => ih e mem)
   | @seq xs _ _ ih =>

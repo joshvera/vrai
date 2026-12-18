@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 421
+# F0019 expression induction, #440 checkpoint 422
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,26 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 422, constant empty-block replay
+
+`ComponentReplay.emptyBlock` follows the value scan through both
+wrapper charges and uses the committed tail window. It handles a
+plain or already marked wrapper. `constantBlockSet` checks two such
+scopes around a set. The gate checks 1,296 expression axiom reports.
+
+13 obligations remain. `ConstantPath.Remaining` excludes top-level
+paths, generic paths, scanner leaves and `ConstantTree`. A tree may
+combine tuples, collections, ranges, indexing, tuple projection, unary
+operators and empty blocks. Binary operands are still restricted to
+the arithmetic and Boolean chains. For example, an alias inside a
+tuple, an equality on two integers and an addition with a projected
+operand are outside that grammar. Membership and concatenation also
+remain. Struct and variant construction, fields, calls and methods,
+comprehensions, quantifiers, conditionals, matches and blocks with
+statements require separate replay or an exclusion from the check or
+scan. The checker visits assignments outside the selected callable
+path, so the callable induction hypothesis does not directly apply.
 
 ### Checkpoint 421, constant slots across empty block scopes
 
