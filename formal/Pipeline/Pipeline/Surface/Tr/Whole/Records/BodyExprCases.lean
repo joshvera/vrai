@@ -2,6 +2,8 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExpr
 import Pipeline.Surface.Tr.Whole.Records.BodyRecords
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingNodes
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingConstants
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingPatterns
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingDomains
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutBounds
 
 /-! F0019, #440. Apply the expression and record cases at the checker
@@ -4083,6 +4085,76 @@ theorem modelLowering (ok : Passive pol)
   split
   · exact Walks.bind (modelActions ok _ _ _ _ _) io
   · exact io hidden
+end
+
+section
+variable {pol : Policy} {k : Focus}
+
+private theorem captureRead (e) : Walks pol k (Check.captures e) := by
+  apply Walks.query
+  intro b
+  unfold Check.captures
+  lexical_effect
+
+/-- A temporal predicate or changes view checks the declared parameters
+before running the expression in a fresh function body. -/
+theorem formulaFunction {ps : List Param} {e : SExpr} (ok : Passive pol)
+    (params : Good k ps) (state ret what)
+    (ty : ∀ t, Good k t → Walks pol k (Check.ty t))
+    (body : Walks pol k (Check.expr e ret)) :
+    Walks pol k (Check.liftFn ps e state ret what) := by
+  unfold Check.liftFn
+  split
+  · intro _ _ _ run; contradiction
+  apply Walks.bind (captureRead _)
+  intro caps
+  apply Walks.bind
+  · apply Walks.loop
+    rintro ⟨n,t,_⟩ mem inner
+    apply Walks.bind (ty t (params _ mem).takeParam_mk)
+    intro _
+    apply Walks.bind (Walks.expectTy _ _ _)
+    intro _; exact Walks.pure _
+  intro _
+  apply Walks.bind
+  · apply Walks.loop
+    rintro ⟨_,_⟩ _ _
+    exact Walks.pure _
+  intro _
+  apply Walks.withBody ok
+  apply Walks.bind body
+  intro _; exact Walks.pure _
+
+/-- A fairness action closure has one parameter and re-enters the
+step checker with the captured locals. -/
+theorem formulaAction {ps : List Param} {e : SExpr} (ok : Passive pol)
+    (params : Good k ps) (state)
+    (ty : ∀ t, Good k t → Walks pol k (Check.ty t))
+    (body : Walks pol k (Check.stepBranch e state)) :
+    Walks pol k (Check.liftAction ps e state) := by
+  unfold Check.liftAction
+  split
+  · apply Walks.bind (captureRead _)
+    intro caps
+    apply Walks.bind (ty _ (params _ (.head _)).takeParam_mk)
+    intro _
+    apply Walks.bind (Walks.expectTy _ _ _)
+    intro _
+    apply Walks.bind
+    · apply Walks.loop
+      rintro ⟨_,_⟩ _ _
+      exact Walks.pure _
+    intro _
+    exact Walks.withBody ok body
+  · intro _ _ _ run; contradiction
+
+/-- Fairness and temporal quantifiers both enter names at full fuel.
+The domain checks run three levels below that entry. -/
+theorem formulaNames {bs : List SBinder} (ok : Passive pol) (src : Good k bs)
+    (expr : ∀ e, Good k e → Walks pol k (Check.exprAt (checkDepth-3) e none))
+    (ty : ∀ t, Good k t → Walks pol k (Check.tyAt (checkDepth-3) t)) (whose) :
+    Walks pol k (Check.names bs whose) :=
+  Walks.namesAt (Walks.binderDomains ok src expr ty (fun p t => Walks.letPatternAt ok _ p t .none))
 end
 
 end Ordinary
