@@ -441,23 +441,27 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (fits : n ≤ fuel)
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.tuple xs) s)))
     (plain : c.wantAtRec c.unit s = none)
-    (items : ∀ e ∈ xs, ∃ p q, e = .mk (.path p) q ∧ c.wantAtRec c.unit q = none ∧
-      ¬ PendingPath c p) :
+    (items : ∀ e ∈ xs, c.wantAtRec c.unit e.sp = none ∧
+      ((∃ p q, e = .mk (.path p) q ∧ ¬ PendingPath c p) ∨
+       (∃ p ts member q, e = .mk (.genericPath p ts member) q))) :
     BodyExpr.Ready n Φ Γ c (.mk (.tuple xs) s) τ := by
   refine scannedTuple here fits scan plain (closePrefix ?_) ?_
   · intro pre e t rest vs a i p m v y σ pos _ _ _ _ other
     have mem := List.mem_of_getElem? (List.mk_mem_zipIdx_iff_getElem?.mp (tuplePosition pos))
-    obtain ⟨_,_,rfl,_⟩ := items _ mem
-    exact False.elim (other .path)
+    rcases (items _ mem).2 with ⟨_,_,rfl,_⟩ | ⟨_,_,_,_,rfl⟩
+    · exact False.elim (other .path)
+    · exact False.elim (other .generic)
   · intro i a e t p m v y σ k f mem _ _ _ visit test
-    obtain ⟨_,_,rfl,free,noOther⟩ := items _ mem
+    obtain ⟨free,shape⟩ := items _ mem
     cases i with
     | zero =>
       have body := visit.body
       rw [Check.exprBodyAt] at body
       contradiction
     | succ i =>
-      exact (scannedPath selected visit test free (fun _ h => False.elim (noOther h))).1
+      rcases shape with ⟨_,_,rfl,noOther⟩ | ⟨_,_,_,_,rfl⟩
+      · exact (scannedPath selected visit test free (fun _ h => False.elim (noOther h))).1
+      · exact (scannedGeneric selected visit test free).1
 
 -- A singleton needs no frame agreement between elements. The projection
 -- uses the same tuple proof at the smaller budget, including after a let.
@@ -943,6 +947,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``noteScope, ``pathScope,
     ``exprMode,
     ``boundScope,
+    ``genericScope,
     ``suffixInterval, ``Visit.during, ``Visit.survives,
     ``DerivedRun.committed, ``DerivedRun.read, ``DerivedRead.present,
     ``openScan, ``fieldCallScan,

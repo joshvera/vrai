@@ -54,6 +54,7 @@ checker, even under expected types and with pending name lookups. -/
 inductive ScopeValue : SExpr → Prop where
   | bool {x s} : ScopeValue (.mk (.bool x) s)
   | path {p s} : ScopeValue (.mk (.path p) s)
+  | generic {p args member s} : ScopeValue (.mk (.genericPath p args member) s)
   | self {s} : ScopeValue (.mk .selfValue s)
   | field {e f s} : ScopeValue e → ScopeValue (.mk (.field e f) s)
   | component {e i pos s} : ScopeValue e → ScopeValue (.mk (.component e i pos) s)
@@ -84,6 +85,7 @@ private theorem scopeRun (shape : ScopeValue e)
   case path =>
     rw [Check.exprBodyAt.eq_def] at run
     exact pathScope run
+  case generic => exact genericScope run
   case self =>
     have yes := (BodyExpr.selfRun run).1
     rw [Check.exprBodyAt.eq_def] at run

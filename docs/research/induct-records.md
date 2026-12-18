@@ -875,6 +875,19 @@ Both successful reuse and insertion preserve scope. The gate checks a
 full range type at either inclusivity, passing the lower endpoint's
 actual output state to the upper check. The audit covers 228 results.
 
+## Checkpoint 31
+
+`genericScope` covers successful generic constructor paths by induction
+on type checking and instantiation depth. Written arguments may
+include ranges. New instance allocation and alias expansion can change
+the type tables while preserving the enclosing scope.
+
+The tuple control now allows arbitrary mixtures of ordinary locals,
+ordinary nullary constructors and generic nullary constructors. It
+uses the component scans at their own budgets and requires neither
+instance cache hits nor intermediate body equalities. The audit covers
+229 results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

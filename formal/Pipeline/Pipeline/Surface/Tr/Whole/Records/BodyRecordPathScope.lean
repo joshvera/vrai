@@ -97,6 +97,10 @@ private theorem scopeVariants {t} : KeepsScope (Check.variantCtors t) := by
 private theorem scopePath : KeepsScope (Check.scopedPath p) := by
   intro a x z h; cases h; exact ⟨rfl,rfl⟩
 
+private theorem scopeIf {p : Prop} [Decidable p] {f g : M α}
+    (yes : KeepsScope f) (no : KeepsScope g) : KeepsScope (if p then f else g) := by
+  split <;> assumption
+
 local macro "path_scope" : tactic => `(tactic|
   repeat' first
     | with_reducible exact scopeGet
@@ -109,6 +113,7 @@ local macro "path_scope" : tactic => `(tactic|
     | with_reducible apply KeepsScope.bind
       rotate_left
       intro a
+    | with_reducible apply scopeIf
     | split
     | solve | intro a v z h; contradiction)
 
@@ -197,5 +202,93 @@ theorem boundScope {e dec} : KeepsScope (Check.boundConstAt d e dec) := by
       obtain ⟨⟨k,z⟩,y,hit,rest⟩ := bindRun ok
       cases rest
       exact boundWriteScope hit
+
+private theorem KeepsScope.map {f : α → M β} {xs : List α}
+    (keep : ∀ x ∈ xs, KeepsScope (f x)) : KeepsScope (xs.mapM f) := by
+  induction xs with
+  | nil => rw [List.mapM_nil]; exact scopePure
+  | cons x xs ih =>
+    rw [List.mapM_cons]
+    apply KeepsScope.bind (keep x (by simp))
+    intro y
+    apply KeepsScope.bind (ih (fun z h => keep _ (List.mem_cons_of_mem _ h)))
+    intro ys
+    exact scopePure
+
+private theorem showScope (t : Check.Ty) : KeepsScope (Check.showTy t) := by
+  induction t using Check.showTy.induct <;> rw [Check.showTy]
+  all_goals path_scope
+  all_goals first
+    | assumption
+    | apply KeepsScope.map; assumption
+    | unfold Check.defOf; path_scope
+
+private theorem namedScope {name} : KeepsScope (Check.namedTypeAt d name) := by
+  cases d with
+  | zero => intro a v z h; rw [Check.namedTypeAt] at h; contradiction
+  | succ d =>
+    rw [Check.namedTypeAt.eq_def]
+    dsimp only [Check.q,Check.unit]
+    path_scope
+
+private theorem resultScope {x y} : KeepsScope (Check.resultTy x y) := by
+  unfold Check.resultTy
+  dsimp only
+  path_scope
+  all_goals first | exact showScope _ | (intro a v z h; cases h; exact ⟨rfl,rfl⟩)
+
+set_option maxHeartbeats 1000000 in
+private theorem instanceScope {ts} : KeepsScope (Check.instTysAt d key ts s) := by
+  cases d with
+  | zero => intro a v z h; rw [Check.instTysAt] at h; contradiction
+  | succ d =>
+    rw [Check.instTysAt.eq_def]
+    dsimp only
+    path_scope
+    all_goals first
+      | exact declarationScope
+      | exact KeepsScope.map (fun x _ => showScope x)
+      | (intro a v z h; cases h; exact ⟨rfl,rfl⟩)
+
+private structure TypeScope (d : Nat) : Prop where
+  ty : ∀ t, KeepsScope (Check.tyAt d t)
+  generic : ∀ name args sp, KeepsScope (Check.instGenericAt d name args sp)
+
+set_option maxRecDepth 4096 in
+set_option maxHeartbeats 2000000 in
+private theorem typeScope (d : Nat) : TypeScope d := by
+  induction d with
+  | zero =>
+    constructor
+    · intro t a v z h; rw [Check.tyAt] at h; contradiction
+    · intro name args sp a v z h; rw [Check.instGenericAt] at h; contradiction
+  | succ d ih =>
+    constructor
+    · intro t
+      rw [Check.tyAt.eq_def]
+      dsimp only
+      path_scope
+      all_goals first
+        | exact qualifyScope
+        | exact boundScope
+        | exact namedScope
+        | exact resultScope
+        | exact ih.ty _
+        | exact ih.generic _ _ _
+        | exact KeepsScope.map (fun x _ => ih.ty x)
+    · intro name args sp
+      rw [Check.instGenericAt.eq_def]
+      dsimp only
+      path_scope
+      all_goals first | exact instanceScope | exact KeepsScope.map (fun x _ => ih.ty x)
+
+/-- A generic constructor may allocate an instance or check an alias
+target. It can also check range endpoints in its type arguments. -/
+theorem genericScope {args member} :
+    KeepsScope (Check.exprBodyAt (d+1) (.mk (.genericPath p args member) s) w) := by
+  rw [Check.exprBodyAt.eq_def]
+  dsimp only [Expr.k]
+  path_scope
+  all_goals first | exact qualifyScope | exact (typeScope d).generic _ _ _
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
