@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 491
+# F0019 expression induction, #440 checkpoint 492
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 492, Set accumulator widening
+
+`siblingFixed` proves idempotence of sibling widening. `widenExit` shows
+that widening the source preserves the absence of coercions to a fixed
+target, including map keys and values and every nested tuple component.
+`setStep` uses it when union widens a set accumulator. Difference and
+intersection retain its type, and concatenation fails on sets. The gate
+checks 1,457 reports. Twelve named obligations remain.
 
 ### Checkpoint 491, Binary operators that read collection hints
 

@@ -4153,6 +4153,104 @@ theorem binaryPending {op l r t u}
     simp [Check.narrowsToNat] at need
     simp [Check.isInt,need] at ok
 
+/-- A sibling hint has no remaining Nat leaves, even inside tuples. -/
+theorem siblingFixed (t : Check.Ty) : Check.siblingTy (Check.siblingTy t) = Check.siblingTy t := by
+  induction t using Check.siblingTy.induct
+  case case6 ts ih =>
+    simp only [Check.siblingTy,List.map_map]
+    exact congrArg Check.Ty.tuple (List.map_congr_left ih)
+  case case7 t h₁ h₂ h₃ h₄ h₅ h₆ =>
+    have eq : Check.siblingTy t = t := by
+      rw [Check.siblingTy.eq_def]
+      split <;> first | rfl | (exfalso; solve_by_elim)
+    rw [eq,eq]
+  all_goals simp_all only [Check.siblingTy]
+
+/-- Widening the accumulator of a union cannot introduce a coercion
+to a hint already widened by the enclosing comparison. -/
+theorem widenExit {u t : Check.Ty} (fixed : Check.siblingTy t = t)
+    (plain : Check.needsCoerce u t = false) :
+    Check.needsCoerce (Check.siblingTy u) t = false := by
+  induction u using Check.siblingTy.induct generalizing t
+  case case7 u h₁ h₂ h₃ h₄ h₅ h₆ =>
+    rw [Check.siblingTy.eq_def]
+    split <;> first | exact plain | (exfalso; solve_by_elim)
+  all_goals cases t <;> (rw [Check.siblingTy.eq_def] <;> try rfl)
+  case case1.nat => rw [Check.siblingTy] at fixed; contradiction
+  all_goals
+    rw [Check.needsCoerce.eq_def] at plain
+    split at plain
+    · rename_i eq
+      have same := (congrArg Check.siblingTy (eq_of_beq eq)).trans fixed
+      rw [Check.siblingTy.eq_def] at same
+      rw [same,Check.needsCoerce.eq_def,ite_eq_left (beq_self_eq_true _)]
+  all_goals
+    simp only [Check.siblingTy,Check.narrowsToNat,Bool.false_and,Bool.false_eq_true,
+      ↓reduceIte] at plain fixed
+    try contradiction
+  all_goals
+    dsimp only
+    rw [Check.needsCoerce.eq_def]
+    split
+    · rfl
+  all_goals simp only [Check.narrowsToNat,Bool.false_and,Bool.false_eq_true,↓reduceIte]
+  · rename_i _ ih _ _ _
+    exact ih (Check.Ty.set.inj fixed) plain
+  · rename_i _ ih _ _ _
+    exact ih (Check.Ty.seq.inj fixed) plain
+  · rename_i _ _ ik iv _ _ _ _
+    obtain ⟨fk,fv⟩ := Check.Ty.map.inj fixed
+    obtain ⟨pk,pv⟩ := Bool.or_eq_false_iff.mp plain
+    exact Bool.or_eq_false_iff.mpr ⟨ik fk pk,iv fv pv⟩
+  · rename_i xs ih ys before after
+    have stable := Check.Ty.tuple.inj fixed
+    rw [List.length_map]
+    cases eq : xs.length == ys.length with
+    | false => rfl
+    | true =>
+      rw [eq,Bool.true_and] at plain
+      rw [Bool.true_and]
+      clear eq fixed before after
+      induction xs generalizing ys with
+      | nil => rfl
+      | cons x xs tail =>
+        cases ys with
+        | nil => rfl
+        | cons y ys =>
+          obtain ⟨fy,fs⟩ := List.cons.inj stable
+          rw [Check.needsCoerceAny,Bool.or_eq_false_iff] at plain
+          rw [List.map_cons,Check.needsCoerceAny,Bool.or_eq_false_iff]
+          exact ⟨ih x (.head _) fy plain.1,tail (fun a h => ih a (.tail _ h)) ys plain.2 fs⟩
+
+/-- The set result is the old accumulator type or its sibling widening.
+Concatenation cannot successfully consume a set accumulator. -/
+theorem setStep {op q t y} {p : V}
+    (kind : TypedOp op) (shape : p.ty = Check.Ty.set y)
+    (plain : Check.needsCoerce p.ty (Check.siblingTy (.set t)) = false)
+    (run : (Check.binaryValuesAt d op p q s).run b = .ok (v,z)) :
+    (∃ y, v.ty = .set y) ∧ Check.needsCoerce v.ty (Check.siblingTy (.set t)) = false := by
+  have widened := widenExit (siblingFixed (.set t)) plain
+  rw [shape] at plain widened
+  cases d with
+  | zero => rw [Check.binaryValuesAt] at run; contradiction
+  | succ d =>
+    rw [Check.binaryValuesAt.eq_def] at run
+    dsimp only at run
+    rw [shape] at run
+    cases kind <;>
+      simp only [Check.isBv,Check.isDecimal,Check.isInt,↓reduceIte,
+        Bool.false_eq_true,pure_bind] at run
+    case concat =>
+      obtain ⟨_,_,fail,_⟩ := BodyHistory.bindRun run
+      obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun fail
+      contradiction
+    all_goals repeat' split at run
+    all_goals
+      cases run
+      first
+      | exact ⟨⟨_,rfl⟩,plain⟩
+      | exact ⟨⟨_,Check.siblingTy.eq_def _⟩,widened⟩
+
 /-- Remaining syntax in a hint-dependent right operand that still needs a
 conversion after its intrinsic check. -/
 def PendingSibling (t : Check.Ty) : _root_.Surface.ExprKind → Prop
