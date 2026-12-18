@@ -51,6 +51,7 @@ mod generics;
 mod ghost;
 mod history;
 mod hofs;
+mod impl_patterns;
 mod make;
 mod nat;
 mod probability;
@@ -2017,11 +2018,13 @@ impl<'a> Lowerer<'a> {
                         cur_name = next_name;
                         continue;
                     }
-                    // Resolve both halves in the declaring unit. The interned
-                    // implementation type alone cannot recover an interface.
+                    // A non-generic alias has no parameters of its own. Its cached
+                    // type and opacity must be independent of the first use site.
                     return self.in_unit(unit, |this| {
-                        let ty = this.ty(target)?;
-                        Ok((ty, this.type_expr_opaque(target, None)))
+                        this.with_subst(HashMap::new(), |this| {
+                            let ty = this.ty(target)?;
+                            Ok((ty, this.type_expr_opaque(target, None)))
+                        })
                     });
                 }
                 None => return err(cur_name.span, format!("there's no type {}", cur_name.text)),
@@ -2094,6 +2097,14 @@ impl<'a> Lowerer<'a> {
                 Ok(self.intern_fn_type(inputs, output, opacity, t.span))
             }
             TypeExprKind::Path(path, args) => {
+                // A lexical parameter shadows imports even inside a tuple or alias
+                // argument. Qualified names and applied constructors still name items.
+                if args.is_empty()
+                    && let [param] = path.segments.as_slice()
+                    && let Some(&ty) = self.ty_subst.get(&param.text)
+                {
+                    return Ok(ty);
+                }
                 let (unit, rest) = self.resolve_path(path);
                 if rest.len() != 1 {
                     return err(path.span, format!("there's no type {}", path.text()));
@@ -2101,9 +2112,6 @@ impl<'a> Lowerer<'a> {
                 let qkey = format!("{}{}", self.units[unit].prefix, rest[0]);
                 if unit == self.cur && args.is_empty() {
                     let name = path.last();
-                    if let Some(&sub) = self.ty_subst.get(&name.text) {
-                        return Ok(sub);
-                    }
                     if name.text == "Self" {
                         if let Some(ty) = self.self_ty {
                             return Ok(ty);
@@ -8498,9 +8506,14 @@ impl<'a> Lowerer<'a> {
                 if !body.stmts.is_empty() {
                     return err(body.span, "a fairness's quantifier has no `let`s");
                 }
-                let mut all = binders;
-                all.extend(self.names(b, more, "a fairness's")?);
-                self.fairness_in(b, all, &body.tail, state, out, depth)
+                b.enter();
+                let result = (|| {
+                    let mut all = binders;
+                    all.extend(self.names(b, more, "a fairness's")?);
+                    self.fairness_in(b, all, &body.tail, state, out, depth)
+                })();
+                b.leave();
+                result
             }
             ExprKind::Path(path) => match self.callables.get(&self.qualify(path)).cloned() {
                 Some(Callable::Formula { item, fairness: true, unit }) => {
@@ -8640,7 +8653,6 @@ impl<'a> Lowerer<'a> {
         state: Ty,
     ) -> R<(ActionId, Vec<ir::Expr>)> {
         let [param] = params else { return err(body.span, "a fairness's action takes one state") };
-        let captures = self.captures(b, body);
         let mut inner = self.body(Ctx::Action);
         let ty = match &param.ty {
             Some(ann) => {
@@ -8655,6 +8667,8 @@ impl<'a> Lowerer<'a> {
         let Some(param_id) = param.as_ident() else {
             return err(param.span, "a fairness action parameter must be an identifier");
         };
+        let mut captures = self.captures(b, body);
+        captures.retain(|(name, _)| name != &param_id.text);
         inner.bind(&param_id.text, ty, param_id.span);
         for (name, id) in &captures {
             inner.bind_capture(name, b, *id, body.span);

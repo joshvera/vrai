@@ -50,3 +50,45 @@ FIXTURES = {
     "Separate": view(1, 3, "self.kind != 3"),
     "Seen": view(2, 3, "self.kind <= 3"),
 }
+
+# A nested choice splits on the outer loop at 64 * workers iterations.
+# Only two units yield. Check their actual Splitter positions at discovery.
+ROOTS = """struct State { kind: Int, tag: Int }
+impl State {
+    action init() -> State {
+        any i in 0..256 {
+            require i < 2;
+            if i == 0 {
+                any {
+                    State { kind: 3, tag: 1 },
+                    State { kind: 2, tag: 0 },
+                    State { kind: 3, tag: 0 },
+                }
+            } else { State { kind: 2, tag: 1 } }
+        }
+    }
+    action next(self) -> State { self }
+    fn key(self) -> Int { self.kind }
+    fn valid(self) -> Bool { self.kind < 2 }
+}
+model m {
+    init = State::init; next = State::next;
+    view = State::key; invariants = [State::valid];
+}
+"""
+
+
+def triple(middle: str, last: str, predicate: str) -> str:
+    return view(1, 2, predicate).replace(
+        "if self.kind == 0 { State { kind: 2, tag: 0 } }",
+        """if self.kind == 0 {
+            any { State { kind: 2, tag: 0 }, MIDDLE, State { kind: 2, tag: 1 } }
+        }""".replace("MIDDLE", middle)).replace(
+            "else { State { kind: 2, tag: 1 } }", "else { " + last + " }")
+
+
+FOUR = {
+    "Split": triple("State { kind: 3, tag: 1 }", "State { kind: 3, tag: 0 }", "self.kind <= 3"),
+    "Descent": triple("State { kind: 2, tag: 0 }", "State { kind: 2, tag: 1 }", "self.kind < 2"),
+    "Roots": ROOTS,
+}

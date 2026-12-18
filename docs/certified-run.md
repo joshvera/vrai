@@ -33,6 +33,41 @@ checks both `three_data` models, `lost_update/one_proc` and `die_hard`.
 The checker process has a 600-second limit including decoding, recording
 and lowering. The reported cover or replay time excludes those stages.
 
+## Experimental Linux release bundle
+
+The [staging workflow](../.github/workflows/release-repro.yml) builds
+the release-profile tools twice on fresh GitHub-hosted x86-64 runners.
+It stages a workflow artifact only. It leaves tag publication and the
+ordinary CLI unchanged.
+
+Use the [release recipes](../formal/experimental/certified/justfile) from
+a reviewed checkout with Python 3.11 or newer. Supply the expected full
+commit and ref independently of the download.
+
+* `release COMMIT OUT` needs Docker, access to the pinned GHCR image,
+  a clean standalone clone and a fresh external output directory.
+  Each job copies a different host checkout into the same logical build
+  path in a fresh container. The image fixes the toolchains and reference
+  runtime. The commit fixes the Cargo lockfile and local Lake packages.
+  `build.txt` records those inputs and the runtime library hashes.
+* `compare-release COMMIT FIRST SECOND` takes two output directories
+  ending in `bundle`. It rehashes every archived member and the complete
+  tarball. A byte difference exits 1. Invalid evidence exits 2. The
+  optional `control` argument to `release` builds a second `ast_dump`
+  without the collector feature and requires the comparison to reject
+  that exporter and the archive, even with fresh checksums.
+* Download the `spock-linux-x86_64` workflow artifact. Before unpacking
+  the tarball, run `verify-release COMMIT DIRECTORY REF` on the downloaded
+  directory with GitHub CLI. It checks the detached GitHub attestation
+  against this repository, the staging workflow, hosted runner, ref and
+  revision. It checks the signed hashes of the archive, its four members,
+  `SHA256SUMS` and `comparison.json` against the download.
+
+Both builders trust the same hosting provider, image and toolchains.
+The attestation records build provenance. Independent reproduction on
+another provider, release approval and evidence for a particular verdict
+remain separate requirements.
+
 ## Statement
 
 The public theorem takes a decoded request and a decoded observation.

@@ -1,6 +1,11 @@
 name: Check runner logs
 on:
   workflow_call:
+    inputs:
+      short_scan:
+        description: Limit the scan to two minutes for the small V2 dispatches
+        type: boolean
+        default: false
 permissions:
   actions: read
   contents: read
@@ -9,7 +14,7 @@ jobs:
     # The API cannot return this job's own log until it exits. Keep it off Jog
     # and do not forward any cache credentials to it.
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: ${{ inputs.short_scan && 2 || 15 }}
     steps:
       - uses: actions/checkout@v5
         with:

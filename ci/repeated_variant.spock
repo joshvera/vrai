@@ -1,0 +1,15 @@
+// The later binding must not overwrite the test on the same field.
+type Flag = | Off | On
+type Reply = | Named { flag: Flag }
+struct State { value: Reply }
+impl State {
+    action init() -> State { State { value: Named { flag: On } } }
+    action next(self) -> State { self }
+    fn accepts(self) -> Bool {
+        match self.value {
+            Named { flag: Off, flag: other } => true,
+            Named { flag: _ } => false,
+        }
+    }
+}
+model repeated_field { init = State::init; next = State::next; invariants = [State::accepts]; }

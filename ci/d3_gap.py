@@ -20,6 +20,7 @@ BOUNDED = (
     ("key_value_store", "medium", 100_000),
     ("multi_paxos", "mc", 100_000),
     ("ewd998_chan", "trace", 100_000),
+    ("mc_reachability", "graph_7", 100_000),
 )
 FULL = (("jit4", "mc_reachability", "graph_7", None),
         ("vm1", "mc_reachability", "graph_7", None),
@@ -88,10 +89,10 @@ def compare(folder: Path, spec: str, model: str, bound: int | None) -> str:
 def main(binaries: Path, out: Path, mode: str) -> int:
     if mode not in ("bounded", "diagnostic"):
         raise ValueError("expected bounded or diagnostic")
-    if len(set(BOUNDED_PAIRS)) != 20 or len(set(FULL)) != 3:
-        raise ValueError("expected three full and twenty bounded pairs")
+    if len(set(BOUNDED_PAIRS)) != 22 or len(set(FULL)) != 3:
+        raise ValueError("expected three full and twenty-two bounded pairs")
     cases = BOUNDED_PAIRS if mode == "bounded" else FULL + BOUNDED_PAIRS
-    expected = 20 if mode == "bounded" else 23
+    expected = 22 if mode == "bounded" else 25
     results = []
     for engine, stem, model, bound in cases:
         spec = f"specs/{stem}.spock"

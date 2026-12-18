@@ -257,6 +257,13 @@ structure BoundInfo where
   subst : List (String × Ty)
   selfTy? : Option Ty
 
+/-- A test pattern can introduce a local even on a variant. Preserve the
+decision from the visit, before later declarations complete the variant. -/
+inductive PatternRole where
+  | binding
+  | ctor (owner : Ty) (index : Nat)
+  deriving BEq, Repr
+
 structure St where
   units : Array SrcUnit
   cur : Nat := 0
@@ -370,9 +377,20 @@ structure St where
   /-- Conflicting resolutions are sticky, including when the original value is
   restored. Ordinary writes use none, instance writes use their exact key. -/
   resClash : Std.HashSet (Option String × Nat × Nat × Nat) := {}
+  /-- Only for comparisons with Spock built with experimental-upstream. -/
+  structLets : Bool := false
   /-- A conflicting type, pattern or destination survives restoring the old value.
   Keep this separate from the resolution history at the same span. -/
   typeClash : Std.HashSet (TypeSite × Option String × Nat × Nat × Nat) := {}
+  /-- The pattern's own span, including synthesized shorthand. -/
+  patternRoles : Std.HashMap (Option String × Nat × Nat × Nat) (Ty × PatternRole) := {}
+
+/-- As with recordBound, retain the first observation. Reusing a range
+must not replace its original occurrence or its recording owner. -/
+def St.observePattern (s : St) (sp : Span) (t : Ty) (role : PatternRole) :=
+  if !s.record then s.patternRoles else
+  let owner := if s.inMono || s.synthetic then s.within else none
+  s.patternRoles.insertIfNew (owner,s.cur,sp.lo,sp.hi) (t,role)
 
 /-- Compare before insertion, in the table that actually receives the write.
 A nonnegative literal narrows in place, so the expected predecessor there
@@ -883,11 +901,17 @@ def V.negative (v : V) : Option Int :=
   | none, some n => if n < 0 then some n else none
   | none, none => none
 
+/-- An exclusive bound can share a key with its inclusive predecessor only
+when both are valid Int literals. Supplied graphs can exceed the parser's range. -/
+def boundPred? (n : Int) : Option Int :=
+  if bvFits (.bv true 64) n && bvFits (.bv true 64) (n - 1) then some (n - 1) else none
+
 /-- `bound_text`: render paths in the declaring unit, while it is still current.
 The display name is separate from the lookup key. -/
 def boundText (e : Expr) (minusOne : Bool) : M String := do
   if !minusOne then return ← text checkDepth e
-  if let .mk (.int n) _ := e then return toString (n - 1)
+  if let .mk (.int n) _ := e then
+    if let some pred := boundPred? n then return toString pred
   return s!"{side e (← text checkDepth e)} - 1"
 where
   side (e : Expr) (name : String) : String := match e with

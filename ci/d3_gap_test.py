@@ -3,7 +3,16 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from d3_gap import compare
+from d3_gap import BOUNDED_PAIRS, FULL, compare
+
+
+class GapInventory(unittest.TestCase):
+    def test_every_killed_model_has_the_same_bound_on_both_engines(self):
+        for stem, model in {(stem, model) for _, stem, model, _ in FULL}:
+            with self.subTest(spec=stem, model=model):
+                pairs = [(engine, bound) for engine, spec, name, bound in BOUNDED_PAIRS
+                         if (spec, name) == (stem, model)]
+                self.assertCountEqual(pairs, [("jit4", 100_000), ("vm1", 100_000)])
 
 
 class GapComparison(unittest.TestCase):

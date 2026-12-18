@@ -1,0 +1,1088 @@
+import Lean.CoreM
+import Lean.Util.CollectAxioms
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoots
+
+/-! Check the statement induction and its regressions on the built module. -/
+open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
+open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyEntry
+
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
+open _root_.Surface TypedTLA
+open _root_.Surface.Check (St)
+
+/- The checker records internal tuple and action slots in addition to
+   the two component names. Exercise the same plan on both paths. -/
+private def emptyΓ : TyEnv := fun _ => none
+private def noFns : FnTyEnv := fun _ => none
+private def start : St :=
+  { units := #[default], model := default, record := true, within := some "test" }
+private def pair : Check.Ty := .tuple [.bool,.bool]
+private def pairTy := Front.tupTy [.bool,.bool]
+private def pairPat : Pattern := .mk (.tuple [
+  .mk (.path ⟨[⟨"a",⟨5,6⟩⟩],⟨5,6⟩⟩) ⟨5,6⟩,
+  .mk (.path ⟨[⟨"b",⟨8,9⟩⟩],⟨8,9⟩⟩) ⟨8,9⟩]) ⟨4,10⟩
+private def literal : SExpr := .mk (.bool true) ⟨14,18⟩
+private def pairExpr : SExpr := .mk (.tuple [literal,.mk (.bool false) ⟨20,25⟩]) ⟨13,26⟩
+private def callExpr : SExpr :=
+  .mk (.call (.mk (.path ⟨[⟨"take",⟨13,17⟩⟩],⟨13,17⟩⟩) ⟨13,17⟩) []) ⟨13,19⟩
+private def takeFn : FnItem :=
+  { (default : FnItem) with kind := .action, name := ⟨"take",default⟩ }
+private def actionStart : St :=
+  { start with body := { ctx := .action }
+               fnDefs := start.fnDefs.insert "take" (takeFn,0)
+               callables := start.callables.insert "take" (.action [] pair) }
+private def pairStmt (step : Bool) : SStmt :=
+  .let_ pairPat none (if step then callExpr else pairExpr) ⟨0,27⟩
+private def checkPair (step : Bool) :=
+  if step then (Check.stepStmtAt 8 (pairStmt true)).run actionStart
+  else (binding 8 (pairStmt false)).run start
+
+private def ctx (st : St) := Cx.forCall st 0 "test" "test"
+private def plan (c : Cx) (step : Bool) : PRes noFns :=
+  let v : Open noFns pairTy := fun _ => do
+    (← varAt (c.temp "l") pairTy).at? pairTy "a tuple"
+  let slots := { c.deeper with
+    locals := if step then ("(step)", c.temp "l") :: c.locals else c.locals }
+  ⟨trueO,true,[
+    ⟨c.name "a",.bool,fieldO [.bool,.bool] 0 v .bool⟩,
+    ⟨c.name "b",.bool,fieldO [.bool,.bool] 1 v .bool⟩],
+    ((slots.bindVar "(tuple)" (c.temp "l")).bind "a").bind "b"⟩
+private def env (c : Cx) := letEnv (plan c false).lets (emptyΓ.extend (c.temp "l") pairTy)
+private def afterPair (step : Bool) : St :=
+  { start with body := { ctx := if step then .action else .fn
+                         scopes := [[("b",.bool,.none),("a",.bool,.none),("(tuple)",pair,.none)] ++
+                           (if step then [("(step)",pair,.none)] else [])] } }
+
+theorem tuplePlan (st : St) (step : Bool) :
+    PatternChild noFns (ctx st) 8 pairPat pair pairTy (plan (ctx st) step) step ∧
+    Ready (plan (ctx st) step).lets (emptyΓ.extend ((ctx st).temp "l") pairTy) ∧
+    Post st (afterPair step) (env (ctx st)) (plan (ctx st) step).cx := by
+  refine ⟨⟨?_,rfl⟩,?_,rfl,rfl,rfl,rfl,rfl,?_,?_⟩
+  · cases step <;> simp [pairPat,matchBinding,bindingWrites,pair,pairTy,
+      Bind.bind,Except.bind,pure,Except.pure,Cx.lay,Front.lay,Front.layDepth] <;> rfl
+  · have get (Δ : TyEnv) (hit : Δ ((ctx st).temp "l") = some pairTy) :
+        ∃ t : Tm noFns Δ pairTy, varAt ((ctx st).temp "l") pairTy = .ok t := by
+      unfold varAt Tm.var
+      split <;> rename_i h <;> rw [hit] at h <;> cases h
+      simp [Bind.bind,Except.bind,STm.at,Tm.at?,Tm.cast,pure,Except.pure]
+    obtain ⟨u,left⟩ := get (emptyΓ.extend ((ctx st).temp "l") pairTy) (by simp [TyEnv.extend])
+    obtain ⟨v,right⟩ := get ((emptyΓ.extend ((ctx st).temp "l") pairTy).extend
+      ((ctx st).name "a") .bool) (by simp [TyEnv.extend,Cx.temp_ne_name])
+    simp [Ready,plan,fieldO,Tm.field,left,right,Tm.at?,STm.at,Tm.cast,
+      Bind.bind,Except.bind,pure,Except.pure]
+  · intro h; contradiction
+  · have slot : env (ctx st) ((ctx st).temp "l") = some pairTy := by
+      simp [env,plan,letEnv,TyEnv.extend,Cx.temp_ne_name]
+    intro name t info hit
+    by_cases a : name = "a"
+    · subst name
+      change some (Check.Ty.bool,Check.Opaque.none) = some (t,info) at hit
+      cases hit
+      exact ⟨(ctx st).name "a",.bool,.inl rfl,rfl,rfl⟩
+    by_cases b : name = "b"
+    · subst name
+      change some (Check.Ty.bool,Check.Opaque.none) = some (t,info) at hit
+      cases hit
+      exact ⟨(ctx st).name "b",.bool,.inl rfl,rfl,rfl⟩
+    by_cases tuple : name = "(tuple)"
+    · subst name
+      change some (pair,Check.Opaque.none) = some (t,info) at hit
+      cases hit
+      exact ⟨(ctx st).temp "l",pairTy,.inl rfl,rfl,slot⟩
+    cases step
+    · simp [afterPair,List.lookup,beq_eq_false_iff_ne.mpr a,
+        beq_eq_false_iff_ne.mpr b,beq_eq_false_iff_ne.mpr tuple] at hit
+    · by_cases action : name = "(step)"
+      · subst name
+        change some (pair,Check.Opaque.none) = some (t,info) at hit
+        cases hit
+        exact ⟨(ctx st).temp "l",pairTy,.inl rfl,rfl,slot⟩
+      simp [afterPair,List.lookup,beq_eq_false_iff_ne.mpr a,beq_eq_false_iff_ne.mpr b,
+        beq_eq_false_iff_ne.mpr tuple,beq_eq_false_iff_ne.mpr action] at hit
+
+theorem tupleMissing (step : Bool) (st : St) :
+    ¬ Post st (afterPair step) emptyΓ (plan (ctx st) step).cx := by
+  intro post
+  obtain ⟨x,τ,_,_,bad⟩ := post.frame.scope.visible "a" .bool .none
+    (by cases step <;> rfl)
+  contradiction
+
+theorem tupleCheck (step : Bool) :
+    (do
+      if step then Check.bind "(step)" pair
+      Check.letPatternAt 7 pairPat pair .none).run
+      { start with body := { ctx := if step then .action else .fn } } = .ok ((),afterPair step) := by
+  cases step <;> simp [Check.letPatternAt,pairPat] <;> rfl
+
+/-- Different checker and translator budgets. In particular this also
+covers reading the synthetic slot and names outside the pattern. -/
+theorem pairReads (st : St) (name : String) :
+    BodyBindings.SameRead start (afterPair false) (ctx st).deeper (plan (ctx st) false).cx
+      (BodyBindings.origins pairPat) name := by
+  have pat : (Check.letPatternAt 7 pairPat pair .none).run start = .ok ((),afterPair false) :=
+    tupleCheck false
+  exact BodyBindings.valueReads (s := start) rfl pat (tuplePlan st false).1.matched name
+
+private def pairRecord (step : Bool) : St :=
+  if step then { actionStart with resAt := start.resAt.insert (0,13,17) (.fn "take") }
+  else { start with tyAt := start.tyAt.insert (0,13,26) pair }
+
+theorem tupleMove (step : Bool) :
+    Move emptyΓ (ctx (pairRecord step)) (if step then 7 else 6) (afterPair step) step (pairStmt step) 2
+      (env (ctx (pairRecord step))) (plan (ctx (pairRecord step)) step).cx := by
+  have pat := (tuplePlan (pairRecord step) step).1
+  cases step
+  · refine .pattern (t := pair) (σ := pairTy) (r := plan (ctx (pairRecord false)) false)
+      (by simp [pairPat,Simple]) (by intro h; contradiction) ?_ ?_ pat.matched pat.total
+    · simp [Cx.checkTy,Cx.tyAtRec,ctx,Cx.forCall,pairRecord,start,pairExpr,
+        Expr.sp,pure,Except.pure]
+    · simp [pair,pairTy,Front.lay,Front.layAll,Front.layDepth]
+  · refine .bound (key := "take") (recv := none) (args := []) (f := takeFn)
+      (home := 0) (params := []) (t := pair) (σ := pairTy) (Δ := emptyΓ)
+      (r := plan (ctx (pairRecord true)) true) (by simp [Draw,Simple,pairPat]) ?_ ?_ ?_
+      pat.matched pat.total (fun _ _ => rfl)
+    · simp [calledAction,callExpr,Cx.resAtRec,ctx,Cx.forCall,pairRecord,actionStart,start,takeFn]
+      rfl
+    · simp [actionOf,ctx,Cx.forCall,pairRecord,actionStart,start,pure,Except.pure]
+    · simp [Cx.lay,pair,pairTy,Front.lay,Front.layAll,Front.layDepth,pure,Except.pure]
+
+
+/- A let wildcard binds "_". A require-let wildcard leaves locals alone. -/
+private def wild : Pattern := .mk .wild ⟨4,5⟩
+private def wildStmt : SStmt := .let_ wild none literal ⟨0,19⟩
+private def afterWild : St :=
+  { start with body := { ctx := .fn, scopes := [[("_",.bool,.none)]] } }
+private def wildPlan (c : Cx) : PRes noFns :=
+  ⟨trueO,true,[⟨c.name "_",.bool,fun _ => varAt (c.temp "l") .bool⟩], c.deeper.bind "_"⟩
+private def wildEnv (c : Cx) := letEnv (wildPlan c).lets (emptyΓ.extend (c.temp "l") .bool)
+private def recorded : St :=
+  { start with
+    tyAt := ((start.tyAt.insert (0,30,34) .bool).insert (0,20,21) .bool).insert (0,14,18) .bool
+    resAt := start.resAt.insert (0,20,21) (.const "K")
+    consts := start.consts.insert "K" ⟨default,0,some (.mk (.bool true) ⟨30,34⟩),0,false⟩ }
+
+theorem wildPost (st : St) (read : (ctx st).checkTy literal.sp = .ok .bool) :
+    Move emptyΓ (ctx st) 6 afterWild false wildStmt 2 (wildEnv (ctx st)) ((ctx st).deeper.bind "_") ∧
+    Post st afterWild (wildEnv (ctx st)) ((ctx st).deeper.bind "_") := by
+  constructor
+  · refine .pattern (r := wildPlan (ctx st)) (σ := .bool) (by simp [Simple,wild])
+      (by intro bad; contradiction) read ?_ ?_ rfl
+    · simp [Front.lay,Front.layDepth]
+    · simp [wild,matchBinding,bindingWrites,Bind.bind,Except.bind,pure,Except.pure]
+      rfl
+  · refine ⟨rfl,rfl,rfl,rfl,rfl,fun h => by contradiction,?_⟩
+    intro name t info hit
+    by_cases h : name = "_"
+    · subst name
+      change some (Check.Ty.bool,Check.Opaque.none) = some (t,info) at hit
+      cases hit
+      exact ⟨(ctx st).name "_",.bool,.inl rfl,rfl,rfl⟩
+    simp [afterWild,List.lookup,beq_eq_false_iff_ne.mpr h] at hit
+
+theorem noCycle (st m : St) (j : Nat) (step : Bool) (stmt : SStmt) (cost : Nat) (Δ : TyEnv)
+    (next : Cx) :
+    ¬ Move emptyΓ (ctx st) j m step stmt cost Δ {next with consts := ["K"]} := by
+  intro move
+  have bad := congrArg Cx.consts (moveCaller move)
+  change ["K"] = [] at bad
+  contradiction
+
+theorem wildRead : (ctx recorded).checkTy literal.sp = .ok .bool := by
+  simp [Cx.checkTy,Cx.tyAtRec,ctx,Cx.forCall,recorded,start,literal,Expr.sp,pure,Except.pure]
+
+theorem matchMove :
+    Move emptyΓ (ctx recorded) 7 start true (.requireLet wild literal default) 1
+      (emptyΓ.extend ((ctx recorded).temp "l") .bool) (ctx recorded).deeper := by
+  refine .matching (r := (⟨trueO,true,[],(ctx recorded).deeper⟩ : PRes noFns))
+    (σ := .bool) wildRead ?_ ?_
+  · simp [Front.lay,Front.layDepth]
+  · simp [wild,matchPat,pure,Except.pure]
+
+private def useName (name : String) (sp : Span) : SExpr :=
+  .mk (.path ⟨[⟨name,sp⟩],sp⟩) sp
+
+private def userPat (name : String) : Pattern :=
+  .mk (.path ⟨[⟨name,⟨4,11⟩⟩],⟨4,11⟩⟩) ⟨4,11⟩
+private def userStmt (name : String) : SStmt :=
+  .let_ (userPat name) (some (.mk (.path ⟨[⟨"Bool",⟨12,16⟩⟩],⟨12,16⟩⟩ []) ⟨12,16⟩))
+    (.mk (.bool true) ⟨19,23⟩) ⟨0,24⟩
+private def project (name : String) : SExpr :=
+  .mk (.component (useName name ⟨28,35⟩) 0 ⟨36,37⟩) ⟨28,37⟩
+
+private def checkTail (heads : List SStmt) (tail : SExpr) : IO Unit := do
+  let .ok (_,st) := (values 16 (some .bool) heads tail).run start
+    | throw (IO.userError "value block rejected by checker")
+  match trBlock 16 noFns emptyΓ (ctx st) heads tail with
+  | .ok ⟨.bool,_⟩ => pure ()
+  | .error msg => throw (IO.userError msg)
+  | _ => throw (IO.userError "expected a Boolean block")
+
+private def checkBound (tail : SExpr) : IO Unit := do
+  let rhs : SExpr := .mk (.tuple [.mk (.bool true) ⟨41,45⟩,.mk (.bool false) ⟨47,52⟩]) ⟨40,53⟩
+  let f := { takeFn with body := .mk [] rhs ⟨39,54⟩ }
+  let .ok (_,callee) := (Check.exprAt 16 rhs (some pair)).run
+      { actionStart with within := some "take", fnDefs := start.fnDefs.insert "take" (f,0) }
+    | throw (IO.userError "tuple result rejected by checker")
+  let .ok (_,st) := (steps 16 .bool [pairStmt true] tail).run
+      { callee with within := some "test" }
+    | throw (IO.userError "action block rejected by checker")
+  let .error msg := trBlockA 24 noFns emptyΓ (ctx st) _ (Alg.act noFns .bool) (.top .bool)
+      [pairStmt true] tail | pure ()
+  throw (IO.userError msg)
+
+private def checkShadowing : IO Unit := do
+  -- A component can shadow the checker's preceding slot.
+  let shadow : Pattern := .mk (.tuple [userPat "(tuple)",.mk .wild ⟨12,13⟩]) ⟨3,14⟩
+  checkTail [.let_ shadow none pairExpr ⟨0,27⟩] (useName "(tuple)" ⟨28,35⟩)
+  -- The latest subtuple is (Bool, Bool). Its parent has a tuple in position zero.
+  let nested : Pattern := .mk (.tuple [pairPat,.mk .wild ⟨11,12⟩]) ⟨3,13⟩
+  let rhs : SExpr := .mk (.tuple [pairExpr,.mk (.bool false) ⟨40,45⟩]) ⟨12,46⟩
+  checkTail [.let_ nested none rhs ⟨0,47⟩] (project "(tuple)")
+
+private def checkSlotOverSource : IO Unit := do
+  -- Projecting requires the new tuple slot. The earlier source local is a Bool.
+  let sp : Span := ⟨0,1⟩
+  let source : Pattern := .mk (.path ⟨[⟨"(tuple)",sp⟩],sp⟩) sp
+  checkTail [.let_ source none (.mk (.bool false) ⟨2,3⟩) ⟨0,3⟩,
+             .let_ pairPat none pairExpr ⟨3,27⟩] (project "(tuple)")
+
+/-- Check source writes in order and the target locals and lets that survive
+into the continuation. An existing Wrap must lose to the nested tuple write. -/
+private def checkBindingModes : IO Unit := do
+  checkTail [wildStmt] (useName "_" ⟨28,29⟩)
+  checkBound (useName "a" ⟨28,29⟩)
+  let st := { start with
+    types := #[⟨"V",.variant [⟨"Wrap",[]⟩,⟨"Empty",[]⟩]⟩,⟨"Box",.struct [⟨"pair",pair⟩]⟩]
+    typeUnits := #[0,0]
+    names := start.names.insert "Box" (.def_ 1)
+    ctors := start.ctors.insert "Wrap" [(0,0)] }
+  let c := (ctx st).bindVar "Wrap" "previous"
+  let root := c.temp "l"
+  let check (s : St) (p : Pattern) (t : Check.Ty) (locals : List String)
+      (lets : List Var) : IO (PRes noFns) := do
+    let .ok (_,after) := (Check.letPatternAt 12 p t .none).run s
+      | throw (IO.userError "checker rejected the binding")
+    let .ok ty := c.lay t | throw (IO.userError "binding has no layout")
+    let .ok r := matchBinding (Φ := noFns) 12 c false root p t ty
+      | throw (IO.userError "translator rejected the binding")
+    unless after.body.scopes.map (·.map Prod.fst) == [locals] &&
+        r.cx.locals.map Prod.fst == locals ++ ["Wrap"] && r.lets.map (·.x) == lets do
+      throw (IO.userError s!"wrong binding order for {locals}")
+    return r
+  let empty ← check st (.mk (.tuple []) default) (.tuple []) ["(tuple)"] []
+  unless empty.cx.locals.lookup "(tuple)" == some root do
+    throw (IO.userError "empty tuple lost the root slot")
+  let nested : Pattern := .mk (.tuple [.mk (.tuple [userPat "Wrap",wild]) default,wild]) default
+  let t : Check.Ty := .tuple [.tuple [.def_ 0,.bool],.bool]
+  let r ← check st nested t ["_","_","Wrap","(tuple)","(tuple)"]
+    [c.temp "tuple",c.name "Wrap",c.name "_",c.name "_"]
+  unless r.cx.locals.lookup "Wrap" == some (c.name "Wrap") do
+    throw (IO.userError "old Wrap survived the nested binding")
+  let .ok ty := c.lay (.def_ 0) | throw (IO.userError "missing variant layout")
+  let .ok test := matchPat (Φ := noFns) .testing 12 r.cx (userPat "Wrap") (.def_ 0) ty
+      (fun _ => varAt (c.name "Wrap") ty) | throw (IO.userError "Wrap guard rejected")
+  unless !test.isTrue && test.lets.isEmpty && test.cx.locals == r.cx.locals do
+    throw (IO.userError "guard rebound Wrap instead of testing the constructor")
+  let box : Pattern := .mk (.named ⟨[⟨"Box",default⟩],default⟩
+    [(⟨"pair",default⟩,some pairPat)] false) default
+  let .error _ := (Check.letPatternAt 12 box (.def_ 1) .none).run st
+    | throw (IO.userError "ordinary recording enabled struct lets")
+  let _ ← check { st with structLets := true } box (.def_ 1) ["b","a","(tuple)"]
+    [c.temp "tuple",c.name "a",c.name "b"]
+  IO.println "Checked wildcard, empty tuple, Wrap shadowing and nested struct bindings"
+
+private def checkMapKey : IO Unit := do
+  let binder (x : String) (i : Nat) : Binder :=
+    let sp : Span := ⟨i,i+1⟩
+    .mk (.mk (.path ⟨[⟨x,sp⟩],sp⟩) sp)
+      (.in_ (.mk (.set [.mk (.bool true) ⟨i+3,i+7⟩]) ⟨i+2,i+8⟩)) ⟨i,i+8⟩
+  let key : SExpr := .mk (.tuple [useName "a" ⟨2,3⟩,useName "b" ⟨4,5⟩]) ⟨1,6⟩
+  let e : SExpr := .mk (.mapOf key (project "(key)") [binder "a" 40,binder "b" 50]) ⟨0,60⟩
+  let .ok (_,st) := (Check.exprAt 32 e none).run start
+    | throw (IO.userError "tuple map key rejected by checker")
+  match tr 32 noFns emptyΓ (ctx st) e with
+  | .ok ⟨.map _ .bool,_⟩ => pure ()
+  | .error msg => throw (IO.userError msg)
+  | _ => throw (IO.userError "expected a Boolean map value")
+
+private def sourceMid (x : String) : St :=
+  { start with body := { ctx := .fn, scopes := [[(x,.bool,.none)]] } }
+
+/-- The same obligations hold for every graph identifier, including
+a source name that shadows a slot. -/
+theorem sourceBool (x : String) :
+    Frame (sourceMid x) (emptyΓ.extend ((ctx start).name x) .bool) ((ctx start).bind x) ∧
+    ¬ Frame (sourceMid x) (emptyΓ.extend ((ctx start).name x) .int) ((ctx start).bind x) := by
+  constructor
+  · refine ⟨rfl,rfl,rfl,rfl,fun h => by contradiction,?_⟩
+    intro name t info hit
+    by_cases same : name = x
+    · subst name
+      simp [sourceMid,List.lookup] at hit
+      obtain ⟨rfl,rfl⟩ := hit
+      exact ⟨(ctx start).name x,.bool,.inl (by simp [Cx.bind,Cx.bindVar]),
+        rfl,by simp [TyEnv.extend]⟩
+    simp [sourceMid,List.lookup,beq_eq_false_iff_ne.mpr same] at hit
+  · intro frame
+    obtain ⟨v,τ,localName,lay,lookup⟩ := frame.scope.visible x .bool .none
+      (by simp [sourceMid,List.lookup])
+    simp [Cx.bind,Cx.bindVar] at localName
+    change some Ty.bool = some τ at lay
+    cases lay
+    simp [TyEnv.extend,← localName] at lookup
+
+theorem namedSlotMove :
+    Move emptyΓ (ctx start) 6 (sourceMid "(tuple)") false (userStmt "(tuple)") 1
+      (emptyΓ.extend ((ctx start).name "(tuple)") .bool) ((ctx start).bind "(tuple)") :=
+  .name (by intro bad; contradiction) (by intro bad; contradiction) (sourceBool "(tuple)").1.scope
+
+/-- No ordinary annotated edge can silently choose an integer for this
+Boolean, even when the caller supplies a different target environment. -/
+theorem namedSlotLayout {Δ c}
+    (move : Move emptyΓ (ctx start) 6 (sourceMid "(tuple)") false (userStmt "(tuple)") 1 Δ c) :
+    Δ ((ctx start).name "(tuple)") = some .bool := by
+  cases move with
+  | name _ _ scope =>
+    obtain ⟨v,τ,localName,lay,lookup⟩ := scope.visible "(tuple)" .bool .none rfl
+    simp [Cx.bind,Cx.bindVar] at localName
+    change some Ty.bool = some τ at lay
+    cases lay
+    rw [← localName] at lookup
+    exact lookup
+
+/-- Keeping the components alone loses a checker-visible tuple read. -/
+theorem missingSlot (st : St) (step : Bool) :
+    ¬ Scope (afterPair step) (env (ctx st)) (((ctx st).deeper.bind "a").bind "b") := by
+  intro scope
+  obtain ⟨v,τ,bound,_⟩ := scope.visible "(tuple)" pair .none rfl
+  have miss : (((ctx st).deeper.bind "a").bind "b").locals.lookup "(tuple)" = none := rfl
+  simp [miss] at bound
+
+/-- Two requested predicates can have different path spans and a single
+dispatch. Graph replay at one and state replay at the other must enter
+the same scope, without a lookup or replay premise from the caller. -/
+theorem repeatedEntry {g m} {st : St} {rs : BodyLimits.RequestRoots st} {r r' c c'}
+    (hc : Check.checkModel g m true = .ok st) (selected : BodyLimits.roots st = .ok rs)
+    (left : Requested rs false r c) (right : Requested rs false r' c')
+    (same : r.key = r'.key) :
+    ∃ b, Entry rs false r b c (.graph g m) ∧ Entry rs false r' b c' := by
+  obtain ⟨x,graph,replay,_⟩ := selectedEntries hc selected left
+  obtain ⟨y,_,other,_⟩ := selectedEntries hc selected right
+  obtain ⟨s,_,a,_,_,_,_,first,_⟩ := replay.block
+  obtain ⟨t,_,b,_,_,_,_,second,_⟩ := other.block
+  rw [same] at a
+  rw [entryUnique a b] at first
+  have eq := (Prod.mk.inj (Except.ok.inj (first.symm.trans second))).2
+  exact ⟨x,graph,eq.symm ▸ other⟩
+
+/- Exercise actual recorded checks as well as the local proof fixtures. -/
+#eval show IO Unit from do
+  for x in ["(tuple)","(step)","(key)"] do
+    checkTail [userStmt x] (useName x ⟨28,35⟩)
+  checkTail [pairStmt false] (project "(tuple)")
+  checkBound (project "(tuple)")
+  checkBound (project "(step)")
+  checkShadowing
+  checkBindingModes
+  checkSlotOverSource
+  checkMapKey
+  for step in [false,true] do
+    let .ok (_,m) := checkPair step | throw (IO.userError "tuple head rejected")
+    let names := m.body.scopes.map (·.map Prod.fst)
+    unless names == (afterPair step).body.scopes.map (·.map Prod.fst) do
+      throw (IO.userError s!"unexpected tuple locals {names}")
+    if step then
+      let some ("take",none,[]) := calledAction (ctx m) callExpr
+        | throw (IO.userError "bound tuple action was not recorded")
+      let .ok (_,_,[],.tuple [.bool,.bool]) := actionOf (ctx m) "take"
+        | throw (IO.userError "bound tuple action has the wrong signature")
+    else
+      let tail := useName "a" ⟨28,29⟩
+      let .ok (_,st) := (Check.exprAt 8 tail (some .bool)).run m
+        | throw (IO.userError "checker lost tuple component a")
+      let .ok ⟨.bool,_⟩ := trBlock 9 noFns emptyΓ (ctx st) [pairStmt false] tail
+        | throw (IO.userError "tuple binding did not translate through a")
+  let tail := useName "K" ⟨20,21⟩
+  let before := { start with
+    consts := recorded.consts, constTys := start.constTys.insert "K" .bool
+    tyAt := start.tyAt.insert (0,30,34) .bool }
+  let .ok (_,st) := (values 8 (some .bool) [wildStmt] tail).run before
+    | throw (IO.userError "checker rejected the wildcard and constant")
+  let c := ctx st
+  let .ok ⟨.bool,_⟩ := trBlock 9 noFns emptyΓ c [wildStmt] tail
+    | throw (IO.userError "wildcard and constant did not translate")
+  let bad := { c.deeper.bind "_" with consts := ["K"] }
+  let .error "translator: the constant K needs itself" := tr 6 noFns (wildEnv c) bad tail
+    | throw (IO.userError "fabricated constant stack failed to reproduce the cycle")
+  IO.println "Verified tuple, bound action and constant suffix controls"
+
+
+/-- The unweighted count allows one ordinary action let with two units.
+Its continuation still needs to translate the empty suffix. -/
+theorem tightLet {st : St} {rs : BodyLimits.RequestRoots st} {d b p ann sp tail Γ c}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs true d b [.let_ p ann literal sp] tail 2 Γ c) : False := by
+  have ordinary : ¬ Draw p literal := by
+    rintro ⟨_,_,_,_,_,_,_,bad,_⟩
+    cases bad
+  obtain ⟨j,h,room⟩ := here.letRoom selected ordinary
+  omega
+
+/-- The scan may fall through on a missing else. No checked loop
+can enter this case, independent of its translation budget. -/
+theorem missingElse {d b z test yes sp state}
+    (run : (Check.stepAt (d+1) (.mk (.if_ test yes none) sp) state).run b = .ok ((),z)) :
+    False := by
+  refine stepIfInduction (P := fun _ e => e ≠ .mk (.if_ test yes none) sp) run ?_ ?_ rfl
+  · intro _ _ leaf _ eq
+    subst_vars
+    exact leaf
+  · intros
+    intro eq
+    cases eq
+
+/-- The no arm has its own fuel check even at the last else. -/
+theorem tightElse {l c test yes no sp}
+    (h : BodyLimits.Scanned l c 1 (.action (.mk (.if_ test yes (some no)) sp))) :
+    False := by
+  obtain ⟨_,_,_,_,other⟩ := h.branches
+  exact Nat.lt_irrefl 0 other.actionRoom
+
+/-- A tuple literal takes the ordinary let path, even in a unit
+where a named action returns that same pair. -/
+theorem pairNoAction :
+    BodyLimits.ActionKeyAt (scanCx (ctx actionStart)) pairExpr none ∧
+    calledAction (ctx actionStart) pairExpr = none := by
+  have shape : NonCall pairExpr := by trivial
+  exact ⟨shape.noKey _,shape.negative _⟩
+
+/-- A path cannot reach a suffix with recording switched off, even
+without a layout or a supplied frame for its final state. -/
+theorem noLostRecording {g m st} {rs : BodyLimits.RequestRoots st} {e step d b xs n Γ c}
+    (ok : Check.checkModel g m true = .ok st)
+    (here : StmtPath rs e step d b xs n Γ c) (off : b.record = false) : False := by
+  rw [here.recording ok] at off
+  contradiction
+
+/-- A call expression at the end of an action may return an ordinary
+value. The negative lookup takes that branch even at the top handler. -/
+theorem tailValueCall {n Φ Γ c τ fn args sp} {t : Tm Φ Γ τ}
+    (ordinary : calledAction c (.mk (.call fn args) sp) = none)
+    (term : tr n Φ Γ c (.mk (.call fn args) sp) = .ok ⟨τ,t⟩) :
+    ∃ a, trA (n+1) Φ Γ c _ (Alg.act Φ τ) (Out.top τ) (.mk (.call fn args) sp) = .ok a := by
+  apply stepReturn (τ := τ) .top
+  simp only [StepTerms,CallTerms,ordinary]
+  exact ⟨t,term⟩
+
+/-- Boolean quantifiers are rejected as steps, even though they
+would reach the translator's ordinary return branch. -/
+theorem noQuantifiedGuardStep {d b z bs body sp state q}
+    (kind : q = Quant.all ∨ q = Quant.exists_)
+    (run : (Check.stepAt (d+1) (.mk (.quant q bs body) sp) state).run b = .ok ((),z)) :
+    False := by
+  rcases kind with rfl | rfl <;> rw [Check.stepAt.eq_def] at run <;> contradiction
+
+-- Close every lookup on the two reviewed guard patterns before applying
+-- the induction. The empty path must leave a source binding named "".
+private def someGuard (child : _root_.Surface.Path) : Pattern :=
+  .mk (.positional ⟨[⟨"Some",⟨0,4⟩⟩],⟨0,4⟩⟩ [.mk (.path child) child.span]) ⟨0,10⟩
+
+private def emptyPath : _root_.Surface.Path := ⟨[],⟨5,6⟩⟩
+private def nonePath : _root_.Surface.Path := ⟨[⟨"None",⟨5,9⟩⟩],⟨5,9⟩⟩
+
+private theorem singleGuardPath (x : Ident) (s : Span) :
+    Check.scopedPath ⟨[x],s⟩ = (do return ((← get).cur,[x])) := by
+  unfold Check.scopedPath
+  congr 1
+  funext st
+  rw [Check.scopedPath.go.eq_def]
+
+-- The global key fits in one identifier or in two scoped segments.
+-- Exercise the Table equation and the induction on each spelling.
+private def leafState : St :=
+  { start with
+    units := #[⟨default,"","",none,[("leaf",1)]⟩,⟨default,"leaf.spock","leaf::",none,[]⟩]
+    types := #[default,⟨"leaf::V",.variant [⟨"A",[]⟩,⟨"B",[]⟩]⟩]
+    ctors := start.ctors.insert "leaf::A" [(1,0)] }
+
+private def joinedA : _root_.Surface.Path := ⟨[⟨"leaf::A",⟨518,525⟩⟩],⟨518,525⟩⟩
+private def scopedA : _root_.Surface.Path :=
+  ⟨[⟨"leaf",⟨518,522⟩⟩,⟨"A",⟨524,525⟩⟩],⟨518,525⟩⟩
+
+private theorem leafKey :
+    leafState.ctors.get? "leaf::A" = some [(1,0)] := by
+  simp [leafState,Std.HashMap.get?_eq_getElem?]
+
+private theorem leafResolution (d : Nat) (p : _root_.Surface.Path) (shape : p = joinedA ∨ p = scopedA) :
+    (Check.resolveCtorAt (d+1) p (some (.def_ 1))).run leafState =
+      .ok (some (.def_ 1,0),leafState) := by
+  have scope : (Check.scopedPath p).run leafState =
+      .ok ((if p.segments.length == 1 then (0,joinedA.segments) else (1,scopedA.segments.tail)),leafState) := by
+    rcases shape with rfl | rfl
+    · unfold joinedA
+      rw [singleGuardPath]
+      rfl
+    · unfold Check.scopedPath scopedA
+      simp only [StateT.run_bind,StateT.run_get,pure_bind]
+      rw [Check.scopedPath.go.eq_def]
+      change (pure (Check.scopedPath.go leafState 1 [⟨"A",⟨524,525⟩⟩]) : Check.M _).run leafState = _
+      rw [Check.scopedPath.go.eq_def]
+      rfl
+  rw [Check.resolveCtorAt.eq_def]
+  rw [StateT.run_bind,scope]
+  rcases shape with rfl | rfl
+  case inr => rfl
+  let finish : Check.M (Option (Check.Ty × Nat)) :=
+    match leafState.ctors.get? "leaf::A" with
+    | some [(id,i)] => pure (some (.def_ id,i))
+    | some (_ :: _ :: _) => Check.err joinedA.span "leaf::A is a constructor of several types"
+    | _ => pure none
+  change finish.run leafState = _
+  unfold finish
+  rw [leafKey]
+  rfl
+
+theorem leafTable (p : _root_.Surface.Path) (shape : p = joinedA ∨ p = scopedA) :
+    Guard.Table (ctx leafState) (.def_ 1) p 0 [] := by
+  exact Guard.tableOfResolution (a := ctx leafState) (k := ⟨"A",[]⟩)
+    (cs := [⟨"A",[]⟩,⟨"B",[]⟩]) (u := leafState) rfl (by decide) rfl
+    (leafResolution (checkDepth-1) p shape) rfl
+
+private def observed (st : St) (sp : Span) (t : Check.Ty) (r : Check.PatternRole) : St :=
+  { st with patternRoles := st.observePattern sp t r }
+
+private def observedSome (t : Check.Ty) (st : St) : St :=
+  observed st ⟨0,10⟩ (.option t) (.ctor (.option t) 1)
+
+private def emptyBound :=
+  BodyBindings.push (observed start emptyPath.span .bool .binding) ⟨.source "",.bool,.none⟩
+
+theorem leafGuard (p : _root_.Surface.Path) (shape : p = joinedA ∨ p = scopedA) :
+    Guard.Translates (ctx leafState) leafState (.mk (.positional p []) ⟨518,527⟩)
+      (.def_ 1) (observed leafState ⟨518,527⟩ (.def_ 1) (.ctor (.def_ 1) 0)) := by
+  have resolve := leafResolution 8 p shape
+  have sites : Guard.Lookups (ctx leafState) 10 leafState
+      (.mk (.positional p []) ⟨518,527⟩) (.def_ 1) := by
+    rw [Guard.Lookups.eq_def]
+    intro i m cs u hit ctors
+    rw [resolve] at hit
+    cases hit
+    cases ctors
+    exact ⟨⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,leafTable p shape,True.intro⟩
+  intro Φ c x ξ τ v n same unit layout safe read scan
+  refine Guard.checked (ctx leafState) 10 (pat := .ctor 0 []) ?_ @sites same unit layout safe read scan
+  rw [Check.patternAt.eq_def,StateT.run_bind,resolve]
+  rfl
+
+private theorem someLookups {p : _root_.Surface.Path} {t : Check.Ty}
+    (sub : Guard.Lookups (ctx start) 9 start (.mk (.path p) p.span) t) :
+    Guard.Lookups (ctx start) 10 start (someGuard p) (.option t) := by
+  rw [Guard.Lookups.eq_def]
+  intro i m cs u resolve ctors
+  rw [Check.resolveCtorAt.eq_def] at resolve
+  simp only [singleGuardPath] at resolve
+  cases resolve
+  cases ctors
+  refine ⟨⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,?_,sub,fun _ _ _ => trivial⟩
+  exact Guard.preferredTable (a := ctx start) (t := .option t) (k := ⟨"Some",[⟨"0",t⟩]⟩)
+    (cs := [⟨"None",[]⟩,⟨"Some",[⟨"0",t⟩]⟩]) (i := 1) rfl (by decide) rfl rfl rfl
+
+private theorem emptyLookups :
+    Guard.Lookups (ctx start) 10 start (someGuard emptyPath) (.option .bool) := by
+  apply someLookups
+  refine Guard.ShortTables.lookups (d := 7) (pat := .bind)
+    (z := emptyBound)
+    ⟨rfl,rfl,rfl,rfl⟩ (by decide) rfl (by decide) ?_
+  rw [Check.patternAt.eq_def]
+  rfl
+
+-- The final state may allocate unrelated types after the actual prefix.
+private def laterState : St :=
+  { leafState with types := leafState.types.push ⟨"later",.struct []⟩ }
+
+theorem laterAllocation :
+    Guard.Lookups (ctx laterState) 10 leafState (.mk (.path joinedA) joinedA.span) (.def_ 1) := by
+  refine Guard.ShortTables.lookups (d := 8) (pat := .ctor 0 [])
+    (z := observed leafState joinedA.span (.def_ 1) (.ctor (.def_ 1) 0))
+    ⟨rfl,rfl,rfl,rfl⟩ (by decide) rfl (by decide) ?_
+  rw [Check.patternAt.eq_def,StateT.run_bind,Guard.variantRun,BodyHistory.okBind]
+  dsimp only
+  rw [Guard.probeThen, StateT.run_bind]
+  change (tryCatch ((Check.resolveCtorAt 9 joinedA (some (.def_ 1))).run leafState)
+    (fun _ => Except.ok (none,leafState)) >>= _) = _
+  rw [leafResolution 8 joinedA (.inl rfl)]
+  rfl
+
+theorem importedPrefix {d p} : Guard.Prefix (ctx laterState) d leafState p (.def_ 1) := by
+  refine ⟨⟨rfl,rfl,rfl,rfl⟩,rfl,rfl,fun _ _ => rfl,?_,?_⟩
+  · intro key id i owner lookup
+    simp [leafState,start,Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert] at lookup
+    obtain ⟨_,_,rfl⟩ := lookup
+    exact ⟨_,⟨"A",[]⟩,rfl,rfl⟩
+  · intro j y x key target home i m _ _ _ old
+    simp [leafState,start,Std.HashMap.get?_eq_getElem?] at old
+
+theorem importedLookups (p : _root_.Surface.Path) (shape : p = joinedA ∨ p = scopedA) :
+    Guard.Lookups (ctx laterState) 10 leafState (.mk (.positional p []) ⟨518,527⟩) (.def_ 1) := by
+  have hit := leafResolution 8 p shape
+  have table := importedPrefix.table (by decide) rfl (u := leafState)
+    (opt := some [⟨"A",[]⟩,⟨"B",[]⟩]) hit rfl
+  apply Guard.Prefixes.lookups (n := 4) (by decide) rfl (by decide)
+  · rw [BodyLimits.pattern.eq_def]
+    simp only [table.2.1]
+    rfl
+  · rw [Guard.Prefixes.eq_def]
+    refine ⟨importedPrefix,?_⟩
+    intro i m cs u resolve ctors
+    rw [hit] at resolve
+    cases resolve
+    cases ctors
+    trivial
+
+private theorem startPrefix {d p} (t : Check.Ty) : Guard.Prefix (ctx start) d start p t := by
+  refine ⟨⟨rfl,rfl,rfl,rfl⟩,rfl,rfl,fun _ _ => rfl,?_,?_⟩
+  · intro key id i owner lookup
+    simp [start,Std.HashMap.get?_eq_getElem?] at lookup
+  · intro j y x key target home i m _ _ _ old
+    simp [start,Std.HashMap.get?_eq_getElem?] at old
+
+theorem nestedLookups :
+    Guard.Lookups (ctx start) 10 start (someGuard nonePath) (.option (.option .bool)) := by
+  apply Guard.Prefixes.lookups (n := 6) (by decide) rfl (by decide)
+  · unfold someGuard
+    rw [BodyLimits.pattern.eq_def]
+    change Guard.checkFields (ctx start) ⟨0,10⟩ 5 2 [(.mk (.path nonePath) nonePath.span,.option .bool)] = _
+    rw [Guard.checkFields,List.zipIdx_cons,List.forIn_cons]
+    dsimp only
+    rw [BodyLimits.pattern.eq_def]
+    rfl
+  · rw [Guard.Prefixes.eq_def]
+    refine ⟨startPrefix _,?_⟩
+    intro i m cs u resolve ctors
+    rw [Check.resolveCtorAt.eq_def] at resolve
+    simp only [singleGuardPath] at resolve
+    cases resolve
+    cases ctors
+    exact ⟨startPrefix _,fun _ _ _ => trivial⟩
+
+-- An effect projection is weaker than the full checker history. Change
+-- just the constructor registry and keep the types and units identical.
+private def noGlobal : St := { leafState with ctors := {} }
+
+private theorem noGlobalProbe :
+    (Check.resolveCtorAt 8 joinedA (some (.def_ 1))).run noGlobal = .ok (none,noGlobal) := by
+  rw [Check.resolveCtorAt.eq_def]
+  unfold joinedA
+  simp only [singleGuardPath,StateT.run_bind,StateT.run_get,pure_bind,Guard.variantRun,
+    StateT.run_pure,BodyHistory.okBind]
+  let finish : Check.M (Option (Check.Ty × Nat)) :=
+    match noGlobal.ctors.get? "leaf::A" with
+    | some [(id,i)] => pure (some (.def_ id,i))
+    | some (_ :: _ :: _) => Check.err joinedA.span "leaf::A is a constructor of several types"
+    | _ => pure none
+  change finish.run noGlobal = _
+  unfold finish
+  simp only [noGlobal,Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_empty]
+  rfl
+
+theorem changedGlobal : ¬ BodyHistory.Pass.Tables noGlobal leafState := by
+  intro same
+  have h := leafKey
+  rw [same.globals] at h
+  simp [noGlobal,Std.HashMap.get?_eq_getElem?] at h
+
+theorem effectAlone :
+    BodyHistory.Pass.Effect true noGlobal leafState ∧
+    (Check.patternAt 10 (someGuard joinedA) (.option (.def_ 1)) none).run noGlobal =
+      .ok (.ctor 1 [.bind],observedSome (.def_ 1) (BodyBindings.push
+        (observed noGlobal joinedA.span (.def_ 1) .binding) ⟨.source "leaf::A",.def_ 1,.none⟩)) ∧
+    ¬ Guard.Lookups (ctx leafState) 10 noGlobal (someGuard joinedA) (.option (.def_ 1)) := by
+  have someHit : (Check.resolveCtorAt 9 ⟨[⟨"Some",⟨0,4⟩⟩],⟨0,4⟩⟩
+      (some (.option (.def_ 1)))).run noGlobal = .ok (some (.option (.def_ 1),1),noGlobal) :=
+    Guard.preferred (cs := [⟨"None",[]⟩,⟨"Some",[⟨"0",.def_ 1⟩]⟩]) rfl rfl 8
+  have query : (Guard.bare 8 joinedA (.def_ 1)).run noGlobal = .ok (none,noGlobal) := by
+    rw [Guard.bare,StateT.run_bind,Guard.variantRun,BodyHistory.okBind]
+    change tryCatch ((Check.resolveCtorAt 8 joinedA (some (.def_ 1))).run noGlobal)
+      (fun _ => Except.ok (none,noGlobal)) = _
+    rw [noGlobalProbe]; rfl
+  refine ⟨BodyHistory.Pass.Effect.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,?_,?_⟩
+  · unfold someGuard
+    rw [Check.patternAt.eq_def,StateT.run_bind,someHit]
+    change (do
+      let children ← [()].mapM fun _ =>
+        Check.patternAt 9 (.mk (.path joinedA) joinedA.span) (.def_ 1) none
+      modify (observedSome (.def_ 1))
+      return Check.IPat.ctor 1 children).run noGlobal = _
+    simp only [List.mapM_cons,StateT.run_bind]
+    rw [Check.patternAt.eq_def,StateT.run_bind,Guard.variantRun,BodyHistory.okBind]
+    dsimp only
+    rw [Guard.probeThen,StateT.run_bind]
+    rw [Guard.bare,StateT.run_bind,Guard.variantRun,BodyHistory.okBind] at query
+    rw [query]
+    rfl
+  · intro sites
+    rw [Guard.Lookups.eq_def] at sites
+    have child : Guard.Lookups (ctx leafState) 9 noGlobal (.mk (.path joinedA) joinedA.span) (.def_ 1) :=
+      (sites (cs := some [⟨"None",[]⟩,⟨"Some",[⟨"0",.def_ 1⟩]⟩]) (u := noGlobal) someHit rfl).2.2.1
+    rw [Guard.Lookups.eq_def] at child
+    have miss := (child.1 (by decide) query).2
+    have table := leafTable joinedA (.inl rfl)
+    rw [ctorOf] at miss
+    have global := table.1
+    unfold BodyLimits.constructorFields at global
+    obtain ⟨⟨i,name,fs⟩,hit,_⟩ := Option.map_eq_some_iff.mp global
+    rw [hit] at miss
+    cases h : (ctx leafState).payloadTys (.def_ 1) <;> simp [h,Bind.bind,Except.bind,pure,Except.pure] at miss
+
+theorem someEmptyBinding :
+    Guard.Translates (ctx start) start (someGuard emptyPath) (.option .bool)
+      (observedSome .bool emptyBound) := by
+  refine Guard.checked (ctx start) 10 (pat := .ctor 1 [.bind]) ?_ @emptyLookups
+  unfold someGuard
+  rw [Check.patternAt.eq_def]
+  simp only [Check.resolveCtorAt.eq_def (depth := 9), singleGuardPath]
+  rfl
+
+theorem someBareConstructor :
+    Guard.Translates (ctx start) start (someGuard nonePath) (.option (.option .bool))
+      (observedSome (.option .bool)
+        (observed start nonePath.span (.option .bool) (.ctor (.option .bool) 0))) := by
+  refine Guard.checked (ctx start) 10 (pat := .ctor 1 [.ctor 0 []]) ?_ @nestedLookups
+  have sub : Check.patternAt 9 (.mk (.path nonePath) nonePath.span) (.option .bool) none =
+      (do
+        modify fun st => observed st nonePath.span (.option .bool) (.ctor (.option .bool) 0)
+        return .ctor 0 []) := by
+    unfold nonePath
+    rw [Check.patternAt.eq_def]
+    simp only [Check.resolveCtorAt.eq_def (depth := 8), singleGuardPath]
+    rfl
+  unfold someGuard
+  rw [Check.patternAt.eq_def]
+  simp only [Check.resolveCtorAt.eq_def (depth := 9), singleGuardPath]
+  change (do
+    let children ← [()].mapM fun _ =>
+      Check.patternAt 9 (.mk (.path nonePath) nonePath.span) (.option .bool) none
+    modify (observedSome (.option .bool))
+    return Check.IPat.ctor 1 children).run start = _
+  rw [sub]
+  rfl
+
+-- The last child of Some(None) gets two units at five, three at six.
+-- Check the refutable guard and execute its condition in the real let environment.
+#eval show IO Unit from do
+  let p := someGuard nonePath
+  let ty := Check.Ty.option (.option .bool)
+  let .ok (pat,a) := (Check.patternAt 10 p ty none).run start
+    | throw (IO.userError "checker rejected Some(None)")
+  let .ok (some _,m) := (Check.missing ty [pat]).run a
+    | throw (IO.userError "Some(None) must be refutable")
+  let c := ctx m
+  let some σ := Front.lay m Front.layDepth ty | throw (IO.userError "no nested option layout")
+  let v : Open noFns σ := fun _ => varAt (c.temp "l") σ
+  let .error msg := matchPat .testing 5 c.deeper p ty σ v
+    | throw (IO.userError "Some(None) unexpectedly translated at five")
+  unless msg == exhausted do throw (IO.userError s!"unexpected pattern rejection {msg}")
+  let .error { kind := .limit .bodyFuel, .. } := BodyLimits.pattern (scanCx c) false 5 ty p
+    | throw (IO.userError "expected a bodyFuel limit for Some(None) at five")
+  let .ok () := BodyLimits.pattern (scanCx c) false 6 ty p
+    | throw (IO.userError "scanner rejected Some(None) at six")
+  let r ← IO.ofExcept (matchPat .testing 6 c.deeper p ty σ v)
+  unless r.lets.isEmpty && !r.isTrue do throw (IO.userError "expected a test without bindings")
+  let _ ← IO.ofExcept (r.cond (emptyΓ.extend (c.temp "l") σ))
+  IO.println "Checked Some(None) translation at five and six fuel"
+
+/-- A recorded Int projection can feed a checked Nat binding. Apply
+the same proof with and without an earlier step slot. -/
+theorem coercedPair (step : Bool) :
+    let c := ctx start
+    let τ := Front.tupTy [.int,.bool]
+    let t := Check.Ty.tuple [.nat,.bool]
+    let b := TupleLet.start step start t
+    let z := BodyBindings.push (BodyBindings.push (BodyBindings.push b ⟨.tuple,t,.none⟩)
+      ⟨.source "a",.nat,.none⟩) ⟨.source "b",.bool,.none⟩
+    ∃ r, PatternChild noFns c 8 pairPat (.tuple [.int,.bool]) τ r step ∧
+      ∀ Δ, Preserves c emptyΓ Δ → Ready r.lets (Δ.extend (c.temp "l") τ) ∧
+        Frame z (letEnv r.lets (Δ.extend (c.temp "l") τ)) r.cx := by
+  dsimp only
+  apply TupleLet.binding (d := 7) (o := .none) (a := ctx start)
+    (b := start) (t := .tuple [.nat,.bool])
+  · exact ⟨rfl,rfl,rfl,rfl,fun h => by contradiction,fun _ _ _ h => by contradiction⟩
+  · exact ⟨fun _ h => by contradiction,fun _ _ h => by contradiction⟩
+  · exact fun _ _ _ _ => ⟨fun h => by contradiction,fun _ h => by contradiction⟩
+  · exact fun _ => ⟨fun h => by contradiction,fun _ h => by contradiction⟩
+  · simp [Check.letPatternAt]; rfl
+  · rfl
+  · rfl
+  · simp only [BodyLimits.pattern,List.zip_cons_cons,List.zip_nil_left,
+      List.zipIdx_cons,List.zipIdx_nil,List.forIn_cons]
+    rfl
+
+private def memberSite : SExpr :=
+  .mk (.method literal ⟨"take",⟨13,17⟩⟩ []) ⟨5,20⟩
+private def genericSite : SExpr :=
+  .mk (.call (.mk (.genericPath ⟨[⟨"G",⟨13,17⟩⟩],⟨13,17⟩⟩ []
+    (some ⟨"take",⟨26,30⟩⟩)) ⟨13,30⟩) []) ⟨13,32⟩
+
+/-- Keep the member receiver and the generic owner span. A direct call
+falls back to the ordinary table when only a different instance wrote. -/
+theorem dispatchSites :
+    let c := ctx { (pairRecord true) with
+      monoRes := start.monoRes.insert ("other",0,13,17) (.fn "ordinary") }
+    Calls.classify c.st (c.resAtRec c.unit ⟨13,17⟩) = some "take" ∧
+    calledAction c callExpr = some ("take",none,[]) ∧
+    calledAction c memberSite = some ("take",some literal,[]) ∧
+    calledAction c genericSite = some ("take",none,[]) := by
+  dsimp only
+  simp [Calls.classify,calledAction,callExpr,memberSite,genericSite,ctx,Cx.forCall,
+    Cx.resAtRec,pairRecord,start,actionStart,takeFn]
+  rfl
+
+private def instanceWrite : St :=
+  { (pairRecord true) with
+    inMono := true
+    monoRes := start.monoRes.insert ("test",0,13,17) (.fn "ordinary")
+    callables := actionStart.callables.insert "ordinary" (.fn [] pair)
+    fnDefs := actionStart.fnDefs.insert "ordinary" ({ takeFn with kind := .fn },0) }
+
+/-- The instance wins over the ordinary action. A subsequent write
+of that action at the same instance slot is a conflict, even though
+the read still returns the old pure function. -/
+theorem dispatchConflict :
+    let c := ctx instanceWrite
+    Calls.classify c.st (c.resAtRec c.unit ⟨13,17⟩) = none ∧ calledAction c callExpr = none ∧
+    ∃ z, (Check.noteRes ⟨13,17⟩ (.fn "take")).run instanceWrite = .ok ((),z) ∧
+      Calls.Written z "test" 0 ⟨13,17⟩ "take" ∧
+      (ctx z).resAtRec 0 ⟨13,17⟩ = some (.fn "ordinary") ∧
+      ∀ k, ¬ BodyLimits.ActionKeyAt (ctx z) callExpr k := by
+  dsimp only
+  refine ⟨?_,?_,_,rfl,?_,?_,?_⟩
+  · simp [Calls.classify,ctx,Cx.forCall,Cx.resAtRec,instanceWrite,start]
+  · simp [calledAction,callExpr,ctx,Cx.forCall,Cx.resAtRec,instanceWrite,start]
+    rfl
+  · exact Calls.written (m := instanceWrite) rfl rfl rfl (fun _ => rfl)
+  · simp [ctx,Cx.forCall,Cx.resAtRec,instanceWrite,pairRecord,actionStart,start,
+      Std.HashMap.getElem_insertIfNew]
+  · intro k h
+    have clear := (Calls.keyRead .direct h).2
+    have neq : (Check.Res.fn "ordinary" != .fn "take") = true := rfl
+    simp [Calls.Clear,ctx,Cx.forCall,instanceWrite,pairRecord,actionStart,start,
+      St.afterRes,neq] at clear
+
+/-- A clash in the instance table invalidates transport even if the
+ordinary table would supply exactly the type wanted by a reader. -/
+theorem clashBlocksRead {z : St} {c : Cx} {sp : Span}
+    (mono : z.inMono = true)
+    (hit : z.monoClash.contains (c.key,z.cur,sp.lo,sp.hi) = true) :
+    ¬ TypeWrite.Survives c z sp := by
+  intro keep
+  have ok := (keep.1 (by simp [mono])).2
+  rw [hit] at ok
+  contradiction
+
+#eval show IO Unit from do
+  let sp : Span := ⟨70,71⟩
+  let source := Check.Ty.tuple [.int,.bool]
+  let target := Check.Ty.tuple [.nat,.bool]
+  for mono in [false,true] do
+    let b := { start with inMono := mono, body := { ctx := .fn, scopes := [[("p",source,.none)]] } }
+    let .ok (v,z) := (Check.exprAt 10 (useName "p" sp) (some target)).run b
+      | throw (IO.userError "tuple coercion rejected")
+    unless v.ty == target && TypeWrite.slot z "test" sp == some source &&
+        (ctx z).tyAtRec 0 sp == some source && (ctx z).wantAtRec 0 sp == some target do
+      throw (IO.userError "tuple coercion lost the original projection types")
+    let .ok (n,a) := (Check.exprAt 10 (.mk (.int 7) sp) (some .nat)).run b
+      | throw (IO.userError "nonnegative literal rejected")
+    unless n.ty == .nat && TypeWrite.slot a "test" sp == some .nat &&
+        (ctx a).tyAtRec 0 sp == some .nat && (ctx a).wantAtRec 0 sp == none do
+      throw (IO.userError "literal did not narrow in place")
+  let bad := { start with inMono := true, monoTy := start.monoTy.insert ("test",0,70,71) .bool }
+  let .ok (_,a) := (Check.exprAt 10 (.mk (.int 7) sp) none).run bad
+    | throw (IO.userError "expected the instance checker to flag a conflict")
+  unless a.monoClash.contains ("test",0,70,71) do
+    throw (IO.userError "conflicting instance type was not marked")
+  let .error _ := BodyLimits.site (ctx a) sp
+    | throw (IO.userError "accepted conflicting instance type")
+  IO.println "Checked tuple coercions, literal narrowing and instance type conflicts"
+
+/-- A change in the result type is visible even when the key, item,
+arity and action kind stay the same. -/
+theorem pairSignature {z : St} (kept : Calls.Link actionStart z)
+    (unique : z.callableOrder.Nodup) :
+    BodyHistory.signature (z.callables.get? "take") = some ⟨[],true,pair⟩ := by
+  have decl : BodyHistory.Declaration actionStart "take" takeFn 0 ⟨[],true,pair⟩ := by
+    refine ⟨?_,?_,rfl,rfl⟩
+    · simp [actionStart]
+    · simp [actionStart,BodyHistory.signature]
+  exact (kept.keep unique decl).callable
+
+theorem changedResult :
+    Calls.Link actionStart (pairRecord true) ∧
+    ¬ Calls.Link actionStart { (pairRecord true) with
+      callables := actionStart.callables.insert "take" (.action [] .bool) } := by
+  refine ⟨.same rfl rfl rfl,?_⟩
+  intro substituted
+  have hit := pairSignature substituted (by simp [pairRecord,actionStart,start])
+  simp [BodyHistory.signature,pair] at hit
+
+private def seven : SExpr := .mk (.int 7) ⟨608,609⟩
+
+/-- Replay a single site with a new expected type. The second call
+satisfies Progress and passes the site check while changing the raw read.
+It is outside the committed statement trace. -/
+theorem slotReplay :
+    ∃ v post w later,
+      (Check.exprAt 4 seven none).run start = .ok (v,post) ∧
+      (Check.exprAt 4 seven (some .nat)).run post = .ok (w,later) ∧
+      BodyHistory.Pass.Progress true post later ∧
+      v.ty = .int ∧ w.ty = .nat ∧
+      TypeWrite.slot post "test" seven.sp = some .int ∧
+      (ctx later).tyAtRec 0 seven.sp = some .nat ∧
+      TypeWrite.Survives (ctx post) post seven.sp ∧
+      BodyLimits.site (ctx later) seven.sp = .ok () ∧
+      ¬ TypeWrite.Survives (ctx later) post seven.sp := by
+  let post := { start with typed := #[("",seven.sp,.int)], tyAt := start.tyAt.insert (0,608,609) .int }
+  let inner := { post with tyAt := post.tyAt.insert (0,608,609) .int }
+  let later := { inner with
+    typed := #[("",seven.sp,.int),("",seven.sp,.nat)]
+    tyAt := inner.tyAt.insert (0,608,609) .nat
+    typeClash := inner.afterType .expression none seven.sp .int }
+  have first : (Check.exprAt 4 seven none).run start =
+      .ok ({ ty := .int, lit := some 7 },post) := by
+    rw [Check.exprAt,StateT.run_bind,Check.exprInnerAt,StateT.run_bind]
+    have body : (Check.exprBodyAt 2 seven none).run start =
+        .ok ({ ty := .int, lit := some 7 },start) := by rfl
+    rw [body,BodyHistory.okBind]
+    simp [Check.unit,StateT.run_bind,StateT.run_get,StateT.run_set,
+      post,start,seven,Expr.sp]
+    rfl
+  have again : (Check.exprAt 4 seven (some .nat)).run post =
+      .ok ({ ty := .nat, lit := some 7 },later) := by
+    rw [Check.exprAt,StateT.run_bind,Check.exprInnerAt,StateT.run_bind]
+    have body : (Check.exprBodyAt 2 seven (some .nat)).run post =
+        .ok ({ ty := .int, lit := some 7 },post) := by rfl
+    rw [body,BodyHistory.okBind]
+    simp [Check.unit,StateT.run_bind,StateT.run_get,StateT.run_set,
+      post,start,seven,Expr.sp]
+    rfl
+  refine ⟨_,_,_,_,first,again,((BodyHistory.Pass.step 4).exprAt _ _).progress again,
+    rfl,rfl,?_,?_,⟨by intro h; contradiction,?_⟩,?_,?_⟩
+  · simp [TypeWrite.slot,seven,Expr.sp,post,start]
+  · simp [ctx,Cx.tyAtRec,Cx.forCall,seven,Expr.sp,later,inner,post,start]
+  · simp [TypeWrite.slot,ctx,Cx.tyAtRec,Cx.forCall,post,start]
+  · simp [BodyLimits.site,BodyLimits.typeSite,BodyLimits.typed,BodyLimits.layout,
+      Bind.bind,Except.bind,Cx.tyAtRec,Cx.wantAtRec,ctx,Cx.forCall,seven,Expr.sp,
+      later,inner,post,start,St.afterType]
+    rfl
+  · intro kept
+    have h := kept.2
+    simp [TypeWrite.slot,ctx,Cx.tyAtRec,Cx.forCall,seven,later,inner,post,start,Expr.sp] at h
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
+
+open Pipeline.Surface.Tr.Fragment.Whole.Records in
+#eval show Lean.CoreM Unit from do
+  let proofs := [
+    ``valueNil, ``actionNil, ``returnSelf, ``guardCons, ``actionIf, ``actionBlock,
+    ``returnStruct, ``stateResult, ``stepsCons, ``blockRun, ``stepBlockRun, ``valuesCons,
+    ``stepsInduction, ``valuesInduction, ``unannotatedRun, ``valueName, ``valueIf,
+    ``valueBlock, ``guardRun, ``scopeExtend, ``entryUnique, ``noOtherReplay, ``wrapValue,
+    ``wrapAction, ``handlesTerm, ``noBoolAsInt, ``noBoolToIntReturn, ``receiverPresent,
+    ``valueSuffix, ``actionSuffix, ``annotatedTail, ``rhsRun, ``letTerm, ``valuePattern,
+    ``valueInduction, ``ordinary, ``stepName, ``stepPattern, ``stepMatch, ``stepBound,
+    ``binaryDraw, ``stepDraw, ``actionInduction,
+    ``patternCaller, ``moveCaller, ``tuplePlan, ``tupleMissing, ``tupleCheck,
+    ``tupleMove, ``wildPost, ``noCycle, ``wildRead, ``matchMove,
+    ``bindingCaller, ``sourceBool, ``namedSlotMove, ``namedSlotLayout, ``missingSlot,
+    ``pairReads, ``initScope, ``stateScope, ``checkedEntries, ``committedOfSource,
+    ``BodyHistory.bindRun, ``BodyHistory.bindResult, ``BodyHistory.okBind,
+    ``BodyHistory.recorded, ``BodyHistory.passes, ``BodyHistory.scheduled,
+    ``BodyHistory.checkedHistory, ``BodyHistory.scopeRun, ``BodyHistory.inUnitRun,
+    ``BodyHistory.withSubstRun, ``BodyHistory.withBodyRun, ``BodyHistory.withSelfTyRun,
+    ``BodyHistory.definitionRun, ``BodyHistory.dispatch_eq, ``BodyHistory.visitBlock,
+    ``BodyHistory.parametersRun, ``BodyHistory.At.installed, ``BodyHistory.checkedAt,
+    ``BodyHistory.atUnique, ``BodyHistory.pickRun,
+    ``BodyBindings.visiblePush, ``BodyBindings.latest, ``BodyBindings.patternTrace,
+    ``BodyBindings.patternRun, ``BodyBindings.patternVisible, ``BodyBindings.stepRun,
+    ``BodyBindings.targetOrigins, ``BodyBindings.introducedOrigins, ``BodyBindings.planRun,
+    ``BodyBindings.planReads, ``BodyBindings.valueReads, ``BodyBindings.actionReads,
+    ``valueHead, ``actionHead, ``valueSuffixes, ``actionSuffixes, ``traceBlock,
+    ``traceResult, ``BlockTrace.ordinary, ``plainAt, ``StmtReached.plain,
+    ``BodyLimits.Scanned.notGuarded, ``BodyLimits.Scanned.notTry,
+    ``checkedStatements, ``checkedReached, ``writeScope, ``nameScope, ``predicateResult,
+    ``selectedKeyUnique, ``stateEntry, ``checkedRoot, ``BodyLimits.roots_installed,
+    ``BodySound.recordingAtEntry, ``BodySound.selectedTables, ``checkedRootLookup,
+    ``BodyLimits.length_le_cost, ``BodyLimits.scanCost, ``oneOfPath, ``patternCost,
+    ``actionLetCost, ``Move.cost, ``StmtPath.room, ``StmtReached.letRoom, ``tightLet,
+    ``BodyLimits.scanBlock, ``BodyLimits.BlockScan.suffix, ``BodyLimits.BlockScan.tail,
+    ``BodyLimits.Scanned.actionRoom, ``BodyLimits.Scanned.branches,
+    ``BodyLimits.Scanned.actionBlock, ``BodyLimits.Scanned.stateRecord,
+    ``StmtPath.scanned, ``StmtReached.scannedTail, ``stepIfInduction, ``actionLeaf,
+    ``actionChain, ``ActionReached.translateTail, ``missingElse, ``tightElse,
+    ``BodyLimits.BlockScan.oneOf, ``BodyLimits.BlockScan.guard, ``BodyLimits.BlockScan.matchGuard,
+    ``StmtReached.choiceRead, ``choiceRun, ``StmtReached.letCases, ``NonCall.negative,
+    ``NonCall.noProbe, ``Rhs.unannotated, ``StepRhs.unannotated, ``Rhs.nameReads,
+    ``NonCall.nameReads, ``StmtReached.drawReads, ``Separate.bind, ``Separate.binding,
+    ``Separate.move, ``StmtPath.separate, ``Frame.installName, ``Frame.afterName, ``Frame.afterChoice,
+    ``BodyLimits.BlockScan.predicateAnnotation, ``BodyLimits.BlockScan.actionAnnotation,
+    ``replayRead, ``StmtReached.notChoice, ``StmtReached.predicateRead, ``StmtReached.actionRead,
+    ``StmtReached.matchRead,
+    ``BodyLimits.BlockScan.ordinary, ``BodyLimits.BlockScan.bound, ``BodyLimits.BlockScan.draw,
+    ``NonCall.noKey, ``LetLookups.noCall, ``LetLookups.ordinary, ``LetLookups.stepReads,
+    ``LetLookups.valueReads, ``pairNoAction,
+    ``guardBoolean, ``annotationEffect, ``probeEffect, ``rhsEffect, ``Frame.afterCheck,
+    ``patternPost, ``RhsChildren.translate, ``valueCases, ``StmtReached.boundWrites,
+    ``Frame.afterStep, ``actionLet, ``actionCases, ``children, ``committedRecording,
+    ``StmtPath.recording, ``noLostRecording,
+    ``BodyLimits.Scanned.stateValue, ``directRun, ``directReturn, ``callReturn, ``stepReturn,
+    ``tailValueCall, ``noQuantifiedGuardStep,
+    ``bareConstructorShort, ``ctorPayloadsNonempty, ``bareConstructorReady,
+    ``constructorSeen, ``bareConstructorRoom, ``bareConstructorScanned,
+    ``missingState, ``guardName,
+    ``slotDepth, ``slotRoles, ``Spare.deeper, ``Spare.bind,
+    ``Spare.binding, ``Spare.move, ``StmtPath.spare, ``Frame.temp,
+    ``Guard.variableRead, ``Guard.Reads.field, ``Guard.protectedTemp, ``Guard.unchanged,
+    ``Guard.empty, ``Guard.named, ``Guard.letsAppend, ``Guard.readyAppend, ``Guard.Valid.joined,
+    ``Guard.Reads.tag, ``Guard.Reads.payload, ``Guard.Valid.wrapped,
+    ``Guard.fieldBudget, ``Guard.FieldBudget.cons, ``Guard.Fields.run, ``Guard.tupleLayout,
+    ``Guard.sameCtor, ``Guard.sameLay, ``Guard.Reads.cast, ``Guard.Fields.payload,
+    ``Guard.Lexical.frame, ``Guard.Valid.before, ``Guard.ordered, ``Guard.zipLayouts,
+    ``Guard.positionalOrder, ``Guard.fieldFound, ``Guard.namedOrder,
+    ``Guard.checked, ``Guard.matching,
+    ``someEmptyBinding, ``someBareConstructor,
+    ``Frame.singleBinding, ``complexBinding,
+    ``destructRun, ``Frame.retarget, ``Frame.preserve, ``Frame.aliasResult, ``Frame.boundWildcard,
+    ``leafTable, ``leafGuard,
+    ``TupleTargets.bind, ``TupleTargets.binding, ``StmtPath.tupleTargets, ``Guard.loopSeen,
+    ``TupleLet.Valid.append, ``TupleLet.named, ``TupleLet.aliasSlot, ``TupleLet.nestedSlot,
+    ``TupleLet.reflexive, ``TupleLet.checked, ``TupleLet.binding, ``coercedPair,
+    ``Guard.lookupIndex, ``Guard.payloads, ``Guard.tableOfLookup, ``Guard.variantRun,
+    ``Guard.ctorInfo, ``Guard.preferred, ``Guard.replayVariants, ``Guard.lookupAgreement,
+    ``Guard.tableOfResolution, ``Guard.preferredTable,
+    ``Guard.bareHit, ``Guard.bareMiss, ``Guard.ShortTables.transfer, ``Guard.probeThen,
+    ``Guard.ShortTables.lookups, ``laterAllocation,
+    ``Guard.scopeEq, ``Guard.foundIndex, ``Guard.Prefix.resolve, ``Guard.Prefix.table,
+    ``Guard.Prefix.path, ``Guard.Prefixes.lookups, ``StmtPath.guardDepth, ``constructorReads,
+    ``importedPrefix, ``importedLookups, ``nestedLookups, ``effectAlone, ``changedGlobal,
+    ``BodyHistory.Index.step, ``BodyHistory.Index.stateAt, ``BodyHistory.Pass.unitAt,
+    ``BodyHistory.Pass.intervals, ``BodyHistory.Pass.noOpaque, ``BodyHistory.Pass.registry,
+    ``BodyHistory.guardInterval, ``Guard.orderedPrefixes, ``BodyHistory.committedConstructorTables,
+    ``StmtPath.actionOccurrence, ``constructorFacts,
+    ``Calls.scannedKey, ``Calls.keyRead, ``Calls.declarationAt, ``Calls.probeWrite,
+    ``Calls.written, ``Calls.noSite, ``Calls.CallSite.bound, ``Calls.CallSite.value,
+    ``LetLookups.positive, ``dispatchSites, ``dispatchConflict,
+    ``TypeWrite.compatibleSelf, ``TypeWrite.coerced, ``TypeWrite.inner, ``TypeWrite.expected,
+    ``TypeWrite.agreement, ``TypeWrite.read, ``BeforeRhs.effect, ``StmtReached.rawCompatible,
+    ``bindingEffect, ``tailRecording, ``ResultStorage.read, ``GuardStorage.read, ``clashBlocksRead,
+    ``Calls.pairedSetup, ``Calls.Link.same, ``Calls.Link.trans, ``Calls.Link.ofEffect,
+    ``Calls.visitLinks, ``Calls.blockLinks, ``Calls.blockSignature, ``Calls.writesLink,
+    ``StmtReached.headSignature, ``StmtReached.boundSignature, ``pairSignature, ``changedResult,
+    ``slotReplay, ``slotInBlock, ``StmtPath.slot, ``SlotInSuffix.returned,
+    ``BodyHistory.Slots.fromSlot, ``BodyHistory.Slots.committed, ``BodyHistory.Slots.Committed.survives,
+    ``BodyHistory.committedExpressionSlot, ``StmtReached.survives, ``StmtReached.rhsSlot,
+    ``guardStorage, ``resultStorage, ``BodySound.requestedContext,
+    ``replayInput, ``selectedEntries, ``repeatedEntry]
+  for thm in proofs do
+    for ax in ← Lean.collectAxioms thm do
+      unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
+        throwError "{thm} depends on {ax}"
+  IO.println s!"Verified {proofs.length} statement axiom reports"

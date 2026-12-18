@@ -29,7 +29,7 @@ private theorem children (all : ∀ e ∈ es, ∃ t, stepTr Δ cx k e = .ok t) :
     rw [List.mapM_cons,head,tail]; rfl
 
 set_option linter.deprecated.syntax false in
-private theorem choicesWP {ts} (sp : Span) (hit : es.mapM (stepTr Δ cx k) = .ok ts)
+theorem choicesWP {ts} (sp : Span) (hit : es.mapM (stepTr Δ cx k) = .ok ts)
     (Q : PostCond (Ta .empty Δ .int) (.except String .pure)) :
     Triple (stepTr Δ cx (k+2) (.mk (.any [] (.arms es)) sp)) (Q.1 (Ta.any ts)) Q := by
   have arms (R : PostCond (List (Ta .empty Δ .int)) (.except String .pure)) :
@@ -68,6 +68,28 @@ abbrev seqArms (cx : Cx) (Δ : TyEnv) (k : Nat) :=
   trArmsSeqA k .empty Δ cx _ (Alg.act .empty .int) (Out.top .int) .int .int
     (fun _ => varAt cx.matchVar .int)
 
+theorem lastExact {t} (pat sp : Span) (hit : stepTr Δ cx (k+1) e = .ok t) :
+    seqArms cx Δ (k+2) [.mk (.mk .wild pat) e sp] = .ok t := by
+  unfold seqArms
+  rw [trArmsSeqA.eq_def]
+  simp only [matchPat,Bind.bind,Except.bind,pure,Except.pure,wrapLetsA]
+  unfold stepTr at hit
+  rw [hit]
+  rfl
+
+theorem moreExact {rest t ts} (n : Int) (pat sp : Span) (var : Δ cx.matchVar = some .int)
+    (hit : stepTr Δ cx (k+1) e = .ok t) (tail : seqArms cx Δ (k+1) rest = .ok ts) :
+    seqArms cx Δ (k+2) (.mk (.mk (.int n) pat) e sp :: rest) =
+      .ok (let test := Tm.eq (⟨.var cx.matchVar,.var var⟩ : Tm .empty Δ .int) (Tm.intLit n)
+           Ta.any [Ta.req test t,Ta.req (Tm.not test) ts]) := by
+  unfold seqArms at tail ⊢
+  rw [trArmsSeqA.eq_def]
+  simp only [matchPat,Bind.bind,Except.bind,pure,Except.pure,wrapLetsA]
+  unfold stepTr at hit
+  rw [hit]
+  simp only [Bool.false_eq_true,↓reduceIte,IntLayout.variable_at var,tail]
+  rfl
+
 theorem Arms.sound {arms} (h : Arms g cx id owner key k arms)
     (layout : Witness.Action.FieldLayout id cx owner key)
     (self : cx.self = some "self") (bound : Δ "self" = some .int)
@@ -76,29 +98,38 @@ theorem Arms.sound {arms} (h : Arms g cx id owner key k arms)
   induction h with
   | last pat sp body =>
     obtain ⟨t,hit⟩ := body.sound layout self bound
-    refine ⟨t,?_⟩
-    unfold seqArms
-    rw [trArmsSeqA.eq_def]
-    simp only [matchPat,Bind.bind,Except.bind,pure,Except.pure,wrapLetsA]
-    unfold stepTr at hit
-    rw [hit]
-    rfl
+    exact ⟨t,lastExact pat sp hit⟩
   | more n pat sp body _ ih =>
     obtain ⟨t,hit⟩ := body.sound layout self bound
     obtain ⟨ts,tail⟩ := ih
-    let v : Tm .empty Δ .int := ⟨.var cx.matchVar,.var var⟩
-    let test := Tm.eq v (Tm.intLit n)
-    refine ⟨Ta.any [Ta.req test t,Ta.req (Tm.not test) ts],?_⟩
-    unfold seqArms at tail ⊢
-    rw [trArmsSeqA.eq_def]
-    simp only [matchPat,Bind.bind,Except.bind,pure,Except.pure,wrapLetsA]
-    unfold stepTr at hit
-    rw [hit]
-    simp only [Bool.false_eq_true,↓reduceIte,IntLayout.variable_at var,tail]
-    rfl
+    exact ⟨_,moreExact n pat sp var hit tail⟩
 
 def scrutinee (field : Ident) (base proj : Span) : SExpr :=
   .mk (.field (.mk .selfValue base) field) proj
+
+theorem matchedExact {arms} {field : Ident} {base proj : Span}
+    (layout : Witness.Action.FieldLayout id cx owner key)
+    (self : cx.self = some "self") (bound : Δ "self" = some .int)
+    (label : field.text = key)
+    (recTy : cx.tyAtRec cx.unit base = some (.def_ id))
+    (intTy : cx.tyAtRec cx.unit proj = some .int)
+    {steps} (run : seqArms cx (Δ.extend cx.matchVar .int) (k+3) arms = .ok steps) (sp : Span) :
+    stepTr Δ cx (k+5) (.mk (.match_ (scrutinee field base proj) arms) sp) =
+      .ok (Ta.letAct cx.matchVar ⟨.var "self",.var bound⟩ steps) := by
+  let Δ' := Δ.extend cx.matchVar .int
+  have read := Witness.Action.project_field (k+1) proj (e := .mk .selfValue base) (field := field) layout label recTy
+    (selfTerm k base layout.plain self bound)
+  have check : cx.checkTy (scrutinee field base proj).sp = .ok .int := by
+    change cx.checkTy proj = _
+    rw [Cx.checkTy,intTy]; rfl
+  unfold stepTr
+  rw [trA.eq_def]
+  simp only [trMatchA.eq_def,check,Bind.bind,Except.bind]
+  unfold scrutinee
+  erw [read]
+  change (do let ts ← seqArms cx Δ' (k+3) arms
+             pure (Ta.letAct cx.matchVar ⟨.var "self",.var bound⟩ ts)) = _
+  exact letStep (x := cx.matchVar) (v := ⟨.var "self",.var bound⟩) rfl run
 
 theorem matched {arms} {field : Ident} {base proj : Span}
     (layout : Witness.Action.FieldLayout id cx owner key)
@@ -112,19 +143,6 @@ theorem matched {arms} {field : Ident} {base proj : Span}
   have keep : Δ' "self" = some .int := by simp [Δ',TyEnv.extend,Ne.symm fresh,bound]
   have temp : Δ' cx.matchVar = some .int := by simp [Δ',TyEnv.extend]
   obtain ⟨steps,run⟩ := h.sound layout self keep temp
-  have read := Witness.Action.project_field (k+1) proj (e := .mk .selfValue base) (field := field) layout label recTy
-    (selfTerm k base layout.plain self bound)
-  have check : cx.checkTy (scrutinee field base proj).sp = .ok .int := by
-    change cx.checkTy proj = _
-    rw [Cx.checkTy,intTy]; rfl
-  refine ⟨Ta.letAct cx.matchVar ⟨.var "self",.var bound⟩ steps,?_⟩
-  unfold stepTr
-  rw [trA.eq_def]
-  simp only [trMatchA.eq_def,check,Bind.bind,Except.bind]
-  unfold scrutinee
-  erw [read]
-  change (do let ts ← seqArms cx Δ' (k+3) arms
-             pure (Ta.letAct cx.matchVar ⟨.var "self",.var bound⟩ ts)) = _
-  exact letStep (x := cx.matchVar) (v := ⟨.var "self",.var bound⟩) rfl run
+  exact ⟨_,matchedExact (field := field) layout self bound label recTy intTy run sp⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole2

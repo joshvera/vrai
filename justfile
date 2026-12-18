@@ -1,6 +1,9 @@
 review-render:
     python3 tools/review/review.py render
 
+ci-concurrency:
+    python3 -B -m unittest discover -s ci -p 'test_workflow_env.py'
+
 scope-counts exporter:
     python3 -B docs/research/scope_counts.py {{quote(exporter)}}
 
@@ -10,6 +13,15 @@ approximation-ledger:
 
 review-check testbed=(home_directory() / "github/conformance-testbed"):
     python3 tools/review/review.py check --testbed "{{testbed}}"
+
+# Uses pipeline's release Spock, surface_ast_dump, ir_dump and Lean executables.
+match-guards-test:
+    python3 -B -OO ci/match_guards_test.py
+
+# Keep the opt-in VM separate from the default release binary used by the census.
+result-patterns-test:
+    cd spock && cargo +1.97 build --release --locked -p spock-cli --features spock_types/experimental-upstream --target-dir target/result-patterns
+    python3 -B -OO ci/result_patterns_test.py
 
 # Experimental. List translation-rule mutants without building either implementation.
 experimental-rule-list:
@@ -62,6 +74,10 @@ experimental-obligations-recheck graph model saved:
 # Uses the release Spock CLI, source ast_dump, walk_dump and pipeline.
 experimental-obligations-test:
     python3 -B ci/obligations_test.py
+
+# Uses the release binaries and exporters built by the pipeline workflow.
+variant-binder-test:
+    python3 -B -OO ci/variant_binder_test.py
 
 # Experimental model fairness on ordinary, unconstrained property checks.
 experimental-fairness-views graph model:
@@ -678,6 +694,7 @@ history-ladder:
     cd spock && SPOCK_FLAT=1 cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --test history -- --nocapture
     cd spock && SPOCK_VM=1 SPOCK_PACK=0 SPOCK_FLAT=0 cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --test history ladder::
     cd spock && cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --lib history::tests
+    cd spock && cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --test reduction_overflow
     cd spock && cargo +1.97 test --locked -p spock_engine --test cover
 
 history-cases:
@@ -704,6 +721,19 @@ pipeline-times run:
       .url, .headSha, (.jobs[] | row(.name; .startedAt; .completedAt)),
       row("wall"; .createdAt; .updatedAt)'
     gh api 'repos/{owner}/{repo}/actions/runs/'{{quote(run)}}'/artifacts' --jq '[.artifacts[].name]'
+
+# Hosted build step seconds, cache outcomes, workspace recompiles and Lake timings.
+pipeline-build-times run:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    job=$(gh run view {{quote(run)}} --json jobs --jq '.jobs[] | select(.name == "build") | .databaseId')
+    test -n "$job"
+    gh api "repos/{owner}/{repo}/actions/jobs/$job" --jq '
+      .html_url, (.steps[] | [.name, .conclusion, (if .conclusion == "skipped" then "-"
+        else ((.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601)) end)] | @tsv)'
+    gh api --allow-escape-sequences "repos/{owner}/{repo}/actions/jobs/$job/logs" |
+      LC_ALL=C tr -cd '\11\12\15\40-\176' |
+      grep -E 'Cache (not found|restored from key|saved with key|hit for)|Compiling spock[-_]|Finished .*release|info: downloading|\] (Built|Building|Failed) |Build completed|error: .*\.lean:|Z spock [0-9]|(spock|walk_dump): OK'
 
 # Diff each original step in its original shell and working directory, ignoring job order.
 [positional-arguments]
@@ -765,12 +795,34 @@ pipeline-diff base:
         sys.exit("\n".join(added.elements()))
     print("No new actionlint or ShellCheck diagnostics")
 
+# F0019, with the pipeline and release binaries built by the pipeline job.
+map-literal-test:
+    python3 -B -OO ci/map_literal_test.py
+
 pipeline-check:
     actionlint -shellcheck='' .github/workflows/pipeline.yml
     python3 -B -m unittest discover -s ci -p 'test_pipeline.py'
     python3 -B -m unittest discover -s ci -p 'test_workflow_env.py'
     python3 -B -m unittest discover -s ci -p 'test_memo.py'
     python3 -B -m unittest discover -s ci -p 'test_release_evidence.py'
+
+# Replay #458 without running a search. The gate uses the six frozen reports.
+experimental-d3-exclusions:
+    python3 -B -m unittest discover -s ci -p 'test_d3_unsupported.py' -v
+
+# Hosted replay of all 24 original exit/report pairs against the original and current drivers.
+experimental-d3-archive:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export D3_ARCHIVE="$PWD/archives"
+    test_case=ci.test_d3_unsupported.Unsupported.test_six_refusals_earn_no_matches
+    if PYTHONPATH="$PWD/original/ci" python3 -B -m unittest "$test_case" > original.log 2>&1; then
+        echo "The original driver unexpectedly accepted the exclusions"
+        exit 1
+    fi
+    grep -F 'AssertionError: 1 != 0' original.log
+    grep -F 'unexpected model or incomplete check (exit 150)' original.log
+    just experimental-d3-exclusions
 
 # The clean and deliberately broken builds share only a disposable workspace.
 symmetry-verdict:
@@ -807,3 +859,21 @@ symmetry-verdict:
         git -C "$pilot" diff --no-ext-diff 6c73e604976c1d5ab7ab63bd2adb9a96496f4f82 HEAD -- spock/crates/spock_engine | git apply -
     fi
     PYTHONPATH="$pilot/research/vrai-symmetry" python3 -B "$root/ci/symmetry_verdict.py"
+
+# Differential fuzzer unit tests (#440 support): generator determinism and coverage, shrinker. No Lean.
+fuzz-test:
+    python3 -B ci/fuzz/test_fuzz.py
+
+# Differential fuzzer (ci/fuzz): seeded spock programs through spock's checker, the Lean checker
+# and translator, spock's IR and verdicts. Needs spock's examples and the Lean executables built;
+# long campaigns run in hosted CI (`gh workflow run pipeline.yml -f only_fuzz=true`).
+# usage: just fuzz 1:200 [extra fuzz.py run arguments]
+fuzz seeds="1:200" *args:
+    python3 -B ci/fuzz/fuzz.py --bin-dir spock/target/release run --seeds {{seeds}} --out work-fuzz --shrink {{args}}
+
+# Classify one program, or minimise a disagreement: `just fuzz-one x.spock`, `just fuzz-shrink x.spock`.
+fuzz-one file:
+    python3 -B ci/fuzz/fuzz.py --bin-dir spock/target/release one {{quote(file)}}
+
+fuzz-shrink file:
+    python3 -B ci/fuzz/fuzz.py --bin-dir spock/target/release shrink {{quote(file)}}

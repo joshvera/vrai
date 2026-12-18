@@ -57,6 +57,31 @@ class FreshSweep(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "right"):
                     r.validate_rows([dict(rows[0], right=wrong)], rows, "no_bcast")
 
+    def test_nested_tuple_slots_move_both_klotski_windows(self):
+        pinned = r.load_expected()
+        current = fresh.current_expected()
+        for old, new in zip(pinned.comparisons, current.comparisons, strict=True):
+            if (old["entry"], old["model"]) != ("specs/sliding_puzzles.spock", "klotski"):
+                self.assertEqual(old, new)
+                continue
+            self.assertEqual(new["exit"], 1)
+            self.assertFalse(new["verdict"]["ok"])
+            self.assertFalse(new["verdict"]["proved"]["checked"])
+            for key in ("spike", "proved"):
+                with self.subTest(route=key):
+                    verdict = new["verdict"]
+                    before = old["verdict"]
+                    if key == "proved":
+                        verdict, before = verdict[key], before[key]
+                    [difference] = verdict["diffs"]
+                    text = difference["diff"]
+                    self.assertIn("let v4 = v3.1; let v5 = v4.1;", text)
+                    self.assertIn("let v7 = v3.2; let v8 = v3.2.1;", text)
+                    self.assertEqual(before["diffs"][0]["part"], "next")
+                    for wrong in (before["diffs"][0]["diff"], text.replace("v3.2.1", "v3.1.1")):
+                        with self.assertRaisesRegex(ValueError, "diff"):
+                            r.validate_rows([dict(difference, diff=wrong)], [difference], key)
+
     def test_compared_models_and_alias_transition(self):
         for record in r.load_expected().comparisons:
             name = f"{record['entry']} {record['model']}"

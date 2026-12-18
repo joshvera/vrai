@@ -1,0 +1,18 @@
+// The struct-let opt-in must preserve binding semantics through every field.
+type V = | Wrap(Int);
+struct Box { pair: (V, Int) }
+struct State { n: Int }
+impl State {
+    action init() -> State { any n in 0..=1 { State { n } } }
+    action next(self) -> State { self }
+    fn value(self) -> Int {
+        let actual = Box { pair: (Wrap(2), 0) };
+        let Wrap = Wrap(1);
+        let Box { pair: (Wrap, _) } = actual;
+        match Wrap { Wrap(x) => x, }
+    }
+    fn old_value(self) -> Bool { self.value() == 1 }
+    fn correct(self) -> Bool { self.value() == 2 }
+}
+model wrap_struct { init = State::init; next = State::next; invariants = [State::old_value]; }
+model wrap_struct_correct { init = State::init; next = State::next; invariants = [State::correct]; }

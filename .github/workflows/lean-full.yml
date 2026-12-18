@@ -1,30 +1,35 @@
-# The full formal/Pipeline Lean build (lake build, Pipeline.Proofs.Big, axiom audit, generated
-# proof-certificate modules, the pipeline executable) on a pushed lane branch, so that lanes
+# The full formal/Pipeline Lean build (lake build, axiom audit, the pipeline executable; Proofs.Big,
+# Proofs.Nightly and the generated proof-certificate modules run nightly in pipeline.yml) on a
+# lane branch, so that lanes
 # need no build slot on a developer machine. Not a gate: gate.yml does not call it, the main
 # ruleset does not require it, so it never blocks a merge. It runs on GitHub's runners like
-# the gate: one job per lane push, so it holds at most one of the account's concurrent jobs. Review a lane's run before merging its pull request; pipeline.yml runs the same
+# the gate: one job per dispatch, so it holds at most one of the account's concurrent jobs. Review a lane's run before merging its pull request; pipeline.yml runs the same
 # build, and the differential checks after it, nightly on main.
 #
-# Runs on a push to a codex/** or claude/** branch that touches formal/ (or this build's own
-# files), and by hand on any branch. A newer push to the same branch cancels the older run, and a
+# Runs by hand on any branch, for debugging. Lanes build their changed modules locally; the
+# full build runs in the merge queue for groups that touch proof inputs, and nightly. A newer dispatch to the same branch cancels the older run, and a
 # tree whose files already passed skips the build (ci/memo.py, keyed on every file but those
 # the build cannot read: spock/, ci/, tlc/, tools/, and the Lake packages Pipeline does not require). Lake restores main's nightly build (pipeline.yml)
 # and rebuilds only what the branch changed.
 name: lean-full
 
 on:
-  push:
-    branches: ["codex/**", "claude/**"]
-    paths:
-      - "formal/**"
-      - ".github/actions/lean/**"
-      - ".github/actions/pipeline-build/**"
-      - ".github/workflows/lean-full.yml"
+  # By hand only, for debugging. Lane pushes no longer start it.
+  # Pull requests and the merge queue run only the fragment build through Gate.
+  # The nightly pipeline runs the full build on main.
   workflow_dispatch:
 
 concurrency:
-  group: lean-full-${{ github.ref }}
-  cancel-in-progress: true
+  group: >-
+    lean-full-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: >-
+    ${{ github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
 
 permissions:
   contents: read
@@ -99,6 +104,8 @@ jobs:
       - uses: ./.github/actions/pipeline-build
         with:
           save-cache: "false"
+          # Proofs.Big, Proofs.Nightly and the generated-module checks run nightly (pipeline.yml).
+          heavy: "false"
       - uses: extractions/setup-just@v3
       - name: Experimental source preservation (#249)
         working-directory: formal/Pipeline

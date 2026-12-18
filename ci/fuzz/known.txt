@@ -1,0 +1,8 @@
+# Disagreements the fuzzer already understands: `class | regex on the shape | note`.
+# They are counted in the run's summary and left out of its findings.
+# Unsupported by the Lean checker, which rejects the whole program (Check/Expr.lean); the
+# translator then refuses it. Found by pipeline run 50071971715; not triaged against an issue.
+check-rejects | ^unsupported guarded match | guarded `match` is not in the Lean checker
+check-rejects | ^unsupported try expression | `?` is not in the Lean checker
+check-rejects | ^Result takes N type arguments | `Result<T, E>` in a signature is rejected
+check-rejects | ^there's no constructor NAME | struct patterns such as `R { a, .. }` are rejected

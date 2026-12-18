@@ -24,8 +24,9 @@
 use std::collections::HashSet;
 
 use spock_ir::{
-    ActionId, BinOp, Builtin, Expr, ExprKind, FnId, LocalId, PathStep, Program, Step, Ty,
-    Type, TypeDefKind, TypeId, UnOp,
+    ActionId, BinOp, Expr, ExprKind, FnId, LocalId, PathStep, Program, Step, Ty, Type, TypeDefKind,
+    TypeId, UnOp,
+    coi::{builtin_can_fail, is_small_int},
 };
 
 /// Maximum number of ample candidates compiled for a model.
@@ -251,6 +252,15 @@ fn flatten_any(step: &Step, out: &mut Vec<Step>) {
     }
 }
 
+/// Reads, writes and whether an arm can fail, for arms the search runs on reached states.
+///
+/// The small-integer rule is COI's ([`is_small_int`]): only a field path from a state local
+/// is trusted. The state locals here are always reached states, by construction: they start
+/// as `self` of the arms of `next`, which the search runs only on states it reached and
+/// checked against their types, and grow only through a `let` that names one, a call or step
+/// that passes one, or neither. A built state passed to a step sets `can_err`, and so does
+/// `enabled(..)`. So POR needs no program-wide check of action inputs, unlike COI, which
+/// rewrites bodies that `enabled(..)` may also run.
 struct MaskAnalyzer<'p> {
     p: &'p Program,
     state_ty: Ty,
@@ -282,7 +292,7 @@ impl<'p> MaskAnalyzer<'p> {
         state_locals: &HashSet<LocalId>,
         reads: &mut u64,
         can_err: &mut bool,
-        seen_fns: &mut HashSet<FnId>,
+        seen_fns: &mut HashSet<(FnId, Vec<LocalId>)>,
     ) {
         match &expr.kind {
             ExprKind::Field(base, idx) if base.ty == self.state_ty => {
@@ -312,7 +322,11 @@ impl<'p> MaskAnalyzer<'p> {
                         self.expr_reads(a, state_locals, reads, can_err, seen_fns);
                     }
                 }
-                if seen_fns.insert(*fid) {
+                // The callee's parameters hold reached states only where this call passes one,
+                // so each such set of parameters is its own visit.
+                let mut key: Vec<LocalId> = csl.iter().copied().collect();
+                key.sort_unstable();
+                if seen_fns.insert((*fid, key)) {
                     self.expr_reads(&callee.body, &csl, reads, can_err, seen_fns);
                 }
             }
@@ -349,7 +363,7 @@ impl<'p> MaskAnalyzer<'p> {
             | ExprKind::Char(_)
             | ExprKind::Str(_) => {}
             ExprKind::Unary(op, e) => {
-                if matches!(op, UnOp::Neg) && !is_small_int(self.p, e) {
+                if matches!(op, UnOp::Neg) && !is_small_int(self.p, e, state_locals) {
                     *can_err = true;
                 }
                 self.expr_reads(e, state_locals, reads, can_err, seen_fns);
@@ -361,7 +375,8 @@ impl<'p> MaskAnalyzer<'p> {
                 match op {
                     BinOp::Div | BinOp::Rem => *can_err = true,
                     BinOp::Add | BinOp::Sub | BinOp::Mul
-                        if !is_small_int(self.p, a) || !is_small_int(self.p, b) =>
+                        if !is_small_int(self.p, a, state_locals)
+                            || !is_small_int(self.p, b, state_locals) =>
                     {
                         *can_err = true;
                     }
@@ -376,22 +391,7 @@ impl<'p> MaskAnalyzer<'p> {
                 self.expr_reads(b, state_locals, reads, can_err, seen_fns);
             }
             ExprKind::Builtin(b, es) => {
-                if matches!(
-                    b,
-                    Builtin::Head
-                        | Builtin::Tail
-                        | Builtin::Slice
-                        | Builtin::Min
-                        | Builtin::Max
-                        | Builtin::ToNat
-                        | Builtin::RangeSet
-                        | Builtin::RangeSetExcl
-                        | Builtin::Subsets
-                        | Builtin::Maps
-                        | Builtin::BitVec(_)
-                        | Builtin::Float(spock_ir::float::FloatOp::ToInt)
-                        | Builtin::Text(spock_ir::TextOp::StrIndex | spock_ir::TextOp::StrSlice)
-                ) {
+                if builtin_can_fail(*b) {
                     *can_err = true;
                 }
                 for e in es {
@@ -452,7 +452,8 @@ impl<'p> MaskAnalyzer<'p> {
                 }
                 self.expr_reads(body, state_locals, reads, can_err, seen_fns);
             }
-            ExprKind::SetOf { binders, filter, value } | ExprKind::SeqOf { binders, filter, value } => {
+            ExprKind::SetOf { binders, filter, value }
+            | ExprKind::SeqOf { binders, filter, value } => {
                 for (_, d) in binders {
                     if let Some(e) = d.expr() {
                         self.expr_reads(e, state_locals, reads, can_err, seen_fns);
@@ -583,7 +584,7 @@ impl<'p> MaskAnalyzer<'p> {
         reads: &mut u64,
         writes: &mut u64,
         can_err: &mut bool,
-        seen_fns: &mut HashSet<FnId>,
+        seen_fns: &mut HashSet<(FnId, Vec<LocalId>)>,
     ) {
         if expr.ty != self.state_ty {
             self.expr_reads(expr, state_locals, reads, can_err, seen_fns);
@@ -657,28 +658,42 @@ impl<'p> MaskAnalyzer<'p> {
     }
 }
 
-fn const_int(p: &Program, id: spock_ir::ConstId) -> Option<i64> {
-    let val = p.consts[id.index()].value.as_ref()?;
-    match &val.kind {
-        ExprKind::Int(v) => Some(*v),
-        ExprKind::Unary(UnOp::Neg, inner) => match inner.kind {
-            ExprKind::Int(v) => v.checked_neg(),
-            _ => None,
-        },
-        ExprKind::Const(other) => const_int(p, *other),
-        _ => None,
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::plan;
 
-fn is_small_int(p: &Program, e: &Expr) -> bool {
-    match &e.kind {
-        ExprKind::Int(v) => v.abs() <= 1_000_000,
-        ExprKind::Const(id) => const_int(p, *id).is_some_and(|v| v.abs() <= 1_000_000),
-        _ => match p.ty(e.ty) {
-            Type::Range { lo, hi } => {
-                matches!((const_int(p, *lo), const_int(p, *hi)), (Some(a), Some(b)) if a.abs() <= 1_000_000 && b.abs() <= 1_000_000)
-            }
-            _ => false,
-        },
+    /// `next` keeps the state or sets `spare` to `value`, and the invariant reads only `n`.
+    fn ranged(items: &str, value: &str) -> spock_ir::Program {
+        let source = format!(
+            "struct State {{ n: 0..=1, spare: Int }}
+             {items}
+             impl State {{
+                 action init() -> State {{ State {{ n: 0, spare: 0 }} }}
+                 action next(self) -> State {{
+                     any {{ self, State {{ n: self.n, spare: {value} }} }}
+                 }}
+                 fn holds(self) -> Bool {{ self.n == 0 }}
+             }}
+             model m {{ init = State::init; next = State::next; invariants = [State::holds]; }}"
+        );
+        spock_types::load("test.spock", &source, Some("m")).expect("the spec loads")
+    }
+
+    #[test]
+    fn an_arm_on_a_field_of_the_reached_state_is_ample() {
+        assert!(!plan(&ranged("", "self.n + 1")).is_empty());
+    }
+
+    #[test]
+    fn a_temporary_state_is_not_trusted() {
+        let value = "(State { n: 9223372036854775807, spare: 0 }).n + 1";
+        assert!(plan(&ranged("", value)).is_empty());
+    }
+
+    #[test]
+    fn a_helper_state_parameter_is_not_trusted() {
+        let items = "fn peek(s: State) -> Int { s.n + 1 }";
+        let value = "peek(State { n: 9223372036854775807, spare: 0 })";
+        assert!(plan(&ranged(items, value)).is_empty());
     }
 }

@@ -1,9 +1,9 @@
-# No paths, tree memo or cancellation on a newer lane push. Rust alone can
-# change the source graph consumed by the experimental Lean harness.
+# No paths or tree memo. Rust alone can change the source graph
+# consumed by the experimental Lean harness.
 name: experimental-fragment
 on:
-  push:
-    branches: ["codex/**", "claude/**"]
+  # By hand for debugging. Gate calls it for pull requests and the merge queue.
+  workflow_dispatch:
   workflow_call:
     secrets:
       JOG_TOKEN:
@@ -12,6 +12,18 @@ on:
       checked:
         description: Commit whose full experimental recipe passed
         value: ${{ jobs.build.outputs.checked }}
+
+concurrency:
+  group: >-
+    fragment-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: >-
+    ${{ github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
 
 permissions:
   contents: read
@@ -29,7 +41,7 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
       options: --memory=12g --memory-swap=12g
     env:
-      SOURCE: ${{ github.event_name == 'push' && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+      SOURCE: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
       GIT_NO_REPLACE_OBJECTS: "1"
       LEAN_NUM_THREADS: "2"
       CARGO_BUILD_JOBS: "2"

@@ -48,7 +48,7 @@ inductive Term (Γ : TyEnv) (cx : Cx) : SExpr → Tm .empty Γ .int → Prop whe
       Term Γ cx p.name ⟨.var (cx.name p.use.text),.var hit⟩
   | lit (v : Int) (sp : Span) : Term Γ cx (.mk (.int v) sp) (.intLit v)
   | negative (v : Int) (p sp : Span) :
-      Term Γ cx (.mk (.unary .neg (.mk (.int v) p)) sp) (.intLit (-v))
+      Term Γ cx (.mk (.unary .neg (.mk (.int v) p)) sp) (negIntLit v)
   | add {l r i j} (sp) (left : Term Γ cx l i) (right : Term Γ cx r j) :
       Term Γ cx (.mk (.binary .add l r) sp) (.add i j)
   | sub {l r i j} (sp) (left : Term Γ cx l i) (right : Term Γ cx r j) :

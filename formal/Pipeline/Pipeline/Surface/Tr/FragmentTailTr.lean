@@ -16,7 +16,7 @@ inductive Term (x : String) (cx : Cx) : SExpr → Tm .empty (env x cx) .int → 
   | use (p : LocalRef) (same : p.use.text = x) : Term x cx p.name (variableTerm x cx)
   | lit (v : Int) (sp : Span) : Term x cx (.mk (.int v) sp) (.intLit v)
   | negative (v : Int) (p sp : Span) :
-      Term x cx (.mk (.unary .neg (.mk (.int v) p)) sp) (.intLit (-v))
+      Term x cx (.mk (.unary .neg (.mk (.int v) p)) sp) (negIntLit v)
   | add {l r i j} (sp) (left : Term x cx l i) (right : Term x cx r j) :
       Term x cx (.mk (.binary .add l r) sp) (.add i j)
   | sub {l r i j} (sp) (left : Term x cx l i) (right : Term x cx r j) :

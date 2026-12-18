@@ -15,7 +15,7 @@ def usage : String :=
   "       pipeline diff GRAPH MODEL IR MAX_STATES SAMPLES SEED\n" ++
   "       pipeline count GRAPH MODEL\n" ++
   "       pipeline lowercheck GRAPHS_JSONL SPEC MODEL IR\n" ++
-  "       pipeline verdict GRAPH MODEL\n" ++
+  "       pipeline verdict [--experimental-struct-lets] GRAPH MODEL\n" ++
   "       pipeline leangraph GRAPH NAME SOURCE\n" ++
   "       pipeline refine GRAPH MODEL K\n" ++
   "       pipeline props GRAPH MODEL\n" ++
@@ -52,6 +52,11 @@ def report (r : Except String Tally) : IO UInt32 := do
   | .error e =>
     IO.println (Lean.Json.mkObj [("rejected", e)]).compress
     return 2
+
+private def runVerdict (fe : Frontend) (model : String) : IO UInt32 := do
+  let line := verdictLine fe model
+  IO.println line.compress
+  return if (line.getObjValAs? String "verdict").toOption == some "empty_init" then 150 else 0
 
 /-- The commands of the effect form (`fx`-prefixed) run the same code with `fx := true`. -/
 def main (args : List String) : IO UInt32 := do
@@ -115,10 +120,10 @@ def main (args : List String) : IO UInt32 := do
     match (← loadFrontend graph).meaning model >>= (Pipeline.countsC ·.model) with
     | .ok (d, g) => IO.println s!"{d} distinct, {g} generated"; return 0
     | .error e => IO.eprintln e; return 1
-  | ["verdict", graph, model] =>
-    let line := verdictLine (← loadFrontend graph) model
-    IO.println line.compress
-    return if (line.getObjValAs? String "verdict").toOption == some "empty_init" then 150 else 0
+  | ["verdict", graph, model] => runVerdict (← loadFrontend graph) model
+  | ["verdict", "--experimental-struct-lets", graph, model] =>
+    let g ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile graph) >>= Surface.decodeGraph)
+    runVerdict (Pipeline.Surface.Tr.Frontend.structLets g) model
   | ["refine", graph, model, k] =>
     let (line, ok) := refineLine (← loadFrontend graph) model k.toNat!
     IO.println line

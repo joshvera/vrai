@@ -1,0 +1,9 @@
+struct State { n: Int, m: Int }
+impl State {
+    action init() -> State { State { n: 0, m: 1 } }
+    action next(self) -> State { self }
+    fn missing(self) -> Bool {
+        match self { State { n } => n == 0 }
+    }
+}
+model missing { init = State::init; next = State::next; invariants = [State::missing]; }

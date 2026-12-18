@@ -1,0 +1,292 @@
+# F0019 expression induction, #440 checkpoint 5
+
+## From a successful recording to an expression
+
+[BodyExprRuns](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprRuns.lean)
+proves `checkedExpressions` from `Check.checkModel g model true = .ok st`
+alone. It projects the frozen
+[round 9 judgment](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyReached.lean)
+through `Records.checkedReached`, derived from `BodyStmt.checkedStatements`.
+For a visit with a signature, `Reached` supplies both the block at
+that position and the first committed block for its key. The two can
+differ. For each block, `Visits` follows the states through all statement
+suffixes and the tail. It distinguishes ordinary
+value checks, `one_of` domains, guards, pattern scrutinees and successful
+action dispatches. A negative action probe passes its actual output state
+to the value check.
+
+`Trace` separates the intrinsic body, recording and expected-value checks.
+`innerRun` proves that recording preserves the intrinsic value.
+`expectedResult` recovers compatibility with the destination and the exact
+coerced result. The two wrapper calls consume two levels of checker depth.
+Translation fuel is tracked separately.
+
+[BodyExprReach](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprReach.lean)
+proves `checkedReached` for four selected positions. These are a predicate
+tail or ordinary returned action value in an otherwise empty block, a
+leading guard, and a leading unannotated predicate let. For a returned
+value the position includes the negative action probe. Among quantifiers,
+`choose` and `sum` take this path. The checker rejects `all` and `exists`
+before the probe. The `choose` control checks the recorded state type and
+the negative probe in `next`, then evaluates the translated action to
+confirm that choosing from `{self}` returns the receiver. The theorem derives
+the committed entry, scope, expression run and result from the same graph.
+It uses the [shared derivation](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyProvenance.lean)
+and keeps the following premises visible.
+
+* Selection and scan succeed. `BodyStmt.RootLookup` links the final
+  signature to the committed declaration. `RecordingModes` requires a
+  recording, non-static start at each first dispatch. The shared
+  [BodyDispatch](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyDispatch.lean)
+  now proves `BodySound.rootLookup` from selection and the selected
+  declaration table lookups.
+* `Requested` fixes the root and context. `BodyStmt.StateBinding` supplies
+  the target state binding when the call binds a receiver.
+* The site check and layout apply to the actual occurrence and result.
+  A negative action probe must preserve the lexical frame, owner and mode
+  bits. It may update caches.
+
+`ExprReached` combines this evidence with `ValuePath` and the empty
+function environment. `ExprReached.selfPresent` and the two controls in
+[BodyExpr](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExpr.lean)
+exclude a missing receiver and a Boolean body passed to an Int continuation.
+
+[WholeBodyLimitsTest](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
+checks two recordings with the same receiver ID and different types for
+`self.x`. The rejection proof uses the committed prefix and scope entry to
+exclude the Bool read from the Int entry. A second graph reads component
+zero of `"(tuple)"` inside a nested block. Both families use the ordered
+writes in [Pattern](../../formal/Pipeline/Pipeline/Surface/Tr/Pattern.lean).
+The statement controls exercise shadowing in both directions.
+
+## Structural induction and open obligations
+
+`bodyInduction` recurses on the checked body depth. `Descent.child` uses
+the smaller body run and its continuation to apply the induction hypothesis.
+The structural proofs take explicit premises for scan coverage, preservation
+of the lexical frame and the applicable recording observations.
+
+* [BodyExprOperands](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprOperands.lean)
+  recovers the Boolean operands in order. For flattened `and` and `or`,
+  `Descent.logic` rebuilds the left branches. A flattened intermediate
+  consumes translation fuel but has no separate checker visit.
+  `flattenedLeft` gives it a false index, while the recursive hypothesis
+  requires a true one. Implication checks both operands separately.
+* The direct rules cover Boolean negation, both range endpoints, ordinary
+  and narrowed integers, suffixed literals and unary minus. The special
+  negative integer case needs no check of the positive magnitude.
+  `lexicalRead` covers the lexical hit and the receiver fallback.
+  Static-only literals and generic paths without a member cannot succeed
+  in the corresponding ordinary value checks.
+* [BodyExprTuple](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprTuple.lean)
+  recovers sequential tuple checks and their expected types. `layoutMore`
+  lifts each element layout to the depth used by the recursive hypothesis.
+  `Descent.items` proves the translated list has the checked layouts.
+* [BodyExprPairs](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprPairs.lean)
+  inverts `lt`, `gt`, `ge`, `xor`, `shl` and `shr`. The context probes
+  preserve the checker state. When the checker starts on the right, its
+  result determines the left expectation. When it starts on the left,
+  `pairRhsAt` uses `exprInnerAt`. For scalar siblings, `scalarRhs` proves
+  that the omitted `expectedV` step would preserve both value and state.
+  `Descent.scalarPair` passes the first operand's final frame to the second
+  in checker order. `Descent.scalarTerm` translates in source order.
+* [BodyExprArithmetic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprArithmetic.lean)
+  separates single operations from left chains of `add`, `mul`, `div`
+  and `rem`. A single operation reuses `Descent.scalarPair`. In a chain
+  the first operand fixes the expectation for the remaining operands.
+  `arithmeticValues` preserves the scalar class and checker state at
+  every accumulator step. `Descent.arithmeticSpine` rebuilds the nested
+  translation, charging three fuel units per binary edge. Only checked
+  operands use the smaller-depth induction hypothesis.
+* [BodyExprProjection](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprProjection.lean)
+  recovers the tuple slot, map key type or sequence offset from the
+  successful check. `projectionLayout` and `fieldAt` follow the checked
+  index through the right-nested tuple, including its singleton tail.
+  `compatibleLayout` proves that compatible types have the same layout
+  at every depth. `Trace.expectedLayout` applies this through coercion
+  to the actual key check, which starts in the base's output state.
+
+The ten scalar and arithmetic operators use the shared scan and frame
+obligations plus `numericRecording`. That open lookup law covers scalar operands as
+well as literals and unary minus. It requires the effective recorded type
+to preserve the scalar class, including signedness and width. Int, Nat
+and integer ranges share one layout. `siteLayout` recovers layout success
+from the scan at a recorded site. The proofs use no draft checker lemma.
+The overloaded `le` remains open because it also handles subsets.
+
+The local induction example has 38 named `sorry` sites, down from 39.
+`Descent.componentTerm` and `Descent.indexTerm` replace `componentLayout`
+and `indexDomain`. Both use one open law, `baseRecording`. A tuple,
+map or sequence checked without an expectation must retain its type
+in the effective table. The site check then supplies layout success.
+The projection cases use the same scan and lexical frame obligations
+as the other direct rules.
+
+The local induction asks for both parts of `Ready` together. A parent
+can call `tr` or use one additional unit of fuel for `trAt`. The latter
+translates a nonempty set of bit vectors from its elements. That part
+of the induction remains in `setElements`. For a fixed-width integer
+key, `BVLiteral.argument` handles the positive and negated literal forms
+without requiring a recursive value visit.
+
+[BodyExprWrites](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprWrites.lean)
+isolates the remaining `flatArithmeticRecording` argument.
+`VisitPath.skippedArithmetic` recovers the checker accumulator for the
+skipped subtree. `Trace.otherSite` proves that both recording wrappers
+preserve the ordinary and instance type and coercion entries at any
+different unit or span. `ArithSpine.otherSite` composes this result in
+checker order. `flatAt` then derives absence of an effective coercion
+and bit width from three facts still needed about the recording history.
+
+* All four entries are empty on entry to the skipped subtree.
+* Each actual operand writes at a different key and its intrinsic body
+  preserves those entries.
+* The rest of the run preserves those entries through the final lookup.
+
+`SpanInjective` separates source occurrences. Relating every write in
+the run to its source occurrence remains open, including writes made
+while checking other declarations and instances.
+
+Other shared obligations include `scanPathBudget`, `operandFrame`,
+`booleanMeet`, `effectiveMeet`, `numericRecording`, `bitDigits`,
+`localResolution` and `bitNotRecording`. The remaining constructor cases
+name their own obligations. The selected paths still need extension through
+later suffixes, nested bodies and calls with active signatures. The example
+exports no soundness theorem. The three whole models remain regression
+targets for the general proof.
+
+`experimental-whole-batch` builds `BodyExpr` and runs
+[WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
+It checks 93 named results for dependencies outside `propext`,
+`Classical.choice` and `Quot.sound`. The unfinished example is excluded.
+The same script runs integer comparisons and checks both operand orders
+for a u8 literal paired with an unsuffixed integer. It checks the recorded
+operand and result types, the translated type and rejection of mismatched
+signedness or width. For each arithmetic operator the script also checks
+four-operand Int and i16 chains. Both intermediate spans lack type and
+coercion recordings. Translation succeeds with fuel 10 and exhausts
+fuel at 9. Instance and synthetic checks verify all four empty entries
+at a skipped add and the u8 width of the translated chain. Projection
+controls exercise middle and final tuple slots, a sequence offset,
+a u8 map key and a set of u8 values as a map key. The checker rejects a past-the-end
+component and Boolean indices into both numeric domains.
+
+## Receiver lookup sweep
+
+The graph form of `Wrapper { self }` records a local at the field name.
+The receiver lives in `Cx.self`, while a later `let self` writes to
+`Cx.locals`. The three translator lookups below now use `Cx.receiverFor`
+after a lexical miss. `WholeBodyLimitsTest` pairs the shorthand with
+`Wrapper { self: self }` and shadows the receiver with a Bool local.
+The receiver has an Int layout, so using it for the Bool field fails
+the target type check.
+
+The shorthand fix keeps the existing choice of lexical binding or
+recorded constructor wherever either already supplied the field.
+**Callers that absorb translation failures can change output** even
+when the whole model translated successfully before the fix.
+At `5886b78e`, [`fairOf`](../../formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L363)
+replaced a failed fairness translation with an empty list. In the
+regression, only `State::keep` uses `Wrapper { self }`. The initializer
+and successor are unchanged. With the fix at `431e330e`, the model
+retains the requested weak fairness action, which returns its receiver.
+
+Sites in [Tr](../../formal/Pipeline/Pipeline/Surface/Tr) at this checkpoint
+include direct lookups and lookups after extending the local list.
+
+| Site | How it uses the name |
+| --- | --- |
+| `Expr.lean:98` | `stateRecv` recognizes a one-segment receiver path. It currently has no production caller. |
+| `Expr.lean:502` | `trPath` resolves a recorded local and falls back to the receiver for `self`. |
+| `Expr.lean:778` | `trFields` preserves the recorded constructor branch. A recorded local matching the field can use the receiver with the same conversions as a lexical binding. |
+| `Whole/Records/AssumptionReads.lean:61` | `expressionSites` starts without a receiver and follows only receiver-free helpers. |
+| `Preservation/BodyBuilder.lean:118,157` | `scalar` checks named Int and Bool locals. Its receiver-field case is separate. |
+| `Preservation/Guards.lean:73` | `intTarget` chooses the current or enclosing lexical target for the scalar proof. |
+| `Whole/Records/BodyEntry.lean:23,24`, `Whole/Records/BodyExpr.lean` (`lexicalRead`) | Scope covers lexical shadowing and the receiver fallback. Agreement with the recorded local resolution remains open. |
+| `Families/Records.lean:19,23`, `Preservation/MixedFields.lean:28`, `Preservation/RecordSource.lean:50`, `Whole/Records/ConstantFrame.lean:25` | Premises for local, constructor and constant derivations. |
+| `Calls/Composition.lean:35`, `Domains/Universal.lean:31,33,47`, `Preservation/GuardedBindings.lean:16`, `Preservation/Guards.lean:31,49,96,136,354,356,389`, `Preservation/LocalScope.lean:20,33`, `Preservation/ParamReturn.lean:48,53` | Lexical binding and scope extension proofs. |
+| `FragmentBranchRender.lean:24,40,44`, `FragmentDualTailTr.lean:21,33`, `FragmentFlagTr.lean:13,18`, `FragmentScopeTr.lean:20`, `FragmentSeqTr.lean:17,22,30`, `FragmentTypedRender.lean:17,33,47` | Proofs about parameters and bound variables in fragment grammars. |
+| `CarTalk/Arithmetic.lean:45`, `CarTalk/Body.lean:17,18`, `LiveClock/Reads.lean:53,66`, `RangeState/Steps.lean:119`, `RangeState/Terms.lean:74`, `SumsEven/Terms.lean:67`, `Whole/Lock/Helper.lean:31`, `Whole/Lock/Terms.lean:41,73` | Model-specific hypotheses about known locals. |
+
+The other context uses collect live variables (`Cx.lean:124`,
+`Calls/Composition.lean:16`), install bindings (`Cx.lean:175`,
+`Pattern.lean:241`) or require an empty lexical list
+(`Preservation/ActionForest.lean:126`).
+
+## Open lookup laws
+
+* Effective type, resolution and coercion observations must survive later
+  writes independently for each table. Literal narrowing may replace Int
+  with Nat. Flattened chains may omit intermediate writes.
+* A constant endpoint must retain the declaring unit and resolved key
+  across imports. Alias and constant type cache hits must agree with
+  uncached resolution under the active substitution.
+* Range type equality must preserve the identities of both endpoints
+  and the effective upper adjustment. A display spelling is insufficient.
+* Helper and method calls need the resolved declaration, instantiated
+  signature and active call identity. The controls below exercise the
+  active-key repair.
+
+## Active call identity
+
+The [original controls at 3258fbb5](https://github.com/vrai-lang/vrai/actions/runs/49961180249)
+showed an acyclic call from `State::init` to free `init()` entering the
+recursive branch. For a Nat result this reported `NatRecursion`. For
+a malformed u8 literal the scan missed `BitDigits`.
+
+The #440 repair through `d47b900f` uses `Cx.active` to preserve the
+resolved declaration across changes of recording owner and display label.
+The shared [controls](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L616)
+now cover the original four graphs, genuine recursion and a same-named
+predicate helper. The expression call case remains open for the proof
+that active keys identify the checked callee and instantiated signature.
+
+## Recursive method fuel
+
+The `recursivePredicate` controls in
+[WholeBodyLimitsTest](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
+select `State::test(self)` as an invariant. Its body starts with
+`E₀ = self.test()` and adds `Eₙ₊₁ = false && Eₙ` with fresh spans.
+The #440 scanner at `9c41e3bc` charges the second traversal needed
+to build `letRec`. E1 and E164 translate. E165 and E200 now hit
+`BodyFuel` and exhaust translation fuel. The shared controls also cover
+a mutual call. The `methodDispatch` obligation still needs the proof
+relating the two traversals and their active signatures.
+
+## Constructor enumeration
+
+Comparing [`ExprKind`](../../formal/Surface/Surface/Syntax.lean#L58)
+with the outer alternatives of [`exprBodyAt`](../../formal/Surface/Surface/Check/Expr.lean#L725)
+gives the same 37 constructors. Repeated `any` and `quant` alternatives
+count once each. The table is a source audit, not a proof.
+
+| Dispatch | Constructors |
+| --- | --- |
+| Literal values | `bool`, `int`, `bitVec` |
+| Reads and projections | `path`, `genericPath`, `selfValue`, `field`, `component`, `index` |
+| Operations and calls | `unary`, `binary`, `range`, `call`, `method` |
+| Static literals rejected in ordinary bodies | `floatLit`, `charLit`, `strLit` |
+| Rejected as values | `hole`, `guardedMatch`, `try_`, `within`, `any`, `random`, `closure`, `lambda` |
+| Products, collections and binders | `tuple`, `set`, `setOf`, `map`, `mapOf`, `seq`, `seqOf`, `quant` |
+| Record, branch and block interfaces | `struct`, `if_`, `match_`, `block` |
+
+* Preserve the intrinsic result, ordinary or specialized write, literal
+  narrowing and expected conversion separately. Reads split into lexical
+  local, receiver, constant, model atom and nullary constructor. Field
+  lookup splits into stored projection and derived call. Indexing splits
+  into sequence and map.
+* Both unary operators are `not` and `neg`. The 21 binary operators are
+  `implies`, `or`, `and`, `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `in_`,
+  `union`, `intersect`, `xor`, `shl`, `shr`, `add`, `sub`, `concat`, `mul`,
+  `div`, `rem`. Follow [`binaryAt`](../../formal/Surface/Surface/Check/Expr.lean#L1615)
+  through flattened chains, typed chains, membership and paired inference.
+  Intermediate spans in a chain need not have a recorded type.
+* [`callExprAt`](../../formal/Surface/Surface/Check/Expr.lean#L1330)
+  splits named and specialized helpers and constructors, inferred `Some`,
+  `maps`, `enabled` and `steps_to`. The last two need step induction.
+  [`methodExprAt`](../../formal/Surface/Surface/Check/Expr.lean#L1501)
+  covers declared methods, pure implementations, fixed-width casts and
+  modifiers, `to_int`, `to_nat`, `len`, `is_empty`, `subsets`, `flatten`,
+  `min`, `max`, `keys`, `contains_key`, `remove`, `update`, `push`, `head`,
+  `tail`, `slice` and `elements`. The [signature tables](whole-body-rules.md#finite-intrinsic-signatures)
+  give the overloads, static exclusions and named limits.

@@ -1,0 +1,14 @@
+// This catch-all binds the entire Result. It must win over the later Err arm.
+struct State { value: Result<Int, Bool> }
+impl State {
+    action init() -> State { State { value: Err(false) } }
+    action next(self) -> State { self }
+    fn accepts(self) -> Bool {
+        match self.value {
+            Ok(_) => true,
+            other => false,
+            Err(_) => true,
+        }
+    }
+}
+model result_binder { init = State::init; next = State::next; invariants = [State::accepts]; }

@@ -968,7 +968,9 @@ but its `◇□unique_token` is rejected; `◇□(c[0] = 0)` and `unique_token ~
 `Proofs/Lasso` refutes all three.
 
 `native_decide` trusts the Lean compiler and adds one axiom per theorem
-(`<thm>._native.native_decide.ax_1_1`). `scripts/axioms.lean` fails on any other axiom.
+(`<thm>._native.native_decide.ax_1_1`). `scripts/axioms.lean` fails on any other axiom; `scripts/axioms_nightly.lean` does the same for
+`Proofs.Big`, the generated `Proofs/Gen` modules and `Proofs.Nightly` (the IR-route duplicates:
+`IRLive`, `IRLiveNative`, `ElabRefineIRNative`), which only `pipeline.yml` builds.
 `precompileModules = true` makes the compiled verdicts run natively, not interpreted.
 
 `lake env lean --run scripts/counts.lean SPOCK_COUNTS.jsonl` checks that the hand translations

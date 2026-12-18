@@ -35,15 +35,25 @@ theorem named_type (st : St) (scope : PlainScope st) (x : Ident) (p t : Span) (i
     (notSelf : x.text ≠ "Self") (notBV : bvType? x.text = none)
     (other : x.text ∉ builtinTypes) :
     (Check.ty (.mk (.path ⟨[x], p⟩ []) t)).run st = .ok (.def_ id, st) := by
+  have lookup : (namedTypeAt 99999 x).run st = .ok (.def_ id, st) := by
+    rw [namedTypeAt]
+    simp [q, Check.unit, StateT.run_bind, scope.cur, scope.root]
+    exact defined st x id _ hit
   unfold Check.ty
   rw [show checkDepth = 99999 + 1 from rfl, tyAt]
   dsimp only
+  by_cases result : x.text = "Result"
+  · -- The checker only uses the builtin Result when the name is unclaimed.
+    have declared : "Result" ∈ st.names := by
+      rw [Std.HashMap.get?_eq_getElem?, result] at hit
+      obtain ⟨mem, _⟩ := Std.HashMap.getElem?_eq_some_iff.mp hit
+      exact mem
+    simp [scopedPath, scopedPath.go, List.head!, StateT.run_bind, scope.cur, scope.root,
+      scope.subs, scope.structs, scope.types, result, bvType?, declared]
+    exact lookup
   simp [scopedPath, scopedPath.go, List.head!, StateT.run_bind, scope.cur, scope.root,
     scope.subs, scope.structs, scope.types, notSelf, notBV]
-  split <;> try solve | simp_all [builtinTypes]
-  rw [namedTypeAt]
-  simp [q, Check.unit, StateT.run_bind, scope.cur, scope.root]
-  exact defined st x id _ hit
+  split <;> simp_all [builtinTypes]
 
 theorem bool_type (st : St) (scope : PlainScope st) (sp p t : Span) :
     (Check.ty (.mk (.path ⟨[⟨"Bool", sp⟩], p⟩ []) t)).run st = .ok (.bool, st) := by

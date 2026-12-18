@@ -25,13 +25,14 @@ def differences(want: object, got: object, path: str) -> list[str]:
     return [] if type(want) is type(got) and want == got else [f"{path}: {want} -> {got}"]
 
 
-def replay(driver: Path, fixture: Path, symmetric: bool, source: list, target: list,
+def replay(driver: Path, fixture: Path, symmetric: bool, source: list | None, target: list,
            verdict: str, action: str = "State::next", args: tuple = ()) -> Json:
     def state(pair: list) -> Json:
         kind, tag = pair
         return {"kind": kind, "tag": ["a", "b"][tag] if symmetric else tag}
 
-    edge = [{"state": state(source)}, {"action": action, "args": list(args), "state": state(target)}]
+    edge = [{"state": state(target)}] if source is None else [
+        {"state": state(source)}, {"action": action, "args": list(args), "state": state(target)}]
     text = "".join(json.dumps(e) + "\n" for e in edge)
     result = subprocess.run([driver, "edge", fixture], text=True, input=text,
                             capture_output=True, timeout=30)

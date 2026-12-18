@@ -1,4 +1,4 @@
-//! V1 only. The frozen driver owns the protocol and talks to this unit test
+//! Test-only controlled delivery. The frozen driver owns the protocol and talks to this unit test
 //! over pipes. No fixture answers, selection code or reference model here.
 use std::io::{self, BufRead, Write};
 
@@ -68,10 +68,15 @@ fn session(search: &mut Search<'_, '_>) {
     assert_eq!(compiled.symmetry.is_some(), !group.is_empty());
     assert!(compiled.keyed());
     search.crew.as_mut().unwrap().checks.predicate_log = Some(Vec::new());
-    assert_eq!(search.initial(Mode::Check), None);
+    let panel = std::env::var("KEEP_PANEL").unwrap();
+    let roots = panel == "Roots";
+    let four = matches!(panel.as_str(), "Roots" | "Descent" | "Split");
+    if !roots {
+        assert_eq!(search.initial(Mode::Check), None);
+    }
     let mut workers = [search.crew.take().unwrap(), Worker::new(shared, 1)];
-    let frontier = search.frontiers[0].clone();
-    assert_eq!(frontier.len(), 2);
+    let frontier: Arc<[StateId]> = if roots { Arc::from([]) } else { search.frontiers[0].clone() };
+    assert_eq!(frontier.len(), if roots { 0 } else { 2 });
     let parents = |s: &Search| frontier.iter().map(|&id| stored(s, id)).collect::<Vec<_>>();
     publish(json!({
         "parents": parents(search), "group": group,
@@ -81,32 +86,98 @@ fn session(search: &mut Search<'_, '_>) {
 
     let watermarks: Vec<_> = (0..=shared.workers).map(|w| seen.arena_len(w)).collect();
     let mut found = [Found::default(), Found::default()];
-    let mut pending = [true, true];
-    for _ in 0..2 {
-        let p = match input.next().unwrap().unwrap().as_str() {
-            "Three" => 0,
-            "Nine" => 1,
+    let level = Level {
+        index: 0,
+        frontier: frontier.clone(),
+        watermarks,
+        claim: AtomicUsize::new(frontier.len()),
+        cut: AtomicUsize::new(usize::MAX),
+        counts: (0..frontier.len()).map(|_| AtomicU64::new(0)).collect(),
+    };
+
+    // For the four-slot batches, enumerate actual emissions once, before
+    // delivery. Keep the production positions even for equal payloads.
+    let mut yields = std::collections::BTreeMap::new();
+    let mut units = Vec::new();
+    if roots {
+        assert!(compiled.constraints.is_empty());
+        let w = &mut workers[0];
+        w.walk.split = Some(Splitter::new(&shared.init.next, &shared.init.cut, shared.workers));
+        w.walk.run(&mut w.heap, &compiled.init, &[], &mut |_, state, emit| {
+            assert!(emit.overflow.is_none());
+            assert!(yields.insert(position(emit.pos), state.to_vec()).is_none());
+            Ok(true)
+        }).unwrap();
+        units = w.walk.split.take().unwrap().units;
+    } else if four {
+        for (p, &id) in frontier.iter().enumerate() {
+            // SAFETY: the real initial frontier belongs to this seen set.
+            let got = unsafe { seen.state(id) };
+            let cur = &as_words(&got)[..compiled.vars];
+            let w = &mut workers[p];
+            w.walk.run(&mut w.heap, &compiled.next, cur, &mut |_, state, emit| {
+                assert!(emit.overflow.is_none() && state != cur);
+                let at = level.counts[p].fetch_add(1, Ordering::Relaxed);
+                assert!(yields.insert([p as u64, at], state.to_vec()).is_none());
+                Ok(true)
+            }).unwrap();
+        }
+    }
+    if four {
+        assert_eq!(yields.len(), 4);
+    }
+    for _ in 0..if four { 4 } else { 2 } {
+        let (p, at): (usize, u32) = match input.next().unwrap().unwrap().as_str() {
+            "Three" => (0, 0),
+            "Five" => (0, 1),
+            "Seven" => (0, 2),
+            "Nine" => (1, 0),
             other => panic!("invalid delivery {other}"),
         };
-        assert!(std::mem::take(&mut pending[p]));
-        // One parent per worker, with its original frontier index. Both
-        // expansions use the same start-of-level snapshot, even in reverse.
-        let level = Level {
-            index: 0,
-            frontier: frontier[..=p].into(),
-            watermarks: watermarks.clone(),
-            claim: AtomicUsize::new(p),
-            cut: AtomicUsize::new(usize::MAX),
-            counts: (0..=p).map(|_| AtomicU64::new(0)).collect(),
-        };
         let w = &mut workers[p];
+        let new = found[p].new.len();
+        let kept = found[p].kept.len();
         w.checks.predicate_log = Some(Vec::new());
         w.writer.lookups = Some(Vec::new());
         w.keys.renamer.inputs = Some(Vec::new());
-        found[p] = w.perform(shared, &Task::Level(Arc::new(level)));
+        if four {
+            let state = yields.remove(&[p as u64, u64::from(at)]).expect("pending yield");
+            let f = &mut found[p];
+            if roots {
+                let pos = ((p as u64) << 32) | u64::from(at);
+                assert!(discover_initial(shared, &mut w.heap, &mut w.writer, &mut w.checks,
+                    &mut w.keys, f, &state, pos).unwrap());
+            } else {
+                let id = frontier[p];
+                // SAFETY: id was published by search.initial in this seen set.
+                let got = unsafe { seen.state(id) };
+                let cur = &as_words(&got)[..compiled.vars];
+                let mut batch = Batch::new(compiled.entry_words(), seen.key_words());
+                let entry = w.keys.entry(compiled, &mut w.checks, &mut w.heap, &state).unwrap();
+                // SAFETY: id and cur are the actual parent and its concrete state.
+                unsafe { batch.push(seen, at, entry, id, cur) };
+                let mut look = Look {
+                    shared, level: &level, p, cur, writer: &mut w.writer, checks: &mut w.checks,
+                    keys: &mut w.keys, found: f,
+                };
+                assert!(look.flush(&mut w.heap, &mut batch).is_none());
+            }
+        } else {
+            // V1 pairs still exercise the entire expansion, one parent at a time.
+            let part = Level {
+                index: 0,
+                frontier: frontier[..=p].into(),
+                watermarks: level.watermarks.clone(),
+                claim: AtomicUsize::new(p),
+                cut: AtomicUsize::new(usize::MAX),
+                counts: (0..=p).map(|_| AtomicU64::new(0)).collect(),
+            };
+            found[p] = w.perform(shared, &Task::Level(Arc::new(part)));
+            assert_eq!(found[p].generated, 1);
+            level.counts[p].store(found[p].generated, Ordering::Relaxed);
+        }
         let f = &found[p];
         assert!(f.event.is_none());
-        assert_eq!(f.generated, 1);
         let lookups = w.writer.lookups.take().unwrap();
         let [(mark, key)] = lookups.as_slice() else { panic!("expected one lookup") };
         // In a keyed plain seen set the prefix stores the concrete state.
@@ -121,14 +192,14 @@ fn session(search: &mut Search<'_, '_>) {
         };
         let renamed: Vec<_> = w.keys.renamer.inputs.take().unwrap().iter()
             .map(|words| fields(&search.fields(words))).collect();
-        let inserted: Vec<_> = f.new.iter().map(|&id| stored(search, id)).collect();
-        let lowered: Vec<_> = f.kept.iter().map(|(id, pos, words)| {
+        let inserted: Vec<_> = f.new[new..].iter().map(|&id| stored(search, id)).collect();
+        let lowered: Vec<_> = f.kept[kept..].iter().map(|(id, pos, words)| {
             json!({"stored": stored(search, *id), "pos": position(*pos),
                    "candidate": fields(&search.fields(words))})
         }).collect();
         publish(json!({
             "worker": w.writer.worker(), "pos": position(*mark),
-            "parent": fields(&search.values(frontier[p]).fields),
+            "parent": frontier.get(p).map(|&id| fields(&search.values(id).fields)),
             "state": fields(&search.fields(state)), "lookup": lookup,
             "renamer_inputs": renamed, "inserted": inserted, "lowered": lowered,
             "checks": checks(search, w.checks.predicate_log.take().unwrap()),
@@ -137,17 +208,10 @@ fn session(search: &mut Search<'_, '_>) {
     }
     assert_eq!(input.next().unwrap().unwrap(), "finish");
     search.walk.predicate_log = Some(Vec::new());
-    search.keep(&mut found, Some(&frontier));
+    assert!(yields.is_empty());
+    search.keep(&mut found, if roots { None } else { Some(&frontier) });
     let rechecks = checks(search, search.walk.predicate_log.clone().unwrap());
     search.walk.predicate_log = None;
-    let level = Level {
-        index: 0,
-        frontier: frontier.clone(),
-        watermarks,
-        claim: AtomicUsize::new(frontier.len()),
-        cut: AtomicUsize::new(usize::MAX),
-        counts: found.iter().map(|f| AtomicU64::new(f.generated)).collect(),
-    };
     // Snapshot every new id, including rows after a violation. Order only
     // by the published marks. Never select a candidate from the deliveries.
     let snapshot = |s: &Search| {
@@ -157,7 +221,18 @@ fn session(search: &mut Search<'_, '_>) {
         json!({"parents": parents(s), "rows": rows, "violations": violations(&found)})
     };
     let barrier = snapshot(search);
-    let problem = match search.problem(&level, &found) {
+    let outcome = if roots {
+        let mut new: Vec<_> = found.iter().flat_map(|f| &f.new)
+            .map(|&id| (seen.mark(id), id)).collect();
+        new.sort_unstable();
+        search.initial_problem(&found, &new, &units).map(|(outcome, depth)| {
+            assert_eq!(depth, 1);
+            (outcome, true)
+        })
+    } else {
+        search.problem(&level, &found)
+    };
+    let problem = match outcome {
         None => Json::Null,
         Some((Outcome::InvariantViolated { name, trace }, true)) => {
             let path: Vec<_> = trace.iter().map(|step| json!({
@@ -174,4 +249,64 @@ fn session(search: &mut Search<'_, '_>) {
         assert_eq!(command.unwrap(), "inspect");
         publish(snapshot(search));
     }
+}
+
+/// Run the ordinary search without automatic tiering, including on small models.
+#[test]
+#[ignore = "one report per V2 matrix cell"]
+fn end_to_end() {
+    let path = std::env::var("KEEP_FIXTURE").unwrap();
+    let model = std::env::var("KEEP_MODEL").unwrap();
+    let source = std::fs::read_to_string(&path).unwrap();
+    let program = spock_types::load(&path, &source, Some(&model)).unwrap();
+    program.validate().unwrap();
+    let workers = std::env::var("KEEP_WORKERS").unwrap().parse().unwrap();
+    let backend = Backend::default();
+    let report = crate::check_on(&program, &Options { workers, ..Options::exact() }, backend);
+    publish(json!({"backend": format!("{backend:?}"), "workers": workers,
+                   "model": program.model.name, "report": report}));
+}
+
+/// After keep, before initial_problem/problem cuts the counts at the first
+/// problem. The matrix runs one check per process with a private output file.
+pub(super) fn record_barrier(search: &Search, found: &[Found], level: Option<&Level>) {
+    let Some(path) = std::env::var_os("KEEP_BARRIER_FILE") else { return };
+    let seen = search.shared.seen;
+    let mut rows = Vec::new();
+    let mut errors = Vec::new();
+    let mut issues = std::collections::HashMap::new();
+    for f in found {
+        for (id, result) in &f.violations {
+            let issue = match result {
+                Ok(v) => json!(v.outcome(Vec::new())),
+                Err(err) => json!({"error": err.kind, "message": err.message, "span": err.span}),
+            };
+            assert!(issues.insert(*id, issue).is_none());
+        }
+        if let Some((pos, problem)) = &f.event {
+            let Problem::Error(err) = problem else { panic!("unexpected matrix event") };
+            errors.push(json!({"pos": position(*pos), "kind": err.kind,
+                               "message": err.message, "span": err.span}));
+        }
+    }
+    let mut ids: Vec<_> = found.iter().flat_map(|f| f.new.iter().copied()).collect();
+    ids.sort_by_key(|id| seen.mark(*id));
+    for id in ids {
+        let pos = position(seen.mark(id));
+        let parent = level.map(|l| search.values(l.frontier[pos[0] as usize]).fields);
+        rows.push(json!({"pos": pos, "parent": parent, "state": search.values(id).fields,
+                         "issue": issues.remove(&id)}));
+    }
+    assert!(issues.is_empty());
+    let counts: Vec<(u64, u64)> = if let Some(l) = level {
+        l.counts.iter().enumerate().map(|(i, n)| (i as u64, n.load(Ordering::Relaxed))).collect()
+    } else {
+        let mut units: Vec<_> = found.iter().flat_map(|f| f.units.iter().copied()).collect();
+        units.sort_unstable();
+        units
+    };
+    let barrier = json!({"level": level.map_or(0, |l| l.index + 1),
+                         "counts": counts, "rows": rows, "errors": errors});
+    let mut out = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+    writeln!(out, "{barrier}").unwrap();
 }
