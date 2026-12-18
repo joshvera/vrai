@@ -1939,10 +1939,17 @@ private theorem positions {xs : List α} {step : α → M β}
     intro _
     exact Walks.pure _
 
-private theorem fieldTypes {fs : List FieldDecl}
-    (ty : ∀ t : TypeExpr, Good k t → Walks pol k (Check.ty t))
-    (good : Good k fs) : Walks pol k (Check.fields fs) := by
-  unfold Check.fields
+private def fieldsAt (d : Nat) (decls : List FieldDecl) : M (List Check.Field) := do
+  let mut out : List Check.Field := []
+  for f in decls do
+    if out.any (·.name == f.name.text) then Check.err f.name.span s!"field {f.name.text} is declared twice"
+    out := out ++ [⟨f.name.text, ← Check.tyAt d f.ty⟩]
+  return out
+
+private theorem fieldTypes {fs : List FieldDecl} {d : Nat}
+    (ty : ∀ t, Good k t → Walks pol k (Check.tyAt d t))
+    (good : Good k fs) : Walks pol k (fieldsAt d fs) := by
+  unfold fieldsAt
   apply Walks.bind
   · apply Walks.loop
     intro f mem fields
@@ -1950,10 +1957,8 @@ private theorem fieldTypes {fs : List FieldDecl}
     split
     · apply Walks.failure
     apply Walks.bind (ty f.ty (good f mem))
-    intro _
-    exact Walks.pure _
-  · intro _
-    exact Walks.pure _
+    intro _; exact Walks.pure _
+  · intro _; exact Walks.pure _
 
 private theorem kindUpdate (ok : Passive pol) (id : Nat) (kind : Check.DefKind) :
     Walks pol k (Check.setKind id kind) := by
@@ -1993,7 +1998,7 @@ theorem defineTypes {r : Address} (ok : Passive pol)
           apply Walks.read
           intro _ _
           split
-          · apply Walks.bind (fieldTypes (ty u) good.1)
+          · apply Walks.bind (fieldTypes (d := checkDepth) (ty u) good.1)
             intro _
             apply Walks.bind (kindUpdate ok _ _)
             intro _
@@ -2041,7 +2046,7 @@ theorem defineTypes {r : Address} (ok : Passive pol)
                 · apply Walks.failure
                 cases p : ctor.payload <;> rw [p] at payload <;> apply Walks.bind
                 case none.a => exact Walks.pure _
-                case named.a => exact fieldTypes (ty u) payload
+                case named.a => exact fieldTypes (d := checkDepth) (ty u) payload
                 case positional.a =>
                   apply positions
                   rintro ⟨t,j⟩ ht
@@ -2067,61 +2072,13 @@ end
 section
 variable {pol : Policy} {k : Focus} {α : Type} {f : M α}
 
-private theorem restoreOnFailure {g : Check.Diag → M α} (inner : Walks pol k f)
-    (bad : ∀ s d, ∃ e, (g d).run s = .error e) : Walks pol k (tryCatch f g) := by
-  intro s x t run
-  exact inner (Pass.uncatch run (bad s))
-
-private theorem declarationContext {sub}
-    (ok : Passive pol) (inner : Walks pol k f) :
-    Walks pol k (Check.withSubst sub (Check.withSelfTy none
-      (Check.withBody (Check.freshBody .fn) f))) := by
-  unfold Check.withSubst Check.withSelfTy Check.withBody
-  iterate 3
-    apply Walks.read
-    intro _ _
-    apply Walks.bind
-    · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
-        (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
-    intro _
-    apply Walks.bind
-    case b =>
-      intro _
-      apply Walks.bind
-      · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
-          (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
-      intro _
-      exact Walks.pure _
-    apply restoreOnFailure _ (fun _ _ => ⟨_,rfl⟩)
-  exact inner
-
 /-- An alias body runs at its declaring unit with ordinary recording
 even if its caller is a generated method. The successful run restores
 the caller's mode and retains changes in the checked interval. -/
 theorem declaration {unit sub} (ok : Passive pol)
     (inner : Walks pol (quiet k.key unit) f) :
-    Walks pol k (Check.inDeclaration unit sub f) := by
-  intro s x t run input
-  unfold Check.inDeclaration at run
-  rw [StateT.run_bind,StateT.run_get,pure_bind] at run
-  obtain ⟨⟨⟩,a,reset,body⟩ := bindRun run
-  cases reset
-  obtain ⟨y,b,work,tail⟩ := bindRun body
-  have call := Pass.uncatch work (fun _ => ⟨_,rfl⟩)
-  have start : Active (quiet k.key s.cur)
-      {s with within := none, inMono := false, synthetic := false} :=
-    ⟨input.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,rfl⟩
-  have ready := declarationContext (sub := sub) ok inner
-  obtain ⟨after,interval⟩ :=
-    Walks.inUnit (k := quiet k.key s.cur) (u := unit) ok ready call start
-  cases tail
-  refine ⟨⟨after.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,?_⟩,
-    .seq (ok.change (fun s => {s with within := none, inMono := false, synthetic := false})
-      (fun _ => ⟨rfl,rfl,rfl⟩) _)
-      (.seq interval (ok.change (fun t => {t with within := s.within, inMono := s.inMono, synthetic := s.synthetic}) (fun _ => ⟨rfl,rfl,rfl⟩) _))⟩
-  have cur : b.cur = s.cur := congrArg Mode.cur after.mode
-  rw [← input.mode]
-  simp [Mode.ofState,cur]
+    Walks pol k (Check.inDeclaration unit sub f) :=
+  Walks.inDeclaration ok inner
 
 private theorem scalarState {s z : St} {x name}
     (run : (Check.scalarType? name).run s = .ok (x,z)) : z = s := by
@@ -2410,26 +2367,7 @@ theorem endpoint {n : Nat} {e : SExpr} {dec : Bool} (ok : Passive pol)
     Walks pol k (Check.boundConstAt (n+1) e dec) := by
   intro b key z run
   obtain ⟨v,t,name,body,record⟩ := BodyLayout.endpointWrite run
-  refine Carries.trans ?_ (internBound ok record)
-  suffices Walks pol k
-      (Check.withBody (Check.freshBody (.const false)) (Check.exprAt n e (some .int))) from
-    this body
-  unfold Check.withBody
-  apply Walks.read
-  intro _ _
-  apply Walks.bind
-  · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
-      (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
-  intro _
-  apply Walks.bind
-  · intro s x y call
-    exact expr (Pass.uncatch call (fun _ => ⟨_,rfl⟩))
-  intro _
-  apply Walks.bind
-  · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
-      (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
-  intro _
-  exact Walks.pure _
+  exact (Walks.withBody ok expr body).trans (internBound ok record)
 
 theorem supportedDefinitions {r : Address} (ok : Passive pol)
     (expr : ∀ d, d+1 < checkDepth → ∀ j e, Good (quiet r j) e →
@@ -2446,6 +2384,147 @@ theorem supportedDefinitions {r : Address} (ok : Passive pol)
   | zero => rw [Check.boundConstAt.eq_def]; exact Walks.failure _
   | succ d => exact endpoint ok (expr d (Nat.lt_of_lt_of_le h le) j e input)
 
+private theorem newType {unit : Nat} {name key : String} {kind : Check.DefKind}
+    {tys : List Check.Ty} (ok : Passive pol) :
+    Walks pol k (do
+      let id := (← get).types.size
+      modify fun (s : St) => {s with
+        types := s.types.push ⟨name,kind⟩
+        typeUnits := s.typeUnits.push unit
+        monoTypes := ((key,tys), .def_ id) :: s.monoTypes
+        monoOrigin := s.monoOrigin.insert id (key,tys)}
+      return id : M Nat) := by
+  apply Walks.read
+  intro _ _
+  apply Walks.bind
+  · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+      (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+  intro _; exact Walks.pure _
+
+set_option maxHeartbeats 1800000 in
+theorem instanceTypes {n : Nat} {key : String} {tys : List Check.Ty} {s : Span}
+    (ok : Passive pol)
+    (ty : ∀ u t, Good (quiet k.key u) t → Walks pol (quiet k.key u) (Check.tyAt n t)) :
+    Walks pol k (Check.instTysAt (n+1) key tys s) := by
+  rw [Check.instTysAt.eq_def]
+  apply Walks.read
+  intro _ _
+  split
+  · exact Walks.pure _
+  apply Walks.bind (positions (fun t _ => printType t))
+  intro names
+  apply Walks.read
+  intro b active
+  split
+  · rename_i item u hit
+    have source : Good (quiet k.key u) item := active.sources.structs key _ hit
+    apply Walks.bind (newType ok)
+    intro _
+    apply Walks.bind (Walks.inDeclaration ok (fieldTypes (ty u) source.1))
+    intro _
+    apply Walks.bind
+    · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+        (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+    intro _; exact Walks.pure _
+  apply Walks.read
+  intro b active
+  split
+  · rename_i item u hit
+    have source : Good (quiet k.key u) item.def_ := active.sources.types key _ hit
+    cases form : item.def_ with
+    | atoms => exact Walks.failure _
+    | alias target =>
+      rw [form] at source
+      apply Walks.read
+      intro _ _
+      split
+      · exact Walks.failure _
+      apply Walks.bind
+      · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+          (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+      intro _
+      apply Walks.bind (Walks.inDeclaration ok (ty u target source))
+      intro _
+      apply Walks.bind
+      · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+          (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+      intro _; exact Walks.pure _
+    | variant ds =>
+      rw [form] at source
+      apply Walks.bind (newType ok)
+      intro _
+      apply Walks.bind
+      · apply Walks.inDeclaration ok
+        apply Walks.bind
+        · apply Walks.loop
+          intro c mem _
+          have payload : Good (quiet k.key u) c.payload := source c mem
+          dsimp only
+          split
+          · exact Walks.failure _
+          cases p : c.payload <;> rw [p] at payload <;> apply Walks.bind
+          case none.a => exact Walks.pure _
+          case named.a => exact fieldTypes (ty u) payload
+          case positional.a =>
+            apply positions
+            rintro ⟨t,j⟩ ht
+            apply Walks.bind (ty u t (payload t (List.of_mem_zip ht).1))
+            intro _; exact Walks.pure _
+          all_goals intro _; exact Walks.pure _
+        intro _; exact Walks.pure _
+      intro _
+      apply Walks.bind
+      · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+          (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+      intro _; exact Walks.pure _
+  · exact Walks.failure _
+
+
+theorem generic {n : Nat} {key : String} {args : List TypeExpr} {s : Span}
+    (ty : ∀ t, Good k t → Walks pol k (Check.tyAt n t))
+    (inst : ∀ ts, Walks pol k (Check.instTysAt n key ts s)) (good : Good k args) :
+    Walks pol k (Check.instGenericAt (n+1) key args s) := by
+  rw [Check.instGenericAt.eq_def]
+  apply Walks.read
+  intro _ _
+  dsimp only
+  split
+  all_goals try exact Walks.failure _
+  all_goals
+    apply Walks.bind (Walks.pure _)
+    rintro ⟨_,_⟩
+    split
+    · exact Walks.failure _
+    apply Walks.bind (positions (fun t mem => ty _ (good _ mem)))
+    exact inst
+
+/-- Generic arguments use the caller's scope. A cache miss may visit
+the declaration unit, at a strictly smaller checker depth. -/
+theorem genericDefinitions {r : Address} (ok : Passive pol)
+    (expr : ∀ d, d+1 < checkDepth → ∀ j e, Good (quiet r j) e →
+      Walks pol (quiet r j) (Check.exprAt d e (some .int))) :
+    Walks pol (quiet r) Check.defineTypes := by
+  apply supportedDefinitions ok expr
+  intro d
+  induction d using Nat.strongRecOn with
+  | ind d ih =>
+    intro le j key args s good
+    have smaller : ∀ m, m < d → ∀ u t, Good (quiet r u) t →
+        Walks pol (quiet r u) (Check.tyAt m t) := by
+      intro m lt u t input
+      apply typeWalk ok _ (fun i h => ih i (Nat.lt_trans h lt) (by omega)) input
+      intro n lim l e neg src
+      cases n with
+      | zero => rw [Check.boundConstAt.eq_def]; exact Walks.failure _
+      | succ n => exact endpoint ok (expr n (by omega) l e src)
+    cases d with
+    | zero => rw [Check.instGenericAt.eq_def]; exact Walks.failure _
+    | succ n =>
+      apply generic (smaller n (by omega) j) _ good
+      intro ts
+      cases n with
+      | zero => rw [Check.instTysAt.eq_def]; exact Walks.failure _
+      | succ n => exact instanceTypes ok (smaller n (by omega))
 end
 end Ordinary
 

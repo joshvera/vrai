@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 117
+# F0019 expression induction, #440 checkpoint 118
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -262,6 +262,21 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 118, generic type instances
+
+`Ordinary.instanceTypes` follows cache hits, fresh struct and variant
+instances, and generic aliases. The field loop now works at any depth.
+The same loop handles ordinary declarations and named constructor
+payloads. The instance proof uses `Walks.inDeclaration` to re-enter the
+source unit. The alias and endpoint proofs also use the shared scope
+lemmas, including `Walks.withBody` for endpoint checks.
+
+`Ordinary.generic` checks written arguments in the caller's unit.
+`Ordinary.genericDefinitions` uses the decreasing checker depth to
+connect those calls to `typeWalk`, including further instantiations
+inside the declaration. Only supported Int-hinted range expressions
+remain as recursive input for this pass. There are 22 open obligations.
 
 ### Checkpoint 117, range endpoints
 
