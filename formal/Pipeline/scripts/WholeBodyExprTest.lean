@@ -403,6 +403,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Ordinary.matchOperands, ``Ordinary.plainMatchOperands, ``Ordinary.guardedMatchOperands,
     ``Ordinary.Below.stamp, ``Ordinary.Below.pureMethod, ``Ordinary.Below.selfCall,
     ``Ordinary.methodOperands,
+    ``Ordinary.Below.inner, ``Ordinary.Below.right, ``Ordinary.Below.pair,
+    ``Ordinary.binaryResult, ``Ordinary.Below.defaultBinary,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

@@ -849,4 +849,66 @@ theorem methodOperands {recv m args pos w}
         (one _ (.head _)).takeArg_mk).extend
     recording_pattern
 
+theorem Below.inner (ih : Below pol k.key n) (values : ValueRules pol k.key)
+    (d : Nat) (le : d ≤ n) {e} (src : Good k e) (w) :
+    Walks pol k (Check.exprInnerAt d e w) := by
+  cases d with
+  | zero => rw [Check.exprInnerAt.eq_def]; exact Walks.failure _
+  | succ d => exact Walks.exprInnerAt values src (ih k.mode d (by omega) e w src)
+
+theorem Below.right (ih : Below pol k.key n) (values : ValueRules pol k.key)
+    (d : Nat) (le : d ≤ n) {rhs} (src : Good k rhs) (l) :
+    Walks pol k (Check.pairRhsAt d l rhs) := by
+  cases d with
+  | zero => rw [Check.pairRhsAt.eq_def]; exact Walks.failure _
+  | succ d =>
+    rw [Check.pairRhsAt.eq_def]
+    apply Walks.bind (ih.inner values d (by omega) src _)
+    intro _
+    apply Walks.fromEmpty
+    intro start
+    unfold Check.pairCheckedV
+    recording_pattern
+
+/-- A literal on the left can be checked after its sibling. Only
+the ordinary left-first path takes the separate inner right check. -/
+theorem Below.pair (ih : Below pol k.key n) (values : ValueRules pol k.key)
+    (d : Nat) (le : d ≤ n) {lhs rhs} (left : Good k lhs) (right : Good k rhs) :
+    Walks pol k (Check.pairAt d lhs rhs) := by
+  cases d with
+  | zero => rw [Check.pairAt.eq_def]; exact Walks.failure _
+  | succ d =>
+    apply Walks.fromEmpty
+    intro s
+    have first := fun w => (ih.expression values k.mode d (by omega) lhs w left).extend (s := s)
+    have second := fun w => (ih.expression values k.mode d (by omega) rhs w right).extend (s := s)
+    have later := fun v => (ih.right values d (by omega) right v).extend (s := s)
+    have probe : ∀ e, Lexical.Keeps (RecordingFrame.Prefix pol k s) (Check.needsContext e) :=
+      fun _ => Walks.needsContext.extend
+    rw [Check.pairAt.eq_def]
+    dsimp -zeta only
+    unfold Check.pairCheckedV
+    recording_pattern
+
+theorem binaryResult (d op l r sp) : Walks pol k (Check.binaryValuesAt d op l r sp) := by
+  apply Walks.fromEmpty
+  intro s
+  cases d <;> rw [Check.binaryValuesAt.eq_def] <;> recording_pattern
+
+theorem Below.defaultBinary (ih : Below pol k.key n) (values : ValueRules pol k.key)
+    (d : Nat) (le : d ≤ n) {lhs rhs} (left : Good k lhs) (right : Good k rhs) (op w sp) :
+    Walks pol k (Check.defaultBinaryAt d op lhs rhs w sp) := by
+  cases d with
+  | zero => rw [Check.defaultBinaryAt.eq_def]; exact Walks.failure _
+  | succ d =>
+    apply Walks.fromEmpty
+    intro s
+    have first := fun hint => (ih.expression values k.mode d (by omega) lhs hint left).extend (s := s)
+    have second := fun hint => (ih.expression values k.mode d (by omega) rhs hint right).extend (s := s)
+    have pair := (ih.pair values d (by omega) left right).extend (s := s)
+    have result := fun l r => (binaryResult (pol := pol) (k := k) d op l r sp).extend (s := s)
+    rw [Check.defaultBinaryAt.eq_def]
+    dsimp -zeta only
+    recording_pattern
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.Ordinary
