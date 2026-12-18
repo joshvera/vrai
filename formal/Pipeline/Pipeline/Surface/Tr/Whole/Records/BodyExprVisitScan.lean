@@ -594,6 +594,130 @@ theorem domainFuel {mode bs} (child : Values v) (le : n ≤ m) :
     | (apply patternFuel; omega)
     | grow_step
 
+open BodyLayout.ArmPlan (armVisit run plan)
+variable {step : Bool}
+
+def Jobs (d : Nat) : Prop :=
+  ∀ {a k l job}, k ≤ l → Preserves (Failure.visit d a k job) (Failure.visit d a l job)
+
+theorem Jobs.expected (child : Jobs d) (le : n ≤ m) :
+    Preserves (Failure.expected d q n e) (Failure.expected d q m e) := by
+  cases n with
+  | zero =>
+    obtain ⟨_,no⟩ := Failure.expectedZero (d := d) (c := q) (e := e)
+    rw [no]
+    intro v ok; contradiction
+  | succ n =>
+    cases m with
+    | zero => omega
+    | succ m =>
+      rw [Failure.expectedSucc,Failure.expectedSucc]
+      split
+      · exact same _
+      exact child (Nat.le_of_succ_le_succ le)
+
+private theorem armFuel (child : Jobs d) (le : n ≤ m) :
+    Preserves (armVisit d q step n e) (armVisit d q step m e) := by
+  unfold armVisit
+  split
+  · exact child le
+  exact child.expected le
+
+theorem orderedFuel (child : Jobs d) (le : n ≤ m) :
+    Preserves ((ordered q s t n arms).run d q step t)
+      ((ordered q s t m arms).run d q step t) := by
+  induction n generalizing m arms with
+  | zero => rw [ordered,run]; intro v ok; contradiction
+  | succ n ih =>
+    cases m with
+    | zero => omega
+    | succ m =>
+      have next := Nat.le_of_succ_le_succ le
+      cases arms with
+      | nil => rw [ordered,ordered]; apply same
+      | cons a rest =>
+        obtain ⟨⟨k,sp⟩,x,z⟩ := a
+        cases k <;> simp only [ordered,run]
+        all_goals repeat' first
+          | (apply ih; exact next)
+          | exact patternFuel next
+          | exact armFuel child next
+          | grow_step
+
+/-- More fuel can only change a probe that stopped at exhaustion.
+A refusal that triggers ordered matching remains a refusal. -/
+private theorem probePatternFuel {name fields p} (le : n ≤ m) :
+    (∃ z, probePattern name fields n p = some (.exhausted z)) ∨
+      probePattern name fields n p = probePattern name fields m p := by
+  induction n generalizing m p with
+  | zero => exact .inl ⟨_,rfl⟩
+  | succ n ih =>
+    cases m with
+    | zero => omega
+    | succ m =>
+      obtain ⟨k,sp⟩ := p
+      cases k <;> try exact .inr rfl
+      case or alts =>
+        simp only [probePattern]
+        induction alts with
+        | nil => exact .inr rfl
+        | cons a xs rest =>
+          simp only [List.findSome?_cons]
+          rcases ih (p := a) (Nat.le_of_succ_le_succ le) with ⟨z,spent⟩ | eq
+          · rw [spent]; exact .inl ⟨_,rfl⟩
+          rw [eq]
+          cases probePattern name fields m a
+          · exact rest
+          · exact .inr rfl
+
+theorem probeFuel {k} (le : n ≤ m) :
+    (∃ z x, probe q n arms k = some (.exhausted z,x)) ∨
+      probe q n arms k = probe q m arms k := by
+  unfold probe
+  induction arms with
+  | nil => exact .inr rfl
+  | cons a xs rest =>
+    obtain ⟨p,e,sp⟩ := a
+    simp only [List.findSome?_cons]
+    rcases probePatternFuel (name := k.name) (fields := k.fields.map q.toCx.patternField)
+      (p := p) le with ⟨z,spent⟩ | eq
+    · rw [spent]; exact .inl ⟨_,_,rfl⟩
+    rw [eq]
+    cases probePattern k.name (k.fields.map q.toCx.patternField) m p
+    · exact rest
+    · exact .inr rfl
+
+theorem flatFuel {a b : BodyLayout.ArmPlan} {ks}
+    (child : Jobs d) (le : n ≤ m) (retry : Preserves (a.run d q step t) (b.run d q step t)) :
+    Preserves ((flat q n arms a ks).run d q step t) ((flat q m arms b ks).run d q step t) := by
+  induction ks with
+  | nil => exact same _
+  | cons k ks ih =>
+    rw [flat,flat]
+    rcases probeFuel (q := q) (arms := arms) (k := k) le with ⟨z,x,spent⟩ | eq
+    · rw [spent]; intro v ok; contradiction
+    rw [eq]
+    cases probe q m arms k with
+    | none => exact retry
+    | some pair =>
+      obtain ⟨result,e⟩ := pair
+      cases result with
+      | retry => exact retry
+      | exhausted => exact same _
+      | selected => exact bind (armFuel child le) (fun _ => ih)
+
+theorem matchFuel (child : Jobs d) (le : n ≤ m) :
+    Preserves (matching (Failure.visit d) q n step e arms)
+      (matching (Failure.visit d) q m step e arms) := by
+  rw [BodyLayout.ArmPlan.matchRun,BodyLayout.ArmPlan.matchRun]
+  apply bind (child le)
+  intro
+  simp only [BodyLayout.ArmPlan.plan]
+  repeat' first
+    | (apply orderedFuel child; exact le)
+    | (apply flatFuel child; first | omega | split <;> omega; apply orderedFuel child; exact le)
+    | grow_step
+
 end Growth
 
 end Context
