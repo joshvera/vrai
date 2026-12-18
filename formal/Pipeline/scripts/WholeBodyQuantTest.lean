@@ -62,15 +62,33 @@ theorem matchingCollectionLayout {st b mid z : Check.St} {rs : BodyLimits.Reques
     (depth : d+2 = checkDepth-2) : c.tyAt e.sp = .ok τ := by
   obtain ⟨_,_,_,run⟩ := here.continuation
   apply reachedLayout here (visitSurvives here.selected here.scan here.path run ?_)
-  rintro (short | ⟨_,expected⟩)
-  · omega
-  · exact False.elim (expected rfl)
+  unfold PendingWrite
+  omega
 
-/-- Neither a nested value nor an action return gets the matching
-guard's recording argument from the depth test. -/
-theorem pendingCollectionWrites (state : Check.Ty) :
-    PendingWrite (checkDepth-4) none ∧ PendingWrite (checkDepth-2) (some state) :=
-  ⟨.inl (by decide),.inr ⟨rfl,by simp⟩⟩
+/-- A return can start its value check in a different state after
+the negative action probe. Its recording still survives the caller. -/
+theorem returnedCollectionWrite {st b a z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d n : Nat} {e : SExpr} {v : Check.V} {Γ : TyEnv} {c : Cx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (site : BodyStmt.StmtReached rs true (d+1) b [] e (n+1) Γ c)
+    (ordinary : BodyExpr.Ordinary e)
+    (probe : (Check.actionCallAt d e).run b = .ok (none,a))
+    (run : (Check.exprAt d e (some rs.state)).run a = .ok (v,z)) :
+    BodyStmt.TypeWrite.Survives c z e.sp := by
+  apply visitSurvives selected site.scan (.returned site ordinary probe) run
+  have depth : d+1 = checkDepth-1 := by
+    obtain ⟨_,_,checked⟩ := site.checked
+    obtain ⟨w⟩ := BodyHistory.checkedHistory checked
+    exact (site.path.actionOccurrence w selected rfl).1
+  unfold PendingWrite
+  omega
+
+/-- A recursive child still needs its own history, even a single
+level below the shallowest action position. -/
+theorem pendingCollectionWrites :
+    PendingWrite (checkDepth-3) ∧ ¬ PendingWrite (checkDepth-2) := by
+  unfold PendingWrite
+  decide
 
 /-- A context-free map of scalar literals starts with no destination
 at the map span. Neither the entries nor the outer check add one. -/
@@ -1517,7 +1535,7 @@ theorem tupleValueContexts :
     ``ProbeOrder.domain, ``ProbeOrder.probe, ``ProbeOrder.layouts, ``ProbeOrder.bits,
     ``bitSetLayout, ``scannedLayout, ``probeLayout, ``probeArgument, ``rangeVisit, ``RangeVisit.noBits,
     ``membershipScan, ``probeBits_eq, ``bitSetTerm, ``literalChildren, ``probeChildren,
-    ``visitSurvives, ``matchingCollectionLayout, ``pendingCollectionWrites,
+    ``visitSurvives, ``matchingCollectionLayout, ``returnedCollectionWrite, ``pendingCollectionWrites,
     ``scannedMembership, ``ValueInputs.cases,
     ``mapVisits, ``setVisits, ``mapPairsRun, ``pairVisit, ``scannedMapLiteral,
     ``nonemptySetRun, ``setLoopRun, ``elementVisit, ``scannedSetLiteral,

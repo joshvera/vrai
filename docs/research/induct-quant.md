@@ -1,5 +1,28 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 36, committed action writes
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+now derives the write at an ordinary action return and a Boolean
+guard, both at the root and after a statement prefix. The proof
+follows the selected committed entry. It protects the actual write
+through the suffix, scope exit and subsequent visits. For returns,
+the action probe must produce `none` and the value check starts in
+the probe's post-state.
+
+`PendingWrite` now covers only visits below `checkDepth-2`.
+The [return proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+takes no write hypothesis and the depth control keeps the next
+nested level open. The audits cover 262 local results and four
+integration results.
+
+The nested and endpoint `BodyStmt.TypeWrite.Survives` obligations
+remain, as do the prior and later coercion reads, `ChildValue`
+for recursive arguments, `OperandValue`, `EndpointInput`,
+`TypedInputs`, `DomainIH`, binder frames and `PickInputs`.
+The shared statement, checker judgments, selection and fuel limits
+are unchanged by these quantifier proofs.
+
 ## Checkpoint 35, child translations for literal collections
 
 [BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
