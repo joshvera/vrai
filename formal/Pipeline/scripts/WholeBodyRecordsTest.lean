@@ -370,6 +370,21 @@ example {b z : Check.St} {ts : List _root_.Surface.TypeExpr} {fs : List Check.Fi
     (fs.map (·.name)).Nodup :=
   payloadNames (p := .positional ts) (d := _root_.Surface.checkDepth) run
 
+-- A constructor selected by index after specialization retains
+-- field uniqueness even when its type arguments allocate more rows.
+example {b z : Check.St} {unit sub depth owner decls cs} {i : Nat} {ctor : Check.Ctor}
+    (run : (Check.inDeclaration unit sub (specializedCtors depth owner decls)).run b =
+      .ok (cs,z))
+    (slot : cs[i]? = some ctor) : (ctor.fields.map (·.name)).Nodup := by
+  obtain ⟨_,_,_,_,checked,_⟩ := declarationRun run
+  exact specializedNames checked _ (List.mem_of_getElem? slot)
+
+-- The ordinary loop registers each index before publishing the row.
+example {b z : Check.St} {owner id cs} {decls : List _root_.Surface.CtorDecl}
+    (run : (forIn (decls.zip (List.range decls.length)) [] (ordinaryCtor owner id)).run b =
+      .ok (cs,z)) : DistinctPayloads cs :=
+  ordinaryPayloadNames run
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2017,6 +2032,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``RowChecks.scope, ``RowChecks.atField, ``structChecks,
     ``declaredNames, ``fieldNames,
     ``payloadNames,
+    ``ordinaryPayloadNames, ``specializedNames,
     ``declarationRun, ``genericFieldNames,
     ``freshStructNames,
     ``FieldOrigin.names, ``FieldOrigin.later,

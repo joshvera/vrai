@@ -1709,6 +1709,15 @@ proves injectivity of those spellings. The gate checks the ordinary
 positional map at checker depth for arbitrary argument lists.
 Publication in the final variant table is a separate step.
 
+## Checkpoint 110
+
+The constructor loop preserves field uniqueness separately for each
+payload. The ordinary step includes the registry write. The generic
+step uses the specialization depth. The controls exercise the ordinary
+zip and a selected index after `inDeclaration`. These results concern
+the two loop bodies. Connecting both to the writes in the complete
+checker history remains open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

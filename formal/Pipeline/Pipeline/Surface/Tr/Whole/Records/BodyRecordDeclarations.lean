@@ -112,6 +112,87 @@ theorem payloadNames {p : Payload}
     simp only [Nat.toString_eq_repr,Nat.toList_repr] at h
     simpa using congrArg (fun xs => Nat.ofDigitChars 10 xs 0) h
 
+/-- The property concerns names within a payload. Different constructors
+may use the same field names. -/
+def DistinctPayloads (cs : List Check.Ctor) : Prop :=
+  ∀ c ∈ cs, (c.fields.map (·.name)).Nodup
+
+private theorem extendPayload {cs : List Check.Ctor} {p : Payload} {name : String}
+    (prior : DistinctPayloads cs) (run : (payloadFields d p).run b = .ok (fs,z)) :
+    DistinctPayloads (cs ++ [⟨name,fs⟩]) := by
+  intro c mem
+  rcases List.mem_append.mp mem with old | added
+  · exact prior c old
+  obtain rfl := List.mem_singleton.mp added
+  exact payloadNames run
+
+def specializedCtors (d : Nat) (owner : Ident) (ds : List CtorDecl) : M (List Check.Ctor) := do
+  let mut cs : List Check.Ctor := []
+  for item in ds do
+    if cs.any (·.name == item.name.text) then
+      Check.err item.name.span s!"{owner.text} has two constructors {item.name.text}"
+    let fs ← payloadFields d item.payload
+    cs := cs ++ [⟨item.name.text,fs⟩]
+  return cs
+
+private theorem ctorLoop {α : Type} {xs : List α} {cs acc : List Check.Ctor}
+    {f : α → List Check.Ctor → M (ForInStep (List Check.Ctor))}
+    (stepNames : ∀ x prev b z result, DistinctPayloads prev →
+      (f x prev).run b = .ok (result,z) → (match result with | .yield cs | .done cs => DistinctPayloads cs))
+    (prior : DistinctPayloads acc) (run : (forIn xs acc f).run b = .ok (cs,z)) :
+    DistinctPayloads cs := by
+  induction xs generalizing b acc with
+  | nil => cases run; exact prior
+  | cons item xs ih =>
+    rw [List.forIn_cons] at run
+    obtain ⟨result,u,one,rest⟩ := bindRun run
+    have next := stepNames item acc b u result prior one
+    cases result with
+    | yield => exact ih next rest
+    | done => cases rest; exact next
+
+theorem specializedNames {owner ds cs}
+    (run : (specializedCtors d owner ds).run b = .ok (cs,z)) :
+    DistinctPayloads cs := by
+  unfold specializedCtors at run
+  obtain ⟨_,_,loop,last⟩ := bindRun run
+  cases last
+  refine ctorLoop ?_ (by simp [DistinctPayloads]) loop
+  intro item prev b z result prior one
+  dsimp only at one
+  split at one
+  · contradiction
+  obtain ⟨_,_,fields,out⟩ := bindRun one
+  cases out
+  exact extendPayload prior fields
+
+/-- Ordinary constructors also register their owner and index. Keep
+the registry update in the run even though it leaves the row unchanged. -/
+def ordinaryCtor (owner : Ident) (id : Nat) (pair : CtorDecl × Nat)
+    (cs : List Check.Ctor) : M (ForInStep (List Check.Ctor)) := do
+  let (item,i) := pair
+  if cs.any (·.name == item.name.text) then
+    Check.err item.name.span s!"{owner.text} has two constructors {item.name.text}"
+  let fs ← payloadFields checkDepth item.payload
+  let key ← Check.q item.name.text
+  modify fun st => {st with ctors := st.ctors.insert key (st.ctors.getD key [] ++ [(id,i)])}
+  return .yield (cs ++ [⟨item.name.text,fs⟩])
+
+theorem ordinaryPayloadNames {owner id cs} {xs : List (CtorDecl × Nat)}
+    (run : (forIn xs [] (ordinaryCtor owner id)).run b = .ok (cs,z)) :
+    DistinctPayloads cs := by
+  refine ctorLoop ?_ (by simp [DistinctPayloads]) run
+  rintro ⟨item,i⟩ prev b z result prior one
+  unfold ordinaryCtor at one
+  dsimp only at one
+  split at one
+  · contradiction
+  obtain ⟨_,_,fields,rest⟩ := bindRun one
+  obtain ⟨_,_,_,rest⟩ := bindRun rest
+  obtain ⟨_,_,_,out⟩ := bindRun rest
+  cases out
+  exact extendPayload prior fields
+
 private theorem shownList {ts : List Check.Ty} {out : List String}
     (each : ∀ t ∈ ts, ∀ {s u v}, (Check.showTy t).run s = .ok (v,u) → u = s)
     (run : (ts.mapM Check.showTy).run b = .ok (out,z)) : z = b := by
