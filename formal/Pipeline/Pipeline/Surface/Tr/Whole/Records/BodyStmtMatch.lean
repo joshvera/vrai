@@ -1316,8 +1316,8 @@ theorem subjectTerm {rs : BodyLimits.RequestRoots st} {act p ann xs tail fuel po
           intro j inner enough marker skip clean
           subst inner
           have ly : lay st layDepth y.ty = some σ := by rw [← frame.finalState]; exact layout
-          exact Paths.plainTerm skip first frame tables clean ly fun hit =>
-            Paths.constantVisit hit same subject enough (rhsNumericRead first frame slot ly)
+          exact Paths.plainTerm skip first frame tables clean ly fun hit cached =>
+            Paths.constantVisit hit cached same subject enough (rhsNumericRead first frame slot ly)
               (Paths.definitionChild selected here work)
       · exact work
     cases leaf with
@@ -1329,7 +1329,7 @@ theorem subjectTerm {rs : BodyLimits.RequestRoots st} {act p ann xs tail fuel po
       refine subjectPath .plain frame first same subject slot target ?_
       intro j inner _ _ skip clean
       exact Paths.plainTerm skip first frame tables clean (by rw [← frame.finalState]; exact layout)
-        fun hit => (other _ hit).elim
+        fun hit _ => (other _ hit).elim
     | generic =>
       refine subjectPath .generic frame first same subject slot target ?_
       intro j inner _ _ skip clean

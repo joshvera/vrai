@@ -484,6 +484,7 @@ theorem ConstantLink.term (link : ConstantLink c p s σ)
     (same : q.toCx = scanCx c)
     (pass : expected (depth+1) q (n+1) (.mk (.path p) s) = .ok ())
     (target : ∀ dst, c.wantAtRec c.unit s = some dst → lay c.st layDepth dst = some σ)
+    (cache : ∀ {name}, c.resAtRec c.unit p.span = some (.const name) → Cached c name σ)
     (child : ConstantChild depth c Γ (valueMarker c s mark)
       (n-BodyLimits.Failure.charge c s-2) p s σ) :
     ∃ a, trAt (n+1) .empty Γ { c with met := mark } σ (.mk (.path p) s) = .ok a := by
@@ -500,7 +501,7 @@ theorem ConstantLink.term (link : ConstantLink c p s σ)
   subst inner
   rw [show j = j-2+1+1 by omega,unwrapped .simple skip]
   obtain ⟨key,hit⟩ := link.hit
-  exact constantVisit hit same seen (by omega) link.source child
+  exact constantVisit hit (cache hit) same seen (by omega) link.source child
 
 /-- The expected type is taken at the value pass, before checking the
 definition. No stability of the constant-type cache is needed here. -/
@@ -512,29 +513,6 @@ theorem assignmentRead {declared key item}
   obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr (d := checkDepth) v.run
   rw [read]
   exact (BodyExpr.compatibleLayout ok).trans trace.expectedLayout
-
-/-- Both a cache hit and a fresh declaration leave the returned
-type at the requested key. This says nothing about later visits. -/
-theorem constTypeResult {key z}
-    (run : (Check.constTyAt d key s).run b = .ok (t,z)) :
-    z.constTys.get? key = some t := by
-  cases d with
-  | zero => rw [Check.constTyAt] at run; contradiction
-  | succ d =>
-    rw [Check.constTyAt.eq_def] at run
-    simp only [StateT.run_bind,StateT.run_get,pure_bind] at run
-    split at run
-    · cases run; assumption
-    rw [StateT.run_bind,StateT.run_get,pure_bind] at run
-    split at run
-    · obtain ⟨_,_,bad,_⟩ := bindRun run; contradiction
-    rw [StateT.run_bind,StateT.run_get,pure_bind] at run
-    split at run
-    · rw [StateT.run_bind,StateT.run_modify,pure_bind] at run
-      obtain ⟨_,_,_,rest⟩ := bindRun run
-      cases rest
-      simp
-    contradiction
 
 section
 open BodyLayout.ConstantRows (checkType Visit)
@@ -578,52 +556,97 @@ private theorem visitHistory {f keys z}
   | nil => exact .refl _
   | cons one _ ih => exact ((safe _ _).run one).trans ih
 
+private theorem safeValue (a k) : Log.Safe (BodyLayout.ConstantRows.checkValue a k) := by
+  unfold BodyLayout.ConstantRows.checkValue
+  check_log
+
+private theorem afterAssignment {g model} {h : History g model st} {phase : Phases h}
+    {key item name ty} (v : Visit st phase.declared key item e)
+    (hit : v.after.constTys.get? name = some ty) : st.constTys.get? name = some ty := by
+  have suffixLog := visitHistory safeValue v.suffixChecks
+  have declared := suffixLog.constants name ty hit
+  exact ((Log.sequence phase).history h.completed).constants name ty declared
+
+/-- A nested read records its resolution before checking the type.
+Transport that lookup through the rest of the assignment and the
+remaining checker visits, including when the caller is specialized. -/
+theorem linkedType {g model} {h : History g model st} {phase : Phases h}
+    {key item} {rs : BodyLimits.RequestRoots st}
+    (v : Visit st phase.declared key item (.mk (.path p) s))
+    (selected : BodyLimits.roots st = .ok rs) (state : q.st = st) (unit : q.unit = item.valueUnit)
+    (layout : lay q.st layDepth v.result.ty = some σ)
+    (clean : BodyLimits.Failure.resolutionClash q p.span = false)
+    ⦃name⦄ (resolved : q.resAtRec q.unit p.span = some (.const name)) : Cached q name σ := by
+  obtain ⟨i,raw,z,depth,trace⟩ := BodyExpr.traceExpr (d := checkDepth) v.run
+  obtain ⟨j,_,_,depth',body,_,later⟩ := Calls.valueBody (d := checkDepth) v.run
+  have equal : j = i := by omega
+  subst j
+  rw [trace.body] at body
+  cases body
+  have checked := trace.body
+  match i with
+  | 0 => rw [Check.exprBodyAt] at checked; contradiction
+  | 1 =>
+    rw [Check.exprBodyAt.eq_def] at checked
+    simp only [Expr.k] at checked
+    rw [Check.pathExprAt.eq_def] at checked
+    contradiction
+  | i+2 =>
+    cases BodyExpr.pathRun checked with
+    | const _ _ _ note look =>
+      have hit := definitionTerminal v selected state unit trace note
+        (((Pass.step i).constTyAt _ _).progress (b := true) look) (BodyLayout.PathVisit.constOwner look) clean
+      cases Option.some.inj (hit.symm.trans resolved)
+      refine ⟨_,?_,trace.intrinsicLayout.trans layout⟩
+      rw [state]
+      exact afterAssignment v (later.constants _ _ (constTypeResult look))
+    | local_ _ _ note | atom _ _ _ _ _ note | ctor _ _ _ note =>
+      have hit := definitionTerminal v selected state unit trace note (.refl _) rfl clean
+      cases Option.some.inj (hit.symm.trans resolved)
+
 /-- The value pass reads a real entry from the type pass. Its type
 survives the remaining assignments, generated jobs and model lowering. -/
 theorem scheduledType {g model} {h : History g model st} {phase : Phases h} {key item}
     (v : Visit st phase.declared key item e) :
     v.before.constTys.get? key = some (v.before.constTys.get! key) ∧
     st.constTys.get? key = some (v.before.constTys.get! key) := by
-  have values : ∀ a k, Log.Safe (BodyLayout.ConstantRows.checkValue a k) := by
-    intro a k
-    unfold BodyLayout.ConstantRows.checkValue
-    check_log
   obtain ⟨_,_,ty,_,_,cached,rest⟩ := assignmentCache v
   have middle := (visitHistory (by intros; unfold checkType; check_log) rest).constants key ty cached
-  have before := (visitHistory values v.prefixChecks).constants key ty middle
+  have before := (visitHistory safeValue v.prefixChecks).constants key ty middle
   have get : v.before.constTys.get! key = ty := by
     rw [Std.HashMap.get!_eq_getElem!,Std.HashMap.getElem!_eq_get!_getElem?,
       ← Std.HashMap.get?_eq_getElem?,before]
     rfl
   rw [get]
   have after := ((Log.Safe.expr _ _).run v.run).constants key ty before
-  have suffixLog := visitHistory values v.suffixChecks
-  have declared := suffixLog.constants key ty after
-  exact ⟨before,((Log.sequence phase).history h.completed).constants key ty declared⟩
+  exact ⟨before,afterAssignment v after⟩
 
 end
 
-/-- Only a disagreement with the final cached type or a non-atom
-layout for an atom can leave a path to the residual translation. -/
-def PathGap (c : Cx) (key : String) (e : SExpr) (σ : Ty) : Prop :=
-  ∀ p, BodyExpr.PathForm p e.k →
-    (∃ ty, c.st.constTys.get? key = some ty ∧ lay c.st layDepth ty ≠ some σ) ∨
-    (e.k = .path p ∧ ∃ tid i, c.resAtRec c.unit p.span = some (.atom tid i) ∧ σ ≠ .atom)
-
-theorem pathGap {g model} {h : History g model st} {phase : Phases h} {key item}
+/-- The caller and the scheduled assignment both read the same
+final type, even when the actual source type differs by conversion. -/
+theorem assignmentLayout {g model} {h : History g model st} {phase : Phases h} {key item}
     (v : BodyLayout.ConstantRows.Visit st phase.declared key item e)
     (state : c.st = st)
     (read : c.tyAtRec c.unit e.sp = some src) (ok : Check.compatible src v.result.ty = true)
+    (cached : Cached c key σ) : BodyExpr.NumericRead c e.sp σ := by
+  obtain ⟨ty,hit,layout⟩ := cached
+  subst st
+  rw [(scheduledType v).2] at hit
+  cases Option.some.inj hit
+  exact (assignmentRead v read ok).trans layout
+
+/-- Only a non-atom layout for an atom can leave a path to the
+residual translation. -/
+def PathGap (c : Cx) (e : SExpr) (σ : Ty) : Prop :=
+  ∀ p, BodyExpr.PathForm p e.k →
+    e.k = .path p ∧ ∃ tid i, c.resAtRec c.unit p.span = some (.atom tid i) ∧ σ ≠ .atom
+
+theorem pathGap (numeric : BodyExpr.NumericRead c e.sp σ)
     (member : ¬ MemberDefinition c e σ)
     (nested : ¬ ∃ path sp, e = .mk (.path path) sp ∧ ConstantLink c path sp σ) :
-    PathGap c key e σ := by
+    PathGap c e σ := by
   intro p form
-  by_cases layout : lay c.st layDepth (v.before.constTys.get! key) = some σ
-  case neg =>
-    subst st
-    exact .inl ⟨_,(scheduledType v).2,layout⟩
-  have numeric : BodyExpr.NumericRead c e.sp σ := (assignmentRead v read ok).trans layout
-  right
   apply Classical.byContradiction
   intro noAtom
   apply member
@@ -651,11 +674,11 @@ def DefinitionWork (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Na
     let own := Picks.constantCx { c with met := mark } key item.valueUnit
     ¬ ImmediateDefinition (home q key item) value σ →
     ¬ DirectDefinition own value σ →
-    ¬ (EmptyRhs value.k ∧ BodyExpr.NumericRead own value.sp σ) →
+    ¬ EmptyRhs value.k →
     ¬ MemberDefinition own value σ →
     let base := Picks.constantCx c key item.valueUnit
     ((¬ ∃ path sp, value = .mk (.path path) sp ∧ ConstantLink base path sp σ) →
-      PathGap own key value σ →
+      PathGap own value σ →
       ∃ a, trAt (k+1) .empty Γ own σ value = .ok a) ∧
     ∀ path sp, value = .mk (.path path) sp → ConstantLink base path sp σ →
       match depth with
@@ -677,7 +700,7 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
   clear here
   induction depth using Nat.strongRecOn generalizing c mark n p s with
   | ind depth ih =>
-    intro q key item value t same hit free found assigned slot layout scan
+    intro q key item value t same hit cached free found assigned slot layout scan
     have table := found
     rw [state] at table
     obtain ⟨assignment⟩ := BodyLayout.ConstantRows.committed phase table assigned
@@ -704,9 +727,10 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
           (c := own) state owner rfl).2
       exact direct.term (d := checkDepth) assignment.run (active.record.symm.trans assignment.active)
         slots ok eq read pass (target (direct.source (d := checkDepth) assignment.run read ok))
-    by_cases empty : EmptyRhs value.k ∧ BodyExpr.NumericRead own value.sp σ
-    · exact definitionEmpty (c := own) (d := checkDepth) empty.1 empty.2 assignment.run
-        ok read eq pass (target empty.2)
+    have numeric := assignmentLayout (c := own) assignment state read ok cached
+    by_cases empty : EmptyRhs value.k
+    · exact definitionEmpty (c := own) (d := checkDepth) empty numeric assignment.run
+        ok read eq pass (target numeric)
     by_cases member : MemberDefinition own value σ
     · exact member.term assignment selected state rfl ok read eq pass (target member.1)
     have record : BodyLayout.ValueRecording (home q key item) value := by
@@ -719,13 +743,18 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
       work same hit free found assigned slot layout length record pass bits direct empty member
     let base := Picks.constantCx c key item.valueUnit
     by_cases nested : ∃ path sp, value = .mk (.path path) sp ∧ ConstantLink base path sp σ
-    case neg => exact terminal nested (pathGap (c := base) assignment state read ok member nested)
+    case neg => exact terminal nested (pathGap (c := base) numeric member nested)
     obtain ⟨path,sp,rfl,link⟩ := nested
     specialize next path sp rfl link
     cases depth with
     | zero => exact nomatch pathScan pass
     | succ i =>
-      exact link.term (mark := mark) eq pass (target link.source)
+      have clean := (visited .plain (pathScan pass)).2
+      have cache := linkedType (q := home q key item) assignment selected
+        (by rw [eq]; exact state) (by rw [eq]; rfl)
+        (by rw [eq]; exact resultLayout (c := base) read ok link.source) clean
+      rw [eq] at cache
+      exact link.term (mark := mark) eq pass (target link.source) (fun hit => cache hit)
         (ih i (Nat.lt_succ_self i) (c := base) next owner state)
 
 end Paths

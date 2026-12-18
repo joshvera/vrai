@@ -1555,8 +1555,8 @@ owner and index through recording, and `definitionAtom` adds the
 owner's base. The control gives `shared` index zero in Color and one
 in Shape. Both need seven fuel. A synthetic Shape base of six gives
 atom seven. The ambiguous unhinted read and the same read in a spec
-constant both fail. This case still requires the recorded source
-layout to agree with the caller and an atom read to have atom layout.
+constant both fail. This case still requires an atom read to have
+atom layout.
 
 `assignmentCache` splits the type pass at the assignment's position
 in the constant order. `constTypeResult` proves that either a fresh
@@ -1576,11 +1576,14 @@ the immediate result and the completed passes retain K, R and N.
 `assignmentRead` proves that the surviving expression slot has the
 layout of the type used at the scheduled value check. In the Nat
 chain the source stays Int even though the expected type is Nat.
+At the caller, `plainTerm` carries the type returned after writing
+the resolution. `linkedType` does the same for each nested constant
+using the assignment's checked path and the clean name slot.
+`assignmentLayout` identifies the two final cache entries. The
+three-unit control checks A, B and N at their separate read sites.
 `DefinitionWork` retains the expected-type translation for other
-expressions. For plain paths and generic members, `pathGap` restricts
-that obligation to a disagreement between the final cached layout
-and the caller layout, or an atom at a non-atom layout. Excluding
-those discrepancies generally remains open.
+expressions. For paths, `pathGap` now leaves only an atom resolved
+at a non-atom layout. Excluding that discrepancy remains open.
 `MatchRhs.Inputs`
 also needs other nonleaf, nonpath subjects at selected lets, all nested
 field scrutinees, scoped body terms at reached ordered heads and the

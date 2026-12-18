@@ -161,12 +161,40 @@ theorem generic {ts name}
 
 open BodyLayout.PathVisit (home Edge Issue)
 
+/-- Both a cache hit and a fresh declaration leave the returned
+type at the requested key. This says nothing about later visits. -/
+theorem constTypeResult {key z} {t : Check.Ty}
+    (run : (Check.constTyAt d key s).run b = .ok (t,z)) :
+    z.constTys.get? key = some t := by
+  cases d with
+  | zero => rw [Check.constTyAt] at run; contradiction
+  | succ d =>
+    rw [Check.constTyAt.eq_def] at run
+    simp only [StateT.run_bind,StateT.run_get,pure_bind] at run
+    split at run
+    · cases run; assumption
+    rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+    split at run
+    · obtain ⟨_,_,bad,_⟩ := bindRun run; contradiction
+    rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+    split at run
+    · rw [StateT.run_bind,StateT.run_modify,pure_bind] at run
+      obtain ⟨_,_,_,rest⟩ := bindRun run
+      cases rest
+      simp
+    contradiction
+
+/-- The path's intrinsic type is still present after all later visits. -/
+def Cached (c : Cx) (key : String) (σ : Ty) : Prop :=
+  ∃ ty, c.st.constTys.get? key = some ty ∧ lay c.st layDepth ty = some σ
+
 /-- Only the definition's value recurses. Keep the value unit, active
 constant stack, enclosing type read and paid destination budget. -/
 def ConstantChild (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Nat × Nat))
     (n : Nat) (p : _root_.Surface.Path) (s : Span) (σ : Ty) : Prop :=
   ∀ {q : ScanCx} {key item value t}, q.toCx = scanCx c →
-    c.resAtRec c.unit p.span = some (.const key) → c.consts.contains key = false →
+    c.resAtRec c.unit p.span = some (.const key) → Cached c key σ →
+    c.consts.contains key = false →
     c.st.consts.get? key = some item → item.value = some value →
     c.tyAtRec c.unit s = some t → lay c.st layDepth t = some σ →
     BodyLimits.Failure.destination depth (home q key item) n t value = .ok () →
@@ -213,7 +241,7 @@ theorem destinationMore {k j : Nat} {e : SExpr} {t : Check.Ty} {tm : Tm .empty �
           | ok => rw [step] at run; rw [Fuel.atType enough step]; exact run
 
 theorem constantVisit {key} {q : ScanCx} {j : Nat}
-    (hit : c.resAtRec c.unit p.span = some (.const key))
+    (hit : c.resAtRec c.unit p.span = some (.const key)) (cached : Cached c key σ)
     (eq : q.toCx = scanCx c) (ok : visit (depth+1) q n (.value (.mk (.path p) s)) = .ok ())
     (enough : n-charge c s-2 ≤ j)
     (recorded : BodyExpr.NumericRead c s σ)
@@ -236,7 +264,7 @@ theorem constantVisit {key} {q : ScanCx} {j : Nat}
       rw [eq] at free defn
       have budget : charge q s = charge c s := by rw [eq]; rfl
       rw [budget] at pass
-      obtain ⟨tm,paid⟩ := child eq hit free defn body slot layout pass
+      obtain ⟨tm,paid⟩ := child eq hit cached free defn body slot layout pass
       have dest := destinationMore enough paid
       let a := { c with met := mark }
       have res : a.res p.span = .ok (.const key) := by
@@ -263,7 +291,7 @@ theorem plainTerm
     (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b z)
     (clean : resolutionClash c p.span = false)
     (layout : lay st layDepth v.ty = some σ)
-    (constant : ∀ {key}, c.resAtRec c.unit p.span = some (.const key) →
+    (constant : ∀ {key}, c.resAtRec c.unit p.span = some (.const key) → Cached c key σ →
       ∃ tm, trPath (n+1) .empty Γ { c with met := mark } p.span s = .ok ⟨σ,tm⟩) :
     ∃ t, tr (n+2) .empty Γ { c with met := mark } (.mk (.path p) s) = .ok ⟨σ,t⟩ := by
   rw [unwrapped .simple skip]
@@ -295,7 +323,8 @@ theorem plainTerm
       have owner := congrArg Prod.fst (BodyLayout.PathVisit.resOwner note)
       have hit := read after note (eff.record.trans frame.recording) (eff.cur.trans frame.unit)
         (owner.trans frame.owner) clean
-      exact constant hit
+      rw [← frame.finalState] at intrinsic
+      exact constant hit ⟨_,post.retained.constants _ _ (constTypeResult look),intrinsic⟩
 
 theorem plain
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
@@ -308,8 +337,8 @@ theorem plain
   obtain ⟨room,clean⟩ := scan .plain seen
   rw [show n-charge c s = n-charge c s-2+2 by omega]
   unfold Scanned at seen
-  exact plainTerm skip run frame tables clean layout fun hit =>
-    constantVisit hit rfl seen (Nat.le_refl _) recorded child
+  exact plainTerm skip run frame tables clean layout fun hit cached =>
+    constantVisit hit cached rfl seen (Nat.le_refl _) recorded child
 
 end Paths
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

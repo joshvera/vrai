@@ -2117,6 +2117,9 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
       throw <| IO.userError "nested constant lost its resolution or conversion"
     -- The expected type comes from the value pass. The operand keeps
     -- its Int source when B checks it against Nat.
+    for (key,u,site,source) in [("A",0,nameA.sp,ty),("B",2,nameB.sp,ty),("N",0,nameN.sp,.int)] do
+      unless post.constTys.get? key == some source && cx.tyAtRec u site == some source do
+        throw <| IO.userError s!"constant {key} lost its checked source or cached type"
     unless n.constTys.get? "B" == some ty && cx.tyAtRec 0 nameN.sp == some .int &&
         cx.tyAtRec 2 nameB.sp == some ty &&
         (cx.tyAtRec 0 nameN.sp >>= Front.lay post Front.layDepth) ==
@@ -5287,6 +5290,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.assignmentCache,
   ``BodyStmt.Log.Progress.insertConst,
   ``BodyStmt.Paths.scheduledType,
+  ``BodyStmt.Paths.linkedType,
+  ``BodyStmt.Paths.assignmentLayout,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
