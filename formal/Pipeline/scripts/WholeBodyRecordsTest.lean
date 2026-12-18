@@ -2136,6 +2136,24 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.component e j pos) s) τ :=
   here.converted roots trivial frames hit (here.markedComponent roots scan hit child)
 
+-- A converted projection of a local tuple needs no supplied term
+-- or path resolution when the local itself has no destination.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b p x j pos s w raw mid result after fuel Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.component (.mk (.path p) x) j pos) s)
+      w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1)
+      (.value (.mk (.component (.mk (.path p) x) j pos) s)))
+    (hit : c.wantAtRec c.unit s = some dst) (seen : LocalPath b p)
+    (plain : c.wantAtRec c.unit x = none) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.component (.mk (.path p) x) j pos) s) τ := by
+  apply here.converted roots trivial frames hit
+  refine here.markedComponent roots scan hit ?_
+  intro v σ cs base ty item
+  exact (here.directTuple (Φ := Φ) roots base (.path seen plain)).2
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3976,6 +3994,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.localBase, ``Visit.directBase,
     ``Visit.componentBranch,
     ``Visit.projectComponent, ``Visit.markedComponent,
+    ``Visit.directTuple,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

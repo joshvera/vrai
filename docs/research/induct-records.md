@@ -2712,6 +2712,13 @@ operand translation at the marker. The operand can have its own
 destination. The control reconstructs the full converted result
 at the original fuel.
 
+## Checkpoint 248
+
+The checked local proof follows either field or component syntax
+to the same receiver run. `Visit.directTuple` discharges a direct
+operand whose own destination is absent. A tuple-valued local can
+itself have a conversion, so that case remains separate.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

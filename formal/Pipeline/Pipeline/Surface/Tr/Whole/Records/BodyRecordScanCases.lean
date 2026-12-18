@@ -207,7 +207,19 @@ theorem Visit.directBase {x f v σ k}
     BodyExpr.Ready k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x σ := by
   cases direct with
   | self plain => exact base.selfValue here.frame.scope plain
-  | path seen plain => exact here.localBase selected base seen plain
+  | path seen plain => exact here.localBase selected (.inl ⟨_,rfl⟩) base seen plain
+
+/-- Direct tuple operands use the same checked scope and path
+recording as direct field receivers. The operand's own destination
+must be absent for this direct read. -/
+theorem Visit.directTuple {x j pos v σ k}
+    (here : Visit rs (d+1) b (.mk (.component x j pos) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (base : ProjectionBase c d b x v mid depth k σ) (direct : DirectReceiver b c x) :
+    BodyExpr.Ready k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x σ := by
+  cases direct with
+  | self plain => exact base.selfValue here.frame.scope plain
+  | path seen plain => exact here.localBase selected (.inr ⟨_,_,rfl⟩) base seen plain
 
 /-- Translation needs the destination's layout at this visit. The
 checker permits distinct source and destination types at that layout. -/

@@ -238,10 +238,11 @@ theorem scannedLocal
 
 /-- The marked projection's smaller local receiver reads the
 resolution at its own path span, before the parent's recording. -/
-theorem Visit.localBase {x v σ k mark}
-    (here : Visit rs (d+1) b (.mk (.field (.mk (.path p) x) f) s)
-      w raw mid result after fuel Γ c τ)
+theorem Visit.localBase {x v σ k mark parent}
+    (here : Visit rs (d+1) b (.mk parent s) w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs)
+    (edge : (∃ f, parent = .field (.mk (.path p) x) f) ∨
+      ∃ j pos, parent = .component (.mk (.path p) x) j pos)
     (base : ProjectionBase c d b (.mk (.path p) x) v mid depth k σ)
     (seen : LocalPath b p) (plain : c.wantAtRec c.unit x = none) :
     BodyExpr.Ready k Φ Γ {c with met := mark} (.mk (.path p) x) σ := by
@@ -252,7 +253,8 @@ theorem Visit.localBase {x v σ k mark}
   intro off
   obtain ⟨_,inner,meet,_⟩ := trace.continuation
   have mode := (expectedOwner meet).trans (innerOwner trace.body inner)
-  exact here.midFree selected trivial ((Prod.mk.inj mode).2.trans off)
+  have kind : Enclosing parent := by rcases edge with ⟨_,rfl⟩ | ⟨_,_,rfl⟩ <;> trivial
+  exact here.midFree selected kind ((Prod.mk.inj mode).2.trans off)
 
 /-- These receivers can be read directly from the parent frame. -/
 inductive DirectReceiver (b : St) (c : Cx) : SExpr → Prop where
