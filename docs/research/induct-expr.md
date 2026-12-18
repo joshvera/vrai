@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 319
+# F0019 expression induction, #440 checkpoint 320
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,18 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 320, binding types of stored projections
+
+`GetterInline.bindingType.field` uses the base binding only for
+a singleton layout. Longer layouts emit projections. Following
+the right branch leaves a projected term even at its final
+singleton. The audited `widenedGetterFields` checks a widened
+range through a singleton and both fields of a widened pair.
+
+The gate verifies 1,085 expression axiom reports. All 14 named
+obligations remain. The next step connects the projection lemma
+to the checked field visit.
 
 ### Checkpoint 319, binding precision through empty blocks
 

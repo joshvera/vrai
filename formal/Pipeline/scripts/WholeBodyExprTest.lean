@@ -60,6 +60,23 @@ theorem nestedBindingOperand (b : Check.St) (s p q r t : Span) :
     BindingOperand b (.mk (.block (.mk [] (.mk (.block (.mk [] (.mk .selfValue s) p)) q) r)) t) :=
   .block rfl (.block rfl (.direct .self))
 
+-- A singleton can retain a narrower binding. Both projections of
+-- the pair create terms at their selected types.
+open Pipeline.Surface.Tr TypedTLA in
+theorem widenedGetterFields {Φ : FnTyEnv} {Γ : TyEnv} {v w : Var}
+    (one : Γ v = some (.range 1 2)) (two : Γ w = some (.pair (.range 1 2) .bool)) :
+    let x : Tm Φ Γ .int := ⟨.var v,.sub (.var one) (.rangeInt 1 2)⟩
+    let y : Tm Φ Γ (.pair .int .bool) := ⟨.var w,.sub (.var two) (.pair (.rangeInt 1 2) (.refl _))⟩
+    (∃ a, Tm.field [.int] 0 x = .ok ⟨.int,a⟩ ∧ GetterInline.bindingType a = .range 1 2) ∧
+    (∃ a, Tm.field [.int,.bool] 0 y = .ok ⟨.int,a⟩ ∧ GetterInline.bindingType a = .int) ∧
+    (∃ a, Tm.field [.int,.bool] 1 y = .ok ⟨.bool,a⟩ ∧ GetterInline.bindingType a = .bool) := by
+  intro x y
+  refine ⟨⟨x,rfl,by simp [GetterInline.bindingType,x,one]⟩,?_,?_⟩
+  · have fst : Tm.field [.int,.bool] 0 y = .ok ⟨.int,Tm.fst y⟩ := rfl
+    exact ⟨_,fst,GetterInline.bindingType.field fst (by simp)⟩
+  · have snd : Tm.field [.int,.bool] 1 y = .ok ⟨.bool,Tm.snd y⟩ := rfl
+    exact ⟨_,snd,GetterInline.bindingType.field snd (by simp)⟩
+
 -- A keyed literal may narrow at exactly the protected ordinary address.
 -- The intrinsic body returns immediately, so the interval begins at entry.
 open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -641,6 +658,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``GetterInline.bindingType.selfValue,
     ``GetterInline.bindingType.localPath,
     ``GetterInline.bindingType.mismatch,
+    ``GetterInline.bindingType.field,
+    ``widenedGetterFields,
     ``BindingOperand.precise,
     ``nestedBindingOperand,
     ``BodyUse.getterBinding,

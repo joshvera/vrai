@@ -462,6 +462,37 @@ theorem GetterInline.bindingType.localPath {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty}
   · exact bindingType.read run
   · contradiction
 
+/-- A singleton layout projects by identity. A larger layout emits
+a projection, so the temporary has the result type even when the
+base is a widened variable. -/
+theorem GetterInline.bindingType.field {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty}
+    {ts : List Ty} {i : Nat} {base : Tm Φ Γ (Front.tupTy ts)} {recv : Tm Φ Γ ρ}
+    (run : Tm.field ts i base = .ok ⟨ρ,recv⟩)
+    (single : ts = [ρ] → bindingType base = Front.tupTy ts) : bindingType recv = ρ := by
+  induction i generalizing ts with
+  | zero =>
+    cases ts with
+    | nil => contradiction
+    | cons t ts =>
+      cases ts with
+      | nil =>
+        rw [Tm.field] at run
+        cases run
+        exact single rfl
+      | cons u us =>
+        rw [Tm.field] at run
+        cases run
+        rfl
+  | succ i ih =>
+    cases ts with
+    | nil => contradiction
+    | cons t ts =>
+      cases ts with
+      | nil => contradiction
+      | cons u us =>
+        rw [Tm.field] at run
+        exact ih run (fun _ => rfl)
+
 /-- Empty blocks retain their tail term. A lexical path must be
 checked at the innermost entry, after all enclosing scope pushes. -/
 inductive BindingOperand : St → SExpr → Prop where
