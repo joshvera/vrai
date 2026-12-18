@@ -3264,6 +3264,12 @@ to identify a Boolean source. The protected slot then excludes both
 kinds of conversion pair, including a fallback to an ordinary write.
 Its scrutinee control needs no destination or recorded-type premise.
 
+## Checkpoint 327
+
+booleanLiteralResult follows the successful expression trace through
+the intrinsic run and expected-type check. The row control extracts
+the Boolean type with an arbitrary checker-supplied hint.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

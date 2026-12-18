@@ -945,6 +945,27 @@ theorem ValueChain.payloadFrame {caller : Cx} {mark xs v u cs pts env ctor p res
   rw [name]
   exact ⟨pat,a,m,hint,row,ready,out.frame installed,back,same.trans state⟩
 
+/-- A literal keeps its Boolean type whether the arm determines the
+result or is checked against another arm's inferred type. -/
+theorem booleanLiteralResult {x : Bool}
+    (run : (Check.exprAt d (.mk (.bool x) s) w).run b = .ok (result,after)) :
+    result.ty = .bool := by
+  obtain ⟨i,v,z,_,trace⟩ := BodyExpr.traceExpr run
+  have body := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    rw [Check.exprBodyAt.eq_def] at body
+    change Except.ok (ε := Check.Diag) (({ ty := .bool } : V),b) = .ok (v,z) at body
+    cases body
+    rw [trace.resultEq]
+    cases w with
+    | none => rfl
+    | some t =>
+      have ok : Check.compatible .bool t = true := trace.accepts t rfl
+      rw [Check.compatible.eq_def] at ok
+      cases t <;> first | rfl | contradiction
+
 /-- A selected row's child pays both recording wrappers. Retain
 the same layout before and after its own expected-type conversion. -/
 def ArmTrace (st : St) (d : Nat) (m : St) (body : SExpr) (hint : Option Check.Ty)

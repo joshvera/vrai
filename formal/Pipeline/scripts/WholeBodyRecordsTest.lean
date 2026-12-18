@@ -3119,6 +3119,13 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
   here.booleanSlot selected trivial (ValueSlot.here expr).scrutinee expr
     here.frame.recording boolean site
 
+-- The literal can supply the inferred type or be checked against it.
+example {d xs t target u w pat a m hint s}
+    (row : BodyExpr.RowAt d xs t target u w pat (.mk (.bool false) s) a m hint) :
+    ∃ y out, (Check.exprAt d (.mk (.bool false) s) hint).run m = .ok (y,out) ∧ y.ty = .bool := by
+  obtain ⟨y,out,run,_⟩ := row.body
+  exact ⟨y,out,run,booleanLiteralResult run⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4784,6 +4791,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValuePath.matchSpace,
     ``ValueChain.payloadFrame,
     ``Visit.armTrace,
+    ``booleanLiteralResult,
     ``Visit.armDuring,
     ``Visit.armFree,
     ``Visit.armLocal,
