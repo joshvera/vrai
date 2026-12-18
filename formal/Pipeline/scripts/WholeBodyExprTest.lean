@@ -10,6 +10,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprArmNames
 import Pipeline.Surface.Tr.Whole.Records.BodyExprIndices
 import Pipeline.Surface.Tr.Whole.Records.BodyExprInline
 import Pipeline.Surface.Tr.Whole.Records.BodyExprGetterOwner
+import Pipeline.Surface.Tr.Whole.Records.BodyExprReplay
 import Pipeline.Surface.Tr.Whole.Records.BodyExprGetter
 import Pipeline.Surface.Tr.Whole.Records.BodyExprConversion
 import Lean.Util.CollectAxioms
@@ -605,6 +606,9 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Ordinary.registeredReceiver,
     ``GetterOwner.parameter,
     ``GetterSite.parameterLayout,
+    ``ReplayOperand.regular,
+    ``ReplayOperand.componentScan,
+    ``ReplayOperand.storedScan,
     ``GetterSite.declaration, ``BodyUse.getterTerm,
     ``cleanReceiverPath, ``VisitPath.receiverName,
     ``getterSelfScan, ``BodyUse.directGetter, ``BodyUse.getterArguments, ``BodyUse.markedFields,
