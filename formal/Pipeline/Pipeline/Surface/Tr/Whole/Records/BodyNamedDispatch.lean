@@ -43,12 +43,11 @@ private theorem branch {test : Bool} {yes no : Check.M V} {v}
   exact .inr run
 
 set_option maxHeartbeats 1000000 in
-theorem classify {w v}
+theorem classifyAt {w v}
     (run : (Check.callExprAt (d+1) (.mk (.path p) sp) args w s).run b = .ok (v,z))
     (valid : Index.State (Index.extent b) b) (want : Index.Good (Index.extent b) w)
-    (later : During z c.st) (reg : Registry c.st) (selected : roots c.st = .ok rs)
     (plain : ["maps","enabled","steps_to"].contains (Check.pathText p) = false) :
-    Implicit p args w s d b z ∨ DispatchWrite c p.span z := by
+    Implicit p args w s d b z ∨ LocalWrite p.span z := by
   rw [Check.callExprAt.eq_def] at run
   dsimp only [Expr.k] at run
   obtain ⟨_,_,unit,rest⟩ := bindRun run
@@ -96,7 +95,7 @@ theorem classify {w v}
       | zero => rw [Check.resolveCtorAt] at resolve; contradiction
       | succ =>
         exact ⟨_,_,note,.tag (RecordVisit.tag resolve) (by checker_index)
-          (after.during.trans (wrote.during.trans later)) reg⟩
+          (after.during.trans wrote.during)⟩
   case' isFalse => have rest := more
   all_goals
     obtain ⟨_,_,read,tail⟩ := bindRun rest
@@ -111,7 +110,15 @@ theorem classify {w v}
     have refs := (Pass.Safe.addRef _).progress (b := true) add
     have wrote := (Pass.Safe.noteRes _ _).progress (b := true) note
     exact ⟨_,_,note,.fn sig (after.during.trans
-      (refs.during.trans (wrote.during.trans later))) selected⟩
+      (refs.during.trans wrote.during))⟩
+
+theorem classify {w v}
+    (run : (Check.callExprAt (d+1) (.mk (.path p) sp) args w s).run b = .ok (v,z))
+    (valid : Index.State (Index.extent b) b) (want : Index.Good (Index.extent b) w)
+    (later : During z c.st) (reg : Registry c.st) (selected : roots c.st = .ok rs)
+    (plain : ["maps","enabled","steps_to"].contains (Check.pathText p) = false) :
+    Implicit p args w s d b z ∨ DispatchWrite c p.span z :=
+  (classifyAt run valid want plain).imp_right fun hit => hit.commit later reg selected
 
 theorem Implicit.names {w} (implicitCall : Implicit p args w s d b z) :
     Check.pathText p ∈ ["Rational::new","Rational::from_int","Some","Option::Some"] := by

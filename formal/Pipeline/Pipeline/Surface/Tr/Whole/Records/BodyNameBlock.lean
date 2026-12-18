@@ -159,14 +159,32 @@ theorem Framed.block (seen : Framed c (.mk (.block q) s)) : BlockInputs (Framed 
   simp only [Expr.k] at body
   exact (PartSlice.block (s := s) valid).inputs body good lift
 
+theorem BlockInputs.step {P : Expr → Prop} {i n j k : Nat} {leaf next : Child}
+    {err : BodyLimits.Problem} (inputs : BlockInputs P q)
+    (edge : ChildEdge i (.job c n (.block false q)) k next)
+    (rest : ChildPath k next j leaf) (gap : Frontier err j leaf) :
+    ∃ k f y, k < i ∧ P y ∧ ChildPath k (.job c f (.value y)) j leaf := by
+  obtain ⟨ss,t,pos⟩ := q
+  obtain ⟨tail,lets⟩ := inputs
+  cases edge with
+  | tail => exact ⟨_,_,_,Nat.lt_succ_self _,tail,rest⟩
+  | statement plan need _ =>
+    obtain ⟨_,_,_,_,rfl,_,input⟩ := lets _ (List.mem_append_right _ List.mem_cons_self)
+    cases plan with
+    | rejected => exact False.elim need
+    | let_ _ _ how =>
+      cases how
+      obtain ⟨_,more⟩ := assignmentPath need rest gap
+      exact ⟨_,_,_,Nat.lt_succ_self _,input,more⟩
+
 theorem BlockInputs.follow {P : Expr → Prop} {i n j : Nat} {leaf : Child} {err : BodyLimits.Problem}
     (checked : ∀ {x}, P x → CheckedValue c x) (inputs : BlockInputs P q)
     (path : ChildPath i (.job c n (.block false q)) j leaf) (gap : Frontier err j leaf) :
     ∃ k f y, k < i ∧ P y ∧ ChildPath k (.job c f (.value y)) j leaf := by
-  obtain ⟨ss,t,pos⟩ := q
-  obtain ⟨tail,lets⟩ := inputs
   cases path with
   | here =>
+    obtain ⟨ss,t,pos⟩ := q
+    obtain ⟨_,lets⟩ := inputs
     cases gap with
     | statement _ _ plan why _ _ =>
       obtain ⟨_,_,_,_,rfl,known,input⟩ := lets _ (List.mem_append_right _ List.mem_cons_self)
@@ -177,17 +195,7 @@ theorem BlockInputs.follow {P : Expr → Prop} {i n j : Nat} {leaf : Child} {err
         obtain ⟨_,absent,_⟩ := Requirements.unpackMissing known why
         obtain ⟨_,hit⟩ := (checked input).recorded
         exact nomatch absent.symm.trans hit
-  | down edge rest =>
-    cases edge with
-    | tail => exact ⟨_,_,_,Nat.lt_succ_self _,tail,rest⟩
-    | statement plan need _ =>
-      obtain ⟨_,_,_,_,rfl,_,input⟩ := lets _ (List.mem_append_right _ List.mem_cons_self)
-      cases plan with
-      | rejected => exact False.elim need
-      | let_ _ _ how =>
-        cases how
-        obtain ⟨_,more⟩ := assignmentPath need rest gap
-        exact ⟨_,_,_,Nat.lt_succ_self _,input,more⟩
+  | down edge rest => exact inputs.step edge rest gap
 
 theorem BlockInputs.descend {i n j : Nat} {leaf : Child} {err : BodyLimits.Problem}
     (inputs : BlockInputs (Framed c) q)

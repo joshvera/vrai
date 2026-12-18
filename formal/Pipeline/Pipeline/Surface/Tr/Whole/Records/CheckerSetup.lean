@@ -96,7 +96,7 @@ theorem installConstants (h : (Check.declareConsts false).run s = .ok ((),t)) :
 /-- Before declareTypes finishes, header resolution can still change.
 Start the ordinary book only once the type names are available. -/
 theorem setupWithGetters (ok : declarations.run s = .ok ([],t)) :
-    (Unique t → Getters s → Getters t) ∧
+    (Unique t → Getters s → Getters t) ∧ (Unique t → NewBounds s t) ∧
     Ledger s t ∧ Stable s t ∧ modeBits t = modeBits s ∧ t.opaqueTys = s.opaqueTys ∧
     (Located s → Located t) ∧ (Account s [] → Unique t → Book t (slots t (List.range t.units.size))) := by
   unfold declarations at ok
@@ -115,7 +115,7 @@ theorem setupWithGetters (ok : declarations.run s = .ok ([],t)) :
     (((Safe.declareDerived.progress derived).trans (Safe.declareSpecs.progress specs)).trans
       (Safe.defineConsts.progress finish))
   have middle := (declare calls).after post
-  refine ⟨?_,init.ledger.trans (log.trans (definitions.ledger.trans middle.ledger)),
+  refine ⟨?_,?_,init.ledger.trans (log.trans (definitions.ledger.trans middle.ledger)),
     Eq.trans middle.trail.env.input pre.input,middle.flags.trans pre.flags,
     middle.clear.trans (definitions.clear.trans (clear.trans init.clear)),
     middle.located ∘ definitions.located ∘ located ∘ init.located,?_⟩
@@ -127,6 +127,15 @@ theorem setupWithGetters (ok : declarations.run s = .ok ([],t)) :
     intro o n k ty row
     exact middle.getters distinct (((init.getters.trans constants install.order).trans
       definitions.getters definitions.order).valid nd known) row
+  · intro distinct
+    have nd := (middle.trail.unique distinct).order
+    have atConsts : NewBounds s b := by
+      rw [(BodyLayout.ConstantRows.install consts).1]
+      exact init.writers (install.order.sublist.nodup (definitions.order.sublist.nodup nd))
+    have earlier := atConsts.trans (definitions.writers nd) definitions.bounds definitions.record
+      definitions.order definitions.resolutions (definitions.growth nd).read
+    exact earlier.trans (middle.writers distinct) middle.bounds (congrArg Prod.fst middle.flags)
+      middle.trail.order middle.resolutions (middle.calls distinct)
   intro empty unique
   rw [middle.trail.env.units,middle.trail.env.slotsEq]
   have h := Book.start (empty.grow (pre.growth (middle.trail.unique unique).order))
@@ -135,7 +144,7 @@ theorem setupWithGetters (ok : declarations.run s = .ok ([],t)) :
 theorem setupWithLedger (ok : declarations.run s = .ok ([],t)) :
     Ledger s t ∧ Stable s t ∧ modeBits t = modeBits s ∧ t.opaqueTys = s.opaqueTys ∧
     (Located s → Located t) ∧ (Account s [] → Unique t → Book t (slots t (List.range t.units.size))) :=
-  (setupWithGetters ok).2
+  (setupWithGetters ok).2.2
 
 theorem setupRun (ok : declarations.run s = .ok ([],t)) :
     Stable s t ∧ modeBits t = modeBits s ∧ t.opaqueTys = s.opaqueTys ∧

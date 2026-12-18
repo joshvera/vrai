@@ -141,8 +141,8 @@ end Sizing
 
 /-- After the checked binder writes, only a failure inside pattern
 checking can still be a local missing record. -/
-theorem NamedDispatch.BinderPath.Recorded.patternOnly {bs : List Binder} {pos : Span}
-    {goal : Prop} (sites : NamedDispatch.BinderPath.Recorded c bs)
+theorem NamedDispatch.BinderPath.Present.patternOnly {bs : List Binder} {pos : Span}
+    {goal : Prop} (sites : NamedDispatch.BinderPath.Present c bs)
     (inv : State (extent c.st) c.st) (gap : Requirements.BinderGap c bs pos)
     (pattern : ∀ {p dom loc t depth}, Binder.mk p dom loc ∈ bs →
       c.patTyRec c.unit p.sp = some t → Good (extent c.st) t →
@@ -157,5 +157,13 @@ theorem NamedDispatch.BinderPath.Recorded.patternOnly {bs : List Binder} {pos : 
   · intro p dom t depth step before key fuel _ read order miss
     have keep := Sizing.retained (c := c) inv.types depth step t (recordedPattern inv read)
     exact False.elim (keep (key := key) (fuel := fuel) (by rw [order]; simp) miss)
+
+theorem NamedDispatch.BinderPath.Recorded.patternOnly {bs : List Binder} {pos : Span}
+    {goal : Prop} (sites : NamedDispatch.BinderPath.Recorded c bs)
+    (inv : State (extent c.st) c.st) (gap : Requirements.BinderGap c bs pos)
+    (pattern : ∀ {p dom loc t depth}, Binder.mk p dom loc ∈ bs →
+      c.patTyRec c.unit p.sp = some t → Good (extent c.st) t →
+      PatternIssue c true depth t p pos .missingRecord → goal) : goal :=
+  NamedDispatch.BinderPath.Present.patternOnly (fun _ _ _ hit => (sites hit).present) inv gap pattern
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

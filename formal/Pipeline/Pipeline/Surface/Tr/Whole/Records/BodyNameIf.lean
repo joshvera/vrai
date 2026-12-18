@@ -46,9 +46,11 @@ theorem Quiet.probes (pre : Probes b a) : Quiet b a := by
   | nil => exact start
   | more _ run ih => exact (Slots.Safe.needsContext _ ih run).1
 
-theorem Framed.conditional (seen : Framed c (.mk (.if_ x q (some e)) s)) :
-    Covered (Framed c) (BlockInputs (Framed c)) (.mk (.if_ x q (some e)) s) := by
-  obtain ⟨m,_,_,_,_,body,valid,good,lift⟩ := seen.body
+theorem conditionalInputs {P : Expr → Prop} {m : Nat}
+    (body : (Check.exprBodyAt (m+1) (.mk (.if_ x q (some e)) s) w).run b = .ok (v,z))
+    (valid : Index.State (Index.extent b) b) (good : Index.Good (Index.extent b) w)
+    (lift : ∀ {y}, NamePiece b z (.mk (.if_ x q (some e)) s) y → P y) :
+    Covered P (BlockInputs P) (.mk (.if_ x q (some e)) s) := by
   rw [Check.exprBodyAt.eq_def] at body
   simp only [Expr.k] at body
   cases m with
@@ -64,6 +66,11 @@ theorem Framed.conditional (seen : Framed c (.mk (.if_ x q (some e)) s)) :
     cases p with
     | expr => exact lift ((frame.expr part dest).after earlier)
     | block => exact frame.inputs part dest (fun piece => lift (piece.after earlier))
+
+theorem Framed.conditional (seen : Framed c (.mk (.if_ x q (some e)) s)) :
+    Covered (Framed c) (BlockInputs (Framed c)) (.mk (.if_ x q (some e)) s) := by
+  obtain ⟨m,_,_,_,_,body,valid,good,lift⟩ := seen.body
+  exact conditionalInputs body valid good lift
 
 theorem Framed.branchPath (seen : Framed c (.mk kind s)) (form : Conditions.Form kind)
     (path : ChildPath i (.job c n (.value (.mk kind s))) j leaf) (gap : Frontier err j leaf) :

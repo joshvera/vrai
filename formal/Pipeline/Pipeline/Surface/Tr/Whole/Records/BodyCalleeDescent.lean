@@ -156,7 +156,7 @@ theorem throughReturns {w : History g m st} {idx q}
   intro cap le
   induction i using Nat.strongRecOn generalizing w idx q c n e with
   | ind i ih =>
-    cases ok.constantDescent hc selected caller state key path gap bad with
+    cases ok.constantDescent hc selected w state key path gap bad with
     | lookup home owner hit eq len pred form => exact .lookup caller home owner hit eq len pred form
     | bound lt home owner stored more =>
       exact .bound caller (Nat.lt_of_lt_of_le lt le) home owner stored more
@@ -179,7 +179,7 @@ theorem StatementSlot.Replayed.throughConstants {w : History g m st} {idx q kind
     (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
     ∃ k, k < i ∧ ValueRecording.AfterReturns g m st k j leaf := by
   subst st
-  obtain ⟨_,k,_,_,home,owner,lt,ok,tail⟩ := twice.pathChild form hc selected caller key path gap bad
+  obtain ⟨_,k,_,_,home,owner,lt,ok,tail⟩ := twice.pathChild form hc selected w key path gap bad
   exact ⟨k,lt,ok.throughReturns hc selected caller home owner tail gap bad⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

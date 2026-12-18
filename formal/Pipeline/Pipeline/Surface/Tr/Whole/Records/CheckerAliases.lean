@@ -12,7 +12,7 @@ variable {s t u : St} {b : Bool} {n : Nat} {k : String} {x : Ident}
 theorem Progress.weaken (h : Progress true s t) : Progress b s t :=
   ⟨⟨h.input,h.cur,h.flags,fun _ => h.names rfl,h.order,h.outside,h.growth⟩,h.clear,h.ledger,h.located,
     (fun _ => h.tables rfl),h.bounds,h.resolutions,h.plan,h.clashes,⟨h.getters.keep,h.getters.valid⟩,
-    h.patterns.scope (.same rfl rfl rfl) (.same rfl rfl rfl)⟩
+    h.patterns.scope (.same rfl rfl rfl) (.same rfl rfl rfl),h.writers⟩
 
 theorem uncatch {α : Type} {f : M α} {g : Diag → M α} {v}
     (run : (tryCatch f g).run s = .ok (v,t))
@@ -50,9 +50,10 @@ private theorem restore {α : Type} {i sub} {f : M α} {v}
   cases last
   exact ⟨rfl,rfl⟩
 
-private abbrev Acc := String × Ident × List String × Option Check.Ty × Bool
+abbrev AliasAcc := String × Ident × List String × Option Check.Ty × Bool
 
-private def link (n : Nat) (_ : Nat) (r : Acc) : M (ForInStep Acc) := do
+/-- One iteration of typeNamedAt, shared by the effect and first-write proofs. -/
+def aliasLink (n : Nat) (_ : Nat) (r : AliasAcc) : M (ForInStep AliasAcc) := do
   let finish := fun (t : Check.Ty) => ForInStep.done (r.1,r.2.1,r.2.2.1,some t,true)
   match (← get).names.get? r.1 with
   | some (.def_ id) => return finish (.def_ id)
@@ -73,7 +74,7 @@ private def link (n : Nat) (_ : Nat) (r : Acc) : M (ForInStep Acc) := do
     Check.err r.2.1.span s!"there's no type {r.2.1.text}"
     return .yield r
 
-private structure Path (s t : St) (old : List String) (r : Acc) : Prop where
+private structure Path (s t : St) (old : List String) (r : AliasAcc) : Prop where
   effect : Progress true s t
   owner : t.within = s.within
   body : t.body = s.body
@@ -86,7 +87,7 @@ private theorem done {old v} : Path s s old (k,x,old,some v,true) :=
 set_option maxHeartbeats 1800000
 private theorem walk (bare : ∀ a, Safe (Check.bareAliasStepAt n a))
     (ty : ∀ te, Safe (Check.tyAt n te)) {ks : List Nat} {old r}
-    (run : (forIn ks (k,x,old,none,false) (link n)).run s = .ok (r,t))
+    (run : (forIn ks (k,x,old,none,false) (aliasLink n)).run s = .ok (r,t))
     (finished : r.2.2.2.2 = true) :
     Path s t old r ∧ (∀ target i, s.names.get? k = some (.alias target i) →
       k ∈ r.2.2.1 ∨ s.aliasTys.get? k = some r.2.2.2.1.get!) := by
@@ -96,7 +97,7 @@ private theorem walk (bare : ∀ a, Safe (Check.bareAliasStepAt n a))
     rw [List.forIn_cons] at run
     obtain ⟨o,m,one,tail⟩ := bindRun run
     clear run
-    simp only [link, StateT.run_bind, StateT.run_get, pure_bind] at one
+    simp only [aliasLink, StateT.run_bind, StateT.run_get, pure_bind] at one
     split at one
     · rename_i _ h
       cases one; cases tail
@@ -180,7 +181,7 @@ theorem aliasRun (bare : ∀ a, Safe (Check.bareAliasStepAt n a))
   dsimp only at run
   obtain ⟨r,z,loop,finish⟩ := bindRun run
   clear run
-  change (forIn [:checkDepth] (k,x,[],none,false) (link n)).run s = .ok (r,z) at loop
+  change (forIn [:checkDepth] (k,x,[],none,false) (aliasLink n)).run s = .ok (r,z) at loop
   rw [Std.Legacy.Range.forIn_eq_forIn_range'] at loop
   split at finish
   · rename_i ok
@@ -189,7 +190,7 @@ theorem aliasRun (bare : ∀ a, Safe (Check.bareAliasStepAt n a))
     have e := seen.effect
     refine ⟨⟨e.toEffect.trans (.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl),e.clear,e.ledger,e.located,
       (fun _ => ?_),e.bounds,e.resolutions,e.plan,e.clashes,⟨e.getters.keep,e.getters.valid⟩,
-    e.patterns.scope (.same rfl rfl rfl) (.same rfl rfl rfl)⟩,seen.owner,seen.body,?_⟩
+    e.patterns.scope (.same rfl rfl rfl) (.same rfl rfl rfl),e.writers⟩,seen.owner,seen.body,?_⟩
     · have keep := e.tables rfl
       refine ⟨keep.units,keep.names,keep.generic,keep.globals,keep.size,keep.rows,keep.origin,?_⟩
       intro key a h
@@ -210,13 +211,13 @@ theorem aliasCached {v target i} (decl : s.names.get? k = some (.alias target i)
   dsimp only
   rw [Std.Legacy.Range.forIn_eq_forIn_range']
   have first {l : List Nat} {a : Nat} :
-      (forIn (a :: l) (k,x,[],none,false) (link n)).run s =
+      (forIn (a :: l) (k,x,[],none,false) (aliasLink n)).run s =
         .ok ((k,x,[],some v,true),s) := by
     rw [List.forIn_cons]
-    simp only [link, StateT.run_bind,StateT.run_get,pure_bind,decl,cached]
+    simp only [aliasLink, StateT.run_bind,StateT.run_get,pure_bind,decl,cached]
     rfl
   rw [StateT.run_bind]
-  have init : (forIn (List.range' 0 checkDepth) (k,x,[],none,false) (link n)).run s =
+  have init : (forIn (List.range' 0 checkDepth) (k,x,[],none,false) (aliasLink n)).run s =
       .ok ((k,x,[],some v,true),s) := first
   erw [init,okBind]
   simp [StateT.run_modify]

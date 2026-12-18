@@ -1631,7 +1631,8 @@ for `2 < 3u8` and `3u8 < 2`.
 
 `NumericOperand.term` uses the same layout for operator dispatch
 and recursive translation. The paired branch of `ProductDefinition`
-covers scalar comparisons, shifts, xor and single arithmetic steps.
+covers `lt`, `gt`, `ge`, `shl`, `shr` and `xor`, plus single steps of
+`add`, `mul`, `div` and `rem`. It excludes `le` and subtraction.
 The match controls check `2 + (3 * 4)` and `2 + (3u8 * 4)` at twelve
 fuel. Only the latter supplies a width to the leading literal.
 Left chains of the same arithmetic operator use a separate flattened

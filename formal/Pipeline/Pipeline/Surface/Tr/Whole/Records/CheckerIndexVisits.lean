@@ -41,17 +41,34 @@ theorem Safe.queue d : Safe k (queue d) := by
       exact seq ih (fun vs j l more => ret (Good.cons (Bound.more l ok) more))
     · checker_index
 
-theorem Safe.declarations : Safe k declarations := by
-  unfold BodyHistory.declarations
-  checker_index
+theorem Safe.declarations {s t : St}
+    (setup : declarations.run (BodyEntry.recordingStart s) = .ok ([],t)) :
+    State (extent t) t ∧ HeaderEnv t := by
+  unfold BodyHistory.declarations at setup
+  obtain ⟨⟨⟩,a,types,h⟩ := bindRun setup
+  obtain ⟨⟨⟩,b,consts,h⟩ := bindRun h
+  obtain ⟨⟨⟩,c,givens,h⟩ := bindRun h
+  obtain ⟨⟨⟩,d,defs,h⟩ := bindRun h
+  obtain ⟨⟨⟩,e,calls,h⟩ := bindRun h
+  obtain ⟨⟨⟩,f,derived,h⟩ := bindRun h
+  obtain ⟨⟨⟩,g,specs,finish⟩ := bindRun h
+  have env := registrationEnv types consts givens defs
+  have back : Pass.Progress true e t :=
+    ((Pass.Safe.declareDerived.progress derived).trans (Pass.Safe.declareSpecs.progress specs)).trans
+      (Pass.Safe.defineConsts.progress finish)
+  have id' := registrationInput types consts givens defs
+  obtain ⟨_,ie⟩ := Safe.declareCallables env id' calls
+  obtain ⟨_,if',_⟩ := Safe.declareDerived (Extent.refl _) ie derived
+  obtain ⟨_,ig,_⟩ := Safe.declareSpecs (Extent.refl _) if' specs
+  obtain ⟨_,it,_⟩ := Safe.defineConsts (Extent.refl _) ig finish
+  exact ⟨it,env.later ((Pass.declare calls).after back).trail.env⟩
 
 private theorem checkedIndices {g m st} (w : History g m st) :
-    State (extent st) st ∧ ∀ v ∈ w.visits, Snapshot v := by
+    State (extent st) st ∧ HeaderEnv st ∧ ∀ v ∈ w.visits, Snapshot v := by
   obtain ⟨p⟩ := phases w
-  have start : State (extent w.source) w.source := by
-    rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
-    exact recordingInitial st
-  obtain ⟨_,hs,_⟩ := Safe.declarations (Extent.refl _) start p.setup
+  have setup := p.setup
+  rw [recordingStartOfStable (w := w) (resolvedInputStability w)] at setup
+  obtain ⟨hs,env⟩ := Safe.declarations setup
   obtain ⟨ht,jobs⟩ := directIndices p.calls (fun _ h => List.mem_range.mp h) hs (initialMode p)
   obtain ⟨_,hu,early⟩ := Safe.queue _ (Extent.refl _) ht p.first
   have model : Safe (extent p.defined) (Check.inUnit 0 (Check.lowerModel false)) := by
@@ -62,6 +79,7 @@ private theorem checkedIndices {g m st} (w : History g m st) :
   · rw [w.output,p.finished]
     cases endState
     constructor <;> assumption
+  refine ⟨env.later ((Pass.direct p.calls).effect.toEffect.env.trans (Pass.logs p).1.env),?_⟩
   rw [p.visits]
   exact List.forall_mem_append.mpr ⟨List.forall_mem_append.mpr ⟨jobs,early⟩,late⟩
 
@@ -70,8 +88,11 @@ second queue, including the field types of generic instances. -/
 theorem recorded {g m st} (w : History g m st) : State (extent st) st :=
   (checkedIndices w).1
 
+theorem headerEnv {g m st} (w : History g m st) : HeaderEnv st :=
+  (checkedIndices w).2.1
+
 theorem snapshots {g m st} (w : History g m st) : ∀ v ∈ w.visits, Snapshot v :=
-  (checkedIndices w).2
+  (checkedIndices w).2.2
 
 theorem typeHome {g m st} {i : Nat} {d : Check.TypeDef} (w : History g m st) (slot : st.types[i]? = some d) :
     ∃ u, st.typeUnits[i]? = some u := by

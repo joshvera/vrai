@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.CheckerTables
 import Pipeline.Surface.Tr.Whole.Records.CheckerTypeTrail
 import Pipeline.Surface.Tr.Whole.Records.CheckerRegistry
 
@@ -15,33 +16,40 @@ structure Extent where
   retains : St → Prop
   slots : Option String → Pass.NameSite → Prop
   types : Cells
+  resolutions : St → Prop
+
+/-- Index the earlier states whose uncontested resolutions are still
+preserved. Only the two resolution tables and their clash set matter. -/
+def resHistory (s : St) := fun prior => Pass.ResFrame prior s
 
 def extent (s : St) : Extent :=
-  ⟨s.types.size, fun t => Pass.BoundFrame t s, occupied s, cells s⟩
+  ⟨s.types.size, fun t => Pass.BoundFrame t s, occupied s, cells s, resHistory s⟩
 
 instance : LE Extent := ⟨fun a b => a.rows ≤ b.rows ∧ (∀ t, a.retains t → b.retains t) ∧
-  (∀ o p, a.slots o p → b.slots o p) ∧ PreservesTypes a.types b.types⟩
+  (∀ o p, a.slots o p → b.slots o p) ∧ PreservesTypes a.types b.types ∧
+  (∀ s, a.resolutions s → b.resolutions s)⟩
 
 theorem Extent.refl (n : Extent) : n ≤ n :=
-  ⟨Nat.le_refl _,fun _ => id,fun _ _ => id,.refl _⟩
+  ⟨Nat.le_refl _,fun _ => id,fun _ _ => id,.refl _,fun _ => id⟩
 
 theorem Extent.trans {n m k : Extent} (a : n ≤ m) (b : m ≤ k) : n ≤ k :=
   ⟨Nat.le_trans a.1 b.1,fun t h => b.2.1 t (a.2.1 t h),
-   fun o p h => b.2.2.1 o p (a.2.2.1 o p h),a.2.2.2.trans b.2.2.2⟩
+   fun o p h => b.2.2.1 o p (a.2.2.1 o p h),a.2.2.2.1.trans b.2.2.2.1,
+   fun s h => b.2.2.2.2 s (a.2.2.2.2 s h)⟩
 
 theorem Extent.trail {s t : St} (le : extent s ≤ extent t) : TypeTrail s t :=
-  ⟨le.2.2.1,le.2.2.2⟩
+  ⟨le.2.2.1,le.2.2.2.1,le.2.2.2.2 s (Pass.ResFrame.refl s)⟩
 
 theorem Extent.write {s t : St} (rows : t.types = s.types)
     (keys : t.boundExprs = s.boundExprs) (names : t.boundNames = s.boundNames)
     (trail : TypeTrail s t) : extent s ≤ extent t :=
   ⟨by simp [extent,rows],fun _ h => Pass.BoundFrame.trans h (.same keys names),
-    trail.occupied,trail.types⟩
+    trail.occupied,trail.types,fun _ h => Pass.ResFrame.trans h trail.resolutions⟩
 
 def Extent.push (n : Extent) : Extent := { n with rows := n.rows + 1 }
 
 theorem Extent.grow (n : Extent) : n ≤ n.push :=
-  ⟨Nat.le_succ _,fun _ => id,fun _ _ => id,.refl _⟩
+  ⟨Nat.le_succ _,fun _ => id,fun _ _ => id,.refl _,fun _ => id⟩
 
 /-- A range must come from a successful type check whose endpoint
 recordings are still available. No syntax restriction on either bound. -/
@@ -147,6 +155,26 @@ theorem Owned.marked {s : St} (eq : s.within.isSome = true) : Owned s := fun _ =
 theorem Owned.quiet {s : St} (mono : s.inMono = false) (syn : s.synthetic = false) :
     Owned s := by simp [Owned,mono,syn]
 
+/-- Ordinary header keys are determined at the end of the type pass.
+Pin that environment to the recording input. The condition on the log
+then travels backwards even across the initial name-table writes. -/
+def beforeHeaders : M Unit := do
+  Check.declareTypes
+  Check.declareConsts false
+  Check.checkGivens
+  Check.defineTypes
+
+def HeaderEnv (s : St) : Prop :=
+  ∃ a, beforeHeaders.run (BodyEntry.recordingStart s) = .ok ((),a) ∧ Pass.Env a s
+
+def HeaderLog (s : St) : Prop :=
+  ∃ a, beforeHeaders.run (BodyEntry.recordingStart s) = .ok ((),a) ∧
+    Pass.Unique {a with callableOrder := s.callableOrder}
+
+/-- A getter installed before a bound visit must still have its
+signature. Selection supplies the registration log at the final exit. -/
+def GetterIndex (s : St) : Prop := HeaderLog s → Pass.Getters s
+
 -- Separate the ordinary index fields from the evidence for earlier
 -- writes. This lets a first write retain the index at its own entry.
 structure Indexed (n : Extent) (s : St) (history : Prop) : Prop where
@@ -171,14 +199,180 @@ structure Indexed (n : Extent) (s : St) (history : Prop) : Prop where
   patTy : Good n s.patTy
   monoPat : Good n s.monoPat
   owned : Owned s
+  getters : GetterIndex s
+
+abbrev ConstantTable := Std.HashMap String Check.ConstDef
+
+/-- Computed bounds can precede the end of declaration collection.
+A path needs presence of its constant, even if later declarations
+have extended the table. -/
+def KeepsConstants (xs ys : ConstantTable) : Prop :=
+  ∀ k, xs.contains k = true → ys.contains k = true
+
+theorem KeepsConstants.refl {xs : ConstantTable} : KeepsConstants xs xs := fun _ => id
+
+theorem KeepsConstants.insert {xs : ConstantTable} {k row} :
+    KeepsConstants xs (xs.insert k row) := by
+  intro name hit
+  simp [Std.HashMap.contains_insert,hit]
+
+theorem sameInput {s t : St} (h : Stable s t) :
+    BodyEntry.recordingStart t = BodyEntry.recordingStart s :=
+  congrArg (fun src : BodyLimits.Cache.Source =>
+    ({units := src.units, model := src.model, plain := src.plain, record := true} : St)) h
+
+theorem HeaderEnv.later {s t : St} (env : HeaderEnv s) (later : Pass.Env s t) : HeaderEnv t := by
+  obtain ⟨a,run,base⟩ := env
+  exact ⟨a,by rwa [sameInput later.input],base.trans later⟩
+
+theorem HeaderEnv.earlier {s t : St} (env : HeaderEnv t) (pre : Pass.Env s t) : HeaderEnv s :=
+  env.later ⟨Eq.symm pre.input,pre.names.symm,pre.generic.symm⟩
+
+theorem HeaderEnv.log {s : St} (env : HeaderEnv s) (h : Pass.Unique s) : HeaderLog s := by
+  obtain ⟨a,run,base⟩ := env
+  have trail : Pass.Trail {a with callableOrder := s.callableOrder} s :=
+    ⟨⟨base.input,base.names,base.generic⟩,List.suffix_refl _⟩
+  exact ⟨a,run,trail.unique h⟩
+
+theorem HeaderEnv.unique {s : St} (env : HeaderEnv s) (h : HeaderLog s) : Pass.Unique s := by
+  obtain ⟨a,run,base⟩ := env
+  obtain ⟨b,other,nd⟩ := h
+  rw [run] at other
+  cases other
+  have trail : Pass.Trail s {a with callableOrder := s.callableOrder} :=
+    ⟨⟨Eq.symm base.input,base.names.symm,base.generic.symm⟩,List.suffix_refl _⟩
+  exact trail.unique nd
+
+theorem HeaderLog.earlier {s t : St} (log : HeaderLog t) (input : Stable s t)
+    (order : s.callableOrder <:+ t.callableOrder) : HeaderLog s := by
+  obtain ⟨a,run,h⟩ := log
+  have trail : Pass.Trail {a with callableOrder := s.callableOrder}
+      {a with callableOrder := t.callableOrder} := ⟨⟨rfl,rfl,rfl⟩,order⟩
+  exact ⟨a,by rwa [← sameInput input],trail.unique h⟩
+
+/-- Keep the exact expression exit. A later ordinary signature may
+need separation from specializations before its reads can be used. -/
+def CallTrail (s t : St) : Prop :=
+  s.callableOrder <:+ t.callableOrder ∧
+    (HeaderLog t → ∀ {k row}, s.callables.get? k = some row → t.callables.get? k = some row)
+
+theorem CallTrail.frame {s t : St} (x : CallTrail s t) (h : HeaderLog t) : Pass.CallFrame s t :=
+  ⟨x.1,fun _ => x.2 h⟩
+
+theorem CallTrail.ofFrame {s t : St} (h : Pass.CallFrame s t) : CallTrail s t :=
+  ⟨h.order,fun ⟨_,_,ok⟩ => h.read ok.order⟩
+
+theorem CallTrail.same {s t : St} (order : t.callableOrder = s.callableOrder)
+    (calls : t.callables = s.callables) : CallTrail s t :=
+  .ofFrame (.same order calls)
+
+theorem CallTrail.trans {s t u : St} (x : CallTrail s t) (y : CallTrail t u)
+    (input : Stable t u) : CallTrail s u :=
+  ⟨x.1.trans y.1,fun h _ _ hit => y.2 h (x.2 (h.earlier input y.1) hit)⟩
+
+theorem GetterIndex.keep {s t : St} (known : GetterIndex s) (source : Stable s t)
+    (rows : t.derived = s.derived) (step : CallTrail s t) : GetterIndex t :=
+  fun h => Pass.Getters.transfer (known (h.earlier source step.1)) rows (step.2 h)
+
+theorem GetterIndex.append {s : St} {owner name key ty ps}
+    (known : GetterIndex s) (sig : s.callables.get? key = some (.fn ps ty)) :
+    GetterIndex {s with derived := s.derived ++ [(owner,name,key,ty)]} := by
+  intro h o n k t mem
+  rcases List.mem_append.mp mem with old | added
+  · exact known h old
+  cases List.mem_singleton.mp added
+  exact ⟨ps,sig⟩
+
+/-- Once a constructor or field can be read, its row is no longer a
+reservation. Empty rows can still change during declaration checking. -/
+structure PopulatedRows (units : Array Check.SrcUnit) (a b : Array Check.TypeDef) : Prop where
+  fixed : Pass.OrderedTypes units → ∀ {id : Nat} {name kind},
+    a[id]? = some ⟨name,kind⟩ → Pass.Unfilled kind = false →
+    b[id]? = some ⟨name,kind⟩
+  record : Pass.OrderedTypes units → ∀ {id : Nat} {name fs},
+    a[id]? = some ⟨name,.struct fs⟩ → ∃ gs, b[id]? = some ⟨name,.struct gs⟩
+
+namespace PopulatedRows
+variable {units : Array Check.SrcUnit} {a b c : Array Check.TypeDef}
+
+theorem refl : PopulatedRows units a a :=
+  ⟨fun _ _ _ _ hit _ => hit,fun _ _ _ _ hit => ⟨_,hit⟩⟩
+
+theorem trans (first : PopulatedRows units a b) (last : PopulatedRows units b c) :
+    PopulatedRows units a c := by
+  refine ⟨fun ok _ _ _ hit full => last.fixed ok (first.fixed ok hit full) full,?_⟩
+  intro ok i k fs hit
+  obtain ⟨_,slot⟩ := first.record ok hit
+  exact last.record ok slot
+
+theorem push {row} : PopulatedRows units a (a.push row) := by
+  have old {i : Nat} {d} (hit : a[i]? = some d) : (a.push row)[i]? = some d := by
+    have lt := (Array.getElem?_eq_some_iff.mp hit).choose
+    rw [Array.getElem?_push_lt lt,← Array.getElem?_eq_getElem lt]
+    exact hit
+  exact ⟨fun _ _ _ _ hit _ => old hit,fun _ _ _ _ hit => ⟨_,old hit⟩⟩
+
+/-- Only a struct definition can fill an empty struct reservation. -/
+def Matching (units : Array Check.SrcUnit) (a : Array Check.TypeDef) (id : Nat)
+    (kind : Check.DefKind) : Prop :=
+  Pass.OrderedTypes units → ∀ {key fs}, a[id]? = some ⟨key,.struct fs⟩ →
+    ∃ gs, kind = .struct gs
+
+theorem fill {id name kind} (blank : Pass.OrderedTypes units → Pass.Reserved a id name)
+    (same : Matching units a id kind) :
+    PopulatedRows units a (a.modify id fun d => {d with kind := kind}) := by
+  constructor
+  · intro ok j k initial hit full
+    have ne : id ≠ j := by
+      rintro rfl
+      obtain ⟨_,slot,empty⟩ := blank ok
+      rw [hit] at slot
+      cases slot
+      exact Bool.noConfusion (full.symm.trans empty)
+    rw [Array.getElem?_modify,ite_eq_right ne]
+    exact hit
+  intro ok j k fs hit
+  rw [Array.getElem?_modify]
+  split
+  · rename_i eq
+    cases eq
+    obtain ⟨gs,rfl⟩ := same ok hit
+    exact ⟨gs,by rw [hit]; rfl⟩
+  exact ⟨fs,hit⟩
+
+theorem later {s t} (step : Pass.Tables s t) : PopulatedRows t.units s.types t.types :=
+  ⟨fun _ _ _ _ hit _ => step.slot hit,fun _ _ _ _ hit => ⟨_,step.slot hit⟩⟩
+end PopulatedRows
+
+/-- Membership suffices to exclude a missing binder slot. A later
+ordinary visit can overwrite its type, and a specialized visit may
+shadow it. Neither can turn a successful lookup into a missing one. -/
+def PatternSlots (s t : St) : Prop :=
+  (∀ p, s.patTy.get? p ≠ none → t.patTy.get? p ≠ none) ∧
+  (∀ p, s.monoPat.get? p ≠ none → t.monoPat.get? p ≠ none)
+
+theorem PatternSlots.refl (s : St) : PatternSlots s s := ⟨keepSame,keepSame⟩
+
+theorem PatternSlots.trans {s t u : St} (left : PatternSlots s t) (right : PatternSlots t u) :
+    PatternSlots s u :=
+  ⟨fun p h => right.1 p (left.1 p h),fun p h => right.2 p (left.2 p h)⟩
+
+/-- Registration may continue after the bound has been evaluated.
+The global constructor list grows independently of the callable log. -/
+def ExitTrail (s t : St) := CallTrail s t ∧ Pass.Published s.ctors t.ctors ∧
+  PopulatedRows t.units s.types t.types ∧ PatternSlots s t
+
+def callHistory (s : St) := fun prior => ExitTrail prior s
 
 /-- Retain the actual entry snapshot, including the histories of
 endpoints already present there. Track the immutable source, checker
-modes, occupied addresses and type agreement through later writes. A later use of
-the same key may have different locals, receiver, unit and substitution. -/
+modes, occupied addresses, type agreement, resolutions and callable
+reads through later writes. Another use of this key may have different locals, receiver,
+unit and substitution. -/
 inductive WriteAt : BodyLimits.Cache.Source → (Bool × Bool × Bool) →
-    (Option String → Pass.NameSite → Prop) → Cells → String → Check.BoundPayload → Option Check.BoundInfo → Prop where
-  | first {source flags later types k b info d e dec s v post name out}
+    (Option String → Pass.NameSite → Prop) → Cells → (St → Prop) → ConstantTable → (St → Prop) →
+    String → Check.BoundPayload → Option Check.BoundInfo → Prop where
+  | first {source flags later types resolutions constants calls k b info d e dec s v post name out}
       (input : source = BodyLimits.Cache.source s) (modes : flags = Pass.modeBits s)
       (run : (Check.boundConstAt (d+1) e dec).run s = .ok (k,out))
       (checked : (Check.withBody (Check.freshBody (.const false))
@@ -189,12 +383,15 @@ inductive WriteAt : BodyLimits.Cache.Source → (Bool × Bool × Bool) →
       (context : info = some (post.boundInfo name))
       (valid : Indexed (extent s) s True)
       (prior : ∀ j x, s.boundExprs.get? j = some x →
-        WriteAt (BodyLimits.Cache.source s) (Pass.modeBits s) (occupied s) (cells s) j x (s.boundNames.get? j))
-      (saved : KeepsSlots post later) (agree : PreservesTypes (cells post) types) :
-      WriteAt source flags later types k b info
+        WriteAt (BodyLimits.Cache.source s) (Pass.modeBits s) (occupied s) (cells s)
+          (resHistory s) s.consts (callHistory s) j x (s.boundNames.get? j))
+      (saved : KeepsSlots post later) (agree : PreservesTypes (cells post) types)
+      (names : resolutions post) (present : KeepsConstants s.consts constants) (protectedCalls : calls post) :
+      WriteAt source flags later types resolutions constants calls k b info
 
 def FirstWrite (st : St) :=
   WriteAt (BodyLimits.Cache.source st) (Pass.modeBits st) (occupied st) (cells st)
+    (resHistory st) st.consts (callHistory st)
 
 def Entries (s : St) : Prop :=
   ∀ k b, s.boundExprs.get? k = some b → FirstWrite s k b (s.boundNames.get? k)
@@ -203,15 +400,25 @@ theorem Entries.keep {s t : St} (h : Entries s)
     (source : BodyLimits.Cache.source t = BodyLimits.Cache.source s)
     (flags : Pass.modeBits t = Pass.modeBits s)
     (keys : t.boundExprs = s.boundExprs) (names : t.boundNames = s.boundNames)
-    (trail : TypeTrail s t) :
-    Entries t := by
+    (trail : TypeTrail s t) (keep : KeepsConstants s.consts t.consts) (step : CallTrail s t)
+    (published : Pass.Published s.ctors t.ctors) (rows : PopulatedRows t.units s.types t.types)
+    (patterns : PatternSlots s t) : Entries t := by
   intro k x hit
   rw [keys] at hit
   unfold FirstWrite
   rw [source,flags,names]
-  obtain ⟨input,modes,run,checked,fresh,payload,write,context,valid,prior,saved,agree⟩ := h _ _ hit
+  obtain ⟨input,modes,run,checked,fresh,payload,write,context,valid,prior,saved,agree,rest,present,calls⟩ := h _ _ hit
   exact .first input modes run checked fresh payload write context valid prior
     (fun o p a => trail.occupied o p (saved o p a)) (agree.trans trail.types)
+    (Pass.ResFrame.trans rest trail.resolutions) (fun k found => keep k (present k found))
+    ⟨CallTrail.trans calls.1 step source,calls.2.1.trans published,by
+      have units : t.units = s.units := congrArg BodyLimits.Cache.Source.units source
+      rw [units] at rows ⊢
+      exact calls.2.2.1.trans rows, calls.2.2.2.trans patterns⟩
+
+theorem Entries.rows {s : St} {a : Array Check.TypeDef} (known : Entries s)
+    (later : PopulatedRows s.units s.types a) : Entries {s with types := a} :=
+  known.keep rfl rfl rfl rfl ⟨.refl s,.refl _,.same rfl rfl rfl⟩ .refl (.same rfl rfl) .refl later (.refl _)
 
 abbrev State (n : Extent) (s : St) := Indexed n s (Entries s)
 

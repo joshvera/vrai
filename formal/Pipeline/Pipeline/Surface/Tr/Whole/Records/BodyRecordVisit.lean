@@ -4,7 +4,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordRow
 then the explicit values or shorthand names, then the spread base. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
 open _root_.Surface
-open BodyLimits (ScanCx Problem Result budget typed resolved fields resolution splitRun eachScan stop missing site)
+open BodyLimits (ScanCx Problem Result firstMissingField budget typed resolved fields resolution splitRun eachScan stop missing site)
 open BodyLimits.Failure (visit valueSite charge resolutionClash expected)
 
 namespace RecordVisit
@@ -70,7 +70,7 @@ theorem lookupFailure (bad : fields c ty path = .error p) :
     | some item => rw [miss] at bad; contradiction
 
 
-private def loop (d : Nat) (c : ScanCx) (n : Nat) (decl : List Check.Field)
+private def loop (d : Nat) (c : ScanCx) (n : Nat) (s : Span) (decl : List Check.Field)
     (rows : List Row) (base : Option Expr) : Result := do
   for (x,v) in rows do
     let some f := decl.find? (·.name == x.text) | missing c x.span x.text
@@ -86,11 +86,17 @@ private def loop (d : Nat) (c : ScanCx) (n : Nat) (decl : List Check.Field)
           BodyLimits.conversion c x.span 64 src f.ty
       | some (.ctor ..) => budget c x.span (n-1) "constructor shorthand"
       | _ => missing c x.span "shorthand resolution"
-  if let some b := base then expected d c n b
+  match base with
+  | some b => expected d c n b
+  | none =>
+    if let some f := firstMissingField decl rows then stop c s .literalFields f.name
 
-private theorem loopRun {decl} : loop d c n decl rows base = (do
+private theorem loopRun {decl} : loop d c n s decl rows base = (do
     for r in rows do row d c n decl r
-    if let some b := base then expected d c n b) := by
+    match base with
+    | some b => expected d c n b
+    | none =>
+      if let some f := firstMissingField decl rows then stop c s .literalFields f.name) := by
   unfold loop
   congr 2
   funext ⟨name,v⟩ _
@@ -116,7 +122,7 @@ def run (d : Nat) (c : ScanCx) (n : Nat) (s : Span) (path : _root_.Surface.Path)
   if let .option _ := t then stop c s .optionStruct (Check.pathText path)
   let decl ← fields c t path
   budget c s n "record fields"
-  loop d c n decl rows base
+  loop d c n s decl rows base
 
 theorem valueRun (clean : site c s = .ok ()) (room : charge c s < n) :
     visit (d+1) c n (.value (.mk (.struct path args rows base) s)) =
@@ -131,16 +137,19 @@ theorem valueRun (clean : site c s = .ok ()) (room : charge c s < n) :
   rfl
 
 
-inductive Issue (cx : ScanCx) (fuel : Nat) (sp : Span) (name : _root_.Surface.Path) (rs : List Row) :
-    Span → BodyLimits.Kind → Prop where
-  | absent (miss : typed cx sp = none) : Issue cx fuel sp name rs sp .missingRecord
-  | option (read : typed cx sp = some (.option t)) : Issue cx fuel sp name rs sp (.limit .optionStruct)
+inductive Issue (cx : ScanCx) (fuel : Nat) (sp : Span) (name : _root_.Surface.Path) (rs : List Row)
+    (spread : Option Expr) : Span → BodyLimits.Kind → Prop where
+  | absent (miss : typed cx sp = none) : Issue cx fuel sp name rs spread sp .missingRecord
+  | option (read : typed cx sp = some (.option t)) : Issue cx fuel sp name rs spread sp (.limit .optionStruct)
   | lookup (read : typed cx sp = some t) (why : LookupIssue cx t name.span reason) :
-      Issue cx fuel sp name rs name.span reason
-  | spent (short : fuel = 0) : Issue cx fuel sp name rs sp (.limit .bodyFuel)
+      Issue cx fuel sp name rs spread name.span reason
+  | spent (short : fuel = 0) : Issue cx fuel sp name rs spread sp (.limit .bodyFuel)
   | field {r : Row} (read : typed cx sp = some t) (found : fields cx t name = .ok decl)
       (mem : r ∈ rs) (why : RowIssue cx fuel decl r reason) :
-      Issue cx fuel sp name rs r.1.span reason
+      Issue cx fuel sp name rs spread r.1.span reason
+  | incomplete (read : typed cx sp = some t) (found : fields cx t name = .ok decl)
+      (noBase : spread = none) (miss : firstMissingField decl rs = some f) :
+      Issue cx fuel sp name rs spread sp (.limit .literalFields)
 
 inductive Edge (cx : ScanCx) (fuel : Nat) (sp : Span) (name : _root_.Surface.Path) (rs : List Row) :
     Option Expr → Child → Prop where
@@ -148,7 +157,7 @@ inductive Edge (cx : ScanCx) (fuel : Nat) (sp : Span) (name : _root_.Surface.Pat
       (mem : r ∈ rs) (edge : RowEdge cx fuel decl r item) : Edge cx fuel sp name rs b item
   | spread : Edge cx fuel sp name rs (some b) (.expected cx fuel b)
 
-theorem Issue.kinds (why : Issue c n s path rows z kind) :
+theorem Issue.kinds (why : Issue c n s path rows base z kind) :
     kind = .missingRecord ∨ ∃ tag, kind = .limit tag := by
   cases why with
   | field _ _ _ why => exact why.kinds
@@ -164,6 +173,7 @@ theorem Edge.state (edge : Edge c n s path rows base child) : child.state = c.st
 private theorem passed (ok : run d c n s path rows base = .ok ()) :
     ∃ t decl, typed c s = some t ∧ (∀ u, t ≠ .option u) ∧ fields c t path = .ok decl ∧
       n ≠ 0 ∧ (∀ r ∈ rows, row d c n decl r = .ok ()) ∧
+      (base = none → firstMissingField decl rows = none) ∧
       ∀ b, base = some b → expected d c n b = .ok () := by
   unfold run at ok
   split at ok <;> try contradiction
@@ -173,17 +183,36 @@ private theorem passed (ok : run d c n s path rows base = .ok ()) :
   obtain ⟨_,paid,rest⟩ := splitRun rest
   rw [loopRun] at rest
   obtain ⟨_,items,last⟩ := splitRun rest
-  refine ⟨t,decl,read,?_,found,?_,eachScan items,?_⟩
+  refine ⟨t,decl,read,?_,found,?_,eachScan items,?_,?_⟩
   · assumption
   · intro short; rw [short] at paid; contradiction
+  · rintro rfl
+    cases miss : firstMissingField decl rows with
+    | none => rfl
+    | some f => simp [miss,stop] at last
   · intro b eq; rw [eq] at last; exact last
 
-theorem Issue.rejects (why : Issue c (valueBudget c n s) s path rows z kind) :
+/-- Without a base, a successful visit supplies every declared field,
+including any added after the literal's original checker visit. -/
+theorem fieldCoverage {t decl}
+    (ok : visit (d+1) c n (.value (.mk (.struct path args rows none) s)) = .ok ())
+    (read : typed c s = some t) (found : fields c t path = .ok decl) :
+    ∀ f ∈ decl, ∃ r ∈ rows, r.1.text = f.name := by
+  obtain ⟨clean,room⟩ := valueSite ok
+  rw [valueRun (s := s) clean room] at ok
+  obtain ⟨_,_,ty,_,lookup,_,_,full,_⟩ := passed ok
+  cases Option.some.inj (read.symm.trans ty)
+  cases Except.ok.inj (found.symm.trans lookup)
+  intro f mem
+  have present := List.find?_eq_none.mp (full rfl) f mem
+  simpa [List.any_eq_true] using present
+
+theorem Issue.rejects (why : Issue c (valueBudget c n s) s path rows base z kind) :
     visit (d+1) c n (.value (.mk (.struct path args rows base) s)) ≠ .ok () := by
   intro ok
   obtain ⟨clean,room⟩ := valueSite ok
   rw [valueRun (s := s) clean room] at ok
-  obtain ⟨_,_,read,plain,found,paid,items,_⟩ := passed ok
+  obtain ⟨_,_,read,plain,found,paid,items,full,_⟩ := passed ok
   cases why with
   | absent miss => exact nomatch (read.symm.trans miss)
   | option hit => exact plain _ (Option.some.inj (read.symm.trans hit))
@@ -195,13 +224,17 @@ theorem Issue.rejects (why : Issue c (valueBudget c n s) s path rows z kind) :
     cases Option.some.inj (read.symm.trans hit)
     cases Except.ok.inj (found.symm.trans decl)
     exact why.rejects (items _ mem)
+  | incomplete hit decl noBase miss =>
+    cases Option.some.inj (read.symm.trans hit)
+    cases Except.ok.inj (found.symm.trans decl)
+    exact nomatch (full noBase).symm.trans miss
 
 theorem Edge.passes (edge : Edge c (valueBudget c n s) s path rows base child)
     (ok : visit (d+1) c n (.value (.mk (.struct path args rows base) s)) = .ok ()) :
     child.run d = .ok () := by
   obtain ⟨clean,room⟩ := valueSite ok
   rw [valueRun (s := s) clean room] at ok
-  obtain ⟨_,_,read,_,found,_,items,last⟩ := passed ok
+  obtain ⟨_,_,read,_,found,_,items,_,last⟩ := passed ok
   cases edge with
   | spread => exact last _ rfl
   | field hit decl mem edge =>
@@ -211,7 +244,7 @@ theorem Edge.passes (edge : Edge c (valueBudget c n s) s path rows base child)
 
 
 theorem failure (bad : run d c n s path rows base = .error p) :
-    (∃ z, Located c z p ∧ Issue c n s path rows z p.kind) ∨
+    (∃ z, Located c z p ∧ Issue c n s path rows base z p.kind) ∨
       ∃ child, Edge c n s path rows base child ∧ child.run d = .error p := by
   unfold run at bad
   cases read : typed c s <;> simp only [read] at bad
@@ -237,7 +270,13 @@ theorem failure (bad : run d c n s path rows base = .error p) :
     · exact .inl ⟨_,loc,.field read found mem why⟩
     exact .inr ⟨_,.field read found mem edge,err⟩
   cases base with
-  | none => contradiction
+  | none =>
+    cases miss : firstMissingField decl rows with
+    | none => simp [miss,pure,Except.pure] at last
+    | some f =>
+      simp only [miss] at last
+      cases last
+      exact .inl ⟨_,⟨rfl,rfl,rfl⟩,.incomplete read found rfl miss⟩
   | some b => exact .inr ⟨_,.spread,last⟩
 
 end RecordVisit

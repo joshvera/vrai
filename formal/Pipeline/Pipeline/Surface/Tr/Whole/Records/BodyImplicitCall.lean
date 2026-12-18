@@ -15,8 +15,8 @@ namespace NamedDispatch
 
 /-- No special checker mode is assumed for a nested call. -/
 private theorem noRational {u h t m vs}
-    (run : ValueRun (d+2) b (.mk (.call (.mk (.path p) sp) args) s) w z)
-    (saved : Saved c z s) (ok : site c s = .ok ())
+    (ok : site c s = .ok ())
+    (exactType : v.ty = .rational → v.lit = none → BodyLimits.typed c s = some .rational)
     (call : (Check.callExprAt (d+1) (.mk (.path p) sp) args w s).run b = .ok (v,a))
     (unit : Check.unit.run b = .ok (u,h))
     (scalar : (Check.scalarType? "Rational").run h = .ok (t,m))
@@ -25,14 +25,12 @@ private theorem noRational {u h t m vs}
     (checked : (Check.callArgsAt d args
       (if Check.pathText p == "Rational::new" then [.int,.int] else [.int])
       (Check.pathText p) s).run m = .ok (vs,a)) : False := by
-  have body : (Check.exprBodyAt (d+2) (.mk (.call (.mk (.path p) sp) args) s) w).run b =
-      .ok (v,a) := by rw [Check.exprBodyAt.eq_def]; exact call
   rw [Check.callExprAt.eq_def] at call
   dsimp only [Expr.k] at call
   rw [StateT.run_bind,unit,okBind,StateT.run_bind,scalar,okBind,ite_eq_left used,
     StateT.run_bind,checked,okBind] at call
   cases call
-  have typed := run.typedBody body rfl saved
+  have typed := exactType rfl rfl
   exact (SiteLimit.shape (depth := 64) (tag := .staticScalar) typed (.inl .rational)).rejects ok
 
 /-- Keep the actual payload visit. Even a call named Option::Some
@@ -46,14 +44,14 @@ structure Inferred (p : _root_.Surface.Path) (sp : Span) (args : List Arg) (s : 
     (Check.exprBodyAt (d+2) (.mk (.call (.mk (.path p) sp) args) s) w).run b = .ok (v,a)
 
 /-- Retain the input and output of this exact visit for the name frame. -/
-theorem Implicit.inferredAt (ok : site c s = .ok ())
+theorem Implicit.inferredWith (ok : site c s = .ok ())
     (run : ValueRun (d+2) b (.mk (.call (.mk (.path p) sp) args) s) w z)
-    (saved : Saved c z s)
+    (exactType : v.ty = .rational → v.lit = none → BodyLimits.typed c s = some .rational)
     (call : (Check.callExprAt (d+1) (.mk (.path p) sp) args w s).run b = .ok (v,a))
     (branch : Implicit p args w s d b a) : Inferred p sp args s b z := by
   cases branch with
   | rational first scalar used checked =>
-    exact (noRational run saved ok call first scalar used checked).elim
+    exact (noRational ok exactType call first scalar used checked).elim
   | @inferred h m t u id x y scalar used pos single checked =>
     cases single
     cases id with
@@ -72,6 +70,17 @@ theorem Implicit.inferredAt (ok : site c s = .ok ())
       subst h
       exact ⟨name,d,x,w,y,a,v,rfl,off,checked,run,by
         rw [Check.exprBodyAt.eq_def]; exact call⟩
+
+theorem Implicit.inferredAt (ok : site c s = .ok ())
+    (run : ValueRun (d+2) b (.mk (.call (.mk (.path p) sp) args) s) w z)
+    (saved : Saved c z s)
+    (call : (Check.callExprAt (d+1) (.mk (.path p) sp) args w s).run b = .ok (v,a))
+    (branch : Implicit p args w s d b a) : Inferred p sp args s b z := by
+  apply branch.inferredWith ok run _ call
+  intro rational plain
+  have body : (Check.exprBodyAt (d+2) (.mk (.call (.mk (.path p) sp) args) s) w).run b =
+      .ok (v,a) := by rw [Check.exprBodyAt.eq_def]; exact call
+  exact (run.typedBody body plain saved).trans (congrArg some rational)
 
 theorem Overlap.inferred (hit : Overlap c p sp args s loc) (ok : site c s = .ok ()) :
     ∃ b z, b.cur = c.unit ∧ Pass.During z c.st ∧ Saved c z s ∧ Inferred p sp args s b z := by

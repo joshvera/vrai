@@ -20,6 +20,8 @@ structure EndpointRun (a : ScanCx) (key : String) (e : Expr)
   active : b.record = true
   slots : Index.KeepsSlots z (Index.occupied a.st)
   types : Index.PreservesTypes (Index.cells z) (Index.cells a.st)
+  resolutions : Pass.ResFrame z a.st
+  constants : Index.KeepsConstants b.consts a.st.consts
   input : Stable b a.st
   flags : Pass.modeBits a.st = Pass.modeBits b
   unit : b.cur = a.unit
@@ -28,24 +30,37 @@ structure EndpointRun (a : ScanCx) (key : String) (e : Expr)
   fresh : z.boundExprs.get? key = none
   owner : a.key = (if z.inMono || z.synthetic then z.within.getD "" else "")
   context : a.source.get = some {a.st with tySubst := z.tySubst, selfTy? := z.selfTy?}
+  published : Pass.Published z.ctors a.st.ctors
+  populated : Index.PopulatedRows a.st.units z.types a.st.types
+  patterns : Index.PatternSlots z a.st
+  calls : ∀ {rs}, BodyLimits.roots a.st = .ok rs → Pass.CallFrame z a.st
+
+/-- Folding an exclusive literal changes its payload, while the recording
+belongs to the expression checked before folding. -/
+theorem endpointWriter {g m u adj}
+    (hc : Check.checkModel g m true = .ok c.st)
+    (hit : c.st.boundExprs.get? key = some (e,u,adj)) :
+    ∃ original dec d b z v, PayloadOf original dec e adj ∧
+      EndpointRun (endpoint c key u) key original d b z v := by
+  obtain ⟨d,original,dec,s,v,z,post,name,out,valid,active,slots,types,resolutions,constants,calls,published,populated,patterns,input,flags,_,expr,rfl,
+    unit,_,_,stored,absent,_,scope⟩ := endpointSnapshot hc hit
+  let b := {s with body := Check.freshBody (.const false)}
+  have initial : Index.State (extent b) b := by
+    cases valid
+    constructor <;> first | assumption | exact Index.Good.fresh
+  refine ⟨original,dec,d,b,z,v,stored,initial,active,slots,types,resolutions,constants,input,flags,unit,rfl,expr,absent,?_,?_,published,populated,patterns,calls⟩
+  all_goals simp only [endpoint,Check.St.boundOwner,Check.St.boundContext,scope,Check.St.boundInfo]
+  all_goals rfl
 
 theorem endpointRun {g m u adj}
     (hc : Check.checkModel g m true = .ok c.st)
     (hit : c.st.boundExprs.get? key = some (e,u,adj))
     (computed : ∀ i sp, e ≠ .mk (.int i) sp) :
     ∃ d b z v, EndpointRun (endpoint c key u) key e d b z v := by
-  obtain ⟨d,original,dec,s,v,z,post,name,out,valid,active,slots,types,input,flags,_,expr,rfl,
-    unit,_,_,stored,absent,_,scope⟩ := endpointSnapshot hc hit
+  obtain ⟨_,_,d,b,z,v,stored,run⟩ := endpointWriter hc hit
   cases stored with
   | fold => exact False.elim (computed _ _ rfl)
-  | same =>
-    let b := {s with body := Check.freshBody (.const false)}
-    have initial : Index.State (extent b) b := by
-      cases valid
-      constructor <;> first | assumption | exact Index.Good.fresh
-    refine ⟨d,b,z,v,initial,active,slots,types,input,flags,unit,rfl,expr,absent,?_,?_⟩
-    all_goals simp only [endpoint,Check.St.boundOwner,Check.St.boundContext,scope,Check.St.boundInfo]
-    all_goals rfl
+  | same => exact ⟨d,b,z,v,run⟩
 
 /-- A failed endpoint visit excludes integer literals, including
 exclusive literals for which the checker stored the predecessor. -/
@@ -56,6 +71,25 @@ theorem ChildPath.endpointRun {g m u adj i n j leaf} {err : Problem}
     (gap : Frontier err j leaf) :
     ∃ d b z v, EndpointRun (endpoint c key u) key e d b z v :=
   BodyLayout.endpointRun hc stored (path.nonliteral gap)
+
+/-- For a failing visit, recover both callable and resolution tables
+from the first expression exit. The occurrence which triggered the
+lookup may itself be in a different specialization. -/
+theorem ChildPath.endpointCalls {g m u adj i n j leaf rs} {err : Problem}
+    (path : ChildPath i (.job (endpoint c key u) n (.value e)) j leaf)
+    (hc : Check.checkModel g m true = .ok c.st) (selected : BodyLimits.roots c.st = .ok rs)
+    (stored : c.st.boundExprs.get? key = some (e,u,adj))
+    (gap : Frontier err j leaf) :
+    ∃ d, ∃ b z : St, ∃ v, b.record = true ∧ b.cur = u ∧
+      (Check.exprAt d e (some .int)).run b = .ok (v,z) ∧
+      z.boundExprs.get? key = none ∧ Pass.ResFrame z c.st ∧ Pass.CallFrame z c.st ∧
+      (endpoint c key u).key = (if z.inMono || z.synthetic then z.within.getD "" else "") ∧
+      (endpoint c key u).source.get = some {c.st with tySubst := z.tySubst, selfTy? := z.selfTy?} := by
+  obtain ⟨d,s,v,z,_,expr,fresh,scope,active,home,res,calls⟩ :=
+    endpointCallSnapshot hc selected stored (path.nonliteral gap)
+  refine ⟨d,{s with body := Check.freshBody (.const false)},z,v,active,home,expr,fresh,res,calls,?_,?_⟩
+  all_goals simp only [endpoint,Check.St.boundOwner,Check.St.boundContext,scope,Check.St.boundInfo]
+  all_goals rfl
 
 namespace EndpointRun
 

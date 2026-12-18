@@ -1479,8 +1479,7 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
       unfold home
       simp only [same]
       rfl
-    obtain ⟨src,read,ok⟩ := assignment.finalTyped selected assigned caller
-      (c := own) state owner rfl
+    obtain ⟨src,read,ok⟩ := assignment.finalTyped selected assigned (c := own) state rfl
     refine definitionDest eq scan read layout ?_
     intro k length pass
     have site := expectedSite pass
@@ -1498,9 +1497,8 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
     by_cases member : MemberDefinition own value σ
     · exact member.term assignment selected state rfl ok read eq pass (target member.1)
     have record : BodyLayout.ValueRecording (home q key item) value := by
-      apply assignment.recording selected assigned caller
+      apply assignment.recording selected assigned
       · rw [eq]; exact state
-      · rw [eq]; exact owner
       · rfl
     rw [DefinitionWork] at work
     obtain ⟨terminal,next⟩ :=

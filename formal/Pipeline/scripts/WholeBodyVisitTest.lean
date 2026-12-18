@@ -763,9 +763,9 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
 #eval show IO Unit from do
   -- The entry, importer and declaring file must all be different.
   let entry : File := ⟨[.use ⟨⟨[],⟨"middle",4,10⟩,⟨4,10⟩⟩,none,.path,[],⟨0,11⟩⟩]⟩
-  let leaf : File := ⟨[.const ⟨⟨"K",2,3⟩,natName,none,⟨0,11⟩⟩]⟩
   let ref : Expr := .mk (.path ⟨[⟨"P",42,43⟩],⟨42,43⟩⟩) ⟨41,44⟩
-  let setup := fun (name : String) => do
+  let setupWith := fun (ty : TypeExpr) (name : String) => do
+    let leaf : File := ⟨[.const ⟨⟨"K",2,3⟩,ty,none,⟨0,11⟩⟩]⟩
     let binding := Given.const ⟨name,36,37⟩ ref ⟨30,45⟩
     let middle : File := ⟨[
       .const ⟨⟨"P",2,3⟩,natName,some (.mk (.int 7) ⟨14,15⟩),⟨0,16⟩⟩,
@@ -774,6 +774,25 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
       ⟨"middle.spock",some "middle",middle⟩,⟨"leaf.spock",some "leaf",leaf⟩]⟩
     let units ← Check.mkUnits entry g
     ConstantRows.headers.run (BodyEntry.recordingStart {emptyContext.st with units})
+  let interval := TypeExpr.mk (.range (.mk (.int 0) ⟨5,6⟩) (.mk (.int 9) ⟨9,10⟩) true) ⟨5,10⟩
+  let .ok (_,initial) := setupWith interval "K"
+    | throw <| IO.userError "missing imported constant with range type"
+  let caller := {initial with
+    within := some "G<Bool>::f", inMono := true, tySubst := [("T",.bool)], selfTy? := some .bool}
+  let .ok (.range lo hi,typed) :=
+      (Check.constTy "middle::leaf::K" ⟨60,75⟩).run caller
+    | throw <| IO.userError "lazy imported constant type did not resolve"
+  for (key,site) in [(lo,5),(hi,9)] do
+    let some (e,2,false) := typed.boundExprs.get? key
+      | throw <| IO.userError "endpoint not recorded in the leaf declaration unit"
+    let some ⟨_,"",[],none⟩ := typed.boundNames.get? key
+      | throw <| IO.userError "endpoint inherited the caller's specialization"
+    unless e.sp.lo == site && e.sp.hi == site+1 &&
+        (typed.tyAt.get? (2,site,site+1)).isSome &&
+        [0,1].all (fun u => (typed.tyAt.get? (u,site,site+1)).isNone) do
+      throw <| IO.userError "range endpoint recorded in the caller or assignment file"
+  IO.println "Checked lazy constant range endpoints in the declaring unit under a specialized caller"
+  let setup := setupWith natName
   let .ok (_,ready) := setup "K" | throw <| IO.userError "imported constant was not installed"
   let some row := ready.consts.get? "middle::leaf::K" | throw <| IO.userError "missing imported K"
   let .ok ([],done) := Check.defineConsts.run ready
@@ -3150,6 +3169,14 @@ private def replayInputs (bound : Check.St) (inner : Expr) (reads : List (String
           -- Keep spans fixed and reverse the rows. The first failing
           -- field follows visitation order, even at the larger offset.
           let both := {cx with st := erase (erase z 16) 7}
+          -- Keep the recorded declaration, but drop the spread and the
+          -- final supplied input. The reversed pair still supplies a and b.
+          let partialRows := ((rows false).take 2).reverse
+          let short := Expr.mk (.struct ⟨[⟨name,0,1⟩],⟨0,1⟩⟩ [] partialRows none) ⟨0,24⟩
+          let .error ⟨.limit .literalFields,0,"caller",⟨0,24⟩,"c"⟩ := visit 32 cx 64 (.value short)
+            | throw <| IO.userError s!"expected c as the first omitted {name} field"
+          let .error ⟨.missingRecord,0,"caller",⟨7,8⟩,_⟩ := visit 32 both 64 (.value short)
+            | throw <| IO.userError s!"omission masked an earlier {name} field failure"
           let rev := Expr.mk (.struct ⟨[⟨name,0,1⟩],⟨0,1⟩⟩ [] (rows false).reverse base) ⟨0,24⟩
           for (lit,first) in [(root,7),(rev,16)] do
             let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 both 64 (.value lit)
@@ -3211,6 +3238,7 @@ private def replayInputs (bound : Check.St) (inner : Expr) (reads : List (String
             | throw <| IO.userError "literal lookup ran before the root conflict"
   IO.println "Checked repeated explicit fields and direct and computed spreads in source order"
   IO.println "Checked repeated struct and variant shorthand, constructor identity and root conflicts"
+  IO.println "Checked omitted struct and variant fields after explicit and shorthand inputs"
   IO.println "Checked mixed literal fields and final spread recordings in checker order"
   IO.println "Checked ordinary, specialized and synthetic shorthand resolution and collisions"
 
@@ -3457,7 +3485,7 @@ end Bindings
     ``StatementSlot.ReplayRegion.split,
     ``StatementSlot.TwiceAt.endpoints,
     ``StatementSlot.TwiceAt.onPath,
-    ``PathVisit.Form.note,
+    ``PathVisit.Form.noteWith, ``PathVisit.Form.note,
     ``PathVisit.Note.selected,
     ``PathVisit.Issue.impossible,
     ``ValueRun.progressOwner,
@@ -3617,6 +3645,7 @@ end Bindings
     ``ConstantRows.Visit.location, ``ConstantRows.Visit.sourceRoom,
     ``ConstantRows.Visit.sourceRoomAt, ``ConstantRows.Assignment.roomAt, ``ConstantRows.separateAt,
     ``ConstantRows.Visit.resolutionApart, ``PathVisit.Form.resolutionCost, ``ConstantRows.Visit.pathApart,
+    ``ConstantRows.scheduleWithRows, ``ConstantRows.scheduledRows, ``ConstantRows.declarationItem,
     ``ConstantRows.scheduleWithOrigins, ``ConstantRows.scheduledSources, ``ConstantRows.origin,
     ``ConstantRows.schedule, ``ConstantRows.install, ``ConstantRows.declared,
     ``ConstantRows.scheduled, ``ConstantRows.definition, ``ConstantRows.assignment, ``ConstantRows.checked, ``ConstantRows.value,
@@ -3764,6 +3793,7 @@ end Bindings
     ``CompoundLookup.source,
     ``StatementSlot.Replayed.binderFailure,
     ``RootRecording.resolution,
+    ``Specialized.targetAfter, ``Specialized.targetEdge, ``ValueRecording.callForm,
     ``Specialized.resolvedTarget,
     ``Specialized.resolvedEdge,
     ``ValueRecording.resolvedName,
@@ -3863,6 +3893,7 @@ end Bindings
     ``FieldVisit.check, ``FieldVisit.receiver, ``FieldVisit.edgeOf,
     ``Requirements.methodChildren, ``Requirements.rangeLength, ``Requirements.Actual.value,
     ``MethodVisit.check, ``MethodVisit.receiver, ``MethodVisit.edgeOf, ``MethodVisit.lengthPath,
+    ``Arguments.FinishAt.here, ``Arguments.FinishAt.trans, ``Arguments.finishAt,
     ``Arguments.order, ``Arguments.Frame.refl, ``Arguments.Frame.trans, ``Arguments.frame,
     ``Arguments.Covers.before, ``Arguments.Covers.read, ``Arguments.Covers.after,
     ``Arguments.Covers.checked, ``Arguments.Covers.failure, ``Arguments.Covers.selfCall,
@@ -3892,7 +3923,8 @@ end Bindings
     ``RecordVisit.recorded, ``RecordVisit.edgeOf, ``RecordVisit.descend,
     ``PathVisit.inactiveOwner, ``RecordVisit.ShortRun.frame, ``RecordVisit.Visits.ownerEq,
     ``RecordVisit.Visits.shorthand, ``RecordVisit.committedShorthand, ``RecordVisit.noMissingShorthand,
-    ``RecordVisit.remaining,
+    ``RecordVisit.shorthandAfter, ``RecordVisit.ShortIssue.excludes,
+    ``RecordVisit.remainingWith, ``RecordVisit.remaining,
     ``ValueRun.typedBody, ``RecordVisit.tag, ``RecordVisit.Tag.payload, ``RecordVisit.payload,
     ``RecordVisit.fieldsRun, ``RecordVisit.declaration, ``RecordVisit.committedDeclaration,
     ``RecordVisit.declaredFields, ``RecordVisit.noDeclarationGap,
@@ -3965,7 +3997,7 @@ end Bindings
     ``PathVisit.Issue.kinds, ``PathVisit.Issue.rejects, ``PathVisit.failure, ``constantValueLimit,
     ``RecordVisit.ShortIssue.kinds, ``RecordVisit.ShortIssue.rejects, ``RecordVisit.shortFailure,
     ``RecordVisit.RowIssue.kinds, ``RecordVisit.RowIssue.rejects, ``RecordVisit.RowEdge.passes,
-    ``RecordVisit.rowFailure, ``RecordVisit.LookupIssue.rejects, ``RecordVisit.lookupFailure,
+    ``RecordVisit.rowFailure, ``RecordVisit.fieldCoverage, ``RecordVisit.LookupIssue.rejects, ``RecordVisit.lookupFailure,
     ``RecordVisit.valueRun, ``RecordVisit.Issue.kinds, ``RecordVisit.Issue.rejects,
     ``RecordVisit.Edge.state, ``RecordVisit.Edge.passes, ``RecordVisit.failure,
     ``spreadLimit,
@@ -3975,6 +4007,8 @@ end Bindings
     ``Requirements.invokeRun, ``Requirements.invokeAccounts, ``Requirements.fieldClash,
     ``Requirements.invokeArity, ``Requirements.localCallArity, ``Requirements.fieldArity,
     ``Requirements.getterParams, ``extraGetterParameter,
+    ``Requirements.invokeReturn, ``inlineReturnRecorded,
+    ``Requirements.Accounts.afterPure, ``Requirements.ReturnFailure.map,
     ``Requirements.callsRun, ``Requirements.callsAccounts,
     ``Requirements.slotAccounts, ``Requirements.sizeAccounts, ``Requirements.testAccounts,
     ``Requirements.domainsRun, ``Requirements.domainsAccounts,

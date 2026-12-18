@@ -120,7 +120,7 @@ private theorem allocate {α : Type} {lock r} {key : String} {tys : List Check.T
   apply pre.trans
   refine Progress.weaken ⟨⟨h.input,h.cur,h.flags,h.names,h.order,h.outside,?_⟩,h.clear,h.ledger,h.located,(fun _ =>
     ⟨keep.units,keep.names,keep.generic,keep.globals,?_,?_,?_,keep.cache⟩),h.bounds,h.resolutions,h.plan,h.clashes,⟨h.getters.keep,h.getters.valid⟩,
-    h.patterns.scope (.same rfl rfl rfl) (.same rfl rfl rfl)⟩
+    h.patterns.scope (.same rfl rfl rfl) (.same rfl rfl rfl),h.writers⟩
   · intro nd
     refine (Growth.unchanged (s := s) (t := _) ?_ ?_ ?_).trans ((h.growth nd).trans
       (Growth.unchanged rfl rfl rfl)) <;> rfl

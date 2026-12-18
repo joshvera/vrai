@@ -34,11 +34,10 @@ structure AssignmentSite (unit : Nat) (b z : St) (e x : SExpr)
 /-- Follow a saved or absent slot out of the assignment and through
 the remaining declaration and callable visits. -/
 theorem AssignmentSite.finalRead {g model} {h : History g model st} {phase : Phases h}
-    {rs : BodyLimits.RequestRoots st} {i block key item x ty fact}
+    {rs : BodyLimits.RequestRoots st} {key item x ty fact}
     (assignment : ConstantRows.Visit st phase.declared key item e)
     (selected : BodyLimits.roots st = .ok rs) (assigned : item.value = some e)
-    (caller : At h i block) (state : c.st = st) (owner : c.key = block.key)
-    (unit : c.unit = item.valueUnit)
+    (state : c.st = st) (unit : c.unit = item.valueUnit)
     (site : AssignmentSite c.unit (entering assignment.before item) assignment.after e x ty fact) :
     fact ∧ c.tyAtRec c.unit x.sp = ty := by
   rw [unit] at site ⊢
@@ -52,7 +51,7 @@ theorem AssignmentSite.finalRead {g model} {h : History g model st} {phase : Pha
   obtain ⟨last,proof⟩ := site.protect (n := checkDepth) init
     (flag.record.symm.trans assignment.active) (assignment.sourceRoom inj assigned x.sp).1
   refine ⟨proof,?_⟩
-  rw [assignment.finalLookup selected assigned caller state owner site.cost]
+  rw [assignment.finalLookup selected assigned state site.cost]
   apply assignment.throughJobs selected assigned (site.cost checkDepth)
   apply assignment.otherValues inj assigned (site.cost checkDepth) assignment.suffixChecks
     (Pass.intervals phase).total.constants (assignment.once selected).2
@@ -83,7 +82,7 @@ theorem definitionSites {g model} {h : History g model st} {phase : Phases h}
     (unit : c.unit = item.valueUnit) :
     DefinitionSites c (BodyLayout.ConstantRows.entering assignment.before item) assignment.after e := by
   intro x ty fact child
-  obtain ⟨proof,read⟩ := child.finalRead assignment selected assigned caller state owner unit
+  obtain ⟨proof,read⟩ := child.finalRead assignment selected assigned state unit
   have checked : BodyRecords.ConversionSources c.st := by rw [state]; exact BodyRecords.checkedSources h
   refine ⟨proof,read,fun empty => checked.typed.absent (read.trans empty),?_⟩
   intro σ site numeric dst want

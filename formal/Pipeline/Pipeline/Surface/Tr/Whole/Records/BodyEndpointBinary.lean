@@ -11,13 +11,13 @@ open BodyHistory.Index (extent)
 open BodyLimits (ScanCx)
 open StatementSlot (Pieces)
 
-variable {b a z : St} {l r x : Expr} {op : BinaryOp} {s : Span} {d : Nat}
+variable {cut : Check.St} {b a z : St} {l r x : Expr} {op : BinaryOp} {s : Span} {d : Nat}
   {v p : V} {w : Option Check.Ty} {c : ScanCx}
 
 namespace EndpointRegion
 
-theorem afterContext {test} (reg : EndpointRegion c b z)
-    (probe : (Check.needsContext x).run b = .ok (test,a)) : EndpointRegion c a z := by
+theorem afterContext {test} (reg : EndpointRegion c cut b z)
+    (probe : (Check.needsContext x).run b = .ok (test,a)) : EndpointRegion c cut a z := by
   have frame := Arguments.frame (Pass.Safe.needsContext x) (fun {_} => Slots.Safe.needsContext x) probe
   exact reg.after frame.progress (PathVisit.inactiveOwner fun {_} _ h => frame.safe h)
     ((Index.Safe.needsContext x (Index.Extent.refl _) reg.valid probe).2.1)
@@ -50,8 +50,8 @@ theorem intrinsicRight {out} (good : Index.Good (extent b) v)
     | succ =>
       exact ⟨_,_,⟨_,.inr inner⟩,Index.Good.some (Index.Good.siblingTy (Index.Good.val good))⟩
 
-theorem inferredPair (reg : EndpointRegion c b z) (order : Pieces.Order l r b z) :
-    EndpointValue c l ∧ EndpointValue c r := by
+theorem inferredPair (reg : EndpointRegion c cut b z) (order : Pieces.Order l r b z) :
+    EndpointValue c cut l ∧ EndpointValue c cut r := by
   induction order with
   | context probe _ ih => exact ih (reg.afterContext probe)
   | checked _ post ih =>
@@ -70,19 +70,20 @@ theorem inferredPair (reg : EndpointRegion c b z) (order : Pieces.Order l r b z)
     obtain ⟨_,first⟩ := ValueRun.full lhs
     exact reg.siblings first right Index.Good.none dest
 
-theorem beforeBinary {q : V} (reg : EndpointRegion c b z)
+theorem beforeBinary {q : V} (reg : EndpointRegion c cut b z)
     (valid : Index.State (extent a) a) (left : Index.Good (extent a) v)
     (right : Index.Good (extent a) p)
     (post : (Check.binaryValuesAt d op v p s).run a = .ok (q,z)) :
-    EndpointRegion c b a :=
+    EndpointRegion c cut b a :=
   reg.before (Index.Extent.trail (((Index.step d).binaryValuesAt _ _ _ _ left right
     (Index.Extent.refl _) valid post).1))
+    (((Pass.step d).binaryValuesAt _ _ _ _).progress post).during
 
 /-- A collection expectation can flow to both operands. Otherwise the
 context probes select an inference order independently of scan order. -/
-theorem defaultPair (reg : EndpointRegion c b z) (good : Index.Good (extent b) w)
+theorem defaultPair (reg : EndpointRegion c cut b z) (good : Index.Good (extent b) w)
     (run : (Check.defaultBinaryAt d op l r w s).run b = .ok (v,z)) :
-    EndpointValue c l ∧ EndpointValue c r := by
+    EndpointValue c cut l ∧ EndpointValue c cut r := by
   cases d with
   | zero => rw [Check.defaultBinaryAt] at run; contradiction
   | succ i =>
@@ -105,8 +106,8 @@ theorem defaultPair (reg : EndpointRegion c b z) (good : Index.Good (extent b) w
 
 end EndpointRegion
 
-theorem EndpointValue.direct (seen : EndpointValue c (.mk (.binary op l r) s))
-    (kind : Operand.Direct op l) : EndpointValue c l ∧ EndpointValue c r := by
+theorem EndpointValue.direct (seen : EndpointValue c cut (.mk (.binary op l r) s))
+    (kind : Operand.Direct op l) : EndpointValue c cut l ∧ EndpointValue c cut r := by
   obtain ⟨_,_,_,_,_,body,good,reg⟩ := seen.body
   obtain ⟨_,run⟩ := kind.defaultRun body
   exact reg.defaultPair good run

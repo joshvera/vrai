@@ -12,23 +12,23 @@ open BodyHistory.Index (extent)
 open BodyLimits (ScanCx)
 open StatementSlot (Position Spine)
 
-variable {op : BinaryOp} {l r x y e : Expr} {s t : Span} {b a z : St}
+variable {cut : Check.St} {op : BinaryOp} {l r x y e : Expr} {s t : Span} {b a z : St}
   {d i n j k : Nat} {v : V} {w : Option Check.Ty} {c : ScanCx} {flat : Prop}
 
 namespace EndpointRegion
 
-theorem lastOperand (reg : EndpointRegion c b z) (pre : Pass.Progress true b a)
+theorem lastOperand (reg : EndpointRegion c cut b z) (pre : Pass.Progress true b a)
     (owner : PathVisit.owner a = PathVisit.owner b) (mid : Index.State (extent a) a)
     (run : ValueRun d a r w z) (dest : Index.Good (extent a) w) :
-    EndpointValue c r ∧ EndpointRegion c b a :=
+    EndpointValue c cut r ∧ EndpointRegion c cut b a :=
   ⟨⟨_,_,_,_,run,dest,reg.after pre owner mid⟩,
-    reg.before (Index.Extent.trail (run.growth mid dest).1)⟩
+    reg.before (Index.Extent.trail (run.growth mid dest).1) run.progressOwner.1.during⟩
 
 /-- The implication case keeps both visits even if its left operand
 is itself an implication. For a flattened prefix recurse to its leaves. -/
-theorem spine (reg : EndpointRegion c b z) (tree : Spine flat op d k b e z)
+theorem spine (reg : EndpointRegion c cut b z) (tree : Spine flat op d k b e z)
     (branch : k ≠ d) (eq : e = .mk (.binary op l r) s)
-    (pos : Position flat op l r x) : EndpointValue c x := by
+    (pos : Position flat op l r x) : EndpointValue c cut x := by
   induction tree generalizing l r s with
   | atom => contradiction
   | @step k left right sp b a z w v join prev run good ih =>
@@ -58,10 +58,10 @@ theorem spine (reg : EndpointRegion c b z) (tree : Spine flat op d k b e z)
 
 /-- A typed fold has an explicit binary result check after its last
 operand. Preserve the earlier interval across both operations. -/
-theorem peel (reg : EndpointRegion c b z) (good : Index.Good (extent b) w)
+theorem peel (reg : EndpointRegion c cut b z) (good : Index.Good (extent b) w)
     (run : (Check.typedChainAt (d+1) op (.mk (.binary op x y) t) r w s).run b = .ok (v,z)) :
-    EndpointValue c r ∧ ∃ a acc, (Check.typedChainAt (d+1) op x y w t).run b = .ok (acc,a) ∧
-      EndpointRegion c b a := by
+    EndpointValue c cut r ∧ ∃ a acc, (Check.typedChainAt (d+1) op x y w t).run b = .ok (acc,a) ∧
+      EndpointRegion c cut b a := by
   obtain ⟨a,acc,u,pair,lhs,rhs,post⟩ := Chain.peel run
   obtain ⟨_,mid,base⟩ := (Index.step (d+1)).typedChainAt _ _ _ _ _ good
     (Index.Extent.refl _) reg.valid lhs
@@ -85,9 +85,9 @@ theorem peel (reg : EndpointRegion c b z) (good : Index.Good (extent b) w)
   obtain ⟨hit,prior⟩ := finish.lastOperand pre owner mid last dest
   exact ⟨hit,_,_,lhs,prior⟩
 
-theorem typedChain (reg : EndpointRegion c b z) (good : Index.Good (extent b) w)
+theorem typedChain (reg : EndpointRegion c cut b z) (good : Index.Good (extent b) w)
     (kind : Chain.Typed op) (pos : Position True op l r e)
-    (run : (Check.typedChainAt (d+1) op l r w s).run b = .ok (v,z)) : EndpointValue c e := by
+    (run : (Check.typedChainAt (d+1) op l r w s).run b = .ok (v,z)) : EndpointValue c cut e := by
   induction pos generalizing s v z with
   | first atomic =>
     rw [Chain.first kind (atomic trivial)] at run
@@ -104,11 +104,11 @@ theorem typedChain (reg : EndpointRegion c b z) (good : Index.Good (extent b) w)
 
 end EndpointRegion
 
-theorem EndpointValue.binary {leaf err} (seen : EndpointValue c (.mk (.binary op l r) s))
+theorem EndpointValue.binary {leaf err} (seen : EndpointValue c cut (.mk (.binary op l r) s))
     (other : op ≠ .in_)
     (path : ChildPath i (.job c n (.value (.mk (.binary op l r) s))) j leaf)
     (gap : Frontier err j leaf) :
-    ∃ k f x, k < i ∧ EndpointValue c x ∧ ChildPath k (.job c f (.value x)) j leaf := by
+    ∃ k f x, k < i ∧ EndpointValue c cut x ∧ ChildPath k (.job c f (.value x)) j leaf := by
   cases ValueRecording.Paired.binary (l := l) (r := r) other with
   | logic logic =>
     obtain ⟨_,_,_,lt,pos,tail⟩ := Position.descend (op ≠ .implies) other path gap
@@ -136,8 +136,8 @@ theorem EndpointValue.binary {leaf err} (seen : EndpointValue c (.mk (.binary op
 
 /-- Membership can keep the intrinsic probe of the left operand,
 recheck it with an expectation, or check the domain first. -/
-theorem EndpointRegion.member (reg : EndpointRegion c b z)
-    (order : StatementSlot.MemberOrder l r b z) : EndpointValue c l ∧ EndpointValue c r := by
+theorem EndpointRegion.member (reg : EndpointRegion c cut b z)
+    (order : StatementSlot.MemberOrder l r b z) : EndpointValue c cut l ∧ EndpointValue c cut r := by
   induction order with
   | context check _ ih => exact ih (reg.afterContext check)
   | forward lhs rhs first last => exact reg.pair lhs rhs first last
@@ -149,17 +149,17 @@ theorem EndpointRegion.member (reg : EndpointRegion c b z)
       obtain ⟨_,second⟩ := ValueRun.full rhs
       exact reg.siblings ⟨_,.inr lhs⟩ second first last
 
-theorem EndpointValue.membership (seen : EndpointValue c (.mk (.binary .in_ l r) s)) :
-    EndpointValue c l ∧ EndpointValue c r := by
+theorem EndpointValue.membership (seen : EndpointValue c cut (.mk (.binary .in_ l r) s)) :
+    EndpointValue c cut l ∧ EndpointValue c cut r := by
   obtain ⟨_,_,_,_,_,body,_,reg⟩ := seen.body
   exact reg.member (StatementSlot.MemberOrder.checked reg.valid body)
 
 /-- Follow the scanner through any binary operator, including the
 optimized range and bitvector-set paths that skip the domain root. -/
-theorem EndpointValue.operator {leaf err} (seen : EndpointValue c (.mk (.binary op l r) s))
+theorem EndpointValue.operator {leaf err} (seen : EndpointValue c cut (.mk (.binary op l r) s))
     (path : ChildPath i (.job c n (.value (.mk (.binary op l r) s))) j leaf)
     (gap : Frontier err j leaf) :
-    ∃ k f x, k < i ∧ EndpointValue c x ∧ ChildPath k (.job c f (.value x)) j leaf := by
+    ∃ k f x, k < i ∧ EndpointValue c cut x ∧ ChildPath k (.job c f (.value x)) j leaf := by
   by_cases member : op = .in_
   · subst op
     obtain ⟨lhs,rhs⟩ := seen.membership

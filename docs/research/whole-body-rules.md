@@ -107,7 +107,7 @@ step dispatch below.
 | `.map`, `.index` | Value by separate key and value inference or expected map. Empty pairs require both types. Index Map(K,V) with K to get V, Seq(T) with Int to get T. |
 | `.setOf`, `.seqOf` | Value after ordered binders, optional Bool filter and projection. `EmptySetOf` only for the set case. For sequences use literal traversal or required closed enumeration, subject to `SequenceBinder`, `SequenceDomain` and `OpenEnumeration`. Empty sequence binder list emits the filtered singleton or empty sequence. |
 | `.mapOf`, `mapOfAt` | Value with single binder as key, or comprehension over the tuple of binder names in order. Apply `MapKey` before invoking the set comprehension rule. |
-| `.struct`, `structExprAt` | `OptionStruct` for recorded Option, including `None {}`. Value by declared row for Self, named, inferred or specialized struct with optional base, or named variant payload. Explicit slots use destination conversion. Shorthand splits local, constructor, `ConstantShorthand`, `AtomShorthand` and `NestedNatShorthand`. |
+| `.struct`, `structExprAt` | `OptionStruct` for recorded Option, including `None {}`. Value by declared row for Self, named, inferred or specialized struct with optional base, or named variant payload. Explicit slots use destination conversion. After supplied inputs pass, a literal without a base incurs `LiteralFields` for the first omitted declaration. Explicit and shorthand names both count. Shorthand splits local, constructor, `ConstantShorthand`, `AtomShorthand` and `NestedNatShorthand`. |
 | `.field`, `derivedField` | Value by stored projection or call of the checked derived function with the base as receiver and no explicit arguments. An ordinary getter with extra parameters incurs `CallArity` at the field name. |
 | `.call`, `callExprAt`, `callArgsAt`, `positional` | Call a named or specialized function, inject the resolved constructor with ordered payload, or use the call table. Reject computed callees, named arguments, wrong arity, formulas and actions as values. Check `CallArity` before pairing ordinary pure arguments. |
 | `.method`, `methodExprAt` | Call the resolved receiver declaration, use the method table or call the selected pure implementation. Check `ReceiverForm` and `ForeignMethod`, then `CallArity` for ordinary pure calls or `RecursiveSignature` and `NatRecursion` on recursive pure calls. A method name alone never selects an intrinsic. |
@@ -197,6 +197,14 @@ The checker registers a derived field by result type alone. Successful
 scanning, receiver agreement and `Declaration.arity` together imply that
 a getter has no explicit parameters. Recursive calls retain
 `RecursiveSignature` for mismatches.
+
+After an ordinary pure body succeeds, check its return in the callee's
+home unit under the callee key. A recorded destination has already been
+checked at the tail. For an unmarked result with nested Nat, require
+the recorded tail type and compare it to the declared result at depth
+64. An exhausted comparison gives `NatDepth` at the callee tail, including
+for derived getters. A missing source remains a recording error.
+`inlineReturnRecorded` rules that error out for selected checked calls.
 
 An active pure function without an installed signature needs a second
 body traversal. At `inlineFn` budget `n`, recheck the receiver at `n-1`

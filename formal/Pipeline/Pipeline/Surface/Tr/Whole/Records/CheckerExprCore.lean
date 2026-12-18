@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyLayoutBounds
 import Pipeline.Surface.Tr.Whole.Records.CheckerAliases
 /-! Strong induction on checker depth. Each step uses the same smaller
 depth for all mutually recursive calls. Stamping a method consumes
@@ -56,45 +57,45 @@ structure Step (n : Nat) : Prop where
   pureMethodAt : ∀ a b, Safe (Check.pureMethodAt n a b)
   selfCallAt : ∀ a b c d e, Safe (Check.selfCallAt n a b c d e)
 
-theorem boundWrite {b s y k z p name}
-    (hit : (liftM (Check.recordBound s p name) : M _).run s = .ok ((k,z),y)) :
+theorem boundWrite {b : Bool} {s k z p name n e dec start v}
+    (run : (Check.boundConstAt (n+1) e dec).run start = .ok (k,z))
+    (checked : (Check.withBody (Check.freshBody (.const false))
+      (Check.exprAt n e (some .int))).run start = .ok (v,s))
+    (payload : Check.boundPayload e s.cur dec = p)
+    (write : Check.recordBound s p name = .ok (k,z)) :
     Progress b s z := by
-  cases h : Check.recordBound s p name with
-  | error d => rw [h] at hit; contradiction
-  | ok val =>
-    obtain ⟨key,t⟩ := val
-    rw [h] at hit
-    cases hit
-    unfold Check.recordBound at h
-    dsimp only at h
-    split at h
-    · contradiction
-    split at h
-    · split at h <;> first | contradiction | (cases h; exact .refl _)
-    · rename_i absent
-      cases h
-      refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,
-        .same rfl rfl,id,(fun _ => .same rfl rfl rfl rfl rfl rfl rfl),?_,.same rfl rfl rfl,rfl,.same rfl,.same rfl rfl,.same rfl rfl rfl⟩
-      intro j v old
+  have h := write
+  unfold Check.recordBound at h
+  dsimp only at h
+  split at h
+  · contradiction
+  split at h
+  · split at h <;> first | contradiction | (cases h; exact .refl _)
+  · rename_i absent
+    cases h
+    refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,
+      .same rfl rfl,id,(fun _ => .same rfl rfl rfl rfl rfl rfl rfl),?_,.same rfl rfl rfl,
+      rfl,.same rfl,.same rfl rfl,.same rfl rfl rfl,?_⟩
+    · intro j v old
       have ne : (Check.boundId s p).key ≠ j := by rintro rfl; rw [absent] at old; contradiction
       simp only [Std.HashMap.get?_insert,beq_iff_eq,ite_eq_right ne,old,and_self]
+    intro _ j row miss hit
+    simp only [Std.HashMap.get?_insert,beq_iff_eq,miss] at hit
+    split at hit
+    · rename_i same
+      subst j
+      cases hit
+      exact ⟨n,e,dec,start,v,s,name,_,run,checked,absent,payload,write,
+        by simp,rfl,List.suffix_refl _,.same rfl rfl rfl,fun {_ _} h => h⟩
+    contradiction
 
 theorem advance_boundConstAt {n} (ih : Step n) e dec :
     Safe (Check.boundConstAt (n+1) e dec) := by
-  rw [Check.boundConstAt.eq_def]
-  dsimp only
-  intro b r
-  apply seq (Safe.withBody (ih.exprAt _ _ _ _))
-  intro v
-  split <;> apply seq
-  all_goals try checker_effect
-  all_goals
-    intro name s pre key t ok
-    rw [StateT.run_bind,StateT.run_get,pure_bind] at ok
-    dsimp only at ok
-    obtain ⟨⟨k,z⟩,y,hit,rest⟩ := bindRun ok
-    cases rest
-    exact pre.trans (boundWrite hit)
+  intro b r s pre key t run
+  obtain ⟨v,post,name,checked,write⟩ := BodyLayout.endpointWrite run
+  have check : Safe (Check.withBody (Check.freshBody (.const false))
+      (Check.exprAt n e (some .int))) := fun _ _ => Safe.withBody (ih.exprAt _ _ _ _)
+  exact (check b r pre checked).trans (boundWrite run checked rfl write)
 
 /-- Result allocation appends one nominal type. Its origin occupies the
 new index, so every previously installed constructor row survives. -/
@@ -110,7 +111,7 @@ theorem Safe.resultTy a b : Safe (Check.resultTy a b) := by
   cases run
   apply kept.trans
   refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,.same rfl rfl,
-    fun h => h,(fun _ => ⟨rfl,rfl,rfl,rfl,?_,?_,?_,fun _ _ h => h⟩),.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl,.same rfl rfl,.same rfl rfl rfl⟩
+    fun h => h,(fun _ => ⟨rfl,rfl,rfl,rfl,?_,?_,?_,fun _ _ h => h⟩),.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl,.same rfl rfl,.same rfl rfl rfl,fun _ => .same rfl⟩
   · simp
   · intro i lt
     exact (Array.getElem?_push_lt lt).trans (Array.getElem?_eq_getElem lt).symm

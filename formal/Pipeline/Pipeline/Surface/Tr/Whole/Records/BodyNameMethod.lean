@@ -24,7 +24,7 @@ namespace MethodName
 
 private theorem viaSelf {r : V} {key : String}
     (run : (Check.selfCallAt d r f key args s).run b = .ok (some v,z))
-    (later : Pass.During z c.st) (selected : roots c.st = .ok rs) :
+    (later : Pass.CallFrame z c.st) (selected : roots c.st = .ok rs) :
     DispatchWrite c f.span z := by
   cases d with
   | zero => rw [Check.selfCallAt] at run; contradiction
@@ -44,11 +44,11 @@ private theorem viaSelf {r : V} {key : String}
     have after := ((Pass.step d).callArgsAt _ _ _ _).progress (b := true) params
     have refs := (Pass.Safe.addRef _).progress (b := true) add
     have wrote := (Pass.Safe.noteRes _ _).progress (b := true) note
-    exact ⟨_,_,note,.fn lookup (after.during.trans
-      (refs.during.trans (wrote.during.trans later))) selected⟩
+    exact ⟨_,_,note,.functionAt lookup (after.toEffect.calls.trans
+      (refs.toEffect.calls.trans (wrote.toEffect.calls.trans later))) selected⟩
 
 private def Outcome (c : ScanCx) (f : Ident) (args : List Arg) (p : Check.M V) : Prop :=
-  ∀ ⦃b v z⦄, p.run b = .ok (v,z) → Pass.During z c.st →
+  ∀ ⦃b v z⦄, p.run b = .ok (v,z) → Pass.CallFrame z c.st →
     DispatchWrite c f.span z ∨ ∀ {k : FocusAt true}, Good k args → State k b → State k z
 
 private theorem safe {p : Check.M V} (h : ∀ {ρ} {k : FocusAt ρ}, Good k args → Slots.Safe k p) :
@@ -125,9 +125,9 @@ local elab "method_name_step" : tactic => withMainContext do
 
 set_option maxHeartbeats 2400000 in
 set_option maxRecDepth 4096 in
-private theorem classify
+theorem classify
     (run : (Check.methodExprAt (d+1) x f args s).run b = .ok (v,z))
-    (later : Pass.During z c.st) (selected : roots c.st = .ok rs) :
+    (later : Pass.CallFrame z c.st) (selected : roots c.st = .ok rs) :
     DispatchWrite c f.span z ∨ ∀ {k : FocusAt true}, Good k x → Good k args → State k b → State k z := by
   rw [Check.methodExprAt.eq_def] at run
   dsimp only at run
@@ -155,8 +155,8 @@ private theorem classify
           have after := ((Pass.step d).callArgsAt _ _ _ _).progress (b := true) params
           have refs := (Pass.Safe.addRef _).progress (b := true) add
           have wrote := (Pass.Safe.noteRes _ _).progress (b := true) note
-          exact .inl ⟨_,_,note,.fn lookup (after.during.trans
-            (refs.during.trans (wrote.during.trans later))) selected⟩
+          exact .inl ⟨_,_,note,.functionAt lookup (after.toEffect.calls.trans
+            (refs.toEffect.calls.trans (wrote.toEffect.calls.trans later))) selected⟩
         rw [ite_eq_right head] at found
         obtain ⟨_,_,_,bad⟩ := bindRun found
         obtain ⟨_,_,bad,_⟩ := bindRun bad; contradiction
@@ -204,7 +204,7 @@ private theorem nameCost (t : Span) : ByRole.Cost t (add .resolution t) 1 .resol
     (ByRole.pin t .resolution :: a).count (ByRole.pin t .resolution)
   simp
 
-private theorem methodVacant (run : ValueRun d b (.mk (.method x f args) s) w z)
+theorem methodVacant (run : ValueRun d b (.mk (.method x f args) s) w z)
     (body : (Check.exprBodyAt d (.mk (.method x f args) s) w).run b = .ok (v,a))
     (safe : ∀ {k : FocusAt true}, Good k x → Good k args → State k b → State k a) :
     Vacant (.mk (.method x f args) s) f.span b z := by
@@ -254,7 +254,7 @@ theorem Framed.noMethod {n err}
     cases d with
     | zero => rw [Check.methodExprAt] at check; contradiction
     | succ d =>
-      rcases MethodName.classify check (after.trans later) selected with write | safe
+      rcases MethodName.classify check (after.trans later).calls selected with write | safe
       · obtain ⟨_,read,target⟩ := run.dispatch body home later (save site) clean write
         exact target.excludes read hc selected gap
       have empty := frame (methodVacant run body safe)
@@ -262,7 +262,7 @@ theorem Framed.noMethod {n err}
         rw [empty] at read <;> contradiction
 
 
-private theorem fieldVacant (run : ValueRun d b (.mk (.field x f) s) w z)
+theorem fieldVacant (run : ValueRun d b (.mk (.field x f) s) w z)
     (body : (Check.exprBodyAt d (.mk (.field x f) s) w).run b = .ok (v,a))
     (safe : ∀ {k : FocusAt true}, Good k x → State k b → State k a) :
     Vacant (.mk (.field x f) s) f.span b z := by
@@ -283,20 +283,11 @@ private theorem fieldVacant (run : ValueRun d b (.mk (.field x f) s) w z)
       intro _; rw [eq]; exact (rest.split ByRole.growsVisit (nameCost _)).1.none ByRole.growsVisit
     exact finishName run body (safe left.expr state)
 
-/-- Stored fields write no name. A missing signature at a field access
-therefore requires a specific derived getter read after the receiver. -/
-theorem Framed.fieldGetter {n err}
-    (seen : Framed c (.mk (.field x f) s))
-    (hc : Check.checkModel g model true = .ok c.st) (selected : roots c.st = .ok rs)
-    (lookup : CompoundLookup c n (.field x f) s err) :
-    ∃ u owner key t, Pass.During u c.st ∧ (owner,f.text,key,t) ∈ u.derived ∧
-      ¬ ∃ ps, c.st.callables.get? key = some (.fn ps t) := by
-  obtain ⟨loc,_,issue⟩ := lookup.missing
-  have gap := Requirements.fieldGap issue
-  have clean := (Requirements.fieldReady issue).1
-  obtain ⟨d,b,w,z,run,_,_,home,later,save,frame⟩ := seen.visit
-  have site := run.choose_spec.elim (fun h => InsideValue.here h) (fun h => InsideValue.intrinsic h)
-  obtain ⟨v,a,body,after⟩ := run.body
+theorem fieldName (run : ValueRun d b (.mk (.field x f) s) w z)
+    (body : (Check.exprBodyAt d (.mk (.field x f) s) w).run b = .ok (v,a)) :
+    Vacant (.mk (.field x f) s) f.span b z ∨
+      ∃ u owner key t, (owner,f.text,key,t) ∈ u.derived ∧
+        (Check.noteRes f.span (.fn key)).run u = .ok ((),a) := by
   have check := body
   cases d with
   | zero => rw [Check.exprBodyAt] at check; contradiction
@@ -311,22 +302,39 @@ theorem Framed.fieldGetter {n err}
     · obtain ⟨_,_,read,done⟩ := bindRun rest
       cases read
       cases done
-      have empty := frame (fieldVacant run body (fun good state =>
+      exact .inl (fieldVacant run body (fun good state =>
         (Slots.Safe.structFields _ ((Slots.step d).exprAt _ _ good state recv).1 fields).1))
-      rcases gap.unresolved hc selected with ⟨_,read,_⟩ | ⟨_,_,read,_⟩ <;>
-        rw [empty] at read <;> contradiction
     obtain ⟨_,_,get,more⟩ := bindRun rest
     split at more
     case h_2 => obtain ⟨_,_,_,bad⟩ := bindRun more; contradiction
     obtain ⟨_,_,note,done⟩ := bindRun more
     cases done
-    have keep := ((Pass.Safe.noteRes _ _).progress (b := true) note).during.trans (after.trans later)
-    refine ⟨_,_,_,_,keep,Pass.derivedFieldRow get,?_⟩
-    rintro ⟨ps,read⟩
-    obtain ⟨_,recorded,target⟩ := run.dispatch body home later (save site) clean
-      ⟨_,_,note,.function read⟩
-    exact target.excludes recorded hc selected gap
+    exact .inr ⟨_,_,_,_,Pass.derivedFieldRow get,note⟩
 
+/-- Stored fields write no name. A missing signature at a field access
+therefore requires a specific derived getter read after the receiver. -/
+theorem Framed.fieldGetter {n err}
+    (seen : Framed c (.mk (.field x f) s))
+    (hc : Check.checkModel g model true = .ok c.st) (selected : roots c.st = .ok rs)
+    (lookup : CompoundLookup c n (.field x f) s err) :
+    ∃ u owner key t, Pass.During u c.st ∧ (owner,f.text,key,t) ∈ u.derived ∧
+      ¬ ∃ ps, c.st.callables.get? key = some (.fn ps t) := by
+  obtain ⟨loc,_,issue⟩ := lookup.missing
+  have gap := Requirements.fieldGap issue
+  have clean := (Requirements.fieldReady issue).1
+  obtain ⟨d,b,w,z,run,_,_,home,later,save,frame⟩ := seen.visit
+  have site := run.choose_spec.elim (fun h => InsideValue.here h) (fun h => InsideValue.intrinsic h)
+  obtain ⟨v,a,body,after⟩ := run.body
+  rcases fieldName run body with vacant | ⟨_,_,_,_,row,note⟩
+  · have empty := frame vacant
+    rcases gap.unresolved hc selected with ⟨_,read,_⟩ | ⟨_,_,read,_⟩ <;>
+      rw [empty] at read <;> contradiction
+  have keep := ((Pass.Safe.noteRes _ _).progress (b := true) note).during.trans (after.trans later)
+  refine ⟨_,_,_,_,keep,row,?_⟩
+  rintro ⟨ps,read⟩
+  obtain ⟨_,recorded,target⟩ := run.dispatch body home later (save site) clean
+    ⟨_,_,note,.function read⟩
+  exact target.excludes recorded hc selected gap
 theorem Framed.noField {n err}
     (seen : Framed c (.mk (.field x f) s))
     (hc : Check.checkModel g model true = .ok c.st) (selected : roots c.st = .ok rs)

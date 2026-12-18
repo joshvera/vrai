@@ -52,7 +52,12 @@ structure Step (n : Nat) : Prop where
   instGenericAt : ∀ {k} a b c, Safe k (Check.instGenericAt n a b c)
   instTysAt : ∀ {k} a b c, Good k b → Safe k (Check.instTysAt n a b c)
   matchPatAt : ∀ {k} a b c d e, Good k d → Good k e → Safe k (Check.matchPatAt n a b c d e)
-  declareMonoAt : ∀ {k} a b c, Good k b → Safe k (Check.declareMonoAt n a b c)
+  declareMonoAt : ∀ {s t : St} {key owner f}, State (extent s) s → Good (extent s) owner →
+    s.callables.get? key = none → (Check.declareMonoAt n key owner f).run s = .ok ((),t) →
+    extent s ≤ extent t ∧ State (extent t) t ∧
+      ∃ a : St, State (extent a) a ∧ Pass.Progress true s a ∧
+        t.callableOrder = key :: a.callableOrder ∧ a.boundExprs = t.boundExprs ∧
+        a.boundNames = t.boundNames ∧ TypeTrail a t ∧ Pass.CallFrame a t
   stampImplAt : ∀ {k} a b c d, Good k c → Good k d → Safe k (Check.stampImplAt n a b c d)
   ensureMonoAt : ∀ {k} a, Good k (Check.Ty.def_ a) → Safe k (Check.ensureMonoAt n a)
   pureMethodAt : ∀ {k} a b, Good k a → Safe k (Check.pureMethodAt n a b)
@@ -99,7 +104,7 @@ theorem advance_typeNamedAt {n k} (_ih : Step n) a b :
   dsimp -zeta only
   checker_index
 
-private theorem firstPayload {s t k b name}
+theorem firstPayload {s t k b name}
     (write : Check.recordBound s b name = .ok (k,t))
     (fresh : s.boundExprs.get? k = none) : t.boundExprs.get? k = some b := by
   unfold Check.recordBound at write
@@ -122,18 +127,18 @@ theorem advance_boundConstAt {n k} (ih : Step n) a b :
       (Check.exprAt n a (some .int))) :=
     Safe.withBody Good.fresh fun _ _ => ih.exprAt _ _ (Good.some (Nominal.scalar True.intro))
   obtain ⟨le,valid,_⟩ := child small ok checked
-  have frame : Pass.Progress true post t := by
-    apply Pass.boundWrite (p := Check.boundPayload a post.cur b) (name := name) (k := key) (y := post)
-    rw [write]; rfl
-  have slots : occupied t = occupied post ∧ cells t = cells post := by
+  have frame : Pass.Progress true post t := Pass.boundWrite run checked rfl write
+  have slots : occupied t = occupied post ∧ cells t = cells post ∧
+      resHistory t = resHistory post ∧ callHistory t = callHistory post := by
     unfold Check.recordBound at write
     dsimp only at write
-    repeat' first | split at write | contradiction | (cases write; exact ⟨rfl,rfl⟩)
+    repeat' first | split at write | contradiction | (cases write; exact ⟨rfl,rfl,rfl,rfl⟩)
   have trail : TypeTrail post t :=
-    ⟨slots.1.symm ▸ KeepsSlots.refl post,slots.2.symm ▸ PreservesTypes.refl (cells post)⟩
+    ⟨slots.1.symm ▸ KeepsSlots.refl post,slots.2.1.symm ▸ PreservesTypes.refl (cells post),
+      frame.resolutions⟩
   have grew : extent post ≤ extent t :=
     ⟨(frame.tables rfl).size,fun _ prev => Pass.BoundFrame.trans prev frame.bounds,
-      trail.occupied,trail.types⟩
+      trail.occupied,trail.types,fun _ h => Pass.ResFrame.trans h frame.resolutions⟩
   have start := ((Pass.step (n+1)).boundConstAt a b).progress (b := true) run
   have entries : Entries t := by
     intro j payload hit
@@ -145,7 +150,7 @@ theorem advance_boundConstAt {n k} (ih : Step n) a b :
       have earlierWrite := valid.entries _ _ old
       unfold FirstWrite at earlierWrite ⊢
       rw [show BodyLimits.Cache.source t = BodyLimits.Cache.source post from frame.input,
-        frame.flags,slots.1,slots.2]
+        frame.flags,slots.1,slots.2.1,slots.2.2.1,slots.2.2.2,frame.constants]
       exact earlierWrite
     | none =>
       have eq : j = key := by
@@ -157,7 +162,10 @@ theorem advance_boundConstAt {n k} (ih : Step n) a b :
       cases Option.some.inj (hit.symm.trans (firstPayload write old))
       exact .first start.input start.flags run checked old rfl write
         ((BodyLimits.recordBound_preserves write).2.2 old) (ok.withEntries trivial) ok.entries
-        trail.occupied trail.types
+        trail.occupied trail.types frame.resolutions (by rw [start.constants]; exact .refl)
+        (by
+          rw [slots.2.2.2]
+          exact ⟨.same rfl rfl,.refl,.refl,.refl _⟩)
   have prior := newer grew valid
   refine ⟨Extent.trans le grew,?_,trivial⟩
   unfold Check.recordBound at write

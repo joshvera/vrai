@@ -730,6 +730,70 @@ open Pipeline.Surface.Tr in
   IO.println "Checked derived getter registration and missing signature at the field name"
   IO.println "Checked getter arity at the caller and explicit method arguments"
 
+private def returnSet (n : Nat) (leaf : String) (i : Nat) : TypeExpr :=
+  let base := TypeExpr.mk (.tuple [ty "Nat" (i+320),ty leaf (i+325)]) ⟨i+319,i+329⟩
+  (List.range n).foldl (fun t j => .mk (.path (path "Set" (i+315-5*j)) [t])
+    ⟨i+315-5*j,i+330+j⟩) base
+
+private def returnGraph (n : Nat) (leaf : String) : Graph :=
+  let tail := Expr.mk (.field (.mk .selfValue ⟨1462,1466⟩) (ident "data" 1467)) ⟨1462,1471⟩
+  let fn : FnItem := ⟨false,.fn,ident "extra" 1005,some ⟨.move,1011,1015⟩,[],returnSet n leaf 1050,
+    .mk [] tail ⟨1460,1473⟩,⟨1002,1473⟩,[]⟩
+  let decl := Item.struct ⟨ident "R" 560,[],[⟨ident "data" 565,returnSet n "Nat" 580,⟨565,980⟩⟩],
+    [fn],⟨553,1474⟩⟩
+  let recv := Expr.mk (.struct (path "R" 386) []
+    [(ident "data" 388,some (.mk (.set []) ⟨393,395⟩))] none) ⟨386,396⟩
+  let access := Expr.mk (.field recv (ident "extra" 397)) ⟨386,402⟩
+  let bind := Stmt.let_ (.mk (.path (path "y" 384)) ⟨384,385⟩) none access ⟨380,403⟩
+  let pred := Expr.mk (.block (.mk [bind] (.mk (.bool true) ⟨403,407⟩) ⟨379,408⟩)) ⟨379,408⟩
+  let test : FnItem := ⟨false,.fn,ident "test" 350,some ⟨.move,355,359⟩,[],ty "Bool" 373,
+    .mk [] pred ⟨378,409⟩,⟨347,409⟩,[]⟩
+  graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩)) [decl] (predicate := some test)
+
+open Pipeline.Surface.Tr in
+#eval show IO Unit from do
+  for (n,leaf) in [(2,"Int"),(62,"Int"),(63,"Nat"),(63,"Int")] do
+    let st ← IO.ofExcept ((Check.checkModel (returnGraph n leaf) "demo" true).mapError (·.msg))
+    let .ok rs := roots st | throw <| IO.userError "nested getter failed selection"
+    let [⟨r,_⟩] := rs.tests | throw <| IO.userError "nested getter lost its invariant"
+    let some (.fn _ dst) := st.callables.get? "R::extra" | throw <| IO.userError "getter missing"
+    let a := Cx.forCall st 0 "R::extra" "extra"
+    let pos : Span := ⟨1462,1471⟩
+    let some src := a.tyAtRec 0 pos | throw <| IO.userError "missing getter tail type"
+    unless r.key == "State::test" && st.resAt.get? (0,397,402) == some (.fn "R::extra") &&
+        (a.wantAtRec 0 pos).isNone && natNested dst do
+      throw <| IO.userError "expected an unmarked nested Nat getter return"
+    let (_,layout) ← IO.ofExcept (stateOf st)
+    let test := statePredFn st layout (fun _ => none) (r.fn,r.unit,r.key)
+    if n == 63 && leaf == "Int" then
+      let .error "translator: out of fuel" := test | throw <| IO.userError "predicate depth changed"
+      let .error "translator: out of fuel" := trModel st | throw <| IO.userError "model depth changed"
+      let .error ⟨.limit .natDepth,0,"R::extra",⟨1462,1471⟩,_⟩ := conversion a pos 64 src dst
+        | throw <| IO.userError "explicit nested comparison did not exhaust"
+      let .error ⟨.limit .natDepth,0,"R::extra",⟨1462,1471⟩,_⟩ := scan st
+        | throw <| IO.userError s!"unmarked getter depth escaped the scan: {repr (scan st)}"
+      -- Mutate only the tail recording. A caller marker cannot discharge
+      -- the getter's conversion, and an existing getter marker owns it.
+      let slot := ("R::extra",0,1462,1471)
+      let caller := { st with monoWant := st.monoWant.insert (r.key,0,1462,1471) src }
+      let .error ⟨.limit .natDepth,0,"R::extra",⟨1462,1471⟩,_⟩ := scanRoot caller false r
+        | throw <| IO.userError "caller marker masked a callee conversion"
+      let marked := { st with monoWant := st.monoWant.insert slot src }
+      let .ok () := scanRoot marked false r
+        | throw <| IO.userError "marked return repeated the unmarked conversion"
+      let absent := { st with tyAt := st.tyAt.erase (0,1462,1471), monoTy := st.monoTy.erase slot }
+      let .error ⟨.missingRecord,0,"R::extra",⟨1462,1471⟩,"return type"⟩ := scanRoot absent false r
+        | throw <| IO.userError "missing tail type escaped or lost its location"
+      let owned := { absent with monoTy := absent.monoTy.insert slot src }
+      let .error ⟨.limit .natDepth,0,"R::extra",⟨1462,1471⟩,_⟩ := scanRoot owned false r
+        | throw <| IO.userError "getter source did not follow the callee key"
+    else
+      let .ok () := conversion a pos 64 src dst | throw <| IO.userError "shallow or equal return rejected"
+      let .ok () := scan st | throw <| IO.userError s!"getter scan failed at {n} sets with {leaf}"
+      let _ ← IO.ofExcept test
+      let _ ← IO.ofExcept (trModel st)
+  IO.println "Checked unmarked getter return depth at 2, 62 and 63 sets with widening and equal types"
+
 -- The graph can spell the empty name with zero segments or one empty
 -- segment. The suffix always reads a singleton identifier.
 private def pathGuard (p : Path) (name : String) : Graph :=
@@ -2510,6 +2574,70 @@ private def checkEndpointCtor (other : String) (joined bare : Bool) : IO Unit :=
     for (other,joined) in [("B",false),("A",true),("A",false)] do
       checkEndpointCtor other joined bare
   IO.println "Checked endpoint constructor replay in both pattern forms"
+
+-- A bound can see an empty reservation while a later declaration fills it.
+private inductive LiteralCase where
+  | forward | early | supplied | empty | spread
+  deriving BEq, Repr
+
+open Pipeline.Surface.Tr in
+private def checkEndpointLiteral (test : LiteralCase) : IO Unit := do
+  let early := test == .early || test == .supplied
+  let decl := Item.struct ⟨ident "Later" 610, [],
+    if test == .empty then [] else [⟨ident "y" 620,ty "Int" 623,⟨620,626⟩⟩], [],⟨603,628⟩⟩
+  let supplied := [(ident "y" 518,some (Expr.mk (.int 1) ⟨521,522⟩))]
+  let lit := Expr.mk (.struct (path "Later" 510) [] (if test == .supplied then supplied else [])
+    (if test == .spread then some (ref "K" 520) else none)) ⟨510,524⟩
+  let pair := Expr.mk (.tuple [lit,.mk (.int 2) ⟨526,527⟩]) ⟨509,528⟩
+  let hi := Expr.mk (.component pair 1 ⟨529,530⟩) ⟨509,530⟩
+  let field := TypeExpr.mk (.range (.mk (.int 0) ⟨500,501⟩) hi true) ⟨500,530⟩
+  let k := Item.const ⟨ident "K" 650,ty "Later" 653,
+    some (.mk (.struct (path "Later" 665) [] [(ident "y" 674,some (.mk (.int 0) ⟨677,678⟩))]
+      none) ⟨665,680⟩),⟨644,681⟩⟩
+  let g := graph field (some (.mk (.int 1) ⟨115,116⟩))
+    (if test == .spread then [k] else if early then [decl] else [])
+  let g := if early then g else { g with files := g.files.map fun f =>
+    { f with ast := ⟨f.ast.items ++ [decl]⟩ } }
+  let checked := Check.checkModel g "demo" true
+  if test == .early then
+    let .error err := checked | throw <| IO.userError "completed row accepted absent y"
+    unless err.span == lit.sp && err.msg.startsWith "Later needs field y" do
+      throw <| IO.userError s!"unexpected rejection {repr err.span} {err.msg}"
+    return
+  let st ← IO.ofExcept (checked.mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError s!"literal selection failed {repr test}"
+  let (state,S) ← IO.ofExcept (stateOf st)
+  let id : Nat := if early then 0 else 1
+  let some ⟨"Later",.struct fs⟩ := (st.types[id]? : Option Check.TypeDef) | throw <| IO.userError "lost Later row"
+  let some (.action [] init) := st.callables.get? rs.initial.key | throw <| IO.userError "lost init"
+  let some (.action [next] out) := st.callables.get? rs.next.key | throw <| IO.userError "lost next"
+  let key := (Check.boundId st (hi,0,false)).key
+  let some (stored,0,false) := st.boundExprs.get? key | throw <| IO.userError "lost upper endpoint"
+  unless stored.sp == hi.sp && st.boundOwner key == "" && state == .def_ (if early then 1 else 0) &&
+      fs.map (·.name) == (if test == .empty then [] else ["y"]) &&
+      st.tyAt.get? (0,510,524) == some (.def_ id) && st.tyAt.get? (0,509,530) == some .int &&
+      st.effects.isEmpty && st.opaqueTys.isEmpty && st.wantAt.isEmpty && st.monoWant.isEmpty &&
+      rs.tests.isEmpty && rs.initial.key == "State::init" && rs.next.key == "State::next" &&
+      rs.state == state && init == state && next == state && out == state do
+    throw <| IO.userError s!"unexpected literal recording {repr test}"
+  let .ok () := scanRoot st true rs.initial | throw <| IO.userError "initializer scan failed"
+  let .ok () := scanRoot st true rs.next | throw <| IO.userError "successor scan failed"
+  match scan st with
+  | .error ⟨.limit .literalFields,0,"",⟨510,524⟩,"y"⟩ =>
+    unless test == .forward do throw <| IO.userError s!"unexpected missing y {repr test}"
+  | .error e => throw <| IO.userError s!"literal scan {repr test}: {repr e}"
+  | .ok () =>
+    if test == .forward then throw <| IO.userError "forward literal missing y passed scanning"
+  match typeOkOf st state S rs.initial.unit, trModel st with
+  | .error "translator: no value for the field y", .error "translator: no value for the field y" =>
+    unless test == .forward do throw <| IO.userError s!"lost valid field {repr test}"
+  | .ok (some _), .ok _ =>
+    if test == .forward then throw <| IO.userError "missing field discrepancy disappeared"
+  | _, _ => throw <| IO.userError s!"unexpected literal translation {repr test}"
+
+#eval show IO Unit from do
+  for test in [.forward,.early,.supplied,.empty,.spread] do checkEndpointLiteral test
+  IO.println "Checked range endpoint literals across record reservation and completion"
 
 private def forwardEndpointGraph (binder : String) (early : Bool) (unused := false) : Graph :=
   let tag := Item.type ⟨ident "Tag" 2, [], .variant [

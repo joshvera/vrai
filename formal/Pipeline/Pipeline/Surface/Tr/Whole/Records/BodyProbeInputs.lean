@@ -17,9 +17,12 @@ private theorem checkedArgs {vs ps label loc r}
     (valid : Index.State (Index.extent b) b)
     (types : Index.Good (Index.extent b) ps)
     (run : (Check.callArgsAt d args ps label s).run b = .ok (vs,u))
-    (note : (Check.noteRes loc r).run u = .ok ((),z)) : TraceAt loc args b z :=
-  ⟨_,_,.refl _,valid,order run valid types,
-    frameAt (Pass.Safe.noteRes _ _) (fun clear => Slots.Safe.noteRes _ _ clear) note⟩
+    (note : (Check.noteRes loc r).run u = .ok ((),z)) : TraceAt loc args b z := by
+  have ord := order run valid types
+  refine ⟨_,_,.refl _,valid,ord,
+    finishAt (frameAt (Pass.Safe.noteRes _ _) (fun clear => Slots.Safe.noteRes _ _ clear) note)
+      (ord.indices valid) note ?_⟩
+  checker_index
 
 
 private theorem back {loc} (pre : FrameAt loc b a) (steps : TraceAt loc args a z) :

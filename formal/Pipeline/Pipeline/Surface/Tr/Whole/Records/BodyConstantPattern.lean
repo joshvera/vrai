@@ -98,7 +98,7 @@ theorem constantCollectionRead {prior rest : List Binder}
   have start := visit.prefixMode (BodyLimits.roots_spanInjective selected) c.key
   have within : (entering visit.before row).within = none := start.within
   have known : BinderPath.Recording c (entering visit.before row) := by
-    refine ⟨pass.record.symm.trans visit.active,unit.symm,?_,fun _ => .inl within⟩
+    refine ⟨pass.record.symm.trans visit.active,unit.symm,?_,fun _ _ => .inl within⟩
     have off : ((entering visit.before row).inMono || (entering visit.before row).synthetic) = false := by
       unfold entering
       simp only [start.instance_,start.synthetic]

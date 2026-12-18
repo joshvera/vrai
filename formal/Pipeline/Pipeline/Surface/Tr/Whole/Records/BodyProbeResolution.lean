@@ -79,12 +79,18 @@ theorem Origin.resolution (h : Origin c e) : ResolutionOrigin c e := by
   obtain ⟨_,_,_,_,_,name,root⟩ := h
   exact ⟨_,_,_,_,_,name,root.resolution⟩
 
-theorem ResolutionOrigin.written (h : ResolutionOrigin c e) :
-    ∃ sp recv args key ps t, ∃ r a : St, CallSite e sp recv args ∧
-      r.callables.get? key = some (.action ps t) ∧ BodyStmt.Calls.Link r a ∧ Pass.During a c.st ∧
-      (resolutionClash c sp = false → resolved c sp = some (.fn key)) := by
-  obtain ⟨p,loc,id,rest,s,pred,ok⟩ := h
-  obtain ⟨d,b,w,z,run,unit,later,active,withinKey,free⟩ := ok
+/-- The action signature is read before the arguments. Carry it to the
+predicate exit, past the target of steps_to and the outer conversion.
+A computed endpoint may still be inside the declaration pass here. -/
+theorem probeRead {p : _root_.Surface.Path} {loc id rest s w}
+    (pred : Check.pathText p = "enabled" ∨ Check.pathText p = "steps_to")
+    (run : ValueRun d b (.mk (.call (.mk (.path p) loc) (.mk id e :: rest)) s) w z) :
+    ∃ sp recv args key ps t, ∃ r : St, CallSite e sp recv args ∧
+      r.callables.get? key = some (.action ps t) ∧ BodyStmt.Calls.Link r z ∧
+      ∀ {c : ScanCx}, b.cur = c.unit → ResFrame z c.st → z.record = true →
+        ((z.inMono || z.synthetic) = true → z.within = some c.key) →
+        ((z.inMono || z.synthetic) = false → NoOverlap c z) →
+        resolutionClash c sp = false → resolved c sp = some (.fn key) := by
   obtain ⟨_,_,body,_⟩ := run.body
   obtain ⟨post,mode⟩ := run.afterBody body
   cases d with
@@ -98,9 +104,9 @@ theorem ResolutionOrigin.written (h : ResolutionOrigin c e) :
       obtain ⟨call,a,probe,suffix,eq⟩ := afterProbe pred body
       obtain ⟨sp,recv,args,r,m,site,_,link,sig,note⟩ := BodyStmt.Calls.probeWrite probe
       have after := suffix.trans post
-      have tables := after.during.trans later
-      refine ⟨_,_,_,_,_,_,_,_,site,sig,link.trans (.ofEffect after.toEffect),later,?_⟩
-      intro clean
+      refine ⟨_,_,_,_,_,_,_,site,sig,link.trans (.ofEffect after.toEffect),?_⟩
+      intro c unit later active withinKey free clean
+      have tables := after.resolutions.trans later
       have ownerEq := Prod.mk.inj ((mode.trans eq).trans (resOwner note))
       have noteEff := (Pass.Safe.noteRes _ _).progress (b := true) note
       have on := noteEff.record.symm.trans (after.record.symm.trans active)
@@ -112,8 +118,17 @@ theorem ResolutionOrigin.written (h : ResolutionOrigin c e) :
       split
       · rename_i special
         have within := ownerEq.1.symm.trans (withinKey (ownerEq.2.trans special))
-        exact (ResFrame.specialized note on special within).later tables.resolutions
-      · exact (ResFrame.ordinary note on (Bool.eq_false_iff.mpr (by assumption))).later tables.resolutions
+        exact (ResFrame.specialized note on special within).later tables
+      · exact (ResFrame.ordinary note on (Bool.eq_false_iff.mpr (by assumption))).later tables
+
+theorem ResolutionOrigin.written (h : ResolutionOrigin c e) :
+    ∃ sp recv args key ps t, ∃ r a : St, CallSite e sp recv args ∧
+      r.callables.get? key = some (.action ps t) ∧ BodyStmt.Calls.Link r a ∧ Pass.During a c.st ∧
+      (resolutionClash c sp = false → resolved c sp = some (.fn key)) := by
+  obtain ⟨p,loc,id,rest,s,pred,ok⟩ := h
+  obtain ⟨d,b,w,z,run,unit,later,active,withinKey,free⟩ := ok
+  obtain ⟨_,_,_,_,_,_,_,site,sig,link,read⟩ := probeRead pred run
+  exact ⟨_,_,_,_,_,_,_,_,site,sig,link,later,read unit later.resolutions active withinKey free⟩
 
 /-- The signature read before argument checking is still present after
 both job drains. Selection supplies uniqueness only at the final state. -/
@@ -126,14 +141,20 @@ theorem ResolutionOrigin.committed {rs} (h : ResolutionOrigin c e) (selected : B
   have calls := link.toCallFrame.trans tables.calls
   exact ⟨_,_,_,_,_,_,site,calls.read final sig,read⟩
 
-theorem ResolutionOrigin.noFallback {rs} (h : ResolutionOrigin c e) (selected : BodyLimits.roots c.st = .ok rs)
+theorem noFallbackOfAction {key ps t recv args} (site : CallSite e sp recv args)
+    (sig : c.st.callables.get? key = some (.action ps t))
+    (select : resolutionClash c sp = false → resolved c sp = some (.fn key))
     (miss : boundKey c e = none ∧ ∀ s, ¬ BodyLimits.Failure.Collision c e s) : False := by
-  obtain ⟨sp,recv,args,key,ps,t,site,sig,select⟩ := h.committed selected
   have pos : keySite e = some sp := by cases site <;> rfl
   have read := select (Bool.eq_false_iff.mpr (fun clash => miss.2 sp ⟨pos,.inl clash⟩))
   have none := miss.1
   simp only [boundKey,pos,Option.bind_eq_bind,Option.bind,read,sig] at none
   contradiction
+
+theorem ResolutionOrigin.noFallback {rs} (h : ResolutionOrigin c e) (selected : BodyLimits.roots c.st = .ok rs)
+    (miss : boundKey c e = none ∧ ∀ s, ¬ BodyLimits.Failure.Collision c e s) : False := by
+  obtain ⟨sp,recv,args,key,ps,t,site,sig,select⟩ := h.committed selected
+  exact noFallbackOfAction site sig select miss
 
 theorem Origin.written (h : Origin c e) :
     ∃ sp recv args key ps t, ∃ r a : St, CallSite e sp recv args ∧

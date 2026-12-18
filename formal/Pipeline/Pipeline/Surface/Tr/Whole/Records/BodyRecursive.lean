@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodySlotCommitted
 import Pipeline.Surface.Tr.Whole.Records.BodyStatementVisit
 import Pipeline.Surface.Tr.Whole.Records.BodyCompound
 import Pipeline.Surface.Tr.Whole.Records.BodyActionControl
@@ -68,11 +69,20 @@ inductive ChildFault : Nat → Child → Cx → Span → BodyLimits.Tag → Prop
       ChildFault (d+1) (.job c n (.value (.mk (.binary .in_ x y) s))) c z t
   | path (form : PathVisit.Form k pos) (why : PathVisit.Issue c (valueBudget c n s) s pos z (.limit t)) :
       ChildFault (d+1) (.job c n (.value (.mk k s))) c z t
-  | record (why : RecordVisit.Issue c (valueBudget c n s) s path rows z (.limit t)) :
+  | record (why : RecordVisit.Issue c (valueBudget c n s) s path rows base z (.limit t)) :
       ChildFault (d+1) (.job c n (.value (.mk (.struct path args rows base) s))) c z t
   | compound {c : ScanCx} (form : CompoundForm k)
       (why : (Requirements.forValue c n s k).issue z (.limit t)) :
       ChildFault (d+1) (.job c n (.value (.mk k s))) c z t
+  | inlineReturn {c a : ScanCx} {e : Expr} (form : CompoundForm k)
+      (same : a.st = c.st) (item : c.st.fnDefs.get? a.key = some (fn,a.unit))
+      (sig : c.st.callables.get? a.key = some (.fn ps r))
+      (body : fn.body = .mk ss e sp)
+      (edge : (Requirements.forValue c n s k).needs (.job a fuel (.block false fn.body)))
+      (raw : a.wantAtRec a.unit e.sp = none) (nested : natNested r = true)
+      (read : typed a e.sp = some src) (path : Comparison 64 src r)
+      (why : (Requirements.forValue c n s k).issue e.sp (.limit .natDepth)) :
+      ChildFault (d+1) (.job c n (.value (.mk k s))) a e.sp .natDepth
   | statement {c : ScanCx}
       (plan : Requirements.StatementPlan c (n+1 - (before.map (stmtCost mode)).sum) mode x req)
       (why : req.issue z (.limit t)) :
@@ -103,7 +113,7 @@ inductive Frontier (err : Problem) : Nat → Child → Prop where
       (loc : Located cx z err) (why : PathVisit.Issue cx (valueBudget cx fuel s) s pos z .missingRecord) :
       Frontier err (i+1) (.job cx fuel (.value (.mk k s)))
   | record {cx : ScanCx} (kind : err.kind = .missingRecord) (loc : Located cx z err)
-      (why : RecordVisit.Issue cx (valueBudget cx fuel s) s path rows z .missingRecord) :
+      (why : RecordVisit.Issue cx (valueBudget cx fuel s) s path rows base z .missingRecord) :
       Frontier err (i+1) (.job cx fuel (.value (.mk (.struct path args rows base) s)))
   | nonValue {cx : ScanCx} (form : NonValue k) (kind : err.kind = .missingRecord)
       (loc : Located cx s err) : Frontier err (i+1) (.job cx fuel (.value (.mk k s)))
@@ -218,7 +228,8 @@ theorem ChildFault.rejects (why : ChildFault d child a s tag) : child.run d ≠ 
   | literal why => exact why.rejects ok
   | member why => exact why.rejects ok
   | record why => exact why.rejects ok
-  | compound form why => exact (Requirements.passed form ok).1 _ _ why
+  | compound form why | inlineReturn form _ _ _ _ _ _ _ _ _ why =>
+    exact (Requirements.passed form ok).1 _ _ why
   | path form why => exact why.rejects form ok
   | operand form why => exact why.rejects form ok
   | dispatch why => exact why.rejects ok
@@ -309,6 +320,52 @@ private theorem atDepth {st} (hc : Check.checkModel g m true = .ok st)
     exact argumentFailure (hc.trans (congrArg Except.ok same.symm))
       (fun i => jobs cx i (.value x) same) bad
 
+open BodyHistory BodyStmt in
+private theorem tailSlot {e : Expr} {z b r v xs depth}
+    (run : Suffixes depth r e z false v b xs) : SlotInSuffix e z r e false depth b xs := by
+  induction xs generalizing b with
+  | nil =>
+    cases run with
+    | value check => exact .result rfl check
+  | cons _ _ ih =>
+    cases run with
+    | cons head _ rest => exact .next head (ih rest)
+
+open BodyHistory BodyStmt in
+/-- A nested destination is non-nominal, so its body used the ordinary
+checker loop. The final expression slot survives the scope exit and all
+later committed visits, independently of scanning success. -/
+theorem inlineReturnRecorded {rs} {fn : FnItem} {ps r sp}
+    (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
+    (item : c.st.fnDefs.get? c.key = some (fn,c.unit))
+    (sig : c.st.callables.get? c.key = some (.fn ps r))
+    (body : fn.body = .mk xs e sp) (nested : natNested r = true) :
+    ∃ src, typed c e.sp = some src := by
+  obtain ⟨w⟩ := checkedHistory hc
+  have hit : signature (c.st.callables.get? c.key) = some ⟨ps,false,r⟩ := by rw [sig]; rfl
+  obtain ⟨_,q,pos,key⟩ := callableCoverage w selected hit
+  have decl := declarationPreservation selected pos
+  rw [key] at decl
+  obtain ⟨eq,unit⟩ := Prod.mk.inj (Option.some.inj (decl.item.symm.trans item))
+  have info := Option.some.inj (decl.callable.symm.trans hit)
+  have pure : q.sig.action = false := congrArg Signature.action info
+  have nonNominal (id) (nom : q.sig.result = .def_ id) : False := by
+    have ret : q.sig.result = r := congrArg Signature.result info
+    rw [← ret,nom] at nested
+    contradiction
+  have ordinary : Slots.OrdinaryLoop q := fun id _ nom => (nonNominal id nom).elim
+  rcases traceBlock pos with ⟨_,_,_,b,z,_,_,shape,enter,run,leave⟩ | ⟨_,id,nom,_⟩
+  · rw [eq,body] at shape
+    cases shape
+    have slot : SlotInBlock q e z := by
+      refine ⟨_,_,_,_,_,_,_,(congrArg FnItem.body eq).trans body,enter,run,?_,leave⟩
+      rw [pure] at run ⊢
+      exact tailSlot run
+    obtain ⟨cost,localRun⟩ := Slots.fromOrdinarySlot (plainAt pos) ordinary slot
+    have keep := Slots.committed selected pos cost localRun
+    exact keep.read (keep.survives (c := c.toCx) rfl (keep.unit.trans unit).symm key.symm)
+  exact (nonNominal id nom).elim
+
 private theorem nextDepth {st rs} (hc : Check.checkModel g m true = .ok st)
     (selected : roots st = .ok rs) (go : AtDepth st d p) : AtDepth st (d+1) p := by
   apply atDepth hc
@@ -387,13 +444,25 @@ private theorem nextDepth {st rs} (hc : Check.checkModel g m true = .ok st)
     · obtain ⟨k,s⟩ := x
       change CompoundForm k at compound
       have a := Requirements.valueAccounts (d := d) (s := s) compound more.clean more.room
-      rcases a.bad bad with ⟨_,loc,why,kind⟩ | ⟨_,edge,st,err⟩
+      rcases a.bad bad with ⟨_,loc,why,kind⟩ | ⟨_,edge,st,err⟩ | ret
       · rcases kind with miss | ⟨_,eq⟩
         · rw [miss] at why
           exact .inr ⟨_,_,.here,.compound compound miss loc why,bad⟩
         rw [eq] at why
         exact localFault loc eq (.compound compound why)
-      exact .up (.compound compound edge st) (go _ st err)
+      · exact .up (.compound compound edge st) (go _ st err)
+      cases ret with
+      | @tail owner _ _ _ _ _ _ _ same item sig body edge raw nested loc why =>
+        rcases why with ⟨miss,_⟩ | ⟨_,read,path,issue,eq⟩
+        · rw [← same] at item sig
+          have checked := hc.trans (congrArg Except.ok same.symm)
+          have picked : ∃ rs, roots owner.st = .ok rs := by rw [same]; exact ⟨_,selected⟩
+          obtain ⟨_,found⟩ := inlineReturnRecorded (c := owner) checked
+            picked.choose_spec item sig body nested
+          rw [miss] at found
+          contradiction
+        exact localFault loc eq
+          (.inlineReturn compound same item sig body edge raw nested read path issue)
     obtain ⟨k,s⟩ := x
     change NonValue k at nonValue
     obtain ⟨loc,miss⟩ := nonValue.missing more.clean more.room bad

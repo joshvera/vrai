@@ -74,16 +74,7 @@ resolution and pattern slot for the same empty key. -/
 theorem emptyKey (w : History g m st) (u : Nat) (sp : Span) :
     st.monoTy.get? ("",u,sp.lo,sp.hi) = none ∧ Vacant (some ("",none)) st := by
   obtain ⟨p⟩ := phases w
-  let r : Address := {reserve "" with unit := u, span := sp}
-  have first : Rest r p.declared := by
-    refine BodyLayout.ConstantRows.setupAway (a := quiet r) p ?_ ?_
-    · rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
-      refine ⟨Tables.inactive _ (fun _ h => nomatch h.2),rfl,?_,.plain rfl,?_⟩
-      · exact ⟨by simp [BodyEntry.recordingStart]; rfl,by simp [BodyEntry.recordingStart]⟩
-      · intro name h watch _
-        cases watch <;> simp [Watch.empty,BodyEntry.recordingStart]
-    · intro _ _ _ _ _
-      exact Or.inr fun h => nomatch h.2
+  have first := declarationSlots p "" u sp
   have post := (sequence p).vacantAt (key := "") (u := u) (pos := sp)
     (fun j mem => ⟨w.completed j mem,fun _ hit => specializedOwner mem hit⟩) first
   exact ⟨post.stored.1,post.vacant⟩

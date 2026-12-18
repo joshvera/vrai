@@ -181,8 +181,22 @@ facts, frame stability, call probes, coercions, field children and the
 cases listed in `Pending`.
 `Remainder` needs the let rules, pattern bindings and remaining step forms.
 These are hypotheses of the composition theorem. The source grammar and
-the scan do not ask for child translations. The independent classification
-of scanner errors in `checkedCases` remains open.
+the scan do not ask for child translations.
+
+[BodyLayout.selectedCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutSound.lean)
+classifies every scan after a recording check, root selection and signature
+checks for the two actions. Success recovers the selected state layout.
+Failure keeps the exact diagnostic and a source witness for its tag,
+owner, unit and span. This proof needs no effect restriction or record
+frame. Given the record frame and input correspondence, `requestNamedCases`
+also constructs the covered input. `requestCoverage` proves that such an
+input exists exactly when the selected request has no `RequestLimit` witness.
+
+These are internal results. The proposed public `checkedCases` statement
+still needs dependency review under [#491](https://github.com/vrai-lang/vrai/pull/491).
+Even the smaller `selectedCases` statement uses `BodyLimits.roots`,
+`BodyLimits.scan` and `BodyLayout.Named`. The last definition retains
+the source witness independently of the reported tag.
 
 [BodyLayout.scanFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutFailure.lean)
 separates a failed state layout, a generated-check failure and a later
@@ -236,6 +250,358 @@ does the same from any completed visit. The executable control checks
 a range annotation inside the upper expression, then reuses its keys
 in another unit with a different substitution and receiver type.
 
+A range in a callable signature can refer to an earlier header.
+`intervalCalls` preserves the callable table entries from either
+endpoint through the end of that range check. `headerCalls` uses
+the registration order and the separation of ordinary and specialized
+keys to carry those entries from a header suffix through both drains.
+`Pass.firstBoundCall` recovers the first write from the successful
+checker run and the distinct callable keys established by selection.
+When two intervals share a key, `NewBounds.trans` keeps the earlier
+writer and carries its saved scope, resolutions and signatures through
+the later interval. `endpointCallSnapshot` and `ChildPath.endpointCalls`
+expose these facts at the same expression exit for a failing scan.
+The layout test checks that `lo()..=4` fails if `lo` is declared later
+and that a specialized use of `lo()..=5` retains the first call site,
+owner, resolution and signature.
+
+For an action probe inside a computed bound, `ActionPredicate.probeRead`
+connects the signature read before argument checking to the resolution
+written afterward. Both survive the target visit of `steps_to` and
+the predicate's own conversion. `guardSignature` recovers the committed
+action declaration for an `enabled` or `steps_to` first guard from
+checking, selection and the stored endpoint. `EndpointValue.predicatePath`
+rules out value fallback and follows the inputs or the action body.
+`EndpointRun.valueThrough` carries callable reads and type slots
+from the same visit through nested predicates. Only a new bound
+starts a separate visit.
+
+For a generic method, `Index.monoHeader` isolates the state after
+parameter and return type checks. Either can install the first bound.
+`Index.monoWriteFrame` uses the absence check in `stampImplAt` and
+the duplicate-free registration log to preserve reads from that
+state across the insertion.
+
+For ordinary headers, `Pass.declareWalk` retains the owner's type,
+parameter and result visits and the field lookup for actions.
+`Index.ordinaryHeaders` finds the first header that introduced a bound
+and recovers the indexed state just before its signature was installed.
+Distinct declarations exclude a specialization at the same key during
+those visits. The callable reads survive the insertion and later units.
+The layout test shares a lower bound between an action parameter and
+a function result in both registration orders and checks the retained
+occurrence and signature after a second unit.
+
+`Index.WriteAt` now keeps the callable history alongside the type and
+resolution histories. `firstExit` extracts all three for the same
+expression exit, including at the cut before signature insertion.
+`Index.HeaderLog` fixes ordinary keys using the declaration environment
+from the recording's type pass. This lets the proof carry the separation
+check backwards even to visits before all type names were available.
+`endpointSnapshot` discharges it from the recorded run and root selection.
+
+`EndpointRun.selectedValue` uses that exit for nested probes without
+a separate callable preservation premise. A type domain inside a binder
+can select another first writer. `EndpointValue.selectedBinderPath`
+recovers its own scope while retaining the same final callable table.
+
+For computed bounds, `EndpointRegion.nameRead` follows the resolution
+written by the checker through the remaining visits. The callable history
+excludes a missing signature for named and specialized functions, methods
+and derived fields. `Index.GetterIndex` links each installed getter row to
+the signature read at registration. `Index.ExitTrail` carries every
+published constructor pair from the first endpoint exit to the completed
+table. `Pass.Ready.published` covers earlier resolutions even if a later
+declaration makes the name ambiguous.
+
+Generic variants and Result can have no global constructor entry.
+`EndpointRegion.localRow` follows the allocated row to the original
+endpoint exit. `Pass.definitionFills` traces each ordinary declaration
+write to a reservation that has no readable constructors. Lazy generic
+instantiation fills its own freshly reserved slot. `Index.VariantRows`
+therefore preserves every populated variant through both kinds of write.
+`EndpointRegion.callGap` excludes a missing row for these local indices,
+published constructors and options.
+
+`EndpointRegion.namedGap` reduces an unwritten named call to the exact
+visit of an inferred option. A rational call fails its type check in the
+scanner first. For a range annotation on a value or action let,
+`NamedDispatch.annotationBounds` carries an unwritten resolution through
+both ends, the right-hand side and the remaining statements.
+`ClearEndpoint.noMember` rules out missing method and field records at
+the owner of that visit. `boundOrigin` checks the key after the expression
+returns, so it also detects a nested write. For a fresh key,
+`ClearEndpoint.absent` and `ClearEndpoint.memberAtWriter` use the saved
+owner even when another specialization reads the bound. For a reused
+key, `PriorEndpoint` preserves the earlier payload and scope. This
+includes the upper endpoint when the two keys agree.
+
+For bounds already stored at the declaration cut,
+`NamedDispatch.declarationWriter` recovers the first check and excludes
+specialized resolution entries at its entry and exit.
+`NamedDispatch.declarationRead` reduces a later reader's lookup to the
+ordinary table in the writer's unit. For a range annotation in a let
+inside a constant assignment, `NamedDispatch.assignmentBounds` carries
+unwritten names through both endpoints, the rest of the assignment and
+subsequent visits.
+
+For parameter and return types, `HeaderName.ofEndpoint` locates the
+resolution occurrence in the checked signature. The file's occurrence
+count separates it from sibling types, other callables, every body and
+constant assignments. `HeaderName.Source.read` reduces the lookup at
+any bound key to the ordinary table in the header's unit.
+`HeaderName.Source.gap` identifies the ordinary function or constructor
+entry a failure would require. `HeaderName.Segment.register` follows
+receiver, parameter and result checks through ordinary registration.
+`HeaderName.Source.preserve` carries an uncontested name through later
+checks and distinguishes an inherited entry from the first type visit
+that supplied it.
+
+[`HeaderName.Nested.visit`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointNested.lean)
+recovers the checker interval for a nested argument of a tuple, builtin
+or generic application. It transports an unwritten occurrence through
+the earlier and later siblings and the final instantiation, including
+a cache hit. `Nested.letBounds` and `Nested.assignmentBounds` apply this
+to both endpoints inside callable bodies and constant assignments.
+For parameters and results, `Nested.header` identifies the enclosing
+signature. [`HeaderName.checked`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointOnce.lean)
+splits ordinary registration around the only signature that can use
+that occurrence. Two distinct headers cannot share its resolution span,
+and the same header cannot pass the fresh-key check twice, even across
+lazy specializations.
+
+[`HeaderName.Owner`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointReuse.lean)
+uses the checker's direct registration test to separate the header
+from generic structs, both lazy impl registries, aliases, constant
+types, model settings and imported givens. Even a derived method's
+own struct fields are separate. The layout test instantiates a generic
+struct through an alias and looks up its method twice. Giving that
+method's return bound the derived method's name span silently fills
+the ordinary slot on the first lookup. The cache retains the entry,
+and the occurrence check rejects the overlap. Transport through the
+intermediate checker states remains open.
+
+[`HeaderName.registrationCases`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointCut.lean)
+classifies a retained bound before, during or after ordinary registration.
+In the middle case the first writer, the installing slot and the
+surrounding checks belong to the same run. A signature can force an
+imported alias, so the slot's unit need not be the endpoint's unit.
+The control reads an alias twice from the importing unit and checks
+that a later direct spelling in the defining unit keeps the first
+occurrence.
+
+The declaration trace separates the three passes that can evaluate a
+bound. Type definitions start with empty name and bound tables.
+Callable registration can populate them, and constant definitions see
+the same tables that registration left. The control follows a written
+return call and an unwritten parameter builtin through these cuts.
+
+A missing record local to field or method dispatch requires a function
+name with no final signature. The proof locates the first interval with
+that name separately from the first writer of the bound. The control
+removes a signature while retaining the definition, then substitutes
+an invalid constructor index that neither form should dereference.
+
+During type definition, ordinary registration and constant checking,
+each ordinary function resolution has a function or action signature.
+The induction remembers the lookup across argument checks that can
+install additional methods. A formula can only take a fresh key.
+Consequently an uncontested member name whose final signature is
+missing must have had an empty slot at the end of declarations.
+The control checks a forward call in a field bound, an attempted
+formula replacement and a constant calling an earlier function in
+both source orders.
+
+Ordinary visits and both queue drains preserve function signatures.
+The late drain can inherit a formula name without a signature. The
+proof requires such a name to occupy the same slot at entry, even
+when a queued method checks a nested declaration in ordinary mode.
+An uncontested member name with a missing signature must therefore
+appear during model lowering.
+The control checks a direct function and two specializations around
+a formula lookup, then removes the callee to test both drains.
+
+For an endpoint in an ordinary header, `Lookup.atModel` separates the
+watched name from model entries, installed spec settings and registered
+formula bodies. Even a formula in the same declaration has a separate
+body occurrence. `Lookup.Guard` keeps a signature at the watched slot
+when model settings resolve direct or generic callables, including
+behavior and action lists. The control resolves fairness in an imported
+spec at the same offsets as a header call, then moves it into the same
+unit and checks both the resolution clash and the rejected occurrence.
+
+The same model traversal now protects either an unwritten expression
+site or the signature at a header site. It switches to the formula's
+unit on each recursive call. For weak and strong fairness the positional
+action argument supplies the recorded path, even when the call also
+has a changes clause. `Lookup.headerSignature` composes this result
+with the late drain. In particular `Lookup.noField` and `Lookup.noMethod`
+exclude missing signature records at these header occurrences without
+a premise about the entry in the final resolution table.
+
+The two-file control checks a temporal property that calls a fairness
+formula and a spec that checks fairness directly. The nested action and
+the entry file's endpoint occupy the same offsets in different units.
+Both names survive lowering and root selection. Changing the nested
+action to a missing name fails at the action path in the imported file.
+
+[Lookup.siteSignature](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointModel.lean)
+also applies to non-header declarations. The
+[separation proofs](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointSites.lean)
+use the resolution occurrence in a constant type, type declaration,
+struct field, imported type argument, impl argument or assigned value.
+They separate fields from derived methods in the same struct and model
+assignments from settings in the same model. The controls check the
+first writer in a constant type and in an annotation inside a model
+assignment, then reject aliases in both kinds of shared item.
+
+[ChildPath.memberBound](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointMember.lean)
+follows the original endpoint writer into a field or method. If the
+path stops at the member, the checker left the name unwritten and
+the site cannot be separate from model lowering. For a member on
+either side of a range in a struct field or callable header, the
+occurrence count rules this out through tuple and type arguments.
+The remaining path starts at a checked operand or a callee block and
+has strictly smaller depth. The nested field controls distinguish
+an untyped receiver at intrinsic dispatch from a conflicting record
+at an element of the receiver.
+
+[ChildPath.callBound](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointNamed.lean)
+follows a call at the bound writer to a checked argument or callee
+body at smaller depth. The checker expects Int at the writer, which
+excludes both inferred options and implicit Rational results. A
+nested call can have a different expectation. For such a call,
+`EndpointValue.nestedCall` keeps the checker interval for an unwritten
+name and the lookup that failed. The control puts conflicts on both
+the argument and the callee body and checks that the argument wins.
+
+[ChildPath.boundOperandNames](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointOperand.lean)
+carries an unwritten callee name through operand and collection
+checks to the original bound writer. It follows the checker's operand
+order, including membership shortcuts. At a different enclosing form
+it preserves the remaining path and a way to lift the name from there.
+The control projects the integer from a tuple containing an inferred
+`Some` and a resolved call in both orders. Injecting a stale function
+resolution fails at the `Some` path in each order.
+
+[ChildPath.boundBranchNames](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointBranch.lean)
+extends that lift through conditionals and scoped value blocks. It
+identifies the same guard, initializer or tail in each successful
+checker visit even when inference reorders the branches. A nested
+conditional exercises a guard, a branch let, a scoped block and the
+tail of an empty final block. Each injected resolution fails at its
+own callee span while the sibling calls retain their targets.
+
+[ChildPath.boundMatchNames](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointMatchNames.lean)
+extends the same argument to match scrutinees and arm bodies. It tracks
+each arm by source membership through the checker's inference order and
+pattern scope. Two controls infer the result from different arms. Both
+check that resolved calls retain their targets and that a stale entry
+at each inferred `Some` fails at its own span.
+
+[ChildPath.boundRecordNames](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointRecordNames.lean)
+follows explicit fields and the final spread through the same descent.
+A shorthand writes its own resolution between these visits. The
+projected-record control puts an inferred `Some` in the first field
+and another in the spread. It checks each stale name separately, then
+both together to verify that the first field fails before the spread.
+
+[ChildPath.boundReceiverNames](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointReceiverNames.lean)
+lifts a name through field receivers, method receivers and actual
+arguments, including both endpoints visited by range length. Entering
+a getter or method body instead yields a strictly smaller path under
+that callable's own recording context. The controls check a projected
+field inside a sequence, a push followed by length, and range length.
+A stale entry in the body of `Cell::extra` is attributed to that
+declaration under both field and method syntax.
+
+`AfterReceivers` identifies the seven forms passed to the final part
+of this lift. A plain or generic path can enter a constant initializer.
+A call can visit arguments, an action probe or a callee. Set, sequence
+and map comprehensions and quantifiers can enter binder domains,
+including a different stored range. The proof retains the exact
+remaining edge in each case.
+
+[NameSource.call](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointCallNames.lean)
+uses the original checker visit and the effects up to the enclosing
+exit. A specialized argument can follow a type instantiation. An
+action probe has no value slot of its own, so the proof lifts its
+receiver and arguments directly into the enclosing predicate. For
+`steps_to` it also lifts the target and carries the action signature
+past the target's writes. The controls inject stale resolutions in a
+nested argument and a target field, both separately and together.
+
+[ChildPath.boundNames](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointNameDescent.lean)
+covers all expression forms for a nested ordinary call in the same
+endpoint context. Either the original checker visit left the name
+unwritten and the scanner read a resolution, or the path entered a
+callee, a constant initializer or another stored bound. Each transition
+retains the path to the failure at strictly smaller depth. Ruling out
+an inherited resolution at the original writer and following the new
+writer are separate obligations.
+
+The controls cover comprehension domains, projections and filters,
+quantifier statements and tails, and a constant beside a generic
+constructor. A typed quantifier also stores its own lower bound.
+Changing the resolution of `shift` there makes the outer scan report
+the inner name span.
+
+[RangeProtection](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointInheritance.lean)
+tracks the first writer of each bound in a callable or constant block's
+let annotation. At a fresh writer, a missing dispatch record must come
+from a different source, such as a callee, a constant or a nested bound.
+A reused key points back to an earlier writer whose history is still
+needed. The control gives both endpoints the same key. Injecting a stale
+name at the upper endpoint leaves the scan unchanged. Injecting it at
+the lower endpoint reports the original inferred `Some` span.
+
+[ChildPath.declaredDispatch](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointDeclarationDispatch.lean)
+uses a declaration containing the stored endpoint to rule out an
+inherited function with no signature, including in nested operands.
+[ConstructorHistory.resolvedRow](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointTagSchedule.lean)
+proves that the constructor index has a row for both specialized and
+ordinary lookups, including ordinary fallback. The checker can publish
+an index before filling its type, or find a local row before checking
+arguments that allocate more types. The proof follows both through
+model lowering and the two queue drains. `ChildPath.declarationBoundary`
+therefore rules out a local dispatch failure in a declaration bound.
+Controls inject a dangling index at an inferred `Some` in an alias and
+both variant payload forms. Another allocates `Tag<Bool>` while checking
+the argument to `Tag<Int>::Full`, then deletes the original row and
+checks the diagnostic at the call span.
+
+[requestResidual](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutSound.lean)
+keeps the first failing request and the path to its diagnostic. The
+saved outer slot supplies the binder recording mode even for a repeated
+receiver. This excludes local binder failures in comprehensions, maps,
+quantifiers and action choices. A committed lookup would have to read
+an ordinary call or member with no executable signature. For a stored
+bound, [ChildPath.dispatchFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointResidual.lean)
+traces a dispatch in the writer's scope to a smaller path across a
+source boundary or to an inherited name. The latter requires a vacant
+slot at the writer and cannot arise in a separated declaration.
+
+[requestRoutes](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutSound.lean)
+follows the same diagnostic even when the final job is an action in
+another scope. [RecursiveSite.route](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointRoute.lean)
+recurs at a smaller depth through callee blocks, nested range writers
+and constant assignments with a committed caller. Four cases remain
+for a missing record. A committed call can lack a signature, a range
+writer can inherit a name, a nested record in a bound can
+lack a lookup, or a constant can be read without a committed caller
+at the writer's key.
+
+For a binder in a computed endpoint, [EndpointValue.patternEntry](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointPattern.lean)
+uses the binder loop up to the writer's exit. Later declarations keep
+both ordinary and specialized pattern slots occupied. This proves
+presence even if replay selects a different type. The layout and
+range checks use the selected type, and exact readback still requires
+the original conflict and shadowing checks.
+
+A separate control makes a sibling call share the name span of a nested
+builtin. This leaves an ordinary entry without
+a clash, and the occurrence check rejects the shared span.
+
 `Path.origin` follows the initializer result through the final rows to
 recover the range check. `Path.recorded` applies `intervalRecorded` to
 either key, including equal keys. The audit excludes a dangling nominal
@@ -273,7 +639,7 @@ successful statement prefix leaves the exact budget for the suffix.
 A failed statement fails for every continuation. A Boolean tail at a
 fresh span distinguishes that case even when the tail has no fuel.
 
-[requestCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutSound.lean)
+[requestNamedCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutSound.lean)
 keeps the covered input on success. On failure, `Named` pairs the reported
 owner, unit, span and tag with a source witness. `RequestLimit.rejects`
 rules out a successful scan using that witness alone after selection.
@@ -502,8 +868,18 @@ independent source witness. The remaining `OpenVisit` cases are exactly
 the missing-record errors. Each keeps the failed child or a `DispatchGap`
 at the recorded path or method span. The latter requires a conflict-free
 final lookup that disagrees with the checker's resolution write despite
-the surviving action signature. Ruling out missing records on checked
-inputs remains necessary for `checkedCases`.
+the surviving action signature.
+
+[BoundDispatch.impossible](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyBoundSignature.lean)
+closes the last missing-record case. An unsigned name read by a stored
+endpoint would have to come from a direct model or formula reference.
+The first writer of the bound locates the endpoint inside a checker
+operand. The occurrence budget separates that operand from all direct
+references, even in repeated visits to one formula. The same lowering
+traversal then preserves signatures at that slot, including through
+generic instantiation and imported fairness bodies. Ordinary expression
+visits can still write a function name there. Its signature survives
+the final queue, contradicting the missing signature.
 
 [recordedCall](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyCallRecorded.lean)
 recovers the committed suffix of a callee from its declaration, unit and
@@ -734,6 +1110,7 @@ succeeds would reintroduce the premise we need to prove.
 | `QuantifierBinder`, `SequenceSum` | A choice or sum lacks exactly one simple name binder, or a sum ranges over a sequence. |
 | `EmptySetOf`, `EmptyLiteralType` | A set comprehension has zero binders, or an empty sequence or set literal has an incompatible checked layout as defined below. |
 | `OptionStruct` | The node is `.struct` and its recorded type is `.option _`. This includes an empty field list. Paths and calls have separate rules. |
+| `LiteralFields` | A struct or named constructor literal without a spread omits a field of the final recorded declaration. After the supplied inputs pass, report the first missing name in declaration order at the literal span. |
 | `ConstantShorthand`, `AtomShorthand`, `NestedNatShorthand` | An omitted field value resolves to a constant or model atom, or resolves to a local at a nested Nat destination. For the last case `valueOf` checks a synthesized path directly, so the field name gets resolution but no expression-type write. Exclude an independent effective type write at that site. |
 | `BitPattern`, `NestedAlternative` | Explicit bit-vector pattern or an or-pattern outside arm expansion. A constructor spelling in an ordinary binding is a local. |
 | `GuardedMatch`, `ResultTry`, `StructPattern` | Guarded value match, propagating Result let, or struct destructuring. A named variant payload still uses constructor resolution. |
@@ -883,7 +1260,10 @@ global constructor candidates. A later declaration can change a pattern
 decision in either direction. The committed guard theorem applies after
 declarations. Its table hypothesis in
 [EndpointPatternGap.excludes](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointMatchPath.lean)
-does not follow for this interval.
+does not follow for this interval. [EndpointValue.matchDescent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointMatchPath.lean)
+instead uses [successful pattern replay](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyReplayKnown.lean)
+at the recorded scrutinee type. It follows the selected child even when
+a later declaration changed the table or a literal narrowed to Nat.
 
 [WholeBodyLimitsTest](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
 checks ten graphs. The following failures pass recording and root selection,
@@ -922,6 +1302,33 @@ stops the match before either dispatch strategy. `ArmPlan.replayIssue`
 classifies the limit and `ArmPlan.replaySource` locates the source arm.
 The checker still accepts the same graphs. Translation and the frozen
 judgments are unchanged.
+
+### Literal fields in computed bounds
+
+`Check.declareTypes` reserves an empty struct row. While checking
+`State.x: 0..=(Later {}, 2).1` before `struct Later { y: Int }`,
+`Check.structExprAt` sees that row and accepts the empty literal.
+`Check.defineTypes` then fills the row. The projection selects 2, but
+translation visits both tuple elements. At `abdedf62a` the full scan
+passed and both `typeOkOf` and `trModel` failed with
+`translator: no value for the field y`.
+
+`LiteralFields` uses the final recorded type and, for a named payload,
+the recorded constructor owner and index. After checking supplied inputs,
+the scanner compares declaration names against explicit and shorthand
+identifier text. A spread goes through the usual base check instead.
+`RecordVisit.Issue.incomplete` requires absence of the actual base.
+`RecordVisit.fieldCoverage` proves that a successful visit without a base
+supplies every declared field. Independently, `EndpointValue.recordMissing`
+rules out a lost declaration during the scan. A struct reservation remains
+a struct even when its field list grows.
+
+[WholeBodyLimitsTest](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
+checks the forward omission at unit 0, empty owner, span 510..524 with
+detail `y`, and retains both translation failures. Moving `Later` first
+makes the checker reject the omission. Supplying `y` on the completed row,
+leaving the final row empty, or spreading a complete constant into the
+forward literal each passes scanning and translation.
 
 ### Checker write coverage
 
@@ -985,7 +1392,8 @@ still select symbolic maps. The scanner distinguishes `{[1][0]}` from
 `{[1][1]}`. It conservatively limits a translatable tuple projection,
 including one in an unused let. Full agreement on closed domains, conflicting
 writes, recursive retries and the costs of all fallback paths remains
-to be established along with `checkedCases`.
+part of translation soundness. Classifying the scanner's refusals does
+not prove that every successful scan translates.
 The controls sample the tags and do not establish exhaustiveness.
 
 ICR #9 keeps the [observed receiver](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyValues.lean)

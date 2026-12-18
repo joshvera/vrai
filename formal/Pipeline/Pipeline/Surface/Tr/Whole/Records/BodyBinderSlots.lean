@@ -28,7 +28,7 @@ theorem Step.progress (step : Step b n a) : Pass.Progress true b a := by
     | expr => exact ((Pass.step d).exprAt _ _).progress run
     | block => exact ((Pass.step d).blockAt _ _).progress run
   | value run _ dest => exact (interval run dest).progress
-  | @type _ d _ _ _ _ _ run => exact ((Pass.step d).domainWantAt _ _).progress run
+  | @type _ d _ _ _ _ _ run _ => exact ((Pass.step d).domainWantAt _ _).progress run
 
 theorem Step.safeAt {names} {k : FocusAt names} (step : Step b n a)
     (off : child k (walk m n)) (h : State k b) : State k a := by
@@ -38,7 +38,7 @@ theorem Step.safeAt {names} {k : FocusAt names} (step : Step b n a)
     | expr => exact ((Slots.step d).exprAt _ _ (child.expr (d := m) off) h run).1
     | block => exact ((Slots.step d).blockAt _ _ (child.block (d := m) off) h run).1
   | @value _ d _ _ _ _ _ run _ _ => exact ((Slots.step d).exprAt _ _ off.binder.2 h run).1
-  | @type _ d _ _ _ _ _ run => exact ((Slots.step d).domainWantAt _ _ off.binder.2 h run).1
+  | @type _ d _ _ _ _ _ run _ => exact ((Slots.step d).domainWantAt _ _ off.binder.2 h run).1
 
 theorem Step.safe (step : Step b n a)
     (off : child k (walk m n)) (h : State k b) : State k a :=

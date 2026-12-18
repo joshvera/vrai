@@ -64,18 +64,18 @@ theorem Framed.noLookup {kind i n err} (seen : Framed c (.mk kind s))
 /-- A failed child of a framed value must leave the current visit.
 Continue at a smaller child depth with either a callee or the checker
 that supplied a range endpoint. -/
-theorem Framed.exit {hist : BodyHistory.History g m c.st} {idx q i n j leaf err}
+theorem Framed.exit {i n j leaf err}
     (seen : Framed c x)
     (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
-    (caller : BodyHistory.At hist idx q) (owner : c.key = q.key)
     (valid : c.unit < c.st.units.size) (path : ChildPath i (.job c n (.value x)) j leaf)
     (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
     (∃ k child, k < i ∧ StatementSlot.BlockTarget c.st child ∧ ChildPath k child j leaf) ∨
-    ∃ a : ScanCx, ∃ k code unit y adj fuel, k < i ∧ a.st = c.st ∧ a.key = q.key ∧
+    ∃ a : ScanCx, ∃ k code unit y adj fuel, k < i ∧ a.st = c.st ∧ a.key = c.key ∧
       c.st.boundExprs.get? code = some (y,unit,adj) ∧
       CheckedEndpoint (endpoint a code unit) y ∧
       ChildPath k (.job (endpoint a code unit) fuel (.value y)) j leaf := by
-  cases seen.binders hc selected caller rfl owner valid path gap bad with
+  obtain ⟨hist⟩ := BodyHistory.checkedHistory hc
+  cases seen.binders hc selected hist rfl rfl valid path gap bad with
   | callee lt target tail => exact .inl ⟨_,_,lt,target,tail⟩
   | @lookup a _ _ _ state _ _ localVisit atSite _ lookup =>
     subst leaf

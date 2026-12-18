@@ -18,18 +18,25 @@ variable {xs : List Arm} {q : Pattern} {loc : Span} {i j n : Nat}
   {leaf : Child} {err : BodyLimits.Problem} {g : Graph} {m : String}
   {rs : BodyLimits.RequestRoots c.st}
 
-theorem Vacant.scrutinee {sv : V} (site : Vacant x sp b a)
-    (run : ValueRun (d+1) b (.mk (.match_ x xs) s) w z)
+theorem Vacant.scrutineeBody {sv : V} (site : Vacant x sp b a)
     (body : (Check.exprBodyAt (d+1) (.mk (.match_ x xs) s) w).run b = .ok (v,u))
     (first : (Check.exprAt d x none).run b = .ok (sv,a)) :
-    Vacant (.mk (.match_ x xs) s) sp b z := by
+    Vacant (.mk (.match_ x xs) s) sp b u := by
   refine ⟨fun _ => MatchSlot.costOfAt (names := true) site.cost,?_⟩
   intro k n eq room start
   cases n with
   | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
   | succ n =>
     obtain ⟨paid,others,_⟩ := MatchSlot.separateAt eq site.cost room
-    exact finishName run body (MatchSlot.valueAt body first (site.keep eq paid start) others)
+    exact MatchSlot.valueAt body first (site.keep eq paid start) others
+
+theorem Vacant.scrutinee {sv : V} (site : Vacant x sp b a)
+    (run : ValueRun (d+1) b (.mk (.match_ x xs) s) w z)
+    (body : (Check.exprBodyAt (d+1) (.mk (.match_ x xs) s) w).run b = .ok (v,u))
+    (first : (Check.exprAt d x none).run b = .ok (sv,a)) :
+    Vacant (.mk (.match_ x xs) s) sp b z := by
+  have part := site.scrutineeBody body first
+  exact ⟨part.cost,fun eq room start => finishName run body (part.keep eq room start)⟩
 
 theorem Framed.scrutinee (seen : Framed c (.mk (.match_ x xs) s)) : Framed c x := by
   obtain ⟨_,_,_,_,run,valid,good,home,tables,keep,frame⟩ := seen.visit

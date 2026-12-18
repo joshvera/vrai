@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyModelGuard
 import Pipeline.Surface.Tr.Whole.Records.BodyRecursiveSite
 import Pipeline.Surface.Tr.Whole.Records.BodyExprRegistry
 import Pipeline.Surface.Tr.Whole.Records.BodyResolutionHeaders
@@ -722,10 +723,61 @@ theorem directFormulas (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
       line.unit src cost ((fromFile st _).subset listed) (Ne.symm item)⟩
   exact .inl fun live => (same live.1).elim
 
+open BodyLayout.NamedDispatch.HeaderName.Lookup (Guard)
+open BodyExpr.Lexical (Keeps)
+
+/-- An unwritten expression site must remain empty. A header site
+can be revisited while resolving a type, but any function recorded
+there must retain its signature. Both follow the same model walk. -/
+inductive ModelWatch where
+  | vacant
+  | header
+
+def ModelWatch.Holds (watch : ModelWatch) (u : Nat) (sp : Span) (j : Nat) (s : St) : Prop :=
+  match watch with
+  | .vacant => State ((ordinaryName u sp).home j) s
+  | .header => Guard u sp j s
+
+variable {watch : ModelWatch}
+
+namespace ModelWatch.Holds
+variable {s : St} {j : Nat}
+
+theorem cur (h : watch.Holds u sp j s) : s.cur = j := by
+  cases watch
+  · exact State.cur h
+  · exact h.1
+
+theorem atUnit (h : watch.Holds u sp j s) (i : Nat) :
+    watch.Holds u sp i {s with cur := i} := by
+  cases watch
+  · exact State.atUnit h i
+  · exact Guard.switch h i
+
+theorem settingsSource (h : watch.Holds u sp j s) : Good ((ordinaryName u sp).home j) s.model := by
+  cases watch
+  · exact (show State _ _ from h).model
+  · exact h.2.1
+
+theorem specs (h : watch.Holds u sp j s) : Good ((ordinaryName u sp).home j) s.specs := by
+  cases watch
+  · exact (show State _ _ from h).specs
+  · exact h.2.2.1
+
+theorem applyStep {α : Type} [Support α] {work : Check.M α} {x t}
+    (h : watch.Holds u sp j s) (run : work.run s = .ok (x,t))
+    (safe : Slots.Safe ((ordinaryName u sp).home j) work)
+    (guarded : Keeps (Guard u sp j) work) : watch.Holds u sp j t := by
+  cases watch
+  · exact (safe h run).1
+  · exact guarded h run
+
+end ModelWatch.Holds
+
 /-- Inputs to model lowering for either kind of recorded visit.
 The direct-block premise is used only for an actual direct job. -/
-structure ModelInputs (u : Nat) (sp : Span) (s : St) (unit : Nat := 0) : Prop where
-  initial : State ((ordinaryName u sp).home unit) s
+structure ModelInputs (watch : ModelWatch) (u : Nat) (sp : Span) (s : St) (unit : Nat := 0) : Prop where
+  initial : watch.Holds u sp unit s
   log : FormulaLog s s
   formulas : ∀ name f b j, s.callables.get? name = some (.formula f b j) →
     Good ((ordinaryName u sp).home j) f.body
@@ -736,7 +788,7 @@ theorem modelInputs (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
     (keep : v ∈ p.direct → ∀ t, (checkBlock q.sig q.item).run q.start = .ok ((),t) →
       State (ordinaryAt v q (home v.job) sp) q.start →
       State (ordinaryAt v q (home v.job) sp) t) :
-    ModelInputs (home v.job) sp p.defined := by
+    ModelInputs .vacant (home v.job) sp p.defined := by
   have h := formulaLogAtModel p selected
   have log : FormulaLog p.defined p.defined := ⟨h.ledger,h.signatures,fun _ _ _ _ => id⟩
   rw [p.visits,List.append_assoc] at mem
@@ -749,20 +801,19 @@ theorem modelInputs (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
 /-- A committed continuation sees the updated state and only formulas
 that were already registered at its input. No equality of the full
 callable tables is required when the checker queues new methods. -/
-theorem ModelInputs.progress {s t : St} {unit} (initial : ModelInputs u sp s unit)
+theorem ModelInputs.progress {s t : St} {unit} (initial : ModelInputs watch u sp s unit)
     (eff : Pass.Progress true s t) (nd : t.callableOrder.Nodup)
-    (held : State ((ordinaryName u sp).home unit) t) : ModelInputs u sp t unit := by
+    (held : watch.Holds u sp unit t) : ModelInputs watch u sp t unit := by
   have log := initial.log.progress eff nd
   exact ⟨held,⟨log.ledger,log.signatures,fun _ _ _ _ => id⟩,
     fun k f b j hit => initial.formulas k f b j (log.previous k f b j hit)⟩
 
 theorem ModelInputs.step {s t : St} {α : Type} [Support α] {work : Check.M α} {x unit}
-    (initial : ModelInputs u sp s unit) (run : work.run s = .ok (x,t))
+    (initial : ModelInputs watch u sp s unit) (run : work.run s = .ok (x,t))
     (nd : t.callableOrder.Nodup) (effects : Pass.Safe work)
-    (safe : Slots.Safe ((ordinaryName u sp).home unit) work) :
-    ModelInputs u sp t unit ∧ Good ((ordinaryName u sp).home unit) x := by
-  obtain ⟨held,out⟩ := safe initial.initial run
-  exact ⟨initial.progress (effects.progress run) nd held,out⟩
+    (safe : Slots.Safe ((ordinaryName u sp).home unit) work)
+    (guarded : Keeps (Guard u sp unit) work) : ModelInputs watch u sp t unit :=
+  initial.progress (effects.progress run) nd (initial.initial.applyStep run safe guarded)
 
 theorem modelCallable {k : FocusAt true} {e : SExpr} (what : String) (src : Good k e) :
     Slots.Safe k (Check.callable e what) := by

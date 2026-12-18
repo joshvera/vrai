@@ -53,7 +53,7 @@ theorem sizeAccounts :
   · intro p fail
     rcases a.bad fail with ⟨loc,err,valid⟩ | ⟨key,fuel,e,u,adj,hit,read,err⟩
     · exact .inl ⟨_,loc,⟨rfl,err⟩,valid⟩
-    exact .inr ⟨_,⟨key,fuel,e,u,adj,hit,read,rfl⟩,rfl,err⟩
+    exact .inr (.inl ⟨_,⟨key,fuel,e,u,adj,hit,read,rfl⟩,rfl,err⟩)
 
 theorem slotAccounts :
     Accounts d c ((inputs c).slot s) ((scans d c).slot s) := by

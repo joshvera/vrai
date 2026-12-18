@@ -260,17 +260,22 @@ private def preserveTypes (g : MVarId) (s z : Lean.Expr) : TacticM Unit := do
         for h in ← g.apply (← mkAppM name args) do h.refl)).isSome then return
   throwError "unclassified type agreement {g}"
 
-private def preserveTrail (g : MVarId) : TacticM Unit := do
-  let t ← instantiateMVars (← g.getType)
-  if (← observing? g.assumption).isSome then return
-  let [slots,types] ← g.applyConst ``TypeTrail.mk | throwError "expected a type trail"
-  preserveTypes types t.appFn!.appArg! t.appArg!
-  for h in ← slots.applyConst ``KeepsSlots.ofTables do
+private def preserveSlots (slots : MVarId) (rule : Name) : TacticM Unit := do
+  for h in ← slots.applyConst rule do
     let ok ← [``keepSame,``KeepsSlots.insert,``KeepsSlots.insertIfNew].anyM fun name =>
       return (← observing? (do
         let [] ← h.applyConst name | throwError "incomplete slot preservation"
         pure ())).isSome
-    unless ok do throwError "unclassified expression type write {h}"
+    unless ok do throwError "unclassified recording table write {h}"
+
+private def preserveTrail (g : MVarId) : TacticM Unit := do
+  let t ← instantiateMVars (← g.getType)
+  if (← observing? g.assumption).isSome then return
+  let [slots,types,names] ← g.applyConst ``TypeTrail.mk | throwError "expected a type trail"
+  preserveTypes types t.appFn!.appArg! t.appArg!
+  if (← observing? names.assumption).isNone then
+    for h in ← names.applyConst ``Pass.ResFrame.same do h.refl
+  preserveSlots slots ``KeepsSlots.ofTables
 
 private def advance (g : MVarId) (t : Lean.Expr) : TacticM Unit := do
   if let some proof ← observing? (less t.appFn!.appArg! t.appArg!) then
@@ -297,6 +302,17 @@ private partial def proveIndex (g : MVarId) : TacticM Unit := g.withContext do
       if (← observing? (do
         for h in ← g.applyConst rule do h.refl)).isSome then return
     throwError "missing specialization owner {g}"
+  if t.isAppOf ``GetterIndex then
+    for d in (← getLCtx).decls.toList.reverse do
+      let some d := d | continue
+      if !d.type.isAppOf ``State then continue
+      let old ← mkAppM ``Indexed.getters #[d.toExpr]
+      if ← isDefEq t (← inferType old) then return ← g.assign old
+      if (← observing? (do
+        let rule ← mkAppOptM ``GetterIndex.keep #[some d.type.appArg!,some t.appArg!,some old]
+        for h in ← g.apply rule do
+          if (← h.getType).isAppOf ``CallTrail then h.assumption else h.refl)).isSome then return
+    throwError "missing derived field signature {g}"
   if t.isAppOf ``Entries then
     let values ← project (mkApp (mkConst ``Check.St.boundExprs) (← reduce t.appArg!))
     for d in (← getLCtx).decls.toList.reverse do
@@ -309,6 +325,32 @@ private partial def proveIndex (g : MVarId) : TacticM Unit := g.withContext do
         for h in ← g.apply rule do
           if (← h.getType).isAppOf ``Eq then
             h.refl
+            continue
+          if (← h.getType).isAppOf ``PopulatedRows then
+            if (← observing? (do
+              let [] ← h.applyConst ``PopulatedRows.refl | throwError "changed nominal rows"
+              pure ())).isNone then
+              h.assumption
+            continue
+          if (← h.getType).isAppOf ``Pass.Published then
+            if (← observing? (do
+              let [] ← h.applyConst ``Pass.Published.refl | throwError "changed constructor table"
+              pure ())).isNone then
+              let [] ← h.applyConst ``Pass.Published.insert | throwError "unclassified constructor write"
+            continue
+          if (← h.getType).isAppOf ``KeepsConstants then
+            if (← observing? (do
+              let [] ← h.applyConst ``KeepsConstants.refl | throwError "changed constants"
+              pure ())).isNone then
+              let [] ← h.applyConst ``KeepsConstants.insert | throwError "unclassified constant write"
+            continue
+          if (← h.getType).isAppOf ``CallTrail then
+            if (← observing? (do
+              for eq in ← h.applyConst ``CallTrail.same do eq.refl)).isNone then
+              h.assumption
+            continue
+          if (← h.getType).isAppOf ``PatternSlots then
+            preserveSlots h ``And.intro
             continue
           preserveTrail h
         return

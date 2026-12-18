@@ -117,13 +117,13 @@ theorem Replayed.pathRemaining {loc} (twice : Replayed c (.mk kind sp))
 
 /-- A missing recording cannot end at a path. Its only recursive child
 is a constant assignment in its value unit with the caller's key. -/
-theorem Replayed.pathChild {idx q} {hist : History g m c.st} {rs : BodyLimits.RequestRoots c.st}
+theorem Replayed.pathChild {source : String} {rs : BodyLimits.RequestRoots c.st}
     (twice : Replayed c (.mk kind sp)) (form : PathVisit.Form kind pos)
     (hc : Check.checkModel g m true = .ok c.st) (selected : BodyLimits.roots c.st = .ok rs)
-    (caller : At hist idx q) (key : c.key = q.key)
+    (hist : History g m c.st) (key : c.key = source)
     (path : ChildPath i (.job c n (.value (.mk kind sp))) j leaf)
     (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
-    ∃ a : ScanCx, ∃ k fuel x, a.st = c.st ∧ a.key = q.key ∧ k < i ∧ ValueRecording a x ∧
+    ∃ a : ScanCx, ∃ k fuel x, a.st = c.st ∧ a.key = source ∧ k < i ∧ ValueRecording a x ∧
       ChildPath k (.job a fuel (.value x)) j leaf := by
   cases path with
   | here =>
@@ -140,7 +140,7 @@ theorem Replayed.pathChild {idx q} {hist : History g m c.st} {rs : BodyLimits.Re
   | down edge rest =>
     cases edge with
     | path _ next =>
-      obtain ⟨_,_,_,state,owner,hit,tail⟩ := next.constantChild selected caller rfl key rest gap
+      obtain ⟨_,_,_,state,owner,hit,tail⟩ := next.constantChild selected hist rfl key rest gap
       exact ⟨_,_,_,_,state,owner,Nat.lt_succ_self _,hit,tail⟩
     | branch h => cases h <;> cases form
     | compound other | operand other => cases other <;> cases form

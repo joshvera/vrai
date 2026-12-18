@@ -133,8 +133,9 @@ def Note (c : BodyLimits.ScanCx) (sp : Span) (b z : Check.St) (r : Res) : Prop :
     ((a.inMono || a.synthetic) = true → a.within = some c.key) ∧
     ((a.inMono || a.synthetic) = false → c.st.monoRes.get? (c.key,c.unit,sp.lo,sp.hi) = none)
 
-theorem Form.note {b z} (form : Form kind sp) (visit : ValueRun d b (.mk kind s) want z)
-    (unit : b.cur = c.unit) (later : During z c.st) (active : z.record = true)
+theorem Form.noteWith {b z} (form : Form kind sp) (visit : ValueRun d b (.mk kind s) want z)
+    (unit : b.cur = c.unit) (keep : ∀ k, z.consts.contains k = true → c.st.consts.contains k = true)
+    (active : z.record = true)
     (within : (z.inMono || z.synthetic) = true → z.within = some c.key)
     (free : (z.inMono || z.synthetic) = false → NoOverlap c z) :
     ∃ r, (∀ key, r ≠ Res.fn key) ∧ Present c.st r ∧ Note c sp b z r := by
@@ -148,14 +149,22 @@ theorem Form.note {b z} (form : Form kind sp) (visit : ValueRun d b (.mk kind s)
   have wrote := (Pass.Safe.noteRes _ _).progress (b := true) write
   refine ⟨r,value,?_,a,u,pre,pre.cur.trans unit,wrote.record.symm.trans (post.record.symm.trans active),
     write,post,?_,?_⟩
-  · unfold Present
-    rw [later.constants,post.constants,wrote.constants]
-    exact defined
+  · intro key h
+    apply keep
+    rw [post.constants,wrote.constants]
+    exact defined key h
   · intro mono
     have h := Prod.mk.inj mode
     exact h.1.symm.trans (within (h.2.trans mono))
   · exact atRecordedSite free write (wrote.record.symm.trans (post.record.symm.trans active))
       post.during.resolutions (Prod.mk.inj mode).2 (pre.cur.trans unit)
+
+theorem Form.note {b z} (form : Form kind sp) (visit : ValueRun d b (.mk kind s) want z)
+    (unit : b.cur = c.unit) (later : During z c.st) (active : z.record = true)
+    (within : (z.inMono || z.synthetic) = true → z.within = some c.key)
+    (free : (z.inMono || z.synthetic) = false → NoOverlap c z) :
+    ∃ r, (∀ key, r ≠ Res.fn key) ∧ Present c.st r ∧ Note c sp b z r := by
+  exact form.noteWith visit unit (by rw [later.constants]; exact fun _ => id) active within free
 
 theorem Form.recorded (form : Form kind sp) (ok : ValueRecording c (.mk kind s)) :
     ∃ a r u, a.cur = c.unit ∧ a.record = true ∧ (∀ key, r ≠ Res.fn key) ∧

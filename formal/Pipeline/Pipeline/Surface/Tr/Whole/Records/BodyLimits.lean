@@ -91,6 +91,11 @@ private def pathValue (go : Visit) (c : ScanCx) (n : Nat) (s : Span) (p : Path) 
   | some (.local_ _) | some (.ctor ..) | some (.atom ..) => pure ()
   | _ => missing c p.span "value resolution"
 
+/-- A forward declaration can gain fields after its literal was checked.
+Use the completed row in declaration order. Shorthand supplies its name. -/
+def firstMissingField (decl : List Check.Field) (fs : List (Ident × Option Expr)) :=
+  decl.find? fun f => !fs.any (fun r => r.1.text == f.name)
+
 private def record (go : Visit) (c : ScanCx) (n : Nat) (s : Span) (p : Path)
     (fs : List (Ident × Option Expr)) (base : Option Expr) : Result := do
   let some t := typed c s | missing c s "record type"
@@ -111,7 +116,10 @@ private def record (go : Visit) (c : ScanCx) (n : Nat) (s : Span) (p : Path)
           conversion c x.span 64 src f.ty
       | some (.ctor ..) => budget c x.span (n-1) "constructor shorthand"
       | _ => missing c x.span "shorthand resolution"
-  if let some b := base then atType go c n b
+  match base with
+  | some b => atType go c n b
+  | none =>
+    if let some f := firstMissingField decl fs then stop c s .literalFields f.name
 
 /-- A missing declaration alone is insufficient evidence of an intrinsic.
 Check the receiver, method and arity against the ordinary checker rules. -/
@@ -156,6 +164,15 @@ private def actionKey (c : Cx) (e : Expr) : Except Problem (Option String) := do
   let some (.fn k) ← dispatch c e s | return none
   let some (.action ..) := c.st.callables.get? k | return none
   return some k
+
+/-- inlineFn.result checks an unmarked nested return after the body.
+The caller's active stack does not determine the recording owner. -/
+def checkReturn (a : Cx) (r : CTy) (body : Block) : Result := do
+  let .mk _ tail _ := body
+  if (a.wantAtRec a.unit tail.sp).isSome then return
+  if natNested r then
+    let some src := a.tyAtRec a.unit tail.sp | missing a tail.sp "return type"
+    conversion a tail.sp 64 src r
 
 /-- An active pure declaration still needs its first letRec body. Only
 a signature installed around that body cuts a subsequent call. -/
@@ -205,7 +222,9 @@ private def invoke (go : Visit) (c : ScanCx) (n : Nat) (s : Span) (key : String)
   -- registered explicit parameters. Do not let zip discard a formal.
   if !step && args.length != params.length then stop c s .callArity key
   for ((.mk _ a,t),i) in (args.zip params).zipIdx do dest go c (n-2-i) t a
-  go own (n-2-args.length) (.block step f.body)
+  if step then return ← go own (n-2-args.length) (.block true f.body)
+  go own (n-2-args.length) (.block false f.body)
+  checkReturn own r f.body
 
 private def call (go : Visit) (c : ScanCx) (n : Nat) (e : Expr) (callee : Expr)
     (args : List Arg) : Result := do

@@ -43,12 +43,14 @@ private theorem singleBinding {seq acc out pat dom pos}
       obtain ⟨⟨⟩,_,check,_⟩ := bindRun rest
       exact bindingKnown check
 
-structure CheckedPatterns (c : ScanCx) (bs : List Binder) : Prop where
-  sites : Recorded c bs
+structure CheckedPatterns (c : ScanCx) (bs : List Binder) (exactRead : Bool := true) : Prop where
+  sites : Recorded c bs exactRead
   known : ∀ ⦃p dom pos⦄, Binder.mk p dom pos ∈ bs → BindingKnown p
 
-theorem Loop.checkedPatterns {seq start} (loop : Loop c d seq bs start) :
-    CheckedPatterns c bs := by
+variable {exactRead : Bool}
+
+theorem Loop.checkedPatterns {seq start} (loop : Loop c d seq bs start exactRead) :
+    CheckedPatterns c bs exactRead := by
   refine ⟨loop.sites,?_⟩
   intro p dom pos hit
   obtain ⟨prior,rest,rfl⟩ := List.append_of_mem hit
@@ -60,14 +62,14 @@ theorem Loop.checkedPatterns {seq start} (loop : Loop c d seq bs start) :
 
 private theorem single {q : _root_.Surface.Path} {dom pos name}
     (valid : Index.State (Index.extent b) b) (kd : Index.Good (Index.extent b) kw)
-    (known : Recording c b) (later : Pass.During z c.st)
+    (known : Recording c b exactRead) (later : Pass.During z c.st)
     (run : (Check.scope (do
       let kt ← Check.domainWantAt d dom kw
       Check.notePat sp kt
       Check.bind name kt
       let item ← Check.exprAt d e vw
       pure ({ty := .map kt item.ty} : V))).run b = .ok (v,z)) :
-    CheckedPatterns c [.mk (.mk (.path q) sp) dom pos] := by
+    CheckedPatterns c [.mk (.mk (.path q) sp) dom pos] exactRead := by
   constructor
   case known =>
     intro pat input loc hit
@@ -92,7 +94,7 @@ private theorem single {q : _root_.Surface.Path} {dom pos name}
     (finish.trans (Pass.Safe.leave.progress leave)).during.trans later⟩
 
 private theorem tuple {names : List String}
-    (valid : Index.State (Index.extent b) b) (known : Recording c b)
+    (valid : Index.State (Index.extent b) b) (known : Recording c b exactRead)
     (later : Pass.During z c.st)
     (run : (Check.scope (do
       let kt ← Check.scope do
@@ -103,7 +105,7 @@ private theorem tuple {names : List String}
       for (n,t) in names.zip pts do Check.bind n t
       let item ← Check.exprAt d e vw
       pure ({ty := .map kt item.ty} : V))).run b = .ok (v,z)) :
-    CheckedPatterns c bs := by
+    CheckedPatterns c bs exactRead := by
   obtain ⟨_,_,enter,inside,leave⟩ := scopeRun run
   obtain ⟨_,_,keys,last⟩ := bindRun inside
   obtain ⟨start,_,nest,check,pop⟩ := scopeRun keys
@@ -130,9 +132,11 @@ open BinderPath (Recorded)
 variable {key : Expr} {bs : List Binder} {seq : Bool} {filter : Option Expr}
   {q : Quant} {body : _root_.Surface.Block}
 
-theorem Framed.checkedMap (seen : Framed c (.mk (.mapOf key e bs) s)) :
-    BinderPath.CheckedPatterns c bs := by
-  obtain ⟨d,_,_,_,_,run,valid,dest,known,later⟩ := seen.patternEntry
+variable {exactRead : Bool}
+
+theorem BinderPath.Entry.checkedMap (seen : BinderPath.Entry c (.mk (.mapOf key e bs) s) exactRead) :
+    BinderPath.CheckedPatterns c bs exactRead := by
+  obtain ⟨d,_,_,_,_,run,valid,dest,known,later⟩ := seen
   rw [Check.exprBodyAt.eq_def] at run
   dsimp only [Expr.k] at run
   cases d with
@@ -147,6 +151,10 @@ theorem Framed.checkedMap (seen : Framed c (.mk (.mapOf key e bs) s)) :
         | solve | contradiction
         | solve | exact BinderPath.tuple valid known later run
         | solve | exact BinderPath.single valid (by checker_index) known later run
+
+theorem Framed.checkedMap (seen : Framed c (.mk (.mapOf key e bs) s)) :
+    BinderPath.CheckedPatterns c bs :=
+  BinderPath.Entry.checkedMap seen.patternEntry
 
 theorem Framed.mapPatterns (seen : Framed c (.mk (.mapOf key e bs) s)) : Recorded c bs :=
   seen.checkedMap.sites
@@ -169,8 +177,11 @@ theorem BinderPath.actionPatterns {any : AnyBody} (slot : ActionSlot c (.mk (.an
 
 /-- Reachable binder failures always have a selected type. The
 remaining checks concern that type, its pattern and its range keys. -/
-theorem BinderPath.Recorded.resolve {pos : Span} {goal : Prop}
-    (sites : Recorded c bs) (gap : Requirements.BinderGap c bs pos)
+def BinderPath.Present (c : ScanCx) (bs : List Binder) : Prop :=
+  ∀ ⦃p dom pos⦄, Binder.mk p dom pos ∈ bs → ∃ t, c.patTyRec c.unit p.sp = some t
+
+theorem BinderPath.Present.resolve {pos : Span} {goal : Prop}
+    (sites : BinderPath.Present c bs) (gap : Requirements.BinderGap c bs pos)
     (layout : ∀ {p dom loc t}, Binder.mk p dom loc ∈ bs →
       c.patTyRec c.unit p.sp = some t → Diagnosis c.st t .missingRecord → goal)
     (pattern : ∀ {p dom loc t depth}, Binder.mk p dom loc ∈ bs →
@@ -181,10 +192,22 @@ theorem BinderPath.Recorded.resolve {pos : Span} {goal : Prop}
       c.st.boundExprs.get? key = none → goal) : goal := by
   cases gap with
   | slot hit absent =>
-    obtain ⟨_,read⟩ := (sites hit).present
+    obtain ⟨_,read⟩ := sites hit
     exact nomatch (read.symm.trans absent)
   | layout hit read why => exact layout hit read why
   | pattern hit read why => exact pattern hit read why
   | bound hit read order miss => exact bound hit read order miss
+
+theorem BinderPath.Recorded.resolve {pos : Span} {goal : Prop}
+    (sites : Recorded c bs) (gap : Requirements.BinderGap c bs pos)
+    (layout : ∀ {p dom loc t}, Binder.mk p dom loc ∈ bs →
+      c.patTyRec c.unit p.sp = some t → Diagnosis c.st t .missingRecord → goal)
+    (pattern : ∀ {p dom loc t depth}, Binder.mk p dom loc ∈ bs →
+      c.patTyRec c.unit p.sp = some t → PatternIssue c true depth t p pos .missingRecord → goal)
+    (bound : ∀ {p dom t depth step before key fuel}, Binder.mk p dom pos ∈ bs →
+      c.patTyRec c.unit p.sp = some t →
+      (Sizing.ofType c depth step t).targets = before ++ [(key,fuel)] →
+      c.st.boundExprs.get? key = none → goal) : goal :=
+  BinderPath.Present.resolve (fun _ _ _ hit => (sites hit).present) gap layout pattern bound
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.NamedDispatch

@@ -21,10 +21,9 @@ variable {g : Graph} {model : String} {st : St} {hist : History g model st}
   {phase : Phases hist} {key : String} {row : Check.ConstDef}
   {rs : BodyLimits.RequestRoots st} {pos : Span}
 
-theorem constantFrame {idx q} (visit : ConstantRows.Visit st phase.declared key row x)
+theorem constantFrame (visit : ConstantRows.Visit st phase.declared key row x)
     (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
-    (caller : At hist idx q) (state : c.st = st)
-    (owner : c.key = q.key) (unit : c.unit = row.valueUnit) :
+    (state : c.st = st) (unit : c.unit = row.valueUnit) :
     Framed c x := by
   obtain ⟨_,run⟩ := ValueRun.full visit.run
   obtain ⟨valid,want⟩ := visit.indices
@@ -32,27 +31,28 @@ theorem constantFrame {idx q} (visit : ConstantRows.Visit st phase.declared key 
   · rw [state]; exact visit.later
   · intro y u site
     obtain ⟨active,stable⟩ :=
-      visit.survives selected assigned site caller (c := c.toCx) state owner unit
+      visit.survives selected assigned site (c := c.toCx) state unit
     exact ⟨active,stable,(fun _ => (declaredNames phase selected state).earlier
       (visit.toDeclared site)),fun _ => .inl (visit.afterValue selected assigned site).2.atNode.within⟩
   intro name site
-  obtain ⟨job,mem,hit⟩ := Option.bind_eq_some_iff.mp caller.position
-  have mono := visit.resolutionAbsent selected assigned (site.cost checkDepth)
-    (List.mem_of_getElem? mem) hit
-  rw [BodyLimits.resolved,Cx.resAtRec,state,owner,unit,mono]
+  have mono : st.monoRes.get? (c.key,row.valueUnit,name.lo,name.hi) = none := by
+    rcases ownerCases phase c.key row.valueUnit name with ⟨_,mem,_,hit,eq⟩ | ⟨_,vacant⟩
+    · rw [eq]; exact visit.resolutionAbsent selected assigned (site.cost checkDepth) mem hit
+    exact vacant.owner _
+  rw [BodyLimits.resolved,Cx.resAtRec,state,unit,mono]
   exact constantAbsent visit selected assigned site
 
 variable {i j n : Nat} {target leaf : Child} {err : BodyLimits.Problem}
 
-theorem constantPath {idx q} (edge : PathVisit.Edge c n sp pos target)
-    (selected : BodyLimits.roots st = .ok rs) (caller : At hist idx q)
-    (state : c.st = st) (owner : c.key = q.key)
+theorem constantPath {source : String} (edge : PathVisit.Edge c n sp pos target)
+    (selected : BodyLimits.roots st = .ok rs) (history : History g model st)
+    (state : c.st = st) (owner : c.key = source)
     (path : ChildPath i target j leaf) (gap : Frontier err j leaf) :
-    ∃ a : ScanCx, ∃ fuel x, a.st = st ∧ a.key = q.key ∧ a.unit < st.units.size ∧
+    ∃ a : ScanCx, ∃ fuel x, a.st = st ∧ a.key = source ∧ a.unit < st.units.size ∧
       Framed a x ∧ ChildPath i (.job a fuel (.value x)) j leaf := by
   cases edge with
   | @constant k row x ty _ found assigned _ =>
-    obtain ⟨phase⟩ := phases hist
+    obtain ⟨phase⟩ := phases history
     rw [state] at found
     obtain ⟨v⟩ := ConstantRows.committed phase found assigned
     cases path with
@@ -61,7 +61,7 @@ theorem constantPath {idx q} (edge : PathVisit.Edge c n sp pos target)
       cases edge
       obtain ⟨_,tail⟩ := Operand.expected path gap
       exact ⟨PathVisit.home c k row,_,x,state,owner,(v.location assigned).1,
-        constantFrame v selected assigned caller state owner rfl,tail⟩
+        constantFrame v selected assigned state rfl,tail⟩
 
 
 /-- After unwrapping constants and projecting fields, an unresolved
@@ -81,15 +81,15 @@ inductive FieldEnd (st : St) (owner : String) (cap j : Nat) (leaf : Child)
       (seen : Framed c y) (edge : Requirements.BinderChild c y child)
       (path : ChildPath k child j leaf) : FieldEnd st owner cap j leaf err
 
-theorem Framed.fields {idx q} (seen : Framed c e)
+theorem Framed.fields {source : String} (seen : Framed c e)
     (hc : Check.checkModel g model true = .ok st) (selected : BodyLimits.roots st = .ok rs)
-    (caller : At hist idx q) (state : c.st = st) (owner : c.key = q.key)
+    (history : History g model st) (state : c.st = st) (owner : c.key = source)
     (valid : c.unit < st.units.size) (path : ChildPath i (.job c n (.value e)) j leaf)
     (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
-    FieldEnd st q.key i j leaf err := by
-  suffices follow : ∀ {t a y fuel}, Framed a y → a.st = st → a.key = q.key →
+    FieldEnd st source i j leaf err := by
+  suffices follow : ∀ {t a y fuel}, Framed a y → a.st = st → a.key = source →
       a.unit < st.units.size → ChildPath t (.job a fuel (.value y)) j leaf →
-      t ≤ i → FieldEnd st q.key i j leaf err from
+      t ≤ i → FieldEnd st source i j leaf err from
     follow seen state owner valid path (Nat.le_refl _)
   clear seen state owner valid path
   intro t a y fuel input eq key unit trail limit
@@ -97,8 +97,8 @@ theorem Framed.fields {idx q} (seen : Framed c e)
   | ind t ih =>
     have step : ProbeEnd a t j leaf err := by
       subst st
-      exact input.probes hc selected (BodyStmt.Guard.registered hist selected)
-        ⟨unit,Pass.noOpaque hist⟩ trail gap bad
+      exact input.probes hc selected (BodyStmt.Guard.registered history selected)
+        ⟨unit,Pass.noOpaque history⟩ trail gap bad
     cases step with
     | callee lt target rest =>
       exact .callee (Nat.lt_of_lt_of_le lt limit) (eq ▸ target) rest
@@ -106,7 +106,7 @@ theorem Framed.fields {idx q} (seen : Framed c e)
     | binder lt hit edge rest =>
       exact .binder (Nat.lt_of_lt_of_le lt limit) eq key unit hit edge rest
     | constant lt _ _ edge rest =>
-      obtain ⟨_,_,_,same,owner,valid,hit,tail⟩ := constantPath edge selected caller eq key rest gap
+      obtain ⟨_,_,_,same,owner,valid,hit,tail⟩ := constantPath edge selected history eq key rest gap
       exact ih _ lt hit same owner valid tail (Nat.le_trans (Nat.le_of_lt lt) limit)
     | field lt hit edge rest =>
       have le := Nat.le_trans (Nat.le_of_lt lt) limit

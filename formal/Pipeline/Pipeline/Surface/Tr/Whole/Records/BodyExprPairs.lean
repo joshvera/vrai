@@ -90,6 +90,10 @@ theorem seedIndexRun {xs : List SExpr} {indices : List Nat} {choice}
     z = s ∧ ∀ i, choice = some i → i ∈ indices := by
   exact contextIndexRun (fun i => xs[i]!) run
 
+/-- Expose the unchanged state for consumers of the ordered pair trace. -/
+theorem contextState {test} (probe : (Check.needsContext x).run s = .ok (test,z)) : z = s :=
+  readsContext _ _ probe
+
 /-- The only nontrivial scalar layout identification is that Nat and
 ranges erase to Int. Retain signedness, width and static decimal types. -/
 def scalar : Check.Ty → Option Check.Ty

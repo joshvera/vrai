@@ -140,9 +140,8 @@ theorem Named.children {kind sp k child} (named : Named kind)
     obtain ⟨lt,need⟩ := Specialized.edgeOf ok.rootSlot edge
     exact ⟨_,_,lt,need,fun hit => Specialized.argument ok hit⟩
 
-theorem resolvedName {f args s} (ok : ResolutionRoot c (.mk (.call f args) s))
+theorem callForm {f args s d b w z} (run : ValueRun d b (.mk (.call f args) s) w z)
     (plain : ¬ ActionPredicate.Form (.call f args)) : Named (.call f args) := by
-  obtain ⟨d,_,_,_,run,_⟩ := ok
   obtain ⟨_,_,body,_⟩ := run.body
   cases d with
   | zero => rw [Check.exprBodyAt] at body; contradiction
@@ -165,6 +164,11 @@ theorem resolvedName {f args s} (ok : ResolutionRoot c (.mk (.call f args) s))
         cases eq
         exact .ordinary (fun h => plain (.predicate (.inl h))) (fun h => plain (.predicate (.inr h)))
       contradiction
+
+theorem resolvedName {f args s} (ok : ResolutionRoot c (.mk (.call f args) s))
+    (plain : ¬ ActionPredicate.Form (.call f args)) : Named (.call f args) := by
+  obtain ⟨d,_,_,_,run,_⟩ := ok
+  exact callForm run plain
 
 theorem namedOrPredicate {f args s} (ok : RootRecording c (.mk (.call f args) s))
     (plain : ¬ ActionPredicate.Form (.call f args)) : Named (.call f args) :=
@@ -360,16 +364,16 @@ variable {g : Graph} {m : String} {st : Check.St} {w : History g m st}
 
 /-- A missing recording cannot stop at the destination wrappers.
 The scanner uses the assignment unit and retains the caller's key. -/
-theorem PathVisit.Edge.constantChild {idx q}
+theorem PathVisit.Edge.constantChild {source : String}
     (edge : PathVisit.Edge c n sp pos child)
-    (selected : BodyLimits.roots st = .ok rs) (caller : At w idx q)
-    (state : c.st = st) (key : c.key = q.key)
+    (selected : BodyLimits.roots st = .ok rs) (history : History g m st)
+    (state : c.st = st) (key : c.key = source)
     (path : ChildPath i child j leaf) (gap : Frontier err j leaf) :
-    ∃ a : ScanCx, ∃ fuel x, a.st = st ∧ a.key = q.key ∧ ValueRecording a x ∧
+    ∃ a : ScanCx, ∃ fuel x, a.st = st ∧ a.key = source ∧ ValueRecording a x ∧
       ChildPath i (.job a fuel (.value x)) j leaf := by
   cases edge with
   | @constant k row x ty _ found assigned _ =>
-    obtain ⟨phase⟩ := phases w
+    obtain ⟨phase⟩ := phases history
     rw [state] at found
     obtain ⟨v⟩ := ConstantRows.committed phase found assigned
     cases path with
@@ -378,7 +382,7 @@ theorem PathVisit.Edge.constantChild {idx q}
       cases edge
       obtain ⟨_,tail⟩ := Operand.expected path gap
       exact ⟨home c k row,_,x,state,key,
-        v.recording (c := home c k row) selected assigned caller state key rfl,tail⟩
+        v.recording (c := home c k row) selected assigned state rfl,tail⟩
 
 namespace ValueRecording
 
@@ -400,14 +404,14 @@ inductive AfterConstants (st : Check.St) (owner : String) (cap j : Nat) (leaf : 
 /-- Follow arbitrary chains of constant reads, including forward
 references. Each path edge spends one unit of scanner depth before
 the argument and expected-type wrappers, which spend none. -/
-theorem constantDescent {idx q e}
+theorem constantDescent {source : String} {e}
     (hc : Check.checkModel g m true = .ok st) (selected : BodyLimits.roots st = .ok rs)
-    (caller : At w idx q)
-    (state : c.st = st) (key : c.key = q.key)
+    (history : History g m st)
+    (state : c.st = st) (key : c.key = source)
     (ok : ValueRecording c e) (path : ChildPath i (.job c n (.value e)) j leaf)
     (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
-    AfterConstants st q.key i j leaf := by
-  suffices ∀ cap, i ≤ cap → AfterConstants st q.key cap j leaf from this i (Nat.le_refl _)
+    AfterConstants st source i j leaf := by
+  suffices ∀ cap, i ≤ cap → AfterConstants st source cap j leaf from this i (Nat.le_refl _)
   intro cap le
   induction i using Nat.strongRecOn generalizing c n e with
   | ind i ih =>
@@ -424,7 +428,7 @@ theorem constantDescent {idx q e}
       exact .bound (Nat.lt_of_lt_of_le lt le) state key stored path
     | constant lt _ _ edge path =>
       obtain ⟨_,_,_,same,owner,hit,tail⟩ :=
-        edge.constantChild selected caller state key path gap
+        edge.constantChild selected history state key path gap
       exact ih _ lt same owner hit tail (Nat.le_trans (Nat.le_of_lt lt) le)
 
 end ValueRecording

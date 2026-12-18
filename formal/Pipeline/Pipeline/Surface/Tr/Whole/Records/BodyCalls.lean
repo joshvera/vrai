@@ -330,12 +330,19 @@ private theorem payloadChildren {fs : List Check.Field} :
   rintro ⟨⟨_,_⟩,_⟩ hit _
   exact Routes.bind (Routes.ask (.actual (.argument (List.of_mem_zip hit).1))) (fun _ => Routes.pure)
 
-private theorem namedChildren
-    (safe : resolutionClash c p.span = false →
-      (Check.pathText p ≠ "enabled" ∧ Check.pathText p ≠ "steps_to") ∨
-      (∃ key, resolved c p.span = some (.fn key)) ∨
-      (∃ t i, resolved c p.span = some (.ctor t i))) :
-    Routes (NamedChild c p args) (named (source c) n s x args p) := by
+/-- Without a checker premise the first argument of an action probe
+may also be visited as an action. Retain the exact conditions so
+ordinary and specialized calls can still exclude that branch. -/
+private def ActionInput (c : ScanCx) (p : _root_.Surface.Path) (args : List Arg) (child : Child) :=
+  resolutionClash c p.span = false ∧
+  (∀ key, resolved c p.span ≠ some (.fn key)) ∧
+  (∀ t i, resolved c p.span ≠ some (.ctor t i)) ∧
+  (Check.pathText p = "enabled" ∨ Check.pathText p = "steps_to") ∧
+  ∃ name e fuel, Arg.mk name e ∈ args ∧ child = .job c fuel (.action e)
+
+private theorem namedRoutes :
+    Routes (fun child => NamedChild c p args child ∨ ActionInput c p args child)
+      (named (source c) n s x args p) := by
   intro child need
   unfold named at need
   rcases need with bad | ⟨r,hit,more⟩
@@ -343,13 +350,14 @@ private theorem namedChildren
   have read := (lookupSource (child := child)).2 hit
   dsimp only at more
   split at more
-  · cases invokeChildren more with
+  · left
+    cases invokeChildren more with
     | receiver hit => contradiction
     | retry hit => exact .actual (.expected hit)
     | argument hit => exact .actual (.argument hit)
     | body owner target => exact .body (by rw [owner]; exact read) target
   · split at more
-    · exact payloadChildren more
+    · exact .inl (payloadChildren more)
     contradiction
   have clean : resolutionClash c p.span = false := by
     apply Bool.eq_false_iff.mpr
@@ -358,15 +366,48 @@ private theorem namedChildren
     simp only [clash,↓reduceIte,source,Bind.bind,next,Pure.pure,done,fault] at hit
     simp at hit
   rename_i notFn notCtor
-  rcases safe clean with ⟨enabled,steps⟩ | ⟨_,fn⟩ | ⟨_,_,ctor⟩
-  case inr.inl => exact False.elim (notFn _ (read.symm.trans fn))
-  case inr.inr => exact False.elim (notCtor _ _ (read.symm.trans ctor))
+  rw [← read] at notFn notCtor
   split at more <;> try contradiction
   · cases more
-    exact .actual (.expected List.mem_cons_self)
+    exact .inl (.actual (.expected List.mem_cons_self))
+  · cases more
+    exact .inr ⟨clean,notFn,notCtor,.inl (by assumption),_,_,_,List.mem_cons_self,rfl⟩
   · rcases more with rfl | ⟨_,_,rfl⟩
-    · exact .value List.mem_cons_self
-    · exact .value (List.mem_cons_of_mem _ List.mem_cons_self)
+    · exact .inr ⟨clean,notFn,notCtor,.inr (by assumption),_,_,_,List.mem_cons_self,rfl⟩
+    exact .inl (.value (List.mem_cons_of_mem _ List.mem_cons_self))
+  · rcases more with rfl | ⟨_,_,rfl⟩
+    · exact .inl (.value List.mem_cons_self)
+    exact .inl (.value (List.mem_cons_of_mem _ List.mem_cons_self))
+
+private theorem namedChildren
+    (safe : resolutionClash c p.span = false →
+      (Check.pathText p ≠ "enabled" ∧ Check.pathText p ≠ "steps_to") ∨
+      (∃ key, resolved c p.span = some (.fn key)) ∨
+      (∃ t i, resolved c p.span = some (.ctor t i))) :
+    Routes (NamedChild c p args) (named (source c) n s x args p) := by
+  intro child need
+  rcases namedRoutes need with route | ⟨clean,notFn,notCtor,probe,_⟩
+  · exact route
+  rcases safe clean with ⟨enabled,steps⟩ | ⟨_,fn⟩ | ⟨_,_,ctor⟩
+  · exact (probe.elim enabled steps).elim
+  · exact (notFn _ fn).elim
+  exact (notCtor _ _ ctor).elim
+
+theorem callInputs :
+    Routes (fun child => (∃ p, NamedChild c p args child) ∨
+      ∃ name e fuel, Arg.mk name e ∈ args ∧ child = .job c fuel (.action e))
+      (call (source c) n s x args) := by
+  intro child need
+  unfold call at need
+  split at need
+  case h_3 => exact False.elim (Routes.stopped (allowed := fun _ => False) need)
+  all_goals
+    rcases need with bad | ⟨_,same,need⟩
+    · contradiction
+    cases same
+    rcases namedRoutes need with route | ⟨_,_,_,_,action⟩
+    · exact .inl ⟨_,route⟩
+    exact .inr action
 
 theorem callChildren {sp} (enabled : Check.pathText p ≠ "enabled")
     (steps : Check.pathText p ≠ "steps_to") :
@@ -535,13 +576,22 @@ private theorem lookupGap {b} {allowed : Span → Prop} :
   split <;> simp
   cases b <;> split <;> simp
 
-private theorem invoked {loc} (read : resolved c s = some (.fn key))
-    (bad : (invoke (source c) n s key recv args).issue loc .missingRecord) :
-    CallGap c s loc := by
-  obtain ⟨rfl,why⟩ := invokeGap bad
+/-- A field or method never consults a constructor row. Only a
+function resolution at the receiver's member name can fail locally. -/
+def ReceiverGap (c : ScanCx) (site loc : Span) : Prop :=
+  loc = site ∧ ∃ key, resolved c site = some (.fn key) ∧ InvokeGap c key
+
+theorem ReceiverGap.call {loc} (gap : ReceiverGap c s loc) : CallGap c s loc := by
+  obtain ⟨rfl,_,read,why⟩ := gap
   exact .invoke read why
 
-theorem fieldGap : Gaps (CallGap c f.span) (field (source c) n x f) := by
+private theorem invokedAt {loc} (read : resolved c s = some (.fn key))
+    (bad : (invoke (source c) n s key recv args).issue loc .missingRecord) :
+    ReceiverGap c s loc := by
+  obtain ⟨rfl,why⟩ := invokeGap bad
+  exact ⟨rfl,_,read,why⟩
+
+theorem fieldInvocation : Gaps (ReceiverGap c f.span) (field (source c) n x f) := by
   unfold field
   rintro loc (bad | ⟨r,hit,more⟩)
   · exact lookupGap bad
@@ -550,16 +600,16 @@ theorem fieldGap : Gaps (CallGap c f.span) (field (source c) n x f) := by
   split at more
   · rcases more with bad | ⟨_,_,inv⟩
     · contradiction
-    exact invoked read inv
+    exact invokedAt read inv
   contradiction
 
 private theorem receiverGap {b r} (read : resolved c f.span = r) :
-    Gaps (CallGap c f.span) (receiver (source c) n x f args b r) := by
+    Gaps (ReceiverGap c f.span) (receiver (source c) n x f args b r) := by
   unfold receiver
   refine Gaps.bind Gaps.ask ?_
   intro _
   split
-  · exact fun _ => invoked read
+  · exact fun _ => invokedAt read
   refine Gaps.branch ?_ Gaps.stopped
   apply Gaps.bind
   · apply Gaps.loop
@@ -567,7 +617,7 @@ private theorem receiverGap {b r} (read : resolved c f.span = r) :
     exact Gaps.bind Gaps.ask (fun _ => Gaps.pure)
   exact fun _ => Gaps.pure
 
-theorem methodGap : Gaps (CallGap c f.span) (method (source c) n s x f args) := by
+theorem methodInvocation : Gaps (ReceiverGap c f.span) (method (source c) n s x f args) := by
   unfold method
   rintro loc (bad | ⟨r,hit,more⟩)
   · exact lookupGap bad
@@ -579,6 +629,12 @@ theorem methodGap : Gaps (CallGap c f.span) (method (source c) n s x f args) := 
     · rcases more with bad | ⟨_,_,bad | ⟨_,_,bad⟩⟩ <;> contradiction
   all_goals exact receiverGap read more
 
+theorem fieldGap : Gaps (CallGap c f.span) (field (source c) n x f) :=
+  fun _ bad => (fieldInvocation bad).call
+
+theorem methodGap : Gaps (CallGap c f.span) (method (source c) n s x f args) :=
+  fun _ bad => (methodInvocation bad).call
+
 private theorem namedGap : Gaps (CallGap c p.span) (named (source c) n s x args p) := by
   unfold named
   rintro loc (bad | ⟨r,hit,more⟩)
@@ -586,7 +642,7 @@ private theorem namedGap : Gaps (CallGap c p.span) (named (source c) n s x args 
   have read := (lookupSource (child := .job c n (.value x))).2 hit
   dsimp only at more
   split at more
-  · exact invoked read more
+  · exact (invokedAt read more).call
   · rename_i _ t i
     split at more
     · rename_i ctor found

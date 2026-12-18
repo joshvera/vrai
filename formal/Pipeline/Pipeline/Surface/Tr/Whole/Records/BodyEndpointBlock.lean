@@ -13,7 +13,7 @@ open BodyStmt (values valuesCons)
 open BodyLimits (ScanCx)
 open NamedDispatch (BlockInputs)
 
-variable {c : ScanCx} {b a z : St} {ss : List Stmt} {t : Expr} {s : Span}
+variable {cut : Check.St} {c : ScanCx} {b a z : St} {ss : List Stmt} {t : Expr} {s : Span}
   {v : V} {w : Option Check.Ty} {d : Nat} {q : _root_.Surface.Block}
 
 namespace EndpointRegion
@@ -22,12 +22,13 @@ namespace EndpointRegion
 to the first initializer, and receives the scope after its pattern. -/
 theorem sequence (valid : Index.State (extent b) b) (good : Index.Good (extent b) w)
     (run : (values d w ss t).run b = .ok (v,z)) :
-    TypeTrail b z ∧ (EndpointRegion c b z → BlockInputs (EndpointValue c) (.mk ss t s)) := by
+    TypeTrail b z ∧ Pass.During b z ∧ (EndpointRegion c cut b z → BlockInputs (EndpointValue c cut) (.mk ss t s)) := by
   induction ss generalizing b with
   | nil =>
     simp only [values,List.forIn_nil,pure_bind] at run
     have le := ((Index.step d).exprAt _ _ good (Index.Extent.refl _) valid run).1
-    exact ⟨Index.Extent.trail le,fun reg => ⟨reg.full run good,by simp⟩⟩
+    exact ⟨Index.Extent.trail le,(((Pass.step d).exprAt _ _).progress run).during,
+      fun reg => ⟨reg.full run good,by simp⟩⟩
   | cons stmt ss ih =>
     obtain ⟨mid,head,rest⟩ := valuesCons run
     cases stmt with
@@ -41,14 +42,17 @@ theorem sequence (valid : Index.State (extent b) b) (good : Index.Good (extent b
       obtain ⟨hi,next,_⟩ := _ih.letPatternAt _ _ _ (Index.Good.val val)
         (Index.Extent.refl _) checked pat
       have grow := Index.Extent.trans lo (Index.Extent.trans body hi)
-      obtain ⟨later,inputs⟩ := ih next (Index.Bound.more grow good) rest
-      refine ⟨(Index.Extent.trail grow).trans later,?_⟩
-      intro reg
+      obtain ⟨later,calls,inputs⟩ := ih next (Index.Bound.more grow good) rest
       have prefixPass : Pass.Safe (ann.mapM (Check.tyAt d)) := by
         have _ih := Pass.step d
         checker_effect
+      have headPass : Pass.Progress true b mid := ((prefixPass.progress read).trans
+        (((Pass.step d).exprAt _ _).progress expr)).trans (((Pass.step d).letPatternAt _ _ _).progress pat)
+      refine ⟨(Index.Extent.trail grow).trans later,headPass.during.trans calls,?_⟩
+      intro reg
       have atRhs := reg.after (prefixPass.progress read) (annotationOwner read) start
-      have input := (atRhs.before ((Index.Extent.trail hi).trans later)).full expr dest
+      have input := (atRhs.before ((Index.Extent.trail hi).trans later)
+        ((((Pass.step d).letPatternAt _ _ _).progress pat).during.trans calls)).full expr dest
       have atPattern := atRhs.after (((Pass.step d).exprAt _ _).progress expr)
         (PathVisit.exprOwner expr) checked
       have same := PathVisit.inactiveOwner (b := after) (z := mid) fun {_} _ h =>
@@ -61,8 +65,8 @@ theorem sequence (valid : Index.State (extent b) b) (good : Index.Good (extent b
       · exact ⟨_,_,_,_,rfl,bindingKnown pat,input⟩
       exact others x mem
 
-theorem block (reg : EndpointRegion c b z) (good : Index.Good (extent b) w)
-    (run : (Check.blockAt d q w).run b = .ok (v,z)) : BlockInputs (EndpointValue c) q := by
+theorem block (reg : EndpointRegion c cut b z) (good : Index.Good (extent b) w)
+    (run : (Check.blockAt d q w).run b = .ok (v,z)) : BlockInputs (EndpointValue c cut) q := by
   obtain ⟨ss,t,s⟩ := q
   cases d with
   | zero => rw [Check.blockAt] at run; contradiction
@@ -73,15 +77,15 @@ theorem block (reg : EndpointRegion c b z) (good : Index.Good (extent b) w)
     cases last
     obtain ⟨scope,dest⟩ := Conditions.pastScope reg.valid enter leave good (.mk ss t s)
     have inside := reg.after scope.pre (PathVisit.inactiveOwner scope.inactive) scope.valid
-    apply (sequence scope.valid dest seq).2
-    apply inside.before
+    apply (sequence scope.valid dest seq).2.2
+    refine inside.before ?_ (Pass.Safe.leave.progress leave).during
     cases leave
-    exact ⟨Index.KeepsSlots.refl _,Index.PreservesTypes.refl _⟩
+    exact ⟨Index.KeepsSlots.refl _,Index.PreservesTypes.refl _,Pass.ResFrame.same rfl rfl rfl⟩
 
 end EndpointRegion
 
-theorem EndpointValue.block (seen : EndpointValue c (.mk (.block q) s)) :
-    BlockInputs (EndpointValue c) q := by
+theorem EndpointValue.block (seen : EndpointValue c cut (.mk (.block q) s)) :
+    BlockInputs (EndpointValue c cut) q := by
   obtain ⟨_,_,_,_,_,body,good,reg⟩ := seen.body
   rw [Check.exprBodyAt.eq_def] at body
   simp only [Expr.k] at body

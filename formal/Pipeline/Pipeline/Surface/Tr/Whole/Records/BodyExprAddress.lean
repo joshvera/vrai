@@ -343,7 +343,9 @@ private theorem sameItem {xs : List Item} {x y : Item} {sp : Span}
       omega
     · exact ih (room.split growsItem (growsList (fun _ => growsItem))).2 l r
 
-private def eligible (s : St) : Item → Prop
+/-- Direct registration skips generic structs and impls that the checker stamps on demand. -/
+def DirectItem (s : St) : Item → Prop
+  | .struct r => r.typeParams.isEmpty = true
   | .impl imp => (Check.monoImpl imp).run s = .ok (false,s)
   | _ => True
 
@@ -351,9 +353,9 @@ private theorem headerOrigin {s t : St} {xs : List Item} {init ys : List Header}
     {fn : Item → List Header → Check.M (ForInStep (List Header))}
     (step : ∀ a hs r z, (fn a hs).run s = .ok (r,z) →
       ∃ more, z = s ∧ r = .yield (hs ++ more) ∧
-        (f ∈ more.map (·.2.2) → f ∈ functions a ∧ eligible s a))
+        (f ∈ more.map (·.2.2) → f ∈ functions a ∧ DirectItem s a))
     (run : (forIn xs init fn).run s = .ok (ys,t)) (mem : f ∈ ys.map (·.2.2)) :
-    f ∈ init.map (·.2.2) ∨ ∃ x ∈ xs, f ∈ functions x ∧ eligible s x := by
+    f ∈ init.map (·.2.2) ∨ ∃ x ∈ xs, f ∈ functions x ∧ DirectItem s x := by
   induction xs generalizing init with
   | nil => rw [List.forIn_nil] at run; cases run; exact .inl mem
   | cons a xs ih =>
@@ -365,9 +367,9 @@ private theorem headerOrigin {s t : St} {xs : List Item} {init ys : List Header}
       exact (List.mem_append.mp old).imp_right fun h => ⟨a,.head _,ok h⟩
     · exact .inr ⟨x,.tail _ m,hit⟩
 
-private theorem headerSource {unit : Nat} {f : FnItem}
+theorem headerSource {unit : Nat} {f : FnItem}
     (mem : f ∈ (Pass.items st unit).map (·.2.2)) :
-    ∃ x ∈ st.units[unit]!.file.items, f ∈ functions x ∧ eligible {st with cur := unit} x := by
+    ∃ x ∈ st.units[unit]!.file.items, f ∈ functions x ∧ DirectItem {st with cur := unit} x := by
   have run := Pass.itemsRun {st with cur := unit}
   unfold Check.fnItems at run
   obtain ⟨_,_,a,h⟩ := bindRun run
@@ -377,7 +379,7 @@ private theorem headerSource {unit : Nat} {f : FnItem}
   refine (headerOrigin ?_ loop mem).resolve_left (by simp)
   intro a xs r c one
   cases a <;> dsimp only at one
-  case fn f => cases one; exact ⟨[(none,none,f)],rfl,rfl,by simp [functions,eligible]⟩
+  case fn f => cases one; exact ⟨[(none,none,f)],rfl,rfl,by simp [functions,DirectItem]⟩
   case impl i =>
     obtain ⟨b,z,read,part⟩ := bindRun one
     have eq : z = {st with cur := unit} := by
@@ -388,11 +390,12 @@ private theorem headerSource {unit : Nat} {f : FnItem}
         | simp only [StateT.run_bind,StateT.run_pure,StateT.run_get,pure_bind] at read
     subst z
     cases b <;> cases part
-    · exact ⟨i.items.map (some i.ty, i.traitPath, ·),rfl,rfl,by simp [functions,eligible,Function.comp_def,read]⟩
+    · exact ⟨i.items.map (some i.ty, i.traitPath, ·),rfl,rfl,by simp [functions,DirectItem,Function.comp_def,read]⟩
     · exact ⟨[],rfl,by simp,by simp⟩
   case struct s =>
     split at one <;> cases one
-    · exact ⟨s.derived.map (some s.name, none, ·),rfl,rfl,by simp [functions,eligible,Function.comp_def]⟩
+    · rename_i plain
+      exact ⟨s.derived.map (some s.name, none, ·),rfl,rfl,by simp [functions,DirectItem,Function.comp_def,plain]⟩
     · exact ⟨[],rfl,by simp,by simp⟩
   all_goals cases one; exact ⟨[],rfl,by simp,by simp⟩
 

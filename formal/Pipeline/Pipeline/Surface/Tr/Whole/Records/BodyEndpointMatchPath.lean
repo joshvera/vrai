@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyReplayKnown
 import Pipeline.Surface.Tr.Whole.Records.BodyEndpointMatch
 import Pipeline.Surface.Tr.Whole.Records.BodyReplayMatch
 
@@ -8,7 +9,7 @@ open _root_.Surface
 open BodyHistory
 open BodyLimits (ScanCx Problem constructorFields)
 
-variable {c : ScanCx} {x : Expr} {xs : List Arm} {s : Span}
+variable {cut : Check.St} {c : ScanCx} {x : Expr} {xs : List Arm} {s : Span}
   {g : Graph} {m : String} {i n j : Nat} {leaf : Child} {err : Problem}
 
 /-- Int and range have the same empty constructor and struct lookups
@@ -44,7 +45,7 @@ theorem EndpointPatternGap.excludes {d z} (failure : EndpointPatternGap c d xs z
   exact miss (PatternReplay.alternatives (BodyStmt.Guard.registered history selected)
     start valid pat home (post.trans tables) ready)
 
-theorem EndpointRegion.matchGap {d b z w v} (reg : EndpointRegion c b z)
+theorem EndpointRegion.matchGap {d b z w v} (reg : EndpointRegion c cut b z)
     (body : (Check.exprBodyAt (d+1) (.mk (.match_ x xs) s) w).run b = .ok (v,z))
     (dest : Index.Good (Index.extent b) w)
     (hc : Check.checkModel g m true = .ok c.st)
@@ -70,19 +71,31 @@ theorem EndpointRegion.matchGap {d b z w v} (reg : EndpointRegion c b z)
 
 /-- Follow the source arm selected by the flat probe or ordered retry.
 Only a local constructor failure needs further declaration evidence. -/
-theorem EndpointValue.matchPath (seen : EndpointValue c (.mk (.match_ x xs) s))
+theorem EndpointValue.matchPath (seen : EndpointValue c cut (.mk (.match_ x xs) s))
     (hc : Check.checkModel g m true = .ok c.st)
     (bad : Child.run i (.job c n (.value (.mk (.match_ x xs) s))) = .error err)
     (path : ChildPath i (.job c n (.value (.mk (.match_ x xs) s))) j leaf)
     (gap : Frontier err j leaf) :
-    (∃ k f y, k < i ∧ EndpointValue c y ∧ ChildPath k (.job c f (.value y)) j leaf) ∨
+    (∃ k f y, k < i ∧ EndpointValue c cut y ∧ ChildPath k (.job c f (.value y)) j leaf) ∨
     ∃ d b w v z, (Check.exprBodyAt (d+1) (.mk (.match_ x xs) s) w).run b = .ok (v,z) ∧
-      EndpointRegion c b z ∧ EndpointPatternGap c d xs z := by
+      EndpointRegion c cut b z ∧ EndpointPatternGap c d xs z := by
   by_cases stop : Frontier err i (.job c n (.value (.mk (.match_ x xs) s)))
   · obtain ⟨_,_,_,_,_,body,dest,reg⟩ := seen.body
     exact .inr ⟨_,_,_,_,_,body,reg,reg.matchGap body dest hc stop bad⟩
   obtain ⟨input,arms⟩ := seen.matching
-  exact .inl (StatementSlot.matchDescent (P := EndpointValue c) input
+  exact .inl (StatementSlot.matchDescent (P := EndpointValue c cut) input
     (fun hit => arms hit) stop path gap)
+
+/-- Pattern replay now discharges the local gap even during type
+declaration. No final-table agreement or exact pre-narrowing type is
+needed to descend to a strictly smaller recorded endpoint visit. -/
+theorem EndpointValue.matchDescent (seen : EndpointValue c cut (.mk (.match_ x xs) s))
+    (path : ChildPath i (.job c n (.value (.mk (.match_ x xs) s))) j leaf)
+    (gap : Frontier err j leaf) :
+    ∃ k f y, k < i ∧ EndpointValue c cut y ∧ ChildPath k (.job c f (.value y)) j leaf := by
+  obtain ⟨input,arms⟩ := seen.matching
+  obtain ⟨_,read⟩ := input.checked.recorded
+  exact StatementSlot.matchDescent (P := EndpointValue c cut) input
+    (fun hit => arms hit) (fun stop => stop.matchRecorded read) path gap
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
