@@ -1111,20 +1111,76 @@ private theorem childAtVisit {out : St} {parent : SExpr} {v : Check.V}
     obtain ⟨history⟩ := BodyHistory.checkedHistory checked
     exact statementPath history selected site.path (.matching run child)
 
-/-- Membership in a predicate, guard, binding or return can use
-the committed write of any child protected through its check. -/
-theorem membershipInsideAtVisit {l r : SExpr} {sp : Span} {raw mid result Φ Γ τ}
-    (here : ExprReached rs (d+2) b (.mk (.binary .in_ l r) sp) w raw mid result z n Φ Γ c τ)
-    (shallow : ¬ PendingWrite (d+4)) :
-    WritesInside c b z (.mk (.binary .in_ l r) sp) := by
+open BodyHistory.Slots in
+/-- If both wrappers finish at the same state, every protected
+recording lifts through either kind of enclosing visit. Recover the
+typed write at its own post-state from the actual input and room. -/
+theorem writesAtExit {raw mid result Φ Γ τ}
+    (here : ExprReached rs d b e w raw mid result z n Φ Γ c τ)
+    (inner : (Check.exprInnerAt (d+1) e w).run b = .ok (raw,z))
+    (quiet : ∀ {i a u}, (Check.actionCallAt i e).run a = .ok (none,u) → u = a) :
+    WritesInside c b z e := by
+  intro x post child
   obtain ⟨_,_,_,run⟩ := here.continuation
-  intro e post site
-  apply childAtVisit here.selected here.path run shallow _ site
-  intro a check
-  rw [Check.actionCallAt.eq_def] at check
-  simp only [_root_.Surface.Expr.k] at check
-  cases check
-  rfl
+  have site := here.path.anchored.site
+  have slot (full : Bool) : BodyExpr.During b e
+      (if full then Check.exprAt (d+2) e w else Check.exprInnerAt (d+1) e w) x post := by
+    refine ⟨fun _ h miss => (quiet miss).symm ▸ h,child.cost,?_⟩
+    intro i m v u h active room checked
+    have eq : u = z := by
+      cases full <;> simp only [Bool.false_eq_true,↓reduceIte] at checked
+      · rw [inner] at checked; cases checked; rfl
+      · rw [run] at checked; cases checked; rfl
+    subst u
+    obtain ⟨held,snap⟩ := child.protect h active room
+    exact ⟨held,snap.atNode,snap.checked.active⟩
+  obtain ⟨start,i,room⟩ := site.input here.selected here.path (slot true)
+  obtain ⟨_,snap⟩ := child.protect start here.recording room
+  have mode : Mode.ofState post = Mode.ofState b := snap.atNode.mode
+  obtain ⟨_,_,_,_,root,lift⟩ := site.lift slot
+  obtain ⟨_,_,checked⟩ := here.path.checkedModel
+  obtain ⟨history⟩ := BodyHistory.checkedHistory checked
+  obtain ⟨state,_,q,_,saved⟩ := root.committed history here.selected lift
+  have committed : Committed q x post st :=
+    ⟨saved.unit,saved.owner,snap.checked,saved.mono,saved.plain,saved.noShadow⟩
+  have key := (congrArg Mode.within mode).trans here.path.owner
+  have unit := (congrArg Mode.cur mode).trans (here.path.facts here.selected).caller
+  exact committed.survives state unit.symm (Option.some.inj (key.symm.trans saved.owner))
+
+private theorem booleanExit {raw mid result}
+    (trace : BodyExpr.Trace d b e w raw mid result z) (boolean : raw.ty = .bool) :
+    (Check.exprInnerAt (d+1) e w).run b = .ok (raw,z) := by
+  obtain ⟨a,inner,meet,_⟩ := trace.continuation
+  suffices z = a by rwa [this]
+  cases w with
+  | none => cases meet; rfl
+  | some t =>
+    have ok := trace.accepts t rfl
+    have eq : t = .bool := by
+      rw [boolean,Check.compatible.eq_def] at ok
+      cases t <;> first | rfl | contradiction
+    subst t
+    simp only [Check.expectedV,Check.expectTy,boolean,show Check.compatible .bool .bool = true by rfl,
+      show Check.narrowsToNat .bool .bool = false by rfl,
+      show Check.needsCoerce .bool .bool = false by rw [Check.needsCoerce.eq_def]; split <;> rfl,
+      show (Check.Ty.bool == Check.Ty.nat) = false by rfl,
+      Bool.not_true,Bool.false_and,Bool.false_eq_true,↓reduceIte,pure_bind] at meet
+    repeat' first
+      | simp only [StateT.run_bind,StateT.run_get,StateT.run_pure,pure_bind] at meet
+      | split at meet
+      | cases meet
+    all_goals rfl
+
+/-- Membership is Boolean at every reached depth. Its expectation
+cannot move the exit beyond the intrinsic recording, including when
+the probe stops at the fixed-width check. -/
+theorem membershipInsideAtVisit {l r : SExpr} {sp : Span} {raw mid result Φ Γ τ}
+    (here : ExprReached rs (d+2) b (.mk (.binary .in_ l r) sp) w raw mid result z n Φ Γ c τ) :
+    WritesInside c b z (.mk (.binary .in_ l r) sp) := by
+  have boolean := (BodyExpr.memberRun here.body).1
+  intro x post child
+  exact writesAtExit here (booleanExit here.toTrace boolean)
+    (by rintro (_|i) a u miss <;> cases miss <;> rfl) child
 
 private theorem completeArgument {l j : Nat} {Φ Γ τ} {p : Prop} {target : Cx}
     (input : ArgumentInput l j Φ Γ c target τ e z p)
@@ -1413,76 +1469,74 @@ private theorem completeProbe {j k : Nat} {l r : SExpr} {sp : Span} {raw mid res
     ∃ a, trAt k Φ Γ c σ l = .ok a := by
   by_cases need : NeedsChildren c (d+4) l
   · exact rest need
-  obtain ⟨shallow,tree⟩ := not_or.mp need
-  exact order.literalArgument here.toTrace here.recording (membershipInsideAtVisit here shallow)
+  obtain ⟨_,tree⟩ := not_or.mp need
+  exact order.literalArgument here.toTrace here.recording (membershipInsideAtVisit here)
     (Classical.byContradiction tree) layout scan
 
 private theorem completeEndpoint {i j k : Nat} {Φ Γ v}
     (checked : (Check.exprAt i e (some .int)).run b = .ok (v,z)) (active : b.record = true)
-    (keep : ¬ PendingWrite (d+4) → WritesInside c b z e)
+    (keep : WritesInside c b z e)
     (rest : NeedsChildren c (d+4) e → BodyLimits.AtTypeScan j c k e →
       ∃ t, trAt k Φ Γ c .int e = .ok t)
     (scan : BodyLimits.AtTypeScan j c k e) :
     ∃ t, trAt k Φ Γ c .int e = .ok t := by
   by_cases need : NeedsChildren c (d+4) e
   · exact rest need scan
-  obtain ⟨shallow,tree⟩ := not_or.mp need
+  obtain ⟨_,tree⟩ := not_or.mp need
   obtain ⟨_,_,_,_,visit⟩ := BodyExpr.traceExpr checked
   have op : LiteralOperand i j k c b e (some .int) v z .int :=
     ⟨checked,active,visit.intLayout,scan⟩
   exact op.argument (.inl rfl) (by intro lit; cases lit)
-    (LiteralTree.input (Classical.byContradiction tree) op rfl (keep shallow))
+    (LiteralTree.input (Classical.byContradiction tree) op rfl keep)
 
-/-- At statement depth the selected check supplies the two operands
-and the nested element writes used by the bit-set shortcut.
-Plain literal probes, domains and range endpoints each discharge
-their own translation at the scanned allowance. -/
-theorem probeChildrenAtVisit {j k : Nat} {l r : SExpr} {sp : Span} {raw mid result Φ Γ τ}
+/-- The selected check supplies all operand writes, including nested
+bit-set elements. Only translation still depends on the child case. -/
+theorem probeChildrenAtVisit {j k : Nat} {pending : Prop} {l r : SExpr} {sp : Span} {raw mid result Φ Γ τ}
     (here : ExprReached rs (d+2) b (.mk (.binary .in_ l r) sp) w raw mid result z n Φ Γ c τ)
-    (children : ProbeChildren d j k Φ Γ c b mid l r (PendingWrite (d+4))
+    (children : ProbeChildren d j k Φ Γ c b mid l r pending
       (NeedsChildren c (d+4))) :
     ProbeChildren d j k Φ Γ c b mid l r := by
   unfold ProbeChildren at children ⊢
   split
   · intro range
-    obtain ⟨domain,probe,lhs,lower,upper⟩ := children range
-    have saved := fun h => range.writes here.toTrace (membershipInsideAtVisit here h)
-    have ends := fun h => range.endpoints (saved h).2
+    obtain ⟨_,_,lhs,lower,upper⟩ := children range
+    have saved := range.writes here.toTrace (membershipInsideAtVisit here)
+    have ends := range.endpoints saved.2
     obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr range.left
     have active := (((BodyHistory.Pass.step range.i).exprAt _ _).run
       (b := true) range.lower).record.trans here.recording
-    exact ⟨fun _ => Classical.byCases domain fun h => (saved h).2 (.here range.right),
-      fun _ => Classical.byCases probe fun h => (saved h).1,
+    exact ⟨fun _ => saved.2 (.here range.right),
+      fun _ => saved.1,
       fun _ scan => completeProbe here range.order trace.intLayout scan fun need => lhs need scan,
-      fun _ => completeEndpoint range.lower here.recording (fun h => (ends h).1) lower,
-      fun _ => completeEndpoint range.upper active (fun h => (ends h).2) upper⟩
+      fun _ => completeEndpoint range.lower here.recording ends.1 lower,
+      fun _ => completeEndpoint range.upper active ends.2 upper⟩
   · rename_i other
     split at children
     · exact False.elim (other _ _ _ _ rfl)
     intro x m t start expected y u order
-    obtain ⟨domain,terms⟩ := children x m t start expected y u order
-    have saved := fun h => order.writes here.toTrace (membershipInsideAtVisit here h)
-    refine ⟨fun _ => Classical.byCases domain fun h => (saved h).2 (.here order.right),?_⟩
+    obtain ⟨_,terms⟩ := children x m t start expected y u order
+    have saved := order.writes here.toTrace (membershipInsideAtVisit here)
+    refine ⟨fun _ => saved.2 (.here order.right),?_⟩
     split <;> rename_i bits <;> rw [bits] at terms
-    · obtain ⟨probe,left,right⟩ := terms
-      refine ⟨fun _ => Classical.byCases probe fun h => (saved h).1,?_,?_⟩
+    · obtain ⟨_,left,right⟩ := terms
+      refine ⟨fun _ => saved.1,?_,?_⟩
       · intro layout _ scan child
         exact completeProbe here order layout scan fun need => left layout need scan child
       intro layout _
       by_cases need : NeedsChildren c (d+4) r
-      · exact completeBits (fun h => (saved h).2) (right layout need)
-      obtain ⟨shallow,tree⟩ := not_or.mp need
+      · exact completeBits (fun _ => saved.2) (right layout need)
+      obtain ⟨_,tree⟩ := not_or.mp need
       exact (Classical.byContradiction tree).bitInputs order.right
-        (order.rightRecord here.recording) layout (saved shallow).2
+        (order.rightRecord here.recording) layout saved.2
     · intro σ lhs rhs
       obtain ⟨probe,domain⟩ := terms σ lhs rhs
       refine ⟨fun _ scan => completeProbe here order lhs scan fun need => probe need scan,?_⟩
       intro _ scan
       by_cases need : NeedsChildren c (d+4) r
       · exact domain need scan
-      obtain ⟨shallow,tree⟩ := not_or.mp need
+      obtain ⟨_,tree⟩ := not_or.mp need
       exact (LiteralTree.ready (Classical.byContradiction tree) order.right
-        (order.rightRecord here.recording) rhs (saved shallow).2 scan).1
+        (order.rightRecord here.recording) rhs saved.2 scan).1
 
 /-- Only this occurrence's site is needed for the layout read.
 The shared expression history covers full and intrinsic exits. -/
@@ -1751,7 +1805,7 @@ theorem membershipAtUse {i j k : Nat} {l domain : SExpr} {sp : Span} {u : St}
     (plain : c.wantAtRec c.unit sp = none)
     (scan : Scanned (j+1) c (k+1) (.value (.mk (.binary .in_ l domain) sp)))
     (children : ∀ d, i = d+1 → ProbeRun d b l domain u →
-      ProbeChildren d j (k-1) Φ Γ c b u l domain (PendingWrite (i+3)) (NeedsChildren c (i+3))) :
+      ProbeChildren d j (k-1) Φ Γ c b u l domain False (NeedsChildren c (i+3))) :
     Ready (k+1) Φ Γ c (.mk (.binary .in_ l domain) sp) τ := by
   have visit := membershipReached here
   apply scannedMembership visit plain scan

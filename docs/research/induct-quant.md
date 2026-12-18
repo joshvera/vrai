@@ -1,5 +1,24 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 169, recover nested membership recordings at the Boolean exit
+
+`writesAtExit` lifts a protected recording through either form of
+the reached visit when its full and intrinsic states agree.
+`VisitSite.input` supplies a real state and occurrence budget.
+The actual protection proof yields a typed write in the caller's
+unit and owner. The enclosing statement commits that write.
+
+Membership returns Bool, so its expected check cannot narrow or
+coerce it. `membershipInsideAtVisit` now works at every depth.
+`ProbeOrder` retains the exact operand endpoints, including the
+intrinsic probe, the set loop, and the reversed range visit.
+`membershipAtUse` no longer requests any operand write.
+
+The controls exercise a fixed-width probe, both endpoint writes,
+plain range translation and a nested literal domain without a
+statement-depth assumption. The focused audit verified 678 reports
+and 53 output checks.
+
 ## Checkpoint 168, use the reached site for the parent layout
 
 `layoutAtUse` specializes `BodyExpr.typeHistory` to the actual

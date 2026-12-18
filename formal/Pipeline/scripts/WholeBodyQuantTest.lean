@@ -564,14 +564,13 @@ theorem suffixProbeFallback {b mid z : Check.St} {d : Nat} {w : Option Check.Ty}
   rw [ordinary,mono,miss,prior]
   rfl
 
-/-- A Boolean statement can use the intrinsic write of a fixed-width
+/-- A reached membership can use the intrinsic write of a fixed-width
 probe even though the literal-set path skips its expected check. -/
 theorem guardProbeWrite {st b a mid z : Check.St} {rs : BodyLimits.RequestRoots st}
     {d n : Nat} {sp : Span} {l r : SExpr} {raw v x y : Check.V}
     {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx}
     (here : BodyExpr.ExprReached rs (d+2) b (.mk (.binary .in_ l r) sp)
       (some .bool) raw mid v z n Φ Γ c .bool)
-    (depth : d+4 = checkDepth-2 ∨ d+4 = checkDepth-1)
     (first : (Check.exprInnerAt d l (some .int)).run b = .ok (x,a))
     (bits : Check.isBv x.ty = true)
     (last : (Check.exprAt d r (some (.set x.ty))).run a = .ok (y,mid)) :
@@ -584,18 +583,17 @@ theorem guardProbeWrite {st b a mid z : Check.St} {rs : BodyLimits.RequestRoots 
   obtain ⟨site,proper⟩ := pair.left (.intrinsic first) (BodyLayout.Operand.interval last
     (BodyHistory.Index.Good.some (BodyHistory.Index.Nominal.set ty)))
   obtain ⟨_,_,_,run⟩ := here.continuation
-  exact membershipInsideAtVisit here (by unfold PendingWrite; omega)
+  exact membershipInsideAtVisit here
     (BodyLayout.Operand.wrap ⟨_,.inl run⟩ here.body site proper)
 
-/-- In a statement range check, the committed endpoint writes and
+/-- At arbitrary nesting depth the committed range endpoint writes and
 the ordinary integer branch follow without a recording premise. -/
 theorem rangeGuardRecordings {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
     {d n : Nat} {sp pos : Span} {l lo hi : SExpr} {inc : Bool} {raw v : Check.V}
     {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx}
     (here : BodyExpr.ExprReached rs (d+2) b
       (.mk (.binary .in_ l (.mk (.range lo hi inc) pos)) sp)
-      (some .bool) raw mid v z n Φ Γ c .bool)
-    (depth : d+4 = checkDepth-2 ∨ d+4 = checkDepth-1) :
+      (some .bool) raw mid v z n Φ Γ c .bool) :
     ∃ range : RangeVisit d b mid l lo hi inc pos,
       BodyStmt.TypeWrite.Survives c range.u lo.sp ∧
       BodyStmt.TypeWrite.Survives c range.z hi.sp ∧
@@ -605,7 +603,7 @@ theorem rangeGuardRecordings {st b mid z : Check.St} {rs : BodyLimits.RequestRoo
   simp only [_root_.Surface.Expr.k] at body
   obtain ⟨range⟩ := rangeVisit (probeRun body).2
   obtain ⟨lhs,rhs⟩ := range.writes here.toTrace
-    (membershipInsideAtVisit here (by unfold PendingWrite; omega))
+    (membershipInsideAtVisit here)
   obtain ⟨lower,upper⟩ := range.endpoints rhs
   exact ⟨range,lower (.here range.lower),upper (.here range.upper),
     range.noBits here.recording (rhs (.here range.right)) lhs⟩
@@ -618,7 +616,6 @@ theorem plainRangeGuard {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st
     (here : BodyExpr.ExprReached rs (d+2) b
       (.mk (.binary .in_ l (.mk (.range lo hi inc) pos)) sp)
       (some .bool) raw mid v z (n+4) Φ Γ c .bool)
-    (depth : d+4 = checkDepth-2 ∨ d+4 = checkDepth-1)
     (plain : c.wantAtRec c.unit sp = none)
     (lhs : PlainEndpoint c l) (lower : PlainEndpoint c lo) (upper : PlainEndpoint c hi)
     (scan : BodyLimits.Scanned (j+1) c (n+4)
@@ -627,10 +624,9 @@ theorem plainRangeGuard {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st
   apply scannedMembership here plain scan
   intro i eq _
   cases Nat.succ.inj eq
-  apply probeChildrenAtVisit here
+  apply probeChildrenAtVisit (pending := False) here
   intro range
-  have shallow : ¬ PendingWrite (d+4) := by unfold PendingWrite; omega
-  exact ⟨fun h => False.elim (shallow h),fun h => False.elim (shallow h),
+  exact ⟨fun h => False.elim h,fun h => False.elim h,
     fun _ _ => lhs.term (k := n),fun _ _ => lower.term (k := n),fun _ _ => upper.term (k := n)⟩
 
 /-- A scanned domain with nested literal sets or maps gets its element
@@ -640,14 +636,13 @@ theorem guardDomainValue {st b mid z m start u : Check.St} {rs : BodyLimits.Requ
     {w target : Option Check.Ty} {t : Check.Ty} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx}
     (here : BodyExpr.ExprReached rs (d+2) b (.mk (.binary .in_ l r) sp)
       w raw mid v z n Φ Γ c .bool)
-    (depth : d+4 = checkDepth-2 ∨ d+4 = checkDepth-1)
     (order : ProbeOrder d b l r mid x m t start target y u)
     (tree : LiteralTree (fun pos => c.wantAtRec c.unit pos = none) r)
     (scan : BodyLimits.Scanned j c k (.value r)) :
     ∃ σ, Front.lay c.st Front.layDepth x.ty = some σ ∧
       BodyExpr.Ready k Φ Γ c r (.set σ) := by
   obtain ⟨_,keep⟩ := order.writes here.toTrace
-    (membershipInsideAtVisit here (by unfold PendingWrite; omega))
+    (membershipInsideAtVisit here)
   obtain ⟨σ,left,right⟩ := order.layouts here.recording (keep (.here order.right)) (.inl scan)
   exact ⟨σ,left,tree.ready order.right (order.rightRecord here.recording) right keep scan⟩
 
@@ -675,14 +670,14 @@ theorem setGuardReady {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
   apply scannedMembership here plain scan
   intro i eq _
   cases Nat.succ.inj eq
-  apply probeChildrenAtVisit here
+  apply probeChildrenAtVisit (pending := False) here
   intro x m t start expected y u order
-  refine ⟨fun h => False.elim (shallow h),?_⟩
+  refine ⟨fun h => False.elim h,?_⟩
   split
-  · exact ⟨fun h => False.elim (shallow h),probe _ _ _ _ _ _ _ _ order,
+  · exact ⟨fun h => False.elim h,probe _ _ _ _ _ _ _ _ order,
       fun _ need => False.elim (complete need)⟩
   · intro σ layout _
-    obtain ⟨keep,_⟩ := order.writes here.toTrace (membershipInsideAtVisit here shallow)
+    obtain ⟨keep,_⟩ := order.writes here.toTrace (membershipInsideAtVisit here)
     obtain ⟨_,read,equal⟩ := (order.probe here.recording).1 keep
     have numeric : BodyExpr.NumericRead c l.sp σ := by
       simp only [BodyExpr.NumericRead,read,Bind.bind,Option.bind,equal,layout]
@@ -729,9 +724,9 @@ theorem computedUpperGuard {st b mid z : Check.St} {rs : BodyLimits.RequestRoots
   apply scannedMembership here plain scan
   intro i eq _
   cases Nat.succ.inj eq
-  apply probeChildrenAtVisit here
+  apply probeChildrenAtVisit (pending := False) here
   intro range
-  exact ⟨fun h => False.elim (shallow h),fun h => False.elim (shallow h),
+  exact ⟨fun h => False.elim h,fun h => False.elim h,
     fun h => False.elim (h.elim shallow fun missing => missing lhs),
     fun h => False.elim (h.elim shallow fun missing => missing lower),upper range⟩
 
@@ -4068,7 +4063,7 @@ theorem tupleValueContexts :
     ``mapAtTrace, ``setAtTrace, ``LiteralTree.ready, ``guardDomainValue,
     ``probeChildrenAtVisit, ``plainRangeGuard,
     ``ProbeOrder.writes, ``RangeVisit.writes, ``RangeVisit.endpoints, ``rangeGuardRecordings,
-    ``membershipInsideAtVisit, ``guardProbeWrite,
+    ``writesAtExit, ``membershipInsideAtVisit, ``guardProbeWrite,
     ``intrinsicProbeTables, ``ProbeOrder.tables, ``membershipTables, ``suffixProbeFallback,
     ``LiteralTree.tables, ``LiteralTree.wantAtRec,
     ``pivotInBounds, ``LiteralTree.probe, ``LiteralTree.pivotState, ``deferredPivot,
