@@ -403,4 +403,57 @@ theorem branches {ks : List Check.Ctor} {pts : List Ty} {start acc : Nat}
 
 end Listed
 
+/-- The checked layout fixes the payload type at every tag. The
+translator and scanner both use this declaration, even when another
+variant has a constructor with the same name. -/
+theorem ListedValues.variant {id : Nat} {name : String} {ks : List Check.Ctor}
+    (same : c.st = a.st) (clear : c.st.opaqueTys = [])
+    (decl : c.st.types[id]? = some ⟨name,.variant ks⟩)
+    (each : ∀ k ∈ ks, ∀ t ∈ k.fields.map (·.ty), ListedValues d a Φ Γ c t) :
+    ListedValues d a Φ Γ c (.def_ id) := by
+  intro n τ m layout scan
+  rw [show Front.layDepth = (Front.layDepth-1)+1 from rfl,Front.lay] at layout
+  simp only [clear,List.contains_nil,Bool.false_eq_true,↓reduceIte,decl,
+    Bind.bind,Option.bind] at layout
+  cases found : Front.layCtors c.st (Front.layDepth-1) ks with
+  | none => rw [found] at layout; contradiction
+  | some pts =>
+    rw [found] at layout
+    cases layout
+    obtain ⟨map,all⟩ := BodyStmt.Guard.payloads (a := c) (Nat.sub_le ..) found
+    have payload : c.payloadTys (.def_ id) = .ok pts := by
+      simp only [Cx.payloadTys,Cx.ctors,decl,pure_bind]
+      exact map
+    have slots : ∀ (i : Nat) (k : Check.Ctor), ks[i]? = some k → ∃ ts,
+        (k.fields.map (·.ty)).mapM c.lay = .ok ts ∧
+        pts[0+i]? = some (Front.payloadTy ts) := by
+      intro i k hit
+      obtain ⟨ts,slot,fields,_⟩ := all i k hit
+      refine ⟨ts,?_,?_⟩
+      · rw [List.mapM_map]
+        exact fields
+      · rw [Nat.zero_add]
+        cases ts <;> exact slot
+    have saved : a.st.types[id]? = some ⟨name,.variant ks⟩ := by rw [← same]; exact decl
+    cases n with
+    | zero => have := scan.size; contradiction
+    | succ n =>
+      simp only [Sizing.ofType,saved] at scan
+      cases n with
+      | zero => have := scan.size; contradiction
+      | succ n =>
+        simp only [Sizing.ofType,BodyLimits.ctors,saved] at scan
+        obtain ⟨per,run,count⟩ := Listed.branches (n := n) (acc := 0) slots each scan
+        refine ⟨per.flatten,?_,by simpa only [Nat.zero_add] using count⟩
+        rw [tyVals.eq_def]
+        simp only [decl]
+        rw [variantVals.eq_def]
+        simp only [payload,Cx.ctors,decl,Bind.bind,Except.bind,pure,Except.pure]
+        change (do
+          let per ← (ks.map fun (k : Check.Ctor) => k.fields.map Check.Field.ty).zipIdx.mapM
+            (Listed.branch n Φ Γ c pts (Front.sumTy pts))
+          return per.flatten) = _
+        rw [run]
+        rfl
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

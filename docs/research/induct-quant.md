@@ -1,5 +1,14 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 213, translate nominal variant values from the checked layout
+
+`ListedValues.variant` uses the shared payload layout theorem to
+recover all constructor indices and field layouts from the final
+declaration. The scanner's two dispatches pay for the corresponding
+calls to `tyVals` and `variantVals`. The control composes a nullary
+tag with a second tag carrying a nominal Boolean and optional Boolean
+record. The integration audit verified 128 reports.
+
 ## Checkpoint 212, enumerate constructor suffixes at their original indices
 
 `Listed.branches` walks the constructor list in the scanner's order,

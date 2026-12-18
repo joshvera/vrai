@@ -751,6 +751,25 @@ private theorem variantSuffix {a : BodyLimits.ScanCx} {c : Cx}
   unfold BodyLimits.cap maxTyVals at count
   omega
 
+/-- A named variant with a nullary tag and a tag containing a
+nominal record. No constructor path or payload slot is supplied. -/
+private theorem listedVariantValues {a : BodyLimits.ScanCx} {c : Cx}
+    {Φ : FnTyEnv} {Γ : TyEnv} {g : Graph} {model record variant : String}
+    {d rid vid : Nat}
+    (hc : Check.checkModel g model true = .ok c.st) (same : c.st = a.st)
+    (row : c.st.types[rid]? = some ⟨record,.struct [⟨"a",.bool⟩,⟨"b",.option .bool⟩]⟩)
+    (tags : c.st.types[vid]? = some ⟨variant,
+      .variant [⟨"Empty",[]⟩,⟨"Full",[⟨"0",.def_ rid⟩]⟩]⟩) :
+    ListedValues d a Φ Γ c (.def_ vid) := by
+  obtain ⟨history⟩ := BodyHistory.checkedHistory hc
+  apply ListedValues.variant same (BodyHistory.Pass.noOpaque history) tags
+  simp only [List.mem_cons,List.not_mem_nil,or_false]
+  rintro _ (rfl | rfl) t mem
+  · contradiction
+  · simp at mem
+    cases mem
+    exact listedRecordValues hc same row
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -794,6 +813,7 @@ private theorem variantSuffix {a : BodyLimits.ScanCx} {c : Cx}
     ``Listed.branchValues, ``ListedValues.option, ``BooleanField.values, ``listedUnionChildren,
     ``ListedValues.record, ``listedRecordValues,
     ``Listed.branches, ``variantSuffix,
+    ``ListedValues.variant, ``listedVariantValues,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do
