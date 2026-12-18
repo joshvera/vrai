@@ -73,4 +73,37 @@ theorem Anchored.single {kind} (parent : Anchored rs c (d+3) b (.mk kind sp) w)
   obtain ⟨_,checked⟩ := form.visit scan body
   exact ⟨_,_,checked⟩
 
+/-- An inner-only operand may itself be a projection or unary operator.
+Preserve its actual check and the parent's fixed boundary for the next step. -/
+theorem Anchored.inner {j t} (parent : Anchored rs c d b e w)
+    (run : (Check.exprInnerAt (j+1) x t).run a = .ok (v,u))
+    (keep : ∀ (full : Bool) {f z}, InnerNested (j+1) a x t f z →
+      During b e (if full then Check.exprAt d e w else Check.exprInnerAt (d-1) e w) f z) :
+    Anchored rs c (j+2) a x t := by
+  obtain ⟨full,_,i,s,p,hint,root,lift⟩ := parent
+  exact ⟨false,⟨_,_,run⟩,i,s,p,hint,root,fun slot => lift (keep full slot)⟩
+
+theorem Anchored.bitProbe {r}
+    (outer : Anchored rs c (d+5) b (.mk (.binary .in_ x r) sp) w)
+    (literal : Check.literalSet r = true)
+    (inner : (Check.exprInnerAt (d+1) x (some .int)).run b = .ok (v,a))
+    (bits : Check.isBv v.ty = true) :
+    Anchored rs c (d+2) b x (some .int) :=
+  outer.inner inner fun full {_ _} slot => During.bitProbe full literal inner bits slot
+
+theorem Anchored.sibling {op l start y}
+    (outer : Anchored rs c (d+8) start (.mk (.binary op l x) sp) w)
+    (kind : UsesPair op l w) (order : LeftFirst start l x)
+    (lhs : (Check.exprAt (d+2) l none).run start = .ok (y,b))
+    (inner : (Check.exprInnerAt (d+1) x (some (Check.siblingTy y.ty))).run b = .ok (v,a)) :
+    Anchored rs c (d+2) b x (some (Check.siblingTy y.ty)) :=
+  outer.inner inner fun full {_ _} slot => During.sibling full kind order lhs inner slot
+
+theorem Anchored.typedSibling {i op l start y}
+    (outer : Anchored rs c (i+5) start (.mk (.binary op l x) sp) w)
+    (kind : TypedOp op) (prev : TypedOp.Sibling op w start l x i (d+2) y b)
+    (inner : (Check.exprInnerAt (d+1) x (some (Check.siblingTy y.ty))).run b = .ok (v,a)) :
+    Anchored rs c (d+2) b x (some (Check.siblingTy y.ty)) :=
+  outer.inner inner fun full {_ _} slot => During.typedSibling full kind prev inner slot
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

@@ -414,6 +414,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Ordinary.typedRecordings,
     ``encloseEither, ``During.single, ``Enclosed.anchored,
     ``Anchored.site, ``Anchored.descend, ``Anchored.single,
+    ``Anchored.inner, ``Anchored.bitProbe, ``Anchored.sibling,
+    ``Anchored.typedSibling,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

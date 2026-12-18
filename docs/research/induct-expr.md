@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 156
+# F0019 expression induction, #440 checkpoint 157
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 157, inner operand visits
+
+`Anchored.inner` preserves the enclosing statement when a bit-vector
+membership probe or an ordinary or typed sibling stops after recording.
+The three applications reuse the existing `During` proofs. They take
+the inner run as evidence and do not claim an expected-type check
+succeeded for the operand. There are 19 open obligations.
 
 ### Checkpoint 156, single operands through either exit
 
