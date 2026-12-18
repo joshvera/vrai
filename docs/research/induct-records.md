@@ -2998,6 +2998,13 @@ scannedValueDispatch uses the selected scan at the original caller and the trans
 The control expands a disjunction and skips a conditional first
 alternative. Both steps count toward the fuel of the original row.
 
+## Checkpoint 292
+
+The checker visit stays at the caller while `queuePlan`, `valueQueue`
+and `scannedValueQueue` use the caller with its translation marker.
+Only the unit and final tables enter the lookup proof. The control
+checks a Boolean head at the marked context.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

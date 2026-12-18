@@ -126,12 +126,13 @@ variable {Γ : TyEnv} {τ : Ty} {st b z u : St} {rs : BodyLimits.RequestRoots st
 /-- Supply the ordered induction for a value match, including the
 retry from a flat constructor. The child starts from the actual test's
 bindings and the expected-type scan at the remaining budget. -/
-theorem scannedValueQueue {want : Option Check.Ty} {raw result : V} {after : St}
+theorem scannedValueQueue {caller : Cx} {mark} {want : Option Check.Ty} {raw result : V} {after : St}
     (selected : BodyLimits.roots st = .ok rs)
-    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ caller τ)
+    (context : c = {caller with met := mark})
     (fits : n+1 ≤ pathFuel)
     (valid : Index.State (extent b) b) (expected : Good (extent b) want)
-    (post : Pass.Tables z c.st)
+    (post : Pass.Tables z caller.st)
     (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
     (layout : Front.lay c.st Front.layDepth t = some σ)
     (same : sc.toCx = scanCx c)
@@ -147,7 +148,7 @@ theorem scannedValueQueue {want : Option Check.Ty} {raw result : V} {after : St}
       Ready r.lets (Γ.extend (c.temp "ms") σ) →
       ∃ a, trAt k Φ (letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx τ body = .ok a) :
     OrderedInput Φ st d b e xs want t τ σ c n Γ := by
-  rcases valueQueue (Φ := Φ) selected here fits valid expected post recorded layout
+  rcases valueQueue (Φ := Φ) selected here context fits valid expected post recorded layout
       (fun path le single => child path le single ((path.reaches same single).passes plan))
       with inputs | ⟨_,_,why⟩
   · exact inputs
@@ -360,7 +361,7 @@ theorem scannedValueMatch {want : Option Check.Ty} {raw result : V} {after : St}
   have queue : ∀ a : ScanCx, a.toCx = scanCx c →
       (ArmPlan.ordered a e.sp v.ty (k+1) xs).run j a false v.ty = .ok () →
       OrderedInput Φ st d b e xs want v.ty τ σ c (k+1) Γ :=
-    fun _ same plan => scannedValueQueue selected here fits valid expected post recorded layout same
+    fun _ same plan => scannedValueQueue selected here (mark := c.met) rfl fits valid expected post recorded layout same
       plan (ordered expr layout same)
   cases names : c.ctorInfo v.ty with
   | error _ =>

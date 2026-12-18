@@ -2650,6 +2650,22 @@ example {Φ : TypedTLA.FnTyEnv} {σ : TypedTLA.Ty} {input : Open Φ σ}
   simp only [List.mem_singleton,_root_.Surface.Arm.mk.injEq] at mem
   exact mem.1 ▸ route
 
+-- The scan at a marked Boolean head reads the caller's checker tables.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e body pos s w raw mid result after fuel Γ τ k} {c : Cx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e [.mk (.mk (.bool true) pos) body pos]) s)
+      w raw mid result after fuel Γ c τ)
+    (fits : k+3 ≤ fuel)
+    (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = .bool) :
+    let marked := {c with met := some (c.unit,s.lo,s.hi)}
+    Matched (Γ.extend (marked.temp "ms") .bool) marked.deeper (k+1) (.mk (.bool true) pos)
+      .bool (fun _ => varAt (Φ := Φ) (marked.temp "ms") .bool) := by
+  obtain ⟨valid,expected⟩ := here.path.index selected
+  exact queuePlan (mark := some (c.unit,s.lo,s.hi)) selected here rfl fits valid expected
+    (here.tables selected) recorded rfl .start (by rw [BodyLimits.pattern]; rfl)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
