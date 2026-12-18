@@ -58,7 +58,7 @@ def HeaderBound (t : St) (k : String) (payload : Check.BoundPayload) : Prop :=
   ∃ a : St, ∃ name row, (∃ b : St, ∃ j, Pass.Valid b j ∧ Pass.key b j.1 j.2 = name ∧
       b.boundExprs.get? k = none ∧ HeaderTypes (Pass.putItem b name j) a row) ∧
     a.boundExprs.get? k = some payload ∧
-    FirstWrite a k payload (t.boundNames.get? k) ∧ a.callables.get? name = none ∧
+    HeaderLog a ∧ FirstWrite a k payload (t.boundNames.get? k) ∧ a.callables.get? name = none ∧
     t.callables.get? name = some row ∧ TypeTrail a t ∧ CallFrame a t
 
 structure HeaderInterval (s t : St) : Prop where
@@ -80,12 +80,12 @@ theorem HeaderInterval.trans (x : HeaderInterval s a) (y : HeaderInterval a t) :
   | some prior =>
     obtain ⟨same,info⟩ := y.bounds _ _ old
     cases Option.some.inj (hit.symm.trans same)
-    obtain ⟨z,name,row,source,key,writer,fresh,sig,slots,calls⟩ :=
+    obtain ⟨z,name,row,source,key,env,writer,fresh,sig,slots,calls⟩ :=
       x.writers (y.trail.unique d) _ _ absent old
-    exact ⟨z,name,row,source,key,by rw [info]; exact writer,fresh,(y.calls d).read d.order sig,
+    exact ⟨z,name,row,source,key,env,by rw [info]; exact writer,fresh,(y.calls d).read d.order sig,
       slots.trans (Extent.trail y.growth),calls.trans (y.calls d)⟩
 
-theorem headerInterval (walk : HeaderWalk s t) (valid : State (extent s) s) :
+theorem headerInterval (walk : HeaderWalk s t) (env : HeaderEnv s) (valid : State (extent s) s) :
     HeaderInterval s t := by
   induction walk with
   | metadata same =>
@@ -97,27 +97,31 @@ theorem headerInterval (walk : HeaderWalk s t) (valid : State (extent s) s) :
     intro d k payload absent hit
     cases absent.symm.trans hit
   | append _ _ left right =>
-    have first := left valid
-    exact first.trans (right first.valid)
+    have first := left env valid
+    exact first.trans (right (env.later first.trail.env) first.valid)
   | @install s z j k row v eq fresh types pre stage =>
     have start : State (extent s) (Pass.putItem s k j) := by
       cases valid; constructor <;> assumption
     obtain ⟨le,mid,good⟩ := headerTypes types start
+    have ready : HeaderEnv z := env.later ⟨pre.input,(pre.names rfl).1,(pre.names rfl).2⟩
+    have last : Pass.Trail z (Pass.putCall z k row) := ⟨⟨rfl,rfl,rfl⟩,List.suffix_refl _⟩
+    have log : CallTrail z (Pass.putCall z k row) := by
+      refine ⟨last.order,?_⟩
+      intro h name value read
+      have miss := headerFresh v eq fresh pre (last.unique ((ready.later last.env).unique h))
+      have ne : k ≠ name := by intro eq; rw [← eq,miss] at read; contradiction
+      simp only [Pass.putCall,Std.HashMap.get?_insert,beq_iff_eq,ne,↓reduceIte,read]
     refine ⟨le,?_,stage.trail,stage.bounds,fun d => ⟨stage.trail.order,fun _ => stage.calls d⟩,?_⟩
     · unfold Pass.putCall
       checker_index
     intro d key payload absent hit
-    have last : Pass.Trail z (Pass.putCall z k row) := ⟨⟨rfl,rfl,rfl⟩,List.suffix_refl _⟩
     have miss := headerFresh v eq fresh pre (last.unique d)
-    refine ⟨z,k,row,⟨s,j,v,eq,absent,types⟩,hit,mid.entries _ _ hit,miss,?_,⟨.refl _,.refl _,.same rfl rfl rfl⟩,
-      ⟨List.suffix_refl _,?_⟩⟩
-    · simp [Pass.putCall]
-    intro _ name value read
-    have ne : k ≠ name := by intro eq; rw [← eq,miss] at read; contradiction
-    simp only [Pass.putCall,Std.HashMap.get?_insert,beq_iff_eq,ne,↓reduceIte,read]
+    exact ⟨z,k,row,⟨s,j,v,eq,absent,types⟩,hit,ready.log (last.unique d),mid.entries _ _ hit,miss,
+      by simp [Pass.putCall],⟨.refl _,.refl _,.same rfl rfl rfl⟩,
+      log.frame ((ready.later last.env).log d)⟩
 
-theorem ordinaryHeaders (valid : State (extent s) s)
+theorem ordinaryHeaders (env : HeaderEnv s) (valid : State (extent s) s)
     (run : Check.declareCallables.run s = .ok ((),t)) : HeaderInterval s t :=
-  headerInterval (Pass.declareWalk run).2 valid
+  headerInterval (Pass.declareWalk run).2 env valid
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Index

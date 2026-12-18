@@ -153,8 +153,13 @@ theorem advance_declareMonoAt {n} (ih : Step n) {s t : St} {key owner f}
         t.callableOrder = key :: a.callableOrder ∧ a.boundExprs = t.boundExprs ∧
         a.boundNames = t.boundNames ∧ TypeTrail a t ∧ Pass.CallFrame a t := by
   obtain ⟨a,row,le,mid,good,pre,rfl⟩ := monoHeader ih valid ty run
+  have calls : Pass.CallFrame a {a with
+      callables := a.callables.insert key row
+      fnDefs := a.fnDefs.insert key (f,a.cur), callableOrder := key :: a.callableOrder} :=
+    monoWriteFrame (row := row) fresh pre rfl rfl
+  have log := CallTrail.ofFrame calls
   refine ⟨le,?_,a,mid,pre,rfl,rfl,rfl,⟨.refl _,.refl _,.same rfl rfl rfl⟩,
-    monoWriteFrame (row := row) fresh pre rfl rfl⟩
+    calls⟩
   checker_index
 
 theorem advance_stampImplAt {n k} (ih : Step n) a b c d (_c : Good k c) (_d : Good k d) :

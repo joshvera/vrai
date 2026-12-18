@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.CheckerTables
 import Pipeline.Surface.Tr.Whole.Records.CheckerTypeTrail
 import Pipeline.Surface.Tr.Whole.Records.CheckerRegistry
 
@@ -194,15 +195,87 @@ theorem KeepsConstants.insert {xs : ConstantTable} {k row} :
   intro name hit
   simp [Std.HashMap.contains_insert,hit]
 
+/-- Ordinary header keys are determined at the end of the type pass.
+Pin that environment to the recording input. The condition on the log
+then travels backwards even across the initial name-table writes. -/
+def beforeHeaders : M Unit := do
+  Check.declareTypes
+  Check.declareConsts false
+  Check.checkGivens
+  Check.defineTypes
+
+def HeaderEnv (s : St) : Prop :=
+  ∃ a, beforeHeaders.run (BodyEntry.recordingStart s) = .ok ((),a) ∧ Pass.Env a s
+
+def HeaderLog (s : St) : Prop :=
+  ∃ a, beforeHeaders.run (BodyEntry.recordingStart s) = .ok ((),a) ∧
+    Pass.Unique {a with callableOrder := s.callableOrder}
+
+theorem sameInput {s t : St} (h : Stable s t) :
+    BodyEntry.recordingStart t = BodyEntry.recordingStart s :=
+  congrArg (fun src : BodyLimits.Cache.Source =>
+    ({units := src.units, model := src.model, plain := src.plain, record := true} : St)) h
+
+theorem HeaderEnv.later {s t : St} (env : HeaderEnv s) (later : Pass.Env s t) : HeaderEnv t := by
+  obtain ⟨a,run,base⟩ := env
+  exact ⟨a,by rwa [sameInput later.input],base.trans later⟩
+
+theorem HeaderEnv.earlier {s t : St} (env : HeaderEnv t) (pre : Pass.Env s t) : HeaderEnv s :=
+  env.later ⟨Eq.symm pre.input,pre.names.symm,pre.generic.symm⟩
+
+theorem HeaderEnv.log {s : St} (env : HeaderEnv s) (h : Pass.Unique s) : HeaderLog s := by
+  obtain ⟨a,run,base⟩ := env
+  have trail : Pass.Trail {a with callableOrder := s.callableOrder} s :=
+    ⟨⟨base.input,base.names,base.generic⟩,List.suffix_refl _⟩
+  exact ⟨a,run,trail.unique h⟩
+
+theorem HeaderEnv.unique {s : St} (env : HeaderEnv s) (h : HeaderLog s) : Pass.Unique s := by
+  obtain ⟨a,run,base⟩ := env
+  obtain ⟨b,other,nd⟩ := h
+  rw [run] at other
+  cases other
+  have trail : Pass.Trail s {a with callableOrder := s.callableOrder} :=
+    ⟨⟨Eq.symm base.input,base.names.symm,base.generic.symm⟩,List.suffix_refl _⟩
+  exact trail.unique nd
+
+theorem HeaderLog.earlier {s t : St} (log : HeaderLog t) (input : Stable s t)
+    (order : s.callableOrder <:+ t.callableOrder) : HeaderLog s := by
+  obtain ⟨a,run,h⟩ := log
+  have trail : Pass.Trail {a with callableOrder := s.callableOrder}
+      {a with callableOrder := t.callableOrder} := ⟨⟨rfl,rfl,rfl⟩,order⟩
+  exact ⟨a,by rwa [← sameInput input],trail.unique h⟩
+
+/-- Keep the exact expression exit. A later ordinary signature may
+need separation from specializations before its reads can be used. -/
+def CallTrail (s t : St) : Prop :=
+  s.callableOrder <:+ t.callableOrder ∧
+    (HeaderLog t → ∀ {k row}, s.callables.get? k = some row → t.callables.get? k = some row)
+
+theorem CallTrail.frame {s t : St} (x : CallTrail s t) (h : HeaderLog t) : Pass.CallFrame s t :=
+  ⟨x.1,fun _ => x.2 h⟩
+
+theorem CallTrail.ofFrame {s t : St} (h : Pass.CallFrame s t) : CallTrail s t :=
+  ⟨h.order,fun ⟨_,_,ok⟩ => h.read ok.order⟩
+
+theorem CallTrail.same {s t : St} (order : t.callableOrder = s.callableOrder)
+    (calls : t.callables = s.callables) : CallTrail s t :=
+  .ofFrame (.same order calls)
+
+theorem CallTrail.trans {s t u : St} (x : CallTrail s t) (y : CallTrail t u)
+    (input : Stable t u) : CallTrail s u :=
+  ⟨x.1.trans y.1,fun h _ _ hit => y.2 h (x.2 (h.earlier input y.1) hit)⟩
+
+def callHistory (s : St) := fun prior => CallTrail prior s
+
 /-- Retain the actual entry snapshot, including the histories of
 endpoints already present there. Track the immutable source, checker
-modes, occupied addresses, type agreement and name resolutions through
-later writes. Another use of this key may have different locals, receiver,
+modes, occupied addresses, type agreement, resolutions and callable
+reads through later writes. Another use of this key may have different locals, receiver,
 unit and substitution. -/
 inductive WriteAt : BodyLimits.Cache.Source → (Bool × Bool × Bool) →
-    (Option String → Pass.NameSite → Prop) → Cells → (St → Prop) → ConstantTable →
+    (Option String → Pass.NameSite → Prop) → Cells → (St → Prop) → ConstantTable → (St → Prop) →
     String → Check.BoundPayload → Option Check.BoundInfo → Prop where
-  | first {source flags later types resolutions constants k b info d e dec s v post name out}
+  | first {source flags later types resolutions constants calls k b info d e dec s v post name out}
       (input : source = BodyLimits.Cache.source s) (modes : flags = Pass.modeBits s)
       (run : (Check.boundConstAt (d+1) e dec).run s = .ok (k,out))
       (checked : (Check.withBody (Check.freshBody (.const false))
@@ -214,13 +287,14 @@ inductive WriteAt : BodyLimits.Cache.Source → (Bool × Bool × Bool) →
       (valid : Indexed (extent s) s True)
       (prior : ∀ j x, s.boundExprs.get? j = some x →
         WriteAt (BodyLimits.Cache.source s) (Pass.modeBits s) (occupied s) (cells s)
-          (resHistory s) s.consts j x (s.boundNames.get? j))
+          (resHistory s) s.consts (callHistory s) j x (s.boundNames.get? j))
       (saved : KeepsSlots post later) (agree : PreservesTypes (cells post) types)
-      (names : resolutions post) (present : KeepsConstants s.consts constants) :
-      WriteAt source flags later types resolutions constants k b info
+      (names : resolutions post) (present : KeepsConstants s.consts constants) (protectedCalls : calls post) :
+      WriteAt source flags later types resolutions constants calls k b info
 
 def FirstWrite (st : St) :=
-  WriteAt (BodyLimits.Cache.source st) (Pass.modeBits st) (occupied st) (cells st) (resHistory st) st.consts
+  WriteAt (BodyLimits.Cache.source st) (Pass.modeBits st) (occupied st) (cells st)
+    (resHistory st) st.consts (callHistory st)
 
 def Entries (s : St) : Prop :=
   ∀ k b, s.boundExprs.get? k = some b → FirstWrite s k b (s.boundNames.get? k)
@@ -229,16 +303,17 @@ theorem Entries.keep {s t : St} (h : Entries s)
     (source : BodyLimits.Cache.source t = BodyLimits.Cache.source s)
     (flags : Pass.modeBits t = Pass.modeBits s)
     (keys : t.boundExprs = s.boundExprs) (names : t.boundNames = s.boundNames)
-    (trail : TypeTrail s t) (keep : KeepsConstants s.consts t.consts) :
+    (trail : TypeTrail s t) (keep : KeepsConstants s.consts t.consts) (step : CallTrail s t) :
     Entries t := by
   intro k x hit
   rw [keys] at hit
   unfold FirstWrite
   rw [source,flags,names]
-  obtain ⟨input,modes,run,checked,fresh,payload,write,context,valid,prior,saved,agree,rest,present⟩ := h _ _ hit
+  obtain ⟨input,modes,run,checked,fresh,payload,write,context,valid,prior,saved,agree,rest,present,calls⟩ := h _ _ hit
   exact .first input modes run checked fresh payload write context valid prior
     (fun o p a => trail.occupied o p (saved o p a)) (agree.trans trail.types)
     (Pass.ResFrame.trans rest trail.resolutions) (fun k found => keep k (present k found))
+    (CallTrail.trans calls step source)
 
 abbrev State (n : Extent) (s : St) := Indexed n s (Entries s)
 

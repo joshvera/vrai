@@ -79,11 +79,11 @@ theorem Safe.callableKey a b c : Safe k (Check.callableKey a b c) := by
   unfold Check.callableKey
   checker_index
 
-theorem Safe.declareCallables : Safe k Check.declareCallables := by
-  intro s le valid v t run
-  cases v
-  have interval := ordinaryHeaders valid run
-  exact ⟨Extent.trans le interval.growth,interval.valid,trivial⟩
+theorem Safe.declareCallables {s t : St} (env : HeaderEnv s) (valid : State (extent s) s)
+    (run : Check.declareCallables.run s = .ok ((),t)) :
+    extent s ≤ extent t ∧ State (extent t) t := by
+  have interval := ordinaryHeaders env valid run
+  exact ⟨interval.growth,interval.valid⟩
 
 theorem Safe.declareDerived : Safe k (Check.declareDerived) := by
   unfold Check.declareDerived

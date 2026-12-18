@@ -129,10 +129,10 @@ theorem advance_boundConstAt {n k} (ih : Step n) a b :
   obtain ⟨le,valid,_⟩ := child small ok checked
   have frame : Pass.Progress true post t := Pass.boundWrite run checked rfl write
   have slots : occupied t = occupied post ∧ cells t = cells post ∧
-      resHistory t = resHistory post := by
+      resHistory t = resHistory post ∧ callHistory t = callHistory post := by
     unfold Check.recordBound at write
     dsimp only at write
-    repeat' first | split at write | contradiction | (cases write; exact ⟨rfl,rfl,rfl⟩)
+    repeat' first | split at write | contradiction | (cases write; exact ⟨rfl,rfl,rfl,rfl⟩)
   have trail : TypeTrail post t :=
     ⟨slots.1.symm ▸ KeepsSlots.refl post,slots.2.1.symm ▸ PreservesTypes.refl (cells post),
       frame.resolutions⟩
@@ -150,7 +150,7 @@ theorem advance_boundConstAt {n k} (ih : Step n) a b :
       have earlierWrite := valid.entries _ _ old
       unfold FirstWrite at earlierWrite ⊢
       rw [show BodyLimits.Cache.source t = BodyLimits.Cache.source post from frame.input,
-        frame.flags,slots.1,slots.2.1,slots.2.2,frame.constants]
+        frame.flags,slots.1,slots.2.1,slots.2.2.1,slots.2.2.2,frame.constants]
       exact earlierWrite
     | none =>
       have eq : j = key := by
@@ -163,6 +163,7 @@ theorem advance_boundConstAt {n k} (ih : Step n) a b :
       exact .first start.input start.flags run checked old rfl write
         ((BodyLimits.recordBound_preserves write).2.2 old) (ok.withEntries trivial) ok.entries
         trail.occupied trail.types frame.resolutions (by rw [start.constants]; exact .refl)
+        (CallTrail.ofFrame frame.toEffect.calls)
   have prior := newer grew valid
   refine ⟨Extent.trans le grew,?_,trivial⟩
   unfold Check.recordBound at write
