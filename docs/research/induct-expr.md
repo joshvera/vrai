@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 248
+# F0019 expression induction, #440 checkpoint 249
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 249, marked local paths
+
+`PathForm.paid` reads both path forms from the scanner. It keeps
+the extra unit paid for the path lookup after any conversion and
+the clean resolution at the path span. `cleanReceiverPath` now
+uses this same result. `PathForm.marked` reduces a re-entry to
+the lookup with the original marker.
+
+`BodyUse.markedLocal` uses the records family's `localPathRun`
+and the expression path recording to resolve the checked binding.
+It checks the local table before the receiver fallback, including
+a local named self. Nonlocal paths remain in `effectiveMeet`.
+There are 15 open obligations.
 
 ### Checkpoint 248, marked Boolean and self reads
 
