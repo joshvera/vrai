@@ -1206,6 +1206,22 @@ private def rangeAnn (incl : Bool) : TypeExpr :=
     | throw (IO.userError "alias registration lost its source unit")
   unless registeredAlias.ty.text == "Flag" && aliases.genericImpls.isEmpty && aliases.pending.isEmpty do
     throw (IO.userError "registration stamped an alias too early or used the wrong table")
+  let reference (span : Span) : SExpr :=
+    .mk (.path ⟨[⟨"next",span⟩],span⟩) ⟨640,648⟩
+  let setting (span : Span) : Item :=
+    .model ⟨⟨"M",default⟩,none,[.set ⟨"next",default⟩ (reference span) default],default⟩
+  let modelFile (span : Span) : File := ⟨(file separate).items ++ [setting span]⟩
+  let ready := { good with callables := good.callables.insert "next" (.action [.bool] .bool) }
+  let .ok (("next",.action ..),fromModel) := (Check.callable (reference key) "next").run ready
+    | throw (IO.userError "model setting did not resolve its next action")
+  let some (.fn "next") := fromModel.resAt.get? (0,key.lo,key.hi)
+    | throw (IO.userError "model lookup did not populate the empty ordinary dispatch slot")
+  let .error (.alias 0 (.resolution,10,14)) := BodyLimits.Occurrence.check [modelFile key] 0
+    | throw (IO.userError "a model setting supplied a target to an inferred Some")
+  let .ok () := BodyLimits.Occurrence.check [modelFile ⟨643,647⟩] 0
+    | throw (IO.userError "a distinct model setting collided with the action")
+  let .ok () := BodyLimits.Occurrence.check [file separate,⟨[setting key]⟩] 0
+    | throw (IO.userError "the same resolution span in a different unit was rejected")
   let .ok ((),bad) := (Check.stepStmtAt 18 (stmt key "read")).run base
     | throw (IO.userError "aliased nested call did not reach recording")
   let some (.fn "read") := bad.resAt.get? (0,key.lo,key.hi)
@@ -1789,6 +1805,8 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Sites.queuedSource, ``Sites.neighbors,
     ``Log.advance_stampImplAt, ``Log.advance_ensureMonoAt, ``Log.advance_pureMethodAt, ``Log.frame,
     ``Registry.types, ``Registry.consts, ``Sites.declared, ``Sites.sources,
+    ``Sites.Surrounds.run, ``Sites.through, ``Sites.writer,
+    ``StmtReached.placed, ``StmtReached.ordinaryWriter,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,

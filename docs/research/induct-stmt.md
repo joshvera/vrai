@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 632 named
+The `experimental-whole-batch` recipe builds it and checks all 637 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -109,6 +109,16 @@ passes preserve this evidence. Thus `Sites.neighbors` requires no
 separate registry, stamping or lowering assumptions. The gate checks
 that an alias registered through the type-name table is absent from
 ordinary headers and queued only on demand.
+
+[`StmtReached.ordinaryWriter`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+uses the same committed visit for the prefix, the source reservation and
+the ordinary lookup. [`Sites.writer`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTransfer.lean)
+locates a transition that installed the target in setup, model lowering,
+the selected action or another visit. The last case carries the direct
+body exclusion above. This locates the remaining source checks for
+`LetLookups.valueCall`. The gate lets a model lookup write an action
+at the empty inferred-`Some` path and checks rejection only for a
+collision in the same unit.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a

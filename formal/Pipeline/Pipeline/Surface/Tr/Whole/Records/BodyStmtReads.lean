@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtApartIf
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtSilent
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtRegistration
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtTransfer
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtValue
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtResolution
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtSubst
@@ -598,25 +598,34 @@ theorem StmtReached.valueDispatch {sp recv args k}
     cases item <;> cases final
     rfl
 
-/-- Locate the chosen call in the source item of this very visit. The
-preceding checker steps identify the prefix even for repeated lets. -/
-theorem StmtReached.callSites {sp recv args}
+def Sites.Placement {g model st} (witness : History g model st) (i : Nat)
+    (b : St) (c : Cx) (p : Pattern) (ann : Option TypeExpr) (e : SExpr) (s : Span)
+    (xs : List SStmt) (tail : SExpr) (sp : Span) (recv : Option SExpr) (args : List Arg) : Prop :=
+    ∃ q pre loc start, At witness i q ∧ q.sig.action = true ∧ q.start.cur = c.unit ∧
+      q.item ∈ Slots.sourceFns st c.unit ∧
+      q.item.body = .mk (pre ++ .let_ p ann e s :: xs) tail loc ∧
+      Check.enter.run q.start = .ok ((),start) ∧
+      Before (checkDepth-1) start (pre ++ .let_ p ann e s :: xs) b (.let_ p ann e s :: xs) ∧
+      (∀ item ∈ st.units[c.unit]!.file.items, Sites.Outside (Sites.resolution sp) q.item item) ∧
+      Sites.Separate sp (checkDepth-1) pre ann recv args xs tail
+
+/-- The source reservation, checker prefix, and span separation all
+belong to the same committed visit. -/
+theorem StmtReached.placed {sp recv args g model} (witness : History g model st)
     (selected : BodyLimits.roots st = .ok rs)
     (here : StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c)
     (site : Calls.CallSite e sp recv args) :
-    Sites.InSource st c.unit p ann e s xs tail sp recv args := by
-  obtain ⟨_,_,hc⟩ := here.checked
-  obtain ⟨witness⟩ := checkedHistory hc
-  obtain ⟨_,i,q,ss,loc,start,visit,_,body,entered,before⟩ :=
+    ∃ i, Sites.Placement witness i b c p ann e s xs tail sp recv args := by
+  obtain ⟨_,i,q,ss,loc,start,visit,action,body,entered,before⟩ :=
     here.path.actionOccurrence witness selected rfl
   obtain ⟨v,pos,hit⟩ := Option.bind_eq_some_iff.mp visit.position
   obtain ⟨phases⟩ := phases witness
   have mem := List.mem_of_getElem? pos
   have row := Slots.lines phases (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem
+  have current := (Pass.Safe.enter.run (b := true) entered).cur.symm.trans
+    (before.progress.cur.symm.trans here.frame.unit)
   have unit : c.unit = Slots.home v.job :=
-    here.frame.unit.symm.trans (before.progress.cur.trans
-      ((Pass.Safe.enter.run (b := true) entered).cur.trans
-        ((Log.visitLog (witness.completed v mem)).block _ hit).1))
+    current.symm.trans ((Log.visitLog (witness.completed v mem)).block _ hit).1
   have src := row.source
   rw [← (row.block _ hit).2.1] at src
   have bound := Sites.source (k := Sites.resolution sp)
@@ -628,12 +637,26 @@ theorem StmtReached.callSites {sp recv args}
       obtain ⟨pre,rfl⟩ := ih
       exact ⟨pre ++ [x],by simp⟩
   obtain ⟨pre,rfl⟩ := cut before
+  unfold Sites.Placement
   rw [unit]
   have paid := Sites.reservedBody site body
   have outside := Sites.outside (BodyLimits.roots_spanInjective selected) row.unit src paid
-  refine ⟨q.item,src,pre,loc,body,outside,Sites.separate (p := p) (s := s) site ?_⟩
+  refine ⟨i,q,pre,loc,start,visit,action,current.trans unit,src,body,entered,before,outside,
+    Sites.separate (p := p) (s := s) site ?_⟩
   rw [Slots.bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,Slots.blockSites] at bound
   exact bound
+
+/-- Locate the chosen call in the source item of this very visit. The
+preceding checker steps identify the prefix even for repeated lets. -/
+theorem StmtReached.callSites {sp recv args}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c)
+    (site : Calls.CallSite e sp recv args) :
+    Sites.InSource st c.unit p ann e s xs tail sp recv args := by
+  obtain ⟨_,_,hc⟩ := here.checked
+  obtain ⟨witness⟩ := checkedHistory hc
+  obtain ⟨_,q,pre,loc,_,_,_,_,src,body,_,_,outside,sep⟩ := here.placed witness selected site
+  exact ⟨q.item,src,pre,loc,body,outside,sep⟩
 
 namespace Sites
 open BodyLimits.Occurrence
@@ -830,6 +853,22 @@ theorem StmtReached.inherited {sp recv args k}
     · apply Sites.later apart.later rest mid
       cases leave
       exact hit
+
+/-- An inherited target requires an actual change to the ordinary
+table in this run, classified relative to this exact action. -/
+theorem StmtReached.ordinaryWriter {sp recv args k g model}
+    {history : History g model st} (ph : Phases history)
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c)
+    (site : Calls.CallSite e sp recv args) (found : Sites.Inherited c sp k) :
+    ∃ i, Sites.Placement history i b c p ann e s xs tail sp recv args ∧
+      Sites.Writer ph i c.unit sp k := by
+  obtain ⟨i,placed⟩ := here.placed history selected site
+  refine ⟨i,placed,?_⟩
+  obtain ⟨q,pre,loc,start,atQ,_,unit,_,body,_⟩ := placed
+  have hit := found.2
+  rw [here.finalState] at hit
+  exact Sites.writer selected ph atQ site body unit hit
 
 /-- The remaining lookup obligation concerns inherited dispatch. -/
 structure LetLookups (rs : RequestRoots st) : Prop where
