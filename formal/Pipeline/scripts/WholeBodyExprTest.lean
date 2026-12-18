@@ -1366,6 +1366,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ScopedDescent.plannedBranches,
     ``VisitPath.locals,
     ``BodyUse.checkedRecord,
+    ``VisitScan.nestedScan,
+    ``BodyUse.nestedTerm,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,

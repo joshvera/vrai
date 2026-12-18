@@ -265,6 +265,31 @@ private theorem blockScan {p ss tail} (seen : VisitScan c n (.mk (.block (.mk ss
   rw [show Failure.charge c s = 0 by simp [Failure.charge,plain],Nat.sub_zero] at arg
   exact ⟨_,arg⟩
 
+/-- Recover a positive suffix depth from the scan of the block tail.
+The statement induction uses this depth for both simple and tuple lets. -/
+theorem nestedScan {p ss tail}
+    (seen : VisitScan c (n+1) (.mk (.block (.mk ss tail p)) s))
+    (plain : c.wantAtRec c.unit s = none) (fresh : c.met = none) :
+    ∃ i q, ScanCx.toCx q = scanCx { c with met := none } ∧
+      Failure.visit (i+2) q n (.block false (.mk ss tail p)) = .ok () := by
+  obtain ⟨depth,pass⟩ := blockScan seen plain
+  obtain ⟨q,same,job,_⟩ := BodyRecords.contextOf (scanCx c)
+  have body := (job depth n _).mpr (canonical.mpr pass)
+  have normal : scanCx { c with met := none } = scanCx c := by
+    simp [scanCx,caller,fresh]
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    cases depth with
+    | succ i => exact ⟨i,q,same.trans normal.symm,body⟩
+    | zero =>
+      cases n with
+      | zero => contradiction
+      | succ n =>
+        rw [BodyLayout.blockSucc] at body
+        have last := BodyLayout.suffixTail body
+        contradiction
+
 theorem blockChild {p ss tail cx t k}
     (seen : VisitScan c (n+1) (.mk (.block (.mk ss tail p)) s))
     (plain : c.wantAtRec c.unit s = none)
@@ -1144,4 +1169,30 @@ theorem scans (selected : roots st = .ok rs) (scan : BodyLimits.scan st = .ok ()
   trace fun path => ofDispatch selected scan (returnDispatch selected scan) path
 
 end VisitScan
+
+open _root_.Surface.Check (St V)
+open TypedTLA
+variable {st b z : St} {rs : RequestRoots st} {c : Cx} {w : Option Check.Ty}
+  {d n : Nat} {s : Span}
+
+/-- Use the statement lane's block translation at the actual scan
+depth, leaving only the checked suffix children to the expression IH. -/
+theorem BodyUse.nestedTerm {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty} {p ss tail raw mid result}
+    (here : BodyUse rs (d+1) b (.mk (.block (.mk ss tail p)) s) w raw mid result z (n+1) Φ Γ c τ)
+    (plain : c.wantAtRec c.unit s = none)
+    (children : ∀ i, Nested.Inputs c Γ n (i+1) (d-1) b w (.mk ss tail p) τ) :
+    ∃ term, tr (n+1) Φ Γ c (.mk (.block (.mk ss tail p)) s) = .ok ⟨τ,term⟩ := by
+  have seen := (VisitScan.scans here.selected here.scan c).visits here.path
+  obtain ⟨i,q,same,pass⟩ := seen.nestedScan plain here.path.unmet
+  have run := here.finish.body
+  rw [Check.exprBodyAt.eq_def] at run
+  change (Check.blockAt d (.mk ss tail p) w).run b = .ok (raw,mid) at run
+  have frame : Frame c.st b Γ c := here.finalState.symm ▸ here.toFrame
+  have layout : Front.lay c.st Front.layDepth raw.ty = some τ := by
+    rw [here.finalState]
+    exact (here.finish.layout st Front.layDepth).symm.trans here.layout
+  obtain ⟨_,term⟩ := Nested.block frame run layout same pass (children i)
+  rw [here.functions]
+  exact ⟨_,valueBlock p s plain term⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
