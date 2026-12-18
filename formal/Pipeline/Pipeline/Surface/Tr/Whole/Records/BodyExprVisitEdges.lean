@@ -1216,4 +1216,46 @@ theorem BodyUse.nestedTerm {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty} {p ss tail raw 
   rw [here.functions]
   exact ⟨_,valueBlock p s plain term⟩
 
+section NestedBindings
+variable {Γ : TyEnv} {e : SExpr} {v : V}
+
+/-- A pattern can see the intrinsic slot even when expectedV changed
+the checker result. Use the full nested check to recover component
+compatibility, which tuple binding needs in addition to layout. -/
+theorem Enclosed.bindingRead {g model}
+    (atSite : Enclosed rs c d b e w)
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : roots st = .ok rs) (frame : Frame st b Γ c)
+    (run : (Check.exprAt d e w).run b = .ok (v,z)) :
+    ∃ raw, c.checkTy e.sp = .ok raw ∧ Check.compatible raw v.ty = true := by
+  obtain ⟨history⟩ := BodyHistory.checkedHistory checked
+  obtain ⟨_,_,_,_,root,lift⟩ := atSite.lift
+  obtain ⟨state,_,q,_,saved⟩ := root.committed history selected (lift (.here run))
+  obtain ⟨_,unit,owner,_⟩ := exprPreserves run
+  have key : c.key = q.key := Option.some.inj ((owner.trans frame.owner).symm.trans saved.owner)
+  have keep := (saved.full run).survives state (unit.trans frame.unit).symm key
+  obtain ⟨t,read,compat,_⟩ := TypeWrite.agreement run frame.recording keep
+  exact ⟨t,by rw [Cx.checkTy,read]; rfl,compat⟩
+
+/-- Destructuring wrappers read the block result in the scope before
+the pattern. Only the recording caller has to agree with the tail. -/
+theorem Enclosed.tailRead {g model cx τ}
+    (atSite : Enclosed rs c d b e w)
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : roots st = .ok rs) (frame : Frame st b Γ c)
+    (run : (Check.exprAt d e w).run b = .ok (v,z))
+    (layout : Front.lay st Front.layDepth v.ty = some τ)
+    (same : caller cx = caller c) : cx.tyAt e.sp = .ok τ := by
+  obtain ⟨raw,read,compat⟩ := atSite.bindingRead checked selected frame run
+  have lay : Front.lay c.st Front.layDepth raw = some τ := by
+    rw [frame.finalState,compatibleLayout compat,layout]
+  change (caller cx).tyAt e.sp = .ok τ
+  rw [same]
+  change c.tyAt e.sp = .ok τ
+  rw [Cx.tyAt,read]
+  simp [Cx.lay,lay,Bind.bind,Except.bind]
+  rfl
+
+end NestedBindings
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

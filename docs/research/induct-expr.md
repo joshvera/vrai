@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 534
+# F0019 expression induction, #440 checkpoint 535
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 535, nestedBlock, recover the committed initializer and tail reads
+
+`Enclosed.bindingRead` follows the actual check to its surviving type
+write and proves compatibility with the checked result. Tuple
+destructuring needs this stronger fact for individual components.
+`Enclosed.tailRead` recovers the tail layout in the caller before the
+pattern added locals. The expression gate verifies 1,514 reports.
+Eleven named obligations remain.
 
 ### Checkpoint 534, nestedBlock, visit the initializer of every let pattern
 
