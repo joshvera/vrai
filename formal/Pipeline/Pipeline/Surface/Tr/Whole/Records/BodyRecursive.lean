@@ -54,7 +54,7 @@ another call, a block tail, or an unchecked argument destination. -/
 inductive Frontier (err : Problem) : Nat → Child → Prop where
   | value {cx : ScanCx} (more : ValueRest cx fuel x) :
       Frontier err (i+1) (.job cx fuel (.value x))
-  | action (more : ControlRest i cx fuel err x) :
+  | action (more : ControlRest cx fuel err x) :
       Frontier err (i+1) (.job cx (fuel+1) (.action x))
   | statement (prior : Cleared i cx (fuel+1) mode before)
       (stop : Stops i cx (fuel+1 - (before.map (stmtCost mode)).sum) mode x err) :

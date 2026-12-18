@@ -395,10 +395,20 @@ control distinguishes exhaustion at the binder, the pattern and the set.
 A specialization with a clean pattern slot ignores a clash at the
 ordinary slot, as the checker lookup does.
 
+[Sizing.accounts](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyDomainSize.lean)
+relates a typed binder's recorded type to its finite size and the range
+endpoints it needs. It follows the alternating domain and value steps
+through products, maps and variants. A nested set of Booleans needs
+nine units including the choice and binder. A product of twelve Booleans
+fits the 4,096-value cutoff and thirteen exceed it. Local limits name
+the binder. A failing endpoint becomes a value child with its saved
+unit, recording owner, scope and remaining budget. An absent endpoint
+record stays distinct from a recorded bound with no known value.
+
 `OpenVisit` keeps the failed leaf of each such path with its original
 diagnostic. The remaining leaves are nonterminal values, action matches,
-type-domain probes, missing pattern records and the first failing
-statement of a nested block.
+missing pattern or bound records and the first failing statement of a
+nested block.
 At the selected root there is also a
 possible `DispatchGap` at the recorded path or method span. This case
 requires a conflict-free final lookup that disagrees with the checker's
