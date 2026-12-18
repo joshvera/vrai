@@ -1,0 +1,2149 @@
+-- Hand port of the ewd998 shallow model at N = 4 (formal/Pipeline/Pipeline/Proofs/Ewd998/Shallow.lean)
+-- and its consecution VCs (`step_inv`, Four.lean). Lean's decidable `if` is `cond` on native tests.
+from native.Int use computes, ℤ_discrete, ℤ, of_nat, 𝟘, 𝟙, ◌+◌, ◌-◌, ◌*◌, ◌≤◌, ◌<◌, leb, ltb, eqb, linear
+from std.Bool use Bool, false, true, cond, ◌&&◌, ◌||◌, not
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use ◌⊎◌, inl, inr
+from std.Path use ◌≡◌, refl
+
+pub record St : Type 0 where
+  pub a0 : Bool
+  pub a1 : Bool
+  pub a2 : Bool
+  pub a3 : Bool
+  pub c0 : Bool
+  pub c1 : Bool
+  pub c2 : Bool
+  pub c3 : Bool
+  pub k0 : ℤ
+  pub k1 : ℤ
+  pub k2 : ℤ
+  pub k3 : ℤ
+  pub p0 : ℤ
+  pub p1 : ℤ
+  pub p2 : ℤ
+  pub p3 : ℤ
+  pub pos : ℤ
+  pub q : ℤ
+  pub tc : Bool
+
+abbrev z2 : ℤ
+z2 = of_nat 2
+abbrev z3 : ℤ
+z3 = of_nat 3
+abbrev z4 : ℤ
+z4 = of_nat 4
+abbrev z9 : ℤ
+z9 = of_nat 9
+
+pub C : St → Type 0
+C x = (x.k0 ≤ z3) × (x.p0 ≤ z3) × (x.k1 ≤ z3) × (x.p1 ≤ z3) × (x.k2 ≤ z3) × (x.p2 ≤ z3)
+  × (x.k3 ≤ z3) × (x.p3 ≤ z3) × (x.q ≤ z9)
+
+pub posOk : St → Type 0
+posOk x = (𝟘 ≤ x.pos) × (x.pos ≤ z3)
+
+pub typeOk : St → Type 0
+typeOk x = (𝟘 ≤ x.p0) × (𝟘 ≤ x.p1) × (𝟘 ≤ x.p2) × (𝟘 ≤ x.p3)
+
+-- Safra's invariant, in four parts. Lean's constant conjuncts (`0 ≤ 3`, `0 ≤ 0`) are left out.
+pub invA : St → Type 0
+invA x = (x.pos + 𝟙 ≤ 𝟘 → x.a0 ≡ false) × (x.pos + 𝟙 ≤ 𝟙 → x.a1 ≡ false)
+  × (x.pos + 𝟙 ≤ z2 → x.a2 ≡ false) × (x.pos + 𝟙 ≤ z3 → x.a3 ≡ false)
+  × (x.q ≡ cond (eqb x.pos z3) 𝟘 (cond (leb (x.pos + 𝟙) 𝟘) x.k0 𝟘 + cond (leb (x.pos + 𝟙) 𝟙) x.k1 𝟘
+      + cond (leb (x.pos + 𝟙) z2) x.k2 𝟘 + cond (leb (x.pos + 𝟙) z3) x.k3 𝟘))
+
+pub invB : St → Type 0
+invB x = 𝟘 < cond (leb 𝟘 x.pos) x.k0 𝟘 + cond (leb 𝟙 x.pos) x.k1 𝟘 + cond (leb z2 x.pos) x.k2 𝟘
+  + cond (leb z3 x.pos) x.k3 𝟘 + x.q
+
+pub invC : St → Type 0
+invC x = ((𝟘 ≤ x.pos) × (x.c0 ≡ true)) ⊎ (((𝟙 ≤ x.pos) × (x.c1 ≡ true))
+  ⊎ (((z2 ≤ x.pos) × (x.c2 ≡ true)) ⊎ ((z3 ≤ x.pos) × (x.c3 ≡ true))))
+
+pub inv : St → Type 0
+inv x = (x.p0 + x.p1 + x.p2 + x.p3 ≡ x.k0 + x.k1 + x.k2 + x.k3) × (invA x ⊎ (invB x ⊎ (invC x ⊎ (x.tc ≡ true))))
+
+pub qb : St → Type 0
+qb x = (x.q ≤ (z3 - x.pos) * z3) × (𝟘 - (z3 - x.pos) * z3 * z3 ≤ x.q)
+
+pub I : St → Type 0
+I x = posOk x × typeOk x × inv x × qb x
+
+pub Near : St → Type 0
+Near x = (x.k0 ≤ z4) × (x.p0 ≤ z4) × (x.k1 ≤ z4) × (x.p1 ≤ z4) × (x.k2 ≤ z4) × (x.p2 ≤ z4)
+  × (x.k3 ≤ z4) × (x.p3 ≤ z4)
+
+pub Good : St → Type 0
+Good y = I y × Near y
+
+pub pos4 : (x : St) → posOk x → (x.pos ≡ 𝟘) ⊎ ((x.pos ≡ 𝟙) ⊎ ((x.pos ≡ z2) ⊎ (x.pos ≡ z3)))
+unfolding posOk
+pos4 x h = elim (ℤ_discrete x.pos 𝟘) [ yes e ↦ inl e | no n0 ↦ elim (ℤ_discrete x.pos 𝟙) [
+    yes e ↦ inr (inl e) | no n1 ↦ elim (ℤ_discrete x.pos z2) [ yes e ↦ inr (inr (inl e)) | no n2 ↦ inr (inr (inr (omega linear))) ] ] ]
+
+
+abbrev s_probe : St → St
+s_probe x = record x { c0 = false; pos = z3; q = 𝟘; tc = false }
+abbrev s_pass1 : St → St
+s_pass1 x = record x { c1 = false; pos = 𝟘; q = x.q + x.k1; tc = x.c1 || x.tc }
+abbrev s_pass2 : St → St
+s_pass2 x = record x { c2 = false; pos = 𝟙; q = x.q + x.k2; tc = x.c2 || x.tc }
+abbrev s_pass3 : St → St
+s_pass3 x = record x { c3 = false; pos = z2; q = x.q + x.k3; tc = x.c3 || x.tc }
+abbrev s_send0_1 : St → St
+s_send0_1 x = record x { k0 = x.k0 + 𝟙; p1 = x.p1 + 𝟙 }
+abbrev s_send0_2 : St → St
+s_send0_2 x = record x { k0 = x.k0 + 𝟙; p2 = x.p2 + 𝟙 }
+abbrev s_send0_3 : St → St
+s_send0_3 x = record x { k0 = x.k0 + 𝟙; p3 = x.p3 + 𝟙 }
+abbrev s_recv0 : St → St
+s_recv0 x = record x { a0 = true; c0 = true; k0 = x.k0 - 𝟙; p0 = x.p0 - 𝟙 }
+abbrev s_deact0 : St → St
+s_deact0 x = record x { a0 = false }
+abbrev s_send1_0 : St → St
+s_send1_0 x = record x { k1 = x.k1 + 𝟙; p0 = x.p0 + 𝟙 }
+abbrev s_send1_2 : St → St
+s_send1_2 x = record x { k1 = x.k1 + 𝟙; p2 = x.p2 + 𝟙 }
+abbrev s_send1_3 : St → St
+s_send1_3 x = record x { k1 = x.k1 + 𝟙; p3 = x.p3 + 𝟙 }
+abbrev s_recv1 : St → St
+s_recv1 x = record x { a1 = true; c1 = true; k1 = x.k1 - 𝟙; p1 = x.p1 - 𝟙 }
+abbrev s_deact1 : St → St
+s_deact1 x = record x { a1 = false }
+abbrev s_send2_0 : St → St
+s_send2_0 x = record x { k2 = x.k2 + 𝟙; p0 = x.p0 + 𝟙 }
+abbrev s_send2_1 : St → St
+s_send2_1 x = record x { k2 = x.k2 + 𝟙; p1 = x.p1 + 𝟙 }
+abbrev s_send2_3 : St → St
+s_send2_3 x = record x { k2 = x.k2 + 𝟙; p3 = x.p3 + 𝟙 }
+abbrev s_recv2 : St → St
+s_recv2 x = record x { a2 = true; c2 = true; k2 = x.k2 - 𝟙; p2 = x.p2 - 𝟙 }
+abbrev s_deact2 : St → St
+s_deact2 x = record x { a2 = false }
+abbrev s_send3_0 : St → St
+s_send3_0 x = record x { k3 = x.k3 + 𝟙; p0 = x.p0 + 𝟙 }
+abbrev s_send3_1 : St → St
+s_send3_1 x = record x { k3 = x.k3 + 𝟙; p1 = x.p1 + 𝟙 }
+abbrev s_send3_2 : St → St
+s_send3_2 x = record x { k3 = x.k3 + 𝟙; p2 = x.p2 + 𝟙 }
+abbrev s_recv3 : St → St
+s_recv3 x = record x { a3 = true; c3 = true; k3 = x.k3 - 𝟙; p3 = x.p3 - 𝟙 }
+abbrev s_deact3 : St → St
+s_deact3 x = record x { a3 = false }
+
+leaf_probe_0_0 : (x : St) → C x → I x → eqb x.pos 𝟘 ≡ true → ((x.tc || x.c0) || ltb 𝟘 (x.k0 + x.q)) ≡ true → x.pos ≡ 𝟘 → invA x →
+  invA (s_probe x) ⊎ (invB (s_probe x) ⊎ (invC (s_probe x) ⊎ ((s_probe x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_probe_0_0 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_probe_0_1 : (x : St) → C x → I x → eqb x.pos 𝟘 ≡ true → ((x.tc || x.c0) || ltb 𝟘 (x.k0 + x.q)) ≡ true → x.pos ≡ 𝟘 → invB x →
+  invA (s_probe x) ⊎ (invB (s_probe x) ⊎ (invC (s_probe x) ⊎ ((s_probe x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_probe_0_1 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_probe_0_2 : (x : St) → C x → I x → eqb x.pos 𝟘 ≡ true → ((x.tc || x.c0) || ltb 𝟘 (x.k0 + x.q)) ≡ true → x.pos ≡ 𝟘 → invC x →
+  invA (s_probe x) ⊎ (invB (s_probe x) ⊎ (invC (s_probe x) ⊎ ((s_probe x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_probe_0_2 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_probe_0_3 : (x : St) → C x → I x → eqb x.pos 𝟘 ≡ true → ((x.tc || x.c0) || ltb 𝟘 (x.k0 + x.q)) ≡ true → x.pos ≡ 𝟘 → x.tc ≡ true →
+  invA (s_probe x) ⊎ (invB (s_probe x) ⊎ (invC (s_probe x) ⊎ ((s_probe x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_probe_0_3 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_probe_1_0 : (x : St) → C x → I x → eqb x.pos 𝟘 ≡ true → ((x.tc || x.c0) || ltb 𝟘 (x.k0 + x.q)) ≡ true → x.pos ≡ 𝟙 → invA x →
+  invA (s_probe x) ⊎ (invB (s_probe x) ⊎ (invC (s_probe x) ⊎ ((s_probe x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_probe_1_0 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_probe_1_1 : (x : St) → C x → I x → eqb x.pos 𝟘 ≡ true → ((x.tc || x.c0) || ltb 𝟘 (x.k0 + x.q)) ≡ true → x.pos ≡ 𝟙 → invB x →
+  invA (s_probe x) ⊎ (invB (s_probe x) ⊎ (invC (s_probe x) ⊎ ((s_probe x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_probe_1_1 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_probe_1_2 : (x : St) → C x → I x → eqb x.pos 𝟘 ≡ true → ((x.tc || x.c0) || ltb 𝟘 (x.k0 + x.q)) ≡ true → x.pos ≡ 𝟙 → invC x →
+  invA (s_probe x) ⊎ (invB (s_probe x) ⊎ (invC (s_probe x) ⊎ ((s_probe x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_probe_1_2 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_probe_1_3 : (x : St) → C x → I x → eqb x.pos 𝟘 ≡ true → ((x.tc || x.c0) || ltb 𝟘 (x.k0 + x.q)) ≡ true → x.pos ≡ 𝟙 → x.tc ≡ true →
+  invA (s_probe x) ⊎ (invB (s_probe x) ⊎ (invC (s_probe x) ⊎ ((s_probe x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_probe_1_3 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_probe_2_0 : (x : St) → C x → I x → eqb x.pos 𝟘 ≡ true → ((x.tc || x.c0) || ltb 𝟘 (x.k0 + x.q)) ≡ true → x.pos ≡ z2 → invA x →
+  invA (s_probe x) ⊎ (invB (s_probe x) ⊎ (invC (s_probe x) ⊎ ((s_probe x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_probe_2_0 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_probe_2_1 : (x : St) → C x → I x → eqb x.pos 𝟘 ≡ true → ((x.tc || x.c0) || ltb 𝟘 (x.k0 + x.q)) ≡ true → x.pos ≡ z2 → invB x →
+  invA (s_probe x) ⊎ (invB (s_probe x) ⊎ (invC (s_probe x) ⊎ ((s_probe x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_probe_2_1 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_probe_2_2 : (x : St) → C x → I x → eqb x.pos 𝟘 ≡ true → ((x.tc || x.c0) || ltb 𝟘 (x.k0 + x.q)) ≡ true → x.pos ≡ z2 → invC x →
+  invA (s_probe x) ⊎ (invB (s_probe x) ⊎ (invC (s_probe x) ⊎ ((s_probe x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_probe_2_2 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_probe_2_3 : (x : St) → C x → I x → eqb x.pos 𝟘 ≡ true → ((x.tc || x.c0) || ltb 𝟘 (x.k0 + x.q)) ≡ true → x.pos ≡ z2 → x.tc ≡ true →
+  invA (s_probe x) ⊎ (invB (s_probe x) ⊎ (invC (s_probe x) ⊎ ((s_probe x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_probe_2_3 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_probe_3_0 : (x : St) → C x → I x → eqb x.pos 𝟘 ≡ true → ((x.tc || x.c0) || ltb 𝟘 (x.k0 + x.q)) ≡ true → x.pos ≡ z3 → invA x →
+  invA (s_probe x) ⊎ (invB (s_probe x) ⊎ (invC (s_probe x) ⊎ ((s_probe x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_probe_3_0 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_probe_3_1 : (x : St) → C x → I x → eqb x.pos 𝟘 ≡ true → ((x.tc || x.c0) || ltb 𝟘 (x.k0 + x.q)) ≡ true → x.pos ≡ z3 → invB x →
+  invA (s_probe x) ⊎ (invB (s_probe x) ⊎ (invC (s_probe x) ⊎ ((s_probe x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_probe_3_1 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_probe_3_2 : (x : St) → C x → I x → eqb x.pos 𝟘 ≡ true → ((x.tc || x.c0) || ltb 𝟘 (x.k0 + x.q)) ≡ true → x.pos ≡ z3 → invC x →
+  invA (s_probe x) ⊎ (invB (s_probe x) ⊎ (invC (s_probe x) ⊎ ((s_probe x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_probe_3_2 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_probe_3_3 : (x : St) → C x → I x → eqb x.pos 𝟘 ≡ true → ((x.tc || x.c0) || ltb 𝟘 (x.k0 + x.q)) ≡ true → x.pos ≡ z3 → x.tc ≡ true →
+  invA (s_probe x) ⊎ (invB (s_probe x) ⊎ (invC (s_probe x) ⊎ ((s_probe x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_probe_3_3 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+pub vc_probe : (x : St) → C x → I x → eqb x.pos 𝟘 ≡ true → ((x.tc || x.c0) || ltb 𝟘 (x.k0 + x.q)) ≡ true → Good (s_probe x)
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+vc_probe x hC hI h0 h1 = ((omega linear, omega linear, (omega linear, elim (pos4 x hI.0) [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_probe_0_0 x hC hI h0 h1 e a | inr b ↦ elim b [ inl bb ↦ leaf_probe_0_1 x hC hI h0 h1 e bb | inr c ↦ elim c [ inl cc ↦ leaf_probe_0_2 x hC hI h0 h1 e cc | inr tc1 ↦ leaf_probe_0_3 x hC hI h0 h1 e tc1 ] ] ] | inr e1 ↦ elim e1 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_probe_1_0 x hC hI h0 h1 e a | inr b ↦ elim b [ inl bb ↦ leaf_probe_1_1 x hC hI h0 h1 e bb | inr c ↦ elim c [ inl cc ↦ leaf_probe_1_2 x hC hI h0 h1 e cc | inr tc1 ↦ leaf_probe_1_3 x hC hI h0 h1 e tc1 ] ] ] | inr e2 ↦ elim e2 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_probe_2_0 x hC hI h0 h1 e a | inr b ↦ elim b [ inl bb ↦ leaf_probe_2_1 x hC hI h0 h1 e bb | inr c ↦ elim c [ inl cc ↦ leaf_probe_2_2 x hC hI h0 h1 e cc | inr tc1 ↦ leaf_probe_2_3 x hC hI h0 h1 e tc1 ] ] ] | inr e ↦ elim hI.2.1 [ inl a ↦ leaf_probe_3_0 x hC hI h0 h1 e a | inr b ↦ elim b [ inl bb ↦ leaf_probe_3_1 x hC hI h0 h1 e bb | inr c ↦ elim c [ inl cc ↦ leaf_probe_3_2 x hC hI h0 h1 e cc | inr tc1 ↦ leaf_probe_3_3 x hC hI h0 h1 e tc1 ] ] ] ] ] ]), omega linear), omega linear)
+
+leaf_pass1_0_0 : (x : St) → C x → I x → x.a1 ≡ false → eqb x.pos 𝟙 ≡ true → x.pos ≡ 𝟘 → invA x →
+  invA (s_pass1 x) ⊎ (invB (s_pass1 x) ⊎ (invC (s_pass1 x) ⊎ ((s_pass1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass1_0_0 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass1_0_1 : (x : St) → C x → I x → x.a1 ≡ false → eqb x.pos 𝟙 ≡ true → x.pos ≡ 𝟘 → invB x →
+  invA (s_pass1 x) ⊎ (invB (s_pass1 x) ⊎ (invC (s_pass1 x) ⊎ ((s_pass1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass1_0_1 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass1_0_2 : (x : St) → C x → I x → x.a1 ≡ false → eqb x.pos 𝟙 ≡ true → x.pos ≡ 𝟘 → invC x →
+  invA (s_pass1 x) ⊎ (invB (s_pass1 x) ⊎ (invC (s_pass1 x) ⊎ ((s_pass1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass1_0_2 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass1_0_3 : (x : St) → C x → I x → x.a1 ≡ false → eqb x.pos 𝟙 ≡ true → x.pos ≡ 𝟘 → x.tc ≡ true →
+  invA (s_pass1 x) ⊎ (invB (s_pass1 x) ⊎ (invC (s_pass1 x) ⊎ ((s_pass1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass1_0_3 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass1_1_0 : (x : St) → C x → I x → x.a1 ≡ false → eqb x.pos 𝟙 ≡ true → x.pos ≡ 𝟙 → invA x →
+  invA (s_pass1 x) ⊎ (invB (s_pass1 x) ⊎ (invC (s_pass1 x) ⊎ ((s_pass1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass1_1_0 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass1_1_1 : (x : St) → C x → I x → x.a1 ≡ false → eqb x.pos 𝟙 ≡ true → x.pos ≡ 𝟙 → invB x →
+  invA (s_pass1 x) ⊎ (invB (s_pass1 x) ⊎ (invC (s_pass1 x) ⊎ ((s_pass1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass1_1_1 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass1_1_2 : (x : St) → C x → I x → x.a1 ≡ false → eqb x.pos 𝟙 ≡ true → x.pos ≡ 𝟙 → invC x →
+  invA (s_pass1 x) ⊎ (invB (s_pass1 x) ⊎ (invC (s_pass1 x) ⊎ ((s_pass1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass1_1_2 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass1_1_3 : (x : St) → C x → I x → x.a1 ≡ false → eqb x.pos 𝟙 ≡ true → x.pos ≡ 𝟙 → x.tc ≡ true →
+  invA (s_pass1 x) ⊎ (invB (s_pass1 x) ⊎ (invC (s_pass1 x) ⊎ ((s_pass1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass1_1_3 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass1_2_0 : (x : St) → C x → I x → x.a1 ≡ false → eqb x.pos 𝟙 ≡ true → x.pos ≡ z2 → invA x →
+  invA (s_pass1 x) ⊎ (invB (s_pass1 x) ⊎ (invC (s_pass1 x) ⊎ ((s_pass1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass1_2_0 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass1_2_1 : (x : St) → C x → I x → x.a1 ≡ false → eqb x.pos 𝟙 ≡ true → x.pos ≡ z2 → invB x →
+  invA (s_pass1 x) ⊎ (invB (s_pass1 x) ⊎ (invC (s_pass1 x) ⊎ ((s_pass1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass1_2_1 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass1_2_2 : (x : St) → C x → I x → x.a1 ≡ false → eqb x.pos 𝟙 ≡ true → x.pos ≡ z2 → invC x →
+  invA (s_pass1 x) ⊎ (invB (s_pass1 x) ⊎ (invC (s_pass1 x) ⊎ ((s_pass1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass1_2_2 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass1_2_3 : (x : St) → C x → I x → x.a1 ≡ false → eqb x.pos 𝟙 ≡ true → x.pos ≡ z2 → x.tc ≡ true →
+  invA (s_pass1 x) ⊎ (invB (s_pass1 x) ⊎ (invC (s_pass1 x) ⊎ ((s_pass1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass1_2_3 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass1_3_0 : (x : St) → C x → I x → x.a1 ≡ false → eqb x.pos 𝟙 ≡ true → x.pos ≡ z3 → invA x →
+  invA (s_pass1 x) ⊎ (invB (s_pass1 x) ⊎ (invC (s_pass1 x) ⊎ ((s_pass1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass1_3_0 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass1_3_1 : (x : St) → C x → I x → x.a1 ≡ false → eqb x.pos 𝟙 ≡ true → x.pos ≡ z3 → invB x →
+  invA (s_pass1 x) ⊎ (invB (s_pass1 x) ⊎ (invC (s_pass1 x) ⊎ ((s_pass1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass1_3_1 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass1_3_2 : (x : St) → C x → I x → x.a1 ≡ false → eqb x.pos 𝟙 ≡ true → x.pos ≡ z3 → invC x →
+  invA (s_pass1 x) ⊎ (invB (s_pass1 x) ⊎ (invC (s_pass1 x) ⊎ ((s_pass1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass1_3_2 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass1_3_3 : (x : St) → C x → I x → x.a1 ≡ false → eqb x.pos 𝟙 ≡ true → x.pos ≡ z3 → x.tc ≡ true →
+  invA (s_pass1 x) ⊎ (invB (s_pass1 x) ⊎ (invC (s_pass1 x) ⊎ ((s_pass1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass1_3_3 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+pub vc_pass1 : (x : St) → C x → I x → x.a1 ≡ false → eqb x.pos 𝟙 ≡ true → Good (s_pass1 x)
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+vc_pass1 x hC hI h0 h1 = ((omega linear, omega linear, (omega linear, elim (pos4 x hI.0) [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_pass1_0_0 x hC hI h0 h1 e a | inr b ↦ elim b [ inl bb ↦ leaf_pass1_0_1 x hC hI h0 h1 e bb | inr c ↦ elim c [ inl cc ↦ leaf_pass1_0_2 x hC hI h0 h1 e cc | inr tc1 ↦ leaf_pass1_0_3 x hC hI h0 h1 e tc1 ] ] ] | inr e1 ↦ elim e1 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_pass1_1_0 x hC hI h0 h1 e a | inr b ↦ elim b [ inl bb ↦ leaf_pass1_1_1 x hC hI h0 h1 e bb | inr c ↦ elim c [ inl cc ↦ leaf_pass1_1_2 x hC hI h0 h1 e cc | inr tc1 ↦ leaf_pass1_1_3 x hC hI h0 h1 e tc1 ] ] ] | inr e2 ↦ elim e2 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_pass1_2_0 x hC hI h0 h1 e a | inr b ↦ elim b [ inl bb ↦ leaf_pass1_2_1 x hC hI h0 h1 e bb | inr c ↦ elim c [ inl cc ↦ leaf_pass1_2_2 x hC hI h0 h1 e cc | inr tc1 ↦ leaf_pass1_2_3 x hC hI h0 h1 e tc1 ] ] ] | inr e ↦ elim hI.2.1 [ inl a ↦ leaf_pass1_3_0 x hC hI h0 h1 e a | inr b ↦ elim b [ inl bb ↦ leaf_pass1_3_1 x hC hI h0 h1 e bb | inr c ↦ elim c [ inl cc ↦ leaf_pass1_3_2 x hC hI h0 h1 e cc | inr tc1 ↦ leaf_pass1_3_3 x hC hI h0 h1 e tc1 ] ] ] ] ] ]), omega linear), omega linear)
+
+leaf_pass2_0_0 : (x : St) → C x → I x → x.a2 ≡ false → eqb x.pos z2 ≡ true → x.pos ≡ 𝟘 → invA x →
+  invA (s_pass2 x) ⊎ (invB (s_pass2 x) ⊎ (invC (s_pass2 x) ⊎ ((s_pass2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass2_0_0 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass2_0_1 : (x : St) → C x → I x → x.a2 ≡ false → eqb x.pos z2 ≡ true → x.pos ≡ 𝟘 → invB x →
+  invA (s_pass2 x) ⊎ (invB (s_pass2 x) ⊎ (invC (s_pass2 x) ⊎ ((s_pass2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass2_0_1 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass2_0_2 : (x : St) → C x → I x → x.a2 ≡ false → eqb x.pos z2 ≡ true → x.pos ≡ 𝟘 → invC x →
+  invA (s_pass2 x) ⊎ (invB (s_pass2 x) ⊎ (invC (s_pass2 x) ⊎ ((s_pass2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass2_0_2 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass2_0_3 : (x : St) → C x → I x → x.a2 ≡ false → eqb x.pos z2 ≡ true → x.pos ≡ 𝟘 → x.tc ≡ true →
+  invA (s_pass2 x) ⊎ (invB (s_pass2 x) ⊎ (invC (s_pass2 x) ⊎ ((s_pass2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass2_0_3 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass2_1_0 : (x : St) → C x → I x → x.a2 ≡ false → eqb x.pos z2 ≡ true → x.pos ≡ 𝟙 → invA x →
+  invA (s_pass2 x) ⊎ (invB (s_pass2 x) ⊎ (invC (s_pass2 x) ⊎ ((s_pass2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass2_1_0 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass2_1_1 : (x : St) → C x → I x → x.a2 ≡ false → eqb x.pos z2 ≡ true → x.pos ≡ 𝟙 → invB x →
+  invA (s_pass2 x) ⊎ (invB (s_pass2 x) ⊎ (invC (s_pass2 x) ⊎ ((s_pass2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass2_1_1 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass2_1_2 : (x : St) → C x → I x → x.a2 ≡ false → eqb x.pos z2 ≡ true → x.pos ≡ 𝟙 → invC x →
+  invA (s_pass2 x) ⊎ (invB (s_pass2 x) ⊎ (invC (s_pass2 x) ⊎ ((s_pass2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass2_1_2 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass2_1_3 : (x : St) → C x → I x → x.a2 ≡ false → eqb x.pos z2 ≡ true → x.pos ≡ 𝟙 → x.tc ≡ true →
+  invA (s_pass2 x) ⊎ (invB (s_pass2 x) ⊎ (invC (s_pass2 x) ⊎ ((s_pass2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass2_1_3 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass2_2_0 : (x : St) → C x → I x → x.a2 ≡ false → eqb x.pos z2 ≡ true → x.pos ≡ z2 → invA x →
+  invA (s_pass2 x) ⊎ (invB (s_pass2 x) ⊎ (invC (s_pass2 x) ⊎ ((s_pass2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass2_2_0 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass2_2_1 : (x : St) → C x → I x → x.a2 ≡ false → eqb x.pos z2 ≡ true → x.pos ≡ z2 → invB x →
+  invA (s_pass2 x) ⊎ (invB (s_pass2 x) ⊎ (invC (s_pass2 x) ⊎ ((s_pass2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass2_2_1 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass2_2_2 : (x : St) → C x → I x → x.a2 ≡ false → eqb x.pos z2 ≡ true → x.pos ≡ z2 → invC x →
+  invA (s_pass2 x) ⊎ (invB (s_pass2 x) ⊎ (invC (s_pass2 x) ⊎ ((s_pass2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass2_2_2 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass2_2_3 : (x : St) → C x → I x → x.a2 ≡ false → eqb x.pos z2 ≡ true → x.pos ≡ z2 → x.tc ≡ true →
+  invA (s_pass2 x) ⊎ (invB (s_pass2 x) ⊎ (invC (s_pass2 x) ⊎ ((s_pass2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass2_2_3 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass2_3_0 : (x : St) → C x → I x → x.a2 ≡ false → eqb x.pos z2 ≡ true → x.pos ≡ z3 → invA x →
+  invA (s_pass2 x) ⊎ (invB (s_pass2 x) ⊎ (invC (s_pass2 x) ⊎ ((s_pass2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass2_3_0 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass2_3_1 : (x : St) → C x → I x → x.a2 ≡ false → eqb x.pos z2 ≡ true → x.pos ≡ z3 → invB x →
+  invA (s_pass2 x) ⊎ (invB (s_pass2 x) ⊎ (invC (s_pass2 x) ⊎ ((s_pass2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass2_3_1 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass2_3_2 : (x : St) → C x → I x → x.a2 ≡ false → eqb x.pos z2 ≡ true → x.pos ≡ z3 → invC x →
+  invA (s_pass2 x) ⊎ (invB (s_pass2 x) ⊎ (invC (s_pass2 x) ⊎ ((s_pass2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass2_3_2 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass2_3_3 : (x : St) → C x → I x → x.a2 ≡ false → eqb x.pos z2 ≡ true → x.pos ≡ z3 → x.tc ≡ true →
+  invA (s_pass2 x) ⊎ (invB (s_pass2 x) ⊎ (invC (s_pass2 x) ⊎ ((s_pass2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass2_3_3 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+pub vc_pass2 : (x : St) → C x → I x → x.a2 ≡ false → eqb x.pos z2 ≡ true → Good (s_pass2 x)
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+vc_pass2 x hC hI h0 h1 = ((omega linear, omega linear, (omega linear, elim (pos4 x hI.0) [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_pass2_0_0 x hC hI h0 h1 e a | inr b ↦ elim b [ inl bb ↦ leaf_pass2_0_1 x hC hI h0 h1 e bb | inr c ↦ elim c [ inl cc ↦ leaf_pass2_0_2 x hC hI h0 h1 e cc | inr tc1 ↦ leaf_pass2_0_3 x hC hI h0 h1 e tc1 ] ] ] | inr e1 ↦ elim e1 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_pass2_1_0 x hC hI h0 h1 e a | inr b ↦ elim b [ inl bb ↦ leaf_pass2_1_1 x hC hI h0 h1 e bb | inr c ↦ elim c [ inl cc ↦ leaf_pass2_1_2 x hC hI h0 h1 e cc | inr tc1 ↦ leaf_pass2_1_3 x hC hI h0 h1 e tc1 ] ] ] | inr e2 ↦ elim e2 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_pass2_2_0 x hC hI h0 h1 e a | inr b ↦ elim b [ inl bb ↦ leaf_pass2_2_1 x hC hI h0 h1 e bb | inr c ↦ elim c [ inl cc ↦ leaf_pass2_2_2 x hC hI h0 h1 e cc | inr tc1 ↦ leaf_pass2_2_3 x hC hI h0 h1 e tc1 ] ] ] | inr e ↦ elim hI.2.1 [ inl a ↦ leaf_pass2_3_0 x hC hI h0 h1 e a | inr b ↦ elim b [ inl bb ↦ leaf_pass2_3_1 x hC hI h0 h1 e bb | inr c ↦ elim c [ inl cc ↦ leaf_pass2_3_2 x hC hI h0 h1 e cc | inr tc1 ↦ leaf_pass2_3_3 x hC hI h0 h1 e tc1 ] ] ] ] ] ]), omega linear), omega linear)
+
+leaf_pass3_0_0 : (x : St) → C x → I x → x.a3 ≡ false → eqb x.pos z3 ≡ true → x.pos ≡ 𝟘 → invA x →
+  invA (s_pass3 x) ⊎ (invB (s_pass3 x) ⊎ (invC (s_pass3 x) ⊎ ((s_pass3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass3_0_0 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass3_0_1 : (x : St) → C x → I x → x.a3 ≡ false → eqb x.pos z3 ≡ true → x.pos ≡ 𝟘 → invB x →
+  invA (s_pass3 x) ⊎ (invB (s_pass3 x) ⊎ (invC (s_pass3 x) ⊎ ((s_pass3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass3_0_1 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass3_0_2 : (x : St) → C x → I x → x.a3 ≡ false → eqb x.pos z3 ≡ true → x.pos ≡ 𝟘 → invC x →
+  invA (s_pass3 x) ⊎ (invB (s_pass3 x) ⊎ (invC (s_pass3 x) ⊎ ((s_pass3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass3_0_2 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass3_0_3 : (x : St) → C x → I x → x.a3 ≡ false → eqb x.pos z3 ≡ true → x.pos ≡ 𝟘 → x.tc ≡ true →
+  invA (s_pass3 x) ⊎ (invB (s_pass3 x) ⊎ (invC (s_pass3 x) ⊎ ((s_pass3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass3_0_3 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass3_1_0 : (x : St) → C x → I x → x.a3 ≡ false → eqb x.pos z3 ≡ true → x.pos ≡ 𝟙 → invA x →
+  invA (s_pass3 x) ⊎ (invB (s_pass3 x) ⊎ (invC (s_pass3 x) ⊎ ((s_pass3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass3_1_0 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass3_1_1 : (x : St) → C x → I x → x.a3 ≡ false → eqb x.pos z3 ≡ true → x.pos ≡ 𝟙 → invB x →
+  invA (s_pass3 x) ⊎ (invB (s_pass3 x) ⊎ (invC (s_pass3 x) ⊎ ((s_pass3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass3_1_1 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass3_1_2 : (x : St) → C x → I x → x.a3 ≡ false → eqb x.pos z3 ≡ true → x.pos ≡ 𝟙 → invC x →
+  invA (s_pass3 x) ⊎ (invB (s_pass3 x) ⊎ (invC (s_pass3 x) ⊎ ((s_pass3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass3_1_2 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass3_1_3 : (x : St) → C x → I x → x.a3 ≡ false → eqb x.pos z3 ≡ true → x.pos ≡ 𝟙 → x.tc ≡ true →
+  invA (s_pass3 x) ⊎ (invB (s_pass3 x) ⊎ (invC (s_pass3 x) ⊎ ((s_pass3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass3_1_3 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass3_2_0 : (x : St) → C x → I x → x.a3 ≡ false → eqb x.pos z3 ≡ true → x.pos ≡ z2 → invA x →
+  invA (s_pass3 x) ⊎ (invB (s_pass3 x) ⊎ (invC (s_pass3 x) ⊎ ((s_pass3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass3_2_0 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass3_2_1 : (x : St) → C x → I x → x.a3 ≡ false → eqb x.pos z3 ≡ true → x.pos ≡ z2 → invB x →
+  invA (s_pass3 x) ⊎ (invB (s_pass3 x) ⊎ (invC (s_pass3 x) ⊎ ((s_pass3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass3_2_1 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass3_2_2 : (x : St) → C x → I x → x.a3 ≡ false → eqb x.pos z3 ≡ true → x.pos ≡ z2 → invC x →
+  invA (s_pass3 x) ⊎ (invB (s_pass3 x) ⊎ (invC (s_pass3 x) ⊎ ((s_pass3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass3_2_2 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass3_2_3 : (x : St) → C x → I x → x.a3 ≡ false → eqb x.pos z3 ≡ true → x.pos ≡ z2 → x.tc ≡ true →
+  invA (s_pass3 x) ⊎ (invB (s_pass3 x) ⊎ (invC (s_pass3 x) ⊎ ((s_pass3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass3_2_3 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass3_3_0 : (x : St) → C x → I x → x.a3 ≡ false → eqb x.pos z3 ≡ true → x.pos ≡ z3 → invA x →
+  invA (s_pass3 x) ⊎ (invB (s_pass3 x) ⊎ (invC (s_pass3 x) ⊎ ((s_pass3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass3_3_0 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass3_3_1 : (x : St) → C x → I x → x.a3 ≡ false → eqb x.pos z3 ≡ true → x.pos ≡ z3 → invB x →
+  invA (s_pass3 x) ⊎ (invB (s_pass3 x) ⊎ (invC (s_pass3 x) ⊎ ((s_pass3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass3_3_1 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass3_3_2 : (x : St) → C x → I x → x.a3 ≡ false → eqb x.pos z3 ≡ true → x.pos ≡ z3 → invC x →
+  invA (s_pass3 x) ⊎ (invB (s_pass3 x) ⊎ (invC (s_pass3 x) ⊎ ((s_pass3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass3_3_2 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+leaf_pass3_3_3 : (x : St) → C x → I x → x.a3 ≡ false → eqb x.pos z3 ≡ true → x.pos ≡ z3 → x.tc ≡ true →
+  invA (s_pass3 x) ⊎ (invB (s_pass3 x) ⊎ (invC (s_pass3 x) ⊎ ((s_pass3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_pass3_3_3 x hC hI h0 h1 e o = inl (grind linear steps 12800000)
+
+pub vc_pass3 : (x : St) → C x → I x → x.a3 ≡ false → eqb x.pos z3 ≡ true → Good (s_pass3 x)
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+vc_pass3 x hC hI h0 h1 = ((omega linear, omega linear, (omega linear, elim (pos4 x hI.0) [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_pass3_0_0 x hC hI h0 h1 e a | inr b ↦ elim b [ inl bb ↦ leaf_pass3_0_1 x hC hI h0 h1 e bb | inr c ↦ elim c [ inl cc ↦ leaf_pass3_0_2 x hC hI h0 h1 e cc | inr tc1 ↦ leaf_pass3_0_3 x hC hI h0 h1 e tc1 ] ] ] | inr e1 ↦ elim e1 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_pass3_1_0 x hC hI h0 h1 e a | inr b ↦ elim b [ inl bb ↦ leaf_pass3_1_1 x hC hI h0 h1 e bb | inr c ↦ elim c [ inl cc ↦ leaf_pass3_1_2 x hC hI h0 h1 e cc | inr tc1 ↦ leaf_pass3_1_3 x hC hI h0 h1 e tc1 ] ] ] | inr e2 ↦ elim e2 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_pass3_2_0 x hC hI h0 h1 e a | inr b ↦ elim b [ inl bb ↦ leaf_pass3_2_1 x hC hI h0 h1 e bb | inr c ↦ elim c [ inl cc ↦ leaf_pass3_2_2 x hC hI h0 h1 e cc | inr tc1 ↦ leaf_pass3_2_3 x hC hI h0 h1 e tc1 ] ] ] | inr e ↦ elim hI.2.1 [ inl a ↦ leaf_pass3_3_0 x hC hI h0 h1 e a | inr b ↦ elim b [ inl bb ↦ leaf_pass3_3_1 x hC hI h0 h1 e bb | inr c ↦ elim c [ inl cc ↦ leaf_pass3_3_2 x hC hI h0 h1 e cc | inr tc1 ↦ leaf_pass3_3_3 x hC hI h0 h1 e tc1 ] ] ] ] ] ]), omega linear), omega linear)
+
+leaf_send0_1_0_0 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟘 → invA x →
+  invA (s_send0_1 x) ⊎ (invB (s_send0_1 x) ⊎ (invC (s_send0_1 x) ⊎ ((s_send0_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_1_0_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_1_0_1 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟘 → invB x →
+  invA (s_send0_1 x) ⊎ (invB (s_send0_1 x) ⊎ (invC (s_send0_1 x) ⊎ ((s_send0_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_1_0_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_1_0_2 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟘 → invC x →
+  invA (s_send0_1 x) ⊎ (invB (s_send0_1 x) ⊎ (invC (s_send0_1 x) ⊎ ((s_send0_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_1_0_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_1_0_3 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟘 → x.tc ≡ true →
+  invA (s_send0_1 x) ⊎ (invB (s_send0_1 x) ⊎ (invC (s_send0_1 x) ⊎ ((s_send0_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_1_0_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_1_1_0 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟙 → invA x →
+  invA (s_send0_1 x) ⊎ (invB (s_send0_1 x) ⊎ (invC (s_send0_1 x) ⊎ ((s_send0_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_1_1_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_1_1_1 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟙 → invB x →
+  invA (s_send0_1 x) ⊎ (invB (s_send0_1 x) ⊎ (invC (s_send0_1 x) ⊎ ((s_send0_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_1_1_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_1_1_2 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟙 → invC x →
+  invA (s_send0_1 x) ⊎ (invB (s_send0_1 x) ⊎ (invC (s_send0_1 x) ⊎ ((s_send0_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_1_1_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_1_1_3 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟙 → x.tc ≡ true →
+  invA (s_send0_1 x) ⊎ (invB (s_send0_1 x) ⊎ (invC (s_send0_1 x) ⊎ ((s_send0_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_1_1_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_1_2_0 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z2 → invA x →
+  invA (s_send0_1 x) ⊎ (invB (s_send0_1 x) ⊎ (invC (s_send0_1 x) ⊎ ((s_send0_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_1_2_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_1_2_1 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z2 → invB x →
+  invA (s_send0_1 x) ⊎ (invB (s_send0_1 x) ⊎ (invC (s_send0_1 x) ⊎ ((s_send0_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_1_2_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_1_2_2 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z2 → invC x →
+  invA (s_send0_1 x) ⊎ (invB (s_send0_1 x) ⊎ (invC (s_send0_1 x) ⊎ ((s_send0_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_1_2_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_1_2_3 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z2 → x.tc ≡ true →
+  invA (s_send0_1 x) ⊎ (invB (s_send0_1 x) ⊎ (invC (s_send0_1 x) ⊎ ((s_send0_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_1_2_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_1_3_0 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z3 → invA x →
+  invA (s_send0_1 x) ⊎ (invB (s_send0_1 x) ⊎ (invC (s_send0_1 x) ⊎ ((s_send0_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_1_3_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_1_3_1 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z3 → invB x →
+  invA (s_send0_1 x) ⊎ (invB (s_send0_1 x) ⊎ (invC (s_send0_1 x) ⊎ ((s_send0_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_1_3_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_1_3_2 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z3 → invC x →
+  invA (s_send0_1 x) ⊎ (invB (s_send0_1 x) ⊎ (invC (s_send0_1 x) ⊎ ((s_send0_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_1_3_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_1_3_3 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z3 → x.tc ≡ true →
+  invA (s_send0_1 x) ⊎ (invB (s_send0_1 x) ⊎ (invC (s_send0_1 x) ⊎ ((s_send0_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_1_3_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+pub vc_send0_1 : (x : St) → C x → I x → x.a0 ≡ true → Good (s_send0_1 x)
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+vc_send0_1 x hC hI h0 = ((omega linear, omega linear, (omega linear, elim (pos4 x hI.0) [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send0_1_0_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send0_1_0_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send0_1_0_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send0_1_0_3 x hC hI h0 e tc1 ] ] ] | inr e1 ↦ elim e1 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send0_1_1_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send0_1_1_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send0_1_1_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send0_1_1_3 x hC hI h0 e tc1 ] ] ] | inr e2 ↦ elim e2 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send0_1_2_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send0_1_2_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send0_1_2_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send0_1_2_3 x hC hI h0 e tc1 ] ] ] | inr e ↦ elim hI.2.1 [ inl a ↦ leaf_send0_1_3_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send0_1_3_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send0_1_3_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send0_1_3_3 x hC hI h0 e tc1 ] ] ] ] ] ]), omega linear), omega linear)
+
+leaf_send0_2_0_0 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟘 → invA x →
+  invA (s_send0_2 x) ⊎ (invB (s_send0_2 x) ⊎ (invC (s_send0_2 x) ⊎ ((s_send0_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_2_0_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_2_0_1 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟘 → invB x →
+  invA (s_send0_2 x) ⊎ (invB (s_send0_2 x) ⊎ (invC (s_send0_2 x) ⊎ ((s_send0_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_2_0_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_2_0_2 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟘 → invC x →
+  invA (s_send0_2 x) ⊎ (invB (s_send0_2 x) ⊎ (invC (s_send0_2 x) ⊎ ((s_send0_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_2_0_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_2_0_3 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟘 → x.tc ≡ true →
+  invA (s_send0_2 x) ⊎ (invB (s_send0_2 x) ⊎ (invC (s_send0_2 x) ⊎ ((s_send0_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_2_0_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_2_1_0 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟙 → invA x →
+  invA (s_send0_2 x) ⊎ (invB (s_send0_2 x) ⊎ (invC (s_send0_2 x) ⊎ ((s_send0_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_2_1_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_2_1_1 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟙 → invB x →
+  invA (s_send0_2 x) ⊎ (invB (s_send0_2 x) ⊎ (invC (s_send0_2 x) ⊎ ((s_send0_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_2_1_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_2_1_2 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟙 → invC x →
+  invA (s_send0_2 x) ⊎ (invB (s_send0_2 x) ⊎ (invC (s_send0_2 x) ⊎ ((s_send0_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_2_1_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_2_1_3 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟙 → x.tc ≡ true →
+  invA (s_send0_2 x) ⊎ (invB (s_send0_2 x) ⊎ (invC (s_send0_2 x) ⊎ ((s_send0_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_2_1_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_2_2_0 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z2 → invA x →
+  invA (s_send0_2 x) ⊎ (invB (s_send0_2 x) ⊎ (invC (s_send0_2 x) ⊎ ((s_send0_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_2_2_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_2_2_1 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z2 → invB x →
+  invA (s_send0_2 x) ⊎ (invB (s_send0_2 x) ⊎ (invC (s_send0_2 x) ⊎ ((s_send0_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_2_2_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_2_2_2 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z2 → invC x →
+  invA (s_send0_2 x) ⊎ (invB (s_send0_2 x) ⊎ (invC (s_send0_2 x) ⊎ ((s_send0_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_2_2_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_2_2_3 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z2 → x.tc ≡ true →
+  invA (s_send0_2 x) ⊎ (invB (s_send0_2 x) ⊎ (invC (s_send0_2 x) ⊎ ((s_send0_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_2_2_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_2_3_0 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z3 → invA x →
+  invA (s_send0_2 x) ⊎ (invB (s_send0_2 x) ⊎ (invC (s_send0_2 x) ⊎ ((s_send0_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_2_3_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_2_3_1 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z3 → invB x →
+  invA (s_send0_2 x) ⊎ (invB (s_send0_2 x) ⊎ (invC (s_send0_2 x) ⊎ ((s_send0_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_2_3_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_2_3_2 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z3 → invC x →
+  invA (s_send0_2 x) ⊎ (invB (s_send0_2 x) ⊎ (invC (s_send0_2 x) ⊎ ((s_send0_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_2_3_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_2_3_3 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z3 → x.tc ≡ true →
+  invA (s_send0_2 x) ⊎ (invB (s_send0_2 x) ⊎ (invC (s_send0_2 x) ⊎ ((s_send0_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_2_3_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+pub vc_send0_2 : (x : St) → C x → I x → x.a0 ≡ true → Good (s_send0_2 x)
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+vc_send0_2 x hC hI h0 = ((omega linear, omega linear, (omega linear, elim (pos4 x hI.0) [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send0_2_0_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send0_2_0_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send0_2_0_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send0_2_0_3 x hC hI h0 e tc1 ] ] ] | inr e1 ↦ elim e1 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send0_2_1_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send0_2_1_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send0_2_1_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send0_2_1_3 x hC hI h0 e tc1 ] ] ] | inr e2 ↦ elim e2 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send0_2_2_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send0_2_2_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send0_2_2_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send0_2_2_3 x hC hI h0 e tc1 ] ] ] | inr e ↦ elim hI.2.1 [ inl a ↦ leaf_send0_2_3_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send0_2_3_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send0_2_3_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send0_2_3_3 x hC hI h0 e tc1 ] ] ] ] ] ]), omega linear), omega linear)
+
+leaf_send0_3_0_0 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟘 → invA x →
+  invA (s_send0_3 x) ⊎ (invB (s_send0_3 x) ⊎ (invC (s_send0_3 x) ⊎ ((s_send0_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_3_0_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_3_0_1 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟘 → invB x →
+  invA (s_send0_3 x) ⊎ (invB (s_send0_3 x) ⊎ (invC (s_send0_3 x) ⊎ ((s_send0_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_3_0_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_3_0_2 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟘 → invC x →
+  invA (s_send0_3 x) ⊎ (invB (s_send0_3 x) ⊎ (invC (s_send0_3 x) ⊎ ((s_send0_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_3_0_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_3_0_3 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟘 → x.tc ≡ true →
+  invA (s_send0_3 x) ⊎ (invB (s_send0_3 x) ⊎ (invC (s_send0_3 x) ⊎ ((s_send0_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_3_0_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_3_1_0 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟙 → invA x →
+  invA (s_send0_3 x) ⊎ (invB (s_send0_3 x) ⊎ (invC (s_send0_3 x) ⊎ ((s_send0_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_3_1_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_3_1_1 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟙 → invB x →
+  invA (s_send0_3 x) ⊎ (invB (s_send0_3 x) ⊎ (invC (s_send0_3 x) ⊎ ((s_send0_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_3_1_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_3_1_2 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟙 → invC x →
+  invA (s_send0_3 x) ⊎ (invB (s_send0_3 x) ⊎ (invC (s_send0_3 x) ⊎ ((s_send0_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_3_1_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_3_1_3 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟙 → x.tc ≡ true →
+  invA (s_send0_3 x) ⊎ (invB (s_send0_3 x) ⊎ (invC (s_send0_3 x) ⊎ ((s_send0_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_3_1_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_3_2_0 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z2 → invA x →
+  invA (s_send0_3 x) ⊎ (invB (s_send0_3 x) ⊎ (invC (s_send0_3 x) ⊎ ((s_send0_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_3_2_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_3_2_1 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z2 → invB x →
+  invA (s_send0_3 x) ⊎ (invB (s_send0_3 x) ⊎ (invC (s_send0_3 x) ⊎ ((s_send0_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_3_2_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_3_2_2 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z2 → invC x →
+  invA (s_send0_3 x) ⊎ (invB (s_send0_3 x) ⊎ (invC (s_send0_3 x) ⊎ ((s_send0_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_3_2_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_3_2_3 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z2 → x.tc ≡ true →
+  invA (s_send0_3 x) ⊎ (invB (s_send0_3 x) ⊎ (invC (s_send0_3 x) ⊎ ((s_send0_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_3_2_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_3_3_0 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z3 → invA x →
+  invA (s_send0_3 x) ⊎ (invB (s_send0_3 x) ⊎ (invC (s_send0_3 x) ⊎ ((s_send0_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_3_3_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_3_3_1 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z3 → invB x →
+  invA (s_send0_3 x) ⊎ (invB (s_send0_3 x) ⊎ (invC (s_send0_3 x) ⊎ ((s_send0_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_3_3_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_3_3_2 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z3 → invC x →
+  invA (s_send0_3 x) ⊎ (invB (s_send0_3 x) ⊎ (invC (s_send0_3 x) ⊎ ((s_send0_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_3_3_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send0_3_3_3 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z3 → x.tc ≡ true →
+  invA (s_send0_3 x) ⊎ (invB (s_send0_3 x) ⊎ (invC (s_send0_3 x) ⊎ ((s_send0_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send0_3_3_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+pub vc_send0_3 : (x : St) → C x → I x → x.a0 ≡ true → Good (s_send0_3 x)
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+vc_send0_3 x hC hI h0 = ((omega linear, omega linear, (omega linear, elim (pos4 x hI.0) [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send0_3_0_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send0_3_0_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send0_3_0_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send0_3_0_3 x hC hI h0 e tc1 ] ] ] | inr e1 ↦ elim e1 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send0_3_1_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send0_3_1_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send0_3_1_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send0_3_1_3 x hC hI h0 e tc1 ] ] ] | inr e2 ↦ elim e2 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send0_3_2_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send0_3_2_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send0_3_2_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send0_3_2_3 x hC hI h0 e tc1 ] ] ] | inr e ↦ elim hI.2.1 [ inl a ↦ leaf_send0_3_3_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send0_3_3_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send0_3_3_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send0_3_3_3 x hC hI h0 e tc1 ] ] ] ] ] ]), omega linear), omega linear)
+
+leaf_recv0_0_0 : (x : St) → C x → I x → ltb 𝟘 x.p0 ≡ true → x.pos ≡ 𝟘 → invA x →
+  invA (s_recv0 x) ⊎ (invB (s_recv0 x) ⊎ (invC (s_recv0 x) ⊎ ((s_recv0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv0_0_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv0_0_1 : (x : St) → C x → I x → ltb 𝟘 x.p0 ≡ true → x.pos ≡ 𝟘 → invB x →
+  invA (s_recv0 x) ⊎ (invB (s_recv0 x) ⊎ (invC (s_recv0 x) ⊎ ((s_recv0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv0_0_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv0_0_2 : (x : St) → C x → I x → ltb 𝟘 x.p0 ≡ true → x.pos ≡ 𝟘 → invC x →
+  invA (s_recv0 x) ⊎ (invB (s_recv0 x) ⊎ (invC (s_recv0 x) ⊎ ((s_recv0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv0_0_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv0_0_3 : (x : St) → C x → I x → ltb 𝟘 x.p0 ≡ true → x.pos ≡ 𝟘 → x.tc ≡ true →
+  invA (s_recv0 x) ⊎ (invB (s_recv0 x) ⊎ (invC (s_recv0 x) ⊎ ((s_recv0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv0_0_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv0_1_0 : (x : St) → C x → I x → ltb 𝟘 x.p0 ≡ true → x.pos ≡ 𝟙 → invA x →
+  invA (s_recv0 x) ⊎ (invB (s_recv0 x) ⊎ (invC (s_recv0 x) ⊎ ((s_recv0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv0_1_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv0_1_1 : (x : St) → C x → I x → ltb 𝟘 x.p0 ≡ true → x.pos ≡ 𝟙 → invB x →
+  invA (s_recv0 x) ⊎ (invB (s_recv0 x) ⊎ (invC (s_recv0 x) ⊎ ((s_recv0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv0_1_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv0_1_2 : (x : St) → C x → I x → ltb 𝟘 x.p0 ≡ true → x.pos ≡ 𝟙 → invC x →
+  invA (s_recv0 x) ⊎ (invB (s_recv0 x) ⊎ (invC (s_recv0 x) ⊎ ((s_recv0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv0_1_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv0_1_3 : (x : St) → C x → I x → ltb 𝟘 x.p0 ≡ true → x.pos ≡ 𝟙 → x.tc ≡ true →
+  invA (s_recv0 x) ⊎ (invB (s_recv0 x) ⊎ (invC (s_recv0 x) ⊎ ((s_recv0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv0_1_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv0_2_0 : (x : St) → C x → I x → ltb 𝟘 x.p0 ≡ true → x.pos ≡ z2 → invA x →
+  invA (s_recv0 x) ⊎ (invB (s_recv0 x) ⊎ (invC (s_recv0 x) ⊎ ((s_recv0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv0_2_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv0_2_1 : (x : St) → C x → I x → ltb 𝟘 x.p0 ≡ true → x.pos ≡ z2 → invB x →
+  invA (s_recv0 x) ⊎ (invB (s_recv0 x) ⊎ (invC (s_recv0 x) ⊎ ((s_recv0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv0_2_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv0_2_2 : (x : St) → C x → I x → ltb 𝟘 x.p0 ≡ true → x.pos ≡ z2 → invC x →
+  invA (s_recv0 x) ⊎ (invB (s_recv0 x) ⊎ (invC (s_recv0 x) ⊎ ((s_recv0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv0_2_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv0_2_3 : (x : St) → C x → I x → ltb 𝟘 x.p0 ≡ true → x.pos ≡ z2 → x.tc ≡ true →
+  invA (s_recv0 x) ⊎ (invB (s_recv0 x) ⊎ (invC (s_recv0 x) ⊎ ((s_recv0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv0_2_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv0_3_0 : (x : St) → C x → I x → ltb 𝟘 x.p0 ≡ true → x.pos ≡ z3 → invA x →
+  invA (s_recv0 x) ⊎ (invB (s_recv0 x) ⊎ (invC (s_recv0 x) ⊎ ((s_recv0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv0_3_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv0_3_1 : (x : St) → C x → I x → ltb 𝟘 x.p0 ≡ true → x.pos ≡ z3 → invB x →
+  invA (s_recv0 x) ⊎ (invB (s_recv0 x) ⊎ (invC (s_recv0 x) ⊎ ((s_recv0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv0_3_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv0_3_2 : (x : St) → C x → I x → ltb 𝟘 x.p0 ≡ true → x.pos ≡ z3 → invC x →
+  invA (s_recv0 x) ⊎ (invB (s_recv0 x) ⊎ (invC (s_recv0 x) ⊎ ((s_recv0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv0_3_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv0_3_3 : (x : St) → C x → I x → ltb 𝟘 x.p0 ≡ true → x.pos ≡ z3 → x.tc ≡ true →
+  invA (s_recv0 x) ⊎ (invB (s_recv0 x) ⊎ (invC (s_recv0 x) ⊎ ((s_recv0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv0_3_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+pub vc_recv0 : (x : St) → C x → I x → ltb 𝟘 x.p0 ≡ true → Good (s_recv0 x)
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+vc_recv0 x hC hI h0 = ((omega linear, omega linear, (omega linear, elim (pos4 x hI.0) [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_recv0_0_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_recv0_0_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_recv0_0_2 x hC hI h0 e cc | inr tc1 ↦ leaf_recv0_0_3 x hC hI h0 e tc1 ] ] ] | inr e1 ↦ elim e1 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_recv0_1_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_recv0_1_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_recv0_1_2 x hC hI h0 e cc | inr tc1 ↦ leaf_recv0_1_3 x hC hI h0 e tc1 ] ] ] | inr e2 ↦ elim e2 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_recv0_2_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_recv0_2_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_recv0_2_2 x hC hI h0 e cc | inr tc1 ↦ leaf_recv0_2_3 x hC hI h0 e tc1 ] ] ] | inr e ↦ elim hI.2.1 [ inl a ↦ leaf_recv0_3_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_recv0_3_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_recv0_3_2 x hC hI h0 e cc | inr tc1 ↦ leaf_recv0_3_3 x hC hI h0 e tc1 ] ] ] ] ] ]), omega linear), omega linear)
+
+leaf_deact0_0_0 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟘 → invA x →
+  invA (s_deact0 x) ⊎ (invB (s_deact0 x) ⊎ (invC (s_deact0 x) ⊎ ((s_deact0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact0_0_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact0_0_1 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟘 → invB x →
+  invA (s_deact0 x) ⊎ (invB (s_deact0 x) ⊎ (invC (s_deact0 x) ⊎ ((s_deact0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact0_0_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact0_0_2 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟘 → invC x →
+  invA (s_deact0 x) ⊎ (invB (s_deact0 x) ⊎ (invC (s_deact0 x) ⊎ ((s_deact0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact0_0_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact0_0_3 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟘 → x.tc ≡ true →
+  invA (s_deact0 x) ⊎ (invB (s_deact0 x) ⊎ (invC (s_deact0 x) ⊎ ((s_deact0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact0_0_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact0_1_0 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟙 → invA x →
+  invA (s_deact0 x) ⊎ (invB (s_deact0 x) ⊎ (invC (s_deact0 x) ⊎ ((s_deact0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact0_1_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact0_1_1 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟙 → invB x →
+  invA (s_deact0 x) ⊎ (invB (s_deact0 x) ⊎ (invC (s_deact0 x) ⊎ ((s_deact0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact0_1_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact0_1_2 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟙 → invC x →
+  invA (s_deact0 x) ⊎ (invB (s_deact0 x) ⊎ (invC (s_deact0 x) ⊎ ((s_deact0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact0_1_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact0_1_3 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ 𝟙 → x.tc ≡ true →
+  invA (s_deact0 x) ⊎ (invB (s_deact0 x) ⊎ (invC (s_deact0 x) ⊎ ((s_deact0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact0_1_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact0_2_0 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z2 → invA x →
+  invA (s_deact0 x) ⊎ (invB (s_deact0 x) ⊎ (invC (s_deact0 x) ⊎ ((s_deact0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact0_2_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact0_2_1 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z2 → invB x →
+  invA (s_deact0 x) ⊎ (invB (s_deact0 x) ⊎ (invC (s_deact0 x) ⊎ ((s_deact0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact0_2_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact0_2_2 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z2 → invC x →
+  invA (s_deact0 x) ⊎ (invB (s_deact0 x) ⊎ (invC (s_deact0 x) ⊎ ((s_deact0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact0_2_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact0_2_3 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z2 → x.tc ≡ true →
+  invA (s_deact0 x) ⊎ (invB (s_deact0 x) ⊎ (invC (s_deact0 x) ⊎ ((s_deact0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact0_2_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact0_3_0 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z3 → invA x →
+  invA (s_deact0 x) ⊎ (invB (s_deact0 x) ⊎ (invC (s_deact0 x) ⊎ ((s_deact0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact0_3_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact0_3_1 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z3 → invB x →
+  invA (s_deact0 x) ⊎ (invB (s_deact0 x) ⊎ (invC (s_deact0 x) ⊎ ((s_deact0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact0_3_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact0_3_2 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z3 → invC x →
+  invA (s_deact0 x) ⊎ (invB (s_deact0 x) ⊎ (invC (s_deact0 x) ⊎ ((s_deact0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact0_3_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact0_3_3 : (x : St) → C x → I x → x.a0 ≡ true → x.pos ≡ z3 → x.tc ≡ true →
+  invA (s_deact0 x) ⊎ (invB (s_deact0 x) ⊎ (invC (s_deact0 x) ⊎ ((s_deact0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact0_3_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+pub vc_deact0 : (x : St) → C x → I x → x.a0 ≡ true → Good (s_deact0 x)
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+vc_deact0 x hC hI h0 = ((omega linear, omega linear, (omega linear, elim (pos4 x hI.0) [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_deact0_0_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_deact0_0_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_deact0_0_2 x hC hI h0 e cc | inr tc1 ↦ leaf_deact0_0_3 x hC hI h0 e tc1 ] ] ] | inr e1 ↦ elim e1 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_deact0_1_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_deact0_1_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_deact0_1_2 x hC hI h0 e cc | inr tc1 ↦ leaf_deact0_1_3 x hC hI h0 e tc1 ] ] ] | inr e2 ↦ elim e2 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_deact0_2_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_deact0_2_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_deact0_2_2 x hC hI h0 e cc | inr tc1 ↦ leaf_deact0_2_3 x hC hI h0 e tc1 ] ] ] | inr e ↦ elim hI.2.1 [ inl a ↦ leaf_deact0_3_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_deact0_3_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_deact0_3_2 x hC hI h0 e cc | inr tc1 ↦ leaf_deact0_3_3 x hC hI h0 e tc1 ] ] ] ] ] ]), omega linear), omega linear)
+
+leaf_send1_0_0_0 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟘 → invA x →
+  invA (s_send1_0 x) ⊎ (invB (s_send1_0 x) ⊎ (invC (s_send1_0 x) ⊎ ((s_send1_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_0_0_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_0_0_1 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟘 → invB x →
+  invA (s_send1_0 x) ⊎ (invB (s_send1_0 x) ⊎ (invC (s_send1_0 x) ⊎ ((s_send1_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_0_0_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_0_0_2 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟘 → invC x →
+  invA (s_send1_0 x) ⊎ (invB (s_send1_0 x) ⊎ (invC (s_send1_0 x) ⊎ ((s_send1_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_0_0_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_0_0_3 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟘 → x.tc ≡ true →
+  invA (s_send1_0 x) ⊎ (invB (s_send1_0 x) ⊎ (invC (s_send1_0 x) ⊎ ((s_send1_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_0_0_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_0_1_0 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟙 → invA x →
+  invA (s_send1_0 x) ⊎ (invB (s_send1_0 x) ⊎ (invC (s_send1_0 x) ⊎ ((s_send1_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_0_1_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_0_1_1 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟙 → invB x →
+  invA (s_send1_0 x) ⊎ (invB (s_send1_0 x) ⊎ (invC (s_send1_0 x) ⊎ ((s_send1_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_0_1_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_0_1_2 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟙 → invC x →
+  invA (s_send1_0 x) ⊎ (invB (s_send1_0 x) ⊎ (invC (s_send1_0 x) ⊎ ((s_send1_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_0_1_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_0_1_3 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟙 → x.tc ≡ true →
+  invA (s_send1_0 x) ⊎ (invB (s_send1_0 x) ⊎ (invC (s_send1_0 x) ⊎ ((s_send1_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_0_1_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_0_2_0 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z2 → invA x →
+  invA (s_send1_0 x) ⊎ (invB (s_send1_0 x) ⊎ (invC (s_send1_0 x) ⊎ ((s_send1_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_0_2_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_0_2_1 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z2 → invB x →
+  invA (s_send1_0 x) ⊎ (invB (s_send1_0 x) ⊎ (invC (s_send1_0 x) ⊎ ((s_send1_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_0_2_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_0_2_2 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z2 → invC x →
+  invA (s_send1_0 x) ⊎ (invB (s_send1_0 x) ⊎ (invC (s_send1_0 x) ⊎ ((s_send1_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_0_2_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_0_2_3 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z2 → x.tc ≡ true →
+  invA (s_send1_0 x) ⊎ (invB (s_send1_0 x) ⊎ (invC (s_send1_0 x) ⊎ ((s_send1_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_0_2_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_0_3_0 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z3 → invA x →
+  invA (s_send1_0 x) ⊎ (invB (s_send1_0 x) ⊎ (invC (s_send1_0 x) ⊎ ((s_send1_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_0_3_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_0_3_1 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z3 → invB x →
+  invA (s_send1_0 x) ⊎ (invB (s_send1_0 x) ⊎ (invC (s_send1_0 x) ⊎ ((s_send1_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_0_3_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_0_3_2 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z3 → invC x →
+  invA (s_send1_0 x) ⊎ (invB (s_send1_0 x) ⊎ (invC (s_send1_0 x) ⊎ ((s_send1_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_0_3_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_0_3_3 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z3 → x.tc ≡ true →
+  invA (s_send1_0 x) ⊎ (invB (s_send1_0 x) ⊎ (invC (s_send1_0 x) ⊎ ((s_send1_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_0_3_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+pub vc_send1_0 : (x : St) → C x → I x → x.a1 ≡ true → Good (s_send1_0 x)
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+vc_send1_0 x hC hI h0 = ((omega linear, omega linear, (omega linear, elim (pos4 x hI.0) [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send1_0_0_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send1_0_0_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send1_0_0_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send1_0_0_3 x hC hI h0 e tc1 ] ] ] | inr e1 ↦ elim e1 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send1_0_1_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send1_0_1_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send1_0_1_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send1_0_1_3 x hC hI h0 e tc1 ] ] ] | inr e2 ↦ elim e2 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send1_0_2_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send1_0_2_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send1_0_2_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send1_0_2_3 x hC hI h0 e tc1 ] ] ] | inr e ↦ elim hI.2.1 [ inl a ↦ leaf_send1_0_3_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send1_0_3_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send1_0_3_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send1_0_3_3 x hC hI h0 e tc1 ] ] ] ] ] ]), omega linear), omega linear)
+
+leaf_send1_2_0_0 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟘 → invA x →
+  invA (s_send1_2 x) ⊎ (invB (s_send1_2 x) ⊎ (invC (s_send1_2 x) ⊎ ((s_send1_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_2_0_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_2_0_1 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟘 → invB x →
+  invA (s_send1_2 x) ⊎ (invB (s_send1_2 x) ⊎ (invC (s_send1_2 x) ⊎ ((s_send1_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_2_0_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_2_0_2 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟘 → invC x →
+  invA (s_send1_2 x) ⊎ (invB (s_send1_2 x) ⊎ (invC (s_send1_2 x) ⊎ ((s_send1_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_2_0_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_2_0_3 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟘 → x.tc ≡ true →
+  invA (s_send1_2 x) ⊎ (invB (s_send1_2 x) ⊎ (invC (s_send1_2 x) ⊎ ((s_send1_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_2_0_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_2_1_0 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟙 → invA x →
+  invA (s_send1_2 x) ⊎ (invB (s_send1_2 x) ⊎ (invC (s_send1_2 x) ⊎ ((s_send1_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_2_1_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_2_1_1 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟙 → invB x →
+  invA (s_send1_2 x) ⊎ (invB (s_send1_2 x) ⊎ (invC (s_send1_2 x) ⊎ ((s_send1_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_2_1_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_2_1_2 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟙 → invC x →
+  invA (s_send1_2 x) ⊎ (invB (s_send1_2 x) ⊎ (invC (s_send1_2 x) ⊎ ((s_send1_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_2_1_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_2_1_3 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟙 → x.tc ≡ true →
+  invA (s_send1_2 x) ⊎ (invB (s_send1_2 x) ⊎ (invC (s_send1_2 x) ⊎ ((s_send1_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_2_1_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_2_2_0 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z2 → invA x →
+  invA (s_send1_2 x) ⊎ (invB (s_send1_2 x) ⊎ (invC (s_send1_2 x) ⊎ ((s_send1_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_2_2_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_2_2_1 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z2 → invB x →
+  invA (s_send1_2 x) ⊎ (invB (s_send1_2 x) ⊎ (invC (s_send1_2 x) ⊎ ((s_send1_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_2_2_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_2_2_2 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z2 → invC x →
+  invA (s_send1_2 x) ⊎ (invB (s_send1_2 x) ⊎ (invC (s_send1_2 x) ⊎ ((s_send1_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_2_2_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_2_2_3 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z2 → x.tc ≡ true →
+  invA (s_send1_2 x) ⊎ (invB (s_send1_2 x) ⊎ (invC (s_send1_2 x) ⊎ ((s_send1_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_2_2_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_2_3_0 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z3 → invA x →
+  invA (s_send1_2 x) ⊎ (invB (s_send1_2 x) ⊎ (invC (s_send1_2 x) ⊎ ((s_send1_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_2_3_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_2_3_1 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z3 → invB x →
+  invA (s_send1_2 x) ⊎ (invB (s_send1_2 x) ⊎ (invC (s_send1_2 x) ⊎ ((s_send1_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_2_3_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_2_3_2 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z3 → invC x →
+  invA (s_send1_2 x) ⊎ (invB (s_send1_2 x) ⊎ (invC (s_send1_2 x) ⊎ ((s_send1_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_2_3_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_2_3_3 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z3 → x.tc ≡ true →
+  invA (s_send1_2 x) ⊎ (invB (s_send1_2 x) ⊎ (invC (s_send1_2 x) ⊎ ((s_send1_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_2_3_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+pub vc_send1_2 : (x : St) → C x → I x → x.a1 ≡ true → Good (s_send1_2 x)
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+vc_send1_2 x hC hI h0 = ((omega linear, omega linear, (omega linear, elim (pos4 x hI.0) [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send1_2_0_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send1_2_0_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send1_2_0_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send1_2_0_3 x hC hI h0 e tc1 ] ] ] | inr e1 ↦ elim e1 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send1_2_1_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send1_2_1_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send1_2_1_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send1_2_1_3 x hC hI h0 e tc1 ] ] ] | inr e2 ↦ elim e2 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send1_2_2_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send1_2_2_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send1_2_2_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send1_2_2_3 x hC hI h0 e tc1 ] ] ] | inr e ↦ elim hI.2.1 [ inl a ↦ leaf_send1_2_3_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send1_2_3_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send1_2_3_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send1_2_3_3 x hC hI h0 e tc1 ] ] ] ] ] ]), omega linear), omega linear)
+
+leaf_send1_3_0_0 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟘 → invA x →
+  invA (s_send1_3 x) ⊎ (invB (s_send1_3 x) ⊎ (invC (s_send1_3 x) ⊎ ((s_send1_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_3_0_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_3_0_1 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟘 → invB x →
+  invA (s_send1_3 x) ⊎ (invB (s_send1_3 x) ⊎ (invC (s_send1_3 x) ⊎ ((s_send1_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_3_0_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_3_0_2 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟘 → invC x →
+  invA (s_send1_3 x) ⊎ (invB (s_send1_3 x) ⊎ (invC (s_send1_3 x) ⊎ ((s_send1_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_3_0_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_3_0_3 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟘 → x.tc ≡ true →
+  invA (s_send1_3 x) ⊎ (invB (s_send1_3 x) ⊎ (invC (s_send1_3 x) ⊎ ((s_send1_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_3_0_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_3_1_0 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟙 → invA x →
+  invA (s_send1_3 x) ⊎ (invB (s_send1_3 x) ⊎ (invC (s_send1_3 x) ⊎ ((s_send1_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_3_1_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_3_1_1 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟙 → invB x →
+  invA (s_send1_3 x) ⊎ (invB (s_send1_3 x) ⊎ (invC (s_send1_3 x) ⊎ ((s_send1_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_3_1_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_3_1_2 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟙 → invC x →
+  invA (s_send1_3 x) ⊎ (invB (s_send1_3 x) ⊎ (invC (s_send1_3 x) ⊎ ((s_send1_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_3_1_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_3_1_3 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟙 → x.tc ≡ true →
+  invA (s_send1_3 x) ⊎ (invB (s_send1_3 x) ⊎ (invC (s_send1_3 x) ⊎ ((s_send1_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_3_1_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_3_2_0 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z2 → invA x →
+  invA (s_send1_3 x) ⊎ (invB (s_send1_3 x) ⊎ (invC (s_send1_3 x) ⊎ ((s_send1_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_3_2_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_3_2_1 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z2 → invB x →
+  invA (s_send1_3 x) ⊎ (invB (s_send1_3 x) ⊎ (invC (s_send1_3 x) ⊎ ((s_send1_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_3_2_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_3_2_2 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z2 → invC x →
+  invA (s_send1_3 x) ⊎ (invB (s_send1_3 x) ⊎ (invC (s_send1_3 x) ⊎ ((s_send1_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_3_2_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_3_2_3 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z2 → x.tc ≡ true →
+  invA (s_send1_3 x) ⊎ (invB (s_send1_3 x) ⊎ (invC (s_send1_3 x) ⊎ ((s_send1_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_3_2_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_3_3_0 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z3 → invA x →
+  invA (s_send1_3 x) ⊎ (invB (s_send1_3 x) ⊎ (invC (s_send1_3 x) ⊎ ((s_send1_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_3_3_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_3_3_1 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z3 → invB x →
+  invA (s_send1_3 x) ⊎ (invB (s_send1_3 x) ⊎ (invC (s_send1_3 x) ⊎ ((s_send1_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_3_3_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_3_3_2 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z3 → invC x →
+  invA (s_send1_3 x) ⊎ (invB (s_send1_3 x) ⊎ (invC (s_send1_3 x) ⊎ ((s_send1_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_3_3_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send1_3_3_3 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z3 → x.tc ≡ true →
+  invA (s_send1_3 x) ⊎ (invB (s_send1_3 x) ⊎ (invC (s_send1_3 x) ⊎ ((s_send1_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send1_3_3_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+pub vc_send1_3 : (x : St) → C x → I x → x.a1 ≡ true → Good (s_send1_3 x)
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+vc_send1_3 x hC hI h0 = ((omega linear, omega linear, (omega linear, elim (pos4 x hI.0) [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send1_3_0_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send1_3_0_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send1_3_0_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send1_3_0_3 x hC hI h0 e tc1 ] ] ] | inr e1 ↦ elim e1 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send1_3_1_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send1_3_1_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send1_3_1_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send1_3_1_3 x hC hI h0 e tc1 ] ] ] | inr e2 ↦ elim e2 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send1_3_2_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send1_3_2_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send1_3_2_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send1_3_2_3 x hC hI h0 e tc1 ] ] ] | inr e ↦ elim hI.2.1 [ inl a ↦ leaf_send1_3_3_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send1_3_3_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send1_3_3_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send1_3_3_3 x hC hI h0 e tc1 ] ] ] ] ] ]), omega linear), omega linear)
+
+leaf_recv1_0_0 : (x : St) → C x → I x → ltb 𝟘 x.p1 ≡ true → x.pos ≡ 𝟘 → invA x →
+  invA (s_recv1 x) ⊎ (invB (s_recv1 x) ⊎ (invC (s_recv1 x) ⊎ ((s_recv1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv1_0_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv1_0_1 : (x : St) → C x → I x → ltb 𝟘 x.p1 ≡ true → x.pos ≡ 𝟘 → invB x →
+  invA (s_recv1 x) ⊎ (invB (s_recv1 x) ⊎ (invC (s_recv1 x) ⊎ ((s_recv1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv1_0_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv1_0_2 : (x : St) → C x → I x → ltb 𝟘 x.p1 ≡ true → x.pos ≡ 𝟘 → invC x →
+  invA (s_recv1 x) ⊎ (invB (s_recv1 x) ⊎ (invC (s_recv1 x) ⊎ ((s_recv1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv1_0_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv1_0_3 : (x : St) → C x → I x → ltb 𝟘 x.p1 ≡ true → x.pos ≡ 𝟘 → x.tc ≡ true →
+  invA (s_recv1 x) ⊎ (invB (s_recv1 x) ⊎ (invC (s_recv1 x) ⊎ ((s_recv1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv1_0_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv1_1_0 : (x : St) → C x → I x → ltb 𝟘 x.p1 ≡ true → x.pos ≡ 𝟙 → invA x →
+  invA (s_recv1 x) ⊎ (invB (s_recv1 x) ⊎ (invC (s_recv1 x) ⊎ ((s_recv1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv1_1_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv1_1_1 : (x : St) → C x → I x → ltb 𝟘 x.p1 ≡ true → x.pos ≡ 𝟙 → invB x →
+  invA (s_recv1 x) ⊎ (invB (s_recv1 x) ⊎ (invC (s_recv1 x) ⊎ ((s_recv1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv1_1_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv1_1_2 : (x : St) → C x → I x → ltb 𝟘 x.p1 ≡ true → x.pos ≡ 𝟙 → invC x →
+  invA (s_recv1 x) ⊎ (invB (s_recv1 x) ⊎ (invC (s_recv1 x) ⊎ ((s_recv1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv1_1_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv1_1_3 : (x : St) → C x → I x → ltb 𝟘 x.p1 ≡ true → x.pos ≡ 𝟙 → x.tc ≡ true →
+  invA (s_recv1 x) ⊎ (invB (s_recv1 x) ⊎ (invC (s_recv1 x) ⊎ ((s_recv1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv1_1_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv1_2_0 : (x : St) → C x → I x → ltb 𝟘 x.p1 ≡ true → x.pos ≡ z2 → invA x →
+  invA (s_recv1 x) ⊎ (invB (s_recv1 x) ⊎ (invC (s_recv1 x) ⊎ ((s_recv1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv1_2_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv1_2_1 : (x : St) → C x → I x → ltb 𝟘 x.p1 ≡ true → x.pos ≡ z2 → invB x →
+  invA (s_recv1 x) ⊎ (invB (s_recv1 x) ⊎ (invC (s_recv1 x) ⊎ ((s_recv1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv1_2_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv1_2_2 : (x : St) → C x → I x → ltb 𝟘 x.p1 ≡ true → x.pos ≡ z2 → invC x →
+  invA (s_recv1 x) ⊎ (invB (s_recv1 x) ⊎ (invC (s_recv1 x) ⊎ ((s_recv1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv1_2_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv1_2_3 : (x : St) → C x → I x → ltb 𝟘 x.p1 ≡ true → x.pos ≡ z2 → x.tc ≡ true →
+  invA (s_recv1 x) ⊎ (invB (s_recv1 x) ⊎ (invC (s_recv1 x) ⊎ ((s_recv1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv1_2_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv1_3_0 : (x : St) → C x → I x → ltb 𝟘 x.p1 ≡ true → x.pos ≡ z3 → invA x →
+  invA (s_recv1 x) ⊎ (invB (s_recv1 x) ⊎ (invC (s_recv1 x) ⊎ ((s_recv1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv1_3_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv1_3_1 : (x : St) → C x → I x → ltb 𝟘 x.p1 ≡ true → x.pos ≡ z3 → invB x →
+  invA (s_recv1 x) ⊎ (invB (s_recv1 x) ⊎ (invC (s_recv1 x) ⊎ ((s_recv1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv1_3_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv1_3_2 : (x : St) → C x → I x → ltb 𝟘 x.p1 ≡ true → x.pos ≡ z3 → invC x →
+  invA (s_recv1 x) ⊎ (invB (s_recv1 x) ⊎ (invC (s_recv1 x) ⊎ ((s_recv1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv1_3_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv1_3_3 : (x : St) → C x → I x → ltb 𝟘 x.p1 ≡ true → x.pos ≡ z3 → x.tc ≡ true →
+  invA (s_recv1 x) ⊎ (invB (s_recv1 x) ⊎ (invC (s_recv1 x) ⊎ ((s_recv1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv1_3_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+pub vc_recv1 : (x : St) → C x → I x → ltb 𝟘 x.p1 ≡ true → Good (s_recv1 x)
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+vc_recv1 x hC hI h0 = ((omega linear, omega linear, (omega linear, elim (pos4 x hI.0) [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_recv1_0_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_recv1_0_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_recv1_0_2 x hC hI h0 e cc | inr tc1 ↦ leaf_recv1_0_3 x hC hI h0 e tc1 ] ] ] | inr e1 ↦ elim e1 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_recv1_1_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_recv1_1_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_recv1_1_2 x hC hI h0 e cc | inr tc1 ↦ leaf_recv1_1_3 x hC hI h0 e tc1 ] ] ] | inr e2 ↦ elim e2 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_recv1_2_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_recv1_2_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_recv1_2_2 x hC hI h0 e cc | inr tc1 ↦ leaf_recv1_2_3 x hC hI h0 e tc1 ] ] ] | inr e ↦ elim hI.2.1 [ inl a ↦ leaf_recv1_3_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_recv1_3_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_recv1_3_2 x hC hI h0 e cc | inr tc1 ↦ leaf_recv1_3_3 x hC hI h0 e tc1 ] ] ] ] ] ]), omega linear), omega linear)
+
+leaf_deact1_0_0 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟘 → invA x →
+  invA (s_deact1 x) ⊎ (invB (s_deact1 x) ⊎ (invC (s_deact1 x) ⊎ ((s_deact1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact1_0_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact1_0_1 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟘 → invB x →
+  invA (s_deact1 x) ⊎ (invB (s_deact1 x) ⊎ (invC (s_deact1 x) ⊎ ((s_deact1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact1_0_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact1_0_2 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟘 → invC x →
+  invA (s_deact1 x) ⊎ (invB (s_deact1 x) ⊎ (invC (s_deact1 x) ⊎ ((s_deact1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact1_0_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact1_0_3 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟘 → x.tc ≡ true →
+  invA (s_deact1 x) ⊎ (invB (s_deact1 x) ⊎ (invC (s_deact1 x) ⊎ ((s_deact1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact1_0_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact1_1_0 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟙 → invA x →
+  invA (s_deact1 x) ⊎ (invB (s_deact1 x) ⊎ (invC (s_deact1 x) ⊎ ((s_deact1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact1_1_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact1_1_1 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟙 → invB x →
+  invA (s_deact1 x) ⊎ (invB (s_deact1 x) ⊎ (invC (s_deact1 x) ⊎ ((s_deact1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact1_1_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact1_1_2 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟙 → invC x →
+  invA (s_deact1 x) ⊎ (invB (s_deact1 x) ⊎ (invC (s_deact1 x) ⊎ ((s_deact1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact1_1_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact1_1_3 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ 𝟙 → x.tc ≡ true →
+  invA (s_deact1 x) ⊎ (invB (s_deact1 x) ⊎ (invC (s_deact1 x) ⊎ ((s_deact1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact1_1_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact1_2_0 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z2 → invA x →
+  invA (s_deact1 x) ⊎ (invB (s_deact1 x) ⊎ (invC (s_deact1 x) ⊎ ((s_deact1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact1_2_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact1_2_1 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z2 → invB x →
+  invA (s_deact1 x) ⊎ (invB (s_deact1 x) ⊎ (invC (s_deact1 x) ⊎ ((s_deact1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact1_2_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact1_2_2 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z2 → invC x →
+  invA (s_deact1 x) ⊎ (invB (s_deact1 x) ⊎ (invC (s_deact1 x) ⊎ ((s_deact1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact1_2_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact1_2_3 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z2 → x.tc ≡ true →
+  invA (s_deact1 x) ⊎ (invB (s_deact1 x) ⊎ (invC (s_deact1 x) ⊎ ((s_deact1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact1_2_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact1_3_0 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z3 → invA x →
+  invA (s_deact1 x) ⊎ (invB (s_deact1 x) ⊎ (invC (s_deact1 x) ⊎ ((s_deact1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact1_3_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact1_3_1 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z3 → invB x →
+  invA (s_deact1 x) ⊎ (invB (s_deact1 x) ⊎ (invC (s_deact1 x) ⊎ ((s_deact1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact1_3_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact1_3_2 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z3 → invC x →
+  invA (s_deact1 x) ⊎ (invB (s_deact1 x) ⊎ (invC (s_deact1 x) ⊎ ((s_deact1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact1_3_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact1_3_3 : (x : St) → C x → I x → x.a1 ≡ true → x.pos ≡ z3 → x.tc ≡ true →
+  invA (s_deact1 x) ⊎ (invB (s_deact1 x) ⊎ (invC (s_deact1 x) ⊎ ((s_deact1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact1_3_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+pub vc_deact1 : (x : St) → C x → I x → x.a1 ≡ true → Good (s_deact1 x)
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+vc_deact1 x hC hI h0 = ((omega linear, omega linear, (omega linear, elim (pos4 x hI.0) [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_deact1_0_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_deact1_0_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_deact1_0_2 x hC hI h0 e cc | inr tc1 ↦ leaf_deact1_0_3 x hC hI h0 e tc1 ] ] ] | inr e1 ↦ elim e1 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_deact1_1_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_deact1_1_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_deact1_1_2 x hC hI h0 e cc | inr tc1 ↦ leaf_deact1_1_3 x hC hI h0 e tc1 ] ] ] | inr e2 ↦ elim e2 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_deact1_2_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_deact1_2_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_deact1_2_2 x hC hI h0 e cc | inr tc1 ↦ leaf_deact1_2_3 x hC hI h0 e tc1 ] ] ] | inr e ↦ elim hI.2.1 [ inl a ↦ leaf_deact1_3_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_deact1_3_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_deact1_3_2 x hC hI h0 e cc | inr tc1 ↦ leaf_deact1_3_3 x hC hI h0 e tc1 ] ] ] ] ] ]), omega linear), omega linear)
+
+leaf_send2_0_0_0 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟘 → invA x →
+  invA (s_send2_0 x) ⊎ (invB (s_send2_0 x) ⊎ (invC (s_send2_0 x) ⊎ ((s_send2_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_0_0_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_0_0_1 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟘 → invB x →
+  invA (s_send2_0 x) ⊎ (invB (s_send2_0 x) ⊎ (invC (s_send2_0 x) ⊎ ((s_send2_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_0_0_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_0_0_2 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟘 → invC x →
+  invA (s_send2_0 x) ⊎ (invB (s_send2_0 x) ⊎ (invC (s_send2_0 x) ⊎ ((s_send2_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_0_0_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_0_0_3 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟘 → x.tc ≡ true →
+  invA (s_send2_0 x) ⊎ (invB (s_send2_0 x) ⊎ (invC (s_send2_0 x) ⊎ ((s_send2_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_0_0_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_0_1_0 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟙 → invA x →
+  invA (s_send2_0 x) ⊎ (invB (s_send2_0 x) ⊎ (invC (s_send2_0 x) ⊎ ((s_send2_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_0_1_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_0_1_1 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟙 → invB x →
+  invA (s_send2_0 x) ⊎ (invB (s_send2_0 x) ⊎ (invC (s_send2_0 x) ⊎ ((s_send2_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_0_1_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_0_1_2 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟙 → invC x →
+  invA (s_send2_0 x) ⊎ (invB (s_send2_0 x) ⊎ (invC (s_send2_0 x) ⊎ ((s_send2_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_0_1_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_0_1_3 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟙 → x.tc ≡ true →
+  invA (s_send2_0 x) ⊎ (invB (s_send2_0 x) ⊎ (invC (s_send2_0 x) ⊎ ((s_send2_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_0_1_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_0_2_0 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z2 → invA x →
+  invA (s_send2_0 x) ⊎ (invB (s_send2_0 x) ⊎ (invC (s_send2_0 x) ⊎ ((s_send2_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_0_2_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_0_2_1 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z2 → invB x →
+  invA (s_send2_0 x) ⊎ (invB (s_send2_0 x) ⊎ (invC (s_send2_0 x) ⊎ ((s_send2_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_0_2_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_0_2_2 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z2 → invC x →
+  invA (s_send2_0 x) ⊎ (invB (s_send2_0 x) ⊎ (invC (s_send2_0 x) ⊎ ((s_send2_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_0_2_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_0_2_3 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z2 → x.tc ≡ true →
+  invA (s_send2_0 x) ⊎ (invB (s_send2_0 x) ⊎ (invC (s_send2_0 x) ⊎ ((s_send2_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_0_2_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_0_3_0 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z3 → invA x →
+  invA (s_send2_0 x) ⊎ (invB (s_send2_0 x) ⊎ (invC (s_send2_0 x) ⊎ ((s_send2_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_0_3_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_0_3_1 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z3 → invB x →
+  invA (s_send2_0 x) ⊎ (invB (s_send2_0 x) ⊎ (invC (s_send2_0 x) ⊎ ((s_send2_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_0_3_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_0_3_2 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z3 → invC x →
+  invA (s_send2_0 x) ⊎ (invB (s_send2_0 x) ⊎ (invC (s_send2_0 x) ⊎ ((s_send2_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_0_3_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_0_3_3 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z3 → x.tc ≡ true →
+  invA (s_send2_0 x) ⊎ (invB (s_send2_0 x) ⊎ (invC (s_send2_0 x) ⊎ ((s_send2_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_0_3_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+pub vc_send2_0 : (x : St) → C x → I x → x.a2 ≡ true → Good (s_send2_0 x)
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+vc_send2_0 x hC hI h0 = ((omega linear, omega linear, (omega linear, elim (pos4 x hI.0) [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send2_0_0_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send2_0_0_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send2_0_0_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send2_0_0_3 x hC hI h0 e tc1 ] ] ] | inr e1 ↦ elim e1 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send2_0_1_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send2_0_1_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send2_0_1_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send2_0_1_3 x hC hI h0 e tc1 ] ] ] | inr e2 ↦ elim e2 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send2_0_2_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send2_0_2_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send2_0_2_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send2_0_2_3 x hC hI h0 e tc1 ] ] ] | inr e ↦ elim hI.2.1 [ inl a ↦ leaf_send2_0_3_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send2_0_3_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send2_0_3_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send2_0_3_3 x hC hI h0 e tc1 ] ] ] ] ] ]), omega linear), omega linear)
+
+leaf_send2_1_0_0 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟘 → invA x →
+  invA (s_send2_1 x) ⊎ (invB (s_send2_1 x) ⊎ (invC (s_send2_1 x) ⊎ ((s_send2_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_1_0_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_1_0_1 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟘 → invB x →
+  invA (s_send2_1 x) ⊎ (invB (s_send2_1 x) ⊎ (invC (s_send2_1 x) ⊎ ((s_send2_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_1_0_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_1_0_2 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟘 → invC x →
+  invA (s_send2_1 x) ⊎ (invB (s_send2_1 x) ⊎ (invC (s_send2_1 x) ⊎ ((s_send2_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_1_0_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_1_0_3 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟘 → x.tc ≡ true →
+  invA (s_send2_1 x) ⊎ (invB (s_send2_1 x) ⊎ (invC (s_send2_1 x) ⊎ ((s_send2_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_1_0_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_1_1_0 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟙 → invA x →
+  invA (s_send2_1 x) ⊎ (invB (s_send2_1 x) ⊎ (invC (s_send2_1 x) ⊎ ((s_send2_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_1_1_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_1_1_1 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟙 → invB x →
+  invA (s_send2_1 x) ⊎ (invB (s_send2_1 x) ⊎ (invC (s_send2_1 x) ⊎ ((s_send2_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_1_1_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_1_1_2 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟙 → invC x →
+  invA (s_send2_1 x) ⊎ (invB (s_send2_1 x) ⊎ (invC (s_send2_1 x) ⊎ ((s_send2_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_1_1_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_1_1_3 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟙 → x.tc ≡ true →
+  invA (s_send2_1 x) ⊎ (invB (s_send2_1 x) ⊎ (invC (s_send2_1 x) ⊎ ((s_send2_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_1_1_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_1_2_0 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z2 → invA x →
+  invA (s_send2_1 x) ⊎ (invB (s_send2_1 x) ⊎ (invC (s_send2_1 x) ⊎ ((s_send2_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_1_2_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_1_2_1 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z2 → invB x →
+  invA (s_send2_1 x) ⊎ (invB (s_send2_1 x) ⊎ (invC (s_send2_1 x) ⊎ ((s_send2_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_1_2_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_1_2_2 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z2 → invC x →
+  invA (s_send2_1 x) ⊎ (invB (s_send2_1 x) ⊎ (invC (s_send2_1 x) ⊎ ((s_send2_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_1_2_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_1_2_3 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z2 → x.tc ≡ true →
+  invA (s_send2_1 x) ⊎ (invB (s_send2_1 x) ⊎ (invC (s_send2_1 x) ⊎ ((s_send2_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_1_2_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_1_3_0 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z3 → invA x →
+  invA (s_send2_1 x) ⊎ (invB (s_send2_1 x) ⊎ (invC (s_send2_1 x) ⊎ ((s_send2_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_1_3_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_1_3_1 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z3 → invB x →
+  invA (s_send2_1 x) ⊎ (invB (s_send2_1 x) ⊎ (invC (s_send2_1 x) ⊎ ((s_send2_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_1_3_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_1_3_2 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z3 → invC x →
+  invA (s_send2_1 x) ⊎ (invB (s_send2_1 x) ⊎ (invC (s_send2_1 x) ⊎ ((s_send2_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_1_3_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_1_3_3 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z3 → x.tc ≡ true →
+  invA (s_send2_1 x) ⊎ (invB (s_send2_1 x) ⊎ (invC (s_send2_1 x) ⊎ ((s_send2_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_1_3_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+pub vc_send2_1 : (x : St) → C x → I x → x.a2 ≡ true → Good (s_send2_1 x)
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+vc_send2_1 x hC hI h0 = ((omega linear, omega linear, (omega linear, elim (pos4 x hI.0) [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send2_1_0_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send2_1_0_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send2_1_0_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send2_1_0_3 x hC hI h0 e tc1 ] ] ] | inr e1 ↦ elim e1 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send2_1_1_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send2_1_1_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send2_1_1_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send2_1_1_3 x hC hI h0 e tc1 ] ] ] | inr e2 ↦ elim e2 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send2_1_2_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send2_1_2_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send2_1_2_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send2_1_2_3 x hC hI h0 e tc1 ] ] ] | inr e ↦ elim hI.2.1 [ inl a ↦ leaf_send2_1_3_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send2_1_3_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send2_1_3_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send2_1_3_3 x hC hI h0 e tc1 ] ] ] ] ] ]), omega linear), omega linear)
+
+leaf_send2_3_0_0 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟘 → invA x →
+  invA (s_send2_3 x) ⊎ (invB (s_send2_3 x) ⊎ (invC (s_send2_3 x) ⊎ ((s_send2_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_3_0_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_3_0_1 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟘 → invB x →
+  invA (s_send2_3 x) ⊎ (invB (s_send2_3 x) ⊎ (invC (s_send2_3 x) ⊎ ((s_send2_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_3_0_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_3_0_2 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟘 → invC x →
+  invA (s_send2_3 x) ⊎ (invB (s_send2_3 x) ⊎ (invC (s_send2_3 x) ⊎ ((s_send2_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_3_0_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_3_0_3 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟘 → x.tc ≡ true →
+  invA (s_send2_3 x) ⊎ (invB (s_send2_3 x) ⊎ (invC (s_send2_3 x) ⊎ ((s_send2_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_3_0_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_3_1_0 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟙 → invA x →
+  invA (s_send2_3 x) ⊎ (invB (s_send2_3 x) ⊎ (invC (s_send2_3 x) ⊎ ((s_send2_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_3_1_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_3_1_1 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟙 → invB x →
+  invA (s_send2_3 x) ⊎ (invB (s_send2_3 x) ⊎ (invC (s_send2_3 x) ⊎ ((s_send2_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_3_1_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_3_1_2 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟙 → invC x →
+  invA (s_send2_3 x) ⊎ (invB (s_send2_3 x) ⊎ (invC (s_send2_3 x) ⊎ ((s_send2_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_3_1_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_3_1_3 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟙 → x.tc ≡ true →
+  invA (s_send2_3 x) ⊎ (invB (s_send2_3 x) ⊎ (invC (s_send2_3 x) ⊎ ((s_send2_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_3_1_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_3_2_0 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z2 → invA x →
+  invA (s_send2_3 x) ⊎ (invB (s_send2_3 x) ⊎ (invC (s_send2_3 x) ⊎ ((s_send2_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_3_2_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_3_2_1 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z2 → invB x →
+  invA (s_send2_3 x) ⊎ (invB (s_send2_3 x) ⊎ (invC (s_send2_3 x) ⊎ ((s_send2_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_3_2_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_3_2_2 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z2 → invC x →
+  invA (s_send2_3 x) ⊎ (invB (s_send2_3 x) ⊎ (invC (s_send2_3 x) ⊎ ((s_send2_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_3_2_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_3_2_3 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z2 → x.tc ≡ true →
+  invA (s_send2_3 x) ⊎ (invB (s_send2_3 x) ⊎ (invC (s_send2_3 x) ⊎ ((s_send2_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_3_2_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_3_3_0 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z3 → invA x →
+  invA (s_send2_3 x) ⊎ (invB (s_send2_3 x) ⊎ (invC (s_send2_3 x) ⊎ ((s_send2_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_3_3_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_3_3_1 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z3 → invB x →
+  invA (s_send2_3 x) ⊎ (invB (s_send2_3 x) ⊎ (invC (s_send2_3 x) ⊎ ((s_send2_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_3_3_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_3_3_2 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z3 → invC x →
+  invA (s_send2_3 x) ⊎ (invB (s_send2_3 x) ⊎ (invC (s_send2_3 x) ⊎ ((s_send2_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_3_3_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send2_3_3_3 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z3 → x.tc ≡ true →
+  invA (s_send2_3 x) ⊎ (invB (s_send2_3 x) ⊎ (invC (s_send2_3 x) ⊎ ((s_send2_3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send2_3_3_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+pub vc_send2_3 : (x : St) → C x → I x → x.a2 ≡ true → Good (s_send2_3 x)
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+vc_send2_3 x hC hI h0 = ((omega linear, omega linear, (omega linear, elim (pos4 x hI.0) [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send2_3_0_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send2_3_0_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send2_3_0_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send2_3_0_3 x hC hI h0 e tc1 ] ] ] | inr e1 ↦ elim e1 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send2_3_1_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send2_3_1_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send2_3_1_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send2_3_1_3 x hC hI h0 e tc1 ] ] ] | inr e2 ↦ elim e2 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send2_3_2_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send2_3_2_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send2_3_2_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send2_3_2_3 x hC hI h0 e tc1 ] ] ] | inr e ↦ elim hI.2.1 [ inl a ↦ leaf_send2_3_3_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send2_3_3_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send2_3_3_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send2_3_3_3 x hC hI h0 e tc1 ] ] ] ] ] ]), omega linear), omega linear)
+
+leaf_recv2_0_0 : (x : St) → C x → I x → ltb 𝟘 x.p2 ≡ true → x.pos ≡ 𝟘 → invA x →
+  invA (s_recv2 x) ⊎ (invB (s_recv2 x) ⊎ (invC (s_recv2 x) ⊎ ((s_recv2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv2_0_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv2_0_1 : (x : St) → C x → I x → ltb 𝟘 x.p2 ≡ true → x.pos ≡ 𝟘 → invB x →
+  invA (s_recv2 x) ⊎ (invB (s_recv2 x) ⊎ (invC (s_recv2 x) ⊎ ((s_recv2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv2_0_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv2_0_2 : (x : St) → C x → I x → ltb 𝟘 x.p2 ≡ true → x.pos ≡ 𝟘 → invC x →
+  invA (s_recv2 x) ⊎ (invB (s_recv2 x) ⊎ (invC (s_recv2 x) ⊎ ((s_recv2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv2_0_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv2_0_3 : (x : St) → C x → I x → ltb 𝟘 x.p2 ≡ true → x.pos ≡ 𝟘 → x.tc ≡ true →
+  invA (s_recv2 x) ⊎ (invB (s_recv2 x) ⊎ (invC (s_recv2 x) ⊎ ((s_recv2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv2_0_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv2_1_0 : (x : St) → C x → I x → ltb 𝟘 x.p2 ≡ true → x.pos ≡ 𝟙 → invA x →
+  invA (s_recv2 x) ⊎ (invB (s_recv2 x) ⊎ (invC (s_recv2 x) ⊎ ((s_recv2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv2_1_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv2_1_1 : (x : St) → C x → I x → ltb 𝟘 x.p2 ≡ true → x.pos ≡ 𝟙 → invB x →
+  invA (s_recv2 x) ⊎ (invB (s_recv2 x) ⊎ (invC (s_recv2 x) ⊎ ((s_recv2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv2_1_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv2_1_2 : (x : St) → C x → I x → ltb 𝟘 x.p2 ≡ true → x.pos ≡ 𝟙 → invC x →
+  invA (s_recv2 x) ⊎ (invB (s_recv2 x) ⊎ (invC (s_recv2 x) ⊎ ((s_recv2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv2_1_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv2_1_3 : (x : St) → C x → I x → ltb 𝟘 x.p2 ≡ true → x.pos ≡ 𝟙 → x.tc ≡ true →
+  invA (s_recv2 x) ⊎ (invB (s_recv2 x) ⊎ (invC (s_recv2 x) ⊎ ((s_recv2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv2_1_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv2_2_0 : (x : St) → C x → I x → ltb 𝟘 x.p2 ≡ true → x.pos ≡ z2 → invA x →
+  invA (s_recv2 x) ⊎ (invB (s_recv2 x) ⊎ (invC (s_recv2 x) ⊎ ((s_recv2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv2_2_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv2_2_1 : (x : St) → C x → I x → ltb 𝟘 x.p2 ≡ true → x.pos ≡ z2 → invB x →
+  invA (s_recv2 x) ⊎ (invB (s_recv2 x) ⊎ (invC (s_recv2 x) ⊎ ((s_recv2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv2_2_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv2_2_2 : (x : St) → C x → I x → ltb 𝟘 x.p2 ≡ true → x.pos ≡ z2 → invC x →
+  invA (s_recv2 x) ⊎ (invB (s_recv2 x) ⊎ (invC (s_recv2 x) ⊎ ((s_recv2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv2_2_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv2_2_3 : (x : St) → C x → I x → ltb 𝟘 x.p2 ≡ true → x.pos ≡ z2 → x.tc ≡ true →
+  invA (s_recv2 x) ⊎ (invB (s_recv2 x) ⊎ (invC (s_recv2 x) ⊎ ((s_recv2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv2_2_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv2_3_0 : (x : St) → C x → I x → ltb 𝟘 x.p2 ≡ true → x.pos ≡ z3 → invA x →
+  invA (s_recv2 x) ⊎ (invB (s_recv2 x) ⊎ (invC (s_recv2 x) ⊎ ((s_recv2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv2_3_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv2_3_1 : (x : St) → C x → I x → ltb 𝟘 x.p2 ≡ true → x.pos ≡ z3 → invB x →
+  invA (s_recv2 x) ⊎ (invB (s_recv2 x) ⊎ (invC (s_recv2 x) ⊎ ((s_recv2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv2_3_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv2_3_2 : (x : St) → C x → I x → ltb 𝟘 x.p2 ≡ true → x.pos ≡ z3 → invC x →
+  invA (s_recv2 x) ⊎ (invB (s_recv2 x) ⊎ (invC (s_recv2 x) ⊎ ((s_recv2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv2_3_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv2_3_3 : (x : St) → C x → I x → ltb 𝟘 x.p2 ≡ true → x.pos ≡ z3 → x.tc ≡ true →
+  invA (s_recv2 x) ⊎ (invB (s_recv2 x) ⊎ (invC (s_recv2 x) ⊎ ((s_recv2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv2_3_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+pub vc_recv2 : (x : St) → C x → I x → ltb 𝟘 x.p2 ≡ true → Good (s_recv2 x)
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+vc_recv2 x hC hI h0 = ((omega linear, omega linear, (omega linear, elim (pos4 x hI.0) [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_recv2_0_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_recv2_0_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_recv2_0_2 x hC hI h0 e cc | inr tc1 ↦ leaf_recv2_0_3 x hC hI h0 e tc1 ] ] ] | inr e1 ↦ elim e1 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_recv2_1_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_recv2_1_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_recv2_1_2 x hC hI h0 e cc | inr tc1 ↦ leaf_recv2_1_3 x hC hI h0 e tc1 ] ] ] | inr e2 ↦ elim e2 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_recv2_2_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_recv2_2_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_recv2_2_2 x hC hI h0 e cc | inr tc1 ↦ leaf_recv2_2_3 x hC hI h0 e tc1 ] ] ] | inr e ↦ elim hI.2.1 [ inl a ↦ leaf_recv2_3_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_recv2_3_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_recv2_3_2 x hC hI h0 e cc | inr tc1 ↦ leaf_recv2_3_3 x hC hI h0 e tc1 ] ] ] ] ] ]), omega linear), omega linear)
+
+leaf_deact2_0_0 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟘 → invA x →
+  invA (s_deact2 x) ⊎ (invB (s_deact2 x) ⊎ (invC (s_deact2 x) ⊎ ((s_deact2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact2_0_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact2_0_1 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟘 → invB x →
+  invA (s_deact2 x) ⊎ (invB (s_deact2 x) ⊎ (invC (s_deact2 x) ⊎ ((s_deact2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact2_0_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact2_0_2 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟘 → invC x →
+  invA (s_deact2 x) ⊎ (invB (s_deact2 x) ⊎ (invC (s_deact2 x) ⊎ ((s_deact2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact2_0_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact2_0_3 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟘 → x.tc ≡ true →
+  invA (s_deact2 x) ⊎ (invB (s_deact2 x) ⊎ (invC (s_deact2 x) ⊎ ((s_deact2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact2_0_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact2_1_0 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟙 → invA x →
+  invA (s_deact2 x) ⊎ (invB (s_deact2 x) ⊎ (invC (s_deact2 x) ⊎ ((s_deact2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact2_1_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact2_1_1 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟙 → invB x →
+  invA (s_deact2 x) ⊎ (invB (s_deact2 x) ⊎ (invC (s_deact2 x) ⊎ ((s_deact2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact2_1_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact2_1_2 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟙 → invC x →
+  invA (s_deact2 x) ⊎ (invB (s_deact2 x) ⊎ (invC (s_deact2 x) ⊎ ((s_deact2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact2_1_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact2_1_3 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ 𝟙 → x.tc ≡ true →
+  invA (s_deact2 x) ⊎ (invB (s_deact2 x) ⊎ (invC (s_deact2 x) ⊎ ((s_deact2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact2_1_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact2_2_0 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z2 → invA x →
+  invA (s_deact2 x) ⊎ (invB (s_deact2 x) ⊎ (invC (s_deact2 x) ⊎ ((s_deact2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact2_2_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact2_2_1 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z2 → invB x →
+  invA (s_deact2 x) ⊎ (invB (s_deact2 x) ⊎ (invC (s_deact2 x) ⊎ ((s_deact2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact2_2_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact2_2_2 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z2 → invC x →
+  invA (s_deact2 x) ⊎ (invB (s_deact2 x) ⊎ (invC (s_deact2 x) ⊎ ((s_deact2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact2_2_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact2_2_3 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z2 → x.tc ≡ true →
+  invA (s_deact2 x) ⊎ (invB (s_deact2 x) ⊎ (invC (s_deact2 x) ⊎ ((s_deact2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact2_2_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact2_3_0 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z3 → invA x →
+  invA (s_deact2 x) ⊎ (invB (s_deact2 x) ⊎ (invC (s_deact2 x) ⊎ ((s_deact2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact2_3_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact2_3_1 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z3 → invB x →
+  invA (s_deact2 x) ⊎ (invB (s_deact2 x) ⊎ (invC (s_deact2 x) ⊎ ((s_deact2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact2_3_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact2_3_2 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z3 → invC x →
+  invA (s_deact2 x) ⊎ (invB (s_deact2 x) ⊎ (invC (s_deact2 x) ⊎ ((s_deact2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact2_3_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact2_3_3 : (x : St) → C x → I x → x.a2 ≡ true → x.pos ≡ z3 → x.tc ≡ true →
+  invA (s_deact2 x) ⊎ (invB (s_deact2 x) ⊎ (invC (s_deact2 x) ⊎ ((s_deact2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact2_3_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+pub vc_deact2 : (x : St) → C x → I x → x.a2 ≡ true → Good (s_deact2 x)
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+vc_deact2 x hC hI h0 = ((omega linear, omega linear, (omega linear, elim (pos4 x hI.0) [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_deact2_0_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_deact2_0_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_deact2_0_2 x hC hI h0 e cc | inr tc1 ↦ leaf_deact2_0_3 x hC hI h0 e tc1 ] ] ] | inr e1 ↦ elim e1 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_deact2_1_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_deact2_1_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_deact2_1_2 x hC hI h0 e cc | inr tc1 ↦ leaf_deact2_1_3 x hC hI h0 e tc1 ] ] ] | inr e2 ↦ elim e2 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_deact2_2_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_deact2_2_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_deact2_2_2 x hC hI h0 e cc | inr tc1 ↦ leaf_deact2_2_3 x hC hI h0 e tc1 ] ] ] | inr e ↦ elim hI.2.1 [ inl a ↦ leaf_deact2_3_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_deact2_3_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_deact2_3_2 x hC hI h0 e cc | inr tc1 ↦ leaf_deact2_3_3 x hC hI h0 e tc1 ] ] ] ] ] ]), omega linear), omega linear)
+
+leaf_send3_0_0_0 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟘 → invA x →
+  invA (s_send3_0 x) ⊎ (invB (s_send3_0 x) ⊎ (invC (s_send3_0 x) ⊎ ((s_send3_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_0_0_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_0_0_1 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟘 → invB x →
+  invA (s_send3_0 x) ⊎ (invB (s_send3_0 x) ⊎ (invC (s_send3_0 x) ⊎ ((s_send3_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_0_0_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_0_0_2 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟘 → invC x →
+  invA (s_send3_0 x) ⊎ (invB (s_send3_0 x) ⊎ (invC (s_send3_0 x) ⊎ ((s_send3_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_0_0_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_0_0_3 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟘 → x.tc ≡ true →
+  invA (s_send3_0 x) ⊎ (invB (s_send3_0 x) ⊎ (invC (s_send3_0 x) ⊎ ((s_send3_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_0_0_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_0_1_0 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟙 → invA x →
+  invA (s_send3_0 x) ⊎ (invB (s_send3_0 x) ⊎ (invC (s_send3_0 x) ⊎ ((s_send3_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_0_1_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_0_1_1 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟙 → invB x →
+  invA (s_send3_0 x) ⊎ (invB (s_send3_0 x) ⊎ (invC (s_send3_0 x) ⊎ ((s_send3_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_0_1_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_0_1_2 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟙 → invC x →
+  invA (s_send3_0 x) ⊎ (invB (s_send3_0 x) ⊎ (invC (s_send3_0 x) ⊎ ((s_send3_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_0_1_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_0_1_3 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟙 → x.tc ≡ true →
+  invA (s_send3_0 x) ⊎ (invB (s_send3_0 x) ⊎ (invC (s_send3_0 x) ⊎ ((s_send3_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_0_1_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_0_2_0 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z2 → invA x →
+  invA (s_send3_0 x) ⊎ (invB (s_send3_0 x) ⊎ (invC (s_send3_0 x) ⊎ ((s_send3_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_0_2_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_0_2_1 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z2 → invB x →
+  invA (s_send3_0 x) ⊎ (invB (s_send3_0 x) ⊎ (invC (s_send3_0 x) ⊎ ((s_send3_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_0_2_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_0_2_2 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z2 → invC x →
+  invA (s_send3_0 x) ⊎ (invB (s_send3_0 x) ⊎ (invC (s_send3_0 x) ⊎ ((s_send3_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_0_2_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_0_2_3 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z2 → x.tc ≡ true →
+  invA (s_send3_0 x) ⊎ (invB (s_send3_0 x) ⊎ (invC (s_send3_0 x) ⊎ ((s_send3_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_0_2_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_0_3_0 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z3 → invA x →
+  invA (s_send3_0 x) ⊎ (invB (s_send3_0 x) ⊎ (invC (s_send3_0 x) ⊎ ((s_send3_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_0_3_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_0_3_1 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z3 → invB x →
+  invA (s_send3_0 x) ⊎ (invB (s_send3_0 x) ⊎ (invC (s_send3_0 x) ⊎ ((s_send3_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_0_3_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_0_3_2 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z3 → invC x →
+  invA (s_send3_0 x) ⊎ (invB (s_send3_0 x) ⊎ (invC (s_send3_0 x) ⊎ ((s_send3_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_0_3_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_0_3_3 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z3 → x.tc ≡ true →
+  invA (s_send3_0 x) ⊎ (invB (s_send3_0 x) ⊎ (invC (s_send3_0 x) ⊎ ((s_send3_0 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_0_3_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+pub vc_send3_0 : (x : St) → C x → I x → x.a3 ≡ true → Good (s_send3_0 x)
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+vc_send3_0 x hC hI h0 = ((omega linear, omega linear, (omega linear, elim (pos4 x hI.0) [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send3_0_0_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send3_0_0_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send3_0_0_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send3_0_0_3 x hC hI h0 e tc1 ] ] ] | inr e1 ↦ elim e1 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send3_0_1_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send3_0_1_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send3_0_1_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send3_0_1_3 x hC hI h0 e tc1 ] ] ] | inr e2 ↦ elim e2 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send3_0_2_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send3_0_2_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send3_0_2_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send3_0_2_3 x hC hI h0 e tc1 ] ] ] | inr e ↦ elim hI.2.1 [ inl a ↦ leaf_send3_0_3_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send3_0_3_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send3_0_3_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send3_0_3_3 x hC hI h0 e tc1 ] ] ] ] ] ]), omega linear), omega linear)
+
+leaf_send3_1_0_0 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟘 → invA x →
+  invA (s_send3_1 x) ⊎ (invB (s_send3_1 x) ⊎ (invC (s_send3_1 x) ⊎ ((s_send3_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_1_0_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_1_0_1 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟘 → invB x →
+  invA (s_send3_1 x) ⊎ (invB (s_send3_1 x) ⊎ (invC (s_send3_1 x) ⊎ ((s_send3_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_1_0_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_1_0_2 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟘 → invC x →
+  invA (s_send3_1 x) ⊎ (invB (s_send3_1 x) ⊎ (invC (s_send3_1 x) ⊎ ((s_send3_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_1_0_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_1_0_3 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟘 → x.tc ≡ true →
+  invA (s_send3_1 x) ⊎ (invB (s_send3_1 x) ⊎ (invC (s_send3_1 x) ⊎ ((s_send3_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_1_0_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_1_1_0 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟙 → invA x →
+  invA (s_send3_1 x) ⊎ (invB (s_send3_1 x) ⊎ (invC (s_send3_1 x) ⊎ ((s_send3_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_1_1_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_1_1_1 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟙 → invB x →
+  invA (s_send3_1 x) ⊎ (invB (s_send3_1 x) ⊎ (invC (s_send3_1 x) ⊎ ((s_send3_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_1_1_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_1_1_2 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟙 → invC x →
+  invA (s_send3_1 x) ⊎ (invB (s_send3_1 x) ⊎ (invC (s_send3_1 x) ⊎ ((s_send3_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_1_1_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_1_1_3 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟙 → x.tc ≡ true →
+  invA (s_send3_1 x) ⊎ (invB (s_send3_1 x) ⊎ (invC (s_send3_1 x) ⊎ ((s_send3_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_1_1_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_1_2_0 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z2 → invA x →
+  invA (s_send3_1 x) ⊎ (invB (s_send3_1 x) ⊎ (invC (s_send3_1 x) ⊎ ((s_send3_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_1_2_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_1_2_1 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z2 → invB x →
+  invA (s_send3_1 x) ⊎ (invB (s_send3_1 x) ⊎ (invC (s_send3_1 x) ⊎ ((s_send3_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_1_2_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_1_2_2 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z2 → invC x →
+  invA (s_send3_1 x) ⊎ (invB (s_send3_1 x) ⊎ (invC (s_send3_1 x) ⊎ ((s_send3_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_1_2_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_1_2_3 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z2 → x.tc ≡ true →
+  invA (s_send3_1 x) ⊎ (invB (s_send3_1 x) ⊎ (invC (s_send3_1 x) ⊎ ((s_send3_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_1_2_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_1_3_0 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z3 → invA x →
+  invA (s_send3_1 x) ⊎ (invB (s_send3_1 x) ⊎ (invC (s_send3_1 x) ⊎ ((s_send3_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_1_3_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_1_3_1 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z3 → invB x →
+  invA (s_send3_1 x) ⊎ (invB (s_send3_1 x) ⊎ (invC (s_send3_1 x) ⊎ ((s_send3_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_1_3_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_1_3_2 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z3 → invC x →
+  invA (s_send3_1 x) ⊎ (invB (s_send3_1 x) ⊎ (invC (s_send3_1 x) ⊎ ((s_send3_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_1_3_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_1_3_3 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z3 → x.tc ≡ true →
+  invA (s_send3_1 x) ⊎ (invB (s_send3_1 x) ⊎ (invC (s_send3_1 x) ⊎ ((s_send3_1 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_1_3_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+pub vc_send3_1 : (x : St) → C x → I x → x.a3 ≡ true → Good (s_send3_1 x)
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+vc_send3_1 x hC hI h0 = ((omega linear, omega linear, (omega linear, elim (pos4 x hI.0) [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send3_1_0_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send3_1_0_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send3_1_0_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send3_1_0_3 x hC hI h0 e tc1 ] ] ] | inr e1 ↦ elim e1 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send3_1_1_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send3_1_1_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send3_1_1_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send3_1_1_3 x hC hI h0 e tc1 ] ] ] | inr e2 ↦ elim e2 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send3_1_2_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send3_1_2_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send3_1_2_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send3_1_2_3 x hC hI h0 e tc1 ] ] ] | inr e ↦ elim hI.2.1 [ inl a ↦ leaf_send3_1_3_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send3_1_3_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send3_1_3_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send3_1_3_3 x hC hI h0 e tc1 ] ] ] ] ] ]), omega linear), omega linear)
+
+leaf_send3_2_0_0 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟘 → invA x →
+  invA (s_send3_2 x) ⊎ (invB (s_send3_2 x) ⊎ (invC (s_send3_2 x) ⊎ ((s_send3_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_2_0_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_2_0_1 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟘 → invB x →
+  invA (s_send3_2 x) ⊎ (invB (s_send3_2 x) ⊎ (invC (s_send3_2 x) ⊎ ((s_send3_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_2_0_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_2_0_2 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟘 → invC x →
+  invA (s_send3_2 x) ⊎ (invB (s_send3_2 x) ⊎ (invC (s_send3_2 x) ⊎ ((s_send3_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_2_0_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_2_0_3 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟘 → x.tc ≡ true →
+  invA (s_send3_2 x) ⊎ (invB (s_send3_2 x) ⊎ (invC (s_send3_2 x) ⊎ ((s_send3_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_2_0_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_2_1_0 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟙 → invA x →
+  invA (s_send3_2 x) ⊎ (invB (s_send3_2 x) ⊎ (invC (s_send3_2 x) ⊎ ((s_send3_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_2_1_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_2_1_1 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟙 → invB x →
+  invA (s_send3_2 x) ⊎ (invB (s_send3_2 x) ⊎ (invC (s_send3_2 x) ⊎ ((s_send3_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_2_1_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_2_1_2 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟙 → invC x →
+  invA (s_send3_2 x) ⊎ (invB (s_send3_2 x) ⊎ (invC (s_send3_2 x) ⊎ ((s_send3_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_2_1_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_2_1_3 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟙 → x.tc ≡ true →
+  invA (s_send3_2 x) ⊎ (invB (s_send3_2 x) ⊎ (invC (s_send3_2 x) ⊎ ((s_send3_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_2_1_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_2_2_0 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z2 → invA x →
+  invA (s_send3_2 x) ⊎ (invB (s_send3_2 x) ⊎ (invC (s_send3_2 x) ⊎ ((s_send3_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_2_2_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_2_2_1 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z2 → invB x →
+  invA (s_send3_2 x) ⊎ (invB (s_send3_2 x) ⊎ (invC (s_send3_2 x) ⊎ ((s_send3_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_2_2_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_2_2_2 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z2 → invC x →
+  invA (s_send3_2 x) ⊎ (invB (s_send3_2 x) ⊎ (invC (s_send3_2 x) ⊎ ((s_send3_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_2_2_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_2_2_3 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z2 → x.tc ≡ true →
+  invA (s_send3_2 x) ⊎ (invB (s_send3_2 x) ⊎ (invC (s_send3_2 x) ⊎ ((s_send3_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_2_2_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_2_3_0 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z3 → invA x →
+  invA (s_send3_2 x) ⊎ (invB (s_send3_2 x) ⊎ (invC (s_send3_2 x) ⊎ ((s_send3_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_2_3_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_2_3_1 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z3 → invB x →
+  invA (s_send3_2 x) ⊎ (invB (s_send3_2 x) ⊎ (invC (s_send3_2 x) ⊎ ((s_send3_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_2_3_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_2_3_2 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z3 → invC x →
+  invA (s_send3_2 x) ⊎ (invB (s_send3_2 x) ⊎ (invC (s_send3_2 x) ⊎ ((s_send3_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_2_3_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_send3_2_3_3 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z3 → x.tc ≡ true →
+  invA (s_send3_2 x) ⊎ (invB (s_send3_2 x) ⊎ (invC (s_send3_2 x) ⊎ ((s_send3_2 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_send3_2_3_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+pub vc_send3_2 : (x : St) → C x → I x → x.a3 ≡ true → Good (s_send3_2 x)
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+vc_send3_2 x hC hI h0 = ((omega linear, omega linear, (omega linear, elim (pos4 x hI.0) [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send3_2_0_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send3_2_0_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send3_2_0_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send3_2_0_3 x hC hI h0 e tc1 ] ] ] | inr e1 ↦ elim e1 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send3_2_1_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send3_2_1_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send3_2_1_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send3_2_1_3 x hC hI h0 e tc1 ] ] ] | inr e2 ↦ elim e2 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_send3_2_2_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send3_2_2_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send3_2_2_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send3_2_2_3 x hC hI h0 e tc1 ] ] ] | inr e ↦ elim hI.2.1 [ inl a ↦ leaf_send3_2_3_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_send3_2_3_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_send3_2_3_2 x hC hI h0 e cc | inr tc1 ↦ leaf_send3_2_3_3 x hC hI h0 e tc1 ] ] ] ] ] ]), omega linear), omega linear)
+
+leaf_recv3_0_0 : (x : St) → C x → I x → ltb 𝟘 x.p3 ≡ true → x.pos ≡ 𝟘 → invA x →
+  invA (s_recv3 x) ⊎ (invB (s_recv3 x) ⊎ (invC (s_recv3 x) ⊎ ((s_recv3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv3_0_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv3_0_1 : (x : St) → C x → I x → ltb 𝟘 x.p3 ≡ true → x.pos ≡ 𝟘 → invB x →
+  invA (s_recv3 x) ⊎ (invB (s_recv3 x) ⊎ (invC (s_recv3 x) ⊎ ((s_recv3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv3_0_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv3_0_2 : (x : St) → C x → I x → ltb 𝟘 x.p3 ≡ true → x.pos ≡ 𝟘 → invC x →
+  invA (s_recv3 x) ⊎ (invB (s_recv3 x) ⊎ (invC (s_recv3 x) ⊎ ((s_recv3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv3_0_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv3_0_3 : (x : St) → C x → I x → ltb 𝟘 x.p3 ≡ true → x.pos ≡ 𝟘 → x.tc ≡ true →
+  invA (s_recv3 x) ⊎ (invB (s_recv3 x) ⊎ (invC (s_recv3 x) ⊎ ((s_recv3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv3_0_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv3_1_0 : (x : St) → C x → I x → ltb 𝟘 x.p3 ≡ true → x.pos ≡ 𝟙 → invA x →
+  invA (s_recv3 x) ⊎ (invB (s_recv3 x) ⊎ (invC (s_recv3 x) ⊎ ((s_recv3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv3_1_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv3_1_1 : (x : St) → C x → I x → ltb 𝟘 x.p3 ≡ true → x.pos ≡ 𝟙 → invB x →
+  invA (s_recv3 x) ⊎ (invB (s_recv3 x) ⊎ (invC (s_recv3 x) ⊎ ((s_recv3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv3_1_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv3_1_2 : (x : St) → C x → I x → ltb 𝟘 x.p3 ≡ true → x.pos ≡ 𝟙 → invC x →
+  invA (s_recv3 x) ⊎ (invB (s_recv3 x) ⊎ (invC (s_recv3 x) ⊎ ((s_recv3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv3_1_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv3_1_3 : (x : St) → C x → I x → ltb 𝟘 x.p3 ≡ true → x.pos ≡ 𝟙 → x.tc ≡ true →
+  invA (s_recv3 x) ⊎ (invB (s_recv3 x) ⊎ (invC (s_recv3 x) ⊎ ((s_recv3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv3_1_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv3_2_0 : (x : St) → C x → I x → ltb 𝟘 x.p3 ≡ true → x.pos ≡ z2 → invA x →
+  invA (s_recv3 x) ⊎ (invB (s_recv3 x) ⊎ (invC (s_recv3 x) ⊎ ((s_recv3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv3_2_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv3_2_1 : (x : St) → C x → I x → ltb 𝟘 x.p3 ≡ true → x.pos ≡ z2 → invB x →
+  invA (s_recv3 x) ⊎ (invB (s_recv3 x) ⊎ (invC (s_recv3 x) ⊎ ((s_recv3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv3_2_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv3_2_2 : (x : St) → C x → I x → ltb 𝟘 x.p3 ≡ true → x.pos ≡ z2 → invC x →
+  invA (s_recv3 x) ⊎ (invB (s_recv3 x) ⊎ (invC (s_recv3 x) ⊎ ((s_recv3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv3_2_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv3_2_3 : (x : St) → C x → I x → ltb 𝟘 x.p3 ≡ true → x.pos ≡ z2 → x.tc ≡ true →
+  invA (s_recv3 x) ⊎ (invB (s_recv3 x) ⊎ (invC (s_recv3 x) ⊎ ((s_recv3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv3_2_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv3_3_0 : (x : St) → C x → I x → ltb 𝟘 x.p3 ≡ true → x.pos ≡ z3 → invA x →
+  invA (s_recv3 x) ⊎ (invB (s_recv3 x) ⊎ (invC (s_recv3 x) ⊎ ((s_recv3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv3_3_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv3_3_1 : (x : St) → C x → I x → ltb 𝟘 x.p3 ≡ true → x.pos ≡ z3 → invB x →
+  invA (s_recv3 x) ⊎ (invB (s_recv3 x) ⊎ (invC (s_recv3 x) ⊎ ((s_recv3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv3_3_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv3_3_2 : (x : St) → C x → I x → ltb 𝟘 x.p3 ≡ true → x.pos ≡ z3 → invC x →
+  invA (s_recv3 x) ⊎ (invB (s_recv3 x) ⊎ (invC (s_recv3 x) ⊎ ((s_recv3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv3_3_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_recv3_3_3 : (x : St) → C x → I x → ltb 𝟘 x.p3 ≡ true → x.pos ≡ z3 → x.tc ≡ true →
+  invA (s_recv3 x) ⊎ (invB (s_recv3 x) ⊎ (invC (s_recv3 x) ⊎ ((s_recv3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_recv3_3_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+pub vc_recv3 : (x : St) → C x → I x → ltb 𝟘 x.p3 ≡ true → Good (s_recv3 x)
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+vc_recv3 x hC hI h0 = ((omega linear, omega linear, (omega linear, elim (pos4 x hI.0) [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_recv3_0_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_recv3_0_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_recv3_0_2 x hC hI h0 e cc | inr tc1 ↦ leaf_recv3_0_3 x hC hI h0 e tc1 ] ] ] | inr e1 ↦ elim e1 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_recv3_1_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_recv3_1_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_recv3_1_2 x hC hI h0 e cc | inr tc1 ↦ leaf_recv3_1_3 x hC hI h0 e tc1 ] ] ] | inr e2 ↦ elim e2 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_recv3_2_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_recv3_2_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_recv3_2_2 x hC hI h0 e cc | inr tc1 ↦ leaf_recv3_2_3 x hC hI h0 e tc1 ] ] ] | inr e ↦ elim hI.2.1 [ inl a ↦ leaf_recv3_3_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_recv3_3_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_recv3_3_2 x hC hI h0 e cc | inr tc1 ↦ leaf_recv3_3_3 x hC hI h0 e tc1 ] ] ] ] ] ]), omega linear), omega linear)
+
+leaf_deact3_0_0 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟘 → invA x →
+  invA (s_deact3 x) ⊎ (invB (s_deact3 x) ⊎ (invC (s_deact3 x) ⊎ ((s_deact3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact3_0_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact3_0_1 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟘 → invB x →
+  invA (s_deact3 x) ⊎ (invB (s_deact3 x) ⊎ (invC (s_deact3 x) ⊎ ((s_deact3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact3_0_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact3_0_2 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟘 → invC x →
+  invA (s_deact3 x) ⊎ (invB (s_deact3 x) ⊎ (invC (s_deact3 x) ⊎ ((s_deact3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact3_0_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact3_0_3 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟘 → x.tc ≡ true →
+  invA (s_deact3 x) ⊎ (invB (s_deact3 x) ⊎ (invC (s_deact3 x) ⊎ ((s_deact3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact3_0_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact3_1_0 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟙 → invA x →
+  invA (s_deact3 x) ⊎ (invB (s_deact3 x) ⊎ (invC (s_deact3 x) ⊎ ((s_deact3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact3_1_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact3_1_1 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟙 → invB x →
+  invA (s_deact3 x) ⊎ (invB (s_deact3 x) ⊎ (invC (s_deact3 x) ⊎ ((s_deact3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact3_1_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact3_1_2 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟙 → invC x →
+  invA (s_deact3 x) ⊎ (invB (s_deact3 x) ⊎ (invC (s_deact3 x) ⊎ ((s_deact3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact3_1_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact3_1_3 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ 𝟙 → x.tc ≡ true →
+  invA (s_deact3 x) ⊎ (invB (s_deact3 x) ⊎ (invC (s_deact3 x) ⊎ ((s_deact3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact3_1_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact3_2_0 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z2 → invA x →
+  invA (s_deact3 x) ⊎ (invB (s_deact3 x) ⊎ (invC (s_deact3 x) ⊎ ((s_deact3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact3_2_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact3_2_1 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z2 → invB x →
+  invA (s_deact3 x) ⊎ (invB (s_deact3 x) ⊎ (invC (s_deact3 x) ⊎ ((s_deact3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact3_2_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact3_2_2 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z2 → invC x →
+  invA (s_deact3 x) ⊎ (invB (s_deact3 x) ⊎ (invC (s_deact3 x) ⊎ ((s_deact3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact3_2_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact3_2_3 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z2 → x.tc ≡ true →
+  invA (s_deact3 x) ⊎ (invB (s_deact3 x) ⊎ (invC (s_deact3 x) ⊎ ((s_deact3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact3_2_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact3_3_0 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z3 → invA x →
+  invA (s_deact3 x) ⊎ (invB (s_deact3 x) ⊎ (invC (s_deact3 x) ⊎ ((s_deact3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact3_3_0 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact3_3_1 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z3 → invB x →
+  invA (s_deact3 x) ⊎ (invB (s_deact3 x) ⊎ (invC (s_deact3 x) ⊎ ((s_deact3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact3_3_1 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact3_3_2 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z3 → invC x →
+  invA (s_deact3 x) ⊎ (invB (s_deact3 x) ⊎ (invC (s_deact3 x) ⊎ ((s_deact3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact3_3_2 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+leaf_deact3_3_3 : (x : St) → C x → I x → x.a3 ≡ true → x.pos ≡ z3 → x.tc ≡ true →
+  invA (s_deact3 x) ⊎ (invB (s_deact3 x) ⊎ (invC (s_deact3 x) ⊎ ((s_deact3 x).tc ≡ true)))
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+leaf_deact3_3_3 x hC hI h0 e o = inl (grind linear steps 12800000)
+
+pub vc_deact3 : (x : St) → C x → I x → x.a3 ≡ true → Good (s_deact3 x)
+unfolding C I posOk typeOk inv invA invB invC qb Near Good computes
+vc_deact3 x hC hI h0 = ((omega linear, omega linear, (omega linear, elim (pos4 x hI.0) [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_deact3_0_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_deact3_0_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_deact3_0_2 x hC hI h0 e cc | inr tc1 ↦ leaf_deact3_0_3 x hC hI h0 e tc1 ] ] ] | inr e1 ↦ elim e1 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_deact3_1_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_deact3_1_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_deact3_1_2 x hC hI h0 e cc | inr tc1 ↦ leaf_deact3_1_3 x hC hI h0 e tc1 ] ] ] | inr e2 ↦ elim e2 [ inl e ↦ elim hI.2.1 [ inl a ↦ leaf_deact3_2_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_deact3_2_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_deact3_2_2 x hC hI h0 e cc | inr tc1 ↦ leaf_deact3_2_3 x hC hI h0 e tc1 ] ] ] | inr e ↦ elim hI.2.1 [ inl a ↦ leaf_deact3_3_0 x hC hI h0 e a | inr b ↦ elim b [ inl bb ↦ leaf_deact3_3_1 x hC hI h0 e bb | inr c ↦ elim c [ inl cc ↦ leaf_deact3_3_2 x hC hI h0 e cc | inr tc1 ↦ leaf_deact3_3_3 x hC hI h0 e tc1 ] ] ] ] ] ]), omega linear), omega linear)

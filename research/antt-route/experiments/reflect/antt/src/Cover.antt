@@ -1,0 +1,272 @@
+-- Hand-written AnTT twin of ../lean/Cover.lean: a coverability certificate for a Petri net, every N.
+-- Native ℕ and std's lists, no Lean encoding, so nothing rests on an axiom.
+from Prim.Native.Nat use Ordering, compare, suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from native.Bridge use IsLe, le_by_compare
+from native.Decide use compare_of_le
+from native.Compare use is_le
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌, not, false≢true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌, inl, inr
+from std.Path use ◌≡◌, refl, sym, ap, subst, ◌∙◌
+
+abbrev pub Vec : Type 0
+Vec = List ℕ
+
+abbrev pub leb : ℕ → ℕ → Bool
+leb a b = is_le (compare a b)
+
+isle_true : (o : Ordering) → is_le o ≡ true → IsLe o
+unfolding IsLe
+isle_true Ordering.lt h = tt
+isle_true Ordering.eq h = tt
+isle_true Ordering.gt h = absurd (false≢true h)
+
+true_isle : (o : Ordering) → IsLe o → is_le o ≡ true
+unfolding IsLe
+true_isle Ordering.lt h = refl
+true_isle Ordering.eq h = refl
+true_isle Ordering.gt h = absurd h
+
+pub leb_le : (a b : ℕ) → leb a b ≡ true → a ≤ b
+leb_le a b h = le_by_compare a b (isle_true (compare a b) h)
+
+pub le_leb : (a b : ℕ) → a ≤ b → leb a b ≡ true
+le_leb a b h = true_isle (compare a b) (compare_of_le a b h)
+
+and_l : (a b : Bool) → (a && b) ≡ true → a ≡ true
+and_l true b h = refl
+and_l false b h = absurd (false≢true h)
+
+and_r : (a b : Bool) → (a && b) ≡ true → b ≡ true
+and_r true b h = h
+and_r false b h = absurd (false≢true h)
+
+and_i : (a b : Bool) → a ≡ true → b ≡ true → (a && b) ≡ true
+and_i true true p q = refl
+and_i false b p q = absurd (false≢true p)
+and_i true false p q = absurd (false≢true q)
+
+or_cases : (a b : Bool) → (a || b) ≡ true → (a ≡ true) ⊎ (b ≡ true)
+or_cases true b h = inl refl
+or_cases false b h = inr h
+
+not_true : (a : Bool) → (a ≡ true → ⊥) → a ≡ false
+not_true true h = absurd (h refl)
+not_true false h = refl
+
+unfoldable pub le : Vec → Vec → Bool
+le [] [] = true
+le (a ∷ xs) (b ∷ bs) = leb a b && le xs bs
+le _ _ = false
+
+unfoldable pub vadd : Vec → Vec → Vec
+vadd (a ∷ xs) (b ∷ bs) = (a + b) ∷ vadd xs bs
+vadd _ _ = []
+
+unfoldable pub vsub : Vec → Vec → Vec
+vsub (a ∷ xs) (b ∷ bs) = (a - b) ∷ vsub xs bs
+vsub _ _ = []
+
+pub initM : Vec → List Bool → ℕ → Vec
+initM (a ∷ xs) (true ∷ bs) n = (a + n) ∷ initM xs bs n
+initM (a ∷ xs) (false ∷ bs) n = a ∷ initM xs bs n
+initM _ _ n = []
+
+unfoldable pub leOff : List Bool → Vec → Vec → Bool
+leOff [] [] [] = true
+leOff (true ∷ ms) (b ∷ bs) (c ∷ cs) = leOff ms bs cs
+leOff (false ∷ ms) (b ∷ bs) (c ∷ cs) = leb b c && leOff ms bs cs
+leOff _ _ _ = false
+
+unfoldable pub len : {A : Type 0} → List A → ℕ
+len [] = zero
+len (x ∷ xs) = suc (len xs)
+
+unfoldable pub eqn : ℕ → ℕ → Bool
+eqn zero zero = true
+eqn (suc a) (suc b) = eqn a b
+eqn _ _ = false
+
+eqn_eq : (a b : ℕ) → eqn a b ≡ true → a ≡ b
+unfolding eqn
+eqn_eq zero zero h = refl
+eqn_eq (suc a) (suc b) h = ap suc (eqn_eq a b h)
+eqn_eq zero (suc b) h = absurd (false≢true h)
+eqn_eq (suc a) zero h = absurd (false≢true h)
+
+pub record Tr : Type 0 where
+  pub pre : Vec
+  pub post : Vec
+
+pub record Net : Type 0 where
+  pub c : Vec
+  pub m : List Bool
+  pub ts : List Tr
+
+pub fire : Tr → Vec → Vec
+fire t s = vadd (vsub s t.pre) t.post
+
+unfoldable pub all : {A : Type 0} → (A → Bool) → List A → Bool
+all p [] = true
+all p (x ∷ xs) = p x && all p xs
+
+unfoldable pub any : {A : Type 0} → (A → Bool) → List A → Bool
+any p [] = false
+any p (x ∷ xs) = p x || any p xs
+
+pub data Mem {A : Type 0} (x : A) : List A → Type 0 where
+  here : {xs : List A} → Mem x (x ∷ xs)
+  there : {y : A} {xs : List A} → Mem x xs → Mem x (y ∷ xs)
+
+unfoldable pub covers : List Vec → Vec → Bool
+covers B x = any (λ b. le b x) B
+
+unfoldable pub wf : Net → Bool
+wf net = eqn (len net.m) (len net.c) && all (λ t. eqn (len t.post) (len net.c)) net.ts
+
+unfoldable pub closed : Net → List Vec → Bool
+closed net B = all (λ b. all (λ t. covers B (vadd t.pre (vsub b t.post))) net.ts) B
+
+unfoldable pub initc : Net → List Vec → Bool
+initc net B = all (λ b. not (leOff net.m b net.c)) B
+
+unfoldable pub check : Net → List Vec → List Vec → Bool
+check net bad B = wf net && (all (covers B) bad && (closed net B && initc net B))
+
+pub data Reach (net : Net) (n : ℕ) : Vec → Type 0 where
+  init : Reach net n (initM net.c net.m n)
+  step : {s : Vec} {t : Tr} → Reach net n s → Mem t net.ts → le t.pre s ≡ true → Reach net n (fire t s)
+
+all_mem : {A : Type 0} (p : A → Bool) (l : List A) → all p l ≡ true → (x : A) → Mem x l → p x ≡ true
+unfolding all
+all_mem p [] h x k = elim k [ ]
+all_mem p (y ∷ ys) h x here = and_l (p y) (all p ys) h
+all_mem p (y ∷ ys) h x (there k) = all_mem p ys (and_r (p y) (all p ys) h) x k
+
+any_true : {A : Type 0} (p : A → Bool) (l : List A) → any p l ≡ true → (x : A) × Mem x l × (p x ≡ true)
+unfolding any
+any_true p [] h = absurd (false≢true h)
+any_true p (y ∷ ys) h = elim (or_cases (p y) (any p ys) h) [
+    inl e ↦ (y, here, e)
+  | inr e ↦ let r = any_true p ys e in (r.0, there r.1, r.2) ]
+
+le_trans : (a b c : Vec) → le a b ≡ true → le b c ≡ true → le a c ≡ true
+unfolding le
+le_trans [] [] [] h k = refl
+le_trans [] [] (z ∷ zs) h k = absurd (false≢true k)
+le_trans [] (y ∷ ys) c h k = absurd (false≢true h)
+le_trans (x ∷ xs) [] c h k = absurd (false≢true h)
+le_trans (x ∷ xs) (y ∷ ys) [] h k = absurd (false≢true k)
+le_trans (x ∷ xs) (y ∷ ys) (z ∷ zs) h k =
+  and_i (leb x z) (le xs zs)
+    (le_leb x z (omega (leb_le x y (and_l (leb x y) (le xs ys) h), leb_le y z (and_l (leb y z) (le ys zs) k))))
+    (le_trans xs ys zs (and_r (leb x y) (le xs ys) h) (and_r (leb y z) (le ys zs) k))
+
+len_le : (a b : Vec) → le a b ≡ true → len a ≡ len b
+unfolding le len
+len_le [] [] h = refl
+len_le [] (y ∷ ys) h = absurd (false≢true h)
+len_le (x ∷ xs) [] h = absurd (false≢true h)
+len_le (x ∷ xs) (y ∷ ys) h = ap suc (len_le xs ys (and_r (leb x y) (le xs ys) h))
+
+len_vadd : (a b : Vec) → len a ≡ len b → len (vadd a b) ≡ len a
+unfolding len vadd
+len_vadd [] [] e = refl
+len_vadd [] (y ∷ ys) e = omega
+len_vadd (x ∷ xs) [] e = omega
+len_vadd (x ∷ xs) (y ∷ ys) e = let f : len xs ≡ len ys = omega in ap suc (len_vadd xs ys f)
+
+len_vsub : (a b : Vec) → len a ≡ len b → len (vsub a b) ≡ len a
+unfolding len vsub
+len_vsub [] [] e = refl
+len_vsub [] (y ∷ ys) e = omega
+len_vsub (x ∷ xs) [] e = omega
+len_vsub (x ∷ xs) (y ∷ ys) e = let f : len xs ≡ len ys = omega in ap suc (len_vsub xs ys f)
+
+len_initM : (c : Vec) (m : List Bool) (n : ℕ) → len m ≡ len c → len (initM c m n) ≡ len c
+unfolding len initM
+len_initM [] [] n e = refl
+len_initM [] (y ∷ ys) n e = omega
+len_initM (a ∷ xs) [] n e = omega
+len_initM (a ∷ xs) (true ∷ ys) n e = let f : len ys ≡ len xs = omega in ap suc (len_initM xs ys n f)
+len_initM (a ∷ xs) (false ∷ ys) n e = let f : len ys ≡ len xs = omega in ap suc (len_initM xs ys n f)
+
+pre_min : (pre post b s : Vec) → len post ≡ len s → le pre s ≡ true → le b (vadd (vsub s pre) post) ≡ true →
+  le (vadd pre (vsub b post)) s ≡ true
+unfolding le vadd vsub len
+pre_min [] [] [] [] e h k = refl
+pre_min [] post b (y ∷ ss) e h k = absurd (false≢true h)
+pre_min (p ∷ ps) post b [] e h k = absurd (false≢true h)
+pre_min [] (q ∷ qs) b [] e h k = absurd omega
+pre_min [] [] (x ∷ bs) [] e h k = absurd (false≢true k)
+pre_min (p ∷ ps) [] b (y ∷ ss) e h k = absurd omega
+pre_min (p ∷ ps) (q ∷ qs) [] (y ∷ ss) e h k = absurd (false≢true k)
+pre_min (p ∷ ps) (q ∷ qs) (x ∷ bs) (y ∷ ss) e h k =
+  let h1 : p ≤ y = leb_le p y (and_l (leb p y) (le ps ss) h) in
+  let k1 : x ≤ y - p + q = leb_le x (y - p + q) (and_l (leb x (y - p + q)) (le bs (vadd (vsub ss ps) qs)) k) in
+  let f : len qs ≡ len ss = omega in
+  and_i (leb (p + (x - q)) y) (le (vadd ps (vsub bs qs)) ss) (le_leb (p + (x - q)) y omega)
+    (pre_min ps qs bs ss f (and_r (leb p y) (le ps ss) h) (and_r (leb x (y - p + q)) (le bs (vadd (vsub ss ps) qs)) k))
+
+init_off : (c : Vec) (m : List Bool) (b : Vec) (n : ℕ) → len m ≡ len c → le b (initM c m n) ≡ true →
+  leOff m b c ≡ true
+unfolding le leOff initM len
+init_off [] [] [] n e h = refl
+init_off [] [] (x ∷ bs) n e h = absurd (false≢true h)
+init_off [] (y ∷ ys) b n e h = absurd omega
+init_off (a ∷ cs) [] b n e h = absurd omega
+init_off (a ∷ cs) (true ∷ ys) [] n e h = absurd (false≢true h)
+init_off (a ∷ cs) (false ∷ ys) [] n e h = absurd (false≢true h)
+init_off (a ∷ cs) (true ∷ ys) (x ∷ bs) n e h =
+  let f : len ys ≡ len cs = omega in init_off cs ys bs n f (and_r (leb x (a + n)) (le bs (initM cs ys n)) h)
+init_off (a ∷ cs) (false ∷ ys) (x ∷ bs) n e h =
+  let f : len ys ≡ len cs = omega in
+  and_i (leb x a) (leOff ys bs cs) (and_l (leb x a) (le bs (initM cs ys n)) h)
+    (init_off cs ys bs n f (and_r (leb x a) (le bs (initM cs ys n)) h))
+
+mod _ (net : Net) (n : ℕ) where
+  len_reach : (s : Vec) → Reach net n s → eqn (len net.m) (len net.c) ≡ true →
+    ((t : Tr) → Mem t net.ts → len t.post ≡ len net.c) → len s ≡ len net.c
+  unfolding fire
+  len_reach s init hm hp = len_initM net.c net.m n (eqn_eq (len net.m) (len net.c) hm)
+  len_reach s (step {s = s'} {t = t} r ht hpre) hm hp =
+    let e0 : len s' ≡ len net.c = len_reach s' r hm hp in
+    let e1 : len t.pre ≡ len s' = len_le t.pre s' hpre in
+    let e2 : len (vsub s' t.pre) ≡ len s' = len_vsub s' t.pre (sym e1) in
+    let e3 : len t.post ≡ len net.c = hp t ht in
+    let e4 : len (vadd (vsub s' t.pre) t.post) ≡ len (vsub s' t.pre) = len_vadd (vsub s' t.pre) t.post omega in
+    omega
+
+  inv : (B : List Vec) → closed net B ≡ true → initc net B ≡ true → eqn (len net.m) (len net.c) ≡ true →
+    ((t : Tr) → Mem t net.ts → len t.post ≡ len net.c) →
+    (s : Vec) → Reach net n s → (b : Vec) → Mem b B → le b s ≡ true → ⊥
+  unfolding closed initc fire covers
+  inv B hc hi hm hp s init b hb e =
+    let k : not (leOff net.m b net.c) ≡ true = all_mem (λ b. not (leOff net.m b net.c)) B hi b hb in
+    let o : leOff net.m b net.c ≡ true = init_off net.c net.m b n (eqn_eq (len net.m) (len net.c) hm) e in
+    false≢true (rw o at k)
+  inv B hc hi hm hp s (step {s = s'} {t = t} r ht hpre) b hb e =
+    let k1 = all_mem (λ b. all (λ t. covers B (vadd t.pre (vsub b t.post))) net.ts) B hc b hb in
+    let k2 = all_mem (λ t. covers B (vadd t.pre (vsub b t.post))) net.ts k1 t ht in
+    let w = any_true (λ b'. le b' (vadd t.pre (vsub b t.post))) B k2 in
+    let l : len t.post ≡ len s' = hp t ht ∙ sym (len_reach s' r hm hp) in
+    inv B hc hi hm hp s' r w.0 w.1 (le_trans w.0 (vadd t.pre (vsub b t.post)) s' w.2 (pre_min t.pre t.post b s' l hpre e))
+
+-- Soundness, proved once: for every N, no reachable marking lies above a bad one.
+pub check_sound : (net : Net) (bad B : List Vec) → check net bad B ≡ true →
+  (n : ℕ) (s : Vec) → Reach net n s → (x : Vec) → Mem x bad → le x s ≡ false
+unfolding check wf covers
+check_sound net bad B h n s r x hx =
+  let hw = and_l (wf net) (all (covers B) bad && (closed net B && initc net B)) h in
+  let h2 = and_r (wf net) (all (covers B) bad && (closed net B && initc net B)) h in
+  let hbad = and_l (all (covers B) bad) (closed net B && initc net B) h2 in
+  let h3 = and_r (all (covers B) bad) (closed net B && initc net B) h2 in
+  let hc = and_l (closed net B) (initc net B) h3 in
+  let hi = and_r (closed net B) (initc net B) h3 in
+  let hm = and_l (eqn (len net.m) (len net.c)) (all (λ t. eqn (len t.post) (len net.c)) net.ts) hw in
+  let hps = and_r (eqn (len net.m) (len net.c)) (all (λ t. eqn (len t.post) (len net.c)) net.ts) hw in
+  let hp : (t : Tr) → Mem t net.ts → len t.post ≡ len net.c = λ t ht.
+    eqn_eq (len t.post) (len net.c) (all_mem (λ t. eqn (len t.post) (len net.c)) net.ts hps t ht) in
+  not_true (le x s) (λ e.
+    let w = any_true (λ b. le b x) B (all_mem (covers B) bad hbad x hx) in
+    inv net n B hc hi hm hp s r w.0 w.1 (le_trans w.0 x s w.2 e))
