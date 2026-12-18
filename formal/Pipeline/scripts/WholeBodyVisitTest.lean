@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyPatternReplay
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyArmSource
@@ -1053,6 +1054,17 @@ theorem nestedOrRead {c : BodyLimits.ScanCx} {x y : Expr} {p : BodyLimits.Proble
     exact PatternKnown.simple rfl
   exact ⟨fun bad => impossible bad.actionMatch,fun bad => impossible bad.valueMatch⟩
 
+/-- A positional alternative can bind a payload under the names
+exported by an earlier branch. Replay must preserve its writes. -/
+theorem replayPayload {d : Nat} {b z : Check.St} {t : Check.Ty} {ip}
+    (run : (Check.patternAt d
+      (.mk (.positional ⟨[⟨"Some",9,13⟩],⟨9,13⟩⟩ [drawName]) ⟨9,16⟩)
+      (.option t) (some [("x",t)])).run b = .ok (ip,z)) :
+    (Check.patternAt d
+      (.mk (.positional ⟨[⟨"Some",9,13⟩],⟨9,13⟩⟩ [drawName]) ⟨9,16⟩)
+      (.option t) none).run b = .ok (ip,z) :=
+  PatternReplay.erase run
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -1073,6 +1085,7 @@ end Bindings
     ``RootAt.recordedSuffix, ``Requirements.StatementPlan.localGap, ``recordedCall,
     ``actionFrontier, ``pureFrontier, ``helperRhs, ``inlineGuard,
     ``BodyHistory.Slots.letSnapshot, ``BodyHistory.Slots.fromResultStmt,
+    ``PatternReplay.erase, ``PatternReplay.known, ``replayPayload,
     ``ArmPlan.Alternative.trans, ``ArmPlan.traced, ``ArmPlan.Reaches.source, ``ArmPlan.Issue.source,
     ``ArmPlan.AlternativesKnown.or, ``Frontier.actionMatch, ``Frontier.valueMatch,
     ``MatchGap.excludes, ``BranchChild.armSource, ``ControlChild.armSource, ``nestedOrRead,
