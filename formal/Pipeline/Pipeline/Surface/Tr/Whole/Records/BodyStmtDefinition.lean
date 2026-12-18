@@ -259,7 +259,7 @@ theorem ScalarDefinition.term {z v w outer} (form : ScalarDefinition e)
     obtain ⟨src,read,ok,numeric,target⟩ :=
       DefinitionSites.root (c := c) sites run active same (expectedSite pass) layout
     have slots : RhsSlots c b z _ := fun _ {_ _} child => by
-      have keep := (sites child).1
+      have keep := (sites.checked child).1
       rw [same] at keep
       exact keep
   case literal.succ s flag n =>
@@ -366,7 +366,7 @@ theorem ScalarDefinition.term {z v w outer} (form : ScalarDefinition e)
         obtain rfl := notOperandRun body child
         have sub : DefinitionSites q b u x := DefinitionSites.single .unary sites run body
         rcases kind with bits | ⟨input,result⟩
-        · obtain ⟨_,slot,_,eq⟩ := TypeWrite.agreement child active (sub (.here child)).1
+        · obtain ⟨_,slot,_,eq⟩ := TypeWrite.agreement child active (sub.checked (.here child)).1
           rw [eq rfl] at slot
           unfold BodyLimits.typed at plain
           rw [slot,Option.any_some,bits] at plain
@@ -773,7 +773,7 @@ theorem NumericOperand.term {outer} (checked : NumericOperand q d e t)
     ∃ σ, lay c.st layDepth t = some σ ∧ BodyExpr.NumericRead c e.sp σ ∧
       ∃ a, trAt n .empty Γ c σ e = .ok a := by
   obtain ⟨b,v,w,z,run,active,sites,num⟩ := checked
-  have slot := (sites (.here run)).1
+  have slot := (sites.checked (.here run)).1
   have site := expectedSite seen
   rw [same] at slot site
   obtain ⟨src,read,ok,_⟩ := TypeWrite.agreement (c := c) run active slot
@@ -901,7 +901,7 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
         obtain ⟨base,u,k,arg,child,dom,check⟩ := BodyExpr.indexRun body
         obtain ⟨xs,flag,ks⟩ := DefinitionSites.pair sites run body .index
           (BodyLayout.Operand.interval child Index.Good.none) check
-        have slot := (xs (.here child)).1
+        have slot := (xs.checked (.here child)).1
         rw [same] at slot baseSite paid
         change BodyLimits.Failure.charge c pos < n at paid
         let caller := { c with met := outer }
@@ -952,7 +952,7 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
       | succ i =>
         obtain ⟨base,cs,child,ty,item⟩ := BodyExpr.componentRun body
         have sub : DefinitionSites q b mid x := DefinitionSites.single .component sites run body
-        have slot := (sub (.here child)).1
+        have slot := (sub.checked (.here child)).1
         rw [same] at slot baseSite paid
         change BodyLimits.Failure.charge c pos < n at paid
         let caller := { c with met := outer }
@@ -1488,7 +1488,7 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
     have sites : DefinitionSites (scanCx { own with met := c.met })
         (BodyLayout.ConstantRows.entering assignment.before item) assignment.after value :=
       definitionSites (c := scanCx { own with met := c.met }) assignment selected assigned caller state owner rfl
-    have target := (sites (.here assignment.run)).2 (σ := σ) site
+    have target := (sites.checked (.here assignment.run)).2 (σ := σ) site
     have active := ((Pass.step checkDepth).exprAt _ _).progress (b := true) assignment.run
     have numeric := assignmentLayout (c := own) assignment state read ok cached
     rw [← eq] at sites

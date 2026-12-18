@@ -2554,6 +2554,34 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
         throw <| IO.userError "logical constant lost its checked operand"
     checkTyped (matched nameN) none (.bool answer) 12 (start := back)
   IO.println "Checked logical constant operands including a left-nested implication"
+  -- Four terms leave two syntactic prefixes without exprAt calls.
+  for logic in [false,true] do
+    let leaf := fun n i => _root_.Surface.Expr.mk (if logic then .bool (n == (3 : Int)) else .int n) ⟨i,i+1⟩
+    let op := if logic then _root_.Surface.BinaryOp.or else .add
+    let x := leaf 1 1880
+    let y := leaf 2 1884
+    let z := leaf 3 1888
+    let w := leaf 4 1892
+    let two : SExpr := .mk (.binary op x y) ⟨1880,1885⟩
+    let three : SExpr := .mk (.binary op two z) ⟨1880,1889⟩
+    let value : SExpr := .mk (.binary op three w) ⟨1880,1893⟩
+    let ty := if logic then Check.Ty.bool else .int
+    let setup := { table with
+      consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+      constTys := table.constTys.insert "N" ty
+      body := Check.freshBody (.const false), inMono := false, within := none }
+    let .ok (_,assigned) := (Check.exprAt 32 value (some ty)).run setup
+      | throw <| IO.userError "flattened constant failed to check"
+    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+    let cx := Cx.forCall back 0 "test" "test"
+    for operand in [x,y,z,w,value] do
+      unless cx.tyAtRec 0 operand.sp == some ty do
+        throw <| IO.userError "flattened constant lost a visited type"
+    for omitted in [two,three] do
+      unless (cx.tyAtRec 0 omitted.sp).isNone && (cx.wantAtRec 0 omitted.sp).isNone do
+        throw <| IO.userError "a skipped constant prefix gained a type or conversion"
+    checkTyped (matched nameN) none (if logic then .bool true else .int 10) 15 (start := back)
+  IO.println "Checked absent type and conversion slots at both skipped constant prefixes"
   let .ok (_,post) := (Check.exprAt 32 (matched keyExpr) none).run warm
     | throw <| IO.userError "constant scrutinee failed to check"
   let cx := Cx.forCall post 0 "test" "test"
@@ -5684,6 +5712,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.DefinitionSites.paired,
   ``BodyStmt.Paths.NumericOperand.term,
   ``BodyStmt.Paths.DefinitionSites.logical,
+  ``BodyStmt.Paths.AssignmentSite.finalRead,
+  ``BodyStmt.Paths.DefinitionSites.checked,
+  ``BodyStmt.Paths.DefinitionSites.flat,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

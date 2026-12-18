@@ -1642,8 +1642,14 @@ implication and the base of a conjunction or disjunction chain.
 Implication keeps a left-nested occurrence even when its operator
 matches the parent. The control checks the recorded antecedent and
 evaluates `(false => true) => false` to false at twelve fuel.
-Flattened prefixes of repeated conjunctions and disjunctions still
-need a separate proof.
+For flattened arithmetic and Boolean prefixes, `AssignmentSite`
+protects the ordinary slot through siblings and the enclosing write.
+`DefinitionSites.flat` applies the expression family's prefix proof
+to the assignment's entry state. The type slot stays empty, which
+also rules out a recorded conversion. Four-term addition and
+disjunction controls check the four leaves, both skipped prefixes
+and the final result at fifteen fuel. Recursive translation of these
+chains remains open.
 
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `emptyReady`
