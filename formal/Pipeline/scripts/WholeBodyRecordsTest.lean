@@ -807,6 +807,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``suffixInterval, ``Visit.during, ``Visit.survives,
     ``DerivedRun.committed, ``DerivedRun.read, ``DerivedRead.present,
     ``openScan, ``fieldCallScan,
+    ``Visit.noShadow,
     ``resultAt, ``ValuePath.index,
     ``suffixTables, ``Visit.tables,
     ``ValuePath.scanned, ``ValuePath.matchScan,

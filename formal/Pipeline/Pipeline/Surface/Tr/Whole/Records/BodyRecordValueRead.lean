@@ -140,12 +140,18 @@ private theorem SuffixSlot.returned (slot : ValueSlot x u d a e (some ret))
     obtain ⟨_,_,_,expr⟩ := traced.continuation
     exact slot.protect initial active room expr
 
+-- A type is protected at its own span. Ordinary resolution keys
+-- are protected at every name span in the visit.
+private def Retained (c : Cx) (u : St) (sp : Span) : Prop :=
+  BodyStmt.TypeWrite.Survives c u sp ∧
+  ((u.inMono || u.synthetic) = false → ∀ site, c.st.monoRes.get? (c.key,site) = none)
+
 private theorem SuffixSlot.survives {g model}
     (selected : BodyLimits.roots st = .ok rs)
     (hc : Check.checkModel g model true = .ok st)
     (path : BodyStmt.StmtPath rs tail act d b ss n Γ c)
     (slot : SuffixSlot x u (if act then rs.state else .bool) tail act d b ss) :
-    BodyStmt.TypeWrite.Survives c u x.sp := by
+    Retained c u x.sp := by
   induction path with
   | root entry body =>
     obtain ⟨sig,hit,_⟩ := BodySound.requestedArity entry.requested
@@ -175,22 +181,24 @@ private theorem SuffixSlot.survives {g model}
       body entered (slot.cost _) (fun _ h flag room {_ _} run => slot.protect h flag room run)
     have saved := committed selected atQ cost protect
     obtain ⟨state,unit,owner,_⟩ := BodySound.requestedContext entry.requested
-    exact saved.survives state (unit.trans (saved.unit.trans home).symm) (owner.trans key.symm)
+    refine ⟨saved.survives state (unit.trans (saved.unit.trans home).symm) (owner.trans key.symm),?_⟩
+    rw [state,owner,← key]
+    exact saved.noShadow
   | suffix _ head move ih =>
-    change BodyStmt.TypeWrite.Survives (BodyStmt.caller _) u x.sp
+    change Retained (BodyStmt.caller _) u x.sp
     rw [BodyStmt.moveCaller move]
     exact ih (slot.next head)
 
 private theorem fromSite (selected : BodyLimits.roots st = .ok rs)
     (site : StmtReached rs act d b ss tail n Γ c)
     (slot : SuffixSlot x u (if act then rs.state else .bool) tail act d b ss) :
-    BodyStmt.TypeWrite.Survives c u x.sp := by
+    Retained c u x.sp := by
   obtain ⟨_,_,hc⟩ := site.checked
   exact slot.survives selected hc site.path
 
 private theorem throughPath (selected : BodyLimits.roots st = .ok rs)
     (path : ValuePath rs Γ c d b e w n) (kind : Enclosing e.k)
-    (slot : ValueSlot x u d b e w) : BodyStmt.TypeWrite.Survives c u x.sp := by
+    (slot : ValueSlot x u d b e w) : Retained c u x.sp := by
   induction path with
   | predicate site => exact fromSite selected site (.predicate slot)
   | returned site ordinary probe => exact fromSite selected site (.returned slot kind ordinary probe)
@@ -212,7 +220,7 @@ theorem Visit.operandRead {v raw result : V} {mid after : St} {τ : Ty}
     (edge : ValueSlot e u d b e none → ValueSlot e u (d+3) b x w) :
     c.tyAtRec c.unit e.sp = some v.ty := by
   have keep := throughPath selected here.path kind (edge (ValueSlot.here expr))
-  obtain ⟨_,read,_,same⟩ := BodyStmt.TypeWrite.agreement expr here.frame.recording keep
+  obtain ⟨_,read,_,same⟩ := BodyStmt.TypeWrite.agreement expr here.frame.recording keep.1
   exact read.trans (congrArg some (same rfl))
 
 /-- The checker checked this scrutinee without an expected type.
@@ -229,7 +237,14 @@ theorem Visit.survives {raw result : V} {mid after : St} {τ : Ty}
     (here : Visit rs d b e w raw mid result after n Γ c τ)
     (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k) :
     BodyStmt.TypeWrite.Survives c after e.sp :=
-  throughPath selected here.path kind (ValueSlot.here here.effective)
+  (throughPath selected here.path kind (ValueSlot.here here.effective)).1
+
+theorem Visit.noShadow {raw result : V} {mid after : St} {τ : Ty}
+    (here : Visit rs d b e w raw mid result after n Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
+    (ordinary : (after.inMono || after.synthetic) = false) :
+    ∀ site, c.st.monoRes.get? (c.key,site) = none :=
+  (throughPath selected here.path kind (ValueSlot.here here.effective)).2 ordinary
 
 /-- Expected-value conversion can change the type slot. Compatibility
 keeps its layout equal to the checked result at the selected node. -/

@@ -269,33 +269,33 @@ theorem DerivedRun.committed
       (Check.derivedField id f.text).run u = .ok (some (key,raw.ty),u) ∧
       (Check.noteRes f.span (.fn key)).run u = .ok ((),mid) ∧
       ResFrame.Wrote u c.st (if u.inMono || u.synthetic then some c.key else none)
-        (c.unit,f.span.lo,f.span.hi) (.fn key) := by
+        (c.unit,f.span.lo,f.span.hi) (.fn key) ∧
+      ((u.inMono || u.synthetic) = false → ∀ site, c.st.monoRes.get? (c.key,site) = none) := by
   obtain ⟨v,u,id,name,fs,key,expr,ty,row,miss,lookup,note⟩ := derived
   refine ⟨_,_,_,_,_,_,expr,ty,row,miss,lookup,note,?_⟩
   have effect := ((BodyHistory.Pass.step d).exprAt _ _).run (b := true) expr
   have active := effect.record.trans here.frame.recording
   have unit := effect.cur.trans here.frame.unit
   have later := (here.during selected).resolutions
+  obtain ⟨_,inner,meet⟩ := here.recorded
+  have stable : owner after = owner u :=
+    (expectedOwner meet).trans ((innerOwner here.body inner).trans (resOwner note))
+  have same := Prod.mk.inj stable
+  refine ⟨?_,fun off => here.noShadow selected trivial (same.2.trans off)⟩
   rw [← unit]
   split
   · rename_i mono
-    obtain ⟨_,inner,meet⟩ := here.recorded
-    have stable : owner after = owner u :=
-      (expectedOwner meet).trans ((innerOwner here.body inner).trans (resOwner note))
-    have same := Prod.mk.inj stable
     have within := same.1.symm.trans ((here.survives selected trivial).1 (same.2.trans mono)).1
     exact (ResFrame.specialized note active mono within).later later
   · exact (ResFrame.ordinary note active (Bool.eq_false_iff.mpr (by assumption))).later later
 
-/-- The read follows the checked write unless an instance entry
-shadows an ordinary one. Both alternatives imply a populated slot. -/
+/-- The function key read from the field name is exactly the one
+recorded by this visit, including when the write was ordinary. -/
 def DerivedRead (c : Cx) (d : Nat) (b : St) (e : SExpr) (f : Ident) (raw : V) (mid : St) : Prop :=
   ∃ v u id key, (Check.exprAt d e none).run b = .ok (v,u) ∧ v.ty = .def_ id ∧
     (Check.derivedField id f.text).run u = .ok (some (key,raw.ty),u) ∧
     (Check.noteRes f.span (.fn key)).run u = .ok ((),mid) ∧
-    (c.resAtRec c.unit f.span = some (.fn key) ∨
-      ((u.inMono || u.synthetic) = false ∧
-       ∃ other, c.st.monoRes.get? (c.key,c.unit,f.span.lo,f.span.hi) = some other))
+    c.resAtRec c.unit f.span = some (.fn key)
 
 theorem DerivedRun.read
     (derived : DerivedRun d b e f raw mid)
@@ -303,22 +303,23 @@ theorem DerivedRun.read
     (selected : BodyLimits.roots st = .ok rs)
     (scan : Scanned depth (scanCx c) n (.value (.mk (.field e f) s))) :
     DerivedRead c d b e f raw mid := by
-  obtain ⟨v,u,id,_,_,key,expr,ty,_,_,lookup,note,wrote⟩ := derived.committed here selected
+  obtain ⟨v,u,id,_,_,key,expr,ty,_,_,lookup,note,wrote,free⟩ := derived.committed here selected
   refine ⟨_,_,_,_,expr,ty,lookup,note,?_⟩
   cases depth with
   | zero => contradiction
   | succ depth =>
     obtain ⟨a,same,clean⟩ := (fieldResolution scan).1
     have actual := BodyLayout.PathVisit.selected (c := a) (sp := f.span)
-      (a := u) (r := .fn key) (by rw [same]; exact wrote) clean
+      (a := u) (r := .fn key) (by rw [same]; exact wrote)
+      (by rw [same]; exact free) clean
     rw [same] at actual
     exact actual
 
 theorem DerivedRead.present (read : DerivedRead c d b e f raw mid) :
     c.resAtRec c.unit f.span ≠ none := by
-  obtain ⟨_,_,_,_,_,_,_,_,hit|⟨_,other,hit⟩⟩ := read
-  · rw [hit]; exact nofun
-  · rw [Cx.resAtRec,hit]; exact nofun
+  obtain ⟨_,_,_,_,_,_,_,_,hit⟩ := read
+  rw [hit]
+  exact nofun
 
 /-- At an unconverted function field, both scans have exactly one
 less unit than the parent. The base must have room for its own value. -/

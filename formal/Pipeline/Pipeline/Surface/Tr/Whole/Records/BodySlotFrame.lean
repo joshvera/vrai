@@ -84,9 +84,57 @@ def Address.stored (a : Address) (s : St) : Prop :=
     let key := (owner,a.unit,a.span.lo,a.span.hi)
     s.monoTy.get? key = a.expected ∧ s.monoClash.contains key = false
 
+/-- When protecting an ordinary caller, the *entire* specialized
+namespace for its key must stay empty. Path and type spans can differ. -/
+def Outside (reserved : Option String) (m : Mode) :=
+  ∀ key, reserved = some key → m.owner ≠ some key
+
+def Vacant (reserved : Option String) (s : St) :=
+  ∀ key, reserved = some key → ∀ p, s.monoRes.get? (key,p) = none
+
+variable {o : Option String} {m : Mode} {s t : St}
+
+theorem Outside.plain (mode : m.owner = none) : Outside o m := by
+  intro key _ hit
+  rw [mode] at hit
+  contradiction
+
+theorem Outside.free : Outside none m := by intro key eq; contradiction
+
+theorem Vacant.same (h : Vacant o s) (eq : t.monoRes = s.monoRes) : Vacant o t := by
+  unfold Vacant
+  rw [eq]
+  exact h
+
+theorem Vacant.note {sp r} (h : Vacant o s) (ok : Outside o m)
+    (mode : Mode.ofState s = m) (run : (Check.noteRes sp r).run s = .ok ((),t)) :
+    Vacant o t := by
+  subst m
+  simp only [Check.noteRes,StateT.run_bind,StateT.run_get,pure_bind] at run
+  split at run
+  · cases run; exact h
+  split at run
+  · rename_i active
+    split at run
+    · rename_i name owner
+      cases run
+      intro key eq p
+      have ne : name ≠ key := by
+        intro same
+        apply ok key eq
+        simp [Mode.owner,Mode.ofState,active,owner,same]
+      have diff : (name,s.cur,sp.lo,sp.hi) ≠ (key,p) :=
+        fun same => ne (Prod.mk.inj same).1
+      simpa [Std.HashMap.getElem?_insertIfNew,diff] using h key eq p
+    cases run; exact h
+  cases run
+  exact h
+
 structure State (k : Focus) (s : St) : Prop extends Tables k s where
   mode : Mode.ofState s = k.mode
   stored : k.key.stored s
+  outside : Outside k.key.reserved k.mode
+  vacant : Vacant k.key.reserved s
 
 instance : Support St := ⟨State⟩
 
@@ -101,10 +149,11 @@ theorem State.restore (h : State k s) (eq : Mode.ofState t = m) (names : t.names
     (builtin : t.builtinImpls = s.builtinImpls) (model : t.model = s.model)
     (specs : t.specs = s.specs) (calls : t.callables = s.callables)
     (ordinary : t.tyAt = s.tyAt) (mono : t.monoTy = s.monoTy)
-    (clash : t.monoClash = s.monoClash) (units : t.units = s.units) :
+    (clash : t.monoClash = s.monoClash) (units : t.units = s.units)
+    (res : t.monoRes = s.monoRes) (allowed : Outside k.key.reserved m) :
     State ⟨k.key,m⟩ t := by
   have ht := h.toTables.change (m := m)
-  refine ⟨?_,eq,?_⟩
+  refine ⟨?_,eq,?_,allowed,h.vacant.same res⟩
   · constructor <;> first
       | rw [names]; exact ht.names
       | rw [consts]; exact ht.consts
@@ -125,9 +174,10 @@ theorem State.plain (h : State k s) (names : t.names = s.names) (consts : t.cons
     (impls : t.genericImpls = s.genericImpls) (builtin : t.builtinImpls = s.builtinImpls)
     (model : t.model = s.model) (specs : t.specs = s.specs) (calls : t.callables = s.callables)
     (mode : Mode.ofState t = Mode.ofState s) (ordinary : t.tyAt = s.tyAt)
-    (mono : t.monoTy = s.monoTy) (clash : t.monoClash = s.monoClash) (units : t.units = s.units) :
+    (mono : t.monoTy = s.monoTy) (clash : t.monoClash = s.monoClash) (units : t.units = s.units)
+    (res : t.monoRes = s.monoRes) :
     State k t :=
   h.restore (mode.trans h.mode) names consts structs types impls builtin model specs calls
-    ordinary mono clash units
+    ordinary mono clash units res h.outside
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots

@@ -35,9 +35,10 @@ structure Book (s : St) (xs : List Slot) : Prop where
   pending : ∀ mb ∈ s.pending, Queued s mb
   regular : ∀ j ∈ xs, ∀ a, signature (s.callables.get? (key s j.1 j.2)) = some a →
     formulaClass j.2.2.2 = none
+  distinct : (xs.map fun j => key s j.1 j.2).Nodup
 
 theorem Book.start (a : Account s []) : Book s [] := by
-  refine ⟨?_,by simp,a.pending,by simp⟩
+  refine ⟨?_,by simp,a.pending,by simp,by simp⟩
   intro k b sig
   exact .inr ((a.coverage k b sig).resolve_left (by simp))
 
@@ -67,6 +68,7 @@ theorem Book.grow (h : Book s xs) (e : Env s t) (g : Growth s t)
   · intro j hj a hit
     rw [e.keyEq,keep _ (h.listed j hj).1] at hit
     exact h.regular j hj a hit
+  · simpa only [e.keyEq] using h.distinct
 
 theorem Book.effect (h : Book s xs) (e : Effect true s t) (d : Unique t) : Book t xs := by
   apply h.grow e.env (e.growth d.order)
@@ -145,6 +147,13 @@ theorem Book.putCall {k c} (h : Book s xs) (v : Valid s j) (eq : key s j.1 j.2 =
     · cases List.mem_singleton.mp last
       rw [eq,new] at hit
       exact (shape a hit).2.2
+  · simp only [List.map_append,List.map_singleton,env.keyEq,List.nodup_append]
+    refine ⟨h.distinct,by simp,?_⟩
+    intro x hx y hy same
+    obtain ⟨i,mem,rfl⟩ := List.mem_map.mp hx
+    cases List.mem_singleton.mp hy
+    apply (h.listed i mem).2.1
+    rw [same,eq,fresh]
 
 structure Stage (s t : St) (js : List Slot) : Prop where
   trail : Trail s t

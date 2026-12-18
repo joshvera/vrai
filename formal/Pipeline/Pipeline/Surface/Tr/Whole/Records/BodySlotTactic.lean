@@ -372,6 +372,7 @@ private partial def proveSlots (g : MVarId) : TacticM Unit := g.withContext do
           for m in goals.take 8 do m.refl
           goals[9]!.refl
           goals[11]!.refl
+          goals[12]!.refl
           let rest ← observed goals[10]! d e
           pure (goals[8]! :: rest)
         then
@@ -390,8 +391,8 @@ private partial def proveSlots (g : MVarId) : TacticM Unit := g.withContext do
       if !d.type.isAppOf ``State then continue
       if let some remaining ← observing? do
           let goals ← matchState g ``State.register d e
-          for m in goals.take 5 do m.refl
-          pure (goals.drop 5)
+          for m in goals.take 6 do m.refl
+          pure (goals.drop 6)
         then
           for m in remaining do proveSlots m
           return
