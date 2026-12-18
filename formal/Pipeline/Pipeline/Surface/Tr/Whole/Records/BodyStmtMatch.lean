@@ -1048,7 +1048,6 @@ open Guard.Observed RecordingFrame in
 /-- Remaining recording obligations at the boundaries of the match.
 All source arms run in the checker, even those skipped by dispatch. -/
 structure MatchSteps (cx : Cx) (b m : St) (arms : List _root_.Surface.Arm) : Prop where
-  backed : Backed cx b
   calls : ∀ p e loc, _root_.Surface.Arm.mk p e loc ∈ arms →
     ∀ sp, Charged sp p →
       Slots.Tables (site cx sp) cx.st ∧
@@ -1057,7 +1056,8 @@ structure MatchSteps (cx : Cx) (b m : St) (arms : List _root_.Surface.Arm) : Pro
 def MatchIntervals (cx : Cx) (d : Nat) (b m : St) (x : SExpr)
     (arms : List _root_.Surface.Arm) : Prop :=
   d ≤ checkDepth ∧ ∃ f : Slots.Focus, RecordingFrame.Active f b ∧
-    Slots.Good f (_root_.Surface.ExprKind.match_ x arms) ∧ MatchSteps cx b m arms
+    Slots.Good f (_root_.Surface.ExprKind.match_ x arms) ∧
+    Guard.Observed.Backed cx b ∧ MatchSteps cx b m arms
 
 theorem MatchIntervals.row {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState}
     {base : Cx} {y result : V} {start : St}
@@ -1073,11 +1073,11 @@ theorem MatchIntervals.row {rs : BodyLimits.RequestRoots st} {act dep xs tail fu
     (mem : _root_.Surface.Arm.mk p e loc ∈ arms)
     (row : BodyExpr.RowAt d arms y.ty raw.ty a w p e u z hint) :
     ArmIntervals cx d u z p := by
-  obtain ⟨limit,f,active,src,steps⟩ := intervals
+  obtain ⟨limit,f,active,src,backed,steps⟩ := intervals
   have calls := steps.calls p e loc mem
   obtain ⟨_,inner,meet,_⟩ := trace.continuation
   exact ArmIntervals.ofSchedule (level := checkDepth-3) first schedule row
-    (Guard.Observed.selectedSlotRoom selected here slot) ⟨active,steps.backed⟩
+    (Guard.Observed.selectedSlotRoom selected here slot) ⟨active,backed⟩
     (fun sp cost => Guard.Observed.Alias.supportedCalls (n := checkDepth-4) (calls sp cost).1 src limit)
     (fun sp cost => by
       obtain ⟨left,right⟩ := (calls sp cost).2
@@ -1384,7 +1384,8 @@ theorem Inputs.translateLet {rs : BodyLimits.RequestRoots st} {act p ann xs tail
     schedule scanner subject layout plan (by omega) (by
       rw [same]
       have depth := here.path.checkerDepth
-      refine ⟨by split at depth <;> omega,_,Want.activeAt selected here beginRhs run,?_,steps⟩
+      refine ⟨by split at depth <;> omega,_,Want.activeAt selected here beginRhs run,?_,
+        Guard.Observed.backedAtRhs selected here beginRhs,steps⟩
       have sep := Want.separated selected here beginRhs run
       let key : Slots.Focus := ⟨BodyQuant.wantAddress c s none,Slots.Mode.ofState start⟩
       have child {a : SExpr} (h : Slots.Good (RecordingFrame.localFocus s) a) :

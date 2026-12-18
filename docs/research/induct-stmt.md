@@ -1140,8 +1140,10 @@ the end of declarations to the final state. `Log.available` tracks each
 spec in the file or in the installed table. A fresh registration preserves
 that set, and a duplicate key fails before the update. `Sites.Ready.final`
 locates generic and builtin impls after both queue drains.
-`MatchSteps.backed` carries that support
-into the initializer. `scopedRole` preserves support even across the
+`pathLocated` follows the selected visit through earlier statements.
+`backedAtRhs` carries support into the initializer after its annotation
+and any negative action probe. This removes the `MatchSteps.backed`
+premise. `scopedRole` preserves support even across the
 selected pattern, whose own writes are allowed. `Backed.named` uses
 the shared slot traversal for subsequent lookups. The negative control
 reproduces the write, and `excludesAliasCollision` proves that a binding
