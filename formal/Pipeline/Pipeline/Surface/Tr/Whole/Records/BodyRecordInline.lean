@@ -109,7 +109,7 @@ theorem DerivedSite.getterChecks {mark}
 conversion. A successful ordinary call requires no inlineFn premise. -/
 def GetterWork (c : Cx) (n : Nat) (key : String) (e : SExpr) (r : Check.Ty) (τ : Ty)
     (recv : Tm Φ Γ σ) : Prop :=
-  ∀ {fn home t}, BodyHistory.Declaration c.st key fn home ⟨[t],false,r⟩ →
+  ∀ ⦃fn home t⦄, BodyHistory.Declaration c.st key fn home ⟨[t],false,r⟩ →
     fn.selfParam.isSome = true → fn.params = [] →
     let done := ∃ a, inlineFn n Φ Γ c key (some ⟨σ,recv⟩) (some e) [] = .ok ⟨τ,a⟩
     let a := scope c key home
@@ -136,5 +136,32 @@ theorem DerivedSite.inlineTerm {mark} {recv : Tm Φ Γ σ}
     exact here.rawLayout
   rw [← Nat.sub_add_cancel (Nat.le_of_lt paid)]
   exact BodyExpr.GetterInline.ordinary (c := {c with met := mark}) decl.item sig decl.kind receiver empty param target foreign off scan body
+
+/-- Residual callee work for the exact receiver returned by the
+smaller induction. Both field routes select the same budget here. -/
+def GetterBodies (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop :=
+  ∀ {Γ c d b e field s w r m v z f τ depth n id key σ},
+    Visit rs (d+1) b (.mk (.field e field) s) w r m v z f Γ c τ → n ≤ f →
+    BodyLimits.Scanned depth (scanCx c) n (.value (.mk (.field e field) s)) →
+    let remaining := n - BodyLimits.Failure.charge c s
+    let caller := if (c.wantAtRec c.unit s).isSome then {c with met := some (c.unit,s.lo,s.hi)} else c
+    1 < remaining → DerivedSite c d b e field r m (depth-1) (remaining-1) id key σ →
+    c.wantAtRec c.unit e.sp = none →
+    ∀ base : Tm Φ Γ σ, tr (remaining-1) Φ Γ caller e = .ok ⟨σ,base⟩ →
+      GetterWork caller (remaining-1) key e r.ty τ base
+
+theorem ScanBranches.withGetters (branches : ScanBranches rs Φ)
+    (selected : BodyLimits.roots st = .ok rs) (bodies : GetterBodies rs Φ) :
+    ScanCases rs Φ := by
+  refine ⟨branches,?_⟩
+  intro Γ c d b e field s w r m v z f τ depth n id key σ ps here fits scan
+  dsimp only
+  intro paid site free _ base term
+  have work := bodies here fits scan paid site free base term
+  split at work <;> rename_i h
+  · rw [ite_eq_left h]
+    exact site.inlineTerm selected here work
+  rw [ite_eq_right h]
+  exact site.inlineTerm (mark := c.met) selected here work
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

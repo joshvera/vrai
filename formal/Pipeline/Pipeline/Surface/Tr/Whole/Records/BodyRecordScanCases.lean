@@ -1124,16 +1124,7 @@ theorem Visit.payloadChildren {caller : Cx} {mark xs}
 
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
-structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where
-  inlineGetter : ∀ {Γ c d b e field s w r m v z f τ depth n id key σ ps},
-    Visit rs (d+1) b (.mk (.field e field) s) w r m v z f Γ c τ → n ≤ f →
-    Scanned depth (scanCx c) n (.value (.mk (.field e field) s)) →
-    let remaining := n - BodyLimits.Failure.charge c s
-    let caller := if (c.wantAtRec c.unit s).isSome then {c with met := some (c.unit,s.lo,s.hi)} else c
-    1 < remaining → DerivedSite c d b e field r m (depth-1) (remaining-1) id key σ →
-    c.wantAtRec c.unit e.sp = none → c.st.callables.get? key = some (.fn ps r.ty) →
-    ∀ base : Tm Φ Γ σ, tr (remaining-1) Φ Γ caller e = .ok ⟨σ,base⟩ →
-      ∃ a, inlineFn (remaining-1) Φ Γ caller key (some ⟨σ,base⟩) (some e) [] = .ok ⟨τ,a⟩
+structure ScanBranches (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where
   marked : ∀ {Γ c d b e w r m v z f τ depth n dst},
     Visit rs (d+1) b e w r m v z f Γ c τ → n+1 ≤ f →
     Scanned depth (scanCx c) (n+1) (.value e) → c.wantAtRec c.unit e.sp = some dst →
@@ -1171,6 +1162,19 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
       BodyStmt.Frame m (BodyStmt.letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx →
       ReflectsLocals m r.cx →
       OtherArm m Φ τ (BodyStmt.letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx k body
+
+/-- The inline adapter is downstream of the expression getter proof.
+Keep the other branches independent of the callee proof. -/
+structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) extends ScanBranches rs Φ where
+  inlineGetter : ∀ {Γ c d b e field s w r m v z f τ depth n id key σ ps},
+    Visit rs (d+1) b (.mk (.field e field) s) w r m v z f Γ c τ → n ≤ f →
+    Scanned depth (scanCx c) n (.value (.mk (.field e field) s)) →
+    let remaining := n - BodyLimits.Failure.charge c s
+    let caller := if (c.wantAtRec c.unit s).isSome then {c with met := some (c.unit,s.lo,s.hi)} else c
+    1 < remaining → DerivedSite c d b e field r m (depth-1) (remaining-1) id key σ →
+    c.wantAtRec c.unit e.sp = none → c.st.callables.get? key = some (.fn ps r.ty) →
+    ∀ base : Tm Φ Γ σ, tr (remaining-1) Φ Γ caller e = .ok ⟨σ,base⟩ →
+      ∃ a, inlineFn (remaining-1) Φ Γ caller key (some ⟨σ,base⟩) (some e) [] = .ok ⟨τ,a⟩
 
 /-- The same arm induction applies after paying for a destination.
 Replay supplies the ordered body's checker row and reverse visibility. -/

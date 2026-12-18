@@ -3169,6 +3169,14 @@ asks for an inline result for an active call or a recursive retry. The
 marked control uses a different key and supplies the callee block and
 return scan without assuming an inline result.
 
+## Checkpoint 315
+
+ScanBranches.withGetters builds ScanCases from the other branches and
+GetterBodies. The latter is indexed by the checked field visit and the
+actual translated receiver at the remaining budget. Both plain and
+marked controls now use this construction. Recursive calls, retries,
+return scans and translation of callee bodies remain open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

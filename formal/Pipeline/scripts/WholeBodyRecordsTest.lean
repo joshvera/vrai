@@ -2319,7 +2319,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
 open TypedTLA in
 example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     {d b x f s w raw mid result after Γ c τ depth n id key σ}
-    (laws : ScanCases rs Φ) (roots : BodyLimits.roots st = .ok rs)
+    (branches : ScanBranches rs Φ) (bodies : GetterBodies rs Φ) (roots : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after (n+2) Γ c τ)
     (scan : BodyLimits.Scanned (depth+1) (ValueScan.scanCx c) (n+2)
       (.value (.mk (.field x f) s)))
@@ -2329,7 +2329,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     DerivedCall Φ Γ c (n+1) id x f key σ τ := by
   refine site.finish (mark := c.met) roots here ?_
   intro free ps sig
-  exact laws.pending here (by omega) scan plain (by omega) site free sig go
+  exact (branches.withGetters roots bodies).pending here (by omega) scan plain (by omega) site free sig go
 
 -- A destination spends one unit before getter dispatch. Both jobs
 -- must still have room at the common remaining budget.
@@ -2380,13 +2380,13 @@ open TypedTLA in
 example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     {d b x f s w raw mid result after fuel Γ c τ depth n dst}
     (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
-    (roots : BodyLimits.roots st = .ok rs) (laws : ScanCases rs Φ)
+    (roots : BodyLimits.roots st = .ok rs) (branches : ScanBranches rs Φ) (bodies : GetterBodies rs Φ)
     (fits : n+1 ≤ fuel) (hit : c.wantAtRec c.unit s = some dst)
     (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1) (.value (.mk (.field x f) s)))
     (run : DerivedRun d b x f raw mid)
     (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d) :
     ∃ a, trAt (n+2) Φ Γ c τ (.mk (.field x f) s) = .ok a := by
-  have inner := laws.markedGetter roots here fits scan hit go run
+  have inner := (branches.withGetters roots bodies).markedGetter roots here fits scan hit go run
   exact (here.converted (Φ := Φ) roots trivial hit inner).2
 
 -- At a selected state method, enter supplies a nominal self before
@@ -4874,6 +4874,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``DerivedSite.getter,
     ``DerivedSite.getterChecks,
     ``DerivedSite.inlineTerm,
+    ``ScanBranches.withGetters,
     ``ValuePath.noRecBindings, ``Visit.getterRoute,
     ``DirectOperand.receiver, ``DerivedSite.receiverPlain,
     ``DerivedSite.operand,
