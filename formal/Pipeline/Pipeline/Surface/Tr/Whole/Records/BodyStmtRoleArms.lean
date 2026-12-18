@@ -71,4 +71,35 @@ theorem ArmCalls.later {rows} (calls : ArmCalls c sp k d n arms)
     exact (calls.sibling mem sep enter pat body leave).trans
       (ih (fun j hj => away j (.tail _ hj)))
 
+/-- Split the actual schedule at the chosen pattern check. The first
+interval includes the scrutinee and all earlier rows. The second starts
+at this row's body and ends after exhaustiveness. -/
+theorem ArmCalls.around {y v : V}
+    (calls : ArmCalls c sp k d n arms)
+    (subject : ByRole.Apart sp (visit (n+1) (.expr x)) .pattern →
+      Walks (policy c sp) k (Check.exprAt d x none))
+    (first : (Check.exprAt d x none).run b = .ok (y,a))
+    (plan : BodyExpr.ArmSchedule d arms y.ty loc a w v z)
+    (row : BodyExpr.RowAt d arms y.ty target a w p e u m hint)
+    (cost : Charged sp p)
+    (room : ByRole.Room sp (visit (n+2) (.expr (.mk (.match_ x arms) loc))) 1 .pattern) :
+    Carries (policy c sp) (Active k) b u ∧ Carries (policy c sp) (Active k) m z := by
+  obtain ⟨out,post,checked,_⟩ := row.body
+  obtain ⟨pre,i,tail,start,site,mid,last,rows,pats,order,prior,hit,enter,leave,suffix,finish⟩ :=
+    row.suffix plan checked
+  obtain ⟨scrut,body,sides⟩ := armSeparation order hit cost room
+  have source (j) (mem : j ∈ pre ++ i :: tail) : arms[j]! ∈ arms := by
+    have lt := List.mem_range.mp (order.perm.mem_iff.mp mem)
+    rw [getElem!_pos arms j lt]
+    exact List.getElem_mem _
+  have before := calls.earlier prior (fun j h =>
+    ⟨source j (List.mem_append_left _ h),sides j (List.mem_append_left _ h)⟩)
+  have after := calls.later suffix (fun j h =>
+    ⟨source j (List.mem_append_right _ (.tail _ h)),sides j (List.mem_append_right _ h)⟩)
+  have member := source i (List.mem_append_right _ (.head _))
+  rw [hit] at member
+  have own := calls.body _ member body hint checked
+  exact ⟨(subject scrut first).trans (before.trans (enterScope enter)),
+    own.trans ((leaveScope leave).trans (after.trans (Walks.exhaustive _ _ _ finish)))⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed

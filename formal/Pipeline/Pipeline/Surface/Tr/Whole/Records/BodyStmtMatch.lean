@@ -576,7 +576,7 @@ theorem Sibling.Route.replayed {cx : Cx} {p leaf : _root_.Surface.Pattern} {leve
     obtain ⟨_,site⟩ := parent.alternative mem start
     exact ih site rfl
 
-private theorem rowFacts {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState}
+private theorem rowFacts {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState} {planSpan : Span}
     {p : _root_.Surface.Pattern} {loc : Span} {target hint}
     (selected : BodyLimits.roots st = .ok rs)
     (here : StmtReached rs act dep b xs tail fuel Γ c)
@@ -584,7 +584,7 @@ private theorem rowFacts {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel
       tail act dep b xs)
     (same : q.toCx = scanCx { c with met := none })
     (after : BodyExpr.Frame c.st a Γ c)
-    (ok : (BodyLayout.ArmPlan.plan q s false t n arms).run scanDepth q false t = .ok ())
+    (ok : (BodyLayout.ArmPlan.plan q planSpan false t n arms).run scanDepth q false t = .ok ())
     (mem : _root_.Surface.Arm.mk p e loc ∈ arms)
     (row : BodyExpr.RowAt d arms t target a w p e u z hint) :
     ReplayAt q.toCx u p t (checkDepth-4) := by
@@ -744,7 +744,7 @@ theorem replayNamed {level ip} {path : _root_.Surface.Path} {fields : Guard.Name
   · intro windows replay
     exact Guard.Observed.Window.namedWrites valid checks windows replay pick
 
-theorem replayTuple {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState}
+theorem replayTuple {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState} {planSpan : Span}
     {ps : List _root_.Surface.Pattern} {us : List Check.Ty} {pos loc : Span} {target hint}
     (selected : BodyLimits.roots st = .ok rs)
     (here : StmtReached rs act dep b xs tail fuel Γ c)
@@ -752,7 +752,7 @@ theorem replayTuple {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endS
       tail act dep b xs)
     (same : q.toCx = scanCx { c with met := none })
     (after : BodyExpr.Frame c.st a Γ c)
-    (ok : (BodyLayout.ArmPlan.plan q s false (.tuple us) n arms).run
+    (ok : (BodyLayout.ArmPlan.plan q planSpan false (.tuple us) n arms).run
       scanDepth q false (.tuple us) = .ok ())
     (mem : _root_.Surface.Arm.mk (.mk (.tuple ps) pos) e loc ∈ arms)
     (row : BodyExpr.RowAt (d+3) arms (.tuple us) target a w (.mk (.tuple ps) pos) e u z hint)
@@ -856,6 +856,36 @@ structure ArmIntervals (cx : Cx) (d : Nat) (u z : St) (p : _root_.Surface.Patter
     ∀ i, i < d → ∀ path w, Walks (policy cx sp) f (Check.resolveCtorAt i path w)
 
 open Guard.Observed RecordingFrame in
+/-- The observation interval outside the match is common to every arm.
+Use the actual schedule to cut it at this row's pattern. -/
+theorem ArmIntervals.ofSchedule {cx : Cx} {f : Slots.Focus} {p : _root_.Surface.Pattern}
+    {y : V} {hint target} {level : Nat}
+    (first : (Check.exprAt d x none).run b = .ok (y,a))
+    (schedule : BodyExpr.ArmSchedule d arms y.ty s a w raw m)
+    (row : BodyExpr.RowAt d arms y.ty target a w p e u z hint)
+    (room : ∀ sp, Slots.ByRole.Room sp
+      (BodyLimits.Occurrence.visit (level+2) (.expr (.mk (.match_ x arms) s))) 1 .pattern)
+    (start : Active f b)
+    (children : ∀ sp, Charged sp p → ArmCalls cx sp f d level arms ∧
+      (Slots.ByRole.Apart sp (BodyLimits.Occurrence.visit (level+1) (.expr x)) .pattern →
+        Walks (policy cx sp) f (Check.exprAt d x none)))
+    (outside : ∀ sp, Charged sp p →
+      Interval cx sp (BodyEntry.recordingStart cx.st) b ∧ Interval cx sp m cx.st) :
+    ArmIntervals cx d u z p := by
+  have root := children p.sp (fun _ => Guard.Observed.patternCost p)
+  have sides (sp) (cost : Charged sp p) :=
+    (children sp cost).1.around (children sp cost).2 first schedule row cost (room sp)
+  refine ⟨root.1.walk,?_,f,((sides p.sp (fun _ => Guard.Observed.patternCost p)).1 start).1,
+    fun sp cost => (children sp cost).1.resolve⟩
+  intro sp cost
+  obtain ⟨before,after⟩ := outside sp cost
+  obtain ⟨left,right⟩ := sides sp cost
+  obtain ⟨opened,l⟩ := left start
+  obtain ⟨_,run⟩ := row.pattern
+  have checked := selectedActive root.1.walk root.1.resolve run opened
+  exact ⟨.seq before l,.seq (right checked).2 after⟩
+
+open Guard.Observed RecordingFrame in
 theorem ArmIntervals.route {cx : Cx} {p : _root_.Surface.Pattern} {level k binds}
     (outer : ArmIntervals cx d u z p) (facts : ReplayAt cx u p t level) :
     RouteIntervals cx d u z t p k binds := by
@@ -923,7 +953,7 @@ theorem routeWrites {level ip} {p : _root_.Surface.Pattern} {binds cs} {k : Chec
 
 /-- Translate a reached flat arm under the bindings from role
 replay. The body induction hypothesis is used only after installation. -/
-theorem leafBody {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState}
+theorem leafBody {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState} {planSpan : Span}
     {Δ k rest ts binds p loc hint target cs}
     (selected : BodyLimits.roots st = .ok rs)
     (here : StmtReached rs act dep b xs tail fuel Γ c)
@@ -931,7 +961,7 @@ theorem leafBody {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endStat
       tail act dep b xs)
     (tags : Tags.Valid c.st) (same : q.toCx = scanCx { c with met := none })
     (table : c.ctorInfo t = .ok cs) (fresh : BodyExpr.MatchScope c) (after : BodyExpr.Frame c.st a Γ c)
-    (ok : (BodyLayout.ArmPlan.plan q s false t (n+1) arms).run scanDepth q false t = .ok ())
+    (ok : (BodyLayout.ArmPlan.plan q planSpan false t (n+1) arms).run scanDepth q false t = .ok ())
     (known : flatNames c t arms = true)
     (work : FlatChildren scanDepth q Γ c t τ n arms d a w target)
     (reached : FlatAt Γ c τ n arms (BodyLimits.ctors q t) Δ (k::rest))

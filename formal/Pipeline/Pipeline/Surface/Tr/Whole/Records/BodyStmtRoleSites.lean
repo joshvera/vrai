@@ -273,16 +273,12 @@ private theorem slotRoom {e tail : SExpr} {u ret act n b xs}
 
 /-- Pull the pattern budget from the committed declaration. This also
 covers a suffix reached after other lets and an action initializer. -/
-theorem selectedArmRoom {st : Check.St} {rs : BodyLimits.RequestRoots st}
-    {act b xs tail n Γ c u} {x body : SExpr} {arms : List _root_.Surface.Arm}
-    {q : _root_.Surface.Pattern} {loc : Span}
+theorem selectedSlotRoom {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {act b xs tail n Γ c u} {e : SExpr}
     (selected : BodyLimits.roots st = .ok rs)
     (here : StmtReached rs act d b xs tail n Γ c)
-    (slot : SlotInSuffix (.mk (.match_ x arms) sp) u (if act then rs.state else .bool)
-      tail act d b xs)
-    (mem : _root_.Surface.Arm.mk q body loc ∈ arms) :
-    ∀ s, ByRole.Room s (visit ((checkDepth-4)+1) (.pat q)) 1 .pattern := by
-  apply armRoom (sp := sp) (x := x) _ mem
+    (slot : SlotInSuffix e u (if act then rs.state else .bool) tail act d b xs) :
+    ∀ s, ByRole.Room s (visit (checkDepth-1) (.expr e)) 1 .pattern := by
   intro s
   obtain ⟨_,_,hc⟩ := here.checked
   obtain ⟨witness⟩ := BodyHistory.checkedHistory hc
@@ -298,5 +294,17 @@ theorem selectedArmRoom {st : Check.St} {rs : BodyLimits.RequestRoots st}
   rw [← (row.block _ hit).2.1,bodySites,bodyEq,show checkDepth = (checkDepth-1)+1 from rfl,
     blockSites] at room
   exact slotRoom (d := checkDepth-1) pos room
+
+theorem selectedArmRoom {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {act b xs tail n Γ c u} {x body : SExpr} {arms : List _root_.Surface.Arm}
+    {q : _root_.Surface.Pattern} {loc : Span}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs act d b xs tail n Γ c)
+    (slot : SlotInSuffix (.mk (.match_ x arms) sp) u (if act then rs.state else .bool)
+      tail act d b xs)
+    (mem : _root_.Surface.Arm.mk q body loc ∈ arms) :
+    ∀ s, ByRole.Room s (visit ((checkDepth-4)+1) (.pat q)) 1 .pattern := by
+  apply armRoom (sp := sp) (x := x) _ mem
+  exact selectedSlotRoom selected here slot
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed

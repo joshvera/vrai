@@ -917,6 +917,15 @@ the checked prefix and suffix with their actual inferred expectations.
 The expression premise is restricted to disjoint bodies of source arms.
 The traversal and resolver premises remain open.
 
+`ArmCalls.around` cuts the schedule at the selected pattern. The
+scrutinee and earlier rows precede entry. The body, exit, later rows
+and exhaustiveness check follow the pattern. `ArmIntervals.ofSchedule`
+connects these two pieces to the intervals outside the match.
+`selectedSlotRoom` recovers the occurrence budget of the whole
+initializer. The slot and schedule use the enclosing match span.
+`rowFacts`, `replayTuple` and `leafBody` take the plan span separately
+so `Inputs` can use the scrutinee span even when the two spans differ.
+
 `Window.push` recovers the original binding state, including the role
 write, from a singleton miss and the checked probe. `Window.fieldStep`
 installs this local at the payload index or skips a wildcard. It needs
