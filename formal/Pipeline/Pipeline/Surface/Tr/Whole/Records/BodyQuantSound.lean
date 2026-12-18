@@ -12,6 +12,34 @@ open BodyLimits (RequestRoots)
 
 variable {st : St} {rs : RequestRoots st} {S : Ty}
 
+section
+open BodyHistory BodyLayout BodyLayout.NamedDispatch
+
+/-- Follow a membership probe to an arbitrary checked descendant. The
+resolution interval and the type snapshot refer to the same visit, even
+when inference probes the right operand first or omits expectedV. -/
+theorem membershipProbeRecording {l r x : SExpr} {sp : Span} {d n : Nat} {c : Cx}
+    {b mid z : St} {w raw result Φ Γ τ}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.binary .in_ l r) sp)
+      w raw mid result z n Φ Γ c τ)
+    (valid : Index.State (Index.extent b) b)
+    (path : ChildVisit (.mk (.binary .in_ l r) sp) x) :
+    ∃ i a t u, ValueRun i a x t u ∧ Index.Good (Index.extent a) t ∧
+      NameSlice b z (.mk (.binary .in_ l r) sp) a u x ∧ ∀ source, Saved ⟨c,source⟩ u x.sp := by
+  obtain ⟨_,_,_,checked⟩ := here.continuation
+  have run : ValueRun (d+2) b (.mk (.binary .in_ l r) sp) w z := ⟨_,.inl checked⟩
+  have good : Index.Good (Index.extent b) w := by
+    cases w with
+    | none => exact Index.Good.none
+    | some t =>
+      rw [booleanExpected here.toTrace (BodyExpr.memberRun here.body).1]
+      exact Index.Good.some (Index.Nominal.scalar (by trivial))
+  obtain ⟨_,_,_,_,slice,want,hit⟩ := path.value run valid good
+  have site := hit.choose_spec.elim (fun h => InsideValue.here h) (fun h => InsideValue.intrinsic h)
+  exact ⟨_,_,_,_,hit,want,slice,membershipSavedAtVisit here (slice.inside site)⟩
+
+end
+
 /-- A domain in the pending queue has no single-visit certificate.
 In particular a zero candidate here does not establish BodyFuel. -/
 theorem domainInconclusive {w : Joint.Work} {b : SBinder} (site : w.part = .domain b) :

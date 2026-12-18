@@ -23,8 +23,34 @@ private theorem predicateBudget {p : Input} {rs : RequestRoots p.st} {n : Nat} {
     BodyExpr.Ready n Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) τ := by
   exact selectedMembership selected here (by unfold PendingWrite; decide) lhs rhs
 
+open BodyHistory BodyLayout BodyLayout.NamedDispatch in
+/-- A membership test inside a literal set can itself probe a call.
+Recover its type without assuming inference. When the call inferred
+Some, lift its vacant path through both tests and the set traversal. -/
+private theorem nestedProbe {st : St} {rs : RequestRoots st} {d n : Nat}
+    {c : BodyLimits.ScanCx} {b mid z : St} {w raw result Φ Γ τ}
+    {l r : SExpr} {xs : List SExpr} {outer inner setPos loc sp : Span}
+    {p : _root_.Surface.Path} {args : List _root_.Surface.Arg}
+    (here : BodyExpr.ExprReached rs (d+2) b
+      (.mk (.binary .in_ l (.mk (.set xs) setPos)) outer) w raw mid result z n Φ Γ c τ)
+    (valid : Index.State (Index.extent b) b)
+    (item : _root_.Surface.Expr.mk
+      (.binary .in_ (.mk (.call (.mk (.path p) loc) args) sp) r) inner ∈ xs) :
+    ∃ i a t u, ValueRun i a (.mk (.call (.mk (.path p) loc) args) sp) t u ∧
+      (∃ ty, BodyLimits.typed c sp = some ty) ∧
+      (Inferred p loc args sp a u →
+        NamedDispatch.Vacant (.mk (.binary .in_ l (.mk (.set xs) setPos)) outer) p.span b z) := by
+  have path : ChildVisit (.mk (.binary .in_ l (.mk (.set xs) setPos)) outer)
+      (.mk (.call (.mk (.path p) loc) args) sp) :=
+    ChildVisit.trans ChildVisit.membership.2
+      (ChildVisit.trans (ChildVisit.item .set item) ChildVisit.membership.1)
+  obtain ⟨_,_,_,_,run,_,slice,keep⟩ := membershipProbeRecording here valid path
+  exact ⟨_,_,_,_,run,(run.checkedValue (keep c.source)).recorded,
+    fun inferred => slice.names inferred.vacant⟩
+
 #eval show Lean.CoreM Unit from do
-  let names := [``domainInconclusive, ``actionChildren,
+  let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
+    ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
     ``selectedMembership, ``selectedGuard, ``predicateBudget,
     ``expressionChildren, ``soundOfChildren]
   for name in names do

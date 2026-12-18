@@ -1,5 +1,23 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 171, pair nested probe types with implicit callee absence
+
+The committed write at the Boolean exit also supplies recording
+activity and the ordinary no-shadow guarantee. `savedAtExit` and
+`membershipSavedAtVisit` retain these facts as `BodyLayout.Saved`.
+They work for any annotation source. The existing type projections
+still use only the stable slot.
+
+`membershipProbeRecording` follows #440's `ChildVisit` from the
+actual reached check. The enclosing Boolean result supplies the
+expected-type bound. The resulting `NameSlice` and saved type use
+the same child interval. The caller still supplies the index
+invariant at entry. The `nestedProbe` control recovers a call's
+recorded type inside a test in an outer literal set. If the call
+inferred Some, it also transports vacancy at the callee path through
+both membership probes. A final absence read still requires the
+enclosing name frame. The focused integration audit covers 12 reports.
+
 ## Checkpoint 170, translate plain membership operands at arbitrary depth
 
 `NeedsTranslation` restricts recursion to expressions outside the

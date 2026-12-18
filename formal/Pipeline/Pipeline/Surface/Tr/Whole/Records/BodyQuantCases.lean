@@ -1115,11 +1115,12 @@ open BodyHistory.Slots in
 /-- If both wrappers finish at the same state, every protected
 recording lifts through either kind of enclosing visit. Recover the
 typed write at its own post-state from the actual input and room. -/
-theorem writesAtExit {raw mid result Φ Γ τ}
+theorem savedAtExit {raw mid result Φ Γ τ}
     (here : ExprReached rs d b e w raw mid result z n Φ Γ c τ)
     (inner : (Check.exprInnerAt (d+1) e w).run b = .ok (raw,z))
     (quiet : ∀ {i a u}, (Check.actionCallAt i e).run a = .ok (none,u) → u = a) :
-    WritesInside c b z e := by
+    ∀ {x post}, InsideValue b z e x post →
+      ∀ source, BodyLayout.Saved ⟨c,source⟩ post x.sp := by
   intro x post child
   obtain ⟨_,_,_,run⟩ := here.continuation
   have site := here.path.anchored.site
@@ -1145,7 +1146,28 @@ theorem writesAtExit {raw mid result Φ Γ τ}
     ⟨saved.unit,saved.owner,snap.checked,saved.mono,saved.plain,saved.noShadow⟩
   have key := (congrArg Mode.within mode).trans here.path.owner
   have unit := (congrArg Mode.cur mode).trans (here.path.facts here.selected).caller
-  exact committed.survives state unit.symm (Option.some.inj (key.symm.trans saved.owner))
+  have owner := Option.some.inj (key.symm.trans saved.owner)
+  intro source
+  refine ⟨saved.active,committed.survives state unit.symm owner,?_⟩
+  intro off p _
+  change c.st.monoRes.get? (c.key,p) = none
+  rw [state,owner]
+  exact saved.noShadow off p
+
+theorem writesAtExit {raw mid result Φ Γ τ}
+    (here : ExprReached rs d b e w raw mid result z n Φ Γ c τ)
+    (inner : (Check.exprInnerAt (d+1) e w).run b = .ok (raw,z))
+    (quiet : ∀ {i a u}, (Check.actionCallAt i e).run a = .ok (none,u) → u = a) :
+    WritesInside c b z e := by
+  intro x post child
+  exact (savedAtExit here inner quiet child (Thunk.mk fun _ => none)).stable
+
+theorem booleanExpected {raw mid result} {t : Check.Ty}
+    (trace : BodyExpr.Trace d b e (some t) raw mid result z) (boolean : raw.ty = .bool) :
+    t = .bool := by
+  have ok := trace.accepts t rfl
+  rw [boolean,Check.compatible.eq_def] at ok
+  cases t <;> first | rfl | contradiction
 
 private theorem booleanExit {raw mid result}
     (trace : BodyExpr.Trace d b e w raw mid result z) (boolean : raw.ty = .bool) :
@@ -1155,10 +1177,7 @@ private theorem booleanExit {raw mid result}
   cases w with
   | none => cases meet; rfl
   | some t =>
-    have ok := trace.accepts t rfl
-    have eq : t = .bool := by
-      rw [boolean,Check.compatible.eq_def] at ok
-      cases t <;> first | rfl | contradiction
+    have eq := booleanExpected trace boolean
     subst t
     simp only [Check.expectedV,Check.expectTy,boolean,show Check.compatible .bool .bool = true by rfl,
       show Check.narrowsToNat .bool .bool = false by rfl,
@@ -1174,13 +1193,21 @@ private theorem booleanExit {raw mid result}
 /-- Membership is Boolean at every reached depth. Its expectation
 cannot move the exit beyond the intrinsic recording, including when
 the probe stops at the fixed-width check. -/
+theorem membershipSavedAtVisit {l r : SExpr} {sp : Span} {raw mid result Φ Γ τ}
+    (here : ExprReached rs (d+2) b (.mk (.binary .in_ l r) sp) w raw mid result z n Φ Γ c τ) :
+    ∀ {x post}, InsideValue b z (.mk (.binary .in_ l r) sp) x post →
+      ∀ source, BodyLayout.Saved ⟨c,source⟩ post x.sp := by
+  have boolean := (BodyExpr.memberRun here.body).1
+  intro x post child
+  exact savedAtExit here (booleanExit here.toTrace boolean)
+    (by rintro (_|i) a u miss <;> cases miss <;> rfl) child
+
+/-- Type-only consumers never inspect the annotation source. -/
 theorem membershipInsideAtVisit {l r : SExpr} {sp : Span} {raw mid result Φ Γ τ}
     (here : ExprReached rs (d+2) b (.mk (.binary .in_ l r) sp) w raw mid result z n Φ Γ c τ) :
     WritesInside c b z (.mk (.binary .in_ l r) sp) := by
-  have boolean := (BodyExpr.memberRun here.body).1
   intro x post child
-  exact writesAtExit here (booleanExit here.toTrace boolean)
-    (by rintro (_|i) a u miss <;> cases miss <;> rfl) child
+  exact (membershipSavedAtVisit here child (Thunk.mk fun _ => none)).stable
 
 private theorem completeArgument {l j : Nat} {Φ Γ τ} {p : Prop} {target : Cx}
     (input : ArgumentInput l j Φ Γ c target τ e z p)
