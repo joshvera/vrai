@@ -558,6 +558,51 @@ theorem callGap (head : (∃ sp, x = .mk (.path p) sp) ∨
     · contradiction
     exact namedGap more
 
+/-- On a local missing record the lookup itself already succeeded.
+An implicit use cannot inherit a different occurrence's resolution. -/
+private theorem lookupReady {b loc r} (gap : CallGap c s loc)
+    (hit : (lookup (source c) s b).yields r) :
+    resolutionClash c s = false ∧ b = false := by
+  unfold lookup resolve at hit
+  have present : (resolved c s).isSome = true := by
+    cases gap with
+    | invoke read | ctor read => simp [read]
+  cases clash : resolutionClash c s <;> cases b <;>
+    simp [clash,present,source,Bind.bind,next,Pure.pure,done,fault] at hit ⊢
+
+theorem fieldReady {loc} (bad : (field (source c) n x f).issue loc .missingRecord) :
+    resolutionClash c f.span = false ∧ fieldAt c x f = false := by
+  have gap := fieldGap bad
+  unfold field at bad
+  rcases bad with miss | ⟨_,hit,_⟩
+  · exact lookupGap (allowed := fun _ => False) miss |>.elim
+  exact lookupReady gap hit
+
+theorem methodReady {loc} (bad : (method (source c) n s x f args).issue loc .missingRecord) :
+    resolutionClash c f.span = false ∧ inherited c (.mk (.method x f args) s) = false := by
+  have gap := methodGap bad
+  unfold method at bad
+  rcases bad with miss | ⟨_,hit,_⟩
+  · exact lookupGap (allowed := fun _ => False) miss |>.elim
+  exact lookupReady gap hit
+
+theorem callReady {loc} (head : (∃ sp, x = .mk (.path p) sp) ∨
+    ∃ sp ts mem, x = .mk (.genericPath p ts (some mem)) sp)
+    (bad : (call (source c) n s x args).issue loc .missingRecord) :
+    resolutionClash c p.span = false ∧ inherited c (.mk (.call x args) s) = false ∧
+    CallGap c p.span loc := by
+  have gap := callGap head bad
+  rcases head with ⟨_,rfl⟩ | ⟨_,_,_,rfl⟩
+  all_goals
+    unfold call at bad
+    dsimp only [Expr.k] at bad
+    rcases bad with bad | ⟨_,rfl,bad⟩
+    · contradiction
+    unfold named at bad
+    rcases bad with miss | ⟨_,hit,_⟩
+    · exact lookupGap (allowed := fun _ => False) miss |>.elim
+    exact ⟨(lookupReady gap hit).1,(lookupReady gap hit).2,gap⟩
+
 end Requirements
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
