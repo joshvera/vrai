@@ -308,6 +308,30 @@ theorem stepsToInputs {c : BodyLimits.ScanCx} {p : _root_.Surface.Path} {f : Ide
   obtain ⟨first,actual⟩ := probe.inputs .method
   exact ⟨first rfl,actual (.head _),last⟩
 
+open _root_.Surface NamedDispatch BodyHistory in
+/-- A call under two projections in a constant can be supplied by
+another file. Resolve it there with the original caller's key. -/
+theorem suppliedReceiver {c : BodyLimits.ScanCx} {callee : _root_.Surface.Path}
+    {row : Check.ConstDef} {key : String} {outer inner : Ident}
+    {a b loc sp : Span} {args : List _root_.Surface.Arg}
+    {g : Graph} {m : String} {rs : BodyLimits.RequestRoots c.st} {n i err}
+    {hist : History g m c.st} {phase : Phases hist} {idx q}
+    (caller : At hist idx q) (owner : c.key = q.key)
+    (visit : ConstantRows.Visit c.st phase.declared key row
+      (.mk (.field (.mk (.field (.mk (.call (.mk (.path callee) sp) args) loc) inner) b) outer) a))
+    (assigned : row.value = some
+      (.mk (.field (.mk (.field (.mk (.call (.mk (.path callee) sp) args) loc) inner) b) outer) a))
+    (hc : Check.checkModel g m true = .ok c.st) (selected : BodyLimits.roots c.st = .ok rs)
+    (lookup : CompoundLookup (PathVisit.home c key row) n (.call (.mk (.path callee) sp) args) loc err)
+    (gap : Frontier err i (.job (PathVisit.home c key row) n
+      (.value (.mk (.call (.mk (.path callee) sp) args) loc))))
+    (bad : Child.run i (.job (PathVisit.home c key row) n
+      (.value (.mk (.call (.mk (.path callee) sp) args) loc))) = .error err) :
+    False := by
+  have seen := constantFrame (c := PathVisit.home c key row) visit selected assigned caller rfl owner rfl
+  exact Framed.noCall (seen.child (ChildVisit.trans ChildVisit.field ChildVisit.field))
+    hc selected lookup gap bad
+
 open _root_.Surface in
 /-- The second tuple child spends an extra unit. Child zero still has
 one unit at this budget, while child one fails at its own span. -/
@@ -493,6 +517,11 @@ theorem missingGuardConstructor {p : Input} {rs : BodyLimits.RequestRoots p.st}
     ``NamedDispatch.Framed.enabled, ``NamedDispatch.Framed.stepsTo,
     ``NamedDispatch.Framed.predicatePath, ``NamedDispatch.Framed.probes,
     ``enabledActual, ``stepsToInputs,
+    ``FieldVisit.checkAt, ``NamedDispatch.ChildVisit.field,
+    ``ConstantRows.Assignment.otherAt, ``ConstantRows.Assignment.supportAt, ``ConstantRows.Visit.apartAt,
+    ``NamedDispatch.nameStart, ``NamedDispatch.otherNames, ``NamedDispatch.declaredVacancy,
+    ``NamedDispatch.constantAbsent, ``NamedDispatch.constantFrame, ``NamedDispatch.constantPath,
+    ``NamedDispatch.Framed.fields, ``suppliedReceiver,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
