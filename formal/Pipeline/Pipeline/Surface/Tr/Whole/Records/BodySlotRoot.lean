@@ -100,6 +100,21 @@ private theorem atExpected {w v a}
       exact State.capture (k := k.expect (k.key.value s)) h
         rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
 
+/-- An operand checked by exprInnerAt alone stops before expectedV.
+Save the slot at that actual boundary, including the bitvector probe. -/
+theorem atIntrinsic {w v} (h : State k s) (live : k.live)
+    (empty : k.key.expected = none) (same : k.key.span = e.sp)
+    (room : Room e.sp (BodyLimits.Occurrence.visit d (.expr e)) 1)
+    {n} (run : (Check.exprInnerAt n e w).run s = .ok (v,t)) :
+    State (k.expect (k.key.value t)) t := by
+  cases n with
+  | zero => rw [Check.exprInnerAt] at run; contradiction
+  | succ n =>
+    have body := run
+    rw [Check.exprInnerAt] at body
+    obtain ⟨_,_,checked,_⟩ := bindRun body
+    exact atInner (insideBody (children room same) h checked).1 live empty same checked run
+
 /-- Snapshot the actual table after expectedV. The intrinsic recording
 can be Int even when the stored type at this boundary is Nat. -/
 theorem atExpression {w v} (h : State k s) (live : k.live)
@@ -114,13 +129,6 @@ theorem atExpression {w v} (h : State k s) (live : k.live)
   | succ n =>
     rw [Check.exprAt] at run
     obtain ⟨a,m,inner,expected⟩ := bindRun run
-    cases n with
-    | zero => rw [Check.exprInnerAt] at inner; contradiction
-    | succ n =>
-      have body := inner
-      rw [Check.exprInnerAt] at body
-      obtain ⟨_,_,checked,_⟩ := bindRun body
-      have pre := (insideBody (children room same) h checked).1
-      exact atExpected (k := k) (accepts expected) (atInner pre live empty same checked inner) expected
+    exact atExpected (k := k) (accepts expected) (atIntrinsic h live empty same room inner) expected
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots
