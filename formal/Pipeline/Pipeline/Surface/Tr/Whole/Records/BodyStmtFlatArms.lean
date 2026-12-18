@@ -10,7 +10,7 @@ open BodyLimits (ScanCx splitRun)
 open BodyLimits.Failure (expected)
 
 variable {q : ScanCx} {c : Cx} {Γ Δ : TyEnv} {t : Check.Ty} {τ : Ty}
-  {n : Nat} {arms : List _root_.Surface.Arm} {retry : BodyLayout.ArmPlan}
+  {scanDepth n : Nat} {arms : List _root_.Surface.Arm} {retry : BodyLayout.ArmPlan}
   {ks all : List Check.Ctor} {pts : List Ty}
 
 private theorem install {ts : List Ty} {binds : List (Nat × String)} {role : String}
@@ -70,23 +70,23 @@ theorem FlatAt.source (atCtor : FlatAt Γ c τ n arms all Δ ks) :
 
 /-- These are the recursive translations of the selected bodies, in
 the environment produced by the actual payload projection. -/
-def FlatBodies (q : ScanCx) (Γ : TyEnv) (c : Cx) (τ : Ty) (n : Nat)
+def FlatBodies (scanDepth : Nat) (q : ScanCx) (Γ : TyEnv) (c : Cx) (τ : Ty) (n : Nat)
     (arms : List _root_.Surface.Arm) (all : List Check.Ctor) : Prop :=
   ∀ {Δ} {k : Check.Ctor} {rest ts binds e}, FlatAt Γ c τ n arms all Δ (k::rest) →
     k.fields.mapM (c.lay ·.ty) = .ok ts →
     ctorArm k.name (k.fields.map c.patternField) n arms = .ok (binds,e) →
-    expected 999 q n e = .ok () →
+    expected scanDepth q n e = .ok () →
     let x := if binds.isEmpty then generated "ignore" else generated "p"
     let pair := fieldLets (Φ := .empty) c ts x binds
     ∃ b, trAt n .empty (letEnv pair.1 (Δ.extend x (Front.tupTy ts))) pair.2 τ e = .ok b
 
 private theorem nextProbe {k : Check.Ctor}
     (same : q.toCx = scanCx { c with met := none })
-    (ok : (flat q n arms retry (k::ks)).run 999 q false t = .ok ()) :
+    (ok : (flat q n arms retry (k::ks)).run scanDepth q false t = .ok ()) :
     let pick := ctorArm k.name (k.fields.map c.patternField) n arms
-    (∃ binds e, pick = .ok (binds,e) ∧ expected 999 q n e = .ok () ∧
-      (flat q n arms retry ks).run 999 q false t = .ok ()) ∨
-    (retry.run 999 q false t = .ok () ∧ ∃ msg, msg ≠ exhausted ∧ pick = .error msg) := by
+    (∃ binds e, pick = .ok (binds,e) ∧ expected scanDepth q n e = .ok () ∧
+      (flat q n arms retry ks).run scanDepth q false t = .ok ()) ∨
+    (retry.run scanDepth q false t = .ok () ∧ ∃ msg, msg ≠ exhausted ∧ pick = .error msg) := by
   have agree := Probe.arm (q := q) (n := n) (arms := arms) (k := k)
   have fields : q.toCx.patternField = c.patternField := by rw [same]; rfl
   rw [fields] at agree
@@ -102,7 +102,7 @@ private theorem nextProbe {k : Check.Ctor}
     case retry => exact .inr ⟨ok,agree⟩
     case selected =>
       obtain ⟨bs,pick⟩ := agree
-      change (BodyLayout.ArmPlan.arm _ _ _).run 999 q false t = .ok () at ok
+      change (BodyLayout.ArmPlan.arm _ _ _).run scanDepth q false t = .ok () at ok
       rw [BodyLayout.ArmPlan.run] at ok
       obtain ⟨_,visit,rest⟩ := splitRun ok
       exact .inl ⟨bs,e,pick,visit,rest⟩
@@ -112,13 +112,13 @@ propagates through the translated prefix without inspecting the suffix. -/
 theorem flatChain
     (same : q.toCx = scanCx { c with met := none })
     (known : flatNames c t arms = true)
-    (ok : (flat q n arms retry ks).run 999 q false t = .ok ())
+    (ok : (flat q n arms retry ks).run scanDepth q false t = .ok ())
     (table : BodyExpr.Payloads c (Guard.rows ks) pts)
     (nonempty : ks ≠ []) (atCtor : FlatAt Γ c τ n arms all Δ ks)
-    (bodies : FlatBodies q Γ c τ n arms all)
+    (bodies : FlatBodies scanDepth q Γ c τ n arms all)
     (term : Tm .empty Δ (Matching.sum ((Guard.rows ks).zip pts))) :
     Matching.Covered .empty c τ n arms Δ ((Guard.rows ks).zip pts) ∨
-      (retry.run 999 q false t = .ok () ∧ ∃ msg, msg ≠ exhausted ∧
+      (retry.run scanDepth q false t = .ok () ∧ ∃ msg, msg ≠ exhausted ∧
         trArms (n+1) .empty Δ c t τ (generated "m") (generated "p") arms
           ((Guard.rows ks).zip pts) term = .error msg) := by
   induction ks generalizing Δ pts with

@@ -53,6 +53,8 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordConversion
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordInduction
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordShortSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScanCases
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordArmSlot
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordInline
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordWant
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
@@ -2005,13 +2007,13 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     {d b e i pos s w raw mid result after fuel Γ c τ depth n dst}
     (here : Visit rs (d+1) b (.mk (.component e i pos) s)
       w raw mid result after fuel Γ c τ)
-    (roots : BodyLimits.roots st = .ok rs) (laws : ScanCases rs Φ)
+    (roots : BodyLimits.roots st = .ok rs)
     (fits : n+1 ≤ fuel) (hit : c.wantAtRec c.unit s = some dst)
     (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1)
       (.value (.mk (.component e i pos) s)))
-    (go : SmallerValues rs Φ Γ c d) :
+    (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d) :
     ∃ a, trAt (n+2) Φ Γ c τ (.mk (.component e i pos) s) = .ok a := by
-  have inner := laws.component roots here fits scan hit go
+  have inner := Visit.componentProjection roots here fits scan hit go
   exact (here.converted (Φ := Φ) roots trivial hit inner).2
 
 -- A converted stored field spends three units before the receiver.
@@ -2052,7 +2054,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
       ∃ term, trAt (n-2+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ e = .ok term) :
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.field e f) s) τ :=
   here.converted roots trivial hit
-    ((here.markedField roots scan hit child).resolve_left stored)
+    ((here.markedField roots scan hit (fun _ _ => child)).resolve_left stored)
 
 -- Changing the parent marker cannot expose a conversion for a
 -- nominal receiver, even if the receiver is a computed value.
@@ -2094,7 +2096,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.field (.mk (.path p) x) f) s) τ := by
   apply here.converted roots trivial hit
   refine (here.markedField (Φ := Φ) roots scan hit ?_).resolve_left stored
-  intro v σ id base ty
+  intro _ _ v σ id base ty
   exact (here.directBase (Φ := Φ) roots base
     (.path seen (here.receiverPlain roots base ty))).2
 
@@ -2125,7 +2127,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
       v.ty = .tuple cs → cs[j]? = some raw.ty →
       ∃ term, trAt (n-2+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ e = .ok term) :
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.component e j pos) s) τ :=
-  here.converted roots trivial hit (here.markedComponent roots scan hit child)
+  here.converted roots trivial hit (here.markedComponent roots scan hit (fun _ => child))
 
 -- A converted projection of a local tuple needs no supplied term
 -- or path resolution, including when the local has a destination.
@@ -2141,7 +2143,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.component (.mk (.path p) x) j pos) s) τ := by
   apply here.converted roots trivial hit
   refine here.markedComponent roots scan hit ?_
-  intro v σ cs base ty item
+  intro _ v σ cs base ty item
   exact (here.tupleLocal (Φ := Φ) roots base ty item seen).2
 
 -- A second destination at the operand uses the operand's layout,
@@ -2195,12 +2197,13 @@ open TypedTLA in
 example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     {d b x f s w raw mid result after fuel Γ c τ depth n dst}
     (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
-    (roots : BodyLimits.roots st = .ok rs) (laws : ScanCases rs Φ)
+    (roots : BodyLimits.roots st = .ok rs)
     (fits : n+1 ≤ fuel) (hit : c.wantAtRec c.unit s = some dst)
     (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1) (.value (.mk (.field x f) s)))
-    (stored : ¬ DerivedRun d b x f raw mid) (go : SmallerValues rs Φ Γ c d) :
+    (stored : ¬ DerivedRun d b x f raw mid)
+    (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d) :
     ∃ a, trAt (n+2) Φ Γ c τ (.mk (.field x f) s) = .ok a := by
-  have inner := (laws.field roots here fits scan hit go).resolve_left stored
+  have inner := (Visit.storedProjection roots here fits scan hit go).resolve_left stored
   exact (here.converted (Φ := Φ) roots trivial hit inner).2
 
 -- A self receiver need not have a source local. Neither the
@@ -2217,7 +2220,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.component (.mk .selfValue x) j pos) s) τ := by
   apply here.converted roots trivial hit
   refine here.markedComponent roots scan hit ?_
-  intro v σ cs base ty item
+  intro _ v σ cs base ty item
   exact (here.tupleSelf (Φ := Φ) roots base ty item).2
 
 -- Either kind of direct operand completes the component without
@@ -2232,7 +2235,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.component x j pos) s) τ := by
   apply here.converted roots trivial hit
   refine here.markedComponent roots scan hit ?_
-  intro v σ cs base ty item
+  intro _ v σ cs base ty item
   exact (here.directTuple (Φ := Φ) roots base ty item direct).2
 
 -- The key that translation reconstructs has the signature of the
@@ -2317,7 +2320,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
 open TypedTLA in
 example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     {d b x f s w raw mid result after Γ c τ depth n id key σ}
-    (laws : ScanCases rs Φ) (roots : BodyLimits.roots st = .ok rs)
+    (branches : ScanBranches rs Φ) (bodies : GetterBodies rs Φ) (roots : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after (n+2) Γ c τ)
     (scan : BodyLimits.Scanned (depth+1) (ValueScan.scanCx c) (n+2)
       (.value (.mk (.field x f) s)))
@@ -2327,7 +2330,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     DerivedCall Φ Γ c (n+1) id x f key σ τ := by
   refine site.finish (mark := c.met) roots here ?_
   intro free ps sig
-  exact laws.pending here (by omega) scan plain (by omega) site free sig go
+  exact (branches.withGetters roots bodies).pending here (by omega) scan plain (by omega) site free sig go
 
 -- A destination spends one unit before getter dispatch. Both jobs
 -- must still have room at the common remaining budget.
@@ -2378,13 +2381,13 @@ open TypedTLA in
 example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     {d b x f s w raw mid result after fuel Γ c τ depth n dst}
     (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
-    (roots : BodyLimits.roots st = .ok rs) (laws : ScanCases rs Φ)
+    (roots : BodyLimits.roots st = .ok rs) (branches : ScanBranches rs Φ) (bodies : GetterBodies rs Φ)
     (fits : n+1 ≤ fuel) (hit : c.wantAtRec c.unit s = some dst)
     (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1) (.value (.mk (.field x f) s)))
     (run : DerivedRun d b x f raw mid)
     (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d) :
     ∃ a, trAt (n+2) Φ Γ c τ (.mk (.field x f) s) = .ok a := by
-  have inner := laws.markedGetter roots here fits scan hit go run
+  have inner := (branches.withGetters roots bodies).markedGetter roots here fits scan hit go run
   exact (here.converted (Φ := Φ) roots trivial hit inner).2
 
 -- At a selected state method, enter supplies a nominal self before
@@ -2458,6 +2461,910 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d) :
     ∃ a, tr k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.field x g) t) = .ok ⟨σ,a⟩ :=
   (site.markedReceiverReady here hit (by omega) go).1
+
+-- A marked component of a stored tuple field spends three units
+-- on the component and two on the plain field under that marker.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b x w Γ c n outer j pos} {f : Ident} {s t : Span}
+    (roots : BodyLimits.roots st = .ok rs)
+    (path : ValuePath rs Γ c (d+6) b (.mk (.component (.mk (.field x f) t) j pos) s) w (n+5))
+    (a : c.wantAtRec c.unit s = some outer) (b' : c.wantAtRec c.unit t = none)
+    (stored : c.resAtRec c.unit f.span = none)
+    (regular : BodyLimits.Failure.immediate c x = false)
+    (free : BodyLimits.Failure.boundKey c x = none) :
+    LocalScan c n x := by
+  have child : ValuePath rs Γ {c with met := some (c.unit,s.lo,s.hi)}
+      (d+3) b (.mk (.field x f) t) none (n+2) :=
+    .markedComponent path a
+  have sub := ValuePath.field (i := d) (n := n) child b' stored
+  exact sub.scanned (c := {c with met := some (c.unit,s.lo,s.hi)}) roots regular free
+
+-- At a stored projection the receiver can retain two units of
+-- path slack. Its translation uses exactly the smaller scan budget.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x f s w raw mid result after Γ c τ depth k y σ dst}
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after (k+5) Γ c τ)
+    (hit : c.wantAtRec c.unit s = some dst) (stored : c.resAtRec c.unit f.span = none)
+    (base : ProjectionBase c d b x y mid depth k σ)
+    (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d) :
+    ∃ term, trAt (k+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ x = .ok term :=
+  (base.fromPath (mark := some (c.unit,s.lo,s.hi)) here
+    (.markedField (n := k+2) here.path hit stored) (by omega) go).2
+
+-- The second tuple element pays for the previous element as well
+-- as the tuple, list dispatch and recorded conversion.
+example {d n c s x y dst}
+    (scan : BodyLimits.Scanned (d+1) (ValueScan.scanCx c) (n+4)
+      (.value (.mk (.tuple [x,y]) s)))
+    (hit : c.wantAtRec c.unit s = some dst) :
+    BodyLimits.Scanned d (ValueScan.scanCx c) n (.value y) := by
+  obtain ⟨k,paid,child⟩ := (tupleRemaining scan).2 (e := y) (i := 1)
+    (List.mk_mem_zipIdx_iff_getElem?.mpr rfl)
+  simp [BodyLimits.Failure.charge,hit] at paid
+  rwa [show n = k by omega]
+
+-- The second element inherits the tuple marker, the second
+-- expectation and the state returned by checking the first.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {Γ c d b a x y s n u t v dst}
+    (path : ValuePath rs Γ c (d+3) b (.mk (.tuple [x,y]) s) (some (.tuple [u,t])) (n+4))
+    (hit : c.wantAtRec c.unit s = some dst)
+    (first : (Check.exprAt d x (some u)).run b = .ok (v,a)) :
+    ValuePath rs Γ {c with met := some (c.unit,s.lo,s.hi)} d a y (some t) n := by
+  refine .element (pre := [(x,some u)]) (rest := []) (vs := [v]) (fee := 1)
+    path (.marked hit) rfl ?_
+  simp only [List.mapM_cons,List.mapM_nil,StateT.run_bind,first,BodyHistory.okBind,
+    StateT.run_pure,pure_bind]
+  rfl
+
+-- The third element uses the remaining budget after conversion
+-- even though the caller has already installed the new marker.
+example {d n c s x y z dst}
+    (scan : BodyLimits.Scanned (d+1) (ValueScan.scanCx c) (n+5)
+      (.value (.mk (.tuple [x,y,z]) s)))
+    (hit : c.wantAtRec c.unit s = some dst) :
+    BodyLimits.Scanned d (ValueScan.scanCx {c with met := some (c.unit,s.lo,s.hi)})
+      n (.value z) := by
+  obtain ⟨k,cost,child⟩ := ((ValueEntry.marked hit).tupleBudget (n := n+4) scan).2
+    (e := z) (i := 2) (List.mk_mem_zipIdx_iff_getElem?.mpr rfl)
+  have eq : k = n := by omega
+  exact eq ▸ child
+
+-- Spend one conversion step at the tuple and keep both units of
+-- slack for the children of an annotated pair.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x y s w raw mid result after Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.tuple [x,y]) s) w raw mid result after (n+3) Γ c τ)
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1) (.value (.mk (.tuple [x,y]) s)))
+    (hit : c.wantAtRec c.unit s = some dst)
+    (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d) :
+    ∃ term, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.tuple [x,y]) s) = .ok ⟨τ,term⟩ := by
+  refine (ValueEntry.marked hit).tupleTerm (fuel := n+2) here (by omega) scan tuplePrefixScope ?_
+  intro i a e t p m v z σ k f _ eq _ fits sub test
+  exact (go (by omega) sub fits test).1
+
+-- Only the marked caller is available for the nested pair. The outer
+-- lookup must spend one unit before the inner tuple can be visited.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x y z t s w raw mid result after fuel Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.tuple [x,.mk (.tuple [y,z]) t]) s)
+      w raw mid result after (fuel+1) Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (fits : n ≤ fuel)
+    (hit : c.wantAtRec c.unit s = some dst)
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1)
+      (.value (.mk (.tuple [x,.mk (.tuple [y,z]) t]) s)))
+    (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.tuple [x,.mk (.tuple [y,z]) t]) s) τ := by
+  apply here.converted selected trivial hit
+  refine (ValueEntry.marked hit).tupleTerm here fits scan tuplePrefixScope ?_
+  intro i a e t p m v z σ k f _ eq _ room sub child
+  exact (go (by omega) sub room child).1
+
+-- Conversion spends one unit before the Boolean wildcard test.
+-- The scrutinee keeps five units and the arm gets four.
+example (s p : Span) (c : Cx) (e body : SExpr) (depth : Nat) {dst}
+    (hit : c.wantAtRec c.unit s = some dst) (read : c.checkTy e.sp = .ok .bool)
+    (scan : BodyLimits.Scanned (depth+1) (ValueScan.scanCx c) 7
+      (.value (.mk (.match_ e [.mk (.mk .wild p) body p]) s))) :
+    ∃ sc : BodyLimits.ScanCx, sc.toCx = ValueScan.scanCx c ∧
+      BodyLimits.Failure.visit depth sc 5 (.value e) = .ok () ∧
+      BodyLimits.Failure.expected depth sc 4 body = .ok () := by
+  obtain ⟨sc,same,test,arms⟩ := (ValueEntry.marked hit).matchScan (k := 4) scan read
+  have edge : BodyLayout.ArmPlan.Reaches
+      (BodyLayout.ArmPlan.plan sc e.sp false .bool 5 [.mk (.mk .wild p) body p])
+      4 body := .test .here
+  exact ⟨sc,same,test,edge.passes arms⟩
+
+-- Conversion and dispatch leave the marked scrutinee exactly k+1
+-- scan units. The induction receives the actual child output state.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x xs s w raw mid result after Γ c τ depth k dst} {v : Check.V} {u : Check.St}
+    (here : Visit rs (d+1) b (.mk (.match_ x xs) s) w raw mid result after (k+5) Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (scan : BodyLimits.Scanned (depth+1) (ValueScan.scanCx c) (k+3) (.value (.mk (.match_ x xs) s)))
+    (hit : c.wantAtRec c.unit s = some dst)
+    (expr : (Check.exprAt d x none).run b = .ok (v,u))
+    (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d) :
+    ∃ σ term, Front.lay st Front.layDepth v.ty = some σ ∧
+      tr (k+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x = .ok ⟨σ,term⟩ := by
+  obtain ⟨j,m,h,eq,child⟩ := (ValueEntry.marked hit).matchStart (k := k+2) scan
+  cases h
+  have size : m = k := by omega
+  subst m
+  obtain ⟨_,i,p,a,σ,dep,sub⟩ := here.scrutinee roots (.marked hit) (by omega) expr child
+  obtain ⟨term,ok⟩ := (go (by omega) sub (by omega) child).1
+  exact ⟨σ,term,sub.layout,ok⟩
+
+-- A Boolean scrutinee forces ordered dispatch under the outer
+-- match marker. There is no constructor assumption.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x xs s w raw mid result after Γ c τ fuel k dst} {a : Tm Φ Γ .bool}
+    (here : Visit rs (d+1) b (.mk (.match_ x xs) s) w raw mid result after fuel Γ c τ)
+    (recorded : ∀ {v u}, (Check.exprAt d x none).run b = .ok (v,u) → v.ty = .bool)
+    (hit : c.wantAtRec c.unit s = some dst)
+    (target : c.tyAt s = .ok τ) (read : c.checkTy x.sp = .ok .bool)
+    (child : tr k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x = .ok ⟨.bool,a⟩)
+    (queue : OrderedInput Φ st d b x xs w .bool τ .bool {c with met := some (c.unit,s.lo,s.hi)} k Γ) :
+    ∃ v, tr (k+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.match_ x xs) s) = .ok ⟨τ,v⟩ :=
+  sequentialValue here recorded (.marked hit) rfl target read child rfl queue
+
+-- An Option match that requires ordered binding has no flat payload
+-- obligation. Retry keeps the marker and the full scrutinee budget.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x xs s w raw mid result after Γ c τ fuel k dst σ depth} {a : Tm Φ Γ σ}
+    (here : Visit rs (d+1) b (.mk (.match_ x xs) s) w raw mid result after fuel Γ c τ)
+    (scan : BodyLimits.Scanned (depth+1) (ValueScan.scanCx c) (k+3) (.value (.mk (.match_ x xs) s)))
+    (recorded : ∀ {v u}, (Check.exprAt d x none).run b = .ok (v,u) → v.ty = .option .bool)
+    (hit : c.wantAtRec c.unit s = some dst)
+    (target : c.tyAt s = .ok τ) (read : c.checkTy x.sp = .ok (.option .bool))
+    (layout : Front.lay c.st Front.layDepth (.option .bool) = some σ)
+    (child : tr (k+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x = .ok ⟨σ,a⟩)
+    (ordered : flatNames {c with met := some (c.unit,s.lo,s.hi)} (.option .bool) xs = false)
+    (queue : ∀ sc : BodyLimits.ScanCx, sc.toCx = ValueScan.scanCx c →
+      (BodyLayout.ArmPlan.ordered sc x.sp (.option .bool) (k+1) xs).run depth sc false (.option .bool) =
+        .ok () → OrderedInput Φ st d b x xs w (.option .bool) τ σ
+          {c with met := some (c.unit,s.lo,s.hi)} (k+1) Γ) :
+    ∃ v, tr (k+2) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.match_ x xs) s) = .ok ⟨τ,v⟩ := by
+  refine scannedValueDispatch (k := k) (fee := 1) (σ := σ)
+    (ctors := [("None",[]),("Some",[⟨"0",.bool⟩])])
+    here scan recorded (.marked hit) rfl target read layout rfl (fun _ _ _ => ⟨a,child⟩) ?_ queue
+  intro sc same pts types known
+  rw [ordered] at known
+  contradiction
+
+-- The second alternative still belongs to the original source row.
+example {Φ : TypedTLA.FnTyEnv} {σ : TypedTLA.Ty} {input : Open Φ σ}
+    {c : Cx} {t : Check.Ty} {p q : _root_.Surface.Pattern} {k : Nat} {r : PRes Φ}
+    (body : SExpr) (s pos : Span)
+    (one : ∀ ps a, p ≠ _root_.Surface.Pattern.mk (.or ps) a)
+    (hit : matchPat .testing (k+1) c p t σ input = .ok r) (test : r.isTrue = false) :
+    BodyStmt.MatchRhs.Sibling.Route q k (k+3) (.mk (.or [p,q]) s) := by
+  have first := QueueAt.expand (QueueAt.start (c := c) (t := t) (input := input)
+    (n := k+3) (xs := [.mk (.mk (.or [p,q]) s) body pos]))
+  have second := QueueAt.next first one hit test
+  obtain ⟨orig,mem,route⟩ := second.route (.head _) .here
+  simp only [List.mem_singleton,_root_.Surface.Arm.mk.injEq] at mem
+  exact mem.1 ▸ route
+
+-- Check the rejected singleton and the exhaustive queue with the same first arm.
+#eval show IO Unit from do
+  let start : Check.St := {units := #[default], model := default, record := true}
+  let first : _root_.Surface.Arm := .mk (.mk (.bool true) ⟨13,17⟩) (.mk (.bool false) ⟨21,26⟩) ⟨13,26⟩
+  let last : _root_.Surface.Arm := .mk (.mk (.bool false) ⟨28,33⟩) (.mk (.bool true) ⟨37,41⟩) ⟨28,41⟩
+  let test := fun arms => _root_.Surface.Expr.mk (.match_ (.mk (.bool true) ⟨6,10⟩) arms) ⟨0,43⟩
+  let .error diag := (Check.exprAt 32 (test [first]) none).run start
+    | throw <| IO.userError "checker accepted a Boolean match missing false"
+  unless diag.msg.contains "doesn't cover `false`" do throw <| IO.userError diag.msg
+  let .ok (v,st) := (Check.exprAt 32 (test [first,last]) none).run start
+    | throw <| IO.userError "checker rejected both Boolean heads"
+  let .bool := v.ty | throw <| IO.userError "expected Boolean match result"
+  let marked : Cx := {st, unit := 0, fn := "run", met := some (0,0,43)}
+  let .ok .bool := marked.checkTy ⟨6,10⟩ | throw <| IO.userError "missing Boolean scrutinee"
+  let .ok _ := tr 32 .empty (fun _ => none) marked (test [first,last])
+    | throw <| IO.userError "translator rejected marked Boolean match"
+
+-- The scan at a marked Boolean head reads the caller's checker tables.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e body pos fallback other s w raw mid result after fuel Γ τ k} {c : Cx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e
+      [.mk (.mk (.bool true) pos) body pos, .mk (.mk (.bool false) other) fallback other]) s)
+      w raw mid result after fuel Γ c τ)
+    (fits : k+3 ≤ fuel)
+    (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = .bool) :
+    let marked := {c with met := some (c.unit,s.lo,s.hi)}
+    Matched (Γ.extend (marked.temp "ms") .bool) marked.deeper (k+1) (.mk (.bool true) pos)
+      .bool (fun _ => varAt (Φ := Φ) (marked.temp "ms") .bool) := by
+  obtain ⟨valid,expected⟩ := here.path.index selected
+  exact queuePlan (mark := some (c.unit,s.lo,s.hi)) selected here rfl fits valid expected
+    (here.tables selected) recorded rfl .start (by rw [BodyLimits.pattern]; rfl)
+
+-- The entry accounts for the scan budget without forcing a destination.
+-- Neither the Boolean scrutinee nor the wildcard needs a constructor table.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x p y q pos s w raw mid result after fuel Γ τ depth n mark fee} {c : Cx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+3+1) b
+      (.mk (.match_ (.mk (.bool x) p) [.mk (.mk .wild pos) (.mk (.bool y) q) pos]) s)
+      w raw mid result after fuel Γ c τ)
+    (fits : n+fee ≤ fuel) (entry : ValueEntry c s mark fee)
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+fee)
+      (.value (.mk (.match_ (.mk (.bool x) p) [.mk (.mk .wild pos) (.mk (.bool y) q) pos]) s))) :
+    BodyExpr.Ready (n+fee) Φ Γ c
+      (.mk (.match_ (.mk (.bool x) p) [.mk (.mk .wild pos) (.mk (.bool y) q) pos]) s) τ := by
+  apply here.booleanMatch selected entry fits scan
+  intro i pat body sp source
+  have mem := List.mem_of_getElem? source
+  rw [List.mem_singleton] at mem
+  cases mem
+  exact ⟨_,_,rfl⟩
+
+-- The body is checked in the original arm scope, even when the
+-- translated lets come from a later alternative under a marker.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e p q body pos s w raw mid result after fuel Γ τ k v u σ}
+    {caller c : Cx} {r first : PRes Φ}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e [.mk (.mk (.or [p,q]) pos) body pos]) s)
+      w raw mid result after fuel Γ caller τ)
+    (context : c = {caller with met := some (caller.unit,s.lo,s.hi)})
+    (fits : k+4 ≤ fuel)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (layout : Front.lay c.st Front.layDepth v.ty = some σ)
+    (one : ∀ ps a, p ≠ _root_.Surface.Pattern.mk (.or ps) a)
+    (head : matchPat .testing (k+1) c.deeper p v.ty σ
+      (fun _ => varAt (c.temp "ms") σ) = .ok first)
+    (test : first.isTrue = false)
+    (scan : BodyLimits.pattern c false k v.ty q = .ok ())
+    (hit : matchPat .testing k c.deeper q v.ty σ (fun _ => varAt (c.temp "ms") σ) = .ok r) :
+    ∃ m hint, ArmTrace st d m body hint τ ∧
+      BodyStmt.Frame m (BodyStmt.letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx ∧
+      ReflectsLocals m r.cx := by
+  have expanded := QueueAt.expand (QueueAt.start (c := c.deeper) (t := v.ty)
+    (input := fun _ => varAt (Φ := Φ) (c.temp "ms") σ)
+    (n := k+3) (xs := [.mk (.mk (.or [p,q]) pos) body pos]))
+  have later := QueueAt.next expanded one head test
+  obtain ⟨_,_,m,hint,_,_,row,frame,back⟩ :=
+    later.orderedRow selected here context (by omega) expr layout scan hit
+  exact ⟨m,hint,here.armTrace row,frame,back⟩
+
+-- The same marked child hypothesis suffices before a conditional
+-- first test and a wildcard fallback with different source bodies.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e left right pos s w raw mid result after fuel Γ τ depth n dst} {c : Cx}
+    (laws : ScanCases rs Φ) (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e
+      [.mk (.mk (.bool true) pos) left pos,.mk (.mk .wild pos) right pos]) s)
+      w raw mid result after fuel Γ c τ)
+    (fits : n+1 ≤ fuel) (hit : c.wantAtRec c.unit s = some dst)
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1) (.value (.mk (.match_ e
+      [.mk (.mk (.bool true) pos) left pos,.mk (.mk .wild pos) right pos]) s)))
+    (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.match_ e
+      [.mk (.mk (.bool true) pos) left pos,.mk (.mk .wild pos) right pos]) s) τ :=
+  here.converted selected trivial hit (laws.matchTerm selected here (.marked hit) rfl fits scan go)
+
+-- The flat probe chooses one payload field. Its local scope is the
+-- installed fieldLets context, including the source name.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e xs s w raw mid result after fuel Γ τ k v u cs pts env ctor p rest body name}
+    {c : Cx} (ts : List Ty) (pv : Var)
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (fits : k+2 ≤ fuel)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (table : c.ctorInfo v.ty = .ok cs) (flat : flatNames c v.ty xs = true)
+    (path : ValueChain c k xs Γ (cs.zip pts) env ((ctor,p)::rest))
+    (hit : ctorArm ctor.1 (ctor.2.map c.patternField) k xs = .ok ([(0,name)],body)) :
+    ∃ m hint y z, (Check.exprAt d body hint).run m = .ok (y,z) ∧
+      ReflectsLocals m (fieldLets (Φ := Φ) c ts pv [(0,name)]).2 := by
+  obtain ⟨_,_,_,m,hint,_,_,_,row,_,_,back⟩ :=
+    path.payloadRow (mark := c.met) selected here rfl fits expr table flat hit
+  obtain ⟨y,z,run,_⟩ := row.body
+  exact ⟨m,hint,y,z,run,back⟩
+
+-- A skipped constructor installs the sum suffix before either payload role.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e w fuel Γ k xs next rest binds body} {ctor : Families.Matching.Constructor} (p : Ty) {c : Cx} (ty : Ty)
+    (source : ValuePath rs Γ c d b e w fuel)
+    (selected : BodyLimits.roots st = .ok rs)
+    (pick : ctorArm ctor.1 (ctor.2.map c.patternField) k xs = .ok (binds,body)) :
+    let env := Γ.extend (generated "m") (Families.Matching.sum (next::rest))
+    BodyStmt.Preserves c Γ (env.extend (generated "p") ty) ∧
+      BodyStmt.Preserves c Γ (env.extend (generated "ignore") ty) := by
+  have skipped := ValueChain.next (ValueChain.start (Γ := Γ) (c := c) (xs := xs)
+    (cs := (ctor,p)::next::rest)) pick
+  exact ⟨skipped.keep (mark := c.met) source selected rfl (.inr rfl) ty,
+    skipped.keep (mark := c.met) source selected rfl (.inl rfl) ty⟩
+
+-- A named pattern can visit the second field first.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e xs s w raw mid result after fuel Γ τ k v u cs pts env ctor p rest body ts}
+    {c : Cx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (fits : k+2 ≤ fuel)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (table : c.ctorInfo v.ty = .ok cs) (flat : flatNames c v.ty xs = true)
+    (path : ValueChain c k xs Γ (cs.zip pts) env ((ctor,p)::rest))
+    (hit : ctorArm ctor.1 (ctor.2.map c.patternField) k xs = .ok ([(1,"y"),(0,"x")],body))
+    (fields : ctor.2.mapM (c.lay ·.ty) = .ok ts) (slot : p = Front.payloadTy ts) :
+    let pair := fieldLets (Φ := Φ) c ts (generated "p") [(1,"y"),(0,"x")]
+    ∃ m hint y z, (Check.exprAt d body hint).run m = .ok (y,z) ∧
+      BodyStmt.Frame m (BodyStmt.letEnv pair.1 (env.extend (generated "p") p)) pair.2 ∧
+      ReflectsLocals m pair.2 ∧ BodyHistory.Pass.During z c.st ∧
+      ((z.inMono || z.synthetic) = false → ∀ site, c.st.monoRes.get? (c.key,site) = none) := by
+  obtain ⟨_,_,m,hint,row,_,frame,back,_⟩ := path.payloadFrame (Φ := Φ)
+    (mark := c.met) selected here rfl fits expr table flat hit fields slot
+  obtain ⟨y,z,run,_⟩ := row.body
+  exact ⟨m,hint,y,z,run,frame,back,here.armDuring selected expr row run,
+    here.armFree selected expr row run⟩
+
+-- One conversion and two dispatch steps leave exactly k for
+-- payload bodies. The checked path can have additional slack.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e xs s w raw mid result after fuel Γ τ k depth dst} {c : Cx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (fits : k+3 ≤ fuel) (hit : c.wantAtRec c.unit s = some dst)
+    (scan : BodyLimits.Scanned (depth+1) (ValueScan.scanCx c) (k+3)
+      (.value (.mk (.match_ e xs) s)))
+    (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d)
+    (flat : PayloadBodies Φ Γ {c with met := some (c.unit,s.lo,s.hi)}
+      st b d e xs w raw τ depth k)
+    (retry : OrderedValueChildren Φ Γ {c with met := some (c.unit,s.lo,s.hi)}
+      st b d e xs w τ (depth+1) (k+2)) :
+    BodyExpr.Ready (k+3) Φ Γ c (.mk (.match_ e xs) s) τ := by
+  apply here.converted selected trivial hit
+  refine scannedValueMatch selected here (.marked hit) rfl fits scan ?_
+    (here.payloadChildren selected rfl (by omega) flat) retry
+  intro _ i a z v u σ eq sub test
+  exact (go (by omega) sub (by omega) test).1
+
+-- A nested computed update can translate a match two levels down.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e w fuel Γ} {c : Cx}
+    (source : ValuePath rs Γ c d b e w fuel)
+    (selected : BodyLimits.roots st = .ok rs) :
+    c.deeper.deeper.temp "ms" ∉ c.live ∧ BodyExpr.MatchScope c.deeper.deeper := by
+  have space := source.matchSpace selected
+  exact ⟨space.unused _,space.deeper.deeper.scope⟩
+
+-- A payload local leaves the receiver readable with either destination lookup.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e xs s w raw mid result after fuel Γ k v u cs pts env ctor p rest ts q depth τ}
+    {c : Cx} {a : BodyLimits.ScanCx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (fits : k+2 ≤ fuel)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (table : c.ctorInfo v.ty = .ok cs) (flat : flatNames c v.ty xs = true)
+    (path : ValueChain c k xs Γ (cs.zip pts) env ((ctor,p)::rest))
+    (hit : ctorArm ctor.1 (ctor.2.map c.patternField) k xs =
+      .ok ([(0,"x")],.mk .selfValue q))
+    (fields : ctor.2.mapM (c.lay ·.ty) = .ok ts) (slot : p = Front.payloadTy ts)
+    (passed : BodyLimits.Failure.expected depth a k (.mk .selfValue q) = .ok ())
+    (same : a.toCx = ValueScan.scanCx c) :
+    let pair := fieldLets (Φ := Φ) c ts (generated "p") [(0,"x")]
+    ArmAt Φ τ (BodyStmt.letEnv pair.1 (env.extend (generated "p") p))
+      pair.2 k (.mk .selfValue q) := by
+  obtain ⟨_,_,_,_,row,_,frame,_,_⟩ := path.payloadFrame (Φ := Φ)
+    (mark := c.met) selected here rfl fits expr table flat hit fields slot
+  refine here.closeArm (mark := c.met) selected rfl expr row frame rfl same passed ?_
+    (by intro _ _ eq; cases eq)
+  exact fun _ skip => False.elim (skip q rfl)
+
+-- A plain receiver supplies its result without the remaining-arm callback.
+open TypedTLA in
+example {st b : Check.St} {d s w τ Γ c a depth n} {Φ : FnTyEnv}
+    (trace : ArmTrace st d b (.mk .selfValue s) w τ)
+    (frame : BodyStmt.Frame b Γ c) (state : c.st = st)
+    (passed : BodyLimits.Failure.expected depth a n (.mk .selfValue s) = .ok ())
+    (plain : c.wantAtRec c.unit s = none) :
+    PendingArm Φ τ Γ c n (.mk .selfValue s) :=
+  trace.pending frame state passed fun other => False.elim (other s rfl plain)
+
+-- The path and expression spans may differ after a pattern bind.
+example {a : BodyLimits.ScanCx} {c : Cx} {d k : Nat} {x : Ident}
+    (same : a.toCx = ValueScan.scanCx c)
+    (passed : BodyLimits.Failure.expected d a (k+3)
+      (.mk (.path ⟨[x],⟨10,11⟩⟩) ⟨9,12⟩) = .ok ()) :
+    BodyLimits.Scanned d (ValueScan.scanCx c) (k+2)
+      (.value (.mk (.path ⟨[x],⟨10,11⟩⟩) ⟨9,12⟩)) := by
+  obtain ⟨i,level,scan⟩ := armPathScan same passed
+  have eq : i = k+1 := by omega
+  subst i
+  exact scan
+
+-- Read a pattern local at the smaller expected-type budget.
+open TypedTLA in
+example {Φ : FnTyEnv} {p : _root_.Surface.Path} {s : Span} {a : BodyLimits.ScanCx}
+    {d b Γ c w v after τ depth n}
+    (frame : BodyStmt.Frame b Γ c) (seen : LocalPath b p)
+    (run : (Check.exprAt d (.mk (.path p) s) w).run b = .ok (v,after))
+    (target : Front.lay c.st Front.layDepth v.ty = some τ)
+    (later : BodyHistory.Pass.During after c.st)
+    (free : (BodyLayout.PathVisit.owner after).2 = false →
+      ∀ site, c.st.monoRes.get? (c.key,site) = none)
+    (same : a.toCx = ValueScan.scanCx c)
+    (passed : BodyLimits.Failure.expected depth a n (.mk (.path p) s) = .ok ())
+    (plain : c.wantAtRec c.unit s = none) :
+    ArmAt Φ τ Γ c n (.mk (.path p) s) := by
+  obtain ⟨k,rfl,scan⟩ := armPathScan same passed
+  exact localArmValue frame seen run target later free scan plain
+
+-- A marked match reads a named payload local with or without a conversion.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e xs s w raw mid result after fuel Γ τ k v u cs pts env ctor p rest ts path pos depth}
+    {parent c : Cx} {sc : BodyLimits.ScanCx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ parent τ)
+    (context : c = {parent with met := some (parent.unit,s.lo,s.hi)})
+    (fits : k+2 ≤ fuel)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (table : c.ctorInfo v.ty = .ok cs) (flat : flatNames c v.ty xs = true)
+    (chain : ValueChain c k xs Γ (cs.zip pts) env ((ctor,p)::rest))
+    (hit : ctorArm ctor.1 (ctor.2.map c.patternField) k xs =
+      .ok ([(0,"x")],.mk (.path path) pos))
+    (fields : ctor.2.mapM (c.lay ·.ty) = .ok ts) (slot : p = Front.payloadTy ts)
+    (same : sc.toCx = ValueScan.scanCx c)
+    (passed : BodyLimits.Failure.expected depth sc k (.mk (.path path) pos) = .ok ())
+    (seen : ∀ {pat a m hint},
+      BodyExpr.RowAt d xs v.ty raw.ty u w pat (.mk (.path path) pos) a m hint → LocalPath m path) :
+    let pair := fieldLets (Φ := Φ) c ts (generated "p") [(0,"x")]
+    ArmAt Φ τ (BodyStmt.letEnv pair.1 (env.extend (generated "p") p)) pair.2 k
+      (.mk (.path path) pos) := by
+  obtain ⟨_,_,_,_,row,_,frame,_,_⟩ := chain.payloadFrame (Φ := Φ)
+    selected here context fits expr table flat hit fields slot
+  refine here.closeArm selected context expr row frame rfl same passed ?_
+    (by intro _ _ eq; cases eq)
+  exact fun skip => False.elim (skip path pos rfl (seen row))
+
+-- The recorded getter scan excludes any argument after self.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e f s w raw mid result after fuel Γ τ depth k id key σ} {c : Cx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (site : DerivedSite c d b e f raw mid depth k id key σ) :
+    ∃ fn home, c.st.fnDefs.get? key = some (fn,home) ∧
+      fn.selfParam.isSome = true ∧ fn.params = [] := by
+  obtain ⟨fn,home,_,decl,recv,noArgs⟩ :=
+    (site.getter selected here).declaration here.checked selected here.finalState
+  exact ⟨fn,home,decl.item,recv,noArgs⟩
+
+-- A foreign getter resets the stacks even under a conversion.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e w raw mid result after fuel Γ τ key home} {c : Cx} {s : _root_.Surface.Span}
+    (here : Visit rs d b e w raw mid result after fuel Γ c τ) (foreign : home ≠ c.unit) :
+    BodyExpr.GetterInline.Inactive {c with met := some (c.unit,s.lo,s.hi)} key home :=
+  (here.getterRoute).resolve_left (fun eq => foreign eq.1)
+
+-- A different key always pays for the callee block.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e f s w raw mid result after fuel Γ τ depth k id key σ} {c : Cx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (site : DerivedSite c d b e f raw mid depth k id key σ) (different : key ≠ c.key) :
+    2 < k := by
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,route⟩ := site.getterChecks (mark := c.met) selected here
+  exact (route.resolve_left (fun same => different same.2)).2.1
+
+-- No inlineFn hypothesis on a marked, nonrecursive getter.
+open TypedTLA in
+open BodyExpr.GetterInline in
+example {Φ : FnTyEnv} {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e f s w raw mid result after fuel Γ τ depth k id key σ} {c : Cx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (site : DerivedSite c d b e f raw mid depth k id key σ) (different : key ≠ c.key) (recv : Tm Φ Γ σ)
+    (body : ∀ {fn home t}, BodyHistory.Declaration c.st key fn home ⟨[t],false,raw.ty⟩ →
+      GetterBlock c key fn home k →
+      let a := {c with met := some (c.unit,s.lo,s.hi)}
+      ReturnScan a key home raw.ty fn.body ∧ BodyTerm (k-2) (scope a key home) recv fn.body τ) :
+    ∃ y, inlineFn k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} key
+      (some ⟨σ,recv⟩) (some e) [] = .ok ⟨τ,y⟩ := by
+  apply site.inlineTerm selected here
+  intro fn home t decl receiver empty
+  exact ⟨fun _ eq => False.elim (different eq),fun _ _ seen => .inr (body decl seen)⟩
+
+-- The expected wrapper and the local's own conversion each cost one.
+open TypedTLA in
+example {Φ : FnTyEnv} {p : _root_.Surface.Path} {s : Span} {a : BodyLimits.ScanCx}
+    {d b Γ c w v after τ depth k dst}
+    (frame : BodyStmt.Frame b Γ c) (seen : LocalPath b p)
+    (run : (Check.exprAt d (.mk (.path p) s) w).run b = .ok (v,after))
+    (target : Front.lay c.st Front.layDepth v.ty = some τ)
+    (later : BodyHistory.Pass.During after c.st)
+    (free : (BodyLayout.PathVisit.owner after).2 = false →
+      ∀ site, c.st.monoRes.get? (c.key,site) = none)
+    (same : a.toCx = ValueScan.scanCx c)
+    (passed : BodyLimits.Failure.expected depth a (k+2) (.mk (.path p) s) = .ok ())
+    (hit : c.wantAtRec c.unit s = some dst) :
+    ∃ t, tr k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.path p) s) = .ok ⟨τ,t⟩ := by
+  obtain ⟨i,eq,scan⟩ := armPathScan same passed
+  have level : i = k := by omega
+  subst i
+  exact (localArmReady frame seen run target later free scan (.marked hit)).1
+
+-- A scrutinee's destination has the child's layout.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e xs s w raw mid result after fuel Γ c τ v u σ dst}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (layout : Front.lay st Front.layDepth v.ty = some σ)
+    (site : BodyLimits.site c e.sp = .ok ()) (hit : c.wantAtRec c.unit e.sp = some dst) :
+    Front.lay c.st Front.layDepth dst = some σ := by
+  obtain ⟨_,_,_,target⟩ := here.slotDestination selected trivial
+    (ValueSlot.here expr).scrutinee expr here.frame.recording layout site hit
+  exact target
+
+-- The checked body's own exit supplies the type, even under an inferred hint.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e xs s w raw mid result after fuel Γ c τ v u pat body a m hint y out}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (row : BodyExpr.RowAt d xs v.ty raw.ty u w pat body a m hint)
+    (run : (Check.exprAt d body hint).run m = .ok (y,out))
+    (record : m.record = true) :
+    ∃ t, c.tyAtRec c.unit body.sp = some t ∧ Check.compatible t y.ty = true ∧
+      (hint = none → t = y.ty) :=
+  here.path.slotAgreement selected trivial (ValueSlot.arm expr row run record) run record
+
+-- A payload read uses the local expression's recorded destination.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e xs s w raw mid result after fuel Γ τ k v u cs pts env ctor p rest ts path pos depth dst}
+    {parent c : Cx} {sc : BodyLimits.ScanCx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ parent τ)
+    (context : c = {parent with met := some (parent.unit,s.lo,s.hi)})
+    (fits : k+2 ≤ fuel)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (table : c.ctorInfo v.ty = .ok cs) (flat : flatNames c v.ty xs = true)
+    (chain : ValueChain c k xs Γ (cs.zip pts) env ((ctor,p)::rest))
+    (hit : ctorArm ctor.1 (ctor.2.map c.patternField) k xs =
+      .ok ([(0,"x")],.mk (.path path) pos))
+    (fields : ctor.2.mapM (c.lay ·.ty) = .ok ts) (slot : p = Front.payloadTy ts)
+    (same : sc.toCx = ValueScan.scanCx c)
+    (passed : BodyLimits.Failure.expected depth sc k (.mk (.path path) pos) = .ok ())
+    (dest : c.wantAtRec c.unit pos = some dst) :
+    Front.lay c.st Front.layDepth dst = some τ := by
+  obtain ⟨_,_,_,_,row,_,frame,_,_⟩ := chain.payloadFrame (Φ := Φ)
+    selected here context fits expr table flat hit fields slot
+  obtain ⟨_,_,scan⟩ := armPathScan same passed
+  subst c
+  obtain ⟨_,_,_,layout,_⟩ :=
+    here.armDestination (mark := some (parent.unit,s.lo,s.hi)) selected expr row frame rfl scan dest
+  exact layout
+
+-- The field case can use the same wrapper as a local path.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e xs s w raw mid result after fuel Γ c τ v u pat x f pos a m hint Δ dst depth k} {cx : Cx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (row : BodyExpr.RowAt d xs v.ty raw.ty u w pat (.mk (.field x f) pos) a m hint)
+    (frame : BodyStmt.Frame m Δ cx) (caller : BodyStmt.caller cx = BodyStmt.caller c)
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx cx) (k+1) (.value (.mk (.field x f) pos)))
+    (hit : cx.wantAtRec cx.unit pos = some dst)
+    (read : BodyExpr.Ready k Φ Δ {cx with met := some (cx.unit,pos.lo,pos.hi)} (.mk (.field x f) pos) τ) :
+    ArmAt Φ τ Δ cx (k+2) (.mk (.field x f) pos) :=
+  here.convertedArm (mark := c.met) selected expr row frame caller scan hit
+    (by rintro ⟨_,bad⟩; contradiction) read
+
+-- Two units cannot cover all three operations on a marked receiver.
+example {a : BodyLimits.ScanCx} {c : Cx} {s : Span} {depth dst}
+    (same : a.toCx = ValueScan.scanCx c) (hit : c.wantAtRec c.unit s = some dst) :
+    BodyLimits.Failure.expected depth a 2 (.mk .selfValue s) ≠ .ok () := by
+  intro passed
+  obtain ⟨k,eq,paid,_⟩ := armSelfScan same passed
+  simp only [BodyLimits.Failure.charge,hit,Option.isSome_some,↓reduceIte] at paid
+  omega
+
+-- The scan leaves fuel for the inner receiver at its own marker.
+open TypedTLA in
+example {st b : Check.St} {d s w τ Γ c depth n dst} {a : BodyLimits.ScanCx} {Φ : FnTyEnv}
+    (trace : ArmTrace st d b (.mk .selfValue s) w τ)
+    (frame : BodyStmt.Frame b Γ c) (state : c.st = st)
+    (same : a.toCx = ValueScan.scanCx c)
+    (passed : BodyLimits.Failure.expected depth a n (.mk .selfValue s) = .ok ())
+    (hit : c.wantAtRec c.unit s = some dst) :
+    BodyExpr.Ready (n-2) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk .selfValue s) τ := by
+  obtain ⟨k,rfl,paid,_⟩ := armSelfScan same passed
+  simp [BodyLimits.Failure.charge,hit] at paid
+  obtain ⟨j,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : k ≠ 0)
+  obtain ⟨_,_,_,_,_,_,checked,target,_⟩ := trace
+  rw [← state] at target
+  exact checkedReceiver (n := j) checked.body target frame.scope (.inr rfl)
+
+-- Boolean scrutinees cannot inherit an ordinary conversion at their own site.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e xs s w raw mid result after fuel Γ τ v u} {c : Cx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u)) (boolean : v.ty = .bool)
+    (site : BodyLimits.site c e.sp = .ok ()) :
+    c.tyAtRec c.unit e.sp = some .bool ∧ c.wantAtRec c.unit e.sp = none :=
+  here.booleanSlot selected trivial (ValueSlot.here expr).scrutinee expr
+    here.frame.recording boolean site
+
+-- The literal can supply the inferred type or be checked against it.
+example {d xs t target u w pat a m hint s}
+    (row : BodyExpr.RowAt d xs t target u w pat (.mk (.bool false) s) a m hint) :
+    ∃ y out, (Check.exprAt d (.mk (.bool false) s) hint).run m = .ok (y,out) ∧ y.ty = .bool := by
+  obtain ⟨y,out,run,_⟩ := row.body
+  exact ⟨y,out,run,booleanLiteralResult run⟩
+
+-- The same exclusion holds for a Boolean path read under a match marker.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e xs s w raw mid result after fuel Γ τ v u pat p pos a m hint y out depth k}
+    {c cx : Cx} {sc : BodyLimits.ScanCx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (row : BodyExpr.RowAt d xs v.ty raw.ty u w pat (.mk (.path p) pos) a m hint)
+    (run : (Check.exprAt d (.mk (.path p) pos) hint).run m = .ok (y,out))
+    (boolean : y.ty = .bool) (record : m.record = true)
+    (caller : BodyStmt.caller cx = BodyStmt.caller {c with met := some (c.unit,s.lo,s.hi)})
+    (same : sc.toCx = ValueScan.scanCx c)
+    (passed : BodyLimits.Failure.expected depth sc k (.mk (.path p) pos) = .ok ()) :
+    cx.tyAtRec cx.unit pos = some .bool ∧ cx.wantAtRec cx.unit pos = none := by
+  apply here.armBoolean selected expr row run boolean record caller same passed
+  simp only [BodyLimits.Failure.immediate,_root_.Surface.Expr.k]
+  split <;> first | contradiction | rfl
+
+-- A Boolean arm can inherit a marker without a plain lookup premise.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e xs s w raw mid result after fuel Γ τ v u pat pos a m hint Δ depth k armPos}
+    {parent c cx : Cx} {sc : BodyLimits.ScanCx} {q : Span}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ parent τ)
+    (context : c = {parent with met := some (parent.unit,q.lo,q.hi)})
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (row : BodyExpr.RowAt d xs v.ty raw.ty u w pat (.mk (.bool true) pos) a m hint)
+    (branch : ValueBranch st d b e xs w v.ty τ (.mk pat (.mk (.bool true) pos) armPos))
+    (frame : BodyStmt.Frame m Δ cx) (caller : BodyStmt.caller cx = BodyStmt.caller c)
+    (same : sc.toCx = ValueScan.scanCx c)
+    (passed : BodyLimits.Failure.expected depth sc k (.mk (.bool true) pos) = .ok ()) :
+    ArmAt Φ τ Δ cx k (.mk (.bool true) pos) := by
+  apply branch.atExpected passed
+  apply here.closeArm selected context expr row frame caller same passed
+  exact fun _ _ skip => False.elim (skip true pos rfl)
+
+-- The resolution uses the name span, the marker uses the whole expression.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b w raw mid result after fuel Γ τ depth n fee mark} {c : Cx} {x : Ident}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs d b (.mk (.path ⟨[x],⟨12,17⟩⟩) ⟨11,18⟩)
+      w raw mid result after fuel Γ c τ)
+    (ctor : NullaryRun b mid ⟨12,17⟩ raw.ty)
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+fee)
+      (.value (.mk (.path ⟨[x],⟨12,17⟩⟩) ⟨11,18⟩)))
+    (entry : ValueEntry c ⟨11,18⟩ mark fee) :
+    BodyExpr.Ready n Φ Γ {c with met := mark} (.mk (.path ⟨[x],⟨12,17⟩⟩) ⟨11,18⟩) τ :=
+  scannedNullary selected here (.path _) ctor scan entry
+
+-- A marked path discharges the whole conversion when the name
+-- cannot be a constant. No local or constructor witness is required.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
+    {d n depth fuel : Nat} {raw result : Check.V} {w : Option Check.Ty}
+    {p : _root_.Surface.Path} {s : Span} {dst : Check.Ty}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.path p) s) w raw mid result after fuel Γ c τ)
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1) (.value (.mk (.path p) s)))
+    (hit : c.wantAtRec c.unit s = some dst)
+    (missing : ∀ key, c.resAtRec c.unit p.span ≠ some (.const key)) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.path p) s) τ := by
+  apply here.converted selected trivial hit
+  exact here.markedPath selected scan hit fun _ _ _ _ res => False.elim (missing _ res)
+
+-- Replay covers the second alternative of the nested disjunction
+-- even when dispatch could already select the enclosing first arm.
+example {step : Bool} {sc : BodyLimits.ScanCx} {depth n : Nat}
+    {s outer inner loc : Span} {p : _root_.Surface.Path} {q r : _root_.Surface.Pattern}
+    {t : Check.Ty} {body fallback : SExpr} :
+    let sub := Pattern.mk (.or [r,.mk (.path p) loc]) inner
+    let xs : Arms := [.mk (.mk (.or [q,sub]) outer) body outer,.mk (.mk .wild s) fallback s]
+    (BodyLayout.ArmPlan.plan sc s step t n xs).run depth sc step t = .ok () →
+    sc.toCx.lookupCtor t p = none →
+    BodyLimits.roleAgrees sc.toCx loc t .binding = true := by
+  intro sub xs ok miss
+  have leaf : ArmLeaf xs (.mk (.mk (.path p) loc) body outer) :=
+    .expand (ps := [r,.mk (.path p) loc]) (s := inner)
+      (.expand (ps := [q,sub]) (s := outer) (.source (.head _)) (by simp [sub])) (by simp)
+  simpa only [miss] using leaf.pathRole ok
+
+-- After a conditional prefix, the original scan still checks the
+-- constructor index at the head of the remaining queue.
+example {Φ : TypedTLA.FnTyEnv} {σ : TypedTLA.Ty} {input : Open Φ σ}
+    {c : Cx} {sc : BodyLimits.ScanCx} {step : Bool} {t : Check.Ty}
+    {xs rest : Arms} {n k depth i : Nat} {p : _root_.Surface.Path}
+    {s loc pos : Span} {body : SExpr} {name fs}
+    (path : QueueAt c t input n xs (k+1) (.mk (.mk (.path p) loc) body pos :: rest))
+    (ok : (BodyLayout.ArmPlan.plan sc s step t n xs).run depth sc step t = .ok ())
+    (hit : sc.toCx.lookupCtor t p = some (i,name,fs)) :
+    BodyLimits.roleAgrees sc.toCx loc t (.ctor t i) = true := by
+  simpa only [hit] using (path.leaf _ (.head _)).pathRole ok
+
+-- A struct records no constructor at its outer span. Its shorthand
+-- still replays a binding at the field span, before StructPattern.
+example {c : Cx} {k : Nat} {t : Check.Ty} {s : Span} {p : _root_.Surface.Path}
+    {x : Ident} {fs : List Check.Field} {f : Check.Field} {ps : BodyStmt.Guard.Named}
+    (row : c.structFields t = .ok fs)
+    (field : fs.find? (·.name == x.text) = some f)
+    (miss : c.lookupCtor f.ty ⟨[x],x.span⟩ = none)
+    (ok : BodyLimits.replayPattern c (k+1) t (.mk (.named p ((x,none)::ps) true) s) = none) :
+    BodyLimits.roleAgrees c x.span f.ty .binding = true := by
+  obtain ⟨fields,source,children⟩ := replayNamed ok
+  rcases source with hit | ⟨_,_,_,bad,_⟩
+  · rw [row] at hit
+    cases hit
+    obtain ⟨_,found,child⟩ := children x none (.head _)
+    rw [field] at found
+    cases found
+    change BodyLimits.replayPattern c k f.ty (.mk (.path ⟨[x],x.span⟩) x.span) = none at child
+    simpa only [miss] using replayPathRole child
+  rw [row] at bad
+  contradiction
+
+-- The constructor indices for Some(None) belong to different owners.
+example {c : Cx} {k : Nat} {outer inner : Span} :
+    let t := Check.Ty.option .bool
+    let p := _root_.Surface.Pattern.mk (.path ⟨[⟨"None",inner⟩],inner⟩) inner
+    BodyLimits.replayPattern c (k+1) (.option t)
+      (.mk (.positional ⟨[⟨"Some",outer⟩],outer⟩ [p]) outer) = none →
+    BodyLimits.roleAgrees c outer (.option t) (.ctor (.option t) 1) = true ∧
+    BodyLimits.roleAgrees c inner t (.ctor t 0) = true := by
+  intro t p ok
+  obtain ⟨i,name,fs,hit,role,children⟩ := replayPositional ok
+  change some ((1,"Some",[⟨"0",t⟩]) : Nat × String × List Check.Field) = some (i,name,fs) at hit
+  cases hit
+  exact ⟨role,replayPathRole (children p ⟨"0",t⟩ (.head _))⟩
+
+-- Follow an arbitrary payload field, then the second tuple component.
+example {c : Cx} {k i fee : Nat} {t u v : Check.Ty} {s inner loc : Span}
+    {kind items} {q : _root_.Surface.Pattern} {p : _root_.Surface.Path} {name fs}
+    (fields : BodyLayout.PatternFields c false t kind fee items)
+    (member : (_root_.Surface.Pattern.mk (.tuple [q,.mk (.path p) loc]) inner,
+      Check.Ty.tuple [u,v]) ∈ items)
+    (ok : BodyLimits.replayPattern c (k+2) t (.mk kind s) = none)
+    (hit : c.lookupCtor v p = some (i,name,fs)) :
+    BodyLimits.roleAgrees c loc v (.ctor v i) = true := by
+  have pair := replayField fields ok member
+  have child := replayField (bind := false) (p := .mk (.path p) loc) (u := v)
+    .tuple pair (.tail _ (.head _))
+  simpa only [hit] using replayPathRole child
+
+-- The ordered value queue needs no plan, budget equality, or type
+-- recording premise to recover the comparison for a path binder.
+example {st b mid after u : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {τ σ : TypedTLA.Ty} {Φ : TypedTLA.FnTyEnv} {input : Open Φ σ}
+    {d fuel n k : Nat} {raw result v : Check.V} {w : Option Check.Ty}
+    {p : _root_.Surface.Path} {s loc pos : Span} {e body : SExpr} {xs rest : Arms}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (queue : QueueAt c.deeper v.ty input n xs (k+1) (.mk (.mk (.path p) loc) body pos :: rest))
+    (miss : c.lookupCtor v.ty p = none) :
+    BodyLimits.roleAgrees c loc v.ty .binding = true := by
+  obtain ⟨_,_,pass⟩ := here.replayLeaf selected expr (queue.leaf _ (.head _))
+  have clear := replayPathRole pass
+  change BodyLimits.roleAgrees c loc v.ty (match c.lookupCtor v.ty p with
+    | some (i,_,_) => .ctor v.ty i
+    | none => .binding) = true at clear
+  simpa only [miss] using clear
+
+-- A later alternative in an action has the same source body. The
+-- checked scrutinee determines which role the pattern must replay.
+example {Φ : TypedTLA.FnTyEnv} {F : TypedTLA.TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
+    {st b z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {e body : SExpr} {p : _root_.Surface.Path} {q : _root_.Surface.Pattern}
+    {s pos sp loc : Span} {n d Γ c}
+    (selected : BodyLimits.roots st = .ok rs)
+    (reached : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e [.mk (.mk (.or [q,.mk (.path p) loc]) s) body pos]) sp)
+      z (n+2) Γ c alg out) :
+    ∃ v u, (Check.exprAt d e none).run b = .ok (v,u) ∧
+      BodyLimits.roleAgrees c loc v.ty (match c.lookupCtor v.ty p with
+        | some (i,_,_) => .ctor v.ty i
+        | none => .binding) = true ∧
+      ∃ a pat m y, Check.enter.run u = .ok ((),a) ∧
+        (Check.patternAt d (.mk (.or [q,.mk (.path p) loc]) s) v.ty none).run a = .ok (pat,m) ∧
+        (Check.stepBranchAt d body rs.state).run m = .ok ((),y) := by
+  obtain ⟨v,u,expr,origin,_,_,pass⟩ := stepReplayLeaf selected reached
+    (p := .mk (.path p) loc) (body := body) (loc := pos)
+    (.expand (ps := [q,.mk (.path p) loc]) (s := s) (.source (.head _)) (by simp))
+  obtain ⟨pre,orig,rest,start,a,pat,m,y,split,_,prior,enter,run,branch⟩ := origin.sourceRun
+  cases pre with
+  | cons => simp at split
+  | nil =>
+    cases split
+    cases prior
+    exact ⟨v,u,expr,replayPathRole (c := ValueScan.scanCx c) pass,a,pat,m,y,enter,run,branch⟩
+
+-- None consumes the first flat probe. The checked Some branch has
+-- the wildcard body at the original budget, with no replay hypothesis.
+example {Φ : TypedTLA.FnTyEnv} {F : TypedTLA.TyEnv → Type}
+    {alg : Alg Φ F} {out : Out Φ F} {st b u z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {e left right : SExpr} {s pos sp last : Span} {d Γ c} {v : Check.V}
+    (selected : BodyLimits.roots st = .ok rs)
+    (reached : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e [.mk (.mk (.path ⟨[⟨"None",s⟩],s⟩) s) left pos,
+        .mk (.mk .wild last) right last]) sp) z (4+2) Γ c alg out)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u)) (typed : v.ty = .option .bool) :
+    ∃ a : BodyLimits.ScanCx, a.toCx = ValueScan.scanCx c ∧
+      BodyLimits.Failure.visit 999 a 4 (.action right) = .ok () := by
+  let cs : List Families.Matching.Constructor := [("None",[]),("Some",[⟨"0",.bool⟩])]
+  refine (stepFlatHead (cs := cs) (ctor := ("Some",[⟨"0",.bool⟩])) (i := 1) (binds := [])
+    (body := right) selected reached expr (by rw [typed]; rfl) (by rw [typed]; rfl) ?_ rfl).2
+  refine ⟨[(("None",[]),0)],[],rfl,?_⟩
+  intro pair mem
+  cases List.mem_singleton.mp mem
+  exact ⟨([],left),rfl⟩
+
+-- A specialized binding cannot be rescued by a constructor in the
+-- ordinary table when the final path lookup has changed.
+example {c : Cx} {k i : Nat} {t u : Check.Ty} {s : Span}
+    {p : _root_.Surface.Path} {name fs}
+    (recorded : c.st.patternRoles.get? (some c.key,c.unit,s.lo,s.hi) = some (u,.binding))
+    (hit : c.lookupCtor t p = some (i,name,fs)) :
+    BodyLimits.replayPattern c k t (.mk (.path p) s) ≠ none := by
+  intro pass
+  have agrees := replayPathRole pass
+  rw [hit] at agrees
+  rcases roleRecording agrees with seen | ⟨seen,_⟩ <;> rw [recorded] at seen <;> cases seen
+
+-- The queue can already have expanded a disjunction. Pattern induction
+-- still starts at the checked source and its actual result state.
+example {Φ : TypedTLA.FnTyEnv} {F : TypedTLA.TyEnv → Type} {σ : TypedTLA.Ty}
+    {alg : Alg Φ F} {out : Out Φ F} {st b u z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {e body : SExpr} {p : _root_.Surface.Pattern} {pos sp : Span} {xs rest : Arms}
+    {n k d Γ c} {v : Check.V}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e xs) sp) z (n+2) Γ c alg out)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (path : QueueAt c v.ty (fun _ => varAt (Φ := Φ) c.matchVar σ)
+      n xs (k+1) (.mk p body pos :: rest)) :
+    ∃ orig a pat m y, ArmLeaf [.mk orig body pos] (.mk p body pos) ∧
+      PatternPath rs d a orig v.ty ∧
+      (Check.patternAt d orig v.ty none).run a = .ok (pat,m) ∧
+      (Check.stepBranchAt d body rs.state).run m = .ok ((),y) ∧
+      BodyLimits.replayPattern (ValueScan.scanCx c) checkDepth v.ty orig = none := by
+  obtain ⟨_,_,orig,a,pat,m,y,check,source⟩ :=
+    (path.leaf _ (.head _)).stepSource selected here
+  rw [expr] at check
+  cases check
+  exact ⟨orig,a,pat,m,y,source⟩
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -2553,11 +3460,12 @@ example (s : Span) (sc : BodyLimits.ScanCx) (left right : SExpr) :
 -- the first constructor selected a different body.
 example (s : Span) (sc : BodyLimits.ScanCx) (left right : SExpr) :
     let xs : Arms := [.mk (.mk (.path ⟨[⟨"None",s⟩],s⟩) s) left s,.mk (.mk .wild s) right s]
+    BodyLimits.replaySite sc.toCx (.option .bool) xs = none →
     BodyLayout.ArmPlan.Reaches (BodyLayout.ArmPlan.plan sc s true (.option .bool) 4 xs) 4 right := by
-  intro xs
+  intro xs roles
   let cs : List Families.Matching.Constructor := [("None",[]),("Some",[⟨"0",.bool⟩])]
   refine ProbeAt.stepReaches (cs := cs) (a := ("Some",[⟨"0",.bool⟩])) (i := 1) (binds := [])
-    ?_ rfl rfl rfl
+    ?_ rfl rfl roles rfl
   refine ⟨[(("None",[]),0)],[],rfl,?_⟩
   intro pair mem
   cases List.mem_singleton.mp mem
@@ -2567,29 +3475,31 @@ example (s : Span) (sc : BodyLimits.ScanCx) (left right : SExpr) :
 -- chain. Only the right-hand sum variable passes to the second body.
 example (s : Span) (sc : BodyLimits.ScanCx) (Γ : TypedTLA.TyEnv) (left right : SExpr) :
     let xs : Arms := [.mk (.mk (.path ⟨[⟨"None",s⟩],s⟩) s) left s,.mk (.mk .wild s) right s]
+    BodyLimits.replaySite sc.toCx (.option .bool) xs = none →
     BodyLayout.ArmPlan.Reaches (BodyLayout.ArmPlan.plan sc s false (.option .bool) 4 xs) 3 right := by
-  intro xs
+  intro xs roles
   let cs : List Families.Matching.Constructor := [("None",[]),("Some",[⟨"0",.bool⟩])]
   have path : ValueChain sc 3 xs Γ (cs.zip [.bool,.bool]) (Γ.extend (generated "m") .bool)
       [(("Some",[⟨"0",.bool⟩]),.bool)] :=
     .next (ctor := ("None",[])) (p := .bool) (binds := []) (body := left) .start rfl
   exact ValueChain.reaches (sc := sc) (cs := cs) (pts := [.bool,.bool]) (binds := [])
-    path rfl rfl rfl rfl
+    path rfl rfl rfl roles rfl
 
 -- The first constructor succeeds. The next one hits zero fuel on
 -- the inner wildcard, before the trailing arm can be selected.
 example (s inner : Span) (sc : BodyLimits.ScanCx) (Γ : TypedTLA.TyEnv) (left right : SExpr) :
     let xs : Arms := [.mk (.mk (.path ⟨[⟨"None",s⟩],s⟩) s) left s,
       .mk (.mk (.or [.mk .wild inner]) s) right s,.mk (.mk .wild s) left s]
+    BodyLimits.replaySite sc.toCx (.option .bool) xs = none →
     BodyLayout.ArmPlan.Issue sc (.option .bool)
       (BodyLayout.ArmPlan.plan sc s false (.option .bool) 2 xs) inner (.limit .bodyFuel) := by
-  intro xs
+  intro xs roles
   let cs : List Families.Matching.Constructor := [("None",[]),("Some",[⟨"0",.bool⟩])]
   have path : ValueChain sc 1 xs Γ (cs.zip [.bool,.bool]) (Γ.extend (generated "m") .bool)
       [(("Some",[⟨"0",.bool⟩]),.bool)] :=
     .next (ctor := ("None",[])) (p := .bool) (binds := []) (body := left) .start rfl
   refine ValueChain.issue (cs := cs) (pts := [.bool,.bool]) (body := right) (pos := s)
-    (leaf := .mk .wild inner) path rfl rfl rfl ?_
+    (leaf := .mk .wild inner) path rfl rfl rfl roles ?_
   refine ⟨[.mk (.mk (.path ⟨[⟨"None",s⟩],s⟩) s) left s],.mk (.or [.mk .wild inner]) s,
     [.mk (.mk .wild s) left s],rfl,?_,.alt (pre := []) (rest := []) (by simp) .here⟩
   intro arm mem
@@ -2598,13 +3508,15 @@ example (s inner : Span) (sc : BodyLimits.ScanCx) (Γ : TypedTLA.TyEnv) (left ri
 
 -- None succeeds before Some(None) forces an ordered retry. Resuming
 -- at three instead of four would leave only one unit for the second body.
-example (s : Span) (sc : BodyLimits.ScanCx) (Γ : TypedTLA.TyEnv) (left right other : SExpr) :
+example (s outer inner : Span) (sc : BodyLimits.ScanCx) (Γ : TypedTLA.TyEnv) (left right other : SExpr) :
     let n := _root_.Surface.Pattern.mk (.path ⟨[⟨"None",s⟩],s⟩) s
-    let p := _root_.Surface.Pattern.mk (.positional ⟨[⟨"Some",s⟩],s⟩ [n]) s
+    let p := _root_.Surface.Pattern.mk (.positional ⟨[⟨"Some",outer⟩],outer⟩
+      [.mk (.path ⟨[⟨"None",inner⟩],inner⟩) inner]) outer
     let xs : Arms := [.mk n left s,.mk p right s,.mk (.mk .wild s) other s]
+    BodyLimits.replaySite sc.toCx (.option (.option .bool)) xs = none →
     BodyLayout.ArmPlan.Reaches
       (BodyLayout.ArmPlan.plan sc s false (.option (.option .bool)) 4 xs) 2 right := by
-  intro n p xs
+  intro n p xs roles
   let cs : List Families.Matching.Constructor := [("None",[]),("Some",[⟨"0",.option .bool⟩])]
   let pts : List TypedTLA.Ty := [.bool,.sum .bool .bool]
   have retry : ValueRetry sc 3 xs Γ (cs.zip pts) (.option (.option .bool))
@@ -2613,12 +3525,33 @@ example (s : Span) (sc : BodyLimits.ScanCx) (Γ : TypedTLA.TyEnv) (left right ot
       ("Some",[⟨"0",.option .bool⟩]),.sum .bool .bool,[],?_,rfl⟩
     exact .next (ctor := ("None",[])) (p := .bool) (binds := []) (body := left) .start rfl
   obtain ⟨bodies,plan⟩ := ValueRetry.ordered (sc := sc) (s := s) (cs := cs) (pts := pts)
-    retry (by decide) rfl rfl
+    retry (by decide) rfl rfl roles
   rw [plan]
   clear plan
   induction bodies with
   | nil => exact .test (.arm (.test .here))
   | cons _ _ ih => exact .arm ih
+
+-- Replaying the nested retry reads three distinct records. Changing
+-- just the nested role must stop before the retry can select a body.
+#eval show IO Unit from do
+  let inner := Check.Ty.option .bool
+  let outer := Check.Ty.option inner
+  let st : Check.St := {units := #[default], model := default, record := true}
+  let roles := st.patternRoles
+    |>.insert (none,0,13,17) (outer,.ctor outer 0)
+    |>.insert (none,0,24,34) (outer,.ctor outer 1)
+    |>.insert (none,0,29,33) (inner,.ctor inner 0)
+  let c : BodyLimits.ScanCx := { st, unit := 0, fn := "run", source := Thunk.mk fun _ => some st }
+  let path := fun name i => _root_.Surface.Path.mk [⟨name,i,i+4⟩] ⟨i,i+4⟩
+  let p := Pattern.mk (.positional (path "Some" 24) [.mk (.path (path "None" 29)) ⟨29,33⟩]) ⟨24,34⟩
+  let body := Expr.mk (.bool true) ⟨37,41⟩
+  let xs : Arms := [.mk (.mk (.path (path "None" 13)) ⟨13,17⟩) body ⟨13,22⟩,
+    .mk p body ⟨24,41⟩,.mk (.mk .wild ⟨42,43⟩) body ⟨42,48⟩]
+  let replay := fun roles => BodyLimits.replaySite { c.toCx with st := {st with patternRoles := roles} } outer xs
+  unless (replay roles).isNone do throw <| IO.userError "valid nested roles rejected"
+  let some ⟨29,33⟩ := replay (roles.insert (none,0,29,33) (inner,.binding))
+    | throw <| IO.userError "changed nested role escaped replay"
 
 -- A scan at six units leaves five for the scrutinee and four
 -- for the selected payload, even under a nonempty local environment.
@@ -2629,7 +3562,7 @@ example (s : Span) (c : Cx) (e body : SExpr) (depth : Nat)
     ∃ sc : BodyLimits.ScanCx, sc.toCx = ValueScan.scanCx c ∧
       BodyLimits.Failure.visit depth sc 5 (.value e) = .ok () ∧
       BodyLimits.Failure.expected depth sc 4 body = .ok () := by
-  obtain ⟨sc,same,test,arms⟩ := valueMatchScan scan plain read
+  obtain ⟨sc,same,test,arms⟩ := (ValueEntry.plain plain).matchScan (k := 4) scan read
   have edge : BodyLayout.ArmPlan.Reaches
       (BodyLayout.ArmPlan.plan sc e.sp false (.option .bool) 5 [.mk (.mk .wild s) body s])
       4 body := .here
@@ -2822,34 +3755,16 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (here : Visit rs (d+1) b (.mk (.tuple xs) s) w raw mid result after fuel Γ c τ)
     (fits : n ≤ fuel)
     (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n (.value (.mk (.tuple xs) s)))
-    (plain : c.wantAtRec c.unit s = none)
     (items : ∀ e ∈ xs, ∃ p q arms r, e = .mk (.match_ (.mk (.path p) q) arms) r ∧
-      c.wantAtRec c.unit r = none ∧ c.wantAtRec c.unit q = none ∧ ¬PendingPath c p ∧
-      ∀ {i : Nat} {pat body pos}, arms[i]? = some (.mk pat body pos) →
-        ∃ x sp, body = .mk (.bool x) sp ∧ c.wantAtRec c.unit sp = none) :
+      ¬ PendingPath c p ∧ ∀ {i : Nat} {pat body pos}, arms[i]? = some (.mk pat body pos) →
+        ∃ x sp, body = .mk (.bool x) sp) :
     BodyExpr.Ready n Φ Γ c (.mk (.tuple xs) s) τ := by
-  refine scannedTuple here fits scan plain (closePrefix ?_) ?_
-  · intro pre e t rest vs a i p m v y σ pos _ _ _ _ other
-    have mem := List.mem_of_getElem? (List.mk_mem_zipIdx_iff_getElem?.mp (tuplePosition pos))
-    obtain ⟨_,_,_,_,rfl,_,_,_,arms⟩ := items _ mem
-    apply False.elim
-    apply other
-    apply ScopeValue.match_ .path
-    intro j pat body sp hit
-    obtain ⟨_,_,rfl,_⟩ := arms hit
-    exact .bool
-  · intro i a e t p m v y σ k f mem _ _ room visit test
-    obtain ⟨_,_,_,_,rfl,free,scrutinee,paths,arms⟩ := items _ mem
-    cases i with
-    | zero => have bad := visit.body; rw [Check.exprBodyAt] at bad; contradiction
-    | succ i =>
-      refine scannedValueMatch selected visit room test free ?_
-        (booleanArms arms).1 (booleanArms arms).2
-      intro _ j x u r b' ty _ sub passed
-      cases j with
-      | zero => have bad := sub.body; rw [Check.exprBodyAt] at bad; contradiction
-      | succ j =>
-        exact (scannedPath selected sub passed scrutinee (fun _ h => False.elim (paths h))).1
+  refine here.tupleReady selected fits scan ?_
+  intro mark i a e t p m v y σ k f mem _ _ visit room test
+  obtain ⟨_,_,_,_,rfl,paths,arms⟩ := items _ mem
+  cases i with
+  | zero => have bad := visit.body; rw [Check.exprBodyAt] at bad; contradiction
+  | succ i => exact visit.pathMatch selected room test (.inr paths) arms
 
 -- A successful spread must be a struct. Its expected type and starting
 -- state follow from the checked entries, including any shorthand.
@@ -3608,28 +4523,16 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (here : Visit rs (d+1) b (.mk (.tuple xs) s) w raw mid result after fuel Γ c τ)
     (fits : n ≤ fuel)
     (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n (.value (.mk (.tuple xs) s)))
-    (plain : c.wantAtRec c.unit s = none)
-    (items : ∀ e ∈ xs, c.wantAtRec c.unit e.sp = none ∧
-      ((∃ p q, e = .mk (.path p) q ∧ ¬ PendingPath c p) ∨
-       (∃ p ts member q, e = .mk (.genericPath p ts member) q))) :
+    (items : ∀ e ∈ xs, (∃ p q, e = .mk (.path p) q ∧ ¬ PendingPath c p) ∨
+      (∃ p ts member q, e = .mk (.genericPath p ts member) q)) :
     BodyExpr.Ready n Φ Γ c (.mk (.tuple xs) s) τ := by
-  refine scannedTuple here fits scan plain (closePrefix ?_) ?_
-  · intro pre e t rest vs a i p m v y σ pos _ _ _ _ other
-    have mem := List.mem_of_getElem? (List.mk_mem_zipIdx_iff_getElem?.mp (tuplePosition pos))
-    rcases (items _ mem).2 with ⟨_,_,rfl,_⟩ | ⟨_,_,_,_,rfl⟩
-    · exact False.elim (other .path)
-    · exact False.elim (other .generic)
-  · intro i a e t p m v y σ k f mem _ _ _ visit test
-    obtain ⟨free,shape⟩ := items _ mem
-    cases i with
-    | zero =>
-      have body := visit.body
-      rw [Check.exprBodyAt] at body
-      contradiction
-    | succ i =>
-      rcases shape with ⟨_,_,rfl,noOther⟩ | ⟨_,_,_,_,rfl⟩
-      · exact (scannedPath selected visit test free (fun _ h => False.elim (noOther h))).1
-      · exact (scannedGeneric selected visit test free).1
+  refine here.tupleReady selected fits scan ?_
+  intro mark i a e t p m v y σ k f mem _ _ visit _ test
+  rcases items _ mem with ⟨_,_,rfl,noOther⟩ | ⟨_,_,_,_,rfl⟩
+  · exact visit.pathReady selected test (.inr noOther)
+  cases i with
+  | zero => have bad := visit.body; rw [Check.exprBodyAt] at bad; contradiction
+  | succ i => exact visit.genericReady selected test
 
 -- A singleton needs no frame agreement between elements. The projection
 -- uses the same tuple proof at the smaller budget, including after a let.
@@ -3671,26 +4574,22 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {d n : Nat} {raw result : Check.V}
     (selected : BodyLimits.roots st = .ok rs)
-    (here : Visit rs (d+3+1) b boolWildcard none raw mid result after n Γ c .bool)
-    (plain : c.wantAtRec c.unit ⟨0,25⟩ = none)
-    (px : c.wantAtRec c.unit ⟨6,10⟩ = none)
-    (py : c.wantAtRec c.unit ⟨18,23⟩ = none) :
+    (here : Visit rs (d+3+1) b boolWildcard none raw mid result after n Γ c .bool) :
     ∃ j m, (n = m ∨ n = m+2) ∧
       BodyLimits.Scanned j (ValueScan.scanCx c) m (.value boolWildcard) ∧
       ∃ y, tr m Φ Γ c boolWildcard = .ok ⟨.bool,y⟩ := by
   unfold boolWildcard at here ⊢
-  obtain ⟨j,m,cost,scan,_⟩ := here.path.matchScan selected plain
-  refine ⟨j+1,m+2,cost,scan,?_⟩
-  refine scannedValueMatch selected here (by omega) scan plain ?_
-    (booleanArms ?_).1 (booleanArms ?_).2
-  · intro _ i p z v u σ depth sub test
-    exact (scannedBool sub test px).1
-  all_goals
+  have all : ∀ {i : Nat} {pat body pos},
+      ([_root_.Surface.Arm.mk (.mk .wild ⟨13,14⟩) (.mk (.bool false) ⟨18,23⟩) ⟨13,23⟩])[i]? =
+        some (.mk pat body pos) → ∃ y q, body = .mk (.bool y) q := by
     intro i p body pos source
     have mem := List.mem_of_getElem? source
     rw [List.mem_singleton] at mem
     cases mem
-    exact ⟨_,_,rfl,py⟩
+    exact ⟨_,_,rfl⟩
+  have plain := here.booleanMatchPlain selected (by simp) all
+  obtain ⟨j,m,cost,scan,_⟩ := here.path.matchScan selected plain
+  exact ⟨j+1,m+2,cost,scan,(here.booleanMatch selected (.plain plain) (by omega) scan all).1⟩
 
 -- An ordinary value can resolve a bare global name without an expected
 -- type. The checker's partial read cannot use the default constructor.
@@ -3711,14 +4610,11 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {d n depth fuel i : Nat} {raw result : Check.V} {w : Option Check.Ty}
     {t : Check.Ty} {p : _root_.Surface.Path} {s : Span}
     (selected : BodyLimits.roots st = .ok rs)
-    (here : Visit rs (d+1) b (.mk (.path p) s) w raw mid result after fuel Γ c τ)
+    (here : Visit rs d b (.mk (.path p) s) w raw mid result after fuel Γ c τ)
     (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n (.value (.mk (.path p) s)))
-    (plain : c.wantAtRec c.unit s = none)
     (tag : c.resAtRec c.unit p.span = some (.ctor t i)) :
     BodyExpr.Ready n Φ Γ c (.mk (.path p) s) τ := by
-  apply scannedPath selected here scan plain
-  intro _ reads
-  simp [PendingPath,tag] at reads
+  exact here.pathReady selected scan (.inr (by simp [PendingPath,tag]))
 
 -- A generic value path pays for the path lookup, and the recorded
 -- resolution at the name cannot name a function.
@@ -3745,16 +4641,12 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
       w raw mid result after fuel Γ c τ)
     (seen : LocalPath b p)
     (plain : c.wantAtRec c.unit s = none)
-    (base : c.wantAtRec c.unit q = none)
     (arms : ∀ {i : Nat} {pat body pos}, xs[i]? = some (.mk pat body pos) →
-      ∃ x sp, body = .mk (.bool x) sp ∧ c.wantAtRec c.unit sp = none) :
+      ∃ x sp, body = .mk (.bool x) sp) :
     ∃ k, (fuel = k ∨ fuel = k+2) ∧ ∃ t, tr k Φ Γ c
       (.mk (.match_ (.mk (.path p) q) xs) s) = .ok ⟨τ,t⟩ := by
   obtain ⟨j,m,cost,scan,_⟩ := here.path.matchScan selected plain
-  refine ⟨_,cost,scannedValueMatch selected here (by omega) scan plain ?_
-    (booleanArms arms).1 (booleanArms arms).2⟩
-  intro _ i a z v u σ eq sub test
-  exact (scannedLocal selected sub seen test base).1
+  exact ⟨_,cost,(here.pathMatch (Φ := Φ) selected (by omega) scan (.inl seen) arms).1⟩
 
 -- Neither a generic member nor its injection index is supplied by the caller.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -3765,21 +4657,19 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (here : Visit rs (d+1) b (.mk (.match_ (.mk (.genericPath p args member) q) xs) s)
       w raw mid result after fuel Γ c τ)
     (plain : c.wantAtRec c.unit s = none)
-    (base : c.wantAtRec c.unit q = none)
     (arms : ∀ {i : Nat} {pat body pos}, xs[i]? = some (.mk pat body pos) →
-      ∃ x sp, body = .mk (.bool x) sp ∧ c.wantAtRec c.unit sp = none) :
+      ∃ x sp, body = .mk (.bool x) sp) :
     ∃ k, (fuel = k ∨ fuel = k+2) ∧ ∃ t, tr k Φ Γ c
       (.mk (.match_ (.mk (.genericPath p args member) q) xs) s) = .ok ⟨τ,t⟩ := by
   obtain ⟨j,m,cost,scan,_⟩ := here.path.matchScan selected plain
-  refine ⟨_,cost,scannedValueMatch selected here (by omega) scan plain ?_
-    (booleanArms arms).1 (booleanArms arms).2⟩
+  refine ⟨_,cost,(here.literalMatch (Φ := Φ) selected (.plain plain) (by omega) scan arms ?_).1⟩
   intro _ i a z v u σ eq sub test
   cases i with
   | zero =>
     have run := sub.body
     rw [Check.exprBodyAt] at run
     contradiction
-  | succ i => exact (scannedGeneric selected sub test base).1
+  | succ i => exact (sub.genericReady selected test).1
 
 -- A missing resolution at the field name leaves only the stored case,
 -- even without a declaration table or restrictions on the base syntax.
@@ -3800,7 +4690,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   · intro _ i r m v σ eq sub test
     exact child (by omega) sub (by omega) test
 
--- Match a stored receiver field. A source declaration and unconverted
+-- Match a stored receiver field. A source declaration and Boolean
 -- literals suffice, with no receiver variable, field index, layout,
 -- local scan or translation supplied for any of the subexpressions.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -3817,12 +4707,11 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (field : c.wantAtRec c.unit q = none)
     (receiver : c.wantAtRec c.unit p = none)
     (arms : ∀ {i : Nat} {pat body pos}, xs[i]? = some (.mk pat body pos) →
-      ∃ x sp, body = .mk (.bool x) sp ∧ c.wantAtRec c.unit sp = none) :
+      ∃ x sp, body = .mk (.bool x) sp) :
     ∃ k, (fuel = k ∨ fuel = k+2) ∧ ∃ t, tr k Φ Γ c
       (.mk (.match_ (.mk (.field (.mk .selfValue p) f) q) xs) s) = .ok ⟨τ,t⟩ := by
   obtain ⟨j,m,cost,scan,_⟩ := here.path.matchScan selected plain
-  refine ⟨_,cost,scannedValueMatch selected here (by omega) scan plain ?_
-    (booleanArms arms).1 (booleanArms arms).2⟩
+  refine ⟨_,cost,(here.literalMatch (Φ := Φ) selected (.plain plain) (by omega) scan arms ?_).1⟩
   intro _ i a z v u σ eq sub test
   cases i with
   | zero =>
@@ -3857,7 +4746,7 @@ example (s : Span) (c : Cx) (e : SExpr) (depth : Nat)
     (plain : c.wantAtRec c.unit s = none)
     (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) 1
       (.value (.mk (.match_ e []) s))) : False := by
-  obtain ⟨_,_,_,fuel,_⟩ := valueMatchStart scan plain
+  obtain ⟨_,_,_,fuel,_⟩ := (ValueEntry.plain plain).matchStart (k := 1) scan
   omega
 
 -- A step first translates None in the original target environment.
@@ -3948,28 +4837,37 @@ example {Φ : TypedTLA.FnTyEnv} {F : TypedTLA.TyEnv → Type} {alg : Alg Φ F} {
     cases layout
     exact branches expr
 
--- The next alternative has spent one step on expansion and one
--- on the conditional test. Its own check supplies the constructor reads.
-example {Φ : TypedTLA.FnTyEnv} {σ : TypedTLA.Ty} {F : TypedTLA.TyEnv → Type}
+-- The exhaustive Boolean alternative spends one step on expansion
+-- and one on the first test. Its second head needs no separate layout,
+-- pattern scan, first match result or action scan.
+example {Φ : TypedTLA.FnTyEnv} {F : TypedTLA.TyEnv → Type}
     {alg : Alg Φ F} {out : Out Φ F} {st b u z : Check.St} {rs : BodyLimits.RequestRoots st}
-    {e body : SExpr} {s pos sp : Span} {p q : _root_.Surface.Pattern} {rest : Arms} {k d Γ c}
-    {v : Check.V} {r : PRes Φ}
+    {e body : SExpr} {s pos sp first last : Span} {k d Γ c} {v : Check.V}
     (selected : BodyLimits.roots st = .ok rs)
     (reached : BodyStmt.ActionReached rs (d+1) rs.state b []
-      (.mk (.match_ e (.mk (.mk (.or [p,q]) s) body pos :: rest)) sp) z (k+3+2) Γ c alg out)
-    (expr : (Check.exprAt d e none).run b = .ok (v,u))
-    (lay : Front.lay c.st Front.layDepth v.ty = some σ)
-    (single : ∀ ps a, p ≠ Pattern.mk (.or ps) a)
-    (first : matchPat .testing (k+1) c p v.ty σ (fun _ => varAt c.matchVar σ) = .ok r)
-    (test : r.isTrue = false) (scan : BodyLimits.pattern c false k v.ty q = .ok ()) :
-    Matched (Γ.extend c.matchVar σ) c k q v.ty (fun _ => varAt (Φ := Φ) c.matchVar σ) := by
-  have initial := QueueAt.start (c := c) (t := v.ty)
-    (input := fun _ => varAt (Φ := Φ) c.matchVar σ) (n := k+3)
-    (xs := .mk (.mk (.or [p,q]) s) body pos :: rest)
-  have expanded : QueueAt c v.ty (fun _ => varAt (Φ := Φ) c.matchVar σ) (k+3)
-      (.mk (.mk (.or [p,q]) s) body pos :: rest) (k+2)
-      (.mk p body pos :: .mk q body pos :: rest) := .expand initial
-  exact stepQueuePlan selected reached expr lay (.next expanded single first test) scan
+      (.mk (.match_ e [.mk (.mk (.or [.mk (.bool true) first,.mk (.bool false) last]) s)
+        body pos]) sp) z (k+3+2) Γ c alg out)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u)) (typed : v.ty = .bool) :
+    Matched (Γ.extend c.matchVar .bool) c k (.mk (.bool false) last) .bool
+      (fun _ => varAt (Φ := Φ) c.matchVar .bool) ∧
+    ∃ a : BodyLimits.ScanCx, a.toCx = ValueScan.scanCx c ∧
+      BodyLimits.Failure.visit 999 a k (.action body) = .ok () := by
+  obtain ⟨σ,layout,heads⟩ := stepOrderedHead selected reached expr (by
+    intro cs known
+    rw [typed] at known
+    contradiction)
+  rw [typed] at layout heads
+  cases layout
+  let input : Open Φ .bool := fun _ => varAt c.matchVar .bool
+  let xs : Arms := [.mk (.mk (.or [.mk (.bool true) first,.mk (.bool false) last]) s) body pos]
+  have expanded : QueueAt c .bool input (k+3) xs (k+2)
+      [.mk (.mk (.bool true) first) body pos,.mk (.mk (.bool false) last) body pos] :=
+    .expand (ps := [.mk (.bool true) first,.mk (.bool false) last]) (s := s)
+      (body := body) (pos := pos) (rest := []) .start
+  obtain ⟨r,hit,test⟩ : ∃ r, matchPat .testing (k+1) c (.mk (.bool true) first) .bool .bool input =
+      .ok r ∧ r.isTrue = false := by rw [matchPat]; exact ⟨_,rfl,rfl⟩
+  have later := QueueAt.next expanded (fun _ _ eq => by cases eq) hit test
+  exact (heads later (fun _ _ eq => by cases eq)).2.2
 
 -- Expansion and the first test leave a queue with one unit.
 -- The second pattern itself has zero fuel, so its span gets the limit.
@@ -3996,18 +4894,21 @@ example {Φ : TypedTLA.FnTyEnv} (input : Open Φ .bool)
 -- A nullary constructor test can fall through to a whole-value
 -- binder. The value translator has entered its temporary scope.
 example {Φ : TypedTLA.FnTyEnv} (input : Open Φ (.sum .bool .bool))
-    (c : Cx) (s : Span) (left right : SExpr)
+    (c : Cx) (s loc : Span) (left right : SExpr)
     (sc : BodyLimits.ScanCx) (same : sc.toCx = ValueScan.scanCx c) :
     let p := Pattern.mk (.path ⟨[⟨"None",s⟩],s⟩) s
-    let q := Pattern.mk (.path ⟨[⟨"x",s⟩],s⟩) s
+    let q := Pattern.mk (.path ⟨[⟨"x",loc⟩],loc⟩) loc
     let xs : Arms := [.mk p left s,.mk q right s]
-    BodyLayout.ArmPlan.Reaches (BodyLayout.ArmPlan.ordered sc s (.option .bool) 4 xs) 2 right := by
+    BodyLayout.ArmPlan.Reaches (BodyLayout.ArmPlan.ordered sc s (.option .bool) 4 xs) 2 right ∧
+    (∀ depth, (BodyLayout.ArmPlan.ordered sc s (.option .bool) 4 xs).run depth sc false
+      (.option .bool) = .ok () → BodyLimits.pattern c false 2 (.option .bool) q = .ok ()) := by
   intro p q xs
   obtain ⟨r,hit,test⟩ : ∃ r, matchPat .testing 3 c.deeper p (.option .bool) _ input =
       .ok r ∧ r.isTrue = false := ⟨_,rfl,rfl⟩
   have later : QueueAt c.deeper (.option .bool) input 4 xs 3 [.mk q right s] :=
     .next (body := left) (pos := s) .start (fun _ _ eq => by unfold p at eq; cases eq) hit test
-  exact later.reaches same (fun _ _ eq => by unfold q at eq; cases eq)
+  have single : ∀ ps z, q ≠ Pattern.mk (.or ps) z := by intro _ _ eq; unfold q at eq; cases eq
+  exact ⟨later.reaches same single,fun _ ok => later.patternPassed same same single ok⟩
 
 -- Pick the second field by shorthand, then rename the first.
 -- The second projection still reads the original pair.
@@ -4098,12 +4999,27 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ProbeAt.stepReaches, ``StepSpent.issue, ``FirstRefusal.ordered,
     ``orderedSuffix, ``FirstRefusal.scan,
     ``valuePayloadCount, ``scannedCtors, ``ProbeAt.planPrefix,
+    ``scannedReplay,
+    ``ArmLeaf.replayed, ``ArmLeaf.pathRole,
+    ``QueueAt.leaf,
+    ``replayNamed, ``replayPathRole,
+    ``roleRecording,
+    ``replayPositional,
+    ``replayField,
+    ``scannedEntry, ``Visit.replayLeaf,
+    ``stepReplayLeaf,
+    ``Origin.sourceRun,
+    ``ArmLeaf.stepSource,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,
-    ``valueMatchScan, ``stepMatchScan,
-    ``valueMatchStart,
+    ``ValueEntry.matchScan, ``stepMatchScan,
+    ``ValueEntry.matchStart,
     ``scanFlatNames, ``scannedValueDispatch,
     ``QueueAt.reaches, ``QueueLimit.issue,
+    ``QueueAt.patternPassed,
+    ``stepOrderedScan,
+    ``stepOrderedHead,
+    ``stepFlatHead,
     ``scannedValueQueue, ``orderedPlan, ``scannedOrderedStepMatch,
     ``scannedStepMatch,
     ``scannedValueMatch,
@@ -4112,6 +5028,39 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``scannedSiteLayout, ``Visit.scrutinee,
     ``Visit.operandRead, ``Visit.operand, ``Visit.rawLayout, ``scannedComponent,
     ``scannedValueSite, ``tupleBudget, ``tuplePosition, ``scannedTuple, ``scannedBool,
+    ``tupleRemaining,
+    ``ValueEntry.charge, ``ValueEntry.tupleBudget,
+    ``ValueEntry.tupleTerm,
+    ``Visit.tupleReady,
+    ``QueueAt.route,
+    ``QueueAt.orderedRow,
+    ``ScanCases.matchTerm,
+    ``ValueChain.payloadRow,
+    ``ValueChain.keep,
+    ``ValuePath.matchSpace,
+    ``ValueChain.payloadFrame,
+    ``Visit.armTrace,
+    ``booleanLiteralResult,
+    ``Visit.armDuring,
+    ``Visit.armFree,
+    ``Visit.armLocal,
+    ``Visit.armDestination,
+    ``Visit.convertedArm,
+    ``Visit.closeArm,
+    ``ArmTrace.receiver,
+    ``Visit.armReceiver,
+    ``Visit.armBoolean,
+    ``Visit.booleanArms,
+    ``Visit.booleanMatch,
+    ``Visit.booleanMatchPlain,
+    ``Visit.literalMatch,
+    ``ArmTrace.pending,
+    ``armPathScan,
+    ``armSelfScan,
+    ``checkedReceiver,
+    ``localArmValue,
+    ``localArmReady,
+    ``Visit.payloadChildren,
     ``ScanCases.translate, ``ScanCases.atValue, ``ScanCases.atMatch,
     ``fieldRun, ``fieldValue, ``scannedField,
     ``fieldResolution,
@@ -4292,6 +5241,9 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ConversionPair.source, ``ConversionPair.compatible, ``ConversionPair.narrow,
     ``ConversionSources.pairOrCrossed,
     ``Visit.conversionPair, ``Visit.destination,
+    ``ValuePath.slotAgreement, ``Visit.slotDestination,
+    ``Visit.booleanSlot,
+    ``ValueSlot.arm,
     ``Visit.conversionParts,
     ``ValuePath.marker,
     ``ValueScan.unmarkedStatements, ``ValueScan.atStatement,
@@ -4301,6 +5253,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``componentBudget, ``fieldBudget,
     ``Visit.fieldBranch,
     ``Visit.projectStored, ``projectionBase, ``Visit.markedField,
+    ``ProjectionBase.fromPath,
     ``ValuePath.slotOverlap, ``Visit.slotPair, ``Visit.receiverPlain,
     ``ProjectionBase.selfValue, ``Visit.convertedSelfField,
     ``Visit.localBase, ``Visit.directBase,
@@ -4308,11 +5261,11 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.projectComponent, ``Visit.markedComponent,
     ``Visit.directTuple,
     ``PartsAt.ofSite, ``Visit.tupleDestination,
-    ``ScanCases.component,
+    ``Visit.componentProjection,
     ``PartsAt.convert,
     ``Visit.tupleFresh,
     ``ProjectionBase.ready, ``Visit.tupleArgument,
-    ``ScanCases.field,
+    ``Visit.storedProjection,
     ``Visit.tupleLocal,
     ``ProjectionBase.selfInner, ``Visit.tupleSelf,
     ``Visit.freeShort, ``Visit.directRow,
@@ -4336,6 +5289,11 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``scannedDerived,
     ``bodyInterval, ``scannedLocal, ``DerivedSite.receiver, ``DerivedSite.finish,
     ``DerivedSite.dispatch,
+    ``DerivedSite.getter,
+    ``DerivedSite.getterChecks,
+    ``DerivedSite.inlineTerm,
+    ``ScanBranches.withGetters,
+    ``ValuePath.noRecBindings, ``Visit.getterRoute,
     ``DirectOperand.receiver, ``DerivedSite.receiverPlain,
     ``DerivedSite.operand,
     ``DerivedSite.receiverReady,
@@ -4344,6 +5302,11 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ScanCases.markedGetter,
     ``Visit.following, ``Visit.pathRead,
     ``Visit.finalPathWrite, ``scannedGeneric,
+    ``scannedNullary,
+    ``Visit.genericReady,
+    ``Visit.markedPath,
+    ``Visit.pathReady,
+    ``Visit.pathMatch,
     ``Visit.writtenAt, ``Visit.namedRead,
     ``Visit.namedOwner,
     ``Visit.namedLayout,

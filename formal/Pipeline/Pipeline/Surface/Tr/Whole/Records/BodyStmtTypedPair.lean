@@ -13,7 +13,7 @@ open BodyLayout.Operand.Chain (Typed)
 open BodyHistory (bindRun)
 open Front (lay layDepth)
 
-variable {st b z u : St} {Γ : TyEnv} {c : Cx} {q : ScanCx} {d n i : Nat}
+variable {st b z u : St} {Γ : TyEnv} {c : Cx} {q : ScanCx} {depth d n i : Nat}
   {v y p h : V} {σ τ : Ty} {w : Option Check.Ty} {s : Span}
   {x l r : SExpr} {op : BinaryOp} {mark : Option (Nat × Nat × Nat)}
 
@@ -134,14 +134,14 @@ theorem rhsDirect (kind : Typed op) (single : BodyExpr.sameLeft op l ≠ true)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.binary op l r) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c)
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.binary op l r) s)))
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (.binary op l r) s)))
     (layout : lay st layDepth v.ty = some σ)
-    (children : DirectChildren { c with met := mark } Γ 999 (n - charge c s - 2) (d-5) op w b l r) :
+    (children : DirectChildren { c with met := mark } Γ depth (n - charge c s - 2) (d-5) op w b l r) :
     ∃ t, tr (n - charge c s) .empty Γ { c with met := mark }
       (.mk (.binary op l r) s) = .ok ⟨σ,t⟩ := by
   let a := { c with met := mark }
   obtain ⟨caller,_,q,scanner,_,ok⟩ := operandScan mark fresh frame seen
-  obtain ⟨room,left,right⟩ := inferredScan (i := 999) (inferred kind) ok
+  obtain ⟨room,left,right⟩ := inferredScan (i := depth) (inferred kind) ok
   have cost : charge q s = charge c s := by rw [scanner]; rfl
   rw [cost] at room left right
   apply wrap (c := a) skip room

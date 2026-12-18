@@ -238,7 +238,7 @@ theorem Visit.markedComponent {j pos dst}
     (selected : BodyLimits.roots st = .ok rs)
     (scan : Scanned depth (scanCx c) (n+1) (.value (.mk (.component e j pos) s)))
     (hit : c.wantAtRec c.unit s = some dst)
-    (child : ∀ {v σ cs}, ProjectionBase c d b e v mid (depth-1) (n-2) σ →
+    (child : 2 ≤ n → ∀ {v σ cs}, ProjectionBase c d b e v mid (depth-1) (n-2) σ →
       v.ty = .tuple cs → cs[j]? = some raw.ty →
       ∃ term, trAt (n-2+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ e = .ok term) :
     ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.component e j pos) s) =
@@ -248,7 +248,7 @@ theorem Visit.markedComponent {j pos dst}
   subst n
   obtain ⟨σ,base⟩ := projectionBase run read test
   exact here.projectComponent (.inr rfl) (read.trans (congrArg some ty)) item
-    (ty ▸ base.layout) (child base ty item)
+    (ty ▸ base.layout) (child (by omega) base ty item)
 
 /-- A converted stored field only needs the expected-layout
 translation of the smaller receiver under this exact marker. -/
@@ -257,18 +257,19 @@ theorem Visit.markedField {dst}
     (selected : BodyLimits.roots st = .ok rs)
     (scan : Scanned depth (scanCx c) (n+1) (.value (.mk (.field e f) s)))
     (hit : c.wantAtRec c.unit s = some dst)
-    (child : ∀ {v σ id}, ProjectionBase c d b e v mid (depth-1) (n-2) σ → v.ty = .def_ id →
+    (child : 2 ≤ n → c.resAtRec c.unit f.span = none → ∀ {v σ id},
+      ProjectionBase c d b e v mid (depth-1) (n-2) σ → v.ty = .def_ id →
       ∃ term, trAt (n-2+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ e = .ok term) :
     DerivedRun d b e f raw mid ∨
       ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.field e f) s) = .ok ⟨τ,a⟩ := by
   rcases here.fieldBranch selected scan with call |
-    ⟨v,id,name,fs,fd,k,run,ty,base,decl,found,eq,_,cost,test⟩
+    ⟨v,id,name,fs,fd,k,run,ty,base,decl,found,eq,stored,cost,test⟩
   · exact .inl call
   simp [BodyLimits.Failure.charge,hit] at cost
   subst n
   obtain ⟨σ,receiver⟩ := projectionBase run (base.trans (congrArg some ty.symm)) test
   exact .inr (here.projectStored (.inr rfl) base decl found eq (ty ▸ receiver.layout)
-    (child receiver ty))
+    (child (by omega) stored receiver ty))
 
 /-- The actual receiver slot in the checked scope supplies the
 variable, even when the source receiver has no corresponding local. -/

@@ -311,29 +311,41 @@ private theorem writtenValue {owner args fs base} {f : Ident}
     simp [valueBudget,BodyLimits.Failure.charge,no] at eq
     exact ⟨k,by omega,(job _ _ _).mp child⟩
 
-theorem tupleBudget {xs : List SExpr}
-    (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.tuple xs) s)))
-    (plain : c.wantAtRec c.unit s = none) :
-    xs.length + 1 < n ∧ ∀ {e i}, (e,i) ∈ xs.zipIdx →
-      ∃ k, n = k+(2+i) ∧ Scanned d (scanCx c) k (.value e) := by
+theorem tupleRemaining {xs : List SExpr}
+    (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.tuple xs) s))) :
+    let budget := n - BodyLimits.Failure.charge c s
+    xs.length + 1 < budget ∧ ∀ {e i}, (e,i) ∈ xs.zipIdx →
+      ∃ k, budget = k+(2+i) ∧ Scanned d (scanCx c) k (.value e) := by
   obtain ⟨a,same,job,_⟩ := contextOf (scanCx c)
   have ok := (job _ _ _).mpr scan
   obtain ⟨_,_,rest⟩ := splitRun ok
   obtain ⟨_,_,passed⟩ := splitRun rest
-  have no : a.wantAtRec a.unit s = none := by rw [same]; exact plain
-  simp only [_root_.Surface.Expr.k,_root_.Surface.Expr.sp,no,Option.isSome_none,
-    Bool.false_eq_true,↓reduceIte,Nat.sub_zero,Bool.not_true,Bool.and_false] at passed
+  simp only [_root_.Surface.Expr.k,_root_.Surface.Expr.sp,Bool.not_true,Bool.and_false,
+    Bool.false_eq_true,↓reduceIte] at passed
+  have charge : BodyLimits.Failure.charge a s = BodyLimits.Failure.charge c s := by rw [same]; rfl
+  dsimp only
+  rw [← charge]
+  let budget := n - BodyLimits.Failure.charge a s
   obtain ⟨_,loop,last⟩ := splitRun passed
-  have fits : n-1-xs.length ≠ 0 := by
+  change BodyLimits.budget a s (budget-1-xs.length) "literal list" = .ok () at last
+  change xs.length + 1 < budget ∧ _
+  have fits : budget-1-xs.length ≠ 0 := by
     intro h
     rw [h] at last
     contradiction
   refine ⟨by omega,?_⟩
   intro e i mem
   have child := BodyLimits.eachScan
-    (f := fun x : SExpr × Nat => visit d a (n-1-1-x.2) (.value x.1)) loop _ mem
+    (f := fun x : SExpr × Nat => visit d a (budget-1-1-x.2) (.value x.1)) loop _ mem
   have idx := (List.getElem?_eq_some_iff.mp (List.mk_mem_zipIdx_iff_getElem?.mp mem)).choose
-  exact ⟨n-1-1-i,by omega,(job _ _ _).mp child⟩
+  exact ⟨budget-1-1-i,by omega,(job _ _ _).mp child⟩
+
+theorem tupleBudget {xs : List SExpr}
+    (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.tuple xs) s)))
+    (plain : c.wantAtRec c.unit s = none) :
+    xs.length + 1 < n ∧ ∀ {e i}, (e,i) ∈ xs.zipIdx →
+      ∃ k, n = k+(2+i) ∧ Scanned d (scanCx c) k (.value e) := by
+  simpa [BodyLimits.Failure.charge,plain] using tupleRemaining scan
 
 theorem tuplePosition {xs : List SExpr} {w a : Option Check.Ty}
     {pre rest : List (SExpr × Option Check.Ty)}
@@ -383,12 +395,16 @@ theorem ValuePath.scanned (selected : BodyLimits.roots st = .ok rs)
     unfold LocalScan
     rw [ValueScan.atStatement site.path]
     exact ⟨1000,_,.inl rfl,expectedValue (site.path.scanned selected site.scan).guard regular⟩
-  | scrutinee _ plain ih =>
-    refine descend (cost := 1) (ih (notImmediate trivial) rfl) ?_
+  | @scrutinee _ c i b e xs s w n mark fee _ entry ih =>
+    change LocalScan c n e
+    refine descend (cost := 1+fee) (ih (notImmediate trivial) rfl) ?_
     intro j m scan
-    obtain ⟨_,k,eq,rfl,child⟩ := valueMatchStart scan plain
+    have positive := (valueRoom scan).2
+    have paid : fee ≤ m := by cases entry <;> omega
+    rw [← Nat.sub_add_cancel paid] at scan
+    obtain ⟨_,k,eq,size,child⟩ := entry.matchStart scan
     cases eq
-    exact ⟨k+1,rfl,child⟩
+    exact ⟨k+1,by omega,child⟩
   | field _ plain stored ih =>
     exact descend (ih (notImmediate trivial) rfl) (fun scan => fieldValue scan plain stored regular)
   | getter _ plain resolved ih =>
@@ -403,6 +419,20 @@ theorem ValuePath.scanned (selected : BodyLimits.roots st = .ok rs)
     have paid := getterBudget scan resolved
     simp [BodyLimits.Failure.charge,hit] at paid
     exact ⟨m-1-1,by omega,paid.2.1⟩
+  | @markedField _ c _ _ e _ _ _ n _ _ hit stored ih =>
+    change LocalScan c n e
+    refine descend (cost := 3) (ih (notImmediate trivial) rfl) ?_
+    intro j m scan
+    obtain ⟨k,paid,child⟩ := fieldBudget (c := c) scan stored regular
+    simp [BodyLimits.Failure.charge,hit] at paid
+    exact ⟨k,by omega,child⟩
+  | @markedComponent _ c _ _ e _ _ _ _ n _ _ hit ih =>
+    change LocalScan c n e
+    refine descend (cost := 3) (ih (notImmediate trivial) rfl) ?_
+    intro j m scan
+    obtain ⟨k,paid,child⟩ := componentBudget (c := c) scan regular
+    simp [BodyLimits.Failure.charge,hit] at paid
+    exact ⟨k,by omega,child⟩
   | component _ plain ih =>
     exact descend (ih (notImmediate trivial) rfl) (fun scan => componentValue scan plain regular)
   | spread _ plain _ ih =>
@@ -413,10 +443,15 @@ theorem ValuePath.scanned (selected : BodyLimits.roots st = .ok rs)
       (fun scan => writtenValue scan plain (List.mem_append_right _ (.head _)) regular)
   | firstField _ plain _ _ _ ih =>
     exact descend (ih (notImmediate trivial) rfl) (fun scan => writtenValue scan plain (.head _) regular)
-  | element _ plain pos _ ih =>
-    apply descend (cost := 2+_) _ (fun scan => (tupleBudget scan plain).2 (tuplePosition pos))
-    rw [← Nat.add_assoc]
-    exact ih (notImmediate trivial) rfl
+  | @element _ c i b xs s w n e a z vs pre rest mark fee _ entry pos _ ih =>
+    change LocalScan c n e
+    have parent := ih (notImmediate trivial) rfl
+    rw [Nat.add_assoc n 2, Nat.add_assoc n] at parent
+    refine descend parent ?_
+    intro j m scan
+    obtain ⟨k,paid,child⟩ := (tupleRemaining scan).2 (tuplePosition pos)
+    rw [entry.charge] at paid
+    exact ⟨k,by omega,child⟩
 
 /-- For a match neither bypass is possible. Keep the scrutinee's
 checker path at the path budget and its scan at the actual value budget. -/
@@ -427,9 +462,9 @@ theorem ValuePath.matchScan {xs : Arms} (selected : BodyLimits.roots st = .ok rs
       Scanned (j+1) (scanCx c) (k+2) (.value (.mk (.match_ e xs) s)) ∧
       ValuePath rs Γ c d b e none (n-1) ∧ Scanned j (scanCx c) (k+1) (.value e) := by
   obtain ⟨depth,m,charge,scan⟩ := path.scanned selected (notImmediate trivial) rfl
-  obtain ⟨j,k,rfl,rfl,child⟩ := valueMatchStart scan plain
+  obtain ⟨j,k,rfl,rfl,child⟩ := (ValueEntry.plain plain).matchStart scan
   refine ⟨j,k,charge,scan,?_,child⟩
-  exact .scrutinee (by rwa [show n - 1 + 1 = n by omega]) plain
+  exact .scrutinee (fee := 0) (mark := c.met) (by rwa [show n - 1 + 1 = n by omega]) (.plain plain)
 
 open _root_.Surface.Check (St V)
 variable {mid after : St} {raw result : V} {τ : Ty} {Φ : FnTyEnv} {depth pathFuel : Nat}

@@ -14,6 +14,129 @@ variable {st b : St} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {d depth k : Nat}
   {e body : SExpr} {xs : Arms} {want : Option Check.Ty} {t : Check.Ty}
   {τ : Ty} {p : Pattern} {pos : Span} {a : ScanCx}
 
+/-- The selected value visit supplies the replay result even if a
+destination consumed a scan step or a flat probe skipped the leaf. -/
+theorem Visit.replayLeaf {raw result v : V} {mid after u : St} {fuel}
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) pos) want raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    {loc} (leaf : ArmLeaf xs (.mk p body loc)) :
+    ∃ j, j < checkDepth ∧ BodyLimits.replayPattern (ValueScan.scanCx c) (j+1) v.ty p = none := by
+  obtain ⟨depth,n,_,scan⟩ := here.path.scanned selected
+    (by simp only [immediate,_root_.Surface.Expr.k]; split <;> first | contradiction | rfl) rfl
+  obtain ⟨k,fee,mark,rfl,entry⟩ := scannedEntry scan
+  obtain ⟨j,m,rfl,rfl,_⟩ := entry.matchStart scan
+  obtain ⟨a,same,_,plan⟩ := entry.matchScan scan (valueScrutineeRead selected here expr)
+  rw [← same]
+  exact leaf.replayed plan
+
+/-- A selected action supplies both the source branch and the replay
+comparison at its checked scrutinee type. The arm loop starts in the
+state returned by that same expression check. -/
+theorem stepReplayLeaf {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
+    {rs : BodyLimits.RequestRoots st} {z : St} {n loc}
+    (selected : BodyLimits.roots st = .ok rs)
+    (reached : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e xs) pos) z (n+2) Γ c alg out)
+    (leaf : ArmLeaf xs (.mk p body loc)) :
+    ∃ v u, (Check.exprAt d e none).run b = .ok (v,u) ∧
+      Origin d v.ty rs.state u xs (.mk p body loc) ∧
+      ∃ j, j < checkDepth ∧ BodyLimits.replayPattern (ValueScan.scanCx c) (j+1) v.ty p = none := by
+  obtain ⟨v,u,expr,runs⟩ := stepMatch selected reached
+  obtain ⟨sc,same,_,plan⟩ := stepMatchScan selected reached.site (stepScrutineeRead selected reached expr)
+  refine ⟨v,u,expr,leaf.origin runs,?_⟩
+  rw [← same]
+  exact leaf.replayed plan
+
+/-- The queue uses the checked scrutinee's layout. Each conditional
+advance or expansion retains the source pattern result for the body. -/
+theorem stepOrderedHead {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
+    {rs : BodyLimits.RequestRoots st} {z u : St} {n} {v : V}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e xs) pos) z (n+2) Γ c alg out)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (retry : ∀ {cs}, c.ctorInfo v.ty = .ok cs → flatNames c v.ty xs = true →
+      ∃ pts msg, c.payloadTys v.ty = .ok pts ∧
+        FirstRefusal (Γ.extend c.matchVar (Front.sumTy pts)) c alg out n xs pts cs msg) :
+    ∃ σ, lay c.st layDepth v.ty = some σ ∧
+      ∀ {k p body loc rest},
+      QueueAt c v.ty (fun _ => varAt (Φ := Φ) c.matchVar σ) n xs (k+1) (.mk p body loc :: rest) →
+      (∀ ps s, p ≠ Pattern.mk (.or ps) s) →
+      Origin d v.ty rs.state u xs (.mk p body loc) ∧
+      (∃ j, j < checkDepth ∧ BodyLimits.replayPattern (ValueScan.scanCx c) (j+1) v.ty p = none) ∧
+      Matched (Γ.extend c.matchVar σ) c k p v.ty (fun _ => varAt (Φ := Φ) c.matchVar σ) ∧
+      ∃ a : ScanCx, a.toCx = ValueScan.scanCx c ∧
+        BodyLimits.Failure.visit 999 a k (.action body) = .ok () := by
+  obtain ⟨a,same,test,plan⟩ := stepOrderedScan selected here expr retry
+  obtain ⟨_,σ,layout⟩ := scannedSiteLayout same test (stepScrutineeRead selected here expr)
+  refine ⟨σ,layout,?_⟩
+  intro k p body loc rest path single
+  obtain ⟨_,_,checked,origin,clear⟩ := stepReplayLeaf selected here (path.leaf _ (.head _))
+  rw [expr] at checked
+  cases checked
+  exact ⟨origin,clear,stepQueuePlan selected here expr layout path
+    (path.patternPassed same same single plan),a,same,(path.reaches same single).passes plan⟩
+
+/-- A successful flat probe preserves the source leaf and uses the
+full action budget even after earlier constructors selected bodies. -/
+theorem stepFlatHead {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
+    {rs : BodyLimits.RequestRoots st} {z u : St} {n} {v : V}
+    {cs} {ctor : Families.Matching.Constructor} {i binds}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e xs) pos) z (n+2) Γ c alg out)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (names : c.ctorInfo v.ty = .ok cs) (flat : flatNames c v.ty xs = true)
+    (path : ProbeAt (ctorProbe c n xs) cs.zipIdx (ctor,i))
+    (hit : ctorProbe c n xs (ctor,i) = .ok (binds,body)) :
+    (∃ p loc k, k ≤ n ∧ Origin d v.ty rs.state u xs (.mk p body loc) ∧
+      (∀ ps s, p ≠ Pattern.mk (.or ps) s) ∧
+      patBinds ctor.1 (ctor.2.map c.patternField) k p = some (.ok binds) ∧
+      ∃ j, j < checkDepth ∧ BodyLimits.replayPattern (ValueScan.scanCx c) (j+1) v.ty p = none) ∧
+    ∃ a : ScanCx, a.toCx = ValueScan.scanCx c ∧
+      BodyLimits.Failure.visit 999 a n (.action body) = .ok () := by
+  constructor
+  · obtain ⟨p,loc,k,le,leaf,single,bind⟩ := selectedLeaf (name := ctor.1)
+      (fields := ctor.2.map c.patternField) (fuel := n) (src := xs) hit
+    obtain ⟨_,_,checked,origin,pass⟩ := stepReplayLeaf selected here leaf
+    rw [expr] at checked
+    cases checked
+    exact ⟨p,loc,k,le,origin,single,bind,pass⟩
+  obtain ⟨a,same,_,plan⟩ := stepMatchScan selected here.site (stepScrutineeRead selected here expr)
+  have known : a.toCx.ctorInfo v.ty = .ok cs := by rw [same]; exact names
+  have direct : flatNames a.toCx v.ty xs = true := by rw [scanFlatNames same,flat]
+  have probe : ctorProbe a n xs = ctorProbe c n xs := by rw [same]; rfl
+  refine ⟨a,same,?_⟩
+  exact (ProbeAt.stepReaches (sc := a) (by rw [probe]; exact path) known direct
+    (scannedReplay plan) (by rw [probe]; exact hit)).passes plan
+
+/-- The induction starts at the original checked pattern. Replay
+covers that whole pattern even when dispatch selected a nested leaf. -/
+theorem ArmLeaf.stepSource {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
+    {rs : BodyLimits.RequestRoots st} {z : St} {n loc}
+    (leaf : ArmLeaf xs (.mk p body loc))
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e xs) pos) z (n+2) Γ c alg out) :
+    ∃ v u orig a pat m y, (Check.exprAt d e none).run b = .ok (v,u) ∧
+      ArmLeaf [.mk orig body loc] (.mk p body loc) ∧
+      PatternPath rs d a orig v.ty ∧
+      (Check.patternAt d orig v.ty none).run a = .ok (pat,m) ∧
+      (Check.stepBranchAt d body rs.state).run m = .ok ((),y) ∧
+      BodyLimits.replayPattern (ValueScan.scanCx c) checkDepth v.ty orig = none := by
+  obtain ⟨v,u,expr,runs⟩ := stepMatch selected here
+  obtain ⟨pre,orig,rest,q,a,pat,m,y,split,child,prior,enter,run,branch⟩ :=
+    (leaf.origin runs).sourceRun
+  subst xs
+  refine ⟨v,u,orig,a,pat,m,y,expr,child,.step here.site expr prior enter,run,branch,?_⟩
+  obtain ⟨sc,same,_,plan⟩ := stepMatchScan selected here.site (stepScrutineeRead selected here expr)
+  have clear := scannedReplay plan
+  unfold BodyLimits.replaySite at clear
+  rw [← same]
+  exact List.findSome?_eq_none_iff.mp clear (.mk orig body loc)
+    (List.mem_append_right pre (.head _))
+
 /-- The original pattern produced the checker state for this child.
 Expansion retains the exact source index and checked expectation. -/
 structure ArmSource (st : St) (d : Nat) (b : St) (e : SExpr) (xs : Arms)

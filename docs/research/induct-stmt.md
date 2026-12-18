@@ -740,9 +740,10 @@ checks the binding strategy, an override and an inherited field in both
 cases.
 
 [`Braces.sites`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtSpread.lean)
-uses `ValuePath.spreadSurvives` for value lets. Action lets use
-`ValueSlot.spread` and the committed statement interval. The two
-recording wrappers preserve the nominal owner. `rhsSpread` inverts
+uses `ValueSlot.spread` and the committed statement interval for both
+value and action lets. `nestedSlot` transports each recording in the
+actual base or explicit field to its enclosing row. The two recording
+wrappers preserve the nominal owner. `rhsSpread` inverts
 the checker through the last written entry, rules out a variant,
 and recovers the base's actual input, layout and smaller value scan.
 Computed rows retain the source scope under a fresh temporary. The
@@ -757,20 +758,157 @@ scope and transported to the deeper context for computed bases. The gate
 checks a fully inherited row, a Boolean override and a local shorthand in
 both spread contexts.
 
-`directFields` reuses that row proof without a base. It recovers the
-intrinsic nominal type from the final read, carries the checked field
-list forward and requires coverage of every declared field. A named
-constructor would give a successful payload lookup, contradicting a
-struct declaration at the same index. The gate checks reordered Boolean
-fields and rejection of an incomplete row. Recursive base and field
-translations, shorthand source agreement and variant injection remain
-open.
+For a literal without a base, `rhsStruct` recovers the intrinsic nominal
+type from the final read. Both structs and named constructors use
+`directFields` for the complete row. For variants, `namedRead` recovers
+the constructor index written after the fields. `namedTerm` uses that
+same index to select the payload layout and inject the ordered row into
+the sum. The gate checks a nullary first tag, a second tag with fields
+written in reverse order and rejection of an empty row for the second
+tag.
+
+`rowSources` reconstructs a records `Visit` for predicate lets using
+the annotation exit and both recording wrappers. `Visit.shortSource`
+then supplies each shorthand in the checked row. For action lets,
+[`Short.sources`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtShort.lean)
+uses the state after the negative probe and the field's actual position
+in the checker run. `Short.actionLocals` excludes extra locals across
+guards and earlier bindings. The gate evaluates a nested nullary
+constructor and repeats the action let with a local shadowing that
+constructor.
+
+`fieldValues` uses the published names to identify the declaration
+selected by the checker. It transports the frame through the row start
+and preceding entries, then recovers the child layout from the expected
+type. `fieldSlots` takes an `InsideValue` for the field or a nested
+operand. It uses `ValueSlot.written` with the committed interval for
+both predicate and action lets. It tracks the write through later
+fields, a spread or the final tag, and the outer recording wrappers. The gate checks a computed Boolean after
+a constructor shorthand, rejects a tag in the Boolean field and checks
+two distinct field slots against a conflicting same-span pair.
+`immediateField` uses compatibility before and after coercion to identify
+the bit-vector destination with the recorded sign and width. The records
+proof then builds the literal directly. A reversed named payload with
+signed −128 and unsigned 65535 takes four fuel and fails at three.
+For unmarked leaves outside this shortcut, `rhsLeafReady` uses the
+field's own scan depth. The gate checks a negative integer alongside
+`255u8` and rejects `256u8` at the field's digit limit.
+
+For a nested `Nat` field without a recorded conversion, `nestedField`
+recovers the source type from the surviving write. The destination
+scan supplies the conversion for that source and declaration. The gate
+checks tuple widening without a conversion marker and narrowing with
+one. The same narrowing term accepts `(7, 11)` and evaluates to an
+error for `(-1, 11)` at the nested Nat destination.
+
+`fieldReady` derives the expected-type result from the ordinary
+field translation. For nonempty bit-vector sets, `setList` extracts the
+ordinary element translations and `moreList` preserves them with one
+extra fuel step. The gate compares both terms for a field containing
+7 and 255 at unsigned width 8.
+
+For a nonempty tuple field, `fromParts` uses the same `rhsTuple` proof
+as an initializer, with the scan depth reduced by one. It applies any
+matching outer conversion once. The control checks the second component
+of an Int and Nat pair at nine fuel and rejects eight.
+
+For nonempty sequence and set fields, `listReady` uses `listValues` to
+build the list from checked element visits at depth 998. If an outer
+conversion changes the context of a bit-vector set, `ListWork` also
+asks for those visits in the original context. Two applications of
+`moreList` recover the expected-type budget there. The gate checks both
+collection forms with a final Int receiver at a Nat destination. Both
+need ten fuel, preserve the values for 2 and reject −1.
+
+For ordinary and generic paths, `Paths.plain` and `Paths.generic`
+use the field's checker state and scan. Only the constant definition's
+value recurses. The gate checks a constant, a nullary constructor and
+a cached generic constructor in one row, and rejects a recursive
+constant stack in both recording modes.
+
+For stored and derived accesses inside fields, the row prefix carries
+constructor agreement and the caller context to the access. The suffix
+preserves its dispatch through later writes. `Fields.rhsField` uses both
+facts with the receiver slot. The gate projects a stored field and
+invokes a derived method after a sibling or above a computed spread,
+in ordinary and specialized recording modes.
+
+For binary fields, `Binary.rhsBinary` dispatches the same six cases
+as an initializer. The scan supplies depth 998 for field operands and
+999 for initializer operands. The gate checks right-first inference,
+equality, ordering, addition and subtraction chains, sequence append,
+fixed-width set membership and both range endpoint conventions.
+The same recursive translations and operand recording premises remain.
+
+For unary fields, `rhsNot` and `rhsMinus` use the nested operand slot
+at the field scan depth. The gate checks Boolean negation, double
+negation and signed eight-bit values. The checker rejects −129 and
+accepts −128. The scanner reports `bitNot` on the operator expression
+and `bitDigits` on the malformed operand of minus.
+
+For projection and index fields, `fieldTerm` uses the nested slot to
+recover the layout of the selected tuple, sequence or map. The gate
+checks a projection followed by each index kind. Giving the operands
+the same span triggers the checker's type conflict diagnostic.
+
+For block and conditional fields, `Nested.rhsBlock` and
+`Conditional.rhsIf` follow the block suffixes and checked arms at
+the field scan depth. A control declares fields in the opposite order
+to their writes. The block and both conditional arms bind the same
+local name to different values. The gate checks both outcomes.
+
+For range fields, `rhsRange` checks both endpoints at the same budget.
+In the fixture, both inclusive and exclusive ranges need seven fuel.
+The upper endpoint appears only for the inclusive range.
+
+For nonempty map fields, `rhsMap` consumes the checked row positions at
+depth 998. `StmtPath.entryFresh` excludes the generated entry name at
+any temporary depth, so `EntrySpace.deeper` carries freshness through a
+computed spread. The control reads the receiver as both key and value,
+checks the inherited flag and both entries, and rejects a duplicate
+key and a negative Nat value separately.
+
+`baseAt` derives the expected-type translation of a spread base from
+its ordinary translation. A nonempty set cannot check against a nominal
+owner. An empty set can, and uses ordinary translation even if a single
+field gives the record a set-of-bits layout. The gate checks both cases.
+For an unmarked local or `self`, `directBase` uses the frame after all
+overrides. `RhsSuffix.body` removes the recording wrappers so the final
+resolution can be recovered at the inner name span. The control gives
+the local and receiver different values, checks both recording modes
+and rejects a conflicting write at that span. `directReady` also handles
+unmarked leaves and empty literals, for both spread bases and explicit
+fields. The gate evaluates all four empty literal forms in fields,
+including set syntax at map type.
+
+For a recorded conversion with the checked layout and a fresh marker,
+`convertedReady` covers the same forms. `localValue` uses the inner
+name span at the reduced budget. The shared `rhsMeet` proof applies
+the conversion at the outer expression span. Local and receiver fields
+at a Nat destination accept zero and reject minus one.
+
+Computed bases use `fieldTerm` at the same scan depth as explicit
+fields. `rhsSpread` carries constructor agreement and the caller context
+through every override to the base's checker input. The gate indexes a
+sequence of records, replaces one field and inherits the other in both
+recording modes. Reusing the override's integer span for the sequence
+fails the checker. Forms outside `FieldWork`'s supported cases still
+need ordinary translation. Recursive children and incompatible recorded
+destinations remain open.
+
+Explicit fields use the same proof at the earlier point where their
+expression ran. `Short.afterRow` and `Short.beforeRow` carry the
+resolution history back through the final constructor write or spread
+and the rest of the row. A computed spread extends the translation
+environment but keeps this history. The gate checks that an override
+reads its local or receiver, inherits the untouched field and rejects
+a conflicting name written by the later spread.
 
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.
 For nonempty tuples,
-[`rhsTuple`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtProducts.lean)
+[`rhsTuple`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTuples.lean)
 requires translations only at the checked element positions. It derives
 the frame, scan and layout for each element. The parent marker remains
 in effect throughout the list.

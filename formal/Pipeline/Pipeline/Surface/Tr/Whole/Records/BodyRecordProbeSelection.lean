@@ -250,11 +250,172 @@ private theorem prefixPlan {pre rest : List (Constructor × Nat)} {a : Construct
 
 variable {cs : List Constructor} {t : Check.Ty} {s : Span} {a : Constructor} {i : Nat}
 
+/-- The shared scanner rejects a changed role before flat selection or ordered retry. -/
+theorem scannedReplay {step : Bool} {n depth : Nat}
+    (ok : (ArmPlan.plan sc s step t n xs).run depth sc step t = .ok ()) :
+    BodyLimits.replaySite sc.toCx t xs = none := by
+  cases hit : BodyLimits.replaySite sc.toCx t xs with
+  | none => rfl
+  | some z => exact False.elim ((ArmPlan.replayIssue hit).rejects ok)
+
+/-- A successful plan checks every source alternative, including those
+skipped by a flat probe. Each expansion consumes one replay level. -/
+theorem ArmLeaf.replayed {step : Bool} {n depth : Nat} {arm : _root_.Surface.Arm}
+    (leaf : ArmLeaf xs arm)
+    (ok : (ArmPlan.plan sc s step t n xs).run depth sc step t = .ok ()) :
+    ∃ j, j < checkDepth ∧ BodyLimits.replayPattern sc.toCx (j+1) t (headPattern arm) = none := by
+  induction leaf with
+  | @source arm mem =>
+    obtain ⟨p,e,pos⟩ := arm
+    have clear := scannedReplay ok
+    unfold BodyLimits.replaySite at clear
+    exact ⟨checkDepth-1,by decide,List.findSome?_eq_none_iff.mp clear _ mem⟩
+  | @expand ps loc body pos p _ mem ih =>
+    obtain ⟨j,lt,pass⟩ := ih
+    rw [headPattern,BodyLimits.replayPattern] at pass
+    have child : BodyLimits.replayPattern sc.toCx j t p = none :=
+      List.findSome?_eq_none_iff.mp pass p mem
+    cases j with
+    | zero => rw [BodyLimits.replayPattern] at child; contradiction
+    | succ j => exact ⟨j,by omega,child⟩
+
+section
+local instance : LawfulBEq Check.PatternRole where
+  rfl := by
+    intro role
+    cases role with
+    | binding => rfl
+    | ctor t i => change ((t == t) && (i == i)) = true; simp
+  eq_of_beq := by
+    intro x y
+    cases x <;> cases y <;> intro h <;> first | rfl | contradiction | skip
+    rename_i t i u j
+    change ((t == u) && (i == j)) = true at h
+    obtain ⟨rfl,rfl⟩ := (by simpa using h : t = u ∧ i = j)
+    rfl
+
+/-- Replay identifies an actual recording. An ordinary recording is
+usable only when the specialized key is absent. -/
+theorem roleRecording {c : Cx} {role : Check.PatternRole}
+    (pass : BodyLimits.roleAgrees c s t role = true) :
+    c.st.patternRoles.get? (some c.key,c.unit,s.lo,s.hi) = some (t,role) ∨
+    (c.st.patternRoles.get? (some c.key,c.unit,s.lo,s.hi) = none ∧
+      c.st.patternRoles.get? (none,c.unit,s.lo,s.hi) = some (t,role)) := by
+  unfold BodyLimits.roleAgrees at pass
+  simpa using (eq_of_beq pass)
+
+end
+
+/-- Compare the final lookup to the recorded decision at the pattern
+span. A binding is distinct from every constructor index. -/
+theorem replayPathRole {c : Cx} {p : _root_.Surface.Path}
+    (pass : BodyLimits.replayPattern c k t (.mk (.path p) s) = none) :
+    BodyLimits.roleAgrees c s t (match c.lookupCtor t p with
+      | some (i,_,_) => .ctor t i
+      | none => .binding) = true := by
+  cases k with
+  | zero => rw [BodyLimits.replayPattern] at pass; contradiction
+  | succ k =>
+    rw [BodyLimits.replayPattern] at pass
+    split <;> rename_i eq <;> rw [eq] at pass <;> simpa using pass
+
+theorem ArmLeaf.pathRole {step : Bool} {n depth : Nat} {p : _root_.Surface.Path} {loc pos}
+    (leaf : ArmLeaf xs (.mk (.mk (.path p) loc) body pos))
+    (ok : (ArmPlan.plan sc s step t n xs).run depth sc step t = .ok ()) :
+    BodyLimits.roleAgrees sc.toCx loc t (match sc.toCx.lookupCtor t p with
+      | some (i,_,_) => .ctor t i
+      | none => .binding) = true := by
+  obtain ⟨_,_,pass⟩ := leaf.replayed ok
+  exact replayPathRole pass
+
+/-- A struct has no constructor role, but all supplied fields still
+require replay. A named variant also checks its own constructor index. -/
+theorem replayNamed {c : Cx} {path : _root_.Surface.Path} {ps rest}
+    (ok : BodyLimits.replayPattern c (k+1) t (.mk (.named path ps rest) s) = none) :
+    ∃ fs, (c.structFields t = .ok fs ∨
+      ∃ msg i name, c.structFields t = .error msg ∧ c.lookupCtor t path = some (i,name,fs) ∧
+        BodyLimits.roleAgrees c s t (.ctor t i) = true) ∧
+      ∀ x v, (x,v) ∈ ps → ∃ f, fs.find? (·.name == x.text) = some f ∧
+        BodyLimits.replayPattern c k f.ty (BodyStmt.Guard.shorthand x v) = none := by
+  rw [BodyLimits.replayPattern] at ok
+  dsimp only at ok
+  split at ok
+  case' h_1 fs hit => refine ⟨fs,.inl hit,?_⟩
+  case' h_2 msg miss =>
+    split at ok
+    · contradiction
+    split at ok
+    case isFalse => contradiction
+    rename_i i name fs found agree
+    refine ⟨fs,.inr ⟨msg,i,name,miss,found,agree⟩,?_⟩
+  all_goals
+    intro x v mem
+    have child := List.findSome?_eq_none_iff.mp ok (x,v) mem
+    dsimp only at child
+    split at child
+    · contradiction
+    exact ⟨_,by assumption,child⟩
+
+/-- Positional replay pairs each supplied pattern with its field in
+declaration order. It also verifies the enclosing constructor role. -/
+theorem replayPositional {c : Cx} {path : _root_.Surface.Path} {ps}
+    (ok : BodyLimits.replayPattern c (k+1) t (.mk (.positional path ps) s) = none) :
+    ∃ i name fs, c.lookupCtor t path = some (i,name,fs) ∧
+      BodyLimits.roleAgrees c s t (.ctor t i) = true ∧
+      ∀ q f, (q,f) ∈ ps.zip fs → BodyLimits.replayPattern c k f.ty q = none := by
+  rw [BodyLimits.replayPattern] at ok
+  dsimp only at ok
+  split at ok
+  · contradiction
+  split at ok
+  · rename_i i name fs hit agree
+    exact ⟨i,name,fs,hit,agree,fun q f mem => List.findSome?_eq_none_iff.mp ok (q,f) mem⟩
+  contradiction
+
+private theorem structNoPayload {c : Cx} {path : _root_.Surface.Path} {fs}
+    (row : c.structFields t = .ok fs) : BodyLimits.constructorFields c t path = none := by
+  cases t <;> simp only [Cx.structFields] at row <;> try contradiction
+  split at row <;> try contradiction
+  rename_i hit
+  simp [BodyLimits.constructorFields,Cx.lookupCtor,Cx.ctorInfo,hit,throw]
+
+/-- Use the same child list as the shared pattern scan. Replay depth
+drops once, independent of the field index and the translation cost. -/
+theorem replayField {c : Cx} {kind fee items bind u}
+    (fields : BodyLayout.PatternFields c bind t kind fee items)
+    (ok : BodyLimits.replayPattern c (k+1) t (.mk kind s) = none)
+    (member : (p,u) ∈ items) : BodyLimits.replayPattern c k u p = none := by
+  cases fields with
+  | bare => cases member
+  | tuple =>
+    rw [BodyLimits.replayPattern] at ok
+    exact List.findSome?_eq_none_iff.mp ok (p,u) member
+  | positional found =>
+    obtain ⟨i,name,fs,hit,_,children⟩ := replayPositional ok
+    simp only [BodyLimits.constructorFields,hit,Option.map_some,Option.some.injEq] at found
+    subst fs
+    rw [List.zip_map_right] at member
+    obtain ⟨⟨q,f⟩,mem,eq⟩ := List.mem_map.mp member
+    cases eq
+    exact children q f mem
+  | named found =>
+    obtain ⟨fs,source,children⟩ := replayNamed ok
+    rcases source with row | ⟨_,_,_,_,hit,_⟩
+    · rw [structNoPayload row] at found; contradiction
+    simp only [BodyLimits.constructorFields,hit,Option.map_some,Option.some.injEq] at found
+    subst fs
+    obtain ⟨⟨x,v⟩,mem,eq⟩ := List.mem_filterMap.mp member
+    obtain ⟨f,read,child⟩ := children x v mem
+    simp only [read,Option.bind_eq_bind,Option.bind] at eq
+    cases eq
+    exact child
+
 /-- Flat value probes run one unit below the retry budget. Step probes
 use the full budget. Both retain each earlier selected expression. -/
 theorem ProbeAt.planPrefix {step : Bool} {n : Nat}
     (visit : ProbeAt (ctorProbe sc k xs) cs.zipIdx (a,i))
     (known : sc.toCx.ctorInfo t = .ok cs) (flat : flatNames sc.toCx t xs = true)
+    (clearRoles : BodyLimits.replaySite sc.toCx t xs = none)
     (budget : (if step then n else n-1) = k) :
     ∃ bodies : List SExpr, ∃ tail, ArmPlan.plan sc s step t n xs = bodies.foldr (ArmPlan.arm k)
       (ArmPlan.flat sc k xs (ArmPlan.ordered sc s t n xs) (⟨a.1,a.2⟩ :: tail)) := by
@@ -264,14 +425,15 @@ theorem ProbeAt.planPrefix {step : Bool} {n : Nat}
     cases h : BodyLimits.ctors sc.toCx t with
     | nil => rw [h] at split; simp at split
     | cons => rfl
-  simp only [ArmPlan.plan,flat,nonempty,Bool.not_true,Bool.or_self,Bool.false_eq_true,↓reduceIte,budget]
+  simp only [ArmPlan.plan,clearRoles,flat,nonempty,Bool.not_true,Bool.or_self,Bool.false_eq_true,↓reduceIte,budget]
   exact prefixPlan split prior
 
 theorem ProbeAt.stepReaches {binds} (visit : ProbeAt (ctorProbe sc k xs) cs.zipIdx (a,i))
     (known : sc.toCx.ctorInfo t = .ok cs) (flat : flatNames sc.toCx t xs = true)
+    (clearRoles : BodyLimits.replaySite sc.toCx t xs = none)
     (hit : ctorProbe sc k xs (a,i) = .ok (binds,body)) :
     ArmPlan.Reaches (ArmPlan.plan sc s true t k xs) k body := by
-  obtain ⟨bodies,tail,eq⟩ := visit.planPrefix (step := true) (s := s) (n := k) known flat rfl
+  obtain ⟨bodies,tail,eq⟩ := visit.planPrefix (step := true) (s := s) (n := k) known flat clearRoles rfl
   have chosen : ArmPlan.probe sc k xs ⟨a.1,a.2⟩ = some (.selected,body) :=
     probeSelected.mpr ⟨binds,hit⟩
   rw [eq,ArmPlan.flat,chosen]
@@ -284,13 +446,14 @@ theorem ProbeAt.stepReaches {binds} (visit : ProbeAt (ctorProbe sc k xs) cs.zipI
 enclosing plan, even after earlier payload branches were selected. -/
 theorem StepSpent.issue {d : Nat} {state : Check.Ty} {b : Check.St} {loc : Span}
     (spent : StepSpent sc.toCx k xs cs d t state b loc)
-    (known : sc.toCx.ctorInfo t = .ok cs) (flat : flatNames sc.toCx t xs = true) :
+    (known : sc.toCx.ctorInfo t = .ok cs) (flat : flatNames sc.toCx t xs = true)
+    (clearRoles : BodyLimits.replaySite sc.toCx t xs = none) :
     ArmPlan.Issue sc t (ArmPlan.plan sc s true t k xs) loc (.limit .bodyFuel) := by
   obtain ⟨a,i,p,e,pos,visit,hit,_,rfl⟩ := spent
   have stop : ArmPlan.probe sc k xs ⟨a.1,a.2⟩ = some (.exhausted p.sp,e) :=
     scannedExhaustion.mpr ⟨p,pos,hit,rfl⟩
   obtain ⟨bodies,tail,eq⟩ :=
-    ProbeAt.planPrefix (sc := sc) (step := true) (s := s) (n := k) visit known flat rfl
+    ProbeAt.planPrefix (sc := sc) (step := true) (s := s) (n := k) visit known flat clearRoles rfl
   rw [eq,ArmPlan.flat,stop]
   clear eq
   induction bodies with
@@ -307,7 +470,8 @@ constructor tests are needed to recover the scanner's prefix. -/
 private theorem FirstRefusal.orderedWith
     (failed : FirstRefusal Γ c alg out k xs pts cs msg) (fields : c.patternField = sc.toCx.patternField)
     (paid : msg ≠ exhausted)
-    (known : sc.toCx.ctorInfo t = .ok cs) (flat : flatNames sc.toCx t xs = true) :
+    (known : sc.toCx.ctorInfo t = .ok cs) (flat : flatNames sc.toCx t xs = true)
+    (clearRoles : BodyLimits.replaySite sc.toCx t xs = none) :
     ∃ bodies : List SExpr, ArmPlan.plan sc s true t k xs =
       bodies.foldr (ArmPlan.arm k) (ArmPlan.ordered sc s t k xs) := by
   obtain ⟨pre,name,fs,i,rest,split,prior,refused⟩ := failed
@@ -318,7 +482,7 @@ private theorem FirstRefusal.orderedWith
     rw [fields] at hit
     exact ⟨(binds,e),hit⟩
   obtain ⟨bodies,tail,eq⟩ :=
-    path.planPrefix (sc := sc) (step := true) (s := s) (n := k) known flat rfl
+    path.planPrefix (sc := sc) (step := true) (s := s) (n := k) known flat clearRoles rfl
   refine ⟨bodies,?_⟩
   rw [eq,ArmPlan.flat]
   rw [fields] at refused
@@ -330,10 +494,11 @@ original budget after the earlier flat bodies. -/
 theorem FirstRefusal.ordered {Φ : FnTyEnv} {Γ : TyEnv} {F : TyEnv → Type} {alg : Alg Φ F}
     {out : Out Φ F} {pts : List Ty} {msg : String}
     (failed : FirstRefusal Γ sc.toCx alg out k xs pts cs msg) (paid : msg ≠ exhausted)
-    (known : sc.toCx.ctorInfo t = .ok cs) (flat : flatNames sc.toCx t xs = true) :
+    (known : sc.toCx.ctorInfo t = .ok cs) (flat : flatNames sc.toCx t xs = true)
+    (clearRoles : BodyLimits.replaySite sc.toCx t xs = none) :
     ∃ bodies : List SExpr, ArmPlan.plan sc s true t k xs =
       bodies.foldr (ArmPlan.arm k) (ArmPlan.ordered sc s t k xs) :=
-  failed.orderedWith rfl paid known flat
+  failed.orderedWith rfl paid known flat clearRoles
 
 theorem orderedSuffix {depth n : Nat} {step : Bool} {bodies : List SExpr}
     (ok : (bodies.foldr (ArmPlan.arm k) (ArmPlan.ordered sc s t n xs)).run
@@ -351,7 +516,7 @@ theorem FirstRefusal.scan {depth : Nat}
     (flat : flatNames sc.toCx t xs = true)
     (ok : (ArmPlan.plan sc s true t k xs).run depth sc true t = .ok ()) :
     (ArmPlan.ordered sc s t k xs).run depth sc true t = .ok () := by
-  obtain ⟨_,eq⟩ := failed.orderedWith (sc := sc) (s := s) (by rw [same]; rfl) paid known flat
+  obtain ⟨_,eq⟩ := failed.orderedWith (sc := sc) (s := s) (by rw [same]; rfl) paid known flat (scannedReplay ok)
   rw [eq] at ok
   exact orderedSuffix ok
 

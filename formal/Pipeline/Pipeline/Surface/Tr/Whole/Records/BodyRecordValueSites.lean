@@ -130,7 +130,9 @@ theorem ValuePath.room {g : Graph} {model : String}
   | guard site =>
     obtain ⟨unit,depth⟩ := statementRoom hc selected site.path
     exact ⟨unit,by omega⟩
-  | scrutinee _ _ ih | field _ _ _ ih | getter _ _ _ ih | markedGetter _ _ _ ih | component _ _ ih | firstField _ _ _ _ _ ih
+  | scrutinee _ _ ih | field _ _ _ ih | markedField _ _ _ ih
+  | getter _ _ _ ih | markedGetter _ _ _ ih
+  | component _ _ ih | markedComponent _ _ ih | firstField _ _ _ _ _ ih
   | computed _ _ _ _ ih | written _ _ _ ih | spread _ _ _ ih | element _ _ _ _ ih => exact ⟨ih.1,by omega⟩
 
 /-- Constructor agreement for the original source pattern. The
@@ -179,7 +181,9 @@ private theorem nameFacts (path : ValuePath rs Γ c d b e want n) :
   induction path with
   | predicate site | returned site _ _ | rhs site _ | guard site =>
     exact ⟨site.path.separate,site.path.spare⟩
-  | scrutinee _ _ ih | field _ _ _ ih | getter _ _ _ ih | markedGetter _ _ _ ih | component _ _ ih | firstField _ _ _ _ _ ih
+  | scrutinee _ _ ih | field _ _ _ ih | markedField _ _ _ ih
+  | getter _ _ _ ih | markedGetter _ _ _ ih
+  | component _ _ ih | markedComponent _ _ ih | firstField _ _ _ _ _ ih
   | written _ _ _ ih | spread _ _ _ ih | element _ _ _ _ ih => exact ih
   | computed _ _ _ _ ih => exact ⟨ih.1,ih.2.deeper⟩
 
@@ -232,13 +236,14 @@ theorem valueArmPlan {Φ : FnTyEnv} {raw result : V} {after : St} {τ σ : Ty}
   obtain ⟨out,fresh,spare⟩ := ok.post (scopeFrame enter frame) sep space.deeper
   exact ⟨⟨ok.state.trans visit.finalState,out⟩,fresh,spare⟩
 
-theorem QueueAt.lookups {Φ : FnTyEnv} {σ τ : Ty} {raw result : V} {after : St}
+theorem QueueAt.lookups {caller : Cx} {mark} {Φ : FnTyEnv} {σ τ : Ty} {raw result : V} {after : St}
     {cx : Cx} {input : Open Φ σ} {queue : Arms}
     (selected : BodyLimits.roots st = .ok rs)
-    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
+    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ caller τ)
+    (context : c = {caller with met := mark})
     (fits : n+1 ≤ pathFuel)
     (valid : Index.State (extent b) b) (expected : Good (extent b) want)
-    (post : Pass.Tables z c.st)
+    (post : Pass.Tables z caller.st)
     (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
     (path : QueueAt cx t input n xs k queue) :
     ∀ {p body pos}, _root_.Surface.Arm.mk p body pos ∈ queue →
@@ -252,17 +257,20 @@ theorem QueueAt.lookups {Φ : FnTyEnv} {σ τ : Ty} {raw result : V} {after : St
   obtain ⟨i,index⟩ := List.mem_iff_getElem?.mp mem
   obtain ⟨_,_,_,_,_,a,pat,m,_,_,_,_,_,_,_,enter,check,_,_,ctx,_⟩ :=
     valueArmLookups selected visit valid expected post index recorded
-  exact ⟨a,pat,m,by cases enter; rfl,check,ctx⟩
+  subst c
+  exact ⟨a,pat,m,by cases enter; rfl,check,
+    ⟨ctx.registry,ctx.home,ctx.clear,ctx.valid,ctx.arg,ctx.unit,ctx.after⟩⟩
 
 /-- The matched test and the bindings come from the head actually
 reached, including a later alternative with an export constraint. -/
-theorem queuePlan {Φ : FnTyEnv} {raw result : V} {after : St} {τ σ : Ty}
+theorem queuePlan {caller : Cx} {mark} {Φ : FnTyEnv} {raw result : V} {after : St} {τ σ : Ty}
     {rest : Arms}
     (selected : BodyLimits.roots st = .ok rs)
-    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
+    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ caller τ)
+    (context : c = {caller with met := mark})
     (fits : n+1 ≤ pathFuel)
     (valid : Index.State (extent b) b) (expected : Good (extent b) want)
-    (post : Pass.Tables z c.st)
+    (post : Pass.Tables z caller.st)
     (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
     (layout : Front.lay c.st Front.layDepth t = some σ)
     (path : QueueAt c.deeper t (fun _ => varAt (Φ := Φ) (c.temp "ms") σ)
@@ -271,7 +279,7 @@ theorem queuePlan {Φ : FnTyEnv} {raw result : V} {after : St} {τ σ : Ty}
     Matched (Γ.extend (c.temp "ms") σ) c.deeper k p t
       (fun _ => varAt (Φ := Φ) (c.temp "ms") σ) := by
   obtain ⟨j,a,pat,m,bd,room,_,_,run,ctx⟩ :=
-    path.lookups selected visit fits valid expected post recorded (.head _)
+    path.lookups selected visit context fits valid expected post recorded (.head _)
   have lookups := (ctx.scan run room).lookups (Nat.le_succ k) scan
   obtain ⟨r,hit,ok⟩ := BodyStmt.Guard.checked c j (replayPattern run) lookups
     (Φ := Φ) (c := c.deeper) rfl rfl layout (protectedScrutinee c) BodyStmt.Guard.variableRead scan

@@ -50,23 +50,32 @@ private theorem itemsLength {ws vs} (items : BodyExpr.Items d a xs ws z vs) :
   | nil => rfl
   | cons _ _ ih => simp only [List.length_cons,ih]
 
-private theorem scannedItems {ys ws vs ts} {j k : Nat}
+/-- Remove precisely the caller's conversion charge before indexing
+the tuple. The checked prefix and the translator count the same items. -/
+theorem ValueEntry.tupleBudget {mark fee}
+    (entry : ValueEntry c s mark fee)
+    (scan : Scanned (depth+1) (scanCx c) (n+fee) (.value (.mk (.tuple xs) s))) :
+    xs.length + 1 < n ∧ ∀ {e i}, (e,i) ∈ xs.zipIdx →
+      ∃ k, n = k+(2+i) ∧ Scanned depth (scanCx c) k (.value e) := by
+  simpa only [entry.charge,Nat.add_sub_cancel] using tupleRemaining scan
+
+private theorem scannedItems {mark fee} {ys ws vs ts} {j k : Nat}
     {pre : List (SExpr × Option Check.Ty)} {seen : List V}
-    (here : Visit rs (d+1) b (.mk (.tuple xs) s) w raw mid result after fuel Γ c τ)
+    (here : Visit rs (d+1) b (.mk (.tuple xs) s) w raw mid result after (fuel+fee) Γ c τ)
     (fits : n ≤ fuel)
-    (scan : Scanned (depth+1) (scanCx c) n (.value (.mk (.tuple xs) s)))
-    (plain : c.wantAtRec c.unit s = none)
-    (stable : PreservesTuplePrefix rs Γ c d b xs w fuel)
+    (scan : Scanned (depth+1) (scanCx c) (n+fee) (.value (.mk (.tuple xs) s)))
+    (entry : ValueEntry c s mark fee)
+    (stable : PreservesTuplePrefix rs Γ {c with met := mark} d b xs w fuel)
     (child : ∀ {i u e t p m v y σ k f}, e ∈ xs → d = i+2 → k < n → k ≤ f →
-      Visit rs i u e t p m v y f Γ c σ → Scanned depth (scanCx c) k (.value e) →
-      ∃ x, tr k Φ Γ c e = .ok ⟨σ,x⟩)
+      Visit rs i u e t p m v y f Γ {c with met := mark} σ → Scanned depth (scanCx c) k (.value e) →
+      ∃ x, tr k Φ Γ {c with met := mark} e = .ok ⟨σ,x⟩)
     (items : BodyExpr.Items d a ys ws z vs)
-    (frame : ys ≠ [] → Frame a Γ c)
+    (frame : ys ≠ [] → Frame a Γ {c with met := mark})
     (position : componentChecks xs w = pre ++ ys.zip ws)
     (earlier : (pre.mapM fun x => Check.exprAt d x.1 x.2).run b = .ok (seen,a))
     (cost : n = k+1+pre.length) (room : ys.length < k)
     (le : j ≤ Front.layDepth) (layout : Front.layAll st j (vs.map (·.ty)) = some ts) :
-    ∃ terms, trList k Φ Γ c ys = .ok terms ∧ terms.map (·.ty) = ts := by
+    ∃ terms, trList k Φ Γ {c with met := mark} ys = .ok terms ∧ terms.map (·.ty) = ts := by
   induction items generalizing j k ts pre seen with
   | nil =>
     cases k with
@@ -83,13 +92,13 @@ private theorem scannedItems {ys ws vs ts} {j k : Nat}
       | zero => contradiction
       | succ j =>
         rw [List.zip_cons_cons] at position
-        obtain ⟨h,size,test⟩ := (tupleBudget scan plain).2 (tuplePosition position)
+        obtain ⟨h,size,test⟩ := (entry.tupleBudget scan).2 (tuplePosition position)
         have eq : h = k := by omega
         subst h
         obtain ⟨σ,ts,head,tail,rfl⟩ := BodyExpr.layoutCons layout
         have full := BodyExpr.layoutMore (Nat.le_of_succ_le le) head
-        have path : ValuePath rs Γ c d a e t (fuel-(2+pre.length)) := by
-          refine .element (xs := xs) (s := s) (w := w) ?_ plain position earlier
+        have path : ValuePath rs Γ {c with met := mark} d a e t (fuel-(2+pre.length)) := by
+          refine .element (xs := xs) (s := s) (w := w) (fee := fee) (mark := mark) ?_ entry position earlier
           rw [show fuel - (2+pre.length) + 2 + pre.length = fuel by omega]
           exact here.path
         have opened : ∃ sc : BodyLimits.ScanCx, sc.toCx = scanCx c ∧
@@ -97,15 +106,15 @@ private theorem scannedItems {ys ws vs ts} {j k : Nat}
         obtain ⟨sc,same,ok⟩ := opened
         obtain ⟨i,p,m,depthEq,trace⟩ := BodyExpr.traceExpr run
         have first := frame (by simp)
-        have sub : Visit rs i a e t p m v y (fuel-(2+pre.length)) Γ c σ := by
+        have sub : Visit rs i a e t p m v y (fuel-(2+pre.length)) Γ {c with met := mark} σ := by
           obtain ⟨q,inner,meet,_⟩ := trace.continuation
           rw [depthEq] at path run
-          exact ⟨here.checked,here.clear,path,first,here.finalState,scannedValueSite same ok,
-            trace.body,⟨q,inner,meet⟩,run,full⟩
+          exact ⟨here.checked,here.clear,path,first,here.finalState,
+            scannedValueSite (c := {c with met := mark}) same ok,trace.body,⟨q,inner,meet⟩,run,full⟩
         have mem := List.mem_of_getElem? (List.mk_mem_zipIdx_iff_getElem?.mp
           (tuplePosition position))
         obtain ⟨x,term⟩ := child mem depthEq (by omega) (by omega) sub test
-        have next : ys ≠ [] → Frame y Γ c := by
+        have next : ys ≠ [] → Frame y Γ {c with met := mark} := by
           intro nonempty
           refine nextFrame first run (stable position ?_ earlier depthEq sub)
           have len := itemsLength rest
@@ -117,6 +126,51 @@ private theorem scannedItems {ys ws vs ts} {j k : Nat}
 
 /-- The list and layout traversals follow the same checked elements.
 The recursive call receives both budgets, with no equality assumed. -/
+theorem ValueEntry.tupleTerm {mark fee}
+    (entry : ValueEntry c s mark fee)
+    (here : Visit rs (d+1) b (.mk (.tuple xs) s) w raw mid result after (fuel+fee) Γ c τ)
+    (fits : n ≤ fuel)
+    (scan : Scanned depth (scanCx c) (n+fee) (.value (.mk (.tuple xs) s)))
+    (stable : PreservesTuplePrefix rs Γ {c with met := mark} d b xs w fuel)
+    (child : ∀ {i u e t p m v y σ k f}, e ∈ xs → d = i+2 → k < n → k ≤ f →
+      Visit rs i u e t p m v y f Γ {c with met := mark} σ → Scanned (depth-1) (scanCx c) k (.value e) →
+      ∃ x, tr k Φ Γ {c with met := mark} e = .ok ⟨σ,x⟩) :
+    ∃ term, tr n Φ Γ {c with met := mark} (.mk (.tuple xs) s) = .ok ⟨τ,term⟩ := by
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    have room := (entry.tupleBudget scan).1
+    cases n with
+    | zero => contradiction
+    | succ n =>
+      obtain ⟨vs,items,ty⟩ := BodyExpr.tupleRun here.body
+      have layout := here.rawLayout
+      rw [ty] at layout
+      obtain ⟨ts,lay,rfl⟩ := BodyExpr.tupleLayout layout
+      have frame : Frame b Γ {c with met := mark} :=
+        ⟨here.frame.unit,here.frame.owner,here.frame.active,here.frame.recording,
+          ⟨here.frame.scope.receiver,here.frame.scope.visible⟩⟩
+      obtain ⟨terms,translated,types⟩ := scannedItems (pre := []) (seen := [])
+        here fits scan entry stable child items (fun _ => frame) rfl rfl rfl
+        (Nat.lt_of_succ_lt_succ room) (Nat.sub_le ..) lay
+      subst ts
+      cases entry with
+      | plain absent =>
+        change ∃ term, tr (n+1) Φ Γ c (.mk (.tuple xs) s) = .ok ⟨_,term⟩
+        rw [tr,absent]
+        simp only [translated]
+        exact ⟨_,rfl⟩
+      | marked hit =>
+        let cx := {c with met := some (c.unit,s.lo,s.hi)}
+        have skip : (cx.met != some (cx.unit,s.lo,s.hi)) = false := by simp [cx]
+        change trList n Φ Γ cx xs = .ok terms at translated
+        change cx.wantAtRec cx.unit s = _ at hit
+        change ∃ term, tr (n+1) Φ Γ cx (.mk (.tuple xs) s) = .ok ⟨_,term⟩
+        rw [tr,hit]
+        simp only [skip,Bool.false_eq_true,↓reduceIte,translated]
+        exact ⟨_,rfl⟩
+
+/-- Without a new conversion the tuple is ready in the caller context. -/
 theorem scannedTuple
     (here : Visit rs (d+1) b (.mk (.tuple xs) s) w raw mid result after fuel Γ c τ)
     (fits : n ≤ fuel)
@@ -127,25 +181,8 @@ theorem scannedTuple
       Visit rs i u e t p m v y f Γ c σ → Scanned (depth-1) (scanCx c) k (.value e) →
       ∃ x, tr k Φ Γ c e = .ok ⟨σ,x⟩) :
     BodyExpr.Ready n Φ Γ c (.mk (.tuple xs) s) τ := by
-  cases depth with
-  | zero => contradiction
-  | succ depth =>
-    have room := (tupleBudget scan plain).1
-    cases n with
-    | zero => contradiction
-    | succ n =>
-      obtain ⟨vs,items,ty⟩ := BodyExpr.tupleRun here.body
-      have layout := here.rawLayout
-      rw [ty] at layout
-      obtain ⟨ts,lay,rfl⟩ := BodyExpr.tupleLayout layout
-      obtain ⟨terms,translated,types⟩ := scannedItems (pre := []) (seen := []) here fits scan
-        plain stable child items (fun _ => here.frame) rfl rfl rfl (Nat.lt_of_succ_lt_succ room)
-        (Nat.sub_le ..) lay
-      subst ts
-      apply BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
-      rw [tr,plain]
-      simp only [translated]
-      exact ⟨_,rfl⟩
+  apply BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
+  exact (ValueEntry.plain plain).tupleTerm (n := n) (fuel := fuel) here fits scan stable child
 
 /-- The checked Boolean can be used as a value or through trAt at
 the next higher budget, even under a tuple expectation. -/

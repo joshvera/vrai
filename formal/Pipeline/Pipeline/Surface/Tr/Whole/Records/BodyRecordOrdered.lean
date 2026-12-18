@@ -105,15 +105,12 @@ private theorem boundValue {ls : List (PLet Φ)} {body : Open Φ τ}
     obtain ⟨a,rest⟩ := ih later child
     exact ⟨_,.bind read rest⟩
 
--- Branch provenance depends on the recorded visit. The queue can
--- start with less fuel when a let pays for an annotated destination.
-theorem QueueAt.branches {cx : Cx}
-    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
-    (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
-    (path : QueueAt cx t input n xs k queue) :
-    ∀ arm ∈ queue, ValueBranch st d b e xs want t τ arm := by
+/-- Expansion retains the original source arm for replay as well as
+for the value and action checker runs. -/
+theorem QueueAt.leaf {cx : Cx} (path : QueueAt cx t input n xs k queue) :
+    ∀ arm ∈ queue, ArmLeaf xs arm := by
   induction path with
-  | start => exact sourceBranches visit recorded
+  | start => exact fun _ mem => .source mem
   | expand prior ih =>
     intro arm member
     rcases List.mem_append.mp member with h | h
@@ -122,6 +119,15 @@ theorem QueueAt.branches {cx : Cx}
     exact ih arm (List.mem_cons_of_mem _ h)
   | next prior single hit conditional ih =>
     exact fun arm h => ih arm (List.mem_cons_of_mem _ h)
+
+-- Branch provenance depends on the recorded visit. The queue can
+-- start with less fuel when a let pays for an annotated destination.
+theorem QueueAt.branches {cx : Cx}
+    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
+    (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
+    (path : QueueAt cx t input n xs k queue) :
+    ∀ arm ∈ queue, ValueBranch st d b e xs want t τ arm :=
+  fun arm mem => (path.leaf arm mem).valueBranch visit recorded
 
 /-- At the original value visit, use the smaller checked bodies with
 the exact lets and context returned for the current alternative.

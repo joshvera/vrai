@@ -33,22 +33,23 @@ private theorem matchPlan {step : Bool} (same : sc.toCx = scanCx c)
   cases read
   exact ⟨child,arms⟩
 
-private theorem valueMatchRun
-    (scan : BodyLimits.Scanned (depth+1) (scanCx c) k (.value (.mk (.match_ e xs) s)))
-    (plain : c.wantAtRec c.unit s = none) :
+theorem ValueEntry.charge {mark fee} (entry : ValueEntry c s mark fee) :
+    BodyLimits.Failure.charge c s = fee := by
+  cases entry with
+  | plain h | marked h => simp [BodyLimits.Failure.charge,h]
+
+private theorem ValueEntry.matchRun {mark fee} (entry : ValueEntry c s mark fee)
+    (scan : BodyLimits.Scanned (depth+1) (scanCx c) (k+fee) (.value (.mk (.match_ e xs) s))) :
     ∃ a : ScanCx, a.toCx = scanCx c ∧
       BodyLimits.matching (visit depth) a (k-1) false e xs = .ok () ∧
       BodyLimits.Scanned depth (scanCx c) (k-1) (.value e) := by
   obtain ⟨a,same,ok,close⟩ := openScan scan
-  have eq : visit (depth+1) a k (.value (.mk (.match_ e xs) s)) = (do
+  have eq : visit (depth+1) a (k+fee) (.value (.mk (.match_ e xs) s)) = (do
       BodyLimits.site a s
-      BodyLimits.budget a s (k - BodyLimits.Failure.charge a s) "expression"
-      BodyLimits.matching (visit depth) a (k - BodyLimits.Failure.charge a s - 1) false e xs) := rfl
-  have free : BodyLimits.Failure.charge a s = 0 := by
-    rw [same]
-    change BodyLimits.Failure.charge c s = 0
-    simp [BodyLimits.Failure.charge,plain]
-  rw [eq,free] at ok
+      BodyLimits.budget a s (k+fee - BodyLimits.Failure.charge a s) "expression"
+      BodyLimits.matching (visit depth) a (k+fee - BodyLimits.Failure.charge a s - 1) false e xs) := rfl
+  have cost : BodyLimits.Failure.charge a s = fee := by rw [same]; exact entry.charge
+  rw [eq,cost,Nat.add_sub_cancel] at ok
   obtain ⟨_,_,rest⟩ := BodyLimits.splitRun ok
   obtain ⟨_,_,passed⟩ := BodyLimits.splitRun rest
   exact ⟨a,same,passed,close _ _ _ (ArmPlan.passed passed).1⟩
@@ -63,24 +64,33 @@ theorem valueRoom (scan : BodyLimits.Scanned depth c k (.value e)) :
   | succ d =>
     exact ⟨Nat.succ_pos _,Nat.lt_of_le_of_lt (Nat.zero_le _) (BodyLimits.Failure.valueSite ok).2⟩
 
+/-- Recover both the caller mark and the remaining budget at a value scan. -/
+theorem scannedEntry {kind : ExprKind}
+    (scan : BodyLimits.Scanned depth (scanCx c) k (.value (.mk kind s))) :
+    ∃ n fee mark, k = n+fee ∧ ValueEntry c s mark fee := by
+  cases hit : c.wantAtRec c.unit s with
+  | none => exact ⟨k,0,_,rfl,.plain hit⟩
+  | some dst =>
+    obtain ⟨n,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom scan).2)
+    exact ⟨n,1,_,rfl,.marked hit⟩
+
 /-- The scrutinee pays an expression budget of its own, even when
 there are no arms. Its induction uses the original callable scan. -/
-theorem valueMatchStart
-    (scan : BodyLimits.Scanned depth (scanCx c) k (.value (.mk (.match_ e xs) s)))
-    (plain : c.wantAtRec c.unit s = none) :
+theorem ValueEntry.matchStart {mark fee} (entry : ValueEntry c s mark fee)
+    (scan : BodyLimits.Scanned depth (scanCx c) (k+fee) (.value (.mk (.match_ e xs) s))) :
     ∃ d m, depth = d+1 ∧ k = m+2 ∧ BodyLimits.Scanned d (scanCx c) (m+1) (.value e) := by
   obtain ⟨d,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom scan).1)
-  obtain ⟨_,_,_,child⟩ := valueMatchRun scan plain
+  obtain ⟨_,_,_,child⟩ := entry.matchRun scan
   have fuel := (valueRoom child).2
   refine ⟨d,k-2,rfl,by omega,?_⟩
   rwa [show k - 2 + 1 = k - 1 by omega]
 
-theorem valueMatchScan
-    (scan : BodyLimits.Scanned (depth+1) (scanCx c) (k+2) (.value (.mk (.match_ e xs) s)))
-    (plain : c.wantAtRec c.unit s = none) (read : c.checkTy e.sp = .ok t) :
+theorem ValueEntry.matchScan {mark fee} (entry : ValueEntry c s mark fee)
+    (scan : BodyLimits.Scanned (depth+1) (scanCx c) (k+2+fee) (.value (.mk (.match_ e xs) s)))
+    (read : c.checkTy e.sp = .ok t) :
     ∃ a : ScanCx, a.toCx = scanCx c ∧ visit depth a (k+1) (.value e) = .ok () ∧
       (ArmPlan.plan a e.sp false t (k+1) xs).run depth a false t = .ok () := by
-  obtain ⟨a,same,passed,_⟩ := valueMatchRun scan plain
+  obtain ⟨a,same,passed,_⟩ := entry.matchRun scan
   exact ⟨a,same,matchPlan same passed read⟩
 
 theorem stepMatchScan {st b : Check.St} {rs : BodyLimits.RequestRoots st} {d : Nat} {Γ : TyEnv}
@@ -150,13 +160,14 @@ open BodyStmt (letEnv)
 /-- The same scan pays for the scrutinee, every flat payload reached
 through a successful prefix, and the ordered queue on ordinary refusal.
 Only the child inductions consume the smaller scans. -/
-theorem scannedValueDispatch {st b z after : St} {rs : BodyLimits.RequestRoots st}
+theorem scannedValueDispatch {caller : Cx} {mark fee} {st b z after : St} {rs : BodyLimits.RequestRoots st}
     {d : Nat} {want : Option Check.Ty} {raw result : V} {Γ : TyEnv} {Φ : FnTyEnv}
     {τ σ : Ty} {ctors : List Constructor}
-    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
-    (scan : BodyLimits.Scanned (depth+1) (scanCx c) (k+2) (.value (.mk (.match_ e xs) s)))
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ caller τ)
+    (scan : BodyLimits.Scanned (depth+1) (scanCx caller) (k+2+fee) (.value (.mk (.match_ e xs) s)))
     (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
-    (plain : c.wantAtRec c.unit s = none) (target : c.tyAt s = .ok τ)
+    (entry : ValueEntry caller s mark fee) (context : c = {caller with met := mark})
+    (target : c.tyAt s = .ok τ)
     (read : c.checkTy e.sp = .ok t) (layout : Front.lay c.st Front.layDepth t = some σ)
     (names : c.ctorInfo t = .ok ctors)
     (child : ∀ a : ScanCx, a.toCx = scanCx c → visit depth a (k+1) (.value e) = .ok () →
@@ -178,17 +189,19 @@ theorem scannedValueDispatch {st b z after : St} {rs : BodyLimits.RequestRoots s
       (ArmPlan.ordered a e.sp t (k+1) xs).run depth a false t = .ok () →
       OrderedInput Φ st d b e xs want t τ σ c (k+1) Γ) :
     ∃ v, tr (k+2) Φ Γ c (.mk (.match_ e xs) s) = .ok ⟨τ,v⟩ := by
-  obtain ⟨a,same,test,plan⟩ := valueMatchScan scan plain read
+  have original : caller.checkTy e.sp = .ok t := by rw [context] at read; exact read
+  obtain ⟨a,source,test,plan⟩ := entry.matchScan scan original
+  have same : a.toCx = scanCx c := by rw [context]; exact source
   have known : a.toCx.ctorInfo t = .ok ctors := by rw [same]; exact names
   have payload : ∀ {pts}, c.payloadTys t = .ok pts → a.toCx.payloadTys t = .ok pts := by
     rw [same]
     exact fun h => h
-  refine flatValueDispatch here recorded plain target read layout (child a same test) names ?_ ?_ ?_
+  refine flatValueDispatch here recorded entry context target read layout (child a same test) names ?_ ?_ ?_
   · intro pts types flat env ctor p rest binds body pat pos fuel ts path hit
     refine branches a same pts types flat env ctor p rest binds body pat pos fuel ts path hit ?_
     have edge : ArmPlan.Reaches (ArmPlan.plan a e.sp false t (k+1) xs) k body := by
       refine (path.scanned same).reaches (sc := a) (binds := binds) known (payload types)
-        (by rw [scanFlatNames same,flat]) ?_
+        (by rw [scanFlatNames same,flat]) (scannedReplay plan) ?_
       rw [same]
       exact hit
     exact edge.passes plan

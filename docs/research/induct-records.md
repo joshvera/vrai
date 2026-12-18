@@ -199,7 +199,8 @@ requires a checker and translator constructor miss for each such path,
 at the prefix produced by the preceding children. With the layout and
 scan, `AlternativeRuns.productArm` applies the ordinary arm proof.
 For a suffix of these alternatives, `AlternativeRuns.restore` shows
-that every scope exit restores the state after the first alternative.
+that every scope exit restores the scopes after the first alternative.
+The checker retains the pattern roles recorded in later alternatives.
 `AlternativeRuns.bodyReads` relates the head of that suffix to the
 body state by visible type lookup, including names inherited from
 outer scopes. The gate tests permuted bindings over arbitrary outer
@@ -2930,6 +2931,563 @@ Use the statement scan throughout the records induction, including when a caller
 ## Checkpoint 275
 
 A getter with a recorded destination descends with the caller's marker and two fewer units. ValuePath.marker tracks the recorded destination through further children. DerivedSite.markedReceiverReady supplies the computed receiver by induction, including a nested field in the control. ScanCases.convertedCall now asks only for inlining on the receiver term returned by tr.
+
+## Checkpoint 276
+
+Both stored fields and tuple components descend through conversion, projection and trAt. The control projects a component of a stored tuple field. The marked component and plain field spend five units together and reuse the original statement scan.
+
+## Checkpoint 277
+
+ProjectionBase.fromPath supplies tr and trAt from the same checked receiver run and the path-specific marker. It keeps the scanner budget separate from the expression path budget, including two units of slack at a let.
+
+## Checkpoint 278
+
+Visit.markedField passes the actual absence of a derived resolution and the remaining budget to the stored branch. Visit.storedProjection consumes those facts to build the child path. The stored-field control now requires no ScanCases value.
+
+## Checkpoint 279
+
+Visit.componentProjection takes the expected-layout result of the smaller visit directly. The component control drops its ScanCases assumption, including when the tuple has a conversion of its own. The induction no longer needs a separate computed operand premise for either projection.
+
+## Checkpoint 280
+
+Both computed getter branches now use ScanCases.inlineGetter. The recorded destination determines the caller marker and the remaining budget. The existing plain and marked getter controls exercise both reductions. Inlining on the exact returned receiver is still open.
+
+## Checkpoint 281
+
+tupleRemaining recovers the budget after any recorded conversion and proves the exact scan at each index. For the second element of a converted pair the control spends four units, including the outer conversion.
+
+## Checkpoint 282
+
+ValueEntry identifies a plain or converted descent by the recorded destination. The element edge uses that evidence to charge the parent, preserving the actual prefix run, expected type and child state in both cases. The control follows the second element of a converted pair.
+
+## Checkpoint 283
+
+The same induction over BodyExpr.Items now translates every suffix in its actual caller context. ValueEntry.charge removes the recorded charge from the local scan independently of the expression path, keeping their original slack.
+
+## Checkpoint 284
+
+ValueEntry.tupleTerm translates a tuple using the same item and layout induction for both caller modes. The marked branch skips only the current tuple's conversion, and the ordinary branch keeps the caller's previous marker. The pair control supplies only smaller checked visits.
+
+## Checkpoint 285
+
+Visit.tupleReady handles absent and present destinations using smaller visits under the recorded marker. ScanCases.translate handles tuple construction before the generic conversion split. ScanCases.marked excludes tuples, and the new control obtains both translations for a nested pair without assuming ScanCases.
+
+## Checkpoint 286
+
+Reuse ValueEntry for matches. Both the scrutinee scan and the arm plan use the post-conversion budget. The marked Boolean wildcard control follows the ordered test without requiring a successful constructor lookup.
+
+## Checkpoint 287
+
+Use the same entry evidence in the scrutinee path, scan and checked visit. The control translates the scrutinee under the match marker from its actual checker result. The path can exceed the local scan by two units.
+
+## Checkpoint 288
+
+The ordered result is derived from the original checked visit and the actual target queue. sequentialValue now ties the translation context to the recorded entry. The Boolean control uses the translator's constructor refusal and does not assume a constructor table.
+
+## Checkpoint 289
+
+The constructor chain now runs at the translation context fixed by ValueEntry. The original visit still supplies each selected checker branch. On a completed refusal, retry uses the original queue budget under the same marker. A control forces an ordered Option match and supplies no payload translations.
+
+## Checkpoint 290
+
+scannedValueDispatch uses the selected scan at the original caller and the translation context fixed by the same recorded entry. The Option control now requires the ordered arm plan before supplying the retry queue. It does not supply a probe refusal proof or payload translations.
+
+## Checkpoint 291
+
+`QueueAt.route` lifts a reached head to the statement lane’s
+`Sibling.Route` while retaining the original body and source span.
+The control expands a disjunction and skips a conditional first
+alternative. Both steps count toward the fuel of the original row.
+
+## Checkpoint 292
+
+The checker visit stays at the caller while `queuePlan`, `valueQueue`
+and `scannedValueQueue` use the caller with its translation marker.
+Only the unit and final tables enter the lookup proof. The control
+checks the first `true` head in a marked match with a `false` fallback.
+A checker run rejects the original singleton for missing `false`, then
+accepts the two arms. Translation uses the resulting recorded tables.
+
+## Checkpoint 293
+
+`scannedValueMatch` accepts either recorded entry. It debits conversion
+before locating the scrutinee and hands both dispatch strategies the
+same caller. The Boolean wildcard control now uses a caller entry
+without assuming a conversion on the Boolean result (checkpoint 331).
+It needs no constructor lookup hypothesis.
+
+## Checkpoint 294
+
+`QueueAt.orderedRow` uses the recorded scrutinee and the expression
+lane's inference schedule. Statement replay locates the original
+checked row. `RowAt.orderedLocals` then transfers absence to the exact
+`matchPat` result, even for a later alternative. The control extracts
+the checked body and reverse visibility together after a skipped test.
+
+## Checkpoint 295
+
+`ScanCases.translate` excludes matches from the generic marked
+callback. `ScanCases.matchTerm` applies the smaller scrutinee hypothesis
+under the paid marker and hands each ordered branch its original
+checked row, route and reverse visibility at the returned pattern
+context. Nonliteral arm bodies and general payload induction remain
+open in `ScanCases.arms`. The control uses a conditional first head
+and a wildcard fallback.
+
+## Checkpoint 296
+
+Ordered and flat arms now share the same scrutinee schedule and
+indices from `matchIndices`. `ValueChain.payloadRow` gets constructor
+membership from the remaining chain, then uses `selectedFlat` to
+recover the checked row, writes, exports and reverse visibility. Its
+control reads the body under the context produced by one field let.
+
+## Checkpoint 297
+
+`ValueChain.keep` transfers the statement path's freshness for
+`m`, `p` and `ignore` through the records paths, including a computed
+spread. Only sum suffixes extend the environment before a payload.
+The control takes a second constructor and checks both payload roles.
+
+## Checkpoint 298
+
+`ValueChain.payloadFrame` carries the caller through the scrutinee
+and the inference prefix, installs the field lets via `FieldWrites.install`
+and exports to the same checker state that reflects local absence.
+The control probes fields in reverse declaration order.
+
+## Checkpoint 299
+
+`Visit.armTrace` takes the body from the selected row. Its trace
+retains both checker wrappers and the common layout before and after
+conversion. Ordered branch induction now receives this trace at the
+same state as reverse visibility. The retry control checks both facts.
+
+## Checkpoint 300
+
+`Visit.payloadChildren` passes the selected body trace, frame and
+reverse visibility directly to the pending flat branch. The marked
+scan supplies the payload budget after conversion and two dispatch
+steps. General body translation remains a premise for both strategies.
+
+## Checkpoint 301
+
+`ValuePath.matchSpace` transports the statement lane's freshness
+and tag evidence through marked children and computed overrides. A
+control reserves the match temporary two levels down. Flat read
+preservation now delegates to `BodyExpr.ChainEnv.keep`.
+
+## Checkpoint 302
+
+`QueueAt.orderedRow` now supplies the forward frame as well as
+reverse visibility. Statement replay checks the reached leaf, then
+`Sibling.installed` transports its exports into the source arm. The
+successful test fixes the actual lets and context. The marked retry
+control now checks both scope directions at the recorded body.
+
+## Checkpoint 303
+
+`ArmTrace.receiver` closes an unconverted self read at the arm's
+expected budget. The frame supplies the receiver variable and its
+layout. The control derives that frame after installing a named field.
+
+## Checkpoint 304
+
+Both callbacks now require translation only for the remaining arms.
+`ArmTrace.pending` handles a plain receiver under the frame installed
+by the selected pattern. In the ordered case the final state follows
+from `patternCaller` at that same result.
+
+## Checkpoint 305
+
+`armPathScan` recovers the value scan under the installed pattern
+context from the arm's expected scan. Path resolution depends on
+the underlying context. A constant opens its own declaration source.
+The control keeps the name and expression spans distinct.
+
+## Checkpoint 306
+
+`localArmValue` derives local resolution from the pattern frame,
+the actual path check and the final table suffix. The control takes
+the scan at expected type and checks the projected budget. Supplying
+the suffix and ruling out specialization shadowing at arm exits are
+still open.
+
+## Checkpoint 307
+
+`Visit.armDuring` uses `RowAt.suffix` and `ArmSteps.interval`
+from expression induction. The successful body fixes the state
+before leaving scope. The reverse-field-order control connects
+that exit to the final tables.
+
+## Checkpoint 308
+
+Visit.armFree transports the recording mode through the scrutinee, the
+actual inference prefix, pattern and body. In ordinary mode the enclosing
+visit rules out a specialized resolution at every site. The payload control
+now checks this alongside the suffix interval.
+
+## Checkpoint 309
+
+Visit.armLocal reads the local using the installed pattern frame, the
+row's actual body run and its suffix interval. Its control uses a marked
+match with a named payload. It assumes a successful local lookup at the
+selected row and no conversion on the read.
+
+## Checkpoint 310
+
+Both arms callbacks now ask for OtherArm. Visit.closeArm supplies the
+local-path case with the selected row and scope. Flat branches reuse
+ArmContext.sameCaller and ordered branches reuse patternCaller. The
+named payload control discharges the residual callback by exclusion.
+Converted local reads and general compound bodies remain open.
+
+## Checkpoint 311
+
+BodyRecordInline imports BodyExprGetter downstream of BodyRecordScanCases
+to avoid a cycle. DerivedSite.getter supplies the receiver check, name
+write, dispatch, signature and actual inline scan at the scanner context.
+The control recovers the registered getter with self and no explicit
+parameters using GetterSite.declaration from induct-expr at 1e0a12c36.
+
+## Checkpoint 312
+
+ValuePath.noRecBindings starts at the selected statement path and
+follows records edges including marked receivers and computed spreads.
+Visit.getterRoute uses the actual frame's active list. A foreign getter
+or a different key is inactive even under a conversion marker.
+
+## Checkpoint 313
+
+DerivedSite.getterChecks combines the shared declaration and scan checks
+with the records caller. For inactive getters it recovers the block scan
+and strict budget bound. The caller and scan context agree on the
+stacks used to select the route.
+
+## Checkpoint 314
+
+DerivedSite.inlineTerm invokes BodyExpr.GetterInline.ordinary with the
+actual records caller, receiver and remaining budget. GetterWork only
+asks for an inline result for an active call or a recursive retry. The
+marked control uses a different key and supplies the callee block and
+return scan without assuming an inline result.
+
+## Checkpoint 315
+
+ScanBranches.withGetters builds ScanCases from the other branches and
+GetterBodies. The latter is indexed by the checked field visit and the
+actual translated receiver at the remaining budget. Both plain and
+marked controls now use this construction. Recursive calls, retries,
+return scans and translation of callee bodies remain open.
+
+## Checkpoint 316
+
+localArmReady uses ValueEntry at the local expression's own span. Both
+cases read the checked binding through the actual body exit. A recorded
+destination spends one additional step before the inner read. The
+control starts at the expected scan and checks the exact remaining
+budget. Reassembling the conversion still needs destination agreement.
+
+## Checkpoint 317
+
+ValuePath.slotAgreement reads the stored type after a descendant's
+expected check. Visit.slotDestination pairs that read with the recorded
+destination and transports the child layout through compatibility.
+Visit.destination uses the root slot, and the control uses a match
+scrutinee whose layout may differ from the match result.
+
+## Checkpoint 318
+
+ValueSlot.arm uses RowAt.suffix and ValueArms.separate to protect the
+selected body's recording in checker order. The local prefix proof
+handles both earlier and later arms. During.viaValueRun carries the
+result through the enclosing match. The control reads a compatible
+type for the actual checked row and the exact result without a hint.
+
+## Checkpoint 319
+
+Visit.armDestination transports the checked arm's stored type and
+destination to the context installed by translation. Only the caller
+must agree. The proof uses the value scan to supply PartsAt and the
+arm result layout from RowAt. The named payload control reads the
+destination at the path expression's span inside a marked match.
+
+## Checkpoint 320
+
+Visit.armLocal now handles the three possible routes at a local read.
+An absent destination uses the plain result, an already installed
+marker uses the inner result with extra fuel, and a fresh destination
+uses the recorded conversion parts. Both match strategies exclude
+local reads from OtherArm. The named payload control no longer assumes
+the absence of a conversion. Other expressions remain open.
+
+## Checkpoint 321
+
+Visit.convertedArm takes a smaller marked result at a checked row
+and returns the expected translation. It uses the actual destination
+and handles an inherited marker by lifting the expected result alone.
+Local reads use it directly. The field control is conditional on the
+smaller translation. Set literals still require their own handling.
+
+## Checkpoint 322
+
+armSelfScan transfers the expected receiver scan to the installed
+arm's caller and retains the strict conversion charge. Its control
+checks that two units cannot pay for the expected wrapper, a recorded
+conversion and the receiver read together.
+
+## Checkpoint 323
+
+checkedReceiver factors the receiver lookup out of the projection and
+plain arm proofs. It takes an intrinsic checker run and the layout in
+the installed scope, so a surrounding expected check need not return
+the same type. The control uses the remaining marked scan budget.
+
+## Checkpoint 324
+
+Visit.armReceiver handles an installed receiver with or without a
+recorded conversion. The expected scan pays for the marked inner
+read, and Visit.convertedArm restores the wrapper. The payload control
+now leaves the receiver's destination unrestricted.
+
+## Checkpoint 325
+
+Visit.closeArm discharges receiver and local reads before calling
+OtherArm in both flat and ordered matches. The named payload controls
+use the dispatcher and rule out the remaining callback by the shape
+of the receiver or the checked local binding. Nonlocal paths and
+marked Boolean literals remain open.
+
+## Checkpoint 326
+
+Visit.booleanSlot uses compatibility with the actual checked result
+to identify a Boolean source. The protected slot then excludes both
+kinds of conversion pair, including a fallback to an ordinary write.
+Its scrutinee control needs no destination or recorded-type premise.
+
+## Checkpoint 327
+
+booleanLiteralResult follows the successful expression trace through
+the intrinsic run and expected-type check. The row control extracts
+the Boolean type with an arbitrary checker-supplied hint.
+
+## Checkpoint 328
+
+Visit.armBoolean transports both recorded lookups through the actual
+arm row and caller. It needs a successful non-immediate expected scan
+and the Boolean checker result. The path control exercises a nonliteral
+body with an enclosing marker and a distinct installed context.
+
+## Checkpoint 329
+
+OtherArm excludes Boolean literals independently of the caller's
+marker. Visit.closeArm uses the selected row to refute a destination
+on the literal itself. ValueBranch.atExpected then translates it
+at the scanned budget in either strategy. The control retains an
+inherited marker and supplies no conversion lookup.
+
+## Checkpoint 330
+
+Visit.booleanArms uses the checker's arm permutation to recover each
+source literal. It discharges both queues without requiring a plain
+destination lookup per body. The Boolean wildcard control now supplies
+only the outer and scrutinee lookups.
+
+## Checkpoint 331
+
+Visit.booleanMatch combines the checked scrutinee and both arm queues
+at the entry budget. The wildcard controls no longer assume either
+child lookup. The earlier fixed destination on a Boolean result was
+too strong. An enclosing marker can be inherited even when the
+match itself needs no conversion.
+
+## Checkpoint 332
+
+Visit.booleanMatchPlain follows the first checked row, using its
+accepted hint for an explicit expectation or its sibling join for
+inference. The result cannot have a recorded destination. The wildcard
+translation control now requires only selection and the checked visit.
+An empty arm list is excluded because it supplies no result witness.
+
+## Checkpoint 333
+
+Visit.literalMatch handles every scrutinee through its smaller visit.
+The local path, generic path, stored receiver field and nested tuple
+controls no longer assume unconverted literal bodies. The Boolean
+scrutinee proof uses this same rule.
+
+## Checkpoint 334
+
+Visit.finalPathWrite now retains the strict budget after conversion.
+scannedNullary uses the same resolution and payload index for a plain
+or marked constructor at that smaller budget. Its path control keeps
+the source name and expression spans separate.
+
+## Checkpoint 335
+
+Visit.genericReady uses the checked member and injection at the
+charged budget. The generic scrutinee control no longer assumes an
+absent conversion. ScanCases.translate now leaves only ordinary paths
+in ScanBranches.marked. The separate meet and other cases remain.
+
+## Checkpoint 336
+
+scannedPath dispatches from the checked path run under a plain or
+marked entry. scannedLocal and scannedNullary both use the remaining
+budget. The fallback retains the checker evidence for a constant or
+atom, and the ordinary constructor control no longer assumes a plain
+destination.
+
+## Pattern replay at c3ddfc892
+
+`scannedReplay` derives a clean replay from the successful shared arm
+plan. Both flat dispatches, ordered entry, and retries use this fact
+before selecting children. A changed role stops at `PatternReplay`,
+including a changed constructor in a nested payload. The control records
+the two occurrences of `None` and the enclosing `Some` at distinct spans,
+then changes only the inner role to a binding.
+
+The later-alternative proof keeps the checker's actual final state.
+`AlternativeRuns.restore` follows the checked scope transitions even
+when later alternatives write roles. Only the first product of the
+suffix needs lookup evidence for `AlternativeRuns.bodyReads`.
+
+## Checkpoint 337
+
+At a marked ordinary path, `Visit.markedPath` handles local and
+constructor reads and excludes a nominal atom via `Visit.convertible`.
+The only remaining `ScanBranches.markedConstant` case has the actual
+resolution write, definition check, and matching final resolution.
+The control needs only exclusion of a constant at the path span.
+
+## Checkpoint 338
+
+`Visit.pathReady` gives readiness at the original scan budget, including
+any conversion. It takes either the checked local lookup or exclusion
+of pending constant and atom reads. The ordinary constructor control
+no longer supplies a value entry. The local match control no longer
+assumes an unmarked scrutinee.
+
+## Checkpoint 339
+
+`Visit.tupleReady` now requests the smaller proof only for an actual
+element at its own scan depth and budget. The mixed tuple control
+combines ordinary and generic paths without assuming an unmarked tuple
+or unmarked elements. Prefix preservation comes from the shared scope
+proof.
+
+## Checkpoint 340
+
+`Visit.pathMatch` selects the match entry and translates its local
+or constructor scrutinee at the smaller budget. Boolean bodies use
+the recorded rows. The nested tuple control removes all three
+destination assumptions, for the tuple, each match and each path.
+It retains the source shapes and excludes pending path resolutions.
+
+## Checkpoint 341
+
+A successful arm plan covers every `ArmLeaf` even if a flat probe
+skips it. `ArmLeaf.replayed` follows each expansion down one level.
+For a path, `ArmLeaf.pathRole` obtains the scanner's comparison with
+the first recorded role at that pattern's span, including the owner
+and index in the constructor case. The control follows a second
+alternative into a nested disjunction.
+
+## Checkpoint 342
+
+`QueueAt.leaf` retains the source arm through each expansion and
+conditional tail. Value branches and action origins now use this
+single induction. The same evidence gives role agreement for the
+constructor at any reached path head, with the original plan budget
+independent of the current queue budget.
+
+## Checkpoint 343
+
+`replayNamed` splits the actual struct lookup from the named variant
+case, preserving each supplied field's type and pattern. The shorthand
+control uses `replayPathRole` at the synthesized identifier span. It
+starts at replay, before the separate struct pattern limit.
+
+## Checkpoint 344
+
+`replayPositional` pairs each supplied subpattern with its declared
+field. The nested Option control recovers both indices from replay,
+using the outer type at `Some` and the payload type at `None`.
+
+## Checkpoint 345
+
+`replayField` follows the shared `PatternFields` traversal for tuples
+and positional or named payloads. Each child spends one replay level,
+regardless of translation cost or declaration index. The control
+reaches a constructor in the second tuple slot under an arbitrary
+payload field. Struct shorthand remains covered by `replayNamed`.
+
+## Checkpoint 346
+
+`Visit.replayLeaf` reconstructs the enclosing scan and the scrutinee
+type from the selected value visit and its checker run. The caller
+supplies neither a successful arm plan nor a final constructor table.
+`scannedEntry` handles the destination charge here and in path matches.
+
+## Checkpoint 347
+
+`stepReplayLeaf` obtains the scrutinee check and arm loop from the
+reached action. The same result supplies the source origin and the
+type used by replay. The control recovers the binding or constructor
+role in a later alternative without a separate scan, type read, or
+assumption about the final constructor table.
+
+## Checkpoint 348
+
+`QueueAt.patternPassed` follows the reached prefix back to the
+successful ordered plan. A failed test there would give the same
+pattern issue, including its location and kind, at the original plan.
+The control passes a nullary constructor before testing a binder in
+the value translator's deeper scope.
+
+## Checkpoint 349
+
+`stepOrderedScan` recovers the ordered suffix from a selected action.
+Only flat variants require evidence of a first refusal at the actual
+payload layout. The checked arms and the successful replay plan rule
+out exhaustion. The later Boolean alternative control now obtains its
+own pattern scan.
+
+## Checkpoint 350
+
+`stepOrderedHead` recovers the layout, source origin, replay and
+successful pattern result with ready lets at each ordered head.
+The action body passes its own scan at the remaining budget.
+The exhaustive Boolean control derives the first test and reaches
+the second alternative without supplying either scan or the layout.
+
+## Checkpoint 351
+
+For a reached constructor probe, `stepFlatHead` gives the selected
+leaf's origin, actual payload bindings, replay and full-budget action
+scan. The Option control passes the first constructor and takes the
+second through a wildcard, with no separate replay assumption.
+
+## Checkpoint 352
+
+`roleRecording` extracts the scrutinee type and full role from the
+scanner comparison. Ordinary fallback requires an absent specialized
+entry. The control rules out replay of a constructor when that entry
+records a binder, regardless of what the ordinary table contains.
+
+## Checkpoint 353
+
+`Origin.sourceRun` gives the source split and checked prefix for
+an action head. After expansion the original pattern supplies the
+state passed to the body. The later path control now recovers the
+whole alternative check alongside the replayed path role.
+
+## Checkpoint 354
+
+`ArmLeaf.stepSource` supplies the original `PatternPath`, full replay
+and exact checker result for a selected action. An ordered queue control
+recovers these inputs after arbitrary earlier tests. It takes the layout
+only as the index of its queue, without a separate lookup premise.
 
 ## Enumeration from the checker
 

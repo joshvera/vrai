@@ -167,10 +167,12 @@ private theorem pathEnd (path : ValuePath rs Γ c d b e want n)
     | cons _ head rest =>
       cases head with
       | guard expr => exact ⟨_,_,expr,(suffixFinish rest).trans post⟩
-  | @scrutinee _ _ i _ _ _ _ _ _ _ _ ih | @field _ _ i _ _ _ _ _ _ _ _ _ ih
+  | @scrutinee _ _ i _ _ _ _ _ _ _ _ _ _ ih | @field _ _ i _ _ _ _ _ _ _ _ _ ih
   | @getter _ _ i _ _ _ _ _ _ _ _ _ _ ih
   | @markedGetter _ _ i _ _ _ _ _ _ _ _ _ _ _ ih
-  | @component _ _ i _ _ _ _ _ _ _ _ _ ih =>
+  | @markedField _ _ i _ _ _ _ _ _ _ _ _ _ ih
+  | @component _ _ i _ _ _ _ _ _ _ _ _ ih
+  | @markedComponent _ _ i _ _ _ _ _ _ _ _ _ _ ih =>
     obtain ⟨_,_,body,post⟩ := ih.body
     rw [Check.exprBodyAt.eq_def] at body
     dsimp only [Expr.k] at body
@@ -188,7 +190,7 @@ private theorem pathEnd (path : ValuePath rs Γ c d b e want n)
     obtain ⟨_,_,body,post⟩ := ih.body
     obtain ⟨_,_,_,expr,tail,safe,_⟩ := firstFieldRun record resolved lookup body
     exact ⟨_,_,expr,(tailInterval tail safe).trans post⟩
-  | @element _ _ i b xs s w n e a z vs pre rest _ _ position earlier ih =>
+  | @element _ _ i b xs s w n e a z vs pre rest _ _ _ _ position earlier ih =>
     obtain ⟨_,_,body,post⟩ := ih.body
     obtain ⟨_,_,_,expr,tail⟩ := tupleElementRun position earlier body
     have safe : Pass.Safe (rest.mapM fun p => Check.exprAt i p.1 p.2) :=

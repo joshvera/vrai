@@ -312,9 +312,10 @@ theorem guardNamedLocals {path xs other}
   obtain ⟨cs,_,ctors,fields⟩ := bindRun rest
   let k := (cs.getD [])[i]!
   obtain ⟨after,w,checks,last⟩ := bindRun fields
-  have back : z = w := by
+  have back : z.body.scopes = w.body.scopes := by
     repeat' first | split at last | contradiction | (cases last; rfl)
-  subst w
+  unfold GuardLocals visible
+  rw [back]
   obtain ⟨lex,table,children⟩ := sites resolve ctors
   obtain ⟨pts,_,ctor,_,_,mapped,items⟩ := table.2 τ layout
   obtain ⟨subs,args,order⟩ := namedOrder (k := k) (last := after) (xs := xs)

@@ -19,9 +19,6 @@ variable {st b u z : St} {rs : BodyLimits.RequestRoots st}
   {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
   {d n : Nat} {state t : CTy} {tail e : SExpr} {sp : Span}
 
-private theorem growth (h : Pass.Progress true b u) : extent b ≤ extent u :=
-  ⟨(h.tables rfl).size,fun _ prev => Pass.BoundFrame.trans prev h.bounds⟩
-
 /-- Read the result at dispatch, before the owner and parameters run.
 The final model's bound would be too late for a sibling branch. -/
 theorem resultAt {g model} {w : History g model st} {i q}
@@ -60,13 +57,14 @@ private theorem source {g model step xs}
 private theorem suffix {start ss xs}
     (prev : Before d start ss b xs) (valid : Index.State (extent start) start)
     (run : (BodyStmt.steps d state ss tail).run start = .ok ((),z)) :
-    Index.State (extent b) b ∧ (BodyStmt.steps d state xs tail).run b = .ok ((),z) := by
+    extent start ≤ extent b ∧ Index.State (extent b) b ∧ (BodyStmt.steps d state xs tail).run b = .ok ((),z) := by
   induction prev with
-  | here => exact ⟨valid,run⟩
+  | here => exact ⟨Extent.refl _,valid,run⟩
   | next _ head ih =>
-    obtain ⟨_,hit,rest⟩ := BodyStmt.stepsCons ih.2
+    obtain ⟨_,hit,rest⟩ := BodyStmt.stepsCons ih.2.2
     rw [head] at hit; cases hit
-    exact ⟨((Index.step d).stepStmtAt _ (Extent.refl _) ih.1 head).2.1,rest⟩
+    obtain ⟨le,ok,_⟩ := (Index.step d).stepStmtAt _ (Extent.refl _) ih.2.1 head
+    exact ⟨Extent.trans ih.1 le,ok,rest⟩
 
 private theorem interval (selected : BodyLimits.roots st = .ok rs)
     (reached : BodyStmt.ActionReached rs (d+1) rs.state b [] tail z n Γ c alg out) :
@@ -88,7 +86,7 @@ private theorem interval (selected : BodyLimits.roots st = .ok rs)
   obtain ⟨_,endState,entry,run,exit⟩ := scopeRun block
   rw [entered] at entry; cases entry
   obtain ⟨le,ok,_⟩ := Index.Safe.enter (Extent.refl _) (Index.stateAt atQ) entered
-  obtain ⟨valid,rest⟩ := suffix prev ok run
+  obtain ⟨prefixLe,valid,rest⟩ := suffix prev ok run
   have post : Pass.Tables z finish := by
     have same : (BodyStmt.steps (checkDepth-1) rs.state [] tail).run b = .ok ((),z) := reached.run
     rw [same] at rest; cases rest
@@ -102,7 +100,7 @@ private theorem interval (selected : BodyLimits.roots st = .ok rs)
     exact here.frame.unit.symm.trans unit
   rw [here.finalState]
   exact ⟨BodyStmt.Guard.registered w selected,caller.symm ▸ Pass.unitAt atQ,Pass.noOpaque w,
-    valid,Bound.more (Extent.trans le (growth prev.progress)) good,
+    valid,Bound.more (Extent.trans le prefixLe) good,
     post.trans (last.trans after)⟩
 
 variable {arms pre rest : Arms} {p : Pattern} {body : SExpr} {s : Span} {seen : List IPat}
@@ -164,6 +162,31 @@ private theorem prepend {a m y next : St} {pat : IPat}
     simp only [StateT.run_bind,pattern,okBind,child]
   simp only [stepPrefix,List.forIn_cons,bind_assoc,StateT.run_bind,one,okBind,StateT.run_pure]
   exact later
+
+/-- An expanded head executes the body in the state returned by its
+original source pattern, after exactly the earlier checked arms. -/
+theorem Origin.sourceRun {xs : Arms}
+    (origin : Origin d t state b xs (.mk p body s)) :
+    ∃ pre original rest q a pat m y,
+      xs = pre ++ _root_.Surface.Arm.mk original body s :: rest ∧
+      ArmLeaf [.mk original body s] (.mk p body s) ∧
+      (stepPrefix d t state pre).run b = .ok ((),q) ∧
+      Check.enter.run q = .ok ((),a) ∧
+      (Check.patternAt d original t none).run a = .ok (pat,m) ∧
+      (Check.stepBranchAt d body state).run m = .ok ((),y) := by
+  generalize eq : _root_.Surface.Arm.mk p body s = arm at origin
+  induction origin generalizing p with
+  | head enter pattern child =>
+    cases eq
+    exact ⟨[],_,_,_,_,_,_,_,rfl,.source (.head _),rfl,enter,pattern,child⟩
+  | tail enter pattern child leave _ ih =>
+    obtain ⟨pre,source,rest,q,a,pat,m,y,rfl,leaf,prior,entry,run,branch⟩ := ih eq
+    exact ⟨_ :: pre,source,rest,q,a,pat,m,y,rfl,leaf,
+      prepend enter pattern child leave prior,entry,run,branch⟩
+  | expand _ mem ih =>
+    cases eq
+    obtain ⟨pre,source,rest,q,a,pat,m,y,split,leaf,prior,entry,run,branch⟩ := ih rfl
+    exact ⟨pre,source,rest,q,a,pat,m,y,split,.expand leaf mem,prior,entry,run,branch⟩
 
 /-- Split at the specified occurrence, even if two source arms coincide.
 Keep both the checked prefix and the state delivered to the branch. -/

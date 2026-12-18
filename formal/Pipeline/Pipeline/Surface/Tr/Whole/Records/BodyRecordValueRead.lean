@@ -227,13 +227,25 @@ private theorem throughPath (selected : BodyLimits.roots st = .ok rs)
   | rhs site annotation => exact fromSite selected site (.rhs slot annotation)
   | guard site => exact fromSite selected site (.guard slot)
   | scrutinee _ _ ih => exact ih trivial slot.scrutinee
-  | field _ _ _ ih | getter _ _ _ ih | markedGetter _ _ _ ih => exact ih trivial slot.field
-  | component _ _ ih => exact ih trivial slot.component
+  | field _ _ _ ih | markedField _ _ _ ih
+  | getter _ _ _ ih | markedGetter _ _ _ ih => exact ih trivial slot.field
+  | component _ _ ih | markedComponent _ _ ih => exact ih trivial slot.component
   | spread _ _ last ih => exact ih trivial (slot.spread last)
   | written _ _ field ih | computed _ _ field _ ih => exact ih trivial (slot.written field)
   | firstField _ _ record resolved lookup ih =>
     exact ih trivial (slot.firstField record resolved lookup)
   | element _ _ position earlier ih => exact ih trivial (slot.element position earlier)
+
+/-- Read a descendant's final type at its checked exit, including
+any narrowing performed by its own expected-value check. -/
+theorem ValuePath.slotAgreement {i m hint y}
+    (path : ValuePath rs Γ c d b e w n)
+    (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
+    (slot : ValueSlot x u d b e w)
+    (run : (Check.exprAt i x hint).run m = .ok (y,u)) (record : m.record = true) :
+    ∃ t, c.tyAtRec c.unit x.sp = some t ∧ Check.compatible t y.ty = true ∧
+      (hint = none → t = y.ty) :=
+  BodyStmt.TypeWrite.agreement run record (throughPath selected path kind slot).1
 
 /-- A checked operand with no expected type has its exact type in
 the recorded slot. The enclosing check protects it through its tail. -/
@@ -391,16 +403,18 @@ theorem Visit.operand {mark : Option (Nat × Nat × Nat)} {depth k fuel : Nat} {
 
 /-- Use the same checker input, output and path when handing the
 scrutinee to the induction. The scan may have a smaller budget. -/
-theorem Visit.scrutinee {depth k : Nat} {xs : Arms} {v raw result : V}
+theorem Visit.scrutinee {mark fee} {depth k : Nat} {xs : Arms} {v raw result : V}
     {mid after : St} {τ : Ty}
     (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after n Γ c τ)
-    (selected : BodyLimits.roots st = .ok rs) (room : 0 < n)
-    (plain : c.wantAtRec c.unit s = none)
+    (selected : BodyLimits.roots st = .ok rs) (entry : ValueEntry c s mark fee)
+    (room : 1+fee ≤ n)
     (expr : (Check.exprAt d e none).run b = .ok (v,u))
     (scan : BodyLimits.Scanned depth (scanCx c) k (.value e)) :
-    c.checkTy e.sp = .ok v.ty ∧ ∃ i p m σ, d = i+2 ∧ Visit rs i b e none p m v u (n-1) Γ c σ := by
+    c.checkTy e.sp = .ok v.ty ∧ ∃ i p m σ, d = i+2 ∧
+      Visit rs i b e none p m v u (n-(1+fee)) Γ {c with met := mark} σ := by
   have read := valueScrutineeRead selected here expr
-  refine ⟨read,here.operand (mark := c.met) (.scrutinee (as_ := xs) (w := w) ?_ plain) expr read scan⟩
+  refine ⟨read,here.operand (mark := mark)
+    (.scrutinee (as_ := xs) (w := w) (fee := fee) ?_ entry) expr read scan⟩
   rw [Nat.sub_add_cancel room]
   exact here.path
 

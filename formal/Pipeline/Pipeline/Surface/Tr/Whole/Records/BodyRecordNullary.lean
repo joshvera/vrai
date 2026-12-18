@@ -93,14 +93,16 @@ theorem nullarySlot {a : St} {t : Check.Ty} {cs : List Check.Ctor} {i : Nat} {na
   cases fields
   exact ⟨pts,eq,types,atTag⟩
 
-private theorem scannedNullary {kind : ExprKind}
+/-- The path lookup and injection use the fuel remaining after any
+conversion. Both kinds of constructor path use the same resolution. -/
+theorem scannedNullary {kind : ExprKind} {mark fee}
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs d b (.mk kind s) w raw mid result after fuel Γ c τ)
     (callee : Callee p (.mk kind s))
     (run : NullaryRun b mid p.span raw.ty)
-    (scan : Scanned depth (scanCx c) n (.value (.mk kind s)))
-    (plain : c.wantAtRec c.unit s = none) :
-    BodyExpr.Ready n Φ Γ c (.mk kind s) τ := by
+    (scan : Scanned depth (scanCx c) (n+fee) (.value (.mk kind s)))
+    (entry : ValueEntry c s mark fee) :
+    BodyExpr.Ready n Φ Γ {c with met := mark} (.mk kind s) τ := by
   obtain ⟨a,cs,i,name,pre,decl,slot,note⟩ := run
   have form : BodyLayout.PathVisit.Form kind p.span := by
     cases callee
@@ -117,21 +119,31 @@ private theorem scannedNullary {kind : ExprKind}
   obtain ⟨pts,rfl,types,index⟩ := nullarySlot (τ := τ) clear
     (later.trans (here.tables selected)) decl slot
     (by rw [here.finalState,here.rawLayout])
+  rw [entry.charge] at room
   obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
-  obtain ⟨v,term⟩ := constructorPath (Φ := Φ) (Γ := Γ) (k := k) (sp := s) read types index
+  obtain ⟨v,term⟩ := constructorPath (Φ := Φ) (Γ := Γ) (k := k) (sp := s)
+    (cx := {c with met := mark}) read types index
   apply BodyExpr.readyOfValue (by cases callee <;> rintro ⟨_,bad⟩ <;> contradiction)
-  exact ⟨v,by cases callee <;> rw [tr,plain] <;> exact term⟩
+  refine ⟨v,?_⟩
+  cases entry with
+  | plain h => cases callee <;> rw [tr,h] <;> exact term
+  | marked h =>
+    let cx := {c with met := some (c.unit,s.lo,s.hi)}
+    have own : (cx.met != some (cx.unit,s.lo,s.hi)) = false := by simp [cx]
+    change cx.wantAtRec cx.unit s = _ at h
+    change tr _ _ _ cx _ = _
+    cases callee <;> rw [tr,h] <;> simp only [own,Bool.false_eq_true,↓reduceIte] <;> exact term
 
 /-- A checked generic value always names a variant member with no fields.
 The lookup index and target injection both come from this visit. -/
-theorem scannedGeneric
+theorem scannedGeneric {mark fee}
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+1) b (.mk (.genericPath p args member) s) w raw mid result after fuel Γ c τ)
-    (scan : Scanned depth (scanCx c) n (.value (.mk (.genericPath p args member) s)))
-    (plain : c.wantAtRec c.unit s = none) :
-    BodyExpr.Ready n Φ Γ c (.mk (.genericPath p args member) s) τ := by
+    (scan : Scanned depth (scanCx c) (n+fee) (.value (.mk (.genericPath p args member) s)))
+    (entry : ValueEntry c s mark fee) :
+    BodyExpr.Ready n Φ Γ {c with met := mark} (.mk (.genericPath p args member) s) τ := by
   obtain ⟨⟨x,rfl⟩,run⟩ := genericRun here.body
-  exact scannedNullary selected here (.generic args x s) run scan plain
+  exact scannedNullary selected here (.generic args x s) run scan entry
 
 /-- Nonlocal reads left for the constant and atom cases. Both record
 a name in the input state. Only a constant checks a definition next. -/
@@ -209,15 +221,16 @@ def PendingPath (c : Cx) (p : _root_.Surface.Path) : Prop :=
 
 /-- The fallback only handles recorded constants and atoms. The
 constructor case takes no resolution, tag, or layout assumption. -/
-theorem scannedPath
+theorem scannedPath {mark fee}
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+1) b (.mk (.path p) s) w raw mid result after fuel Γ c τ)
-    (scan : Scanned depth (scanCx c) n (.value (.mk (.path p) s)))
-    (plain : c.wantAtRec c.unit s = none)
-    (other : ¬ LocalPath b p → PendingPath c p → BodyExpr.Ready n Φ Γ c (.mk (.path p) s) τ) :
-    BodyExpr.Ready n Φ Γ c (.mk (.path p) s) τ := by
+    (scan : Scanned depth (scanCx c) (n+fee) (.value (.mk (.path p) s)))
+    (entry : ValueEntry c s mark fee)
+    (other : ¬ LocalPath b p → PendingPath c p → ∀ {i}, d = i+1 → OtherRun i b p raw mid →
+      BodyExpr.Ready n Φ Γ {c with met := mark} (.mk (.path p) s) τ) :
+    BodyExpr.Ready n Φ Γ {c with met := mark} (.mk (.path p) s) τ := by
   by_cases localHit : LocalPath b p
-  · exact scannedLocal selected here localHit scan plain
+  · exact scannedLocal selected here localHit scan entry
   cases d with
   | zero =>
     have run := here.body
@@ -231,10 +244,10 @@ theorem scannedPath
     dsimp only [Expr.k] at run
     rcases pathAlternatives (here.registry selected) run with seen | reads | ctor
     · exact False.elim (localHit seen)
-    · apply other localHit
+    · refine other localHit ?_ rfl reads
       rcases reads with ⟨key,u,pos,note,checked⟩ | ⟨id,i,_,note⟩
       · exact .inl ⟨key,(here.constantWrite selected scan note checked).2⟩
       exact .inr ⟨id,i,(here.finalPathWrite selected .plain scan (.refl _) note).2⟩
-    exact scannedNullary selected here (.path s) ctor scan plain
+    exact scannedNullary selected here (.path s) ctor scan entry
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

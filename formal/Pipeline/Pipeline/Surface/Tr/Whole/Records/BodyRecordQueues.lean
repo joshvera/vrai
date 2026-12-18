@@ -62,16 +62,8 @@ expansion. The selected body was checked after the source pattern. -/
 theorem QueueAt.origins {seen}
     (runs : ArmRuns d t state s u seen xs z)
     (path : QueueAt cx t input n xs k queue) :
-    ∀ arm ∈ queue, Origin d t state u xs arm := by
-  induction path with
-  | start => exact runs.origins
-  | expand _ ih =>
-    intro arm mem
-    rcases List.mem_append.mp mem with head | tail
-    · obtain ⟨q,h,rfl⟩ := List.mem_map.mp head
-      exact .expand (ih _ (.head _)) h
-    exact ih arm (List.mem_cons_of_mem _ tail)
-  | next _ _ _ _ ih => exact fun arm mem => ih arm (List.mem_cons_of_mem _ mem)
+    ∀ arm ∈ queue, Origin d t state u xs arm :=
+  fun arm mem => (path.leaf arm mem).origin runs
 
 /-- Supply the ordered branch argument of both step dispatch theorems.
 Their branch parameter ranges over runs of the arm loop. The body
@@ -243,12 +235,13 @@ theorem flatStepMatch {v : V} {a : Tm Φ Γ σ} {cs : List Constructor}
 
 /-- The value translation uses a deeper context and the scrutinee
 temporary. The checker and the scan still use the enclosing context. -/
-theorem valueQueue {want : Option CTy} {raw result : V} {after : St}
+theorem valueQueue {caller : Cx} {mark} {want : Option CTy} {raw result : V} {after : St}
     (selected : BodyLimits.roots st = .ok rs)
-    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
+    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ caller τ)
+    (context : c = {caller with met := mark})
     (fits : n+1 ≤ pathFuel)
     (valid : Index.State (extent b) b) (expected : Good (extent b) want)
-    (post : Pass.Tables z c.st)
+    (post : Pass.Tables z caller.st)
     (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
     (layout : Front.lay c.st Front.layDepth t = some σ)
     (child : ∀ {k p body pos rest r},
@@ -269,14 +262,14 @@ theorem valueQueue {want : Option CTy} {raw result : V} {after : St}
       ∃ j a, ArmScan c j a p t (k+1) := by
     intro k p body pos rest path
     obtain ⟨j,a,_,_,_,room,_,_,check,site⟩ :=
-      path.lookups selected visit fits valid expected post recorded (.head _)
+      path.lookups selected visit context fits valid expected post recorded (.head _)
     exact ⟨j,a,site.scan check room⟩
   rcases queueChecks (s := e.sp) known with ⟨room,scanned⟩ | limit
   · refine .inl ⟨room,?_⟩
     intro k p body pos rest path le single source _
     have scan := scanned path single
     obtain ⟨r,hit,ready,test⟩ :=
-      queuePlan selected visit fits valid expected post recorded layout path scan
+      queuePlan selected visit context fits valid expected post recorded layout path scan
     exact ⟨r,hit,ready,test,child path le single source scan hit ready⟩
   exact .inr limit
 

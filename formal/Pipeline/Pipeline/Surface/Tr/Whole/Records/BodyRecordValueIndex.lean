@@ -136,7 +136,9 @@ theorem ValuePath.index (path : ValuePath rs Γ c d b e want n)
     have ok : BodyHistory.Index.Safe (extent b) (ann.mapM (Check.tyAt i)) :=
       optMap (fun _ _ => trivial) fun _ _ => (step i).tyAt _
     exact (ok (Extent.refl _) (atStatement selected site).1 annotation).2
-  | scrutinee _ _ ih | field _ _ _ ih | getter _ _ _ ih | markedGetter _ _ _ ih | component _ _ ih => exact ⟨ih.1,Good.none⟩
+  | scrutinee _ _ ih | field _ _ _ ih | markedField _ _ _ ih
+  | getter _ _ _ ih | markedGetter _ _ _ ih
+  | component _ _ ih | markedComponent _ _ ih => exact ⟨ih.1,Good.none⟩
   | spread _ _ last ih =>
     obtain ⟨_,_,start,decl,rows,_⟩ := last
     obtain ⟨after,_,owner⟩ := rowIndex start decl rows ih.1
@@ -146,7 +148,7 @@ theorem ValuePath.index (path : ValuePath rs Γ c d b e want n)
     have row := ih.1.types _ (Array.mem_toList_iff.mpr (Array.mem_of_getElem? record))
     have fields := Good.records (Good.kind row)
     exact ⟨ih.1,Good.some (Good.field (fields _ (List.mem_of_find?_eq_some lookup)))⟩
-  | @element _ _ i b xs s w n e a z vs pre rest _ _ position earlier ih =>
+  | @element _ _ i b xs s w n e a z vs pre rest _ _ _ _ position earlier ih =>
     have all := tupleIndex (xs := xs) ih.2
     rw [position] at all
     have before : Good (extent b) pre := fun _ mem => all _ (List.mem_append_left _ mem)

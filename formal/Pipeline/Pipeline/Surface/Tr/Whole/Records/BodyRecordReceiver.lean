@@ -112,10 +112,9 @@ private theorem Visit.pathWrite {kind : ExprKind} {pos : Span} {a u : St} {r : C
     (pre : BodyHistory.Pass.Progress true b a)
     (note : (Check.noteRes pos r).run a = .ok ((),u))
     (later : During u c.st) (mode : owner after = owner a) :
-    1 < n ∧ c.resAtRec c.unit pos = some r := by
+    1 < n - BodyLimits.Failure.charge c s ∧ c.resAtRec c.unit pos = some r := by
   have enc : Enclosing kind := by cases form <;> trivial
-  obtain ⟨paid,hit⟩ := pathResolution form (here.writtenAt selected enc pre note later mode) scan
-  exact ⟨by omega,hit⟩
+  exact pathResolution form (here.writtenAt selected enc pre note later mode) scan
 
 /-- Specialize to a path whose last checker action writes its resolution. -/
 theorem Visit.finalPathWrite {kind : ExprKind} {pos : Span} {a : St} {r : Check.Res}
@@ -124,7 +123,7 @@ theorem Visit.finalPathWrite {kind : ExprKind} {pos : Span} {a : St} {r : Check.
     (scan : Scanned depth (scanCx c) n (.value (.mk kind s)))
     (pre : BodyHistory.Pass.Progress true b a)
     (note : (Check.noteRes pos r).run a = .ok ((),mid)) :
-    1 < n ∧ c.resAtRec c.unit pos = some r := by
+    1 < n - BodyLimits.Failure.charge c s ∧ c.resAtRec c.unit pos = some r := by
   obtain ⟨_,inner,meet⟩ := here.recorded
   exact here.pathWrite selected form scan pre note (here.during selected)
     ((expectedOwner meet).trans ((innerOwner here.body inner).trans (resOwner note)))
@@ -141,9 +140,10 @@ theorem Visit.constantWrite {key : String} {u : St} {j : Nat} {pos : Span}
   obtain ⟨_,inner,meet⟩ := here.recorded
   have mode := (expectedOwner meet).trans (innerOwner here.body inner)
   have later := ((BodyHistory.Pass.step j).constTyAt _ _).progress (b := true) checked
-  exact here.pathWrite selected .plain scan (.refl _) note
+  obtain ⟨paid,hit⟩ := here.pathWrite selected .plain scan (.refl _) note
     (later.during.trans (here.during selected))
     (mode.trans ((BodyLayout.PathVisit.constOwner checked).trans (resOwner note)))
+  exact ⟨by omega,hit⟩
 
 /-- A selected path reads the resolution written during this check,
 including any work before the write and the expected-value check after it. -/
@@ -157,7 +157,7 @@ theorem Visit.pathRead {kind : ExprKind} {pos : Span}
   obtain ⟨a,r,u,pre,val,defined,note,post,mode⟩ := form.writes here.effective
   have later := post.during.trans (here.following selected)
   obtain ⟨room,hit⟩ := here.pathWrite selected form scan pre note later mode
-  refine ⟨room,a,r,u,pre,val,?_,note,post,hit⟩
+  refine ⟨by omega,a,r,u,pre,val,?_,note,post,hit⟩
   unfold BodyLayout.PathVisit.Present
   rw [later.constants,((BodyHistory.Pass.Safe.noteRes _ _).progress (b := true) note).constants]
   exact defined
@@ -239,16 +239,57 @@ private theorem Visit.midFree
 
 /-- A local scrutinee uses the name and type found by the checker,
 including the receiver fallback for a path spelled self. -/
-theorem scannedLocal
+theorem scannedLocal {mark fee}
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs d b (.mk (.path p) s) w raw mid result after fuel Γ c τ)
     (seen : LocalPath b p)
+    (scan : Scanned depth (scanCx c) (n+fee) (.value (.mk (.path p) s)))
+    (entry : ValueEntry c s mark fee) :
+    BodyExpr.Ready n Φ Γ {c with met := mark} (.mk (.path p) s) τ := by
+  have read := localValue (Φ := Φ) mark here.frame seen here.body
+    (by rw [here.finalState,here.rawLayout]) (here.during selected)
+    (here.midFree selected trivial) scan
+  rw [entry.charge,Nat.add_sub_cancel] at read
+  apply read
+  cases entry with
+  | plain miss => exact .inl miss
+  | marked => exact .inr rfl
+
+/-- Read an arm-local path at its checked input, after the pattern
+scope has been installed. The suffix begins at the child expression's
+actual exit, including its expected-type check. -/
+theorem localArmReady {v : V} {mark fee}
+    (frame : BodyStmt.Frame b Γ c) (seen : LocalPath b p)
+    (run : (Check.exprAt d (.mk (.path p) s) w).run b = .ok (v,after))
+    (target : Front.lay c.st Front.layDepth v.ty = some τ)
+    (later : During after c.st)
+    (ordinary : (owner after).2 = false → ∀ site, c.st.monoRes.get? (c.key,site) = none)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.path p) s)))
+    (entry : ValueEntry c s mark fee) :
+    BodyExpr.Ready (n-fee) Φ Γ {c with met := mark} (.mk (.path p) s) τ := by
+  obtain ⟨i,r,m,_,trace⟩ := BodyExpr.traceExpr run
+  have layout := trace.intrinsicLayout.trans target
+  have post := (bodyInterval trace).trans later
+  have free : (owner m).2 = false → ∀ site, c.st.monoRes.get? (c.key,site) = none := by
+    intro off
+    obtain ⟨_,inner,meet,_⟩ := trace.continuation
+    have same := (expectedOwner meet).trans (innerOwner trace.body inner)
+    exact ordinary ((Prod.mk.inj same).2.trans off)
+  have read := localValue (Φ := Φ) mark frame seen trace.body layout post free scan
+  cases entry with
+  | plain miss => simpa [BodyLimits.Failure.charge,miss] using read (.inl miss)
+  | marked hit => simpa [BodyLimits.Failure.charge,hit] using read (.inr rfl)
+
+theorem localArmValue {v : V}
+    (frame : BodyStmt.Frame b Γ c) (seen : LocalPath b p)
+    (run : (Check.exprAt d (.mk (.path p) s) w).run b = .ok (v,after))
+    (target : Front.lay c.st Front.layDepth v.ty = some τ)
+    (later : During after c.st)
+    (ordinary : (owner after).2 = false → ∀ site, c.st.monoRes.get? (c.key,site) = none)
     (scan : Scanned depth (scanCx c) n (.value (.mk (.path p) s)))
     (plain : c.wantAtRec c.unit s = none) :
-    BodyExpr.Ready n Φ Γ c (.mk (.path p) s) τ :=
-  by simpa [BodyLimits.Failure.charge,plain] using
-    localValue (Φ := Φ) c.met here.frame seen here.body (by rw [here.finalState,here.rawLayout])
-      (here.during selected) (here.midFree selected trivial) scan (.inl plain)
+    ∃ term, trAt (n+1) Φ Γ c τ (.mk (.path p) s) = .ok term := by
+  exact (localArmReady frame seen run target later ordinary scan (.plain plain)).2
 
 /-- The marked projection's smaller local receiver reads the
 resolution at its own path span, before the parent's recording. -/

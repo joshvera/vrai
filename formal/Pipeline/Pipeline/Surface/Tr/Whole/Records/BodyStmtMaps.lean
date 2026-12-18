@@ -10,13 +10,16 @@ open BodyLimits.Failure (expected charge)
 open BodyExpr (Rows RowPosition mapWants exprPreserves)
 open Front (lay layDepth)
 
-variable {b z st : St} {Γ : TyEnv} {c : Cx} {n d : Nat}
+variable {b z st : St} {Γ : TyEnv} {c : Cx} {depth n d : Nat}
   {xs : List (SExpr × SExpr)} {kw vw w : Option Check.Ty} {v : V}
   {κ υ σ : Ty} {s : Span} {mark : Option (Nat × Nat × Nat)}
 
 structure EntrySpace (c : Cx) : Prop where
   active : c.active = [c.key]
-  fresh : c.temp "entry" ∉ c.live
+  fresh : ∀ a : Cx, a.temp "entry" ∉ c.live
+
+theorem EntrySpace.deeper (space : EntrySpace c) : EntrySpace c.deeper :=
+  ⟨space.active,space.fresh⟩
 
 theorem EntrySpace.extend {τ} (space : EntrySpace c) (frame : BodyExpr.Frame c.st b Γ c) :
     BodyExpr.Frame c.st b (Γ.extend (c.temp "entry") τ) c.deeper := by
@@ -24,30 +27,31 @@ theorem EntrySpace.extend {τ} (space : EntrySpace c) (frame : BodyExpr.Frame c.
     ⟨frame.unit,frame.owner,space.active,frame.recording,frame.scope⟩
   have ext : Preserves c Γ (Γ.extend (c.temp "entry") τ) := by
     intro x mem
-    have ne : x ≠ c.temp "entry" := by rintro rfl; exact space.fresh mem
+    have ne : x ≠ c.temp "entry" := by rintro rfl; exact space.fresh c mem
     simp [TyEnv.extend,ne]
   have kept := (plain.preserve ext).scope
   exact ⟨⟨kept.receiver,kept.visible⟩,rfl,frame.unit,frame.owner,frame.recording,frame.ordinary⟩
 
-def EntryChild (c : Cx) (Γ : TyEnv) (n d : Nat) (u : St) (e : SExpr) (w : Option Check.Ty) : Prop :=
+def EntryChild (c : Cx) (Γ : TyEnv) (n d : Nat) (u : St) (e : SExpr) (w : Option Check.Ty)
+    (depth : Nat := 999) : Prop :=
   ∀ {v z σ q}, BodyExpr.Frame c.st u Γ c → (Check.exprAt d e w).run u = .ok (v,z) →
-    ScanCx.toCx q = scanCx { c with met := none } → expected 999 q n e = .ok () →
+    ScanCx.toCx q = scanCx { c with met := none } → expected depth q n e = .ok () →
     lay c.st layDepth v.ty = some σ → ∃ a, trAt n .empty Γ c σ e = .ok a
 
-def RowChildren (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (xs : List (SExpr × SExpr))
+def RowChildren (depth : Nat) (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (xs : List (SExpr × SExpr))
     (kw vw : Option Check.Ty) (κ υ : Ty) : Prop :=
   ∀ {i u e w}, RowPosition d b xs kw vw i u e w →
-    EntryChild c Γ (n-1-i) d u e w ∧
+    EntryChild c Γ (n-1-i) d u e w depth ∧
     (xs[i]?.map Prod.snd = some e →
-      EntryChild c.deeper (Γ.extend (c.temp "entry") (.pair (.map κ υ) κ)) (n-1-i) d u e w)
+      EntryChild c.deeper (Γ.extend (c.temp "entry") (.pair (.map κ υ) κ)) (n-1-i) d u e w depth)
 
 theorem rowTerms {kt vt q} (space : EntrySpace c) (rows : Rows d kt vt b xs kw vw z)
     (frame : BodyExpr.Frame c.st b Γ c) (enough : xs.length < n)
     (caller : ScanCx.toCx q = scanCx { c with met := none })
     (seen : ∀ {i k x}, xs[i]? = some (k,x) →
-      expected 999 q (n-1-i) k = .ok () ∧ expected 999 q (n-1-i) x = .ok ())
+      expected depth q (n-1-i) k = .ok () ∧ expected depth q (n-1-i) x = .ok ())
     (keys : lay c.st layDepth kt = some κ) (values : lay c.st layDepth vt = some υ)
-    (children : RowChildren c Γ n d b xs kw vw κ υ) (acc : Tm .empty Γ (.map κ υ)) :
+    (children : RowChildren depth c Γ n d b xs kw vw κ υ) (acc : Tm .empty Γ (.map κ υ)) :
     ∃ a, trEntries n .empty Γ c κ υ xs acc = .ok a := by
   induction rows generalizing n acc with
   | nil =>
@@ -89,10 +93,10 @@ theorem rhsMap (space : EntrySpace c) (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.map xs) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c) (read : BodyExpr.NumericRead c s σ)
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.map xs) s)))
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (.map xs) s)))
     (layout : lay st layDepth v.ty = some σ)
     (children : ∀ {κ υ}, σ = .map κ υ →
-      RowChildren { c with met := mark } Γ (n - charge c s - 1) (d-3) b xs
+      RowChildren depth { c with met := mark } Γ (n - charge c s - 1) (d-3) b xs
         (mapWants w).1 (mapWants w).2 κ υ) :
     ∃ t, tr (n - charge c s) .empty Γ { c with met := mark }
       (.mk (.map xs) s) = .ok ⟨σ,t⟩ := by
@@ -116,8 +120,8 @@ theorem rhsMap (space : EntrySpace c) (fresh : c.met = none)
     obtain ⟨κ,υ,rfl,keys,values⟩ := BodyExpr.mapLayout intrinsic
     obtain ⟨enough,q,eq,visits⟩ := literalVisits (a := .pairs xs) (c := c) (n := n) (s := s) seen
     have inputs {j k x} (hit : xs[j]? = some (k,x)) :
-        expected 999 q (n - charge c s - 1 - 1 - j) k = .ok () ∧
-        expected 999 q (n - charge c s - 1 - 1 - j) x = .ok () := by
+        expected depth q (n - charge c s - 1 - 1 - j) k = .ok () ∧
+        expected depth q (n - charge c s - 1 - 1 - j) x = .ok () := by
       have mem : ((k,x),j) ∈ xs.zipIdx := List.mem_zipIdx_iff_getElem?.mpr hit
       exact ⟨visits (.key mem),visits (.value mem)⟩
     have scanner : q.toCx = scanCx { a with met := none } := by

@@ -15,6 +15,52 @@ open Front (lay layDepth)
 variable {st z u : St} {Γ : TyEnv} {c : Cx} {d n : Nat} {e : SExpr}
   {v : V} {σ : Ty} {w : Option Check.Ty} {s : Span}
 
+section
+open BodyLimits (conversion splitRun)
+variable {src dst : Check.Ty}
+
+private theorem conversionAt (site : BodyLimits.site (scanCx c) s = .ok ())
+    (read : c.tyAtRec c.unit s = some src) (want : c.wantAtRec c.unit s = some dst)
+    (nested : ¬ dst == .nat) : conversion (scanCx c) s 64 src dst = .ok () := by
+  have source : BodyLimits.typed (scanCx c) s = some src := read
+  have target : (scanCx c).wantAtRec (scanCx c).unit s = some dst := want
+  have other : (dst != .nat) = true := by simp [bne, nested]
+  unfold BodyLimits.site at site
+  obtain ⟨_,_,rest⟩ := splitRun site
+  obtain ⟨_,_,rest⟩ := splitRun rest
+  simp only [source,target,other,↓reduceIte] at rest
+  split at rest
+  · obtain ⟨_,bad,_⟩ := splitRun rest
+    contradiction
+  exact (splitRun rest).choose_spec.2
+
+/-- Only the inner value translation is recursive. Its marker prevents
+the same recorded conversion from being performed twice. -/
+theorem rhsMeet {k : ExprKind} (fresh : c.met = none)
+    (site : BodyLimits.site (scanCx c) s = .ok ())
+    (read : c.tyAtRec c.unit s = some src) (want : c.wantAtRec c.unit s = some dst)
+    (layout : lay c.st layDepth dst = some σ)
+    (inner : ∃ a, tr n .empty Γ { c with met := some (c.unit,s.lo,s.hi) }
+      (.mk k s) = .ok ⟨σ,a⟩) :
+    ∃ a, tr (n+1) .empty Γ c (.mk k s) = .ok ⟨σ,a⟩ := by
+  obtain ⟨a,raw⟩ := inner
+  have mark : (c.met != some (c.unit,s.lo,s.hi)) = true := by rw [fresh]; rfl
+  rw [tr.eq_def]
+  simp only [want,mark,read,↓reduceIte]
+  by_cases scalar : dst == .nat
+  · have eq := eq_of_beq scalar
+    subst dst
+    change some Ty.int = some σ at layout
+    cases layout
+    obtain ⟨b,converted⟩ := Destination.toNatTerm (c.temp "n") a
+    exact ⟨b,by simp [raw,converted,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]⟩
+  · obtain ⟨b,converted⟩ := Destination.natMeetTerm (cx := c)
+      (conversionAt site read want scalar) layout a
+    exact ⟨b,by simp only [Bool.false_eq_true,↓reduceIte,raw,scalar,
+      converted,Bind.bind,Except.bind]⟩
+
+end
+
 theorem rhsNumericRead (run : (Check.exprAt d e w).run z = .ok (v,u))
     (frame : BodyExpr.Frame st z Γ c) (slot : TypeWrite.Survives c u e.sp)
     (layout : lay st layDepth v.ty = some σ) : BodyExpr.NumericRead c e.sp σ := by
@@ -28,36 +74,36 @@ specific limit. The suffix guard supplies a separate magnitude check. -/
 def RhsLeaf (e : SExpr) : Prop :=
   (∃ tag, BodyLimits.Failure.Leaf e.k tag) ∨ ∃ raw, e.k = .bitVec raw
 
-theorem RhsLeaf.allowed {k : ExprKind}
+theorem RhsLeaf.allowed {depth : Nat} {k : ExprKind}
     (leaf : RhsLeaf (.mk k s))
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk k s))) :
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk k s))) :
     charge c s < n ∧ (BodyLimits.Failure.Leaf k none ∨ ∃ raw, k = .bitVec raw) ∧
       BodyLimits.validLiteral (scanCx c) s k = true := by
-  have scan : ∃ a : BodyLimits.ScanCx, a.toCx = scanCx c ∧ visit (999+1) a n (.value (.mk k s)) = .ok () := by
+  have scan : ∃ a : BodyLimits.ScanCx, a.toCx = scanCx c ∧ visit (depth+1) a n (.value (.mk k s)) = .ok () := by
     unfold Scanned at seen
     exact ⟨_,rfl,seen⟩
   obtain ⟨a,eq,ok⟩ := scan
-  obtain ⟨clean,room⟩ := valueSite (d := 999) ok
+  obtain ⟨clean,room⟩ := valueSite (d := depth) ok
   refine ⟨by rw [eq] at room; exact room,?_⟩
   rcases leaf with ⟨tag,h⟩ | ⟨raw,rfl⟩
   · cases tag with
     | none =>
       refine ⟨.inl h,?_⟩
-      have test := BodyLimits.Failure.leafRun (d := 999) (e := .mk k s) h clean room
-      change visit (999+1) a n (.value (.mk k s)) = BodyLimits.literalCheck a s k at test
+      have test := BodyLimits.Failure.leafRun (d := depth) (e := .mk k s) h clean room
+      change visit (depth+1) a n (.value (.mk k s)) = BodyLimits.literalCheck a s k at test
       rw [test,BodyLimits.literalCheck] at ok
       cases bad : BodyLimits.validLiteral a s k with
       | true => rw [← eq]; exact bad
       | false => rw [bad] at ok; contradiction
     | some tag =>
-      obtain ⟨_,bad⟩ := BodyLimits.Failure.leafRun (d := 999) (e := .mk k s) h clean room
+      obtain ⟨_,bad⟩ := BodyLimits.Failure.leafRun (d := depth) (e := .mk k s) h clean room
       rw [ok] at bad
       contradiction
   · refine ⟨.inr ⟨raw,rfl⟩,?_⟩
     rw [← eq]
     apply Classical.byContradiction
     intro bad
-    exact BodyLayout.ValueOperands.Fault.rejects (d := 999) (k := .bitVec raw)
+    exact BodyLayout.ValueOperands.Fault.rejects (d := depth) (k := .bitVec raw)
       .digits (.literal (Bool.eq_false_iff.mpr bad)) ok
 
 theorem RhsLeaf.notSet (leaf : RhsLeaf e) : ¬ ∃ es, e.k = .set es := by
@@ -150,10 +196,10 @@ private theorem leafValue {k : ExprKind} {m : Option (Nat × Nat × Nat)}
       rcases bypass with eq | ⟨_,eq,off⟩ <;>
         simp only [tr, *, bvAt,Bool.false_eq_true,↓reduceIte] <;> exact ⟨_,rfl⟩
 
-theorem rhsLeafReady (leaf : RhsLeaf e) (plain : c.wantAtRec c.unit e.sp = none)
+theorem rhsLeafReady {depth : Nat} (leaf : RhsLeaf e) (plain : c.wantAtRec c.unit e.sp = none)
     (run : (Check.exprAt d e w).run z = .ok (v,u))
     (frame : BodyExpr.Frame st z Γ c) (slot : TypeWrite.Survives c u e.sp)
-    (seen : Scanned 1000 (scanCx c) n (.value e)) (layout : lay st layDepth v.ty = some σ) :
+    (seen : Scanned (depth+1) (scanCx c) n (.value e)) (layout : lay st layDepth v.ty = some σ) :
     BodyExpr.Ready n .empty Γ c e σ := by
   obtain ⟨k,sp⟩ := e
   obtain ⟨room,valid⟩ := leaf.allowed seen
@@ -162,10 +208,10 @@ theorem rhsLeafReady (leaf : RhsLeaf e) (plain : c.wantAtRec c.unit e.sp = none)
   | succ n =>
     exact BodyExpr.readyOfValue leaf.notSet (leafValue (m := c.met) (.inl plain) valid run frame slot layout)
 
-theorem markedLeaf {dst} (leaf : RhsLeaf e) (want : c.wantAtRec c.unit e.sp = some dst)
+theorem markedLeaf {depth : Nat} {dst} (leaf : RhsLeaf e) (want : c.wantAtRec c.unit e.sp = some dst)
     (run : (Check.exprAt d e w).run z = .ok (v,u))
     (frame : BodyExpr.Frame st z Γ c) (slot : TypeWrite.Survives c u e.sp)
-    (seen : Scanned 1000 (scanCx c) n (.value e)) (layout : lay st layDepth v.ty = some σ) :
+    (seen : Scanned (depth+1) (scanCx c) n (.value e)) (layout : lay st layDepth v.ty = some σ) :
     ∃ t, tr (n-1) .empty Γ { c with met := some (c.unit,e.sp.lo,e.sp.hi) } e = .ok ⟨σ,t⟩ := by
   obtain ⟨k,sp⟩ := e
   obtain ⟨room,valid⟩ := leaf.allowed seen

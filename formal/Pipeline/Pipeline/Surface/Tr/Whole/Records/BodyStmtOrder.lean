@@ -12,7 +12,7 @@ open BodyExpr (NumericRead)
 open BodyHistory (bindRun)
 open Front (lay layDepth)
 
-variable {st b z u : St} {Γ : TyEnv} {c : Cx} {q : ScanCx} {d n i : Nat}
+variable {st b z u : St} {Γ : TyEnv} {c : Cx} {q : ScanCx} {depth d n i : Nat}
   {v y p h : V} {σ τ : Ty} {w : Option Check.Ty} {s : Span}
   {x l r : SExpr} {op : BinaryOp} {mark : Option (Nat × Nat × Nat)}
 
@@ -102,26 +102,26 @@ theorem orderTerms (kind : Ordered σ) (rl : NumericRead c l.sp σ) (rr : Numeri
     simp only [lhs,rhs]
     exact ⟨_,rfl⟩
 
-def OrderChildren (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (l r : SExpr) : Prop :=
+def OrderChildren (depth : Nat) (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (l r : SExpr) : Prop :=
   ∀ {z p h}, (Check.pairAt (d+1) l r).run b = .ok ((p,h),z) →
-    SiblingChildren .ordered a Γ 999 n d b l r z
+    SiblingChildren .ordered a Γ depth n d b l r z
 
 theorem rhsOrder (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.binary .le l r) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c)
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.binary .le l r) s)))
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (.binary .le l r) s)))
     (layout : lay st layDepth v.ty = some σ)
-    (children : OrderChildren { c with met := mark } Γ (n - charge c s - 2) (d-6) b l r) :
+    (children : OrderChildren depth { c with met := mark } Γ (n - charge c s - 2) (d-6) b l r) :
     ∃ t, tr (n - charge c s) .empty Γ { c with met := mark }
       (.mk (.binary .le l r) s) = .ok ⟨σ,t⟩ := by
   let a := { c with met := mark }
   obtain ⟨caller,_,q,scanner,_,ok⟩ := operandScan mark fresh frame seen
-  have left : expected 999 q (n - charge q s - 2) l = .ok () :=
-    Edge.passes (d := 999) (child := .expected q (n - charge q s - 2) l)
+  have left : expected depth q (n - charge q s - 2) l = .ok () :=
+    Edge.passes (d := depth) (child := .expected q (n - charge q s - 2) l)
       (k := .binary .le l r) (.binary (by decide)) (.left (atType := true)) ok
-  have right : expected 999 q (n - charge q s - 2) r = .ok () :=
-    Edge.passes (d := 999) (child := .expected q (n - charge q s - 2) r)
+  have right : expected depth q (n - charge q s - 2) r = .ok () :=
+    Edge.passes (d := depth) (child := .expected q (n - charge q s - 2) r)
       (k := .binary .le l r) (.binary (by decide)) (.right (atType := true)) ok
   have room := expectedRoom left
   have cost : charge q s = charge c s := by rw [scanner]; rfl
@@ -136,7 +136,7 @@ theorem rhsOrder (fresh : c.met = none)
     obtain ⟨j,p,h,rfl,ty,pair,ordered⟩ := orderRun body
     rw [ty] at intrinsic
     cases intrinsic
-    obtain ⟨_,layout,rl,rr,lhs,rhs⟩ := siblingTerms (side := .ordered) (i := 999)
+    obtain ⟨_,layout,rl,rr,lhs,rhs⟩ := siblingTerms (side := .ordered) (i := depth)
       (n := n - charge c s - 2) (siblings pair) caller scanner left right (children pair)
     exact orderTerms (ordered layout) rl rr lhs rhs
 
