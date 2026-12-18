@@ -82,6 +82,23 @@ example {d id : Nat} {b m u : Check.St} {x e : SExpr} {xs : Arms} {s t : Span}
       (some (.mk (.match_ x xs) s))) t) w :=
   (ValueSlot.here checked).scrutinee.spread last
 
+-- A spread pays the expected-type wrapper and the enclosing record.
+-- The match scrutinee starts in the post-row state, even with a
+-- shorthand on the left and the extra charge at a let root.
+example {st b m : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx} {Γ : TypedTLA.TyEnv}
+    {d n id : Nat} {p args w s t} {x e : SExpr} {xs : Arms} {a key : Ident}
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : ValuePath rs Γ c (d+7) b (.mk (.struct p args [(a,none),(key,some e)]
+      (some (.mk (.match_ x xs) s))) t) w (n+2))
+    (plain : c.wantAtRec c.unit t = none) (inner : c.wantAtRec c.unit s = none)
+    (last : CheckedSpread (d+3) b p args [(a,none),(key,some e)] t w m
+      (.mk (.match_ x xs) s) id) :
+    ValuePath rs Γ c d m x none (n-1) ∧
+      ∃ j k, (n = k+2 ∨ n = k+4) ∧
+        BodyLimits.Scanned j (BodyStmt.scanCx c) (k+1) (.value x) := by
+  obtain ⟨j,k,cost,_,child,passed⟩ := (path.spread plain last).matchScan selected inner
+  exact ⟨child,j,k,cost,passed⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=

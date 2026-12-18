@@ -77,11 +77,10 @@ private theorem prefixIndex {fs gs} (rows : RowChecks d fs b gs z)
       obtain ⟨more,last⟩ := ih ok (Bound.more le fields)
       exact ⟨Extent.trans le more,last⟩
 
-private theorem writtenIndex {p args gs base s x g}
-    (field : WrittenField d b p args gs base s want z x e g)
+private theorem rowIndex {p args a id fs gs} (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs) (rows : RowChecks d fs a gs z)
     (valid : State (extent b) b) :
-    State (extent z) z ∧ Good (extent z) (some g.ty) := by
-  obtain @⟨_,_,a,fs,_,_,_,_,_,id,_,_,start,decl,_,earlier,lookup,_,_,_⟩ := field
+    State (extent z) z ∧ Good (extent z) fs ∧ Good (extent z) (Check.Ty.def_ id) := by
   have first : State (extent a) a := by
     rcases start with rfl | ⟨_,_,_,_,_,_,run⟩
     · exact valid
@@ -89,8 +88,21 @@ private theorem writtenIndex {p args gs base s x g}
   have kind := Good.kind (Good.arrayBang (i := id) first.types (by checker_index))
   rw [decl] at kind
   have fields := Good.records kind
-  obtain ⟨le,after⟩ := prefixIndex earlier first fields
-  exact ⟨after,Good.some (Bound.more le (Good.field (fields _ (List.mem_of_find?_eq_some lookup))))⟩
+  obtain ⟨le,after⟩ := prefixIndex rows first fields
+  have allocated : id < a.types.size := by
+    by_cases lt : id < a.types.size
+    · exact lt
+    rw [getElem!_def,Array.getElem?_eq_none (Nat.le_of_not_gt lt)] at decl
+    contradiction
+  exact ⟨after,Bound.more le fields,Bound.more le (Nominal.single allocated)⟩
+
+private theorem writtenIndex {p args gs base s x g}
+    (field : WrittenField d b p args gs base s want z x e g)
+    (valid : State (extent b) b) :
+    State (extent z) z ∧ Good (extent z) (some g.ty) := by
+  obtain @⟨_,_,a,fs,_,_,_,_,_,id,_,_,start,decl,_,earlier,lookup,_,_,_⟩ := field
+  obtain ⟨after,fields,_⟩ := rowIndex start decl earlier valid
+  exact ⟨after,Good.some (Good.field (fields _ (List.mem_of_find?_eq_some lookup)))⟩
 
 theorem ValuePath.index (path : ValuePath rs Γ c d b e want n)
     (selected : BodyLimits.roots st = .ok rs) :
@@ -107,6 +119,10 @@ theorem ValuePath.index (path : ValuePath rs Γ c d b e want n)
       optMap (fun _ _ => trivial) fun _ _ => (step i).tyAt _
     exact (ok (Extent.refl _) (atStatement selected site).1 annotation).2
   | scrutinee _ _ ih | field _ _ _ ih | component _ _ ih => exact ⟨ih.1,Good.none⟩
+  | spread _ _ last ih =>
+    obtain ⟨_,_,start,decl,rows,_⟩ := last
+    obtain ⟨after,_,owner⟩ := rowIndex start decl rows ih.1
+    exact ⟨after,Good.some owner⟩
   | written _ _ field ih => exact writtenIndex field ih.1
   | firstField _ _ record _ lookup ih =>
     have row := ih.1.types _ (Array.mem_toList_iff.mpr (Array.mem_of_getElem? record))

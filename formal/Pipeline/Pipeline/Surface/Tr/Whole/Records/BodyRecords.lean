@@ -327,6 +327,11 @@ inductive ValuePath (rs : BodyLimits.RequestRoots st) (Γ : TyEnv) (c : Cx) :
       (parent : ValuePath rs Γ c (i+3) b (.mk (.component e j pos) s) w (n+2))
       (plain : c.wantAtRec c.unit s = none) :
       ValuePath rs Γ c i b e none n
+  | spread {i b p args gs s w n m e id}
+      (parent : ValuePath rs Γ c (i+4) b (.mk (.struct p args gs (some e)) s) w (n+2))
+      (plain : c.wantAtRec c.unit s = none)
+      (last : CheckedSpread i b p args gs s w m e id) :
+      ValuePath rs Γ c i m e (some (.def_ id)) n
   | written {i b p args gs base s w n u x e g}
       (parent : ValuePath rs Γ c (i+4) b (.mk (.struct p args gs base) s) w (n+4))
       (plain : c.wantAtRec c.unit s = none)

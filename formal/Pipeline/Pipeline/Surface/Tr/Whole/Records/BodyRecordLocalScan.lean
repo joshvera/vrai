@@ -178,6 +178,17 @@ theorem fieldValue {f}
   exact passed
 
 open BodyLayout in
+private theorem spreadValue {p args gs}
+    (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.struct p args gs (some e)) s)))
+    (plain : c.wantAtRec c.unit s = none) (regular : immediate c e = false) :
+    ∃ k, n = k+2 ∧ Scanned d (scanCx c) k (.value e) := by
+  obtain ⟨a,same,job,atType,_⟩ := contextOf (scanCx c)
+  have passed := RecordVisit.Edge.passes .spread ((job _ _ _).mpr scan)
+  refine projectionValue ((atType _ _ _).mp ?_) regular
+  rw [← Nat.sub_zero n,← free same plain]
+  exact passed
+
+open BodyLayout in
 private theorem writtenValue {owner args fs base} {f : Ident}
     (scan : Scanned (d+1) (scanCx c) n
       (.value (.mk (.struct owner args fs base) s)))
@@ -276,6 +287,8 @@ theorem ValuePath.scanned (selected : BodyLimits.roots st = .ok rs)
     exact descend (ih (notImmediate trivial) rfl) (fun scan => fieldValue scan plain stored regular)
   | component _ plain ih =>
     exact descend (ih (notImmediate trivial) rfl) (fun scan => componentValue scan plain regular)
+  | spread _ plain _ ih =>
+    exact descend (ih (notImmediate trivial) rfl) (fun scan => spreadValue scan plain regular)
   | written _ plain field ih =>
     obtain ⟨_,_,_,_,rfl,_,_,_,_,_⟩ := field
     exact descend (ih (notImmediate trivial) rfl)

@@ -131,7 +131,7 @@ theorem ValuePath.room {g : Graph} {model : String}
     obtain ⟨unit,depth⟩ := statementRoom hc selected site.path
     exact ⟨unit,by omega⟩
   | scrutinee _ _ ih | field _ _ _ ih | component _ _ ih | firstField _ _ _ _ _ ih
-  | written _ _ _ ih | element _ _ _ _ ih => exact ⟨ih.1,by omega⟩
+  | written _ _ _ ih | spread _ _ _ ih | element _ _ _ _ ih => exact ⟨ih.1,by omega⟩
 
 /-- Constructor agreement for the original source pattern. The
 allocation and final-table bounds refer to the enclosing expression.
@@ -180,7 +180,7 @@ private theorem nameFacts (path : ValuePath rs Γ c d b e want n) :
   | predicate site | returned site _ _ | rhs site _ | guard site =>
     exact ⟨site.path.separate,site.path.spare⟩
   | scrutinee _ _ ih | field _ _ _ ih | component _ _ ih | firstField _ _ _ _ _ ih
-  | written _ _ _ ih | element _ _ _ _ ih => exact ih
+  | written _ _ _ ih | spread _ _ _ ih | element _ _ _ _ ih => exact ih
 
 private theorem scopeFrame (enter : Check.enter.run q = .ok ((),a))
     (frame : BodyStmt.Frame q Γ c) : BodyStmt.Frame a Γ c := by

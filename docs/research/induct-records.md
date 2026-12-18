@@ -1269,6 +1269,18 @@ places a match in the spread after a shorthand and an explicit
 override. The gate audits 295 results. The new slot still needs
 a corresponding edge in `ValuePath`.
 
+## Checkpoint 62
+
+`ValuePath.spread` reaches the checked expression after the row,
+with the enclosing record as its expectation. The path spends four
+checker levels and two translation units. `rowIndex` now bounds the
+selected record ID and declaration fields for both the prefix and
+the full row. The scan, slot, tables, names and depth proofs follow
+the new edge. A control derives the local scan of a match scrutinee
+inside the spread at both possible path budgets. The gate audits
+295 results. The remaining step is to use this path to derive
+the spread translation from smaller values.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
