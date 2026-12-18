@@ -906,6 +906,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``AtomTable.Row.apart,
     ``AtomTable.Row.later,
     ``AtomTable.Row.defined,
+    ``AtomTable.finalRow,
     ``AtomTable.atHeaders,
     ``AtomTable.atVisit,
     ``AtomTable.throughTypes,
@@ -2177,6 +2178,32 @@ private def checkNullary (initial : Check.St) (e : Expr) (want : Option Check.Ty
   let t ← IO.ofExcept (tr 2 .empty (fun _ => none) cx e)
   unless t.ty == .atom && t.tm.e == .atomLit 6 do
     throw <| IO.userError "lost the atom base or index"
+  let color : Ident := ⟨"Color",80,85⟩
+  let shade : Ident := ⟨"Shade",90,95⟩
+  let file : _root_.Surface.File := ⟨[
+    .type ⟨color,[],.atoms,color.span⟩,
+    .struct ⟨⟨"Box",100,103⟩,[],[⟨⟨"tag",104,107⟩,ty "Int" 108,⟨104,111⟩⟩],[],⟨100,112⟩⟩,
+    .type ⟨shade,[],.atoms,shade.span⟩,
+    .type ⟨⟨"Token",115,120⟩,[],.variant [⟨⟨"Done",121,125⟩,.none,⟨121,125⟩⟩],⟨115,126⟩⟩]⟩
+  let input := { start with
+    units := #[{ (default : Check.SrcUnit) with file }]
+    model := { start.model with entries := [
+      .atoms color [⟨"blue",130,134⟩] ⟨128,135⟩,
+      .atoms shade [⟨"red",140,143⟩,⟨"blue",145,149⟩] ⟨138,150⟩] }
+    atomBases := [(["blue"],2),(["red","blue"],7)]
+    body := { ctx := .const true } }
+  let (_,declared) ← IO.ofExcept ((Check.declareTypes.run input).mapError (·.msg))
+  let (_,defined) ← IO.ofExcept ((Check.defineTypes.run declared).mapError (·.msg))
+  let .error _ := (Check.expr e none).run defined
+    | throw <| IO.userError "ambiguous atom accepted without an expected type"
+  for (owner,index,literal) in [(0,0,2),(2,1,8)] do
+    let (v,out) ← IO.ofExcept (((Check.expr e (some (.def_ owner))).run defined).mapError (·.msg))
+    let cx := Cx.forCall out 0 "read" "read"
+    unless v.ty == .def_ owner && cx.resAtRec 0 blue.span == some (.atom owner index) do
+      throw <| IO.userError "shared label picked a different atom declaration"
+    let t ← IO.ofExcept (tr 2 .empty (fun _ => none) cx e)
+    unless t.ty == .atom && t.tm.e == .atomLit literal do
+      throw <| IO.userError "type definitions changed the selected atom layout"
   IO.println "Checked lexical shadowing, resolution conflicts and nullary paths with mixed payloads"
 
 open Pipeline.Surface.Tr.Fragment.Whole.Records

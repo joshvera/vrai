@@ -3,6 +3,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyExprShort
 import Pipeline.Surface.Tr.Whole.Records.BodyExprImmediate
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCachePath
+import Pipeline.Surface.Tr.Whole.Records.BodyExprAtoms
 import Pipeline.Surface.Tr.Whole.Records.BodyExprConstantArithmetic
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
@@ -1014,18 +1015,10 @@ theorem ConstantBoolChain.ready {q : BodyLimits.ScanCx} {key item mark j}
 namespace ConstantPath
 open BodyLayout.ConstantRows
 
-/-- A plain path at the root of an assignment can finish without
-following an alias only at an atom or a nullary constructor. Keep the
-actual check for the remaining translation in either case. -/
+/-- After replaying atoms and aliases, a plain assignment path
+can require further translation only at a nullary constructor. -/
 inductive Terminal (b : St) (w : Option Check.Ty) (result : V) (out : St) : SExpr → Prop where
   | other {x : SExpr} (different : ∀ p s, x ≠ .mk (.path p) s) : Terminal b w result out x
-  | atom {p : _root_.Surface.Path} {s : Span} {d : Nat} {raw : V} {z : St} {tid i atoms} {x : Ident}
-      (trace : Trace (d+2) b (.mk (.path p) s) w raw z result out)
-      (single : p.segments = [x]) (found : b.atoms.get? x.text = some atoms)
-      (entry : (tid,i) ∈ atoms)
-      (ty : raw.ty = .def_ tid) (ctx : Check.ctxIsModelConst b.body.ctx = true)
-      (write : (Check.noteRes p.span (.atom tid i)).run b = .ok ((),z)) :
-      Terminal b w result out (.mk (.path p) s)
   | ctor {p : _root_.Surface.Path} {s : Span} {d : Nat} {raw : V} {z a u : St} {i cs}
       (trace : Trace (d+2) b (.mk (.path p) s) w raw z result out)
       (pick : (Check.resolveCtorAt d p w).run b = .ok (some (raw.ty,i),a))
@@ -1038,6 +1031,10 @@ theorem dispatch {declared key item} (visit : Visit st declared key item x) :
     let b := entering visit.before item
     let w := some (visit.before.constTys.get! key)
     Terminal b w visit.result visit.after x ∨
+      (∃ p s d raw z label entries tid idx, x = .mk (.path p) s ∧
+        Trace (d+2) b x w raw z visit.result visit.after ∧
+        b.atoms.get? label = some entries ∧ (tid,idx) ∈ entries ∧ raw.ty = .def_ tid ∧
+        (Check.noteRes p.span (.atom tid idx)).run b = .ok ((),z)) ∨
       ∃ p s d raw z a target pos, x = .mk (.path p) s ∧
         Trace (d+2) b x w raw z visit.result visit.after ∧
         (Check.noteRes p.span (.const target)).run b = .ok ((),a) ∧
@@ -1057,9 +1054,9 @@ theorem dispatch {declared key item} (visit : Visit st declared key item x) :
       | local_ _ visible _ =>
         change (none : Option (Check.Ty × Check.Opaque)) = some _ at visible
         contradiction
-      | const _ _ _ write look => exact .inr ⟨_,_,_,_,_,_,_,_,rfl,trace,write,look⟩
-      | atom single found entry ty ctx write =>
-        exact .inl (.atom trace single found entry ty ctx write)
+      | const _ _ _ write look => exact .inr (.inr ⟨_,_,_,_,_,_,_,_,rfl,trace,write,look⟩)
+      | atom _ found entry ty _ write =>
+        exact .inr (.inl ⟨_,_,_,_,_,_,_,_,_,rfl,trace,found,entry,ty,write⟩)
       | ctor pick decl empty write => exact .inl (.ctor trace pick decl empty write)
   exact .inl (.other fun p s eq => path ⟨p,s,eq⟩)
 
@@ -1451,12 +1448,17 @@ theorem replay {g model} {h : History g model st} {phase : Phases h}
     have read := record cached
     apply destination visit region pairs read layout scan
     intro atValue saved regular nonBool nonNumber k spent seen
-    rcases dispatch visit with terminal | ⟨p,s,d,raw,z,a,target,loc,rfl,trace,note,lookup⟩
+    rcases dispatch visit with terminal | path
     · exact work visit route state owner found assigned cached scan saved pairs source read
         regular nonBool nonNumber terminal k spent seen
     cases j with
     | zero => rw [BodyLimits.Failure.visit] at seen; contradiction
     | succ j =>
+      rcases path with ⟨p,s,d,raw,z,label,entries,tid,idx,rfl,trace,labels,entry,ty,note⟩ |
+        ⟨p,s,d,raw,z,a,target,loc,rfl,trace,note,lookup⟩
+      · obtain ⟨_,_,row⟩ := AtomTable.finalRow visit selected labels entry
+        exact atomReady (q := home q key item) visit selected assigned caller state
+          (owner.trans name) rfl trace ty note source read seen row
       refine ready (q := home q key item) visit selected assigned caller state (owner.trans name) rfl
         trace note lookup source read seen ?_
       intro i m row x u next other less free hit body _ lay actual pass

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 393
+# F0019 expression induction, #440 checkpoint 394
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 394, discharge terminal atom replay
+
+`AtomTable.finalRow` identifies the declaration run at the actual
+visit, follows its row through definitions and transports it to the
+final checker state. `ConstantPath.replay` now invokes `atomReady`
+directly, including at the end of an alias chain. The remaining plain
+path case is a nullary constructor. The 13 named obligations still
+include `constReplay` for that case and non-path assignments.
+
+The expression gate declares two types sharing the label `blue`
+alongside a struct and variant. After definition it checks both
+expected types, distinct atom bases and rejection without a hint.
 
 ### Checkpoint 393, preserve atom kinds during definition
 

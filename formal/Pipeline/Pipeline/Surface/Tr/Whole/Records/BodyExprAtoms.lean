@@ -496,4 +496,43 @@ theorem Row.defined (row : Row st base.types id) (owners : Pass.Owners base)
       exact before.after (Safe.namedType _) read
     · cases one; exact before
 
+/-- Recover the final atom kind from the checked candidate at the
+assignment. The type definitions and the committed visit share one
+declaration pass on the same input. -/
+theorem finalRow {rs : BodyLimits.RequestRoots st} {g model key item x label entries}
+    {h : History g model st} {p : Phases h}
+    (visit : BodyLayout.ConstantRows.Visit st p.declared key item x)
+    (selected : BodyLimits.roots st = .ok rs)
+    (found : (entering visit.before item).atoms.get? label = some entries)
+    (member : (id,idx) ∈ entries) :
+    ∃ name labels, st.types[id]? = some ⟨name,.atoms labels⟩ := by
+  obtain ⟨a,types,same⟩ := atVisit visit
+  rw [same] at found
+  have row := (allocation types).lookup found member
+  have setup := p.setup
+  rw [recordingStartOfStable (w := h) (resolvedInputStability h)] at setup
+  unfold declarations at setup
+  obtain ⟨_,_,again,next⟩ := bindRun setup
+  rw [types] at again
+  cases again
+  obtain ⟨⟨⟩,b,consts,next⟩ := bindRun next
+  obtain ⟨⟨⟩,c,givens,next⟩ := bindRun next
+  obtain ⟨⟨⟩,d,defs,next⟩ := bindRun next
+  obtain ⟨⟨⟩,_,calls,next⟩ := bindRun next
+  obtain ⟨_,_,derived,next⟩ := bindRun next
+  obtain ⟨_,_,specs,finish⟩ := bindRun next
+  have initial : Pass.Owners (BodyEntry.recordingStart st) :=
+    ⟨rfl,by intro k i hit; simp [BodyEntry.recordingStart] at hit⟩
+  have owners := Pass.beforeDefinition initial types consts givens
+  have pre := (Pass.installConstants consts).2.2.2.2.trans (Safe.checkGivens.tables givens)
+  have post := (Pass.declare calls).tables.trans ((Safe.declareDerived.tables derived).trans
+    ((Safe.declareSpecs.tables specs).trans ((Safe.defineConsts.tables finish).trans
+      (Pass.intervals p).total.toTables)))
+  have units : c.units = st.units := (post.units.trans
+    (congrArg BodyLimits.Cache.Source.units (Safe.defineTypes _ (.refl _) defs).input)).symm
+  have filled := (row.later pre).defined owners (BodyLimits.roots_distinctDeclarations selected)
+    units defs
+  obtain ⟨_,_,_,_,_,labels,hit⟩ := filled.later post
+  exact ⟨_,labels,hit⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.AtomTable
