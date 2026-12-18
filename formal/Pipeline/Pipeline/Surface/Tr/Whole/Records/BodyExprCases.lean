@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
 import Pipeline.Surface.Tr.Whole.Records.BodyRecords
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordingScope
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingNodes
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutBounds
 
 /-! F0019, #440. Apply the expression and record cases at the checker
@@ -1889,6 +1889,23 @@ theorem registrationStart (run : registrationInput.run b = .ok ((),z)) :
     (.seq (unchanged (fun _ => Unchanged.declareConsts false) consts)
       (unchanged (fun _ => Unchanged.checkGivens) givens))
 
+private theorem afterRegistration {g m} {w : History g m st} (p : Phases w) {r h : St}
+    (pre : registrationInput.run w.source = .ok ((),r))
+    (reg : Check.declareCallables.run r = .ok ((),h)) :
+    ∃ u v errors, Check.declareDerived.run h = .ok ((),u) ∧
+      Check.declareSpecs.run u = .ok ((),v) ∧ Check.defineConsts.run v = .ok (errors,p.declared) := by
+  have run := p.setup
+  have phasesEq : declarations = (do
+      registrationInput
+      Check.declareCallables
+      Check.declareDerived
+      Check.declareSpecs
+      Check.defineConsts) := by simp only [declarations,registrationInput,bind_assoc]
+  rw [phasesEq,StateT.run_bind,pre,okBind,StateT.run_bind,reg,okBind] at run
+  obtain ⟨⟨⟩,_,fields,tail⟩ := bindRun run
+  obtain ⟨⟨⟩,_,spec,last⟩ := bindRun tail
+  exact ⟨_,_,_,fields,spec,last⟩
+
 /-- Cut setup at the actual three checks that can evaluate source
 expressions. Both intervening declaration intervals preserve the
 ordinary pair without requiring support for unregistered bodies. -/
@@ -1906,16 +1923,7 @@ theorem setup {g m} {w : History g m st} {k : Focus} (p : Phases w)
       CommittedInterval (policy j sp) v p.declared) :
     CommittedInterval (policy j sp) w.source p.declared := by
   obtain ⟨r,h,pre,reg,env,headers⟩ := registration
-  have run := p.setup
-  have phasesEq : declarations = (do
-      registrationInput
-      Check.declareCallables
-      Check.declareDerived
-      Check.declareSpecs
-      Check.defineConsts) := by simp only [declarations,registrationInput,bind_assoc]
-  rw [phasesEq,StateT.run_bind,pre,okBind,StateT.run_bind,reg,okBind] at run
-  obtain ⟨⟨⟩,_,fields,tail⟩ := bindRun run
-  obtain ⟨⟨⟩,_,specs,last⟩ := bindRun tail
+  obtain ⟨_,_,_,fields,specs,last⟩ := afterRegistration p pre reg
   obtain ⟨_,_,_,types,consts,givens,first,defs⟩ := registrationStart (j := j) (sp := sp) pre
   obtain ⟨middle,calls,finish⟩ :=
     remaining types consts givens defs env headers reg fields specs ⟨_,last⟩
@@ -2526,6 +2534,59 @@ theorem genericDefinitions {r : Address} (ok : Passive pol)
       | zero => rw [Check.instTysAt.eq_def]; exact Walks.failure _
       | succ n => exact instanceTypes ok (smaller n (by omega))
 end
+/-- A bare stamp leaves both coercion tables alone. The shared type
+rule and the write location suffice for the ordinary pair. -/
+theorem pairValues (plain : a.owner = none) :
+    ValueRules (policy a.unit a.span) a := by
+  constructor
+  · intro sp f s mode writes live away y t run
+    exact Prod.ext ((typeValues plain).stamp writes live away run)
+      (congrArg (fun map => map.get? (a.unit,a.span.lo,a.span.hi)) (writes run).1)
+  · intro s m e x w mode h hm away
+    exact (typeValues plain).value (x := x) (w := w) h hm away
+
+theorem definitionBodies {pol : Policy} (ok : Passive pol) (rules : ValueRules pol a)
+    (body : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet a j) e →
+      Walks pol (quiet a j) (Check.exprBodyAt d e (some .int))) :
+    Walks pol (quiet a) Check.defineTypes := by
+  apply genericDefinitions ok
+  intro d lt j e good
+  match d with
+  | 0 | 1 =>
+    intro s v z run
+    obtain ⟨_,_,_,eq,_⟩ := traceExpr run
+    omega
+  | d+2 => exact Walks.exprAt rules good (body d (by omega) j e good)
+
+/-- Replay the committed declaration stages at their actual inputs.
+The callables pass receives headers only after type definitions. -/
+theorem setupActive {g m} {w : History g m st} (p : Phases w)
+    (sig : Registry.SignatureSupport (quiet a) st)
+    (plain : a.owner = none) (registration : AtRegistration (quiet a) w.source st)
+    (types : Walks (policy a.unit a.span) (quiet a) Check.declareTypes)
+    (consts : Walks (policy a.unit a.span) (quiet a) (Check.declareConsts false))
+    (body : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet a j) e →
+      Walks (policy a.unit a.span) (quiet a j) (Check.exprBodyAt d e (some .int)))
+    (calls : ∀ {s t}, Pass.Env s st → Headers (quiet a) s →
+      Check.declareCallables.run s = .ok ((),t) →
+      Carries (policy a.unit a.span) (Active (quiet a)) s t)
+    (finish : Walks (policy a.unit a.span) (quiet a) Check.defineConsts) :
+    Active (quiet a) p.declared ∧
+      CommittedInterval (policy a.unit a.span) w.source p.declared := by
+  obtain ⟨r,h,pre,reg,env,headers⟩ := registration
+  obtain ⟨_,_,_,fields,spec,last⟩ := afterRegistration p pre reg
+  have prefixRun := registrationPrefix types consts
+    (definitionBodies passive (pairValues plain) body) pre
+  apply prefixRun.trans ((calls env headers reg).trans ((derived passive fields).trans
+    ((specs passive spec).trans (finish last))))
+  rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
+  obtain ⟨model,used⟩ := sig.resolved w
+  refine ⟨⟨Good.emptyTable,Good.emptyTable,Good.emptyTable,Good.emptyTable,?_,?_,model,
+    Good.emptyTable,registeredBodies Good.emptyTable,?_,used⟩,rfl⟩
+  · intro key xs hit
+    simp [BodyEntry.recordingStart,Std.HashMap.get?_eq_getElem?] at hit
+  · intro item mem; cases mem
+  · exact entriesOf sig
 end Ordinary
 
 /-- A frame for either observed table suffices at the omitted source.

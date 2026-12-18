@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 118
+# F0019 expression induction, #440 checkpoint 119
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -241,14 +241,19 @@ The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
 
-### Quantifier integration at `89693470`
+### Quantifier integration through `cbf9ed23`
 
-The shared recording loop and scope modules compile here. The separate
-`BodyQuantParent.visitScope` induction still needs cases for `seqFilter`,
-`seqValue`, `ifThen`, `blockChild`, `guarded`, `subset` and `arm` when
-compiled with the expression lane's `VisitPath`. These can change the
-lexical context. See `BodyExprScope.lean` for the corresponding induction
-over local names and temporary slots. The quantifier lane owns that proof.
+`BodyQuantParent.visitScope` compiles here after `08b74023`, including
+temporary slots, name bindings and match arms. The later statement
+classification at `cbf9ed23` also handles nested visits in
+`BodyQuantCases`. Two interfaces still differ at that revision.
+
+* `BodyQuantArithmetic.PairInputs` and the subtraction-chain control in
+  `WholeBodyQuantTest` need to quantify the side index of `PairPosition`
+  before the initial state.
+* `BodyQuantCases` supplies the old meet conclusion at `inputs.meet`.
+  The expression consumer takes `BodyUse`, the descent and the actual
+  destination equality and returns `MeetInputs` for that destination.
 
 ### ICR 12, checked fixed-width literals
 
@@ -262,6 +267,23 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 119, recording through the type pass
+
+`Ordinary.pairValues` supplies the shared value rules for the ordinary
+pair. A bare intrinsic stamp preserves the coercion table and the
+protected type lookup. For expected checks the shared location rule
+excludes an ordinary write to the protected address.
+
+`Ordinary.definitionBodies` takes this through the type pass. Its
+remaining expression input is the intrinsic body at depth `d` with
+`d + 3 < checkDepth`, after opening the bound, value and stamp calls.
+`Ordinary.setupActive` obtains the initial sources from the signature
+and resolution proofs. It threads them and the interval through the
+committed registration prefix, callables, derived fields, specs and
+constant definitions. The two preliminary declaration walks, intrinsic
+body, callable registration and constant definitions remain inputs.
+There are 22 open obligations.
 
 ### Checkpoint 118, generic type instances
 
