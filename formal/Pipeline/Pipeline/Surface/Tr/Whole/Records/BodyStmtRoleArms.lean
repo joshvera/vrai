@@ -1,0 +1,74 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleWalk
+import Pipeline.Surface.Tr.Whole.Records.BodyExprCoverage
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSteps
+
+/-! F0019, #440. Carry one role observation through the other arms
+of a checked match in inference order, including their local scopes. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed
+open _root_.Surface
+open _root_.Surface.Check (St V)
+open BodyHistory.RecordingFrame
+open BodyHistory.Slots
+open BodyLimits.Occurrence
+open BodyExpr (armBody armPattern)
+
+variable {c : Cx} {sp loc : Span} {k : Focus} {n d : Nat} {t target : Check.Ty}
+  {arms : List _root_.Surface.Arm} {is : List Nat} {b a u m z : St}
+  {w hint : Option Check.Ty} {x e : SExpr} {p : _root_.Surface.Pattern}
+
+/-- The recursive calls needed for one role. Only ask for expression
+walks at source arms whose body does not contain that pattern site. -/
+structure ArmCalls (c : Cx) (sp : Span) (k : Focus) (d n : Nat)
+    (arms : List _root_.Surface.Arm) : Prop where
+  walk : WalksPatternRoles
+  resolve : ∀ i, i < d → ∀ path w, Walks (policy c sp) k (Check.resolveCtorAt i path w)
+  body : ∀ row ∈ arms, ByRole.Apart sp (visit n (.expr (armBody row))) .pattern →
+    ∀ w, Walks (policy c sp) k (Check.exprAt d (armBody row) w)
+
+private theorem armParts {row : _root_.Surface.Arm}
+    (away : ByRole.Apart sp (visit (n+1) (.arm row)) .pattern) :
+    ByRole.Apart sp (visit n (.pat (armPattern row))) .pattern ∧
+    ByRole.Apart sp (visit n (.expr (armBody row))) .pattern := by
+  cases row
+  rw [visit.eq_def] at away
+  exact away.seq ByRole.growsVisit ByRole.growsVisit
+
+/-- Preserve the watched role across one reached sibling. The body
+receives the state after the successful pattern check, with its locals. -/
+theorem ArmCalls.sibling {row : _root_.Surface.Arm} {ip y}
+    (calls : ArmCalls c sp k d n arms) (mem : row ∈ arms)
+    (away : ByRole.Apart sp (visit (n+1) (.arm row)) .pattern)
+    (enter : Check.enter.run b = .ok ((),a))
+    (pat : (Check.patternAt d (armPattern row) t none).run a = .ok (ip,u))
+    (body : (Check.exprAt d (armBody row) w).run u = .ok (y,m))
+    (leave : Check.leave.run m = .ok ((),z)) :
+    Carries (policy c sp) (Active k) b z := by
+  obtain ⟨left,right⟩ := armParts away
+  have checked : Carries (policy c sp) (Active k) a u :=
+    apartPattern calls.walk calls.resolve left pat
+  exact (enterScope enter).trans (checked.trans
+    ((calls.body row mem right w body).trans (leaveScope leave)))
+
+theorem ArmCalls.earlier (calls : ArmCalls c sp k d n arms)
+    (checks : BodyExpr.Prefix d arms t b is w z hint)
+    (away : ∀ i ∈ is, arms[i]! ∈ arms ∧ ByRole.Apart sp (visit (n+1) (.arm arms[i]!)) .pattern) :
+    Carries (policy c sp) (Active k) b z := by
+  induction checks with
+  | nil => exact .refl _
+  | cons enter pat body leave _ ih =>
+    obtain ⟨mem,sep⟩ := away _ (.head _)
+    exact (calls.sibling mem sep enter pat body leave).trans
+      (ih (fun j hj => away j (.tail _ hj)))
+
+theorem ArmCalls.later {rows} (calls : ArmCalls c sp k d n arms)
+    (checks : BodyExpr.ArmSteps d arms t target b is w z rows)
+    (away : ∀ i ∈ is, arms[i]! ∈ arms ∧ ByRole.Apart sp (visit (n+1) (.arm arms[i]!)) .pattern) :
+    Carries (policy c sp) (Active k) b z := by
+  induction checks with
+  | nil => exact .refl _
+  | cons enter pat body leave _ _ ih =>
+    obtain ⟨mem,sep⟩ := away _ (.head _)
+    exact (calls.sibling mem sep enter pat body leave).trans
+      (ih (fun j hj => away j (.tail _ hj)))
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed

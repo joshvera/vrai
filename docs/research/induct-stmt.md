@@ -908,8 +908,14 @@ has to supply an interval inside a selected alternative.
 `armSeparation` uses `armOrder.perm` and `Operand.focusByRole` to
 exclude writes to the selected role from the scrutinee, the chosen
 body and all other arms in checker order. This is a fact about the
-source walk. Applying it to the earlier and later checker calls still
-requires traversal rules for their expressions.
+source walk.
+
+[`BodyStmtRoleArms`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleArms.lean)
+uses that separation at actual checker visits. `ArmCalls.sibling` follows
+entry, pattern, body and exit. `earlier` and `later` apply this step to
+the checked prefix and suffix with their actual inferred expectations.
+The expression premise is restricted to disjoint bodies of source arms.
+The traversal and resolver premises remain open.
 
 `Window.push` recovers the original binding state, including the role
 write, from a singleton miss and the checked probe. `Window.fieldStep`

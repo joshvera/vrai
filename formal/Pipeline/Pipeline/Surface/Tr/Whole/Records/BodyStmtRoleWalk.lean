@@ -54,6 +54,18 @@ theorem apartPattern {p : _root_.Surface.Pattern} {b z : St} {ip bound}
   intro s ty r charged
   exact apartWrite (by rintro rfl; exact charged away) r
 
+theorem enterScope : Walks (policy c sp) k Check.enter := by
+  intro b x a run active
+  refine ⟨?_,unchanged run (by cases run; rfl)⟩
+  cases run
+  exact ⟨active.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,active.mode⟩
+
+theorem leaveScope : Walks (policy c sp) k Check.leave := by
+  intro b x a run active
+  refine ⟨?_,unchanged run (by cases run; rfl)⟩
+  cases run
+  exact ⟨active.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,active.mode⟩
+
 /-- Each sibling has its own temporary scope. Entering and leaving
 preserve the active sources and do not record a pattern role. -/
 theorem apartVisits {ps : List _root_.Surface.Pattern} {first b z : St}
@@ -65,16 +77,11 @@ theorem apartVisits {ps : List _root_.Surface.Pattern} {first b z : St}
   induction runs with
   | nil => exact ⟨start,.empty⟩
   | @cons b z p ps a u m ip enter run _ leave _ ih =>
-    have opened : Active k a := by
-      cases enter
-      exact ⟨start.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,start.mode⟩
+    obtain ⟨opened,left⟩ := enterScope (c := c) (sp := sp) enter start
     obtain ⟨post,body⟩ := apartPattern walk resolve (away p (.head _)) run opened
-    have closed : Active k m := by
-      cases leave
-      exact ⟨post.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,post.mode⟩
+    obtain ⟨closed,right⟩ := leaveScope (c := c) (sp := sp) leave post
     obtain ⟨last,tail⟩ := ih (fun q mem => away q (.tail _ mem)) closed
-    exact ⟨last,.seq (unchanged enter (by cases enter; rfl))
-      (.seq body (.seq (unchanged leave (by cases leave; rfl)) tail))⟩
+    exact ⟨last,.seq left (.seq body (.seq right tail))⟩
 
 variable {p : _root_.Surface.Pattern} {ps pre post : List _root_.Surface.Pattern}
   {b z a m : St}
@@ -101,7 +108,7 @@ theorem separate (room : ByRole.Room sp (alternatives n (pre ++ p::post)) 1 .pat
 
 /-- Project only the active state through the selected check. Its
 own writes are allowed to affect the observation. -/
-private theorem selectedActive {ip}
+theorem selectedActive {ip}
     (walk : WalksPatternRoles)
     (resolve : ∀ i, i < d → ∀ path w, Walks (policy c sp) k (Check.resolveCtorAt i path w))
     (run : (Check.patternAt d p t none).run a = .ok (ip,m)) (start : Active k a) :
@@ -133,16 +140,11 @@ theorem branchIntervals (walk : WalksPatternRoles)
     have sides := separate (pre := q::pre) (post := post) room cost
     obtain ⟨first,h⟩ := apartPattern walk resolve (sides.1 q (.head _)) head start
     obtain ⟨before,l⟩ := apartVisits walk resolve (fun r mem => sides.1 r (.tail _ mem)) prev first
-    have opened : Active k a := by
-      cases enter
-      exact ⟨before.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,before.mode⟩
+    obtain ⟨opened,left⟩ := enterScope (c := c) (sp := sp) enter before
     have checked := selectedActive walk resolve run opened
-    have closed : Active k y := by
-      cases leave
-      exact ⟨checked.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,checked.mode⟩
+    obtain ⟨closed,right⟩ := leaveScope (c := c) (sp := sp) leave checked
     have last := apartVisits walk resolve sides.2 tail closed
-    exact ⟨opened,.seq h (.seq l (unchanged enter (by cases enter; rfl))),
-      .seq (unchanged leave (by cases leave; rfl)) last.2⟩
+    exact ⟨opened,.seq h (.seq l left),.seq right last.2⟩
 
 variable {leaf : _root_.Surface.Pattern} {j : Nat} {s u : St}
 

@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFlatScope
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleWalk
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleArms
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtTagModel
 import Pipeline.Surface.Tr.Whole.Records.BodyArmSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyLetSlot
