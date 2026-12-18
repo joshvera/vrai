@@ -59,9 +59,9 @@ theorem Walks.filtered (seq : Bool) {value bs filter pos w}
 
 /-- The singleton domain and the tuple key route each spend one
 step in mapOfAt before reaching their children. -/
-theorem Walks.mapBody {key value bs pos w}
+theorem Walks.mapContents {key value bs pos w}
     (ih : Below policy k.key n) (ok : Passive policy) (values : ValueRules policy k.key)
-    (src : Good k (_root_.Surface.Expr.mk (.mapOf key value bs) pos)) :
+    (src : Good k (ExprKind.mapOf key value bs)) :
     Walks policy k (Check.exprBodyAt (n+1) (.mk (.mapOf key value bs) pos) w) := by
   have calls := BlockCalls.ofBelow (k := k) ih ok values
   rw [Check.exprBodyAt.eq_def]
@@ -69,7 +69,7 @@ theorem Walks.mapBody {key value bs pos w}
   cases n with
   | zero => rw [Check.mapOfAt.eq_def]; exact Walks.failure _
   | succ d =>
-    refine Walks.mapOfAt ok src.ofExpr ?_ (fun xs => calls.binders ok (by omega) xs false)
+    refine Walks.mapOfAt ok src ?_ (fun xs => calls.binders ok (by omega) xs false)
       (calls.expr d (by omega))
     intro dom want good
     cases d with
@@ -79,5 +79,26 @@ theorem Walks.mapBody {key value bs pos w}
       cases dom with
       | in_ e => exact calls.domain (by omega) e want false good.takeDomain_in_
       | type t => exact calls.ty i (by omega) t good.takeDomain_type
+
+theorem Walks.mapBody {key value bs pos w}
+    (ih : Below policy k.key n) (ok : Passive policy) (values : ValueRules policy k.key)
+    (src : Good k (_root_.Surface.Expr.mk (.mapOf key value bs) pos)) :
+    Walks policy k (Check.exprBodyAt (n+1) (.mk (.mapOf key value bs) pos) w) :=
+  Walks.mapContents ih ok values src.ofExpr
+
+/-- At the map's own span, only the descendants have source separation.
+Their checks preserve both ordinary slots up to the enclosing stamp. -/
+theorem mapBeforeStamp {d key value bs pos w s t v}
+    (ih : Below (BodyExpr.Ordinary.policy k.key.unit pos) k.key n)
+    (plain : k.key.owner = none) (same : k.key.span = pos)
+    (room : Slots.Room pos (BodyLimits.Occurrence.visit d (.expr (.mk (.mapOf key value bs) pos))) 1)
+    (start : Active k s)
+    (run : (Check.exprBodyAt (n+1) (.mk (.mapOf key value bs) pos) w).run s = .ok (v,t)) :
+    BodyExpr.ordinaryPair k.key.unit pos t = BodyExpr.ordinaryPair k.key.unit pos s := by
+  subst pos
+  have src := Slots.children (k := k) room rfl
+  exact BodyExpr.Ordinary.keep
+    (Walks.mapContents ih BodyExpr.Ordinary.passive (BodyExpr.Ordinary.pairValues plain)
+      src run start).2
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.RecordingFrame

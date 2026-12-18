@@ -1,5 +1,29 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 114, quantified recordings at and away from the root
+
+The expression dispatch can import `BodyRecordingIntrinsic` and use
+`Walks.quantified ih ok values src`, `Walks.filtered false ih ok values src`
+for sets, `Walks.filtered true ih ok values src` for sequences and
+`Walks.mapBody ih ok values src`. These take the shared `Below`,
+`Passive`, `ValueRules` and whole-expression `Good` inputs. The gate's
+`chooseFromBelow` and `filteredFromBelow` need no separate child intervals.
+
+At a map's own span, source separation for the entire map would be
+false. `mapBeforeStamp` derives separation for the children from one
+source charge and preserves both ordinary observations until the
+outer stamp. The control narrows the projection elsewhere and then
+repeats it at the map's span. The overlapping projection changes
+both observations. The audit covers 566 declarations.
+
+The remaining recording inputs are the other expression cases of
+`Intrinsic` and their shared dispatch in induct-expr, generated
+`FallbackInputs`, nested `InsideValue` and the `DirectResult` restriction
+on the guard return. Translation still needs `ValueInputsAt.inner`,
+nested `TypeWrite.Survives`, `NeedsChildren`, `DomainIH`, picks, frame
+preservation, general child translations and final `checkedSound`
+composition.
+
 ## Checkpoint 113, smaller calls in quantified bodies
 
 [BodyRecordingIntrinsic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingIntrinsic.lean)

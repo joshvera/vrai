@@ -1593,6 +1593,30 @@ theorem mapBeforeWrite {u n d : Nat} {sp : Span} {bs : List SBinder}
     domain bindings expr run start
   exact ordinaryFrame out.2 (fun call allowed => allowed call)
 
+/-- As in chooseInterval, the predicate and the final destination
+are both checked. All three child premises now come from Below. -/
+theorem chooseFromBelow {k : Focus} {d : Nat} {sp : Span} {bs : List SBinder}
+    {body : _root_.Surface.Block} {s t : Check.St} {v : Check.V}
+    (start : Active k s)
+    (src : Good k (_root_.Surface.Expr.mk (.quant .choose bs body) sp))
+    (ih : BodyExpr.Ordinary.Below (wantPolicy k.key) k.key d)
+    (run : (Check.exprAt (d+3) (.mk (.quant .choose bs body) sp) (some .nat)).run s = .ok (v,t)) :
+    wantSlot k.key t = wantSlot k.key s := by
+  have values := wantValues k.key
+  exact wantFrame (Walks.exprAt values src
+    (Walks.quantified ih (wantPassive _) values src) run start).2
+
+/-- A supported filtered projection needs no separate binder, filter
+or element interval. Exercise both sequence flags at full expression depth. -/
+theorem filteredFromBelow (seq : Bool) {k : Focus} {d : Nat} {sp : Span} {bs : List SBinder}
+    {project guard : SExpr} {w : Option Check.Ty}
+    (ih : BodyExpr.Ordinary.Below (wantPolicy k.key) k.key d)
+    (src : Good k (_root_.Surface.Expr.mk
+      (if seq then .seqOf project bs (some guard) else .setOf project bs (some guard)) sp)) :
+    Walks (wantPolicy k.key) k (Check.exprAt (d+3) (.mk
+      (if seq then .seqOf project bs (some guard) else .setOf project bs (some guard)) sp) w) :=
+  Walks.exprAt (wantValues _) src (Walks.filtered seq ih (wantPassive _) (wantValues _) src)
+
 end ComprehensionWrites
 
 section ConditionalWrites
@@ -2981,6 +3005,15 @@ guarded branch. The duplicate must take it. -/
       both.tyAt.get? (0,1,6) == some (.tuple [.int,.int]) &&
       filtered.tyAt.get? (0,24,26) == some .bool && ordered.tyAt.get? (0,24,26) == some .bool do
     throw (IO.userError "only tuple maps check the key, and both filters must be recorded")
+  let atMap := fun (v : SExpr) => IO.ofExcept (((Check.exprBodyAt 30
+    (.mk (.mapOf i v [first]) ⟨0,27⟩) (some (.map .int .nat))).run start).mapError (·.msg))
+  let (_,beforeStamp) ← atMap value
+  let (_,collision) ← atMap (read "i" ⟨0,27⟩)
+  unless BodyExpr.ordinaryPair 0 ⟨0,27⟩ beforeStamp == BodyExpr.ordinaryPair 0 ⟨0,27⟩ start &&
+      beforeStamp.wantAt.get? (0,9,10) == some .nat && single.tyAt.get? (0,0,27) == some (.map .int .nat) &&
+      BodyExpr.ordinaryPair 0 ⟨0,27⟩ collision == (some .int,some .nat) do
+    throw (IO.userError "only an overlapping value may stamp the map site before the outer check")
+  IO.println "Verified map body before the enclosing stamp"
   IO.println "Verified scoped comprehension recordings"
 
 #eval show IO Unit from do
@@ -3476,6 +3509,8 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.Walks.guardPattern, ``BodyHistory.RecordingFrame.Blocks.ofChildren,
     ``BodyHistory.RecordingFrame.Walks.quantBody, ``BodyHistory.RecordingFrame.Walks.comprehension,
     ``chooseInterval, ``filteredSetInterval,
+    ``chooseFromBelow, ``filteredFromBelow,
+    ``BodyHistory.RecordingFrame.Walks.mapContents, ``BodyHistory.RecordingFrame.mapBeforeStamp,
     ``BodyHistory.RecordingFrame.Walks.mapOfAt, ``mapBeforeWrite,
     ``BodyHistory.RecordingFrame.Walks.ifStepAt, ``BodyHistory.RecordingFrame.Walks.matchStepAt,
     ``BodyHistory.RecordingFrame.Walks.exhaustive, ``ifActionAtRoot,
