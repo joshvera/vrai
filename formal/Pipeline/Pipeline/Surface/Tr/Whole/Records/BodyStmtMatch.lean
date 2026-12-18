@@ -543,7 +543,7 @@ theorem ArmIndices.scrutinee {hint} {p : _root_.Surface.Pattern} {target}
 
 theorem replayPositional {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState}
     {path : _root_.Surface.Path} {ps : List _root_.Surface.Pattern} {pos loc : Span}
-    {target hint i r v name depth binds} {qs : List (_root_.Surface.Pattern × Check.Ty)}
+    {target hint i r v depth binds} {qs : List (_root_.Surface.Pattern × Check.Ty)}
     (selected : BodyLimits.roots st = .ok rs)
     (here : StmtReached rs act dep b xs tail fuel Γ c)
     (slot : SlotInSuffix (.mk (.match_ x arms) s) endState (if act then rs.state else .bool)
@@ -556,43 +556,62 @@ theorem replayPositional {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel
     (site : Guard.Observed.PositionalVisit (d+2) u path ps pos t i r v z)
     (scrutinee : Index.Good (Index.extent u) t ∧
       ∀ id, t = .def_ id → c.st.types[id]? = u.types[id]?)
-    (pick : patBinds name ((Guard.Observed.selectedFields r t i).map q.toCx.patternField)
+    {cs} {k : Check.Ctor}
+    (names : ConstructorNames c.st t) (table : c.ctorInfo t = .ok cs)
+    (member : (k.name,k.fields) ∈ cs) (known : c.flatCtor t path = true)
+    (chosen : patBinds k.name (k.fields.map c.patternField)
       (depth+1) (.mk (.positional path ps) pos) = some (.ok binds))
     (order : ps.zip ((Guard.Observed.selectedFields r t i).map (·.ty)) = qs)
     (before : ∀ sp ∈ pos :: probes qs,
       Guard.Observed.Interval q.toCx sp (BodyEntry.recordingStart q.toCx.st) r)
     (later : ∀ sp ∈ pos :: probes qs, Guard.Observed.Interval q.toCx sp z q.toCx.st) :
     Guard.Lookups q.toCx (d+3) u (.mk (.positional path ps) pos) t ∧
-    ∃ m, BodyExpr.FieldWrites (Guard.Observed.selectedFields r t i) binds u m ∧
+    ∃ m, BodyExpr.FieldWrites k.fields binds u m ∧
       BodyExpr.Exports m z := by
   obtain ⟨room,replayed,valid,opaqueFree,active,unit,owner⟩ := rowFacts selected here slot same after ok mem row
   obtain ⟨_,run⟩ := row.pattern
   subst qs
   obtain ⟨apart,distinct⟩ := List.nodup_cons.mp
     (Guard.Observed.positionalDistinct (us := (Guard.Observed.selectedFields r t i).map (·.ty)) room)
-  have sites := Guard.Observed.positionalPick valid distinct pick
   have decl : ∀ id, t = .def_ id → q.toCx.st.types[id]? = u.types[id]? := by
     rw [same]; exact scrutinee.2
   have payload := fun label fs => Guard.resolvedFields (name := label) (fs := fs)
     scrutinee.1 decl site.hit
+  have scanTable : q.toCx.ctorInfo t = .ok cs := by rw [same]; exact table
+  have scanNames : ConstructorNames q.toCx.st t := by rw [same]; exact names
+  have scanKnown : q.toCx.flatCtor t path = true := by rw [same]; exact known
+  have pick : patBinds k.name (k.fields.map q.toCx.patternField)
+      (depth+1) (.mk (.positional path ps) pos) = some (.ok binds) := by rw [same]; exact chosen
+  obtain ⟨_,checks⟩ := site.checks
+  have seen := Guard.Observed.parentRead run checks site.write
+    (Guard.Observed.positionalShape valid pick) apart active unit owner
+    (before pos (.head _)) (later pos (.head _))
+  obtain ⟨_,_,found,_,children⟩ := Guard.Observed.positional (n := checkDepth-1)
+    replayed seen opaqueFree
+  have tested : (path.segments.getLast?.map (·.text) == some k.name) = true := by
+    rw [patBinds] at chosen
+    dsimp only at chosen
+    split at chosen
+    · contradiction
+    · rename_i passed; simpa using passed
+  have eq := Guard.Observed.pickedFields (k := k) scanNames scanTable member scanKnown
+    tested payload found
+  rw [eq] at pick ⊢
+  rw [payload _ _ found] at children
+  have sites := Guard.Observed.positionalPick valid distinct pick
   refine ⟨Guard.Observed.positionalBindings (n := checkDepth-2) run site replayed
     opaqueFree payload active unit owner rfl sites apart before later,?_⟩
   obtain ⟨_,_,_,_,_,_,_,_,enter⟩ := row.start
   have empty : Sibling.locals u = [] := by cases enter; rfl
-  obtain ⟨_,checks⟩ := site.checks
   refine Guard.Observed.observedExports (n := checkDepth-2) run site.hit checks site.write
     empty sites apart active unit owner before later ?_ ?_
-  · intro seen
-    obtain ⟨_,_,found,_,children⟩ := Guard.Observed.positional (n := checkDepth-1)
-      replayed seen opaqueFree
-    rw [payload _ _ found] at children
-    exact children
-  · intro windows children
-    exact Guard.Observed.Window.positionalWrites valid checks windows children pick
+  · exact fun _ => children
+  · intro windows replay
+    exact Guard.Observed.Window.positionalWrites valid checks windows replay pick
 
 theorem replayNamed {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState}
     {path : _root_.Surface.Path} {fields : Guard.Named} {rest : Bool} {pos loc : Span}
-    {target hint i r v name depth binds} {qs : List (_root_.Surface.Pattern × Check.Ty)}
+    {target hint i r v depth binds} {qs : List (_root_.Surface.Pattern × Check.Ty)}
     (selected : BodyLimits.roots st = .ok rs)
     (here : StmtReached rs act dep b xs tail fuel Γ c)
     (slot : SlotInSuffix (.mk (.match_ x arms) s) endState (if act then rs.state else .bool)
@@ -605,42 +624,59 @@ theorem replayNamed {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endS
     (site : Guard.Observed.NamedVisit (d+2) u path fields pos t i r v z)
     (scrutinee : Index.Good (Index.extent u) t ∧
       ∀ id, t = .def_ id → c.st.types[id]? = u.types[id]?)
-    {cs} (table : c.ctorInfo t = .ok cs)
-    (pick : patBinds name ((Guard.Observed.selectedFields r t i).map q.toCx.patternField)
+    {cs} {k : Check.Ctor}
+    (names : ConstructorNames c.st t) (table : c.ctorInfo t = .ok cs)
+    (member : (k.name,k.fields) ∈ cs) (known : c.flatCtor t path = true)
+    (chosen : patBinds k.name (k.fields.map c.patternField)
       (depth+1) (.mk (.named path fields rest) pos) = some (.ok binds))
     (order : Guard.namedSites (Guard.Observed.selectedFields r t i) fields = qs)
     (before : ∀ sp ∈ pos :: probes qs,
       Guard.Observed.Interval q.toCx sp (BodyEntry.recordingStart q.toCx.st) r)
     (later : ∀ sp ∈ pos :: probes qs, Guard.Observed.Interval q.toCx sp z q.toCx.st) :
     Guard.Lookups q.toCx (d+3) u (.mk (.named path fields rest) pos) t ∧
-    ∃ m, BodyExpr.FieldWrites (Guard.Observed.selectedFields r t i) binds u m ∧
+    ∃ m, BodyExpr.FieldWrites k.fields binds u m ∧
       BodyExpr.Exports m z := by
   obtain ⟨room,replayed,valid,opaqueFree,active,unit,owner⟩ := rowFacts selected here slot same after ok mem row
   obtain ⟨_,run⟩ := row.pattern
   subst qs
   obtain ⟨apart,distinct⟩ := List.nodup_cons.mp
     (Guard.Observed.namedDistinct (fs := Guard.Observed.selectedFields r t i) room)
-  have sites := Guard.Observed.namedPick valid distinct pick
   have decl : ∀ id, t = .def_ id → q.toCx.st.types[id]? = u.types[id]? := by
     rw [same]; exact scrutinee.2
   have payload := fun label fs => Guard.resolvedFields (name := label) (fs := fs)
     scrutinee.1 decl site.hit
   have scanTable : q.toCx.ctorInfo t = .ok cs := by rw [same]; exact table
+  have scanNames : ConstructorNames q.toCx.st t := by rw [same]; exact names
+  have scanKnown : q.toCx.flatCtor t path = true := by rw [same]; exact known
+  have pick : patBinds k.name (k.fields.map q.toCx.patternField)
+      (depth+1) (.mk (.named path fields rest) pos) = some (.ok binds) := by rw [same]; exact chosen
+  obtain ⟨_,checks⟩ := site.checks
+  have seen := Guard.Observed.parentRead run checks site.write
+    (Guard.Observed.namedShape pick) apart active unit owner
+    (before pos (.head _)) (later pos (.head _))
   obtain ⟨miss,variant⟩ := Guard.namedMisses scrutinee.1 decl scanTable
+  obtain ⟨_,_,found,_,children⟩ := Guard.Observed.named (n := checkDepth-1)
+    replayed seen opaqueFree variant
+  have tested : (path.segments.getLast?.map (·.text) == some k.name) = true := by
+    rw [patBinds] at chosen
+    dsimp only at chosen
+    split at chosen
+    · contradiction
+    · rename_i passed; simpa using passed
+  have eq := Guard.Observed.pickedFields (k := k) scanNames scanTable member scanKnown
+    tested payload found
+  rw [eq] at pick ⊢
+  rw [payload _ _ found] at children
+  have sites := Guard.Observed.namedPick valid distinct pick
   refine ⟨Guard.Observed.namedBindings (n := checkDepth-2) run miss site replayed
     opaqueFree variant payload active unit owner rfl sites apart before later,?_⟩
   obtain ⟨_,_,_,_,_,_,_,_,enter⟩ := row.start
   have empty : Sibling.locals u = [] := by cases enter; rfl
-  obtain ⟨_,checks⟩ := site.checks
   refine Guard.Observed.observedExports (n := checkDepth-2) run site.hit checks site.write
     empty sites apart active unit owner before later ?_ ?_
-  · intro seen
-    obtain ⟨_,_,found,_,children⟩ := Guard.Observed.named (n := checkDepth-1)
-      replayed seen opaqueFree variant
-    rw [payload _ _ found] at children
-    exact children
-  · intro windows children
-    exact Guard.Observed.Window.namedWrites valid checks windows children pick
+  · exact fun _ => children
+  · intro windows replay
+    exact Guard.Observed.Window.namedWrites valid checks windows replay pick
 
 theorem replayTuple {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState}
     {ps : List _root_.Surface.Pattern} {us : List Check.Ty} {pos loc : Span} {target hint}

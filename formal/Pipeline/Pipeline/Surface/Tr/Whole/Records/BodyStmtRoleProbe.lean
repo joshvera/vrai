@@ -127,7 +127,7 @@ private theorem positionalResults
     (pick : patBinds name (fs.map c.patternField) (n+1) (.mk (.positional p ps) sp) =
       some (.ok binds)) :
     ∃ values, ((ps.zip (fs.map c.patternField)).zipIdx).mapM Probe.positional = .ok values ∧
-      values.filterMap id = binds := by
+      values.filterMap id = binds ∧ ps.length = fs.length := by
   rw [patBinds] at pick
   dsimp only at pick
   split at pick
@@ -139,7 +139,7 @@ private theorem positionalResults
       pure (bs.filterMap id) : E (List (Nat × String))) = some (.ok binds) at pick
     cases result : ((ps.zip (fs.map c.patternField)).zipIdx).mapM Probe.positional with
     | error => rw [result] at pick; cases pick
-    | ok bs => rw [result] at pick; cases pick; exact ⟨bs,rfl,rfl⟩
+    | ok bs => rw [result] at pick; cases pick; exact ⟨bs,rfl,rfl,by simpa using length⟩
   · simp only [bne_iff_ne.mpr length,↓reduceIte] at pick
     cases pick
 
@@ -326,7 +326,7 @@ theorem Window.positionalWrites {pats depth}
     (pick : patBinds name (fs.map c.patternField) (depth+1) (.mk (.positional p ps) sp) =
       some (.ok binds)) :
     BodyExpr.FieldWrites fs binds (withRoles snapshot b) (withRoles snapshot z) := by
-  obtain ⟨_,out,rfl⟩ := positionalResults pick
+  obtain ⟨_,out,rfl,_⟩ := positionalResults pick
   have proj := positionalProjection (all := fs) (fun j f h => by simpa using h) out
   exact proj.writes unit checks windows replayed
 
@@ -366,5 +366,76 @@ theorem observedExports {k : PatternKind} {u v : Check.St} {qs pats}
     rw [(resolvedScope hit).locals]
     exact empty
   exact payloadExports run empty blank (install windows (replay seen)) (by rw [write]; intro; rfl)
+
+/-- Flat positional dispatch checks the entire source arity, so the
+shape of every child is already known before identifying its type. -/
+theorem positionalShape {us : List Check.Ty} (unit : c.unit < c.st.units.size)
+    (pick : patBinds name (fs.map c.patternField) (n+1) (.mk (.positional p ps) sp) =
+      some (.ok binds)) :
+    ∀ row ∈ ps.zip us, Simple row.1 := by
+  obtain ⟨_,out,_,length⟩ := positionalResults pick
+  rintro ⟨q,t⟩ mem
+  obtain ⟨j,atRow⟩ := List.mem_iff_getElem?.mp mem
+  have atPattern := (List.getElem?_zip_eq_some.mp atRow).1
+  obtain ⟨lt,rfl⟩ := List.getElem?_eq_some_iff.mp atPattern
+  have bound : j < fs.length := by simpa [length] using lt
+  have row : ((ps[j],c.patternField fs[j]),j) ∈ (ps.zip (fs.map c.patternField)).zipIdx :=
+    List.mem_zipIdx_iff_getElem?.mpr (List.getElem?_zip_eq_some.mpr
+      ⟨List.getElem?_eq_getElem lt,by simp [List.getElem?_eq_getElem bound]⟩)
+  obtain ⟨_,probe⟩ := probeAt out row
+  exact (probeChild unit probe).1
+
+/-- A successful named probe covers even a wildcard field. Its
+source shape also applies when the checker read an earlier payload. -/
+theorem namedShape {other} {earlier : List Check.Field}
+    (pick : patBinds name (fs.map c.patternField) (n+1) (.mk (.named p xs other) sp) =
+      some (.ok binds)) :
+    ∀ row ∈ namedSites earlier xs, Simple row.1 := by
+  obtain ⟨_,out,_⟩ := namedResults pick
+  rintro ⟨q,t⟩ mem
+  obtain ⟨⟨x,v⟩,source,site⟩ := List.mem_filterMap.mp mem
+  obtain ⟨_,probe⟩ := probeAt out source
+  cases field : earlier.find? (·.name == x.text) with
+  | none => simp [field] at site
+  | some f =>
+    simp [field] at site
+    obtain ⟨rfl,rfl⟩ := site
+    unfold Probe.named at probe
+    dsimp only at probe
+    split at probe <;> try contradiction
+    cases v with
+    | none => exact .path (Nat.le_refl 1)
+    | some q =>
+      obtain ⟨kind,sp⟩ := q
+      cases kind <;> try contradiction
+      case wild => exact .wild
+      case path path =>
+        obtain ⟨_|⟨x,_|xs⟩,loc⟩ := path <;> try contradiction
+        exact .path (Nat.le_refl 1)
+
+/-- Identify the parent before comparing payload types. For this step
+only the child shapes and separation from the parent are relevant. -/
+theorem parentRead {k : PatternKind} {u v : Check.St} {qs pats}
+    (run : (Check.patternAt (d+3) (.mk k sp) t none).run b = .ok (pat,z))
+    (checks : (checkList (d+2) qs).run u = .ok (pats,v))
+    (write : z = { v with patternRoles := v.observePattern sp t (.ctor t i) })
+    (simple : ∀ row ∈ qs, Simple row.1) (apart : sp ∉ probes qs)
+    (active : b.record = true) (unit : b.cur = c.unit) (owner : b.within = some c.key)
+    (before : Interval c sp (BodyEntry.recordingStart c.st) u)
+    (after : Interval c sp z c.st) :
+    read c sp = some (t,.ctor t i) :=
+  writtenRole run write active unit owner (.seq before (siblings checks simple apart)) after
+
+theorem pickedFields {k : Check.Ctor} {cs} {u : Check.St}
+    (names : ConstructorNames c.st t) (table : c.ctorInfo t = .ok cs)
+    (member : (k.name,k.fields) ∈ cs) (known : c.flatCtor t p = true)
+    (tested : (p.segments.getLast?.map (·.text) == some k.name) = true)
+    (payload : ∀ label fields, c.lookupCtor t p = some (i,label,fields) →
+      fields = selectedFields u t i)
+    (found : c.lookupCtor t p = some (i,name,fs)) :
+    k.fields = selectedFields u t i := by
+  have chosen := MatchRhs.selectedFields names table member known tested
+  rw [BodyLimits.constructorFields,found] at chosen
+  exact (Option.some.inj chosen).symm.trans (payload _ _ found)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed

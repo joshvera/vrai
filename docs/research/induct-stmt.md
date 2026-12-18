@@ -834,8 +834,15 @@ the constructor registry to grow. For a named pattern, a successful
 constructor table read also rules out both struct branches via
 `Guard.namedMisses`. The control appends another variant and registers
 its constructor, then changes the original payload type and checks that
-replay rejects the shorthand field. The successful flat pick at the
-checked fields remains an input.
+replay rejects the shorthand field.
+
+The flat pick uses the translator's actual constructor and fields.
+`positionalShape` uses the arity check and `namedShape` uses each
+successful field probe. These give the syntax of the checker children
+before their types are compared. `parentRead` can therefore recover the
+parent's index first. `pickedFields` combines that replay with the
+distinct tag names and the actual constructor selected by flat dispatch,
+so both exports use exactly the fields consumed by the translator.
 
 `Window.push` recovers the original binding state, including the role
 write, from a singleton miss and the checked probe. `Window.fieldStep`
