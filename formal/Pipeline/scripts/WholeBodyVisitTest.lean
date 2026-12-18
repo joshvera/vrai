@@ -2018,7 +2018,18 @@ last two reads are below the block tail, beyond both bindings. -/
       throw <| IO.userError s!"wrong literal payload for tag {index}"
     let .ok () := visit 32 cx 64 (.value root)
       | throw <| IO.userError s!"scanner rejected literal tag {index}"
+    let erased := { z with resAt := z.resAt.erase (0,0,10) }
+    let .error ⟨.missingRecord,0,_,⟨0,10⟩,_⟩ := visit 32 {cx with st := erased} 64 (.value root)
+      | throw <| IO.userError "erased constructor did not stop at the literal path"
+    let clash := { erased with resClash := erased.resClash.insert (none,0,0,10) }
+    let .error ⟨.limit .siteConflict,0,_,⟨0,10⟩,_⟩ := visit 32 {cx with st := clash} 64 (.value root)
+      | throw <| IO.userError "constructor conflict did not precede missing resolution"
+    if index == 1 then
+      let empty := { z with types := #[⟨"leaf::V",.variant [⟨"A",[]⟩,⟨"leaf::A",[]⟩]⟩] }
+      let .error ⟨.missingRecord,0,_,⟨13,17⟩,_⟩ := visit 32 {cx with st := empty} 64 (.value root)
+        | throw <| IO.userError "lost payload field did not stop at its name"
   IO.println "Checked inferred, expected and qualified constructor payload selection"
+  IO.println "Checked erased constructor, conflicting resolution and missing payload field"
 
 end Bindings
 
@@ -2133,6 +2144,8 @@ end Bindings
     ``RecordVisit.Visits.shorthand, ``RecordVisit.committedShorthand, ``RecordVisit.noMissingShorthand,
     ``RecordVisit.remaining,
     ``ValueRun.typedBody, ``RecordVisit.tag, ``RecordVisit.Tag.payload, ``RecordVisit.payload,
+    ``RecordVisit.fieldsRun, ``RecordVisit.declaration, ``RecordVisit.committedDeclaration,
+    ``RecordVisit.declaredFields, ``RecordVisit.noDeclarationGap,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,
