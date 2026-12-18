@@ -177,6 +177,55 @@ theorem checkedDomains {rs : RequestRoots c.st} {start : St} {block : SBlock}
     exact (BodyQuant.tupleBinding (Φ := .empty) scope sep targets free bind parts
       layout (pattern rfl) (Nat.le_refl _)).1
 
+/-- The Boolean body is checked after the final binder. An empty
+statement list exposes a single expression at the remaining fuel. -/
+def BlockChildren (depth j : Nat) (caller target : Cx) (Δ : TyEnv)
+    (xs : List SStmt) (tail : SExpr) : Prop :=
+  match xs with
+  | [] =>
+    Scanned (depth-1) caller (j-2) (.value tail) →
+    (¬ ∃ flag sp, tail = .mk (.bool flag) sp ∧ target.wantAtRec target.unit sp = none) →
+    ∃ t, tr (j-2) .empty Δ target tail = .ok ⟨.bool,t⟩
+  | _ :: _ => ∃ t, trBlock (j-1) .empty Δ target xs tail = .ok ⟨.bool,t⟩
+
+theorem scopedBlock {j : Nat} {target : Cx}
+    (seen : Scanned depth c (j-1) (.block false (.mk xs tail pos)))
+    (children : BlockChildren depth j c target Γ xs tail) :
+    ∃ t, trBlockAt j .empty Γ target .bool xs tail = .ok t := by
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    obtain ⟨k,rfl⟩ : ∃ k, j = k+2 := by
+      have enough : j-1 ≠ 0 := by
+        intro bad
+        rw [bad] at seen
+        contradiction
+      exact ⟨j-2,by omega⟩
+    have block : ∃ t, trBlock (k+1) .empty Γ target xs tail = .ok ⟨.bool,t⟩ := by
+      cases xs with
+      | cons => exact children
+      | nil =>
+        unfold Scanned at seen
+        change BodyLimits.Failure.visit (depth+1) _ (k+1)
+          (.block false (.mk [] tail pos)) = .ok () at seen
+        rw [BodyLayout.blockSucc,BodyLimits.Failure.empty] at seen
+        cases depth with
+        | zero => contradiction
+        | succ depth =>
+          have room := (BodyLimits.Failure.valueSite (d := depth) (e := tail) seen).2
+          cases k with
+          | zero => contradiction
+          | succ k =>
+            by_cases direct : ∃ flag sp, tail = .mk (.bool flag) sp ∧
+                target.wantAtRec target.unit sp = none
+            · obtain ⟨flag,sp,rfl,plain⟩ := direct
+              exact ⟨_,valueNil (BodyExpr.boolValue flag plain)⟩
+            obtain ⟨t,term⟩ := children seen direct
+            exact ⟨t,valueNil term⟩
+    obtain ⟨t,term⟩ := block
+    rw [trBlockAt,term]
+    exact ⟨t,by simp [STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]⟩
+
 /-- The binder lane supplies the prefix induction. Its domain and
 pattern hypotheses are needed only for binders actually checked. -/
 def Inputs (depth : Nat) (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St)
@@ -194,7 +243,7 @@ def Inputs (depth : Nat) (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St)
     ∀ j Δ target, LocalBinders rs d start bs budget Δ c m result [] j .empty Δ target →
       QuantPrefix .empty Γ c bs budget j Δ target [] →
       Scanned depth (scanCx {c with met := none}) (j-1) (.block false block) →
-      ∃ t, trBlockAt j .empty Δ target .bool xs tail = .ok t
+      BlockChildren depth j (scanCx {c with met := none}) target Δ xs tail
 
 theorem rhsBoolean (all : Bool) (support : Support c) (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
@@ -253,11 +302,10 @@ theorem rhsBoolean (all : Bool) (support : Support c) (fresh : c.met = none)
   obtain ⟨t,term⟩ := BodyQuant.quantify (ss := xs) (tail := tail) all binders initial domains
     (by
       intro j Δ target suffix prefixRun
-      apply block j Δ target suffix prefixRun
       obtain ⟨prior,eq,_,cost⟩ := suffix.prefixRun
       have scan := visit.body
       rw [eq,List.append_nil,show k+2-1-prior.length-2 = j-1 by omega] at scan
-      exact scan)
+      exact scopedBlock scan (block j Δ target suffix prefixRun scan))
   have bypass : cx.wantAtRec cx.unit s = none ∨
       ∃ dst, cx.wantAtRec cx.unit s = some dst ∧ (cx.met != some (cx.unit,s.lo,s.hi)) = false :=
     skipMeeting skip

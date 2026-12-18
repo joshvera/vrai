@@ -858,6 +858,12 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
     checkTyped (make (tuple pair)) none (.bool true)
     let .error _ := (Check.exprAt 32 (make (tuple (.mk (.bool true) ⟨16,20⟩))) none).run seed
       | throw <| IO.userError "tuple binder accepted a scalar domain element"
+    for flag in [true,false] do
+      let tail : SExpr := .mk (.bool flag) ⟨46,51⟩
+      let root : SExpr := .mk
+        (.quant (if all then .all else .exists_) [typed] (.mk [] tail ⟨45,52⟩)) ⟨0,52⟩
+      checkTyped root none (.bool flag) 6
+  IO.println "Checked literal Boolean quantifier tails at the scoped fuel boundary"
   IO.println "Checked Boolean type domains and tuple binder projections"
 
 #eval show IO Unit from do
@@ -2488,6 +2494,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.StmtPath.patterns, ``BodyStmt.BeforeRhs.logMode, ``BodyStmt.Braces.Short.beforeFields, ``BodyStmt.Braces.Short.rowLog,
   ``BodyStmt.StmtPath.binderSpace, ``BodyStmt.BinderSpace.bindPat,
   ``BodyStmt.Quantified.prefixSpace, ``BodyStmt.StmtPath.tupleNamespaces,
+  ``BodyStmt.Quantified.scopedBlock,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

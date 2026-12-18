@@ -565,8 +565,14 @@ prefix. `Quantified.prefixSpace` carries this through each translated
 binder. A tuple consumes the current binder temporary, and `slotDepth`
 distinguishes all deeper ones even if the next binder renames its scope.
 The gate reads both a shadowed name and the second tuple's synthetic
-slot after a source binding named `(tuple)`. Other domain terms and the
-scoped Boolean block remain child obligations. The one-binder fixture needs eight fuel.
+slot after a source binding named `(tuple)`.
+
+`Quantified.scopedBlock` spends one step on the expected Boolean type
+and one on the empty statement list. It translates an unmarked Boolean
+literal directly. With one typed Boolean binder, both quantifiers
+succeed at six fuel and fail at five. Other domain terms, nonempty
+statement sequences and the remaining tail expressions still need
+child translations. The one-binder set fixture needs eight fuel.
 The second fixture adds a binder whose domain reads the first and
 needs nine. Both reject one less in the scanner and translator.
 The checker also rejects the second binder alone and a non-Boolean
