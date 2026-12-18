@@ -881,6 +881,38 @@ theorem Visit.armTrace {xs input u pat body a m hint}
   have target := (lay st Front.layDepth).trans here.rawLayout
   exact ⟨i,r,z,y,out,level,trace,trace.intrinsicLayout.trans target,target⟩
 
+/-- The remaining flat obligation is a body at the selected row, with
+the field lets already installed. -/
+def PayloadBodies (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (st b : St) (d : Nat)
+    (e : SExpr) (xs : Arms) (w : Option Check.Ty) (raw : V) (τ : Ty) (depth k : Nat) : Prop :=
+  ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) →
+    ∀ {a : BodyLimits.ScanCx}, a.toCx = scanCx c →
+    ∀ {cs pts}, c.ctorInfo v.ty = .ok cs → c.payloadTys v.ty = .ok pts →
+    flatNames c v.ty xs = true → ∀ {env ctor p rest binds body ts pat start m hint},
+    ValueChain c k xs Γ (cs.zip pts) env ((ctor,p)::rest) →
+    ctorArm ctor.1 (ctor.2.map c.patternField) k xs = .ok (binds,body) →
+    ctor.2.mapM (c.lay ·.ty) = .ok ts → p = Front.payloadTy ts →
+    BodyLimits.Failure.expected depth a k body = .ok () →
+    BodyExpr.RowAt d xs v.ty raw.ty u w pat body start m hint → ArmTrace st d m body hint τ →
+    let x := if binds.isEmpty then generated "ignore" else generated "p"
+    let pair := fieldLets (Φ := Φ) c ts x binds
+    let Δ := BodyStmt.letEnv pair.1 (env.extend x p)
+    BodyStmt.Frame m Δ pair.2 → ReflectsLocals m pair.2 → pair.2.st = st →
+    PendingArm Φ τ Δ pair.2 k body
+
+theorem Visit.payloadChildren {caller : Cx} {mark xs}
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ caller τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (context : c = {caller with met := mark}) (fits : n-2+2 ≤ fuel)
+    (child : PayloadBodies Φ Γ c st b d e xs w raw τ (depth-1) (n-2)) :
+    ValuePayloadChildren Φ Γ c st b d e xs w τ depth n := by
+  intro _ v u expr sc same cs pts names types flat env ctor p rest binds body pat pos k ts
+    path hit passed branch _ _ _ _ mapped target _
+  obtain ⟨orig,start,m,hint,row,_,frame,back,state⟩ :=
+    path.payloadFrame (Φ := Φ) selected here context fits expr names flat hit mapped target
+  exact branch.atExpected passed (child expr same names types flat path hit mapped target passed
+    row (here.armTrace row) frame back state)
+
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where
@@ -914,7 +946,7 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
     Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after f Γ caller τ →
     ValueEntry caller s mark fee → c = {caller with met := mark} → n+fee ≤ f →
     Scanned depth (scanCx caller) (n+fee) (.value (.mk (.match_ e xs) s)) →
-    ValuePayloadChildren Φ Γ c st b d e xs w τ depth n (PendingArm Φ τ) ∧
+    PayloadBodies Φ Γ c st b d e xs w raw τ (depth-1) (n-2) ∧
     ∀ {v u σ}, (Check.exprAt d e none).run b = .ok (v,u) →
       Front.lay c.st Front.layDepth v.ty = some σ →
       ∀ {a : BodyLimits.ScanCx}, a.toCx = scanCx c → ∀ {k p body pos rest r orig start m hint},
@@ -940,7 +972,9 @@ theorem ScanCases.matchTerm {caller : Cx} {mark fee xs} (laws : ScanCases rs Φ)
     (go : SmallerValues rs Φ Γ c d) :
     ∃ term, tr n Φ Γ c (.mk (.match_ e xs) s) = .ok ⟨τ,term⟩ := by
   obtain ⟨payload,ordered⟩ := laws.arms here entry context fits scan
-  refine scannedValueMatch selected here entry context fits scan ?_ (closePayloadArms payload) ?_
+  obtain ⟨_,_,_,budget,_⟩ := entry.matchStart scan
+  refine scannedValueMatch selected here entry context fits scan ?_
+    (here.payloadChildren selected context (by omega) payload) ?_
   · intro _ i r m v last τ eq sub child
     exact (go (by omega) sub (by omega) child).1
   intro v u σ expr layout a same k p body pos rest r path le single passed branch test hit ready

@@ -3060,6 +3060,13 @@ retains both checker wrappers and the common layout before and after
 conversion. Ordered branch induction now receives this trace at the
 same state as reverse visibility. The retry control checks both facts.
 
+## Checkpoint 300
+
+`Visit.payloadChildren` passes the selected body trace, frame and
+reverse visibility directly to the pending flat branch. The marked
+scan supplies the payload budget after conversion and two dispatch
+steps. General body translation remains a premise for both strategies.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

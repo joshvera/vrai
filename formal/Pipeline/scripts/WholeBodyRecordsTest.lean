@@ -2794,6 +2794,28 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   obtain ⟨y,z,run,_⟩ := row.body
   exact ⟨m,hint,y,z,run,frame,back⟩
 
+-- One conversion and two dispatch steps leave exactly k for
+-- payload bodies. The checked path can have additional slack.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e xs s w raw mid result after fuel Γ τ k depth dst} {c : Cx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (fits : k+3 ≤ fuel) (hit : c.wantAtRec c.unit s = some dst)
+    (scan : BodyLimits.Scanned (depth+1) (ValueScan.scanCx c) (k+3)
+      (.value (.mk (.match_ e xs) s)))
+    (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d)
+    (flat : PayloadBodies Φ Γ {c with met := some (c.unit,s.lo,s.hi)}
+      st b d e xs w raw τ depth k)
+    (retry : OrderedValueChildren Φ Γ {c with met := some (c.unit,s.lo,s.hi)}
+      st b d e xs w τ (depth+1) (k+2)) :
+    BodyExpr.Ready (k+3) Φ Γ c (.mk (.match_ e xs) s) τ := by
+  apply here.converted selected trivial hit
+  refine scannedValueMatch selected here (.marked hit) rfl fits scan ?_
+    (here.payloadChildren selected rfl (by omega) flat) retry
+  intro _ i a z v u σ eq sub test
+  exact (go (by omega) sub (by omega) test).1
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4458,6 +4480,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValueChain.keep,
     ``ValueChain.payloadFrame,
     ``Visit.armTrace,
+    ``Visit.payloadChildren,
     ``ScanCases.translate, ``ScanCases.atValue, ``ScanCases.atMatch,
     ``fieldRun, ``fieldValue, ``scannedField,
     ``fieldResolution,
