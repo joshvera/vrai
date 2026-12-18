@@ -3,6 +3,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyExprShort
 import Pipeline.Surface.Tr.Whole.Records.BodyExprImmediate
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCachePath
+import Pipeline.Surface.Tr.Whole.Records.BodyExprConstantOperand
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
 
@@ -451,6 +452,22 @@ theorem constantDigits {q : BodyLimits.ScanCx} {key item mark j kind}
     · rfl
     cases dst <;> first | rfl | contradiction
 
+/-- A bit-vector result cannot be a Nat conversion destination,
+even if the caller supplied a conversion marker. -/
+theorem ConstantSource.bitsPlain {c : Cx} {result sign width}
+    (source : ConstantSource c s result) (layout : RecordedLayout c s (.bv sign width))
+    (site : BodyLimits.site c s = .ok ()) : c.wantAtRec c.unit s = none := by
+  obtain ⟨src,read,_,pair⟩ := source
+  unfold RecordedLayout at layout
+  rw [read] at layout
+  change Front.lay c.st Front.layDepth src = some (.bv sign width) at layout
+  cases want : c.wantAtRec c.unit s with
+  | none => rfl
+  | some dst =>
+    rcases pair dst site want with ⟨rfl,_⟩ | ⟨need,ok⟩
+    · cases layout
+    exact (NoMeetLayout.bits.reject ((compatibleLayout ok).symm.trans layout) need).elim
+
 /-- A suffix gets its width from the checked literal and its parsed
 magnitude from the scanner in the assignment unit. -/
 theorem constantSuffix {q : BodyLimits.ScanCx} {key item mark j text}
@@ -463,44 +480,46 @@ theorem constantSuffix {q : BodyLimits.ScanCx} {key item mark j text}
     Ready n Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
       (.mk (.bitVec text) s) τ := by
   subst c
-  let home := BodyLayout.PathVisit.home q key item
   obtain ⟨i,raw,_,_,trace⟩ := traceExpr checked
   have body := trace.body
   cases i with
   | zero => rw [Check.exprBodyAt] at body; contradiction
   | succ i =>
-    obtain ⟨sign,width,bits⟩ := bitRun body
-    obtain ⟨src,read,ok,pair⟩ := source
-    have eq := trace.scalarSource ok
-    rw [bits] at eq
-    have ty : src = .bv sign width := by cases src <;> cases eq <;> rfl
-    subst src
     have lay : Front.lay q.st Front.layDepth raw.ty = some τ := by
+      obtain ⟨src,read,ok,_⟩ := source
       unfold RecordedLayout at layout
       rw [read] at layout
-      rw [bits]
-      exact layout
+      exact trace.intrinsicLayout.trans ((compatibleLayout ok).symm.trans layout)
+    obtain ⟨_,_,bits⟩ := bitRun body
+    obtain ⟨_,_,rfl⟩ := bitsLayout lay bits
     cases j with
     | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
     | succ j =>
       obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite scan
-      have plain : home.wantAtRec home.unit s = none := by
-        cases want : home.wantAtRec home.unit s with
-        | none => rfl
-        | some t =>
-          rcases (pair t site want).source with bad | ⟨dst,bad⟩
-          · contradiction
-          rw [Check.needsCoerce.eq_def] at bad
-          split at bad <;> first | contradiction | (cases dst <;> contradiction)
-      have valid : BodyLimits.validLiteral home s (.bitVec text) = true := by
-        apply Classical.byContradiction
-        intro bad
-        exact BodyLayout.ValueOperands.Fault.rejects (d := j) (k := .bitVec text)
-          .digits (.literal (Bool.eq_false_iff.mpr bad)) scan
       obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt
         (Nat.lt_of_le_of_lt (Nat.zero_le _) room))
       apply readyOfValue (by simp [_root_.Surface.Expr.k])
-      exact suffixTerm body lay layout plain valid
+      exact suffixTerm body lay layout (source.bitsPlain layout site) (suffixDigits scan)
+
+theorem constantMinusSuffix {q : BodyLimits.ScanCx} {key item mark j text p result}
+    (same : q.toCx = c)
+    (saved : BodyLayout.ValueRecording (BodyLayout.PathVisit.home q key item)
+      (.mk (.unary .neg (.mk (.bitVec text) p)) s))
+    (source : ConstantSource (BodyLayout.PathVisit.home q key item) s result)
+    (layout : RecordedLayout (BodyLayout.PathVisit.home q key item) s τ)
+    (scan : BodyLimits.Failure.visit j (BodyLayout.PathVisit.home q key item) n
+      (.value (.mk (.unary .neg (.mk (.bitVec text) p)) s)) = .ok ()) :
+    Ready n Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
+      (.mk (.unary .neg (.mk (.bitVec text) p)) s) τ := by
+  subst c
+  obtain ⟨⟨_,_,rfl⟩,child⟩ := constantMinusRead saved layout
+  cases j with
+  | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
+  | succ j =>
+    obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite scan
+    obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt
+      (Nat.lt_of_le_of_lt (Nat.zero_le _) room))
+    exact minusSuffixValue (source.bitsPlain layout site) layout child (minusSuffixDigits scan)
 
 /-- The assignment is checked in its own declaration pass. Immediate
 literals need only the layout of that check's expected type. All other
@@ -524,6 +543,7 @@ theorem BodyUse.constantAssignment {q : BodyLimits.ScanCx} {key item mark t j fu
       BodyLimits.Failure.immediate home value = false →
       (¬ ∃ flag sp, value = .mk (.bool flag) sp) → ¬ ScanLiteral value.k →
       (¬ ∃ text sp, value = .mk (.bitVec text) sp) →
+      (¬ ∃ text p sp, value = .mk (.unary .neg (.mk (.bitVec text) p)) sp) →
       ∀ k, fuel = k+2 → BodyLimits.Failure.visit j home k (.value value) = .ok () →
         Ready k Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit) value τ) :
     ∃ tm, trDest fuel Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
@@ -553,7 +573,11 @@ theorem BodyUse.constantAssignment {q : BodyLimits.ScanCx} {key item mark t j fu
     · obtain ⟨text,sp,rfl⟩ := suffix
       intro k _ seen
       exact constantSuffix same visit.run source read seen
-    exact work (phase := phase) visit cached saved source read imm flag digits suffix
+    by_cases minus : ∃ text p sp, value = .mk (.unary .neg (.mk (.bitVec text) p)) sp
+    · obtain ⟨text,p,sp,rfl⟩ := minus
+      intro k _ seen
+      exact constantMinusSuffix same saved source read seen
+    exact work (phase := phase) visit cached saved source read imm flag digits suffix minus
 
 /-- The destination shares the observed layout. After a Nat rewrite
 the final type is Nat too, but Int still witnesses the conversion. -/

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 344
+# F0019 expression induction, #440 checkpoint 345
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,21 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 345, negated suffixed bit-vector constants
+
+`constantBody` recovers the checker body, its layout and the surviving
+operand slots from the same value recording, for either checker exit.
+`constantMinusRead` uses the shared unary operand region to show that
+the suffix has the width read at the minus sign. The scanner visits the
+child as a value, so its own successful digit check supplies the parsed
+magnitude. Both folding and checked subtraction produce a term.
+
+`constantAssignment` now handles this case before the callback. Direct
+and negated suffixes share the digit check and conversion exclusion.
+The claim is translation success, including when checked subtraction
+can fail at evaluation. The 13 named obligations still include
+`constReplay` for other assignment expressions.
 
 ### Checkpoint 344, suffixed bit-vector constant assignments
 
