@@ -1495,12 +1495,30 @@ private def PriorOwner (s : St) (slot : Pass.Slot) : Prop :=
   ∀ name, slot.2.1 = some name → Pass.formulaClass slot.2.2.2 = none →
     ∃ (a t : St) (x : Check.Ty), a.cur = slot.1 ∧ (Check.namedType name).run a = .ok (x,t) ∧ Tables t s
 
+/-- A receiver-only function registered on a nominal type has that
+type as its only parameter, under the header's actual lookup key. -/
+private def Receiver (s : St) (slot : Pass.Slot) : Prop :=
+  let f := slot.2.2.2
+  s.callableOrder.Nodup → ∀ name id, slot.2.1 = some name →
+    s.names.get? (s.units[slot.1]!.pre ++ name.text) = some (.def_ id) →
+    f.kind = .fn → f.selfParam.isSome = true → f.params = [] →
+    ∃ ret, s.callables.get? (Pass.key s slot.1 slot.2) = some (.fn [.def_ id] ret)
+
+private theorem Receiver.later {h : Pass.Slot} (read : Receiver b h)
+    (env : Env b z) (calls : Pass.CallFrame b z) : Receiver z h := by
+  intro nd name id owner hit kind self empty
+  rw [env.names,env.units] at hit
+  obtain ⟨ret,sig⟩ := read (calls.order.sublist.nodup nd) name id owner hit kind self empty
+  rw [env.keyEq]
+  exact ⟨ret,calls.read nd sig⟩
+
 private structure Registered (s t : St) (slots : List Pass.Slot) : Prop where
   env : Env s t
   cur : t.cur = s.cur
   tables : Tables s t
   calls : Pass.CallFrame s t
   prior : ∀ h ∈ slots, PriorOwner t h
+  receiver : ∀ h ∈ slots, Receiver t h
 
 private theorem priorLater {h : Pass.Slot} (read : PriorOwner b h) (later : Tables b z) :
     PriorOwner z h := by
@@ -1519,7 +1537,7 @@ private theorem registrationLoop {α : Type} {xs : List α}
   | nil =>
     rw [List.forIn_nil] at run
     cases run
-    exact ⟨.refl _,rfl,.refl _,.same rfl rfl,by simp⟩
+    exact ⟨.refl _,rfl,.refl _,.same rfl rfl,by simp,by simp⟩
   | cons x xs ih =>
     rw [List.forIn_cons] at run
     obtain ⟨r,m,a,rest⟩ := bindRun run
@@ -1527,11 +1545,13 @@ private theorem registrationLoop {α : Type} {xs : List α}
     have tail := ih rest
     rw [funext (fixed head.env head.cur)] at tail
     refine ⟨head.env.trans tail.env,tail.cur.trans head.cur,head.tables.trans tail.tables,
-      head.calls.trans tail.calls,?_⟩
-    intro slot mem
-    rw [List.flatMap_cons] at mem
-    exact (List.mem_append.mp mem).elim
-      (fun pos => priorLater (head.prior _ pos) tail.tables) (tail.prior _)
+      head.calls.trans tail.calls,?_,?_⟩
+    · intro slot mem
+      exact (List.mem_append.mp mem).elim
+        (fun pos => priorLater (head.prior _ pos) tail.tables) (tail.prior _)
+    · intro slot mem
+      exact (List.mem_append.mp mem).elim
+        (fun pos => (head.receiver _ pos).later tail.env tail.calls) (tail.receiver _)
 
 private theorem prepStep {f : M Bool} (safe : Pass.Safe f) (s : St) :
     Lexical.Keeps (fun t => Env s t ∧ t.cur = s.cur ∧ Tables s t ∧ Pass.CallFrame s t) f := by
@@ -1589,10 +1609,49 @@ private theorem freshCall {s y t : St} {k : String} {value : Check.Callable}
   rw [put,Std.HashMap.get?_insert,ite_eq_right (by simpa using apart)]
   exact prior.read (by rwa [← order]) hit
 
+private theorem committedReceiver {s t : St} {u o i f k formula r}
+    (key : Pass.key s s.cur (o,i,f) = k)
+    (run : (commitHeader u o f k formula).run s = .ok (r,t))
+    (env : Env s t) : Receiver t (s.cur,o,i,f) := by
+  intro _ name id named hit kind self empty
+  change o = some name at named
+  change f.kind = .fn at kind
+  change f.selfParam.isSome = true at self
+  change f.params = [] at empty
+  subst o
+  rw [env.names,env.units] at hit
+  dsimp only at hit ⊢
+  rw [env.keyEq,key]
+  unfold commitHeader at run
+  obtain ⟨⟨⟩,m,put,work⟩ := bindRun run
+  have lookup : (Check.namedType name).run m = .ok (.def_ id,m) := by
+    cases put
+    exact namedReceiver hit
+  cases formula with
+  | some =>
+    rcases pick work with ⟨_,bad⟩ | ⟨off,_⟩
+    · contradiction
+    · simp [self] at off
+  | none =>
+    obtain ⟨owner,x,read,rest⟩ := bindRun work
+    rw [Option.mapM_some,← bind_pure_comp] at read
+    obtain ⟨_,_,value,done⟩ := bindRun read
+    rw [lookup] at value
+    cases value; cases done
+    obtain ⟨sp,has⟩ := Option.isSome_iff_exists.mp self
+    simp only [has,empty,List.forIn_nil,kind] at rest
+    obtain ⟨_,_,args,ret⟩ := bindRun rest
+    cases args
+    obtain ⟨rt,_,_,write⟩ := bindRun ret
+    cases write
+    exact ⟨rt,by simp⟩
+
 private theorem regStep {s t : St} {u o i f k formula r}
+    (key : Pass.key s s.cur (o,i,f) = k)
     (fresh : s.callables.get? k = none) (eq : Pass.formulaClass f = formula)
     (run : (commitHeader u o f k formula).run s = .ok (r,t)) :
     r = .yield PUnit.unit ∧ Registered s t [(s.cur,o,i,f)] := by
+  have receiver := committedReceiver key run
   unfold commitHeader at run
   obtain ⟨⟨⟩,m,put,work⟩ := bindRun run
   have em : Env s m := by cases put; exact ⟨rfl,rfl,rfl⟩
@@ -1606,7 +1665,8 @@ private theorem regStep {s t : St} {u o i f k formula r}
     · contradiction
     cases good
     refine ⟨rfl,em.trans ⟨rfl,rfl,rfl⟩,cm,tm.trans (.same rfl rfl rfl rfl rfl rfl rfl),
-      freshCall fresh calls rfl rfl,?_⟩
+      freshCall fresh calls rfl rfl,?_,by
+        intro h mem; cases List.mem_singleton.mp mem; exact receiver (em.trans ⟨rfl,rfl,rfl⟩)⟩
     intro h mem
     cases List.mem_singleton.mp mem
     intro name yes cls
@@ -1629,7 +1689,9 @@ private theorem regStep {s t : St} {u o i f k formula r}
     suffices r = .yield PUnit.unit ∧ Env x t ∧ t.cur = x.cur ∧ Tables x t ∧ Pass.CallFrame s t by
       obtain ⟨out,env,cur,tables,frame⟩ := this
       refine ⟨out,em.trans (eff.toEffect.env.trans env),cur.trans (eff.cur.trans cm),
-        tm.trans ((eff.tables rfl).trans tables),frame,?_⟩
+        tm.trans ((eff.tables rfl).trans tables),frame,?_,by
+          intro h mem; cases List.mem_singleton.mp mem
+          exact receiver (em.trans (eff.toEffect.env.trans env))⟩
       intro h mem
       cases List.mem_singleton.mp mem
       exact priorLater read tables
@@ -1792,7 +1854,7 @@ private theorem registeredUnit {u : Nat} {a t : St} {r}
     split at record
     · split at record
       · split at record
-        · exact regStep (formula := Pass.formulaClass f) fresh rfl record
+        · exact regStep (formula := Pass.formulaClass f) rfl fresh rfl record
         · obtain ⟨⟨⟩,m,plain,work⟩ := bindRun record
           have env : Env a m := by cases plain; exact ⟨rfl,rfl,rfl⟩
           have keep : Tables a m := by cases plain; exact .same rfl rfl rfl rfl rfl rfl rfl
@@ -1802,13 +1864,14 @@ private theorem registeredUnit {u : Nat} {a t : St} {r}
             exact ⟨this.1,env.trans this.2.env,this.2.cur.trans cur,
               keep.trans this.2.tables,
               (show Pass.CallFrame a m by cases plain; exact .same rfl rfl).trans this.2.calls,
-              this.2.prior⟩
-          exact regStep (formula := Pass.formulaClass f) (by cases plain; exact fresh) rfl work
-      · exact regStep (formula := Pass.formulaClass f) fresh rfl record
-    · exact regStep (formula := Pass.formulaClass f) fresh rfl record
+              this.2.prior,this.2.receiver⟩
+          exact regStep (formula := Pass.formulaClass f) (by rw [env.keyEq,cur])
+            (by cases plain; exact fresh) rfl work
+      · exact regStep (formula := Pass.formulaClass f) rfl fresh rfl record
+    · exact regStep (formula := Pass.formulaClass f) rfl fresh rfl record
   have env := before.1.trans stage.env
   have tables := before.2.2.1.trans stage.tables
-  refine ⟨rfl,⟨env.input,env.names,env.generic⟩,rfl,?_,?_,?_⟩
+  refine ⟨rfl,⟨env.input,env.names,env.generic⟩,rfl,?_,?_,?_,?_⟩
   · exact ⟨tables.units,tables.names,tables.generic,tables.globals,tables.size,tables.rows,tables.origin,tables.cache⟩
   · have frame := before.2.2.2.trans stage.calls
     exact ⟨frame.order,frame.read⟩
@@ -1818,6 +1881,12 @@ private theorem registeredUnit {u : Nat} {a t : St} {r}
     have he := stage.prior (y.cur,h) (List.mem_flatMap.mpr ⟨h,hit,.head _⟩)
     rw [before.2.1] at he
     exact priorLater he (.same rfl rfl rfl rfl rfl rfl rfl)
+  · intro slot pos
+    obtain ⟨h,mem,rfl⟩ := List.mem_map.mp pos
+    have hit : h ∈ Pass.items y y.cur := by rw [before.2.1,before.1.itemsEq]; exact mem
+    have he := stage.receiver (y.cur,h) (List.mem_flatMap.mpr ⟨h,hit,.head _⟩)
+    rw [before.2.1] at he
+    exact he.later ⟨rfl,rfl,rfl⟩ (.same rfl rfl)
 
 private theorem registered (run : Check.declareCallables.run b = .ok ((),z)) :
     Registered b z (Pass.slots b (List.range b.units.size)) := by
@@ -1828,6 +1897,20 @@ private theorem registered (run : Check.declareCallables.run b = .ok ((),z)) :
 it preserve earlier callables under the selected log condition. -/
 theorem registrationCalls (run : Check.declareCallables.run b = .ok ((),z)) :
     Pass.CallFrame b z := (registered run).calls
+
+/-- Read a nominal receiver-only signature after all ordinary units
+have been registered, including the checks of subsequent headers. -/
+theorem registeredReceiver {u name i f id}
+    (run : Check.declareCallables.run b = .ok ((),z))
+    (unique : z.callableOrder.Nodup) (valid : Pass.Valid z (u,some name,i,f))
+    (hit : z.names.get? (z.units[u]!.pre ++ name.text) = some (.def_ id))
+    (kind : f.kind = .fn) (self : f.selfParam.isSome = true) (empty : f.params = []) :
+    ∃ ret, z.callables.get? (Pass.key z u (some name,i,f)) = some (.fn [.def_ id] ret) := by
+  have saved := registered run
+  have mem := saved.env.valid.mp valid
+  exact saved.receiver (u,some name,i,f)
+    (List.mem_flatMap.mpr ⟨u,mem.1,List.mem_map.mpr ⟨_,mem.2,rfl⟩⟩)
+    unique name id rfl hit kind self empty
 
 variable {g : Graph} {model : String} {w : History g model st} {v : Visit}
 
