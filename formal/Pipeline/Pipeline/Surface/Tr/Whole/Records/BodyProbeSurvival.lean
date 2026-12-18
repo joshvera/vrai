@@ -50,31 +50,25 @@ structure ProbeScope (c : ScanCx) (b : St) : Prop where
   plain : b.structLets = false
   active : b.record = true
   within : b.within = some c.key
-  free : (b.inMono || b.synthetic) = false → ∀ p, c.st.monoRes.get? (c.key,p) = none
+  tables : (b.inMono || b.synthetic) = false → Vacant (some (c.key,none)) c.st
+
+theorem ProbeScope.free (scope : ProbeScope c b) (off : (b.inMono || b.synthetic) = false) :
+    ∀ p, c.st.monoRes.get? (c.key,p) = none := (scope.tables off).owner
 
 theorem ProbeScope.atVisit {g m} {w : History g m c.st} {j q}
     (pos : At w j q) (key : q.key = c.key) (selected : roots c.st = .ok rs) :
     ProbeScope c q.start := by
   refine ⟨BodyStmt.plainAt pos,Pass.recordAt pos ?_,pos.owner.trans (congrArg some key),?_⟩
   · rw [recordingStartOfStable (w := w) (resolvedInputStability w)]; rfl
-  intro off site
+  intro off
   rw [← key]
-  apply Classical.byContradiction
-  intro present
-  obtain ⟨v,atV,hit⟩ := Option.bind_eq_some_iff.mp pos.position
-  obtain ⟨ph⟩ := phases w
-  have write := resolutionAt ph (BodyLimits.roots_spanInjective selected)
-    (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) (List.mem_of_getElem? atV) hit present
-  have on := write.active
-  rw [← write.mode,Mode.owner] at on
-  simp only [Mode.ofState,off,Bool.false_eq_true,↓reduceIte] at on
-  contradiction
+  exact tablesAt selected pos off
 
 theorem ProbeScope.move (scope : ProbeScope c b) (effect : Pass.Effect true b z)
     (mode : owner z = owner b) : ProbeScope c z := by
   obtain ⟨within,flags⟩ := Prod.mk.inj mode
   exact ⟨effect.structLets.trans scope.plain,effect.record.trans scope.active,
-    within.trans scope.within,fun off => scope.free (flags.symm.trans off)⟩
+    within.trans scope.within,fun off => scope.tables (flags.symm.trans off)⟩
 
 theorem EnteredAt.scope {g m} (base : EnteredAt g m c b) (selected : roots c.st = .ok rs) :
     ProbeScope c b := by

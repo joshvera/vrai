@@ -67,8 +67,14 @@ theorem Safe.noteRes a b (clear : k.named a) : Safe k (Check.noteRes a b) := by
       h.mode,held,h.outside,saved⟩,trivial⟩
 
 theorem Safe.notePat a b : Safe k (Check.notePat a b) := by
-  unfold Check.notePat
-  checker_slots
+  intro s h v t run
+  cases v
+  have saved := h.vacant.pattern h.outside h.mode run
+  simp only [Check.notePat,StateT.run_bind,StateT.run_get,pure_bind] at run
+  repeat' first | split at run | solve |
+    cases run
+    exact ⟨⟨⟨h.names,h.consts,h.structs,h.types,h.impls,h.builtin,h.model,h.specs,h.calls,h.files⟩,
+      h.mode,h.protectedSite,h.outside,saved⟩,trivial⟩
 
 theorem Safe.q a : Safe k (Check.q a) := by
   unfold Check.q

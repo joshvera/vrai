@@ -86,7 +86,7 @@ theorem sequence (p : Phases w) : Chain p.declared st w.visits := by
   exact ((chainDirect p.calls).append (chainQueue p.first)).append
     (.prepend model (by simpa using (chainQueue p.second).append (.stop last)))
 
-/-- Reserve a whole resolution owner. Its type address is inactive in
+/-- Reserve a whole recording owner. Its type address is inactive in
 every visit, so the unit and span are immaterial. -/
 def reserve (key : String) : Address := ⟨0,some key,⟨0,0⟩,none,some (key,none)⟩
 
@@ -106,12 +106,12 @@ theorem Chain.vacant {key : String} (h : Chain s t xs)
     · intro q hit
       exact .inl fun live => False.elim (away q hit live.2)
 
-/-- No specialized resolution can mask an ordinary write, even when
+/-- No specialized resolution or pattern can mask an ordinary write, even when
 the name and the enclosing expression use different spans. -/
-theorem ordinaryVacant (p : Phases w) (inj : BodyLimits.SpanInjective st) (uniq : Pass.Unique st)
+theorem ordinaryTables (p : Phases w) (inj : BodyLimits.SpanInjective st) (uniq : Pass.Unique st)
     (mem : v ∈ w.visits) (hit : blockAt v = some q)
     (plain : (localMode v.job q.key).owner = none) :
-    ∀ site, st.monoRes.get? (q.key,site) = none := by
+    Vacant (some (q.key,none)) st := by
   let a := reserve q.key
   have source : Rest a w.source := by
     apply startAt (k := quiet a) w.input rfl
@@ -121,7 +121,52 @@ theorem ordinaryVacant (p : Phases w) (inj : BodyLimits.SpanInjective st) (uniq 
   have first := BodyLayout.ConstantRows.setupSlots (a := quiet a) p inj (by simp [a,reserve,quiet]) source
   have post := (sequence p).vacant (key := q.key)
     (fun j other => ⟨w.completed j other,fun _ body => ordinaryExcludes p uniq mem hit plain other body⟩) first
-  exact post.vacant.owner
+  exact post.vacant
+
+/-- No specialized resolution can mask an ordinary write, even when
+the name and the enclosing expression use different spans. -/
+theorem ordinaryVacant (p : Phases w) (inj : BodyLimits.SpanInjective st) (uniq : Pass.Unique st)
+    (mem : v ∈ w.visits) (hit : blockAt v = some q)
+    (plain : (localMode v.job q.key).owner = none) :
+    ∀ site, st.monoRes.get? (q.key,site) = none := by
+  exact (ordinaryTables p inj uniq mem hit plain).owner
+
+/-- An ordinary entry cannot be an instance or a law copy. This
+direction uses only the mode set by Job.mark, even if the earlier
+parameter and receiver checks traversed other declarations. -/
+private theorem ordinaryEntry (hit : blockAt v = some q)
+    (off : (q.start.inMono || q.start.synthetic) = false) :
+    (localMode v.job q.key).owner = none := by
+  unfold blockAt at hit
+  cases found : lookup v with
+  | error => rw [found] at hit; contradiction
+  | ok row =>
+    obtain ⟨key,sg,a⟩ := row
+    rw [found] at hit
+    cases sg with
+    | none => contradiction
+    | some sg =>
+      change (enter v.job key sg a).toOption = some q at hit
+      cases result : enter v.job key sg a with
+      | error => rw [result] at hit; contradiction
+      | ok b =>
+        rw [result] at hit
+        cases hit
+        unfold enter at result
+        obtain ⟨⟨_,_⟩,_,rest⟩ := bindResult result
+        obtain ⟨⟨_,_⟩,_,last⟩ := bindResult rest
+        cases last
+        cases kind : v.job <;> rw [kind] at off <;> simp [Job.mark] at off
+        simp [localMode,Mode.owner,off.2]
+
+theorem tablesAt {i} {rs : BodyLimits.RequestRoots st} (selected : BodyLimits.roots st = .ok rs)
+    (pos : At w i q) (off : (q.start.inMono || q.start.synthetic) = false) :
+    Vacant (some (q.key,none)) st := by
+  obtain ⟨_,mem,hit⟩ := Option.bind_eq_some_iff.mp pos.position
+  obtain ⟨ph⟩ := phases w
+  exact ordinaryTables ph (BodyLimits.roots_spanInjective selected)
+    (Pass.unique (BodyLimits.roots_distinctDeclarations selected))
+    (List.mem_of_getElem? mem) hit (ordinaryEntry hit off)
 
 variable {a : Target} {r : Address}
 
