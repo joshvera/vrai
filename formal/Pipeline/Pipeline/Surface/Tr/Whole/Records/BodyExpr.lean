@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprVisitContext
-import Pipeline.Surface.Tr.Whole.Records.BodySlotCommitted
+import Pipeline.Surface.Tr.Whole.Records.BodyExprActionSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyExprVisitTables
 import Pipeline.Surface.Tr.Whole.Records.BodyExprPattern
 import Pipeline.Surface.Tr.Whole.Records.BodyExprScan

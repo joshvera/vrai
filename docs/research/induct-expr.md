@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 61
+# F0019 expression induction, #440 checkpoint 62
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,14 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 62 connects an ordinary `require` guard to the committed
+action visit. `committedGuard` follows the selected statement path,
+isolates the guard span from earlier and later statements, and saves
+the post-check type at that occurrence. The shared slot proof carries
+it through scope exit and subsequent visits. This covers a Boolean
+guard checked after a statement prefix without changing the shared
+statement slot judgment.
 
 Checkpoint 61 extends the slot proof to let statements after a checked
 prefix. `valueLetHistory` derives the annotation run and the value check
