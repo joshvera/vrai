@@ -101,29 +101,50 @@ theorem definitionDest {outer : Option (Nat × Nat × Nat)} (same : q.toCx = sca
 /-- Ordinary scalar definitions which need no recursive value. The
 integer case excludes a fixed-width read at the assignment site. -/
 inductive DirectDefinition (c : Cx) : SExpr → Ty → Prop where
-  | boolean {s flag} (plain : c.wantAtRec c.unit s = none) :
+  | boolean {s flag} :
       DirectDefinition c (.mk (.bool flag) s) .bool
   | integer {s i}
       (ordinary : BodyExpr.NumericRead c s .int) :
       DirectDefinition c (.mk (.int i) s) .int
-  | negative {s i pos} (plain : c.wantAtRec c.unit s = none)
+  | negative {s i pos}
       (ordinary : BodyExpr.NumericRead c s .int) :
       DirectDefinition c (.mk (.unary .neg (.mk (.int i) pos)) s) .int
-  | suffixed {s raw sign width} (plain : c.wantAtRec c.unit s = none)
+  | suffixed {s raw sign width}
       (digits : BodyExpr.NumericRead c s (.bv sign width)) :
       DirectDefinition c (.mk (.bitVec raw) s) (.bv sign width)
+
+/-- The ordinary Boolean case needs only its syntax. Recover the
+source layout from the actual assignment before using the conversion. -/
+theorem DirectDefinition.source (direct : DirectDefinition c e σ)
+    {w z v} (run : (Check.exprAt d e w).run b = .ok (v,z))
+    (read : c.tyAtRec c.unit e.sp = some src) (ok : Check.compatible src v.ty = true) :
+    BodyExpr.NumericRead c e.sp σ := by
+  cases direct with
+  | integer numeric | negative numeric | suffixed numeric => exact numeric
+  | boolean =>
+    obtain ⟨i,raw,mid,_,trace⟩ := BodyExpr.traceExpr run
+    have checked := trace.body
+    have layout : lay c.st layDepth src = lay c.st layDepth raw.ty :=
+      (BodyExpr.compatibleLayout ok).trans trace.intrinsicLayout.symm
+    cases i with
+    | zero => rw [Check.exprBodyAt] at checked; contradiction
+    | succ i =>
+      rw [Check.exprBodyAt.eq_def] at checked
+      simp only [Expr.k] at checked
+      cases checked
+      exact Option.bind_eq_some_iff.mpr ⟨_,read,layout⟩
 
 theorem DirectDefinition.term (direct : DirectDefinition c e σ)
     {outer : Option (Nat × Nat × Nat)} (same : q.toCx = scanCx { c with met := outer })
     (read : c.tyAtRec c.unit e.sp = some src) (pass : expected depth q (n+1) e = .ok ())
-    (target : BodyExpr.NumericRead c e.sp σ → ∀ dst, c.wantAtRec c.unit e.sp = some dst → lay c.st layDepth dst = some σ) :
+    (target : ∀ dst, c.wantAtRec c.unit e.sp = some dst → lay c.st layDepth dst = some σ) :
     ∃ a, trAt (n+1) .empty Γ c σ e = .ok a := by
   have regular : BodyLimits.Failure.immediate q e = false := by
     rw [same]
     cases direct with
     | boolean | suffixed =>
       simp only [BodyLimits.Failure.immediate,Expr.k]; split <;> first | rfl | contradiction
-    | @integer s i ordinary | @negative s i _ _ ordinary =>
+    | @integer s i ordinary | @negative s i _ ordinary =>
       simp only [BodyLimits.Failure.immediate,Expr.k,Expr.sp]
       split <;> first | rfl | contradiction | skip
       · rename_i hit _
@@ -140,32 +161,27 @@ theorem DirectDefinition.term (direct : DirectDefinition c e σ)
     change BodyLimits.Failure.charge c e.sp < n at room
     apply (BodyExpr.readyOfValue ?_ ?_).2
     · cases direct <;> simp [Expr.k]
-    · refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read ?_ ?_
-      · cases direct with
-        | boolean plain | negative plain _ | suffixed plain _ => intro dst hit; exact nomatch plain.symm.trans hit
-        | integer numeric => exact target numeric
+    · refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
       intro j m enough _ skip
       change n - BodyLimits.Failure.charge c e.sp ≤ j at enough
       obtain ⟨i,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : j ≠ 0)
       change c.wantAtRec c.unit e.sp = none ∨ m = some (c.unit,e.sp.lo,e.sp.hi) at skip
-      change ∃ a, tr (i+1) .empty Γ { c with met := m } e = .ok ⟨σ,a⟩
+      let inner := { c with met := m }
+      have bypass : inner.wantAtRec inner.unit e.sp = none ∨
+          (∃ dst, inner.wantAtRec inner.unit e.sp = some dst ∧
+            (inner.met != some (inner.unit,e.sp.lo,e.sp.hi)) = false) := by
+        rcases skip with plain | rfl
+        · exact .inl plain
+        cases h : inner.wantAtRec inner.unit e.sp with
+        | none => exact .inl rfl
+        | some dst => exact .inr ⟨dst,rfl,by simp [inner]⟩
+      change ∃ a, tr (i+1) .empty Γ inner e = .ok ⟨σ,a⟩
       cases direct with
-      | boolean plain =>
-        have off : ({ c with met := m } : Cx).wantAtRec c.unit _ = none := plain
-        simp [tr,off,pure,Except.pure]
-      | @negative s mag pos plain ordinary =>
-        let inner := { c with met := m }
-        have off : inner.wantAtRec inner.unit s = none := plain
-        have digits : bvAt inner s = none := by
-          change bvAt c s = none
-          unfold BodyExpr.NumericRead at ordinary
-          rw [bvAt,ordinary]
-        change ∃ a, tr (i+1) .empty Γ inner (.mk (.unary .neg (.mk (.int mag) pos)) s) = .ok ⟨.int,a⟩
-        simp only [tr,off,digits,pure,Except.pure]
-        exact ⟨_,rfl⟩
-      | @suffixed s raw sign width plain numeric =>
-        let inner := { c with met := m }
-        have off : inner.wantAtRec inner.unit s = none := plain
+      | boolean =>
+        simp only [Expr.sp] at bypass
+        rcases bypass with eq | ⟨_,eq,off⟩ <;>
+          simp only [tr, *, Bool.false_eq_true,↓reduceIte] <;> exact ⟨_,rfl⟩
+      | @suffixed s raw sign width numeric =>
         have digits : bvAt inner s = some (sign,width) := by
           change bvAt c s = _
           unfold BodyExpr.NumericRead at numeric
@@ -173,22 +189,17 @@ theorem DirectDefinition.term (direct : DirectDefinition c e σ)
         have leaf : RhsLeaf (.mk (.bitVec raw) s) := .inr ⟨_,rfl⟩
         have valid := (leaf.visited (depth := depth) same pass).2.2
         obtain ⟨_,parsed⟩ := BodyExpr.parsedMagnitude (c := inner) digits valid
-        change ∃ a, tr (i+1) .empty Γ inner (.mk (.bitVec raw) s) = .ok ⟨.bv sign width,a⟩
-        simp only [tr,off,digits,parsed,pure,Except.pure,Bind.bind,Except.bind]
-        exact ⟨_,rfl⟩
-      | @integer s v ordinary =>
-        let inner := { c with met := m }
+        simp only [Expr.sp] at bypass
+        rcases bypass with eq | ⟨_,eq,off⟩ <;>
+          simp only [tr, *, Bool.false_eq_true,↓reduceIte] <;> exact ⟨_,rfl⟩
+      | @integer s _ ordinary | @negative s _ _ ordinary =>
         have digits : bvAt inner s = none := by
           unfold BodyExpr.NumericRead at ordinary
           change bvAt c s = none
           rw [bvAt,ordinary]
-        change ∃ a, tr (i+1) .empty Γ inner (.mk (.int v) s) = .ok ⟨.int,a⟩
-        cases want : inner.wantAtRec inner.unit s with
-        | none => simp [tr,want,digits,pure,Except.pure]
-        | some dst =>
-          have marked : inner.met = some (inner.unit,s.lo,s.hi) :=
-            skip.resolve_left fun h => nomatch want.symm.trans h
-          simp [tr,want,marked,digits,pure,Except.pure]
+        simp only [Expr.sp] at bypass
+        rcases bypass with eq | ⟨_,eq,off⟩ <;>
+          simp only [tr, *, Bool.false_eq_true,↓reduceIte] <;> exact ⟨_,rfl⟩
 
 /-- The expected-type visit can consume the last unit of fuel on
 a fixed-width literal. Both the positive operand and signed result
@@ -312,7 +323,7 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
       unfold home
       simp only [same]
       rfl
-    obtain ⟨src,read,_⟩ := assignment.finalTyped selected assigned caller
+    obtain ⟨src,read,ok⟩ := assignment.finalTyped selected assigned caller
       (c := own) state owner rfl
     refine definitionDest eq scan read layout ?_
     intro k length pass
@@ -323,7 +334,7 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
     by_cases bits : ImmediateDefinition (home q key item) value σ
     · exact bits.term pass
     by_cases direct : DirectDefinition own value σ
-    · exact direct.term eq read pass target
+    · exact direct.term eq read pass (target (direct.source (d := checkDepth) assignment.run read ok))
     have record : BodyLayout.ValueRecording (home q key item) value := by
       apply assignment.recording selected assigned caller
       · rw [eq]; exact state

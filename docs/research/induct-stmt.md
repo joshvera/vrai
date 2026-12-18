@@ -1502,9 +1502,10 @@ discharges the constant path under the exact inherited or installed
 marker. For both direct let paths and match subjects, `definitionChild`
 uses the committed block to recover the scheduled assignment and its
 surviving source type. `definitionDest` handles scalar and nested Nat
-checks. `DirectDefinition.term` covers unconverted Booleans and integer
-literals whose source and any conversion destination have integer
-layout. The gate reads 300 from unit one with a signed byte recorded
+checks. `DirectDefinition.source` recovers the Boolean layout from the
+assignment check. `DirectDefinition.term` handles ordinary scalar reads
+with or without a conversion marker.
+The gate reads 300 from unit one with a signed byte recorded
 at the same span in unit zero. The checked Int and Nat fixtures need
 six fuel each. A synthetic Nat conversion slot raises both minima to
 seven. The checker normally narrows a nonnegative Nat literal in place.
@@ -1512,11 +1513,12 @@ seven. The checker normally narrows a nonnegative Nat literal in place.
 for a signed or unsigned bit-vector literal at the recorded layout.
 The signed byte fixtures for 127 and −128 need five fuel each.
 An ordinary negative integer and a suffixed `255u8` still visit the
-value expression. Both controls need six fuel.
+value expression. Both controls need six fuel. The `-0` control needs
+six fuel bare and seven with a synthetic Nat conversion at the sign.
 
 `definitionChild` follows a nested path by induction on the scanner
 depth. Each `ConstantLink` uses the inner name resolution and outer
-source layout. For these paths and ordinary integers, `definitionTarget`
+source layout. For these paths and ordinary scalar literals, `definitionTarget`
 derives any recorded destination layout from the checked conversion.
 The assignment has no keyed type at that site, ruling out a keyed
 source paired with an ordinary destination. The caller key stays

@@ -2038,7 +2038,9 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
       | throw <| IO.userError "scanner missed the nested constant cycle site"
   let magnitude : SExpr := .mk (.int 128) ⟨1871,1874⟩
   let minimum : SExpr := .mk (.unary .neg magnitude) ⟨1870,1874⟩
+  let negZero : SExpr := .mk (.unary .neg (.mk (.int 0) ⟨1871,1872⟩)) ⟨1870,1872⟩
   let samples : List (SExpr × Check.Ty × TypedTLA.Val × Nat) := [
+    (negZero,.int,.int 0,6),
     (.mk (.int 127) ⟨1871,1874⟩,.bv true 8,.bv .signed .w8 (BitVec.ofNat 8 127),5),
     (minimum,.bv true 8,.bv .signed .w8 (BitVec.ofNat 8 128),5),
     (minimum,.int,.int (-128),6),
@@ -2052,6 +2054,10 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
       | throw <| IO.userError "numeric constant assignment failed to check"
     let back := { stamped with inMono := warm.inMono, within := warm.within }
     checkTyped (matched nameN) none answer fuel (start := back)
+    if value.sp == negZero.sp then
+      -- Force a conversion at the signed expression, outside its operand.
+      let marked := { back with wantAt := back.wantAt.insert (0,value.sp.lo,value.sp.hi) .nat }
+      checkTyped (matched nameN) none (.int 0) 7 (start := marked)
   let .ok (_,post) := (Check.exprAt 32 (matched keyExpr) none).run warm
     | throw <| IO.userError "constant scrutinee failed to check"
   let cx := Cx.forCall post 0 "test" "test"
@@ -5109,6 +5115,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.pathScan,
   ``BodyStmt.Paths.ConstantLink.term,
   ``BodyStmt.Paths.definitionTarget,
+  ``BodyStmt.Paths.DirectDefinition.source,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
