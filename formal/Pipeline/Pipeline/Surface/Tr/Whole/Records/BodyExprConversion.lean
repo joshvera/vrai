@@ -3258,14 +3258,14 @@ inductive ValueSite (st declared : St) (start : BodyLimits.ScanCx) (first : Stri
       ValueSite st declared start first initial budget q Γ
         {q.toCx with met := mark, tempDepth := c.tempDepth, locals := [], self := none}
         d b x none y a σ m
-  | paired {q Γ c d b parent w v z τ k j l r i a x hint y u σ m mark}
+  | paired {q Γ c d b parent w v z τ k j l r i a x hint y u σ m mark Δ depth}
       (site : ValueSite st declared start first initial budget q Γ c d b parent w v z τ k)
       (input : ValueInput q Γ c d b parent w v z τ)
       (seen : BodyLimits.Failure.visit j q k (.value parent) = .ok ())
       (edge : PairEdge d b parent w v z l r i a x hint y u)
       (less : m < k) :
-      ValueSite st declared start first initial budget q Γ
-        {q.toCx with met := mark, tempDepth := c.tempDepth, locals := [], self := none}
+      ValueSite st declared start first initial budget q Δ
+        {q.toCx with met := mark, tempDepth := depth, locals := [], self := none}
         i a x hint y u σ m
 end
 
@@ -3490,24 +3490,38 @@ theorem Smaller.alias {g model} {h : History g model st} {phase : Phases h} {i j
         exact rawLayout
       exact ih m less (.destination other route state owner found assigned actual layout pass)
 
+/-- Assignment operands have no visible source names. A generated
+binder in the translation environment cannot hide a checker binding,
+even at the intermediate state of the second operand. -/
+theorem ValueSite.childScope {Δ : TyEnv} {depth mark} {a : St}
+    (site : ValueSite st declared start first initial budget q Γ c d b x w v z τ k)
+    (input : ValueInput q Γ c d b x w v z τ)
+    (body : a.body = b.body) :
+    BodyEntry.Scope a Δ
+      {q.toCx with met := mark, tempDepth := depth, locals := [], self := none} := by
+  have scope := input.scope
+  rw [site.context input] at scope
+  constructor
+  · rw [body]
+    intro has
+    obtain ⟨_,_,bad,_⟩ := scope.receiver has
+    contradiction
+  · rw [body]
+    intro name ty info lookup
+    obtain ⟨_,_,bad,_⟩ := scope.visible name ty info lookup
+    rcases bad with localName | ⟨_,_,receiver⟩ <;> contradiction
+
 /-- Both operands return to the same fuel induction. Use their own
 checker hints, intermediate states and scanner allowances. -/
-theorem Smaller.children {l r}
+theorem Smaller.children {l r Δ childDepth}
     (ih : Smaller st declared start first initial budget Φ k)
     (site : ValueSite st declared start first initial budget q Γ c d b x w v z τ k)
     (input : ValueInput q Γ c d b x w v z τ)
     (seen : BodyLimits.Failure.visit j q k (.value x) = .ok ()) :
-    PairChildren q Φ Γ d b x w v z l r k c.tempDepth := by
+    PairChildren q Φ Δ d b x w v z l r k childDepth := by
   intro i a e hint y u σ depth m mark edge less run good region pairs layout passed
-  refine ih m less (.value (.paired site input seen edge less)
-    ⟨run,good,region,pairs,?_,rfl,layout⟩ passed)
-  have scope := input.scope
-  rw [site.context input] at scope
-  constructor
-  · rw [edge.interval.1]
-    exact scope.receiver
-  · rw [edge.interval.1]
-    exact scope.visible
+  exact ih m less (.value (.paired site input seen edge less)
+    ⟨run,good,region,pairs,site.childScope input edge.interval.1,rfl,layout⟩ passed)
 
 theorem Smaller.pair {l r}
     (ih : Smaller st declared start first initial budget Φ k)
