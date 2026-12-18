@@ -62,6 +62,49 @@ inductive HeaderWalk : St → St → Prop where
       (pre : Progress true (putItem s k j) z)
       (stage : Stage s (putCall z k row) [j]) : HeaderWalk s (putCall z k row)
 
+/-- Retain the actual item and owner of each type check. Two
+different source signatures can have the same checked parameter types. -/
+inductive HeaderInput (j : Slot) : St → St → Check.Callable → Prop where
+  | formula {s : St} {fair} : HeaderInput j s s (.formula j.2.2.2 fair s.cur)
+  | typed {s x y z : St} {owner init ps rt row}
+      (own : (j.2.1.mapM Check.namedType).run s = .ok (owner,x))
+      (start : init = [] ∨ ∃ ty, owner = some ty ∧ init = [ty])
+      (params : (paramTypes (fun p => Check.withSelfTy owner (Check.ty p)) j.2.2.2.params init).run x =
+        .ok (ps,y))
+      (result : (Check.withSelfTy owner (Check.ty j.2.2.2.ret)).run y = .ok (rt,z))
+      (shape : row = .fn ps rt ∨ row = .action ps rt) : HeaderInput j s z row
+  | fields {s z t : St} {row ty fs}
+      (prior : HeaderInput j s z row)
+      (query : (Check.structFields ty).run z = .ok (fs,t)) : HeaderInput j s t row
+
+theorem HeaderInput.types {j row} (h : HeaderInput j s t row) : HeaderTypes s t row := by
+  induction h with
+  | formula => exact .formula
+  | typed own start params result shape => exact .typed (f := j.2.2.2) own start params result shape
+  | fields _ query ih => exact .fields ih query
+
+inductive Registration : St → St → Slot → Prop where
+  | install {s z : St} {j : Slot} {k row}
+      (unit : s.cur = j.1) (v : Valid s j) (eq : key s j.1 j.2 = k)
+      (fresh : s.callables.get? k = none)
+      (types : HeaderInput j (putItem s k j) z row)
+      (pre : Progress true (putItem s k j) z)
+      (stage : Stage s (putCall z k row) [j]) : Registration s (putCall z k row) j
+
+inductive Registrations (allow : Slot → Prop) : St → St → Prop where
+  | metadata {s t : St} (same : HeaderMeta s t) : Registrations allow s t
+  | append {s t z : St} (a : Registrations allow s t) (b : Registrations allow t z) :
+      Registrations allow s z
+  | one {s t j} (ok : allow j) (reg : Registration s t j) : Registrations allow s t
+
+theorem Registrations.walk {allow} (h : Registrations allow s t) : HeaderWalk s t := by
+  induction h with
+  | metadata same => exact .metadata same
+  | append _ _ l r => exact .append l r
+  | one _ reg =>
+    cases reg with
+    | install _ v eq fresh types pre stage => exact .install v eq fresh types.types pre stage
+
 private theorem fold {as : List α} {f : α → PUnit → M (ForInStep PUnit)}
     (out : St → α → List Slot) (domain : St → α → Prop)
     (same : ∀ {s t}, Env s t → ∀ i, out t i = out s i)
@@ -69,8 +112,8 @@ private theorem fold {as : List α} {f : α → PUnit → M (ForInStep PUnit)}
     (all : ∀ i ∈ as, domain s i)
     (run : (forIn as PUnit.unit f).run s = .ok (PUnit.unit,t))
     (step : ∀ i s t r, domain s i → (f i PUnit.unit).run s = .ok (r,t) →
-      r = .yield PUnit.unit ∧ Stage s t (out s i) ∧ HeaderWalk s t) :
-    Stage s t (as.flatMap (out s)) ∧ HeaderWalk s t := by
+      r = .yield PUnit.unit ∧ Stage s t (out s i) ∧ Registrations (fun _ => True) s t) :
+    Stage s t (as.flatMap (out s)) ∧ Registrations (fun _ => True) s t := by
   induction as generalizing s with
   | nil => rw [List.forIn_nil] at run; cases run; exact ⟨(Progress.refl _).stage,.metadata rfl⟩
   | cons i is ih =>
@@ -119,12 +162,12 @@ private def installHeader (u : Nat) (owner : Option Ident) (f : FnItem) (k : Str
     modify fun s => { s with callables := s.callables.insert k (.action params ret) }
   return .yield ()
 
-private theorem installed {u o i f k formula r}
+private theorem installed {u o i f k formula r} (unit : s.cur = u)
     (v : Valid s (u,o,i,f)) (eq : key s u (o,i,f) = k)
     (fresh : s.callables.get? k = none)
     (classify : formulaClass f = formula)
     (run : (installHeader u o f k formula).run s = .ok (r,t)) :
-    r = .yield PUnit.unit ∧ Stage s t [(u,o,i,f)] ∧ HeaderWalk s t := by
+    r = .yield PUnit.unit ∧ Stage s t [(u,o,i,f)] ∧ Registrations (fun _ => True) s t := by
   unfold installHeader at run
   obtain ⟨⟨⟩,z,put,ok⟩ := bindRun run
   clear run
@@ -139,7 +182,7 @@ private theorem installed {u o i f k formula r}
       have pre := Progress.refl (b := true) (putItem s k (u,o,i,f))
       have stage := Stage.register (c := .formula f fair s.cur) v eq fresh pre
         (by intro a h; contradiction)
-      exact ⟨rfl,stage,.install v eq fresh .formula pre stage⟩
+      exact ⟨rfl,stage,.one trivial (.install unit v eq fresh .formula pre stage)⟩
   | none =>
     obtain ⟨owner,x,own,rest⟩ := bindRun ok
     have ownerEffect : Progress true (putItem s k (u,o,i,f)) x := by
@@ -163,17 +206,17 @@ private theorem installed {u o i f k formula r}
       obtain ⟨rt,w,rtRun,write⟩ := bindRun ret
       have pre := (ownerEffect.trans hp.1).trans ((types _ _).progress rtRun)
       have checked {row : Check.Callable} (shape : row = .fn ps rt ∨ row = .action ps rt) :
-          HeaderTypes (putItem s k (u,o,i,f)) w row := by
+          HeaderInput (u,o,i,f) (putItem s k (u,o,i,f)) w row := by
         first
-        | exact .typed (f := f) own (.inl rfl) par rtRun shape
-        | exact .typed (f := f) own (.inr ⟨_,rfl,rfl⟩) par rtRun shape
+        | exact .typed own (.inl rfl) par rtRun shape
+        | exact .typed own (.inr ⟨_,rfl,rfl⟩) par rtRun shape
       clear rest ret
       cases kind : f.kind <;> simp only [kind] at write
       case fn =>
         cases write
         have stage := Stage.register (c := .fn ps rt) v eq fresh pre
           (by intro a sig; cases sig; exact ⟨kind,hp.2,classify⟩)
-        exact ⟨rfl,stage,.install v eq fresh (checked (.inl rfl)) pre stage⟩
+        exact ⟨rfl,stage,.one trivial (.install unit v eq fresh (checked (.inl rfl)) pre stage)⟩
       case action =>
         rw [StateT.run_bind,StateT.run_get,pure_bind] at write
         obtain ⟨fields,last,query,check⟩ := bindRun write
@@ -183,11 +226,11 @@ private theorem installed {u o i f k formula r}
         have post := pre.trans ((Safe.structFields _).progress query)
         have stage := Stage.register (c := .action ps rt) v eq fresh post
           (by intro a sig; cases sig; exact ⟨kind,hp.2,classify⟩)
-        exact ⟨rfl,stage,.install v eq fresh (.fields (checked (.inr rfl)) query) post stage⟩
+        exact ⟨rfl,stage,.one trivial (.install unit v eq fresh (.fields (checked (.inr rfl)) query) post stage)⟩
 
 set_option maxHeartbeats 1500000 in
-theorem declareWalk (run : Check.declareCallables.run s = .ok ((),t)) :
-    Stage s t (slots s (List.range s.units.size)) ∧ HeaderWalk s t := by
+theorem registrations (run : Check.declareCallables.run s = .ok ((),t)) :
+    Stage s t (slots s (List.range s.units.size)) ∧ Registrations (fun _ => True) s t := by
   unfold Check.declareCallables at run
   rw [StateT.run_bind,StateT.run_get,pure_bind] at run
   obtain ⟨⟨⟩,z,loop,last⟩ := bindRun run
@@ -202,7 +245,7 @@ theorem declareWalk (run : Check.declareCallables.run s = .ok ((),t)) :
   cases done
   obtain ⟨z,body,rfl⟩ := inUnitEffect inside
   suffices staged : Stage {a with cur := u} z ((items a u).map (u,·)) ∧
-      HeaderWalk {a with cur := u} z from
+      Registrations (fun _ => True) {a with cur := u} z from
     ⟨rfl,Stage.localUnit staged.1,.append (.metadata (t := {a with cur := u}) rfl) (staged.2.append (.metadata rfl))⟩
   obtain ⟨file,x,unit,afterUnit⟩ := bindRun body
   obtain ⟨returns,y,prep,checking⟩ := bindRun afterUnit
@@ -304,7 +347,7 @@ theorem declareWalk (run : Check.declareCallables.run s = .ok ((),t)) :
   rw [StateT.run_bind,itemsRun,okBind] at checking
   obtain ⟨⟨⟩,d,steps,last⟩ := bindRun checking
   cases last
-  refine (fun (rest : Stage y z ((items a u).map (u,·)) ∧ HeaderWalk y z) => ⟨Stage.before start rest.1,
+  refine (fun (rest : Stage y z ((items a u).map (u,·)) ∧ Registrations (fun _ => True) y z) => ⟨Stage.before start rest.1,
     .append (.metadata (metaUnit.trans metaStep)) rest.2⟩) ?_
   have eu : Env a y := ⟨start.input,(start.names rfl).1,(start.names rfl).2⟩
   have cur : y.cur = u := start.cur
@@ -344,7 +387,7 @@ theorem declareWalk (run : Check.declareCallables.run s = .ok ((),t)) :
   split at record
   · split at record
     · split at record
-      · exact installed (formula := form) v eq fresh rfl record
+      · exact installed (formula := form) hc v eq fresh rfl record
       · obtain ⟨⟨⟩,z,plain,body⟩ := bindRun record
         have eff : Progress true a z := by
           refine Safe.progress ?_ plain
@@ -352,10 +395,15 @@ theorem declareWalk (run : Check.declareCallables.run s = .ok ((),t)) :
         have same : z.callables = a.callables := by cases plain; rfl
         have vz := eff.toEffect.env.valid.mpr v
         have ez := (eff.toEffect.env.keyEq _ _).trans eq
-        have done := installed (formula := form) vz ez (by rw [same]; exact fresh) rfl body
+        have done := installed (formula := form) (eff.cur.trans hc) vz ez (by rw [same]; exact fresh) rfl body
         exact ⟨done.1,Stage.before eff done.2.1,.append (.metadata (by cases plain; rfl)) done.2.2⟩
-    · exact installed (formula := form) v eq fresh rfl record
-  · exact installed (formula := form) v eq fresh rfl record
+    · exact installed (formula := form) hc v eq fresh rfl record
+  · exact installed (formula := form) hc v eq fresh rfl record
+
+theorem declareWalk (run : Check.declareCallables.run s = .ok ((),t)) :
+    Stage s t (slots s (List.range s.units.size)) ∧ HeaderWalk s t :=
+  let h := registrations run
+  ⟨h.1,h.2.walk⟩
 
 theorem declare (run : Check.declareCallables.run s = .ok ((),t)) :
     Stage s t (slots s (List.range s.units.size)) := (declareWalk run).1
