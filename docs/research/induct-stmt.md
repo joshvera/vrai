@@ -687,6 +687,12 @@ gate checks both siblings of `A{y: _, x} | B{y: x, x: _} => x`.
 This discharges `NamedWrites`. The remaining flat premises are
 `ConstructorNames` for nominal rows and recursive translation of the body.
 
+[`Tags.direct` and `Tags.specialized`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTagNames.lean)
+prove that the two constructor loops return lists with distinct names.
+The gate checks both a direct declaration and a generic instantiation,
+including the duplicate-name diagnostic. Connecting these loop results
+to every variant in the final type table remains open.
+
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.

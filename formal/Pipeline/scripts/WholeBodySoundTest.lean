@@ -1382,6 +1382,31 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     let .ok () := sites matched | throw <| IO.userError "named sibling sites overlap"
     checkTyped matched none (.bool (index == 1)) (start := labelled)
   IO.println "Checked named sibling exports with shorthand, renaming and reordered wildcards"
+  for duplicate in [false,true] do
+    let second := if duplicate then "A" else "B"
+    let decls : List _root_.Surface.CtorDecl :=
+      [⟨⟨"A",2130,2131⟩,.none,⟨2130,2131⟩⟩,⟨⟨second,2134,2135⟩,.none,⟨2134,2135⟩⟩]
+    let item : _root_.Surface.TypeItem := ⟨⟨"Tags",2123,2127⟩,[],.variant decls,⟨2118,2136⟩⟩
+    let source := { seed with
+      units := #[{ (default : Check.SrcUnit) with file := ⟨[.type item]⟩ }] }
+    let .ok (_,declared) := Check.declareTypes.run source
+      | throw <| IO.userError "failed to reserve the direct tag row"
+    let genericItem := { item with typeParams := [⟨"T",2128,2129⟩] }
+    let generic := { seed with genericTypes := seed.genericTypes.insert "Tags" (genericItem,0) }
+    let direct := (Check.defineTypes.run declared).map Prod.snd
+    let instanceRow := ((Check.instTysAt 32 "Tags" [.int] ⟨2140,2149⟩).run generic).map Prod.snd
+    for result in [direct,instanceRow] do
+      match duplicate,result with
+      | false,.ok post =>
+        let some (Check.TypeDef.mk _ (.variant cs)) := (post : Check.St).types[0]?
+          | throw <| IO.userError "missing tag row"
+        unless cs.map Check.Ctor.name == ["A","B"] do
+          throw <| IO.userError "distinct constructor names changed order"
+      | true,.error diag =>
+        unless diag.msg == "Tags has two constructors A" do
+          throw <| IO.userError s!"unexpected duplicate diagnostic {diag.msg}"
+      | _,_ => throw <| IO.userError "constructor check disagreed with declaration names"
+  IO.println "Checked distinct and duplicate tags in direct and instantiated variants"
   let swap := _root_.Surface.Pattern.mk (.named ctorPath
     [(⟨"p",1803,1804⟩,none),(⟨"flag",1806,1810⟩,none)] false) ⟨1800,1811⟩
   let rows := [_root_.Surface.Arm.mk swap (read "p" ⟨1816,1817⟩) ⟨1800,1817⟩]
@@ -1616,6 +1641,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.MatchRhs.positionalAt,
   ``BodyStmt.MatchRhs.payloadExports, ``BodyStmt.MatchRhs.selectedFields, ``BodyStmt.MatchRhs.positionalChecked,
   ``BodyStmt.MatchRhs.fieldStep, ``BodyStmt.MatchRhs.namedWrites, ``BodyStmt.MatchRhs.namedChecked,
+  ``BodyStmt.MatchRhs.Tags.direct, ``BodyStmt.MatchRhs.Tags.specialized, ``BodyStmt.MatchRhs.Tags.Builds.inDeclaration,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
