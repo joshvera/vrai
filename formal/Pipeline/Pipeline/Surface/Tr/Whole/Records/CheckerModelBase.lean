@@ -23,7 +23,7 @@ theorem Safe.pushType a : Safe (Check.pushType a) := by
   cases h
   apply pre.trans
   refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,.same rfl rfl,id,
-    (fun _ => ⟨rfl,rfl,rfl,rfl,?_,?_,fun _ _ => rfl,fun _ _ h => h⟩),.same rfl rfl,.same rfl rfl rfl⟩
+    (fun _ => ⟨rfl,rfl,rfl,rfl,?_,?_,fun _ _ => rfl,fun _ _ h => h⟩),.same rfl rfl,.same rfl rfl rfl,rfl⟩
   · simp
   · intro i h
     exact (Array.getElem?_push_lt h).trans (Array.getElem?_eq_getElem h).symm
@@ -62,10 +62,6 @@ theorem Safe.setKind a b : ∀ r, From false r (Check.setKind a b) := by
 
 theorem Safe.defineTypes : ∀ r, From false r (Check.defineTypes) := by
   unfold Check.defineTypes
-  checker_effect
-
-theorem Safe.declareConsts a : Safe (Check.declareConsts a) := by
-  unfold Check.declareConsts
   checker_effect
 
 theorem Safe.defineConsts : Safe (Check.defineConsts) := by

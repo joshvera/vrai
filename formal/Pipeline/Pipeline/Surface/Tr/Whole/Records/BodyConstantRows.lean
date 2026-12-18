@@ -62,7 +62,9 @@ def Assigned (s : St) := ∀ k d, s.consts.get? k = some d → d.value.isSome = 
 set_option maxHeartbeats 1800000 in
 /-- The assignment and dependency loops never change the table. The
 final loop inserts only indices drawn from the collected definitions. -/
-theorem declared (prior : Assigned s) (h : (Check.declareConsts false).run s = .ok ((),t)) : Assigned t := by
+theorem install (h : (Check.declareConsts false).run s = .ok ((),t)) :
+    t = {s with consts := t.consts, constOrder := t.constOrder} ∧
+      (Assigned s → Assigned t) := by
   unfold Check.declareConsts at h
   rw [StateT.run_bind,StateT.run_get,pure_bind] at h
   obtain ⟨given,a,inputs,h⟩ := bindRun h
@@ -77,9 +79,9 @@ theorem declared (prior : Assigned s) (h : (Check.declareConsts false).run s = .
     repeat' first | split at one | contradiction | solve | cases one; rfl
   subst a
   -- Each unit contributes only initialized rows. Failed imports abort.
-  have collected : Filled defs ∧ b.consts = s.consts := by
-    refine loop rows (fun ds t => Filled ds ∧ t.consts = s.consts) ⟨by simp [Filled],rfl⟩ ?_
-    intro _ _ xs q old y u run
+  have collected : Filled defs ∧ b = s := by
+    refine loop rows (fun ds t => Filled ds ∧ t = s) ⟨by simp [Filled],rfl⟩ ?_
+    intro uidx _ xs q old y u run
     obtain ⟨ds,f,localRun,last⟩ := bindRun run
     obtain ⟨z,items,rfl⟩ := Pass.inUnitEffect localRun
     cases last
@@ -87,8 +89,8 @@ theorem declared (prior : Assigned s) (h : (Check.declareConsts false).run s = .
     cases unit
     obtain ⟨pairs,endUnit,push,done⟩ := bindRun items
     cases done
-    have added : Filled pairs.1 ∧ z.consts = q.consts := by
-      refine loop push (fun p v => Filled p.1 ∧ v.consts = q.consts) ⟨by simp [Filled],rfl⟩ ?_
+    have added : z = {q with cur := uidx} ∧ Filled pairs.1 := by
+      refine loop push (fun p v => v = {q with cur := uidx} ∧ Filled p.1) ⟨rfl,by simp [Filled]⟩ ?_
       intro item _ pair a good val v one
       dsimp only at one
       split at one
@@ -110,16 +112,17 @@ theorem declared (prior : Assigned s) (h : (Check.declareConsts false).run s = .
             split at err <;> contradiction
       all_goals
         cases one
-        refine ⟨?_,good.2⟩
+        refine ⟨good.1,?_⟩
         intro p mem
         rcases Array.mem_push.mp mem with prev | rfl
-        · exact good.1 _ prev
+        · exact good.2 _ prev
         · rfl
-    refine ⟨?_,added.2.trans old.2⟩
+    obtain ⟨rfl,filled⟩ := added
+    refine ⟨?_,old.2⟩
     intro p mem
     rcases Array.mem_append.mp mem with left | right
     · exact old.1 _ left
-    · exact added.1 _ right
+    · exact filled _ right
 
   -- Every dependency is filtered from the range of declaration indices.
   have bound : b = c ∧ ∀ ys ∈ deps, ∀ j ∈ ys, j < defs.size := by
@@ -183,20 +186,27 @@ theorem declared (prior : Assigned s) (h : (Check.declareConsts false).run s = .
   obtain ⟨_,_,inserted,done⟩ := bindRun h
   cases done
   rw [← Array.forIn_toList] at inserted
-  refine loop inserted (fun _ state => Assigned state) ?_ ?_
-  · unfold Assigned
-    rw [collected.2]
-    exact prior
+  refine loop inserted (fun _ state =>
+    state = {s with consts := state.consts, constOrder := state.constOrder} ∧
+      (Assigned s → Assigned state)) ?_ ?_
+  · rw [collected.2]; exact ⟨rfl,id⟩
   intro i mem _ a prev y u save
   have lt := indices i (by simpa using mem)
   dsimp only at save
   rw [getElem!_pos defs i lt] at save
   cases save
-  intro k row hit
+  refine ⟨?_,?_⟩
+  · exact congrArg (fun r : St =>
+      {r with consts := a.consts.insert defs[i].1 defs[i].2,
+              constOrder := a.constOrder ++ [defs[i].1]}) prev.1
+  intro valid k row hit
   simp only [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert] at hit
   split at hit
   · cases hit; exact collected.1 _ (Array.getElem_mem lt)
-  · exact prev k row hit
+  · exact prev.2 valid k row hit
+
+theorem declared (prior : Assigned s) (h : (Check.declareConsts false).run s = .ok ((),t)) :
+    Assigned t := (install h).2 prior
 
 end ConstantRows
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

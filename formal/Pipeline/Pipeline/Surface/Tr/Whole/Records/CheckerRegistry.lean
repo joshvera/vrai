@@ -253,7 +253,7 @@ theorem registry {g model st} (w : History g model st)
   have setup := ph.setup
   unfold declarations at setup
   obtain ⟨_,a,types,h⟩ := bindRun setup
-  obtain ⟨_,b,consts,h⟩ := bindRun h
+  obtain ⟨⟨⟩,b,consts,h⟩ := bindRun h
   obtain ⟨_,c,givens,h⟩ := bindRun h
   obtain ⟨⟨⟩,d,defs,h⟩ := bindRun h
   obtain ⟨⟨⟩,e,calls,h⟩ := bindRun h
@@ -263,7 +263,7 @@ theorem registry {g model st} (w : History g model st)
     rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
     exact ⟨rfl,by intro k i hit; simp [BodyEntry.recordingStart] at hit⟩
   have init := declaredOwners owners types
-  have pre := ((Safe.declareConsts _).tables consts).trans (Safe.checkGivens.tables givens)
+  have pre := (installConstants consts).2.2.2.2.trans (Safe.checkGivens.tables givens)
   have names : Owners c := by
     refine ⟨pre.globals.trans init.empty,?_⟩
     intro k id hit
