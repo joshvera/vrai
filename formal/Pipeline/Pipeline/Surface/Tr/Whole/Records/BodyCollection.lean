@@ -197,11 +197,9 @@ theorem Issue.kinds (why : Issue c s n a k) : k = .missingRecord ∨ ∃ t, k = 
   | missingType => exact .inl rfl
   | _ => exact .inr ⟨_,rfl⟩
 
-theorem Issue.rejects (why : Issue c s (valueBudget c n s) a k) :
-    visit (d+1) c n (.value (.mk a.kind s)) ≠ .ok () := by
+theorem Issue.excludes (why : Issue c s n a k) : a.run d c s n ≠ .ok () := by
   intro ok
-  obtain ⟨clean,room⟩ := valueSite ok
-  rw [valueRun (s := s) (a := a) clean room,splitRunLiteral] at ok
+  rw [splitRunLiteral] at ok
   obtain ⟨_,head,body⟩ := splitRun ok
   cases why with
   | spent short =>
@@ -218,24 +216,36 @@ theorem Issue.rejects (why : Issue c s (valueBudget c n s) a k) :
     simp only [header,empty,emptyRun read,wrong,Bool.false_eq_true,↓reduceIte] at head
     contradiction
 
-theorem Entry.passes (edge : Entry c (valueBudget c n s) a child)
-    (ok : visit (d+1) c n (.value (.mk a.kind s)) = .ok ()) : child.run d = .ok () := by
+theorem Issue.rejects (why : Issue c s (valueBudget c n s) a k) :
+    visit (d+1) c n (.value (.mk a.kind s)) ≠ .ok () := by
+  intro ok
   obtain ⟨clean,room⟩ := valueSite ok
-  rw [valueRun (s := s) (a := a) clean room,splitRunLiteral] at ok
+  rw [valueRun (s := s) (a := a) clean room] at ok
+  exact why.excludes ok
+
+theorem Entry.checked (edge : Entry c n a child) (ok : a.run d c s n = .ok ()) :
+    child.run d = .ok () := by
+  rw [splitRunLiteral] at ok
   obtain ⟨_,_,body⟩ := splitRun ok
   cases edge with
   | @item _ _ shape _ mem =>
     rw [rows,checkList] at body
     obtain ⟨_,loop,_⟩ := splitRun body
     exact eachScan (f := fun row : Expr × Nat =>
-      (element c (valueBudget c n s-1-row.2) shape row.1).run d) loop _ mem
+      (element c (n-1-row.2) shape row.1).run d) loop _ mem
   | key mem | value mem =>
     rw [rows,mapRun] at body
     obtain ⟨_,loop,_⟩ := splitRun body
-    have both := eachScan (f := checkPair d c (valueBudget c n s)) loop _ mem
+    have both := eachScan (f := checkPair d c n) loop _ mem
     rw [checkPair] at both
     obtain ⟨_,key,val⟩ := splitRun both
     first | exact key | exact val
+
+theorem Entry.passes (edge : Entry c (valueBudget c n s) a child)
+    (ok : visit (d+1) c n (.value (.mk a.kind s)) = .ok ()) : child.run d = .ok () := by
+  obtain ⟨clean,room⟩ := valueSite ok
+  rw [valueRun (s := s) (a := a) clean room] at ok
+  exact edge.checked ok
 
 theorem Entry.state (edge : Entry c n a child) : child.state = c.st := by
   cases edge with

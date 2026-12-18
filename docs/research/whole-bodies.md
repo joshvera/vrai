@@ -433,6 +433,19 @@ An empty sequence or set with no recorded type stays open. A recorded
 but incompatible layout gives `emptyLiteralType`. The controls include
 a map value whose second sequence item fails at its own span.
 
+[ValueOperands.Form.run](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyValueOperands.lean)
+separates terminal integer negation from the recursive bitvector and
+expected-type checks. It also follows projections, indexing, ranges
+and binary operands other than membership. With three units, equality
+fails on the right of two ordinary Boolean values. Giving the right
+operand a bitvector layout moves the failure to the left operand.
+
+[MemberVisit.failure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyMembership.lean)
+checks the left operand at its expected type and visits both range
+endpoints directly. A nonempty bitvector set uses the collection
+entry proof at the reduced budget. An empty set still takes the
+ordinary expected-type path and requires its type record.
+
 `OpenVisit` keeps the failed leaf of each such path with its original
 diagnostic. The remaining leaves are nonterminal values,
 missing literal, scrutinee, pattern or bound records and the first failing
