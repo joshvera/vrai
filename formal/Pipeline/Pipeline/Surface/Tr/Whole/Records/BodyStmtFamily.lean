@@ -152,9 +152,9 @@ Keep the count agreement explicit until the expression observation
 proof relates source evaluation to closed target values. -/
 theorem statementCases (selected : BodyLimits.roots st = .ok rs)
     (expr : Expressions rs) (rhs : OtherRhs rs) (choices : Picks.Expressions rs .empty)
-    (observe : Picks.KeyObservations rs .empty) (calls : Invocations rs (Alg.act .empty S))
+    (observe : Picks.KeyObservations rs .empty) (calls : Invoke.Cases rs (Alg.act .empty S))
     (step : PendingChildren rs S) : Remainder rs S :=
   remainder selected expr (rhsChildren selected expr rhs)
-    (actionLetChildren selected calls choices observe) step
+    (actionLetChildren selected (invocations selected calls) choices observe) step
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

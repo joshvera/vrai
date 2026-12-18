@@ -452,12 +452,13 @@ private theorem Avoids.binding {v p t σ bound} {r : PRes Φ}
     · exact h (List.mem_append.mpr (.inl (List.mem_append.mpr (.inr recv))))
   · exact h (List.mem_append.mpr (.inr last))
 
-theorem StmtPath.pickFresh {st : St} {rs : BodyLimits.RequestRoots st} {e step d xs}
-    (path : StmtPath rs e step d b xs n Γ c) (i : Nat) :
-    c.temp s!"pick{i}" ∉ c.live := by
-  suffices ∀ suffix, Avoids (generated s!"pick{i}" suffix) c from this _
-  intro suffix
-  have root {st u k fn f} : Avoids (generated s!"pick{i}" suffix)
+private theorem StmtPath.unusedRole {st : St} {rs : BodyLimits.RequestRoots st} {e step d xs}
+    (path : StmtPath rs e step d b xs n Γ c) (role suffix : String)
+    (tuple : ∀ post, generated role suffix ≠ generated "tuple" post)
+    (localSlot : ∀ post, generated role suffix ≠ generated "l" post) :
+    generated role suffix ∉ c.live := by
+  change Avoids _ _
+  have root {st u k fn f} : Avoids (generated role suffix)
       ((Cx.forCall st u k fn).bindState f) := by
     unfold Cx.bindState
     split <;> simp [Avoids,Cx.live,Cx.bindVar,(generated_ne_state _ _).1]
@@ -477,13 +478,32 @@ theorem StmtPath.pickFresh {st : St} {rs : BodyLimits.RequestRoots st} {e step d
     | name | choice => exact h.bind _ (generated_ne_source _ _ _ _)
     | pattern _ _ _ _ run _ | bound _ _ _ _ run _ _ =>
       apply h.binding (fun x => generated_ne_source _ _ _ x) _ _ run
-      all_goals
-        intro eq
-        have first := congrArg (fun v : String => v.toList[1]?) eq
-        simp only [Cx.temp,generated,String.toList_append] at first
-        cases first
+      · exact tuple _
+      · exact localSlot _
     | matching _ _ run =>
-      exact (matchInvariant (Avoids (generated s!"pick{i}" suffix)) (fun _ a => a)
+      exact (matchInvariant (Avoids (generated role suffix)) (fun _ a => a)
         (fun _ x a => a.bind x (generated_ne_source _ _ _ x)) _ _).1 _ _ _ _ _ _ run h
+
+theorem StmtPath.pickFresh {st : St} {rs : BodyLimits.RequestRoots st} {e step d xs}
+    (path : StmtPath rs e step d b xs n Γ c) (i : Nat) :
+    c.temp s!"pick{i}" ∉ c.live := by
+  apply path.unusedRole
+  all_goals
+    intro post eq
+    have first := congrArg (fun v : String => v.toList[1]?) eq
+    simp only [generated,String.toList_append] at first
+    cases first
+
+/-- A callee can have a different function name and depth. The
+receiver role stays disjoint independently of that suffix. -/
+theorem StmtPath.receiverFresh {st : St} {rs : BodyLimits.RequestRoots st} {e step d xs}
+    (path : StmtPath rs e step d b xs n Γ c) (a : Cx) :
+    a.temp "receiver" ∉ c.live := by
+  apply path.unusedRole
+  all_goals
+    intro post eq
+    have first := congrArg (fun v : String => v.toList[1]?) eq
+    simp only [generated,String.toList_append] at first
+    cases first
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

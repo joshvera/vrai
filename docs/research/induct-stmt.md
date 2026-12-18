@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 726 named
+The `experimental-whole-batch` recipe builds it and checks all 735 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses.
@@ -391,6 +391,18 @@ agreement. For nonempty keys the last value visit, freshness and
 `Fuel.atType` supply all earlier picks. `Picks.KeyObservations` remains
 open for the expression semantics of the key set.
 `statementCases` composes these proofs with the inline and tail children.
+
+[`invocations`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtChildren.lean)
+assembles the receiver, argument and block cases of a bound call.
+[`Invoke.inputs`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtInvoke.lean)
+identifies the checker state after direct, generic or method setup, the
+sequence of argument runs, their indexed scans and the callee's scan.
+[`Invoke.bind`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtBindArgs.lean)
+pairs each run with its destination layout. The caller scope survives
+both receiver paths and every parameter extension. The recursive
+children still supply the receiver expression, each argument destination
+and the callee body under the original continuation. The collision
+control checks a second argument reading `take.p` after binding `p`.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a

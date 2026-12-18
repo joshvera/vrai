@@ -2,7 +2,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyStmtCommitted
 import Pipeline.Surface.Tr.Whole.Records.BodyCases
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtAction
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtNames
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtArguments
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtBindArgs
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuardCheck
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtTuple
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtChoices
@@ -278,6 +278,15 @@ def Invocations (rs : RequestRoots st) (alg : Alg Φ F) : Prop :=
     ∀ {σ f home pts}, Front.lay st Front.layDepth call.state = some σ →
     c.st.fnDefs.get? call.key = some (f,home) → call.params.mapM c.lay = .ok pts →
     InlineTerms Γ c j alg σ call recv args f home pts
+
+theorem invocations (selected : BodyLimits.roots st = .ok rs)
+    (children : Invoke.Cases rs alg) : Invocations rs alg := by
+  intro d b p ann e s xs tail j Γ c w call z recv args here plain probe called seen σ f home pts
+    layout item mapped
+  obtain ⟨_,read,run⟩ := probe
+  have source := Invoke.Source.bound here plain read run called
+  obtain ⟨_,_,_,input⟩ := Invoke.inputs selected source seen item
+  exact Invoke.inline input (children input layout) mapped
 
 private theorem sameOperands {l r k t : SExpr} (a : Maps e l r) (b : Maps e k t) :
     l = k ∧ r = t := by

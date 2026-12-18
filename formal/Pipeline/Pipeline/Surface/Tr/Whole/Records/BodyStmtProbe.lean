@@ -21,11 +21,34 @@ private theorem linked {α} {f : Check.M α} {s t value}
 
 variable {e : _root_.Surface.Expr}
 
+/-- The state at the signature test comes from this call's actual
+setup. In particular a generic instantiation can add recordings
+before the first argument, and a method first checks its receiver. -/
+inductive Setup (d : Nat) (b : St) : _root_.Surface.Expr → String → St → Prop where
+  | direct {p f args s key a} (lookup : (Check.qualify p).run b = .ok (key,a)) :
+      Setup d b (.mk (.call (.mk (.path p) f) args) s) key a
+  | generic {p ts mem f args s base u id v t row a}
+      (lookup : (Check.qualify p).run b = .ok (base,u))
+      (inst : (Check.instGenericAt d base ts f).run u = .ok (.def_ id,v))
+      (ensure : (Check.ensureMonoAt d id).run v = .ok ((),t))
+      (read : (Check.defOf id).run t = .ok (row,a)) :
+      Setup d b (.mk (.call (.mk (.genericPath p ts (some mem)) f) args) s)
+        s!"{row.name}::{mem.text}" a
+  | method {x m args s v u dn t r key a}
+      (recv : (Check.exprAt d x none).run b = .ok (v,u))
+      (defn : (Check.defKey?At d v.ty).run u = .ok (some dn,t))
+      (ensure : (match v.ty with
+        | .def_ id => Check.ensureMonoAt d id
+        | _ => pure ()).run t = .ok ((),r))
+      (lookup : (Check.methodKey dn m.text v).run r = .ok (key,a)) :
+      Setup d b (.mk (.method x m args) s) key a
+
 /-- Follow the checker through receiver and generic setup to the
 signature test, argument check and final write. -/
-theorem probeInputs {b z : St} {call : Check.ActionCall} {d : Nat}
+theorem probeTrace {b z : St} {call : Check.ActionCall} {d : Nat}
     (run : (Check.actionCallAt d e).run b = .ok (some call,z)) :
-    ∃ sp recv args, ∃ a m : St, CallSite e sp recv args ∧ Link b a ∧ Link a z ∧
+    ∃ sp recv args, ∃ a m : St, CallSite e sp recv args ∧ Setup (d-1) b e call.key a ∧
+      Link b a ∧ Link a z ∧
       a.callables.get? call.key = some (.action call.params call.state) ∧
       (Check.noteRes sp (.fn call.key)).run m = .ok ((),z) ∧
       (∀ x, recv = some x → ∃ v u, (Check.exprAt (d-1) x none).run b = .ok (v,u) ∧
@@ -84,12 +107,36 @@ theorem probeInputs {b z : St} {call : Check.ActionCall} {d : Nat}
       cases ret
       have post := (linked ((step d).callArgsAt _ _ _ _) args).trans (linked (Safe.noteRes _ _) note)
       first
-        | refine ⟨_,_,_,_,_,.method,pre,post,item,note,?_,_,_,args⟩
+        | exact ⟨_,_,_,_,_,.direct,.direct lookup,pre,post,item,note,by simp,_,_,args⟩
+        | exact ⟨_,_,_,_,_,.generic,.generic lookup inst ensure row,pre,post,item,note,by simp,_,_,args⟩
+        | refine ⟨_,_,_,_,_,.method,?_,pre,post,item,note,?_,_,_,args⟩
+          · refine .method recv defn ?_ lookup
+            first
+            | have ty : ∃ k, v.ty = .def_ k ∧
+                (Check.ensureMonoAt d k).run _ = .ok ((),_) := ⟨_,by assumption,ensure⟩
+              obtain ⟨k,eq,ok⟩ := ty
+              rw [eq]
+              exact ok
+            | have no : ∀ id, v.ty = .def_ id → False := by assumption
+              split
+              · exact (no _ (by assumption)).elim
+              · rfl
           rintro _ h
           cases h
           exact ⟨_,_,recv,by simp_all only [bne_iff_ne]; exact Classical.byContradiction (by assumption)⟩
-        | exact ⟨_,_,_,_,_,.direct,pre,post,item,note,by simp,_,_,args⟩
-        | exact ⟨_,_,_,_,_,.generic,pre,post,item,note,by simp,_,_,args⟩
+
+
+theorem probeInputs {b z : St} {call : Check.ActionCall} {d : Nat}
+    (run : (Check.actionCallAt d e).run b = .ok (some call,z)) :
+    ∃ sp recv args, ∃ a m : St, CallSite e sp recv args ∧ Link b a ∧ Link a z ∧
+      a.callables.get? call.key = some (.action call.params call.state) ∧
+      (Check.noteRes sp (.fn call.key)).run m = .ok ((),z) ∧
+      (∀ x, recv = some x → ∃ v u, (Check.exprAt (d-1) x none).run b = .ok (v,u) ∧
+        call.params.head? = some v.ty) ∧
+      ∃ name vs, (Check.callArgsAt (d-1) args (if recv.isSome then call.params.tail else call.params)
+        name e.sp).run a = .ok (vs,m) := by
+  obtain ⟨sp,r,args,a,m,site,_,more⟩ := probeTrace run
+  exact ⟨sp,r,args,a,m,site,more⟩
 
 theorem probeWrite {b z : St} {call : Check.ActionCall} {d : Nat}
     (run : (Check.actionCallAt d e).run b = .ok (some call,z)) :

@@ -77,6 +77,30 @@ the receiver so a missing or unnecessary temporary is observable. -/
   let .error "translator: wrong number of arguments" := run literal []
     | throw <| IO.userError "method receiver counted as an explicit argument"
 
+/- The first parameter would capture the caller's self before the
+second argument was translated if inlining reused the raw call key. -/
+#eval show IO Unit from do
+  let f := { takeFn with
+    params := [.mk ⟨"p",default⟩ takeFn.ret default, .mk ⟨"q",default⟩ takeFn.ret default]
+    body := .mk [] literal default }
+  let st := { actionStart with
+    body := { ctx := .action, hasSelf := true, selfTy := .bool }
+    fnDefs := start.fnDefs.insert "take" (f,0)
+    callables := start.callables.insert "take" (.action [.int,.bool] .bool) }
+  let args : List Arg := [.mk none (.mk (.int 7) ⟨31,32⟩),.mk none (.mk .selfValue ⟨33,37⟩)]
+  let call : SExpr := .mk (.call (.mk (.path ⟨[⟨"take",⟨22,26⟩⟩],⟨22,26⟩⟩) ⟨22,26⟩) args) ⟨22,38⟩
+  let .ok (some _,after) := (Check.actionCallAt 16 call).run st
+    | throw <| IO.userError "ordered action probe failed"
+  unless after.tyAt.get? (0,31,32) == some .int && after.tyAt.get? (0,33,37) == some .bool do
+    throw <| IO.userError "argument types were recorded out of order"
+  let c := { ctx after with self := some "take.p" }
+  let .ok ⟨.letAct x (.intLit 7) (.letAct y (.var "take.p") (.ret (.boolLit true))),_⟩ :=
+      inlineA 16 noFns (emptyΓ.extend "take.p" .bool) c _ (Alg.act noFns .bool)
+        "take" none args (.top .bool)
+    | throw <| IO.userError "second argument lost the suspended receiver"
+  unless x != "take.p" && x != y do throw <| IO.userError "parameter target collision"
+  IO.println "Checked ordered action arguments across a caller name collision"
+
 /- The map result narrows at the annotation. Neither operand gets
 that expectation and the value operand still records Set<Int>. -/
 #eval show IO Unit from do
@@ -1992,6 +2016,8 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Pipeline.Surface.Tr.Fuel.atType,
     ``Picks.evaluated, ``Picks.intervalSize, ``Picks.observedRange, ``Picks.observedVariable,
     ``Picks.observedEmpty, ``Picks.count, ``Picks.Operand.room,
+    ``Calls.probeTrace, ``StmtPath.receiverFresh, ``Invoke.visits, ``Invoke.sequence, ``Invoke.inputs,
+    ``Invoke.Prefix.caller, ``Invoke.bind, ``Invoke.inline, ``invocations,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,
