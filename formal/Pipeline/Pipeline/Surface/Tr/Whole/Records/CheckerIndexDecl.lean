@@ -87,7 +87,48 @@ theorem Safe.declareCallables {s t : St} (env : HeaderEnv s) (valid : State (ext
 
 theorem Safe.declareDerived : Safe k (Check.declareDerived) := by
   unfold Check.declareDerived
-  checker_index
+  apply read
+  intro start _ _
+  apply seq _ (by checker_index)
+  apply loop (by checker_index) (by checker_index)
+  intro u _ _ _ _ _
+  apply seq _ (by checker_index)
+  apply Safe.inUnit
+  intro _ _
+  apply seq Safe.unit
+  intro file _ _ _
+  apply seq _ (by checker_index)
+  apply loop (by checker_index) (by checker_index)
+  intro item _ _ _ _ _
+  split
+  case h_2 => checker_index
+  split
+  · checker_index
+  apply read
+  intro st _ _
+  apply seq (Safe.q _)
+  intro k _ _ _
+  split
+  case h_2 => checker_index
+  apply seq _ (by checker_index)
+  apply loop (by checker_index) (by checker_index)
+  intro d _ _ _ _ _
+  dsimp only
+  split
+  · intro _ _ _ _ _ h; obtain ⟨_,_,bad,_⟩ := bindRun h; contradiction
+  apply seq (Safe.callableKey _ _ _)
+  intro key _ _ _
+  -- The signature read and the row insertion use exactly the same state.
+  intro s le valid v t run
+  obtain ⟨_,_,query,check⟩ := bindRun run
+  cases query
+  split at check
+  case h_2 => obtain ⟨_,_,bad,_⟩ := bindRun check; contradiction
+  rename_i ps ty found
+  cases check
+  refine ⟨le,?_,by checker_index⟩
+  apply Indexed.mk
+  all_goals first | exact GetterIndex.append valid.getters found | checker_index
 
 theorem Safe.resultParts a : Safe k (Check.resultParts a) := by
   unfold Check.resultParts

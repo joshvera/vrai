@@ -304,7 +304,7 @@ theorem push {d : Check.TypeDef} {k : Nat → M β}
       {s with types := s.types.push d, typeUnits := s.typeUnits.push s.cur} :=
     ⟨Good.arrayPush old.types (Bound.more le val),old.names,old.ctors,old.atoms,old.aliases,old.consts,
       old.callables,old.derived,old.body,old.self,old.subst,old.monoTypes,old.origin,old.pending,old.homes.push,old.entries,
-      old.tyAt,old.monoTy,old.patTy,old.monoPat,old.owned⟩
+      old.tyAt,old.monoTy,old.patTy,old.monoPat,old.owned,old.getters⟩
   obtain ⟨large,post⟩ := rest _ _ le (Nominal.single (Nat.lt_succ_self _))
     (by simp only [extent,Array.size_push]; exact Extent.refl _)
     (by simp only [extent,Array.size_push]; exact start) last

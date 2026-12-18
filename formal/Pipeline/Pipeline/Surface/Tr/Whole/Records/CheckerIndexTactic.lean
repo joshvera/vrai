@@ -299,6 +299,17 @@ private partial def proveIndex (g : MVarId) : TacticM Unit := g.withContext do
       if (← observing? (do
         for h in ← g.applyConst rule do h.refl)).isSome then return
     throwError "missing specialization owner {g}"
+  if t.isAppOf ``GetterIndex then
+    for d in (← getLCtx).decls.toList.reverse do
+      let some d := d | continue
+      if !d.type.isAppOf ``State then continue
+      let old ← mkAppM ``Indexed.getters #[d.toExpr]
+      if ← isDefEq t (← inferType old) then return ← g.assign old
+      if (← observing? (do
+        let rule ← mkAppOptM ``GetterIndex.keep #[some d.type.appArg!,some t.appArg!,some old]
+        for h in ← g.apply rule do
+          if (← h.getType).isAppOf ``CallTrail then h.assumption else h.refl)).isSome then return
+    throwError "missing derived field signature {g}"
   if t.isAppOf ``Entries then
     let values ← project (mkApp (mkConst ``Check.St.boundExprs) (← reduce t.appArg!))
     for d in (← getLCtx).decls.toList.reverse do

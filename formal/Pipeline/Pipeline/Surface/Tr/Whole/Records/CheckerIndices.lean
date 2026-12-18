@@ -155,6 +155,26 @@ theorem Owned.marked {s : St} (eq : s.within.isSome = true) : Owned s := fun _ =
 theorem Owned.quiet {s : St} (mono : s.inMono = false) (syn : s.synthetic = false) :
     Owned s := by simp [Owned,mono,syn]
 
+/-- Ordinary header keys are determined at the end of the type pass.
+Pin that environment to the recording input. The condition on the log
+then travels backwards even across the initial name-table writes. -/
+def beforeHeaders : M Unit := do
+  Check.declareTypes
+  Check.declareConsts false
+  Check.checkGivens
+  Check.defineTypes
+
+def HeaderEnv (s : St) : Prop :=
+  ∃ a, beforeHeaders.run (BodyEntry.recordingStart s) = .ok ((),a) ∧ Pass.Env a s
+
+def HeaderLog (s : St) : Prop :=
+  ∃ a, beforeHeaders.run (BodyEntry.recordingStart s) = .ok ((),a) ∧
+    Pass.Unique {a with callableOrder := s.callableOrder}
+
+/-- A getter installed before a bound visit must still have its
+signature. Selection supplies the registration log at the final exit. -/
+def GetterIndex (s : St) : Prop := HeaderLog s → Pass.Getters s
+
 -- Separate the ordinary index fields from the evidence for earlier
 -- writes. This lets a first write retain the index at its own entry.
 structure Indexed (n : Extent) (s : St) (history : Prop) : Prop where
@@ -179,6 +199,7 @@ structure Indexed (n : Extent) (s : St) (history : Prop) : Prop where
   patTy : Good n s.patTy
   monoPat : Good n s.monoPat
   owned : Owned s
+  getters : GetterIndex s
 
 abbrev ConstantTable := Std.HashMap String Check.ConstDef
 
@@ -194,22 +215,6 @@ theorem KeepsConstants.insert {xs : ConstantTable} {k row} :
     KeepsConstants xs (xs.insert k row) := by
   intro name hit
   simp [Std.HashMap.contains_insert,hit]
-
-/-- Ordinary header keys are determined at the end of the type pass.
-Pin that environment to the recording input. The condition on the log
-then travels backwards even across the initial name-table writes. -/
-def beforeHeaders : M Unit := do
-  Check.declareTypes
-  Check.declareConsts false
-  Check.checkGivens
-  Check.defineTypes
-
-def HeaderEnv (s : St) : Prop :=
-  ∃ a, beforeHeaders.run (BodyEntry.recordingStart s) = .ok ((),a) ∧ Pass.Env a s
-
-def HeaderLog (s : St) : Prop :=
-  ∃ a, beforeHeaders.run (BodyEntry.recordingStart s) = .ok ((),a) ∧
-    Pass.Unique {a with callableOrder := s.callableOrder}
 
 theorem sameInput {s t : St} (h : Stable s t) :
     BodyEntry.recordingStart t = BodyEntry.recordingStart s :=
@@ -264,6 +269,19 @@ theorem CallTrail.same {s t : St} (order : t.callableOrder = s.callableOrder)
 theorem CallTrail.trans {s t u : St} (x : CallTrail s t) (y : CallTrail t u)
     (input : Stable t u) : CallTrail s u :=
   ⟨x.1.trans y.1,fun h _ _ hit => y.2 h (x.2 (h.earlier input y.1) hit)⟩
+
+theorem GetterIndex.keep {s t : St} (known : GetterIndex s) (source : Stable s t)
+    (rows : t.derived = s.derived) (step : CallTrail s t) : GetterIndex t :=
+  fun h => Pass.Getters.transfer (known (h.earlier source step.1)) rows (step.2 h)
+
+theorem GetterIndex.append {s : St} {owner name key ty ps}
+    (known : GetterIndex s) (sig : s.callables.get? key = some (.fn ps ty)) :
+    GetterIndex {s with derived := s.derived ++ [(owner,name,key,ty)]} := by
+  intro h o n k t mem
+  rcases List.mem_append.mp mem with old | added
+  · exact known h old
+  cases List.mem_singleton.mp added
+  exact ⟨ps,sig⟩
 
 def callHistory (s : St) := fun prior => CallTrail prior s
 

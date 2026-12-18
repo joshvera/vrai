@@ -120,6 +120,7 @@ theorem Safe.lowerModel a : Safe k (Check.lowerModel a) := by
 theorem recordingInitial (st : St) :
     State (extent (BodyEntry.recordingStart st)) (BodyEntry.recordingStart st) := by
   constructor
+  case getters => simp [GetterIndex,Pass.Getters,BodyEntry.recordingStart]
   all_goals first
     | rfl
     | exact Owned.quiet rfl rfl
