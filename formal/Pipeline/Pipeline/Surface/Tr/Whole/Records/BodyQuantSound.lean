@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.JointTrace
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantWant
+import Pipeline.Surface.Tr.Whole.Records.BodyExprIndices
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutSound
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinderPath
 
@@ -15,6 +16,16 @@ variable {st : St} {rs : RequestRoots st} {S : Ty}
 
 section
 open BodyHistory BodyLayout BodyLayout.NamedDispatch
+
+/-- At either statement depth the checker state and destination
+index follow from the selected entry. The guard need not be
+distinguished from a Boolean-valued return. -/
+theorem statementIndices {d n : Nat} {b mid z : St} {e : SExpr} {c : Cx}
+    {w raw result Φ Γ τ}
+    (here : BodyExpr.ExprReached rs d b e w raw mid result z n Φ Γ c τ)
+    (shallow : ¬ PendingWrite (d+2)) : BodyStmt.RhsIndices b w := by
+  obtain ⟨_,_,checked⟩ := here.path.checkedModel
+  exact ((statementBoundary here.path shallow).indices checked here.selected).1
 
 /-- Follow a membership probe to an arbitrary checked descendant. The
 resolution interval and the type snapshot refer to the same visit, even
@@ -131,14 +142,21 @@ theorem singleLiteralDomain {Ψ : FnTyEnv}
   obtain ⟨active,keep⟩ := singleDomainWrites here valid enter rfl depth checked
   exact DomainIH.literalSet tree (literalSourceOfCaller scope) active keep
 
+private theorem entryState
+    (here : BodyExpr.ExprReached rs d b root w raw mid result z n Φ Γ c τ)
+    (nested : PendingWrite (d+2) → Index.State (Index.extent b) b) :
+    Index.State (Index.extent b) b :=
+  Classical.byCases nested fun shallow => (statementIndices here shallow).1
+
 theorem literalNamedDomain {x : _root_.Surface.Ident} {path name : Span} {last : St}
     (here : BodyExpr.ExprReached rs (d+2) b
       (.mk (.quant q [.mk (.mk (.path ⟨[x],path⟩) name) (.in_ (.mk (.set items) pos)) loc] body) sp)
       w raw mid result z n Φ Γ c τ)
-    (valid : Index.State (Index.extent b) b)
+    (nested : PendingWrite (d+4) → Index.State (Index.extent b) b)
     (enter : Check.enter.run b = .ok ((),start))
     (tree : LiteralTree (fun p => c.wantAtRec c.unit p = none) (.mk (.set items) pos)) :
     NamedDomain l d k Φ Γ c start last x name (.in_ (.mk (.set items) pos)) t := by
+  have valid := entryState here nested
   intro u m domain _ _
   exact ⟨singleLiteralDomain here valid enter domain tree rfl,by intro _ bad; contradiction⟩
 
@@ -164,7 +182,7 @@ theorem literalAtPrefix {xs}
 theorem literalProjectionDomain {value : SExpr} {g : Option SExpr}
     (here : BodyExpr.ExprReached rs (d+2) b (.mk (.setOf value bs g) sp)
       w raw mid result z n Φ Γ c τ)
-    (valid : Index.State (Index.extent b) b) (dest : Index.Good (Index.extent b) w)
+    (nested : PendingWrite (d+4) → BodyStmt.RhsIndices b w)
     (enter : Check.enter.run b = .ok ((),start))
     (suffix : LocalBinders rs d start bs budget Δ c a acc
       (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest) (k+1) Φ Δ target)
@@ -173,8 +191,10 @@ theorem literalProjectionDomain {value : SExpr} {g : Option SExpr}
     (domain : (checkDomain d (.in_ (.mk (.set items) pos))).run a = .ok (t,u))
     (tree : LiteralTree (fun p => c.wantAtRec c.unit p = none) (.mk (.set items) pos)) :
     DomainIH l d k Φ Δ c target a u (.in_ (.mk (.set items) pos)) t := by
+  have indices : BodyStmt.RhsIndices b w :=
+    Classical.byCases nested (statementIndices here)
   have path := BinderPath.collection (seq := false) (bs := bs) (g := g) (e := value) (s := sp)
-    valid dest enter here.body
+    indices.1 indices.2 enter here.body
   have unit := congrArg Cx.unit translation.caller
   exact literalAtPrefix here (by rintro (_|i) a u miss <;> cases miss <;> rfl)
     path suffix domain tree unit
@@ -186,7 +206,7 @@ theorem literalBooleanDomain (all : Bool)
     (here : BodyExpr.ExprReached rs (d+2) b
       (.mk (.quant (if all then .all else .exists_) bs body) sp)
       w raw mid result z n Φ Γ c τ)
-    (valid : Index.State (Index.extent b) b)
+    (nested : PendingWrite (d+4) → Index.State (Index.extent b) b)
     (enter : Check.enter.run b = .ok ((),start))
     (suffix : LocalBinders rs d start bs budget Δ c a acc
       (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest) (k+1) Φ Δ target)
@@ -195,7 +215,7 @@ theorem literalBooleanDomain (all : Bool)
     (domain : (checkDomain d (.in_ (.mk (.set items) pos))).run a = .ok (t,u))
     (tree : LiteralTree (fun p => c.wantAtRec c.unit p = none) (.mk (.set items) pos)) :
     DomainIH l d k Φ Δ c target a u (.in_ (.mk (.set items) pos)) t := by
-  have path := BinderPath.quantified valid enter here.body
+  have path := BinderPath.quantified (entryState here nested) enter here.body
   have mode : BinderPath.sequence (if all then .all else .exists_) = false := by cases all <;> rfl
   rw [mode] at path
   exact literalAtPrefix here (by rintro (_|i) a u miss <;> cases miss <;> rfl)

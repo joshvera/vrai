@@ -1,5 +1,19 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 182, derive binder entry indices at statement depth
+
+`statementBoundary` projects the original check from the shallow
+visit classification. `statementIndices` invokes the expression
+family's `Boundary.indices` on that check. Literal named domains,
+Boolean quantifiers and set comprehensions now need index evidence
+only below the statement levels. The action rule covers a guard and
+a return even when the model state is Boolean.
+
+`predicateDomain` proves the later-domain translation without an
+index premise. `actionDomainIndices` checks both indices at action
+depth. The focused integration audit verified 44 reports. Nested
+indices, destination reads and general child obligations remain.
+
 ## Checkpoint 181, read literal domains after quantifier shadowing
 
 `literalSource` projects the checker state, unit and recording key.

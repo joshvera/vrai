@@ -156,6 +156,35 @@ private theorem changedKey {c : Cx} {key : String} (other : key ≠ c.key) :
     literalSource { c with key := key } ≠ literalSource c := by
   exact fun same => other (congrArg (fun r => r.2.2) same)
 
+/-- A quantified predicate can follow preceding bindings. Its
+statement path supplies the entry index for a later literal domain. -/
+private theorem predicateDomain {st : St} {rs : RequestRoots st}
+    {b start mid z a u : St} {n budget l k : Nat} {c target : Cx} {Δ : TyEnv}
+    {w raw result Φ Γ τ acc t} {sp pos loc : Span} {body : SBlock}
+    {pat : _root_.Surface.Pattern} {bs rest : List SBinder} {xs : List SExpr}
+    (here : BodyExpr.ExprReached rs (checkDepth-5+2) b (.mk (.quant .all bs body) sp)
+      w raw mid result z n Φ Γ c τ)
+    (enter : Check.enter.run b = .ok ((),start))
+    (suffix : LocalBinders rs (checkDepth-5) start bs budget Δ c a acc
+      (.mk pat (.in_ (.mk (.set xs) pos)) loc :: rest) (k+1) Φ Δ target)
+    (translation : QuantPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.in_ (.mk (.set xs) pos)) loc :: rest))
+    (domain : (checkDomain (checkDepth-5) (.in_ (.mk (.set xs) pos))).run a = .ok (t,u))
+    (tree : LiteralTree (fun p => c.wantAtRec c.unit p = none) (.mk (.set xs) pos)) :
+    DomainIH l (checkDepth-5) k Φ Δ c target a u (.in_ (.mk (.set xs) pos)) t :=
+  literalBooleanDomain true here (by intro low; unfold PendingWrite at low; omega)
+    enter suffix translation domain tree
+
+/-- At action depth the Boolean hint could be a return. Recover
+both indices without assuming that the model state differs from Bool. -/
+private theorem actionDomainIndices {st : St} {rs : RequestRoots st}
+    {b mid z : St} {n : Nat} {c : Cx} {raw result Φ Γ τ}
+    {bs : List SBinder} {body : SBlock} {sp : Span}
+    (here : BodyExpr.ExprReached rs (checkDepth-4) b (.mk (.quant .exists_ bs body) sp)
+      (some .bool) raw mid result z n Φ Γ c τ) :
+    BodyStmt.RhsIndices b (some .bool) :=
+  statementIndices here (by unfold PendingWrite; decide)
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -169,6 +198,7 @@ private theorem changedKey {c : Cx} {key : String} (other : key ≠ c.key) :
     ``sumFromParent,
     ``literalReads, ``literalSourceOfCaller, ``LiteralOperand.atSource, ``literalBooleanDomain,
     ``shadowDomain, ``changedKey,
+    ``statementBoundary, ``statementIndices, ``predicateDomain, ``actionDomainIndices,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

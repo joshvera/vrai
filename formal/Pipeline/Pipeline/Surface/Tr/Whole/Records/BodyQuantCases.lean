@@ -82,6 +82,17 @@ private theorem visitPosition {actual}
       | rename_i order _
         cases order <;> exact ⟨by omega,fun _ => .inl (by omega)⟩
 
+/-- The shallow portion of the value induction already carries
+the actual full check, including a returned action's probe. -/
+theorem statementBoundary (path : BodyExpr.ValuePath rs c d b e w n)
+    (shallow : ¬ PendingWrite d) : BodyExpr.Boundary rs c d b e w := by
+  cases ((visitPosition path).2 rfl).resolve_left shallow with
+  | root checked entry pos => exact pos.boundary checked entry
+  | predicate site => exact .predicate site.path
+  | returned site ordinary probe => exact .action (.returned site.path ordinary probe)
+  | guard site => exact .action (.guard site.path)
+  | guardLet site => exact .matching site.path
+
 /-- At action depth a Boolean expectation identifies a guard. The
 selected action returns the model state, and predicate tails and
 nested expression visits have different checker depths. Keep the
