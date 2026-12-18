@@ -632,6 +632,34 @@ theorem nestedChoiceGap {c : BodyLimits.ScanCx} {pos s loc outer inner : Span}
     False :=
   trace.noGap hc gap
 
+open _root_.Surface in
+/-- A shared key read from another specialization still identifies
+the original expression visit, in the writer's unit and owner. -/
+theorem borrowedEndpoint {c : BodyLimits.ScanCx} {g m u adj key} {e : _root_.Surface.Expr}
+    {i n j leaf err}
+    (hc : Check.checkModel g m true = .ok c.st)
+    (hit : c.st.boundExprs.get? key = some (e,u,adj))
+    (named : c.st.boundOwner key ≠ "") (other : c.key ≠ c.st.boundOwner key)
+    (path : ChildPath i (.job (endpoint c key u) n (.value e)) j leaf)
+    (gap : Frontier err j leaf) :
+    ∃ d b z v, EndpointRun (endpoint c key u) key e d b z v ∧ b.cur = u ∧
+      b.within = some (c.st.boundOwner key) ∧ b.within ≠ some c.key ∧
+      BodyHistory.Slots.Write e z := by
+  obtain ⟨d,b,z,v,run⟩ := path.endpointRun hc hit gap
+  have owner := (run.specialized named).2
+  exact ⟨_,_,_,_,run,run.unit,owner,fun eq => other (Option.some.inj (eq.symm.trans owner)),
+    run.recorded.1⟩
+
+/-- A key visible before the visit has its own first writer and
+retains its payload through the check of this endpoint. -/
+theorem earlierEndpoint {c key e d b z v earlier payload}
+    (run : EndpointRun c key e d b z v) (first : b.boundExprs.get? earlier = some payload) :
+    earlier ≠ key ∧ BodyHistory.Index.FirstWrite b earlier payload (b.boundNames.get? earlier) ∧
+      z.boundExprs.get? earlier = some payload := by
+  refine ⟨?_,run.valid.entries _ _ first,(run.progress.bounds _ _ first).1⟩
+  rintro rfl
+  exact nomatch first.symm.trans run.absent
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -774,6 +802,10 @@ theorem nestedChoiceGap {c : BodyLimits.ScanCx} {pos s loc outer inner : Span}
     ``NamedDispatch.Framed.noCollectionGap, ``NamedDispatch.Framed.noQuantifierGap,
     ``NamedDispatch.Framed.noLookup, ``NamedDispatch.Framed.exit,
     ``nestedConstructorBinder, ``nestedChoiceGap,
+    ``BodyHistory.Pass.historyModes, ``BodyHistory.Index.Indexed.withEntries, ``endpointSnapshot,
+    ``endpointRun, ``ChildPath.endpointRun, ``EndpointRun.indices, ``EndpointRun.progress,
+    ``EndpointRun.absent, ``EndpointRun.recorded, ``EndpointRun.entryOwner, ``EndpointRun.specialized,
+    ``borrowedEndpoint, ``earlierEndpoint,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,

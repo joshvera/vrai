@@ -126,13 +126,29 @@ def EndpointSource (st : Check.St) (k : String) (e : Expr) (u : Nat) (adjust : B
     Check.recordBound post (e,u,adjust) name = .ok (k,out) ∧
     st.boundNames.get? k = some (post.boundInfo name)
 
-theorem endpointSource {e u adjust key}
+theorem endpointSnapshot {e u adjust key}
     (hc : Check.checkModel g m true = .ok st)
     (hit : st.boundExprs.get? key = some (e,u,adjust)) :
-    EndpointSource st key e u adjust := by
+    ∃ d original dec s v z post name out,
+      BodyHistory.Index.State (extent s) s ∧ s.record = true ∧
+      BodyHistory.Stable s st ∧ BodyHistory.Pass.modeBits st = BodyHistory.Pass.modeBits s ∧
+      (Check.boundConstAt (d+1) original dec).run s = .ok (key,out) ∧
+      (Check.exprAt d original (some .int)).run
+        {s with body := Check.freshBody (.const false)} = .ok (v,z) ∧
+      post = {z with body := s.body} ∧ s.cur = u ∧ post.cur = u ∧
+      Check.boundPayload original u dec = (e,u,adjust) ∧ PayloadOf original dec e adjust ∧
+      post.boundExprs.get? key = none ∧
+      Check.recordBound post (e,u,adjust) name = .ok (key,out) ∧
+      st.boundNames.get? key = some (post.boundInfo name) := by
   obtain ⟨history⟩ := BodyHistory.checkedHistory hc
-  obtain ⟨d,original,dec,s,v,post,name,out,input,flags,run,check,absent,payload,write,scope⟩ :=
-    (recorded history).entries _ _ hit
+  have source := (recorded history).entries _ _ hit
+  obtain ⟨input,flags,run,check,absent,payload,write,scope,valid,prior⟩ := source
+  rename_i d original dec s v post name out
+  have active : s.record = true := by
+    have modes := flags.symm.trans (BodyHistory.Pass.historyModes history).1
+    rw [BodyHistory.recordingStartOfStable (w := history)
+      (BodyHistory.resolvedInputStability history)] at modes
+    exact congrArg Prod.fst modes
   obtain ⟨z,expr⟩ := BodyHistory.withBodyRun check
   have restored : post = {z with body := s.body} := by
     unfold Check.withBody at check
@@ -146,9 +162,17 @@ theorem endpointSource {e u adjust key}
   have effect : BodyHistory.Pass.Progress true s post :=
     BodyHistory.Pass.Safe.progress (fun _ _ =>
       BodyHistory.Pass.Safe.withBody ((BodyHistory.Pass.step d).exprAt _ _ _ _)) check
-  exact ⟨d,original,dec,s,v,z,post,name,out,input,flags,run,expr,restored,effect.cur.symm.trans unit,unit,
+  exact ⟨d,original,dec,s,v,z,post,name,out,valid.withEntries prior,active,input,flags,
+    run,expr,restored,effect.cur.symm.trans unit,unit,
     by rw [unit] at payload; exact payload,
     stored,absent,write,scope⟩
+
+theorem endpointSource {e u adjust key}
+    (hc : Check.checkModel g m true = .ok st)
+    (hit : st.boundExprs.get? key = some (e,u,adjust)) :
+    EndpointSource st key e u adjust := by
+  obtain ⟨d,original,dec,s,v,z,post,name,out,_,_,source⟩ := endpointSnapshot hc hit
+  exact ⟨d,original,dec,s,v,z,post,name,out,source⟩
 
 /-- Nonliteral endpoints are checked exactly as scanned. In particular,
 a shared computed key uses the unit and specialization of its writer. -/
