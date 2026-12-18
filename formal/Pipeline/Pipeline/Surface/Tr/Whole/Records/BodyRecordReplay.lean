@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordArmSites
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 
 /-! F0019, #440. Discharging the additional export checks in a later
@@ -76,5 +77,89 @@ theorem replayPattern {d : Nat} {p : Pattern} {t : Check.Ty} {bound : Option Exp
     (run : (Check.patternAt d p t bound).run b = .ok (pat,z)) :
     (Check.patternAt d p t none).run b = .ok (pat,z) :=
   (unchecked d p t bound).run run
+
+open BodyHistory
+open BodyHistory.Index (extent Extent Good Bound)
+
+variable {c : Cx} {d n : Nat} {b m z : St} {t : Check.Ty} {p : Pattern}
+  {ps : List Pattern} {s : Span} {pat : IPat} {names : Exports} {results : List IPat}
+
+/-- Keep the bounds on both sides of the specific pattern check.
+Every expansion uses the state of that alternative, before scope exit. -/
+structure ArmContext (c : Cx) (b z : St) (t : Check.Ty) : Prop where
+  registry : BodyStmt.Guard.Registry c.st
+  home : c.unit < c.st.units.size
+  clear : c.st.opaqueTys = []
+  valid : Index.State (extent b) b
+  arg : Good (extent b) t
+  unit : b.cur = c.unit
+  after : Pass.Tables z c.st
+
+theorem ArmContext.scan {bound : Option Exports} (site : ArmContext c b z t)
+    (run : (Check.patternAt d p t bound).run b = .ok (pat,z)) (room : n < d) :
+    ArmScan c d b p t n := by
+  have facts := BodyStmt.Guard.orderedFacts site.registry site.valid site.arg
+    (replayPattern run) site.unit site.after
+  exact ⟨facts.2 ⟨site.home,site.clear⟩,fun le ok =>
+    BodyStmt.Guard.Prefixes.lookups site.home site.clear (by omega) ok facts.1⟩
+
+private theorem alternativeTables (runs : AlternativeRuns d t names b ps results z) :
+    Pass.Tables b z := by
+  induction runs with
+  | done => exact .refl _
+  | cons enter check _ leave _ ih =>
+    exact (Pass.Safe.enter.tables enter).trans
+      ((((Pass.step d).patternAt _ _ _).tables check).trans ((Pass.Safe.leave.tables leave).trans ih))
+
+private theorem afterCheck {bound : Option Exports}
+    (site : ArmContext c b z t)
+    (run : (Check.patternAt d p t bound).run b = .ok (pat,m)) : ArmContext c m z t := by
+  obtain ⟨le,ok,_⟩ := (Index.step d).patternAt _ _ _ site.arg Good.none
+    (Extent.refl _) site.valid (replayPattern run)
+  have unit := (((Pass.step d).patternAt _ _ _).progress (b := true) run).cur
+  exact ⟨site.registry,site.home,site.clear,ok,Bound.more le site.arg,unit.trans site.unit,site.after⟩
+
+/-- Each later alternative starts in the fresh scope allocated after the
+previous leave. Its output is still before its own leave and export test. -/
+theorem AlternativeRuns.site (runs : AlternativeRuns d t names b ps results z)
+    (site : ArmContext c b z t) (mem : p ∈ ps) :
+    ∃ q a pat u next, Check.enter.run q = .ok ((),a) ∧
+      (Check.patternAt d p t (some names)).run a = .ok (pat,u) ∧
+      (∀ x ∈ names, (top u).countP (·.1 == x.1) = 1) ∧
+      Check.leave.run u = .ok ((),next) ∧ ArmContext c a u t := by
+  induction runs with
+  | done => simp at mem
+  | @cons b a u next z head result rest results enter check once leave later ih =>
+    obtain ⟨le,ok,_⟩ := Index.Safe.enter (Extent.refl _) site.valid enter
+    have unit := (Pass.Safe.enter.progress (b := true) enter).cur.trans site.unit
+    have inside : ArmContext c a z t :=
+      ⟨site.registry,site.home,site.clear,ok,Bound.more le site.arg,unit,site.after⟩
+    rcases List.mem_cons.mp mem with rfl | tail
+    · have last := (Pass.Safe.leave.tables leave).trans ((alternativeTables later).trans site.after)
+      exact ⟨b,a,result,u,next,enter,check,once,leave,
+        site.registry,site.home,site.clear,ok,Bound.more le site.arg,unit,last⟩
+    have done := afterCheck inside check
+    obtain ⟨grow,valid,_⟩ := Index.Safe.leave (Extent.refl _) done.valid leave
+    have caller := (Pass.Safe.leave.progress (b := true) leave).cur.trans done.unit
+    exact ih ⟨site.registry,site.home,site.clear,valid,Bound.more grow done.arg,caller,site.after⟩ tail
+
+/-- The first pattern retains the parent's export constraint. Only
+the subsequent alternatives check against the newly exported names. -/
+theorem ArmContext.expand {bound : Option Exports}
+    (site : ArmContext c b z t) (fresh : top b = [])
+    (run : (Check.patternAt (d+1) (.mk (.or ps) s) t bound).run b = .ok (pat,z))
+    (mem : p ∈ ps) :
+    ∃ a r u bd, top a = [] ∧ (Check.patternAt d p t bd).run a = .ok (r,u) ∧
+      ArmContext c a u t := by
+  obtain ⟨first,m,rows,_,one,_,later⟩ := checkedAlternatives run
+  cases ps with
+  | nil => simp at mem
+  | cons q rest =>
+    rcases List.mem_cons.mp mem with rfl | member
+    · exact ⟨b,first,m,bound,fresh,one,site.registry,site.home,site.clear,
+        site.valid,site.arg,site.unit,(alternativeTables later).trans site.after⟩
+    obtain ⟨_,a,r,u,_,enter,check,_,_,child⟩ :=
+      later.site (afterCheck site one) (p := p) member
+    exact ⟨a,r,u,_,by cases enter; rfl,check,child⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

@@ -167,6 +167,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``QueueAt.budget, ``OrderedInput.ordered, ``sequentialValue, ``flatValueDispatch,
     ``probeSlots, ``payloadReady, ``actionPayload,
     ``replayPattern,
+    ``ArmContext.scan, ``AlternativeRuns.site, ``ArmContext.expand, ``QueueAt.lookups, ``queuePlan,
     ``InferenceOrder.bounds, ``ValuePath.room, ``valueArmLookups,
     ``valueArmPlan,
     ``ArmScan.failure,

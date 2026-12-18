@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordArmSites
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordReplay
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOrdered
 
 /-! F0019, #440. Locate the constructor table for a value pattern
@@ -150,7 +150,7 @@ theorem valueArmLookups {raw result : V} {after : St} {τ : Ty}
       BeforeRow d xs t i q w start want order ∧ Check.enter.run q = .ok ((),a) ∧
       (Check.patternAt d p t none).run a = .ok (pat,m) ∧
       (Check.exprAt d body w).run m = .ok (r,y) ∧ Front.lay st Front.layDepth r.ty = some τ ∧
-      ArmScan c d a p t n := by
+      ArmContext c a m t ∧ ArmScan c d a p t n := by
   obtain ⟨v,u,start,order,rows,finish,q,a,pat,m,w,r,y,expr,picked,runs,cover,row,
     prior,enter,pattern,child,lay⟩ := valueArmLayout visit pos
   have same := recorded expr
@@ -171,10 +171,9 @@ theorem valueArmLookups {raw result : V} {after : St} {τ : Ty}
     (unit.trans (cur.trans base))
   have last := (afterPattern prior runs pos enter pattern).trans
     (((Pass.Safe.exhaustive _ _ _).tables cover).trans post)
-  have facts := BodyStmt.Guard.orderedFacts reg atA (Bound.more le arg) pattern caller last
+  have site : ArmContext c a m v.ty := ⟨reg,home,clear,atA,Bound.more le arg,caller,last⟩
   exact ⟨v,u,start,order,q,a,pat,m,w,r,y,expr,rfl,picked,prior,enter,pattern,child,lay,
-    facts.2 ⟨home,clear⟩,fun le ok =>
-      BodyStmt.Guard.Prefixes.lookups home clear (by omega) ok facts.1⟩
+    site,site.scan pattern (by omega)⟩
 
 private theorem nameFacts (path : ValuePath rs Γ c d b e want n) :
     BodyStmt.Separate c ∧ BodyStmt.Spare c := by
@@ -221,7 +220,7 @@ theorem valueArmPlan {Φ : FnTyEnv} {raw result : V} {after : St} {τ σ : Ty}
       (BodyStmt.Frame q (Γ.extend (c.temp "ms") σ) c.deeper →
         BodyStmt.Post st m (BodyStmt.letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx ∧
         BodyStmt.Separate r.cx ∧ BodyStmt.Spare r.cx) := by
-  obtain ⟨v,u,start,order,q,a,pat,m,w,val,y,expr,same,picked,prior,enter,pattern,child,ty,sites⟩ :=
+  obtain ⟨v,u,start,order,q,a,pat,m,w,val,y,expr,same,picked,prior,enter,pattern,child,ty,_,sites⟩ :=
     valueArmLookups selected visit valid expected post pos recorded
   obtain ⟨r,hit,ok⟩ := BodyStmt.Guard.checked c d pattern (sites.lookups fuel scan) (Φ := Φ) (c := c.deeper)
     rfl rfl layout (protectedScrutinee c) BodyStmt.Guard.variableRead scan
@@ -232,5 +231,69 @@ theorem valueArmPlan {Φ : FnTyEnv} {raw result : V} {after : St} {τ σ : Ty}
   obtain ⟨sep,space⟩ := nameFacts visit.path
   obtain ⟨out,fresh,spare⟩ := ok.post (scopeFrame enter frame) sep space.deeper
   exact ⟨⟨ok.state.trans visit.finalState,out⟩,fresh,spare⟩
+
+/-- The queue spends one unit to expand an alternative. The checker
+spends one level to check each of its children. Keep those decreases
+together even when the queue also skipped earlier tests. -/
+theorem QueueAt.lookups {Φ : FnTyEnv} {σ τ : Ty} {raw result : V} {after : St}
+    {cx : Cx} {input : Open Φ σ} {queue : Arms}
+    (selected : BodyLimits.roots st = .ok rs)
+    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after (n+1) Γ c τ)
+    (valid : Index.State (extent b) b) (expected : Good (extent b) want)
+    (post : Pass.Tables z c.st)
+    (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
+    (path : QueueAt cx t input n xs k queue) :
+    ∀ {p body pos}, _root_.Surface.Arm.mk p body pos ∈ queue →
+      ∃ j a pat m bd, k < j ∧ j ≤ d ∧ top a = [] ∧
+        (Check.patternAt j p t bd).run a = .ok (pat,m) ∧ ArmContext c a m t := by
+  induction path with
+  | start =>
+    intro p body pos mem
+    obtain ⟨i,index⟩ := List.mem_iff_getElem?.mp mem
+    obtain ⟨_,_,_,_,_,a,pat,m,_,_,_,_,_,_,_,enter,check,_,_,ctx,_⟩ :=
+      valueArmLookups selected visit valid expected post index recorded
+    obtain ⟨_,_,hc⟩ := visit.checked
+    have depth := (visit.path.room hc selected).2
+    exact ⟨d,a,pat,m,none,by omega,Nat.le_refl _,by cases enter; rfl,check,ctx⟩
+  | expand prior ih =>
+    intro p body pos mem
+    rcases List.mem_append.mp mem with first | tail
+    · obtain ⟨q,member,eq⟩ := List.mem_map.mp first
+      cases eq
+      obtain ⟨j,a,r,u,bd,room,le,fresh,check,site⟩ := ih (.head _)
+      cases j with
+      | zero => omega
+      | succ j =>
+        obtain ⟨entry,pat,m,bd,empty,run,ctx⟩ := site.expand fresh check member
+        exact ⟨j,entry,pat,m,bd,by omega,by omega,empty,run,ctx⟩
+    obtain ⟨j,a,r,u,bd,room,rest⟩ := ih (List.mem_cons_of_mem _ tail)
+    exact ⟨j,a,r,u,bd,by omega,rest⟩
+  | next prior single hit conditional ih =>
+    intro p body pos mem
+    obtain ⟨j,a,r,u,bd,room,rest⟩ := ih (List.mem_cons_of_mem _ mem)
+    exact ⟨j,a,r,u,bd,by omega,rest⟩
+
+/-- The matched test and the bindings come from the head actually
+reached, including a later alternative with an export constraint. -/
+theorem queuePlan {Φ : FnTyEnv} {raw result : V} {after : St} {τ σ : Ty}
+    {rest : Arms}
+    (selected : BodyLimits.roots st = .ok rs)
+    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after (n+1) Γ c τ)
+    (valid : Index.State (extent b) b) (expected : Good (extent b) want)
+    (post : Pass.Tables z c.st)
+    (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
+    (layout : Front.lay c.st Front.layDepth t = some σ)
+    (path : QueueAt c.deeper t (fun _ => varAt (Φ := Φ) (c.temp "ms") σ)
+      n xs (k+1) (.mk p body sp :: rest))
+    (scan : BodyLimits.pattern c false k t p = .ok ()) :
+    Matched (Γ.extend (c.temp "ms") σ) c.deeper k p t
+      (fun _ => varAt (Φ := Φ) (c.temp "ms") σ) := by
+  obtain ⟨j,a,pat,m,bd,room,_,_,run,ctx⟩ :=
+    path.lookups selected visit valid expected post recorded (.head _)
+  have lookups := (ctx.scan run room).lookups (Nat.le_succ k) scan
+  obtain ⟨r,hit,ok⟩ := BodyStmt.Guard.checked c j (replayPattern run) lookups
+    (Φ := Φ) (c := c.deeper) rfl rfl layout (protectedScrutinee c) BodyStmt.Guard.variableRead scan
+  have bound : Γ.extend (c.temp "ms") σ (c.temp "ms") = some σ := by simp [TyEnv.extend]
+  exact ⟨r,hit,ok.ready bound,ok.test bound⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
