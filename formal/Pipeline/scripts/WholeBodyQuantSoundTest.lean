@@ -399,6 +399,24 @@ private theorem singleUnionChildren {st : St} {rs : RequestRoots st}
   simp only [List.mem_singleton,forall_eq]
   exact .atom .boolean trivial
 
+/-- A translated expression binder before another binder receives
+a second allowance for enumeration, in the actual translated scope. -/
+private theorem paidUnionStep {st : St} {rs : RequestRoots st}
+    {start a : St} {d budget l k : Nat} {c target : Cx} {Γ Δ : TyEnv}
+    {Φ : FnTyEnv} {pat : _root_.Surface.Pattern} {acc t} {loc : Span}
+    {bs rest : List SBinder} {next : SBinder} {e value : SExpr}
+    {σ : Ty} {term : Tm Φ Δ (.set σ)}
+    (scan : UnionScan c (budget+1) l bs value)
+    (suffix : LocalBinders rs d start bs budget Δ c a acc
+      (.mk pat (.in_ e) loc :: next :: rest) (k+1) Φ Δ target)
+    (translation : UnionPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.in_ e) loc :: next :: rest))
+    (read : binderDom (k+1) Φ Δ target pat.sp (.in_ e) = .ok (⟨.set σ,term⟩,t,false))
+    (closed : target.closedValues t = true) :
+    tyDom (k+1) Φ Δ target t ≠ .error exhausted := by
+  have paid := scan.expressionProbe suffix translation read (by simp)
+  exact (closedBudget closed).2 (paid closed)
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -430,6 +448,7 @@ private theorem singleUnionChildren {st : St} {rs : RequestRoots st}
     ``binderDomainPlain, ``collectionWant, ``collectionDomainPlain, ``filteredDomain,
     ``projectionBinderInputs, ``projectedBinder,
     ``singleProjectionInputs, ``singleUnionChildren,
+    ``UnionScan.expressionProbe, ``paidUnionStep,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

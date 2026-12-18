@@ -1,5 +1,14 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 198, pay for expression probes from the translated prefix
+
+`UnionScan.expressionProbe` matches the type from `binderDom`
+to the size scan by the actual `UnionPrefix`. Changes to locals
+and temporary depth preserve this lookup and closedness. It
+supplies `ProbeBudget` for a nonfinal expression binder, including
+after an arbitrary prefix. `paidUnionStep` derives nonexhaustion
+in that scope. The integration audit verified 95 reports.
+
 ## Checkpoint 197, recover the nonfinal probe at its exact index
 
 The private domain scan induction now retains the extra `.tyDom`

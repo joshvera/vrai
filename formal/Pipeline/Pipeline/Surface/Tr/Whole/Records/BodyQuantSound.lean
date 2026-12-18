@@ -490,6 +490,47 @@ theorem singleProjectionInputs {value : SExpr} {g : Option SExpr}
   intro _ _ _ _ _
   exact ⟨fun ne => False.elim (ne rfl),fun _ _ => rfl⟩
 
+private theorem closedAtState {left right : Cx} (same : left.st = right.st)
+    (t : Check.Ty) : left.closedValues t = right.closedValues t := by
+  cases t <;> try rfl
+  case def_ => rw [Cx.closedValues,Cx.closedValues,same]
+  case set u => exact closedAtState same u
+termination_by structural t
+
+/-- Match the expression binder's returned type to the one used by
+the scan. The actual translated prefix may have changed locals and
+temporary depth, both irrelevant to this probe. -/
+theorem UnionScan.expressionProbe {value : SExpr} {typed : Bool}
+    {σ : Ty} {term : Tm Φ Δ (.set σ)}
+    (scan : UnionScan c (budget+1) l bs value)
+    (suffix : LocalBinders rs d start bs budget Δ c a acc
+      (.mk pat (.in_ e) loc :: rest) (k+1) Φ Δ target)
+    (translation : UnionPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.in_ e) loc :: rest))
+    (read : binderDom (k+1) Φ Δ target pat.sp (.in_ e) = .ok (⟨.set σ,term⟩,t,typed))
+    (later : rest ≠ []) :
+    ProbeBudget (k+1) Φ Δ target t typed := by
+  rw [binderDom] at read
+  cases hit : target.patTyRec target.unit pat.sp with
+  | none => rw [hit] at read; contradiction
+  | some actual =>
+    rw [hit] at read
+    cases trm : tr k Φ Δ target e <;> simp only [trm,Bind.bind,Except.bind,pure,Except.pure] at read
+    · contradiction
+    cases read
+    intro closed
+    obtain ⟨prior,split,_,cost⟩ := suffix.prefixRun
+    obtain ⟨base,same,entries,_⟩ := scan.entries
+    rw [split] at entries
+    have caller := translation.caller.trans (congrArg BodyStmt.caller same.symm)
+    have state := congrArg Cx.st caller
+    change target.st = base.st at state
+    change (BodyStmt.caller target).patTyRec (BodyStmt.caller target).unit pat.sp = _ at hit
+    rw [caller] at hit
+    rw [closedAtState state] at closed
+    obtain ⟨_,size⟩ := unionSizeAtPrefix entries cost later hit closed
+    exact scannedClosedCost size
+
 end
 
 /-- A domain in the pending queue has no single-visit certificate.
