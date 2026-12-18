@@ -59,21 +59,25 @@ theorem EndpointRegion.localRow {id i : Nat} {rows row}
   cases decl
   rfl
 
-/-- A remaining failure would require a previously populated local
-row to lose its index *after* the original bound was checked. -/
-def EndpointTagGap (c : ScanCx) (site : Span) : Prop :=
-  ∃ id i, resolved c site = some (.ctor (.def_ id) i) ∧
-    (BodyLimits.ctors c (.def_ id))[i]? = none ∧
-    (∀ key, (id,i) ∉ c.st.ctors.getD key []) ∧
-    ∃ key root depth start last result name rows row,
-      EndpointRun c key root depth start last result ∧
-      last.types[id]? = some ⟨name,.variant rows⟩ ∧ rows[i]? = some row
+/-- Unlike global constructors, generic variants and Result have no
+registry entry. Selection protects every populated slot across both
+ordinary declaration fills and lazy instantiation. -/
+theorem EndpointRun.localConstructor {id i : Nat} {key name rows row}
+    (writer : EndpointRun c key x d b z v) (selected : roots c.st = .ok rs)
+    (slot : z.types[id]? = some ⟨name,.variant rows⟩) (pos : rows[i]? = some row) :
+    (BodyLimits.ctors c (.def_ id))[i]? = some row := by
+  cases rows with
+  | nil => simp at pos
+  | cons =>
+    have ordered := Pass.ownerKeysUnique (BodyLimits.roots_distinctDeclarations selected)
+    rw [BodyLimits.ctors,writer.variants ordered slot]
+    exact pos
 
 theorem EndpointRegion.callGap (reg : EndpointRegion c c.st b z)
     (run : ValueRun d b e w z) (body : (Check.exprBodyAt d e w).run b = .ok (v,a))
     (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
     (clean : resolutionClash c site = false) (write : LocalWrite site a)
-    (gap : Requirements.CallGap c site loc) : EndpointTagGap c site := by
+    (gap : Requirements.CallGap c site loc) : False := by
   obtain ⟨u,r,note,target⟩ := write
   have read := reg.nameRead run body hc clean note
   have tail := (reg.body run body).calls
@@ -104,10 +108,7 @@ theorem EndpointRegion.callGap (reg : EndpointRegion c c.st b z)
           contradiction
         obtain ⟨_,_,_,_,_,_,_,writer,slot,atRow⟩ :=
           (reg.body run body).localRow after.toTables valid decl pos
-        refine ⟨_,_,read,miss,?_,_,_,_,_,_,_,_,_,_,writer,slot,atRow⟩
-        intro key present
-        obtain ⟨_,hit⟩ := publishedConstructor (c := c) hc selected present
-        rw [hit] at miss
+        rw [writer.localConstructor selected slot atRow] at miss
         contradiction
 
 namespace EndpointValue
@@ -118,7 +119,7 @@ theorem specializedGap {ts mem}
     (seen : EndpointValue c c.st (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
     (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
     (bad : (Requirements.forValue c n s (.call (.mk (.genericPath p ts (some mem)) sp) args)).issue
-      loc .missingRecord) : EndpointTagGap c p.span := by
+      loc .missingRecord) : False := by
   obtain ⟨clean,_,gap⟩ := Requirements.callReady (p := p)
     (x := .mk (.genericPath p ts (some mem)) sp) (.inr ⟨_,_,_,rfl⟩) bad
   obtain ⟨d,_,_,_,run,_,reg⟩ := seen
@@ -144,8 +145,7 @@ theorem namedGap (reg : EndpointRegion c c.st b z)
     (good : Index.Good (Index.extent b) w) (ok : BodyLimits.site c s = .ok ())
     (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
     (bad : (Requirements.forValue c n s (.call (.mk (.path p) sp) args)).issue loc .missingRecord) :
-    EndpointTagGap c p.span ∨
-      Vacant (.mk (.call (.mk (.path p) sp) args) s) p.span b z := by
+    Vacant (.mk (.call (.mk (.path p) sp) args) s) p.span b z := by
   obtain ⟨clean,plain,gap⟩ := Requirements.callReady (p := p)
     (x := .mk (.path p) sp) (.inl ⟨_,rfl⟩) bad
   obtain ⟨v,a,body,_⟩ := run.body
@@ -159,12 +159,12 @@ theorem namedGap (reg : EndpointRegion c c.st b z)
     | zero => rw [Check.callExprAt] at call; contradiction
     | succ =>
       rcases classifyAt call reg.valid good plain with builtin | write
-      · refine .inr (builtin.inferredWith ok run ?_ call).vacant
+      · refine (builtin.inferredWith ok run ?_ call).vacant
         intro rat _
         have agree := reg.agreement run hc ok body
         rw [rat] at agree
         exact Or.resolve_right agree fun h => by cases h.1
-      exact .inl (reg.callGap run body hc selected clean write gap)
+      exact (reg.callGap run body hc selected clean write gap).elim
 
 end EndpointRegion
 

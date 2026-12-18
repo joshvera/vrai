@@ -183,7 +183,7 @@ theorem endpointSnapshot {e u adjust key}
       BodyHistory.Index.PreservesTypes (BodyHistory.Index.cells z) (BodyHistory.Index.cells st) ∧
       BodyHistory.Pass.ResFrame z st ∧ BodyHistory.Index.KeepsConstants s.consts st.consts ∧
       (∀ {rs}, roots st = .ok rs → BodyHistory.Pass.CallFrame z st) ∧
-      BodyHistory.Pass.Published z.ctors st.ctors ∧
+      BodyHistory.Pass.Published z.ctors st.ctors ∧ BodyHistory.Index.VariantRows st.units z.types st.types ∧
       BodyHistory.Stable s st ∧ BodyHistory.Pass.modeBits st = BodyHistory.Pass.modeBits s ∧
       (Check.boundConstAt (d+1) original dec).run s = .ok (key,out) ∧
       (Check.exprAt d original (some .int)).run
@@ -201,7 +201,7 @@ theorem endpointSnapshot {e u adjust key}
     rw [BodyHistory.recordingStartOfStable (w := history)
       (BodyHistory.resolvedInputStability history)] at modes
     exact congrArg Prod.fst modes
-  refine ⟨d,original,dec,s,v,z,post,name,out,valid,active,saved,types,resolutions,constants,?_,calls.2,input,flags,rest⟩
+  refine ⟨d,original,dec,s,v,z,post,name,out,valid,active,saved,types,resolutions,constants,?_,calls.2.1,calls.2.2,input,flags,rest⟩
   intro rs selected
   exact calls.1.frame ((BodyHistory.Index.headerEnv history).log
     (BodyHistory.Pass.unique (BodyLimits.roots_distinctDeclarations selected)))
@@ -219,7 +219,7 @@ theorem endpointCallSnapshot {e u adjust key}
         .ok (v,z) ∧
       z.boundExprs.get? key = none ∧ st.boundNames.get? key = some (z.boundInfo name) ∧
       s.record = true ∧ s.cur = u ∧ Pass.ResFrame z st ∧ Pass.CallFrame z st := by
-  obtain ⟨d,original,dec,s,v,z,post,name,out,_,active,_,_,res,_,calls,_,_,_,_,expr,rfl,
+  obtain ⟨d,original,dec,s,v,z,post,name,out,_,active,_,_,res,_,calls,_,_,_,_,_,expr,rfl,
     home,_,_,stored,fresh,_,scope⟩ := endpointSnapshot hc hit
   cases stored with
   | fold => exact False.elim (computed _ _ rfl)
@@ -229,7 +229,7 @@ theorem endpointSource {e u adjust key}
     (hc : Check.checkModel g m true = .ok st)
     (hit : st.boundExprs.get? key = some (e,u,adjust)) :
     EndpointSource st key e u adjust := by
-  obtain ⟨d,original,dec,s,v,z,post,name,out,_,_,_,_,_,_,_,_,source⟩ := endpointSnapshot hc hit
+  obtain ⟨d,original,dec,s,v,z,post,name,out,_,_,_,_,_,_,_,_,_,source⟩ := endpointSnapshot hc hit
   exact ⟨d,original,dec,s,v,z,post,name,out,source⟩
 
 /-- Nonliteral endpoints are checked exactly as scanned. In particular,

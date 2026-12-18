@@ -298,9 +298,16 @@ and derived fields. `Index.GetterIndex` links each installed getter row to
 the signature read at registration. `Index.ExitTrail` carries every
 published constructor pair from the first endpoint exit to the completed
 table. `Pass.Ready.published` covers earlier resolutions even if a later
-declaration makes the name ambiguous. `EndpointRegion.callGap` rules
-out these and option constructors. The remaining case is a local nominal
-row never published under a global name.
+declaration makes the name ambiguous.
+
+Generic variants and Result can have no global constructor entry.
+`EndpointRegion.localRow` follows the allocated row to the original
+endpoint exit. `Pass.definitionFills` traces each ordinary declaration
+write to a reservation that has no readable constructors. Lazy generic
+instantiation fills its own freshly reserved slot. `Index.VariantRows`
+therefore preserves every populated variant through both kinds of write.
+`EndpointRegion.callGap` excludes a missing row for these local indices,
+published constructors and options.
 
 `EndpointRegion.namedGap` reduces an unwritten named call to the exact
 visit of an inferred option. A rational call fails its type check in the

@@ -19,6 +19,7 @@ the reservation while field types can allocate further rows. -/
 private theorem allocate {α : Type} [Bound α] {n : Extent} {key : String} {tys : List Check.Ty}
     {name unit initial} {f : M α} (kind : α → Check.DefKind) (ok : Good n initial)
     (args : Good n tys) (value : ∀ {m x}, Good m x → Good m (kind x))
+    (empty : Pass.Unfilled initial = true) (effects : Pass.Safe f)
     (safe : ∀ m, n ≤ m → Safe m f) :
     Safe n (do
       let reserve : M Nat := do
@@ -50,16 +51,19 @@ private theorem allocate {α : Type} [Bound α] {n : Extent} {key : String} {tys
     refine ⟨Good.arrayPush old.types (Good.row (Bound.more (Extent.trans small le) ok)),
       old.names,old.ctors,old.atoms,old.aliases,old.consts,old.callables,old.derived,old.body,
       old.self,old.subst,Good.cons (Good.makePair (Good.makePair trivial args') fresh) old.monoTypes,
-      Good.insert old.origin (Good.makePair trivial args'),old.pending,old.homes.push,old.entries,
+      Good.insert old.origin (Good.makePair trivial args'),old.pending,old.homes.push,old.entries.rows .push,
       old.tyAt,old.monoTy,old.patTy,old.monoPat,old.owned,old.getters⟩
   have lower := Extent.trans small le
   obtain ⟨large,post,payload⟩ := safe _ lower (by simp only [extent,Array.size_push]; exact Extent.refl _)
     (by simp only [extent,Array.size_push]; exact start) body
+  have blank : Pass.Reserved z.types s.types.size name :=
+    ⟨initial,(effects.tables body).slot Array.getElem?_push_size,empty⟩
   simp only [extent,Array.size_modify]
   refine ⟨Extent.trans lower large,?_,Bound.more large fresh⟩
   exact ⟨Good.modifyArray post.types (fun _ _ => Good.row (value payload)),post.names,post.ctors,
     post.atoms,post.aliases,post.consts,post.callables,post.derived,post.body,post.self,post.subst,
-    post.monoTypes,post.origin,post.pending,post.homes.modify,post.entries,
+    post.monoTypes,post.origin,post.pending,post.homes.modify,
+    post.entries.rows (.fill (name := name) (fun _ => blank)),
       post.tyAt,post.monoTy,post.patTy,post.monoPat,post.owned,post.getters⟩
 
 theorem advance_instTysAt {n k} (_ih : Step n) a b c (_b : Good k b) :
@@ -76,14 +80,16 @@ theorem advance_instTysAt {n k} (_ih : Step n) a b c (_b : Good k b) :
   apply read
   intro u hu vu
   split
-  · apply allocate Check.DefKind.struct (Good.makeRecords Good.nil) _ Good.makeRecords
+  · apply allocate Check.DefKind.struct (Good.makeRecords Good.nil) _ Good.makeRecords rfl
+      (by have _ih := Pass.step n; checker_effect)
     all_goals checker_index
   apply read
   intro w hw vw
   split
   · split
     · checker_index
-    · apply allocate Check.DefKind.variant (Good.makeVariants Good.nil) _ Good.makeVariants
+    · apply allocate Check.DefKind.variant (Good.makeVariants Good.nil) _ Good.makeVariants rfl
+        (by have _ih := Pass.step n; checker_effect)
       all_goals checker_index
     · checker_index
   · checker_index

@@ -47,9 +47,10 @@ theorem Safe.fields a : Safe k (Check.fields a) := by
 
 private theorem fill {s t : St} {id key kind} (ok : State (extent s) s)
     (good : Good (extent s) kind)
-    (_blank : Pass.OrderedTypes s.units → Pass.Reserved s.types id key)
+    (blank : Pass.OrderedTypes s.units → Pass.Reserved s.types id key)
     (write : (Check.setKind id kind).run s = .ok ((),t)) :
     State (extent t) t := by
+  have keep := VariantRows.fill (f := fun d => {d with kind := kind}) blank
   cases write
   simp only [extent,Array.size_modify]
   checker_index

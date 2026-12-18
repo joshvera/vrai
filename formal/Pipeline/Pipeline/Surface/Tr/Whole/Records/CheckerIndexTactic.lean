@@ -323,6 +323,12 @@ private partial def proveIndex (g : MVarId) : TacticM Unit := g.withContext do
           if (← h.getType).isAppOf ``Eq then
             h.refl
             continue
+          if (← h.getType).isAppOf ``VariantRows then
+            if (← observing? (do
+              let [] ← h.applyConst ``VariantRows.refl | throwError "changed nominal rows"
+              pure ())).isNone then
+              h.assumption
+            continue
           if (← h.getType).isAppOf ``Pass.Published then
             if (← observing? (do
               let [] ← h.applyConst ``Pass.Published.refl | throwError "changed constructor table"

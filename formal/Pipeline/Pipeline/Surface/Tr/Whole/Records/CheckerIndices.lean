@@ -283,9 +283,46 @@ theorem GetterIndex.append {s : St} {owner name key ty ps}
   cases List.mem_singleton.mp added
   exact ⟨ps,sig⟩
 
+/-- A readable variant row cannot be the empty reservation of
+a later declaration, even when that declaration is still pending. -/
+def VariantRows (units : Array Check.SrcUnit) (a b : Array Check.TypeDef) : Prop :=
+  Pass.OrderedTypes units → ∀ {id : Nat} {name head tail},
+    a[id]? = some ⟨name,.variant (head :: tail)⟩ →
+    b[id]? = some ⟨name,.variant (head :: tail)⟩
+
+namespace VariantRows
+variable {units : Array Check.SrcUnit} {a b c : Array Check.TypeDef}
+
+theorem refl : VariantRows units a a := fun _ _ _ _ _ hit => hit
+
+theorem trans (first : VariantRows units a b) (last : VariantRows units b c) :
+    VariantRows units a c := fun ok _ _ _ _ hit => last ok (first ok hit)
+
+theorem push {row} : VariantRows units a (a.push row) := by
+  intro _ i name head tail hit
+  have lt := (Array.getElem?_eq_some_iff.mp hit).choose
+  rw [Array.getElem?_push_lt lt,← Array.getElem?_eq_getElem lt]
+  exact hit
+
+theorem fill {id name f} (blank : Pass.OrderedTypes units → Pass.Reserved a id name) :
+    VariantRows units a (a.modify id f) := by
+  intro ok j k head tail hit
+  have ne : id ≠ j := by
+    rintro rfl
+    obtain ⟨kind,slot,empty⟩ := blank ok
+    rw [hit] at slot
+    cases slot
+    contradiction
+  rw [Array.getElem?_modify,ite_eq_right ne]
+  exact hit
+
+theorem later {s t} (step : Pass.Tables s t) : VariantRows t.units s.types t.types :=
+  fun _ _ _ _ _ hit => step.slot hit
+end VariantRows
+
 /-- Registration may continue after the bound has been evaluated.
 The global constructor list grows independently of the callable log. -/
-def ExitTrail (s t : St) := CallTrail s t ∧ Pass.Published s.ctors t.ctors
+def ExitTrail (s t : St) := CallTrail s t ∧ Pass.Published s.ctors t.ctors ∧ VariantRows t.units s.types t.types
 
 def callHistory (s : St) := fun prior => ExitTrail prior s
 
@@ -326,7 +363,7 @@ theorem Entries.keep {s t : St} (h : Entries s)
     (flags : Pass.modeBits t = Pass.modeBits s)
     (keys : t.boundExprs = s.boundExprs) (names : t.boundNames = s.boundNames)
     (trail : TypeTrail s t) (keep : KeepsConstants s.consts t.consts) (step : CallTrail s t)
-    (published : Pass.Published s.ctors t.ctors) :
+    (published : Pass.Published s.ctors t.ctors) (rows : VariantRows t.units s.types t.types) :
     Entries t := by
   intro k x hit
   rw [keys] at hit
@@ -336,7 +373,14 @@ theorem Entries.keep {s t : St} (h : Entries s)
   exact .first input modes run checked fresh payload write context valid prior
     (fun o p a => trail.occupied o p (saved o p a)) (agree.trans trail.types)
     (Pass.ResFrame.trans rest trail.resolutions) (fun k found => keep k (present k found))
-    ⟨CallTrail.trans calls.1 step source,calls.2.trans published⟩
+    ⟨CallTrail.trans calls.1 step source,calls.2.1.trans published,by
+      have units : t.units = s.units := congrArg BodyLimits.Cache.Source.units source
+      rw [units] at rows ⊢
+      exact calls.2.2.trans rows⟩
+
+theorem Entries.rows {s : St} {a : Array Check.TypeDef} (known : Entries s)
+    (later : VariantRows s.units s.types a) : Entries {s with types := a} :=
+  known.keep rfl rfl rfl rfl ⟨.refl s,.refl _,.same rfl rfl rfl⟩ .refl (.same rfl rfl) .refl later
 
 abbrev State (n : Extent) (s : St) := Indexed n s (Entries s)
 
