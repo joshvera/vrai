@@ -174,4 +174,49 @@ theorem ordinary {recv : Tm Φ Γ ρ}
   rw [pass]
   exact out
 
+/-- An active key without an installed signature triggers the recursive
+retry. Its receiver is scanned again in the caller. Only the body sees
+the new signature, after charging for the singleton unpack. -/
+theorem retryScan {j : Nat} {q : BodyLimits.ScanCx} {s : Span}
+    (call : BodyLimits.Failure.inlineCall j q n s key (some x) [] = .ok ())
+    (item : q.st.fnDefs.get? key = some (fn,home))
+    (sig : q.st.callables.get? key = some (.fn [t] r))
+    (receiver : fn.selfParam.isSome = true)
+    (param : Front.lay q.st Front.layDepth t = some σ)
+    (layout : Front.lay q.st Front.layDepth r = some τ)
+    (localUnit : home = q.unit) (empty : q.recs = [])
+    (active : q.active.contains key = true) :
+    (r == .nat) = false ∧ (t == .nat) = false ∧
+    BodyLimits.Failure.visit j q (n-1) (.value x) = .ok () ∧ 4 < n ∧
+    BodyLimits.Failure.visit j
+      {BodyLimits.Failure.callScope q key fn home with recs := [(key,σ,τ)]}
+      (n-4) (.block false fn.body) = .ok () := by
+  have mapped : [r,t].mapM (Front.lay q.st Front.layDepth) = some [τ,σ] := by
+    rw [List.mapM_cons,List.mapM_cons,layout,param]; rfl
+  obtain ⟨_,_,rest⟩ := BodyLimits.splitRun call
+  simp only [item,sig,pure_bind,Option.isSome_some,receiver,bne_self_eq_false,
+    Bool.not_false,Bool.true_and,Bool.false_and,Bool.false_eq_true,↓reduceIte,
+    localUnit] at rest
+  obtain ⟨_,_,retry⟩ := BodyLimits.splitRun rest
+  simp only [empty,active,Bool.or_true,↓reduceIte] at retry
+  split at retry
+  · contradiction
+  rename_i nonNat
+  split at retry
+  · contradiction
+  rw [mapped] at retry
+  obtain ⟨_,replay,body⟩ := BodyLimits.splitRun retry
+  clear retry rest
+  have types : (r == .nat) = false ∧ (t == .nat) = false := by
+    simp at nonNat
+    exact ⟨beq_eq_false_iff_ne.mpr nonNat.1,beq_eq_false_iff_ne.mpr (Ne.symm nonNat.2)⟩
+  refine ⟨types.1,types.2,replay,?_⟩
+  suffices seen : BodyLimits.Failure.visit j
+      {BodyLimits.Failure.callScope q key fn home with recs := [(key,σ,τ)]}
+      (n-4) (.block false fn.body) = .ok () by
+    have fuel := room (n := n-2) seen
+    exact ⟨by omega,seen⟩
+  rw [localUnit]
+  exact body
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.GetterInline

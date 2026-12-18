@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 270
+# F0019 expression induction, #440 checkpoint 271
 
 ## Accepted interface change, derived field arity
 
@@ -335,6 +335,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 271, recursive getter fuel
+
+`GetterInline.retryScan` recovers the second receiver visit at
+`n - 1` in caller scope and the block visit at `n - 4` with the
+singleton signature installed. The latter implies `4 < n`.
+The proof uses the active stack and absence of an installed
+signature and excludes Nat parameters and results on this route.
+15 obligations remain.
 
 ### Checkpoint 270, inline reduction in the field induction
 
