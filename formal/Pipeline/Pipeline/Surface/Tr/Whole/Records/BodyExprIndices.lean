@@ -414,6 +414,52 @@ theorem RowPosition.indices {xs kw vw j} (pos : RowPosition d b xs kw vw j a x h
     exact ih state (Bound.more more (inferredIndex (Bound.more le key) kv))
       (inferredIndex (Bound.more more value) vv)
 
+theorem Initializers.indices {fs gs} (path : Initializers d fs b gs a)
+    (valid : Index.State (extent b) b) (fields : Good (extent b) fs) :
+    Index.State (extent a) a ∧ Good (extent a) fs := by
+  induction path with
+  | nil => exact ⟨valid,fields⟩
+  | cons found run _ ih =>
+    have hint := Good.some (Good.field (fields _ (List.mem_of_find?_eq_some found)))
+    obtain ⟨le,state,_⟩ := (Index.step d).exprAt _ _ hint (Extent.refl _) valid run
+    exact ih state (Bound.more le fields)
+
+/-- The successful struct lookup rules out the default row returned
+by an out-of-bounds read. Its owner survives the initializer loop. -/
+theorem spreadIndices {p args gs base sp v fs first}
+    (run : (Check.exprBodyAt (d+2) (.mk (.struct p args gs (some base)) sp) w).run b = .ok (v,z))
+    (start : (recordStart d p args gs w sp).run b = .ok (some (fs,first),a))
+    (valid : Index.State (extent b) b) : RhsIndices a (some v.ty) := by
+  obtain ⟨_,eq,_,_,_,_,pre,⟨id,ty,kind⟩,_⟩ := spreadRun run
+  cases Nat.succ.inj eq
+  rw [start] at pre
+  cases pre
+  obtain ⟨_,_,le,state⟩ := recordIndices start valid
+  rw [ty]
+  refine ⟨state,Good.some (Bound.more le (Index.Nominal.single ?_))⟩
+  by_cases lt : id < first.types.size
+  · exact lt
+  rw [getElem!_def,Array.getElem?_eq_none (Nat.le_of_not_gt lt)] at kind
+  contradiction
+
+theorem Slot.indices {sp i kind m} (pos : Slot c sp i b kind w n d a x hint m)
+    (valid : RhsIndices b w) : RhsIndices a hint := by
+  cases pos with
+  | initializer _ start _ pre found _ _ =>
+    obtain ⟨state,fields,_⟩ := recordIndices start valid.1
+    obtain ⟨after,rows⟩ := pre.indices state fields
+    exact ⟨after,Good.some (Good.field (rows _ (List.mem_of_find?_eq_some found)))⟩
+  | spread run start _ => exact spreadIndices run start valid.1
+  | fallback first _ pos => exact pos.indices first valid
+  | entry pos =>
+    have hints := mapIndices valid.2
+    exact pos.indices valid.1 (Good.first hints) (Good.second hints)
+  | seq pos => exact pos.indices ⟨valid.1,seqIndices valid.2⟩
+  | set pos _ => exact pos.indices ⟨valid.1,setIndices valid.2⟩
+  | member order _ pos =>
+    obtain ⟨state,dest⟩ := (order.indices valid.1).2
+    exact pos.indices ⟨state,setIndices dest⟩
+
 theorem statementRoom {step tail ss Γ} (path : StmtPath rs tail step d b ss n Γ c) :
     n+4 ≤ d ∧ d < checkDepth := by
   induction path with
