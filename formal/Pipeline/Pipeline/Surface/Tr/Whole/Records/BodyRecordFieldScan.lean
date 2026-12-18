@@ -1,0 +1,184 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocalScan
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueTables
+
+/-! F0019, #440. Select a stored row from the base check, transport
+it to the final model and project the checked component. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
+open _root_.Surface TypedTLA
+open _root_.Surface.Check (St V)
+open BodyHistory (bindRun)
+open BodyLimits (Scanned)
+open BodyStmt (scanCx)
+
+variable {st b mid after : St} {rs : BodyLimits.RequestRoots st} {Γ : TyEnv}
+  {Φ : FnTyEnv} {c : Cx} {w : Option Check.Ty} {raw result : V} {τ : Ty}
+  {depth d n fuel : Nat} {s : Span} {e : SExpr} {f : Ident}
+
+private theorem structRead {t : Check.Ty} {id : Nat} {fs : List Check.Field}
+    (query : (Check.structFields t).run b = .ok (some (id,fs),mid)) :
+    mid = b ∧ t = .def_ id ∧ ∃ name, b.types[id]? = some ⟨name,.struct fs⟩ := by
+  cases t <;> try cases query
+  case def_ j =>
+    simp only [Check.structFields,Check.defOf,StateT.run_bind,StateT.run_get,StateT.run_pure,pure_bind] at query
+    rw [getElem!_def] at query
+    cases row : b.types[j]? with
+    | none => rw [row] at query; cases query
+    | some r =>
+      obtain ⟨name,k⟩ := r
+      rw [row] at query
+      cases k <;> cases query
+      exact ⟨rfl,rfl,_,row⟩
+
+/-- In the stored case the checker performs no further writes after
+the base. A derived field records a function resolution instead. -/
+theorem fieldRun
+    (run : (Check.exprBodyAt (d+1) (.mk (.field e f) s) w).run b = .ok (raw,mid)) :
+    ∃ v u id name fs, (Check.exprAt d e none).run b = .ok (v,u) ∧
+      v.ty = .def_ id ∧ u.types[id]? = some ⟨name,.struct fs⟩ ∧
+      ((∃ fd, fs.find? (·.name == f.text) = some fd ∧ fd.ty = raw.ty ∧ u = mid) ∨
+       (fs.find? (·.name == f.text) = none ∧ ∃ key,
+          (Check.derivedField id f.text).run u = .ok (some (key,raw.ty),u) ∧
+          (Check.noteRes f.span (.fn key)).run u = .ok ((),mid))) := by
+  rw [Check.exprBodyAt.eq_def] at run
+  dsimp only [Expr.k] at run
+  obtain ⟨v,u,expr,rest⟩ := bindRun run
+  obtain ⟨opt,m,read,body⟩ := bindRun rest
+  cases opt with
+  | none => obtain ⟨_,_,_,bad⟩ := bindRun body; contradiction
+  | some pair =>
+    obtain ⟨id,fs⟩ := pair
+    obtain ⟨same,ty,name,row⟩ := structRead read
+    subst m
+    refine ⟨_,_,_,_,_,expr,ty,row,?_⟩
+    dsimp only at body
+    split at body
+    · rename_i fd hit
+      cases body
+      exact .inl ⟨fd,hit,rfl,rfl⟩
+    · rename_i miss
+      obtain ⟨o,z,derived,last⟩ := bindRun body
+      cases o with
+      | none => obtain ⟨_,_,_,bad⟩ := bindRun last; contradiction
+      | some pair =>
+        obtain ⟨key,t⟩ := pair
+        have unchanged : z = u := by
+          have eq := derived
+          simp only [Check.derivedField,StateT.run_bind,StateT.run_get,pure_bind,StateT.run_pure] at eq
+          exact (congrArg Prod.snd (Except.ok.inj eq)).symm
+        subst z
+        obtain ⟨_,_,note,done⟩ := bindRun last
+        cases done
+        exact .inr ⟨miss,key,derived,note⟩
+
+private theorem storedIndex {fs : List Check.Field} {fd : Check.Field}
+    (found : fs.find? (·.name == f.text) = some fd) :
+    ∃ i, fs.findIdx? (·.name == f.text) = some i ∧ (fs.map (·.ty))[i]? = some fd.ty := by
+  have read : (fs.zipIdx.map Prod.fst).find? (·.name == f.text) = some fd := by simpa using found
+  rw [List.find?_map] at read
+  obtain ⟨⟨a,j⟩,hit,eq⟩ := Option.map_eq_some_iff.mp read
+  dsimp only at eq
+  subst a
+  have indexed : fs[j]? = some fd := List.mem_zipIdx_iff_getElem?.mp (List.mem_of_find?_eq_some hit)
+  refine ⟨j,?_,by simp [indexed]⟩
+  rw [List.findIdx?_eq_fst_find?_zipIdx]
+  exact Option.map_eq_some_iff.mpr ⟨(fd,j),hit,rfl⟩
+
+private theorem mappedFields (fs : List Check.Field) :
+    fs.mapM (c.lay ·.ty) = (fs.map (·.ty)).mapM c.lay := by
+  induction fs with
+  | nil => rfl
+  | cons _ _ ih => simp only [List.map_cons,List.mapM_cons,ih]
+
+private theorem noResolution {id : Nat} {name : String} {fs : List Check.Field} {fd : Check.Field}
+    (scan : Scanned (depth+1) (scanCx c) n (.value (.mk (.field e f) s)))
+    (base : c.tyAtRec c.unit e.sp = some (.def_ id))
+    (decl : c.st.types[id]? = some ⟨name,.struct fs⟩)
+    (hit : fs.find? (·.name == f.text) = some fd) :
+    c.resAtRec c.unit f.span = none := by
+  have valid := List.find?_some hit
+  have any : fs.any (·.name == f.text) = true :=
+    List.any_eq_true.mpr ⟨_,List.mem_of_find?_eq_some hit,valid⟩
+  have opened : ∃ sc : BodyLimits.ScanCx, sc.toCx = scanCx c ∧
+      BodyLimits.Failure.visit (depth+1) sc n (.value (.mk (.field e f) s)) = .ok () :=
+    ⟨_,rfl,scan⟩
+  obtain ⟨a,same,ok⟩ := opened
+  obtain ⟨_,_,rest⟩ := BodyLimits.splitRun ok
+  obtain ⟨_,_,passed⟩ := BodyLimits.splitRun rest
+  obtain ⟨r,dispatch,_⟩ := BodyLimits.splitRun passed
+  obtain ⟨q,read,ret⟩ := BodyLimits.splitRun dispatch
+  change BodyLimits.resolution a f.span = .ok q at read
+  have eq : q = c.resAtRec c.unit f.span := by
+    simp only [BodyLimits.resolution,BodyLimits.resolved,same,Bind.bind,Except.bind,pure,Except.pure] at read
+    repeat' first | contradiction | split at read | (cases read; rfl)
+  rw [← eq]
+  cases q with
+  | none => rfl
+  | some r =>
+    have ty : BodyLimits.typed a e.sp = some (.def_ id) := by rw [same]; exact base
+    have row : a.st.types[id]? = some ⟨name,.struct fs⟩ := by rw [same]; exact decl
+    simp only [_root_.Surface.Expr.k,ty,row,any] at ret
+    cases ret
+
+/-- The only field case delegated to function translation. The read
+misses every stored field and the checker records that exact key. -/
+def DerivedRun (d : Nat) (b : St) (e : SExpr) (f : Ident) (raw : V) (mid : St) : Prop :=
+  ∃ v u id name fs key, (Check.exprAt d e none).run b = .ok (v,u) ∧
+    v.ty = .def_ id ∧ u.types[id]? = some ⟨name,.struct fs⟩ ∧
+    fs.find? (·.name == f.text) = none ∧
+    (Check.derivedField id f.text).run u = .ok (some (key,raw.ty),u) ∧
+    (Check.noteRes f.span (.fn key)).run u = .ok ((),mid)
+
+/-- At a stored field, the successful scan rules out a stray resolution.
+Project the first matching declaration from the actual operand layout. -/
+theorem scannedField (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (fits : n ≤ fuel)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.field e f) s)))
+    (plain : c.wantAtRec c.unit s = none)
+    (derived : DerivedRun d b e f raw mid → BodyExpr.Ready n Φ Γ c (.mk (.field e f) s) τ)
+    (child : n-2 < n → ∀ {i p m v σ}, d = i+2 →
+      Visit rs i b e none p m v mid (fuel-2) Γ c σ →
+      Scanned (depth-1) (scanCx c) (n-2) (.value e) →
+      BodyExpr.Ready (n-2) Φ Γ c e σ) :
+    BodyExpr.Ready n Φ Γ c (.mk (.field e f) s) τ := by
+  obtain ⟨v,u,id,name,fs,run,ty,row,stored|⟨miss,key,lookup,note⟩⟩ := fieldRun here.body
+  case inr => exact derived ⟨_,_,_,_,_,_,run,ty,row,miss,lookup,note⟩
+  obtain ⟨fd,hit,eq,rfl⟩ := stored
+  have read := here.operandRead selected trivial run (fun slot => slot.field)
+  have base := read.trans (congrArg some ty)
+  have regular : BodyLimits.Failure.immediate c e = false := by
+    simp only [BodyLimits.Failure.immediate,BodyLimits.typed,base]
+  have decl := ((here.tables selected).rows id (Array.getElem?_eq_some_iff.mp row).1).trans row
+  have clear : c.st.opaqueTys = [] := by
+    obtain ⟨_,_,hc⟩ := here.checked
+    obtain ⟨history⟩ := BodyHistory.checkedHistory hc
+    rw [here.finalState]
+    exact BodyHistory.Pass.noOpaque history
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    have empty := noResolution scan base decl hit
+    obtain ⟨k,rfl,test⟩ := fieldValue scan plain empty regular
+    have path : ValuePath rs Γ c d b e none (fuel-2) :=
+      .field (f := f) (s := s) (w := w)
+        (by rw [Nat.sub_add_cancel (by omega : 2 ≤ fuel)]; exact here.path) plain empty
+    obtain ⟨i,p,m,σ,dep,sub⟩ := here.operand path run (by rw [Cx.checkTy,read]; rfl) test
+    have layout : Front.lay c.st Front.layDepth (.def_ id) = some σ := by
+      rw [here.finalState,← ty]; exact sub.layout
+    have tuple : Front.lay c.st Front.layDepth (.tuple (fs.map (·.ty))) = some σ := by
+      rw [show Front.layDepth = (Front.layDepth-1)+1 from rfl,Front.lay.eq_def] at layout ⊢
+      simp only [clear,List.contains_nil,Bool.false_eq_true,↓reduceIte,decl] at layout
+      exact layout
+    obtain ⟨j,index,item⟩ := storedIndex hit
+    obtain ⟨ts,t,rfl,mapped,slot,field⟩ := BodyExpr.projectionLayout tuple item
+    rw [eq,here.finalState,here.rawLayout] at field
+    cases field
+    obtain ⟨term,ok⟩ := (child (by omega) dep sub test).2
+    obtain ⟨_,proj⟩ := BodyExpr.fieldAt slot term
+    have safe : readsHandler c (.def_ id) = .ok () := by rw [readsHandler,clear]; rfl
+    have fields : c.structFields (.def_ id) = .ok fs := by rw [Cx.structFields,decl]; rfl
+    have checked : c.checkTy e.sp = .ok (.def_ id) := by rw [Cx.checkTy,base]; rfl
+    exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
+      ⟨_,storedField plain checked safe fields ((mappedFields fs).trans mapped) index ok proj⟩
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

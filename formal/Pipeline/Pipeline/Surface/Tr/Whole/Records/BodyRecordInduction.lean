@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordTupleScan
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordFieldScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordQueueScan
 
 /-! F0019, #440. The induction decreases the checker's body depth.
@@ -17,7 +18,7 @@ variable {st b mid after : St} {rs : BodyLimits.RequestRoots st} {Γ : TyEnv}
 /-- These cases have no direct rule below. Recorded conversions have
 their own obligation, and guarded matches fail the scan outright. -/
 def OtherValue : ExprKind → Prop
-  | .bool .. | .component .. | .tuple .. | .match_ .. | .guardedMatch .. => False
+  | .bool .. | .field .. | .component .. | .tuple .. | .match_ .. | .guardedMatch .. => False
   | _ => True
 
 def SmallerValues (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx)
@@ -38,6 +39,11 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) (Γ : TyEnv
     Visit rs (d+1) b e w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value e) → c.wantAtRec c.unit e.sp = none →
     OtherValue e.k → SmallerValues rs Φ Γ c d → BodyExpr.Ready n Φ Γ c e τ
+  derived : ∀ {d b e field s w r m v z f τ depth n},
+    Visit rs (d+1) b (.mk (.field e field) s) w r m v z f Γ c τ → n ≤ f →
+    Scanned depth (scanCx c) n (.value (.mk (.field e field) s)) → c.wantAtRec c.unit s = none →
+    DerivedRun d b e field r m → SmallerValues rs Φ Γ c d →
+    BodyExpr.Ready n Φ Γ c (.mk (.field e field) s) τ
   earlier : ∀ {d b xs s w r m v z f τ depth n},
     Visit rs (d+1) b (.mk (.tuple xs) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.tuple xs) s)) → c.wantAtRec c.unit s = none →
@@ -69,6 +75,11 @@ theorem ScanCases.translate (laws : ScanCases rs Φ Γ c)
   cases kind <;> try exact laws.other visit room test plain trivial go
   case guardedMatch => exact False.elim (guard ⟨_,_,rfl⟩)
   case bool => exact scannedBool visit test plain
+  case field =>
+    refine scannedField selected visit room test plain (fun run =>
+      laws.derived visit room test plain run go) ?_
+    intro _ i r m v τ eq sub child
+    exact go (by omega) sub (by omega) child
   case component =>
     refine scannedComponent selected visit room test plain ?_
     intro _ i r m v τ eq sub child

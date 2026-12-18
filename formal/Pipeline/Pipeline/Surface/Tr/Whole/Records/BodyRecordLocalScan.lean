@@ -151,7 +151,7 @@ private theorem componentValue {i pos}
   rw [← Nat.sub_zero n,← free same plain]
   exact passed
 
-private theorem fieldValue {f}
+theorem fieldValue {f}
     (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.field e f) s)))
     (plain : c.wantAtRec c.unit s = none) (stored : c.resAtRec c.unit f.span = none)
     (regular : immediate c e = false) :

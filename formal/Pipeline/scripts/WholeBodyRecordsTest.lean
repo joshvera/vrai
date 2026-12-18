@@ -24,6 +24,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordValuePlan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordQueueScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocalScan
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordFieldScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordTupleScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordInduction
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
@@ -297,6 +298,35 @@ private def boolWildcard : SExpr :=
   let project := fun n => tr n .empty (fun _ => none) sc.toCx projection
   let .ok ⟨.bool,_⟩ := project 9 | throw <| IO.userError "projection failed at nine"
   let .error msg := project 8 | throw <| IO.userError "projection succeeded at eight"
+  unless msg == exhausted do throw <| IO.userError msg
+
+-- Read the second stored field from a checked local. An unrelated
+-- resolution at the very same field span must invalidate this scan.
+#eval show IO Unit from do
+  let start : Check.St := {
+    units := #[default], model := default, record := true
+    types := #[⟨"Cell",.struct [⟨"count",.nat⟩,⟨"active",.bool⟩]⟩]
+    body := { ctx := .fn, scopes := [[("point",.def_ 0,.none)]] } }
+  let x := _root_.Surface.Expr.mk (.path ⟨[⟨"point",⟨0,5⟩⟩],⟨0,5⟩⟩) ⟨0,5⟩
+  let field := _root_.Surface.Expr.mk (.field x ⟨"active",⟨6,12⟩⟩) ⟨0,12⟩
+  let .ok (v,st) := (Check.exprAt 32 field none).run start
+    | throw <| IO.userError "checker rejected stored field"
+  let .bool := v.ty | throw <| IO.userError "wrong checked field type"
+  let c : Cx := {st, unit := 0, fn := "run", locals := [("point","arg")]}
+  let scan := fun (st : Check.St) n =>
+    let sc : BodyLimits.ScanCx := { BodyStmt.scanCx c with st, source := Thunk.mk fun _ => some st }
+    BodyLimits.Failure.visit 32 sc n (.value field)
+  let .ok () := scan st 4 | throw <| IO.userError "stored field scan failed"
+  let clash := { st with resAt := st.resAt.insert (0,6,12) (.fn "unrelated") }
+  let .error ⟨.limit .siteConflict,_,_,⟨6,12⟩,_⟩ := scan clash 4
+    | throw <| IO.userError "stored field inherited a resolution"
+  let Γ : TypedTLA.TyEnv := fun name =>
+    if name == "arg" then some (Front.tupTy [.int,.bool]) else none
+  let .ok ⟨.bool,tm⟩ := tr 4 .empty Γ c field | throw <| IO.userError "stored field translation failed"
+  let .snd (.var "arg") := tm.e | throw <| IO.userError "expected projection of the second field"
+  let .error ⟨.limit .bodyFuel,_,_,⟨0,5⟩,_⟩ := scan st 3
+    | throw <| IO.userError "expected exhaustion at the stored field base"
+  let .error msg := tr 3 .empty Γ c field | throw <| IO.userError "missing projection charge"
   unless msg == exhausted do throw <| IO.userError msg
 
 -- A singleton needs no frame agreement between elements. The projection
@@ -653,6 +683,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.operandRead, ``Visit.operand, ``Visit.rawLayout, ``scannedComponent,
     ``scannedValueSite, ``tupleBudget, ``tuplePosition, ``scannedTuple, ``scannedBool,
     ``ScanCases.translate, ``ScanCases.atValue, ``ScanCases.atMatch,
+    ``fieldRun, ``fieldValue, ``scannedField,
     ``resultAt, ``ValuePath.index,
     ``suffixTables, ``Visit.tables,
     ``ValuePath.scanned, ``ValuePath.matchScan,

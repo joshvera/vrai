@@ -658,6 +658,23 @@ shared obligations for a match on a projected tuple containing another
 match. It supplies no separate scrutinee translations. The local audit
 covers 189 results in 31 modules.
 
+## Checkpoint 17
+
+`fieldRun` separates the stored and derived cases of the actual
+checker run. On a stored hit, `scannedField` transports the owner's
+row to the final table, derives the first matching index and its
+layout, and uses the scan to rule out an inherited resolution at
+the field span. The induction supplies the base at two fewer units
+of fuel. No field lookup or translation of the base is an input to
+`ScanCases.translate`. The derived case remains open with its actual
+lookup miss, function key and resolution write.
+
+The gate checks a Boolean field following a Nat field on a local
+record. Both the scan and translation succeed at four units and
+exhaust at three. Inserting an unrelated resolution at the field
+span gives `siteConflict`. The local audit covers 192 results in
+32 modules.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
