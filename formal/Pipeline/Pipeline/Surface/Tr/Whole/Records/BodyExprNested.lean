@@ -526,7 +526,7 @@ theorem Nested.sibling (kind : UsesPair op l w) (order : LeftFirst b l r)
     Nested (d+8) b (.mk (.binary op l r) sp) w r u :=
   During.sibling true kind order lhs inner (.here inner)
 
-private theorem typedNext {p q} (input : Good k r) (h : State k b)
+theorem typedNext {p q} (input : Good k r) (h : State k b)
     (run : (TypedOp.next op d w v r).run b = .ok ((p,q),a)) :
     State k a := by
   unfold TypedOp.next at run
