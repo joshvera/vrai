@@ -12,6 +12,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordingFrame
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantWant
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSupport
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSchedule
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingVisit
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -1116,6 +1117,35 @@ theorem queuedDestination {st : Check.St} {rs : BodyLimits.RequestRoots st}
   exact ⟨wantFrame pre,wantFrame (post exitReady)⟩
 
 end ScheduledFrame
+
+section VisitFrame
+open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- Open an instance job at its actual block. At entry the receiver
+has the job's key. At return its private destination may differ from
+the value seen before entry. Dispatch must leave that new value alone. -/
+theorem instanceReturn {v : BodyHistory.Visit} {q : BodyHistory.Block} {sp : Span}
+    (run : Completed v) (hit : blockAt v = some q) (instanceJob : Slots.generated v.job = true)
+    (h : Active (quiet ⟨home v.job,some q.key,sp,none,none⟩) v.before) :
+    let r : Address := ⟨home v.job,some q.key,sp,none,none⟩
+    q.start.within = some q.key ∧ q.start.inMono = true ∧
+    wantSlot r q.start = wantSlot r v.before ∧
+    ∃ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) ∧
+      (Active ⟨r,localMode v.job q.key⟩ z → wantSlot r v.after = wantSlot r z) := by
+  have ok : Passive (wantPolicy ⟨home v.job,some q.key,sp,none,none⟩) := by
+    intro f same _ s x t done
+    cases done; exact (same s).2
+  have resolved : OwnerInput (wantPolicy ⟨home v.job,some q.key,sp,none,none⟩)
+      ⟨home v.job,some q.key,sp,none,none⟩ v.job := by
+    cases eq : v.job
+    · rw [eq] at instanceJob; contradiction
+    · trivial
+  obtain ⟨start,pre,z,body,resume⟩ := openVisit ok resolved run h hit
+  exact ⟨(congrArg Mode.within start.mode).trans (modeKey _ _),
+    (congrArg Mode.instance_ start.mode).trans ((modeGen _ _).trans instanceJob),
+    wantFrame pre,z,body,fun exit => wantFrame (resume exit).2⟩
+
+end VisitFrame
 
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
@@ -2643,6 +2673,10 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``BodyHistory.RecordingFrame.Passive.change, ``BodyHistory.RecordingFrame.Sources.same,
+    ``BodyHistory.RecordingFrame.Passive.pop, ``BodyHistory.RecordingFrame.Passive.output,
+    ``BodyHistory.RecordingFrame.openVisit, ``BodyHistory.RecordingFrame.visits,
+    ``BodyHistory.RecordingFrame.Gaps.block, ``instanceReturn,
     ``BodyHistory.RecordingFrame.Carries.refl, ``BodyHistory.RecordingFrame.Carries.trans,
     ``BodyHistory.RecordingFrame.Gaps.whole, ``BodyHistory.RecordingFrame.Gaps.outside,
     ``BodyHistory.RecordingFrame.ordinarySchedule, ``BodyHistory.RecordingFrame.Gaps.around,

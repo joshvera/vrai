@@ -1,5 +1,24 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 74, dispatch and block boundaries
+
+[BodyRecordingVisit](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingVisit.lean)
+opens a completed visit at the block selected by the checker.
+`openVisit` needs an owner lookup rule only for a named ordinary
+method. It separates the mark, receiver and parameter setup from
+restoration of the caller, including a queued substitution.
+`visits` reduces the other jobs to `Named` and `Blocks`.
+`Gaps.block` carries the two outside intervals to the actual block
+input and output, including the final effects update.
+
+The [instance control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+opens a queued block without any named lookup hypothesis. It recovers
+the key and instance mode and preserves the outgoing destination even
+when that differs from the incoming value. The audits cover 416 local
+and four integration results. The selected exit still needs its
+mode and declaration support. Setup, model, named lookup and supported
+block traversal remain open for both consumers.
+
 ## Checkpoint 73, intervals around a committed visit
 
 [BodyRecordingSchedule](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingSchedule.lean)
