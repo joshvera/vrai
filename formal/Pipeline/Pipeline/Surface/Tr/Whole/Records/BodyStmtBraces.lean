@@ -144,7 +144,8 @@ def FieldSlots (c : Cx) (i : Nat) (a m : St) (fs : List Check.Field) (gs : Entri
   ∀ {pre rest u z val f x e}, gs = pre ++ (x,some e)::rest →
     RowChecks i fs a pre u → fs.find? (·.name == x.text) = some f →
     (Check.exprAt i e (some f.ty)).run u = .ok (val,z) →
-    RowChecks i fs z rest m → TypeWrite.Survives c z e.sp
+    RowChecks i fs z rest m → ∀ {y t}, BodyLayout.InsideValue u z e y t →
+      TypeWrite.Survives c t y.sp
 
 theorem fieldSlots {rs : BodyLimits.RequestRoots st} {pat ann sp xs tail u j a m mid}
     (selected : BodyLimits.roots st = .ok rs)
@@ -159,29 +160,28 @@ theorem fieldSlots {rs : BodyLimits.RequestRoots st} {pat ann sp xs tail u j a m
   intro pre rest before after val f x e pos earlier lookup expr later
   have field : BodyRecords.WrittenField d b p args gs base s w before x e f :=
     .atEntry body rfl route pos earlier lookup expr later
-  cases act with
-  | false =>
-    cases j with
-    | zero => exact False.elim (Nat.not_lt_zero _ here.budget)
-    | succ j =>
-      have path : BodyRecords.ValuePath rs Γ c (d+4) b (.mk (.struct p args gs base) s) w j :=
-        .rhs here start
-      exact path.writtenSurvives selected field expr
-  | true =>
-    have pin := (BodyRecords.ValueSlot.here expr).written field
-    apply here.rhsSlots selected start run trivial
-    refine ⟨later.progress.during.trans ?_,pin.cost,fun h active room => pin.protect h active room run⟩
-    obtain ⟨_,_,check,post⟩ := BodyLayout.expressionInterval run
-    rw [body] at check
-    cases check
-    cases route with
-    | record _ _ finish =>
-      cases finish with
-      | whole => exact post
-      | update child => exact (((BodyHistory.Pass.step d).exprAt _ _).progress
-          (b := true) child).during.trans post
-    | named _ _ _ _ note =>
-      exact ((BodyHistory.Pass.Safe.noteRes _ _).progress (b := true) note).during.trans post
+  intro y t nested
+  have slot : BodyRecords.ValueSlot y t d before e (some f.ty) := by
+    refine ⟨nested.cost,?_⟩
+    intro mode n value finish k h active room actual
+    rw [expr] at actual
+    cases actual
+    exact nested.protect h active room
+  have pin := slot.written field
+  apply here.rhsSlots selected start run trivial
+  refine ⟨nested.later.trans (later.progress.during.trans ?_),pin.cost,
+    fun h active room => pin.protect h active room run⟩
+  obtain ⟨_,_,check,post⟩ := BodyLayout.expressionInterval run
+  rw [body] at check
+  cases check
+  cases route with
+  | record _ _ finish =>
+    cases finish with
+    | whole => exact post
+    | update child => exact (((BodyHistory.Pass.step d).exprAt _ _).progress
+        (b := true) child).during.trans post
+  | named _ _ _ _ note =>
+    exact ((BodyHistory.Pass.Safe.noteRes _ _).progress (b := true) note).during.trans post
 
 /-- A predicate initializer is a records value visit at the original
 statement budget. Action probes have a different checker prefix. -/
@@ -321,7 +321,8 @@ theorem fieldValues {a m mid : St} (space : EntrySpace c) (fresh : c.met = none)
   obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr run
   have test := List.find?_some site.found
   have key : x.text = f.name := eq_of_beq test
-  have keep := slots pos earlier (f := f) (by rw [key]; exact site.decl) run later
+  have saved := @slots pre rest u z val f x e pos earlier (by rw [key]; exact site.decl) run later
+  have keep := saved (.here run)
   cases imm : BodyLimits.Failure.immediate c e with
   | true =>
     intro _ pending
@@ -341,7 +342,7 @@ theorem fieldValues {a m mid : St} (space : EntrySpace c) (fresh : c.met = none)
       · exact directReady direct child suffix run keep seen actual
       by_cases converted : Converted u c e τ
       · exact convertedReady converted child suffix run keep seen actual
-      exact fieldTerm space fresh child run keep seen actual
+      exact fieldTerm space fresh child run keep seen actual (fun _ => saved)
         (work bools site layout pos earlier child run later suffix keep actual direct converted
           imm pending j cost seen)
     rw [imm,Bool.false_or]

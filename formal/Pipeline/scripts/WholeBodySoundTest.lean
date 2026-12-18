@@ -1041,6 +1041,26 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
       [(⟨"b",2671,2672⟩,some right),(⟨"a",2722,2723⟩,some left)] none) ⟨2660,2743⟩
     checkTyped row none (.pair (.int 17) (.int (if flag then 11 else 13))) (start := branches)
   IO.println "Checked sibling block and conditional fields with separate local scopes"
+  let sub : Span := ⟨2764,2773⟩
+  let pair : SExpr := .mk (.tuple [.mk (.bool true) ⟨2765,2769⟩,.mk (.int 31) ⟨2770,2772⟩]) sub
+  let component : SExpr := .mk (.component pair 1 ⟨2774,2775⟩) ⟨2764,2775⟩
+  for keyed in [false,true] do
+    for conflict in [false,true] do
+      let elt : SExpr := .mk (.int 23) ⟨2788,2790⟩
+      let kind := if keyed then ExprKind.map [(.mk (.bool true) ⟨2782,2786⟩,elt)] else .seq [elt]
+      let target : SExpr := .mk kind (if conflict then sub else ⟨2781,2791⟩)
+      let key : SExpr := .mk (if keyed then .bool true else .int 0) ⟨2792,2796⟩
+      let index : SExpr := .mk (.index target key) ⟨2781,2797⟩
+      let row : SExpr := .mk (.struct (name "Bucket" ⟨2750,2756⟩) []
+        [(⟨"a",2761,2762⟩,some component),(⟨"b",2778,2779⟩,some index)] none) ⟨2750,2799⟩
+      if conflict then
+        let .error err := (Check.exprAt 32 row none).run branches
+          | throw <| IO.userError "later index base masked a tuple projection slot"
+        unless err.msg == "check: two expressions at this span have different types" do
+          throw <| IO.userError s!"unexpected nested slot diagnostic {err.msg}"
+      else
+        checkTyped row none (.pair (.int 31) (.int 23)) (start := branches)
+  IO.println "Checked nested projection and index slots across later fields and conflicting spans"
 
 #eval show IO Unit from do
   let seed : Check.St :=

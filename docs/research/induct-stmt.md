@@ -779,10 +779,10 @@ constructor.
 `fieldValues` uses the published names to identify the declaration
 selected by the checker. It transports the frame through the row start
 and preceding entries, then recovers the child layout from the expected
-type. `fieldSlots` uses `ValuePath.writtenSurvives` for predicate lets
-and `ValueSlot.written` with the committed interval for actions. It
-tracks the write through later fields, a spread or the final tag, and
-the outer recording wrappers. The gate checks a computed Boolean after
+type. `fieldSlots` takes an `InsideValue` for the field or a nested
+operand. It uses `ValueSlot.written` with the committed interval for
+both predicate and action lets. It tracks the write through later
+fields, a spread or the final tag, and the outer recording wrappers. The gate checks a computed Boolean after
 a constructor shorthand, rejects a tag in the Boolean field and checks
 two distinct field slots against a conflicting same-span pair.
 `immediateField` uses compatibility before and after coercion to identify
@@ -818,6 +818,11 @@ asks for those visits in the original context. Two applications of
 `moreList` recover the expected-type budget there. The gate checks both
 collection forms with a final Int receiver at a Nat destination. Both
 need ten fuel, preserve the values for 2 and reject −1.
+
+For projection and index fields, `fieldTerm` uses the nested slot to
+recover the layout of the selected tuple, sequence or map. The gate
+checks a projection followed by each index kind. Giving the operands
+the same span triggers the checker's type conflict diagnostic.
 
 For block and conditional fields, `Nested.rhsBlock` and
 `Conditional.rhsIf` follow the block suffixes and checked arms at

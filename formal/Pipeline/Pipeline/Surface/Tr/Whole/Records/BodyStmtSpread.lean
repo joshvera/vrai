@@ -230,11 +230,15 @@ theorem listReady {k τ seq xs s}
     rw [show k - 1 - 1 + 1 + 1 = k by omega] at extra
     exact ⟨ts,extra⟩
 
-/-- Blocks, branches, ranges and nonempty literals recurse at checked visits.
+/-- Projections, blocks, branches, ranges and nonempty literals recurse at checked visits.
 Other field forms need their ordinary translation. -/
 def FieldWork (k d : Nat) (Γ : TyEnv) (c : Cx) (b : St) (e : SExpr)
     (w : Option Check.Ty) (τ : Ty) : Prop :=
   match e.k with
+  | .component x _ _ => Parts k Γ c e τ fun mark =>
+      EntryChild { c with met := mark } Γ (k - charge c e.sp - 1) (d-3) b x none 998
+  | .index x key => Parts k Γ c e τ fun mark =>
+      IndexChildren 998 { c with met := mark } Γ (k - charge c e.sp - 1) (d-3) b x key
   | .block blk => Parts k Γ c e τ fun mark =>
       Nested.Inputs { c with met := mark } Γ (k - charge c e.sp - 1) 997 (d-4) b w blk τ
   | .if_ test yes (some no) => Parts k Γ c e τ fun mark =>
@@ -259,11 +263,23 @@ theorem fieldTerm {k τ} (space : EntrySpace c)
     (slot : TypeWrite.Survives c u e.sp)
     (seen : Scanned 999 (scanCx c) k (.value e))
     (layout : lay c.st layDepth v.ty = some τ)
-    (work : FieldWork k d Γ c m e w τ) :
+    (slots : RhsSlots c m u e) (work : FieldWork k d Γ c m e w τ) :
     BodyExpr.Ready k .empty Γ c e τ := by
   obtain ⟨kind,s⟩ := e
   unfold FieldWork at work
   split at work
+  · rename_i x j js eq
+    change kind = .component x j js at eq
+    subst kind
+    apply BodyExpr.readyOfValue (by rintro ⟨_,h⟩; cases h)
+    exact fromParts fresh frame run slot seen work
+      (fun skip children => rhsComponent fresh skip run frame slots seen layout children)
+  · rename_i x key eq
+    change kind = .index x key at eq
+    subst kind
+    apply BodyExpr.readyOfValue (by rintro ⟨_,h⟩; cases h)
+    exact fromParts fresh frame run slot seen work
+      (fun skip children => rhsIndex fresh skip run frame slots seen layout children)
   · rename_i blk eq
     change kind = .block blk at eq
     subst kind
@@ -304,7 +320,7 @@ theorem fieldTerm {k τ} (space : EntrySpace c)
     change kind = .seq (x::xs) at eq
     subst kind
     exact listReady (seq := true) (x := x) (xs := xs) fresh frame run slot seen layout work
-  · rename_i _ _ _ _ _ noSet _
+  · rename_i _ _ _ _ _ _ _ noSet _
     apply fieldReady (rhsNumericRead run frame slot layout)
     refine ⟨work,?_⟩
     intro ys pos sign width eq _ ne

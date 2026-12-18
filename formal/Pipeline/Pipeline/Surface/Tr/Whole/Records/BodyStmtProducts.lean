@@ -61,7 +61,7 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
     else if BodyLayout.Operand.Chain.Typed op then
       Binary.Fold.TypedChildren { c with met := mark } Γ n (d-5) op w b l r e.sp
     else Binary.Member.Inputs { c with met := mark } Γ (n-2) (d-4) b l r
-  | .index x key => IndexChildren { c with met := mark } Γ (n-1) (d-3) b x key
+  | .index x key => IndexChildren 999 { c with met := mark } Γ (n-1) (d-3) b x key
   | .field x f => Fields.Inputs { c with met := mark } Γ n (d-3) b x f σ
   | .component x _ _ => EntryChild { c with met := mark } Γ (n-1) (d-3) b x none
   | .unary .not x => EntryChild { c with met := mark } Γ (n-1) (d-3) b x none
