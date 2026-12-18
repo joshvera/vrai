@@ -102,7 +102,7 @@ theorem FrameAt.trans (h : FrameAt loc b a) (t : FrameAt loc a z) : FrameAt loc 
 theorem FrameAt.types (h : FrameAt loc b z) : Frame b z :=
   ⟨h.progress,fun s => h.safe trivial s⟩
 
-private theorem frameAt [Support α] {p : M α} {v}
+theorem frameAt [Support α] {p : M α} {v}
     (early : Pass.Safe p) (later : ∀ {names} {k : FocusAt names}, k.named loc → Slots.Safe k p)
     (run : p.run b = .ok (v,z)) : FrameAt loc b z :=
   ⟨early.progress run,fun away h => (later away h run).1⟩
