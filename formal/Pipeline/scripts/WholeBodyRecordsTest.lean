@@ -54,6 +54,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordInduction
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordShortSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScanCases
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordWant
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLets
@@ -1838,6 +1839,17 @@ example {s b z : Check.St} {d x w v}
     (body : (Check.exprBodyAt d x w).run b = .ok (v,s))
     (probe : (Check.exprInnerAt (d+1) x w).run b = .ok (v,z)) :
     BodyExpr.CoercionsTyped z := (h.inner body probe).typed
+
+-- A nominal struct at a direct expression span cannot meet any
+-- recorded destination. The checker history supplies both tables.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b p args gs base s w raw mid result after fuel Γ c τ id}
+    (here : Visit rs d b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (ty : raw.ty = .def_ id)
+    (direct : ¬ BodyExpr.DirectApart c.st c.unit s) :
+    c.wantAtRec c.unit s = none := by
+  apply Classical.byContradiction
+  exact fun hit => direct (here.nominalOverlap roots trivial here.conversionSources ty hit).apart
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -3660,6 +3672,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``nominalSource, ``ConversionSources.crossed, ``Visit.nominalOverlap,
     ``ConversionSources.joinPlain, ``ConversionSources.joinKeyed, ``ConversionSources.inner,
     ``ConversionSources.typed, ``ConversionSources.expected, ``ConversionSources.trace,
+    ``ConversionSources.pattern, ``checkedSources, ``Visit.conversionSources,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

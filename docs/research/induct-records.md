@@ -2510,6 +2510,16 @@ for the matching expected-value check, including keyed insertion
 without replacement, ordinary assignment and in-place literal narrowing.
 It needs the invariant only after the intrinsic body.
 
+## Checkpoint 225
+
+The declaration traversal now takes the observed property and the
+proofs for its writes as arguments. The same mutual checker inventory
+proves `checkedSources`, using the expression lane's lexical rules
+and the two actual wrapper depths. `Visit.conversionSources` starts
+from the checked model. Nominal structs at direct expression spans
+therefore need no conversion assumption. A possible ordinary fallback
+under a queued method with formula return syntax remains open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

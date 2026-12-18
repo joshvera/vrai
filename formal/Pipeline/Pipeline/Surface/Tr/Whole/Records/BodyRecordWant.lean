@@ -300,4 +300,12 @@ theorem ConversionSources.trace {d e w x v}
   exact (pre.inner visit.body inner).expected
     (pre.typed.inner visit.body inner).2 (BodyExpr.innerSlot inner) meet
 
+/-- A pattern write can add a conflict flag, and cannot clear an
+earlier expression conflict at the same span. -/
+theorem ConversionSources.pattern (pre : ConversionSources s)
+    (run : (Check.notePat sp t).run s = .ok ((),z)) : ConversionSources z := by
+  rw [Check.notePat,StateT.run_bind,StateT.run_get,pure_bind] at run
+  repeat' first | split at run | cases run
+  all_goals first | exact pre | exact ⟨ordinaryClean pre,pre.2⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
