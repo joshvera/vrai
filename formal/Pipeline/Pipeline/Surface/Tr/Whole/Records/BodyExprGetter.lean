@@ -301,15 +301,15 @@ theorem BodyUse.getterArguments {Φ : FnTyEnv} {Γ : TyEnv} {result out j} {τ �
       (Check.noteRes f.span (.fn key)).run a = .ok ((),z))
     (layout : Front.lay c.st Front.layDepth (.def_ id) = some ρ)
     (scan : BodyLimits.Scanned j c n (.value x))
-    (rest : c.wantAtRec c.unit x.sp = none → BodyRecords.PendingCall Φ Γ c b n id x f key ρ τ) :
+    (rest : c.wantAtRec c.unit x.sp = none → BodyRecords.PendingCall Φ Γ c b n x key ρ τ) :
     ∃ recv, tr n Φ Γ c x = .ok ⟨ρ,recv⟩ ∧
       ∃ t, inlineFn n Φ Γ c key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨τ,t⟩ := by
   obtain ⟨y,a,child,ty,note⟩ := base
   have plain := here.path.receiverPlain here.selected child ty (here.path.fieldBase here.selected child) scan
   have rest := rest plain
   have value : ∃ recv, tr n Φ Γ c x = .ok ⟨ρ,recv⟩ := by
-    by_cases direct : BodyRecords.DirectReceiver b c x
-    · exact here.directGetter child note (by rw [ty]; exact layout) scan direct
+    by_cases direct : BodyRecords.DirectOperand b x
+    · exact here.directGetter child note (by rw [ty]; exact layout) scan (direct.receiver plain)
     exact rest.receiver direct
   obtain ⟨recv,term⟩ := value
   exact ⟨recv,term,rest.invoke recv term⟩

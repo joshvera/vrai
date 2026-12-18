@@ -2736,6 +2736,94 @@ operand with the originating marker. Any operand conversion is
 accompanied by its actual pair, layout and comparison proof.
 The component control uses this dispatch to obtain trAt.
 
+## Checkpoint 251
+
+PartsAt.convert applies the recorded conversion at a fresh address
+even when the incoming marker belongs to the parent projection.
+The scan supplies the conversion bound and the translation context
+supplies the layout. The control uses a tuple operand with a different
+address and the operand's own destination.
+
+## Checkpoint 252
+
+Visit.tupleFresh derives distinct addresses from recording agreement
+and the checked index. At a shared address, compatibility would
+identify the two layouts at every depth. The tuple spends depth before
+its item, so both would fail at every depth. This covers singleton
+tuples whose translated type is identical to the component's. The
+nested conversion control no longer assumes address separation.
+
+## Checkpoint 253
+
+The ordinary frame obligation from checkpoints 226–252 is closed.
+`Visit.slotPair` uses `BodyExpr.Ordinary.intrinsic` with the pair
+observer to obtain `ordinaryFrames`. At the address of the recorded
+visit, `FormulaOverlap.absent` excludes the conflicting ordinary type.
+The argument also covers a receiver or tuple operand through its
+`ValueSlot` edge. The induction, its supporting theorems and their
+controls no longer take a frame premise. Translation of general
+marked operands is still open.
+
+## Checkpoint 254
+
+The operand check has no expected type. An empty set would fail
+and a nonempty set would have set type. This gives
+`ProjectionBase.ready` for nominal and tuple operands.
+`Visit.tupleArgument` reconstructs both translations from one value
+call, consuming the operand's own conversion step only when recorded.
+The controls check both marker choices and their budgets.
+
+## Checkpoint 255
+
+Both projection callbacks now ask for the smaller value call.
+`ScanCases.field` recovers the nominal argument, while
+`ScanCases.component` applies the tuple conversion proof at the
+operand address. Neither callback supplies an expected-layout
+translation or a conversion proof. General marked value translation
+and the derived-method continuation remain open.
+
+## Checkpoint 256
+
+The resolution scan pays for the path after the operand's own
+conversion charge. `Visit.tupleLocal` reads the checked local at
+the path span and applies that conversion at the expression span.
+The converted component control now succeeds without assuming that
+the local's destination is absent.
+
+## Checkpoint 257
+
+The self operand has a positive value budget even after charging
+its conversion. `ProjectionBase.selfInner` obtains this from the
+operand scan and reads the receiver slot under the chosen marker.
+The control translates a converted component of self without a
+destination premise for the operand or a recursive translation.
+
+## Checkpoint 258
+
+The scan induction selects `DirectOperand` by the checked scope
+alone. Both projection callbacks exclude local and self operands
+regardless of destination. For stored fields the checker supplies
+conversion absence. Tuple projections use the indexed component
+check to handle either destination branch.
+
+## Checkpoint 259
+
+The field continuation receives the exact callable signature.
+`DerivedSite.dispatch` uses the retained getter row and
+`BodyStmt.methodKeys` on the recorded history, together with the
+owner declaration already in the site. `PendingCall` now requests
+only the non-direct receiver and inlining of its actual term.
+The control ties the translated key and retained result to the
+same resolved name.
+
+## Checkpoint 260
+
+The derived receiver ends before the field-name write. Its own
+post-state supplies the protected value slot, so the ordinary
+frame argument rules out a conversion there too. Stored and
+derived projections now exclude the same scope-bound operands.
+For a direct getter receiver only inlining remains.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

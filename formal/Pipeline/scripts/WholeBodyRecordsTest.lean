@@ -1866,37 +1866,29 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
   have present : c.wantAtRec c.unit s ≠ none := by rw [Cx.wantAtRec,hit]; simp
   exact Option.some_ne_none _ (hit.symm.trans (here.structConversion roots scan present).2.1)
 
--- Preservation of just one ordinary observation at this visit is
--- sufficient, even for a named payload with no spread.
+-- A named payload needs no premise about ordinary recordings.
 example {st : Check.St} {rs : BodyLimits.RequestRoots st}
-    {d b p args gs s w raw mid result after fuel Γ c τ depth n g model}
+    {d b p args gs s w raw mid result after fuel Γ c τ depth n}
     (here : Visit rs (d+1) b (.mk (.struct p args gs none) s)
       w raw mid result after fuel Γ c τ)
     (roots : BodyLimits.roots st = .ok rs)
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
-      (.value (.mk (.struct p args gs none) s)))
-    {h : BodyHistory.History g model st} (ph : BodyHistory.Phases h)
-    (same : ph.drained.tyAt.get? (c.unit,s.lo,s.hi) = h.source.tyAt.get? (c.unit,s.lo,s.hi) ∨
-      ph.drained.wantAt.get? (c.unit,s.lo,s.hi) = h.source.wantAt.get? (c.unit,s.lo,s.hi)) :
-    c.wantAtRec c.unit s = none := by
-  apply Classical.byContradiction
-  intro hit
-  obtain ⟨_,_,_,changed,also⟩ := here.structInterval roots scan hit ph
-  exact same.elim changed also
+      (.value (.mk (.struct p args gs none) s))) :
+    c.wantAtRec c.unit s = none :=
+  here.structPlain roots scan
 
--- The type frame alone covers clean literals and both spread paths.
--- The conversion table need not be supplied by the caller.
+-- The ordinary frame follows from the checker history, including
+-- for both spread paths.
 open TypedTLA in
 example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     {d b p args gs base s w raw mid result after fuel Γ c τ depth n}
     (here : Visit rs (d+1) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
     (roots : BodyLimits.roots st = .ok rs)
-    (types : OrdinarySlotFrame st (fun z u sp => z.tyAt.get? (u,sp.lo,sp.hi)))
     (fits : n ≤ fuel)
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.struct p args gs base) s)))
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx d) :
     ∃ term, tr n Φ Γ c (.mk (.struct p args gs base) s) = .ok ⟨τ,term⟩ :=
-  (here.scannedStruct (Φ := Φ) roots (.inl types) fits scan smaller).1
+  (here.scannedStruct (Φ := Φ) roots fits scan smaller).1
 
 -- At the induction boundary the caller supplies neither a proof
 -- of conversion absence nor translations of any field or spread.
@@ -1915,21 +1907,21 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
 example {st : Check.St} {rs : BodyLimits.RequestRoots st}
     {d b e field s w raw mid result after fuel Γ c τ id}
     (here : Visit rs d b (.mk (.field e field) s) w raw mid result after fuel Γ c τ)
-    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (roots : BodyLimits.roots st = .ok rs)
     (ty : raw.ty = .def_ id) : c.wantAtRec c.unit s = none := by
   apply Classical.byContradiction
   intro hit
-  exact nominalSource (here.convertible roots trivial frames hit (here.readDef roots trivial ty))
+  exact nominalSource (here.convertible roots trivial hit (here.readDef roots trivial ty))
 
 -- A component may have a conversion. Recover its actual source
 -- without assuming that its type or destination is nominal.
 example {st : Check.St} {rs : BodyLimits.RequestRoots st}
     {d b e i atSpan s w raw mid result after fuel Γ c τ}
     (here : Visit rs d b (.mk (.component e i atSpan) s) w raw mid result after fuel Γ c τ)
-    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (roots : BodyLimits.roots st = .ok rs)
     (hit : c.wantAtRec c.unit s ≠ none) :
     ∃ t, c.checkTy s = .ok t ∧ ConversionSource t :=
-  here.conversionRead roots frames hit trivial
+  here.conversionRead roots hit trivial
 
 -- Sequence elements cannot convert in place, even if needsCoerce
 -- recurses into their types. A range, on the other hand, can narrow.
@@ -1964,10 +1956,10 @@ example {c : Cx} {s : Span} {src dst}
 example {st : Check.St} {rs : BodyLimits.RequestRoots st}
     {d b e field s raw mid result after fuel Γ c τ dst}
     (here : Visit rs d b (.mk (.field e field) s) none raw mid result after fuel Γ c τ)
-    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (roots : BodyLimits.roots st = .ok rs)
     (hit : c.wantAtRec c.unit s = some dst) :
     Front.lay c.st Front.layDepth dst = some τ := by
-  obtain ⟨_,_,_,layout⟩ := here.destination roots trivial frames hit
+  obtain ⟨_,_,_,layout⟩ := here.destination roots trivial hit
   exact layout
 
 -- A nested tuple conversion works at the recovered layout without
@@ -1976,11 +1968,11 @@ open TypedTLA in
 example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     {d b e field s w raw mid result after fuel Γ c τ}
     (here : Visit rs d b (.mk (.field e field) s) w raw mid result after fuel Γ c τ)
-    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (roots : BodyLimits.roots st = .ok rs)
     (hit : c.wantAtRec c.unit s = some (.tuple [.option .nat,.bool])) (a : Tm Φ Γ τ) :
     ∃ src term, c.tyAtRec c.unit s = some src ∧
       natMeet c src (.tuple [.option .nat,.bool]) ⟨τ,a⟩ = .ok ⟨τ,term⟩ := by
-  obtain ⟨src,stored,_,_,parts⟩ := here.conversionParts roots trivial frames hit
+  obtain ⟨src,stored,_,_,parts⟩ := here.conversionParts roots trivial hit
   obtain ⟨term,ok⟩ := parts.meet a
   exact ⟨src,term,stored,ok⟩
 
@@ -1999,12 +1991,12 @@ open TypedTLA in
 example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     {d b e field s w raw mid result after fuel Γ c τ n}
     (here : Visit rs d b (.mk (.field e field) s) w raw mid result after fuel Γ c τ)
-    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (roots : BodyLimits.roots st = .ok rs)
     (hit : c.wantAtRec c.unit s = some .nat)
     (inner : ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)}
       (.mk (.field e field) s) = .ok ⟨τ,a⟩) :
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.field e field) s) τ :=
-  here.converted roots trivial frames hit inner
+  here.converted roots trivial hit inner
 
 -- The component case uses the operand scan and recovers the outer
 -- conversion and the trAt result without the generic marked callback.
@@ -2020,7 +2012,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     (go : SmallerValues rs Φ Γ c d) :
     ∃ a, trAt (n+2) Φ Γ c τ (.mk (.component e i pos) s) = .ok a := by
   have inner := laws.component roots here fits scan hit go
-  exact (here.converted (Φ := Φ) roots trivial laws.frames hit inner).2
+  exact (here.converted (Φ := Φ) roots trivial hit inner).2
 
 -- A converted stored field spends three units before the receiver.
 example {c : Cx} {s : Span} {e : SExpr} {f : Ident} {d n dst}
@@ -2053,13 +2045,13 @@ open TypedTLA in
 example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     {d b e f s w raw mid result after fuel Γ c τ depth n dst}
     (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
-    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (roots : BodyLimits.roots st = .ok rs)
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1) (.value (.mk (.field e f) s)))
     (hit : c.wantAtRec c.unit s = some dst) (stored : ¬ DerivedRun d b e f raw mid)
     (child : ∀ {v σ id}, ProjectionBase c d b e v mid (depth-1) (n-2) σ → v.ty = .def_ id →
       ∃ term, trAt (n-2+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ e = .ok term) :
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.field e f) s) τ :=
-  here.converted roots trivial frames hit
+  here.converted roots trivial hit
     ((here.markedField roots scan hit child).resolve_left stored)
 
 -- Changing the parent marker cannot expose a conversion for a
@@ -2067,10 +2059,10 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
 example {st : Check.St} {rs : BodyLimits.RequestRoots st}
     {d b e f s w raw mid result after fuel Γ c τ depth k v σ id}
     (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
-    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (roots : BodyLimits.roots st = .ok rs)
     (base : ProjectionBase c d b e v mid depth k σ) (ty : v.ty = .def_ id) :
     ({c with met := some (c.unit,s.lo,s.hi)} : Cx).wantAtRec c.unit e.sp = none :=
-  here.receiverPlain roots frames base ty
+  here.receiverPlain roots base ty
 
 -- The declared stored self field needs no projection or receiver IH.
 open TypedTLA in
@@ -2078,13 +2070,13 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     {d b x f s w raw mid result after fuel Γ c τ depth n id name fs fd}
     (here : Visit rs (d+1) b (.mk (.field (.mk .selfValue x) f) s)
       w raw mid result after fuel Γ c τ)
-    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (roots : BodyLimits.roots st = .ok rs)
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
       (.value (.mk (.field (.mk .selfValue x) f) s)))
     (hit : c.wantAtRec c.unit s = some .nat) (owner : b.body.selfTy = .def_ id)
     (row : b.types[id]? = some ⟨name,.struct fs⟩) (stored : fs.find? (·.name == f.text) = some fd) :
     BodyExpr.Ready n Φ Γ c (.mk (.field (.mk .selfValue x) f) s) τ :=
-  (here.convertedSelfField roots frames scan hit).resolve_left
+  (here.convertedSelfField roots scan hit).resolve_left
     fun call => call.notStoredSelf owner row stored
 
 -- The projection marker uses s, the receiver type uses x, and the
@@ -2094,17 +2086,17 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     {d b p x f s w raw mid result after fuel Γ c τ depth n dst}
     (here : Visit rs (d+1) b (.mk (.field (.mk (.path p) x) f) s)
       w raw mid result after fuel Γ c τ)
-    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (roots : BodyLimits.roots st = .ok rs)
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1)
       (.value (.mk (.field (.mk (.path p) x) f) s)))
     (hit : c.wantAtRec c.unit s = some dst) (seen : LocalPath b p)
     (stored : ¬ DerivedRun d b (.mk (.path p) x) f raw mid) :
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.field (.mk (.path p) x) f) s) τ := by
-  apply here.converted roots trivial frames hit
+  apply here.converted roots trivial hit
   refine (here.markedField (Φ := Φ) roots scan hit ?_).resolve_left stored
   intro v σ id base ty
   exact (here.directBase (Φ := Φ) roots base
-    (.path seen (here.receiverPlain roots frames base ty))).2
+    (.path seen (here.receiverPlain roots base ty))).2
 
 -- The second component gets its actual checker type, even when
 -- translation spends one step on a recorded destination.
@@ -2126,32 +2118,31 @@ open TypedTLA in
 example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     {d b e j pos s w raw mid result after fuel Γ c τ depth n dst}
     (here : Visit rs (d+1) b (.mk (.component e j pos) s) w raw mid result after fuel Γ c τ)
-    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (roots : BodyLimits.roots st = .ok rs)
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1) (.value (.mk (.component e j pos) s)))
     (hit : c.wantAtRec c.unit s = some dst)
     (child : ∀ {v σ cs}, ProjectionBase c d b e v mid (depth-1) (n-2) σ →
       v.ty = .tuple cs → cs[j]? = some raw.ty →
       ∃ term, trAt (n-2+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ e = .ok term) :
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.component e j pos) s) τ :=
-  here.converted roots trivial frames hit (here.markedComponent roots scan hit child)
+  here.converted roots trivial hit (here.markedComponent roots scan hit child)
 
 -- A converted projection of a local tuple needs no supplied term
--- or path resolution when the local itself has no destination.
+-- or path resolution, including when the local has a destination.
 open TypedTLA in
 example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     {d b p x j pos s w raw mid result after fuel Γ c τ depth n dst}
     (here : Visit rs (d+1) b (.mk (.component (.mk (.path p) x) j pos) s)
       w raw mid result after fuel Γ c τ)
-    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (roots : BodyLimits.roots st = .ok rs)
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1)
       (.value (.mk (.component (.mk (.path p) x) j pos) s)))
-    (hit : c.wantAtRec c.unit s = some dst) (seen : LocalPath b p)
-    (plain : c.wantAtRec c.unit x = none) :
+    (hit : c.wantAtRec c.unit s = some dst) (seen : LocalPath b p) :
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.component (.mk (.path p) x) j pos) s) τ := by
-  apply here.converted roots trivial frames hit
+  apply here.converted roots trivial hit
   refine here.markedComponent roots scan hit ?_
   intro v σ cs base ty item
-  exact (here.directTuple (Φ := Φ) roots base (.path seen plain)).2
+  exact (here.tupleLocal (Φ := Φ) roots base ty item seen).2
 
 -- A second destination at the operand uses the operand's layout,
 -- independent of the projected component's destination.
@@ -2159,11 +2150,120 @@ open TypedTLA in
 example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     {d b x j pos s w raw mid result after fuel Γ c τ depth k v σ dst}
     (here : Visit rs (d+1) b (.mk (.component x j pos) s) w raw mid result after fuel Γ c τ)
-    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (roots : BodyLimits.roots st = .ok rs)
     (base : ProjectionBase c d b x v mid depth k σ)
     (hit : c.wantAtRec c.unit x.sp = some dst) (a : Tm Φ Γ σ) :
     ∃ term, natMeet c v.ty dst ⟨σ,a⟩ = .ok ⟨σ,term⟩ :=
-  PartsAt.meet (here.tupleDestination roots frames base hit).2.2 a
+  PartsAt.meet (here.tupleDestination roots base hit).2.2 a
+
+-- The tuple check supplies address separation even for a singleton.
+-- The operand pays one conversion under the parent's marker.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b k x j pos s w raw mid result after fuel Γ c τ depth n dst v σ cs}
+    (here : Visit rs (d+1) b (.mk (.component (.mk k x) j pos) s)
+      w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (base : ProjectionBase c d b (.mk k x) v mid depth (n+1) σ)
+    (hit : c.wantAtRec c.unit x = some dst)
+    (ty : v.ty = .tuple cs) (item : cs[j]? = some raw.ty)
+    (inner : ∃ a, tr n Φ Γ {c with met := some (c.unit,x.lo,x.hi)} (.mk k x) = .ok ⟨σ,a⟩) :
+    ∃ a, trAt (n+2) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ (.mk k x) = .ok a := by
+  refine (here.tupleArgument (Φ := Φ) roots base ty item ?_).2
+  simpa only [Surface.Expr.sp,BodyLimits.Failure.charge,hit,Option.isSome_some,
+    ↓reduceIte,Nat.add_sub_cancel] using inner
+
+-- An operand with no destination keeps the enclosing marker and
+-- uses all of its value budget, even when it is not a local path.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x j pos s w raw mid result after fuel Γ c τ depth n v σ cs}
+    (here : Visit rs (d+1) b (.mk (.component x j pos) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (base : ProjectionBase c d b x v mid depth n σ)
+    (plain : c.wantAtRec c.unit x.sp = none)
+    (ty : v.ty = .tuple cs) (item : cs[j]? = some raw.ty)
+    (inner : ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x = .ok ⟨σ,a⟩) :
+    ∃ a, trAt (n+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ x = .ok a := by
+  refine (here.tupleArgument (Φ := Φ) roots base ty item ?_).2
+  simpa only [BodyLimits.Failure.charge,plain,Option.isSome_none,
+    Bool.false_eq_true,↓reduceIte,Nat.sub_zero] using inner
+
+-- The stored branch of the induction recovers the expected-layout
+-- result without invoking the derived-method continuation.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x f s w raw mid result after fuel Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (laws : ScanCases rs Φ)
+    (fits : n+1 ≤ fuel) (hit : c.wantAtRec c.unit s = some dst)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1) (.value (.mk (.field x f) s)))
+    (stored : ¬ DerivedRun d b x f raw mid) (go : SmallerValues rs Φ Γ c d) :
+    ∃ a, trAt (n+2) Φ Γ c τ (.mk (.field x f) s) = .ok a := by
+  have inner := (laws.field roots here fits scan hit go).resolve_left stored
+  exact (here.converted (Φ := Φ) roots trivial hit inner).2
+
+-- A self receiver need not have a source local. Neither the
+-- operand translation nor a missing conversion is supplied here.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x j pos s w raw mid result after fuel Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.component (.mk .selfValue x) j pos) s)
+      w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1)
+      (.value (.mk (.component (.mk .selfValue x) j pos) s)))
+    (hit : c.wantAtRec c.unit s = some dst) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.component (.mk .selfValue x) j pos) s) τ := by
+  apply here.converted roots trivial hit
+  refine here.markedComponent roots scan hit ?_
+  intro v σ cs base ty item
+  exact (here.tupleSelf (Φ := Φ) roots base ty item).2
+
+-- Either kind of direct operand completes the component without
+-- any scan induction callbacks or a condition on the operand span.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x j pos s w raw mid result after fuel Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.component x j pos) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1) (.value (.mk (.component x j pos) s)))
+    (hit : c.wantAtRec c.unit s = some dst) (direct : DirectOperand b x) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.component x j pos) s) τ := by
+  apply here.converted roots trivial hit
+  refine here.markedComponent roots scan hit ?_
+  intro v σ cs base ty item
+  exact (here.directTuple (Φ := Φ) roots base ty item direct).2
+
+-- The key that translation reconstructs has the signature of the
+-- function recorded at the field-name span.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b x f s w raw mid result after fuel Γ c τ depth k id key σ}
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (site : DerivedSite c d b x f raw mid depth k id key σ) :
+    ∃ name ps, c.resAtRec c.unit f.span = some (.fn name) ∧
+      c.derivedKey (.def_ id) f.text = some name ∧
+      c.st.callables.get? name = some (.fn ps raw.ty) := by
+  obtain ⟨method,ps,sig⟩ := site.dispatch roots here
+  exact ⟨key,ps,site.resolved,method,sig⟩
+
+-- No receiver translation is supplied for a direct getter call.
+-- Inlining is indexed by the surviving signature and exact term.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x f s w raw mid result after fuel Γ c τ depth k id key σ}
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (site : DerivedSite c d b x f raw mid depth k id key σ)
+    (direct : DirectOperand b x)
+    (invoke : ∀ {ps}, c.st.callables.get? key = some (.fn ps raw.ty) →
+      ∀ a : Tm Φ Γ σ, tr k Φ Γ c x = .ok ⟨σ,a⟩ →
+        ∃ z, inlineFn k Φ Γ c key (some ⟨σ,a⟩) (some x) [] = .ok ⟨τ,z⟩) :
+    DerivedCall Φ Γ c k id x f key σ τ := by
+  refine site.finish roots here ?_
+  intro _ ps sig
+  exact ⟨fun absent => (absent direct).elim,invoke sig⟩
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -4008,6 +4108,12 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.directTuple,
     ``PartsAt.ofSite, ``Visit.tupleDestination,
     ``ScanCases.component,
+    ``PartsAt.convert,
+    ``Visit.tupleFresh,
+    ``ProjectionBase.ready, ``Visit.tupleArgument,
+    ``ScanCases.field,
+    ``Visit.tupleLocal,
+    ``ProjectionBase.selfInner, ``Visit.tupleSelf,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
@@ -4028,6 +4134,8 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.noShadow,
     ``scannedDerived,
     ``bodyInterval, ``scannedLocal, ``DerivedSite.receiver, ``DerivedSite.finish,
+    ``DerivedSite.dispatch,
+    ``DirectOperand.receiver, ``DerivedSite.receiverPlain,
     ``Visit.following, ``Visit.pathRead,
     ``Visit.finalPathWrite, ``scannedGeneric,
     ``Visit.writtenAt, ``Visit.namedRead,
