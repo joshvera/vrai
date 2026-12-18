@@ -696,7 +696,6 @@ including the duplicate-name diagnostic.
 requires distinct names in each variant row. `Valid.push` and `Valid.replace`
 preserve it at table writes. `Tags.install` uses the exact returned list
 when the loop also preserves the table invariant during field elaboration.
-Proving preservation throughout the checker run remains open.
 
 [`Tags.defineTypes`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTagDeclarations.lean)
 proves preservation across the ordinary declaration pass given preservation
@@ -720,6 +719,12 @@ proves preservation simultaneously for all 45 functions in the recursive
 checker. `Tags.Safe.defineTypes` therefore has no remaining elaboration
 premise. The range case checks the state returned by `recordBound` before
 reinstalling it, including on a cache hit.
+
+[`Tags.checked`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTagModel.lean)
+derives `Valid` from a successful recorded `checkModel` run. It uses
+resolved-input stability to recover the empty initial table and tracks
+reservations, declarations, both pending drains and model lowering.
+The final effects update leaves the table unchanged.
 
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays

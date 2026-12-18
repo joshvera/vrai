@@ -30,7 +30,7 @@ set_option maxRecDepth 4096
 
 /- Discharge a nonrecursive checker leaf with the shared preservation tactic. -/
 open Lean in
-local macro "tag_leaf " op:ident args:ident* : command => do
+scoped macro "tag_leaf " op:ident args:ident* : command => do
   let rule := mkIdent (`Safe ++ op.getId)
   let fn := (``Check.St).getPrefix
   let check := mkIdent (fn ++ op.getId)

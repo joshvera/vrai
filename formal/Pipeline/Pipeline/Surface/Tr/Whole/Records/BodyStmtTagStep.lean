@@ -85,7 +85,7 @@ private theorem bound {n} (prev : Step n) e dec :
       repeat' first | split at h | contradiction | (cases h; exact pre)
 
 open Lean Elab Tactic in
-local elab "tag_step" : tactic => do
+scoped elab "tag_step" : tactic => do
   let op := (← getMainTarget).appArg!.getAppFn.constName!
   let eq := mkIdent (op ++ `eq_def)
   evalTactic (← `(tactic| (rw [$eq:ident]; try dsimp -zeta only)))
