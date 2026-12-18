@@ -3739,6 +3739,18 @@ theorem nestedProbeScan (visit : BodyLimits.ValueVisit) (a : BodyLimits.ScanCx)
   intro count hit
   exact (by decide : ¬ closedCost (.set (.set .bool)) ≤ 4) (scannedClosedCost hit)
 
+/-- The probe of a middle expression binder uses one unit less
+than the first, even if both are identical. Only four remain here. -/
+theorem middleProbeExhausted {visit : BodyLimits.ValueVisit} {a : BodyLimits.ScanCx}
+    {p : _root_.Surface.Pattern} {e : SExpr} {sp : Span} {last : SBinder}
+    {done : Bool} (read : a.patTyRec a.unit p.sp = some (.set (.set .bool))) :
+    BodyLimits.domains visit a 6 .union
+      [.mk p (.in_ e) sp,.mk p (.in_ e) sp,last] ≠ .ok done := by
+  intro scan
+  obtain ⟨count,size⟩ := unionSizeAtPrefix (fuel := 5) (n := 4) (bs := [last])
+    (left := [.mk p (.in_ e) sp]) (p := p) (sp := sp) (e := e) scan rfl (by simp) read rfl
+  exact (by decide : ¬ closedCost (.set (.set .bool)) ≤ 4) (scannedClosedCost size)
+
 /-- A singleton map checks the expression domain against the map's
 key type and the value against its value type. The general binder loop
 would check the domain without this key expectation. -/
@@ -4202,6 +4214,7 @@ theorem tupleValueContexts :
     ``oneOf, ``anyBinders, ``anyStep, ``setRun,
     ``setLayout, ``finalBinder, ``setComprehension, ``keyFields,
     ``closedDomain, ``closedBudget, ``nestedProbeBudget, ``scannedClosedCost, ``nestedProbeScan,
+    ``unionSizeAtPrefix, ``middleProbeExhausted,
     ``UnionPrefix.separate, ``unionBinders, ``twoBinderProjection,
     ``unionPreserves, ``unionNameBinding, ``unionSlots,
     ``outerProbe, ``outerBinder, ``outerRetryBoundary, ``outerBoolName,

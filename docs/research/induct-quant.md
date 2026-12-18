@@ -1,5 +1,15 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 197, recover the nonfinal probe at its exact index
+
+The private domain scan induction now retains the extra `.tyDom`
+size result alongside the existing `BinderScan`. The public
+`unionSizeAtPrefix` projects it for a nonfinal, closed expression
+domain. `middleProbeExhausted` repeats the same binder twice
+before the final binder. The first probe would have five units
+but the second has only four. That precludes a successful scan.
+The quantifier audit verified 695 reports and all 53 gate markers.
+
 ## Checkpoint 196, bound the extra union probe from the size scan
 
 `scannedClosedCost` follows the direct `.tyDom` size scan.
