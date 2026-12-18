@@ -78,13 +78,21 @@ open BodyLimits (ScanCx roots RequestRoots)
 variable {xs : List SStmt} {tail : SExpr} {r : Check.Ty} {act : Bool} {v : Option V}
   {g : Graph} {model : String} {c : ScanCx} {rs : RequestRoots c.st}
 
-theorem Vacant.prefixCost (site : Vacant tail sp a z) :
-    ByRole.Cost sp (suffixSites n xs tail) 1 .resolution :=
-  ByRole.Cost.seq (ByRole.growsList fun _ => ByRole.growsStmt) (site.cost n)
+structure VacantSuffix (xs : List SStmt) (tail : SExpr) (sp : Span) (b z : St) : Prop where
+  cost : ∀ n, ByRole.Cost sp (suffixSites n xs tail) 1 .resolution
+  keep : ∀ {k : FocusAt true} {n}, k.key.span = sp →
+    ByRole.Room sp (suffixSites n xs tail) 1 .resolution → State k b → State k z
+
+theorem Vacant.last (site : Vacant tail sp a z) : VacantSuffix [] tail sp a z := by
+  constructor
+  · intro n; rw [suffixNil]; exact site.cost _
+  intro _ _ eq room h
+  rw [suffixNil] at room
+  exact site.keep eq room h
 
 /-- A checked statement ahead of the occurrence cannot touch its
 resolution, in either the pure loop or the action loop. -/
-private theorem prefixStep {stmt : SStmt} (good : Good k stmt) (h : State k b)
+theorem prefixStep {stmt : SStmt} (good : Good k stmt) (h : State k b)
     (run : (if act then Check.stepStmtAt d stmt else binding d stmt).run b = .ok ((),a)) :
     State k a := by
   cases act with
@@ -98,17 +106,19 @@ private theorem prefixStep {stmt : SStmt} (good : Good k stmt) (h : State k b)
       have mid := ((Slots.step d).exprAt _ _ good.2 start expr).1
       exact ((Slots.step d).letPatternAt _ _ _ mid pat).1
 
-theorem Vacant.prefix (site : Vacant tail k.key.span a z)
-    (pre : TailSlot.Prefix d act a b xs) (h : State k b)
-    (room : ByRole.Room k.key.span (suffixSites n xs tail) 1 .resolution) : State k z := by
+theorem VacantSuffix.prefix {before : List SStmt} (site : VacantSuffix xs tail sp a z)
+    (pre : TailSlot.Prefix d act a b before) : VacantSuffix (before ++ xs) tail sp b z := by
   induction pre with
-  | here =>
-    rw [suffixNil] at room
-    exact site.keep rfl room h
+  | here => exact site
   | next head _ ih =>
+    rw [List.cons_append]
+    constructor
+    · intro n; rw [suffixCons]; exact ByRole.Cost.seq ByRole.growsStmt (ih.cost n)
+    intro k n eq room h
     rw [suffixCons] at room
-    obtain ⟨front,rest⟩ := room.split ByRole.growsStmt site.prefixCost
-    exact ih (prefixStep (child.stmt (d := n) fun _ => front.none ByRole.growsStmt) h head) rest
+    obtain ⟨front,rest⟩ := room.split ByRole.growsStmt (ih.cost n)
+    rw [← eq] at front
+    exact ih.keep eq rest (prefixStep (child.stmt (d := n) fun _ => front.none ByRole.growsStmt) h head)
 
 private theorem sameExit {u out} (run : Suffixes d r tail z act v b xs)
     (other : Suffixes d r tail u act out b xs) : z = u := by
@@ -126,18 +136,17 @@ private theorem sameExit {u out} (run : Suffixes d r tail z act v b xs)
       cases check
       exact ih rest
 
-/-- Apply the records history argument to a returned value, including
-a nested occurrence protected over the return expression. -/
-theorem Vacant.absent {w : History g model c.st} {i q outer}
-    (site : Vacant tail sp a z) (selected : roots c.st = .ok rs) (pos : At w i q)
+/-- Apply the records history argument to a name protected over the
+whole suffix, including its scope entry and exit. -/
+theorem VacantSuffix.absent {w : History g model c.st} {i q outer}
+    (site : VacantSuffix xs tail sp b z) (selected : roots c.st = .ok rs) (pos : At w i q)
     (key : q.key = c.key) (unit : q.start.cur = c.unit) (ordinary : OrdinaryLoop q)
     (body : q.item.body = .mk xs tail outer) (enter : Check.enter.run q.start = .ok ((),b))
-    (pre : TailSlot.Prefix (checkDepth-1) q.sig.action a b xs)
     (trace : Suffixes (checkDepth-1) q.sig.result tail z q.sig.action v b xs) :
     BodyLimits.resolved c sp = none := by
   have cost : ByRole.Cost sp (bodySites q.item) 1 .resolution := by
     rw [bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,blockSites]
-    exact site.prefixCost
+    exact site.cost _
   have keep : BodyRecords.KeepsName q sp := by
     intro k addr t run h
     have same : k.key.span = sp := by rcases addr with eq|eq <;> rw [eq] <;> rfl
@@ -154,8 +163,7 @@ theorem Vacant.absent {w : History g model c.st} {i q outer}
     rw [bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,blockSites] at room
     obtain ⟨_,_,loop,left⟩ := ordinarySuffixRun (BodyStmt.plainAt pos) ordinary body enter run
     rw [← sameExit trace loop] at left
-    rw [← same] at site room
-    exact (Slots.Safe.leave (site.prefix pre (Slots.Safe.enter h enter).1 room) left).1
+    exact (Slots.Safe.leave (site.keep same room (Slots.Safe.enter h enter).1) left).1
   obtain ⟨mono,plain⟩ := BodyRecords.recordedAbsent selected pos cost keep
   rw [BodyLimits.resolved,Cx.resAtRec,← key,← unit,mono]
   exact plain
@@ -194,18 +202,20 @@ theorem noGap {w err} (hc : Check.checkModel g model true = .ok c.st)
       rcases gap.unresolved hc selected with ⟨_,read,_⟩ | ⟨_,_,read,_⟩ <;>
         rw [empty] at read <;> contradiction
 
-open BodyStmt (Suffixes)
-
 /-- Keep type writes and absent names on the same suffix. Each uses
 its own occurrence role, even when their spans coincide. -/
-theorem returned {f : FnItem} {outer}
+theorem interval {f : FnItem} {outer}
     (evidence : RecordedSuffix g model c f act xs tail)
     (selected : roots c.st = .ok rs) (body : f.body = .mk xs tail outer) :
-    ∃ a r z out, Suffixes (checkDepth-1) r tail z act out a [] ∧
-      Index.State (Index.extent a) a ∧ Index.Good (Index.extent a) r ∧ a.cur = c.unit ∧
-      Pass.During z c.st ∧
-      (∀ {x u}, TailSlot.Inside (checkDepth-1) r act a tail x u → Saved c u x.sp) ∧
-      ∀ {pos}, Vacant tail pos a z → BodyLimits.resolved c pos = none := by
+    ∃ b r z out, Suffixes (checkDepth-1) r tail z act out b xs ∧
+      Index.State (Index.extent b) b ∧ Index.Good (Index.extent b) r ∧ b.cur = c.unit ∧
+      Pass.During z c.st ∧ EnteredAt g model c b ∧
+      (∀ {x : SExpr} {u : St}, Cost x.sp (suffixSites (checkDepth-1) xs tail) 1 →
+        (∀ mode, let k := focus mode x.sp
+          State k b → b.record = true → Room x.sp (suffixSites (checkDepth-1) xs tail) 1 →
+          ∀ {a v}, Suffixes (checkDepth-1) r tail a act v b xs →
+            State (save k u) a ∧ Recorded k x u) → Saved c u x.sp) ∧
+      ∀ {pos}, VacantSuffix xs tail pos b z → BodyLimits.resolved c pos = none := by
   obtain ⟨w,j,q,b,_,_,_,visit,key,item,unit,action,ordinary,enter,_,_⟩ := evidence
   subst act
   have eq := (congrArg (·.body) item).trans body
@@ -223,40 +233,33 @@ theorem returned {f : FnItem} {outer}
   obtain ⟨start,result⟩ := Index.signatureAt visit
   obtain ⟨le,entry,_⟩ := Index.Safe.enter (Index.Extent.refl _) start enter
   have loc : b.cur = c.unit := by cases enter; exact unit
-  obtain ⟨a,pre,last⟩ := TailSlot.prefixOf loop
-  obtain ⟨valid,ret,home⟩ := pre.indices entry (Index.Bound.more le result)
-  refine ⟨a,_,_,_,last,valid,ret,home.trans loc,tables,?_,
-    fun site => site.absent selected visit key unit ordinary eq enter pre loop⟩
-  intro x u site
+  refine ⟨b,_,_,_,loop,entry,Index.Bound.more le result,loc,tables,⟨w,j,q,visit,key,enter⟩,?_,
+    fun site => site.absent selected visit key unit ordinary eq enter loop⟩
+  intro x u charge protect
   obtain ⟨cost,localRun⟩ := fromOrdinarySuffix (u := u) (e := x) (BodyStmt.plainAt visit)
-    ordinary eq enter site.costSuffix fun _ h active room {_ _} trace =>
-      pre.keep site h active room trace
+    ordinary eq enter charge protect
   have keep := committed selected visit cost localRun
   refine ⟨keep.typed.active,keep.survives rfl (keep.unit.trans unit).symm key.symm,?_⟩
   intro off name _
   rw [← key]
   exact keep.noShadow off name
 
-/-- A missing-name frontier cannot be the direct result of a pure
-callable, regardless of its prefix or specialization. -/
-theorem noReturn {f : FnItem} {outer err i}
-    (evidence : RecordedSuffix g model c f false xs (.mk (.call (.mk (.path p) sp) args) s))
-    (hc : Check.checkModel g model true = .ok c.st) (selected : roots c.st = .ok rs)
-    (body : f.body = .mk xs (.mk (.call (.mk (.path p) sp) args) s) outer)
-    (lookup : CompoundLookup c n (.call (.mk (.path p) sp) args) s err)
-    (gap : Frontier err i (.job c n (.value (.mk (.call (.mk (.path p) sp) args) s))))
-    (bad : Child.run i (.job c n (.value (.mk (.call (.mk (.path p) sp) args) s))) = .error err) :
-    False := by
-  cases i with
-  | zero => cases gap
-  | succ i =>
-    rcases valueFailure hc (d := i) (n := n)
-        (e := .mk (.call (.mk (.path p) sp) args) s) bad with ⟨_,_,tag,_⟩ | clean
-    · rw [gap.missingRecord] at tag; contradiction
-    obtain ⟨_,_,_,_,trace,valid,ret,home,tables,save,frame⟩ := returned evidence selected body
-    obtain ⟨site,_,_,expr⟩ := TailSlot.result (d := checkDepth-2) (by simp) trace
-    obtain ⟨_,run⟩ := ValueRun.full expr
-    exact noGap hc selected lookup clean.clean run valid (Index.Good.some ret) home tables
-      (save site) frame
+theorem returned {f : FnItem} {outer}
+    (evidence : RecordedSuffix g model c f act xs tail)
+    (selected : roots c.st = .ok rs) (body : f.body = .mk xs tail outer) :
+    ∃ a r z out, Suffixes (checkDepth-1) r tail z act out a [] ∧
+      Index.State (Index.extent a) a ∧ Index.Good (Index.extent a) r ∧ a.cur = c.unit ∧
+      Pass.During z c.st ∧
+      (∀ {x u}, TailSlot.Inside (checkDepth-1) r act a tail x u → Saved c u x.sp) ∧
+      ∀ {pos}, Vacant tail pos a z → BodyLimits.resolved c pos = none := by
+  obtain ⟨_,_,_,_,loop,entry,result,loc,tables,_,save,frame⟩ := interval evidence selected body
+  obtain ⟨a,pre,last⟩ := TailSlot.prefixOf loop
+  obtain ⟨valid,ret,home⟩ := pre.indices entry result
+  refine ⟨a,_,_,_,last,valid,ret,home.trans loc,tables,?_,?_⟩
+  · intro x u site
+    exact save (x := x) site.costSuffix fun _ h active room {_ _} trace =>
+      pre.keep site h active room trace
+  intro pos site
+  exact frame (by simpa only [List.append_nil] using site.last.prefix pre)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.NamedDispatch

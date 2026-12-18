@@ -20,7 +20,7 @@ inductive Revisit : Expr → Prop where
   | receiver : Revisit (.mk (.method recv m args) s)
   | specialized : Revisit (.mk (.call (.mk (.genericPath path ts (some mem)) loc) args) s)
 
-theorem negative {k : Focus} (once : ¬ Revisit e) (start : State k b)
+theorem negative {names : Bool} {k : FocusAt names} (once : ¬ Revisit e) (start : State k b)
     (probe : (Check.actionCallAt d e).run b = .ok (none,a)) : State k a := by
   cases d with
   | zero => rw [Check.actionCallAt] at probe; contradiction
