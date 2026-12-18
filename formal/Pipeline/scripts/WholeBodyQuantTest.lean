@@ -95,6 +95,21 @@ theorem mapRangeSets {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : TyEnv}
     cases eq
     exact ⟨inner lo (.head _),inner hi (.tail _ (.head _))⟩
 
+/-- Literal endpoints discharge all four children, including both
+translations under the map's generated key set. -/
+theorem literalRangeSets {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : TyEnv}
+    {d n count : Nat} {pos : Span} {lo hi : String}
+    (size : BodyLimits.sizeOfDomain (domainWalk d) a pos (n+9) .typeDom
+      (.map .bool (.set (.range lo hi))) = .ok count)
+    (literal : ∀ key ∈ [lo,hi], ∀ e u adjust, a.st.boundExprs.get? key = some (e,u,adjust) →
+      PlainEndpoint (endpointCx a key u) e) :
+    ∃ u, typeDom (n+9) Φ Γ a (.map .bool (.set (.range lo hi))) =
+      .ok ⟨.set (.map .bool (.set .int)),u⟩ := by
+  apply mapRangeSets size
+  all_goals
+    intro key side e u adjust hit _ nonliteral
+    exact False.elim (nonliteral (literal key side e u adjust hit))
+
 namespace ScanExample
 
 private def x : _root_.Surface.Ident := ⟨"x",10,11⟩
@@ -197,6 +212,33 @@ supply different owners and units, even under the same parent. -/
     | throw <| IO.userError "an empty factor skipped the second range"
   let .ok 0 := size 9 | throw <| IO.userError "empty product has a nonzero size"
   IO.println "Verified nested range endpoint visits"
+
+private def plainBound (c : Cx) (e : SExpr) : Bool :=
+  @decide (PlainEndpoint c e) (by unfold PlainEndpoint; infer_instance)
+
+#eval show IO Unit from do
+  let digit : SExpr := .mk (.int 3) ⟨41,42⟩
+  let neg : SExpr := .mk (.unary .neg digit) ⟨40,42⟩
+  let st := { ctx.st with
+    boundNames := ctx.st.boundNames.insert "lo" { ctx.st.boundInfo "lo" with owner := "L" }
+    boundExprs := ctx.st.boundExprs.insert "lo" (neg,1,false)
+    monoTy := ctx.st.monoTy.insert ("L",1,41,42) (.bv false 8) }
+  let saved := fun (s : Check.St) => endpointCx { ctx with st := s } "lo" 1
+  let run := fun (s : Check.St) n => trBound n .empty (fun _ => none) { ctx with st := s } "lo"
+  unless plainBound (saved st) neg && !plainBound (saved st) digit do
+    throw <| IO.userError "direct negation should read only its outer span"
+  let .error _ := run st 2 | throw <| IO.userError "trBound bypassed its expression budget"
+  let .ok (v,false) := run st 3 | throw <| IO.userError "negated literal needed a second visit"
+  let .intLit (-3) := v.e | throw <| IO.userError "negated literal lost its sign"
+  let bits := { st with monoTy := st.monoTy.insert ("L",1,40,42) (.bv false 8) }
+  let coerced := { st with monoWant := st.monoWant.insert ("L",1,40,42) .nat }
+  for s in [bits,coerced] do
+    if plainBound (saved s) neg then
+      throw <| IO.userError "a specialized width or coercion bypassed the endpoint obligation"
+    let .error _ := run s 3 | throw <| IO.userError "unexpected plain integer translation"
+  if plainBound (saved st) (.mk (.unary .neg neg) ⟨39,42⟩) then
+    throw <| IO.userError "nested negation still requires a child translation"
+  IO.println "Verified plain integer endpoint translations"
 
 private def sumDomain (ty : Check.Ty) : Except BodyLimits.Problem Bool :=
   let st := { ctx.st with tyAt := ctx.st.tyAt.insert (0,14,15) ty }
@@ -955,6 +997,7 @@ theorem tupleValueContexts :
     ``tupleBinding, ``binderWrite, ``QuantPrefix.unit, ``domainValue,
     ``scannedChildren, ``scannedBoolean, ``tupleAliasShadow, ``booleanScan,
     ``PatternTrail.refl, ``patternLookup, ``domainScans, ``scanAtPrefix,
+    ``PlainEndpoint.term, ``EndpointInput.term, ``literalRangeSets,
     ``powersetDomain, ``mapTypeDomain, ``scannedTypeDomain, ``mapRangeSets,
     ``sizedVisits, ``BinderScan.sizedVisits,
     ``scannedRange, ``EndpointVisit.room, ``rangeVisits, ``BinderScan.rangeVisits,

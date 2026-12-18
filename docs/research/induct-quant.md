@@ -1,5 +1,22 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 24, plain integer range endpoints
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+proves the integer child translation for an unsuffixed literal and
+its direct negation. Both need a single value visit. The read uses
+the saved unit and owner at the outer span. A coercion, a fixed-width
+layout or another expression still requires the translation for that
+specific visit. Frame and recording obligations remain explicit.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+derive the nested map example from plain endpoint records alone.
+A fixed width on the inner numeral leaves direct negation unchanged.
+Moving it to the outer span or recording a coercion there excludes
+the literal rule. Two units fail at `trBound`, while three translate
+the negative integer. The audits cover 226 local results and four
+integration results.
+
 ## Checkpoint 23, typed set and map domains
 
 [BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)

@@ -253,18 +253,52 @@ private theorem tupleSeparate (c : Cx) :
 
 variable {whole : List SBinder} {budget l : Nat} {block : _root_.Surface.Block}
 
-/-- Only the recorded integer expression in its actual visit is a
-child obligation. Translation resets the locals and receiver while
-the scan uses the saved type context of this bound. -/
+/-- As in trBound, keep the recording owner and unit of the saved
+expression, but clear the caller's locals and receiver. -/
+def endpointCx (c : Cx) (key : String) (u : Nat) : Cx :=
+  { c with unit := u, key := c.st.boundOwner key, locals := [], self := none }
+
+/-- The checker recognizes both an unsuffixed integer and its direct
+negation. Translation consults the outer span in either case. -/
+def PlainEndpoint (c : Cx) (e : SExpr) : Prop :=
+  Check.untypedLiteral e = true ∧ c.wantAtRec c.unit e.sp = none ∧ bvAt c e.sp = none
+
+theorem PlainEndpoint.term {e : SExpr} (literal : PlainEndpoint c e) :
+    ∃ v, trAt (k+2) Φ Γ c .int e = .ok v := by
+  obtain ⟨shape,plain,ordinary⟩ := literal
+  rw [Check.untypedLiteral.eq_def] at shape
+  split at shape
+  · exact ⟨_,BodyExpr.intAt (BodyExpr.intValue _ plain ordinary)⟩
+  · rename_i i p pos
+    have value : tr (k+1) Φ Γ c (.mk (.unary .neg (.mk (.int i) p)) pos) =
+        .ok ⟨.int,Tm.intLit (-i)⟩ := by
+      change c.wantAtRec c.unit pos = none at plain
+      change bvAt c pos = none at ordinary
+      rw [tr,plain]
+      simp only [ordinary] <;> rfl
+    exact ⟨_,BodyExpr.intAt value⟩
+  · contradiction
+
+/-- Plain literals need no child translation. A computed endpoint,
+coercion or fixed-width read retains its actual visit obligation. -/
 def EndpointInput (l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (base c : Cx) (key : String) : Prop :=
   ∀ e u adjust, c.st.boundExprs.get? key = some (e,u,adjust) →
     domainWalk l (boundScope base key u) (n-4) e = .ok () →
-    ∃ v, trAt (n-3) Φ Γ { c with
-      unit := u, key := c.st.boundOwner key, locals := [], self := none } .int e = .ok v
+    ¬ PlainEndpoint (endpointCx c key u) e →
+    ∃ v, trAt (n-3) Φ Γ (endpointCx c key u) .int e = .ok v
 
-/-- Bool has no children. For a range both bound expressions must
-translate. Other types receive the count and visits of any nested
-ranges from the same successful domain scan. -/
+theorem EndpointInput.term {key : String} {e : SExpr} {u : Nat} {adjust : Bool}
+    (other : EndpointInput l (k+5) Φ Γ cx c key)
+    (hit : c.st.boundExprs.get? key = some (e,u,adjust))
+    (paid : domainWalk l (boundScope cx key u) (k+1) e = .ok ()) :
+    ∃ v, trAt (k+2) Φ Γ (endpointCx c key u) .int e = .ok v := by
+  by_cases literal : PlainEndpoint (endpointCx c key u) e
+  · exact literal.term
+  · exact other e u adjust hit paid literal
+
+/-- Bool has no children. Ranges leave only non-plain endpoints.
+Sets and maps descend at the residual allowance. Other types receive
+the count and visits of any nested ranges from the same scan. -/
 def TypedInputs (l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (base c : Cx)
     (t : Check.Ty) (σ : Ty) : Prop :=
   match t with
@@ -321,8 +355,8 @@ theorem scannedRange {lo hi : String}
   obtain ⟨f,v,ε,found,visited⟩ := high
   rw [← state] at hit found
   exact rangeDomain (k := k+3)
-    (recordedBound (k := k+2) hit (left e u δ hit paid))
-    (recordedBound (k := k+2) found (right f v ε found visited))
+    (recordedBound (k := k+2) hit (left.term hit paid))
+    (recordedBound (k := k+2) found (right.term found visited))
 
 /-- Siblings receive the same residual allowance. A map also
 translates its value under the actual temporary for the key set. -/
