@@ -2652,12 +2652,30 @@ example {Φ : TypedTLA.FnTyEnv} {σ : TypedTLA.Ty} {input : Open Φ σ}
   simp only [List.mem_singleton,_root_.Surface.Arm.mk.injEq] at mem
   exact mem.1 ▸ route
 
+-- Check the rejected singleton and the exhaustive queue with the same first arm.
+#eval show IO Unit from do
+  let start : Check.St := {units := #[default], model := default, record := true}
+  let first : _root_.Surface.Arm := .mk (.mk (.bool true) ⟨13,17⟩) (.mk (.bool false) ⟨21,26⟩) ⟨13,26⟩
+  let last : _root_.Surface.Arm := .mk (.mk (.bool false) ⟨28,33⟩) (.mk (.bool true) ⟨37,41⟩) ⟨28,41⟩
+  let test := fun arms => _root_.Surface.Expr.mk (.match_ (.mk (.bool true) ⟨6,10⟩) arms) ⟨0,43⟩
+  let .error diag := (Check.exprAt 32 (test [first]) none).run start
+    | throw <| IO.userError "checker accepted a Boolean match missing false"
+  unless diag.msg.contains "doesn't cover `false`" do throw <| IO.userError diag.msg
+  let .ok (v,st) := (Check.exprAt 32 (test [first,last]) none).run start
+    | throw <| IO.userError "checker rejected both Boolean heads"
+  let .bool := v.ty | throw <| IO.userError "expected Boolean match result"
+  let marked : Cx := {st, unit := 0, fn := "run", met := some (0,0,43)}
+  let .ok .bool := marked.checkTy ⟨6,10⟩ | throw <| IO.userError "missing Boolean scrutinee"
+  let .ok _ := tr 32 .empty (fun _ => none) marked (test [first,last])
+    | throw <| IO.userError "translator rejected marked Boolean match"
+
 -- The scan at a marked Boolean head reads the caller's checker tables.
 open TypedTLA in
 example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
-    {d b e body pos s w raw mid result after fuel Γ τ k} {c : Cx}
+    {d b e body pos fallback other s w raw mid result after fuel Γ τ k} {c : Cx}
     (selected : BodyLimits.roots st = .ok rs)
-    (here : Visit rs (d+1) b (.mk (.match_ e [.mk (.mk (.bool true) pos) body pos]) s)
+    (here : Visit rs (d+1) b (.mk (.match_ e
+      [.mk (.mk (.bool true) pos) body pos, .mk (.mk (.bool false) other) fallback other]) s)
       w raw mid result after fuel Γ c τ)
     (fits : k+3 ≤ fuel)
     (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = .bool) :

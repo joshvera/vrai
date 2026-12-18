@@ -3003,7 +3003,9 @@ alternative. Both steps count toward the fuel of the original row.
 The checker visit stays at the caller while `queuePlan`, `valueQueue`
 and `scannedValueQueue` use the caller with its translation marker.
 Only the unit and final tables enter the lookup proof. The control
-checks a Boolean head at the marked context.
+checks the first `true` head in a marked match with a `false` fallback.
+A checker run rejects the original singleton for missing `false`, then
+accepts the two arms. Translation uses the resulting recorded tables.
 
 ## Checkpoint 293
 
