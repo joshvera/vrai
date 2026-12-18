@@ -1181,6 +1181,24 @@ theorem fieldConflict {c : BodyLimits.ScanCx} {d n : Nat} {s : Span} {x : Expr} 
     ChildLimit (d+1) (.job c n (.value (.mk (.field x f) s))) c f.span .siteConflict :=
   ⟨_,_,.here,.compound .field (Requirements.fieldClash (n := valueBudget c n s) (x := x) clash)⟩
 
+/-- A checked local getter whose declaration includes an unused parameter
+takes the named-limit branch at the caller. No callee failure is needed. -/
+theorem extraGetterParameter {c : BodyLimits.ScanCx} {d n : Nat} {s : Span} {x : Expr} {f : Ident}
+    {fn : FnItem} {key ps r owner row fs}
+    (decl : BodyHistory.Declaration c.st key fn c.unit ⟨ps,false,r⟩)
+    (receiver : fn.selfParam.isSome = true) (extra : fn.params ≠ [])
+    (inactive : ((c.recs.lookup key).isSome || c.active.contains key) = false)
+    (hit : BodyLimits.resolved c f.span = some (.fn key)) (clear : resolutionClash c f.span = false)
+    (base : BodyLimits.typed c x.sp = some (.def_ owner)) (record : c.st.types[owner]? = some row)
+    (kind : row.kind = .struct fs) (absent : fs.any (·.name == f.text) = false)
+    (room : valueBudget c n s > 0) :
+    ChildLimit (d+1) (.job c n (.value (.mk (.field x f) s))) c f.span .callArity := by
+  refine ⟨_,_,.here,.compound .field ?_⟩
+  change (Requirements.field (Requirements.source c) (valueBudget c n s) x f).issue f.span (.limit .callArity)
+  cases eq : valueBudget c n s with
+  | zero => rw [eq] at room; contradiction
+  | succ => exact Requirements.fieldArity decl receiver extra inactive hit clear base record kind absent
+
 theorem quantifiedBody {c : BodyLimits.ScanCx} {d : Nat} {s : Span} {b : Block} :
     ChildEdge (d+1) (.job c 3 (.value (.mk (.quant .all [] b) s))) d
       (.job c (valueBudget c 3 s - 2) (.block false b)) := by
@@ -1211,6 +1229,11 @@ theorem quantifiedBody {c : BodyLimits.ScanCx} {d : Nat} {s : Span} {b : Block} 
   let .error ⟨.limit .recursiveSignature,0,"caller",⟨12,13⟩,_⟩ :=
       run st active [("f",.bool,.int)] call
     | throw <| IO.userError "incompatible recursive result should stop at the name"
+  let short := { st with callables := st.callables.insert "f" (.fn [.bool] .bool) }
+  let .error ⟨.limit .callArity,0,"caller",⟨12,13⟩,"f"⟩ := run short [] [] call
+    | throw <| IO.userError "ordinary call zipped away the missing argument"
+  let .error ⟨.limit .recursiveSignature,0,"caller",⟨12,13⟩,"f"⟩ := run short active [] call
+    | throw <| IO.userError "recursive arity lost its signature diagnostic"
   let field := ExprKind.field x ⟨"f",12,13⟩
   let .ok () := run start [] [] field
     | throw <| IO.userError "ordinary field should require only the receiver"
@@ -3937,6 +3960,8 @@ end Bindings
     ``Requirements.Accounts.bind, ``Requirements.Accounts.loop, ``Requirements.Accounts.child,
     ``Requirements.Accounts.layout, ``Requirements.Accounts.budget,
     ``Requirements.invokeRun, ``Requirements.invokeAccounts, ``Requirements.fieldClash,
+    ``Requirements.invokeArity, ``Requirements.localCallArity, ``Requirements.fieldArity,
+    ``Requirements.getterParams, ``extraGetterParameter,
     ``Requirements.callsRun, ``Requirements.callsAccounts,
     ``Requirements.slotAccounts, ``Requirements.sizeAccounts, ``Requirements.testAccounts,
     ``Requirements.domainsRun, ``Requirements.domainsAccounts,
