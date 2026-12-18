@@ -61,6 +61,45 @@ private theorem afterSteps {xs : List SStmt} {tail : SExpr} {pos : Span}
   cases steps
   exact left
 
+/-- Selection pays for the chosen observation before we decide
+whether the block writes under that owner. For an ordinary address
+the charge must come from a direct job. -/
+private theorem Rules.chosenGaps {rs : BodyLimits.RequestRoots st} {site : Span}
+    {name : Option String} (rules : Rules policy ⟨home v.job,name,site,none,none⟩)
+    (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ w.visits) (hit : blockAt v = some q)
+    (cost : Slots.Cost site (Slots.bodySites q.item) 1)
+    (indexed : Slots.generated v.job = true → name = some q.key) :
+    Gaps policy (Active (quiet ⟨home v.job,name,site,none,none⟩)) p := by
+  have row := Slots.lines p (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem
+  apply rules.selected p selected rfl
+  intro plain
+  apply (Slots.chosenFacts row hit cost).2
+  apply Bool.eq_false_iff.mpr
+  intro gen
+  change name = none at plain
+  rw [indexed gen] at plain
+  contradiction
+
+/-- If the visit records under a different owner, the whole block
+is supported, including the selected occurrence at the very same
+span. The generated job's ordinary fallback uses Rules.ordinary. -/
+theorem Rules.inactive {rs : BodyLimits.RequestRoots st} {site : Span}
+    {name : Option String} (rules : Rules policy ⟨home v.job,name,site,none,none⟩)
+    (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ w.visits) (hit : blockAt v = some q)
+    (cost : Slots.Cost site (Slots.bodySites q.item) 1)
+    (owner : name = none ∨ name = some q.key)
+    (indexed : Slots.generated v.job = true → name = some q.key)
+    (off : (localMode v.job q.key).owner ≠ name) :
+    CommittedInterval policy w.source st := by
+  have gaps := rules.chosenGaps p selected mem hit cost indexed
+  obtain ⟨start,pre,_,call,post⟩ := gaps.block rules.passive rules.named rules.blocks
+    selected mem hit cost rfl owner indexed
+  obtain ⟨done,block⟩ := rules.blocks (j := v.job) (q := q) start
+    (.inl fun live => (off live.2).elim) call
+  exact .seq pre (.seq block (post done))
+
 /-- End the prefix after entry, and start the suffix before leave.
 This rule requires no preservation of the observation across the
 step loop. Its input and output are pinned by the checker equations. -/
@@ -79,17 +118,8 @@ theorem Rules.action {rs : BodyLimits.RequestRoots st} {site pos : Span}
     Active ⟨r,localMode v.job q.key⟩ b ∧ CommittedInterval policy w.source b ∧
     (((⟨r,localMode v.job q.key⟩ : Focus).live → Active ⟨r,localMode v.job q.key⟩ z) →
       CommittedInterval policy z st) := by
-  have row := Slots.lines p (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem
-  have spent := (Slots.chosenFacts row hit cost).2
   subst r
-  have gaps := rules.selected p selected rfl (by
-    intro plain
-    apply spent
-    apply Bool.eq_false_iff.mpr
-    intro gen
-    change name = none at plain
-    rw [indexed gen] at plain
-    contradiction)
+  have gaps := rules.chosenGaps p selected mem hit cost indexed
   obtain ⟨start,pre,finish,call,post⟩ := gaps.block rules.passive rules.named rules.blocks
     selected mem hit cost rfl owner indexed
   have inactive : ¬(⟨⟨home v.job,name,site,none,none⟩,localMode v.job q.key⟩ : Focus).live →

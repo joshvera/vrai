@@ -1,5 +1,19 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 117, inactive guard observations
+
+For a different recording owner, `Rules.inactive` uses the entire
+committed block. It needs no separation at the selected span.
+`inactiveObservation` handles both destinations. The ordinary
+fallback of a generated job uses `Rules.ordinary` with the three
+`FallbackInputs` registry facts. A synthetic copy in a direct job
+still pays the ordinary source charge.
+
+The regression checks ordinary, synthetic and instance recording
+with a same-span `choose` return. It then switches the owner and
+checks both the new destination and the previous owner's stored
+destination. The audit covers 574 declarations.
+
 ## Checkpoint 116, an arbitrary action suffix
 
 `BlockCalls.suffix` follows the actual remaining loop and return.

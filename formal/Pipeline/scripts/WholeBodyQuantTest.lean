@@ -3053,17 +3053,28 @@ guarded branch. The duplicate must take it. -/
   let xs : SExpr := .mk (.path ⟨[⟨"xs",32,34⟩],⟨32,34⟩⟩) ⟨32,34⟩
   let binding : SBinder := .mk (.mk (.path ⟨[name],name.span⟩) name.span) (.in_ xs) ⟨27,34⟩
   let pred := _root_.Surface.Block.mk [] (.mk (.bool true) ⟨37,41⟩) ⟨35,43⟩
-  for mono in [false,true] do
+  for (mono,synthetic) in [(false,false),(true,false),(false,true),(true,true)] do
+    let keyed := mono || synthetic
     let (_,start) ← IO.ofExcept (((Check.bind "xs" (.set .int)).run
-      { base with inMono := mono }).mapError (·.msg))
+      { base with inMono := mono, synthetic := synthetic }).mapError (·.msg))
     let run := fun pos => IO.ofExcept (((BodyStmt.steps 32 .nat [guard,next]
       (.mk (.quant .choose [binding] pred) pos)).run start).mapError (·.msg))
     let (_,apart) ← run ⟨20,43⟩
     let (_,overlap) ← run site
-    let slot := fun pos s => wantSlot ⟨0,if mono then some "act" else none,pos,none,none⟩ s
+    let slot := fun pos s => wantSlot ⟨0,if keyed then some "act" else none,pos,none,none⟩ s
     unless slot site apart == none && slot ⟨20,43⟩ apart == some .nat &&
         slot site overlap == some .nat && (BodyBindings.visible apart "y").isNone do
       throw (IO.userError "a choose return must narrow only at its own span after both guards")
+    let other := fun pos s => wantSlot ⟨0,if keyed then none else some "act",pos,none,none⟩ s
+    unless other site overlap == none && other ⟨20,43⟩ apart == none do
+      throw (IO.userError "the inactive owner must remain empty even under a same-span return")
+    let switched := { apart with inMono := !keyed, synthetic := false }
+    let (_,again) ← IO.ofExcept (((BodyStmt.steps 32 .nat [guard,next]
+      (.mk (.quant .choose [binding] pred) site)).run switched).mapError (·.msg))
+    unless other site again == some .nat && slot site again == none &&
+        slot ⟨20,43⟩ again == some .nat do
+      throw (IO.userError "switching the recording owner must preserve the earlier destination")
+  IO.println "Verified inactive guard destinations"
   IO.println "Verified guard suffix with quantified return"
 
 #eval show IO Unit from do
@@ -3578,6 +3589,7 @@ theorem tupleValueContexts :
     ``guardLocal, ``BodyHistory.RecordingFrame.atBlockOf, ``BodyHistory.RecordingFrame.Rules.fallback,
     ``BodyHistory.RecordingFrame.activeOfSaved, ``BodyHistory.RecordingFrame.actionStates,
     ``BodyHistory.RecordingFrame.BlockCalls.suffix, ``BodyHistory.RecordingFrame.Walks.actionSuffix,
+    ``BodyHistory.RecordingFrame.Rules.inactive, ``inactiveObservation,
     ``guardResume, ``guardSuffix, ``GuardSite.ofVisit, ``scheduledGuardPlain,
     ``BodyHistory.RecordingFrame.actionExit, ``BodyHistory.RecordingFrame.Rules.charged,
     ``chargedActionLookups,

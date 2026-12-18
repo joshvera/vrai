@@ -284,6 +284,26 @@ structure FallbackInputs {st : St} (history : BodyHistory.History g model st)
   direct : ∀ a ∈ history.visits, ∀ block, blockAt a = some block → Slots.generated a.job = false →
     home a.job = unit → Slots.Apart site (Slots.bodySites block.item)
 
+/-- An inactive key and a direct job's inactive ordinary slot
+use the source charge of the chosen body. An instance does not pay
+for an ordinary slot, so use its three registry inputs instead. -/
+theorem inactiveObservation {site : Span} {owner : Option String} {policy : Policy}
+    (p : Phases history) (selected : BodyLimits.roots c.st = .ok rs)
+    (mem : job ∈ history.visits) (hit : blockAt job = some q)
+    (cost : Slots.Cost site (Slots.bodySites q.item) 1)
+    (which : owner = some q.key ∨ owner = none)
+    (off : (Slots.localMode job.job q.key).owner ≠ owner)
+    (rules : Rules policy ⟨home job.job,owner,site,none,none⟩)
+    (fallback : Slots.generated job.job = true → FallbackInputs history (home job.job) site) :
+    CommittedInterval policy history.source c.st := by
+  rcases which with rfl | rfl
+  · exact rules.inactive p selected mem hit cost (.inr rfl) (fun _ => rfl) off
+  by_cases gen : Slots.generated job.job = true
+  · have src := fallback gen
+    exact .seq (rules.ordinary (p := p) src.signatures src.registered src.direct)
+      (rules.passive.output p)
+  exact rules.inactive p selected mem hit cost (.inl rfl) (fun h => (gen h).elim) off
+
 /-- Resume at the output of the entire guard, even when the
 selected occurrence finished earlier inside it. The suffix has no
 remaining source charge for this span. -/
