@@ -501,4 +501,57 @@ theorem temporalInduction (calls : TemporalCalls u sp) (n : Nat) : TemporalStep 
       exact temporalPath ih run nd h
     · split at shape <;> contradiction
 
+/-- Call continuations supply the registration bound needed by every
+earlier argument. Keep their effect with the watched-name proof. -/
+structure ModelCheck (u : Nat) (sp : Span) (j : Nat) (work : M α) : Prop where
+  effect : Pass.Safe work
+  preserve : ∀ ⦃s x t⦄, work.run s = .ok (x,t) → t.callableOrder.Nodup →
+    ModelInputs u sp s j → ModelInputs u sp t j
+
+theorem ModelCheck.bind {β : Type} {k : α → M β} (a : ModelCheck u sp j work)
+    (b : ∀ x, ModelCheck u sp j (k x)) : ModelCheck u sp j (work >>= k) := by
+  refine ⟨fun bit r => Pass.seq (a.effect bit r) (fun x => (b x).effect bit r),?_⟩
+  intro s x t run nd h
+  obtain ⟨v,_,first,rest⟩ := bindRun run
+  exact (b v).preserve rest nd (a.preserve first (suffixOrder rest nd (b v).effect) h)
+
+private theorem modelPure (x : α) : ModelCheck u sp j (pure x) := by
+  refine ⟨fun _ _ => Pass.ret,?_⟩
+  intro s x t run nd h
+  cases run
+  exact h
+
+private theorem modelError {diag : Check.Diag} : ModelCheck u sp j (throw diag : M α) := by
+  refine ⟨fun _ _ => Pass.failure,?_⟩
+  intro s x t run
+  contradiction
+
+private theorem modelValidation [Support α] (eff : Pass.Safe work)
+    (safe : Slots.Safe ((ordinaryName u sp).home j) work) : ModelCheck u sp j work :=
+  ⟨eff,fun _ _ _ run nd h => (h.step run nd eff safe).1⟩
+
+theorem temporalArgument {n e} (ih : TemporalStep u sp n)
+    (src : Good ((ordinaryName u sp).home j) e) (ty d changes) :
+    ModelCheck u sp j (Check.temporalAt n e ty d true changes) :=
+  ⟨(formulaEffects n).temporalAt _ _ _ _ _,fun _ _ _ => ih src⟩
+
+theorem temporalHistory {n e} (ih : TemporalStep u sp n)
+    (src : Good ((ordinaryName u sp).home j) e) (ty d changes) :
+    ModelCheck u sp j (do
+      Check.historyPredicate (← Check.temporalAt n e ty d true changes) e.sp) := by
+  apply ModelCheck.bind (temporalArgument ih src _ _ _)
+  intro p
+  exact modelValidation (Pass.Safe.historyPredicate _ _) (historyPredicate _ _ _)
+
+theorem temporalBranch {n e} (ih : TemporalStep u sp n)
+    (src : Good ((ordinaryName u sp).home j) e) (ty d changes) :
+    ModelCheck u sp j (do
+      Check.stateFormula (← Check.temporalAt n e ty d true changes) e.sp
+      pure Check.T.branch) := by
+  apply ModelCheck.bind (temporalArgument ih src _ _ _)
+  intro p
+  apply ModelCheck.bind (modelValidation (Pass.Safe.stateFormula p e.sp) (stateFormula _ _ _))
+  intro _
+  exact modelPure _
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

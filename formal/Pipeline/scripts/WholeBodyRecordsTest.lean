@@ -1306,6 +1306,17 @@ example {u j sp ty d e around changes result} {s t : Check.St}
   have out := temporalInduction calls checkDepth src run nd h
   exact ⟨out.initial.cur,out.initial.protectedSite⟩
 
+-- State validation follows the recursive argument at its actual output.
+open BodyHistory.Slots in
+example {u j sp n ty d changes e result} {s t : Check.St}
+    (ih : TemporalStep u sp n) (h : ModelInputs u sp s j)
+    (src : Good ((ordinaryName u sp).home j) e)
+    (run : (do
+      Check.stateFormula (← Check.temporalAt n e ty d true changes) e.sp
+      pure Check.T.branch : Check.M Check.T).run s = .ok (result,t))
+    (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none :=
+  ((temporalBranch ih src ty d changes).preserve run nd h).initial.protectedSite
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3088,6 +3099,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``temporalBinary,
     ``temporalQuantified,
     ``temporalInduction,
+    ``ModelCheck.bind, ``temporalArgument, ``temporalHistory, ``temporalBranch,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

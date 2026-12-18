@@ -2337,6 +2337,10 @@ Temporal universal and existential binders use the enter, names, recursive tail 
 
 Splitting the successful temporal checker run rules out invalid forms and non-path callees. The conditional induction combines all completed cases at arbitrary budget. TemporalCalls remains open for path calls, including operators, fairness primitives and registered references. The control applies that conditional result at the checker's public budget.
 
+## Checkpoint 186
+
+ModelCheck combines registration effects with resolution preservation. Its bind rule recovers the first run's order bound from the continuation. Applying it to a history argument and a branching argument needs only the smaller temporal check and each validator. The control observes the final name after a branching check.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
