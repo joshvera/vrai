@@ -31,7 +31,7 @@ structure EndpointRun (a : ScanCx) (key : String) (e : Expr)
   owner : a.key = (if z.inMono || z.synthetic then z.within.getD "" else "")
   context : a.source.get = some {a.st with tySubst := z.tySubst, selfTy? := z.selfTy?}
   published : Pass.Published z.ctors a.st.ctors
-  variants : Index.VariantRows a.st.units z.types a.st.types
+  populated : Index.PopulatedRows a.st.units z.types a.st.types
   patterns : Index.PatternSlots z a.st
   calls : ∀ {rs}, BodyLimits.roots a.st = .ok rs → Pass.CallFrame z a.st
 
@@ -40,7 +40,7 @@ theorem endpointRun {g m u adj}
     (hit : c.st.boundExprs.get? key = some (e,u,adj))
     (computed : ∀ i sp, e ≠ .mk (.int i) sp) :
     ∃ d b z v, EndpointRun (endpoint c key u) key e d b z v := by
-  obtain ⟨d,original,dec,s,v,z,post,name,out,valid,active,slots,types,resolutions,constants,calls,published,variants,patterns,input,flags,_,expr,rfl,
+  obtain ⟨d,original,dec,s,v,z,post,name,out,valid,active,slots,types,resolutions,constants,calls,published,populated,patterns,input,flags,_,expr,rfl,
     unit,_,_,stored,absent,_,scope⟩ := endpointSnapshot hc hit
   cases stored with
   | fold => exact False.elim (computed _ _ rfl)
@@ -49,7 +49,7 @@ theorem endpointRun {g m u adj}
     have initial : Index.State (extent b) b := by
       cases valid
       constructor <;> first | assumption | exact Index.Good.fresh
-    refine ⟨d,b,z,v,initial,active,slots,types,resolutions,constants,input,flags,unit,rfl,expr,absent,?_,?_,published,variants,patterns,calls⟩
+    refine ⟨d,b,z,v,initial,active,slots,types,resolutions,constants,input,flags,unit,rfl,expr,absent,?_,?_,published,populated,patterns,calls⟩
     all_goals simp only [endpoint,Check.St.boundOwner,Check.St.boundContext,scope,Check.St.boundInfo]
     all_goals rfl
 

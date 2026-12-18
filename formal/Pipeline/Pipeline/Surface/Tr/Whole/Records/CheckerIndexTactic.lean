@@ -326,9 +326,9 @@ private partial def proveIndex (g : MVarId) : TacticM Unit := g.withContext do
           if (← h.getType).isAppOf ``Eq then
             h.refl
             continue
-          if (← h.getType).isAppOf ``VariantRows then
+          if (← h.getType).isAppOf ``PopulatedRows then
             if (← observing? (do
-              let [] ← h.applyConst ``VariantRows.refl | throwError "changed nominal rows"
+              let [] ← h.applyConst ``PopulatedRows.refl | throwError "changed nominal rows"
               pure ())).isNone then
               h.assumption
             continue

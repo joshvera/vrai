@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyEndpointPattern
+import Pipeline.Surface.Tr.Whole.Records.BodyEndpointLiteral
 
 /-! F0019, #440. Descend from a first writer to an arbitrary failing
 job. Stay in the recorded interval until a constant, another bound or
@@ -176,7 +176,7 @@ inductive RemainingSite (g : Graph) (m : String) (st : Check.St)
       (same : leaf = .job (endpoint a key u) f (.value (.mk kind s)))
       (seen : EndpointValue (endpoint a key u) st (.mk kind s))
       (address : Located (endpoint a key u) loc err)
-      (issue : RecordVisit.DeclarationGap (endpoint a key u) s kind) : RemainingSite g m st j leaf err
+      (issue : EmptyForward (endpoint a key u) s kind) : RemainingSite g m st j leaf err
   | constant {a : ScanCx} {k key row x f code root d b z v} {hist : History g m a.st} {phase : Phases hist}
       (state : a.st = st) (writer : EndpointRun a code root d b z v)
       (outside : ∀ {idx q}, At hist idx q → a.key ≠ q.key)
@@ -223,7 +223,10 @@ theorem RecursiveSite.route {st : Check.St} {chosen : RequestRoots st}
       · subst leaf
         rcases seen.localFailure hc selected gap bad with ⟨pos,head⟩ | ⟨_,address,issue⟩
         · exact (dispatch head rfl).elim again (fun failed => .inherited rfl stored rfl head failed)
-        exact .input rfl stored writer path rfl seen address (issue.onlyRecord hc seen)
+        have clean := StatementSlot.cleanBeforeMissing (c := endpoint a code u)
+          (d := j) (n := f') (x := .mk kind s) hc gap.missingRecord (.inl bad)
+        exact .input rfl stored writer path rfl seen address
+          (seen.recordMissing hc selected clean (issue.onlyRecord hc seen))
       exact again out
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
