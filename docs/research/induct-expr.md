@@ -241,19 +241,15 @@ The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
 
-### Quantifier integration through `cbf9ed23`
+### Quantifier integration through `14a2d6e6`
 
-`BodyQuantParent.visitScope` compiles here after `08b74023`, including
-temporary slots, name bindings and match arms. The later statement
-classification at `cbf9ed23` also handles nested visits in
-`BodyQuantCases`. Two interfaces still differ at that revision.
-
-* `BodyQuantArithmetic.PairInputs` and the subtraction-chain control in
-  `WholeBodyQuantTest` need to quantify the side index of `PairPosition`
-  before the initial state.
-* `BodyQuantCases` supplies the old meet conclusion at `inputs.meet`.
-  The expression consumer takes `BodyUse`, the descent and the actual
-  destination equality and returns `MeetInputs` for that destination.
+`BodyQuantParent.visitScope` covers temporary slots, name bindings and
+match arms. The statement classification handles nested visits in
+`BodyQuantCases`. The arithmetic proof and its subtraction-chain control
+quantify the side of `PairPosition`, and the expression adapter now uses
+`BodyUse` and the actual recorded destination to produce `MeetInputs`.
+The focused quantifier gate passed all 38 output checks, including
+466 axiom reports, against this lane's expression definitions.
 
 ### ICR 12, checked fixed-width literals
 

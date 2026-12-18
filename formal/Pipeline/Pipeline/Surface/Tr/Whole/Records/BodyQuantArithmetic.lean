@@ -242,7 +242,7 @@ private theorem OperandInput.term (input : OperandInput d n Φ Γ a c x z)
 including when the checker visits a nonliteral right side first. -/
 def PairInputs (i d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (a : ScanCx) (c : Cx)
     (b : St) (x y : SExpr) : Prop :=
-  ∀ {s e want v z}, PairPosition i b x y s e want →
+  ∀ {side s e want v z}, PairPosition i b x y side s e want →
     (Check.exprAt i e want).run s = .ok (v,z) → scalar v.ty = some .int →
     OperandInput d n Φ Γ a c e z
 

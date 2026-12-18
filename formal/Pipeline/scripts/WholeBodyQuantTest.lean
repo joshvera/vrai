@@ -1350,6 +1350,17 @@ theorem generatedBool {u : Nat} {sp : Span} {s t : Check.St} {key : String}
   exact ⟨ordinaryFrame ty.2 (fun call allowed => allowed call),wantFrame dest.2⟩
 
 end GeneratedStamp
+
+open BodyHistory.RecordingFrame in
+/-- After the intrinsic probe, a fixed width skips the expected call.
+An Int check on the other branch needs no protected-site premise. -/
+theorem literalProbeInterval {p : Policy} {k : BodyHistory.Slots.Focus}
+    (e : SExpr) (v : Check.V) : Walks p k (literalType e v) := by
+  intro b x z run
+  rcases literalProbe run with ⟨_,_,rfl⟩ | ⟨_,_,_,meet⟩
+  · exact .refl _
+  · exact Walks.expectedInt meet
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -1472,7 +1483,7 @@ theorem rightFirstEndpoint {base c : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
         BodyStmt.TypeWrite.Survives (endpointCx c key u) b arg) :
     EndpointInput d n Φ Γ base c key := by
   apply w.arithmeticPair state .add (by intro h; contradiction) plain
-  intro b e want v out position run _
+  intro side b e want v out position run _
   cases position with
   | lhs order | sibling order _ => exact False.elim (productBeforeLiteral order)
   | rhs _ _ =>
@@ -1541,8 +1552,8 @@ theorem threeDifferences {base c : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
     (one : PlainEndpoint (endpointCx c key u) x)
     (two : PlainEndpoint (endpointCx c key u) y)
     (three : PlainEndpoint (endpointCx c key u) z)
-    (writes : ∀ {s e want v a}, BodyExpr.PairPosition (w.depth-6)
-      { w.before with body := Check.freshBody (.const false) } x y s e want →
+    (writes : ∀ {side s e want v a}, BodyExpr.PairPosition (w.depth-6)
+      { w.before with body := Check.freshBody (.const false) } x y side s e want →
       (Check.exprAt (w.depth-6) e want).run s = .ok (v,a) →
       BodyStmt.TypeWrite.Survives (endpointCx c key u) a e.sp)
     (last : ∀ p m q t, DifferenceRun (w.depth-5)
@@ -2884,6 +2895,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``BodyHistory.RecordingFrame.Walks.expectedInt, ``literalProbeInterval,
     ``BodyHistory.RecordingFrame.typeValues, ``BodyHistory.RecordingFrame.Walks.exprInnerAt,
     ``BodyHistory.RecordingFrame.Walks.exprAt, ``wantValues, ``generatedBool,
     ``BodyHistory.RecordingFrame.Walks.attempt, ``BodyHistory.RecordingFrame.Walks.withBody,
