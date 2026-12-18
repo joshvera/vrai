@@ -872,6 +872,59 @@ theorem FormulaOverlap.signatureSupport (h : FormulaOverlap st key u sp)
     SignatureSupport k st :=
   h.inputs inj unit span
 
+/-- Model resolution sees only the list of model items. Restrict
+the file to exactly this projection to reuse the inheritance proof
+without demanding support for the bodies of omitted impls. -/
+private theorem supportedModel {file : File} {rm}
+    (items : ∀ x ∈ file.items, EntryInputs (k.home 0) x)
+    (ok : Check.resolveModel file m = .ok rm) : Good k rm := by
+  let project : Item → Option ModelItem := fun | .model x => some x | _ => none
+  let models := file.items.filterMap project
+  let only : File := ⟨models.map Item.model⟩
+  have good : Good (k.home 0) only := by
+    intro x mem
+    obtain ⟨y,member,rfl⟩ := List.mem_map.mp mem
+    obtain ⟨z,present,hit⟩ := List.mem_filterMap.mp member
+    cases z <;> cases hit
+    exact items _ present
+  have same : only.items.filterMap project = file.items.filterMap project := by
+    change (models.map Item.model).filterMap project = models
+    simp [List.filterMap_map,Function.comp_def,project]
+  apply Good.resolveModel (m := m) good
+  unfold Check.resolveModel
+  erw [same]
+  exact ok
+
+/-- The resolved model and the imported givens are available at the
+source of the interval without a whole-file body premise. -/
+theorem SignatureSupport.resolved (sig : SignatureSupport k st) (run : History g m st) :
+    Good k st.model ∧ ∀ j, Good (k.home j) st.units[j]!.used := by
+  have start := run.input
+  rw [recordingStartOfStable (w := run) (resolvedInputStability run)] at start
+  suffices ∀ {s : St}, resolve g m = .ok s → SignatureSupport k s →
+      Good k s.model ∧ ∀ j, Good (k.home j) s.units[j]!.used from
+    this (s := BodyEntry.recordingStart st) start sig
+  intro s src support
+  unfold resolve at src
+  split at src <;> try contradiction
+  obtain ⟨_,_,a⟩ := bindResult src
+  obtain ⟨_,_,b⟩ := bindResult a
+  obtain ⟨⟨f,_⟩,_,c⟩ := bindResult b
+  obtain ⟨rm,model,d⟩ := bindResult c
+  obtain ⟨us,units,last⟩ := bindResult d
+  cases last
+  have link := linked units
+  constructor
+  · exact supportedModel (file := f) (by rw [← link.entry]; exact support 0) model
+  · intro j
+    change Good (k.home j) us[j]!.used
+    by_cases lt : j < us.size
+    · rintro ⟨item,i⟩ hit
+      obtain ⟨_,mem⟩ := link.origin j lt item i hit
+      exact support i (.use item) mem
+    · rw [getElem!_neg us j lt]
+      exact Good.none
+
 theorem SignatureSupport.registries (sig : SignatureSupport k st) (idx : Indexed st s) :
     (∀ name xs, s.genericImpls.get? name = some xs →
       ∀ j i, (j,i) ∈ xs → Signatures (k.home j) i) ∧

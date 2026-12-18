@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 95
+# F0019 expression induction, #440 checkpoint 96
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,20 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 96, resolved settings and imported givens
+
+`Registry.SignatureSupport.resolved` supplies `Good k st.model` and
+support for the `used` field of every source unit. Model resolution
+only inspects the ordered projection of model items. Projecting the
+entry file to those items preserves resolution exactly, so the
+existing inheritance proof applies. The unit links send each set of
+givens back to the importing unit, where `EntryInputs` covers the
+original use item.
+
+The shared traversal can use this projection at resolution alongside
+`SignatureSupport.registries` during instantiation. It requires no
+body support for an unlisted method. The count remains 21.
 
 ### Checkpoint 95, applying the shared traversal
 
