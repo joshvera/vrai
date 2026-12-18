@@ -16,38 +16,43 @@ local notation "walk" => BodyLimits.Occurrence.visit
 variable {b a u z : St} {c : ScanCx} {d : Nat} {ss : List Stmt} {t : Expr}
     {w : Option Check.Ty} {v : V} {s : Span} {x : Stmt}
 
-private theorem pastScope (reg : Region c b z (.block (.mk ss t s)))
+private theorem pastScope (initial : Index.State (Index.extent b) b)
     (enter : Check.enter.run b = .ok ((),a)) (leave : Check.leave.run u = .ok ((),z))
-    (dest : Index.Good (Index.extent b) w) :
-    Region c a u (.block (.mk ss t s)) ∧ Index.Good (Index.extent a) w := by
-  obtain ⟨le,valid,_⟩ := Index.Safe.enter (Index.Extent.refl _) reg.valid enter
-  refine ⟨⟨reg.registry,reg.ready,valid,?_,?_,?_⟩,Index.Bound.more le dest⟩
-  · exact (Pass.Safe.enter.progress (b := true) enter).cur.trans reg.home
-  · exact (Pass.Safe.leave.progress (b := true) leave).during.trans reg.tables
-  intro y i site
-  apply reg.keep
-  refine ⟨site.later.trans (Pass.Safe.leave.progress (b := true) leave).during,site.cost,?_⟩
-  intro mode n k h active room
-  have flag := (Pass.Safe.enter.progress (b := true) enter).record
-  obtain ⟨held,hit⟩ := site.protect (Safe.enter h enter).1 (flag.trans active) room
-  exact ⟨(Safe.leave held leave).1,hit⟩
+    (dest : Index.Good (Index.extent b) w) (t : _root_.Surface.Block) :
+    Window b z (.block t) a u (.block t) ∧ Index.Good (Index.extent a) w := by
+  obtain ⟨le,valid,_⟩ := Index.Safe.enter (Index.Extent.refl _) initial enter
+  refine ⟨⟨Pass.Safe.enter.progress enter,(Pass.Safe.leave.progress (b := true) leave).during,
+    fun _ h => (Safe.enter h enter).1,valid,?_⟩,Index.Bound.more le dest⟩
+  intro y cost
+  exact ⟨cost,(fun _ eq => nomatch eq),fun n room => ⟨⟨n,room⟩,fun _ =>
+    ⟨fun h => (Safe.enter h enter).1,fun h => (Safe.leave h leave).1⟩⟩⟩
 
-private theorem nextRegion (reg : Region c b z (.block (.mk (x :: ss) t s)))
+private theorem nextWindow (initial : Index.State (Index.extent b) b)
     (head : (binding d x).run b = .ok ((),a)) (dest : Index.Good (Index.extent b) w) :
-    Region c a z (.block (.mk ss t s)) ∧ Index.Good (Index.extent a) w := by
+    Window b z (.block (.mk (x :: ss) t s)) a z (.block (.mk ss t s)) ∧
+      Index.Good (Index.extent a) w := by
   have _ih := Index.step d
   have safe : Index.Safe (Index.extent b) (binding d x) := by
     cases x <;> simp only [binding] <;> checker_index
-  obtain ⟨le,valid,_⟩ := safe (Index.Extent.refl _) reg.valid head
-  refine ⟨⟨reg.registry,reg.ready,valid,(BodyStmt.bindingEffect head).cur.trans reg.home,
-    reg.tables,?_⟩,Index.Bound.more le dest⟩
-  intro y i site
+  obtain ⟨le,valid,_⟩ := safe (Index.Extent.refl _) initial head
+  have progress : Pass.Progress true b a := by
+    have _ih := Pass.step d
+    have ok : Pass.Safe (binding d x) := by
+      cases x <;> simp only [binding] <;> checker_effect
+    exact ok.progress head
+  refine ⟨⟨progress,.refl _,?_,valid,?_⟩,Index.Bound.more le dest⟩
+  · intro k off h
+    have good : Good k x := by
+      cases x with
+      | let_ => exact ⟨fun _ _ => .source (fun on => (off on).elim),.inr (fun on => (off on).elim)⟩
+      | require | requireLet => exact Or.inr (fun on => (off on).elim)
+    exact (afterHead (act := false) (stmt := x) (d := d) good h head).1
+  intro y site
   have cost (n : Nat) : Cost y.sp (suffixSites n ss t) 1 := by
-    have h := site.cost (n+1)
+    have h := site (n+1)
     simp only [Part.node,blockSites] at h
     exact h
-  apply reg.keep
-  refine ⟨site.later,?_,?_⟩
+  refine ⟨?_,(fun _ eq => nomatch eq),?_⟩
   · intro n
     cases n with
     | zero => intro _ _ h; contradiction
@@ -57,7 +62,7 @@ private theorem nextRegion (reg : Region c b z (.block (.mk (x :: ss) t s)))
       change Cost y.sp (suffixSites n (x :: ss) t) 1
       rw [suffixCons]
       exact Cost.seq growsStmt (cost n)
-  intro mode n k h active room
+  intro n room
   cases n with
   | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
   | succ n =>
@@ -65,30 +70,29 @@ private theorem nextRegion (reg : Region c b z (.block (.mk (x :: ss) t s)))
     change Room y.sp (suffixSites n (x :: ss) t) 1 at room
     rw [suffixCons] at room
     obtain ⟨first,rest⟩ := room.split growsStmt (cost n)
-    obtain ⟨prior,flag⟩ := afterHead (act := false) (stmt := x) (d := d)
-      (child.stmt (k := k) (d := n) fun _ => first.none growsStmt) h head
-    apply site.protect (n := n+1) prior (flag.trans active)
-    simp only [Part.node,blockSites]
-    exact rest
+    refine ⟨⟨n+1,by simp only [Part.node,blockSites]; exact rest⟩,?_⟩
+    intro k same
+    rw [← same] at first
+    exact ⟨fun h => (afterHead (act := false) (stmt := x) (d := d)
+      (child.stmt (k := k) (d := n) fun _ => first.none growsStmt) h head).1,id⟩
 
-private theorem finalRegion (reg : Region c b z (.block (.mk [] t s))) :
-    Region c b z (.expr t) := by
-  refine ⟨reg.registry,reg.ready,reg.valid,reg.home,reg.tables,?_⟩
-  intro y i site
-  apply reg.keep
-  refine ⟨site.later,?_,?_⟩
+private theorem finalWindow (valid : Index.State (Index.extent b) b) :
+    Window b z (.block (.mk [] t s)) b z (.expr t) := by
+  refine ⟨.refl _,.refl _,fun _ h => h,valid,?_⟩
+  intro y site
+  refine ⟨?_,(fun _ eq => nomatch eq),?_⟩
   · intro n
     cases n with
     | zero => intro _ _ h; contradiction
     | succ n =>
       simp only [Part.node,blockSites]
-      exact site.cost n
-  intro mode n k h active room
+      exact site n
+  intro n room
   cases n with
   | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
   | succ n =>
     simp only [Part.node,blockSites] at room
-    exact site.protect h active room
+    exact ⟨⟨n,room⟩,fun _ => ⟨id,id⟩⟩
 
 private theorem later (run : (values d w ss t).run b = .ok (v,z)) : Pass.During b z := by
   induction ss generalizing b with
@@ -119,24 +123,27 @@ private theorem preserve {k : Focus} {n}
 
 variable {p : Pattern} {ann : Option TypeExpr} {rhs : Expr} {pos : Span}
 
-private theorem inputRegion {before after : St} {r : V} {want}
-    (reg : Region c b z (.block (.mk (.let_ p ann rhs pos :: ss) t s)))
+private theorem inputWindow {before after : St} {r : V} {want}
+    (initial : Index.State (Index.extent b) b)
     (read : (ann.mapM (Check.tyAt d)).run b = .ok (want,before))
     (pat : (Check.letPatternAt d p r.ty r.plain).run after = .ok ((),a))
     (rest : (values d w ss t).run a = .ok (v,z)) :
-    Region c before after (.expr rhs) ∧ Index.Good (Index.extent before) want := by
+    Window b z (.block (.mk (.let_ p ann rhs pos :: ss) t s)) before after (.expr rhs) ∧ Index.Good (Index.extent before) want := by
   have _ih := Index.step d
   have safe : Index.Safe (Index.extent b) (ann.mapM (Check.tyAt d)) := by checker_index
-  obtain ⟨_,valid,dest⟩ := safe (Index.Extent.refl _) reg.valid read
-  have pre := BodyBindings.annotationPass read
+  obtain ⟨_,valid,dest⟩ := safe (Index.Extent.refl _) initial read
+  have pass : Pass.Safe (ann.mapM (Check.tyAt d)) := by
+    have _ih := Pass.step d
+    checker_effect
   have post := ((Pass.step d).letPatternAt _ _ _).progress (b := true) pat
-  refine ⟨⟨reg.registry,reg.ready,valid,pre.cur.trans reg.home,
-    post.during.trans ((later rest).trans reg.tables),?_⟩,dest⟩
-  intro y i site
+  refine ⟨⟨pass.progress read,post.during.trans (later rest),?_,valid,?_⟩,dest⟩
+  · intro k off h
+    have clear : Good k ann := fun _ _ => .source (fun on => (off on).elim)
+    exact (optMap clear (fun a ha => (step d).tyAt a ha) h read).1
+  intro y site
   have grows (n : Nat) := growsOpt (sp := y.sp) (o := ann) (f := fun x => walk n (.ty x))
     fun _ => growsVisit
-  apply reg.keep
-  refine ⟨site.later.trans (post.during.trans (later rest)),?_,?_⟩
+  refine ⟨?_,(fun _ eq => nomatch eq),?_⟩
   · intro n
     cases n with
     | zero => intro _ _ bad; contradiction
@@ -144,22 +151,83 @@ private theorem inputRegion {before after : St} {r : V} {want}
       simp only [Part.node,blockSites]
       change Cost y.sp (suffixSites n (.let_ p ann rhs pos :: ss) t) 1
       rw [suffixCons,statements]
-      exact Cost.seq (Cost.seq growsVisit (Cost.seq (grows n) (site.cost n))) growsSuffix
-  intro mode n k h active room
+      exact Cost.seq (Cost.seq growsVisit (Cost.seq (grows n) (site n))) growsSuffix
+  intro n room
   cases n with
   | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
   | succ n =>
     simp only [Part.node,blockSites] at room
     change Room y.sp (suffixSites n (.let_ p ann rhs pos :: ss) t) 1 at room
     rw [suffixCons,statements] at room
-    have pair := Cost.seq (grows n) (site.cost n)
+    have pair := Cost.seq (grows n) (site n)
     obtain ⟨head,back⟩ := room.split (Cost.seq growsVisit pair) growsSuffix
-    obtain ⟨annotation,body⟩ := (head.split growsVisit pair).2.split (grows n) (site.cost n)
+    obtain ⟨annotation,body⟩ := (head.split growsVisit pair).2.split (grows n) (site n)
+    refine ⟨⟨n,body⟩,?_⟩
+    intro k same
+    rw [← same] at annotation back grows
     have clear : Good k ann := fun _ i => child.ty fun _ => (annotation.none (grows n)).opt _ i
-    have prior := (optMap clear (fun a ha => (step d).tyAt a ha) h read).1
-    obtain ⟨held,snap⟩ := site.protect prior (pre.record.trans active) body
-    have bound := ((step d).letPatternAt _ _ _ held pat).1
-    exact ⟨preserve rest (back.none growsSuffix) bound,snap⟩
+    exact ⟨fun h => (optMap clear (fun a ha => (step d).tyAt a ha) h read).1,
+      fun h => preserve rest (back.none growsSuffix) ((step d).letPatternAt _ _ _ h pat).1⟩
+
+def Entered (b z : St) (src : Part) (e : Expr) : Prop :=
+  ∃ a u d w v, Window b z src a u (.expr e) ∧
+    (Check.exprAt d e w).run a = .ok (v,u) ∧ Index.Good (Index.extent a) w
+
+theorem Entered.under {src dst e} (inside : Entered a u dst e) (part : Window b z src a u dst) :
+    Entered b z src e := by
+  obtain ⟨_,_,_,_,_,win,run,good⟩ := inside
+  exact ⟨_,_,_,_,_,part.trans win,run,good⟩
+
+def Inputs (b z : St) (src : Part) (ss : List Stmt) (t : Expr) : Prop :=
+  Entered b z src t ∧ ∀ stmt ∈ ss, ∃ p ann rhs pos,
+    stmt = .let_ p ann rhs pos ∧ BindingKnown p ∧ Entered b z src rhs
+
+theorem Inputs.under {src dst} (inside : Inputs a u dst ss t) (part : Window b z src a u dst) :
+    Inputs b z src ss t := by
+  refine ⟨inside.1.under part,?_⟩
+  intro stmt hit
+  obtain ⟨_,_,_,_,shape,known,input⟩ := inside.2 stmt hit
+  exact ⟨_,_,_,_,shape,known,input.under part⟩
+
+theorem sequenceInputs (valid : Index.State (Index.extent b) b)
+    (run : (values d w ss t).run b = .ok (v,z)) (dest : Index.Good (Index.extent b) w) :
+    Inputs b z (.block (.mk ss t s)) ss t := by
+  induction ss generalizing b with
+  | nil =>
+    simp only [values,List.forIn_nil,pure_bind] at run
+    exact ⟨⟨_,_,_,_,_,finalWindow valid,run,dest⟩,by simp⟩
+  | cons stmt ss ih =>
+    obtain ⟨_,head,rest⟩ := valuesCons run
+    obtain ⟨more,dest'⟩ := nextWindow (z := z) (ss := ss) (t := t) (s := s) valid head dest
+    have others := (ih more.valid rest dest').under more
+    refine ⟨others.1,?_⟩
+    intro x hit
+    rcases List.mem_cons.mp hit with rfl | mem
+    · cases x with
+      | require | requireLet => contradiction
+      | let_ =>
+        obtain ⟨_,_,⟨_,r,_,read,expr,_,pat⟩⟩ := BodyStmt.rhsRun head
+        obtain ⟨child,good⟩ := inputWindow (r := r) (s := s) (pos := _) valid read pat rest
+        exact ⟨_,_,_,_,rfl,bindingKnown pat,_,_,_,_,_,child,expr,good⟩
+    exact others.2 _ mem
+
+theorem blockInputs (valid : Index.State (Index.extent b) b)
+    (run : (Check.blockAt d (.mk ss t s) w).run b = .ok (v,z)) (dest : Index.Good (Index.extent b) w) :
+    Inputs b z (.block (.mk ss t s)) ss t := by
+  cases d with
+  | zero => rw [Check.blockAt] at run; contradiction
+  | succ d =>
+    rw [BodyStmt.blockRun] at run
+    obtain ⟨_,_,enter,body,leave⟩ := scopeRun run
+    obtain ⟨_,_,seq,last⟩ := bindRun body
+    cases last
+    obtain ⟨inside,good⟩ := pastScope valid enter leave dest (.mk ss t s)
+    exact (sequenceInputs inside.valid seq good).under inside
+
+theorem Entered.value {src e} (entry : Entered b z src e) (reg : Region c b z src) :
+    ValueRecording c e := by
+  obtain ⟨_,_,_,_,_,win,run,good⟩ := entry
+  exact (win.region reg).value run good
 
 /-- Only ordinary let statements can occur in a checked value block.
 The pattern is known from the check after the RHS, independently of
@@ -168,40 +236,22 @@ inductive LetRecording (c : ScanCx) : Stmt → Prop where
   | let_ (checked : BindingKnown q) (input : ValueRecording c e) :
       LetRecording c (.let_ q ty e sp)
 
+theorem Inputs.recorded {src} (all : Inputs b z src ss t) (reg : Region c b z src) :
+    ValueRecording c t ∧ ∀ stmt ∈ ss, LetRecording c stmt := by
+  refine ⟨all.1.value reg,?_⟩
+  intro stmt hit
+  obtain ⟨_,_,_,_,rfl,known,input⟩ := all.2 stmt hit
+  exact .let_ known (input.value reg)
+
 theorem valueSequence (reg : Region c b z (.block (.mk ss t s)))
     (run : (values d w ss t).run b = .ok (v,z)) (dest : Index.Good (Index.extent b) w) :
-    ValueRecording c t ∧ ∀ stmt ∈ ss, LetRecording c stmt := by
-  induction ss generalizing b with
-  | nil =>
-    simp only [values,List.forIn_nil,pure_bind] at run
-    exact ⟨(finalRegion reg).value run dest,by simp⟩
-  | cons stmt ss ih =>
-    obtain ⟨_,head,rest⟩ := valuesCons run
-    obtain ⟨more,dest'⟩ := nextRegion reg head dest
-    obtain ⟨tail,others⟩ := ih more rest dest'
-    refine ⟨tail,?_⟩
-    intro x hit
-    rcases List.mem_cons.mp hit with rfl | mem
-    · cases x with
-      | require | requireLet => contradiction
-      | let_ =>
-        obtain ⟨_,_,⟨_,r,_,read,expr,_,pat⟩⟩ := BodyStmt.rhsRun head
-        obtain ⟨child,good⟩ := inputRegion (r := r) reg read pat rest
-        exact .let_ (bindingKnown pat) (child.value expr good)
-    exact others _ mem
+    ValueRecording c t ∧ ∀ stmt ∈ ss, LetRecording c stmt :=
+  (sequenceInputs reg.valid run dest).recorded reg
 
 theorem BlockRecording.children (ok : BlockRecording c (.mk ss t s)) :
     ValueRecording c t ∧ ∀ stmt ∈ ss, LetRecording c stmt := by
-  obtain ⟨_,_,d,_,_,reg,run,dest⟩ := ok
-  cases d with
-  | zero => rw [Check.blockAt] at run; contradiction
-  | succ d =>
-    rw [BodyStmt.blockRun] at run
-    obtain ⟨_,_,enter,body,leave⟩ := scopeRun run
-    obtain ⟨_,_,seq,last⟩ := bindRun body
-    cases last
-    obtain ⟨inside,good⟩ := pastScope reg enter leave dest
-    exact valueSequence inside seq good
+  obtain ⟨_,_,_,_,_,reg,run,dest⟩ := ok
+  exact (blockInputs reg.valid run dest).recorded reg
 
 variable {n i j : Nat} {req : Requirements Unit} {leaf child : Child}
     {err : BodyLimits.Problem}

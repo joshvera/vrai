@@ -200,20 +200,75 @@ private theorem total_eq {xs ys : List Nat} (h : xs.Perm ys) : xs.sum = ys.sum :
   | swap => simp only [List.sum_cons]; omega
   | trans _ _ a b => exact a.trans b
 
-theorem Scheduled.select {branches : Array Row} {nested : Array Span}
+theorem Visits.inactive {k : Focus} (h : Visits b ps z) (off : ¬ k.live)
+    (start : State k b) : State k z := by
+  induction h with
+  | nil => exact start
+  | @cons b p w d v a ps z run dest _ ih =>
+    cases p with
+    | expr => exact ih ((Slots.step d).exprAt _ _ (Or.inr (fun on => (off on).elim)) start run).1
+    | block => exact ih ((Slots.step d).blockAt _ _ (Or.inl (fun on => (off on).elim)) start run).1
+
+/-- A checked child with the prefix and suffix that isolate any slot
+below it. Blocks have no expression stamp of their own. -/
+structure Window (b z : St) (src : Part) (a u : St) (dst : Part) : Prop where
+  pre : Pass.Progress true b a
+  post : Pass.During u z
+  inactive : ∀ {k : Focus}, ¬ k.live → State k b → State k a
+  valid : Index.State (Index.extent a) a
+  lift : ∀ {y : Expr}, (∀ n, Cost y.sp (walk n dst.node) 1) →
+    (∀ n, Cost y.sp (walk n src.node) 1) ∧
+    (∀ e, src = .expr e → Operand.Proper e y) ∧
+    ∀ n, Room y.sp (walk n src.node) 1 →
+      (∃ j, Room y.sp (walk j dst.node) 1) ∧
+      ∀ {k : Focus}, k.key.span = y.sp → (State k b → State k a) ∧ (State k u → State k z)
+
+theorem Window.trans {src mid dst} {m h : St} (first : Window b z src a u mid)
+    (second : Window a u mid m h dst) : Window b z src m h dst := by
+  refine ⟨first.pre.trans second.pre,second.post.trans first.post,
+    fun off start => second.inactive off (first.inactive off start),second.valid,?_⟩
+  intro y cost
+  obtain ⟨part,_,inner⟩ := second.lift (y := y) cost
+  obtain ⟨whole,proper,outer⟩ := first.lift (y := y) part
+  refine ⟨whole,proper,?_⟩
+  intro n room
+  obtain ⟨⟨j,paid⟩,front⟩ := outer n room
+  obtain ⟨hit,back⟩ := inner j paid
+  refine ⟨hit,?_⟩
+  intro k same
+  exact ⟨(back same).1 ∘ (front same).1,(front same).2 ∘ (back same).2⟩
+
+theorem Window.inside {src dst} {t : St} {x : Expr}
+    (part : Window b z src a u dst) (site : Inside a u dst x t) :
+    Inside b z src x t ∧ ∀ e, src = .expr e → Operand.Proper e x := by
+  obtain ⟨cost,proper,keep⟩ := part.lift (y := x) site.cost
+  refine ⟨⟨site.later.trans part.post,cost,?_⟩,proper⟩
+  intro mode n k h active room
+  obtain ⟨⟨j,child⟩,frame⟩ := keep n room
+  obtain ⟨held,hit⟩ := site.protect ((frame (k := k) rfl).1 h) (part.pre.record.trans active) child
+  exact ⟨(frame (k := save k t) rfl).2 held,hit⟩
+
+theorem Window.region {src dst} (part : Window b z src a u dst) (reg : Region c b z src) :
+    Region c a u dst := by
+  exact ⟨reg.registry,reg.ready,part.valid,part.pre.cur.trans reg.home,
+    part.post.trans reg.tables,fun site => reg.keep (part.inside site).1⟩
+
+theorem selectVisit {branches : Array Row} {nested : Array Span} {order : List Part}
     (chain : Chain root branches.toList (root.sp :: nested.toList) last)
-    (sched : Scheduled c z root branches nested last)
+    (valid : Index.State (Index.extent b) b)
+    (perm : (parts branches.toList ++ [Part.expr last]).Perm order)
+    (visits : Visits b order u) (closing : Closing nested u z)
     (hit : p ∈ parts branches.toList ++ [Part.expr last]) :
-    ∃ a u d w v, Region c a u p ∧ (Part.run d w p).run a = .ok (v,u) ∧
+    ∃ a m d w v, Window b z (.expr root) a m p ∧ (Part.run d w p).run a = .ok (v,m) ∧
       Index.Good (Index.extent a) w := by
-  obtain ⟨b,m,order,reg,perm,visits,first,vs,acc,out,closeRun⟩ := sched
+  obtain ⟨first,vs,acc,out,closeRun⟩ := closing
   obtain ⟨ls,rs,rfl⟩ := List.mem_iff_append.mp (perm.mem_iff.mp hit)
-  obtain ⟨a,u,_,_,_,pre,run,dest,post⟩ := visits.select
-  refine ⟨a,u,_,_,_,⟨reg.registry,reg.ready,pre.indices reg.valid,
-    pre.progress.cur.trans reg.home,post.progress.during.trans
-      ((closePass.progress (b := true) closeRun).during.trans reg.tables),?_⟩,run,dest⟩
-  intro y t site
-  have pos := countPositive site.cost
+  obtain ⟨a,m,_,_,_,pre,run,dest,post⟩ := visits.select
+  refine ⟨a,m,_,_,_,⟨pre.progress,post.progress.during.trans
+    (closePass.progress (b := true) closeRun).during,fun off => pre.inactive off,
+    pre.indices valid,?_⟩,run,dest⟩
+  intro y cost
+  have pos := countPositive cost
   have budget := fun n => chain.cost y.sp n
   have total := total_eq (perm.map (count y.sp))
   rw [List.map_append (l₁ := ls),List.sum_append,List.map_cons,List.sum_cons] at total
@@ -228,21 +283,34 @@ theorem Scheduled.select {branches : Array Row} {nested : Array Span}
       rw [ite_eq_left mem] at le
       omega
     exact ⟨none,by omega,by omega,by omega⟩
-  apply reg.keep
-  · refine ⟨site.later.trans (post.progress.trans
-      (closePass.progress (b := true) closeRun)).during,?_,?_⟩
-    · intro n; exact (budget n).weaker (by omega)
-    · intro mode n k h active room
-      obtain ⟨off,left,right,le⟩ := apart n room
-      obtain ⟨j,part⟩ := countRoom le
-      obtain ⟨held,snap⟩ := site.protect (pre.safe left h) (pre.progress.record.trans active) part
-      have good : Good (save k t) nested := by
-        intro s mem _ eq
-        change s = y.sp at eq
-        exact off (.tail _ (eq ▸ mem))
-      exact ⟨(closeSafe good (post.safe right held) closeRun).1,snap⟩
-  · intro _ n room same
+  refine ⟨fun n => (budget n).weaker (by omega),?_,?_⟩
+  · intro e eq
+    cases eq
+    intro n room same
     exact (apart n room).1 (by rw [same]; exact List.mem_cons_self)
+  intro n room
+  obtain ⟨off,left,right,le⟩ := apart n room
+  refine ⟨countRoom le,?_⟩
+  intro k same
+  have good : Good k nested := by
+    intro s mem _ eq
+    exact off (.tail _ ((eq.trans same) ▸ mem))
+  rw [← same] at left right
+  exact ⟨pre.safe left,fun held => (closeSafe good (post.safe right held) closeRun).1⟩
+
+theorem Scheduled.select {branches : Array Row} {nested : Array Span}
+    (chain : Chain root branches.toList (root.sp :: nested.toList) last)
+    (sched : Scheduled c z root branches nested last)
+    (hit : p ∈ parts branches.toList ++ [Part.expr last]) :
+    ∃ a u d w v, Region c a u p ∧ (Part.run d w p).run a = .ok (v,u) ∧
+      Index.Good (Index.extent a) w := by
+  obtain ⟨_,_,_,reg,perm,visits,close⟩ := sched
+  obtain ⟨_,_,_,_,_,part,run,good⟩ := selectVisit chain reg.valid perm visits close hit
+  refine ⟨_,_,_,_,_,⟨reg.registry,reg.ready,part.valid,part.pre.cur.trans reg.home,
+    part.post.trans reg.tables,?_⟩,run,good⟩
+  intro y t site
+  obtain ⟨inside,proper⟩ := part.inside site
+  exact reg.keep ⟨inside.later,inside.cost,inside.protect⟩ (fun _ => proper _ rfl)
 
 theorem Region.value (reg : Region c b z (.expr root))
     (run : (Check.exprAt d root w).run b = .ok (v,z)) (dest : Index.Good (Index.extent b) w) :
@@ -288,39 +356,47 @@ theorem covered {x t e s} (ok : ValueRecording c (.mk (.if_ x t (some e)) s)) :
     obtain ⟨_,_,_,chain,run⟩ := checked body
     exact chain.covered (fun _ hit => (schedule reg good run).select chain hit)
 
+theorem blockWindow {t s} (valid : Index.State (Index.extent b) b) :
+    Window b z (.expr (.mk (.block t) s)) b z (.block t) := by
+  refine ⟨.refl _,.refl _,fun _ h => h,valid,?_⟩
+  intro y cost
+  have walks : ∀ m, walk (m+1) (.expr (.mk (.block t) s)) =
+      (do BodyLimits.Occurrence.add .expression s; walk m (.block t)) := by
+    intro m
+    rw [BodyLimits.Occurrence.visit]
+  refine ⟨?_,?_,?_⟩
+  · intro m
+    cases m with
+    | zero => intro _ _ h; contradiction
+    | succ m => rw [Part.node,walks]; exact Cost.seq growsAdd (cost m)
+  · intro e shape
+    cases shape
+    intro m room eq
+    cases m with
+    | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+    | succ m =>
+      rw [walks] at room
+      obtain ⟨before,_,hit,apart⟩ := (room.split growsAdd (cost m)).1.none growsAdd
+      cases hit
+      change s = y.sp at eq
+      rw [eq] at apart
+      change (pin y.sp :: before).count (pin y.sp) = _ at apart
+      simp at apart
+  intro m room
+  cases m with
+  | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+  | succ m =>
+    rw [Part.node,walks] at room
+    exact ⟨⟨m,(room.split growsAdd (cost m)).2⟩,fun _ => ⟨id,id⟩⟩
+
 theorem block {t s} (ok : ValueRecording c (.mk (.block t) s)) : BlockRecording c t := by
   obtain ⟨d,b,w,v,z,body,good,reg⟩ := Operand.Region.body ok
   rw [Check.exprBodyAt.eq_def] at body
   simp only [_root_.Surface.Expr.k] at body
   refine ⟨_,_,d,w,v,⟨reg.registry,reg.ready,reg.valid,reg.home,reg.tables,?_⟩,body,good⟩
   intro y a site
-  have walks : ∀ m, walk (m+1) (.expr (.mk (.block t) s)) =
-      (do BodyLimits.Occurrence.add .expression s; walk m (.block t)) := by
-    intro m
-    rw [BodyLimits.Occurrence.visit]
-  apply reg.keep
-  · refine ⟨site.later,?_,?_⟩
-    · intro m
-      cases m with
-      | zero => intro _ _ h; contradiction
-      | succ m => rw [walks]; exact Cost.seq growsAdd (site.cost m)
-    · intro mode m k h active room
-      cases m with
-      | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
-      | succ m =>
-        rw [walks] at room
-        exact site.protect h active (room.split growsAdd (site.cost m)).2
-  · intro _ m room eq
-    cases m with
-    | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
-    | succ m =>
-      rw [walks] at room
-      obtain ⟨before,_,hit,apart⟩ := (room.split growsAdd (site.cost m)).1.none growsAdd
-      cases hit
-      change s = y.sp at eq
-      rw [eq] at apart
-      change (pin y.sp :: before).count (pin y.sp) = _ at apart
-      simp at apart
+  obtain ⟨inside,proper⟩ := (blockWindow (s := s) reg.valid).inside site
+  exact reg.keep ⟨inside.later,inside.cost,inside.protect⟩ (fun _ => proper _ rfl)
 
 end Conditions
 
