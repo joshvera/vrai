@@ -177,7 +177,7 @@ private theorem localResolution {name : String}
   exact BodyLayout.PathVisit.selected (c := ⟨c,Thunk.mk fun _ => some b⟩) (sp := p.span)
     (a := b) wrote (fun off => free off _)
 
-private theorem localValue
+private theorem localValue (mark : Option (Nat × Nat × Nat))
     (frame : BodyStmt.Frame b Γ c) (seen : LocalPath b p)
     (body : (Check.exprBodyAt d (.mk (.path p) s) w).run b = .ok (raw,mid))
     (layout : Front.lay c.st Front.layDepth raw.ty = some τ)
@@ -185,7 +185,7 @@ private theorem localValue
     (ordinary : (owner mid).2 = false → ∀ site, c.st.monoRes.get? (c.key,site) = none)
     (scan : Scanned depth (scanCx c) n (.value (.mk (.path p) s)))
     (plain : c.wantAtRec c.unit s = none) :
-    BodyExpr.Ready n Φ Γ c (.mk (.path p) s) τ := by
+    BodyExpr.Ready n Φ Γ {c with met := mark} (.mk (.path p) s) τ := by
   obtain ⟨name,info,visible,note⟩ := localRun seen body
   obtain ⟨room,res⟩ := localResolution frame note later
     (fun off => ordinary ((Prod.mk.inj (resOwner note)).2.trans off)) scan
@@ -194,10 +194,16 @@ private theorem localValue
   cases lay
   obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
   refine BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction) ⟨⟨.var x,.var bound⟩,?_⟩
+  let cx := {c with met := mark}
+  change cx.wantAtRec cx.unit s = none at plain
+  change cx.resAtRec cx.unit p.span = some (.local_ name) at res
   rcases read with found | ⟨miss,rfl,self⟩
   · exact BodyExpr.localRead plain res found bound
+  change cx.locals.lookup "self" = none at miss
+  change cx.self = some x at self
+  change tr (k+2) Φ Γ cx _ = _
   rw [tr,plain]
-  change trPath (k+1) Φ Γ c p.span s = _
+  change trPath (k+1) Φ Γ cx p.span s = _
   rw [trPath]
   simp only [Cx.res,res,Bind.bind,Except.bind,Pure.pure,Except.pure,miss,
     Cx.receiverFor,beq_self_eq_true,↓reduceIte,self]
@@ -227,8 +233,26 @@ theorem scannedLocal
     (scan : Scanned depth (scanCx c) n (.value (.mk (.path p) s)))
     (plain : c.wantAtRec c.unit s = none) :
     BodyExpr.Ready n Φ Γ c (.mk (.path p) s) τ :=
-  localValue here.frame seen here.body (by rw [here.finalState,here.rawLayout])
+  localValue c.met here.frame seen here.body (by rw [here.finalState,here.rawLayout])
     (here.during selected) (here.midFree selected trivial) scan plain
+
+/-- The marked projection's smaller local receiver reads the
+resolution at its own path span, before the parent's recording. -/
+theorem Visit.localBase {x v σ k mark}
+    (here : Visit rs (d+1) b (.mk (.field (.mk (.path p) x) f) s)
+      w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (base : ProjectionBase c d b (.mk (.path p) x) v mid depth k σ)
+    (seen : LocalPath b p) (plain : c.wantAtRec c.unit x = none) :
+    BodyExpr.Ready k Φ Γ {c with met := mark} (.mk (.path p) x) σ := by
+  obtain ⟨i,r,m,eq,trace⟩ := BodyExpr.traceExpr base.run
+  have same : r = v := trace.resultEq.symm
+  have later := (bodyInterval trace).trans (here.during selected)
+  refine localValue mark here.frame seen trace.body (same.symm ▸ base.layout) later ?_ base.scan plain
+  intro off
+  obtain ⟨_,inner,meet,_⟩ := trace.continuation
+  have mode := (expectedOwner meet).trans (innerOwner trace.body inner)
+  exact here.midFree selected trivial ((Prod.mk.inj mode).2.trans off)
 
 /-- These receivers can be read directly from the parent frame. -/
 inductive DirectReceiver (b : St) (c : Cx) : SExpr → Prop where
@@ -264,7 +288,7 @@ theorem DerivedSite.receiver {k j id : Nat} {key : String} {σ : Ty}
     have later := (bodyInterval trace).trans
       (((BodyHistory.Pass.Safe.noteRes _ _).progress (b := true) note).during.trans
         (here.during selected))
-    refine (localValue here.frame seen trace.body layout later ?_ site.scan.1 plain).1
+    refine (localValue c.met here.frame seen trace.body layout later ?_ site.scan.1 plain).1
     intro off
     obtain ⟨_,inner,meet,_⟩ := trace.continuation
     have same := (resOwner note).trans ((expectedOwner meet).trans (innerOwner trace.body inner))

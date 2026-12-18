@@ -198,6 +198,17 @@ theorem ProjectionBase.selfValue {v σ mark}
     exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
       ⟨_,BodyExpr.receiver (cx := {c with met := mark}) plain name bound⟩
 
+/-- Both direct receivers are read from the same checked scope.
+The converted parent supplies the marker for the smaller call. -/
+theorem Visit.directBase {x f v σ k}
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (base : ProjectionBase c d b x v mid depth k σ) (direct : DirectReceiver b c x) :
+    BodyExpr.Ready k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x σ := by
+  cases direct with
+  | self plain => exact base.selfValue here.frame.scope plain
+  | path seen plain => exact here.localBase selected base seen plain
+
 /-- Translation needs the destination's layout at this visit. The
 checker permits distinct source and destination types at that layout. -/
 theorem Visit.destination {dst}
@@ -339,7 +350,7 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
   receiver : ∀ {Γ c d b x field s w r m v z f τ depth n dst y σ id},
     Visit rs (d+1) b (.mk (.field x field) s) w r m v z f Γ c τ → n+1 ≤ f →
     Scanned depth (scanCx c) (n+1) (.value (.mk (.field x field) s)) →
-    c.wantAtRec c.unit s = some dst → x.k ≠ .selfValue →
+    c.wantAtRec c.unit s = some dst → ¬ DirectReceiver b c x →
     ProjectionBase c d b x y m (depth-1) (n-2) σ → y.ty = .def_ id →
     c.wantAtRec c.unit x.sp = none → SmallerValues rs Φ Γ c d →
     ∃ term, trAt (n-2+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ x = .ok term
@@ -403,12 +414,9 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
         refine (visit.markedField (Φ := Φ) selected test hit ?_).elim (fun call => ?_) id
         · intro v τ id base ty
           have free := visit.receiverPlain selected laws.frames base ty
-          by_cases self : x.k = .selfValue
-          · obtain ⟨xk,xs⟩ := x
-            cases self
-            exact (base.selfValue (Φ := Φ) (mark := some (c.unit,sp.lo,sp.hi))
-              visit.frame.scope free).2
-          exact laws.receiver visit room test hit self base ty free go
+          by_cases direct : DirectReceiver a c x
+          · exact (visit.directBase (Φ := Φ) selected base direct).2
+          exact laws.receiver visit room test hit direct base ty free go
         exact laws.marked visit room test hit form record (by rintro _ _ eq; cases eq; exact call) go
       exact laws.marked visit room test hit form record
         (fun x f eq => (field ⟨x,f,eq⟩).elim) go

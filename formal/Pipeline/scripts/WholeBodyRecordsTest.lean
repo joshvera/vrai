@@ -2088,6 +2088,25 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   (here.convertedSelfField roots frames scan hit).resolve_left
     fun call => call.notStoredSelf owner row stored
 
+-- The projection marker uses s, the receiver type uses x, and the
+-- variable resolution uses p.span. None must be identified.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b p x f s w raw mid result after fuel Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.field (.mk (.path p) x) f) s)
+      w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1)
+      (.value (.mk (.field (.mk (.path p) x) f) s)))
+    (hit : c.wantAtRec c.unit s = some dst) (seen : LocalPath b p)
+    (stored : ¬ DerivedRun d b (.mk (.path p) x) f raw mid) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.field (.mk (.path p) x) f) s) τ := by
+  apply here.converted roots trivial frames hit
+  refine (here.markedField (Φ := Φ) roots scan hit ?_).resolve_left stored
+  intro v σ id base ty
+  exact (here.directBase (Φ := Φ) roots base
+    (.path seen (here.receiverPlain roots frames base ty))).2
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3925,6 +3944,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.projectStored, ``projectionBase, ``Visit.markedField,
     ``ValuePath.slotOverlap, ``Visit.slotPair, ``Visit.receiverPlain,
     ``ProjectionBase.selfValue, ``Visit.convertedSelfField,
+    ``Visit.localBase, ``Visit.directBase,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

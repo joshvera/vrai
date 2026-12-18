@@ -2687,6 +2687,15 @@ base with its exact scan and state. It excludes self, which is
 translated from scope, and receives the proof that the nominal
 receiver has no conversion. Other receiver translations remain open.
 
+## Checkpoint 245
+
+The checked path lookup is shared between plain values, derived
+receivers and marked stored projections. `Visit.localBase` uses the
+actual receiver trace followed by the parent recording. The
+induction excludes both self and local paths from its remaining
+receiver callback. The control discharges a converted stored field
+of a local without a supplied resolution or child translation.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
