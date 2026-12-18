@@ -1316,15 +1316,12 @@ theorem scheduledGuardPlain {g : Graph} {m : String} {b z : Check.St} {c : Cx}
     (loop : (BodyStmt.steps (checkDepth-1) q.sig.result
       (.require (.mk (.binary .in_ l r) sp) stmt :: xs) tail).run b = .ok ((),z))
     (lhs : LiteralTree (fun _ => True) l) (rhs : LiteralTree (fun _ => True) r)
-    (bodies : ∀ owner, owner = some q.key ∨ owner = none →
-      let a : Address := ⟨home job.job,owner,sp,none,none⟩
-      BodyExpr.Ordinary.Intrinsic (wantPolicy a) a)
     (fallback : Slots.generated job.job = true → FallbackInputs w (home job.job) sp) :
     c.wantAtRec c.unit sp = none := by
   obtain ⟨_,first,_⟩ := BodyStmt.stepsCons loop
   obtain ⟨_,run⟩ := BodyStmt.guardRun (d := checkDepth-2) first
   exact membershipDestination p selected atPos hit action body enter loop run
-    (.here run) unit key lhs rhs bodies fallback
+    (.here run) unit key lhs rhs fallback
 
 end GuardSchedule
 
@@ -3622,7 +3619,7 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.Walks.bind, ``BodyHistory.RecordingFrame.Rules.gaps,
     ``BodyHistory.RecordingFrame.Rules.ordinary, ``BodyHistory.RecordingFrame.Rules.selected,
     ``ordinaryPass, ``resolvedWithoutBodies, ``BodyHistory.RecordingFrame.Entries.ofRegistry,
-    ``ordinaryTypeFrame, ``ordinaryWantFrame,
+    ``ordinaryTypeFrame, ``ordinaryWantFrame, ``wantRules, ``ordinaryRecordings,
     ``BodyHistory.RecordingFrame.Passive.change, ``BodyHistory.RecordingFrame.Sources.same,
     ``BodyHistory.RecordingFrame.Passive.pop, ``BodyHistory.RecordingFrame.Passive.output,
     ``BodyHistory.RecordingFrame.openVisit, ``BodyHistory.RecordingFrame.visits,

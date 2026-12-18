@@ -1,5 +1,20 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 121, using the completed expression induction
+
+The expression dispatch merged from induct-expr at `27b2fef3`
+proves `BodyExpr.Ordinary.intrinsic`. `wantRules` applies it at
+either address. `ordinaryRecordings` obtains both projections of
+`OrdinaryFrame` with just the three original registry inputs.
+
+`guardSuffix`, `guardDestination`, `membershipDestination` and
+`scheduledGuardPlain` now derive the recursive checks internally.
+The scheduled root lookup still takes generated `FallbackInputs`.
+At a nested site `membershipDestination` also takes the corresponding
+`InsideValue`. Connecting those sites to the literal operand trees
+and the remaining translation obligations of checkpoint 119 is open.
+The focused gate covers 580 declarations.
+
 ## Checkpoint 120, public action tail for statement windows
 
 [BlockCalls.actionTail](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingActions.lean)
