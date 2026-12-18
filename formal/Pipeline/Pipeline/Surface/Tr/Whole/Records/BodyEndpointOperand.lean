@@ -66,7 +66,6 @@ theorem Unwritten.call
       · exact builtin.vacant run body
       exact (reg.callGapThrough post run body hc selected clean write gap).elim
 
-
 def NameOperand (kind : ExprKind) : Prop :=
   ValueOperands.Form kind ∨ (∃ l r, kind = .binary .in_ l r) ∨
     ∃ lit : CollectionLiteral, kind = lit.kind
@@ -91,14 +90,14 @@ private theorem operandStep {kind}
 /-- Stop at the first non-operand, keeping the same failing leaf.
 When the path ends at an ordinary call, lift its unwritten name all
 the way back through the actual checker order. -/
-theorem ChildPath.operandNames {fuel}
+theorem ChildPath.operandVisits {fuel}
     (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
     (path : ChildPath i (.job c n (.value e)) j
       (.job c fuel (.value (.mk (.call (.mk (.path p) sp) args) s))))
     (gap : Frontier err j (.job c fuel (.value (.mk (.call (.mk (.path p) sp) args) s)))) :
     Unwritten c e p.span ∨
       ∃ k f x, k ≤ i ∧ j < k ∧ ¬ NameOperand x.k ∧
-        (∀ {pos}, Unwritten c x pos → Unwritten c e pos) ∧
+        (x = e ∨ ChildVisit e x) ∧
         ChildPath k (.job c f (.value x)) j (.job c fuel (.value (.mk (.call (.mk (.path p) sp) args) s))) := by
   induction i using Nat.strongRecOn generalizing e n with
   | ind i ih =>
@@ -109,8 +108,8 @@ theorem ChildPath.operandNames {fuel}
         rcases ih _ less rest with done | ⟨k,f,x,le,low,stop,lift,tail⟩
         · exact .inl (done.child visit)
         exact .inr ⟨k,f,x,Nat.le_trans le (Nat.le_of_lt less),low,stop,
-          fun inner => Unwritten.child (lift inner) visit,tail⟩
-      exact .inr ⟨i,n,.mk kind atSite,Nat.le_refl _,lt,form,fun h => h,path⟩
+          lift.elim (fun eq => .inr (eq ▸ visit)) (fun inner => .inr (visit.trans inner)),tail⟩
+      exact .inr ⟨i,n,.mk kind atSite,Nat.le_refl _,lt,form,.inl rfl,path⟩
     cases path with
     | here =>
       obtain ⟨_,_,issue⟩ := gap.compoundIssue .call
@@ -121,6 +120,21 @@ theorem ChildPath.operandNames {fuel}
         cases h <;> simp
       exact (lt (Nat.lt_of_le_of_lt rest.depthLE (step edge))).elim
 
+theorem ChildPath.operandNames {fuel}
+    (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
+    (path : ChildPath i (.job c n (.value e)) j
+      (.job c fuel (.value (.mk (.call (.mk (.path p) sp) args) s))))
+    (gap : Frontier err j (.job c fuel (.value (.mk (.call (.mk (.path p) sp) args) s)))) :
+    Unwritten c e p.span ∨
+      ∃ k f x, k ≤ i ∧ j < k ∧ ¬ NameOperand x.k ∧
+        (∀ {pos}, Unwritten c x pos → Unwritten c e pos) ∧
+        ChildPath k (.job c f (.value x)) j (.job c fuel (.value (.mk (.call (.mk (.path p) sp) args) s))) := by
+  rcases path.operandVisits hc selected gap with done | ⟨k,f,x,le,lt,stop,visit,tail⟩
+  · exact .inl done
+  refine .inr ⟨k,f,x,le,lt,stop,?_,tail⟩
+  rcases visit with rfl | child
+  · exact fun site => site
+  exact fun site => Unwritten.child site child
 
 theorem Unwritten.writer {key}
     (site : Unwritten c e pos) (run : EndpointRun c key e d b z v)
@@ -128,6 +142,17 @@ theorem Unwritten.writer {key}
   obtain ⟨_,hit⟩ := ValueRun.full run.checked
   exact site hit (Index.Good.some (Index.Nominal.scalar trivial))
     (run.region (run.calls selected)) (.refl _)
+
+theorem Frontier.namedRead {fuel}
+    (gap : Frontier err j (.job c fuel (.value (.mk (.call (.mk (.path p) sp) args) s)))) :
+    BodyLimits.resolved c p.span ≠ none := by
+  obtain ⟨_,_,issue⟩ := gap.compoundIssue .call
+  obtain ⟨_,_,missing⟩ := Requirements.callReady (p := p)
+    (x := .mk (.path p) sp) (.inl ⟨_,rfl⟩) issue
+  intro absent
+  cases missing with
+  | invoke fn => exact nomatch absent.symm.trans fn
+  | ctor row => exact nomatch absent.symm.trans row
 
 /-- Apply the lift to the first writer, even when a different caller
 triggered this bound scan. The vacancy and the contradictory lookup
@@ -148,14 +173,7 @@ theorem ChildPath.boundOperandNames {u key adj fuel}
   obtain ⟨_,_,_,_,writer⟩ := path.endpointRun hc stored gap
   refine ⟨_,_,_,_,writer,?_⟩
   rcases path.operandNames (c := endpoint c key u) hc selected gap with site | ⟨k,f,x,le,lt,stop,lift,tail⟩
-  · obtain ⟨_,_,issue⟩ := gap.compoundIssue .call
-    obtain ⟨_,_,missing⟩ := Requirements.callReady (p := p)
-      (x := .mk (.path p) sp) (.inl ⟨_,rfl⟩) issue
-    refine .inl ⟨site.writer writer selected,?_⟩
-    intro absent
-    cases missing with
-    | invoke fn => exact nomatch absent.symm.trans fn
-    | ctor row => exact nomatch absent.symm.trans row
+  · exact .inl ⟨site.writer writer selected,gap.namedRead⟩
   exact .inr ⟨k,f,x,le,lt,stop,fun site => Unwritten.writer (lift site) writer selected,tail⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

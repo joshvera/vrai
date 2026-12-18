@@ -470,6 +470,14 @@ The control projects the integer from a tuple containing an inferred
 `Some` and a resolved call in both orders. Injecting a stale function
 resolution fails at the `Some` path in each order.
 
+[ChildPath.boundBranchNames](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointBranch.lean)
+extends that lift through conditionals and scoped value blocks. It
+identifies the same guard, initializer or tail in each successful
+checker visit even when inference reorders the branches. A nested
+conditional exercises a guard, a branch let, a scoped block and the
+tail of an empty final block. Each injected resolution fails at its
+own callee span while the sibling calls retain their targets.
+
 A separate control makes a sibling call share the name span of a nested
 builtin. This leaves an ordinary entry without
 a clash, and the occurrence check rejects the shared span.

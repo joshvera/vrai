@@ -192,6 +192,46 @@ private def checkOperandNames (pathAt : String → Nat → _root_.Surface.Expr)
   IO.println "Checked inferred Some before and after a resolved sibling in a projected bound"
 
 open _root_.Surface in
+private def checkBranchNames (pathAt : String → Nat → _root_.Surface.Expr)
+    (scenario : _root_.Surface.Item → Graph) : IO Unit := do
+  let call (name : String) (i : Nat) : _root_.Surface.Expr :=
+    .mk (.call (pathAt name i) [.mk none (.mk (.int 2) ⟨i+7,i+8⟩)]) ⟨i,i+9⟩
+  let project (i : Nat) (e : _root_.Surface.Expr) : _root_.Surface.Expr :=
+    let pair := _root_.Surface.Expr.mk (.tuple [call "Some" i,e]) ⟨i-1,i+22⟩
+    .mk (.component pair 1 ⟨i+23,i+24⟩) ⟨i-1,i+24⟩
+  let guard := project 240 (.mk (.bool true) ⟨252,256⟩)
+  let bind := _root_.Surface.Stmt.let_ (.mk (.path ⟨[⟨"v",270,271⟩],⟨270,271⟩⟩) ⟨270,271⟩)
+    none (call "Some" 274) ⟨266,284⟩
+  let first := _root_.Surface.Block.mk [bind] (call "shift" 286) ⟨265,296⟩
+  let localLet := _root_.Surface.Stmt.let_ (.mk .wild ⟨320,321⟩) none
+    (call "Some" 324) ⟨316,334⟩
+  let valueBlock := _root_.Surface.Expr.mk (.block (.mk [localLet] (call "shift" 336) ⟨315,346⟩)) ⟨315,346⟩
+  let last := _root_.Surface.Expr.mk (.block (.mk [] (project 360 (call "shift" 372)) ⟨358,385⟩))
+    ⟨358,385⟩
+  let nested := _root_.Surface.Expr.mk (.if_ (.mk (.bool false) ⟨306,311⟩)
+    (.mk [] valueBlock ⟨313,347⟩) (some last)) ⟨303,385⟩
+  let lo := _root_.Surface.Expr.mk (.if_ guard first (some nested)) ⟨235,385⟩
+  let ty := _root_.Surface.TypeExpr.mk (.range lo (.mk (.int 4) ⟨390,391⟩) true) ⟨235,391⟩
+  let graph := scenario (.const ⟨⟨"N",224,225⟩,ty,some (.mk (.int 3) ⟨394,395⟩),⟨222,396⟩⟩)
+  let final ← IO.ofExcept ((Check.checkModel graph "demo" true) |>.mapError (·.msg))
+  let .ok _ := BodyLimits.roots final | throw <| IO.userError "branch graph failed selection"
+  let some (.range key _) := final.constTys.get? "N" | throw <| IO.userError "lost branch range"
+  let some (bound,0,false) := final.boundExprs.get? key | throw <| IO.userError "lost conditional"
+  let scan (st : Check.St) := BodyLimits.boundVisit (endpoint (BodyLimits.stateScope st 0) key 0) 100 bound
+  let .ok () := scan final | throw <| IO.userError s!"branch bound failed: {repr (scan final)}"
+  for i in [286,336,372] do
+    let some (.fn "shift") := final.resAt.get? (0,i,i+5)
+      | throw <| IO.userError s!"lost sibling resolution at {i}"
+  for i in [240,274,324,360] do
+    let site := (0,i,i+4)
+    unless (final.resAt.get? site).isNone do throw <| IO.userError s!"unexpected name at {i}"
+    let stale := {final with resAt := final.resAt.insert site (.fn "absent")}
+    let .error ⟨.missingRecord,0,"",loc,"absent"⟩ := scan stale
+      | throw <| IO.userError s!"missed stale branch name at {i}: {repr (scan stale)}"
+    unless loc == (⟨i,i+4⟩ : Span) do throw <| IO.userError s!"wrong callee span at {i}"
+  IO.println "Checked unwritten names in a guard, branch let, scoped block and final alternative"
+
+open _root_.Surface in
 private def checkNamedBounds (lo : _root_.Surface.FnItem)
     (pathAt : String → Nat → _root_.Surface.Expr) (named : String → Nat → _root_.Surface.TypeExpr)
     (empty : Check.St) (scenario : _root_.Surface.Item → _root_.Surface.FnItem → Graph) :
@@ -206,6 +246,7 @@ private def checkNamedBounds (lo : _root_.Surface.FnItem)
   let declaration := _root_.Surface.Item.const ⟨⟨"N",224,225⟩,interval,
     some (.mk (.int 3) ⟨263,264⟩),⟨222,265⟩⟩
   checkOperandNames pathAt (fun decl => scenario decl shift)
+  checkBranchNames pathAt (fun decl => scenario decl shift)
   let graph := scenario declaration shift
   let final ← IO.ofExcept ((Check.checkModel graph "demo" true) |>.mapError (·.msg))
   let .ok _ := BodyLimits.roots final
@@ -2486,6 +2527,11 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``EndpointRegion.nameReadThrough, ``EndpointRegion.callGapThrough,
     ``NamedDispatch.Implicit.vacant, ``Unwritten.call, ``Unwritten.child,
     ``Unwritten.writer, ``ChildPath.operandNames, ``ChildPath.boundOperandNames,
+    ``ChildPath.operandVisits, ``Frontier.namedRead,
+    ``NamedDispatch.BlockInputs.step, ``NamedDispatch.conditionalInputs,
+    ``NamedDispatch.BlockInputs.uniform, ``Conditions.Covered.uniform,
+    ``NameInput.ofRun, ``NameInput.child, ``NameInput.block, ``NameInput.conditional,
+    ``NameInput.branchPath, ``ChildPath.branchNames, ``ChildPath.boundBranchNames,
     ``headerReplay, ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds,
     ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,

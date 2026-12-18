@@ -255,7 +255,8 @@ experimental-whole-batch:
     grep -Fxq 'Checked endpoint field and method lookup against a missing signature and an invalid constructor' "$log"
     grep -Fxq 'Checked endpoint constructor registration before and after name ambiguity' "$log"
     grep -Fxq 'Checked inferred Some before and after a resolved sibling in a projected bound' "$log"
-    grep -Fxq 'Verified 879 generated layout axiom reports' "$log"
+    grep -Fxq 'Checked unwritten names in a guard, branch let, scoped block and final alternative' "$log"
+    grep -Fxq 'Verified 892 generated layout axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyVisitTest.lean 2>&1 | tee "$log"
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked choice name, scope and Nat refusal order' "$log"
