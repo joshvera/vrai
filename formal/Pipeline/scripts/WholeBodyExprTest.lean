@@ -1145,6 +1145,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``VisitScan.queue,
     ``VisitScan.flatRows,
     ``VisitScan.armsOfPlan,
+    ``VisitScan.matchArms,
+    ``VisitScan.trace,
     ``ComponentReplay.tuple,
     ``componentDigits,
     ``constantRangeList,

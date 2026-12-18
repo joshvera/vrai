@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 424
+# F0019 expression induction, #440 checkpoint 425
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 425, match scans from the enclosing visit
+
+`VisitScan.matchArms` obtains the exact constructor schedule at the
+recorded scrutinee type. `VisitScan.trace` derives the branch field
+of `ScanTrace`. The sketch now asks only for the occurrence walk
+under `scanVisits`. No root or child scan is assumed by the match
+proof beyond the enclosing value scan. The expression gate checks
+1,301 reports. 13 named obligations remain.
 
 ### Checkpoint 424, flat selection and ordered retries
 

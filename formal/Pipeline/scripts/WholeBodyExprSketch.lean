@@ -29,7 +29,10 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     Ready (n+1) f g c x t) ?_ result out k Φ Γ cx τ visit.useBody).1
   intro depth b kind s w r z checked spans ih value last n Φ Γ c target reached
   have scans : ∀ scope, ScanTrace rs scope := by
-    sorry -- [scanVisits] project the selected walk to each visit (including #440 round 13) and align flat probes and ordered retries
+    intro scope
+    apply VisitScan.trace
+    intro actual i start x hint fuel path
+    sorry -- [scanVisits] project the selected walk to the occurrence at its actual fuel
   have budgets : ∀ scope, PathBudget rs scope := fun scope => (scans scope).budgetAt
   have budget : PathBudget rs c := budgets c
   have bounds : ∀ scope, DirectLiteralBounds rs scope :=

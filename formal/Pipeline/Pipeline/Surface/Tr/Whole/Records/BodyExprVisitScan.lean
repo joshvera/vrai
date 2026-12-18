@@ -132,5 +132,33 @@ theorem armsOfPlan {k : Nat} (same : q.toCx = c)
       simp only [nonempty,known,Bool.not_true,Bool.false_or,Bool.false_eq_true,↓reduceIte] at ok ⊢
       exact flatRows same child empty ok
 
+
+/-- Branch evidence comes from the parent value scan. There is no
+independent assumption about which constructor stopped the scan. -/
+theorem matchArms {k : Nat} {x : SExpr}
+    (scan : BodyLimits.Scanned (d+1) c (k+2) (.value (.mk (.match_ x arms) s)))
+    (plain : c.wantAtRec c.unit s = none) (read : BodyLimits.typed c x.sp = some t) :
+    ArmScan c t k arms := by
+  obtain ⟨q,same,job,child,_⟩ := BodyRecords.contextOf c
+  have ok := (job _ _ _).mpr scan
+  obtain ⟨_,_,rest⟩ := splitRun ok
+  obtain ⟨_,_,passed⟩ := splitRun rest
+  change BodyLimits.matching (BodyLimits.Failure.visit d) q (BodyLayout.valueBudget q (k+2) s)
+    false x arms = .ok () at passed
+  have cost : BodyLayout.valueBudget q (k+2) s = k+1 := by
+    simp [BodyLayout.valueBudget,BodyLimits.Failure.charge,same,plain]
+  rw [cost] at passed
+  obtain ⟨_,_,got,plan⟩ := BodyLayout.ArmPlan.passed passed
+  rw [same,read] at got
+  cases got
+  exact armsOfPlan same (fun _ _ => (child _ _ _).mp) plan
+
+/-- Only the occurrence traversal remains for a complete scan trace. -/
+theorem trace {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    (visits : ∀ {actual i b x w n}, VisitPath rs c actual i b x w n → VisitScan c n x) :
+    ScanTrace rs c where
+  visits := visits
+  branches _ plain scan _ read := matchArms scan plain read
+
 end VisitScan
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
