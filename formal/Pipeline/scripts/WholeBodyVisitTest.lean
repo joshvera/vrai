@@ -124,6 +124,25 @@ theorem lastPick {c : BodyLimits.ScanCx} {keys vals : Expr}
   let .error ⟨.limit .openEnumeration,0,_,⟨1,21⟩,_⟩ := run 100 dynamic
     | throw <| IO.userError "unknown map cardinality must stop at the domain"
   IO.println "Checked closed, empty, fallback and unknown map draws"
+  let binder := fun name (off : Nat) hi =>
+    let path : _root_.Surface.Path := ⟨[⟨"maps",off,off+4⟩],⟨off,off+4⟩⟩
+    let pat := Pattern.mk (.path ⟨[⟨name,off-2,off-1⟩],⟨off-2,off-1⟩⟩) ⟨off-2,off-1⟩
+    let keys := Expr.mk (.range (.mk (.int 1) ⟨off+6,off+7⟩)
+      (.mk (.int hi) ⟨off+10,off+12⟩) true) ⟨off+6,off+12⟩
+    let values := Expr.mk (.set [.mk (.bool true) ⟨off+17,off+21⟩]) ⟨off+16,off+22⟩
+    let call := Expr.mk (.call (.mk (.path path) path.span)
+      [.mk none keys,.mk none values]) ⟨off,off+23⟩
+    Binder.mk pat (.in_ call) ⟨off-2,off+23⟩
+  let choose := fun n bs => visit 1000 emptyContext n
+    (.action (.mk (.any bs (.arms [])) ⟨0,61⟩))
+  let second := [binder "a" 5 0,binder "b" 33 10]
+  let .error ⟨.limit .bodyFuel,0,_,⟨39,45⟩,_⟩ := choose 14 second
+    | throw <| IO.userError "the second binder should spend one unit before enumerating keys"
+  let .error ⟨.limit .bodyFuel,0,_,⟨49,55⟩,_⟩ := choose 15 second
+    | throw <| IO.userError "the last map pick should exhaust at the value set"
+  let .ok () := choose 20 second
+    | throw <| IO.userError "two indexed map choices should fit"
+  IO.println "Checked the second map binder at the key and value boundaries"
 
 /- A nested let checks a constructor-named local as a binding. A
 positional constructor at the same child cannot pass the checker. -/
@@ -229,6 +248,69 @@ positional constructor at the same child cannot pass the checker. -/
     | throw <| IO.userError "action tail should fit at eight units"
   IO.println "Checked indexed actuals and the transition to callee scope"
 
+/-- Two inlined actions spend four units apiece before the final
+tail. Its lack of fuel excludes a successful scan of the outer call. -/
+theorem nestedCallLimit {caller outer inner : BodyLimits.ScanCx}
+    {x y z : Expr} {s t : Span} {d : Nat}
+    (first : DispatchChild caller 7 x (.job outer 5 (.block true (.mk [] y s))))
+    (second : DispatchChild outer 3 y (.job inner 1 (.block true (.mk [] z t)))) :
+    ChildLimit (d+5) (.job caller 8 (.action x)) inner z.sp .bodyFuel ∧
+    visit (d+5) caller 8 (.action x) ≠ .ok () := by
+  have why : ChildLimit (d+5) (.job caller 8 (.action x)) inner z.sp .bodyFuel :=
+    ⟨_,_,.down (.call first) (.down .tail (.down (.call second) (.down .tail .here))),.action⟩
+  exact ⟨why,why.rejects⟩
+
+#eval show IO Unit from do
+  let call := fun name i =>
+    let path : _root_.Surface.Path := ⟨[⟨name,i,i+3⟩],⟨i,i+3⟩⟩
+    Expr.mk (.call (.mk (.path path) path.span) []) ⟨i,i+5⟩
+  let action := fun name i tail => FnItem.mk false .action ⟨name,i,i+3⟩ none []
+    (.mk (.path ⟨[⟨"Bool",i+4,i+8⟩],⟨i+4,i+8⟩⟩ []) ⟨i+4,i+8⟩)
+    (.mk [] tail ⟨i+9,i+16⟩) ⟨i,i+16⟩ []
+  let outer := action "mid" 20 (call "end" 30)
+  let inner := action "end" 40 (.mk (.bool true) ⟨50,54⟩)
+  let start := emptyContext.st
+  let st := { start with
+    fnDefs := (start.fnDefs.insert "mid" (outer,0)).insert "end" (inner,0)
+    callables := (start.callables.insert "mid" (.action [] .bool)).insert "end" (.action [] .bool)
+    resAt := (start.resAt.insert (0,1,4) (.fn "mid")).insert (0,30,33) (.fn "end") }
+  let run := fun d n => visit d { emptyContext with st, key := "caller" } n (.action (call "mid" 1))
+  for (depth,fuel) in [(5,10),(6,8),(6,9)] do
+    let .error ⟨.limit .bodyFuel,0,"end",⟨50,54⟩,_⟩ := run depth fuel
+      | throw <| IO.userError s!"nested failure lost its owner or span at depth {depth}, fuel {fuel}"
+  let .ok () := run 6 10
+    | throw <| IO.userError "two inlined calls should fit at depth six and fuel ten"
+  IO.println "Checked nested action owners at the depth and fuel boundaries"
+
+/-- A limit in the second arm alone rules out coverage. The proof
+needs no hypothesis about the first arm or the conditional test. -/
+theorem secondArmLimit {c : BodyLimits.ScanCx} {d : Nat} {test first : Expr}
+    {yes : Block} {s t u : Span} :
+    ChildLimit (d+3) (.job c 4 (.action (.mk (.if_ test yes
+      (some (.mk (.any [] (.arms [first,.mk (.any [] (.arms [])) u])) t))) s))) c u .bodyFuel :=
+  ⟨_,_,.down (.control .no) (.down (.control (.arm (.tail _ (.head _)))) .here),
+    .choice (.empty (.spent (Nat.le_refl 0)))⟩
+
+#eval show IO Unit from do
+  let test := Expr.mk (.bool true) ⟨4,8⟩
+  let yes := Block.mk [] (.mk (.bool true) ⟨11,15⟩) ⟨10,16⟩
+  let first := Expr.mk (.bool false) ⟨27,32⟩
+  let no := Expr.mk (.any [] (.arms [first])) ⟨22,33⟩
+  let run := fun n x => visit 10 emptyContext n (.action x)
+  let branch := Expr.mk (.if_ test yes (some no)) ⟨1,33⟩
+  for (n,lo) in [(2,4),(3,11),(4,27)] do
+    let .error ⟨.limit .bodyFuel,_,_,s,_⟩ := run n branch
+      | throw <| IO.userError s!"unexpected conditional result at fuel {n}"
+    unless s.lo == lo do throw <| IO.userError s!"wrong failing branch at fuel {n}"
+  let .ok () := run 5 branch
+    | throw <| IO.userError "guard and both branches should fit at five"
+  let draw := Expr.mk (.random ⟨"x",34,35⟩ (.mk (.set [first]) ⟨26,33⟩) yes) ⟨10,35⟩
+  let .error ⟨.limit .bodyFuel,_,_,⟨27,32⟩,_⟩ := run 4 draw
+    | throw <| IO.userError "random domain should fail before the outcome"
+  let .ok () := run 5 draw
+    | throw <| IO.userError "random outcome should fit after the domain"
+  IO.println "Checked conditional tests, both branches, choice arms and random domains"
+
 /-- Predicate lets must record their RHS even if the scan later fails. -/
 theorem predicateRhs {g : Graph} {model : String} {st : Check.St}
     {rs : BodyLimits.RequestRoots st} {r : BodyLimits.Root} {i : Nat}
@@ -262,6 +344,14 @@ end Bindings
     ``BodyLimits.Failure.CallForm.dispatch, ``BodyLimits.Failure.inlineAction,
     ``InlineIssue.rejects, ``inlineFailure, ``DispatchIssue.rejects, ``dispatchFailure,
     ``InlineRest.child, ``InlineChild.passes, ``DispatchRest.child, ``DispatchChild.passes, ``DispatchChild.state,
+    ``depthZero, ``blockZero, ``blockSucc, ``ChildEdge.passes, ``ChildEdge.state,
+    ``ChildFault.rejects, ``ChildPath.passes, ``ChildLimit.rejects, ``childFailure,
+    ``BodyLimits.Failure.choiceRun, ``ControlChild.passes, ``EmptyChoice.rejects,
+    ``BodyLimits.Failure.choiceInputsRun, ``BodyLimits.Failure.ChoiceMap.run,
+    ``BodyLimits.Failure.choiceOrdinary, ``PickChild.passes, ``PickFault.rejects,
+    ``pickCases, ``inputPass, ``inputFailure, ``ChoiceFault.rejects,
+    ``controlFailure, ``secondArmLimit,
+    ``GuardRest.follow, ``nestedCallLimit,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
   for name in names do
     for ax in ← Lean.collectAxioms name do
