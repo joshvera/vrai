@@ -41,23 +41,19 @@ theorem finishName {e : SExpr} {v w}
     exact (Slots.Safe.expectedV _ _ _ (by trivial) (inner first) meet).1
   exact inner raw
 
-/-- Use the same path charge as the records lane's directArguments.
-Here the call may be nested, with no preceding action probe. -/
-theorem Inferred.vacant (seen : Inferred p sp args s b z) :
+/-- Charge the unrecorded callee once, leaving all arguments
+disjoint from the name slot, regardless of their checking order. -/
+theorem Vacant.arguments (keep : ∀ {k : FocusAt true}, Good k args → State k b → State k z) :
     Vacant (.mk (.call (.mk (.path p) sp) args) s) p.span b z := by
-  obtain ⟨d,x,w,y,a,v,rfl,_,payload,run,body⟩ := seen.payload
-  let args : List Arg := [.mk none x]
   have growth (m : Nat) : ByRole.Grows p.span
       (args.forM fun (.mk _ e) => walk m (.expr e)) .resolution :=
     ByRole.growsList (by rintro ⟨_,_⟩; exact ByRole.growsVisit)
   have path := fun m => PathVisit.Form.resolutionCost (s := sp) m (.plain (p := p))
   constructor
-  · intro n
-    cases n with
-    | zero => intro _ _ bad; contradiction
-    | succ m =>
-      rw [BodyLimits.Occurrence.visit]
-      exact ByRole.Cost.seq (i := 0) ByRole.growsAdd ((path m).seq (growth m))
+  · rintro (_|m)
+    · intro _ _ bad; contradiction
+    rw [BodyLimits.Occurrence.visit]
+    exact ByRole.Cost.seq (i := 0) ByRole.growsAdd ((path m).seq (growth m))
   intro k n eq room h
   cases n with
   | zero => obtain ⟨_,_,fail,_⟩ := room; contradiction
@@ -68,9 +64,18 @@ theorem Inferred.vacant (seen : Inferred p sp args s b z) :
       intro _
       rw [eq]
       exact (tail.split (path m) (growth m)).2.none (growth m)
-    have childOK : Good k x :=
-      (apart.each (by rintro ⟨_,_⟩; exact ByRole.growsVisit) (.mk none x) List.mem_cons_self).expr
-    exact finishName run body (((Slots.step d).exprAt _ _ childOK h payload).1)
+    have clean : Good k args := by
+      rintro ⟨id,x⟩ mem
+      exact (apart.each (by rintro ⟨_,_⟩; exact ByRole.growsVisit) (.mk id x) mem).expr
+    exact keep clean h
+
+theorem Inferred.vacant (seen : Inferred p sp args s b z) :
+    Vacant (.mk (.call (.mk (.path p) sp) args) s) p.span b z := by
+  obtain ⟨d,x,w,y,a,v,rfl,_,payload,run,body⟩ := seen.payload
+  apply Vacant.arguments
+  intro k clean h
+  have childOK : Good k x := clean (.mk none x) List.mem_cons_self
+  exact finishName run body (((Slots.step d).exprAt _ _ childOK h payload).1)
 
 open BodyStmt (Suffixes binding)
 open BodyLimits (ScanCx roots RequestRoots)

@@ -15,16 +15,26 @@ variable {c : ScanCx} {g : Graph} {m : String} {rs : BodyLimits.RequestRoots c.s
   {b a z : St} {d n : Nat} {x e : Expr} {s sp loc site : Span} {f : Ident}
   {w : Option Check.Ty} {v : V} {p : _root_.Surface.Path} {args : List Arg}
 
-theorem EndpointRegion.nameRead {u r} (reg : EndpointRegion c c.st b z)
-    (run : ValueRun d b e w z) (body : (Check.exprBodyAt d e w).run b = .ok (v,a))
+theorem EndpointRegion.nameReadThrough {u r t} (reg : EndpointRegion c c.st b z)
+    (post : Pass.During t z) (run : ValueRun d b e w t) (body : (Check.exprBodyAt d e w).run b = .ok (v,a))
     (hc : Check.checkModel g m true = .ok c.st)
     (clean : resolutionClash c site = false)
     (note : (Check.noteRes site r).run u = .ok ((),a)) : resolved c site = some r := by
   obtain ⟨pre,same⟩ := run.progressOwner
   obtain ⟨owner,mode⟩ := Prod.mk.inj same
-  exact run.resolvedWrite body reg.home reg.later.resolutions (pre.record.trans reg.active)
-    (fun on => owner.trans (reg.owner (mode.symm.trans on))) (EndpointValue.freeAt reg hc same)
-    clean note
+  exact run.resolvedWrite body reg.home (post.resolutions.trans reg.later.resolutions) (pre.record.trans reg.active)
+    (fun on => owner.trans (reg.owner (mode.symm.trans on))) (by
+      intro off pos _
+      obtain ⟨history⟩ := checkedHistory hc
+      rw [reg.ordinary (mode.symm.trans off)]
+      exact (Slots.emptyKey history pos.1 ⟨pos.2.1,pos.2.2⟩).2.owner pos) clean note
+
+theorem EndpointRegion.nameRead {u r} (reg : EndpointRegion c c.st b z)
+    (run : ValueRun d b e w z) (body : (Check.exprBodyAt d e w).run b = .ok (v,a))
+    (hc : Check.checkModel g m true = .ok c.st)
+    (clean : resolutionClash c site = false)
+    (note : (Check.noteRes site r).run u = .ok ((),a)) : resolved c site = some r :=
+  reg.nameReadThrough (.refl _) run body hc clean note
 
 /-- The final name may now be ambiguous. A constructor published at
 any earlier cut still has its own row in the completed variant. -/
@@ -73,14 +83,17 @@ theorem EndpointRun.localConstructor {id i : Nat} {key name rows row}
     rw [BodyLimits.ctors,writer.variants ordered slot]
     exact pos
 
-theorem EndpointRegion.callGap (reg : EndpointRegion c c.st b z)
-    (run : ValueRun d b e w z) (body : (Check.exprBodyAt d e w).run b = .ok (v,a))
+/-- A nested name needs only the resolution and declaration histories
+of its later siblings. They can narrow types independently. -/
+theorem EndpointRegion.callGapThrough {t} (reg : EndpointRegion c c.st b z)
+    (post : Pass.During t z) (run : ValueRun d b e w t) (body : (Check.exprBodyAt d e w).run b = .ok (v,a))
     (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
     (clean : resolutionClash c site = false) (write : LocalWrite site a)
     (gap : Requirements.CallGap c site loc) : False := by
   obtain ⟨u,r,note,target⟩ := write
-  have read := reg.nameRead run body hc clean note
-  have tail := (reg.body run body).calls
+  have read := reg.nameReadThrough post run body hc clean note
+  have rest := (run.afterBody body).1.during.trans post
+  have tail := rest.calls.trans reg.calls
   cases target with
   | fn sig after =>
     have hit := DispatchTarget.functionAt sig (after.calls.trans tail) selected
@@ -107,9 +120,16 @@ theorem EndpointRegion.callGap (reg : EndpointRegion c c.st b z)
           rw [pos] at miss
           contradiction
         obtain ⟨_,_,_,_,_,_,_,writer,slot,atRow⟩ :=
-          (reg.body run body).localRow after.toTables valid decl pos
+          reg.localRow (after.trans rest).toTables valid decl pos
         rw [writer.localConstructor selected slot atRow] at miss
         contradiction
+
+theorem EndpointRegion.callGap (reg : EndpointRegion c c.st b z)
+    (run : ValueRun d b e w z) (body : (Check.exprBodyAt d e w).run b = .ok (v,a))
+    (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
+    (clean : resolutionClash c site = false) (write : LocalWrite site a)
+    (gap : Requirements.CallGap c site loc) : False :=
+  reg.callGapThrough (.refl _) run body hc selected clean write gap
 
 namespace EndpointValue
 

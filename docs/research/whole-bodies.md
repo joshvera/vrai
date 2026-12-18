@@ -461,6 +461,15 @@ nested call can have a different expectation. For such a call,
 name and the lookup that failed. The control puts conflicts on both
 the argument and the callee body and checks that the argument wins.
 
+[ChildPath.boundOperandNames](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointOperand.lean)
+carries an unwritten callee name through operand and collection
+checks to the original bound writer. It follows the checker's operand
+order, including membership shortcuts. At a different enclosing form
+it preserves the remaining path and a way to lift the name from there.
+The control projects the integer from a tuple containing an inferred
+`Some` and a resolved call in both orders. Injecting a stale function
+resolution fails at the `Some` path in each order.
+
 A separate control makes a sibling call share the name span of a nested
 builtin. This leaves an ordinary entry without
 a clash, and the occurrence check rejects the shared span.
