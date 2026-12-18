@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 438
+# F0019 expression induction, #440 checkpoint 439
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 439, argument visits and scalar children
+
+`VisitScan.argument` combines the seven slot projections with
+`Growth.expectedMore`, including the extra step for a direct set.
+`unhinted` uses the committed check to exclude the immediate shortcut
+at stored receivers, tuple projections and unary operands. Range
+endpoints use the expected Int layout. The new `BodyExprVisitEdges`
+target precedes the audit and sketch. The gate checks 1,361 reports.
+13 obligations remain.
 
 ### Checkpoint 438, scanner monotonicity at fixed recursion depth
 

@@ -3,7 +3,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprResolution
 import Pipeline.Surface.Tr.Whole.Records.BodyExprIndices
 import Pipeline.Surface.Tr.Whole.Records.BodyExprGetter
 import Pipeline.Surface.Tr.Whole.Records.BodyExprImmediate
-import Pipeline.Surface.Tr.Whole.Records.BodyExprVisitScan
+import Pipeline.Surface.Tr.Whole.Records.BodyExprVisitEdges
 
 /-! Ungated expression induction sketch for F0019, #440. Each placeholder
 names a remaining obligation. The gate checks the completed rules in
