@@ -17,6 +17,7 @@ variable {st b a : St} {rs : BodyLimits.RequestRoots st} {c : Cx} {i k n j : Nat
 conversion. The checker state changes on entry to an empty block,
 while the translator keeps its lexical context. -/
 inductive ReplayOperand : St → Cx → SExpr → Prop where
+  | integer {b c value s} : ReplayOperand b c (.mk (.int value) s)
   | boolean {b c val s} : ReplayOperand b c (.mk (.bool val) s)
   | suffix {b c text s} : ReplayOperand b c (.mk (.bitVec text) s)
   | direct {b c e} (seen : BodyRecords.DirectOperand b e) : ReplayOperand b c e
@@ -30,10 +31,29 @@ inductive ReplayOperand : St → Cx → SExpr → Prop where
       (children : ∀ {d u e m budget}, Element d b xs (tupleWants xs none) budget u e none m →
         ReplayOperand u c e) : ReplayOperand b c (.mk (.tuple xs) s)
 
-theorem ReplayOperand.regular (seen : ReplayOperand b c x) : immediate c x = false := by
-  cases seen with
-  | direct h => cases h <;> simp [immediate, _root_.Surface.Expr.k]
-  | boolean | suffix | stored | component | block | tuple => simp [immediate, _root_.Surface.Expr.k]
+/-- A successful expected-type scan can skip a value only for a
+recorded bitvector. The fast path checks the site too, so we can use
+the committed read before descending to the value scan. -/
+theorem ReplayOperand.regular {q : BodyLimits.ScanCx}
+    (read : BodyLimits.site c x.sp = .ok () →
+      ∀ sg w, c.tyAtRec c.unit x.sp ≠ some (.bv sg w))
+    (same : q.toCx = c) (passed : expected j q n x = .ok ()) :
+    immediate q x = false := by
+  cases n with
+  | zero =>
+    obtain ⟨_,bad⟩ := BodyLimits.Failure.expectedZero (d := j) (c := q) (e := x)
+    rw [bad] at passed
+    contradiction
+  | succ n =>
+    cases h : immediate q x with
+    | false => rfl
+    | true =>
+      rw [BodyLimits.Failure.expectedSucc,h,ite_eq_left rfl] at passed
+      unfold BodyLimits.immediateCheck at passed
+      obtain ⟨⟨⟩,site,_⟩ := splitRun passed
+      rw [same] at site h
+      rw [immediate,BodyLimits.typed] at h
+      split at h <;> first | contradiction | exact (read site _ _ (by assumption)).elim
 
 /-- The retry scanner enters the block at the paid budget and
 visits its tail one step later. Neither scope has a fixed root depth. -/
@@ -89,16 +109,20 @@ theorem replayTupleScan {xs}
     exact close _ _ _ ((CollectionLiteral.Entry.item (shape := .tuple) row).passes (d := j) ok)
 
 private theorem replayExpected {q : BodyLimits.ScanCx}
-    (seen : ReplayOperand b c x) (same : q.toCx = c)
+    (read : BodyLimits.site c x.sp = .ok () →
+      ∀ sg w, c.tyAtRec c.unit x.sp ≠ some (.bv sg w)) (same : q.toCx = c)
     (passed : expected j q (n - charge q s - 1) x = .ok ())
     (close : ∀ d fuel job, BodyLimits.Failure.visit d q fuel job = .ok () →
       Scanned d c fuel job) :
     ∃ m, n - charge c s = m+2 ∧ Scanned j c m (.value x) := by
-  obtain ⟨_,m,rfl,paid,child⟩ := BodyRecords.expectedValueStart passed (by rw [same]; exact seen.regular)
+  obtain ⟨_,m,rfl,paid,child⟩ :=
+    BodyRecords.expectedValueStart passed (ReplayOperand.regular read same passed)
   rw [same] at paid
   exact ⟨m+1,by omega,close _ _ _ child⟩
 
-theorem ReplayOperand.componentScan {idx pos} (seen : ReplayOperand b c x)
+theorem ReplayOperand.componentScan {idx pos}
+    (read : BodyLimits.site c x.sp = .ok () →
+      ∀ sg w, c.tyAtRec c.unit x.sp ≠ some (.bv sg w))
     (scan : Scanned j c n (.value (.mk (.component x idx pos) s))) :
     ∃ m, n - charge c s = m+2 ∧ Scanned (j-1) c m (.value x) := by
   obtain ⟨q,same,ok,close⟩ := BodyRecords.openScan scan
@@ -107,9 +131,11 @@ theorem ReplayOperand.componentScan {idx pos} (seen : ReplayOperand b c x)
   | succ j =>
     obtain ⟨_,_,rest⟩ := splitRun ok
     obtain ⟨_,_,passed⟩ := splitRun rest
-    exact replayExpected seen same passed close
+    exact replayExpected read same passed close
 
-theorem ReplayOperand.storedScan (seen : ReplayOperand b c x)
+theorem ReplayOperand.storedScan
+    (read : BodyLimits.site c x.sp = .ok () →
+      ∀ sg w, c.tyAtRec c.unit x.sp ≠ some (.bv sg w))
     (stored : c.resAtRec c.unit f.span = none)
     (scan : Scanned j c n (.value (.mk (.field x f) s))) :
     ScanTrace.CleanName c f.span ∧ ∃ m, n - charge c s = m+2 ∧ Scanned (j-1) c m (.value x) := by
@@ -120,18 +146,18 @@ theorem ReplayOperand.storedScan (seen : ReplayOperand b c x)
     obtain ⟨_,_,rest⟩ := splitRun ok
     obtain ⟨_,_,passed⟩ := splitRun rest
     obtain ⟨_,dispatch,child⟩ := splitRun passed
-    obtain ⟨r,read,ret⟩ := splitRun dispatch
-    change BodyLimits.resolution q f.span = .ok r at read
-    rw [BodyLayout.PathVisit.resolutionRun] at read
-    split at read
+    obtain ⟨r,hit,ret⟩ := splitRun dispatch
+    change BodyLimits.resolution q f.span = .ok r at hit
+    rw [BodyLayout.PathVisit.resolutionRun] at hit
+    split at hit
     · contradiction
     rename_i clean
     refine ⟨?_,?_⟩
     · rw [same] at clean; exact Bool.eq_false_iff.mpr clean
     have empty : BodyLimits.resolved q f.span = none := by rw [same]; exact stored
-    rw [empty] at read
-    cases read; cases ret
-    exact replayExpected seen same child close
+    rw [empty] at hit
+    cases hit; cases ret
+    exact replayExpected read same child close
 
 /-- Projection checks have no expected type. The committed root
 therefore identifies the exact source even when another check left
@@ -330,7 +356,7 @@ private theorem replaySite (scan : Scanned j c n (.value x)) :
   exact (BodyLimits.Failure.valueSite ok).1
 
 theorem ReplayOperand.componentProjection {g model idx pos}
-    (base : ReplayOperand b c x) (ih : ProjectionReplay rs b c Γ Φ x)
+    (ih : ProjectionReplay rs b c Γ Φ x)
     (checked : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c) :
     ProjectionReplay rs b c Γ Φ (.mk (.component x idx pos) s) := by
@@ -343,10 +369,12 @@ theorem ReplayOperand.componentProjection {g model idx pos}
   cases d with
   | zero => rw [Check.exprBodyAt] at raw; contradiction
   | succ d =>
-    obtain ⟨k',cost,seen⟩ := base.componentScan scan
-    obtain ⟨l,rfl⟩ : ∃ l, fuel = l+2 := ⟨fuel-2,by omega⟩
     obtain ⟨v,cs,child,ty,item⟩ := componentRun raw
     have edge := atSite.component
+    obtain ⟨k',cost,seen⟩ := componentScan (fun site sg w => by
+      rw [(edge.replayRead checked selected frame child site).1,ty]
+      simp) scan
+    obtain ⟨l,rfl⟩ : ∃ l, fuel = l+2 := ⟨fuel-2,by omega⟩
     have site := replaySite seen
     have read := (edge.replayRead checked selected frame child site).1
     obtain ⟨_,lay⟩ := siteLayout site read
@@ -372,7 +400,7 @@ theorem ReplayOperand.componentProjection {g model idx pos}
     split <;> rfl
 
 theorem ReplayOperand.storedProjection {g model}
-    (base : ReplayOperand b c x) (stored : c.resAtRec c.unit f.span = none)
+    (stored : c.resAtRec c.unit f.span = none)
     (ih : ProjectionReplay rs b c Γ Φ x)
     (checked : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
@@ -387,9 +415,12 @@ theorem ReplayOperand.storedProjection {g model}
   cases d with
   | zero => rw [Check.exprBodyAt] at raw; contradiction
   | succ d =>
-    obtain ⟨clean,k',cost,seen⟩ := base.storedScan stored scan
-    obtain ⟨l,rfl⟩ : ∃ l, fuel = l+2 := ⟨fuel-2,by omega⟩
     obtain ⟨v,u,owner,fs,child,ty,kind,finish⟩ := fieldRun raw
+    have edge := atSite.field
+    obtain ⟨clean,k',cost,seen⟩ := storedScan (fun site sg w => by
+      rw [(edge.replayRead checked selected frame child site).1,ty]
+      simp) stored scan
+    obtain ⟨l,rfl⟩ : ∃ l, fuel = l+2 := ⟨fuel-2,by omega⟩
     have tail := (BodyRecords.bodyInterval trace).trans later
     cases finish with
     | derived _ _ note =>
@@ -405,7 +436,6 @@ theorem ReplayOperand.storedProjection {g model}
       have visible : c.st.opaqueTys.contains owner = false := by
         rw [frame.finalState,BodyHistory.Pass.noOpaque history]; rfl
       rw [← frame.finalState] at decl
-      have edge := atSite.field
       have site := replaySite seen
       have read := (edge.replayRead checked selected frame child site).1
       obtain ⟨_,lay⟩ := siteLayout site read
@@ -646,6 +676,46 @@ theorem ReplayOperand.suffixProjection {g model text}
     rw [trace.resultEq] at layout
     exact readyOfValue (by simp [_root_.Surface.Expr.k]) (suffixTerm raw layout recorded plain valid)
 
+/-- Tuple elements are checked without a hint. An unsuffixed
+integer therefore keeps its Int source even with a recorded conversion. -/
+theorem ReplayOperand.integerProjection {g model value}
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c) :
+    ProjectionReplay rs b c Γ Φ (.mk (.int value) s) := by
+  intro i y a ρ j n k mark edge run _ layout scan room
+  apply readyOfValue (by simp [_root_.Surface.Expr.k])
+  apply edge.replayValue checked selected frame run layout scan room
+  intro m fuel enough skip
+  obtain ⟨d,r,z,rfl,trace⟩ := traceExpr run
+  have raw := trace.body
+  have ty : y.ty = .int := by
+    rw [trace.resultEq]
+    cases d with
+    | zero => rw [Check.exprBodyAt.eq_def] at raw; contradiction
+    | succ d =>
+      rcases intRun raw with eq | ⟨_,_,_,bad⟩
+      · exact eq
+      contradiction
+  rw [ty] at layout
+  cases layout
+  obtain ⟨p,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (BodyRecords.valueRoom scan).1)
+  obtain ⟨q,eq,ok,_⟩ := BodyRecords.openScan scan
+  obtain ⟨site,paid⟩ := BodyLimits.Failure.valueSite ok
+  rw [eq] at site paid
+  change charge c s < n at paid
+  obtain ⟨l,rfl⟩ : ∃ l, fuel = l+1 := ⟨fuel-1,by omega⟩
+  have read := (edge.replayRead checked selected frame run site).1
+  let cx := {c with met := m}
+  change cx.tyAtRec cx.unit s = some y.ty at read
+  have ordinary : bvAt cx s = none := by rw [bvAt,read,ty]; rfl
+  rcases skip with plain | same
+  · exact ⟨_,intValue (cx := cx) value plain ordinary⟩
+  have marked : (cx.met != some (cx.unit,s.lo,s.hi)) = false := by simp [cx,same]
+  change ∃ t, tr (l+1) Φ Γ cx _ = .ok ⟨_,t⟩
+  rw [tr.eq_def]
+  simp only [marked,Bool.false_eq_true,↓reduceIte,ordinary]
+  split <;> exact ⟨_,rfl⟩
+
 theorem ReplayOperand.ready {g model} (chain : ReplayOperand b c x)
     (checked : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
@@ -653,10 +723,11 @@ theorem ReplayOperand.ready {g model} (chain : ReplayOperand b c x)
   induction chain with
   | tuple _ ih => exact tupleProjection ih checked selected frame facts
   | boolean => exact booleanProjection checked selected frame
+  | integer => exact integerProjection checked selected frame
   | suffix => exact suffixProjection checked selected frame
   | direct leaf => exact directProjection leaf checked selected frame facts
-  | component base ih => exact base.componentProjection (ih frame facts) checked selected frame
-  | stored base absent ih => exact base.storedProjection absent (ih frame facts) checked selected frame facts
+  | component _ ih => exact componentProjection (ih frame facts) checked selected frame
+  | stored _ absent ih => exact storedProjection absent (ih frame facts) checked selected frame facts
   | block enter _ ih =>
     exact blockProjection enter (ih (frame.entered enter)
       (facts.advance (BodyHistory.Pass.Safe.enter.progress enter))) checked selected frame

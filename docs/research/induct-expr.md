@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 305
+# F0019 expression induction, #440 checkpoint 306
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 306, unsuffixed integers in getter tuples
+
+An expected-type scan can skip an integer literal with a bitvector
+recording. Both paths validate the site. For a projection base the
+committed read gives a tuple or nominal type, which excludes that
+shortcut regardless of the base syntax. For an unhinted integer
+element, the checker supplies Int. Replay uses the recorded source
+even if a conversion marker already covers that address.
+
+The recursive getter control for `(1, self).1` rejects fuel five
+and translates at six. The expression gate checks 1,043 axiom
+reports. The same 14 named obligations remain.
 
 ### Checkpoint 305, Boolean and fixed-width tuple elements
 
