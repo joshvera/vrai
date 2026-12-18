@@ -171,4 +171,46 @@ theorem atVisit {st g model key item x} {h : History g model st} {p : Phases h}
   rw [BodyHistory.Index.sameInput stable] at types
   exact ⟨a,types,same⟩
 
+/-- The row name comes from an actual abstract type declaration.
+Its source item will distinguish this row from every definition
+that writes a struct or variant kind. -/
+def Row (st : St) (rows : Array Check.TypeDef) (id : Nat) : Prop :=
+  ∃ u ∈ List.range st.units.size, ∃ x : TypeItem, Item.type x ∈ st.units[u]!.file.items ∧
+    x.def_ = .atoms ∧ ∃ labels, rows[id]? = some ⟨st.units[u]!.pre ++ x.name.text,.atoms labels⟩
+
+abbrev Labels := Std.HashMap String (List (Nat × Nat))
+
+def Indexed (st : St) (rows : Array Check.TypeDef) (table : Labels) : Prop :=
+  ∀ key id idx, (id,idx) ∈ table.getD key [] → Row st rows id
+
+variable {st : St} {rows : Array Check.TypeDef} {table : Labels} {id idx : Nat}
+
+theorem Indexed.push {row} (old : Indexed st rows table) :
+    Indexed st (rows.push row) table := by
+  intro key i j hit
+  obtain ⟨u,lt,x,mem,kind,labels,pos⟩ := old key i j hit
+  refine ⟨u,lt,x,mem,kind,labels,?_⟩
+  have bound := (Array.getElem?_eq_some_iff.mp pos).choose
+  rw [Array.getElem?_push_lt bound,← Array.getElem?_eq_getElem bound]
+  exact pos
+
+/-- A shared label appends a candidate without invalidating earlier
+ones. No uniqueness of the label or of its index is required. -/
+theorem Indexed.publish {key} (old : Indexed st rows table) (row : Row st rows id) :
+    Indexed st rows (table.insert key (table.getD key [] ++ [(id,idx)])) := by
+  intro name i j member
+  rw [Std.HashMap.getD_insert] at member
+  split at member
+  · rcases List.mem_append.mp member with prev | last
+    · exact old key i j prev
+    cases List.mem_singleton.mp last
+    exact row
+  exact old name i j member
+
+theorem Indexed.lookup {key entries} (old : Indexed st rows table)
+    (found : table.get? key = some entries) (member : (id,idx) ∈ entries) :
+    Row st rows id := by
+  apply old key id idx
+  rwa [Std.HashMap.getD_eq_getD_getElem?,← Std.HashMap.get?_eq_getElem?,found]
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.AtomTable
