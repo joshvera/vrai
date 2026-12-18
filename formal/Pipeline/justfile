@@ -499,6 +499,8 @@ experimental-whole-batch:
     grep -Fxq 'Checked unwritten method names across shared header bounds in both orders' "$log"
     grep -Fxq 'Checked ordinary parameter and return resolutions under later header reuse' "$log"
     grep -Fxq 'Checked ordinary names and conflicting writes on repeated header checks' "$log"
+    grep -Fxq 'Checked generic field and payload endpoint writes and cached instance reuse' "$log"
+    grep -Fxq 'Checked first nested Result argument in both orders and a later generic target write' "$log"
     grep -Fxq 'Checked nested header names through cold and cached type arguments and a sibling alias' "$log"
     grep -Fxq 'Checked both field range endpoints through tuple and Option arguments and distinguished receiver and element failures' "$log"
     grep -Fxq 'Checked single registration of ordinary signature names in both header orders' "$log"
@@ -518,7 +520,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked shared endpoint names in nested callable and constant annotations' "$log"
     grep -Fxq 'Checked nested alias and variant bounds and detected an injected dangling constructor' "$log"
     grep -Fxq 'Checked inherited constructor rows through specialized argument allocation and ordinary fallback' "$log"
-    grep -Fxq 'Verified 1065 generated layout axiom reports' "$log"
+    grep -Fxq 'Verified 1079 generated layout axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyVisitTest.lean 2>&1 | tee "$log"
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked choice name, scope and Nat refusal order' "$log"
