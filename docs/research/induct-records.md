@@ -3368,6 +3368,14 @@ of pending constant and atom reads. The ordinary constructor control
 no longer supplies a value entry. The local match control no longer
 assumes an unmarked scrutinee.
 
+## Checkpoint 339
+
+`Visit.tupleReady` now requests the smaller proof only for an actual
+element at its own scan depth and budget. The mixed tuple control
+combines ordinary and generic paths without assuming an unmarked tuple
+or unmarked elements. Prefix preservation comes from the shared scope
+proof.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

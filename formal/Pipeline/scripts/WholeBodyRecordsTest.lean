@@ -4361,28 +4361,16 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (here : Visit rs (d+1) b (.mk (.tuple xs) s) w raw mid result after fuel Γ c τ)
     (fits : n ≤ fuel)
     (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n (.value (.mk (.tuple xs) s)))
-    (plain : c.wantAtRec c.unit s = none)
-    (items : ∀ e ∈ xs, c.wantAtRec c.unit e.sp = none ∧
-      ((∃ p q, e = .mk (.path p) q ∧ ¬ PendingPath c p) ∨
-       (∃ p ts member q, e = .mk (.genericPath p ts member) q))) :
+    (items : ∀ e ∈ xs, (∃ p q, e = .mk (.path p) q ∧ ¬ PendingPath c p) ∨
+      (∃ p ts member q, e = .mk (.genericPath p ts member) q)) :
     BodyExpr.Ready n Φ Γ c (.mk (.tuple xs) s) τ := by
-  refine scannedTuple here fits scan plain (closePrefix ?_) ?_
-  · intro pre e t rest vs a i p m v y σ pos _ _ _ _ other
-    have mem := List.mem_of_getElem? (List.mk_mem_zipIdx_iff_getElem?.mp (tuplePosition pos))
-    rcases (items _ mem).2 with ⟨_,_,rfl,_⟩ | ⟨_,_,_,_,rfl⟩
-    · exact False.elim (other .path)
-    · exact False.elim (other .generic)
-  · intro i a e t p m v y σ k f mem _ _ _ visit test
-    obtain ⟨free,shape⟩ := items _ mem
-    cases i with
-    | zero =>
-      have body := visit.body
-      rw [Check.exprBodyAt] at body
-      contradiction
-    | succ i =>
-      rcases shape with ⟨_,_,rfl,noOther⟩ | ⟨_,_,_,_,rfl⟩
-      · exact (scannedPath selected visit test (.plain free) (fun _ h => False.elim (noOther h))).1
-      · exact (scannedGeneric selected visit test (.plain free)).1
+  refine here.tupleReady selected fits scan ?_
+  intro mark i a e t p m v y σ k f mem _ _ visit _ test
+  rcases items _ mem with ⟨_,_,rfl,noOther⟩ | ⟨_,_,_,_,rfl⟩
+  · exact visit.pathReady selected test (.inr noOther)
+  cases i with
+  | zero => have bad := visit.body; rw [Check.exprBodyAt] at bad; contradiction
+  | succ i => exact visit.genericReady selected test
 
 -- A singleton needs no frame agreement between elements. The projection
 -- uses the same tuple proof at the smaller budget, including after a let.

@@ -717,20 +717,23 @@ theorem Visit.tupleReady {xs}
     (here : Visit rs (d+1) b (.mk (.tuple xs) s) w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs) (fits : n ≤ fuel)
     (scan : Scanned depth (scanCx c) n (.value (.mk (.tuple xs) s)))
-    (go : ∀ {mark}, SmallerValues rs Φ Γ {c with met := mark} d) :
+    (go : ∀ {mark i a x t p m v z σ k f}, x ∈ xs → d = i+2 → k < n →
+      Visit rs i a x t p m v z f Γ {c with met := mark} σ → k ≤ f →
+      Scanned (depth-1) (scanCx c) k (.value x) →
+      BodyExpr.Ready k Φ Γ {c with met := mark} x σ) :
     BodyExpr.Ready n Φ Γ c (.mk (.tuple xs) s) τ := by
   cases target : c.wantAtRec c.unit s with
   | none =>
     refine scannedTuple here fits scan target tuplePrefixScope ?_
-    intro i a x t p m v z σ k pathFuel _ eq _ room sub child
-    exact (go (mark := c.met) (by omega) sub room child).1
+    intro i a x t p m v z σ k pathFuel mem eq lt room sub child
+    exact (go (mark := c.met) mem eq lt sub room child).1
   | some dst =>
     obtain ⟨n,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom scan).2)
     obtain ⟨fuel,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : fuel ≠ 0)
     apply here.converted selected trivial target
     refine (ValueEntry.marked target).tupleTerm (fuel := fuel) here (by omega) scan tuplePrefixScope ?_
-    intro i a x t p m v z σ k pathFuel _ eq _ room sub child
-    exact (go (mark := some (c.unit,s.lo,s.hi)) (by omega) sub room child).1
+    intro i a x t p m v z σ k pathFuel mem eq lt room sub child
+    exact (go (mark := some (c.unit,s.lo,s.hi)) mem eq (by omega) sub room child).1
 
 open BodyStmt.MatchRhs.Sibling (Route)
 
@@ -1680,7 +1683,9 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
     exact visit.scannedStruct selected room test go
   by_cases pair : ∃ xs, kind = .tuple xs
   · obtain ⟨xs,rfl⟩ := pair
-    exact visit.tupleReady selected room test go
+    refine visit.tupleReady selected room test ?_
+    intro mark i a x t p m v z σ k f _ eq _ sub fits passed
+    exact go (by omega) sub fits passed
   by_cases plain : c.wantAtRec c.unit sp = none
   case neg =>
     by_cases form : Enclosing kind
