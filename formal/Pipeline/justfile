@@ -217,6 +217,7 @@ experimental-whole-batch:
       Pipeline.Surface.Tr.Whole.Records.BodyRecordAbsence \
       Pipeline.Surface.Tr.Whole.Records.BodyRecordModel \
       Pipeline.Surface.Tr.Whole.Records.BodyRecordNameSite \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordNameHead \
       Pipeline.Surface.Tr.Whole.Records.BodyRecordInduction \
       Pipeline.Surface.Tr.Whole.Records.BodyRecordShortSlot \
       Pipeline.Surface.Tr.Whole.Records.BodyRecordFieldScan \
@@ -273,7 +274,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked layout depths, cycles, siblings, abstract types, widths and missing declarations' "$log"
     grep -Fxq 'Checked distinct, shared and exclusive endpoint recordings' "$log"
     grep -Fxq 'Checked nested endpoint writes and retained specialization scopes' "$log"
-    grep -Fxq 'Verified 172 generated layout axiom reports' "$log"
+    grep -Fxq 'Verified 201 generated layout axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyVisitTest.lean 2>&1 | tee "$log"
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked choice name, scope and Nat refusal order' "$log"

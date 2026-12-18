@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordInduction
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordNameSite
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordNameHead
 
 /-! F0019, #440. Resolve shorthand fields under the scope and name
 tables of the recorded value visit. -/

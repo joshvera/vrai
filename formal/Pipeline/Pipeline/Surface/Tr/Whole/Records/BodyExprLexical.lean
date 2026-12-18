@@ -2,8 +2,8 @@ import Pipeline.Surface.Tr.Whole.Records.CheckerExpr
 import Pipeline.Surface.Tr.Whole.Records.BodyVisits
 
 /-! F0019, #440. The checker effect for an expression includes two lexical
-fields outside Pass.Effect. A binder can change the innermost scope. The
-surrounding expression must restore the entire body and its owner. -/
+components outside Pass.Effect. A binder can change the innermost scope.
+The surrounding expression must restore the body and recording context. -/
 
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.Lexical
 open _root_.Surface
@@ -17,8 +17,12 @@ would expose. All other calls preserve the complete body. -/
 def view (binding : Bool) (body : Check.Body) : Check.Body :=
   if binding then { body with scopes := body.scopes.tail } else body
 
+/-- Declaration checks can temporarily leave an instance or a
+synthetic copy. The owner alone does not determine the write table. -/
+def recording (s : St) := (s.within,s.inMono,s.synthetic)
+
 def Same (binding : Bool) (s t : St) : Prop :=
-  view binding t.body = view binding s.body ∧ t.within = s.within
+  view binding t.body = view binding s.body ∧ recording t = recording s
 
 theorem Same.trans {u} (a : Same b s t) (d : Same b t u) : Same b s u :=
   ⟨d.1.trans a.1,d.2.trans a.2⟩
@@ -34,7 +38,8 @@ def Safe (f : M α) := ∀ b r, From b r f
 
 theorem Safe.run {a} (h : Safe f) (eq : f.run s = .ok (a,t)) :
     t.body = s.body ∧ t.within = s.within :=
-  h false s ⟨rfl,rfl⟩ eq
+  let same := h false s ⟨rfl,rfl⟩ eq
+  ⟨same.1,congrArg Prod.fst same.2⟩
 
 section
 variable {p : St → Prop}
@@ -172,7 +177,7 @@ theorem Safe.inUnit {i} (inside : From b r f) : From b r (Check.inUnit i f) := b
   obtain ⟨u,body,rfl⟩ := BodyHistory.Pass.inUnitEffect run
   exact inside (s := {s with cur := i}) (t := u) pre body
 
-/-- A declaration resets both fields. Even a declaration reached through
+/-- A declaration resets the body and recording context. Even a declaration reached through
 a constant or an alias has no effect on its caller's lexical state. -/
 theorem Safe.inDeclaration {i sub} : From b r (Check.inDeclaration i sub f) := by
   intro s pre a t run
