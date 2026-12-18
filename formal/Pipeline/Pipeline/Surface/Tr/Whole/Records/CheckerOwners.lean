@@ -8,10 +8,19 @@ open _root_.Surface
 open _root_.Surface.Check (St M Diag)
 open BodyHistory (bindRun)
 
+/-- A reserved declaration can be filled without invalidating a
+constructor that was already readable from the row. -/
+def Unfilled : Check.DefKind → Bool
+  | .variant (_ :: _) => false
+  | _ => true
+
+def Reserved (rows : Array Check.TypeDef) (i : Nat) (k : String) : Prop :=
+  ∃ kind, rows[i]? = some ⟨k,kind⟩ ∧ Unfilled kind = true
+
 structure Owners (s : St) : Prop where
   empty : s.ctors = {}
   named : ∀ k i, s.names.get? k = some (.def_ i) →
-    (s.types[i]?).map Check.TypeDef.name = some k
+    Reserved s.types i k
 
 variable {s t : St} {α β : Type} {f : M α} {k : α → M β}
 
@@ -48,7 +57,7 @@ private theorem keepFields {s t : St} (h : Owners s) (x : t.ctors = s.ctors)
 private theorem keepName {x : Ident} {d : Check.TypeName} {s t : St}
     (h : Owners s)
     (new : ∀ i, d = .def_ i →
-      (s.types[i]?).map Check.TypeDef.name = some (s.units[s.cur]!.pre ++ x.text))
+      Reserved s.types i (s.units[s.cur]!.pre ++ x.text))
     (run : (Check.declareTypeName x d).run s = .ok ((),t)) : Owners t := by
   unfold Check.declareTypeName at run
   split at run
@@ -65,7 +74,7 @@ private theorem keepName {x : Ident} {d : Check.TypeName} {s t : St}
   · exact h.named k i hit
 
 private theorem declareRow {x : Ident} {kind : Check.DefKind} {f : Nat → M β}
-    (rest : ∀ i, Keeps (f i)) :
+    (blank : Unfilled kind = true) (rest : ∀ i, Keeps (f i)) :
     Keeps (do
       let id ← Check.pushType ⟨← Check.q x.text,kind⟩
       Check.declareTypeName x (.def_ id)
@@ -79,13 +88,12 @@ private theorem declareRow {x : Ident} {kind : Check.DefKind} {f : Nat → M β}
   apply rest _ (keepName _ _ put) done
   · refine ⟨h.empty,?_⟩
     intro k j hit
-    have old := h.named k j hit
-    obtain ⟨r,pos,_⟩ := Option.map_eq_some_iff.mp old
+    obtain ⟨prev,pos,empty⟩ := h.named k j hit
+    refine ⟨prev,?_,empty⟩
     rw [Array.getElem?_push_lt (Array.getElem?_eq_some_iff.mp pos).choose]
     rwa [← Array.getElem?_eq_getElem (Array.getElem?_eq_some_iff.mp pos).choose]
   · rintro i eq; cases eq
-    rw [Array.getElem?_push_size]
-    rfl
+    exact ⟨kind,Array.getElem?_push_size,blank⟩
 
 private theorem declareAlias {x target u} : Keeps (Check.declareTypeName x (.alias target u)) := by
   rintro s t ⟨⟩ h run
@@ -107,6 +115,7 @@ private theorem keepIf {p : Prop} [Decidable p] {lhs rhs : M α}
 open Lean Meta Elab Tactic in
 private partial def ownerStep (g : MVarId) : TacticM Unit := g.withContext do
   let t ← instantiateMVars (← g.getType)
+  if t.isAppOf ``Eq then return ← g.refl
   if t.isForall then return ← ownerStep (← g.intro1).2
   let mut e := t.appArg!.headBeta
   while e.isLet do e := (e.letBody!.instantiate1 e.letValue!).headBeta

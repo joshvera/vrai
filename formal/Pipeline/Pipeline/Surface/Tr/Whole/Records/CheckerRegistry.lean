@@ -46,6 +46,7 @@ end Published
 structure Ready (s : St) (keys : List Key) : Prop where
   names : ∀ k id, s.names.get? k = some (.def_ id) →
     (s.types[id]?).map Check.TypeDef.name = some k
+  pending : ∀ k id, s.names.get? k = some (.def_ id) → .typeName k ∈ keys → Reserved s.types id k
   published : ∀ k id i, (id,i) ∈ s.ctors.getD k [] →
     ∃ name cs, s.types[id]? = some ⟨name,.variant cs⟩ ∧ i < cs.length ∧ .typeName name ∉ keys
 
@@ -57,7 +58,7 @@ theorem Ready.single (h : Ready s keys) (k : String) (id i : Nat)
   exact h.published k id i (Published.refl.singleton hit)
 
 theorem Ready.less (h : Ready s keys) (sub : more ⊆ keys) : Ready s more := by
-  refine ⟨h.names,?_⟩
+  refine ⟨h.names,fun k id hit mem => h.pending k id hit (sub mem),?_⟩
   intro k id i hit
   obtain ⟨x,cs,slot,lt,out⟩ := h.published _ _ _ hit
   exact ⟨x,cs,slot,lt,fun p => out (sub p)⟩
@@ -67,11 +68,15 @@ theorem Tables.slot (later : Tables s t) (slot : s.types[id]? = some row) :
   (later.rows id (Array.getElem?_eq_some_iff.mp slot).choose).trans slot
 
 theorem Ready.later (h : Ready s keys) (later : Tables s t) : Ready t keys := by
-  refine ⟨?_,?_⟩
+  refine ⟨?_,?_,?_⟩
   · intro k id name
     rw [later.names] at name
     obtain ⟨r,slot,eq⟩ := Option.map_eq_some_iff.mp (h.names _ _ name)
     exact Option.map_eq_some_iff.mpr ⟨r,later.slot slot,eq⟩
+  · intro k id hit mem
+    rw [later.names] at hit
+    obtain ⟨kind,slot,empty⟩ := h.pending _ _ hit mem
+    exact ⟨kind,later.slot slot,empty⟩
   · intro k id i hit
     rw [later.globals] at hit
     obtain ⟨x,cs,slot,lt,out⟩ := h.published _ _ _ hit
@@ -125,6 +130,14 @@ private theorem Building.finish {kind : Check.DefKind} {n : Nat}
     split
     · simpa [Option.map_map,Function.comp_def] using own
     · exact own
+  · intro x j hit mem
+    obtain ⟨kind,old,empty⟩ := prev.pending x j hit (.tail _ mem)
+    have ne : id ≠ j := by
+      rintro rfl
+      rw [here] at old
+      cases old
+      exact fresh (by rwa [← eq])
+    exact ⟨kind,by simp only [Array.getElem?_modify,ite_eq_right ne]; exact old,empty⟩
   · intro key j i hit
     simp only [Array.getElem?_modify]
     rcases h.published key j i hit with old | ⟨rfl,lt⟩
@@ -140,7 +153,7 @@ private theorem Building.finish {kind : Check.DefKind} {n : Nat}
       rw [ite_eq_left rfl,here]
       exact ⟨r.name,cs,rfl,room,by rwa [eq]⟩
 
-private def extend (owner : Ident) (id : Nat) (pair : CtorDecl × Nat) (cs : List Ctor) :
+def extendVariant (owner : Ident) (id : Nat) (pair : CtorDecl × Nat) (cs : List Ctor) :
     M (ForInStep (List Ctor)) := do
   let (d,i) := pair
   if cs.any (·.name == d.name.text) then
@@ -155,14 +168,14 @@ private def extend (owner : Ident) (id : Nat) (pair : CtorDecl × Nat) (cs : Lis
   return .yield (cs ++ [⟨d.name.text,fs⟩])
 
 private theorem build {x out} {ds : List CtorDecl} (h : Building s t id cs.length)
-    (run : (forIn (ds.zip (List.range' cs.length ds.length)) cs (extend x id)).run t =
+    (run : (forIn (ds.zip (List.range' cs.length ds.length)) cs (extendVariant x id)).run t =
       .ok (out,z)) : Building s z id out.length := by
   induction ds generalizing t cs with
   | nil => cases run; exact h
   | cons d ds ih =>
     rw [List.length_cons,List.range'_succ,List.zip_cons_cons,List.forIn_cons] at run
     obtain ⟨_,_,first,last⟩ := bindRun run
-    unfold extend at first
+    unfold extendVariant at first
     dsimp only at first
     split at first
     · contradiction
@@ -180,32 +193,96 @@ private theorem build {x out} {ds : List CtorDecl} (h : Building s t id cs.lengt
       · rw [List.length_append]; exact h.push later _
       · rw [List.length_append]; exact last
 
+/-- The names used by the type-definition pass are a subset of the
+declarations whose distinctness selection checks. -/
+def OrderedTypes (units : Array Check.SrcUnit) : Prop :=
+  ((List.range units.size).flatMap (ownerKeys units)).Nodup
+
+def markPlain (id : Nat) (fields : List FieldDecl) : M PUnit :=
+  forIn fields PUnit.unit fun field _ => do
+    if let .mk (.anyTrait ⟨[i], _⟩ []) _ := field.ty then
+      modify fun st => { st with plainFields := st.plainFields.insert (id, field.name.text) (.iface i.text) }
+    return .yield PUnit.unit
+
+/-- Retain the operations surrounding each fill. The index traversal
+also runs for unselected inputs, so the slot guarantee is conditional
+on the very same declaration check used by the registry. -/
+inductive Fills : St → St → Prop where
+  | refl {s : St} : Fills s s
+  | trans {s t z : St} : Fills s t → Fills t z → Fills s z
+  | unit (s : St) (i : Nat) : Fills s {s with cur := i}
+  | fields {s t z : St} {id : Nat} {k : String} {xs : List FieldDecl} {fs : List Check.Field}
+      (read : (Check.fields xs).run s = .ok (fs,t))
+      (blank : OrderedTypes t.units → Reserved t.types id k)
+      (write : (Check.setKind id (.struct fs)).run t = .ok ((),z)) : Fills s z
+  | ctors {s t z : St} {id : Nat} {k : String} {ds : List CtorDecl} {x : Ident} {cs : List Ctor}
+      (owner : s.names.get? k = some (.def_ id))
+      (read : (forIn (ds.zip (List.range ds.length)) [] (extendVariant x id)).run s = .ok (cs,t))
+      (blank : OrderedTypes t.units → Reserved t.types id k)
+      (write : (Check.setKind id (.variant cs)).run t = .ok ((),z)) : Fills s z
+  | mark {s t : St} {id : Nat} {xs : List FieldDecl}
+      (write : (markPlain id xs).run s = .ok (PUnit.unit,t)) : Fills s t
+  | alias {s t : St} {x : Ident} {ty : Check.Ty}
+      (read : (Check.namedType x).run s = .ok (ty,t)) : Fills s t
+
+private def FillStage (s : St) (keys : List Key) :=
+  OrderedTypes s.units → Ready s keys ∧ keys.Nodup
+
+private theorem FillStage.drop (pre : FillStage s (.typeName k :: keys)) : FillStage s keys := by
+  intro ok
+  exact ⟨(pre ok).1.less (List.subset_cons_of_subset _ (List.Subset.refl _)),
+    (List.nodup_cons.mp (pre ok).2).2⟩
+
+private theorem FillStage.after (pre : FillStage s keys) (post : Tables s t) : FillStage t keys := by
+  intro ok
+  rw [post.units] at ok
+  exact ⟨(pre ok).1.later post,(pre ok).2⟩
+
+private theorem Building.blank {n} (h : Building s t id n)
+    (pre : FillStage s (.typeName k :: keys)) (hit : s.names.get? k = some (.def_ id)) :
+    OrderedTypes t.units → Reserved t.types id k := by
+  intro ok
+  obtain ⟨kind,slot,empty⟩ := (pre (h.tables.units ▸ ok : OrderedTypes s.units)).1.pending _ _ hit (.head _)
+  exact ⟨kind,h.tables.slot slot,empty⟩
+
+private theorem Building.post {kind n} (h : Building s t id n)
+    (pre : FillStage s (.typeName k :: keys)) (hit : s.names.get? k = some (.def_ id))
+    (rows : ∀ i, i < n → ∃ cs, kind = Check.DefKind.variant cs ∧ i < cs.length)
+    (write : (Check.setKind id kind).run t = .ok ((),z)) : FillStage z keys := by
+  intro ok
+  have same : z.units = s.units := by cases write; exact h.tables.units
+  rw [same] at ok
+  obtain ⟨fresh,rest⟩ := List.nodup_cons.mp (pre ok).2
+  exact ⟨h.finish (pre ok).1 hit fresh rows write,rest⟩
+
 private theorem along {α : Type} {xs : List α}
     {f : α → PUnit → M (ForInStep PUnit)} (ks : α → List Key)
     (run : (forIn xs PUnit.unit f).run s = .ok (PUnit.unit,t))
-    (pre : Ready s (xs.flatMap ks ++ keys)) (nd : (xs.flatMap ks ++ keys).Nodup)
+    (pre : FillStage s (xs.flatMap ks ++ keys))
     (one : ∀ x b z r tail, b.units = s.units → b.cur = s.cur →
-      Ready b (ks x ++ tail) → (ks x ++ tail).Nodup →
-      (f x PUnit.unit).run b = .ok (r,z) → r = .yield PUnit.unit ∧ Ready z tail ∧
+      FillStage b (ks x ++ tail) →
+      (f x PUnit.unit).run b = .ok (r,z) → r = .yield PUnit.unit ∧ FillStage z tail ∧ Fills b z ∧
       z.units = b.units ∧ z.cur = b.cur) :
-    Ready t keys ∧ t.units = s.units ∧ t.cur = s.cur := by
+    FillStage t keys ∧ Fills s t ∧ t.units = s.units ∧ t.cur = s.cur := by
   induction xs generalizing s with
-  | nil => rw [List.forIn_nil] at run; cases run; exact ⟨pre,rfl,rfl⟩
+  | nil => rw [List.forIn_nil] at run; cases run; exact ⟨pre,.refl,rfl,rfl⟩
   | cons x xs ih =>
     rw [List.forIn_cons] at run
     obtain ⟨r,b,first,last⟩ := bindRun run
-    rw [List.flatMap_cons,List.append_assoc] at pre nd
-    obtain ⟨rfl,post,units,cur⟩ := one x s b r _ rfl rfl pre nd first
-    obtain ⟨out,us,c⟩ := ih last post (List.nodup_append.mp nd).2.1
+    rw [List.flatMap_cons,List.append_assoc] at pre
+    obtain ⟨rfl,post,step,units,cur⟩ := one x s b r _ rfl rfl pre first
+    obtain ⟨out,rest,us,c⟩ := ih last post
       (fun x a z r tail hu hc => one x a z r tail (hu.trans units) (hc.trans cur))
-    exact ⟨out,us.trans units,c.trans cur⟩
+    exact ⟨out,step.trans rest,us.trans units,c.trans cur⟩
 
 set_option maxHeartbeats 1500000 in
-theorem defineRegistry (run : Check.defineTypes.run s = .ok ((),t))
-    (h : Owners s) (nd : ((List.range s.units.size).flatMap (ownerKeys s.units)).Nodup) :
-    Ready t [] := by
+theorem definitionFills (run : Check.defineTypes.run s = .ok ((),t))
+    (h : Owners s) : (OrderedTypes s.units → Ready t []) ∧ Fills s t := by
   have init : Ready s ((List.range s.units.size).flatMap (ownerKeys s.units) ++ []) := by
-    refine ⟨h.named,?_⟩
+    refine ⟨?_,fun k i hit _ => h.named k i hit,?_⟩
+    · intro k i hit
+      obtain ⟨_,row,_⟩ := h.named _ _ hit
+      rw [row]; rfl
     intro _ _ _ hit
     rw [h.empty] at hit
     simp at hit
@@ -213,41 +290,45 @@ theorem defineRegistry (run : Check.defineTypes.run s = .ok ((),t))
   rw [StateT.run_bind,StateT.run_get,pure_bind] at run
   obtain ⟨⟨⟩,z,units,last⟩ := bindRun run
   cases last
-  refine (along (ownerKeys s.units) units init (by rwa [List.append_nil]) ?_).1
-  intro i b z r rest hu _ pre unique first
+  suffices FillStage t [] ∧ Fills s t ∧ t.units = s.units ∧ t.cur = s.cur from
+    ⟨fun ok => (this.1 (by rwa [this.2.2.1])).1,this.2.1⟩
+  refine along (ownerKeys s.units) units (fun ok => ⟨init,by rwa [List.append_nil]⟩) ?_
+  intro i b z r rest hu _ pre first
   clear units run
   obtain ⟨⟨⟩,_,body,last⟩ := bindRun first
   cases last
   obtain ⟨endState,inside,rfl⟩ := inUnitEffect body
   let start := {b with cur := i}
   let un := b.units[i]!
-  have init : Ready start (un.file.items.flatMap (itemKeys un.pre) ++ rest) := by
+  have init : FillStage start (un.file.items.flatMap (itemKeys un.pre) ++ rest) := by
+    intro ok
     rw [← hu] at pre
-    have p : Ready start (ownerKeys b.units i ++ rest) := ⟨pre.names,pre.published⟩
-    exact p
+    obtain ⟨state,nd⟩ := pre ok
+    exact ⟨⟨state.names,state.pending,state.published⟩,nd⟩
   obtain ⟨_,_,read,inside⟩ := bindRun inside
   cases read
   obtain ⟨⟨⟩,_,items,done⟩ := bindRun inside
   cases done
-  have dist : (un.file.items.flatMap (itemKeys un.pre) ++ rest).Nodup := by
-    rw [← hu] at unique; exact unique
-  suffices Ready endState rest ∧ endState.units = b.units ∧ endState.cur = i from
-    ⟨rfl,⟨this.1.names,this.1.published⟩,this.2.1,rfl⟩
-  refine along (itemKeys un.pre) items init dist ?_
-  intro item u v r tail units cur hu nd run
+  suffices FillStage endState rest ∧ Fills start endState ∧ endState.units = b.units ∧ endState.cur = i by
+    obtain ⟨post,walk,us,_⟩ := this
+    refine ⟨rfl,?_,(Fills.unit b i).trans (walk.trans (.unit _ _)),us,rfl⟩
+    intro ok
+    obtain ⟨state,nd⟩ := post ok
+    exact ⟨⟨state.names,state.pending,state.published⟩,nd⟩
+  refine along (itemKeys un.pre) items init ?_
+  intro item u v r tail units cur hu run
   have key : un.pre = u.units[u.cur]!.pre := by rw [units,cur]
   have eff : Progress false u v := by
     refine (show ∀ x, From false x _ from ?_) u (.refl _) run
     checker_effect
-  suffices r = .yield PUnit.unit ∧ Ready v tail from
-    ⟨this.1,this.2,congrArg BodyLimits.Cache.Source.units eff.input,eff.cur⟩
+  suffices r = .yield PUnit.unit ∧ FillStage v tail ∧ Fills u v from
+    ⟨this.1,this.2.1,this.2.2,congrArg BodyLimits.Cache.Source.units eff.input,eff.cur⟩
   clear eff items first body
-  cases item <;> try (cases run; exact ⟨rfl,hu⟩)
+  cases item <;> try (cases run; exact ⟨rfl,hu,.refl⟩)
   all_goals
-    rw [key] at hu nd
-    simp only [itemKeys,List.singleton_append] at hu nd
-    have fresh := (List.nodup_cons.mp nd).1
-    have less := hu.less (List.subset_cons_of_subset _ (List.Subset.refl _))
+    rw [key] at hu
+    simp only [itemKeys,List.singleton_append] at hu
+    have less := hu.drop
     dsimp only at run
   case struct x =>
     obtain ⟨_,_,get,after⟩ := bindRun run
@@ -258,17 +339,19 @@ theorem defineRegistry (run : Check.defineTypes.run s = .ok ((),t))
     · rename_i id hit
       obtain ⟨fs,m,fields,after⟩ := bindRun after
       obtain ⟨⟨⟩,p,write,after⟩ := bindRun after
-      have posted := (Building.start (id := id) ((Safe.fields _).tables fields)).finish
-        hu hit fresh (by intro i lt; omega) write
+      have built := Building.start (id := id) ((Safe.fields _).tables fields)
+      have posted := built.post hu hit (by intro i lt; omega) write
+      have step := Fills.fields fields (built.blank hu hit) write
       split at after
       · obtain ⟨⟨⟩,_,mark,done⟩ := bindRun after
         cases done
-        exact ⟨rfl,posted.later (by refine (show Safe _ from ?_).tables mark; checker_effect)⟩
-      · cases after; exact ⟨rfl,posted⟩
-    · cases after; exact ⟨rfl,less⟩
+        exact ⟨rfl,posted.after (by refine (show Safe _ from ?_).tables mark; checker_effect),
+          step.trans (.mark (id := id) (xs := x.fields) mark)⟩
+      · cases after; exact ⟨rfl,posted,step⟩
+    · cases after; exact ⟨rfl,less,.refl⟩
   case type x =>
     split at run
-    · cases run; exact ⟨rfl,less⟩
+    · cases run; exact ⟨rfl,less,.refl⟩
     split at run
     · rename_i ds _
       obtain ⟨_,_,get,after⟩ := bindRun run
@@ -283,12 +366,29 @@ theorem defineRegistry (run : Check.defineTypes.run s = .ok ((),t))
         have built := build (x := x.name) (ds := ds) (cs := []) (out := cs) (z := m)
           (Building.start (s := u) (id := id) (.refl _)) (by
             rw [List.length_nil,← List.range_eq_range']; exact loop)
-        exact ⟨rfl,built.finish hu hit fresh (fun _ lt => ⟨_,rfl,lt⟩) write⟩
-      · cases after; exact ⟨rfl,less⟩
+        exact ⟨rfl,built.post hu hit (fun _ lt => ⟨_,rfl,lt⟩) write,
+          .ctors (x := x.name) (ds := ds) hit loop (built.blank hu hit) write⟩
+      · cases after; exact ⟨rfl,less,.refl⟩
     · obtain ⟨_,_,read,done⟩ := bindRun run
       cases done
-      exact ⟨rfl,less.later ((Safe.namedType _).tables read)⟩
-    · cases run; exact ⟨rfl,less⟩
+      exact ⟨rfl,less.after ((Safe.namedType _).tables read),.alias read⟩
+    · cases run; exact ⟨rfl,less,.refl⟩
+
+theorem defineRegistry (run : Check.defineTypes.run s = .ok ((),t))
+    (h : Owners s) (nd : OrderedTypes s.units) : Ready t [] :=
+  (definitionFills run h).1 nd
+
+theorem beforeDefinition {a b c : St}
+    (owners : Owners s) (types : Check.declareTypes.run s = .ok ((),a))
+    (consts : (Check.declareConsts false).run a = .ok ((),b))
+    (givens : Check.checkGivens.run b = .ok ((),c)) : Owners c := by
+  have init := declaredOwners owners types
+  have pre := (installConstants consts).2.2.2.2.trans (Safe.checkGivens.tables givens)
+  refine ⟨pre.globals.trans init.empty,?_⟩
+  intro k id hit
+  rw [pre.names] at hit
+  obtain ⟨kind,slot,blank⟩ := init.named _ _ hit
+  exact ⟨kind,pre.slot slot,blank⟩
 
 theorem registry {g model st} (w : History g model st)
     {rs} (selected : BodyLimits.roots st = .ok rs) : Ready st [] := by
@@ -305,14 +405,7 @@ theorem registry {g model st} (w : History g model st)
   have owners : Owners w.source := by
     rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
     exact ⟨rfl,by intro k i hit; simp [BodyEntry.recordingStart] at hit⟩
-  have init := declaredOwners owners types
-  have pre := (installConstants consts).2.2.2.2.trans (Safe.checkGivens.tables givens)
-  have names : Owners c := by
-    refine ⟨pre.globals.trans init.empty,?_⟩
-    intro k id hit
-    rw [pre.names] at hit
-    obtain ⟨r,slot,eq⟩ := Option.map_eq_some_iff.mp (init.named _ _ hit)
-    exact Option.map_eq_some_iff.mpr ⟨r,pre.slot slot,eq⟩
+  have names := beforeDefinition owners types consts givens
   have after := (declare calls).tables.trans ((Safe.declareDerived.tables derived).trans
     ((Safe.declareSpecs.tables specs).trans ((Safe.defineConsts.tables finish).trans
     (intervals ph).total.toTables)))

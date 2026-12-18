@@ -1416,17 +1416,14 @@ theorem endpointAnnotationMembers {g m c f act before after pat x loc tail bodyS
   exact upper.noMember hc selected .method
 
 open _root_.Surface in
-/-- A specialized function in a computed bound cannot lose its signature
-to a later header, even when the bound predates ordinary registration. -/
-theorem endpointSpecializedFunction {c key d b z v p ts mem sp args s g m rs name n loc}
+/-- A specialized call retains its constructor row or its function
+signature without an extra target-resolution hypothesis. -/
+theorem endpointSpecializedCall {c key d b z v p ts mem sp args s g m rs n loc}
     (run : EndpointRun c key (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s) d b z v)
     (hc : Check.checkModel g m true = .ok c.st) (selected : BodyLimits.roots c.st = .ok rs)
-    (read : BodyLimits.resolved c p.span = some (.fn name)) :
-    ¬ (Requirements.forValue c n s (.call (.mk (.genericPath p ts (some mem)) sp) args)).issue
+    : ¬ (Requirements.forValue c n s (.call (.mk (.genericPath p ts (some mem)) sp) args)).issue
       loc .missingRecord := by
-  intro bad
-  obtain ⟨_,_,tag,_⟩ := (run.selectedValue selected).specializedGap hc selected bad
-  cases Option.some.inj (tag.symm.trans read)
+  exact (run.selectedValue selected).specializedGap hc selected
 
 open _root_.Surface in
 /-- The nested guard receives both histories directly from selection.
@@ -1750,15 +1747,21 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``ValueRun.resolvedWrite, ``Specialized.localWrite, ``NamedDispatch.classifyAt,
     ``NamedDispatch.MethodName.classify, ``NamedDispatch.methodVacant, ``NamedDispatch.fieldVacant,
     ``NamedDispatch.fieldName, ``EndpointRegion.nameRead, ``EndpointRegion.localRow, ``EndpointRegion.callGap,
+    ``EndpointRun.localConstructor, ``BodyHistory.Index.Entries.rows,
+    ``BodyHistory.Index.VariantRows.refl, ``BodyHistory.Index.VariantRows.trans,
+    ``BodyHistory.Index.VariantRows.push, ``BodyHistory.Index.VariantRows.fill,
+    ``BodyHistory.Index.VariantRows.later,
     ``EndpointValue.specializedGap, ``EndpointRegion.namedGap, ``EndpointRegion.methodGap,
-    ``EndpointRegion.fieldGap, ``endpointSpecializedFunction, ``NamedDispatch.Implicit.inferredWith,
+    ``EndpointRegion.fieldGap, ``endpointSpecializedCall, ``NamedDispatch.Implicit.inferredWith,
     ``ValueRun.methodName, ``NamedDispatch.boundVisit, ``NamedDispatch.Vacant.lower,
     ``NamedDispatch.Vacant.upper, ``NamedDispatch.VacantType.annotation, ``NamedDispatch.annotationVisit,
     ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds, ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,
     ``BodyHistory.Pass.Published.refl, ``BodyHistory.Pass.Published.trans,
     ``BodyHistory.Pass.Published.insert, ``BodyHistory.Pass.Published.singleton,
-    ``BodyHistory.Pass.Ready.single, ``publishedConstructor, ``endpointEarlierConstructor]
+    ``BodyHistory.Pass.Ready.single, ``BodyHistory.Pass.definitionFills,
+    ``BodyHistory.Pass.beforeDefinition, ``BodyHistory.Index.definitionIndices,
+    ``publishedConstructor, ``endpointEarlierConstructor]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
