@@ -482,6 +482,22 @@ def QuantChildren (rs : BodyLimits.RequestRoots st) (l d : Nat) (start : St)
 
 variable {a : BodyLimits.ScanCx}
 
+/-- Read the committed type in the scanner's context, before choosing
+the domain translation. Prefix locals and temporaries do not affect it. -/
+theorem BinderScan.recorded
+    (site : BinderScan a (domainWalk l) (n+2) (.mk p dom pos))
+    (same : a.toCx = cx) (state : c.st = cx.st) (home : c.unit = cx.unit) (key : c.key = cx.key)
+    (initial : BodyStmt.Frame s Γ c) (checked : (checkDomain d dom).run s = .ok (t,b))
+    (note : (Check.notePat p.sp t).run b = .ok ((),m)) (hist : PatternHistory m c p.sp) :
+    cx.patTyRec cx.unit p.sp = some t := by
+  have frame := afterNote (checkDomainFrame initial checked) note
+  have read := (site.checked (state.trans (congrArg Cx.st same.symm))
+    (home.trans (congrArg Cx.unit same.symm)) (key.trans (congrArg Cx.key same.symm))
+    note frame.recording frame.unit frame.owner hist).1
+  unfold Cx.patTyRec at read
+  rw [state,home,key] at read
+  exact read
+
 /-- Use the two saved records independently. Only the upper flag
 determines whether translation adjusts the end of the range. -/
 theorem scannedRange {lo hi : String}

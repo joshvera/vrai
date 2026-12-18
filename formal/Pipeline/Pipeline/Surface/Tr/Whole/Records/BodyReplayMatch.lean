@@ -61,11 +61,11 @@ theorem ReplayRegion.scrutinee (reg : ReplayRegion c b h a m (.mk (.match_ x xs)
 
 /-- The scanner visits the scrutinee before consulting its type.
 A clash must surface there, before the match can report a missing type. -/
-private theorem conflictAtMatch {g model}
+theorem scrutineeSite {g model}
     (hc : Check.checkModel g model true = .ok c.st)
     (gap : Frontier err i (.job c n (.value (.mk (.match_ x xs) s))))
-    (bad : Child.run i (.job c n (.value (.mk (.match_ x xs) s))) = .error err)
-    (clash : SiteLimit c x.sp 64 .siteConflict) : False := by
+    (bad : Child.run i (.job c n (.value (.mk (.match_ x xs) s))) = .error err) :
+    BodyLimits.site c x.sp = .ok () := by
   cases i with
   | zero => cases gap
   | succ i =>
@@ -74,8 +74,8 @@ private theorem conflictAtMatch {g model}
     · rw [gap.missingRecord] at tag; contradiction
     rw [ValueBranch.matching.run (s := s) good.clean good.room,branchRun,ArmPlan.matchRun] at bad
     rcases failedBind bad with fail | ⟨_,pass,_⟩
-    · exact conflictBeforeMissing hc gap.missingRecord clash (.inl fail)
-    exact conflictBeforeMissing hc gap.missingRecord clash (.inr pass)
+    · exact cleanBeforeMissing hc gap.missingRecord (.inl fail)
+    exact cleanBeforeMissing hc gap.missingRecord (.inr pass)
 
 theorem Replayed.scrutinee (twice : Replayed c (.mk (.match_ x xs) s)) :
     Replayed c x ∧ ∀ {g model i n err}, Check.checkModel g model true = .ok c.st →
@@ -99,7 +99,7 @@ theorem Replayed.scrutinee (twice : Replayed c (.mk (.match_ x xs) s)) :
   cases same
   rcases child.root l r with ⟨saved,_⟩ | clash
   · exact absent (MatchSlot.read r saved)
-  exact conflictAtMatch hc gap bad (.instanceClash clash)
+  exact (SiteLimit.instanceClash clash).rejects (scrutineeSite hc gap bad)
 
 /-- Both the replay proof and the name proof follow the same source
 arm, including the expected-type step on its body. -/

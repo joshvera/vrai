@@ -159,10 +159,10 @@ theorem Framed.block (seen : Framed c (.mk (.block q) s)) : BlockInputs (Framed 
   simp only [Expr.k] at body
   exact (PartSlice.block (s := s) valid).inputs body good lift
 
-theorem BlockInputs.descend {i n j : Nat} {leaf : Child} {err : BodyLimits.Problem}
-    (inputs : BlockInputs (Framed c) q)
+theorem BlockInputs.follow {P : Expr → Prop} {i n j : Nat} {leaf : Child} {err : BodyLimits.Problem}
+    (checked : ∀ {x}, P x → CheckedValue c x) (inputs : BlockInputs P q)
     (path : ChildPath i (.job c n (.block false q)) j leaf) (gap : Frontier err j leaf) :
-    ∃ k f y, k < i ∧ Framed c y ∧ ChildPath k (.job c f (.value y)) j leaf := by
+    ∃ k f y, k < i ∧ P y ∧ ChildPath k (.job c f (.value y)) j leaf := by
   obtain ⟨ss,t,pos⟩ := q
   obtain ⟨tail,lets⟩ := inputs
   cases path with
@@ -175,7 +175,7 @@ theorem BlockInputs.descend {i n j : Nat} {leaf : Child} {err : BodyLimits.Probl
       | let_ _ _ how =>
         cases how
         obtain ⟨_,absent,_⟩ := Requirements.unpackMissing known why
-        obtain ⟨_,hit⟩ := input.checked.recorded
+        obtain ⟨_,hit⟩ := (checked input).recorded
         exact nomatch absent.symm.trans hit
   | down edge rest =>
     cases edge with
@@ -188,5 +188,11 @@ theorem BlockInputs.descend {i n j : Nat} {leaf : Child} {err : BodyLimits.Probl
         cases how
         obtain ⟨_,more⟩ := assignmentPath need rest gap
         exact ⟨_,_,_,Nat.lt_succ_self _,input,more⟩
+
+theorem BlockInputs.descend {i n j : Nat} {leaf : Child} {err : BodyLimits.Problem}
+    (inputs : BlockInputs (Framed c) q)
+    (path : ChildPath i (.job c n (.block false q)) j leaf) (gap : Frontier err j leaf) :
+    ∃ k f y, k < i ∧ Framed c y ∧ ChildPath k (.job c f (.value y)) j leaf :=
+  follow Framed.checked inputs path gap
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.NamedDispatch

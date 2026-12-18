@@ -1,5 +1,9 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantParent
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantProbe
+import Pipeline.Surface.Tr.Whole.Records.BodyEndpointBinary
+import Pipeline.Surface.Tr.Whole.Records.BodyExprCoverage
+import Pipeline.Surface.Tr.Whole.Records.BodyExprNested
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtProjection
 
 /-! F0019, #440. Arithmetic operands of a computed range bound.
 Keep the scanner's saved annotation scope through every descent. -/
@@ -36,6 +40,15 @@ private theorem operandValue (ordinary : bvAt a x.sp = none)
         have room := (Failure.valueSite scan).2
         omega
 
+private theorem arithmeticExpected {i : Nat} (kind : BodyExpr.Arithmetic op)
+    (scan : domainWalk (i+1) a n (.mk (.binary op x y) sp) = .ok ()) :
+    let fuel := n - Failure.charge a sp
+    Failure.expected i a (fuel-2) x = .ok () ∧ Failure.expected i a (fuel-2) y = .ok () := by
+  unfold domainWalk Failure.visit at scan
+  obtain ⟨_,_,rest⟩ := splitRun scan
+  obtain ⟨_,_,body⟩ := splitRun rest
+  cases kind <;> obtain ⟨_,one,two⟩ := splitRun body <;> exact ⟨one,two⟩
+
 /-- Both operands use the same residual budget in the same saved
 scope. The expression pays separately for a recorded conversion. -/
 theorem arithmeticVisits (kind : BodyExpr.Arithmetic op)
@@ -47,13 +60,8 @@ theorem arithmeticVisits (kind : BodyExpr.Arithmetic op)
   cases d with
   | zero => contradiction
   | succ i =>
-    unfold domainWalk Failure.visit at scan
-    obtain ⟨_,_,rest⟩ := splitRun scan
-    obtain ⟨_,_,body⟩ := splitRun rest
     let fuel := n - Failure.charge a sp
-    have both : Failure.expected i a (fuel-2) x = .ok () ∧
-        Failure.expected i a (fuel-2) y = .ok () := by
-      cases kind <;> obtain ⟨_,one,two⟩ := splitRun body <;> exact ⟨one,two⟩
+    have both := arithmeticExpected kind scan
     obtain ⟨room,lhs⟩ := operandValue left both.1
     have rhs := (operandValue right both.2).2
     exact ⟨Nat.succ_pos _,by change 3 < fuel; omega,lhs,rhs⟩
@@ -722,5 +730,201 @@ theorem EndpointWrite.subtractionChain
     have tree := differenceTree run
     exact differenceTerms state (b := { visit.before with body := Check.freshBody (.const false) })
       visit.record tree int (children i raw m depth trace tree) scan
+
+section
+open BodyHistory BodyLayout
+variable {g : Graph} {model : String}
+
+/-- Keep the intrinsic integer check and the interval that connects it
+to the saved endpoint scope. A recursive operand can have a different
+expectation from its parent. -/
+def EndpointInteger (a : ScanCx) (x : SExpr) : Prop :=
+  ∃ i b w v z, (Check.exprBodyAt i x w).run b = .ok (v,z) ∧
+    scalar v.ty = some .int ∧
+    ∃ last, ValueRun i b x w last ∧ EndpointRegion a b last
+
+theorem EndpointInteger.ofRun (region : EndpointRegion a b z)
+    (run : (Check.exprAt i x w).run b = .ok (v,z))
+    (int : scalar v.ty = some .int) : EndpointInteger a x := by
+  obtain ⟨j,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+  have full : ValueRun j b x w z := ⟨_,.inl run⟩
+  exact ⟨_,_,_,_,_,trace.body,trace.scalarEq.symm.trans int,_,full,region⟩
+
+theorem EndpointInteger.ordinary (seen : EndpointInteger a x)
+    (hc : Check.checkModel g model true = .ok a.st)
+    (clean : site a x.sp = .ok ()) : bvAt a x.sp = none := by
+  obtain ⟨_,_,_,raw,_,body,int,_,visit,region⟩ := seen
+  have layout : Front.lay a.st Front.layDepth raw.ty = some .int :=
+    (BodyExpr.scalarLayout int a.st).trans rfl
+  rcases region.agreement visit hc clean body with read | ⟨_,read⟩
+  · unfold typed at read
+    simp only [bvAt,read,Bind.bind,Option.bind,layout]
+  · unfold typed at read
+    rw [bvAt,read]
+    rfl
+
+/-- The scan excludes conflicting recordings. Integer narrowing changes
+neither the layout nor the branch of the literal translator. -/
+theorem EndpointInteger.literal (seen : EndpointInteger (boundScope base key u) x)
+    (hc : Check.checkModel g model true = .ok c.st) (state : c.st = base.st)
+    (shape : Check.untypedLiteral x = true)
+    (plain : (endpointCx c key u).wantAtRec u x.sp = none)
+    (paid : domainWalk d (boundScope base key u) n x = .ok ()) :
+    PlainEndpoint (endpointCx c key u) x := by
+  cases d with
+  | zero => contradiction
+  | succ =>
+    exact ⟨shape,plain,(endpointWidth state _).symm.trans
+      (seen.ordinary (hc.trans (congrArg Except.ok state)) (Failure.valueSite paid).1)⟩
+
+/-- Use the stored key to recover the checked expression. A folded
+exclusive endpoint is an integer literal and has no such inverse. -/
+theorem computedInput (hc : Check.checkModel g model true = .ok c.st)
+    (state : c.st = base.st) (hit : c.st.boundExprs.get? key = some (x,u,adjust))
+    (other : ∀ i s, x ≠ .mk (.int i) s)
+    (child : EndpointInteger (boundScope base key u) x →
+      domainWalk d (boundScope base key u) (n-4) x = .ok () →
+      ∃ t, tr (n-4) Φ Γ (endpointCx c key u) x = .ok ⟨.int,t⟩) :
+    EndpointInput d n Φ Γ base c key := by
+  intro e j flag found paid _
+  cases Option.some.inj (found.symm.trans hit)
+  have stored : base.st.boundExprs.get? key = some (x,u,adjust) := by rw [← state]; exact hit
+  obtain ⟨_,_,_,_,run⟩ := endpointRun (c := ⟨base,Thunk.mk fun _ => none⟩)
+    (hc.trans (congrArg Except.ok state)) stored other
+  obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr run.checked
+  obtain ⟨v,term⟩ := child (.ofRun run.region run.checked trace.scalarExpected) paid
+  have seen : EndpointVisit d (n-4) base key := ⟨x,u,adjust,stored,paid⟩
+  have room := seen.room
+  rw [show n-3 = n-4+1 by omega]
+  exact ⟨v,BodyExpr.intAt term⟩
+
+private theorem integerSiblings {m : St} {p : V} (reg : EndpointRegion a b z)
+    (first : (Check.exprAt i x none).run b = .ok (v,m))
+    (last : (Check.exprAt i y w).run m = .ok (p,z))
+    (hint : w = none ∨ w = some v.ty ∨ w = some (Check.siblingTy v.ty))
+    (one : scalar v.ty = some .int) (two : scalar p.ty = some .int) :
+    EndpointInteger a x ∧ EndpointInteger a y := by
+  obtain ⟨_,mid,good⟩ := (Index.step i).exprAt _ _ Index.Good.none
+    (Index.Extent.refl _) reg.valid first
+  have dest : Index.Good (Index.extent m) w := by
+    rcases hint with rfl | rfl | rfl
+    · exact Index.Good.none
+    · exact Index.Good.some (Index.Good.val good)
+    · exact Index.Good.some (Index.Good.siblingTy (Index.Good.val good))
+  obtain ⟨_,firstRun⟩ := ValueRun.full first
+  obtain ⟨_,lastRun⟩ := ValueRun.full last
+  obtain ⟨pre,owner⟩ := firstRun.progressOwner
+  exact ⟨.ofRun (reg.before (Index.Extent.trail (lastRun.growth mid dest).1)) first one,
+    .ofRun (reg.after pre owner mid) last two⟩
+
+/-- Match the scalar derivation against the pair's actual exit.
+Left-first inference stops at the inner write on the right. In this
+case the scalar expected-value wrapper is an identity. -/
+theorem integerPair {p q : V} (reg : EndpointRegion a b z)
+    (run : (Check.pairAt (i+1) x y).run b = .ok ((p,q),z))
+    (int : scalar p.ty = some .int) : EndpointInteger a x ∧ EndpointInteger a y := by
+  have pair := BodyExpr.pairOrder run
+  cases BodyExpr.pairRun run int with
+  | left order lhs inner rhs lt rt =>
+    obtain ⟨_,_,first,last⟩ := pair.leftRuns order
+    rw [lhs] at first
+    cases first
+    obtain ⟨_,_,_,rfl,_⟩ := BodyExpr.traceExpr lhs
+    rw [Check.pairRhsAt.eq_def] at last
+    obtain ⟨_,_,seen,post⟩ := bindRun last
+    cases inner.symm.trans seen
+    rw [EndpointRegion.pairState post] at reg
+    exact integerSiblings reg lhs rhs (.inr (.inr rfl)) lt rt
+  | right order rhs lhs lt rt =>
+    obtain ⟨_,last⟩ := pair.rightRun order rhs
+    rw [lhs] at last
+    cases last
+    refine (integerSiblings reg rhs lhs ?_ rt lt).symm
+    cases order with
+    | context => exact .inr (.inl rfl)
+    | literal _ _ hint => rw [hint]; split <;> simp
+
+theorem EndpointInteger.operands
+    (seen : EndpointInteger a (.mk (.binary op x y) sp))
+    (kind : BodyExpr.Arithmetic op) (single : BodyExpr.sameLeft op x ≠ true) :
+    EndpointInteger a x ∧ EndpointInteger a y := by
+  obtain ⟨i,b,w,raw,m,body,int,_,visit,r⟩ := seen
+  have reg := r.body visit body
+  cases i with
+  | zero => rw [Check.exprBodyAt.eq_1] at body; contradiction
+  | succ i =>
+    obtain ⟨_,_,pair | chain⟩ := BodyExpr.arithmeticRun kind body
+    · obtain ⟨_,_,rfl,_⟩ := pair
+      have form : BodyExpr.UsesPair op x w := .inl (.inr ⟨kind,single⟩)
+      obtain ⟨_,_,_,both,finish⟩ := form.body body
+      obtain ⟨rfl,_,left,out⟩ := BodyExpr.arithmeticValues kind finish
+      exact integerPair reg both (left.trans (out.symm.trans int))
+    · exact False.elim (single chain.1)
+
+/-- Even an expected-site scan that initially looks like a width
+shortcut checks the operand's site. Read both sites before choosing
+the ordinary integer visits. -/
+theorem EndpointInteger.widths (seen : EndpointInteger a (.mk (.binary op x y) sp))
+    (hc : Check.checkModel g model true = .ok a.st)
+    (kind : BodyExpr.Arithmetic op) (single : BodyExpr.sameLeft op x ≠ true)
+    (scan : domainWalk d a n (.mk (.binary op x y) sp) = .ok ()) :
+    bvAt a x.sp = none ∧ bvAt a y.sp = none := by
+  cases d with
+  | zero => contradiction
+  | succ =>
+    obtain ⟨lhs,rhs⟩ := arithmeticExpected kind scan
+    obtain ⟨left,right⟩ := seen.operands kind single
+    exact ⟨left.ordinary hc (BodyStmt.expectedSite lhs),
+      right.ordinary hc (BodyStmt.expectedSite rhs)⟩
+
+/-- Arithmetic checked by successive pairs. A left prefix flattened
+by the checker has no visit at its own span and belongs to the
+accumulator case instead. -/
+inductive ArithmeticTree (plain : Span → Prop) : SExpr → Prop where
+  | literal {x : SExpr} (shape : Check.untypedLiteral x = true)
+      (read : plain x.sp) : ArithmeticTree plain x
+  | pair {op : BinaryOp} {x y : SExpr} {s : Span}
+      (kind : BodyExpr.Arithmetic op) (single : BodyExpr.sameLeft op x ≠ true)
+      (read : plain s) (left : ArithmeticTree plain x) (right : ArithmeticTree plain y) :
+      ArithmeticTree plain (.mk (.binary op x y) s)
+
+theorem ArithmeticTree.value
+    (tree : ArithmeticTree (fun s => (endpointCx c key u).wantAtRec u s = none) x)
+    (hc : Check.checkModel g model true = .ok c.st) (state : c.st = base.st)
+    (seen : EndpointInteger (boundScope base key u) x)
+    (scan : domainWalk d (boundScope base key u) n x = .ok ()) :
+    ∃ t, tr n Φ Γ (endpointCx c key u) x = .ok ⟨.int,t⟩ := by
+  induction tree generalizing d n with
+  | literal shape read =>
+    have lit := seen.literal hc state shape read scan
+    cases d with
+    | zero => contradiction
+    | succ =>
+      have room := (Failure.valueSite scan).2
+      obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (Nat.zero_lt_of_lt room))
+      exact lit.value
+  | pair kind single read _ _ left right =>
+    obtain ⟨lx,ry⟩ := seen.widths (hc.trans (congrArg Except.ok state)) kind single scan
+    rw [endpointWidth state _] at lx ry
+    obtain ⟨room,first,last⟩ := endpointOperands state kind read lx ry scan
+    obtain ⟨one,two⟩ := seen.operands kind single
+    obtain ⟨p,lhs⟩ := left one first
+    obtain ⟨q,rhs⟩ := right two last
+    have value := integerArithmetic kind read lx ry
+      ⟨p,BodyExpr.intAt lhs⟩ ⟨q,BodyExpr.intAt rhs⟩
+    rwa [show n-3+3 = n by omega] at value
+
+/-- No recursive translation, slot survival or width hypotheses are
+needed for a stored pair tree. Coercion reads are separate from the
+types protected by the endpoint interval. -/
+theorem arithmeticInput (hc : Check.checkModel g model true = .ok c.st)
+    (state : c.st = base.st)
+    (hit : c.st.boundExprs.get? key = some (.mk (.binary op x y) sp,u,adjust))
+    (tree : ArithmeticTree (fun s => (endpointCx c key u).wantAtRec u s = none)
+      (.mk (.binary op x y) sp)) :
+    EndpointInput d n Φ Γ base c key :=
+  computedInput hc state hit (by intro _ _ h; cases h) (tree.value hc state)
+
+end
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

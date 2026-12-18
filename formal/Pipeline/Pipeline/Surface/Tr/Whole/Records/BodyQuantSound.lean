@@ -4,6 +4,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprIndices
 import Pipeline.Surface.Tr.Whole.Records.BodyExprResolution
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutSound
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinderPath
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantListed
 
 /-! F0019, #440. Assemble the quantified action children at the
 statement family's reached tails and draws. -/
@@ -564,8 +565,68 @@ theorem UnionPrefix.namedSpace (role : String)
     change before.temp role ∉ before.name y.text :: before.live
     exact fun mem => (List.mem_cons.mp mem).elim (before.temp_ne_name before role _) ih.2
 
-/-- Supply the full union induction for named literal domains.
-The root slot is needed only for a possible nonfinal binder.
+/-- Both domain forms pay for the actual probe at this union step.
+Freshness matters only for a nonfinal expression domain whose closed
+enumeration succeeds and installs the temporary. -/
+theorem UnionScan.probeAt {origin : Cx} {value : SExpr} {dom : _root_.Surface.Domain}
+    {typed : Bool} {σ : Ty} {term : Tm Φ Δ (.set σ)}
+    (scan : UnionScan origin (budget+1) l bs value)
+    (suffix : LocalBinders rs d start bs budget Δ c a acc
+      (.mk pat dom loc :: rest) (k+1) Φ Δ target)
+    (translation : UnionPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat dom loc :: rest))
+    (read : binderDom (k+1) Φ Δ target pat.sp dom = .ok (⟨.set σ,term⟩,t,typed))
+    (fresh : ∀ e, dom = .in_ e → rest ≠ [] → typed = false → target.closedValues t = true →
+      (∃ xs, outerElems (k+1) Φ Δ target t σ
+        (Δ.extend (target.temp "mapDomain") (.set σ)) = .ok xs) →
+      target.temp "mapDomain" ∉ target.live)
+    (source : literalSource c = literalSource origin := by rfl) :
+    (rest ≠ [] → ProbeBudget (k+1) Φ Δ target t typed) ∧
+      BodyStmt.Preserves target Δ (unionBase (k+1) Φ Δ target t σ typed rest) := by
+  cases dom with
+  | in_ e => exact ⟨expressionProbeFrom scan source suffix translation read,
+      unionPreserves (fresh e rfl)⟩
+  | type te =>
+    obtain ⟨paid,base⟩ := typedBinderProbe read
+    rw [base]
+    exact ⟨fun _ => paid,fun _ _ => rfl⟩
+
+/-- Use the checked type after substitution. Listed fields have their
+own enumeration, while outer sets and maps recurse through typeDom. -/
+inductive BooleanCollection (st : St) : Check.Ty → Prop where
+  | field {t : Check.Ty} : BooleanField st t → BooleanCollection st t
+  | set {u : Check.Ty} : BooleanCollection st u → BooleanCollection st (.set u)
+  | map {u v : Check.Ty} : BooleanCollection st u → BooleanCollection st v →
+      BooleanCollection st (.map u v)
+
+theorem BooleanCollection.inputs {base : Cx} (shape : BooleanCollection base.st t)
+    (state : c.st = base.st) (clear : base.st.opaqueTys = [])
+    (layout : Front.lay c.st Front.layDepth t = some τ) :
+    TypedInputs l k Φ Γ base c t τ := by
+  induction shape generalizing k Γ c τ with
+  | field field => exact field.inputs state clear layout
+  | set _ ih =>
+    obtain ⟨σ,rfl,child⟩ := setLayout layout
+    rw [TypedInputs]
+    rintro _ eq
+    cases eq
+    exact ih state child
+  | map _ _ key val =>
+    obtain ⟨κ,ν,rfl,left,right⟩ := mapLayout layout
+    rw [TypedInputs]
+    rintro _ _ eq
+    cases eq
+    exact ⟨key state left,val state right,val state right⟩
+
+/-- Expression domains are literal sets. Classify type domains at
+the pattern slot retained by the selected checker run. -/
+def ProjectionDomain (c : Cx) (p : _root_.Surface.Pattern) : _root_.Surface.Domain → Prop
+  | .in_ e => ∃ items pos, e = .mk (.set items) pos ∧
+      LiteralTree (fun _ => True) (.mk (.set items) pos)
+  | .type _ => ∀ t, c.patTyRec c.unit p.sp = some t → BooleanCollection c.st t
+
+/-- Supply the full union induction for mixed named domains.
+Only a nonfinal expression binder can require the root slot.
 Each probe and pattern read comes from the same scanned prefix. -/
 theorem namedProjectionInputs {value : SExpr} {g : Option SExpr}
     (here : BodyExpr.ExprReached rs (d+2) b (.mk (.setOf value bs g) sp)
@@ -574,38 +635,55 @@ theorem namedProjectionInputs {value : SExpr} {g : Option SExpr}
     (enter : Check.enter.run b = .ok ((),start))
     (scan : UnionScan (BodyStmt.scanCx c) (budget+1) l bs value)
     (each : ∀ ⦃p dom site⦄, _root_.Surface.Binder.mk p dom site ∈ bs →
-      ∃ x path name values atSet, p = .mk (.path ⟨[x],path⟩) name ∧
-        dom = .in_ (.mk (.set values) atSet) ∧
-        LiteralTree (fun _ => True) (.mk (.set values) atSet))
-    (free : 1 < bs.length → c.temp "mapDomain" ∉ c.live) :
+      ∃ x path name, p = .mk (.path ⟨[x],path⟩) name ∧ ProjectionDomain c p dom)
+    (free : (∃ prior p e loc rest, bs = prior ++ .mk p (.in_ e) loc :: rest ∧ rest ≠ []) →
+      c.temp "mapDomain" ∉ c.live) :
     UnionInputs rs l d start bs budget Φ Γ c := by
   intro a last h r p dom site rest k Δ target suffix translation _
-  obtain ⟨prior,split,_,_⟩ := suffix.prefixRun
+  obtain ⟨prior,split,_,cost⟩ := suffix.prefixRun
   have mem : _root_.Surface.Binder.mk p dom site ∈ bs := split.symm ▸ List.mem_append_right _ (.head _)
-  obtain ⟨_,_,_,_,_,rfl,rfl,tree⟩ := each mem
-  refine ⟨projectionBinderInputs here depth enter suffix translation tree
-    (by intro _ _ eq; cases eq),?_⟩
-  intro t σ typed term read
-  refine ⟨expressionProbeFrom (c := c) scan rfl suffix translation read,unionPreserves ?_⟩
-  intro later _ _ _
-  apply translation.namedSpace
-  · intro q y pos member
-    obtain ⟨x,path,name,_,_,eq,_⟩ := each member
-    exact ⟨x,path,name,eq⟩
-  · apply free
-    rw [split,List.length_append,List.length_cons]
-    have : rest.length ≠ 0 := fun eq => later (List.length_eq_zero_iff.mp eq)
-    omega
+  obtain ⟨x,path,name,rfl,shape⟩ := each mem
+  constructor
+  · cases dom with
+    | in_ e =>
+      obtain ⟨_,_,rfl,tree⟩ := shape
+      exact projectionBinderInputs here depth enter suffix translation tree (by intro _ _ eq; cases eq)
+    | type te =>
+      have idx := statementIndices here (by unfold PendingWrite; omega)
+      have visit := BinderPath.collection (seq := false) (bs := bs) (g := g) (e := value) (s := sp)
+        idx.1 idx.2 enter here.body
+      intro t u post domain note _
+      have unit := congrArg Cx.unit translation.caller
+      have hist := historyAtPrefix here visit suffix domain note unit
+      obtain ⟨base,same,entries,_⟩ := scan.entries
+      rw [split] at entries
+      have site := scanAtPrefix (mode := .union) rfl entries cost
+      have saved := site.recorded same (suffix.sameState.trans here.finalState.symm)
+        unit suffix.owner suffix.frame domain note hist
+      obtain ⟨_,_,hc⟩ := here.path.checkedModel
+      obtain ⟨history⟩ := checkedHistory hc
+      have clear : c.st.opaqueTys = [] := by rw [here.finalState]; exact Pass.noOpaque history
+      exact ⟨hist,fun _ layout => (shape t saved).inputs
+        (suffix.sameState.trans here.finalState.symm) clear layout,by intro _ _ eq; cases eq⟩
+  · intro t σ typed term read
+    apply scan.probeAt suffix translation read
+    intro e eq later _ _ _
+    apply translation.namedSpace
+    · intro q y pos member
+      obtain ⟨x,path,name,eq,_⟩ := each member
+      exact ⟨x,path,name,eq⟩
+    · subst dom
+      exact free ⟨prior,_,e,_,rest,split,later⟩
 
-/-- The block scanner clears the receiver and locals. Restore the scan
-only for the literal domain actually visited. The pattern and union
-steps still run in the real translation context at this prefix. -/
+/-- The block scanner clears the receiver and locals. Restore its
+literal scan or recover the type at the same pattern slot. The union
+step uses the actual translation context at this prefix. -/
 theorem firstLetUnionChildren {value : SExpr} {g : Option SExpr}
     (here : BodyExpr.ExprReached rs (d+2) b (.mk (.setOf value bs g) sp)
       none raw mid result z n Φ Γ c τ)
     (scan : UnionScan (BodyStmt.scanCx c) (budget+1) l bs value)
     (each : ∀ ⦃p dom site⦄, _root_.Surface.Binder.mk p dom site ∈ bs →
-      ∃ e, dom = .in_ e ∧ LiteralTree (fun _ => True) e)
+      ProjectionDomain c p dom)
     (inputs : UnionInputs rs l d start bs budget Φ Γ c) :
     UnionChildren rs d start bs budget Φ Γ c := by
   obtain ⟨_,_,hc⟩ := here.path.checkedModel
@@ -614,17 +692,26 @@ theorem firstLetUnionChildren {value : SExpr} {g : Option SExpr}
   intro a last h r p dom site rest k Δ target suffix translation head
   obtain ⟨prior,split,_,cost⟩ := suffix.prefixRun
   have mem : _root_.Surface.Binder.mk p dom site ∈ bs := split.symm ▸ List.mem_append_right _ (.head _)
-  obtain ⟨e,rfl,tree⟩ := each mem
-  obtain ⟨terms,probe⟩ := inputs _ _ _ _ _ _ _ _ _ _ _ suffix translation head
-  have cleared : BinderInputs l d k Φ Δ (BodyStmt.scanCx c) target target a last p (.in_ e) := by
-    intro t m u domain note write
-    obtain ⟨history,ih,slots⟩ := terms t m u domain note write
-    refine ⟨history,?_,slots⟩
-    intro σ layout i v depth run ty seen
-    exact ih σ layout i v depth run ty (LiteralTree.scan hc tree seen)
+  have shape := each mem
   rw [split] at entries
   have checked := scanAtPrefix (mode := .union) rfl entries cost
   have unit := congrArg Cx.unit translation.caller
+  obtain ⟨terms,probe⟩ := inputs _ _ _ _ _ _ _ _ _ _ _ suffix translation head
+  have cleared : BinderInputs l d k Φ Δ (BodyStmt.scanCx c) target target a last p dom := by
+    intro t m u domain note write
+    obtain ⟨history,ih,slots⟩ := terms t m u domain note write
+    refine ⟨history,?_,slots⟩
+    cases dom with
+    | in_ e =>
+      obtain ⟨_,_,rfl,tree⟩ := shape
+      intro σ layout i v depth run ty seen
+      exact ih σ layout i v depth run ty (LiteralTree.scan hc tree seen)
+    | type te =>
+      have saved := checked.recorded same (suffix.sameState.trans here.finalState.symm)
+        unit suffix.owner suffix.frame domain note history
+      obtain ⟨run⟩ := checkedHistory hc
+      exact fun _ layout => (shape t saved).inputs (base := BodyStmt.scanCx c)
+        (suffix.sameState.trans here.finalState.symm) (Pass.noOpaque run) layout
   obtain ⟨t,σ,term,bind⟩ := checked.separated same
     (suffix.sameState.trans here.finalState.symm) unit
     suffix.owner child translation.separate suffix.frame head cleared
@@ -644,9 +731,7 @@ theorem checkedProjectionInputs {graph : Graph} {model : String} {r : BodyLimits
     (request : BodyEntry.Requested rs false r c) (binding : BodyStmt.StateBinding rs r c Γ)
     (body : r.fn.body = .mk (.let_ pat none (.mk (.setOf value bs g) sp) loc :: ss) tail pos)
     (each : ∀ ⦃p dom site⦄, _root_.Surface.Binder.mk p dom site ∈ bs →
-      ∃ x path name values atSet, p = .mk (.path ⟨[x],path⟩) name ∧
-        dom = .in_ (.mk (.set values) atSet) ∧
-        LiteralTree (fun _ => True) (.mk (.set values) atSet)) :
+      ∃ x path name, p = .mk (.path ⟨[x],path⟩) name ∧ ProjectionDomain c p dom) :
     ∃ b start, BodyEntry.Entry rs false r b c (.graph graph model) ∧
       Check.enter.run b = .ok ((),start) ∧
       UnionInputs rs 999 (checkDepth-5) start bs 995 .empty Γ c ∧
@@ -685,10 +770,11 @@ theorem checkedProjectionInputs {graph : Graph} {model : String} {r : BodyLimits
     (setScan (d := 999) (c := BodyStmt.scanCx c) (sp := sp) plain scan).2.1
   obtain ⟨start,acc,m,_,_,_,enter,binders,_⟩ := setRun here.body
   have inputs : UnionInputs rs 999 (checkDepth-5) start bs 995 .empty Γ c := by
-    by_cases one : bs.length = 1
-    · obtain ⟨⟨p,dom,atBinder⟩,rfl⟩ := List.length_eq_one_iff.mp one
-      obtain ⟨_,_,_,_,_,rfl,rfl,tree⟩ := each (p := p) (dom := dom) (site := atBinder)
+    by_cases one : ∃ p e atBinder, bs = [.mk p (.in_ e) atBinder]
+    · obtain ⟨p,e,atBinder,rfl⟩ := one
+      obtain ⟨_,_,_,rfl,shape⟩ := each (p := p) (dom := .in_ e) (site := atBinder)
         List.mem_cons_self
+      obtain ⟨_,_,rfl,tree⟩ := shape
       exact singleProjectionInputs here rfl enter tree
     apply namedProjectionInputs here rfl enter union each
     intro _
@@ -698,8 +784,8 @@ theorem checkedProjectionInputs {graph : Graph} {model : String} {r : BodyLimits
   have children : UnionChildren rs (checkDepth-5) start bs 995 .empty Γ c := by
     apply firstLetUnionChildren here union _ inputs
     intro p dom s mem
-    obtain ⟨_,_,_,_,_,_,rfl,tree⟩ := each mem
-    exact ⟨_,rfl,tree⟩
+    obtain ⟨_,_,_,_,shape⟩ := each mem
+    exact shape
   refine ⟨b,start,entry,enter,inputs,children,?_⟩
   obtain ⟨active,recs,sep,_⟩ := visitScope Γ here.path
   have outer : BodyStmt.Frame b Γ c := ⟨frame.unit,frame.owner,active,frame.recording,frame.scope⟩

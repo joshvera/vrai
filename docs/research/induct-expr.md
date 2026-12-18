@@ -1,6 +1,10 @@
-# F0019 expression induction, #440 checkpoint 262
+# F0019 expression induction, #440 checkpoint 283
 
-## Interface change request, derived field arity
+## Accepted interface change, derived field arity
+
+Whole-bodies `cd01b3672` added the caller's `callArity` limit. The
+counterexample below describes the earlier scanner. Checkpoint 263
+uses the approved scan to exclude extra getter parameters.
 
 At `136e359ce` with whole-bodies `5d67e268d`, a selected field
 read can pass the scan and fail in `inlineFn` because a getter has an
@@ -331,6 +335,204 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 283, nominal receiver lookup
+
+`Ordinary.nominalOwner` identifies both the result type and the
+unchanged state, strengthening the previous local state-only proof.
+`Ordinary.namedReceiver` specializes it to the qualified name and
+depth used to register the receiver parameter. 15 open.
+
+### Checkpoint 282, preserve earlier callable entries during registration
+
+The expression lane's registration induction now carries
+`Pass.CallFrame` through preparation, individual header checks and
+both loops. The duplicate check protects every previously present
+key across an ordinary insertion. The read guarantee uses the
+existing no-duplicates condition on the final registration log.
+`Ordinary.registrationCalls` exports the complete interval. 15 open.
+
+### Checkpoint 281, recover the receiver owner at the getter site
+
+`GetterOwner.registered` traces each final derived row through the
+only pass that appends it. The struct, field name, nominal lookup and
+valid ordinary header all share the same unit and item.
+`GetterSite.owner` applies that result to the key reconstructed by
+translation. The remaining receiver step in `derivedField` is to
+follow this header's first parameter through callable registration
+and establish the layout equality used by recursive retry. 15 open.
+
+### Checkpoint 280, concrete owners at the end of checking
+
+`GetterOwner.concrete` transports nominal name absence through the
+definition pass with `BodyRecords.definedNames`, then through header
+registration and the committed visits. A selected struct with a final
+nominal lookup must have passed the non-generic filter. 15 open.
+
+### Checkpoint 279, generic names stay out of the nominal table
+
+`GetterOwner.genericVacant` follows a selected generic struct's name
+through the complete type reservation loop, including imported
+aliases and atom registrations. The source struct updates the
+generic table. Every nominal insertion has a different key by
+`soleOwner`. 15 open.
+
+### Checkpoint 278, unique getter owner source
+
+`GetterOwner.soleOwner` applies the selected declaration-key
+uniqueness twice, first across units and then within the file. Any
+declaration of the same nominal key must be the original struct,
+including when its parameters are nonempty. 15 open.
+
+### Checkpoint 277, getter headers from concrete declarations
+
+For a non-generic struct, every derived function occurs in the actual
+ordinary header list with that owner and no trait. The key made from
+this header is the qualified field key. Neither proof parses the key
+back into identifiers. Establishing that the owner of a registered
+row passed this filter remains part of `derivedField`. 15 open.
+
+### Checkpoint 276, active retry in the field case
+
+`GetterSite.inlineTerm` now invokes the recursive equation using
+the smaller receiver scan, the block scan and the active predicate
+facts. The sketch supplies `BodyUse.replayGetter`. The active branch
+still needs agreement of the receiver and parameter layouts,
+replay for computed receivers and translation of the unpacked body.
+The inactive branch retains the ordinary body, nested Nat return
+and body-triggered retry cases. 15 obligations remain.
+
+The merge of whole-bodies `68905d8d2` required refreshing stale
+slot and replay imports. Focused builds verified 563 layout and
+985 expression axiom reports.
+
+### Checkpoint 275, recursive getter inline equation
+
+`GetterInline.retry` constructs the actual `inlineFn` result from
+the receiver translated under the extended signature and a block
+translated after unpack. It packs the replayed argument, checks
+the installed signature and introduces the recursive binding.
+The first receiver term may have a different type. The replayed
+term must have the declared argument layout. 15 obligations remain.
+
+### Checkpoint 274, singleton receiver unpack
+
+`GetterInline.unpackReceiver` supplies the packed variable, projects
+the singleton and binds self. The ordinary block runs at the scanned
+residual fuel. A result block has one extra step because it bypasses
+`trBlockAt`. `retryError` separates the recursive sentinel from fuel
+exhaustion for every key by length. 15 obligations remain.
+
+### Checkpoint 273, direct receiver replay
+
+`BodyUse.replayGetter` translates self and local operands under the
+extended function environment and reduced budget. It reuses the
+lexical context and the receiver's own scan. A computed operand
+still needs translation at the new indices. 15 obligations remain.
+
+### Checkpoint 272, second receiver scan at a field visit
+
+`ScanTrace.resolvedField` retains the projection from the actual
+scanner context to the caller at the reduced receiver budget.
+`GetterSite.retry` uses it with the selected predicate's active
+stack and empty signature table. Both scans have the same source
+lookup. The block has the singleton signature and its own recording
+key. 15 obligations remain.
+
+### Checkpoint 271, recursive getter fuel
+
+`GetterInline.retryScan` recovers the second receiver visit at
+`n - 1` in caller scope and the block visit at `n - 4` with the
+singleton signature installed. The latter implies `4 < n`.
+The proof uses the active stack and absence of an installed
+signature and excludes Nat parameters and results on this route.
+15 obligations remain.
+
+### Checkpoint 270, inline reduction in the field induction
+
+`GetterSite.inlineTerm` applies the ordinary equation at the
+visited receiver and scanner budget. The field case now asks for
+the scanned callee block and return evidence, or a retry. A retry
+needs either the active predicate facts or an actual first-attempt
+`recErr key`. The scan alone does not imply block translation.
+`derivedField` is still one of 15 named obligations.
+
+The focused builds after merging whole-bodies `061ba2b21` checked
+532 layout reports. The expression gate now checks 978 distinct
+reports, including the inline equation and its use here.
+
+### Checkpoint 269, ordinary getter inlining
+
+`GetterInline.ordinary` proves the actual `inlineFn (n+2)` equation
+from a translated block at `n` and the return scan. It clears the
+foreign-method guard using the result layout, checks both stacks,
+and uses the exact receiver to choose the environment. It assumes
+neither that an inactive call cannot recurse inside its body nor
+that its first translation always succeeds. Records can use this
+theorem with the marked or unmarked caller. 15 obligations remain.
+
+### Checkpoint 268, getter return conversion
+
+`GetterInline.finishTerm` preserves the declared layout. It skips
+already marked tails and reuses the statement proofs for scalar
+and nested Nat. Only an unmarked nested Nat needs `ReturnScan`,
+which explicitly asks for the tail type under the callee key and
+a successful conversion check. The body scan alone has not proved
+this premise. 15 obligations remain.
+
+### Checkpoint 267, binding the getter receiver
+
+`GetterInline.runOnce` turns a translated block in the chosen
+receiver environment into the first inline result. A variable
+keeps its binder. A computed receiver is let-bound exactly once.
+`bindEmpty` spends the second step before entering the ordinary
+or result block translator. Block success is still a premise.
+15 obligations remain.
+
+### Checkpoint 266, fuel for an ordinary getter body
+
+`GetterSite.routes` retains the inactive stack test and the strict
+bound `2 < n` from the successful block scan. The remaining block
+budget is positive even for a body with no statements. The same-key
+predicate route has no such scan and remains separate.
+
+For induct-records at `ff436e96f`, `ScanCases.inlineGetter` already
+supplies the translated receiver. Import `BodyExprInline` directly
+for shared inlining lemmas with the actual caller (including its
+marker) and `n = remaining - 1`. The expression lane owns this
+reduction. Records can supply its own `DerivedSite` evidence without
+importing the expression visit induction. 15 obligations remain.
+
+### Checkpoint 265, getter dispatch at a selected caller
+
+`VisitPath.pureCaller` recovers the empty recursive signature table
+and the signature of a pure root through lexical extensions.
+`GetterSite.routes` uses these facts and the active key to obtain
+the ordinary body scan or identify a same-unit call to the selected
+predicate itself. Only that latter dispatch starts with the getter
+already active. An ordinary call can still discover recursion inside
+its body. The remaining `derivedField` proof must handle translation
+and retry. There are 15 named obligations.
+
+### Checkpoint 264, ordinary getter scans
+
+`GetterSite.checks` extracts positive inline fuel, the declared
+parameter layout and the foreign result restriction. For an ordinary
+call, `GetterBodyScan` gives the body visit at exactly two fewer fuel
+units. A foreign call clears both the active stack and recursive
+signatures. A local call enters this branch only when the key is
+absent from both. Recursive retry and body translation remain part
+of `derivedField`. All 15 obligations remain open.
+
+### Checkpoint 263, receiver-only getter declarations
+
+`GetterSite.declaration` combines `invokeArity` at the scanned call
+with declaration correspondence at the committed visit. The getter
+has a receiver, an empty source parameter list and exactly one
+signature argument. This also applies after a conversion charge.
+The `derivedField` case now has the declaration at the point where
+it must inline the body. Arity alone does not establish body
+translation or the recursive retry. There are 15 open obligations.
 
 ### Checkpoint 262, indices at every nested visit
 

@@ -1,0 +1,534 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantParent
+import Pipeline.Surface.Tr.Whole.Records.BodyLayoutTerms
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordConstructors
+
+/-! F0019, #440. Translate listed domains at the cardinality and
+endpoint allowances of the scan. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
+open _root_.Surface TypedTLA
+open BodyLimits (ScanCx cap)
+open BodyLayout (Sizing)
+
+variable {Φ : FnTyEnv} {Γ : TyEnv} {c base : Cx} {a : ScanCx} {d n m : Nat}
+  {t : Check.Ty} {τ : Ty} {cs : List Check.Ty} {ts : List Ty}
+
+/-- A slice of the domain scan. Keep the endpoint budgets with the
+cardinality, including when a field itself contains a range. -/
+structure Counted (d : Nat) (a : ScanCx) (piece : Sizing) (m : Nat) : Prop where
+  size : piece.result = .ok m
+  visits : ∀ {key fuel}, (key,fuel) ∈ piece.targets → EndpointVisit d fuel a key
+
+theorem Counted.next {p : Sizing} {f : Nat → Sizing} (paid : Counted d a (p.next f) m) :
+    ∃ k, Counted d a p k ∧ Counted d a (f k) m := by
+  obtain ⟨size,all⟩ := paid
+  unfold Sizing.next at size all
+  cases h : p.result with
+  | error => simp only [h] at size; contradiction
+  | ok k =>
+    rw [h] at size all
+    exact ⟨k,⟨h,fun mem => all (List.mem_append_left _ mem)⟩,
+      ⟨size,fun mem => all (List.mem_append_right _ mem)⟩⟩
+
+/-- The count is observed through the scanner's saturation threshold.
+A later zero column can make even an oversized prefix empty. -/
+def ListedValues (d : Nat) (a : ScanCx) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx)
+    (t : Check.Ty) : Prop :=
+  ∀ {n τ m}, Front.lay c.st Front.layDepth t = some τ →
+    Counted d a (Sizing.ofType a n .tyVals t) m →
+    ∃ xs, tyVals n Φ Γ c t τ = .ok xs ∧ cap xs.length = cap m
+
+theorem ListedValues.bool : ListedValues d a Φ Γ c .bool := by
+  intro n τ m lay scan
+  change some Ty.bool = some τ at lay
+  cases lay
+  have size := scan.size
+  match n with
+  | 0 | 1 => contradiction
+  | k+2 =>
+    change Except.ok 2 = _ at size
+    cases size
+    rw [tyVals.eq_def]
+    have dom : tyDom (k+1) Φ Γ c .bool =
+        .ok ⟨.set .bool,setLit .bool [Tm.boolLit false,Tm.boolLit true]⟩ := by
+      rw [tyDom.eq_def]; rfl
+    simp only [dom]
+    exact ⟨[Tm.boolLit false,Tm.boolLit true],rfl,rfl⟩
+
+namespace Listed
+private theorem capLeft (x y : Nat) : cap (cap x * y) = cap (x * y) := by
+  by_cases small : x ≤ maxTyVals + 1
+  · rw [show cap x = x from Nat.min_eq_left small]
+  cases y with
+  | zero => simp
+  | succ y =>
+    have le := Nat.le_of_not_ge small
+    rw [show cap x = maxTyVals + 1 from Nat.min_eq_right le]
+    unfold cap
+    rw [Nat.min_eq_right (Nat.le_mul_of_pos_right _ (Nat.succ_pos _)),
+      Nat.min_eq_right (Nat.le_trans le (Nat.le_mul_of_pos_right _ (Nat.succ_pos _)))]
+
+theorem capProduct {i j k l : Nat} (x : cap i = cap j) (y : cap k = cap l) :
+    cap (i*k) = cap (j*l) := by
+  rw [← capLeft i,x,capLeft,Nat.mul_comm j k,← capLeft k,y,capLeft,Nat.mul_comm l j]
+
+def column (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx)
+    (p : Check.Ty × Ty) : E (List (STm Φ Γ)) := do
+  return (← tyVals n Φ Γ c p.1 p.2).map fun x => ⟨p.2,x⟩
+
+def Cells (ts : List Ty) (cols : List (List (STm Φ Γ))) : Prop :=
+  ∀ r ∈ product cols, r.map (·.ty) = ts
+
+private theorem columns {i j : Nat}
+    (layout : cs.mapM c.lay = .ok ts)
+    (each : ∀ t ∈ cs, ListedValues d a Φ Γ c t)
+    (scan : Counted d a (Sizing.fold (Sizing.ofType a n .tyVals)
+      (fun x y => cap (x*y)) cs i) m)
+    (acc : cap j = cap i) :
+    ∃ cols, (cs.zip ts).mapM (column n Φ Γ c) = .ok cols ∧ Cells ts cols ∧
+      cap (cols.foldl (fun x col => x * col.length) j) = cap m := by
+  induction cs generalizing i j ts with
+  | nil =>
+    cases layout
+    have size := scan.size
+    change Except.ok i = _ at size
+    cases size
+    refine ⟨[],rfl,?_,acc⟩
+    simp [Cells,product]
+  | cons t cs ih =>
+    rw [List.mapM_cons] at layout
+    cases field : c.lay t with
+    | error => rw [field] at layout; contradiction
+    | ok σ =>
+      rw [field] at layout
+      cases tail : cs.mapM c.lay with
+      | error => rw [tail] at layout; contradiction
+      | ok us =>
+        rw [tail] at layout
+        cases layout
+        have lay : Front.lay c.st Front.layDepth t = some σ := by
+          unfold Cx.lay at field
+          split at field <;> first | contradiction | cases field; assumption
+        rw [Sizing.fold] at scan
+        obtain ⟨k,head,next⟩ := scan.next
+        obtain ⟨vs,value,len⟩ := each t (.head _) lay head
+        let col := vs.map fun v => (⟨σ,v⟩ : STm Φ Γ)
+        have first : column n Φ Γ c (t,σ) = .ok col := by
+          unfold column
+          dsimp only
+          rw [value]
+          rfl
+        have width : cap col.length = cap k := by simpa only [col,List.length_map] using len
+        have step : cap (j * col.length) = cap (cap (i * k)) := by
+          rw [capProduct acc width]
+          simp [cap]
+        obtain ⟨cols,more,rows,count⟩ := ih tail (fun u mem => each u (.tail _ mem)) next step
+        refine ⟨col::cols,?_,?_,count⟩
+        · rw [List.zip_cons_cons,List.mapM_cons,first,more]
+          rfl
+        · intro r mem
+          change r ∈ col.flatMap (fun v => (product cols).map (v :: ·)) at mem
+          obtain ⟨v,hv,h⟩ := List.mem_flatMap.mp mem
+          obtain ⟨row,hr,rfl⟩ := List.mem_map.mp h
+          obtain ⟨_,_,rfl⟩ := List.mem_map.mp hv
+          simp only [List.map_cons,rows row hr]
+
+private theorem rowCount {α : Type} (cols : List (List α)) (j : Nat) :
+    cols.foldl (fun n col => n * col.length) j = j * (product cols).length := by
+  induction cols generalizing j with
+  | nil => simp [product]
+  | cons col cols ih =>
+    rw [List.foldl_cons,ih,Nat.mul_assoc]
+    change _ = j * (col.flatMap (fun v => (product cols).map (v :: ·))).length
+    congr 1
+    induction col with
+    | nil => simp
+    | cons x xs tail => rw [List.flatMap_cons,List.length_append,List.length_map,
+        List.length_cons,Nat.succ_mul,tail,Nat.add_comm]
+
+/-- The scanner saturates each partial product, while the translator
+checks the exact product once, after all columns have been built. -/
+theorem rows (layout : cs.mapM c.lay = .ok ts)
+    (each : ∀ t ∈ cs, ListedValues d a Φ Γ c t)
+    (scan : Counted d a (Sizing.product (Sizing.ofType a n .tyVals) cs) m) :
+    ∃ cols, (cs.zip ts).mapM (column n Φ Γ c) = .ok cols ∧ Cells ts cols ∧
+      ¬ cols.foldl (fun x col => x * col.length) 1 > maxTyVals ∧
+      (product cols).length = m := by
+  unfold Sizing.product at scan
+  obtain ⟨k,fields,guard⟩ := scan.next
+  obtain ⟨cols,run,cells,eq⟩ := columns (j := 1) layout each fields rfl
+  have size := guard.size
+  split at size
+  · contradiction
+  · rename_i fits
+    cases size
+    rw [rowCount, Nat.one_mul] at eq
+    unfold cap at eq
+    refine ⟨cols,run,cells,?_,?_⟩
+    · rw [rowCount,Nat.one_mul]; omega
+    · omega
+
+def recordRow (ts : List Ty) (τ : Ty) (r : List (STm Φ Γ)) : E (Tm Φ Γ τ) := do
+  (← tupOf ts r).at? τ "a record's values"
+
+theorem records {cols : List (List (STm Φ Γ))} (cells : Cells ts cols) :
+    ∃ xs, (product cols).mapM (recordRow ts (Front.tupTy ts)) = .ok xs ∧
+      xs.length = (product cols).length := by
+  have step : ∀ (i : Nat) r, (product cols)[i]? = some r →
+      ∃ x, recordRow ts (Front.tupTy ts) r = .ok x ∧ True := by
+    intro i r hit
+    have eq := cells r (List.mem_of_getElem? hit)
+    unfold recordRow tupOf
+    rw [dite_eq_left eq]
+    exact ⟨Tm.tup ts r eq,by simp [Tm.at?]; rfl,trivial⟩
+  obtain ⟨xs,run,len,_⟩ := BodyLayout.batch (P := fun _ _ => True) step
+  exact ⟨xs,run,len⟩
+
+end Listed
+
+/-- A tuple's listed values only need translations of its fields at
+the smaller fuel. The product check and each row cast follow from the
+scan and the field layouts. -/
+theorem ListedValues.tuple (each : ∀ t ∈ cs, ListedValues d a Φ Γ c t) :
+    ListedValues d a Φ Γ c (.tuple cs) := by
+  intro n τ m lay scan
+  obtain ⟨ts,rfl,layout,_⟩ := BodyStmt.Guard.tupleLayout (a := c) lay
+  cases n with
+  | zero => have := scan.size; contradiction
+  | succ k =>
+    rw [Sizing.ofType] at scan
+    obtain ⟨cols,run,cells,small,count⟩ := Listed.rows (n := k) layout each scan
+    obtain ⟨xs,terms,len⟩ := Listed.records cells
+    refine ⟨xs,?_,by rw [len,count]⟩
+    rw [tyVals.eq_def]
+    change (do
+      let (us,rs) ← (do
+        let us ← cs.mapM c.lay
+        let cols ← (cs.zip us).mapM (Listed.column k Φ Γ c)
+        if cols.foldl (fun x (col : List (STm Φ Γ)) => x * col.length) 1 > maxTyVals then
+          throw "translator: a binder over a type with too many values"
+        return (us,product cols))
+      rs.mapM (Listed.recordRow us (Front.tupTy ts))) = _
+    simp only [layout,Bind.bind,Except.bind,run,small,↓reduceIte]
+    exact terms
+
+namespace Listed
+
+def variantRow (ts pts : List Ty) (i : Nat) (τ : Ty) (r : List (STm Φ Γ)) :
+    E (Tm Φ Γ τ) := do
+  (← Tm.inject pts i (← payloadOf ts r)).at? τ "a variant's values"
+
+def branch (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (pts : List Ty) (τ : Ty)
+    (entry : List Check.Ty × Nat) : E (List (Tm Φ Γ τ)) := do
+  let ts ← entry.1.mapM c.lay
+  let cols ← (entry.1.zip ts).mapM (column n Φ Γ c)
+  if cols.foldl (fun x col => x * col.length) 1 > maxTyVals then
+    throw "translator: a binder over a type with too many values"
+  (product cols).mapM (variantRow ts pts entry.2 τ)
+
+/-- Every constructor uses the same product calculation as a tuple.
+Inject each payload at its actual constructor index. -/
+theorem branchValues {pts : List Ty} {i : Nat}
+    (layout : cs.mapM c.lay = .ok ts) (slot : pts[i]? = some (Front.payloadTy ts))
+    (each : ∀ t ∈ cs, ListedValues d a Φ Γ c t)
+    (scan : Counted d a (Sizing.product (Sizing.ofType a n .tyVals) cs) m) :
+    ∃ xs, branch n Φ Γ c pts (Front.sumTy pts) (cs,i) = .ok xs ∧ xs.length = m := by
+  obtain ⟨cols,run,cells,small,count⟩ := rows layout each scan
+  have step : ∀ (j : Nat) r, (product cols)[j]? = some r →
+      ∃ x, variantRow ts pts i (Front.sumTy pts) r = .ok x ∧ True := by
+    intro j r hit
+    obtain ⟨p,payload⟩ := BodyRecords.rowPayload (cells r (List.mem_of_getElem? hit))
+    obtain ⟨u,term⟩ := BodyRecords.injectAt slot p
+    refine ⟨u,?_,trivial⟩
+    simp only [variantRow,payload,Bind.bind,Except.bind,term,Tm.at?]
+    rfl
+  obtain ⟨xs,terms,len,_⟩ := BodyLayout.batch (P := fun _ _ => True) step
+  refine ⟨xs,?_,len.trans count⟩
+  simp only [branch,layout,Bind.bind,Except.bind,run,small,↓reduceIte]
+  exact terms
+
+end Listed
+
+theorem ListedValues.option (child : ListedValues d a Φ Γ c t) :
+    ListedValues d a Φ Γ c (.option t) := by
+  intro n τ m lay scan
+  rw [show Front.layDepth = (Front.layDepth-1)+1 from rfl,Front.lay] at lay
+  obtain ⟨σ,h,out⟩ := Option.bind_eq_some_iff.mp lay
+  cases out
+  have field : c.lay t = .ok σ := by
+    rw [Cx.lay,BodyExpr.layoutMore (Nat.sub_le ..) h]; rfl
+  match n with
+  | 0 | 1 => have := scan.size; contradiction
+  | k+2 =>
+    let fields := Sizing.product (Sizing.ofType a k .tyVals)
+    change Counted d a ((fields []).next fun i => (fields [t]).next fun j =>
+      Sizing.count (cap (cap (0+i)+j))) m at scan
+    obtain ⟨i,noneScan,rest⟩ := scan.next
+    obtain ⟨j,someScan,total⟩ := rest.next
+    let pts := [Ty.bool,σ]
+    obtain ⟨xs,first,lx⟩ := Listed.branchValues (pts := pts) (i := 0) (ts := [])
+      (Φ := Φ) (Γ := Γ) (c := c) (cs := []) rfl rfl (by simp) noneScan
+    have layout : [t].mapM c.lay = .ok [σ] := by rw [List.mapM_cons,field]; rfl
+    obtain ⟨ys,second,ly⟩ := Listed.branchValues (pts := pts) (i := 1)
+      (Φ := Φ) (Γ := Γ) layout rfl (by intro x mem; cases List.mem_singleton.mp mem; exact child) someScan
+    have count := total.size
+    change Except.ok (cap (cap (0+i)+j)) = _ at count
+    cases count
+    change ∃ vs, tyVals (k+2) Φ Γ c (.option t) (Front.sumTy pts) = .ok vs ∧ _
+    refine ⟨xs ++ ys,?_,?_⟩
+    · rw [tyVals.eq_def]
+      change variantVals (k+1) Φ Γ c (.option t) (Front.sumTy pts) = _
+      rw [variantVals.eq_def]
+      have payload : c.payloadTys (.option t) = .ok pts := by
+        simp only [Cx.payloadTys,Cx.ctors,pure,Except.pure,Bind.bind,Except.bind,
+          List.mapM_cons,List.mapM_nil,field]
+        rfl
+      simp only [payload]
+      change (do
+        let per ← [(([] : List Check.Ty),0),([t],1)].mapM
+          (Listed.branch k Φ Γ c pts (Front.sumTy pts))
+        return per.flatten) = _
+      rw [List.mapM_cons,List.mapM_cons,first,second]
+      simp [Bind.bind,Except.bind,pure,Except.pure]
+    · change cap (xs ++ ys).length = _
+      rw [List.length_append,lx,ly]
+      unfold cap
+      omega
+
+/-- Listed structural types dispatch to tyVals after one step.
+No equality of caller environments is required. -/
+theorem listedInputs (shape : (∃ cs, t = .tuple cs) ∨ (∃ u, t = .option u))
+    (lay : Front.lay c.st Front.layDepth t = some τ)
+    (values : ∀ a : ScanCx, a.toCx = base → ListedValues d a Φ Γ c t) :
+    TypedInputs d n Φ Γ base c t τ := by
+  have layout : c.lay t = .ok τ := by rw [Cx.lay,lay]; rfl
+  rcases shape with ⟨_,rfl⟩ | ⟨_,rfl⟩
+  all_goals
+    rw [TypedInputs.eq_def]
+    rintro ⟨a,same,⟨⟨m,size⟩,visits⟩⟩
+    cases n with
+    | zero => contradiction
+    | succ k =>
+      obtain ⟨xs,run,_⟩ := values a same (n := k) (m := m) lay ⟨size,visits⟩
+      refine ⟨setLit τ xs,?_⟩
+      rw [typeDom.eq_def]
+      simp only [↓reduceIte,layout,Bind.bind,Except.bind,run]
+      rfl
+
+section
+variable {id : Nat} {name : String} {fs : List Check.Field}
+
+/-- The two dispatchers use the same ordered field types as a tuple.
+The saved declaration is read in the scanner and the translator,
+while only the layout consults the final opaque-type list. -/
+theorem ListedValues.record
+    (same : c.st = a.st) (clear : c.st.opaqueTys = [])
+    (decl : c.st.types[id]? = some ⟨name,.struct fs⟩)
+    (each : ∀ t ∈ fs.map (·.ty), ListedValues d a Φ Γ c t) :
+    ListedValues d a Φ Γ c (.def_ id) := by
+  intro n τ m layout scan
+  have tuple : Front.lay c.st Front.layDepth (.tuple (fs.map (·.ty))) = some τ := by
+    rw [show Front.layDepth = (Front.layDepth-1)+1 from rfl,Front.lay.eq_def] at layout ⊢
+    simp only [clear,List.contains_nil,Bool.false_eq_true,↓reduceIte,decl] at layout
+    exact layout
+  have saved : a.st.types[id]? = some ⟨name,.struct fs⟩ := by rw [← same]; exact decl
+  cases n with
+  | zero => have := scan.size; contradiction
+  | succ k =>
+    have cost : Sizing.ofType a (k+1) .tyVals (.def_ id) =
+        Sizing.ofType a (k+1) .tyVals (.tuple (fs.map (·.ty))) := by
+      simp only [Sizing.ofType,saved]
+    rw [cost] at scan
+    obtain ⟨xs,run,count⟩ := ListedValues.tuple each tuple scan
+    refine ⟨xs,?_,count⟩
+    rw [tyVals.eq_def] at run ⊢
+    simp only [decl]
+    exact run
+
+end
+
+namespace Listed
+
+/-- A constructor suffix starts at its index in the whole sum. The scan
+accumulator tracks values, so its increment is the number of rows and
+can differ from the increment of the constructor index. -/
+theorem branches {ks : List Check.Ctor} {pts : List Ty} {start acc : Nat}
+    (layout : ∀ (i : Nat) (k : Check.Ctor), ks[i]? = some k → ∃ ts,
+      (k.fields.map (·.ty)).mapM c.lay = .ok ts ∧
+      pts[start+i]? = some (Front.payloadTy ts))
+    (each : ∀ k ∈ ks, ∀ t ∈ k.fields.map (·.ty), ListedValues d a Φ Γ c t)
+    (scan : Counted d a (Sizing.fold
+      (fun k => Sizing.product (Sizing.ofType a n .tyVals) (k.fields.map (·.ty)))
+      (fun x y => cap (x+y)) ks acc) m) :
+    ∃ per, ((ks.map fun k => k.fields.map (·.ty)).zipIdx start).mapM
+      (branch n Φ Γ c pts (Front.sumTy pts)) = .ok per ∧
+      cap (acc + per.flatten.length) = cap m := by
+  induction ks generalizing start acc with
+  | nil =>
+    have size := scan.size
+    change Except.ok acc = _ at size
+    cases size
+    exact ⟨[],rfl,rfl⟩
+  | cons k ks ih =>
+    rw [Sizing.fold] at scan
+    obtain ⟨j,first,tail⟩ := scan.next
+    obtain ⟨ts,fields,slot⟩ := layout 0 k rfl
+    obtain ⟨xs,run,len⟩ := branchValues (i := start) fields slot (each k (.head _)) first
+    have rest : ∀ (i : Nat) (q : Check.Ctor), ks[i]? = some q → ∃ ts,
+        (q.fields.map (·.ty)).mapM c.lay = .ok ts ∧
+        pts[start+1+i]? = some (Front.payloadTy ts) := by
+      intro i q hit
+      rw [show start+1+i = start+(i+1) by omega]
+      exact layout (i+1) q hit
+    obtain ⟨ys,more,count⟩ := ih rest (fun q mem => each q (.tail _ mem)) tail
+    refine ⟨xs::ys,?_,?_⟩
+    · rw [List.map_cons,List.zipIdx_cons,List.mapM_cons,run,more]
+      rfl
+    · rw [List.flatten_cons,List.length_append,len]
+      unfold cap at count ⊢
+      omega
+
+end Listed
+
+/-- The checked layout fixes the payload type at every tag. The
+translator and scanner both use this declaration, even when another
+variant has a constructor with the same name. -/
+theorem ListedValues.variant {id : Nat} {name : String} {ks : List Check.Ctor}
+    (same : c.st = a.st) (clear : c.st.opaqueTys = [])
+    (decl : c.st.types[id]? = some ⟨name,.variant ks⟩)
+    (each : ∀ k ∈ ks, ∀ t ∈ k.fields.map (·.ty), ListedValues d a Φ Γ c t) :
+    ListedValues d a Φ Γ c (.def_ id) := by
+  intro n τ m layout scan
+  rw [show Front.layDepth = (Front.layDepth-1)+1 from rfl,Front.lay] at layout
+  simp only [clear,List.contains_nil,Bool.false_eq_true,↓reduceIte,decl,
+    Bind.bind,Option.bind] at layout
+  cases found : Front.layCtors c.st (Front.layDepth-1) ks with
+  | none => rw [found] at layout; contradiction
+  | some pts =>
+    rw [found] at layout
+    cases layout
+    obtain ⟨map,all⟩ := BodyStmt.Guard.payloads (a := c) (Nat.sub_le ..) found
+    have payload : c.payloadTys (.def_ id) = .ok pts := by
+      simp only [Cx.payloadTys,Cx.ctors,decl,pure_bind]
+      exact map
+    have slots : ∀ (i : Nat) (k : Check.Ctor), ks[i]? = some k → ∃ ts,
+        (k.fields.map (·.ty)).mapM c.lay = .ok ts ∧
+        pts[0+i]? = some (Front.payloadTy ts) := by
+      intro i k hit
+      obtain ⟨ts,slot,fields,_⟩ := all i k hit
+      refine ⟨ts,?_,?_⟩
+      · rw [List.mapM_map]
+        exact fields
+      · rw [Nat.zero_add]
+        cases ts <;> exact slot
+    have saved : a.st.types[id]? = some ⟨name,.variant ks⟩ := by rw [← same]; exact decl
+    cases n with
+    | zero => have := scan.size; contradiction
+    | succ n =>
+      simp only [Sizing.ofType,saved] at scan
+      cases n with
+      | zero => have := scan.size; contradiction
+      | succ n =>
+        simp only [Sizing.ofType,BodyLimits.ctors,saved] at scan
+        obtain ⟨per,run,count⟩ := Listed.branches (n := n) (acc := 0) slots each scan
+        refine ⟨per.flatten,?_,by simpa only [Nat.zero_add] using count⟩
+        rw [tyVals.eq_def]
+        simp only [decl]
+        rw [variantVals.eq_def]
+        simp only [payload,Cx.ctors,decl,Bind.bind,Except.bind,pure,Except.pure]
+        change (do
+          let per ← (ks.map fun (k : Check.Ctor) => k.fields.map Check.Field.ty).zipIdx.mapM
+            (Listed.branch n Φ Γ c pts (Front.sumTy pts))
+          return per.flatten) = _
+        rw [run]
+        rfl
+
+/-- At a nominal binder the scanner and the translator dispatch
+through the same declaration. Atom enumerations take the separate
+tyDom branch and cannot use this rule. -/
+theorem nominalInputs {id : Nat} (same : c.st = base.st)
+    (decl : (∃ name fs, c.st.types[id]? = some ⟨name,.struct fs⟩) ∨
+      (∃ name ks, c.st.types[id]? = some ⟨name,.variant ks⟩))
+    (lay : Front.lay c.st Front.layDepth (.def_ id) = some τ)
+    (values : ∀ a : ScanCx, c.st = a.st → ListedValues d a Φ Γ c (.def_ id)) :
+    TypedInputs d n Φ Γ base c (.def_ id) τ := by
+  rw [TypedInputs.eq_def]
+  rintro ⟨a,owner,⟨⟨m,size⟩,visits⟩⟩
+  have state := same.trans (congrArg Cx.st owner.symm)
+  have layout : c.lay (.def_ id) = .ok τ := by rw [Cx.lay,lay]; rfl
+  cases n with
+  | zero => contradiction
+  | succ k =>
+    have dispatch : Sizing.ofType a (k+1) .typeDom (.def_ id) =
+        Sizing.ofType a k .tyVals (.def_ id) := by
+      rcases decl with ⟨_,_,hit⟩ | ⟨_,_,hit⟩ <;>
+        simp only [Sizing.ofType,← state,hit,↓reduceIte]
+    rw [dispatch] at size visits
+    obtain ⟨xs,run,_⟩ := values a state lay (show Counted d a
+      (Sizing.ofType a k .tyVals (.def_ id)) m from ⟨size,visits⟩)
+    refine ⟨setLit τ xs,?_⟩
+    rw [typeDom.eq_def]
+    rcases decl with ⟨_,_,hit⟩ | ⟨_,_,hit⟩ <;>
+      simp only [hit,↓reduceIte,layout,Bind.bind,Except.bind,run] <;> rfl
+
+/-- A direct atom binder spends one dispatch on typeDom and one
+on tyDom. It enumerates indices at the final atom base, including
+when no label is present. -/
+theorem atomInputs {id : Nat} {name labels}
+    (clear : c.st.opaqueTys = [])
+    (decl : c.st.types[id]? = some ⟨name,.atoms labels⟩)
+    (lay : Front.lay c.st Front.layDepth (.def_ id) = some τ) :
+    TypedInputs d n Φ Γ base c (.def_ id) τ := by
+  rw [show Front.layDepth = (Front.layDepth-1)+1 from rfl,Front.lay] at lay
+  simp only [clear,List.contains_nil,Bool.false_eq_true,↓reduceIte,decl,
+    Bind.bind,Option.bind] at lay
+  cases lay
+  rw [TypedInputs.eq_def]
+  rintro ⟨_,_,⟨⟨m,size⟩,_⟩⟩
+  match n with
+  | 0 | 1 => contradiction
+  | k+2 =>
+    rw [typeDom.eq_def]
+    simp only [decl]
+    rw [tyDom.eq_def]
+    simp only [decl]
+    exact ⟨_,rfl⟩
+
+/-- Boolean leaves may be nested through tuple, option, record and
+variant fields. Each nominal edge is indexed by the exact checked
+declaration. No constructor name lookup is performed. -/
+inductive BooleanField (st : Check.St) : Check.Ty → Prop where
+  | bool : BooleanField st .bool
+  | tuple {cs : List Check.Ty} : (∀ t ∈ cs, BooleanField st t) → BooleanField st (.tuple cs)
+  | option {t : Check.Ty} : BooleanField st t → BooleanField st (.option t)
+  | record {id : Nat} {name fs} (decl : st.types[id]? = some ⟨name,.struct fs⟩)
+      (each : ∀ t ∈ fs.map (·.ty), BooleanField st t) : BooleanField st (.def_ id)
+  | variant {id : Nat} {name ks} (decl : st.types[id]? = some ⟨name,.variant ks⟩)
+      (each : ∀ k ∈ ks, ∀ t ∈ k.fields.map (·.ty), BooleanField st t) : BooleanField st (.def_ id)
+
+theorem BooleanField.values (shape : BooleanField c.st t)
+    (same : c.st = a.st) (clear : c.st.opaqueTys = []) :
+    ListedValues d a Φ Γ c t := by
+  induction shape with
+  | bool => exact ListedValues.bool
+  | tuple _ ih => exact ListedValues.tuple ih
+  | option _ ih => exact ListedValues.option ih
+  | record decl _ ih => exact ListedValues.record same clear decl ih
+  | variant decl _ ih => exact ListedValues.variant same clear decl ih
+
+theorem BooleanField.inputs (shape : BooleanField base.st t)
+    (state : c.st = base.st) (clear : base.st.opaqueTys = [])
+    (lay : Front.lay c.st Front.layDepth t = some τ) :
+    TypedInputs d n Φ Γ base c t τ := by
+  rw [← state] at shape clear
+  have values : ∀ a : ScanCx, c.st = a.st → ListedValues d a Φ Γ c t :=
+    fun _ same => shape.values same clear
+  have structural : ∀ a : ScanCx, a.toCx = base → ListedValues d a Φ Γ c t :=
+    fun a owner => values a (state.trans (congrArg Cx.st owner.symm))
+  cases shape with
+  | bool => rw [TypedInputs]; trivial
+  | tuple => exact listedInputs (.inl ⟨_,rfl⟩) lay structural
+  | option => exact listedInputs (.inr ⟨_,rfl⟩) lay structural
+  | record decl => exact nominalInputs state (.inl ⟨_,_,decl⟩) lay values
+  | variant decl => exact nominalInputs state (.inr ⟨_,_,decl⟩) lay values
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

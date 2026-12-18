@@ -755,6 +755,290 @@ theorem ordinaryEndpointReads {c : BodyLimits.ScanCx} {g m key e d b z v}
   rw [← (read e.sp).1]
   exact ⟨run.agreement hc clean,(read p).2.1,(read q).2.2⟩
 
+open _root_.Surface in
+/-- A failed scan through a projection must reach the checked operand.
+The child can have its own expectation and a different source span. -/
+theorem endpointProjection {c : BodyLimits.ScanCx} {g m key u adj x idx pos sp i n j leaf err}
+    (hc : Check.checkModel g m true = .ok c.st)
+    (hit : c.st.boundExprs.get? key = some (.mk (.component x idx pos) sp,u,adj))
+    (path : ChildPath i (.job (endpoint c key u) n (.value (.mk (.component x idx pos) sp))) j leaf)
+    (gap : Frontier err j leaf) :
+    CheckedValue (endpoint c key u) x ∧
+    ∃ k fuel, k < i ∧ ChildPath k (.job (endpoint c key u) fuel (.value x)) j leaf := by
+  obtain ⟨_,_,_,_,run⟩ := path.endpointRun hc hit gap
+  obtain ⟨_,_,lt,operand,tail⟩ := run.value.single .component path gap
+  exact ⟨operand.checked,_,_,lt,tail⟩
+
+open _root_.Surface in
+/-- Follow the key through the preceding collection check and the
+enclosing expression's final writes. No clean-site premise is needed. -/
+theorem endpointIndexKey {c key d b z v base x sp}
+    (run : EndpointRun c key (.mk (.index base x) sp) d b z v) :
+    CheckedValue c x := run.value.indexKey.checked
+
+open _root_.Surface in
+/-- A clean read of an intrinsic Boolean at a nested site cannot have
+acquired the Int type expected at the enclosing range endpoint. -/
+theorem endpointBoolChild {c : BodyLimits.ScanCx} {g m d b x w z v a}
+    (hc : Check.checkModel g m true = .ok c.st)
+    (r : EndpointRegion c b z) (run : ValueRun d b x w z)
+    (raw : (Check.exprBodyAt d x w).run b = .ok (v,a)) (ty : v.ty = .bool)
+    (ok : BodyLimits.site c.toCx x.sp = .ok ()) :
+    BodyLimits.typed c.toCx x.sp = some .bool := by
+  rcases r.agreement run hc ok raw with same | ⟨bad,_⟩
+  · rwa [ty] at same
+  rw [ty] at bad
+  contradiction
+
+open _root_.Surface in
+/-- Two later key visits separate the innermost collection from the
+final endpoint read. Neither key needs to share the collection's type. -/
+theorem endpointNestedIndex {c key d b z v base k₁ k₂ s sp}
+    (run : EndpointRun c key (.mk (.index (.mk (.index base k₁) s) k₂) sp) d b z v) :
+    CheckedValue c base ∧ CheckedValue c k₁ ∧ CheckedValue c k₂ := by
+  obtain ⟨inner,last⟩ := run.value.indexPair
+  obtain ⟨first,middle⟩ := inner.indexPair
+  exact ⟨first.checked,middle.checked,last.checked⟩
+
+open _root_.Surface in
+/-- The first key and first value survive the second row and the lookup. -/
+theorem endpointMapRows {c key d b z v k₁ v₁ k₂ v₂ idx s sp}
+    (run : EndpointRun c key
+      (.mk (.index (.mk (.map [(k₁,v₁),(k₂,v₂)]) s) idx) sp) d b z v) :
+    CheckedValue c k₁ ∧ CheckedValue c v₁ := by
+  have rows := run.value.indexPair.1
+  exact ⟨(rows.element .map (.head _)).checked,(rows.element .map (.tail _ (.head _))).checked⟩
+
+open _root_.Surface in
+/-- Select an element by source position even when another element
+was checked first to obtain the expected type. -/
+theorem endpointSeqHead {c key d b z v x y idx s sp}
+    (run : EndpointRun c key (.mk (.index (.mk (.seq [x,y]) s) idx) sp) d b z v) :
+    CheckedValue c x := (run.value.indexPair.1.element .seq (.head _)).checked
+
+open _root_.Surface BodyHistory in
+/-- Literal narrowing cannot broaden an already recorded Nat to Int.
+Require a conflict-free slot only for the type equality. -/
+theorem siblingNat {d b x w z o p} (run : ValueRun d b x w z)
+    (valid : Index.State (Index.extent b) b) (good : Index.Good (Index.extent b) w)
+    (old : (Index.cells b o p).1 = some .nat) (clean : (Index.cells z o p).2 = false) :
+    (Index.cells z o p).1 = some .nat := by
+  have keep := Index.Extent.trail (run.growth valid good).1
+  rcases (keep.types o p clean).2 _ old with same | narrowed
+  · exact same
+  exact narrowed.2
+
+open _root_.Surface in
+/-- An empty sequence gets its element type from the right operand.
+Both slots survive the index check and the enclosing range bound. -/
+theorem endpointConcat {c key d b z v rhs idx left s sp}
+    (run : EndpointRun c key
+      (.mk (.index (.mk (.binary .concat (.mk (.seq []) left) rhs) s) idx) sp) d b z v) :
+    CheckedValue c (.mk (.seq []) left) ∧ CheckedValue c rhs := by
+  obtain ⟨xs,ys⟩ := run.value.indexPair.1.direct (by rfl)
+  exact ⟨xs.checked,ys.checked⟩
+
+open _root_.Surface in
+/-- The middle operand is recorded even when the first subtraction
+is only an accumulator and has no expression slot of its own. -/
+theorem endpointMiddle {c key d b z v x y r t s}
+    (run : EndpointRun c key
+      (.mk (.binary .sub (.mk (.binary .sub x y) t) r) s) d b z v) :
+    CheckedValue c y := by
+  obtain ⟨_,_,_,_,_,body,good,reg⟩ := run.value.body
+  obtain ⟨_,chain⟩ := Operand.Chain.checked .sub body
+  exact (reg.typedChain good .sub (.prior trivial .last) chain).checked
+
+open _root_.Surface in
+/-- A membership test inside a bound can skip the range root on the
+scan path. Its lower and upper operands must both have recordings. -/
+theorem endpointMemberRange {c x lo hi closed t s}
+    (seen : EndpointValue c (.mk (.binary .in_ x (.mk (.range lo hi closed) t)) s)) :
+    CheckedValue c x ∧ CheckedValue c lo ∧ CheckedValue c hi := by
+  obtain ⟨elem,domain⟩ := seen.membership
+  obtain ⟨lower,upper⟩ := domain.rangePair
+  exact ⟨elem.checked,lower.checked,upper.checked⟩
+
+open _root_.Surface in
+#eval show IO Unit from do
+  -- ([] ++ [1])[0] + (9 - 2 - 1) exercises right-first concatenation,
+  -- an intrinsic right operand and a flattened subtraction in one bound.
+  let empty := _root_.Surface.Expr.mk (.seq []) ⟨10,12⟩
+  let one := _root_.Surface.Expr.mk (.seq [.mk (.int 1) ⟨17,18⟩]) ⟨16,19⟩
+  let xs := _root_.Surface.Expr.mk (.binary .concat empty one) ⟨10,19⟩
+  let lhs := _root_.Surface.Expr.mk (.index xs (.mk (.int 0) ⟨21,22⟩)) ⟨9,23⟩
+  let first := _root_.Surface.Expr.mk
+    (.binary .sub (.mk (.int 9) ⟨27,28⟩) (.mk (.int 2) ⟨31,32⟩)) ⟨27,32⟩
+  let rhs := _root_.Surface.Expr.mk (.binary .sub first (.mk (.int 1) ⟨35,36⟩)) ⟨27,36⟩
+  let bound := _root_.Surface.Expr.mk (.binary .add lhs rhs) ⟨9,37⟩
+  for owner in ([none,some "G<Int>::make"] : List (Option String)) do
+    let st : Check.St := { units := #[default], model := default, record := true,
+                           inMono := owner.isSome, within := owner }
+    let (_,z) ← IO.ofExcept (((Check.boundConstAt checkDepth bound false).run st).mapError (·.msg))
+    for (sp,ty) in [(empty.sp,Check.Ty.seq .int),(one.sp,.seq .int),(lhs.sp,.int),
+        (⟨31,32⟩,.int),(rhs.sp,.int),(bound.sp,.int)] do
+      unless BodyHistory.Index.cells z owner (0,sp.lo,sp.hi) == (some ty,false) do
+        throw <| IO.userError s!"missing or conflicting operand at {sp.lo}..{sp.hi}"
+  IO.println "Checked right-first inference and flattened operands in both endpoint tables"
+
+open _root_.Surface in
+/-- Crossing the second binding and leaving the block preserves both
+initializers as well as the tail. -/
+theorem endpointScopedLets {c key d b z v p ann x h p' ann' y h' t loc s}
+    (run : EndpointRun c key
+      (.mk (.block (.mk [.let_ p ann x h,.let_ p' ann' y h'] t loc)) s) d b z v) :
+    CheckedValue c x ∧ CheckedValue c y ∧ CheckedValue c t := by
+  obtain ⟨tail,lets⟩ := run.value.block
+  obtain ⟨_,_,_,_,eq,_,one⟩ := lets _ (.head _)
+  obtain ⟨_,_,_,_,other,_,two⟩ := lets _ (.tail _ (.head _))
+  cases eq
+  cases other
+  exact ⟨one.checked,two.checked,tail.checked⟩
+
+open _root_.Surface in
+/-- Empty first alternatives may be visited after a later branch.
+Both guards and both tails remain available in source order. -/
+theorem endpointElseIf {c key d b z v x y t a e loc loc' pos s}
+    (run : EndpointRun c key (.mk (.if_ x (.mk [] t loc)
+      (some (.mk (.if_ y (.mk [] a loc') (some e)) pos))) s) d b z v) :
+    CheckedValue c x ∧ CheckedValue c t ∧ CheckedValue c y ∧ CheckedValue c a := by
+  cases run.value.conditional with
+  | last final => exact False.elim (final _ _ _ rfl)
+  | more guard yes later =>
+    cases later with
+    | last final => exact False.elim (final _ _ _ rfl)
+    | more next second _ => exact ⟨guard.checked,yes.1.checked,next.checked,second.1.checked⟩
+
+open _root_.Surface in
+theorem endpointBranchPath {c : BodyLimits.ScanCx} {g m key u adj kind sp i n j leaf err}
+    (hc : Check.checkModel g m true = .ok c.st)
+    (hit : c.st.boundExprs.get? key = some (.mk kind sp,u,adj))
+    (form : Conditions.Form kind)
+    (path : ChildPath i (.job (endpoint c key u) n (.value (.mk kind sp))) j leaf)
+    (gap : Frontier err j leaf) :
+    ∃ k f y, k < i ∧ CheckedValue (endpoint c key u) y ∧
+      ChildPath k (.job (endpoint c key u) f (.value y)) j leaf := by
+  obtain ⟨_,_,_,_,run⟩ := path.endpointRun hc hit gap
+  obtain ⟨_,_,_,lt,child,tail⟩ := run.value.branchPath form path gap
+  exact ⟨_,_,_,lt,child.checked,tail⟩
+
+open _root_.Surface in
+#eval show IO Unit from do
+  -- Infer [] from a later branch containing a scoped binding.
+  let empty := _root_.Surface.Expr.mk (.seq []) ⟨11,13⟩
+  let rhs := _root_.Surface.Expr.mk (.int 5) ⟨41,42⟩
+  let bind := _root_.Surface.Stmt.let_ (.mk .wild ⟨37,38⟩) none rhs ⟨33,43⟩
+  let seed := _root_.Surface.Expr.mk (.seq [.mk (.int 2) ⟨45,46⟩]) ⟨44,47⟩
+  let last := _root_.Surface.Expr.mk (.seq [.mk (.int 3) ⟨58,59⟩]) ⟨57,60⟩
+  let nested := _root_.Surface.Expr.mk (.if_ (.mk (.bool false) ⟨25,30⟩)
+    (.mk [bind] seed ⟨31,49⟩) (some last)) ⟨22,60⟩
+  let xs := _root_.Surface.Expr.mk (.if_ (.mk (.bool true) ⟨4,8⟩)
+    (.mk [] empty ⟨9,15⟩) (some nested)) ⟨1,60⟩
+  let bound := _root_.Surface.Expr.mk (.index xs (.mk (.int 0) ⟨62,63⟩)) ⟨0,64⟩
+  for owner in ([none,some "G<Int>::make"] : List (Option String)) do
+    let st : Check.St := { units := #[default], model := default, record := true,
+                           inMono := owner.isSome, within := owner }
+    let (_,z) ← IO.ofExcept (((Check.boundConstAt checkDepth bound false).run st).mapError (·.msg))
+    for (sp,ty) in [(empty.sp,Check.Ty.seq .int),(seed.sp,.seq .int),(last.sp,.seq .int),
+        (xs.sp,.seq .int),(nested.sp,.seq .int),(rhs.sp,.int),(bound.sp,.int),
+        (⟨4,8⟩,.bool),(⟨25,30⟩,.bool)] do
+      unless BodyHistory.Index.cells z owner (0,sp.lo,sp.hi) == (some ty,false) do
+        throw <| IO.userError s!"missing or conflicting branch slot at {sp.lo}..{sp.hi}"
+    -- The closing write replaces an ordinary slot but retains a specialized one.
+    -- Both must flag a conflict with the previous Boolean observation.
+    let old := _root_.Surface.Expr.mk (.bool true) nested.sp
+    let (_,prior) ← IO.ofExcept (((Check.exprAt checkDepth old none).run st).mapError (·.msg))
+    let (_,after) ← IO.ofExcept (((Check.boundConstAt checkDepth bound false).run prior).mapError (·.msg))
+    let expected := if owner.isSome then Check.Ty.bool else .seq .int
+    unless BodyHistory.Index.cells after owner (0,nested.sp.lo,nested.sp.hi) == (some expected,true) do
+      throw <| IO.userError "conditional closing lost a conflicting branch observation"
+  IO.println "Checked branch inference and scoped bindings in both endpoint tables"
+
+open _root_.Surface in
+/-- Even with an or-pattern first and a later inference seed, both
+source arms keep their own visits through the enclosing index. -/
+theorem endpointMatchInputs {c key d b z v x ps p y q r a h s i loc}
+    (run : EndpointRun c key (.mk (.index (.mk (.match_ x
+      [.mk (.mk (.or ps) p) y q,.mk r a h]) s) i) loc) d b z v) :
+    CheckedValue c x ∧ CheckedValue c y ∧ CheckedValue c a := by
+  obtain ⟨input,arms⟩ := run.value.indexPair.1.matching
+  exact ⟨input.checked,(arms (.head _)).checked,(arms (.tail _ (.head _))).checked⟩
+
+open _root_.Surface in
+/-- A match on two scalar alternatives cannot stop at a missing
+constructor, including after a later narrowing of the scrutinee. -/
+theorem endpointScalarArms {c d z i j a b s t u v e f}
+    (gap : EndpointPatternGap c d [.mk (.mk (.or [.mk (.int i) a,.mk (.int j) b]) s) e t,
+      .mk (.mk .wild u) f v] z) : False := by
+  obtain ⟨_,_,_,_,hit,_,miss⟩ := gap
+  rcases List.mem_cons.mp hit with eq | later
+  · cases eq
+    apply miss
+    apply ArmPlan.AlternativesKnown.or
+    intro pat mem q alt
+    rcases List.mem_cons.mp mem with rfl | last
+    · cases alt; exact PatternKnown.simple rfl
+    obtain rfl := List.mem_singleton.mp last
+    cases alt; exact PatternKnown.simple rfl
+  obtain eq := List.mem_singleton.mp later
+  cases eq
+  apply miss
+  intro pat alt
+  cases alt; exact PatternKnown.simple rfl
+
+open _root_.Surface in
+#eval show IO Unit from do
+  -- (match 7 { 0 | 1 => [], y => [y] })[0]
+  let src := _root_.Surface.Expr.mk (.int 7) ⟨7,8⟩
+  let empty := _root_.Surface.Expr.mk (.seq []) ⟨20,22⟩
+  let read := _root_.Surface.Expr.mk (.path ⟨[⟨"y",30,31⟩],⟨30,31⟩⟩) ⟨30,31⟩
+  let seed := _root_.Surface.Expr.mk (.seq [read]) ⟨29,32⟩
+  let arms : List _root_.Surface.Arm := [
+    .mk (.mk (.or [.mk (.int 0) ⟨11,12⟩,.mk (.int 1) ⟨15,16⟩]) ⟨11,16⟩) empty ⟨11,22⟩,
+    .mk (.mk (.path ⟨[⟨"y",24,25⟩],⟨24,25⟩⟩) ⟨24,25⟩) seed ⟨24,32⟩]
+  let xs := _root_.Surface.Expr.mk (.match_ src arms) ⟨1,34⟩
+  let bound := _root_.Surface.Expr.mk (.index xs (.mk (.int 0) ⟨36,37⟩)) ⟨0,38⟩
+  for owner in ([none,some "G<Int>::make"] : List (Option String)) do
+    let st : Check.St := { units := #[default], model := default, record := true,
+                           inMono := owner.isSome, within := owner }
+    let .ok (some 1,_) := ((List.range 2).findM? (ValueArms.infer (ValueArms.plain arms))).run st
+      | throw <| IO.userError "the second arm must supply the sequence type"
+    let (key,z) ← IO.ofExcept (((Check.boundConstAt checkDepth bound false).run st).mapError (·.msg))
+    for (sp,ty) in [(src.sp,Check.Ty.int),(empty.sp,.seq .int),(seed.sp,.seq .int),
+        (read.sp,.int),(xs.sp,.seq .int),(bound.sp,.int)] do
+      unless BodyHistory.Index.cells z owner (0,sp.lo,sp.hi) == (some ty,false) do
+        throw <| IO.userError s!"missing or conflicting match slot at {sp.lo}..{sp.hi}"
+    let .ok (none,_) := (Check.lookup "y").run z
+      | throw <| IO.userError "match-local binding escaped the endpoint"
+    let scan := fun state => BodyLimits.Failure.visit 32
+      (endpoint { st := state, unit := 0, fn := "run", source := Thunk.mk fun _ => some state } key 0)
+      64 (.value bound)
+    let .ok () := scan z | throw <| IO.userError "recorded endpoint match failed to scan"
+    let missing := match owner with
+      | none => {z with tyAt := z.tyAt.erase (0,7,8)}
+      | some k => {z with monoTy := z.monoTy.erase (k,0,7,8)}
+    let .error problem := scan missing | throw <| IO.userError "missing scrutinee escaped detection"
+    unless problem.kind == .missingRecord && problem.span == src.sp do
+      throw <| IO.userError "wrong missing-scrutinee diagnostic"
+  IO.println "Checked ordered match inference and scrutinee deletion in both endpoint tables"
+
+/-- A stored or derived field may itself return the record that
+supplies the indexed sequence. Each receiver keeps its own visit. -/
+theorem endpointFieldInputs {c key d b z v x f g i s t loc}
+    (run : EndpointRun c key (.mk (.index
+      (.mk (.field (.mk (.field x f) s) g) t) i) loc) d b z v) :
+    CheckedValue c x ∧ CheckedValue c (.mk (.field x f) s) ∧ CheckedValue c i := by
+  obtain ⟨base,idx⟩ := run.value.indexPair
+  exact ⟨base.field.field.checked,base.field.checked,idx.checked⟩
+
+/-- Scanning a range length skips the range node itself. The checker still
+records the receiver range and both integer operands. -/
+theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
+    (run : EndpointRun c key (.mk (.method (.mk (.range lo hi closed) sp) f args) s) d b z v) :
+    CheckedValue c (.mk (.range lo hi closed) sp) ∧ CheckedValue c lo ∧ CheckedValue c hi := by
+  have recv := run.value.method
+  exact ⟨recv.checked,recv.rangePair.1.checked,recv.rangePair.2.checked⟩
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -918,6 +1202,36 @@ theorem ordinaryEndpointReads {c : BodyLimits.ScanCx} {g m key e d b z v}
     ``BodyHistory.Index.Good.qualifiedKey, ``BodyHistory.Slots.Chain.vacantAt,
     ``BodyHistory.Slots.specializedOwner, ``BodyHistory.Slots.emptyKey,
     ``EndpointRun.noShadow, ``EndpointRun.ordinaryReads, ``noEmptyWriter, ``ordinaryEndpointReads,
+    ``EndpointRun.physicalAt, ``EndpointRun.readSlot, ``BodyHistory.Index.TypeTrail.refl,
+    ``BodyHistory.Index.TypeTrail.trans, ``BodyHistory.Index.TypeTrail.inner,
+    ``BodyHistory.Index.TypeTrail.expected, ``ValueRun.typeTrail, ``EndpointRun.region,
+    ``EndpointRegion.before, ``EndpointRegion.after, ``EndpointRegion.body,
+    ``EndpointRegion.intrinsic, ``EndpointRegion.occupied, ``EndpointRegion.checkedValue,
+    ``EndpointRegion.agreement, ``EndpointRegion.full, ``EndpointRun.value,
+    ``EndpointValue.checked, ``EndpointValue.body, ``EndpointValue.single, ``EndpointValue.indexKey,
+    ``endpointProjection, ``endpointIndexKey, ``endpointBoolChild,
+    ``BodyHistory.Index.Extent.trail, ``BodyHistory.Index.Extent.write,
+    ``BodyHistory.Index.afterTypeWrite, ``ValueRun.growth, ``EndpointRegion.siblings,
+    ``EndpointRegion.pair, ``EndpointValue.indexPair, ``EndpointValue.rangePair, ``EndpointValue.paired,
+    ``Operand.Order.trail, ``EndpointRegion.element, ``EndpointRegion.inferred,
+    ``EndpointValue.element, ``EndpointValue.collection, ``endpointNestedIndex,
+    ``endpointMapRows, ``endpointSeqHead, ``siblingNat,
+    ``EndpointRegion.afterContext, ``EndpointRegion.pairState, ``EndpointRegion.intrinsicRight,
+    ``EndpointRegion.inferredPair, ``EndpointRegion.beforeBinary, ``EndpointRegion.defaultPair,
+    ``EndpointValue.direct, ``EndpointRegion.lastOperand, ``EndpointRegion.spine,
+    ``EndpointRegion.peel, ``EndpointRegion.typedChain, ``EndpointValue.binary,
+    ``EndpointRegion.member, ``EndpointValue.membership, ``EndpointValue.operator,
+    ``endpointConcat, ``endpointMiddle, ``endpointMemberRange,
+    ``NamedDispatch.BlockInputs.follow, ``EndpointRegion.sequence, ``EndpointRegion.block,
+    ``EndpointValue.block, ``Conditions.Closing.trail, ``Conditions.Part.growth,
+    ``Conditions.Visits.trail, ``EndpointRegion.part, ``EndpointValue.conditional,
+    ``EndpointValue.branchPath, ``endpointScopedLets, ``endpointElseIf, ``endpointBranchPath,
+    ``StatementSlot.cleanBeforeMissing, ``StatementSlot.scrutineeSite,
+    ``ValueArms.Steps.endpoints, ``EndpointRegion.matchVisits, ``EndpointValue.matching,
+    ``EndpointRegion.inferredType, ``PatternKnown.narrowed, ``EndpointPatternGap.excludes,
+    ``EndpointRegion.matchGap, ``EndpointValue.matchPath, ``endpointMatchInputs, ``endpointScalarArms,
+    ``EndpointRegion.receiver, ``EndpointValue.field, ``EndpointValue.fieldPath, ``endpointFieldInputs,
+    ``EndpointValue.method, ``EndpointValue.lengthPath, ``endpointLengthInputs,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,

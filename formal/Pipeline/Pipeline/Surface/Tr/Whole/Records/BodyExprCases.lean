@@ -1242,6 +1242,29 @@ theorem visit {v : Visit} (done : Completed v)
       cases h : v.job <;> rw [h] at clear <;> cases clear <;> rfl
     exact finish.trans (checked.trans (start.trans before))
 
+/-- A nominal row resolves immediately to its own id. This is the
+value consumed when initializing the receiver parameter list. -/
+theorem nominalOwner {key : String} {id n : Nat} {name : Ident}
+    (hit : b.names.get? key = some (.def_ id)) :
+    (Check.typeNamedAt (n+1) key name).run b = .ok (.def_ id,b) := by
+  rw [Check.typeNamedAt.eq_def]
+  dsimp only
+  erw [Std.Legacy.Range.forIn_eq_forIn_range']
+  have steps : ([:checkDepth] : Std.Legacy.Range).size = (checkDepth - 1) + 1 := by decide
+  rw [steps,List.range'_succ,List.forIn_cons]
+  simp only [StateT.run_bind,StateT.run_get,StateT.run_modify,StateT.run_pure,
+    pure_bind,hit,List.foldl_nil,List.contains_nil,Bool.not_false,↓reduceIte]
+  rw [List.filter_eq_self.mpr (by simp)]
+  rfl
+
+theorem namedReceiver {name : Ident} {id}
+    (hit : b.names.get? (b.units[b.cur]!.pre ++ name.text) = some (.def_ id)) :
+    (Check.namedType name).run b = .ok (.def_ id,b) := by
+  unfold Check.namedType
+  rw [show checkDepth = (checkDepth - 2) + 1 + 1 from rfl,Check.namedTypeAt.eq_def]
+  simp only [Check.q,Check.unit,StateT.run_bind,StateT.run_get,StateT.run_pure,pure_bind]
+  exact nominalOwner hit
+
 private theorem ownerRead {key : String} {name : Ident} {ty : Check.Ty} {n : Nat}
     (ready : ∀ te u, b.names.get? key = some (.alias te u) →
       ∃ t, b.aliasTys.get? key = some t)
@@ -1254,14 +1277,7 @@ private theorem ownerRead {key : String} {name : Ident} {ty : Check.Ty} {n : Nat
       rw [Pass.aliasCached hit cache name n] at run
       cases run; rfl
     | def_ id =>
-      rw [Check.typeNamedAt.eq_def] at run
-      dsimp only at run
-      erw [Std.Legacy.Range.forIn_eq_forIn_range'] at run
-      have steps : ([:checkDepth] : Std.Legacy.Range).size = (checkDepth - 1) + 1 := by decide
-      rw [steps,List.range'_succ,List.forIn_cons] at run
-      simp only [StateT.run_bind,StateT.run_get,StateT.run_modify,StateT.run_pure,
-        pure_bind,hit,List.foldl_nil,List.contains_nil,Bool.not_false,↓reduceIte] at run
-      rw [List.filter_eq_self.mpr (by simp)] at run
+      rw [nominalOwner hit] at run
       cases run; rfl
   | none =>
     rw [Check.typeNamedAt.eq_def] at run
@@ -1483,6 +1499,7 @@ private structure Registered (s t : St) (slots : List Pass.Slot) : Prop where
   env : Env s t
   cur : t.cur = s.cur
   tables : Tables s t
+  calls : Pass.CallFrame s t
   prior : ∀ h ∈ slots, PriorOwner t h
 
 private theorem priorLater {h : Pass.Slot} (read : PriorOwner b h) (later : Tables b z) :
@@ -1502,24 +1519,26 @@ private theorem registrationLoop {α : Type} {xs : List α}
   | nil =>
     rw [List.forIn_nil] at run
     cases run
-    exact ⟨.refl _,rfl,.refl _,by simp⟩
+    exact ⟨.refl _,rfl,.refl _,.same rfl rfl,by simp⟩
   | cons x xs ih =>
     rw [List.forIn_cons] at run
     obtain ⟨r,m,a,rest⟩ := bindRun run
     obtain ⟨rfl,head⟩ := one x b m r a
     have tail := ih rest
     rw [funext (fixed head.env head.cur)] at tail
-    refine ⟨head.env.trans tail.env,tail.cur.trans head.cur,head.tables.trans tail.tables,?_⟩
+    refine ⟨head.env.trans tail.env,tail.cur.trans head.cur,head.tables.trans tail.tables,
+      head.calls.trans tail.calls,?_⟩
     intro slot mem
     rw [List.flatMap_cons] at mem
     exact (List.mem_append.mp mem).elim
       (fun pos => priorLater (head.prior _ pos) tail.tables) (tail.prior _)
 
 private theorem prepStep {f : M Bool} (safe : Pass.Safe f) (s : St) :
-    Lexical.Keeps (fun t => Env s t ∧ t.cur = s.cur ∧ Tables s t) f := by
+    Lexical.Keeps (fun t => Env s t ∧ t.cur = s.cur ∧ Tables s t ∧ Pass.CallFrame s t) f := by
   intro t pre v y run
   have h := safe.progress (b := true) run
-  exact ⟨pre.1.trans h.toEffect.env,h.cur.trans pre.2.1,pre.2.2.trans (h.tables rfl)⟩
+  exact ⟨pre.1.trans h.toEffect.env,h.cur.trans pre.2.1,pre.2.2.1.trans (h.tables rfl),
+    pre.2.2.2.trans h.toEffect.calls⟩
 
 private theorem pick {α : Type} {p : Prop} [Decidable p] {left right : M α} {r}
     (run : (if p then left else right).run b = .ok (r,z)) :
@@ -1557,8 +1576,21 @@ private def commitHeader (u : Nat) (owner : Option Ident) (f : FnItem) (k : Stri
     modify fun s => { s with callables := s.callables.insert k (.action params ret) }
   return .yield ()
 
+/-- The duplicate check precedes parameter and result checks. Even
+if those checks add pending methods, this write leaves every entry
+present at the duplicate check intact. -/
+private theorem freshCall {s y t : St} {k : String} {value : Check.Callable}
+    (fresh : s.callables.get? k = none) (prior : Pass.CallFrame s y)
+    (order : t.callableOrder = y.callableOrder)
+    (put : t.callables = y.callables.insert k value) : Pass.CallFrame s t := by
+  refine ⟨by rw [order]; exact prior.order,?_⟩
+  intro nd key c hit
+  have apart : k ≠ key := by rintro rfl; rw [fresh] at hit; contradiction
+  rw [put,Std.HashMap.get?_insert,ite_eq_right (by simpa using apart)]
+  exact prior.read (by rwa [← order]) hit
+
 private theorem regStep {s t : St} {u o i f k formula r}
-    (eq : Pass.formulaClass f = formula)
+    (fresh : s.callables.get? k = none) (eq : Pass.formulaClass f = formula)
     (run : (commitHeader u o f k formula).run s = .ok (r,t)) :
     r = .yield PUnit.unit ∧ Registered s t [(s.cur,o,i,f)] := by
   unfold commitHeader at run
@@ -1566,13 +1598,15 @@ private theorem regStep {s t : St} {u o i f k formula r}
   have em : Env s m := by cases put; exact ⟨rfl,rfl,rfl⟩
   have tm : Tables s m := by cases put; exact .same rfl rfl rfl rfl rfl rfl rfl
   have cm : m.cur = s.cur := by cases put; rfl
+  have calls : Pass.CallFrame s m := by cases put; exact .same rfl rfl
   clear run put
   cases formula with
   | some =>
     rcases pick work with ⟨_,bad⟩ | ⟨_,good⟩
     · contradiction
     cases good
-    refine ⟨rfl,em.trans ⟨rfl,rfl,rfl⟩,cm,tm.trans (.same rfl rfl rfl rfl rfl rfl rfl),?_⟩
+    refine ⟨rfl,em.trans ⟨rfl,rfl,rfl⟩,cm,tm.trans (.same rfl rfl rfl rfl rfl rfl rfl),
+      freshCall fresh calls rfl rfl,?_⟩
     intro h mem
     cases List.mem_singleton.mp mem
     intro name yes cls
@@ -1592,13 +1626,14 @@ private theorem regStep {s t : St} {u o i f k formula r}
       obtain ⟨ty,_,run,done⟩ := bindRun own
       cases done
       exact ⟨m,x,ty,cm,run,.refl _⟩
-    suffices r = .yield PUnit.unit ∧ Env x t ∧ t.cur = x.cur ∧ Tables x t by
-      obtain ⟨out,env,cur,tables⟩ := this
+    suffices r = .yield PUnit.unit ∧ Env x t ∧ t.cur = x.cur ∧ Tables x t ∧ Pass.CallFrame s t by
+      obtain ⟨out,env,cur,tables,frame⟩ := this
       refine ⟨out,em.trans (eff.toEffect.env.trans env),cur.trans (eff.cur.trans cm),
-        tm.trans ((eff.tables rfl).trans tables),?_⟩
+        tm.trans ((eff.tables rfl).trans tables),frame,?_⟩
       intro h mem
       cases List.mem_singleton.mp mem
       exact priorLater read tables
+    have before := calls.trans eff.toEffect.calls
     clear own work
     have types : ∀ o pt, Pass.Safe (Check.withSelfTy o (Check.ty pt)) := by
       intros; checker_effect
@@ -1617,7 +1652,8 @@ private theorem regStep {s t : St} {u o i f k formula r}
       case fn =>
         cases write
         exact ⟨rfl,pre.toEffect.env.trans ⟨rfl,rfl,rfl⟩,pre.cur,
-          (pre.tables rfl).trans (.same rfl rfl rfl rfl rfl rfl rfl)⟩
+          (pre.tables rfl).trans (.same rfl rfl rfl rfl rfl rfl rfl),
+          freshCall fresh (before.trans pre.toEffect.calls) rfl rfl⟩
       case action =>
         rw [StateT.run_bind,StateT.run_get,pure_bind] at write
         obtain ⟨fields,last,query,check⟩ := bindRun write
@@ -1626,7 +1662,8 @@ private theorem regStep {s t : St} {u o i f k formula r}
         cases done
         have final := pre.trans ((Pass.Safe.structFields _).progress query)
         exact ⟨rfl,final.toEffect.env.trans ⟨rfl,rfl,rfl⟩,final.cur,
-          (final.tables rfl).trans (.same rfl rfl rfl rfl rfl rfl rfl)⟩
+          (final.tables rfl).trans (.same rfl rfl rfl rfl rfl rfl rfl),
+          freshCall fresh (before.trans final.toEffect.calls) rfl rfl⟩
 
 open Check (builtinHead monoImpl q) in
 private def prepareLoop (j : Nat) (xs : List Item) : M (Std.HashMap (String × String) TypeExpr) :=
@@ -1677,10 +1714,10 @@ private theorem registrationRun (run : Check.declareCallables.run b = .ok ((),z)
   exact loop
 
 private theorem prepared {j xs returns} (run : (prepareLoop j xs).run b = .ok (returns,z)) :
-    Env b z ∧ z.cur = b.cur ∧ Tables b z := by
+    Env b z ∧ z.cur = b.cur ∧ Tables b z ∧ Pass.CallFrame b z := by
   unfold prepareLoop at run
-  refine (show Lexical.Keeps (fun t => Env b t ∧ t.cur = b.cur ∧ Tables b t) _
-    from ?_) (s := b) ⟨.refl _,rfl,.refl _⟩ run
+  refine (show Lexical.Keeps (fun t => Env b t ∧ t.cur = b.cur ∧ Tables b t ∧ Pass.CallFrame b t) _
+    from ?_) (s := b) ⟨.refl _,rfl,.refl _,.same rfl rfl⟩ run
   apply Lexical.loop
   intro item acc
   cases item <;> dsimp only <;> try exact Lexical.ret
@@ -1696,14 +1733,16 @@ private theorem prepared {j xs returns} (run : (prepareLoop j xs).run b = .ok (r
     split
     · intro s pre v t run
       cases run
-      exact ⟨pre.1.trans ⟨rfl,rfl,rfl⟩,pre.2.1,pre.2.2.trans (.same rfl rfl rfl rfl rfl rfl rfl)⟩
+      exact ⟨pre.1.trans ⟨rfl,rfl,rfl⟩,pre.2.1,pre.2.2.1.trans (.same rfl rfl rfl rfl rfl rfl rfl),
+        pre.2.2.2.trans (.same rfl rfl)⟩
     · apply Lexical.seq (prepStep (Pass.Safe.monoImpl _) _)
       intro mono
       split
       · intro s pre v t run
         obtain ⟨_,_,read,put⟩ := bindRun run
         cases read; cases put
-        exact ⟨pre.1.trans ⟨rfl,rfl,rfl⟩,pre.2.1,pre.2.2.trans (.same rfl rfl rfl rfl rfl rfl rfl)⟩
+        exact ⟨pre.1.trans ⟨rfl,rfl,rfl⟩,pre.2.1,pre.2.2.1.trans (.same rfl rfl rfl rfl rfl rfl rfl),
+          pre.2.2.2.trans (.same rfl rfl)⟩
       · exact Lexical.ret
 
 /-- Both the table history and the recording proof use these same
@@ -1731,7 +1770,7 @@ private theorem registeredUnit {u : Nat} {a t : St} {r}
   obtain ⟨returns,y,c,rfl,rfl,prep,steps⟩ := unitRuns ok
   clear ok
   let start := {a with cur := u}
-  have before : Env start y ∧ y.cur = start.cur ∧ Tables start y := prepared prep
+  have before : Env start y ∧ y.cur = start.cur ∧ Tables start y ∧ Pass.CallFrame start y := prepared prep
   unfold headerLoop at steps
   have stage : Registered y c ((Pass.items y y.cur).flatMap (fun h => [(y.cur,h)])) := by
     refine registrationLoop (fun s h => [(s.cur,h)]) (fun _ cur _ => by rw [cur]) steps ?_
@@ -1745,14 +1784,15 @@ private theorem registeredUnit {u : Nat} {a t : St} {r}
     cases query
     obtain ⟨_,_,read,check⟩ := bindRun rest
     cases read
-    rcases pick check with ⟨_,bad⟩ | ⟨_,record⟩
+    rcases pick check with ⟨_,bad⟩ | ⟨absent,record⟩
     · contradiction
+    have fresh := Pass.absent absent
     clear each rest chosen check
     dsimp only at record
     split at record
     · split at record
       · split at record
-        · exact regStep (formula := Pass.formulaClass f) rfl record
+        · exact regStep (formula := Pass.formulaClass f) fresh rfl record
         · obtain ⟨⟨⟩,m,plain,work⟩ := bindRun record
           have env : Env a m := by cases plain; exact ⟨rfl,rfl,rfl⟩
           have keep : Tables a m := by cases plain; exact .same rfl rfl rfl rfl rfl rfl rfl
@@ -1760,14 +1800,18 @@ private theorem registeredUnit {u : Nat} {a t : St} {r}
           rw [← cur]
           suffices r = .yield PUnit.unit ∧ Registered m b _ by
             exact ⟨this.1,env.trans this.2.env,this.2.cur.trans cur,
-              keep.trans this.2.tables,this.2.prior⟩
-          exact regStep (formula := Pass.formulaClass f) rfl work
-      · exact regStep (formula := Pass.formulaClass f) rfl record
-    · exact regStep (formula := Pass.formulaClass f) rfl record
+              keep.trans this.2.tables,
+              (show Pass.CallFrame a m by cases plain; exact .same rfl rfl).trans this.2.calls,
+              this.2.prior⟩
+          exact regStep (formula := Pass.formulaClass f) (by cases plain; exact fresh) rfl work
+      · exact regStep (formula := Pass.formulaClass f) fresh rfl record
+    · exact regStep (formula := Pass.formulaClass f) fresh rfl record
   have env := before.1.trans stage.env
-  have tables := before.2.2.trans stage.tables
-  refine ⟨rfl,⟨env.input,env.names,env.generic⟩,rfl,?_,?_⟩
+  have tables := before.2.2.1.trans stage.tables
+  refine ⟨rfl,⟨env.input,env.names,env.generic⟩,rfl,?_,?_,?_⟩
   · exact ⟨tables.units,tables.names,tables.generic,tables.globals,tables.size,tables.rows,tables.origin,tables.cache⟩
+  · have frame := before.2.2.2.trans stage.calls
+    exact ⟨frame.order,frame.read⟩
   · intro slot pos
     obtain ⟨h,mem,rfl⟩ := List.mem_map.mp pos
     have hit : h ∈ Pass.items y y.cur := by rw [before.2.1,before.1.itemsEq]; exact mem
@@ -1779,6 +1823,11 @@ private theorem registered (run : Check.declareCallables.run b = .ok ((),z)) :
     Registered b z (Pass.slots b (List.range b.units.size)) := by
   exact registrationLoop (fun s u => (Pass.items s u).map (u,·))
     (fun env _ u => by rw [env.itemsEq]) (registrationRun run) (fun _ _ _ _ => registeredUnit)
+
+/-- Ordinary header insertion and the type checks interleaved with
+it preserve earlier callables under the selected log condition. -/
+theorem registrationCalls (run : Check.declareCallables.run b = .ok ((),z)) :
+    Pass.CallFrame b z := (registered run).calls
 
 variable {g : Graph} {model : String} {w : History g model st} {v : Visit}
 

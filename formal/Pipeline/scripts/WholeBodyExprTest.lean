@@ -8,6 +8,8 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprResolution
 import Pipeline.Surface.Tr.Whole.Records.BodyExprShort
 import Pipeline.Surface.Tr.Whole.Records.BodyExprArmNames
 import Pipeline.Surface.Tr.Whole.Records.BodyExprIndices
+import Pipeline.Surface.Tr.Whole.Records.BodyExprInline
+import Pipeline.Surface.Tr.Whole.Records.BodyExprGetterOwner
 import Pipeline.Surface.Tr.Whole.Records.BodyExprGetter
 import Pipeline.Surface.Tr.Whole.Records.BodyExprConversion
 import Lean.Util.CollectAxioms
@@ -573,7 +575,34 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,
     ``ScanTrace.fieldValue, ``VisitPath.fieldBase, ``ScanTrace.resolvedField,
-    ``BodyUse.getterTerm,
+    ``GetterSite.checks,
+    ``VisitPath.pureCaller,
+    ``GetterSite.routes,
+    ``GetterInline.room,
+    ``GetterInline.bindEmpty,
+    ``GetterInline.runOnce,
+    ``GetterInline.finishTerm,
+    ``GetterInline.Inactive.clear,
+    ``GetterInline.ordinary,
+    ``GetterSite.inlineTerm,
+    ``GetterInline.retryScan,
+    ``GetterSite.retry,
+    ``BodyUse.replayGetter,
+    ``GetterInline.unpackReceiver,
+    ``GetterInline.retryError,
+    ``GetterInline.installedCall,
+    ``GetterInline.retry,
+    ``GetterOwner.header,
+    ``GetterOwner.headerKey,
+    ``GetterOwner.soleOwner,
+    ``GetterOwner.genericVacant,
+    ``GetterOwner.concrete,
+    ``GetterOwner.registered,
+    ``GetterSite.owner,
+    ``Ordinary.registrationCalls,
+    ``Ordinary.nominalOwner,
+    ``Ordinary.namedReceiver,
+    ``GetterSite.declaration, ``BodyUse.getterTerm,
     ``cleanReceiverPath, ``VisitPath.receiverName,
     ``getterSelfScan, ``BodyUse.directGetter, ``BodyUse.getterArguments, ``BodyUse.markedFields,
     ``SavedAddress.noCrossedType, ``SavedAddress.conversion, ``VisitPath.receiverPlain,
