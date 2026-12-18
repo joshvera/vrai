@@ -1,5 +1,22 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 230, derive listed ranges from the two bound visits
+
+`Listed.Domain.range` extracts both targets with their own fuel and
+uses the upper adjustment only on the high side. `Endpoint.literal`
+recovers three dispatches, checked width and the raw integer from the
+visit and successful observation at a plain recorded literal.
+`nestedLiteralRange` uses these facts inside an option. A selected
+predicate with the exclusive end 8 enumerates eight alternatives,
+including the absent option. The integration audit verified 175
+reports.
+
+Computed bounds still need `Listed.Endpoint`, including evaluation
+agreement. General field recursion needs closed element proofs for
+the remaining shapes. `soundOfChildren` retains `BodyLayout.Remaining`,
+`ExpressionInputs`, `BodyStmt.RhsChildren`, `BindingInputs` and
+`ActionInputs`.
+
 ## Checkpoint 229, quote closed intervals at signed integer limits
 
 `Listed.Integer.range` proves every generated element stays in the

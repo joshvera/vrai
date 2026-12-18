@@ -63,13 +63,16 @@ private def sample (bs : List Binder) (nominals : List Item) (settings : List Mo
   let mul := Expr.mk (.binary .mul (.mk (.int 2) ⟨408,409⟩) (.mk (.int 3) ⟨412,413⟩)) ⟨408,413⟩
   let hi := Expr.mk (.binary .add (.mk (.int 1) ⟨404,405⟩) mul) ⟨404,413⟩
   let interval := TypeExpr.mk (.range (.mk (.int 1) ⟨400,401⟩) hi true) ⟨400,413⟩
+  let literalRange := TypeExpr.mk
+    (.range (.mk (.int 1) ⟨407,408⟩) (.mk (.int 8) ⟨411,412⟩) false) ⟨407,412⟩
+  let optRange := TypeExpr.mk (.path (path "Option" 400) [literalRange]) ⟨400,413⟩
   let maybe := TypeExpr.mk (.path (path "Option" 630) [ty "Bool" 637]) ⟨630,642⟩
   let row := Item.struct ⟨ident "Row" 605,[],
     [⟨ident "a" 611,ty "Bool" 614,⟨611,618⟩⟩,⟨ident "b" 627,maybe,⟨627,642⟩⟩],[],⟨598,644⟩⟩
   let tag := Item.type ⟨ident "Tag" 655,[],.variant [
     ⟨ident "Empty" 665,.none,⟨665,670⟩⟩,
     ⟨ident "Full" 675,.positional [ty "Row" 680],⟨675,684⟩⟩],⟨650,685⟩⟩
-  -- For the computed range, recover the generated bound keys from the pattern.
+  -- Recover generated range keys from the pattern, including inside an option.
   let cases : List (String × List Binder × Option Check.Ty) := [
     ("single",[binder 396],some .bool), ("shadow",[binder 396,binder 426],some .bool),
     ("typed Bool",[typed (ty "Bool" 400),binder 426],some .bool),
@@ -81,6 +84,7 @@ private def sample (bs : List Binder) (nominals : List Item) (settings : List Mo
     ("nested tuple",[typed tuple,binder 426],some (.tuple [.bool,.tuple [.bool,.bool]])),
     ("nominal row",[typed (ty "Row" 400),binder 426],some (.def_ 1)),
     ("nominal variant",[typed (ty "Tag" 400),binder 426],some (.def_ 2)),
+    ("optional range",[typed optRange,binder 426],none),
     ("computed range",[typed interval,binder 426],none)]
   let check (label : String) (bs : List Binder) (expected : Option Check.Ty)
       (atoms : Option (List Ident)) : IO Unit := do
@@ -109,9 +113,16 @@ private def sample (bs : List Binder) (nominals : List Item) (settings : List Mo
     if let some t := expected then
       unless actual == t do throw <| IO.userError s!"wrong outer binder type ({label})"
     else
-      let .range low high := actual | throw <| IO.userError "expected range keys"
+      let interval ← match actual with
+        | .option t => do
+          unless label == "optional range" do throw <| IO.userError "unexpected optional range"
+          pure t
+        | t => do
+          unless label == "computed range" do throw <| IO.userError "expected optional range"
+          pure t
+      let .range low high := interval | throw <| IO.userError "expected range keys"
       unless BodyLimits.boundValue c low == some 1 && BodyLimits.boundValue c high == some 7 do
-        throw <| IO.userError "expected bounds 1 and 1 + 2 * 3"
+        throw <| IO.userError s!"expected inclusive bounds 1 and 7 ({label})"
     if let some labels := atoms then
       let some (Check.TypeDef.mk _ (.atoms names)) := st.types[1]?
         | throw <| IO.userError "missing atom declaration"
@@ -146,6 +157,7 @@ private def sample (bs : List Binder) (nominals : List Item) (settings : List Mo
           | .option (.tuple _) => 5
           | .option (.set (.set .bool)) => 17
           | .option (.map .bool (.set .bool)) => 26
+          | .option (.range ..) => 8
           | .option _ => 3
           | .def_ 1 => 6
           | .def_ 2 => 7
@@ -1083,6 +1095,20 @@ private theorem belowMinimum {Φ : FnTyEnv} {Γ : TyEnv} {l : Int} {lo : Tm Φ �
   rw [List.eq_nil_of_length_eq_zero (show ts.length = 0 by omega)] at read
   exact read
 
+/-- The scanner supplies both endpoint visits and all integer
+bounds, including for a folded exclusive literal. -/
+private theorem nestedLiteralRange {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : TyEnv}
+    {c : Cx} {d u w : Nat} {low high : String} {i j : Int} {s t : Span} {dec : Bool}
+    (state : c.st = a.st)
+    (lo : c.st.boundExprs.get? low = some (.mk (.int i) s,u,false))
+    (hi : c.st.boundExprs.get? high = some (.mk (.int j) t,w,dec))
+    (first : PlainEndpoint (endpointCx c low u) (.mk (.int i) s))
+    (last : PlainEndpoint (endpointCx c high w) (.mk (.int j) t)) :
+    ListedValues d a Φ Γ c (.option (.range low high)) :=
+  ListedValues.option (Listed.Domain.listed
+    (Listed.Domain.range (Listed.Endpoint.literal state lo (by simp) first)
+      (Listed.Endpoint.literal state hi (fun _ => rfl) last)) .range)
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -1144,6 +1170,7 @@ private theorem belowMinimum {Φ : FnTyEnv} {Γ : TyEnv} {l : Int} {lo : Tm Φ �
     ``Listed.Enumerates.maps, ``listedSetMaps,
     ``Listed.Domain.map, ``nestedBooleanMap,
     ``Listed.Integer.lit, ``Listed.intervalSize, ``Listed.Integer.range, ``Listed.Integer.exclusive, ``belowMinimum,
+    ``Listed.Domain.range, ``Listed.Endpoint.literal, ``nestedLiteralRange,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

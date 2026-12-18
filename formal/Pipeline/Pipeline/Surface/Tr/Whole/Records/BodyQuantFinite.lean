@@ -546,5 +546,90 @@ theorem Integer.exclusive (left : Integer lo l) (right : Integer hi h) :
     simp only [Bool.eq_false_iff.mpr fits,Bool.not_false,↓reduceIte,eq]
     exact (Integer.lit (l := 1) (by decide)).range (Integer.lit (by decide))
 
+/-- Compare a translated bound with the observed scanner value
+at this occurrence. Only the upper endpoint uses the adjustment. -/
+def Endpoint (d : Nat) (a : ScanCx) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx)
+    (key : String) (upper : Bool) : Prop :=
+  ∀ {k v}, EndpointVisit d (k-2) a key → BodyLimits.boundValue a key = some v →
+    ∃ term dec i, trBound k Φ Γ c key = .ok (term,dec) ∧ Integer term i ∧
+      (if upper && dec then i-1 else i) = v
+
+theorem Domain.range {low high : String}
+    (lower : Endpoint d a Φ Γ c low false) (upper : Endpoint d a Φ Γ c high true) :
+    Domain d a Φ Γ c (.range low high) := by
+  intro n τ m lay scan
+  change some Ty.int = some τ at lay
+  cases lay
+  match n with
+  | 0 | 1 => have := scan.size; contradiction
+  | k+2 =>
+    change Counted d a (Sizing.interval a k low high) m at scan
+    unfold Sizing.interval at scan
+    obtain ⟨_,left,rest⟩ := scan.next
+    obtain ⟨_,right,done⟩ := rest.next
+    cases l : BodyLimits.boundValue a low <;> cases h : BodyLimits.boundValue a high <;>
+      rw [l,h] at done <;> try (have := done.size; contradiction)
+    rename_i i j
+    have size := done.size
+    change Except.ok (cap (j-i+1).toNat) = _ at size
+    cases size
+    obtain ⟨x,_,u,first,lower,eq⟩ := lower (k := k) (left.visits (.head _)) l
+    change u = i at eq
+    subst u
+    obtain ⟨y,dec,v,second,upper,eq⟩ := upper (k := k) (right.visits (.head _)) h
+    have count : cap (makeRangeSet i j).length = cap (cap (j-i+1).toNat) := by
+      rw [intervalSize]
+      simp [cap]
+    rw [typeDom.eq_def]
+    change ∃ dom xs, tyDom (k+1) Φ Γ c (.range low high) = .ok ⟨.set .int,dom⟩ ∧
+      Enumerates dom xs ∧ cap xs.length = _
+    rw [tyDom.eq_def]
+    cases dec <;> simp only [Bool.true_and,Bool.false_eq_true,↓reduceIte] at eq <;> subst j
+    · simp only [first,second,Bind.bind,Except.bind,pure,Except.pure,Bool.false_eq_true,↓reduceIte]
+      exact ⟨_,_,rfl,lower.range upper,count⟩
+    · simp only [first,second,Bind.bind,Except.bind,pure,Except.pure,↓reduceIte]
+      exact ⟨_,_,rfl,lower.exclusive upper,count⟩
+
+/-- A successful integer observation rules out overflow and a
+non-quotable stored type. Use the saved key and unit for both
+the scanner and the translation. -/
+theorem Endpoint.literal {key : String} {u : Nat} {s : Span} {i : Int} {upper dec : Bool}
+    (state : c.st = a.st) (hit : c.st.boundExprs.get? key = some (.mk (.int i) s,u,dec))
+    (side : dec = true → upper = true)
+    (plain : PlainEndpoint (endpointCx c key u) (.mk (.int i) s)) :
+    Endpoint d a Φ Γ c key upper := by
+  intro k v visit value
+  have enough : 3 ≤ k := by have := visit.room; omega
+  obtain ⟨r,rfl⟩ := Nat.exists_eq_add_of_le enough
+  let site := { a.toCx with unit := u, key := a.st.boundOwner key }
+  have want : site.wantAtRec u s = none := by
+    have h := plain.2.1
+    change (endpointCx c key u).wantAtRec u s = none at h
+    simpa only [Cx.wantAtRec,endpointCx,site,state] using h
+  have saved := hit
+  rw [state] at saved
+  rw [BodyLimits.boundValue,saved] at value
+  change (do
+    let .int j ← (BodyLimits.observe 1000 site [] none (.mk (.int i) s)).toOption | none
+    some (if dec then j-1 else j)) = some v at value
+  rw [BodyLimits.observe_mk,BodyLimits.Observation.step] at value
+  by_cases fits : inI64b i = true
+  · have off : site.wantAtRec site.unit s = none := want
+    simp only [BodyLimits.checked,fits,↓reduceIte,Bind.bind,Except.bind,
+      BodyLimits.Observation.finish,off,pure,Except.pure] at value
+    have eq : (if dec then i-1 else i) = v := by
+      split at value <;> first | contradiction | exact Option.some.inj value
+    refine ⟨Tm.intLit i,dec,i,?_,Integer.lit fits,?_⟩
+    · rw [Nat.add_comm,trBound,hit]
+      have term := BodyExpr.intAt (BodyExpr.intValue (Φ := Φ) (Γ := Γ) (k := r)
+        (cx := endpointCx c key u) (sp := s) i plain.2.1 plain.2.2)
+      change (do return (← trAt (r+2) Φ Γ (endpointCx c key u) .int (.mk (.int i) s),dec)) = _
+      rw [term]; rfl
+    · cases dec with
+      | false => simpa using eq
+      | true => rw [side rfl]; exact eq
+  · simp only [BodyLimits.checked,fits,Bind.bind,Except.bind] at value
+    contradiction
+
 end Listed
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
