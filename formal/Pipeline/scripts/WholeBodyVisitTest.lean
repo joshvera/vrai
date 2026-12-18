@@ -2162,6 +2162,8 @@ end Bindings
     ``ConstantRows.scheduled, ``ConstantRows.definition, ``ConstantRows.assignment, ``ConstantRows.checked, ``ConstantRows.value,
     ``ConstantRows.passes, ``ConstantRows.Visits.cut, ``ConstantRows.Visits.progress,
     ``ConstantRows.expression, ``ConstantRows.committed,
+    ``ConstantRows.Visits.index, ``ConstantRows.Visit.prefixIndex,
+    ``ConstantRows.Visit.indices, ``ConstantRows.Visit.later,
     ``BodyHistory.Pass.installConstants,
     ``BodyHistory.Slots.Outside.plain, ``BodyHistory.Slots.Vacant.same,
     ``BodyHistory.Slots.Vacant.note, ``BodyHistory.Slots.preserveWhen,

@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyConstantFrame
+import Pipeline.Surface.Tr.Whole.Records.CheckerIndexVisits
 
 /-! F0019, #440. Both passes in defineConsts collect errors and keep
 going. An empty diagnostic list forces every type check to commit
@@ -196,5 +197,43 @@ theorem committed {g m st k row x} {w : History g m st} (p : Phases w)
     rw [(pre.progress valueSafe).constants,(tys.progress typeSafe).constants,hit]
   obtain ⟨v,z,inside,rfl⟩ := expression before val check
   exact ⟨⟨j,mid,a,z,ls,rs,v,setup,order,tys,pre,before,inside,post⟩⟩
+
+open BodyHistory.Index
+
+theorem Visits.index {f keys} (h : Visits f s keys t)
+    (safe : ∀ a k, State (extent a) a → Index.Safe (extent a) (f a k))
+    (valid : State (extent s) s) : State (extent t) t := by
+  induction h with
+  | nil => exact valid
+  | cons one _ ih => exact ih ((safe _ _ valid) (Extent.refl _) valid one).2.1
+
+theorem Visit.prefixIndex {st declared k row x} (v : Visit st declared k row x) :
+    State (extent v.before) v.before := by
+  have safe : Index.Safe (extent (BodyEntry.recordingStart st)) headers := by
+    unfold headers
+    checker_index
+  have start := (safe (Extent.refl _) (recordingInitial st) v.setup).2.1
+  apply v.prefixChecks.index
+  · intro a key valid
+    unfold checkValue
+    checker_index
+  apply v.types.index _ start
+  intro a key valid
+  unfold checkType
+  checker_index
+
+theorem Visit.indices {st declared k row x} (v : Visit st declared k row x) :
+    State (extent (entering v.before row)) (entering v.before row) ∧
+      Good (extent (entering v.before row)) (some (v.before.constTys.get! k)) := by
+  have valid := v.prefixIndex
+  generalize v.before = a at valid ⊢
+  unfold entering
+  constructor <;> checker_index
+
+theorem Visit.later {g m st k row x} {w : History g m st} {p : Phases w}
+    (v : Visit st p.declared k row x) : Pass.During v.after st := by
+  have endChecks := (v.suffixChecks.progress valueSafe).during
+  refine Pass.During.trans ?_ (endChecks.trans (Pass.intervals p).total)
+  exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.ConstantRows
