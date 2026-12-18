@@ -2955,6 +2955,15 @@ inductive ValueSite (st declared : St) (start : BodyLimits.ScanCx) (first : Stri
       ValueSite st declared start first initial budget q Γ
         {q.toCx with met := mark, tempDepth := c.tempDepth, locals := [], self := none}
         d b x none y a σ m
+  | paired {q Γ c d b parent w v z τ k j l r i a x hint y u σ m mark}
+      (site : ValueSite st declared start first initial budget q Γ c d b parent w v z τ k)
+      (input : ValueInput q Γ c d b parent w v z τ)
+      (seen : BodyLimits.Failure.visit j q k (.value parent) = .ok ())
+      (edge : PairEdge d b parent w v z l r i a x hint y u)
+      (less : m < k) :
+      ValueSite st declared start first initial budget q Γ
+        {q.toCx with met := mark, tempDepth := c.tempDepth, locals := [], self := none}
+        i a x hint y u σ m
 end
 
 variable {declared : St} {start q : BodyLimits.ScanCx} {first : String}
@@ -2966,7 +2975,7 @@ theorem ValueSite.origin
   induction site using ValueSite.rec (motive_1 := fun _ _ _ _ _ => True) with
   | root | alias | nested => trivial
   | assignment => exact ⟨⟨_,_,_,rfl⟩,rfl,rfl⟩
-  | operand _ _ _ _ _ _ ih => exact ⟨ih.1,rfl,ih.2.2⟩
+  | operand _ _ _ _ _ _ ih | paired _ _ _ _ _ ih => exact ⟨ih.1,rfl,ih.2.2⟩
 
 theorem ValueSite.context
     (site : ValueSite st declared start first initial budget q Γ c d b x w v z τ k)
@@ -2996,6 +3005,13 @@ theorem ValueSite.interval
   | assignment visit route state same found assigned _ _ _ _ _ _ spent =>
     exact ⟨_,_,_,_,_,visit,route,state,same,found,assigned,rfl,by omega,.refl _,.refl _,
       rfl,fun hit => hit,fun paid => paid _⟩
+  | paired _ outer _ edge less ih =>
+    obtain ⟨root,key,item,tree,fuel,visit,route,state,same,found,assigned,eq,lt,pre,post,
+      mode,cache,cost⟩ := ih outer
+    obtain ⟨_,first,last,owner,keep,lift⟩ := edge.interval
+    exact ⟨root,key,item,tree,fuel,visit,route,state,same,found,assigned,eq,Nat.lt_trans less lt,
+      pre.trans first,last.trans post,mode.trans owner,fun hit => cache (keep hit),
+      fun paid => cost (lift paid)⟩
   | @operand q Γ c d b kind s w v z τ k j x m mark y a σ parent outer seen form ordinary less ih =>
     obtain ⟨root,key,item,tree,fuel,visit,route,state,same,found,assigned,eq,lt,pre,post,
       mode,cache,cost⟩ := ih outer
@@ -3141,6 +3157,31 @@ theorem Smaller.alias {g model} {h : History g model st} {phase : Phases h} {i j
         exact rawLayout
       exact ih m less (.destination other route state owner found assigned actual layout pass)
 
+/-- Both operands return to the same fuel induction. Use their own
+checker hints, intermediate states and scanner allowances. -/
+theorem Smaller.pair {l r}
+    (ih : Smaller st declared start first initial budget Φ k)
+    (site : ValueSite st declared start first initial budget q Γ c d b x w v z τ k)
+    (input : ValueInput q Γ c d b x w v z τ)
+    (seen : BodyLimits.Failure.visit j q k (.value x) = .ok ())
+    (step : PairStep q Φ Γ l r x) : Ready k Φ Γ c x τ := by
+  rw [site.context input]
+  apply step input.run input.good input.region input.pairs input.layout seen
+  intro i a e hint y u σ depth m mark edge less run good region pairs layout passed
+  refine ih m less (.value (.paired site input seen edge less)
+    ⟨run,good,region,pairs,?_,rfl,layout⟩ passed)
+  have scope := input.scope
+  rw [site.context input] at scope
+  constructor
+  · rw [edge.interval.1]
+    exact scope.receiver
+  · rw [edge.interval.1]
+    exact scope.visible
+
+inductive OrderedForm : SExpr → Prop where
+  | range {l r closed s} : OrderedForm (.mk (.range l r closed) s)
+  | index {l r s} : OrderedForm (.mk (.index l r) s)
+
 /-- Only the checked value cases left by dispatch need a step proof.
 Recursion for the step is available at strictly smaller budgets. -/
 def Remaining (st declared : St) (start : BodyLimits.ScanCx) (first : String)
@@ -3151,7 +3192,7 @@ def Remaining (st declared : St) (start : BodyLimits.ScanCx) (first : String)
     BodyLimits.Failure.visit j q k (.value x) = .ok () →
     Smaller st declared start first initial budget Φ k →
     ¬ ConstantTree x → (¬ ∃ child, BodyLayout.Operand.Single x.k child) →
-    ¬ AliasRead b w v z d x → Ready k Φ Γ c x τ
+    ¬ AliasRead b w v z d x → ¬ OrderedForm x → Ready k Φ Γ c x τ
 
 theorem replay {g model} {h : History g model st} {phase : Phases h}
     {start : BodyLimits.ScanCx} {first initial budget i job fuel} {result : Prop}
@@ -3194,7 +3235,11 @@ theorem replay {g model} {h : History g model st} {phase : Phases h}
               (ComponentReplay.minus (x := .mk a p) plain suffix)
       by_cases alias : AliasRead b w v z d x
       · exact Smaller.alias ih selected caller name site input seen alias
-      exact work site input seen ih tree child alias
+      by_cases pair : OrderedForm x
+      · cases pair with
+        | range => exact Smaller.pair ih site input seen ComponentReplay.range
+        | index => exact Smaller.pair ih site input seen ComponentReplay.index
+      exact work site input seen ih tree child alias pair
     | @destination q key item value fuel j mark t Γ τ visit route state owner found assigned cached layout scan =>
       obtain ⟨region,pairs,source,record⟩ := recording (τ := τ) visit selected assigned caller
         state (owner.trans name) coercions

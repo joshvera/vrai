@@ -1264,6 +1264,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantPath.Smaller.alias,
     ``OrderedHints.pair,
     ``PairEdge.interval,
+    ``ConstantPath.Smaller.pair,
     ``ConstantPath.replay,
     ``BodyUse.constantTerm,
     ``BodyUse.constantRead,

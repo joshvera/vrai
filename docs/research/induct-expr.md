@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 458
+# F0019 expression induction, #440 checkpoint 459
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 459, Descend through range and index jobs
+
+`ValueSite.paired` composes the operand interval with the enclosing
+assignment. `Smaller.pair` sends either child back to the shared
+induction, including a nested constant lookup on either side.
+`Remaining` now excludes ranges and indices independently of
+`ConstantTree`. The gate checks 1,411 reports. 12 obligations remain.
 
 ### Checkpoint 458, Preserve nested reads across the other operand
 
