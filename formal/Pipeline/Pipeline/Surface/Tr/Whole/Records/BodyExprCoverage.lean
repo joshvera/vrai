@@ -3,6 +3,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodySingleSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyCollectionSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyArmSlots
+import Pipeline.Surface.Tr.Whole.Records.BodyReplayIf
 
 /-! F0019, #440. Lift expression visits through either checker exit
 while retaining one enclosing statement for all descendants. -/
@@ -956,6 +957,151 @@ theorem Anchored.seqValue {filter}
     exact ⟨(Safe.leave saved leave).1,snap⟩
 
 end SequenceLeaf
+
+section Conditionals
+open BodyHistory BodyHistory.Slots BodyLayout.Conditions
+variable {rows : IfRows} {sites : Array Span} {other last : SExpr} {yes : _root_.Surface.Block}
+  {hint : Option Check.Ty} {z : St}
+
+/-- Express the visit's syntax cursor in the shared checker format.
+Only the final empty block is stripped. -/
+theorem IfChain.shared (chain : IfChain other rows sites last) :
+    Chain other rows.toList sites.toList (ifElse last) := by
+  induction chain with
+  | last stop => exact .last stop
+  | more _ ih => simpa using Chain.more ih
+
+theorem IfSeed.resume (seed : IfSeed d b w rows last a hint)
+    (run : (BodyLayout.Conditions.check d rows sites (ifElse last) w).run b = .ok (v,z)) :
+    ∃ first vs prior, (complete d rows sites (ifElse last) (hint,first,vs) prior).run a =
+      .ok (v,z) := by
+  unfold BodyLayout.Conditions.check at run
+  obtain ⟨_,_,head,rest⟩ := bindRun run
+  change (Check.needsContext (ifTail rows[0]!.2)).run _ = _ at head
+  cases seed with
+  | direct probe skip =>
+    rw [probe] at head
+    cases head
+    rw [ite_eq_right skip] at rest
+    exact ⟨_,_,_,rest⟩
+  | @search pick a hint probe infer choice start =>
+    rw [probe] at head
+    cases head
+    subst w
+    rw [ite_eq_left (by rfl)] at rest
+    obtain ⟨_,_,seek,next⟩ := bindRun rest
+    change (ifIndex rows).run b = _ at seek
+    rw [choice] at seek
+    cases seek
+    cases pick with
+    | some i =>
+      obtain ⟨_,_,early,rfl⟩ := start
+      obtain ⟨_,_,seen,finish⟩ := bindRun next
+      rw [early] at seen
+      cases seen
+      exact ⟨_,_,_,finish⟩
+    | none =>
+      obtain ⟨flag,early,result⟩ := start
+      obtain ⟨_,_,seen,finish⟩ := bindRun next
+      rw [early] at seen
+      cases seen
+      cases flag <;> simp only [Bool.not_true,Bool.not_false,Bool.false_eq_true,↓reduceIte] at finish
+      case true =>
+        obtain ⟨rfl,rfl⟩ := result
+        exact ⟨_,_,_,finish⟩
+      case false =>
+        obtain ⟨_,hit,rfl⟩ := result
+        obtain ⟨_,_,seen,done⟩ := bindRun finish
+        rw [hit] at seen
+        cases seen
+        exact ⟨_,_,_,done⟩
+
+theorem IfChain.resume (chain : IfChain other rows sites last)
+    (seed : IfSeed d b w (#[(e,yes)] ++ rows) last a hint)
+    (body : (Check.exprBodyAt (d+2) (.mk (.if_ e yes (some other)) sp) w).run b = .ok (v,z)) :
+    ∃ first vs prior, (complete d (#[(e,yes)] ++ rows) sites (ifElse last)
+      (hint,first,vs) prior).run a = .ok (v,z) := by
+  rw [Check.exprBodyAt.eq_def] at body
+  change (Check.ifExprAt (d+1) (.mk (.if_ e yes (some other)) sp) w).run b = _ at body
+  obtain ⟨bs,ss,_,actual,run⟩ := checked body
+  obtain ⟨branches,spans,rfl⟩ := actual.unique (.more chain.shared)
+  have eq : bs = #[(e,yes)] ++ rows := Array.toList_inj.mp (by simpa using branches)
+  have same : ss = sites := Array.toList_inj.mp (List.cons.inj spans).2
+  subst bs ss
+  exact seed.resume run
+
+local notation "walk" => BodyLimits.Occurrence.visit
+variable {k : Focus}
+
+private theorem zeroPart {p : Part} (zero : count k.key.span p = 0) :
+    ∃ m, child k (walk m p.node) := by
+  unfold count at zero
+  split at zero
+  · rename_i room
+    obtain ⟨m,paid⟩ := room
+    exact ⟨m,fun _ => paid.none growsVisit⟩
+  split at zero <;> contradiction
+
+/-- Use the shared chain budget to exclude every flattened alternative
+and the nested type stamps. This includes a stripped final block. -/
+theorem IfChain.away (chain : IfChain other rows sites last)
+    (apart : Slots.Apart k.key.span (walk n (.expr other))) :
+    Good k rows ∧ Good k sites ∧ Good k (ifElse last) := by
+  obtain ⟨xs,ys,run,same⟩ := apart
+  have bound := chain.shared.cost k.key.span n xs ys run
+  rw [same,List.map_append,List.sum_append,List.map_cons,List.sum_cons,
+    List.map_nil,List.sum_nil] at bound
+  have none : k.key.span ∉ sites.toList := by
+    intro mem
+    unfold stamp at bound
+    rw [ite_eq_left mem] at bound
+    omega
+  have zero : ((parts rows.toList).map (count k.key.span)).sum = 0 := by omega
+  have final : count k.key.span (.expr (ifElse last)) = 0 := by omega
+  refine ⟨?_,fun _ mem _ eq => none (eq ▸ mem),?_⟩
+  · change Good k rows.toList
+    generalize rows.toList = rs at zero ⊢
+    induction rs with
+    | nil => intro _ mem; contradiction
+    | cons pair tail ih =>
+      simp only [parts,List.flatMap_cons,List.cons_append,List.nil_append,List.map_cons,
+        List.sum_cons,Nat.add_eq_zero_iff] at zero
+      obtain ⟨_,test⟩ := zeroPart zero.1
+      obtain ⟨_,block⟩ := zeroPart zero.2.1
+      exact Good.cons ⟨child.expr test,child.block block⟩ (ih zero.2.2)
+  · obtain ⟨_,out⟩ := zeroPart final
+    exact child.expr out
+
+private theorem laterRow {i : Nat} (ok : Good k rows) :
+    Good k (#[(e,yes)] ++ rows)[i+1]! := by
+  have same : (#[(e,yes)] ++ rows)[i+1]! = rows[i]! := by
+    simp [getElem!_def,← Array.getElem?_toList]
+  rw [same]
+  exact Good.arrayBang ok ⟨.inl rfl,.inr rfl⟩
+
+theorem IfSeed.beforeGuard (seed : IfSeed d b w (#[(e,yes)] ++ rows) last a hint)
+    (head : Good k yes) (more : Good k rows) (final : Good k (ifElse last))
+    (h : State k b) : State k a := by
+  cases seed with
+  | direct => exact h
+  | @search pick _ _ _ _ _ start =>
+    cases pick with
+    | some i =>
+      obtain ⟨_,_,early,_⟩ := start
+      have ok : Good k (#[(e,yes)] ++ rows)[i]!.2 := by
+        cases i with
+        | zero => simpa [getElem!_def,← Array.getElem?_toList] using head
+        | succ j => exact (laterRow (i := j) more).2
+      exact ((Slots.step d).blockAt _ _ ok h early).1
+    | none =>
+      obtain ⟨flag,_,alt⟩ := start
+      cases flag with
+      | true => obtain ⟨rfl,_⟩ := alt; exact h
+      | false =>
+        obtain ⟨_,early,_⟩ := alt
+        exact ((Slots.step d).exprAt _ _ final h early).1
+
+end Conditionals
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
   intro edge

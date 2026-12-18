@@ -438,6 +438,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``armOrder.unique, ``Prefix.remaining, ``RowAt.suffix,
     ``ArmContext.sameCaller, ``Anchored.arm,
     ``Anchored.seqFilter, ``Anchored.seqValue,
+    ``IfChain.shared, ``IfSeed.resume, ``IfChain.resume,
+    ``IfChain.away, ``IfSeed.beforeGuard,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
