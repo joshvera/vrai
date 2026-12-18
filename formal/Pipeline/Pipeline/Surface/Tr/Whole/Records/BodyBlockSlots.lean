@@ -232,6 +232,17 @@ private theorem fromInput (path : ChildPath i (Requirements.input c n w rhs) j l
     exact ⟨_,path⟩
   exact ⟨_,path⟩
 
+theorem assignmentPath (need : (Requirements.assign c n p w rhs).needs child)
+    (path : ChildPath i child j leaf) (gap : Frontier err j leaf) :
+    ∃ m, ChildPath i (.job c m (.value rhs)) j leaf := by
+  rcases need with eq | ⟨_,_,bad⟩
+  · cases eq
+    exact fromInput path gap
+  split at bad
+  · unfold Requirements.observed at bad
+    split at bad <;> exact False.elim bad
+  exact False.elim bad
+
 theorem LetRecording.follow (ok : LetRecording c x)
     (plan : Requirements.StatementPlan c n false x req) (need : req.needs child)
     (path : ChildPath i child j leaf) (gap : Frontier err j leaf) :
@@ -242,14 +253,8 @@ theorem LetRecording.follow (ok : LetRecording c x)
     | rejected => exact False.elim need
     | let_ _ _ how =>
       cases how
-      rcases need with eq | ⟨_,_,bad⟩
-      · cases eq
-        obtain ⟨_,tail⟩ := fromInput path gap
-        exact ⟨_,_,input,tail⟩
-      split at bad
-      · unfold Requirements.observed at bad
-        split at bad <;> exact False.elim bad
-      exact False.elim bad
+      obtain ⟨_,tail⟩ := assignmentPath need path gap
+      exact ⟨_,_,input,tail⟩
 
 /-- Block descent removes a job edge even when an annotated let also
 uses an argument and an expected-type edge at the same depth. -/
