@@ -21,30 +21,35 @@ variable {sp : Span} {p : Part} {m : Nat} {rows : List Row} {sites : List Span}
 open Classical in
 /-- Only counts zero, one, and at least two matter for a single slot.
 Quantifying over depth lets each nested branch use its own subwalk. -/
-noncomputable def count (sp : Span) (p : Part) : Nat :=
-  if ∃ m, Room sp (walk m p.node) 0 then 0
-  else if ∃ m, Room sp (walk m p.node) 1 then 1 else 2
+noncomputable def countAt (names : Bool) (sp : Span) (p : Part) : Nat :=
+  if ∃ m, ByRole.Room sp (walk m p.node) 0 (role names) then 0
+  else if ∃ m, ByRole.Room sp (walk m p.node) 1 (role names) then 1 else 2
 
 open Classical in
 noncomputable def stamp (sp : Span) (sites : List Span) := if sp ∈ sites then 1 else 0
 
-theorem countCost : Cost sp (walk m p.node) (count sp p) := by
-  unfold count
+variable {names : Bool}
+
+noncomputable def stampAt (names : Bool) (sp : Span) (sites : List Span) :=
+  if names then 0 else stamp sp sites
+
+theorem countCostAt : ByRole.Cost sp (walk m p.node) (countAt names sp p) (role names) := by
+  unfold countAt
   split
-  · exact growsVisit
+  · exact ByRole.growsVisit
   intro x y run
   split
   · rename_i no _
-    by_cases eq : y.count (pin sp) ≤ x.count (pin sp) + 0
+    by_cases eq : y.count (ByRole.pin sp (role names)) ≤ x.count (ByRole.pin sp (role names)) + 0
     · exact False.elim (no ⟨m,x,y,run,eq⟩)
     omega
   · rename_i no
-    by_cases eq : y.count (pin sp) ≤ x.count (pin sp) + 1
+    by_cases eq : y.count (ByRole.pin sp (role names)) ≤ x.count (ByRole.pin sp (role names)) + 1
     · exact False.elim (no ⟨m,x,y,run,eq⟩)
     omega
 
-theorem countPositive (cost : ∀ m, Cost sp (walk m p.node) 1) : 1 ≤ count sp p := by
-  unfold count
+theorem countPositiveAt (cost : ∀ m, ByRole.Cost sp (walk m p.node) 1 (role names)) : 1 ≤ countAt names sp p := by
+  unfold countAt
   split
   · rename_i h
     obtain ⟨n,room⟩ := h
@@ -52,8 +57,8 @@ theorem countPositive (cost : ∀ m, Cost sp (walk m p.node) 1) : 1 ≤ count sp
     contradiction
   · split <;> decide
 
-theorem countRoom (le : count sp p ≤ 1) : ∃ n, Room sp (walk n p.node) 1 := by
-  unfold count at le
+theorem countRoomAt (le : countAt names sp p ≤ 1) : ∃ n, ByRole.Room sp (walk n p.node) 1 (role names) := by
+  unfold countAt at le
   split at le
   · rename_i h
     obtain ⟨n,x,y,r,lt⟩ := h
@@ -62,7 +67,8 @@ theorem countRoom (le : count sp p ≤ 1) : ∃ n, Room sp (walk n p.node) 1 := 
   · assumption
   · contradiction
 
-private theorem finalCost : Cost sp (walk m (.expr last)) (count sp (.expr (finish last))) := by
+private theorem finalCost :
+    ByRole.Cost sp (walk m (.expr last)) (countAt names sp (.expr (finish last))) (role names) := by
   unfold finish
   split
   · rename_i t s eq
@@ -74,28 +80,31 @@ private theorem finalCost : Cost sp (walk m (.expr last)) (count sp (.expr (fini
     | succ n =>
       rw [BodyLimits.Occurrence.visit]
       dsimp only
-      rw [← Nat.zero_add (count sp (.expr t))]
-      refine Cost.seq growsAdd ?_
+      rw [← Nat.zero_add (countAt names sp (.expr t))]
+      refine ByRole.Cost.seq ByRole.growsAdd ?_
       cases n with
       | zero => intro _ _ h; contradiction
       | succ j =>
-        rw [blockSites,← Nat.zero_add (count sp (.expr t))]
-        exact Cost.seq (i := 0) (growsList fun _ => growsStmt) (countCost (p := .expr t))
-  · exact countCost (p := .expr last)
+        rw [blockSites,← Nat.zero_add (countAt names sp (.expr t))]
+        exact ByRole.Cost.seq (i := 0) (ByRole.growsList fun _ => ByRole.growsStmt) (countCostAt (names := names) (p := .expr t))
+  · exact countCostAt (names := names) (p := .expr last)
 
-theorem Chain.cost (chain : Chain root rows sites last) (sp : Span) (m : Nat) :
-    Cost sp (walk m (.expr root))
-      (stamp sp sites + ((parts rows ++ [Part.expr last]).map (count sp)).sum) := by
+theorem Chain.costAt (names : Bool) (chain : Chain root rows sites last) (sp : Span) (m : Nat) :
+    ByRole.Cost sp (walk m (.expr root))
+      (stampAt names sp sites + ((parts rows ++ [Part.expr last]).map (countAt names sp)).sum) (role names) := by
   induction chain generalizing m with
   | last =>
-    simp only [stamp,List.not_mem_nil,↓reduceIte,parts,List.flatMap_nil,List.nil_append,
+    simp only [stampAt,stamp,List.not_mem_nil,↓reduceIte,ite_self,parts,List.flatMap_nil,List.nil_append,
       List.map_cons,List.map_nil,List.sum_cons,List.sum_nil,Nat.add_zero,Nat.zero_add]
     exact finalCost
   | @more x t e s rows sites y tail ih =>
     cases m with
     | zero => intro _ _ h; contradiction
     | succ m =>
-      have head : Cost sp (BodyLimits.Occurrence.add .expression s) (stamp sp [s]) := by
+      have head : ByRole.Cost sp (BodyLimits.Occurrence.add .expression s) (stampAt names sp [s]) (role names) := by
+        cases names
+        case true => exact ByRole.growsAdd
+        change Cost sp _ (stamp sp [s])
         unfold stamp
         split
         · rename_i mem
@@ -104,14 +113,16 @@ theorem Chain.cost (chain : Chain root rows sites last) (sp : Span) (m : Nat) :
           cases run
           change a.count (pin sp) + 1 ≤ (pin sp :: a).count (pin sp)
           simp
-        · exact growsAdd
-      have tests := countCost (p := .expr x) (m := m) (sp := sp)
-      have yes := countCost (p := .block t) (m := m) (sp := sp)
+        · exact ByRole.growsAdd
+      have tests := countCostAt (names := names) (p := .expr x) (m := m) (sp := sp)
+      have yes := countCostAt (names := names) (p := .block t) (m := m) (sp := sp)
       have all := head.seq (tests.seq (yes.seq (ih m)))
       rw [BodyLimits.Occurrence.visit]
       dsimp only
-      apply all.weaker
-      have le : stamp sp (s :: sites) ≤ stamp sp [s] + stamp sp sites := by
+      have le : stampAt names sp (s :: sites) ≤ stampAt names sp [s] + stampAt names sp sites := by
+        cases names
+        case true => exact Nat.le_refl _
+        change stamp sp (s :: sites) ≤ stamp sp [s] + stamp sp sites
         unfold stamp
         split
         · rename_i mem
@@ -119,8 +130,26 @@ theorem Chain.cost (chain : Chain root rows sites last) (sp : Span) (m : Nat) :
           · rw [ite_eq_left List.mem_cons_self]; omega
           · rw [ite_eq_left h]; omega
         · exact Nat.zero_le _
-      simp only [parts,List.flatMap_cons,List.cons_append,List.nil_append,List.map_cons,List.sum_cons]
+      intro a b run
+      specialize all a b run
+      simp only [parts,List.flatMap_cons,List.cons_append,List.nil_append,List.map_cons,List.sum_cons] at all ⊢
       omega
+
+noncomputable def count (sp : Span) (p : Part) := countAt false sp p
+
+theorem countCost : Cost sp (walk m p.node) (count sp p) :=
+  countCostAt (names := false)
+
+theorem countPositive (cost : ∀ m, Cost sp (walk m p.node) 1) : 1 ≤ count sp p :=
+  countPositiveAt (names := false) cost
+
+theorem countRoom (le : count sp p ≤ 1) : ∃ n, Room sp (walk n p.node) 1 :=
+  countRoomAt (names := false) le
+
+theorem Chain.cost (chain : Chain root rows sites last) (sp : Span) (m : Nat) :
+    Cost sp (walk m (.expr root))
+      (stamp sp sites + ((parts rows ++ [Part.expr last]).map (count sp)).sum) :=
+  chain.costAt false sp m
 
 variable {a b u z : St} {ls rs : List Part} {w : Option Check.Ty} {v : V}
   {d : Nat} {c : ScanCx}
@@ -142,26 +171,30 @@ theorem Visits.indices (h : Visits b ps z) (valid : Index.State (Index.extent b)
     | expr => exact ih (((Index.step d).exprAt _ _ dest (Index.Extent.refl _) valid run).2.1)
     | block => exact ih (((Index.step d).blockAt _ _ dest (Index.Extent.refl _) valid run).2.1)
 
-theorem Visits.safe {k : Focus} (h : Visits b ps z)
-    (zero : (ps.map (count k.key.span)).sum = 0) (start : State k b) : State k z := by
+theorem Visits.safeAt {k : FocusAt names} (h : Visits b ps z)
+    (zero : (ps.map (countAt names k.key.span)).sum = 0) (start : State k b) : State k z := by
   induction h with
   | nil => exact start
   | @cons b p w d v a ps z run dest _ ih =>
     rw [List.map_cons,List.sum_cons,Nat.add_eq_zero_iff] at zero
     apply ih zero.2
-    have off : ∃ m, Room k.key.span (walk m p.node) 0 := by
+    have off : ∃ m, ByRole.Room k.key.span (walk m p.node) 0 (role names) := by
       have h := zero.1
-      unfold count at h
+      unfold countAt at h
       split at h
       · assumption
       split at h <;> contradiction
     obtain ⟨m,room⟩ := off
-    have away : child k (walk m p.node) := fun _ => room.none growsVisit
+    have away : child k (walk m p.node) := fun _ => room.none ByRole.growsVisit
     cases p with
     | expr =>
       exact ((Slots.step d).exprAt _ _ (child.expr (d := m) away) start run).1
     | block =>
       exact ((Slots.step d).blockAt _ _ (child.block (d := m) away) start run).1
+
+theorem Visits.safe {k : Focus} (h : Visits b ps z)
+    (zero : (ps.map (count k.key.span)).sum = 0) (start : State k b) : State k z :=
+  h.safeAt zero start
 
 theorem Visits.select (h : Visits b (ls ++ p :: rs) z) :
     ∃ a u d w v, Visits b ls a ∧ (Part.run d w p).run a = .ok (v,u) ∧
@@ -253,6 +286,74 @@ theorem Window.region {src dst} (part : Window b z src a u dst) (reg : Region c 
   exact ⟨reg.registry,reg.ready,part.valid,part.pre.cur.trans reg.home,
     part.post.trans reg.tables,fun site => reg.keep (part.inside site).1⟩
 
+/-- The same ordered interval protects either slot. Closing stamps
+contribute only to expression counts, never to resolution counts. -/
+def PartFrame (names : Bool) (b z : St) (root : Expr) (a u : St) (p : Part) :=
+  ∀ {pos}, (∀ n, ByRole.Cost pos (walk n p.node) 1 (role names)) →
+    (∀ n, ByRole.Cost pos (walk n (.expr root)) 1 (role names)) ∧
+    ∀ n, ByRole.Room pos (walk n (.expr root)) 1 (role names) →
+      (names = false → root.sp ≠ pos) ∧
+      (∃ j, ByRole.Room pos (walk j p.node) 1 (role names)) ∧
+      ∀ {k : FocusAt names}, k.key.span = pos → (State k b → State k a) ∧ (State k u → State k z)
+
+theorem Chain.isolateAt {nested : Array Span} {m : St}
+    (chain : Chain root rows (root.sp :: nested.toList) last)
+    (perm : (parts rows ++ [Part.expr last]).Perm (ls ++ p :: rs))
+    (pre : Visits b ls a) (post : Visits m rs u) (closing : Closing nested u z) :
+    PartFrame names b z root a m p := by
+  intro pos cost
+  have hit := countPositiveAt cost
+  have budget := fun n => chain.costAt names pos n
+  have total := total_eq (perm.map (countAt names pos))
+  rw [List.map_append (l₁ := ls),List.sum_append,List.map_cons,List.sum_cons] at total
+  refine ⟨fun n x y run => ?_,?_⟩
+  · have := budget n x y run
+    omega
+  intro n room
+  have bound := room.bound (budget n)
+  have off : names = false → pos ∉ root.sp :: nested.toList := by
+    rintro rfl mem
+    simp only [stampAt,Bool.false_eq_true,↓reduceIte,stamp,mem] at bound
+    omega
+  refine ⟨fun no eq => off no (by rw [eq]; exact List.mem_cons_self),
+    countRoomAt (names := names) (p := p) (by omega),?_⟩
+  intro k same
+  have good : Good k nested := by
+    intro s mem
+    cases names with
+    | true => trivial
+    | false =>
+      intro _ eq
+      exact off rfl (.tail _ ((eq.trans same) ▸ mem))
+  have left : (ls.map (countAt names pos)).sum = 0 := by omega
+  have right : (rs.map (countAt names pos)).sum = 0 := by omega
+  rw [← same] at left right
+  obtain ⟨_,_,_,_,closeRun⟩ := closing
+  exact ⟨pre.safeAt left,fun held => (closeSafeAt good (post.safeAt right held) closeRun).1⟩
+
+theorem selectFramed {branches : Array Row} {nested : Array Span} {order : List Part}
+    (chain : Chain root branches.toList (root.sp :: nested.toList) last)
+    (valid : Index.State (Index.extent b) b)
+    (perm : (parts branches.toList ++ [Part.expr last]).Perm order)
+    (visits : Visits b order u) (closing : Closing nested u z)
+    (hit : p ∈ parts branches.toList ++ [Part.expr last]) :
+    ∃ a m d w v, Window b z (.expr root) a m p ∧ (Part.run d w p).run a = .ok (v,m) ∧
+      Index.Good (Index.extent a) w ∧ PartFrame true b z root a m p := by
+  obtain ⟨ls,rs,rfl⟩ := List.mem_iff_append.mp (perm.mem_iff.mp hit)
+  obtain ⟨a,m,_,_,_,pre,run,dest,post⟩ := visits.select
+  have protect : PartFrame false b z root a m p := chain.isolateAt (names := false) perm pre post closing
+  have names : PartFrame true b z root a m p := chain.isolateAt (names := true) perm pre post closing
+  obtain ⟨_,_,_,_,closeRun⟩ := closing
+  refine ⟨a,m,_,_,_,⟨pre.progress,post.progress.during.trans
+    (closePass.progress (b := true) closeRun).during,fun off => pre.inactive off,
+    pre.indices valid,?_⟩,run,dest,names⟩
+  intro y cost
+  obtain ⟨whole,part⟩ := protect (pos := y.sp) cost
+  refine ⟨whole,?_,fun n room => (part n room).2⟩
+  intro e eq
+  cases eq
+  exact fun n room => (part n room).1 rfl
+
 theorem selectVisit {branches : Array Row} {nested : Array Span} {order : List Part}
     (chain : Chain root branches.toList (root.sp :: nested.toList) last)
     (valid : Index.State (Index.extent b) b)
@@ -261,42 +362,8 @@ theorem selectVisit {branches : Array Row} {nested : Array Span} {order : List P
     (hit : p ∈ parts branches.toList ++ [Part.expr last]) :
     ∃ a m d w v, Window b z (.expr root) a m p ∧ (Part.run d w p).run a = .ok (v,m) ∧
       Index.Good (Index.extent a) w := by
-  obtain ⟨first,vs,acc,out,closeRun⟩ := closing
-  obtain ⟨ls,rs,rfl⟩ := List.mem_iff_append.mp (perm.mem_iff.mp hit)
-  obtain ⟨a,m,_,_,_,pre,run,dest,post⟩ := visits.select
-  refine ⟨a,m,_,_,_,⟨pre.progress,post.progress.during.trans
-    (closePass.progress (b := true) closeRun).during,fun off => pre.inactive off,
-    pre.indices valid,?_⟩,run,dest⟩
-  intro y cost
-  have pos := countPositive cost
-  have budget := fun n => chain.cost y.sp n
-  have total := total_eq (perm.map (count y.sp))
-  rw [List.map_append (l₁ := ls),List.sum_append,List.map_cons,List.sum_cons] at total
-  have apart : ∀ n, Room y.sp (walk n (.expr root)) 1 →
-      y.sp ∉ root.sp :: nested.toList ∧ (ls.map (count y.sp)).sum = 0 ∧
-      (rs.map (count y.sp)).sum = 0 ∧ count y.sp p ≤ 1 := by
-    intro n room
-    have le := room.bound (budget n)
-    have none : y.sp ∉ root.sp :: nested.toList := by
-      intro mem
-      unfold stamp at le
-      rw [ite_eq_left mem] at le
-      omega
-    exact ⟨none,by omega,by omega,by omega⟩
-  refine ⟨fun n => (budget n).weaker (by omega),?_,?_⟩
-  · intro e eq
-    cases eq
-    intro n room same
-    exact (apart n room).1 (by rw [same]; exact List.mem_cons_self)
-  intro n room
-  obtain ⟨off,left,right,le⟩ := apart n room
-  refine ⟨countRoom le,?_⟩
-  intro k same
-  have good : Good k nested := by
-    intro s mem _ eq
-    exact off (.tail _ ((eq.trans same) ▸ mem))
-  rw [← same] at left right
-  exact ⟨pre.safe left,fun held => (closeSafe good (post.safe right held) closeRun).1⟩
+  obtain ⟨_,_,_,_,_,part,run,dest,_⟩ := selectFramed chain valid perm visits closing hit
+  exact ⟨_,_,_,_,_,part,run,dest⟩
 
 theorem Scheduled.select {branches : Array Row} {nested : Array Span}
     (chain : Chain root branches.toList (root.sp :: nested.toList) last)

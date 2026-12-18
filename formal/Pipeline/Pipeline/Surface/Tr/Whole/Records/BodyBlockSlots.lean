@@ -189,18 +189,51 @@ theorem Inputs.under {src dst} (inside : Inputs a u dst ss t) (part : Window b z
   obtain ⟨_,_,_,_,shape,known,input⟩ := inside.2 stmt hit
   exact ⟨_,_,_,_,shape,known,input.under part⟩
 
-theorem sequenceInputs (valid : Index.State (Index.extent b) b)
+/-- Retain the prefix and continuation of the very visit that supplies
+the type window. The tail and each initializer use the same scope. -/
+inductive InputAt (t : Expr) : St → St → List Stmt → St → St → Expr → Prop where
+  | tail {b z : St} : InputAt t b z [] b z t
+  | head {before after : St} {b z a : St} {ann : Option TypeExpr} {d : Nat}
+      {want w : Option Check.Ty} {p : Pattern} {ss : List Stmt} {rhs : Expr} {pos : Span} {v result : V}
+      (read : (ann.mapM (Check.tyAt d)).run b = .ok (want,before))
+      (pat : (Check.letPatternAt d p v.ty v.plain).run after = .ok ((),a))
+      (rest : (values d w ss t).run a = .ok (result,z)) :
+      InputAt t b z (.let_ p ann rhs pos :: ss) before after rhs
+  | next {before after : St} {b a z : St} {d : Nat} {x : Stmt} {ss : List Stmt} {e : Expr}
+      (run : (binding d x).run b = .ok ((),a))
+      (sub : InputAt t a z ss before after e) :
+      InputAt t b z (x :: ss) before after e
+
+def OrderedInput (b z : St) (ss : List Stmt) (t : Expr) (s : Span) (e : Expr) : Prop :=
+  ∃ a u d w v, Window b z (.block (.mk ss t s)) a u (.expr e) ∧
+    (Check.exprAt d e w).run a = .ok (v,u) ∧ Index.Good (Index.extent a) w ∧
+    InputAt t b z ss a u e
+
+theorem OrderedInput.next {e : Expr} (entry : OrderedInput a z ss t s e)
+    (head : (binding d x).run b = .ok ((),a))
+    (part : Window b z (.block (.mk (x :: ss) t s)) a z (.block (.mk ss t s))) :
+    OrderedInput b z (x :: ss) t s e := by
+  obtain ⟨_,_,_,_,_,win,run,good,trace⟩ := entry
+  exact ⟨_,_,_,_,_,part.trans win,run,good,.next head trace⟩
+
+theorem OrderedInput.entered {e : Expr} (entry : OrderedInput b z ss t s e) :
+    Entered b z (.block (.mk ss t s)) e := by
+  obtain ⟨_,_,_,_,_,win,run,good,_⟩ := entry
+  exact ⟨_,_,_,_,_,win,run,good⟩
+
+theorem orderedInputs (valid : Index.State (Index.extent b) b)
     (run : (values d w ss t).run b = .ok (v,z)) (dest : Index.Good (Index.extent b) w) :
-    Inputs b z (.block (.mk ss t s)) ss t := by
+    OrderedInput b z ss t s t ∧ ∀ stmt ∈ ss, ∃ p ann rhs pos,
+      stmt = .let_ p ann rhs pos ∧ BindingKnown p ∧ OrderedInput b z ss t s rhs := by
   induction ss generalizing b with
   | nil =>
     simp only [values,List.forIn_nil,pure_bind] at run
-    exact ⟨⟨_,_,_,_,_,finalWindow valid,run,dest⟩,by simp⟩
+    exact ⟨⟨_,_,_,_,_,finalWindow valid,run,dest,.tail⟩,by simp⟩
   | cons stmt ss ih =>
     obtain ⟨_,head,rest⟩ := valuesCons run
     obtain ⟨more,dest'⟩ := nextWindow (z := z) (ss := ss) (t := t) (s := s) valid head dest
-    have others := (ih more.valid rest dest').under more
-    refine ⟨others.1,?_⟩
+    have others := ih more.valid rest dest'
+    refine ⟨others.1.next head more,?_⟩
     intro x hit
     rcases List.mem_cons.mp hit with rfl | mem
     · cases x with
@@ -208,8 +241,18 @@ theorem sequenceInputs (valid : Index.State (Index.extent b) b)
       | let_ =>
         obtain ⟨_,_,⟨_,r,_,read,expr,_,pat⟩⟩ := BodyStmt.rhsRun head
         obtain ⟨child,good⟩ := inputWindow (r := r) (s := s) (pos := _) valid read pat rest
-        exact ⟨_,_,_,_,rfl,bindingKnown pat,_,_,_,_,_,child,expr,good⟩
-    exact others.2 _ mem
+        exact ⟨_,_,_,_,rfl,bindingKnown pat,_,_,_,_,_,child,expr,good,.head (v := r) read pat rest⟩
+    obtain ⟨_,_,_,_,eq,known,input⟩ := others.2 _ mem
+    exact ⟨_,_,_,_,eq,known,input.next head more⟩
+
+theorem sequenceInputs (valid : Index.State (Index.extent b) b)
+    (run : (values d w ss t).run b = .ok (v,z)) (dest : Index.Good (Index.extent b) w) :
+    Inputs b z (.block (.mk ss t s)) ss t := by
+  have entries := orderedInputs (s := s) valid run dest
+  refine ⟨entries.1.entered,?_⟩
+  intro stmt mem
+  obtain ⟨_,_,_,_,eq,known,input⟩ := entries.2 stmt mem
+  exact ⟨_,_,_,_,eq,known,input.entered⟩
 
 theorem blockInputs (valid : Index.State (Index.extent b) b)
     (run : (Check.blockAt d (.mk ss t s) w).run b = .ok (v,z)) (dest : Index.Good (Index.extent b) w) :
