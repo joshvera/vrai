@@ -1760,9 +1760,7 @@ theorem membershipAtUse {i j k : Nat} {l domain : SExpr} {sp : Span} {u : St}
   subst i
   exact probeChildrenAtVisit visit (children d rfl run)
 
-/-- A pending occurrence is never a direct integer literal. In particular
-an expected-site scan must continue into its value walk. -/
-theorem pendingScan {t : Check.Ty} (pending : Pending c t e.k)
+private theorem nonliteralScan {e : SExpr} (other : ¬ BodyExpr.ScanLiteral e.k)
     (visit : BodyExpr.VisitScan c n e) : ∃ j, Scanned (j+1) c n (.value e) := by
   have value : ∃ j, Scanned j c n (.value e) := by
     cases visit with
@@ -1771,14 +1769,60 @@ theorem pendingScan {t : Check.Ty} (pending : Pending c t e.k)
       unfold BodyLimits.AtTypeScan at h
       obtain ⟨_,_,walk⟩ := BodyLimits.splitRun h
       split at walk
-      · rw [‹e.k = _›] at pending
-        contradiction
-      · rw [‹e.k = _›] at pending
-        contradiction
+      · apply False.elim
+        apply other
+        rw [‹e.k = _›]
+        constructor
+      · apply False.elim
+        apply other
+        rw [‹e.k = _›]
+        constructor
       · exact ⟨_,walk⟩
   obtain ⟨_ | j,walk⟩ := value
   · contradiction
   exact ⟨j,walk⟩
+
+/-- A pending occurrence is never a direct integer literal. In particular
+an expected-site scan must continue into its value walk. -/
+theorem pendingScan {t : Check.Ty} (pending : Pending c t e.k)
+    (visit : BodyExpr.VisitScan c n e) : ∃ j, Scanned (j+1) c n (.value e) := by
+  refine nonliteralScan ?_ visit
+  intro literal
+  obtain ⟨kind,s⟩ := e
+  change BodyExpr.ScanLiteral kind at literal
+  cases literal <;> contradiction
+
+/-- The input of the expression induction suffices for every plain
+set or map tree. An expected-site scan also has to walk the collection
+itself, and pays for a positive value budget. -/
+theorem LiteralTree.collectionAtUse {e : SExpr} {c : Cx} {r u v Φ Γ τ}
+    (tree : LiteralTree (fun pos => c.wantAtRec c.unit pos = none) e)
+    (group : ¬ Atomic e)
+    (here : BodyUse rs d b e w r u v z n Φ Γ c τ)
+    (visit : BodyExpr.VisitScan c n e) : Ready n Φ Γ c e τ := by
+  have other : ¬ BodyExpr.ScanLiteral e.k := by
+    cases tree with
+    | atom leaf _ => exact (group leaf).elim
+    | set | map => intro h; cases h
+  obtain ⟨j,scan⟩ := nonliteralScan other visit
+  cases n with
+  | zero =>
+    unfold BodyLimits.Scanned at scan
+    have := (BodyLimits.Failure.valueSite scan).2
+    omega
+  | succ k =>
+    cases d with
+    | zero =>
+      have bad := here.finish.body
+      rw [Check.exprBodyAt.eq_def] at bad
+      contradiction
+    | succ i =>
+      have reached : ExprReached rs (i+1) b e w r u v z (k+1) Φ Γ c τ := by
+        cases tree with
+        | atom leaf _ => exact (group leaf).elim
+        | set => exact setReached here
+        | map => exact mapReached here
+      exact tree.collection group reached scan
 
 /-- Only a choice or a declared containment method in this family can
 supply a fixed width. Keep the remaining syntax in the shared induction. -/

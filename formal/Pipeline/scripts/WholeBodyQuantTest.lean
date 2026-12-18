@@ -477,23 +477,19 @@ theorem nestedMapWrites {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st
 entry takes the direct branch. The reached map supplies the set's
 saved type and the element writes needed for integer scans. -/
 theorem nestedReachedMap {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
-    {d l n : Nat} {xs : List SExpr} {q : Bool} {sp key inner : Span}
+    {d n : Nat} {xs : List SExpr} {q : Bool} {sp key inner : Span}
     {raw v : Check.V} {w : Option Check.Ty}
     {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {τ : Ty}
-    (here : BodyExpr.ExprReached rs (d+1) b
-      (.mk (.map [(.mk (.bool q) key,.mk (.set xs) inner)]) sp) w raw mid v z (n+1) Φ Γ c τ)
-    (scan : BodyLimits.Scanned (l+1) c (n+1)
-      (.value (.mk (.map [(.mk (.bool q) key,.mk (.set xs) inner)]) sp)))
+    (here : BodyExpr.BodyUse rs d b
+      (.mk (.map [(.mk (.bool q) key,.mk (.set xs) inner)]) sp) w raw mid v z n Φ Γ c τ)
+    (scan : BodyExpr.VisitScan c n
+      (.mk (.map [(.mk (.bool q) key,.mk (.set xs) inner)]) sp))
     (outer : c.wantAtRec c.unit sp = none)
     (left : c.wantAtRec c.unit key = none)
     (right : c.wantAtRec c.unit inner = none)
     (items : ∀ x ∈ xs, (∃ i, x.k = .int i) ∧ c.wantAtRec c.unit x.sp = none) :
-    BodyExpr.Ready (n+1) Φ Γ c (.mk (.map [(.mk (.bool q) key,.mk (.set xs) inner)]) sp) τ := by
-  apply mapLiteralAtVisit here outer scan
-  intro need
-  apply False.elim
-  apply need
-  refine .map outer ?_ ?_
+    BodyExpr.Ready n Φ Γ c (.mk (.map [(.mk (.bool q) key,.mk (.set xs) inner)]) sp) τ := by
+  refine LiteralTree.collectionAtUse (.map outer ?_ ?_) (by intro leaf; cases leaf) here scan
   · intro p mem
     obtain rfl := List.mem_singleton.mp mem
     exact .atom .boolean left
@@ -505,6 +501,19 @@ theorem nestedReachedMap {st b mid z : Check.St} {rs : BodyLimits.RequestRoots s
     cases x
     cases kind
     exact .atom .integer plain
+
+/-- An expected check of a set must visit its value, even when
+an element is a nested collection. No separate fuel bound is needed. -/
+theorem expectedSetTree {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d j n : Nat} {xs : List SExpr} {sp : Span} {raw v : Check.V} {w : Option Check.Ty}
+    {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {τ : Ty}
+    (here : BodyExpr.BodyUse rs d b (.mk (.set xs) sp) w raw mid v z n Φ Γ c τ)
+    (scan : BodyLimits.AtTypeScan j c (n+1) (.mk (.set xs) sp))
+    (plain : c.wantAtRec c.unit sp = none)
+    (items : ∀ x ∈ xs, LiteralTree (fun pos => c.wantAtRec c.unit pos = none) x) :
+    BodyExpr.Ready n Φ Γ c (.mk (.set xs) sp) τ :=
+  LiteralTree.collectionAtUse (.set plain items) (by intro leaf; cases leaf) here
+    (.expected scan (by intro literal; cases literal))
 
 /-- At any depth a plain singleton integer set needs a recursive
 translation exactly when its child has a recorded destination. -/
@@ -4069,6 +4078,7 @@ theorem tupleValueContexts :
     ``pivotInBounds, ``LiteralTree.probe, ``LiteralTree.pivotState, ``deferredPivot,
     ``collectionOfScan, ``singletonChildObligation, ``receiverChildObligation,
     ``LiteralTree.observe, ``nestedMapWrites,
+    ``LiteralTree.collectionAtUse, ``expectedSetTree,
     ``LiteralTree.input, ``LiteralTree.setInputs, ``LiteralTree.mapInputs, ``LiteralTree.collection, ``nestedReachedMap,
     ``setDescendantInside, ``setInsideAtVisit, ``mapInSetWrite,
     ``mapEntryInside, ``mapInsideAtVisit, ``setEntryElementWrite,

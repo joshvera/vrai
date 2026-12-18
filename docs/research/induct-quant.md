@@ -1,5 +1,25 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 175, translate plain collection trees from the expression induction
+
+`LiteralTree.collectionAtUse` consumes the actual `BodyUse` and
+`VisitScan`. The scan rules out a zero value budget, including
+when an expected check leads to the value walk. The checker body
+rules out zero depth. The recursion needs no child translation or
+recording assumption for plain literal trees.
+
+`nestedReachedMap` now starts from the two induction inputs with
+unrestricted depth and fuel. `expectedSetTree` starts with an expected
+scan and permits arbitrary nested literal elements. Local checks
+verified 688 quantifier reports, 53 output checks, 12 integration
+reports and both method controls.
+
+Remaining work includes the destination reads for unframed paths,
+the entry index and enclosing name frame for nested implicit calls,
+general child translations including `NeedsTranslation`, `DomainIH`,
+typed and general `PatternHistory`, tuple-key translation and
+recording, temporary freshness, picks and `checkedSound`.
+
 ## Checkpoint 174, recover checked set and map traces from body uses
 
 `mapReached` and `setReached` recover a full expression trace from
