@@ -3447,7 +3447,19 @@ the value translator's deeper scope.
 
 ## Checkpoint 349
 
-`stepOrderedScan` recovers the ordered suffix from a selected action. Only flat variants require evidence of a first refusal at the actual payload layout. The checked arms and the successful replay plan rule out exhaustion. The later Boolean alternative control now obtains its own pattern scan.
+`stepOrderedScan` recovers the ordered suffix from a selected action.
+Only flat variants require evidence of a first refusal at the actual
+payload layout. The checked arms and the successful replay plan rule
+out exhaustion. The later Boolean alternative control now obtains its
+own pattern scan.
+
+## Checkpoint 350
+
+`stepOrderedHead` recovers the layout, source origin, replay and
+successful pattern result with ready lets at each ordered head.
+The action body passes its own scan at the remaining budget.
+The exhaustive Boolean control derives the first test and reaches
+the second alternative without supplying either scan or the layout.
 
 ## Enumeration from the checker
 

@@ -4773,34 +4773,37 @@ example {Φ : TypedTLA.FnTyEnv} {F : TypedTLA.TyEnv → Type} {alg : Alg Φ F} {
     cases layout
     exact branches expr
 
--- The next alternative has spent one step on expansion and one
--- on the conditional test. Its own check supplies the constructor reads.
-example {Φ : TypedTLA.FnTyEnv} {σ : TypedTLA.Ty} {F : TypedTLA.TyEnv → Type}
+-- The exhaustive Boolean alternative spends one step on expansion
+-- and one on the first test. Its second head needs no separate layout,
+-- pattern scan, first match result or action scan.
+example {Φ : TypedTLA.FnTyEnv} {F : TypedTLA.TyEnv → Type}
     {alg : Alg Φ F} {out : Out Φ F} {st b u z : Check.St} {rs : BodyLimits.RequestRoots st}
-    {e body : SExpr} {s pos sp : Span} {p q : _root_.Surface.Pattern} {rest : Arms} {k d Γ c}
-    {v : Check.V} {r : PRes Φ}
+    {e body : SExpr} {s pos sp first last : Span} {k d Γ c} {v : Check.V}
     (selected : BodyLimits.roots st = .ok rs)
     (reached : BodyStmt.ActionReached rs (d+1) rs.state b []
-      (.mk (.match_ e (.mk (.mk (.or [p,q]) s) body pos :: rest)) sp) z (k+3+2) Γ c alg out)
-    (expr : (Check.exprAt d e none).run b = .ok (v,u))
-    (lay : Front.lay c.st Front.layDepth v.ty = some σ)
-    (single : ∀ ps a, p ≠ Pattern.mk (.or ps) a)
-    (first : matchPat .testing (k+1) c p v.ty σ (fun _ => varAt c.matchVar σ) = .ok r)
-    (test : r.isTrue = false) (typed : v.ty = .bool)
-    (last : ∀ ps a, q ≠ Pattern.mk (.or ps) a) :
-    Matched (Γ.extend c.matchVar σ) c k q v.ty (fun _ => varAt (Φ := Φ) c.matchVar σ) := by
-  have initial := QueueAt.start (c := c) (t := v.ty)
-    (input := fun _ => varAt (Φ := Φ) c.matchVar σ) (n := k+3)
-    (xs := .mk (.mk (.or [p,q]) s) body pos :: rest)
-  have expanded : QueueAt c v.ty (fun _ => varAt (Φ := Φ) c.matchVar σ) (k+3)
-      (.mk (.mk (.or [p,q]) s) body pos :: rest) (k+2)
-      (.mk p body pos :: .mk q body pos :: rest) := .expand initial
-  have later := QueueAt.next expanded single first test
-  obtain ⟨a,same,plan⟩ := stepOrderedScan selected reached expr (by
+      (.mk (.match_ e [.mk (.mk (.or [.mk (.bool true) first,.mk (.bool false) last]) s)
+        body pos]) sp) z (k+3+2) Γ c alg out)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u)) (typed : v.ty = .bool) :
+    Matched (Γ.extend c.matchVar .bool) c k (.mk (.bool false) last) .bool
+      (fun _ => varAt (Φ := Φ) c.matchVar .bool) ∧
+    ∃ a : BodyLimits.ScanCx, a.toCx = ValueScan.scanCx c ∧
+      BodyLimits.Failure.visit 999 a k (.action body) = .ok () := by
+  obtain ⟨σ,layout,heads⟩ := stepOrderedHead selected reached expr (by
     intro cs known
     rw [typed] at known
     contradiction)
-  exact stepQueuePlan selected reached expr lay later (later.patternPassed same same last plan)
+  rw [typed] at layout heads
+  cases layout
+  let input : Open Φ .bool := fun _ => varAt c.matchVar .bool
+  let xs : Arms := [.mk (.mk (.or [.mk (.bool true) first,.mk (.bool false) last]) s) body pos]
+  have expanded : QueueAt c .bool input (k+3) xs (k+2)
+      [.mk (.mk (.bool true) first) body pos,.mk (.mk (.bool false) last) body pos] :=
+    .expand (ps := [.mk (.bool true) first,.mk (.bool false) last]) (s := s)
+      (body := body) (pos := pos) (rest := []) .start
+  obtain ⟨r,hit,test⟩ : ∃ r, matchPat .testing (k+1) c (.mk (.bool true) first) .bool .bool input =
+      .ok r ∧ r.isTrue = false := by rw [matchPat]; exact ⟨_,rfl,rfl⟩
+  have later := QueueAt.next expanded (fun _ _ eq => by cases eq) hit test
+  exact (heads later (fun _ _ eq => by cases eq)).2.2
 
 -- Expansion and the first test leave a queue with one unit.
 -- The second pattern itself has zero fuel, so its span gets the limit.
@@ -4948,6 +4951,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``QueueAt.reaches, ``QueueLimit.issue,
     ``QueueAt.patternPassed,
     ``stepOrderedScan,
+    ``stepOrderedHead,
     ``scannedValueQueue, ``orderedPlan, ``scannedOrderedStepMatch,
     ``scannedStepMatch,
     ``scannedValueMatch,

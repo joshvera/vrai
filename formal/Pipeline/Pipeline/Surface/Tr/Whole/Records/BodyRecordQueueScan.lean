@@ -254,9 +254,10 @@ theorem stepOrderedScan {v : V}
       ∃ pts msg, c.payloadTys v.ty = .ok pts ∧
         FirstRefusal (Γ.extend c.matchVar (Front.sumTy pts)) c alg out n xs pts cs msg) :
     ∃ a : ScanCx, a.toCx = scanCx c ∧
+      BodyLimits.Failure.visit 999 a n (.value e) = .ok () ∧
       (ArmPlan.ordered a e.sp v.ty n xs).run 999 a true v.ty = .ok () := by
-  obtain ⟨a,same,_,plan⟩ := stepMatchScan selected here.site (stepScrutineeRead selected here expr)
-  refine ⟨a,same,?_⟩
+  obtain ⟨a,same,test,plan⟩ := stepMatchScan selected here.site (stepScrutineeRead selected here expr)
+  refine ⟨a,same,test,?_⟩
   cases names : c.ctorInfo v.ty with
   | error _ => rwa [orderedPlan same (scannedReplay plan) (.inl (notVariant names))] at plan
   | ok cs =>

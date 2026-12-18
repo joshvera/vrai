@@ -48,6 +48,36 @@ theorem stepReplayLeaf {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
   rw [← same]
   exact leaf.replayed plan
 
+/-- The queue uses the checked scrutinee's layout. Each conditional
+advance or expansion retains the source pattern result for the body. -/
+theorem stepOrderedHead {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
+    {rs : BodyLimits.RequestRoots st} {z u : St} {n} {v : V}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e xs) pos) z (n+2) Γ c alg out)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (retry : ∀ {cs}, c.ctorInfo v.ty = .ok cs → flatNames c v.ty xs = true →
+      ∃ pts msg, c.payloadTys v.ty = .ok pts ∧
+        FirstRefusal (Γ.extend c.matchVar (Front.sumTy pts)) c alg out n xs pts cs msg) :
+    ∃ σ, lay c.st layDepth v.ty = some σ ∧
+      ∀ {k p body loc rest},
+      QueueAt c v.ty (fun _ => varAt (Φ := Φ) c.matchVar σ) n xs (k+1) (.mk p body loc :: rest) →
+      (∀ ps s, p ≠ Pattern.mk (.or ps) s) →
+      Origin d v.ty rs.state u xs (.mk p body loc) ∧
+      (∃ j, j < checkDepth ∧ BodyLimits.replayPattern (ValueScan.scanCx c) (j+1) v.ty p = none) ∧
+      Matched (Γ.extend c.matchVar σ) c k p v.ty (fun _ => varAt (Φ := Φ) c.matchVar σ) ∧
+      ∃ a : ScanCx, a.toCx = ValueScan.scanCx c ∧
+        BodyLimits.Failure.visit 999 a k (.action body) = .ok () := by
+  obtain ⟨a,same,test,plan⟩ := stepOrderedScan selected here expr retry
+  obtain ⟨_,σ,layout⟩ := scannedSiteLayout same test (stepScrutineeRead selected here expr)
+  refine ⟨σ,layout,?_⟩
+  intro k p body loc rest path single
+  obtain ⟨_,_,checked,origin,clear⟩ := stepReplayLeaf selected here (path.leaf _ (.head _))
+  rw [expr] at checked
+  cases checked
+  exact ⟨origin,clear,stepQueuePlan selected here expr layout path
+    (path.patternPassed same same single plan),a,same,(path.reaches same single).passes plan⟩
+
 /-- The original pattern produced the checker state for this child.
 Expansion retains the exact source index and checked expectation. -/
 structure ArmSource (st : St) (d : Nat) (b : St) (e : SExpr) (xs : Arms)
