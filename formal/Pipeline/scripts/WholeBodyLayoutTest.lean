@@ -828,6 +828,18 @@ theorem siblingNat {d b x w z o p} (run : ValueRun d b x w z)
   · exact same
   exact narrowed.2
 
+open BodyHistory in
+/-- A name written before the final argument is still present in the
+completed model if the final resolution is uncontested. This includes
+a missing final entry, which would contradict the original write. -/
+theorem endpointNameSurvives {c b z d x w o p r}
+    (region : EndpointRegion c b z) (run : ValueRun d b x w z)
+    (good : Index.Good (Index.extent b) w)
+    (old : Pass.resolution b o p = some r) (clean : Pass.Uncontested c.st o p) :
+    Pass.resolution c.st o p = some r := by
+  have first := Index.Extent.trail (run.growth region.valid good).1
+  exact ((first.resolutions.trans region.later.resolutions) o p clean).2 r old
+
 open _root_.Surface in
 /-- An empty sequence gets its element type from the right operand.
 Both slots survive the index check and the enclosing range bound. -/
@@ -1031,6 +1043,84 @@ theorem endpointFieldInputs {c key d b z v x f g i s t loc}
   obtain ⟨base,idx⟩ := run.value.indexPair
   exact ⟨base.field.field.checked,base.field.checked,idx.checked⟩
 
+/-- A two-argument update used as a receiver keeps both recordings.
+The index has to survive the value check as well as both dispatches. -/
+theorem endpointMethodInputs {c key d b z v recv update idx val len inner outer}
+    (run : EndpointRun c key (.mk (.method (.mk (.method recv update
+      [.mk none idx,.mk none val]) inner) len []) outer) d b z v) :
+    CheckedValue c recv ∧ CheckedValue c idx ∧ CheckedValue c val := by
+  have call := run.value.method
+  exact ⟨call.method.checked,(call.methodArgument (.head _)).checked,
+    (call.methodArgument (.tail _ (.head _))).checked⟩
+
+/-- The inner call writes its dispatch after the selected argument.
+The outer call checks a sibling before recording its own dispatch. -/
+theorem endpointCallInputs {c key d b z v p q ts mem x y a h s t}
+    (run : EndpointRun c key (.mk (.call (.mk (.genericPath p ts (some mem)) h)
+      [.mk none (.mk (.call (.mk (.path q) a) [.mk none x]) s),.mk none y]) t) d b z v)
+    (enabled : _root_.Surface.Check.pathText q ≠ "enabled")
+    (steps : _root_.Surface.Check.pathText q ≠ "steps_to") :
+    CheckedValue c x ∧ CheckedValue c y := by
+  have inner := run.value.specializedArgument (.head _)
+  exact ⟨(inner.namedArgument enabled steps (.head _)).checked,
+    (run.value.specializedArgument (.tail _ (.head _))).checked⟩
+
+open _root_.Surface in
+/-- Dispatch in the first argument survives the outer call, even if
+the specialized type name could otherwise select an action predicate. -/
+theorem endpointNestedDispatch {g m c key d b z v p ts mem a s t recv f y}
+    (run : EndpointRun c key (.mk (.method recv f
+      [.mk none (.mk (.call (.mk (.genericPath p ts (some mem)) a) []) s),
+       .mk none y]) t) d b z v)
+    (hc : Check.checkModel g m true = .ok c.st)
+    (clean : BodyLimits.Failure.resolutionClash c p.span = false) :
+    ∃ r, BodyLimits.resolved c p.span = some r ∧ Specialized.Target r :=
+  (run.value.methodArgument (.head _)).specializedTarget hc clean
+
+open _root_.Surface in
+/-- The action is a probe, while its two inputs and the later target
+are all checked values in this conditional bound. -/
+theorem endpointStepsTo {c key d b z v p a x f y loc t pos yes no blk s}
+    (run : EndpointRun c key (.mk (.if_ (.mk (.call (.mk (.path p) a)
+      [.mk none (.mk (.method x f [.mk none y]) loc),.mk none t]) pos)
+      (.mk [] yes blk) (some no)) s) d b z v)
+    (st : Check.pathText p = "steps_to") :
+    CheckedValue c x ∧ CheckedValue c y ∧ CheckedValue c t := by
+  cases run.value.conditional with
+  | last final => exact False.elim (final _ _ _ rfl)
+  | more guard _ _ =>
+    obtain ⟨_,_,_,_,eq,probe,target⟩ := guard.stepsTo st
+    cases eq
+    obtain ⟨recv,args⟩ := probe.inputs .method
+    exact ⟨(recv rfl).checked,(args (.head _)).checked,target.checked⟩
+
+open _root_.Surface in
+/-- Recover a constant assignment from a path in the receiver of a
+method. The resolution and expression can have distinct source spans. -/
+theorem endpointReceiverConstant {g m c key d b z v p a f xs s k}
+    (run : EndpointRun c key (.mk (.method (.mk (.path p) a) f xs) s) d b z v)
+    (hc : Check.checkModel g m true = .ok c.st)
+    (clean : BodyLimits.Failure.resolutionClash c p.span = false)
+    (read : BodyLimits.resolved c p.span = some (.const k)) :
+    ∃ row x, c.st.consts.get? k = some row ∧ row.value = some x := by
+  obtain ⟨_,_,decl,saved⟩ := run.value.method.pathRead .plain hc clean
+  exact ConstantRows.value hc (decl k (Option.some.inj (saved.symm.trans read)))
+
+open _root_.Surface in
+/-- A shorthand between an explicit input and a spread has its own
+resolution. The two value children retain their separate type slots. -/
+theorem endpointRecordInputs {g m c key d b z v p ts left x mid base s f loc}
+    (run : EndpointRun c key (.mk (.field (.mk (.struct p ts
+      [(left,some x),(mid,none)] (some base)) s) f) loc) d b z v)
+    (hc : Check.checkModel g m true = .ok c.st)
+    (clean : BodyLimits.Failure.resolutionClash c mid.span = false) :
+    CheckedValue c x ∧ CheckedValue c base ∧
+      ∃ r, BodyLimits.resolved c mid.span = some r ∧ ∀ k, r ≠ Check.Res.fn k := by
+  have seen := run.value.field
+  exact ⟨(seen.recordInput (name := left) (.head _)).checked,
+    (seen.recordInput (name := default) (.tail _ (.tail _ (.head _)))).checked,
+    seen.shorthand hc (.tail _ (.head _)) clean⟩
+
 /-- Scanning a range length skips the range node itself. The checker still
 records the receiver range and both integer operands. -/
 theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
@@ -1211,6 +1301,7 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``EndpointValue.checked, ``EndpointValue.body, ``EndpointValue.single, ``EndpointValue.indexKey,
     ``endpointProjection, ``endpointIndexKey, ``endpointBoolChild,
     ``BodyHistory.Index.Extent.trail, ``BodyHistory.Index.Extent.write,
+    ``BodyHistory.Index.Safe.noteRes, ``endpointNameSurvives,
     ``BodyHistory.Index.afterTypeWrite, ``ValueRun.growth, ``EndpointRegion.siblings,
     ``EndpointRegion.pair, ``EndpointValue.indexPair, ``EndpointValue.rangePair, ``EndpointValue.paired,
     ``Operand.Order.trail, ``EndpointRegion.element, ``EndpointRegion.inferred,
@@ -1232,6 +1323,16 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``EndpointRegion.matchGap, ``EndpointValue.matchPath, ``endpointMatchInputs, ``endpointScalarArms,
     ``EndpointRegion.receiver, ``EndpointValue.field, ``EndpointValue.fieldPath, ``endpointFieldInputs,
     ``EndpointValue.method, ``EndpointValue.lengthPath, ``endpointLengthInputs,
+    ``EndpointRegion.argument, ``EndpointValue.methodArgument, ``EndpointValue.methodPath,
+    ``endpointMethodInputs, ``EndpointValue.namedArgument, ``EndpointValue.specializedArgument,
+    ``endpointCallInputs, ``EndpointValue.specializedTarget, ``EndpointValue.namedPath,
+    ``endpointNestedDispatch, ``EndpointValue.enabled, ``EndpointValue.stepsTo,
+    ``EndpointProbe.inputs, ``EndpointProbe.resolved, ``endpointStepsTo,
+    ``BodyHistory.Index.KeepsConstants.refl, ``BodyHistory.Index.KeepsConstants.insert,
+    ``EndpointValue.freeAt, ``EndpointValue.pathRead, ``EndpointValue.pathComplete,
+    ``endpointReceiverConstant, ``RecordVisit.Visits.trail, ``EndpointValue.recordInput,
+    ``EndpointValue.shorthand, ``EndpointValue.recordGap, ``EndpointValue.recordPath,
+    ``endpointRecordInputs,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,

@@ -12,8 +12,19 @@ theorem Safe.unit : Safe k (Check.unit) := by
   checker_index
 
 theorem Safe.noteRes a b : Safe k (Check.noteRes a b) := by
-  unfold Check.noteRes
-  checker_index
+  intro s le valid v z run
+  cases v
+  have names := Pass.ResFrame.note run
+  suffices frame : TypeTrail s z ∧ z.types = s.types ∧ z.boundExprs = s.boundExprs ∧
+      z.boundNames = s.boundNames ∧ State (extent s) z by
+    obtain ⟨trail,rows,keys,info,post⟩ := frame
+    have grow := Extent.write rows keys info trail
+    exact ⟨Extent.trans le grow,newer grow post,trivial⟩
+  simp only [Check.noteRes,StateT.run_bind,StateT.run_get,pure_bind] at run
+  repeat' first | split at run | cases run
+  all_goals
+    refine ⟨⟨KeepsSlots.ofTables keepSame keepSame,.refl _,names⟩,rfl,rfl,rfl,?_⟩
+    checker_index
 
 theorem Safe.notePat a b (_t : Good k b) : Safe k (Check.notePat a b) := by
   unfold Check.notePat

@@ -107,8 +107,36 @@ theorem frameAt [Support α] {p : M α} {v}
     (run : p.run b = .ok (v,z)) : FrameAt loc b z :=
   ⟨early.progress run,fun away h => (later away h run).1⟩
 
+/-- After the last argument, dispatch may still record a resolution.
+Retain the type trail even for a slot whose source span is shared. -/
+structure FinishAt (loc : Span) (b z : St) : Prop extends FrameAt loc b z where
+  trail : Index.TypeTrail b z
+  valid : Index.State (Index.extent z) z
+
+theorem FinishAt.here (valid : Index.State (Index.extent b) b) : FinishAt loc b b :=
+  ⟨.refl _,.refl _,valid⟩
+
+theorem FinishAt.trans (h : FinishAt loc b a) (t : FinishAt loc a z) : FinishAt loc b z :=
+  ⟨h.toFrameAt.trans t.toFrameAt,h.trail.trans t.trail,t.valid⟩
+
+/-- Only the state matters here. The return value may depend on the
+receiver or an earlier lookup outside this interval. -/
+theorem finishAt {p : M α} {v} (frame : FrameAt loc b z)
+    (valid : Index.State (Index.extent b) b)
+    (run : p.run b = .ok (v,z))
+    (index : Index.Safe (Index.extent b) (p >>= fun _ => pure ())) : FinishAt loc b z := by
+  have done : (p >>= fun _ => pure () : M Unit).run b = .ok ((),z) := by
+    rw [StateT.run_bind,run,okBind]
+    rfl
+  obtain ⟨le,ok,_⟩ := index (Index.Extent.refl _) valid done
+  exact ⟨frame,Index.Extent.trail le,ok⟩
+
+local macro "argument_index" : tactic => `(tactic|
+  (try simp only [bind_assoc,pure_bind]
+   checker_index))
+
 def TraceAt (loc : Span) (args : List Arg) (b z : St) :=
-  ∃ a u, FrameAt loc b a ∧ Index.State (Index.extent a) a ∧ Order a (values args) u ∧ FrameAt loc u z
+  ∃ a u, FrameAt loc b a ∧ Index.State (Index.extent a) a ∧ Order a (values args) u ∧ FinishAt loc u z
 
 theorem TraceAt.types (h : TraceAt loc args b z) : Trace args b z := by
   obtain ⟨_,_,first,valid,order,last⟩ := h
@@ -139,17 +167,20 @@ theorem read {f : St → M α}
 
 theorem after [Support β] (hit : CoversAt loc n args p)
     (early : ∀ x, Pass.Safe (f x))
-    (later : ∀ {names} {k : FocusAt names}, k.named loc → ∀ x, Slots.Safe k (f x)) :
+    (later : ∀ {names} {k : FocusAt names}, k.named loc → ∀ x, Slots.Safe k (f x))
+    (index : ∀ x m, Index.Safe m (f x >>= fun _ => pure ())) :
     CoversAt loc n args (p >>= f) := by
   intro b le valid v z run
   obtain ⟨x,_,start,post⟩ := bindRun run
   obtain ⟨_,_,first,ready,ord,tail⟩ := hit le valid start
-  exact ⟨_,_,first,ready,ord,tail.trans (frameAt (early x) (fun away => later away x) post)⟩
+  exact ⟨_,_,first,ready,ord,tail.trans
+    (finishAt (frameAt (early x) (fun away => later away x) post) tail.valid post (index x _))⟩
 
 theorem checked (types : Index.Good n ps) :
     CoversAt loc n args (Check.callArgsAt d args ps name s) := by
   intro b le valid vs z run
-  exact ⟨_,_,.refl _,valid,order run valid (Index.Bound.more le types),.refl _⟩
+  have ord := order run valid (Index.Bound.more le types)
+  exact ⟨_,_,.refl _,valid,ord,.here (ord.indices valid)⟩
 
 theorem failure {msg} : CoversAt loc n args (Check.err (α := α) s msg) := by
   intro b le valid v z run; contradiction
@@ -170,15 +201,19 @@ theorem selfCall {v : V} {m : Ident} {key : String} {out}
     · cases rest
     obtain ⟨_,_,argsRun,post⟩ := bindRun rest
     have types : Index.Good (Index.extent b) ps.tail := by checker_index
-    refine ⟨_,_,.refl _,valid,order argsRun valid types,frameAt ?_ ?_ post⟩
+    have ord := order argsRun valid types
+    refine ⟨_,_,.refl _,valid,ord,
+      finishAt (frameAt ?_ ?_ post) (ord.indices valid) post ?_⟩
     · checker_effect
-    intro names k clear
-    checker_slots
+    · intro names k clear
+      checker_slots
+    argument_index
 
 theorem viaSelf {v : V} {m : Ident} {key : String} {f : Option V → M V}
     (none : ∀ (b z : St) (a : V), (f .none).run b ≠ .ok (a,z))
     (some : ∀ x, Pass.Safe (f (.some x)))
-    (safe : ∀ {names} {k : FocusAt names}, k.named m.span → ∀ x, Slots.Safe k (f (.some x))) :
+    (safe : ∀ {names} {k : FocusAt names}, k.named m.span → ∀ x, Slots.Safe k (f (.some x)))
+    (index : ∀ x m, Index.Safe m (f (.some x) >>= fun _ => pure ())) :
     CoversAt m.span n args (Check.selfCallAt d v m key args s >>= f) := by
   intro b le valid a z run
   obtain ⟨x,_,first,last⟩ := bindRun run
@@ -186,13 +221,15 @@ theorem viaSelf {v : V} {m : Ident} {key : String} {f : Option V → M V}
   | none => exact False.elim (none _ _ _ last)
   | some x =>
     obtain ⟨_,_,pre,start,ord,tail⟩ := selfCall first valid
-    exact ⟨_,_,pre,start,ord,tail.trans (frameAt (some x) (fun away => safe away x) last)⟩
+    exact ⟨_,_,pre,start,ord,tail.trans
+      (finishAt (frameAt (some x) (fun away => safe away x) last) tail.valid last (index x _))⟩
 
 theorem single {e : Expr} {id : Option Ident} {w}
     (types : Index.Good n w) :
     CoversAt loc n [.mk id e] (Check.exprAt d e w) := by
   intro b le valid a z run
-  exact ⟨_,_,.refl _,valid,.cons run (Index.Bound.more le types) .nil,.refl _⟩
+  have ord : Order b [e] z := .cons run (Index.Bound.more le types) .nil
+  exact ⟨_,_,.refl _,valid,ord,.here (ord.indices valid)⟩
 
 theorem stopped {msg} : CoversAt loc n args (Check.err s msg >>= f) := by
   intro b le valid v z run
@@ -213,7 +250,8 @@ theorem branch {q : Prop} [Decidable q] {p' : M α}
 /-- The maps intrinsic checks its two set arguments directly, in order. -/
 theorem pair {x y : Expr} {i j} {f : V → V → M V}
     (early : ∀ a b, Pass.Safe (f a b))
-    (later : ∀ {names} {k : FocusAt names}, k.named loc → ∀ a b, Slots.Safe k (f a b)) :
+    (later : ∀ {names} {k : FocusAt names}, k.named loc → ∀ a b, Slots.Safe k (f a b))
+    (index : ∀ a b m, Index.Safe m (f a b >>= fun _ => pure ())) :
     CoversAt loc n [.mk i x,.mk j y] (do
       let a ← Check.exprAt d x none
       let b ← Check.exprAt d y none
@@ -221,8 +259,10 @@ theorem pair {x y : Expr} {i j} {f : V → V → M V}
   intro b _ valid v z run
   obtain ⟨a,_,first,rest⟩ := bindRun run
   obtain ⟨u,_,second,last⟩ := bindRun rest
-  exact ⟨_,_,.refl _,valid,.cons first Index.Good.none (.cons second Index.Good.none .nil),
-    frameAt (early a u) (fun away => later away a u) last⟩
+  have ord := Order.cons first Index.Good.none (.cons second Index.Good.none .nil)
+  exact ⟨_,_,.refl _,valid,ord,
+    finishAt (frameAt (early a u) (fun away => later away a u) last)
+      (ord.indices valid) last (index a u _)⟩
 
 end Covers
 
@@ -255,34 +295,45 @@ local elab "argument_step" : tactic => withMainContext do
   | ``MonadState.get => evalTactic (← `(tactic| (apply Covers.read; intro st upper typed)))
   | ``Check.positional => evalTactic (← `(tactic| apply Covers.positions))
   | ``Check.callArgsAt => evalTactic (← `(tactic|
-      (refine Covers.after (Covers.checked ?_) ?_ ?_
+      (refine Covers.after (Covers.checked ?_) ?_ ?_ ?_
        · checker_index
        · intro _; checker_effect
-       · intro _ _ away _; checker_slots)))
+       · intro _ _ away _; checker_slots
+       · intro _ _; argument_index)))
   | ``Check.exprAt => evalTactic (← `(tactic|
       (subst_vars
        first
-       | refine Covers.after (Covers.single ?_) ?_ ?_
+       | refine Covers.after (Covers.single ?_) ?_ ?_ ?_
          · checker_index
          · intro _; checker_effect
          · intro _ _ away _; checker_slots
-       | refine Covers.pair ?_ ?_
+         · intro _ _; first | argument_index | (split <;> argument_index)
+       | refine Covers.pair ?_ ?_ ?_
          · intro _ _; split <;> checker_effect
          · intro _ _ away _ _
            split
            · checker_slots
            · intro _ _ _ _ run
              obtain ⟨_,_,bad,_⟩ := bindRun run
+             contradiction
+         · intro _ _ _
+           split
+           · argument_index
+           · rw [bind_assoc]
+             intro _ _ _ _ _ run
+             obtain ⟨_,_,bad,_⟩ := bindRun run
              contradiction)))
   | ``Check.selfCallAt => evalTactic (← `(tactic|
-      (refine Covers.viaSelf ?_ ?_ ?_
+      (refine Covers.viaSelf ?_ ?_ ?_ ?_
        · intro _ _ _ h
          obtain ⟨_,_,_,bad⟩ := bindRun h
          first | contradiction | (obtain ⟨_,_,bad,_⟩ := bindRun bad; contradiction)
        · intro _; try dsimp only
          checker_effect
        · intro _ _ away _; try dsimp only
-         checker_slots)))
+         checker_slots
+       · intro _ _; try dsimp only
+         argument_index)))
   | _ => evalTactic (← `(tactic|
       (refine Covers.before ?_ ?_ ?_ ?_
        · checker_index

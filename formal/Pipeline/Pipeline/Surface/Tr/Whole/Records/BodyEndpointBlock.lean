@@ -76,7 +76,7 @@ theorem block (reg : EndpointRegion c b z) (good : Index.Good (extent b) w)
     apply (sequence scope.valid dest seq).2
     apply inside.before
     cases leave
-    exact ⟨Index.KeepsSlots.refl _,Index.PreservesTypes.refl _⟩
+    exact ⟨Index.KeepsSlots.refl _,Index.PreservesTypes.refl _,Pass.ResFrame.same rfl rfl rfl⟩
 
 end EndpointRegion
 
