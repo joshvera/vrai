@@ -2543,19 +2543,23 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   intro i a e t p m v z σ k f _ eq _ fits sub test
   exact (go (by omega) sub fits test).1
 
--- A nested tuple needs neither the general marked callback nor a
--- supplied translation of the inner pair. The outer lookup is open.
+-- Only the marked caller is available for the nested pair. The outer
+-- lookup must spend one unit before the inner tuple can be visited.
 open TypedTLA in
 example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
-    {d b x y z t s w raw mid result after fuel Γ c τ depth n}
+    {d b x y z t s w raw mid result after fuel Γ c τ depth n dst}
     (here : Visit rs (d+1) b (.mk (.tuple [x,.mk (.tuple [y,z]) t]) s)
-      w raw mid result after fuel Γ c τ)
+      w raw mid result after (fuel+1) Γ c τ)
     (selected : BodyLimits.roots st = .ok rs) (fits : n ≤ fuel)
-    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n
+    (hit : c.wantAtRec c.unit s = some dst)
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1)
       (.value (.mk (.tuple [x,.mk (.tuple [y,z]) t]) s)))
-    (go : ∀ {mark}, SmallerValues rs Φ Γ {c with met := mark} d) :
-    BodyExpr.Ready n Φ Γ c (.mk (.tuple [x,.mk (.tuple [y,z]) t]) s) τ :=
-  here.tupleReady selected fits scan go
+    (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.tuple [x,.mk (.tuple [y,z]) t]) s) τ := by
+  apply here.converted selected trivial hit
+  refine (ValueEntry.marked hit).tupleTerm here fits scan tuplePrefixScope ?_
+  intro i a e t p m v z σ k f _ eq _ room sub child
+  exact (go (by omega) sub room child).1
 
 -- Conversion spends one unit before the Boolean wildcard test.
 -- The scrutinee keeps five units and the arm gets four.
