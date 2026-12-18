@@ -21,16 +21,65 @@ private theorem statementDepth {tail step xs Γ}
     (path : BodyStmt.StmtPath rs tail step d b xs n Γ c) : d = checkDepth-1 := by
   induction path <;> first | rfl | assumption
 
-private theorem visitDepth {actual}
-    (path : BodyExpr.VisitPath rs c actual d b e w n) : d ≤ checkDepth-1 := by
-  induction path with
-  | root _ _ pos => cases pos <;> omega
-  | predicate site => exact Nat.le_of_eq (statementDepth site.path)
-  | guard site | guardLet site | returned site _ _ =>
-    have depth := statementDepth site.path
-    omega
-  | arithLeft _ _ _ _ left _ | logicLeft _ _ _ _ left _ => cases left <;> omega
-  | _ => omega
+/-- A statement value is checked at one of the first two levels.
+Only recursive expression edges can lead to a lower depth. -/
+def PendingWrite (d : Nat) : Prop := d < checkDepth-2
+
+/-- Keep exactly the statement witnesses used to protect a value
+and its descendants. A nested path can change the target scope. -/
+private inductive StatementVisit (rs : RequestRoots st) (c : Cx) :
+    Nat → St → SExpr → Option Check.Ty → Prop where
+  | root {g m step r b d u x w fuel}
+      (checked : Check.checkModel g m true = .ok st)
+      (entry : BodyEntry.Entry rs step r b c (.graph g m))
+      (pos : BodyExpr.RootSite rs r b step d u x w fuel) :
+      StatementVisit rs c d u x w
+  | predicate {i b x n Γ} (site : BodyStmt.StmtReached rs false i b [] x n Γ c) :
+      StatementVisit rs c i b x (some .bool)
+  | returned {i b z x n Γ} (site : BodyStmt.StmtReached rs true (i+1) b [] x (n+1) Γ c)
+      (ordinary : BodyExpr.Ordinary x) (probe : (Check.actionCallAt i x).run b = .ok (none,z)) :
+      StatementVisit rs c i z x (some rs.state)
+  | guard {i b x s ss tail n Γ}
+      (site : BodyStmt.StmtReached rs true (i+1) b (.require x s :: ss) tail (n+1) Γ c) :
+      StatementVisit rs c i b x (some .bool)
+  | guardLet {i b p x s ss tail n Γ}
+      (site : BodyStmt.StmtReached rs true (i+1) b (.requireLet p x s :: ss) tail n Γ c) :
+      StatementVisit rs c i b x none
+
+set_option maxHeartbeats 1000000 in
+private theorem visitPosition {actual}
+    (path : BodyExpr.VisitPath rs c actual d b e w n) :
+    d ≤ checkDepth-1 ∧ (actual = true → PendingWrite d ∨ StatementVisit rs c d b e w) := by
+  unfold PendingWrite
+  induction path
+  case root checked entry pos =>
+    exact ⟨by cases pos <;> omega,fun _ => .inr (.root checked entry pos)⟩
+  case predicate site =>
+    exact ⟨Nat.le_of_eq (statementDepth site.path),fun _ => .inr (.predicate site)⟩
+  case guard site =>
+    exact ⟨by have := statementDepth site.path; omega,fun _ => .inr (.guard site)⟩
+  case guardLet site =>
+    exact ⟨by have := statementDepth site.path; omega,fun _ => .inr (.guardLet site)⟩
+  case returned site ordinary miss =>
+    exact ⟨by have := statementDepth site.path; omega,fun _ => .inr (.returned site ordinary miss)⟩
+  case arithLeft left ih | logicLeft left ih =>
+    cases left <;> refine ⟨by omega,fun eq => .inl ?_⟩ <;> have := eq_of_beq eq <;> omega
+  all_goals
+    first
+      | exact ⟨by omega,fun _ => .inl (by omega)⟩
+      | case typedPrefix => exact ⟨by omega,nofun⟩
+      | case argument =>
+          rename_i pos _ _ _ _
+          cases pos <;> exact ⟨by omega,fun _ => .inl (by omega)⟩
+      | case heldField =>
+          rename_i pos _ _ _
+          have bound {c sp i b kind w n j a x t m}
+              (slot : BodyExpr.Slot c sp i b kind w n j a x t m) : j + 3 ≤ i := by
+            cases slot <;> omega
+          have := bound pos
+          exact ⟨by omega,fun _ => .inl (by omega)⟩
+      | rename_i order _
+        cases order <;> exact ⟨by omega,fun _ => .inl (by omega)⟩
 
 private theorem rootSlot {g : Graph} {model : String} {r : BodyLimits.Root}
     {ss tail s}
@@ -892,10 +941,6 @@ theorem returnedEntryWrite {a s m u last out : St} {sp : Span} {Γ : TyEnv}
 
 end Statements
 
-/-- A statement value is checked at one of the first two levels.
-Only recursive expression edges can lead to a lower depth. -/
-def PendingWrite (d : Nat) : Prop := d < checkDepth-2
-
 /-- Use the selected committed write at statement positions. Only
 nested expression positions need further history. -/
 theorem visitSurvives {v : Check.V}
@@ -904,9 +949,9 @@ theorem visitSurvives {v : Check.V}
     (run : (Check.exprAt d e w).run b = .ok (v,z))
     (other : PendingWrite d → BodyStmt.TypeWrite.Survives c z e.sp) :
     BodyStmt.TypeWrite.Survives c z e.sp := by
-  unfold BodyExpr.ValuePath at path
-  generalize actualEq : true = actual at path
-  cases path with
+  rcases (visitPosition path).2 rfl with pending | site
+  · exact other pending
+  cases site with
   | root checked entry pos =>
     cases pos with
     | predicate body => exact rootSlot checked selected scan entry body (.result rfl run)
@@ -924,16 +969,6 @@ theorem visitSurvives {v : Check.V}
     obtain ⟨_,_,checked⟩ := site.checked
     obtain ⟨history⟩ := BodyHistory.checkedHistory checked
     exact statementPath history selected site.path (.guard run (.here run))
-  | arithLeft parent _ _ _ _ | logicLeft parent _ _ _ _ =>
-    have depth := visitDepth parent
-    have eq := eq_of_beq actualEq.symm
-    exact other (by unfold PendingWrite; omega)
-  | stored parent _ _ | item parent _ _ | component parent _ | indexed parent _
-  | indexKey parent _ _ _ _ _ | endpoint parent _ _ | negated parent _
-  | minus parent _ _ _ | operand parent _ _ _ _ | arithRight parent _ _ _ _
-  | logicRight parent _ _ _ _ =>
-    have depth := visitDepth parent
-    exact other (by unfold PendingWrite; omega)
 
 /-- At statement depth, protect a descendant through the actual
 predicate or action suffix. A return also has a call probe. -/
@@ -945,10 +980,7 @@ private theorem childAtVisit {out : St} {parent : SExpr} {v : Check.V}
     (same : ∀ a, (Check.actionCallAt d parent).run a = .ok (none,b) → a = b)
     (child : InsideValue b out parent e z) :
     BodyStmt.TypeWrite.Survives c z e.sp := by
-  unfold PendingWrite at shallow
-  unfold BodyExpr.ValuePath at path
-  generalize actualEq : true = actual at path
-  cases path with
+  cases ((visitPosition path).2 rfl).resolve_left shallow with
   | root checked entry pos =>
     cases pos with
     | returned body ordinary probe =>
@@ -974,16 +1006,6 @@ private theorem childAtVisit {out : St} {parent : SExpr} {v : Check.V}
     obtain ⟨_,_,checked⟩ := site.checked
     obtain ⟨history⟩ := BodyHistory.checkedHistory checked
     exact statementPath history selected site.path (.matching run child)
-  | arithLeft parent _ _ _ _ | logicLeft parent _ _ _ _ =>
-    have depth := visitDepth parent
-    have eq := eq_of_beq actualEq.symm
-    omega
-  | stored parent _ _ | item parent _ _ | component parent _ | indexed parent _
-  | indexKey parent _ _ _ _ _ | endpoint parent _ _ | negated parent _
-  | minus parent _ _ _ | operand parent _ _ _ _ | arithRight parent _ _ _ _
-  | logicRight parent _ _ _ _ =>
-    have depth := visitDepth parent
-    omega
 
 /-- Membership in a predicate, guard, binding or return can use
 the committed write of any child protected through its check. -/
