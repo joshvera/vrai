@@ -2907,6 +2907,14 @@ state. From the committed entry and frame it derives the checker
 result for self and the translated variable under a field marker.
 It assumes neither a component visit nor a receiver translation.
 
+## Checkpoint 272
+
+`Visit.converted` no longer assumes a fresh marker. When it already
+matches this span, `Enclosing.more` uses `Fuel.atType` and excludes
+the expected-type literal shortcuts to recover the result at the
+larger budget. Otherwise the ordinary conversion proof applies.
+This prepares for nested receivers under an outer marker.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

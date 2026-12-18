@@ -2416,6 +2416,17 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     ↓reduceIte,nominal,StateT.run_pure]
   <;> rfl
 
+-- When a caller has already paid for this field's conversion, an
+-- additional unit of fuel does not require a second conversion.
+open TypedTLA in
+example {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {τ : Ty} {x : SExpr}
+    {s : Span} {f : Ident} {n : Nat}
+    (done : ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)}
+      (.mk (.field x f) s) = .ok ⟨τ,a⟩) :
+    BodyExpr.Ready (n+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)}
+      (.mk (.field x f) s) τ :=
+  Enclosing.more trivial done
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4251,6 +4262,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.conversionPair, ``Visit.destination,
     ``Visit.conversionParts,
     ``ValuePath.unmarked,
+    ``Enclosing.more,
     ``natField, ``Visit.converted,
     ``componentBudget, ``fieldBudget,
     ``Visit.fieldBranch,

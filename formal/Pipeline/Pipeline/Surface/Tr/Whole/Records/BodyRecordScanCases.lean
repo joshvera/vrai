@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Fuel
 import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordShortSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun
@@ -531,6 +532,34 @@ theorem Visit.directTuple {x j pos v σ k cs}
   | self => exact here.tupleSelf selected base ty item
   | path seen => exact here.tupleLocal selected base ty item seen
 
+/-- An enclosing form has no literal shortcut in trAt. Recover its
+translation when a caller has already paid this span's conversion. -/
+theorem Enclosing.more {k} (kind : Enclosing k)
+    (inner : ∃ a, tr n Φ Γ c (.mk k s) = .ok ⟨τ,a⟩) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk k s) τ := by
+  obtain ⟨a,run⟩ := (BodyExpr.readyOfValue (by
+    rintro ⟨_,eq⟩
+    change k = .set _ at eq
+    subst k
+    contradiction) inner).2
+  have lifted := Fuel.atType (k' := n+2) (by omega) run
+  refine ⟨?_,a,lifted⟩
+  simp only [trAt.eq_def] at lifted
+  split at lifted
+  · rename_i eq; cases eq; contradiction
+  · rename_i eq; cases eq; contradiction
+  · rename_i eq; cases eq; contradiction
+  cases value : tr (n+1) Φ Γ c (.mk k s) with
+  | error err => rw [value] at lifted; contradiction
+  | ok t =>
+    obtain ⟨ty,term⟩ := t
+    simp only [value,Bind.bind,Except.bind,STm.at,Tm.at?] at lifted
+    split at lifted
+    · rename_i same
+      subst ty
+      exact ⟨term,rfl⟩
+    contradiction
+
 /-- Reassemble the translator's conversion wrapper from its marked
 recursive call. Scalar Nat and nested conversions share the same
 destination proof and consume a single translation step. -/
@@ -540,13 +569,16 @@ theorem Visit.converted {k dst}
     (hit : c.wantAtRec c.unit s = some dst)
     (inner : ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk k s) = .ok ⟨τ,a⟩) :
     BodyExpr.Ready (n+1) Φ Γ c (.mk k s) τ := by
+  by_cases same : c.met = some (c.unit,s.lo,s.hi)
+  · rw [← same] at inner
+    exact kind.more inner
   apply BodyExpr.readyOfValue
   · rintro ⟨es,eq⟩
     change k = .set es at eq
     subst k
     contradiction
   obtain ⟨src,stored,_,layout,parts⟩ := here.conversionParts selected kind hit
-  exact parts.convert stored hit layout (by rw [here.path.unmarked]; rfl) inner
+  exact parts.convert stored hit layout (by simpa using same) inner
 
 /-- A stored self projection needs no recursive translation
 hypothesis, even if the projected field has a destination. -/
