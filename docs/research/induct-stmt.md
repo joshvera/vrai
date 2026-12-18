@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 671 named
+The `experimental-whole-batch` recipe builds it and checks all 675 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses.
@@ -163,6 +163,13 @@ the table evidence after its actual prefix. This proves
 `LetLookups.valueCall` under root selection. The gate checks that the
 checker accepts a parameterless formula function and rejects an action
 with the same return type and body.
+
+[BodyStmtInline](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtInline.lean)
+recovers the scan for the actual receiver and arguments of a bound
+action. `StmtReached.boundLayouts` derives the result and parameter
+layouts, including the receiver. `InlineScan.checks` also rules out a
+receiver mismatch, a Nat result and an active call. The gate varies
+only the receiver type to check the missing-layout diagnostic.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a
@@ -377,9 +384,8 @@ receiver type. `StmtReached.valueDispatch` transports the signature
 through argument checks and both recording wrappers. A constructor
 resolution cannot become a function target at a clean site.
 `Calls.notVeto` rules out inherited targets on `maps`, `enabled` and
-`steps_to`. The remaining `valueCall` obligation requires a final
-function target without a local function signature at a site that
-may omit its write. The remaining sites are inferred `Some` or
+`steps_to`. `letLookups` now excludes inherited action targets
+when a write may be skipped. The affected sites are inferred `Some` or
 `Option::Some` and methods that return directly after
 checking builtin arguments. The gate checks an ordinary function write
 and an inferred `Some` with no write.

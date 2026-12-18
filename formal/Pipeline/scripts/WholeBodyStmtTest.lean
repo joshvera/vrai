@@ -38,6 +38,22 @@ private def checkPair (step : Bool) :=
   else (binding 8 (pairStmt false)).run start
 
 private def ctx (st : St) := Cx.forCall st 0 "test" "test"
+/-- A receiver is part of the layout check even when there are no
+explicit arguments. Keep the result type fixed in both runs. -/
+private def scanReceiver (t : Check.Ty) :=
+  let f := { takeFn with selfParam := some ⟨.move,default⟩, body := .mk [] literal default }
+  let st := { actionStart with
+    fnDefs := start.fnDefs.insert "take" (f,0)
+    callables := start.callables.insert "take" (.action [t] .bool) }
+  let a : BodyLimits.ScanCx := { ctx st with source := Thunk.mk fun _ => none }
+  BodyLimits.Failure.inlineCall 999 a 20 ⟨13,17⟩ "take" (some literal) []
+
+#eval show IO Unit from do
+  let .ok () := scanReceiver .bool
+    | throw <| IO.userError "bound receiver with a layout rejected"
+  let .error ⟨.limit .staticScalar,0,"test",⟨13,17⟩,_⟩ := scanReceiver .str
+    | throw <| IO.userError "missing bound receiver layout went unnoticed"
+
 private def plan (c : Cx) (step : Bool) : PRes noFns :=
   let v : Open noFns pairTy := fun _ => do
     (← varAt (c.temp "l") pairTy).at? pairTy "a tuple"
@@ -1855,6 +1871,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Ordinary.Good.resolveModel, ``Ordinary.start, ``Ordinary.transfer, ``Ordinary.Safe.checkedBlock,
     ``Ordinary.carry, ``Ordinary.selectedBlock,
     ``Sites.LocalWrite.excluded, ``StmtReached.noInherited, ``letLookups,
+    ``Calls.CallSite.actuals, ``StmtReached.boundScan, ``InlineScan.checks, ``StmtReached.boundLayouts,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,

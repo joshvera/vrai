@@ -2,7 +2,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyStmtCommitted
 import Pipeline.Surface.Tr.Whole.Records.BodyCases
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtAction
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtNames
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtReads
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtInline
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuardCheck
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtTuple
 
@@ -251,8 +251,8 @@ structure ActionLetChildren (rs : RequestRoots st) (alg : Alg Φ F) : Prop where
     StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail (j+2) Γ c →
     ¬ Draw p e → Probe d b ann e w (some call) z →
     calledAction c e = some (call.key,recv,args) →
-    Scanned 1000 (scanCx c) (j+2) (.action e) →
-    ∃ σ, Front.lay st Front.layDepth call.state = some σ ∧ BodyEntry.Scope z Γ c ∧
+    InlineScan c j call recv args →
+    ∀ {σ}, Front.lay st Front.layDepth call.state = some σ → BodyEntry.Scope z Γ c ∧
       InlineChild Φ Γ c (j+1) alg call.key recv args σ
   draw : ∀ {d b ann s xs tail n Γ c w z v u t} {x one : Ident} {path pat pos fn arg sp},
     StmtReached rs true (d+1) b (.let_ (.mk (.path ⟨[x],path⟩) pat) ann
@@ -278,9 +278,11 @@ theorem actionLet (selected : BodyLimits.roots st = .ok rs)
     exact .value plain ⟨a,v,u,probe,expr,rfl,pat⟩ room child name pattern
   · rintro j w call z rfl room plain source
     obtain ⟨key,_,sig,recv,args,_,_,called,_⟩ := here.positive selected plain source
-    obtain ⟨_,seen,scan⟩ := (here.path.scanned selected here.scan).bound
+    obtain ⟨_,seen,_⟩ := (here.path.scanned selected here.scan).bound
       (here.notChoice selected plain) key sig
-    obtain ⟨σ,lay,scope,invoke⟩ := ih.invoke here plain source called scan
+    obtain ⟨σ,lay⟩ := here.boundLayouts selected plain source call.state (.head _)
+    have scan := here.boundScan selected plain source called
+    obtain ⟨scope,invoke⟩ := ih.invoke here plain source called scan lay
     have frame := here.frame.afterCheck (probeEffect source) (probeOwner source) scope
     obtain ⟨a,u,ws,read,edge,writes,rfl⟩ := here.boundWrites selected head plain source
     have after := frame.afterStep edge
