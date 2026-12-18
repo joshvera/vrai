@@ -1386,6 +1386,16 @@ exact remaining fuel. The tuple control supplies neither the source
 type nor a separate value visit. Building the conversion term remains
 open.
 
+## Checkpoint 73
+
+`BodyRecordConversion` separates building the recursive Nat test
+(`PartsAt`) from applying it under the generated map binder.
+`PartsAt.meet` preserves the destination layout for either test
+result. `nestedDestination` consumes the smaller ready value and
+that test construction. Identical types close by `PartsAt.same`,
+exercised on an option of Nat. Different types still need the
+induction from the conversion scan.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

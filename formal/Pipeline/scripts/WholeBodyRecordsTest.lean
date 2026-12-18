@@ -37,6 +37,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordPatternScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordRowChecks
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordStructScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordExplicit
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordConversion
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordInduction
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
@@ -155,6 +156,15 @@ example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : C
       k = j+2 ∧ BodyLimits.Scanned depth (BodyStmt.scanCx c) j (.value e) := by
   rw [← target]
   exact site.nestedScan here selected ty start decl finish (by rw [target]; rfl) plain
+
+-- A previously checked option of Nat still takes the nested
+-- destination branch even though the stored type is identical.
+example {c : Cx} {e : SExpr} {Φ : TypedTLA.FnTyEnv} {Γ : TypedTLA.TyEnv} {k : Nat}
+    (plain : c.wantAtRec c.unit e.sp = none)
+    (read : c.tyAtRec c.unit e.sp = some (.option .nat))
+    (ready : BodyExpr.Ready k Φ Γ c e (.sum .bool .int)) :
+    ∃ a, trDest (k+2) Φ Γ c (.option .nat) (.sum .bool .int) e = .ok a :=
+  nestedDestination rfl plain read ready PartsAt.same
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -1799,6 +1809,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ExplicitSite.computedVisit,
     ``ValuePath.writtenSurvives, ``ExplicitSite.immediateType,
     ``ExplicitSite.nestedScan,
+    ``PartsAt.same, ``PartsAt.meet, ``nestedDestination,
     ``ExplicitSite.boolean, ``ExplicitSite.sameDeclaration, ``closeExplicit, ``BooleanFields.explicit, ``BooleanFields.children,
     ``RecordScan.explicitRow, ``scannedExplicit,
     ``Visit.firstEntry, ``closeFirstEntry,
