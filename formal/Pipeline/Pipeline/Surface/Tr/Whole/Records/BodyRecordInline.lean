@@ -105,4 +105,36 @@ theorem DerivedSite.getterChecks {mark}
   obtain ⟨j,seen⟩ := body inactive
   exact .inr ⟨off,room seen,j,seen⟩
 
+/-- The residual work is a retry or the callee's own body and return
+conversion. A successful ordinary call requires no inlineFn premise. -/
+def GetterWork (c : Cx) (n : Nat) (key : String) (e : SExpr) (r : Check.Ty) (τ : Ty)
+    (recv : Tm Φ Γ σ) : Prop :=
+  ∀ {fn home t}, BodyHistory.Declaration c.st key fn home ⟨[t],false,r⟩ →
+    fn.selfParam.isSome = true → fn.params = [] →
+    let done := ∃ a, inlineFn n Φ Γ c key (some ⟨σ,recv⟩) (some e) [] = .ok ⟨τ,a⟩
+    let a := scope c key home
+    (home = c.unit → key = c.key → done) ∧
+    (Inactive c key home → 2 < n → GetterBlock c key fn home n →
+      (once (n-2) c a recv fn.body = .error (recErr key) ∧ done) ∨
+        (ReturnScan c key home r fn.body ∧ BodyTerm (n-2) a recv fn.body τ))
+
+theorem DerivedSite.inlineTerm {mark} {recv : Tm Φ Γ σ}
+    (site : DerivedSite c d b e f raw mid depth n id key σ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (work : GetterWork {c with met := mark} n key e raw.ty τ recv) :
+    ∃ a, inlineFn n Φ Γ {c with met := mark} key (some ⟨σ,recv⟩) (some e) [] = .ok ⟨τ,a⟩ := by
+  obtain ⟨fn,home,t,ρ,decl,receiver,empty,sig,param,foreign,route⟩ :=
+    site.getterChecks (mark := mark) selected here
+  obtain ⟨active,other⟩ := work decl receiver empty
+  rcases route with ⟨unit,same⟩ | ⟨off,paid,block⟩
+  · exact active unit same
+  rcases other off paid block with ⟨_,retry⟩ | ⟨scan,body⟩
+  · exact retry
+  have target : Front.lay c.st Front.layDepth raw.ty = some τ := by
+    rw [here.finalState]
+    exact here.rawLayout
+  rw [← Nat.sub_add_cancel (Nat.le_of_lt paid)]
+  exact BodyExpr.GetterInline.ordinary (c := {c with met := mark}) decl.item sig decl.kind receiver empty param target foreign off scan body
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

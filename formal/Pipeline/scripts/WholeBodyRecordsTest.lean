@@ -2954,6 +2954,24 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
   obtain ⟨_,_,_,_,_,_,_,_,_,_,route⟩ := site.getterChecks (mark := c.met) selected here
   exact (route.resolve_left (fun same => different same.2)).2.1
 
+-- No inlineFn hypothesis on a marked, nonrecursive getter.
+open TypedTLA in
+open BodyExpr.GetterInline in
+example {Φ : FnTyEnv} {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e f s w raw mid result after fuel Γ τ depth k id key σ} {c : Cx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (site : DerivedSite c d b e f raw mid depth k id key σ) (different : key ≠ c.key) (recv : Tm Φ Γ σ)
+    (body : ∀ {fn home t}, BodyHistory.Declaration c.st key fn home ⟨[t],false,raw.ty⟩ →
+      GetterBlock c key fn home k →
+      let a := {c with met := some (c.unit,s.lo,s.hi)}
+      ReturnScan a key home raw.ty fn.body ∧ BodyTerm (k-2) (scope a key home) recv fn.body τ) :
+    ∃ y, inlineFn k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} key
+      (some ⟨σ,recv⟩) (some e) [] = .ok ⟨τ,y⟩ := by
+  apply site.inlineTerm selected here
+  intro fn home t decl receiver empty
+  exact ⟨fun _ eq => False.elim (different eq),fun _ _ seen => .inr (body decl seen)⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4855,6 +4873,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``DerivedSite.dispatch,
     ``DerivedSite.getter,
     ``DerivedSite.getterChecks,
+    ``DerivedSite.inlineTerm,
     ``ValuePath.noRecBindings, ``Visit.getterRoute,
     ``DirectOperand.receiver, ``DerivedSite.receiverPlain,
     ``DerivedSite.operand,

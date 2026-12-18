@@ -3161,6 +3161,14 @@ with the records caller. For inactive getters it recovers the block scan
 and strict budget bound. The caller and scan context agree on the
 stacks used to select the route.
 
+## Checkpoint 314
+
+DerivedSite.inlineTerm invokes BodyExpr.GetterInline.ordinary with the
+actual records caller, receiver and remaining budget. GetterWork only
+asks for an inline result for an active call or a recursive retry. The
+marked control uses a different key and supplies the callee block and
+return scan without assuming an inline result.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
