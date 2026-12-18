@@ -3493,6 +3493,27 @@ theorem chainBranchRoles (c : Cx) (s t u : Span) (k : Focus) (p : _root_.Surface
     · exact pair
     · simp [y,Alias.Branches,_root_.Surface.Expr.k]
 
+open BodyStmt BodyStmt.Guard.Observed BodyHistory.Slots in
+/-- An arm occurrence excludes a collision in a constant's assigned
+value, even when the assignment comes from a different source unit. -/
+theorem matchAssignmentApart {rs : RequestRoots st} {act d b xs tail n Γ c endState}
+    {x e : SExpr} {arms : List _root_.Surface.Arm} {p : _root_.Surface.Pattern} {loc s : Span}
+    {name row value}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs act d b xs tail n Γ c)
+    (slot : SlotInSuffix (.mk (.match_ x arms) s) endState (if act then rs.state else .bool)
+      tail act d b xs)
+    (mem : _root_.Surface.Arm.mk p e loc ∈ arms)
+    (found : c.st.consts.get? name = some row) (hit : row.value = some value) :
+    Good ((BodyStmt.Guard.Observed.site c p.sp).home row.valueUnit) value := by
+  have charge := selectedCharge selected here slot (matchCharge mem (fun _ => patternCost p))
+  obtain ⟨_,_,checked⟩ := here.checked
+  rw [← here.finalState] at checked
+  obtain ⟨w⟩ := BodyHistory.checkedHistory checked
+  obtain ⟨ph⟩ := BodyHistory.phases w
+  exact charge.assignment ph (by rw [here.finalState]; exact BodyLimits.roots_spanInjective selected)
+    found hit
+
 open BodyHistory.Slots BodyLimits.Occurrence BodyStmt.Guard.Observed in
 /-- A lower-bound match at home cannot bind the watched pattern in a
 supported alias, regardless of the spans of the surrounding expressions. -/
@@ -4221,6 +4242,12 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Alias.methodSteps, ``methodBranchRoles,
   ``BodyStmt.Guard.Observed.Alias.callSteps,
   ``BodyStmt.Guard.Observed.Alias.probeSteps,
+  ``BodyStmt.Guard.Observed.matchCharge,
+  ``BodyStmt.Guard.Observed.suffixCharge,
+  ``BodyStmt.Guard.Observed.selectedCharge,
+  ``BodyStmt.Guard.Observed.BodyCharge.other,
+  ``BodyStmt.Guard.Observed.BodyCharge.assignment,
+  ``matchAssignmentApart,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

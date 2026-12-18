@@ -1186,6 +1186,11 @@ and recording intervals remain inputs to this theorem.
 `Want.activeAt` recovers the active recording state immediately after
 the annotation and action probe, before checking the initializer.
 `Inputs.translateLet` uses this state for the scrutinee and every arm.
+[BodyStmtRoleSource](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleSource.lean)
+charges a pattern site to the source function of the committed visit.
+`matchAssignmentApart` uses that charge to separate a constant value
+from the arm, including values supplied by a model or an import.
+
 `MatchSteps` still requires pattern support at entry and in the final
 tables and two outer intervals for each charged pattern site. The
 scrutinee and arm walks, including annotation endpoints, are derived.
