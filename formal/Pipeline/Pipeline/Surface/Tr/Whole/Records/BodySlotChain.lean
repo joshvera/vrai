@@ -90,10 +90,11 @@ theorem sequence (p : Phases w) : Chain p.declared st w.visits := by
 every visit, so the unit and span are immaterial. -/
 def reserve (key : String) : Address := ⟨0,some key,⟨0,0⟩,none,some (key,none)⟩
 
-theorem Chain.vacant {key : String} (h : Chain s t xs)
+theorem Chain.vacantAt {key : String} {u : Nat} {pos : Span} (h : Chain s t xs)
     (jobs : ∀ v ∈ xs, Completed v ∧ ∀ q, blockAt v = some q →
       (localMode v.job q.key).owner ≠ some key)
-    (input : Rest (reserve key) s) : Rest (reserve key) t := by
+    (input : Rest {reserve key with unit := u, span := pos} s) :
+    Rest {reserve key with unit := u, span := pos} t := by
   induction h with
   | stop link => exact link _ input
   | @next b c v vs link _ ih =>
@@ -105,6 +106,12 @@ theorem Chain.vacant {key : String} (h : Chain s t xs)
       exact away q hit
     · intro q hit
       exact .inl fun live => False.elim (away q hit live.2)
+
+theorem Chain.vacant {key : String} (h : Chain s t xs)
+    (jobs : ∀ v ∈ xs, Completed v ∧ ∀ q, blockAt v = some q →
+      (localMode v.job q.key).owner ≠ some key)
+    (input : Rest (reserve key) s) : Rest (reserve key) t :=
+  h.vacantAt (key := key) (u := 0) (pos := ⟨0,0⟩) jobs input
 
 /-- No specialized resolution or pattern can mask an ordinary write, even when
 the name and the enclosing expression use different spans. -/
