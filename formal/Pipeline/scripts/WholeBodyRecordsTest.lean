@@ -2272,7 +2272,7 @@ example {c : Cx} {s : Span} {e : SExpr} {f : Ident} {d n key}
     (plain : c.wantAtRec c.unit s = none)
     (hit : c.resAtRec c.unit f.span = some (.fn key)) :
     BodyLimits.Scanned d (BodyStmt.scanCx c) n (.value e) :=
-  ((fieldResolution scan).2.1 plain hit).1
+  (fieldCallScan scan plain hit).2.1
 
 -- Each function field consumes one unit even when its receiver
 -- is another getter. The innermost value retains the caller's scan.
@@ -2328,6 +2328,16 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   refine site.finish roots here ?_
   intro free ps sig
   exact laws.pending here (by omega) scan plain (by omega) site free sig go
+
+-- A destination spends one unit before getter dispatch. Both jobs
+-- must still have room at the common remaining budget.
+example {c : Cx} {s : Span} {e : SExpr} {f : Ident} {d n key dst}
+    (scan : BodyLimits.Scanned (d+1) (BodyStmt.scanCx c) (n+2)
+      (.value (.mk (.field e f) s)))
+    (hit : c.wantAtRec c.unit s = some dst)
+    (keyed : c.resAtRec c.unit f.span = some (.fn key)) :
+    0 < n ∧ FieldCall d c n e f key := by
+  simpa [BodyLimits.Failure.charge,hit] using getterBudget scan keyed
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -3985,6 +3995,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ScanCases.translate, ``ScanCases.atValue, ``ScanCases.atMatch,
     ``fieldRun, ``fieldValue, ``scannedField,
     ``fieldResolution,
+    ``getterBudget,
     ``ValueBranch.sourceRun, ``ValueBranch.atExpected, ``closePayloadArms, ``closeOrderedArms,
     ``booleanArms,
     ``valueRoom, ``scannedSelf,

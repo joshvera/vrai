@@ -2862,6 +2862,13 @@ the interface used by the expression lane at `2171883b8`. The ordinary
 getter case uses this proof in `ScanCases.translate`. Conversion-marked
 getter calls and the inline body proof remain open.
 
+## Checkpoint 266
+
+The field scan now retains the recorded conversion charge through
+dispatch. `getterBudget` gives both the receiver and inline call the
+same remaining budget. The marked control exercises a positive charge
+and the nested ordinary control still spends one unit per getter.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

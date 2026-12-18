@@ -181,8 +181,8 @@ private theorem fallthrough {p : Prop} [Decidable p] {α : Type} {x r : α} {err
 theorem fieldResolution {depth : Nat} {f : Ident}
     (scan : Scanned (depth+1) (scanCx c) n (.value (.mk (.field e f) s))) :
     (∃ a : BodyLimits.ScanCx, a.toCx = scanCx c ∧ BodyLimits.Failure.resolutionClash a f.span = false) ∧
-    (∀ {key}, c.wantAtRec c.unit s = none → c.resAtRec c.unit f.span = some (.fn key) →
-      FieldCall depth c (n-1) e f key) ∧
+    (∀ {key}, c.resAtRec c.unit f.span = some (.fn key) →
+      FieldCall depth c (n - BodyLimits.Failure.charge c s - 1) e f key) ∧
     ∀ {id : Nat} {name : String} {fs : List Check.Field} {fd : Check.Field},
       c.tyAtRec c.unit e.sp = some (.def_ id) →
       c.st.types[id]? = some ⟨name,.struct fs⟩ →
@@ -199,14 +199,12 @@ theorem fieldResolution {depth : Nat} {f : Ident}
   rename_i clean
   cases read
   refine ⟨⟨a,same,Bool.eq_false_iff.mpr clean⟩,?_,?_⟩
-  · intro key plain hit
+  · intro key hit
     have resolved : BodyLimits.resolved a f.span = some (.fn key) := by rw [same]; exact hit
     rw [resolved] at ret
     simp only [_root_.Surface.Expr.k,Option.isSome_some,↓reduceIte] at ret
     cases fallthrough ret
-    have free : a.wantAtRec a.unit s = none := by rw [same]; exact plain
-    simp only [_root_.Surface.Expr.sp,free,Option.isSome_none,Bool.false_eq_true,
-      ↓reduceIte,Nat.sub_zero] at branch
+    rw [← show BodyLimits.Failure.charge a s = BodyLimits.Failure.charge c s by rw [same]; rfl]
     obtain ⟨_,child,call⟩ := BodyLimits.splitRun branch
     exact ⟨close _ _ _ child,a,same,child,call⟩
   intro id name fs fd base decl hit
@@ -224,19 +222,26 @@ theorem fieldResolution {depth : Nat} {f : Ident}
     simp only [_root_.Surface.Expr.k,ty,row,any] at ret
     cases ret
 
-/-- At an unconverted function field, both scans have exactly one
-less unit than the parent. The base must have room for its own value. -/
+/-- Both the base and the inline body see the budget remaining
+after the conversion and the field dispatch. -/
+theorem getterBudget {depth : Nat} {f : Ident} {key : String}
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.field e f) s)))
+    (hit : c.resAtRec c.unit f.span = some (.fn key)) :
+    1 < n - BodyLimits.Failure.charge c s ∧
+      FieldCall (depth-1) c (n - BodyLimits.Failure.charge c s - 1) e f key := by
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    have passed := (fieldResolution scan).2.1 hit
+    have room := (valueRoom passed.1).2
+    exact ⟨by omega,passed⟩
+
 theorem fieldCallScan {depth : Nat} {f : Ident} {key : String}
     (scan : Scanned depth (scanCx c) n (.value (.mk (.field e f) s)))
     (plain : c.wantAtRec c.unit s = none)
     (hit : c.resAtRec c.unit f.span = some (.fn key)) :
     1 < n ∧ FieldCall (depth-1) c (n-1) e f key := by
-  cases depth with
-  | zero => contradiction
-  | succ depth =>
-    have passed := (fieldResolution scan).2.1 plain hit
-    have room := (valueRoom passed.1).2
-    exact ⟨by omega,passed⟩
+  simpa [BodyLimits.Failure.charge,plain] using getterBudget scan hit
 
 theorem fieldBudget {f}
     (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.field e f) s)))
