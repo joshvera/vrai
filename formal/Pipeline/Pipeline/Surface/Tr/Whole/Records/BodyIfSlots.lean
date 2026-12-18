@@ -325,28 +325,38 @@ def BlockRecording (c : ScanCx) (t : _root_.Surface.Block) :=
 
 /-- All tests and then-blocks are recorded. For a final empty block
 the checker visits the tail expression, skipping the wrapper. -/
-inductive Covered (c : ScanCx) : Expr → Prop where
+inductive Covered (value : Expr → Prop) (block : _root_.Surface.Block → Prop) : Expr → Prop where
   | last {e : Expr} (final : ∀ x t o, e.k ≠ .if_ x t o)
-      (ok : ValueRecording c (finish e)) : Covered c e
-  | more {x t e s} (test : ValueRecording c x) (yes : BlockRecording c t)
-      (no : Covered c e) : Covered c (.mk (.if_ x t (some e)) s)
+      (ok : value (finish e)) : Covered value block e
+  | more {x t e s} (test : value x) (yes : block t)
+      (no : Covered value block e) : Covered value block (.mk (.if_ x t (some e)) s)
+
+theorem Chain.coverage {value : Expr → Prop} {blocks : _root_.Surface.Block → Prop}
+    (chain : Chain root rows sites last)
+    (all : ∀ p ∈ parts rows ++ [Part.expr last],
+      match p with | .expr x => value x | .block t => blocks t) :
+    Covered value blocks root := by
+  induction chain with
+  | last final => exact .last final (all _ List.mem_cons_self)
+  | more tail ih =>
+    simp only [parts,List.flatMap_cons,List.cons_append,List.nil_append] at all
+    exact .more (all _ List.mem_cons_self) (all _ (.tail _ List.mem_cons_self))
+      (ih (fun _ h => all _ (.tail _ (.tail _ h))))
 
 theorem Chain.covered (chain : Chain root rows sites last)
     (all : ∀ p ∈ parts rows ++ [Part.expr last], ∃ a u d w v, Region c a u p ∧
       (Part.run d w p).run a = .ok (v,u) ∧ Index.Good (Index.extent a) w) :
-    Covered c root := by
-  induction chain with
-  | last final =>
-    obtain ⟨_,_,_,_,_,reg,run,dest⟩ := all _ List.mem_cons_self
-    exact .last final (reg.value run dest)
-  | more tail ih =>
-    simp only [parts,List.flatMap_cons,List.cons_append,List.nil_append] at all
-    obtain ⟨_,_,_,_,_,reg,run,dest⟩ := all _ List.mem_cons_self
-    exact .more (reg.value run dest) (all _ (.tail _ List.mem_cons_self))
-      (ih (fun _ h => all _ (.tail _ (.tail _ h))))
+    Covered (ValueRecording c) (BlockRecording c) root := by
+  apply chain.coverage
+  intro p hit
+  cases p with
+  | expr =>
+    obtain ⟨_,_,_,_,_,reg,run,dest⟩ := all _ hit
+    exact reg.value run dest
+  | block => exact all _ hit
 
 theorem covered {x t e s} (ok : ValueRecording c (.mk (.if_ x t (some e)) s)) :
-    Covered c (.mk (.if_ x t (some e)) s) := by
+    Covered (ValueRecording c) (BlockRecording c) (.mk (.if_ x t (some e)) s) := by
   obtain ⟨d,b,w,v,z,body,good,reg⟩ := Operand.Region.body ok
   rw [Check.exprBodyAt.eq_def] at body
   simp only [_root_.Surface.Expr.k] at body

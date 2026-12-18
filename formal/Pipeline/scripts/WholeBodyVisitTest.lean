@@ -2170,6 +2170,62 @@ private def replayRead (probed : Check.St) (root : Expr) (name : String) (pos : 
       if name == "b" then replayRead probed root "i" ⟨9,10⟩
   IO.println "Checked intrinsic field, index, tuple and unary operands through both receiver visits"
 
+-- Infer a sequence receiver from a later then-block or a peeled else.
+-- Also visit the same let sequence as a standalone block expression.
+#eval show IO Unit from do
+  let path := fun name off => _root_.Surface.Path.mk [⟨name,off,off+1⟩] ⟨off,off+1⟩
+  let read := fun name off => Expr.mk (.path (path name off)) ⟨off,off+1⟩
+  let bind := fun name off => Pattern.mk (.path (path name off)) ⟨off,off+1⟩
+  let .ok (_,bound) := (Check.bind "x" .bool).run emptyContext.st
+    | throw <| IO.userError "failed to bind the repeated branch input"
+  let ann := TypeExpr.mk (.path ⟨[⟨"Bool",20,24⟩],⟨20,24⟩⟩ []) ⟨20,24⟩
+  let outer := Stmt.let_ (bind "y" 17) (some ann) (read "x" 27) ⟨13,29⟩
+  let pair := Expr.mk (.tuple [read "y" 43,read "x" 46]) ⟨42,48⟩
+  let pat := Pattern.mk (.tuple [bind "x" 35,bind "z" 38]) ⟨34,40⟩
+  let inner := Stmt.let_ pat none pair ⟨30,49⟩
+  let first := Expr.mk (.seq []) ⟨3,5⟩
+  let last := Expr.mk (.seq [read "x" 64]) ⟨63,66⟩
+  let finalElse := Expr.mk (.block (.mk [] last ⟨61,68⟩)) ⟨60,69⟩
+  for (branch,seedThen) in [(false,true),(true,true),(true,false)] do
+    let tail := Expr.mk (.seq (if seedThen then [read "x" 51,read "z" 54] else [])) ⟨50,56⟩
+    let body := Block.mk [outer,inner] tail ⟨12,58⟩
+    let nested := Expr.mk (.if_ (read "x" 10) body (some finalElse)) ⟨9,69⟩
+    let recv := if branch then
+        Expr.mk (.if_ (read "x" 1) (.mk [] first ⟨2,6⟩) (some nested)) ⟨0,69⟩
+      else Expr.mk (.block body) ⟨11,59⟩
+    let root := Expr.mk (.method recv ⟨"len",70,73⟩ []) ⟨0,75⟩
+    for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
+      let initial := {bound with within := some "caller", inMono, synthetic}
+      let .ok (none,probed) := (Check.actionCallAt 46 root).run initial
+        | throw <| IO.userError "expected a negative probe through the value block"
+      let .ok (_,done) := (Check.exprAt 46 root none).run probed
+        | throw <| IO.userError "repeated branch check failed"
+      let cx := fun st => {emptyContext with st, key := "caller"}
+      let scan := fun st => visit 32 (cx st) 64 (.value root)
+      let .ok () := scan done | throw <| IO.userError "repeated branch scan failed"
+      for st in [probed,done] do
+        unless BodyLimits.typed (cx st) pair.sp == some (.tuple [.bool,.bool]) &&
+            BodyLimits.typed (cx st) tail.sp == some (.seq .bool) do
+          throw <| IO.userError "scope changes lost the unpack input or inferred branch type"
+        if branch then
+          unless BodyLimits.typed (cx st) nested.sp == some (.seq .bool) &&
+              (BodyLimits.typed (cx st) finalElse.sp).isNone &&
+              BodyLimits.typed (cx st) last.sp == some (.seq .bool) do
+            throw <| IO.userError "nested if stamp or peeled tail did not survive"
+      for (name,off) in [("x",27),("y",43),("x",46)] ++
+          (if branch then [("x",1),("x",10),("x",64)] else []) ++
+          (if seedThen then [("x",51),("z",54)] else []) do
+        replayRead probed root name ⟨off,off+1⟩
+      let missing := {done with
+        tyAt := done.tyAt.erase (0,42,48)
+        monoTy := done.monoTy.erase ("caller",0,42,48)}
+      let .error ⟨.missingRecord,0,"caller",⟨42,48⟩,_⟩ := scan missing
+        | throw <| IO.userError "unpacking ignored a missing pair type"
+      let conflict := {missing with monoClash := missing.monoClash.insert ("caller",0,42,48)}
+      let .error ⟨.limit .siteConflict,0,"caller",⟨42,48⟩,_⟩ := scan conflict
+        | throw <| IO.userError "unpack lookup ran before the conflicting RHS"
+  IO.println "Checked repeated conditional inference, peeled tails and conflicts before unpacking"
+
 -- Drive both visits through a negative action probe. A map index supplies
 -- an expected type, while a direct collection receiver has none.
 #eval show IO Unit from do
@@ -3227,6 +3283,22 @@ end Bindings
     ``Conditions.blockInputs,
     ``Conditions.Entered.value,
     ``Conditions.Inputs.recorded,
+    ``Conditions.Form.follow,
+    ``Conditions.Chain.coverage,
+    ``Conditions.Probes.frame,
+    ``Conditions.Window.slice,
+    ``Conditions.Entered.piece,
+    ``Conditions.Chain.unique,
+    ``Conditions.Window.contents,
+    ``Conditions.branchContents,
+    ``Conditions.blockContents,
+    ``StatementSlot.ReplayRegion.piece,
+    ``StatementSlot.ReplayRegion.contents,
+    ``StatementSlot.Replayed.conditional,
+    ``StatementSlot.Replayed.block,
+    ``StatementSlot.Replayed.noUnpackGap,
+    ``StatementSlot.ReplayedBlock.descend,
+    ``StatementSlot.Replayed.branchPath,
     ``Conditions.schedule, ``Conditions.countCost, ``Conditions.countPositive,
     ``Conditions.countRoom, ``Conditions.Chain.cost, ``Conditions.Visits.progress,
     ``Conditions.Visits.indices, ``Conditions.Visits.safe, ``Conditions.Visits.select,
