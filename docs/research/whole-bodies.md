@@ -367,8 +367,17 @@ the ordinary slot on the first lookup. The cache retains the entry,
 and the occurrence check rejects the overlap. Transport through the
 intermediate checker states remains open.
 
-A separate control makes a sibling call share the
-name span of a nested builtin. This leaves an ordinary entry without
+[`HeaderName.registrationCases`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointCut.lean)
+classifies a retained bound before, during or after ordinary registration.
+In the middle case the first writer, the installing slot and the
+surrounding checks belong to the same run. A signature can force an
+imported alias, so the slot's unit need not be the endpoint's unit.
+The control reads an alias twice from the importing unit and checks
+that a later direct spelling in the defining unit keeps the first
+occurrence.
+
+A separate control makes a sibling call share the name span of a nested
+builtin. This leaves an ordinary entry without
 a clash, and the occurrence check rejects the shared span.
 
 `Path.origin` follows the initializer result through the final rows to

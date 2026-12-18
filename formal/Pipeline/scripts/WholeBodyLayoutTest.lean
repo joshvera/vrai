@@ -435,6 +435,28 @@ open _root_.Surface in
       let .ok () := BodyLimits.checkSpans src
         | throw <| IO.userError "rejected distinct direct and lazy signature names"
   IO.println "Checked derived endpoint names across generic aliases and cold and cached method registration"
+  let band : _root_.Surface.TypeItem := ⟨⟨"Band",280,284⟩,[],.alias (intrinsic 300),⟨275,316⟩⟩
+  let imported (i : Nat) : _root_.Surface.TypeExpr :=
+    .mk (.path ⟨[⟨"leaf",i,i+4⟩,⟨"Band",i+6,i+10⟩],⟨i,i+10⟩⟩ []) ⟨i,i+10⟩
+  let entry : Check.SrcUnit := ⟨⟨[.fn {one with ret := imported 320},.fn {twin with ret := imported 340}]⟩,
+    "main.spock","",none,[("leaf",1)]⟩
+  let leaf : Check.SrcUnit := ⟨⟨[.type band,.fn two]⟩,"leaf.spock","leaf::",none,[]⟩
+  let src := {headers [] with units := #[entry,leaf]}
+  let .ok () := BodyLimits.checkSpans src
+    | throw <| IO.userError "rejected separate alias and result sites"
+  let (_,decl) ← IO.ofExcept (Check.declareTypes.run src |>.mapError (·.msg))
+  let (_,out) ← IO.ofExcept (Check.declareCallables.run decl |>.mapError (·.msg))
+  let some (.range shared _) := out.aliasTys.get? "leaf::Band"
+    | throw <| IO.userError "alias not cached under its declaration key"
+  for name in ["row","again","leaf::again"] do
+    let some (.fn [] (.range low _)) := out.callables.get? name
+      | throw <| IO.userError s!"missing shared range in {name}"
+    unless low == shared do throw <| IO.userError s!"{name} did not share the bound"
+  let some (.mk (.method _ m _) _,1,false) := out.boundExprs.get? shared
+    | throw <| IO.userError "registering unit replaced the alias's declaration unit"
+  unless m.span == Span.mk 307 310 && out.boundOwner shared == "" do
+    throw <| IO.userError "later direct spelling displaced the first alias occurrence"
+  IO.println "Checked first bound writer through imported alias, cached signature and later defining unit"
 
 /-- Neither endpoint can be missing under a variant and a map. The
 empty first row is skipped by the generated state predicate. -/
@@ -2060,6 +2082,10 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.HeaderName.Owner.stamped, ``NamedDispatch.HeaderName.Owner.registries,
     ``NamedDispatch.HeaderName.Owner.registered, ``NamedDispatch.HeaderName.Owner.ofRegistration,
     ``NamedDispatch.HeaderName.Owner.inputs,
+    ``NamedDispatch.HeaderName.cut, ``NamedDispatch.HeaderName.indexedCut,
+    ``NamedDispatch.HeaderName.sides, ``NamedDispatch.HeaderName.writer,
+    ``NamedDispatch.HeaderName.committed, ``NamedDispatch.HeaderName.Registered.interval,
+    ``BodyHistory.Index.registrationInput, ``NamedDispatch.HeaderName.registrationCases,
     ``headerReplay, ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds,
     ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,

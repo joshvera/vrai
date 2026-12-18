@@ -243,8 +243,9 @@ experimental-whole-batch:
     grep -Fxq 'Checked nested header names through cold and cached type arguments and a sibling alias' "$log"
     grep -Fxq 'Checked single registration of ordinary signature names in both header orders' "$log"
     grep -Fxq 'Checked derived endpoint names across generic aliases and cold and cached method registration' "$log"
+    grep -Fxq 'Checked first bound writer through imported alias, cached signature and later defining unit' "$log"
     grep -Fxq 'Checked endpoint constructor registration before and after name ambiguity' "$log"
-    grep -Fxq 'Verified 796 generated layout axiom reports' "$log"
+    grep -Fxq 'Verified 804 generated layout axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyVisitTest.lean 2>&1 | tee "$log"
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked choice name, scope and Nat refusal order' "$log"
