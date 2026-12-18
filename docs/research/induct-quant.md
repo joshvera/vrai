@@ -1,5 +1,16 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 222, reuse closed domain evaluation inside listed fields
+
+The new `BodyQuantFinite` module tracks ordered values, the result of
+evaluating a domain and the ability to quote and re-evaluate each
+element under a new environment. `Listed.Domain.listed` uses the equal
+dispatch costs for a set, map or range field to derive `ListedValues`
+from that evidence. Its domain premise is still to be proved for
+these constructors. The Boolean base and a quoted set after a variable
+extension exercise the invariant. The integration audit verified 151
+reports.
+
 ## Checkpoint 221, preserve saturated powers for set and map fields
 
 `Listed.capPower` derives the scanner's bounded power from equality

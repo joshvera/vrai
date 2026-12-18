@@ -957,6 +957,20 @@ private theorem partialMapCount {k k' v v' : Nat}
   unfold BodyLimits.cap at values ⊢
   omega
 
+/-- A quoted Boolean collection can be evaluated again after
+the outer binder installs an unrelated variable. -/
+private theorem quotedBooleanSet {Φ : FnTyEnv} {Γ : TyEnv} {x : Var} (ρ : ValEnv) :
+    ∃ term : Tm Φ (Γ.extend x .int) (.set .bool),
+      quoteAt (.set .bool) (.set [.bool false,.bool true]) = some term ∧
+      evalM elabCfg .empty ρ term.e = .ok (.set [.bool false,.bool true]) := by
+  have lit : Listed.Literal (.set .bool) (.set [.bool false,.bool true]) := by
+    apply Listed.Literal.set
+    · simp [IR.Inc]; rfl
+    simp only [List.mem_cons,List.not_mem_nil,or_false]
+    rintro _ (rfl | rfl) Φ Γ <;> exact ⟨Tm.boolLit _,by rw [quoteAt],fun _ => rfl⟩
+  obtain ⟨t,hit,run⟩ := lit (Φ := Φ) (Γ := Γ.extend x .int)
+  exact ⟨t,hit,run ρ⟩
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -1010,6 +1024,7 @@ private theorem partialMapCount {k k' v v' : Nat}
     ``atomProjectionDomain,
     ``atomOuterCount, ``emptyAtomProbe,
     ``Listed.capPower, ``subsetCount, ``partialMapCount,
+    ``Listed.Enumerates.closed, ``Listed.Domain.listed, ``Listed.Domain.bool, ``quotedBooleanSet,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do
