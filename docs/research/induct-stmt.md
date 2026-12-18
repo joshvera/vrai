@@ -1677,7 +1677,11 @@ slot. `AssignmentWrite` retains the type observation without asking
 the checker history to run backwards. A local `Option<Nat>` checked
 against `Option<Int>` keeps its recorded type. With a preexisting
 Boolean destination only the replay registers a conversion conflict.
-The translation proof for these three operators remains open.
+The `comparison` case of `ProductDefinition` covers `eq`, `ne` and
+`le`. Equality infers the left layout except on the fixed-width path,
+where both operands have a target. For set inclusion the left operand
+is translated under the generated set temporary. The controls check
+an empty set on either side and two equal singleton sets.
 
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `emptyReady`

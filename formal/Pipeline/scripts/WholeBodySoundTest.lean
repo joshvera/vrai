@@ -2532,6 +2532,27 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
       !real.typeClash.contains (.coercion,none,addr) && replay.typeClash.contains (.coercion,none,addr) do
     throw <| IO.userError "sibling completion must preserve the type while adding a coercion conflict"
   IO.println "Checked intrinsic sibling type preservation across a conflicting conversion replay"
+  -- Empty operands need the other side's type. Two equal singletons
+  -- distinguish non-strict ordering and equality from strict inclusion.
+  for (hasL,hasR) in [(false,true),(true,false),(true,true)] do
+    let l : SExpr := .mk (.set (if hasL then [.mk (.bool true) ⟨1881,1885⟩] else [])) ⟨1880,1886⟩
+    let r : SExpr := .mk (.set (if hasR then [.mk (.bool true) ⟨1891,1895⟩] else [])) ⟨1890,1896⟩
+    for (op,answer) in [(_root_.Surface.BinaryOp.eq,hasL == hasR),(.ne,hasL != hasR),
+        (.le,!hasL || hasR)] do
+      let value : SExpr := .mk (.binary op l r) ⟨1880,1896⟩
+      let setup := { table with
+        consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+        constTys := table.constTys.insert "N" .bool
+        body := Check.freshBody (.const false), inMono := false, within := none }
+      let .ok (_,assigned) := (Check.exprAt 32 value (some .bool)).run setup
+        | throw <| IO.userError "set comparison in a constant failed to check"
+      let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+      let cx := Cx.forCall back 0 "test" "test"
+      for operand in [l,r] do
+        unless cx.tyAtRec 0 operand.sp == some (.set .bool) do
+          throw <| IO.userError "set comparison lost its Boolean element type"
+      checkTyped (matched nameN) none (.bool answer) (start := back)
+  IO.println "Checked equality and subset ordering on constant sets in both inference orders"
   -- The same right-first outer pair uses a width hint only in
   -- the byte case. Its inner product checks the left factor first.
   for bits in [false,true] do
@@ -5779,6 +5800,10 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.SiblingSite.read,
   ``BodyStmt.Paths.DefinitionSites.completeSibling,
   ``BodyStmt.Paths.SiblingSite.asFull,
+  ``BodyStmt.Paths.SiblingSite.term,
+  ``BodyStmt.Paths.SiblingSite.equality,
+  ``BodyStmt.Paths.SiblingSite.order,
+  ``BodyStmt.Paths.comparisonValue,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

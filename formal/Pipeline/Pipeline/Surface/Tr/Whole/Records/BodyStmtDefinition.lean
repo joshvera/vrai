@@ -729,6 +729,8 @@ inductive ProductDefinition : SExpr → Prop where
   | chain {op l r pos} : ((op = .and ∨ op = .or) ∨ BodyExpr.Arithmetic op) →
       BodyExpr.sameLeft op l = true → (∀ x, Want.ChainLeaf op l x → ProductDefinition x) →
       ProductDefinition r → ProductDefinition (.mk (.binary op l r) pos)
+  | comparison {op l r pos} : (Binary.Equality op ∨ op = .le) →
+      ProductDefinition l → ProductDefinition r → ProductDefinition (.mk (.binary op l r) pos)
   | paired {op l r pos} : BodyExpr.Paired op l → ProductDefinition l → ProductDefinition r →
       ProductDefinition (.mk (.binary op l r) pos)
   | index {x key pos} : ProductDefinition x → ProductDefinition key →
@@ -759,7 +761,7 @@ private theorem ProductDefinition.atExpected {z v w outer} (form : ProductDefini
     | @values seq x xs pos items =>
       cases seq <;> simp only [listShape,↓reduceIte,Bool.false_eq_true,BodyLimits.Failure.immediate,Expr.k] <;>
         split <;> first | rfl | (rename_i bad; exact nomatch bad)
-    | tuple | interval | map | component | index | paired | chain | logical =>
+    | tuple | interval | map | component | index | paired | chain | logical | comparison =>
       simp only [BodyLimits.Failure.immediate,Expr.k]
       split <;> first | rfl | (rename_i bad; exact nomatch bad)
   rw [BodyLimits.Failure.expectedSucc,regular] at pass
@@ -799,6 +801,83 @@ def LeafReady (q : ScanCx) (c : Cx) (Γ : TyEnv) (d : Nat) (x : SExpr) : Prop :=
   ∀ {b z v w i k σ}, (Check.exprAt d x w).run b = .ok (v,z) → b.record = true →
     DefinitionSites q b z x → BodyLimits.Failure.visit i q k (.value x) = .ok () →
     lay c.st layDepth v.ty = some σ → BodyExpr.Ready k .empty Γ c x σ
+
+open BodyLayout.ValueOperands BodyLimits.Failure in
+/-- The scanner infers the left operand of an ordinary equality, but
+checks both fixed-width operands at their recorded layout. -/
+theorem SiblingSite.term {outer right atType}
+    (child : SiblingSite q d right e t)
+    (same : q.toCx = scanCx { c with met := outer })
+    (pass : (input q atType n e).run depth = .ok ())
+    (ready : LeafReady q c Γ d e) :
+    ∃ σ, lay c.st layDepth t = some σ ∧ BodyExpr.NumericRead c e.sp σ ∧
+      Binary.OperandTerm atType c Γ n e σ := by
+  have site : BodyLimits.site q e.sp = .ok () := by
+    cases atType with
+    | false =>
+      cases depth with
+      | zero => contradiction
+      | succ i => exact (valueSite (d := i) (n := n) pass).1
+    | true => exact expectedSite (i := depth) (n := n) pass
+  obtain ⟨σ,layout,read⟩ := child.read site
+  rw [same] at read layout
+  change lay c.st layDepth t = some σ at layout
+  obtain ⟨a,z,w,v,check,active,sites,inferred⟩ := child.asFull
+  have actual := (inferred c.st layDepth).trans layout
+  refine ⟨σ,layout,read,?_⟩
+  cases atType with
+  | false => exact (ready.2 check active sites (i := depth) (k := n) pass actual).1
+  | true =>
+    change expected depth q n e = .ok () at pass
+    cases n with
+    | zero => exact (Nat.lt_irrefl _ (Binary.expectedRoom pass)).elim
+    | succ n =>
+      exact ready.1.atExpected check active sites same pass actual
+        (fun seen => ready.2 check active sites seen actual)
+
+open BodyLayout.ValueOperands in
+theorem SiblingSite.equality {outer op l r} (kind : Binary.Equality op)
+    (ls : SiblingSite q d false l t) (rs : SiblingSite q d true r t)
+    (same : q.toCx = scanCx { c with met := outer })
+    (left : (input q (bits q l r) n l).run depth = .ok ())
+    (right : expected depth q n r = .ok ())
+    (lf : LeafReady q c Γ d l) (rf : LeafReady q c Γ d r) :
+    ∃ v, trBinary (n+1) .empty Γ c op l r = .ok ⟨.bool,v⟩ := by
+  obtain ⟨_,ly,rl,lhs⟩ := ls.term same left lf
+  obtain ⟨_,ry,rr,rhs⟩ := rs.term (atType := true) (depth := depth) (n := n) same right rf
+  cases Option.some.inj (ly.symm.trans ry)
+  have scanner : ({ q with met := none } : ScanCx).toCx = scanCx { c with met := none } := by
+    change { q.toCx with met := none } = _
+    rw [same]
+    rfl
+  exact Binary.equalityTerms kind scanner rl rr lhs rhs
+
+/-- For subset ordering the translator introduces a temporary for
+the left set. Its deeper context still sees the assignment recording. -/
+theorem SiblingSite.order {outer l r}
+    (ls : SiblingSite q d false l t) (rs : SiblingSite q d true r t)
+    (ordered : ∀ {st σ}, lay st layDepth t = some σ → Binary.Ordered σ)
+    (same : q.toCx = scanCx { c with met := outer })
+    (left : expected depth q n l = .ok ()) (right : expected depth q n r = .ok ())
+    (lf : LeafReady q c Γ d l) (rf : LeafReady q c Γ d r)
+    (subset : ∀ τ, LeafReady q c.deeper (Γ.extend (c.temp "subsetS") (.set τ)) d l) :
+    ∃ v, trBinary (n+1) .empty Γ c .le l r = .ok ⟨.bool,v⟩ := by
+  obtain ⟨σ,ly,rr,rhs⟩ := rs.term (atType := true) (depth := depth) (n := n) same right rf
+  obtain ⟨_,ty,rl⟩ := ls.read (expectedSite left)
+  rw [same] at ty rl
+  cases Option.some.inj (ty.symm.trans ly)
+  refine Binary.orderTerms (q := q) (ordered ly) rl rr ?_ rhs
+  rcases ordered ly with rfl | ⟨τ,rfl⟩ | ⟨sign,width,rfl⟩
+  · obtain ⟨_,lx,_,lhs⟩ := ls.term (atType := true) (depth := depth) (n := n) same left lf
+    cases Option.some.inj (lx.symm.trans ly)
+    exact lhs
+  · obtain ⟨_,lx,_,lhs⟩ := ls.term (atType := true) (depth := depth) (n := n)
+      (c := c.deeper) (outer := outer) same left (subset τ)
+    cases Option.some.inj (lx.symm.trans ly)
+    exact lhs
+  · obtain ⟨_,lx,_,lhs⟩ := ls.term (atType := true) (depth := depth) (n := n) same left lf
+    cases Option.some.inj (lx.symm.trans ly)
+    exact lhs
 
 theorem OperandSites.term {outer z first} (operand : OperandSites q first d t b e z)
     (same : q.toCx = scanCx { c with met := outer }) (pass : expected depth q n e = .ok ())
@@ -877,6 +956,61 @@ theorem ChainSites.term {outer op z} (tree : ChainSites q op d t b e z)
         have rhs := operand.term same right layout (child _ (.right flat))
         exact (BodyExpr.readyOfValue (by simp [Expr.k])
           (Binary.wrap (.inl plain) room (combineChain kind layout lhs rhs))).2
+
+open BodyLayout BodyLayout.ValueOperands BodyLimits.Failure in
+theorem comparisonValue {outer z v w op l r}
+    (kind : Binary.Equality op ∨ op = .le)
+    (run : (Check.exprAt d (.mk (.binary op l r) s) w).run b = .ok (v,z))
+    (active : b.record = true) (sites : DefinitionSites q b z (.mk (.binary op l r) s))
+    (same : q.toCx = scanCx { c with met := outer })
+    (pass : visit depth q n (.value (.mk (.binary op l r) s)) = .ok ())
+    (layout : lay c.st layDepth v.ty = some σ)
+    (lf : ∀ {a Δ i}, q.toCx = scanCx { a with met := outer } → LeafReady q a Δ i l)
+    (rf : ∀ {a Δ i}, q.toCx = scanCx { a with met := outer } → LeafReady q a Δ i r) :
+    ∃ x, tr n .empty Γ c (.mk (.binary op l r) s) = .ok ⟨σ,x⟩ := by
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    obtain ⟨site,_⟩ := valueSite pass
+    obtain ⟨_,read,_,_,target⟩ := DefinitionSites.root (c := c) sites run active same site layout
+    obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+    have body := trace.body
+    cases i with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ i =>
+      have intrinsic := trace.intrinsicLayout.trans layout
+      have data : ∃ j t, raw.ty = .bool ∧ Binary.Siblings j b l r mid t ∧
+          (Binary.Equality op ∨ (op = .le ∧
+            ∀ {st σ}, lay st layDepth t = some σ → Binary.Ordered σ)) := by
+        rcases kind with eq | rfl
+        · obtain ⟨_,_,_,_,ty,pair⟩ := Binary.equalityRun eq body
+          exact ⟨_,_,ty,Binary.siblings pair,.inl eq⟩
+        obtain ⟨_,_,_,_,ty,pair,ord⟩ := Binary.orderRun body
+        exact ⟨_,_,ty,Binary.siblings pair,.inr ⟨rfl,ord⟩⟩
+      obtain ⟨_,_,ty,tree,mode⟩ := data
+      rw [ty] at intrinsic
+      cases intrinsic
+      obtain ⟨ls,rs⟩ := DefinitionSites.siblings sites run body active tree
+      refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
+      intro j m enough _ skip
+      let a := { c with met := m }
+      have le : n - charge q s ≤ j := by rw [same]; exact enough
+      have bare : ∃ x, tr (n - charge q s) .empty Γ a (.mk (.binary op l r) s) = .ok ⟨.bool,x⟩ := by
+        rcases mode with eq | ⟨rfl,ord⟩
+        · obtain ⟨room,left,right⟩ := Binary.inferredScan (i := depth) (.inl eq) pass
+          exact Binary.wrap (c := a) skip room
+            (ls.equality eq rs same left right (lf same) (rf same))
+        have left : expected depth q (n - charge q s - 2) l = .ok () :=
+          Edge.passes (d := depth) (child := .expected q (n - charge q s - 2) l)
+            (k := .binary .le l r) (.binary (by decide)) (.left (atType := true)) pass
+        have right : expected depth q (n - charge q s - 2) r = .ok () :=
+          Edge.passes (d := depth) (child := .expected q (n - charge q s - 2) r)
+            (k := .binary .le l r) (.binary (by decide)) (.right (atType := true)) pass
+        exact Binary.wrap (c := a) skip (Binary.expectedRoom left)
+          (ls.order rs ord same left right (lf same) (rf same) (fun _ => lf same))
+      obtain ⟨_,term⟩ := (BodyExpr.readyOfValue (by simp [Expr.k]) bare).2
+      exact valueFromTerm (by intro lit; cases lit) (by simp [Expr.k])
+        (Fuel.atType (Nat.succ_le_succ le) term)
 
 theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
     (run : (Check.exprAt d e w).run b = .ok (v,z))
@@ -974,6 +1108,11 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
           ⟨rf,fun check flag sub seen ty => ir check flag sub same seen ty⟩
         exact Binary.wrap (c := a) skip (Nat.lt_of_lt_of_le room cost)
           (combineChain mode ly ⟨rl,_,Fuel.atType cost lt⟩ ⟨rr,_,Fuel.atType cost rt⟩)
+  | comparison kind lf rf il ir =>
+    exact BodyExpr.readyOfValue (by simp [Expr.k])
+      (comparisonValue kind run active sites same pass layout
+        (fun eq => ⟨lf,fun check flag sub seen ty => il check flag sub eq seen ty⟩)
+        (fun eq => ⟨rf,fun check flag sub seen ty => ir check flag sub eq seen ty⟩))
   | @paired op l r pos kind leftForm rightForm il ir =>
     apply BodyExpr.readyOfValue (by simp [Expr.k])
     cases depth with
