@@ -1239,6 +1239,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``VisitScan.skippedReturn,
     ``VisitScan.Unwritten.prefix,
     ``VisitScan.ReturnBlock.silent,
+    ``VisitScan.returnDispatch,
+    ``VisitScan.scans,
     ``ComponentReplay.tuple,
     ``componentDigits,
     ``constantRangeList,

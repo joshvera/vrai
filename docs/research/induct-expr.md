@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 449
+# F0019 expression induction, #440 checkpoint 450
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 450, close scanVisits
+
+`VisitScan.returnDispatch` derives the scanner's negative action
+dispatch from the selected scan and successful checker run. It handles
+both retained function writes and skipped built-in writes.
+`VisitScan.scans` now supplies the entire `ScanTrace` to the expression
+induction, including the actual fuel for each child and the match arm
+schedule. The sketch drops `scanVisits`. The other 12 named obligations
+remain. The gate checks 1,397 expression reports.
 
 ### Checkpoint 449, return calls that skip the resolution write
 

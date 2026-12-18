@@ -1114,5 +1114,34 @@ theorem ReturnBlock.silent (selected : roots st = .ok rs) (finalState : c.st = s
   | none => exact ordinary
   | some r => rw [eq] at mono; exact mono
 
+/-- A missed checker action probe at an ordinary return cannot send
+the selected scanner down an action invocation. -/
+theorem returnDispatch (selected : roots st = .ok rs) (scan : BodyLimits.scan st = .ok ()) :
+    ReturnDispatch rs := by
+  intro c i b u n Γ x checked path ordinary miss _
+  by_cases has : ∃ sp recv args, Calls.CallSite x sp recv args
+  · obtain ⟨sp,recv,args,site⟩ := has
+    obtain ⟨g,model,ok⟩ := checked
+    obtain ⟨history⟩ := checkedHistory ok
+    obtain ⟨z,block,run⟩ := returnBlock history selected path
+    obtain ⟨v,expr⟩ := returnedValue ordinary miss run
+    have final := (actionCaller path).1
+    have pureCall : ∀ k, c.resAtRec c.unit sp = some (.fn k) →
+        ∃ ps t, c.st.callables.get? k = some (.fn ps t) := by
+      intro k found
+      obtain ⟨clear,allowed⟩ := clean site (path.scanned selected scan).tail
+      by_cases skip : Calls.MaySkip i u (some rs.state) x
+      · exact (block.silent selected final site miss expr skip (allowed found) found).elim
+      · exact block.regular ok selected path miss site expr skip clear found
+    have key := (site.value ⟨_,_,ok⟩ selected final pureCall).1
+    cases site <;> exact key
+  · exact noKey (c := c) has
+
+/-- The selected scan covers every checked visit at its actual budget,
+including reordered children and ordinary returns after a probe. -/
+theorem scans (selected : roots st = .ok rs) (scan : BodyLimits.scan st = .ok ())
+    (scope : Cx) : ScanTrace rs scope :=
+  trace fun path => ofDispatch selected scan (returnDispatch selected scan) path
+
 end VisitScan
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
