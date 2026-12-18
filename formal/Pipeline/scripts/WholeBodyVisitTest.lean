@@ -289,7 +289,7 @@ theorem secondArmLimit {c : BodyLimits.ScanCx} {d : Nat} {test first : Expr}
     ChildLimit (d+3) (.job c 4 (.action (.mk (.if_ test yes
       (some (.mk (.any [] (.arms [first,.mk (.any [] (.arms [])) u])) t))) s))) c u .bodyFuel :=
   ⟨_,_,.down (.control .no) (.down (.control (.arm (.tail _ (.head _)))) .here),
-    .choice (.empty (.spent (Nat.le_refl 0)))⟩
+    .control (.empty (.spent (Nat.le_refl 0)))⟩
 
 #eval show IO Unit from do
   let test := Expr.mk (.bool true) ⟨4,8⟩
@@ -317,7 +317,7 @@ theorem wildcardBudget {c : BodyLimits.ScanCx} {d : Nat} {x : Expr} {s pos outer
     (read : c.patTyRec c.unit s = some .bool) :
     ChildLimit (d+1) (.job c 2 (.action (.mk (.any
       [.mk (.mk .wild s) (.in_ x) pos] (.arms [])) outer))) c s .bodyFuel := by
-  refine ⟨_,_,.here,.choice (.binder (i := 0) (.head _) ?_ (.pattern read rfl .spent))⟩
+  refine ⟨_,_,.here,.control (.binder (i := 0) (.head _) ?_ (.pattern read rfl .spent))⟩
   rintro ⟨_,_,shape⟩
   cases shape with
   | draw name _ => contradiction
@@ -347,6 +347,244 @@ theorem wildcardBudget {c : BodyLimits.ScanCx} {d : Nat} {x : Expr} {s pos outer
     let .ok () := run st 7
       | throw <| IO.userError "an ordinary or specialized clean slot should cover the choice"
   IO.println "Checked choice binder budgets, layout, recording owner and domain visit"
+
+/-- The type dispatch and the domain step each consume one unit per set
+layer, including the final Bool. The failure belongs to the binder. -/
+theorem typedBudget {c : BodyLimits.ScanCx} {d : Nat} {te : TypeExpr} {pos outer : Span}
+    (read : c.patTyRec c.unit drawName.sp = some (.set (.set .bool))) :
+    ChildLimit (d+1) (.job c 8 (.action (.mk (.any
+      [.mk drawName (.type te) pos] (.arms [])) outer))) c pos .bodyFuel :=
+  ⟨_,_,.here,.control (.size (i := 0) (.head _) read rfl)⟩
+
+/-- At seven units the range dispatch succeeds but the lower endpoint
+has no remaining fuel. Its recording owner need not be the caller. -/
+theorem typedEndpoint {c : BodyLimits.ScanCx} {d u : Nat} {te : TypeExpr} {pos outer : Span}
+    {lo hi : String} {e : Expr} {adj : Bool}
+    (read : c.patTyRec c.unit drawName.sp = some (.range lo hi))
+    (hit : c.st.boundExprs.get? lo = some (e,u,adj)) :
+    ChildLimit (d+2) (.job c 7 (.action (.mk (.any
+      [.mk drawName (.type te) pos] (.arms [])) outer))) (endpoint c lo u) e.sp .bodyFuel := by
+  refine ⟨_,_,.down (.control (.rangeValue (i := 0) (fuel := 0) (.head _) read ?_ hit))
+    .here,.value (.spent (Nat.zero_le _))⟩
+  change (lo,0) ∈ (Sizing.interval c 2 lo hi).targets
+  simp only [Sizing.interval,Sizing.next,Sizing.bound,hit,Option.isSome_some,↓reduceIte]
+  exact List.mem_append_left _ (.head _)
+
+#eval show IO Unit from do
+  let start := emptyContext.st
+  let run := fun (st : Check.St) t te n =>
+    let st := { st with patTy := st.patTy.insert (0,5,6) t }
+    visit 10 { emptyContext with st, key := "choose" } n (.action
+      (.mk (.any [.mk drawName (.type te) ⟨5,102⟩] (.arms [])) ⟨1,110⟩))
+  let bool := TypeExpr.mk (.path ⟨[⟨"Bool",16,20⟩],⟨16,20⟩⟩ []) ⟨16,20⟩
+  let set := fun i (a : TypeExpr) => TypeExpr.mk
+    (.path ⟨[⟨"Set",i,i+3⟩],⟨i,i+3⟩⟩ [a]) ⟨i,a.sp.hi+1⟩
+  let sets := run start (.set (.set .bool)) (set 8 (set 12 bool))
+  let .error ⟨.limit .bodyFuel,0,"choose",⟨5,102⟩,_⟩ := sets 8
+    | throw <| IO.userError "a nested set should need six units after binder dispatch"
+  let .ok () := sets 9 | throw <| IO.userError "a nested set should fit at nine units"
+  let tuple := fun count => run start (.tuple (List.replicate count .bool))
+    (.mk (.tuple (List.replicate count bool)) ⟨8,100⟩) 10
+  let .ok () := tuple 12 | throw <| IO.userError "a product of exactly 4096 should fit"
+  let .error ⟨.limit .productSize,0,"choose",⟨5,102⟩,_⟩ := tuple 13
+    | throw <| IO.userError "a product of 8192 should exceed the cutoff"
+  let int := TypeExpr.mk (.path ⟨[⟨"Int",8,11⟩],⟨8,11⟩⟩ []) ⟨8,11⟩
+  let .error ⟨.limit .unenumerableType,0,"choose",⟨5,102⟩,_⟩ := run start .int int 10
+    | throw <| IO.userError "Int has a layout but no finite domain"
+  let lo := Expr.mk (.int 0) ⟨8,9⟩
+  let hi := Expr.mk (.int 1) ⟨12,13⟩
+  let range := fun st top => run st (.range "lo" "hi") (.mk (.range lo top true) ⟨8,top.sp.hi⟩)
+  let bounds := fun st => range st hi
+  let lt := { start with boundExprs := start.boundExprs.insert "lo" (lo,1,false)
+                         boundNames := start.boundNames.insert "lo" { start.boundInfo "lo" with owner := "G" } }
+  let both := { lt with boundExprs := lt.boundExprs.insert "hi" (hi,0,false) }
+  let .error ⟨.limit .bodyFuel,1,"G",⟨8,9⟩,_⟩ := bounds both 7
+    | throw <| IO.userError "a failing endpoint should retain its own unit, owner and span"
+  let .ok () := bounds both 8 | throw <| IO.userError "the two bounds should share fuel"
+  let .error ⟨.missingRecord,0,"choose",⟨5,102⟩,_⟩ := bounds lt 8
+    | throw <| IO.userError "an absent upper bound is not a limit"
+  let symbolic := Expr.mk .selfValue ⟨12,16⟩
+  let unknown := { lt with boundExprs := lt.boundExprs.insert "hi" (symbolic,0,false) }
+  let .error ⟨.limit .openEnumeration,0,"choose",⟨5,102⟩,_⟩ := range unknown symbolic 8
+    | throw <| IO.userError "a recorded but unknown upper bound should stop enumeration"
+  IO.println "Checked typed choice fuel, product cutoff and endpoint ownership"
+
+/-- The second ordered arm inherits the cost of expanding the first
+alternative. No hypothesis about the first arm's result is needed. -/
+theorem orderedLimit {c : BodyLimits.ScanCx} {d : Nat} {x : Expr}
+    {s a b z w : Span} (read : BodyLimits.typed c x.sp = some .bool) :
+    ChildLimit (d+2) (.job c 6 (.action (.mk (.match_ x
+      [.mk (.mk (.or [.mk (.bool false) a,.mk .wild b]) z)
+        (.mk (.any [] (.arms [])) w) z]) s))) c w .bodyFuel := by
+  refine ⟨_,_,.down (.control (.selected (m := 1)
+    (e := .mk (.any [] (.arms [])) w) read ?_)) .here,
+    .control (.empty (.spent (Nat.le_refl 0)))⟩
+  exact .test (.arm (.test .here))
+
+#eval show IO Unit from do
+  let start := emptyContext.st
+  let src := Expr.mk .selfValue ⟨6,10⟩
+  let path := fun name i => _root_.Surface.Path.mk [⟨name,i,i+4⟩] ⟨i,i+4⟩
+  let absent := Pattern.mk (.path (path "None" 13)) ⟨13,17⟩
+  let somePat := fun q => Pattern.mk (.positional (path "Some" 24) [q]) ⟨24,34⟩
+  let nested := Pattern.mk (.path (path "None" 29)) ⟨29,33⟩
+  let wild := Pattern.mk .wild ⟨29,30⟩
+  let last := Pattern.mk .wild ⟨42,43⟩
+  let first := Expr.mk (.bool true) ⟨19,23⟩
+  let good := Expr.mk (.bool true) ⟨37,41⟩
+  let refused := Expr.mk (.guardedMatch good []) ⟨48,68⟩
+  let run := fun (ty : Option Check.Ty) n arms =>
+    let st := { start with tyAt := ty.elim start.tyAt (start.tyAt.insert (0,6,10)) }
+    visit 12 { emptyContext with st } n (.action (.mk (.match_ src arms) ⟨0,70⟩))
+  let opt := run (some (.option (.option .bool)))
+  let arms := fun first q => [Arm.mk absent first ⟨13,22⟩,
+    .mk (somePat q) good ⟨24,41⟩, .mk last refused ⟨42,68⟩]
+  let .error ⟨.limit .bodyFuel,_,_,⟨6,10⟩,_⟩ := run none 2 []
+    | throw <| IO.userError "the scrutinee runs before the type lookup"
+  let .error ⟨.missingRecord,_,_,⟨6,10⟩,_⟩ := run none 3 []
+    | throw <| IO.userError "an unrecorded scrutinee is not a named limit"
+  let .error ⟨.limit .guardedMatch,_,_,⟨48,68⟩,_⟩ := opt 4 (arms refused nested)
+    | throw <| IO.userError "the first flat action precedes a retry on Some(None)"
+  let .error ⟨.limit .bodyFuel,_,_,⟨13,17⟩,_⟩ := opt 4 (arms first nested)
+    | throw <| IO.userError "ordered matching restarts at the first pattern"
+  let .error ⟨.limit .guardedMatch,_,_,⟨48,68⟩,_⟩ := opt 20 (arms first nested)
+    | throw <| IO.userError "Some(None) must leave the wildcard reachable"
+  let .ok () := opt 20 (arms first wild)
+    | throw <| IO.userError "Some(_) covers the remaining constructor"
+  let alt := Arm.mk (.mk (.or [absent,wild]) ⟨13,30⟩) good ⟨13,41⟩
+  let .error ⟨.limit .bodyFuel,_,_,⟨13,17⟩,_⟩ := opt 3 [alt]
+    | throw <| IO.userError "a flat probe should exhaust at the first alternative"
+  let .ok () := opt 4 [alt]
+    | throw <| IO.userError "a flat probe should fit with one more unit"
+  IO.println "Checked action match scrutinee, flat prefix and ordered retry"
+
+/-- A recorded conversion consumes one unit before a value match.
+The final check of the arm at its expected type consumes another. -/
+theorem valueMatchLimit {c : BodyLimits.ScanCx} {d : Nat} {x y : Expr}
+    {s pos z : Span} (slot : BodyLimits.typed c x.sp = some .bool)
+    (converted : charge c s = 1) (slow : immediate c y = false) :
+    ChildLimit (d+3) (.job c 4 (.value (.mk (.match_ x
+      [.mk (.mk .wild pos) y z]) s))) c y.sp .bodyFuel := by
+  refine ⟨_,_,.down (.branch (.selected (m := 1) slot ?_))
+    (.down (.expected slow) .here),.value (.spent (Nat.zero_le _))⟩
+  rw [valueBudget,converted]
+  exact .test .here
+
+#eval show IO Unit from do
+  let start := emptyContext.st
+  let src := Expr.mk (.bool true) ⟨6,10⟩
+  let out := Expr.mk (.int 7) ⟨18,19⟩
+  let st := { start with tyAt := (start.tyAt.insert (0,6,10) .bool).insert (0,0,21) .int }
+  let converted := { st with wantAt := st.wantAt.insert (0,0,21) .nat }
+  let run := fun st n k => visit 10 { emptyContext with st } n (.value (.mk k ⟨0,21⟩))
+  let matchVal := ExprKind.match_ src [.mk (.mk .wild ⟨13,14⟩) out ⟨13,19⟩]
+  for (ctx,n) in [(st,3),(converted,4)] do
+    let .error ⟨.limit .bodyFuel,_,_,⟨18,19⟩,_⟩ := run ctx n matchVal
+      | throw <| IO.userError "expected type should leave no fuel for the arm"
+    let .ok () := run ctx (n+1) matchVal
+      | throw <| IO.userError "a value match should fit one unit above the arm boundary"
+  let yes := Block.mk [] (.mk (.int 0) ⟨12,13⟩) ⟨11,14⟩
+  let branch := ExprKind.if_ src yes (some out)
+  for (n,lo) in [(2,6),(3,12)] do
+    let .error ⟨.limit .bodyFuel,_,_,sp,_⟩ := run st n branch
+      | throw <| IO.userError "expected conditional value to fail in its test or positive block"
+    unless sp.lo == lo do throw <| IO.userError "incorrect conditional value failure site"
+  let .ok () := run st 4 branch
+    | throw <| IO.userError "a conditional value should fit at four units"
+  let .error ⟨.limit .bodyFuel,_,_,⟨12,13⟩,_⟩ := run st 2 (.block yes)
+    | throw <| IO.userError "the block expression must pay for entering the value block"
+  IO.println "Checked match conversion, expected arm and conditional value budgets"
+
+/-- With four units, the second sequence item reaches its expected
+type with just one unit left. Its value then has none. -/
+theorem secondLiteralEntry {c : BodyLimits.ScanCx} {d : Nat} {x y : Expr} {s : Span}
+    (plain : charge c s = 0) (slow : immediate c y = false) :
+    ChildLimit (d+2) (.job c 4 (.value (.mk (.seq [x,y]) s))) c y.sp .bodyFuel := by
+  refine ⟨_,_,.down (.entry (a := .values .seq [x,y]) (child := .expected c 1 y) ?_)
+    (.down (.expected slow) .here),.value (.spent (Nat.zero_le _))⟩
+  rw [valueBudget,plain]
+  exact .item (i := 1) (x := y) (.tail _ (.head _))
+
+#eval show IO Unit from do
+  let x := Expr.mk (.bool true) ⟨2,6⟩
+  let y := Expr.mk (.bool false) ⟨9,14⟩
+  let run := fun st n k => visit 10 { emptyContext with st } n (.value (.mk k ⟨0,16⟩))
+  let start := emptyContext.st
+  let typed := fun t => { start with tyAt := start.tyAt.insert (0,0,16) t }
+  for (k,n,lo) in [(ExprKind.tuple [x,y],3,9),(.seq [x,y],4,9),(.set [x,y],4,9),
+      (.map [(x,y)],3,2),(.tuple [],1,0),(.map [],1,0)] do
+    let .error ⟨.limit .bodyFuel,_,_,sp,_⟩ := run start n k
+      | throw <| IO.userError "literal should exhaust at its entry or list terminator"
+    unless sp.lo == lo do throw <| IO.userError "incorrect literal fuel failure site"
+    let .ok () := run start (n+1) k
+      | throw <| IO.userError "literal should fit one unit above its fuel boundary"
+  let wrapped := Expr.mk (.seq [x,.mk (.try_ y) ⟨8,15⟩]) ⟨7,16⟩
+  let .error ⟨.limit .resultTry,_,_,⟨8,15⟩,_⟩ := run start 8 (.map [(x,wrapped)])
+    | throw <| IO.userError "map value should retain the nested sequence item's refusal"
+  for (k,t) in [(ExprKind.seq [],Check.Ty.seq .bool),(.set [],.set .bool),(.set [],.map .bool .bool)] do
+    let .error ⟨.missingRecord,_,_,⟨0,16⟩,_⟩ := run start 2 k
+      | throw <| IO.userError "empty literal needs a type record"
+    let .error ⟨.limit .emptyLiteralType,_,_,⟨0,16⟩,_⟩ := run (typed .bool) 2 k
+      | throw <| IO.userError "Boolean layout should refuse an empty literal"
+    let .ok () := run (typed t) 2 k
+      | throw <| IO.userError "empty literal should fit its recorded layout"
+  IO.println "Checked literal entry budgets, nested map values and empty layouts"
+
+/-- A later predicate occurrence still supplies a real refusal at its
+own tail, without requiring successful scans of earlier occurrences. -/
+theorem predicateTry {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {j : Nat} {q} {ys : List _root_.Surface.Stmt} {x : _root_.Surface.Expr} {s sp : Span}
+    (hit : rs.tests[j]? = some q) (body : q.val.fn.body = .mk ys (.mk (.try_ x) s) sp)
+    (selected : BodyLimits.roots st = .ok rs) : BodyLimits.scan st ≠ .ok () :=
+  RequestLimit.rejects (.tail (.predicate hit) body ⟨_,_,.here,.value (.terminal .result)⟩) selected
+
+/-- After 998 guards the next action can enter the return but has
+no fuel for its receiver operand. -/
+theorem guardBoundary {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {ys : List _root_.Surface.Stmt} {s sp : Span} (size : ys.length = 998)
+    (guards : ∀ y ∈ ys, ∃ x site, y = .require x site)
+    (body : rs.next.fn.body = .mk ys (.mk .selfValue s) sp)
+    (selected : BodyLimits.roots st = .ok rs) : BodyLimits.scan st ≠ .ok () := by
+  have cost : ys.map (BodyLimits.stmtCost true) = List.replicate 998 1 := by
+    rw [← size,← List.map_const']
+    apply List.map_congr_left
+    intro y mem
+    obtain ⟨_,_,rfl⟩ := guards y mem
+    rfl
+  refine RequestLimit.rejects (a := rootCx st rs.next) (s := s) (tag := .bodyFuel)
+    (.tail .next body ?_) selected
+  rw [afterPrefix,cost,List.sum_replicate_nat,Nat.mul_one]
+  change ChildLimit 1000 (.job (rootCx st rs.next) 1 (.action (.mk .selfValue s)))
+    (rootCx st rs.next) s .bodyFuel
+  exact ⟨999,_,.down (.returned (n := 0) rfl) .here,.value (.spent (Nat.zero_le _))⟩
+
+/-- A computed endpoint inherits its writer's owner below the state
+layout, also when the key was shared. -/
+theorem endpointTry {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {k u adj} {x : _root_.Surface.Expr} {s : Span}
+    (source : BoundAt rs k (.mk (.try_ x) s) u adj)
+    (selected : BodyLimits.roots st = .ok rs) : BodyLimits.scan st ≠ .ok () :=
+  RequestLimit.rejects (.bound source ⟨_,_,.here,.value (.terminal .result)⟩) selected
+
+/-- A failure in the tail of a computed endpoint belongs to the inner
+expression. No successful scan of another endpoint is needed. -/
+theorem endpointBlock {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {k u adj} {x : Expr} {s sp outer : Span}
+    (source : BoundAt rs k (.mk (.block (.mk [] (.mk (.try_ x) s) sp)) outer) u adj) :
+    RequestLimit rs (endpoint (BodyLimits.stateScope st rs.initial.unit) k u) s .resultTry := by
+  let c := endpoint (BodyLimits.stateScope st rs.initial.unit) k u
+  have pos : 0 < valueBudget c (1000-2) outer := by
+    unfold valueBudget charge
+    split <;> decide
+  suffices child : ∀ n, ChildLimit 1000 (.job c (n+1)
+      (.block false (.mk [] (.mk (.try_ x) s) sp))) c s .resultTry by
+    obtain ⟨n,hn⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt pos)
+    change valueBudget c (1000-2) outer = n+1 at hn
+    obtain ⟨i,leaf,path,why⟩ := child n
+    rw [← hn] at path
+    exact .bound source ⟨i,leaf,.down (.branch .block) path,why⟩
+  intro n
+  exact ⟨999,_,.down .tail .here,.value (e := .mk (.try_ x) s) (.terminal .result)⟩
 
 /-- Predicate lets must record their RHS even if the scan later fails. -/
 theorem predicateRhs {g : Graph} {model : String} {st : Check.St}
@@ -378,6 +616,7 @@ end Bindings
     ``PickLimit.rejects, ``picksFailure, ``lastPick,
     ``bindingKnown, ``stepKnown, ``suffixKnown, ``RootAt.checkedSuffix, ``RootAt.knownLet,
     ``letSlot, ``RootAt.typedOrProbe, ``predicateRhs, ``ProbeAt.signature, ``ProbeAt.gap,
+    ``predicateTry, ``guardBoundary, ``endpointTry, ``endpointBlock,
     ``BodyLimits.Failure.CallForm.dispatch, ``BodyLimits.Failure.inlineAction,
     ``InlineIssue.rejects, ``inlineFailure, ``DispatchIssue.rejects, ``dispatchFailure,
     ``InlineRest.child, ``InlineChild.passes, ``DispatchRest.child, ``DispatchChild.passes, ``DispatchChild.state,
@@ -386,10 +625,18 @@ end Bindings
     ``BodyLimits.Failure.choiceRun, ``ControlChild.passes, ``EmptyChoice.rejects,
     ``BodyLimits.Failure.choiceInputsRun, ``BodyLimits.Failure.ChoiceMap.run,
     ``BodyLimits.Failure.choiceOrdinary, ``PickChild.passes, ``PickFault.rejects,
-    ``pickCases, ``inputPass, ``inputFailure, ``ChoiceFault.rejects,
+    ``pickCases, ``inputPass, ``inputFailure, ``ControlFault.rejects,
     ``BodyLimits.Failure.singletonRun, ``setRun, ``SetIssue.kinds, ``setPassed, ``setFailed,
     ``typeFailure, ``TypeConflict.excluded, ``wildcardBudget,
-    ``controlFailure, ``secondArmLimit,
+    ``Sizing.accounts, ``typedBudget, ``typedEndpoint,
+    ``ArmPlan.orderedRun, ``ArmPlan.matchRun, ``ArmPlan.Issue.kinds, ``ArmPlan.Issue.rejects,
+    ``ArmPlan.Reaches.passes, ``ArmPlan.failure, ``ArmPlan.passed, ``orderedLimit,
+    ``ValueBranch.run, ``BranchIssue.kinds, ``BranchIssue.rejects,
+    ``BranchChild.passes, ``branchFailure, ``valueMatchLimit,
+    ``CollectionLiteral.valueRun, ``CollectionLiteral.failure, ``CollectionLiteral.Issue.kinds,
+    ``CollectionLiteral.Issue.rejects, ``CollectionLiteral.Entry.passes, ``CollectionLiteral.Entry.state,
+    ``secondLiteralEntry,
+    ``ControlRest.missingRecord, ``controlFailure, ``secondArmLimit,
     ``GuardRest.follow, ``nestedCallLimit,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
   for name in names do

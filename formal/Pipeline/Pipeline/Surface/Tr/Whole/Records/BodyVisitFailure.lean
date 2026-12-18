@@ -690,8 +690,9 @@ inductive RequestLimit (rs : RequestRoots st) : Cx → Span → BodyLimits.Tag �
   | state (why : StateLimit (stateScope st rs.initial.unit) rs.state {} t) :
       RequestLimit rs (stateScope st rs.initial.unit) rs.initial.site t
   | bound {x : Expr} (source : BoundAt rs k x u adjust)
-      (why : ValueLimit (endpoint (stateScope st rs.initial.unit) k u) (1000-2) x t) :
-      RequestLimit rs (endpoint (stateScope st rs.initial.unit) k u) x.sp t
+      (why : ChildLimit 1001 (.job (endpoint (stateScope st rs.initial.unit) k u)
+        (1000-2) (.value x)) owner loc t) :
+      RequestLimit rs owner loc t
   | guard {r : Root} {x : Stmt} (member : RootAt rs j b r)
       (body : r.fn.body = .mk (before ++ x :: after) y sp)
       (why : GuardLimit (rootCx st r) (afterPrefix b before) x loc t) :
@@ -765,7 +766,8 @@ a removable statement prefix and the failed continuation. -/
 inductive OpenVisit (rs : RequestRoots st) (p : Problem) : Prop where
   | bound {x : Expr} (source : BoundAt rs k x u adjust)
       (writer : EndpointSource st k x u adjust)
-      (more : ValueRest (endpoint (stateScope st rs.initial.unit) k u) (1000-2) x)
+      (more : ChildRest 1001 (.job (endpoint (stateScope st rs.initial.unit) k u)
+        (1000-2) (.value x)) p)
       (bad : boundVisit (endpoint (stateScope st rs.initial.unit) k u) (1000-2) x = .error p)
   | statement {x : Stmt} {r : Root} (first : FirstRoot rs j b r p)
       (body : r.fn.body = .mk (before ++ x :: after) y sp)
@@ -791,7 +793,8 @@ theorem visitFailure {key} (hc : Check.checkModel g m true = .ok st)
   · intro j lo hi k y u adj path side hit writer fail
     have src : BoundAt rs k y u adj := ⟨⟨j,lo,hi,path,side⟩,hit⟩
     rw [BodyLimits.Failure.boundRun] at fail
-    rcases valueFailure hc fail with ⟨loc,t,eq,why⟩ | more
+    rcases childFailure (d := 1001) (child := .job (endpoint (stateScope st rs.initial.unit) k u)
+        (1000-2) (.value y)) hc selected fail with ⟨_,_,t,loc,eq,why⟩ | more
     · exact .inl ⟨_,_,t,loc,eq,.bound src why⟩
     exact .inr (.bound src writer more fail)
   intro _ _ _ failure

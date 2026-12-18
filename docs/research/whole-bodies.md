@@ -395,9 +395,47 @@ control distinguishes exhaustion at the binder, the pattern and the set.
 A specialization with a clean pattern slot ignores a clash at the
 ordinary slot, as the checker lookup does.
 
+[Sizing.accounts](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyDomainSize.lean)
+relates a typed binder's recorded type to its finite size and the range
+endpoints it needs. It follows the alternating domain and value steps
+through products, maps and variants. A nested set of Booleans needs
+nine units including the choice and binder. A product of twelve Booleans
+fits the 4,096-value cutoff and thirteen exceed it. Local limits name
+the binder. A failing endpoint becomes a value child with its saved
+unit, recording owner, scope and remaining budget. An absent endpoint
+record stays distinct from a recorded bound with no known value.
+
+[ArmPlan.matchRun](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyArmPlan.lean)
+recovers the scrutinee and the pattern tests and arm bodies the scanner
+visits. A flat match can visit the first constructor's action before
+a nested constructor test forces a retry from the first pattern.
+The control distinguishes that earlier action from the ordered retry
+at four units. At twenty units, `Some(None)` leaves the final wildcard
+reachable while `Some(_)` covers the remaining constructor.
+`ControlRest.missingRecord` restricts every remaining action failure
+to a missing checker record.
+
+[branchFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyValueBranch.lean)
+uses the same plan for value matches. Each selected expression now
+passes through its expected-type check. The control needs four units
+without a conversion and five with a recorded conversion. The proof
+also follows a value block, a conditional's test and alternative, and
+the positive block at its lower budget. A generated range check now
+uses the same child paths as root tails. The endpoint control follows
+a block to a rejected Result expression at its own span in the saved
+recording scope.
+
+[CollectionLiteral.failure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyCollection.lean)
+follows tuple items directly and checks sequence items, set items, map
+keys and map values at their expected types. A key and its value share
+the same index budget. The final list check still needs one unit.
+An empty sequence or set with no recorded type stays open. A recorded
+but incompatible layout gives `emptyLiteralType`. The controls include
+a map value whose second sequence item fails at its own span.
+
 `OpenVisit` keeps the failed leaf of each such path with its original
-diagnostic. The remaining leaves are nonterminal values, action matches,
-type-domain probes, missing pattern records and the first failing
+diagnostic. The remaining leaves are nonterminal values,
+missing literal, scrutinee, pattern or bound records and the first failing
 statement of a nested block.
 At the selected root there is also a
 possible `DispatchGap` at the recorded path or method span. This case
