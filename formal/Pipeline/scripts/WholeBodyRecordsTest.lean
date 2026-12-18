@@ -3429,6 +3429,27 @@ example {Γ : TypedTLA.TyEnv} {c : Cx}
   obtain ⟨pat,_,_,a,m,_,_,_,prior,entry,run,_⟩ := runs.source picked index
   exact ⟨a,pat,m,picked.patternPath parent index expr prior entry,run⟩
 
+-- An expanded second alternative reuses the original pattern's
+-- post-state and sibling expectation for its body.
+example {Γ : TypedTLA.TyEnv} {c : Cx} {τ : TypedTLA.Ty}
+    {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st}
+    {e body : SExpr} {s pos sp first last : Span} {d n w} {raw result : Check.V}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e
+      [.mk (.mk (.or [.mk (.bool true) first,.mk (.bool false) last]) s) body pos]) sp)
+      w raw mid result after n Γ c τ) :
+    ∃ t orig a pat m hint v y,
+      PatternPath rs d a orig t ∧
+      ArmLeaf [.mk orig body pos] (.mk (.mk (.bool false) last) body pos) ∧
+      (Check.patternAt d orig t none).run a = .ok (pat,m) ∧
+      (Check.exprAt d body hint).run m = .ok (v,y) ∧
+      Front.lay st Front.layDepth v.ty = some τ := by
+  obtain ⟨scr,_,_,src,path,_⟩ := ArmLeaf.valueSource
+    (p := .mk (.bool false) last) (body := body) (loc := pos)
+    (.expand (ps := [.mk (.bool true) first,.mk (.bool false) last]) (s := s)
+      (.source (.head _)) (.tail _ (.head _))) selected here
+  exact ⟨scr.ty,_,_,_,_,_,_,_,path,src.leaf,src.pattern,src.child,src.layout⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -5076,6 +5097,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``stepReplayLeaf,
     ``Origin.sourceRun,
     ``ArmLeaf.stepSource,
+    ``ArmLeaf.valueSource,
     ``PatternPath.tupleReplay,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,

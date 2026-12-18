@@ -204,6 +204,31 @@ theorem ValueBranch.sourceRun
     obtain ⟨src⟩ := ih rfl
     exact ⟨{src with leaf := .expand src.leaf mem}⟩
 
+/-- The original source pattern supplies the entire checker input
+to the value body. Its visit and replay survive alternative expansion. -/
+theorem ArmLeaf.valueSource {rs : BodyLimits.RequestRoots st} {raw result : V}
+    {mid after : St} {fuel loc}
+    (leaf : ArmLeaf xs (.mk p body loc))
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) pos) want raw mid result after fuel Γ c τ) :
+    ∃ v u, (Check.exprAt d e none).run b = .ok (v,u) ∧
+      ∃ src : ArmSource st d b e xs want v.ty τ p body loc,
+        PatternPath rs d src.entry src.original v.ty ∧
+        ∃ j, j < checkDepth ∧
+          BodyLimits.replayPattern (ValueScan.scanCx c) (j+1) v.ty src.original = none := by
+  obtain ⟨v,u,_,_,_,_,expr,_⟩ := valueMatch here
+  have recorded : ∀ {w y}, (Check.exprAt d e none).run b = .ok (w,y) → w.ty = v.ty := by
+    intro w y check
+    rw [expr] at check
+    cases check
+    rfl
+  obtain ⟨src⟩ := (leaf.valueBranch here recorded).sourceRun
+  refine ⟨v,u,expr,src,?_,here.replayLeaf selected expr (.source (List.mem_of_getElem? src.index))⟩
+  obtain ⟨_,_,_,_,check,_,picked,prior⟩ := src.prior
+  rw [expr] at check
+  cases check
+  exact picked.patternPath here.path src.index expr prior src.enter
+
 /-- Plain Boolean arms are covered by the shared rule below. The
 other arms still need their translation in the actual branch context. -/
 def PendingArm (Φ : FnTyEnv) (τ : Ty) (Γ : TyEnv) (c : Cx) (k : Nat) (body : SExpr) : Prop :=

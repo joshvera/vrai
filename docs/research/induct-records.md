@@ -3517,6 +3517,13 @@ same source index. It uses the parent's recorded scrutinee and the
 actual scope entry. Supplied result types skip the search. The
 unannotated control enters index zero after checking index one.
 
+## Checkpoint 359
+
+`ArmLeaf.valueSource` recovers the scrutinee check, original
+pattern path and replay from the selected match. The control uses the
+second Boolean alternative and obtains the body check in the actual
+pattern result state, with the checker-chosen expectation and layout.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
