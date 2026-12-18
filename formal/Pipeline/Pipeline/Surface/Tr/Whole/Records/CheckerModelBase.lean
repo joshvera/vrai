@@ -23,7 +23,7 @@ theorem Safe.pushType a : Safe (Check.pushType a) := by
   cases h
   apply pre.trans
   refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,.same rfl rfl,id,
-    (fun _ => ⟨rfl,rfl,rfl,rfl,?_,?_,fun _ _ => rfl,fun _ _ h => h⟩),.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl⟩
+    (fun _ => ⟨rfl,rfl,rfl,rfl,?_,?_,fun _ _ => rfl,fun _ _ h => h⟩),.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl,.same rfl rfl⟩
   · simp
   · intro i h
     exact (Array.getElem?_push_lt h).trans (Array.getElem?_eq_getElem h).symm
@@ -85,8 +85,54 @@ theorem Safe.callableKey a b c : Safe (Check.callableKey a b c) := by
   checker_effect
 
 theorem Safe.declareDerived : Safe (Check.declareDerived) := by
+  intro b r
   unfold Check.declareDerived
-  checker_effect
+  apply read
+  intro start _
+  apply seq _ (fun _ => ret)
+  apply loop
+  intro u _
+  apply seq _ (fun _ => ret)
+  apply underUnit
+  apply seq (Safe.unit _ _)
+  intro file
+  apply seq _ (fun _ => ret)
+  apply loop
+  intro item _
+  split
+  case h_2 => exact ret
+  split
+  · exact ret
+  apply read
+  intro st _
+  apply seq (Safe.q _ _ _)
+  intro k
+  split
+  case h_2 => exact ret
+  apply seq _ (fun _ => ret)
+  apply loop
+  intro d _
+  dsimp only
+  split
+  · intro _ _ _ _ h; obtain ⟨_,_,bad,_⟩ := bindRun h; contradiction
+  apply seq (Safe.callableKey _ _ _ _ _)
+  intro key
+  intro s pre v t run
+  obtain ⟨_,_,query,check⟩ := bindRun run
+  cases query
+  split at check
+  case h_2 => obtain ⟨_,_,bad,_⟩ := bindRun check; contradiction
+  rename_i ps ty found
+  cases check
+  apply pre.trans
+  refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,.same rfl rfl,id,
+    (fun _ => .same rfl rfl rfl rfl rfl rfl rfl),.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl,
+    ⟨List.subset_append_left _ _,?_⟩⟩
+  intro _ known o n k t mem
+  rcases List.mem_append.mp mem with old | added
+  · exact known old
+  cases List.mem_singleton.mp added
+  exact ⟨ps,found⟩
 
 theorem Safe.resultParts a : Safe (Check.resultParts a) := by
   unfold Check.resultParts
