@@ -2899,6 +2899,14 @@ receiver conversion absence and direct operand proof. The remaining
 marker and inlining on the translated term. The control consumes the
 marked result through the enclosing conversion.
 
+## Checkpoint 271
+
+The tuple-self control is conditional on a tuple component visit.
+A separate control starts at a requested state method with a nominal
+state. From the committed entry and frame it derives the checker
+result for self and the translated variable under a field marker.
+It assumes neither a component visit nor a receiver translation.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

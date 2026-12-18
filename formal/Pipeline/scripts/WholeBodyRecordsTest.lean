@@ -2386,6 +2386,36 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   have inner := laws.markedGetter roots here fits scan hit go run
   exact (here.converted (Φ := Φ) roots trivial hit inner).2
 
+-- At a selected state method, enter supplies a nominal self before
+-- the first statement. Exercise the actual checker and marked translator
+-- without postulating a component visit or a successful receiver check.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {step r b c Γ id} {d k : Nat} {x s : Span}
+    (entry : BodyEntry.Entry rs step r b c)
+    (frame : BodyStmt.Frame b Γ c)
+    (method : r.fn.selfParam.isSome = true)
+    (state : rs.state = .def_ id)
+    (plain : c.wantAtRec c.unit x = none) :
+    (Check.exprBodyAt (d+1) (.mk .selfValue x) none).run b =
+        .ok (({ty := .def_ id} : Check.V),b) ∧
+    ∃ σ a, Front.lay c.st Front.layDepth (.def_ id) = some σ ∧
+      tr (k+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)}
+        (.mk .selfValue x) = .ok ⟨σ,a⟩ := by
+  obtain ⟨start,_,_,_,_,has,owner,enter,_⟩ := entry.block
+  have active : b.body.hasSelf = true := by cases enter; exact has.trans method
+  have nominal : b.body.selfTy = .def_ id := by
+    cases enter
+    exact (owner (has.trans method)).trans state
+  obtain ⟨_,σ,read,layout,bound⟩ := frame.scope.receiver active
+  rw [nominal] at layout
+  refine ⟨?_,σ,_,layout,BodyExpr.receiver (cx := {c with met := some (c.unit,s.lo,s.hi)})
+    plain read bound⟩
+  rw [Check.exprBodyAt.eq_def]
+  simp only [_root_.Surface.Expr.k,StateT.run_bind,StateT.run_get,pure_bind,active,
+    ↓reduceIte,nominal,StateT.run_pure]
+  <;> rfl
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
