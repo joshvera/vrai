@@ -260,9 +260,15 @@ checking, selection and the stored endpoint. `EndpointValue.predicatePath`
 rules out value fallback and follows the inputs or the action body.
 `EndpointRun.valueThrough` carries callable reads and type slots
 from the same visit through nested predicates. Only a new bound
-starts a separate visit. It remains to derive the callable suffix
-for the exact first writer returned by `endpointSnapshot`. Two
-independent witnesses for the same key would not establish this.
+starts a separate visit.
+
+For a generic method, `Index.monoHeader` isolates the state after
+parameter and return type checks. Either can install the first bound.
+`Index.monoWriteFrame` uses the absence check in `stampImplAt` and
+the duplicate-free registration log to preserve reads from that
+state across the insertion. The indexed proof for ordinary headers
+and composition back to the exact first writer in `endpointSnapshot`
+remain open. Separate witnesses for the same key would not suffice.
 
 `Path.origin` follows the initializer result through the final rows to
 recover the range check. `Path.recorded` applies `intervalRecorded` to

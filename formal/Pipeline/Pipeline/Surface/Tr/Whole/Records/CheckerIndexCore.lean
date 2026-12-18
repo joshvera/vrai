@@ -52,7 +52,12 @@ structure Step (n : Nat) : Prop where
   instGenericAt : ∀ {k} a b c, Safe k (Check.instGenericAt n a b c)
   instTysAt : ∀ {k} a b c, Good k b → Safe k (Check.instTysAt n a b c)
   matchPatAt : ∀ {k} a b c d e, Good k d → Good k e → Safe k (Check.matchPatAt n a b c d e)
-  declareMonoAt : ∀ {k} a b c, Good k b → Safe k (Check.declareMonoAt n a b c)
+  declareMonoAt : ∀ {s t : St} {key owner f}, State (extent s) s → Good (extent s) owner →
+    s.callables.get? key = none → (Check.declareMonoAt n key owner f).run s = .ok ((),t) →
+    extent s ≤ extent t ∧ State (extent t) t ∧
+      ∃ a : St, State (extent a) a ∧ Pass.Progress true s a ∧
+        t.callableOrder = key :: a.callableOrder ∧ a.boundExprs = t.boundExprs ∧
+        a.boundNames = t.boundNames ∧ TypeTrail a t ∧ Pass.CallFrame a t
   stampImplAt : ∀ {k} a b c d, Good k c → Good k d → Safe k (Check.stampImplAt n a b c d)
   ensureMonoAt : ∀ {k} a, Good k (Check.Ty.def_ a) → Safe k (Check.ensureMonoAt n a)
   pureMethodAt : ∀ {k} a b, Good k a → Safe k (Check.pureMethodAt n a b)

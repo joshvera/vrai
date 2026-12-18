@@ -56,7 +56,7 @@ theorem step (n : Nat) : Step n := by
     · intros; rw [Check.instGenericAt.eq_1]; checker_index
     · intros; rw [Check.instTysAt.eq_1]; checker_index
     · intros; rw [Check.matchPatAt.eq_1]; checker_index
-    · intros; rw [Check.declareMonoAt.eq_1]; checker_index
+    · intros; rename_i run; rw [Check.declareMonoAt.eq_1] at run; contradiction
     · intros; rw [Check.stampImplAt.eq_1]; checker_index
     · intros; rw [Check.ensureMonoAt.eq_1]; checker_index
     · intros; rw [Check.pureMethodAt.eq_1]; checker_index

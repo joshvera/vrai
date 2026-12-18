@@ -94,17 +94,101 @@ theorem advance_matchPatAt {n k} (_ih : Step n) a b c d e (_d : Good k d) (_e : 
   try dsimp -zeta only
   checker_index
 
-theorem advance_declareMonoAt {n k} (_ih : Step n) a b c (_b : Good k b) :
-    Safe k (Check.declareMonoAt (n+1) a b c) := by
-  rw [Check.declareMonoAt.eq_def]
-  try dsimp -zeta only
+/-- Separate the type visits from the last registration. Parameter
+and return types can install bounds and further generic methods. -/
+theorem monoHeader {n : Nat} (ih : Step n) {s t : St} {key : String}
+    {owner : Check.Ty} {f : FnItem} (valid : State (extent s) s)
+    (ty : Good (extent s) owner)
+    (run : (Check.declareMonoAt (n+1) key owner f).run s = .ok ((),t)) :
+    ∃ a : St, ∃ row : Check.Callable, extent s ≤ extent a ∧ State (extent a) a ∧
+      Good (extent a) row ∧ Pass.Progress true s a ∧
+      t = {a with
+        callables := a.callables.insert key row
+        fnDefs := a.fnDefs.insert key (f,a.cur), callableOrder := key :: a.callableOrder} := by
+  rw [Check.declareMonoAt.eq_def] at run
+  dsimp only at run
+  have inputs (init : List Check.Ty) (ok : Good (extent s) init) :
+      Safe (extent s) (Pass.paramTypes (Check.tyAt n) f.params init) := by
+    unfold Pass.paramTypes
+    checker_index
+  have visit {init ps y} (ok : Good (extent s) init)
+      (par : (Pass.paramTypes (Check.tyAt n) f.params init).run s = .ok (ps,y)) :
+      extent s ≤ extent y ∧ State (extent y) y ∧ Good (extent y) ps ∧ Pass.Progress true s y := by
+    obtain ⟨le,mid,vals⟩ := inputs _ ok (Extent.refl _) valid par
+    exact ⟨le,mid,vals,(Pass.params (Pass.step n).tyAt par).1⟩
+  cases he : f.selfParam <;> simp only [he,Option.isSome_none,Option.isSome_some,
+    Bool.false_eq_true,↓reduceIte] at run
+  all_goals
+    obtain ⟨ps,y,par,rest⟩ := bindRun run
+    obtain ⟨r,a,ret,write⟩ := bindRun rest
+    cases write
+    obtain ⟨le,mid,vals,pre⟩ := visit (ps := ps) (y := y)
+      (by first | exact Good.nil | exact Good.cons ty Good.nil) par
+    obtain ⟨more,after,result⟩ := ih.tyAt _ (Extent.refl _) mid ret
+    refine ⟨a,_,Extent.trans le more,after,?_,pre.trans (((Pass.step n).tyAt _).progress ret),rfl⟩
+    cases f.kind
+    · exact Good.makeFn (Bound.more more vals) result
+    · exact Good.makeAction (Bound.more more vals) result
+
+/-- The caller tests absence before checking the signature. If a
+nested check registers this key, the last insertion duplicates it
+in the log, contradicting selection. -/
+theorem monoWriteFrame {s a t : St} {key : String} {row : Check.Callable}
+    (fresh : s.callables.get? key = none) (pre : Pass.Progress true s a)
+    (order : t.callableOrder = key :: a.callableOrder)
+    (write : t.callables = a.callables.insert key row) : Pass.CallFrame a t := by
+  refine ⟨by rw [order]; exact List.suffix_cons _ _,?_⟩
+  intro nd k v hit
+  rw [order] at nd
+  have miss := (pre.outside key (List.nodup_cons.mp nd).1).1.trans fresh
+  have ne : key ≠ k := by intro eq; rw [← eq,miss] at hit; contradiction
+  simp only [write,Std.HashMap.get?_insert,beq_iff_eq,ne,↓reduceIte,hit]
+
+theorem advance_declareMonoAt {n} (ih : Step n) {s t : St} {key owner f}
+    (valid : State (extent s) s) (ty : Good (extent s) owner)
+    (fresh : s.callables.get? key = none)
+    (run : (Check.declareMonoAt (n+1) key owner f).run s = .ok ((),t)) :
+    extent s ≤ extent t ∧ State (extent t) t ∧
+      ∃ a : St, State (extent a) a ∧ Pass.Progress true s a ∧
+        t.callableOrder = key :: a.callableOrder ∧ a.boundExprs = t.boundExprs ∧
+        a.boundNames = t.boundNames ∧ TypeTrail a t ∧ Pass.CallFrame a t := by
+  obtain ⟨a,row,le,mid,good,pre,rfl⟩ := monoHeader ih valid ty run
+  refine ⟨le,?_,a,mid,pre,rfl,rfl,rfl,⟨.refl _,.refl _,.same rfl rfl rfl⟩,
+    monoWriteFrame (row := row) fresh pre rfl rfl⟩
   checker_index
 
-theorem advance_stampImplAt {n k} (_ih : Step n) a b c d (_c : Good k c) (_d : Good k d) :
+theorem advance_stampImplAt {n k} (ih : Step n) a b c d (_c : Good k c) (_d : Good k d) :
     Safe k (Check.stampImplAt (n+1) a b c d) := by
   rw [Check.stampImplAt.eq_def]
-  try dsimp -zeta only
-  checker_index
+  dsimp only
+  apply seq (Safe.showTy _)
+  intro name m lo _
+  apply Safe.inDeclaration (Bound.more lo _d)
+  intro j more
+  apply Safe.withSelfTy (Good.some (Bound.more (Extent.trans lo more) _c))
+  intro l hi
+  apply seq
+  · apply loop
+    · checker_index
+    · checker_index
+    intro f acc u le _ _ s small valid v t ok
+    rw [StateT.run_bind,StateT.run_get,pure_bind] at ok
+    dsimp only at ok
+    split at ok
+    · obtain ⟨_,_,bad,_⟩ := bindRun ok
+      contradiction
+    rename_i miss
+    obtain ⟨⟨⟩,z,one,rest⟩ := bindRun ok
+    have grow := Extent.trans (Extent.trans lo more) (Extent.trans hi (Extent.trans le small))
+    obtain ⟨next,after,_⟩ := ih.declareMonoAt valid (Bound.more grow _c) (Pass.absent miss) one
+    cases rest
+    have owned : Good (extent z) c := Bound.more (Extent.trans grow next) _c
+    have subst : Good (extent z) d := Bound.more (Extent.trans grow next) _d
+    clear _c _d
+    refine ⟨Extent.trans small next,?_,trivial⟩
+    change State (extent z) _
+    checker_index
+  · intros; checker_index
 
 theorem advance_ensureMonoAt {n k} (_ih : Step n) a (_id : Good k (Check.Ty.def_ a)) :
     Safe k (Check.ensureMonoAt (n+1) a) := by
