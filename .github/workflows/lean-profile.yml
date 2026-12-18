@@ -1,0 +1,45 @@
+name: Experimental Lean build profile
+# Where the formal/Pipeline build spends its time: a cold `lake build` with Lean's profiler on,
+# per module wall time and per declaration elaboration, tactic, kernel and compile time.
+# Research for the AnTT comparison (research/lean-profile/README.md); not a gate.
+on:
+  workflow_dispatch:
+  # Dispatch needs the file on main; until it merges, a push to this branch runs it.
+  push:
+    branches: [claude/project-thread-wrsou6]
+    paths: ['research/lean-profile/**', '.github/workflows/lean-profile.yml']
+
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/lean
+        with:
+          key: profile
+          save: "off"
+      - name: profiler on in every package Pipeline builds
+        run: research/lean-profile/enable.sh formal
+      - name: cold lake build, each line stamped
+        working-directory: formal/Pipeline
+        run: |
+          set -o pipefail
+          lake build 2>&1 | python3 -u -c '
+          import sys, time
+          t0 = time.monotonic()
+          for l in sys.stdin:
+              sys.stdout.write(f"{time.monotonic()-t0:9.2f} {l}")' | tee "$RUNNER_TEMP/build.log" | grep -E "^ *[0-9.]+ (✔|⚠|✖|error)" || true
+          test "${PIPESTATUS[0]}" = 0
+      - if: always()
+        name: summary
+        run: python3 -I research/lean-profile/summarize.py "$RUNNER_TEMP/build.log" | tee "$RUNNER_TEMP/summary.txt"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lean-profile
+          path: |
+            ${{ runner.temp }}/build.log
+            ${{ runner.temp }}/summary.txt
