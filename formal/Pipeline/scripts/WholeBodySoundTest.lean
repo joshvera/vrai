@@ -2840,6 +2840,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.shortInterval, ``BodyStmt.Guard.Observed.vacant, ``BodyStmt.Guard.Observed.bindingOfIntervals,
   ``BodyStmt.Guard.Observed.valueInterval, ``BodyStmt.Guard.Observed.boolInterval,
   ``BodyStmt.Guard.Observed.specificSurvives, ``BodyStmt.Guard.Observed.repeatedShort,
+  ``BodyStmt.MatchRhs.replayBinding,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

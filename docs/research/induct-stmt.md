@@ -743,6 +743,12 @@ at Bool and a constructor at Option Bool in both orders. An intervening
 Boolean and a disjoint binding leave the first observation visible,
 and replay of the other role fails at that span.
 
+`MatchRhs.replayBinding` specializes this argument to an arm of the
+checked match. The checker's row prefix restores the incoming frame,
+and the scan supplies replay for the source arm even if an earlier
+wildcard stops translation. Only the two recording intervals are
+needed to connect a short binding in that row to its guard lookup.
+
 The positional and named field proofs keep the actual checker runs
 and their successive role observations. The lexical `FieldWrites`
 derivation uses the final role table at both ends, so its end state
