@@ -2020,6 +2020,31 @@ last two reads are below the block tail, beyond both bindings. -/
     | throw <| IO.userError "method with two actuals did not check"
   unless recorded.resAt.get? (0,2,6) == some (.fn key) do
     throw <| IO.userError "method key missing after argument visits"
+  let pat := Pattern.mk (.path ⟨[⟨"x",13,14⟩],⟨13,14⟩⟩) ⟨13,14⟩
+  let body := Block.mk [.let_ pat none root ⟨0,14⟩] (read "x" 16) ⟨0,17⟩
+  for (mono,synthetic) in [(false,false),(true,false),(false,true)] do
+    let initial := {b with within := some "caller", inMono := mono, synthetic}
+    let .ok (none,probed) := (Check.actionCallAt 46 root).run initial
+      | throw <| IO.userError "pure method should have a negative action probe"
+    let cx : Check.St → BodyLimits.ScanCx := fun st => {emptyContext with st, key := "caller"}
+    let some (.local_ "r") := BodyLimits.resolved (cx probed) ⟨0,1⟩
+      | throw <| IO.userError "negative method probe did not visit its receiver"
+    for off in [7,10] do
+      unless (BodyLimits.resolved (cx probed) ⟨off,off+1⟩).isNone do
+        throw <| IO.userError "negative method probe visited a value argument"
+    let .ok ((),done) := (Check.stepBlockAt 48 body .bool).run initial
+      | throw <| IO.userError "method let did not check after the receiver probe"
+    let scan := fun st => visit 32 (cx st) 64 (.block true body)
+    let .ok () := scan done
+      | throw <| IO.userError "method let lost a recording after checking the receiver twice"
+    for i in [0,7,10] do
+      let erased := if mono || synthetic then
+          {done with monoRes := done.monoRes.erase ("caller",0,i,i+1)}
+        else {done with resAt := done.resAt.erase (0,i,i+1)}
+      let .error ⟨.missingRecord,0,"caller",pos,_⟩ := scan erased
+        | throw <| IO.userError "method let missed a deleted receiver or argument"
+      unless pos == Span.mk i (i+1) do throw <| IO.userError "wrong method let operand"
+  IO.println "Checked repeated receiver and single argument visits in action lets"
   for stack in [[],["caller",key]] do
     let cx := { emptyContext with st := recorded, key := "caller", stack }
     let .ok () := visit 32 cx 64 (.value root)
@@ -2465,6 +2490,14 @@ end Bindings
     ``RecordedSuffix.interval,
     ``RecordedSuffix.statement,
     ``StatementSlot.probesAt,
+    ``StatementSlot.ProbedValue.single,
+    ``StatementSlot.ProbedValue.body,
+    ``StatementSlot.methodPrefix,
+    ``StatementSlot.genericPrefix,
+    ``StatementSlot.ProbedValue.methodArgument,
+    ``StatementSlot.ProbedValue.genericArgument,
+    ``StatementSlot.ProbedValue.root,
+    ``StatementSlot.ProbedValue.follow,
     ``StatementSlot.negative,
     ``StatementSlot.Checked.stepLet,
     ``StatementSlot.Checked.stepPath,
