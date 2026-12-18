@@ -17,6 +17,8 @@ variable {st b a : St} {rs : BodyLimits.RequestRoots st} {c : Cx} {i k n j : Nat
 conversion. The checker state changes on entry to an empty block,
 while the translator keeps its lexical context. -/
 inductive ReplayOperand : St → Cx → SExpr → Prop where
+  | boolean {b c val s} : ReplayOperand b c (.mk (.bool val) s)
+  | suffix {b c text s} : ReplayOperand b c (.mk (.bitVec text) s)
   | direct {b c e} (seen : BodyRecords.DirectOperand b e) : ReplayOperand b c e
   | stored {b c e} {f : Ident} {s} (base : ReplayOperand b c e)
       (absent : c.resAtRec c.unit f.span = none) : ReplayOperand b c (.mk (.field e f) s)
@@ -31,7 +33,7 @@ inductive ReplayOperand : St → Cx → SExpr → Prop where
 theorem ReplayOperand.regular (seen : ReplayOperand b c x) : immediate c x = false := by
   cases seen with
   | direct h => cases h <;> simp [immediate, _root_.Surface.Expr.k]
-  | stored | component | block | tuple => simp [immediate, _root_.Surface.Expr.k]
+  | boolean | suffix | stored | component | block | tuple => simp [immediate, _root_.Surface.Expr.k]
 
 /-- The retry scanner enters the block at the paid budget and
 visits its tail one step later. Neither scope has a fixed root depth. -/
@@ -571,12 +573,87 @@ theorem ReplayOperand.tupleProjection {g model xs}
     simp only [marked,Bool.false_eq_true,↓reduceIte,translated]
     split <;> exact ⟨_,rfl⟩
 
+/-- No successful conversion write starts at Bool or a fixed-width
+type. Use the source of this occurrence, including a keyed recording. -/
+theorem Enclosed.scalarPlain {g model}
+    (edge : Enclosed rs c i b x none)
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
+    (run : (Check.exprAt i x none).run b = .ok (y,a))
+    (scalar : y.ty = .bool ∨ ∃ sg w, y.ty = .bv sg w)
+    (scan : Scanned j c n (.value x)) :
+    c.wantAtRec c.unit x.sp = none ∧ c.tyAtRec c.unit x.sp = some y.ty := by
+  obtain ⟨read,pairs,_⟩ := edge.replayRead checked selected frame run (replaySite scan)
+  refine ⟨?_,read⟩
+  cases hit : c.wantAtRec c.unit x.sp with
+  | none => rfl
+  | some dst =>
+    have source := (pairs dst hit).source
+    rcases scalar with eq | ⟨_,_,eq⟩ <;> rw [eq] at source <;>
+      rcases source with bad | ⟨t,bad⟩ <;> try contradiction
+    all_goals
+      rw [Check.needsCoerce.eq_def] at bad
+      split at bad <;> first | contradiction | (cases t <;> contradiction)
+
+theorem ReplayOperand.booleanProjection {g model val}
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c) :
+    ProjectionReplay rs b c Γ Φ (.mk (.bool val) s) := by
+  intro i y a ρ j n k mark edge run _ layout scan room
+  obtain ⟨d,r,z,rfl,trace⟩ := traceExpr run
+  have raw := trace.body
+  rw [Check.exprBodyAt.eq_def] at raw
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    change Except.ok (ε := Check.Diag) (({ ty := .bool } : V),b) = .ok (r,z) at raw
+    cases raw
+    have ty : y.ty = .bool := by rw [trace.resultEq]
+    have plain := (edge.scalarPlain checked selected frame run (.inl ty) scan).1
+    rw [ty] at layout
+    cases layout
+    obtain ⟨l,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt
+      (Nat.lt_of_lt_of_le (BodyRecords.valueRoom scan).2 room))
+    exact readyOfValue (by simp [_root_.Surface.Expr.k]) ⟨_,boolValue val plain⟩
+
+theorem ReplayOperand.suffixProjection {g model text}
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c) :
+    ProjectionReplay rs b c Γ Φ (.mk (.bitVec text) s) := by
+  intro i y a ρ j n k mark edge run _ layout scan room
+  obtain ⟨d,r,z,rfl,trace⟩ := traceExpr run
+  have raw := trace.body
+  cases d with
+  | zero => rw [Check.exprBodyAt.eq_def] at raw; contradiction
+  | succ d =>
+    have ty : ∃ sg w, y.ty = .bv sg w := by rw [trace.resultEq]; exact bitRun raw
+    obtain ⟨plain,read⟩ := edge.scalarPlain checked selected frame run (.inr ty) scan
+    obtain ⟨l,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt
+      (Nat.lt_of_lt_of_le (BodyRecords.valueRoom scan).2 room))
+    obtain ⟨p,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (BodyRecords.valueRoom scan).1)
+    obtain ⟨q,rfl,ok,_⟩ := BodyRecords.openScan scan
+    obtain ⟨_,_,rest⟩ := splitRun ok
+    obtain ⟨_,_,digits⟩ := splitRun rest
+    change BodyLimits.literalCheck q.toCx s (.bitVec text) = .ok () at digits
+    have valid : BodyLimits.validLiteral q.toCx s (.bitVec text) = true := by
+      unfold BodyLimits.literalCheck at digits
+      split at digits <;> first | contradiction | assumption
+    have recorded : NumericRead q.toCx s ρ := by
+      unfold NumericRead
+      change q.toCx.tyAtRec q.unit s = _ at read
+      rw [read]
+      exact layout
+    rw [trace.resultEq] at layout
+    exact readyOfValue (by simp [_root_.Surface.Expr.k]) (suffixTerm raw layout recorded plain valid)
+
 theorem ReplayOperand.ready {g model} (chain : ReplayOperand b c x)
     (checked : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
     (facts : VisitFacts b st c.unit) : ProjectionReplay rs b c Γ Φ x := by
   induction chain with
   | tuple _ ih => exact tupleProjection ih checked selected frame facts
+  | boolean => exact booleanProjection checked selected frame
+  | suffix => exact suffixProjection checked selected frame
   | direct leaf => exact directProjection leaf checked selected frame facts
   | component base ih => exact base.componentProjection (ih frame facts) checked selected frame
   | stored base absent ih => exact base.storedProjection absent (ih frame facts) checked selected frame facts

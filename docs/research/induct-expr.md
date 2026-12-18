@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 304
+# F0019 expression induction, #440 checkpoint 305
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,17 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 305, Boolean and fixed-width tuple elements
+
+`Enclosed.scalarPlain` uses the committed source type and conversion
+history to exclude a destination on an unhinted Boolean or bitvector.
+For suffixed literals the retry scan supplies the magnitude check.
+The gate checks membership and recursive getter translation for
+`(true, 1u8, self).2`. The receiver exhausts fuel at 6 and succeeds
+at 7 under the installed getter signature. All 1,042 expression axiom
+reports passed. The 14 named obligations remain, including replay of
+other receiver forms in `derivedField`.
 
 ### Checkpoint 304, tuple literals in recursive getter receivers
 
