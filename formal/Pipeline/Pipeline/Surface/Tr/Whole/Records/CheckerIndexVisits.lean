@@ -70,7 +70,7 @@ theorem Safe.declarations : Safe k declarations := by
   unfold BodyHistory.declarations
   checker_index
 
-private theorem initial (st : St) :
+theorem recordingInitial (st : St) :
     State (extent (BodyEntry.recordingStart st)) (BodyEntry.recordingStart st) := by
   constructor
   all_goals first
@@ -87,7 +87,7 @@ private theorem checkedIndices {g m st} (w : History g m st) :
   obtain ⟨p⟩ := phases w
   have start : State (extent w.source) w.source := by
     rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
-    exact initial st
+    exact recordingInitial st
   obtain ⟨_,hs,_⟩ := Safe.declarations (Extent.refl _) start p.setup
   obtain ⟨_,ht,jobs⟩ := Safe.ordinary _ (Extent.refl _) hs p.calls
   obtain ⟨_,hu,early⟩ := Safe.queue _ (Extent.refl _) ht p.first
