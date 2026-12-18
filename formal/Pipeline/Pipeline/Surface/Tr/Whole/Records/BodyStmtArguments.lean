@@ -85,10 +85,10 @@ def InlineTerms (Γ : TyEnv) (c : Cx) (j : Nat) (alg : Alg Φ F) (σ : Ty)
         let v := a.temp "receiver"
         terms (Γ.extend v r.ty) { a with self := some v } (call.params.drop 1) pts.tail
 
-theorem inlineTerms (item : c.st.fnDefs.get? call.key = some (f,home))
+theorem inlineTerms {depth} (item : c.st.fnDefs.get? call.key = some (f,home))
     (sig : c.st.callables.get? call.key = some (.action call.params call.state))
     (regular : c.st.fxOps.lookup call.key = none)
-    (seen : InlineScan c j call recv args)
+    (seen : InlineScan c depth j call recv args)
     (arity : call.params.length = f.params.length + f.selfParam.toList.length)
     (count : args.length = f.params.length)
     (layout : Front.lay c.st Front.layDepth call.state = some σ)

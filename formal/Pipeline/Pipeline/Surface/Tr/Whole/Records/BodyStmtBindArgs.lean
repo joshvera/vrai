@@ -9,7 +9,7 @@ open BodyLimits (RequestRoots ScanCx)
 open BodyLimits.Failure (visit destination callScope)
 
 variable {st b first last : St} {rs : RequestRoots st} {Γ Δ : TyEnv} {c localCx : Cx}
-  {a : ScanCx} {d j : Nat} {call : ActionCall} {recv : Option SExpr} {args : List Arg}
+  {a : ScanCx} {depth d j : Nat} {call : ActionCall} {recv : Option SExpr} {args : List Arg}
   {f : FnItem} {home : Nat} {e : SExpr} {Φ : FnTyEnv} {F : TyEnv → Type}
   {alg : Alg Φ F} {σ : Ty}
 
@@ -45,7 +45,7 @@ private theorem extend {x τ} (ext : Preserves c Γ Δ) (fresh : x ∉ c.live) :
   simp only [TyEnv.extend,ite_eq_right ne,ext y mem]
 
 theorem Prefix.caller {i u ps ts rest}
-    (src : Source rs Γ c j d b e call recv args)
+    (fresh : ∀ a : Cx, a.temp "receiver" ∉ c.live)
     (path : Prefix Φ Γ c j d first call recv args f home i u Δ localCx ps ts rest) :
     Preserves c Γ Δ ∧ localCx.fn = c.freshScope call.key := by
   induction path with
@@ -53,9 +53,7 @@ theorem Prefix.caller {i u ps ts rest}
     cases initial with
     | direct | reused => exact ⟨fun _ _ => rfl,rfl⟩
     | saved =>
-      cases src with
-      | bound here _ _ _ _ =>
-        exact ⟨extend (fun _ _ => rfl) (here.path.receiverFresh _),rfl⟩
+      exact ⟨extend (fun _ _ => rfl) (fresh _),rfl⟩
   | next _ _ _ ih =>
     refine ⟨extend ih.1 ?_,ih.2⟩
     rw [Cx.name,ih.2]
@@ -63,22 +61,22 @@ theorem Prefix.caller {i u ps ts rest}
 
 /-- Children at the explicit argument, receiver and block visits. The
 callee gets the caller's continuation only after the last parameter. -/
-structure Children (Φ : FnTyEnv) (alg : Alg Φ F) (Γ : TyEnv) (c : Cx) (j d : Nat)
+structure Children (Φ : FnTyEnv) (alg : Alg Φ F) (Γ : TyEnv) (c : Cx) (depth j d : Nat)
     (b first last : St) (call : ActionCall) (recv : Option SExpr) (args : List Arg)
     (f : FnItem) (home : Nat) (a : ScanCx) (σ : Ty) : Prop where
   receiver : ∀ {x v u τ}, recv = some x → Frame b Γ c →
     (Check.exprAt (d-1) x none).run b = .ok (v,u) → call.params.head? = some v.ty →
-    Front.lay c.st Front.layDepth v.ty = some τ → visit 999 a j (.value x) = .ok () →
+    Front.lay c.st Front.layDepth v.ty = some τ → visit depth a j (.value x) = .ok () →
     ∃ r, tr j Φ Γ c x = .ok ⟨τ,r⟩
   argument : ∀ {i u Δ l p ps t ts label x rest v z τ},
     Prefix Φ Γ c j d first call recv args f home i u Δ l (p :: ps) (t :: ts) (.mk label x :: rest) →
     Frame u Δ c → (Check.exprAt (d-2) x (some t)).run u = .ok (v,z) →
-    Front.lay c.st Front.layDepth t = some τ → destination 999 a (j-1-i) t x = .ok () →
+    Front.lay c.st Front.layDepth t = some τ → destination depth a (j-1-i) t x = .ok () →
     ∃ term, trDest (j-1-i) Φ Δ c t τ x = .ok term
   body : ∀ {Δ l xs tail pos},
     Prefix Φ Γ c j d first call recv args f home args.length last Δ l [] [] [] →
     Preserves c Γ Δ → f.body = .mk xs tail pos →
-    visit 999 (callScope a call.key f home) (j-1-args.length) (.block true f.body) = .ok () →
+    visit depth (callScope a call.key f home) (j-1-args.length) (.block true f.body) = .ok () →
     ∀ ret : Out Φ F, (∀ Ξ, Preserves c Γ Ξ → ∀ t : Tm Φ Ξ σ, ∃ act, ret.k Ξ ⟨σ,t⟩ = .ok act) →
     ∃ act, trBlockA (j-1-args.length) Φ Δ l F alg ret xs tail = .ok act
 
@@ -100,8 +98,8 @@ private theorem layoutCons {t ts pts}
       exact ⟨τ,more,rfl,rfl,rfl⟩
 
 theorem bind {i u ps ts rest pts xs tail pos}
-    (input : Inputs rs Γ c j d b e call recv args f home a first last)
-    (ih : Children Φ alg Γ c j d b first last call recv args f home a σ)
+    (input : Inputs Γ c depth j d b e call recv args f home a first last)
+    (ih : Children Φ alg Γ c depth j d b first last call recv args f home a σ)
     (body : f.body = .mk xs tail pos) (ret : Out Φ F)
     (resume : ∀ Ξ, Preserves c Γ Ξ → ∀ t : Tm Φ Ξ σ, ∃ act, ret.k Ξ ⟨σ,t⟩ = .ok act)
     (path : Prefix Φ Γ c j d first call recv args f home i u Δ localCx ps ts rest)
@@ -119,7 +117,7 @@ theorem bind {i u ps ts rest pts xs tail pos}
     subst i
     simp only [List.zip_nil_left,ParamTerms]
     rw [Nat.sub_right_comm]
-    exact ih.body path (path.caller input.source).1 body input.scans.body ret resume
+    exact ih.body path (path.caller input.fresh).1 body input.scans.body ret resume
   | cons arg rest more =>
     obtain ⟨label,x⟩ := arg
     cases ps with
@@ -135,7 +133,7 @@ theorem bind {i u ps ts rest pts xs tail pos}
         cases checks with
         | cons run next =>
           have scan := input.scans.actuals label x t i (reads _ (.head _))
-          have target := frame.preserve (path.caller input.source).1
+          have target := frame.preserve (path.caller input.fresh).1
           obtain ⟨term,ok⟩ := ih.argument path target run layout scan
           have prior := path.next run layout
           have after := frame.restore (BodyExpr.exprPreserves run)
@@ -147,8 +145,8 @@ theorem bind {i u ps ts rest pts xs tail pos}
           exact ⟨⟨term,ok⟩,later⟩
 
 private theorem fromStart {pts xs tail pos}
-    (input : Inputs rs Γ c j d b e call recv args f home a first last)
-    (ih : Children Φ alg Γ c j d b first last call recv args f home a σ)
+    (input : Inputs Γ c depth j d b e call recv args f home a first last)
+    (ih : Children Φ alg Γ c depth j d b first last call recv args f home a σ)
     (body : f.body = .mk xs tail pos)
     (start : Start Φ Γ c j (inlineScope c home call.key) recv Δ localCx)
     (mapped : (params call recv).mapM c.lay = .ok pts) :
@@ -158,8 +156,8 @@ private theorem fromStart {pts xs tail pos}
     (fun _ mem => mem) input.arity input.length (by simp) mapped
 
 theorem inline {pts}
-    (input : Inputs rs Γ c j d b e call recv args f home a first last)
-    (ih : Children Φ alg Γ c j d b first last call recv args f home a σ)
+    (input : Inputs Γ c depth j d b e call recv args f home a first last)
+    (ih : Children Φ alg Γ c depth j d b first last call recv args f home a σ)
     (mapped : call.params.mapM c.lay = .ok pts) :
     InlineTerms Γ c j alg σ call recv args f home pts := by
   unfold InlineTerms
@@ -192,8 +190,9 @@ theorem inline {pts}
 the scanner context selected for that same call. -/
 def Cases (rs : RequestRoots st) (alg : Alg Φ F) : Prop :=
   ∀ {Γ c j d b e call recv args f home a first last σ},
-    Inputs rs Γ c j d b e call recv args f home a first last →
+    Source rs Γ c j d b e call recv args →
+    Inputs Γ c 999 j d b e call recv args f home a first last →
     Front.lay st Front.layDepth call.state = some σ →
-    Children Φ alg Γ c j d b first last call recv args f home a σ
+    Children Φ alg Γ c 999 j d b first last call recv args f home a σ
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Invoke

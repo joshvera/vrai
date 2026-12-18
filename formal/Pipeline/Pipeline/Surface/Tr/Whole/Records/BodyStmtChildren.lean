@@ -252,7 +252,7 @@ structure ActionLetChildren (rs : RequestRoots st) (alg : Alg Φ F) : Prop where
     StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail (j+2) Γ c →
     ¬ Draw p e → Probe d b ann e w (some call) z →
     calledAction c e = some (call.key,recv,args) →
-    InlineScan c j call recv args →
+    InlineScan c 999 j call recv args →
     ∀ {σ f home pts}, Front.lay st Front.layDepth call.state = some σ →
     c.st.fnDefs.get? call.key = some (f,home) → call.params.mapM c.lay = .ok pts →
     BodyEntry.Scope z Γ c ∧ InlineTerms Γ c j alg σ call recv args f home pts
@@ -274,7 +274,7 @@ def Invocations (rs : RequestRoots st) (alg : Alg Φ F) : Prop :=
     StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail (j+2) Γ c →
     ¬ Draw p e → Probe d b ann e w (some call) z →
     calledAction c e = some (call.key,recv,args) →
-    InlineScan c j call recv args →
+    InlineScan c 999 j call recv args →
     ∀ {σ f home pts}, Front.lay st Front.layDepth call.state = some σ →
     c.st.fnDefs.get? call.key = some (f,home) → call.params.mapM c.lay = .ok pts →
     InlineTerms Γ c j alg σ call recv args f home pts
@@ -283,10 +283,13 @@ theorem invocations (selected : BodyLimits.roots st = .ok rs)
     (children : Invoke.Cases rs alg) : Invocations rs alg := by
   intro d b p ann e s xs tail j Γ c w call z recv args here plain probe called seen σ f home pts
     layout item mapped
+  obtain ⟨_,_,sig,_⟩ := here.positive selected plain probe
   obtain ⟨_,read,run⟩ := probe
   have source := Invoke.Source.bound here plain read run called
-  obtain ⟨_,_,_,input⟩ := Invoke.inputs selected source seen item
-  exact Invoke.inline input (children input layout) mapped
+  have count := (seen.arity selected here.checked here.finalState run called item sig).2
+  have frame := here.frame.restore (annotationPreserves read)
+  obtain ⟨_,_,_,input⟩ := Invoke.inputs frame here.path.receiverFresh run called seen item sig count
+  exact Invoke.inline input (children source input layout) mapped
 
 private theorem sameOperands {l r k t : SExpr} (a : Maps e l r) (b : Maps e k t) :
     l = k ∧ r = t := by

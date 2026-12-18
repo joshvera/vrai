@@ -30,16 +30,16 @@ theorem Calls.CallSite.actuals {sp key recv' args'}
 
 /-- Keep the scan at the receiver and arguments of this occurrence,
 including the callee's source context for any nested annotations. -/
-def InlineScan (c : Cx) (j : Nat) (call : ActionCall) (recv : Option SExpr)
+def InlineScan (c : Cx) (depth j : Nat) (call : ActionCall) (recv : Option SExpr)
     (args : List Arg) : Prop :=
   ∃ (a : BodyLimits.ScanCx) (pos : Span), a.toCx = scanCx c ∧
-    inlineCall 999 a (j+1) pos call.key recv args = .ok ()
+    inlineCall depth a (j+1) pos call.key recv args = .ok ()
 
 theorem StmtReached.boundScan
     (selected : BodyLimits.roots st = .ok rs)
     (here : StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail (j+2) Γ c)
     (plain : ¬ Draw p e) (probe : Probe d b ann e w (some call) z)
-    (called : calledAction c e = some (call.key,recv,args)) : InlineScan c j call recv args := by
+    (called : calledAction c e = some (call.key,recv,args)) : InlineScan c 999 j call recv args := by
   obtain ⟨key,_,signature,_⟩ := here.positive selected plain probe
   obtain ⟨_,_,scan⟩ := (here.path.scanned selected here.scan).bound
     (here.notChoice selected plain) key signature
@@ -72,7 +72,9 @@ structure InlineChecks (c : Cx) (call : ActionCall) (recv : Option SExpr) (f : F
   fresh : c.active.contains call.key = false
   layouts : ∀ t ∈ call.state :: call.params, ∃ τ, Front.lay c.st Front.layDepth t = some τ
 
-theorem InlineScan.checks (seen : InlineScan c j call recv args)
+variable {depth : Nat}
+
+theorem InlineScan.checks (seen : InlineScan c depth j call recv args)
     (item : c.st.fnDefs.get? call.key = some (f,home))
     (sig : c.st.callables.get? call.key = some (.action call.params call.state)) :
     InlineChecks c call recv f := by
@@ -136,6 +138,41 @@ theorem Calls.argumentCount {ps name sp vs}
 /-- Use the actual probe for the number of arguments, and the committed
 declaration for the number of binders. A method consumes its receiver
 before binding any explicit parameter. -/
+theorem InlineScan.arity
+    (selected : BodyLimits.roots st = .ok rs)
+    (checked : ∃ g model, Check.checkModel g model true = .ok st)
+    (finalState : c.st = st)
+    (run : (Check.actionCallAt d e).run b = .ok (some call,z))
+    (called : calledAction c e = some (call.key,recv,args))
+    (seen : InlineScan c depth j call recv args)
+    (item : c.st.fnDefs.get? call.key = some (f,home))
+    (sig : c.st.callables.get? call.key = some (.action call.params call.state)) :
+    call.params.length = f.params.length + f.selfParam.toList.length ∧
+      args.length = f.params.length := by
+  have form := (seen.checks item sig).receiver
+  have table : signature (st.callables.get? call.key) = some ⟨call.params,true,call.state⟩ := by
+    rw [← finalState,sig]
+    rfl
+  obtain ⟨_,_,ok⟩ := checked
+  obtain ⟨history⟩ := checkedHistory ok
+  obtain ⟨i,q,pos,key⟩ := callableCoverage history selected table
+  have decl := declarationPreservation selected pos
+  rw [finalState] at item
+  have arity := decl.arity
+  rw [← key] at item table
+  have same := Option.some.inj (decl.callable.symm.trans table)
+  have fn := congrArg Prod.fst (Option.some.inj (decl.item.symm.trans item))
+  dsimp only at fn
+  rw [same,fn] at arity
+  change call.params.length = _ at arity
+  refine ⟨arity,?_⟩
+  obtain ⟨_,r,as,_,_,site,_,_,_,_,_,_,_,check⟩ := Calls.probeInputs run
+  obtain ⟨hr,hs⟩ := site.actuals called
+  subst r as
+  have actual := Calls.argumentCount check
+  rw [form] at actual
+  cases h : f.selfParam <;> simp [h] at actual arity <;> omega
+
 theorem StmtReached.boundArity
     (selected : BodyLimits.roots st = .ok rs)
     (here : StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail (j+2) Γ c)
@@ -145,34 +182,13 @@ theorem StmtReached.boundArity
     call.params.length = f.params.length + f.selfParam.toList.length ∧
       args.length = f.params.length := by
   obtain ⟨_,_,sig,_⟩ := here.positive selected plain probe
-  have form := ((here.boundScan selected plain probe called).checks item sig).receiver
-  have table : signature (st.callables.get? call.key) = some ⟨call.params,true,call.state⟩ := by
-    rw [← here.finalState,sig]
-    rfl
-  obtain ⟨_,_,ok⟩ := here.checked
-  obtain ⟨history⟩ := checkedHistory ok
-  obtain ⟨i,q,pos,key⟩ := callableCoverage history selected table
-  have decl := declarationPreservation selected pos
-  rw [here.finalState] at item
-  have arity := decl.arity
-  rw [← key] at item table
-  have same := Option.some.inj (decl.callable.symm.trans table)
-  have fn := congrArg Prod.fst (Option.some.inj (decl.item.symm.trans item))
-  dsimp only at fn
-  rw [same,fn] at arity
-  change call.params.length = _ at arity
-  refine ⟨arity,?_⟩
+  have seen := here.boundScan selected plain probe called
   obtain ⟨_,_,run⟩ := probe
-  obtain ⟨_,r,as,_,_,site,_,_,_,_,_,_,_,check⟩ := Calls.probeInputs run
-  obtain ⟨hr,hs⟩ := site.actuals called
-  subst r as
-  have actual := Calls.argumentCount check
-  rw [form] at actual
-  cases h : f.selfParam <;> simp [h] at actual arity <;> omega
+  exact seen.arity selected here.checked here.finalState run called item sig
 
 /-- After the inline wrapper and the argument binders, the block
 scanner still charged a positive budget. -/
-theorem InlineScan.room (seen : InlineScan c j call recv args)
+theorem InlineScan.room (seen : InlineScan c depth j call recv args)
     (item : c.st.fnDefs.get? call.key = some (f,home))
     (sig : c.st.callables.get? call.key = some (.action call.params call.state)) :
     args.length + 1 < j := by
@@ -185,7 +201,7 @@ theorem InlineScan.room (seen : InlineScan c j call recv args)
   split at rest <;> try contradiction
   split at rest <;> try contradiction
   obtain ⟨_,_,rest⟩ := splitRun rest
-  have body : BodyLimits.Failure.actionBody 999 a (j+1) call.key f home args call.params = .ok () := by
+  have body : BodyLimits.Failure.actionBody depth a (j+1) call.key f home args call.params = .ok () := by
     split at rest
     · obtain ⟨_,_,rest⟩ := splitRun rest
       split at rest <;> first | contradiction | assumption
@@ -198,7 +214,7 @@ theorem InlineScan.room (seen : InlineScan c j call recv args)
     rw [h] at visit
     cases eq : f.body
     rw [eq] at visit
-    contradiction
+    cases depth <;> contradiction
 
 theorem parameterLayouts {ps : List Check.Ty}
     (all : ∀ t ∈ ps, ∃ τ, Front.lay c.st Front.layDepth t = some τ) :
