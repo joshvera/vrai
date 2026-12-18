@@ -982,6 +982,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantPath.noLeaf,
     ``ConstantPath.emptyProduct,
     ``ComponentReplay.expected,
+    ``MapCell.expected,
     ``ConstantRegion.collectionList,
     ``ConstantSource.value,
     ``ComponentReplay.emptyCollection,

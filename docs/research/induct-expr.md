@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 413
+# F0019 expression induction, #440 checkpoint 414
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 414, carry temporary depth through collection replay
+
+`ComponentReplay` now permits any temporary depth while retaining
+the original scan and conversion marker. `MapCell.expected` supplies
+the expected-type translation for a checked column in that context,
+including the immediate literal shortcut. The gate checks 1,277
+expression reports with 13 obligations remaining.
 
 ### Checkpoint 413, replay scalar constants under map temporaries
 

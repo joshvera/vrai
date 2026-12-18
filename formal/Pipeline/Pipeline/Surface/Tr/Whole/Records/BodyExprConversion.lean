@@ -709,19 +709,19 @@ theorem Items.translateComponents {xs ws vs ts i}
         rfl
 
 /-- Replay a fully checked component at any inherited conversion
-marker. Its parent supplies the child's own value scan. -/
+marker and temporary depth. Its parent supplies the child's own value scan. -/
 def ComponentReplay (q : BodyLimits.ScanCx) (Φ : FnTyEnv) (Γ : TyEnv) (x : SExpr) : Prop :=
-  ∀ {d b w v z τ j n mark}, (Check.exprAt d x w).run b = .ok (v,z) →
+  ∀ {d b w v z τ j n mark depth}, (Check.exprAt d x w).run b = .ok (v,z) →
     Index.Good (Index.extent b) w → ConstantRegion q b z x true → ConstantPairs q x →
     Front.lay q.st Front.layDepth v.ty = some τ →
     BodyLimits.Failure.visit j q n (.value x) = .ok () →
-    Ready n Φ Γ {q.toCx with met := mark, locals := [], self := none} x τ
+    Ready n Φ Γ {q.toCx with met := mark, tempDepth := depth, locals := [], self := none} x τ
 
 open BodyLayout (CollectionLiteral valueBudget)
 
 /-- Use the same index for the scanned value and the checker interval.
 Earlier components spend list fuel and may allocate new type rows. -/
-theorem ConstantRegion.tupleList {q : BodyLimits.ScanCx} {j xs ws vs ts mark}
+theorem ConstantRegion.tupleList {q : BodyLimits.ScanCx} {j xs ws vs ts mark depth}
     (reg : ConstantRegion q b z (.mk (.tuple xs) s) false)
     (pairs : ConstantPairs q (.mk (.tuple xs) s))
     (items : Items d b xs ws z vs) (hints : Index.Good (Index.extent b) ws)
@@ -729,7 +729,7 @@ theorem ConstantRegion.tupleList {q : BodyLimits.ScanCx} {j xs ws vs ts mark}
     (scan : BodyLimits.Failure.visit (j+1) q n (.value (.mk (.tuple xs) s)) = .ok ())
     (children : ∀ e ∈ xs, ComponentReplay q Φ Γ e) :
     ∃ terms, trList (valueBudget q n s) Φ Γ
-      {q.toCx with met := mark, locals := [], self := none} xs = .ok terms ∧
+      {q.toCx with met := mark, tempDepth := depth, locals := [], self := none} xs = .ok terms ∧
       terms.map (·.ty) = ts := by
   have enough : xs.length < valueBudget q n s := Nat.lt_of_not_ge fun short =>
     (CollectionLiteral.Issue.spent (a := .values .tuple xs) short).rejects (d := j) scan
@@ -744,7 +744,7 @@ theorem ConstantRegion.tupleList {q : BodyLimits.ScanCx} {j xs ws vs ts mark}
   have seen : BodyLimits.Failure.visit j q k (.value e) = .ok () := by
     rw [idx]
     exact (CollectionLiteral.Entry.item (shape := .tuple) row).passes (d := j) scan
-  exact (children e mem (mark := mark) run (pos.indices reg.slots.valid hints).2
+  exact (children e mem (mark := mark) (depth := depth) run (pos.indices reg.slots.valid hints).2
     (reg.element .tuple (by rw [eq]) first last) (pairs.element .tuple mem) lay seen).1
 
 theorem ConstantPairs.plain {q : BodyLimits.ScanCx}
@@ -1151,16 +1151,16 @@ theorem ConstantPairs.source {q : BodyLimits.ScanCx} (pairs : ConstantPairs q x)
 
 /-- A collection element is scanned at its expected type. The
 literal shortcut may succeed without enough fuel for a value scan. -/
-theorem ComponentReplay.expected {q : BodyLimits.ScanCx} {j mark}
+theorem ComponentReplay.expected {q : BodyLimits.ScanCx} {j mark depth}
     (child : ComponentReplay q Φ Γ x) (run : (Check.exprAt d x w).run b = .ok (v,z))
     (good : Index.Good (Index.extent b) w) (reg : ConstantRegion q b z x true)
     (pairs : ConstantPairs q x) (layout : Front.lay q.st Front.layDepth v.ty = some τ)
     (scan : BodyLimits.Failure.expected j q n x = .ok ()) :
-    ∃ t, trAt n Φ Γ {q.toCx with met := mark, locals := [], self := none} τ x = .ok t := by
+    ∃ t, trAt n Φ Γ {q.toCx with met := mark, tempDepth := depth, locals := [], self := none} τ x = .ok t := by
   cases imm : BodyLimits.Failure.immediate q x with
   | false =>
     obtain ⟨_,_,rfl,rfl,seen⟩ := BodyRecords.expectedValueStart scan imm
-    exact (child (mark := mark) run good reg pairs layout seen).2
+    exact (child (mark := mark) (depth := depth) run good reg pairs layout seen).2
   | true =>
     cases n with
     | zero =>
@@ -1171,10 +1171,21 @@ theorem ComponentReplay.expected {q : BodyLimits.ScanCx} {j mark}
       obtain ⟨lit,fits⟩ := immediateBits scan imm (reg.resultLayout run layout)
       exact lit.argument fits
 
+/-- The duplicate-key guard translates the value with a fresh
+temporary. Its scan, checker state and column layout do not change. -/
+theorem MapCell.expected {q : BodyLimits.ScanCx} {ty j mark depth}
+    (cell : MapCell q d x ty) (child : ComponentReplay q Φ Γ x)
+    (layout : Front.lay q.st Front.layDepth ty = some τ)
+    (scan : BodyLimits.Failure.expected j q n x = .ok ()) :
+    ∃ t, trAt n Φ Γ {q.toCx with met := mark, tempDepth := depth, locals := [], self := none}
+      τ x = .ok t := by
+  obtain ⟨_,_,_,_,run,good,reg,pairs,eq⟩ := cell
+  exact child.expected run good reg pairs ((eq _ _).trans layout) scan
+
 /-- Restore source order for translation. Only the source index
 determines fuel, even if a later component supplied the seed. A set
 of bit vectors can also replay the list with one extra step. -/
-theorem ConstantRegion.collectionList {q : BodyLimits.ScanCx} {kind xs ty j mark m}
+theorem ConstantRegion.collectionList {q : BodyLimits.ScanCx} {kind xs ty j mark m depth}
     (reg : ConstantRegion q b z (.mk kind s) false)
     (pairs : ConstantPairs q (.mk kind s))
     (shape : kind = .seq xs ∨ kind = .set xs)
@@ -1182,7 +1193,7 @@ theorem ConstantRegion.collectionList {q : BodyLimits.ScanCx} {kind xs ty j mark
     (layout : Front.lay q.st Front.layDepth ty = some τ)
     (scan : BodyLimits.Failure.visit (j+1) q n (.value (.mk kind s)) = .ok ())
     (children : ∀ e ∈ xs, ComponentReplay q Φ Γ e) (room : valueBudget q n s ≤ m) :
-    ∃ ts, trListAt m Φ Γ {q.toCx with met := mark, locals := [], self := none} τ xs = .ok ts := by
+    ∃ ts, trListAt m Φ Γ {q.toCx with met := mark, tempDepth := depth, locals := [], self := none} τ xs = .ok ts := by
   have enough : xs.length < valueBudget q n s := by
     apply Nat.lt_of_not_ge
     intro short
@@ -1202,21 +1213,21 @@ theorem ConstantRegion.collectionList {q : BodyLimits.ScanCx} {kind xs ty j mark
     · exact (CollectionLiteral.Entry.item (shape := .seq) row).passes (d := j) scan
     · exact (CollectionLiteral.Entry.item (shape := .set) row).passes (d := j) scan
   obtain ⟨_,_,_,_,run,good,child,eq⟩ := reg.collectionItem form plan hint mem
-  obtain ⟨t,term⟩ := ComponentReplay.expected (mark := mark) (children _ mem) run good child
+  obtain ⟨t,term⟩ := ComponentReplay.expected (mark := mark) (depth := depth) (children _ mem) run good child
     (pairs.element form mem) ((eq _ _).trans layout) seen
   exact ⟨t,Fuel.atType (by omega) term⟩
 
 /-- A value scan pays for a possible conversion. A caller that
 already installed the marker has one additional step available.
 Use the actual recorded source for the fresh conversion. -/
-theorem ConstantSource.value {q : BodyLimits.ScanCx} {kind j mark result}
+theorem ConstantSource.value {q : BodyLimits.ScanCx} {kind j mark result depth}
     (source : ConstantSource q s result) (read : RecordedLayout q s τ)
     (scan : BodyLimits.Failure.visit (j+1) q n (.value (.mk kind s)) = .ok ())
     (raw : ∀ k next, valueBudget q n s ≤ k →
       (q.wantAtRec q.unit s = none ∨ next = some (q.unit,s.lo,s.hi)) →
-      ∃ t, tr (k+1) Φ Γ {q.toCx with met := next, locals := [], self := none}
+      ∃ t, tr (k+1) Φ Γ {q.toCx with met := next, tempDepth := depth, locals := [], self := none}
         (.mk kind s) = .ok ⟨τ,t⟩) :
-    ∃ t, tr n Φ Γ {q.toCx with met := mark, locals := [], self := none}
+    ∃ t, tr n Φ Γ {q.toCx with met := mark, tempDepth := depth, locals := [], self := none}
       (.mk kind s) = .ok ⟨τ,t⟩ := by
   obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite scan
   change BodyLimits.Failure.charge q s < n at room
@@ -1233,7 +1244,7 @@ theorem ConstantSource.value {q : BodyLimits.ScanCx} {kind j mark result}
     unfold RecordedLayout at read
     rw [stored] at read
     have dest := (compatibleLayout (pair dst site want).compatible).symm.trans read
-    let cx := {q.toCx with met := mark, locals := [], self := none}
+    let cx := {q.toCx with met := mark, tempDepth := depth, locals := [], self := none}
     have parts : BodyRecords.PartsAt cx 64 src dst τ :=
       BodyRecords.PartsAt.ofSite (sc := q.toCx) (c := cx) (s := s) site stored want dest
     exact parts.convert stored want dest (by simpa [cx] using same) inner
@@ -1243,7 +1254,7 @@ scanner enforces both the spare list step and the recorded layout,
 including the map interpretation of empty braces. -/
 theorem ComponentReplay.emptyCollection {q : BodyLimits.ScanCx} {kind}
     (shape : kind = .seq [] ∨ kind = .set []) : ComponentReplay q Φ Γ (.mk kind s) := by
-  intro d b w v z τ j n mark run _ reg pairs layout scan
+  intro d b w v z τ j n mark depth run _ reg pairs layout scan
   cases j with
   | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
   | succ j =>
@@ -1271,12 +1282,12 @@ theorem ComponentReplay.emptyCollection {q : BodyLimits.ScanCx} {kind}
       unfold CollectionLiteral.fits at fits
       rw [lay] at fits
       exact ⟨by omega,by cases seq <;> cases τ <;> exact fits⟩
-    have value : ∃ t, tr n Φ Γ {q.toCx with met := mark, locals := [], self := none}
+    have value : ∃ t, tr n Φ Γ {q.toCx with met := mark, tempDepth := depth, locals := [], self := none}
         (.mk kind s) = .ok ⟨τ,t⟩ := by
       apply ConstantSource.value (pairs.source reg run) read scan
       intro k next enough skip
       change valueBudget q n s ≤ k at enough
-      let cx := {q.toCx with met := next, locals := [], self := none}
+      let cx := {q.toCx with met := next, tempDepth := depth, locals := [], self := none}
       have hit : cx.tyAt s = .ok τ := collectionRead (cx := cx) read
       change ∃ t, tr (k+1) Φ Γ cx _ = .ok ⟨τ,t⟩
       have forms : 0 < valueBudget q n s ∧
@@ -1315,7 +1326,7 @@ theorem ComponentReplay.collection {q : BodyLimits.ScanCx} {kind x xs}
     (shape : kind = .seq (x :: xs) ∨ kind = .set (x :: xs))
     (children : ∀ e ∈ x :: xs, ComponentReplay q Φ Γ e) :
     ComponentReplay q Φ Γ (.mk kind s) := by
-  intro d b w v z τ j n mark run good reg pairs layout scan
+  intro d b w v z τ j n mark depth run good reg pairs layout scan
   obtain ⟨i,raw,mid,_,trace⟩ := traceExpr run
   have body := trace.body
   cases i with
@@ -1338,14 +1349,14 @@ theorem ComponentReplay.collection {q : BodyLimits.ScanCx} {kind x xs}
           obtain ⟨_,rfl,elem⟩ := setLayout intrinsic
           exact ⟨_,_,_,_,steps,setIndices good,elem,.inr ⟨rfl,rfl⟩⟩
       obtain ⟨_,_,_,σ,steps,hint,elem,forms⟩ := plan
-      have lists := fun next m => (reg.body trace).collectionList (mark := next) (m := m)
+      have lists := fun next m => (reg.body trace).collectionList (mark := next) (depth := depth) (m := m)
         pairs shape steps hint elem scan children
       have read := reg.resultLayout run layout
-      have value : ∃ t, tr n Φ Γ {q.toCx with met := mark, locals := [], self := none}
+      have value : ∃ t, tr n Φ Γ {q.toCx with met := mark, tempDepth := depth, locals := [], self := none}
           (.mk kind s) = .ok ⟨τ,t⟩ := by
         apply ConstantSource.value (pairs.source reg run) read scan
         intro k next enough skip
-        let cx := {q.toCx with met := next, locals := [], self := none}
+        let cx := {q.toCx with met := next, tempDepth := depth, locals := [], self := none}
         have hit : cx.tyAt s = .ok τ := collectionRead (cx := cx) read
         obtain ⟨_,translated⟩ := lists next k enough
         change trListAt k Φ Γ cx σ _ = _ at translated
@@ -1377,7 +1388,7 @@ source to reconstruct that conversion. -/
 theorem ComponentReplay.tuple {q : BodyLimits.ScanCx} {xs : List SExpr}
     (children : ∀ e ∈ xs, ComponentReplay q Φ Γ e) :
     ComponentReplay q Φ Γ (.mk (.tuple xs) s) := by
-  intro d b w v z τ j n mark run good reg pairs layout scan
+  intro d b w v z τ j n mark depth run good reg pairs layout scan
   obtain ⟨i,raw,mid,_,trace⟩ := traceExpr run
   have body := trace.body
   cases i with
@@ -1390,11 +1401,11 @@ theorem ComponentReplay.tuple {q : BodyLimits.ScanCx} {xs : List SExpr}
       have intrinsic := trace.intrinsicLayout.trans layout
       rw [ty] at intrinsic
       obtain ⟨ts,lay,rfl⟩ := tupleLayout intrinsic
-      have lists := fun next => (reg.body trace).tupleList (mark := next) pairs items
+      have lists := fun next => (reg.body trace).tupleList (mark := next) (depth := depth) pairs items
         (tupleIndices good) lay scan children
       obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite scan
       change BodyLimits.Failure.charge q s < n at room
-      let cx := {q.toCx with met := mark, locals := [], self := none}
+      let cx := {q.toCx with met := mark, tempDepth := depth, locals := [], self := none}
       change Ready n Φ Γ cx _ _
       cases want : cx.wantAtRec cx.unit s with
       | none =>
@@ -1696,11 +1707,11 @@ theorem ConstantBoolChain.ready {q : BodyLimits.ScanCx} {key item mark j depth}
 /-- Tuple components run as values even when an expected-type
 visit could have used the bit-vector literal shortcut. Recover the
 same signed magnitude checks from that actual value scan. -/
-theorem componentDigits {q : BodyLimits.ScanCx} {j mark}
+theorem componentDigits {q : BodyLimits.ScanCx} {j mark depth}
     (pairs : ConstantPairs q x) (read : RecordedLayout q x.sp τ)
     (imm : BodyLimits.Failure.immediate q x = true)
     (scan : BodyLimits.Failure.visit j q n (.value x) = .ok ()) :
-    Ready n Φ Γ {q.toCx with met := mark, locals := [], self := none} x τ := by
+    Ready n Φ Γ {q.toCx with met := mark, tempDepth := depth, locals := [], self := none} x τ := by
   cases j with
   | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
   | succ j =>
@@ -1718,7 +1729,7 @@ theorem componentDigits {q : BodyLimits.ScanCx} {j mark}
       exact scan
     obtain ⟨lit,fits⟩ := immediateBits expected imm read
     obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : n ≠ 0)
-    let cx := {q.toCx with met := mark, locals := [], self := none}
+    let cx := {q.toCx with met := mark, tempDepth := depth, locals := [], self := none}
     change Ready (k+1) Φ Γ cx x τ
     refine ⟨?_,lit.argument fits⟩
     cases lit <;>
@@ -1751,16 +1762,16 @@ theorem ConstantTree.replay {q key item} (tree : ConstantTree x) :
     | nil => exact ComponentReplay.emptyCollection (.inr rfl)
     | cons => exact ComponentReplay.collection (.inr rfl) ih
   | boolean chain =>
-    intro d b w v z τ j n mark run good reg pairs lay scan
-    exact chain.ready (q := q) (key := key) (item := item) (depth := q.tempDepth) (mark := mark) rfl
+    intro d b w v z τ j n mark depth run good reg pairs lay scan
+    exact chain.ready (q := q) (key := key) (item := item) (depth := depth) (mark := mark) rfl
       (.actual run good reg (reg.resultLayout run lay)) pairs scan
   | @number e chain =>
-    intro d b w v z τ j n mark run good reg pairs lay scan
+    intro d b w v z τ j n mark depth run good reg pairs lay scan
     have read := reg.resultLayout run lay
     cases imm : BodyLimits.Failure.immediate (BodyLayout.PathVisit.home q key item) e with
     | true => exact componentDigits (mark := mark) pairs read imm scan
     | false =>
-      exact chain.replay (q := q) (key := key) (item := item) (depth := q.tempDepth) (mark := mark)
+      exact chain.replay (q := q) (key := key) (item := item) (depth := depth) (mark := mark)
         (.actual run good reg read) pairs imm scan (Nat.le_refl _)
 
 namespace ConstantPath
@@ -2328,7 +2339,7 @@ theorem replay {g model} {h : History g model st} {phase : Phases h}
         · obtain ⟨_,stored,ok⟩ := region.read visit.run
           unfold RecordedLayout at read
           rw [stored] at read
-          exact tree.replay (q := q) (key := key) (item := item) (mark := mark)
+          exact tree.replay (q := q) (key := key) (item := item) (mark := mark) (depth := q.tempDepth)
             visit.run visit.indices.2 region pairs ((compatibleLayout ok).symm.trans read) seen
         exact work visit route state owner found assigned cached scan saved pairs source read
           regular tree other (fun p args m s eq => generic ⟨p,args,m,s,eq⟩)
