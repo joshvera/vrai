@@ -801,6 +801,22 @@ theorem LiteralBound.input {base : Cx} (saved : LiteralBound st key upper)
   cases Option.some.inj (found.symm.trans hit)
   exact False.elim (other plain)
 
+/-- The listed dispatch spends one step before reading the column.
+Canonicalizing the successful terms does not lose any child values. -/
+theorem Values.optionDomain (values : Values d a Φ Γ c (.option t)) :
+    Domain d a Φ Γ c (.option t) := by
+  intro n τ m lay scan
+  cases n with
+  | zero => have := scan.size; contradiction
+  | succ k =>
+    have layout : c.lay (.option t) = .ok τ := by rw [Cx.lay,lay]; rfl
+    obtain ⟨ts,xs,run,col,count⟩ := values (n := k) lay scan
+    obtain ⟨dom,len⟩ := col.domain
+    refine ⟨_,_,?_,dom,by rw [len,count]⟩
+    rw [typeDom.eq_def]
+    simp only [↓reduceIte,layout,Bind.bind,Except.bind,run]
+    rfl
+
 /-- Checked types with a closed, quotable enumeration. Each map
 or set can itself be a key or value of the next map. -/
 inductive Quotable (st : Check.St) : Check.Ty → Prop where
@@ -809,32 +825,41 @@ inductive Quotable (st : Check.St) : Check.Ty → Prop where
       Quotable st (.def_ id)
   | range {low high : String} (left : LiteralBound st low false)
       (right : LiteralBound st high true) : Quotable st (.range low high)
+  | option {u} : Quotable st u → Quotable st (.option u)
   | set {u} : Quotable st u → Quotable st (.set u)
   | map {u v} : Quotable st u → Quotable st v → Quotable st (.map u v)
 
+/-- A collection needs its children's domains, while an option
+reads a column directly. Derive both from the same type induction. -/
+theorem Quotable.enumeration (shape : Quotable st t) (state : c.st = st)
+    (same : c.st = a.st) (clear : c.st.opaqueTys = []) :
+    Domain d a Φ Γ c t ∧ Values d a Φ Γ c t := by
+  have direct : ∀ {u c Γ}, Domain d a Φ Γ c u → ClosedRoute a c u →
+      Domain d a Φ Γ c u ∧ Values d a Φ Γ c u :=
+    fun dom route => ⟨dom,Domain.values dom route⟩
+  induction shape generalizing Γ c with
+  | bool => exact direct Domain.bool .bool
+  | atoms decl =>
+    exact direct (Domain.atoms same clear (state.symm ▸ decl)) (.atoms same (state.symm ▸ decl))
+  | range left right =>
+    exact direct (Domain.range (left.endpoint state same) (right.endpoint state same)) (.direct .range)
+  | set _ ih => exact direct (Domain.set (ih state same clear).1) (.direct .set)
+  | map _ _ keys values =>
+    exact direct (Domain.map (keys state same clear).1 (values state same clear).1
+      (fun _ => (values (c := c.deeper) state same clear).1)) (.direct .map)
+  | @option u _ ih =>
+    have vals : Values d a Φ Γ c (.option u) := Values.option (ih state same clear).2
+    exact ⟨Values.optionDomain vals,vals⟩
+
 theorem Quotable.domain (shape : Quotable st t) (state : c.st = st)
     (same : c.st = a.st) (clear : c.st.opaqueTys = []) :
-    Domain d a Φ Γ c t := by
-  induction shape generalizing Γ c with
-  | bool => exact Domain.bool
-  | atoms decl => exact Domain.atoms same clear (state.symm ▸ decl)
-  | range left right => exact Domain.range (left.endpoint state same) (right.endpoint state same)
-  | set _ ih => exact Domain.set (ih state same clear)
-  | map _ _ keys values =>
-    exact Domain.map (keys state same clear) (values state same clear)
-      (fun _ => values (c := c.deeper) state same clear)
+    Domain d a Φ Γ c t :=
+  (shape.enumeration state same clear).1
 
 theorem Quotable.values (shape : Quotable c.st t)
     (same : c.st = a.st) (clear : c.st.opaqueTys = []) :
-    ListedValues d a Φ Γ c t := by
-  have closed : Domain d a Φ Γ c t := shape.domain rfl same clear
-  intro k σ count layout paid
-  cases shape with
-  | bool => exact ListedValues.bool layout paid
-  | atoms decl => exact ListedValues.atoms same clear decl layout paid
-  | range => exact Domain.listed closed .range layout paid
-  | set => exact Domain.listed closed .set layout paid
-  | map => exact Domain.listed closed .map layout paid
+    ListedValues d a Φ Γ c t :=
+  Values.listed (shape.enumeration rfl same clear).2
 
 theorem Quotable.inputs {base : Cx} (shape : Quotable base.st t)
     (state : c.st = base.st) (clear : base.st.opaqueTys = [])
@@ -843,6 +868,11 @@ theorem Quotable.inputs {base : Cx} (shape : Quotable base.st t)
   induction shape generalizing n Γ c τ with
   | bool => rw [TypedInputs]; trivial
   | atoms decl => exact atomInputs (state.symm ▸ clear) (state.symm ▸ decl) layout
+  | option inner _ =>
+    refine listedInputs (.inr ⟨_,rfl⟩) layout ?_
+    intro a owner
+    rw [← state] at inner clear
+    exact Quotable.values (.option inner) (state.trans (congrArg Cx.st owner.symm)) clear
   | range left right =>
     rw [TypedInputs]
     exact ⟨left.input state,right.input state⟩

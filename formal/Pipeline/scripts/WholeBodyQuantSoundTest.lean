@@ -55,6 +55,12 @@ private def sample (bs : List Binder) (nominals : List Item) (settings : List Mo
   let nestedMap := TypeExpr.mk (.path (path "Map" 407) [ty "Bool" 411,valueSets]) ⟨407,425⟩
   let optMap := TypeExpr.mk (.path (path "Option" 400) [nestedMap]) ⟨400,426⟩
   let opt := TypeExpr.mk (.path (path "Option" 400) [ty "Bool" 407]) ⟨400,412⟩
+  let optional (i : Nat) (child : TypeExpr) :=
+    TypeExpr.mk (.path (path "Option" i) [child]) ⟨i,child.sp.hi+1⟩
+  let atomSet := TypeExpr.mk (.path (path "Set" 407)
+    [optional 411 (ty "Hue" 418)]) ⟨407,423⟩
+  let optionKeys := TypeExpr.mk (.path (path "Map" 406)
+    [optional 409 (ty "Bool" 415),ty "Bool" 420]) ⟨406,425⟩
   let typed (te : TypeExpr) : Binder :=
     .mk (.mk (.path (path "x" 396)) ⟨396,397⟩) (.type te) ⟨396,te.sp.hi⟩
   let inner := TypeExpr.mk (.tuple [ty "Bool" 408,ty "Bool" 413]) ⟨407,418⟩
@@ -84,6 +90,8 @@ private def sample (bs : List Binder) (nominals : List Item) (settings : List Mo
     ("optional sets of sets",[typed optSets,binder 426],some (.option (.set (.set .bool)))),
     ("optional map of sets",[typed optMap,binder 426],some (.option (.map .bool (.set .bool)))),
     ("listed option",[typed opt,binder 426],some (.option .bool)),
+    ("optional keys",[typed (optional 400 optionKeys),binder 426],
+      some (.option (.map (.option .bool) .bool))),
     ("option pair",[typed somePair,binder 426],some (.option (.tuple [.bool,.bool]))),
     ("nested tuple",[typed tuple,binder 426],some (.tuple [.bool,.tuple [.bool,.bool]])),
     ("nominal row",[typed (ty "Row" 400),binder 426],some (.def_ 1)),
@@ -170,6 +178,8 @@ private def sample (bs : List Binder) (nominals : List Item) (settings : List Mo
         if msg == exhausted then throw <| IO.userError s!"listed probe exhausted ({label})"
         let xs ← IO.ofExcept (tyVals 994 .empty Γ c actual σ)
         let count := match actual with
+          | .option (.set (.option (.def_ 1))) => 1 + 2 ^ ((atoms.getD []).length + 1)
+          | .option (.map (.option .bool) .bool) => 28
           | .option (.tuple [.bool,.def_ 1]) => 1 + 2 * (atoms.getD []).length
           | .option (.tuple _) => 5
           | .option (.set (.set .bool)) => 17
@@ -196,6 +206,8 @@ private def sample (bs : List Binder) (nominals : List Item) (settings : List Mo
   let atomOption := TypeExpr.mk (.path (path "Option" 400) [atomMap]) ⟨400,420⟩
   for labels in [[],[ident "A" 541,ident "B" 543,ident "C" 545]] do
     check "direct atoms" [typed (ty "Hue" 400),binder 426] (some (.def_ 1)) (some labels)
+    check "set of optional atoms" [typed (optional 400 atomSet),binder 426]
+      (some (.option (.set (.option (.def_ 1))))) (some labels)
     check "optional atom map" [typed atomOption,binder 426]
       (some (.option (.map (.def_ 1) (.def_ 1)))) (some labels)
     check "nested atoms" [typed nested,binder 426]
@@ -1347,6 +1359,23 @@ private theorem nestedOptionCount {a : BodyLimits.ScanCx}
   unfold BodyLimits.cap maxTyVals at count
   omega
 
+/-- The inner option supplies the key domain. The enclosing option
+forces the map through the listed column before the shadowing binder. -/
+private theorem optionalKeyChildren {p : Input} {rs : RequestRoots p.st} {r : Whole2.Ref}
+    {pat : _root_.Surface.Pattern} {ss : List SStmt} {tail : SExpr} {te : _root_.Surface.TypeExpr}
+    {sp loc pos value p₁ b₁ p₂ e₂ s₂ b₂ : Span}
+    (selected : BodySound.Selected p rs) (mem : r ∈ p.predicates)
+    (lay : Front.lay p.st Front.layDepth rs.state = some p.S)
+    (recorded : let c := (Cx.forCall p.st r.unit r.key r.decl.name.text).bindState r.decl
+      c.patTyRec c.unit p₁ = some (.option (.map (.option .bool) .bool)))
+    (body : r.decl.body = .mk (.let_ pat none (.mk (.setOf (.mk (.path ⟨[⟨"x",value⟩],value⟩) value)
+      [.mk (.mk (.path ⟨[⟨"x",p₁⟩],p₁⟩) p₁) (.type te) b₁,
+       boolBinder ⟨"x",p₂⟩ p₂ p₂ e₂ s₂ b₂] none) sp) loc :: ss) tail pos) :
+    CheckedUnion p rs r [.mk (.mk (.path ⟨[⟨"x",p₁⟩],p₁⟩) p₁) (.type te) b₁,
+      boolBinder ⟨"x",p₂⟩ p₂ p₂ e₂ s₂ b₂] := by
+  exact typedShadowChildren (.field (.quotable (.option (.map (.option .bool) .bool))))
+    selected mem lay recorded body
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -1418,6 +1447,7 @@ private theorem nestedOptionCount {a : BodyLimits.ScanCx}
     ``Listed.Column.length, ``Listed.Values.listed, ``Listed.Domain.values, ``emptyAtomColumn,
     ``Listed.optionTerms, ``emptyOptionalColumn, ``booleanOptionalColumn,
     ``Listed.optionScan, ``Listed.Values.option, ``saturatedOptionRejected, ``nestedOptionCount,
+    ``Listed.Values.optionDomain, ``Listed.Quotable.enumeration, ``optionalKeyChildren,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

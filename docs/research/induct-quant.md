@@ -1,5 +1,21 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 240, derive closed domains with optional elements and keys
+
+`Listed.Quotable.enumeration` proves the domain and the column
+together. Collections use child domains, and options use child
+columns. The selected, shadowed map initializer now includes an
+optional Boolean key inside an optional map, with 28 alternatives.
+The analogous set of optional atoms inside an option has three
+alternatives at zero labels and 17 at three labels. The integration
+audit verified 207 reports.
+
+Open inputs include `Listed.Endpoint` for computed bounds, closed
+product and nominal sum quotation as collection elements and the
+general `soundOfChildren` premises `BodyLayout.Remaining`,
+`ExpressionInputs`, `BodyStmt.RhsChildren`, `BindingInputs` and
+`ActionInputs`.
+
 ## Checkpoint 239, recover the option child scan and product bound
 
 `Listed.optionScan` extracts the two dispatches, child scan,
