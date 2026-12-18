@@ -2753,6 +2753,35 @@ theorem residualConstantReceiver {g m st key row x f args s j err fuel}
   rw [← unit] at clear
   exact used clear
 
+open _root_.Surface in
+/-- Even when the recording mixes shared, specialized and local range
+bounds, a refusal has the reported source location and a named tag. -/
+theorem selectedFailureSite {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {g m problem} (hc : Check.checkModel g m true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (init : st.callables.get? rs.initial.key = some (.action [] rs.state))
+    (next : st.callables.get? rs.next.key = some (.action [rs.state] rs.state))
+    (bad : BodyLimits.scan st = .error problem) :
+    ∃ c tag, problem.unit = c.unit ∧ problem.key = c.key ∧
+      problem.kind = .limit tag ∧ RequestLimit rs c problem.span tag := by
+  rcases selectedCases hc selected init next with ⟨_,_,ok⟩ | ⟨_,failed,why⟩
+  · exact nomatch bad.symm.trans ok
+  cases Except.error.inj (failed.symm.trans bad)
+  obtain ⟨c,s,tag,loc,kind,limit⟩ := why
+  exact ⟨c,tag,loc.unit,loc.owner,kind,loc.site.symm ▸ limit⟩
+
+theorem noMissingRecord {p : Input} {rs : BodyLimits.RequestRoots p.st}
+    {frame g m problem} (v : Valid frame g m p) (input : BodySound.InputFor p rs)
+    (selected : BodyLimits.roots p.st = .ok rs)
+    (bad : BodyLimits.scan p.st = .error problem) : problem.kind ≠ .missingRecord := by
+  have init : p.st.callables.get? rs.initial.key = some (.action [] rs.state) := by
+    rw [input.initial]; exact input.initSig
+  have next : p.st.callables.get? rs.next.key = some (.action [rs.state] rs.state) := by
+    rw [input.next]; exact input.nextSig
+  obtain ⟨_,_,_,_,kind,_⟩ := selectedFailureSite v.checked selected init next bad
+  rw [kind]
+  nofun
+
 /-- All body paths, including action probes, are covered when
 the recording contains no stored range endpoints. -/
 theorem withoutStoredBounds {p : Input} {rs : BodyLimits.RequestRoots p.st} {frame g m}
@@ -3333,6 +3362,8 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``OutsideDispatch.compound, ``OutsideDispatch.actionCall, ``ChildEdge.away,
     ``VisitStart.away, ``ChildPath.dispatch, ``RemainingSite.boundPath,
     ``UnsignedRead.modelWrite, ``RemainingSite.modelWrite, ``RemainingSite.boundDispatch,
+    ``selectedFailure, ``selectedCases,
+    ``requestNamedCases, ``requestCoverage, ``selectedFailureSite, ``noMissingRecord,
     ``ModelWrite.notDeclaration, ``requestBoundCases, ``withoutStoredBounds,
     ``onlyDeclaredBounds,
     ``BoundOrigin.Inserted.cut, ``BoundOrigin.constantAt, ``BoundOrigin.job,
