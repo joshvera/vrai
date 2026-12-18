@@ -53,7 +53,11 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   have flat : FlatArithmetic rs c := by
     apply flatOfWrites reached.selected (sites c)
     intro i b op l r sp w n path kind
-    sorry -- [flatArithmeticRecording] ordinary fallback at overlapping queued sources and a type for every coercion
+    suffices h : (b.inMono = true → QueuedOverlap c.st c.key c.unit sp →
+        c.st.tyAt.get? (c.unit,sp.lo,sp.hi) = none) ∧ CoercionsTyped st by
+      have typed : CoercionsTyped c.st := reached.finalState.symm ▸ h.2
+      exact ⟨h.1,typed.absent⟩
+    sorry -- [flatArithmeticRecording] fallback at overlapping queued sources and coercion coverage through the checker run
   have flatTyped : FlatTyped rs c := by
     sorry -- [typedPrefixRecording] no effective meet or bit-vector read at a skipped typed prefix
   have writes : PathRecording rs c := by

@@ -26,24 +26,132 @@ def SlotWritten (s : St) (sp : Span) (ty : Check.Ty) : Prop :=
       s.monoTy.get? (k,s.cur,sp.lo,sp.hi) = some ty
   else s.tyAt.get? (s.cur,sp.lo,sp.hi) = some ty
 
-set_option maxHeartbeats 1000000 in
+/-- Presence is enough for coercion provenance. A conflicting older
+instance type is still present even when its value cannot be used. -/
+def ActiveType (s : St) (sp : Span) : Prop :=
+  s.record = true →
+  if s.inMono || s.synthetic then
+    ∀ k, s.within = some k → s.monoTy.get? (k,s.cur,sp.lo,sp.hi) ≠ none
+  else s.tyAt.get? (s.cur,sp.lo,sp.hi) ≠ none
+
+/-- Every coercion has a source type in the same table and at the same
+address. The type can change by literal narrowing. -/
+structure CoercionsTyped (s : St) : Prop where
+  ordinary : ∀ k, k ∈ s.wantAt → k ∈ s.tyAt
+  keyed : ∀ k, k ∈ s.monoWant → k ∈ s.monoTy
+
+set_option maxHeartbeats 2000000 in
+private theorem innerEffects (run : (Check.exprInnerAt (d+1) x w).run b = .ok (v,z)) :
+    SlotWritten z x.sp v.ty ∧ ActiveType z x.sp ∧
+    ∀ {a}, (Check.exprBodyAt d x w).run b = .ok (v,a) → CoercionsTyped a → CoercionsTyped z := by
+  rw [Check.exprInnerAt] at run
+  obtain ⟨raw,a,body,rest⟩ := bindRun run
+  clear run
+  have transfer : SlotWritten z x.sp v.ty ∧ ActiveType z x.sp ∧
+      (CoercionsTyped a → CoercionsTyped z) := by
+    clear body
+    dsimp only at rest
+    cases recOn : a.record <;> cases inst : a.inMono <;> cases syn : a.synthetic
+    all_goals
+      repeat' first
+        | split at rest
+        | simp only [StateT.run_bind,StateT.run_get,StateT.run_set,StateT.run_pure,
+            Check.unit,pure_bind,recOn,inst,syn,Bool.false_and,Bool.true_and,Bool.false_or,
+            Bool.true_or,Bool.not_true,Bool.not_false,Bool.false_eq_true,↓reduceIte] at rest
+    all_goals first | contradiction | cases rest
+    all_goals refine ⟨?_,?_,?_⟩
+    all_goals first
+      | exact fun h => h
+      | solve
+        | rintro ⟨plain,keyed⟩
+          constructor
+          · first | exact plain | exact fun k m => Std.HashMap.mem_insert.mpr (.inr (plain k m))
+          · first | exact keyed | exact fun k m => Std.HashMap.mem_insert.mpr (.inr (keyed k m))
+      | solve
+        | simp_all only [ActiveType,Bool.false_eq_true,Bool.false_or,Bool.true_or,↓reduceIte,
+            Option.some.injEq,forall_eq',true_implies,false_implies]
+          all_goals simp_all [Std.HashMap.get?_eq_getElem?]
+      | simp_all [SlotWritten,Std.HashMap.get?_eq_getElem?,bne]
+  refine ⟨transfer.1,transfer.2.1,?_⟩
+  intro state same
+  rw [body] at same
+  cases same
+  exact transfer.2.2
+
 /-- Read the state immediately after exprInnerAt, before expectedV.
 In synthetic mode the checker skips even the ordinary typed log. -/
 theorem innerSlot (run : (Check.exprInnerAt (d+1) x w).run b = .ok (v,z)) :
-    SlotWritten z x.sp v.ty := by
-  rw [Check.exprInnerAt] at run
-  obtain ⟨raw,a,body,rest⟩ := bindRun run
-  clear run body
-  dsimp only at rest
-  cases recOn : a.record <;> cases inst : a.inMono <;> cases syn : a.synthetic
-  all_goals
-    repeat' first
-      | split at rest
-      | simp only [StateT.run_bind,StateT.run_get,StateT.run_set,StateT.run_pure,
-          Check.unit,pure_bind,recOn,inst,syn,Bool.false_and,Bool.true_and,Bool.false_or,
-          Bool.true_or,Bool.not_true,Bool.not_false,Bool.false_eq_true,↓reduceIte] at rest
-  all_goals first | contradiction | cases rest
-  all_goals simp_all [SlotWritten,Std.HashMap.get?_eq_getElem?,bne]
+    SlotWritten z x.sp v.ty := (innerEffects run).1
+
+set_option maxHeartbeats 1500000 in
+theorem CoercionsTyped.expected (previous : CoercionsTyped b) (active : ActiveType b x.sp)
+    (run : (Check.expectedV x v w).run b = .ok (y,z)) : CoercionsTyped z := by
+  cases w with
+  | none => cases run; exact previous
+  | some t =>
+    have ok := (expectedResult run).1 t rfl
+    simp only [Check.expectedV,ok,Bool.not_true,Bool.false_and,Bool.false_eq_true,↓reduceIte] at run
+    simp only [Check.expectTy,ok,↓reduceIte,pure_bind] at run
+    split at run <;> split at run <;> (try split at run)
+    all_goals try solve | cases run
+    all_goals
+      obtain ⟨_,_,get,final⟩ := bindRun run
+      cases get
+      clear run
+      repeat' first | cases final | split at final
+    all_goals try exact previous
+    all_goals
+      obtain ⟨plain,keyed⟩ := previous
+      constructor
+      all_goals try exact plain
+      all_goals try exact keyed
+      all_goals
+        intro k mem
+        simp only [Std.HashMap.mem_insert,Std.HashMap.mem_insertIfNew,beq_iff_eq] at mem ⊢
+        first
+        | exact .inr (plain _ mem)
+        | exact .inr (keyed _ mem)
+        | rcases mem with rfl | old
+          · simp_all [ActiveType,Std.HashMap.get?_eq_getElem?]
+          · first | exact plain _ old | exact keyed _ old
+
+theorem CoercionsTyped.inner (body : (Check.exprBodyAt d x w).run b = .ok (v,a))
+    (run : (Check.exprInnerAt (d+1) x w).run b = .ok (v,z)) (h : CoercionsTyped a) :
+    CoercionsTyped z ∧ ActiveType z x.sp :=
+  ⟨(innerEffects run).2.2 body h,(innerEffects run).2.1⟩
+
+theorem Trace.coercions (trace : Trace d b x w v a y z)
+    (h : CoercionsTyped a) : CoercionsTyped z := by
+  obtain ⟨_,inner,expected,_⟩ := trace.continuation
+  obtain ⟨typed,active⟩ := h.inner trace.body inner
+  exact typed.expected active expected
+
+theorem CoercionsTyped.absent {c : Cx} (typed : CoercionsTyped c.st)
+    (empty : c.tyAtRec u sp = none) : c.wantAtRec u sp = none := by
+  simp only [Cx.tyAtRec,Std.HashMap.get?_eq_getElem?,Option.orElse] at empty
+  split at empty
+  · contradiction
+  rename_i keyed
+  have noKey := mt (typed.keyed (c.key,u,sp.lo,sp.hi)) (by simpa using keyed)
+  have noPlain := mt (typed.ordinary (u,sp.lo,sp.hi)) (by simpa using empty)
+  simp [Cx.wantAtRec,Std.HashMap.get?_eq_getElem?,noKey,noPlain]
+
+/-- In the literal-set membership branch, the probe either stops with
+a bit vector or applies expectedV to the same recorded operand. -/
+theorem CoercionsTyped.literalProbe
+    (body : (Check.exprBodyAt d x (some .int)).run b = .ok (v,a))
+    (inner : (Check.exprInnerAt (d+1) x (some .int)).run b = .ok (v,z))
+    (h : CoercionsTyped a) {t : St} {elem : Check.Ty}
+    (probe : ((if Check.isBv v.ty then pure v.ty else do
+      let _ ← Check.expectedV x v (some .int)
+      pure Check.Ty.int : Check.M Check.Ty)).run z = .ok (elem,t)) :
+    CoercionsTyped t := by
+  obtain ⟨typed,active⟩ := h.inner body inner
+  split at probe
+  · cases probe; exact typed
+  · obtain ⟨_,_,check,last⟩ := bindRun probe
+    cases last
+    exact typed.expected active check
 
 variable {c : Cx} {ty : Check.Ty}
 

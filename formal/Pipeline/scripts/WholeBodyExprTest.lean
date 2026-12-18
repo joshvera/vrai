@@ -109,12 +109,13 @@ private theorem doubleAddPrefix {st b : Check.St} {rs : BodyLimits.RequestRoots 
     (root : Boundary rs c (d+4) b (.mk (.binary .add
       (.mk (.binary .add (.mk (.binary .add x y) p) z) q) t) s) w)
     (separated : b.inMono = false ∨ ¬ QueuedOverlap c.st c.key c.unit p) :
-    BodyStmt.TypeWrite.slot b c.key p = none ∧ c.tyAtRec c.unit p = none := by
+    BodyStmt.TypeWrite.slot b c.key p = none ∧ c.tyAtRec c.unit p = none ∧
+    (CoercionsTyped c.st → c.wantAtRec c.unit p = none) := by
   have vacant := VisitSite.arithmetic selected path (.inl root.enclosed) .add
     (.left (.here rfl))
-  refine ⟨vacant.early,vacant.untyped ?_⟩
-  intro queued overlap
-  exact False.elim ((separated.resolve_left (by simp [queued])) overlap)
+  have absent := vacant.untyped fun queued overlap =>
+    False.elim ((separated.resolve_left (by simp [queued])) overlap)
+  exact ⟨vacant.early,absent,fun typed => typed.absent absent⟩
 
 -- The bit-vector membership probe below cannot use the same descent.
 open Surface Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -279,6 +280,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``flatOfWrites, ``doubleAddPrefix,
     ``syntheticFallback,
     ``omittedFallback,
+    ``CoercionsTyped.inner, ``CoercionsTyped.expected, ``Trace.coercions,
+    ``CoercionsTyped.absent, ``CoercionsTyped.literalProbe,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
@@ -1203,6 +1206,13 @@ private def checkIntrinsic (mono synthetic : Bool) : IO Unit := do
   unless v.ty == .int && (cx inner).tyAtRec 0 lit.sp == some .int &&
       (cx final).tyAtRec 0 lit.sp == some .nat do
     throw <| IO.userError "expected an intrinsic Int followed by in-place Nat narrowing"
+  let sum := Expr.mk (.binary .add (.mk (.int 1) ⟨16,17⟩) (.mk (.int 2) ⟨18,19⟩)) ⟨16,19⟩
+  let (_,met) ← IO.ofExcept (((Check.expr sum (some .nat)).run final).mapError (·.msg))
+  let expected : Option Check.Ty × Option Check.Ty × Option Check.Ty × Option Check.Ty :=
+    if mono || synthetic then (none,some .int,none,some .nat)
+    else (some .int,none,some .nat,none)
+  unless observations key 0 sum.sp met == expected do
+    throw <| IO.userError "the Nat coercion and its Int source must use the same recording table"
   let flag := Expr.mk (.bool true) ⟨5,9⟩
   let tuple := Expr.mk (.tuple [flag]) ⟨4,11⟩
   let (_,one) ← IO.ofExcept (((Check.expr tuple none).run final).mapError (·.msg))

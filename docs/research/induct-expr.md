@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 76
+# F0019 expression induction, #440 checkpoint 77
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,24 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 77, coercions in expression traces
+
+`CoercionsTyped` requires a source type for each destination in the
+corresponding ordinary or owner-specific table. `Trace.coercions`
+carries that invariant from the result of `exprBodyAt` through the
+intrinsic write and `expectedV`. Even a conflicting keyed write leaves
+a type present. It need not equal the new value's intrinsic type.
+`CoercionsTyped.literalProbe` handles both exits of the separate
+literal-set membership probe, including the bit-vector exit that
+skips `expectedV`.
+
+The four-operand proof now derives coercion absence from type absence
+given this invariant. A second control checks a real Int sum meeting
+Nat in all three recording modes and verifies the source and destination
+in the same table. The sketch has 21 named obligations. In particular,
+`flatArithmeticRecording` still needs the checker-wide invariant and
+the fallback argument for overlapping queued sources.
 
 ### Checkpoint 76, queued methods omitted from direct headers
 
