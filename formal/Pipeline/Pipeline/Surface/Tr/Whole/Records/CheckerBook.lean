@@ -81,7 +81,7 @@ def putItem (s : St) (k : String) (j : Slot) : St :=
 theorem Book.putItem {k} (h : Book s xs) (fresh : s.callables.get? k = none) :
     Book (Pass.putItem s k j) xs := by
   refine h.grow ⟨rfl,rfl,rfl⟩ ?_ (fun _ _ => rfl)
-  refine ⟨?_,[],by simp [Pass.putItem],by simp,fun _ _ hit => .inl hit⟩
+  refine ⟨?_,⟨[],by simp [Pass.putItem],by simp,fun _ _ hit => .inl hit⟩,fun hit => hit⟩
   intro k' f u a decl
   have ne : k ≠ k' := by
     intro eq
