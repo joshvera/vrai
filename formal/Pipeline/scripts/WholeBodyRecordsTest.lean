@@ -3288,19 +3288,28 @@ example {st b mid after u : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
 example {Φ : TypedTLA.FnTyEnv} {F : TypedTLA.TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
     {st b z : Check.St} {rs : BodyLimits.RequestRoots st}
     {e body : SExpr} {p : _root_.Surface.Path} {q : _root_.Surface.Pattern}
-    {s pos sp loc : Span} {rest : Arms} {n d Γ c}
+    {s pos sp loc : Span} {n d Γ c}
     (selected : BodyLimits.roots st = .ok rs)
     (reached : BodyStmt.ActionReached rs (d+1) rs.state b []
-      (.mk (.match_ e (.mk (.mk (.or [q,.mk (.path p) loc]) s) body pos :: rest)) sp)
+      (.mk (.match_ e [.mk (.mk (.or [q,.mk (.path p) loc]) s) body pos]) sp)
       z (n+2) Γ c alg out) :
     ∃ v u, (Check.exprAt d e none).run b = .ok (v,u) ∧
       BodyLimits.roleAgrees c loc v.ty (match c.lookupCtor v.ty p with
         | some (i,_,_) => .ctor v.ty i
-        | none => .binding) = true := by
-  obtain ⟨v,u,expr,_,_,_,pass⟩ := stepReplayLeaf selected reached
+        | none => .binding) = true ∧
+      ∃ a pat m y, Check.enter.run u = .ok ((),a) ∧
+        (Check.patternAt d (.mk (.or [q,.mk (.path p) loc]) s) v.ty none).run a = .ok (pat,m) ∧
+        (Check.stepBranchAt d body rs.state).run m = .ok ((),y) := by
+  obtain ⟨v,u,expr,origin,_,_,pass⟩ := stepReplayLeaf selected reached
     (p := .mk (.path p) loc) (body := body) (loc := pos)
     (.expand (ps := [q,.mk (.path p) loc]) (s := s) (.source (.head _)) (by simp))
-  exact ⟨v,u,expr,replayPathRole (c := ValueScan.scanCx c) pass⟩
+  obtain ⟨pre,orig,rest,start,a,pat,m,y,split,_,prior,enter,run,branch⟩ := origin.sourceRun
+  cases pre with
+  | cons => simp at split
+  | nil =>
+    cases split
+    cases prior
+    exact ⟨v,u,expr,replayPathRole (c := ValueScan.scanCx c) pass,a,pat,m,y,enter,run,branch⟩
 
 -- None consumes the first flat probe. The checked Some branch has
 -- the wildcard body at the original budget, with no replay hypothesis.
@@ -4976,6 +4985,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``replayField,
     ``scannedEntry, ``Visit.replayLeaf,
     ``stepReplayLeaf,
+    ``Origin.sourceRun,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,
     ``ValueEntry.matchScan, ``stepMatchScan,

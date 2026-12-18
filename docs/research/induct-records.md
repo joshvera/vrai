@@ -3475,6 +3475,13 @@ scanner comparison. Ordinary fallback requires an absent specialized
 entry. The control rules out replay of a constructor when that entry
 records a binder, regardless of what the ordinary table contains.
 
+## Checkpoint 353
+
+`Origin.sourceRun` gives the source split and checked prefix for
+an action head. After expansion the original pattern supplies the
+state passed to the body. The later path control now recovers the
+whole alternative check alongside the replayed path role.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

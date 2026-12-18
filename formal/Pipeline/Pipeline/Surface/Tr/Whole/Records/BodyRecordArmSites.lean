@@ -163,6 +163,31 @@ private theorem prepend {a m y next : St} {pat : IPat}
   simp only [stepPrefix,List.forIn_cons,bind_assoc,StateT.run_bind,one,okBind,StateT.run_pure]
   exact later
 
+/-- An expanded head executes the body in the state returned by its
+original source pattern, after exactly the earlier checked arms. -/
+theorem Origin.sourceRun {xs : Arms}
+    (origin : Origin d t state b xs (.mk p body s)) :
+    ∃ pre original rest q a pat m y,
+      xs = pre ++ _root_.Surface.Arm.mk original body s :: rest ∧
+      ArmLeaf [.mk original body s] (.mk p body s) ∧
+      (stepPrefix d t state pre).run b = .ok ((),q) ∧
+      Check.enter.run q = .ok ((),a) ∧
+      (Check.patternAt d original t none).run a = .ok (pat,m) ∧
+      (Check.stepBranchAt d body state).run m = .ok ((),y) := by
+  generalize eq : _root_.Surface.Arm.mk p body s = arm at origin
+  induction origin generalizing p with
+  | head enter pattern child =>
+    cases eq
+    exact ⟨[],_,_,_,_,_,_,_,rfl,.source (.head _),rfl,enter,pattern,child⟩
+  | tail enter pattern child leave _ ih =>
+    obtain ⟨pre,source,rest,q,a,pat,m,y,rfl,leaf,prior,entry,run,branch⟩ := ih eq
+    exact ⟨_ :: pre,source,rest,q,a,pat,m,y,rfl,leaf,
+      prepend enter pattern child leave prior,entry,run,branch⟩
+  | expand _ mem ih =>
+    cases eq
+    obtain ⟨pre,source,rest,q,a,pat,m,y,split,leaf,prior,entry,run,branch⟩ := ih rfl
+    exact ⟨pre,source,rest,q,a,pat,m,y,split,.expand leaf mem,prior,entry,run,branch⟩
+
 /-- Split at the specified occurrence, even if two source arms coincide.
 Keep both the checked prefix and the state delivered to the branch. -/
 private theorem atArm (reg : BodyStmt.Guard.Registry c.st)
