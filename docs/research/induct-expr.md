@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 73
+# F0019 expression induction, #440 checkpoint 74
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -241,6 +241,27 @@ The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
 
+### Checkpoint 74, arithmetic prefix vacancy
+
+For a flattened chain such as `((x + y) + z) + t`, the checker visits
+the four operands and the outer addition. `VisitPath.arithmeticParent`
+traces either skipped prefix back to the enclosing visit with the same
+checker input. `ArithPrefix.preserve` uses the occurrence budget to show
+that none of the operands can fill the prefix's active type slot.
+
+`VisitSite.input` recovers the initial vacancy and occurrence budget
+from a committed lift. Without them the lift could accept any saved
+state, even one with recording disabled, contradicting commitment.
+`VisitSites.arithmetic` carries the vacancy through the enclosing run
+and later visits. This rules out an instance type in every mode and
+an ordinary type in ordinary mode.
+
+`flatArithmeticRecording` still needs ordinary fallback absence for
+keyed checks and evidence that a coercion requires a recorded type.
+The sketch retains 21 named obligations. The gate audits the two-prefix
+example from a boundary and checks both skipped spans and the enclosing
+width in ordinary, instance and synthetic runs.
+
 ### Checkpoint 73, nested lexical contexts
 
 Review of checkpoints 68–72 found that the old coverage goal required
@@ -261,8 +282,8 @@ proves that binding the name changes the context, and recovers the
 range's recorded set type under the new binding without assuming
 `VisitSites`. The concrete graph also passes selection and scanning,
 and its translated block evaluates to true. The sketch has 21 named
-holes, including general `typeHistory` coverage. Count 22 for review
-until the corrected use of that coverage for `rangeRecording` is accepted.
+holes, including general `typeHistory` coverage. Review accepted the corrected
+use of that coverage for `rangeRecording`.
 
 ### Checkpoint 72, descendant writes at inner exits
 
@@ -1348,7 +1369,8 @@ skipped subtree. `Trace.otherSite` proves that both recording wrappers
 preserve the ordinary and instance type and coercion entries at any
 different unit or span. `ArithSpine.otherSite` composes this result in
 checker order. `flatAt` then derives absence of an effective coercion
-and bit width from three facts still needed about the recording history.
+and bit width from three sufficient conditions on the history.
+Checkpoint 74 now uses a direct proof for the active slot instead.
 
 * All four entries are empty on entry to the skipped subtree.
 * Each actual operand writes at a different key and its intrinsic body

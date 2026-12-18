@@ -51,10 +51,9 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       sorry -- [effectiveMeet] coercion write provenance, destination layout and marked re-entry
     exact inputs.ready reached.path.unmet reached.site read want
   have flat : FlatArithmetic rs c := by
+    apply flatOfWrites reached.selected (sites c)
     intro i b op l r sp w n path kind
-    obtain ⟨_,_,_,_,tree⟩ := path.skippedArithmetic kind
-    apply flatAt tree
-    sorry -- [flatArithmeticRecording] prefix vacancy, operand body separation and later write stability
+    sorry -- [flatArithmeticRecording] ordinary fallback in instance mode and a type for every coercion
   have flatTyped : FlatTyped rs c := by
     sorry -- [typedPrefixRecording] no effective meet or bit-vector read at a skipped typed prefix
   have writes : PathRecording rs c := by

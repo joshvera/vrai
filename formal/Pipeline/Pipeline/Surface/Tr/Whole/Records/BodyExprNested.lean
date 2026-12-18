@@ -292,6 +292,88 @@ def UsesPair (op : BinaryOp) (l : SExpr) (w : Option Check.Ty) : Prop :=
   Paired op l ∨ ComparisonOp op ∨
     (TypedOp op ∧ sameLeft op l ≠ true ∧ (w.map Check.isSetOrSeq).getD false ≠ true)
 
+/-- A skipped arithmetic node and the same-operator left branches
+between it and the first actual visit. -/
+inductive ArithPrefix (op : BinaryOp) (x : SExpr) : SExpr → Prop where
+  | here (branch : sameLeft op x = true) : ArithPrefix op x x
+  | left {l r : SExpr} {sp : Span} (prev : ArithPrefix op x l) :
+      ArithPrefix op x (.mk (.binary op l r) sp)
+
+theorem ArithPrefix.same (p : ArithPrefix op x e) : sameLeft op e = true := by
+  cases p with
+  | here h => exact h
+  | left => cases op <;> rfl
+
+theorem ArithPrefix.cost (p : ArithPrefix op x e) (n : Nat) :
+    Cost x.sp (sitesOf n (.expr e)) 1 := by
+  induction p generalizing n with
+  | here => exact costRoot n x
+  | @left l r sp _ ih =>
+    cases n with
+    | zero => intro a z h; contradiction
+    | succ n =>
+      change Cost _ (add .expression sp >>= fun _ => both l r n) 1
+      exact Cost.seq growsAdd (Cost.seq (ih n) growsVisit)
+
+private theorem ArithSpine.away {j ty} (tree : ArithSpine op d ty j b e v z)
+    (good : Good k e) (h : State k b) : State k z := by
+  induction tree with
+  | leaf _ run _ => exact ((Slots.step d).exprAt _ _ good h run).1
+  | @branch _ _ _ _ l r _ _ _ _ _ run _ _ ih =>
+    have kids : Good k l ∧ Good k r := good.ofExpr
+    exact ((Slots.step d).exprAt _ _ kids.2 (ih kids.1 h) run).1
+
+/-- The accumulator checks leaves and right operands only. No wrapper
+at the prefix itself can fill the selected slot. -/
+theorem ArithPrefix.preserve {j ty m} (p : ArithPrefix op x e)
+    (tree : ArithSpine op d ty j b e v z)
+    (room : Room x.sp (sitesOf n (.expr e)) 1)
+    (h : State (focus m x.sp) b) : State (focus m x.sp) z := by
+  induction p generalizing n j v z with
+  | here branch =>
+    cases tree with
+    | leaf atomic => exact False.elim (atomic branch)
+    | @branch _ _ _ _ l r _ _ _ sp left run =>
+      have kids : Good (focus m sp) l ∧
+          Good (focus m sp) r := children room rfl
+      exact ((Slots.step d).exprAt _ _ kids.2 (left.away kids.1 h) run).1
+  | @left l r sp prev ih =>
+    cases n with
+    | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+    | succ n =>
+      change Room _ (add .expression sp >>= fun _ => both l r n) 1 at room
+      have rest := (room.split growsAdd (Cost.seq (prev.cost n) growsVisit)).2
+      obtain ⟨left,right⟩ := Room.split rest (prev.cost n) growsVisit
+      cases tree with
+      | leaf atomic => exact False.elim (atomic (ArithPrefix.left prev).same)
+      | branch tree run =>
+        exact ((Slots.step d).exprAt _ _ (child.expr fun _ => right.none growsVisit)
+          (ih tree left) run).1
+
+theorem During.arithmetic {x} (full : Bool) (kind : Arithmetic op)
+    (p : ArithPrefix op x l) :
+    During b (.mk (.binary op l r) sp)
+      (if full then Check.exprAt (d+4) (.mk (.binary op l r) sp) w
+       else Check.exprInnerAt (d+3) (.mk (.binary op l r) sp) w) x b := by
+  apply encloseEither full (sites := both l r) (by noAction)
+    (fun _ => rfl) (fun n => Cost.seq (p.cost n) growsVisit)
+  intro n m y a h active room body
+  obtain ⟨left,right⟩ := Room.split room (p.cost n) growsVisit
+  obtain ⟨_,_,pair | ⟨_,_,depth,tree⟩⟩ := arithmeticRun kind body
+  · exact False.elim (pair.1 p.same)
+  cases depth
+  cases tree with
+  | branch prev run =>
+    have saved := ((Slots.step d).exprAt _ _ (child.expr fun _ => right.none growsVisit)
+      (p.preserve prev left h) run).1
+    have empty : (focus m x.sp).key.value b = none := by
+      have read := h.stored
+      simp only [focus,Address.stored,Address.value] at read ⊢
+      cases eq : m.owner <;> rw [eq] at read <;> first | exact read | exact read.1
+    unfold Snapshot
+    rw [save,empty]
+    exact ⟨saved,h,active⟩
+
 private theorem pairBody (kind : UsesPair op l w)
     (run : (Check.exprBodyAt (d+4) (.mk (.binary op l r) sp) w).run b = .ok (y,z)) :
     ∃ p q a, (Check.pairAt (d+1) l r).run b = .ok ((p,q),a) ∧

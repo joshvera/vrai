@@ -654,19 +654,32 @@ theorem BodyUse.recordTerm {p args gs base}
     intro a term
     exact ⟨fun _ _ _ _ _ => rfl,fun _ _ _ _ _ => rfl⟩
 
-/-- At a skipped arithmetic node the accumulator itself preserves
-absence. Only observations on either side and the operand bodies remain. -/
+/-- A keyed recording falls back to the ordinary table when the
+selected key is absent. Only that direction needs a separate fact. -/
+theorem PrefixVacancy.untyped {sp : Span} (vacant : PrefixVacancy c b sp)
+    (fallback : (b.inMono || b.synthetic) = true →
+      c.st.tyAt.get? (c.unit,sp.lo,sp.hi) = none) :
+    c.tyAtRec c.unit sp = none := by
+  rw [Cx.tyAtRec,vacant.keyed]
+  cases mode : (b.inMono || b.synthetic) with
+  | false => exact vacant.plain mode
+  | true => exact fallback mode
+
+/-- The active type slot and the absence of a shadowing instance
+entry follow from the enclosing visit. What remains is the ordinary
+fallback in instance mode and the provenance of coercion entries. -/
 def SkippedWrites (rs : RequestRoots st) (c : Cx) : Prop :=
   ∀ {i b op l r sp w n}, VisitPath rs c false i b (.mk (.binary op l r) sp) w n →
-    Arithmetic op → ∀ {d t v z}, ArithSpine op d t i b (.mk (.binary op l r) sp) v z →
-    observations c.key c.unit sp b = (none,none,none,none) ∧
-    Apart c.key c.unit sp op d t b (.mk (.binary op l r) sp) ∧
-    observations c.key c.unit sp c.st = observations c.key c.unit sp z
+    Arithmetic op →
+    ((b.inMono || b.synthetic) = true → c.st.tyAt.get? (c.unit,sp.lo,sp.hi) = none) ∧
+    (c.tyAtRec c.unit sp = none → c.wantAtRec c.unit sp = none)
 
-theorem flatOfWrites (writes : SkippedWrites rs c) : FlatArithmetic rs c := by
+theorem flatOfWrites (selected : BodyLimits.roots st = .ok rs)
+    (sites : VisitSites rs c) (writes : SkippedWrites rs c) : FlatArithmetic rs c := by
   intro i b op l r sp w n path kind
-  obtain ⟨_,_,_,_,tree⟩ := path.skippedArithmetic kind
-  exact flatAt tree (writes path kind tree)
+  obtain ⟨fallback,coercion⟩ := writes path kind
+  have absent := (VisitSites.arithmetic sites selected path kind).untyped fallback
+  exact ⟨coercion absent,by rw [bvAt,absent]; rfl⟩
 
 /-- Shared facts at actual visits. A left-first comparison visits its
 right operand through the inner check and sibling join. BodyUse keeps
@@ -895,7 +908,7 @@ theorem Cases.translate (casesAt : Cases rs c)
     | lt | gt | ge | xor | shl | shr =>
       exact go.scalarTerm (by constructor) recording plain here.toFrame here.path checked layout
     | add | mul | div | rem =>
-      exact go.arithmeticTerm (by constructor) recording (flatOfWrites laws.skipped) plain
+      exact go.arithmeticTerm (by constructor) recording (flatOfWrites here.selected laws.sites laws.skipped) plain
         here.toFrame here.path checked layout
     | eq | ne =>
       obtain ⟨ty,term⟩ := go.equalityTerm (by constructor) recording plain here.toFrame here.path checked

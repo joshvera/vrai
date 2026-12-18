@@ -97,6 +97,22 @@ private theorem nestedLetRange {st b : Check.St} {rs : BodyLimits.RequestRoots s
   cases depth
   exact VisitSite.rangeRead selected child order (.inl tail)
 
+-- Two skipped additions, ((x + y) + z) + t. The first prefix is
+-- vacant in the final ordinary lookup, with no global VisitSites premise.
+open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+private theorem doubleAddPrefix {st b : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {d n : Nat} {x y z t : Expr} {p q s : Span} {w}
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : ValuePath rs c (d+4) b (.mk (.binary .add
+      (.mk (.binary .add (.mk (.binary .add x y) p) z) q) t) s) w n)
+    (root : Boundary rs c (d+4) b (.mk (.binary .add
+      (.mk (.binary .add (.mk (.binary .add x y) p) z) q) t) s) w)
+    (ordinary : (b.inMono || b.synthetic) = false) :
+    BodyStmt.TypeWrite.slot b c.key p = none ∧ c.tyAtRec c.unit p = none := by
+  have vacant := VisitSite.arithmetic selected path (.inl root.enclosed) .add
+    (.left (.here rfl))
+  exact ⟨vacant.early,vacant.untyped (by simp [ordinary])⟩
+
 -- The bit-vector membership probe below cannot use the same descent.
 open Surface Pipeline.Surface.Tr.Fragment.Whole.Records in
 example {b a z : Check.St} {x : Expr} {d : Nat} {v y : Check.V}
@@ -254,6 +270,10 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``CallerBoundary.committed, ``CallerBoundary.scope, ``Enclosed.scope,
     ``Enclosed.letTail, ``InnerSite.scope, ``VisitSite.scope,
     ``letTailRun, ``Nested.letTail, ``nestedLetRange,
+    ``ArithPrefix.same, ``ArithPrefix.cost, ``ArithPrefix.preserve,
+    ``During.arithmetic, ``VisitPath.arithmeticParent, ``VisitSite.input,
+    ``VisitSite.arithmetic, ``VisitSites.arithmetic, ``PrefixVacancy.untyped,
+    ``flatOfWrites, ``doubleAddPrefix,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
@@ -602,6 +622,14 @@ private def checkSkipped (mono synthetic : Bool) : IO Unit := do
   let result ← IO.ofExcept (tr 7 .empty (fun _ => none) cx e)
   unless result.ty == .bv .unsigned .w8 do
     throw <| IO.userError "instance width lost across skipped add"
+  let four := Expr.mk (.binary .add e (.mk (.int 3) ⟨17,18⟩)) ⟨1,18⟩
+  let (_,finalState) ← IO.ofExcept (((Check.expr four none).run initial).mapError (·.msg))
+  for skipped in [left,e] do
+    unless observations owner 0 skipped.sp finalState == (none,none,none,none) do
+      throw <| IO.userError "a four-operand chain recorded a skipped prefix"
+  let finalCx := { cx with st := finalState }
+  unless finalCx.tyAtRec 0 four.sp == some (.bv false 8) do
+    throw <| IO.userError "four-operand add lost the enclosing width"
 
 #eval show IO Unit from do
   checkSkipped false false

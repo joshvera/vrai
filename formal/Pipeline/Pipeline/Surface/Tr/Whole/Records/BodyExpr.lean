@@ -614,6 +614,84 @@ theorem VisitSites.history (sites : VisitSites rs c)
   intro i b e w n raw u path inner _ _ _
   exact (sites path).exit selected path inner
 
+section
+open BodyHistory.Slots
+
+/-- A lift through a committed boundary cannot be vacuous. Otherwise
+the same occurrence could be lifted with any post-state, contradicting
+the recording flag at the saved address. -/
+theorem VisitSite.input {target post}
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : ValuePath rs c d b x w n) (site : VisitSite rs c d b x w)
+    (slot : Nested d b x w target post) :
+    State (focus (Mode.ofState b) target.sp) b ∧
+      ∃ i, Room target.sp (BodyLimits.Occurrence.visit i (.expr x)) 1 := by
+  apply Classical.byContradiction
+  intro missing
+  have any (u : St) : InnerSite rs c target u := by
+    apply site.lift
+    intro full
+    refine ⟨slot.probe,slot.cost,?_⟩
+    intro i m _ _ h active room _
+    have mode : Mode.ofState b = m := h.mode
+    subst m
+    exact False.elim (missing ⟨h,i,room⟩)
+  obtain ⟨_,_,_,_,root,lift⟩ := any { b with record := false }
+  obtain ⟨_,_,checked⟩ := path.checkedModel
+  obtain ⟨h⟩ := BodyHistory.checkedHistory checked
+  obtain ⟨_,_,_,_,saved⟩ := root.committed h selected lift
+  exact Bool.false_ne_true saved.active
+
+/-- A skipped prefix has no type in the active recording mode.
+Ordinary mode also rules out a shadowing instance entry. -/
+structure PrefixVacancy (c : Cx) (b : St) (sp : Span) : Prop where
+  early : BodyStmt.TypeWrite.slot b c.key sp = none
+  keyed : c.st.monoTy.get? (c.key,c.unit,sp.lo,sp.hi) = none
+  plain : (b.inMono || b.synthetic) = false →
+    c.st.tyAt.get? (c.unit,sp.lo,sp.hi) = none
+
+theorem VisitSite.arithmetic {op l r}
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : ValuePath rs c (d+4) b (.mk (.binary op l r) sp) w n)
+    (site : VisitSite rs c (d+4) b (.mk (.binary op l r) sp) w)
+    (kind : Arithmetic op) (pos : ArithPrefix op x l) :
+    PrefixVacancy c b x.sp := by
+  have slot (full : Bool) : During b (.mk (.binary op l r) sp)
+      (if full then Check.exprAt (d+4) (.mk (.binary op l r) sp) w
+       else Check.exprInnerAt (d+3) (.mk (.binary op l r) sp) w) x b :=
+    During.arithmetic full kind pos
+  have fresh := (site.input selected path (slot true)).1.stored
+  obtain ⟨_,_,_,_,root,lift⟩ := site.lift slot
+  obtain ⟨_,_,checked⟩ := path.checkedModel
+  obtain ⟨h⟩ := BodyHistory.checkedHistory checked
+  obtain ⟨state,_,q,_,saved⟩ := root.committed h selected lift
+  have key := Option.some.inj (path.owner.symm.trans saved.owner)
+  have unit := (path.facts selected).caller
+  simp only [Address.stored,focus,Mode.owner,Mode.ofState,path.owner] at fresh
+  cases mode : (b.inMono || b.synthetic) with
+  | true =>
+    simp only [mode,↓reduceIte] at fresh
+    refine ⟨by simp only [BodyStmt.TypeWrite.slot,mode,↓reduceIte]; exact fresh.1,?_,by simp [mode]⟩
+    rw [state,← unit,key,(saved.mono mode).2,← key]
+    exact fresh.1
+  | false =>
+    simp only [mode,Bool.false_eq_true,↓reduceIte] at fresh
+    refine ⟨by simpa only [BodyStmt.TypeWrite.slot,mode,Bool.false_eq_true,↓reduceIte] using fresh,?_,?_⟩
+    · rw [state,← unit,key]; exact (saved.plain mode).1
+    · intro _
+      rw [state,← unit,(saved.plain mode).2]
+      exact fresh
+
+theorem VisitSites.arithmetic {op l r} (sites : VisitSites rs c)
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : VisitPath rs c false d b (.mk (.binary op l r) sp) w n)
+    (kind : Arithmetic op) : PrefixVacancy c b sp := by
+  obtain ⟨_,_,_,_,_,_,parent,pos⟩ := path.arithmeticParent rfl kind
+    (ArithPrefix.here (by cases op <;> rfl))
+  exact (sites parent).arithmetic selected parent kind pos
+
+end
+
 end
 
 theorem TypeHistory.unhinted (history : TypeHistory rs cx)
