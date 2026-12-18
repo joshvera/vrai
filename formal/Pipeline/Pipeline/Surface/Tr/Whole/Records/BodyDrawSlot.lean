@@ -77,11 +77,9 @@ theorem Checked.draw (checked : Checked c true (.let_ p ann e sp))
   | none => exact Index.Good.none
   | some _ => exact Index.Good.some (Index.Nominal.set (Index.Good.unsome dest))
 
-theorem Checked.maps (checked : Checked c true (.let_ p ann e sp))
-    (hit : draw? e = some dom) (shape : Maps dom keys vals) :
+theorem mapInputs (ok : ValueRecording c dom) (shape : Maps dom keys vals) :
     ValueRecording c keys ∧ ValueRecording c vals := by
   obtain ⟨pos,path,fn,a,b,s,rfl⟩ := shape
-  have ok := checked.draw hit
   have plain : Check.pathText ⟨[⟨"maps",pos⟩],path⟩ ≠ "enabled" := by
     change "maps" ≠ "enabled"
     decide
@@ -91,18 +89,29 @@ theorem Checked.maps (checked : Checked c true (.let_ p ann e sp))
   exact ⟨Arguments.namedArgument ok plain single List.mem_cons_self,
     Arguments.namedArgument ok plain single (List.mem_cons_of_mem _ List.mem_cons_self)⟩
 
-theorem Checked.pick {i j n child leaf err} (checked : Checked c true (.let_ p ann e sp))
-    (hit : draw? e = some dom) (shape : Maps dom keys vals)
+theorem Checked.maps (checked : Checked c true (.let_ p ann e sp))
+    (hit : draw? e = some dom) (shape : Maps dom keys vals) :
+    ValueRecording c keys ∧ ValueRecording c vals :=
+  mapInputs (checked.draw hit) shape
+
+theorem picked {i j n child leaf err} (inputs : ValueRecording c keys ∧ ValueRecording c vals)
     (pick : PickChild c n keys vals child) (path : ChildPath i child j leaf)
     (gap : Frontier err j leaf) :
     ∃ x f, ValueRecording c x ∧ ChildPath i (.job c f (.value x)) j leaf := by
-  obtain ⟨key,val⟩ := checked.maps hit shape
+  obtain ⟨key,val⟩ := inputs
   cases pick with
   | keys => exact ⟨_,_,key,path⟩
   | vals => exact ⟨_,_,val,path⟩
   | last =>
     obtain ⟨_,more⟩ := Operand.expected path gap
     exact ⟨_,_,val,more⟩
+
+theorem Checked.pick {i j n child leaf err} (checked : Checked c true (.let_ p ann e sp))
+    (hit : draw? e = some dom) (shape : Maps dom keys vals)
+    (pick : PickChild c n keys vals child) (path : ChildPath i child j leaf)
+    (gap : Frontier err j leaf) :
+    ∃ x f, ValueRecording c x ∧ ChildPath i (.job c f (.value x)) j leaf :=
+  picked (checked.maps hit shape) pick path gap
 
 end StatementSlot
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
