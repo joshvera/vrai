@@ -1,5 +1,19 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 183, retain the recording context through a selected literal
+
+A type stamp at the selected literal prevents treating the entire
+domain as disjoint. `Walks.exprAtBy` separates the active registry
+from the interval proof. `LiteralTree.walks` uses the existing
+two-table neutrality theorem for the full visit and carries the
+mode and declaration sources through set pivots and map entries.
+`Walks.exprAtClear` only asks for separation at a parent's own stamp.
+
+`nestedDestination` protects a Boolean map value inside a set at
+the value's own address. It assumes neither a fresh slot nor
+separation inside the tree. The integration audit verified 48
+reports. Other binders and the containing block still need framing.
+
 ## Checkpoint 182, derive binder entry indices at statement depth
 
 `statementBoundary` projects the original check from the expression

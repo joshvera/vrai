@@ -2,6 +2,7 @@ import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantSound
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinderPath
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantDomainWant
 
 /-! F0019, #440. These results depend on the whole-model imports.
 Keep them in the same gate as the independent collection cases. -/
@@ -185,6 +186,29 @@ private theorem actionDomainIndices {st : St} {rs : RequestRoots st}
     BodyStmt.RhsIndices b (some .bool) :=
   statementIndices here (by unfold PendingWrite; decide)
 
+open BodyHistory BodyHistory.RecordingFrame in
+/-- Protect the value of a map inside the selected binder. Later
+binders still have the same recording mode and declaration sources. -/
+private theorem nestedDestination {mode : Slots.Mode} {d : Nat} {s t : St}
+    {outer inner key value : Span} {v : Check.V} {w : Option Check.Ty}
+    (active : Active (Slots.focus mode value) s)
+    (run : (Check.exprAt d (.mk (.set [
+      .mk (.map [(.mk (.int 7) key, .mk (.bool true) value)]) inner]) outer) w).run s =
+        .ok (v,t)) :
+    Active (Slots.focus mode value) t ∧
+      wantSlot (Slots.focus mode value).key t = wantSlot (Slots.focus mode value).key s := by
+  have tree : LiteralTree (fun _ => True) (.mk (.set [
+      .mk (.map [(.mk (.int 7) key, .mk (.bool true) value)]) inner]) outer) := by
+    refine .set trivial ?_
+    simp only [List.mem_singleton, forall_eq]
+    refine .map trivial ?_ ?_
+    · simp only [List.mem_singleton, forall_eq]
+      exact .atom .integer trivial
+    · simp only [List.mem_singleton, forall_eq]
+      exact .atom .boolean trivial
+  obtain ⟨later,interval⟩ := tree.walks run active
+  exact ⟨later,wantFrame interval⟩
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -199,6 +223,8 @@ private theorem actionDomainIndices {st : St} {rs : RequestRoots st}
     ``literalReads, ``literalSourceOfCaller, ``LiteralOperand.atSource, ``literalBooleanDomain,
     ``shadowDomain, ``changedKey,
     ``statementBoundary, ``statementIndices, ``predicateDomain, ``actionDomainIndices,
+    ``BodyHistory.RecordingFrame.Walks.exprAtBy, ``BodyHistory.RecordingFrame.Walks.exprAtClear,
+    ``LiteralTree.walks, ``nestedDestination,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

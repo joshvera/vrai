@@ -101,8 +101,15 @@ theorem Walks.exprInnerAt (rules : ValueRules policy k.key) (src : Good k e)
   exact ⟨(writes stamp).2.2.1 mid,
     .seq pre (.checked stamp (rules.stamp writes mid (clearBody src body)))⟩
 
-theorem Walks.exprAt (rules : ValueRules policy k.key) (src : Good k e)
-    (ih : Walks policy k (Check.exprBodyAt d e w)) :
+/-- The intrinsic body and the two recording steps preserve the active
+source registry even when the current occurrence owns the slot. The
+caller may account for the entire visit or just its final write. -/
+theorem Walks.exprAtBy (ih : Walks policy k (Check.exprBodyAt d e w))
+    (finish : ∀ ⦃b x a v z m⦄, BodyExpr.Trace d b e w x a v z →
+      (Check.exprInnerAt (d+1) e w).run b = .ok (x,m) →
+      (Check.expectedV e x w).run m = .ok (v,z) →
+      Active k a → Active k m → CommittedInterval policy b a →
+      CommittedInterval policy b z) :
     Walks policy k (Check.exprAt (d+2) e w) := by
   intro b v z run h
   obtain ⟨j,x,a,eq,visit⟩ := BodyExpr.traceExpr run
@@ -111,8 +118,21 @@ theorem Walks.exprAt (rules : ValueRules policy k.key) (src : Good k e)
   obtain ⟨m,inner,meet,_⟩ := visit.continuation
   obtain ⟨f,stamp,writes⟩ := stamped visit.body inner
   have recorded : Active k m := (writes stamp).2.2.1 mid
-  exact ⟨expectedActive meet recorded,.seq pre (.finish visit inner meet
-    (rules.value mid.mode recorded.mode (clearBody src visit.body)))⟩
+  exact ⟨expectedActive meet recorded,finish visit inner meet mid recorded pre⟩
+
+theorem Walks.exprAtClear (rules : ValueRules policy k.key) (away : k.clear e.sp)
+    (ih : Walks policy k (Check.exprBodyAt d e w)) :
+    Walks policy k (Check.exprAt (d+2) e w) :=
+  ih.exprAtBy fun ⦃_ _ _ _ _ _⦄ visit inner meet mid recorded pre =>
+    .seq pre (.finish visit inner meet (rules.value mid.mode recorded.mode away))
+
+theorem Walks.exprAt (rules : ValueRules policy k.key) (src : Good k e)
+    (ih : Walks policy k (Check.exprBodyAt d e w)) :
+    Walks policy k (Check.exprAt (d+2) e w) := by
+  apply ih.exprAtBy
+  intro _ _ _ _ _ _ visit inner meet mid recorded pre
+  exact .seq pre (.finish visit inner meet
+    (rules.value mid.mode recorded.mode (clearBody src visit.body)))
 
 /-- The extra expected check in literal-set membership targets Int.
 It cannot narrow a literal or record a destination, even if its span
