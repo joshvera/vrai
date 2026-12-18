@@ -199,4 +199,62 @@ theorem ReplayOperand.ready (chain : ReplayOperand b c x)
   | component base free ih => exact base.componentReady free ih selected frame scans history
   | stored base absent ih => exact base.storedReady absent ih selected frame scans history
 
+/-- Projection checks have no expected type. The committed root
+therefore identifies the exact source even when another check left
+a destination. Keep its resolution protection for a nested path. -/
+theorem Enclosed.replayRead {g model}
+    (atSite : Enclosed rs c i b x none)
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
+    (run : (Check.exprAt i x none).run b = .ok (y,a))
+    (site : BodyLimits.site c x.sp = .ok ()) :
+    c.tyAtRec c.unit x.sp = some y.ty ∧
+    (∀ dst, c.wantAtRec c.unit x.sp = some dst → BodyRecords.ConversionPair y.ty dst) ∧
+    ((a.inMono || a.synthetic) = false → ∀ loc, c.st.monoRes.get? (c.key,loc) = none) := by
+  obtain ⟨history⟩ := BodyHistory.checkedHistory checked
+  obtain ⟨_,_,_,_,root,lift⟩ := atSite.lift
+  obtain ⟨state,_,q,_,saved⟩ := root.committed history selected (lift (.here run))
+  obtain ⟨_,unit,owner,_⟩ := exprPreserves run
+  have key : c.key = q.key := Option.some.inj ((owner.trans frame.owner).symm.trans saved.owner)
+  have caller := unit.trans frame.unit
+  have keep := (saved.full run).survives state caller.symm key
+  obtain ⟨t,read,_,exactTy⟩ := BodyStmt.TypeWrite.agreement run frame.recording keep
+  have source : c.tyAtRec c.unit x.sp = some y.ty := (exactTy rfl) ▸ read
+  refine ⟨source,fun dst hit => ?_,fun plain => ?_⟩
+  · exact saved.conversion history selected state caller key site (by rw [Cx.checkTy,source]; rfl) hit
+  · rw [state,key]
+    exact saved.noShadow plain
+
+/-- Pay for a conversion only on re-entry at a different marker.
+The scanner reserves that step even when two equal spans share a
+marker, so the raw translation may have one spare step. -/
+theorem Enclosed.replayValue {g model kind} {mark : Option (Nat × Nat × Nat)}
+    (atSite : Enclosed rs c i b (.mk kind s) none)
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
+    (run : (Check.exprAt i (.mk kind s) none).run b = .ok (y,a))
+    (layout : Front.lay c.st Front.layDepth y.ty = some ρ)
+    (scan : Scanned j c n (.value (.mk kind s))) (room : n ≤ k)
+    (raw : ∀ (m : Option (Nat × Nat × Nat)) fuel, n - charge c s ≤ fuel →
+      (c.wantAtRec c.unit s = none ∨ m = some (c.unit,s.lo,s.hi)) →
+      ∃ t, tr fuel Φ Γ {c with met := m} (.mk kind s) = .ok ⟨ρ,t⟩) :
+    ∃ t, tr k Φ Γ {c with met := mark} (.mk kind s) = .ok ⟨ρ,t⟩ := by
+  cases hit : c.wantAtRec c.unit s with
+  | none => exact raw mark k (by omega) (.inl hit)
+  | some dst =>
+    by_cases same : mark = some (c.unit,s.lo,s.hi)
+    · exact raw mark k (by omega) (.inr same)
+    obtain ⟨p,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt
+      (Nat.lt_of_lt_of_le (BodyRecords.valueRoom scan).2 room))
+    obtain ⟨d,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (BodyRecords.valueRoom scan).1)
+    obtain ⟨q,eq,ok,_⟩ := BodyRecords.openScan scan
+    have site := (BodyLimits.Failure.valueSite ok).1
+    rw [eq] at site
+    obtain ⟨source,pair,_⟩ := atSite.replayRead checked selected frame run site
+    have lay := (compatibleLayout (pair dst hit).compatible).symm.trans layout
+    have parts : BodyRecords.PartsAt {c with met := mark} 64 y.ty dst ρ :=
+      BodyRecords.PartsAt.ofSite (c := {c with met := mark}) (s := s) site source hit lay
+    refine parts.convert source hit lay (bne_iff_ne.mpr same) ?_
+    exact raw _ p (by simp [charge,hit]; omega) (.inr rfl)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
