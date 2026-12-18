@@ -105,6 +105,12 @@ private theorem fieldAccounts :
   · exact Accounts.bind Accounts.ask (fun _ => invokeAccounts)
   exact Accounts.ask
 
+theorem fieldClash (clash : resolutionClash c f.span = true) :
+    (field (source c) n x f).issue f.span (.limit .siteConflict) := by
+  unfold field lookup resolve
+  simp only [clash,↓reduceIte]
+  exact .inl (.inl (.inl ⟨rfl,rfl⟩))
+
 private theorem namedAccounts :
     Accounts d c (named (source c) n s x args p) (named (actual d c) n s x args p) := by
   unfold named
