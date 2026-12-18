@@ -362,6 +362,58 @@ theorem ElsePosition.indices {test yes other t v}
     obtain ⟨le,after,val⟩ := (Index.step d).blockAt _ _ dest (Extent.refl _) state block
     exact ⟨after,inferredIndex (Bound.more le dest) val⟩
 
+theorem setIndices {i : Extent} (good : Good i w) : Good i (setWant w) := by
+  unfold setWant
+  split
+  · exact Good.some (Good.setTy (Good.unsome good))
+  exact Good.none
+
+/-- Skipping a previously checked seed must still supply an allocated
+type to the next element. Keep the seed valid across all earlier rows. -/
+theorem StepPosition.indices {xs pre is j} (pos : StepPosition d xs pre b is w j a hint)
+    (valid : RhsIndices b w) (seed : Good (extent b) pre) : RhsIndices a hint := by
+  induction pos with
+  | here => exact valid
+  | next _ run _ ih =>
+    obtain ⟨le,state,val⟩ := (Index.step d).exprAt _ _ valid.2 (Extent.refl _) valid.1 run
+    exact ih ⟨state,Good.some (Good.getD (Bound.more le valid.2) (Good.val val))⟩ (Bound.more le seed)
+  | skip hit _ ih =>
+    subst pre
+    have val := Good.second (Good.unsome seed)
+    exact ih ⟨valid.1,Good.some (Good.getD valid.2 (Good.val val))⟩ seed
+
+theorem ListPosition.indices {xs j} (pos : ListPosition d xs b w j a hint)
+    (valid : RhsIndices b w) : RhsIndices a hint := by
+  cases pos with
+  | first => exact valid
+  | direct _ path => exact path.indices valid Good.none
+  | later _ run path =>
+    obtain ⟨_,state,val⟩ := (Index.step d).exprAt _ _ Good.none (Extent.refl _) valid.1 run
+    exact path.indices ⟨state,Good.some (Good.siblingTy (Good.val val))⟩
+      (Good.some (Good.makePair trivial val))
+
+theorem mapIndices {i : Extent} (good : Good i w) : Good i (mapWants w) := by
+  unfold mapWants
+  split
+  · obtain ⟨key,val⟩ := Good.mapTy (Good.unsome good)
+    exact Good.makePair (Good.some key) (Good.some val)
+  exact Good.makePair Good.none Good.none
+
+theorem RowPosition.indices {xs kw vw j} (pos : RowPosition d b xs kw vw j a x hint)
+    (valid : Index.State (extent b) b) (key : Good (extent b) kw) (val : Good (extent b) vw) :
+    RhsIndices a hint := by
+  induction pos with
+  | key => exact ⟨valid,key⟩
+  | value run =>
+    obtain ⟨le,state,_⟩ := (Index.step d).exprAt _ _ key (Extent.refl _) valid run
+    exact ⟨state,Bound.more le val⟩
+  | later k v _ ih =>
+    obtain ⟨le,mid,kv⟩ := (Index.step d).exprAt _ _ key (Extent.refl _) valid k
+    have value := Bound.more le val
+    obtain ⟨more,state,vv⟩ := (Index.step d).exprAt _ _ value (Extent.refl _) mid v
+    exact ih state (Bound.more more (inferredIndex (Bound.more le key) kv))
+      (inferredIndex (Bound.more more value) vv)
+
 theorem statementRoom {step tail ss Γ} (path : StmtPath rs tail step d b ss n Γ c) :
     n+4 ≤ d ∧ d < checkDepth := by
   induction path with
