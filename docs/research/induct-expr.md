@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 315
+# F0019 expression induction, #440 checkpoint 316
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 316, exact receiver lookup for a self return
+
+`GetterInline.variableBinding` inverts variable typing through
+subsumption. `bindingType` reads the actual variable type on direct
+calls and uses the translated type for the temporary let. The new
+`Tail.selfValue` consumes the exact lookup. Retry gets its binding
+from the declared parameter when unpacking.
+
+The audited control `widenedGetterSelf` uses an environment binding
+of type `range 1 2` and a term widened to `int`. It proves the
+direct body returns the range and excludes an integer result.
+The gate verifies 1,074 expression axiom reports. There are 14
+named obligations.
 
 ### Checkpoint 315, Boolean getter bodies in both inline paths
 

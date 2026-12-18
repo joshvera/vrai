@@ -24,6 +24,27 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
 the local, incomplete case split. -/
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
 
+-- A widened term still reads the original range when used directly as self.
+open Surface Pipeline.Surface.Tr TypedTLA in
+theorem widenedGetterSelf {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {s p : Span} {v : Var}
+    (bound : Γ v = some (.range 1 2)) (plain : c.wantAtRec c.unit s = none) :
+    let recv : Tm Φ Γ .int := ⟨.var v,.sub (.var bound) (.rangeInt 1 2)⟩
+    let body : SBlock := .mk [] (.mk .selfValue s) p
+    GetterInline.BodyTerm 2 c recv body (.range 1 2) ∧
+      ¬ GetterInline.BodyTerm 2 c recv body .int := by
+  intro recv body
+  have exactType : GetterInline.bindingType recv = .range 1 2 := by
+    simp [GetterInline.bindingType,recv,bound]
+  have pass : GetterInline.BodyTerm 2 c recv body (.range 1 2) := by
+    apply GetterInline.Tail.ordinary
+    rw [exactType]
+    exact GetterInline.Tail.selfValue plain
+  refine ⟨pass,?_⟩
+  obtain ⟨t,ok⟩ := pass
+  rintro ⟨u,bad⟩
+  rw [ok] at bad
+  cases bad
+
 -- A keyed literal may narrow at exactly the protected ordinary address.
 -- The intrinsic body returns immediately, so the interval begins at entry.
 open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -592,6 +613,11 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``BodyUse.replayGetter,
     ``GetterInline.unpackReceiver,
     ``GetterInline.retryError,
+    ``GetterInline.variableBinding,
+    ``GetterInline.bindingType.variable,
+    ``GetterInline.bindingType.exact,
+    ``GetterInline.Tail.selfValue,
+    ``widenedGetterSelf,
     ``GetterInline.Tail.ordinary,
     ``GetterInline.Tail.retry,
     ``GetterInline.Tail.boolean,

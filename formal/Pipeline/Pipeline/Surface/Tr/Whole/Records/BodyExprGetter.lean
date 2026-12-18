@@ -431,6 +431,12 @@ theorem GetterInline.Tail.boolean {Φ : FnTyEnv} {ρ : Ty} {u : Bool}
   intro Δ name _
   exact ⟨_,boolValue u (cx := {c with self := some name}) plain⟩
 
+theorem GetterInline.Tail.selfValue {Φ : FnTyEnv} {ρ : Ty}
+    (plain : c.wantAtRec c.unit s = none) :
+    GetterInline.Tail (n+1) Φ c ρ (.mk .selfValue s) ρ := by
+  intro Δ name bound
+  exact ⟨_,receiver (cx := {c with self := some name}) plain rfl bound⟩
+
 /-- The body scan budgets both entry into the empty block and
 translation of the tail, even if the tail has no operands. -/
 theorem GetterInline.tailRoom {j p} {q : BodyLimits.ScanCx}

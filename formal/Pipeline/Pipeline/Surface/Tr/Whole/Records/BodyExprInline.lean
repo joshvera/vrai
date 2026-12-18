@@ -265,23 +265,55 @@ def RetryTerm (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (key : String)
   let own := {a with recs := [(key,σ,τ)], self := some sv}
   RetryBlock n (Φ.extend key σ τ) ((Γ.extend (a.temp "args") σ).extend sv σ) own body τ
 
-/-- A statement-free getter can use the same tail proof for a direct
-variable, a temporary let and the self parameter unpacked on retry.
-A direct variable may have been widened by HasTypeM.sub. -/
+/-- Subsumption can widen a variable, but it cannot introduce
+one that is absent from the environment. -/
+theorem variableBinding {v : Var} (typed : HasTypeM Φ Γ (.var v) ρ) :
+    ∃ σ, Γ v = some σ ∧ TypedTLA.Subtype σ ρ := by
+  generalize eq : TypedTLA.Expr.var v = e at typed
+  induction typed <;> cases eq
+  case var h => exact ⟨_,h,.refl _⟩
+  case sub _ ih =>
+    obtain ⟨σ,hit,le⟩ := ih rfl
+    exact ⟨σ,hit,.trans le (by assumption)⟩
+
+/-- A direct variable retains its actual lookup type. A computed
+receiver gets a fresh let at the type of its translated term. -/
+def bindingType (recv : Tm Φ Γ ρ) : Ty :=
+  match recv.e with
+  | .var v => (Γ v).getD ρ
+  | _ => ρ
+
+theorem bindingType.variable {recv : Tm Φ Γ ρ} {v : Var} (eq : recv.e = .var v) :
+    Γ v = some (bindingType recv) := by
+  have typed := recv.ok
+  rw [eq] at typed
+  obtain ⟨σ,hit,_⟩ := variableBinding typed
+  simp [bindingType,eq,hit]
+
+theorem bindingType.exact {recv : Tm Φ Γ ρ}
+    (read : ∀ v, recv.e = .var v → Γ v = some ρ) : bindingType recv = ρ := by
+  unfold bindingType
+  split
+  · rename_i v eq
+    simp [read v eq]
+  · rfl
+
+/-- The tail reads the type of the receiver binding. On recursive
+retry this is the declared parameter type after unpacking. -/
 def Tail (n : Nat) (Φ : FnTyEnv) (a : Cx) (ρ : Ty) (x : SExpr) (τ : Ty) : Prop :=
-  ∀ (Δ : TyEnv) (v : Var), HasTypeM Φ Δ (.var v) ρ →
+  ∀ (Δ : TyEnv) (v : Var), Δ v = some ρ →
     ∃ b, tr n Φ Δ {a with self := some v} x = .ok ⟨τ,b⟩
 
 theorem Tail.ordinary {a : Cx} {recv : Tm Φ Γ ρ} {p : Span}
-    (term : Tail n Φ a ρ x τ) : BodyTerm (n+1) a recv (.mk [] x p) τ := by
+    (term : Tail n Φ a (bindingType recv) x τ) : BodyTerm (n+1) a recv (.mk [] x p) τ := by
   unfold BodyTerm
   dsimp only
   split <;> simp only [block,Check.hasTryLet,List.any_nil,Bool.false_eq_true,↓reduceIte,trBlock.eq_def]
   · rename_i v eq
-    have typed := recv.ok
-    rw [eq] at typed
-    exact term Γ v typed
-  · exact term (Γ.extend (a.temp "receiver") ρ) (a.temp "receiver") (.var (by simp [TyEnv.extend]))
+    exact term Γ v (bindingType.variable eq)
+  · rename_i other
+    rw [bindingType.exact (recv := recv) (fun v eq => (other v eq).elim)] at term
+    exact term (Γ.extend (a.temp "receiver") ρ) (a.temp "receiver") (by simp [TyEnv.extend])
 
 theorem Tail.retry {p : Span}
     (term : Tail n (Φ.extend key σ τ) {scope c key home with recs := [(key,σ,τ)]} σ x τ) :
@@ -289,7 +321,7 @@ theorem Tail.retry {p : Span}
   let a := scope c key home
   let sv := a.temp "receiver"
   simp only [RetryTerm,RetryBlock,Check.hasTryLet,List.any_nil,Bool.false_eq_true,↓reduceIte,trBlock.eq_def]
-  exact term ((Γ.extend (a.temp "args") σ).extend sv σ) sv (.var (by simp [TyEnv.extend]))
+  exact term ((Γ.extend (a.temp "args") σ).extend sv σ) sv (by simp [TyEnv.extend])
 
 theorem installedCall (arg : Tm (Φ.extend key σ τ) Γ σ) :
     ∃ v, Tm.call key arg τ = .ok v := by
