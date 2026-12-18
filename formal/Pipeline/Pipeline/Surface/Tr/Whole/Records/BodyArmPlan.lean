@@ -14,6 +14,7 @@ variable {c : ScanCx} {d n : Nat} {s : Span} {step : Bool} {t : Check.Ty}
 
 inductive ArmPlan where
   | done
+  | replay (site : Span)
   | spent (site : Span) (flat : Bool)
   | test (fuel : Nat) (pat : Pattern) (rest : ArmPlan)
   | arm (fuel : Nat) (expr : Expr) (rest : ArmPlan)
@@ -25,6 +26,7 @@ def armVisit (d : Nat) (c : ScanCx) (step : Bool) (n : Nat) (e : Expr) :=
 
 def run (d : Nat) (c : ScanCx) (step : Bool) (t : Check.Ty) : ArmPlan → Result
   | .done => pure ()
+  | .replay z => stop c z .patternReplay "pattern decision changed"
   | .spent z flat => stop c z .bodyFuel (if flat then "flat pattern" else "sequential arms")
   | .test m q rest => do
     pattern c false m t q
@@ -102,6 +104,7 @@ private theorem flatRun {retry : ArmPlan} {ks : List Check.Ctor} :
         all_goals congr 1; funext x; exact ih
 
 def plan (c : ScanCx) (s : Span) (step : Bool) (t : Check.Ty) (n : Nat) (xs : List Arm) :=
+  if let some z := BodyLimits.replaySite c.toCx t xs then ArmPlan.replay z else
   let cs := ctors c t
   let retry := ordered c s t n xs
   if cs.isEmpty || !flatNames c.toCx t xs then retry
@@ -119,6 +122,9 @@ theorem matchRun : matching (visit d) c n step x xs = (do
   | some ty =>
     unfold plan
     dsimp only
+    cases BodyLimits.replaySite c.toCx ty xs
+    case some => rfl
+    dsimp only
     split
     · exact orderedRun
     rw [← flatRun]
@@ -128,6 +134,7 @@ theorem matchRun : matching (visit d) c n step x xs = (do
 /-- A pattern test can itself fail. Only the selected expressions are
 children. An exhausted probe stops without picking an expression. -/
 inductive Issue (c : ScanCx) (t : Check.Ty) : ArmPlan → Span → BodyLimits.Kind → Prop where
+  | replay : Issue c t (.replay z) z (.limit .patternReplay)
   | spent : Issue c t (.spent z isFlat) z (.limit .bodyFuel)
   | pattern (why : PatternIssue c false m t q z k) : Issue c t (.test m q rest) z k
   | test (more : Issue c t rest z k) : Issue c t (.test m q rest) z k
@@ -140,17 +147,27 @@ inductive Reaches : ArmPlan → Nat → Expr → Prop where
 
 variable {a : ArmPlan} {z : Span} {k : BodyLimits.Kind}
 
+theorem replayIssue (hit : BodyLimits.replaySite c.toCx t xs = some z) :
+    Issue c t (plan c s step t n xs) z (.limit .patternReplay) := by
+  rw [plan,hit]
+  exact .replay
+
+theorem replaySource (hit : BodyLimits.replaySite c.toCx t xs = some z) :
+    ∃ q e site, Arm.mk q e site ∈ xs ∧ BodyLimits.replayPattern c.toCx checkDepth t q = some z := by
+  obtain ⟨l,⟨q,e,site⟩,r,rfl,found,_⟩ := List.findSome?_eq_some_iff.mp hit
+  exact ⟨q,e,site,by simp,found⟩
+
 theorem Issue.kinds (why : Issue c t a z k) :
     k = .missingRecord ∨ ∃ tag, k = .limit tag := by
   induction why with
-  | spent => exact .inr ⟨_,rfl⟩
+  | replay | spent => exact .inr ⟨_,rfl⟩
   | pattern why => exact why.kinds
   | test _ ih | arm _ ih => exact ih
 
 theorem Issue.rejects (why : Issue c t a z k) : a.run d c step t ≠ .ok () := by
   intro ok
   induction why with
-  | spent => contradiction
+  | replay | spent => contradiction
   | pattern why =>
     rw [run] at ok
     exact why.rejects (splitRun ok).choose_spec.1
@@ -173,6 +190,10 @@ theorem failure (bad : a.run d c step t = .error p) :
     ∃ m e, Reaches a m e ∧ armVisit d c step m e = .error p := by
   induction a with
   | done => contradiction
+  | replay =>
+    rw [run] at bad
+    cases bad
+    exact .inl ⟨_,⟨rfl,rfl,rfl⟩,.replay⟩
   | spent =>
     rw [run] at bad
     cases bad

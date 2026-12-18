@@ -91,6 +91,10 @@ private theorem Binds.get : Binds (MonadState.get : M St) :=
 private theorem Binds.defOf {i} : Binds (Check.defOf i) :=
   Binds.keeps (by intro a x z h; cases h; exact ⟨rfl,rfl⟩)
 
+private theorem Binds.observe {s t role} :
+    Binds (modify fun a : St => { a with patternRoles := a.observePattern s t role }) :=
+  Binds.keeps (by intro a x z h; cases h; exact ⟨rfl,rfl⟩)
+
 private theorem Binds.err {sp msg} : Binds (Check.err (α := α) sp msg) := by
   intro a v z sc rest h; contradiction
 
@@ -108,6 +112,7 @@ local macro "pattern_scope" : tactic => `(tactic|
     | exact Binds.bad
     | apply Binds.cond
     | exact Binds.get
+    | exact Binds.observe
     | exact Binds.defOf
     | exact Binds.name
     | exact Binds.probe
@@ -176,6 +181,32 @@ theorem AlternativeRuns.scope {t names ps results}
   | cons enter check _ leave _ ih =>
     have back := leaveAfterPattern enter check ⟨rfl,rfl⟩ leave
     exact ⟨ih.1.trans back.1,ih.2.trans back.2⟩
+
+/-- Temporary bindings disappear, even when later alternatives record new roles. -/
+theorem AlternativeRuns.restore {t names ps results}
+    (runs : AlternativeRuns d t names a ps results z) :
+    z.body.scopes = a.body.scopes := by rw [runs.scope.1]
+
+/-- Compare reads at the checked alternative with reads after the entire suffix.
+Only the head requires the product lookup proof. -/
+theorem AlternativeRuns.bodyReads {initial b : St} {c : Cx} {p t rest pat results}
+    (empty : top initial = [])
+    (runs : AlternativeRuns d t (exported initial b) b (p::rest) (pat::results) z)
+    (sites : ∀ a, Check.enter.run b = .ok ((),a) → ProductSites c d a p t) :
+    ∃ a u, Check.enter.run b = .ok ((),a) ∧
+      (Check.patternAt d p t (some (exported initial b))).run a = .ok (pat,u) ∧
+      u.body.scopes.tail = z.body.scopes ∧
+      ∀ key, (BodyBindings.visible u key).map Prod.fst =
+        (BodyBindings.visible z key).map Prod.fst := by
+  obtain ⟨a,u,enter,check,_,_,back,agree⟩ := runs.product sites
+  refine ⟨a,u,enter,check,back.trans runs.restore.symm,?_⟩
+  unfold exported at agree
+  simp only [empty,List.length_nil,Nat.sub_zero,List.take_length] at agree
+  unfold BodyBindings.visible
+  rw [runs.restore,← back]
+  apply leaveLookup
+  rw [back]
+  exact agree
 
 /-- Restore the caller through the actual sequence of pattern and
 body checks, even when the first inferred arm is out of source order. -/

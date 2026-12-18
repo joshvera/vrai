@@ -741,6 +741,7 @@ succeeds would reintroduce the premise we need to prove.
 | `UnclassifiedIntrinsic` | A call lacks both a declaration and a recognized intrinsic rule. For methods check receiver type, name and arity. This guards against drift in the checker. |
 | `ReceiverForm`, `ForeignMethod` | Call syntax supplies a receiver to a static declaration or omits a declared receiver, or a cross-unit pure receiver function takes arguments or has a result layout other than Bool or Int. |
 | `ChoiceName`, `AnnotationScope` | A choice binds a path other than a single identifier, or a let annotation needs a substitution or `Self` binding unavailable in the final unit-only context. Compare source resolution under both contexts. A plain value let at bare `Self` with a recorded struct owner recovers the owner and stays covered. |
+| `PatternReplay` | A match pattern lacks its original decision or replays differently at the scrutinee or payload type. Report the first offending pattern span, including a shorthand field, before flat dispatch or ordered matching. |
 | `CallArity` | An ordinary pure call supplies a different number of arguments than the signature lists after dropping the receiver. A derived field supplies zero arguments. Report the mismatch at the caller’s name span before visiting arguments or entering the body. |
 | `ConstantCycle`, `ActionCycle`, `RecursiveSignature` | A constant or action re-enters its active stack, or a recursive call changes its packed signature. Ordinary typed pure recursion stays in scope. |
 | `NatChoice`, `NatActionResult`, `NatRecursion` | A Nat-containing annotation on a choice or bound step (through tuple, option, set, sequence or map), an action returning Nat, or a recursive pure function with a top-level Nat parameter or result. |
@@ -874,7 +875,7 @@ different specialization refers to the same constant. A separate control
 checks that repeated computed ranges share one nominal instance while a
 changed operand makes the two instances incompatible.
 
-### Change request for constructor replay in computed bounds
+### Constructor replay in computed bounds
 
 At `43946c6c6`, [defineTypes](../../formal/Surface/Surface/Check/Model.lean)
 checks field ranges while it is still filling nominal rows and appending
@@ -885,7 +886,7 @@ declarations. Its table hypothesis in
 does not follow for this interval.
 
 [WholeBodyLimitsTest](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
-checks nine graphs. The following failures pass recording and root selection,
+checks ten graphs. The following failures pass recording and root selection,
 have empty effects and coercion tables, and use ordinary `State::init` and
 `State::next` with no predicates.
 
@@ -893,28 +894,34 @@ have empty effects and coercion tables, and use ordinary `State::init` and
   spelled `leaf::A`. A range upper endpoint matches that value with the two
   segments `leaf`, `A`. The expected type has no fieldless constructor named
   `A`, so the checker uses the global singleton `[(0,0)]`. Defining the
-  imported variant adds `(2,0)` to that key. The positional pattern now
-  returns `missingRecord` at unit 0, span 520..529, outside the named limits.
-  The bare pattern passes scanning. Both fail in `typeOkOf` and `trModel`
+  imported variant adds `(2,0)` to that key. The positional pattern
+  reports `PatternReplay` at unit 0, span 520..529. The bare pattern
+  reports it at 520..527. Both still fail in `typeOkOf` and `trModel`
   with `pattern: unknown constructor`. Restoring only the singleton fixes
   translation. Renaming the imported constructor to `B` or using one segment
   in the pattern passes throughout. This tests graph identifiers directly.
 * **Binder becomes a constructor.** In one file, `K: Tag = B` precedes a state
   field with upper endpoint `match K { A => if A == A { 2 } else { 1 } }`.
   The declaration `Tag = A | B` comes last. The empty forward row makes
-  `A` a binder and both reads record a local. The scan passes, but the final
+  `A` a binder and both reads record a local. The final
   row makes `A` a constructor, so the generated invariant and model fail
   with `no local A`. Renaming the binder to `y` passes. Moving the variant
   before the field gives a checker error for the uncovered `B`.
+  With the forward declaration, the scanner reports `PatternReplay`
+  at unit 0, span 520..521 whether the binder is read or unused.
+  The unused variant `match K { A => 2 }` translates successfully,
+  despite the change in meaning.
 
-**Proposed ruling.** Retain the checked pattern role at the occurrence
-under its recording owner, including binding, constructor owner and index,
-and compare it with replay at the checked type and source unit. Report a
-named limit at the pattern on disagreement, before flat dispatch or payload
-descent. Include nested and shorthand decisions. Checking only for a missing
-qualified constructor misses the second graph. Keep both passing neighbors
-and change the failing expectations to the reviewed limit when implemented.
-This request leaves the frozen interface and production behavior unchanged.
+`Check.patternAt` records the checked type and binding or constructor
+decision, including the constructor owner and index. The key contains
+the recording owner, source unit and both ends of the pattern span.
+A shared bound keeps its first payload, so `St.observePattern` also keeps
+the first decision. The scanner compares every arm in source order,
+including tuple children, alternatives and shorthand fields. A mismatch
+stops the match before either dispatch strategy. `ArmPlan.replayIssue`
+classifies the limit and `ArmPlan.replaySource` locates the source arm.
+The checker still accepts the same graphs. Translation and the frozen
+judgments are unchanged.
 
 ### Checker write coverage
 
@@ -922,13 +929,13 @@ Use the differential control for this milestone. A new write can bypass a
 recording helper. [CheckerWritesTest](../../formal/Pipeline/scripts/CheckerWritesTest.lean)
 parses every `Surface/Check/*.lean` file in `experimental-whole-batch`. It
 checks the key type of every map and set in `Check.St`. New fields require
-classification. Eleven tables contain only occurrence records. The other
+classification. Twelve tables contain only occurrence records. The other
 19 must appear in the inventory used by `Cache.coherence`. The four groups
 also have the following checks.
 
 | Tables | Check |
 | --- | --- |
-| 11 span maps and conflict sets | `SpanInjective` and the effective ordinary or specialized lookup. |
+| 12 span maps and conflict sets | `SpanInjective` and the effective ordinary or specialized lookup. |
 | 2 bound maps | Typed identity and the bound laws above. |
 | 12 declaration indexes and caches | `Declaration.check_iff` establishes uniqueness from unit declarations, constant order, specialized method history and instance allocations. Keys include the owner for fields. Resolve each cached alias and constant signature again in its own declaration scope. |
 | 5 ordered multimaps | `append_preserves` retains all entries in order. The gate checks the read and insert use the same map and key for atoms, constructors, generic implementations, references and steps. |
@@ -936,7 +943,7 @@ also have the following checks.
 The gate inventories 18 declaration updates including the list indexes
 and five ordered appends. It checks the key used at each declaration map
 insert and distinguishes two test initializers. For spans and bounds,
-15 record updates and 25 calls to `noteRes`, `notePat`, `expectedV` and
+19 record updates and 25 calls to `noteRes`, `notePat`, `expectedV` and
 `recordBound` have paired controls. They include the type log and the
 constructor owner and index at each variant literal's path span.
 The test identifies a call by module, definition,

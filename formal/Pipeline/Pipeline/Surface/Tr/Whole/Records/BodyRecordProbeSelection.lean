@@ -250,11 +250,20 @@ private theorem prefixPlan {pre rest : List (Constructor × Nat)} {a : Construct
 
 variable {cs : List Constructor} {t : Check.Ty} {s : Span} {a : Constructor} {i : Nat}
 
+/-- The shared scanner rejects a changed role before flat selection or ordered retry. -/
+theorem scannedReplay {step : Bool} {n depth : Nat}
+    (ok : (ArmPlan.plan sc s step t n xs).run depth sc step t = .ok ()) :
+    BodyLimits.replaySite sc.toCx t xs = none := by
+  cases hit : BodyLimits.replaySite sc.toCx t xs with
+  | none => rfl
+  | some z => exact False.elim ((ArmPlan.replayIssue hit).rejects ok)
+
 /-- Flat value probes run one unit below the retry budget. Step probes
 use the full budget. Both retain each earlier selected expression. -/
 theorem ProbeAt.planPrefix {step : Bool} {n : Nat}
     (visit : ProbeAt (ctorProbe sc k xs) cs.zipIdx (a,i))
     (known : sc.toCx.ctorInfo t = .ok cs) (flat : flatNames sc.toCx t xs = true)
+    (clearRoles : BodyLimits.replaySite sc.toCx t xs = none)
     (budget : (if step then n else n-1) = k) :
     ∃ bodies : List SExpr, ∃ tail, ArmPlan.plan sc s step t n xs = bodies.foldr (ArmPlan.arm k)
       (ArmPlan.flat sc k xs (ArmPlan.ordered sc s t n xs) (⟨a.1,a.2⟩ :: tail)) := by
@@ -264,14 +273,15 @@ theorem ProbeAt.planPrefix {step : Bool} {n : Nat}
     cases h : BodyLimits.ctors sc.toCx t with
     | nil => rw [h] at split; simp at split
     | cons => rfl
-  simp only [ArmPlan.plan,flat,nonempty,Bool.not_true,Bool.or_self,Bool.false_eq_true,↓reduceIte,budget]
+  simp only [ArmPlan.plan,clearRoles,flat,nonempty,Bool.not_true,Bool.or_self,Bool.false_eq_true,↓reduceIte,budget]
   exact prefixPlan split prior
 
 theorem ProbeAt.stepReaches {binds} (visit : ProbeAt (ctorProbe sc k xs) cs.zipIdx (a,i))
     (known : sc.toCx.ctorInfo t = .ok cs) (flat : flatNames sc.toCx t xs = true)
+    (clearRoles : BodyLimits.replaySite sc.toCx t xs = none)
     (hit : ctorProbe sc k xs (a,i) = .ok (binds,body)) :
     ArmPlan.Reaches (ArmPlan.plan sc s true t k xs) k body := by
-  obtain ⟨bodies,tail,eq⟩ := visit.planPrefix (step := true) (s := s) (n := k) known flat rfl
+  obtain ⟨bodies,tail,eq⟩ := visit.planPrefix (step := true) (s := s) (n := k) known flat clearRoles rfl
   have chosen : ArmPlan.probe sc k xs ⟨a.1,a.2⟩ = some (.selected,body) :=
     probeSelected.mpr ⟨binds,hit⟩
   rw [eq,ArmPlan.flat,chosen]
@@ -284,13 +294,14 @@ theorem ProbeAt.stepReaches {binds} (visit : ProbeAt (ctorProbe sc k xs) cs.zipI
 enclosing plan, even after earlier payload branches were selected. -/
 theorem StepSpent.issue {d : Nat} {state : Check.Ty} {b : Check.St} {loc : Span}
     (spent : StepSpent sc.toCx k xs cs d t state b loc)
-    (known : sc.toCx.ctorInfo t = .ok cs) (flat : flatNames sc.toCx t xs = true) :
+    (known : sc.toCx.ctorInfo t = .ok cs) (flat : flatNames sc.toCx t xs = true)
+    (clearRoles : BodyLimits.replaySite sc.toCx t xs = none) :
     ArmPlan.Issue sc t (ArmPlan.plan sc s true t k xs) loc (.limit .bodyFuel) := by
   obtain ⟨a,i,p,e,pos,visit,hit,_,rfl⟩ := spent
   have stop : ArmPlan.probe sc k xs ⟨a.1,a.2⟩ = some (.exhausted p.sp,e) :=
     scannedExhaustion.mpr ⟨p,pos,hit,rfl⟩
   obtain ⟨bodies,tail,eq⟩ :=
-    ProbeAt.planPrefix (sc := sc) (step := true) (s := s) (n := k) visit known flat rfl
+    ProbeAt.planPrefix (sc := sc) (step := true) (s := s) (n := k) visit known flat clearRoles rfl
   rw [eq,ArmPlan.flat,stop]
   clear eq
   induction bodies with
@@ -307,7 +318,8 @@ constructor tests are needed to recover the scanner's prefix. -/
 private theorem FirstRefusal.orderedWith
     (failed : FirstRefusal Γ c alg out k xs pts cs msg) (fields : c.patternField = sc.toCx.patternField)
     (paid : msg ≠ exhausted)
-    (known : sc.toCx.ctorInfo t = .ok cs) (flat : flatNames sc.toCx t xs = true) :
+    (known : sc.toCx.ctorInfo t = .ok cs) (flat : flatNames sc.toCx t xs = true)
+    (clearRoles : BodyLimits.replaySite sc.toCx t xs = none) :
     ∃ bodies : List SExpr, ArmPlan.plan sc s true t k xs =
       bodies.foldr (ArmPlan.arm k) (ArmPlan.ordered sc s t k xs) := by
   obtain ⟨pre,name,fs,i,rest,split,prior,refused⟩ := failed
@@ -318,7 +330,7 @@ private theorem FirstRefusal.orderedWith
     rw [fields] at hit
     exact ⟨(binds,e),hit⟩
   obtain ⟨bodies,tail,eq⟩ :=
-    path.planPrefix (sc := sc) (step := true) (s := s) (n := k) known flat rfl
+    path.planPrefix (sc := sc) (step := true) (s := s) (n := k) known flat clearRoles rfl
   refine ⟨bodies,?_⟩
   rw [eq,ArmPlan.flat]
   rw [fields] at refused
@@ -330,10 +342,11 @@ original budget after the earlier flat bodies. -/
 theorem FirstRefusal.ordered {Φ : FnTyEnv} {Γ : TyEnv} {F : TyEnv → Type} {alg : Alg Φ F}
     {out : Out Φ F} {pts : List Ty} {msg : String}
     (failed : FirstRefusal Γ sc.toCx alg out k xs pts cs msg) (paid : msg ≠ exhausted)
-    (known : sc.toCx.ctorInfo t = .ok cs) (flat : flatNames sc.toCx t xs = true) :
+    (known : sc.toCx.ctorInfo t = .ok cs) (flat : flatNames sc.toCx t xs = true)
+    (clearRoles : BodyLimits.replaySite sc.toCx t xs = none) :
     ∃ bodies : List SExpr, ArmPlan.plan sc s true t k xs =
       bodies.foldr (ArmPlan.arm k) (ArmPlan.ordered sc s t k xs) :=
-  failed.orderedWith rfl paid known flat
+  failed.orderedWith rfl paid known flat clearRoles
 
 theorem orderedSuffix {depth n : Nat} {step : Bool} {bodies : List SExpr}
     (ok : (bodies.foldr (ArmPlan.arm k) (ArmPlan.ordered sc s t n xs)).run
@@ -351,7 +364,7 @@ theorem FirstRefusal.scan {depth : Nat}
     (flat : flatNames sc.toCx t xs = true)
     (ok : (ArmPlan.plan sc s true t k xs).run depth sc true t = .ok ()) :
     (ArmPlan.ordered sc s t k xs).run depth sc true t = .ok () := by
-  obtain ⟨_,eq⟩ := failed.orderedWith (sc := sc) (s := s) (by rw [same]; rfl) paid known flat
+  obtain ⟨_,eq⟩ := failed.orderedWith (sc := sc) (s := s) (by rw [same]; rfl) paid known flat (scannedReplay ok)
   rw [eq] at ok
   exact orderedSuffix ok
 

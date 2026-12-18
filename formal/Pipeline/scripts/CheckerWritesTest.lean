@@ -28,7 +28,7 @@ private def keyPolicies : List (Name × Lean.Expr) :=
   let keyed (fs : List Name) (k : Lean.Expr) := fs.map (·, k)
   keyed [`tyAt,`resAt,`patTy,`wantAt] site ++
   keyed [`monoTy,`monoRes,`monoPat,`monoWant,`monoClash] (pair str site) ++
-  [(`resClash,conflict), (`typeClash,pair (mkConst ``Surface.Check.TypeSite) conflict)] ++
+  [(`patternRoles,conflict), (`resClash,conflict), (`typeClash,pair (mkConst ``Surface.Check.TypeSite) conflict)] ++
   keyed [`boundNames,`boundExprs] str ++
   keyed byName str ++
   [(`plainFields,pair nat str), (`monoOrigin,nat)] ++
@@ -135,7 +135,7 @@ private def inventory (env : Environment) (dir : System.FilePath) : IO (Array St
   for s in sites do
     let i := seen.getD s 0 + 1
     seen := seen.insert s i
-    indexed := indexed.push (if ["notePat","noteRes","expectedV","recordBound",".callables"].any (s.endsWith ·)
+    indexed := indexed.push (if ["notePat","noteRes","expectedV","recordBound",".callables",".patternRoles"].any (s.endsWith ·)
       then s!"{s}.{i}" else s)
   return indexed
 
@@ -344,11 +344,34 @@ private def testBound (label : String) (direct poison : Bool) : IO Unit := do
     | throw <| IO.userError s!"{label} changed an equivalent endpoint"
   unless original == key do throw <| IO.userError s!"{label} replaced the first occurrence"
 
+-- A conflicting revisit cannot replace a retained bound's first decision.
+-- A different specialization, unit or end offset must not supply its role.
+private def testRole (s : Check.St) (label : String) (k : PatternKind)
+    (role : Check.PatternRole) (poison : Bool) : IO Unit := do
+  let owner := if s.inMono || s.synthetic then s.within else none
+  let slot := (owner,0,key.lo,key.hi)
+  let t := Check.Ty.def_ 1
+  let prior := (t,Check.PatternRole.ctor t 1)
+  let roles := s.patternRoles.insert (some "other",0,key.lo,key.hi) prior
+    |>.insert (owner,1,key.lo,key.hi) prior |>.insert (owner,0,key.lo,key.hi+1) prior
+  let start := { s with patternRoles := if poison then roles.insert slot prior else roles }
+  let p := Pattern.mk k key
+  let st ← run label (do let _ ← Check.pattern p t none; pure ()) start
+  unless st.patternRoles.get? slot == some (if poison then prior else (t,role)) &&
+      replayPattern (context st) checkDepth t p == (if poison then some key else none) do
+    throw <| IO.userError s!"{label} lost the first checked pattern role"
+
 -- Run each helper caller with each recording mode. Inventory physical
 -- updates separately so an additional insert in a covered function fails.
 private def sweep (poison : Bool) : IO (Array String) := do
   let mut covered := #[]
   let modes := [initial, {initial with inMono := true}, {initial with synthetic := true}]
+  let ctor := Check.PatternRole.ctor (.def_ 1) 0
+  for ((k,r),i) in [(PatternKind.path (path "Nil"),ctor),(.path (path "x"),.binding),
+      (.positional (path "Nil") [],ctor),(.named (path "Nil") [] false,ctor)].zipIdx 1 do
+    let label := s!"Expr.patternAt.patternRoles.{i}"
+    for s in modes do testRole s label k r poison
+    covered := covered.push label
   for (label,r,act) in names do
     for s in modes do testName s label r act poison
     covered := covered.push label
@@ -456,7 +479,7 @@ private def testDeclarations : IO Unit := do
   -- Membership here means the field is covered by the same lookup theorem.
   -- Check the actual inventory consumed by selection, including monoTypes.
   let recordings := [`tyAt,`resAt,`patTy,`wantAt,`monoTy,`monoRes,`monoPat,`monoWant,
-    `monoClash,`resClash,`typeClash]
+    `monoClash,`resClash,`typeClash,`patternRoles]
   let semantic := Cache.maps.map fun i => Lean.Name.mkSimple i.name
   let covered := recordings ++ semantic
   unless covered.length == actual.length && actual.all (fun (f,_) => covered.count f == 1) do

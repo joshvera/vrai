@@ -22,7 +22,7 @@ def SourceArm (xs : List Arm) (q : Pattern) (e : Expr) : Prop :=
   ∃ pat site, Arm.mk pat e site ∈ xs ∧ Alternative pat q
 
 def Traced (xs : List Arm) : ArmPlan → Prop
-  | .done | .spent .. => True
+  | .done | .replay .. | .spent .. => True
   | .test _ q rest => (∃ e, SourceArm xs q e) ∧ Traced xs rest
   | .arm _ e rest => (∃ q site, Arm.mk q e site ∈ xs) ∧ Traced xs rest
 
@@ -81,6 +81,8 @@ theorem traced : Traced xs (plan c s step t n xs) := by
   unfold plan
   dsimp only
   split
+  · trivial
+  split
   · exact retry
   exact flatTraced retry
 
@@ -98,7 +100,7 @@ theorem Issue.source {loc} (why : Issue c t (plan c s step t n xs) loc .missingR
   generalize plan c s step t n xs = a at why trace
   generalize h : BodyLimits.Kind.missingRecord = reason at why
   induction why with
-  | spent => contradiction
+  | replay | spent => contradiction
   | pattern issue =>
     cases h
     obtain ⟨e,source⟩ := trace.1

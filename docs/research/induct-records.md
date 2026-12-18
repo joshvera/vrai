@@ -199,7 +199,8 @@ requires a checker and translator constructor miss for each such path,
 at the prefix produced by the preceding children. With the layout and
 scan, `AlternativeRuns.productArm` applies the ordinary arm proof.
 For a suffix of these alternatives, `AlternativeRuns.restore` shows
-that every scope exit restores the state after the first alternative.
+that every scope exit restores the scopes after the first alternative.
+The checker retains the pattern roles recorded in later alternatives.
 `AlternativeRuns.bodyReads` relates the head of that suffix to the
 body state by visible type lookup, including names inherited from
 outer scopes. The gate tests permuted bindings over arbitrary outer
@@ -3336,6 +3337,20 @@ marked entry. scannedLocal and scannedNullary both use the remaining
 budget. The fallback retains the checker evidence for a constant or
 atom, and the ordinary constructor control no longer assumes a plain
 destination.
+
+## Pattern replay at c3ddfc892
+
+`scannedReplay` derives a clean replay from the successful shared arm
+plan. Both flat dispatches, ordered entry, and retries use this fact
+before selecting children. A changed role stops at `PatternReplay`,
+including a changed constructor in a nested payload. The control records
+the two occurrences of `None` and the enclosing `Some` at distinct spans,
+then changes only the inner role to a binding.
+
+The later-alternative proof keeps the checker's actual final state.
+`AlternativeRuns.restore` follows the checked scope transitions even
+when later alternatives write roles. Only the first product of the
+suffix needs lookup evidence for `AlternativeRuns.bodyReads`.
 
 ## Enumeration from the checker
 

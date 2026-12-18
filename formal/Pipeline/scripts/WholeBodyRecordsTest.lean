@@ -3266,11 +3266,12 @@ example (s : Span) (sc : BodyLimits.ScanCx) (left right : SExpr) :
 -- the first constructor selected a different body.
 example (s : Span) (sc : BodyLimits.ScanCx) (left right : SExpr) :
     let xs : Arms := [.mk (.mk (.path ⟨[⟨"None",s⟩],s⟩) s) left s,.mk (.mk .wild s) right s]
+    BodyLimits.replaySite sc.toCx (.option .bool) xs = none →
     BodyLayout.ArmPlan.Reaches (BodyLayout.ArmPlan.plan sc s true (.option .bool) 4 xs) 4 right := by
-  intro xs
+  intro xs roles
   let cs : List Families.Matching.Constructor := [("None",[]),("Some",[⟨"0",.bool⟩])]
   refine ProbeAt.stepReaches (cs := cs) (a := ("Some",[⟨"0",.bool⟩])) (i := 1) (binds := [])
-    ?_ rfl rfl rfl
+    ?_ rfl rfl roles rfl
   refine ⟨[(("None",[]),0)],[],rfl,?_⟩
   intro pair mem
   cases List.mem_singleton.mp mem
@@ -3280,29 +3281,31 @@ example (s : Span) (sc : BodyLimits.ScanCx) (left right : SExpr) :
 -- chain. Only the right-hand sum variable passes to the second body.
 example (s : Span) (sc : BodyLimits.ScanCx) (Γ : TypedTLA.TyEnv) (left right : SExpr) :
     let xs : Arms := [.mk (.mk (.path ⟨[⟨"None",s⟩],s⟩) s) left s,.mk (.mk .wild s) right s]
+    BodyLimits.replaySite sc.toCx (.option .bool) xs = none →
     BodyLayout.ArmPlan.Reaches (BodyLayout.ArmPlan.plan sc s false (.option .bool) 4 xs) 3 right := by
-  intro xs
+  intro xs roles
   let cs : List Families.Matching.Constructor := [("None",[]),("Some",[⟨"0",.bool⟩])]
   have path : ValueChain sc 3 xs Γ (cs.zip [.bool,.bool]) (Γ.extend (generated "m") .bool)
       [(("Some",[⟨"0",.bool⟩]),.bool)] :=
     .next (ctor := ("None",[])) (p := .bool) (binds := []) (body := left) .start rfl
   exact ValueChain.reaches (sc := sc) (cs := cs) (pts := [.bool,.bool]) (binds := [])
-    path rfl rfl rfl rfl
+    path rfl rfl rfl roles rfl
 
 -- The first constructor succeeds. The next one hits zero fuel on
 -- the inner wildcard, before the trailing arm can be selected.
 example (s inner : Span) (sc : BodyLimits.ScanCx) (Γ : TypedTLA.TyEnv) (left right : SExpr) :
     let xs : Arms := [.mk (.mk (.path ⟨[⟨"None",s⟩],s⟩) s) left s,
       .mk (.mk (.or [.mk .wild inner]) s) right s,.mk (.mk .wild s) left s]
+    BodyLimits.replaySite sc.toCx (.option .bool) xs = none →
     BodyLayout.ArmPlan.Issue sc (.option .bool)
       (BodyLayout.ArmPlan.plan sc s false (.option .bool) 2 xs) inner (.limit .bodyFuel) := by
-  intro xs
+  intro xs roles
   let cs : List Families.Matching.Constructor := [("None",[]),("Some",[⟨"0",.bool⟩])]
   have path : ValueChain sc 1 xs Γ (cs.zip [.bool,.bool]) (Γ.extend (generated "m") .bool)
       [(("Some",[⟨"0",.bool⟩]),.bool)] :=
     .next (ctor := ("None",[])) (p := .bool) (binds := []) (body := left) .start rfl
   refine ValueChain.issue (cs := cs) (pts := [.bool,.bool]) (body := right) (pos := s)
-    (leaf := .mk .wild inner) path rfl rfl rfl ?_
+    (leaf := .mk .wild inner) path rfl rfl rfl roles ?_
   refine ⟨[.mk (.mk (.path ⟨[⟨"None",s⟩],s⟩) s) left s],.mk (.or [.mk .wild inner]) s,
     [.mk (.mk .wild s) left s],rfl,?_,.alt (pre := []) (rest := []) (by simp) .here⟩
   intro arm mem
@@ -3311,13 +3314,15 @@ example (s inner : Span) (sc : BodyLimits.ScanCx) (Γ : TypedTLA.TyEnv) (left ri
 
 -- None succeeds before Some(None) forces an ordered retry. Resuming
 -- at three instead of four would leave only one unit for the second body.
-example (s : Span) (sc : BodyLimits.ScanCx) (Γ : TypedTLA.TyEnv) (left right other : SExpr) :
+example (s outer inner : Span) (sc : BodyLimits.ScanCx) (Γ : TypedTLA.TyEnv) (left right other : SExpr) :
     let n := _root_.Surface.Pattern.mk (.path ⟨[⟨"None",s⟩],s⟩) s
-    let p := _root_.Surface.Pattern.mk (.positional ⟨[⟨"Some",s⟩],s⟩ [n]) s
+    let p := _root_.Surface.Pattern.mk (.positional ⟨[⟨"Some",outer⟩],outer⟩
+      [.mk (.path ⟨[⟨"None",inner⟩],inner⟩) inner]) outer
     let xs : Arms := [.mk n left s,.mk p right s,.mk (.mk .wild s) other s]
+    BodyLimits.replaySite sc.toCx (.option (.option .bool)) xs = none →
     BodyLayout.ArmPlan.Reaches
       (BodyLayout.ArmPlan.plan sc s false (.option (.option .bool)) 4 xs) 2 right := by
-  intro n p xs
+  intro n p xs roles
   let cs : List Families.Matching.Constructor := [("None",[]),("Some",[⟨"0",.option .bool⟩])]
   let pts : List TypedTLA.Ty := [.bool,.sum .bool .bool]
   have retry : ValueRetry sc 3 xs Γ (cs.zip pts) (.option (.option .bool))
@@ -3326,12 +3331,33 @@ example (s : Span) (sc : BodyLimits.ScanCx) (Γ : TypedTLA.TyEnv) (left right ot
       ("Some",[⟨"0",.option .bool⟩]),.sum .bool .bool,[],?_,rfl⟩
     exact .next (ctor := ("None",[])) (p := .bool) (binds := []) (body := left) .start rfl
   obtain ⟨bodies,plan⟩ := ValueRetry.ordered (sc := sc) (s := s) (cs := cs) (pts := pts)
-    retry (by decide) rfl rfl
+    retry (by decide) rfl rfl roles
   rw [plan]
   clear plan
   induction bodies with
   | nil => exact .test (.arm (.test .here))
   | cons _ _ ih => exact .arm ih
+
+-- Replaying the nested retry reads three distinct records. Changing
+-- just the nested role must stop before the retry can select a body.
+#eval show IO Unit from do
+  let inner := Check.Ty.option .bool
+  let outer := Check.Ty.option inner
+  let st : Check.St := {units := #[default], model := default, record := true}
+  let roles := st.patternRoles
+    |>.insert (none,0,13,17) (outer,.ctor outer 0)
+    |>.insert (none,0,24,34) (outer,.ctor outer 1)
+    |>.insert (none,0,29,33) (inner,.ctor inner 0)
+  let c : BodyLimits.ScanCx := { st, unit := 0, fn := "run", source := Thunk.mk fun _ => some st }
+  let path := fun name i => _root_.Surface.Path.mk [⟨name,i,i+4⟩] ⟨i,i+4⟩
+  let p := Pattern.mk (.positional (path "Some" 24) [.mk (.path (path "None" 29)) ⟨29,33⟩]) ⟨24,34⟩
+  let body := Expr.mk (.bool true) ⟨37,41⟩
+  let xs : Arms := [.mk (.mk (.path (path "None" 13)) ⟨13,17⟩) body ⟨13,22⟩,
+    .mk p body ⟨24,41⟩,.mk (.mk .wild ⟨42,43⟩) body ⟨42,48⟩]
+  let replay := fun roles => BodyLimits.replaySite { c.toCx with st := {st with patternRoles := roles} } outer xs
+  unless (replay roles).isNone do throw <| IO.userError "valid nested roles rejected"
+  let some ⟨29,33⟩ := replay (roles.insert (none,0,29,33) (inner,.binding))
+    | throw <| IO.userError "changed nested role escaped replay"
 
 -- A scan at six units leaves five for the scrutinee and four
 -- for the selected payload, even under a nonempty local environment.
@@ -4802,6 +4828,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ProbeAt.stepReaches, ``StepSpent.issue, ``FirstRefusal.ordered,
     ``orderedSuffix, ``FirstRefusal.scan,
     ``valuePayloadCount, ``scannedCtors, ``ProbeAt.planPrefix,
+    ``scannedReplay,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,
     ``ValueEntry.matchScan, ``stepMatchScan,

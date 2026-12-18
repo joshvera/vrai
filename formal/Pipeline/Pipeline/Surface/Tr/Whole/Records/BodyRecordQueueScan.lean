@@ -164,14 +164,15 @@ private theorem noCtors (miss : c.ctorInfo t = .error "translator: not a variant
   · rfl
 
 theorem orderedPlan {step : Bool} (same : sc.toCx = scanCx c)
+    (clearRoles : BodyLimits.replaySite sc.toCx t xs = none)
     (skip : c.ctorInfo t = .error "translator: not a variant" ∨ flatNames c t xs = false) :
     ArmPlan.plan sc s step t n xs = ArmPlan.ordered sc s t n xs := by
   rcases skip with miss | binder
   · have empty : BodyLimits.ctors sc.toCx t = [] := by
       rw [same]
       exact noCtors (c := c) miss
-    simp [ArmPlan.plan,empty]
-  · simp [ArmPlan.plan,scanFlatNames same,binder]
+    simp [ArmPlan.plan,clearRoles,empty]
+  · simp [ArmPlan.plan,clearRoles,scanFlatNames same,binder]
 
 variable {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
 
@@ -202,7 +203,7 @@ theorem scannedOrderedStepMatch {v : V}
       ∃ cs, c.ctorInfo v.ty = .ok cs ∧ flatNames c v.ty xs = false)
     (branches : OrderedStepChildren Γ c alg out d v.ty rs.state u xs σ n) :
     ∃ result, trA (n+2) Φ Γ c F alg out (.mk (.match_ e xs) s) = .ok result := by
-  rw [orderedPlan same (ordered.imp_right fun ⟨_,_,skip⟩ => skip)] at plan
+  rw [orderedPlan same (scannedReplay plan) (ordered.imp_right fun ⟨_,_,skip⟩ => skip)] at plan
   rcases orderedStepMatch selected here expr layout term ordered
       (fun path le single => branches same path le single ((path.reaches same single).passes plan))
       with result | ⟨_,_,why⟩
@@ -274,14 +275,14 @@ theorem scannedStepMatch {v : V}
       rcases flatStepMatch selected here expr layout term names flat
           (fun path hit => payload layout same names flat path hit
             ((ProbeAt.stepReaches (sc := a) (by rw [probe]; exact path)
-              known direct (by rw [probe]; exact hit)).passes plan))
+              known direct (scannedReplay plan) (by rw [probe]; exact hit)).passes plan))
           (fun _ failure paid => fun path le single => branches layout same path le single
             ((path.reaches same single).passes (failure.scan same paid known direct plan)))
           with result | ⟨_,_,_,failure,why⟩
       · exact result
       rcases why with ⟨_,loc,spent⟩ | ⟨paid,loc,tag,limit⟩
       · have stop : StepSpent a n xs cs d v.ty rs.state u loc := by rw [same]; exact spent
-        exact False.elim ((stop.issue known direct).rejects plan)
+        exact False.elim ((stop.issue known direct (scannedReplay plan)).rejects plan)
       exact False.elim ((limit.issue same same).rejects (failure.scan same paid known direct plan))
 
 def ArmAt (Φ : FnTyEnv) (τ : Ty) (Γ : TyEnv) (c : Cx) (k : Nat) (body : SExpr) : Prop :=
@@ -371,7 +372,7 @@ theorem scannedValueMatch {caller : Cx} {mark fee} {want : Option Check.Ty} {raw
     have miss := notVariant names
     obtain ⟨a,source,_,plan⟩ := entry.matchScan (k := k) scan original
     have same : a.toCx = scanCx c := by rw [context]; exact source
-    rw [orderedPlan same (.inl miss)] at plan
+    rw [orderedPlan same (scannedReplay plan) (.inl miss)] at plan
     exact sequentialValue here recorded entry context target read term miss (queue a same plan)
   | ok cs =>
     exact scannedValueDispatch (fee := fee) here scan recorded entry context target read layout names

@@ -45,19 +45,21 @@ theorem ValueChain.probeAt
 private theorem ValueChain.planPrefix
     (path : ValueChain sc k xs Γ (cs.zip pts) Δ ((a,ty)::rest))
     (known : sc.toCx.ctorInfo t = .ok cs) (types : sc.toCx.payloadTys t = .ok pts)
-    (flat : flatNames sc.toCx t xs = true) :
+    (flat : flatNames sc.toCx t xs = true)
+    (clearRoles : BodyLimits.replaySite sc.toCx t xs = none) :
     ∃ bodies : List SExpr, ∃ tail, ArmPlan.plan sc s false t (k+1) xs = bodies.foldr (ArmPlan.arm k)
       (ArmPlan.flat sc k xs (ArmPlan.ordered sc s t (k+1) xs) (⟨a.1,a.2⟩ :: tail)) := by
   obtain ⟨i,visit⟩ := path.probeAt known types
-  exact visit.planPrefix (sc := sc) (step := false) (n := k+1) known flat rfl
+  exact visit.planPrefix (sc := sc) (step := false) (n := k+1) known flat clearRoles rfl
 
 theorem ValueChain.reaches {binds}
     (path : ValueChain sc k xs Γ (cs.zip pts) Δ ((a,ty)::rest))
     (known : sc.toCx.ctorInfo t = .ok cs) (types : sc.toCx.payloadTys t = .ok pts)
     (flat : flatNames sc.toCx t xs = true)
+    (clearRoles : BodyLimits.replaySite sc.toCx t xs = none)
     (hit : ctorArm a.1 (a.2.map sc.toCx.patternField) k xs = .ok (binds,body)) :
     ArmPlan.Reaches (ArmPlan.plan sc s false t (k+1) xs) k body := by
-  obtain ⟨bodies,tail,eq⟩ := path.planPrefix (s := s) known types flat
+  obtain ⟨bodies,tail,eq⟩ := path.planPrefix (s := s) known types flat clearRoles
   have chosen : ArmPlan.probe sc k xs ⟨a.1,a.2⟩ = some (.selected,body) :=
     probeSelected.mpr ⟨binds,hit⟩
   rw [eq,ArmPlan.flat,chosen]
@@ -70,9 +72,10 @@ theorem ValueChain.issue {leaf : Pattern} {pos : Span}
     (path : ValueChain sc k xs Γ (cs.zip pts) Δ ((a,ty)::rest))
     (known : sc.toCx.ctorInfo t = .ok cs) (types : sc.toCx.payloadTys t = .ok pts)
     (flat : flatNames sc.toCx t xs = true)
+    (clearRoles : BodyLimits.replaySite sc.toCx t xs = none)
     (spent : SpentArm a.1 (a.2.map sc.toCx.patternField) k xs leaf body pos) :
     ArmPlan.Issue sc t (ArmPlan.plan sc s false t (k+1) xs) leaf.sp (.limit .bodyFuel) := by
-  obtain ⟨bodies,tail,eq⟩ := path.planPrefix (s := s) known types flat
+  obtain ⟨bodies,tail,eq⟩ := path.planPrefix (s := s) known types flat clearRoles
   have stop : ArmPlan.probe sc k xs ⟨a.1,a.2⟩ = some (.exhausted leaf.sp,body) :=
     scannedExhaustion.mpr ⟨leaf,pos,spent,rfl⟩
   rw [eq,ArmPlan.flat,stop]
@@ -88,21 +91,22 @@ refusal keeps the earlier flat bodies and restarts the entire ordered
 queue. The queue recovers the unit spent entering the sum chain. -/
 theorem ValueRetry.ordered (retry : ValueRetry sc k xs Γ (cs.zip pts) t msg)
     (paid : msg ≠ exhausted) (known : sc.toCx.ctorInfo t = .ok cs)
-    (types : sc.toCx.payloadTys t = .ok pts) :
+    (types : sc.toCx.payloadTys t = .ok pts)
+    (clearRoles : BodyLimits.replaySite sc.toCx t xs = none) :
     ∃ bodies : List SExpr, ArmPlan.plan sc s false t (k+1) xs =
       bodies.foldr (ArmPlan.arm k) (ArmPlan.ordered sc s t (k+1) xs) := by
   cases retry with
   | binder skip =>
-    exact ⟨[],by simp [ArmPlan.plan,skip]⟩
+    exact ⟨[],by simp [ArmPlan.plan,clearRoles,skip]⟩
   | empty _ empty =>
     have eq := List.map_fst_zip (Nat.le_of_eq (valuePayloadCount known types))
     rw [empty,List.map_nil] at eq
     have none := scannedCtors known
     rw [← eq,List.map_eq_nil_iff] at none
-    exact ⟨[],by simp [ArmPlan.plan,none]⟩
+    exact ⟨[],by simp [ArmPlan.plan,clearRoles,none]⟩
   | declined flat failure =>
     obtain ⟨env,ctor,p,tail,path,stop⟩ := failure
-    obtain ⟨bodies,rest,eq⟩ := path.planPrefix (sc := sc) (s := s) known types flat
+    obtain ⟨bodies,rest,eq⟩ := path.planPrefix (sc := sc) (s := s) known types flat clearRoles
     refine ⟨bodies,?_⟩
     rw [eq,ArmPlan.flat]
     rcases (probeRetry (sc := sc) (ctor := ⟨ctor.1,ctor.2⟩)).mpr ⟨msg,stop,paid⟩ with h | ⟨e,h⟩
@@ -121,14 +125,14 @@ theorem ValueRetry.paid (retry : ValueRetry sc k xs Γ (cs.zip pts) t msg)
     subst msg
     obtain ⟨env,ctor,p,rest,path,stop⟩ := failure
     obtain ⟨leaf,e,pos,spent⟩ := spentArm.mp stop
-    exact (path.issue (sc := sc) (s := s) known types flat spent).rejects ok
+    exact (path.issue (sc := sc) (s := s) known types flat (scannedReplay ok) spent).rejects ok
 
 theorem ValueRetry.scan (retry : ValueRetry sc k xs Γ (cs.zip pts) t msg)
     (known : sc.toCx.ctorInfo t = .ok cs) (types : sc.toCx.payloadTys t = .ok pts)
     (ok : (ArmPlan.plan sc s false t (k+1) xs).run depth sc false t = .ok ()) :
     (ArmPlan.ordered sc s t (k+1) xs).run depth sc false t = .ok () := by
   have paid := retry.paid known types ok
-  obtain ⟨bodies,eq⟩ := retry.ordered (sc := sc) (s := s) paid known types
+  obtain ⟨bodies,eq⟩ := retry.ordered (sc := sc) (s := s) paid known types (scannedReplay ok)
   rw [eq] at ok
   exact orderedSuffix ok
 

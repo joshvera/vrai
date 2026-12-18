@@ -191,7 +191,7 @@ theorem scannedValueDispatch {caller : Cx} {mark fee} {st b z after : St} {rs : 
     refine branches a same pts types flat env ctor p rest binds body pat pos fuel ts path hit ?_
     have edge : ArmPlan.Reaches (ArmPlan.plan a e.sp false t (k+1) xs) k body := by
       refine (path.scanned same).reaches (sc := a) (binds := binds) known (payload types)
-        (by rw [scanFlatNames same,flat]) ?_
+        (by rw [scanFlatNames same,flat]) (scannedReplay plan) ?_
       rw [same]
       exact hit
     exact edge.passes plan
