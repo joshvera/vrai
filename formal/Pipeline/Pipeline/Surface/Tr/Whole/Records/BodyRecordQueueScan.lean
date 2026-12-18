@@ -283,10 +283,14 @@ theorem scannedStepMatch {v : V}
         exact False.elim ((stop.issue known direct).rejects plan)
       exact False.elim ((limit.issue same same).rejects (failure.scan same paid known direct plan))
 
+def ArmAt (Φ : FnTyEnv) (τ : Ty) (Γ : TyEnv) (c : Cx) (k : Nat) (body : SExpr) : Prop :=
+  ∃ y, trAt k Φ Γ c τ body = .ok y
+
 /-- The constructor branch uses the context built from the fields
 of the constructor selected by the probe. -/
 def ValuePayloadChildren (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (st b : St) (d : Nat)
-    (e : SExpr) (xs : Arms) (want : Option Check.Ty) (τ : Ty) (depth n : Nat) : Prop :=
+    (e : SExpr) (xs : Arms) (want : Option Check.Ty) (τ : Ty) (depth n : Nat)
+    (goal : TyEnv → Cx → Nat → SExpr → Prop := ArmAt Φ τ) : Prop :=
   n-2 < n → ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) →
     ∀ {a : ScanCx}, a.toCx = scanCx c →
     ∀ {cs pts}, c.ctorInfo v.ty = .ok cs → c.payloadTys v.ty = .ok pts →
@@ -301,12 +305,13 @@ def ValuePayloadChildren (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (st b : St) (d : N
     BodyStmt.Guard.Layouts c (ctor.2.map (·.ty)) ts →
     let x := if binds.isEmpty then generated "ignore" else generated "p"
     let pair := fieldLets (Φ := Φ) c ts x binds
-    ∃ y, trAt (n-2) Φ (letEnv pair.1 (env.extend x p)) pair.2 τ body = .ok y
+    goal (letEnv pair.1 (env.extend x p)) pair.2 (n-2) body
 
 /-- The ordered branch uses the actual lets and context returned
 by the pattern test, including on a retry. -/
 def OrderedValueChildren (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (st b : St) (d : Nat)
-    (e : SExpr) (xs : Arms) (want : Option Check.Ty) (τ : Ty) (depth n : Nat) : Prop :=
+    (e : SExpr) (xs : Arms) (want : Option Check.Ty) (τ : Ty) (depth n : Nat)
+    (goal : TyEnv → Cx → Nat → SExpr → Prop := ArmAt Φ τ) : Prop :=
   ∀ {v u σ}, (Check.exprAt d e none).run b = .ok (v,u) →
     Front.lay c.st Front.layDepth v.ty = some σ →
     ∀ {a : ScanCx}, a.toCx = scanCx c → ∀ {k p body pos rest r},
@@ -318,7 +323,7 @@ def OrderedValueChildren (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (st b : St) (d : N
     BodyLimits.pattern c false k v.ty p = .ok () →
     matchPat .testing k c.deeper p v.ty σ (fun _ => varAt (c.temp "ms") σ) = .ok (r : PRes Φ) →
     Ready r.lets (Γ.extend (c.temp "ms") σ) →
-    ∃ y, trAt k Φ (letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx τ body = .ok y
+    goal (letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx k body
 
 /-- The scrutinee induction follows the checker call before inference
 reorders any arms. The selected visit supplies the recorded type.

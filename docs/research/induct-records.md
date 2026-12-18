@@ -675,6 +675,23 @@ exhaust at three. Inserting an unrelated resolution at the field
 span gives `siteConflict`. The local audit covers 192 results in
 32 modules.
 
+## Checkpoint 18
+
+`ValueBranch.sourceRun` traces an expanded alternative to a single
+source row. The row includes the inference order, the actual pattern
+result, the body checked from that result and the layout of its value.
+`ValueBranch.atExpected` uses the successful expected-type scan to
+recover the budget for an unconverted Boolean arm. Both strategies
+in `ScanCases.translate` now ask for the remaining bodies through
+`PendingArm` in the exact payload or ordered pattern context.
+
+`booleanArms` discharges both sets of arm obligations when every
+source body is an unconverted Boolean literal. The Boolean wildcard
+control uses it without a separate proof of the selected body.
+A second control checks and translates `None | Some(_) => true`
+and checks both branches and the right payload binding. The local
+audit covers 197 results in 33 modules.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

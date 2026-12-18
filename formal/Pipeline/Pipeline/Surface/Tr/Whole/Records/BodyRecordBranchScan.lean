@@ -1,0 +1,131 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordQueueScan
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocalScan
+
+/-! F0019, #440. Both match strategies use the original checked
+arm body, including after expansion of a nested alternative. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
+open _root_.Surface TypedTLA
+open _root_.Surface.Check (St V)
+open BodyLimits (ScanCx)
+open BodyLimits.Failure (expected immediate)
+open Front (lay layDepth)
+
+variable {st b : St} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {d depth k : Nat}
+  {e body : SExpr} {xs : Arms} {want : Option Check.Ty} {t : Check.Ty}
+  {τ : Ty} {p : Pattern} {pos : Span} {a : ScanCx}
+
+/-- The original pattern produced the checker state for this child.
+Expansion retains the exact source index and checked expectation. -/
+structure ArmSource (st : St) (d : Nat) (b : St) (e : SExpr) (xs : Arms)
+    (want : Option Check.Ty) (t : Check.Ty) (τ : Ty) (p : Pattern) (body : SExpr) (pos : Span) where
+  i : Nat
+  original : Pattern
+  index : xs[i]? = some (.mk original body pos)
+  leaf : ArmLeaf [.mk original body pos] (.mk p body pos)
+  before : St
+  target : Option Check.Ty
+  prior : ∃ scr u start order, (Check.exprAt d e none).run b = .ok (scr,u) ∧ scr.ty = t ∧
+    InferenceOrder xs want u start order ∧ BeforeRow d xs t i before target start want order
+  entry : St
+  enter : Check.enter.run before = .ok ((),entry)
+  pat : Check.IPat
+  input : St
+  pattern : (Check.patternAt d original t none).run entry = .ok (pat,input)
+  result : V
+  after : St
+  child : (Check.exprAt d body target).run input = .ok (result,after)
+  layout : lay st layDepth result.ty = some τ
+
+theorem ValueBranch.sourceRun
+    (branch : ValueBranch st d b e xs want t τ (.mk p body pos)) :
+    Nonempty (ArmSource st d b e xs want t τ p body pos) := by
+  generalize eq : _root_.Surface.Arm.mk p body pos = arm at branch
+  induction branch generalizing p with
+  | source index expr ty picked _ _ prior enter pattern child layout =>
+    cases eq
+    exact ⟨⟨_,_,index,.source (by simp),_,_,⟨_,_,_,_,expr,ty,picked,prior⟩,
+      _,enter,_,_,pattern,_,_,child,layout⟩⟩
+  | expand _ mem ih =>
+    cases eq
+    obtain ⟨src⟩ := ih rfl
+    exact ⟨{src with leaf := .expand src.leaf mem}⟩
+
+/-- Plain Boolean arms are covered by the shared rule below. The
+other arms still need their translation in the actual branch context. -/
+def PendingArm (Φ : FnTyEnv) (τ : Ty) (Γ : TyEnv) (c : Cx) (k : Nat) (body : SExpr) : Prop :=
+  (∀ x s, body = .mk (.bool x) s → c.wantAtRec c.unit s ≠ none) →
+    ArmAt Φ τ Γ c k body
+
+theorem ValueBranch.atExpected
+    (branch : ValueBranch st d b e xs want t τ (.mk p body pos))
+    (passed : expected depth a k body = .ok ())
+    (other : PendingArm Φ τ Γ c k body) :
+    ∃ y, trAt k Φ Γ c τ body = .ok y := by
+  by_cases plain : ∃ x s, body = .mk (.bool x) s ∧ c.wantAtRec c.unit s = none
+  case neg => exact other fun x s eq unconverted => plain ⟨x,s,eq,unconverted⟩
+  obtain ⟨x,s,rfl,unconverted⟩ := plain
+  have regular : immediate a (.mk (.bool x) s) = false := by
+    simp only [immediate,_root_.Surface.Expr.k]
+    split <;> first | contradiction | rfl
+  obtain ⟨_,i,_,rfl,_⟩ := expectedValueStart passed regular
+  obtain ⟨source⟩ := branch.sourceRun
+  obtain ⟨j,r,m,_,trace⟩ := BodyExpr.traceExpr source.child
+  have layout := trace.intrinsicLayout.trans source.layout
+  have check := trace.body
+  cases j with
+  | zero => rw [Check.exprBodyAt] at check; contradiction
+  | succ j =>
+    obtain ⟨_,ty,term⟩ := BodyExpr.checkedBool (Φ := Φ) (Γ := Γ) (k := i) check unconverted
+    rw [ty] at layout
+    cases layout
+    exact ⟨_,BodyExpr.boolAt term⟩
+
+variable {n : Nat}
+
+theorem closePayloadArms
+    (other : ValuePayloadChildren Φ Γ c st b d e xs want τ depth n (PendingArm Φ τ)) :
+    ValuePayloadChildren Φ Γ c st b d e xs want τ depth n := by
+  intro room v u expr sc same cs pts names types flat env ctor p rest binds body pat pos fuel ts
+    path hit passed branch checked single bound chosen mapped target layouts
+  exact branch.atExpected passed (other room expr same names types flat env ctor p rest binds body
+    pat pos fuel ts path hit passed branch checked single bound chosen mapped target layouts)
+
+theorem closeOrderedArms
+    (other : OrderedValueChildren Φ Γ c st b d e xs want τ depth n (PendingArm Φ τ)) :
+    OrderedValueChildren Φ Γ c st b d e xs want τ depth n := by
+  intro v u σ expr layout sc same k p body pos rest r path le single passed branch scan hit ready
+  exact branch.atExpected passed (other expr layout same path le single passed branch scan hit ready)
+
+private theorem fieldCaller (binds : List (Nat × String)) (c : Cx) :
+    BodyStmt.caller (binds.foldl (fun scope b => scope.bind b.2) c) = BodyStmt.caller c := by
+  induction binds generalizing c with
+  | nil => rfl
+  | cons head rest ih => rw [List.foldl_cons,ih]; rfl
+
+/-- No arm translations are inputs when all the source bodies are
+unconverted Boolean literals. This covers both dispatch strategies. -/
+theorem booleanArms
+    (all : ∀ {i : Nat} {p body pos}, xs[i]? = some (.mk p body pos) →
+      ∃ x s, body = .mk (.bool x) s ∧ c.wantAtRec c.unit s = none) :
+    ValuePayloadChildren Φ Γ c st b d e xs want τ depth n ∧
+    OrderedValueChildren Φ Γ c st b d e xs want τ depth n := by
+  have solve : ∀ {p body pos t Δ cx k}, ValueBranch st d b e xs want t τ (.mk p body pos) →
+      BodyStmt.caller cx = BodyStmt.caller c → PendingArm Φ τ Δ cx k body := by
+    intro p body pos t Δ cx k branch same pending
+    obtain ⟨source⟩ := branch.sourceRun
+    obtain ⟨x,s,eq,plain⟩ := all source.index
+    apply False.elim
+    apply pending x s eq
+    change (BodyStmt.caller cx).wantAtRec (BodyStmt.caller cx).unit _ = none
+    rw [same]
+    exact plain
+  constructor
+  · apply closePayloadArms
+    intro room v u expr sc same cs pts names types flat env ctor p rest binds body pat pos fuel ts
+      path hit passed branch checked single bound chosen mapped target layouts
+    exact solve branch (fieldCaller binds c)
+  · apply closeOrderedArms
+    intro v u σ expr layout sc same k p body pos rest r path le single passed branch scan hit ready
+    exact solve branch ((BodyStmt.patternCaller Φ k).1 c.deeper _ _ _ _ _ hit)
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

@@ -25,6 +25,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordQueueScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocalScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordFieldScan
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordBranchScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordTupleScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordInduction
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
@@ -260,6 +261,30 @@ private def boolWildcard : SExpr :=
   let .error msg := run 3 | throw <| IO.userError "missing wildcard fuel charge"
   unless msg == exhausted do throw <| IO.userError msg
 
+-- Both Option probes expand the same source arm. Each uses the
+-- checked Boolean body in its own payload environment.
+#eval show IO Unit from do
+  let start : Check.St := {
+    units := #[default], model := default, record := true
+    body := { ctx := .fn, scopes := [[("opt",.option .bool,.none)]] } }
+  let x := _root_.Surface.Expr.mk (.path ⟨[⟨"opt",⟨6,9⟩⟩],⟨6,9⟩⟩) ⟨6,9⟩
+  let l := Pattern.mk (.path ⟨[⟨"None",⟨12,16⟩⟩],⟨12,16⟩⟩) ⟨12,16⟩
+  let r := Pattern.mk (.positional ⟨[⟨"Some",⟨19,23⟩⟩],⟨19,23⟩⟩
+    [.mk .wild ⟨24,25⟩]) ⟨19,26⟩
+  let arms : Arms := [.mk (.mk (.or [l,r]) ⟨12,26⟩) (.mk (.bool true) ⟨30,34⟩) ⟨12,34⟩]
+  let term := _root_.Surface.Expr.mk (.match_ x arms) ⟨0,36⟩
+  let .ok (_,st) := (Check.exprAt 64 term none).run start
+    | throw <| IO.userError "checker rejected exhaustive Option alternatives"
+  let c : Cx := {st, unit := 0, fn := "run", locals := [("opt","arg")]}
+  let sc : BodyLimits.ScanCx := { BodyStmt.scanCx c with source := Thunk.mk fun _ => some st }
+  let .ok () := BodyLimits.Failure.visit 32 sc 6 (.value term)
+    | throw <| IO.userError "scan failed on the shared Boolean arm"
+  let Γ : TypedTLA.TyEnv := fun name => if name == "arg" then some (.sum .bool .bool) else none
+  let .ok ⟨.bool,tm⟩ := tr 6 .empty Γ c term | throw <| IO.userError "Option translation failed"
+  let .matchSum (.var "arg") _ (.boolLit true) tmp (.letIn _ (.var y) (.boolLit true)) := tm.e
+    | throw <| IO.userError "expected two constructor branches sharing one Boolean body"
+  unless tmp == y do throw <| IO.userError "second branch lost its payload variable"
+
 -- At tuple index one the match needs four units after three for the
 -- tuple. A destination mentioning Nat adds two more at the let.
 #eval show IO Unit from do
@@ -376,41 +401,19 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     ∃ j m, (n = m ∨ n = m+2) ∧
       BodyLimits.Scanned j (BodyStmt.scanCx c) m (.value boolWildcard) ∧
       ∃ y, tr m Φ Γ c boolWildcard = .ok ⟨.bool,y⟩ := by
-  have typed : ∀ {v u}, (Check.exprAt (d+3) (.mk (.bool true) ⟨6,10⟩) none).run b =
-      .ok (v,u) → v.ty = .bool := by
-    intro v u expr
-    obtain ⟨_,_,_,run,_,meet⟩ := BodyExpr.expectedRun (d := d+1) expr
-    cases meet
-    exact (BodyExpr.checkedBool (Φ := Φ) (Γ := Γ) (k := 2) run px).2.1
   unfold boolWildcard at here ⊢
   obtain ⟨j,m,cost,scan,_⟩ := here.path.matchScan selected plain
   refine ⟨j+1,m+2,cost,scan,?_⟩
-  refine scannedValueMatch selected here (by omega) scan plain ?_ ?_ ?_
+  refine scannedValueMatch selected here (by omega) scan plain ?_
+    (booleanArms ?_).1 (booleanArms ?_).2
   · intro _ i p z v u σ depth sub test
     exact (scannedBool sub test px).1
-  · intro _ v u expr a same cs pts names
-    rw [typed expr] at names
-    contradiction
-  · intro v u σ expr layout a same k p body pos rest r path _ single passed _ _ hit _
-    have edge := path.reaches (s := ⟨6,10⟩) same single
-    change BodyLayout.ArmPlan.Reaches
-      (.test m (.mk .wild ⟨13,14⟩) (.arm m (.mk (.bool false) ⟨18,23⟩) .done)) k body at edge
-    cases edge with
-    | test more =>
-      cases more with
-      | arm impossible => cases impossible
-      | here =>
-        have kept := (BodyStmt.patternCaller Φ m).1 _ _ _ _ _ _ hit
-        have unconverted : r.cx.wantAtRec r.cx.unit ⟨18,23⟩ = none := by
-          change (BodyStmt.caller r.cx).wantAtRec (BodyStmt.caller r.cx).unit _ = none
-          rw [kept]
-          exact py
-        have slow : BodyLimits.Failure.immediate a (.mk (.bool false) ⟨18,23⟩) = false := by
-          simp only [BodyLimits.Failure.immediate,_root_.Surface.Expr.k]
-          split <;> first | contradiction | rfl
-        obtain ⟨_,i,_,room,_⟩ := expectedValueStart passed slow
-        subst m
-        exact ⟨_,BodyExpr.boolAt (BodyExpr.boolValue (k := i) false unconverted)⟩
+  all_goals
+    intro i p body pos source
+    have mem := List.mem_of_getElem? source
+    rw [List.mem_singleton] at mem
+    cases mem
+    exact ⟨_,_,rfl,py⟩
 
 -- For a match on a projected tuple containing another match, the
 -- induction supplies every scrutinee at its local budget. The remaining
@@ -684,6 +687,8 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``scannedValueSite, ``tupleBudget, ``tuplePosition, ``scannedTuple, ``scannedBool,
     ``ScanCases.translate, ``ScanCases.atValue, ``ScanCases.atMatch,
     ``fieldRun, ``fieldValue, ``scannedField,
+    ``ValueBranch.sourceRun, ``ValueBranch.atExpected, ``closePayloadArms, ``closeOrderedArms,
+    ``booleanArms,
     ``resultAt, ``ValuePath.index,
     ``suffixTables, ``Visit.tables,
     ``ValuePath.scanned, ``ValuePath.matchScan,

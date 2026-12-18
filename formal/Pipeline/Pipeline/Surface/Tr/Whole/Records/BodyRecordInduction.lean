@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordTupleScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordFieldScan
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordQueueScan
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordBranchScan
 
 /-! F0019, #440. The induction decreases the checker's body depth.
 The path identifies an occurrence. The local scan supplies the fuel
@@ -51,8 +51,8 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) (Γ : TyEnv
   arms : ∀ {d b e xs s w r m v z f τ depth n},
     Visit rs (d+1) b (.mk (.match_ e xs) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.match_ e xs) s)) → c.wantAtRec c.unit s = none →
-    ValuePayloadChildren Φ Γ c st b d e xs w τ depth n ∧
-    OrderedValueChildren Φ Γ c st b d e xs w τ depth n
+    ValuePayloadChildren Φ Γ c st b d e xs w τ depth n (PendingArm Φ τ) ∧
+    OrderedValueChildren Φ Γ c st b d e xs w τ depth n (PendingArm Φ τ)
 
 theorem ScanCases.translate (laws : ScanCases rs Φ Γ c)
     (selected : BodyLimits.roots st = .ok rs)
@@ -91,7 +91,8 @@ theorem ScanCases.translate (laws : ScanCases rs Φ Γ c)
   case match_ =>
     obtain ⟨payload,ordered⟩ := laws.arms visit room test plain
     apply BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
-    refine scannedValueMatch selected visit room test plain ?_ payload ordered
+    refine scannedValueMatch selected visit room test plain ?_
+      (closePayloadArms payload) (closeOrderedArms ordered)
     intro _ i r m v last τ eq sub child
     exact (go (by omega) sub (by omega) child).1
 
