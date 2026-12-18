@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 381
+# F0019 expression induction, #440 checkpoint 382
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 382, Alias dispatch from the declaration check
+
+`ConstantPath.dispatch` reads the path checker in the fresh constant
+scope. The empty initial scope excludes a local. A plain path either
+supplies the alias lookup or has an atom or nullary constructor trace.
+Other syntax stays explicit. The audit checks 1228 reports and 13
+obligations remain.
 
 ### Checkpoint 381, Shared destination step
 

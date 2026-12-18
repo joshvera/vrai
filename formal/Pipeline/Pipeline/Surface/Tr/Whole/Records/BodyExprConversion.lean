@@ -948,6 +948,57 @@ theorem ConstantBoolChain.ready {q : BodyLimits.ScanCx} {key item mark j}
       obtain ⟨lp,rp⟩ := pairs.split .binary
       exact booleanEqualityTerm kind plain rl rr (il one lp ls) (ir two rp rs)
 
+namespace ConstantPath
+open BodyLayout.ConstantRows
+
+/-- A plain path at the root of an assignment can finish without
+following an alias only at an atom or a nullary constructor. Keep the
+actual check for the remaining translation in either case. -/
+inductive Terminal (b : St) (w : Option Check.Ty) (result : V) (out : St) : SExpr → Prop where
+  | other {x : SExpr} (different : ∀ p s, x ≠ .mk (.path p) s) : Terminal b w result out x
+  | atom {p : _root_.Surface.Path} {s : Span} {d : Nat} {raw : V} {z : St} {tid i}
+      (trace : Trace (d+2) b (.mk (.path p) s) w raw z result out)
+      (ty : raw.ty = .def_ tid) (ctx : Check.ctxIsModelConst b.body.ctx = true)
+      (write : (Check.noteRes p.span (.atom tid i)).run b = .ok ((),z)) :
+      Terminal b w result out (.mk (.path p) s)
+  | ctor {p : _root_.Surface.Path} {s : Span} {d : Nat} {raw : V} {z a u : St} {i cs}
+      (trace : Trace (d+2) b (.mk (.path p) s) w raw z result out)
+      (pick : (Check.resolveCtorAt d p w).run b = .ok (some (raw.ty,i),a))
+      (decl : (Check.variantCtors raw.ty).run a = .ok (cs,u))
+      (empty : (cs.getD [])[i]!.fields.isEmpty = true)
+      (write : (Check.noteRes p.span (.ctor raw.ty i)).run u = .ok ((),z)) :
+      Terminal b w result out (.mk (.path p) s)
+
+theorem dispatch {declared key item} (visit : Visit st declared key item x) :
+    let b := entering visit.before item
+    let w := some (visit.before.constTys.get! key)
+    Terminal b w visit.result visit.after x ∨
+      ∃ p s d raw z a target pos, x = .mk (.path p) s ∧
+        Trace (d+2) b x w raw z visit.result visit.after ∧
+        (Check.noteRes p.span (.const target)).run b = .ok ((),a) ∧
+        (Check.constTyAt d target pos).run a = .ok (raw.ty,z) := by
+  by_cases path : ∃ p s, x = .mk (.path p) s
+  · obtain ⟨p,s,rfl⟩ := path
+    obtain ⟨d,raw,z,_,trace⟩ := traceExpr visit.run
+    have body := trace.body
+    match d with
+    | 0 => rw [Check.exprBodyAt] at body; contradiction
+    | 1 =>
+      rw [Check.exprBodyAt.eq_def] at body
+      simp only [_root_.Surface.Expr.k,Check.pathExprAt.eq_def] at body
+      contradiction
+    | d+2 =>
+      cases pathRun body with
+      | local_ _ visible _ =>
+        change (none : Option (Check.Ty × Check.Opaque)) = some _ at visible
+        contradiction
+      | const _ _ _ write look => exact .inr ⟨_,_,_,_,_,_,_,_,rfl,trace,write,look⟩
+      | atom _ _ _ ty ctx write => exact .inl (.atom trace ty ctx write)
+      | ctor pick decl empty write => exact .inl (.ctor trace pick decl empty write)
+  exact .inl (.other fun p s eq => path ⟨p,s,eq⟩)
+
+end ConstantPath
+
 /-- At every alias depth the declaration can end in the same literal
 and operator trees as a direct read. Pass the smaller value scan to
 the continuation only for assignments outside these classes. -/
