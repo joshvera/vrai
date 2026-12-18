@@ -78,7 +78,7 @@ theorem rhsRaw {rs : BodyLimits.RequestRoots st} {act before p ann pos rest tail
   · rename_i p h
     change k = .path p at h
     subst k
-    exact Paths.plain skip run frame tables seen layout read (Paths.definitionChild selected here work)
+    exact Paths.plain skip run frame tables seen layout read (Paths.definitionChild (depth := 999) selected here work)
   · rename_i p ts name h
     change k = .genericPath p ts (some name) at h
     subst k

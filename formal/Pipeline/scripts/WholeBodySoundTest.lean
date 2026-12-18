@@ -2003,6 +2003,39 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     -- separate recorded-conversion branch with an explicit slot.
     let marked := { back with wantAt := back.wantAt.insert (1,shared.lo,shared.hi) .nat }
     checkTyped (matched nameN) none (.int 300) 7 (start := marked)
+  -- A (unit 2) reads B (unit 0), which reads N (unit 1).
+  -- Only the Int-to-Nat read of N installs a conversion.
+  let nameA : SExpr := .mk (.path (name "A" ⟨1811,1812⟩)) ⟨1810,1813⟩
+  let nameB : SExpr := .mk (.path (name "B" ⟨1801,1802⟩)) ⟨1800,1803⟩
+  for ty in [Check.Ty.int,.nat] do
+    let setup := { caller with
+      units := #[default,default,default], cur := 1, inMono := false, within := none
+      consts := ((caller.consts.insert "N" ⟨default,0,some number,1,false⟩).insert "B"
+        ⟨default,0,some nameN,0,false⟩).insert "A" ⟨default,0,some nameB,2,false⟩
+      constTys := ((caller.constTys.insert "N" .int).insert "B" ty).insert "A" ty }
+    let .ok (_,n) := (Check.exprAt 32 number (some .int)).run setup
+      | throw <| IO.userError "nested constant literal failed to check"
+    let .ok (_,b) := (Check.exprAt 32 nameN (some ty)).run { n with cur := 0 }
+      | throw <| IO.userError "inner constant path failed to check"
+    let .ok (_,a) := (Check.exprAt 32 nameB (some ty)).run { b with cur := 2 }
+      | throw <| IO.userError "outer constant path failed to check"
+    let back := { a with cur := 0, inMono := warm.inMono, within := warm.within }
+    let .ok (_,post) := (Check.exprAt 32 (matched nameA) none).run back
+      | throw <| IO.userError "constant chain match failed to check"
+    let cx := Cx.forCall post 0 "test" "test"
+    unless cx.resAtRec 2 ⟨1801,1802⟩ == some (.const "B") &&
+        cx.resAtRec 0 ⟨1861,1862⟩ == some (.const "N") &&
+        cx.wantAtRec 0 nameN.sp == (if ty == .nat then some .nat else none) do
+      throw <| IO.userError "nested constant lost its resolution or conversion"
+    checkTyped (matched nameA) none (.int 300) (if ty == .nat then 15 else 14) (start := back)
+    let busy := { cx with consts := ["N"] }
+    let .error "translator: the constant N needs itself" :=
+        tr 24 .empty (fun _ => none) busy (matched nameA)
+      | throw <| IO.userError "nested constant discarded the inherited stack"
+    let .error ⟨.limit .constantCycle,0,_,⟨1861,1862⟩,_⟩ :=
+        BodyLimits.Failure.visit 1000 ⟨BodyStmt.scanCx busy,Thunk.mk fun _ => some back⟩
+          24 (.value (matched nameA))
+      | throw <| IO.userError "scanner missed the nested constant cycle site"
   let magnitude : SExpr := .mk (.int 128) ⟨1871,1874⟩
   let minimum : SExpr := .mk (.unary .neg magnitude) ⟨1870,1874⟩
   let samples : List (SExpr × Check.Ty × TypedTLA.Val × Nat) := [
@@ -5073,6 +5106,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.DirectDefinition.term,
   ``BodyStmt.Paths.definitionChild,
   ``BodyStmt.Paths.ImmediateDefinition.term,
+  ``BodyStmt.Paths.pathScan,
+  ``BodyStmt.Paths.ConstantLink.term,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

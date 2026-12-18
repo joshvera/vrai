@@ -200,8 +200,48 @@ theorem ImmediateDefinition.term (direct : ImmediateDefinition q e σ)
   cases lit <;> simp only [BodyLimits.validLiteral,BodyLimits.fitsMagnitude,bvAt,
     Expr.k,numeric,Bool.and_eq_true,Bool.false_eq_true,↓reduceIte] at valid <;> exact valid
 
-/-- Only the assignment's expected-type translation recurses. Its
-ordinary recording survives under the actual caller's key. -/
+/-- Resolution belongs to the inner path. Both layout reads are at
+the outer expression span, in the unit of the supplying definition. -/
+structure ConstantLink (c : Cx) (p : _root_.Surface.Path) (s : Span) (σ : Ty) : Prop where
+  hit : ∃ key, c.resAtRec c.unit p.span = some (.const key)
+  source : BodyExpr.NumericRead c s σ
+  target : ∀ dst, c.wantAtRec c.unit s = some dst → lay c.st layDepth dst = some σ
+
+theorem pathScan (pass : expected depth q (n+1) (.mk (.path p) s) = .ok ()) :
+    BodyLimits.Failure.visit depth q n (.value (.mk (.path p) s)) = .ok () := by
+  have off : BodyLimits.Failure.immediate q (.mk (.path p) s) = false := by
+    simp only [BodyLimits.Failure.immediate,Expr.k]
+    split <;> first | rfl | contradiction
+  rw [BodyLimits.Failure.expectedSucc,off] at pass
+  exact pass
+
+/-- A path consumes the expected-type step, any conversion, the
+expression and the name. An inherited marker can only add room. -/
+theorem ConstantLink.term (link : ConstantLink c p s σ)
+    (same : q.toCx = scanCx c)
+    (pass : expected (depth+1) q (n+1) (.mk (.path p) s) = .ok ())
+    (child : ConstantChild depth c Γ (valueMarker c s mark)
+      (n-BodyLimits.Failure.charge c s-2) p s σ) :
+    ∃ a, trAt (n+1) .empty Γ { c with met := mark } σ (.mk (.path p) s) = .ok a := by
+  have seen := pathScan pass
+  obtain ⟨room,_⟩ := visited .plain seen
+  rw [same] at room
+  change 1 < n - BodyLimits.Failure.charge c s at room
+  obtain ⟨_,read,_⟩ := Option.bind_eq_some_iff.mp link.source
+  apply (BodyExpr.readyOfValue (by simp [Expr.k]) ?_).2
+  refine visitedValue same seen read link.target ?_
+  intro j inner enough marker skip
+  change n - BodyLimits.Failure.charge c s ≤ j at enough
+  simp only [Expr.sp] at marker skip
+  subst inner
+  rw [show j = j-2+1+1 by omega,unwrapped .simple skip]
+  obtain ⟨key,hit⟩ := link.hit
+  exact constantVisit hit same seen (by omega) link.source child
+
+/-- Follow each recorded constant edge at the smaller scan depth.
+Only a terminal expression outside the literal cases needs an
+expected-type translation. Keep the actual assignment recording
+and visit as premises for that translation. -/
 def DefinitionWork (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Nat × Nat))
     (n : Nat) (p : _root_.Surface.Path) (s : Span) (σ : Ty) : Prop :=
   ∀ {q : ScanCx} {key item value t k}, q.toCx = scanCx c →
@@ -212,40 +252,65 @@ def DefinitionWork (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Na
     expected depth (home q key item) (k+1) value = .ok () →
     let own := Picks.constantCx { c with met := mark } key item.valueUnit
     ¬ ImmediateDefinition (home q key item) value σ →
-    ¬ DirectDefinition own value σ → ∃ a, trAt (k+1) .empty Γ own σ value = .ok a
+    ¬ DirectDefinition own value σ →
+    let base := Picks.constantCx c key item.valueUnit
+    ((¬ ∃ path sp, value = .mk (.path path) sp ∧ ConstantLink base path sp σ) →
+      ∃ a, trAt (k+1) .empty Γ own σ value = .ok a) ∧
+    ∀ path sp, value = .mk (.path path) sp → ConstantLink base path sp σ →
+      match depth with
+      | 0 => True
+      | i+1 => DefinitionWork i base Γ (valueMarker base sp mark)
+          (k - BodyLimits.Failure.charge base sp - 2) path sp σ
+termination_by structural depth
 
 theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
     (selected : BodyLimits.roots st = .ok rs)
     (here : StmtReached rs step d b xs tail fuel Γ c)
     (work : DefinitionWork depth c Γ mark n p s σ) :
     ConstantChild depth c Γ mark n p s σ := by
-  intro q key item value t same hit free found assigned slot layout scan
   obtain ⟨_,_,checked⟩ := here.checked
   obtain ⟨history⟩ := checkedHistory checked
   obtain ⟨phase⟩ := phases history
   obtain ⟨_,block,caller,owner⟩ := here.path.definitionCaller history selected
-  have table := found
-  rw [here.finalState] at table
-  obtain ⟨assignment⟩ := BodyLayout.ConstantRows.committed phase table assigned
-  let own := Picks.constantCx { c with met := mark } key item.valueUnit
-  have eq : (home q key item).toCx = scanCx { own with met := c.met } := by
-    unfold home
-    simp only [same]
-    rfl
-  obtain ⟨src,read,_⟩ := assignment.finalTyped selected assigned caller
-    (c := own) here.finalState owner rfl
-  refine definitionDest eq scan read layout ?_
-  intro k length pass
-  by_cases bits : ImmediateDefinition (home q key item) value σ
-  · exact bits.term pass
-  by_cases direct : DirectDefinition own value σ
-  · exact direct.term eq read pass
-  have record : BodyLayout.ValueRecording (home q key item) value := by
-    apply assignment.recording selected assigned caller
-    · rw [eq]; exact here.finalState
-    · rw [eq]; exact owner
-    · rfl
-  exact work same hit free found assigned slot layout length record pass bits direct
+  have state := here.finalState
+  clear here
+  induction depth using Nat.strongRecOn generalizing c mark n p s with
+  | ind depth ih =>
+    intro q key item value t same hit free found assigned slot layout scan
+    have table := found
+    rw [state] at table
+    obtain ⟨assignment⟩ := BodyLayout.ConstantRows.committed phase table assigned
+    let own := Picks.constantCx { c with met := mark } key item.valueUnit
+    have eq : (home q key item).toCx = scanCx { own with met := c.met } := by
+      unfold home
+      simp only [same]
+      rfl
+    obtain ⟨src,read,_⟩ := assignment.finalTyped selected assigned caller
+      (c := own) state owner rfl
+    refine definitionDest eq scan read layout ?_
+    intro k length pass
+    by_cases bits : ImmediateDefinition (home q key item) value σ
+    · exact bits.term pass
+    by_cases direct : DirectDefinition own value σ
+    · exact direct.term eq read pass
+    have record : BodyLayout.ValueRecording (home q key item) value := by
+      apply assignment.recording selected assigned caller
+      · rw [eq]; exact state
+      · rw [eq]; exact owner
+      · rfl
+    rw [DefinitionWork] at work
+    obtain ⟨terminal,next⟩ :=
+      work same hit free found assigned slot layout length record pass bits direct
+    let base := Picks.constantCx c key item.valueUnit
+    by_cases nested : ∃ path sp, value = .mk (.path path) sp ∧ ConstantLink base path sp σ
+    case neg => exact terminal nested
+    obtain ⟨path,sp,rfl,link⟩ := nested
+    specialize next path sp rfl link
+    cases depth with
+    | zero => exact nomatch pathScan pass
+    | succ i =>
+      exact link.term (mark := mark) eq pass
+        (ih i (Nat.lt_succ_self i) (c := base) next owner state)
 
 end Paths
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

@@ -1514,8 +1514,17 @@ The signed byte fixtures for 127 and −128 need five fuel each.
 An ordinary negative integer and a suffixed `255u8` still visit the
 value expression. Both controls need six fuel.
 
+`definitionChild` follows a nested path by induction on the scanner
+depth. Each `ConstantLink` uses the inner name resolution, the outer
+type layout and any recorded destination layout. The caller key stays
+fixed while the stack grows and the value unit changes. In the control,
+A reads B, B reads N and N supplies 300 across three units. The minimum
+fuel is 14, or 15 when B checks N against Nat. Starting with N already
+active fails at the inner name in the scanner and translator.
+
 `DefinitionWork` retains the expected-type translation of other
-definitions in the value unit on the extended stack. `MatchRhs.Inputs`
+definitions, including paths without matching recorded layouts.
+`MatchRhs.Inputs`
 also needs other nonleaf, nonpath subjects at selected lets, all nested
 field scrutinees, scoped body terms at reached ordered heads and the
 selected flat bodies under their payload bindings.
