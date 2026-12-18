@@ -1316,6 +1316,15 @@ updates retain access to checker aliases. A control follows the
 scrutinee of a match override after a shorthand in the extended
 environment. The 299-result audit includes the path inductions.
 
+## Checkpoint 66
+
+`ExplicitSite.visit` retains the written occurrence alongside the
+smaller visit. `ExplicitSite.computedVisit` uses that occurrence
+to extend the path and frame at the exact same checker input. The
+base slot has the record layout, which can differ from the field's
+own layout. The control follows the recording of a match after a
+shorthand under the computed base. The gate audits 300 results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

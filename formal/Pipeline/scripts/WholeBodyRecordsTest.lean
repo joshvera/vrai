@@ -807,7 +807,38 @@ example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : C
   obtain ⟨j,rfl,scan⟩ := site.value (by
     simp only [BodyLimits.Failure.immediate,_root_.Surface.Expr.k]
     split <;> first | contradiction | rfl)
-  obtain ⟨i,u,r,q,v,z,eq,sub⟩ := site.visit here plain ty start decl finish layout room scan
+  obtain ⟨i,u,r,q,v,z,eq,_,sub⟩ := site.visit here plain ty start decl finish layout room scan
+  exact ⟨i,u,r,q,v,z,eq,sub,sub.survives selected trivial⟩
+
+-- The same override under a computed base retains its match
+-- recording in the deeper context, with the original checker input.
+example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {τ σ : TypedTLA.Ty} {d depth k fuel id : Nat}
+    {raw result : Check.V} {p args s w t} {x y : Ident} {arg spread : SExpr} {arms : Arms}
+    {fs rest f g}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+2) b (.mk (.struct p args
+      ((y,none)::(x,some (.mk (.match_ arg arms) t))::rest) (some spread)) s)
+      w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none) (room : k+2 ≤ fuel)
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs)
+    (finish : RowFinish d id fs ((y,none)::(x,some (.mk (.match_ arg arms) t))::rest)
+      m (some spread) mid)
+    (held : ComputedBase Γ c d b p args
+      ((y,none)::(x,some (.mk (.match_ arg arms) t))::rest) s w spread τ fuel)
+    (site : ExplicitSite d depth k c.deeper a m fs
+      ((y,none)::(x,some (.mk (.match_ arg arms) t))::rest) f g x (.mk (.match_ arg arms) t))
+    (layout : c.lay g.ty = .ok σ) :
+    ∃ i u r q v z, d = i+2 ∧
+      Visit rs i u (.mk (.match_ arg arms) t) (some g.ty) r q v z (fuel-4)
+        (Γ.extend (c.temp "base") τ) c.deeper σ ∧
+      BodyStmt.TypeWrite.Survives c.deeper z t := by
+  obtain ⟨j,rfl,scan⟩ := site.value (by
+    simp only [BodyLimits.Failure.immediate,_root_.Surface.Expr.k]
+    split <;> first | contradiction | rfl)
+  obtain ⟨i,u,r,q,v,z,eq,sub⟩ :=
+    site.computedVisit here plain ty start decl finish held layout room scan
   exact ⟨i,u,r,q,v,z,eq,sub,sub.survives selected trivial⟩
 
 -- An arbitrary number of ordinary fields can be written in a
@@ -1700,6 +1731,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ExplicitSite.value, ``RecordScan.explicitFields,
     ``RowStart.progress, ``RowChecks.progress, ``ExplicitSite.indexed,
     ``ExplicitSite.visit,
+    ``ExplicitSite.computedVisit,
     ``ExplicitSite.boolean, ``ExplicitSite.sameDeclaration, ``closeExplicit, ``BooleanFields.explicit, ``BooleanFields.children,
     ``RecordScan.explicitRow, ``scannedExplicit,
     ``Visit.firstEntry, ``closeFirstEntry,

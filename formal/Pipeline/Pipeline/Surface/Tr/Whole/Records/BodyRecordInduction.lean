@@ -95,7 +95,7 @@ theorem closeWritten
   rw [direct.2]
   simp only [Bool.false_eq_true,↓reduceIte]
   intro j cost scan
-  obtain ⟨i,u,r,q,v,z,eq,sub⟩ :=
+  obtain ⟨i,u,r,q,v,z,eq,_,sub⟩ :=
     site.visit here plain ty start decl finish direct.1 (by omega) scan
   exact smaller (by omega) sub (by omega) scan
 
@@ -194,15 +194,40 @@ theorem ValuePath.baseSpace (path : ValuePath rs Γ c d b e w n) :
   | _ => assumption
 
 theorem Visit.baseFrame
-    (here : Visit rs d b e w raw mid result after fuel Γ c τ) :
-    BodyStmt.Frame b (Γ.extend (c.temp "base") τ) c.deeper := by
-  have frame : BodyStmt.Frame b (Γ.extend (c.temp "base") τ) c := by
+    (here : Visit rs d b e w raw mid result after fuel Γ c τ) (σ : Ty) :
+    BodyStmt.Frame b (Γ.extend (c.temp "base") σ) c.deeper := by
+  have frame : BodyStmt.Frame b (Γ.extend (c.temp "base") σ) c := by
     apply here.frame.preserve
     intro y live
     have ne : y ≠ c.temp "base" := fun eq => here.path.baseSpace (eq ▸ live)
     simp [TyEnv.extend,ne]
   exact ⟨frame.unit,frame.owner,frame.active,frame.recording,
     ⟨frame.scope.receiver,frame.scope.visible⟩⟩
+
+/-- Reuse the exact input state and expression trace of the written
+field. Only the target path and frame acquire the computed base. -/
+theorem ExplicitSite.computedVisit {f g x spread} {σ : Ty} {j k : Nat}
+    (site : ExplicitSite d depth k c.deeper a m fs gs f g x e)
+    (here : Visit rs (d+2) b (.mk (.struct p args gs (some spread)) s)
+      w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none)
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs) (finish : RowFinish d id fs gs m (some spread) mid)
+    (held : ComputedBase Γ c d b p args gs s w spread τ fuel)
+    (layout : c.lay g.ty = .ok σ) (room : j+4 ≤ fuel)
+    (scan : Scanned depth (scanCx c) j (.value e)) :
+    ∃ i u r q v z, d = i+2 ∧ Visit rs i u e (some g.ty) r q v z (fuel-4)
+      (Γ.extend (c.temp "base") τ) c.deeper σ := by
+  have original : ExplicitSite d depth k c a m fs gs f g x e :=
+    ⟨site.member,site.found,site.decl,site.checked,site.passed⟩
+  obtain ⟨i,u,r,q,v,z,rfl,field,sub⟩ :=
+    original.visit here plain ty start decl finish layout room scan
+  have path : ValuePath rs (Γ.extend (c.temp "base") τ) c.deeper (i+2) u e (some g.ty) (fuel-4) := by
+    have cost := Nat.sub_add_cancel (by omega : 4 ≤ fuel)
+    exact .computed (by rw [cost]; exact here.path) plain field (by rw [cost]; exact held)
+  obtain ⟨sc,same,job,_⟩ := contextOf (scanCx c.deeper)
+  exact ⟨i,u,r,q,v,z,rfl,sub.checked,sub.clear,path,sub.baseFrame τ,sub.finalState,
+    scannedValueSite same ((job _ _ _).mpr scan),sub.body,sub.recorded,sub.effective,sub.layout⟩
 
 /-- Dispatch on the translation of the checked base, after the full
 row. Only the computed branch uses the extended scope. -/
@@ -233,7 +258,7 @@ theorem scannedLocalSpread {spread : SExpr}
       exact scannedLocalUpdate here selected plain fits scan smaller ty start decl rows
         (.update check) names locals (fun _ _ => ⟨term,v,run,eq⟩) (simple ⟨v,eq⟩)
     have nonvar : ∀ v, term.e ≠ .var v := fun v eq => variableBase ⟨v,eq⟩
-    exact pass.computedUpdate layout slots here.baseFrame.scope start rows (.update check)
+    exact pass.computedUpdate layout slots (here.baseFrame _).scope start rows (.update check)
       names locals run nonvar (computed nonvar)
 
 /-- Explicit rows need no name hypotheses. With local abbreviations,
