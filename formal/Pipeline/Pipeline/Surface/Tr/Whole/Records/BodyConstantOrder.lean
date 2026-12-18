@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyConstantSlot
+import Pipeline.Surface.Tr.Whole.Records.BodyConstantSupport
 
 /-! F0019, #440. Pull the selected constant key list back through
 the completed jobs, both queue drains and the model pass. -/
@@ -47,17 +47,5 @@ theorem Visit.once (v : Visit st p.declared k row x) (selected : BodyLimits.root
   have keys := (Pass.uniqueWithConstants (BodyLimits.roots_distinctDeclarations selected)).1
   rw [v.orderEq,List.nodup_append,List.nodup_cons] at keys
   exact ⟨fun hit => keys.2.2 _ hit _ (.head _) rfl,keys.2.1.1⟩
-
-theorem Visit.outside (v : Visit st p.declared k row x)
-    (selected : BodyLimits.roots st = .ok rs)
-    (key : ∀ name other, st.consts.get? name = some other →
-      other.valueUnit = row.valueUnit → other.value = some x → name = k) :
-    OutsideValues st row.valueUnit x v.left ∧ OutsideValues st row.valueUnit x v.right := by
-  obtain ⟨left,right⟩ := v.once selected
-  constructor
-  · intro name mem other found unit same
-    exact left (key name other found unit same ▸ mem)
-  · intro name mem other found unit same
-    exact right (key name other found unit same ▸ mem)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.ConstantRows

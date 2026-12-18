@@ -251,6 +251,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked unary and binary operands, components, indexes and range budgets' "$log"
     grep -Fxq 'Checked membership endpoints, bitvector set items and empty set lookup' "$log"
     grep -Fxq 'Checked inherited and overridden assignments against method body slots' "$log"
+    grep -Fxq 'Checked two import aliases and a shared interior assignment span' "$log"
     grep -Fxq 'Checked a nested import records the assignment in its importing unit' "$log"
     grep -Fxq 'Checked constant lookup spans, assignment unit, conflict and recursion' "$log"
     grep -Fxq 'Checked record destinations, spread, shorthand and variant field lookup' "$log"
