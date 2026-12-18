@@ -719,6 +719,22 @@ with constructors A and B. Replay accepts the local named `local` and
 rejects the old binding of `A`. For a constructor hit, `shortLookups`
 also needs payload agreement at that index.
 
+[`Guard.Observed.survives`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleFrame.lean)
+applies the shared committed-interval frame to the selected role.
+Both expression recording steps preserve the role table. A pattern
+write can miss the watched address, repeat an existing observation,
+or be masked by an existing specialized role. `bindingOfIntervals`
+takes the prefix from recording start and the suffix from the original
+binding, then derives vacancy and survival at that path.
+
+Constructing those intervals for the entire schedule remains open.
+`BodyRecordingVisit.Passive` currently admits every change preserving
+`tyAt`, `wantAt` and `monoWant`. Clearing only `patternRoles` preserves
+all three but loses the binding. The control checks a narrowed literal,
+a Boolean and another binding between recording and replay, then clears
+only the roles and verifies the failure span. The shared traversal needs
+to distinguish neutral changes from explicit role writes.
+
 The positional and named field proofs keep the actual checker runs
 and their successive role observations. The lexical `FieldWrites`
 derivation uses the final role table at both ends, so its end state

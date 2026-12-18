@@ -2056,6 +2056,19 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     let .error ⟨.limit .patternReplay,_,_,pos,_⟩ := scan changed
       | throw <| IO.userError "wildcard hid a later pattern role mismatch"
     unless pos == slot do throw <| IO.userError "pattern replay reported the wrong site"
+    let .ok (n,advanced) := (Check.exprAt 10 (.mk (.int 7) ⟨1810,1811⟩) (some .nat)).run st
+      | throw <| IO.userError "intervening literal failed"
+    unless n.ty == .nat do throw <| IO.userError "intervening literal did not narrow"
+    let .ok (_,stamped) := (Check.exprAt 10 (.mk (.bool true) ⟨1820,1824⟩) (some .bool)).run advanced
+      | throw <| IO.userError "intervening Boolean did not check"
+    let .ok (.bind,after) := (Check.patternAt 9 (pat "next" ⟨1812,1816⟩) .int none).run stamped
+      | throw <| IO.userError "disjoint pattern did not bind"
+    let .ok () := scan after
+      | throw <| IO.userError "intervening writes changed the earlier role"
+    let .error ⟨.limit .patternReplay,_,_,missing,_⟩ := scan { after with patternRoles := {} }
+      | throw <| IO.userError "clearing only the role table escaped replay"
+    unless missing == slot do throw <| IO.userError "missing role reported at the wrong site"
+  IO.println "Checked pattern roles through a narrowed value and a disjoint pattern in both recording modes"
   IO.println "Checked pattern replay before ordered wildcard selection in both recording modes"
   let either := Pattern.mk (.or [
     .mk (.tuple [.mk (.bool true) ⟨2031,2035⟩,pat "ms" ⟨2037,2039⟩]) ⟨2030,2040⟩,
@@ -2796,6 +2809,10 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Quantified.readyNameSuffix, ``BodyStmt.Quantified.checkedProjectionSuffix,
   ``BodyStmt.MatchRhs.replayClear, ``BodyStmt.MatchRhs.replayMember,
   ``BodyStmt.Quantified.checkedProjectionBlock, ``BodyStmt.Quantified.checkedProjectionReturn,
+  ``BodyStmt.Guard.Observed.Safe.write, ``BodyStmt.Guard.Observed.preserves, ``BodyStmt.Guard.Observed.survives,
+  ``BodyStmt.Guard.Observed.Safe.apart, ``BodyStmt.Guard.Observed.Safe.specialized, ``BodyStmt.Guard.Observed.unchanged,
+  ``BodyStmt.Guard.Observed.shortInterval, ``BodyStmt.Guard.Observed.vacant, ``BodyStmt.Guard.Observed.bindingOfIntervals,
+  ``BodyStmt.Guard.Observed.valueInterval, ``BodyStmt.Guard.Observed.boolInterval,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
