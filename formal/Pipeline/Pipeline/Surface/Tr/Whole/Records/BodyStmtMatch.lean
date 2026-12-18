@@ -887,42 +887,96 @@ theorem ArmIntervals.ofSchedule {cx : Cx} {f : Slots.Focus} {p : _root_.Surface.
   exact ⟨.seq before l,.seq (right checked).2 after⟩
 
 open Guard.Observed RecordingFrame in
+/-- Keep every charged role at a selected leaf, including nested
+payload sites that an ordered pattern can test recursively. -/
+theorem ArmIntervals.descend {cx : Cx} {p leaf : _root_.Surface.Pattern} {level j}
+    (outer : ArmIntervals cx d u z p) (facts : ReplayAt cx u p t level)
+    (descent : Sibling.Descent t leaf j a m d p u z) :
+    ArmIntervals cx j a m leaf := by
+  obtain ⟨f,start,walks⟩ := outer.active
+  have sides (sp) (cost : Charged sp leaf) :=
+    descentIntervals outer.walk (walks sp (descentCharge descent cost)) descent
+      (facts.room sp) cost start
+  refine ⟨outer.walk,?_,f,(sides leaf.sp (fun _ => Guard.Observed.patternCost leaf)).1,?_⟩
+  · intro sp cost
+    obtain ⟨first,last⟩ := outer.outside sp (descentCharge descent cost)
+    obtain ⟨_,l,r⟩ := sides sp cost
+    exact ⟨.seq first l,.seq r last⟩
+  · intro sp cost i lt
+    exact walks sp (descentCharge descent cost) i (Nat.lt_of_lt_of_le lt (descentDepth descent))
+
+open Guard.Observed in
+/-- Ordered path tests may bind a name or select a constructor. The
+resolver result, including rollback, determines the end of the prefix. -/
+theorem ArmIntervals.path {cx : Cx} {path : _root_.Surface.Path} {pos : Span}
+    (outer : ArmIntervals cx (d+1) a m (.mk (.path path) pos)) :
+    (∀ result r, (Guard.bare d path t).run a = .ok (result,r) →
+      Interval cx pos (BodyEntry.recordingStart cx.st) r) ∧ Interval cx pos m cx.st := by
+  have cost : Charged pos (.mk (.path path) pos) := fun _ => Guard.Observed.patternCost _
+  obtain ⟨before,later⟩ := outer.outside pos cost
+  obtain ⟨_,active,walks⟩ := outer.active
+  have resolve := walks pos cost d (Nat.lt_succ_self _) path (some t)
+  exact ⟨fun _ _ run => .seq before (bareInterval resolve run active),later⟩
+
+/-- Only product and constructor payloads need child lookup proofs.
+All path decisions, including those in temporary alternatives, follow
+from the committed observations at this leaf. -/
+def HasChildren : _root_.Surface.Pattern → Prop
+  | .mk (.tuple _) _ | .mk (.positional ..) _ | .mk (.named ..) _ => True
+  | _ => False
+
+theorem orderedLookups {level ip} {p : _root_.Surface.Pattern}
+    (same : q.toCx = scanCx { c with met := none })
+    (facts : ReplayAt q.toCx u p t level)
+    (run : (Check.patternAt (d+2) p t none).run u = .ok (ip,z))
+    (scrutinee : Index.Good (Index.extent u) t ∧
+      ∀ id, t = .def_ id → c.st.types[id]? = u.types[id]?)
+    (intervals : ArmIntervals q.toCx (d+2) u z p)
+    (payload : HasChildren p → Guard.Lookups q.toCx (d+2) u p t) :
+    Guard.Lookups q.toCx (d+2) u p t := by
+  obtain ⟨kind,pos⟩ := p
+  cases kind <;> try exact True.intro
+  case path =>
+    have both := intervals.path (t := t)
+    exact replayPath same facts run scrutinee both.1 both.2
+  all_goals exact payload True.intro
+
+open Guard.Observed RecordingFrame in
+theorem ArmIntervals.leaf {cx : Cx} {leaf : _root_.Surface.Pattern} {j}
+    (outer : ArmIntervals cx (j+3) a m leaf) :
+    LeafIntervals cx j a m t leaf := by
+  obtain ⟨f,start,walks⟩ := outer.active
+  have frame (sp : Span) (cost : Charged sp leaf) :
+      Interval cx sp (BodyEntry.recordingStart cx.st) a ∧ Interval cx sp m cx.st ∧
+      ∀ path, Walks (policy cx sp) f (Check.resolveCtorAt (j+2) path (some t)) :=
+    ⟨(outer.outside sp cost).1,(outer.outside sp cost).2,
+      fun path => walks sp cost (j+2) (Nat.lt_succ_self _) path _⟩
+  obtain ⟨kind,pos⟩ := leaf
+  cases kind <;> try exact True.intro
+  case path => exact outer.path
+  case positional path ps =>
+    intro i r v atSite
+    constructor
+    · intro sp mem
+      obtain ⟨before,_,resolve⟩ := frame sp (positionalCharge mem)
+      exact .seq before ((resolve path) atSite.hit start).2
+    · intro sp mem
+      exact (frame sp (positionalCharge mem)).2.1
+  case named path xs other =>
+    intro i r v atSite
+    constructor
+    · intro sp mem
+      obtain ⟨before,_,resolve⟩ := frame sp (namedCharge mem)
+      exact .seq before ((resolve path) atSite.hit start).2
+    · intro sp mem
+      exact (frame sp (namedCharge mem)).2.1
+
+open Guard.Observed RecordingFrame in
 theorem ArmIntervals.route {cx : Cx} {p : _root_.Surface.Pattern} {level k binds}
     (outer : ArmIntervals cx d u z p) (facts : ReplayAt cx u p t level) :
     RouteIntervals cx d u z t p k binds := by
   intro leaf j a v fuel descent _single _pick
-  obtain ⟨f,start,walks⟩ := outer.active
-  have depth := descentDepth descent
-  have frame (sp : Span) (cost : Charged sp leaf) :
-      Active f a ∧ Interval cx sp (BodyEntry.recordingStart cx.st) a ∧
-      Interval cx sp v cx.st ∧
-      ∀ path, Walks (policy cx sp) f (Check.resolveCtorAt (j+2) path (some t)) := by
-    have root := descentCharge descent cost
-    obtain ⟨first,last⟩ := outer.outside sp root
-    have resolve := walks sp root
-    obtain ⟨active,l,r⟩ := descentIntervals outer.walk resolve descent (facts.room sp) cost start
-    exact ⟨active,.seq first l,.seq r last,fun path => resolve (j+2) depth path _⟩
-  obtain ⟨kind,pos⟩ := leaf
-  cases kind <;> try exact True.intro
-  case path path =>
-    obtain ⟨active,before,later,resolve⟩ := frame pos (fun _ => Guard.Observed.patternCost _)
-    exact ⟨fun _ _ run => .seq before (bareInterval (resolve path) run active),later⟩
-  case positional path ps =>
-    intro i r m atSite
-    constructor
-    · intro sp mem
-      obtain ⟨active,before,_,resolve⟩ := frame sp (positionalCharge mem)
-      exact .seq before ((resolve path) atSite.hit active).2
-    · intro sp mem
-      exact (frame sp (positionalCharge mem)).2.2.1
-  case named path xs other =>
-    intro i r m atSite
-    constructor
-    · intro sp mem
-      obtain ⟨active,before,_,resolve⟩ := frame sp (namedCharge mem)
-      exact .seq before ((resolve path) atSite.hit active).2
-    · intro sp mem
-      exact (frame sp (namedCharge mem)).2.2.1
+  exact (outer.descend facts descent).leaf
 
 theorem routeWrites {level ip} {p : _root_.Surface.Pattern} {binds cs} {k : Check.Ctor}
     (same : q.toCx = scanCx { c with met := none })

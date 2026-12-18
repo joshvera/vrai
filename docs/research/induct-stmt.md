@@ -948,6 +948,13 @@ probe. `scheduleSize` keeps the scrutinee's allocated index in bounds.
 The declaration comparison uses the checked suffix of this callable.
 The recursive inputs and `MatchIntervals` remain hypotheses.
 
+`ArmIntervals.descend` retains every charged role through expansion,
+including sites nested in a payload. `orderedLookups` derives path
+decisions through `ArmIntervals.path` at two or more checker steps.
+Scalar literals and wildcards have no lookup obligation. Tuple,
+positional and named patterns still require `Guard.Lookups` for the
+whole composite, including the constructor and each child.
+
 `Window.push` recovers the original binding state, including the role
 write, from a singleton miss and the checked probe. `Window.fieldStep`
 installs this local at the payload index or skips a wildcard. It needs
