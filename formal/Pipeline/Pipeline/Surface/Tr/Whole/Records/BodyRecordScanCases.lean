@@ -388,10 +388,20 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
     ProjectionBase c d b x y m (depth-1) (n-2) σ → y.ty = .def_ id →
     c.wantAtRec c.unit x.sp = none → SmallerValues rs Φ Γ c d →
     ∃ term, trAt (n-2+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ x = .ok term
+  tupleBase : ∀ {Γ c d b x j pos s w r m v z f τ depth n dst y σ cs},
+    Visit rs (d+1) b (.mk (.component x j pos) s) w r m v z f Γ c τ → n+1 ≤ f →
+    Scanned depth (scanCx c) (n+1) (.value (.mk (.component x j pos) s)) →
+    c.wantAtRec c.unit s = some dst → ¬ DirectReceiver b c x →
+    ProjectionBase c d b x y m (depth-1) (n-2) σ → y.ty = .tuple cs → cs[j]? = some r.ty →
+    (∀ {target}, c.wantAtRec c.unit x.sp = some target → ConversionPair y.ty target ∧
+      Front.lay c.st Front.layDepth target = some σ ∧ PartsAt c 64 y.ty target σ) →
+    SmallerValues rs Φ Γ c d →
+    ∃ term, trAt (n-2+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ x = .ok term
   marked : ∀ {Γ c d b e w r m v z f τ depth n dst},
     Visit rs (d+1) b e w r m v z f Γ c τ → n+1 ≤ f →
     Scanned depth (scanCx c) (n+1) (.value e) → c.wantAtRec c.unit e.sp = some dst →
     Enclosing e.k → (¬ ∃ p args gs base, e.k = .struct p args gs base) →
+    (¬ ∃ x j pos, e.k = .component x j pos) →
     (∀ x field, e.k = .field x field → DerivedRun d b x field r m) →
     SmallerValues rs Φ Γ c d →
     ∃ a, tr n Φ Γ {c with met := some (c.unit,e.sp.lo,e.sp.hi)} e = .ok ⟨τ,a⟩
@@ -414,6 +424,21 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
     Scanned depth (scanCx c) n (.value (.mk (.match_ e xs) s)) → c.wantAtRec c.unit s = none →
     ValuePayloadChildren Φ Γ c st b d e xs w τ depth n (PendingArm Φ τ) ∧
     OrderedValueChildren Φ Γ c st b d e xs w τ depth n (PendingArm Φ τ)
+
+theorem ScanCases.component {x j pos dst} (laws : ScanCases rs Φ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.component x j pos) s) w raw mid result after fuel Γ c τ)
+    (fits : n+1 ≤ fuel)
+    (scan : Scanned depth (scanCx c) (n+1) (.value (.mk (.component x j pos) s)))
+    (hit : c.wantAtRec c.unit s = some dst) (go : SmallerValues rs Φ Γ c d) :
+    ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.component x j pos) s) =
+      .ok ⟨τ,a⟩ := by
+  refine here.markedComponent selected scan hit ?_
+  intro v σ cs base ty item
+  by_cases direct : DirectReceiver b c x
+  · exact (here.directTuple (Φ := Φ) selected base direct).2
+  exact laws.tupleBase here fits scan hit direct base ty item
+    (fun h => here.tupleDestination selected laws.frames base h) go
 
 /-- Quantify the target environment inside the checker-depth induction.
 A computed spread can now use the same induction hypothesis at a
@@ -443,6 +468,9 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
     · obtain ⟨dst,hit⟩ := Option.ne_none_iff_exists'.mp plain
       obtain ⟨n,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom test).2)
       apply visit.converted selected form laws.frames hit
+      by_cases component : ∃ x j pos, kind = .component x j pos
+      · obtain ⟨x,i,pos,rfl⟩ := component
+        exact laws.component selected visit room test hit go
       by_cases field : ∃ x f, kind = .field x f
       · obtain ⟨x,f,rfl⟩ := field
         refine (visit.markedField (Φ := Φ) selected test hit ?_).elim (fun call => ?_) id
@@ -451,8 +479,8 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
           by_cases direct : DirectReceiver a c x
           · exact (visit.directBase (Φ := Φ) selected base direct).2
           exact laws.receiver visit room test hit direct base ty free go
-        exact laws.marked visit room test hit form record (by rintro _ _ eq; cases eq; exact call) go
-      exact laws.marked visit room test hit form record
+        exact laws.marked visit room test hit form record component (by rintro _ _ eq; cases eq; exact call) go
+      exact laws.marked visit room test hit form record component
         (fun x f eq => (field ⟨x,f,eq⟩).elim) go
     exact laws.meet visit room test plain form go
   cases kind <;> try exact laws.other visit room test plain trivial go

@@ -2727,6 +2727,15 @@ and recovers both the checked pair and its layout. The nested
 comparison follows from the operand's own scan using the same
 `PartsAt.ofSite` proof as the outer conversion.
 
+## Checkpoint 250
+
+The induction now excludes components from the generic marked
+callback. Direct operands use the receiver proof. For the others
+the only translation requested is the smaller expected-layout
+operand with the originating marker. Any operand conversion is
+accompanied by its actual pair, layout and comparison proof.
+The component control uses this dispatch to obtain trAt.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -2006,8 +2006,8 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.field e field) s) τ :=
   here.converted roots trivial frames hit inner
 
--- A component needs only the marked value translation. The scan
--- induction recovers the outer conversion and the trAt result.
+-- The component case uses the operand scan and recovers the outer
+-- conversion and the trAt result without the generic marked callback.
 open TypedTLA in
 example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     {d b e i pos s w raw mid result after fuel Γ c τ depth n dst}
@@ -2019,8 +2019,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
       (.value (.mk (.component e i pos) s)))
     (go : SmallerValues rs Φ Γ c d) :
     ∃ a, trAt (n+2) Φ Γ c τ (.mk (.component e i pos) s) = .ok a := by
-  have inner := laws.marked here fits scan hit trivial (by rintro ⟨_,_,_,_,eq⟩; contradiction)
-    (by intros; contradiction) go
+  have inner := laws.component roots here fits scan hit go
   exact (here.converted (Φ := Φ) roots trivial laws.frames hit inner).2
 
 -- A converted stored field spends three units before the receiver.
@@ -4008,6 +4007,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.projectComponent, ``Visit.markedComponent,
     ``Visit.directTuple,
     ``PartsAt.ofSite, ``Visit.tupleDestination,
+    ``ScanCases.component,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
