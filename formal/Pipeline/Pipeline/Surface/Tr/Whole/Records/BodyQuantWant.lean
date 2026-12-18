@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantCases
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordingScope
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingNodes
 
 /-! F0019, #440. Frame a single coercion destination across committed
 checker calls. A different occurrence may genuinely need a coercion. -/
@@ -143,6 +143,15 @@ theorem wantClear {j : BodyHistory.Slots.Focus} {m : St}
     rw [ite_eq_left active,name,key]
   · rename_i off
     rw [ite_eq_right off,owner]
+
+/-- The intrinsic stamp preserves both coercion maps, including at
+the protected address. Only the expected call needs separation. -/
+theorem wantValues (r : Address) : ValueRules (wantPolicy r) r := by
+  constructor
+  · intro sp f s mode writes _ _ b x t run
+    exact ⟨(writes run).1,(writes run).2.1⟩
+  · intro a m e x w mode _ h away
+    exact wantClear (j := ⟨r,mode⟩) h away
 
 abbrev KeepsWant (k : Address) {α : Type} (f : Check.M α) := Keeps (wantPolicy k) f
 

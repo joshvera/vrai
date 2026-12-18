@@ -16,6 +16,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordingVisit
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingPass
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingLoop
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingScope
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingNodes
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -1323,6 +1324,32 @@ theorem generatedDeclaration {u j : Nat} {sp : Span} {s t : Check.St} {sub}
 
 end DeclarationEntry
 
+section GeneratedStamp
+open BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- A generated Boolean may share both unit and span with an ordinary
+type and fallback destination. Neither lookup observes its writes. -/
+theorem generatedBool {u : Nat} {sp : Span} {s t : Check.St} {key : String}
+    {d : Nat} {x : Bool} {w : Option Check.Ty} {y : Check.V}
+    (start : Active ⟨⟨u,none,sp,none,none⟩,u,some key,true,false⟩ s)
+    (run : (Check.exprAt (d+3) (.mk (.bool x) sp) w).run s = .ok (y,t)) :
+    ordinarySlot u sp t = ordinarySlot u sp s ∧
+      wantSlot ⟨u,none,sp,none,none⟩ t = wantSlot ⟨u,none,sp,none,none⟩ s := by
+  let r : Address := ⟨u,none,sp,none,none⟩
+  let k : Focus := ⟨r,u,some key,true,false⟩
+  have src : Good k (_root_.Surface.Expr.mk (.bool x) sp) := by
+    right
+    intro live
+    have collision : some key = none := live.2
+    contradiction
+  have raw (p : Policy) : Walks p k (Check.exprBodyAt (d+1) (.mk (.bool x) sp) w) := by
+    rw [Check.exprBodyAt.eq_def]
+    exact Walks.pure _
+  have ty := Walks.exprAt (typeValues (r := r) rfl) src (raw _) run start
+  have dest := Walks.exprAt (wantValues r) src (raw _) run start
+  exact ⟨ordinaryFrame ty.2 (fun call allowed => allowed call),wantFrame dest.2⟩
+
+end GeneratedStamp
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -2857,6 +2884,8 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``BodyHistory.RecordingFrame.typeValues, ``BodyHistory.RecordingFrame.Walks.exprInnerAt,
+    ``BodyHistory.RecordingFrame.Walks.exprAt, ``wantValues, ``generatedBool,
     ``BodyHistory.RecordingFrame.Walks.attempt, ``BodyHistory.RecordingFrame.Walks.withBody,
     ``BodyHistory.RecordingFrame.Walks.withSubst, ``BodyHistory.RecordingFrame.Walks.withSelfTy,
     ``BodyHistory.RecordingFrame.Walks.inDeclaration, ``generatedDeclaration,
