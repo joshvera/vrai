@@ -1847,6 +1847,15 @@ tuple items and earlier fields keep their actual checker runs.
 `localAgreement` closes predicate sources and isolates the action
 statement obligation at those same scopes.
 
+## Checkpoint 124
+
+For each successful action let, a name absent afterwards was absent
+beforehand. `actionLetLocal` compares the actual checker writes with
+the actual translator plan. Even if the two action classifications
+are still unknown, a lookup can change only for `(step)`, and only
+with a positive target call and a negative checker probe after the
+same annotation. The control exercises `(tuple)` across all let moves.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

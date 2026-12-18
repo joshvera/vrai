@@ -179,4 +179,105 @@ theorem ValuePath.localAgreement {e w} (path : ValuePath rs Γ c d b e w n)
   | false => exact (predicateLocals selected site).restore body
   | true => exact (actions site body locals).restore body
 
+open BodyBindings (Write push origin origins planOrigins Introduced)
+
+private theorem absentWrites {ws : List Write} {name : String}
+    (absent : visible (ws.foldl push b) name = none) :
+    visible b name = none ∧ ∀ o ∈ ws.map Write.origin, o.name ≠ name := by
+  induction ws generalizing b with
+  | nil => exact ⟨absent,by simp⟩
+  | cons w ws ih =>
+    obtain ⟨prior,miss⟩ := ih (b := push b w) absent
+    rw [BodyBindings.visiblePush] at prior
+    split at prior
+    · contradiction
+    rename_i ne
+    exact ⟨prior,List.forall_mem_cons.mpr ⟨Ne.symm ne,miss⟩⟩
+
+private theorem absentPlan {Φ : FnTyEnv} {r : PRes Φ} {bound x p t τ name}
+    (matched : matchBinding n c bound x p t τ = .ok r)
+    (miss : ∀ o ∈ planOrigins bound p, o.name ≠ name) :
+    r.cx.locals.lookup name = c.locals.lookup name := by
+  obtain ⟨ws,order,ctx,lets⟩ := BodyBindings.planRun matched
+  rw [← order] at miss
+  rw [ctx]
+  suffices ∀ ls : List (String × Var),
+      (ws.foldl (fun acc w => w.localEntry :: acc) ls).lookup name = ls.lookup name from
+    this _
+  clear ctx order lets
+  induction ws with
+  | nil => exact fun _ => rfl
+  | cons w ws ih =>
+    obtain ⟨ne,rest⟩ := List.forall_mem_cons.mp miss
+    intro ls
+    rw [List.foldl_cons,ih rest]
+    have key : w.localEntry.1 = (origin w).name := by cases w <;> rfl
+    have pair : w.localEntry = ((origin w).name,w.localEntry.2) := by rw [← key]
+    rw [pair,List.lookup_cons,beq_eq_false_iff_ne.mpr (Ne.symm ne)]
+
+private theorem introducedBody {p e w bound ws}
+    (run : Introduced d p e w b bound z ws) : z.body = b.body := by
+  cases run with
+  | choice _ _ rhs _ _ => exact (BodyExpr.exprPreserves rhs).1
+  | value probe rhs _ =>
+    exact (BodyExpr.exprPreserves rhs).1.trans (BodyExpr.probePreserves probe).1
+  | action probe edge _ | destruct probe edge _ _ _ =>
+    exact ((BodyExpr.Lexical.Safe.addStep _).run edge).1.trans (BodyExpr.probePreserves probe).1
+
+private theorem noSource {p : Pattern} {name bound}
+    (miss : ∀ o ∈ planOrigins bound p, o.name ≠ name) :
+    ∀ o ∈ origins p, o.name ≠ name := by
+  unfold planOrigins at miss
+  split at miss
+  · exact miss
+  · exact List.forall_mem_cons.mp miss |>.2
+  · exact miss
+
+private theorem simpleLookup {x : Ident} {path pat name}
+    (miss : ∀ o ∈ origins (.mk (.path ⟨[x],path⟩) pat), o.name ≠ name) :
+    (c.bind x.text).locals.lookup name = c.locals.lookup name := by
+  have ne : x.text ≠ name := by simpa [origins,BindingOrigin.name,Check.pathText] using miss
+  simp only [Cx.bind,Cx.bindVar,List.lookup_cons,beq_eq_false_iff_ne.mpr (Ne.symm ne)]
+
+/-- The only possible extra action-let local is the step alias when
+the target selected an action but the checker probe returned none. -/
+theorem actionLetLocal {p ann e sp cost Δ next name}
+    (plain : b.structLets = false)
+    (head : (Check.stepStmtAt (d+1) (.let_ p ann e sp)).run b = .ok ((),z))
+    (move : BodyStmt.Move Γ c n z true (.let_ p ann e sp) cost Δ next)
+    (absent : visible z name = none) :
+    visible b name = none ∧ (next.locals.lookup name = c.locals.lookup name ∨
+      (name = "(step)" ∧ calledAction c e ≠ none ∧ ∃ w u a,
+        (ann.mapM (Check.tyAt d)).run b = .ok (w,u) ∧
+        (Check.actionCallAt d e).run u = .ok (none,a))) := by
+  obtain ⟨w,u,bound,a,ws,read,introRun,post⟩ := BodyBindings.stepRun plain head
+  rw [post] at absent
+  obtain ⟨old,miss⟩ := absentWrites absent
+  rw [BodyBindings.introducedOrigins introRun] at miss
+  have body := (introducedBody introRun).trans (annotationBody read)
+  unfold visible at old
+  rw [body] at old
+  refine ⟨old,?_⟩
+  cases move with
+  | name | choice => exact .inl (simpleLookup (noSource miss))
+  | pattern _ _ _ _ matched _ => exact .inl (absentPlan (c := c.deeper) matched (noSource miss))
+  | bound _ called _ _ matched _ _ =>
+    cases bound with
+    | true => exact .inl (absentPlan (c := c.deeper) matched miss)
+    | false =>
+      by_cases alias : name = "(step)"
+      · cases introRun with
+        | choice _ _ _ _ pat =>
+          subst p
+          exact .inl (absentPlan (c := c.deeper) (bound := true) matched miss)
+        | value probe _ _ =>
+          exact .inr ⟨alias,by rw [called]; simp,_,_,_,read,probe⟩
+      left
+      apply absentPlan (c := c.deeper) matched
+      unfold planOrigins
+      split
+      · exact miss
+      · exact List.forall_mem_cons.mpr ⟨Ne.symm alias,miss⟩
+      · exact miss
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

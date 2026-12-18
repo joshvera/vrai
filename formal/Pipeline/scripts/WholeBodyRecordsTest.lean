@@ -493,6 +493,17 @@ example {st b : Check.St} {rs : BodyLimits.RequestRoots st}
     (absent : BodyBindings.visible b name = none) : c.deeper.locals.lookup name = none :=
   path.localAgreement selected actions name absent
 
+-- Internal tuple slots participate in the same lookup order as source names.
+example {b z : Check.St} {d p ann e sp Γ c n cost Δ next}
+    (plain : b.structLets = false)
+    (head : (Check.stepStmtAt (d+1) (.let_ p ann e sp)).run b = .ok ((),z))
+    (move : BodyStmt.Move Γ c n z true (.let_ p ann e sp) cost Δ next)
+    (absent : BodyBindings.visible z "(tuple)" = none) :
+    next.locals.lookup "(tuple)" = c.locals.lookup "(tuple)" := by
+  rcases (actionLetLocal plain head move absent).2 with same | ⟨bad,_⟩
+  · exact same
+  contradiction
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2222,6 +2233,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.shortWrite, ``Visit.shortLocal,
     ``nullarySlot, ``Visit.shortConstructor,
     ``Visit.rowShorts,
+    ``actionLetLocal,
     ``ValuePath.localSource, ``ValuePath.localAgreement,
     ``ReflectsLocals.annotation, ``ReflectsLocals.valueMove, ``predicateLocals,
     ``ReflectsLocals.root, ``ReflectsLocals.restore, ``ReflectsLocals.sameRead,
