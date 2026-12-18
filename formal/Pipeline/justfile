@@ -216,7 +216,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked shadowing and retained writes across tuple lets, match arms and an action probe' "$log"
     lake build Pipeline.Surface.Tr.Whole.Records.BodyExpr Pipeline.Surface.Tr.Whole.Records.BodyExprTyped Pipeline.Surface.Tr.Whole.Records.BodyExprMatch Pipeline.Surface.Tr.Whole.Records.BodyExprIf Pipeline.Surface.Tr.Whole.Records.BodyExprScope Pipeline.Surface.Tr.Whole.Records.BodyExprScan Pipeline.Surface.Tr.Whole.Records.BodyExprNat Pipeline.Surface.Tr.Whole.Records.BodyExprSequence Pipeline.Surface.Tr.Whole.Records.BodyExprPattern Pipeline.Surface.Tr.Whole.Records.BodyExprCases SpockIR.Eval
     lake env lean -j1 scripts/WholeBodyExprTest.lean | tee "$log"
-    grep -Fxq 'Verified 304 expression axiom reports' "$log"
+    grep -Fxq 'Verified 305 expression axiom reports' "$log"
     grep -Fxq 'Checked a Nat then block joined with an Int else at the fuel boundary' "$log"
     grep -Fxq 'Checked a direct else after leaving the then scope and rejected a leaked local' "$log"
     grep -Fxq 'Checked an annotated shadowing then block at the conditional fuel boundary' "$log"
@@ -249,6 +249,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked declaration order and Nat conversion for reversed record fields' "$log"
     grep -Fxq 'Checked explicit field coverage and named constructor fallback' "$log"
     grep -Fxq 'Checked ambiguous global and indexed constructor resolution' "$log"
+    grep -Fxq 'Checked global and qualified nullary paths at the second slot' "$log"
     grep -Fxq 'Checked inherited fields from variable and computed spreads' "$log"
     grep -Fxq 'Checked source-order overrides before a receiver spread' "$log"
     grep -Fxq 'Checked receiver lookup inside a computed spread override' "$log"

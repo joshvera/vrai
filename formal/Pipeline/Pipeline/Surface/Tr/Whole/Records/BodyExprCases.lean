@@ -532,63 +532,7 @@ theorem BodyUse.initializers {p args gs base fs d Δ cx id name}
       checked (fun _ _ _ _ => shape)).2
 
 section
-open BodyStmt.Guard (variantRun variants)
-open BodyHistory (bindRun okBind)
-
-/-- Resolution either indexes a variant directly or uses a singleton
-entry in the unqualified constructor table. -/
-def CtorSource (z : St) (t : Check.Ty) (i : Nat) : Prop :=
-  (∃ cs, variants z t = some cs ∧ i < cs.length) ∨
-  ∃ key id, t = .def_ id ∧ z.ctors.get? key = some [(id,i)]
-
-private theorem indexedCtor {t cs i} {test : Check.Ctor → Bool}
-    (rows : variants z t = some cs) (index : cs.findIdx? test = some i) : CtorSource z t i :=
-  .inl ⟨cs,rows,List.findIdx?_eq_some_iff_getElem.mp index |>.choose⟩
-
-theorem ctorSource {p t i}
-    (hit : (Check.resolveCtorAt n p w).run b = .ok (some (t,i),z)) : CtorSource z t i := by
-  cases n with
-  | zero => rw [Check.resolveCtorAt.eq_def] at hit; contradiction
-  | succ n =>
-    rw [Check.resolveCtorAt.eq_def] at hit
-    have scope : (Check.scopedPath p).run b = .ok (Check.scopedPath.go b b.cur p.segments,b) := rfl
-    simp only [StateT.run_bind,scope,okBind,StateT.run_get,pure_bind] at hit
-    generalize Check.scopedPath.go b b.cur p.segments = pair at hit
-    obtain ⟨j,xs⟩ := pair
-    match xs with
-    | [] | _::_::_::_ => dsimp only at hit; cases hit
-    | [x] =>
-      dsimp only at hit
-      cases w
-      case' none => dsimp only at hit
-      case' some t =>
-        simp only [StateT.run_bind,variantRun,okBind] at hit
-        split at hit
-        case' h_1 cs rows =>
-          split at hit
-          · rename_i idx index
-            cases hit
-            exact indexedCtor rows index
-      all_goals
-        split at hit
-        · obtain ⟨_,_,bad,_⟩ := bindRun hit; contradiction
-        simp only [StateT.run_bind,StateT.run_get,pure_bind] at hit
-        split at hit
-        · rename_i id tag key
-          cases hit
-          exact .inr ⟨_,_,rfl,key⟩
-        · contradiction
-        · split at hit <;> cases hit
-    | [y,x] =>
-      -- Both generic owners and qualified names consult the variant list.
-      -- An alias lookup can move the state before that read.
-      simp only [StateT.run_bind,StateT.run_get,pure_bind] at hit
-      repeat' first
-        | solve | cases hit
-        | solve | cases hit; apply indexedCtor <;> assumption
-        | simp only [StateT.run_bind,StateT.run_get,pure_bind,variantRun,okBind] at hit
-        | split at hit
-        | obtain ⟨⟨_,_⟩,_,hit⟩ := BodyHistory.bindResult hit
+open BodyStmt.Guard (variantRun)
 
 theorem CtorSource.declared {t i}
     (source : CtorSource z t i) (table : BodyStmt.Guard.Registry st)

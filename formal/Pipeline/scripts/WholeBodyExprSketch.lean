@@ -55,7 +55,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   have writes : PathRecording rs c := by
     sorry -- [pathRecorded] terminal slot and final read agree, with no instance conflict
   have ctors : CtorRecording rs c := by
-    sorry -- [ctorPayload] plain index bound and row stability through aliases and generic substitution
+    sorry -- [ctorPayload] allocated global owner, singleton correspondence and row stability through substitution
   by_cases setForm : ∃ es, kind = .set es
   · obtain ⟨es,rfl⟩ := setForm
     exact go.setTerm plain reached.toFrame reached.path checked rawLayout (collectionRead read)
@@ -97,8 +97,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
         rw [reached.path.noModelConst] at ctx
         contradiction
       | ctor pick decl empty write =>
-        exact ⟨target,rawLayout,ctorTerm .simple budget writes ctors reached.finalState plain reached.path checked
-          (reached.finalState.symm ▸ rawLayout) decl (.inl rfl) empty write⟩
+        exact ⟨target,rawLayout,ctorTerm reached.selected .simple budget writes ctors reached.finalState plain reached.path checked
+          (reached.finalState.symm ▸ rawLayout) decl (.inl ⟨rfl,pick⟩) empty write⟩
   | genericPath p args member =>
     cases member with
     | none =>
@@ -109,7 +109,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     | some m =>
       obtain ⟨_,_,_,_,_,_,_,_,decl,hit,empty,write⟩ := genericRun checked
       have bound := (List.findIdx?_eq_some_iff_findIdx_eq.mp hit).1
-      exact ⟨target,rawLayout,ctorTerm .member budget writes ctors reached.finalState plain reached.path checked
+      exact ⟨target,rawLayout,ctorTerm reached.selected .member budget writes ctors reached.finalState plain reached.path checked
         (reached.finalState.symm ▸ rawLayout) decl (.inr bound) empty write⟩
   | field x f =>
     by_cases stored : c.resAtRec c.unit f.span = none

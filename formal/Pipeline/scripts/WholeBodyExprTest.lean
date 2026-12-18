@@ -116,7 +116,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``bitLayoutNoNat, ``LayoutRecording.argument,
     ``Initializers.tables, ``Initializers.declaration,
     ``Initializers.cut, ``Initializers.before, ``BodyUse.initializers,
-    ``VisitPath.checkedModel, ``ctorSource, ``CtorSource.declared, ``BraceCtor.exclude,
+    ``VisitPath.checkedModel, ``ctorSource, ``CtorSource.bound, ``CtorSource.declared, ``BraceCtor.exclude,
     ``ordinaryRun, ``spreadRun, ``recordInitializers, ``recordPreserves, ``BodyUse.spreadTerm,
     ``ScanTrace.atTypeRoom, ``FieldValues.terms, ``RowValues.children,
     ``ScanTrace.recordRoom, ``recordTuple, ``BodyUse.recordTerm,
@@ -917,6 +917,15 @@ private def checkNullary (initial : Check.St) (e : Expr) (want : Option Check.Ty
   let empty := path "Empty" 54
   let _ ← checkNullary st (.mk (.path empty) empty.span) (some (.def_ 0)) empty.span
     (.def_ 0) 1 (.sum .int .bool)
+  let explicit : Check.St := { start with
+    types := #[⟨"ResultType",.variant [⟨"Value",[⟨"0",.int⟩]⟩,⟨"Empty",[]⟩]⟩]
+    typeUnits := #[0], names := start.names.insert "ResultType" (.def_ 0)
+    ctors := start.ctors.insert "Empty" [(0,1)] }
+  let qualified : Path := ⟨[⟨"ResultType",65,75⟩,⟨"Empty",77,82⟩],⟨65,82⟩⟩
+  for name in [empty,qualified] do
+    let _ ← checkNullary explicit (.mk (.path name) name.span) none name.span
+      (.def_ 0) 1 (.sum .int .bool)
+  IO.println "Checked global and qualified nullary paths at the second slot"
   let opt := path "None" 60
   let _ ← checkNullary st (.mk (.path opt) opt.span) (some (.option .int)) opt.span
     (.option .int) 0 (.sum .bool .int)

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 49
+# F0019 expression induction, #440 checkpoint 50
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,19 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 50 shares `ctorSource` with nullary paths.
+`CtorSource.bound` gets the index from the actual resolution. A
+direct search supplies its own bound. For a global name the proof
+uses the selected model's registry, the preserved row and
+`GlobalCtor`. The latter records owner allocation at the body exit
+and persistence of the singleton entry. The constructor list read
+before the resolution write agrees with the list at exit.
+
+The new control checks an unqualified global name and a qualified
+name without an expected type. Both select slot one after a payload
+constructor and need the extra path fuel step. There are 22 named
+obligations, including the remaining `ctorPayload` table laws.
 
 Checkpoint 49 derives constructor exclusion for an ordinary struct
 row. `ctorSource` identifies either a variant search with an in-bounds
@@ -911,8 +924,8 @@ that branch. This does not resolve `constReplay`.
 `ctorTerm` covers ordinary and generic paths. Both pay the extra step
 for `trPath` in the local `PathBudget` premise. `variantAfter` shows the
 constructor list can be read at the actual body exit. `ctorPayload`
-still needs a stable nominal row under substitution and an in-bounds
-index for ordinary paths. Generic members get the bound directly from
+still needs a stable nominal row under substitution and the global
+entry facts described at checkpoint 50. Generic members get the bound directly from
 `findIdx?`. `RetainsType.constructors` uses the bound to exclude a
 missing constructor list. It recovers the declared variant or the
 built-in option constructors. `DeclaredCtors.payload`

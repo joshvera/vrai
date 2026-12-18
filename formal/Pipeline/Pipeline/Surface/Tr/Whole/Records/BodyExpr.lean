@@ -533,17 +533,108 @@ theorem RetainsType.constructors {z : St} {t cs j}
     obtain ⟨_,row⟩ := same.declaration read (by intro bad; contradiction)
     exact .variant (by rw [clear]; rfl) row
 
-/-- Keep the relevant declaration row and bound the bare constructor
-table index. Generic members already have a bound from findIdx?. -/
+section
+open BodyStmt.Guard (variantRun variants)
+open BodyHistory (bindRun okBind)
+variable {b z : St} {w : Option Check.Ty}
+
+/-- Resolution either indexes a variant directly or uses a singleton
+entry in the unqualified constructor table. -/
+def CtorSource (z : St) (t : Check.Ty) (i : Nat) : Prop :=
+  (∃ cs, variants z t = some cs ∧ i < cs.length) ∨
+  ∃ key id, t = .def_ id ∧ z.ctors.get? key = some [(id,i)]
+
+private theorem indexedCtor {t cs i} {test : Check.Ctor → Bool}
+    (rows : variants z t = some cs) (index : cs.findIdx? test = some i) : CtorSource z t i :=
+  .inl ⟨cs,rows,List.findIdx?_eq_some_iff_getElem.mp index |>.choose⟩
+
+theorem ctorSource {p t i}
+    (hit : (Check.resolveCtorAt n p w).run b = .ok (some (t,i),z)) : CtorSource z t i := by
+  cases n with
+  | zero => rw [Check.resolveCtorAt.eq_def] at hit; contradiction
+  | succ n =>
+    rw [Check.resolveCtorAt.eq_def] at hit
+    have scope : (Check.scopedPath p).run b = .ok (Check.scopedPath.go b b.cur p.segments,b) := rfl
+    simp only [StateT.run_bind,scope,okBind,StateT.run_get,pure_bind] at hit
+    generalize Check.scopedPath.go b b.cur p.segments = pair at hit
+    obtain ⟨j,xs⟩ := pair
+    match xs with
+    | [] | _::_::_::_ => dsimp only at hit; cases hit
+    | [x] =>
+      dsimp only at hit
+      cases w
+      case' none => dsimp only at hit
+      case' some t =>
+        simp only [StateT.run_bind,variantRun,okBind] at hit
+        split at hit
+        case' h_1 cs rows =>
+          split at hit
+          · rename_i idx index
+            cases hit
+            exact indexedCtor rows index
+      all_goals
+        split at hit
+        · obtain ⟨_,_,bad,_⟩ := bindRun hit; contradiction
+        simp only [StateT.run_bind,StateT.run_get,pure_bind] at hit
+        split at hit
+        · rename_i id tag key
+          cases hit
+          exact .inr ⟨_,_,rfl,key⟩
+        · contradiction
+        · split at hit <;> cases hit
+    | [y,x] =>
+      -- Both generic owners and qualified names consult the variant list.
+      -- An alias lookup can move the state before that read.
+      simp only [StateT.run_bind,StateT.run_get,pure_bind] at hit
+      repeat' first
+        | solve | cases hit
+        | solve | cases hit; apply indexedCtor <;> assumption
+        | simp only [StateT.run_bind,StateT.run_get,pure_bind,variantRun,okBind] at hit
+        | split at hit
+        | obtain ⟨⟨_,_⟩,_,hit⟩ := BodyHistory.bindResult hit
+
+/-- A global constructor entry needs an allocated owner in the body
+state and the same singleton in the final registry. Direct variant
+searches carry their own index bound. -/
+def GlobalCtor (z st : St) (t : Check.Ty) (i : Nat) : Prop :=
+  ∀ key id, t = .def_ id → z.ctors.get? key = some [(id,i)] →
+    id < z.types.size ∧ st.ctors.get? key = some [(id,i)]
+
+theorem CtorSource.bound {t i cs u}
+    (source : CtorSource b t i) (table : BodyStmt.Guard.Registry st)
+    (decl : (Check.variantCtors t).run b = .ok (cs,u))
+    (write : (Check.noteRes sp (.ctor t i)).run u = .ok ((),z))
+    (same : RetainsType z st t) (global : GlobalCtor z st t i) :
+    i < (cs.getD []).length := by
+  have finalRead := variantAfter decl write
+  rw [variantRun] at decl finalRead
+  cases decl
+  rcases source with ⟨ctors,read,lt⟩ | ⟨key,id,rfl,hit⟩
+  · rw [read]
+    exact lt
+  · have kept := (BodyHistory.Pass.Safe.noteRes _ _).tables write
+    obtain ⟨allocated,last⟩ := global key id rfl (by rw [kept.globals]; exact hit)
+    obtain ⟨ctors,k,read,slot⟩ := table _ _ _ last
+    have eq := same id rfl allocated
+    have visible : variants z (.def_ id) = some ctors := by
+      simpa only [variants,getElem!_def,eq] using read
+    rw [visible] at finalRead
+    rw [← (Prod.mk.inj (Except.ok.inj finalRead)).1]
+    exact (List.getElem?_eq_some_iff.mp slot).choose
+
+end
+
+/-- Preserve the result row. An unqualified global hit additionally
+needs its owner and the singleton correspondence. -/
 def CtorRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
   ∀ {p kind sp d b w n raw z cs i}, PathForm p kind →
     ValuePath rs c (d+2) b (.mk kind sp) w n →
     (Check.exprBodyAt d (.mk kind sp) w).run b = .ok (raw,z) →
     c.resAtRec c.unit p.span = some (.ctor raw.ty i) →
     (Check.variantCtors raw.ty).run z = .ok (cs,z) →
-    RetainsType z c.st raw.ty ∧ (kind = .path p → i < (cs.getD []).length)
+    RetainsType z c.st raw.ty ∧ (kind = .path p → GlobalCtor z c.st raw.ty i)
 
-theorem ctorTerm {p kind a u cs j}
+theorem ctorTerm {p kind a u cs j} (selected : BodyLimits.roots st = .ok rs)
     (form : PathForm p kind) (budget : PathBudget rs cx)
     (writes : PathRecording rs cx) (ctors : CtorRecording rs cx) (state : cx.st = st)
     (plain : cx.wantAtRec cx.unit sp = none)
@@ -551,7 +642,8 @@ theorem ctorTerm {p kind a u cs j}
     (run : (Check.exprBodyAt d (.mk kind sp) want).run before = .ok (v,after))
     (layout : Front.lay cx.st Front.layDepth v.ty = some τ)
     (decl : (Check.variantCtors v.ty).run a = .ok (cs,u))
-    (index : kind = .path p ∨ j < (cs.getD []).length)
+    (index : (kind = .path p ∧
+      (Check.resolveCtorAt (d-2) p want).run before = .ok (some (v.ty,j),a)) ∨ j < (cs.getD []).length)
     (empty : (cs.getD [])[j]!.fields.isEmpty = true)
     (write : (Check.noteRes p.span (.ctor v.ty j)).run u = .ok ((),after)) :
     ∃ t, tr n Φ Γ cx (.mk kind sp) = .ok ⟨τ,t⟩ := by
@@ -559,7 +651,14 @@ theorem ctorTerm {p kind a u cs j}
   have resolved := (writes form path run).read write
   have atExit := variantAfter decl write
   obtain ⟨row,fromTable⟩ := ctors form path run resolved atExit
-  have bound : j < (cs.getD []).length := index.elim fromTable (fun h => h)
+  have bound : j < (cs.getD []).length := by
+    rcases index with ⟨bare,hit⟩ | found
+    · obtain ⟨_,_,checked⟩ := path.checkedModel
+      obtain ⟨h⟩ := BodyHistory.checkedHistory checked
+      have registry := BodyStmt.Guard.registered h selected
+      rw [← state] at registry
+      exact (ctorSource hit).bound registry decl write row (fromTable bare)
+    · exact found
   have same := row.constructors (by rw [state,path.noOpaque]) atExit bound
   obtain ⟨ts,payload,rfl,hit⟩ := same.payload bound empty layout
   obtain ⟨tm,ok⟩ := nullaryAt (Φ := Φ) (Γ := Γ) hit
