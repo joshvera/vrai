@@ -2274,6 +2274,21 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   checkTyped (matched nameN) none (.pair (.bool false)
     (.pair (.int 128) (.bv .unsigned .w8 (BitVec.ofNat 8 7)))) 11 (start := back)
   IO.println "Checked nested constant tuple recordings across two siblings"
+  let bytePair : SExpr := .mk (.tuple [.mk (.int 127) ⟨1865,1868⟩,minimum]) ⟨1864,1875⟩
+  let byteTy := Check.Ty.tuple [.bv true 8,.bv true 8]
+  let setup := { table with
+    consts := table.consts.insert "N" ⟨default,0,some bytePair,0,false⟩
+    constTys := table.constTys.insert "N" byteTy
+    body := Check.freshBody (.const false), inMono := false, within := none }
+  let .ok (_,assigned) := (Check.exprAt 32 bytePair (some byteTy)).run setup
+    | throw <| IO.userError "signed byte pair constant failed to check"
+  let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+  let cx := Cx.forCall back 0 "test" "test"
+  unless cx.tyAtRec 0 minimum.sp == some (.bv true 8) && (cx.tyAtRec 0 magnitude.sp).isNone do
+    throw <| IO.userError "signed byte minimum was split into sign and positive operand"
+  checkTyped (matched nameN) none (.pair (.bv .signed .w8 (BitVec.ofNat 8 127))
+    (.bv .signed .w8 (BitVec.ofNat 8 128))) 9 (start := back)
+  IO.println "Checked fixed-width tuple values at both signed byte limits"
   let .ok (_,post) := (Check.exprAt 32 (matched keyExpr) none).run warm
     | throw <| IO.userError "constant scrutinee failed to check"
   let cx := Cx.forCall post 0 "test" "test"
@@ -5387,6 +5402,10 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.DefinitionSites.pair,
   ``BodyStmt.Paths.RangeDefinition.term,
   ``BodyStmt.Paths.DefinitionSites.tuple,
+  ``BodyStmt.tupleVisit,
+  ``BodyStmt.tupleValue,
+  ``BodyStmt.Paths.ScalarDefinition.value,
+  ``BodyStmt.Paths.TupleDefinition.term,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

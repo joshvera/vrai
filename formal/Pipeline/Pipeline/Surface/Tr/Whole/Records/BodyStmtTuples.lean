@@ -24,24 +24,25 @@ private theorem elementIndex
     obtain ⟨j,mem,eq⟩ := ih
     exact ⟨j+1,by simpa using mem,by omega⟩
 
+theorem tupleVisit {q : BodyLimits.ScanCx}
+    (ok : visit (depth+1) q n (.value (.mk (.tuple xs) s)) = .ok ()) :
+    xs.length < valueBudget q n s ∧
+    ∀ {d b ws u e w i}, Element d b xs ws (valueBudget q n s) u e w i →
+      visit depth q i (.value e) = .ok () := by
+  let a := CollectionLiteral.values .tuple xs
+  refine ⟨Nat.lt_of_not_ge fun h =>
+    (CollectionLiteral.Issue.spent (a := a) h).rejects (d := depth) ok,?_⟩
+  intro d b ws u e w i pos
+  obtain ⟨j,mem,rfl⟩ := elementIndex pos
+  have row : (e,j) ∈ xs.zipIdx := List.mem_zipIdx_iff_getElem?.mpr mem
+  exact (CollectionLiteral.Entry.item (shape := .tuple) row).passes (d := depth) ok
+
 theorem tupleScan (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (.tuple xs) s))) :
     xs.length < n - charge c s - 1 ∧
     ∀ {d b ws u e w i}, Element d b xs ws (n - charge c s - 1) u e w i →
       Scanned depth (scanCx c) i (.value e) := by
-  let a := CollectionLiteral.values .tuple xs
   unfold Scanned at seen
-  have support {q : BodyLimits.ScanCx}
-      (ok : visit (depth+1) q n (.value (.mk a.kind s)) = .ok ()) :
-      xs.length < valueBudget q n s ∧
-      ∀ {d b ws u e w i}, Element d b xs ws (valueBudget q n s) u e w i →
-        visit depth q i (.value e) = .ok () := by
-    refine ⟨Nat.lt_of_not_ge fun h =>
-      (CollectionLiteral.Issue.spent (a := a) h).rejects (d := depth) ok,?_⟩
-    intro d b ws u e w i pos
-    obtain ⟨j,mem,rfl⟩ := elementIndex pos
-    have row : (e,j) ∈ xs.zipIdx := List.mem_zipIdx_iff_getElem?.mpr mem
-    exact (CollectionLiteral.Entry.item (shape := .tuple) row).passes (d := depth) ok
-  exact support seen
+  exact tupleVisit seen
 
 /-- Only expression children at the actual checked position are
 recursive. The lexical frame stays at the caller, whereas the translation
@@ -53,11 +54,15 @@ def TupleChildren (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Nat
     Scanned depth (scanCx c) i (.value e) → lay c.st layDepth v.ty = some σ →
     ∃ t, tr i .empty Γ { c with met := mark } e = .ok ⟨σ,t⟩
 
+def ItemTerms (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Nat × Nat))
+    (d : Nat) (b : St) (xs : List SExpr) (ws : List (Option Check.Ty)) (n : Nat) : Prop :=
+  ∀ {u e w i v z σ}, Element d b xs ws n u e w i →
+    (Check.exprAt d e w).run u = .ok (v,z) → lay c.st layDepth v.ty = some σ →
+    ∃ t, tr i .empty Γ { c with met := mark } e = .ok ⟨σ,t⟩
+
 private theorem tupleItems {vs ts}
-    (items : Items d b xs ws z vs) (frame : BodyExpr.Frame c.st b Γ c)
-    (enough : xs.length < n)
-    (seen : ∀ {u e w i}, Element d b xs ws n u e w i → Scanned depth (scanCx c) i (.value e))
-    (children : TupleChildren depth c Γ mark d b xs ws n)
+    (items : Items d b xs ws z vs) (enough : xs.length < n)
+    (children : ItemTerms c Γ mark d b xs ws n)
     (le : i ≤ layDepth) (layout : Front.layAll c.st i (vs.map (·.ty)) = some ts) :
     ∃ terms, trList n .empty Γ { c with met := mark } xs = .ok terms ∧ terms.map (·.ty) = ts := by
   induction items generalizing ts n i with
@@ -78,23 +83,20 @@ private theorem tupleItems {vs ts}
         simp only [List.map_cons] at layout
         obtain ⟨σ,tail,head,lay,rfl⟩ := BodyExpr.layoutCons layout
         have full := BodyExpr.layoutMore (Nat.le_of_succ_le le) head
-        obtain ⟨t,term⟩ := children .here frame run (seen .here) full
-        have next := frame.transport (BodyExpr.exprPreserves run)
-        obtain ⟨ts,more,types⟩ := ih next (Nat.lt_of_succ_lt_succ enough)
-          (fun pos => seen (.later run pos)) (fun pos => children (.later run pos))
+        obtain ⟨t,term⟩ := children .here run full
+        obtain ⟨ts,more,types⟩ := ih (Nat.lt_of_succ_lt_succ enough)
+          (fun pos => children (.later run pos))
           (Nat.le_of_succ_le le) lay
         refine ⟨⟨σ,t⟩ :: ts,?_,by simp only [List.map_cons,types]⟩
         rw [trList,term,more]
         rfl
 
-theorem rhsTuple (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+theorem tupleValue (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.tuple xs) s) w).run b = .ok (v,z))
-    (frame : BodyExpr.Frame st b Γ c)
-    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (.tuple xs) s)))
-    (layout : lay st layDepth v.ty = some σ)
-    (children : TupleChildren depth c Γ mark (d-3) b xs (tupleWants xs w) (n - charge c s - 1)) :
+    (enough : xs.length < n - charge c s - 1)
+    (layout : lay c.st layDepth v.ty = some σ)
+    (children : ItemTerms c Γ mark (d-3) b xs (tupleWants xs w) (n - charge c s - 1)) :
     ∃ t, tr (n - charge c s) .empty Γ { c with met := mark } (.mk (.tuple xs) s) = .ok ⟨σ,t⟩ := by
-  obtain ⟨enough,sites⟩ := tupleScan seen
   obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
   have checked := trace.body
   have intrinsic := trace.intrinsicLayout.trans layout
@@ -102,10 +104,9 @@ theorem rhsTuple (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.l
   | zero => rw [Check.exprBodyAt] at checked; contradiction
   | succ i =>
     obtain ⟨_,items,ty⟩ := BodyExpr.tupleRun checked
-    rw [ty,← frame.finalState] at intrinsic
+    rw [ty] at intrinsic
     obtain ⟨ts,lay,rfl⟩ := BodyExpr.tupleLayout intrinsic
-    obtain ⟨terms,translated,types⟩ := tupleItems items (by rw [frame.finalState]; exact frame)
-      enough (fun pos => sites pos) children (Nat.sub_le _ _) lay
+    obtain ⟨terms,translated,types⟩ := tupleItems items enough children (Nat.sub_le _ _) lay
     subst ts
     let a := { c with met := mark }
     change ∃ t, tr (n - charge c s) .empty Γ a (.mk (.tuple xs) s) = .ok ⟨_,t⟩
@@ -119,5 +120,24 @@ theorem rhsTuple (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.l
         simp [a,skip.resolve_left (by simp [hit])]
       simp only [want,off,Bool.false_eq_true,↓reduceIte,translated]
       exact ⟨_,rfl⟩
+
+private theorem elementFrame (pos : Element d b xs ws n u e w i)
+    (frame : BodyExpr.Frame st b Γ c) : BodyExpr.Frame st u Γ c := by
+  induction pos with
+  | here => exact frame
+  | later before _ ih => exact ih (frame.transport (BodyExpr.exprPreserves before))
+
+theorem rhsTuple (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (run : (Check.exprAt d (.mk (.tuple xs) s) w).run b = .ok (v,z))
+    (frame : BodyExpr.Frame st b Γ c)
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (.tuple xs) s)))
+    (layout : lay st layDepth v.ty = some σ)
+    (children : TupleChildren depth c Γ mark (d-3) b xs (tupleWants xs w) (n - charge c s - 1)) :
+    ∃ t, tr (n - charge c s) .empty Γ { c with met := mark } (.mk (.tuple xs) s) = .ok ⟨σ,t⟩ := by
+  obtain ⟨enough,sites⟩ := tupleScan seen
+  rw [← frame.finalState] at layout
+  apply tupleValue skip run enough layout
+  intro u e w i v z σ pos hit ly
+  exact children pos (by rw [frame.finalState]; exact elementFrame pos frame) hit (sites pos) ly
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

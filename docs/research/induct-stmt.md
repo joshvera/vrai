@@ -1555,8 +1555,15 @@ with its prefix and suffix in the checked item list. The prefix
 preserves recording activity, and both lists protect a descendant
 slot chosen inside the component. The mixed tuple control checks the
 nested signs between Boolean and unsigned byte siblings. It evaluates
-to `(false, 128, 7u8)` at eleven fuel. The lemma covers recording.
-General translation of the nonempty item list remains open.
+to `(false, 128, 7u8)` at eleven fuel.
+
+`TupleDefinition.term` translates nonempty tuples of scalar
+expressions. The same `tupleValue` proof assembles the checked
+components for constants and let initializers. `ScalarDefinition.value`
+uses the recorded width and the paid value visit for a fixed-width
+literal. The signed byte pair `(127, -128)` needs nine fuel. The
+negative literal records the sign's type and skips the positive
+magnitude. Tuple elements outside `ScalarDefinition` remain open.
 
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `definitionEmpty`
