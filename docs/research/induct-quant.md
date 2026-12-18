@@ -1,5 +1,17 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 137, recover the committed predicate prefix
+
+At the empty value suffix, `predicateOccurrence` follows the reached
+statement path back to the selected entry. Each earlier head is the
+checker run stored on that edge. The resulting `TailSlot.Prefix` ends at
+the reached state even when bindings change the locals. The root
+declaration and signature recovery is shared with `committedRoot`.
+
+The focused quantifier control verified 617 axiom reports and all 53
+output checks. Composing this prefix with the exit and destination
+proofs remains open.
+
 ## Checkpoint 136, preservation through committed predicate bindings
 
 [predicatePrefix](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingPredicate.lean)

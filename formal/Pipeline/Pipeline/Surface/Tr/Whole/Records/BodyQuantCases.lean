@@ -899,11 +899,12 @@ private theorem mapProbe {a : St} {sp pairs}
     cases check
     rfl
 
-private theorem committedRoot {action : Bool} {g : Graph} {model : String} {r : BodyLimits.Root} {s : Span}
+private theorem entryOccurrence {action : Bool} {g : Graph} {model : String} {r : BodyLimits.Root} {s : Span}
     (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
-    (entry : BodyEntry.Entry rs action r b c) (body : r.fn.body = .mk xs tail s)
-    (slot : SuffixWrite action (if action then rs.state else .bool) (checkDepth-1) b xs tail e z) :
-    BodyStmt.TypeWrite.Survives c z e.sp := by
+    (entry : BodyEntry.Entry rs action r b c) (body : r.fn.body = .mk xs tail s) :
+    ∃ i q, At history i q ∧ q.key = r.key ∧ q.start.cur = r.unit ∧
+      q.item.body = .mk xs tail s ∧ Check.enter.run q.start = .ok ((),b) ∧
+      q.sig.action = action ∧ q.sig.result = (if action then rs.state else .bool) := by
   obtain ⟨start,_,committedEntry,home,_,_,_,enter,_⟩ := entry.block
   obtain ⟨_,hit,_⟩ := BodySound.requestedArity entry.requested
   obtain ⟨_,_,pos,key⟩ := callableCoverage history selected hit
@@ -936,8 +937,40 @@ private theorem committedRoot {action : Bool} {g : Graph} {model : String} {r : 
       rw [sig] at call
       rw [← Option.some.inj call]
       exact ⟨rfl,rfl⟩
+  exact ⟨i,q,visit,owner,home,body,enter,act⟩
+
+private theorem predicateStart {Γ : TyEnv} {step : Bool} {target : St}
+    (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
+    (path : StmtPath rs tail step d b xs n Γ c)
+    (value : step = false) (steps : BodyLayout.TailSlot.Prefix d step target b xs) :
+    ∃ i q ss pos entry, At history i q ∧ q.sig.action = false ∧ q.sig.result = .bool ∧
+      q.item.body = .mk ss tail pos ∧ Check.enter.run q.start = .ok ((),entry) ∧
+      BodyLayout.TailSlot.Prefix (checkDepth-1) false target entry ss := by
+  induction path with
+  | root entry body =>
+    cases value
+    obtain ⟨i,q,visit,_,_,checked,enter,act,result⟩ := entryOccurrence history selected entry body
+    exact ⟨i,q,_,_,_,visit,act,result,checked,enter,steps⟩
+  | suffix _ head _ ih => exact ih (.next head steps)
+
+/-- Replay just the committed statement prefix of the reached predicate.
+The target is the actual checker state at entry to its tail. -/
+theorem predicateOccurrence {Γ : TyEnv}
+    (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
+    (path : StmtPath rs tail false d b [] n Γ c) :
+    ∃ i q ss pos entry, At history i q ∧ q.sig.action = false ∧ q.sig.result = .bool ∧
+      q.item.body = .mk ss tail pos ∧ Check.enter.run q.start = .ok ((),entry) ∧
+      BodyLayout.TailSlot.Prefix (checkDepth-1) false b entry ss :=
+  predicateStart history selected path rfl .here
+
+private theorem committedRoot {action : Bool} {g : Graph} {model : String} {r : BodyLimits.Root} {s : Span}
+    (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
+    (entry : BodyEntry.Entry rs action r b c) (body : r.fn.body = .mk xs tail s)
+    (slot : SuffixWrite action (if action then rs.state else .bool) (checkDepth-1) b xs tail e z) :
+    BodyStmt.TypeWrite.Survives c z e.sp := by
+  obtain ⟨i,q,visit,owner,home,checked,enter,act⟩ := entryOccurrence history selected entry body
   obtain ⟨cost,localRun⟩ := fromOrdinarySuffix (u := z) (BodyStmt.plainAt visit)
-    (ordinaryRoot (by rw [act.1,act.2]; cases action <;> simp)) body enter (slot.cost _) (by
+    (ordinaryRoot (by rw [act.1,act.2]; cases action <;> simp)) checked enter (slot.cost _) (by
       intro mode k h active room a v trace
       rw [act.1,act.2] at trace
       exact slot.protect h active room trace)
