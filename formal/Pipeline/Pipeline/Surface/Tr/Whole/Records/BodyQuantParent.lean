@@ -1502,10 +1502,10 @@ variable {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
 /-- A random step translates a set and a value block, even in an
 action. Both visits use the allowance left after action dispatch. -/
 theorem scannedRandom
-    (sep : Separate cx)
+    (initial : BodyStmt.Frame before Γ cx) (sep : Separate cx)
     (domain : ∀ i a m t, d = i+1 → (Check.exprAt i set none).run before = .ok (a,m) →
       a.ty = .set t → BodyLimits.Scanned l (BodyStmt.scanCx cx) k (.value set) →
-      BodyStmt.Frame m Γ cx ∧ ∃ σ u, Front.lay cx.st Front.layDepth t = some σ ∧
+      ∃ σ u, Front.lay cx.st Front.layDepth t = some σ ∧
         tr k Φ Γ cx set = .ok ⟨.set σ,u⟩)
     (body : ∀ t σ m s u a y,
       (Check.valueDomainAt d set none false).run before = .ok (t,m) →
@@ -1530,7 +1530,8 @@ theorem scannedRandom
   obtain ⟨a,y,checked,done⟩ := bindRun block
   cases done
   obtain ⟨i,p,depth,expr,setTy⟩ := domainValue (d := d) (e := set) source
-  obtain ⟨frame,σ,v,layout,read⟩ := domain i p m t depth expr setTy paid
+  obtain ⟨σ,v,layout,read⟩ := domain i p m t depth expr setTy paid
+  have frame := checkDomainFrame (d := d) (dom := .in_ set) initial source
   have entered : BodyStmt.Frame s Γ cx := by
     cases entry
     exact ⟨frame.unit,frame.owner,frame.active,frame.recording,frame.scope.receiver,frame.scope.visible⟩
@@ -1735,7 +1736,6 @@ def AnyInputs (rs : BodyLimits.RequestRoots st) (l d : Nat) (start : St)
         BodyLimits.Scanned l (BodyStmt.scanCx cx) n (.value keys) →
         BodyLimits.Scanned l (BodyStmt.scanCx cx) n (.value vals) →
         ∀ j raw last left mid right x y, DrawCheck i s e none v b keys vals j raw last left mid right x y →
-          BodyStmt.Frame b Δ c ∧
           BodyStmt.TypeWrite.Survives (BodyStmt.scanCx cx) mid keys.sp ∧
           BodyStmt.TypeWrite.Survives (BodyStmt.scanCx cx) last vals.sp ∧
           ∀ kt vt, Front.lay c.st Front.layDepth t = some (.map kt vt) →
@@ -1782,7 +1782,8 @@ theorem scannedAnyChildren {start : St}
       cases shape with
       | draw _ source => exact source
     obtain ⟨j,raw,last,leftArg,mid,rightArg,x,y,draw⟩ := drawCheck maps operand
-    obtain ⟨frame,keyWrite,valueWrite,terms⟩ :=
+    have frame := checkDomainFrame here.frame checked
+    obtain ⟨keyWrite,valueWrite,terms⟩ :=
       children e t b m i v rfl depth operand ty note write visits.left visits.right
         j raw last leftArg mid rightArg x y draw
     obtain ⟨τ,layout⟩ := draw.domainLayout ty here.frame.recording visits.left visits.right

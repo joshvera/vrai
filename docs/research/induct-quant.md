@@ -1,5 +1,17 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 158, carry action frames through map draws and random domains
+
+A map draw in `AnyInputs` now keeps the frame from the actual
+binder prefix through its checked domain. `RandomInputs.domain`
+supplies the layout and set translation. `actionChildren` passes
+the reached action frame to `scannedRandom`, which derives the
+post-domain frame before entering the body. Key and value writes,
+picks and both child translations stay explicit.
+
+The focused controls verified 661 quantifier reports, 53 output
+checks, seven integration reports and both method checks.
+
 ## Checkpoint 157, carry the prefix frame through ordinary binders
 
 `BinderInputs` no longer supplies a post-domain frame. Boolean

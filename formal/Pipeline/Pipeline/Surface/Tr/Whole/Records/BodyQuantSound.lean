@@ -26,7 +26,7 @@ structure RandomInputs (d l k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (stat
     (ss : List SStmt) (tail : SExpr) (bsp : Span) (τ : Ty) : Prop where
   domain : ∀ i a m t, d = i+1 → (Check.exprAt i set none).run before = .ok (a,m) →
     a.ty = .set t → BodyLimits.Scanned l (BodyStmt.scanCx cx) k (.value set) →
-    BodyStmt.Frame m Γ cx ∧ ∃ σ u, Front.lay cx.st Front.layDepth t = some σ ∧
+    ∃ σ u, Front.lay cx.st Front.layDepth t = some σ ∧
       tr k Φ Γ cx set = .ok ⟨.set σ,u⟩
   body : ∀ t σ m s u a y,
     (Check.valueDomainAt d set none false).run before = .ok (t,m) →
@@ -66,7 +66,7 @@ theorem actionChildren (selected : BodyLimits.roots st = .ok rs)
   · have room := (here.site.scannedTail selected).actionRoom
     obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt room)
     exact scannedRandom (d := checkDepth-2) (l := 999) (k := k)
-      here.site.path.separate step.domain step.body
+      here.site.frame here.site.path.separate step.domain step.body
   · exact step
 
 open BodyStmt (StmtReached)
