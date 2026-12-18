@@ -746,4 +746,57 @@ theorem modelInputs (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
   exact ⟨(queuedBeforeModel p selected queued hit cost).1,log,
     fun _ _ _ _ found => queuedFormulas p selected queued hit cost found⟩
 
+/-- A committed continuation sees the updated state and only formulas
+that were already registered at its input. No equality of the full
+callable tables is required when the checker queues new methods. -/
+theorem ModelInputs.progress {s t : St} (initial : ModelInputs u sp s)
+    (eff : Pass.Progress true s t) (nd : t.callableOrder.Nodup)
+    (held : State (ordinaryName u sp) t) : ModelInputs u sp t := by
+  have log := initial.log.progress eff nd
+  exact ⟨held,⟨log.ledger,log.signatures,fun _ _ _ _ => id⟩,
+    fun k f b j hit => initial.formulas k f b j (log.previous k f b j hit)⟩
+
+theorem ModelInputs.step {s t : St} {α : Type} [Support α] {work : Check.M α} {x}
+    (initial : ModelInputs u sp s) (run : work.run s = .ok (x,t))
+    (nd : t.callableOrder.Nodup) (effects : Pass.Safe work)
+    (safe : Slots.Safe (ordinaryName u sp) work) :
+    ModelInputs u sp t ∧ Good (ordinaryName u sp) x := by
+  obtain ⟨held,out⟩ := safe initial.initial run
+  exact ⟨initial.progress (effects.progress run) nd held,out⟩
+
+theorem modelCallable {k : FocusAt true} {e : SExpr} (what : String) (src : Good k e) :
+    Slots.Safe k (Check.callable e what) := by
+  unfold Check.callable
+  checker_slots
+
+theorem modelBehavior {k : FocusAt true} {settings} (owner name) (src : Good k settings) :
+    Slots.Safe k (Check.behavior settings owner name) := by
+  have call := @modelCallable k
+  unfold Check.behavior
+  generalize Check.callable = invoke at call ⊢
+  checker_slots
+
+theorem modelActions {k : FocusAt true} {value : SExpr} (key init next state)
+    (src : Good k value) : Slots.Safe k (Check.actionsOf value key init next state) := by
+  have call := @modelCallable k
+  have reached : ∀ x, Slots.Safe k (Check.reached x) := by
+    intro x
+    unfold Check.reached
+    checker_slots
+  unfold Check.actionsOf
+  generalize Check.callable = invoke at call ⊢
+  generalize Check.reached = reach at reached ⊢
+  checker_slots
+
+theorem modelExpectation {k : FocusAt true} (value : SExpr) (info noSt) :
+    Slots.Safe k (Check.expectSetting value info noSt) := by
+  unfold Check.expectSetting
+  checker_slots
+
+theorem modelNoStates {k : FocusAt true} (settings refinements) :
+    Slots.Safe k (Check.noStates settings refinements) := by
+  unfold Check.noStates
+  simp only [pure_bind]
+  checker_slots
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

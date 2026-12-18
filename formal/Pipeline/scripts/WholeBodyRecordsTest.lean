@@ -1149,6 +1149,19 @@ example {g model st} {w : History g model st} {rs : BodyLimits.RequestRoots st}
   have inputs := modelInputs p roots full hit cost (fun _ => keep)
   exact Good.blockTail (inputs.formulas _ _ _ _ found)
 
+-- Resolve both actions, possibly instantiating a generic method.
+-- Formula reads in the continuation still have protected bodies.
+open BodyHistory BodyHistory.Slots in
+example {u sp settings owner name result} {s t : Check.St}
+    (h : ModelInputs u sp s) (src : Good (ordinaryName u sp) settings)
+    (checked : (Check.behavior settings owner name).run s = .ok (result,t))
+    (nd : t.callableOrder.Nodup) {key f fair j}
+    (found : t.callables.get? key = some (.formula f fair j)) :
+    t.resAt.get? (u,sp.lo,sp.hi) = none ∧
+      Good ((ordinaryName u sp).home j) (Check.blockTail f.body) := by
+  have next := (h.step checked nd (Pass.Safe.behavior _ _ _) (modelBehavior _ _ src)).1
+  exact ⟨next.initial.protectedSite,Good.blockTail (next.formulas _ _ _ _ found)⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2917,6 +2930,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``queuedBeforeModel,
     ``FormulaLog.progress, ``formulaLogAtModel,
     ``directFormulas, ``modelInputs,
+    ``ModelInputs.progress, ``ModelInputs.step, ``modelCallable, ``modelBehavior, ``modelActions, ``modelExpectation, ``modelNoStates,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

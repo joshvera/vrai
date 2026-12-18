@@ -2258,6 +2258,16 @@ preserving `tyAt`, `wantAt` and `monoWant`, including insertion into
 are reused unchanged. The remaining step is to follow the model
 continuations with the resolution role and registered formula inputs.
 
+## Checkpoint 172
+
+Follow the callable, behavior, action-list, expectation and
+stateless checks of induct-expr's model proof with the name role.
+The successful generic path can register methods before recording its
+resolution. `ModelInputs.step` combines slot safety with the actual
+checker progress to retain formula support even across that change.
+The control enters the next model continuation after both action
+settings, using the result state's table.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
