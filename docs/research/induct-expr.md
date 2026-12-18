@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 266
+# F0019 expression induction, #440 checkpoint 267
 
 ## Accepted interface change, derived field arity
 
@@ -335,6 +335,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 267, binding the getter receiver
+
+`GetterInline.runOnce` turns a translated block in the chosen
+receiver environment into the first inline result. A variable
+keeps its binder. A computed receiver is let-bound exactly once.
+`bindEmpty` spends the second step before entering the ordinary
+or result block translator. Block success is still a premise.
+15 obligations remain.
 
 ### Checkpoint 266, fuel for an ordinary getter body
 
