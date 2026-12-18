@@ -13,10 +13,10 @@ variable {α : Type} {f : α → Collect} {items others : List α} {x : α} {sp 
 /-- Move the chosen element to the front of the permutation, then
 split the original walk around it. A second occurrence in either
 part would exceed the one available slot. -/
-theorem focusItem (order : items.Perm (x :: others))
-    (grow : ∀ a, Grows sp (f a)) (hit : Cost sp (f x) 1) :
-    Cost sp (items.forM f) 1 ∧
-    (Room sp (items.forM f) 1 → Room sp (f x) 1 ∧ ∀ y ∈ others, Apart sp (f y)) := by
+theorem focusByRole {role : BodyLimits.Occurrence.Role} (order : items.Perm (x :: others))
+    (grow : ∀ a, ByRole.Grows sp (f a) role) (hit : ByRole.Cost sp (f x) 1 role) :
+    ByRole.Cost sp (items.forM f) 1 role ∧
+    (ByRole.Room sp (items.forM f) 1 role → ByRole.Room sp (f x) 1 role ∧ ∀ y ∈ others, ByRole.Apart sp (f y) role) := by
   have mem := order.mem_iff.mpr List.mem_cons_self
   obtain ⟨ls,rs,rfl⟩ := List.mem_iff_append.mp mem
   have perm : (ls ++ rs).Perm others :=
@@ -25,15 +25,21 @@ theorem focusItem (order : items.Perm (x :: others))
     exact List.forM_append
   rw [append]
   constructor
-  · exact Cost.seq (growsList grow) (Cost.seq hit (growsList grow))
+  · exact ByRole.Cost.seq (ByRole.growsList grow) (ByRole.Cost.seq hit (ByRole.growsList grow))
   · intro room
-    obtain ⟨left,rest⟩ := room.split (growsList grow) (Cost.seq hit (growsList grow))
-    obtain ⟨middle,right⟩ := rest.split hit (growsList grow)
+    obtain ⟨left,rest⟩ := room.split (ByRole.growsList grow) (ByRole.Cost.seq hit (ByRole.growsList grow))
+    obtain ⟨middle,right⟩ := rest.split hit (ByRole.growsList grow)
     refine ⟨middle,?_⟩
     intro y hy
     rcases List.mem_append.mp (perm.mem_iff.mpr hy) with a | b
     · exact (left.each grow y a).none (grow _)
     · exact (right.each grow y b).none (grow _)
+
+theorem focusItem (order : items.Perm (x :: others))
+    (grow : ∀ a, Grows sp (f a)) (hit : Cost sp (f x) 1) :
+    Cost sp (items.forM f) 1 ∧
+    (Room sp (items.forM f) 1 → Room sp (f x) 1 ∧ ∀ y ∈ others, Apart sp (f y)) :=
+  focusByRole (role := .expression) order grow hit
 
 open _root_.Surface.Check (St V)
 open BodyLimits (ScanCx)
