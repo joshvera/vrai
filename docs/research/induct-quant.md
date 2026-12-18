@@ -1,5 +1,14 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 218, count nested atom fields at their scanned allowance
+
+`ListedValues.atoms` joins the final atom declaration to the scanner's
+count and the translator's quoted values. Direct and nested binders now
+share the atom layout proof. The controls place an atom inside an
+optional pair and establish that with only one dispatch both scan and
+translation fail for lack of fuel. The integration audit verified 141
+reports.
+
 ## Checkpoint 217, preserve atom indices through closed enumeration
 
 `Listed.closedAtoms` uses `IR.canonSet_inc` at each set insertion.

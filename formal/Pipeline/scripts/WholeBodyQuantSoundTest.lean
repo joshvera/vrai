@@ -859,6 +859,31 @@ private theorem twoAtomValues {c : Cx} {id : Nat} {name x y : String} {Φ : FnTy
   simp only [decl,Bind.bind,Except.bind,pure,Except.pure,Cx.atomBase]
   exact Listed.closedAtoms _ _ 2
 
+private theorem listedAtomPair {a : BodyLimits.ScanCx} {c : Cx}
+    {Φ : FnTyEnv} {Γ : TyEnv} {g : Graph} {model name : String} {labels} {d id : Nat}
+    (hc : Check.checkModel g model true = .ok c.st) (same : c.st = a.st)
+    (decl : c.st.types[id]? = some ⟨name,.atoms labels⟩) :
+    ListedValues d a Φ Γ c (.option (.tuple [.bool,.def_ id])) := by
+  obtain ⟨history⟩ := BodyHistory.checkedHistory hc
+  refine ListedValues.option (ListedValues.tuple ?_)
+  simp only [List.mem_cons,List.not_mem_nil,or_false]
+  rintro _ (rfl | rfl)
+  · exact ListedValues.bool
+  exact ListedValues.atoms same (BodyHistory.Pass.noOpaque history) decl
+
+/-- One dispatch can reach the atom declaration but cannot enumerate
+it, even if the list of labels is empty. -/
+private theorem atomValuesShort {a : BodyLimits.ScanCx} {id : Nat} {name labels}
+    {Φ : FnTyEnv} {Γ : TyEnv} (decl : a.st.types[id]? = some ⟨name,.atoms labels⟩) :
+    (BodyLayout.Sizing.ofType a 1 .tyVals (.def_ id)).result = .error (.limit .bodyFuel) ∧
+    tyVals 1 Φ Γ a.toCx (.def_ id) .atom = .error exhausted := by
+  constructor
+  · simp only [BodyLayout.Sizing.ofType,decl]; rfl
+  · rw [tyVals.eq_def]
+    simp only [decl]
+    rw [tyDom.eq_def]
+    rfl
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -908,6 +933,7 @@ private theorem twoAtomValues {c : Cx} {id : Nat} {name x y : String} {Φ : FnTy
     ``BooleanField.inputs, ``nominalProjectionDomain,
     ``atomInputs, ``scannedAtomMap,
     ``Listed.closedAtoms, ``twoAtomValues,
+    ``ListedValues.atoms, ``listedAtomPair, ``atomValuesShort,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

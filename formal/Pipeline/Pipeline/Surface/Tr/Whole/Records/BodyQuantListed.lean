@@ -471,6 +471,17 @@ theorem nominalInputs {id : Nat} (same : c.st = base.st)
     rcases decl with ⟨_,_,hit⟩ | ⟨_,_,hit⟩ <;>
       simp only [hit,↓reduceIte,layout,Bind.bind,Except.bind,run] <;> rfl
 
+private theorem atomLayout {id : Nat} {name labels}
+    (clear : c.st.opaqueTys = [])
+    (decl : c.st.types[id]? = some ⟨name,.atoms labels⟩)
+    (lay : Front.lay c.st Front.layDepth (.def_ id) = some τ) :
+    τ = .atom := by
+  rw [show Front.layDepth = (Front.layDepth-1)+1 from rfl,Front.lay] at lay
+  simp only [clear,List.contains_nil,Bool.false_eq_true,↓reduceIte,decl,
+    Bind.bind,Option.bind] at lay
+  cases lay
+  rfl
+
 /-- A direct atom binder spends one dispatch on typeDom and one
 on tyDom. It enumerates indices at the final atom base, including
 when no label is present. -/
@@ -479,10 +490,7 @@ theorem atomInputs {id : Nat} {name labels}
     (decl : c.st.types[id]? = some ⟨name,.atoms labels⟩)
     (lay : Front.lay c.st Front.layDepth (.def_ id) = some τ) :
     TypedInputs d n Φ Γ base c (.def_ id) τ := by
-  rw [show Front.layDepth = (Front.layDepth-1)+1 from rfl,Front.lay] at lay
-  simp only [clear,List.contains_nil,Bool.false_eq_true,↓reduceIte,decl,
-    Bind.bind,Option.bind] at lay
-  cases lay
+  cases atomLayout clear decl lay
   rw [TypedInputs.eq_def]
   rintro ⟨_,_,⟨⟨m,size⟩,_⟩⟩
   match n with
@@ -528,6 +536,32 @@ theorem closedAtoms (what : String) (offset count : Nat) :
   rfl
 
 end Listed
+
+/-- Inside a listed product or sum, the nominal atom domain is
+evaluated and quoted. Each label contributes exactly one value,
+even if another type has labels of the same name. -/
+theorem ListedValues.atoms {id : Nat} {name labels}
+    (same : c.st = a.st) (clear : c.st.opaqueTys = [])
+    (decl : c.st.types[id]? = some ⟨name,.atoms labels⟩) :
+    ListedValues d a Φ Γ c (.def_ id) := by
+  intro n τ m lay scan
+  cases atomLayout clear decl lay
+  have size := scan.size
+  match n with
+  | 0 => contradiction
+  | 1 =>
+    simp only [Sizing.ofType,← same,decl] at size
+    contradiction
+  | k+2 =>
+    simp only [Sizing.ofType,← same,decl,Sizing.count,Except.ok.injEq] at size
+    subst m
+    let base := (c.st.atomBases.lookup labels).getD 0
+    refine ⟨(List.range labels.length).map (Tm.atomLit <| base + ·),?_,by simp⟩
+    rw [tyVals.eq_def]
+    simp only [decl]
+    rw [tyDom.eq_def]
+    simp only [decl,Bind.bind,Except.bind,pure,Except.pure]
+    exact Listed.closedAtoms _ base labels.length
 
 /-- Boolean leaves may be nested through tuple, option, record and
 variant fields. Each nominal edge is indexed by the exact checked
