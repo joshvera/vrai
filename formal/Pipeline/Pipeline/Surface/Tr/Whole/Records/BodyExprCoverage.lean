@@ -1971,6 +1971,57 @@ theorem Anchored.arithRight {t}
     obtain ⟨rfl,rfl⟩ := left.sameExit prev
     exact ⟨_,run⟩
 
+/-- A skipped accumulator has a checker interval but no expression
+wrapper. Retain the actual enclosing boundary for writes in that interval. -/
+def FoldSite (rs : BodyLimits.RequestRoots st) (c : Cx) (b z : St) (e : SExpr) : Prop :=
+  ∃ i s parent hint, CallerBoundary rs c i s parent hint ∧
+    ∀ {x : SExpr} {u : St}, (∀ n, Cost x.sp (walk n (.expr e)) 1) →
+      (∀ {n m}, State (focus m x.sp) b → b.record = true →
+        Room x.sp (walk n (.expr e)) 1 →
+        State (save (focus m x.sp) u) z ∧ Snapshot (focus m x.sp) u) →
+      Nested i s parent hint x u
+
+theorem FoldSite.enclosed (site : FoldSite rs c b z e)
+    (run : (Check.exprAt d e w).run b = .ok (v,z)) : Enclosed rs c d b e w := by
+  obtain ⟨_,_,_,_,root,lift⟩ := site
+  refine ⟨⟨_,_,run⟩,_,_,_,_,root,?_⟩
+  intro x u slot
+  exact lift slot.cost fun h active room => slot.keep h active room run
+
+theorem Anchored.foldLeft {t y}
+    (parent : Anchored rs c (d+4) b (.mk (.binary op l r) sp) w)
+    (body : (Check.exprBodyAt (d+2) (.mk (.binary op l r) sp) w).run b = .ok (v,z))
+    (right : (Check.exprAt d r t).run a = .ok (y,z)) : FoldSite rs c b a l := by
+  obtain ⟨full,_,_,_,_,_,root,lift⟩ := parent
+  refine ⟨_,_,_,_,root,?_⟩
+  intro f post cost keep
+  apply lift
+  have form : Pair l r (.mk (.binary op l r) sp) := .binary
+  apply encloseEither full (sites := fun i => walk i (.expr l) >>= fun _ => walk i (.expr r))
+    (by rintro (_|i) s out miss <;> cases miss <;> rfl) (fun _ => form.walks)
+    (fun i => Cost.seq (cost i) growsVisit)
+  intro n m out s h active room other
+  rw [body] at other
+  cases other
+  obtain ⟨paid,away⟩ := room.split (cost n) growsVisit
+  obtain ⟨saved,snap⟩ := keep h active paid
+  have clear : Good (save (focus m f.sp) post) r :=
+    child.expr (d := n) fun _ => away.none growsVisit
+  exact ⟨((Slots.step d).exprAt _ _ clear saved right).1,snap⟩
+
+theorem Anchored.logicLeft
+    (parent : Anchored rs c (d+4) b (.mk (.binary op l r) sp) w)
+    (kind : Logical op) (left : Spine op d d b l a) :
+    Enclosed rs c d b l (some .bool) := by
+  obtain ⟨_,_,body⟩ := parent.bodyRun
+  obtain ⟨_,depth,_,tree⟩ := logicRun kind body
+  cases depth
+  cases tree with
+  | branch regular prev run =>
+    cases left.sameExit prev (fun _ => rfl) regular
+    cases left with
+    | leaf _ first => exact (parent.foldLeft body run).enclosed first
+
 end Flattened
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
