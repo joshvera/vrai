@@ -677,7 +677,7 @@ target differs from the expectation and its layout disagrees, the
 translation follows by excluding that writer under
 [`Want.Outside`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtIntervals.lean).
 The preservation law now comes from `BodyQuant.wantFrame` on the
-shared `CommittedInterval`. [`Want.Pending.outside`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtAround.lean)
+shared `CommittedInterval`. [`Want.outside`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtAround.lean)
 constructs the intervals for both the caller key and the ordinary fallback.
 Each covers the prefix from empty tables and the suffix after the check.
 [`Want.boundary`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtBoundary.lean)
@@ -771,14 +771,14 @@ node. `Want.pairedWalk` covers the ten numeric pairs. The gate places a
 nested conversion in the fixed-width operand on each side of a literal.
 `Want.binaryWalk` dispatches all 21 binary operators.
 
-`Want.unframed` exhausts the checker syntax and uses `checkedRhsForm`
+`Want.framed` exhausts the checker syntax and uses `checkedRhsForm`
 to exclude non-values and generic paths without a member. `Want.below`
 supplies the smaller checker calls to `pathReference` and `matchOperands`.
 The gate reads a converted local at the end of a match arm under both owners.
-The remaining interior intervals in `Want.Pending` are generic members,
-struct literals, calls and methods. Only the initializer's children are
-disjoint from the protected address.
-The whole-expression induction needs disjointness of the root as well.
+For generic members, struct literals, calls and methods, the shared
+operand rules use disjointness of the children. The initializer itself
+owns the protected address. This closes the interior interval for every
+successful non-leaf, so `RhsWork` requires only translation work.
 The gate checks constructor resolution on an initial and cached generic
 instance. It places the same nested Nat conversion inside a struct field,
 a call argument and a method receiver. Each control checks both owners

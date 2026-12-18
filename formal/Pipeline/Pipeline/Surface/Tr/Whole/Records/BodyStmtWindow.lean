@@ -496,6 +496,10 @@ theorem below (r : Address) (le : n+3 ≤ checkDepth) :
     (BodyQuant.wantPassive r) (BodyQuant.wantValues r) mode i (by omega)
 
 inductive FramedBody : SExpr → Prop where
+  | generic {p ts name sp} : FramedBody (.mk (.genericPath p ts (some name)) sp)
+  | struct {p ts fs base sp} : FramedBody (.mk (.struct p ts fs base) sp)
+  | call {fn args sp} : FramedBody (.mk (.call fn args) sp)
+  | method {recv name args sp} : FramedBody (.mk (.method recv name args) sp)
   | path {p sp} : FramedBody (.mk (.path p) sp)
   | match_ {x arms sp} : FramedBody (.mk (.match_ x arms) sp)
   | binary {op l r sp} : FramedBody (.mk (.binary op l r) sp)
@@ -515,6 +519,30 @@ theorem FramedBody.walk (shape : FramedBody e) (rules : LocalRules k)
     | succ d =>
       exact BodyExpr.Ordinary.pathReference (below _ depth)
         (BodyQuant.wantPassive _) (BodyQuant.wantValues _)
+  | generic =>
+    cases d with
+    | zero => rw [Check.exprBodyAt]; exact Walks.failure _
+    | succ d =>
+      exact BodyExpr.Ordinary.genericReference (below _ depth)
+        (BodyQuant.wantPassive _) (BodyQuant.wantValues _) src
+  | struct =>
+    cases d with
+    | zero => rw [Check.exprBodyAt]; exact Walks.failure _
+    | succ d =>
+      exact BodyExpr.Ordinary.structOperands (below _ depth)
+        (BodyQuant.wantPassive _) (BodyQuant.wantValues _) src
+  | call =>
+    cases d with
+    | zero => rw [Check.exprBodyAt]; exact Walks.failure _
+    | succ d =>
+      exact BodyExpr.Ordinary.callOperands (below _ depth)
+        (BodyQuant.wantPassive _) (BodyQuant.wantValues _) src
+  | method =>
+    cases d with
+    | zero => rw [Check.exprBodyAt]; exact Walks.failure _
+    | succ d =>
+      exact BodyExpr.Ordinary.methodOperands (below _ depth)
+        (BodyQuant.wantPassive _) (BodyQuant.wantValues _) src
   | @match_ x arms sp =>
     cases d with
     | zero => rw [Check.exprBodyAt]; exact Walks.failure _

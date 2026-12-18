@@ -100,15 +100,10 @@ theorem alongPath (witness : History g model st) (selected : BodyLimits.roots st
     exact Window.intervals ph selected visit pos hit root body enter le (by rw [action]; exact site)
       run addr owner
 
-/-- Successful non-leaf initializers still needing an interior interval. -/
-inductive Unframed : ExprKind → Prop where
-  | generic {p ts name} : Unframed (.genericPath p ts (some name))
-  | struct {p ts fs base} : Unframed (.struct p ts fs base)
-  | call {fn args} : Unframed (.call fn args)
-  | method {recv name args} : Unframed (.method recv name args)
-
-theorem unframed (run : (Check.exprAt d e w).run z = .ok (x,u))
-    (nonleaf : ¬ RhsLeaf e) (other : ¬ FramedBody e) : Unframed e.k := by
+/-- Expose every successful non-leaf body to the intrinsic walk.
+Only children need to be disjoint from the initializer's own address. -/
+theorem framed (run : (Check.exprAt d e w).run z = .ok (x,u))
+    (nonleaf : ¬ RhsLeaf e) : FramedBody e := by
   obtain ⟨value,member⟩ := checkedRhsForm run
   obtain ⟨kind,sp⟩ := e
   cases kind with
@@ -125,33 +120,27 @@ theorem unframed (run : (Check.exprAt d e w).run z = .ok (x,u))
   | if_ _ _ alt =>
     cases alt with
     | none => exact (value .if_).elim
-    | some => exact (other .conditional).elim
+    | some => exact .conditional
   | genericPath _ _ name =>
     cases name with
     | none => exact (member ⟨_,_,rfl⟩).elim
     | some => exact .generic
-  | tuple xs => exact (other (.collection (.values .tuple xs))).elim
-  | set xs => exact (other (.collection (.values .set xs))).elim
-  | seq xs => exact (other (.collection (.values .seq xs))).elim
-  | map rows => exact (other (.collection (.pairs rows))).elim
-  | quant | block | setOf | seqOf | mapOf => exact (other (.scope (by constructor))).elim
+  | tuple xs => exact (.collection (.values .tuple xs))
+  | set xs => exact (.collection (.values .set xs))
+  | seq xs => exact (.collection (.values .seq xs))
+  | map rows => exact (.collection (.pairs rows))
+  | quant | block | setOf | seqOf | mapOf => exact (.scope (by constructor))
   | unary | range | field | component | index =>
-    exact (other (.operands (by constructor <;> trivial))).elim
-  | binary => exact (other .binary).elim
-  | path => exact (other .path).elim
-  | match_ => exact (other .match_).elim
-  | struct | call | method => constructor
+    exact (.operands (by constructor <;> trivial))
+  | binary => exact .binary
+  | path => exact .path
+  | match_ => exact .match_
+  | struct => exact .struct
+  | call => exact .call
+  | method => exact .method
 
-/-- An interior outside the framed cases remains a separate expression obligation.
-The schedule and local rules are derived independently for each owner. -/
-def Pending (c : Cx) (d : Nat) (z : St) (e : SExpr)
-    (w : Option Check.Ty) (x : V) (u : St) : Prop :=
-  ∀ owner, owner = some c.key ∨ owner = none →
-    let r := wantAddress c e.sp owner
-    Unframed e.k → ∀ {i v m}, d = i+2 → BodyExpr.Trace i z e w v m x u → Interval r z m
-
-theorem Pending.outside {p : _root_.Surface.Pattern} {ann : Ann}
-    (pending : Pending c d z e w x u) (selected : BodyLimits.roots st = .ok rs)
+theorem outside {p : _root_.Surface.Pattern} {ann : Ann}
+    (selected : BodyLimits.roots st = .ok rs)
     (here : StmtReached rs act (if act then d+1 else d) b (.let_ p ann e s :: xs) tail n Γ c)
     (start : BeforeRhs (p := p) act d b ann e w z)
     (run : (Check.exprAt d e w).run z = .ok (x,u)) : Outside c d z e w x u := by
@@ -171,8 +160,6 @@ theorem Pending.outside {p : _root_.Surface.Pattern} {ann : Ann}
     run rfl own.symm
   refine ⟨pair.1,pair.2.1,?_⟩
   intro leaf _ _ i v m depth trace
-  by_cases shape : FramedBody e
-  · exact pair.2.2 shape depth trace.body
-  exact pending owner own (unframed run leaf shape) depth trace
+  exact pair.2.2 (framed run leaf) depth trace.body
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Want

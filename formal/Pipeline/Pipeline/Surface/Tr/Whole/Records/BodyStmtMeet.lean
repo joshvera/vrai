@@ -74,14 +74,12 @@ theorem rhsMeet {k : ExprKind} (fresh : c.met = none)
 marked child. If the recorded target has a different layout, the
 shared checker rules must exclude an incompatible writer. -/
 def RhsWork (n : Nat) (Γ : TyEnv) (c : Cx) (d : Nat) (z : St) (e : SExpr)
-    (w : Option Check.Ty) (v : Check.V) (u : St) (σ : Ty) : Prop :=
+    (w : Option Check.Ty) (σ : Ty) : Prop :=
   match c.wantAtRec c.unit e.sp with
   | none => ¬ RhsLeaf e → ¬ EmptyRhs e.k → RhsRaw n Γ c c.met d z e w σ
   | some dst =>
-    (w ≠ some dst → lay c.st layDepth dst ≠ some σ →
-      Want.Pending c d z e w v u) ∧
-    (lay c.st layDepth dst = some σ → ¬ RhsLeaf e → ¬ EmptyRhs e.k →
-      RhsRaw (n-1) Γ c (some (c.unit,e.sp.lo,e.sp.hi)) d z e w σ)
+    lay c.st layDepth dst = some σ → ¬ RhsLeaf e → ¬ EmptyRhs e.k →
+      RhsRaw (n-1) Γ c (some (c.unit,e.sp.lo,e.sp.hi)) d z e w σ
 
 theorem rhsValue {e : SExpr} {z u : St} {v w}
     {rs : RequestRoots st} {act p ann sp xs tail j}
@@ -92,7 +90,7 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
     (frame : BodyExpr.Frame st z Γ c) (slot : TypeWrite.Survives c u e.sp)
     (seen : BodyLimits.Scanned 1000 (scanCx c) n (.value e))
     (layout : lay st layDepth v.ty = some σ)
-    (work : RhsWork n Γ c d z e w v u σ) :
+    (work : RhsWork n Γ c d z e w σ) :
     ∃ a, tr n .empty Γ c e = .ok ⟨σ,a⟩ := by
   have space : EntrySpace c := ⟨here.frame.active,here.path.entryFresh⟩
   have fresh := here.path.unmet
@@ -114,14 +112,13 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
     exact raw
   | some dst =>
     rw [want] at work
-    obtain ⟨conflict,child⟩ := work
     by_cases target : lay c.st layDepth dst = some σ
     case neg =>
       have different : w ≠ some dst := by
         rintro rfl
         obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr run
         exact target (by rw [frame.finalState,← trace.expectedLayout]; exact layout)
-      have sides := (conflict different target).outside selected here start run
+      have sides := Want.outside selected here start run
       exact (sides.exclude (Want.separated selected here start run) want run
         (Want.origin run seen different)).elim
     have inner : ∃ a, tr (n-1) .empty Γ { c with met := some (c.unit,e.sp.lo,e.sp.hi) }
@@ -132,7 +129,7 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
       · simpa only [BodyLimits.Failure.charge,want,Option.isSome_some,↓reduceIte] using
           rhsEmpty (m := some (c.unit,e.sp.lo,e.sp.hi)) empty (.inr rfl) run frame slot seen layout
       have paid : n - BodyLimits.Failure.charge c e.sp = n-1 := by simp [BodyLimits.Failure.charge,want]
-      have raw := rhsRaw space fresh (.inr rfl) run frame seen layout read tables slots (by rw [paid]; exact child target leaf empty)
+      have raw := rhsRaw space fresh (.inr rfl) run frame seen layout read tables slots (by rw [paid]; exact work target leaf empty)
       rw [paid] at raw
       exact raw
     obtain ⟨k,sp⟩ := e
