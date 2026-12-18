@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 235
+# F0019 expression induction, #440 checkpoint 236
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 236, route costs from the queue
+
+`QueueScan.orderedFrom` lets the existing ordered induction retain
+source information at the remaining queue fuel. The original
+`QueueScan.ordered` specializes it to `FromArms`. The new
+`QueueScan.routed` lifts a route from a pending queue item back
+to its source arm, accounting for both skip and expansion steps.
+
+`QueueScan.checkedOrdered` applies the selected-row result at each
+visited head. It supplies the original row, actual arm context,
+body scan, frame and reverse visibility to the child translation.
+It needs depth for the initial queue only. There are 15 open
+obligations.
 
 ### Checkpoint 235, checked ordered heads
 

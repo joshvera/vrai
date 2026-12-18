@@ -311,4 +311,54 @@ theorem ArmSchedule.selectedOrdered {st : St} {Γ : TyEnv} {sp result t site}
     fun prev => row.orderedLocals prev route room valid frame.unit registry unit clear
       origin layout scan matched⟩
 
+/-- Lift a route from the current queue back to its original arm.
+A later queue entry pays for the skipped head, while a child of an
+expanded alternative pays for that expansion. -/
+def RoutesFrom (arms : List _root_.Surface.Arm) (n fuel : Nat)
+    (p : _root_.Surface.Pattern) (e : SExpr) : Prop :=
+  ∀ {q i}, Sibling.Route q i fuel p →
+    ∃ orig site, _root_.Surface.Arm.mk orig e site ∈ arms ∧ Sibling.Route q i n orig
+
+theorem QueueScan.routed {Γ : TyEnv} {τ : Ty} {t}
+    (scan : QueueScan c t n arms)
+    (heads : HeadReadyAt Φ Γ c t σ τ (RoutesFrom arms n)) :
+    OrderedArms Φ Γ c t σ τ n arms := by
+  refine scan.orderedFrom (RoutesFrom arms n) ?_ ?_ ?_ heads
+  · intro p e site mem q i route
+    exact ⟨p,site,mem,route⟩
+  · intro _ _ _ lift q i route
+    exact lift (.skip route)
+  · intro _ _ _ _ _ lift pick q i route
+    exact lift (.expand pick route)
+
+theorem routeAlternative (route : Sibling.Route leaf k n pat) : Alternative pat leaf := by
+  suffices ∀ orig, Alternative orig pat → Alternative orig leaf from this _ .same
+  induction route with
+  | here => exact fun _ trail => trail
+  | skip _ ih => exact ih
+  | expand pick _ ih => exact fun orig trail => ih orig (.pick trail pick)
+
+/-- The queue itself provides the budget and the source occurrence.
+Only the body translation needs to descend to a child expression. -/
+theorem QueueScan.checkedOrdered {st : St} {Γ : TyEnv} {sp result t} {τ : Ty}
+    (scan : QueueScan c t n arms) (schedule : ArmSchedule d arms input sp b w result z)
+    (state : Index.State (Index.extent b) b) (typed : Index.Good (Index.extent b) input)
+    (dest : Index.Good (Index.extent b) w) (later : Pass.Tables z c.st)
+    (fresh : MatchScope c) (frame : Frame st b Γ c) (prev : ReflectsLocals b c)
+    (registry : Guard.Registry c.st) (unit : c.unit < c.st.units.size) (clear : c.st.opaqueTys = [])
+    (origin : t = input ∨ (Check.narrowsToNat input .nat = true ∧ t = .nat))
+    (layout : Front.lay c.st Front.layDepth input = some σ) (room : n ≤ d)
+    (child : ∀ {p e a u hint k j Δ cx},
+      RowAt d arms input result.ty b w p e a u hint →
+      ArmContext c t σ arms p e k cx → BodyLimits.AtTypeScan j c k e →
+      Frame st u Δ cx → ReflectsLocals u cx → ∃ term, trAt k Φ Δ cx τ e = .ok term) :
+    OrderedArms Φ Γ c t σ τ n arms := by
+  apply scan.routed
+  intro leaf e k j lift _ seen scanned
+  obtain ⟨p,site,mem,route⟩ := lift (Sibling.Route.here (leaf := leaf) (k := k))
+  obtain ⟨a,u,hint,row,r,matched,test,ready,here,back⟩ := schedule.selectedOrdered
+    (Φ := Φ) state typed dest later fresh frame registry unit clear origin layout mem route room seen
+  exact ⟨r,matched,test,boundLets ready
+    (child row (.ordered (routeAlternative route) matched) scanned here (back prev))⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
