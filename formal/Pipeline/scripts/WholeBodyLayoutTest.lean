@@ -476,6 +476,29 @@ open _root_.Surface in
   unless m.span == Span.mk 307 310 && out.boundOwner shared == "" do
     throw <| IO.userError "later direct spelling displaced the first alias occurrence"
   IO.println "Checked first bound writer through imported alias, cached signature and later defining unit"
+  -- Mutate only the member lookup. The function still has a definition
+  -- but its signature is missing. No constructor is valid at this index.
+  let recv := Expr.mk (.int 1) ⟨360,361⟩
+  let member : _root_.Surface.Ident := ⟨"extra",362,367⟩
+  let record (r : Check.Res) : Check.St :=
+    { last with
+      callables := last.callables.erase "lo",
+      resAt := last.resAt.insert (0,362,367) r,
+      tyAt := (last.tyAt.insert (0,360,361) .int).insert (0,360,369) .int }
+  unless last.fnDefs.contains "lo" && last.callables.contains "lo" do
+    throw <| IO.userError "missing member control needs a registered function"
+  let scan (r : Check.Res) (e : _root_.Surface.Expr) :=
+    BodyLimits.boundVisit (BodyLimits.stateScope (record r) 0) 100 e
+  let field := Expr.mk (.field recv member) ⟨360,369⟩
+  let method := Expr.mk (.method recv member []) ⟨360,369⟩
+  for e in [field,method] do
+    let .error ⟨.missingRecord,0,"",⟨362,367⟩,"lo"⟩ := scan (.fn "lo") e
+      | throw <| IO.userError "missing function signature did not stop at the member name"
+  let .ok () := scan (.ctor .bool 99) field
+    | throw <| IO.userError "field lookup consulted the invalid constructor"
+  let .error ⟨.limit .unclassifiedIntrinsic,0,"",⟨362,367⟩,"extra"⟩ := scan (.ctor .bool 99) method
+    | throw <| IO.userError "method lookup consulted the invalid constructor"
+  IO.println "Checked endpoint field and method lookup against a missing signature and an invalid constructor"
 
 /-- Neither endpoint can be missing under a variant and a map. The
 empty first row is skipped by the generated state predicate. -/
@@ -2108,6 +2131,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.HeaderName.Prefix.early, ``NamedDispatch.HeaderName.Prefix.before,
     ``NamedDispatch.HeaderName.Prefix.after, ``NamedDispatch.HeaderName.Prefix.sameResolution,
     ``NamedDispatch.HeaderName.Prefix.intervals,
+    ``Requirements.fieldInvocation, ``Requirements.methodInvocation,
+    ``NamedDispatch.HeaderName.Prefix.origin, ``NamedDispatch.HeaderName.receiverOrigin,
+    ``NamedDispatch.HeaderName.fieldOrigin, ``NamedDispatch.HeaderName.methodOrigin,
     ``headerReplay, ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds,
     ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,
