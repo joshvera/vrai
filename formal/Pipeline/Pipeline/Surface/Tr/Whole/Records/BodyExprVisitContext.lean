@@ -84,9 +84,9 @@ private theorem MemberOrder.contexts {l r j t u w} (order : MemberOrder d b l r 
 private theorem Slot.ctx {sp i kind w e t m} (pos : Slot c sp i b kind w n d a e t m) :
     a.body.ctx = b.body.ctx := by
   cases pos with
-  | overrideField run _ term _ found checked rest =>
-    exact ((Initializers.cons found checked rest).before (spreadPreserves run term)).ctx
-  | spread run _ term => exact (spreadPreserves run term).ctx
+  | initializer run _ term _ found checked rest =>
+    exact ((Initializers.cons found checked rest).before (recordPreserves run term)).ctx
+  | spread run _ term => exact (recordPreserves run ⟨_,term⟩).ctx
   | fallback first _ pos => exact (pos.preserves first).ctx
   | entry seen => exact seen.ctx
   | seq seen | set seen _ => exact seen.ctx

@@ -115,8 +115,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``FieldsBuilt.concrete, ``FieldsBuilt.specialized, ``FieldsBuilt.unique, ``FieldsBuilt.lookup, ``FieldsBuilt.reads,
     ``bitLayoutNoNat, ``LayoutRecording.argument,
     ``Initializers.tables, ``Initializers.declaration,
-    ``Initializers.cut, ``Initializers.before, ``BodyUse.overrides,
-    ``ordinaryRun, ``spreadRun, ``spreadPreserves, ``BodyUse.spreadTerm,
+    ``Initializers.cut, ``Initializers.before, ``BodyUse.initializers,
+    ``ordinaryRun, ``spreadRun, ``recordInitializers, ``recordPreserves, ``BodyUse.spreadTerm,
     ``ScanTrace.atTypeRoom, ``FieldValues.terms, ``RowValues.children,
     ``ScanTrace.recordRoom, ``recordTuple, ``BodyUse.recordTerm,
     ``fieldRun, ``storedLayout, ``parsedMagnitude, ``PathBudget.digits, ``coerceLayout,
@@ -1171,6 +1171,17 @@ private def checkStored (fs : List Check.Field) (ts : List TypedTLA.Ty) : IO Uni
         .ok (.pair (.int 7) (.bv .unsigned .w8 9)) do
     throw <| IO.userError "expected a scalar Nat layout beside the byte literal"
   IO.println "Checked singleton Nat tuple and bit-vector literal overrides"
+  let ordinary := Expr.mk (.struct spreadPath []
+    ((⟨"x",39,40⟩,some nested)::mixedFields) none) ⟨34,54⟩
+  let (_,st) ← IO.ofExcept (((Check.expr ordinary none).run startPair).mapError (·.msg))
+  let noBase : Cx := { st, unit := 0, fn := "ordinary" }
+  let bytes ← IO.ofExcept (tr 8 .empty (fun _ => none) noBase ordinary)
+  unless noBase.tyAtRec 0 nested.sp == some (.tuple [.nat]) &&
+      noBase.tyAtRec 0 byte.sp == some (.bv false 8) &&
+      TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) bytes.tm.e ==
+        .ok (.pair (.int 7) (.bv .unsigned .w8 9)) do
+    throw <| IO.userError "ordinary fields lost the nested Nat or the direct byte literal"
+  IO.println "Checked singleton Nat tuple and bit-vector literal without a spread"
 
 #eval show IO Unit from do
   let field (x t : String) (lo : Nat) : FieldDecl :=

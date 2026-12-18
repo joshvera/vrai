@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 47
+# F0019 expression induction, #440 checkpoint 48
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -241,6 +241,20 @@ The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
 
+Checkpoint 48 derives the explicit initializer translations for
+ordinary structs and spread overrides in the same induction step.
+`recordInitializers` recovers the actual loop and `RowEnd` distinguishes
+an immediate return from a base check. `Slot.initializer` retains the
+prefix and suffix of the loop. A temporary binding is available only
+for a computed base. Without a spread, `Covered` rules out every
+missing field.
+
+`RowWork` no longer asks for child translations. It retains declaration
+origin, post-body row stability and exclusion of the named constructor
+fallback for an ordinary struct row. The control evaluates a singleton
+Nat tuple beside a byte literal with and without a spread. There are
+22 named obligations, including variants and shorthand.
+
 Checkpoint 47 generalizes the prefix replay to `recordStart` for
 both ordinary literals and spreads. On a struct, it returns the
 declaration and state before the loop, finishing after the last
@@ -323,7 +337,7 @@ Checkpoint 41 recovers the explicit overrides on a variable spread.
 immediately before the initializer loop. `Initializers.cut` splits
 the checker sequence around the supplied expression. The earlier
 checks determine its starting state. The later checks preserve its
-frame through the end of the loop. `BodyUse.overrides` uses that
+frame through the end of the loop. `BodyUse.initializers` uses that
 position and the expected-type scan to obtain the argument translation
 from the induction hypothesis.
 
@@ -338,7 +352,7 @@ Checkpoint 40 derives the spread base from the enclosing checker run.
 `spreadRun` follows owner resolution, rules out the constructor
 continuation and recovers the last check with the record type as its
 expectation. That check and the entire record check have the same end
-state. `spreadPreserves` uses both restoration proofs to recover the
+state. `recordPreserves` uses both restoration proofs to recover the
 frame at the base, including any effects of the initializers.
 
 `Slot.spread` also requires `recordStart` to reach the exact state

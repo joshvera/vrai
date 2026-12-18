@@ -173,15 +173,20 @@ def BraceCtor (pre : Check.M (Option (List Check.Field × St))) (b : St)
     (Check.resolveCtorAt i p w).run a = .ok (some (v.ty,j),u) ∧
     (Check.noteRes p.span (.ctor v.ty j)).run m = .ok ((),z)
 
+/-- An ordinary initializer loop finishes the body. For a spread,
+only the base expression remains. -/
+def RowEnd (i : Nat) (base : Option SExpr) (t : Check.Ty) (a z : St) : Prop :=
+  match base with
+  | none => a = z
+  | some x => ∃ y, (Check.exprAt i x (some t)).run a = .ok (y,z)
+
 private def RowResult (i : Nat) (p : Path) (w : Option Check.Ty) (gs : List (Ident × Option SExpr))
     (base : Option SExpr) (pre : Check.M (Option (List Check.Field × St))) (b : St) (v : V) (z : St) : Prop :=
   (base = none ∧ BraceCtor pre b i p w v z) ∨
     ∃ fs first a, pre.run b = .ok (some (fs,first),a) ∧
       (∃ id, v.ty = .def_ id ∧ first.types[id]!.kind = .struct fs) ∧
       ((∀ x, (x,none) ∉ gs) → Initializers i fs first gs a ∧ (base = none → Covered fs gs)) ∧
-      match base with
-      | none => a = z
-      | some e => ∃ y, (Check.exprAt i e (some v.ty)).run a = .ok (y,z)
+      RowEnd i base v.ty a z
 
 private def EndsWith (gs : List (Ident × Option SExpr)) (x : Check.M V)
     (pre : Check.M (Option (List Check.Field × St))) (b : St) (i : Nat) (p : Path) (w : Option Check.Ty)
@@ -268,8 +273,7 @@ private theorem recordRun {i p args gs base s w b v z}
             · rw [StateT.run_bind,StateT.run_get,pure_bind,StateT.run_bind]
               rw [loop]; rfl
             · exact Option.eq_none_iff_forall_not_mem.mpr missing
-      · rename_i no
-        simp only [no]
+      · simp only
         exact fun h => Or.inl (fallback _ h)
     have both : ∀ arg a, EndsWith gs (cont arg) (preCont arg) a j p w base v z := by
       intro arg a
@@ -317,13 +321,38 @@ theorem ordinaryRun {i p args gs s w b v z}
   subst a
   exact .inr ⟨fs,first,start,row,(steps full).1,(steps full).2 rfl⟩
 
-theorem spreadPreserves {i p args gs base s w b v z a y}
-    (run : (Check.exprBodyAt (i+2) (.mk (.struct p args gs (some base)) s) w).run b = .ok (v,z))
-    (term : (Check.exprAt i base (some v.ty)).run a = .ok (y,z)) : Preserves b a := by
+theorem recordInitializers {i p args gs base s w b v z}
+    (run : (Check.exprBodyAt (i+1) (.mk (.struct p args gs base) s) w).run b = .ok (v,z))
+    (full : ∀ x, (x,none) ∉ gs)
+    (ordinary : base = none → ∀ j, i = j+1 → ¬ BraceCtor (recordStart j p args gs w s) b j p w v z) :
+    ∃ j, i = j+1 ∧ ∃ fs first a, (recordStart j p args gs w s).run b = .ok (some (fs,first),a) ∧
+      (∃ id, v.ty = .def_ id ∧ first.types[id]!.kind = .struct fs) ∧
+      Initializers j fs first gs a ∧ (base = none → Covered fs gs) ∧ RowEnd j base v.ty a z := by
+  cases base with
+  | none =>
+    obtain ⟨j,rfl,fallback | ⟨fs,first,start,row,steps,all⟩⟩ := ordinaryRun run full
+    · exact False.elim (ordinary rfl j rfl fallback)
+    exact ⟨j,rfl,fs,first,z,start,row,steps,fun _ => all,rfl⟩
+  | some x =>
+    obtain ⟨j,rfl,fs,first,a,y,start,row,steps,term⟩ := spreadRun run
+    exact ⟨j,rfl,fs,first,a,start,row,steps full,by simp,y,term⟩
+
+theorem recordPreserves {i p args gs base s w b v z a}
+    (run : (Check.exprBodyAt (i+2) (.mk (.struct p args gs base) s) w).run b = .ok (v,z))
+    (term : RowEnd i base v.ty a z) : Preserves b a := by
   have lex := ((Lexical.step (i+2)).exprBodyAt _ _).run run
   have pass : BodyHistory.Pass.Effect true b z :=
     ((BodyHistory.Pass.step (i+2)).exprBodyAt _ _).run run
-  obtain ⟨body,unit,owner,record,mode⟩ := exprPreserves term
+  have suffix : Preserves a z := by
+    cases base with
+    | none =>
+      change a = z at term
+      subst a
+      exact ⟨rfl,rfl,rfl,rfl,rfl⟩
+    | some x =>
+      obtain ⟨_,check⟩ := term
+      exact exprPreserves check
+  obtain ⟨body,unit,owner,record,mode⟩ := suffix
   exact ⟨body.symm.trans lex.1, unit.symm.trans pass.cur, owner.symm.trans lex.2,
     record.symm.trans pass.record,mode.symm.trans pass.staticOnly⟩
 
@@ -332,15 +361,15 @@ budget for trAt, before any shortcut for a fixed-width literal. -/
 inductive Slot (c : Cx) (parent : Span) :
     Nat → St → ExprKind → Option Check.Ty → Nat →
     Nat → St → SExpr → Option Check.Ty → Nat → Prop where
-  | overrideField {i b p args xs x e ys base w n v z fs first a y m f t u}
+  | initializer {i b p args xs x e ys base w n v z fs first a m f t u}
       (run : (Check.exprBodyAt (i+2)
-        (.mk (.struct p args (xs ++ (x,some e)::ys) (some base)) parent) w).run b = .ok (v,z))
+        (.mk (.struct p args (xs ++ (x,some e)::ys) base) parent) w).run b = .ok (v,z))
       (start : (recordStart i p args (xs ++ (x,some e)::ys) w parent).run b = .ok (some (fs,first),a))
-      (term : (Check.exprAt i base (some v.ty)).run a = .ok (y,z))
+      (term : RowEnd i base v.ty a z)
       (pre : Initializers i fs first xs m) (found : fs.find? (·.name == x.text) = some f)
       (checked : (Check.exprAt i e (some f.ty)).run m = .ok (t,u))
       (rest : Initializers i fs u ys a) :
-      Slot c parent (i+4) b (.struct p args (xs ++ (x,some e)::ys) (some base)) w n
+      Slot c parent (i+4) b (.struct p args (xs ++ (x,some e)::ys) base) w n
         i m e (some f.ty) (n-2)
   | spread {i b p args gs base w n v z a y first fs}
       (run : (Check.exprBodyAt (i+2) (.mk (.struct p args gs (some base)) parent) w).run b = .ok (v,z))

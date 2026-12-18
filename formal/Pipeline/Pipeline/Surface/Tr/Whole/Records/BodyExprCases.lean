@@ -440,17 +440,24 @@ def BaseDescent (rs : RequestRoots st) (i : Nat) (Φ : FnTyEnv) (c : Cx) : Prop 
   ∀ {j a e t k}, ValuePath rs c.deeper j a e t k → ∀ Δ, Descent rs i Φ Δ c.deeper
 
 /-- The row used by the field loop survives all initializer checks
-and the base expression. Only the later continuation needs a row law. -/
-theorem Initializers.declaration {decls first gs a x y id name fs}
+and any base expression. Only the later continuation needs a row law. -/
+theorem Initializers.declaration {decls first gs a base id name fs}
     (steps : Initializers i decls first gs a)
     (row : ∃ owner, r.ty = .def_ owner ∧ first.types[owner]!.kind = .struct decls)
-    (term : (Check.exprAt i x (some r.ty)).run a = .ok (y,u))
+    (term : RowEnd i base r.ty a u)
     (stable : RetainsType u st r.ty) (ty : r.ty = .def_ id)
     (decl : st.types[id]? = some ⟨name,.struct fs⟩) : decls = fs := by
   obtain ⟨owner,raw,read⟩ := row
   have eq : owner = id := by simpa using raw.symm.trans ty
   subst owner
-  have tables := steps.tables.trans (((BodyHistory.Pass.step i).exprAt _ _).tables term)
+  have tables : BodyHistory.Pass.Tables first u := by
+    cases base with
+    | none =>
+      change a = u at term
+      exact term ▸ steps.tables
+    | some x =>
+      obtain ⟨_,term⟩ := term
+      exact steps.tables.trans (((BodyHistory.Pass.step i).exprAt _ _).tables term)
   rw [ty] at stable
   have kept : RetainsType first st (.def_ id) := fun k hit bound =>
     (stable k hit (Nat.lt_of_lt_of_le bound tables.size)).trans (tables.rows k bound)
@@ -458,33 +465,41 @@ theorem Initializers.declaration {decls first gs a x y id name fs}
   cases later.symm.trans decl
   rfl
 
-theorem BodyUse.overrides {p args gs base fs d Δ cx id name}
-    (here : BodyUse rs (i+1) b (.mk (.struct p args gs (some base)) s) w r u v z (n+2) Φ Γ c τ)
+theorem BodyUse.initializers {p args gs base fs d Δ cx id name}
+    (here : BodyUse rs (i+1) b (.mk (.struct p args gs base) s) w r u v z (n+2) Φ Γ c τ)
     (go : Descent rs i Φ Γ c) (plain : c.wantAtRec c.unit s = none)
-    (full : ∀ x, (x,none) ∉ gs) (reads : ExplicitReads d c (n+2) fs gs (some base))
-    (recording : LayoutRecording rs c) (under : BaseDescent rs i Φ c)
-    (scope : (cx = c ∧ Δ = Γ) ∨ (cx = c.deeper ∧ Δ = Γ.extend (c.temp "base") τ))
+    (full : ∀ x, (x,none) ∉ gs) (reads : ExplicitReads d c (n+2) fs gs base)
+    (recording : LayoutRecording rs c) (under : ∀ x, base = some x → BaseDescent rs i Φ c)
+    (ordinary : base = none → ∀ j, i = j+1 → ¬ BraceCtor (recordStart j p args gs w s) b j p w r u)
+    (scope : (cx = c ∧ Δ = Γ) ∨ (∃ x, base = some x ∧ cx = c.deeper ∧ Δ = Γ.extend (c.temp "base") τ))
     (built : FieldsBuilt fs) (stable : RetainsType u c.st r.ty) (ty : r.ty = .def_ id)
     (decl : c.st.types[id]? = some ⟨name,.struct fs⟩) :
-    FieldValues Φ Δ cx n fs gs true := by
+    FieldValues Φ Δ cx n fs gs base.isSome := by
   have run := here.finish.body
-  obtain ⟨j,rfl,decls,first,a,y,start,row,loop,term⟩ := spreadRun run
-  have agree := built.reads ((loop full).declaration row term stable ty decl) (gs := gs)
+  obtain ⟨j,rfl,decls,first,a,start,row,loop,all,term⟩ := recordInitializers run full ordinary
+  have same := loop.declaration row term stable ty decl
+  have agree := built.reads same (gs := gs)
   intro f mem t layout
   cases picked : gs.find? (·.1.text == f.name) with
-  | none => rfl
+  | none =>
+    cases base with
+    | some => rfl
+    | none =>
+      obtain ⟨x,e,hit⟩ := all rfl f (same.symm ▸ mem)
+      rw [picked] at hit
+      contradiction
   | some pair =>
     obtain ⟨x,_ | e⟩ := pair
     · trivial
-    have layout : c.lay f.ty = .ok t := by rcases scope with ⟨rfl,_⟩ | ⟨rfl,_⟩ <;> exact layout
+    have layout : c.lay f.ty = .ok t := by rcases scope with ⟨rfl,_⟩ | ⟨_,_,rfl,_⟩ <;> exact layout
     obtain ⟨final,hit⟩ := agree f mem x e picked
     have listed := List.mem_of_find?_eq_some picked
     obtain ⟨_,_,_,scan⟩ := reads.1 x e listed
     have room := ScanTrace.atTypeRoom scan
     obtain ⟨xs,ys,rfl⟩ := List.mem_iff_append.mp listed
-    obtain ⟨m,g,h,q,pre,found,checked,rest⟩ := (loop full).cut
+    obtain ⟨m,g,h,q,pre,found,checked,rest⟩ := loop.cut
     cases Option.some.inj (found.symm.trans hit)
-    have keep := (Initializers.cons found checked rest).before (spreadPreserves run term)
+    have keep := (Initializers.cons found checked rest).before (recordPreserves run term)
     have lay : Front.lay st Front.layDepth f.ty = some t := by
       rw [← here.finalState]
       unfold Cx.lay at layout
@@ -493,7 +508,7 @@ theorem BodyUse.overrides {p args gs base fs d Δ cx id name}
     have shape : Front.lay st Front.layDepth h.ty = some t := by
       obtain ⟨_,_,_,_,trace⟩ := traceExpr checked
       exact trace.expectedLayout.trans lay
-    have pos := Slot.overrideField (c := c) (n := n+1) run start term pre found checked rest
+    have pos := Slot.initializer (c := c) (n := n+1) run start term pre found checked rest
     refine ⟨final,?_,?_⟩
     · intro nat
       have other : ¬ BVLiteral t e := by
@@ -501,10 +516,10 @@ theorem BodyUse.overrides {p args gs base fs d Δ cx id name}
         cases lit <;> exact bitLayoutNoNat lay nat
       have direct := VisitPath.argument here.path plain pos checked shape other
       have read := recording.argument direct here.finalState checked shape
-      rcases scope with ⟨rfl,_⟩ | ⟨rfl,_⟩ <;> exact read
+      rcases scope with ⟨rfl,_⟩ | ⟨_,_,rfl,_⟩ <;> exact read
     rw [show n-1 = n+1-2 by omega]
     have frame := here.toFrame.transport keep
-    rcases scope with ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩
+    rcases scope with ⟨rfl,rfl⟩ | ⟨x,rfl,rfl,rfl⟩
     · exact (go.argument (Nat.le_succ _) ⟨_,_,_,_,_,_,here.path,plain,pos⟩
         frame checked shape (by omega)).2
     have fuel : n+1-2 = n+1-2-1+1 := by omega
@@ -513,20 +528,18 @@ theorem BodyUse.overrides {p args gs base fs d Δ cx id name}
     · exact lit.argument
     have direct := VisitPath.argument here.path plain pos checked shape lit
     have path := VisitPath.heldField here.path plain pos direct
-    exact ((under path _).ready (Nat.le_succ _) path (frame.temporary here.path.baseSpace)
+    exact ((under x rfl path _).ready (Nat.le_succ _) path (frame.temporary here.path.baseSpace)
       checked (fun _ _ _ _ => shape)).2
 
-/-- An empty declaration and a fully inherited row have no child
-initializers. A nonempty declaration without a base needs coverage. -/
-def RowWork (u : St)
-    (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (s : Span)
-    (raw : Check.Ty) (τ : Ty) (gs : Families.Records.Entries) (base : Option SExpr) : Prop :=
-  ∀ {k id name fs ts}, n = k+1 → raw = .def_ id → τ = Front.tupTy ts →
+/-- No child translations are assumed. The remaining facts identify
+the struct branch and the declaration in the final state. -/
+def RowWork (i : Nat) (b : St) (p : Path) (args : List TypeExpr) (w : Option Check.Ty)
+    (r : V) (u : St) (n : Nat) (c : Cx) (s : Span) (τ : Ty)
+    (gs : Families.Records.Entries) (base : Option SExpr) : Prop :=
+  ∀ {k id name fs ts}, n = k+1 → r.ty = .def_ id → τ = Front.tupTy ts →
     Families.Records.Layout c s id name fs ts → (gs ≠ [] ∨ (base = none ∧ fs ≠ [])) →
-    ∀ {d}, ExplicitReads d c (k+2) fs gs base →
-    match base with
-    | none => FieldValues Φ Γ c k fs gs false
-    | some _ => FieldsBuilt fs ∧ RetainsType u c.st raw
+    FieldsBuilt fs ∧ RetainsType u c.st r.ty ∧
+      (base = none → ∀ j, i = j+1 → ¬ BraceCtor (recordStart j p args gs w s) b j p w r u)
 
 /-- The spread check is the last action of a successful struct check.
 Use the outer and inner preservation theorems at their common endpoint. -/
@@ -541,14 +554,14 @@ theorem BodyUse.spreadTerm {p args gs base}
     obtain ⟨_,_,_,_,trace⟩ := traceExpr checked
     exact trace.expectedLayout.trans layout
   exact (go.argument (Nat.le_succ _) ⟨_,_,_,_,_,_,here.path,plain,.spread run start checked⟩
-    (here.toFrame.transport (spreadPreserves run checked)) checked shape (Nat.succ_pos _)).2
+    (here.toFrame.transport (recordPreserves run ⟨_,checked⟩)) checked shape (Nat.succ_pos _)).2
 
 theorem BodyUse.recordTerm {p args gs base}
     (here : BodyUse rs (i+1) b (.mk (.struct p args gs base) s) w r u v z (n+1) Φ Γ c τ)
     (go : Descent rs i Φ Γ c) (history : TypeHistory rs c)
     (plain : c.wantAtRec c.unit s = none) (ordinary : ¬ Pending c r.ty (.struct p args gs base))
     (under : ∀ x, base = some x → BaseDescent rs i Φ c)
-    (kids : RowWork u n Φ Γ c s r.ty τ gs base) :
+    (kids : RowWork i b p args w r u n c s τ gs base) :
     ∃ a, tr (n+1) Φ Γ c (.mk (.struct p args gs base) s) = .ok ⟨τ,a⟩ := by
   obtain ⟨room,id,name,read,kind⟩ := (go.budget here.path).2.2.2
   change c.tyAtRec c.unit s = some (.def_ id) at read
@@ -576,15 +589,16 @@ theorem BodyUse.recordTerm {p args gs base}
     exact here.spreadTerm go plain
   refine RowValues.children ?_ reads full spread
   by_cases work : gs ≠ [] ∨ (base = none ∧ fs ≠ [])
-  · have fields := kids rfl ty rfl row work reads
+  · obtain ⟨built,stable,branch⟩ := kids rfl ty rfl row work
+    have recording : LayoutRecording rs c := history.layouts go.budget
+    have direct := here.initializers go plain full reads recording under branch
+      (.inl ⟨rfl,rfl⟩) built stable ty decl
     cases base with
-    | none => exact fields
+    | none => exact direct
     | some x =>
       intro a term
-      obtain ⟨built,stable⟩ := fields
-      have recording : LayoutRecording rs c := history.layouts go.budget
-      exact ⟨fun _ => here.overrides go plain full reads recording (under x rfl) (.inl ⟨rfl,rfl⟩) built stable ty decl,
-        fun _ => here.overrides go plain full reads recording (under x rfl) (.inr ⟨rfl,rfl⟩) built stable ty decl⟩
+      exact ⟨fun _ => direct,fun _ => here.initializers go plain full reads recording under branch
+        (.inr ⟨x,rfl,rfl,rfl⟩) built stable ty decl⟩
   have empty : gs = [] := Classical.byContradiction (fun h => work (.inl h))
   subst gs
   cases base with
@@ -648,7 +662,7 @@ structure Rules (rs : RequestRoots st) (c : Cx) : Prop extends Observations rs c
   row : ∀ {i b p args gs base s w r u v z n Φ Γ τ},
     BodyUse rs (i+1) b (.mk (.struct p args gs base) s) w r u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit s = none → ¬ Pending c r.ty (.struct p args gs base) →
-    RowWork u n Φ Γ c s r.ty τ gs base
+    RowWork i b p args w r u n c s τ gs base
 
 /-- The induction extends its starting context only at visited pattern
 bodies, named lets, sequence accumulators, computed spreads, guarded map values and subset tests. -/
