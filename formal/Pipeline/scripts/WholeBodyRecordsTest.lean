@@ -1704,6 +1704,22 @@ example {Φ : TypedTLA.FnTyEnv} {Γ : TypedTLA.TyEnv} {k : Nat} {c : Cx}
   rw [read]
   rfl
 
+-- A computed spread can have a shorthand override whose source is
+-- an unshadowed constructor or a receiver in the enclosing scope.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b p args gs e s w raw mid result after fuel Γ c τ depth k fs id a m σ}
+    {f : Check.Field} {x : Ident}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs (some e)) s)
+      w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (scan : RecordScan depth k c fs gs (some e))
+    (route : FieldRoute d b p args gs w id (some e) fs a m mid)
+    (rows : RowChecks d fs a gs m)
+    (first : fs.find? (·.name == f.name) = some f)
+    (found : gs.find? (·.1.text == f.name) = some (x,none))
+    (layout : c.lay f.ty = .ok σ) : ShortSource b c.deeper x f σ :=
+  (here.shortSource roots scan route rows first found layout).deeper
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3516,6 +3532,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``RecordScan.shortParts,
     ``RecordScan.readVar,
     ``Visit.visibleShort,
+    ``Visit.shortSource, ``ShortSource.deeper,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

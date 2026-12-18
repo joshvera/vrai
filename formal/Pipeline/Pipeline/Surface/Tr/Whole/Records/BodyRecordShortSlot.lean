@@ -163,4 +163,48 @@ theorem Visit.visibleShort {a m : St} {t info id σ}
   · exact .inl shadow
   exact .inr ⟨miss,by rw [name] at hit; exact hit,by simp [Cx.receiverFor,self,receiver]⟩
 
+variable {a m : St} {id : Nat}
+
+/-- Evidence before choosing the target environment. A computed spread
+adds a temporary, but does not change the checker lookup or callee. -/
+def ShortSource (b : St) (c : Cx) (x : Ident) (f : Check.Field) (σ : Ty) : Prop :=
+  (∃ t info, BodyBindings.visible b f.name = some (t,info) ∧
+    Check.compatible t f.ty = true ∧ c.resAtRec c.unit x.span = some (.local_ f.name)) ∨
+  (∃ t i pts, c.locals.lookup f.name = none ∧ c.resAtRec c.unit x.span = some (.ctor t i) ∧
+    σ = Front.sumTy pts ∧ c.payloadTys t = .ok pts ∧ pts[i]? = some .bool)
+
+/-- Resolve every supplied shorthand using the actual path through
+the surrounding fields. No spelling or destination is excluded. -/
+theorem Visit.shortSource {σ}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : RecordScan depth k c fs gs base)
+    (route : FieldRoute d b p args gs w id base fs a m mid)
+    (rows : RowChecks d fs a gs m)
+    (first : fs.find? (·.name == f.name) = some f)
+    (found : gs.find? (·.1.text == f.name) = some (x,none))
+    (layout : c.lay f.ty = .ok σ) : ShortSource b c x f σ := by
+  have test := List.find?_some found
+  have name : x.text = f.name := eq_of_beq test
+  have mem := List.mem_of_find?_eq_some found
+  rw [← name] at first
+  cases seen : BodyBindings.visible b f.name with
+  | none =>
+    have free := here.path.reflectsLocals selected here.clear _ seen
+    obtain ⟨t,i,pts,hit,_,ty,types,index⟩ := here.shortConstructor selected scan route rows
+      mem first layout (by rw [name]; exact seen)
+    exact .inr ⟨t,i,pts,free,hit,ty,types,index⟩
+  | some pair =>
+    obtain ⟨t,info⟩ := pair
+    have visible : BodyBindings.visible b x.text = some (t,info) := by rw [name]; exact seen
+    have hit := here.shortLocal selected scan route rows mem visible
+    rw [name] at hit
+    exact .inl ⟨t,info,seen,shortCompatible rows route.before.2.1 mem first visible,hit⟩
+
+theorem ShortSource.deeper (source : ShortSource b c x f τ) :
+    ShortSource b c.deeper x f τ := by
+  rcases source with localHit | ⟨t,i,pts,free,hit,eq,types,index⟩
+  · exact .inl localHit
+  exact .inr ⟨t,i,pts,free,hit,eq,types,index⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
