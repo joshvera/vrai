@@ -1399,6 +1399,49 @@ theorem DirectParent.ifElseTail {y t result p q tail}
 
 end Conditionals
 
+section NamedBlocks
+open BodyHistory BodyHistory.Slots
+variable {tail : SExpr} {ss : List SStmt} {cx : Cx} {t : Option Check.Ty} {k : Nat} {z : St}
+
+theorem NameVisit.sameCaller (pos : NameVisit d tail w c b ss n cx a e t k) :
+    BodyStmt.caller cx = BodyStmt.caller c := by
+  induction pos with
+  | tailValue | rhs => rfl
+  | later _ _ ih => exact ih
+
+/-- The annotation fixes the input state and hint for a right-hand side.
+Every later visit starts after the exact binding selected by the path. -/
+theorem NameVisit.checked (pos : NameVisit d tail w c b ss n cx a e t k)
+    (run : (BodyStmt.values d w ss tail).run b = .ok (v,z)) :
+    ∃ y s, (Check.exprAt d e t).run a = .ok (y,s) := by
+  induction pos with
+  | tailValue =>
+    simp only [BodyStmt.values,List.forIn_nil,pure_bind] at run
+    exact ⟨_,_,run⟩
+  | rhs _ read =>
+    obtain ⟨_,head,_⟩ := BodyStmt.valuesCons run
+    obtain ⟨_,_,⟨_,_,_,ann,expr,_,_⟩⟩ := BodyStmt.rhsRun head
+    rw [read] at ann
+    cases ann
+    exact ⟨_,_,expr⟩
+  | later head _ ih =>
+    obtain ⟨_,first,rest⟩ := BodyStmt.valuesCons run
+    rw [head] at first
+    cases first
+    exact ih rest
+
+theorem NameVisit.cost (pos : NameVisit d tail w c b ss n cx a e t k)
+    (slot : Nested d a e t x u) (i : Nat) : Cost x.sp (suffixSites i ss tail) 1 := by
+  induction pos with
+  | tailValue => rw [suffixNil]; exact slot.cost i
+  | rhs =>
+    rw [suffixCons,statements]
+    exact Cost.seq (Cost.seq growsVisit
+      (Cost.seq (growsOpt fun _ => growsVisit) (slot.cost i))) growsSuffix
+  | later _ _ ih => rw [suffixCons]; exact Cost.seq growsStmt (ih slot)
+
+end NamedBlocks
+
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
   intro edge
   cases edge with

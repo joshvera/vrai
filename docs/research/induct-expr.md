@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 185
+# F0019 expression induction, #440 checkpoint 186
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,13 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 186, checked positions inside named blocks
+
+`NameVisit.checked` follows successful bindings to the exact initializer
+or tail check. `NameVisit.sameCaller` permits changes to the bound names
+while retaining the caller. `NameVisit.cost` accounts for a nested
+occurrence in the statement suffix. There are 19 open obligations.
 
 ### Checkpoint 185, terminal alternative coverage
 

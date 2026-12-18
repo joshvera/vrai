@@ -447,6 +447,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``IfPrefix.finish,
     ``ElsePosition.keep,
     ``Anchored.terminalElse, ``DirectParent.fallback, ``DirectParent.ifElseTail,
+    ``NameVisit.sameCaller, ``NameVisit.checked, ``NameVisit.cost,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
