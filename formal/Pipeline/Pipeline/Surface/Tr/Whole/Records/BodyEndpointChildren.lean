@@ -21,11 +21,12 @@ structure EndpointRegion (c : ScanCx) (b z : St) : Prop where
   home : b.cur = c.unit
   owner : (b.inMono || b.synthetic) = true → b.within = some c.key
   ordinary : (b.inMono || b.synthetic) = false → c.key = ""
+  constants : Index.KeepsConstants b.consts c.st.consts
   later : TypeTrail z c.st
 
 theorem EndpointRun.region {key} (run : EndpointRun c key x d b z v) :
     EndpointRegion c b z := by
-  refine ⟨run.valid,run.active,run.unit,?_,?_,run.slots,run.types,run.resolutions⟩
+  refine ⟨run.valid,run.active,run.unit,?_,?_,run.constants,run.slots,run.types,run.resolutions⟩
   · intro on
     have same := Prod.mk.inj (PathVisit.exprOwner run.checked)
     exact same.1.symm.trans (run.owned (same.2.trans on))
@@ -44,7 +45,7 @@ theorem after (r : EndpointRegion c b z) (pre : Pass.Progress true b a)
   obtain ⟨owner,mode⟩ := Prod.mk.inj same
   exact ⟨valid,pre.record.trans r.active,pre.cur.trans r.home,
     fun on => owner.trans (r.owner (mode.symm.trans on)),
-    fun off => r.ordinary (mode.symm.trans off),r.later⟩
+    fun off => r.ordinary (mode.symm.trans off),by rw [pre.constants]; exact r.constants,r.later⟩
 
 theorem body (r : EndpointRegion c b z) (run : ValueRun d b x w z)
     (raw : (Check.exprBodyAt d x w).run b = .ok (v,a)) : EndpointRegion c b a :=

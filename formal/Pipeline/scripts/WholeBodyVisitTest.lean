@@ -3457,7 +3457,7 @@ end Bindings
     ``StatementSlot.ReplayRegion.split,
     ``StatementSlot.TwiceAt.endpoints,
     ``StatementSlot.TwiceAt.onPath,
-    ``PathVisit.Form.note,
+    ``PathVisit.Form.noteWith, ``PathVisit.Form.note,
     ``PathVisit.Note.selected,
     ``PathVisit.Issue.impossible,
     ``ValueRun.progressOwner,

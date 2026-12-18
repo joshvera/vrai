@@ -147,7 +147,7 @@ theorem advance_boundConstAt {n k} (ih : Step n) a b :
       have earlierWrite := valid.entries _ _ old
       unfold FirstWrite at earlierWrite ⊢
       rw [show BodyLimits.Cache.source t = BodyLimits.Cache.source post from frame.input,
-        frame.flags,slots.1,slots.2.1,slots.2.2]
+        frame.flags,slots.1,slots.2.1,slots.2.2,frame.constants]
       exact earlierWrite
     | none =>
       have eq : j = key := by
@@ -159,7 +159,7 @@ theorem advance_boundConstAt {n k} (ih : Step n) a b :
       cases Option.some.inj (hit.symm.trans (firstPayload write old))
       exact .first start.input start.flags run checked old rfl write
         ((BodyLimits.recordBound_preserves write).2.2 old) (ok.withEntries trivial) ok.entries
-        trail.occupied trail.types frame.resolutions
+        trail.occupied trail.types frame.resolutions (by rw [start.constants]; exact .refl)
   have prior := newer grew valid
   refine ⟨Extent.trans le grew,?_,trivial⟩
   unfold Check.recordBound at write

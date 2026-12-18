@@ -1094,6 +1094,18 @@ theorem endpointStepsTo {c key d b z v p a x f y loc t pos yes no blk s}
     obtain ⟨recv,args⟩ := probe.inputs .method
     exact ⟨(recv rfl).checked,(args (.head _)).checked,target.checked⟩
 
+open _root_.Surface in
+/-- Recover a constant assignment from a path in the receiver of a
+method. The resolution and expression can have distinct source spans. -/
+theorem endpointReceiverConstant {g m c key d b z v p a f xs s k}
+    (run : EndpointRun c key (.mk (.method (.mk (.path p) a) f xs) s) d b z v)
+    (hc : Check.checkModel g m true = .ok c.st)
+    (clean : BodyLimits.Failure.resolutionClash c p.span = false)
+    (read : BodyLimits.resolved c p.span = some (.const k)) :
+    ∃ row x, c.st.consts.get? k = some row ∧ row.value = some x := by
+  obtain ⟨_,_,decl,saved⟩ := run.value.method.pathRead .plain hc clean
+  exact ConstantRows.value hc (decl k (Option.some.inj (saved.symm.trans read)))
+
 /-- Scanning a range length skips the range node itself. The checker still
 records the receiver range and both integer operands. -/
 theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
@@ -1301,6 +1313,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``endpointCallInputs, ``EndpointValue.specializedTarget, ``EndpointValue.namedPath,
     ``endpointNestedDispatch, ``EndpointValue.enabled, ``EndpointValue.stepsTo,
     ``EndpointProbe.inputs, ``EndpointProbe.resolved, ``endpointStepsTo,
+    ``BodyHistory.Index.KeepsConstants.refl, ``BodyHistory.Index.KeepsConstants.insert,
+    ``EndpointValue.freeAt, ``EndpointValue.pathRead, ``EndpointValue.pathComplete,
+    ``endpointReceiverConstant,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,

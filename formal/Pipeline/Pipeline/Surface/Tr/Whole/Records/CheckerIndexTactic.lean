@@ -312,6 +312,12 @@ private partial def proveIndex (g : MVarId) : TacticM Unit := g.withContext do
           if (← h.getType).isAppOf ``Eq then
             h.refl
             continue
+          if (← h.getType).isAppOf ``KeepsConstants then
+            if (← observing? (do
+              let [] ← h.applyConst ``KeepsConstants.refl | throwError "changed constants"
+              pure ())).isNone then
+              let [] ← h.applyConst ``KeepsConstants.insert | throwError "unclassified constant write"
+            continue
           preserveTrail h
         return
     throwError "missing sources for range table {values}"

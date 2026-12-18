@@ -233,7 +233,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked right-first inference and flattened operands in both endpoint tables' "$log"
     grep -Fxq 'Checked branch inference and scoped bindings in both endpoint tables' "$log"
     grep -Fxq 'Checked ordered match inference and scrutinee deletion in both endpoint tables' "$log"
-    grep -Fxq 'Verified 599 generated layout axiom reports' "$log"
+    grep -Fxq 'Verified 605 generated layout axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyVisitTest.lean 2>&1 | tee "$log"
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked choice name, scope and Nat refusal order' "$log"
@@ -316,7 +316,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked erased constructor, conflicting resolution and missing payload field' "$log"
     grep -Fxq 'Checked dependent domains, projection before filter and all four quantifier blocks' "$log"
     grep -Fxq 'Checked single binder map key omission and tuple key inner scope' "$log"
-    grep -Fxq 'Verified 1031 body visit axiom reports' "$log"
+    grep -Fxq 'Verified 1032 body visit axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean 2>&1 | tee "$log"
     grep -Fxq 'Checked derived getter registration and missing signature at the field name' "$log"
     grep -Fxq 'Checked getter arity at the caller and explicit method arguments' "$log"

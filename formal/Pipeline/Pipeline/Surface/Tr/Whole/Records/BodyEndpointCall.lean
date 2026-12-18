@@ -39,6 +39,14 @@ theorem specializedArgument {ts mem}
 
 variable {g : Graph} {m : String}
 
+theorem freeAt {b z} (reg : EndpointRegion c b z) (hc : Check.checkModel g m true = .ok c.st)
+    (same : PathVisit.owner z = PathVisit.owner b)
+    (off : (z.inMono || z.synthetic) = false) : NoOverlap c z := by
+  intro pos _
+  obtain ⟨history⟩ := checkedHistory hc
+  rw [reg.ordinary ((Prod.mk.inj same).2.symm.trans off)]
+  exact (Slots.emptyKey history pos.1 ⟨pos.2.1,pos.2.2⟩).2.owner pos
+
 theorem specializedTarget {ts mem}
     (seen : EndpointValue c (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
     (hc : Check.checkModel g m true = .ok c.st)
@@ -47,12 +55,8 @@ theorem specializedTarget {ts mem}
   obtain ⟨_,_,_,_,run,_,reg⟩ := seen
   obtain ⟨pre,same⟩ := run.progressOwner
   obtain ⟨owner,mode⟩ := Prod.mk.inj same
-  refine Specialized.targetAfter run reg.home reg.later.resolutions (pre.record.trans reg.active)
-    (fun on => owner.trans (reg.owner (mode.symm.trans on))) ?_ clean
-  intro off pos _
-  obtain ⟨history⟩ := checkedHistory hc
-  rw [reg.ordinary (mode.symm.trans off)]
-  exact (Slots.emptyKey history c.unit p.span).2.owner pos
+  exact Specialized.targetAfter run reg.home reg.later.resolutions (pre.record.trans reg.active)
+    (fun on => owner.trans (reg.owner (mode.symm.trans on))) (freeAt reg hc same) clean
 
 /-- A generic type named enabled or steps_to still selects the checked
 constructor or function. Only a plain predicate takes an action edge. -/

@@ -179,15 +179,30 @@ structure Indexed (n : Extent) (s : St) (history : Prop) : Prop where
   monoPat : Good n s.monoPat
   owned : Owned s
 
+abbrev ConstantTable := Std.HashMap String Check.ConstDef
+
+/-- Computed bounds can precede the end of declaration collection.
+A path needs presence of its constant, even if later declarations
+have extended the table. -/
+def KeepsConstants (xs ys : ConstantTable) : Prop :=
+  ∀ k, xs.contains k = true → ys.contains k = true
+
+theorem KeepsConstants.refl {xs : ConstantTable} : KeepsConstants xs xs := fun _ => id
+
+theorem KeepsConstants.insert {xs : ConstantTable} {k row} :
+    KeepsConstants xs (xs.insert k row) := by
+  intro name hit
+  simp [Std.HashMap.contains_insert,hit]
+
 /-- Retain the actual entry snapshot, including the histories of
 endpoints already present there. Track the immutable source, checker
 modes, occupied addresses, type agreement and name resolutions through
 later writes. Another use of this key may have different locals, receiver,
 unit and substitution. -/
 inductive WriteAt : BodyLimits.Cache.Source → (Bool × Bool × Bool) →
-    (Option String → Pass.NameSite → Prop) → Cells → (St → Prop) →
+    (Option String → Pass.NameSite → Prop) → Cells → (St → Prop) → ConstantTable →
     String → Check.BoundPayload → Option Check.BoundInfo → Prop where
-  | first {source flags later types resolutions k b info d e dec s v post name out}
+  | first {source flags later types resolutions constants k b info d e dec s v post name out}
       (input : source = BodyLimits.Cache.source s) (modes : flags = Pass.modeBits s)
       (run : (Check.boundConstAt (d+1) e dec).run s = .ok (k,out))
       (checked : (Check.withBody (Check.freshBody (.const false))
@@ -199,13 +214,13 @@ inductive WriteAt : BodyLimits.Cache.Source → (Bool × Bool × Bool) →
       (valid : Indexed (extent s) s True)
       (prior : ∀ j x, s.boundExprs.get? j = some x →
         WriteAt (BodyLimits.Cache.source s) (Pass.modeBits s) (occupied s) (cells s)
-          (resHistory s) j x (s.boundNames.get? j))
+          (resHistory s) s.consts j x (s.boundNames.get? j))
       (saved : KeepsSlots post later) (agree : PreservesTypes (cells post) types)
-      (names : resolutions post) :
-      WriteAt source flags later types resolutions k b info
+      (names : resolutions post) (present : KeepsConstants s.consts constants) :
+      WriteAt source flags later types resolutions constants k b info
 
 def FirstWrite (st : St) :=
-  WriteAt (BodyLimits.Cache.source st) (Pass.modeBits st) (occupied st) (cells st) (resHistory st)
+  WriteAt (BodyLimits.Cache.source st) (Pass.modeBits st) (occupied st) (cells st) (resHistory st) st.consts
 
 def Entries (s : St) : Prop :=
   ∀ k b, s.boundExprs.get? k = some b → FirstWrite s k b (s.boundNames.get? k)
@@ -214,16 +229,16 @@ theorem Entries.keep {s t : St} (h : Entries s)
     (source : BodyLimits.Cache.source t = BodyLimits.Cache.source s)
     (flags : Pass.modeBits t = Pass.modeBits s)
     (keys : t.boundExprs = s.boundExprs) (names : t.boundNames = s.boundNames)
-    (trail : TypeTrail s t) :
+    (trail : TypeTrail s t) (keep : KeepsConstants s.consts t.consts) :
     Entries t := by
   intro k x hit
   rw [keys] at hit
   unfold FirstWrite
   rw [source,flags,names]
-  obtain ⟨input,modes,run,checked,fresh,payload,write,context,valid,prior,saved,agree,rest⟩ := h _ _ hit
+  obtain ⟨input,modes,run,checked,fresh,payload,write,context,valid,prior,saved,agree,rest,present⟩ := h _ _ hit
   exact .first input modes run checked fresh payload write context valid prior
     (fun o p a => trail.occupied o p (saved o p a)) (agree.trans trail.types)
-    (Pass.ResFrame.trans rest trail.resolutions)
+    (Pass.ResFrame.trans rest trail.resolutions) (fun k found => keep k (present k found))
 
 abbrev State (n : Extent) (s : St) := Indexed n s (Entries s)
 
