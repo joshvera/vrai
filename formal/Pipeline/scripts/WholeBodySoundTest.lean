@@ -1502,6 +1502,18 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
       | throw <| IO.userError "spread shadowed a local shorthand"
     unless got == flag do throw <| IO.userError "shorthand changed the inherited field"
   IO.println "Checked local shorthand under direct and computed struct spreads"
+  let bits := { seed with
+    types := #[⟨"Flags",.struct [⟨"a",.bool⟩,⟨"b",.bool⟩]⟩]
+    typeUnits := #[0]
+    names := seed.names.insert "Flags" (.def_ 0) }
+  let flags := fun entries => _root_.Surface.Expr.mk
+    (.struct (name "Flags" ⟨2280,2285⟩) [] entries none) ⟨2280,2306⟩
+  let second := (Ident.mk "b" ⟨2287,2288⟩,some (_root_.Surface.Expr.mk (.bool true) ⟨2289,2293⟩))
+  let first := (Ident.mk "a" ⟨2295,2296⟩,some (_root_.Surface.Expr.mk (.bool false) ⟨2297,2302⟩))
+  checkTyped (flags [second,first]) (some (.def_ 0)) (.pair (.bool false) (.bool true)) (start := bits)
+  let .error _ := (Check.exprAt 32 (flags [second]) (some (.def_ 0))).run bits
+    | throw <| IO.userError "direct row inherited a missing field without a spread"
+  IO.println "Checked reordered Boolean fields and a missing field without a spread"
   let swap := _root_.Surface.Pattern.mk (.named ctorPath
     [(⟨"p",1803,1804⟩,none),(⟨"flag",1806,1810⟩,none)] false) ⟨1800,1811⟩
   let rows := [_root_.Surface.Arm.mk swap (read "p" ⟨1816,1817⟩) ⟨1800,1817⟩]
@@ -1747,6 +1759,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Braces.update,
   ``BodyStmt.Braces.sites, ``BodyStmt.Braces.nominalRead, ``BodyStmt.Braces.baseTerm, ``BodyStmt.Braces.rhsSpread,
   ``BodyStmt.Braces.unmarked, ``BodyStmt.Braces.overrides,
+  ``BodyStmt.Braces.intrinsic, ``BodyStmt.Braces.directFields,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

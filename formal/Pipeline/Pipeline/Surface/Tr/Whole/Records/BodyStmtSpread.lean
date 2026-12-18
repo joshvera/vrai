@@ -161,4 +161,23 @@ theorem unmarked {mark}
       split at check <;> simp only [StateT.run_bind,StateT.run_get,pure_bind] at check
       all_goals repeat' first | split at check | cases check | rfl
 
+/-- A nominal recording also fixes the intrinsic type. The post-check
+type is compatible both with the recording and with the body. -/
+theorem intrinsic {raw mid}
+    (trace : BodyExpr.Trace d b e w raw mid v z)
+    (active : b.record = true) (keep : TypeWrite.Survives c z e.sp)
+    (found : c.checkTy e.sp = .ok (.def_ id)) : raw.ty = .def_ id := by
+  obtain ⟨_,_,_,run⟩ := trace.continuation
+  have hit := (TypeWrite.read run active keep found).1
+  have typed : v.ty = .def_ id := by
+    rw [Check.compatible.eq_def] at hit
+    split at hit
+    · exact (eq_of_beq (by assumption : (Check.Ty.def_ id == v.ty) = true)).symm
+    · cases v.ty <;> contradiction
+  apply nominal
+  rw [← typed,trace.resultEq]
+  cases w with
+  | none => exact TypeWrite.compatibleSelf _
+  | some t => exact TypeWrite.coerced (trace.accepts t rfl)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Braces

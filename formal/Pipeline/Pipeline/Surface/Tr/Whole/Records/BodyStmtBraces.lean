@@ -143,20 +143,28 @@ def Overrides (Γ : TyEnv) (c : Cx) (k i : Nat) (a m : St) (fs : List Check.Fiel
     (gs : Entries) : Prop :=
   ¬ BooleanFields c gs → FieldValues i 999 k .empty Γ c a m fs gs
 
-theorem overrides {a m mid : St} {y : V} {term : Tm .empty Γ (Front.tupTy ts)}
-    (scan : RecordScan 999 k c fs gs (some x))
+private theorem shortSources (sources : ¬ AllExplicit gs → ShortSources b c fs gs) :
+    ShortSources b c fs gs := by
+  by_cases explicit : AllExplicit gs
+  · intro _ found
+    exact (explicit _ (List.mem_of_find?_eq_some found)).elim
+  · exact sources explicit
+
+theorem overrides {a m mid : St} {term : Option (Tm .empty Γ (Front.tupTy ts))}
+    (scan : RecordScan 999 k c fs gs base)
     (mapped : fs.mapM (c.lay ·.ty) = .ok ts)
     (rows : RowChecks d fs a gs m)
-    (child : (Check.exprAt d x (some (.def_ id))).run m = .ok (y,mid))
+    (finish : BodyRecords.RowFinish d id fs gs m base mid)
+    (spread : term.isSome = base.isSome)
     (scope : BodyEntry.Scope b Γ c) (names : (fs.map (·.name)).Nodup)
     (shorts : ShortSources b c fs gs)
     (work : Overrides Γ c k d a m fs gs) :
-    Written Γ c (k+1) fs ts gs (some term) := by
+    Written Γ c (k+1) fs ts gs term := by
   have values : FieldValues d 999 k .empty Γ c a m fs gs := by
     by_cases bools : BooleanFields c gs
     · exact bools.children names
     · exact work bools
-  exact scan.orderedRow mapped scope rows (.update child) rfl values names shorts
+  exact scan.orderedRow mapped scope rows finish spread values names shorts
 
 /-- Both rows start from the original checker scope. The base expression
 itself runs later, after all the written entries. -/
@@ -228,44 +236,104 @@ theorem rhsSpread {mark}
           obtain ⟨k,rfl,scan⟩ := BodyRecords.structBudget typed seen
           obtain ⟨base,sources,fields⟩ := work last start decl rows scan kept rfl mapped
           have names := (published.record kept).names
-          have shorts : ShortSources b c fs gs := by
-            by_cases explicit : AllExplicit gs
-            · intro _ found
-              exact (explicit _ (List.mem_of_find?_eq_some found)).elim
-            · exact sources explicit
+          have shorts : ShortSources b c fs gs := shortSources sources
           have checked := caller.transport (BodyExpr.recordPreserves body ⟨y,child⟩)
           obtain ⟨t,term⟩ := baseTerm (k := k) checked child baseSlot (scan.2 _ rfl) intrinsic base
           obtain ⟨direct,bound⟩ := fields t term
           refine update (c := c) (.inl plain) found mappedTy kept mapped ⟨t,term,?_,?_⟩
-          · exact fun var => overrides scan mapped rows child caller.scope names shorts
+          · exact fun var => overrides scan mapped rows (.update child) rfl caller.scope names shorts
               (direct var caller)
           · intro other bv _
             have ext := sites.extend (τ := Front.tupTy ts) caller
-            exact overrides (c := c.deeper) scan mapped rows child ext.scope names
+            exact overrides (c := c.deeper) scan mapped rows (.update child) rfl ext.scope names
               (fun first hit lay => (shorts first hit lay).deeper) (bound other ext)
+
+def Direct (Γ : TyEnv) (c : Cx) (k i : Nat) (b : St) (p : _root_.Surface.Path)
+    (args : List _root_.Surface.TypeExpr) (gs : Entries) (id : Nat) (fs : List Check.Field) : Prop :=
+  ∀ {a m}, BodyRecords.RowStart i p args b a → a.types[id]!.kind = .struct fs →
+    RowChecks i fs a gs m → BodyRecords.CompleteRow fs gs → RecordScan 999 k c fs gs none →
+    (¬ AllExplicit gs → ShortSources b c fs gs) ∧ Overrides Γ c k i a m fs gs
+
+/-- If the checker chose a named constructor, its resolved owner still
+has a variant declaration. It cannot use the struct translation. -/
+theorem directFields {mark}
+    (published : BodyRecords.PublishedRows c.st.types)
+    (marker : Unmarked c mark d b (.mk (.struct p args gs none) s) w v z)
+    (run : (Check.exprAt d (.mk (.struct p args gs none) s) w).run b = .ok (v,z))
+    (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b z) (indices : RhsIndices b w)
+    (sites : Sites c d b (.mk (.struct p args gs none) s) w z)
+    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.struct p args gs none) s)))
+    (cost : n-charge c s = k+2)
+    (hit : c.checkTy s = .ok (.def_ id)) (layout : c.lay (.def_ id) = .ok (Front.tupTy ts))
+    (kept : c.st.types[id]? = some ⟨name,.struct fs⟩) (mapped : fs.mapM (c.lay ·.ty) = .ok ts)
+    (work : Direct Γ { c with met := mark } k (d-4) b p args gs id fs) :
+    Written Γ { c with met := mark } (k+1) fs ts gs none := by
+  obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+  have ty := intrinsic trace frame.recording sites.parent hit
+  obtain ⟨plain,rfl⟩ := marker rfl trace ty
+  change c.wantAtRec c.unit s = none at plain
+  simp only [charge,plain,Option.isSome_none,Bool.false_eq_true,↓reduceIte,Nat.sub_zero] at cost
+  subst n
+  have typed : Families.Records.Layout c s id name fs ts := ⟨plain,hit,layout,kept,mapped⟩
+  obtain ⟨_,eq,scan⟩ := BodyRecords.structBudget typed seen
+  cases eq
+  have check := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at check; contradiction
+  | succ i =>
+    rw [Check.exprBodyAt.eq_def] at check
+    dsimp only [_root_.Surface.Expr.k] at check
+    cases i with
+    | zero => rw [Check.structExprAt] at check; contradiction
+    | succ i =>
+      have post := tables.body run trace.body
+      cases (BodyRecords.structChecks check).1 with
+      | @record a owner fields m _ _ start decl rows finish =>
+        cases ty
+        cases finish with
+        | whole full =>
+          obtain ⟨_,_,held⟩ := Fields.retained post rows.tables decl
+          rw [kept] at held
+          cases held
+          obtain ⟨sources,children⟩ := work start decl rows full scan
+          exact overrides (id := id) (term := none) scan mapped rows (.whole full) rfl
+            frame.scope (published.record kept).names (shortSources sources) children
+      | @variant a t j u cs m _ start ctor ctors rows full note =>
+        change t = .def_ id at ty
+        subst t
+        obtain ⟨le,valid⟩ := start.index indices.1
+        have later := rows.tables.trans (((BodyHistory.Pass.Safe.noteRes _ _).tables note).trans
+          post.during.toTables)
+        have payload := BodyLayout.RecordVisit.payload (c := ⟨c,Thunk.mk fun _ => some b⟩)
+          ctor ctors valid (BodyHistory.Index.Bound.more le indices.2) later tables.registry
+        simp [Cx.literalCtor,Cx.ctorInfo,kept] at payload
 
 /-- Only the selected nominal row is requested. Variant injection and
 spread evaluation are separate from direct record construction. -/
-def Inputs (Γ : TyEnv) (c : Cx) (n : Nat) (p : _root_.Surface.Path)
+def Inputs (Γ : TyEnv) (c : Cx) (n d : Nat) (b : St) (p : _root_.Surface.Path)
     (args : List _root_.Surface.TypeExpr) (gs : Entries)
     (s : Span) (σ : Ty) : Prop :=
   ∀ {k id name}, n = k+2 → c.checkTy s = .ok (.def_ id) → c.lay (.def_ id) = .ok σ →
     (∀ {fs ts}, c.st.types[id]? = some ⟨name,.struct fs⟩ → σ = Front.tupTy ts →
       fs.mapM (c.lay ·.ty) = .ok ts →
-      fs ≠ [] → Written Γ c (k+1) fs ts gs none) ∧
+      fs ≠ [] → Direct Γ c k (d-4) b p args gs id fs) ∧
     (∀ {cs}, c.st.types[id]? = some ⟨name,.variant cs⟩ →
       ∃ a, tr n .empty Γ c (.mk (.struct p args gs none) s) = .ok ⟨σ,a⟩)
 
 theorem rhsStruct {mark}
+    (published : BodyRecords.PublishedRows c.st.types)
+    (marker : Unmarked c mark d b (.mk (.struct p args gs none) s) w v z)
+    (run : (Check.exprAt d (.mk (.struct p args gs none) s) w).run b = .ok (v,z))
+    (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b z) (indices : RhsIndices b w)
+    (sites : Sites c d b (.mk (.struct p args gs none) s) w z)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
-    (visible : c.st.opaqueTys = [])
     (seen : Scanned 1000 (scanCx c) n (.value (.mk (.struct p args gs none) s)))
     (read : BodyExpr.NumericRead c s σ)
-    (work : Inputs Γ { c with met := mark } (n-charge c s) p args gs s σ) :
+    (work : Inputs Γ { c with met := mark } (n-charge c s) d b p args gs s σ) :
     ∃ a, tr (n-charge c s) .empty Γ { c with met := mark }
       (.mk (.struct p args gs none) s) = .ok ⟨σ,a⟩ := by
   have paid := room seen
-  obtain ⟨id,name,hit,layout,kind⟩ := shape visible seen read
+  obtain ⟨id,name,hit,layout,kind⟩ := shape tables.visible seen read
   let k := n-charge c s-2
   have cost : n-charge c s = k+2 := by unfold k; omega
   specialize work (id := id) (name := name) cost hit layout
@@ -275,7 +343,9 @@ theorem rhsStruct {mark}
     apply construct (c := { c with met := mark }) (id := id) skip hit layout decl mapped
     cases fs with
     | nil => cases mapped; exact writtenEmpty
-    | cons => exact child (by simp)
+    | cons =>
+      exact directFields published marker run frame tables indices sites seen cost
+        hit layout decl mapped (child (by simp))
   · exact work.2 decl
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Braces

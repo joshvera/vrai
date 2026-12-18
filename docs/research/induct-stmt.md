@@ -755,8 +755,16 @@ Rows containing only unconverted Boolean overrides, including empty
 rows, need no field proof. Shorthand sources are read in the original
 scope and transported to the deeper context for computed bases. The gate
 checks a fully inherited row, a Boolean override and a local shorthand in
-both spread contexts. Recursive base and field translations, shorthand
-source agreement, direct nonempty rows and variant injection remain open.
+both spread contexts.
+
+`directFields` reuses that row proof without a base. It recovers the
+intrinsic nominal type from the final read, carries the checked field
+list forward and requires coverage of every declared field. A named
+constructor would give a successful payload lookup, contradicting a
+struct declaration at the same index. The gate checks reordered Boolean
+fields and rejection of an incomplete row. Recursive base and field
+translations, shorthand source agreement and variant injection remain
+open.
 
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays

@@ -147,7 +147,7 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
   match e.k with
   | .path p => Paths.ConstantChild c Γ mark (n-2) p e.sp σ
   | .genericPath _ _ (some _) => True
-  | .struct p args gs none => Braces.Inputs Γ { c with met := mark } n p args gs e.sp σ
+  | .struct p args gs none => Braces.Inputs Γ { c with met := mark } n d b p args gs e.sp σ
   | .struct p args gs (some x) =>
     Braces.SpreadInputs Γ { c with met := mark } (n-2) (d-4) b p args gs x e.sp w σ
   | .tuple xs => TupleChildren c Γ mark (d-3) b xs (tupleWants xs w) (n-1)
@@ -207,7 +207,7 @@ theorem rhsRaw (tags : MatchRhs.Tags.Valid c.st) (space : EntrySpace c)
   · rename_i p args gs h
     change k = .struct p args gs none at h
     subst k
-    exact Braces.rhsStruct skip tables.visible seen read work
+    exact Braces.rhsStruct published marker run frame tables indices sites skip seen read work
   · rename_i p args gs x h
     change k = .struct p args gs (some x) at h
     subst k
