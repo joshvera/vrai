@@ -1172,23 +1172,11 @@ theorem booleanExpected {raw mid result} {t : Check.Ty}
 private theorem booleanExit {raw mid result}
     (trace : BodyExpr.Trace d b e w raw mid result z) (boolean : raw.ty = .bool) :
     (Check.exprInnerAt (d+1) e w).run b = .ok (raw,z) := by
-  obtain ⟨a,inner,meet,_⟩ := trace.continuation
-  suffices z = a by rwa [this]
-  cases w with
-  | none => cases meet; rfl
-  | some t =>
-    have eq := booleanExpected trace boolean
-    subst t
-    simp only [Check.expectedV,Check.expectTy,boolean,show Check.compatible .bool .bool = true by rfl,
-      show Check.narrowsToNat .bool .bool = false by rfl,
-      show Check.needsCoerce .bool .bool = false by rw [Check.needsCoerce.eq_def]; split <;> rfl,
-      show (Check.Ty.bool == Check.Ty.nat) = false by rfl,
-      Bool.not_true,Bool.false_and,Bool.false_eq_true,↓reduceIte,pure_bind] at meet
-    repeat' first
-      | simp only [StateT.run_bind,StateT.run_get,StateT.run_pure,pure_bind] at meet
-      | split at meet
-      | cases meet
-    all_goals rfl
+  apply unchangedExit trace
+  intro t eq
+  subst w
+  rw [booleanExpected trace boolean,boolean,Check.needsCoerce.eq_def]
+  split <;> rfl
 
 /-- Membership is Boolean at every reached depth. Its expectation
 cannot move the exit beyond the intrinsic recording, including when

@@ -307,6 +307,14 @@ theorem atomicReachedSet {st b mid z : Check.St} {rs : BodyLimits.RequestRoots s
   cases Nat.succ.inj eq
   exact atomicSetElements here items
 
+/-- Braces checked against a map type use the set syntax and preserve
+the intrinsic exit, even for nested key and value types. -/
+theorem emptyMapExit {d : Nat} {sp : Span} {before mid z : Check.St}
+    {raw v : Check.V} {k t : Check.Ty}
+    (visit : BodyExpr.Trace (d+1) before (.mk (.set []) sp) (some (.map k t)) raw mid v z) :
+    (Check.exprInnerAt (d+2) (.mk (.set []) sp) (some (.map k t))).run before = .ok (raw,z) :=
+  unchangedExit visit (setNoCoerce visit.body)
+
 /-- An expected map, even with nested types, leaves all previously
 absent operand destinations absent through the whole visit. -/
 theorem expectedMapWithoutDestination {c : Cx} {d : Nat} {sp pos : Span}
@@ -4069,6 +4077,7 @@ theorem tupleValueContexts :
     ``mapEntryInside, ``mapInsideAtVisit, ``setEntryElementWrite,
     ``LiteralOperand.mapChild, ``booleanMapEntry,
     ``LiteralOperand.read, ``ChildValue.ofReady, ``LiteralOperand.setChild, ``booleanSetEntry,
+    ``mapNoCoerce, ``setNoCoerce, ``unchangedExit, ``emptyMapExit,
     ``mapNoDestination, ``setNoDestination, ``setTables, ``atomicMapTables, ``atomicSetTables, ``expectedMapWithoutDestination, ``setKeepsFallback,
     ``elementWriteAtVisit, ``setChildrenAtVisit, ``atomicSetElements, ``atomicReachedSet,
     ``setCons, ``pivotSafe, ``elementCost, ``elementRoom, ``elementSnapshot, ``setElementInside, ``sharedElementSpan, ``indexedSetWrite,

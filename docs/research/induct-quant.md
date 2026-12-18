@@ -1,5 +1,17 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 172, prove collection exits preserve the entire checker state
+
+`setNoCoerce` and `mapNoCoerce` expose the equality established by
+the loop targets. `unchangedExit` uses it to rule out both a destination
+write and in-place Nat narrowing. The checker can still have recorded
+coercions inside the body. Membership now uses this same exit proof.
+
+The gate checks empty braces with a map expectation and retains the
+literal narrowing control, where absence of a destination alone would
+be insufficient. The focused audit verified 683 reports and 53 output
+checks.
+
 ## Checkpoint 171, pair nested probe types with implicit callee absence
 
 The committed write at the Boolean exit also supplies recording

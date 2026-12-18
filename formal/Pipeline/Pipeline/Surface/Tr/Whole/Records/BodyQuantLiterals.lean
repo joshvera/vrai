@@ -1160,12 +1160,11 @@ private theorem sameDestination (t : Check.Ty) : Check.needsCoerce t t = false :
 
 /-- A map expectation fixes both loop targets before the first pair.
 Any conversions of computed children happen inside the body. -/
-theorem mapNoDestination
+theorem mapNoCoerce
     (body : (Check.exprBodyAt (d+1) (.mk (.map pairs) sp) w).run before = .ok (raw,after)) :
-    NoDestination raw w := by
+    ∀ t, w = some t → Check.needsCoerce raw.ty t = false := by
   intro target eq
   subst w
-  left
   obtain ⟨_,_,r,shape,loop⟩ := mapPairsRun body
   rw [shape]
   cases target <;> try rfl
@@ -1180,14 +1179,18 @@ theorem mapNoDestination
   rcases head : r.2.2.head? with _ | ⟨_,_⟩ <;>
     simp only [keys,values,head] at last <;> cases last <;> cases shape <;> exact sameDestination _
 
+theorem mapNoDestination
+    (body : (Check.exprBodyAt (d+1) (.mk (.map pairs) sp) w).run before = .ok (raw,after)) :
+    NoDestination raw w := by
+  exact fun t eq => .inl (mapNoCoerce body t eq)
+
 /-- An expected set element type is already the loop target. Empty
 braces take the expectation directly, including a map expectation. -/
-theorem setNoDestination
+theorem setNoCoerce
     (body : (Check.exprBodyAt (d+1) (.mk (.set xs) sp) w).run before = .ok (raw,after)) :
-    NoDestination raw w := by
+    ∀ t, w = some t → Check.needsCoerce raw.ty t = false := by
   intro target eq
   subst w
-  left
   by_cases empty : xs = []
   · subst xs
     rw [Check.exprBodyAt.eq_def] at body
@@ -1207,6 +1210,42 @@ theorem setNoDestination
     change Check.needsCoerce (.set r.1.get!) (.set t) = false
     rw [known]
     exact sameDestination _
+
+theorem setNoDestination
+    (body : (Check.exprBodyAt (d+1) (.mk (.set xs) sp) w).run before = .ok (raw,after)) :
+    NoDestination raw w := by
+  exact fun t eq => .inl (setNoCoerce body t eq)
+
+/-- A check which needs no coercion cannot narrow a literal in place
+either. In this case expectedV preserves the intrinsic exit itself,
+including any coercions recorded inside the expression body. -/
+theorem unchangedExit {x : SExpr}
+    (visit : BodyExpr.Trace d before x w raw after v z)
+    (plain : ∀ t, w = some t → Check.needsCoerce raw.ty t = false) :
+    (Check.exprInnerAt (d+1) x w).run before = .ok (raw,z) := by
+  obtain ⟨m,inner,meet,_⟩ := visit.continuation
+  suffices z = m by rwa [this]
+  cases w with
+  | none => cases meet; rfl
+  | some t =>
+    have ok := visit.accepts t rfl
+    have no := plain t rfl
+    have narrow : Check.narrowsToNat raw.ty t = false := by
+      rw [Check.needsCoerce.eq_def] at no
+      split at no
+      · rename_i eq
+        rw [← beq_iff_eq.mp eq]
+        cases raw.ty <;> rfl
+      split at no
+      · contradiction
+      exact Bool.eq_false_iff.mpr (by assumption)
+    simp only [Check.expectedV,Check.expectTy,ok,narrow,no,Bool.not_true,Bool.false_and,
+      Bool.false_eq_true,↓reduceIte,pure_bind] at meet
+    repeat' first
+      | simp only [StateT.run_bind,StateT.run_get,StateT.run_pure,pure_bind] at meet
+      | split at meet
+      | cases meet
+    all_goals rfl
 
 private theorem loopTables {p : Pivot} {indices : List Nat} {a r : SetHistory}
     (each : ∀ i ∈ indices, PreservesWants xs[i]!)
