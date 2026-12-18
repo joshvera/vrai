@@ -143,4 +143,96 @@ theorem bindingChildren
     case wild => rw [Lookups.eq_def]; trivial
     case path => exact (Window.binding head run ok (miss _ _ _ (.head _))).2
 
+/-- Source conditions for a flat list of binders and wildcards.
+The replay span belongs to the pattern, independently of the spelling
+and the span of its path. -/
+structure Binders (c : Cx) (qs : List (Pattern × Check.Ty)) : Prop where
+  simple : ∀ row ∈ qs, Simple row.1
+  distinct : (probes qs).Nodup
+  miss : ∀ p s t, (Pattern.mk (.path p) s,t) ∈ qs → c.lookupCtor t p = none
+
+theorem tupleBindings {ps : List Pattern} {us : List Check.Ty}
+    (run : (Check.patternAt (d+3) (.mk (.tuple ps) sp) (.tuple us) none).run b = .ok (pat,z))
+    (ok : BodyLimits.replayPattern c (n+2) (.tuple us) (.mk (.tuple ps) sp) = none)
+    (sites : Binders c (ps.zip us))
+    (active : b.record = true) (unit : b.cur = c.unit) (owner : b.within = some c.key)
+    (before : ∀ s ∈ probes (ps.zip us), Interval c s (BodyEntry.recordingStart c.st) b)
+    (after : ∀ s ∈ probes (ps.zip us), Interval c s z c.st) :
+    Lookups c (d+3) b (.mk (.tuple ps) sp) (.tuple us) := by
+  apply tupleLookups run ok
+  rw [Check.patternAt.eq_def] at run
+  simp only [Check.tupleTys?] at run
+  split at run
+  · contradiction
+  obtain ⟨subs,m,checks,last⟩ := bindRun run
+  cases last
+  exact bindingChildren (siblingWindows (pats := subs) checks sites.simple sites.distinct
+    active unit owner before after) sites.miss
+
+variable {u : St} {i : Nat}
+
+/-- Both payload orders provide the same checked list. A disjoint
+parent write closes the suffix for each binder. The same list extends
+the parent's own vacancy proof up to the write. -/
+theorem payloadChildren
+    (hit : (Check.resolveCtorAt (d+2) p (some t)).run b = .ok (some (t,i),u))
+    (checks : (checkList (d+2) qs).run u = .ok (pats,v))
+    (write : z = { v with patternRoles := v.observePattern sp t (.ctor t i) })
+    (sites : Binders c qs) (apart : sp ∉ probes qs)
+    (active : b.record = true) (unit : b.cur = c.unit) (owner : b.within = some c.key)
+    (before : ∀ s ∈ sp :: probes qs, Interval c s (BodyEntry.recordingStart c.st) u)
+    (after : ∀ s ∈ sp :: probes qs, Interval c s z c.st) :
+    Interval c sp (BodyEntry.recordingStart c.st) v ∧
+    Each (d+2) (ChildCase c (d+2) (n+1)) u qs := by
+  have lex := resolvedScope hit
+  refine ⟨.seq (before sp (.head _)) (siblings checks sites.simple apart),
+    bindingChildren (siblingWindows checks sites.simple sites.distinct
+      (lex.record.trans active) (lex.unit.trans unit) (lex.owner.trans owner)
+      (fun s mem => before s (.tail _ mem)) ?_) sites.miss⟩
+  intro s mem
+  have sep : sp ≠ s := by rintro rfl; exact apart mem
+  exact throughParent write sep .empty (after s (.tail _ mem))
+
+abbrev selectedFields (u : St) (t : Check.Ty) (i : Nat) :=
+  ((variants u t).getD [])[i]!.fields
+
+theorem positionalBindings {ps : List Pattern}
+    (run : (Check.patternAt (d+3) (.mk (.positional p ps) sp) t none).run b = .ok (pat,z))
+    (atSite : PositionalVisit (d+2) b p ps sp t i u v z)
+    (ok : BodyLimits.replayPattern c (n+2) t (.mk (.positional p ps) sp) = none)
+    (clear : c.st.opaqueTys = [])
+    (payload : ∀ name fs, c.lookupCtor t p = some (i,name,fs) → fs = selectedFields u t i)
+    (active : b.record = true) (unit : b.cur = c.unit) (owner : b.within = some c.key)
+    (fields : ps.zip ((selectedFields u t i).map (·.ty)) = qs)
+    (sites : Binders c qs) (apart : sp ∉ probes qs)
+    (before : ∀ s ∈ sp :: probes qs, Interval c s (BodyEntry.recordingStart c.st) u)
+    (after : ∀ s ∈ sp :: probes qs, Interval c s z c.st) :
+    Lookups c (d+3) b (.mk (.positional p ps) sp) t := by
+  subst qs
+  obtain ⟨_,checks⟩ := atSite.checks
+  obtain ⟨start,children⟩ := payloadChildren (n := n) atSite.hit checks atSite.write
+    sites apart active unit owner before after
+  exact positionalOfIntervals run atSite active unit owner start (after sp (.head _))
+    ok clear payload children
+
+theorem namedBindings {xs : Named} {rest : Bool}
+    (run : (Check.patternAt (d+3) (.mk (.named p xs rest) sp) t none).run b = .ok (pat,z))
+    (miss : (Check.structFields t).run b = .ok (none,b))
+    (atSite : NamedVisit (d+2) b p xs sp t i u v z)
+    (ok : BodyLimits.replayPattern c (n+2) t (.mk (.named p xs rest) sp) = none)
+    (clear : c.st.opaqueTys = []) (variant : (c.structFields t).isOk = false)
+    (payload : ∀ name fs, c.lookupCtor t p = some (i,name,fs) → fs = selectedFields u t i)
+    (active : b.record = true) (unit : b.cur = c.unit) (owner : b.within = some c.key)
+    (fields : namedSites (selectedFields u t i) xs = qs)
+    (sites : Binders c qs) (apart : sp ∉ probes qs)
+    (before : ∀ s ∈ sp :: probes qs, Interval c s (BodyEntry.recordingStart c.st) u)
+    (after : ∀ s ∈ sp :: probes qs, Interval c s z c.st) :
+    Lookups c (d+3) b (.mk (.named p xs rest) sp) t := by
+  subst qs
+  obtain ⟨_,checks⟩ := atSite.checks
+  obtain ⟨start,children⟩ := payloadChildren (n := n) atSite.hit checks atSite.write
+    sites apart active unit owner before after
+  exact namedOfIntervals run miss atSite active unit owner start (after sp (.head _))
+    ok clear variant payload children
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed

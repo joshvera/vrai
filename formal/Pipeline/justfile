@@ -461,7 +461,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked first missing payload in source order and duplicate named fields' "$log"
     grep -Fxq 'Checked child-first recording when an enclosing constructor reuses its span' "$log"
     grep -Fxq 'Checked middle binder between sibling probes, shared wildcard spans and colliding path writes' "$log"
-    grep -Fxq 'Verified 352 checked body soundness axiom reports' "$log"
+    grep -Fxq 'Verified 356 checked body soundness axiom reports' "$log"
     lake env lean -j1 scripts/Whole2Test.lean | tee "$log"
     grep -Fxq 'Verified 21 batch axiom reports' "$log"
     grep -Fxq 'Checked two imported specs and mixed initializers' "$log"

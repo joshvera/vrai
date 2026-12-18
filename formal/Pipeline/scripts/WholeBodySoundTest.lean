@@ -2922,6 +2922,10 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.throughParent,
   ``BodyStmt.Guard.Observed.payloadBinding,
   ``BodyStmt.Guard.Observed.siblings, ``BodyStmt.Guard.Observed.siblingWindows, ``BodyStmt.Guard.Observed.Window.binding, ``BodyStmt.Guard.Observed.bindingChildren,
+  ``BodyStmt.Guard.Observed.tupleBindings,
+  ``BodyStmt.Guard.Observed.payloadChildren,
+  ``BodyStmt.Guard.Observed.positionalBindings,
+  ``BodyStmt.Guard.Observed.namedBindings,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

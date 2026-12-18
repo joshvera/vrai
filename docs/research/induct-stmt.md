@@ -790,6 +790,14 @@ misses the final constructor lookup. The control puts a binder between
 two siblings and reuses its span for two wildcards. Reusing the first
 binder's span at a different type instead fails replay.
 
+`tupleBindings` uses the intervals outside the tuple directly.
+`payloadChildren` also extends the parent's vacancy proof through its
+children, and carries each child through the parent's final write.
+`positionalBindings` and `namedBindings` therefore need intervals only
+up to the resolver result and from the parent result onwards. They
+retain the selected field agreement and require the parent span to
+differ from the binding spans.
+
 The positional and named field proofs keep the actual checker runs
 and their successive role observations. The lexical `FieldWrites`
 derivation uses the final role table at both ends, so its end state
