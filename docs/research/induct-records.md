@@ -1458,6 +1458,15 @@ field to recover uniqueness, source order and preservation of every
 earlier row. The control follows the empty reservation used for a
 recursive generic struct across that run.
 
+## Checkpoint 81
+
+`freshStructNames` opens an actual `Check.instTysAt` cache miss
+with a generic struct lookup. Rendering the type arguments leaves
+the state unchanged. The newly published row at the old table size
+has unique names in the source order. The control transports that
+row through later checker tables and proves agreement between the
+requested and first matching declarations at an explicit site.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

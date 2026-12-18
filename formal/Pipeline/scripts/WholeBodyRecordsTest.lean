@@ -222,6 +222,21 @@ example {b z : Check.St} {i d unit : Nat} {name sub decls fs}
   obtain ⟨unique,_,rows⟩ := genericFieldNames run
   exact ⟨(rows i (Array.getElem?_eq_some_iff.mp reserved).1).trans reserved,unique⟩
 
+-- The declaration selected after further type allocations must
+-- agree with the first lookup in the freshly instantiated struct.
+example {b z a m q : Check.St} {d depth k : Nat} {c : Cx}
+    {key tys sp item unit id name fs gs f g x e}
+    (miss : b.monoTypes.lookup (key,tys) = none)
+    (found : b.genericStructs.get? key = some (item,unit))
+    (run : (Check.instTysAt (d+1) key tys sp).run b = .ok (.def_ id,z))
+    (later : BodyHistory.Pass.Tables z q)
+    (decl : q.types[id]? = some ⟨name,.struct fs⟩)
+    (site : ExplicitSite d depth k c a m fs gs f g x e) : f = g := by
+  obtain ⟨eq,_,_,slot,names,_⟩ := freshStructNames miss found run
+  cases eq
+  cases (later.slot slot).symm.trans decl
+  exact site.sameDeclaration names
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -1856,6 +1871,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``RowChecks.scope, ``RowChecks.atField, ``structChecks,
     ``declaredNames, ``fieldNames,
     ``declarationRun, ``genericFieldNames,
+    ``freshStructNames,
     ``mappedFields, ``recordLayout, ``RowChecks.tables, ``RowFinish.tables,
     ``Visit.readDef, ``Visit.structLayout,
     ``contextOf, ``structBudget,

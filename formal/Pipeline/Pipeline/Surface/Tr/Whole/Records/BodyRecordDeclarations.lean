@@ -72,4 +72,66 @@ theorem fieldNames (run : (Check.fields decls).run b = .ok (fs,z)) :
   unfold Check.fields at run
   exact declaredNames (d := checkDepth) (b := b) (z := z) run
 
+private theorem shownList {ts : List Check.Ty} {out : List String}
+    (each : ∀ t ∈ ts, ∀ {s u v}, (Check.showTy t).run s = .ok (v,u) → u = s)
+    (run : (ts.mapM Check.showTy).run b = .ok (out,z)) : z = b := by
+  induction ts generalizing b out with
+  | nil => cases run; rfl
+  | cons t ts ih =>
+    rw [List.mapM_cons] at run
+    obtain ⟨_,_,first,rest⟩ := bindRun run
+    obtain ⟨_,_,more,last⟩ := bindRun rest
+    cases last
+    exact (ih (fun x h => each x (List.mem_cons_of_mem _ h)) more).trans (each t (.head _) first)
+
+private theorem showRead {t : Check.Ty} {v : String}
+    (run : (Check.showTy t).run b = .ok (v,z)) : z = b := by
+  induction t using Check.showTy.induct generalizing b v z <;> rw [Check.showTy] at run
+  all_goals try cases run; rfl
+  all_goals
+    obtain ⟨_,m,first,rest⟩ := bindRun run
+    first
+    | obtain ⟨_,_,second,last⟩ := bindRun rest
+      cases last
+      exact Eq.trans (b := m) (by solve_by_elim) (by solve_by_elim)
+    | cases rest
+      first
+      | apply_assumption; exact first
+      | exact shownList (by assumption) first
+
+/-- A cache miss reserves the next row before checking any fields.
+Even recursive specializations publish the unique field list back
+into that row, independently of later allocations. -/
+theorem freshStructNames {key : String} {tys : List Check.Ty} {sp : Span}
+    {item unit ty}
+    (miss : b.monoTypes.lookup (key,tys) = none)
+    (found : b.genericStructs.get? key = some (item,unit))
+    (run : (Check.instTysAt (d+1) key tys sp).run b = .ok (ty,z)) :
+    ty = .def_ b.types.size ∧
+      ∃ name fs, z.types[b.types.size]? = some ⟨name,.struct fs⟩ ∧
+        (fs.map (·.name)).Nodup ∧ fs.map (·.name) = item.fields.map (·.name.text) := by
+  rw [Check.instTysAt.eq_def] at run
+  dsimp only at run
+  obtain ⟨_,_,before,rest⟩ := bindRun run
+  cases before
+  simp only [miss] at rest
+  obtain ⟨shown,_,printed,rest⟩ := bindRun rest
+  cases shownList (fun _ _ => showRead) printed
+  obtain ⟨_,_,get,rest⟩ := bindRun rest
+  cases get
+  simp only [found] at rest
+  obtain ⟨_,_,reserve,rest⟩ := bindRun rest
+  obtain ⟨fs,m,checked,last⟩ := bindRun rest
+  cases reserve
+  cases last
+  obtain ⟨unique,order,rows⟩ := genericFieldNames (d := d) (decls := item.fields) checked
+  let name := if tys.isEmpty then key else s!"{key}<{", ".intercalate shown}>"
+  have slot : m.types[b.types.size]? = some ⟨name,.struct []⟩ := by
+    rw [rows _ (by simp)]
+    exact Array.getElem?_push_size
+  refine ⟨rfl,name,fs,?_,unique,order⟩
+  change (m.types.modify b.types.size fun t => {t with kind := .struct fs})[b.types.size]? = _
+  rw [Array.getElem?_modify,ite_eq_left rfl,slot]
+  rfl
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
