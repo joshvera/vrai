@@ -1031,6 +1031,40 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
   IO.println "Checked singleton and tuple map key scopes and pattern recording"
 
 #eval show IO Unit from do
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  let pat := fun (n : String) (s : Span) => Pattern.mk (.path ⟨[⟨n,s⟩],s⟩) s
+  let x : SExpr := .mk (.path ⟨[⟨"x",3920,3921⟩],⟨3920,3921⟩⟩) ⟨3920,3921⟩
+  -- Same pattern slot in the first guard and the second body. Its first
+  -- observation distinguishes source order from a later inference seed.
+  let site : Span := ⟨3924,3925⟩
+  let flag : SExpr := .mk (.bool true) ⟨3906,3910⟩
+  let guard : SExpr := .mk (.match_ x [.mk (pat "a" site)
+    (.mk (.bool true) ⟨3929,3933⟩) ⟨3924,3933⟩]) ⟨3914,3935⟩
+  let first := _root_.Surface.Arm.mk (pat "x" ⟨3911,3912⟩)
+    (.mk (.set []) ⟨3939,3941⟩) ⟨3911,3941⟩
+  let fallback := _root_.Surface.Arm.mk (.mk .wild ⟨3943,3944⟩)
+    (.mk (.match_ (.mk (.int 1) ⟨3954,3955⟩)
+      [.mk (pat "b" site) (.mk (.set [.mk (.bool false) ⟨3964,3969⟩]) ⟨3963,3970⟩)
+        ⟨3958,3970⟩]) ⟨3948,3972⟩) ⟨3943,3972⟩
+  let root : SExpr := .mk (.guardedMatch flag [(first,some guard),(fallback,none)]) ⟨3900,3974⟩
+  for (hint,observed) in [(none,Check.Ty.int),(some (Check.Ty.set .bool),.bool)] do
+    let .ok (v,post) := (Check.exprAt 40 root hint).run start
+      | throw <| IO.userError "guarded match did not infer its empty first arm"
+    unless v.ty == .set .bool && post.patternRoles.get? (none,0,site.lo,site.hi) ==
+        some (observed,.binding) && post.patternRoles.get? (none,0,3911,3912) ==
+        some (.bool,.binding) do
+      throw <| IO.userError "guard and fallback recorded out of inference order"
+    let .error _ := (Check.exprAt 40 x none).run post
+      | throw <| IO.userError "guarded arm binding escaped its scope"
+  let uncovered : SExpr := .mk (.guardedMatch flag [(first,some guard)]) ⟨3900,3942⟩
+  let .error _ := (Check.exprAt 40 uncovered (some (.set .bool))).run start
+    | throw <| IO.userError "guarded pattern counted toward exhaustiveness"
+  let .error _ := (Check.exprAt 40 root none).run { start with body := { start.body with ctx := .action } }
+    | throw <| IO.userError "guarded match accepted in action context"
+  IO.println "Checked guarded match inference order, scoped patterns and coverage"
+
+#eval show IO Unit from do
   let named := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
   let pairPat := fun x y (k : Nat) =>
     Pattern.mk (.tuple [named x ⟨k+1,k+2⟩,named y ⟨k+3,k+4⟩]) ⟨k,k+5⟩
@@ -3022,6 +3056,23 @@ theorem probeBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.Pat
   all_goals simp [Intrinsic,Recursive,_root_.Surface.Expr.k]
 
 open BodyHistory.Slots BodyStmt.Guard.Observed in
+theorem guardedBranchRoles (c : Cx) (s : Span) (k : Focus)
+    (p : _root_.Surface.Pattern) (x guard body fallback : SExpr)
+    (input : Alias.Branches c s k 9 x none)
+    (test : Alias.Branches c s k 9 guard (some .bool))
+    (left : ∀ w, Alias.Branches c s k 9 body w)
+    (right : ∀ w, Alias.Branches c s k 9 fallback w) :
+    Alias.Branches c s k 12 (.mk (.guardedMatch x
+      [(.mk p body s,some guard),(.mk (.mk .wild s) fallback s,none)]) s) none := by
+  rw [Alias.Branches]
+  refine ⟨input,?_⟩
+  intro row mem
+  simp only [List.mem_cons,List.not_mem_nil,or_false] at mem
+  rcases mem with rfl | rfl
+  · exact ⟨fun _ eq => by cases eq; exact test,left⟩
+  · exact ⟨fun _ eq => by contradiction,right⟩
+
+open BodyHistory.Slots BodyStmt.Guard.Observed in
 /-- A single path key receives the domain type without a key expression check. -/
 theorem mapBranchRoles (c : Cx) (s : Span) (k : Focus) (x : _root_.Surface.Ident)
     (domain value : SExpr) (kt vt : Check.Ty)
@@ -3103,8 +3154,7 @@ walk, independently of its exclusion list. -/
 theorem remainingRoleCases (kind : _root_.Surface.ExprKind) :
     Alias.Remaining kind ↔
     match kind with
-    | .path .. | .genericPath _ _ (some _) | .struct .. | .call .. | .method ..
-    | .guardedMatch .. => True
+    | .path .. | .genericPath _ _ (some _) | .struct .. | .call .. | .method .. => True
     | _ => False := by
   cases kind <;> try rfl
   case if_ _ _ alt => cases alt <;> rfl
@@ -3894,6 +3944,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Alias.quantSteps, ``quantBranchRoles,
   ``BodyStmt.Guard.Observed.Alias.comprehensionSteps, ``comprehensionRoles,
   ``BodyStmt.Guard.Observed.Alias.mapSteps, ``mapBranchRoles, ``tupleMapBranchRoles,
+  ``BodyStmt.Guard.Observed.Alias.guardedSteps, ``guardedBranchRoles,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

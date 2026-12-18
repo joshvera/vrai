@@ -14,7 +14,7 @@ variable {c : Cx} {sp loc : Span} {k : Focus} {d u : Nat} {x e : SExpr}
   {arms : List _root_.Surface.Arm} {w : Option Check.Ty}
 
 def Remaining : _root_.Surface.ExprKind → Prop
-  | .match_ .. | .tuple .. | .range .. | .component .. | .index .. | .unary .. | .field .. => False
+  | .match_ .. | .guardedMatch .. | .tuple .. | .range .. | .component .. | .index .. | .unary .. | .field .. => False
   | .map .. | .mapOf .. | .set .. | .seq .. | .binary .. | .block .. | .if_ _ _ (some _) => False
   | .if_ _ _ none | .any .. | .random .. | .within .. | .lambda .. | .closure ..
   | .try_ _ | .genericPath _ _ none | .quant .. | .setOf .. | .seqOf .. => False
@@ -411,6 +411,123 @@ private theorem matchSites
     | succ n => exact ⟨n,fun _ => sep⟩
   · exact ⟨0,fun eq => (unit eq).elim⟩
 
+private def rowSites (n : Nat) (row : _root_.Surface.Arm × Option SExpr) : Collect := do
+  visit n (.arm row.1)
+  row.2.forM (fun g => visit n (.expr g))
+
+/-- The occurrence walk lists each guard after the whole arm. Isolate
+the pattern by membership, independently of the checker's visit order. -/
+private theorem guardedSites {rows : List (_root_.Surface.Arm × Option SExpr)}
+    (away : Good ((site c sp).home u) (_root_.Surface.Expr.mk (.guardedMatch x rows) loc))
+    {p body pos guard} (mem : (.mk p body pos,guard) ∈ rows) :
+    ∃ n, u = c.unit → ByRole.Apart sp (visit n (.pat p)) .pattern := by
+  by_cases unit : u = c.unit
+  · rcases away with bad | apart
+    · contradiction
+    obtain ⟨n,sep⟩ := apart ⟨unit,rfl⟩
+    rw [visit.eq_def] at sep
+    dsimp only at sep
+    rw [BodyHistory.Slots.loop (g := rowSites n)
+      (by rintro ⟨a,g⟩; simp only [rowSites,bind_assoc])] at sep
+    have pair : ∀ row, ByRole.Grows sp (rowSites n row) .pattern :=
+      fun _ => ByRole.Grows.seq ByRole.growsVisit (ByRole.growsOpt fun _ => ByRole.growsVisit)
+    have rest := (sep.seq ByRole.growsAdd (ByRole.Grows.seq ByRole.growsVisit
+      (ByRole.Grows.seq (ByRole.growsList pair) ByRole.growsPure))).2
+    have loop := (rest.seq ByRole.growsVisit
+      (ByRole.Grows.seq (ByRole.growsList pair) ByRole.growsPure)).2
+    have both := (loop.seq (ByRole.growsList pair) ByRole.growsPure).1.each pair _ mem
+    unfold rowSites at both
+    have arm := (both.seq ByRole.growsVisit (ByRole.growsOpt fun _ => ByRole.growsVisit)).1
+    cases n with
+    | zero => obtain ⟨_,_,bad,_⟩ := arm; rw [visit] at bad; contradiction
+    | succ n =>
+      rw [visit.eq_def] at arm
+      exact ⟨n,fun _ => (arm.seq ByRole.growsVisit ByRole.growsVisit).1⟩
+  · exact ⟨0,fun h => (unit h).elim⟩
+
+/-- A context-free body can bring its row to the front. Every index
+still selects a source pattern, then its optional Boolean guard and
+body under the same scope. Only unguarded rows enter coverage. -/
+theorem guardedSteps {rows : List (_root_.Surface.Arm × Option SExpr)}
+    (away : Good ((site c sp).home k.mode.cur) (_root_.Surface.Expr.mk (.guardedMatch x rows) loc))
+    (resolve : ∀ i, i < d → ∀ path w, Walks (scopedRole c sp) k (Check.resolveCtorAt i path w))
+    (subject : SiteWalk c sp k (Check.exprAt d x none))
+    (children : ∀ row ∈ rows, (∀ g, row.2 = some g → SiteWalk c sp k (Check.exprAt d g (some .bool))) ∧
+      ∀ hint, SiteWalk c sp k (Check.exprAt d (armBody row.1) hint)) :
+    SiteWalk c sp k (Check.exprBodyAt (d+1) (.mk (.guardedMatch x rows) loc) w) := by
+  rw [Check.exprBodyAt.eq_def]
+  dsimp -zeta only [_root_.Surface.Expr.k,_root_.Surface.Expr.sp]
+  extract_lets expr
+  apply SiteWalk.read
+  intro _ _
+  split
+  · intro _ _ _ run; contradiction
+  apply SiteWalk.bind subject
+  intro sv
+  extract_lets order visit
+  have loop : ∀ indices : List Nat, (∀ i ∈ indices, i ∈ order) →
+      SiteWalk c sp k (visit () indices) := by
+    intro indices valid
+    unfold visit
+    apply SiteWalk.bind
+    · apply SiteWalk.loop
+      intro i mem acc
+      have lt := List.mem_range.mp (valid i mem)
+      have source : rows[i]! ∈ rows := by
+        rw [getElem!_pos rows i lt]
+        exact List.getElem_mem _
+      dsimp only
+      split
+      rename_i pat body pos guard shape
+      rw [shape] at source
+      obtain ⟨n,separate⟩ := guardedSites away source
+      obtain ⟨test,tail⟩ := children _ source
+      apply SiteWalk.bind
+      · apply scope
+        apply SiteWalk.bind
+        · intro b ip z run
+          exact unitPattern resolve separate run
+        intro pv
+        cases guard with
+        | none => exact (tail _).bind fun _ => SiteWalk.ret _
+        | some g =>
+          have check : SiteWalk c sp k (discard (expr g (some .bool))) :=
+            (test g rfl).bind fun _ => SiteWalk.ret _
+          exact check.bind fun _ => (tail _).bind fun _ => SiteWalk.ret _
+      · intro _
+        split <;> exact SiteWalk.ret _
+    · intro _
+      dsimp only
+      split <;> apply SiteWalk.bind (atSite (Walks.exhaustive _ _ _)) <;> intro _ <;>
+        try exact SiteWalk.ret _
+      split
+      · exact SiteWalk.ret _
+      · intro _ _ _ run; contradiction
+  split
+  · intro b v z run
+    obtain ⟨choice,m,pick,rest⟩ := BodyHistory.bindRun run
+    let probe := (List.range rows.length).findM? fun (i : Nat) => do
+      return !(← Check.needsContext (armBody rows[i]!.1))
+    have same : probe = ((List.range rows.length).findM? fun (i : Nat) => do
+        let .mk _ body _ := rows[i]!.1
+        return !(← Check.needsContext body)) := by
+      unfold probe
+      congr 1
+      funext i
+      cases rows[i]!.1
+      rfl
+    have picked : probe.run b = .ok (choice,m) := same.symm ▸ pick
+    obtain ⟨rfl,member⟩ := BodyExpr.contextIndexRun (fun i => armBody rows[i]!.1) picked
+    cases choice with
+    | none => exact loop order (fun _ h => h) rest
+    | some i =>
+      refine loop (i :: order.filter (· != i)) ?_ rest
+      intro j mem
+      rcases List.mem_cons.mp mem with rfl | tail
+      · exact member _ rfl
+      · exact (List.mem_filter.mp tail).1
+  · exact loop order (fun _ h => h)
+
 theorem membership {l r : SExpr}
     (left : ∀ hint, Intrinsic c sp k (d-1) l hint)
     (right : ∀ hint, Intrinsic c sp k (d-1) r hint)
@@ -455,6 +572,10 @@ def Branches (c : Cx) (sp : Span) (k : Focus) : Nat → SExpr → Option Check.T
     match e.k with
     | .match_ x arms =>
       Branches c sp k d x none ∧ ∀ row ∈ arms, ∀ hint, Branches c sp k d (armBody row) hint
+    | .guardedMatch x rows =>
+      Branches c sp k d x none ∧ ∀ row ∈ rows,
+        (∀ g, row.2 = some g → Branches c sp k d g (some .bool)) ∧
+        ∀ hint, Branches c sp k d (armBody row.1) hint
     | .tuple items => ∀ item ∈ items, ∀ hint, Branches c sp k d item hint
     | .range lo hi _ => Branches c sp k d lo (some .int) ∧ Branches c sp k d hi (some .int)
     | .component base .. => Branches c sp k d base none
@@ -567,6 +688,16 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
           rintro ⟨p,body,pos⟩ mem _ hint
           exact child (calls.2 _ mem hint) (sites _ mem)
         exact children.whole (child calls.1 input) separate
+      case _ x rows =>
+        obtain ⟨input,sites⟩ := away.ofExpr.takeExprKind_guardedMatch
+        have targets := (bounds j (by omega)).targets support (by omega)
+        apply guardedSteps away ((targets.intervals support (by omega)).resolve support (by omega))
+          (child calls.1 input).walk
+        rintro ⟨⟨p,body,pos⟩,guard⟩ mem
+        obtain ⟨test,tail⟩ := calls.2 _ mem
+        obtain ⟨arm,filter⟩ := sites _ mem
+        exact ⟨fun g h => (child (test g h) (filter g h)).walk,
+          fun hint => (child (tail hint) arm.takeArm_mk).walk⟩
       case _ items =>
         rw [Check.exprBodyAt.eq_def]
         dsimp only [_root_.Surface.Expr.k]
@@ -787,6 +918,15 @@ theorem Other.branches (calls : Other c sp k d) (support : Tables (site c sp) c.
         refine ⟨child subject input,?_⟩
         rintro ⟨p,body,pos⟩ mem hint
         exact child (rows _ mem) (sites _ mem)
+      case _ x rows =>
+        obtain ⟨subject,arms⟩ := src.ofExpr.takeExprKind_guardedMatch
+        obtain ⟨input,sites⟩ := away.ofExpr.takeExprKind_guardedMatch
+        refine ⟨child subject input,?_⟩
+        rintro ⟨⟨p,body,pos⟩,guard⟩ mem
+        obtain ⟨arm,test⟩ := arms _ mem
+        obtain ⟨row,filter⟩ := sites _ mem
+        exact ⟨fun g h => child (test g h) (filter g h),
+          fun _ => child arm.takeArm_mk row.takeArm_mk⟩
       case _ items =>
         intro item mem hint
         exact child (src.ofExpr.takeExprKind_tuple item mem)
