@@ -1,6 +1,6 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
-import Pipeline.Surface.Tr.Whole.Records.BodyResultRecorded
+import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
 
 /-! F0019, #440. Check the first failure in a selected root before
 assuming that the remaining body translates. -/
@@ -994,6 +994,35 @@ theorem resultTuple {g : Graph} {model : String} {c : BodyLimits.ScanCx}
   cases eq
   exact read rfl
 
+theorem pureCallLeaf {g : Graph} {m : String} {c a : BodyLimits.ScanCx}
+    {rs : BodyLimits.RequestRoots c.st} {n i k : Nat} {p : BodyLimits.Problem}
+    {s : Span} {f : Expr} {args : List Arg} {b : Block}
+    (hc : Check.checkModel g m true = .ok c.st) (selected : BodyLimits.roots c.st = .ok rs)
+    (need : (Requirements.forValue c n s (.call f args)).needs (.job a k (.block false b))) :
+    ¬ Frontier p i (.job a k (.block false b)) := by
+  have hit : Requirements.CallTarget c.st (.job a k (.block false b)) :=
+    Requirements.CallForm.targets (c := c) (n := n) (s := s) (k := .call f args) .call need
+  exact Requirements.CallTarget.pure hit hc selected
+
+/-- A selected operand can cross several scopes before calling an
+action. Even then its callee cannot stop at a local guard. -/
+theorem nestedActionGuard {g : Graph} {model : String} {x : Child}
+    {rs : BodyLimits.RequestRoots x.state} {c a : BodyLimits.ScanCx}
+    {d i n k : Nat} {p : BodyLimits.Problem} {q rhs site tail sp f args pos}
+    (hc : Check.checkModel g model true = .ok x.state)
+    (selected : BodyLimits.roots x.state = .ok rs)
+    (path : ChildPath d x (i+1) (.job c n (.action (.mk (.call f args) pos))))
+    (edge : ChildEdge (i+1) (.job c n (.action (.mk (.call f args) pos))) i
+      (.job a k (.block true (.mk [.requireLet q rhs site] tail sp)))) :
+    ¬ Frontier p i (.job a k (.block true (.mk [.requireLet q rhs site] tail sp))) := by
+  intro more
+  have hit := edge.callTarget (.action .function)
+  rw [path.state] at hit
+  obtain ⟨_,before,stmt,after,y,b,eq,gap⟩ := Requirements.CallTarget.probe hit hc selected more
+  cases before with
+  | nil => cases eq; cases gap
+  | cons => simp at eq
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -1014,6 +1043,11 @@ end Bindings
     ``RootAt.recordedSuffix, ``Requirements.StatementPlan.localGap, ``recordedCall,
     ``actionFrontier, ``pureFrontier, ``helperRhs, ``inlineGuard,
     ``BodyHistory.Slots.letSnapshot, ``BodyHistory.Slots.fromResultStmt,
+    ``Requirements.Targets.bind, ``Requirements.Targets.loop, ``Requirements.invokeTargets,
+    ``Requirements.callsTargets, ``Requirements.CallForm.targets, ``ChildEdge.callTarget,
+    ``ChildPath.state, ``Requirements.StatementPlan.outside, ``ChildPath.last,
+    ``Requirements.CallTarget.pure, ``Requirements.CallTarget.probe, ``ChildPath.blockEnd,
+    ``VisitStart.origin, ``VisitStart.pending, ``OpenVisit.pending, ``pureCallLeaf, ``nestedActionGuard,
     ``Requirements.unpackMissing, ``resultRead, ``noPureFrontier, ``resultTuple,
     ``predicateTry, ``guardBoundary, ``endpointTry, ``endpointBlock,
     ``BodyLimits.Failure.CallForm.dispatch, ``BodyLimits.Failure.inlineAction,
