@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStatementSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyValueDescent
 import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
 
@@ -47,6 +48,28 @@ theorem Requirements.CallTarget.trace
   apply BodyStmt.traceResult (v := v) (z := z) (BodyStmt.plainAt visit) pure nominal shape has
   simpa only [shape,Check.fnBlock,nominal] using run
 
+/-- Both guard plans continue in the checked operand. Only a let can
+send a statement path to a draw or to an action dispatch. -/
+theorem StatementSlot.Checked.descend {stmt req child}
+    (checked : StatementSlot.Checked c mode stmt)
+    (plan : Requirements.StatementPlan c n mode stmt req) (need : req.needs child)
+    (path : ChildPath i child j leaf) (gap : Frontier err j leaf) :
+    (∃ p ann x sp, stmt = .let_ p ann x sp) ∨
+      ∃ x fuel, ValueRecording c x ∧ ChildPath i (.job c fuel (.value x)) j leaf := by
+  cases plan with
+  | guard =>
+    cases need
+    obtain ⟨_,rest⟩ := Operand.expected path gap
+    exact .inr ⟨_,_,checked.guard,rest⟩
+  | tested =>
+    rcases need with eq | ⟨_,_,bad⟩
+    · cases eq
+      exact .inr ⟨_,_,checked.matching,path⟩
+    unfold Requirements.observed at bad
+    split at bad <;> exact False.elim bad
+  | rejected => exact False.elim need
+  | let_ => exact .inl ⟨_,_,_,_,rfl⟩
+
 /-- The recursive block either enters a recorded value under the new
 key or needs one of the non-value checker rules below. -/
 inductive CallRest (g : Graph) (m : String) (c : ScanCx) (i j : Nat)
@@ -54,10 +77,10 @@ inductive CallRest (g : Graph) (m : String) (c : ScanCx) (i j : Nat)
   | result {b fuel k child} (seen : RecordedResult g m c b)
       (edge : ChildEdge i (.job c fuel (.block false b)) k child)
       (path : ChildPath k child j leaf) : CallRest g m c i j leaf
-  | statement {before stmt after tail site mode n req k child} {f : FnItem}
-      (shape : f.body = Block.mk (before ++ stmt :: after) tail site)
-      (seen : RecordedSuffix g m c f mode (before ++ stmt :: after) tail)
-      (lt : k < i) (plan : Requirements.StatementPlan c n mode stmt req)
+  | statement {before p ann x sp after tail site mode n req k child} {f : FnItem}
+      (shape : f.body = Block.mk (before ++ .let_ p ann x sp :: after) tail site)
+      (seen : RecordedSuffix g m c f mode (before ++ .let_ p ann x sp :: after) tail)
+      (lt : k < i) (plan : Requirements.StatementPlan c n mode (.let_ p ann x sp) req)
       (need : req.needs child) (path : ChildPath k child j leaf) : CallRest g m c i j leaf
   | action {xs tail site n k} {f : FnItem} (shape : f.body = Block.mk xs tail site)
       (seen : RecordedSuffix g m c f true xs tail) (other : directValue tail.k = false)
@@ -80,7 +103,11 @@ theorem Requirements.CallTarget.descend {b : Block}
     | down edge rest =>
       cases edge with
       | statement plan need _ =>
-        exact .inl (.statement body seen (Nat.lt_succ_self _) plan need rest)
+        rcases (seen.statement selected body).descend plan need rest gap with
+          ⟨_,_,_,_,rfl⟩ | ⟨_,_,val,more⟩
+        · exact .inl (.statement body seen (Nat.lt_succ_self _) plan need rest)
+        obtain ⟨w,idx,q,_,_,_,_,atQ,key,_⟩ := seen
+        exact .inr ⟨w,idx,q,_,_,_,atQ,key,Nat.lt_succ_self _,val,more⟩
       | tail =>
         by_cases plain : mode = true → directValue tail.k = true
         · have val := seen.valueRecording selected body plain

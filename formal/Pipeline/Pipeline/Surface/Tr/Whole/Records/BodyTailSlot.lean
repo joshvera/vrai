@@ -117,18 +117,21 @@ structure Saved (c : ScanCx) (u : St) (sp : Span) : Prop where
   stable : BodyStmt.TypeWrite.Survives c.toCx u sp
   noShadow : (u.inMono || u.synthetic) = false → NoOverlap c u
 
-/-- The return state and all protected children come from the same
-committed visit. A child may be the scrutinee of a match. -/
-theorem RecordedSuffix.returned {g m} {c : ScanCx} {f : FnItem}
+/-- The committed interval covers both the statement list and the return.
+A slot protected through that interval survives every later visit. -/
+theorem RecordedSuffix.interval {g m} {c : ScanCx} {f : FnItem}
     {rs : RequestRoots c.st} {act ss tail sp}
     (evidence : RecordedSuffix g m c f act ss tail)
     (selected : roots c.st = .ok rs) (body : f.body = .mk ss tail sp) :
-    ∃ a r z out, Suffixes (checkDepth-1) r tail z act out a [] ∧
-      Index.State (Index.extent a) a ∧ Index.Good (Index.extent a) r ∧ a.cur = c.unit ∧
+    ∃ b r z out, Suffixes (checkDepth-1) r tail z act out b ss ∧
+      Index.State (Index.extent b) b ∧ Index.Good (Index.extent b) r ∧ b.cur = c.unit ∧
       Pass.During z c.st ∧ BodyStmt.Guard.Registry c.st ∧
       (c.unit < c.st.units.size ∧ c.st.opaqueTys = []) ∧
-      ∀ {x u}, TailSlot.Inside (checkDepth-1) r act a tail x u →
-        Saved c u x.sp := by
+      ∀ {x : Expr} {u : St}, Cost x.sp (suffixSites (checkDepth-1) ss tail) 1 →
+        (∀ mode, let k := focus mode x.sp
+          State k b → b.record = true → Room x.sp (suffixSites (checkDepth-1) ss tail) 1 →
+          ∀ {a v}, Suffixes (checkDepth-1) r tail a act v b ss →
+            State (save k u) a ∧ Recorded k x u) → Saved c u x.sp := by
   obtain ⟨w,j,q,b,_,_,_,visit,key,item,unit,action,ordinary,enter,_,_⟩ := evidence
   subst act
   have eq := (congrArg (·.body) item).trans body
@@ -143,22 +146,39 @@ theorem RecordedSuffix.returned {g m} {c : ScanCx} {f : FnItem}
     apply Pass.During.trans _ (finish.trans after)
     cases leave
     exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl⟩
-  obtain ⟨a,pre,returned⟩ := TailSlot.prefixOf loop
   obtain ⟨start,result⟩ := Index.signatureAt visit
   obtain ⟨le,entry,_⟩ := Index.Safe.enter (Index.Extent.refl _) start enter
-  obtain ⟨valid,ret,home⟩ := pre.indices entry (Index.Bound.more le result)
   have loc : b.cur = c.unit := by cases enter; exact unit
-  refine ⟨a,_,_,_,returned,valid,ret,home.trans loc,tables,BodyStmt.Guard.registered w selected,
-    ⟨unit ▸ Pass.unitAt visit,Pass.noOpaque w⟩,?_⟩
-  intro x u site
+  refine ⟨b,_,_,_,loop,entry,Index.Bound.more le result,loc,tables,
+    BodyStmt.Guard.registered w selected,⟨unit ▸ Pass.unitAt visit,Pass.noOpaque w⟩,?_⟩
+  intro x u budget protect
   obtain ⟨cost,localRun⟩ := fromOrdinarySuffix (u := u) (e := x) (BodyStmt.plainAt visit)
-    ordinary eq enter site.costSuffix (fun _ h active room {_ _} trace =>
-      pre.keep site h active room trace)
+    ordinary eq enter budget protect
   have keep := committed selected visit cost localRun
   refine ⟨keep.typed.active,
     keep.survives rfl (keep.unit.trans unit).symm key.symm,?_⟩
   intro off p _
   rw [← key]
   exact keep.noShadow off p
+
+/-- The return state and all protected children come from the same
+committed visit. A child may be the scrutinee of a match. -/
+theorem RecordedSuffix.returned {g m} {c : ScanCx} {f : FnItem}
+    {rs : RequestRoots c.st} {act ss tail sp}
+    (evidence : RecordedSuffix g m c f act ss tail)
+    (selected : roots c.st = .ok rs) (body : f.body = .mk ss tail sp) :
+    ∃ a r z out, Suffixes (checkDepth-1) r tail z act out a [] ∧
+      Index.State (Index.extent a) a ∧ Index.Good (Index.extent a) r ∧ a.cur = c.unit ∧
+      Pass.During z c.st ∧ BodyStmt.Guard.Registry c.st ∧
+      (c.unit < c.st.units.size ∧ c.st.opaqueTys = []) ∧
+      ∀ {x u}, TailSlot.Inside (checkDepth-1) r act a tail x u →
+        Saved c u x.sp := by
+  obtain ⟨_,_,_,_,loop,entry,result,loc,tables,reg,ready,save⟩ := evidence.interval selected body
+  obtain ⟨a,pre,returned⟩ := TailSlot.prefixOf loop
+  obtain ⟨valid,ret,home⟩ := pre.indices entry result
+  refine ⟨a,_,_,_,returned,valid,ret,home.trans loc,tables,reg,ready,?_⟩
+  intro x u site
+  exact save (x := x) site.costSuffix fun _ h active room {_ _} trace =>
+    pre.keep site h active room trace
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
