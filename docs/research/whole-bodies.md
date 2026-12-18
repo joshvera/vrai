@@ -329,8 +329,17 @@ specialized resolution entries at its entry and exit.
 ordinary table in the writer's unit. For a range annotation in a let
 inside a constant assignment, `NamedDispatch.assignmentBounds` carries
 unwritten names through both endpoints, the rest of the assignment and
-subsequent visits. Ordinary name absence for reusable type declarations
-and callable headers still needs a proof.
+subsequent visits.
+
+For parameter and return types, `HeaderName.ofEndpoint` locates the
+resolution occurrence in the checked signature. The file's occurrence
+count separates it from sibling types, other callables, every body and
+constant assignments. `HeaderName.Source.read` reduces the lookup at
+any bound key to the ordinary table in the header's unit.
+`HeaderName.Source.gap` identifies the ordinary function or constructor
+entry a failure would require. The remaining step is to exclude such
+an entry across repeated checks of the owning declaration, including
+reusable type declarations.
 
 `Path.origin` follows the initializer result through the final rows to
 recover the range check. `Path.recorded` applies `intervalRecorded` to

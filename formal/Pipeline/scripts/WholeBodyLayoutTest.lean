@@ -293,6 +293,19 @@ open _root_.Surface in
     unless (BodyLimits.resolved (endpoint caller other 0) f.span).isNone do
       throw <| IO.userError "ordinary builtin inherited the caller's method resolution"
   IO.println "Checked unwritten method names across shared header bounds in both orders"
+  let mixed := {row with params := [.mk ⟨"count",115,120⟩ (intrinsic 120) ⟨115,136⟩]}
+  let (_,out) ← IO.ofExcept (Check.declareCallables.run (headers [.fn lo,.fn mixed,.fn two])
+    |>.mapError (·.msg))
+  let some (.fn [.range arg _] (.range ret _)) := out.callables.get? "row"
+    | throw <| IO.userError "missing mixed parameter and return signature"
+  let some (.fn [] (.range reuse _)) := out.callables.get? "again"
+    | throw <| IO.userError "missing header reusing a parameter bound"
+  let some (.fn "lo") := out.resAt.get? (0,32,34)
+    | throw <| IO.userError "return call lost its ordinary resolution"
+  unless arg == reuse && ret != arg && (out.resAt.get? (0,127,130)).isNone &&
+      (out.resAt.get? (0,167,170)).isNone do
+    throw <| IO.userError "a return call displaced a builtin or changed the shared bound"
+  IO.println "Checked ordinary parameter and return resolutions under later header reuse"
 
 /-- Neither endpoint can be missing under a variant and a map. The
 empty first row is skipped by the generated state predicate. -/
@@ -1473,6 +1486,28 @@ theorem assignedRangeMembers {g m key before after pat x loc tail outer s site
   rw [show (endpoint c r row.valueUnit).key = "" from right]; split <;> rfl
 
 open _root_.Surface NamedDispatch in
+/-- A missing method record on a parameter or result range would
+require an ordinary entry at that exact method name. -/
+theorem headerMethodFailure {g m u o iface f key adj x method args s lo hi inc site fuel pos}
+    {c : BodyLimits.ScanCx} {rs}
+    (hc : Check.checkModel g m true = .ok c.st) (selected : BodyLimits.roots c.st = .ok rs)
+    (slot : BodyHistory.Pass.Valid c.st (u,o,iface,f))
+    (mem : TypeExpr.mk (.range lo hi inc) site ∈ HeaderName.types f)
+    (side : Expr.mk (.method x method args) s = lo ∨ Expr.mk (.method x method args) s = hi)
+    (stored : c.st.boundExprs.get? key = some (.mk (.method x method args) s,u,adj))
+    (bad : (Requirements.forValue (endpoint c key u) fuel s (.method x method args)).issue
+      pos .missingRecord) :
+    c.st.resAt.get? (u,method.span.lo,method.span.hi) ≠ none ∧
+    ∀ owner, c.st.monoRes.get? (owner,u,method.span.lo,method.span.hi) = none := by
+  obtain ⟨_,_,_,_,writer⟩ := endpointRun (c := c) hc stored (by intros _ _ eq; cases eq)
+  obtain ⟨_,_,_,_,run,_,region⟩ := writer.selectedValue selected
+  have site := HeaderName.ofEndpoint slot mem side (region.methodGap run hc selected bad)
+  obtain ⟨hist⟩ := BodyHistory.checkedHistory hc
+  refine ⟨?_,site.ordinary hist selected⟩
+  rcases site.gap (c := c) (key := key) hc selected (Requirements.methodGap bad) with
+    ⟨_,hit,_⟩ | ⟨_,_,hit,_⟩ <;> rw [hit] <;> simp
+
+open _root_.Surface NamedDispatch in
 /-- For two field accesses that share a key, the
 second check cannot claim ownership. A reader in a different unit or
 specialization still uses the first writer's lookup. -/
@@ -1845,6 +1880,12 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``BodyHistory.Slots.declarationSlots, ``NamedDispatch.prefixOwner, ``NamedDispatch.checkedBounds,
     ``NamedDispatch.declarationNames, ``NamedDispatch.declarationWriter, ``NamedDispatch.declarationRead,
     ``NamedDispatch.assignmentAnnotation, ``NamedDispatch.assignmentBounds, ``assignedRangeMembers,
+    ``NamedDispatch.HeaderName.sites, ``NamedDispatch.HeaderName.ofType,
+    ``NamedDispatch.HeaderName.ofSlot, ``NamedDispatch.HeaderName.ofEndpoint,
+    ``NamedDispatch.HeaderName.Source.other, ``NamedDispatch.HeaderName.Source.partition,
+    ``NamedDispatch.HeaderName.Source.siblings, ``NamedDispatch.HeaderName.Source.bodies,
+    ``NamedDispatch.HeaderName.Source.assignment, ``NamedDispatch.HeaderName.Source.ordinary,
+    ``NamedDispatch.HeaderName.Source.read, ``NamedDispatch.HeaderName.Source.gap, ``headerMethodFailure,
     ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds, ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,
     ``BodyHistory.Pass.Published.refl, ``BodyHistory.Pass.Published.trans,
