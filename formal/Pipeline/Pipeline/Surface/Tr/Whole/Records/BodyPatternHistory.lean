@@ -52,12 +52,15 @@ structure Recording (c : ScanCx) (b : St) : Prop where
   active : b.record = true
   home : b.cur = c.unit
   owner : (b.inMono || b.synthetic) = true → b.within = some c.key
+  patterns : PatternFree c b
 
 theorem Recording.move (known : Recording c b) (progress : Pass.Progress true b a)
     (same : PathVisit.owner a = PathVisit.owner b) : Recording c a := by
   obtain ⟨within,mode⟩ := Prod.mk.inj same
   exact ⟨progress.record.trans known.active,progress.cur.trans known.home,
-    fun on => within.trans (known.owner (mode.symm.trans on))⟩
+    (fun on => within.trans (known.owner (mode.symm.trans on))),
+    fun off => (known.patterns (mode.symm.trans off)).imp within.trans
+      (fun h => ⟨within.trans h.1,h.2⟩)⟩
 
 /-- The same loop runs inside tuple maps and action choices. The
 continuation need only preserve the committed checker interval. -/
@@ -143,13 +146,78 @@ theorem Path.valueWrite {prior rest : List Binder}
   exact ⟨_,_,_,_,hit,path.along split pre hit,note,active,post⟩
 
 theorem choice {body : AnyBody} (trace : Choices.Trace c bs body s) :
-    ∃ d start, Loop c d false bs start := by
+    ∃ d start, Loop c d false bs start ∧ start.within = some c.key := by
   obtain ⟨d,_,_,_,_,_,domains,visit,scope,_,reg⟩ := trace
   cases d with
   | zero => rw [Check.bindersAt] at domains; contradiction
   | succ d =>
-    exact ⟨d,_,reg.valid,⟨scope.active,reg.home,fun _ => scope.within⟩,
-      _,_,domains,visit.segment.progress.during.trans reg.tables⟩
+    exact ⟨d,_,⟨reg.valid,⟨scope.active,reg.home,(fun _ => scope.within),
+      fun off => .inr ⟨scope.within,(scope.tables off).patterns⟩⟩,
+      _,_,domains,visit.segment.progress.during.trans reg.tables⟩,scope.within⟩
+
+variable {m : St} {t : Check.Ty} {prior rest : List Binder}
+
+/-- A fresh translation scope may shadow a local or rename the
+generated function. As for induct-quant's literalSource, only the
+checker state, source unit and recording key determine this read. -/
+theorem Recording.history {cx : Cx} (known : Recording c m)
+    (later : Pass.During m c.st) (within : m.within = some c.key)
+    (source : (cx.st,cx.unit,cx.key) = (c.st,c.unit,c.key)) :
+    BodyQuant.PatternHistory m cx sp := by
+  obtain ⟨state,unit,key⟩ := Prod.mk.inj source |>.imp_right Prod.mk.inj
+  refine ⟨state.symm ▸ later.patterns,?_⟩
+  intro off
+  rcases known.patterns off with outside | clear
+  · exact nomatch (within.symm.trans outside)
+  rw [state,unit,key]
+  exact clear.2 _
+
+theorem Recording.origin (known : Recording c m) :
+    m.within = none ∨ m.within = some c.key := by
+  cases flag : (m.inMono || m.synthetic) with
+  | false => exact (known.patterns flag).imp_right And.left
+  | true => exact .inr (known.owner flag)
+
+/-- Reuse the quantified binder check after introducing a local, even
+if the translator has renamed its enclosing function. -/
+theorem Recording.checked {cx : Cx} {visit : BodyLimits.ValueVisit} {n : Nat}
+    (known : Recording c m) (later : Pass.During m c.st) (within : m.within = some c.key)
+    (source : (cx.st,cx.unit,cx.key) = (c.st,c.unit,c.key))
+    (note : (Check.notePat pat.sp t).run a = .ok ((),m))
+    (scan : BodyQuant.BinderScan c visit n (.mk pat dom loc)) :
+    cx.patTyRec cx.unit pat.sp = some t ∧
+      (∃ τ, Front.lay cx.st Front.layDepth t = some τ) ∧
+      (BodyLimits.simple pat = none → BodyLimits.pattern c true (n-1) t pat = .ok ()) := by
+  obtain ⟨state,unit,key⟩ := Prod.mk.inj source |>.imp_right Prod.mk.inj
+  exact scan.checked state unit key note known.active (known.home.trans unit.symm)
+    (within.trans (congrArg some key.symm)) (known.history later within source)
+
+/-- The checked prefix chooses the write, even when a later binder
+has an identical domain. -/
+theorem Loop.afterDomain (loop : Loop c d seq bs start)
+    (split : bs = prior ++ .mk pat dom loc :: rest)
+    (pre : (bindersFrom d seq ([],[]) prior).run start = .ok (acc,b))
+    (domain : (domainAt d seq dom).run b = .ok (t,a)) :
+    ∃ m, (Check.notePat pat.sp t).run a = .ok ((),m) ∧ Recording c m ∧
+      m.within = start.within ∧ Pass.During m c.st := by
+  obtain ⟨_,_,_,_,_,first,hit,written,known,later⟩ := loop.recorded split
+  rw [pre] at first
+  cases first
+  rw [domain] at hit
+  cases hit
+  exact ⟨_,written,known,(Prod.mk.inj (beforeNote loop pre domain written).2).1,later⟩
+
+theorem Loop.read (loop : Loop c d seq bs start)
+    (within : start.within = some c.key)
+    (split : bs = prior ++ .mk pat dom loc :: rest)
+    (pre : (bindersFrom d seq ([],[]) prior).run start = .ok (acc,b))
+    (domain : (domainAt d seq dom).run b = .ok (t,a))
+    (clean : BodyLimits.typeSite c pat.sp .pattern = .ok ()) :
+    c.patTyRec c.unit pat.sp = some t := by
+  obtain ⟨_,note,known,same,later⟩ := loop.afterDomain split pre domain
+  have owner := same.trans within
+  have hist := known.history (cx := c.toCx) (sp := pat.sp) later owner rfl
+  exact BodyQuant.patternLookup note known.active known.home owner hist.trail hist.ordinary clean
 
 end BinderPath
 
@@ -170,7 +238,9 @@ theorem Framed.patternEntry (seen : Framed c x) :
   obtain ⟨within,flags⟩ := Prod.mk.inj eq
   obtain ⟨_,_,_,_,hit,rest⟩ := StatementSlot.checkedBody run
   exact ⟨_,_,_,_,_,hit,valid,good,⟨pass.record.symm.trans saved.active,home,
-    fun on => within.symm.trans (saved.stable.1 (flags.trans on)).1⟩,rest.trans later⟩
+    (fun on => within.symm.trans (saved.stable.1 (flags.trans on)).1),
+    fun off => (saved.patterns (flags.trans off)).imp within.symm.trans
+      (fun h => ⟨within.symm.trans h.1,h.2⟩)⟩,rest.trans later⟩
 
 /-- The expression-to-binder edge spends one step entering the body,
 and another entering bindersAt. Zero depth cannot supply a path. -/

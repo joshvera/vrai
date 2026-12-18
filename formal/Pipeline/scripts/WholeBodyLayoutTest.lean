@@ -492,6 +492,46 @@ theorem missingChoicePattern {c : BodyLimits.ScanCx} {s pos : Span}
   obtain ⟨_,read⟩ := (BinderPath.actionPatterns slot (.head _)).present
   exact nomatch (read.symm.trans miss)
 
+open _root_.Surface NamedDispatch in
+/-- For an action choice the clean pattern slot must contain the type
+returned by this domain check, even for an ordinary callable. -/
+theorem choicePatternType {c : BodyLimits.ScanCx} {s pos : Span}
+    {pat : _root_.Surface.Pattern} {dom : _root_.Surface.Domain} {body : _root_.Surface.AnyBody}
+    (slot : ActionSlot c (.mk (.any [.mk pat dom pos] body) s))
+    (clean : BodyLimits.typeSite c pat.sp .pattern = .ok ()) :
+    ∃ d start t a, (BinderPath.domainAt d false dom).run start = .ok (t,a) ∧
+      c.patTyRec c.unit pat.sp = some t := by
+  obtain ⟨d,start,loop,within⟩ := BinderPath.choice (Choices.trace slot)
+  have split : [_root_.Surface.Binder.mk pat dom pos] = [] ++ [.mk pat dom pos] := rfl
+  obtain ⟨_,_,_,_,_,pre,domain,_⟩ := loop.recorded (prior := []) (rest := [])
+    (pat := pat) (dom := dom) (loc := pos) split
+  exact ⟨_,_,_,_,domain,loop.read within (prior := []) (rest := [])
+    (pat := pat) (dom := dom) (loc := pos) split pre domain clean⟩
+
+open _root_.Surface NamedDispatch in
+/-- A second binder shadows the first under a fresh function name.
+Only a constant assignment can lack a callable owner. -/
+theorem shadowedPatternType {seq : Bool} {first : _root_.Surface.Binder}
+    {pat : _root_.Surface.Pattern} {dom value : _root_.Surface.Expr}
+    {s pos : Span} {c : BodyLimits.ScanCx} {visit : BodyLimits.ValueVisit} {n : Nat}
+    (seen : Framed c (.mk (BinderVisit.collect seq value
+      [first,.mk pat (.in_ dom) pos] none) s))
+    (scan : BodyQuant.BinderScan c visit n (.mk pat (.in_ dom) pos))
+    (name scope : String) :
+    let cx := ({ c.toCx with fn := scope } : Cx).bind name
+    ∃ d b t a m, (Check.valueDomainAt d dom none seq).run b = .ok (t,a) ∧
+      (Check.notePat pat.sp t).run a = .ok ((),m) ∧ BodyHistory.Pass.During m c.st ∧
+      (m.within = none ∨ cx.patTyRec cx.unit pat.sp = some t) := by
+  obtain ⟨_,_,_,_,path,known,later⟩ := seen.comprehensionPath
+  obtain ⟨_,_,_,_,hit,_,note,record,post⟩ := path.valueWrite (prior := [first])
+    (rest := []) (pat := pat) (e := dom) (loc := pos) rfl known later
+  refine ⟨_,_,_,_,_,hit,note,post,?_⟩
+  rcases record.origin with outside | owner
+  · exact .inl outside
+  right
+  exact (record.checked (cx := ({ c.toCx with fn := scope } : Cx).bind name)
+    post owner rfl note scan).1
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -614,6 +654,11 @@ theorem missingChoicePattern {c : BodyLimits.ScanCx} {s pos : Span}
     ``NamedDispatch.Framed.collectionPatterns, ``NamedDispatch.Framed.quantifierPatterns,
     ``NamedDispatch.BinderPath.Recorded.resolve,
     ``missingFilteredPattern, ``missingMapPattern, ``missingChoicePattern,
+    ``BodyHistory.Slots.ordinaryTables, ``BodyHistory.Slots.tablesAt, ``BodyHistory.Slots.committedWithTables,
+    ``Saved.ofCommitted, ``NamedDispatch.BinderPath.Recording.history,
+    ``NamedDispatch.BinderPath.Recording.origin, ``NamedDispatch.BinderPath.Recording.checked,
+    ``NamedDispatch.BinderPath.Loop.afterDomain, ``NamedDispatch.BinderPath.Loop.read,
+    ``choicePatternType, ``shadowedPatternType,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,

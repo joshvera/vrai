@@ -115,7 +115,7 @@ theorem Framed.quantifierPatterns (seen : Framed c (.mk (.quant q bs body) s)) :
 
 theorem BinderPath.actionPatterns {any : AnyBody} (slot : ActionSlot c (.mk (.any bs any) s)) :
     Recorded c bs := by
-  obtain ⟨_,_,loop⟩ := choice (Choices.trace slot)
+  obtain ⟨_,_,loop,_⟩ := choice (Choices.trace slot)
   exact loop.sites
 
 

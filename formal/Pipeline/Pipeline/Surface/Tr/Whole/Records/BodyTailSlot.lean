@@ -110,12 +110,32 @@ theorem atRecordedSite {c : ScanCx} {a u z : St} {sp : Span} {r : Res}
   rw [← unit]
   exact ((free (mode.trans off)).earlier post).atWrite (ResFrame.ordinary note active off)
 
+/-- Ordinary callable visits exclude all specialized patterns at
+their key. An assignment can instead run outside a callable. -/
+def PatternFree (c : ScanCx) (u : St) : Prop :=
+  (u.inMono || u.synthetic) = false → u.within = none ∨
+    u.within = some c.key ∧ ∀ p, c.st.monoPat.get? (c.key,p) = none
+
 /-- The no-shadow requirement is local to ordinary records present
 after this visit, including name spans other than the expression span. -/
 structure Saved (c : ScanCx) (u : St) (sp : Span) : Prop where
   active : u.record = true
   stable : BodyStmt.TypeWrite.Survives c.toCx u sp
   noShadow : (u.inMono || u.synthetic) = false → NoOverlap c u
+  patterns : PatternFree c u
+
+theorem Saved.ofCommitted {c : ScanCx} {q : BodyHistory.Block} {x : Expr} {u : St}
+    (keep : Committed q x u c.st)
+    (empty : (u.inMono || u.synthetic) = false → Vacant (some (q.key,none)) c.st)
+    (key : q.key = c.key) (unit : q.start.cur = c.unit) : Saved c u x.sp := by
+  refine ⟨keep.typed.active,keep.survives rfl (keep.unit.trans unit).symm key.symm,?_,?_⟩
+  · intro off p _
+    rw [← key]
+    exact keep.noShadow off p
+  intro off
+  right
+  rw [← key]
+  exact ⟨keep.owner,(empty off).patterns⟩
 
 /-- The entry owner is needed even when the enclosing action
 does not write an expression type at its own span. -/
@@ -162,12 +182,8 @@ theorem RecordedSuffix.interval {g m} {c : ScanCx} {f : FnItem}
   intro x u budget protect
   obtain ⟨cost,localRun⟩ := fromOrdinarySuffix (u := u) (e := x) (BodyStmt.plainAt visit)
     ordinary eq enter budget protect
-  have keep := committed selected visit cost localRun
-  refine ⟨keep.typed.active,
-    keep.survives rfl (keep.unit.trans unit).symm key.symm,?_⟩
-  intro off p _
-  rw [← key]
-  exact keep.noShadow off p
+  obtain ⟨keep,empty⟩ := committedWithTables selected visit cost localRun
+  exact Saved.ofCommitted keep empty key unit
 
 /-- The return state and all protected children come from the same
 committed visit. A child may be the scrutinee of a match. -/
