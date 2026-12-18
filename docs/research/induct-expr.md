@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 306
+# F0019 expression induction, #440 checkpoint 307
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 307, negative integers in getter tuples
+
+`ReplayOperand.integerProjection` now covers both forms of
+`Check.untypedLiteral`. The negative form checks its magnitude without
+a width hint and returns Int. The translator reads the outer span
+and consumes one step for the whole literal. The gate checks
+`(-1, self).1` alongside the positive control at the same five/six
+fuel boundary. It verifies 1,045 expression axiom reports. The
+14 named obligations are unchanged.
 
 ### Checkpoint 306, unsuffixed integers in getter tuples
 
