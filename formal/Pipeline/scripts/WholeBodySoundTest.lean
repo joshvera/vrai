@@ -841,6 +841,26 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
   IO.println "Checked Boolean quantifier initializer scope, fuel and computed spread overrides"
 
 #eval show IO Unit from do
+  let named := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
+  let read : SExpr := .mk (.path ⟨[⟨"x",46,47⟩],⟨46,47⟩⟩) ⟨46,47⟩
+  let typed : SBinder := .mk (named "x" ⟨5,6⟩)
+    (.type (.mk (.path ⟨[⟨"Bool",8,12⟩],⟨8,12⟩⟩ []) ⟨8,12⟩)) ⟨5,12⟩
+  let pat := Pattern.mk (.tuple [named "y" ⟨6,7⟩,named "x" ⟨9,10⟩]) ⟨5,11⟩
+  let pair : SExpr := .mk (.tuple [.mk (.bool false) ⟨17,22⟩,.mk (.bool true) ⟨23,27⟩]) ⟨16,28⟩
+  let tuple := fun item => _root_.Surface.Binder.mk pat
+    (.in_ (.mk (.set [item]) ⟨15,29⟩)) ⟨5,29⟩
+  let seed : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  for all in [true,false] do
+    let make := fun binder => _root_.Surface.Expr.mk
+      (.quant (if all then .all else .exists_) [binder] (.mk [] read ⟨45,48⟩)) ⟨0,48⟩
+    checkTyped (make typed) none (.bool (!all)) 7
+    checkTyped (make (tuple pair)) none (.bool true)
+    let .error _ := (Check.exprAt 32 (make (tuple (.mk (.bool true) ⟨16,20⟩))) none).run seed
+      | throw <| IO.userError "tuple binder accepted a scalar domain element"
+  IO.println "Checked Boolean type domains and tuple binder projections"
+
+#eval show IO Unit from do
   let seed : Check.St :=
     { units := #[default], model := default, record := true, within := some "test" }
   let name := fun (s : Span) => _root_.Surface.Path.mk [⟨"Box",s⟩] s
@@ -2395,6 +2415,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Braces.nestedSlot,
   ``BodyStmt.MatchSpace.deeper, ``BodyStmt.Braces.rowIndices, ``BodyStmt.Braces.RowIndices.after,
   ``BodyStmt.Quantified.scans, ``BodyStmt.Quantified.rhsBoolean,
+  ``BodyStmt.Quantified.checkedDomains,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

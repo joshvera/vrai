@@ -60,6 +60,71 @@ structure Support (c : Cx) : Prop where
 theorem Support.deeper (support : Support c) : Support c.deeper :=
   ⟨support.selected,support.scan,support.active,support.recs⟩
 
+/-- The scanner keeps the statement caller. The translator installs
+the preceding binders and may carry an outer conversion marker. -/
+def Domains (rs : RequestRoots c.st) (depth d : Nat) (start : St)
+    (bs : List SBinder) (budget : Nat) (Γ : TyEnv) : Prop :=
+  ∀ a m acc result p dom loc rest k Δ target,
+    LocalBinders rs d start bs budget Δ c a acc (.mk p dom loc :: rest) (k+1) .empty Δ target →
+    QuantPrefix .empty Γ c bs budget (k+1) Δ target (.mk p dom loc :: rest) →
+    (BodyQuant.bindersFrom d false acc [.mk p dom loc]).run a = .ok (result,m) →
+    BodyQuant.BinderInputs depth d k .empty Δ (scanCx {c with met := none})
+      target (target.quantScope p) a m p dom
+
+/-- The domain scan is indexed by the checked prefix length. Repeated
+binder syntax and spans retain their distinct fuel budgets. -/
+theorem checkedDomains {rs : RequestRoots c.st} {start : St} {block : SBlock}
+    (scan : BooleanScan (scanCx {c with met := none}) (n+2) depth bs block)
+    (work : Domains (c := c) rs depth d start bs n Γ) :
+    BinderChildren rs d start bs n Γ c .empty := by
+  intro a m acc result p dom loc rest k Δ target suffix translated head
+  obtain ⟨t,b,u,checked,note,write⟩ := BodyQuant.binderWrite head
+  obtain ⟨history,domain,slots⟩ := work _ _ _ _ _ _ _ _ _ _ _ suffix translated head
+    t b u checked note write
+  obtain ⟨q,done,same,entries,child⟩ := scan.entries
+  obtain ⟨prior,split,_,cost⟩ := suffix.prefixRun
+  rw [split] at entries
+  have site := BodyQuant.scanAtPrefix (mode := .set) (fuel := n) rfl entries cost
+  have state : target.st = q.st := by
+    have eq := congrArg Cx.st same.symm
+    exact suffix.sameState.trans eq
+  have home : target.unit = q.unit := by
+    have eq := congrArg Cx.unit same.symm
+    exact translated.unit.trans eq
+  have key : target.key = q.key := by
+    have eq := congrArg Cx.key same.symm
+    exact suffix.owner.trans eq
+  have frame : Frame u Δ target := by
+    have before := BodyQuant.checkDomainFrame suffix.frame checked
+    unfold Check.notePat at note
+    simp only [StateT.run_bind,StateT.run_get,pure_bind,before.recording,Bool.not_true,
+      Bool.false_eq_true,↓reduceIte,before.owner] at note
+    split at note <;> cases note <;>
+      exact ⟨before.unit,rfl,before.active,rfl,before.scope.receiver,before.scope.visible⟩
+  obtain ⟨τ,value,layout,pattern⟩ :=
+    site.domain same state home key child checked note frame history domain
+  refine ⟨t,τ,value,?_⟩
+  cases write with
+  | name bind => exact BodyQuant.quantNameBinding frame bind layout
+  | @tuple u ps sp bind parts =>
+    obtain ⟨targets,free⟩ := slots ps sp rfl
+    let inner := target.quantScope (.mk (.tuple ps) sp)
+    have scope : Frame _ Δ inner :=
+      ⟨frame.unit,frame.owner,frame.active,frame.recording,frame.scope.receiver,frame.scope.visible⟩
+    have unused (x : String) : inner.name x ∉ target.live :=
+      target.freshScope_avoids target.fn x
+    have sep : Separate inner := by
+      constructor
+      · intro x eq
+        apply unused x
+        change target.self = some (inner.name x) at eq
+        simp [Cx.live,eq]
+      · intro y x mem
+        exact False.elim (unused x (by simp only [Cx.live,List.mem_append]
+                                       exact .inl (.inl (List.mem_map.mpr ⟨_,mem,rfl⟩))))
+    exact (BodyQuant.tupleBinding (Φ := .empty) scope sep targets free bind parts
+      layout (pattern rfl) (Nat.le_refl _)).1
+
 /-- The binder lane supplies the prefix induction. Its domain and
 pattern hypotheses are needed only for binders actually checked. -/
 def Inputs (depth : Nat) (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St)
@@ -73,7 +138,7 @@ def Inputs (depth : Nat) (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St)
       (.mk (.quant (if all then .all else .exists_) bs block) s) start [.block block] →
     (Check.bindersAt (d+1) bs false).run start = .ok (result,m) →
     (Check.blockAt (d+1) block (some .bool)).run m = .ok (a,u) →
-    BinderChildren rs d start bs budget Γ c .empty ∧
+    Domains (c := c) rs depth d start bs budget Γ ∧
     ∀ j Δ target, LocalBinders rs d start bs budget Δ c m result [] j .empty Δ target →
       QuantPrefix .empty Γ c bs budget j Δ target [] →
       Scanned depth (scanCx {c with met := none}) (j-1) (.block false block) →
@@ -122,7 +187,7 @@ theorem rhsBoolean (all : Bool) (support : Support c) (fresh : c.met = none)
     ⟨frame.unit,frame.owner,support.active,frame.recording,⟨frame.scope.receiver,frame.scope.visible⟩⟩
   have initial := LocalBinders.enter (d := i) (whole := bs) (budget := k) (Φ := .empty)
     selected support.scan caller rfl (by simp [cx,support.recs]) (by omega) enter
-  obtain ⟨t,term⟩ := BodyQuant.quantify (ss := xs) (tail := tail) all binders initial children
+  obtain ⟨t,term⟩ := BodyQuant.quantify (ss := xs) (tail := tail) all binders initial (checkedDomains visit children)
     (by
       intro j Δ target suffix prefixRun
       apply block j Δ target suffix prefixRun

@@ -542,9 +542,12 @@ a generic constructor at two fuel on the initial and cached instances.
 uses `BinderPath.quantified` and `BodyQuant.quantify` for both `all`
 and `exists_`. The statement prefix preserves the empty recursion
 stack. After charging any conversion, the scan supplies room for
-the checked binder prefix and the remaining Boolean block. Domain
-translation, pattern binding and block translation are child
-obligations at those visits. The one-binder fixture needs eight fuel.
+the checked binder prefix and the remaining Boolean block. `checkedDomains`
+selects the scanner entry at the exact prefix length. `BinderScan.domain`
+uses that entry for the checked layout and domain, including Boolean
+type domains. `quantNameBinding` and `tupleBinding` then install the
+locals. The remaining inputs are the pattern history, recursive domain
+terms, tuple slot freshness and the scoped Boolean block. The one-binder fixture needs eight fuel.
 The second fixture adds a binder whose domain reads the first and
 needs nine. Both reject one less in the scanner and translator.
 The checker also rejects the second binder alone and a non-Boolean
