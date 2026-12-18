@@ -2455,6 +2455,35 @@ theorem ordinaryInheritedName {g m} {c : BodyLimits.ScanCx} {pos key x err}
   obtain ⟨name,missing,_,_,hit,empty,created⟩ := miss.read.origin p selected
   exact ⟨empty,name,created,hit,missing⟩
 
+open BodyHistory in
+/-- A selected predicate cannot end in a dispatch with a name
+introduced by model lowering. No separate span premise is needed. -/
+theorem residualRootTail {g m st idx r j err fuel} {hist : History g m st}
+    {rs : BodyLimits.RequestRoots st} (p : Phases hist) (selected : BodyLimits.roots st = .ok rs)
+    (init : st.callables.get? rs.initial.key = some (.action [] rs.state))
+    (next : st.callables.get? rs.next.key = some (.action [rs.state] rs.state))
+    (member : RootAt rs idx false r) :
+    ¬ RemainingSite g m st j (.job (BodyLimits.Failure.rootCx st r) fuel
+      (.value (_root_.Surface.Check.blockTail r.fn.body))) err := by
+  intro miss
+  obtain ⟨outside,used⟩ := miss.excluded p selected
+  exact used (outside.root selected init next member).blockTail
+
+open _root_.Surface BodyHistory in
+/-- A receiver in a constant value uses the assignment unit, even
+when the caller and the assignment were defined in different files. -/
+theorem residualConstantReceiver {g m st key row x f args s j err fuel}
+    {hist : History g m st} {rs : BodyLimits.RequestRoots st} {c : BodyLimits.ScanCx}
+    (p : Phases hist) (selected : BodyLimits.roots st = .ok rs)
+    (found : st.consts.get? key = some row)
+    (assigned : row.value = some (.mk (.method x f args) s)) (unit : c.unit = row.valueUnit) :
+    ¬ RemainingSite g m st j (.job c fuel (.value x)) err := by
+  intro miss
+  obtain ⟨outside,used⟩ := miss.excluded p selected
+  have clear := (outside.assignment found assigned).ofMk.takeExprKind_method.1
+  rw [← unit] at clear
+  exact used clear
+
 open _root_.Surface in
 /-- Recover a constant assignment from a path in the receiver of a
 method. The resolution and expression can have distinct source spans. -/
@@ -2749,6 +2778,10 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.BinderPath.Entry.checkedMap, ``repeatedMapLookup,
     ``UnsignedRead.notSeparate, ``DispatchSite.unsigned, ``Inherited.outside,
     ``UnsignedRead.origin, ``ordinaryInheritedName,
+    ``NamedDispatch.HeaderName.Lookup.bodyAtModel, ``UnsignedRead.bodyApart,
+    ``UnsignedRead.assignmentApart, ``UnsignedRead.outside, ``OutsideDispatch.atBlock,
+    ``OutsideDispatch.root, ``OutsideDispatch.callee, ``DispatchSite.notAway,
+    ``RemainingSite.excluded, ``residualRootTail, ``residualConstantReceiver,
     ``NamedDispatch.HeaderName.Lookup.gettersBetween, ``NamedDispatch.HeaderName.Lookup.beforeOwner,
     ``NamedDispatch.HeaderName.Lookup.specializedSignature,
     ``ChildPath.dispatchFailure, ``CompoundLookup.dispatch, ``RecursiveSite.residual,

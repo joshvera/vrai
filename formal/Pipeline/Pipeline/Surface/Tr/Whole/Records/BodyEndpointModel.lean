@@ -83,16 +83,45 @@ theorem formulasAtModel (p : Phases hist) (own : Separate st u sp)
   subst i
   exact own.bodies ((fromFile st _).subset listed)
 
-theorem atModel (p : Phases hist) (selected : BodyLimits.roots st = .ok rs)
-    (own : Separate st u sp) :
+private theorem guardedModel (p : Phases hist) (selected : BodyLimits.roots st = .ok rs)
+    (settings : Good (ordinaryName u sp) st.model)
+    (specs : Good (ordinaryName u sp) p.defined.specs)
+    (formulas : ∀ name f b j, p.defined.callables.get? name = some (.formula f b j) →
+      Good ((ordinaryName u sp).home j) f.body) :
     BodyRecords.ModelInputs .header u sp p.defined p.defined.cur := by
   have log := BodyRecords.formulaLogAtModel p selected
   have env := ((Pass.model p).trail.trans (Pass.logs p).2.1).env
   have ready := (beforeModel p selected).sound (declared p selected)
-  refine ⟨⟨rfl,?_,specsAtModel p selected own,ready.2,ready.1 _⟩,
-    ⟨log.ledger,log.signatures,fun _ _ _ _ => id⟩,fun _ _ _ _ => formulasAtModel p own⟩
-  · rw [← show st.model = p.defined.model from congrArg BodyLimits.Cache.Source.model env.input]
-    exact own.model
+  refine ⟨⟨rfl,?_,specs,ready.2,ready.1 _⟩,
+    ⟨log.ledger,log.signatures,fun _ _ _ _ => id⟩,formulas⟩
+  rw [← show st.model = p.defined.model from congrArg BodyLimits.Cache.Source.model env.input]
+  exact settings
+
+theorem atModel (p : Phases hist) (selected : BodyLimits.roots st = .ok rs)
+    (own : Separate st u sp) :
+    BodyRecords.ModelInputs .header u sp p.defined p.defined.cur :=
+  guardedModel p selected own.model (specsAtModel p selected own)
+    (fun _ _ _ _ => formulasAtModel p own)
+
+/-- A checked body may already have written this ordinary slot. Its
+source occurrence separates it from settings and formulas, so model
+lowering can only leave a callable signature at that address. -/
+theorem bodyAtModel {v q} (p : Phases hist) (selected : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ hist.visits) (hit : blockAt v = some q)
+    (cost : ByRole.Cost sp (bodySites q.item) 1 .resolution) :
+    BodyRecords.ModelInputs .header (home v.job) sp p.defined p.defined.cur := by
+  have setup := BodyRecords.resolutionSetup p selected mem hit cost
+  refine guardedModel p selected ?_ ?_ ?_
+  · have env := (Pass.direct p.calls).effect.toEffect.env.trans (Pass.logs p).1.env
+    rw [show st.model = p.declared.model from congrArg BodyLimits.Cache.Source.model env.input]
+    exact setup.model
+  · rw [(beforeModel p selected).specs]
+    exact setup.specs
+  intro name f b j found
+  rw [p.visits,List.append_assoc] at mem
+  rcases List.mem_append.mp mem with direct | queued
+  · exact BodyRecords.directFormulas p selected direct hit cost found
+  exact BodyRecords.queuedFormulas p selected queued hit cost found
 
 /-- Model lowering always enters unit zero. Recursive formula checks
 temporarily change the active unit, never the address of the endpoint. -/

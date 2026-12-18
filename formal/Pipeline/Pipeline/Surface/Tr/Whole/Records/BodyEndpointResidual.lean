@@ -80,6 +80,73 @@ theorem UnsignedRead.origin {hist : History g m c.st} (read : UnsignedRead c pos
       simpa only [row,Option.isSome_none,Bool.false_eq_true,↓reduceIte] using clean
     exact ⟨name,missing,row,free,hit,HeaderName.Lookup.modelWrite p selected free hit missing⟩
 
+open BodyHistory.Slots BodyLimits.Occurrence
+
+private theorem apartOfNoCost {sites : Collect} (growth : ByRole.Grows pos sites .resolution)
+    (exclude : ByRole.Cost pos sites 1 .resolution → False) :
+    ByRole.Apart pos sites .resolution := by
+  apply Classical.byContradiction
+  intro overlap
+  apply exclude
+  intro a b run
+  exact Nat.lt_of_le_of_ne (growth a b run) (fun same => overlap ⟨a,b,run,same.symm⟩)
+
+/-- A missing signature rules out the resolution occurrence in
+every committed block in this unit, including a generated method.
+There is no assumption that the block preserved an empty slot. -/
+theorem UnsignedRead.bodyApart {hist : History g m c.st} {v q}
+    (read : UnsignedRead c pos) (p : Phases hist) (selected : roots c.st = .ok rs)
+    (mem : v ∈ hist.visits) (hit : blockAt v = some q) (unit : home v.job = c.unit) :
+    ByRole.Apart pos (bodySites q.item) .resolution := by
+  apply apartOfNoCost ByRole.growsVisit
+  intro paid
+  have model := BodyRecords.modelExit p selected
+    (HeaderName.Lookup.bodyAtModel p selected mem hit paid)
+  obtain ⟨name,missing,_,_,_,_,written⟩ := read.origin p selected
+  rw [← unit] at written
+  exact (HeaderName.Lookup.lateBodies p selected).2.1 name (model.2.2.2.2 name written) missing
+
+/-- The value unit of an assignment may differ from every caller.
+It is the assignment occurrence that excludes the model write. -/
+theorem UnsignedRead.assignmentApart {hist : History g m c.st} {row : Check.ConstDef}
+    (read : UnsignedRead c pos) (p : Phases hist) (selected : roots c.st = .ok rs)
+    (found : c.st.consts.get? key = some row) (assigned : row.value = some e)
+    (unit : row.valueUnit = c.unit) : ByRole.Apart pos (exprSites e) .resolution := by
+  apply apartOfNoCost ByRole.growsVisit
+  intro paid
+  have split := Separate.assignment p selected found assigned paid
+  rw [unit] at split
+  exact read.notSeparate hist.checked selected split
+
+/-- Exclude the diagnostic name throughout the source trees that can
+start a scan. A callee or constant can change the unit of the walk. -/
+structure OutsideDispatch {st : Check.St} (hist : History g m st) (err : Problem) : Prop where
+  body : ∀ {v q}, v ∈ hist.visits → blockAt v = some q →
+    Good ((ordinaryName err.unit err.span).home (home v.job)) q.item.body
+  assignment : ∀ {key row e}, st.consts.get? key = some row → row.value = some e →
+    Good ((ordinaryName err.unit err.span).home row.valueUnit) e
+  declaration : ∀ {u te}, DeclarationType st u te →
+    Good ((ordinaryName err.unit err.span).home u) te
+
+theorem UnsignedRead.outside {hist : History g m c.st} (read : UnsignedRead c pos)
+    (p : Phases hist) (selected : roots c.st = .ok rs) (atSite : Located c pos err) :
+    OutsideDispatch hist err := by
+  constructor
+  · intro v q mem hit
+    rw [atSite.unit,atSite.site]
+    exact .inl fun live => ⟨checkDepth-1,read.bodyApart p selected mem hit live.1⟩
+  · intro key row e found assigned
+    rw [atSite.unit,atSite.site]
+    exact .inr fun live => ⟨checkDepth-1,read.assignmentApart p selected found assigned live.1⟩
+  intro u te source
+  rw [atSite.unit,atSite.site]
+  refine .source fun live => ⟨checkDepth-1,?_⟩
+  apply apartOfNoCost ByRole.growsVisit
+  intro paid
+  have split := source.separate hist selected paid
+  rw [show u = c.unit from live.1] at split
+  exact read.notSeparate hist.checked selected split
+
 /-- A local failure needs a slot left unwritten by the actual
 endpoint, a conflicting source of the lookup, and a missing signature.
 The unit and owner refer to the writer in all three facts. -/
