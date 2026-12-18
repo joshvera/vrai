@@ -37,8 +37,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   have histories : ∀ scope, TypeHistory rs scope := by
     intro scope
     apply TypeHistory.ofSlots reached.selected reached.scan
-    intro i start x hint fuel raw recorded path inner nested outside
-    sorry -- [typeHistory] visits outside Enclosed, including inner-only pair siblings and membership probes
+    intro i start x hint fuel raw recorded path inner nested outside missing
+    sorry -- [typeHistory] derive Enclosed or InnerSite for remaining visits including pair siblings
   have history : TypeHistory rs c := histories c
   have recording : LayoutRecording rs c := history.layouts reached.selected budget
   have read : RecordedLayout c s target := reached.directRead recording rawLayout

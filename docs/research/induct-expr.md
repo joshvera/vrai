@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 68
+# F0019 expression induction, #440 checkpoint 69
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,23 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 69, direct retention after an inner write
+
+`snapshotInner` takes the state immediately after `exprInnerAt`.
+It uses the child occurrence budget to show the owner slot was empty
+before the recording step. `InnerSite.retained` then gives the direct
+`RetainedSlot` alternative of `ExitSlot` when the enclosing check
+transports this snapshot to its statement boundary. `TypeHistory.ofSlots`
+uses this alternative without requiring `expectedV`.
+
+`Nested.bitProbe` proves the transport for bit-vector membership in
+an untyped literal set. It follows the check of the set, the enclosing
+write and the parent's expected-type check. The gate applies the result
+to `VisitPath.probe` alongside the control that rules out a full check
+of the element with its Int hint. The parent must have an `Enclosed`
+path. Deriving coverage for every path remains part of `typeHistory`.
+There are still 22 open obligations.
 
 ### Checkpoint 68, following the saved address
 

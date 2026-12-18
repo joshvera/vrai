@@ -428,6 +428,31 @@ section
 open BodyStmt.TypeWrite (Survives)
 variable {b a : St} {x : SExpr} {w : Option Check.Ty} {c : Cx}
 
+/-- A path from the inner post-state to a committed statement.
+This records only local checker effects, with no final lookup premise. -/
+def InnerSite (rs : BodyLimits.RequestRoots st) (c : Cx) (x : SExpr) (a : St) : Prop :=
+  ∃ i start parent hint, Boundary rs c i start parent hint ∧
+    Nested i start parent hint x a
+
+theorem InnerSite.bitProbe {r}
+    (outer : Enclosed rs c (d+5) b (.mk (.binary .in_ x r) sp) w)
+    (literal : Check.literalSet r = true)
+    (inner : (Check.exprInnerAt (d+1) x (some .int)).run b = .ok (v,a))
+    (bits : Check.isBv v.ty = true) : InnerSite rs c x a := by
+  obtain ⟨_,_,_,_,root,lift⟩ := outer.lift
+  exact ⟨_,_,_,_,root,lift (.bitProbe literal inner bits)⟩
+
+theorem InnerSite.retained (selected : BodyLimits.roots st = .ok rs)
+    (path : ValuePath rs c (d+2) b x w n)
+    (inner : (Check.exprInnerAt (d+1) x w).run b = .ok (v,a))
+    (site : InnerSite rs c x a) : RetainedSlot c a x.sp := by
+  obtain ⟨_,_,checked⟩ := path.checkedModel
+  obtain ⟨h⟩ := BodyHistory.checkedHistory checked
+  obtain ⟨_,_,_,_,root,nested⟩ := site
+  obtain ⟨state,_,q,_,saved⟩ := root.committed h selected nested
+  obtain ⟨⟨_,unit⟩,owner⟩ := path.innerRecording selected inner
+  exact saved.inner state unit.symm (Option.some.inj (owner.symm.trans saved.owner)) inner
+
 theorem SuffixSlot.exit (selected : BodyLimits.roots st = .ok rs)
     (scan : BodyLimits.scan st = .ok ())
     (path : ValuePath rs c (d+2) b x w n)
@@ -474,7 +499,7 @@ theorem TypeHistory.ofSlots (selected : BodyLimits.roots st = .ok rs)
     (other : ∀ {i b e w n raw u}, ValuePath rs c (i+2) b e w n →
       (Check.exprInnerAt (i+1) e w).run b = .ok (raw,u) →
       i+2+3 < checkDepth → ¬ Enclosed rs c (i+2) b e w →
-      ExitSlot c u e raw w) : TypeHistory rs c := by
+      ¬ InnerSite rs c e u → ExitSlot c u e raw w) : TypeHistory rs c := by
   intro i b e w n raw u path inner
   have exit : ExitSlot c u e raw w := by
     rcases path.depth.2 rfl with covered | action | nested
@@ -482,7 +507,9 @@ theorem TypeHistory.ofSlots (selected : BodyLimits.roots st = .ok rs)
     · exact action.exit selected path inner
     · by_cases site : Enclosed rs c (i+2) b e w
       · exact site.exit selected path inner
-      · exact other path inner nested site
+      · by_cases direct : InnerSite rs c e u
+        · exact .inl (direct.retained selected path inner)
+        · exact other path inner nested site direct
   exact exit.typeAt (path.innerRecording selected inner) (innerSlot inner)
 
 end

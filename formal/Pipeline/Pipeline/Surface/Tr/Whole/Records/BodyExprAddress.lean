@@ -127,4 +127,38 @@ theorem SavedAddress.inner (h : SavedAddress q e u st)
     simp only [BodyStmt.TypeWrite.slot,mode,↓reduceIte,(h.mono mode).2,present]
     rfl
 
+set_option maxHeartbeats 1200000 in
+/-- Capture the intrinsic write without constructing an expectedV run.
+The source occurrence is unique, so a live owner slot is empty before
+the write and the conflicting-key branch cannot fire. -/
+theorem snapshotInner {n : Nat} {m : Mode} (h : State (focus m e.sp) b)
+    (active : b.record = true)
+    (room : Room e.sp (BodyLimits.Occurrence.visit n (.expr e)) 1)
+    (run : (Check.exprInnerAt (d+1) e hint).run b = .ok (v,u)) :
+    Snapshot (focus m e.sp) u := by
+  refine ⟨?_,(((Pass.step (d+1)).exprInnerAt e hint).run (b := true) run).record.trans active⟩
+  obtain ⟨s,body⟩ := innerRun run
+  have pre := (insideBody (children room rfl) h body).1
+  have fresh (o) (on : (s.inMono || s.synthetic) = true) (key : s.within = some o) :
+      s.monoTy.get? (o,s.cur,e.sp.lo,e.sp.hi) = none := by
+    have eq : m.owner = some o := by
+      have same : Mode.ofState s = m := pre.mode
+      rw [← same,Mode.owner]
+      simp only [Mode.ofState,on,key,↓reduceIte]
+    have stored := pre.stored
+    simp only [focus,Address.stored,eq] at stored
+    rw [pre.cur]
+    exact stored.1
+  rw [Check.exprInnerAt,StateT.run_bind,body,okBind] at run
+  clear body
+  repeat' first
+    | simp only [StateT.run_bind,StateT.run_get,StateT.run_set,StateT.run_pure,
+        pure_bind,Check.unit] at run
+    | split at run
+    | cases run
+  all_goals first | exact State.capture pre rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl | skip
+  all_goals
+    have cl := fresh _ (by grind) (by assumption)
+    exfalso; grind
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

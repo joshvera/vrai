@@ -34,6 +34,21 @@ example {b a z : Check.St} {x : Expr} {d : Nat} {v y : Check.V}
   have ok := (expectedResult full).1 .int rfl
   cases eq : v.ty <;> rw [eq] at bits ok <;> contradiction
 
+-- Exercise the direct exit on the checker branch where expectedV fails.
+open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+example {st b a z : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {d n : Nat} {x r : Expr} {s : Span} {w} {v y : Check.V}
+    (selected : BodyLimits.roots st = .ok rs)
+    (parent : ValuePath rs c (d+5) b (.mk (.binary .in_ x r) s) w n)
+    (outer : Enclosed rs c (d+5) b (.mk (.binary .in_ x r) s) w)
+    (plain : c.wantAtRec c.unit s = none) (literal : Check.literalSet r = true)
+    (inner : (Check.exprInnerAt (d+1) x (some .int)).run b = .ok (v,a))
+    (bits : Check.isBv v.ty = true)
+    (rhs : (Check.exprAt (d+1) r (some (.set v.ty))).run a = .ok (y,z)) :
+    RetainedSlot c a x.sp :=
+  (InnerSite.bitProbe outer literal inner bits).retained selected
+    (.probe parent plain (.bits literal inner bits rhs)) inner
+
 -- A one-field tuple can hide the direct bit-vector set layout.
 open Surface Pipeline.Surface.Tr in
 example (a : Check.Ty) (c : Cx) (s w)
@@ -136,6 +151,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``genericRun, ``ResolutionAt.read, ``DeclaredCtors.payload, ``nullaryAt, ``ctorTerm,
     ``atomTerm, ``VisitPath.noModelConst, ``variantAfter, ``innerSlot, ``siteNoClash, ``TypeAt.read, ``TypeAt.layout,
     ``savedAddress, ``SavedAddress.full, ``SavedAddress.inner,
+    ``snapshotInner, ``Nested.bitProbe, ``InnerSite.bitProbe,
+    ``InnerSite.retained,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

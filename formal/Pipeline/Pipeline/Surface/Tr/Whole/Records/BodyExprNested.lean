@@ -131,6 +131,32 @@ theorem Nested.unary {op} (p : Nested d b e none x u)
 private def both (l r : SExpr) (n : Nat) : Collect :=
   sitesOf n (.expr l) >>= fun _ => sitesOf n (.expr r)
 
+/-- A bit-vector probe ends at its inner write. The literal set is
+checked *after* the probe and under the width supplied by that write. -/
+theorem Nested.bitProbe (literal : Check.literalSet r = true)
+    (inner : (Check.exprInnerAt (d+1) l (some .int)).run b = .ok (v,u))
+    (bits : Check.isBv v.ty = true) :
+    Nested (d+5) b (.mk (.binary .in_ l r) sp) w l u := by
+  apply enclose (sites := both l r) (by noAction) (fun _ => rfl)
+    (fun n => Cost.seq (costRoot n l) growsVisit)
+  intro n m y z h active room body
+  obtain ⟨left,right⟩ := Room.split room (costRoot n l) growsVisit
+  have snap := snapshotInner h active left inner
+  rw [Check.exprBodyAt.eq_def] at body
+  simp only [_root_.Surface.Expr.k] at body
+  rw [Check.binaryAt.eq_def] at body
+  dsimp only at body
+  rw [ite_eq_left literal] at body
+  obtain ⟨a,s,first,rest⟩ := bindRun body
+  change (Check.exprInnerAt (d+1) l (some .int)).run b = _ at first
+  rw [inner] at first
+  cases first
+  simp only [bits,↓reduceIte,pure_bind] at rest
+  obtain ⟨_,_,last,done⟩ := bindRun rest
+  cases done
+  exact ⟨((Slots.step (d+1)).exprAt _ _ (child.expr fun _ => right.none growsVisit)
+    snap.1 last).1,snap⟩
+
 private theorem onLeft {kind : ExprKind}
     (quiet : ∀ {i s a}, (Check.actionCallAt i (.mk kind sp)).run s = .ok (none,a) → a = s)
     (walk : ∀ n, sitesOf (n+1) (.expr (.mk kind sp)) =
