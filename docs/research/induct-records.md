@@ -2764,6 +2764,15 @@ The argument also covers a receiver or tuple operand through its
 controls no longer take a frame premise. Translation of general
 marked operands is still open.
 
+## Checkpoint 254
+
+The operand check has no expected type. An empty set would fail
+and a nonempty set would have set type. This gives
+`ProjectionBase.ready` for nominal and tuple operands.
+`Visit.tupleArgument` reconstructs both translations from one value
+call, consuming the operand's own conversion step only when recorded.
+The controls check both marker choices and their budgets.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -350,6 +350,59 @@ theorem PartsAt.convert {k src dst}
   obtain ⟨z,ok⟩ := parts.meet a
   exact ⟨z,by simp only [run,scalar,Bool.false_eq_true,↓reduceIte,ok,Bind.bind,Except.bind]⟩
 
+/-- An unannotated set literal cannot be a nominal receiver or a
+tuple. In particular the empty literal has no expected type here. -/
+theorem ProjectionBase.ready {x v σ k mark}
+    (base : ProjectionBase c d b x v mid depth k σ)
+    (other : ∀ t, v.ty ≠ .set t)
+    (term : ∃ a, tr k Φ Γ {c with met := mark} x = .ok ⟨σ,a⟩) :
+    BodyExpr.Ready k Φ Γ {c with met := mark} x σ := by
+  refine BodyExpr.readyOfValue ?_ term
+  obtain ⟨kind,pos⟩ := x
+  rintro ⟨xs,rfl⟩
+  obtain ⟨i,r,m,_,trace⟩ := BodyExpr.traceExpr base.run
+  have body := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    cases xs with
+    | nil =>
+      rw [Check.exprBodyAt.eq_def] at body
+      simp only [Expr.k,List.isEmpty_nil,↓reduceIte] at body
+      contradiction
+    | cons x xs =>
+      obtain ⟨_,t,_,ty,_⟩ := BodyExpr.setRun body
+      exact other t (by rw [trace.resultEq]; exact ty)
+
+/-- The smaller call translates the operand at its own address
+only when the checker recorded a destination there. -/
+theorem Visit.tupleArgument {x j pos v σ k cs}
+    (here : Visit rs (d+1) b (.mk (.component x j pos) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (base : ProjectionBase c d b x v mid depth k σ)
+    (ty : v.ty = .tuple cs) (item : cs[j]? = some raw.ty)
+    (inner : let sp := if (c.wantAtRec c.unit x.sp).isSome then x.sp else s
+      ∃ a, tr (k - BodyLimits.Failure.charge c x.sp) Φ Γ
+        {c with met := some (c.unit,sp.lo,sp.hi)} x = .ok ⟨σ,a⟩) :
+    BodyExpr.Ready k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x σ := by
+  apply base.ready (fun t => by rw [ty]; intro h; contradiction)
+  cases hit : c.wantAtRec c.unit x.sp with
+  | none => simpa only [BodyLimits.Failure.charge,hit,Option.isSome_none,
+      Bool.false_eq_true,↓reduceIte,Nat.sub_zero] using inner
+  | some dst =>
+    obtain ⟨n,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom base.scan).2)
+    obtain ⟨kind,p⟩ := x
+    obtain ⟨_,layout,_⟩ := here.tupleDestination selected base hit
+    obtain ⟨a,same,job,_⟩ := contextOf (scanCx c)
+    have site := scannedValueSite same ((job _ _ _).mpr base.scan)
+    have parts : PartsAt {c with met := some (c.unit,s.lo,s.hi)} 64 v.ty dst σ :=
+      PartsAt.ofSite (c := {c with met := some (c.unit,s.lo,s.hi)}) (s := p)
+        site base.read hit layout
+    refine parts.convert base.read hit layout (here.tupleFresh selected base ty item) ?_
+    change c.wantAtRec c.unit p = some dst at hit
+    simpa only [Expr.sp,BodyLimits.Failure.charge,hit,Option.isSome_some,↓reduceIte,
+      Nat.succ_sub_one] using inner
+
 /-- Reassemble the translator's conversion wrapper from its marked
 recursive call. Scalar Nat and nested conversions share the same
 destination proof and consume a single translation step. -/

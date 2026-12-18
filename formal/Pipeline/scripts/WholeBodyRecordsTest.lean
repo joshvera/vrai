@@ -2169,14 +2169,26 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     (hit : c.wantAtRec c.unit x = some dst)
     (ty : v.ty = .tuple cs) (item : cs[j]? = some raw.ty)
     (inner : ∃ a, tr n Φ Γ {c with met := some (c.unit,x.lo,x.hi)} (.mk k x) = .ok ⟨σ,a⟩) :
-    ∃ a, tr (n+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk k x) = .ok ⟨σ,a⟩ := by
-  obtain ⟨_,layout,_⟩ := here.tupleDestination roots base hit
-  obtain ⟨a,same,job,_⟩ := contextOf (BodyStmt.scanCx c)
-  have site := scannedValueSite same ((job _ _ _).mpr base.scan)
-  have parts : PartsAt {c with met := some (c.unit,s.lo,s.hi)} 64 v.ty dst σ :=
-    PartsAt.ofSite (c := {c with met := some (c.unit,s.lo,s.hi)}) (s := x)
-      site base.read hit layout
-  exact parts.convert base.read hit layout (here.tupleFresh roots base ty item) inner
+    ∃ a, trAt (n+2) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ (.mk k x) = .ok a := by
+  refine (here.tupleArgument (Φ := Φ) roots base ty item ?_).2
+  simpa only [Surface.Expr.sp,BodyLimits.Failure.charge,hit,Option.isSome_some,
+    ↓reduceIte,Nat.add_sub_cancel] using inner
+
+-- An operand with no destination keeps the enclosing marker and
+-- uses all of its value budget, even when it is not a local path.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x j pos s w raw mid result after fuel Γ c τ depth n v σ cs}
+    (here : Visit rs (d+1) b (.mk (.component x j pos) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (base : ProjectionBase c d b x v mid depth n σ)
+    (plain : c.wantAtRec c.unit x.sp = none)
+    (ty : v.ty = .tuple cs) (item : cs[j]? = some raw.ty)
+    (inner : ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x = .ok ⟨σ,a⟩) :
+    ∃ a, trAt (n+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ x = .ok a := by
+  refine (here.tupleArgument (Φ := Φ) roots base ty item ?_).2
+  simpa only [BodyLimits.Failure.charge,plain,Option.isSome_none,
+    Bool.false_eq_true,↓reduceIte,Nat.sub_zero] using inner
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -4023,6 +4035,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ScanCases.component,
     ``PartsAt.convert,
     ``Visit.tupleFresh,
+    ``ProjectionBase.ready, ``Visit.tupleArgument,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
