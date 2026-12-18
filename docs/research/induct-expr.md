@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 372
+# F0019 expression induction, #440 checkpoint 373
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 373, Recursive Boolean equality
+
+`ConstantBoolChain.equal` permits both equality operators over
+Boolean subtrees. The existing constant assignment proof now consumes
+these trees through `ConstantBoolChain.ready`. Other assignments,
+including paths and set differences, still need `constReplay`.
+The audit checks 1218 reports and 13 obligations remain.
 
 ### Checkpoint 372, Boolean equality fuel
 

@@ -575,7 +575,7 @@ theorem ConstantPairs.source {q : BodyLimits.ScanCx} (pairs : ConstantPairs q x)
   obtain ⟨src,read,ok⟩ := reg.read run
   exact ⟨src,read,ok,fun _ site => pairs (y := x) (fun i => costRoot i x) site read⟩
 
-/-- Boolean constants built from literals, numeric comparisons, negation and logical binaries.
+/-- Boolean constants built from literals, comparisons, negation, logic and Boolean equality.
 The checker can flatten consecutive left operands of the same operator. -/
 inductive ConstantBoolChain : SExpr → Prop where
   | literal {flag sp} : ConstantBoolChain (.mk (.bool flag) sp)
@@ -584,6 +584,8 @@ inductive ConstantBoolChain : SExpr → Prop where
       (right : ConstantBoolChain r) : ConstantBoolChain (.mk (.binary op l r) sp)
   | compare {op l r sp} (kind : NumericComparison op) (left : ConstantArithmeticChain l)
       (right : ConstantArithmeticChain r) : ConstantBoolChain (.mk (.binary op l r) sp)
+  | equal {op l r sp} (kind : EqualityOp op) (left : ConstantBoolChain l)
+      (right : ConstantBoolChain r) : ConstantBoolChain (.mk (.binary op l r) sp)
 
 private theorem boolCheckOfBody
     (ok : ∀ {d b v z}, (Check.exprBodyAt (d+1) x none).run b = .ok (v,z) → v.ty = .bool) :
@@ -617,6 +619,7 @@ theorem ConstantBoolChain.check (chain : ConstantBoolChain x) : BoolCheck x := b
   | binary logic _ _ _ _ =>
     exact boolCheckOfBody fun body => (logicRun logic body).choose_spec.2.1
   | compare kind _ _ => exact boolCheckOfBody fun body => (kind.body body).1
+  | equal kind _ _ _ _ => exact boolCheckOfBody fun body => (equalityRun kind body).1
 
 theorem ConstantBoolChain.regular {q : Cx} (chain : ConstantBoolChain x) :
     BodyLimits.Failure.immediate q x = false := by
@@ -819,6 +822,15 @@ theorem ConstantBoolChain.ready {q : BodyLimits.ScanCx} {key item mark j}
       obtain ⟨_,rt⟩ := (ir childR rp rs).2
       exact readyOfValue (by simp [_root_.Surface.Expr.k]) (logicTerm logic plain lt rt)
   | compare kind left right => exact ConstantArithmeticChain.compare kind left right step pairs scan
+  | @equal op l r sp kind left right il ir =>
+    cases j with
+    | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
+    | succ j =>
+      obtain ⟨rfl,read,⟨one,rl⟩,⟨two,rr⟩⟩ := step.equality kind left.check right.check
+      have plain := pairs.plain .boolean read (BodyLimits.Failure.valueSite scan).1
+      obtain ⟨k,rfl,ls,rs⟩ := booleanEqualityScan kind plain rl rr right.regular scan
+      obtain ⟨lp,rp⟩ := pairs.split .binary
+      exact booleanEqualityTerm kind plain rl rr (il one lp ls) (ir two rp rs)
 
 /-- The assignment is checked in its own declaration pass. Immediate
 literals need only the layout of that check's expected type. All other
