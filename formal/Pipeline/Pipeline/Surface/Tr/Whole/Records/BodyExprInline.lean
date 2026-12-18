@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Expr
 import Pipeline.Surface.Tr.Whole.Records.BodyLimits
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtNat
 
 /-! F0019, #440. Receiver-only inlining at an already translated
 receiver. These lemmas are independent of the visit family and accept
@@ -74,5 +75,103 @@ theorem runOnce {a : Cx} {recv : Tm Φ Γ ρ} {body : SBlock}
   · obtain ⟨b,pass⟩ := term
     simp only [bindEmpty,pass,pure,Except.pure,Bind.bind,Except.bind]
     exact ⟨_,rfl⟩
+
+/-- Only an unmarked nested Nat return needs a tail observation.
+The lookup uses the callee key even though the result is wrapped in
+the caller's context. -/
+def ReturnScan (c : Cx) (key : String) (home : Nat) (r : Check.Ty) (body : SBlock) : Prop :=
+  let .mk _ tail _ := body
+  let a := {c with key}
+  a.wantAtRec home tail.sp = none → natNested r = true →
+    ∃ src, a.tyAtRec home tail.sp = some src ∧
+      BodyLimits.conversion a tail.sp 64 src r = .ok ()
+
+def finish (c : Cx) (key : String) (home : Nat) (r : Check.Ty) (body : SBlock)
+    (v : STm Φ Γ) : E (STm Φ Γ) := do
+  let .mk _ tail _ := body
+  let a := {c with key}
+  if (a.wantAtRec home tail.sp).isSome then return v
+  if natNested r then
+    let some src := a.tyAtRec home tail.sp | natNestedErr
+    return ← natMeet c src r v
+  if !(← natDest r) then return v
+  return ⟨.int, ← toNat (c.temp "r") (← v.at .int "a Nat")⟩
+
+theorem finishTerm {body : SBlock} (scan : ReturnScan c key home r body)
+    (layout : Front.lay c.st Front.layDepth r = some τ) (v : Tm Φ Γ τ) :
+    ∃ b, finish c key home r body ⟨τ,v⟩ = .ok ⟨τ,b⟩ := by
+  cases body with
+  | mk ss tail pos =>
+    unfold ReturnScan at scan
+    dsimp only at scan
+    unfold finish
+    dsimp only
+    cases want : ({c with key} : Cx).wantAtRec home tail.sp with
+    | some => exact ⟨_,rfl⟩
+    | none =>
+      by_cases nested : natNested r = true
+      · obtain ⟨src,read,conversion⟩ := scan want nested
+        obtain ⟨b,term⟩ := BodyStmt.Destination.natMeetTerm conversion layout v
+        simp only [Option.isSome_none,Bool.false_eq_true,↓reduceIte,nested,read,term]
+        exact ⟨_,rfl⟩
+      by_cases scalar : r = .nat
+      · subst r
+        have eq : some Ty.int = some τ := layout
+        cases eq
+        obtain ⟨b,run⟩ := BodyStmt.Destination.toNatTerm (c.temp "r") v
+        simp [natDest,nested,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure,run]
+      · simp [natDest,nested,scalar,Bind.bind,Except.bind,pure,Except.pure]
+
+def stacks (c : Cx) (home : Nat) : List String × List (String × Ty × Ty) :=
+  if home != c.unit then ([],[]) else (c.active,c.recs)
+
+def scope (c : Cx) (key : String) (home : Nat) : Cx :=
+  let (stack,recs) := stacks c home
+  { Cx.forCall c.st home key (c.freshScope key) stack with
+    recs, tempDepth := c.tempDepth, consts := c.consts }
+
+theorem Inactive.clear (off : Inactive c key home) :
+    (stacks c home).2.lookup key = none ∧ (stacks c home).1.contains key = false := by
+  by_cases h : (home != c.unit) = true
+  · simp [stacks,h]
+  · simpa [Inactive,stacks,h] using off
+
+set_option maxHeartbeats 1000000 in
+/-- Successful first translation discharges the whole inline call,
+including the foreign-method guard. The receiver's actual type can
+differ from the declared layout in this nonrecursive branch. -/
+theorem ordinary {recv : Tm Φ Γ ρ}
+    (item : c.st.fnDefs.get? key = some (fn,home))
+    (sig : c.st.callables.get? key = some (.fn [t] r))
+    (kind : fn.kind = .fn) (receiver : fn.selfParam.isSome = true) (empty : fn.params = [])
+    (param : Front.lay c.st Front.layDepth t = some σ)
+    (layout : Front.lay c.st Front.layDepth r = some τ)
+    (foreign : home ≠ c.unit → τ = .int ∨ τ = .bool)
+    (off : Inactive c key home) (scan : ReturnScan c key home r fn.body)
+    (body : BodyTerm n (scope c key home) recv fn.body τ) :
+    ∃ b, inlineFn (n+2) Φ Γ c key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨τ,b⟩ := by
+  obtain ⟨v,pass⟩ := runOnce c body
+  obtain ⟨b,out⟩ := finishTerm scan layout v
+  refine ⟨b,?_⟩
+  have mapped : [t].mapM c.lay = .ok [σ] := by
+    rw [List.mapM_cons,Cx.lay,param]; rfl
+  have result : c.lay r = .ok τ := by rw [Cx.lay,layout]; rfl
+  have dest : [t].mapM natDest = .ok [t == .nat] := by rw [List.mapM_cons]; rfl
+  have allow : ((home != c.unit) && !(τ == .bool || τ == .int)) = false := by
+    by_cases h : home = c.unit
+    · simp [h]
+    rcases foreign h with rfl | rfl <;> simp
+  obtain ⟨installed,active⟩ := off.clear
+  unfold stacks at installed active
+  obtain ⟨self,has⟩ := Option.isSome_iff_exists.mp receiver
+  have pureFn : (fn.kind == .action) = false := by rw [kind]; rfl
+  rw [inlineFn.eq_def]
+  simp only [item,sig,pureFn,mapped,result,dest,has,empty,Option.isSome_some,Bool.true_and,
+    List.isEmpty_nil,Bool.not_true,Bool.false_or,allow,installed,active,Bool.false_eq_true,
+    ↓reduceIte,natDest,pure,Except.pure,Bind.bind,Except.bind]
+  change tryTranslation (once n c (scope c key home) recv fn.body)
+    (finish c key home r fn.body) _ = _
+  rw [pass]
+  exact out
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.GetterInline
