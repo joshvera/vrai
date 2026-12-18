@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 78
+# F0019 expression induction, #440 checkpoint 79
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,21 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 79, coverage through recursive checks
+
+`Coercion.step` carries `CoercionsTyped` through all 45 mutually
+recursive checker functions at every depth. An expression reaches its
+body two levels down. The separate membership probe requests Int,
+which can neither narrow a literal to Nat nor create a conversion.
+Flattened conditionals insert a joined type at each nested span.
+Both ordinary insertion and keyed insertion that retains an existing
+entry preserve the source of every conversion.
+
+The audited `declarationTrace` now derives coverage through an entire
+scoped expression without a premise about the body. The outer checker
+passes and the overlapping queued-source fallback are still needed for
+`flatArithmeticRecording`. The sketch retains 21 named obligations.
 
 ### Checkpoint 78, coverage across scopes and declarations
 

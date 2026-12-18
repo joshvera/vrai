@@ -120,11 +120,10 @@ private theorem doubleAddPrefix {st b : Check.St} {rs : BodyLimits.RequestRoots 
 -- Entering a lazy declaration can reset the owner. Both the plain and
 -- keyed coverage facts survive the scope and the return to the caller.
 open Surface in
-private theorem declarationTrace {d u sub x w}
-    (body : Lexical.Keeps CoercionsTyped (Check.exprBodyAt d x w)) :
+private theorem declarationTrace {d u sub x w} :
     Lexical.Keeps CoercionsTyped
-      (Check.inDeclaration u sub (Check.scope (Check.exprAt (d+2) x w))) :=
-  Coercion.Safe.inDeclaration (Coercion.Safe.scope (Coercion.checkedExpr body))
+      (Check.inDeclaration u sub (Check.scope (Check.exprAt d x w))) :=
+  Coercion.Safe.inDeclaration (Coercion.Safe.scope ((Coercion.step d).exprAt x w))
 
 -- The bit-vector membership probe below cannot use the same descent.
 open Surface Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -293,6 +292,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``CoercionsTyped.absent, ``CoercionsTyped.literalProbe,
     ``Coercion.checkedExpr, ``Coercion.checkedInner, ``Coercion.Safe.scope,
     ``Coercion.Safe.inDeclaration, ``declarationTrace,
+    ``Coercion.step, ``Coercion.Safe.expectedV, ``Coercion.joinedPlain,
+    ``Coercion.joinedKeyed,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

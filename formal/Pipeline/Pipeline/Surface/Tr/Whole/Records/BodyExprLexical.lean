@@ -198,25 +198,27 @@ theorem Safe.inDeclaration {i sub} : From b r (Check.inDeclaration i sub f) := b
   exact pre
 
 /- Prove preservation through the monadic checker syntax. The rule
-namespace chooses the checker-specific leaves. A shared do-continuation
+namespace chooses the checker-specific leaves and finish proves the
+invariant at state updates. A shared do-continuation
 is checked once at the same invariant. -/
 open Lean Meta Elab Tactic in
-partial def preserveProof (rules : Name) (g : MVarId) : TacticM Unit := g.withContext do
+partial def preserveProof (rules : Name) (finish : MVarId → TacticM Unit)
+    (g : MVarId) : TacticM Unit := g.withContext do
   let t := (← instantiateMVars (← g.getType)).consumeMData
   if t.isForall then
     let (_,g) ← g.intro1
-    return ← preserveProof rules g
+    return ← preserveProof rules finish g
   if t.isAppOf ``Same then
     if (← observing? g.assumption).isSome then return
     for m in ← g.applyConst ``And.intro do m.refl
     return
   if t.isAppOf ``Safe then
     let (_,g) ← g.introN 2
-    return ← preserveProof rules g
+    return ← preserveProof rules finish g
   if t.isAppOf ``From then
     let some expanded ← unfoldDefinition? t true | throwError "cannot unfold {t}"
-    return ← preserveProof rules (← g.change expanded)
-  unless t.isAppOf ``Keeps do return ← g.assumption
+    return ← preserveProof rules finish (← g.change expanded)
+  unless t.isAppOf ``Keeps do return ← finish g
   let mut e := t.appArg!
   repeat
     e := e.headBeta.consumeMData
@@ -237,14 +239,14 @@ partial def preserveProof (rules : Name) (g : MVarId) : TacticM Unit := g.withCo
         let call := mkAppN e.letValue! args
         mkForallFVars args (← mkAppM ``Keeps #[t.getAppArgs[1]!, call])
       let p ← mkFreshExprMVar ty
-      preserveProof rules p.mvarId!
+      preserveProof rules finish p.mvarId!
       let proof ← mkAuxTheorem ty (← instantiateMVars p)
       return ← withLocalDeclD e.letName! e.letType! fun jp => do
         let prop ← forallTelescope e.letType! fun args _ => do
           mkForallFVars args (← mkAppM ``Keeps #[t.getAppArgs[1]!, mkAppN jp args])
         withLocalDeclD `cont prop fun rule => do
           let q ← mkFreshExprMVar (mkApp t.appFn! (e.letBody!.instantiate1 jp))
-          preserveProof rules q.mvarId!
+          preserveProof rules finish q.mvarId!
           let f ← mkLambdaFVars #[jp,rule] (← instantiateMVars q)
           g.assign (mkApp2 f e.letValue! proof)
     e := e.letBody!.instantiate1 e.letValue!
@@ -291,15 +293,15 @@ partial def preserveProof (rules : Name) (g : MVarId) : TacticM Unit := g.withCo
             continue
           if type.isForall || type.isAppOf ``Keeps || type.isAppOf ``From || type.isAppOf ``Safe then
             if let some gs ← observing? (g.apply d.toExpr) then
-              for m in gs do preserveProof rules m
+              for m in gs do preserveProof rules finish m
               return
       throwError "no effect rule for {head} in {e}\n{g}"
-  for m in sub do preserveProof rules m
+  for m in sub do preserveProof rules finish m
 
 open Lean Elab Tactic in
 elab "lexical_effect" : tactic => do
   let g ← getMainGoal
-  preserveProof ``Safe g
+  preserveProof ``Safe (fun goal => goal.assumption) g
   replaceMainGoal []
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.Lexical
