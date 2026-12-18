@@ -18,7 +18,7 @@ section Recording
 open BodyLayout (InsideValue)
 variable {c : Cx} {e : SExpr} {b z : St} {d n : Nat} {w : Option Check.Ty}
 
-private theorem statementDepth {tail step xs Γ}
+theorem statementDepth {tail step xs Γ}
     (path : BodyStmt.StmtPath rs tail step d b xs n Γ c) : d = checkDepth-1 := by
   induction path <;> first | rfl | assumption
 

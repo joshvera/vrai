@@ -221,6 +221,32 @@ theorem literalBooleanDomain (all : Bool)
   exact literalAtPrefix here (by rintro (_|i) a u miss <;> cases miss <;> rfl)
     path suffix domain tree translation.unit
 
+/-- The translation prefix can rename the caller. Read the domain
+at the selected parent's recording key before projecting it. -/
+theorem framedLiteralDomain (all : Bool)
+    (here : BodyExpr.ExprReached rs (d+2) b
+      (.mk (.quant (if all then .all else .exists_) bs body) sp)
+      w raw mid result z n Φ Γ c τ)
+    (shallow : ¬ PendingWrite (d+4))
+    (read : DestinationReads c b z
+      (.mk (.quant (if all then .all else .exists_) bs body) sp))
+    (enter : Check.enter.run b = .ok ((),start))
+    (suffix : LocalBinders rs d start bs budget Δ c a acc
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest) (k+1) Φ Δ target)
+    (translation : QuantPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest))
+    (domain : (checkDomain d (.in_ (.mk (.set items) pos))).run a = .ok (t,u))
+    (tree : LiteralTree (fun _ => True) (.mk (.set items) pos)) :
+    DomainIH l d k Φ Δ c target a u (.in_ (.mk (.set items) pos)) t := by
+  have valid := (statementIndices here shallow).1
+  have path := BinderPath.quantified valid enter here.body
+  obtain ⟨prior,split,_,_⟩ := suffix.prefixRun
+  have plain := quantifiedDomainPlain here read path split tree
+  have mode : BinderPath.sequence (if all then .all else .exists_) = false := by cases all <;> rfl
+  rw [mode] at path
+  exact literalAtPrefix here (by rintro (_|i) a u miss <;> cases miss <;> rfl)
+    path suffix domain plain translation.unit
+
 /-- A Boolean predicate supplies both entry indices and destination
 absence. The suffix and translation prefix may include earlier binders
 which shadow the caller or rename the function in the lowering. -/
@@ -237,14 +263,31 @@ theorem predicateLiteralDomain (all : Bool)
     (domain : (checkDomain d (.in_ (.mk (.set items) pos))).run a = .ok (t,u))
     (tree : LiteralTree (fun _ => True) (.mk (.set items) pos)) :
     DomainIH l d k Φ Δ c target a u (.in_ (.mk (.set items) pos)) t := by
-  have valid := (statementIndices here (by unfold PendingWrite; omega)).1
-  have path := BinderPath.quantified valid enter here.body
-  obtain ⟨prior,split,_,_⟩ := suffix.prefixRun
-  have plain := predicateDomainPlain here depth path split tree
-  have mode : BinderPath.sequence (if all then .all else .exists_) = false := by cases all <;> rfl
-  rw [mode] at path
-  exact literalAtPrefix here (by rintro (_|i) a u miss <;> cases miss <;> rfl)
-    path suffix domain plain translation.unit
+  exact framedLiteralDomain all here (by unfold PendingWrite; omega)
+    (fun ⦃_ _⦄ => predicatePlainAt here depth) enter suffix translation domain tree
+
+/-- A guard may follow an arbitrary statement prefix, including lets
+and earlier guards. A Boolean model state causes no ambiguity when
+the statement occurrence is given. -/
+theorem guardLiteralDomain (all : Bool) {tail : SExpr} {stmt : Span}
+    {later : List SStmt} {scope : TyEnv}
+    (here : BodyExpr.ExprReached rs (d+2) b
+      (.mk (.quant (if all then .all else .exists_) bs body) sp)
+      (some .bool) raw mid result z n Φ Γ c τ)
+    (guard : BodyStmt.StmtPath rs tail true (d+5) b
+      (.require (.mk (.quant (if all then .all else .exists_) bs body) sp) stmt :: later)
+      (n+1) scope c)
+    (enter : Check.enter.run b = .ok ((),start))
+    (suffix : LocalBinders rs d start bs budget Δ c a acc
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest) (k+1) Φ Δ target)
+    (translation : QuantPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest))
+    (domain : (checkDomain d (.in_ (.mk (.set items) pos))).run a = .ok (t,u))
+    (tree : LiteralTree (fun _ => True) (.mk (.set items) pos)) :
+    DomainIH l d k Φ Δ c target a u (.in_ (.mk (.set items) pos)) t := by
+  have depth := statementDepth guard
+  exact framedLiteralDomain all here (by unfold PendingWrite; omega)
+    (fun ⦃_ _⦄ => guardPlainAt here guard) enter suffix translation domain tree
 
 end
 

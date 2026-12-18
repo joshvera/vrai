@@ -1,5 +1,18 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 186, derive literal destination absence in action guards
+
+`guardWindow` retains the occurrence budget at the end of a
+committed statement prefix. `guardPlainAt` uses it to frame an
+arbitrary guard descendant. Membership and quantified domains use
+the same rule, including guards after other statements.
+
+`quantifiedDomainPlain` and `framedLiteralDomain` share the predicate
+and guard proofs below the statement boundary. `guardLiteralDomain`
+takes the actual guard path. `booleanGuardDomain` checks a nested map
+when the action itself returns Bool. The focused integration audit
+verified 66 reports. Action returns and nested expressions remain.
+
 ## Checkpoint 185, derive literal destination absence at quantified predicate tails
 
 `predicateDestinationAt` exposes the charged tail's active mode

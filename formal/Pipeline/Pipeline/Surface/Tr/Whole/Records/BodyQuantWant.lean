@@ -363,7 +363,7 @@ theorem inactiveObservation {site : Span} {owner : Option String} {policy : Poli
 /-- Recover the checked context just before a guard and resume after
 its full expression. The same prefix preserves the destination slot
 even when intervening statements have changed the bindings. -/
-theorem guardResumeAfter {entry : St} {ss xs : List SStmt}
+theorem guardWindow {entry : St} {ss xs : List SStmt}
     (p : Phases history) (selected : BodyLimits.roots c.st = .ok rs)
     (atPos : history.visits[i]? = some job) (hit : blockAt job = some q)
     (action : q.sig.action = true)
@@ -374,7 +374,8 @@ theorem guardResumeAfter {entry : St} {ss xs : List SStmt}
     (run : (Check.exprAt (checkDepth-2) parent (some .bool)).run b = .ok (v,out))
     (child : BodyLayout.InsideValue b out parent e u) :
     let k := Slots.focus (Slots.localMode job.job q.key) e.sp
-    Slots.State k b ∧ CommittedInterval (wantPolicy k.key) entry b ∧ Active k out ∧
+    Slots.Room e.sp (BodyLimits.Occurrence.visit (checkDepth-1) (.expr parent)) 1 ∧
+      Slots.State k b ∧ CommittedInterval (wantPolicy k.key) entry b ∧ Active k out ∧
       Slots.Apart e.sp (Slots.suffixSites (checkDepth-1) xs tail) := by
   have plain := BodyStmt.plainAt (atBlockOf atPos hit)
   obtain ⟨cost,slot⟩ := guardLocalAfter plain action body enter prev run child
@@ -393,8 +394,23 @@ theorem guardResumeAfter {entry : St} {ss xs : List SStmt}
   change Slots.Room e.sp (Slots.suffixSites (checkDepth-1) (.require parent stmt :: xs) tail) 1 at available
   rw [Slots.suffixCons,statements] at available
   obtain ⟨first,rest⟩ := available.split (child.cost _) Slots.growsSuffix
-  exact ⟨prior,pre,activeOfSaved (child.protect prior (prev.progress.record.trans on) first).1,
+  exact ⟨first,prior,pre,activeOfSaved (child.protect prior (prev.progress.record.trans on) first).1,
     rest.none Slots.growsSuffix⟩
+
+theorem guardResumeAfter {entry : St} {ss xs : List SStmt}
+    (p : Phases history) (selected : BodyLimits.roots c.st = .ok rs)
+    (atPos : history.visits[i]? = some job) (hit : blockAt job = some q)
+    (action : q.sig.action = true)
+    (body : q.item.body = .mk ss tail pos)
+    (enter : Check.enter.run q.start = .ok ((),entry))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result ss tail).run entry = .ok ((),z))
+    (prev : Before (checkDepth-1) entry ss b (.require parent stmt :: xs))
+    (run : (Check.exprAt (checkDepth-2) parent (some .bool)).run b = .ok (v,out))
+    (child : BodyLayout.InsideValue b out parent e u) :
+    let k := Slots.focus (Slots.localMode job.job q.key) e.sp
+    Slots.State k b ∧ CommittedInterval (wantPolicy k.key) entry b ∧ Active k out ∧
+      Slots.Apart e.sp (Slots.suffixSites (checkDepth-1) xs tail) :=
+  (guardWindow p selected atPos hit action body enter loop prev run child).2
 
 /-- Resume at the output of the entire guard, even when the
 selected occurrence finished earlier inside it. The suffix has no
@@ -855,6 +871,56 @@ theorem scheduledGuardReady {g : Graph} {model : String} {history : BodyHistory.
   scheduledGuardReadyAfter here scan p atPos hit unit key action body enter loop .here lhs rhs
 
 open BodyHistory in
+/-- The checked prefix determines the active focus and the remaining
+charge at a guard. The caller only frames its own expression. -/
+theorem guardPlainAt {τ : Ty} {st mid out u : St} {rs : BodyLimits.RequestRoots st}
+    {raw : V} {stmt : Span} {rest : List SStmt} {Δ : TyEnv} {parent : SExpr}
+    (here : BodyExpr.ExprReached rs d b parent (some .bool) raw mid v out n Φ Γ c τ)
+    (path : BodyStmt.StmtPath rs tail true (d+3) b (.require parent stmt :: rest) (n+1) Δ c)
+    (child : BodyLayout.InsideValue b out parent e u)
+    (keep : ∀ mode, let k := Slots.focus mode e.sp
+      Active k b → Slots.Room e.sp (BodyLimits.Occurrence.visit (checkDepth-1) (.expr parent)) 1 →
+        CommittedInterval (wantPolicy k.key) b out) :
+    c.wantAtRec c.unit e.sp = none := by
+  have state := here.finalState
+  subst st
+  obtain ⟨_,_,checked⟩ := here.path.checkedModel
+  obtain ⟨history⟩ := checkedHistory checked
+  obtain ⟨p⟩ := phases history
+  obtain ⟨depth,i,q,ss,pos,entry,visit,action,body,enter,prev⟩ :=
+    path.actionOccurrence history here.selected rfl
+  have eq : d = checkDepth-4 := by omega
+  subst d
+  obtain ⟨job,atPos,hit⟩ := Option.bind_eq_some_iff.mp visit.position
+  obtain ⟨_,_,block,_⟩ := blockTables (history.completed job (List.mem_of_getElem? atPos)) hit action
+  rw [body,Check.stepBlock,show checkDepth = (checkDepth-1)+1 from rfl,BodyStmt.stepBlockRun] at block
+  obtain ⟨_,_,opened,loop,_⟩ := scopeRun block
+  rw [enter] at opened
+  cases opened
+  obtain ⟨_,_,_,run⟩ := here.continuation
+  obtain ⟨room,prior,_⟩ := guardWindow p here.selected atPos hit action body enter loop prev run child
+  have unit := here.unit.symm.trans (prior.cur.trans (Slots.modeUnit _ _))
+  have key := Option.some.inj (here.owner.symm.trans (prior.within.trans (Slots.modeKey _ _)))
+  have interval := keep _ (activeOfState prior) room
+  unfold Slots.focus at interval
+  rw [Slots.modeUnit] at interval
+  exact guardDestinationAfter p here.selected atPos hit action body enter loop prev run child
+    unit key interval
+
+private theorem membershipInterval {st mid out : St} {rs : BodyLimits.RequestRoots st}
+    {raw : V} {τ : Ty}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.binary .in_ l r) sp)
+      (some .bool) raw mid v out n Φ Γ c τ)
+    (lhs : LiteralTree (fun _ => True) l) (rhs : LiteralTree (fun _ => True) r) :
+    CommittedInterval (wantPolicy k) b out := by
+  obtain ⟨_,_,_,run⟩ := here.continuation
+  refine .checked run ?_
+  intro s x t call
+  obtain ⟨_,_,_,eq,trace⟩ := BodyExpr.traceExpr call
+  cases Nat.succ.inj (Nat.succ.inj eq)
+  exact membershipTables trace (.inl lhs) rhs
+
+open BodyHistory in
 /-- A reached guard supplies its own visit index, caller identity,
 entry, checked prefix and complete action loop. The proof works for
 direct and generated actions and any preceding statement moves. -/
@@ -867,26 +933,11 @@ private theorem pathGuardInputs {τ : Ty} {st mid out : St} {rs : BodyLimits.Req
     (lhs : LiteralTree (fun _ => True) l)
     (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos)) :
     LiteralMemberInputs d j (n-2) Φ Γ c b mid l (.mk (.set xs) setPos) sp := by
-  have state := here.finalState
-  subst st
-  obtain ⟨_,_,checked⟩ := here.path.checkedModel
-  obtain ⟨history⟩ := checkedHistory checked
-  obtain ⟨p⟩ := phases history
-  obtain ⟨depth,i,q,ss,pos,entry,visit,action,body,enter,prev⟩ :=
-    path.actionOccurrence history here.selected rfl
-  have eq : d = checkDepth-6 := by omega
-  subst d
-  obtain ⟨job,atPos,hit⟩ := Option.bind_eq_some_iff.mp visit.position
-  obtain ⟨_,_,block,_⟩ := blockTables (history.completed job (List.mem_of_getElem? atPos)) hit action
-  rw [body,Check.stepBlock,show checkDepth = (checkDepth-1)+1 from rfl,BodyStmt.stepBlockRun] at block
-  obtain ⟨_,_,opened,loop,_⟩ := scopeRun block
-  rw [enter] at opened
-  cases opened
-  obtain ⟨_,_,_,run⟩ := here.continuation
-  obtain ⟨prior,_⟩ := guardResumeAfter p here.selected atPos hit action body enter loop prev run (.here run)
-  have unit := here.unit.symm.trans (prior.cur.trans (Slots.modeUnit _ _))
-  have key := Option.some.inj (here.owner.symm.trans (prior.within.trans (Slots.modeKey _ _)))
-  exact scheduledGuardInputs here p atPos hit unit key action body enter loop prev lhs rhs
+  refine observedMemberInputs here lhs rhs ?_
+  intro e post child
+  apply guardPlainAt here path child
+  intro mode k _ _
+  exact membershipInterval here lhs rhs
 
 /-- Combine the recovered guard obligations with the value scan. -/
 theorem pathGuardReady {st mid out : St} {rs : BodyLimits.RequestRoots st} {raw : V}
@@ -1014,12 +1065,7 @@ theorem predicateMemberPlain {st mid out u : St} {rs : BodyLimits.RequestRoots s
     c.wantAtRec c.unit e.sp = none := by
   apply predicatePlainAt here depth child
   intro mode k _ _
-  obtain ⟨_,_,_,run⟩ := here.continuation
-  refine .checked run ?_
-  intro s x t call
-  obtain ⟨_,_,_,eq,trace⟩ := BodyExpr.traceExpr call
-  cases Nat.succ.inj (Nat.succ.inj eq)
-  exact membershipTables trace (.inl lhs) rhs
+  exact membershipInterval here lhs rhs
 
 /-- At predicate depth the residual scan and the actual probe order
 discharge both the parent lookup and the literal operand obligations.

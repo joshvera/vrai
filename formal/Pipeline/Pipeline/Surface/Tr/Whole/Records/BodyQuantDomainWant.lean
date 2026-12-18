@@ -183,6 +183,40 @@ theorem quantifiedWant (mode : Slots.Mode) (fuel : d+4 ≤ checkDepth)
 
 variable {st : St} {rs : BodyLimits.RequestRoots st} {c : Cx} {n : Nat}
 
+/-- Resolve a destination once the enclosing expression's local
+interval is known. The mode and occurrence allowance are supplied
+by the committed schedule at the selected statement. -/
+def DestinationReads (c : Cx) (b z : St) (root : SExpr) : Prop :=
+  ∀ ⦃y state⦄, InsideValue b z root y state →
+    (∀ mode, let key := Slots.focus mode y.sp
+      Active key b → Slots.Room y.sp (walk (checkDepth-1) (.expr root)) 1 →
+        CommittedInterval (wantPolicy key.key) b z) →
+    c.wantAtRec c.unit y.sp = none
+
+/-- The same child charge works at predicates and guards. The visit
+path bounds checker fuel independently of the source walk depth. -/
+theorem quantifiedDomainPlain {raw result Φ Γ τ}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.quant q bs body) sp)
+      w raw mid result z n Φ Γ c τ)
+    (read : DestinationReads c b z (.mk (.quant q bs body) sp))
+    (path : BinderPath.Path d seq bs b mid (.mk (.quant q bs body) sp) start [.block body])
+    (split : bs = prior ++ .mk pat (.in_ e) loc :: rest)
+    (tree : LiteralTree (fun _ => True) e) :
+    LiteralTree (fun p => c.wantAtRec c.unit p = none) e := by
+  subst bs
+  obtain ⟨_,_,_,_,_,domain,part⟩ := path.atDomain
+  have step := BinderVisit.valueDomain (p := pat) (s := loc) part.window.valid Index.Good.none domain
+  obtain ⟨i,hint,v,run,_,_⟩ := step.extract .domain
+  obtain ⟨_,_,_,full⟩ := here.continuation
+  have slice := (BinderPath.namesAt part).finish ⟨_,.inl full⟩ here.body
+  refine tree.observe (d := i) (w := hint) (v := v) run ?_
+  intro y state child _
+  apply read (slice.inside child)
+  intro mode key active room
+  have walkHere := quantifiedWant (prior := prior) (rest := rest) (pat := pat) (loc := loc)
+    (w := w) mode (Nat.le_of_lt here.path.depth.1) path rfl tree child room
+  exact (walkHere full active).2
+
 /-- At a predicate tail there is no initial-destination premise, even
 for a nested key or value. Take the actual domain visit and charge
 each descendant separately to the enclosing predicate. -/
@@ -193,19 +227,21 @@ theorem predicateDomainPlain {raw result Φ Γ τ}
     (path : BinderPath.Path d seq bs b mid (.mk (.quant q bs body) sp) start [.block body])
     (split : bs = prior ++ .mk pat (.in_ e) loc :: rest)
     (tree : LiteralTree (fun _ => True) e) :
-    LiteralTree (fun p => c.wantAtRec c.unit p = none) e := by
-  subst bs
-  obtain ⟨_,_,_,_,_,domain,part⟩ := path.atDomain
-  have step := BinderVisit.valueDomain (p := pat) (s := loc) part.window.valid Index.Good.none domain
-  obtain ⟨i,w,v,run,_,_⟩ := step.extract .domain
-  obtain ⟨_,_,_,full⟩ := here.continuation
-  have slice := (BinderPath.namesAt part).finish ⟨_,.inl full⟩ here.body
-  refine tree.observe (d := i) (w := w) (v := v) run ?_
-  intro y state child _
-  apply predicatePlainAt here depth (slice.inside child)
-  intro mode key active room
-  have walkHere := quantifiedWant (prior := prior) (rest := rest) (pat := pat) (loc := loc)
-    (w := some .bool) mode (by omega) path rfl tree child room
-  exact (walkHere full active).2
+    LiteralTree (fun p => c.wantAtRec c.unit p = none) e :=
+  quantifiedDomainPlain here (fun ⦃_ _⦄ => predicatePlainAt here depth) path split tree
+
+/-- A guard path identifies the actual statement even when the
+action also returns a Boolean. Earlier bindings may change scope. -/
+theorem guardDomainPlain {raw result Φ Γ τ Δ} {tail : SExpr} {stmt : Span}
+    {later : List SStmt}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.quant q bs body) sp)
+      (some .bool) raw mid result z n Φ Γ c τ)
+    (guard : BodyStmt.StmtPath rs tail true (d+5) b
+      (.require (.mk (.quant q bs body) sp) stmt :: later) (n+1) Δ c)
+    (path : BinderPath.Path d seq bs b mid (.mk (.quant q bs body) sp) start [.block body])
+    (split : bs = prior ++ .mk pat (.in_ e) loc :: rest)
+    (tree : LiteralTree (fun _ => True) e) :
+    LiteralTree (fun p => c.wantAtRec c.unit p = none) e :=
+  quantifiedDomainPlain here (fun ⦃_ _⦄ => guardPlainAt here guard) path split tree
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
