@@ -2991,6 +2991,20 @@ example {Φ : FnTyEnv} {p : _root_.Surface.Path} {s : Span} {a : BodyLimits.Scan
   subst i
   exact (localArmReady frame seen run target later free scan (.marked hit)).1
 
+-- A scrutinee's destination has the child's layout.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e xs s w raw mid result after fuel Γ c τ v u σ dst}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (layout : Front.lay st Front.layDepth v.ty = some σ)
+    (site : BodyLimits.site c e.sp = .ok ()) (hit : c.wantAtRec c.unit e.sp = some dst) :
+    Front.lay c.st Front.layDepth dst = some σ := by
+  obtain ⟨_,_,_,target⟩ := here.slotDestination selected trivial
+    (ValueSlot.here expr).scrutinee expr here.frame.recording layout site hit
+  exact target
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4846,6 +4860,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ConversionPair.source, ``ConversionPair.compatible, ``ConversionPair.narrow,
     ``ConversionSources.pairOrCrossed,
     ``Visit.conversionPair, ``Visit.destination,
+    ``ValuePath.slotAgreement, ``Visit.slotDestination,
     ``Visit.conversionParts,
     ``ValuePath.marker,
     ``ValueScan.unmarkedStatements, ``ValueScan.atStatement,

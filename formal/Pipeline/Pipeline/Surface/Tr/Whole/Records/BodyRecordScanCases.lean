@@ -312,6 +312,24 @@ theorem Visit.directBase {x f v σ k}
     simpa [BodyLimits.Failure.charge,plain] using
       here.localBase (Φ := Φ) (mark := some (c.unit,s.lo,s.hi)) selected (.inl ⟨_,rfl⟩) base seen (.inl plain)
 
+/-- A selected child can use the enclosing visit's recording history
+without treating the enclosing expression as its checker input. -/
+theorem Visit.slotDestination {dst x u i hint m y σ}
+    (here : Visit rs d b e w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
+    (slot : ValueSlot x u (d+2) b e w)
+    (run : (Check.exprAt i x hint).run m = .ok (y,u)) (record : m.record = true)
+    (layout : Front.lay st Front.layDepth y.ty = some σ)
+    (site : BodyLimits.site c x.sp = .ok ()) (hit : c.wantAtRec c.unit x.sp = some dst) :
+    ∃ src, c.tyAtRec c.unit x.sp = some src ∧ ConversionPair src dst ∧
+      Front.lay c.st Front.layDepth dst = some σ := by
+  obtain ⟨src,stored,ok,_⟩ := here.path.slotAgreement selected kind slot run record
+  have read : c.checkTy x.sp = .ok src := by rw [Cx.checkTy,stored]; rfl
+  have pair := here.slotPair selected kind slot site hit read
+  refine ⟨src,stored,pair,?_⟩
+  rw [here.finalState,← BodyExpr.compatibleLayout pair.compatible,
+    BodyExpr.compatibleLayout ok,layout]
+
 /-- Translation needs the destination's layout at this visit. The
 checker permits distinct source and destination types at that layout. -/
 theorem Visit.destination {dst}
@@ -319,14 +337,9 @@ theorem Visit.destination {dst}
     (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
     (hit : c.wantAtRec c.unit e.sp = some dst) :
     ∃ src, c.tyAtRec c.unit e.sp = some src ∧ ConversionPair src dst ∧
-      Front.lay c.st Front.layDepth dst = some τ := by
-  obtain ⟨src,stored,ok,_⟩ := BodyStmt.TypeWrite.agreement here.effective here.frame.recording
-    (here.survives selected kind)
-  have read : c.checkTy e.sp = .ok src := by rw [Cx.checkTy,stored]; rfl
-  have pair := here.conversionPair selected kind hit read
-  refine ⟨src,stored,pair,?_⟩
-  rw [here.finalState,← BodyExpr.compatibleLayout pair.compatible,
-    BodyExpr.compatibleLayout ok,here.layout]
+      Front.lay c.st Front.layDepth dst = some τ :=
+  here.slotDestination selected kind (ValueSlot.here here.effective) here.effective
+    here.frame.recording here.layout here.site hit
 
 /-- The site charges every recursive conversion except the scalar
 Nat case. For Nat the comparison terminates at the first step. -/

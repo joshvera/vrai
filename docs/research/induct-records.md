@@ -3185,6 +3185,14 @@ destination spends one additional step before the inner read. The
 control starts at the expected scan and checks the exact remaining
 budget. Reassembling the conversion still needs destination agreement.
 
+## Checkpoint 317
+
+ValuePath.slotAgreement reads the stored type after a descendant's
+expected check. Visit.slotDestination pairs that read with the recorded
+destination and transports the child layout through compatibility.
+Visit.destination uses the root slot, and the control uses a match
+scrutinee whose layout may differ from the match result.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

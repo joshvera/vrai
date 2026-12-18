@@ -236,6 +236,17 @@ private theorem throughPath (selected : BodyLimits.roots st = .ok rs)
     exact ih trivial (slot.firstField record resolved lookup)
   | element _ _ position earlier ih => exact ih trivial (slot.element position earlier)
 
+/-- Read a descendant's final type at its checked exit, including
+any narrowing performed by its own expected-value check. -/
+theorem ValuePath.slotAgreement {i m hint y}
+    (path : ValuePath rs Γ c d b e w n)
+    (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
+    (slot : ValueSlot x u d b e w)
+    (run : (Check.exprAt i x hint).run m = .ok (y,u)) (record : m.record = true) :
+    ∃ t, c.tyAtRec c.unit x.sp = some t ∧ Check.compatible t y.ty = true ∧
+      (hint = none → t = y.ty) :=
+  BodyStmt.TypeWrite.agreement run record (throughPath selected path kind slot).1
+
 /-- A checked operand with no expected type has its exact type in
 the recorded slot. The enclosing check protects it through its tail. -/
 theorem Visit.operandRead {v raw result : V} {mid after : St} {τ : Ty}
