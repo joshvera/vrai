@@ -36,6 +36,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordOwner
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPatternScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordRowChecks
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordStructScan
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordExplicit
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordInduction
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
@@ -617,6 +618,21 @@ example {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {c : Cx} {e k}
     ∃ term, trDest (k+2) Φ Γ c .nat .int e = .ok term :=
   fieldDestination rfl (.inr rfl) ready
 
+-- A source-ordered list of explicit values can be assembled in
+-- declaration order without a separate hypothesis for any omission.
+example {a m : Check.St} {d depth k id : Nat} {fs gs ts} {c : Cx}
+    {Φ : TypedTLA.FnTyEnv} {Γ : TypedTLA.TyEnv}
+    (decl : fs.mapM (fun f : Check.Field => c.lay f.ty) = .ok ts)
+    (rows : RowChecks d fs a gs m) (finish : RowFinish d id fs gs m none m)
+    (scan : RecordScan depth k c fs gs none) (explicit : AllExplicit gs)
+    (children : ExplicitChildren d depth k c a m fs gs (Destination Φ Γ c k)) :
+    ∃ xs, Families.Records.Row (Φ := Φ) (Δ := Γ) (ts := ts) k c gs none 0 fs ts xs ∧
+      trFields (k+1) Φ Γ c fs ts gs none = .ok xs ∧ xs.map (·.ty) = ts := by
+  have terms := scan.explicitFields rows finish explicit children
+  obtain ⟨xs,row⟩ := BodyExpr.orderedFields (j := 0)
+    (base := (none : Option (Tm Φ Γ (Front.tupTy ts)))) decl rfl terms
+  exact ⟨xs,row,Families.Records.fields row,row.types⟩
+
 -- Every nonfinal element of this tuple must leave a frame for the
 -- next one. The scan supplies the budget after each earlier element.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -1174,6 +1190,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``RecordScan.written, ``RecordScan.inherited,
     ``scannedUnwritten,
     ``destinationValue, ``RecordScan.explicit, ``fieldDestination,
+    ``ExplicitSite.value, ``RecordScan.explicitFields,
     ``instGenericScope, ``RowStart.scope, ``Construction.scope,
     ``suffixInterval, ``Visit.during, ``Visit.survives,
     ``DerivedRun.committed, ``DerivedRun.read, ``DerivedRead.present,

@@ -1010,6 +1010,19 @@ check and the destination. The second control covers a Nat with
 an arbitrary child term. This leaves immediate expressions and
 unrecorded nested Nat conversions open. The audit covers 257 results.
 
+## Checkpoint 41
+
+`RecordScan.explicitFields` feeds the declaration-order row builder
+with checked explicit occurrences. `ExplicitSite` contains the actual
+source prefix, expression check, suffix, and destination scan. It keeps
+the declaration requested by the translator and the one found by the
+checker separate. Only a written entry needs a destination term.
+A missing entry forces an actual spread.
+
+The control uses the shared builder to derive both the `trFields`
+result and exact component layout for arbitrary complete explicit
+rows. The audit covers 259 results in 43 modules.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
