@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 86
+# F0019 expression induction, #440 checkpoint 87
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,20 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 87, separating every direct header
+
+`Registry.FormulaOverlap.headers` proves that each body listed by the
+direct header pass is disjoint from the skipped span. This includes
+formula headers that have no ordinary block visit. If a second body
+consumed the span, file injectivity would put its header in the very
+impl that the checker classified for stamping. The header loop would
+then have to return both Boolean results for the same `monoImpl` call.
+
+The remaining step is to relate formula evaluation to these headers
+while preserving the plain table. The shared file support predicate
+also checks the omitted source body. Header disjointness alone does
+not establish that stronger predicate. There are 21 named obligations.
 
 ### Checkpoint 86, eliminating regular queued overlaps
 

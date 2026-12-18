@@ -306,6 +306,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Registry.Safe.lowerModel, ``Registry.schedule,
     ``Registry.Install.callables,
     ``Registry.registered,
+    ``headerApart, ``Registry.FormulaOverlap.headers,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

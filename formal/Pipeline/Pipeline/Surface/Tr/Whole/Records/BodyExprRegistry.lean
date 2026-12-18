@@ -751,4 +751,12 @@ theorem formulaOnly {rs sp key} (selected : BodyLimits.roots st = .ok rs)
     exact fun listed => src.notDirect (directSource inj row.unit cost listed)
   · exact False.elim (src.notDirect direct)
 
+/-- The skipped span is disjoint from every body in the direct header
+table even when a formula never appears in the ordinary visit list. -/
+theorem FormulaOverlap.headers {key sp f} (h : FormulaOverlap st key u sp)
+    (inj : BodyLimits.SpanInjective st) (listed : f ∈ (Pass.items st u).map (·.2.2)) :
+    Slots.Apart sp (bodySites f) := by
+  obtain ⟨_,_,_,_,q,_,_,_,_,_,cost,⟨imp,⟨⟨lt,src⟩,yes⟩,method⟩,_⟩ := h.source
+  exact headerApart inj lt src method cost yes listed
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.Registry

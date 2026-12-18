@@ -295,6 +295,28 @@ theorem directImpl {unit : Nat} {sp : Span} {f : FnItem} {imp : ImplItem}
   subst x
   exact allowed
 
+/-- Every direct header, including a formula with no ordinary block
+visit, comes from a different item than a stamped impl. -/
+theorem headerApart {unit : Nat} {sp : Span} {f g : FnItem} {imp : ImplItem}
+    (inj : BodyLimits.SpanInjective st) (lt : unit < st.units.size)
+    (source : Item.impl imp ∈ st.units[unit]!.file.items) (method : f ∈ imp.items)
+    (cost : Cost sp (bodySites f) 1)
+    (stamped : (Check.monoImpl imp).run {st with cur := unit} = .ok (true,{st with cur := unit}))
+    (direct : g ∈ (Pass.items st unit).map (·.2.2)) : Slots.Apart sp (bodySites g) := by
+  apply Classical.byContradiction
+  intro overlap
+  have other : Cost sp (bodySites g) 1 := by
+    intro x y run
+    have grows := (costBody (f := g) (sp := sp)) x y run
+    have diff : y.count (pin sp) ≠ x.count (pin sp) := fun eq => overlap ⟨x,y,run,eq⟩
+    omega
+  obtain ⟨x,mem,fn,allowed⟩ := headerSource direct
+  have eq := sameItem (fileRoom inj lt sp) source mem (consumesItem method cost) (consumesItem fn other)
+  subst x
+  change (Check.monoImpl imp).run {st with cur := unit} = .ok (false,{st with cur := unit}) at allowed
+  rw [stamped] at allowed
+  cases allowed
+
 theorem generatedMember {v : Visit} (p : Phases w) (mem : v ∈ w.visits)
     (gen : Slots.generated v.job = true) : v ∈ p.early ++ p.late := by
   rw [p.visits,List.append_assoc] at mem
