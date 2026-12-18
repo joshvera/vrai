@@ -136,6 +136,32 @@ structure GetterSite (c : Cx) (d : Nat) (b : St) (x : SExpr) (f : Ident) (v : V)
     BodyLimits.Failure.inlineCall j q k f.span key (some x) [] = .ok () ∧
     (BodyLimits.Failure.visit j q (k-1) (.value x) = .ok () → BodyLimits.Scanned j c (k-1) (.value x))
 
+/-- The translator reconstructs a key from the nominal row. Identify
+it with the selected source header before reading parameter types. -/
+theorem GetterSite.owner {ρ}
+    (site : GetterSite c d b x f v z n id key ρ)
+    (checked : ∃ g m, Check.checkModel g m true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (finalState : c.st = st) :
+    GetterOwner.Owns c.st id f.text key := by
+  subst st
+  obtain ⟨_,_,ok⟩ := checked
+  obtain ⟨history⟩ := checkedHistory ok
+  have method := site.method
+  simp only [Cx.derivedKey] at method
+  split at method
+  · rename_i any
+    obtain ⟨⟨i,name,k,ty⟩,mem,hit⟩ := List.any_eq_true.mp any
+    simp only [Bool.and_eq_true,beq_iff_eq] at hit
+    obtain ⟨rfl,eq⟩ := hit
+    subst name
+    obtain ⟨owner,slot,keyEq⟩ := BodyStmt.methodKeys history selected _ _ _ _ mem
+    obtain ⟨row,decl,rfl⟩ := Option.map_eq_some_iff.mp slot
+    rw [decl,Option.map_some] at method
+    have same : k = key := keyEq.trans (Option.some.inj method)
+    rw [← same]
+    exact GetterOwner.registered history selected mem
+  · contradiction
+
 /-- A field call supplies only its receiver. Use the actual scan for
 the number of arguments and the completed visit for the number of
 source binders. This also covers a getter reached after conversion. -/
