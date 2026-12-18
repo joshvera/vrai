@@ -1252,6 +1252,22 @@ private theorem nestedVariantProjection {c : Cx} {tag name : String}
   simp only [List.mem_singleton,List.map_cons,List.map_nil,forall_eq]
   exact .quotable (.map (.atoms atoms) (.atoms atoms))
 
+/-- An optional field in the element position contributes an extra
+choice before taking subsets, even with no inhabited payloads. -/
+private theorem optionalSubsets {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
+    {xs : List Val} {dom : Tm Φ Γ (.set τ)} (h : Listed.Enumerates dom xs) :
+    ∃ terms : List (Tm Φ Γ τ), ∃ results : List (Tm Φ Γ (.set (.sum .bool τ))),
+      closedElems "a binder over a type" τ dom.e = .ok terms ∧
+      closedElems "a binder over sets" (.set (.sum .bool τ))
+        (Tm.powerset (setLit (.sum .bool τ)
+          (Tm.inl τ (Tm.boolLit false) :: terms.map (Tm.inr .bool)))).e = .ok results ∧
+      results.length = 2 ^ (xs.length + 1) := by
+  obtain ⟨ts,read,col⟩ := h.column "a binder over a type"
+  obtain ⟨values,len⟩ := col.option.domain
+  obtain ⟨ys,hit,size,_⟩ := values.symbolicPower.closed "a binder over sets"
+  exact ⟨ts,ys,read,hit,by rw [size,Listed.powerCount values.ordered,len,
+    List.length_cons,List.length_map]⟩
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -1319,6 +1335,7 @@ private theorem nestedVariantProjection {c : Cx} {tag name : String}
     ``Listed.Quotable.domain, ``Listed.Quotable.values, ``Listed.Quotable.inputs, ``rangeMapInputs,
     ``scannedCollectionProduct, ``nestedVariantProjection,
     ``typedShadowChildren, ``rangeMapUnionChildren,
+    ``Listed.Column.domain, ``Listed.Enumerates.column, ``Listed.Column.option, ``optionalSubsets,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

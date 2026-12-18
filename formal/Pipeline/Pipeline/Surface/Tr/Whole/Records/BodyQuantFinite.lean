@@ -76,6 +76,54 @@ theorem Enumerates.closed {dom : Tm Φ Γ (.set τ)} (h : Enumerates dom xs) (wh
   obtain ⟨ts,quoted,len,run⟩ := quoteList (Φ := Φ) (Γ := Γ) h.each
   exact ⟨ts,by simp only [closedElems,h.run,quoted]; rfl,len,run⟩
 
+/-- A listed column before set canonicalization. Constructor order
+need not be value order. Distinct outputs ensure that turning the
+column into a domain preserves its size. -/
+structure Column (ts : List (Tm Φ Γ τ)) (xs : List Val) : Prop where
+  run : ∀ ρ, ts.map (evalTerm ρ) = xs.map EvalRes.ok
+  unique : xs.Nodup
+  each : ∀ x ∈ xs, Literal τ x
+
+variable {ts : List (Tm Φ Γ τ)}
+
+theorem Column.domain (h : Column ts xs) :
+    Enumerates (setLit τ ts) (canonSet xs) ∧ (canonSet xs).length = xs.length := by
+  refine ⟨⟨fun ρ => evalSet (h.run ρ),IR.inc_canonSet _,fun v mem =>
+    h.each v (mem_canonSet.mp mem)⟩,?_⟩
+  exact ((List.perm_ext_iff_of_nodup (IR.inc_canonSet _).ne h.unique).mpr
+    (fun _ => mem_canonSet)).length_eq
+
+theorem Enumerates.column {dom : Tm Φ Γ (.set τ)} (h : Enumerates dom xs) (what : String) :
+    ∃ ts : List (Tm Φ Γ τ), closedElems what τ dom.e = .ok ts ∧ Column ts xs := by
+  obtain ⟨ts,hit,_,run⟩ := h.closed what
+  exact ⟨ts,hit,run,h.ordered.ne,h.each⟩
+
+theorem Column.option (h : Column ts xs) :
+    Column (Tm.inl τ (Tm.boolLit false) :: ts.map (Tm.inr .bool))
+      (.inl (.bool false) :: xs.map Val.inr) := by
+  refine ⟨?_,?_,?_⟩
+  · intro ρ
+    let wrap : EvalRes → EvalRes
+      | .ok v => .ok (.inr v)
+      | .err => .err
+    have evalRight : (ts.map (Tm.inr .bool)).map (evalTerm ρ) = (ts.map (evalTerm ρ)).map wrap := by
+      rw [List.map_map,List.map_map]
+      apply List.map_congr_left
+      intro term _
+      simp only [Function.comp_apply,evalTerm,Tm.inr,evalM]
+      cases evalM elabCfg .empty ρ term.e <;> rfl
+    rw [List.map_cons,evalRight,h.run,List.map_cons,List.map_map,List.map_map]
+    rfl
+  · rw [List.nodup_cons,List.nodup_iff_pairwise_ne,List.pairwise_map]
+    exact ⟨by simp,h.unique.imp fun ne eq => ne (Val.inr.inj eq)⟩
+  · intro value mem Φ Γ
+    rcases List.mem_cons.mp mem with rfl | hit
+    · exact ⟨Tm.inl τ (Tm.boolLit false),by rw [quoteAt,quoteAt]; rfl,fun _ => rfl⟩
+    obtain ⟨v,hv,rfl⟩ := List.mem_map.mp hit
+    have lit : Literal τ v := h.each _ hv
+    obtain ⟨term,read,run⟩ := lit (Φ := Φ) (Γ := Γ)
+    exact ⟨Tm.inr .bool term,by rw [quoteAt,read]; rfl,fun ρ => by rw [Tm.inr,evalM,run]⟩
+
 /-- These three types have matching domain and value dispatch costs.
 In the value branch the result of tyDom passes through closedElems. -/
 inductive Direct : Check.Ty → Prop where

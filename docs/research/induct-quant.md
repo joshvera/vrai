@@ -1,5 +1,15 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 236, preserve optional values when taking subsets
+
+`Listed.Column` tracks evaluation, distinct results and quotation
+before set canonicalization. Adding the absent constructor and
+tagging the payloads preserves these properties. `optionalSubsets`
+counts the resulting powerset for any closed element domain,
+including the empty one. Connecting these columns to the option
+branches emitted by `tyVals` remains open. The integration audit
+verified 193 reports.
+
 ## Checkpoint 235, check nested projections through a shadowing binder
 
 The predicate's first unannotated let now exercises an optional
