@@ -565,7 +565,7 @@ theorem BodyUse.checkedBranches {Φ : FnTyEnv} {Γ : TyEnv} {sp result out} {τ 
   refine scan.checkedPlan schedule first.1 ty first.2 later here.path.matchScope
     (here.toFrame.transport (exprPreserves child)) registry (here.path.unitBound here.selected)
     clear names origin layout room ?_ s
-  intro p e u m hint fuel j Δ cx row scope scanned frame _
+  intro p e u m hint fuel j Δ cx row scope _ scanned frame _
   obtain ⟨r,last,run,lay⟩ := row.body
   have target := (lay st Front.layDepth).trans
     ((here.finish.layout st Front.layDepth).symm.trans here.layout)

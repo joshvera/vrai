@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 325
+# F0019 expression induction, #440 checkpoint 326
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,17 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 326, match arm budgets from the queue
+
+`QueueScan.orderedWithin` follows a row through every skipped head and
+alternative expansion. `QueueScan.checkedOrdered` gets the same strict
+bound from the selected sibling route. Both dispatches in
+`ArmScan.checkedPlan` therefore supply the upper bound on the child's
+expected-type fuel. A flat selection uses the entire remaining budget.
+This keeps the original checker run, including any failed constructor
+lookup caught by a bare pattern. The 1098 expression reports pass.
+There are 14 obligations left.
 
 ### Checkpoint 325, getter precision through tuple components
 

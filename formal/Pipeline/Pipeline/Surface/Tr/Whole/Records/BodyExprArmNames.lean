@@ -350,7 +350,7 @@ theorem QueueScan.checkedOrdered {st : St} {Γ : TyEnv} {sp result t} {τ : Ty}
     (layout : Front.lay c.st Front.layDepth input = some σ) (room : n ≤ d)
     (child : ∀ {p e a u hint k j Δ cx},
       RowAt d arms input result.ty b w p e a u hint →
-      ArmContext c t σ arms p e k cx → BodyLimits.AtTypeScan j c k e →
+      ArmContext c t σ arms p e k cx → k < n → BodyLimits.AtTypeScan j c k e →
       Frame st u Δ cx → (ReflectsLocals b c → ReflectsLocals u cx) →
       ∃ term, trAt k Φ Δ cx τ e = .ok term) :
     OrderedArms Φ Γ c t σ τ n arms := by
@@ -360,7 +360,7 @@ theorem QueueScan.checkedOrdered {st : St} {Γ : TyEnv} {sp result t} {τ : Ty}
   obtain ⟨a,u,hint,row,r,matched,test,ready,here,back⟩ := schedule.selectedOrdered
     (Φ := Φ) state typed dest later fresh frame registry unit clear origin layout mem route room seen
   exact ⟨r,matched,test,boundLets ready
-    (child row (.ordered (routeAlternative route) matched) scanned here back)⟩
+    (child row (.ordered (routeAlternative route) matched) route.source.1 scanned here back)⟩
 
 /-- Both dispatches now pass the child translation the selected
 row and a proof that it preserves local absence. This also covers ordered retry
@@ -376,7 +376,7 @@ theorem ArmScan.checkedPlan {st : St} {Γ : TyEnv} {sp result t} {τ : Ty}
     (layout : Front.lay c.st Front.layDepth t = some σ) (room : k+2 ≤ d)
     (child : ∀ {p e a u hint n j Δ cx},
       RowAt d arms input result.ty b w p e a u hint →
-      ArmContext c t σ arms p e n cx → BodyLimits.AtTypeScan j c n e →
+      ArmContext c t σ arms p e n cx → n ≤ k → BodyLimits.AtTypeScan j c n e →
       Frame st u Δ cx → (ReflectsLocals b c → ReflectsLocals u cx) →
       ∃ term, trAt n Φ Δ cx τ e = .ok term)
     (term : Tm Φ Γ σ) : ArmPlan Φ Γ c t τ k arms term := by
@@ -386,7 +386,7 @@ theorem ArmScan.checkedPlan {st : St} {Γ : TyEnv} {sp result t} {τ : Ty}
     cases eq : input <;> rw [eq] at narrow <;> first | contradiction | exact layout
   refine scan.plan (by intro i _; rw [clear]; rfl) layout ?_ ?_ term
   · exact fun queue => queue.checkedOrdered schedule state typed dest later fresh frame
-      registry unit clear origin original (by omega) child
+      registry unit clear origin original (by omega) (fun row cx lt => child row cx (Nat.le_of_lt_succ lt))
   intro cs table flat Δ ctor ts binds e j env member fields pick scanned
   rcases origin with rfl | ⟨_,rfl⟩
   case inr => contradiction
@@ -401,7 +401,7 @@ theorem ArmScan.checkedPlan {st : St} {Γ : TyEnv} {sp result t} {τ : Ty}
       some (Front.tupTy ts) := by simp [TyEnv.extend]
   obtain ⟨ready,installed,same⟩ := writes.install (Φ := Φ) fields held fresh.separate read
   have post := out.frame installed
-  have body := child row (.flat table member pick) scanned
+  have body := child row (.flat table member pick) (Nat.le_refl _) scanned
     ⟨post.scope,same.trans frame.finalState,post.unit,post.owner,post.recording,
       row.mode.trans opened.ordinary⟩ back
   refine ⟨binds,e,ts,pick,fields,?_⟩

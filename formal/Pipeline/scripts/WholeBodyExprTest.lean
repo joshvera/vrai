@@ -628,6 +628,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``siblingAbsent, ``laterSibling,
     ``orderedLookup, ``RowAt.orderedLocals,
     ``ArmSchedule.selectedOrdered,
+    ``QueueScan.orderedWithin,
     ``QueueScan.orderedFrom, ``QueueScan.routed, ``routeAlternative,
     ``QueueScan.checkedOrdered,
     ``ArmScan.checkedPlan,

@@ -500,12 +500,20 @@ theorem QueueScan.orderedFrom (scan : QueueScan c t k arms)
       obtain ⟨_,tail⟩ := ih more (fun p e s mem => skip (fromQueue p e s (.tail _ mem)))
       exact ⟨_,.test single test ready cond read tail⟩
 
+/-- The queue starts at k. Both skipping a head and expanding an
+alternative spend a step before exposing the next source pattern. -/
+theorem QueueScan.orderedWithin (scan : QueueScan c t k arms)
+    (heads : HeadReadyAt Φ Γ c t σ τ (fun n p e => n ≤ k ∧ FromArms arms p e)) :
+    OrderedArms Φ Γ c t σ τ k arms := by
+  refine scan.orderedFrom (fun n p e => n ≤ k ∧ FromArms arms p e)
+    (fun p e asp mem => ⟨Nat.le_refl _,p,asp,mem,.same⟩)
+    (fun h => ⟨Nat.le_of_succ_le h.1,h.2⟩) ?_ heads
+  rintro _ _ _ _ _ ⟨le,q,t,old,trail⟩ hit
+  exact ⟨Nat.le_of_succ_le le,q,t,old,.pick trail hit⟩
+
 theorem QueueScan.ordered (scan : QueueScan c t k arms)
     (heads : HeadReady Φ Γ c t σ τ arms) : OrderedArms Φ Γ c t σ τ k arms := by
-  refine scan.orderedFrom (fun _ => FromArms arms) (fun p e asp mem => ⟨p,asp,mem,.same⟩)
-    (fun h => h) ?_ heads
-  rintro _ _ _ _ _ ⟨q,t,old,trail⟩ hit
-  exact ⟨q,t,old,.pick trail hit⟩
+  exact scan.orderedWithin fun h => heads h.2
 
 /-- The recorded narrowing does not introduce a constructor table or
 a tuple layout. Pattern dispatch is otherwise independent of this type. -/
