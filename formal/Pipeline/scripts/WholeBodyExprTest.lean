@@ -1122,6 +1122,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ComponentReplay.invert,
     ``ComponentReplay.minus,
     ``ComponentReplay.number,
+    ``ConstantRegion.window,
+    ``ConstantRegion.emptyBlock,
     ``ComponentReplay.tuple,
     ``componentDigits,
     ``constantRangeList,

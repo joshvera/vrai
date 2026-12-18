@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 420
+# F0019 expression induction, #440 checkpoint 421
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 421, constant slots across empty block scopes
+
+`ConstantRegion.window` transports saved and vacant slots together
+with conversion compatibility through a checker interval.
+`ConstantRegion.emptyBlock` applies it to the actual tail check
+between scope entry and exit using `orderedInputs`.
+The gate checks 1,294 expression axiom reports. 13 obligations remain.
 
 ### Checkpoint 420, computed unary minus
 

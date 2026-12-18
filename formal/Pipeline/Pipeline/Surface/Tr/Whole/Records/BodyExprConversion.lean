@@ -1704,6 +1704,42 @@ theorem ComponentReplay.minus {q : BodyLimits.ScanCx}
         | exact (unsuffixed _ rfl).elim
         | exact ⟨_,rfl⟩
 
+open BodyLayout.Conditions (Window blockWindow pastScope orderedInputs)
+
+/-- The same committed interval that isolates a recorded type also
+isolates an unwritten prefix and its conversion slot. -/
+theorem ConstantRegion.window {q : BodyLimits.ScanCx} {root u full}
+    (reg : ConstantRegion q b z root full) (pairs : ConstantPairs q root)
+    (part : Window b z (.expr root) a u (.expr x)) :
+    ConstantRegion q a u x true ∧ ConstantPairs q x := by
+  refine ⟨⟨part.operand reg.slots,?_⟩,?_⟩
+  · intro y cost _ keep
+    obtain ⟨whole,proper,cut⟩ := part.lift (y := y) cost
+    apply reg.vacant (y := y) whole (fun _ => proper _ rfl)
+    intro mode n start room
+    obtain ⟨⟨_,here⟩,frame⟩ := cut n room
+    obtain ⟨pre,post⟩ := frame (k := focus mode y.sp) rfl
+    exact post (keep (pre start) here)
+  · intro y src dst cost
+    exact pairs (y := y) (part.lift (y := y) cost).1
+
+/-- Follow the actual tail run across scope entry and exit. In
+particular, a block with no statements still changes checker state. -/
+theorem ConstantRegion.emptyBlock {q : BodyLimits.ScanCx} {p u}
+    (reg : ConstantRegion q b z (.mk (.block (.mk [] x p)) s) false)
+    (pairs : ConstantPairs q (.mk (.block (.mk [] x p)) s))
+    (good : Index.Good (Index.extent b) w)
+    (enter : Check.enter.run b = .ok ((),a))
+    (child : (Check.exprAt d x w).run a = .ok (v,u))
+    (leave : Check.leave.run u = .ok ((),z)) :
+    Index.Good (Index.extent a) w ∧ ConstantRegion q a u x true ∧ ConstantPairs q x := by
+  obtain ⟨scope,dest⟩ := pastScope reg.slots.valid enter leave good (.mk [] x p)
+  have seq : (BodyStmt.values d w [] x).run a = .ok (v,u) := by
+    simpa only [BodyStmt.values,List.forIn_nil,pure_bind] using child
+  obtain ⟨_,_,_,_,_,tail,_,_,pos⟩ := (orderedInputs (s := p) scope.valid seq dest).1
+  cases pos
+  exact ⟨dest,reg.window pairs ((blockWindow reg.slots.valid).trans (scope.trans tail))⟩
+
 /-- A conversion on the product changes the marker inherited by
 every component. Even a singleton product must use its own recorded
 source to reconstruct that conversion. -/
