@@ -2753,6 +2753,17 @@ its item, so both would fail at every depth. This covers singleton
 tuples whose translated type is identical to the component's. The
 nested conversion control no longer assumes address separation.
 
+## Checkpoint 253
+
+The ordinary frame obligation from checkpoints 226–252 is closed.
+`Visit.slotPair` uses `BodyExpr.Ordinary.intrinsic` with the pair
+observer to obtain `ordinaryFrames`. At the address of the recorded
+visit, `FormulaOverlap.absent` excludes the conflicting ordinary type.
+The argument also covers a receiver or tuple operand through its
+`ValueSlot` edge. The induction, its supporting theorems and their
+controls no longer take a frame premise. Translation of general
+marked operands is still open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

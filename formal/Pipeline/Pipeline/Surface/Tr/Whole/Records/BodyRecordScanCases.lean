@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordShortSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun
 
@@ -119,54 +120,38 @@ theorem Visit.structInterval {p args gs base g model}
   rw [here.finalState] at overlap want typed
   exact changedSlots selected overlap want typed ph
 
-/-- The expression lane's ordinary frame, specialized to either of
-the two observations. The caller need only preserve one table on
-the recorded interval, never an entire state. -/
-def OrdinarySlotFrame (st : St) (read : St → Nat → Span → Option Check.Ty) : Prop :=
-  ∀ {g model} {h : BodyHistory.History g model st} (ph : BodyHistory.Phases h)
-    (unit : Nat) (sp : Span),
-    let k := quiet ⟨unit,none,sp,none,none⟩
-    SignatureSupport k st → RegisteredBodySupport k st → DirectWritesApart k h →
-      read ph.drained unit sp = read h.source unit sp
-
-def StructFrames (st : St) : Prop :=
-  OrdinarySlotFrame st (fun z u sp => z.tyAt.get? (u,sp.lo,sp.hi)) ∨
-  OrdinarySlotFrame st (fun z u sp => z.wantAt.get? (u,sp.lo,sp.hi))
-
+open BodyExpr.Ordinary BodyHistory BodyHistory.RecordingFrame in
 /-- A child recording remains tied to the same checked path even
 when the translation context is about to change its marker. -/
 theorem Visit.slotPair {t dst u} {x : SExpr}
     (here : Visit rs d b e w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
-    (frames : StructFrames st) (slot : ValueSlot x u (d+2) b e w)
+    (slot : ValueSlot x u (d+2) b e w)
     (site : BodyLimits.site c x.sp = .ok ()) (hit : c.wantAtRec c.unit x.sp = some dst)
     (read : c.checkTy x.sp = .ok t) : ConversionPair t dst := by
   apply (here.conversionSources.pairOrCrossed site read hit).resolve_right
-  rintro ⟨specific,_,ordinary,want⟩
+  rintro ⟨specific,_,ordinary,_⟩
   have overlap := here.path.slotOverlap selected kind slot specific ordinary
-  rw [here.finalState] at overlap want ordinary
-  obtain ⟨_,_,hc⟩ := here.checked
-  obtain ⟨h⟩ := BodyHistory.checkedHistory hc
-  obtain ⟨ph⟩ := BodyHistory.phases h
-  obtain ⟨src,calls,direct,typed,wanted⟩ := changedSlots selected overlap want ordinary ph
-  rcases frames with types | destinations
-  · exact typed (types ph _ _ src calls direct)
-  · exact wanted (destinations ph _ _ src calls direct)
+  rw [here.finalState] at overlap ordinary
+  have keep := ordinaryFrames st fun j pos =>
+    let values := pairValues (a := ⟨j,none,pos,none,none⟩) rfl
+    RecordingFrame.Rules.ofIntrinsic passive values (intrinsic passive values)
+  exact ordinary (overlap.absent selected (.inl rfl) keep.1)
 
 /-- The effective type and destination form a checked conversion
 pair. The only possible mismatch would change both ordinary slots. -/
 theorem Visit.conversionPair {t dst}
     (here : Visit rs d b e w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
-    (frames : StructFrames st) (hit : c.wantAtRec c.unit e.sp = some dst)
+    (hit : c.wantAtRec c.unit e.sp = some dst)
     (read : c.checkTy e.sp = .ok t) : ConversionPair t dst := by
-  exact here.slotPair selected kind frames (ValueSlot.here here.effective) here.site hit read
+  exact here.slotPair selected kind (ValueSlot.here here.effective) here.site hit read
 
 /-- Nominal receivers cannot carry a second conversion under the
 parent's marker. The field edge supplies the recorded slot. -/
 theorem Visit.receiverPlain {x : SExpr} {f v id σ k}
     (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
-    (selected : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (selected : BodyLimits.roots st = .ok rs)
     (base : ProjectionBase c d b x v mid depth k σ) (ty : v.ty = .def_ id) :
     c.wantAtRec c.unit x.sp = none := by
   cases hit : c.wantAtRec c.unit x.sp with
@@ -175,7 +160,7 @@ theorem Visit.receiverPlain {x : SExpr} {f v id σ k}
     obtain ⟨a,same,job,_⟩ := contextOf (scanCx c)
     have site := scannedValueSite same ((job _ _ _).mpr base.scan)
     have read : c.checkTy x.sp = .ok (.def_ id) := by rw [Cx.checkTy,base.read,ty]; rfl
-    have pair := here.slotPair selected trivial frames (ValueSlot.here base.run).field site hit read
+    have pair := here.slotPair selected trivial (ValueSlot.here base.run).field site hit read
     exact (nominalSource pair.source).elim
 
 /-- The checker obtains self from the receiver slot, independent
@@ -226,13 +211,13 @@ checker permits distinct source and destination types at that layout. -/
 theorem Visit.destination {dst}
     (here : Visit rs d b e w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
-    (frames : StructFrames st) (hit : c.wantAtRec c.unit e.sp = some dst) :
+    (hit : c.wantAtRec c.unit e.sp = some dst) :
     ∃ src, c.tyAtRec c.unit e.sp = some src ∧ ConversionPair src dst ∧
       Front.lay c.st Front.layDepth dst = some τ := by
   obtain ⟨src,stored,ok,_⟩ := BodyStmt.TypeWrite.agreement here.effective here.frame.recording
     (here.survives selected kind)
   have read : c.checkTy e.sp = .ok src := by rw [Cx.checkTy,stored]; rfl
-  have pair := here.conversionPair selected kind frames hit read
+  have pair := here.conversionPair selected kind hit read
   refine ⟨src,stored,pair,?_⟩
   rw [here.finalState,← BodyExpr.compatibleLayout pair.compatible,
     BodyExpr.compatibleLayout ok,here.layout]
@@ -259,10 +244,10 @@ theorem PartsAt.ofSite {sc : Cx} {src dst}
 theorem Visit.conversionParts {dst}
     (here : Visit rs d b e w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
-    (frames : StructFrames st) (hit : c.wantAtRec c.unit e.sp = some dst) :
+    (hit : c.wantAtRec c.unit e.sp = some dst) :
     ∃ src, c.tyAtRec c.unit e.sp = some src ∧ ConversionPair src dst ∧
       Front.lay c.st Front.layDepth dst = some τ ∧ PartsAt c 64 src dst τ := by
-  obtain ⟨src,stored,pair,layout⟩ := here.destination selected kind frames hit
+  obtain ⟨src,stored,pair,layout⟩ := here.destination selected kind hit
   exact ⟨src,stored,pair,layout,PartsAt.ofSite here.site stored hit layout⟩
 
 private theorem missingItem {cs : List Check.Ty} {t : Check.Ty}
@@ -331,7 +316,7 @@ theorem Visit.tupleFresh {x j pos v σ k cs}
 a marked projection, its actual pair must have the operand layout. -/
 theorem Visit.tupleDestination {x j pos v σ k dst}
     (here : Visit rs (d+1) b (.mk (.component x j pos) s) w raw mid result after fuel Γ c τ)
-    (selected : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (selected : BodyLimits.roots st = .ok rs)
     (base : ProjectionBase c d b x v mid depth k σ)
     (hit : c.wantAtRec c.unit x.sp = some dst) :
     ConversionPair v.ty dst ∧ Front.lay c.st Front.layDepth dst = some σ ∧
@@ -339,7 +324,7 @@ theorem Visit.tupleDestination {x j pos v σ k dst}
   obtain ⟨a,same,job,_⟩ := contextOf (scanCx c)
   have site := scannedValueSite same ((job _ _ _).mpr base.scan)
   have read : c.checkTy x.sp = .ok v.ty := by rw [Cx.checkTy,base.read]; rfl
-  have pair := here.slotPair selected trivial frames (ValueSlot.here base.run).component site hit read
+  have pair := here.slotPair selected trivial (ValueSlot.here base.run).component site hit read
   have layout := (BodyExpr.compatibleLayout pair.compatible).symm.trans base.layout
   exact ⟨pair,layout,PartsAt.ofSite site base.read hit layout⟩
 
@@ -371,7 +356,7 @@ destination proof and consume a single translation step. -/
 theorem Visit.converted {k dst}
     (here : Visit rs d b (.mk k s) w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing k)
-    (frames : StructFrames st) (hit : c.wantAtRec c.unit s = some dst)
+    (hit : c.wantAtRec c.unit s = some dst)
     (inner : ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk k s) = .ok ⟨τ,a⟩) :
     BodyExpr.Ready (n+1) Φ Γ c (.mk k s) τ := by
   apply BodyExpr.readyOfValue
@@ -379,7 +364,7 @@ theorem Visit.converted {k dst}
     change k = .set es at eq
     subst k
     contradiction
-  obtain ⟨src,stored,_,layout,parts⟩ := here.conversionParts selected kind frames hit
+  obtain ⟨src,stored,_,layout,parts⟩ := here.conversionParts selected kind hit
   exact parts.convert stored hit layout (by rw [here.path.unmarked]; rfl) inner
 
 /-- A stored self projection needs no recursive translation
@@ -387,54 +372,52 @@ hypothesis, even if the projected field has a destination. -/
 theorem Visit.convertedSelfField {x f dst}
     (here : Visit rs (d+1) b (.mk (.field (.mk .selfValue x) f) s)
       w raw mid result after fuel Γ c τ)
-    (selected : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (selected : BodyLimits.roots st = .ok rs)
     (scan : Scanned depth (scanCx c) n (.value (.mk (.field (.mk .selfValue x) f) s)))
     (hit : c.wantAtRec c.unit s = some dst) :
     DerivedRun d b (.mk .selfValue x) f raw mid ∨
       BodyExpr.Ready n Φ Γ c (.mk (.field (.mk .selfValue x) f) s) τ := by
   obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom scan).2)
   refine (here.markedField (Φ := Φ) selected scan hit ?_).imp_right
-    (here.converted selected trivial frames hit)
+    (here.converted selected trivial hit)
   intro v σ id base ty
   exact (base.selfValue (Φ := Φ) (mark := some (c.unit,s.lo,s.hi)) here.frame.scope
-    (here.receiverPlain selected frames base ty)).2
+    (here.receiverPlain selected base ty)).2
 
 /-- At an enclosing visit the effective source of a recorded
 conversion is eligible, even when the lookups use different tables. -/
 theorem Visit.convertible {t}
     (here : Visit rs d b e w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
-    (frames : StructFrames st) (hit : c.wantAtRec c.unit e.sp ≠ none)
+    (hit : c.wantAtRec c.unit e.sp ≠ none)
     (read : c.checkTy e.sp = .ok t) : ConversionSource t := by
   obtain ⟨_,eq⟩ := Option.ne_none_iff_exists'.mp hit
-  exact (here.conversionPair selected kind frames eq read).source
+  exact (here.conversionPair selected kind eq read).source
 
 theorem Visit.conversionRead
     (here : Visit rs d b e w raw mid result after fuel Γ c τ)
-    (selected : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (selected : BodyLimits.roots st = .ok rs)
     (hit : c.wantAtRec c.unit e.sp ≠ none) (kind : Enclosing e.k) :
     ∃ t, c.checkTy e.sp = .ok t ∧ ConversionSource t := by
   obtain ⟨_,eq⟩ := Option.ne_none_iff_exists'.mp hit
-  obtain ⟨_,stored,pair,_⟩ := here.destination selected kind frames eq
+  obtain ⟨_,stored,pair,_⟩ := here.destination selected kind eq
   exact ⟨_,by rw [Cx.checkTy,stored]; rfl,pair.source⟩
 
 theorem Visit.structPlain {p args gs base}
     (here : Visit rs (d+1) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs)
-    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s)))
-    (frames : StructFrames st) : c.wantAtRec c.unit s = none := by
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s))) : c.wantAtRec c.unit s = none := by
   apply Classical.byContradiction
   intro hit
   obtain ⟨_,ty⟩ := here.scannedOwner selected scan
-  exact nominalSource (here.convertible selected trivial frames hit (here.readDef selected trivial ty))
+  exact nominalSource (here.convertible selected trivial hit (here.readDef selected trivial ty))
 
-/-- A single ordinary frame suffices for records and variants.
-The checker supplies the owner, field order, spread and conversion
-information at the original visit. -/
+/-- For records and variants the checker supplies the owner,
+field order, spread and conversion information at the original visit. -/
 theorem Visit.scannedStruct {p args gs base}
     (here : Visit rs (d+1) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs)
-    (frames : StructFrames st) (fits : n ≤ fuel)
+    (fits : n ≤ fuel)
     (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s)))
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx d) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ := by
@@ -446,12 +429,11 @@ theorem Visit.scannedStruct {p args gs base}
     rw [Check.structExprAt] at checked
     contradiction
   | succ d =>
-    exact here.orderedStruct selected (here.structPlain selected scan frames) fits scan smaller
+    exact here.orderedStruct selected (here.structPlain selected scan) fits scan smaller
 
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where
-  frames : StructFrames st
   receiver : ∀ {Γ c d b x field s w r m v z f τ depth n dst y σ id},
     Visit rs (d+1) b (.mk (.field x field) s) w r m v z f Γ c τ → n+1 ≤ f →
     Scanned depth (scanCx c) (n+1) (.value (.mk (.field x field) s)) →
@@ -509,7 +491,7 @@ theorem ScanCases.component {x j pos dst} (laws : ScanCases rs Φ)
   by_cases direct : DirectReceiver b c x
   · exact (here.directTuple (Φ := Φ) selected base direct).2
   exact laws.tupleBase here fits scan hit direct base ty item
-    (fun h => here.tupleDestination selected laws.frames base h) go
+    (fun h => here.tupleDestination selected base h) go
 
 /-- Quantify the target environment inside the checker-depth induction.
 A computed spread can now use the same induction hypothesis at a
@@ -532,13 +514,13 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
     exact False.elim test.notGuarded
   by_cases record : ∃ path args gs base, kind = .struct path args gs base
   · obtain ⟨path,args,gs,base,rfl⟩ := record
-    exact visit.scannedStruct selected laws.frames room test go
+    exact visit.scannedStruct selected room test go
   by_cases plain : c.wantAtRec c.unit sp = none
   case neg =>
     by_cases form : Enclosing kind
     · obtain ⟨dst,hit⟩ := Option.ne_none_iff_exists'.mp plain
       obtain ⟨n,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom test).2)
-      apply visit.converted selected form laws.frames hit
+      apply visit.converted selected form hit
       by_cases component : ∃ x j pos, kind = .component x j pos
       · obtain ⟨x,i,pos,rfl⟩ := component
         exact laws.component selected visit room test hit go
@@ -546,7 +528,7 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
       · obtain ⟨x,f,rfl⟩ := field
         refine (visit.markedField (Φ := Φ) selected test hit ?_).elim (fun call => ?_) id
         · intro v τ id base ty
-          have free := visit.receiverPlain selected laws.frames base ty
+          have free := visit.receiverPlain selected base ty
           by_cases direct : DirectReceiver a c x
           · exact (visit.directBase (Φ := Φ) selected base direct).2
           exact laws.receiver visit room test hit direct base ty free go
