@@ -1,7 +1,7 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtProjectionWant
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtProjectionUnion
 import Pipeline.Surface.Tr.Whole.Records.Layout
 
 /-! F0019, #440. Exercise the existing layout family and check the
@@ -612,7 +612,7 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     | .binary _ l _ =>
       unless (c.tyAtRec 0 l.sp).isNone && (c.wantAtRec 0 l.sp).isNone do
         throw <| IO.userError "flattened prefix unexpectedly recorded"
-    | .match_ .. | .quant .. =>
+    | .match_ .. | .quant .. | .setOf .. =>
       let .error msg := tr (fuel-1) .empty (fun _ => none) c e
         | throw <| IO.userError s!"initializer translated below its expected boundary at {fuel-1}"
       unless msg == exhausted do
@@ -1019,6 +1019,22 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
       (fun err => s!"unhinted projection replay failed (mono={mono}) {err.msg}"))
     unless read again == some .nat do throw <| IO.userError "replay erased an earlier destination"
   IO.println "Checked unhinted and Nat-hinted projections and preservation of a previous destination"
+
+#eval show IO Unit from do
+  let bind := fun (x : String) (n : Nat) (values : List SExpr) =>
+    let atName : Span := ⟨n,n+1⟩
+    _root_.Surface.Binder.mk (.mk (.path ⟨[⟨x,atName⟩],atName⟩) atName)
+      (.in_ (.mk (.set values) ⟨n+4,n+16⟩)) ⟨n,n+16⟩
+  let bs := [bind "x" 10 [.mk (.bool true) ⟨15,19⟩,.mk (.bool false) ⟨20,25⟩],
+    bind "y" 30 [.mk (.bool false) ⟨35,40⟩],
+    bind "x" 50 [.mk (.int 7) ⟨55,56⟩,.mk (.int 8) ⟨58,59⟩]]
+  let read : SExpr := .mk (.path ⟨[⟨"x",⟨2,3⟩⟩],⟨2,3⟩⟩) ⟨1,4⟩
+  let e : SExpr := .mk (.setOf read bs none) ⟨0,67⟩
+  for mono in [false,true] do
+    let start : Check.St :=
+      { units := #[default], model := default, record := true, within := some "test", inMono := mono }
+    checkTyped e none (.set [.int 7,.int 8]) 10 start
+  IO.println "Checked three union binders with a change of layout at the shadowing binder and fuel 10"
 
 #eval show IO Unit from do
   let named := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
@@ -2695,6 +2711,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Quantified.lastLocal, ``BodyStmt.Quantified.lastTranslated, ``BodyStmt.Quantified.projectionLookup, ``BodyStmt.Quantified.checkedLocalProjection,
   ``BodyStmt.Quantified.projectionScan, ``BodyStmt.Quantified.projectionResolution, ``BodyStmt.Quantified.projectionVisit, ``BodyStmt.Quantified.projectionTerm, ``BodyStmt.Quantified.checkedProjectionRead,
   ``BodyStmt.Quantified.projectionBinders, ``BodyStmt.Quantified.projectionWalk, ``BodyStmt.Quantified.projectionInterior,
+  ``BodyStmt.Quantified.projectionRoot, ``BodyStmt.Quantified.projectionAtPrefix, ``BodyStmt.Quantified.localProjectionReady, ``BodyStmt.Quantified.checkedProjectionUnion,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

@@ -47,7 +47,8 @@ theorem projectionResolution {t : Check.Ty}
     (hit : BodyBindings.visible m y.text = some (t,.none))
     (run : (Check.exprAt (d+1) (.mk (.path ⟨[y],atRead⟩) value) none).run m = .ok (a,u))
     (leave : Check.leave.run u = .ok ((),z)) (post : RhsSuffix c z) :
-    1 < j - charge target value ∧ target.resAtRec target.unit atRead = some (.local_ y.text) := by
+    a.ty = t ∧ 1 < j - charge target value ∧
+      target.resAtRec target.unit atRead = some (.local_ y.text) := by
   obtain ⟨_,seen⟩ := projectionScan scope scan
   obtain ⟨room,clean⟩ := Paths.scan .plain seen
   have state := congrArg Cx.st steps.caller
@@ -59,7 +60,6 @@ theorem projectionResolution {t : Check.Ty}
     rw [charge,Cx.wantAtRec,state,unit,key]
     rfl
   rw [same]
-  refine ⟨room,?_⟩
   have post' := afterBinders (target := target) (beforeLeave post leave) state key
   obtain ⟨i,_,_,eq,trace⟩ := BodyExpr.traceExpr run
   have body := trace.body
@@ -70,7 +70,8 @@ theorem projectionResolution {t : Check.Ty}
   | succ i =>
     rw [Check.exprBodyAt.eq_def] at body
     dsimp only [Expr.k] at body
-    obtain ⟨_,note⟩ := BodyRecords.localPathRun rfl hit body
+    obtain ⟨ty,note⟩ := BodyRecords.localPathRun rfl hit body
+    refine ⟨by rw [trace.resultEq]; exact ty,room,?_⟩
     have eff := (BodyHistory.Pass.Safe.noteRes _ _).run (b := true) note
     have owner := congrArg Prod.fst (BodyLayout.PathVisit.resOwner note)
     exact Paths.read later note (eff.record.trans scope.frame.recording)
@@ -81,18 +82,16 @@ theorem projectionResolution {t : Check.Ty}
 /-- Follow the selected first let down to its unfiltered projection.
 Both the scan and the suffix start from the same committed entry
 that supplied the binder prefix. -/
-theorem projectionVisit {graph : Graph} {model : String} {r : BodyLimits.Root}
+theorem projectionRoot {graph : Graph} {model : String} {r : BodyLimits.Root}
     {pat : _root_.Surface.Pattern} {ss : List SStmt} {tail e : SExpr} {loc pos : Span}
     (hc : Check.checkModel graph model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (scanned : BodyLimits.scan st = .ok ())
     (entry : BodyEntry.Entry rs false r b c (.graph graph model))
     (binding : StateBinding rs r c Γ)
-    (body : r.fn.body = .mk (.let_ pat none (.mk (.setOf e bs none) sp) loc :: ss) tail pos)
-    (enter : Check.enter.run b = .ok ((),start))
-    (binders : (Check.bindersAt (checkDepth-5+1) bs false).run start = .ok (acc,m)) :
-    UnionScan (scanCx c) (995+1) 999 bs e ∧
-    ∃ a u z, (Check.exprAt (checkDepth-5+1) e none).run m = .ok (a,u) ∧
-      Check.leave.run u = .ok ((),z) ∧ RhsSuffix c z := by
+    (body : r.fn.body = .mk (.let_ pat none (.mk (.setOf e bs none) sp) loc :: ss) tail pos) :
+    ∃ raw mid v out τ, BodyExpr.ExprReached rs (checkDepth-5+2) b
+      (.mk (.setOf e bs none) sp) none raw mid v out 997 .empty Γ c τ ∧
+      c.tyAt sp = .ok τ ∧ UnionScan (scanCx c) (995+1) 999 bs e ∧ RhsSuffix c mid := by
   obtain ⟨_,graphEntry,frame,reach⟩ :=
     BodyExpr.checkedReached hc selected scanned entry.requested binding
   obtain ⟨_,_,one,_,_,_,_,first,_⟩ := entry.block
@@ -127,17 +126,35 @@ theorem projectionVisit {graph : Graph} {model : String} {r : BodyLimits.Root}
   rw [← frame.finalState] at check
   have clean := BodyQuant.LiteralScan.restoreSite (c := ⟨c,Thunk.mk fun _ => none⟩)
     (sp := sp) check site
-  have plain := BodyQuant.firstLetSetPlain (finish τ clean layout) rfl
-  refine ⟨(BodyQuant.setScan (c := scanCx c) (sp := sp) plain scan).2.1,?_⟩
-  obtain ⟨_,_,_,_,a,u,ent,loop,filter,project,_,leave⟩ := BodyQuant.setRun trace.body
+  have here := finish τ clean layout
+  have plain := BodyQuant.firstLetSetPlain here rfl
+  obtain ⟨_,_,again,post⟩ := stmt.rhsCaches selected hint
+  cases Except.ok.inj (run.symm.trans again)
+  exact ⟨raw,mid,v,out,τ,here,BodyQuant.reachedLayout here slot,
+    (BodyQuant.setScan (c := scanCx c) (sp := sp) plain scan).2.1,post.body run trace.body⟩
+
+/-- Specialize the selected root to the supplied checker loop. -/
+theorem projectionVisit {graph : Graph} {model : String} {r : BodyLimits.Root}
+    {pat : _root_.Surface.Pattern} {ss : List SStmt} {tail e : SExpr} {loc pos : Span}
+    (hc : Check.checkModel graph model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (scanned : BodyLimits.scan st = .ok ())
+    (entry : BodyEntry.Entry rs false r b c (.graph graph model))
+    (binding : StateBinding rs r c Γ)
+    (body : r.fn.body = .mk (.let_ pat none (.mk (.setOf e bs none) sp) loc :: ss) tail pos)
+    (enter : Check.enter.run b = .ok ((),start))
+    (binders : (Check.bindersAt (checkDepth-5+1) bs false).run start = .ok (acc,m)) :
+    UnionScan (scanCx c) (995+1) 999 bs e ∧
+    ∃ a u z, (Check.exprAt (checkDepth-5+1) e none).run m = .ok (a,u) ∧
+      Check.leave.run u = .ok ((),z) ∧ RhsSuffix c z := by
+  obtain ⟨_,mid,_,_,_,here,_,scan,post⟩ := projectionRoot hc selected scanned entry binding body
+  refine ⟨scan,?_⟩
+  obtain ⟨_,_,_,_,a,u,ent,loop,filter,project,_,leave⟩ := BodyQuant.setRun here.body
   rw [enter] at ent
   cases ent
   rw [binders] at loop
   cases loop
   cases filter
-  obtain ⟨_,_,again,post⟩ := stmt.rhsCaches selected hint
-  cases Except.ok.inj (run.symm.trans again)
-  exact ⟨a,u,mid,project,leave,post.body run trace.body⟩
+  exact ⟨a,u,mid,project,leave,post⟩
 
 /-- For an unmarked projection the last union step can use the
 checked local directly at its expected layout. -/
@@ -195,7 +212,7 @@ theorem checkedProjectionRead {prior : List SBinder} {x : _root_.Surface.Ident}
     checkedLocalProjection hc selected scanned request binding body each same last
   obtain ⟨scan,_,_,_,visit,leave,post⟩ :=
     projectionVisit hc selected scanned entry binding body enter run
-  obtain ⟨room,res⟩ :=
+  obtain ⟨_,room,res⟩ :=
     projectionResolution (depth := 998) scope steps scan hit visit leave post
   exact ⟨b,start,entry,enter,children,acc,m,j,Δ,target,run,scope,steps,
     (projectionScan scope scan).1,room,res,t,v,σ,hit,found,layout,typed,

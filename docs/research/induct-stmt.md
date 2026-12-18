@@ -644,6 +644,16 @@ destination separately. Its replay uses distinct outer spans because
 the two sets have different types. Connecting this interval to the
 selected run still requires the first-let prefix and suffix.
 
+`checkedProjectionUnion` proves translation of the whole initializer
+given the empty destination at the read. The proof uses
+`BodyQuant.setComprehension` and supplies `projectionAtPrefix` for every
+terminal prefix reached by the binder loop. The checked local fixes
+the result layout even if it shadows a binder of a different type.
+The gate binds `x` over both Booleans, `y` over `{false}` and `x`
+again over `{7, 8}`. Projecting `x` yields `{7, 8}` in both recording
+modes. The scanner and translator accept this fixture at ten fuel
+and exhaust at nine.
+
 [`rhsMatch`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtMatch.lean)
 uses the checked prefix and optional action probe to establish valid
 indices at the initializer. The scrutinee is checked without a hint,

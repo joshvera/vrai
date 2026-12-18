@@ -303,7 +303,7 @@ experimental-whole-batch:
       Pipeline.Surface.Tr.Whole.Records.BodyRecordExplicit \
       Pipeline.Surface.Tr.Whole.Records.BodyRecordQueueScan Pipeline.Surface.Tr.Whole.Records.BodyRecordLocalScan
     lake build Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily \
-      Pipeline.Surface.Tr.Whole.Records.BodyStmtProjectionWant
+      Pipeline.Surface.Tr.Whole.Records.BodyStmtProjectionUnion
     lake env lean -j1 scripts/WholeBodyRecordsTest.lean | tee "$log"
     grep -Fxq 'Verified 629 records and matches axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyObservationTest.lean 2>&1 | tee "$log"
@@ -445,7 +445,8 @@ experimental-whole-batch:
     grep -Fxq 'Checked local singleton projections and shadowing of source and slot names' "$log"
     grep -Fxq 'Checked local projection fuel at three and two and conflicting later reads' "$log"
     grep -Fxq 'Checked unhinted and Nat-hinted projections and preservation of a previous destination' "$log"
-    grep -Fxq 'Verified 303 checked body soundness axiom reports' "$log"
+    grep -Fxq 'Checked three union binders with a change of layout at the shadowing binder and fuel 10' "$log"
+    grep -Fxq 'Verified 307 checked body soundness axiom reports' "$log"
     lake env lean -j1 scripts/Whole2Test.lean | tee "$log"
     grep -Fxq 'Verified 21 batch axiom reports' "$log"
     grep -Fxq 'Checked two imported specs and mixed initializers' "$log"
