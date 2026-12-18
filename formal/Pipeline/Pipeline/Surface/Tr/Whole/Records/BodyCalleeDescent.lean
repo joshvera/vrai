@@ -50,28 +50,25 @@ theorem Requirements.CallTarget.trace
 /-- The recursive block either enters a recorded value under the new
 key or needs one of the non-value checker rules below. -/
 inductive CallRest (g : Graph) (m : String) (c : ScanCx) (i j : Nat)
-    (leaf : Child) (err : Problem) : Prop where
-  | probe {before stmt after tail site} {f : FnItem} (shape : f.body = Block.mk (before ++ stmt :: after) tail site)
-      (seen : RecordedSuffix g m c f true (before ++ stmt :: after) tail)
-      (gap : ProbeGap c err true stmt) : CallRest g m c i j leaf err
+    (leaf : Child) : Prop where
   | result {b fuel k child} (seen : RecordedResult g m c b)
       (edge : ChildEdge i (.job c fuel (.block false b)) k child)
-      (path : ChildPath k child j leaf) : CallRest g m c i j leaf err
+      (path : ChildPath k child j leaf) : CallRest g m c i j leaf
   | statement {before stmt after tail site mode n req k child} {f : FnItem}
       (shape : f.body = Block.mk (before ++ stmt :: after) tail site)
       (seen : RecordedSuffix g m c f mode (before ++ stmt :: after) tail)
       (lt : k < i) (plan : Requirements.StatementPlan c n mode stmt req)
-      (need : req.needs child) (path : ChildPath k child j leaf) : CallRest g m c i j leaf err
+      (need : req.needs child) (path : ChildPath k child j leaf) : CallRest g m c i j leaf
   | action {xs tail site n k} {f : FnItem} (shape : f.body = Block.mk xs tail site)
       (seen : RecordedSuffix g m c f true xs tail) (other : directValue tail.k = false)
       (lt : k < i) (path : ChildPath k (.job c n (.action tail)) j leaf) :
-      CallRest g m c i j leaf err
+      CallRest g m c i j leaf
 
 theorem Requirements.CallTarget.descend {b : Block}
     (target : Requirements.CallTarget st (.job c n (.block mode b)))
     (hc : Check.checkModel g m true = .ok st) (selected : roots st = .ok rs)
     (path : ChildPath i (.job c n (.block mode b)) j leaf) (gap : Frontier err j leaf) :
-    c.st = st ∧ (CallRest g m c i j leaf err ∨
+    c.st = st ∧ (CallRest g m c i j leaf ∨
       ∃ w : History g m st, ∃ idx q k fuel x, At w idx q ∧ q.key = c.key ∧ k < i ∧
         ValueRecording c x ∧ ChildPath k (.job c fuel (.value x)) j leaf) := by
   obtain ⟨xs,tail,site⟩ := b
@@ -79,10 +76,7 @@ theorem Requirements.CallTarget.descend {b : Block}
   refine ⟨rfl,?_⟩
   rcases visit with ⟨f,body,seen⟩ | ⟨rfl,seen⟩
   · cases path with
-    | here =>
-      obtain ⟨rfl,before,stmt,after,y,s,eq,probe⟩ := target.probe hc selected gap
-      cases eq
-      exact .inl (.probe body seen probe)
+    | here => exact (target.noFrontier hc selected gap).elim
     | down edge rest =>
       cases edge with
       | statement plan need _ =>
@@ -110,27 +104,27 @@ namespace ValueRecording
 /-- Calls and assignments may alternate. The final lookup or bound keeps
 the committed owner of its own frame, even after crossing several calls. -/
 inductive AfterReturns (g : Graph) (m : String) (st : Check.St) (cap j : Nat)
-    (leaf : Child) (err : Problem) : Prop where
+    (leaf : Child) : Prop where
   | lookup {w : History g m st} {idx q kind sp n} {a : ScanCx}
       (caller : At w idx q) (state : a.st = st) (key : a.key = q.key)
       (ok : ValueRecording a (.mk kind sp)) (same : leaf = .job a n (.value (.mk kind sp)))
       (notLength : ¬ MethodVisit.Length kind) (notPredicate : ¬ ActionPredicate.Form kind)
-      (form : CompoundForm kind) : AfterReturns g m st cap j leaf err
+      (form : CompoundForm kind) : AfterReturns g m st cap j leaf
   | callee {a : ScanCx} {k} (lt : k < cap) (state : a.st = st)
-      (rest : CallRest g m a k j leaf err) : AfterReturns g m st cap j leaf err
+      (rest : CallRest g m a k j leaf) : AfterReturns g m st cap j leaf
   | bound {w : History g m st} {idx q} {a : ScanCx} {k code u x adj fuel}
       (caller : At w idx q) (lt : k < cap) (state : a.st = st) (key : a.key = q.key)
       (stored : st.boundExprs.get? code = some (x,u,adj))
       (path : ChildPath k (.job (endpoint a code u) fuel (.value x)) j leaf) :
-      AfterReturns g m st cap j leaf err
+      AfterReturns g m st cap j leaf
 
 theorem throughReturns {w : History g m st} {idx q}
     (hc : Check.checkModel g m true = .ok st) (selected : roots st = .ok rs)
     (caller : At w idx q) (state : c.st = st) (key : c.key = q.key)
     (ok : ValueRecording c e) (path : ChildPath i (.job c n (.value e)) j leaf)
     (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
-    AfterReturns g m st i j leaf err := by
-  suffices ∀ cap, i ≤ cap → AfterReturns g m st cap j leaf err from this i (Nat.le_refl _)
+    AfterReturns g m st i j leaf := by
+  suffices ∀ cap, i ≤ cap → AfterReturns g m st cap j leaf from this i (Nat.le_refl _)
   intro cap le
   induction i using Nat.strongRecOn generalizing w idx q c n e with
   | ind i ih =>
