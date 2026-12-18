@@ -131,6 +131,7 @@ theorem endpointSnapshot {e u adjust key}
     (hit : st.boundExprs.get? key = some (e,u,adjust)) :
     ∃ d original dec s v z post name out,
       BodyHistory.Index.State (extent s) s ∧ s.record = true ∧
+      BodyHistory.Index.KeepsSlots z (BodyHistory.Index.occupied st) ∧
       BodyHistory.Stable s st ∧ BodyHistory.Pass.modeBits st = BodyHistory.Pass.modeBits s ∧
       (Check.boundConstAt (d+1) original dec).run s = .ok (key,out) ∧
       (Check.exprAt d original (some .int)).run
@@ -142,7 +143,7 @@ theorem endpointSnapshot {e u adjust key}
       st.boundNames.get? key = some (post.boundInfo name) := by
   obtain ⟨history⟩ := BodyHistory.checkedHistory hc
   have source := (recorded history).entries _ _ hit
-  obtain ⟨input,flags,run,check,absent,payload,write,scope,valid,prior⟩ := source
+  obtain ⟨input,flags,run,check,absent,payload,write,scope,valid,prior,saved⟩ := source
   rename_i d original dec s v post name out
   have active : s.record = true := by
     have modes := flags.symm.trans (BodyHistory.Pass.historyModes history).1
@@ -162,7 +163,8 @@ theorem endpointSnapshot {e u adjust key}
   have effect : BodyHistory.Pass.Progress true s post :=
     BodyHistory.Pass.Safe.progress (fun _ _ =>
       BodyHistory.Pass.Safe.withBody ((BodyHistory.Pass.step d).exprAt _ _ _ _)) check
-  exact ⟨d,original,dec,s,v,z,post,name,out,valid.withEntries prior,active,input,flags,
+  rw [restored] at saved
+  exact ⟨d,original,dec,s,v,z,post,name,out,valid.withEntries prior,active,saved,input,flags,
     run,expr,restored,effect.cur.symm.trans unit,unit,
     by rw [unit] at payload; exact payload,
     stored,absent,write,scope⟩
@@ -171,7 +173,7 @@ theorem endpointSource {e u adjust key}
     (hc : Check.checkModel g m true = .ok st)
     (hit : st.boundExprs.get? key = some (e,u,adjust)) :
     EndpointSource st key e u adjust := by
-  obtain ⟨d,original,dec,s,v,z,post,name,out,_,_,source⟩ := endpointSnapshot hc hit
+  obtain ⟨d,original,dec,s,v,z,post,name,out,_,_,_,source⟩ := endpointSnapshot hc hit
   exact ⟨d,original,dec,s,v,z,post,name,out,source⟩
 
 /-- Nonliteral endpoints are checked exactly as scanned. In particular,
