@@ -238,6 +238,162 @@ theorem ImmediateDefinition.term (direct : ImmediateDefinition q e σ)
   cases lit <;> simp only [BodyLimits.validLiteral,BodyLimits.fitsMagnitude,bvAt,
     Expr.k,numeric,Bool.and_eq_true,Bool.false_eq_true,↓reduceIte] at valid <;> exact valid
 
+section
+open BodyLayout BodyLayout.ConstantRows BodyLayout.PathVisit
+variable {g model} {h : History g model st} {phase : Phases h} {key item}
+  {rs : BodyLimits.RequestRoots st}
+
+/-- Listed owners are allocated when the assignment starts. Later
+declaration work preserves the allocated rows used by this path. -/
+theorem definitionGlobals (v : Visit st phase.declared key item e) :
+    BodyExpr.GlobalCtors (entering v.before item) st := by
+  have tables := (((Pass.step checkDepth).exprAt _ _).tables v.run).trans v.later.toTables
+  have indexed := v.indices.1
+  refine ⟨tables.globals.symm,?_⟩
+  intro id listed
+  suffices bound : id < (entering v.before item).types.size from ⟨bound,tables.rows id bound⟩
+  rcases listed with ⟨name,hit⟩ | ⟨name,cs,i,hit,mem⟩
+  · rw [tables.names] at hit
+    exact indexed.names name _ hit
+  · rw [tables.globals] at hit
+    exact indexed.ctors name _ hit _ mem
+
+/-- A terminal name belongs to the assignment's ordinary run. Carry
+its exact payload through the inner and expected-value continuations. -/
+theorem definitionTerminal {u a z : St} {r : Check.Res} {raw}
+    (v : Visit st phase.declared key item e)
+    (selected : BodyLimits.roots st = .ok rs) (state : q.st = st)
+    (unit : q.unit = item.valueUnit)
+    (trace : BodyExpr.Trace d (entering v.before item) e (some (v.before.constTys.get! key))
+      raw z v.result v.after)
+    (note : (Check.noteRes s r).run u = .ok ((),a))
+    (rest : Pass.Progress true a z) (same : owner z = owner a)
+    (clean : BodyLimits.Failure.resolutionClash q s = false) :
+    q.resAtRec q.unit s = some r := by
+  obtain ⟨_,inner,last,run⟩ := trace.continuation
+  obtain ⟨_,_,body,post⟩ := expressionInterval run
+  rw [trace.body] at body
+  cases body
+  have pre := ((Pass.step d).exprBodyAt _ _).progress (b := true) trace.body
+  have wrote := (Pass.Safe.noteRes _ _).progress (b := true) note
+  have start := ((Pass.step checkDepth).exprAt _ _).progress (b := true) v.run
+  have active := wrote.record.symm.trans (rest.record.symm.trans (pre.record.trans (start.record.symm.trans v.active)))
+  have cur : u.cur = q.unit := wrote.cur.symm.trans (rest.cur.symm.trans (pre.cur.trans unit.symm))
+  have mode := (expectedOwner last).trans ((innerOwner trace.body inner).trans (same.trans (resOwner note)))
+  have ordinary := v.ordinary (BodyLimits.roots_spanInjective selected) key
+  have off : (u.inMono || u.synthetic) = false := by
+    rw [← (Prod.mk.inj mode).2,ordinary.instance_,ordinary.synthetic]; rfl
+  have write := Pass.ResFrame.ordinary note active off
+  have free := (declaredNames phase selected state).earlier
+    ((rest.during.trans post).resolutions.trans (v.toDeclared (.here v.run)))
+  apply PathVisit.selected (c := q) (a := u) _ _ clean
+  · rw [off,← cur,state]
+    exact write.later (rest.during.trans (post.trans v.later)).resolutions
+  · intro _
+    rw [← cur]
+    exact free.atWrite write
+
+/-- The generic member carries an index witness from findIdx?. A plain
+constructor may instead use the global registry at the assignment. -/
+theorem definitionConstructor {kind : ExprKind}
+    (v : Visit st phase.declared key item (.mk kind s))
+    (selected : BodyLimits.roots st = .ok rs) (state : q.st = st)
+    (unit : q.unit = item.valueUnit) (form : BodyExpr.PathForm p kind)
+    (tag : kind = .path p → ∃ t i, q.resAtRec q.unit p.span = some (.ctor t i))
+    (clean : BodyLimits.Failure.resolutionClash q p.span = false)
+    (layout : lay q.st layDepth v.result.ty = some σ) :
+    ∃ tm, trPath (n+1) .empty Γ { q.toCx with met := mark } p.span s = .ok ⟨σ,tm⟩ := by
+  obtain ⟨i,raw,z,_,trace⟩ := BodyExpr.traceExpr (d := checkDepth) v.run
+  obtain ⟨_,_,_,run⟩ := trace.continuation
+  obtain ⟨_,_,body,post⟩ := expressionInterval run
+  rw [trace.body] at body
+  cases body
+  have later : Pass.Tables z q.st := by rw [state]; exact (post.trans v.later).toTables
+  have visible : q.st.opaqueTys = [] := by rw [state]; exact Pass.noOpaque h
+  have intrinsic := trace.intrinsicLayout.trans layout
+  have checked := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at checked; contradiction
+  | succ i =>
+    cases form with
+    | member =>
+      obtain ⟨_,_,_,cs,j,_,_,_,decl,found,empty,note⟩ := BodyExpr.genericRun checked
+      have bound : j < cs.length := (List.findIdx?_eq_some_iff_getElem.mp found).choose
+      have hit := definitionTerminal v selected state unit trace note (.refl _) rfl clean
+      exact constructorTerm later visible intrinsic hit decl note empty bound
+    | simple =>
+      obtain ⟨t,j,recorded⟩ := tag rfl
+      cases i with
+      | zero =>
+        rw [Check.exprBodyAt.eq_def] at checked
+        simp only [Expr.k] at checked
+        rw [Check.pathExprAt.eq_def] at checked
+        contradiction
+      | succ i =>
+        cases BodyExpr.pathRun checked with
+        | local_ _ _ note | atom _ _ _ _ _ note =>
+          have hit := definitionTerminal v selected state unit trace note (.refl _) rfl clean
+          exact nomatch hit.symm.trans recorded
+        | const _ _ _ note look =>
+          have hit := definitionTerminal v selected state unit trace note
+            (((Pass.step i).constTyAt _ _).progress (b := true) look) (constOwner look) clean
+          exact nomatch hit.symm.trans recorded
+        | ctor pick decl empty note =>
+          have globals := (definitionGlobals v).later (((Pass.step _).exprBodyAt _ _).tables checked)
+          have bound := (BodyExpr.ctorSource pick).bound (Guard.registered h selected) decl note globals
+          have hit := definitionTerminal v selected state unit trace note (.refl _) rfl clean
+          exact constructorTerm later visible intrinsic hit decl note empty bound
+
+/-- At a checked member the scanner pays for the same path and any
+conversion as for a nested constant. Neither constructor form recurses. -/
+def MemberDefinition (c : Cx) (e : SExpr) (σ : Ty) : Prop :=
+  BodyExpr.NumericRead c e.sp σ ∧
+    ∃ p, BodyExpr.PathForm p e.k ∧
+      (e.k = .path p → ∃ t i, c.resAtRec c.unit p.span = some (.ctor t i))
+
+theorem MemberDefinition.term (member : MemberDefinition c e σ)
+    (v : Visit st phase.declared key item e)
+    (selected : BodyLimits.roots st = .ok rs) (state : c.st = st)
+    (unit : c.unit = item.valueUnit)
+    (ok : Check.compatible src v.result.ty = true)
+    (read : c.tyAtRec c.unit e.sp = some src)
+    {outer} (same : q.toCx = scanCx { c with met := outer })
+    (pass : expected depth q (n+1) e = .ok ())
+    (target : ∀ dst, c.wantAtRec c.unit e.sp = some dst → lay c.st layDepth dst = some σ) :
+    ∃ a, trAt (n+1) .empty Γ c σ e = .ok a := by
+  obtain ⟨kind,s⟩ := e
+  obtain ⟨numeric,p,form,tag⟩ := member
+  change BodyExpr.PathForm p kind at form
+  have path : Form kind p.span := by
+    cases form with
+    | simple => exact .plain
+    | member => exact .generic
+  have regular : BodyLimits.Failure.immediate q (.mk kind s) = false := by
+    cases form <;> simp only [BodyLimits.Failure.immediate,Expr.k] <;>
+      split <;> first | rfl | contradiction
+  rw [BodyLimits.Failure.expectedSucc,regular] at pass
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    obtain ⟨room,clean⟩ := visited path pass
+    rw [same] at room clean
+    change 1 < n - BodyLimits.Failure.charge c s at room
+    have layout : lay c.st layDepth v.result.ty = some σ := by
+      rw [← BodyExpr.compatibleLayout ok]
+      obtain ⟨_,hit,ly⟩ := Option.bind_eq_some_iff.mp numeric
+      cases Option.some.inj (hit.symm.trans read)
+      exact ly
+    apply (BodyExpr.readyOfValue (by cases form <;> simp [Expr.k]) ?_).2
+    refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
+    intro j inner enough _ skip
+    change n - BodyLimits.Failure.charge c s ≤ j at enough
+    change ∃ a, tr j .empty Γ { c with met := inner } (.mk kind s) = .ok ⟨σ,a⟩
+    rw [show j = j-2+1+1 by omega,unwrapped (c := c) (s := s) (mark := inner) form skip]
+    exact definitionConstructor (q := ⟨c,Thunk.mk fun _ => none⟩)
+      v selected state unit form tag clean layout
+
+end
+
 /-- Resolution belongs to the inner path. The source type is recorded at
 the outer expression span in the unit of the supplying definition. -/
 structure ConstantLink (c : Cx) (p : _root_.Surface.Path) (s : Span) (σ : Ty) : Prop where
@@ -277,7 +433,7 @@ theorem ConstantLink.term (link : ConstantLink c p s σ)
   exact constantVisit hit same seen (by omega) link.source child
 
 /-- Follow each recorded constant edge at the smaller scan depth.
-Only a terminal expression outside the literal cases needs an
+Only a terminal expression outside the literal and constructor cases needs an
 expected-type translation. Keep the actual assignment recording
 and visit as premises for that translation. -/
 def DefinitionWork (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Nat × Nat))
@@ -291,6 +447,7 @@ def DefinitionWork (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Na
     let own := Picks.constantCx { c with met := mark } key item.valueUnit
     ¬ ImmediateDefinition (home q key item) value σ →
     ¬ DirectDefinition own value σ →
+    ¬ MemberDefinition own value σ →
     let base := Picks.constantCx c key item.valueUnit
     ((¬ ∃ path sp, value = .mk (.path path) sp ∧ ConstantLink base path sp σ) →
       ∃ a, trAt (k+1) .empty Γ own σ value = .ok a) ∧
@@ -335,6 +492,8 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
     · exact bits.term pass
     by_cases direct : DirectDefinition own value σ
     · exact direct.term eq read pass (target (direct.source (d := checkDepth) assignment.run read ok))
+    by_cases member : MemberDefinition own value σ
+    · exact member.term assignment selected state rfl ok read eq pass (target member.1)
     have record : BodyLayout.ValueRecording (home q key item) value := by
       apply assignment.recording selected assigned caller
       · rw [eq]; exact state
@@ -342,7 +501,7 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
       · rfl
     rw [DefinitionWork] at work
     obtain ⟨terminal,next⟩ :=
-      work same hit free found assigned slot layout length record pass bits direct
+      work same hit free found assigned slot layout length record pass bits direct member
     let base := Picks.constantCx c key item.valueUnit
     by_cases nested : ∃ path sp, value = .mk (.path path) sp ∧ ConstantLink base path sp σ
     case neg => exact terminal nested

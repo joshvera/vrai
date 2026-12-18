@@ -1982,6 +1982,27 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   let shared : Span := ⟨1850,1853⟩
   let number : SExpr := .mk (.int 300) shared
   let nameN : SExpr := .mk (.path (name "N" ⟨1861,1862⟩)) ⟨1860,1863⟩
+  -- Both assignments are ordinary, including when the subject is specialized.
+  -- Quiet is the second branch, Absent is the first in a cached instance.
+  let members : List (SExpr × Nat × Nat × TypedTLA.Val) :=
+    [(tag,0,1,.inr (.bool false)),(member,1,0,.inl (.bool false))]
+  for (value,id,index,answer) in members do
+    let setup := { warm with
+      inMono := false, within := none
+      resAt := {}, monoRes := {}, tyAt := {}, monoTy := {}
+      consts := warm.consts.insert "N" ⟨default,0,some value,0,false⟩
+      constTys := warm.constTys.insert "N" (.def_ id) }
+    let .ok (_,assigned) := (Check.exprAt 32 value (some (.def_ id))).run setup
+      | throw <| IO.userError "nullary assignment failed to check"
+    let back := { assigned with inMono := warm.inMono, within := warm.within }
+    let cx := Cx.forCall back 0 "test" "test"
+    let pos := match value.k with
+      | .path p | .genericPath p .. => p.span
+      | _ => value.sp
+    unless pos != value.sp && cx.resAtRec 0 pos == some (.ctor (.def_ id) index)
+        && cx.tyAtRec 0 value.sp == some (.def_ id) do
+      throw <| IO.userError "nullary assignment confused the name and type spans"
+    checkTyped (matched nameN) none answer 7 (start := back)
   let .ok (_,caller) := (Check.exprAt 32 (.mk (.int 3) shared) (some (.bv true 8))).run warm
     | throw <| IO.userError "constant caller byte failed to check"
   for ty in [Check.Ty.int,.nat] do
@@ -5116,6 +5137,11 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.ConstantLink.term,
   ``BodyStmt.Paths.definitionTarget,
   ``BodyStmt.Paths.DirectDefinition.source,
+  ``BodyStmt.Paths.definitionGlobals,
+  ``BodyStmt.Paths.definitionTerminal,
+  ``BodyStmt.Paths.definitionConstructor,
+  ``BodyStmt.Paths.MemberDefinition.term,
+  ``BodyStmt.Paths.constructorTerm,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

@@ -91,8 +91,8 @@ theorem lexical {x : String} {t info}
   · simp only [Bind.bind,Except.bind,miss,Cx.receiverFor,beq_self_eq_true,↓reduceIte,self]
     exact BodyLayout.Reads.variable bound
 
-private theorem constructorTerm {t i cs a}
-    (tables : RhsTables c b z)
+theorem constructorTerm {t i cs a}
+    (tables : Pass.Tables z c.st) (visible : c.st.opaqueTys = [])
     (layout : lay c.st layDepth t = some σ)
     (hit : c.resAtRec c.unit pos = some (.ctor t i))
     (decl : (Check.variantCtors t).run a = .ok (cs,u))
@@ -101,8 +101,8 @@ private theorem constructorTerm {t i cs a}
     (bound : i < (cs.getD []).length) :
     ∃ tm, trPath (n+1) .empty Γ { c with met := mark } pos s = .ok ⟨σ,tm⟩ := by
   let cx := { c with met := mark }
-  have rows := BodyExpr.retainsTypeOfTables tables.during.toTables t
-  have constructors := rows.constructors tables.visible (BodyExpr.variantAfter decl note) bound
+  have rows := BodyExpr.retainsTypeOfTables tables t
+  have constructors := rows.constructors visible (BodyExpr.variantAfter decl note) bound
   obtain ⟨ts,payload,rfl,slot⟩ := constructors.payload (c := cx) bound empty layout
   obtain ⟨tm,ok⟩ := BodyExpr.nullaryAt (Φ := .empty) (Γ := Γ) slot
   have res : cx.res pos = .ok (.ctor t i) := by
@@ -145,7 +145,7 @@ theorem genericTerm {ts name}
     have bound : j < cs.length := (List.findIdx?_eq_some_iff_getElem.mp found).choose
     have hit := terminal frame post body note clean
     rw [unwrapped .member skip]
-    exact constructorTerm post intrinsic hit decl note empty bound
+    exact constructorTerm post.during.toTables post.visible intrinsic hit decl note empty bound
 
 theorem generic {ts name}
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
@@ -287,7 +287,7 @@ theorem plainTerm
       have global := post.globals.later (((Pass.step _).exprBodyAt _ _).tables body)
       have bound := (BodyExpr.ctorSource pick).bound post.registry decl note global
       rw [← frame.finalState] at intrinsic
-      exact constructorTerm post intrinsic (terminal frame post body note clean) decl note empty bound
+      exact constructorTerm post.during.toTables post.visible intrinsic (terminal frame post body note clean) decl note empty bound
     | const _ _ _ note look =>
       have after := post.before (((Pass.step i).constTyAt _ _).progress (b := true) look).during
         (((Log.step i).constTyAt _ _).run look)

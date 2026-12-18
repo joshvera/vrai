@@ -1527,6 +1527,15 @@ A reads B, B reads N and N supplies 300 across three units. The minimum
 fuel is 14, or 15 when B checks N against Nat. Starting with N already
 active fails at the inner name in the scanner and translator.
 
+`MemberDefinition.term` translates a nullary constructor in the
+assignment. `definitionTerminal` identifies its ordinary resolution at
+the name span, including under a specialized caller. The constructor
+index comes from the checked generic member search or the plain
+constructor lookup with the registry at the assigned expression.
+The controls clear earlier observations but retain a cached instance.
+They distinguish `Quiet` at index one from `Maybe<Int>::Absent` at
+index zero and check the seven-fuel boundary for both.
+
 `DefinitionWork` retains the expected-type translation of other
 definitions, including paths without matching recorded layouts.
 `MatchRhs.Inputs`
