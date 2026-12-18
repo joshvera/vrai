@@ -106,4 +106,61 @@ theorem Anchored.typedSibling {i op l start y}
     Anchored rs c (d+2) b x (some (Check.siblingTy y.ty)) :=
   outer.inner inner fun full {_ _} slot => During.typedSibling full kind prev inner slot
 
+variable {n : Nat}
+
+/-- A first missing visit has no gap at any strictly larger checker
+depth. Quantify over scopes because binders can change the context. -/
+structure VisitGap (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat)
+    (b : St) (e : SExpr) (w : Option Check.Ty) : Prop where
+  nested : d + 3 < checkDepth
+  missing : ¬ Anchored rs c d b e w
+  parents : ∀ {cx j s p t m}, d < j → ValuePath rs cx j s p t m → Anchored rs cx j s p t
+
+/-- Induct towards the statement depth. The induction hypothesis
+only concerns real value checks, never a skipped prefix. -/
+theorem VisitSites.ofGaps
+    (other : ∀ {cx i s p t m}, ValuePath rs cx (i+2) s p t m →
+      VisitGap rs cx (i+2) s p t → False) :
+    VisitSites rs c := by
+  have covered (k : Nat) : ∀ {cx j s p t m}, 2 ≤ j → checkDepth ≤ j+k →
+      ValuePath rs cx j s p t m → Anchored rs cx j s p t := by
+    induction k with
+    | zero =>
+      intro cx j s p t m _ bound path
+      exact False.elim (Nat.not_le_of_lt path.location.1 (by simpa using bound))
+    | succ k ih =>
+      intro cx j s p t m enough bound path
+      obtain ⟨i,rfl⟩ : ∃ i, j = i + 2 := ⟨j-2,by omega⟩
+      rcases path.location.2 rfl with ⟨root,_⟩ | nested
+      · exact root.enclosed.anchored
+      apply Classical.byContradiction
+      intro missing
+      apply other path
+      refine ⟨nested,missing,?_⟩
+      intro child d start x hint fuel less visit
+      exact ih (by omega) (by omega) visit
+  intro i s p t m path
+  exact (covered checkDepth (by omega) (by omega) path).site
+
+theorem VisitGap.single {kind t} (gap : VisitGap rs c d b e none)
+    (parent : ValuePath rs c (d+3) b (.mk kind sp) t n)
+    (form : BodyLayout.Operand.Single kind e)
+    (scan : ∀ i, kind ≠ .unary .neg (.mk (.int i) e.sp)) : False :=
+  gap.missing ((gap.parents (by omega) parent).single form scan).anchored
+
+theorem VisitGap.component {i pos} (gap : VisitGap rs c d b e none)
+    (parent : ValuePath rs c (d+3) b (.mk (.component e i pos) sp) w n) : False :=
+  gap.single parent .component (by intro i eq; cases eq)
+
+theorem VisitGap.negated (gap : VisitGap rs c d b e none)
+    (parent : ValuePath rs c (d+3) b (.mk (.unary .not e) sp) w n) : False :=
+  gap.single parent .unary (by intro i eq; cases eq)
+
+theorem VisitGap.minus (gap : VisitGap rs c d b e none)
+    (parent : ValuePath rs c (d+3) b (.mk (.unary .neg e) sp) w n)
+    (nonliteral : ∀ k, e.k ≠ .int k) : False := by
+  apply gap.single parent .unary
+  intro i eq
+  exact nonliteral i (congrArg _root_.Surface.Expr.k (ExprKind.unary.inj eq).2)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
+import Pipeline.Surface.Tr.Whole.Records.BodyExprCoverage
 
 /-! Ungated expression induction sketch for F0019, #440. Each placeholder
 names a remaining obligation. The gate checks the completed rules in
@@ -36,9 +37,15 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   have rawLayout := (reached.finish.layout st Front.layDepth).symm.trans reached.layout
   have sites : ∀ scope, VisitSites rs scope := by
     intro scope
-    apply VisitSites.ofNested
-    intro i start x hint fuel path nested outside child post slot
-    sorry -- [typeHistory] lift nested inner checks through remaining parents and flattened prefixes
+    apply VisitSites.ofGaps
+    intro cx i start x hint fuel path gap
+    by_cases single : hint = none ∧ ∃ kind sp w n,
+        ValuePath rs cx (i+2+3) start (.mk kind sp) w n ∧
+        BodyLayout.Operand.Single kind x ∧
+        ∀ j, kind ≠ .unary .neg (.mk (.int j) x.sp)
+    · obtain ⟨rfl,_,_,_,_,parent,form,scan⟩ := single
+      exact gap.single parent form scan
+    sorry -- [typeHistory] exclude the remaining first gaps through other parents and flattened prefixes
   have histories : ∀ scope, TypeHistory rs scope := fun scope =>
     VisitSites.history (sites scope) reached.selected reached.scan
   have history : TypeHistory rs c := histories c
