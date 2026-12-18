@@ -2354,6 +2354,38 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     | throw <| IO.userError "empty sequence unexpectedly supplied its own type"
   checkTyped inferred none (.seq [.seq [],.seq [.bool false]]) (start := table)
   IO.println "Checked declared collection siblings and a later sequence inference seed"
+  let empties : SExpr := .mk (.tuple [emptySeq,.mk (.set []) ⟨1908,1910⟩,
+    .mk (.set []) ⟨1912,1914⟩]) ⟨1903,1915⟩
+  let ty := Check.Ty.tuple [.seq .bool,.set (.bv true 8),.map .int .bool]
+  let setup := { table with
+    consts := table.consts.insert "N" ⟨default,0,some empties,0,false⟩
+    constTys := table.constTys.insert "N" ty
+    body := Check.freshBody (.const false), inMono := false, within := none }
+  let .ok (_,assigned) := (Check.exprAt 32 empties (some ty)).run setup
+    | throw <| IO.userError "tuple of empty collection constants failed to check"
+  let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+  -- Empty braces at a map type translate directly, while the scanner
+  -- still charges for the list terminator of the final component.
+  let subject := matched nameN
+  let .ok (_,post) := (Check.exprAt 32 subject none).run back
+    | throw <| IO.userError "match on empty collections failed to check"
+  let cx := Cx.forCall post 0 "test" "test"
+  let scan := fun n => BodyLimits.Failure.visit 1000
+    ⟨BodyStmt.scanCx cx,Thunk.mk fun _ => some back⟩ n (.value subject)
+  let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := scan 10
+    | throw <| IO.userError "scanner skipped the final empty collection terminator"
+  let .ok () := scan 11 | throw <| IO.userError "empty tuple components needed more than eleven fuel"
+  let .error msg := tr 9 .empty (fun _ => none) cx subject
+    | throw <| IO.userError "empty tuple components translated below ten fuel"
+  unless msg == exhausted do throw <| IO.userError msg
+  let .ok term := tr 10 .empty (fun _ => none) cx subject
+    | throw <| IO.userError "empty braces took the explicit map entries path"
+  let .ok result := TypedTLA.evalM elabCfg .empty (fun _ => none) term.tm.e
+    | throw <| IO.userError "empty collection tuple failed to evaluate"
+  unless result == .pair (.seq []) (.pair (.set []) (.map [])) &&
+      some term.ty == Front.lay post Front.layDepth ty do
+    throw <| IO.userError "empty tuple components lost the declared collection layouts"
+  IO.println "Checked tuple components with empty sequence, byte set and map layouts"
   let .ok (_,post) := (Check.exprAt 32 (matched keyExpr) none).run warm
     | throw <| IO.userError "constant scrutinee failed to check"
   let cx := Cx.forCall post 0 "test" "test"
@@ -5447,7 +5479,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.assignmentRead,
   ``BodyStmt.Paths.noTerminalPath,
   ``BodyStmt.visitedEmpty,
-  ``BodyStmt.Paths.definitionEmpty,
+  ``BodyStmt.Paths.emptyReady,
   ``BodyStmt.Paths.constTypeResult,
   ``BodyStmt.Paths.assignmentCache,
   ``BodyStmt.Log.Progress.insertConst,
@@ -5471,7 +5503,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.tupleValue,
   ``BodyStmt.Paths.ScalarDefinition.value,
   ``BodyStmt.Paths.ProductDefinition.term,
-  ``BodyStmt.Paths.ProductDefinition.value,
+  ``BodyStmt.Paths.ProductDefinition.ready,
   ``BodyStmt.Paths.DefinitionSites.collection,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,

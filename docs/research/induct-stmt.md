@@ -1557,7 +1557,7 @@ slot chosen inside the component. The mixed tuple control checks the
 nested signs between Boolean and unsigned byte siblings. It evaluates
 to `(false, 128, 7u8)` at eleven fuel.
 
-`ProductDefinition.value` follows checked tuple components recursively
+`ProductDefinition.ready` follows checked tuple components recursively
 through arbitrary nesting, including empty and singleton tuples.
 `ProductDefinition.term` also handles the scalar assignment at the root.
 The same `tupleValue` proof assembles the checked components for
@@ -1571,7 +1571,7 @@ Both controls check the evaluated layout and reject one less fuel.
 A range can also occur inside any tuple component. With a singleton
 wrapper, `(!true, -1..-(-1), 7u8)` needs fifteen fuel for either
 boundary convention. The result distinguishes the two sets by the
-presence of 1. Other collection literals in tuples remain open.
+presence of 1. Nonempty set and sequence literals in tuples remain open.
 
 `DefinitionSites.collection` recovers an element check at the shared
 layout from a set or sequence schedule. It moves the inference seed
@@ -1584,11 +1584,15 @@ to infer the type of the first, empty sequence. These tests exercise
 recording and evaluation. The general translation step remains open.
 
 `visitedEmpty` uses the scanner visit at the assignment or the let
-initializer to pay for the collection terminator. `definitionEmpty`
-then translates at the assigned type. The match controls need seven
+initializer to pay for the collection terminator. `emptyReady`
+provides both value and expected-type translations at any tuple
+depth. The match controls need seven
 scan fuel for the empty tuple, sequence, bit-vector set, explicit map
 and empty braces checked as a map. They check the translated layout
-and evaluated value at that budget.
+and evaluated value at that budget. For a tuple of an empty sequence,
+an empty byte set and braces at a map type, translation needs ten
+fuel. The scanner needs eleven because it charges a terminator for
+the final braces. Translation builds that map directly.
 
 `definitionChild` follows a nested path by induction on the scanner
 depth. Each `ConstantLink` uses the inner name resolution and outer

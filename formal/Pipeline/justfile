@@ -369,6 +369,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked recursive tuple assignments with empty and singleton components' "$log"
     grep -Fxq 'Checked inclusive and exclusive range components in nested tuple constants' "$log"
     grep -Fxq 'Checked declared collection siblings and a later sequence inference seed' "$log"
+    grep -Fxq 'Checked tuple components with empty sequence, byte set and map layouts' "$log"
     grep -Fxq 'Checked declaration writes before the selected match-let and rejected a shared pattern slot' "$log"
     grep -Fxq 'Checked range pattern visits in fields, payloads and aliases during type definition' "$log"
     grep -Fxq 'Checked callable signature range visits before body and formula bindings' "$log"

@@ -532,26 +532,60 @@ theorem intervalValue {z v w outer lo hi closed pos}
       rcases bypass with eq | ⟨_,eq,off⟩ <;>
         simp only [tr, *, Bool.false_eq_true,↓reduceIte,Bind.bind,Except.bind] <;> exact ⟨_,rfl⟩
 
+/-- Empty collections pay for their terminator even when their
+element type is fixed by the assignment. Empty bit-vector sets take
+the ordinary translation path too. -/
+theorem emptyReady {kind w z v outer}
+    (empty : EmptyRhs kind)
+    (run : (Check.exprAt d (.mk kind s) w).run b = .ok (v,z))
+    (active : b.record = true) (sites : DefinitionSites q b z (.mk kind s))
+    (same : q.toCx = scanCx { c with met := outer })
+    (pass : BodyLimits.Failure.visit depth q n (.value (.mk kind s)) = .ok ())
+    (layout : lay c.st layDepth v.ty = some σ) :
+    BodyExpr.Ready n .empty Γ c (.mk kind s) σ := by
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    obtain ⟨_,read,_,numeric,target⟩ :=
+      DefinitionSites.root (c := c) sites run active same (BodyLimits.Failure.valueSite pass).1 layout
+    have value : ∃ a, tr n .empty Γ c (.mk kind s) = .ok ⟨σ,a⟩ := by
+      refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
+      intro j inner enough _ skip
+      exact visitedEmpty (c := { c with met := outer }) (m := inner) empty skip run
+        numeric same pass layout enough
+    by_cases isSet : ∃ xs, kind = .set xs
+    · obtain ⟨xs,rfl⟩ := isSet
+      cases empty
+      exact BodyExpr.setReady value (fun _ _ _ nonempty => (nonempty rfl).elim)
+    exact BodyExpr.readyOfValue (e := .mk kind s) isSet value
+
 /-- A tuple component can itself be a tuple. Each recursive step follows
 a value visit at the component's own position in the list. -/
 inductive ProductDefinition : SExpr → Prop where
   | scalar {x} : ScalarDefinition x → ProductDefinition x
+  | empty {kind pos} : EmptyRhs kind → ProductDefinition (.mk kind pos)
   | interval {lo hi closed pos} : ScalarDefinition lo → ScalarDefinition hi →
       ProductDefinition (.mk (.range lo hi closed) pos)
   | tuple {xs pos} : (∀ x ∈ xs, ProductDefinition x) →
       ProductDefinition (.mk (.tuple xs) pos)
 
-theorem ProductDefinition.value {z v w outer} (form : ProductDefinition e)
+theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
     (run : (Check.exprAt d e w).run b = .ok (v,z))
     (active : b.record = true) (sites : DefinitionSites q b z e)
     (same : q.toCx = scanCx { c with met := outer })
     (pass : BodyLimits.Failure.visit depth q n (.value e) = .ok ())
     (layout : lay c.st layDepth v.ty = some σ) :
-    ∃ a, tr n .empty Γ c e = .ok ⟨σ,a⟩ := by
+    BodyExpr.Ready n .empty Γ c e σ := by
   induction form generalizing d n depth b z v w c σ with
-  | scalar leaf => exact leaf.value run active sites same pass layout
-  | interval lower upper => exact intervalValue lower upper run active sites same pass layout
+  | scalar leaf =>
+    exact BodyExpr.readyOfValue (by cases leaf <;> simp [Expr.k])
+      (leaf.value run active sites same pass layout)
+  | empty h => exact emptyReady h run active sites same pass layout
+  | interval lower upper =>
+    exact BodyExpr.readyOfValue (by simp [Expr.k])
+      (intervalValue lower upper run active sites same pass layout)
   | @tuple xs pos children ih =>
+    apply BodyExpr.readyOfValue (by simp [Expr.k])
     cases depth with
     | zero => contradiction
     | succ depth =>
@@ -577,7 +611,7 @@ theorem ProductDefinition.value {z v w outer} (form : ProductDefinition e)
           intro u x hint k arg after τ atItem hit ty
           obtain ⟨flag,sub⟩ := DefinitionSites.tuple sites run atItem hit
           have mem := elementMember atItem
-          exact ih x mem (c := a) hit (flag.trans active) sub same (seen atItem) ty
+          exact (ih x mem (c := a) hit (flag.trans active) sub same (seen atItem) ty).1
         have bare := tupleValue (c := c) (mark := m) skip run enough layout terms
         have atTy := (BodyExpr.readyOfValue (by simp [Expr.k]) bare).2
         obtain ⟨_,term⟩ := atTy
@@ -601,47 +635,14 @@ theorem ProductDefinition.term {z v w outer} (form : ProductDefinition e)
   have regular : BodyLimits.Failure.immediate q e = false := by
     cases form with
     | scalar h => contradiction
+    | empty h =>
+      cases h <;> simp only [BodyLimits.Failure.immediate,Expr.k] <;>
+        split <;> first | rfl | contradiction
     | tuple | interval =>
       simp only [BodyLimits.Failure.immediate,Expr.k]
       split <;> first | rfl | (rename_i bad; exact nomatch bad)
   rw [BodyLimits.Failure.expectedSucc,regular] at pass
-  have other : ¬ ∃ es, e.k = .set es := by
-    cases form with
-    | scalar h => contradiction
-    | tuple | interval => simp [Expr.k]
-  exact (BodyExpr.readyOfValue other (form.value run active sites same pass layout)).2
-
-/-- Empty collections pay for their terminator even when their
-element type is fixed by the assignment. Empty bit-vector sets take
-the ordinary translation path too. -/
-theorem definitionEmpty {w z v}
-    (empty : EmptyRhs e.k) (numeric : BodyExpr.NumericRead c e.sp σ)
-    (run : (Check.exprAt d e w).run b = .ok (v,z))
-    (ok : Check.compatible src v.ty = true)
-    (read : c.tyAtRec c.unit e.sp = some src)
-    {outer} (same : q.toCx = scanCx { c with met := outer })
-    (pass : expected depth q (n+1) e = .ok ())
-    (target : ∀ dst, c.wantAtRec c.unit e.sp = some dst → lay c.st layDepth dst = some σ) :
-    ∃ a, trAt (n+1) .empty Γ c σ e = .ok a := by
-  obtain ⟨kind,s⟩ := e
-  change EmptyRhs kind at empty
-  have regular : BodyLimits.Failure.immediate q (.mk kind s) = false := by
-    cases empty <;> simp only [BodyLimits.Failure.immediate,Expr.k] <;>
-      split <;> first | rfl | contradiction
-  rw [BodyLimits.Failure.expectedSucc,regular] at pass
-  cases depth with
-  | zero => contradiction
-  | succ depth =>
-    have value : ∃ a, tr n .empty Γ c (.mk kind s) = .ok ⟨σ,a⟩ := by
-      refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
-      intro j inner enough _ skip
-      exact visitedEmpty (c := { c with met := outer }) (m := inner) empty skip run
-        numeric same pass (resultLayout read ok numeric) enough
-    by_cases isSet : ∃ xs, kind = .set xs
-    · obtain ⟨xs,rfl⟩ := isSet
-      cases empty
-      exact (BodyExpr.setReady value (fun _ _ _ nonempty => (nonempty rfl).elim)).2
-    exact (BodyExpr.readyOfValue (e := .mk kind s) isSet value).2
+  exact (form.ready run active sites same pass layout).2
 
 section
 open BodyLayout BodyLayout.ConstantRows BodyLayout.PathVisit
@@ -999,7 +1000,7 @@ theorem noTerminalPath (numeric : BodyExpr.NumericRead c e.sp σ)
   exact ⟨p,s,rfl,⟨⟨key,hit⟩,numeric⟩⟩
 
 /-- Follow each recorded constant edge at the smaller scan depth.
-Only a terminal expression outside the product, empty collection and
+Only a terminal expression outside the product and
 member cases needs an expected-type translation. Keep the actual
 assignment recording and visit as premises for that translation. -/
 def DefinitionWork (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Nat × Nat))
@@ -1012,7 +1013,6 @@ def DefinitionWork (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Na
     expected depth (home q key item) (k+1) value = .ok () →
     let own := Picks.constantCx { c with met := mark } key item.valueUnit
     ¬ ProductDefinition value →
-    ¬ EmptyRhs value.k →
     ¬ MemberDefinition own value σ →
     let base := Picks.constantCx c key item.valueUnit
     ((¬ ∃ path sp, value = .mk (.path path) sp ∧ ConstantLink base path sp σ) →
@@ -1063,9 +1063,6 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
     by_cases product : ProductDefinition value
     · exact product.term (d := checkDepth) (c := own) assignment.run
         (active.record.symm.trans assignment.active) sites eq pass (resultLayout read ok numeric)
-    by_cases empty : EmptyRhs value.k
-    · exact definitionEmpty (c := own) (d := checkDepth) empty numeric assignment.run
-        ok read eq pass (target numeric)
     by_cases member : MemberDefinition own value σ
     · exact member.term assignment selected state rfl ok read eq pass (target member.1)
     have record : BodyLayout.ValueRecording (home q key item) value := by
@@ -1075,7 +1072,7 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
       · rfl
     rw [DefinitionWork] at work
     obtain ⟨terminal,next⟩ :=
-      work same hit free found assigned slot layout length record pass product empty member
+      work same hit free found assigned slot layout length record pass product member
     let base := Picks.constantCx c key item.valueUnit
     by_cases nested : ∃ path sp, value = .mk (.path path) sp ∧ ConstantLink base path sp σ
     case neg => exact terminal nested (noTerminalPath (c := base) numeric member nested)
