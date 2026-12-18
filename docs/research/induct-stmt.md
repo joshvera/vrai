@@ -590,6 +590,13 @@ without a repeated left operator. `initialTerms` separates collection
 expectations from inferred pairs. `typedResult` recovers the input layout
 from the checked result even when the checker normalizes sibling types.
 The gate evaluates inferred operations and annotated empty collections.
+`Binary.Fold.spine` recovers each skipped prefix of `typedChainAt`.
+`Fold.terms` consumes the right operands in order, using the accumulator
+layout before translating the prefix. A fixed-width right operand costs
+one extra step on the left. Absence of a conversion and a bit-vector
+override at skipped prefixes are still recording obligations. The gate
+checks left-associated subtraction at six and seven fuel, respectively,
+for integers and bit-vectors, plus set and sequence chains.
 `checkedRhsForm` excludes `BodyLayout.NonValue` (including an `if`
 without an `else`) and generic paths without a member. The other
 non-leaves still need their value translation. When a recorded

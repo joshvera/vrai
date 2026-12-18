@@ -474,16 +474,23 @@ destination takes two steps, then the conversion and receiver one each. -/
         throw <| IO.userError "ordering reversed its operands"
   IO.println "Checked integer, bit-vector and subset ordering in both directions"
 
-private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val) : IO Unit := do
+private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val) (boundary : Nat := 0) : IO Unit := do
   let start : Check.St :=
     { units := #[default], model := default, record := true, within := some "test" }
   let .ok (v,st) := (Check.exprAt 32 e w).run start
     | throw <| IO.userError "typed binary failed to check"
   let c := Cx.forCall st 0 "test" "test"
   let a : BodyLimits.ScanCx := ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some start⟩
-  let .ok () := BodyLimits.Failure.visit 1000 a 16 (.value e)
-    | throw <| IO.userError "typed binary scan failed"
-  let .ok term := tr 16 .empty (fun _ => none) c e
+  let fuel := if boundary == 0 then 16 else boundary
+  if boundary != 0 then
+    let .binary _ l _ := e.k | throw <| IO.userError "expected a chain"
+    unless (c.tyAtRec 0 l.sp).isNone && (c.wantAtRec 0 l.sp).isNone do
+      throw <| IO.userError "flattened prefix unexpectedly recorded"
+    let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := BodyLimits.Failure.visit 1000 a (fuel-1) (.value e)
+      | throw <| IO.userError s!"undercharged typed chain at {fuel-1}"
+  let .ok () := BodyLimits.Failure.visit 1000 a fuel (.value e)
+    | throw <| IO.userError s!"typed binary scan failed at {fuel}"
+  let .ok term := tr fuel .empty (fun _ => none) c e
     | throw <| IO.userError "typed binary failed to translate"
   unless some term.ty == Front.lay st Front.layDepth v.ty do
     throw <| IO.userError "typed binary lost its checked layout"
@@ -514,6 +521,31 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     (some (.seq .int)) (.seq [])
   IO.println "Checked subtraction, bitwise operations, set operations and sequence append"
 
+#eval show IO Unit from do
+  let ten : SExpr := .mk (.int 10) ⟨221,223⟩
+  let three : SExpr := .mk (.int 3) ⟨227,228⟩
+  let two : SExpr := .mk (.int 2) ⟨232,233⟩
+  let chain := fun op l r z => _root_.Surface.Expr.mk
+    (.binary op (.mk (.binary op l r) ⟨220,229⟩) z) ⟨220,234⟩
+  checkTyped (chain .sub ten three two) none (.int 5) 6
+  let narrow : SExpr := .mk (.bitVec "10i8") ⟨221,225⟩
+  for (op,n) in [(_root_.Surface.BinaryOp.sub,5),(.union,11),(.intersect,2)] do
+    checkTyped (chain op narrow three two) none (.bv .signed .w8 (BitVec.ofNat 8 n)) 7
+    let l : SExpr := .mk (.set [ten]) ⟨220,224⟩
+    let r : SExpr := .mk (.set [three]) ⟨226,229⟩
+    let z : SExpr := .mk (.set [two]) ⟨231,234⟩
+    let result : List TypedTLA.Val :=
+      if op == .sub then [.int 10] else if op == .union then [.int 10,.int 3,.int 2] else []
+    checkTyped (chain op l r z) none (.set result)
+    checkTyped (chain op (.mk (.set []) l.sp) (.mk (.set []) r.sp) z)
+      (some (.set .int)) (.set (if op == .union then [.int 2] else []))
+  let x : SExpr := .mk (.seq [ten]) ⟨220,224⟩
+  let y : SExpr := .mk (.seq [three]) ⟨226,229⟩
+  let z : SExpr := .mk (.seq [two]) ⟨231,234⟩
+  checkTyped (chain .concat x y z) none (.seq [.int 10,.int 3,.int 2])
+  checkTyped (chain .concat (.mk (.seq []) x.sp) y z) (some (.seq .int)) (.seq [.int 3,.int 2])
+  IO.println "Checked typed chains and the fixed-width prefix budget"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -539,6 +571,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Binary.siblings, ``BodyStmt.Binary.innerRead, ``BodyStmt.Binary.siblingTerms, ``BodyStmt.Binary.rhsEquality,
   ``BodyStmt.Binary.orderRun, ``BodyStmt.Binary.orderTerms, ``BodyStmt.Binary.rhsOrder,
   ``BodyStmt.Binary.typedResult, ``BodyStmt.Binary.typedTerms, ``BodyStmt.Binary.initialTerms, ``BodyStmt.Binary.rhsDirect,
+  ``BodyStmt.Binary.Fold.spine, ``BodyStmt.Binary.Fold.nextTerm, ``BodyStmt.Binary.Fold.terms, ``BodyStmt.Binary.Fold.rhsTyped,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

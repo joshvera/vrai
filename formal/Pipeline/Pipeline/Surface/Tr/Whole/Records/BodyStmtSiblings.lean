@@ -34,7 +34,7 @@ private theorem erased (v : V) (st : St) (n : Nat) :
   simp only [Check.coerce,no,Bool.false_eq_true,↓reduceIte,Check.coerceTy]
   repeat' first | rfl | exact eq | split
 
-private theorem compatible (run : (Check.pairCheckedV v y s).run b = .ok ((p,h),z)) :
+theorem pairCompatible (run : (Check.pairCheckedV v y s).run b = .ok ((p,h),z)) :
     Check.compatible y.ty (Check.siblingTy v.ty) = true ∧ z = b ∧
       ∀ st n, lay st n v.ty = lay st n p.ty := by
   unfold Check.pairCheckedV at run
@@ -83,7 +83,7 @@ theorem siblings (run : (Check.pairAt (d+1) l r).run b = .ok ((p,h),z)) :
       exact hinted (.literal first lit (by rw [ite_eq_left has])) rhs lhs
     · rename_i no
       obtain ⟨_,_,lhs,done⟩ := bindRun more
-      obtain ⟨ok,rfl,layout⟩ := compatible done
+      obtain ⟨ok,rfl,layout⟩ := pairCompatible done
       exact .right (.literal first lit (by rw [ite_eq_right no])) rhs lhs
         (fun _ _ => ((BodyExpr.compatibleLayout ok).trans BodyExpr.siblingLayout).symm) layout
   · rename_i other
@@ -106,7 +106,7 @@ theorem siblings (run : (Check.pairAt (d+1) l r).run b = .ok ((p,h),z)) :
       | succ d =>
         rw [Check.pairRhsAt.eq_def] at more
         obtain ⟨_,_,rhs,done⟩ := bindRun more
-        obtain ⟨ok,rfl,layout⟩ := compatible done
+        obtain ⟨ok,rfl,layout⟩ := pairCompatible done
         exact .left ⟨_,_,a,first,other,no⟩ lhs rhs ok layout
 
 theorem innerRead (run : (Check.exprInnerAt d x w).run b = .ok (v,z))
