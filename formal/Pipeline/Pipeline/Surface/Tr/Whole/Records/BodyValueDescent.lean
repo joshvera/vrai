@@ -337,22 +337,14 @@ theorem descend {rs} (ok : ValueRecording c e) (hc : Check.checkModel g m true =
       | record => exact False.elim (record ⟨_,_,_,_,rfl⟩)
       | path f h => exact .constant (Nat.lt_of_succ_le le) ok f h rest
       | compound f need =>
-        have route : Requirements.BinderChild c child := by
-          cases f with
-          | method => exact False.elim (method ⟨_,_,_,rfl⟩)
-          | call => exact False.elim (call ⟨_,_,rfl⟩)
-          | field => exact False.elim (field ⟨_,_,rfl⟩)
-          | setOf => exact Requirements.projectChildren (seq := false) ok need
-          | seqOf => exact Requirements.projectChildren (seq := true) ok need
-          | mapOf => exact Requirements.mapChildren ok need
-          | quant => exact Requirements.quantChildren ok need
-        cases route with
-        | value hit => exact next (Nat.lt_succ_self _) hit rest
+        cases Requirements.binderChild f need field method call with
+        | value hit => exact next (Nat.lt_succ_self _) (hit.recorded ok) rest
+        | item hit member => exact next (Nat.lt_succ_self _) (Operand.seqItem (hit.recorded ok) member) rest
         | expected hit =>
           obtain ⟨_,tail⟩ := Operand.expected rest gap
-          exact next (Nat.lt_succ_self _) hit tail
+          exact next (Nat.lt_succ_self _) (hit.recorded ok) tail
         | block block =>
-          obtain ⟨_,_,_,less,hit,tail⟩ := block.descend rest gap
+          obtain ⟨_,_,_,less,hit,tail⟩ := Conditions.BlockRecording.descend (block.recorded ok) rest gap
           exact next (Nat.lt_trans less (Nat.lt_succ_self _)) hit tail
         | bound stored => exact .bound (Nat.lt_of_succ_le le) stored rest
 
