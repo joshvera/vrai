@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 172
+# F0019 expression induction, #440 checkpoint 173
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 173, match scrutinee recording
+
+`Anchored.scrutinee` uses the shared `MatchSlot` cost, separation and
+value lemmas from #440. `During.viaValueRun` carries a nested snapshot
+through either checker exit via `ValueRun.finish`. `VisitGap.noDirect`
+now excludes scrutinees independently of the order in which the checker
+visits the arms. There are 19 open obligations.
 
 ### Checkpoint 172, map visit coverage
 

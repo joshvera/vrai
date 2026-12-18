@@ -157,6 +157,9 @@ inductive DirectParent (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat) :
       (form : BodyLayout.Operand.Single kind x)
       (scan : ∀ j, kind ≠ .unary .neg (.mk (.int j) x.sp)) :
       DirectParent rs c d b x none
+  | scrutinee {arms sp b x w n}
+      (parent : ValuePath rs c (d+3) b (.mk (.match_ x arms) sp) w n) :
+      DirectParent rs c d b x none
   | field {f sp b x w n} (parent : ValuePath rs c (d+3) b (.mk (.field x f) sp) w n) :
       DirectParent rs c d b x none
   | indexed {r sp b x w n} (parent : ValuePath rs c (d+3) b (.mk (.index x r) sp) w n) :
@@ -671,10 +674,60 @@ theorem DirectParent.guarded
 
 end Maps
 
+section Matches
+open BodyHistory BodyHistory.Slots
+open BodyLayout (ValueRun)
+variable {arms : List Arm}
+local notation "walk" => BodyLimits.Occurrence.visit
+
+/-- Use the shared recording interval for either exit. The child
+selects its own snapshot, which may be below the operand root. -/
+theorem During.viaValueRun {kind} (full : Bool)
+    (quiet : ∀ {i s a}, (Check.actionCallAt i (.mk kind sp)).run s = .ok (none,a) → a = s)
+    (cost : ∀ n, Cost x.sp (walk n (.expr (.mk kind sp))) 1)
+    (preserve : ∀ {n m y a}, State (focus m x.sp) b → b.record = true →
+      Room x.sp (walk (n+1) (.expr (.mk kind sp))) 1 →
+      (Check.exprBodyAt d (.mk kind sp) w).run b = .ok (y,a) →
+      State (save (focus m x.sp) u) a ∧ Snapshot (focus m x.sp) u ∧
+        (save (focus m x.sp) u).clear sp) :
+    During b (.mk kind sp)
+      (if full then Check.exprAt (d+2) (.mk kind sp) w
+       else Check.exprInnerAt (d+1) (.mk kind sp) w) x u := by
+  refine ⟨fun _ h miss => (quiet miss).symm ▸ h,cost,?_⟩
+  rintro (_|n) m v z h active room run
+  · obtain ⟨_,_,bad,_⟩ := room; contradiction
+  have exit : ValueRun d b (.mk kind sp) w z := by
+    cases full
+    · exact ⟨v,.inr run⟩
+    · exact ⟨v,.inl run⟩
+  obtain ⟨_,_,body,_⟩ := exit.body
+  obtain ⟨held,snap,clear⟩ := preserve h active room body
+  exact ⟨exit.finish body held clear,snap⟩
+
+theorem Anchored.scrutinee
+    (parent : Anchored rs c (d+3) b (.mk (.match_ e arms) sp) w) :
+    Enclosed rs c d b e none := by
+  refine parent.descend ?_ ?_
+  · intro v z body
+    obtain ⟨_,_,first,_⟩ := matchRun body
+    exact ⟨_,_,first⟩
+  · intro full f post slot
+    apply During.viaValueRun full (by rintro (_|i) s a miss <;> cases miss <;> rfl)
+      (fun _ => BodyLayout.MatchSlot.costOf slot.cost)
+    intro n m v z h active room body
+    obtain ⟨_,_,first,_⟩ := matchRun body
+    obtain ⟨paid,away,clear⟩ := BodyLayout.MatchSlot.separate
+      (k := save (focus m f.sp) post) rfl slot.cost room
+    obtain ⟨held,snap⟩ := slot.keep h active paid first
+    exact ⟨BodyLayout.MatchSlot.value body first held away,snap,clear⟩
+
+end Matches
+
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
   intro edge
   cases edge with
   | single parent form scan => exact gap.single parent form scan
+  | scrutinee parent => exact gap.missing (gap.parents (by omega) parent).scrutinee.anchored
   | field parent => exact gap.missing (gap.parents (by omega) parent).field.anchored
   | indexed parent => exact gap.missing (gap.parents (by omega) parent).indexed.anchored
   | indexKey parent base dom =>
