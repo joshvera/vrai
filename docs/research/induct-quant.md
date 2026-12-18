@@ -1,5 +1,45 @@
 # Quantifiers and sets, #440
 
+## Checkpoints 79 and 80, guard intervals
+
+[BodyRecordingScope](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingScope.lean)
+recovers the active scope exit from the charged occurrence's local
+type write. The projection retains method signatures and registered
+formula bodies. `Rules.charged` covers both observations for an ordinary
+job and the instance observation for a queued job. `Rules.fallback`
+splits the actual queue around a generated action, using ordinary
+signature, registration and direct-write support. The generated body
+can share the protected span.
+
+[GuardSite.ofVisit](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+derives both outside intervals and return separation from an
+`InsideValue` witness in the single guard. The
+[scheduledGuardPlain control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+uses the guard's own check as that witness and allows a coercing return.
+The audits cover 453 local and four integration results.
+
+The shared checker induction is open for `Rules.initial`, `register`,
+`derived`, `define`, `named`, `blocks` and `lower`. The ordinary type
+frame and guard proof still take these rules. The generated fallback
+takes the three registry inputs. Applying the result throughout a
+literal tree also requires the corresponding checked child occurrences.
+
+## Checkpoint 78, fixed-width arguments after ICR 12
+
+[scannedFits](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCalls.lean)
+combines the scan with the surviving type read. Both the immediate
+and value routes check the signed result at that width. A direct
+integer needs the read even though it needs no recursive translation.
+For `contains_key` this leaves a `TypeWrite.Survives` obligation
+at the actual key post-state. Committed set and map inputs recover
+their operand writes at statement depth. A bit-set probe uses the
+same checked elements even for a literal set. Plain negative endpoints
+retain the translator's `negIntLit` overflow behavior.
+
+The signed-byte set control covers both endpoints and the two
+adjacent out-of-range values. The audits cover 445 local and four
+integration results.
+
 ## Checkpoint 77, action scope boundaries
 
 [BodyRecordingScope](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingScope.lean)
