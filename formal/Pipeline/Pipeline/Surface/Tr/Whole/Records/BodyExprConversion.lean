@@ -948,6 +948,39 @@ theorem ConstantBoolChain.ready {q : BodyLimits.ScanCx} {key item mark j}
       obtain ⟨lp,rp⟩ := pairs.split .binary
       exact booleanEqualityTerm kind plain rl rr (il one lp ls) (ir two rp rs)
 
+/-- At every alias depth the declaration can end in the same literal
+and operator trees as a direct read. Pass the smaller value scan to
+the continuation only for assignments outside these classes. -/
+theorem ConstantPath.destination {q : BodyLimits.ScanCx} {key item value declared mark t j fuel}
+    (visit : BodyLayout.ConstantRows.Visit st declared key item value)
+    (region : ConstantRegion (BodyLayout.PathVisit.home q key item)
+      (BodyLayout.ConstantRows.entering visit.before item) visit.after value true)
+    (pairs : ConstantPairs (BodyLayout.PathVisit.home q key item) value)
+    (read : RecordedLayout (BodyLayout.PathVisit.home q key item) value.sp τ)
+    (layout : Front.lay q.st Front.layDepth t = some τ)
+    (scan : BodyLimits.Failure.destination j (BodyLayout.PathVisit.home q key item)
+      fuel t value = .ok ())
+    (work : let home := BodyLayout.PathVisit.home q key item
+      BodyLayout.ValueRecording home value → BodyLimits.Failure.immediate home value = false →
+      ¬ ConstantBoolChain value → ¬ ConstantArithmeticChain value →
+      ∀ k, fuel = k+2 → BodyLimits.Failure.visit j home k (.value value) = .ok () →
+        Ready k Φ Γ (BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit) value τ) :
+    ∃ tm, trDest fuel Φ Γ (BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit)
+      t τ value = .ok tm := by
+  have saved := region.slots.checked visit.run visit.indices.2
+  cases imm : BodyLimits.Failure.immediate (BodyLayout.PathVisit.home q key item) value with
+  | true => exact immediateDestination scan imm read layout
+  | false =>
+    apply constantOfReady rfl saved layout scan imm
+    by_cases flag : ConstantBoolChain value
+    · intro k _ seen
+      exact flag.ready rfl (.actual visit.run visit.indices.2 region read) pairs seen
+    by_cases numeric : ConstantArithmeticChain value
+    · intro k _ seen
+      exact numeric.replay (q := q) (key := key) (item := item)
+        (.actual visit.run visit.indices.2 region read) pairs imm seen (Nat.le_refl k)
+    exact work saved imm flag numeric
+
 /-- The assignment is checked in its own declaration pass. Immediate
 literals need only the layout of that check's expected type. All other
 assignments have a smaller value visit at their own source unit. -/
@@ -975,28 +1008,15 @@ theorem BodyUse.constantAssignment {q : BodyLimits.ScanCx} {key item mark t j fu
     ∃ tm, trDest fuel Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
       t τ value = .ok tm := by
   obtain ⟨_,_,_,phase,visit,region,pairs,source,recorded⟩ := here.constantRecording same found assigned
-  have saved := region.slots.checked visit.run visit.indices.2
   have cached := ConstantCache.atUse visit look fun ty hit =>
     (ConstantCache.step key ty i).constTyAt key pos
       (ConstantCache.Safe.noteRes _ _
         (ConstantCache.atPath phase here.selected here.path hit) write) look
   have read := recorded (cached.symm ▸ raw)
-  cases imm : BodyLimits.Failure.immediate (BodyLayout.PathVisit.home q key item) value with
-  | true =>
-    refine immediateDestination scan imm read ?_
-    change Front.lay q.st Front.layDepth t = some τ
-    rwa [same]
-  | false =>
-    apply constantOfReady same saved layout scan imm
-    by_cases flag : ConstantBoolChain value
-    · intro k _ seen
-      exact flag.ready same (.actual visit.run visit.indices.2 region read) pairs seen
-    by_cases numeric : ConstantArithmeticChain value
-    · intro k _ seen
-      subst c
-      exact numeric.replay (q := q) (key := key) (item := item)
-        (.actual visit.run visit.indices.2 region read) pairs imm seen (Nat.le_refl k)
-    exact work (phase := phase) visit cached saved pairs source read imm flag numeric
+  subst c
+  apply ConstantPath.destination visit region pairs read layout scan
+  intro home saved
+  exact work (phase := phase) visit cached saved pairs source read
 
 /-- The destination shares the observed layout. After a Nat rewrite
 the final type is Nat too, but Int still witnesses the conversion. -/
